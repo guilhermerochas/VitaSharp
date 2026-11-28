@@ -128,6 +128,7 @@ public sealed unsafe partial class VulkanRenderer
         // the primary, after any ended renderings still waiting to be begun there (VulkanRenderer.SceneBreaks.cs)
         CommandBuffer cmd = Cmd;
         DevStampOp(cmd, depthReadOnly ? "fetch-pass-depthro" : "fetch-pass");
+        PassTimeBegin(cmd, rt.Address, rt.Width, rt.Height, 1, PassKind.FetchPass);
         _vk.CmdBeginRenderPass(cmd, in rbi, SubpassContents.Inline);
         _boundPipeline = default;
         rt.Dirty = true;
@@ -284,6 +285,7 @@ public sealed unsafe partial class VulkanRenderer
         _fetchPassOpen = false;
         CommandBuffer cmd = F.Cmd;
         _vk.CmdEndRenderPass(cmd);
+        PassTimeEnd(cmd, false);
         _boundPipeline = default;
         ImageLayout depthLayout = _fetchPassDepthRo ? ImageLayout.DepthReadOnlyStencilAttachmentOptimal : ImageLayout.DepthStencilAttachmentOptimal;
         _fetchPassDepthRo = false;

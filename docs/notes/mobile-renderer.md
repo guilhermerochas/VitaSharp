@@ -37,7 +37,22 @@ a tile-based GPU each break stores the tiles and loads them again.
   flushes, mapped/CPU reads, tile-word activation, integer-view switches, eviction, the forced-store 4X depth unpack,
   stencil textures and render target reinterpretation (CDRAM mirror) still end the rendering.
 - **Counters** (`PERF gpu`): renderings and scenes (renderings per scene), hoisted operations by caller, the remaining
-  mid-scene breaks by caller, besides the existing load/store counters.
+  mid-scene breaks by caller, besides the existing load/store counters. `break causes:` says why each caller's breaks
+  could not be hoisted: `own-drawn` (it reads the part of the scene's own surface that a draw of the open rendering
+  drew: a feedback loop, the pixels must be stored first; Killzone's post-processing atlas, a 384x512 surface whose
+  draws each sample the rectangle the previous draw rendered, is all of its RenderTargetRegion breaks), `own-surface`
+  (the scene's own surface otherwise: multisampled, no rectangle), `own-depth`, `rewrites-sampled-view` (a view a draw
+  of the open rendering already samples) and `not-deferred` (direct renderings or strict mode). Sampling a
+  sub-rectangle of a surface in place (Vita3K's "texture viewport") removes none of the `own-drawn` ones: the reads of
+  other surfaces and of undrawn parts are already hoisted (no break).
+- **GPU time per surface** (`PERF gpu passes`, `VulkanRenderer.PassTime.cs`, `VITASHARP_GPU_PASS_TIME`, on by default
+  in developer builds): a bottom-of-pipe timestamp pair around every rendering (scene renderings, fetch passes, MSAA
+  resolve passes) in a query pool of the command buffer's own, read when its fence signalled (no wait), summed per
+  surface over the stretch since the previous report: `G ms GPU per frame = renderings R ms (P%, K per frame) + outside
+  renderings O ms; costliest: 0xADDR WxH Sx T ms/frame (renderings, ended mid-scene, colour loads, depth loads, depth
+  stores per frame), ...` (five surfaces). The F8 report's "GPU time by surface" section repeats the last such line and
+  the last breaks by caller and cause. Test: `RendererPassTimeTests` (software device: per-surface times within the
+  command buffers' time, nothing written when off).
 
 ### Measurements
 

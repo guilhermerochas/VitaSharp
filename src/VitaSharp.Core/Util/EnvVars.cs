@@ -194,6 +194,11 @@ public static class EnvVars
     /// <summary>=1: undefined Vulkan contents get loud values (new render targets magenta, depth/stencil discarded at a
     /// scene's end cleared to 0 / 0xFF), so tiler-only flicker shows on a desktop GPU (VulkanRenderer.Tiler.cs).</summary>
     public const string GpuPoison = "VITASHARP_GPU_POISON";
+    /// <summary>=1: a GPU timestamp pair around every scene rendering (render pass), read when its frame retires (no
+    /// wait), summed per surface into the "PERF gpu passes" line (the costliest surfaces: ms per frame, size, MSAA,
+    /// loads/stores, renderings ended mid-scene) and the F8 report; =0 off. Default: on in developer builds, off
+    /// otherwise (VulkanRenderer.PassTime.cs).</summary>
+    public const string GpuPassTime = "VITASHARP_GPU_PASS_TIME";
     public const string GpuProfile = "VITASHARP_GPU_PROFILE";
     /// <summary>Index or part of the name of the Vulkan physical device to render with (default: the discrete GPU).</summary>
     public const string GpuDevice = "VITASHARP_GPU_DEVICE";
