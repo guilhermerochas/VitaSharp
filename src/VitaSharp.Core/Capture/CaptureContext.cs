@@ -18,6 +18,10 @@ public static class CaptureContext
     /// finger went to), a line of context.txt; null: no on-screen controls.</summary>
     public static Func<string>? HostInputInfo { get; set; }
 
+    /// <summary>The front-end's thread placement (Android: which cores each hot thread is pinned to and how often it
+    /// moved), lines of context.txt (<see cref="CpuPlacementReport"/>); null: the front-end does not place threads.</summary>
+    public static Func<IReadOnlyList<string>>? HostCpuPlacement { get; set; }
+
     /// <summary>One line: where the player is now.</summary>
     public static string Where(Emulator emu)
     {
@@ -100,6 +104,15 @@ public static class CaptureContext
         foreach (string l in IoTiming.SummaryLines())
         {
             sb.AppendLine(l);
+        }
+
+        // the host threads' cores and moves (report.txt's "CPU placement" compares the start and the stop)
+        if (HostCpuPlacement?.Invoke() is { } placement)
+        {
+            foreach (string l in placement)
+            {
+                sb.AppendLine(l);
+            }
         }
 
         // the guest clock's time left out for late threads (Util/GuestClock.Lag.cs)

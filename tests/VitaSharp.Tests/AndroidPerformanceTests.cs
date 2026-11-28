@@ -134,7 +134,9 @@ public sealed class AndroidPerformanceTests : IDisposable
     [Fact]
     public void MainThreadMovesOnlyWhenAnotherIsClearlyBusier()
     {
-        var p = new ThreadPlacementPlanner(HelioG99());
+        // the raw CPU time rule (VITASHARP_ANDROID_PLACEMENT=raw); the default's sustained, capacity-scaled rule is
+        // covered by ThreadPlacementTests
+        var p = new ThreadPlacementPlanner(HelioG99(), policy: PlacementPolicy.Raw);
         Assert.Equal(10, p.Plan([Guest(10, 0.8), Guest(11, 0.7)]).MainTid);
         Assert.Equal(10, p.Plan([Guest(10, 0.7), Guest(11, 0.8)]).MainTid); // similar: keeps the current one
         Assert.Equal(11, p.Plan([Guest(10, 0.3), Guest(11, 0.9)]).MainTid);

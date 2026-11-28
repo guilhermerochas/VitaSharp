@@ -1,0 +1,101 @@
+using System.Globalization;
+
+namespace VitaSharp.Core.Capture;
+
+/// <summary>
+/// The host's thread placement in a "Gravar tudo" capture (Android: Mobile.Core Performance/ThreadPlacement.cs pins the
+/// hot threads to the fast cores). The front-end gives context.txt one line for the plan and one per placed thread
+/// (<see cref="CaptureContext.HostCpuPlacement"/>); report.txt's "CPU placement" shows, per thread, its cores at the
+/// stop and how many times it moved during the recording, so a placement that flaps between two threads shows without
+/// the phone.
+/// </summary>
+public static class CpuPlacementReport
+{
+    /// <summary>Prefix of a thread's line in context.txt.</summary>
+    public const string ThreadPrefix = "cpu-placement: ";
+
+    /// <summary>Prefix of the plan's line in context.txt.</summary>
+    public const string PlanPrefix = "cpu-placement-plan: ";
+
+    /// <summary>context.txt: the clusters ("0-5 @2.0GHz cap 382, ..."), the policy and the main thread's changes so far.</summary>
+    public static string PlanLine(string clusters, string policy, int mainChanges) =>
+        string.Create(CultureInfo.InvariantCulture, $"{PlanPrefix}{Clean(clusters)}|{Clean(policy)}|{mainChanges}");
+
+    /// <summary>context.txt: one thread, its cores now ("6-7"), its moves so far and its last load in fast-core units.</summary>
+    public static string ThreadLine(int tid, string name, string role, string cpus, int moves, bool main, double fastCoreLoad) =>
+        string.Create(CultureInfo.InvariantCulture, $"{ThreadPrefix}{tid}|{Clean(name)}|{Clean(role)}|{Clean(cpus)}|{moves}|{(main ? 1 : 0)}|{fastCoreLoad:0.00}");
+
+    private static string Clean(string text) => text.Replace('|', '/').Replace('\n', ' ');
+
+    /// <summary>report.txt's "CPU placement": the plan at the stop and each thread's cores and moves during the
+    /// recording (stop minus start); empty when the front-end does not place threads.</summary>
+    public static List<string> Section(List<string> ctxStart, List<string> ctxStop)
+    {
+        var lines = new List<string>();
+        string[]? planStop = LastFields(ctxStop, PlanPrefix);
+        if (planStop == null || planStop.Length < 3)
+        {
+            return lines;
+        }
+
+        string[]? planStart = LastFields(ctxStart, PlanPrefix);
+        int changesStop = ParseInt(planStop[2]);
+        int changesStart = planStart is { Length: >= 3 } ? ParseInt(planStart[2]) : 0;
+        lines.Add("CPU placement (host threads pinned by the front-end; cores at the stop, moves during the recording; Mobile.Core Performance/ThreadPlacement.cs):");
+        lines.Add($"  clusters {planStop[0]}; policy {planStop[1]}; main guest thread changes {changesStop - changesStart} during the recording ({changesStop} in the session)");
+
+        var startMoves = new Dictionary<string, int>();
+        foreach (string[] fields in AllFields(ctxStart, ThreadPrefix))
+        {
+            if (fields.Length >= 5)
+            {
+                startMoves[fields[0]] = ParseInt(fields[4]);
+            }
+        }
+
+        var rows = new List<(int Moves, string Line)>();
+        foreach (string[] fields in AllFields(ctxStop, ThreadPrefix))
+        {
+            if (fields.Length < 7)
+            {
+                continue;
+            }
+
+            int moves = ParseInt(fields[4]);
+            int during = moves - startMoves.GetValueOrDefault(fields[0]);
+            string main = fields[5] == "1" ? ", the main guest thread" : "";
+            rows.Add((during, $"  '{fields[1]}' (tid {fields[0]}, {fields[2]}{main}): cores {fields[3]}, load {fields[6]} of a fast core; moved {during} time(s) during the recording ({moves} in the session)"));
+        }
+
+        foreach ((int _, string line) in rows.OrderByDescending(r => r.Moves))
+        {
+            lines.Add(line);
+        }
+
+        return lines;
+    }
+
+    private static int ParseInt(string text) => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : 0;
+
+    private static string[]? LastFields(List<string> lines, string prefix)
+    {
+        string[]? last = null;
+        foreach (string[] fields in AllFields(lines, prefix))
+        {
+            last = fields;
+        }
+
+        return last;
+    }
+
+    private static IEnumerable<string[]> AllFields(List<string> lines, string prefix)
+    {
+        foreach (string line in lines)
+        {
+            if (line.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                yield return line[prefix.Length..].Split('|');
+            }
+        }
+    }
+}

@@ -347,6 +347,16 @@ public static class CaptureAnalyzer
             }
         }
 
+        List<string> placementLines = CpuPlacementReport.Section(ContextSection(dir, stop: false), ctxStop);
+        if (placementLines.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in placementLines)
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         List<string> fileLines = CaptureFileRecorder.ReportSection(dir);
         if (fileLines.Count > 0)
         {

@@ -496,6 +496,11 @@ public static class EnvVars
     /// while the hot threads leave at least half a fast core idle, as the shader workers do; default: the slow cores
     /// (Mobile.Core Performance/ThreadPlacement.cs).</summary>
     public const string AndroidHelpers = "VITASHARP_ANDROID_HELPERS";
+    /// <summary>Android, A/B: how the hot threads are placed (Mobile.Core Performance/ThreadPlacement.cs PlacementPolicy):
+    /// fit (the default: loads in fast-core units, the main thread changes only after a sustained difference), share (as
+    /// fit, busy guest threads beyond the fast cores on every core), system (the hot threads not pinned, the system
+    /// scheduler places them; ADPF and the helpers' placement stay), raw (the rule before 28/11/2026: raw CPU time).</summary>
+    public const string AndroidPlacement = "VITASHARP_ANDROID_PLACEMENT";
     /// <summary>Linux and Android: =0 leaves the background threads (speculative JIT precompile, spare shader workers,
     /// texture transcoders) at nice 0 instead of 5-10, to compare (Core Util/HostThreads.cs LowerCurrent).</summary>
     public const string BackgroundNice = "VITASHARP_BG_NICE";
