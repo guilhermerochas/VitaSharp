@@ -157,10 +157,15 @@ public sealed unsafe partial class Arm64Emitter
         /// back the cache when the pair is formed and touches the register file (before, every VLDR/VSTR S stored every
         /// dirty cache entry: Dead Space's matrix block wrote 36 S registers per iteration).</summary>
         SingleDirect = 16777216,
-        All = 33554431,
+        /// <summary>Guest accesses through one base register at small constant offsets (struct fields, LDM/STM, VLDR runs, stack
+        /// slots) share one host pointer: <c>add xP, x20, wBase, uxtw</c> once, then each access is one
+        /// <c>ldr/str [xP, #offset]</c>, instead of an <c>add</c> of the offset in 32 bits and a <c>[x20, wAddr, uxtw]</c>
+        /// access each (<see cref="FoldAddressOffsets"/>).</summary>
+        BaseOffset = 33554432,
+        All = 67108863,
     }
 
-    public static readonly string[] OptNames = ["pin", "backedge", "fuse", "pair", "vcache", "fpcr", "fpcheck", "dirty", "lit", "patch", "cond", "stub", "succ", "count", "fence", "group", "fpentry", "packed", "chain", "vlazy", "assoc", "scache", "guard", "rsb", "sdirect"];
+    public static readonly string[] OptNames = ["pin", "backedge", "fuse", "pair", "vcache", "fpcr", "fpcheck", "dirty", "lit", "patch", "cond", "stub", "succ", "count", "fence", "group", "fpentry", "packed", "chain", "vlazy", "assoc", "scache", "guard", "rsb", "sdirect", "abase"];
 
     /// <summary>Enabled optimisations (tests may change it; the trampoline's pinned-counter mode is fixed per runtime).</summary>
     public static A64Opt Opts = ParseOpts(Environment.GetEnvironmentVariable(Util.EnvVars.NativeA64NoOpt));
@@ -355,6 +360,12 @@ public sealed unsafe partial class Arm64Emitter
         _vlazy = _vcache && (opts & A64Opt.LazyVec) != 0;
         _scache = _vcache && (opts & A64Opt.SingleCache) != 0;
         _sdirect = _scache && (opts & A64Opt.SingleDirect) != 0;
+        if ((opts & A64Opt.BaseOffset) != 0 && !LogStores && Memory.GuestMemory.TopWraps)
+        {
+            // a store marking its own page needs its guest address: with a pointer that is one more add (no gain)
+            FoldAddressOffsets(ir, foldStores: !Memory.DirtyPages.Enabled || ((opts & A64Opt.GroupMarks) != 0 && !faultExits));
+        }
+
         if (_sdirect)
         {
             CountUses(ir);
@@ -919,8 +930,7 @@ public sealed unsafe partial class Arm64Emitter
             _cur = i;
             _vcBusy = 0;
             int r = Dst(0); // taken first: an eviction's store may use x16
-            int address = UseZ(x.A, X16);
-            _assembler.LdStReg(LsKind.LdrS, r, MemBase, address);
+            GuestAccess(LsKind.LdrS, r, x);
             Put((int)y.Imm - s_offD, r, 4);
             return true;
         }
@@ -936,9 +946,8 @@ public sealed unsafe partial class Arm64Emitter
 
             _cur = i + 1; // the store's dirty mark (PlanMarks)
             _vcUse[cached] = ++_vcClock;
-            int address = UseZ(y.A, X16);
-            _assembler.LdStReg(LsKind.StrS, VcFirst + cached, MemBase, address);
-            MarkPlanned(y.A);
+            GuestAccess(LsKind.StrS, VcFirst + cached, y);
+            MarkPlanned(y);
             return true;
         }
 
@@ -1022,7 +1031,7 @@ public sealed unsafe partial class Arm64Emitter
         or IrOp.Bswap or IrOp.Rev16 or IrOp.RevSh or IrOp.Rbit or IrOp.SExt8 or IrOp.SExt16 or IrOp.ZExt8 or IrOp.ZExt16
         or IrOp.Bit or IrOp.UDiv or IrOp.SDiv or IrOp.UMulL or IrOp.SMulL or IrOp.Load8 or IrOp.Load8S or IrOp.Load16
         or IrOp.Load16S or IrOp.Load32 or IrOp.Store8 or IrOp.Store16 or IrOp.Store32 or IrOp.LoadD or IrOp.StoreD
-        or IrOp.Fence or IrOp.CondBranch or IrOp.BranchIf or IrOp.PageMapped;
+        or IrOp.Fence or IrOp.CondBranch or IrOp.BranchIf or IrOp.PageMapped or IrOp.HostAddress;
 
     private void ForgetHostFlags()
     {
@@ -1336,7 +1345,6 @@ public sealed unsafe partial class Arm64Emitter
             case IrOp.Load16S:
             case IrOp.Load32:
             {
-                int ad = UseZ(x.A, X16);
                 int d = Def(x.D, X0);
                 LsKind k = x.Op switch
                 {
@@ -1346,7 +1354,7 @@ public sealed unsafe partial class Arm64Emitter
                     IrOp.Load16S => LsKind.Ldrsh,
                     _ => LsKind.LdrW,
                 };
-                assembler.LdStReg(k, d, MemBase, ad);
+                GuestAccess(k, d, x);
                 Commit(x.D, d);
                 return;
             }
@@ -1359,16 +1367,28 @@ public sealed unsafe partial class Arm64Emitter
                     EmitStoreLog(x);
                 }
 
-                int ad = UseZ(x.A, X16);
                 int v = UseStored(x.B, X17);
                 LsKind k = x.Op == IrOp.Store8 ? LsKind.Strb : x.Op == IrOp.Store16 ? LsKind.Strh : LsKind.StrW;
-                assembler.LdStReg(k, v, MemBase, ad);
-                MarkPlanned(x.A);
+                GuestAccess(k, v, x);
+                MarkPlanned(x);
                 return;
             }
             case IrOp.Fence:
                 assembler.DmbIsh();
                 return;
+            case IrOp.HostAddress:
+            {
+                // x20 + the 32-bit guest base: the pointer of a group of base + offset accesses (A64Opt.BaseOffset)
+                int guest = UseZ(x.A, X16);
+                int d = Def(x.D, X16);
+                assembler.AddExt(d, MemBase, guest, Extend.Uxtw);
+                if (!InReg(x.D, out _))
+                {
+                    assembler.StrX(d, SP, SlotOff(x.D));
+                }
+
+                return;
+            }
             case IrOp.PageMapped:
             {
                 // the mapping-table byte of the page (DataAborts), below the dirty table
@@ -1394,14 +1414,12 @@ public sealed unsafe partial class Arm64Emitter
                     // eviction's store may use x16
                     _vcBusy = 0;
                     int r = Dst(0);
-                    int address = UseZ(x.A, X16);
-                    assembler.LdStReg(LsKind.LdrD, r, MemBase, address);
+                    GuestAccess(LsKind.LdrD, r, x);
                     Put((int)x.Imm - s_offD, r, 8);
                     return;
                 }
 
-                int ad = UseZ(x.A, X16);
-                assembler.LdStReg(LsKind.LdrX, X0, MemBase, ad);
+                GuestAccess(LsKind.LdrX, X0, x);
                 assembler.StrX(X0, State, (int)x.Imm);
                 StateWritten((int)x.Imm, 8);
                 return;
@@ -1414,19 +1432,18 @@ public sealed unsafe partial class Arm64Emitter
                     VcFlushOverlap((int)x.Imm - s_offD, 8); // before the address: a flush may use x16
                 }
 
-                int ad = UseZ(x.A, X16);
                 if (cached >= 0)
                 {
                     // VSTR Dd from its cache register (A64Opt.SingleCache)
                     _vcUse[cached] = ++_vcClock;
-                    assembler.LdStReg(LsKind.StrD, VcFirst + cached, MemBase, ad);
-                    MarkPlanned(x.A);
+                    GuestAccess(LsKind.StrD, VcFirst + cached, x);
+                    MarkPlanned(x);
                     return;
                 }
 
                 assembler.LdrX(X0, State, (int)x.Imm);
-                assembler.LdStReg(LsKind.StrX, X0, MemBase, ad);
-                MarkPlanned(x.A);
+                GuestAccess(LsKind.StrX, X0, x);
+                MarkPlanned(x);
                 return;
             }
             case IrOp.LdrEx:
@@ -2381,6 +2398,230 @@ public sealed unsafe partial class Arm64Emitter
     }
 
 
+    // ------------------------------------------------------------------ base + offset accesses (A64Opt.BaseOffset)
+
+    /// <summary><see cref="IrInst.Imm3"/> of a guest access whose A is a <see cref="IrOp.HostAddress"/> pointer and whose
+    /// offset from it is <see cref="IrInst.Imm2"/> (<see cref="FoldAddressOffsets"/>).</summary>
+    internal const uint FoldedAddress = 1;
+
+    /// <summary>Largest offset folded into an access: below a page, so the host access stays inside the reservation's
+    /// slack above guest address 0xFFFFFFFF (<see cref="Memory.GuestMemory.ReserveSize"/>) and a group's dirty mark is
+    /// one ADD or SUB immediate from its base.</summary>
+    internal const uint MaxFoldedOffset = 4095;
+
+    private int[] _foldUses = new int[256], _foldMemUses = new int[256], _foldFirst = new int[256], _foldCount = new int[256];
+    private int[] _foldBase = new int[256];
+    private uint[] _foldOffset = new uint[256];
+    private readonly Dictionary<int, int> _foldOpen = new();
+
+    private static bool IsFoldableAccess(IrOp op) => op is IrOp.Load8 or IrOp.Load8S or IrOp.Load16 or IrOp.Load16S or IrOp.Load32
+        or IrOp.Store8 or IrOp.Store16 or IrOp.Store32 or IrOp.LoadD or IrOp.StoreD;
+
+    private static bool IsStore(IrOp op) => op is IrOp.Store8 or IrOp.Store16 or IrOp.Store32 or IrOp.StoreD;
+
+    private static bool IsFoldedAccess(in IrInst x) => x.Imm3 == FoldedAddress && IsFoldableAccess(x.Op);
+
+    /// <summary>Whether [Xn, #offset] encodes for every lowering of access <paramref name="op"/> (the S and D register
+    /// forms of the SIMD register cache scale like the W and X ones).</summary>
+    private static bool FoldedOffsetFits(IrOp op, uint offset)
+    {
+        LsKind kind = op switch
+        {
+            IrOp.Load8 => LsKind.Ldrb,
+            IrOp.Load8S => LsKind.Ldrsb,
+            IrOp.Store8 => LsKind.Strb,
+            IrOp.Load16 => LsKind.Ldrh,
+            IrOp.Load16S => LsKind.Ldrsh,
+            IrOp.Store16 => LsKind.Strh,
+            IrOp.Load32 => LsKind.LdrW,
+            IrOp.Store32 => LsKind.StrW,
+            _ => LsKind.LdrX,
+        };
+        return Arm64Assembler.FitsOffset(kind, (int)offset);
+    }
+
+    /// <summary>
+    /// <see cref="A64Opt.BaseOffset"/>: in straight-line code, two or more guest accesses whose addresses are one base temp
+    /// plus constants of 0..<see cref="MaxFoldedOffset"/> (the frontend's <c>Add</c> of an immediate offset, used only as
+    /// those addresses) share one host pointer: the first add becomes <see cref="IrOp.HostAddress"/> of the base (x20 plus
+    /// the base zero-extended), the others go away, and each access takes the pointer and its offset in the host
+    /// addressing mode. Dynarmic's A32 backend and ARMeilleure compute every 32-bit guest address with its own add before
+    /// the fastmem access; the shared pointer is what their A64 guests get for free (an LDM of four registers: 4 accesses
+    /// and 1 add instead of 4 and 3). The host address is base + offset without the 32-bit wrap, which stays exact: an
+    /// access that crosses 4 GiB lands in the slack above the top page, a view of guest address 0
+    /// (<see cref="Memory.GuestMemory.LowAliasBytes"/>; off when a space has none, <see cref="Memory.GuestMemory.TopWraps"/>).
+    /// A store keeps the guest base in C for its dirty mark (<see cref="PlanMarks"/>, <see cref="MarkPlanned"/>); with
+    /// <paramref name="foldStores"/> false (each store marks its own page: no grouped marks) only loads are folded.
+    /// </summary>
+    private void FoldAddressOffsets(IrBlock ir, bool foldStores)
+    {
+        Span<IrInst> insts = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ir.Insts);
+        int n = ir.TempCount;
+        if (_foldUses.Length < n)
+        {
+            int size = Math.Max(n, _foldUses.Length * 2);
+            _foldUses = new int[size];
+            _foldMemUses = new int[size];
+            _foldFirst = new int[size];
+            _foldCount = new int[size];
+            _foldBase = new int[size];
+            _foldOffset = new uint[size];
+        }
+
+        Array.Clear(_foldUses, 0, n);
+        Array.Clear(_foldMemUses, 0, n);
+        Array.Fill(_foldFirst, -1, 0, n);
+        Array.Clear(_foldCount, 0, n);
+        // uses of every temp, and how many of them are the address of a foldable access
+        foreach (ref readonly IrInst x in insts)
+        {
+            CountFoldUse(x.A);
+            CountFoldUse(x.B);
+            CountFoldUse(x.C);
+            CountFoldUse(x.E);
+            if (IsFoldableAccess(x.Op) && x.A >= 0 && !IsFoldedAccess(x) && (foldStores || !IsStore(x.Op)))
+            {
+                _foldMemUses[x.A]++;
+            }
+        }
+
+        // candidates (an add of a small constant used only as access addresses, each able to encode it), grouped by base
+        // within straight-line code: _foldFirst[t] = the group's first candidate, which becomes the pointer
+        _foldOpen.Clear();
+        int grouped = 0;
+        for (int i = 0; i < insts.Length; i++)
+        {
+            ref readonly IrInst x = ref insts[i];
+            if (x.Op == IrOp.BranchIf && x.Imm is IrBuilder.FaultExitBranch or IrBuilder.GuardBranch)
+            {
+                // an exit only an abort enters: the code after its label still follows the code before the branch
+                i = SkipToLabel(insts, i);
+                continue;
+            }
+
+            if (x.Op is IrOp.Label or IrOp.CondBranch or IrOp.BranchIf or IrOp.ExitStatic or IrOp.ExitDynamic)
+            {
+                _foldOpen.Clear();
+                continue;
+            }
+
+            if (x.Op == IrOp.Add && x.D >= 0 && x.A >= 0 && !IsConst(x.A, out _) && IsConst(x.B, out uint offset)
+                && offset <= MaxFoldedOffset && _foldUses[x.D] > 0 && _foldUses[x.D] == _foldMemUses[x.D]
+                && AccessesFit(insts, i, x.D, offset))
+            {
+                _foldOffset[x.D] = offset;
+                _foldBase[x.D] = x.A;
+                if (_foldOpen.TryGetValue(x.A, out int first))
+                {
+                    _foldFirst[x.D] = first;
+                    _foldCount[first]++;
+                    grouped++;
+                }
+                else
+                {
+                    _foldOpen[x.A] = x.D;
+                    _foldFirst[x.D] = x.D;
+                    _foldCount[x.D] = 1;
+                }
+            }
+        }
+
+        if (grouped == 0)
+        {
+            return;
+        }
+
+        foreach (ref IrInst x in insts)
+        {
+            if (x.Op == IrOp.Add && x.D >= 0 && InFoldGroup(x.D))
+            {
+                x = x.D == _foldFirst[x.D] ? new IrInst(IrOp.HostAddress) { D = x.D, A = x.A } : new IrInst(IrOp.Nop);
+                continue;
+            }
+
+            if (IsFoldableAccess(x.Op) && x.A >= 0 && !IsFoldedAccess(x) && InFoldGroup(x.A))
+            {
+                int address = x.A;
+                x.A = _foldFirst[address];
+                x.Imm2 = _foldOffset[address];
+                x.Imm3 = FoldedAddress;
+                if (IsStore(x.Op))
+                {
+                    x.C = _foldBase[address];
+                }
+            }
+        }
+    }
+
+    /// <summary>Whether candidate <paramref name="t"/> belongs to a group of two or more (a lone access keeps its add:
+    /// a shared pointer would save nothing, and cost a store's dirty mark an add).</summary>
+    private bool InFoldGroup(int t) => _foldFirst[t] >= 0 && _foldCount[_foldFirst[t]] >= 2;
+
+    private void CountFoldUse(int t)
+    {
+        if (t >= 0)
+        {
+            _foldUses[t]++;
+        }
+    }
+
+    /// <summary>Whether every access through address temp <paramref name="t"/> (defined at <paramref name="at"/>) can
+    /// encode <paramref name="offset"/>.</summary>
+    private bool AccessesFit(Span<IrInst> insts, int at, int t, uint offset)
+    {
+        int left = _foldMemUses[t];
+        for (int i = at + 1; i < insts.Length && left > 0; i++)
+        {
+            if (IsFoldableAccess(insts[i].Op) && insts[i].A == t)
+            {
+                if (!FoldedOffsetFits(insts[i].Op, offset))
+                {
+                    return false;
+                }
+
+                left--;
+            }
+        }
+        return true;
+    }
+
+    private static int SkipToLabel(Span<IrInst> insts, int i)
+    {
+        int end = i + 1;
+        while (insts[end].Op != IrOp.Label || insts[end].Imm != insts[i].Imm2)
+        {
+            end++;
+        }
+
+        return end;
+    }
+
+    /// <summary>The host pointer in temp <paramref name="t"/> (a <see cref="IrOp.HostAddress"/>): its register, or
+    /// <paramref name="scratch"/> loaded from its spill slot (all 64 bits).</summary>
+    private int UsePointer(int t, int scratch)
+    {
+        if (InReg(t, out int r))
+        {
+            return r;
+        }
+
+        _assembler.LdrX(scratch, SP, SlotOff(t));
+        return scratch;
+    }
+
+    /// <summary>The load or store <paramref name="kind"/> of register <paramref name="rt"/> at the guest address of access
+    /// <paramref name="x"/>: [x20, wAddr, uxtw], or [xPointer, #offset] for a folded access (address scratch x16).</summary>
+    private void GuestAccess(LsKind kind, int rt, in IrInst x)
+    {
+        if (IsFoldedAccess(x))
+        {
+            _assembler.LdSt(kind, rt, UsePointer(x.A, X16), (int)x.Imm2);
+            return;
+        }
+
+        _assembler.LdStReg(kind, rt, MemBase, UseZ(x.A, X16));
+    }
+
     // ------------------------------------------------------------------ dirty pages / store log
 
     /// <summary>Marks the page of the guest address in temp t as written (after the store); clobbers x0, x16, x17.</summary>
@@ -2453,13 +2694,18 @@ public sealed unsafe partial class Arm64Emitter
                 case IrOp.Store32:
                 case IrOp.StoreD:
                 {
-                    if (IsConst(x.A, out _))
+                    int address = IsFoldedAccess(x) ? x.C : x.A;
+                    if (IsConst(address, out _))
                     {
                         Close();
                         break;
                     }
-                    int b = _addrBase[x.A] >= 0 ? _addrBase[x.A] : x.A;
-                    uint off = _addrBase[x.A] >= 0 ? _addrOff[x.A] : 0;
+                    int b = _addrBase[address] >= 0 ? _addrBase[address] : address;
+                    uint off = _addrBase[address] >= 0 ? _addrOff[address] : 0;
+                    if (IsFoldedAccess(x))
+                    {
+                        off += x.Imm2; // both below 0x8000_0000
+                    }
                     uint size = x.Op switch
                     {
                         IrOp.Store8 => 1u,
@@ -2492,6 +2738,7 @@ public sealed unsafe partial class Arm64Emitter
                 case IrOp.Load32:
                 case IrOp.LoadD:
                 case IrOp.Nop:
+                case IrOp.HostAddress:
                 case IrOp.GetReg:
                 case IrOp.GetFlag:
                 case IrOp.LoadState:
@@ -2543,8 +2790,8 @@ public sealed unsafe partial class Arm64Emitter
     private int[] _addrBase = new int[256];
     private uint[] _addrOff = new uint[256];
 
-    /// <summary>The dirty mark of a guest store as planned by <see cref="PlanMarks"/>.</summary>
-    private void MarkPlanned(int t)
+    /// <summary>The dirty mark of guest store <paramref name="x"/> as planned by <see cref="PlanMarks"/>.</summary>
+    private void MarkPlanned(in IrInst x)
     {
         int plan = _markPlan[_cur];
         if (plan < 0 || !Memory.DirtyPages.Enabled)
@@ -2552,12 +2799,36 @@ public sealed unsafe partial class Arm64Emitter
             return;
         }
 
-        if (plan == 0)
+        if (IsFoldedAccess(x))
         {
-            MarkDirty(t);
+            // the guest base (C) plus the store's offset minus the plan's: the group's lowest address
+            int delta = (int)x.Imm2 - plan;
+            int guestBase = Use(x.C, X0);
+            if (delta == 0)
+            {
+                MarkDirtyReg(guestBase);
+                return;
+            }
+
+            if (delta > 0)
+            {
+                _assembler.AddImm(X16, guestBase, (uint)delta);
+            }
+            else
+            {
+                _assembler.SubImm(X16, guestBase, (uint)-delta);
+            }
+
+            MarkDirtyReg(X16);
             return;
         }
-        int r = Use(t, X0);
+
+        if (plan == 0)
+        {
+            MarkDirty(x.A);
+            return;
+        }
+        int r = Use(x.A, X0);
         _assembler.SubImm(X16, r, (uint)plan);
         MarkDirtyReg(X16);
     }

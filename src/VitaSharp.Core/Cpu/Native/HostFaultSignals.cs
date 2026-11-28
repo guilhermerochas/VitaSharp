@@ -179,12 +179,13 @@ public static unsafe partial class HostFaultSignals
         a.LdrX(X7, X6, 0);
         a.AddImm(X6, X6, 8, x: true);
         a.Sub(X8, X3, X7, x: true);
-        a.MovImm64(X10, 1UL << 32);
+        a.MovImm64(X10, GuestMemory.ReserveSize);
         a.Cmp(X8, X10, x: true);
         a.BCond(Cond.LO, found);
         a.SubImm(X5, X5, 1, x: true);
         a.B(loop);
         a.Bind(found);
+        a.Mov(X8, X8);                          // the guest address: the slack above 4 GiB is page 0 again (GuestMemory.LowAliasBytes)
         // the page's mapping-table byte (the table sits below guest address 0)
         a.LsrImm(X11, X8, 12, x: true);
         a.LdrLit(X12, mappedTableOffset);
@@ -292,7 +293,7 @@ public static unsafe partial class HostFaultSignals
         a.mov(r10, __qword_ptr[rdx + GregRip]);   // the faulting rip
         a.mov(rcx, __qword_ptr[r9 + WindowCount]);
         a.lea(r8, __qword_ptr[r9 + Windows]);
-        a.mov(r12, 1UL << 32);
+        a.mov(r12, GuestMemory.ReserveSize);
         a.Label(ref loop);
         a.test(rcx, rcx);
         a.jz(chain);
@@ -305,6 +306,7 @@ public static unsafe partial class HostFaultSignals
         a.dec(rcx);
         a.jmp(loop);
         a.Label(ref found);
+        a.mov(ebx, ebx);                          // the guest address: the slack above 4 GiB is page 0 again
         a.mov(r13, rbx);
         a.shr(r13, 12);
         a.mov(r14, r11);

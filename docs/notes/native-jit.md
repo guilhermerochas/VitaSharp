@@ -101,6 +101,50 @@ context's `data aborts:` line says which way a run found them.
   x86-64 handler through a System V thunk on Windows). Only a device / Linux host runs the install, the chaining to the
   real runtime handler, the `mprotect` path and the default action. Tests: `NativeJitTests.DataAbortMatrix` (the same 23
 forms with guards and with host faults, the fault counter, a freed shared page in both modes and a host read of it).
+## perf/jitmem1 (2026-11-28): one host pointer for accesses through one base register (`abase`)
+
+Every guest access with an immediate offset was an `add w, wBase, #off` (the 32-bit guest address, with wrap) and an
+`ldr/str [x20, w, uxtw]`: two host instructions per access, and in the matrix block of Dead Space's busiest thread 30
+of its 120 instructions were its 16 loads. Dynarmic's A32 backend and ARMeilleure do the same (an add per address,
+then the fastmem access); only their A64 guests fold the offset into the host addressing mode, because a 64-bit guest
+address cannot wrap.
+
+`abase` (`A64Opt.BaseOffset`, `Arm64Emitter.FoldAddressOffsets`, ARM64 only): in straight-line code (a group ends at a
+label, a branch or an exit; the out-of-line data abort exits and guard exits do not end it), two or more accesses whose
+addresses are one base temp plus constants of 0..4095, where each `Add` is used only as access addresses and every
+access can encode its offset, share one host pointer: the first `Add` becomes `HostAddress` (`add xP, x20, wBase,
+uxtw`), the others go away, and each access is one `ldr/str [xP, #off]` (`ldur/stur` for an unaligned offset below 256;
+an unaligned offset above that keeps its add). The pointer is an ordinary temp of the register allocator, spilled with
+all 64 bits. A store keeps the guest base as an operand, so its dirty mark (grouped or not, `PlanMarks`) is computed
+from the base plus its offset. A lone access keeps its add (no gain, and a store's mark would need one more add).
+Negative offsets are never folded: below guest address 0 are the dirty and mapping tables.
+
+Semantics (exact): the host address is base + offset without the 32-bit wrap, so an access whose base + offset crosses
+4 GiB lands in the reservation's 64 KiB slack above the top page. That slack is now a second view of the space's first
+64 KiB (`GuestMemory.LowAliasBytes`: one shared memory per space, mapped at guest address 0 and at 4 GiB; 64 KiB is the
+Windows allocation granularity and a multiple of 4 and 16 KB host pages), so the access reads and writes guest address
+0, 1, ... exactly as the wrap does, with no check per access. This also made exact what was already inexact before: a
+word at 0xFFFFFFFE, a doubleword at 0xFFFFFFFC or a 16-byte NEON access at 0xFFFFFFF8 (host accessors, the interpreter
+and both JIT backends) used to read and write slack of their own. With host fault data aborts the alias pages are
+protected together with guest pages 0-15 (`ArmHostFaults`, `TolerateFault`), and the fault handlers (the Windows filter,
+the Linux/Android ARM64 and x86-64 signal handlers, `HostFaultAborts.Classify`) take faults in the slack as faults on the
+wrapped guest address. A reused space clears its low view. A space without views (one shared address space) has plain
+slack: `GuestMemory.TopWraps` is false and `abase` stays off.
+
+`Arm64CodeQualityTable`, all on, host instructions per iteration (static words), before (`all -abase`) -> after:
+vfp mat4 vec4 120.2 (156) -> 101.2 (140), -16%; thumb memcpy (LDMIA/STMIA) 52.2 (84) -> 47.2 (80), -10%; arm struct
+(new row: 3 loads and 2 stores of struct fields) 46.2 (76) -> 42.2 (72), -9%; thumb push pop (new row) 56.2 (88) ->
+51.2 (84), -9%; arm sum, cmp loop, max, bytecopy, neon mla, 2 callouts, vfp dot, vfp single unchanged (one access per
+base, or post-indexed). Next steps (not done): LDP/STP for adjacent accesses of a group (LDM/STM, PUSH/POP, LDRD), and
+x64 (desktop): code unchanged; the pass runs only in the ARM64 emitter (x64 accesses are `[r15 + rax]` after a 32-bit add,
+and could take the offset as a displacement the same way). Tests: `Arm64BaseOffsetMatchesInterpreter` (random blocks of
+LDR/STR/B/H/SB/SH, LDRD/STRD, LDM/STM IA/DB, VLDR/VSTR S/D through r0, r8 and sp, both signs, unaligned, write-back,
+conditional, bases moved between accesses, bases in the top and bottom pages so that addresses cross 4 GiB both ways;
+abase x group marks against the interpreter: registers, memory, the edge pages and dirty marks),
+`AccessesPastTheTopWrapToAddressZero` (host accessors, interpreter and ARM64 code at the top: fails without the view),
+`Arm64CodeQualityTable` asserts that
+`abase` shortens the four blocks above. Device A/B: `VITASHARP_NATIVE_A64_NOOPT=abase`.
+
 ## perf/jitvfp1 (2026-11-28): VLDR/VSTR S straight to the SIMD register cache (`sdirect`)
 
 Dead Space's busiest thread spends ~10% of its generated-code time in one block: a 4x4 matrix times a vec4 in scalar

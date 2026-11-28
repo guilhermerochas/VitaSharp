@@ -35,7 +35,21 @@ public enum MemoryRegion
 public sealed unsafe partial class GuestMemory : IDisposable
 {
     public const uint PageSize = 0x1000;
-    internal const ulong ReserveSize = 0x1_0001_0000; // 4 GiB + slack so 16-byte accesses at the top don't fault
+    internal const ulong ReserveSize = 0x1_0000_0000 + LowAliasBytes; // 4 GiB + the slack above the top
+
+    /// <summary>
+    /// Size of the slack above guest address 0xFFFFFFFF, which is a second view of the space's first guest bytes: an access
+    /// that runs past the top (a 16-byte NEON load at 0xFFFFFFF8, a word at 0xFFFFFFFE, or a base + offset access of the
+    /// ARM64 backend's shared pointer, <see cref="Cpu.Native.Arm64Emitter.A64Opt.BaseOffset"/>) reads and writes guest
+    /// addresses 0, 1, ... as the console's 32-bit address wrap does, with no check per access. 64 KiB: the Windows
+    /// allocation granularity and a multiple of every host page size (4 and 16 KB). Spaces without views (one shared
+    /// space) have plain slack instead (<see cref="TopWraps"/> false).
+    /// </summary>
+    internal const ulong LowAliasBytes = 0x1_0000;
+
+    /// <summary>Every address space maps its slack above 4 GiB as a view of its first <see cref="LowAliasBytes"/>, so an
+    /// access past the top wraps to guest address 0 (false until a space exists, and once one has no views).</summary>
+    public static bool TopWraps { get; private set; }
     /// <summary>
     /// The page dirty table (<see cref="DirtyPages"/>) sits right below guest address 0, inside the same reservation,
     /// so native code reaches it from the guest base register with a 32-bit displacement.
@@ -155,19 +169,30 @@ public sealed unsafe partial class GuestMemory : IDisposable
     private AddressSpace? NewSpace(bool views)
     {
         nuint total = unchecked((nuint)(ReserveSize + MappedTableOffset));
+        nint lowMemory = 0;
         byte* reservation;
         bool lazy;
         (nint, nuint, bool)[] parts;
         if (views)
         {
+            // the space's own first 64 KiB, mapped at guest address 0 and again in the slack above 4 GiB
+            lowMemory = HostVirtualMemory.CreateSharedMemory(LowAliasBytes, "low");
+            if (lowMemory == 0)
+            {
+                return null;
+            }
+
             ReadOnlySpan<HostVirtualMemory.View> v =
             [
+                new((nuint)MappedTableOffset, (nuint)LowAliasBytes, lowMemory),
                 new((nuint)(MappedTableOffset + KernelStart), KernelEnd - KernelStart, _kernelMemory),
                 new((nuint)(MappedTableOffset + CdramStart), CdramEnd - CdramStart, _cdramMemory),
+                new(unchecked((nuint)(MappedTableOffset + 0x1_0000_0000)), (nuint)LowAliasBytes, lowMemory),
             ];
             reservation = HostVirtualMemory.ReserveWithViews(total, v, out lazy, out parts);
             if (reservation == null)
             {
+                HostVirtualMemory.ReleaseSharedMemory(lowMemory);
                 return null;
             }
         }
@@ -184,7 +209,8 @@ public sealed unsafe partial class GuestMemory : IDisposable
             Cpu.Native.HostFaultAborts.KeepInFront(); // data abort faults are seen before this space's lazy commit
         }
 
-        var space = new AddressSpace(@base, parts, views);
+        var space = new AddressSpace(@base, parts, views) { _lowMemory = lowMemory };
+        TopWraps = lowMemory != 0 && (_spaces.Count == 0 || TopWraps);
         Cpu.Native.HostFaultAborts.AddWindow(@base); // the host fault handler checks this window (Linux, Android)
         CopySharedMapping(space);
         _spaces.Add(space);
@@ -208,6 +234,7 @@ public sealed unsafe partial class GuestMemory : IDisposable
             if (_idle.TryPop(out AddressSpace? addressSpace))
             {
                 addressSpace.Renew();
+                ClearLowPages(addressSpace);
             }
             else
             {
@@ -218,6 +245,46 @@ public sealed unsafe partial class GuestMemory : IDisposable
             addressSpace.Label = label;
             Log.Info($"Guest memory: {addressSpace} created");
             return addressSpace;
+        }
+    }
+
+    /// <summary>A reused space's first <see cref="LowAliasBytes"/> (no block holds them; a stray access of the last process
+    /// may have written them) read zero again, as a fresh space's do.</summary>
+    private static void ClearLowPages(AddressSpace space)
+    {
+        if (space._lowMemory == 0)
+        {
+            return;
+        }
+
+        bool armed = space._hostFaults;
+        if (armed)
+        {
+            SetLowAccess(space, accessible: true);
+        }
+
+        if (!HostVirtualMemory.ZeroSharedPages(space._lowMemory, 0, space.Base, (nuint)LowAliasBytes))
+        {
+            new Span<byte>(space.Base, (int)LowAliasBytes).Clear();
+        }
+
+        if (armed)
+        {
+            SetLowAccess(space, accessible: false);
+        }
+    }
+
+    /// <summary>The low view's pages no block maps (all of them), at guest address 0 and in the slack above 4 GiB.</summary>
+    private static void SetLowAccess(AddressSpace space, bool accessible)
+    {
+        byte* table = MappedTable(space.Base);
+        for (uint page = 0; page < LowAliasBytes / PageSize; page++)
+        {
+            if (accessible || table[page] == 0)
+            {
+                HostVirtualMemory.ProtectCommitted(space.Base + (ulong)page * PageSize, PageSize, accessible);
+                HostVirtualMemory.ProtectCommitted(space.Base + 0x1_0000_0000 + (ulong)page * PageSize, PageSize, accessible);
+            }
         }
     }
 
@@ -925,8 +992,8 @@ public sealed unsafe partial class GuestMemory : IDisposable
                 }
 
                 uint end = page + 1;
-                bool shared = InSharedRegion(page << 12);
-                while (end < Pages && table[end] == 0 && InSharedRegion(end << 12) == shared)
+                bool shared = InView(space, page);
+                while (end < Pages && table[end] == 0 && InView(space, end) == shared)
                 {
                     end++;
                 }
@@ -936,6 +1003,10 @@ public sealed unsafe partial class GuestMemory : IDisposable
                 if (shared && space.HasSharedViews)
                 {
                     HostVirtualMemory.ProtectCommitted(host, size, accessible: false);
+                    if (InLowView(space, page))
+                    {
+                        HostVirtualMemory.ProtectCommitted(host + 0x1_0000_0000, size, accessible: false); // its alias above 4 GiB
+                    }
                 }
                 else
                 {
@@ -950,6 +1021,12 @@ public sealed unsafe partial class GuestMemory : IDisposable
             }
         }
     }
+
+    /// <summary>Whether guest page <paramref name="page"/> of <paramref name="space"/> is in a view (the shared regions, the
+    /// low view): it cannot be decommitted, only protected.</summary>
+    private static bool InView(AddressSpace space, uint page) => InSharedRegion(page << 12) || InLowView(space, page);
+
+    private static bool InLowView(AddressSpace space, uint page) => space._lowMemory != 0 && page < LowAliasBytes / PageSize;
 
     /// <summary>POSIX host faults: the pages of [<paramref name="addr"/>, + <paramref name="size"/>) no block maps in
     /// <paramref name="space"/> become inaccessible. Called under the lock.</summary>
@@ -1080,10 +1157,15 @@ public sealed unsafe partial class GuestMemory : IDisposable
             *entry = PageTolerated;
         }
 
-        if (!OperatingSystem.IsWindows() || (InSharedRegion(addr) && Instance is { SeparateSpaces: true }))
+        bool low = addr < LowAliasBytes && TopWraps;
+        if (!OperatingSystem.IsWindows() || ((InSharedRegion(addr) || low) && Instance is { SeparateSpaces: true }))
         {
             // a view kept inaccessible (host fault data aborts): the page is let through in this space
             HostVirtualMemory.ProtectCommitted(spaceBase + (addr & ~(PageSize - 1)), PageSize, accessible: true);
+            if (low)
+            {
+                HostVirtualMemory.ProtectCommitted(spaceBase + 0x1_0000_0000 + (addr & ~(PageSize - 1)), PageSize, accessible: true);
+            }
         }
     }
 
@@ -1147,6 +1229,7 @@ public sealed unsafe partial class GuestMemory : IDisposable
             foreach (AddressSpace addressSpace in _spaces)
             {
                 HostVirtualMemory.ReleaseWithViews(addressSpace._parts);
+                HostVirtualMemory.ReleaseSharedMemory(addressSpace._lowMemory);
             }
 
             _spaces.Clear();

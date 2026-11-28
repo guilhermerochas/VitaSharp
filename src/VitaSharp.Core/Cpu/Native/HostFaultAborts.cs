@@ -265,7 +265,7 @@ public static unsafe partial class HostFaultAborts
     {
         address = status = 0;
         ulong offset = faultAddress - (ulong)guestBase;
-        if (offset > uint.MaxValue)
+        if (offset >= GuestMemory.ReserveSize)
         {
             return 0;
         }
@@ -276,7 +276,7 @@ public static unsafe partial class HostFaultAborts
             return 0;
         }
 
-        address = (uint)offset;
+        address = (uint)offset; // the slack above 4 GiB is page 0 again (GuestMemory.LowAliasBytes)
         byte* table = GuestMemory.MappedTable(guestBase);
         if (table[address >> 12] != 0 && (address & 0xFFF) >= 0x1000 - 16 && address < 0xFFFF_F000 && table[(address >> 12) + 1] == 0)
         {
