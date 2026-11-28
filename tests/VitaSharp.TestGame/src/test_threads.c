@@ -688,11 +688,12 @@ static void check_delay_lateness(const char *name, SceUInt delayUs)
 /*
  * Four 1 ms delays in a row, as a mixer round of a pthread-embedded port does (its sem_destroy sleeps 1 ms per job
  * semaphore): threadmgr ends each one on its microsecond timer, so the four cost about 4 ms of the 11 ms period.
- * A host timer that fires half a millisecond late (Windows' high-resolution timer) made them 6 ms or more. The
+ * A host timer that fires half a millisecond late (Windows' high-resolution timer) made them 4.5-4.6 ms (each delay
+ * starts where the last one should have ended, so the lateness does not add up four times). The
  * median of the rounds decides (a preemption on a busy host reaches only the slowest rounds).
  */
 #define DELAY_ROUNDS 25
-#define DELAY_ROUND_SLACK_US 1000
+#define DELAY_ROUND_SLACK_US 400
 
 static void check_delay_round(void)
 {
