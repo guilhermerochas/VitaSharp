@@ -299,6 +299,8 @@ public static class EnvVars
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";
     public const string NativeValidate = "VITASHARP_NATIVE_VALIDATE";
     public const string NativeVerify = "VITASHARP_NATIVE_VERIFY";
+    /// <summary>=1 (A/B): background code precompilation at the host's idle priority (Util/HostThreads.IdleCurrent), below every guest thread.</summary>
+    public const string PrecompileIdle = "VITASHARP_PRECOMPILE_IDLE";
     public const string PeekEnd = "VITASHARP_PEEK_END";
     /// <summary>=1: the end-of-run report lists every HLE function called, of every process (not only the 40 busiest),
     /// as "hle-call PROCESS COUNT NAME" lines (proves which HLE paths a run exercised).</summary>
@@ -579,7 +581,7 @@ public static class EnvVars
     public const string DecoderHistory = "VITASHARP_DECODER_HISTORY";
     /// <summary>=1: every guest delay (sceKernelDelayThread) spins its last half millisecond (the old behaviour), =0: none does; default: only delays of 5 ms or more (Core/Kernel/Sync.cs Wait.Sleep).</summary>
     public const string DelaySpin = "VITASHARP_DELAY_SPIN";
-    /// <summary>0 (A/B): timed waits on a sync object (WaitSema/WaitEventFlag/... timeouts, DelayThreadCB) end on the host monitor's whole-millisecond timeout again instead of at their microsecond deadline (Util/HostTimeoutTimer.cs). Default on (Windows, Linux, Android).</summary>
+    /// <summary>0 (A/B): timed waits on a sync object (WaitSema/WaitEventFlag/... timeouts, DelayThreadCB) end on the host monitor's whole-millisecond timeout again instead of at their microsecond deadline (Util/HostTimeoutTimer.cs), and on Windows guest delays sleep on their own thread again (half a millisecond late) instead of ending on time on the timer thread. Default on (Windows, Linux, Android).</summary>
     public const string PreciseTimeouts = "VITASHARP_PRECISE_TIMEOUTS";
     /// <summary>0 (A/B): an ATRAC9 superframe that fails to decode is skipped (no samples) instead of playing as a superframe of silence; its bytes count as consumed either way.</summary>
     public const string At9ErrorSilence = "VITASHARP_AT9_ERROR_SILENCE";

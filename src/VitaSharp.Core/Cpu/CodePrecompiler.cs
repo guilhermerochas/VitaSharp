@@ -359,6 +359,10 @@ public sealed class CodePrecompiler
             {
                 lowered = true;
                 Util.HostThreads.LowerCurrent(ThreadPriority.Lowest);
+                if (Util.HostThreads.PrecompileIdle)
+                {
+                    Util.HostThreads.IdleCurrent();
+                }
             }
 
             // in the background, a thread translates only while it holds a slot of the process's budget, so the runs
