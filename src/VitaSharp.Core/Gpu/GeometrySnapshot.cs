@@ -77,6 +77,8 @@ public sealed class GeometrySnapshot
     /// kicked scene, sized for its draws, was Dead Space's largest allocation in gameplay (sceGxmEndScene ~6.5 KB per
     /// frame on the PERF allocators line).</summary>
     [ThreadStatic]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE1006",
+        Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
     private static List<(uint Start, uint End)>? t_ranges, t_merged;
 
     private GeometrySnapshot(uint[] starts, uint[] ends, int[] offsets, int count, byte[] data, int references)
