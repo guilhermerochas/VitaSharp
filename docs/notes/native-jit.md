@@ -101,6 +101,41 @@ context's `data aborts:` line says which way a run found them.
   x86-64 handler through a System V thunk on Windows). Only a device / Linux host runs the install, the chaining to the
   real runtime handler, the `mprotect` path and the default action. Tests: `NativeJitTests.DataAbortMatrix` (the same 23
 forms with guards and with host faults, the fault counter, a freed shared page in both modes and a host read of it).
+## perf/jitvfp1 (2026-11-28): VLDR/VSTR S straight to the SIMD register cache (`sdirect`)
+
+Dead Space's busiest thread spends ~10% of its generated-code time in one block: a 4x4 matrix times a vec4 in scalar
+single precision (16 VLDR S, 4 VMUL, 12 VMLA, 4 VSTR S; "vfp mat4 vec4" in `Arm64CodeQualityTable`). Its ARM64 code ran
+171 host instructions per iteration, and 36 of them were `str s` writing the SIMD register cache back to the register
+file: `TryPair` (`pair`) stored every dirty cache entry whenever either op of a candidate pair was a LoadState/StoreState,
+and the IR of every VLDR S (Load32 + StoreState) and VSTR S (LoadState + Store32) is such a candidate, so each one wrote
+back the whole cache (the pair was never formed: Load32 and Store32 are not state ops). Each VLDR S also went through a
+general register (`ldr w` + `fmov s, w`) and each VSTR S back out (`fmov w, s` + `str w`).
+
+`sdirect` (`A64Opt.SingleDirect`, with `scache`):
+- VLDR Sd (a Load32 whose temp only feeds the StoreState of the S register right after it) is one `ldr s, [x20, w, uxtw]`
+  into a cache register; VSTR Sd (a LoadState of an S register cached at lane 0 whose temp only feeds the Store32 right
+  after it) is one `str s, [x20, w, uxtw]`, with the store's dirty mark as planned. A lane above 0 or an uncached word
+  takes the old path.
+- A state pair touching the register file is never formed (those words go through the cache), and a pair of other state
+  words leaves the cache alone: the write-back happens only where it is needed (branches, labels, calls, exits,
+  evictions), as Dynarmic's A32 register allocator and ARMeilleure do for ExtReg/V registers.
+
+`Arm64CodeQualityTable`, all on, host instructions per iteration (static words), before (`all -sdirect`) -> after:
+vfp mat4 vec4 171.2 (208) -> 120.2 (156), -30%; vfp single 52.2 (88) -> 50.2 (84); vfp dot 42.2 (76) -> 41.2 (76);
+integer and NEON blocks unchanged. What is left on the matrix block: 30 for the 16 loads (an `add` of the offset and the
+load: a 32-bit guest address cannot fold the offset into the host addressing mode), 28 for the FP work (VMLA is not fused:
+`fmul` + `fadd`), 9 `str s` writing back the dirty S registers before the loop's conditional exit, 6 for the flags
+(CSETs + STPs), 6 for the dirty-page mark (3 with `count` on the device), 4 for the FPSCR entry check, ~15 exit and
+accounting. Next steps (not done): drop the write-back of S registers a known successor overwrites first (`succ` for
+register-file words, with the write-back moved onto each exit path), and skip the FPSCR entry check on links from blocks
+that checked it and have no VMSR or call.
+
+x64 (desktop): unchanged. The x64 backend has no SIMD register cache for VFP (VLDR S is `mov eax, [r15 + addr]` +
+`mov [rbx + off], eax`, every FP op loads and stores the register file), so neither the cost nor the fix applies there.
+Tests: `Arm64SingleCacheMatchesInterpreter` runs single cache x write-back x `sdirect` (6 combinations, some VLDR/VSTR S
+conditional) against the interpreter; `Arm64CodeQualityTable` asserts that `sdirect` shortens the matrix block. Device
+A/B: `VITASHARP_NATIVE_A64_NOOPT=sdirect`.
+
 ## perf/fifa3 (2026-11-27): return stack for guest calls and returns (`rsb`)
 
 Branch `perf/fifa3` (from perf/fifa2b 00b1f436). Not merged, not pushed. x64 output unchanged (ARM64 emitter only; the
