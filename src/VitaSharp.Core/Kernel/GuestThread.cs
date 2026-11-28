@@ -382,6 +382,9 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             }
 
             _finished.Set();
+            // the counterpart of the "Created thread" line: the order of a thread's end against what other threads do
+            // (a state another thread overwrites after the end) shows in the log and the session capture
+            Log.Info($"Thread '{Name}' uid=0x{Uid:X} exited with status 0x{status:X}{(delete ? " (deleted)" : "")} f{VitaSharp.Core.Hle.Modules.Display.FramesPresented}");
             _emu.Kernel.OnThreadExit(this);
             if (delete)
             {
@@ -763,6 +766,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             else
             {
                 InvokeGuarded(hleFunction, s);
+            }
+
+            if (hleFunction.CostClass == HleCost.ServiceCall)
+            {
+                Wait.ServiceCall(); // the caller waits for the server's reply in the kernel (Hle.HleCost.ServiceCall)
             }
 
             hleFunction.ChargedCycles += Core.ChargedCycles - charged0;

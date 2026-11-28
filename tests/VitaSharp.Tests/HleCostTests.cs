@@ -77,6 +77,10 @@ public sealed class HleCostTests : IDisposable
     [InlineData("sceKernelWaitSemaCB", HleCost.SchedulerWait)]
     [InlineData("sceKernelSignalSema", HleCost.SchedulerWait)]
     [InlineData("sceKernelWaitEventFlag", HleCost.SchedulerWait)]
+    // IPC requests to a system service (the firmware library is a SceIpmi client): the caller waits for the reply
+    [InlineData("sceNpTrophyGetTrophyInfo", HleCost.ServiceCall)]
+    [InlineData("sceNpTrophyCreateContext", HleCost.ServiceCall)]
+    [InlineData("sceNpTrophyUnlockTrophy", HleCost.ServiceCall)]
     [InlineData("sceIoRead", HleCost.SchedulerWait)]
     [InlineData("sceCtrlReadBufferPositive", HleCost.SchedulerWait)]
     [InlineData("sceCtrlReadBufferNegative2", HleCost.SchedulerWait)]

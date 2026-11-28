@@ -9,6 +9,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/rtc.h>
+#include <psp2/sysmodule.h>
 
 #include "app.h"
 
@@ -714,6 +715,81 @@ static void check_delay_round(void)
                  (unsigned long long)p50, (unsigned long long)max, 4000 + DELAY_ROUND_SLACK_US);
 }
 
+/* SceNpTrophy (np_trophy: a SceIpmi client of the system's trophy server; every call is an IPC request) */
+int sceNpTrophyCreateHandle(int *handle);
+int sceNpTrophyDestroyHandle(int handle);
+
+#define SERVICE_RACE_CALLS 20
+#define SERVICE_RACE_STARTED 3
+#define SERVICE_RACE_DONE 4
+
+static volatile int g_serviceRaceState;
+static volatile int g_serviceRaceHold;
+
+static int service_race_spinner(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    (void)argument;
+    while (g_serviceRaceHold)
+    {
+    }
+    return 0;
+}
+
+static int service_race_worker(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    (void)argument;
+    for (int i = 0; i < SERVICE_RACE_CALLS; i++)
+    {
+        int handle = -1;
+        if (sceNpTrophyCreateHandle(&handle) >= 0)
+        {
+            sceNpTrophyDestroyHandle(handle);
+        }
+    }
+    g_serviceRaceState = SERVICE_RACE_DONE;
+    return 0;
+}
+
+/*
+ * A thread started with a higher priority than its starter, that only makes service calls (IPC requests to a system
+ * service, which block it until the server replies), ends after its starter recorded the start: the starter writes
+ * "started" right after sceKernelStartThread returns, the worker writes "done" at its end, and the final state must be
+ * "done". Two spinners of a higher priority than the worker's keep the other cores, so the worker has to take the
+ * starter's.
+ * Minecraft's boot waits for its trophy list thread this way.
+ */
+static void check_service_call_start_race(void)
+{
+    sceSysmoduleLoadModule(SCE_SYSMODULE_NP_TROPHY);
+    int priority = sceKernelGetThreadCurrentPriority();
+    g_serviceRaceState = 0;
+    g_serviceRaceHold = 1;
+    SceUID spinners[2];
+    for (int i = 0; i < 2; i++)
+    {
+        spinners[i] = sceKernelCreateThread("service_race_spin", service_race_spinner, priority - 2, STACK_SIZE, 0, 0, NULL);
+        sceKernelStartThread(spinners[i], 0, NULL);
+    }
+    sceKernelDelayThread(1000);
+    SceUID worker = sceKernelCreateThread("service_race_worker", service_race_worker, priority - 1, STACK_SIZE, 0, 0, NULL);
+    int startResult = sceKernelStartThread(worker, 0, NULL);
+    g_serviceRaceState = SERVICE_RACE_STARTED;
+    SceUInt timeout = 5000000;
+    int waitResult = sceKernelWaitThreadEnd(worker, NULL, &timeout);
+    int finalState = g_serviceRaceState;
+    g_serviceRaceHold = 0;
+    for (int i = 0; i < 2; i++)
+    {
+        wait_and_delete(spinners[i]);
+    }
+    sceKernelDeleteThread(worker);
+    result_check(AREA, "service_call_start_race", startResult >= 0 && waitResult >= 0 && finalState == SERVICE_RACE_DONE,
+                 "state %d (want %d: the worker ends after the start was recorded), start 0x%08X wait 0x%08X", finalState,
+                 SERVICE_RACE_DONE, (unsigned int)startResult, (unsigned int)waitResult);
+}
+
 void test_threads_run(void)
 {
     results_clear_area(AREA);
@@ -726,6 +802,7 @@ void test_threads_run(void)
     check_message_pipe();
     check_message_pipe_size_zero();
     check_condition_variable();
+    check_service_call_start_race();
     check_timing();
     app_show_progress("Threads and sync", "mixer round deadline (VFP vector jobs) ...");
     check_mixer_deadline();

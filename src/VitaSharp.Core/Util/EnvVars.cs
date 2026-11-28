@@ -380,6 +380,10 @@ public static class EnvVars
     public const string SnapFs = "VITASHARP_SNAP_FS";
     public const string Swz1 = "VITASHARP_SWZ1";
     public const string SyscallLatencyUs = "VITASHARP_SYSCALL_LATENCY_US";
+    /// <summary>N (microseconds, default 0): how long a system service takes to reply to an IPC request
+    /// (<see cref="Hle.HleCost.ServiceCall"/>, Kernel.Wait.ServiceReplyUs), on top of the wake-up latency of the
+    /// caller's kernel wait. 0 = the reply is ready at once.</summary>
+    public const string ServiceReplyUs = "VITASHARP_SERVICE_REPLY_US";
     /// <summary>Tests: a VitaSharp data folder (with fs/) holding installed games and firmware, read only, that the
     /// tests of real installed modules take them from (LleLibrariesTests, the Piglet compiler tests). Unset: those
     /// tests are skipped. The suite itself always runs on a temporary data folder of its own (TestDataIsolation).</summary>

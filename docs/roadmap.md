@@ -1744,26 +1744,26 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   é descartada. Falta: confirmação no celular. Diferenças que ficaram: com som, o firmware responde em CurrentTime o
   tempo do último áudio entregue (aqui ainda o da última imagem); o reinício do MediaCodec com a profundidade
   própria do SPS não muda a ordem de saída do libavc (precisaria recriar o codec)
-- [ ] Minecraft (PCSE00491) fica com a tela preta no boot no celular (só com o JIT ARM64; o x64 e o interpretador
-  passam): boot do zero, sem state, ~2 em 3 ficam pretos (interpretador 6/6; o APK 11390d36 também falha, não é
-  regressão de 14-15/11). Dois pontos de parada (`VITASHARP_THREAD_STATES=1`): (A) 'Toolkit::NP' chama sceNpInit e
-  sai (sceKernelExitThread), e a main espera para sempre em sceKernelWaitLwCond "Np Toolkit Condition Variable";
-  num boot bom essa thread fica viva esperando nessa condvar; (B) depois de '(4J) Trophy List' a main segue
-  apresentando quadros pretos sem criar '(4J) Load OptionsData'. Descartados: libSceFt2 pré-carregado ou em HLE
-  (`VITASHARP_HLE_MODULES=libSceFt2` 1/5), as rotinas lw em código guest (`VITASHARP_HLE_GUEST_CODE=nolw`), a junção
-  de barreiras (`VITASHARP_NATIVE_A64_NOOPT=fence` 1/5) e as chamadas HLE de dentro do código nativo
-  (`VITASHARP_NATIVE_HLE_CALLOUT=off` 0/5). Próximo: APK de teste com o modo de depuração (retornos de erro das
-  HLE por thread e as últimas 16 chamadas de cada thread na captura) para ver o que o Toolkit::NP recebe antes de sair
-  Ponto (B), 15/11/2026 (andA/bugA2): a main fica num laço de `sceNpCheckCallback` (lr 0x8120283B) enquanto o
-  Toolkit::NP também chama a função. O callback de estado do NP foi alinhado ao np_manager 3.74 (0x3B0AE9A9/0x44239C35/
-  0xD9E6E56C, decompilado, só estudo): há UM callback (um registro novo substitui o anterior, o Unregister limpa); o
-  CheckCallback roda a bomba de mensagens do daemon sob um semáforo, então uma segunda thread espera o callback que
-  outra está rodando; e as três funções devolvem NOT_INITIALIZED sem sceNpInit. Antes, o HLE chamava todos os
-  callbacks já registrados, e a segunda thread voltava na hora. Não existe "thread certa" no firmware: quem chama
-  primeiro recebe o evento. Uma linha Info por Register/Unregister/entrega mostra a ordem real. Testes:
-  `NpStateCallbackTests` (falham sem a correção). A confirmar no celular (5 boots, andA).
-  15/11/2026: o preto causado pelo preload do libSceFt2 já tinha sido corrigido antes; o que continua aberto é só
-  o preto com o JIT ARM64 descrito acima
+- [ ] Minecraft (PCSE00491) fica com a tela preta no boot no celular (~2 em 3 boots com o JIT ARM64): corrigido na
+  `fix/mc1`, falta confirmar no celular (5 boots do zero até a tela da ESRB / '(4J) Load OptionsData'). Causa (state
+  da captura F8 de 28/11): a main (prioridade 160) cria e inicia a thread '(4J) Trophy List' (159) e só depois grava
+  o estado "iniciada" (3); a thread lê os 51 troféus com `sceNpTrophyGetTrophyInfo` e grava "pronta" (4) no fim. O HLE
+  respondia às chamadas do serviço de troféus na hora, sem liberar o núcleo: a thread nova, que tinha tomado o núcleo
+  da main, terminava antes, o 3 sobrescrevia o 4 e a main esperava para sempre. No firmware o np_trophy é cliente
+  SceIpmi do servidor de troféus: cada chamada bloqueia numa espera de kernel até a resposta. Correção: a classe
+  `HleCost.ServiceCall` (declarada pela biblioteca no `[Hle]`/`DefaultCost`) faz a thread esperar a resposta no kernel
+  (`Wait.ServiceCall`: libera o núcleo e volta pelo escalonador; tempo de resposta `VITASHARP_SERVICE_REPLY_US`,
+  0 por padrão). Não era o JIT: a função real da thread rodada no sandbox ARM64 contra o interpretador (blocos,
+  superblocos, succ, fault exits, guards, links) deu as 197 chamadas idênticas. Testes: `ServiceCallTests`, caso
+  `service_call_start_race` no TestGame. O ponto (A) antigo (Toolkit::NP sai) não apareceu nas capturas de 28/11
+- [ ] Bibliotecas do firmware que são clientes SceIpmi de um serviço (decompilado 3.74): np_basic, np_manager,
+  np_message, np_party, np_ranking, np_signaling, np_tus, np_sns_facebook, liblocation, libSceScreenShot,
+  libScePhotoExport, libSceMusicExport, dbutil, libshellsvc. Conferir no decompilado quais exports chegam ao pedido
+  IPC e declarar os módulos HLE delas como `HleCost.ServiceCall` (hoje só o NpTrophy), com teste por biblioteca
+- [ ] Núcleos com identidade no `Scheduler`: hoje um pool global, e uma thread de prioridade maior iniciada com os 3
+  núcleos ocupados toma o núcleo da primeira thread que passar por uma checagem (normalmente a que a iniciou). Estudar
+  no threadmgr 3.74 (os0:kd/threadmgr.skprx) para qual núcleo vai uma thread iniciada (afinidade, fila por núcleo) e
+  quem ela preempta, e seguir isso
 - [ ] JIT ARM64 com todas as otimizações desligadas (`VITASHARP_NATIVE_A64_NOOPT=all`) trava o Minecraft no boot
   (0 fps logo depois de criar 'Toolkit::NP'): alguma combinação das opções desligadas está errada; achar qual
   (desligar uma a uma) e cobrir com teste do backend no sandbox
