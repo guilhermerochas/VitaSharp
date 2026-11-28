@@ -288,6 +288,8 @@ public static class EnvVars
     public const string NativeTierup = "VITASHARP_NATIVE_TIERUP";
     public const string NativeValidate = "VITASHARP_NATIVE_VALIDATE";
     public const string NativeVerify = "VITASHARP_NATIVE_VERIFY";
+    /// <summary>=1 (A/B): background code precompilation at the host's idle priority (Util/HostThreads.IdleCurrent), below every guest thread.</summary>
+    public const string PrecompileIdle = "VITASHARP_PRECOMPILE_IDLE";
     public const string PeekEnd = "VITASHARP_PEEK_END";
     /// <summary>=1: the end-of-run report lists every HLE function called, of every process (not only the 40 busiest),
     /// as "hle-call PROCESS COUNT NAME" lines (proves which HLE paths a run exercised).</summary>
