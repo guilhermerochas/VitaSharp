@@ -213,8 +213,8 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
             {
                 break;
             }
-            if (next == null || next == b || next.Thumb != cur.Thumb || next.Insts.Length == 0 || next.Start != cur.End
-                || (next.ExecCount == 0 && next.NativeEntry == 0) || n + next.Insts.Length > MaxChainInstructions)
+            if (next == null || next == b || next.Thumb != cur.Thumb || next.InstLength == 0 || next.Start != cur.End
+                || (next.ExecCount == 0 && next.NativeEntry == 0) || n + next.InstLength > MaxChainInstructions)
             {
                 break;
             }
@@ -264,7 +264,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
             try
             {
                 t = successors(x.Imm, thumb);
-                dead = t == null || t.Insts.Length == 0 ? 0 : StateLiveness.DeadIn(t, armFrontend);
+                dead = t == null || t.InstLength == 0 ? 0 : StateLiveness.DeadIn(t, armFrontend);
             }
             catch (Exception) // whatever the target holds, this block still compiles (with the stores)
             {

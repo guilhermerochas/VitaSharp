@@ -287,7 +287,7 @@ public static unsafe class Jit
     }
 
     /// <summary>Native code bytes of a block's translation (0 when it has none).</summary>
-    private static int CodeSize(Block b) => b.Code?.Tag is Backends.NativeCodeInfo info ? info.Size : 0;
+    private static int CodeSize(Block b) => b.Code?.Native is { } info ? info.Size : 0;
 
     /// <summary>
     /// Drops a block translated ahead that the guest has not reached (<see cref="AheadPending"/>): its code goes back
@@ -420,7 +420,7 @@ public static unsafe class Jit
             b.Code = cb;
             b.Ahead = true;
             Interlocked.Increment(ref AheadBlocks);
-            if (cb.Tag is Backends.NativeCodeInfo info)
+            if (cb.Native is { } info)
             {
                 Interlocked.Add(ref AheadBytes, info.Size);
                 if (b.Speculative)
@@ -430,6 +430,7 @@ public static unsafe class Jit
             }
 
             b.JitState = AheadPending; // last: from here the guest may publish it, or the precompilation evict it
+            b.ReleaseInstructions(); // until it runs, its decoded instructions are only GC work (Block.Insts)
             return;
         }
 

@@ -563,7 +563,7 @@ public sealed class CodeCache
             {
                 aheadBy[block.AheadPriority]++;
                 ranBy[block.AheadPriority] += block.JitState == 2 ? 1 : 0;
-                bytesBy[block.AheadPriority] += block.Code?.Tag is Backends.NativeCodeInfo info ? info.Size : 0;
+                bytesBy[block.AheadPriority] += block.Code?.Native is { } info ? info.Size : 0;
             }
 
             if (block.JitState == Jit.AheadPending)

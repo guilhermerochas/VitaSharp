@@ -430,7 +430,7 @@ public sealed unsafe partial class NativeJitTests(GuestMemoryFixture fx, ITestOu
     {
         IrBlock ir = new ArmFrontend().Translate(b);
         IrPasses.DeadCode(ir);
-        var info = (NativeCodeInfo)cb.Tag!;
+        NativeCodeInfo info = cb.Native!.Value;
         return $"guest: {string.Join(" ", b.Insts.Select(i => $"{i.Address:X}:{i.Raw:X8}:{i.Op}{(i.Cond != 14 ? $"/c{i.Cond}" : "")}"))}\nIR:\n{ir}\nx64:\n{info.Disassemble(cb.NativeEntry)}";
     }
 

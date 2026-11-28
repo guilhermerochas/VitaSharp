@@ -169,7 +169,7 @@ public sealed unsafe class NativeX64Compiler : IBlockCompiler
 }
 
 /// <summary>Size of a native block's code and its number of linkable exits.</summary>
-public sealed record NativeCodeInfo(int Size, int Exits, bool UnloggedStores = false, bool Arm64 = false)
+public readonly record struct NativeCodeInfo(int Size, int Exits, bool UnloggedStores = false, bool Arm64 = false)
 {
     public string Disassemble(nint entry) => Arm64 ? Arm64Dump.Dump(entry, Size) : X64Disassembler.Disassemble(entry, Size);
 }
