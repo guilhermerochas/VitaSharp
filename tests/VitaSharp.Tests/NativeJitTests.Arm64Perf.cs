@@ -106,7 +106,7 @@ public sealed unsafe partial class NativeJitTests
         Block b = cache.Get(CodeBase, thumb);
         // the loop's own block is its only known successor (the code after the loop is never decoded)
         CompiledBlock cb = NativeArm64Compiler.Instance.Compile(b, sb.Stubs, successors: (pc, t) => pc == b.Start && t == thumb ? b : null)!;
-        var info = (NativeCodeInfo)cb.Tag!;
+        NativeCodeInfo info = cb.Native!.Value;
         CpuState* s = CpuState.Allocate();
         try
         {
@@ -190,7 +190,7 @@ public sealed unsafe partial class NativeJitTests
                     {
                         Arm64Emitter.Opts = fused == 1 ? old | Arm64Emitter.A64Opt.FuseBranch : old & ~Arm64Emitter.A64Opt.FuseBranch;
                         CompiledBlock cb = NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!;
-                        size[fused] = ((NativeCodeInfo)cb.Tag!).Size;
+                        size[fused] = (cb.Native!.Value).Size;
                         for (int k = 0; k < 24; k++)
                         {
                             var st = new RandomState(rng);
@@ -605,7 +605,7 @@ public sealed unsafe partial class NativeJitTests
                 {
                     Arm64Emitter.Opts = mode == 1 ? old | Arm64Emitter.A64Opt.DeferRegions : old & ~Arm64Emitter.A64Opt.DeferRegions;
                     CompiledBlock cb = NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!;
-                    words[mode] = ((NativeCodeInfo)cb.Tag!).Size;
+                    words[mode] = (cb.Native!.Value).Size;
                     st.Apply(s, false);
                     Snapshot native = Take(s, Guard(() => RunArm64(sb, s, cb.NativeEntry)));
                     compared++;
@@ -745,7 +745,7 @@ public sealed unsafe partial class NativeJitTests
                 {
                     Arm64Emitter.Opts = mode == 1 ? old | Arm64Emitter.A64Opt.Successors : old & ~Arm64Emitter.A64Opt.Successors;
                     CompiledBlock cb = NativeArm64Compiler.Instance.Compile(b, sb.Stubs, successors: Get)!;
-                    words[mode] = ((NativeCodeInfo)cb.Tag!).Size;
+                    words[mode] = (cb.Native!.Value).Size;
                     st.Apply(s, false);
                     Snapshot native = Take(s, Guard(() => { RunArm64(sb, s, cb.NativeEntry); CpuCore.Interpret(s, Get(s->R[15], false)); }));
                     compared++;
@@ -998,7 +998,7 @@ public sealed unsafe partial class NativeJitTests
                             break;
                         }
                     }
-                    marks[mode] = ((NativeCodeInfo)cb.Tag!).Size; // fewer marks: shorter code
+                    marks[mode] = (cb.Native!.Value).Size; // fewer marks: shorter code
                 }
                 if (marks[1] < marks[0])
                 {

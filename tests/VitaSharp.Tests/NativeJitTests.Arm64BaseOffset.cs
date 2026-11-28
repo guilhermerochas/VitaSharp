@@ -67,7 +67,7 @@ public sealed unsafe partial class NativeJitTests
                     Arm64Emitter.A64Opt o = old & ~(Arm64Emitter.A64Opt.BaseOffset | Arm64Emitter.A64Opt.GroupMarks);
                     Arm64Emitter.Opts = o | (fold ? Arm64Emitter.A64Opt.BaseOffset : 0) | (group ? Arm64Emitter.A64Opt.GroupMarks : 0);
                     CompiledBlock cb = NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!;
-                    size[mode] = ((NativeCodeInfo)cb.Tag!).Size;
+                    size[mode] = (cb.Native!.Value).Size;
                     st.Apply(s, false);
                     uint p0 = DataBase >> DirtyPages.PageShift, pages = DataSize >> DirtyPages.PageShift;
                     for (uint p = 0; p <= pages; p++)

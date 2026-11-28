@@ -300,6 +300,7 @@ All lines carry the log timestamp; `[dbg]` lines also `f<guest frame> p<renderer
 | `[dbg] f.. HLE-ERR [thread] func(a0, a1, a2, a3) = 0x80xxxxxx lr=0x..` | an HLE function returned an SCE error (0x80000000-0x80FFFFFF; user memory starts at 0x81000000, so pointers are not counted). First 3 per (function, code), then the 10th, 100th, ... with `(#n)` |
 | `[dbg] f.. HLE-UNIMPL [thread] lib::func (NID ..) lr=.. (#n)` | unimplemented calls, same rate limit |
 | `PERF periodic f..: fps, process cpu ms/frame, allocated KB/frame, GC counts, working set, GPU queue pending, threads` | every 60 s |
+| `PERF heap blocks: N blocks in C code caches, P translated ahead and not reached, R without their decoded instructions, K compiled; ~X MB of the Y MB managed heap (Z%; instructions I MB)` | with every PERF report (log and F8 report): the translated guest code is the largest part of the managed heap after a precompilation (Devious Dungeon: 60%), and a large heap is what makes each full GC long |
 | `[dbg] WARN x<n>: <warning with numbers as #>`, `[dbg] HLE-ERR summary: ...`, `[dbg] HLE-UNIMPL summary: ...` | every 10 minutes and at the end of the session |
 | `[frame-metrics] p.. mean white black magenta green blue` | every 300 presents |
 | `[anomaly] p.. f.. <kind>: <details>` / `... cleared (after n frames)` | see below |

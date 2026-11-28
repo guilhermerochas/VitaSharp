@@ -9,7 +9,61 @@ public sealed unsafe class Block
     public uint Start;
     public uint End;
     public bool Thumb;
-    public DecodedInst[] Insts = [];
+    /// <summary>The decoded instructions. A block translated ahead that the guest has not reached
+    /// (<see cref="Jit.AheadPending"/>) does not keep them (<see cref="ReleaseInstructions"/>): a large game's first
+    /// session holds ~300-450k such blocks, ~130 bytes of instructions each on the managed heap that every full GC
+    /// marks. Reading them then decodes the guest code again (decoding is a function of the bytes, and a write to the
+    /// block's code drops it from its cache first), keeping the result once the block is no longer pending.</summary>
+    public DecodedInst[] Insts
+    {
+        get => _insts ?? DecodeAgain();
+        set => _insts = value;
+    }
+
+    private DecodedInst[]? _insts = [];
+
+    /// <summary>The number of instructions and a fingerprint of their encodings, recorded when the block was decoded
+    /// (<see cref="BlockBuilder.Build"/>): what <see cref="BlockCache"/> compares the guest code against when the block
+    /// no longer keeps its instructions (a save state was loaded).</summary>
+    internal int _instructionCount;
+    internal ulong _encodingFingerprint;
+
+    /// <summary>The number of instructions, without decoding a block that gave them back again.</summary>
+    public int InstLength => _insts?.Length ?? _instructionCount;
+
+    /// <summary>Whether the block gave its decoded instructions back (<see cref="ReleaseInstructions"/>).</summary>
+    public bool InstructionsReleased => _insts == null;
+
+    /// <summary>Drops the decoded instructions of a block of a cache (ordinary mode, not a VFP short-vector expansion):
+    /// <see cref="Insts"/> decodes them again when read.</summary>
+    internal void ReleaseInstructions()
+    {
+        if (Owner != null && VectorFpscr == 0 && _instructionCount > 0)
+        {
+            _insts = null;
+        }
+    }
+
+    private DecodedInst[] DecodeAgain()
+    {
+        DecodedInst[] insts;
+        if (Owner?.Space is { } space)
+        {
+            using AddressSpace.Activation activation = AddressSpace.Use(space);
+            insts = BlockBuilder.Decode(Start, Thumb, 0);
+        }
+        else
+        {
+            insts = BlockBuilder.Decode(Start, Thumb, 0);
+        }
+
+        if (JitState != Jit.AheadPending)
+        {
+            _insts = insts; // it ran (or left the precompilation): it is read again, as any block is
+        }
+
+        return insts;
+    }
     /// <summary>Approximate hardware cost of the block (see <see cref="BlockBuilder.CycleCost"/>).</summary>
     public long Cycles;
     public int ExecCount;
@@ -148,6 +202,42 @@ public static unsafe class BlockBuilder
     /// <paramref name="itState"/> (the return from an exception taken there).</summary>
     public static Block Build(uint pc, bool thumb, uint itState = 0)
     {
+        DecodedInst[] insts = Decode(pc, thumb, itState, out uint end);
+        long quarters = 0;
+        ulong fingerprint = FingerprintSeed;
+        foreach (ref DecodedInst d in insts.AsSpan())
+        {
+            quarters += CycleCost(in d);
+            fingerprint = Fingerprint(fingerprint, in d);
+        }
+
+        return new Block
+        {
+            Start = pc,
+            End = end,
+            Thumb = thumb,
+            Insts = insts,
+            _instructionCount = insts.Length,
+            _encodingFingerprint = fingerprint,
+            Cycles = Math.Max(1, (quarters + CostUnit / 2) / CostUnit),
+            HotAt = Jit.InitialThreshold,
+        };
+    }
+
+    internal const ulong FingerprintSeed = 0xCBF29CE484222325UL;
+
+    /// <summary>Folds one instruction's encoding and address into a fingerprint (FNV-1a style over 64-bit words).</summary>
+    internal static ulong Fingerprint(ulong fingerprint, in DecodedInst d)
+    {
+        fingerprint = (fingerprint ^ (((ulong)d.Address << 32) | d.Raw)) * 0x100000001B3UL;
+        return (fingerprint ^ (fingerprint >> 29)) * 0x100000001B3UL;
+    }
+
+    /// <summary>The instructions <see cref="Build"/> decodes at <paramref name="pc"/> (the calling thread's space).</summary>
+    public static DecodedInst[] Decode(uint pc, bool thumb, uint itState) => Decode(pc, thumb, itState, out _);
+
+    private static DecodedInst[] Decode(uint pc, bool thumb, uint itState, out uint end)
+    {
         // the decoding thread's buffer: a block's instructions are copied out (Insts), so only that array and the block
         // are allocated per decode (the precompilation of a large game decodes ~700k blocks in the background)
         List<DecodedInst> list = t_decoded ??= new List<DecodedInst>(MaxInstructions + 8);
@@ -227,14 +317,8 @@ public static unsafe class BlockBuilder
                 }
             }
         }
-        DecodedInst[] insts = list.ToArray();
-        long quarters = 0;
-        foreach (ref DecodedInst d in insts.AsSpan())
-        {
-            quarters += CycleCost(in d);
-        }
-
-        return new Block { Start = pc, End = addr, Thumb = thumb, Insts = insts, Cycles = Math.Max(1, (quarters + CostUnit / 2) / CostUnit), HotAt = Jit.InitialThreshold };
+        end = addr;
+        return list.ToArray();
     }
 
     /// <summary>
@@ -369,6 +453,95 @@ public static unsafe class BlockBuilder
 public sealed unsafe class BlockCache
 {
     private readonly ConcurrentDictionary<ulong, Block> _blocks = new();
+
+    private static readonly List<WeakReference<BlockCache>> s_caches = [];
+
+    public BlockCache()
+    {
+        lock (s_caches)
+        {
+            s_caches.RemoveAll(static reference => !reference.TryGetTarget(out _));
+            s_caches.Add(new WeakReference<BlockCache>(this));
+        }
+    }
+
+    /// <summary>What the code caches of every process keep on the managed heap now (the "PERF heap blocks" line).</summary>
+    public readonly record struct HeapCensus(int Caches, long Blocks, long Pending, long Released, long Compiled, long InstructionBytes)
+    {
+        /// <summary>Managed bytes of one block apart from its instruction array, 64-bit layout (measured with
+        /// dotnet-gcdump, Devious Dungeon 28/11/2026): the block (152 B), its cache entry (48 B), the crash map entry of
+        /// its native code (32 B).</summary>
+        public const int BlockBytes = 152 + 48 + 32;
+
+        /// <summary>The compiled code record of a translated block (<see cref="Backends.CompiledBlock"/>, 56 B).</summary>
+        public const int CompiledBytes = 56;
+
+        public long EstimatedBytes => Blocks * BlockBytes + Compiled * CompiledBytes + InstructionBytes;
+    }
+
+    /// <summary>Counts the blocks of every live cache (one pass over each cache, no snapshot copied).</summary>
+    public static HeapCensus Census()
+    {
+        BlockCache[] caches;
+        lock (s_caches)
+        {
+            var live = new List<BlockCache>(s_caches.Count);
+            foreach (WeakReference<BlockCache> reference in s_caches)
+            {
+                if (reference.TryGetTarget(out BlockCache? cache))
+                {
+                    live.Add(cache);
+                }
+            }
+
+            caches = live.ToArray();
+        }
+
+        return Census(caches);
+    }
+
+    /// <summary>Counts the blocks of <paramref name="caches"/>.</summary>
+    internal static HeapCensus Census(BlockCache[] caches)
+    {
+        long blocks = 0;
+        long pending = 0;
+        long released = 0;
+        long compiled = 0;
+        long instructionBytes = 0;
+        foreach (BlockCache cache in caches)
+        {
+            foreach (KeyValuePair<ulong, Block> entry in cache._blocks)
+            {
+                Block block = entry.Value;
+                blocks++;
+                pending += block.JitState == Jit.AheadPending ? 1 : 0;
+                compiled += block.Code != null ? 1 : 0;
+                if (block.InstructionsReleased)
+                {
+                    released++;
+                }
+                else
+                {
+                    instructionBytes += 24 + (long)block.InstLength * System.Runtime.CompilerServices.Unsafe.SizeOf<DecodedInst>();
+                }
+            }
+        }
+
+        return new HeapCensus(caches.Length, blocks, pending, released, compiled, instructionBytes);
+    }
+
+    /// <summary>The "PERF heap blocks" line: what the code caches hold on the managed heap against the heap's size
+    /// (a heap of hundreds of MB makes every full GC long; the blocks were 60% of it in Devious Dungeon).</summary>
+    public static string HeapLine()
+    {
+        HeapCensus census = Census();
+        GCMemoryInfo info = GC.GetGCMemoryInfo();
+        double heapMb = info.HeapSizeBytes / 1048576.0;
+        double blocksMb = census.EstimatedBytes / 1048576.0;
+        return $"PERF heap blocks: {census.Blocks} blocks in {census.Caches} code caches, {census.Pending} translated ahead and not reached, "
+            + $"{census.Released} without their decoded instructions, {census.Compiled} compiled; ~{blocksMb:F0} MB of the {heapMb:F0} MB managed heap "
+            + $"({100.0 * census.EstimatedBytes / Math.Max(1, info.HeapSizeBytes):F0}%; instructions {census.InstructionBytes / 1048576.0:F1} MB)";
+    }
 
     /// <summary>
     /// The cached blocks by the guest pages (<see cref="PageShift"/>) their code and dependency ranges touch, so that
@@ -786,6 +959,12 @@ public sealed unsafe class BlockCache
     private static bool CodeUnchanged(Block b)
     {
         Block now = BlockBuilder.Build(b.Start, b.Thumb);
+        if (b.InstructionsReleased)
+        {
+            // a block translated ahead keeps no instructions: what it was decoded from is its fingerprint
+            return now.End == b.End && now._instructionCount == b._instructionCount && now._encodingFingerprint == b._encodingFingerprint;
+        }
+
         if (now.End != b.End || now.Insts.Length != b.Insts.Length)
         {
             return false;

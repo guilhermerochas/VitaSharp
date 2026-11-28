@@ -58,18 +58,19 @@ public sealed unsafe class CompiledBlock
     public JitBlockFn? Managed { get; }
     /// <summary>Native machine code entry (native backend), run through the native backend's entry trampoline.</summary>
     public nint NativeEntry { get; }
-    /// <summary>Backend-specific data kept alive with the block (native: link slots).</summary>
-    public object? Tag { get; }
+    /// <summary>Native code size and exits (native backends), stored in the record: one object less per block than a
+    /// separate info object (a large game's first session holds 300-450k translated blocks on the managed heap).</summary>
+    public NativeCodeInfo? Native { get; }
 
     public CompiledBlock(IBlockCompiler backend, JitBlockFn managed)
     {
         Backend = backend;
         Managed = managed;
     }
-    public CompiledBlock(IBlockCompiler backend, nint nativeEntry, object? tag)
+    public CompiledBlock(IBlockCompiler backend, nint nativeEntry, NativeCodeInfo native)
     {
         Backend = backend;
         NativeEntry = nativeEntry;
-        Tag = tag;
+        Native = native;
     }
 }

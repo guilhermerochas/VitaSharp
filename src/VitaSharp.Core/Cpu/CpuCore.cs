@@ -765,7 +765,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                 execStart = turnStart;
                 Interpret(s, b);
                 BlocksExecuted++;
-                InstructionsExecuted += b.Insts.Length;
+                InstructionsExecuted += b.InstLength;
                 InterpCycles += b.Cycles;
                 sinceCheck += b.Cycles;
                 BlockCycles += b.Cycles;
@@ -798,7 +798,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                 }
 
                 BlocksExecuted++;
-                InstructionsExecuted += b.Insts.Length;
+                InstructionsExecuted += b.InstLength;
                 InterpCycles += b.Cycles;
                 sinceCheck += b.Cycles;
                 BlockCycles += b.Cycles;
@@ -845,7 +845,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                 execStart = Stamp(turnStart);
                 Native.NativeVerifier.Run(s, b);
                 BlocksExecuted++;
-                InstructionsExecuted += b.Insts.Length;
+                InstructionsExecuted += b.InstLength;
                 InterpCycles += b.Cycles;
                 sinceCheck += b.Cycles;
                 BlockCycles += b.Cycles;
@@ -994,7 +994,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                     }
                 }
                 BlocksExecuted++;
-                InstructionsExecuted += b.Insts.Length;
+                InstructionsExecuted += b.InstLength;
                 sinceCheck += b.Cycles;
                 BlockCycles += b.Cycles;
             }
