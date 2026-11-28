@@ -272,7 +272,8 @@ public static class SessionReport
         foreach ((GuestThread t, VitaSharp.Core.Cpu.CpuCore.PerfSample d) in samples.Where(x => x.Sample.BlockCycles + x.Sample.ChargedCycles > 0)
             .OrderByDescending(x => x.Sample.BlockCycles + x.Sample.ChargedCycles).Take(6))
         {
-            yield return CycleLine(t.Name, t.Core, d, span, window ? frames : -1);
+            // the uid tells apart the threads that share a name (Dead Space's six 'pthread's)
+            yield return CycleLine($"{t.Name} 0x{t.Uid:X}", t.Core, d, span, window ? frames : -1);
         }
     }
 
@@ -323,6 +324,11 @@ public static class SessionReport
         if (d.SimdOps + d.CondBranches > 0)
         {
             line.Append($", {d.SimdOps / 1e3 / fr:F0} K VFP/NEON ops/frame, {d.CondBranches / 1e3 / fr:F0} K conditional branches/frame");
+        }
+
+        if (d.HostJitTicks > 0)
+        {
+            line.Append($"; host JIT on the thread {d.HostJitTicks * msPerTick:F1} ms in the span");
         }
 
         return line.ToString();
@@ -463,6 +469,11 @@ public static class SessionReport
         foreach ((string? name, double ms) in byCpu.OrderByDescending(x => x.Ms).Take(12))
         {
             yield return $"PERF thread {name}: {ms / 1000:F1} s cpu ({ms / frames:F2} ms/frame)";
+        }
+
+        if (HostCosts.WindowLine() is { } host)
+        {
+            yield return host;
         }
 
         if (ThreadWindowLine(proc, frames) is { } window)

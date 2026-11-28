@@ -221,6 +221,23 @@ it waits on and the thread that holds it (mutex owner) or that it waits for (thr
 chain; a chain back to a thread already in it is a deadlock. Semaphores and event flags name their last signaller. The
 same lines are in the F8 capture's thread state and in the end-of-run report.
 
+### Host costs of a guest thread (always on)
+
+A thread line's `longest-hle-gap=` (its longest stretch of guest code between two HLE calls) also says what the host
+spent there that is not guest work (`Util/HostCosts.cs`): `host JIT X ms` (the .NET JIT compiling emulator methods
+the guest reached for the first time, on that thread; JIT builds only: `dotnet build`/`run` on the desktop, NativeAOT
+and Android read 0) and `runtime pauses X ms` (stop-the-world collections). The PERF cycles lines name each thread with
+its uid (`PERF cycles pthread 0x40010301: ...`, threads often share a name) and end with `host JIT on the thread X ms in
+the span` when there was some; `PERF host: N page faults since the last report (X/s, whole process)` comes with the
+PERF cpu lines (Windows: all faults; Linux and Android: minor + major from /proc/self/stat; macOS: not reported).
+Dead Space's mixer worker spent 12-14 ms of its first job in the JIT (17 methods of the VFP vector-mode interpreter).
+
+`VITASHARP_GAP_TRACE=<uid>[-<last uid>]` (hex) adds a `GAPTRACE` line for every stretch of guest code longer than
+300 us and every non-wait HLE call longer than 1.5 ms of those threads, with host and guest time, guest cycles
+(interpreted ones apart), pacing, the thread's own host CPU time (us; Windows: K cycles), host time in native code,
+runtime pauses and collections, the lag clock's share, the JIT time, the process page faults and the native exits that
+found no code. A range covers threads whose uid changes between runs (the 3rd to 5th `pthread`).
+
 ## Waiting for input / loading / busy (`[input-wait]`)
 
 `Input/InputWaitMonitor.cs` (detector: `Input/InputWaitDetector.cs`) tells from the run itself whether the game in
