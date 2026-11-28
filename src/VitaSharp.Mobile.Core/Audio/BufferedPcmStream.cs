@@ -137,6 +137,8 @@ public sealed class BufferedPcmStream : IAudioStream
     private bool _started, _paused, _disposed, _reopen;
     private int _xrunsSeen, _underruns, _reopens;
     private long _primedFrames;
+    // the device buffer the stream holds now (frames), the most it may grow to, and how often it grew
+    private int _bufferFrames, _maxBufferFrames, _growths;
     private double _nextReopenAt;
     // retrying a missing device: host time (the device's availability is the host's)
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -206,6 +208,10 @@ public sealed class BufferedPcmStream : IAudioStream
             Log.Info($"Audio: the device holds {got} frames, not {asked}: the stream queues less than {_policy.Capacity} grains");
         }
 
+        _bufferFrames = got > 0 ? got : asked;
+        _maxBufferFrames = Math.Max(_bufferFrames, (int)Math.Min(int.MaxValue, (long)MaxQueueMs * pcmSink.SampleRate / 1000));
+        _growths = 0;
+
         _resampler.Reset(Rate, pcmSink.SampleRate);
         _xrunsSeen = pcmSink.XRunCount;
         _started = false;
@@ -251,10 +257,15 @@ public sealed class BufferedPcmStream : IAudioStream
         }
 
         double grainMs = Grain * 1000.0 / Rate;
+        double deviceMs = 1000.0 / pcmSink.SampleRate;
+        // the queue the device really holds (it may hold less than the policy asks, or grow after underruns)
+        double heldGrains = _bufferFrames * (double)Rate / pcmSink.SampleRate / Grain;
+        long queued = Math.Max(0, pcmSink.FramesWritten - pcmSink.FramesRead);
         return $"{pcmSink.Description} {pcmSink.SampleRate} Hz{(pcmSink.SampleRate != Rate ? $" (resampled from {Rate})" : "")}, burst {pcmSink.FramesPerBurst} frames " +
-               $"({pcmSink.FramesPerBurst * 1000.0 / pcmSink.SampleRate:F1} ms); stream grain {Grain}: up to {_policy.Capacity} grains queued " +
-               $"({_policy.Capacity * grainMs:F1} ms), starts at {_policy.StartGrains}, latency ~{_policy.StartGrains * grainMs + pcmSink.FramesPerBurst * 1000.0 / pcmSink.SampleRate:F0} ms, " +
-               $"underruns {Underruns}{(Reopens > 0 ? $", reopened {Reopens}x" : "")}";
+               $"({pcmSink.FramesPerBurst * deviceMs:F1} ms); stream grain {Grain}: asks {_policy.Capacity} grains ({_policy.Capacity * grainMs:F1} ms), " +
+               $"holds {_bufferFrames} frames ({_bufferFrames * deviceMs:F1} ms, {heldGrains:F1} grains{(_growths > 0 ? $", grew {_growths}x after underruns" : "")}, at most {_maxBufferFrames}), " +
+               $"queued now {queued} frames, starts at {_policy.StartGrains}, latency ~{_policy.StartGrains * grainMs + pcmSink.FramesPerBurst * deviceMs:F0} ms, " +
+               $"underruns {Underruns} (device xruns {pcmSink.XRunCount}){(Reopens > 0 ? $", reopened {Reopens}x" : "")}";
     }
 
     public void Submit(ReadOnlySpan<short> interleaved)
@@ -371,6 +382,7 @@ public sealed class BufferedPcmStream : IAudioStream
                 // the device played silence since the previous grain: one dry spell, counted once
                 _xrunsSeen = x;
                 Interlocked.Increment(ref _underruns);
+                Grow(pcmSink);
             }
             // completely drained: the grain plays at once, with no silence of ours before it (each re-buffer to the
             // start threshold added a burst plus a grain, >= 43 ms on the phone, to every dry spell); the old
@@ -439,6 +451,43 @@ public sealed class BufferedPcmStream : IAudioStream
     /// <summary>After the device ran completely dry, write silence up to the start threshold before the next grain
     /// (VITASHARP_AUDIO_REBUFFER=1; default off: the next grain plays at once).</summary>
     public static bool RebufferAfterUnderrun { get; set; } = Environment.GetEnvironmentVariable(EnvVars.AudioRebuffer) == "1";
+    /// <summary>
+    /// An underrun: the buffer grows by one device burst, up to <see cref="MaxQueueMs"/>, so the next delay of the
+    /// guest's mixer as long as this one is covered (Oboe's LatencyTuner: setBufferSizeInFrames + one burst at each
+    /// new xrun, never shrinking). It adds latency only after an underrun, and only on the stream that had it. A device
+    /// at its capacity (a shared AAudio stream with blocking writes) keeps its size; a ring sink grows.
+    /// </summary>
+    private void Grow(IPcmSink pcmSink)
+    {
+        if (_bufferFrames >= _maxBufferFrames)
+        {
+            return;
+        }
+
+        int want = (int)Math.Min(_maxBufferFrames, (long)_bufferFrames + Math.Max(1, pcmSink.FramesPerBurst));
+        int got = pcmSink.SetBufferSize(want);
+        if (got <= _bufferFrames)
+        {
+            // the device holds no more: stop asking
+            _maxBufferFrames = _bufferFrames;
+            Log.Info($"Audio: underrun: the device keeps {_bufferFrames} frames ({_bufferFrames * 1000.0 / pcmSink.SampleRate:F1} ms), it holds no more");
+            return;
+        }
+
+        _bufferFrames = got;
+        _growths++;
+        Log.Info($"Audio: underrun: the stream's buffer grows to {got} frames ({got * 1000.0 / pcmSink.SampleRate:F1} ms, at most {_maxBufferFrames})");
+    }
+
+    /// <summary>The most a stream's buffer grows to after underruns, in ms (VITASHARP_AUDIO_MAX_QUEUE_MS, default 250;
+    /// at most the device's or the ring's size).</summary>
+    public static int MaxQueueMs { get; set; } = int.TryParse(Environment.GetEnvironmentVariable(EnvVars.AudioMaxQueueMs), out int ms) && ms >= 0 ? ms : 250;
+
+    /// <summary>The device buffer the stream holds now, in frames (grows after underruns).</summary>
+    public int BufferFrames => _bufferFrames;
+
+    /// <summary>Times the buffer grew after an underrun.</summary>
+    public int BufferGrowths => _growths;
 
     private void Start(IPcmSink pcmSink)
     {

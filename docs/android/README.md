@@ -650,8 +650,21 @@ adb shell (Get-Content -Raw tools\dev\android-data-root.txt).Trim()             
   the phone, to every dry spell; `VITASHARP_AUDIO_REBUFFER=1` brings it back for an A/B). The AAudio error callback (headphones,
   Bluetooth, USB) and `AudioDeviceCallback` (an output added or removed) make the stream reopen on its next grain, on
   the guest thread, at the new device's rate; with no device at all the guest is paced by the clock. The device line
-  of the AUDIO summary (`AudioDiagnostics.DeviceInfo`) has the backend, mode, rate, burst, queue depth, latency and
-  underruns.
+  of the AUDIO summary (`AudioDiagnostics.DeviceInfo`) has the backend, the mode AAudio granted (and that low-latency
+  exclusive was asked), mmap or legacy, rate, burst, capacity, the queue the stream asks and the one it really holds
+  (frames, ms, grains, growths), the frames queued at that moment, latency, underruns and the device's own xruns.
+  - **Data callback over our ring** (default; `VITASHARP_AAUDIO_CALLBACK=0` = blocking writes, A/B): AAudio pulls
+    the grains from a `PcmRingSink` (Mobile.Core, single producer/single consumer, no lock or allocation in the
+    callback) through its data callback, as Oboe, PPSSPP and Dolphin feed their outputs. Blocking writes never get a
+    FAST track on AAudio's legacy path (AOSP `AudioStreamTrack`: TRANSFER_SYNC denies FAST) and hold at most AAudio's
+    capacity (Redmi Note 14: 4104 frames, two 2052-frame bursts, 85 ms), less than the policy asks; a guest mixer
+    130 ms late (Dead Space) ran it dry at every gap. The ring holds what the policy asks; AAudio's own buffer stays at
+    its capacity (it covers a late callback, a GC pause). A write on a full ring waits (1 ms sleeps) until the callback
+    pulled, so the device still paces the guest. A short pull fades the last frame out over 64 frames instead of a
+    step to zero (PPSSPP pads with the last value).
+  - **Growth after an underrun** (Oboe's LatencyTuner): each underrun grows that stream's buffer by one device burst,
+    up to `VITASHARP_AUDIO_MAX_QUEUE_MS` (default 250, 0 = never), never shrinking; a device at its capacity keeps
+    its size. The `Audio: underrun: the stream's buffer grows to N frames` line says when.
 - **Video** (`MediaCodecVideoBackend`, the default `VideoDecoders.Backend` in the game process): H.264 through the
   `android.media.MediaCodec` bindings without a surface. Hardware decoders first, then Android's own software decoder
   (`c2.android.avc.decoder` / `OMX.google.h264.decoder`, on every device); a decoder that fails while running hands

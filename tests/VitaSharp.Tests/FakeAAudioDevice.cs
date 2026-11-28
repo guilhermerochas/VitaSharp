@@ -25,7 +25,21 @@ public sealed class FakeAAudioDevice : IAudioBackend
     private readonly List<FakeAAudioStream> _streams = [];
     private readonly List<BufferedPcmStream> _portStreams = [];
     private readonly List<short> _mix = [];
+    private readonly List<FakePullDevice> _pullDevices = [];
     private long _sinceBurst;
+
+    /// <summary>The device opens its streams with a data callback over a <see cref="PcmRingSink"/> of
+    /// <see cref="RingFrames"/> frames (AndroidAudioBackend's default: AAudioPullDevice) instead of blocking writes.</summary>
+    public bool Callback { get; init; }
+
+    /// <summary>The ring's size in callback mode (AAudioPullDevice: 6 bursts or 250 ms).</summary>
+    public int RingFrames { get; init; } = 12312;
+
+    /// <summary>Every ring the device opened in callback mode, in order.</summary>
+    public readonly List<PcmRingSink> Rings = [];
+
+    /// <summary>Callback mode: the pull device of each ring (dry spells as the device saw them).</summary>
+    public IReadOnlyList<FakePullDevice> PullDevices => _pullDevices;
 
     /// <summary>Every stream the device opened, in order (closed ones too).</summary>
     public readonly List<FakeAAudioStream> Opened = [];
@@ -47,6 +61,20 @@ public sealed class FakeAAudioDevice : IAudioBackend
 
     private IPcmSink OpenSink(int channels)
     {
+        if (Callback)
+        {
+            FakePullDevice device = new(this, channels);
+            PcmRingSink ring = new(device, RingFrames);
+            device.Ring = ring;
+            lock (_lock)
+            {
+                _pullDevices.Add(device);
+                Rings.Add(ring);
+            }
+
+            return ring;
+        }
+
         FakeAAudioStream sink = new(this, channels);
         lock (_lock)
         {
@@ -62,6 +90,14 @@ public sealed class FakeAAudioDevice : IAudioBackend
         lock (_lock)
         {
             _portStreams.Remove(stream);
+        }
+    }
+
+    internal void Remove(FakePullDevice device)
+    {
+        lock (_lock)
+        {
+            _pullDevices.Remove(device);
         }
     }
 
@@ -118,6 +154,11 @@ public sealed class FakeAAudioDevice : IAudioBackend
         foreach (FakeAAudioStream stream in _streams)
         {
             stream.PullLocked(mixed);
+        }
+
+        foreach (FakePullDevice device in _pullDevices)
+        {
+            device.PullLocked(mixed);
         }
 
         foreach (int sample in mixed)
@@ -345,6 +386,89 @@ public sealed class FakeAAudioStream : IPcmSink
     public void Dispose()
     {
         Disposed = true;
+        _started = false;
+        _device.Remove(this);
+    }
+}
+
+/// <summary>
+/// The device side of a callback-mode stream of <see cref="FakeAAudioDevice"/> (AAudioPullDevice's contract): at each
+/// burst of a started stream the device calls the data callback (<see cref="PcmRingSink.Pull"/>) for one burst and
+/// mixes it; a write waiting for room waits for the device's next burst.
+/// </summary>
+public sealed class FakePullDevice : IPcmPullDevice
+{
+    private readonly FakeAAudioDevice _device;
+    private readonly short[] _burst;
+    private bool _started;
+    private bool _wasShort;
+
+    internal FakePullDevice(FakeAAudioDevice device, int channels)
+    {
+        _device = device;
+        Channels = channels;
+        _burst = new short[FakeAAudioDevice.BurstFrames * channels];
+    }
+
+    internal PcmRingSink? Ring { get; set; }
+
+    /// <summary>Runs of bursts in which the callback found less than a burst queued.</summary>
+    public int DrySpells { get; private set; }
+
+    /// <summary>Every frame the callback handed the device that came from the ring (interleaved, silence excluded).</summary>
+    public readonly List<short> Played = [];
+
+    public int SampleRate => FakeAAudioDevice.DeviceRate;
+    public int Channels { get; }
+    public int FramesPerBurst => FakeAAudioDevice.BurstFrames;
+    public string Description => $"AAudio normal shared, capacity {FakeAAudioDevice.CapacityFrames} frames";
+    public int XRunCount => 0; // the callback always hands AAudio a whole burst
+    /// <summary>The device went away (headphones unplugged): the stream reopens on its next grain.</summary>
+    public bool Disconnected { get; set; }
+
+    /// <summary>Whether the device runs this stream's callback now (started and not paused).</summary>
+    public bool Started => _started;
+
+    public void Start() => _started = true;
+
+    public void Pause() => _started = false;
+
+    public void WaitForPull() => _device.WaitForBurst();
+
+    internal void PullLocked(int[] mixed)
+    {
+        if (!_started || Ring == null)
+        {
+            return;
+        }
+
+        long before = Ring.FramesRead;
+        Ring.Pull(_burst);
+        int frames = (int)(Ring.FramesRead - before);
+        for (int frame = 0; frame < FakeAAudioDevice.BurstFrames; frame++)
+        {
+            short left = _burst[frame * Channels];
+            short right = Channels > 1 ? _burst[frame * Channels + 1] : left;
+            mixed[2 * frame] += left;
+            mixed[2 * frame + 1] += right;
+            if (frame < frames)
+            {
+                Played.Add(left);
+                Played.Add(right);
+            }
+        }
+
+        bool isShort = frames < FakeAAudioDevice.BurstFrames;
+        if (isShort && !_wasShort)
+        {
+            DrySpells++;
+        }
+
+        _wasShort = isShort;
+    }
+
+    public void Dispose()
+    {
         _started = false;
         _device.Remove(this);
     }

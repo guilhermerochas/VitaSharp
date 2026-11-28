@@ -61,10 +61,23 @@ public sealed class AndroidAudioBackend : IAudioBackend
     IPcmSink? OpenSink(int channels)
     {
         int rate = DeviceRate;
+        if (_useAAudio && UseCallback && AAudioPullDevice.Open(channels, rate) is { } ring)
+        {
+            return ring;
+        }
+
         if (_useAAudio && AAudioSink.Open(channels, rate) is { } a)
+        {
             return a;
+        }
+
         return AudioTrackSink.Open(channels, rate, DeviceBurst);
     }
+
+    /// <summary>AAudio through its data callback over our ring (<see cref="PcmRingSink"/>, default), or with blocking
+    /// writes (VITASHARP_AAUDIO_CALLBACK=0): a shared stream holds at most its capacity with blocking writes (4104 frames,
+    /// 85 ms on the Redmi Note 14), which the guest's mixer ran dry when it was a little late.</summary>
+    static readonly bool UseCallback = System.Environment.GetEnvironmentVariable(EnvVars.AAudioCallback) != "0";
 
     public IAudioStream OpenStream(int sampleRate, int channels, int grainSamples)
     {
@@ -216,9 +229,7 @@ sealed unsafe class AAudioSink : IPcmSink
         Channels = channels;
         SampleRate = AAudio.AAudioStream_getSampleRate(stream);
         FramesPerBurst = Math.Max(1, AAudio.AAudioStream_getFramesPerBurst(stream));
-        bool exclusive = AAudio.AAudioStream_getSharingMode(stream) == AAudio.SharingModeExclusive;
-        bool lowLatency = AAudio.AAudioStream_getPerformanceMode(stream) == AAudio.PerformanceModeLowLatency;
-        Description = $"AAudio {(lowLatency ? "low-latency" : "normal")} {(exclusive ? "exclusive" : "shared")}, capacity {AAudio.AAudioStream_getBufferCapacityInFrames(stream)} frames";
+        Description = AAudio.Describe(stream);
     }
 
     public static bool Available()
@@ -247,21 +258,7 @@ sealed unsafe class AAudioSink : IPcmSink
         int r;
         try
         {
-            AAudio.AAudioStreamBuilder_setFormat(b, AAudio.FormatPcmI16);
-            AAudio.AAudioStreamBuilder_setChannelCount(b, channels);
-            // the rate the device reports: AAudio runs at it without a resampler of its own
-            AAudio.AAudioStreamBuilder_setSampleRate(b, deviceRate);
-            AAudio.AAudioStreamBuilder_setPerformanceMode(b, AAudio.PerformanceModeLowLatency);
-            // MMAP when the device offers it; AAudio falls back to shared on its own
-            AAudio.AAudioStreamBuilder_setSharingMode(b, AAudio.SharingModeExclusive);
-            // the capacity is AAudio's own unless VITASHARP_AAUDIO_CAPACITY asks for one: requesting 8192 frames gave the
-            // Redmi Note 14 a 4096-frame burst and ~181 ms of latency; AAudio's own is 4104 frames, a 2052-frame burst and
-            // ~96 ms, with no underrun in Devious Dungeon (86 s) or Knightin'+
-            int capacity = int.TryParse(System.Environment.GetEnvironmentVariable(VitaSharp.Core.Util.EnvVars.AAudioCapacity), out int cap) ? cap : 0;
-            if (capacity > 0)
-                AAudio.AAudioStreamBuilder_setBufferCapacityInFrames(b, capacity);
-            if (OperatingSystem.IsAndroidVersionAtLeast(28))
-                AAudio.AAudioStreamBuilder_setUsage(b, AAudio.UsageGame);
+            AAudio.Configure(b, channels, deviceRate);
             AAudio.AAudioStreamBuilder_setErrorCallback(b, &OnError, GCHandle.ToIntPtr(handle));
             r = AAudio.AAudioStreamBuilder_openStream(b, out stream);
         }
@@ -348,6 +345,144 @@ sealed unsafe class AAudioSink : IPcmSink
         _stream = 0;
         if (_self.IsAllocated)
             _self.Free();
+    }
+}
+
+/// <summary>
+/// An AAudio output stream driven by its data callback (as Oboe, PPSSPP and Dolphin drive theirs): the callback pulls
+/// the guest's grains from a <see cref="PcmRingSink"/>, whose size is ours, so the stream may hold more than AAudio's
+/// capacity. AAudio's own buffer is kept at its capacity: what it holds covers a late callback (a GC pause).
+/// </summary>
+sealed unsafe class AAudioPullDevice : IPcmPullDevice
+{
+    nint _stream;
+    GCHandle _self;
+    PcmRingSink? _ring;
+    volatile bool _disconnected;
+
+    public int SampleRate { get; }
+    public int Channels { get; }
+    public int FramesPerBurst { get; }
+    public string Description => _stream == 0 ? "AAudio (closed)" : AAudio.Describe(_stream);
+
+    AAudioPullDevice(nint stream, int channels)
+    {
+        _stream = stream;
+        Channels = channels;
+        SampleRate = AAudio.AAudioStream_getSampleRate(stream);
+        FramesPerBurst = Math.Max(1, AAudio.AAudioStream_getFramesPerBurst(stream));
+    }
+
+    /// <summary>Opens the stream and its ring (at least 6 bursts or <see cref="BufferedPcmStream.MaxQueueMs"/>); null
+    /// when AAudio refuses (the caller tries blocking writes, then AudioTrack).</summary>
+    public static PcmRingSink? Open(int channels, int deviceRate)
+    {
+        if (AAudio.AAudio_createStreamBuilder(out nint b) != 0)
+        {
+            return null;
+        }
+
+        var holder = new AAudioPullDevice[1];
+        var handle = GCHandle.Alloc(holder);
+        nint stream = 0;
+        int r;
+        try
+        {
+            AAudio.Configure(b, channels, deviceRate);
+            AAudio.AAudioStreamBuilder_setDataCallback(b, &OnData, GCHandle.ToIntPtr(handle));
+            AAudio.AAudioStreamBuilder_setErrorCallback(b, &OnError, GCHandle.ToIntPtr(handle));
+            r = AAudio.AAudioStreamBuilder_openStream(b, out stream);
+        }
+        finally
+        {
+            AAudio.AAudioStreamBuilder_delete(b);
+        }
+
+        if (r != 0 || stream == 0)
+        {
+            handle.Free();
+            Log.Warn($"AAudio: openStream with a data callback failed ({AAudio.ResultText(r)}), trying blocking writes");
+            return null;
+        }
+
+        var device = new AAudioPullDevice(stream, channels) { _self = handle };
+        AAudio.AAudioStream_setBufferSizeInFrames(stream, AAudio.AAudioStream_getBufferCapacityInFrames(stream));
+        int maxFrames = Math.Max(6 * device.FramesPerBurst, (int)((long)device.SampleRate * Math.Max(BufferedPcmStream.MaxQueueMs, 250) / 1000));
+        var ring = new PcmRingSink(device, maxFrames);
+        device._ring = ring;
+        holder[0] = device; // the callbacks find the device only now, with its ring
+        return ring;
+    }
+
+    /// <summary>AAudio's data callback (its own thread): the ring fills the burst, silence for what it lacks.</summary>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    static int OnData(nint stream, nint user, nint audioData, int numFrames)
+    {
+        try
+        {
+            if (GCHandle.FromIntPtr(user).Target is AAudioPullDevice[] { Length: 1 } h && h[0] is { _ring: { } ring } device)
+            {
+                ring.Pull(new Span<short>((void*)audioData, numFrames * device.Channels));
+                return AAudio.CallbackContinue;
+            }
+
+            new Span<short>((void*)audioData, numFrames * Math.Max(1, AAudio.AAudioStream_getChannelCount(stream))).Clear();
+        }
+        catch (Exception) { }
+        return AAudio.CallbackContinue;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    static void OnError(nint stream, nint user, int error)
+    {
+        try
+        {
+            if (GCHandle.FromIntPtr(user).Target is AAudioPullDevice[] { Length: 1 } h && h[0] is { } device)
+            {
+                device._disconnected = true;
+                Log.Info($"AAudio: stream error {AAudio.ResultText(error)}");
+            }
+        }
+        catch (Exception) { }
+    }
+
+    public int XRunCount => _stream == 0 ? 0 : AAudio.AAudioStream_getXRunCount(_stream);
+    public bool Disconnected => _disconnected;
+
+    public void Start()
+    {
+        if (_stream != 0)
+        {
+            AAudio.AAudioStream_requestStart(_stream);
+        }
+    }
+
+    public void Pause()
+    {
+        if (_stream != 0)
+        {
+            AAudio.AAudioStream_requestPause(_stream);
+        }
+    }
+
+    // the callback frees room a burst at a time (>= a few ms): a short sleep, so the callback never signals or locks
+    public void WaitForPull() => Thread.Sleep(1);
+
+    public void Dispose()
+    {
+        if (_stream == 0)
+        {
+            return;
+        }
+
+        // requestStop waits for the callback to return; closing then frees the stream, and only then the handle
+        AAudio.AAudioStream_requestStop(_stream);
+        AAudio.AAudioStream_close(_stream);
+        _stream = 0;
+        if (_self.IsAllocated)
+        {
+            _self.Free();
+        }
     }
 }
 
@@ -465,6 +600,57 @@ internal static unsafe partial class AAudio
     const string Lib = "libaaudio.so";
     public const int FormatPcmI16 = 1, PerformanceModeLowLatency = 12, SharingModeExclusive = 0, UsageGame = 14;
     public const int ErrorDisconnected = -899;
+    public const int CallbackContinue = 0;
+
+    /// <summary>The stream every output asks for: 16-bit at the device's rate (no AAudio resampler), low-latency,
+    /// exclusive (MMAP) when granted, usage GAME, the capacity AAudio picks unless VITASHARP_AAUDIO_CAPACITY asks.</summary>
+    public static void Configure(nint builder, int channels, int deviceRate)
+    {
+        AAudioStreamBuilder_setFormat(builder, FormatPcmI16);
+        AAudioStreamBuilder_setChannelCount(builder, channels);
+        // the rate the device reports: AAudio runs at it without a resampler of its own
+        AAudioStreamBuilder_setSampleRate(builder, deviceRate);
+        AAudioStreamBuilder_setPerformanceMode(builder, PerformanceModeLowLatency);
+        // MMAP when the device offers it; AAudio falls back to shared on its own
+        AAudioStreamBuilder_setSharingMode(builder, SharingModeExclusive);
+        // the capacity is AAudio's own unless VITASHARP_AAUDIO_CAPACITY asks for one: requesting 8192 frames gave the
+        // Redmi Note 14 a 4096-frame burst and ~181 ms of latency; AAudio's own is 4104 frames, a 2052-frame burst and
+        // ~96 ms, with no underrun in Devious Dungeon (86 s) or Knightin'+
+        int capacity = int.TryParse(System.Environment.GetEnvironmentVariable(EnvVars.AAudioCapacity), out int cap) ? cap : 0;
+        if (capacity > 0)
+        {
+            AAudioStreamBuilder_setBufferCapacityInFrames(builder, capacity);
+        }
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(28))
+        {
+            AAudioStreamBuilder_setUsage(builder, UsageGame);
+        }
+    }
+
+    /// <summary>What AAudio granted (the request is always low-latency exclusive): mode, sharing, capacity and the
+    /// buffer size in use (F8 context, AUDIO summary).</summary>
+    public static string Describe(nint stream)
+    {
+        bool exclusive = AAudioStream_getSharingMode(stream) == SharingModeExclusive;
+        bool lowLatency = AAudioStream_getPerformanceMode(stream) == PerformanceModeLowLatency;
+        return $"AAudio {(lowLatency ? "low-latency" : "normal")} {(exclusive ? "exclusive" : "shared")} (asked low-latency exclusive), {MMapText(stream)}, " +
+               $"capacity {AAudioStream_getBufferCapacityInFrames(stream)} frames, device buffer {AAudioStream_getBufferSizeInFrames(stream)}";
+    }
+
+    /// <summary>Whether AAudio opened the MMAP path (AAudioStream_isMMapUsed, exported by libaaudio for its tests; not in
+    /// every build: "mmap ?" then). The legacy path is an AudioTrack inside AAudio (burst = half its frame count).</summary>
+    static string MMapText(nint stream)
+    {
+        try
+        {
+            return AAudioStream_isMMapUsed(stream) ? "mmap" : "legacy (no mmap)";
+        }
+        catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException)
+        {
+            return "mmap ?";
+        }
+    }
 
     public static string ResultText(int r)
     {
@@ -492,6 +678,10 @@ internal static unsafe partial class AAudio
     [LibraryImport(Lib)] public static partial int AAudioStreamBuilder_openStream(nint builder, out nint stream);
     [LibraryImport(Lib)] public static partial int AAudioStream_setBufferSizeInFrames(nint stream, int frames);
     [LibraryImport(Lib)] public static partial int AAudioStream_getBufferCapacityInFrames(nint stream);
+    [LibraryImport(Lib)] public static partial int AAudioStream_getBufferSizeInFrames(nint stream);
+    [LibraryImport(Lib)] public static partial int AAudioStream_getChannelCount(nint stream);
+    [LibraryImport(Lib)][return: MarshalAs(UnmanagedType.U1)] public static partial bool AAudioStream_isMMapUsed(nint stream);
+    [LibraryImport(Lib)] public static partial void AAudioStreamBuilder_setDataCallback(nint builder, delegate* unmanaged[Cdecl]<nint, nint, nint, int, int> callback, nint userData);
     [LibraryImport(Lib)] public static partial int AAudioStream_getSampleRate(nint stream);
     [LibraryImport(Lib)] public static partial int AAudioStream_getFramesPerBurst(nint stream);
     [LibraryImport(Lib)] public static partial int AAudioStream_getSharingMode(nint stream);
