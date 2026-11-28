@@ -20,9 +20,11 @@ public sealed unsafe partial class GuestThread
 {
     /// <summary>A gap between two HLE calls of the thread: its host time (ms), the pacing sleep in it (ms), the guest
     /// cycles run in it, when it ended (Environment.TickCount64), and the host's own costs in it: the JIT time on the
-    /// thread and the runtime's pauses (microseconds; the JIT time is only known at the gap's end, an open gap shows 0).</summary>
+    /// thread and the runtime's pauses (microseconds; the JIT time is only known at the gap's end, an open gap shows 0),
+    /// and the guest cycles of the gap the interpreter ran (cold blocks, VFP short-vector mode) and, of those, the ones
+    /// in VFP short-vector mode.</summary>
     public readonly record struct HleGap(long Milliseconds, long PacingMilliseconds, long GuestCycles, long EndedAt,
-        long JitMicroseconds = 0, long GcPauseMicroseconds = 0)
+        long JitMicroseconds = 0, long GcPauseMicroseconds = 0, long InterpretedCycles = 0, long VectorInterpretedCycles = 0)
     {
         /// <summary>Host time the pacing and the guest cycles at the emulated clock do not explain: the host did not
         /// run the thread (preempted) or ran it slower than the emulated CPU; -1 when the CPU runs unpaced.</summary>
@@ -41,7 +43,8 @@ public sealed unsafe partial class GuestThread
             string host = late < 0 ? "" : $", host late {late} ms";
             string jit = JitMicroseconds > 0 ? $", host JIT {JitMicroseconds / 1000.0:F1} ms" : "";
             string gc = GcPauseMicroseconds > 0 ? $", runtime pauses {GcPauseMicroseconds / 1000.0:F1} ms" : "";
-            return $"{Milliseconds} ms (pacing {PacingMilliseconds} ms, {GuestCycles / 1000} K guest cycles{host}{jit}{gc})";
+            string interpreted = InterpretedCycles > 0 ? $", {InterpretedCycles / 1000} K interpreted ({VectorInterpretedCycles / 1000} K in VFP short-vector mode)" : "";
+            return $"{Milliseconds} ms (pacing {PacingMilliseconds} ms, {GuestCycles / 1000} K guest cycles{interpreted}{host}{jit}{gc})";
         }
     }
 
@@ -51,6 +54,8 @@ public sealed unsafe partial class GuestThread
     private int _hleReturnedPause;
     private long _hleReturnedJit;
     private long _hleReturnedGcPause;
+    private long _hleReturnedInterp;
+    private long _hleReturnedVectorInterp;
     private HleGap _longestHleGap;
 
     /// <summary>The longest gap between two HLE calls since the thread started (none: zero).</summary>
@@ -106,13 +111,16 @@ public sealed unsafe partial class GuestThread
         _hleReturnedPause = EmulationPause.Pauses;
         _hleReturnedJit = Util.HostCosts.ThreadJitTicks();
         _hleReturnedGcPause = GC.GetTotalPauseDuration().Ticks;
+        _hleReturnedInterp = Core.InterpCycles;
+        _hleReturnedVectorInterp = Core.VectorInterpCycles;
         Volatile.Write(ref _hleReturnedAt, now);
     }
 
     private HleGap GapUntil(long now, long returned)
     {
         long pacingMs = (Volatile.Read(ref Core.PacingTicks) - _hleReturnedPacing) * 1000 / Stopwatch.Frequency;
-        return new HleGap(now - returned, pacingMs, OwnCycles - _hleReturnedCycles, now);
+        return new HleGap(now - returned, pacingMs, OwnCycles - _hleReturnedCycles, now,
+            InterpretedCycles: Core.InterpCycles - _hleReturnedInterp, VectorInterpretedCycles: Core.VectorInterpCycles - _hleReturnedVectorInterp);
     }
 
     /// <summary>The gaps for a thread description: the open one and the longest.</summary>

@@ -60,6 +60,27 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
 
     /// <summary>Times this thread was woken while in line for a core (tests: a hand-over wakes only the chosen one).</summary>
     public long CoreWakes;
+
+    /// <summary>Host time (Stopwatch ticks) the thread spent ready but without an emulated core (in line in
+    /// <see cref="Scheduler"/>), and how many times it had to wait; GAPTRACE, PERF cycles and F8 show them.</summary>
+    public long CoreWaitTicks, CoreWaitCount;
+
+    /// <summary>Of <see cref="CoreWaitTicks"/>, the time every emulated core was taken (or a thread ahead in line got
+    /// the free one): the rest is host latency, from a free core being handed to the thread to the host running it.</summary>
+    public long CoreBusyWaitTicks;
+
+    /// <summary>When the scheduler last handed a free core to this thread (Stopwatch timestamp; 0: not since its wait
+    /// began).</summary>
+    internal long CoreHandedAt;
+
+    /// <summary>A freed emulated core was handed to this thread while it waited in line (see <see cref="Scheduler"/>):
+    /// it is the thread's own, and the thread takes it when the host runs it.</summary>
+    internal bool CoreGranted;
+
+    /// <summary>The longest wait for an emulated core so far: host microseconds, and who held the cores when it ended
+    /// (names, uids, priorities); shown in the thread description of the F8 report.</summary>
+    public long LongestCoreWaitMicroseconds;
+    public string LongestCoreWaitHolders = "";
     /// <summary>Times the thread has given its emulated core away (blocked, yielded, exited); see
     /// <see cref="WaitForWaker"/>.</summary>
     internal int CoreReleases => Volatile.Read(ref _coreReleases);
@@ -1109,7 +1130,10 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         string bt = Status == ThreadStatus.Dormant ? "" : " bt:" + Backtrace(s);
         string hle = (_hleSeq & 1) == 1 ? $" in {InWhat()}" : "";
         string host = BlockedInHost ? " (blocked in the host)" : "";
-        return $"'{Name}' uid=0x{Uid:X} {Status}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{bt}";
+        string coreWait = CoreWaitCount > 0
+            ? $" core-waits={CoreWaitCount} ({CoreWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms, {CoreBusyWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms of them with every core taken, longest {LongestCoreWaitMicroseconds / 1000.0:F2} ms behind [{LongestCoreWaitHolders}])"
+            : "";
+        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{coreWait}{bt}";
     }
 
     public void RequestStop()

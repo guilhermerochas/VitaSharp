@@ -273,7 +273,10 @@ public static class SessionReport
             .OrderByDescending(x => x.Sample.BlockCycles + x.Sample.ChargedCycles).Take(6))
         {
             // the uid tells apart the threads that share a name (Dead Space's six 'pthread's)
-            yield return CycleLine($"{t.Name} 0x{t.Uid:X}", t.Core, d, span, window ? frames : -1);
+            string coreWait = t.CoreWaitCount > 0
+                ? $"; ready without an emulated core since start {t.CoreWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms in {t.CoreWaitCount} waits, {t.CoreBusyWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms of them with every core taken (longest {t.LongestCoreWaitMicroseconds / 1000.0:F2} ms)"
+                : "";
+            yield return CycleLine($"{t.Name} 0x{t.Uid:X} prio {t.Priority} affinity 0x{t.Affinity:X}", t.Core, d, span, window ? frames : -1) + coreWait;
         }
     }
 
@@ -329,6 +332,11 @@ public static class SessionReport
         if (d.HostJitTicks > 0)
         {
             line.Append($"; host JIT on the thread {d.HostJitTicks * msPerTick:F1} ms in the span");
+        }
+
+        if (d.VectorInterpBlocks + d.VectorCodeBlocks > 0)
+        {
+            line.Append($"; VFP short-vector mode: interpreted {d.VectorInterpBlocks / fr:F1} blocks/frame ({d.VectorInterpCycles / 1e3 / fr:F1} K cycles/frame), compiled {d.VectorCodeBlocks / fr:F1} blocks/frame ({d.VectorCodeCycles / 1e3 / fr:F1} K cycles/frame)");
         }
 
         return line.ToString();

@@ -108,6 +108,39 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         Assert.Equal(["p160", "p191"], _order.Skip(3).Order());
     }
 
+    /// <summary>A thread that waited for a core accounts the wait (count and host time) and, the wait being long, who
+    /// held the other cores when it got one; the F8 thread description and the PERF cycles line show it. The wait's length
+    /// is forced by the test (the holders let go only after the waiter is seen in line and 2 ms have passed), not
+    /// judged against a host-time limit.</summary>
+    [Fact]
+    public void AWaitForACoreIsAccountedWithTheThreadsThatHeldTheCores()
+    {
+        ManualResetEventSlim first = Gate(), rest = Gate();
+        List<GuestRun> holders = [Holder(first, "holder0"), Holder(rest, "holder1"), Holder(rest, "holder2")];
+        GuestRun waiter = Queued("waiter", 160);
+        Assert.Equal(0, waiter.Thread.CoreWaitCount);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (waited.Elapsed < TimeSpan.FromMilliseconds(2))
+        {
+            Thread.Yield();
+        }
+
+        first.Set(); // one core: the waiter takes it while holder1 and holder2 keep theirs
+        _h.Join(waiter);
+        rest.Set();
+        JoinAll(holders);
+        Assert.Equal(1, waiter.Thread.CoreWaitCount);
+        Assert.True(waiter.Thread.CoreWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 2);
+        Assert.True(waiter.Thread.LongestCoreWaitMicroseconds >= 2000);
+        // the 2 ms with every core held count as such; only the hand-over to the host running the waiter is latency
+        Assert.True(waiter.Thread.CoreBusyWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 2);
+        Assert.True(waiter.Thread.CoreBusyWaitTicks <= waiter.Thread.CoreWaitTicks);
+        Assert.DoesNotContain("'holder0'", waiter.Thread.LongestCoreWaitHolders);
+        Assert.Contains("'holder1'", waiter.Thread.LongestCoreWaitHolders);
+        Assert.Contains("'holder2'", waiter.Thread.LongestCoreWaitHolders);
+        Assert.Contains("core-waits=1", waiter.Thread.Describe());
+    }
+
     /// <summary>With one core freed at a time, the order is the full priority order.</summary>
     [Fact]
     public void OneFreedCoreAtATimeRunsTheWaitersInPriorityOrder()
@@ -249,10 +282,61 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         Assert.Equal(0, Interlocked.Read(ref waiters[3].Thread.CoreWakes) - before[3]); // w4: still in line, never woken
         Assert.True(Scheduler.IsWaitingForCore(waiters[1].Thread));
         Assert.True(Scheduler.IsWaitingForCore(waiters[3].Thread));
-        hold.Set();
-        rest.Set();
+        hold.Set(); // w1's core goes to w2 (120 before 191)
+        Until(() => _order.Contains("w2"), "w2 to take w1's core");
+        rest.Set(); // only then a core for w4 (two cores freed at once go to two threads at once, in no set order)
         JoinAll(waiters);
         JoinAll(others);
         Assert.Equal(["w3", "w1", "w2", "w4"], _order.Take(4));
+    }
+
+    /// <summary>
+    /// A freed core is the chosen thread's from the hand-over on, whether or not the host has run that thread yet: a
+    /// second core freed meanwhile goes to the next thread in line at once, as threadmgr dispatches the ready queue's
+    /// head onto each idle core. Before, the freed core only woke its thread and stayed free until that thread ran and
+    /// took it, and the next waiter could not take the other free core while the first was still in line ahead of it:
+    /// with several cores free, each waiter waited for the host to run the one before it (Dead Space's mixer workers on
+    /// two host cores, up to 11.6 ms ready while every core was free, and its music stopped). The host running w1 late
+    /// is forced by the test (<see cref="Scheduler.AfterCoreWake"/> holds w1 until w2 has run), not by host timing.
+    /// </summary>
+    [Fact]
+    public void ASecondFreedCoreGoesToTheNextWaiterWhileTheFirstIsNotRunYet()
+    {
+        ManualResetEventSlim first = Gate(), second = Gate(), rest = Gate(), late = Gate();
+        GuestRun holder0 = Holder(first, "holder0");
+        GuestRun holder1 = Holder(second, "holder1");
+        GuestRun holder2 = Holder(rest, "holder2");
+        GuestRun w1 = Queued("w1", 160);
+        GuestRun w2 = Queued("w2", 160);
+        int w1Held = 0;
+        Scheduler.AfterCoreWake = thread =>
+        {
+            if (thread == w1.Thread && Interlocked.Exchange(ref w1Held, 1) == 0)
+            {
+                late.Wait(); // the host has not run w1 yet
+            }
+        };
+        try
+        {
+            first.Set(); // a core for w1 (first in line), which the host runs late
+            _h.Join(holder0);
+            Until(() => Volatile.Read(ref w1Held) == 1, "w1 to be woken for the freed core");
+            second.Set(); // another core: w2's, though w1 has not taken its own yet
+            _h.Join(holder1);
+            Until(() => _order.Contains("w2"), "w2 to run on the second freed core while w1 is late");
+            Assert.DoesNotContain("w1", _order);
+            Assert.False(Scheduler.IsWaitingForCore(w1.Thread)); // w1 has its core: it is out of the line
+        }
+        finally
+        {
+            late.Set();
+            Scheduler.AfterCoreWake = null;
+        }
+
+        _h.Join(w1);
+        _h.Join(w2);
+        rest.Set();
+        _h.Join(holder2);
+        Assert.Equal(["w2", "w1"], _order);
     }
 }

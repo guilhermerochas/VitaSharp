@@ -215,19 +215,23 @@ public sealed unsafe partial class CpuCore : IDisposable
 
     /// <summary>The profiling counters of the PERF cycles line at one moment (<see cref="TakePerfWindow"/>).</summary>
     public readonly record struct PerfSample(long Frames, long BlockCycles, long BlocksExecuted, long ChargedCycles, long NativeTicks,
-        long NativeHleTicks, long NativeEntries, long NativeReturnsUnlinked, long SimdOps, long CondBranches, long HostJitTicks = 0)
+        long NativeHleTicks, long NativeEntries, long NativeReturnsUnlinked, long SimdOps, long CondBranches, long HostJitTicks = 0,
+        long VectorInterpBlocks = 0, long VectorInterpCycles = 0, long VectorCodeBlocks = 0, long VectorCodeCycles = 0)
     {
         public static PerfSample operator -(PerfSample a, PerfSample b) => new(a.Frames - b.Frames, a.BlockCycles - b.BlockCycles,
             a.BlocksExecuted - b.BlocksExecuted, a.ChargedCycles - b.ChargedCycles, a.NativeTicks - b.NativeTicks,
             a.NativeHleTicks - b.NativeHleTicks, a.NativeEntries - b.NativeEntries, a.NativeReturnsUnlinked - b.NativeReturnsUnlinked,
-            a.SimdOps - b.SimdOps, a.CondBranches - b.CondBranches, a.HostJitTicks - b.HostJitTicks);
+            a.SimdOps - b.SimdOps, a.CondBranches - b.CondBranches, a.HostJitTicks - b.HostJitTicks,
+            a.VectorInterpBlocks - b.VectorInterpBlocks, a.VectorInterpCycles - b.VectorInterpCycles,
+            a.VectorCodeBlocks - b.VectorCodeBlocks, a.VectorCodeCycles - b.VectorCodeCycles);
     }
 
     private PerfSample _perfAtReport;
 
     /// <summary>The counters now, totals since the thread started (<paramref name="frames"/>: frames presented so far).</summary>
     public PerfSample PerfTotals(long frames) => new(frames, BlockCycles, BlocksExecuted, ChargedCycles, NativeTicks, NativeHleTicks,
-        NativeEntries, NativeReturnsUnlinked, SimdOps, CondBranches, Volatile.Read(ref HostJitTicks));
+        NativeEntries, NativeReturnsUnlinked, SimdOps, CondBranches, Volatile.Read(ref HostJitTicks),
+        VectorInterpBlocks, VectorInterpCycles, VectorCodeBlocks, VectorCodeCycles);
 
     /// <summary>
     /// The counters since the previous call (the first call: since the thread started). The periodic PERF cycles lines
@@ -594,6 +598,12 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// and counting instructions read 0% native on every phone run. Flushed into <see cref="TierTotals"/> whenever
     /// <see cref="Run"/> returns.</summary>
     public long NativeCycles, IlCycles, InterpCycles;
+
+    /// <summary>Blocks run in VFP short-vector mode (FPSCR LEN/STRIDE not 0) and their guest cycles, by how they ran: by
+    /// the interpreter (<see cref="InterpretVector"/>: first runs, no backend, debugging hooks) or as compiled code
+    /// (<see cref="RunVectorBlock"/>, one block per native entry). The PERF cycles line and the F8 report show them per
+    /// thread.</summary>
+    public long VectorInterpBlocks, VectorInterpCycles, VectorCodeBlocks, VectorCodeCycles;
     private long _flushedNative, _flushedIl, _flushedInterp;
 
     /// <summary>Process-wide totals of <see cref="NativeCycles"/>, <see cref="IlCycles"/> and
@@ -769,14 +779,19 @@ public sealed unsafe partial class CpuCore : IDisposable
                 // (ExitReason.FpMode), so code compiled for scalar mode never runs in this mode.
                 b = Lookup(s->R[15], s->Thumb != 0);
                 execStart = Stamp(turnStart);
+                long cyclesBefore = BlockCycles;
                 if (RunVectorBlock(s, b, ref sinceCheck, ref native))
                 {
                     phase = CpuPhase.VectorCode;
+                    VectorCodeBlocks++;
+                    VectorCodeCycles += BlockCycles - cyclesBefore;
                     goto ran;
                 }
 
                 phase = CpuPhase.InterpretVector;
                 InterpretVector(s, b);
+                VectorInterpBlocks++;
+                VectorInterpCycles += b.Cycles;
                 if (profile)
                 {
                     phases.Interpreted(b.VectorVariant is { JitState: 3 } ? int.MaxValue : 0, b.Cycles); // rejected by every backend: interpreted for good
