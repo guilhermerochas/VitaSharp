@@ -1254,7 +1254,11 @@ runs, Devious Dungeon 11.2 M); Devious Dungeon town 49.3-49.8 fps against 47.2-4
    game through the menu, the full end-of-run report (`Stopping.`, `CPU backend report`, `PERF gpu`, `PERF mobile`,
    `AUDIO summary`, `PERF cpu`) after `Session of ... ends`; a process killed from the recents screen keeps the last
    periodic block; `PERF thread` lines list named threads with non-zero CPU times under Mono (if they are missing,
-   Mono does not report per-thread times there).
+   Mono does not report per-thread times there). They count from the start of the process; `PERF thread window`
+   gives the busiest threads' CPU since the previous report (ms and % of one core), to tell whether a thread (the
+   background `JIT precompile`, say) ran during the underruns or lag of the last seconds or only during the loading
+   screen. `PERF precompile` gives the blocks the background precompilation translated so far and its slots
+   (all the module loads' runs share `CodePrecompiler.BackgroundWorkers` threads translating at once).
 7. **Audio**: the log's `Audio:` lines (AAudio on 8.1+, low-latency and exclusive or shared, the device rate and burst;
    AudioTrack on the x86_64 emulator image if it is API 26); sound plays at the right pitch and pace (a 44.1 kHz
    device exercises the resampler), the `AUDIO summary` device line and underruns after a session (a **Gravar tudo**
