@@ -188,6 +188,12 @@ public static class CaptureAnalyzer
             sb.AppendLine(l);
         }
 
+        // where the GPU time goes: per surface (VulkanRenderer.PassTime.cs) and why renderings ended mid-scene
+        foreach (string l in GpuTimeLines(dir))
+        {
+            sb.AppendLine(l);
+        }
+
         sb.AppendLine();
         sb.AppendLine($"Findings ({findings.Count}):");
         if (findings.Count == 0)
@@ -1099,6 +1105,63 @@ public static class CaptureAnalyzer
                 lines.Add("GPU DEVICE LOST (the game draws nothing after it; the capture may have been saved by itself here): in " + l[(at + Marker.Length)..]);
                 inReport = true;
             }
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// "GPU time by surface" from the last PERF gpu passes line of the recording's log (the costliest surfaces: ms per
+    /// frame, size, MSAA, loads/stores, renderings ended mid-scene) and the scene breaks by caller and cause from the
+    /// last PERF gpu line, so a GPU-bound capture says which pass to attack first without a re-run.
+    /// </summary>
+    internal static List<string> GpuTimeLines(string dir)
+    {
+        var lines = new List<string>();
+        string log = Path.Combine(dir, "log.txt");
+        if (!File.Exists(log))
+        {
+            return lines;
+        }
+
+        const string PassesMarker = "PERF gpu passes ";
+        const string GpuMarker = "PERF gpu: ";
+        const string BreaksMarker = "mid-scene breaks: ";
+        string? passes = null;
+        string? breaks = null;
+        foreach (string l in File.ReadLines(log))
+        {
+            int at = l.IndexOf(PassesMarker, StringComparison.Ordinal);
+            if (at >= 0)
+            {
+                passes = l[(at + PassesMarker.Length)..];
+                continue;
+            }
+
+            if (!l.Contains(GpuMarker, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            int b = l.IndexOf(BreaksMarker, StringComparison.Ordinal);
+            if (b >= 0)
+            {
+                int end = l.IndexOf("; region copies reused", b, StringComparison.Ordinal);
+                breaks = end > b ? l[(b + BreaksMarker.Length)..end] : l[(b + BreaksMarker.Length)..];
+            }
+        }
+
+        if (passes == null && breaks == null)
+        {
+            return lines;
+        }
+
+        lines.Add("");
+        lines.Add("GPU time by surface (the last PERF gpu passes line; VITASHARP_GPU_PASS_TIME=1 if missing):");
+        lines.Add("  " + (passes ?? "not recorded (pass timing off)"));
+        if (breaks != null)
+        {
+            lines.Add("  mid-scene breaks by caller (and why they could not be hoisted): " + breaks);
         }
 
         return lines;

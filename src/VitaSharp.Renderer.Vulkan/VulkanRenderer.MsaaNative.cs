@@ -527,6 +527,7 @@ public sealed unsafe partial class VulkanRenderer
             ClearValueCount = 2,
             PClearValues = clears,
         };
+        PassTimeBegin(F.Cmd, rt.Address, rt.Width, rt.Height, (int)_msSamples, PassKind.Scene);
         _vk.CmdBeginRenderPass(F.Cmd, in rbi, SubpassContents.Inline);
         _msCmd = F.Cmd;
         _msDirect = true;
@@ -576,6 +577,7 @@ public sealed unsafe partial class VulkanRenderer
         if (_msDirect)
         {
             _vk.CmdEndRenderPass(F.Cmd);
+            PassTimeEnd(F.Cmd, !final);
             _msCmd = default;
             _msDirect = false;
             _boundPipeline = default;
@@ -650,9 +652,11 @@ public sealed unsafe partial class VulkanRenderer
             PClearValues = clears,
         };
         CommandBuffer cmd = F.Cmd;
+        PassTimeBegin(cmd, _renderTarget?.Address ?? 0, _renderTarget?.Width ?? 0, _renderTarget?.Height ?? 0, (int)_msSamples, PassKind.Scene);
         _vk.CmdBeginRenderPass(cmd, in rbi, SubpassContents.SecondaryCommandBuffers);
         _vk.CmdExecuteCommands(cmd, 1, in cb);
         _vk.CmdEndRenderPass(cmd);
+        PassTimeEnd(cmd, !final);
         if (after)
         {
             ResolveMsaa(final);
@@ -725,12 +729,16 @@ public sealed unsafe partial class VulkanRenderer
                 ClearValueCount = 3,
                 PClearValues = clears,
             };
+            PassTimeBegin(F.Cmd, _renderTarget?.Address ?? 0, _renderTarget?.Width ?? 0, _renderTarget?.Height ?? 0, (int)_msSamples, PassKind.Resolve);
             _vk.CmdBeginRenderPass(F.Cmd, in rbi, SubpassContents.Inline);
             _vk.CmdEndRenderPass(F.Cmd);
+            PassTimeEnd(F.Cmd, !final);
             return;
         }
+        PassTimeBegin(F.Cmd, _renderTarget?.Address ?? 0, _renderTarget?.Width ?? 0, _renderTarget?.Height ?? 0, (int)_msSamples, PassKind.Resolve);
         _vk.CmdBeginRendering(F.Cmd, in ri);
         _vk.CmdEndRendering(F.Cmd);
+        PassTimeEnd(F.Cmd, !final);
     }
 
 

@@ -44,6 +44,9 @@ public sealed unsafe partial class VulkanRenderer
         /// rectangle of its 2x image, and the samples outside it were never drawn (MoltenVK on macOS).</summary>
         public float Scale;
         public bool HasColor;
+        /// <summary>The colour surface (guest address and size; 0 without one), for the GPU time per surface
+        /// (VulkanRenderer.PassTime.cs).</summary>
+        public uint SurfaceAddress, SurfaceWidth, SurfaceHeight;
     }
 
     private CommandBuffer _tileCmd;
@@ -68,6 +71,7 @@ public sealed unsafe partial class VulkanRenderer
         Format colorFormat = Format.Undefined, int samples = 1, bool resolve = false, int colorSamples = 0, [System.Runtime.CompilerServices.CallerMemberName] string site = "")
     {
         CostNoteOps(color, colorLoad, colorStore, depth, depthLoad, depthStore, area, colorFormat, samples, resolve, colorSamples, site);
+        NotePassOps(color, colorLoad, depth, depthLoad, depthStore);
         if (color)
         {
             _colorLoads[LoadIndex(colorLoad)]++;
@@ -128,6 +132,9 @@ public sealed unsafe partial class VulkanRenderer
             DepthClear = depthClear,
             Area = SceneArea,
             Scale = SceneScale,
+            SurfaceAddress = _renderTarget?.Address ?? 0,
+            SurfaceWidth = _renderTarget?.Width ?? _depth.Width,
+            SurfaceHeight = _renderTarget?.Height ?? _depth.Height,
         };
         // merge: the renderings ended since the primary was last touched continue on the same attachments
         if (_chain.Count > 0 && !(_chainScene == _sceneSerial && SameAttachments(in _chainPass, in _tilePass)))
@@ -292,16 +299,20 @@ public sealed unsafe partial class VulkanRenderer
         NoteAttachmentsWritten(tilePass.HasColor ? tilePass.ColorImage : default, tilePass.DepthImage, tilePass.WordImage);
         if (UseRenderPasses)
         {
+            PassTimeBegin(cmd, tilePass.SurfaceAddress, tilePass.SurfaceWidth, tilePass.SurfaceHeight, 1, PassKind.Scene);
             BeginSingleRenderPass(cmd, in tilePass, depthStore, area);
             _vk.CmdExecuteCommands(cmd, n, cbs);
             _vk.CmdEndRenderPass(cmd);
+            PassTimeEnd(cmd, !final);
         }
         else
         {
             DevStampOp(cmd, "rendering");
+            PassTimeBegin(cmd, tilePass.SurfaceAddress, tilePass.SurfaceWidth, tilePass.SurfaceHeight, 1, PassKind.Scene);
             _vk.CmdBeginRendering(cmd, in ri);
             _vk.CmdExecuteCommands(cmd, n, cbs);
             _vk.CmdEndRendering(cmd);
+            PassTimeEnd(cmd, !final);
         }
         if (s_poison && depthStore == AttachmentStoreOp.DontCare && _depth != null)
         {

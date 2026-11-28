@@ -64,6 +64,9 @@ public sealed class VulkanRendererOptions
     /// <summary>Quirks forced on (+Name) or off (-Name), comma-separated, as VITASHARP_GPU_QUIRKS (null = that variable):
     /// tests run one path, such as the tile-based renderings (+TileBased), on the software device.</summary>
     public string? GpuQuirks;
+    /// <summary>GPU time per rendering (VulkanRenderer.PassTime.cs; null = VITASHARP_GPU_PASS_TIME, else the build's
+    /// default: on in developer builds).</summary>
+    public bool? PassTime;
     /// <summary>Tooling (replay-gpu --mali-cost): receives every executed draw with its occlusion sample count once its
     /// frame completed (VulkanRenderer.DrawCost.cs). Null = off.</summary>
     public Action<IReadOnlyList<DrawCostRecord>>? DrawCostSink;
@@ -208,6 +211,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         /// <summary>First of this frame's two timestamp queries (-1 = none), and whether they were written.</summary>
         public int TimeQuery = -1;
         public bool TimePending;
+        /// <summary>Timestamps of this command buffer's renderings (VulkanRenderer.PassTime.cs), null while off.</summary>
+        public PassTimeFrame? PassTimes;
     }
 
     private readonly Frame[] _frames = new Frame[s_framesInFlight];
@@ -237,6 +242,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     public VulkanRenderer(VulkanRendererOptions options)
     {
         _options = options;
+        InitPassTime(options.PassTime, options.FirstPresent);
         _resScale = options.ResScale > 0 ? ParseResScale(options.ResScale.ToString(System.Globalization.CultureInfo.InvariantCulture)) : s_envResScale;
         Log.Info(InternalResolutionLine(_resScale)); // the resolution the session runs at (launcher/Ajustes, --res-scale=, env)
         _msaaSetting = ParseMsaa(options.Msaa ?? Environment.GetEnvironmentVariable(EnvVars.Msaa));
@@ -1834,6 +1840,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             Image colorImage = _renderTarget != null ? SingleFetchImage() : default, wordImage = word ? _tileWord1!.Image : default;
             SyncAttachmentsBeforeRendering(cmd, colorImage, _depth.Image, wordImage);
             NoteAttachmentsWritten(colorImage, _depth.Image, wordImage);
+            PassTimeBegin(cmd, _renderTarget?.Address ?? 0, _renderTarget?.Width ?? _depth.Width, _renderTarget?.Height ?? _depth.Height, 1, PassKind.Scene);
             _vk.CmdBeginRendering(cmd, in ri);
         }
         _rendering = true;
@@ -1887,6 +1894,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         if (_rendering)
         {
             _vk.CmdEndRendering(Cmd);
+            PassTimeEnd(Cmd, !final);
             _rendering = false;
             if (_supersampled && _renderTarget != null)
             {

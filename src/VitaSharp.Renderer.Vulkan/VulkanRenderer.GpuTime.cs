@@ -38,6 +38,8 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         _timePeriodNs = _core.Properties.Limits.TimestampPeriod;
+        uint validBits = fam[_core.QueueFamily].TimestampValidBits;
+        _timestampMask = validBits >= 64 ? ulong.MaxValue : (1UL << (int)validBits) - 1;
         var ci = new QueryPoolCreateInfo { SType = StructureType.QueryPoolCreateInfo, QueryType = QueryType.Timestamp, QueryCount = (uint)s_framesInFlight * 2 };
         _timeOk = _vk.CreateQueryPool(_dev, in ci, null, out _timePool) == Result.Success;
         return _timeOk;
@@ -55,6 +57,7 @@ public sealed unsafe partial class VulkanRenderer
         _vk.CmdResetQueryPool(f.Cmd, _timePool, q, 2);
         _vk.CmdWriteTimestamp(f.Cmd, PipelineStageFlags.TopOfPipeBit, _timePool, q);
         f.TimeQuery = (int)q;
+        BeginPassTime(f);
     }
 
     /// <summary>End of a frame's command buffer, just before it is closed.</summary>
@@ -65,6 +68,7 @@ public sealed unsafe partial class VulkanRenderer
             return;
         }
 
+        EndPassTime(f);
         _vk.CmdWriteTimestamp(f.Cmd, PipelineStageFlags.BottomOfPipeBit, _timePool, (uint)f.TimeQuery + 1);
         f.TimePending = true;
     }
@@ -86,6 +90,7 @@ public sealed unsafe partial class VulkanRenderer
             _gpuNs += ns;
             _gpuSubmits++;
             VitaSharp.Core.Util.GpuBusy.Add((long)ns);
+            CompletePassTime(f, ns);
         }
         f.TimeQuery = -1;
     }
@@ -102,6 +107,7 @@ public sealed unsafe partial class VulkanRenderer
 
     private void DestroyGpuTime()
     {
+        DestroyPassTime();
         if (_timePool.Handle != 0)
         {
             _vk.DestroyQueryPool(_dev, _timePool, null);

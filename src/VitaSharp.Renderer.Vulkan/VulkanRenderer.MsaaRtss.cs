@@ -194,9 +194,11 @@ public sealed unsafe partial class VulkanRenderer
             PClearValues = clears,
         };
         CommandBuffer cmd = F.Cmd;
+        PassTimeBegin(cmd, rt.Address, rt.Width, rt.Height, (int)_msSamples, PassKind.Scene);
         _vk.CmdBeginRenderPass(cmd, in rbi, SubpassContents.SecondaryCommandBuffers);
         _vk.CmdExecuteCommands(cmd, 1, in cb);
         _vk.CmdEndRenderPass(cmd);
+        PassTimeEnd(cmd, !final);
     }
 
     /// <summary>Framebuffers of a surface's render-to-single-sampled passes; destroyed with the surface.</summary>
