@@ -13,6 +13,11 @@ namespace VitaSharp.Core.Hle.Modules;
 /// </summary>
 public sealed partial class NpTrophy : HleModule
 {
+    /// <summary>The firmware's np_trophy library is a SceIpmi client of the system's trophy server: every export reaches
+    /// the IPC request (vs0:sys/external/np_trophy.suprx, FW 3.74, studied decompiled), so a call blocks the caller
+    /// until the server replies.</summary>
+    public override HleCost DefaultCost => HleCost.ServiceCall;
+
     const int ERR_NOT_INITIALIZED = unchecked((int)0x80551601), ERR_INVALID_ARGUMENT = unchecked((int)0x80551604),
         ERR_INSUFFICIENT_BUFFER = unchecked((int)0x80551605), ERR_INVALID_HANDLE = unchecked((int)0x80551608),
         ERR_INVALID_CONTEXT = unchecked((int)0x80551609), ERR_INVALID_GROUP_ID = unchecked((int)0x8055160d),

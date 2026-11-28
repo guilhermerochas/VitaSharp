@@ -16,6 +16,46 @@ public static class Wait
     /// <summary>Statistics (PERF sched): host waits inside blocking syscalls, and wake-up latencies served.</summary>
     public static long BlockingWaits, Latencies;
 
+    /// <summary>
+    /// How long a system service takes to reply to an IPC request (<see cref="ServiceCall"/>), in microseconds, on top
+    /// of the wake-up latency of the caller's wait. 0 by default: the reply is ready at once, and the call costs only
+    /// the trip through the scheduler. TODO: the service time of the real servers (the shell's trophy server, NP
+    /// manager...) is not measured; VITASHARP_SERVICE_REPLY_US sets one.
+    /// </summary>
+    public static int ServiceReplyUs = int.TryParse(Environment.GetEnvironmentVariable(EnvVars.ServiceReplyUs), out int reply) ? reply : 0;
+
+    /// <summary>Statistics: IPC service calls (<see cref="ServiceCall"/>).</summary>
+    public static long ServiceCalls;
+
+    /// <summary>
+    /// The calling thread's side of an IPC request to a system service (<see cref="Hle.HleCost.ServiceCall"/>): in the
+    /// firmware the client library (a SceIpmi client: np_trophy, the other NP libraries, libshellsvc...) sends the
+    /// request and blocks in a kernel wait until the server replies. The thread gives its emulated core away for the
+    /// wait and gets one back through the scheduler, so a thread that was waiting for a core (one this caller
+    /// preempted) runs meanwhile. Before, the HLE answered at once and the caller kept its core: a higher-priority
+    /// thread that made only service calls ran to its end before the thread that started it got a core back
+    /// (Minecraft's trophy list thread finished before the main thread recorded that it had started it, and the main
+    /// thread then waited forever).
+    /// </summary>
+    public static void ServiceCall()
+    {
+        Interlocked.Increment(ref ServiceCalls);
+        Scheduler.Blocked blocked = Scheduler.Block();
+        try
+        {
+            if (ServiceReplyUs > 0 && !GuestClock.Turbo)
+            {
+                PreciseSleep.Until(Stopwatch.GetTimestamp() + ServiceReplyUs * Stopwatch.Frequency / 1_000_000);
+            }
+
+            Latency();
+        }
+        finally
+        {
+            blocked.Dispose();
+        }
+    }
+
     /// <summary>Serves the wake-up latency of a wait that <see cref="UntilGranted"/> ended, once the caller has left the
     /// sync object's lock.</summary>
     public static void WakeLatency() => Latency();
