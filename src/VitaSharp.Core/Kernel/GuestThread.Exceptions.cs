@@ -171,7 +171,7 @@ public sealed unsafe partial class GuestThread
         }
         else if (Interlocked.Increment(ref s_dataAbortsDelivered) <= 8)
         {
-            Log.Info($"Data abort at 0x{pc:X8} on unmapped address 0x{address:X8}: entering the data abort handlers");
+            Log.Info($"Data abort at 0x{pc:X8} on unmapped address 0x{address:X8}{GuestMemory.DescribeUnmapped(address)}: entering the data abort handlers");
         }
     }
 
@@ -187,7 +187,7 @@ public sealed unsafe partial class GuestThread
         GuestMemory.TolerateFault(s->MemBase, s->AbortAddr);
         if (Interlocked.Increment(ref s_dataAbortsLetThrough) <= 8)
         {
-            Log.Info($"Data abort at 0x{s->R[15]:X8} on unmapped address 0x{s->AbortAddr:X8} taken by no handler: the page reads zeros, as before");
+            Log.Info($"Data abort at 0x{s->R[15]:X8} on unmapped address 0x{s->AbortAddr:X8}{GuestMemory.DescribeUnmapped(s->AbortAddr)} taken by no handler: the page reads zeros, as before");
         }
     }
 
