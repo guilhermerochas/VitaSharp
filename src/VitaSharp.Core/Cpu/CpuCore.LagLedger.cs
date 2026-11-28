@@ -38,6 +38,10 @@ public sealed unsafe partial class CpuCore
     private long _lagLeftOut;
     private long _lagCutAsks;
 
+    /// <summary>This thread's budget of time left out (asks from other threads, through
+    /// <see cref="SettleLagClock"/>, also spend it: they ask for this thread's lateness).</summary>
+    private GuestClock.LagBudget _lagBudget;
+
     private static readonly CpuCore?[] s_lagLedgers = new CpuCore?[4096];
     private static int s_lagLedgerCount;
     private static readonly ConcurrentStack<int> s_freeLagSlots = new();
@@ -70,11 +74,19 @@ public sealed unsafe partial class CpuCore
         _lagSlot = -1;
     }
 
+    /// <summary>Guest ticks the thread was made ready before it took its core (0 = now): set by the scheduler under
+    /// VITASHARP_GUEST_CLOCK=work (<see cref="Kernel.WorkClock"/>). On the console the thread runs from that moment, so
+    /// its ledger starts there and the host time it waited to run counts as lateness.</summary>
+    internal long LagReadyAt;
+
     private void BeginLagLedger()
     {
         _lagInstructions = 0;
         _lagHostWork = 0;
-        _lagGuestStart = GuestClock.WaitTicks;
+        long now = GuestClock.WaitTicks;
+        long readyAt = LagReadyAt;
+        LagReadyAt = 0;
+        _lagGuestStart = readyAt != 0 && readyAt < now ? Math.Max(readyAt, now - GuestClock.LagBurstTicks) : now;
         Volatile.Write(ref _lagStart, GuestClock.HostNow());
     }
 
@@ -131,7 +143,7 @@ public sealed unsafe partial class CpuCore
         long late = LagBeyondAllowance(guestTicks, _lagInstructions + pendingInstructions, rate);
         if (late > 0)
         {
-            long grown = GuestClock.LeaveOutLag(GuestClock.LagTicks + late, out bool cut);
+            long grown = GuestClock.LeaveOutLag(GuestClock.LagTicks + late, ref _lagBudget, out bool cut);
             if (grown > 0)
             {
                 Interlocked.Add(ref _lagLeftOut, grown);

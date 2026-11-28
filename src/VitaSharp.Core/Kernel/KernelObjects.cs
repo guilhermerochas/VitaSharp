@@ -46,6 +46,10 @@ public abstract class KernelObject
     /// time that was left at the signal, as the kernel's timer stops there, not when the woken host thread runs.</summary>
     internal long SignalTicks { get; private set; } = long.MinValue;
 
+    /// <summary>The host timestamp of the last signal (<see cref="Util.GuestClock.HostNow"/>): how long a thread it made
+    /// ready has been waiting for its host thread (<see cref="WorkClock"/>).</summary>
+    internal long SignalHostTicks { get; private set; }
+
     /// <summary>Records the calling thread as the one that last signalled this object (the caller holds its lock).</summary>
     protected void RecordSignal()
     {
@@ -54,6 +58,7 @@ public abstract class KernelObject
         SignallerProgress = current?.OwnCycles ?? 0;
         SignallerCoreReleases = current?.CoreReleases ?? 0;
         SignalTicks = Util.GuestClock.Ticks;
+        SignalHostTicks = Util.GuestClock.HostNow();
     }
 
     /// <summary>Wakes the threads waiting on this object (the caller holds its lock) and records who woke them.</summary>

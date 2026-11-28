@@ -512,7 +512,21 @@ static int mixer_thread(SceSize argumentSize, void *argument)
     return 0;
 }
 
-static void check_mixer_deadline(void)
+/* A thread that holds a core the whole time (a game's loader): guest code with no wait until the mixer stops. On a
+ * loaded host its host thread falls behind its emulated CPU for the whole case, and the time the emulator's clock
+ * leaves out for it must not use up what the mixer worker's cold first job needs (Dead Space: the loader spent the
+ * one budget shared by every thread and the first round met the next period). */
+static int mixer_loader(SceSize argumentSize, void *argument)
+{
+    unsigned int sink = 0;
+    while (!g_mixerStop)
+    {
+        sink += vector_job(200);
+    }
+    return (int)(sink & 1);
+}
+
+static void check_mixer_deadline(const char *checkName, bool withLoader)
 {
     g_mixSema = sceKernelCreateSema("vstest_mix", 0, 0, 1000, NULL);
     g_jobDoneSema = sceKernelCreateSema("vstest_jobdone", 0, 0, 1000, NULL);
@@ -526,6 +540,16 @@ static void check_mixer_deadline(void)
         workers[worker] = start_thread("vstest_mixworker", mixer_worker, worker);
     }
     SceUID mixer = start_thread("vstest_mixer", mixer_thread, 0);
+    SceUID loader = -1;
+    if (withLoader)
+    {
+        /* lower priority than the mixer's threads, as a loader: it runs on whatever core they leave */
+        loader = sceKernelCreateThread("vstest_mixloader", mixer_loader, DEFAULT_PRIORITY + 10, STACK_SIZE, 0, 0, NULL);
+        if (loader >= 0)
+        {
+            sceKernelStartThread(loader, 0, NULL);
+        }
+    }
     int busySignals = 0;
     int signals = 0;
     int periods = 0;
@@ -549,6 +573,10 @@ static void check_mixer_deadline(void)
         sceKernelSignalSema(g_jobSema[worker], 1);
     }
     wait_and_delete(mixer);
+    if (loader >= 0)
+    {
+        wait_and_delete(loader);
+    }
     for (int worker = 0; worker < MIXER_WORKERS; worker++)
     {
         wait_and_delete(workers[worker]);
@@ -573,8 +601,11 @@ static void check_mixer_deadline(void)
     {
         vectorOk = vectorOk && g_jobResult[worker] == expectedBits;
     }
-    result_check(AREA, "mixer_vector_jobs", vectorOk, "s11 0x%08X (want 0x%08X)", g_jobResult[0], expectedBits);
-    result_check(AREA, "mixer_round_deadline",
+    if (!withLoader)
+    {
+        result_check(AREA, "mixer_vector_jobs", vectorOk, "s11 0x%08X (want 0x%08X)", g_jobResult[0], expectedBits);
+    }
+    result_check(AREA, checkName,
                  g_roundsDone == MIXER_ROUNDS && worst <= MIXER_PERIOD_US && busySignals == 0,
                  "%d rounds, first %llu us, worst %llu us (period %d us), %d signals to a busy mixer", g_roundsDone,
                  (unsigned long long)(g_roundsDone > 0 ? g_roundUs[0] : 0), (unsigned long long)worst,
@@ -812,7 +843,9 @@ void test_threads_run(void)
     check_service_call_start_race();
     check_timing();
     app_show_progress("Threads and sync", "mixer round deadline (VFP vector jobs) ...");
-    check_mixer_deadline();
+    check_mixer_deadline("mixer_round_deadline", false);
+    app_show_progress("Threads and sync", "mixer round deadline with a busy loader thread ...");
+    check_mixer_deadline("mixer_round_deadline_loader", true);
     app_show_progress("Threads and sync", "wake-up latency (signal to wait, short delays) ...");
     check_signal_wake("wake_latency_sema", 0);
     check_signal_wake("wake_latency_sema_polling", 1);

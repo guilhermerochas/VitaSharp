@@ -221,6 +221,11 @@ public static class Wait
                         leftUs = limitUs.Value - ElapsedUs(start); // a late thread stopped the clock: look again
                     }
 
+                    if (leftUs <= 0 && WorkClock.HoldsBack(start + GuestClock.FromSeconds(limitUs.Value / 1e6 / TimeScale.Wait), self?.WorkMark))
+                    {
+                        leftUs = WorkClockHoldUs; // a thread made ready before the deadline has not run yet: wait a slice more
+                    }
+
                     if (leftUs <= 0)
                     {
                         if (TakeCoreBack(sync, self))
@@ -266,6 +271,11 @@ public static class Wait
                 }
 
                 Interlocked.Increment(ref BlockingWaits);
+                if (self != null && WorkClock.Enabled)
+                {
+                    self.WorkMark.BeginWait(sync);
+                }
+
                 Monitor.Wait(sync, sliceMs);
                 if (armed)
                 {
@@ -286,6 +296,7 @@ public static class Wait
                 self.Status = ThreadStatus.Running;
                 self.WaitingOn = "";
                 self.CurrentWaitSync = null;
+                self.WorkMark.TookCore();
             }
         }
     }
@@ -320,6 +331,9 @@ public static class Wait
     /// <summary>A timeout goes to <see cref="HostTimeoutTimer"/> when Monitor.Wait's rounding up to whole milliseconds
     /// would end it at least this much late (microseconds): about twice the timer's own hand-off.</summary>
     private const long MinTimerGainUs = 200;
+
+    /// <summary>The slice a timed wait held by <see cref="WorkClock"/> sleeps before it looks again (microseconds).</summary>
+    private const long WorkClockHoldUs = 200;
 
     private static readonly bool s_windows = OperatingSystem.IsWindows();
 
@@ -489,11 +503,17 @@ public static class Wait
             // goes on. Jak and Daxter's vblank-callback thread sits in DelayThreadCB(0xFFFFFFFF) and counts vblanks in
             // its callback: run only on return, its callback never ran and the game's vsync counter stood still.
             bool callbacks = self != null && self.CanRunCallbacks && GuestThread.CallbackProcessor != null;
-            while (GuestClock.WaitTicks < end || !LagSettled(end))
+            while (GuestClock.WaitTicks < end || !LagSettled(end) || WorkClock.HoldsBack(end, self?.WorkMark))
             {
                 if (self != null && self.Core.StopRequested)
                 {
                     throw new GuestThreadExitException(0, false);
+                }
+
+                if (GuestClock.WaitTicks >= end)
+                {
+                    WorkClock.HoldSlice(self); // held: a thread made ready before the deadline has not run yet
+                    continue;
                 }
 
                 if (callbacks)

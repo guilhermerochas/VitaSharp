@@ -97,7 +97,9 @@ public static class Scheduler
                         NoteCoreWait(t, pool, waitStarted);
                     }
 
+                    t.Core.LagReadyAt = WorkClock.Enabled ? t.WorkMark.ReadyAt(out _) : 0;
                     t.Core.ResetThrottle();
+                    t.WorkMark.TookCore();
                     return;
                 }
 
@@ -117,7 +119,9 @@ public static class Scheduler
                     }
 
                     pool.Holders.Add(t);
+                    t.Core.LagReadyAt = WorkClock.Enabled ? t.WorkMark.ReadyAt(out _) : 0;
                     t.Core.ResetThrottle();
+                    t.WorkMark.TookCore();
                     GrantFreeCores(pool, cores); // any other free core goes to the next in line now
                     return;
                 }
@@ -131,6 +135,7 @@ public static class Scheduler
                 if (!queued)
                 {
                     pool.Waiting.Add(t);
+                    t.WorkMark.InCoreLine = true; // every core taken: it would wait on the console too
                     AcquireBlocked++;
                 }
                 else if (woken)
@@ -179,6 +184,7 @@ public static class Scheduler
             pool.Holders.Add(next);
             next.CoreGranted = true;
             next.CoreHandedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            next.WorkMark.Granted();
             if (next.CoreWake.CurrentCount == 0)
             {
                 next.CoreWake.Release();
@@ -280,6 +286,8 @@ public static class Scheduler
             {
                 pool.Waiting.Add(t);
             }
+
+            t.WorkMark.InCoreLine = true;
 
             pool.Running--;
             pool.Holders.Remove(t);
@@ -406,7 +414,13 @@ public static class Scheduler
         {
             if (_thread != null)
             {
+                if (WorkClock.Enabled)
+                {
+                    _thread.WorkMark.Ready(); // made ready by the host: counts for the others' timed waits until it runs
+                }
+
                 Acquire(_thread);
+                _thread.WorkMark.TookCore();
                 _thread.BlockedInHost = false;
             }
         }

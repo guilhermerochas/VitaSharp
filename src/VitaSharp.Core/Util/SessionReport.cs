@@ -174,6 +174,7 @@ public static class SessionReport
         Add(() => GpuLines(emu));
         Add(AudioDiagnostics.SummaryLines);
         Add(() => [GuestClock.LagLine()]);
+        Add(() => [VitaSharp.Core.Kernel.WorkClock.Line()]);
         Add(VitaSharp.Core.Hle.Modules.Ngs.PerfLines);
         Add(ProcessLines);
         Add(() => StallLines(emu));
@@ -507,6 +508,7 @@ public static class SessionReport
         yield return $"PERF sched: core acquires that waited {VitaSharp.Core.Kernel.Scheduler.AcquireBlocked / (double)frames:F1}/frame, re-waits after a wake without a core {VitaSharp.Core.Kernel.Scheduler.AcquireRewaits / (double)frames:F1}/frame; blocking syscall host waits {VitaSharp.Core.Kernel.Wait.BlockingWaits / (double)frames:F1}/frame, wake-up latencies {VitaSharp.Core.Kernel.Wait.Latencies / (double)frames:F1}/frame; calls that waited for their waker {VitaSharp.Core.Kernel.GuestThread.WakerWaits / (double)frames:F1}/frame ({VitaSharp.Core.Kernel.GuestThread.WakerWaitTimeouts} hit the limit)";
         yield return HostTimeoutTimer.PerfLine(frames);
         yield return GuestClock.LagLine();
+        yield return VitaSharp.Core.Kernel.WorkClock.Line();
         if (GcWindow.Line(frames) is { } gcWindow)
         {
             yield return gcWindow;
