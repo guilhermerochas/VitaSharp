@@ -391,6 +391,13 @@ public static class EnvVars
     /// <summary>KIND@START:STOP (developer APK): the pause menu's capture (tempo or conteudo), started and stopped that many
     /// seconds after the game starts.</summary>
     public const string Capture = "VITASHARP_CAPTURE";
+#if VITASHARP_DEVELOPER
+    /// <summary>Developer builds: "Gravar tudo" captures that start by themselves (Util/Developer/AutoCapture.cs): =1 (every
+    /// kind) or a comma-separated list of music (an audio port that played gets no output for 2 s while frames are
+    /// presented), black (120 black frames in a row while the game waits for input or is busy) and noframe (no frame for
+    /// 5 s with nothing loading). Arms a 10 s pre-roll, records 5 s after the problem, once per kind per session.</summary>
+    public const string AutoCapture = "VITASHARP_AUTO_CAPTURE";
+#endif
     /// <summary>=SECONDS (0 = off): the session capture's pre-roll ("Pré-gravação", --capture-preroll) keeps the last
     /// frames, timing and input in memory with a periodic save state, so a recording started after a glitch includes
     /// it (docs/notes/session-capture.md).</summary>

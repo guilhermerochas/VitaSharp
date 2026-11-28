@@ -231,6 +231,11 @@ public sealed partial class EmulationSession : IDisposable
         // VITASHARP_CAPTURE_PREROLL=SECONDS in env.txt, or the pause menu's "Pre-gravacao"
         if (double.TryParse(System.Environment.GetEnvironmentVariable(EnvVars.CapturePreRoll), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var preRoll))
             Capture.SetPreRoll(preRoll);
+#if VITASHARP_DEVELOPER
+        // developer APK, VITASHARP_AUTO_CAPTURE in env.txt: captures that start by themselves (stopped music, black
+        // screen, no frame; Core/Util/Developer/AutoCapture.cs)
+        Core.Util.Developer.AutoCapture.Attach(Capture);
+#endif
 
         // sceAppMgrLoadExec: restart the process with the requested executable (new renderer: all GPU state is stale)
 
@@ -667,6 +672,9 @@ public sealed partial class EmulationSession : IDisposable
         catch (IOException) { }
         Log.Info($"Session of {_game.TitleId} ends after {_played.Elapsed:hh\\:mm\\:ss}, {Frames} frames");
         // a recording still running is completed (its GPU dump while the GPU worker runs)
+#if VITASHARP_DEVELOPER
+        Core.Util.Developer.AutoCapture.Detach();
+#endif
         Capture.StopAndWait(300000);
         Capture.Dispose();
         // a GPU dump still recording is completed while the GPU worker runs

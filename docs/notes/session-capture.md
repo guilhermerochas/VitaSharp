@@ -127,6 +127,15 @@ pre-roll) and writes the oldest kept state as `state_preroll.vss`, so a glitch s
 can be re-run from a state at most one interval before the pre-roll (before 25/11/2026: one every 30 s into
 `<data>/captures/.preroll/`, so the state could be up to a minute before the glitch).
 
+### Automatic captures (developer builds)
+
+`VITASHARP_AUTO_CAPTURE=1` (or `music,black,noframe`) starts a recording by itself on stopped music (a port that
+played gets no output for 2 s while frames are presented), a black screen (120 black frames while WAITING FOR INPUT or
+BUSY) or no frame (5 s, nothing loading), once per kind per session, with a 10 s pre-roll and 5 s after the trigger;
+the cause is the `start auto: ...` mark of `input.tsv` and the `auto capture:` line of `report.txt`. Only in
+developer builds (`Core/Util/Developer/AutoCapture.cs`); rules and cost in docs/android/README.md, "Automatic
+"Gravar tudo"".
+
 ### Marking the problem
 
 While recording, Shift+F8 (`WindowHost.BugMarked`; `--input` key `Shift+F8`) or the Android pause menu's "Marcar o

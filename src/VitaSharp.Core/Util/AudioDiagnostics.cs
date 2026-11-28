@@ -467,6 +467,11 @@ public static class AudioDiagnostics
         }
     }
 
+#if VITASHARP_DEVELOPER
+    /// <summary>Developer builds: the open ports (Util/Developer/AutoCapture.cs).</summary>
+    public static IEnumerable<PortStats> OpenPorts() => s_open.Keys;
+
+#endif
     /// <summary>The open ports, then the released ones still remembered (the last 64).</summary>
     public static List<PortStats> AllPorts() => s_open.Keys.OrderBy(p => p.OpenedAt).Concat(s_closed).ToList();
 
