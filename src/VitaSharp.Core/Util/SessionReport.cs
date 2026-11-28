@@ -273,7 +273,10 @@ public static class SessionReport
             .OrderByDescending(x => x.Sample.BlockCycles + x.Sample.ChargedCycles).Take(6))
         {
             // the uid tells apart the threads that share a name (Dead Space's six 'pthread's)
-            yield return CycleLine($"{t.Name} 0x{t.Uid:X}", t.Core, d, span, window ? frames : -1);
+            string coreWait = t.CoreWaitCount > 0
+                ? $"; ready without an emulated core since start {t.CoreWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms in {t.CoreWaitCount} waits, {t.CoreBusyWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms of them with every core taken (longest {t.LongestCoreWaitMicroseconds / 1000.0:F2} ms)"
+                : "";
+            yield return CycleLine($"{t.Name} 0x{t.Uid:X} prio {t.Priority} affinity 0x{t.Affinity:X}", t.Core, d, span, window ? frames : -1) + coreWait;
         }
     }
 

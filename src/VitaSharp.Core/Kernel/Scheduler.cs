@@ -36,7 +36,12 @@ public static class Scheduler
         public readonly object L = new();
         public int Running;
         public readonly List<GuestThread> Waiting = new();
+        /// <summary>The threads holding a core now (diagnostics: who a long wait for a core was behind).</summary>
+        public readonly List<GuestThread> Holders = new();
     }
+
+    /// <summary>A wait for a core at least this long records who held the cores (<see cref="GuestThread.LongestCoreWaitHolders"/>).</summary>
+    private const long LongCoreWaitMicroseconds = 1000;
 
     private static readonly Pool s_app = new(), s_sys = new();
 
@@ -75,6 +80,7 @@ public static class Scheduler
     private static void AcquireCore(GuestThread t, Pool pool, int cores)
     {
         bool woken = false;
+        long waitStarted = 0;
         while (true)
         {
             lock (pool.L)
@@ -89,9 +95,21 @@ public static class Scheduler
 
                     pool.Running++;
                     t.HasCore = true;
+                    if (waitStarted != 0)
+                    {
+                        NoteCoreWait(t, pool, waitStarted);
+                    }
+
+                    pool.Holders.Add(t);
                     t.Core.ResetThrottle();
                     WakeNext(pool, cores); // another free core goes to the next in line now, not at a later poll
                     return;
+                }
+
+                if (waitStarted == 0)
+                {
+                    waitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                    t.CoreHandedAt = 0;
                 }
 
                 if (!queued)
@@ -110,9 +128,14 @@ public static class Scheduler
             if (woken)
             {
                 Interlocked.Increment(ref t.CoreWakes);
+                AfterCoreWake?.Invoke(t);
             }
         }
     }
+
+    /// <summary>Tests: runs on a thread woken in line for a core, before it looks at the cores (it stands for the host
+    /// running that thread late).</summary>
+    internal static Action<GuestThread>? AfterCoreWake;
 
     /// <summary>A core is free: wakes the one thread it goes to (the first of the highest priority waiting). The caller
     /// holds the pool's lock.</summary>
@@ -134,6 +157,7 @@ public static class Scheduler
 
         if (next != null && next.CoreWake.CurrentCount == 0)
         {
+            next.CoreHandedAt = System.Diagnostics.Stopwatch.GetTimestamp();
             next.CoreWake.Release();
         }
     }
@@ -180,6 +204,7 @@ public static class Scheduler
         lock (pool.L)
         {
             pool.Running--;
+            pool.Holders.Remove(t);
             t.HasCore = false;
             t.CountCoreRelease();
             WakeNext(pool, CoresOf(pool));
@@ -233,12 +258,46 @@ public static class Scheduler
             }
 
             pool.Running--;
+            pool.Holders.Remove(t);
             t.HasCore = false;
             t.CountCoreRelease();
             WakeNext(pool, cores);
         }
         Thread.Yield();
         AcquireCore(t, pool, cores);
+    }
+
+    /// <summary>Accounts a wait for a core that just ended (the caller holds the pool's lock): the thread's total, and
+    /// for a long one, who held the cores (they are the threads the wait was behind).</summary>
+    private static void NoteCoreWait(GuestThread t, Pool pool, long waitStarted)
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        long ticks = now - waitStarted;
+        long handed = t.CoreHandedAt;
+        // the last hand-over to this thread ends the part of the wait with every core taken; without one (a core came
+        // free and the thread took it at its own poll) the whole wait counts as such
+        t.CoreBusyWaitTicks += handed > waitStarted ? handed - waitStarted : ticks;
+        t.CoreWaitTicks += ticks;
+        t.CoreWaitCount++;
+        long microseconds = ticks * 1_000_000 / System.Diagnostics.Stopwatch.Frequency;
+        if (microseconds < LongCoreWaitMicroseconds || microseconds <= t.LongestCoreWaitMicroseconds)
+        {
+            return;
+        }
+
+        var holders = new System.Text.StringBuilder();
+        foreach (GuestThread holder in pool.Holders)
+        {
+            if (holders.Length > 0)
+            {
+                holders.Append(", ");
+            }
+
+            holders.Append($"'{holder.Name}' 0x{holder.Uid:X} prio {holder.Priority}");
+        }
+
+        t.LongestCoreWaitMicroseconds = microseconds;
+        t.LongestCoreWaitHolders = holders.ToString();
     }
 
     private static bool HigherPriorityWaiting(Pool pool, int priority)
@@ -285,6 +344,7 @@ public static class Scheduler
             lock (pool.L)
             {
                 pool.Running = 0;
+                pool.Holders.Clear();
                 foreach (GuestThread w in pool.Waiting)
                 {
                     if (w.CoreWake.CurrentCount == 0)

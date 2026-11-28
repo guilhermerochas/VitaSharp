@@ -38,6 +38,8 @@ public sealed partial class GuestThread
         public long ExitsWithoutCode;
         public long VectorInterpCycles;
         public long VectorCodeCycles;
+        public long CoreWaitTicks;
+        public long CoreBusyWaitTicks;
     }
 
     private GapProbe _gapAtReturn;
@@ -78,6 +80,8 @@ public sealed partial class GuestThread
         probe.ExitsWithoutCode = Core.NativeReturns[(int)Cpu.CpuCore.NativeReturn.StaticNoCode] + Core.NativeReturns[(int)Cpu.CpuCore.NativeReturn.IndirectNoCode];
         probe.VectorInterpCycles = Core.VectorInterpCycles;
         probe.VectorCodeCycles = Core.VectorCodeCycles;
+        probe.CoreWaitTicks = CoreWaitTicks;
+        probe.CoreBusyWaitTicks = CoreBusyWaitTicks;
         return probe;
     }
 
@@ -125,6 +129,6 @@ public sealed partial class GuestThread
         _gapLines++;
         Util.HostCosts.ThreadCpu(out string cpuUnit);
         double hostMicroseconds = (to.Ticks - from.Ticks) * s_microsecondsPerTick;
-        Util.Log.Info($"GAPTRACE 0x{Uid:X} {kind} {function} t={from.GuestMicroseconds} host={hostMicroseconds:F0}us guest={to.GuestMicroseconds - from.GuestMicroseconds}us cycles={to.Cycles - from.Cycles} interpreted={to.InterpretedCycles - from.InterpretedCycles} pacing={(to.PacingTicks - from.PacingTicks) * s_microsecondsPerTick:F0}us thread-cpu={to.ThreadCpu - from.ThreadCpu}{cpuUnit} native={(to.NativeTicks - from.NativeTicks) * s_microsecondsPerTick:F0}us gc-pause={(to.GcPauseTicks - from.GcPauseTicks) / 10}us gc0={to.Collections - from.Collections} lag={(to.LagTicks - from.LagTicks) * s_microsecondsPerTick:F0}us jit={(to.JitTicks - from.JitTicks) * s_microsecondsPerTick:F0}us page-faults={to.PageFaults - from.PageFaults} exits-without-code={to.ExitsWithoutCode - from.ExitsWithoutCode} vector-interpreted={to.VectorInterpCycles - from.VectorInterpCycles} vector-compiled={to.VectorCodeCycles - from.VectorCodeCycles}");
+        Util.Log.Info($"GAPTRACE 0x{Uid:X} {kind} {function} t={from.GuestMicroseconds} host={hostMicroseconds:F0}us guest={to.GuestMicroseconds - from.GuestMicroseconds}us cycles={to.Cycles - from.Cycles} interpreted={to.InterpretedCycles - from.InterpretedCycles} pacing={(to.PacingTicks - from.PacingTicks) * s_microsecondsPerTick:F0}us thread-cpu={to.ThreadCpu - from.ThreadCpu}{cpuUnit} native={(to.NativeTicks - from.NativeTicks) * s_microsecondsPerTick:F0}us gc-pause={(to.GcPauseTicks - from.GcPauseTicks) / 10}us gc0={to.Collections - from.Collections} lag={(to.LagTicks - from.LagTicks) * s_microsecondsPerTick:F0}us jit={(to.JitTicks - from.JitTicks) * s_microsecondsPerTick:F0}us page-faults={to.PageFaults - from.PageFaults} exits-without-code={to.ExitsWithoutCode - from.ExitsWithoutCode} vector-interpreted={to.VectorInterpCycles - from.VectorInterpCycles} vector-compiled={to.VectorCodeCycles - from.VectorCodeCycles} ready-no-core={(to.CoreWaitTicks - from.CoreWaitTicks) * s_microsecondsPerTick:F0}us (cores-taken={(to.CoreBusyWaitTicks - from.CoreBusyWaitTicks) * s_microsecondsPerTick:F0}us)");
     }
 }
