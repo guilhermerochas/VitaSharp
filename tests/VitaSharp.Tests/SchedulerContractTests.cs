@@ -228,4 +228,31 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         gate.Set();
         JoinAll(holders);
     }
+    /// <summary>A freed core wakes only the thread it goes to (threadmgr dispatches the head of the ready queue; Ryujinx's
+    /// KScheduler and Vita3K's notify_one wake just that thread): the other threads in line sleep on. Waking them all made
+    /// every hand-over a race among the waiting host threads, and with few host cores the chosen thread waited behind
+    /// threads that only went back to sleep while guest time ran (Dead Space's mixer worker, 6-14 ms per wake-up on one
+    /// host core: its music stopped). Same priority and a higher one waiting behind: each freed core wakes one thread.</summary>
+    [Fact]
+    public void AFreedCoreWakesOnlyTheThreadItGoesTo()
+    {
+        ManualResetEventSlim rest = Gate(), first = Gate(), hold = Gate();
+        GuestRun one = Holder(first, "holder-first");
+        List<GuestRun> others = [Holder(rest, "holder-a"), Holder(rest, "holder-b")];
+        GuestRun[] waiters = [Queued("w1", 120, _ => hold.Wait()), Queued("w2", 120), Queued("w3", 64), Queued("w4", 191)];
+        long[] before = [.. waiters.Select(w => Interlocked.Read(ref w.Thread.CoreWakes))];
+        first.Set(); // one core freed: it goes to w3 (the highest priority), and only w3 is woken
+        _h.Join(one);
+        Until(() => _order.Count == 2, "w3 to hand its core to the next in line");
+        Assert.Equal(["w3", "w1"], _order); // w3 finished: the core went to w1 (120, first in line), w1 keeps it
+        Assert.Equal(0, Interlocked.Read(ref waiters[1].Thread.CoreWakes) - before[1]); // w2: still in line, never woken
+        Assert.Equal(0, Interlocked.Read(ref waiters[3].Thread.CoreWakes) - before[3]); // w4: still in line, never woken
+        Assert.True(Scheduler.IsWaitingForCore(waiters[1].Thread));
+        Assert.True(Scheduler.IsWaitingForCore(waiters[3].Thread));
+        hold.Set();
+        rest.Set();
+        JoinAll(waiters);
+        JoinAll(others);
+        Assert.Equal(["w3", "w1", "w2", "w4"], _order.Take(4));
+    }
 }

@@ -16,6 +16,12 @@ namespace VitaSharp.Core.Kernel;
 /// thread made ready (woken, created, back from a wait) joins the tail of its priority, and a running thread that a
 /// higher-priority one preempts goes back to the head of its priority, so it runs again before the equal-priority
 /// threads that were already waiting. A free core goes to the first thread of the highest priority waiting.
+/// A freed core wakes only that thread (its own <see cref="GuestThread.CoreWake"/>), as threadmgr dispatches the one
+/// thread at the head of the ready queue and Ryujinx's KScheduler / Vita3K's notify_one wake just the chosen thread.
+/// Waking every waiter (Monitor.PulseAll) and polling every 2 ms made each hand-over a race among all the waiting
+/// host threads: with fewer host cores than waiters the chosen thread could wait a host time slice behind threads
+/// that only went back to sleep, and guest time kept running meanwhile (Dead Space's mixer worker, 6-14 ms to get its
+/// core back with one host core).
 /// </summary>
 public static class Scheduler
 {
@@ -38,6 +44,10 @@ public static class Scheduler
     /// did not get one (another thread took it, or a timeout poll).</summary>
     public static long AcquireBlocked, AcquireRewaits;
 
+    /// <summary>How long a thread in line sleeps before it looks at the cores again without being woken: only a safety
+    /// net (every core hand-over wakes the chosen thread itself), so it is long.</summary>
+    internal const int SafetyPollMilliseconds = 100;
+
     private static Pool PoolOf(GuestThread t) => t.OnSystemCore ? s_sys : s_app;
     private static int CoresOf(Pool pool) => pool == s_sys ? SystemCores : Cores;
 
@@ -56,42 +66,75 @@ public static class Scheduler
             return;
         }
 
-        lock (pool.L)
-        {
-            AcquireLocked(t, pool, cores);
-        }
+        AcquireCore(t, pool, cores);
     }
 
     /// <summary>Takes a core once one is free and <paramref name="t"/> is first in line (see <see cref="FirstInLine"/>);
-    /// <paramref name="t"/> may already be in the waiting list (<see cref="Yield"/> puts it back there itself).</summary>
-    private static void AcquireLocked(GuestThread t, Pool pool, int cores)
+    /// <paramref name="t"/> may already be in the waiting list (<see cref="Yield"/> puts it back there itself). In line,
+    /// the thread sleeps on its own <see cref="GuestThread.CoreWake"/> until a hand-over picks it.</summary>
+    private static void AcquireCore(GuestThread t, Pool pool, int cores)
     {
-        bool queued = pool.Waiting.Contains(t);
+        bool woken = false;
         while (true)
         {
-            if (pool.Running < cores && FirstInLine(pool, t))
+            lock (pool.L)
             {
-                if (queued)
+                bool queued = pool.Waiting.Contains(t);
+                if (pool.Running < cores && FirstInLine(pool, t))
                 {
-                    pool.Waiting.Remove(t);
+                    if (queued)
+                    {
+                        pool.Waiting.Remove(t);
+                    }
+
+                    pool.Running++;
+                    t.HasCore = true;
+                    t.Core.ResetThrottle();
+                    WakeNext(pool, cores); // another free core goes to the next in line now, not at a later poll
+                    return;
                 }
 
-                pool.Running++;
-                t.HasCore = true;
-                t.Core.ResetThrottle();
-                if (pool.Running < cores && pool.Waiting.Count > 0)
+                if (!queued)
                 {
-                    Monitor.PulseAll(pool.L); // the next in line may take another free core now, not at its next poll
+                    pool.Waiting.Add(t);
+                    AcquireBlocked++;
                 }
+                else if (woken)
+                {
+                    AcquireRewaits++;
+                    WakeNext(pool, cores); // woken for a core it cannot take: the one it goes to is someone else
+                }
+            }
 
-                return;
-            }
-            if (!queued)
+            woken = t.CoreWake.Wait(SafetyPollMilliseconds);
+            if (woken)
             {
-                pool.Waiting.Add(t);
-                queued = true;
+                Interlocked.Increment(ref t.CoreWakes);
             }
-            Monitor.Wait(pool.L, 2);
+        }
+    }
+
+    /// <summary>A core is free: wakes the one thread it goes to (the first of the highest priority waiting). The caller
+    /// holds the pool's lock.</summary>
+    private static void WakeNext(Pool pool, int cores)
+    {
+        if (pool.Running >= cores)
+        {
+            return;
+        }
+
+        GuestThread? next = null;
+        foreach (GuestThread w in pool.Waiting)
+        {
+            if (next == null || w.Priority < next.Priority)
+            {
+                next = w;
+            }
+        }
+
+        if (next != null && next.CoreWake.CurrentCount == 0)
+        {
+            next.CoreWake.Release();
         }
     }
 
@@ -139,7 +182,7 @@ public static class Scheduler
             pool.Running--;
             t.HasCore = false;
             t.CountCoreRelease();
-            Monitor.PulseAll(pool.L);
+            WakeNext(pool, CoresOf(pool));
         }
     }
 
@@ -192,13 +235,10 @@ public static class Scheduler
             pool.Running--;
             t.HasCore = false;
             t.CountCoreRelease();
-            Monitor.PulseAll(pool.L);
+            WakeNext(pool, cores);
         }
         Thread.Yield();
-        lock (pool.L)
-        {
-            AcquireLocked(t, pool, cores);
-        }
+        AcquireCore(t, pool, cores);
     }
 
     private static bool HigherPriorityWaiting(Pool pool, int priority)
@@ -245,8 +285,15 @@ public static class Scheduler
             lock (pool.L)
             {
                 pool.Running = 0;
+                foreach (GuestThread w in pool.Waiting)
+                {
+                    if (w.CoreWake.CurrentCount == 0)
+                    {
+                        w.CoreWake.Release();
+                    }
+                }
+
                 pool.Waiting.Clear();
-                Monitor.PulseAll(pool.L);
             }
         }
     }

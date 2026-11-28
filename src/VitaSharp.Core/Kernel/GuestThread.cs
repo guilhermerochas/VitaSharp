@@ -53,6 +53,13 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     public int Affinity { get; set; }
     /// <summary>The thread currently holds one of the emulated CPU cores (see <see cref="Scheduler"/>).</summary>
     public bool HasCore;
+
+    /// <summary>Wakes this thread when a freed emulated core goes to it (<see cref="Scheduler"/>: only the chosen
+    /// thread is woken).</summary>
+    internal readonly SemaphoreSlim CoreWake = new(0, 1);
+
+    /// <summary>Times this thread was woken while in line for a core (tests: a hand-over wakes only the chosen one).</summary>
+    internal long CoreWakes;
     /// <summary>Times the thread has given its emulated core away (blocked, yielded, exited); see
     /// <see cref="WaitForWaker"/>.</summary>
     internal int CoreReleases => Volatile.Read(ref _coreReleases);
