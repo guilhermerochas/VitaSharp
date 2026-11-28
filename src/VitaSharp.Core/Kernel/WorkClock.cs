@@ -63,7 +63,7 @@ internal static class WorkClock
         /// <summary>In line for an emulated core with every core taken: the console would not run it either.</summary>
         public volatile bool InCoreLine;
 
-        internal int Slot = -1;
+        public int Slot = -1;
 
         /// <summary>The thread goes to sleep in a kernel wait on <paramref name="sync"/>.</summary>
         public void BeginWait(object sync)

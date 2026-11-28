@@ -75,7 +75,7 @@ public sealed class SystemTimeZoneSummerTimeTests : IDisposable
     {
         string root = Path.Combine(Path.GetTempPath(), "vs-summer-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        Registry registry = Registry.Open(root);
+        var registry = Registry.Open(root);
         registry.Define(SystemTimeZone.TimeZoneKey, Registry.KeyType.Int, 4, def: BitConverter.GetBytes(NewYork));
         registry.Define(SystemTimeZone.AutoSummerTimeKey, Registry.KeyType.Int, 4, def: BitConverter.GetBytes(1));
         registry.Define(SystemTimeZone.SummerTimeKey, Registry.KeyType.Int, 4);

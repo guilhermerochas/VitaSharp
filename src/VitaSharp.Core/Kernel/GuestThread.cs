@@ -113,7 +113,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     public readonly object WaitLock = new();
 
     /// <summary>This thread as the timed waits of the others see it: made ready and not run yet (<see cref="WorkClock"/>).</summary>
-    internal readonly WorkClock.Mark WorkMark = new();
+    public readonly WorkClock.Mark WorkMark = new();
     private string? _endWaitName, _endWaitDescription;
 
     /// <summary>"thread end NAME": what a thread waiting for this one's end (sceKernelWaitThreadEnd) waits on, built once
