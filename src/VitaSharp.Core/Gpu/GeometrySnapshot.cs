@@ -66,29 +66,38 @@ public sealed class GeometrySnapshot
         set => s_current = value;
     }
 
+    // pooled arrays (ArrayPool: longer than _count), given back with the copy by the last draw's Release
     private readonly uint[] _starts, _ends;
     private readonly int[] _offsets;
+    private readonly int _count;
     private readonly byte[] _data;
     private int _references;
 
-    private GeometrySnapshot(uint[] starts, uint[] ends, int[] offsets, byte[] data, int references)
+    /// <summary>The guest thread's lists of <see cref="Take"/> (one held scene at a time per thread): a new pair per
+    /// kicked scene, sized for its draws, was Dead Space's largest allocation in gameplay (sceGxmEndScene ~6.5 KB per
+    /// frame on the PERF allocators line).</summary>
+    [ThreadStatic]
+    private static List<(uint Start, uint End)>? t_ranges, t_merged;
+
+    private GeometrySnapshot(uint[] starts, uint[] ends, int[] offsets, int count, byte[] data, int references)
     {
         _starts = starts;
         _ends = ends;
         _offsets = offsets;
+        _count = count;
         _data = data;
         _references = references;
         Interlocked.Increment(ref s_alive);
     }
 
     /// <summary>The ranges copied (tests and traces).</summary>
-    public int RangeCount => _starts.Length;
+    public int RangeCount => _count;
 
     /// <summary>The copy of [<paramref name="addr"/>, +<paramref name="length"/>) when the snapshot holds all of it.</summary>
     public bool TryGet(uint addr, long length, out ReadOnlySpan<byte> data)
     {
         ulong end = (ulong)addr + (ulong)Math.Max(length, 0);
-        int lo = 0, hi = _starts.Length - 1;
+        int lo = 0, hi = _count - 1;
         while (lo <= hi)
         {
             int mid = (lo + hi) >> 1;
@@ -125,6 +134,9 @@ public sealed class GeometrySnapshot
         if (Interlocked.Decrement(ref _references) == 0)
         {
             ArrayPool<byte>.Shared.Return(_data);
+            ArrayPool<uint>.Shared.Return(_starts);
+            ArrayPool<uint>.Shared.Return(_ends);
+            ArrayPool<int>.Shared.Return(_offsets);
             Interlocked.Decrement(ref s_alive);
         }
     }
@@ -143,7 +155,10 @@ public sealed class GeometrySnapshot
             return null;
         }
 
-        var ranges = new List<(uint Start, uint End)>(draws.Count * 2);
+        List<(uint Start, uint End)> ranges = t_ranges ??= new List<(uint Start, uint End)>();
+        List<(uint Start, uint End)> merged = t_merged ??= new List<(uint Start, uint End)>();
+        ranges.Clear();
+        merged.Clear();
         Span<uint> attributeEnds = stackalloc uint[16];
         foreach (DrawCommand draw in draws)
         {
@@ -155,8 +170,7 @@ public sealed class GeometrySnapshot
             return null;
         }
 
-        ranges.Sort((a, b) => a.Start.CompareTo(b.Start));
-        var merged = new List<(uint Start, uint End)>(ranges.Count);
+        ranges.Sort(static (a, b) => a.Start.CompareTo(b.Start));
         foreach ((uint start, uint end) in ranges)
         {
             if (merged.Count > 0 && start <= merged[^1].End + MergeGap)
@@ -182,8 +196,9 @@ public sealed class GeometrySnapshot
         }
 
         byte[] data = ArrayPool<byte>.Shared.Rent((int)Math.Max(total, 1));
-        uint[] starts = new uint[merged.Count], ends = new uint[merged.Count];
-        int[] offsets = new int[merged.Count];
+        uint[] starts = ArrayPool<uint>.Shared.Rent(merged.Count);
+        uint[] ends = ArrayPool<uint>.Shared.Rent(merged.Count);
+        int[] offsets = ArrayPool<int>.Shared.Rent(merged.Count);
         int offset = 0;
         for (int i = 0; i < merged.Count; i++)
         {
@@ -195,7 +210,7 @@ public sealed class GeometrySnapshot
             offset += (int)(end - start);
         }
 
-        var snapshot = new GeometrySnapshot(starts, ends, offsets, data, draws.Count);
+        var snapshot = new GeometrySnapshot(starts, ends, offsets, merged.Count, data, draws.Count);
         foreach (DrawCommand draw in draws)
         {
             draw.Geometry = snapshot;
