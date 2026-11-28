@@ -45,7 +45,7 @@ public sealed class PrecompileBootBudgetTests(GuestMemoryFixture fixture)
     private static bool JitAvailable => NativeX64Compiler.Instance.IsSupported || NativeArm64Compiler.Instance.IsSupported;
 
     [Fact]
-    public void BootStepEndsWhenItsBudgetIsSpentAndTheRestFollowsInTheBackground()
+    public async Task BootStepEndsWhenItsBudgetIsSpentAndTheRestFollowsInTheBackground()
     {
         if (!JitAvailable)
         {
@@ -75,9 +75,9 @@ public sealed class PrecompileBootBudgetTests(GuestMemoryFixture fixture)
                 elapsed: Clock));
 
             // without the budget the boot step waits for every cached block, and they are all held: it never returns
-            bool returned = boot.Wait(TimeSpan.FromMinutes(1));
+            bool returned = ((IAsyncResult)boot).AsyncWaitHandle.WaitOne(TimeSpan.FromMinutes(1));
             Assert.True(returned, "the boot step waited past its budget for the whole code cache");
-            run = boot.Result;
+            run = await boot; // already complete: continues on this thread
             Assert.True(run.Statistics.BootBudgetSpent);
             Assert.True(run.Statistics.Translated < Blocks, $"{run.Statistics.Translated} of {Blocks} translated when the boot step ended");
 
@@ -125,7 +125,7 @@ public sealed class PrecompileBootBudgetTests(GuestMemoryFixture fixture)
     }
 
     [Fact]
-    public void CancellingTheBootStepStillEndsItBeforeTheBudget()
+    public async Task CancellingTheBootStepStillEndsItBeforeTheBudget()
     {
         if (!JitAvailable)
         {
@@ -150,8 +150,8 @@ public sealed class PrecompileBootBudgetTests(GuestMemoryFixture fixture)
             var cache = new BlockCache();
             Task<CodePrecompiler> boot = Task.Run(() => CodePrecompiler.Run(cache, AddressSpace.Current, CachedSeeds(code), null,
                 CodePrecompiler.Priority.Cached, 2, null, cancel.Token, budget: budget, bootBudget: TimeSpan.MaxValue, elapsed: () => TimeSpan.Zero));
-            Assert.True(boot.Wait(TimeSpan.FromMinutes(1)), "the cancelled boot step did not end");
-            run = boot.Result;
+            Assert.True(((IAsyncResult)boot).AsyncWaitHandle.WaitOne(TimeSpan.FromMinutes(1)), "the cancelled boot step did not end");
+            run = await boot; // already complete: continues on this thread
             Assert.False(run.Statistics.BootBudgetSpent);
         }
         finally

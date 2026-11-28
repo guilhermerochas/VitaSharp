@@ -150,7 +150,7 @@ public static class Scheduler
 
     /// <summary>Tests: runs on a thread woken in line for a core, before it looks at the cores (it stands for the host
     /// running that thread late).</summary>
-    internal static Action<GuestThread>? AfterCoreWake;
+    public static Action<GuestThread>? AfterCoreWake;
 
     /// <summary>
     /// Every free core goes to the thread it is for (the first of the highest priority waiting), and that thread is
