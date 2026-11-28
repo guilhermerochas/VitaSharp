@@ -651,6 +651,10 @@ public static class EnvVars
     /// <summary>=0: the guest clock counts the host's garbage-collector pauses again (A/B); default: they are left out,
     /// as on the console no time passes while the whole emulated machine is stopped (Util/GuestClock.cs HostElapsed).</summary>
     public const string GcPauseClock = "VITASHARP_GC_PAUSE_CLOCK";
+    /// <summary>=&lt;uid&gt;[-&lt;last uid&gt;] (hex): GAPTRACE log lines of those guest threads' slow stretches of guest code
+    /// and slow HLE calls, with the host costs in each (JIT, page faults, runtime pauses, lag clock, thread CPU time;
+    /// Kernel/GuestThread.GapTrace.cs, docs/notes/debug-mode.md).</summary>
+    public const string GapTrace = "VITASHARP_GAP_TRACE";
     /// <summary>=0: the guest clock goes on while a guest thread holding an emulated core falls behind its emulated CPU
     /// (A/B); default: that time is left out, within a budget (Util/GuestClock.Lag.cs).</summary>
     public const string LagClock = "VITASHARP_LAG_CLOCK";

@@ -669,6 +669,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         Volatile.Write(ref _hleEntryCycles, OwnCycles);
         _hleSeq++; // odd while inside an HLE call (save states: a thread that returns meanwhile is seen)
         HleFunction hleFunction = _emu.Hle.GetFunction(s->SvcImm);
+        if (s_gapTraceFirst != 0)
+        {
+            GapTraceEntry(hleFunction.Name);
+        }
+
         hleFunction.CallCount++;
         long charged0 = Core.ChargedCycles;
         Core.ChargeInstructions(hleFunction.Cost);
@@ -764,6 +769,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             {
                 ContextReplaced = false;
                 _hleSeq++;
+                if (s_gapTraceFirst != 0)
+                {
+                    GapTraceReturn(hleFunction);
+                }
+
                 NoteHleReturn(Environment.TickCount64);
                 _allocAtHleReturn = GC.GetAllocatedBytesForCurrentThread();
                 return;
@@ -796,6 +806,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         // The stub's next instruction is "bx lr": return directly.
         Arm.BxWritePc(s, s->R[14]);
         _hleSeq++;
+        if (s_gapTraceFirst != 0)
+        {
+            GapTraceReturn(hleFunction);
+        }
+
         NoteHleReturn(Environment.TickCount64);
         HleReturned?.Invoke(this, hleFunction);
         _allocAtHleReturn = GC.GetAllocatedBytesForCurrentThread();
