@@ -102,6 +102,12 @@ public sealed partial class AppUtil : HleModule
     /// it, else the default a fresh system starts with (the host's language and time zone).</summary>
     internal static int SystemParamInt(uint id, Firmware.Registry? reg = null)
     {
+        // automatic summer time: the host's current rules for the registry's zone, not a value written earlier
+        if (id == 7 && reg != null && Firmware.SystemTimeZone.AutomaticSummerTime(reg, DateTime.UtcNow) is int summer)
+        {
+            return summer;
+        }
+
         if (reg != null && SystemParamKey(id) is { } path && reg.TryGetWrittenInt(path, out int v))
             return id == 6 ? Firmware.SystemTimeZone.OffsetMinutes(v) ?? DefaultSystemParamInt(6) : v;
         return DefaultSystemParamInt(id);

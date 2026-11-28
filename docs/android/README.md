@@ -626,10 +626,12 @@ games, firmware and saves. The app does not start empty in silence then:
 
 | Situation at start | What the app does |
 |---|---|
-| no permission, `.vitasharp` holds VitaSharp data (one of its `fs/`, `config/`, `savestates/` folders, or a move journal) | a dialog says the data is in `/storage/emulated/0/.vitasharp`, with **Conceder acesso** (the permission screen; the app goes back to that folder when it comes back granted) and **Usar a pasta interna**; it comes back on every return to the screens until one is chosen, and the library card says the same |
+| no permission, `.vitasharp` holds VitaSharp data (anything beyond the empty layout every start creates — `fs/ux0/app`, the savedata folder, `config/games`, `logs/` — such as a game's or a save's folder, `fs/os0`, `savestates/`, or a move journal; folders are enough, since Android hides another install's files) | a dialog says the data is in `/storage/emulated/0/.vitasharp`, with **Conceder acesso** (the permission screen; the app goes back to that folder when it comes back granted) and **Usar a pasta interna**; it comes back on every return to the screens until one is chosen, and the library card says the same |
 | permission granted, the app folder holds only what the app wrote by itself (empty folders, `logs/`) | merged into `.vitasharp` (nothing replaced) and `.vitasharp` used again |
 | permission granted, **both** folders hold the user's data | nothing moves: a dialog shows what each holds (games, firmware, saves, save states, files, MB) and offers **Usar .vitasharp** (the app folder stays untouched), **Mesclar** (the move above, which overwrites nothing) or **Usar a pasta interna** (`.vitasharp` untouched; the library card lets the user choose again) |
 | a move or merge was interrupted (`.migration-journal` in `.vitasharp`) | it resumes |
+| no permission, the folder picked in Ajustes > "Pasta de dados" (outside the app's own folders) still holds VitaSharp data | the same dialog, naming that folder; granted, the app goes back to it |
+| no permission, `.vitasharp` holds only the empty layout, or is a file | no question: the first start's permission request, as on a new device |
 
 The choice is kept in the app's private preferences until it is uninstalled (`StorageChoice`, `DataRoot.Resolve`;
 tests in `AndroidDataRootTests`).

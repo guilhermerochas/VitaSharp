@@ -275,6 +275,98 @@ public sealed class AndroidDataRootTests : IDisposable
     }
 
     [Fact]
+    public void TheQuestionNamesTheVisibleFolderThatHoldsTheData()
+    {
+        WriteVisibleData();
+        DataRootPlan plan = DataRoot.Resolve(new DataRootInputs(Old, Internal, Shared, false, false));
+        Assert.Equal(Visible, plan.DataFoundIn);
+    }
+
+    [Fact]
+    public void OnlyTheEmptyLayoutOfAStartIsNotDataToGoBackTo()
+    {
+        // what any start creates (the user emptied the folder, or an install that never got further) and its log
+        new DataLayout(Visible).EnsureCreated();
+        File.WriteAllText(Path.Combine(Visible, "logs", "app.log"), "a start");
+        Assert.False(DataInventory.LooksLikeData(Visible));
+        DataRootPlan plan = DataRoot.Resolve(new DataRootInputs(Old, Internal, Shared, false, false));
+        Assert.Equal(StorageQuestion.None, plan.Question);
+        Assert.True(plan.NeedsPermission);
+        Assert.Null(plan.DataFoundIn);
+    }
+
+    [Theory]
+    [InlineData("fs/os0")] // the firmware's partitions
+    [InlineData("fs/ux0/user/00/savedata/PCSB00001")] // a game's saves
+    [InlineData("savestates/PCSB00001")]
+    [InlineData("fs/ux0/app/PCSB00001")]
+    public void AFolderBeyondTheEmptyLayoutIsData(string folder)
+    {
+        new DataLayout(Visible).EnsureCreated();
+        Directory.CreateDirectory(Path.Combine(Visible, folder.Replace('/', Path.DirectorySeparatorChar)));
+        Assert.True(DataInventory.LooksLikeData(Visible));
+        Assert.Equal(StorageQuestion.GrantForSharedData, DataRoot.Resolve(new DataRootInputs(Old, Internal, Shared, false, false)).Question);
+    }
+
+    [Fact]
+    public void AFileWhereTheVisibleFolderShouldBeIsNotData()
+    {
+        Directory.CreateDirectory(Shared);
+        File.WriteAllText(Visible, "not a folder");
+        Assert.False(DataInventory.LooksLikeData(Visible));
+        Assert.Equal(StorageQuestion.None, DataRoot.Resolve(new DataRootInputs(Old, Internal, Shared, false, false)).Question);
+    }
+
+    [Fact]
+    public void WithThePermissionAlreadyGrantedNothingIsAsked()
+    {
+        WriteVisibleData();
+        DataRootPlan plan = DataRoot.Resolve(new DataRootInputs(Old, Internal, Shared, false, true));
+        Assert.Equal(StorageQuestion.None, plan.Question);
+        Assert.False(plan.NeedsPermission);
+        Assert.Equal(Visible, plan.Root);
+    }
+
+    private string Picked => Path.Combine(Shared, "Games", "VitaSharp");
+
+    [Fact]
+    public void APickedFolderWithDataAndNoPermissionIsOfferedBackByName()
+    {
+        // the folder picked in the settings, outside the app's own folders, after the permission was turned off
+        Directory.CreateDirectory(Path.Combine(Picked, "fs", "ux0", "app", "PCSB00001"));
+        DataRootPlan plan = DataRoot.Resolve(new DataRootInputs(Old, Internal, Shared, false, false, StorageChoice.CustomFolder, Picked));
+        Assert.Equal(StorageQuestion.GrantForSharedData, plan.Question);
+        Assert.Equal(Path.GetFullPath(Picked), plan.DataFoundIn);
+        Assert.True(plan.NeedsPermission);
+        Assert.Equal(Old, plan.Root);
+        Assert.Contains("All files access", plan.Warning);
+
+        // granted: the picked folder is used again
+        Assert.Equal(Path.GetFullPath(Picked),
+            DataRoot.Resolve(new DataRootInputs(Old, Internal, Shared, false, true, StorageChoice.CustomFolder, Picked)).Root);
+    }
+
+    [Fact]
+    public void AnEmptyPickedFolderWithoutPermissionOnlyWarns()
+    {
+        Directory.CreateDirectory(Picked);
+        DataRootPlan plan = DataRoot.Resolve(new DataRootInputs(Old, Internal, Shared, false, false, StorageChoice.CustomFolder, Picked));
+        Assert.Equal(StorageQuestion.None, plan.Question);
+        Assert.Equal(Old, plan.Root);
+        Assert.NotEqual("", plan.Warning);
+    }
+
+    [Fact]
+    public void APickedFolderInsideTheAppsOwnFolderNeedsNoPermission()
+    {
+        string inApp = Path.Combine(Old, "..", "chosen");
+        Directory.CreateDirectory(inApp);
+        DataRootPlan plan = DataRoot.Resolve(new DataRootInputs(Old, Internal, Shared, false, false, StorageChoice.CustomFolder, inApp));
+        Assert.Equal(Path.GetFullPath(inApp), plan.Root);
+        Assert.Equal(StorageQuestion.None, plan.Question);
+    }
+
+    [Fact]
     public void GrantedAfterAReinstallTheOldFolderIsUsedAgainWithNothingReplaced()
     {
         Dictionary<string, string> visible = WriteVisibleData();

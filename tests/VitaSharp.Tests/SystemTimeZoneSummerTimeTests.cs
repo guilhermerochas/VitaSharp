@@ -57,4 +57,138 @@ public sealed class SystemTimeZoneSummerTimeTests : IDisposable
         Assert.Equal(-300, AppUtil.SystemParamInt(6));
         Assert.Equal(1, AppUtil.SystemParamInt(7));
     }
+
+    // ---- automatic summer time (/CONFIG/DATE/auto_summer_time = 1, the template's default): the shell's SceRtcUtil
+    // decides summer time from the firmware's table of 2016 and writes /CONFIG/DATE/summer_time; the emulated unit
+    // follows the host's current rules for the registry's zone instead
+
+    private const int London = 29;
+
+    private static readonly DateTime s_july = new(2026, 7, 15, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime s_january = new(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>New York's rules: UTC-4 from March to October, UTC-5 the rest of the year (enough for the test dates).</summary>
+    private static int NewYorkOffset(DateTime utc) => utc.Month is >= 4 and <= 10 ? -240 : -300;
+
+    /// <summary>A registry with the /CONFIG/DATE keys of the FW 3.74 template (auto_summer_time 1, summer_time 0).</summary>
+    private static (Registry Registry, string Root) DateRegistry()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "vs-summer-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        Registry registry = Registry.Open(root);
+        registry.Define(SystemTimeZone.TimeZoneKey, Registry.KeyType.Int, 4, def: BitConverter.GetBytes(NewYork));
+        registry.Define(SystemTimeZone.AutoSummerTimeKey, Registry.KeyType.Int, 4, def: BitConverter.GetBytes(1));
+        registry.Define(SystemTimeZone.SummerTimeKey, Registry.KeyType.Int, 4);
+        return (registry, root);
+    }
+
+    private static int Read(Registry registry, string path)
+    {
+        Assert.True(registry.TryGetInt(path, out int value));
+        return value;
+    }
+
+    [Fact]
+    public void AutomaticSummerTimeFollowsTheHostsRulesNotTheFirmwaresTable()
+    {
+        // the phone in São Paulo; the shell, by the firmware's rules of 2016, writes summer time 1 in November
+        SystemTimeZone.Platform = ("America/Sao_Paulo", _ => -180);
+        (Registry registry, string root) = DateRegistry();
+        try
+        {
+            Assert.True(registry.SetInt("/CONFIG/DATE/", "time_zone", SaoPaulo));
+            Assert.True(registry.SetInt("/CONFIG/DATE/", "summer_time", 1));
+
+            Assert.Equal(0, Read(registry, SystemTimeZone.SummerTimeKey));
+            Assert.True(registry.TryGetWrittenInt(SystemTimeZone.SummerTimeKey, out int stored));
+            Assert.Equal(0, stored);
+            Assert.Equal(0, AppUtil.SystemParamInt(7, registry));
+            Assert.Equal(-180, AppUtil.SystemParamInt(6, registry));
+            Assert.Contains("summer time 0 (automatic", SystemTimeZone.ClockLine(registry));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void ManualSummerTimeKeepsTheUsersChoice()
+    {
+        SystemTimeZone.Platform = ("America/Sao_Paulo", _ => -180);
+        (Registry registry, string root) = DateRegistry();
+        try
+        {
+            Assert.True(registry.SetInt("/CONFIG/DATE/", "time_zone", SaoPaulo));
+            Assert.True(registry.SetInt("/CONFIG/DATE/", "auto_summer_time", 0));
+            Assert.True(registry.SetInt("/CONFIG/DATE/", "summer_time", 1));
+
+            Assert.Equal(1, Read(registry, SystemTimeZone.SummerTimeKey));
+            Assert.Equal(1, AppUtil.SystemParamInt(7, registry));
+            Assert.Null(SystemTimeZone.AutomaticSummerTime(registry, s_july));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void TheHostsZoneInSummerAndInWinter()
+    {
+        SystemTimeZone.Platform = ("America/New_York", NewYorkOffset);
+
+        Assert.Equal(1, SystemTimeZone.SummerTimeAt(NewYork, s_july));
+        Assert.Equal(0, SystemTimeZone.SummerTimeAt(NewYork, s_january));
+
+        (Registry registry, string root) = DateRegistry();
+        try
+        {
+            Assert.True(registry.SetInt("/CONFIG/DATE/", "time_zone", NewYork));
+            Assert.Equal(1, SystemTimeZone.AutomaticSummerTime(registry, s_july));
+            Assert.Equal(0, SystemTimeZone.AutomaticSummerTime(registry, s_january));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void UtcHasNoSummerTime()
+    {
+        SystemTimeZone.Platform = ("Etc/UTC", _ => 0);
+        int zone = SystemTimeZone.Host;
+
+        Assert.Equal(0, SystemTimeZone.OffsetMinutes(zone));
+        Assert.Equal(0, SystemTimeZone.SummerTimeAt(zone, s_july));
+        Assert.Equal(0, SystemTimeZone.SummerTimeAt(zone, s_january));
+    }
+
+    [Fact]
+    public void AZoneOtherThanTheHostsFollowsTheHostsRulesForItsCity()
+    {
+        // the host in São Paulo, the Vita set to London in the system settings
+        SystemTimeZone.Platform = ("America/Sao_Paulo", _ => -180);
+        (Registry registry, string root) = DateRegistry();
+        try
+        {
+            Assert.True(registry.SetInt("/CONFIG/DATE/", "time_zone", London));
+
+            Assert.Equal(1, SystemTimeZone.AutomaticSummerTime(registry, s_july));
+            Assert.Equal(0, SystemTimeZone.AutomaticSummerTime(registry, s_january));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void AnUnknownZoneKeepsTheFirmwaresValue()
+    {
+        SystemTimeZone.Platform = ("America/Sao_Paulo", _ => -180);
+
+        Assert.Null(SystemTimeZone.SummerTimeAt(999, s_july));
+    }
 }
