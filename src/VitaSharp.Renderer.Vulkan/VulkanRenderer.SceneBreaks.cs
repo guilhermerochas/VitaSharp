@@ -61,6 +61,10 @@ public sealed unsafe partial class VulkanRenderer
     private long _statRenderings, _statScenes, _statHoisted;
     private readonly Dictionary<string, long> _breakReasons = new(), _hoistReasons = new();
 
+    /// <summary>Breaks by caller, counted by <see cref="BreakCause"/> (the array index), for the PERF gpu line and so
+    /// the F8 capture.</summary>
+    private readonly Dictionary<string, long[]> _breakCauses = new();
+
     /// <summary>A draw is about to bind <paramref name="view"/> for sampling. The draw lands in the open rendering or,
     /// if one ends before the draw is recorded, in the next one: the stamp is the later of the two.</summary>
     private void NoteSampled(ImageView view)
@@ -177,8 +181,96 @@ public sealed unsafe partial class VulkanRenderer
             _hoistReasons[caller] = _hoistReasons.GetValueOrDefault(caller) + 1;
             return new OutsideScope(this);
         }
+        if (_rendering)
+        {
+            NoteBreakCause(caller, readsOwn, readsDepth, readRect);
+        }
+
         PauseRendering(reads, caller);
         return default;
+    }
+
+    /// <summary>Why work outside the rendering ended it instead of being hoisted (<see cref="BeginOutside"/>).</summary>
+    internal enum BreakCause
+    {
+        /// <summary>It reads the part of the scene's own surface that a draw of the open rendering drew (a feedback
+        /// loop: the pixels have to be stored first; Killzone's post-processing atlas).</summary>
+        OwnDrawn,
+        /// <summary>It reads the scene's own surface otherwise (multisampled or supersampled scene, no rectangle).</summary>
+        OwnSurface,
+        /// <summary>It reads the scene's depth/stencil.</summary>
+        OwnDepth,
+        /// <summary>It rewrites a view a draw of the open rendering already samples.</summary>
+        RewritesSampledView,
+        /// <summary>The open rendering is begun directly (not deferred) or the strict mode is on: nothing is hoisted.</summary>
+        NotDeferred,
+    }
+
+    private static readonly string[] s_breakCauseNames = ["own-drawn", "own-surface", "own-depth", "rewrites-sampled-view", "not-deferred"];
+
+    /// <summary>The cause of a break, from what <see cref="BeginOutside"/> found (checked in that order).</summary>
+    internal static BreakCause ClassifyBreak(bool hoistable, bool readsOwn, bool ownRectDrawn, bool readsDepth)
+    {
+        if (!hoistable)
+        {
+            return BreakCause.NotDeferred;
+        }
+
+        if (readsOwn)
+        {
+            return ownRectDrawn ? BreakCause.OwnDrawn : BreakCause.OwnSurface;
+        }
+
+        return readsDepth ? BreakCause.OwnDepth : BreakCause.RewritesSampledView;
+    }
+
+    private void NoteBreakCause(string caller, bool readsOwn, bool readsDepth, (uint X, uint Y, uint W, uint H)? readRect)
+    {
+        bool hoistable = !s_strictSceneBreaks && (_tileCmd.Handle != 0 || (_msCmd.Handle != 0 && !_msDirect));
+        bool ownRectDrawn = readsOwn && readRect is { } rr && !_multisampled && !_supersampled && !_msaaNoDownscale && _tileCmd.Handle != 0
+            && DrawnInOpen(rr.X, rr.Y, rr.W, rr.H);
+        CountBreakCause(_breakCauses, caller, ClassifyBreak(hoistable, readsOwn, ownRectDrawn, readsDepth));
+    }
+
+    internal static void CountBreakCause(Dictionary<string, long[]> causes, string caller, BreakCause cause)
+    {
+        if (!causes.TryGetValue(caller, out long[]? counts))
+        {
+            counts = new long[s_breakCauseNames.Length];
+            causes[caller] = counts;
+        }
+
+        counts[(int)cause]++;
+    }
+
+    private string BreakCauseReport() => FormatBreakCauses(_breakCauses);
+
+    /// <summary>"; break causes: RenderTargetRegion own-drawn 10 rewrites-sampled-view 2, ..." for the PERF gpu line
+    /// (the six callers with the most breaks), empty when nothing broke.</summary>
+    internal static string FormatBreakCauses(Dictionary<string, long[]> causes)
+    {
+        if (causes.Count == 0)
+        {
+            return "";
+        }
+
+        var sb = new System.Text.StringBuilder("; break causes:");
+        foreach (KeyValuePair<string, long[]> kv in causes.OrderByDescending(kv => kv.Value.Sum()).ThenBy(kv => kv.Key, StringComparer.Ordinal).Take(6))
+        {
+            sb.Append(' ').Append(kv.Key);
+            for (int i = 0; i < s_breakCauseNames.Length; i++)
+            {
+                if (kv.Value[i] != 0)
+                {
+                    sb.Append(' ').Append(s_breakCauseNames[i]).Append(' ').Append(kv.Value[i]);
+                }
+            }
+
+            sb.Append(',');
+        }
+
+        sb.Length--;
+        return sb.ToString();
     }
 
     private readonly struct OutsideScope(VulkanRenderer? owner) : IDisposable
@@ -228,6 +320,6 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>"renderings: N in M scenes (R per scene), hoisted H (...), breaks (...)" for the PERF gpu line.</summary>
     private string SceneBreakReport() =>
         $"renderings {_statRenderings - _statMerged} in {_statScenes} scenes ({(double)(_statRenderings - _statMerged) / Math.Max(1, _statScenes):F2} per scene{(s_strictSceneBreaks ? ", strict" : "")}; " +
-        $"{_statMerged} more merged into the previous one), hoisted {_statHoisted} ({TopReasons(_hoistReasons)}), mid-scene breaks: {TopReasons(_breakReasons)}" +
+        $"{_statMerged} more merged into the previous one), hoisted {_statHoisted} ({TopReasons(_hoistReasons)}), mid-scene breaks: {TopReasons(_breakReasons)}" + BreakCauseReport() +
         (FloatBitsJoin ? $"; float draws kept in a raw rendering {_statFloatBitsDraws}" : "");
 }
