@@ -62,6 +62,25 @@ public static class CaptureContext
 
     internal static string Name(Emulator emulator) => emulator.Title.Length > 0 ? $"{emulator.TitleId} '{emulator.Title}'" : emulator.TitleId.Length > 0 ? emulator.TitleId : $"process 0x{emulator.Pid:X}";
 
+    /// <summary>Prefix of context.txt's save state setup line.</summary>
+    public const string StateSetupPrefix = "state setup: ";
+
+    /// <summary>
+    /// context.txt's line of what a save state of this moment is saved with: the build, the host system and
+    /// architecture, the option "Enable Kernel Plugins" and the system's kernel process (its modules are console
+    /// state: a load into a running game of another setup makes the kernel like the state's). With it, a state that
+    /// does not load elsewhere is explained from the capture alone.
+    /// </summary>
+    public static string StateSetupLine(Emulator emu)
+    {
+        string host = OperatingSystem.IsAndroid() ? "android" : OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : OperatingSystem.IsLinux() ? "linux" : "other";
+        string kernel = emu.Vita.KernelProcess is { } kernelProcess
+            ? string.Create(CultureInfo.InvariantCulture, $"pid 0x{kernelProcess.Pid:X} with {kernelProcess.Kernel.Modules.Count} kernel modules")
+            : "none (no kernel module loaded)";
+        return StateSetupPrefix + $"VitaSharp {SaveState.SaveStateFile.EmulatorVersion}, host {host} {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}, "
+            + $"kernel plugins {(emu.KernelPluginsEnabled ? "on" : "off")}, kernel process {kernel}";
+    }
+
     /// <summary>context.txt: the screen, the processes and the audio (ports, the BGM port, decoders).</summary>
     public static string Describe(Emulator emu, string when)
     {
@@ -87,6 +106,8 @@ public static class CaptureContext
         sb.AppendLine(Storage.DataFolder.CacheLine());
         // the Vita's time zone and summer time against the host's (a clock an hour off is read from here)
         sb.AppendLine(Firmware.SystemTimeZone.ClockLine(Hle.Modules.AppUtil.SystemRegistry(emu)));
+        // what the capture's save states were saved with (another computer loads them: rerun, --load-state)
+        sb.AppendLine(StateSetupLine(emu));
         // the internal resolution (report.txt's "Where"): a picture problem may exist only at one scale
         sb.AppendLine(ResolutionLine(emu.Gpu.Backend?.InternalScale ?? 1f));
         Emulator fg = vitaSystem.Foreground ?? emu;

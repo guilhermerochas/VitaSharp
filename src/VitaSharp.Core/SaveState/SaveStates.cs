@@ -1426,7 +1426,9 @@ public static partial class SaveStates
         AudioDiagnostics.ProcessEnded();
 
         List<Emulator> processes = SavedProcesses(emu, list);
+        StateBootImage? bootImage = MatchKernelProcess(emu, list);
         Dictionary<string, byte[]> sections = RestoreMemory(emu, list);
+        AddStateKernelModules(emu, bootImage);
 
         byte[] Need(string n) => sections.GetValueOrDefault(n) ?? throw new SnapshotException($"the save state has no {n} section");
 

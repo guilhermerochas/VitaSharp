@@ -261,30 +261,40 @@ internal static class KernelSnapshot
     }
 
     /// <summary>
+    /// <summary>
     /// Whether the modules of the state's object table (<paramref name="objects"/>, the kernel.objects section) are the
     /// ones loaded in this session, as <see cref="Load(Emulator, SnapshotReader, out List{GuestThread})"/> matches them
     /// (by file and first segment's address), checked before anything stops: null when they are, else every difference
     /// (modules the state has and this session does not, and the other way round). The firmware's own kernel modules
     /// this session shows are no difference when the state has none of them (a build before them, or a moment before
-    /// the first other kernel module loaded): the load shows them again later, as at that moment.
+    /// the first other kernel module loaded): the load shows them again later, as at that moment. The kernel process
+    /// is console state the load makes like the state's (<c>SaveStates.MatchKernelProcess</c>): when only the state has
+    /// it, its kernel modules are rebuilt from the state's memory, and when only this session has it, its kernel
+    /// modules end with it; neither is a difference. With a kernel process on both sides, every kernel module still
+    /// counts (two different plugin lists are refused).
     /// </summary>
     internal static string? ModuleDifference(Emulator emu, byte[] objects)
     {
-        var saved = new List<(string Path, uint Segment)>();
+        var saved = new List<(string Path, uint Segment, int Owner)>();
+        bool stateKernel = false;
         var r = new SnapshotReader(objects);
         r.ReadInt32();
         int count = r.ReadInt32();
         for (int i = 0; i < count; i++)
         {
             string kind = r.ReadStringNotNull();
-            r.ReadInt32();
+            int uid = r.ReadInt32();
             r.ReadStringNotNull();
-            r.ReadInt32();
+            int owner = r.ReadInt32();
             r.ReadInt32();
             SnapshotReader block = r.ReadBlock();
             if (kind == Module)
             {
-                saved.Add((block.ReadStringNotNull(), block.ReadUInt32()));
+                saved.Add((block.ReadStringNotNull(), block.ReadUInt32(), owner));
+            }
+            else if (kind == Process && uid == KernelSpace.KernelPid)
+            {
+                stateKernel = true;
             }
         }
 
@@ -302,6 +312,16 @@ internal static class KernelSnapshot
             {
                 unmatched.Add(mo.Module);
             }
+        }
+
+        bool sessionKernel = emu.Vita.KernelProcess != null;
+        if (stateKernel && !sessionKernel)
+        {
+            saved.RemoveAll(s => s.Owner == KernelSpace.KernelPid);
+        }
+        else if (!stateKernel && sessionKernel)
+        {
+            unmatched.RemoveAll(module => module.IsKernel);
         }
 
         bool stateHasFirmware = firmware != null && firmware.Modules.Count > 0 && unmatched.Count(firmware.Modules.Contains) < firmware.Modules.Count;
@@ -329,6 +349,30 @@ internal static class KernelSnapshot
         }
 
         return string.Join("; ", why) + "; restart the game and load the state again";
+    }
+
+    /// <summary>Whether the state's object table (<paramref name="objects"/>, the kernel.objects section) has the record
+    /// of process <paramref name="pid"/> (the kernel process: <see cref="KernelSpace.KernelPid"/>).</summary>
+    internal static bool HasProcessRecord(byte[] objects, int pid)
+    {
+        var r = new SnapshotReader(objects);
+        r.ReadInt32();
+        int count = r.ReadInt32();
+        for (int i = 0; i < count; i++)
+        {
+            string kind = r.ReadStringNotNull();
+            int uid = r.ReadInt32();
+            r.ReadStringNotNull();
+            r.ReadInt32();
+            r.ReadInt32();
+            r.ReadBlock();
+            if (kind == Process && uid == pid)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Replaces the object table; returns the restored live threads, to start once everything else is loaded.
