@@ -353,6 +353,38 @@ public sealed class FirmwareKernelModules(Emulator emu)
         }
     }
 
+    /// <summary>
+    /// A save state load of a moment these modules were not shown at (a state of a build before them, 14/11/2026, or
+    /// one saved before the first other kernel module loaded): the state's memory replaced theirs, so they are taken out
+    /// of the kernel's symbol table (without writing memory: the state's import stubs are as its session bound them) and
+    /// shown again, as at that moment, when the next kernel module loads (<see cref="Load"/>). The caller checked that
+    /// the state holds none of them (a state holds all of them or none).
+    /// </summary>
+    internal void ForgetForState(Linker kernelLinker)
+    {
+        lock (_lock)
+        {
+            foreach (LoadedModule loadedModule in Modules)
+            {
+                kernelLinker.ForgetModule(loadedModule);
+            }
+
+            Modules.Clear();
+            _entries.Clear();
+            _librariesOfNid.Clear();
+            _imports.Clear();
+            _movedTraps.Clear();
+            _reportedTraps.Clear();
+            Volatile.Write(ref _codeSegments, []);
+            _patchedEntries = -1;
+            _patchesCheckedAt = -1;
+            _loaded = false;
+            Volatile.Write(ref s_patchState, -2);
+        }
+
+        Log.Info("Firmware kernel modules: the state was saved before they were shown; shown again when the next kernel module loads");
+    }
+
     /// <summary>Loads one firmware module's tables as a kernel module and writes its function entries.</summary>
     private LoadedModule LoadShell(string path, ModuleImage image, List<(string Library, uint LibNid, ushort Attributes, uint[] FuncNids)> libraries,
         List<(string Library, uint LibNid, uint[] FuncNids)> imports)

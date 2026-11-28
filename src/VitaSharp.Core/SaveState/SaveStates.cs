@@ -855,10 +855,35 @@ public static partial class SaveStates
     {
         lock (s_gate)
         {
-            LoadLocked(emu, path, backendFactory);
+            try
+            {
+                LoadLocked(emu, path, backendFactory);
+            }
+            catch (SnapshotException e)
+            {
+                // the log (and so a Gravar tudo capture) says which build, format and schema saved the refused state
+                Log.Warn($"Load state refused: {Path.GetFileName(path)} ({DescribeHeader(path)}): {e.Message}");
+                throw;
+            }
         }
 
         Loaded?.Invoke(emu);
+    }
+
+    /// <summary>"saved by VitaSharp 1.0.0+9f21653, format 1, schema 3-39afabc577527100, this build format 2, schema
+    /// ...": what decides whether a state's layouts are known, for the log of a refused load.</summary>
+    internal static string DescribeHeader(string path)
+    {
+        try
+        {
+            SaveStateHeader header = SaveStateFile.ReadHeader(path);
+            return $"saved by VitaSharp {SaveStateFile.ShortVersion(header.EmulatorVersion)} on {header.CreatedUtc:yyyy-MM-dd HH:mm} UTC, "
+                + $"format {header.FormatVersion}, schema {header.Schema}; this build format {SaveStateFile.FormatVersion}, schema {SnapshotSchema.Hash}";
+        }
+        catch (Exception e) when (e is SnapshotException or IOException or InvalidDataException)
+        {
+            return $"header not readable: {e.Message}";
+        }
     }
 
     private static void LoadLocked(Emulator emu, string path, Func<Gpu.IGpuBackend?>? backendFactory)
@@ -1252,6 +1277,13 @@ public static partial class SaveStates
                         $"module {key} has no state in it and was used in this session (restart the game, then load the state)"));
                 }
             }
+        }
+
+        // once the processes are the saved ones, the loaded modules must be the saved ones too (KernelSnapshot.Load
+        // matches them): refused here, with every difference, while the game still runs
+        if (sections.FirstOrDefault(s => s.Name == ObjectsSection).Data is { } objects && KernelSnapshot.ModuleDifference(emu, objects) is { } modules)
+        {
+            throw new SnapshotException(modules);
         }
 
         return (layouts, positional);

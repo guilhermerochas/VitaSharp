@@ -91,7 +91,7 @@ SceNpCommon callout threads (by the thread UID in the context's first word) and 
 (by their saved process), and the calls the running session queued for them are dropped), modules (with which export
 entries are in the library database: what kernel modules registered or released after loading), guest clock (exactly the saved time), then the
 threads start. The loaded modules must be the saved ones at the same addresses: a game that loads modules late
-refuses a state from a different point with a message (restart the game and load again).
+refuses a state from a different point with a message (restart the game and load again). The modules are compared before anything stops (`KernelSnapshot.ModuleDifference`): the message lists every module of the state not loaded the same way here and every module loaded here that the state does not have, and the log line `Load state refused:` adds the build, format and schema that saved it. The firmware's own kernel modules (`FirmwareKernelModules`, shown when the first other kernel module loads, since 14/11/2026) are no difference when the state has none of them (a build before them, or a moment before they were shown): the load takes them out of the kernel's module list and symbol table and the next kernel module shows them again, as at the saved moment.
 
 A state saved after a LoadExec (Jak 1 or God of War 1 started from their collection's menu) loads in a new session:
 the executable it was saved in is its first module record (`SaveStates.ProgramOf`, read from the sections before the

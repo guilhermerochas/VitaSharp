@@ -449,6 +449,20 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Save states
 
+- [x] (28/11/2026, fix/xstate2, correção feita, ainda não confirmada no aparelho) [P1][S] States antigos recusados no
+  build novo: os do Killzone: Mercenary de 09-15/11 (`module SceClockgen was loaded in this session after the state was
+  saved`) e o do God of War 2 de 06/11 (`AppMgr._infobar is new and declares no value`). Feito: os módulos de kernel do
+  próprio firmware (`FirmwareKernelModules`, mostrados desde 14/11 quando o primeiro outro módulo de kernel carrega) não
+  recusam um state que não tem nenhum deles: o load os tira da lista de módulos e da tabela de símbolos do kernel e o
+  próximo módulo de kernel os mostra de novo; qualquer outra diferença de módulos é recusada antes de parar o jogo,
+  listando todas (`KernelSnapshot.ModuleDifference`), e o log ganha `Load state refused:` com build, formato e schema do
+  state; `[SnapshotMissing]` nos campos do AppMgr adicionados em 07-09/11. Testes: `SaveStateFirmwareModulesTests`,
+  `SaveStateLegacyTests.EveryFieldAddedSinceAnOlderBuildDeclaresItsValueForItsStates` (guarda: campo novo sem valor
+  declarado falha). Testar: carregar os slots 1-6 do Killzone no celular. Resta: o state do GoW2 de 06/11 (e os de
+  08/11) continua recusado pela parte escrita à mão do Videodec e por ~70 campos sem valor declarado (lista na saída do
+  teste guarda quando rodado com os schemas 3-55c109d1/3-05401a24); um state salvo sem plugins de kernel numa sessão
+  com plugins carregados é recusado com a lista dos plugins (fix/xstate1).
+
 - [x] (18/11/2026, fix/ss1, correção feita, ainda não confirmada no jogo do relato) [P1][M] Save state recusado com
   plugins de kernel ativos: com "Ativar Plugins do Kernel" ligado, salvar dava `module kernel PluginFramework: its state
   is not supported by save states yet`. Feito: o PluginFramework tem snapshot (os hooks e as injeções de dados por UID,

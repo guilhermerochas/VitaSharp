@@ -1,4 +1,5 @@
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
@@ -30,7 +31,9 @@ public sealed partial class AppMgr : HleModule
     /// defaults then come from param.sfo ATTRIBUTE, where bit 0x80 shows the bar (every system application with a
     /// screen has it, no game does), 0x100 makes it white (Friends, Email, Calendar) and 0x20 translucent (the
     /// in-game Store and Browser).
+    /// The builds before it (07/11/2026) did not keep it: what the application set then is lost, so -1 (param.sfo).
     /// </summary>
+    [SnapshotMissing(-1)]
     int _infobar = -1;
 
     internal (byte Visible, byte Color, byte Transparency) Infobar
