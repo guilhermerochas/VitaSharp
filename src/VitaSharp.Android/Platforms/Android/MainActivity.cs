@@ -120,6 +120,14 @@ public sealed class MainActivity : MauiAppCompatActivity
             Developer.BenchActivity.Launch(this, bench);
             return true;
         }
+
+        // developer APK: a "matrix" extra runs a bench matrix (bench/matrix/NAME.txt, Developer/BenchActivity)
+        if (intent?.GetStringExtra(Developer.BenchActivity.ExtraMatrix) is { Length: > 0 } matrix)
+        {
+            intent.RemoveExtra(Developer.BenchActivity.ExtraMatrix);
+            Developer.BenchActivity.Launch(this, matrix, Developer.BenchActivity.ExtraMatrix);
+            return true;
+        }
 #endif
 
         if (intent?.GetStringExtra(Game.GameActivity.ExtraTitleId) is not { Length: > 0 } titleId)

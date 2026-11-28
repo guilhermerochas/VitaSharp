@@ -93,6 +93,13 @@ sealed class SessionCaptureControl : IDisposable
         // a re-run's own recording has no pre-roll
         _explicitPreRoll = overrides != null ? 0 : ExplicitPreRoll(options, Environment.GetEnvironmentVariable(EnvVars.CapturePreRoll));
         UpdatePreRoll();
+#if VITASHARP_DEVELOPER
+        // developer builds, VITASHARP_AUTO_CAPTURE: captures that start by themselves (not in a re-run's own recording)
+        if (overrides == null)
+        {
+            Core.Util.Developer.AutoCapture.Attach(Capture);
+        }
+#endif
     }
 
     /// <summary>The pre-roll set explicitly: --capture-preroll (the default 10 s), --capture-preroll=SECONDS, or else
@@ -178,6 +185,9 @@ sealed class SessionCaptureControl : IDisposable
             Core.Hle.Modules.Display.Presented = _presentedBefore;
         }
 
+#if VITASHARP_DEVELOPER
+        Core.Util.Developer.AutoCapture.Detach();
+#endif
         Capture.StopAndWait();
         Capture.Dispose();
     }

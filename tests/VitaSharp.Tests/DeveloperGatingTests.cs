@@ -9,7 +9,7 @@ namespace VitaSharp.Tests;
 /// </summary>
 public class DeveloperGatingTests
 {
-    private static readonly Assembly[] s_assemblies = [typeof(Core.Gpu.GpuDumpReader).Assembly, typeof(Renderer.Vulkan.VulkanRenderer).Assembly];
+    private static readonly Assembly[] s_assemblies = [typeof(Core.Gpu.GpuDumpReader).Assembly, typeof(Renderer.Vulkan.VulkanRenderer).Assembly, typeof(Mobile.Core.Settings.StartupViews).Assembly];
 
     [Fact]
     public void NormalBuildHasNoDeveloperTooling()
@@ -23,6 +23,23 @@ public class DeveloperGatingTests
 #else
         Assert.Empty(types);
         Assert.Empty(hooks);
+#endif
+    }
+
+    /// <summary>The developer hooks outside the *.Developer namespaces (the automatic captures' port list and switch)
+    /// are compiled out of a normal build too: no member, no field, nothing per frame.</summary>
+    [Fact]
+    public void NormalBuildHasNoDeveloperHooksOutsideTheDeveloperNamespaces()
+    {
+        const BindingFlags All = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        bool openPorts = typeof(Core.Util.AudioDiagnostics).GetMember("OpenPorts", All).Length > 0;
+        bool autoCaptureSwitch = typeof(Core.Util.EnvVars).GetField("AutoCapture", All) != null;
+#if VITASHARP_DEVELOPER
+        Assert.True(openPorts);
+        Assert.True(autoCaptureSwitch);
+#else
+        Assert.False(openPorts);
+        Assert.False(autoCaptureSwitch);
 #endif
     }
 }

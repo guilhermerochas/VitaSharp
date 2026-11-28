@@ -119,6 +119,9 @@ public static class InputWaitMonitor
     internal static void OnFrame(long present, long guestFrame, ReadOnlySpan<byte> rgba, int width, int height, in ActivityCounters counters, long timeUs)
     {
         string? line = null;
+#if VITASHARP_DEVELOPER
+        ScreenActivity state;
+#endif
         lock (s_lock)
         {
             if (s_detector.Feed(present, guestFrame, timeUs, rgba, width, height, counters))
@@ -126,7 +129,17 @@ public static class InputWaitMonitor
                 line = s_detector.Line(Title());
                 s_lastLine = line;
             }
+#if VITASHARP_DEVELOPER
+            state = s_detector.State;
+#endif
         }
+
+#if VITASHARP_DEVELOPER
+        if (Util.Developer.AutoCapture.Observing)
+        {
+            Util.Developer.AutoCapture.OnFrame(rgba, width, height, state);
+        }
+#endif
 
         if (line != null)
         {

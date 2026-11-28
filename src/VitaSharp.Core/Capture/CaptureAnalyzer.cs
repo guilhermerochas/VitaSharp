@@ -56,6 +56,17 @@ public static class CaptureAnalyzer
             sb.AppendLine($"recorded: {rec}");
         }
 
+#if VITASHARP_DEVELOPER
+        // developer builds: a capture that started by itself (Util/Developer/AutoCapture.cs) says why
+        foreach (InputEvent mark in ReadInput(dir))
+        {
+            if (mark.Kind == "mark" && mark.Data.StartsWith("start auto: ", StringComparison.Ordinal))
+            {
+                sb.AppendLine("auto capture: " + mark.Data["start auto: ".Length..]);
+            }
+        }
+#endif
+
         var findings = new List<Finding>();
         var stats = new List<FrameStat>();
         (byte[] Rgba, int W, int H)? lastPicture = null;
