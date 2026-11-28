@@ -257,6 +257,11 @@ public sealed class Registry
     {
         lock (_lock)
         {
+            if (Computed(path) is int computed)
+            {
+                return BitConverter.GetBytes(computed);
+            }
+
             if (_written.TryGetValue(path, out byte[]? w))
             {
                 return w;
@@ -272,6 +277,38 @@ public sealed class Registry
     }
 
     public byte[]? Get(string category, string name) => Get(Normalize(category, name));
+
+    /// <summary>
+    /// The value the system decides for a key instead of the stored one, or null: /CONFIG/DATE/summer_time while
+    /// summer time is automatic follows the host's current zone rules (<see cref="SystemTimeZone.AutomaticSummerTime"/>),
+    /// not the firmware's table of 2016. Comparing the path is safe: it is a fixed key of the firmware's template.
+    /// </summary>
+    private int? Computed(string path)
+    {
+        if (!string.Equals(path, SystemTimeZone.SummerTimeKey, StringComparison.Ordinal)
+            || !(_keys.ContainsKey(path) || _dynamicDefaults.ContainsKey(path)))
+        {
+            return null;
+        }
+
+        return SystemTimeZone.AutomaticSummerTime(this, DateTime.UtcNow);
+    }
+
+    /// <summary>An int key by its full path (written value, else its default); false for an unknown key.</summary>
+    public bool TryGetInt(string path, out int value)
+    {
+        value = 0;
+        if (Get(path) is not { } v)
+        {
+            return false;
+        }
+
+        Span<byte> b = stackalloc byte[4];
+        b.Clear();
+        v.AsSpan(0, Math.Min(4, v.Length)).CopyTo(b);
+        value = BitConverter.ToInt32(b);
+        return true;
+    }
 
     /// <summary>The value the system software wrote to a key (path); false while the key has its default.</summary>
     public bool TryGetWritten(string path, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out byte[]? value)
@@ -293,20 +330,7 @@ public sealed class Registry
         }
     }
 
-    public bool TryGetInt(string category, string name, out int value)
-    {
-        value = 0;
-        if (Get(category, name) is not { } v)
-        {
-            return false;
-        }
-
-        Span<byte> b = stackalloc byte[4];
-        b.Clear();
-        v.AsSpan(0, Math.Min(4, v.Length)).CopyTo(b);
-        value = BitConverter.ToInt32(b);
-        return true;
-    }
+    public bool TryGetInt(string category, string name, out int value) => TryGetInt(Normalize(category, name), out value);
 
     /// <summary>Stores a value; false for a key the firmware does not define. <see cref="Changed"/> is raised only when
     /// the value differs from the key's current one (SceRegistryMgr compares before it notifies its callbacks).</summary>
@@ -323,6 +347,19 @@ public sealed class Registry
 
             byte[] stored = new byte[k.Type == KeyType.Int ? 4 : Math.Max(k.Size, value.Length)];
             value[..Math.Min(value.Length, stored.Length)].CopyTo(stored);
+            if (Computed(path) is int computed)
+            {
+                // the system's own decision is what the key keeps (it is also what it shows once the setting is off)
+                int asked = BitConverter.ToInt32(stored);
+                if (asked != computed)
+                {
+                    Log.InfoOnce($"registry-computed-{path}-{asked}",
+                        $"registry: {path} = {asked} from the firmware's own rules, {computed} kept from the host's current zone rules (automatic summer time)");
+                }
+
+                BitConverter.GetBytes(computed).CopyTo(stored, 0);
+            }
+
             byte[]? before = Get(path);
             changed = before == null || !before.AsSpan().SequenceEqual(stored);
             _written[path] = stored;

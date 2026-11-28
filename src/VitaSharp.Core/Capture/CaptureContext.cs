@@ -85,6 +85,8 @@ public static class CaptureContext
         sb.AppendLine(Storage.DataFolder.CaptureLine());
         // where the shader and code caches are (Android keeps them in the app's internal storage)
         sb.AppendLine(Storage.DataFolder.CacheLine());
+        // the Vita's time zone and summer time against the host's (a clock an hour off is read from here)
+        sb.AppendLine(Firmware.SystemTimeZone.ClockLine(Hle.Modules.AppUtil.SystemRegistry(emu)));
         // the internal resolution (report.txt's "Where"): a picture problem may exist only at one scale
         sb.AppendLine(ResolutionLine(emu.Gpu.Backend?.InternalScale ?? 1f));
         Emulator fg = vitaSystem.Foreground ?? emu;

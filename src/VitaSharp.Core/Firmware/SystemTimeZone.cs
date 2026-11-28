@@ -93,6 +93,91 @@ public static class SystemTimeZone
         }
     }
 
+    /// <summary>The date settings' registry keys (FW 3.74 template, /CONFIG/DATE; the shell's SceRtcUtil reads these
+    /// five with date_format and time_format).</summary>
+    public const string TimeZoneKey = "/CONFIG/DATE/time_zone", SummerTimeKey = "/CONFIG/DATE/summer_time",
+        AutoSummerTimeKey = "/CONFIG/DATE/auto_summer_time";
+
+    /// <summary>
+    /// Summer time with "Adjust for daylight saving time automatically" on (/CONFIG/DATE/auto_summer_time, 1 in the
+    /// template): on the Vita the shell's SceRtcUtil decides it from the firmware's own table of summer time rules per
+    /// zone (FW 3.74 shell.self) and writes /CONFIG/DATE/summer_time. That table is the one of 2016: by it São Paulo
+    /// (zone 22) is in summer time from November, which Brazil abolished in 2019, and the clock showed an hour more
+    /// than the phone. The emulated unit lives in the host's present, so the automatic setting follows the host's
+    /// current zone rules (<see cref="SummerTimeAt"/>) for the zone the registry holds. Null when the setting is off
+    /// (the stored value is the user's choice), absent (no firmware template) or the host has no rules for the zone
+    /// (the firmware's value stays).
+    /// </summary>
+    public static int? AutomaticSummerTime(Registry registry, DateTime utc)
+    {
+        // no such key (no firmware template): nothing decides summer time but the stored value
+        if (!registry.TryGetInt(AutoSummerTimeKey, out int automatic) || automatic == 0)
+        {
+            return null;
+        }
+
+        int zone = registry.TryGetWrittenInt(TimeZoneKey, out int written) ? written : Host;
+        return SummerTimeAt(zone, utc);
+    }
+
+    /// <summary>Whether a Vita time zone is in summer time at <paramref name="utc"/> by the host's current rules: the
+    /// host's own clock (the platform's where it gave one) for the host's zone, else the host's rules for the zone's
+    /// city (<see cref="TimeZoneInfo"/>); null when the host knows neither.</summary>
+    public static int? SummerTimeAt(int vitaZone, DateTime utc)
+    {
+        utc = DateTime.SpecifyKind(utc, DateTimeKind.Utc);
+        if (Platform is { } platform)
+        {
+            int summer = SummerMinutes(platform.UtcOffsetMinutes, utc);
+            if (FromZone(platform.Id, platform.UtcOffsetMinutes(utc) - summer) == vitaZone)
+            {
+                return summer > 0 ? 1 : 0;
+            }
+        }
+        else if (s_hostFromRuntime.Value == vitaZone)
+        {
+            return TimeZoneInfo.Local.IsDaylightSavingTime(utc) ? 1 : 0;
+        }
+
+        if (Iana(vitaZone) is not { } iana || !TimeZoneInfo.TryFindSystemTimeZoneById(iana, out TimeZoneInfo? cityZone))
+        {
+            return null;
+        }
+
+        return cityZone.IsDaylightSavingTime(utc) ? 1 : 0;
+    }
+
+    /// <summary>context.txt's clock line (the F8 capture): the Vita zone and its standard offset, the summer time the
+    /// guest reads and where it came from, and the host zone it follows (platform clock or the .NET runtime's rules).
+    /// </summary>
+    public static string ClockLine(Registry? registry)
+    {
+        DateTime utc = DateTime.UtcNow;
+        int zone = registry != null && registry.TryGetWrittenInt(TimeZoneKey, out int written) ? written : Host;
+        int? automatic = registry == null ? SummerTimeAt(zone, utc) : AutomaticSummerTime(registry, utc);
+        int summer = automatic ?? (registry != null && registry.TryGetInt(SummerTimeKey, out int stored) ? stored : HostSummerTime);
+        string source = automatic != null ? "automatic, host's current rules" : "set in the system settings or by the firmware";
+        string host = Platform is { } platform
+            ? $"{platform.Id} UTC{platform.UtcOffsetMinutes(utc) / 60.0:+0.##;-0.##} (platform clock)"
+            : $"{TimeZoneInfo.Local.Id} UTC{TimeZoneInfo.Local.GetUtcOffset(utc).TotalHours:+0.##;-0.##} (runtime rules)";
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"clock: Vita zone {zone} (standard UTC{(OffsetMinutes(zone) ?? 0) / 60.0:+0.##;-0.##}), summer time {summer} ({source}); host {host}");
+    }
+
+    /// <summary>The IANA zone of the city a Vita time zone id names, null for an unknown id.</summary>
+    private static string? Iana(int id)
+    {
+        foreach ((int Id, int Minutes, string Iana) z in s_zones)
+        {
+            if (z.Id == id)
+            {
+                return z.Iana;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>1 when a zone's offset now is past its standard offset (summer time moves the clock forward), else 0.</summary>
     public static int SummerTime(int currentOffsetMinutes, int standardOffsetMinutes) => currentOffsetMinutes > standardOffsetMinutes ? 1 : 0;
 
