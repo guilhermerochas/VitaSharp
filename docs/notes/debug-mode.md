@@ -274,6 +274,7 @@ All lines carry the log timestamp; `[dbg]` lines also `f<guest frame> p<renderer
 | `[dbg] ... address 0x.. lies in N depth/stencil targets: [...]; picked 0x.. (most recently used)` | DepthTargetContaining with several candidates |
 | `[dbg] f.. HLE-ERR [thread] func(a0, a1, a2, a3) = 0x80xxxxxx lr=0x..` | an HLE function returned an SCE error (0x80000000-0x80FFFFFF; user memory starts at 0x81000000, so pointers are not counted). First 3 per (function, code), then the 10th, 100th, ... with `(#n)` |
 | `[dbg] f.. HLE-UNIMPL [thread] lib::func (NID ..) lr=.. (#n)` | unimplemented calls, same rate limit |
+| `PERF lag clock: X ms left out for guest threads behind their emulated CPU (Y ms not given back yet), in N steps; C asks cut by the budget (a budget per thread, 100 ms refilled at 1/D of real time); by: thread ms (cut) ...` | end of the run, the periodic summary, an F8 capture's context.txt. Time the guest clock stood still for threads holding a core that fell behind their emulated CPU (Util/GuestClock.Lag.cs). Each thread has its own budget (`VITASHARP_LAG_BUDGET=global` = one for all, `=none` = no budget, A/B; `VITASHARP_LAG_REFILL` = D, default 100); a thread with many cuts is late throughout |
 | `PERF periodic f..: fps, process cpu ms/frame, allocated KB/frame, GC counts, working set, GPU queue pending, threads` | every 60 s |
 | `[dbg] WARN x<n>: <warning with numbers as #>`, `[dbg] HLE-ERR summary: ...`, `[dbg] HLE-UNIMPL summary: ...` | every 10 minutes and at the end of the session |
 | `[frame-metrics] p.. mean white black magenta green blue` | every 300 presents |
@@ -480,7 +481,7 @@ at 5, latency ~47 ms, underruns N`) appears in the summary, the snapshot and aud
 | Line | When |
 |---|---|
 | `Audio: underrun burst #n on port 1 MAIN at f..: host queue ran dry, X ms since the previous output (grain Y ms), host queue N samples` | first underrun of a burst (underruns less than 1 s apart are one burst). With debug mode off: bursts 1-3, 10, 100, ... |
-| `AUDIO summary: device ...` and `AUDIO summary: port <id> <MAIN/BGM/VOICE> grain G F Hz stereo volume l/r: N outputs in T s (R/s while active, expected E), gap avg/max, underruns n (n/min) in b bursts, silent s` | end of the session (window and test runs; test reports include them). `while active` = outputs over the time spent between outputs, so a port that is idle for a while is not penalised |
+| `AUDIO summary: device ...` and `AUDIO summary: port <id> <MAIN/BGM/VOICE> grain G F Hz stereo volume l/r: N outputs in T s (R/s while active, expected E), gap avg/max, underruns n (n/min) in b bursts, silent s` | end of the session (window and test runs; test reports include them). `while active` = outputs over the time spent between outputs, so a port that is idle for a while is not penalised; `(guest time: min/avg/max, n under half a grain)` = the same gaps on the guest clock, the pace the guest sees its outputs return at (the console takes one grain per grain played) |
 
 **Debug mode adds** (all `[dbg] f<frame> AUDIO ...`):
 

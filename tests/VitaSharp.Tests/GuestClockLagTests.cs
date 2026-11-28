@@ -16,38 +16,23 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public sealed unsafe class GuestClockLagTests : IDisposable
 {
-    private static long Ms => Stopwatch.Frequency / 1000;
-    private long _timestamp = 1_000_000_000;
-    private readonly bool _wasEnabled = GuestClock.LagClockEnabled;
-    private readonly long _rate = CpuCore.InstructionsPerSecond;
-
-    public GuestClockLagTests()
-    {
-        GuestClock.HostTimestampForTest = () => Volatile.Read(ref _timestamp);
-        GuestClock.HostPauseForTest = () => 0;
-        GuestClock.LagClockEnabled = true;
-        CpuCore.InstructionsPerSecond = CpuCore.DefaultClockHz;
-        GuestClock.ResetLagForTest();
-    }
+    private static long Ms => VirtualHostTime.Ms;
+    private readonly VirtualHostTime _host = new();
 
     public void Dispose()
     {
-        GuestClock.ResetLagForTest();
-        GuestClock.LagClockEnabled = _wasEnabled;
-        CpuCore.InstructionsPerSecond = _rate;
-        GuestClock.HostTimestampForTest = null;
-        GuestClock.HostPauseForTest = null;
+        _host.Dispose();
     }
 
-    private void Advance(long ticks) => Volatile.Write(ref _timestamp, _timestamp + ticks);
+    private void Advance(long ticks)
+    {
+        _host.Advance(ticks);
+    }
 
     /// <summary>A core taken and running guest code (out of host work), as after Scheduler.Acquire and Run.</summary>
     private static CpuCore RunningCore()
     {
-        var core = new CpuCore(new BlockCache());
-        core.ResetThrottle();
-        core.LeaveHostWork();
-        return core;
+        return VirtualHostTime.RunningCore();
     }
 
     [Fact]
@@ -131,7 +116,7 @@ public sealed unsafe class GuestClockLagTests : IDisposable
     }
 
     [Fact]
-    public void TheBudgetIsABurstThatRefillsAtATenthOfRealTime()
+    public void TheBudgetIsABurstThatRefillsAtAFractionOfRealTime()
     {
         using CpuCore worker = RunningCore();
         Advance(500 * Ms); // a thread 500 ms behind: only the burst is left out
@@ -140,9 +125,9 @@ public sealed unsafe class GuestClockLagTests : IDisposable
         Assert.True(GuestClock.LagRefusals > 0);
 
         long leftOut = GuestClock.LagTotalTicks;
-        Advance(100 * Ms); // 100 ms more behind: 10 ms of budget came back
+        Advance(100 * Ms); // 100 ms more behind: a hundredth of it came back to the budget
         CpuCore.SettleLagClock();
-        Assert.Equal(leftOut + 10 * Ms, GuestClock.LagTotalTicks);
+        Assert.Equal(leftOut + 100 * Ms / GuestClock.LagRefillDivisor, GuestClock.LagTotalTicks);
     }
 
     /// <summary>The time left out comes back at a tenth of real time once nobody is late: over a run the clock keeps
@@ -167,6 +152,86 @@ public sealed unsafe class GuestClockLagTests : IDisposable
         Assert.Equal(0, GuestClock.LagTicks);
         Assert.Equal(320 * Ms, GuestClock.Ticks - start); // all of it given back: real time again
         Assert.Equal(19 * Ms, GuestClock.LagTotalTicks);
+    }
+
+    /// <summary>
+    /// Two threads, one late throughout (a loader whose host thread is slower than its emulated CPU for seconds) and one
+    /// with a short cold burst (the mixer worker's first job, 28 ms of host time for 35K instructions). Each thread
+    /// spends its own budget: the loader's lateness, which used every refill of a budget shared by the whole machine,
+    /// must leave the worker's burst to be left out whole, so an 11 ms wait that started with the burst does not end
+    /// inside it (Dead Space: the audio thread's sleep ended in the mixer's first round and the port stopped for good).
+    /// </summary>
+    [Fact]
+    public void AShortBurstIsLeftOutWhileAnotherThreadIsLateThroughout()
+    {
+        using CpuCore loader = RunningCore();
+        for (int i = 0; i < 300; i++)
+        {
+            Advance(10 * Ms); // 3 s of host time on its core with no guest instruction: late throughout
+            CpuCore.SettleLagClock();
+        }
+
+        Assert.True(GuestClock.LagRefusals > 0, "the loader was not cut by its budget");
+        using CpuCore worker = RunningCore();
+        long waitStart = GuestClock.WaitTicks;
+        for (int i = 0; i < 28; i++)
+        {
+            Advance(Ms); // the cold job, looked at by the other threads' waits every millisecond
+            worker.ChargeInstructions(35_000 / 28);
+            CpuCore.SettleLagClock();
+        }
+
+        Assert.False(VitaSharp.Core.Kernel.Wait.Expired(waitStart, 11_000), "an 11 ms wait ended inside the worker's 0.1 ms job");
+    }
+
+    /// <summary>The neighbour contract: a thread late throughout (its budget spent) keeps the clock at real time once
+    /// what its burst left out came back: after it, only a hundredth of real time is left out and given back again, so
+    /// the audio a game paces by its sleeps keeps the device's rate, however many short bursts other threads had
+    /// before (Devious Dungeon's main thread on the phone: 6 s asked in 2 min).</summary>
+    [Fact]
+    public void AThreadLateThroughoutKeepsTheClockAtRealTime()
+    {
+        using (CpuCore earlier = RunningCore())
+        {
+            Advance(30 * Ms); // another thread's short burst, left out from its own budget
+            CpuCore.SettleLagClock();
+            earlier.SettleThrottle(0);
+        }
+
+        using CpuCore loader = RunningCore();
+        for (int i = 0; i < 300; i++)
+        {
+            Advance(10 * Ms); // 3 s late throughout: the burst, then what refills
+            CpuCore.SettleLagClock();
+        }
+
+        long before = GuestClock.WaitTicks;
+        for (int i = 0; i < 100; i++)
+        {
+            Advance(10 * Ms);
+            CpuCore.SettleLagClock();
+        }
+
+        long moved = GuestClock.WaitTicks - before;
+        Assert.InRange(moved, 990 * Ms, 1010 * Ms); // the last second: real time within 1%
+        Assert.True(GuestClock.LagTicks <= 10 * Ms, "the burst was never given back");
+    }
+
+    /// <summary>The ceiling: many threads late at once leave out no more than three threads' budgets.</summary>
+    [Fact]
+    public void ManyLateThreadsLeaveOutNoMoreThanTheCeiling()
+    {
+        for (int i = 0; i < 6; i++)
+        {
+            using CpuCore late = RunningCore(); // six threads, each late for 100 ms on its own stretch
+            Advance(100 * Ms);
+            CpuCore.SettleLagClock();
+            late.SettleThrottle(0);
+        }
+
+        long ceiling = GuestClock.LagBurstTicks * GuestClock.LagCeilingThreads + 600 * Ms * GuestClock.LagCeilingThreads / GuestClock.LagRefillDivisor;
+        // at most 300 ms of bursts and what refilled over the 600 ms; each thread alone would have had ~100 ms (600 in all)
+        Assert.InRange(GuestClock.LagTotalTicks, GuestClock.LagBurstTicks * GuestClock.LagCeilingThreads, ceiling);
     }
 
     [Fact]
