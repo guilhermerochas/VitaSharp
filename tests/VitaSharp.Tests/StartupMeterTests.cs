@@ -131,4 +131,56 @@ public sealed class StartupMeterTests
         Assert.Contains(": 1 frames, 0 over 50 ms", line, StringComparison.Ordinal);
         Assert.EndsWith("JIT compiling 0 ms", line, StringComparison.Ordinal);
     }
+    [Fact]
+    public void FirstFrameSplitsTheTimeByBootStepAndTheGamesOwnStart()
+    {
+        var meter = new StartupMeter(1_000_000);
+        meter.Begin(0);
+        meter.Step(VitaSharp.Core.Boot.BootStep.Firmware, Session.Ticks(0));
+        meter.Step(VitaSharp.Core.Boot.BootStep.Gpu, Session.Ticks(600));
+        meter.Step(VitaSharp.Core.Boot.BootStep.Game, Session.Ticks(1_600));
+        meter.Step(VitaSharp.Core.Boot.BootStep.ShaderCache, Session.Ticks(1_610));
+        meter.Step(VitaSharp.Core.Boot.BootStep.CodePrecompile, Session.Ticks(3_400));
+        meter.Step(VitaSharp.Core.Boot.BootStep.Ready, Session.Ticks(5_100));
+        Assert.Null(meter.Split);
+        Assert.Null(meter.TakeSplit());
+
+        // the first frame: no minute line yet, the split once
+        Assert.Null(meter.Present(Session.Ticks(7_200), 0));
+        string? split = meter.TakeSplit();
+        Assert.NotNull(split);
+        Assert.Null(meter.TakeSplit());
+        Assert.Equal(split, meter.Split);
+        Assert.StartsWith("Startup split: firmware 0.60 s, gpu 1.00 s, game 0.01 s, shader-cache 1.79 s, code-precompile 1.70 s, "
+            + "the game's own start to the first frame 2.10 s; first frame 7.20 s after the emulator started; GC meanwhile ", split, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LoadExecStartsTheSplitOver()
+    {
+        var meter = new StartupMeter(1_000_000);
+        meter.Begin(0);
+        meter.Step(VitaSharp.Core.Boot.BootStep.Firmware, Session.Ticks(0));
+        meter.Step(VitaSharp.Core.Boot.BootStep.Ready, Session.Ticks(2_000));
+        Assert.Null(meter.Present(Session.Ticks(3_000), 0));
+        Assert.NotNull(meter.TakeSplit());
+
+        // the next executable (a new emulator, the steps from "game" again), its precompilation on a frozen picture
+        meter.Begin(Session.Ticks(10_000));
+        meter.Step(VitaSharp.Core.Boot.BootStep.Game, Session.Ticks(10_000));
+        meter.Step(VitaSharp.Core.Boot.BootStep.CodePrecompile, Session.Ticks(10_200));
+        Assert.Null(meter.Present(Session.Ticks(12_500), 0));
+        string? split = meter.TakeSplit();
+        Assert.NotNull(split);
+        Assert.StartsWith("Startup split: game 0.20 s, code-precompile to the first frame 2.30 s; first frame 2.50 s", split, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void NoStepsStillGiveTheFirstFrame()
+    {
+        var meter = new StartupMeter(1_000_000);
+        meter.Begin(0);
+        Assert.Null(meter.Present(Session.Ticks(1_500), 0));
+        Assert.StartsWith("Startup split: first frame 1.50 s after the emulator started; GC meanwhile ", meter.TakeSplit(), StringComparison.Ordinal);
+    }
 }

@@ -521,8 +521,15 @@ happened with `mono-aot` and in the earlier phone runs, so it is a driver issue,
   the ARM code) with a bar. During the two boot waits, "Carregar o cache de shaders antes de jogar"
   (`ShaderCacheLoad.Reported`) and "Precompilar código ARM" (the code cache of earlier sessions, or the code reached
   from the entry points in a first one; `CodePrecompileLog.Reported`), the bar counts and "Cancelar" starts the game at
-  once while the rest goes on in the background. It goes when the game is ready; a start that fails keeps the screen
-  with the reason and the log's place (`logs/last.log`) under the error dialog.
+  once while the rest goes on in the background. After the boot steps it stays until the game's first frame is on
+  screen (`Mobile.Core.Boot.GameStartScreen`; before, it went at the ready step and left a black screen for as long as
+  the game loaded, 14 s in Dead Space): "Iniciando o jogo (N s)" with a running bar and what the emulator sees the game
+  do, from the counters and thresholds of the `[input-wait]` detector (`InputWaitMonitor`, retained only until the
+  first frame): reading files, translating ARM code, compiling shaders, or "Processando" (none of these: the game
+  computes, or hangs; a "Gravar tudo" capture tells), with the MB read, code blocks and shaders since the boot steps
+  ended. A start that fails keeps the screen with the reason and the log's place (`logs/last.log`) under the error
+  dialog. Its colours, fonts, corners and button are the app's (`Mobile.Core.Ui.AppColors`, which the MAUI palette in
+  `Ui/Theme.cs` also reads, and the pause menu's panel, text and secondary button).
 - **MSAA** (the game's settings and the pause menu, the desktop's F3 modes): native, 2x supersampling (`ss`) or off;
   a change in the pause menu replaces the renderer between two scenes and is saved for the game.
 - **Input** (`AndroidInput`, the core's `IInputBackend`): the on-screen pad (`OnScreenPad`, drawn by
@@ -782,6 +789,11 @@ the first frame, then, over that minute, the frames, the slow ones (over 50 and 
 frame) and how many of the slow ones had more than 5 ms of JIT compilation around them, with the JIT time of the
 minute. It is how "Precompilar código ARM" and the code cache are measured on the phone; the time is the emulation's,
 so a pause does not count as a slow frame.
+
+At the first frame a `Startup split:` line (also the F8 capture's `context.txt` line `boot:`) says where the time to it
+went: each boot step's seconds up to the next (`firmware`, `audio`, `gpu`, `game`, `shader-cache`, `code-precompile`),
+the game's own start from the ready step to the first frame, and the GC collections and pause meanwhile. A LoadExec
+(the next executable) starts the split over, so its own precompilation is in it.
 
 ```
 adb logcat -s VitaSharp VitaSharp-Guest

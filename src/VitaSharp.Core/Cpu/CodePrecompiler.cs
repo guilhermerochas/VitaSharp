@@ -53,8 +53,43 @@ public sealed class CodePrecompiler
     public static bool BootStepDone(Priority waitFor, bool doneUpTo, int done) =>
         doneUpTo || (waitFor == Priority.Cached && done >= BootCachedBlocks);
 
+    /// <summary>Whether the boot step stops waiting (<see cref="BootStepDone(Priority, bool, int)"/>), or its time
+    /// budget (<see cref="BootBudget"/>) is spent: the game starts with what is translated by then, the rest follows
+    /// in the background in the same order, and what the game reaches first the JIT compiles (as Dolphin's
+    /// asynchronous shader compilation lets a game start before its shader cache is built).</summary>
+    public static bool BootStepDone(Priority waitFor, bool doneUpTo, int done, TimeSpan elapsed, TimeSpan budget) =>
+        BootStepDone(waitFor, doneUpTo, done) || elapsed >= budget;
+
+    /// <summary>How long the boot step waits at most when <see cref="Util.EnvVars.PrecompileBootMs"/> does not say
+    /// (<see cref="BootBudget"/>).</summary>
+    public static readonly TimeSpan DefaultBootBudget = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// The boot step's time budget: <see cref="Util.EnvVars.PrecompileBootMs"/> milliseconds (0: no wait at all; "all": no
+    /// limit, the wait ends only at <see cref="BootStepDone(Priority, bool, int)"/>), else
+    /// <see cref="DefaultBootBudget"/>.
+    /// </summary>
+    public static TimeSpan BootBudget => ParseBootBudget(Environment.GetEnvironmentVariable(Util.EnvVars.PrecompileBootMs));
+
+    /// <summary>The value of <see cref="Util.EnvVars.PrecompileBootMs"/> (null or not a number: the default).</summary>
+    public static TimeSpan ParseBootBudget(string? value)
+    {
+        if (string.Equals(value, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            return TimeSpan.MaxValue;
+        }
+
+        return int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int ms) && ms >= 0
+            ? TimeSpan.FromMilliseconds(ms)
+            : DefaultBootBudget;
+    }
+
+    /// <summary>The boot step ended because its time budget (<see cref="BootBudget"/>) was spent, with the work it
+    /// waited for not done yet (it goes on in the background).</summary>
+    public bool BootBudgetSpent { get; private set; }
+
     /// <summary>Statistics so far.</summary>
-    public readonly record struct Result(int Translated, int Visited, int Found, bool Cancelled, bool ArenaLimit, int Evicted = 0);
+    public readonly record struct Result(int Translated, int Visited, int Found, bool Cancelled, bool ArenaLimit, int Evicted = 0, bool BootBudgetSpent = false);
 
     private readonly BlockCache _cache;
     private readonly AddressSpace? _space;
@@ -129,7 +164,8 @@ public sealed class CodePrecompiler
         /// <summary>Blocks translated in the background under this budget so far (PERF precompile line).</summary>
         public long Translated => Interlocked.Read(ref _translated);
 
-        /// <summary>Called on a background thread holding a slot, before it translates a block (tests).</summary>
+        /// <summary>Called before a thread of a run under this budget translates a block: in the background (holding a
+        /// slot) and in a boot step (tests).</summary>
         public Action? Translating { get; set; }
 
         /// <summary>Takes a slot; false: cancelled.</summary>
@@ -175,7 +211,7 @@ public sealed class CodePrecompiler
     }
 
     public Result Statistics => new(Volatile.Read(ref _translated), Volatile.Read(ref _done), Volatile.Read(ref _found), _stop.IsCancellationRequested,
-        Volatile.Read(ref _arenaLimit) != 0, Volatile.Read(ref _evicted));
+        Volatile.Read(ref _arenaLimit) != 0, Volatile.Read(ref _evicted), BootBudgetSpent);
 
     /// <summary>Whether every queue is empty and nothing is being worked on.</summary>
     public bool Finished
@@ -257,7 +293,8 @@ public sealed class CodePrecompiler
     /// </summary>
     public static CodePrecompiler Run(BlockCache cache, AddressSpace? space, IEnumerable<((uint Pc, bool Thumb) Target, Priority Priority)> seeds,
         Func<uint, bool>? follow, Priority? waitFor, int workers, Action<int, int>? progress, CancellationToken cancel, Func<uint, uint>? functionStart = null,
-        Action<uint, List<(uint Pc, bool Thumb)>>? pointersOf = null, BackgroundBudget? budget = null)
+        Action<uint, List<(uint Pc, bool Thumb)>>? pointersOf = null, BackgroundBudget? budget = null, TimeSpan? bootBudget = null,
+        Func<TimeSpan>? elapsed = null)
     {
         var run = new CodePrecompiler(cache, space, follow, functionStart, pointersOf);
         run._budget = budget ?? BackgroundBudget.Shared;
@@ -300,11 +337,18 @@ public sealed class CodePrecompiler
         if (waitFor is { } level)
         {
             using CancellationTokenRegistration registration = cancel.Register(() => Volatile.Write(ref run._foreground, 0));
-            while (Volatile.Read(ref run._foreground) != 0 && !BootStepDone(level, run.DoneUpTo(level), Volatile.Read(ref run._done)))
+            TimeSpan limit = bootBudget ?? BootBudget;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            Func<TimeSpan> clock = elapsed ?? (() => System.Diagnostics.Stopwatch.GetElapsedTime(started));
+            while (Volatile.Read(ref run._foreground) != 0 && !BootStepDone(level, run.DoneUpTo(level), Volatile.Read(ref run._done), clock(), limit))
             {
-                Thread.Sleep(100);
+                // never sleeps past the budget's end: a 500 ms budget ends near 500 ms, not at the next 100 ms poll
+                TimeSpan left = limit == TimeSpan.MaxValue ? TimeSpan.FromMilliseconds(100) : limit - clock();
+                Thread.Sleep((int)Math.Clamp(left.TotalMilliseconds, 1, 100));
                 progress?.Invoke(Volatile.Read(ref run._done), Volatile.Read(ref run._known));
             }
+
+            run.BootBudgetSpent = Volatile.Read(ref run._foreground) != 0 && !BootStepDone(level, run.DoneUpTo(level), Volatile.Read(ref run._done));
 
             Volatile.Write(ref run._foreground, 0);
             run._work.Release(threads.Length); // the threads that do not stay notice and leave
@@ -428,11 +472,7 @@ public sealed class CodePrecompiler
 
         try
         {
-            if (background)
-            {
-                _budget.Translating?.Invoke();
-            }
-
+            _budget.Translating?.Invoke();
             if (Translate(target, level, exits) && background)
             {
                 _budget.CountTranslated();

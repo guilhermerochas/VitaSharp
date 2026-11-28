@@ -67,6 +67,11 @@ public static class CaptureContext
         sb.AppendLine($"where: {Where(emu)}");
         // waiting for the player, loading or busy (Input/InputWaitMonitor.cs): report.txt's "Screen state"
         sb.AppendLine($"screen: {Input.InputWaitMonitor.Describe()}");
+        // where the time to the first frame went (Util/StartupMeter.cs): boot steps, the game's own start, GC
+        if (Util.StartupMeter.Current.Split is { } split)
+        {
+            sb.AppendLine("boot: " + split);
+        }
         if (HostInputInfo?.Invoke() is { } hostInput)
         {
             sb.AppendLine("input: " + hostInput);

@@ -3507,6 +3507,24 @@
   <data name="BootStepReady" xml:space="preserve">
     <value>Starting the game</value>
   </data>
+  <data name="LoadingStartingElapsed" xml:space="preserve">
+    <value>Starting the game ({0} s)</value>
+  </data>
+  <data name="LoadingActivityFiles" xml:space="preserve">
+    <value>Reading files</value>
+  </data>
+  <data name="LoadingActivityCode" xml:space="preserve">
+    <value>Translating ARM code</value>
+  </data>
+  <data name="LoadingActivityShaders" xml:space="preserve">
+    <value>Compiling shaders</value>
+  </data>
+  <data name="LoadingActivityBusy" xml:space="preserve">
+    <value>Working (no file reads or compilation)</value>
+  </data>
+  <data name="LoadingActivityTotals" xml:space="preserve">
+    <value>{0} MB read · {1} code blocks · {2} shaders</value>
+  </data>
   <data name="LoadingWindowTitle" xml:space="preserve">
     <value>{0}: loading</value>
   </data>
