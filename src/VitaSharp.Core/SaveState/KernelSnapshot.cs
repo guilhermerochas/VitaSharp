@@ -260,6 +260,77 @@ internal static class KernelSnapshot
         }
     }
 
+    /// <summary>
+    /// Whether the modules of the state's object table (<paramref name="objects"/>, the kernel.objects section) are the
+    /// ones loaded in this session, as <see cref="Load(Emulator, SnapshotReader, out List{GuestThread})"/> matches them
+    /// (by file and first segment's address), checked before anything stops: null when they are, else every difference
+    /// (modules the state has and this session does not, and the other way round). The firmware's own kernel modules
+    /// this session shows are no difference when the state has none of them (a build before them, or a moment before
+    /// the first other kernel module loaded): the load shows them again later, as at that moment.
+    /// </summary>
+    internal static string? ModuleDifference(Emulator emu, byte[] objects)
+    {
+        var saved = new List<(string Path, uint Segment)>();
+        var r = new SnapshotReader(objects);
+        r.ReadInt32();
+        int count = r.ReadInt32();
+        for (int i = 0; i < count; i++)
+        {
+            string kind = r.ReadStringNotNull();
+            r.ReadInt32();
+            r.ReadStringNotNull();
+            r.ReadInt32();
+            r.ReadInt32();
+            SnapshotReader block = r.ReadBlock();
+            if (kind == Module)
+            {
+                saved.Add((block.ReadStringNotNull(), block.ReadUInt32()));
+            }
+        }
+
+        FirmwareKernelModules? firmware = emu.FirmwareKernelIfShown;
+        var unmatched = new List<LoadedModule>();
+        foreach (ModuleObject mo in emu.Kernel.Objects.Snapshot().OfType<ModuleObject>())
+        {
+            uint segment = mo.Module.Segments.TryGetValue(0, out SegmentInfo segmentInfo) ? segmentInfo.Address : 0;
+            int index = saved.FindIndex(s => s.Path == mo.Module.Path && s.Segment == segment);
+            if (index >= 0)
+            {
+                saved.RemoveAt(index);
+            }
+            else
+            {
+                unmatched.Add(mo.Module);
+            }
+        }
+
+        bool stateHasFirmware = firmware != null && firmware.Modules.Count > 0 && unmatched.Count(firmware.Modules.Contains) < firmware.Modules.Count;
+        if (firmware != null && !stateHasFirmware)
+        {
+            unmatched.RemoveAll(firmware.Modules.Contains);
+        }
+
+        if (saved.Count == 0 && unmatched.Count == 0)
+        {
+            return null;
+        }
+
+        var why = new List<string>();
+        if (saved.Count > 0)
+        {
+            why.Add($"{saved.Count} module(s) of the state are not loaded the same way here: "
+                + string.Join(", ", saved.Select(s => $"{s.Path} at 0x{s.Segment:X8}")));
+        }
+
+        if (unmatched.Count > 0)
+        {
+            why.Add($"{unmatched.Count} module(s) were loaded here and are not in the state: "
+                + string.Join(", ", unmatched.Select(m => $"{m.Name} ({m.Path} at 0x{(m.Segments.TryGetValue(0, out SegmentInfo segment) ? segment.Address : 0):X8})")));
+        }
+
+        return string.Join("; ", why) + "; restart the game and load the state again";
+    }
+
     /// <summary>Replaces the object table; returns the restored live threads, to start once everything else is loaded.
     /// The saved service threads this session does not run are given to their owners at once (a load of the object
     /// table alone; a state load gives them after the modules' states, <see cref="AdoptServiceThreads"/>).</summary>
@@ -556,11 +627,32 @@ internal static class KernelSnapshot
             o.OpenCount = open;
             objects.Add(o);
         }
+        // the firmware's own kernel modules this session shows and the state does not have (a state of a build before
+        // they were shown, or of a moment before the first other kernel module loaded) are shown again later, as then;
+        // any other module loaded here after the save refuses the state (ModuleDifference refused it before anything stopped)
+        FirmwareKernelModules? firmware = emu.FirmwareKernelIfShown;
+        bool firmwareUnsaved = false;
         foreach (ModuleObject mo in current.OfType<ModuleObject>())
         {
-            if (!modulesSeen.Contains(mo))
+            if (modulesSeen.Contains(mo))
             {
-                throw new SnapshotException($"module {mo.Module.Name} was loaded in this session after the state was saved; restart the game and load the state again");
+                continue;
+            }
+
+            if (firmware != null && firmware.Modules.Contains(mo.Module))
+            {
+                firmwareUnsaved = true;
+                continue;
+            }
+
+            throw new SnapshotException($"module {mo.Module.Name} ({mo.Module.Path}) was loaded in this session after the state was saved; restart the game and load the state again");
+        }
+
+        if (firmwareUnsaved)
+        {
+            if (firmware!.Modules.Any(module => modulesSeen.Any(seen => ReferenceEquals(seen.Module, module))))
+            {
+                throw new SnapshotException("the state holds some of the firmware's kernel modules and not others; restart the game and load the state again");
             }
         }
 
@@ -654,6 +746,11 @@ internal static class KernelSnapshot
         foreach ((GuestThread? t, int _, int c) in condGiveBack)
         {
             t._condReissueCount = c;
+        }
+
+        if (firmwareUnsaved)
+        {
+            firmware!.ForgetForState(kernelModules.Linker);
         }
 
         return live;

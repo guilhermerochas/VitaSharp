@@ -161,6 +161,7 @@ public sealed partial class AppMgrShell
         _liveBoardMode = mode;
         return 0;
     }
+    [SnapshotMissing(0)] // builds before it (06/11/2026): the default mode
     int _liveBoardMode;
 
     /// <summary>(SceUID appId, int result): the shell answers a LiveArea operation an application asked for (the kernel
@@ -908,6 +909,7 @@ public sealed partial class AppMgr
     }
 
     // ---- system data files (PlayReady / music licenses) and content install periods
+    [SnapshotMissing] // builds before it (06/11/2026) kept no system data files
     readonly Dictionary<uint, ulong> _playReady = new();
 
     /// <summary>(SceUInt32 location, SceUInt64 *sdpr): the PlayReady state word of a system data location (set
@@ -986,6 +988,7 @@ public sealed partial class AppMgr
         return n;
     }
 
+    [SnapshotMissing(false)] // builds before it (06/11/2026): no install period open
     bool _installPeriod;
 
     /// <summary>The package installer opens/closes its install window (vshAppMgrCheckContentInstallPeriod reports it).</summary>

@@ -39,6 +39,50 @@ public sealed class SaveStateLegacyTests
         Assert.StartsWith("module ", why);
     }
 
+    /// <summary>The application's info bar (AppMgr, added 07/11) declares the value states without it had: the 06/11
+    /// build's states (God of War 2 on the phone) were refused for it before the hand-written difference that still
+    /// refuses them.</summary>
+    [Fact]
+    public void TheInfobarAddedOn0711IsNoReasonToRefuseAnOlderState()
+    {
+        string? why = SnapshotLayouts.Incompatibility(SnapshotLayouts.Legacy("3-55c109d1d8784688")!, positional: true);
+        Assert.NotNull(why);
+        Assert.False(why!.Contains("AppMgr", StringComparison.Ordinal), why);
+    }
+
+    /// <summary>
+    /// The guard of the rule "every field added to a saved type declares the value older states had": for every older
+    /// build whose states are accepted, each field of this build that the older type does not have declares
+    /// [SnapshotMissing] (or an alias of a saved name). A field added from now on without it fails here, naming every
+    /// such field, before a user's state is refused for it. (The refused builds of 06/11 and 08/11 also miss ~70
+    /// declarations besides their hand-written differences; AppMgr's info bar, PlayReady files and install period and
+    /// the shell's live board mode, the first ones their states were refused for, are declared.)
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Builds))]
+    public void EveryFieldAddedSinceAnOlderBuildDeclaresItsValueForItsStates(string schema, string build)
+    {
+        Dictionary<string, SnapshotLayout> layouts = SnapshotLayouts.Legacy(schema)!;
+        var undeclared = new List<string>();
+        foreach (SnapshotLayout old in layouts.Values)
+        {
+            if (SnapshotLayouts.Current(old.Key) is not { } now)
+            {
+                continue;
+            }
+
+            foreach (SnapshotField field in now.Fields)
+            {
+                if (!field.HasMissingValue && !old.Fields.Any(saved => field.Answers(saved.Name)))
+                {
+                    undeclared.Add($"{now.Key}.{field.Name}");
+                }
+            }
+        }
+
+        Assert.True(undeclared.Count == 0, $"{build}: fields added without [SnapshotMissing]: {string.Join(", ", undeclared)}");
+    }
+
     [Theory]
     [MemberData(nameof(Builds))]
     public void StatesOfTheBuildAreAccepted(string schema, string build)

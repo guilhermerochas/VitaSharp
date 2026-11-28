@@ -749,6 +749,37 @@ public sealed class Linker(IImportResolver importResolver)
     }
 
     /// <summary>
+    /// After a save state load whose memory does not hold <paramref name="loadedModule"/>: takes its exports and its own
+    /// import bindings out of the tables without writing memory (unlike <see cref="UnregisterModule"/>, which rebinds
+    /// other modules' stubs: the state's memory holds the bindings the saved session made).
+    /// </summary>
+    public void ForgetModule(LoadedModule loadedModule)
+    {
+        lock (_lock)
+        {
+            _funcBindings.RemoveAll(b => InModule(loadedModule, b.stub));
+            _varBindings.RemoveAll(b => ReferenceEquals(b.segs, loadedModule.Segments));
+            foreach (ExportLibrary library in loadedModule.ExportLibraries)
+            {
+                for (int i = 0; i < library.FuncCount && i < library.Entries.Length; i++)
+                {
+                    RemoveFunctionExport(library.LibNid, library.Nids[i], library.Entries[i]);
+                }
+
+                for (int i = library.FuncCount; i < library.Nids.Length; i++)
+                {
+                    if (_varExports.TryGetValue(library.Nids[i], out uint exported) && exported == library.Entries[i])
+                    {
+                        _varExports.Remove(library.Nids[i]);
+                    }
+                }
+
+                library.Registered = false;
+            }
+        }
+    }
+
+    /// <summary>
     /// Undoes what loading <paramref name="loadedModule"/> did to the symbol table (sceKernelUnloadModule): drops its exports and
     /// its own import bindings, then rebinds every other module's import that pointed into it to the next provider
     /// (another loaded module exporting the NID) or back to the HLE stub. Variable imports are relocated to an HLE
