@@ -678,6 +678,10 @@ public static class EnvVars
     /// <summary>A thread's budget of time left out refills at real time divided by this (default 100; 10 = the
     /// tenth used before, A/B).</summary>
     public const string LagRefill = "VITASHARP_LAG_REFILL";
+    /// <summary>=work: a timed wait whose deadline passed ends only once no guest thread made ready before it is still
+    /// waiting for its host thread (Kernel/WorkClock.cs, the CoreTiming rule; capped at 50 ms per thread; A/B, default
+    /// off).</summary>
+    public const string GuestClock = "VITASHARP_GUEST_CLOCK";
     /// <summary>The CPU phase profile (Cpu/PhaseProfile.cs): unset = on while an F8 capture records or with --debug-mode
     /// (one dispatcher turn in 31 timed), 1 = on for the whole run with every turn timed, 0 = never on.</summary>
     public const string PhaseProf = "VITASHARP_PHASE_PROF";

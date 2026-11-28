@@ -74,11 +74,19 @@ public sealed unsafe partial class CpuCore
         _lagSlot = -1;
     }
 
+    /// <summary>Guest ticks the thread was made ready before it took its core (0 = now): set by the scheduler under
+    /// VITASHARP_GUEST_CLOCK=work (<see cref="Kernel.WorkClock"/>). On the console the thread runs from that moment, so
+    /// its ledger starts there and the host time it waited to run counts as lateness.</summary>
+    internal long LagReadyAt;
+
     private void BeginLagLedger()
     {
         _lagInstructions = 0;
         _lagHostWork = 0;
-        _lagGuestStart = GuestClock.WaitTicks;
+        long now = GuestClock.WaitTicks;
+        long readyAt = LagReadyAt;
+        LagReadyAt = 0;
+        _lagGuestStart = readyAt != 0 && readyAt < now ? Math.Max(readyAt, now - GuestClock.LagBurstTicks) : now;
         Volatile.Write(ref _lagStart, GuestClock.HostNow());
     }
 

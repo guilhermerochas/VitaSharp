@@ -111,6 +111,9 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     public int ExitStatus { get; private set; }
     public int WakeupCount;
     public readonly object WaitLock = new();
+
+    /// <summary>This thread as the timed waits of the others see it: made ready and not run yet (<see cref="WorkClock"/>).</summary>
+    internal readonly WorkClock.Mark WorkMark = new();
     private string? _endWaitName, _endWaitDescription;
 
     /// <summary>"thread end NAME": what a thread waiting for this one's end (sceKernelWaitThreadEnd) waits on, built once
@@ -331,6 +334,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     {
         t_current = this;
         s_live[this] = 0;
+        WorkClock.Register(WorkMark);
         // the HLE calls of this thread (and the tasks they start) work in its process's address space
         Memory.AddressSpace.Enter(_emu.Space);
         // a kernel thread's objects and memory are the kernel's (0: the thread's own process, as before)
@@ -376,6 +380,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 Monitor.PulseAll(WaitLock);
             }
             s_live.TryRemove(this, out _);
+            WorkClock.Unregister(WorkMark);
             if (FinishingScene)
             {
                 _emu.OpenSceneThread = null;

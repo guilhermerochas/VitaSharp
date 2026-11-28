@@ -122,6 +122,7 @@ public static class CaptureContext
 
         // the guest clock's time left out for late threads (Util/GuestClock.Lag.cs)
         sb.AppendLine(GuestClock.LagLine());
+        sb.AppendLine(VitaSharp.Core.Kernel.WorkClock.Line());
 
         // guards or host faults for data aborts: the guards cost generated code time on every thread
         sb.AppendLine(Cpu.Native.HostFaultAborts.ModeLine(emu.Vita.DataAbortHandlerRegistered));

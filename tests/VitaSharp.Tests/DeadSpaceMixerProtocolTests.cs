@@ -31,8 +31,19 @@ public sealed class DeadSpaceMixerProtocolTests : IDisposable
 
     private readonly VirtualHostTime _host = new();
 
+    private readonly WorkClock.Mark _workerMark = new();
+    private readonly bool _workClockWas = WorkClock.Enabled;
+
+    public DeadSpaceMixerProtocolTests()
+    {
+        WorkClock.ResetForTest();
+        WorkClock.Register(_workerMark);
+    }
+
     public void Dispose()
     {
+        WorkClock.Unregister(_workerMark);
+        WorkClock.Enabled = _workClockWas;
         _host.Dispose();
     }
 
@@ -41,7 +52,7 @@ public sealed class DeadSpaceMixerProtocolTests : IDisposable
 
     /// <summary>Runs <paramref name="grains"/> grains of the protocol with a loader late throughout (when
     /// <paramref name="slowLoader"/>) and the worker's first job taking <paramref name="coldJobMs"/> of host time.</summary>
-    private Outcome Run(int grains, bool slowLoader, int coldJobMs)
+    private Outcome Run(int grains, bool slowLoader, int coldJobMs, int wakeLatencyMs = 0)
     {
         using CpuCore loader = VirtualHostTime.RunningCore();
         if (!slowLoader)
@@ -65,13 +76,31 @@ public sealed class DeadSpaceMixerProtocolTests : IDisposable
             long sleepStart = GuestClock.WaitTicks;
             long jobHost = (grain == 0 ? coldJobMs * VirtualHostTime.Ms : 4 * VirtualHostTime.Ms / 10);
             long jobDone = 0;
-            worker.ResetThrottle();
-            worker.LeaveHostWork();
+            long deadline = sleepStart + GuestClock.FromSeconds(GrainUs / 1e6 / TimeScale.Wait);
+            // the mixer's signal makes the worker ready; its host thread runs after the host's wake-up latency (a
+            // loaded host: milliseconds), and only then does it take its core (Scheduler.Acquire, as its ResetThrottle)
+            _workerMark.Ready();
+            // the late wake-ups come as spikes, one round in four (a host thread descheduled now and then); a host late
+            // on every round is slower than the console throughout, which the lag budget does not make up for
+            long wakeLeft = grain % 4 == 0 ? wakeLatencyMs * VirtualHostTime.Ms : VirtualHostTime.Ms / 5;
+            bool running = false;
             bool roundOver = false;
             while (true)
             {
                 _host.Advance(Step);
-                if (!roundOver)
+                if (!running)
+                {
+                    wakeLeft -= Step;
+                    if (wakeLeft < 0)
+                    {
+                        worker.LagReadyAt = WorkClock.Enabled ? _workerMark.ReadyAt(out _) : 0;
+                        worker.ResetThrottle();
+                        worker.LeaveHostWork();
+                        _workerMark.TookCore();
+                        running = true;
+                    }
+                }
+                else if (!roundOver)
                 {
                     jobDone += Step;
                     long instructionsNow = Math.Min(JobInstructions, JobInstructions * jobDone / jobHost);
@@ -86,7 +115,7 @@ public sealed class DeadSpaceMixerProtocolTests : IDisposable
 
                 // the output thread's sleep at its slice: asks the threads with a core first (Wait's LagSettled)
                 CpuCore.SettleLagClock();
-                if (Wait.Expired(sleepStart, GrainUs))
+                if (Wait.Expired(sleepStart, GrainUs) && !WorkClock.HoldsBack(deadline, null))
                 {
                     if (!roundOver)
                     {
@@ -99,6 +128,12 @@ public sealed class DeadSpaceMixerProtocolTests : IDisposable
 
             if (!roundOver)
             {
+                if (!running)
+                {
+                    worker.ResetThrottle();
+                    _workerMark.TookCore();
+                }
+
                 worker.SettleThrottle(0);
                 rounds++;
             }
@@ -139,5 +174,53 @@ public sealed class DeadSpaceMixerProtocolTests : IDisposable
     {
         Outcome outcome = Run(grains: 20, slowLoader: true, coldJobMs: 1);
         Assert.Equal(0, outcome.PostsToABusyMixer);
+    }
+
+    /// <summary>A loaded host wakes the worker's host thread 15 ms after the mixer's signal, one round in four: no thread holds
+    /// a core in the meantime, so the lag clock has nothing to leave out and the output's grain sleep ends first (the
+    /// rate of stopped ports grew with the host's load).</summary>
+    [Fact]
+    public void ALateHostWakeUpGetsAPostWithoutTheWorkClock()
+    {
+        WorkClock.Enabled = false;
+        Outcome outcome = Run(grains: 10, slowLoader: false, coldJobMs: 1, wakeLatencyMs: 15);
+        Assert.True(outcome.PostsToABusyMixer > 0);
+    }
+
+    /// <summary>With the work clock the output's sleep ends only after the worker made ready before its deadline ran
+    /// (CoreTiming's rule), and the time it waited for its host thread is its lateness (the lag clock leaves it out): no
+    /// post finds the mixer busy, cold first job and late loader included. The worker's own lag budget (100 ms burst) is
+    /// the limit: the cold job (27 ms) and three 30 ms spikes pass it, so that case runs the two spikes it covers.</summary>
+    [Theory]
+    [InlineData(15, false, 10)]
+    [InlineData(15, true, 10)]
+    [InlineData(30, true, 8)]
+    public void ALateHostWakeUpEndsTheRoundFirstWithTheWorkClock(int wakeLatencyMs, bool slowLoader, int grains)
+    {
+        WorkClock.Enabled = true;
+        Outcome outcome = Run(grains: grains, slowLoader: slowLoader, coldJobMs: 28, wakeLatencyMs: wakeLatencyMs);
+        Assert.Equal(grains, outcome.Rounds);
+        Assert.Equal(0, outcome.PostsToABusyMixer);
+    }
+
+    /// <summary>The cap: a worker whose host thread never runs holds the output's sleep for no more than the cap of host
+    /// time past its signal, and the cap is counted (PERF work clock).</summary>
+    [Fact]
+    public void AWorkerThatNeverRunsHoldsTheSleepOnlyUpToTheCap()
+    {
+        WorkClock.Enabled = true;
+        _workerMark.Ready();
+        long start = GuestClock.WaitTicks;
+        long deadline = start + GuestClock.FromSeconds(GrainUs / 1e6);
+        long hostStart = _host.Now;
+        while (!(Wait.Expired(start, GrainUs) && !WorkClock.HoldsBack(deadline, null)))
+        {
+            _host.Advance(Step);
+        }
+
+        long heldMs = (_host.Now - hostStart) / VirtualHostTime.Ms;
+        Assert.InRange(heldMs, WorkClock.HoldCap / VirtualHostTime.Ms - 1, WorkClock.HoldCap / VirtualHostTime.Ms + 1);
+        Assert.True(WorkClock.CapHits > 0);
+        Assert.Contains("past the 50 ms cap", WorkClock.Line());
     }
 }
