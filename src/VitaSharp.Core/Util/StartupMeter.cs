@@ -138,7 +138,7 @@ public sealed class StartupMeter
 
     private string DescribeSplit(long now)
     {
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
         var sb = new System.Text.StringBuilder("Startup split: ");
         long previous = 0;
         Boot.BootStep previousStep = Boot.BootStep.Starting;

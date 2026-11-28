@@ -165,7 +165,7 @@ public sealed class PrecompileBootBudgetTests(GuestMemoryFixture fixture)
     [Fact]
     public void BudgetEndsTheWaitOnlyWhenSpent()
     {
-        TimeSpan budget = TimeSpan.FromMilliseconds(500);
+        var budget = TimeSpan.FromMilliseconds(500);
         Assert.False(CodePrecompiler.BootStepDone(CodePrecompiler.Priority.Cached, false, 10, TimeSpan.FromMilliseconds(499), budget));
         Assert.True(CodePrecompiler.BootStepDone(CodePrecompiler.Priority.Cached, false, 10, budget, budget));
         // the first session's wait (the code reached from the entry points) has the same budget
