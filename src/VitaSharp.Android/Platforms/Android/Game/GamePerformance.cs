@@ -53,6 +53,9 @@ public sealed partial class GamePerformance : IDisposable
     readonly NativeGameState _gameState;
     long _lastGpuBusy = -1, _lastFrameStart = -1;
     int _steps;
+    List<ThreadSample> _lastSamples = [];
+    PlacementPlan _lastPlan = PlacementPlan.None;
+    readonly Dictionary<int, double> _fastCoreLoads = new();
 
     /// <summary>The game's frame rate changed (on the presenting guest thread): the display refresh rate to ask for.</summary>
     public event Action<float>? FrameRateChanged;
@@ -78,7 +81,13 @@ public sealed partial class GamePerformance : IDisposable
         var topology = CpuTopology.FromSysfs();
         bool spare = System.Environment.GetEnvironmentVariable(EnvVars.AndroidHelpers)?.Trim().ToLowerInvariant() == "spare";
         bool gxmBig = System.Environment.GetEnvironmentVariable(EnvVars.AndroidGxmThread)?.Trim().ToLowerInvariant() == "big";
-        _planner = new ThreadPlacementPlanner(topology, spare, gxmBig);
+        PlacementPolicy policy = ThreadPlacementPlanner.ParsePolicy(System.Environment.GetEnvironmentVariable(EnvVars.AndroidPlacement));
+        _planner = new ThreadPlacementPlanner(topology, spare, gxmBig, policy);
+        if (_planner.CanPlace)
+        {
+            VitaSharp.Core.Capture.CaptureContext.HostCpuPlacement = PlacementLines;
+        }
+
         if (!_planner.CanPlace)
         {
             LogcatSink.Notice($"CPU clusters: {topology.Describe()}: one kind of core, threads are not pinned");
@@ -161,10 +170,22 @@ public sealed partial class GamePerformance : IDisposable
                 _lastCpu[tid] = cpu;
                 samples.Add(new ThreadSample(tid, ThreadPlacementPlanner.Classify(role, name), name, load, tid));
             }
+            var fastCoreLoads = new Dictionary<int, double>();
+            foreach (ThreadSample s in samples)
+            {
+                fastCoreLoads[s.Tid] = planner.SureDemand(s);
+            }
             var plan = planner.Plan(samples, GpuSubmitterThread.Current);
             lock (_applied)
             {
                 _mainTid = plan.MainTid;
+                _lastSamples = samples;
+                _lastPlan = plan;
+                _fastCoreLoads.Clear();
+                foreach (var (tid, value) in fastCoreLoads)
+                {
+                    _fastCoreLoads[tid] = value;
+                }
                 foreach (var (tid, placement) in plan.Placements)
                 {
                     ulong mask = planner.MaskOf(placement);
@@ -186,6 +207,10 @@ public sealed partial class GamePerformance : IDisposable
                 _reported = true;
                 LogcatSink.Notice(Describe(planner, plan, samples));
             }
+            if (step % 30 == 29)
+            {
+                Log.Info(PlacementSummary());
+            }
         }
         catch (Exception e)
         {
@@ -205,6 +230,45 @@ public sealed partial class GamePerformance : IDisposable
             + $"; other guest threads{(planner.SpareFastCoresForGuests ? $" to {CpuTopology.Ranges(topo.NotBigMask)} (all cores while the fast ones are idle, {EnvVars.AndroidHelpers}=spare)" : "")} and JIT workers to {CpuTopology.Ranges(topo.NotBigMask)}; shader workers to "
             + $"{CpuTopology.Ranges(topo.NotBigMask)} (all cores while the fast ones are idle); "
             + (_hints != null ? $"ADPF session on (target {_rate.TargetNanos / 1e6:F2} ms)" : $"ADPF session off ({HintSession.Unavailable})");
+    }
+
+    /// <summary>context.txt of a capture (report.txt "CPU placement"): the plan, then each placed guest thread and the
+    /// GPU worker with its cores, moves and last load in fast-core units.</summary>
+    IReadOnlyList<string> PlacementLines()
+    {
+        var planner = _planner!;
+        var lines = new List<string>();
+        lock (_applied)
+        {
+            string clusters = string.Join(", ", planner.Topology.Clusters.Select(c => FormattableString.Invariant($"{c} cap {c.Capacity}")));
+            lines.Add(VitaSharp.Core.Capture.CpuPlacementReport.PlanLine(clusters, planner.Policy.ToString().ToLowerInvariant(), planner.MainChanges));
+            foreach (ThreadSample s in _lastSamples)
+            {
+                if (s.Kind is not (ThreadKind.Guest or ThreadKind.Gpu) || !_lastPlan.Placements.TryGetValue(s.Tid, out Placement p))
+                {
+                    continue;
+                }
+
+                string cpus = CpuTopology.Ranges(_applied.GetValueOrDefault(s.Tid, planner.MaskOf(p)));
+                lines.Add(VitaSharp.Core.Capture.CpuPlacementReport.ThreadLine(s.Tid, s.Name, s.Kind.ToString().ToLowerInvariant(), cpus,
+                    planner.MovesOf(s.Tid), s.Tid == _lastPlan.MainTid, _fastCoreLoads.GetValueOrDefault(s.Tid)));
+            }
+        }
+        return lines;
+    }
+
+    /// <summary>Every 30 steps in the log: the policy, the main thread changes and the moves of the busiest threads.</summary>
+    string PlacementSummary()
+    {
+        var planner = _planner!;
+        lock (_applied)
+        {
+            var busiest = _lastSamples.Where(s => s.Kind is ThreadKind.Guest or ThreadKind.Gpu && _lastPlan.Placements.ContainsKey(s.Tid))
+                .OrderByDescending(s => _fastCoreLoads.GetValueOrDefault(s.Tid)).Take(6)
+                .Select(s => FormattableString.Invariant($"'{s.Name}' {CpuTopology.Ranges(planner.MaskOf(_lastPlan.Placements[s.Tid]))} {_fastCoreLoads.GetValueOrDefault(s.Tid):0.00} moves {planner.MovesOf(s.Tid)}"));
+            return $"ADPF/placement summary: policy {planner.Policy.ToString().ToLowerInvariant()} ({EnvVars.AndroidPlacement}), main guest thread changes {planner.MainChanges}; "
+                + string.Join(", ", busiest);
+        }
     }
 
     void UpdateHotThreads(PlacementPlan plan)
@@ -346,6 +410,11 @@ public sealed partial class GamePerformance : IDisposable
         if (GpuSubmitterThread.Changed == OnGpuSubmitterChanged)
         {
             GpuSubmitterThread.Changed = null;
+        }
+
+        if (_planner != null && VitaSharp.Core.Capture.CaptureContext.HostCpuPlacement == PlacementLines)
+        {
+            VitaSharp.Core.Capture.CaptureContext.HostCpuPlacement = null;
         }
 
         if (Display.Presented == OnFrame)

@@ -179,7 +179,7 @@ another needs an uninstall first. Only arm64 for now (no x86_64 artifact).
   settings, CPU/clock/GPU choices, PSN/network, `RuntimeReport`, `EnvironmentFile`), `Firmware/FirmwareSetup.cs`,
   `Gpu/GpuDriverScreen.cs` (Driver/Informações da GPU models), `Input/` (`OnScreenPad`, `AndroidGamepads`,
   `AndroidKeyboard`, `AndroidInput`), `Logging/` (`LogcatFormat`, `SessionLog`), `Performance/` (`CpuTopology`, `ThreadPlacementPlanner`,
-  `FrameRateEstimator`, `FrameWorkMeter`; unit-tested: `AndroidPerformanceTests`), `Storage/DataLayout.cs`.
+  `FrameRateEstimator`, `FrameWorkMeter`; unit-tested: `AndroidPerformanceTests`, `ThreadPlacementTests`), `Storage/DataLayout.cs`.
 - Icon: the adaptive launcher icon (`Platforms/Android/Resources/mipmap-*`) generated from `docs/assets/logo.svg` by
   `build/make-icons.ps1`.
 
@@ -228,7 +228,7 @@ another needs an uninstall first. Only arm64 for now (no x86_64 artifact).
 ## CPU cores and ADPF
 
 The game process places its hot threads itself (`Platforms/Android/Game/GamePerformance.cs`; the decisions are in
-`VitaSharp.Mobile.Core/Performance`, unit-tested: `AndroidPerformanceTests`). Measured on the Redmi Note 14 ([Phone run 2](#phone-run-2-performance-31102026)): the main guest thread and the GPU worker run on cores 6-7, the rest on 0-5.
+`VitaSharp.Mobile.Core/Performance`, unit-tested: `AndroidPerformanceTests`, `ThreadPlacementTests`). Measured on the Redmi Note 14 ([Phone run 2](#phone-run-2-performance-31102026)): the main guest thread and the GPU worker run on cores 6-7, the rest on 0-5.
 
 - **Clusters** (`CpuTopology`): read at start from `/sys/devices/system/cpu/cpuN/cpu_capacity` and
   `cpufreq/cpuinfo_max_freq`, cores grouped by (capacity, maximum frequency) and ordered slowest to fastest; capacity
@@ -238,10 +238,23 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
 - **Placement** (`ThreadPlacementPlanner`, about once a second, `sched_setaffinity` on each thread's tid): the
   emulator's threads register their tid and role in the core (`NativeThread.Register(name, role)`: guest threads, the
   GPU worker, the JIT workers; the renderer's shader workers by name). Their CPU time over the last second (thread CPU
-  clocks) decides:
-  - fastest cluster: the **main guest thread** (the busiest guest thread; the first one until there are loads; it only
-    changes when another is 1.5x + 0.1 core busier, so the pinning does not flap), the **GPU worker**, then other guest
-    threads using at least 30% of a core while a fast core is left (4+4 phones);
+  clocks) decides, in **fast-core units**: a thread's CPU time is scaled by the relative capacity (`cpu_capacity`, or
+  the maximum frequency) of the cores the previous step allowed it on, as the kernel compares capacity-invariant
+  utilisation (docs.kernel.org/scheduler/sched-capacity.html). The same work shows 2-3x the CPU time on an A55, so with
+  raw CPU time the thread just moved to the slow cores looked busier and took the fast core back at the next step (God
+  of War 2, 28/11: main and Render swapped the A76 111 times in 115 s, 22 fps; 28 fps with the placement off):
+  - fastest cluster: the **main guest thread** (the busiest guest thread; the first one until there are loads; another
+    one takes its place only when it surely needs 1.5x + 0.05 of its fast-core time, at the slowest capacity it was
+    allowed on, for 3 steps in a row and at least 10 steps after the previous change, so the pinning does not flap),
+    the **GPU worker**, then other guest threads that may need at least 30% of a fast core while a fast core is left
+    (4+4 phones);
+  - **policy** (A/B, `VITASHARP_ANDROID_PLACEMENT`): `fit` (the default, above), `share` (busy guest threads beyond the
+    fast cores run on every core, so the scheduler may give them the fast cores' idle time), `system` (the hot threads
+    are not pinned: the scheduler places them; ADPF and the helpers' placement stay), `raw` (the rule before 28/11, raw
+    CPU time, to compare);
+  - the log has `ADPF/placement: hot threads ...` at every change of the hot set and, every 30 s, `ADPF/placement
+    summary` (policy, main thread changes, each busy thread's cores, fast-core load and moves); a "Gravar tudo"
+    capture's report.txt has **CPU placement** (each thread's cores at the stop and its moves during the recording);
   - a **single fast core** (1+3+4): the main guest thread has it, the GPU worker goes to the mid cluster (to the slow
     cores when there is none);
   - every other core: the other guest threads (audio, file, job threads; moved at the next step if one becomes the

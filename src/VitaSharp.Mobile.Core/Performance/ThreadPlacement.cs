@@ -27,6 +27,27 @@ public enum Placement
     All,
 }
 
+/// <summary>How the planner places the hot threads (<c>VITASHARP_ANDROID_PLACEMENT</c>, A/B).</summary>
+public enum PlacementPolicy
+{
+    /// <summary>Loads compared in fast-core units (see the planner's summary), the main thread changes only after a
+    /// sustained difference and a minimum dwell, and the busy guest threads beyond the fast-core slots stay on the slow
+    /// cores.</summary>
+    Fit,
+    /// <summary>As <see cref="Fit"/>, but the busy guest threads beyond the fast-core slots may run on every core, so the
+    /// system scheduler (EAS misfit migration) can give them the fast cores' idle time.</summary>
+    Share,
+    /// <summary>The hot threads (main guest thread, GPU worker, busy guest threads) are not pinned: they run on every
+    /// core and the system scheduler places them (as Skyline and the yuzu forks leave them); the ADPF session and the
+    /// helpers' placement (JIT workers, quiet guest threads, shader workers off the fast cores) stay.</summary>
+    System,
+    /// <summary>The rule before 28/11/2026, to compare: raw CPU time, and the main thread changes at the first window in
+    /// which another guest thread used 1.5x its time + 0.1 core. A thread on a slow core shows 2-3x the CPU time of the
+    /// same work on a fast one, so two equal threads swapped the fast core every second (God of War 2: 111 swaps in
+    /// 115 s).</summary>
+    Raw,
+}
+
 /// <summary>A placement decision: the cores of each thread and the hot threads (the ADPF session's).</summary>
 public sealed record PlacementPlan(IReadOnlyDictionary<int, Placement> Placements, int[] HotTids, int MainTid, int GpuTid, bool ShadersOnBig)
 {
@@ -39,7 +60,7 @@ public sealed record PlacementPlan(IReadOnlyDictionary<int, Placement> Placement
 /// <list type="bullet">
 /// <item>the hot threads go to the fastest cluster: the busiest guest thread (the game's main thread; until there are
 /// loads, the first guest thread), the GPU worker, then other guest threads that use at least <see cref="HotLoad"/> of
-/// a core, as long as there is a fast core for each;</item>
+/// a fast core, as long as there is a fast core for each;</item>
 /// <item>with a single fast core (1+3+4 layouts) the main guest thread gets it and the GPU worker goes to the mid
 /// cluster (the slow cores when there is none);</item>
 /// <item>the other guest threads (audio, file and job threads) and the JIT compiler workers run on the other cores, so
@@ -59,23 +80,44 @@ public sealed record PlacementPlan(IReadOnlyDictionary<int, Placement> Placement
 /// system hands that work to a different job thread from frame to frame) also runs on the fastest cluster, beyond the
 /// hot-thread slots: while it records, the main thread mostly waits for it.</item>
 /// </list>
-/// The main thread changes only when another guest thread is clearly busier (hysteresis), so the pinning does not flap
-/// between two similar threads. One planner per process; <see cref="Plan"/> is called about once a second.
+/// Loads are compared in fast-core units: the same work shows 2-3x the CPU time on a slow core, so with raw CPU time the
+/// thread just moved to the slow cores looks busier and takes the fast core back at the next step (the kernel's
+/// scheduler compares capacity-invariant utilisation for the same reason: docs.kernel.org/scheduler/sched-capacity.html).
+/// A thread's CPU time is scaled by the relative capacity of the cores the last plan allowed it on (<c>cpu_capacity</c>,
+/// or the maximum frequency when unknown); on a mask with several kinds of cores it counts at the slowest capacity when
+/// it challenges the main thread (it surely needs that much) and at the fastest when the planner asks whether it is hot
+/// (it may need that much). The main thread changes only when another guest thread is clearly busier for
+/// <see cref="ConfirmSteps"/> steps in a row and the current one has had the fast core for <see cref="MinDwellSteps"/>
+/// steps, so the pinning does not flap between two similar threads. <see cref="Policy"/> chooses what happens to the hot
+/// threads (<see cref="PlacementPolicy"/>). One planner per process; <see cref="Plan"/> is called about once a second.
 /// </summary>
 public sealed class ThreadPlacementPlanner
 {
-    /// <summary>A guest thread using at least this much of a core is hot.</summary>
+    /// <summary>A guest thread using at least this much of a fast core is hot.</summary>
     public const double HotLoad = 0.3;
 
+    /// <summary>Steps in a row another guest thread must be clearly busier before it becomes the main thread.</summary>
+    public const int ConfirmSteps = 3;
+
+    /// <summary>Steps the main thread keeps its place after a change before another one may take it.</summary>
+    public const int MinDwellSteps = 10;
+
     private readonly CpuTopology _topology;
+    private readonly Dictionary<int, Placement> _previous = new();
+    private readonly Dictionary<int, int> _moves = new();
     private int _main;
+    private int _challenger;
+    private int _challengerSteps;
+    private int _stepsSinceMainChange;
     private bool _shadersOnBig;
 
-    public ThreadPlacementPlanner(CpuTopology topology, bool spareFastCoresForGuests = false, bool gpuSubmitterOnFastCores = false)
+    public ThreadPlacementPlanner(CpuTopology topology, bool spareFastCoresForGuests = false, bool gpuSubmitterOnFastCores = false,
+        PlacementPolicy policy = PlacementPolicy.Fit)
     {
         _topology = topology;
         SpareFastCoresForGuests = spareFastCoresForGuests;
         GpuSubmitterOnFastCores = gpuSubmitterOnFastCores;
+        Policy = policy;
     }
 
     /// <summary>The guest threads that are not hot may use idle fast-core time (see the class summary).</summary>
@@ -84,10 +126,32 @@ public sealed class ThreadPlacementPlanner
     /// <summary>The guest thread recording GXM scenes runs on the fastest cluster (see the class summary).</summary>
     public bool GpuSubmitterOnFastCores { get; }
 
+    /// <summary>What happens to the hot threads (see <see cref="PlacementPolicy"/>).</summary>
+    public PlacementPolicy Policy { get; }
+
+    /// <summary>How many times the main guest thread changed to another living thread (F8: report.txt "CPU
+    /// placement").</summary>
+    public int MainChanges { get; private set; }
+
     public CpuTopology Topology => _topology;
 
     /// <summary>False when the phone has a single kind of core (nothing to choose).</summary>
     public bool CanPlace => _topology.Big != null;
+
+    /// <summary>How many times a plan changed the placement of a living thread after its first one (F8).</summary>
+    public int MovesOf(int tid) => _moves.GetValueOrDefault(tid);
+
+    /// <summary>The placement the last <see cref="Plan"/> gave a thread (<see cref="Placement.Unchanged"/>: none).</summary>
+    public Placement PlacementOf(int tid) => _previous.GetValueOrDefault(tid, Placement.Unchanged);
+
+    /// <summary>The policy of <c>VITASHARP_ANDROID_PLACEMENT</c>: share, system, raw; anything else is fit.</summary>
+    public static PlacementPolicy ParsePolicy(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "share" => PlacementPolicy.Share,
+        "system" => PlacementPolicy.System,
+        "raw" => PlacementPolicy.Raw,
+        _ => PlacementPolicy.Fit,
+    };
 
     /// <summary>The mask of a placement (0 = unchanged).</summary>
     public ulong MaskOf(Placement p) => p switch
@@ -98,6 +162,58 @@ public sealed class ThreadPlacementPlanner
         Placement.All => _topology.AllMask,
         _ => 0,
     };
+
+    /// <summary>The speed of a cluster relative to the fastest (1.0): its <c>cpu_capacity</c>, or its maximum frequency
+    /// when the capacities are unknown.</summary>
+    public double SpeedOf(CpuCluster cluster)
+    {
+        if (_topology.Big is not { } big)
+        {
+            return 1.0;
+        }
+
+        if (cluster.Capacity > 0 && big.Capacity > 0)
+        {
+            return Math.Min(1.0, cluster.Capacity / (double)big.Capacity);
+        }
+
+        return big.MaxFreqKhz > 0 && cluster.MaxFreqKhz > 0 ? Math.Min(1.0, cluster.MaxFreqKhz / (double)big.MaxFreqKhz) : 1.0;
+    }
+
+    /// <summary>The slowest and the fastest relative speed of the cores a placement allows.</summary>
+    private (double Slowest, double Fastest) SpeedRange(Placement placement)
+    {
+        if (placement == Placement.Big)
+        {
+            return (1.0, 1.0);
+        }
+
+        ulong mask = placement == Placement.Unchanged ? _topology.AllMask : MaskOf(placement);
+        double slowest = 1.0;
+        double fastest = 0.0;
+        foreach (CpuCluster cluster in _topology.Clusters)
+        {
+            if ((cluster.Mask & mask) == 0)
+            {
+                continue;
+            }
+
+            double speed = SpeedOf(cluster);
+            slowest = Math.Min(slowest, speed);
+            fastest = Math.Max(fastest, speed);
+        }
+
+        return fastest == 0.0 ? (1.0, 1.0) : (slowest, fastest);
+    }
+
+    /// <summary>The fast-core time a thread surely needs: its CPU time at the slowest capacity the last plan allowed it
+    /// on (with <see cref="PlacementPolicy.Raw"/>, its CPU time). Call before <see cref="Plan"/> for the window's loads.</summary>
+    public double SureDemand(ThreadSample thread) =>
+        Policy == PlacementPolicy.Raw ? thread.Load : thread.Load * SpeedRange(PlacementOf(thread.Tid)).Slowest;
+
+    /// <summary>The fast-core time a thread may need: its CPU time at the fastest capacity it was allowed on.</summary>
+    private double PossibleDemand(ThreadSample thread) =>
+        Policy == PlacementPolicy.Raw ? thread.Load : thread.Load * SpeedRange(PlacementOf(thread.Tid)).Fastest;
 
     /// <param name="threads">The registered threads and their loads over the last window.</param>
     /// <param name="gpuSubmitterTid">The guest thread that began the last GXM scene (0: none yet).</param>
@@ -111,43 +227,40 @@ public sealed class ThreadPlacementPlanner
         int slots = big.Cpus.Length;
         var placements = new Dictionary<int, Placement>();
         var guests = threads.Where(t => t.Kind == ThreadKind.Guest).ToList();
-
-        // the main thread: the busiest guest thread, kept until another one is clearly busier
-        ThreadSample current = guests.FirstOrDefault(t => t.Tid == _main);
-        ThreadSample busiest = guests.OrderByDescending(t => t.Load).ThenBy(t => t.Order).FirstOrDefault();
-        if (current.Tid == 0)
-        {
-            _main = guests.Count == 0 ? 0 : busiest.Load > 0 ? busiest.Tid : guests.MinBy(t => t.Order).Tid;
-        }
-        else if (busiest.Tid != _main && busiest.Load > current.Load * 1.5 + 0.1)
-        {
-            _main = busiest.Tid;
-        }
+        ChooseMain(guests);
+        bool pinHot = Policy != PlacementPolicy.System;
+        Placement hotPlacement = pinHot ? Placement.Big : Placement.All;
 
         var hot = new List<int>();
         if (_main != 0)
         {
             hot.Add(_main);
-            placements[_main] = Placement.Big;
+            placements[_main] = hotPlacement;
         }
         ThreadSample gpu = threads.FirstOrDefault(t => t.Kind == ThreadKind.Gpu);
         if (gpu.Tid != 0)
         {
             hot.Add(gpu.Tid);
-            placements[gpu.Tid] = hot.Count <= slots ? Placement.Big : Placement.Mid;
+            placements[gpu.Tid] = !pinHot ? Placement.All : hot.Count <= slots ? Placement.Big : Placement.Mid;
         }
         var others = new List<int>();
-        foreach (ThreadSample g in guests.Where(g => g.Tid != _main).OrderByDescending(g => g.Load).ThenBy(g => g.Order))
+        foreach (ThreadSample g in guests.Where(g => g.Tid != _main).OrderByDescending(PossibleDemand).ThenBy(g => g.Order))
         {
+            bool busy = PossibleDemand(g) >= HotLoad;
             if (GpuSubmitterOnFastCores && g.Tid == gpuSubmitterTid)
             {
                 hot.Add(g.Tid);
-                placements[g.Tid] = Placement.Big;
+                placements[g.Tid] = hotPlacement;
             }
-            else if (g.Load >= HotLoad && hot.Count < slots)
+            else if (busy && hot.Count < slots)
             {
                 hot.Add(g.Tid);
-                placements[g.Tid] = Placement.Big;
+                placements[g.Tid] = hotPlacement;
+            }
+            else if (busy && Policy is PlacementPolicy.Share or PlacementPolicy.System)
+            {
+                // more busy threads than fast cores: the system scheduler may give this one the fast cores' idle time
+                placements[g.Tid] = Placement.All;
             }
             else
             {
@@ -158,7 +271,8 @@ public sealed class ThreadPlacementPlanner
 
         // idle fast-core time over the window decides where the shader workers (and, with SpareFastCoresForGuests, the
         // other guest threads) may run, with hysteresis
-        double hotLoad = threads.Where(t => placements.TryGetValue(t.Tid, out Placement p) && p == Placement.Big).Sum(t => t.Load);
+        // (unpinned hot threads, PlacementPolicy.System, count as the fast cores' load: the scheduler keeps them there)
+        double hotLoad = threads.Where(t => placements.TryGetValue(t.Tid, out Placement p) && (p == Placement.Big || !pinHot && hot.Contains(t.Tid))).Sum(t => t.Load);
         if (_shadersOnBig && hotLoad > slots - 0.25)
         {
             _shadersOnBig = false;
@@ -187,7 +301,98 @@ public sealed class ThreadPlacementPlanner
                 placements[t.Tid] = _shadersOnBig ? Placement.All : Placement.NotBig;
             }
         }
+
+        Remember(placements);
         return new PlacementPlan(placements, hot.ToArray(), _main, gpu.Tid, _shadersOnBig);
+    }
+
+    /// <summary>The main thread: the busiest guest thread (the first one until there are loads), kept until another one
+    /// is clearly busier (see the class summary).</summary>
+    private void ChooseMain(List<ThreadSample> guests)
+    {
+        _stepsSinceMainChange++;
+        ThreadSample current = guests.FirstOrDefault(t => t.Tid == _main);
+        if (current.Tid == 0)
+        {
+            // no main thread yet, or it ended: choose now
+            ThreadSample busiest = guests.OrderByDescending(SureDemand).ThenBy(t => t.Order).FirstOrDefault();
+            int chosen = guests.Count == 0 ? 0 : busiest.Load > 0 ? busiest.Tid : guests.MinBy(t => t.Order).Tid;
+            SetMain(chosen, counted: false);
+            return;
+        }
+
+        ThreadSample challenger = guests.Where(t => t.Tid != _main).OrderByDescending(SureDemand).ThenBy(t => t.Order).FirstOrDefault();
+        if (Policy == PlacementPolicy.Raw)
+        {
+            if (challenger.Tid != 0 && challenger.Load > current.Load * 1.5 + 0.1)
+            {
+                SetMain(challenger.Tid, counted: true);
+            }
+
+            return;
+        }
+
+        bool clearlyBusier = challenger.Tid != 0 && SureDemand(challenger) > SureDemand(current) * 1.5 + 0.05;
+        if (!clearlyBusier)
+        {
+            _challenger = 0;
+            _challengerSteps = 0;
+            return;
+        }
+
+        _challengerSteps = challenger.Tid == _challenger ? _challengerSteps + 1 : 1;
+        _challenger = challenger.Tid;
+        if (_challengerSteps >= ConfirmSteps && _stepsSinceMainChange >= MinDwellSteps)
+        {
+            SetMain(challenger.Tid, counted: true);
+        }
+    }
+
+    private void SetMain(int tid, bool counted)
+    {
+        if (tid == _main)
+        {
+            return;
+        }
+
+        if (counted)
+        {
+            MainChanges++;
+        }
+
+        _main = tid;
+        _challenger = 0;
+        _challengerSteps = 0;
+        _stepsSinceMainChange = 0;
+    }
+
+    /// <summary>Keeps each thread's placement (the next step's loads were measured under it) and counts the moves; a
+    /// thread no longer listed is forgotten.</summary>
+    private void Remember(Dictionary<int, Placement> placements)
+    {
+        foreach ((int tid, Placement placement) in placements)
+        {
+            if (_previous.TryGetValue(tid, out Placement before) && before != placement)
+            {
+                _moves[tid] = _moves.GetValueOrDefault(tid) + 1;
+            }
+
+            _previous[tid] = placement;
+        }
+
+        if (_previous.Count == placements.Count)
+        {
+            return;
+        }
+
+        foreach (int tid in _previous.Keys.ToArray())
+        {
+            if (!placements.ContainsKey(tid))
+            {
+                _previous.Remove(tid);
+                _moves.Remove(tid);
+            }
+        }
     }
 
     /// <summary>The thread kind from the core's registered role and the thread's name (the renderer's shader workers
