@@ -39,6 +39,10 @@ public sealed unsafe class AddressSpace
 
     internal readonly (nint Address, nuint Size, bool View)[] _parts;
 
+    /// <summary>The shared memory of the space's first <see cref="GuestMemory.LowAliasBytes"/>, mapped at guest address 0
+    /// and again above 4 GiB (0: no views, the slack is plain memory).</summary>
+    internal nint _lowMemory;
+
     /// <summary>The space's private blocks (user memory, fixed ranges), by address.</summary>
     internal readonly Dictionary<uint, GuestMemory.Block> _blocks = new();
 

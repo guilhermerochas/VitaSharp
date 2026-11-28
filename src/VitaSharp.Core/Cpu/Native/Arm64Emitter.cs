@@ -360,7 +360,7 @@ public sealed unsafe partial class Arm64Emitter
         _vlazy = _vcache && (opts & A64Opt.LazyVec) != 0;
         _scache = _vcache && (opts & A64Opt.SingleCache) != 0;
         _sdirect = _scache && (opts & A64Opt.SingleDirect) != 0;
-        if ((opts & A64Opt.BaseOffset) != 0 && !LogStores)
+        if ((opts & A64Opt.BaseOffset) != 0 && !LogStores && Memory.GuestMemory.TopWraps)
         {
             // a store marking its own page needs its guest address: with a pointer that is one more add (no gain)
             FoldAddressOffsets(ir, foldStores: !Memory.DirtyPages.Enabled || ((opts & A64Opt.GroupMarks) != 0 && !faultExits));
@@ -2447,9 +2447,9 @@ public sealed unsafe partial class Arm64Emitter
     /// the base zero-extended), the others go away, and each access takes the pointer and its offset in the host
     /// addressing mode. Dynarmic's A32 backend and ARMeilleure compute every 32-bit guest address with its own add before
     /// the fastmem access; the shared pointer is what their A64 guests get for free (an LDM of four registers: 4 accesses
-    /// and 1 add instead of 4 and 3). The host address is base + offset without the 32-bit wrap: an access differs from
-    /// the guest's only when base + offset crosses 4 GiB (a base in the top page, the Vita kernel's), and then lands in the
-    /// reservation's slack above the top page, as a 16-byte access at the top already does.
+    /// and 1 add instead of 4 and 3). The host address is base + offset without the 32-bit wrap, which stays exact: an
+    /// access that crosses 4 GiB lands in the slack above the top page, a view of guest address 0
+    /// (<see cref="Memory.GuestMemory.LowAliasBytes"/>; off when a space has none, <see cref="Memory.GuestMemory.TopWraps"/>).
     /// A store keeps the guest base in C for its dirty mark (<see cref="PlanMarks"/>, <see cref="MarkPlanned"/>); with
     /// <paramref name="foldStores"/> false (each store marks its own page: no grouped marks) only loads are folded.
     /// </summary>

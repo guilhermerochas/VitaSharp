@@ -49,8 +49,7 @@ public enum IrOp : byte
     LdrEx,        // D = word at guest address A, arming the exclusive monitor (interpreter generation-counter protocol)
     StrEx,        // exclusive store of B to address A; D = 0 on success, 1 on failure
     PageMapped,   // D = the mapping-table byte of the page of guest address A (nonzero: no data abort, DataAborts)
-    HostAddress,  // D = host pointer of guest address A (ARM64 only, Arm64Emitter.A64Opt.BaseOffset: accesses with Imm3 =
-                  // FoldedAddress take it as A and their offset in Imm2; a store keeps the guest base in C)
+    HostAddress,  // D = host pointer of guest address A (ARM64 only: Arm64Emitter.FoldAddressOffsets, A64Opt.BaseOffset)
     // ---- control
     Label,        // Imm = label id
     CondBranch,   // if ARM condition Imm does NOT hold on (A=N, B=Z, C=C, E=V) goto label Imm2

@@ -332,9 +332,11 @@ public sealed unsafe partial class NativeJitTests
         EnsureGuestPages();
         // str r1,[r0]; str r2,[r0,#4]; str r3,[r0,#8]; str r4,[r0,#12]; b .
         uint[] stores = [0xE5801000, 0xE5802004, 0xE5803008, 0xE580400C, 0xEAFFFFFE];
-        int plain = LastGuestAccessWord(AbortBlock(thumb: false, armed: false, stores), Arm64Emitter.Opts);
-        int cold = LastGuestAccessWord(AbortBlock(thumb: false, armed: true, stores), Arm64Emitter.Opts);
-        int inline = LastGuestAccessWord(AbortBlock(thumb: false, armed: true, stores), Arm64Emitter.Opts & ~Arm64Emitter.A64Opt.ColdGuards);
+        // without the shared base pointer (A64Opt.BaseOffset): it folds the unguarded block's addresses, not the guarded one's
+        Arm64Emitter.A64Opt opts = Arm64Emitter.Opts & ~Arm64Emitter.A64Opt.BaseOffset;
+        int plain = LastGuestAccessWord(AbortBlock(thumb: false, armed: false, stores), opts);
+        int cold = LastGuestAccessWord(AbortBlock(thumb: false, armed: true, stores), opts);
+        int inline = LastGuestAccessWord(AbortBlock(thumb: false, armed: true, stores), opts & ~Arm64Emitter.A64Opt.ColdGuards);
         output.WriteLine($"word of the last guest store: unguarded {plain}, cold guard exits {cold}, inline exits {inline}");
         // per access: the guard (lsr, sub, ldrb, cbz) and its own dirty-page mark (guarded stores do not share marks);
         // an inline exit adds a dozen words and a taken branch per access on top

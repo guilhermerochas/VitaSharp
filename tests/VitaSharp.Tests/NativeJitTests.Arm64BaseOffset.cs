@@ -19,10 +19,10 @@ public sealed unsafe partial class NativeJitTests
     /// Random ARM blocks of loads and stores through r0, r8 and sp at offsets up to 4095 (both signs, some unaligned, some
     /// with write-back, some conditional), with the base sometimes moved by an ADD between accesses, against the
     /// interpreter with <see cref="Arm64Emitter.A64Opt.BaseOffset"/> and <see cref="Arm64Emitter.A64Opt.GroupMarks"/> on
-    /// and off. Some blocks put r0 in the top pages of the address space and r8 in the bottom ones (offsets that wrap
-    /// below 0 stay 32-bit: only an address that crosses 4 GiB upwards, which the Vita's top page makes a data abort for
-    /// user code, is left out). Every page a store wrote must be marked dirty (or follow a marked one), and the shared
-    /// pointer must shorten many blocks and lengthen few (a longer live range can cost a spill).
+    /// and off. Some blocks put r0 in the top page of the address space and r8 in the bottom one, so that addresses wrap
+    /// past 4 GiB both ways (a shared pointer's access above the top lands in the slack, which is a view of guest address
+    /// 0: <see cref="GuestMemory.LowAliasBytes"/>). Every page a store wrote must be marked dirty (or follow a marked
+    /// one), and the shared pointer must shorten many blocks and lengthen few (a longer live range can cost a spill).
     /// </summary>
     [Arm64SandboxTheory]
     [InlineData(600, 7101)]
@@ -36,6 +36,7 @@ public sealed unsafe partial class NativeJitTests
             iterations = itOverride;
         }
 
+        Assert.True(GuestMemory.TopWraps, "the test's address space has no view of address 0 above 4 GiB (abase is off)");
         var rng = new Random(seed);
         Arm64Emitter.A64Opt old = Arm64Emitter.Opts;
         CpuState* s = CpuState.Allocate();
@@ -51,7 +52,7 @@ public sealed unsafe partial class NativeJitTests
                 Block b = BlockBuilder.Build(CodeBase, false);
                 var st = new RandomState(rng);
                 NeonState(rng, st);
-                st.Regs[0] = edges ? 0xFFFFE800 + (uint)rng.Next(0x100) * 4 : DataBase + 0x2000 - (uint)rng.Next(0x200) * 4;
+                st.Regs[0] = edges ? 0xFFFFF000 + (uint)rng.Next(0x400) * 4 : DataBase + 0x2000 - (uint)rng.Next(0x200) * 4;
                 st.Regs[8] = edges ? (uint)rng.Next(0x200) * 4 : DataBase + 0x5000 - (uint)rng.Next(0x200) * 4;
                 st.Regs[13] = DataBase + 0xA000 + (uint)rng.Next(0x100) * 4;
                 st.Fpscr = 0x0300_0000;
@@ -138,11 +139,7 @@ public sealed unsafe partial class NativeJitTests
         return [.. GuestMemory.Span(0, 0x2000), .. GuestMemory.Span(0xFFFFE000, 0x2000)];
     }
 
-    /// <summary>
-    /// 3-12 accesses through r0, r8 or sp (r1-r7 data, r2/r3 for LDRD/STRD), then <c>b .</c>. With
-    /// <paramref name="edges"/> the offsets stay within 2 KB and r8 (near 0) only takes single accesses, so that no address
-    /// crosses 4 GiB upwards (see <see cref="Arm64BaseOffsetMatchesInterpreter"/>).
-    /// </summary>
+    /// <summary>3-12 accesses through r0, r8 or sp (r1-r7 data, r2/r3 for LDRD/STRD), then <c>b .</c>.</summary>
     private static uint[] RandomAccessBlock(Random rng, bool edges)
     {
         var words = new List<uint>();
@@ -155,9 +152,8 @@ public sealed unsafe partial class NativeJitTests
                 1 => 8u,
                 _ => 13u,
             };
-            bool single = edges && rn == 8;
             uint rt = 1 + (uint)rng.Next(7);
-            uint limit = edges ? 0x800u : 0x1000u;
+            uint limit = edges ? 0x800u : 0x1000u; // edges: every access stays within the 8 KB of EdgePages
             uint imm12 = rng.Next(3) switch
             {
                 0 => (uint)rng.Next(64) & ~3u,
@@ -169,7 +165,7 @@ public sealed unsafe partial class NativeJitTests
             uint writeBack = rng.Next(6) == 0 ? 1u << 21 : 0u;
             uint cond = rng.Next(6) == 0 ? (uint)rng.Next(14) << 28 : 0xE0000000u;
             uint hiLo = (imm8 & 0xF0) << 4 | (imm8 & 0xF);
-            uint word = rng.Next(single ? 8 : 13) switch
+            uint word = rng.Next(13) switch
             {
                 0 => 0x05100000u | up | writeBack | rn << 16 | rt << 12 | imm12,          // LDR rt, [rn, #+-imm12]{!}
                 1 => 0x05000000u | up | writeBack | rn << 16 | rt << 12 | imm12,          // STR
@@ -213,5 +209,72 @@ public sealed unsafe partial class NativeJitTests
 
         words.Add(0xEAFFFFFE);
         return [.. words];
+    }
+
+    /// <summary>
+    /// An access that runs past guest address 0xFFFFFFFF wraps to address 0, as the console's 32-bit addresses do: the
+    /// slack above 4 GiB is a view of the space's first bytes (<see cref="GuestMemory.LowAliasBytes"/>). Before, it read
+    /// and wrote reservation slack of its own: a word at 0xFFFFFFFE, a doubleword at 0xFFFFFFFC and a 16-byte NEON load
+    /// at 0xFFFFFFF8 (host code, the interpreter and both JIT backends) saw zeros instead of the bytes at address 0.
+    /// </summary>
+    [Arm64SandboxFact]
+    public void AccessesPastTheTopWrapToAddressZero()
+    {
+        EnsureGuestPages();
+        Assert.True(GuestMemory.TopWraps, "the test's address space has no view of address 0 above 4 GiB");
+        using var arena = new ArenaScope();
+        using IArm64Runner sb = Arm64Runner.Create();
+        Span<byte> low = GuestMemory.Span(0, 16);
+        Span<byte> top = GuestMemory.Span(0xFFFFFFF0, 16);
+        for (int i = 0; i < 16; i++)
+        {
+            low[i] = (byte)(0xA0 + i);
+            top[i] = (byte)(0x10 + i);
+        }
+
+        // host code (the interpreter's memory accessors)
+        Assert.Equal(0xA1A0_1F1Eu, GuestMemory.R32(0xFFFFFFFE));
+        Assert.Equal(0xA3A2_A1A0_1F1E_1D1CUL, GuestMemory.Read<ulong>(0xFFFFFFFC));
+        GuestMemory.W32(0xFFFFFFFF, 0x5566_7788);
+        Assert.Equal((byte)0x88, GuestMemory.Span(0xFFFFFFFF, 1)[0]);
+        Assert.Equal(new byte[] { 0x77, 0x66, 0x55 }, GuestMemory.Span(0, 3).ToArray());
+        GuestMemory.W32(0xFFFFFFFF, 0xA2A1_A01F);
+
+        // native code: ldr r1, [r0]; ldrd r2, r3, [r4]; vld1.8 {d0-d1}, [r5]; b .
+        uint[] words = [0xE5901000, 0xE1C420D0, 0xF4250A0F, 0xEAFFFFFE];
+        words.SelectMany(BitConverter.GetBytes).ToArray().CopyTo(GuestMemory.Span(CodeBase, 0x1000));
+        Block b = BlockBuilder.Build(CodeBase, false);
+        CpuState* s = CpuState.Allocate();
+        try
+        {
+            foreach (bool interpreted in new[] { true, false })
+            {
+                *s = default;
+                s->MemBase = GuestMemory.Base;
+                s->R[0] = 0xFFFFFFFE;
+                s->R[4] = 0xFFFFFFFC;
+                s->R[5] = 0xFFFFFFF8;
+                s->R[15] = CodeBase;
+                s->Fpscr = 0x0300_0000;
+                if (interpreted)
+                {
+                    CpuCore.Interpret(s, b);
+                }
+                else
+                {
+                    CompiledBlock cb = NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!;
+                    RunArm64(sb, s, cb.NativeEntry);
+                }
+
+                string who = interpreted ? "interpreter" : "ARM64 code";
+                Assert.True(0xA1A0_1F1Eu == s->R[1], $"{who}: ldr {s->R[1]:X8}");
+                Assert.True(0x1F1E_1D1Cu == s->R[2] && 0xA3A2_A1A0u == s->R[3], $"{who}: ldrd {s->R[2]:X8} {s->R[3]:X8}");
+                Assert.True(0x1F1E_1D1C_1B1A_1918UL == s->D[0] && 0xA7A6_A5A4_A3A2_A1A0UL == s->D[1], $"{who}: vld1 {s->D[0]:X16} {s->D[1]:X16}");
+            }
+        }
+        finally
+        {
+            CpuState.Free(s);
+        }
     }
 }
