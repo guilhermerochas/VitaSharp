@@ -672,6 +672,12 @@ public static class EnvVars
     /// <summary>=0: the guest clock goes on while a guest thread holding an emulated core falls behind its emulated CPU
     /// (A/B); default: that time is left out, within a budget (Util/GuestClock.Lag.cs).</summary>
     public const string LagClock = "VITASHARP_LAG_CLOCK";
+    /// <summary>=global: one budget of time left out for all guest threads (A/B); =none: no budget, every ask left out
+    /// whole (A/B); default: each thread has its own (Util/GuestClock.Lag.cs, LagBudget).</summary>
+    public const string LagBudget = "VITASHARP_LAG_BUDGET";
+    /// <summary>A thread's budget of time left out refills at real time divided by this (default 100; 10 = the
+    /// tenth used before, A/B).</summary>
+    public const string LagRefill = "VITASHARP_LAG_REFILL";
     /// <summary>The CPU phase profile (Cpu/PhaseProfile.cs): unset = on while an F8 capture records or with --debug-mode
     /// (one dispatcher turn in 31 timed), 1 = on for the whole run with every turn timed, 0 = never on.</summary>
     public const string PhaseProf = "VITASHARP_PHASE_PROF";

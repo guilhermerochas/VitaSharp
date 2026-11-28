@@ -40,6 +40,11 @@ public static class AudioDiagnostics
         /// <summary>The output (1-based) whose grain first had a non-zero sample; 0 = none yet.</summary>
         public long FirstSound;
         public double GapSum, GapMax, LastOutput, LastGap;
+        /// <summary>The same gaps in guest time (<see cref="GuestClock.Seconds"/>): the pace the guest sees its outputs
+        /// return at (the console's port takes one grain per grain played), and how many came back in under half a
+        /// grain.</summary>
+        public double GuestGapSum, GuestGapMin = double.MaxValue, GuestGapMax, GuestLastOutput;
+        public long GuestShortGaps;
         internal int _streamUnderrunsSeen;
         // current interval (periodic debug lines)
         internal long _iOutputs, _iSilent, _iUnderruns, _iGaps;
@@ -136,10 +141,20 @@ public static class AudioDiagnostics
     {
         bool silent = !sound;
         double now = Now;
+        double guestNow = GuestClock.Seconds;
         lock (portStats._lock)
         {
             if (portStats.LastOutput > 0)
             {
+                double guestGap = guestNow - portStats.GuestLastOutput;
+                portStats.GuestGapSum += guestGap;
+                portStats.GuestGapMin = Math.Min(portStats.GuestGapMin, guestGap);
+                portStats.GuestGapMax = Math.Max(portStats.GuestGapMax, guestGap);
+                if (guestGap * 2 * Math.Max(1, portStats.Freq) < portStats.Grain)
+                {
+                    portStats.GuestShortGaps++;
+                }
+
                 double gap = now - portStats.LastOutput;
                 portStats.LastGap = gap;
                 portStats.Gaps++;
@@ -157,6 +172,7 @@ public static class AudioDiagnostics
                 }
             }
             portStats.LastOutput = now;
+            portStats.GuestLastOutput = guestNow;
             portStats.Outputs++;
             portStats._iOutputs++;
             if (silent)
@@ -424,7 +440,8 @@ public static class AudioDiagnostics
         double secs = Math.Max(0.001, (portStats.ClosedAt > 0 ? portStats.ClosedAt : Now) - portStats.OpenedAt);
         double active = portStats.Gaps > 0 ? portStats.GapSum : 0;
         return $"{portStats.Outputs} outputs in {secs:F1} s ({(portStats.Gaps >= 10 && active > 0 ? $"{portStats.Gaps / active:F1}" : "-")}/s while active, expected {portStats.ExpectedPerSecond:F1}), " +
-               $"gap avg {(portStats.Gaps > 0 ? portStats.GapSum / portStats.Gaps * 1000 : 0):F2} ms max {portStats.GapMax * 1000:F1} ms, " +
+               $"gap avg {(portStats.Gaps > 0 ? portStats.GapSum / portStats.Gaps * 1000 : 0):F2} ms max {portStats.GapMax * 1000:F1} ms" +
+               (portStats.Gaps > 0 ? $" (guest time: min {portStats.GuestGapMin * 1000:F2} avg {portStats.GuestGapSum / portStats.Gaps * 1000:F2} max {portStats.GuestGapMax * 1000:F1} ms, {portStats.GuestShortGaps} under half a grain)" : "") + ", " +
                $"underruns {portStats.Underruns} ({portStats.Underruns / secs * 60:F1}/min) in {portStats._burstNumber} bursts, silent {portStats.Silent}" +
                SoundStart(portStats) +
                (portStats.IdleResumes > 0 ? $", {portStats.IdleResumes} starts after an idle pause (not underruns)" : "");

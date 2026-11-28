@@ -38,6 +38,10 @@ public sealed unsafe partial class CpuCore
     private long _lagLeftOut;
     private long _lagCutAsks;
 
+    /// <summary>This thread's budget of time left out (asks from other threads, through
+    /// <see cref="SettleLagClock"/>, also spend it: they ask for this thread's lateness).</summary>
+    private GuestClock.LagBudget _lagBudget;
+
     private static readonly CpuCore?[] s_lagLedgers = new CpuCore?[4096];
     private static int s_lagLedgerCount;
     private static readonly ConcurrentStack<int> s_freeLagSlots = new();
@@ -131,7 +135,7 @@ public sealed unsafe partial class CpuCore
         long late = LagBeyondAllowance(guestTicks, _lagInstructions + pendingInstructions, rate);
         if (late > 0)
         {
-            long grown = GuestClock.LeaveOutLag(GuestClock.LagTicks + late, out bool cut);
+            long grown = GuestClock.LeaveOutLag(GuestClock.LagTicks + late, ref _lagBudget, out bool cut);
             if (grown > 0)
             {
                 Interlocked.Add(ref _lagLeftOut, grown);

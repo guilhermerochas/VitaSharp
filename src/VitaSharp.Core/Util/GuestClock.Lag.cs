@@ -16,10 +16,12 @@ namespace VitaSharp.Core.Util;
 /// has made up the time left out, as with the GC pauses (<see cref="HostElapsed"/>). Several threads late over the
 /// same stretch leave it out once (each one measures its lateness in guest time, which no longer has what the first
 /// one had left out).
-/// The time left out has a budget, a burst of 100 ms that refills at a tenth of real time: a cold start or a host
-/// stall is absorbed whole, and a game that is slower than the console throughout still sees its clock at no less than
-/// ~90% of real time. The time left out is given back at a tenth of real time while it is not growing (the clock runs at
-/// up to 110%): a late burst still finds the clock waiting for it, but over a run the clock keeps real time, so the
+/// The time left out has a budget per thread, a burst of 100 ms that refills at a hundredth of real time: a cold start
+/// or a host stall is absorbed whole, a thread that is slower than the console throughout stops the clock for no more
+/// than a hundredth of real time after its burst (Devious Dungeon's main thread on the phone asked for 6 s in 2 min,
+/// cut 58K times), and it does not spend the burst of another thread's short cold job (<see cref="LagBudget"/>;
+/// a ceiling of three threads' budgets bounds many late threads together). The time left out is given back at a tenth
+/// of real time (the clock runs at up to 110%): a late burst still finds the clock waiting for it, but over a run the clock keeps real time, so the
 /// audio a game paces by its sleeps still comes out at the device's rate (a phone whose code ran bursts at ~160 MHz left
 /// 2 s a minute out and played Dead Space's audio at 89% of its rate, with underruns). VITASHARP_LAG_CLOCK=0 turns it
 /// off (A/B).
@@ -45,14 +47,80 @@ public static partial class GuestClock
     private static long s_lagFloor = long.MinValue;
 
     private static readonly object s_lagLock = new();
-    private static long s_lagTokens = LagBurstTicks;
-    private static long s_lagRefilledAt;
 
-    /// <summary>Most time left out at once (the burst), ticks.</summary>
+    /// <summary>The ceiling over all threads' budgets (<see cref="LagCeilingThreads"/> bursts, refilled as fast as that
+    /// many threads' budgets): many threads late at once leave out no more than that many would.</summary>
+    private static LagBudget s_lagCeiling = LagBudget.Full(LagCeilingThreads);
+
+    /// <summary>Most time one thread may have left out at once (its burst), ticks.</summary>
     internal static long LagBurstTicks => Stopwatch.Frequency / 10;
 
-    /// <summary>The budget refills at real time divided by this (a tenth).</summary>
-    internal const int LagRefillDivisor = 10;
+    /// <summary>A thread's budget refills at real time divided by this (default a hundredth: a thread late throughout
+    /// stops the clock in steps of a hundredth of the time between its asks, instead of a tenth; VITASHARP_LAG_REFILL
+    /// sets it for A/B, 10 = the old tenth).</summary>
+    internal static int LagRefillDivisor { get; set; } = ReadRefillDivisor();
+
+    /// <summary>VITASHARP_LAG_BUDGET=global: one budget for all threads (the old accounting, A/B).</summary>
+    internal static bool LagBudgetShared { get; set; } = Environment.GetEnvironmentVariable(EnvVars.LagBudget) == "global";
+
+    /// <summary>VITASHARP_LAG_BUDGET=none: no budget, every ask is left out whole (A/B: tells whether a budget cut the
+    /// time a late thread needed).</summary>
+    internal static bool LagBudgetUnlimited { get; set; } = Environment.GetEnvironmentVariable(EnvVars.LagBudget) == "none";
+
+    private static LagBudget s_lagShared = LagBudget.Full(1);
+
+    private static int ReadRefillDivisor()
+    {
+        if (int.TryParse(Environment.GetEnvironmentVariable(EnvVars.LagRefill), out int divisor) && divisor > 0)
+        {
+            return divisor;
+        }
+
+        return 100;
+    }
+
+    /// <summary>How many threads' budgets the ceiling holds: the emulated cores of a game process (only a thread
+    /// holding a core can be late), so three threads late throughout still see the clock at ~70% of real time.</summary>
+    internal const int LagCeilingThreads = 3;
+
+    /// <summary>
+    /// A budget of time left out: a burst that refills at a fraction of real time. Each thread has its own
+    /// (<see cref="Cpu.CpuCore"/> lag ledger): with one budget for the whole machine a thread late throughout (Dead
+    /// Space's loader, 1.4 s asked over a load) spent every refill as it came, and the mixer worker's cold first job
+    /// (17 ms late once) found nothing left: the audio thread's sleep ended inside the job and the port stopped.
+    /// </summary>
+    internal struct LagBudget
+    {
+        /// <summary>Ticks the budget can still leave out.</summary>
+        public long Tokens;
+
+        /// <summary>Host timestamp of the last refill (0 = not used yet: it starts full).</summary>
+        public long RefilledAt;
+
+        /// <summary>The burst of <paramref name="threads"/> threads.</summary>
+        public int Threads;
+
+        public static LagBudget Full(int threads)
+        {
+            return new LagBudget { Tokens = LagBurstTicks * threads, RefilledAt = 0, Threads = threads };
+        }
+
+        /// <summary>Refills the budget up to its burst for the real time since the last refill.</summary>
+        public void Refill(long now)
+        {
+            if (Threads == 0)
+            {
+                this = Full(1); // a default budget (a ledger before its first ask) is one thread's, full
+            }
+
+            if (RefilledAt != 0)
+            {
+                Tokens = Math.Min(LagBurstTicks * Threads, Tokens + (now - RefilledAt) * Threads / LagRefillDivisor);
+            }
+
+            RefilledAt = now;
+        }
+    }
 
     /// <summary>How late a thread may be before the clock waits for it (the CPU pacing lets a thread run 1 ms ahead of
     /// real time; the same margin behind is normal jitter, not a stall).</summary>
@@ -124,11 +192,12 @@ public static partial class GuestClock
 
     /// <summary>
     /// A thread late on its emulated CPU asks the clock to have left out at least <paramref name="target"/> ticks in
-    /// all (the total so far plus its lateness beyond the allowance, measured in guest time). Grows the total toward it within
-    /// the budget; the clock then stands at its current reading until real time catches up. Returns how much it grew
-    /// (<paramref name="cut"/>: the budget left part of the ask out).
+    /// all (the total so far plus its lateness beyond the allowance, measured in guest time). Grows the total toward it
+    /// within the thread's own <paramref name="budget"/> and the ceiling over all threads; the clock then stands at its
+    /// current reading until real time catches up. Returns how much it grew (<paramref name="cut"/>: a budget left part
+    /// of the ask out).
     /// </summary>
-    internal static long LeaveOutLag(long target, out bool cut)
+    internal static long LeaveOutLag(long target, ref LagBudget budget, out bool cut)
     {
         cut = false;
         if (!LagClockEnabled || Turbo || Frozen || target <= LagTicks)
@@ -146,15 +215,11 @@ public static partial class GuestClock
             }
 
             long now = HostTimestamp();
-            if (s_lagRefilledAt == 0)
-            {
-                s_lagRefilledAt = now;
-            }
-
-            s_lagTokens = Math.Min(LagBurstTicks, s_lagTokens + (now - s_lagRefilledAt) / LagRefillDivisor);
-            s_lagRefilledAt = now;
+            ref LagBudget own = ref LagBudgetShared ? ref s_lagShared : ref budget;
+            own.Refill(now);
+            s_lagCeiling.Refill(now);
             long wanted = target - lag;
-            long grow = Math.Min(wanted, s_lagTokens);
+            long grow = LagBudgetUnlimited ? wanted : Math.Min(wanted, Math.Min(own.Tokens, s_lagCeiling.Tokens));
             if (grow < wanted)
             {
                 LagRefusals++;
@@ -166,7 +231,8 @@ public static partial class GuestClock
                 return 0;
             }
 
-            s_lagTokens -= grow;
+            own.Tokens -= grow;
+            s_lagCeiling.Tokens -= grow;
             long reading = Live();
             if (reading > s_lagFloor)
             {
@@ -187,7 +253,8 @@ public static partial class GuestClock
     {
         double ms = 1000.0 / Stopwatch.Frequency;
         string state = LagClockEnabled ? "" : " (off: VITASHARP_LAG_CLOCK=0)";
-        return $"PERF lag clock: {LagTotalTicks * ms:F1} ms left out for guest threads behind their emulated CPU ({LagTicks * ms:F1} ms not given back yet), in {Volatile.Read(ref LagEvents)} steps; {Volatile.Read(ref LagRefusals)} asks cut by the budget{state}{Cpu.CpuCore.LagTop()}";
+        string budget = LagBudgetUnlimited ? "no budget" : LagBudgetShared ? "one budget for all threads" : "a budget per thread";
+        return $"PERF lag clock: {LagTotalTicks * ms:F1} ms left out for guest threads behind their emulated CPU ({LagTicks * ms:F1} ms not given back yet), in {Volatile.Read(ref LagEvents)} steps; {Volatile.Read(ref LagRefusals)} asks cut by the budget ({budget}, {LagBurstTicks * ms:F0} ms refilled at 1/{LagRefillDivisor} of real time){state}{Cpu.CpuCore.LagTop()}";
     }
 
     /// <summary>Tests: starts the lag accounting over (no time left out, a full budget).</summary>
@@ -201,8 +268,8 @@ public static partial class GuestClock
             Volatile.Write(ref s_lagGrewAt, 0);
             s_lagTotal = 0;
             Volatile.Write(ref s_lagFloor, long.MinValue);
-            s_lagTokens = LagBurstTicks;
-            s_lagRefilledAt = 0;
+            s_lagCeiling = LagBudget.Full(LagCeilingThreads);
+            s_lagShared = LagBudget.Full(1);
             LagEvents = 0;
             LagRefusals = 0;
         }
