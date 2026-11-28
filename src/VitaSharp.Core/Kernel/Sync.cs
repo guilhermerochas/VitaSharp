@@ -481,7 +481,7 @@ public static class Wait
                             // the delay's end: pulsed at its microsecond deadline by the host timer (the whole
                             // milliseconds of Monitor.Wait made DelayThreadCB(1000) last about 2 ms)
                             long hostEnd = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(left / GuestClock.Speed);
-                            bool armed = HostTimeoutTimer.Arm(self.WaitLock, hostEnd);
+                            bool armed = HostTimeoutTimer.Arm(self.WaitLock, hostEnd, precise: true);
                             Monitor.Wait(self.WaitLock, armed ? ms + 1 : ms);
                             if (armed)
                             {
@@ -492,6 +492,15 @@ public static class Wait
 
                     continue;
                 }
+                if (self != null && HostTimeoutTimer.PreciseDelays && !GuestClock.Turbo && !GuestClock.Frozen && !EmulationPause.IsPaused)
+                {
+                    // a host whose own sleeps end half a millisecond late (Windows): the delay waits on the thread's
+                    // lock with a precise deadline, which the shared timer thread ends on time (HostTimeoutTimer)
+                    PreciseDelaySlice(self, Math.Min(end, GuestClock.WaitTicks + slice));
+                    slept = true;
+                    continue;
+                }
+
                 // sleep in slices so a stop request is noticed; short delays really sleep instead of spinning a host core
                 GuestClock.WaitUntil(Math.Min(end, GuestClock.WaitTicks + slice), spin);
                 slept = true;
@@ -508,6 +517,31 @@ public static class Wait
         finally
         {
             blocked.Dispose();
+        }
+    }
+
+    /// <summary>One slice of a delay on a host with coarse sleeps: the thread waits on its own lock until the timer
+    /// thread pulses it at <paramref name="until"/> (guest clock ticks, converted at the clock's speed), with a
+    /// millisecond more as the fallback. A pulse for something else (a callback notification) only ends the slice
+    /// early: the delay's loop looks at the clock again.</summary>
+    private static void PreciseDelaySlice(GuestThread self, long until)
+    {
+        long left = until - GuestClock.WaitTicks;
+        if (left <= 0)
+        {
+            return;
+        }
+
+        long hostEnd = Stopwatch.GetTimestamp() + (long)(left / GuestClock.Speed);
+        int ms = (int)Math.Clamp(left * 1000.0 / Stopwatch.Frequency / GuestClock.Speed + 1, 1, 51);
+        lock (self.WaitLock)
+        {
+            bool armed = HostTimeoutTimer.Arm(self.WaitLock, hostEnd, precise: true);
+            Monitor.Wait(self.WaitLock, armed ? ms + 1 : ms);
+            if (armed)
+            {
+                HostTimeoutTimer.Disarm();
+            }
         }
     }
 }

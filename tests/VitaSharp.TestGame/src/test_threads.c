@@ -685,6 +685,34 @@ static void check_delay_lateness(const char *name, SceUInt delayUs)
                  WAKE_P99_LIMIT_US);
 }
 
+/*
+ * Four 1 ms delays in a row, as a mixer round of a pthread-embedded port does (its sem_destroy sleeps 1 ms per job
+ * semaphore): threadmgr ends each one on its microsecond timer, so the four cost about 4 ms of the 11 ms period.
+ * A host timer that fires half a millisecond late (Windows' high-resolution timer) made them 6 ms or more. The
+ * median of the rounds decides (a preemption on a busy host reaches only the slowest rounds).
+ */
+#define DELAY_ROUNDS 25
+#define DELAY_ROUND_SLACK_US 1000
+
+static void check_delay_round(void)
+{
+    SceUInt64 rounds[DELAY_ROUNDS];
+    for (int round = 0; round < DELAY_ROUNDS; round++)
+    {
+        SceUInt64 start = sceKernelGetProcessTimeWide();
+        for (int delay = 0; delay < 4; delay++)
+        {
+            sceKernelDelayThread(1000);
+        }
+        rounds[round] = sceKernelGetProcessTimeWide() - start;
+    }
+    SceUInt64 p50, p99, max;
+    percentiles(rounds, DELAY_ROUNDS, &p50, &p99, &max);
+    result_check(AREA, "delay_round_4x1ms", rounds[0] >= 4000 && p50 <= 4000 + DELAY_ROUND_SLACK_US,
+                 "%d rounds of 4 x 1000 us: p50 %llu us, max %llu us (limit p50 %d us)", DELAY_ROUNDS,
+                 (unsigned long long)p50, (unsigned long long)max, 4000 + DELAY_ROUND_SLACK_US);
+}
+
 void test_threads_run(void)
 {
     results_clear_area(AREA);
@@ -705,4 +733,5 @@ void test_threads_run(void)
     check_signal_wake("wake_latency_sema_polling", 1);
     check_delay_lateness("delay_late_500us", 500);
     check_delay_lateness("delay_late_1000us", 1000);
+    check_delay_round();
 }
