@@ -694,6 +694,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         }
 
         NoteHleEntry(Environment.TickCount64);
+        SplitAtHleEntry();
         WaitForWaker();
         Volatile.Write(ref _hleEntryCycles, OwnCycles);
         _hleSeq++; // odd while inside an HLE call (save states: a thread that returns meanwhile is seen)
@@ -803,6 +804,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             {
                 ContextReplaced = false;
                 _hleSeq++;
+                SplitAtHleReturn(hleFunction);
                 if (s_gapTraceFirst != 0)
                 {
                     GapTraceReturn(hleFunction);
@@ -840,6 +842,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         // The stub's next instruction is "bx lr": return directly.
         Arm.BxWritePc(s, s->R[14]);
         _hleSeq++;
+        SplitAtHleReturn(hleFunction);
         if (s_gapTraceFirst != 0)
         {
             GapTraceReturn(hleFunction);
@@ -1146,7 +1149,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         string coreWait = CoreWaitCount > 0
             ? $" core-waits={CoreWaitCount} ({CoreWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms, {CoreBusyWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms of them with every core taken, longest {LongestCoreWaitMicroseconds / 1000.0:F2} ms behind [{LongestCoreWaitHolders}])"
             : "";
-        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{coreWait}{bt}";
+        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{coreWait}{bt}";
     }
 
     public void RequestStop()
