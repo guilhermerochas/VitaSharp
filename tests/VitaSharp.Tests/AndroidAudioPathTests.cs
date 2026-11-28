@@ -394,6 +394,54 @@ public sealed partial class AndroidAudioPathTests : IDisposable
         Assert.Equal(0, HleHarness.Call(_audio, "sceAudioOutReleasePort", port));
     }
 
+    /// <summary>The guest is late by three bursts on the phone (Dead Space's mixer: 130 ms gaps): the device plays
+    /// silence only for what it lacked, never silence of ours: the stream receives no silent frame and the gap in what
+    /// the device played is exactly the time its queue did not cover (the re-buffer to the start threshold added a burst plus
+    /// a grain of silence to every dry spell).</summary>
+    [Fact]
+    public void AnUnderrunOnThePhoneAddsNoSilenceOfItsOwn()
+    {
+        const int Grain = 512;
+        const int Grains = 120;
+        int port = OpenPort(Bgm, Grain, 48000);
+        short[] tone = Tone(Grains * Grain, 48000, 1000, 750);
+        GuestGrains guest = new(this, port, Grain, tone);
+        for (int grain = 0; grain < Grains / 2; grain++)
+        {
+            guest.Output();
+        }
+
+        FakeAAudioStream sink = _device.Opened[^1];
+        long queued = sink.FramesWritten - sink.FramesRead;
+        _device.Run(3 * FakeAAudioDevice.BurstFrames);
+        while (!guest.Done)
+        {
+            guest.Output();
+        }
+
+        Assert.Equal(1, PortStream(port).Underruns);
+        Assert.Equal(tone.Length, sink.Written.Count);
+        PlayOut();
+        short[] played = Played();
+        int first = 0;
+        while (IsSilent(played, first))
+        {
+            first++;
+        }
+
+        int longest = 0;
+        int run = 0;
+        for (int frame = first; frame < played.Length / 2 && frame < first + tone.Length / 2; frame++)
+        {
+            run = IsSilent(played, frame) ? run + 1 : 0;
+            longest = Math.Max(longest, run);
+        }
+
+        // exactly the device time the queue did not cover
+        Assert.Equal(3 * FakeAAudioDevice.BurstFrames - queued, longest);
+        Assert.Equal(0, HleHarness.Call(_audio, "sceAudioOutReleasePort", port));
+    }
+
     /// <summary>A guest slower than the device (a grain every 1.25 grains of device time, an emulation at 80% speed):
     /// the stream runs dry again and again. Every dry burst the device counts is one underrun of the stream (none
     /// missed, none counted twice), the stream re-buffers after each, and every guest sample is still played in
@@ -467,7 +515,7 @@ public sealed partial class AndroidAudioPathTests : IDisposable
 
         // what the sink received
         int firstSoundFrame = sink.Written.FindIndex(sample => sample != 0) / 2;
-        long padFrames = (long)(stream.Policy.StartGrains - 1) * Grain;
+        long padFrames = BufferedPcmStream.RebufferAfterUnderrun ? (long)(stream.Policy.StartGrains - 1) * Grain : 0;
         Assert.Equal(1, sink.DrySpells);
         Assert.Equal(sink.DrySpells, underruns + idle);
         Assert.Equal(sink.Written.Count / 2, outputs * Grain + (underruns + idle) * padFrames);

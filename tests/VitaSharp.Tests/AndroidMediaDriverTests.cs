@@ -153,8 +153,43 @@ public sealed class AndroidMediaDriverTests : IDisposable
         Assert.Equal(5 * 256, sink.FramesWritten);
     }
 
+    /// <summary>A dry spell is one underrun and the late grain plays at once: no silence of ours before it (the
+    /// re-buffer to the start threshold made every dry spell a burst plus a grain longer, >= 43 ms on the phone).</summary>
     [Fact]
-    public void UnderrunIsCountedOnceAndRebuffersWithSilence()
+    public void UnderrunIsCountedOnceAndAddsNoSilence()
+    {
+        var sink = new FakeSink(48000, 192); // capacity 4, start 2
+        using var s = new BufferedPcmStream(_ => sink, 48000, 2, 256);
+        s.Submit(Grain(256));
+        s.Submit(Grain(256));
+        sink.ConsumeAll();
+        sink.XRuns += 3;
+        long before = sink.FramesWritten;
+        s.Submit(Grain(256));
+        Assert.Equal(1, s.Underruns);
+        Assert.Equal(before + 256, sink.FramesWritten);
+        Assert.All(sink.Data, v => Assert.Equal(1000, v));
+        s.Submit(Grain(256));
+        Assert.Equal(1, s.Underruns);
+    }
+
+    /// <summary>VITASHARP_AUDIO_REBUFFER=1 (A/B): the old OpenAL-style re-buffer with silence.</summary>
+    [Fact]
+    public void UnderrunRebuffersWithSilenceWhenAsked()
+    {
+        bool old = BufferedPcmStream.RebufferAfterUnderrun;
+        BufferedPcmStream.RebufferAfterUnderrun = true;
+        try
+        {
+            UnderrunRebuffersWithSilence();
+        }
+        finally
+        {
+            BufferedPcmStream.RebufferAfterUnderrun = old;
+        }
+    }
+
+    private void UnderrunRebuffersWithSilence()
     {
         var sink = new FakeSink(48000, 192); // capacity 4, start 2
         using var s = new BufferedPcmStream(_ => sink, 48000, 2, 256);
