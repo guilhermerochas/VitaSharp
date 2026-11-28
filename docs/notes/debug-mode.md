@@ -246,6 +246,15 @@ compiled) and `ready without an emulated core since start`; a thread line of the
 `core-waits=N (X ms, Y ms of them with every core taken, longest Z ms behind [the threads that held the cores])` and,
 in `longest-hle-gap=`, the interpreted cycles of the gap (of them in VFP short-vector mode).
 
+Where all of a thread's time went, also the stretches under the 300 us of a GAPTRACE line (`GuestThread.TimeSplit.cs`,
+always on, no allocation): a thread line of the F8 report and of the end-of-run dump has `time-split=[code n h/g/l, calls
+n h/g/l, waits n h/g/l (n host/guest/lag ms), core releases n]`: the guest code between two HLE calls, the HLE calls
+that do not wait in the scheduler and the ones that do (by their declared cost), each with how many there were, their
+host time, the guest time the clock moved over them and what the lag clock left out meanwhile (process-wide), and how
+many times the thread gave its core away. Every GAPTRACE line ends with `since-last-line=[...]`, the same split since
+the thread's previous GAPTRACE line: summed over a window it covers every stretch, the short ones too (Dead Space's
+first mixer round on the phone: ~11.5 ms of guest time, most of it in stretches no GAPTRACE line showed).
+
 ## Waiting for input / loading / busy (`[input-wait]`)
 
 `Input/InputWaitMonitor.cs` (detector: `Input/InputWaitDetector.cs`) tells from the run itself whether the game in
