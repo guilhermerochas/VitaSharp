@@ -97,17 +97,25 @@ public static class FrameLedger
     /// lookups on the caller's thread, and the levels handed to the cache's background writer (with the writer's own
     /// file time, which is not the GPU thread's).</summary>
     public static long AstcEncodedLevels, AstcEncodeTicks, AstcDiskIoTicks, AstcDiskWritesQueued, AstcDiskWriteTicks;
+    /// <summary>Provisional ASTC mode: levels uploaded uncompressed while the transcoder threads encode them (a
+    /// counter), and the memory of those uncompressed images and the levels queued for the transcoders now (gauges the
+    /// renderer and the transcoder write; the [hitch] line shows them next to texUpload).</summary>
+    public static long AstcProvisionalLevels, AstcProvisionalBytesNow, AstcQueuedLevelsNow;
     private static long s_hitchDiskFile, s_hitchDiskAhead;
     private static TexUploadDetail s_hitchTex;
 
     /// <summary>The texture-upload counters at one point (<see cref="AstcEncodedLevels"/> and the others).</summary>
-    internal readonly record struct TexUploadDetail(long EncodedLevels, long EncodeTicks, long DiskIoTicks, long WritesQueued, long WriteTicks)
+    internal readonly record struct TexUploadDetail(long EncodedLevels, long EncodeTicks, long DiskIoTicks, long WritesQueued, long WriteTicks,
+        long ProvisionalLevels = 0, long ProvisionalBytes = 0, long QueuedLevels = 0)
     {
         public static TexUploadDetail Now() => new(Interlocked.Read(ref AstcEncodedLevels), Interlocked.Read(ref AstcEncodeTicks),
-            Interlocked.Read(ref AstcDiskIoTicks), Interlocked.Read(ref AstcDiskWritesQueued), Interlocked.Read(ref AstcDiskWriteTicks));
+            Interlocked.Read(ref AstcDiskIoTicks), Interlocked.Read(ref AstcDiskWritesQueued), Interlocked.Read(ref AstcDiskWriteTicks),
+            Interlocked.Read(ref AstcProvisionalLevels), Volatile.Read(ref AstcProvisionalBytesNow), Volatile.Read(ref AstcQueuedLevelsNow));
 
+        /// <summary>The counters' change since <paramref name="earlier"/>; the gauges (provisional memory, queue) as now.</summary>
         public TexUploadDetail Since(TexUploadDetail earlier) => new(EncodedLevels - earlier.EncodedLevels, EncodeTicks - earlier.EncodeTicks,
-            DiskIoTicks - earlier.DiskIoTicks, WritesQueued - earlier.WritesQueued, WriteTicks - earlier.WriteTicks);
+            DiskIoTicks - earlier.DiskIoTicks, WritesQueued - earlier.WritesQueued, WriteTicks - earlier.WriteTicks,
+            ProvisionalLevels - earlier.ProvisionalLevels, ProvisionalBytes, QueuedLevels);
     }
     private static int s_hitchLogged;
 
@@ -235,7 +243,7 @@ public static class FrameLedger
     {
         double encodeMs = tex.EncodeTicks * 1000.0 / Stopwatch.Frequency;
         double diskMs = tex.DiskIoTicks * 1000.0 / Stopwatch.Frequency;
-        if (diskFileReads + diskReadAhead == 0 && tex.EncodedLevels == 0 && tex.WritesQueued == 0 && encodeMs < 1 && diskMs < 1)
+        if (diskFileReads + diskReadAhead == 0 && tex.EncodedLevels == 0 && tex.WritesQueued == 0 && tex.ProvisionalLevels == 0 && encodeMs < 1 && diskMs < 1)
         {
             return;
         }
@@ -246,6 +254,11 @@ public static class FrameLedger
         if (tex.WritesQueued > 0)
         {
             sb.Append(inv, $", {tex.WritesQueued} levels queued for the disk cache writer (its file writes {tex.WriteTicks * 1000.0 / Stopwatch.Frequency:F0} ms, off the GPU thread)");
+        }
+
+        if (tex.ProvisionalLevels > 0)
+        {
+            sb.Append(inv, $", {tex.ProvisionalLevels} levels shown uncompressed while the transcoder threads encode them ({tex.QueuedLevels} levels queued, {tex.ProvisionalBytes >> 20} MB of uncompressed images)");
         }
 
         sb.Append(inv, $", decode and staging copy {Math.Max(uploadMs - encodeMs - diskMs, 0):F0} ms)");

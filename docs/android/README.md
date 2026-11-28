@@ -273,6 +273,22 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   boot step nice 10 (Android's `THREAD_PRIORITY_BACKGROUND`), spare shader workers, the shader prewarm and the texture
   transcoders nice 5. Under the Linux scheduler a nice-0 guest thread sharing a core with a nice-5 one gets ~75% of
   it, with a nice-10 one ~90%. `VITASHARP_BG_NICE=0` in `config/env.txt` keeps them at nice 0 (A/B).
+- **ASTC encodes never block the GPU worker: the provisional mode** (default since 28/11/2026,
+  `VITASHARP_ASTC_ASYNC=provisional`): before an ASTC upload the renderer probes the levels (memory, disk read-ahead,
+  disk index; nothing is encoded). Levels that are in no cache go to the texture transcoder threads (below) and the
+  texture is uploaded uncompressed meanwhile: the RGBA8 CPU decode of the same BC/PVRTC data, the exact picture (ASTC
+  is the lossy one). When its levels are done the texture is uploaded again as ASTC from memory, into a new image
+  (the RGBA8 one is freed after the frames in flight), at most 8 MB of source data per frame. Bounded memory: the
+  uncompressed images in use stay under `VITASHARP_ASTC_PROVISIONAL_MB` (default 64) and the queued source data under
+  32 MB; over either limit the texture is encoded on the GPU worker as before (counted in `PERF texcache`, a warning
+  once). New contents written by the game during an encode are a new key (content-addressed): the old result can never
+  replace them. The `[hitch]` texUpload split says how many levels were shown uncompressed, how many are queued and the
+  uncompressed memory. Measured cause: Killzone Mercenary walking on the Redmi Note 14, `[hitch]` lines of 243 ms
+  (ASTC encode 112 ms for 20 levels on the GPU thread) and 128 ms (72 ms for 2 levels). `=0` is the A/B switch (the
+  old behaviour). References: yuzu (and its Android forks) offer "ASTC decoding: CPU asynchronously", which decodes
+  in the background and shows the texture only when it is done (wrong contents meanwhile); Dolphin's hybrid
+  ubershaders draw with a slower but correct path while the fast one is built. VitaSharp does the same as the latter
+  for textures: the slower correct path is the uncompressed image, never a wrong picture.
 - **ASTC encodes off the GPU worker** (`AstcTranscoder.Mode`, `VITASHARP_ASTC_ASYNC=0|wait|placeholder`): the first
   session of Uncharted spent 37 s encoding BC/PVRTC levels on the GPU worker (frames with 1-2 s of `texUpload`), plus
   the encode's .NET thread-pool threads, which were never placed and ran on every core. With `wait` (opt-in, NOT the
@@ -280,7 +296,7 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
   default 2 on 8 cores; registered as background threads: slow cores only, nice 5) in jobs of 4 block rows, and the
   GPU worker waits for the whole level, so every draw samples the exact texture, as on the console; while it waits it
   runs queued row jobs itself (`VITASHARP_ASTC_HELP=0`: it only waits), so it is never idle. `=0` (the default on every
-  platform, Android included) encodes on
+  platform until the provisional mode above) encodes on
   the GPU worker as before; `=placeholder` (opt-in, not the console's behaviour) does not wait:
   the texture shows a coarse placeholder (each 4x4 block's mean colour as an ASTC void-extent block, `BcBlockMeans`)
   and is uploaded again once its levels are done. **Why `wait` is not the Android default:** the cold series on the Redmi

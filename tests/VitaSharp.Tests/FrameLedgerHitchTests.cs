@@ -129,6 +129,24 @@ public sealed class FrameLedgerHitchTests
             + "200 levels queued for the disk cache writer (its file writes 9000 ms, off the GPU thread), decode and staging copy 350 ms)", line);
     }
 
+    /// <summary>Provisional ASTC mode: the hitch says how many levels were shown uncompressed while the transcoder
+    /// threads encode them, how many are queued and the memory of the uncompressed images (the queue state a capture
+    /// needs to tell a backlog of encodes from a GPU-thread stall).</summary>
+    [Fact]
+    public void ProvisionalTexturesAreCountedInTheUploadSplit()
+    {
+        long[] last = new long[(int)FrameLedger.Cat.Count];
+        long[] totals = new long[(int)FrameLedger.Cat.Count];
+        totals[(int)FrameLedger.Cat.TextureUpload] = Ms(12);
+        var tex = new FrameLedger.TexUploadDetail(0, 0, 0, 0, 0, ProvisionalLevels: 20, ProvisionalBytes: 6L << 20, QueuedLevels: 14);
+
+        string? line = FrameLedger.HitchLine(3785, 140, totals, last, 0, 0, 49, tex);
+
+        Assert.NotNull(line);
+        Assert.Contains("20 levels shown uncompressed while the transcoder threads encode them (14 levels queued, 6 MB of uncompressed images)", line);
+        Assert.Contains("ASTC encode 0 ms for 0 levels", line);
+    }
+
     [Fact]
     public void AnUploadWithoutTranscodingHasNoStageSplit()
     {

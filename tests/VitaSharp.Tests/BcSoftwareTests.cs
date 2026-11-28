@@ -15,7 +15,7 @@ namespace VitaSharp.Tests;
 /// </summary>
 // AstcTranscoder is process-wide (its disk cache and counters): the tests that reset it run on their own, not beside
 // renderers that transcode (a parallel replay counted its encodes into TranscodedLevelsAreReadBackFromTheDiskCache)
-[Collection("AstcTranscoder")]
+[Collection("guest")] // AstcTranscoder is process-wide: never beside the renderer tests that transcode (they are in "guest" too)
 public sealed class BcSoftwareTests
 {
     private const ushort Red565 = 0xF800;

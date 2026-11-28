@@ -612,6 +612,11 @@ static class ReplayGpu
             // --loop=N: the dump played N times in a row (a longer steady state for profiling the GPU worker); the later
             // passes keep the renderer's state and write the recorded guest memory again before each command, as the first
             var st = new GpuDumpPlayStats();
+            // per presented frame: the replay thread's time (it is the renderer's GPU thread) and its texture uploads
+            var frameClock = Stopwatch.StartNew();
+            long lastFrameTicks = 0, lastUploadTicks = 0, slowestAt = 0, slowestUploadAt = 0;
+            double slowestMs = 0, slowestUploadMs = 0;
+            var frameMs = new List<double>();
             for (int pass = 0; pass < s.Loops; pass++)
             {
                 using GpuDumpReader? again = pass == 0 ? null : new GpuDumpReader(path);
@@ -654,6 +659,24 @@ static class ReplayGpu
                 },
                 presented: frameDraws =>
             {
+                long nowTicks = frameClock.ElapsedTicks, uploadTicks = renderer.TextureUploadTicks;
+                double thisMs = (nowTicks - lastFrameTicks) * 1000.0 / Stopwatch.Frequency;
+                double uploadMs = (uploadTicks - lastUploadTicks) * 1000.0 / Stopwatch.Frequency;
+                lastFrameTicks = nowTicks;
+                lastUploadTicks = uploadTicks;
+                frameMs.Add(thisMs);
+                if (thisMs > slowestMs)
+                {
+                    slowestMs = thisMs;
+                    slowestAt = renderer.PresentCount;
+                }
+
+                if (uploadMs > slowestUploadMs)
+                {
+                    slowestUploadMs = uploadMs;
+                    slowestUploadAt = renderer.PresentCount;
+                }
+
                 if (s.Speed > 0)
                 {
                     // recorded pace: present N at its recorded time (relative to the first present)
@@ -680,6 +703,15 @@ static class ReplayGpu
             EndTrace(); // a trace still open (the dump ends inside the traced scene)
             // retire every frame in flight: the last dumps are written when their frame completes
             renderer.Execute(new FinishCommand());
+            if (frameMs.Count > 1)
+            {
+                // the first present carries the dump's whole initial state (every texture uploaded at once): reported apart
+                double[] later = [.. frameMs.Skip(1).Order()];
+                Log.Info(FormattableString.Invariant($"[replay] frame times on the replay (GPU) thread: first present {frameMs[0]:F0} ms, then median {later[later.Length / 2]:F1} ms, p99 {later[(int)(later.Length * 0.99)]:F1} ms, slowest {slowestMs:F0} ms (present {slowestAt}); texture uploads {renderer.TextureUploadTicks * 1000.0 / Stopwatch.Frequency:F0} ms in all, at most {slowestUploadMs:F0} ms in one frame (present {slowestUploadAt})"));
+                Log.Info(renderer.TextureCacheReport());
+                Log.Info(AstcTranscoder.Summary());
+            }
+
             if (limit != null)
             {
                 Log.Info($"[replay] present #{s.LimitFrame}: executed {Math.Min(limit.Draws, s.DrawLimit)} of {limit.Draws} draws behind it (--draw-limit: {st.Skipped} skipped)");

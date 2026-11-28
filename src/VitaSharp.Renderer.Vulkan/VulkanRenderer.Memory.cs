@@ -206,6 +206,7 @@ public sealed unsafe partial class VulkanRenderer
     private void ReleaseTexture(TexKey key, Texture t, bool now)
     {
         _textures.Remove(key);
+        ForgetProvisional(t);
         _evTextures++;
         _evTextureBytes += (long)t.Mem.Size;
         Release(() =>
@@ -407,7 +408,8 @@ public sealed unsafe partial class VulkanRenderer
             _evOverlap++;
             Texture t = _textures[k];
             // streaming games bring such textures back: the image is kept for its content (VulkanRenderer.TexContentCache.cs)
-            if (s_contentCacheOn && t.Hash != 0 && t.DataSize <= ContentCacheMaxTexture) // Hash: what the image holds (0 when unknown)
+            // a provisional image is not kept: its content is the uncompressed stand-in, not the texture's final image
+            if (s_contentCacheOn && t.Hash != 0 && t.ProvisionalBytes == 0 && t.DataSize <= ContentCacheMaxTexture) // Hash: what the image holds (0 when unknown)
             {
                 _textures.Remove(k);
                 _evTextures++;

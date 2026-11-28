@@ -33,6 +33,11 @@ public sealed unsafe partial class VulkanRenderer
         public ulong[]? AstcPending;
         /// <summary>Upload the same contents again: the placeholders' encodes are ready.</summary>
         public bool AstcRefine;
+        /// <summary>The format <see cref="Image"/> was created with (Undefined until the first upload decided it).</summary>
+        public Format ImageFormat;
+        /// <summary>Provisional mode: RGBA8 bytes of the uncompressed image shown while the ASTC encode of its levels
+        /// (<see cref="AstcPending"/>) runs; 0 when the image holds the final format.</summary>
+        public long ProvisionalBytes;
     }
 
     /// <summary>The id the texture cache keeps for data at <paramref name="addr"/> read now (see <see cref="Texture.SpaceId"/>).</summary>
@@ -72,7 +77,7 @@ public sealed unsafe partial class VulkanRenderer
         return $"PERF texcache ({DirtyPages.Mode switch { "0" => "dirty tracking off", "verify" => "verify", _ => "dirty tracking" }}): " +
                $"{_texChecks / frames:F1} checks/frame, {_texSkipped / frames:F1} clean (skipped), {_texHashed / frames:F1} hashed " +
                $"({_texHashedBytes / frames / 1024:F0} KB/frame, {_texHashTicks / f / frames:F3} ms/frame), {_texUploads / frames:F2} uploads/frame ({_texUploadTicks / f / frames:F3} ms/frame, {_texUploadRepeats / frames:F2} of contents uploaded before), content cache {_texContentHits / frames:F2} images taken back/frame ({_contentCache.Count} kept, {_contentCacheBytes >> 20} MB), " +
-               $"sweep {_sweepTicks / f / frames:F3} ms/frame" + (_texAstcRefines > 0 ? $", {_texAstcRefines} uploaded again once their background ASTC encode was ready" : "") + (DirtyPages.Verify ? $", MISSED {_texMissed}" : "")
+               $"sweep {_sweepTicks / f / frames:F3} ms/frame" + (_texAstcRefines > 0 ? $", {_texAstcRefines} uploaded again once their background ASTC encode was ready" : "") + AstcProvisionalReport() + (DirtyPages.Verify ? $", MISSED {_texMissed}" : "")
                + (_options.InspectTextures ? $"; test inspection {_inspectTicks / f / frames:F3} ms/frame ({_inspectDone} inspected, {_inspectDuplicate} repeated contents skipped, {_inspectDeferred} over the frame budget: {_inspectBackground} inspected in the background, {_inspectStale} changed before their turn, {_inspectQueue.Count} still queued)" : "");
     }
 
@@ -938,7 +943,7 @@ public sealed unsafe partial class VulkanRenderer
 
         _textures.TryGetValue(key, out Texture? tex);
         _texSrcTex = tex;
-        if (tex?.AstcPending is { } pendingLevels && AstcTranscoder.Settled(pendingLevels))
+        if (tex?.AstcPending is { } pendingLevels && AstcTranscoder.Settled(pendingLevels) && TakeAstcRefineBudget(tex.DataSize))
         {
             // the background ASTC encodes of its placeholder levels are done: upload the texture again, now from
             // the transcoder's memory cache
@@ -1037,6 +1042,7 @@ public sealed unsafe partial class VulkanRenderer
         // (AstcTranscoder), else decoded on the CPU into RGBA8; PVRTC (always decoded on the CPU) likewise on such GPUs
         // (desktop GPUs keep their RGBA8 PVRTC, as before)
         TexBase baseFormat = GxmFormats.BaseOf(gxmTextureDesc.Format);
+        TexFormatInfo sourceInfo = info;
         AstcChannels? astc = null;
         if (!_core.TextureCompressionBC && ((info.Compressed && info.Convert == TexConvert.None) || info.Convert == TexConvert.Pvrtc))
         {
@@ -1058,6 +1064,30 @@ public sealed unsafe partial class VulkanRenderer
                 };
             }
         }
+
+        // the provisional mode (default): levels whose ASTC encode is not ready are encoded by the transcoder threads
+        // while the texture shows the same data uncompressed (the RGBA8 path above), so the GPU thread never waits for
+        // an encode; contents the content cache already holds need no upload, so no probe either
+        ulong[]? provisional = null;
+        long provisionalBytes = 0;
+        if (astc != null && AstcTranscoder.Mode == AstcMode.Provisional
+            && !(s_contentCacheOn && hash != 0 && !(tex?.AstcRefine ?? false) && _contentCache.ContainsKey(ContentKeyOf(key, hash))))
+        {
+            provisionalBytes = ProvisionalBytesOf(layout, lodMin, mips, faces);
+            provisional = ProbeAstcLevels(gxmTextureDesc, info, layout, mips, faces, lodMin, provisionalBytes);
+            if (provisional != null)
+            {
+                astc = null;
+                info = sourceInfo.Convert == TexConvert.None
+                    ? sourceInfo with
+                    {
+                        Format = BcSoftware.FormatFor(baseFormat),
+                        Convert = TexConvert.BcSoftware
+                    }
+                    : sourceInfo;
+            }
+        }
+
         Format format = info.Format;
         // texture gamma: the colour channels are sRGB-encoded and must be linearised when sampled
         if (gamma && Formats.Srgb(format) is var srgb && srgb != format && _core.SupportsSampled(srgb))
@@ -1089,7 +1119,13 @@ public sealed unsafe partial class VulkanRenderer
         bool fromCache = false;
         if (s_contentCacheOn && earlier == null && hash != 0 && !(tex?.AstcRefine ?? false))
         {
-            ulong oldHash = tex?.Hash ?? 0; // what the current image holds (a forced re-check does not change that)
+            // what the current image holds (a forced re-check does not change that); a provisional image is never kept
+            ulong oldHash = tex is { ProvisionalBytes: 0 } ? tex.Hash : 0;
+            if (tex != null && oldHash == 0)
+            {
+                ForgetProvisional(tex);
+            }
+
             if (TakeCachedContent(key, hash) is { } cached)
             {
                 if (tex == null)
@@ -1106,6 +1142,8 @@ public sealed unsafe partial class VulkanRenderer
                 }
 
                 (tex.Image, tex.View, tex.Mem) = cached;
+                tex.ImageFormat = format; // the kept images are never provisional: the final format of this key
+                tex.AstcPending = null;
                 tex.Changes++;
                 fromCache = true;
                 BumpTexEpoch(0); // the texture's view changed
@@ -1116,6 +1154,7 @@ public sealed unsafe partial class VulkanRenderer
                 // goes into a new image
                 KeepContent(key, oldHash, tex.Image, tex.View, tex.Mem, total, tex.SpaceId);
                 (tex.Image, tex.View, tex.Mem) = NewTextureImage();
+                tex.ImageFormat = format;
                 tex.Changes++;
                 BumpTexEpoch(0);
             }
@@ -1131,6 +1170,7 @@ public sealed unsafe partial class VulkanRenderer
             EvictOverlappingTextures(addr, total);
             tex = new Texture();
             (tex.Image, tex.View, tex.Mem) = NewTextureImage();
+            tex.ImageFormat = format;
             _textures[key] = tex;
             _texSrcTex = tex;
             _fNewTextures++;
@@ -1139,6 +1179,25 @@ public sealed unsafe partial class VulkanRenderer
                 DbgTextureFormat(gxmTextureDesc, w, h);
             }
         }
+        if (!fromCache)
+        {
+            // provisional RGBA8 <-> ASTC: another image; then this upload's provisional memory is counted
+            ReplaceTextureImageFormat(tex, format, NewTextureImage);
+            if (provisional != null)
+            {
+                ForgetProvisional(tex);
+                tex.ProvisionalBytes = provisionalBytes;
+                _astcProvisionalBytes += provisionalBytes;
+                _texAstcProvisional++;
+                Interlocked.Add(ref FrameLedger.AstcProvisionalLevels, provisional.Length);
+                Volatile.Write(ref FrameLedger.AstcProvisionalBytesNow, _astcProvisionalBytes);
+            }
+            else
+            {
+                ForgetProvisional(tex);
+            }
+        }
+
         tex.Hash = hash;
         tex.Stamp = DirtyPages.Epoch;
         tex.ForceCheck = false;
@@ -1177,7 +1236,8 @@ public sealed unsafe partial class VulkanRenderer
             }
             finally
             {
-                tex.AstcPending = AstcTranscoder.EndPlaceholders();
+                ulong[]? placeholders = AstcTranscoder.EndPlaceholders();
+                tex.AstcPending = provisional ?? placeholders;
             }
 
             ProfMark(ProfPhase.TexMemUpload);
@@ -1750,6 +1810,8 @@ public sealed unsafe partial class VulkanRenderer
     private void DestroyTextures()
     {
         FlushContentCache(now: true);
+        _astcProvisionalBytes = 0;
+        Volatile.Write(ref FrameLedger.AstcProvisionalBytesNow, 0);
         foreach (Texture t in _textures.Values)
         {
             _vk.DestroyImageView(_dev, t.View, null);

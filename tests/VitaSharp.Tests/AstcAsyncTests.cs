@@ -4,9 +4,6 @@ using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
-[CollectionDefinition("AstcTranscoder", DisableParallelization = true)]
-public sealed class AstcTranscoderCollection;
-
 /// <summary>
 /// Where the ASTC transcoder encodes a BC/PVRTC level that is in no cache (Renderer.Vulkan AstcTranscoder.Mode). The
 /// first session of a game on a phone spent 37 s of encodes on the GPU worker (frames with 1-2 s of texUpload), with
@@ -16,7 +13,7 @@ public sealed class AstcTranscoderCollection;
 /// indexed disk cache. The order between the GPU thread and the transcoder threads is forced with
 /// <c>AstcTranscoder.TestGate</c>, never with the clock.
 /// </summary>
-[Collection("AstcTranscoder")]
+[Collection("guest")] // AstcTranscoder is process-wide: never beside the renderer tests that transcode (they are in "guest" too)
 public sealed class AstcAsyncTests : IDisposable
 {
     private static readonly TimeSpan s_wait = TimeSpan.FromSeconds(60);
@@ -180,10 +177,124 @@ public sealed class AstcAsyncTests : IDisposable
     }
 
     [Fact]
-    public void TheDefaultModeEncodesOnTheGpuThreadOnEveryPlatform()
+    public void TheDefaultModeIsTheProvisionalOneOnEveryPlatform()
     {
-        // Android included: the transcoder threads (Wait) were measured slower than the GPU worker on the phone
-        Assert.Equal(AstcMode.GpuThread, AstcTranscoder.DefaultMode);
+        // the GPU thread neither encodes nor waits (Wait was slower than the GPU worker on the phone because it waited)
+        Assert.Equal(AstcMode.Provisional, AstcTranscoder.DefaultMode);
+    }
+
+    // ---------------------------------------------------------------- provisional mode (default): probes
+
+    private static ulong[]? Probe(TexBase texBase, byte[] blocks, uint w, uint h, out bool queueFull)
+    {
+        AstcTranscoder.BeginProbe();
+        using (Texels probed = AstcTranscoder.FromBc(texBase, blocks, w, h, AstcTranscoder.ChannelsFor(texBase, false)!.Value))
+        {
+            Assert.Equal(0, probed.Length); // a probe never returns the level
+        }
+
+        return AstcTranscoder.EndProbe(out queueFull);
+    }
+
+    /// <summary>A probe encodes nothing on the calling thread: the missing level is queued (once, also when probed
+    /// again while in flight) and settles when the transcoders are done; then the upload takes it from memory, the
+    /// same blocks as the synchronous encode.</summary>
+    [Fact]
+    public void AProbeQueuesTheMissingLevelAndNeverEncodesOnTheCaller()
+    {
+        AstcTranscoder.Mode = AstcMode.Provisional;
+        byte[] blocks = Bc1Blocks(128, 64, 11);
+        AstcTranscoder.TestGate = new ManualResetEventSlim(false);
+        ulong[]? missing = Probe(TexBase.UBC1, blocks, 128, 64, out bool full);
+        Assert.False(full);
+        Assert.NotNull(missing);
+        Assert.Single(missing);
+        Assert.Equal(0, AstcTranscoder.Encoded);
+        Assert.Equal(1, AstcTranscoder.PendingJobs);
+        Assert.False(AstcTranscoder.Settled(missing));
+        Assert.Equal(missing, Probe(TexBase.UBC1, blocks, 128, 64, out _)); // in flight: the same key, no second job
+        Assert.Equal(1, AstcTranscoder.PendingJobs);
+
+        AstcTranscoder.TestGate.Set();
+        Assert.True(AstcTranscoder.WaitIdle(s_wait));
+        Assert.True(AstcTranscoder.Settled(missing));
+        Assert.Null(Probe(TexBase.UBC1, blocks, 128, 64, out _)); // ready now
+        Assert.Equal(Reference(TexBase.UBC1, blocks, 128, 64, AstcChannels.Rgba), Upload(TexBase.UBC1, blocks, 128, 64, out _));
+        Assert.Equal(1, AstcTranscoder.Encoded);
+        Assert.Equal(1, AstcTranscoder.BackgroundEncoded);
+    }
+
+    /// <summary>Outside a probe the provisional mode encodes on the calling thread (the paths that upload once and
+    /// never again: the renderer only probes the uploads it can redo).</summary>
+    [Fact]
+    public void OutsideAProbeTheProvisionalModeEncodesOnTheCaller()
+    {
+        AstcTranscoder.Mode = AstcMode.Provisional;
+        byte[] blocks = Bc1Blocks(64, 64, 12);
+        AstcTranscoder.TestGate = new ManualResetEventSlim(false);
+        Assert.Equal(Reference(TexBase.UBC1, blocks, 64, 64, AstcChannels.Rgba), Upload(TexBase.UBC1, blocks, 64, 64, out ulong[]? none));
+        Assert.Null(none);
+        Assert.Equal(1, AstcTranscoder.Encoded);
+        Assert.Equal(0, AstcTranscoder.BackgroundEncoded);
+    }
+
+    /// <summary>The queue is bounded: once its source bytes would pass the limit a probe queues nothing more and says
+    /// so (the renderer encodes that texture on its thread); a level already in flight is still reported.</summary>
+    [Fact]
+    public void AFullQueueTakesNoMoreLevels()
+    {
+        AstcTranscoder.Mode = AstcMode.Provisional;
+        long limit = AstcTranscoder.QueuedSourceLimit;
+        try
+        {
+            byte[] first = Bc1Blocks(64, 64, 13), second = Bc1Blocks(64, 64, 14);
+            AstcTranscoder.QueuedSourceLimit = first.Length; // room for one level
+            AstcTranscoder.TestGate = new ManualResetEventSlim(false);
+            Assert.NotNull(Probe(TexBase.UBC1, first, 64, 64, out bool full));
+            Assert.False(full);
+            Assert.Equal(first.Length, AstcTranscoder.QueuedSourceBytes);
+            Assert.Null(Probe(TexBase.UBC1, second, 64, 64, out full));
+            Assert.True(full);
+            Assert.Equal(1, AstcTranscoder.PendingJobs);
+            Assert.NotNull(Probe(TexBase.UBC1, first, 64, 64, out full));
+            Assert.False(full);
+            AstcTranscoder.TestGate.Set();
+            Assert.True(AstcTranscoder.WaitIdle(s_wait));
+            Assert.Equal(0, AstcTranscoder.QueuedSourceBytes);
+        }
+        finally
+        {
+            AstcTranscoder.QueuedSourceLimit = limit;
+        }
+    }
+
+    /// <summary>Finished levels whose texture never comes back (released before its refine) do not pile up: the ones
+    /// kept for an upload stay within the memory budget, oldest dropped first.</summary>
+    [Fact]
+    public void FinishedLevelsKeptForTheirTextureStayWithinTheBudget()
+    {
+        AstcTranscoder.Mode = AstcMode.Provisional;
+        long budget = AstcTranscoder.MemoryBudget;
+        try
+        {
+            const int Side = 128;
+            int levelBytes = Side / 4 * (Side / 4) * AstcEncoder.BlockBytes;
+            AstcTranscoder.MemoryBudget = levelBytes * 3L;
+            for (int i = 0; i < 8; i++)
+            {
+                Assert.NotNull(Probe(TexBase.UBC1, Bc1Blocks(Side, Side, 100 + i), Side, Side, out _));
+            }
+
+            Assert.True(AstcTranscoder.WaitIdle(s_wait));
+            Assert.Equal(8, AstcTranscoder.BackgroundEncoded);
+            Assert.InRange(AstcTranscoder.ReadyLevels, 1, 3);
+            // the newest is still there for its texture
+            Assert.Null(Probe(TexBase.UBC1, Bc1Blocks(Side, Side, 107), Side, Side, out _));
+        }
+        finally
+        {
+            AstcTranscoder.MemoryBudget = budget;
+        }
     }
 
     [Fact]

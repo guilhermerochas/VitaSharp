@@ -47,6 +47,12 @@ public static class AstcTranscoder
     /// uploads a coarse placeholder (one colour per 4x4 block, <see cref="BcBlockMeans"/>) and the texture is uploaded
     /// again once the transcoder threads are done (<see cref="BeginPlaceholders"/>, <see cref="Settled"/>). Only the
     /// uploads inside a <see cref="BeginPlaceholders"/> scope get placeholders; elsewhere it waits.</item>
+    /// <item><see cref="AstcMode.Provisional"/> (default, =provisional): the GPU thread does not wait and shows the exact
+    /// texture: the renderer probes the levels first (<see cref="BeginProbe"/>: memory, read-ahead and disk index only,
+    /// nothing is encoded), queues the missing ones for the transcoder threads and uploads the texture uncompressed
+    /// (RGBA8, the CPU decode of the same BC/PVRTC data) until they are ready (<see cref="Settled"/>); then it is
+    /// uploaded again as ASTC from memory. Outside a probe it encodes on the calling thread, as
+    /// <see cref="AstcMode.GpuThread"/>.</item>
     /// </list>
     /// </summary>
     public static AstcMode Mode = ParseMode(Environment.GetEnvironmentVariable(EnvVars.AstcAsync)) ?? DefaultMode;
@@ -65,6 +71,14 @@ public static class AstcTranscoder
     private static readonly LinkedList<(ulong Key, byte[] Data)> s_lru = new();
     private static long s_bytes;
     public static long Encoded, EncodedTexels, EncodeTicks, MemoryHits, DiskHits, Placeholders, BackgroundEncoded, GpuThreadWaitTicks, GpuThreadJobs;
+    /// <summary>Provisional mode: levels a probe found in no cache and queued for the transcoder threads (their texture
+    /// is shown uncompressed meanwhile), and levels a probe found ready.</summary>
+    public static long ProbeMisses, ProbeHits;
+    /// <summary>Source bytes of the levels queued or being encoded (copies of the guest data).</summary>
+    public static long QueuedSourceBytes;
+    /// <summary>A probe queues no more levels once <see cref="QueuedSourceBytes"/> would pass this: the texture is encoded
+    /// on the GPU thread as before, so the queue and its memory stay bounded.</summary>
+    public static long QueuedSourceLimit = 32L << 20;
 
     // transcoder threads: queued row jobs, the levels in flight, finished levels a placeholder upload has not taken
     private static readonly Queue<(LevelWork Work, int FirstRow, int Rows)> s_jobs = new();
@@ -76,6 +90,12 @@ public static class AstcTranscoder
     private static int s_started;
 
     [ThreadStatic] private static List<ulong>? s_threadPlaceholders;
+    [ThreadStatic] private static List<ulong>? s_threadProbeMisses;
+    [ThreadStatic] private static bool s_threadProbing, s_threadProbeFull;
+    // finished levels not taken by an upload yet, oldest first: bounded by the memory budget (a texture released before
+    // its refine never takes its level, which stays in the LRU and on disk)
+    private static readonly Queue<ulong> s_readyOrder = new();
+    private static long s_readyBytes;
 
     /// <summary>Tests: when set, the transcoder threads wait for it before each job.</summary>
     internal static ManualResetEventSlim? TestGate { get; set; }
@@ -117,15 +137,19 @@ public static class AstcTranscoder
         }
     }
 
-    /// <summary>The mode when VITASHARP_ASTC_ASYNC is not set. GpuThread on every platform: on the phone (Redmi Note 14)
-    /// the Wait mode did not help (the transcoders on the A55 cores are slower than the GPU worker on an A76).</summary>
-    public const AstcMode DefaultMode = AstcMode.GpuThread;
+    /// <summary>The mode when VITASHARP_ASTC_ASYNC is not set: Provisional on every platform (only GPUs without BCn
+    /// transcode at all). The Wait mode did not help on the phone (Redmi Note 14: the transcoders on the A55 cores are
+    /// slower than the GPU worker on an A76, and the GPU thread waited for them); in the provisional mode nothing waits
+    /// for them, the uncompressed texture is shown until they are done (Killzone walking: 72-112 ms of encodes on the
+    /// GPU thread in one [hitch]).</summary>
+    public const AstcMode DefaultMode = AstcMode.Provisional;
 
     private static AstcMode? ParseMode(string? value) => value?.Trim().ToLowerInvariant() switch
     {
         "0" or "off" or "false" or "no" or "gpu" => AstcMode.GpuThread,
         "1" or "on" or "true" or "yes" or "wait" => AstcMode.Wait,
         "placeholder" => AstcMode.Placeholder,
+        "provisional" or "rgba8" => AstcMode.Provisional,
         _ => null,
     };
 
@@ -148,6 +172,77 @@ public static class AstcTranscoder
         List<ulong>? list = s_threadPlaceholders;
         s_threadPlaceholders = null;
         return list is { Count: > 0 } ? list.ToArray() : null;
+    }
+
+    /// <summary>
+    /// Starts a probe on the calling thread (provisional mode, one texture): until <see cref="EndProbe"/>,
+    /// <see cref="FromBc"/>/<see cref="FromPvrtc"/> encode nothing; a level found in memory, the read-ahead or the disk
+    /// index (or known to fail) counts as ready, any other is queued for the transcoder threads and recorded. The texels
+    /// a probe returns are empty: the caller only uses <see cref="EndProbe"/>'s answer.
+    /// </summary>
+    public static void BeginProbe()
+    {
+        (s_threadProbeMisses ??= new List<ulong>()).Clear();
+        s_threadProbing = true;
+        s_threadProbeFull = false;
+    }
+
+    /// <summary>Ends the probe: the keys of the levels that are not ready (queued or in flight), null when every level
+    /// can be uploaded as ASTC now. <paramref name="queueFull"/>: a level was not queued because
+    /// <see cref="QueuedSourceLimit"/> was reached (the caller encodes on its thread instead).</summary>
+    public static ulong[]? EndProbe(out bool queueFull)
+    {
+        s_threadProbing = false;
+        queueFull = s_threadProbeFull;
+        List<ulong>? list = s_threadProbeMisses;
+        return list is { Count: > 0 } ? list.ToArray() : null;
+    }
+
+    /// <summary>One level of a probe (see <see cref="BeginProbe"/>).</summary>
+    private static Texels Probe(ulong key, ulong tag, uint w, uint h, AstcChannels channels, ReadOnlySpan<byte> source, TexBase texBase, bool twoBpp, bool ii, int length)
+    {
+        bool ready;
+        bool inFlight;
+        lock (s_lock)
+        {
+            inFlight = s_inFlight.ContainsKey(key);
+            ready = !inFlight && (s_ready.ContainsKey(key) || s_map.ContainsKey(key) || s_failed.Contains(key));
+        }
+
+        if (!ready && !inFlight && Disk is { } disk)
+        {
+            bool? onDisk = disk.Contains(key);
+            if (disk.IsPreloaded(key) || onDisk == true)
+            {
+                ready = true;
+            }
+            else if (onDisk == null && disk.TryGet(key, tag, length) is { } cached)
+            {
+                // no index yet: the direct lookup the upload would have made, kept in memory for it
+                Remember(key, cached);
+                lock (s_lock)
+                {
+                    ready = s_map.ContainsKey(key);
+                }
+            }
+        }
+
+        if (ready)
+        {
+            Interlocked.Increment(ref ProbeHits);
+            return Texels.Wrap([]);
+        }
+
+        if (!inFlight && Interlocked.Read(ref QueuedSourceBytes) + source.Length > QueuedSourceLimit)
+        {
+            s_threadProbeFull = true;
+            return Texels.Wrap([]);
+        }
+
+        Enqueue(key, tag, w, h, channels, source, texBase, twoBpp, ii);
+        s_threadProbeMisses!.Add(key);
+        Interlocked.Increment(ref ProbeMisses);
+        return Texels.Wrap([]);
     }
 
     /// <summary>True once no level of <paramref name="keys"/> is being transcoded any more (its result, or its
@@ -188,7 +283,12 @@ public static class AstcTranscoder
     {
         lock (s_lock)
         {
-            if (s_ready.Remove(key, out byte[]? ready) && ready.Length == length)
+            if (s_ready.Remove(key, out byte[]? ready))
+            {
+                s_readyBytes -= ready.Length;
+            }
+
+            if (ready != null && ready.Length == length)
             {
                 MemoryHits++;
                 RememberLocked(key, ready);
@@ -239,6 +339,8 @@ public static class AstcTranscoder
                 StartTicks = Stopwatch.GetTimestamp(),
             };
             s_inFlight[key] = work;
+            QueuedSourceBytes += source.Length;
+            Volatile.Write(ref FrameLedger.AstcQueuedLevelsNow, s_inFlight.Count);
             for (int row = 0; row < rows; row += RowsPerJob)
             {
                 s_jobs.Enqueue((work, row, Math.Min(RowsPerJob, rows - row)));
@@ -378,17 +480,49 @@ public static class AstcTranscoder
                 BackgroundEncoded++;
                 EncodedTexels += (long)work.W * work.H;
                 EncodeTicks += Stopwatch.GetTimestamp() - work.StartTicks;
-                s_ready[work.Key] = work.Output;
+                AddReadyLocked(work.Key, work.Output);
                 RememberLocked(work.Key, work.Output);
             }
 
+            QueuedSourceBytes -= work.SourceLength;
             s_inFlight.Remove(work.Key);
+            Volatile.Write(ref FrameLedger.AstcQueuedLevelsNow, s_inFlight.Count);
             if (s_inFlight.Count == 0 && s_jobs.Count == 0)
             {
                 s_idle.Set();
             }
         }
         work.Done.Set();
+    }
+
+    /// <summary>Keeps a finished level for its texture's next upload; the oldest go once they pass the memory budget.</summary>
+    private static void AddReadyLocked(ulong key, byte[] output)
+    {
+        if (s_ready.TryAdd(key, output))
+        {
+            s_readyOrder.Enqueue(key);
+            s_readyBytes += output.Length;
+        }
+
+        while (s_readyBytes > MemoryBudget && s_readyOrder.TryDequeue(out ulong oldest))
+        {
+            if (s_ready.Remove(oldest, out byte[]? dropped))
+            {
+                s_readyBytes -= dropped.Length;
+            }
+        }
+    }
+
+    /// <summary>Finished levels kept for an upload (bounded by <see cref="MemoryBudget"/>).</summary>
+    public static int ReadyLevels
+    {
+        get
+        {
+            lock (s_lock)
+            {
+                return s_ready.Count;
+            }
+        }
     }
 
     /// <summary>The placeholder of one level: one colour per 4x4 block (the block's mean), as void-extent blocks.</summary>
@@ -447,6 +581,8 @@ public static class AstcTranscoder
             return $"ASTC 4x4 transcoding: {Encoded} levels encoded ({EncodedTexels / 1e6:F1} M texels, {EncodeTicks * 1000.0 / Stopwatch.Frequency:F0} ms, " +
                    $"{(EncodeTicks > 0 ? EncodedTexels / (EncodeTicks / (double)Stopwatch.Frequency) / 1e6 : 0):F1} M texels/s), {MemoryHits} from memory, {DiskHits} from disk" +
                    (Mode == AstcMode.GpuThread ? ", on the GPU thread"
+                       : Mode == AstcMode.Provisional
+                           ? $", provisional mode: {BackgroundEncoded} encoded by the {Workers} transcoder threads, {ProbeMisses} levels shown uncompressed until then, {ProbeHits} ready at their upload, {s_inFlight.Count} in flight ({QueuedSourceBytes >> 10} KB queued), {s_ready.Count} waiting for their texture"
                        : $", {Mode} mode: {BackgroundEncoded} encoded by the {Workers} transcoder threads (the GPU thread waited {GpuThreadWaitTicks * 1000.0 / Stopwatch.Frequency:F0} ms for them, running {GpuThreadJobs} of their row jobs meanwhile), {Placeholders} placeholders, {s_inFlight.Count} in flight") +
                    (Disk != null ? $" ({Disk.Summary()})" : " (no disk cache)");
         }
@@ -481,6 +617,11 @@ public static class AstcTranscoder
     private static Texels Transcode(ulong key, ulong tag, uint w, uint h, AstcChannels channels, ReadOnlySpan<byte> source, TexBase texBase, bool twoBpp, bool ii)
     {
         int length = (int)(((w + 3) / 4) * ((h + 3) / 4) * AstcEncoder.BlockBytes);
+        if (s_threadProbing)
+        {
+            return Probe(key, tag, w, h, channels, source, texBase, twoBpp, ii, length);
+        }
+
         if (TakeKnown(key, length) is { } known)
         {
             return Copy(known);
@@ -514,7 +655,7 @@ public static class AstcTranscoder
             failed = s_failed.Contains(key);
         }
 
-        if (Mode == AstcMode.GpuThread || failed)
+        if (Mode is AstcMode.GpuThread or AstcMode.Provisional || failed)
         {
             return Copy(EncodeNow(key, tag, w, h, channels, source, texBase, twoBpp, ii, Threads));
         }
@@ -549,7 +690,10 @@ public static class AstcTranscoder
 
         lock (s_lock)
         {
-            s_ready.Remove(key);
+            if (s_ready.Remove(key, out byte[]? taken))
+            {
+                s_readyBytes -= taken.Length;
+            }
         }
 
         return Copy(work.Output);
@@ -652,8 +796,11 @@ public static class AstcTranscoder
             s_lru.Clear();
             s_bytes = 0;
             s_ready.Clear();
+            s_readyOrder.Clear();
+            s_readyBytes = 0;
             s_failed.Clear();
             Encoded = EncodedTexels = EncodeTicks = MemoryHits = DiskHits = Placeholders = BackgroundEncoded = GpuThreadWaitTicks = GpuThreadJobs = 0;
+            ProbeMisses = ProbeHits = 0;
         }
     }
 }
@@ -667,4 +814,6 @@ public enum AstcMode
     Wait,
     /// <summary>By the transcoder threads; a coarse placeholder meanwhile (opt-in).</summary>
     Placeholder,
+    /// <summary>By the transcoder threads; the texture uncompressed (RGBA8, exact) meanwhile (default).</summary>
+    Provisional,
 }

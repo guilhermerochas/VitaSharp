@@ -11,7 +11,7 @@ namespace VitaSharp.Tests;
 /// queued the entry is found by the index and served from memory; once written, a later session reads it from disk.
 /// The slow storage is injected (BeforeFileWrite) and held on an event: no host clock decides a result.
 /// </summary>
-[Collection("AstcTranscoder")]
+[Collection("guest")] // AstcTranscoder is process-wide: never beside the renderer tests that transcode (they are in "guest" too)
 public sealed class TranscodeDiskCacheWriterTests : IDisposable
 {
     private static readonly TimeSpan s_wait = TimeSpan.FromSeconds(30);
