@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
 
@@ -664,6 +665,7 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
     /// gameplay on the phone (~5 KB per frame: the mixer and its workers).
     /// </summary>
     [ThreadStatic]
+    [SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
     private static WaitRequest? t_spareRequest;
 
     /// <summary>The wait queue, in the order a signal serves it.</summary>
