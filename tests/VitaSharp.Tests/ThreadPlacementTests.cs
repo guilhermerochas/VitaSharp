@@ -196,13 +196,13 @@ public sealed class ThreadPlacementTests
     }
 
     [Theory]
-    [InlineData(null, PlacementPolicy.Fit)]
-    [InlineData("", PlacementPolicy.Fit)]
+    [InlineData(null, PlacementPolicy.System)]
+    [InlineData("", PlacementPolicy.System)]
     [InlineData("fit", PlacementPolicy.Fit)]
     [InlineData(" Share ", PlacementPolicy.Share)]
     [InlineData("system", PlacementPolicy.System)]
     [InlineData("raw", PlacementPolicy.Raw)]
-    [InlineData("whatever", PlacementPolicy.Fit)]
+    [InlineData("whatever", PlacementPolicy.System)]
     public void PolicyIsParsed(string? value, PlacementPolicy expected) => Assert.Equal(expected, ThreadPlacementPlanner.ParsePolicy(value));
 
     [Fact]

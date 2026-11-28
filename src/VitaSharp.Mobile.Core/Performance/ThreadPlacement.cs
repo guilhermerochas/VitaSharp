@@ -144,13 +144,14 @@ public sealed class ThreadPlacementPlanner
     /// <summary>The placement the last <see cref="Plan"/> gave a thread (<see cref="Placement.Unchanged"/>: none).</summary>
     public Placement PlacementOf(int tid) => _previous.GetValueOrDefault(tid, Placement.Unchanged);
 
-    /// <summary>The policy of <c>VITASHARP_ANDROID_PLACEMENT</c>: share, system, raw; anything else is fit.</summary>
+    /// <summary>The policy of <c>VITASHARP_ANDROID_PLACEMENT</c>: fit, share, raw; anything else (unset included) is
+    /// system, the default since 28/11/2026 (the A/B of the four policies on the Redmi Note 14 recommended it).</summary>
     public static PlacementPolicy ParsePolicy(string? value) => value?.Trim().ToLowerInvariant() switch
     {
+        "fit" => PlacementPolicy.Fit,
         "share" => PlacementPolicy.Share,
-        "system" => PlacementPolicy.System,
         "raw" => PlacementPolicy.Raw,
-        _ => PlacementPolicy.Fit,
+        _ => PlacementPolicy.System,
     };
 
     /// <summary>The mask of a placement (0 = unchanged).</summary>

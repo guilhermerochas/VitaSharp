@@ -248,7 +248,7 @@ The game process places its hot threads itself (`Platforms/Android/Game/GamePerf
     allowed on, for 3 steps in a row and at least 10 steps after the previous change, so the pinning does not flap),
     the **GPU worker**, then other guest threads that may need at least 30% of a fast core while a fast core is left
     (4+4 phones);
-  - **policy** (A/B, `VITASHARP_ANDROID_PLACEMENT`): `fit` (the default, above), `share` (busy guest threads beyond the
+  - **policy** (A/B, `VITASHARP_ANDROID_PLACEMENT`): `system` (the default), `fit` (above), `share` (busy guest threads beyond the
     fast cores run on every core, so the scheduler may give them the fast cores' idle time), `system` (the hot threads
     are not pinned: the scheduler places them; ADPF and the helpers' placement stay), `raw` (the rule before 28/11, raw
     CPU time, to compare);
