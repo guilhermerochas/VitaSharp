@@ -1,28 +1,30 @@
 using MauiReactor;
+using AppColors = VitaSharp.Mobile.Core.Ui.AppColors;
 
 namespace VitaSharp.Android.Ui;
 
-/// <summary>The palette of docs/android/mockups: dark surfaces, one blue accent.</summary>
+/// <summary>The palette of docs/android/mockups: dark surfaces, one blue accent (the values: Mobile.Core AppColors,
+/// shared with the game screen's Android views).</summary>
 public static class Palette
 {
-    public static readonly Color Background = Color.FromArgb("#0E1116");
-    public static readonly Color Surface = Color.FromArgb("#171B22");
-    public static readonly Color SurfaceHigh = Color.FromArgb("#1E2A40");
-    public static readonly Color Highlight = Color.FromArgb("#1A2233");
-    public static readonly Color HighlightBorder = Color.FromArgb("#2B3A55");
-    public static readonly Color Border = Color.FromArgb("#232A35");
-    public static readonly Color BorderStrong = Color.FromArgb("#2A313D");
-    public static readonly Color Text = Color.FromArgb("#E8ECF2");
-    public static readonly Color TextSoft = Color.FromArgb("#C9D1DC");
-    public static readonly Color Muted = Color.FromArgb("#9AA4B2");
-    public static readonly Color Faint = Color.FromArgb("#6B7584");
-    public static readonly Color Accent = Color.FromArgb("#6E9BFF");
-    public static readonly Color AccentSoft = Color.FromArgb("#9DB4E8");
-    public static readonly Color OnAccent = Color.FromArgb("#0B1220");
-    public static readonly Color Track = Color.FromArgb("#2A3550");
-    public static readonly Color Gold = Color.FromArgb("#E2B13C");
-    public static readonly Color Danger = Color.FromArgb("#FF8A8A");
-    public static readonly Color Ok = Color.FromArgb("#7FD6A4");
+    public static readonly Color Background = Color.FromArgb(AppColors.Background);
+    public static readonly Color Surface = Color.FromArgb(AppColors.Surface);
+    public static readonly Color SurfaceHigh = Color.FromArgb(AppColors.SurfaceHigh);
+    public static readonly Color Highlight = Color.FromArgb(AppColors.Highlight);
+    public static readonly Color HighlightBorder = Color.FromArgb(AppColors.HighlightBorder);
+    public static readonly Color Border = Color.FromArgb(AppColors.Border);
+    public static readonly Color BorderStrong = Color.FromArgb(AppColors.BorderStrong);
+    public static readonly Color Text = Color.FromArgb(AppColors.Text);
+    public static readonly Color TextSoft = Color.FromArgb(AppColors.TextSoft);
+    public static readonly Color Muted = Color.FromArgb(AppColors.Muted);
+    public static readonly Color Faint = Color.FromArgb(AppColors.Faint);
+    public static readonly Color Accent = Color.FromArgb(AppColors.Accent);
+    public static readonly Color AccentSoft = Color.FromArgb(AppColors.AccentSoft);
+    public static readonly Color OnAccent = Color.FromArgb(AppColors.OnAccent);
+    public static readonly Color Track = Color.FromArgb(AppColors.Track);
+    public static readonly Color Gold = Color.FromArgb(AppColors.Gold);
+    public static readonly Color Danger = Color.FromArgb(AppColors.Danger);
+    public static readonly Color Ok = Color.FromArgb(AppColors.Ok);
 }
 
 /// <summary>Font aliases registered in MauiProgram (Sora for headings, Inter for text).</summary>

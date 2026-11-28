@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=006db116e04d704203c1735708f08d5f5df77d95683d0a05a404f9c58442c668 -->
+<!-- pair: user-guide.md sha256=2277583664794ea0094e1979801000841afd96a5db72be9549873610bddfdfab -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -123,12 +123,15 @@ primeira vez (o cache de código: `codecache/<hash da imagem do módulo>.vsjc` n
 uma mudança no tradutor), ou, na primeira sessão, o código que a análise estática alcança a partir das entradas dos
 módulos (início do módulo, exportações, branches diretos e retornos de chamada; um módulo com arquivo no cache de
 código não é percorrido de novo: o cache já diz o que ele executa, e o percurso só traduzia código que não roda). O jogo começa assim que esses ficam
-prontos; depois, algumas threads de prioridade baixa traduzem o código perto do que o jogo executa (alguns blocos
+prontos, ou depois de no máximo 0,5 s (`VITASHARP_PRECOMPILE_BOOT_MS`, `0` = sem espera, `all` = sem limite): o resto
+deles segue em segundo plano na mesma ordem, e o que o jogo alcança antes o JIT compila; depois, algumas threads de prioridade baixa traduzem o código perto do que o jogo executa (alguns blocos
 além de cada bloco que ele alcança, e o resto da função dele, achada pelo índice de funções `.ARM.exidx`), no máximo
 64 MB da arena de código. O código pré-compilado é publicado quando o jogo chega nele pela primeira vez. As linhas de
 log `ARM code precompilation: boot step ...` e, no fim, `... % of the run blocks were precompiled` dão o tempo e a
-cobertura. O Android espera a mesma etapa atrás da tela de carregamento (a opção fica nos ajustes do app e nos de
-cada jogo). Nada a mais para instalar, em todos os sistemas.
+cobertura, e `Startup split:` (no primeiro quadro) para onde foi o tempo até o primeiro quadro. O Android espera a
+mesma etapa atrás da tela de carregamento (a opção fica nos ajustes do app e nos de cada jogo), que então fica até o
+primeiro quadro do jogo com os segundos e o que o jogo está fazendo (lendo arquivos, traduzindo código ARM, compilando
+shaders). Nada a mais para instalar, em todos os sistemas.
 
 Mais opções de shader para desenvolvedores (compilar ao carregar o programa, workers de shader, bibliotecas de
 pipeline): [`docs/development.pt-BR.md`](development.pt-BR.md#opções-de-desenvolvedor).

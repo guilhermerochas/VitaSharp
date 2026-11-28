@@ -57,6 +57,7 @@ public static class BootProgress
     public static void Report(BootStep step)
     {
         s_last = (int)step;
+        StartupMeter.OnStep(step); // the boot split logged at the first frame
         Log.Info(Format(step));
         Reported?.Invoke(step);
     }

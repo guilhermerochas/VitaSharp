@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Firmware;
 using VitaSharp.Core.Hle;
@@ -1946,7 +1946,7 @@ public sealed partial class Emulator : IDisposable
         double seconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds;
         Log.Info($"ARM code precompilation: boot step {seconds:F1} s ({(wait ? "waited for " + (codeCache.CachedSeeds > 0 ? "the code cache" : "the code reached from the entry points") : "nothing waited for")}), "
             + $"{result.Translated} blocks translated of {result.Visited} visited ({codeCache.CachedSeeds} from the code cache, {result.Found} found by the static analysis)"
-            + (result.Cancelled ? ", cancelled" : "") + (result.ArenaLimit ? ", stopped at half of the code arena" : "") + (codeCache.Analyze ? "; the analysis continues in the background" : ""));
+            + (result.Cancelled ? ", cancelled" : "") + (result.BootBudgetSpent ? $", the boot budget ({CodePrecompiler.BootBudget.TotalMilliseconds:F0} ms) was spent: the rest goes on in the background" : "") + (result.ArenaLimit ? ", stopped at half of the code arena" : "") + (codeCache.Analyze ? "; the analysis continues in the background" : ""));
     }
 
     /// <summary>Records the blocks this process ran in the code cache (periodically, and before its translations go:

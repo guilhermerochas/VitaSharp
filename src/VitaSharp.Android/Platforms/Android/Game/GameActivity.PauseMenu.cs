@@ -6,6 +6,7 @@ using Android.Widget;
 using VitaSharp.Android.Services;
 using VitaSharp.Core.Util;
 using VitaSharp.Mobile.Core.Settings;
+using AppColors = VitaSharp.Mobile.Core.Ui.AppColors;
 using AView = Android.Views.View;
 using Color = Android.Graphics.Color;
 using Paint = Android.Graphics.Paint;
@@ -23,11 +24,12 @@ namespace VitaSharp.Android.Game;
 /// </summary>
 public sealed partial class GameActivity
 {
-    // Ui/Theme.cs Palette (the MAUI pages), as Android colours
-    static readonly Color CBackdrop = Color.ParseColor("#A6060810"), CPanel = Color.ParseColor("#12161C"), CPanelBorder = Color.ParseColor("#262E3A"),
-        CSurface = Color.ParseColor("#171B22"), CBorder = Color.ParseColor("#232A35"), CBorderStrong = Color.ParseColor("#2A313D"),
-        CText = Color.ParseColor("#E8ECF2"), CMuted = Color.ParseColor("#9AA4B2"), CFaint = Color.ParseColor("#6B7584"),
-        CAccent = Color.ParseColor("#6E9BFF"), CAccentSoft = Color.ParseColor("#9DB4E8"), COnAccent = Color.ParseColor("#0B1220"),
+    // Ui/Theme.cs Palette (the MAUI pages), as Android colours: the values are Mobile.Core AppColors
+    static readonly Color CBackdrop = Color.ParseColor(AppColors.Backdrop), CPanel = Color.ParseColor(AppColors.Panel), CPanelBorder = Color.ParseColor(AppColors.PanelBorder),
+        CSurface = Color.ParseColor(AppColors.Surface), CBorder = Color.ParseColor(AppColors.Border), CBorderStrong = Color.ParseColor(AppColors.BorderStrong),
+        CText = Color.ParseColor(AppColors.Text), CTextSoft = Color.ParseColor(AppColors.TextSoft), CMuted = Color.ParseColor(AppColors.Muted), CFaint = Color.ParseColor(AppColors.Faint),
+        CAccent = Color.ParseColor(AppColors.Accent), CAccentSoft = Color.ParseColor(AppColors.AccentSoft), COnAccent = Color.ParseColor(AppColors.OnAccent),
+        CTrack = Color.ParseColor(AppColors.Track),
         CDanger = Color.ParseColor("#F0A8A8"), CDangerBorder = Color.ParseColor("#3A2A2E"), CCoverText = Color.ParseColor("#DCE5F7"),
         CRec = Color.ParseColor("#FF6B6B");
 

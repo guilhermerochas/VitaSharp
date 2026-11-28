@@ -41,6 +41,13 @@ public sealed class StartupMeter
     private int _slowWithJit;
     private double _excessMs;
     private double _jitMs;
+    private readonly long[] _stepTicks = new long[Enum.GetValues<Boot.BootStep>().Length];
+    private int _stepsSet; // bit per step recorded in _stepTicks
+    private Boot.BootStep _lastStep = Boot.BootStep.Starting;
+    private int _gcAtBegin;
+    private TimeSpan _gcPauseAtBegin;
+    private string? _split;
+    private volatile bool _splitLogged = true;
 
     /// <param name="frequency">Ticks per second of the timestamps given.</param>
     public StartupMeter(long frequency)
@@ -67,11 +74,111 @@ public sealed class StartupMeter
             _slowWithJit = 0;
             _excessMs = 0;
             _jitMs = 0;
+            _split = null;
+            _gcAtBegin = GC.CollectionCount(0);
+            _gcPauseAtBegin = GC.GetTotalPauseDuration();
         }
     }
 
+    /// <summary>
+    /// A boot step (<see cref="Boot.BootProgress"/>) started at <paramref name="now"/>. A step that is not after the
+    /// last one starts a new sequence (a LoadExec loads the next executable: game, shader cache, code precompilation
+    /// again), so the split at the first frame is the one of the boot that led to it.
+    /// </summary>
+    public void Step(Boot.BootStep step, long now)
+    {
+        lock (_lock)
+        {
+            if (step <= _lastStep)
+            {
+                _stepsSet = 0;
+            }
+
+            _stepTicks[(int)step] = now;
+            _stepsSet |= 1 << (int)step;
+            _lastStep = step;
+        }
+    }
+
+    /// <summary>
+    /// Where the time to the first frame went (log line at the first frame and the F8 capture's context.txt "boot:"):
+    /// each boot step's seconds up to the next one, the time from the last step (the game runs: its own loading) to the
+    /// first frame, and the garbage collections meanwhile. Null before the first frame.
+    /// </summary>
+    public string? Split
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _split;
+            }
+        }
+    }
+
+    /// <summary>The <see cref="Split"/> of a first frame not handed out yet, once; null otherwise.</summary>
+    public string? TakeSplit()
+    {
+        if (_splitLogged)
+        {
+            return null; // every frame but the first: one read
+        }
+
+        lock (_lock)
+        {
+            if (_splitLogged || _split == null)
+            {
+                return null;
+            }
+
+            _splitLogged = true;
+            return _split;
+        }
+    }
+
+    private string DescribeSplit(long now)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var sb = new System.Text.StringBuilder("Startup split: ");
+        long previous = 0;
+        Boot.BootStep previousStep = Boot.BootStep.Starting;
+        bool any = false;
+        for (int i = 0; i < _stepTicks.Length; i++)
+        {
+            if ((_stepsSet & (1 << i)) == 0)
+            {
+                continue;
+            }
+
+            if (any)
+            {
+                sb.Append(Boot.BootProgress.Name(previousStep)).Append(' ')
+                    .Append(((_stepTicks[i] - previous) / (_ticksPerMs * 1000)).ToString("F2", inv)).Append(" s, ");
+            }
+
+            previous = _stepTicks[i];
+            previousStep = (Boot.BootStep)i;
+            any = true;
+        }
+
+        if (any)
+        {
+            string last = previousStep == Boot.BootStep.Ready ? "the game's own start" : Boot.BootProgress.Name(previousStep);
+            sb.Append(last).Append(" to the first frame ")
+                .Append(((now - previous) / (_ticksPerMs * 1000)).ToString("F2", inv)).Append(" s; ");
+        }
+
+        sb.Append("first frame ").Append(_firstFrameSeconds.ToString("F2", inv)).Append(" s after the emulator started; ");
+        int collections = GC.CollectionCount(0) - _gcAtBegin;
+        double pausedMs = (GC.GetTotalPauseDuration() - _gcPauseAtBegin).TotalMilliseconds;
+        sb.Append("GC meanwhile ").Append(collections.ToString(inv)).Append(" collections, ")
+            .Append(pausedMs.ToString("F0", inv)).Append(" ms paused");
+        return sb.ToString();
+    }
+
     /// <summary>A frame was presented at <paramref name="now"/>, with <paramref name="jitTicks"/> of JIT compilation
-    /// so far (a running total); returns the report line when this frame completes the first minute, else null.</summary>
+    /// so far (a running total); returns the report line when this frame completes the first minute, else null. The
+    /// first frame sets <see cref="Split"/> (<see cref="TakeSplit"/> hands it out once, for the log).</summary>
     public string? Present(long now, long jitTicks)
     {
         if (!_started || _done)
@@ -91,6 +198,8 @@ public sealed class StartupMeter
                 _firstFrameSeconds = (now - _boot) / (_ticksPerMs * 1000);
                 _last = now;
                 _jitLast = jitTicks;
+                _split = DescribeSplit(now);
+                _splitLogged = false;
                 return null;
             }
 
@@ -169,5 +278,13 @@ public sealed class StartupMeter
         {
             Log.Info(line);
         }
+
+        if (meter.TakeSplit() is { } split)
+        {
+            Log.Info(split);
+        }
     }
+
+    /// <summary><see cref="Step"/> on <see cref="Current"/> (<see cref="Boot.BootProgress.Report"/>).</summary>
+    public static void OnStep(Boot.BootStep step) => Current.Step(step, EmulationPause.ActiveHostTicks);
 }

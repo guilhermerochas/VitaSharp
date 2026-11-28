@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=a6f675d1a5465548744fca939effa87ce50f23d939cd4732f8ebe6cd968e8c8d -->
+<!-- pair: user-guide.pt-BR.md sha256=b99cb427a439f92239c80f5b8612b0f7aa4e5225f1dfaa3cdefd096f359e444f -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -119,12 +119,16 @@ the order they first ran (the code cache: `codecache/<module image hash>.vsjc` i
 `--code-cache=<folder>|off`; one file per module image, valid at any load address, rejected after a translator
 change), or in a first session the code the static analysis reaches from the modules' entry points (module start,
 exports, direct branches and call returns; a module with a code cache file is not walked again: the cache already
-says what it runs, and the walk only translated code that never ran). The game starts as soon as those are ready; then a few low-priority
+says what it runs, and the walk only translated code that never ran). The game starts as soon as those are ready, or
+after at most 0.5 s (`VITASHARP_PRECOMPILE_BOOT_MS`, `0` = no wait, `all` = no limit): the rest of them follows in the
+background in the same order, and what the game reaches first the JIT compiles; then a few low-priority
 threads translate the code near what the game runs (a few blocks past every block it reaches, and the rest of its
 function, found through the `.ARM.exidx` function index), at most 64 MB of the code arena. Precompiled code is
 published when the game first reaches it. The log lines `ARM code precompilation: boot step ...` and, at the end,
-`... % of the run blocks were precompiled` give the time and the coverage. Android waits for the same step behind its
-loading screen (the option is in the app's settings and each game's settings). Nothing extra to install, every OS.
+`... % of the run blocks were precompiled` give the time and the coverage, and `Startup split:` (at the first frame)
+where the time to the first frame went. Android waits for the same step behind its loading screen (the option is in
+the app's settings and each game's settings), which then stays until the game's first frame with the seconds and what
+the game is doing (reading files, translating ARM code, compiling shaders). Nothing extra to install, every OS.
 
 More shader options for developers (compile at program load, shader workers, pipeline libraries):
 [`docs/development.md`](development.md#developer-options).
