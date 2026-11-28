@@ -282,8 +282,9 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         Assert.Equal(0, Interlocked.Read(ref waiters[3].Thread.CoreWakes) - before[3]); // w4: still in line, never woken
         Assert.True(Scheduler.IsWaitingForCore(waiters[1].Thread));
         Assert.True(Scheduler.IsWaitingForCore(waiters[3].Thread));
-        hold.Set();
-        rest.Set();
+        hold.Set(); // w1's core goes to w2 (120 before 191)
+        Until(() => _order.Contains("w2"), "w2 to take w1's core");
+        rest.Set(); // only then a core for w4 (two cores freed at once go to two threads at once, in no set order)
         JoinAll(waiters);
         JoinAll(others);
         Assert.Equal(["w3", "w1", "w2", "w4"], _order.Take(4));
