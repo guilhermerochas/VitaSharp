@@ -331,6 +331,11 @@ public static class SessionReport
             line.Append($"; host JIT on the thread {d.HostJitTicks * msPerTick:F1} ms in the span");
         }
 
+        if (d.VectorInterpBlocks + d.VectorCodeBlocks > 0)
+        {
+            line.Append($"; VFP short-vector mode: interpreted {d.VectorInterpBlocks / fr:F1} blocks/frame ({d.VectorInterpCycles / 1e3 / fr:F1} K cycles/frame), compiled {d.VectorCodeBlocks / fr:F1} blocks/frame ({d.VectorCodeCycles / 1e3 / fr:F1} K cycles/frame)");
+        }
+
         return line.ToString();
     }
 
