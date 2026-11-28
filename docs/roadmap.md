@@ -1407,13 +1407,14 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Android
 
-- [ ] [P2][M] Chave do shader pack por opção que o shader usa: `ShaderPackKey` (VulkanRenderer.Cache.cs) mistura as
-  opções globais do gerador (bits 32-41) em todo shader, então trocar uma delas refaz o pack inteiro na primeira
-  sessão (God of War II no celular: 294 shaders + 279 pipelines, 30 s antes de jogar, quando o quirk
-  `AvoidSplitUniformSlots` desligou `SplitUniformSlots`). Essa opção só muda o GLSL de programas com um slot
-  dividido (`UniformBufferSlot.Split >= 0`). Para a chave depender só dela, é preciso o layout de uniforms do programa
-  na hora de montar a chave (hoje só existem o hash do programa e o das dicas; os bytes estão no `programs.pack`).
-  Teste: trocar a opção não invalida o shader de um programa sem slot dividido e invalida o de um com slot.
+- [x] [P2][M] Chave do shader pack por opção que o shader usa (perf/spack1): o gerador registra as opções globais que
+  cada tradução lê (`GeneratedShader.OptionsRead`, campos de `ShaderOptions`; `SplitUniformSlots` só em programas com
+  slot a dividir, `RelaxHalfPrecision` só com halves, `VectorLoads`/`UncheckedUniformLoads` só onde mudam a carga) e o
+  `shaders.pack` (formato 4) chaveia cada shader só pelos valores delas + nível do shaderc, com um registro de opções
+  por shader. Opção/quirk que o shader não lê não recompila nada; uma que ele lê recompila só os que a leem (replay do
+  Killzone: `+AvoidSplitUniformSlots` 304 → 247 refeitos, os 247 com slot a dividir, cujo GLSL muda de fato;
+  `+FarPlaneDiscard` 304 → 304). O log de boot e o F8 (`Shader cache: ... missing at
+  boot`, `Shader options:`) dizem quantos shaders faltam e por qual opção. Falta medir a 1ª sessão no celular.
 
 - [ ] [P1][M] (falta medir no celular) Desempenho do Android, perf/andperf1: travadas de texUpload e núcleos pequenos
   disputados (captura do Uncharted de 25/11: 37 s de BC para ASTC no GPU worker, quadros de 1-2 s). Feito no PC: as

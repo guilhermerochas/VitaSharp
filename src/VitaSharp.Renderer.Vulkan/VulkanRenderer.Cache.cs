@@ -14,8 +14,10 @@ namespace VitaSharp.Renderer.Vulkan;
 /// <summary>
 /// Per-title persistent caches, under &lt;ShaderCacheDir&gt;/titles/&lt;TITLEID&gt;/:
 /// <list type="bullet">
-/// <item>shaders.pack: (GXP program hash, shader hints, generator version) → translation metadata + SPIR-V, so a
-/// known program skips GLSL generation and compilation entirely;</item>
+/// <item>shaders.pack: (GXP program hash, shader hints, generator version, the values of the generator options that
+/// shader's translation read, shaderc level) → translation metadata + SPIR-V, so a known program skips GLSL generation
+/// and compilation entirely. A new or changed option invalidates only the shaders that read it (see
+/// <see cref="ShaderPackKey"/>);</item>
 /// <item>pipelines.list: every pipeline the title used (see <see cref="PipelineRecipe"/>: shader identities,
 /// fixed-function state, guest vertex attributes/streams), in first-use order. Independent of the generator version.
 /// On the next boot a background thread compiles them all before/while the game starts, so the first frames of a
@@ -41,8 +43,12 @@ public sealed unsafe partial class VulkanRenderer
     private const uint PipelineFormatVersion = 4;
     private const uint LegacyPipelineFormatVersion = 3;
     /// <summary>Bump when the shader-pack record layout changes (2: vertex inputs carry the raw attribute size/count;
-    /// 3: the flags carry the raw colour output component size).</summary>
-    private const uint ShaderPackFormatVersion = 3;
+    /// 3: the flags carry the raw colour output component size; 4: shaders keyed by the options their translation
+    /// read, with one option record per shader).</summary>
+    private const uint ShaderPackFormatVersion = 4;
+    /// <summary>Bit 63 of a shader-pack key: set on option records, clear on shader records.</summary>
+    private const ulong OptionRecordKeyBit = 1ul << 63;
+    private const int OptionRecordSize = 16, ShaderRecordOptionsSize = 16;
     private const uint VkCacheMagic = 0x43505356; // "VSPC"
     private const uint VkCacheFormatVersion = 1;
     private const int VkCacheHeaderSize = 48;
@@ -53,6 +59,11 @@ public sealed unsafe partial class VulkanRenderer
     private string? _titleId;
     private string? _vkCachePath;
     private BlobPack? _shaderPack;
+    /// <summary>Option records of the shader pack read or written this session, by (program hash, hint key).</summary>
+    private readonly ConcurrentDictionary<(ulong, ulong), ShaderPackOptions> _packOptions = new();
+    private readonly object _packOptionsLock = new();
+    /// <summary>Why the boot found recorded shaders missing from the pack (log line and F8 report), or null.</summary>
+    private string? _packCheckSummary;
     private BlobPack? _pipelineList;
     private ShaderRecipeStore? _recipes;
     /// <summary>Records of a version 3 pipelines.list of the current generator (prewarmed once, then migrated).</summary>
@@ -216,8 +227,8 @@ public sealed unsafe partial class VulkanRenderer
             _pipelineList = BlobPack.Open(listPath, PipelineFormatVersion << 16);
             _recipes = ShaderRecipeStore.Open(Path.Combine(dir, "programs.pack"));
             List<ShaderRecipe> recipes = _recipes?.Recipes(out _statRecipesCorrupted) ?? [];
-            int missing = _shaderPack == null ? 0 : recipes.Count(r => !_shaderPack.Contains(ShaderPackKey(r.ProgramHash, r.HintKey)));
-            int shaders = _shaderPack?.Count ?? 0, pipelines = _pipelineList?.Count ?? 0, legacy = _legacyPipelines?.Count ?? 0;
+            int missing = _shaderPack == null ? 0 : CheckShaderPack(recipes, out _packCheckSummary);
+            int shaders = _shaderPack?.Keys().Count(k => (k & OptionRecordKeyBit) == 0) ?? 0, pipelines = _pipelineList?.Count ?? 0, legacy = _legacyPipelines?.Count ?? 0;
             string head = $"[shadercache] {titleId}: driver cache {vkStatus} ({vkBytes / 1024} KB), {shaders} shaders (generator v{ShaderGenerator.CacheVersion}), "
                 + $"{recipes.Count} shader recipes and {pipelines} pipelines on record"
                 + (legacy > 0 ? $" (+{legacy} in a version {LegacyPipelineFormatVersion} list)" : "")
@@ -232,7 +243,7 @@ public sealed unsafe partial class VulkanRenderer
                 // stale (generator bump) or partial shader pack: rebuild from the recipes. With background compilation
                 // off it runs now, behind the boot (the guest has not started yet), instead of during gameplay
                 bool sync = !_asyncShaders;
-                Log.Info($"{head}; {missing} shaders missing from the shader pack: rebuilding " + (sync ? "before the game starts (background compilation is off)" : "in the background"));
+                Log.Info($"{head}; {missing} shaders missing from the shader pack ({_packCheckSummary}): rebuilding " + (sync ? "before the game starts (background compilation is off)" : "in the background"));
                 _rebuildActive = true;
                 _prewarmThread = new Thread(() => RebuildFromRecipes(recipes, missing, sync)) { Name = "Shader rebuild", IsBackground = true };
                 _prewarmThread.Start();
@@ -311,18 +322,117 @@ public sealed unsafe partial class VulkanRenderer
 
     // =================================================================== shader pack
 
-    private static ulong ShaderPackKey(ulong programHash, ulong hintKey)
+    /// <summary>
+    /// Key of a shader in the pack: the program, its hints, and only what changes that shader's SPIR-V besides the
+    /// generator version (the pack's own version): the generator options its translation read
+    /// (<paramref name="optionMask"/>, <see cref="GeneratedShader.OptionsRead"/>) with their values, and the shaderc
+    /// level. An option a shader never reads, a GPU quirk that only changes pipeline state (descriptor layout, render
+    /// passes) or a new option added to the generator keeps the shader's key, so the pack is not rebuilt for it; a
+    /// changed option recompiles the shaders that read it. Ryujinx and yuzu version their disk caches the same way, per
+    /// shader. The mask is the union of the options every stored translation of the shader read (its option record):
+    /// the set can depend on the values, and the union keeps the key stable across them.
+    /// </summary>
+    internal static ulong ShaderPackKey(ulong programHash, ulong hintKey, ulong optionMask, ulong optionWord, uint compilerLevel)
     {
-        // the per-sample framebuffer fetch choice changes the GLSL of programmable-blending shaders
-        // and so does the Adreno dynamic-indexing lowering (driver quirk)
-        // and the far-plane clip without shaderClipDistance (Mali)
-        ulong gen = (uint)ShaderGenerator.CacheVersion | (ShaderGenerator.PerSampleFramebufferFetch ? 0 : 1ul << 32) | (ShaderGenerator.LowerDynamicIndexing ? 1ul << 33 : 0)
-                    | (ulong)ShaderGenerator.FarPlane << 34 | (ShaderGenerator.VertexStores ? 0 : 1ul << 36) | (ShaderGenerator.FragmentStores ? 0 : 1ul << 37)
-                    | (ShaderGenerator.RelaxHalfPrecision ? 1ul << 38 : 0) | (ShaderGenerator.UncheckedUniformLoads ? 1ul << 39 : 0)
-                    | (ShaderGenerator.SplitUniformSlots ? 1ul << 40 : 0) | (ShaderGenerator.VectorLoads ? 1ul << 41 : 0);
-        Span<ulong> k = stackalloc ulong[3] { programHash, hintKey, gen };
-        return XxHash64.HashToUInt64(MemoryMarshal.AsBytes(k));
+        Span<ulong> k = stackalloc ulong[5] { programHash, hintKey, optionMask, optionWord & optionMask, compilerLevel };
+        return XxHash64.HashToUInt64(MemoryMarshal.AsBytes(k)) & ~OptionRecordKeyBit;
     }
+
+    /// <summary>Key of a shader's option record (<see cref="ShaderPackOptions"/>) in the pack.</summary>
+    internal static ulong ShaderOptionRecordKey(ulong programHash, ulong hintKey)
+    {
+        Span<ulong> k = stackalloc ulong[3] { programHash, hintKey, 0x4F5054494F4E53 }; // "OPTIONS"
+        return XxHash64.HashToUInt64(MemoryMarshal.AsBytes(k)) | OptionRecordKeyBit;
+    }
+
+    /// <summary>A shader's option record: the union of the options its stored translations read (the key's mask) and
+    /// the option word of the last one stored (what changed since, for the log).</summary>
+    internal readonly record struct ShaderPackOptions(ulong Mask, ulong LastWord)
+    {
+        public void Write(Span<byte> record)
+        {
+            BinaryPrimitives.WriteUInt64LittleEndian(record, Mask);
+            BinaryPrimitives.WriteUInt64LittleEndian(record[8..], LastWord);
+        }
+
+        public static ShaderPackOptions? Read(byte[]? record) => record is { Length: OptionRecordSize }
+            ? new ShaderPackOptions(BinaryPrimitives.ReadUInt64LittleEndian(record), BinaryPrimitives.ReadUInt64LittleEndian(record.AsSpan(8)))
+            : null;
+    }
+
+    private uint CompilerLevel => (uint)_compiler.OptLevel;
+
+    /// <summary>The option record of a shader (cached per session), or null when the pack has none.</summary>
+    private ShaderPackOptions? PackOptions(BlobPack pack, ulong programHash, ulong hintKey)
+    {
+        if (_packOptions.TryGetValue((programHash, hintKey), out ShaderPackOptions options))
+        {
+            return options;
+        }
+
+        ShaderPackOptions? read = ShaderPackOptions.Read(pack.TryRead(ShaderOptionRecordKey(programHash, hintKey)));
+        if (read is { } found)
+        {
+            _packOptions.TryAdd((programHash, hintKey), found);
+        }
+
+        return read;
+    }
+
+    /// <summary>Key of a shader's record under the current options, or null when it was never stored.</summary>
+    private ulong? CurrentShaderKey(BlobPack pack, ulong programHash, ulong hintKey, out ShaderPackOptions options)
+    {
+        options = default;
+        if (PackOptions(pack, programHash, hintKey) is not { } found)
+        {
+            return null;
+        }
+
+        options = found;
+        return ShaderPackKey(programHash, hintKey, found.Mask, ShaderGenerator.CurrentOptionWord(), CompilerLevel);
+    }
+
+    /// <summary>Boot check of the recorded shaders against the pack: the number to rebuild, and why (how many were never
+    /// stored, and which option changes made the others stale).</summary>
+    private int CheckShaderPack(List<ShaderRecipe> recipes, out string? summary)
+    {
+        summary = null;
+        BlobPack pack = _shaderPack!;
+        ulong current = ShaderGenerator.CurrentOptionWord();
+        var staleBy = new Dictionary<string, int>();
+        int notStored = 0, stale = 0;
+        foreach (ShaderRecipe recipe in recipes)
+        {
+            ulong? key = CurrentShaderKey(pack, recipe.ProgramHash, recipe.HintKey, out ShaderPackOptions options);
+            if (key == null)
+            {
+                notStored++;
+                continue;
+            }
+
+            if (pack.Contains(key.Value))
+            {
+                continue;
+            }
+
+            stale++;
+            string reason = ShaderOptions.DescribeChanges(options.Mask, options.LastWord, current);
+            reason = reason.Length > 0 ? reason : "shaderc level or an older variant";
+            staleBy[reason] = staleBy.GetValueOrDefault(reason) + 1;
+        }
+        _statPackNotStored = notStored;
+        _statPackStale = stale;
+        if (notStored + stale == 0)
+        {
+            return 0;
+        }
+
+        summary = $"{notStored} never stored, {stale} stale"
+            + (staleBy.Count > 0 ? " by " + string.Join("; ", staleBy.OrderByDescending(e => e.Value).Select(e => $"{e.Key}: {e.Value}")) : "");
+        return notStored + stale;
+    }
+
+    private int _statPackNotStored, _statPackStale;
 
     // record: flags u8 (vertex, uses frag colour, writes depth, attribute fallback, bits 4-5 raw colour output size:
     // 0 none, 1 = 8, 2 = 16, 3 = 32 bits, bits 6-7 TileWord1Use), input count u16 (bit 15: writes memory),
@@ -340,9 +450,29 @@ public sealed unsafe partial class VulkanRenderer
             return;
         }
 
+        // the option word of this translation: its own reads as generated, the rest as now
+        ulong word = gen.OptionValues | (ShaderGenerator.CurrentOptionWord() & ~gen.OptionsRead);
+        ulong mask;
+        lock (_packOptionsLock)
+        {
+            ShaderPackOptions? old = PackOptions(pack, programHash, hintKey);
+            mask = (old?.Mask ?? 0) | gen.OptionsRead;
+            if (old is not { } known || known.Mask != mask || (known.LastWord & mask) != (word & mask))
+            {
+                var options = new ShaderPackOptions(mask, word);
+                Span<byte> record = stackalloc byte[OptionRecordSize];
+                options.Write(record);
+                pack.Replace(ShaderOptionRecordKey(programHash, hintKey), record);
+                _packOptions[(programHash, hintKey)] = options;
+            }
+        }
+
         int n = gen.VertexInputs.Count;
-        byte[] buf = new byte[3 + n * InputRecordSize + spv.Length];
-        buf[0] = (byte)((gen.IsVertex ? 1 : 0) | (gen.UsesFragColor ? 2 : 0) | (gen.WritesDepth ? 4 : 0) | (gen.AttributeFallback ? 8 : 0)
+        byte[] buf = new byte[ShaderRecordOptionsSize + 3 + n * InputRecordSize + spv.Length];
+        BinaryPrimitives.WriteUInt64LittleEndian(buf, gen.OptionsRead);
+        BinaryPrimitives.WriteUInt64LittleEndian(buf.AsSpan(8), gen.OptionValues);
+        Span<byte> body = buf.AsSpan(ShaderRecordOptionsSize);
+        body[0] = (byte)((gen.IsVertex ? 1 : 0) | (gen.UsesFragColor ? 2 : 0) | (gen.WritesDepth ? 4 : 0) | (gen.AttributeFallback ? 8 : 0)
             | (gen.RawColorBits switch
             {
                 8 => 1,
@@ -350,11 +480,11 @@ public sealed unsafe partial class VulkanRenderer
                 32 => 3,
                 _ => 0
             }) << 4 | ((int)gen.TileWord1 & 3) << 6);
-        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(1), (ushort)(n | (gen.WritesMemory ? 0x8000 : 0) | (gen.FetchesRawWords ? 0x4000 : 0)));
+        BinaryPrimitives.WriteUInt16LittleEndian(body[1..], (ushort)(n | (gen.WritesMemory ? 0x8000 : 0) | (gen.FetchesRawWords ? 0x4000 : 0)));
         int o = 3;
         foreach (VertexInputInfo vertexInputInfo in gen.VertexInputs)
         {
-            Span<byte> s = buf.AsSpan(o);
+            Span<byte> s = body[o..];
             BinaryPrimitives.WriteUInt32LittleEndian(s, vertexInputInfo.RegIndex);
             BinaryPrimitives.WriteInt32LittleEndian(s[4..], vertexInputInfo.Location);
             BinaryPrimitives.WriteUInt16LittleEndian(s[8..], vertexInputInfo.Kind);
@@ -364,18 +494,33 @@ public sealed unsafe partial class VulkanRenderer
             BinaryPrimitives.WriteInt32LittleEndian(s[22..], vertexInputInfo.RawComponents);
             o += InputRecordSize;
         }
-        spv.CopyTo(buf, o);
-        pack.Add(ShaderPackKey(programHash, hintKey), buf);
+        spv.CopyTo(body[o..]);
+        pack.Add(ShaderPackKey(programHash, hintKey, mask, word, CompilerLevel), buf);
     }
 
     /// <summary>Module + metadata from the shader pack, or null (not stored, corrupted, or no pack).</summary>
     private ModuleEntry? LoadPackedShader(ulong programHash, ulong hintKey, bool vertex)
     {
-        byte[]? data = _shaderPack?.TryRead(ShaderPackKey(programHash, hintKey));
-        if (data == null || data.Length < 3)
+        BlobPack? pack = _shaderPack;
+        if (pack == null || CurrentShaderKey(pack, programHash, hintKey, out _) is not { } key)
         {
             return null;
         }
+
+        byte[]? record = pack.TryRead(key);
+        if (record == null || record.Length < ShaderRecordOptionsSize + 3)
+        {
+            return null;
+        }
+
+        // the options the record's translation read must have their current values (else: a key collision)
+        ulong read = BinaryPrimitives.ReadUInt64LittleEndian(record);
+        if ((BinaryPrimitives.ReadUInt64LittleEndian(record.AsSpan(8)) & read) != (ShaderGenerator.CurrentOptionWord() & read))
+        {
+            return null;
+        }
+
+        ReadOnlySpan<byte> data = record.AsSpan(ShaderRecordOptionsSize);
 
         byte flags = data[0];
         if (((flags & 1) != 0) != vertex)
@@ -383,13 +528,13 @@ public sealed unsafe partial class VulkanRenderer
             return null;
         }
 
-        int n = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(1));
+        int n = BinaryPrimitives.ReadUInt16LittleEndian(data[1..]);
         bool writesMemory = (n & 0x8000) != 0;
         bool fetchesRawWords = (n & 0x4000) != 0;
         n &= 0x3FFF;
         int spvOffset = 3 + n * InputRecordSize;
         int spvLength = data.Length - spvOffset;
-        if (spvLength < 20 || (spvLength & 3) != 0 || BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(spvOffset)) != 0x07230203)
+        if (spvLength < 20 || (spvLength & 3) != 0 || BinaryPrimitives.ReadUInt32LittleEndian(data[spvOffset..]) != 0x07230203)
         {
             return null;
         }
@@ -408,12 +553,12 @@ public sealed unsafe partial class VulkanRenderer
         };
         for (int i = 0; i < n; i++)
         {
-            Span<byte> s = data.AsSpan(3 + i * InputRecordSize);
+            ReadOnlySpan<byte> s = data[(3 + i * InputRecordSize)..];
             gen.VertexInputs.Add(new VertexInputInfo(BinaryPrimitives.ReadUInt32LittleEndian(s), BinaryPrimitives.ReadInt32LittleEndian(s[4..]),
                 (char)BinaryPrimitives.ReadUInt16LittleEndian(s[8..]), BinaryPrimitives.ReadInt32LittleEndian(s[10..]), BinaryPrimitives.ReadInt32LittleEndian(s[14..]),
                 BinaryPrimitives.ReadInt32LittleEndian(s[18..]), BinaryPrimitives.ReadInt32LittleEndian(s[22..])));
         }
-        return new ModuleEntry(CreateShaderModule(data.AsSpan(spvOffset, spvLength)), gen);
+        return new ModuleEntry(CreateShaderModule(data.Slice(spvOffset, spvLength)), gen);
     }
 
     // =================================================================== pipeline list
