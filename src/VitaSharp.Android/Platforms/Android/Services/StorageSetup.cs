@@ -245,7 +245,7 @@ public static class StorageSetup
         {
             // a reinstall resets "All files access": the user's data is still in the visible folder, so say it
             // (every time the screens come back without the permission) instead of starting empty in silence
-            Log.Warn($"Storage: VitaSharp data found in {plan.VisibleRoot} without All files access: asking");
+            Log.Warn($"Storage: VitaSharp data found in {plan.DataFoundIn ?? plan.VisibleRoot} without All files access: asking");
             AskForSharedData(activity, plan);
             return;
         }
@@ -297,7 +297,7 @@ public static class StorageSetup
     {
         AlertDialog dialog = new AlertDialog.Builder(activity)
             .SetTitle(Loc.Get("MStorageSharedFoundTitle"))!
-            .SetMessage(Loc.Format("MStorageSharedFoundExplain", plan.VisibleRoot ?? ""))!
+            .SetMessage(Loc.Format("MStorageSharedFoundExplain", plan.DataFoundIn ?? plan.VisibleRoot ?? ""))!
             .SetPositiveButton(Loc.Get("MStorageGrantAccess"), (_, _) => RequestAllFilesAccess(activity))!
             .SetNegativeButton(Loc.Get("MStorageUseAppFolder"), (_, _) =>
             {

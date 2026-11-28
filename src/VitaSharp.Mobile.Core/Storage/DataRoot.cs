@@ -72,6 +72,8 @@ public readonly record struct DataRootInputs(
 /// the visible folder still holds data: the library says so and lets the user pick again.</param>
 /// <param name="Warning">The picked folder (<see cref="StorageChoice.CustomFolder"/>) could not be used (missing, an SD
 /// card taken out, no permission): why, while the default rules decide.</param>
+/// <param name="DataFoundIn">With <see cref="StorageQuestion.GrantForSharedData"/>: the folder that holds the user's
+/// data (the folder picked in the settings, else <see cref="VisibleRoot"/>), the one the question names.</param>
 public readonly record struct DataRootPlan(
     string Root,
     string? VisibleRoot,
@@ -79,7 +81,8 @@ public readonly record struct DataRootPlan(
     string? MigrateFrom,
     StorageQuestion Question = StorageQuestion.None,
     bool SharedDataUnused = false,
-    string Warning = "")
+    string Warning = "",
+    string? DataFoundIn = null)
 {
     public bool NeedsMigration => MigrateFrom != null;
 }
@@ -113,9 +116,15 @@ public static class DataRoot
 
         string? visibleRoot = inputs.SharedStorageDir is { Length: > 0 } sharedDir ? Path.Combine(sharedDir, VisibleFolderName) : null;
         string why;
+        bool missingAccess = false;
         if (inputs.CustomFolder is not { Length: > 0 } custom || !Path.IsPathFullyQualified(custom))
         {
             why = "no folder was saved with the choice";
+        }
+        else if (NeedsAllFilesAccess(inputs, custom))
+        {
+            why = $"{custom} cannot be written without All files access";
+            missingAccess = true;
         }
         else if (VitaSharp.Core.Storage.DataFolder.WhyUnusable(custom) is { } unusable)
         {
@@ -127,7 +136,29 @@ public static class DataRoot
         }
 
         // the default rules, without the pick (a missing card must not look like an empty install in silence)
-        return ResolveDefault(inputs with { Choice = StorageChoice.None }) with { Warning = $"the chosen data folder: {why}; using the default folder" };
+        DataRootPlan fallback = ResolveDefault(inputs with { Choice = StorageChoice.None }) with { Warning = $"the chosen data folder: {why}; using the default folder" };
+        if (missingAccess && DataInventory.LooksLikeData(inputs.CustomFolder!))
+        {
+            // the picked folder still holds the user's data and only the permission is missing (revoked, or reset by
+            // an update): the question names that folder, not the visible one
+            return fallback with { NeedsPermission = true, Question = StorageQuestion.GrantForSharedData, DataFoundIn = Path.GetFullPath(inputs.CustomFolder!) };
+        }
+
+        return fallback;
+    }
+
+    /// <summary>A folder outside the app's own ones (its app-specific and internal folders) can only be written with
+    /// "All files access", which a device without root lacks here.</summary>
+    private static bool NeedsAllFilesAccess(DataRootInputs inputs, string folder)
+    {
+        if (inputs.HasRoot || inputs.HasAllFilesAccess)
+        {
+            return false;
+        }
+
+        string? appPackageFolder = inputs.AppSpecificDir is { Length: > 0 } appSpecific ? Path.GetDirectoryName(Path.GetFullPath(appSpecific)) : null;
+        bool inAppFolder = appPackageFolder != null && VitaSharp.Core.Storage.DataFolder.IsSameOrInside(folder, appPackageFolder);
+        return !inAppFolder && !VitaSharp.Core.Storage.DataFolder.IsSameOrInside(folder, inputs.InternalDir);
     }
 
     /// <summary>The rules without a picked folder (<see cref="StorageChoice.CustomFolder"/> is handled above).</summary>
@@ -152,8 +183,9 @@ public static class DataRoot
 
         if (!inputs.HasAllFilesAccess)
         {
-            StorageQuestion question = DataInventory.LooksLikeData(visible) ? StorageQuestion.GrantForSharedData : StorageQuestion.None;
-            return new DataRootPlan(old, visible, true, null, question);
+            bool found = DataInventory.LooksLikeData(visible);
+            return new DataRootPlan(old, visible, true, null, found ? StorageQuestion.GrantForSharedData : StorageQuestion.None,
+                DataFoundIn: found ? visible : null);
         }
 
         string? source = inputs.AppSpecificDir is { Length: > 0 } appSpecific ? appSpecific : null;

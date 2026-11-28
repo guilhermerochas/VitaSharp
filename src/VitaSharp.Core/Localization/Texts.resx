@@ -3382,7 +3382,7 @@
     <value>{0} of {1} files · {2} of {3} MB</value>
   </data>
   <data name="MStorageSharedFoundTitle" xml:space="preserve">
-    <value>Your VitaSharp data is in .vitasharp</value>
+    <value>Your VitaSharp data was found</value>
   </data>
   <data name="MStorageSharedFoundExplain" xml:space="preserve">
     <value>Your VitaSharp data (games, firmware, saves) is in {0}. Grant "All files access" to use it: the app goes back to that folder. Android turns the permission off when the app is reinstalled. Without it the app can only start in its own internal folder, empty, and {0} stays as it is.</value>

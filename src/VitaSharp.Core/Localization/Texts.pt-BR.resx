@@ -3382,7 +3382,7 @@
     <value>{0} de {1} arquivos · {2} de {3} MB</value>
   </data>
   <data name="MStorageSharedFoundTitle" xml:space="preserve">
-    <value>Seus dados do VitaSharp estão em .vitasharp</value>
+    <value>Seus dados do VitaSharp foram encontrados</value>
   </data>
   <data name="MStorageSharedFoundExplain" xml:space="preserve">
     <value>Seus dados do VitaSharp (jogos, firmware, saves) estão em {0}. Conceda "Acesso a todos os arquivos" para usá-los: o app volta para essa pasta. O Android desliga a permissão quando o app é reinstalado. Sem ela o app só pode começar na pasta interna dele, vazia, e {0} fica como está.</value>

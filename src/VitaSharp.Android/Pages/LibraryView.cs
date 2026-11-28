@@ -176,7 +176,7 @@ public sealed class LibraryView : Screen<LibraryState>
         bool waiting = plan.Question == StorageQuestion.GrantForSharedData;
         string title = unused ? Loc.Get("MStorageSharedUnused") : waiting ? Loc.Get("MStorageSharedFoundTitle") : Loc.Get("MStorageWarning");
         string detail = unused ? Loc.Format("MStorageSharedUnusedDetail", plan.VisibleRoot ?? "")
-            : waiting ? Loc.Format("MStorageSharedWaitingDetail", plan.VisibleRoot ?? "")
+            : waiting ? Loc.Format("MStorageSharedWaitingDetail", plan.DataFoundIn ?? plan.VisibleRoot ?? "")
             : Loc.Get("MStorageWarningDetail");
         return Border(
                 VStack(

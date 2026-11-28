@@ -30,10 +30,13 @@ public static class DataInventory
     public const string LogsFolder = "logs";
 
     /// <summary>
-    /// The folder holds a VitaSharp data folder: one of the layout's own top-level folders, or the journal of a move.
-    /// Only folder lookups are used on purpose: without "All files access" Android 11+ still answers whether a folder
-    /// exists in the shared storage, but hides the files another install wrote (firmware.json, the saves' files), so a
-    /// file marker would not be seen exactly when it matters (after a reinstall).
+    /// The folder holds VitaSharp data worth going back to: anything beyond the empty layout every start creates
+    /// (<see cref="DataLayout.EnsureCreated"/>: fs/ux0/app, the savedata folder, config/games, logs) and the app's own
+    /// log, such as a game's or a save's folder, the firmware's partitions, a save state, or the journal of a move.
+    /// Folder entries are enough on purpose: without "All files access" Android 11+ still lists the folders of the
+    /// shared storage, but hides the files another install wrote (firmware.json, the saves' files), so a file marker
+    /// would not be seen exactly when it matters (after a reinstall). A folder with only that empty layout (the user
+    /// emptied it, or an install that never got further) is not data, nor is a file where the folder should be.
     /// </summary>
     public static bool LooksLikeData(string folder)
     {
@@ -45,17 +48,52 @@ public static class DataInventory
             }
 
             var layout = new DataLayout(folder);
-            if (Directory.Exists(layout.Fs) || Directory.Exists(layout.Config) || Directory.Exists(layout.SaveStates))
+            HashSet<string> emptyLayout = EmptyLayout(layout);
+            var pending = new Stack<string>();
+            pending.Push(Path.GetFullPath(folder));
+            while (pending.Count > 0)
             {
-                return true;
+                foreach (string entry in Directory.EnumerateFileSystemEntries(pending.Pop()))
+                {
+                    string full = Path.GetFullPath(entry);
+                    if (string.Equals(full, Path.GetFullPath(layout.Logs), StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (!emptyLayout.Contains(full) || !Directory.Exists(full))
+                    {
+                        return true;
+                    }
+
+                    pending.Push(full);
+                }
             }
 
-            return File.Exists(Path.Combine(folder, DataMigration.JournalFileName));
+            return false;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return false;
         }
+    }
+
+    /// <summary>The folders a start creates in an empty data folder, with the ones between them and the root.</summary>
+    private static HashSet<string> EmptyLayout(DataLayout layout)
+    {
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(layout.Root));
+        var folders = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string created in new[] { layout.Fs, layout.Ux0, layout.Apps, layout.SaveData, layout.Config, layout.GameSettingsDir })
+        {
+            string? current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(created));
+            while (current != null && current.Length > root.Length && current.StartsWith(root, StringComparison.Ordinal))
+            {
+                folders.Add(current);
+                current = Path.GetDirectoryName(current);
+            }
+        }
+
+        return folders;
     }
 
     /// <summary>
