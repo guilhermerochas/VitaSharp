@@ -437,6 +437,12 @@ public static class SessionReport
             yield return $"PERF steady thread {name}: {ms / n:F2} ms/frame";
         }
     }
+
+    /// <summary>The window of the report's "PERF thread window" line.</summary>
+    private static readonly ThreadCpuWindow s_threadWindow = new();
+
+    private static string? ThreadWindowLine(System.Diagnostics.Process proc, long frames) => s_threadWindow.Line(proc, frames);
+
     /// <summary>Host process: CPU time, the busiest host threads, allocations and GC.</summary>
     private static IEnumerable<string> ProcessLines()
     {
@@ -458,6 +464,14 @@ public static class SessionReport
         {
             yield return $"PERF thread {name}: {ms / 1000:F1} s cpu ({ms / frames:F2} ms/frame)";
         }
+
+        if (ThreadWindowLine(proc, frames) is { } window)
+        {
+            yield return window;
+        }
+
+        VitaSharp.Core.Cpu.CodePrecompiler.BackgroundBudget precompile = VitaSharp.Core.Cpu.CodePrecompiler.BackgroundBudget.Shared;
+        yield return $"PERF precompile: {precompile.Translated} blocks translated in the background so far; {precompile.Busy} of {precompile.Slots} background slots busy now, {precompile.Waiting} threads waiting for one";
 
         foreach (string l in SteadyThreadLines(proc, frames))
         {
@@ -508,5 +522,56 @@ public static class SessionReport
         ReadOnlySpan<TimeSpan> pauses = young.PauseDurations;
         double pauseMs = pauses.Length > 0 ? pauses[0].TotalMilliseconds : 0;
         return $"last young GC (#{young.Index}, gen{young.Generation}) paused {pauseMs:F1} ms, promoted {young.PromotedBytes / 1024.0:F0} KB, {young.PinnedObjectsCount} pinned objects, {(young.Compacted ? "compacted" : "swept")}";
+    }
+}
+
+/// <summary>"PERF thread window": the busiest threads' CPU since the previous report (the PERF thread lines count from
+/// the start, so they cannot tell whether, say, the background precompilation ran during the audio underruns of the
+/// last seconds or during the loading screen before them).</summary>
+internal sealed class ThreadCpuWindow
+{
+    private readonly object _lock = new();
+    private Dictionary<int, double> _cpu = [];
+    private long _frame;
+    private DateTime _time = DateTime.UtcNow;
+
+    /// <summary>The line for the window since the previous call (or since this object was made), at presented frame
+    /// <paramref name="frames"/>; null: no thread could be read.</summary>
+    public string? Line(System.Diagnostics.Process proc, long frames)
+    {
+        lock (_lock)
+        {
+            var now = new Dictionary<int, double>();
+            var rows = new List<(string Name, double Ms)>();
+            foreach (System.Diagnostics.ProcessThread t in proc.Threads)
+            {
+                try
+                {
+                    double ms = t.TotalProcessorTime.TotalMilliseconds;
+                    now[t.Id] = ms;
+                    rows.Add((NativeThread.Names.GetValueOrDefault(t.Id, $"host#{t.Id}"), ms - _cpu.GetValueOrDefault(t.Id)));
+                }
+                catch (Exception e) when (e is InvalidOperationException or NotSupportedException or PlatformNotSupportedException or System.ComponentModel.Win32Exception) { }
+            }
+
+            DateTime time = DateTime.UtcNow;
+            double seconds = (time - _time).TotalSeconds;
+            long windowFrames = frames - _frame;
+            _cpu = now;
+            _frame = frames;
+            _time = time;
+            if (seconds <= 0 || rows.Count == 0)
+            {
+                return null;
+            }
+
+            var line = new System.Text.StringBuilder(FormattableString.Invariant($"PERF thread window (last {seconds:F1} s, {windowFrames} frames; ms of CPU, % of one core):"));
+            foreach ((string name, double ms) in rows.OrderByDescending(x => x.Ms).Take(10))
+            {
+                line.Append(FormattableString.Invariant($" {name} {ms:F0} ({ms / 10 / seconds:F0}%);"));
+            }
+
+            return line.ToString();
+        }
     }
 }

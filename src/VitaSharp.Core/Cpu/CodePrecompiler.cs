@@ -92,8 +92,77 @@ public sealed class CodePrecompiler
     private readonly CancellationTokenSource _stop = new();
     private int _known, _done, _translated, _found, _arenaLimit, _foreground, _evicted;
 
-    /// <summary>Background threads that keep translating after <see cref="Run"/> returns.</summary>
+    /// <summary>Background threads that keep translating after <see cref="Run"/> returns, for all the runs of a
+    /// process together (<see cref="BackgroundBudget"/>).</summary>
     public static int BackgroundWorkers => Math.Clamp(Environment.ProcessorCount / 4, 1, 3);
+
+    /// <summary>
+    /// How many background threads may translate at the same time, shared by every run of a process. Each module load
+    /// starts a run (<see cref="CodeCache"/>), and each run keeps <see cref="BackgroundWorkers"/> threads: without a
+    /// shared budget a game that loads modules after the boot step had twice as many translating at once (Dead Space on
+    /// a phone: 4 "JIT precompile" threads with 3.4-4.4 s of CPU each in the first 17 s, while 2 were meant). The
+    /// boot step (a run that is waited for) does not take from it: it uses every worker it was given.
+    /// </summary>
+    public sealed class BackgroundBudget
+    {
+        private readonly SemaphoreSlim _slots;
+        private int _waiting;
+        private long _translated;
+
+        public BackgroundBudget(int slots)
+        {
+            Slots = Math.Max(1, slots);
+            _slots = new SemaphoreSlim(Slots, Slots);
+        }
+
+        /// <summary>The budget of the process's code cache.</summary>
+        public static BackgroundBudget Shared { get; } = new(BackgroundWorkers);
+
+        public int Slots { get; }
+
+        /// <summary>Threads waiting for a slot now.</summary>
+        public int Waiting => Volatile.Read(ref _waiting);
+
+        /// <summary>Slots taken now.</summary>
+        public int Busy => Slots - _slots.CurrentCount;
+
+        /// <summary>Blocks translated in the background under this budget so far (PERF precompile line).</summary>
+        public long Translated => Interlocked.Read(ref _translated);
+
+        /// <summary>Called on a background thread holding a slot, before it translates a block (tests).</summary>
+        public Action? Translating { get; set; }
+
+        /// <summary>Takes a slot; false: cancelled.</summary>
+        public bool Enter(CancellationToken cancel)
+        {
+            Interlocked.Increment(ref _waiting);
+            try
+            {
+                _slots.Wait(cancel);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _waiting);
+            }
+        }
+
+        public void Exit()
+        {
+            _slots.Release();
+        }
+
+        internal void CountTranslated()
+        {
+            Interlocked.Increment(ref _translated);
+        }
+    }
+
+    private BackgroundBudget _budget = BackgroundBudget.Shared;
 
     private CodePrecompiler(BlockCache cache, AddressSpace? space, Func<uint, bool>? follow, Func<uint, uint>? functionStart,
         Action<uint, List<(uint Pc, bool Thumb)>>? pointersOf)
@@ -188,9 +257,10 @@ public sealed class CodePrecompiler
     /// </summary>
     public static CodePrecompiler Run(BlockCache cache, AddressSpace? space, IEnumerable<((uint Pc, bool Thumb) Target, Priority Priority)> seeds,
         Func<uint, bool>? follow, Priority? waitFor, int workers, Action<int, int>? progress, CancellationToken cancel, Func<uint, uint>? functionStart = null,
-        Action<uint, List<(uint Pc, bool Thumb)>>? pointersOf = null)
+        Action<uint, List<(uint Pc, bool Thumb)>>? pointersOf = null, BackgroundBudget? budget = null)
     {
         var run = new CodePrecompiler(cache, space, follow, functionStart, pointersOf);
+        run._budget = budget ?? BackgroundBudget.Shared;
         foreach (((uint Pc, bool Thumb) target, Priority priority) in seeds)
         {
             if (priority == Priority.Cached && functionStart?.Invoke(target.Pc) is { } function and not 0)
@@ -291,47 +361,86 @@ public sealed class CodePrecompiler
                 Util.HostThreads.LowerCurrent(ThreadPriority.Lowest);
             }
 
-            if (_executed.TryDequeue(out (Block Block, bool Interpreted) executed))
+            // in the background, a thread translates only while it holds a slot of the process's budget, so the runs
+            // of later module loads do not add threads translating at once
+            bool background = Volatile.Read(ref _foreground) == 0;
+            if (background && !_budget.Enter(_stop.Token))
             {
-                try
-                {
-                    ExpandNow(executed.Block, executed.Interpreted, exits);
-                }
-                catch (Exception e)
-                {
-                    Console.Error.WriteLine($"[JIT] precompile frontier {executed.Block.Start:X8}: {e.Message}");
-                }
-                finally
-                {
-                    Interlocked.Decrement(ref _outstanding[Levels]);
-                }
-
-                continue;
+                break;
             }
 
-            if (!TryTake(out (uint Pc, bool Thumb, int Depth) target, out int level))
-            {
-                _work.Wait(100);
-                continue;
-            }
-
+            bool worked;
             try
             {
-                Translate(target, level, exits);
-            }
-            catch (Exception e)
-            {
-                Console.Error.WriteLine($"[JIT] precompile {target.Pc:X8}: {e.Message}");
+                worked = Step(exits, background);
             }
             finally
             {
-                Interlocked.Increment(ref _done);
-                Interlocked.Decrement(ref _outstanding[level]);
+                if (background)
+                {
+                    _budget.Exit();
+                }
+            }
+
+            if (!worked)
+            {
+                _work.Wait(100);
             }
         }
 
         Jit.StaticExits = null;
         Jit.ReuseFreedCode = false;
+    }
+
+    /// <summary>One piece of work (a block that ran, or a queued block); false: there was none.</summary>
+    private bool Step(List<(uint Pc, bool Thumb)> exits, bool background)
+    {
+        if (_executed.TryDequeue(out (Block Block, bool Interpreted) executed))
+        {
+            try
+            {
+                ExpandNow(executed.Block, executed.Interpreted, exits);
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine($"[JIT] precompile frontier {executed.Block.Start:X8}: {e.Message}");
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _outstanding[Levels]);
+            }
+
+            return true;
+        }
+
+        if (!TryTake(out (uint Pc, bool Thumb, int Depth) target, out int level))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (background)
+            {
+                _budget.Translating?.Invoke();
+            }
+
+            if (Translate(target, level, exits) && background)
+            {
+                _budget.CountTranslated();
+            }
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"[JIT] precompile {target.Pc:X8}: {e.Message}");
+        }
+        finally
+        {
+            Interlocked.Increment(ref _done);
+            Interlocked.Decrement(ref _outstanding[level]);
+        }
+
+        return true;
     }
 
     private bool TryTake(out (uint Pc, bool Thumb, int Depth) target, out int level)
@@ -348,7 +457,8 @@ public sealed class CodePrecompiler
         return false;
     }
 
-    private void Translate((uint Pc, bool Thumb, int Depth) target, int level, List<(uint Pc, bool Thumb)> exits)
+    /// <summary>Translates one queued block and queues what it leads to; true: it compiled the block.</summary>
+    private bool Translate((uint Pc, bool Thumb, int Depth) target, int level, List<(uint Pc, bool Thumb)> exits)
     {
         // what earlier sessions ran, and what this one reached first, is no guess: it never counts against the
         // speculative budget and is never evicted
@@ -357,12 +467,13 @@ public sealed class CodePrecompiler
         if (!Jit.ArenaHasRoomForAhead())
         {
             Volatile.Write(ref _arenaLimit, 1);
-            return;
+            return false;
         }
 
         exits.Clear();
         Block block = _cache.Get(target.Pc, target.Thumb);
-        if (Jit.CompileAheadOne(block, (byte)level, speculative))
+        bool compiled = Jit.CompileAheadOne(block, (byte)level, speculative);
+        if (compiled)
         {
             Interlocked.Increment(ref _translated);
             if (speculative)
@@ -380,7 +491,7 @@ public sealed class CodePrecompiler
             // the code cache says which blocks of these functions ran (all of a function's paths are seldom taken: in
             // Assassin's Creed III: Liberation the rest of the recorded functions was 140k blocks, of which 5% ran);
             // the frontier only reaches past them from what this session runs (ExpandNow), one block at a time
-            return;
+            return compiled;
         }
 
         // the flow from the entry points goes everywhere it leads; cached and frontier work only a few calls further
@@ -388,6 +499,7 @@ public sealed class CodePrecompiler
         Priority next = level == (int)Priority.Flow ? Priority.Flow : Priority.Frontier;
         int depth = level == (int)Priority.Flow ? 0 : target.Depth;
         Follow(block, exits, next, depth, (Priority)level);
+        return compiled;
     }
 
     private void ExpandNow(Block block, bool interpreted, List<(uint Pc, bool Thumb)> exits)
