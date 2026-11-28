@@ -9,6 +9,10 @@
 #   env: BENCH_DIR (local folder with fixtures/ and variants/, default ./bench), PARAM (more bench parameters,
 #   ';'-separated, for every run), PERF (vitasharp-perf command for the table; default dotnet run of
 #   tools/VitaSharp.PerfTools with -p:VitaSharpDeveloper=true), SCENES (top scenes per row, default 3).
+# Matrix mode: build/android-bench.sh --matrix FILE   pushes FILE (docs/android/README.md "Modo bancada") to
+#   bench/matrix/NAME.txt and has the app run it by itself (every game x variant x boot, cold starts, gameplay found by
+#   the [input-wait] state), waits for it, pulls bench/matrix/results/NAME_RUN.* into BENCH_DIR/matrix/results and
+#   prints the summary.
 
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -58,10 +62,59 @@ print_table() {
   fi
 }
 
+#######################################
+# Matrix mode: pushes the matrix file, starts it in the app (BenchActivity --es matrix NAME:RUN), waits for its
+# .done file, pulls the results and prints the summary.
+# Arguments:
+#   Local matrix file (NAME.txt).
+#######################################
+run_matrix() {
+  local file="$1"
+  local name run bench remote_results waited
+  name="$(basename "${file}" .txt)"
+  run="$(date +%Y%m%d_%H%M%S)"
+  bench="${BENCH_DIR:-${PWD}/bench}"
+  remote_results="${REMOTE}/matrix/results"
+  if [[ -n "$(adb shell pidof "${PKG}:game" | tr -d '\r')" ]]; then
+    echo "a game is running on the phone: not starting the matrix" >&2
+    return 1
+  fi
+  if "${HERE}/android-awake.sh" begin; then
+    trap '"${HERE}/android-awake.sh" stop' EXIT
+  fi
+  adb shell mkdir -p "${remote_results}"
+  adb push "$(lp "${file}")" "${REMOTE}/matrix/${name}.txt" >/dev/null
+  adb shell am start -n "${PKG}/${PKG}.BenchActivity" --es matrix "${name}:${run}" >/dev/null
+  echo "matrix ${name} started (run ${run}); touch ${remote_results}/${name}_${run}/STOP on the phone to end it early"
+  waited=0
+  while [[ -z "$(adb shell ls "${remote_results}/${name}_${run}.done" 2>/dev/null | tr -d '\r')" ]]; do
+    if [[ -z "$(adb shell pidof "${PKG}:bench" | tr -d '\r')" ]]; then
+      echo "the matrix runner ended without a result:" >&2
+      adb shell cat "${remote_results}/errors.txt" 2>/dev/null | tail -n 5 >&2 || true
+      return 1
+    fi
+    sleep 10
+    waited=$((waited + 10))
+    if ((waited % 60 == 0)); then
+      echo "  ${waited} s: $(adb shell cat "${remote_results}/${name}_${run}.tsv" 2>/dev/null | grep -vc '^#' || true) boots done"
+    fi
+  done
+  mkdir -p "${bench}/matrix/results"
+  adb pull "${remote_results}/${name}_${run}.tsv" "$(lp "${bench}/matrix/results/")" >/dev/null
+  adb pull "${remote_results}/${name}_${run}.txt" "$(lp "${bench}/matrix/results/")" >/dev/null
+  adb pull "${remote_results}/${name}_${run}" "$(lp "${bench}/matrix/results/")" >/dev/null 2>&1 || true
+  cat "${bench}/matrix/results/${name}_${run}.txt"
+  echo "rows: ${bench}/matrix/results/${name}_${run}.tsv (screenshots in ${name}_${run}/)"
+}
+
 main() {
   if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    sed -n '3,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+    sed -n '3,15s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
     return 0
+  fi
+  if [[ "${1:-}" == "--matrix" ]]; then
+    run_matrix "${2:?usage: android-bench.sh --matrix FILE}"
+    return
   fi
   local fixtures="${1:?${USAGE}}"
   local variants="${2:?${USAGE}}"

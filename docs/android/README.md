@@ -803,6 +803,92 @@ adb push env.txt <data>/config/env.txt
 adb shell rm <data>/config/env.txt
 ```
 
+## Bench mode ("Modo bancada", developer APK only)
+
+The developer APK (`-p:VitaSharpDeveloper=true`) runs a whole measurement matrix by itself: games, boots, variants
+(sets of env.txt switches), each boot a cold start of the game process, interleaved A B / B A between boots. Nothing of
+it is in a normal APK (`#if VITASHARP_DEVELOPER`; `DeveloperGatingTests`, `build/check-dev-gating.*`).
+
+```
+build/android-bench.sh --matrix kz.txt          # or: build/android-bench.ps1 -Matrix kz.txt   (BENCH_DIR / -BenchDir: ./bench)
+# by hand:
+adb push kz.txt <data>/bench/matrix/kz.txt
+adb shell am start -n io.github.vitasharp/io.github.vitasharp.BenchActivity --es matrix kz[:RUN]
+```
+
+The matrix file (`<data>/bench/matrix/NAME.txt`, `key=value`, `#` comments; `Mobile.Core/Developer/BenchMatrix.cs`):
+
+```
+game=PCSC00045 state=1            # one line per game: TITLEID, then state=SLOT (1-6) or boot
+game=PCSA00029 boot script=waitinput:120|key:button_cross   # UI script lines to reach gameplay (Developer/UiScript.cs)
+boots=3                           # boots per game and variant
+variants=base|fast=VITASHARP_X=1;VITASHARP_Y=2   # '|'-separated NAME[=KEY=VALUE;...]; "base" = nothing added
+env=VITASHARP_PHASE_PROF=1        # env.txt lines of every variant
+wait=180                          # s from the start until gameplay, else the boot is "no gameplay"
+ready=active                      # the [input-wait] state that is gameplay: active, waiting, any
+ready-hold=5                      # s that state must hold
+warmup=20                         # s of gameplay before the first window
+windows=3                         # measured windows
+window=30                         # s per window
+autocapture=0                     # VITASHARP_AUTO_CAPTURE of every boot (automatic "Gravar tudo", below)
+```
+
+How a series runs (`Developer/BenchActivity.cs`, process `:bench`, and `Developer/BenchRunProbe.cs` in the game):
+- The user's `config/env.txt` is put aside (`env.txt.bench-matrix`) and put back at the end; each boot gets its own
+  env.txt: the matrix and variant lines, `VITASHARP_BENCH_RUN=<row file>`, `VITASHARP_INPUT_WAIT=1` (the gameplay
+  criterion), the auto capture and, for a game with `script=`, `VITASHARP_ANDROID_UI_INPUT`.
+- The game starts like a launch-intent start (screen on, over the lock screen), in its save state slot. Its probe
+  samples every 250 ms: frames shown, the `[input-wait]` state, black frames, the audio ports, the lag clock. Gameplay =
+  the `ready` state held `ready-hold` s (the state of `docs/games/screens.json`'s detector: ACTIVE in gameplay, WAITING
+  FOR INPUT on a still screen that reads the controls). Then the warm-up, then the windows.
+- At the end of the windows (or of `wait` without gameplay) the game writes a screenshot of the next present
+  (`NNN.png`) and its row, logs `[bench-matrix] row: ...`, `PERF lag clock` and the `AUDIO summary` lines into its
+  `last.log`, and the runner ends the game process (it would have ended it anyway after `wait + warmup + windows x
+  window + 60` s). `touch <data>/bench/matrix/results/NAME_RUN/STOP` ends a series before its next boot.
+- Results in `<data>/bench/matrix/results/`: `NAME_RUN.tsv` (one row per boot), `NAME_RUN.txt` (the summary),
+  `NAME_RUN/` (the rows and screenshots), `NAME_RUN.done` last; the runner's log is `logs/bench.log`.
+
+Columns of the TSV (`Mobile.Core/Developer/BenchTable.cs`):
+
+| Column | Meaning |
+|---|---|
+| `run`, `title`, `start`, `variant`, `boot` | the boot (`start` = `state1`..`state6` or `boot`) |
+| `gameplay` | s from the start until gameplay, or `no` |
+| `fps`, `fps-mean` | frames shown per second in each window, and their mean |
+| `audio` | per open port: outputs/s measured / expected, underruns per minute |
+| `underruns-min` | all ports' underruns per minute |
+| `frozen-port` | the first port that got no output for 2 s while frames were presented, and when (s from the start of the measure), or `-` |
+| `lag-ms-min` | ms per minute the lag clock left out of the guest clock (`PERF lag clock`) |
+| `hung` | `yes` when a window presented no frame |
+| `black` | share of black frames (97% of the picture under 10) during the measure |
+| `shot` | the screenshot of the end (in `NAME_RUN/`) |
+| `note` | why a boot has no row or no gameplay (the `[input-wait]` line) |
+
+The summary groups the boots by game and variant: boots that reached gameplay, median of the boots' mean fps (min-max),
+median underruns/min, boots with a frozen port, hung boots, median lag clock ms/min. The probe reads counters the game
+already keeps (`Display.FramesShown`, `AudioDiagnostics`, `GuestClock`); its 250 ms sample allocates a few hundred bytes
+on its own thread, nothing on the game's threads. Tests: `BenchMatrixTests` (file, order, env.txt, the probe over
+synthetic samples, the table; run with `dotnet test tests/VitaSharp.Tests -c Release -p:VitaSharpDeveloper=true`).
+
+### Automatic "Gravar tudo" (developer builds, desktop and Android)
+
+`VITASHARP_AUTO_CAPTURE=1` (env.txt, or the desktop's environment; or a list: `music,black,noframe`) starts a
+"Gravar tudo" capture by itself when one of these shows up (`Core/Util/Developer/AutoCapture*.cs`):
+
+| Kind | Rule |
+|---|---|
+| `music` | an open audio port that made at least 1 s of outputs gets none for 2 s while the game presents frames (the last at most 0.5 s ago, 10 or more during the silence) |
+| `black` | 120 presented frames in a row black (the anomaly rule: 97% of a sample under 10) while the `[input-wait]` state is WAITING FOR INPUT or BUSY (not LOADING) |
+| `noframe` | nothing presented for 5 s after the first frame, with no file read or opened, no module loaded and no code compiled for 5 s, and the state not LOADING |
+
+Time is the host time without pauses (a pause menu never triggers). Each kind records once per session: the 10 s
+pre-roll (armed when nothing armed one) holds the seconds before, the recording stops 5 s after the trigger. The log
+says `[autocapture] on: ...` at the start and `[autocapture] <cause>: recording ...` when one fires; the cause is the
+start mark of `input.tsv` (`start auto: <cause>`) and the `auto capture: <cause>` line of `report.txt`. Cost: off, one
+static test per presented frame in a developer build (nothing in a normal one); on, the input-wait detector runs (the
+renderer's debug copy of each frame), plus 2.5 us per frame for the black check of a gameplay picture and 17 us for a
+black one (AutoCaptureTests, desktop), 0 bytes allocated per frame, and a 4 Hz tick on a thread of its own.
+
 ## Screens
 
 Real screenshots from the phone (Redmi Note 14, Mali-G57, 14/11/2026):

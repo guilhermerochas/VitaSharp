@@ -383,6 +383,8 @@ public sealed partial class EmulationSession : IDisposable
             LoadStartSlot();
             ScheduleGpuDump();
 #if VITASHARP_DEVELOPER
+            // developer APK, a bench matrix boot (VITASHARP_BENCH_RUN in env.txt, written by Developer/BenchActivity.cs)
+            global::VitaSharp.Android.Developer.BenchRunProbe.StartIfRequested(path => _rendererOptions.ShotPath = path);
             // VITASHARP_CAPTURE=KIND@START:STOP (seconds after the game starts): the pause menu's capture, scripted
             if (System.Environment.GetEnvironmentVariable(EnvVars.Capture) is { Length: > 0 } cap && cap.Split('@', ':') is [var kind, var a, var b]
                 && int.TryParse(a, out int startS) && int.TryParse(b, out int stopS) && stopS > startS)
