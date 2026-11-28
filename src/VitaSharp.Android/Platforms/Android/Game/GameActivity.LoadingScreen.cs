@@ -12,6 +12,7 @@ using VitaSharp.Mobile.Core.Library;
 using AppColors = VitaSharp.Mobile.Core.Ui.AppColors;
 using AView = Android.Views.View;
 using Color = Android.Graphics.Color;
+using Orientation = Android.Widget.Orientation;
 using ProgressBar = Android.Widget.ProgressBar;
 
 namespace VitaSharp.Android.Game;
