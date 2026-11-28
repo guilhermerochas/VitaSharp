@@ -14,8 +14,9 @@ namespace VitaSharp.Core.Kernel;
 /// </summary>
 public sealed partial class GuestThread
 {
-    private static readonly int s_gapTraceFirst = ParseGapTraceUid(0);
-    private static readonly int s_gapTraceLast = ParseGapTraceUid(1);
+    // not readonly: the tests turn the trace on for their own thread (SetGapTraceRange); one static read per call
+    private static int s_gapTraceFirst = ParseGapTraceUid(0);
+    private static int s_gapTraceLast = ParseGapTraceUid(1);
     private static readonly double s_microsecondsPerTick = 1_000_000.0 / Stopwatch.Frequency;
     private const double GapTraceCodeMicroseconds = 300;
     private const double GapTraceCallMicroseconds = 1500;
@@ -46,6 +47,17 @@ public sealed partial class GuestThread
     private GapProbe _gapAtEntry;
     private bool _gapArmed;
     private int _gapLines;
+
+    /// <summary>Tests: traces the threads <paramref name="first"/>..<paramref name="last"/> (0, 0: off), as
+    /// VITASHARP_GAP_TRACE does.</summary>
+    internal static void SetGapTraceRange(int first, int last)
+    {
+        s_gapTraceFirst = first;
+        s_gapTraceLast = last;
+    }
+
+    /// <summary>Tests: no more GAPTRACE lines from this thread (the probes still run: their cost is what is tested).</summary>
+    internal void SilenceGapTraceLines() => _gapLines = GapTraceMaxLines;
 
     private static int ParseGapTraceUid(int index)
     {
@@ -85,7 +97,7 @@ public sealed partial class GuestThread
         return probe;
     }
 
-    private void GapTraceEntry(string function)
+    internal void GapTraceEntry(string function)
     {
         if (!GapTraced)
         {
@@ -101,7 +113,7 @@ public sealed partial class GuestThread
         _gapAtEntry = now;
     }
 
-    private void GapTraceReturn(HleFunction function)
+    internal void GapTraceReturn(HleFunction function)
     {
         if (!GapTraced)
         {

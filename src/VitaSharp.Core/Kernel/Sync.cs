@@ -641,7 +641,30 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
         /// <summary>Guest time at the wait and its limit in microseconds (-1: none).</summary>
         public long StartTicks;
         public long LimitUs = -1;
+
+        /// <summary>A request ready for a new wait: the fields as a new one has them.</summary>
+        public WaitRequest Reset(int need, int priority, int threadUid)
+        {
+            Need = need;
+            Priority = priority;
+            ThreadUid = threadUid;
+            Thread = null;
+            Granted = false;
+            Error = 0;
+            StartTicks = 0;
+            LimitUs = -1;
+            return this;
+        }
     }
+
+    /// <summary>
+    /// The calling thread's request of its last wait that ended off every list (queue, granted, restored), taken by its
+    /// next wait: a callback run inside a wait takes the spare, if there is one, and leaves one, so a blocking
+    /// sceKernelWaitSema allocates nothing. A new request per blocking wait was Dead Space's largest allocation in
+    /// gameplay on the phone (~5 KB per frame: the mixer and its workers).
+    /// </summary>
+    [ThreadStatic]
+    private static WaitRequest? t_spareRequest;
 
     /// <summary>The wait queue, in the order a signal serves it.</summary>
     private readonly List<WaitRequest> _queue = new();
@@ -722,7 +745,8 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
                         return SceError.WAIT_TIMEOUT;
                     }
 
-                    request = new WaitRequest { Need = need, Priority = priority, ThreadUid = self?.Uid ?? 0 };
+                    request = (t_spareRequest ?? new WaitRequest()).Reset(need, priority, self?.Uid ?? 0);
+                    t_spareRequest = null;
                     Enqueue(request);
                     Waiters++;
                 }
@@ -772,6 +796,13 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
                 }
 
                 break;
+            }
+
+            // off the queue (the finally above, or the canceller, deleter or timeout that set its error) and off the
+            // granted list: the thread's next wait takes it
+            if (!_queue.Contains(request) && !_granted.Contains(request) && !_restored.Contains(request))
+            {
+                t_spareRequest = request;
             }
         }
         if (woken && result == SceError.OK)
