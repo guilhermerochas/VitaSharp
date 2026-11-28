@@ -71,6 +71,25 @@ public sealed class ModuleCodeMap
     /// <summary>Whether <paramref name="address"/> is in the module's code.</summary>
     public bool InCode(uint address) => CodePrecompiler.InCode(_module, address);
 
+    /// <summary>
+    /// The map of <paramref name="maps"/> whose code holds <paramref name="address"/>, or null. A plain loop: the
+    /// precompilation threads ask this for every exit they follow, and the Array.Find lambda that captured the address
+    /// allocated a closure and a predicate per call (Dead Space boot on the PC: 133 MB of 875 MB allocated, most of it
+    /// on the threads that triggered the collections).
+    /// </summary>
+    public static ModuleCodeMap? Containing(ModuleCodeMap[] maps, uint address)
+    {
+        foreach (ModuleCodeMap map in maps)
+        {
+            if (map.InCode(address))
+            {
+                return map;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The start of the function containing <paramref name="address"/> (exception index), or 0.</summary>
     public uint FunctionContaining(uint address) => CodePrecompiler.FunctionContaining(_functionStarts, address);
 

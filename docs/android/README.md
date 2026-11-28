@@ -215,6 +215,15 @@ another needs an uninstall first. Only arm64 for now (no x86_64 artifact).
   size (the desktop picks ~4 MB). Measured on the phone with the 4 MB budget (Killzone slot 1, gameplay): GC pause
   5.5-10.9% -> 2.3-2.5%, fps 19.5-24.3 -> 27-28.7 (median 30). The `PERF allocated` line ends with the GC pause per
   collection and the young generation before the last GC, so a log shows which budget ran.
+- **Who runs a collection**: the app uses the workstation GC (concurrent on), where a young collection runs on the
+  thread whose allocation triggered it, at that thread's priority, while every managed thread waits (Microsoft,
+  "Workstation vs. server garbage collection"). The busiest allocators during a load are the code precompilation
+  threads, which run at the lowest priority on the slow cores; `PERF allocators` names them ("JIT precompile"), so a
+  capture shows how much of the GC pressure is theirs. Their per-block allocations were cut (28/11/2026, Dead Space
+  boot on the PC, phone profile, 90 s, 2 runs each: their bytes 233-240 -> 62-65 MB, collections they triggered 38-39 ->
+  7, all collections 67-76 -> 45-50, GC pause 371-408 -> 211-253 ms; the longest young pause did not drop). The server GC
+  (`DOTNET_gcServer=1`, dedicated GC threads) was measured on the PC in the same boot and not taken: fewer
+  collections (17) but 17-58 ms each, longer single pauses than the workstation GC's 3-10 ms.
 
 ## CPU cores and ADPF
 

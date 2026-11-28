@@ -349,6 +349,21 @@ public sealed class CodeCache
         }
     }
 
+    /// <summary>
+    /// What the precompilation asks about the loaded modules' code: whether to follow an address, the start of the
+    /// function holding it, and the functions a function references. The threads ask for every exit they follow, so
+    /// the calls allocate nothing (one closure over <paramref name="maps"/>, made here): the Array.Find lambdas that
+    /// captured the address allocated a closure and a predicate per call (Dead Space boot on the PC, phone profile:
+    /// 133 MB of the 875 MB allocated, on the threads that triggered most of the collections).
+    /// </summary>
+    internal static (Func<uint, bool> Follow, Func<uint, uint> FunctionStart, Action<uint, List<(uint Pc, bool Thumb)>> PointersOf) PrecompileQueries(ModuleCodeMap[] maps)
+    {
+        return (
+            pc => ModuleCodeMap.Containing(maps, pc) != null,
+            pc => ModuleCodeMap.Containing(maps, pc)?.FunctionContaining(pc) ?? 0,
+            (function, targets) => ModuleCodeMap.Containing(maps, function)?.PointersOfFunction(function, targets));
+    }
+
     private CodePrecompiler? Start(IReadOnlyList<(uint Pc, bool Thumb)> targets, LoadedModule[] modules, CodePrecompiler.Priority? waitFor,
         Action<int, int>? progress, CancellationToken cancel, int workers)
     {
@@ -385,9 +400,7 @@ public sealed class CodeCache
                 maps[i] = ModuleCodeMap.Build(modules[i]);
             }
 
-            follow = pc => Array.Exists(maps, map => map.InCode(pc));
-            functionStart = pc => Array.Find(maps, map => map.InCode(pc))?.FunctionContaining(pc) ?? 0;
-            pointersOf = (function, targets) => Array.Find(maps, map => map.InCode(function))?.PointersOfFunction(function, targets);
+            (follow, functionStart, pointersOf) = PrecompileQueries(maps);
         }
         if (seeds.Count == 0)
         {
