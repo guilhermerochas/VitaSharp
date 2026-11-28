@@ -39,6 +39,11 @@ public sealed unsafe partial class NativeJitTests
         ("vfp single", false, "ED900A00,EDD00A01,EE201A02,EE001AA2,EE711A81,EE613A83,E2800008,E2522001,1AFFFFF6"),
         // 4x4 matrix times vec4 in scalar single precision (9 + 7 vldr from r1/sp, 4 vmul + 12 vmla, 4 vstr to r0), then
         // subs r2,r2,#1; bne loop: Dead Space's hottest block on its busiest thread (sampled RIP, x64 4473 bytes for 40 instructions)
+        // ldr r3,[r1,#4]; ldr r4,[r1,#8]; add r3,r3,r4; str r3,[r1,#12]; strh r4,[r1,#16]; ldrb r5,[r1,#20]; add r1,r1,#24;
+        // subs r2,r2,#1; bne loop (fields of a struct through one base register)
+        ("arm struct", false, "E5913004,E5914008,E0833004,E581300C,E1C141B0,E5D15014,E2811018,E2522001,1AFFFFF6"),
+        // push {r4-r7}; pop {r4-r7}; subs r2,#1; bne loop (a function's register save and restore)
+        ("thumb push pop", true, "B4F0,BCF0,3A01,D1FB"),
         ("vfp mat4 vec4", false, "ED9D6A01,EDD15A07,ED917A05,EDD17A06,EDD16A04,ED914A01,EDD14A02,ED915A03,EDD13A00,EE666A26,EE267A07,EE667A27,EE266A25,EDDD5A00,EE456AA3,EE057A84,EDD13A08,ED914A09,EE457AA4,EE056A85,EDD14A0A,EDDD5A02,ED915A0B,EE456AA3,EE057A84,EE457AA4,EE056A85,EDD13A0C,EDDD5A03,ED914A0D,EDD14A0E,ED915A0F,EE456AA3,EE057A84,EE457AA4,EE056A85,EDC06A00,ED806A03,ED807A01,EDC07A02,E2522001,1AFFFFD5"),
     ];
 
@@ -959,7 +964,10 @@ public sealed unsafe partial class NativeJitTests
                 int[] marks = new int[2];
                 for (int mode = 0; mode < 2; mode++)
                 {
-                    Arm64Emitter.Opts = mode == 1 ? old | Arm64Emitter.A64Opt.GroupMarks : old & ~Arm64Emitter.A64Opt.GroupMarks;
+                    // without the shared pointer (A64Opt.BaseOffset folds stores only with grouped marks: the sizes would
+                    // compare two changes; Arm64BaseOffsetMatchesInterpreter covers both together)
+                    Arm64Emitter.A64Opt o = old & ~Arm64Emitter.A64Opt.BaseOffset;
+                    Arm64Emitter.Opts = mode == 1 ? o | Arm64Emitter.A64Opt.GroupMarks : o & ~Arm64Emitter.A64Opt.GroupMarks;
                     CompiledBlock cb = NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!;
                     st.Apply(s, false);
                     uint p0 = DataBase >> DirtyPages.PageShift, pages = DataSize >> DirtyPages.PageShift;
@@ -1260,6 +1268,7 @@ public sealed unsafe partial class NativeJitTests
         configs.Add(("all", Arm64Emitter.A64Opt.All));
         configs.Add(("all -scache", Arm64Emitter.A64Opt.All & ~Arm64Emitter.A64Opt.SingleCache));
         configs.Add(("all -sdirect", Arm64Emitter.A64Opt.All & ~Arm64Emitter.A64Opt.SingleDirect));
+        configs.Add(("all -abase", Arm64Emitter.A64Opt.All & ~Arm64Emitter.A64Opt.BaseOffset));
         var results = new Dictionary<(string, string), (double, int)>();
         var diffs = new List<string>();
         const int Iterations = 40;
@@ -1314,5 +1323,12 @@ public sealed unsafe partial class NativeJitTests
         // A64Opt.SingleDirect: VLDR/VSTR S go straight between guest memory and the cache, and no longer write back the
         // whole cache (Dead Space's matrix block)
         Assert.True(results[("all", "vfp mat4 vec4")].Item1 < results[("all -sdirect", "vfp mat4 vec4")].Item1, "vfp mat4 vec4: sdirect saves nothing");
+
+        // A64Opt.BaseOffset: accesses through one base register at constant offsets share one host pointer (struct fields,
+        // LDM/STM, pushes and pops, VLDR runs)
+        foreach (string block in (ReadOnlySpan<string>)["vfp mat4 vec4", "thumb memcpy", "arm struct", "thumb push pop"])
+        {
+            Assert.True(results[("all", block)].Item1 < results[("all -abase", block)].Item1, $"{block}: abase saves nothing");
+        }
     }
 }
