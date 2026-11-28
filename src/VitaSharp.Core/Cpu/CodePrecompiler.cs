@@ -63,7 +63,7 @@ public sealed class CodePrecompiler
     private readonly Action<uint, List<(uint Pc, bool Thumb)>>? _pointersOf;
     private readonly ConcurrentDictionary<uint, byte> _expandedFunctions = new();
     private readonly HashSet<uint> _recordedFunctions = [];
-    private readonly ConcurrentDictionary<ulong, byte> _seen = new();
+    private readonly Util.ConcurrentULongSet _seen = new(); // every block queued (one key each, no node per key)
     /// <summary>The work of each priority. The cached blocks keep the order they first ran in and the flow is breadth
     /// first (both queues); the work around running code (<see cref="Priority.Running"/>, <see cref="Priority.Frontier"/>)
     /// is newest first (stacks), like Ryujinx's translator queue of rejit requests (a stack: the code the guest reached
@@ -196,7 +196,7 @@ public sealed class CodePrecompiler
 
     /// <summary>Whether the block at (<paramref name="pc"/>, <paramref name="thumb"/>) was queued by this run
     /// (diagnostics: the analysis found it).</summary>
-    public bool Queued(uint pc, bool thumb) => _seen.ContainsKey(Key(pc, thumb)) || _seen.ContainsKey(Key(pc, thumb) | NarrowKey);
+    public bool Queued(uint pc, bool thumb) => _seen.Contains(Key(pc, thumb)) || _seen.Contains(Key(pc, thumb) | NarrowKey);
 
     /// <summary>Stops the background translation (process end); blocks already translated stay.</summary>
     public void Stop()
@@ -214,7 +214,7 @@ public sealed class CodePrecompiler
     private bool Add((uint Pc, bool Thumb) target, Priority priority, int depth = 0)
     {
         ulong key = Key(target.Pc, target.Thumb);
-        if (depth == NoFollow ? _seen.ContainsKey(key) || !_seen.TryAdd(key | NarrowKey, 0) : !_seen.TryAdd(key, 0))
+        if (depth == NoFollow ? _seen.Contains(key) || !_seen.TryAdd(key | NarrowKey) : !_seen.TryAdd(key))
         {
             return false;
         }
@@ -370,6 +370,7 @@ public sealed class CodePrecompiler
             }
 
             bool worked;
+            long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
             try
             {
                 worked = Step(exits, background);
@@ -380,6 +381,8 @@ public sealed class CodePrecompiler
                 {
                     _budget.Exit();
                 }
+
+                Util.AllocLedger.Add(s_allocations, GC.GetAllocatedBytesForCurrentThread() - allocatedBefore);
             }
 
             if (!worked)
@@ -391,6 +394,11 @@ public sealed class CodePrecompiler
         Jit.StaticExits = null;
         Jit.ReuseFreedCode = false;
     }
+
+    /// <summary>"PERF allocators" site of these threads: a workstation GC runs on the thread whose allocation triggered
+    /// it, at that thread's priority, and on the phone these run at the lowest one on the slow cores (Dead Space boot on
+    /// the PC: 60% of the bytes and 83 of 129 collections came from here).</summary>
+    private static readonly System.Runtime.CompilerServices.StrongBox<long> s_allocations = Util.AllocLedger.Site("JIT precompile");
 
     /// <summary>One piece of work (a block that ran, or a queued block); false: there was none.</summary>
     private bool Step(List<(uint Pc, bool Thumb)> exits, bool background)
@@ -647,7 +655,7 @@ public sealed class CodePrecompiler
     /// </summary>
     private void TranslateNext(Block block)
     {
-        _seen.TryAdd(Key(block.Start, block.Thumb) | NarrowKey, 0);
+        _seen.TryAdd(Key(block.Start, block.Thumb) | NarrowKey);
         Interlocked.Increment(ref _outstanding[(int)Priority.Running]);
         Interlocked.Increment(ref _known);
         _queues[(int)Priority.Running].TryAdd((block.Start, block.Thumb, Reached));

@@ -67,6 +67,8 @@ public sealed unsafe class IrBuilder
     // the instruction's guest accesses so far, and where the last one is (FinishInstruction guards it)
     private int _instAccesses, _instLastAt, _instLastAddr;
     private bool _instLastWrite;
+    // FinishInstruction's move of the second guard (reused: it ran for every multi-access instruction)
+    private IrInst[] _guardMove = new IrInst[16];
 
     public IrBuilder(uint startPc, bool thumb) => Reset(startPc, thumb);
 
@@ -646,10 +648,18 @@ public sealed unsafe class IrBuilder
         Emit(new IrInst(IrOp.And) { D = pageStart, A = _instLastAddr, B = Const(~0xFFFu) });
         EmitGuard(_instLastAddr, pageStart, _instLastWrite);
         int count = insts.Count - end;
-        // move the new ops from the end to just before the last access
-        IrInst[] guard = insts.GetRange(end, count).ToArray();
+        // move the new ops from the end to just before the last access, through a buffer the builder keeps (GetRange +
+        // ToArray allocated two arrays per instruction: on the x64 backend, which guards inline, 195 MB of the 875 MB
+        // the Dead Space boot allocated on the PC)
+        if (_guardMove.Length < count)
+        {
+            _guardMove = new IrInst[Math.Max(count, 2 * _guardMove.Length)];
+        }
+
+        Span<IrInst> guard = _guardMove.AsSpan(0, count);
+        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(insts).Slice(end, count).CopyTo(guard);
         insts.RemoveRange(end, count);
-        insts.InsertRange(_instLastAt, guard);
+        insts.InsertRange(_instLastAt, (ReadOnlySpan<IrInst>)guard);
     }
 
     /// <summary>

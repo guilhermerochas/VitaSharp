@@ -237,12 +237,18 @@ public static class LinearScan
         if (verify)
         {
             // no two temps whose live ranges overlap may share a register or a spill slot
-            int[] temps = Enumerable.Range(0, n).Where(t => loc[t] != -1).ToArray();
-            foreach (int x in temps)
+            // plain loops: a lambda here made the compiler hoist loc/def/last and the local functions above into a
+            // closure object allocated on every call, verify or not (Dead Space boot on the PC: 14 MB)
+            for (int x = 0; x < n; x++)
             {
-                foreach (int y in temps)
+                if (loc[x] == -1)
                 {
-                    if (x < y && loc[x] == loc[y] && def[x] <= last[y] && def[y] <= last[x])
+                    continue;
+                }
+
+                for (int y = x + 1; y < n; y++)
+                {
+                    if (loc[y] != -1 && loc[x] == loc[y] && def[x] <= last[y] && def[y] <= last[x])
                     {
                         throw new InvalidOperationException($"allocation: t{x} [{def[x]},{last[x]}] and t{y} [{def[y]},{last[y]}] share {loc[x]}\n{ir}");
                     }
