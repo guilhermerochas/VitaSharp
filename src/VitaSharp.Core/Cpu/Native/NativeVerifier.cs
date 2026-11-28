@@ -43,7 +43,7 @@ public static unsafe class NativeVerifier
     /// <summary>Executes the block (interpreter semantics), verifying the native code when possible.</summary>
     public static void Run(CpuState* s, Block b)
     {
-        if (b.Code?.Tag is not NativeCodeInfo info || info.UnloggedStores || b.NativeEntry == 0)
+        if (b.Code?.Native is not { } info || info.UnloggedStores || b.NativeEntry == 0)
         {
             Interlocked.Increment(ref Skipped);
             CpuCore.Interpret(s, b);
@@ -271,7 +271,7 @@ public static unsafe class NativeVerifier
         string regs = string.Join(" ", Enumerable.Range(0, 16).Select(r => s0->R[r].ToString("X8")));
         string detail = $"NATIVE VERIFY MISMATCH #{k}{tag} {b}:{sb}\n  in: r=[{regs}] cpsr={s0->Cpsr:X8} fpscr={s0->Fpscr:X8}\n  " +
                      string.Join(" ", b.Insts.Select(i => $"{i.Address:X8}:{i.Raw:X8}:{i.Op}{(i.Cond != 14 ? $"/c{i.Cond}" : "")}"));
-        if (k <= 8 && b.Code?.Tag is NativeCodeInfo info)
+        if (k <= 8 && b.Code?.Native is { } info)
         {
             IrBlock ir = new ArmFrontend().Translate(b);
             IrPasses.DeadCode(ir);

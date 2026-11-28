@@ -20,7 +20,7 @@ public sealed unsafe partial class NativeJitTests
     {
         IrBlock ir = NativeArm64Compiler.NewFrontend().Translate(b);
         IrPasses.DeadCode(ir);
-        var info = (NativeCodeInfo)cb.Tag!;
+        NativeCodeInfo info = cb.Native!.Value;
         return $"guest: {string.Join(" ", b.Insts.Select(i => $"{i.Address:X}:{i.Raw:X8}:{i.Op}{(i.Cond != 14 ? $"/c{i.Cond}" : "")}"))}\nIR:\n{ir}\narm64 (entry {cb.NativeEntry:X}):\n{info.Disassemble(cb.NativeEntry)}";
     }
 
