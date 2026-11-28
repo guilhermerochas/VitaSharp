@@ -37,7 +37,7 @@ public static unsafe partial class HostCosts
 
             if (OperatingSystem.IsLinux() || OperatingSystem.IsAndroid())
             {
-                return ParseProcStatFaults(File.ReadAllText("/proc/self/stat"));
+                return ReadProcStatFaults(ProcStatHandle());
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
@@ -48,28 +48,104 @@ public static unsafe partial class HostCosts
         return -1;
     }
 
+    /// <summary>/proc/self/stat, opened once: every read is a pread at offset 0, which makes procfs generate the line
+    /// again (the gap trace reads it at every HLE entry and return of a traced thread).</summary>
+    private static Microsoft.Win32.SafeHandles.SafeFileHandle? s_procStat;
+
+    private static Microsoft.Win32.SafeHandles.SafeFileHandle ProcStatHandle()
+    {
+        Microsoft.Win32.SafeHandles.SafeFileHandle? handle = Volatile.Read(ref s_procStat);
+        if (handle != null)
+        {
+            return handle;
+        }
+
+        Microsoft.Win32.SafeHandles.SafeFileHandle opened = File.OpenHandle("/proc/self/stat", FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        handle = Interlocked.CompareExchange(ref s_procStat, opened, null);
+        if (handle != null)
+        {
+            opened.Dispose();
+            return handle;
+        }
+
+        return opened;
+    }
+
+    /// <summary>minflt + majflt of the stat line read from <paramref name="handle"/> at offset 0, with no managed
+    /// allocation: File.ReadAllText and a Split per call made the gap trace (VITASHARP_GAP_TRACE) allocate ~20-30 KB per
+    /// HLE call on Android, 5-53 MB per frame in Dead Space (a young GC every ~20 ms, 25% of the time paused).</summary>
+    internal static long ReadProcStatFaults(Microsoft.Win32.SafeHandles.SafeFileHandle handle)
+    {
+        const int MaxStatLine = 1024; // ~52 numeric fields and a command name of at most 16 characters
+        Span<byte> buffer = stackalloc byte[MaxStatLine];
+        int read = RandomAccess.Read(handle, buffer, 0);
+        return ParseProcStatFaults(buffer[..read]);
+    }
+
     /// <summary>minflt + majflt of a /proc/&lt;pid&gt;/stat line (fields 10 and 12, counted after the command name,
     /// which is in parentheses and may hold spaces); -1 when the line does not parse.</summary>
     internal static long ParseProcStatFaults(string stat)
     {
-        int close = stat.LastIndexOf(')');
+        int maxBytes = System.Text.Encoding.UTF8.GetMaxByteCount(stat.Length);
+        Span<byte> bytes = maxBytes <= 1024 ? stackalloc byte[1024] : new byte[maxBytes];
+        int length = System.Text.Encoding.UTF8.GetBytes(stat, bytes);
+        return ParseProcStatFaults(bytes[..length]);
+    }
+
+    /// <summary><see cref="ParseProcStatFaults(string)"/> on the bytes of the line, with no allocation.</summary>
+    internal static long ParseProcStatFaults(ReadOnlySpan<byte> stat)
+    {
+        int close = stat.LastIndexOf((byte)')');
         if (close < 0)
         {
             return -1;
         }
 
-        string[] fields = stat[(close + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        // after the name: state (field 3) is fields[0], so field n is fields[n - 3]
+        // after the name: state (field 3) is the first one, so field n is the (n - 3)th after the name
         const int MinorFaultField = 10;
         const int MajorFaultField = 12;
-        if (fields.Length <= MajorFaultField - 3)
+        ReadOnlySpan<byte> rest = stat[(close + 1)..];
+        long minor = -1;
+        long major = -1;
+        int field = 3;
+        int at = 0;
+        while (at < rest.Length)
         {
-            return -1;
+            if (rest[at] == (byte)' ' || rest[at] == (byte)'\n')
+            {
+                at++;
+                continue;
+            }
+
+            int end = at;
+            while (end < rest.Length && rest[end] != (byte)' ' && rest[end] != (byte)'\n')
+            {
+                end++;
+            }
+
+            if (field == MinorFaultField || field == MajorFaultField)
+            {
+                if (!System.Buffers.Text.Utf8Parser.TryParse(rest[at..end], out long value, out int consumed) || consumed != end - at)
+                {
+                    return -1;
+                }
+
+                if (field == MinorFaultField)
+                {
+                    minor = value;
+                }
+                else
+                {
+                    major = value;
+                    return minor + major;
+                }
+            }
+
+            field++;
+            at = end;
         }
 
-        bool minorOk = long.TryParse(fields[MinorFaultField - 3], NumberStyles.Integer, CultureInfo.InvariantCulture, out long minor);
-        bool majorOk = long.TryParse(fields[MajorFaultField - 3], NumberStyles.Integer, CultureInfo.InvariantCulture, out long major);
-        return minorOk && majorOk ? minor + major : -1;
+        return -1;
     }
 
     /// <summary>The calling thread's own CPU time so far: microseconds on Linux, Android and macOS, kilo-cycles on Windows
