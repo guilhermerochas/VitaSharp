@@ -151,10 +151,16 @@ public sealed unsafe partial class Arm64Emitter
         /// there with a host RET, which the core predicts from its own return address stack. Before, every return was a
         /// dispatch-table lookup and an indirect BR, mispredicted whenever the function has more than one caller.</summary>
         ReturnStack = 8388608,
-        All = 16777215,
+        /// <summary>With <see cref="SingleCache"/>: VLDR Sd loads guest memory straight into a cache register
+        /// (<c>ldr s</c>) and VSTR Sd stores a cached S register straight to guest memory (<c>str s</c>), with no trip
+        /// through a general register (<c>ldr w</c> + <c>fmov</c>); and an attempt to pair state accesses only writes
+        /// back the cache when the pair is formed and touches the register file (before, every VLDR/VSTR S stored every
+        /// dirty cache entry: Dead Space's matrix block wrote 36 S registers per iteration).</summary>
+        SingleDirect = 16777216,
+        All = 33554431,
     }
 
-    public static readonly string[] OptNames = ["pin", "backedge", "fuse", "pair", "vcache", "fpcr", "fpcheck", "dirty", "lit", "patch", "cond", "stub", "succ", "count", "fence", "group", "fpentry", "packed", "chain", "vlazy", "assoc", "scache", "guard", "rsb"];
+    public static readonly string[] OptNames = ["pin", "backedge", "fuse", "pair", "vcache", "fpcr", "fpcheck", "dirty", "lit", "patch", "cond", "stub", "succ", "count", "fence", "group", "fpentry", "packed", "chain", "vlazy", "assoc", "scache", "guard", "rsb", "sdirect"];
 
     /// <summary>Enabled optimisations (tests may change it; the trampoline's pinned-counter mode is fixed per runtime).</summary>
     public static A64Opt Opts = ParseOpts(Environment.GetEnvironmentVariable(Util.EnvVars.NativeA64NoOpt));
@@ -348,6 +354,11 @@ public sealed unsafe partial class Arm64Emitter
         _vcAny = _vcAnyDirty = false;
         _vlazy = _vcache && (opts & A64Opt.LazyVec) != 0;
         _scache = _vcache && (opts & A64Opt.SingleCache) != 0;
+        _sdirect = _scache && (opts & A64Opt.SingleDirect) != 0;
+        if (_sdirect)
+        {
+            CountUses(ir);
+        }
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         int[]? loc = LinearScan.Allocate(ir, s_callerSaved, _pin ? _count ? s_calleeSavedPinned : s_calleeSavedBudgetOnly : s_calleeSaved, SpillSlots, MaxTempRegisters, VerifyAllocation, reuse: true);
         AllocTicks = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
@@ -431,6 +442,12 @@ public sealed unsafe partial class Arm64Emitter
             if (insts[i].Op == IrOp.BranchIf && insts[i].Imm == IrBuilder.GuardBranch && On(A64Opt.ColdGuards))
             {
                 i = ColdGuard(insts, i);
+                continue;
+            }
+
+            if (_sdirect && i + 1 < insts.Length && TryDirectSingle(insts, i))
+            {
+                i++;
                 continue;
             }
 
@@ -801,7 +818,21 @@ public sealed unsafe partial class Arm64Emitter
     private bool TryPair(in IrInst x, in IrInst y)
     {
         Arm64Assembler assembler = _assembler;
-        if (_vcAnyDirty && (x.Op is IrOp.LoadState or IrOp.StoreState || y.Op is IrOp.LoadState or IrOp.StoreState))
+        if (_sdirect)
+        {
+            // A64Opt.SingleDirect: words of the register file go through the SIMD register cache, never as a pair;
+            // a pair of other state words leaves the cache alone
+            int so1 = StateOffset(x, true), so2 = StateOffset(y, true);
+            int lo1 = StateOffset(x, false), lo2 = StateOffset(y, false);
+            bool stores = so1 >= 0 && so2 == so1 + 4 && FitsPairW(so1);
+            bool loads = lo1 >= 0 && lo2 == lo1 + 4 && FitsPairW(lo1) && x.D >= 0 && y.D >= 0;
+            int first = stores ? so1 : lo1;
+            if (!stores && !loads || InRegisterFile(first) || InRegisterFile(first + 4))
+            {
+                return false;
+            }
+        }
+        else if (_vcAnyDirty && (x.Op is IrOp.LoadState or IrOp.StoreState || y.Op is IrOp.LoadState or IrOp.StoreState))
         {
             VcFlushAll();
         }
@@ -829,6 +860,88 @@ public sealed unsafe partial class Arm64Emitter
             Commit(y.D, d2);
             return true;
         }
+        return false;
+    }
+
+    /// <summary><see cref="A64Opt.SingleDirect"/> for the block being compiled.</summary>
+    private bool _sdirect;
+
+    /// <summary>Uses of each temp in the block (<see cref="A64Opt.SingleDirect"/>: a loaded word used only by the store
+    /// that follows it needs no general register).</summary>
+    private int[] _uses = new int[256];
+
+    private void CountUses(IrBlock ir)
+    {
+        int n = ir.TempCount;
+        if (_uses.Length < n)
+        {
+            _uses = new int[Math.Max(n, _uses.Length * 2)];
+        }
+
+        Array.Clear(_uses, 0, n);
+        foreach (ref readonly IrInst x in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ir.Insts))
+        {
+            if (x.A >= 0)
+            {
+                _uses[x.A]++;
+            }
+
+            if (x.B >= 0)
+            {
+                _uses[x.B]++;
+            }
+
+            if (x.C >= 0)
+            {
+                _uses[x.C]++;
+            }
+
+            if (x.E >= 0)
+            {
+                _uses[x.E]++;
+            }
+        }
+    }
+
+    /// <summary>
+    /// <see cref="A64Opt.SingleDirect"/>: the frontend's VLDR Sd (Load32 of a temp used only by the StoreState of the
+    /// S register that follows) becomes <c>ldr s</c> into a cache register, and VSTR Sd (LoadState of a cached S register
+    /// used only by the Store32 that follows) becomes <c>str s</c> from it. False when the pair at
+    /// <paramref name="i"/> is not one of these; the ops are then lowered one by one.
+    /// </summary>
+    private bool TryDirectSingle(Span<IrInst> insts, int i)
+    {
+        ref readonly IrInst x = ref insts[i];
+        ref readonly IrInst y = ref insts[i + 1];
+        if (x.Op == IrOp.Load32 && y.Op == IrOp.StoreState && x.D >= 0 && y.A == x.D && _uses[x.D] == 1
+            && InRegisterFile((int)y.Imm) && (y.Imm & 3) == 0)
+        {
+            _cur = i;
+            _vcBusy = 0;
+            int r = Dst(0); // taken first: an eviction's store may use x16
+            int address = UseZ(x.A, X16);
+            _assembler.LdStReg(LsKind.LdrS, r, MemBase, address);
+            Put((int)y.Imm - s_offD, r, 4);
+            return true;
+        }
+
+        if (x.Op == IrOp.LoadState && y.Op == IrOp.Store32 && x.D >= 0 && y.B == x.D && y.A != x.D && _uses[x.D] == 1
+            && !LogStores && InRegisterFile((int)x.Imm) && (x.Imm & 3) == 0)
+        {
+            int cached = VcFind((int)x.Imm - s_offD, 4);
+            if (cached < 0)
+            {
+                return false;
+            }
+
+            _cur = i + 1; // the store's dirty mark (PlanMarks)
+            _vcUse[cached] = ++_vcClock;
+            int address = UseZ(y.A, X16);
+            _assembler.LdStReg(LsKind.StrS, VcFirst + cached, MemBase, address);
+            MarkPlanned(y.A);
+            return true;
+        }
+
         return false;
     }
 

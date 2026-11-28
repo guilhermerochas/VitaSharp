@@ -400,7 +400,8 @@ public sealed unsafe partial class NativeJitTests
     /// Single-precision VFP in the SIMD register cache (<see cref="Arm64Emitter.A64Opt.SingleCache"/>): long ARM blocks
     /// of scalar VFP over S0-S15 (odd and even halves of D0-D7, mostly single precision, some doubles), VMOV Sn/Rt both
     /// ways, VLDR/VSTR of S and D registers, NEON ops on the same D registers and VMRS/VMSR-free FPSCR modes, against the
-    /// interpreter with the single cache and the write-back cache each on and off.
+    /// interpreter with the single cache, the write-back cache and the direct VLDR/VSTR S
+    /// (<see cref="Arm64Emitter.A64Opt.SingleDirect"/>) each on and off; some VLDR/VSTR S are conditional.
     /// </summary>
     [Arm64SandboxTheory]
     [InlineData(500, 4202)]
@@ -436,9 +437,9 @@ public sealed unsafe partial class NativeJitTests
                         7 => 0xEE000A00u | (r & 0x00FFF1EF & LowRegs),
                         // VMOV Sn <-> r1/r3/r5/r7
                         8 or 9 => 0xEE000A10u | (r & 0x00106000) | 0x1000 | (r & 0x00070080),
-                        // VLDR/VSTR S0-S15, [r0, #0-60]
-                        10 => 0xED900A00u | (r & 0x0040700F),
-                        11 => 0xED800A00u | (r & 0x0040700F),
+                        // VLDR/VSTR S0-S15, [r0, #0-60]; sometimes conditional (a region: the cache across a label)
+                        10 => (rng.Next(4) == 0 ? (uint)rng.Next(14) << 28 | 0x0D900A00u : 0xED900A00u) | (r & 0x0040700F),
+                        11 => (rng.Next(4) == 0 ? (uint)rng.Next(14) << 28 | 0x0D800A00u : 0xED800A00u) | (r & 0x0040700F),
                         // VLDR/VSTR D0-D7
                         12 => 0xED900B00u | (r & 0x0000700F),
                         13 => 0xED800B00u | (r & 0x0000700F),
@@ -473,11 +474,17 @@ public sealed unsafe partial class NativeJitTests
                 st.Fpscr = rng.Next(6) != 0 ? (uint)rng.Next(16) << 28 | 0x0300_0000 : (uint)rng.Next(16) << 28 | (uint)rng.Next(16) << 22;
                 st.Apply(s, false);
                 Snapshot interp = Take(s, Guard(() => CpuCore.Interpret(s, b)));
-                for (int mode = 0; mode < 4; mode++)
+                for (int mode = 0; mode < 8; mode++)
                 {
-                    bool single = (mode & 1) != 0, lazy = (mode & 2) != 0;
-                    Arm64Emitter.A64Opt o = old & ~(Arm64Emitter.A64Opt.SingleCache | Arm64Emitter.A64Opt.LazyVec);
-                    Arm64Emitter.Opts = o | (single ? Arm64Emitter.A64Opt.SingleCache : 0) | (lazy ? Arm64Emitter.A64Opt.LazyVec : 0);
+                    bool single = (mode & 1) != 0, lazy = (mode & 2) != 0, direct = (mode & 4) != 0;
+                    if (direct && !single)
+                    {
+                        continue; // SingleDirect works on the single cache
+                    }
+
+                    Arm64Emitter.A64Opt o = old & ~(Arm64Emitter.A64Opt.SingleCache | Arm64Emitter.A64Opt.LazyVec | Arm64Emitter.A64Opt.SingleDirect);
+                    Arm64Emitter.Opts = o | (single ? Arm64Emitter.A64Opt.SingleCache : 0) | (lazy ? Arm64Emitter.A64Opt.LazyVec : 0)
+                        | (direct ? Arm64Emitter.A64Opt.SingleDirect : 0);
                     CompiledBlock cb = NativeArm64Compiler.Instance.Compile(b, sb.Stubs)!;
                     st.Apply(s, false);
                     Snapshot native = Take(s, Guard(() => RunArm64(sb, s, cb.NativeEntry)));
@@ -488,10 +495,10 @@ public sealed unsafe partial class NativeJitTests
                     {
                         if (detailed++ < 4)
                         {
-                            output.WriteLine($"--- single {single} lazy {lazy} fpscr {st.Fpscr:X8}{diff}\n{DescribeArm64(b, cb)}");
+                            output.WriteLine($"--- single {single} lazy {lazy} direct {direct} fpscr {st.Fpscr:X8}{diff}\n{DescribeArm64(b, cb)}");
                         }
 
-                        Record(failures, $"single {single} lazy {lazy}", b, diff);
+                        Record(failures, $"single {single} lazy {lazy} direct {direct}", b, diff);
                     }
                 }
             }
@@ -1252,6 +1259,7 @@ public sealed unsafe partial class NativeJitTests
 
         configs.Add(("all", Arm64Emitter.A64Opt.All));
         configs.Add(("all -scache", Arm64Emitter.A64Opt.All & ~Arm64Emitter.A64Opt.SingleCache));
+        configs.Add(("all -sdirect", Arm64Emitter.A64Opt.All & ~Arm64Emitter.A64Opt.SingleDirect));
         var results = new Dictionary<(string, string), (double, int)>();
         var diffs = new List<string>();
         const int Iterations = 40;
@@ -1302,5 +1310,9 @@ public sealed unsafe partial class NativeJitTests
 
         // A64Opt.SingleCache: the single-precision loops keep their S operands and results in registers
         Assert.True(results[("all", "vfp single")].Item1 < results[("all -scache", "vfp single")].Item1, "vfp single: scache saves nothing");
+
+        // A64Opt.SingleDirect: VLDR/VSTR S go straight between guest memory and the cache, and no longer write back the
+        // whole cache (Dead Space's matrix block)
+        Assert.True(results[("all", "vfp mat4 vec4")].Item1 < results[("all -sdirect", "vfp mat4 vec4")].Item1, "vfp mat4 vec4: sdirect saves nothing");
     }
 }
