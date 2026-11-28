@@ -114,6 +114,10 @@ public static class EnvVars
     /// <summary>Fraction of the rest of a grain sceAudioOutOutput waits when a host device hands two grains back at
     /// once (default 0.5, as Vita3K; 0 = off).</summary>
     public const string AudioSpacing = "VITASHARP_AUDIO_SPACING";
+    /// <summary>Android: =1 writes silence up to the start threshold (a burst plus a grain) before the next grain after
+    /// the device ran dry, as OpenAL re-buffers (the old behaviour, A/B); default: the next grain plays at once.
+    /// Mobile.Core BufferedPcmStream.RebufferAfterUnderrun.</summary>
+    public const string AudioRebuffer = "VITASHARP_AUDIO_REBUFFER";
     /// <summary>=0: a depth/stencil image created for a scene that loads its surface keeps Vulkan's undefined content
     /// instead of the surface's earlier image (A/B of VulkanRenderer.SeedLoadedDepth).</summary>
     public const string DepthSeed = "VITASHARP_DEPTH_SEED";

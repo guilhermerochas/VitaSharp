@@ -645,8 +645,9 @@ adb shell (Get-Content -Raw tools\dev\android-data-root.txt).Trim()             
   the policy of the desktop OpenAL backend: up to `max(4, 2 × period grains + 2)` grains queued (the device buffer is
   sized to that), playback starting after one period plus a grain (primed before `requestStart`), Submit blocking
   while full (the guest's pacing). A dry spell (the device's xrun counter moved) counts once in `IAudioStream.Underruns`,
-  so it shows in the `AUDIO summary` line and the debug-mode AUDIO lines; when the buffer was completely empty the next
-  grain is preceded by silence up to the start threshold, as OpenAL re-buffers. The AAudio error callback (headphones,
+  so it shows in the `AUDIO summary` line and the debug-mode AUDIO lines; the next grain plays at once, with no
+  silence of ours before it (the OpenAL-style re-buffer to the start threshold added a burst plus a grain, >= 43 ms on
+  the phone, to every dry spell; `VITASHARP_AUDIO_REBUFFER=1` brings it back for an A/B). The AAudio error callback (headphones,
   Bluetooth, USB) and `AudioDeviceCallback` (an output added or removed) make the stream reopen on its next grain, on
   the guest thread, at the new device's rate; with no device at all the guest is paced by the clock. The device line
   of the AUDIO summary (`AudioDiagnostics.DeviceInfo`) has the backend, mode, rate, burst, queue depth, latency and

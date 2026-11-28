@@ -112,8 +112,8 @@ public readonly record struct PcmBufferPolicy(int Capacity, int StartGrains, int
 ///   first grains are written before the stream starts, Submit blocks while the buffer is full (this paces the guest
 ///   like the Vita's output does);</item>
 /// <item>underruns: a dry spell is counted once (the device's xrun counter moved since the previous grain), like the
-///   OpenAL source stopping; when the buffer is completely empty the next grain is preceded by silence up to the start
-///   threshold, as OpenAL re-buffers before playing again, so one late grain is not followed by a cascade of glitches;</item>
+///   OpenAL source stopping; the next grain plays at once, with no silence of ours before it (the OpenAL-style
+///   re-buffer to the start threshold, <see cref="RebufferAfterUnderrun"/>, cost a burst plus a grain per dry spell);</item>
 /// <item>the device's native rate: the sink runs at the rate the device reports and the guest's 48 kHz is resampled
 ///   (<see cref="LinearResampler"/>) when they differ, which keeps AAudio on its low-latency path;</item>
 /// <item>device changes: a disconnected sink (headphones, Bluetooth, USB) is closed and a new one opened on the next
@@ -372,8 +372,10 @@ public sealed class BufferedPcmStream : IAudioStream
                 _xrunsSeen = x;
                 Interlocked.Increment(ref _underruns);
             }
-            // completely drained: re-buffer to the start threshold first (silence), as OpenAL does before replaying
-            if (pcmSink.FramesWritten - pcmSink.FramesRead <= 0 && _policy.StartGrains > 1)
+            // completely drained: the grain plays at once, with no silence of ours before it (each re-buffer to the
+            // start threshold added a burst plus a grain, >= 43 ms on the phone, to every dry spell); the old
+            // OpenAL-style re-buffer only with VITASHARP_AUDIO_REBUFFER=1 (A/B)
+            if (RebufferAfterUnderrun && pcmSink.FramesWritten - pcmSink.FramesRead <= 0 && _policy.StartGrains > 1)
             {
                 int pad = (int)((long)(_policy.StartGrains - 1) * Grain * pcmSink.SampleRate / Rate);
                 int r = WriteSilence(pcmSink, pad);
@@ -433,6 +435,10 @@ public sealed class BufferedPcmStream : IAudioStream
         }
         return done;
     }
+
+    /// <summary>After the device ran completely dry, write silence up to the start threshold before the next grain
+    /// (VITASHARP_AUDIO_REBUFFER=1; default off: the next grain plays at once).</summary>
+    public static bool RebufferAfterUnderrun { get; set; } = Environment.GetEnvironmentVariable(EnvVars.AudioRebuffer) == "1";
 
     private void Start(IPcmSink pcmSink)
     {
