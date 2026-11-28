@@ -719,7 +719,8 @@ static void check_delay_round(void)
 int sceNpTrophyCreateHandle(int *handle);
 int sceNpTrophyDestroyHandle(int handle);
 
-#define SERVICE_RACE_CALLS 20
+#define SERVICE_RACE_CALLS 50
+#define SERVICE_RACE_WORK_US 1000
 #define SERVICE_RACE_STARTED 3
 #define SERVICE_RACE_DONE 4
 
@@ -754,11 +755,11 @@ static int service_race_worker(SceSize argumentSize, void *argument)
 
 /*
  * A thread started with a higher priority than its starter, that only makes service calls (IPC requests to a system
- * service, which block it until the server replies), ends after its starter recorded the start: the starter writes
- * "started" right after sceKernelStartThread returns, the worker writes "done" at its end, and the final state must be
- * "done". Two spinners of a higher priority than the worker's keep the other cores, so the worker has to take the
- * starter's.
- * Minecraft's boot waits for its trophy list thread this way.
+ * service, which block it until the server replies), ends after its starter recorded the start. The starter does 1 ms
+ * of its own work after sceKernelStartThread and then writes "started"; the worker writes "done" at its end; the final
+ * state must be "done". Two spinners of a higher priority than the worker's keep the other cores, so the worker takes
+ * the starter's core: if its service calls did not block it, it would end before the starter writes and "started"
+ * would overwrite "done". Minecraft's boot waits for its trophy list thread this way.
  */
 static void check_service_call_start_race(void)
 {
@@ -775,6 +776,12 @@ static void check_service_call_start_race(void)
     sceKernelDelayThread(1000);
     SceUID worker = sceKernelCreateThread("service_race_worker", service_race_worker, priority - 1, STACK_SIZE, 0, 0, NULL);
     int startResult = sceKernelStartThread(worker, 0, NULL);
+    /* the starter's own work before it records the start (Minecraft logs a line there): long enough to pass a
+     * preemption point, where the higher-priority worker takes the core */
+    SceUInt64 workEnd = sceKernelGetProcessTimeWide() + SERVICE_RACE_WORK_US;
+    while (sceKernelGetProcessTimeWide() < workEnd)
+    {
+    }
     g_serviceRaceState = SERVICE_RACE_STARTED;
     SceUInt timeout = 5000000;
     int waitResult = sceKernelWaitThreadEnd(worker, NULL, &timeout);
