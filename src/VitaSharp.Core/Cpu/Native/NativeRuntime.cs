@@ -66,6 +66,8 @@ public sealed unsafe partial class NativeRuntime
         }
 
         InitDispatch();
+        // a crash in the generated code names its offset and guest block (Linux, Android, macOS: Util/NativeCrashRecord.cs)
+        Util.NativeCrashRecord.SetCodeArena((ulong)Code.ExecBase, ExecutableMemory.ReserveSize);
         if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
         {
             int epi = 0;
@@ -531,6 +533,7 @@ public sealed unsafe partial class NativeRuntime
         lock (_blocks)
         {
             _blocks[entry] = (size, b);
+            Util.NativeCrashRecord.RegisterBlock((ulong)entry - (ulong)Code.ExecBase, size, b.Start, b.Thumb);
         }
     }
 
@@ -545,6 +548,7 @@ public sealed unsafe partial class NativeRuntime
         lock (_blocks)
         {
             _blocks.Remove(entry);
+            Util.NativeCrashRecord.ReleaseBlock((ulong)entry - (ulong)Code.ExecBase, size);
         }
 
         Code.Free((byte*)entry, size);

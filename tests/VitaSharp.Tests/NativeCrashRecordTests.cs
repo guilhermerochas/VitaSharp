@@ -1,0 +1,208 @@
+using System.Runtime.InteropServices;
+using VitaSharp.Core.Capture;
+using VitaSharp.Core.Util;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// The native crash record of Linux, Android and macOS (<see cref="NativeCrashRecord"/>): the page the signal handler
+/// fills is read back at the next start into a FATAL line, which the F8 capture carries (context.txt, report.txt
+/// "Previous session"). The handlers themselves run in <see cref="NativeJitTests"/> on hand-made signal frames; the
+/// child-process test crashes the front-end with a real SIGSEGV (Linux/macOS hosts, WSL on a Windows machine).
+/// </summary>
+public sealed unsafe class NativeCrashRecordTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-crashrecord-" + Guid.NewGuid().ToString("N"));
+
+    public NativeCrashRecordTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_root, true);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private static NativeCrashRecord.CrashRecord InArena(uint state = NativeCrashRecord.StateFatal) => new(
+        State: state, Signal: 11, Pc: 0x7F00012340, Address: 0xDEA0, Reg1: 0x1616, Reg2: 0x7F00010000, InArena: true,
+        ArenaOffset: 0x12340, StatePointer: 0x7E00001000, GuestR15: 0x81001250, GuestThumb: 1, BlockKey: 0x81001235,
+        BlockOffset: 0x12300, ThreadId: 4321, ThreadName: "killzone_vita", Arch: NativeCrashRecord.ArchArm64,
+        Os: NativeCrashRecord.OsAndroid, Pid: 1234, StartMs: 1_795_000_000_000);
+
+    [Fact]
+    public void TheLineNamesTheSignalTheGuestBlockTheRegistersAndTheThread()
+    {
+        Assert.Equal(
+            "native exception SIGSEGV (segmentation fault) at 0x7F00012340 (generated code +0x12340, guest block 0x81001234 thumb +0x40) on thread 4321 'killzone_vita': address 0xDEA0, x16=0x1616 x30=0x7F00010000, guest R15=0x81001250 thumb (state x19=0x7E00001000)",
+            NativeCrashRecord.FormatLine(InArena()));
+        NativeCrashRecord.CrashRecord native = InArena() with
+        {
+            Signal = 4,
+            InArena = false,
+            BlockKey = uint.MaxValue,
+            ThreadName = "",
+            Arch = NativeCrashRecord.ArchX64,
+            Os = NativeCrashRecord.OsLinux,
+        };
+        Assert.Equal("native exception SIGILL (illegal instruction) at 0x7F00012340 (outside the generated code) on thread 4321: address 0xDEA0, rsp=0x1616 rbp=0x7F00010000",
+            NativeCrashRecord.FormatLine(native));
+        Assert.Contains("guest block unknown)", NativeCrashRecord.FormatLine(InArena() with { BlockKey = uint.MaxValue }));
+        Assert.Contains(" arm +0x40", NativeCrashRecord.FormatLine(InArena() with { BlockKey = 0x81001234 }));
+        Assert.Equal("SIGBUS", NativeCrashRecord.SignalName(7, NativeCrashRecord.OsLinux));
+        Assert.Equal("SIGBUS", NativeCrashRecord.SignalName(10, NativeCrashRecord.OsMac));
+        Assert.Equal("signal 10", NativeCrashRecord.SignalName(10, NativeCrashRecord.OsLinux));
+    }
+
+    [Fact]
+    public void AFatalRecordIsThePreviousSessionsCrashAndAPendingOneOnlyItsLastFault()
+    {
+        Assert.Equal("previous session crashed: " + NativeCrashRecord.FormatLine(InArena()) + " (pid 1234, Android, started 2026-11-18 11:06:40 UTC)",
+            NativeCrashRecord.PreviousSessionLine(InArena()));
+        Assert.StartsWith("previous session ended without a clean exit; its last native fault, which the runtime may have handled",
+            NativeCrashRecord.PreviousSessionLine(InArena(NativeCrashRecord.StatePending)));
+        Assert.Null(NativeCrashRecord.PreviousSessionLine(InArena(NativeCrashRecord.StateEmpty)));
+    }
+
+    [Fact]
+    public void ThePageReadsBackAsTheRecord()
+    {
+        byte[] page = new byte[NativeCrashRecord.PageBytes];
+        fixed (byte* p = page)
+        {
+            *(uint*)(p + NativeCrashRecord.OffMagic) = NativeCrashRecord.RecordMagic;
+            *(uint*)(p + NativeCrashRecord.OffVersion) = NativeCrashRecord.RecordVersion;
+            *(uint*)(p + NativeCrashRecord.OffState) = NativeCrashRecord.StateFatal;
+            *(uint*)(p + NativeCrashRecord.OffSignal) = 11;
+            *(ulong*)(p + NativeCrashRecord.OffPc) = 0x7F00012340;
+            *(ulong*)(p + NativeCrashRecord.OffAddress) = 0xDEA0;
+            *(ulong*)(p + NativeCrashRecord.OffReg1) = 0x1616;
+            *(ulong*)(p + NativeCrashRecord.OffReg2) = 0x7F00010000;
+            *(ulong*)(p + NativeCrashRecord.OffArenaOffset) = 0x12340;
+            *(ulong*)(p + NativeCrashRecord.OffStatePointer) = 0x7E00001000;
+            *(uint*)(p + NativeCrashRecord.OffGuestR15) = 0x81001250;
+            *(uint*)(p + NativeCrashRecord.OffGuestThumb) = 1;
+            *(uint*)(p + NativeCrashRecord.OffBlockKey) = 0x81001235;
+            *(uint*)(p + NativeCrashRecord.OffBlockOffset) = 0x12300;
+            *(uint*)(p + NativeCrashRecord.OffThreadId) = 4321;
+            "killzone_vita\0"u8.CopyTo(new Span<byte>(p + NativeCrashRecord.OffThreadName, 16));
+            *(uint*)(p + NativeCrashRecord.OffArch) = NativeCrashRecord.ArchArm64;
+            *(uint*)(p + NativeCrashRecord.OffOs) = NativeCrashRecord.OsAndroid;
+            *(uint*)(p + NativeCrashRecord.OffPid) = 1234;
+            *(long*)(p + NativeCrashRecord.OffStartMs) = 1_795_000_000_000;
+            *(uint*)(p + NativeCrashRecord.OffInArena) = 1;
+        }
+
+        Assert.True(NativeCrashRecord.TryParse(page, out NativeCrashRecord.CrashRecord record));
+        Assert.Equal(InArena(), record);
+
+        // a header without a fault (the session ran and ended), another file, a short one: no record
+        page[NativeCrashRecord.OffState] = (byte)NativeCrashRecord.StateEmpty;
+        Assert.False(NativeCrashRecord.TryParse(page, out _));
+        page[NativeCrashRecord.OffState] = (byte)NativeCrashRecord.StateFatal;
+        page[NativeCrashRecord.OffMagic] ^= 0xFF;
+        Assert.False(NativeCrashRecord.TryParse(page, out _));
+        Assert.False(NativeCrashRecord.TryParse(page.AsSpan(0, 64), out _));
+    }
+
+    /// <summary>The granule table the handler searches: a pc in a block is found from its granule or the one before;
+    /// two blocks sharing a granule keep the later one there; a released block is forgotten; never a wrong block.</summary>
+    [Fact]
+    public void TheBlockTableFindsTheBlockOfAnOffsetOrNone()
+    {
+        const long Entries = 64;
+        byte* table = (byte*)NativeMemory.AllocZeroed((nuint)(Entries * 16));
+        try
+        {
+            NativeCrashRecord.WriteEntries(table, Entries, 0x000, 0x180, 0x81000000);   // granules 0-1
+            NativeCrashRecord.WriteEntries(table, Entries, 0x180, 0x200, 0x81000101);   // shares granule 1, covers 2-3
+            NativeCrashRecord.WriteEntries(table, Entries, 0x400, 0x10, 0x81000200);    // small blocks in granule 4
+            NativeCrashRecord.WriteEntries(table, Entries, 0x410, 0x10, 0x81000300);
+            Assert.Equal((0x81000000u, 0u), NativeCrashRecord.LookupForTests(table, Entries, 0x0FC));
+            Assert.Equal((0x81000000u, 0u), NativeCrashRecord.LookupForTests(table, Entries, 0x17C)); // granule 1 holds the later block
+            Assert.Equal((0x81000101u, 0x180u), NativeCrashRecord.LookupForTests(table, Entries, 0x180));
+            Assert.Equal((0x81000101u, 0x180u), NativeCrashRecord.LookupForTests(table, Entries, 0x37C));
+            Assert.Null(NativeCrashRecord.LookupForTests(table, Entries, 0x380));                    // past every block
+            Assert.Equal((0x81000300u, 0x410u), NativeCrashRecord.LookupForTests(table, Entries, 0x414));
+            Assert.Null(NativeCrashRecord.LookupForTests(table, Entries, 0x404));                    // overwritten: unknown, not wrong
+            Assert.Null(NativeCrashRecord.LookupForTests(table, Entries, 0x2000));                   // past the table
+        }
+        finally
+        {
+            NativeMemory.Free(table);
+        }
+    }
+
+    [Fact]
+    public void TheReportCarriesThePreviousSessionLine()
+    {
+        string line = NativeCrashRecord.PreviousSessionLine(InArena())!;
+        List<string> section = CaptureAnalyzer.PreviousSessionSection(["where: x", CaptureContext.PreviousSessionPrefix + line, "screen: y"]);
+        Assert.Equal(["Previous session (native crash record, read at this start):", "  " + line], section);
+        Assert.Empty(CaptureAnalyzer.PreviousSessionSection(["where: x"]));
+    }
+
+    /// <summary>Windows: nothing (its log is <see cref="NativeCrashLog"/>, written by the crashing process).</summary>
+    [Fact]
+    public void WindowsKeepsTheNativeCrashLog()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Assert.Null(NativeCrashRecord.Open(_root));
+        Assert.False(NativeCrashRecord.Installed);
+        Assert.False(File.Exists(Path.Combine(_root, NativeCrashRecord.FileName)));
+    }
+
+    /// <summary>
+    /// A real SIGSEGV in a page standing in for the generated code (<see cref="EnvVars.DebugNativeCrash"/>=jit) kills
+    /// the front-end with the record in its log folder; the next start logs it as the previous session's crash, with
+    /// the guest block and R15 of the self-test and the crashing thread's name. Runs on Linux and macOS (on a Windows
+    /// machine through WSL: docs/notes/debug-mode.md).
+    /// </summary>
+    [UnixFact]
+    public void ASegfaultInGeneratedCodeIsTheNextSessionsFatalLine()
+    {
+        string crashLog = Path.Combine(_root, "crash.log");
+        var env = new Dictionary<string, string> { [EnvVars.DebugNativeCrash] = "jit", ["DOTNET_DbgEnableMiniDump"] = "0" };
+        DesktopProcess.Result crashed = DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1", $"--log={crashLog}"], timeoutMs: 120_000, env: env, softwareVulkan: false);
+        string first = File.ReadAllText(crashLog);
+        Assert.Contains("ending the process with a SIGSEGV in generated code", first);
+        Assert.DoesNotContain("did not crash", first);
+        Assert.NotEqual(0, crashed.ExitCode);
+        Assert.True(File.Exists(Path.Combine(_root, NativeCrashRecord.FileName)));
+
+        string nextLog = Path.Combine(_root, "next.log");
+        DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1", $"--log={nextLog}"], timeoutMs: 120_000, softwareVulkan: false);
+        string next = File.ReadAllText(nextLog);
+        string arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "x16=0xDEA0 x30=0x" : "rsp=0x";
+        Assert.Matches(@"FATAL previous session crashed: native exception SIGSEGV \(segmentation fault\) at 0x[0-9A-F]+ \(generated code \+0x[0-9A-F]+, guest block 0x81000100 thumb \+0x[0-9A-F]+\) on thread \d+", next);
+        Assert.Contains(": address 0xDEA0, " + arch, next);
+        Assert.Contains("guest R15=0x81000120 thumb", next);
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.Contains("'crash self-test'", next);
+        }
+
+        // reported once: the start after that has nothing to say
+        string thirdLog = Path.Combine(_root, "third.log");
+        DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1", $"--log={thirdLog}"], timeoutMs: 120_000, softwareVulkan: false);
+        Assert.DoesNotContain("previous session", File.ReadAllText(thirdLog));
+    }
+}
+
+/// <summary>[Fact] for Linux and macOS hosts (POSIX signals).</summary>
+public sealed class UnixFactAttribute : FactAttribute
+{
+    public UnixFactAttribute()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Skip = "POSIX signals: Linux and macOS hosts (WSL on Windows)";
+        }
+    }
+}

@@ -337,6 +337,16 @@ public static class CaptureAnalyzer
             sb.AppendLine("    " + l["audio: ".Length..]);
         }
 
+        List<string> previousLines = PreviousSessionSection(ctxStop.Count > 0 ? ctxStop : ContextSection(dir, stop: false));
+        if (previousLines.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in previousLines)
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         List<string> screenLines = ScreenStateSection(dir, ctxStop);
         // the text on the last frame (what the screen says: "SECURITY SCAN", "Press X"): Capture/ScreenText.cs
         if (lastPicture is { } last && !cancel.IsCancellationRequested)
@@ -1268,6 +1278,30 @@ public static class CaptureAnalyzer
         {
             // since the previous report, boot excluded: the PERF allocated line counts from the start of the process
             lines.Add("  GC over the last report's stretch (the last PERF gc window line): " + gcWindow);
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// "Previous session": the native crash (SIGSEGV/SIGILL/SIGBUS) that ended the session before this one, as its
+    /// record was read at this start (context.txt "previous-session:", Util/NativeCrashRecord.cs): the signal, the
+    /// host pc and its guest block, the fault address, the registers, the guest R15.
+    /// </summary>
+    internal static List<string> PreviousSessionSection(List<string> context)
+    {
+        var lines = new List<string>();
+        foreach (string l in context)
+        {
+            if (l.StartsWith(CaptureContext.PreviousSessionPrefix, StringComparison.Ordinal))
+            {
+                lines.Add("  " + l[CaptureContext.PreviousSessionPrefix.Length..]);
+            }
+        }
+
+        if (lines.Count > 0)
+        {
+            lines.Insert(0, "Previous session (native crash record, read at this start):");
         }
 
         return lines;
