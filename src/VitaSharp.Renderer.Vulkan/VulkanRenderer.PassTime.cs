@@ -33,12 +33,12 @@ public sealed unsafe partial class VulkanRenderer
         long Renderings, long MidScene, long ColorLoads, long DepthLoads, long DepthStores);
 
 #if VITASHARP_DEVELOPER
-    private const bool DeveloperBuild = true;
+    private const bool IsDeveloperBuild = true;
 #else
-    private const bool DeveloperBuild = false;
+    private const bool IsDeveloperBuild = false;
 #endif
 
-    private static readonly bool s_passTime = PassTimeSwitch(Environment.GetEnvironmentVariable(EnvVars.GpuPassTime), DeveloperBuild);
+    private static readonly bool s_passTime = PassTimeSwitch(Environment.GetEnvironmentVariable(EnvVars.GpuPassTime), IsDeveloperBuild);
 
     /// <summary>VITASHARP_GPU_PASS_TIME: "1" on, "0" off, anything else the build's default.</summary>
     internal static bool PassTimeSwitch(string? value, bool developerBuild) => value?.Trim() switch

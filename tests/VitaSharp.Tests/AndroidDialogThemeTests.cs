@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace VitaSharp.Tests;
@@ -7,11 +6,11 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// The Android app's dialogs (Choose/Confirm/Alert/Prompt and action sheets through MAUI, the framework dialogs of the
 /// pad capture, storage setup, in-game keyboard and fatal error) use the app's palette through the colour tokens of
-/// Platforms/Android/Resources/values/colors.xml, the same values as Ui/Theme.cs Palette, in the system's light and
-/// dark modes alike: the stock dialogs followed the system theme while the screens are always dark. Checked on the
-/// resource files (the Android project does not build in the desktop test run).
+/// Platforms/Android/Resources/values/colors.xml, the same values as Mobile.Core AppColors (Ui/Theme.cs Palette), in
+/// the system's light and dark modes alike: the stock dialogs followed the system theme while the screens are always
+/// dark. Checked on the resource files (the Android project does not build in the desktop test run).
 /// </summary>
-public sealed partial class AndroidDialogThemeTests
+public sealed class AndroidDialogThemeTests
 {
     private static readonly string[] s_textAttributes =
         ["android:textColorPrimary", "android:textColorSecondary", "android:textColorAlertDialogListItem"];
@@ -62,12 +61,11 @@ public sealed partial class AndroidDialogThemeTests
         return (colors, styles);
     }
 
-    [GeneratedRegex("""public static readonly Color (\w+) = Color\.FromArgb\("(#[0-9A-Fa-f]{6})"\)""")]
-    private static partial Regex PaletteEntry();
-
+    /// <summary>The palette's values (Mobile.Core AppColors, which Ui/Theme.cs reads), "#RRGGBB" in upper case.</summary>
     private static Dictionary<string, string> Palette() =>
-        PaletteEntry().Matches(File.ReadAllText(AndroidPath(["Ui", "Theme.cs"])))
-            .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value.ToUpperInvariant());
+        typeof(Mobile.Core.Ui.AppColors).GetFields()
+            .Where(field => field.IsLiteral && field.FieldType == typeof(string))
+            .ToDictionary(field => field.Name, field => ((string)field.GetRawConstantValue()!).ToUpperInvariant());
 
     [Fact]
     public void TheColourTokensAreThePalette()
