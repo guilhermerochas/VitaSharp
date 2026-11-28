@@ -238,6 +238,14 @@ Dead Space's mixer worker spent 12-14 ms of its first job in the JIT (17 methods
 runtime pauses and collections, the lag clock's share, the JIT time, the process page faults and the native exits that
 found no code. A range covers threads whose uid changes between runs (the 3rd to 5th `pthread`).
 
+The same lines also give the cycles run in VFP short-vector mode (`vector-interpreted=`, `vector-compiled=`) and the
+host time the thread was ready without an emulated core (`ready-no-core=X us (cores-taken=Y us)`: Y with every one of
+the three application cores held, the rest from a core being handed to the thread to the host running it). The PERF
+cycles lines carry each thread's priority and affinity mask, its VFP short-vector blocks per frame (interpreted and
+compiled) and `ready without an emulated core since start`; a thread line of the F8 report adds `prio=`, `affinity=`,
+`core-waits=N (X ms, Y ms of them with every core taken, longest Z ms behind [the threads that held the cores])` and,
+in `longest-hle-gap=`, the interpreted cycles of the gap (of them in VFP short-vector mode).
+
 ## Waiting for input / loading / busy (`[input-wait]`)
 
 `Input/InputWaitMonitor.cs` (detector: `Input/InputWaitDetector.cs`) tells from the run itself whether the game in

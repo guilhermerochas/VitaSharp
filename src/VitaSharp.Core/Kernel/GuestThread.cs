@@ -73,6 +73,10 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// began).</summary>
     internal long CoreHandedAt;
 
+    /// <summary>A freed emulated core was handed to this thread while it waited in line (see <see cref="Scheduler"/>):
+    /// it is the thread's own, and the thread takes it when the host runs it.</summary>
+    internal bool CoreGranted;
+
     /// <summary>The longest wait for an emulated core so far: host microseconds, and who held the cores when it ended
     /// (names, uids, priorities); shown in the thread description of the F8 report.</summary>
     public long LongestCoreWaitMicroseconds;

@@ -22,6 +22,8 @@ namespace VitaSharp.Core.Kernel;
 /// host threads: with fewer host cores than waiters the chosen thread could wait a host time slice behind threads
 /// that only went back to sleep, and guest time kept running meanwhile (Dead Space's mixer worker, 6-14 ms to get its
 /// core back with one host core).
+/// The freed core is the chosen thread's from the hand-over on (<see cref="GrantFreeCores"/>), so several cores freed at
+/// once go to several threads at once instead of one after the other as the host runs each.
 /// </summary>
 public static class Scheduler
 {
@@ -85,6 +87,20 @@ public static class Scheduler
         {
             lock (pool.L)
             {
+                if (t.CoreGranted)
+                {
+                    // a freed core was handed to this thread (GrantFreeCores): counted as running since then
+                    t.CoreGranted = false;
+                    t.HasCore = true;
+                    if (waitStarted != 0)
+                    {
+                        NoteCoreWait(t, pool, waitStarted);
+                    }
+
+                    t.Core.ResetThrottle();
+                    return;
+                }
+
                 bool queued = pool.Waiting.Contains(t);
                 if (pool.Running < cores && FirstInLine(pool, t))
                 {
@@ -102,7 +118,7 @@ public static class Scheduler
 
                     pool.Holders.Add(t);
                     t.Core.ResetThrottle();
-                    WakeNext(pool, cores); // another free core goes to the next in line now, not at a later poll
+                    GrantFreeCores(pool, cores); // any other free core goes to the next in line now
                     return;
                 }
 
@@ -119,8 +135,7 @@ public static class Scheduler
                 }
                 else if (woken)
                 {
-                    AcquireRewaits++;
-                    WakeNext(pool, cores); // woken for a core it cannot take: the one it goes to is someone else
+                    AcquireRewaits++; // woken without a core (a stale wake-up): back to sleep
                 }
             }
 
@@ -137,28 +152,37 @@ public static class Scheduler
     /// running that thread late).</summary>
     internal static Action<GuestThread>? AfterCoreWake;
 
-    /// <summary>A core is free: wakes the one thread it goes to (the first of the highest priority waiting). The caller
-    /// holds the pool's lock.</summary>
-    private static void WakeNext(Pool pool, int cores)
+    /// <summary>
+    /// Every free core goes to the thread it is for (the first of the highest priority waiting), and that thread is
+    /// woken: the core is its own from then on (counted as running, out of the line), as threadmgr dispatches the head
+    /// of the ready queue onto each idle core. Before, a free core only woke its thread, which had to run and take it
+    /// itself, and the next free core went to the next thread only after that: with several cores free at once, each
+    /// waiter waited for the host to run the one before it (Dead Space's mixer workers, up to 11.6 ms ready with every
+    /// core free on two host cores). The caller holds the pool's lock.
+    /// </summary>
+    private static void GrantFreeCores(Pool pool, int cores)
     {
-        if (pool.Running >= cores)
+        while (pool.Running < cores && pool.Waiting.Count > 0)
         {
-            return;
-        }
-
-        GuestThread? next = null;
-        foreach (GuestThread w in pool.Waiting)
-        {
-            if (next == null || w.Priority < next.Priority)
+            int best = 0;
+            for (int i = 1; i < pool.Waiting.Count; i++)
             {
-                next = w;
+                if (pool.Waiting[i].Priority < pool.Waiting[best].Priority)
+                {
+                    best = i;
+                }
             }
-        }
 
-        if (next != null && next.CoreWake.CurrentCount == 0)
-        {
+            GuestThread next = pool.Waiting[best];
+            pool.Waiting.RemoveAt(best);
+            pool.Running++;
+            pool.Holders.Add(next);
+            next.CoreGranted = true;
             next.CoreHandedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-            next.CoreWake.Release();
+            if (next.CoreWake.CurrentCount == 0)
+            {
+                next.CoreWake.Release();
+            }
         }
     }
 
@@ -207,7 +231,7 @@ public static class Scheduler
             pool.Holders.Remove(t);
             t.HasCore = false;
             t.CountCoreRelease();
-            WakeNext(pool, CoresOf(pool));
+            GrantFreeCores(pool, CoresOf(pool));
         }
     }
 
@@ -261,7 +285,7 @@ public static class Scheduler
             pool.Holders.Remove(t);
             t.HasCore = false;
             t.CountCoreRelease();
-            WakeNext(pool, cores);
+            GrantFreeCores(pool, cores);
         }
         Thread.Yield();
         AcquireCore(t, pool, cores);
@@ -344,6 +368,11 @@ public static class Scheduler
             lock (pool.L)
             {
                 pool.Running = 0;
+                foreach (GuestThread holder in pool.Holders)
+                {
+                    holder.CoreGranted = false;
+                }
+
                 pool.Holders.Clear();
                 foreach (GuestThread w in pool.Waiting)
                 {
