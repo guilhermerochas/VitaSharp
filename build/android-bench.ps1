@@ -12,13 +12,14 @@
 param(
     [string]$Fixtures = '',
     [string]$Variants = '',
-    [string]$Matrix = '',
     [int]$Rounds = 4,
     [int]$Reps = 3,
     [string]$BenchDir = (Join-Path (Get-Location) 'bench'),
     [string]$Param = '',
     [string]$Perf = '',
-    [int]$Scenes = 3
+    [int]$Scenes = 3,
+    # last, so FIXTURES VARIANTS ROUNDS REPS keep their positions
+    [string]$Matrix = ''
 )
 $ErrorActionPreference = 'Stop'
 # the usage is checked before anything talks to the phone (the screen watchdog, adb)

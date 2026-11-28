@@ -20,13 +20,19 @@ export MSYS_NO_PATHCONV=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly HERE
 readonly PKG=io.github.vitasharp
-# the app's data folder (docs/android/README.md, "Storage"): the app's own answer (data-root.txt), checked
-# against "All files access" (appops), by the phone-side command in build/android-data-root.txt
-DATA_ROOT="$(adb shell "$(cat "$(dirname "${BASH_SOURCE[0]}")/android-data-root.txt")" 2>/dev/null | tr -d '' || true)"
-DATA_ROOT="${DATA_ROOT:-/sdcard/Android/data/${PKG}/files}"
-readonly DATA_ROOT
-readonly REMOTE="${DATA_ROOT}/bench"
+REMOTE=""
 readonly USAGE="usage: android-bench.sh FIXTURES VARIANTS [ROUNDS] [REPS]"
+
+#######################################
+# Sets REMOTE, the bench folder on the phone: the app's data folder (docs/android/README.md, "Storage"), the
+# app's own answer (data-root.txt) checked against "All files access" (appops), by the phone-side command in
+# build/android-data-root.txt. Called after the arguments are checked: --help and a wrong call never reach adb.
+#######################################
+find_remote() {
+  local data_root
+  data_root="$(adb shell "$(cat "${HERE}/android-data-root.txt")" 2>/dev/null | tr -d '\r' || true)"
+  REMOTE="${data_root:-/sdcard/Android/data/${PKG}/files}/bench"
+}
 
 #######################################
 # A local path as adb wants it (Windows path under Git Bash).
@@ -113,7 +119,9 @@ main() {
     return 0
   fi
   if [[ "${1:-}" == "--matrix" ]]; then
-    run_matrix "${2:?usage: android-bench.sh --matrix FILE}"
+    local matrix="${2:?usage: android-bench.sh --matrix FILE}"
+    find_remote
+    run_matrix "${matrix}"
     return
   fi
   local fixtures="${1:?${USAGE}}"
@@ -121,6 +129,7 @@ main() {
   local rounds="${3:-4}"
   local reps="${4:-3}"
   local bench="${BENCH_DIR:-${PWD}/bench}"
+  find_remote
   # the phone's screen is kept on until the end (build/android-awake.sh); a watchdog that was already running stays on
   if "${HERE}/android-awake.sh" begin; then
     trap '"${HERE}/android-awake.sh" stop' EXIT
