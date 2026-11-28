@@ -206,8 +206,9 @@ public sealed class ThreadPlacementPlanner
         return fastest == 0.0 ? (1.0, 1.0) : (slowest, fastest);
     }
 
-    /// <summary>The fast-core time a thread surely needs: its CPU time at the slowest capacity it was allowed on.</summary>
-    private double SureDemand(ThreadSample thread) =>
+    /// <summary>The fast-core time a thread surely needs: its CPU time at the slowest capacity the last plan allowed it
+    /// on (with <see cref="PlacementPolicy.Raw"/>, its CPU time). Call before <see cref="Plan"/> for the window's loads.</summary>
+    public double SureDemand(ThreadSample thread) =>
         Policy == PlacementPolicy.Raw ? thread.Load : thread.Load * SpeedRange(PlacementOf(thread.Tid)).Slowest;
 
     /// <summary>The fast-core time a thread may need: its CPU time at the fastest capacity it was allowed on.</summary>
