@@ -10,13 +10,19 @@ namespace VitaSharp.Core.Kernel;
 /// is the host's: the guest time those cycles take at the emulated clock against the host time that passed. The
 /// watchdog's STALL and the thread descriptions show the gap open now and the longest one. Cost per HLE call: a
 /// millisecond tick count at the return and at the next entry and a few field writes; the record is only kept when a
-/// gap beats it. A gap that spans a pause of the emulation is left out.
+/// gap beats it. A gap that spans a pause of the emulation is left out. Each gap also keeps the two host costs that
+/// fall on the thread without being guest work (Util/HostCosts.cs): the .NET JIT time on the thread (a path run for the
+/// first time compiles the emulator's methods for it on the desktop's JIT builds: Dead Space's mixer worker, 12-14 ms
+/// for 17 methods of the VFP vector-mode interpreter in its first job) and the runtime's stop-the-world pauses; the JIT
+/// time also adds up per thread for the PERF cycles line (<see cref="Cpu.CpuCore.HostJitTicks"/>).
 /// </summary>
 public sealed unsafe partial class GuestThread
 {
     /// <summary>A gap between two HLE calls of the thread: its host time (ms), the pacing sleep in it (ms), the guest
-    /// cycles run in it and when it ended (Environment.TickCount64).</summary>
-    public readonly record struct HleGap(long Milliseconds, long PacingMilliseconds, long GuestCycles, long EndedAt)
+    /// cycles run in it, when it ended (Environment.TickCount64), and the host's own costs in it: the JIT time on the
+    /// thread and the runtime's pauses (microseconds; the JIT time is only known at the gap's end, an open gap shows 0).</summary>
+    public readonly record struct HleGap(long Milliseconds, long PacingMilliseconds, long GuestCycles, long EndedAt,
+        long JitMicroseconds = 0, long GcPauseMicroseconds = 0)
     {
         /// <summary>Host time the pacing and the guest cycles at the emulated clock do not explain: the host did not
         /// run the thread (preempted) or ran it slower than the emulated CPU; -1 when the CPU runs unpaced.</summary>
@@ -33,7 +39,9 @@ public sealed unsafe partial class GuestThread
         {
             long late = HostLateMilliseconds;
             string host = late < 0 ? "" : $", host late {late} ms";
-            return $"{Milliseconds} ms (pacing {PacingMilliseconds} ms, {GuestCycles / 1000} K guest cycles{host})";
+            string jit = JitMicroseconds > 0 ? $", host JIT {JitMicroseconds / 1000.0:F1} ms" : "";
+            string gc = GcPauseMicroseconds > 0 ? $", runtime pauses {GcPauseMicroseconds / 1000.0:F1} ms" : "";
+            return $"{Milliseconds} ms (pacing {PacingMilliseconds} ms, {GuestCycles / 1000} K guest cycles{host}{jit}{gc})";
         }
     }
 
@@ -41,6 +49,8 @@ public sealed unsafe partial class GuestThread
     private long _hleReturnedCycles;
     private long _hleReturnedPacing;
     private int _hleReturnedPause;
+    private long _hleReturnedJit;
+    private long _hleReturnedGcPause;
     private HleGap _longestHleGap;
 
     /// <summary>The longest gap between two HLE calls since the thread started (none: zero).</summary>
@@ -64,12 +74,28 @@ public sealed unsafe partial class GuestThread
     internal void NoteHleEntry(long now)
     {
         long returned = _hleReturnedAt;
-        if (returned < 0 || now - returned <= _longestHleGap.Milliseconds || EmulationPause.Pauses != _hleReturnedPause)
+        if (returned < 0)
         {
             return;
         }
 
-        _longestHleGap = GapUntil(now, returned);
+        long jitTicks = Util.HostCosts.ThreadJitTicks() - _hleReturnedJit;
+        if (jitTicks > 0)
+        {
+            Core.HostJitTicks += jitTicks;
+        }
+
+        if (now - returned <= _longestHleGap.Milliseconds || EmulationPause.Pauses != _hleReturnedPause)
+        {
+            return;
+        }
+
+        HleGap gap = GapUntil(now, returned);
+        _longestHleGap = gap with
+        {
+            JitMicroseconds = Util.GuestClock.ToMicroseconds(jitTicks),
+            GcPauseMicroseconds = (long)(GC.GetTotalPauseDuration() - TimeSpan.FromTicks(_hleReturnedGcPause)).TotalMicroseconds,
+        };
     }
 
     /// <summary>At an HLE call's return: a new gap starts.</summary>
@@ -78,6 +104,8 @@ public sealed unsafe partial class GuestThread
         _hleReturnedCycles = OwnCycles;
         _hleReturnedPacing = Volatile.Read(ref Core.PacingTicks);
         _hleReturnedPause = EmulationPause.Pauses;
+        _hleReturnedJit = Util.HostCosts.ThreadJitTicks();
+        _hleReturnedGcPause = GC.GetTotalPauseDuration().Ticks;
         Volatile.Write(ref _hleReturnedAt, now);
     }
 

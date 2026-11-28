@@ -153,6 +153,53 @@ public static class HostThreads
 
     private const int PRIO_PROCESS = 0;
     private const uint QOS_CLASS_USER_INTERACTIVE = 0x21, QOS_CLASS_UTILITY = 0x11;
+    /// <summary>VITASHARP_PRECOMPILE_IDLE=1 (A/B): background code precompilation runs at the host's idle priority
+    /// (<see cref="IdleCurrent"/>), below every guest thread, instead of the lowest normal one.</summary>
+    public static readonly bool PrecompileIdle = Environment.GetEnvironmentVariable(EnvVars.PrecompileIdle) == "1";
+
+    /// <summary>Puts the calling thread at the host's idle priority: it runs only when no other thread of the machine
+    /// wants the CPU (Windows THREAD_PRIORITY_IDLE, Linux/Android SCHED_IDLE). True when it was set.</summary>
+    public static bool IdleCurrent()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return SetThreadPriority(GetCurrentThread(), ThreadPriorityIdle);
+            }
+
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsAndroid())
+            {
+                SchedParam param = default;
+                if (sched_setscheduler(0, SchedIdle, ref param) == 0)
+                {
+                    return true;
+                }
+
+                Log.WarnOnce("bg-idle", $"background thread SCHED_IDLE not set: errno {Marshal.GetLastPInvokeError()}");
+                return false;
+            }
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+        {
+            Log.WarnOnce("bg-idle", $"background thread idle priority not set: {e.Message}");
+        }
+
+        return false;
+    }
+
+    private const int ThreadPriorityIdle = -15;
+    private const int SchedIdle = 5;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SchedParam
+    {
+        public int Priority;
+    }
+
+    [DllImport("kernel32", SetLastError = true)] private static extern bool SetThreadPriority(IntPtr thread, int priority);
+    [DllImport("kernel32")] private static extern IntPtr GetCurrentThread();
+    [DllImport("libc", SetLastError = true)] private static extern int sched_setscheduler(int pid, int policy, ref SchedParam param);
     [DllImport("libc")] private static extern int pthread_set_qos_class_self_np(uint qosClass, int relativePriority);
     [DllImport("libc", SetLastError = true)] private static extern int setpriority(int which, uint who, int prio);
     [DllImport("libc", SetLastError = true)] private static extern int getpriority(int which, uint who);
