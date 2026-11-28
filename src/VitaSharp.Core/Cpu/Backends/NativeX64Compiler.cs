@@ -103,6 +103,11 @@ public sealed unsafe class NativeX64Compiler : IBlockCompiler
         CountBlock(b.Insts.Length);
         HostFaultAborts.Register((ulong)code, x64Emitter.FaultSites);
         rt.Register((nint)code, size, b);
+        if (NativeCodeMap.Enabled)
+        {
+            NativeCodeMap.Add((nint)code, size, b.Start, b.Thumb);
+        }
+
         Stats.Phases!.Add(t1 - t0, t2 - t1, x64Emitter.AllocTicks, t3 - t2 - x64Emitter.AllocTicks, encode, Stopwatch.GetTimestamp() - t3 - encode);
         CompilePhases.Record(b);
         if (DumpCode)

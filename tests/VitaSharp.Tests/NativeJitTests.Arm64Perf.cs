@@ -37,6 +37,9 @@ public sealed unsafe partial class NativeJitTests
         // vldr s0,[r0]; vldr s1,[r0,#4]; vmul.f32 s2,s0,s4; vmla.f32 s2,s1,s5; vadd.f32 s3,s3,s2; vmul.f32 s7,s3,s6;
         // add r0,r0,#8; subs r2,r2,#1; bne loop (single precision through odd and even S registers)
         ("vfp single", false, "ED900A00,EDD00A01,EE201A02,EE001AA2,EE711A81,EE613A83,E2800008,E2522001,1AFFFFF6"),
+        // 4x4 matrix times vec4 in scalar single precision (9 + 7 vldr from r1/sp, 4 vmul + 12 vmla, 4 vstr to r0), then
+        // subs r2,r2,#1; bne loop: Dead Space's hottest block on its busiest thread (sampled RIP, x64 4473 bytes for 40 instructions)
+        ("vfp mat4 vec4", false, "ED9D6A01,EDD15A07,ED917A05,EDD17A06,EDD16A04,ED914A01,EDD14A02,ED915A03,EDD13A00,EE666A26,EE267A07,EE667A27,EE266A25,EDDD5A00,EE456AA3,EE057A84,EDD13A08,ED914A09,EE457AA4,EE056A85,EDD14A0A,EDDD5A02,ED915A0B,EE456AA3,EE057A84,EE457AA4,EE056A85,EDD13A0C,EDDD5A03,ED914A0D,EDD14A0E,ED915A0F,EE456AA3,EE057A84,EE457AA4,EE056A85,EDC06A00,ED806A03,ED807A01,EDC07A02,E2522001,1AFFFFD5"),
     ];
 
     private static byte[] GuestBytes(bool thumb, string words)
