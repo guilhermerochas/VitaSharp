@@ -21,6 +21,11 @@ param(
     [int]$Scenes = 3
 )
 $ErrorActionPreference = 'Stop'
+# the usage is checked before anything talks to the phone (the screen watchdog, adb)
+if (-not $Matrix -and (-not $Fixtures -or -not $Variants))
+{
+    Write-Error 'usage: android-bench.ps1 FIXTURES VARIANTS [ROUNDS] [REPS], or -Matrix FILE'
+}
 $pkg = 'io.github.vitasharp'
 # the app's data folder (docs/android/README.md, "Storage"): the app's own answer (data-root.txt), checked
 # against "All files access" (appops), by the phone-side command in build/android-data-root.txt
@@ -89,10 +94,6 @@ if ($Matrix)
         & "$PSScriptRootndroid-awake.ps1" stop
     }
     exit 0
-}
-if (-not $Fixtures -or -not $Variants)
-{
-    Write-Error 'usage: android-bench.ps1 FIXTURES VARIANTS [ROUNDS] [REPS], or -Matrix FILE'
 }
 $fx = @($Fixtures.Split(',') | Where-Object { $_ })
 $vs = @($Variants.Split(',') | Where-Object { $_ })
