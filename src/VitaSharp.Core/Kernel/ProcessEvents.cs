@@ -16,11 +16,16 @@ namespace VitaSharp.Core.Kernel;
 /// </summary>
 public static class ProcessEvents
 {
-    /// <summary>An HLE module that stands for a kernel module with a process event handler: told every event of its
-    /// process on the same kernel thread, after the guest handlers (the HLE modules' handlers were registered at
-    /// boot).</summary>
+    /// <summary>An HLE module that stands for a kernel module with a process event handler: told the events of its
+    /// process it acts on (<see cref="HandlesProcessEvent"/>) on the same kernel thread, after the guest handlers (the
+    /// HLE modules' handlers were registered at boot).</summary>
     public interface IHandler
     {
+        /// <summary>Whether the handler does anything for this event of this process now. An event no guest handler
+        /// and no HLE handler acts on runs nothing, so it does not make the kernel process (a session without kernel
+        /// modules keeps none, which a save state records).</summary>
+        bool HandlesProcessEvent(int eventId, int eventType);
+
         void OnProcessEvent(int eventId, int eventType);
     }
 
