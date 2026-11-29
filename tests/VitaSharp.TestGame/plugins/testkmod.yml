@@ -1,0 +1,32 @@
+# testkmod.skprx exports (vita-elf-create; vita-elf-export makes the stub database the app and the other plugins
+# link against). NIDs are explicit: vstest_plugins.h has the same numbers.
+VsTestKmod:
+  attributes: 0
+  nid: 0x7E570000
+  version:
+    major: 1
+    minor: 1
+  main:
+    start: module_start
+    stop: module_stop
+  libraries:
+    VsTestKmod:
+      syscall: true
+      nid: 0x7E570001
+      functions:
+        - vstk_ping: 0x7E571001
+        - vstk_get_state: 0x7E571002
+        - vstk_echo: 0x7E571003
+        - vstk_call_kadd: 0x7E571004
+        - vstk_call_strnlen: 0x7E571005
+        - vstk_patch_code: 0x7E571006
+        - vstk_inject_data: 0x7E571007
+        - vstk_worker: 0x7E571008
+        - vstk_read_user: 0x7E571009
+        - vstk_record_user: 0x7E57100A
+    VsTestKmodForKernel:
+      nid: 0x7E570002
+      functions:
+        - vstk_kadd: 0x7E572001
+        - vstk_record: 0x7E572002
+        - vstk_report: 0x7E572003

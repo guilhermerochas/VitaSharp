@@ -380,6 +380,25 @@ public sealed class SessionCaptureTests : IDisposable
     }
 
     /// <summary>
+    /// The report's "Where" says what the capture's save state was saved with (context.txt's "state setup:" line at the
+    /// start: build, host, the option "Enable Kernel Plugins" and the kernel process), so a state of a phone capture
+    /// that does not load on the PC is explained from the report alone; a capture from an older build has no line.
+    /// </summary>
+    [Fact]
+    public void Analyzer_reports_the_save_state_setup_of_the_recording()
+    {
+        string dir = SimpleCapture("statesetup", 60);
+        const string Setup = "VitaSharp 1.0.0+abc, host android Arm64, kernel plugins on, kernel process pid 0x10005 with 98 kernel modules";
+        File.WriteAllText(Path.Combine(dir, "context.txt"),
+            "[start of the recording]\nwhere: game PCSE00053 'X' in front\n" + CaptureContext.StateSetupPrefix + Setup + "\n");
+        string report = CaptureAnalyzer.Analyze(dir, quiet: true);
+        Assert.Contains("  save state setup: " + Setup + "\n", report.Replace("\r\n", "\n"));
+
+        File.WriteAllText(Path.Combine(dir, "context.txt"), "[start of the recording]\nwhere: game PCSE00053 'X' in front\n");
+        Assert.DoesNotContain("save state setup", CaptureAnalyzer.Analyze(dir, quiet: true));
+    }
+
+    /// <summary>
     /// The report says the internal resolution the recording ran at (context.txt's "gpu:" line at the start and the
     /// stop), and both when it changed: a picture problem reported at 2x (Assassin's Creed III Liberation's flickering
     /// wall) is replayed at the scale the player saw, and a capture said nothing about it before.

@@ -3702,6 +3702,17 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Corrigido, falta o usuário testar
 
+- (29/11/2026, falta testar) [P2][M] Opção "Ativar Plugins do Kernel" (test/tgk1): (1) a configuração de plugins do
+  Vita (`ux0:tai/config.txt`, senão `ur0:tai/config.txt`) é lida onde está e nunca mais é movida para
+  `ur0:kernel_plugins`; a que uma versão anterior moveu volta para o `tai` quando o Vita não tem nenhuma
+  (`KernelPluginOptionTests`). (2) A busca de módulo do framework de plugins acha o mais antigo primeiro, como o
+  framework sobre o módulo do firmware (a lista do SceKernelModulemgr é do mais novo para o mais antigo e ele anda do
+  fim): sem nome é o módulo principal, não o último plugin (`TheSearchFindsTheOldestModuleFirstSoNoNameIsTheMainModule`).
+  O log de um hook sem nome de módulo diz qual módulo principal foi procurado (também no F8). TestGame: área `kplugin`
+  com módulo de kernel próprio, auxiliares e plugins de usuário, nas 5 configurações (README do TestGame). O que
+  testar: um plugin de usuário que faz hook no módulo principal do jogo (ex.: um plugin de `*TITLEID` que troca uma
+  importação do jogo) com a opção ligada, e conferir que o `config.txt` continua em `ux0:tai`/`ur0:tai` depois de abrir
+  um jogo.
 - (28/11/2026, falta testar) [P1][M] Killzone mais leve na GPU do celular (perf/msaa1, perf/msaa2): o depth semeado da
   cena MSAA principal é limpo dentro do passe (em vez de clear por transfer + LOAD; ~16 MB/quadro a menos, depth loads
   1,3 → 0,35 por quadro na superfície principal; A/B no Redmi Note 14: +2-3 fps, −2-3 ms de GPU por quadro andando;
@@ -5298,11 +5309,26 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   ksceGrabSetMemoryBankAddress pelo import do SceCompat, hook 12), e o HLE do Grab programa o banco no barramento
   do núcleo (deixou de ser default); o aperto de mão de boot chama a função interna +0x2AE8 (compat_sm.self e o
   comando 0x30006) pelo endereço dela (`FirmwareKernelModules.CallInternal`, HLE registrada para o continue do hook
-  8) e para com o que ela devolver. Falta: (8) o `pcbc.bin` do usuário; (9) os hooks 9-11 (ksceKernelAllocMemBlock/
-  FreeMemBlock/UnmapMemBlock do SceCompat): o sceCompatAllocCdramWithHole do 3.74 aloca 3x3 blocos
-  ("SceCompatCached" 32/16/16 MB, "SceCompatUncached" e "SceCompatCdram" como espelhos do Cached pelo opt +0x18),
-  confere que são contíguos (base + 0x3000000) e desmapeia o par do meio para abrir o buraco; o HLE do sysmem não
-  tem blocos espelho nem desmapeamento de verdade, então passar essas chamadas pelo import precisa antes disso.
+  8) e para com o que ela devolver. Falta: (8) o `pcbc.bin` do usuário.
+  Feito (fix/adr2, 27-29/11/2026): (9) os hooks 9-11. O sysmem HLE tem blocos espelho (ksceKernelAllocMemBlock com
+  HAS_MIRROR_BLOCKID 0x40, a origem no opt +0x20: a mesma memória física em outro endereço, numa janela de apelidos
+  0x50000000-0x60000000 mapeada em todo espaço de endereços como segunda vista da memória compartilhada; Windows com
+  placeholders, Linux/Android/macOS com mmap do memfd/shm; o VAtoPA do espelho dá o físico da origem; liberar a origem
+  desmapeia os espelhos, como o "Force sceKernelUnmapMemBlock" do 3.74) e o ksceKernelUnmapMemBlock de verdade (o
+  bloco fica, as páginas saem do mapa: acesso dá data abort, a tradução falha com 0x80022007). O
+  sceCompatAllocCdramWithHole faz como o 3.74 (0x81001748): 3x3 blocos pelos imports do SceCompat
+  (Alloc/GetBase/Unmap/Free), confere a contiguidade (0x80010078 e tudo liberado), devolve as bases cached/uncached e
+  desmapeia o par do meio; o kernel usa a vista "SceCompatCdram", e o InitEx libera a vista do meio (0x810003f0). O
+  F8 (context.txt) lista os blocos: nome, espelho de quem, mapeado ou não. Testes: `KernelSysmemMirrorTests`,
+  `CompatImportHookTests`. Limites: a origem de um espelho tem de estar em CDRAM ou memória do kernel (memória
+  privada de usuário não tem segunda vista no host: o alloc dá NO_MEMORY com aviso no log); sem espaços por processo
+  (`VITASHARP_SHARED_ADDRESS_SPACE=1`) não há espelho; o save state guarda onde ficam os espelhos e as faixas
+  desmapeadas da memória compartilhada (seção memory.mirrors), mas não o desmapeamento de blocos privados de
+  usuário. Os 9 blocos voltam quando o processo dono termina (0x81000488). As partes livres da janela de apelidos
+  (nunca usadas ou de um espelho liberado) e um bloco desmapeado são memória não mapeada comum: sem tratadores de
+  data abort o acesso solto do guest passa, com eles é data abort (no Windows as partes livres são vistas de uma
+  seção SEC_RESERVE do tamanho da janela, nunca um placeholder vazio que derrubava o processo com AccessViolation;
+  teste `AStrayAccessToTheAliasWindowOrAnUnmappedBlockIsOrdinaryUnmappedMemory`).
 - [ ] [P2][M] (precisa do usuário/aparelho) Assassin's Creed III Liberation (PCSE00053), ritmo: ~26 fps na mediana (21-27) contra os 30 do jogo nas
   capturas de 21/11/2026, e um engasgo de 132 ms por leitura de arquivo (fileIo 134 ms; quadro 302 do dump da
   `_232150_tudo`). Achado (perf/ac3pace): fora das gravações o jogo fica em 30 fps (linhas `FPS frame` da sessão) e

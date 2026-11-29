@@ -33,10 +33,12 @@ The plugin configuration goes in the emulator's own folder, `ur0:kernel_plugins/
 rules. Its lines are Vita paths (`ur0:tai/kubridge.skprx`): the plugins stay in `ur0:tai` / `ux0:tai`, where homebrew
 checks their files; a line without a device (`my.skprx`) names a file of `ur0:kernel_plugins/` (a path relative to the
 configuration); a file that is not there is skipped with a warning in the log. Without `ur0:kernel_plugins/config.txt`
-the Vita's configuration above is read. Only the emulator's loader reads the configuration. The first time the option is
-on and the folder has no configuration, the Vita's `config.txt` moves into `ur0:kernel_plugins/` unchanged (a copy kept
-as `ur0:kernel_plugins/config.txt.bak`; the log says so); a plugin an earlier version had moved into the folder goes back
-to the Vita path the `.bak` names for it. The folder of earlier versions, `kernel_plugins/` next to `fs/` in the data
+the Vita's configuration above is read, where it is: the emulator never moves or changes it (the console's plugin
+loader only reads it). Only the emulator's loader reads the configuration. What earlier versions moved goes back: a
+plugin they had moved into the folder returns to the Vita path the `.bak` names for it, and the Vita's `config.txt`
+they had moved into `ur0:kernel_plugins/` (with its copy `config.txt.bak`) returns to `ur0:tai/config.txt`, or to
+`ux0:tai/config.txt` when more of its lines name `ux0:`, when the Vita has no configuration (the log says so; the copy
+goes too when it is the same text, and the emptied folder). The folder of earlier versions, `kernel_plugins/` next to `fs/` in the data
 folder, moves once into `ur0:kernel_plugins/` (each entry not already there; the emptied old folder is deleted). The
 plugins, the plugin framework's own file and the plugins' data files are never moved. Nothing else is deleted.
 

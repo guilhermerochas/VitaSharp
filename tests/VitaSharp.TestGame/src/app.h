@@ -52,5 +52,6 @@ void test_files_run(void);
 void test_threads_run(void);
 void test_system_run(bool withDialogs);
 void test_perf_run(int seconds, bool interactive);
+void test_kplugin_run(void);
 
 #endif

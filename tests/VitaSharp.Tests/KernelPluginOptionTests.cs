@@ -6,9 +6,9 @@ namespace VitaSharp.Tests;
 /// The emulator option "Enable Kernel Plugins" (<see cref="EmulatorOptions.KernelPlugins"/>): off, the default, the pure
 /// firmware runs and nothing loads even with a plugin configuration; on, the emulator reads the configuration of its own
 /// plugin folder (ur0:kernel_plugins, next to ur0:tai; paths relative to it), else the Vita's
-/// (ur0:tai / ux0:tai), and loads and starts the *KERNEL modules it lists. The first time, the Vita's configuration and
-/// the kernel plugins it lists move into the folder (a .bak copy kept, the moved lines rewritten), leaving the plugin
-/// framework's own file and the plugins' data. The plugins are synthetic kernel modules.
+/// (ux0:tai, else ur0:tai), read where it is and never moved, and loads and starts the *KERNEL modules it lists. What
+/// earlier versions moved (the Vita's configuration into the folder, a plugin into the folder, their folder next to fs)
+/// goes back. The plugins are synthetic kernel modules.
 /// </summary>
 [Collection("guest")]
 public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
@@ -137,39 +137,79 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
         Assert.Equal(["ur0:tai/probe.skprx: loaded and started (PluginProbe)"], emu.LoadPlugins());
     }
 
+    /// <summary>The Vita's configuration is read where it is, as the console's plugin loader reads it: nothing in
+    /// ur0:tai / ux0:tai moves or changes, and no folder is made. Before, the first run moved it into
+    /// ur0:kernel_plugins (a user's file changed by the emulator).</summary>
     [Fact]
-    public void TheFirstRunMovesOnlyTheConfigurationAndThePluginsStayInTai()
+    public void TheVitasConfigurationIsReadWhereItIsAndNeverMoved()
     {
         VitaConfiguration();
         File.WriteAllBytes(Path.Combine(Tai, "framework.skprx"), FrameworkCopy());
         File.WriteAllText(Path.Combine(Tai, "probe.cfg"), "plugin data");
         string original = "# plugins\n*KERNEL\nur0:tai/framework.skprx\nur0:tai/probe.skprx\n*ALL\nux0:tai/user.suprx\n";
         File.WriteAllText(Path.Combine(Tai, "config.txt"), original);
-        using (Emulator emu = NewEmulator(true))
+        for (int run = 0; run < 2; run++)
         {
+            using Emulator emu = NewEmulator(true);
             List<string> results = emu.LoadPluginsIfEnabled();
             Assert.Equal(["ur0:tai/framework.skprx: not loaded (the emulator provides its libraries)", "ur0:tai/probe.skprx: loaded and started (PluginProbe)"],
                 results.Where(r => !r.StartsWith("ux0:", StringComparison.Ordinal)));
+            Assert.Equal(original, File.ReadAllText(Path.Combine(Tai, "config.txt")));
+            Assert.True(File.Exists(Path.Combine(Tai, "probe.skprx")));
+            Assert.True(File.Exists(Path.Combine(Tai, "framework.skprx")));
+            Assert.Equal("plugin data", File.ReadAllText(Path.Combine(Tai, "probe.cfg")));
+            Assert.False(Directory.Exists(Folder));
         }
+    }
 
-        // the configuration moved unchanged (a .bak copy kept); the plugins, the framework's file and the data stayed
-        Assert.Equal(original, File.ReadAllText(Path.Combine(Folder, "config.txt")));
-        Assert.Equal(original, File.ReadAllText(Path.Combine(Folder, "config.txt.bak")));
-        Assert.False(File.Exists(Path.Combine(Tai, "config.txt")));
-        Assert.True(File.Exists(Path.Combine(Tai, "probe.skprx")));
-        Assert.True(File.Exists(Path.Combine(Tai, "framework.skprx")));
-        Assert.True(File.Exists(Path.Combine(Tai, "probe.cfg")));
-        Assert.False(File.Exists(Path.Combine(Folder, "probe.skprx")));
+    /// <summary>ux0:tai/config.txt wins over ur0:tai/config.txt (the plugin loader's order), and neither moves.</summary>
+    [Fact]
+    public void Ux0TaiIsReadBeforeUr0TaiAndNeitherMoves()
+    {
+        VitaConfiguration();
+        string ux0Tai = Path.Combine(Fs, "ux0", "tai");
+        Directory.CreateDirectory(ux0Tai);
+        File.WriteAllBytes(Path.Combine(ux0Tai, "other.skprx"), Probe("Ux0Probe"));
+        File.WriteAllText(Path.Combine(ux0Tai, "config.txt"), "*KERNEL\nux0:tai/other.skprx\n");
+        using Emulator emu = NewEmulator(true);
+        Assert.Equal(["ux0:tai/other.skprx: loaded and started (Ux0Probe)"], emu.LoadPluginsIfEnabled());
+        Assert.Equal("*KERNEL\nux0:tai/other.skprx\n", File.ReadAllText(Path.Combine(ux0Tai, "config.txt")));
+        Assert.Equal("*KERNEL\nur0:tai/probe.skprx\n", File.ReadAllText(Path.Combine(Tai, "config.txt")));
+        Assert.False(Directory.Exists(Folder));
+    }
 
-        // a second run finds the folder's configuration and moves nothing
-        File.WriteAllText(Path.Combine(Tai, "config.txt"), "*KERNEL\nur0:tai/late.skprx\n");
-        using (Emulator again = NewEmulator(true))
-        {
-            again.LoadPluginsIfEnabled();
-        }
+    /// <summary>The Vita configuration an earlier version moved into ur0:kernel_plugins (with its .bak copy) goes back
+    /// to the Vita when the Vita has none: ur0:tai, or ux0:tai when more of its lines name ux0:; the emptied folder
+    /// goes.</summary>
+    [Theory]
+    [InlineData("*KERNEL\nur0:tai/probe.skprx\n", "ur0")]
+    [InlineData("*KERNEL\nur0:tai/probe.skprx\n*ALL\nux0:tai/a.suprx\nux0:tai/b.suprx\n", "ux0")]
+    public void AConfigurationAnEarlierVersionMovedGoesBackToTheVita(string configuration, string device)
+    {
+        Directory.CreateDirectory(Folder);
+        Directory.CreateDirectory(Tai);
+        File.WriteAllBytes(Path.Combine(Tai, "probe.skprx"), Probe("PluginProbe"));
+        File.WriteAllText(Path.Combine(Folder, "config.txt"), configuration);
+        File.WriteAllText(Path.Combine(Folder, "config.txt.bak"), configuration);
+        using Emulator emu = NewEmulator(true);
+        Assert.Contains("ur0:tai/probe.skprx: loaded and started (PluginProbe)", emu.LoadPluginsIfEnabled());
+        Assert.Equal(configuration, File.ReadAllText(Path.Combine(Fs, device, "tai", "config.txt")));
+        Assert.False(Directory.Exists(Folder));
+    }
 
-        Assert.True(File.Exists(Path.Combine(Tai, "config.txt")));
-        Assert.Equal(original, File.ReadAllText(Path.Combine(Folder, "config.txt")));
+    /// <summary>A Vita configuration written after the earlier move stays as it is, and the moved one stays in the
+    /// folder.</summary>
+    [Fact]
+    public void AMovedConfigurationNeverOverwritesTheVitas()
+    {
+        VitaConfiguration();
+        Directory.CreateDirectory(Folder);
+        File.WriteAllText(Path.Combine(Folder, "config.txt"), "*KERNEL\nur0:tai/old.skprx\n");
+        File.WriteAllText(Path.Combine(Folder, "config.txt.bak"), "*KERNEL\nur0:tai/old.skprx\n");
+        using Emulator emu = NewEmulator(true);
+        emu.LoadPluginsIfEnabled();
+        Assert.Equal("*KERNEL\nur0:tai/probe.skprx\n", File.ReadAllText(Path.Combine(Tai, "config.txt")));
+        Assert.Equal("*KERNEL\nur0:tai/old.skprx\n", File.ReadAllText(Path.Combine(Folder, "config.txt")));
     }
 
     [Fact]
@@ -185,7 +225,9 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
         Assert.Equal(["ur0:tai/probe.skprx: loaded and started (PluginProbe)"], emu.LoadPluginsIfEnabled());
         Assert.True(File.Exists(Path.Combine(Tai, "probe.skprx")));
         Assert.False(File.Exists(Path.Combine(Folder, "probe.skprx")));
-        Assert.Equal("*KERNEL\nur0:tai/probe.skprx\n", File.ReadAllText(Path.Combine(Folder, "config.txt")));
+        // its line names the Vita path again, so the whole configuration goes back to the Vita
+        Assert.Equal("*KERNEL\nur0:tai/probe.skprx\n", File.ReadAllText(Path.Combine(Tai, "config.txt")));
+        Assert.False(Directory.Exists(Folder));
     }
 
     /// <summary>The plugin folder is ur0:kernel_plugins, inside the Vita's file system (fs/ur0/kernel_plugins), on every

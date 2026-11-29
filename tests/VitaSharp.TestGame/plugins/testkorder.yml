@@ -1,0 +1,10 @@
+# testkorder.skprx (testkaux.c built with VSTK_KIND=VSTK_ID_ORDER): no library of its own.
+VsTestKOrder:
+  attributes: 0
+  nid: 0x7E570020
+  version:
+    major: 1
+    minor: 1
+  main:
+    start: module_start
+    stop: module_stop
