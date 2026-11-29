@@ -20,6 +20,7 @@ public class AllegrexBenchmarks
     private AllegrexCore _fpu = null!;
     private AllegrexCore _vfpu = null!;
     private AllegrexCore _calls = null!;
+    private AllegrexCore _general = null!;
 
     private sealed class FlatBus : IAllegrexBus
     {
@@ -87,9 +88,15 @@ public class AllegrexBenchmarks
         return core;
     }
 
+    /// <summary>The IL tier on (a block compiles once hot, the default) or off (the block cache only, as on Native
+    /// AOT/Android), so one run gives both tiers' time per instruction.</summary>
+    [Params(true, false)]
+    public bool IlTier { get; set; }
+
     [GlobalSetup]
     public void Setup()
     {
+        AllegrexCore.IlHotInstructions = IlTier ? AllegrexCore.DefaultIlHotInstructions : long.MaxValue;
         // t0 += t1; t2 ^= t0; t3 = t2 << 3; t1 += 1; t4 = t1 < t3; bne zero, zero... (always) back with a slot
         _integer = Make(
         [
@@ -136,6 +143,26 @@ public class AllegrexBenchmarks
             I(0x09, 4, 4, 0),                                    // slot: addiu a0, a0, 0
         ]);
         _calls.Gpr[8] = 1;
+
+        // what PSP code is full of and the IL tier used to refuse: bytes and halfwords, mult/mflo, a branch-likely
+        // (taken on odd bytes, its slot annulled otherwise), bgez closing the loop with a load in its delay slot
+        _general = Make(
+        [
+            I(0x24, 8, 4, 0),        // lbu t0, 0(a0)
+            I(0x20, 9, 4, 1),        // lb t1, 1(a0)
+            R(0x18, 0, 8, 9),        // mult t0, t1
+            R(0x12, 10, 0, 0),       // mflo t2
+            R(0x21, 2, 2, 10),       // addu v0, v0, t2
+            I(0x28, 10, 4, 2),       // sb t2, 2(a0)
+            I(0x29, 8, 4, 4),        // sh t0, 4(a0)
+            I(0x0C, 11, 9, 1),       // andi t3, t1, 1
+            I(0x14, 11, 0, 2),       // beql zero, t3, +2 (taken when t3 == 0)
+            I(0x09, 3, 3, 1),        // likely slot: addiu v1, v1, 1
+            R(0x26, 3, 3, 10),       // xor v1, v1, t2
+            I(0x01, 1, 0, -12),      // bgez zero, start
+            I(0x23, 12, 4, 8),       // slot: lw t4, 8(a0)
+        ]);
+        _general.Gpr[4] = 0x88040000;
     }
 
     [Benchmark(OperationsPerInvoke = Instructions)]
@@ -160,5 +187,11 @@ public class AllegrexBenchmarks
     public int CallsAndMemory()
     {
         return _calls.Run(Instructions);
+    }
+
+    [Benchmark(OperationsPerInvoke = Instructions)]
+    public int BytesMultiplyAndLikelyBranches()
+    {
+        return _general.Run(Instructions);
     }
 }

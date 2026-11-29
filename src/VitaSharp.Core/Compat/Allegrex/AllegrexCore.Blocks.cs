@@ -697,6 +697,7 @@ public sealed partial class AllegrexCore
                     if (executed > 0 || _exceptionsTaken != exceptions)
                     {
                         done += executed;
+                        _ilInstructions += executed;
                         limit -= executed;
                         if (_exceptionsTaken == exceptions)
                         {
