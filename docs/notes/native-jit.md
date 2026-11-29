@@ -169,6 +169,45 @@ context's `data aborts:` line says which way a run found them.
   x86-64 handler through a System V thunk on Windows). Only a device / Linux host runs the install, the chaining to the
   real runtime handler, the `mprotect` path and the default action. Tests: `NativeJitTests.DataAbortMatrix` (the same 23
 forms with guards and with host faults, the fault counter, a freed shared page in both modes and a host read of it).
+## perf/jit1st (2026-11-28): code outside the modules and short-vector expansions in the code cache
+
+Dead Space's mixer (an Android port: so_loader copies the game library's text into a `memblock:rx_block` and calls it)
+ran its first job almost entirely interpreted in every session: 42.3k cycles, 31-39k interpreted, 15.5k of them in the
+VFP vector interpreter. The code cache only knew modules (and the HLE routines' region), the static analysis never
+reached the heap, and short-vector expansions were never recorded. The references compile at the first execution
+(Dynarmic, ARMeilleure, Dolphin, PPSSPP); here a block that runs once interpreted is translated next by the frontier
+(`TranslateNext`), but only inside a record.
+
+- **Code regions from executable memory** (`CodeCache.CheckCovered` -> `HeapRegionFound`): the first run of a block
+  outside every record looks up the guest memory block it is in, once per block (`_examined`). A block up to 64 MB
+  (`MaxHeapRegionBytes`) that overlaps no module becomes a code region: its bytes are hashed on a thread-pool thread
+  (`CodeRegionPlaced`, the same identity as a module image), its record is read, and a precompilation run starts even
+  with nothing recorded (`keepWithoutSeeds`), so the frontier takes what the game reaches there from the first session;
+  the blocks that ran before it was found are given to the frontier too. Translations stay ordinary blocks: cache
+  maintenance, a module load/unload or a save state whose code differs drops them. Other bytes, another hash, no hits.
+  `VITASHARP_CODECACHE_HEAP=0` turns it off (A/B).
+- **Short-vector expansions in the records**: a compiled expansion (`Block.VectorVariant`, JitState 2) is recorded with
+  its FPSCR mode. In the file: bit 7 of the segment byte, LEN/STRIDE (FPSCR bits 16-21) in bits 1-6 of the flags byte.
+  Older builds see segment 128+ and skip them, so the format version, part of the configuration key, stays: no cache
+  goes cold. The next session translates them first on one thread at the JIT workers' priority
+  (`CodeCache.PrecompileVectors` -> `CpuCore.PrecompileVector`, installed by CAS on the scalar block). Another mode
+  builds its own expansion as before.
+- `CpuCore.VectorCompileExecutions` 2 -> 1: an expansion is queued for the background compile at its first run.
+- F8/GAPTRACE: `interpreted-why=[below-threshold, outside-code-cache, queued, vector-pending]`, per GAPTRACE line and
+  in the thread descriptions (`CpuCore.InterpColdCycles`, `InterpOutsideCycles`, `InterpQueuedCycles`, `Block.OutsideCodeCache`).
+  The session-end precompilation line counts the code regions and the precompiled expansions.
+
+Measured (PC, `--phone-profile`, 0x50, 28 s, GAPTRACE on the mixer threads): the 1st vector job of the worker in 3 warm
+sessions had interpreted 0 / 295 / 0 and vector-compiled 10,420, against 8,069 interpreted (7,774 vector) plus 23-31k
+in the next stretch in the base and with `VITASHARP_CODECACHE_HEAP=0` (6/6). The rx_block region (4,236 KB) recorded
+16,706 blocks; 4 expansions were precompiled. Boot to the 1st frame: the 1st session +11 s (24.8 vs 13.7, the frontier
+translating the region on 2 host cores); warm 13.7-18.3 vs base 12.7-13.5, measured while another bench loaded the
+machine. Repeat on a quiet machine and on the phone before merging. The pthread's generated code was 1.90-2.54 ms/frame
+vs 1.55-2.02 (base), also noisy.
+Tests: `CodeInMemoryTheGuestFillsIsRecordedByItsBytesAndPrecompiledNextSession`, `InterpretedCyclesSayWhetherTheCodeWasOutsideTheCodeCache`
+(CodeCacheTests), `RecordedShortVectorExpansionsRunCompiledAtTheirFirstExecutionInTheNextSession` (every LEN/STRIDE mode
+against the vector interpreter, plus another mode at its first run), `ShortVectorEntriesKeepTheirModeInTheCacheFile`.
+
 ## perf/jitmem1 (2026-11-28): one host pointer for accesses through one base register (`abase`)
 
 Every guest access with an immediate offset was an `add w, wBase, #off` (the 32-bit guest address, with wrap) and an

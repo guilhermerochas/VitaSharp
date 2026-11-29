@@ -1150,8 +1150,8 @@ public sealed unsafe class CodeCacheTests(GuestMemoryFixture fixture) : IDisposa
     /// <summary>
     /// Code in a memory block the guest maps and fills itself, outside every module (the library text an Android
     /// port's so_loader copies, relocates and patches into a memory block before calling it: Dead Space's whole game).
-    /// Its first run makes the block a code region, recorded by the hash of its bytes like a module image: the frontier
-    /// takes what runs there from this session on, what ran compiled is saved, and the next session (the same bytes in
+    /// Its first run makes the block a code region, recorded by the hash of its bytes like a module image: what ran
+    /// compiled is saved, and the next session (the same bytes in
     /// another block) translates it before it runs, so nothing compiles while the game runs. Before, such code was
     /// outside the code cache and every analysis: interpreted until each block got hot, in every session. The
     /// translations stay ordinary blocks: a rewrite drops them (cache maintenance, or a save state whose code differs),
@@ -1189,7 +1189,7 @@ public sealed unsafe class CodeCacheTests(GuestMemoryFixture fixture) : IDisposa
                 Assert.True(codeCache1.Covers(first));
                 Assert.Equal(1, codeCache1.HeapRegions);
                 Assert.All(codeCache1.Runs, run => Assert.True(run.WaitFinished(TimeSpan.FromSeconds(60))));
-                Assert.Equal(300u, Run(core1, first)); // what the frontier translated runs (published, so recorded)
+                Assert.Equal(300u, Run(core1, first));
                 Assert.True(Jit.WaitIdle(TimeSpan.FromSeconds(60)));
             }
 

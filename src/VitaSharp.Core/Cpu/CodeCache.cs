@@ -342,8 +342,7 @@ public sealed class CodeCache
     /// itself (the library text an Android port's so_loader copies, relocates and patches into a memory block before
     /// it calls it; a homebrew's own loader). The console runs such code like any other; here it gets what a module's
     /// code gets: it is recorded, by the hash of its bytes now (<see cref="CodeRegionPlaced"/>, taken off the guest
-    /// thread), and what ran is precompiled in the next session; this session the frontier takes the blocks the game
-    /// reaches there (and those it reached before the region was found). The translations stay ordinary blocks: a
+    /// thread), and what ran is precompiled in the next session, in the background (no analysis of its own). The translations stay ordinary blocks: a
     /// rewrite of the code drops them as it drops any (the guest's cache maintenance, a module load or unload), and a
     /// later session whose bytes differ (another build of the library, another load address with relocated text) gets
     /// another hash and finds nothing.
@@ -374,16 +373,12 @@ public sealed class CodeCache
             }
 
             Util.Log.Info($"Code cache: code region {name} at 0x{address:X8} ({size / 1024} KB, hash {region.ImageHash:x16}): {recorded} recorded blocks");
-            // the blocks that ran there before it was found: no longer outside, and the frontier takes them as it would have
+            // the blocks that ran there before it was found are no longer outside the records
             foreach (Block block in _code.Blocks)
             {
-                if (block.Start >= address && block.Start - address < size && block.OutsideCodeCache)
+                if (block.Start >= address && block.Start - address < size)
                 {
                     block.OutsideCodeCache = false;
-                    foreach (CodePrecompiler run in Volatile.Read(ref _active))
-                    {
-                        run.Expand(block, interpreted: block.JitState != 2);
-                    }
                 }
             }
         }
@@ -462,8 +457,9 @@ public sealed class CodeCache
 
     /// <param name="module">The module, or a region of code outside every module.</param>
     /// <param name="heapRegion">Executable memory the guest mapped and ran code from (<see cref="HeapRegionFound"/>):
-    /// with the analysis on, its run starts even with nothing recorded, so the code the game reaches there joins the
-    /// frontier from this session on (the region has no entry points or index for the analysis to start from).</param>
+    /// only its recorded blocks are translated, in the background, with no analysis or frontier of its own (a frontier
+    /// over a 4 MB library on the first session took the host cores from the boot: Dead Space's first frame 13.7 ->
+    /// 24.8 s on two cores); the blocks the game reaches there are still translated next by the modules' runs.</param>
     private void ModuleLoaded(LoadedModule module, bool heapRegion)
     {
         List<CodeCacheEntry> entries = (_directory != null ? CodeCacheFile.Read(_directory, module.ImageHash, _configurationKey) : null) ?? [];
@@ -484,7 +480,7 @@ public sealed class CodeCache
         if (started)
         {
             PrecompileVectors(vectors);
-            Start(targets, [module], waitFor: null, null, CancellationToken.None, 0, keepWithoutSeeds: heapRegion);
+            Start(targets, [module], waitFor: null, null, CancellationToken.None, 0, analyze: !heapRegion);
         }
     }
 
@@ -610,7 +606,7 @@ public sealed class CodeCache
     }
 
     private CodePrecompiler? Start(IReadOnlyList<(uint Pc, bool Thumb)> targets, LoadedModule[] modules, CodePrecompiler.Priority? waitFor,
-        Action<int, int>? progress, CancellationToken cancel, int workers, bool keepWithoutSeeds = false)
+        Action<int, int>? progress, CancellationToken cancel, int workers, bool analyze = true)
     {
         if (!Jit.Enabled || Jit.Chain.Length == 0)
         {
@@ -626,7 +622,7 @@ public sealed class CodeCache
         Func<uint, bool>? follow = null;
         Func<uint, uint>? functionStart = null;
         Action<uint, List<(uint Pc, bool Thumb)>>? pointersOf = null;
-        if (Analyze && modules.Length > 0)
+        if (Analyze && analyze && modules.Length > 0)
         {
             var maps = new ModuleCodeMap[modules.Length];
             for (int i = 0; i < modules.Length; i++)
@@ -647,7 +643,7 @@ public sealed class CodeCache
 
             (follow, functionStart, pointersOf) = PrecompileQueries(maps);
         }
-        if (seeds.Count == 0 && !(keepWithoutSeeds && follow != null))
+        if (seeds.Count == 0)
         {
             return null;
         }
