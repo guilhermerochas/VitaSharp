@@ -51,7 +51,7 @@ public sealed class OpenAlSubmitBlockingTests
     {
         using OpenAlAudio audio = OpenAlAudio.TryCreateLoopback(Rate)!;
         using IAudioStream opened = audio.OpenStream(Rate, 2, GrainFrames);
-        OpenAlAudio.Stream stream = (OpenAlAudio.Stream)opened;
+        var stream = (OpenAlAudio.Stream)opened;
         Fill(stream);
         Thread submitter = BlockedSubmit(stream);
 
@@ -76,7 +76,7 @@ public sealed class OpenAlSubmitBlockingTests
     {
         using OpenAlAudio audio = OpenAlAudio.TryCreateLoopback(Rate)!;
         using IAudioStream opened = audio.OpenStream(Rate, 2, GrainFrames);
-        OpenAlAudio.Stream stream = (OpenAlAudio.Stream)opened;
+        var stream = (OpenAlAudio.Stream)opened;
         Fill(stream);
         float[] block = new float[GrainFrames * 2];
         const int Grains = 20;
@@ -98,7 +98,7 @@ public sealed class OpenAlSubmitBlockingTests
     {
         using OpenAlAudio audio = OpenAlAudio.TryCreateLoopback(Rate)!;
         using IAudioStream opened = audio.OpenStream(Rate, 2, GrainFrames);
-        OpenAlAudio.Stream stream = (OpenAlAudio.Stream)opened;
+        var stream = (OpenAlAudio.Stream)opened;
         Fill(stream);
 
         // nothing is ever rendered: after the 1 s stall limit the grain is dropped and counted, the thread goes on
