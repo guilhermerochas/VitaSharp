@@ -6,8 +6,8 @@ namespace VitaSharp.Core.Hle.Modules;
 /// <summary>
 /// NID_28CF3F83 of np_matching2.suprx 3.74 (decompiled, study only): the system apps hand the library a 4-byte
 /// option word, which it keeps with a flag that it was set (its bit 0 changes how the library's request path
-/// answers). NID_B096B7A9 and NID_40585786 set and read the library's signaling port (9305 until set, and again
-/// after sceNpMatching2Term).
+/// answers; sceNpMatching2Init then also moves the signaling port to 9307). NID_B096B7A9 and NID_40585786 set and
+/// read the library's signaling port (9305 until set, and again after sceNpMatching2Term).
 /// </summary>
 public sealed partial class NpMatching2
 {
@@ -16,6 +16,9 @@ public sealed partial class NpMatching2
 
     /// <summary>The signaling port np_matching2 starts with (0x2459).</summary>
     const ushort DefaultSignalingPort = 9305;
+
+    /// <summary>The signaling port sceNpMatching2Init sets when the option word of NID_28CF3F83 has bit 0 (0x245B).</summary>
+    const ushort InternalOptionSignalingPort = 9307;
 
     /// <summary>The signaling port NID_B096B7A9 set.</summary>
     [SnapshotMissing] // states of builds before it: the call did not exist, so the port was the default

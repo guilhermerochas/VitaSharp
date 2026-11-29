@@ -117,6 +117,32 @@ public sealed class GeneralHelpersTests(GuestMemoryFixture fixture) : IDisposabl
         Assert.Equal(9305, GuestMemory.Read<ushort>(port));
     }
 
+    /// <summary>np_matching2.suprx 3.74: sceNpMatching2Init moves signaling to port 9307 when the option word of
+    /// NID_28CF3F83 has bit 0; a word without it, or no word, keeps the port; Term puts 9305 back.</summary>
+    [Theory]
+    [InlineData(null, 9305)]
+    [InlineData(0x4u, 9305)]
+    [InlineData(0x1u, 9307)]
+    [InlineData(0x5u, 9307)]
+    public void TheOptionWordsBit0MovesSignalingToItsOwnPortAtInit(uint? option, int expected)
+    {
+        HleModule matching = ModuleNamed("NpMatching2");
+        uint port = _harness.Word(0);
+        if (option is { } word)
+        {
+            Assert.Equal(0, Call(matching, "NID_28CF3F83", _harness.Word(word)));
+        }
+
+        Assert.Equal(0, Call(matching, "NID_40585786", new Ptr<ushort>(port)));
+        Assert.Equal(9305, GuestMemory.Read<ushort>(port)); // only Init applies the option
+        Assert.Equal(0, Call(matching, "sceNpMatching2Init", 0x10000u, 0, 0, 0u));
+        Assert.Equal(0, Call(matching, "NID_40585786", new Ptr<ushort>(port)));
+        Assert.Equal(expected, GuestMemory.Read<ushort>(port));
+        Assert.Equal(0, Call(matching, "sceNpMatching2Term"));
+        Assert.Equal(0, Call(matching, "NID_40585786", new Ptr<ushort>(port)));
+        Assert.Equal(9305, GuestMemory.Read<ushort>(port));
+    }
+
     [Fact]
     public void TheThreadCheckedTlsSlotIsOnlyTheCallingThreads()
     {

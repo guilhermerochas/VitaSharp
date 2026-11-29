@@ -2291,9 +2291,10 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (versão 2: byte de flags no registro do fragment program). Prova: `TexcoordRemapRoutesTheVertexCoordinatesToTheFragmentLocations`,
   `GpuDumpTests.CommandsRoundTripThroughAFile` e `FragmentProgramForGlesChecksTheRemapAndSharesThePlainProgram` (save
   state) falham sem a correção; `TexcoordRemapVariantsHaveTheirOwnKeyAndLeaveOthersUnchanged` e a ida e volta das receitas.
-- [ ] [P3] NpMatching2: o Init do np_matching2 3.74 troca a porta de signaling para 0x2756 numa lista de títulos do
-  próprio módulo (a porta padrão é 9305; NID_B096B7A9/NID_40585786 já a definem e leem). Reproduzir lendo a lista do
-  np_matching2.suprx instalado (dados do firmware, não do emulador) quando o Matching2 tiver signaling real.
+- [ ] [P3] NpMatching2: o Init do np_matching2 3.74 troca a porta de signaling para 0x2756 para alguns títulos: lê o
+  título do próprio processo (`sceAppMgrAppParamGetString`, parâmetro 12) e o compara (`strncmp`) com 5 literais do
+  módulo. Fica só com o módulo real (LLE) quando o Matching2 tiver signaling real: o HLE não guarda lista de títulos
+  (regras: nada de IDs fixos), e até lá a porta só aparece no NID_40585786.
 - [ ] [P3][G] Ambiente de plugins do próprio sistema, todos funcionando (pedido do usuário, 13/11/2026: "o hardware original do
   Vita já implementa isso"). O firmware tem o seu sistema de plugins (o loader de plugins do libpaf usado pelo SceShell
   e pelos apps do sistema): `vs0:vsh/common` (auth_plugin, auth_reset_plugin, dbrecovery_plugin, idu_update_plugin,
@@ -3702,6 +3703,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Corrigido, falta o usuário testar
 
+- (29/11/2026, falta testar) [P3][P] NpMatching2: porta de signaling 9307 no Init com o bit 0 da palavra de opção
+  (fix/np2-port1). Pelo np_matching2.suprx 3.74 (estudo): o `sceNpMatching2Init` (NID 0xEBB1FE74), depois de criar o
+  contexto e antes de iniciar a biblioteca, passa a porta de signaling para 0x245B (9307) quando o NID_28CF3F83 (apps
+  do sistema) guardou uma palavra de opção com o bit 0; o HLE ficava em 9305. O Term volta a 9305 (já era assim).
+  Teste: `GeneralHelpersTests.TheOptionWordsBit0MovesSignalingToItsOwnPortAtInit` (sem palavra, bit 0 apagado, 0x1,
+  0x5; os casos com o bit falham sem a correção: 9305). O que testar: nada a ver na tela; um app do sistema que usa o
+  Matching2 lê 9307 pelo NID_40585786 depois do Init.
 - (29/11/2026, falta testar) [P3][M] Renderizador dentro do `maxStorageBufferRange` do dispositivo (fix/ssbo-range1,
   sobre 026f1687): o espelho da CDRAM (CDRAM 256 MB + 32 MB de rascunho + 16 MB da área de stores) é ligado inteiro só
   onde o limite deixa; abaixo (128 MB, o mínimo do Vulkan: lavapipe, SwiftShader, GPUs móveis) cada estágio liga uma

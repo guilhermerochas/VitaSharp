@@ -83,6 +83,12 @@ public sealed partial class NpMatching2 : HleModule
 
             _initialized = true;
             if (threadPriority is >= 64 and <= 191) _threadPriority = threadPriority;
+            // np_matching2.suprx 3.74: an option word with bit 0 (NID_28CF3F83, system apps) moves signaling to its
+            // own port before the library starts
+            if (_internalOptionSet && (_internalOption & 1) != 0)
+            {
+                _signalingPort = InternalOptionSignalingPort;
+            }
         }
         return 0;
     }
