@@ -3711,6 +3711,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   arquivo). Testes `CertificateAuthoritiesComeFromTheFirmwaresCaList`, `CertificateAuthoritiesByCategoryAndMask`,
   `ACaListWithoutTheRootOfABitIsAHashMismatch`. O que testar: o navegador do Vita abrindo uma página HTTPS (sem o aviso
   de "certificado raiz" e com as imagens), e um jogo/app que entra na PSN ou baixa algo por HTTPS.
+- (29/11/2026, falta testar) [P3][M] Linha `PERF window` no log e no F8 (feat/perf-window1): a cada 60 s (junto do
+  `PERF periodic` no PC, no resumo periódico do Android) e no `context.txt` da captura F8 (a linha da parada cobre a
+  gravação): ms de GPU por quadro da janela (o `PERF gpu` faz a média da execução inteira, boot e cargas juntos), a
+  fração do tempo com a GPU ocupada, a carga da CPU da máquina inteira (Windows `GetSystemTimes`, Linux `/proc/stat`,
+  macOS `host_statistics`; no Android o app não pode ler: `unknown`) e a deste processo. Cada leitor tem a sua janela
+  (`Util/PerfWindow.cs`). Recurso novo, sem bug a reproduzir: a prova são os testes `PerfWindowLineTests` (formato,
+  sem timestamps/quadros/tempos da máquina, janelas independentes, `/proc/stat`, leitura do host nos 3 sistemas) e
+  `SessionReportTests.EndOfRunAndPeriodicLines` (a linha no resumo periódico e no `context.txt`). O que testar: num
+  jogo no PC, depois de 2 min o log tem `PERF window (frames A-B, 60.0 s): GPU X ms/frame ...; machine cpu M% of 8
+  logical CPUs, this process P%`; uma captura F8 tem a linha no `context.txt` da parada.
 - (29/11/2026, falta testar) [P3][M] Renderizador dentro do `maxStorageBufferRange` do dispositivo (fix/ssbo-range1,
   sobre 026f1687): o espelho da CDRAM (CDRAM 256 MB + 32 MB de rascunho + 16 MB da área de stores) é ligado inteiro só
   onde o limite deixa; abaixo (128 MB, o mínimo do Vulkan: lavapipe, SwiftShader, GPUs móveis) cada estágio liga uma
