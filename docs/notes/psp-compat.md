@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=632618261599cec07b5d32ce39a96b38a483c04c85119a8c1013a020a1d3c3c1 -->
+<!-- pair: psp-compat.pt-BR.md sha256=58cad644f2729294d8e06ce5bfb9dac705aca9953d64cf9032f143b47d6e2785 -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -342,14 +342,16 @@ S, T and D prefixes are at rest. Anything else takes the full handler (`Allegrex
    region is entered only in round-to-nearest with no FPU exception enabled), vadd/vsub/vmul on the lane locals and
    vdot through a scalar `Dot4` (the region is entered only with the prefixes at rest), and the closing branch:
    beq/bne/j/jal/jr/jalr and, from the encoding, blez/bgtz, bltz/bgez/bltzal/bgezal and every branch-likely form (not
-   taken: the delay slot is annulled and not counted). The other instructions that touch only the general registers,
+   taken: the delay slot is annulled and not counted). The hottest general instructions are also compiled straight to
+   IL, as PPSSPP's IRCompALU/IRCompLoadStore do: lb/lbu/lh/lhu and sb/sh outside a delay slot, mult/multu (HI and LO
+   in the core), mfhi/mflo/mthi/mtlo, seb/seh, ext/ins. The other instructions that touch only the general registers,
    HI/LO and memory and neither branch nor end a block (mult/div, madd/msub, mfhi/mflo, variable shifts, rotations,
-   clz/clo, min/max, add/sub/addi, traps, ext/ins/seb/seh/wsbh/bitrev, byte, halfword and unaligned loads and stores,
-   ll/sc) are handed to the interpreter one at a time from inside the compiled code (`InterpretInline`: the written
+   clz/clo, min/max, add/sub/addi, traps, wsbh/bitrev, byte and halfword stores in a delay slot, unaligned loads and
+   stores, ll/sc) are handed to the interpreter one at a time from inside the compiled code (`InterpretInline`: the written
    register locals go to the core first and every local is loaded again after), as Dolphin's
    `Jit64::FallBackToInterpreter` and PPSSPP's IR fallback do, instead of leaving the whole block uncompiled; a lw/sw
    in a delay slot goes the same way.
-4. Exactness: a misaligned lw/sw leaves before the instruction, so the interpreter raises the address error at the
+4. Exactness: a misaligned lw/sw/lh/lhu/sh leaves before the instruction, so the interpreter raises the address error at the
    exact PC; a store that ends the run, or an FPU exception (from the full handler a non-fast case falls to), leaves
    after it. An instruction the interpreter runs from compiled code raises its own exceptions with its PC and, in a
    delay slot, Cause.BD and the branch's PC, and compiled code then leaves.
@@ -359,6 +361,9 @@ S, T and D prefixes are at rest. Anything else takes the full handler (`Allegrex
    10 ns per add.s/mul.s, 19 ns per vadd.q/vmul.q).
 7. Tests: `AllegrexIlTierTests` runs every other Allegrex test again with the tier forced on and one-instruction
    blocks, so even a test that runs a single instruction runs it compiled.
+8. The F8 capture's `compat_core.txt` line `il tier:` gives the share of instructions in compiled code, the first
+   blockers of hot blocks left uncompiled and the instructions compiled code still hands to the interpreter (count
+   and the most frequent kinds): the next instructions worth compiling.
 
 ### What needs keys and what does not
 

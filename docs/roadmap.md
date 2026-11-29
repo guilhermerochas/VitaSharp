@@ -2738,9 +2738,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
      Feito (feat/alg7): a camada IL compila os blocos com instruções gerais (mult/div, HI/LO, bytes/halfwords,
      desalinhados, ll/sc, ext/ins...) entregando cada uma ao interpretador de dentro do código compilado, os desvios
      blez/bgtz/REGIMM/branch-likely e lw/sw no delay slot; F8: a linha `il tier:` com os primeiros bloqueadores (a
-     contagem estava errada: span de `stackalloc` sem zerar no módulo com SkipLocalsInit). Bancada ainda não medida (as vagas não saíram).
+     contagem estava errada: span de `stackalloc` sem zerar no módulo com SkipLocalsInit).
+     Feito (perf/alg9): lb/lbu/lh/lhu/sb/sh fora do delay slot, mult/multu, mfhi/mflo/mthi/mtlo, seb/seh/ext/ins direto
+     em IL; F8 `il tier:` com as instruções que o código compilado ainda entrega ao interpretador. Bancada
+     `BytesMultiplyAndLikelyBranches`: 8,38 ns/instrução (bloco recusado) → 3,19 (fallback) → 1,24 (IL direta).
      Falta: medir em gameplay (depende do `pcbc.bin`), lwc1/swc1 e as VFPU além de vadd/vsub/vmul/vdot na IL, IL das
-     instruções gerais mais comuns (lbu/sb/mult inline em vez do interpretador), Android (sem IL).
+     demais instruções gerais (div, madd/msub, lwl/lwr) se o F8 as mostrar quentes, Android (sem IL).
   Bloqueios: a camada interna do `pcbc` só o processador seguro decifra (sem chaves; caminho = `pcbc.bin` tirado pelo
   usuário, fora do repositório); as chaves do KIRK são do usuário (`keys/kirk.txt`, decisão registrada no psp-compat.md);
   o GE de compatibilidade do Vita não é documentado (modelo: GE do PSP).

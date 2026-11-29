@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=b59ca7717a44e3f31f6549d9e2ec444063eee1f5d1b98de862c62126559621e6 -->
+<!-- pair: psp-compat.md sha256=a0162dae9e39f595f41ab2a696683155d0d31283ae59ceb0d0d023a540210976 -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -352,14 +352,16 @@ tomam um caminho curto enquanto os prefixos S, T e D estão em repouso. Todo o r
    ao lado; a região só entra em arredondamento ao mais próximo sem exceção da FPU habilitada), vadd/vsub/vmul nas
    lanes em locais e vdot por um `Dot4` escalar (a região só entra com os prefixos em repouso), e o desvio final:
    beq/bne/j/jal/jr/jalr e, pela codificação, blez/bgtz, bltz/bgez/bltzal/bgezal e todas as formas branch-likely (não
-   tomado: o delay slot é anulado e não conta). As outras instruções que só mexem nos registradores gerais, em HI/LO e
+   tomado: o delay slot é anulado e não conta). As instruções gerais mais quentes também são compiladas direto em IL,
+   como o IRCompALU/IRCompLoadStore do PPSSPP: lb/lbu/lh/lhu e sb/sh fora do delay slot, mult/multu (HI e LO no
+   núcleo), mfhi/mflo/mthi/mtlo, seb/seh, ext/ins. As outras instruções que só mexem nos registradores gerais, em HI/LO e
    na memória e não desviam nem encerram o bloco (mult/div, madd/msub, mfhi/mflo, deslocamentos variáveis, rotações,
-   clz/clo, min/max, add/sub/addi, traps, ext/ins/seb/seh/wsbh/bitrev, loads e stores de byte, halfword e
+   clz/clo, min/max, add/sub/addi, traps, wsbh/bitrev, stores de byte e halfword no delay slot, loads e stores
    desalinhados, ll/sc) vão para o interpretador uma a uma de dentro do código compilado (`InterpretInline`: os locais
    gravados vão para o núcleo antes e todos os locais são recarregados depois), como o
    `Jit64::FallBackToInterpreter` do Dolphin e o fallback do IR do PPSSPP, em vez de deixar o bloco inteiro sem
    compilar; um lw/sw no delay slot vai do mesmo jeito.
-4. Exatidão: um lw/sw desalinhado sai antes da instrução, e o interpretador gera o erro de endereço no PC exato; uma
+4. Exatidão: um lw/sw/lh/lhu/sh desalinhado sai antes da instrução, e o interpretador gera o erro de endereço no PC exato; uma
    escrita que encerra a execução, ou uma exceção da FPU (do tratador completo para onde cai um caso fora do caminho
    rápido), sai depois dela. Uma instrução que o interpretador roda de dentro do código compilado gera as próprias
    exceções com o PC dela e, no delay slot, com Cause.BD e o PC do desvio, e o código compilado então sai.
@@ -369,6 +371,9 @@ tomam um caminho curto enquanto os prefixos S, T e D estão em repouso. Todo o r
    10 ns por add.s/mul.s, 19 ns por vadd.q/vmul.q).
 7. Testes: o `AllegrexIlTierTests` roda de novo todos os outros testes do Allegrex com o tier forçado e blocos de uma
    instrução, então até um teste que roda uma instrução só a roda compilada.
+8. A linha `il tier:` do `compat_core.txt` da captura F8 dá a fração de instruções em código compilado, os primeiros
+   bloqueadores dos blocos quentes não compilados e as instruções que o código compilado ainda entrega ao
+   interpretador (contagem e os tipos mais frequentes): as próximas instruções que vale compilar.
 
 ### O que exige chaves e o que não exige
 

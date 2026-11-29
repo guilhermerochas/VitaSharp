@@ -40,7 +40,15 @@ public sealed partial class AllegrexCore
     private static readonly FieldInfo s_vfprField = typeof(AllegrexCore).GetField(nameof(_vfpr), BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly FieldInfo s_fcr31Field = typeof(AllegrexCore).GetField(nameof(_fcr31), BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly MethodInfo s_store32 = typeof(AllegrexCore).GetMethod(nameof(Store32), BindingFlags.NonPublic | BindingFlags.Instance)!;
+    private static readonly MethodInfo s_store16 = typeof(AllegrexCore).GetMethod(nameof(Store16), BindingFlags.NonPublic | BindingFlags.Instance)!;
+    private static readonly MethodInfo s_store8 = typeof(AllegrexCore).GetMethod(nameof(Store8), BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly MethodInfo s_read32 = typeof(IAllegrexBus).GetMethod(nameof(IAllegrexBus.Read32))!;
+    private static readonly MethodInfo s_read16 = typeof(IAllegrexBus).GetMethod(nameof(IAllegrexBus.Read16))!;
+    private static readonly MethodInfo s_read8 = typeof(IAllegrexBus).GetMethod(nameof(IAllegrexBus.Read8))!;
+    private static readonly MethodInfo s_getHi = typeof(AllegrexCore).GetProperty(nameof(Hi))!.GetMethod!;
+    private static readonly MethodInfo s_setHi = typeof(AllegrexCore).GetProperty(nameof(Hi))!.SetMethod!;
+    private static readonly MethodInfo s_getLo = typeof(AllegrexCore).GetProperty(nameof(Lo))!.GetMethod!;
+    private static readonly MethodInfo s_setLo = typeof(AllegrexCore).GetProperty(nameof(Lo))!.SetMethod!;
     private static readonly MethodInfo s_interpretInline = typeof(AllegrexCore).GetMethod(nameof(InterpretInline), BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly MethodInfo s_fpuArithmetic = typeof(AllegrexCore).GetMethod(nameof(FpuArithmeticCompiled), BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly MethodInfo s_fpuAdd = typeof(AllegrexCore).GetMethod(nameof(FpuAddFloat), BindingFlags.NonPublic | BindingFlags.Static)!;
@@ -76,6 +84,11 @@ public sealed partial class AllegrexCore
     // SPECIAL functions at 64..127 (statistics for the F8 capture: what the tier must learn next)
     private readonly int[] _ilBlockers = new int[128];
 
+    // instructions compiled code handed to the interpreter (InterpretInline), by the same index: the cost the tier
+    // still pays inside compiled code (each one writes the register locals back and loads them again)
+    private readonly int[] _ilInterpreted = new int[128];
+    private long _ilInterpretedInstructions;
+
     /// <summary>Regions compiled by this core (statistics, tests).</summary>
     public int CompiledBlocks => _compiledBlocks;
 
@@ -85,21 +98,51 @@ public sealed partial class AllegrexCore
     /// <summary>Blocks that got hot and could not be compiled.</summary>
     public int IlRejectedBlocks => _ilRejectedBlocks;
 
+    /// <summary>Instructions compiled code handed to the interpreter one at a time (<see cref="InterpretInline"/>).</summary>
+    public long IlInterpretedInstructions => _ilInterpretedInstructions;
+
+    /// <summary>The <paramref name="top"/> instruction kinds compiled code hands to the interpreter most often, as in
+    /// <see cref="IlBlockerSummary"/> ("op 0x22 x40"); "none" when there are none.</summary>
+    public string IlInterpretedSummary(int top)
+    {
+        System.Text.StringBuilder text = new();
+        AppendTopKinds(_ilInterpreted, top, text);
+        return text.Length == 0 ? "none" : text.ToString();
+    }
+
     /// <summary>The <paramref name="top"/> most frequent first blockers of hot blocks, "op 0x24 x12" or
     /// "special 0x18 x3" (the instruction's primary opcode or SPECIAL function), most frequent first; "shape" counts
     /// blocks that compile no instruction kind but end badly (cut by a system instruction, a load in a delay slot).</summary>
     public string IlBlockerSummary(int top)
     {
         System.Text.StringBuilder text = new();
+        AppendTopKinds(_ilBlockers, top, text);
+        if (_ilShapeRejected > 0)
+        {
+            if (text.Length > 0)
+            {
+                text.Append(", ");
+            }
+
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"shape x{_ilShapeRejected}");
+        }
+
+        return text.Length == 0 ? "none" : text.ToString();
+    }
+
+    /// <summary>The <paramref name="top"/> largest of <paramref name="counts"/> (primary opcode 0..63, SPECIAL function
+    /// 64..127) as "op 0x24 x12, special 0x18 x3", most frequent first.</summary>
+    private static void AppendTopKinds(int[] counts, int top, System.Text.StringBuilder text)
+    {
         // the module skips locals init (SkipLocalsInit.cs): stackalloc memory starts with whatever the stack held
-        Span<bool> taken = stackalloc bool[_ilBlockers.Length];
+        Span<bool> taken = stackalloc bool[counts.Length];
         taken.Clear();
         for (int n = 0; n < top; n++)
         {
             int best = -1;
-            for (int i = 0; i < _ilBlockers.Length; i++)
+            for (int i = 0; i < counts.Length; i++)
             {
-                if (!taken[i] && _ilBlockers[i] > 0 && (best < 0 || _ilBlockers[i] > _ilBlockers[best]))
+                if (!taken[i] && counts[i] > 0 && (best < 0 || counts[i] > counts[best]))
                 {
                     best = i;
                 }
@@ -117,20 +160,8 @@ public sealed partial class AllegrexCore
             }
 
             string kind = best < 64 ? "op" : "special";
-            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"{kind} 0x{best & 63:X2} x{_ilBlockers[best]}");
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"{kind} 0x{best & 63:X2} x{counts[best]}");
         }
-
-        if (_ilShapeRejected > 0)
-        {
-            if (text.Length > 0)
-            {
-                text.Append(", ");
-            }
-
-            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"shape x{_ilShapeRejected}");
-        }
-
-        return text.Length == 0 ? "none" : text.ToString();
     }
 
     /// <summary>The blocker index of a block the tier does not compile (see <see cref="_ilBlockers"/>), or -1 when every
@@ -265,6 +296,87 @@ public sealed partial class AllegrexCore
         }
     }
 
+    /// <summary>
+    /// The general instructions the tier compiles straight to IL instead of handing them to the interpreter (the
+    /// hottest of PSP code; PPSSPP's IRCompALU/IRCompLoadStore set): lb/lbu/lh/lhu to a register other than r0 and
+    /// sb/sh outside a delay slot (in one, an address error points at the branch: the interpreter takes them there),
+    /// mult/multu, mfhi/mflo to a register other than r0, mthi/mtlo, and the SPECIAL3 seb/seh/ext/ins writing a
+    /// register other than r0. By the instruction's encoding.
+    /// </summary>
+    private static bool IsCompiledGeneral(in DecodedInstruction d, bool delaySlot)
+    {
+        if (d.Op != OpGeneral)
+        {
+            return false;
+        }
+
+        uint word = d.Word;
+        switch (word >> 26)
+        {
+            case 0x00:
+                switch (word & 0x3F)
+                {
+                    case 0x10:
+                    case 0x12:
+                        return Rd(word) != 0;
+                    case 0x11:
+                    case 0x13:
+                    case 0x18:
+                    case 0x19:
+                        return true;
+                    default:
+                        return false;
+                }
+
+            case 0x1F:
+                return GeneralDestination(word) != 0 && IsCompiledSpecial3(word);
+            case 0x20:
+            case 0x21:
+            case 0x24:
+            case 0x25:
+                return !delaySlot && Rt(word) != 0;
+            case 0x28:
+            case 0x29:
+                return !delaySlot;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>ext (function 0), ins (4), and of function 0x20 the exact seb (sa 0x10) and seh (0x18) encodings.</summary>
+    private static bool IsCompiledSpecial3(uint word)
+    {
+        uint function = word & 0x3F;
+        return function == 0x00 || function == 0x04 || (function == 0x20 && (Sa(word) == 0x10 || Sa(word) == 0x18));
+    }
+
+    /// <summary>The register a SPECIAL3 instruction writes: rd for seb/seh, rt for ext/ins.</summary>
+    private static int GeneralDestination(uint word)
+    {
+        return (word & 0x3F) == 0x20 ? Rd(word) : Rt(word);
+    }
+
+    /// <summary>The general register an instruction <see cref="IsCompiledGeneral"/> takes writes (0: none).</summary>
+    private static int WrittenByCompiledGeneral(uint word)
+    {
+        switch (word >> 26)
+        {
+            case 0x00:
+            {
+                uint function = word & 0x3F;
+                return function == 0x10 || function == 0x12 ? Rd(word) : 0;
+            }
+
+            case 0x1F:
+                return GeneralDestination(word);
+            case 0x28:
+            case 0x29:
+                return 0;
+            default:
+                return Rt(word);
+        }
+    }
+
     /// <summary>Whether a block's body or delay slot instruction compiles: plain, lw/sw, the FPU/VFPU arithmetic the
     /// tier inlines, or one it hands to the interpreter (<see cref="IsInterpretedInline"/>).</summary>
     private static bool IsCompiledInstruction(in DecodedInstruction d)
@@ -319,6 +431,8 @@ public sealed partial class AllegrexCore
     /// </summary>
     private bool InterpretInline(uint word, uint pc, bool delaySlot)
     {
+        _ilInterpretedInstructions++;
+        _ilInterpreted[(word >> 26) == 0 ? 64 + (int)(word & 0x3F) : (int)(word >> 26)]++;
         long exceptions = _exceptionsTaken;
         _currentPc = pc;
         _currentInDelaySlot = delaySlot;
@@ -562,6 +676,11 @@ public sealed partial class AllegrexCore
                     DeclareGpr(d.S);
                     DeclareGpr(d.T);
                     DeclareGpr(d.D);
+                    if (d.Op == OpGeneral && (d.Word >> 26) == 0x1F)
+                    {
+                        DeclareGpr(Rd(d.Word));
+                    }
+
                     if (d.Op == OpJal || (d.Op == OpGeneral && IsLinkingRegImm(d.Word)))
                     {
                         DeclareGpr(31);
@@ -588,9 +707,15 @@ public sealed partial class AllegrexCore
                 case OpGeneral:
                     // a branch from the encoding writes only its link; an instruction the interpreter runs writes the
                     // core itself, and the locals are loaded again after it
+                    // (in a delay slot the interpreter may take one compiled here instead: its local is loaded again
+                    // after it, so writing it back stays right)
                     if (IsLinkingRegImm(d.Word))
                     {
                         _gprWritten[31] = true;
+                    }
+                    else if (IsCompiledGeneral(d, false) && WrittenByCompiledGeneral(d.Word) != 0)
+                    {
+                        _gprWritten[WrittenByCompiledGeneral(d.Word)] = true;
                     }
 
                     return;
@@ -940,19 +1065,23 @@ public sealed partial class AllegrexCore
 
         /// <summary>The physical address on the stack; a misaligned one leaves before instruction <paramref name="k"/>
         /// (whose PC the interpreter then raises the error at).</summary>
-        private void Address(ref DecodedInstruction d, Block block, int k)
+        private void Address(ref DecodedInstruction d, Block block, int k, int alignment = 3)
         {
-            Label aligned = _il.DefineLabel();
             Load(d.S);
             _il.Emit(OpCodes.Ldc_I4, (int)d.Immediate);
             _il.Emit(OpCodes.Add);
             _il.Emit(OpCodes.Stloc, _address);
-            _il.Emit(OpCodes.Ldloc, _address);
-            _il.Emit(OpCodes.Ldc_I4_3);
-            _il.Emit(OpCodes.And);
-            _il.Emit(OpCodes.Brfalse, aligned);
-            ExitAt(block.Start + (uint)(k * 4), k);
-            _il.MarkLabel(aligned);
+            if (alignment != 0)
+            {
+                Label aligned = _il.DefineLabel();
+                _il.Emit(OpCodes.Ldloc, _address);
+                _il.Emit(OpCodes.Ldc_I4, alignment);
+                _il.Emit(OpCodes.And);
+                _il.Emit(OpCodes.Brfalse, aligned);
+                ExitAt(block.Start + (uint)(k * 4), k);
+                _il.MarkLabel(aligned);
+            }
+
             _il.Emit(OpCodes.Ldloc, _address);
             _il.Emit(OpCodes.Ldc_I4, (int)PhysicalMask);
             _il.Emit(OpCodes.And);
@@ -1085,11 +1214,172 @@ public sealed partial class AllegrexCore
                 case OpVfpuDot:
                     EmitVfpuDot(ref d);
                     break;
+                case OpGeneral when IsCompiledGeneral(d, delaySlot):
+                    EmitGeneral(ref d, block, k);
+                    break;
                 case OpGeneral when IsInterpretedInline(d):
                     EmitInterpreted(block, k, delaySlot);
                     break;
                 default:
                     throw new InvalidOperationException($"the IL tier does not compile operation {d.Op}");
+            }
+        }
+
+        /// <summary>An instruction <see cref="IsCompiledGeneral"/> takes, with the interpreter's semantics
+        /// (AllegrexCore.Memory, .MultiplyDivide, .Extensions); a misaligned halfword leaves before it, as lw does.</summary>
+        private void EmitGeneral(ref DecodedInstruction d, Block block, int k)
+        {
+            uint word = d.Word;
+            uint primary = word >> 26;
+            switch (primary)
+            {
+                case 0x00:
+                    EmitHiLo(word);
+                    return;
+                case 0x1F:
+                    EmitSpecial3(word);
+                    return;
+                case 0x20:
+                case 0x24:
+                case 0x21:
+                case 0x25:
+                {
+                    bool half = primary == 0x21 || primary == 0x25;
+                    LocalBuilder physical = _il.DeclareLocal(typeof(uint));
+                    Address(ref d, block, k, half ? 1 : 0);
+                    _il.Emit(OpCodes.Stloc, physical);
+                    _il.Emit(OpCodes.Ldarg_0);
+                    _il.Emit(OpCodes.Ldfld, s_busField);
+                    _il.Emit(OpCodes.Ldloc, physical);
+                    _il.Emit(OpCodes.Callvirt, half ? s_read16 : s_read8);
+                    if (primary == 0x20)
+                    {
+                        _il.Emit(OpCodes.Conv_I1);
+                    }
+                    else if (primary == 0x21)
+                    {
+                        _il.Emit(OpCodes.Conv_I2);
+                    }
+
+                    Store(d.D);
+                    return;
+                }
+
+                default:
+                {
+                    // sb/sh: the store, then out after it when it ended the run (as sw)
+                    bool half = primary == 0x29;
+                    LocalBuilder physical = _il.DeclareLocal(typeof(uint));
+                    Label goOn = _il.DefineLabel();
+                    Address(ref d, block, k, half ? 1 : 0);
+                    _il.Emit(OpCodes.Stloc, physical);
+                    _il.Emit(OpCodes.Ldarg_0);
+                    _il.Emit(OpCodes.Ldloc, physical);
+                    Load(d.T);
+                    _il.Emit(half ? OpCodes.Conv_U2 : OpCodes.Conv_U1);
+                    _il.Emit(OpCodes.Call, half ? s_store16 : s_store8);
+                    _il.Emit(OpCodes.Ldarg_0);
+                    _il.Emit(OpCodes.Ldfld, s_endBlockField);
+                    _il.Emit(OpCodes.Brfalse, goOn);
+                    ExitAt(block.Start + (uint)((k + 1) * 4), k + 1);
+                    _il.MarkLabel(goOn);
+                    return;
+                }
+            }
+        }
+
+        /// <summary>mult/multu (HI:LO = the 64-bit product), mfhi/mflo, mthi/mtlo: HI and LO stay in the core.</summary>
+        private void EmitHiLo(uint word)
+        {
+            switch (word & 0x3F)
+            {
+                case 0x10:
+                    _il.Emit(OpCodes.Ldarg_0);
+                    _il.Emit(OpCodes.Call, s_getHi);
+                    Store(Rd(word));
+                    return;
+                case 0x12:
+                    _il.Emit(OpCodes.Ldarg_0);
+                    _il.Emit(OpCodes.Call, s_getLo);
+                    Store(Rd(word));
+                    return;
+                case 0x11:
+                    _il.Emit(OpCodes.Ldarg_0);
+                    Load(Rs(word));
+                    _il.Emit(OpCodes.Call, s_setHi);
+                    return;
+                case 0x13:
+                    _il.Emit(OpCodes.Ldarg_0);
+                    Load(Rs(word));
+                    _il.Emit(OpCodes.Call, s_setLo);
+                    return;
+                default:
+                {
+                    // 0x18 mult: the operands sign-extended; 0x19 multu: zero-extended
+                    OpCode extend = (word & 0x3F) == 0x18 ? OpCodes.Conv_I8 : OpCodes.Conv_U8;
+                    LocalBuilder product = _il.DeclareLocal(typeof(ulong));
+                    Load(Rs(word));
+                    _il.Emit(extend);
+                    Load(Rt(word));
+                    _il.Emit(extend);
+                    _il.Emit(OpCodes.Mul);
+                    _il.Emit(OpCodes.Stloc, product);
+                    _il.Emit(OpCodes.Ldarg_0);
+                    _il.Emit(OpCodes.Ldloc, product);
+                    _il.Emit(OpCodes.Ldc_I4, 32);
+                    _il.Emit(OpCodes.Shr_Un);
+                    _il.Emit(OpCodes.Conv_U4);
+                    _il.Emit(OpCodes.Call, s_setHi);
+                    _il.Emit(OpCodes.Ldarg_0);
+                    _il.Emit(OpCodes.Ldloc, product);
+                    _il.Emit(OpCodes.Conv_U4);
+                    _il.Emit(OpCodes.Call, s_setLo);
+                    return;
+                }
+            }
+        }
+
+        /// <summary>ext and ins with their masks from the encoding (as the interpreter builds them); seb/seh.</summary>
+        private void EmitSpecial3(uint word)
+        {
+            int position = Sa(word);
+            switch (word & 0x3F)
+            {
+                case 0x00:
+                {
+                    uint mask = 0xFFFFFFFFu >> (31 - Rd(word));
+                    Load(Rs(word));
+                    _il.Emit(OpCodes.Ldc_I4, position);
+                    _il.Emit(OpCodes.Shr_Un);
+                    _il.Emit(OpCodes.Ldc_I4, (int)mask);
+                    _il.Emit(OpCodes.And);
+                    Store(Rt(word));
+                    return;
+                }
+
+                case 0x04:
+                {
+                    uint sourceMask = (0xFFFFFFFFu >> (31 - Rd(word))) >> position;
+                    uint destinationMask = sourceMask << position;
+                    Load(Rt(word));
+                    _il.Emit(OpCodes.Ldc_I4, (int)~destinationMask);
+                    _il.Emit(OpCodes.And);
+                    Load(Rs(word));
+                    _il.Emit(OpCodes.Ldc_I4, (int)sourceMask);
+                    _il.Emit(OpCodes.And);
+                    _il.Emit(OpCodes.Ldc_I4, position);
+                    _il.Emit(OpCodes.Shl);
+                    _il.Emit(OpCodes.Or);
+                    Store(Rt(word));
+                    return;
+                }
+
+                default:
+                    // seb (sa 0x10) or seh (sa 0x18) of rt into rd
+                    Load(Rt(word));
+                    _il.Emit(position == 0x18 ? OpCodes.Conv_I2 : OpCodes.Conv_I1);
+                    Store(Rd(word));
+                    return;
             }
         }
 

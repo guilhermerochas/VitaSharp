@@ -31,7 +31,7 @@ public sealed partial class Compat
             VitaSharp.Core.Compat.Allegrex.AllegrexCore cpu = allegrex.Core;
             lines.Add(string.Create(inv, $"allegrex: pc 0x{cpu.Pc:X8} status 0x{cpu.Status:X8} cause 0x{cpu.Cause:X8} halted {cpu.Halted} stopped {cpu.Stopped} instructions {cpu.ExecutedInstructions} il-regions {cpu.CompiledBlocks}"));
             long executed = Math.Max(1, cpu.ExecutedInstructions);
-            lines.Add(string.Create(inv, $"il tier: {(VitaSharp.Core.Compat.Allegrex.AllegrexCore.IlTierSupported ? "on" : "not supported (Native AOT)")}, instructions in compiled code {cpu.IlInstructions} ({100.0 * cpu.IlInstructions / executed:F1}%), hot blocks not compiled {cpu.IlRejectedBlocks}, first blockers: {cpu.IlBlockerSummary(6)}"));
+            lines.Add(string.Create(inv, $"il tier: {(VitaSharp.Core.Compat.Allegrex.AllegrexCore.IlTierSupported ? "on" : "not supported (Native AOT)")}, instructions in compiled code {cpu.IlInstructions} ({100.0 * cpu.IlInstructions / executed:F1}%), hot blocks not compiled {cpu.IlRejectedBlocks}, first blockers: {cpu.IlBlockerSummary(6)}; handed to the interpreter inside compiled code {cpu.IlInterpretedInstructions}: {cpu.IlInterpretedSummary(6)}"));
         }
         else
         {
