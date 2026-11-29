@@ -29,6 +29,9 @@ public sealed unsafe class UniformChunk
     internal bool _retired, _dedicated;
     /// <summary>On the free stack (guards against a second recycle: see UniformArena.Release).</summary>
     internal bool _inFree;
+    /// <summary>The heap attach this chunk was made under (<see cref="UniformArena"/>): a managed chunk from before
+    /// the current renderer's heap is not recycled.</summary>
+    internal int _attachGeneration;
 
     internal UniformChunk(int size)
     {
@@ -155,6 +158,8 @@ public static class UniformArena
     private static readonly List<UniformChunk> s_heapChunks = new();
     private static UniformChunk? s_current;
     private static IUniformHeap? s_heap;
+    /// <summary>Counts <see cref="Attach"/> calls (under the lock); see <see cref="UniformChunk._attachGeneration"/>.</summary>
+    private static int s_attachGeneration;
 
     /// <summary>Alignment of every slice (a power of two, at least 16): the renderer's dynamic offset alignment.</summary>
     public static int Alignment { get; private set; } = 16;
@@ -166,6 +171,7 @@ public static class UniformArena
         lock (s_lock)
         {
             s_heap = heap;
+            s_attachGeneration++;
             Alignment = Math.Max(16, (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)alignment));
             if (s_current != null)
             {
@@ -282,11 +288,11 @@ public static class UniformArena
         }
         if (s_heap is { } h && h.Alloc(out int id) is var p and not 0)
         {
-            var hc = new UniformChunk(p, ChunkSize, h, id);
+            var hc = new UniformChunk(p, ChunkSize, h, id) { _attachGeneration = s_attachGeneration };
             s_heapChunks.Add(hc);
             return hc;
         }
-        return new UniformChunk(ChunkSize);
+        return new UniformChunk(ChunkSize) { _attachGeneration = s_attachGeneration };
     }
 
     /// <summary>One more reference on the chunk (a recorded frame that reads it); given back with <see cref="Release"/>.</summary>
@@ -341,6 +347,12 @@ public static class UniformArena
         {
             uniformChunk._inFree = true;
             s_free.Push(uniformChunk);
+        }
+        else if (s_heap != null && uniformChunk._attachGeneration != s_attachGeneration)
+        {
+            // a managed chunk from before this heap: an earlier renderer's heap chunk that a queued draw still held
+            // when its Detach moved it to managed memory, or one made before any heap. Kept, it was recycled forever
+            // like the free ones Attach drops, and the new renderer copied every draw's uniforms into its upload ring
         }
         else if (s_freeManaged < MaxFreeChunks)
         {

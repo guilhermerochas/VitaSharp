@@ -48,6 +48,38 @@ public sealed class UniformArenaHeapTests
         }
     }
 
+    /// <summary>A chunk a queued draw still holds when its renderer ends (Detach moves it to managed memory) and gives
+    /// back only after the next renderer started is not recycled into the new renderer's draws: it was pushed on the
+    /// free list after Attach had dropped the free managed ones, so the new renderer took it first and recycled it
+    /// forever. The same happened with a chunk another thread (a test outside the guest collection) gave back then:
+    /// ARendererThatStartsGetsHeapChunks failed once in a batch.</summary>
+    [Fact]
+    public void AChunkHeldAcrossARendererRestartIsNotRecycledIntoTheNextRenderer()
+    {
+        using var first = new NativeHeap();
+        using var second = new NativeHeap();
+        UniformArena.Attach(first, 16);
+        UniformChunk held = UniformArena.Rent(64, out _);
+        Assert.Same(first, held.Heap);
+        UniformArena.Detach(first); // the renderer ends with a draw still queued: the chunk moves to managed memory
+        Assert.Null(held.Heap);
+        UniformArena.Attach(second, 16);
+        try
+        {
+            UniformArena.Release(held); // the queued draw is done after the next renderer started
+            for (int i = 0; i < 8; i++)
+            {
+                UniformChunk chunk = UniformArena.Rent(UniformArena.ChunkSize / 4, out _);
+                Assert.Same(second, chunk.Heap);
+                UniformArena.Release(chunk);
+            }
+        }
+        finally
+        {
+            UniformArena.Detach(second);
+        }
+    }
+
     [Fact]
     public void ARendererThatStartsGetsHeapChunks()
     {
