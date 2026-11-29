@@ -499,5 +499,6 @@ public static unsafe class Jit
         Chain.Length == 0 ? "CPU backend: interpreter only"
             : $"CPU backend: {Mode} (chain {string.Join(" > ", Chain.Select(c => c.Name))} > interp)" +
               string.Concat(Chain.Select(c => $"; {c.Name}: {c.Stats}")) +
-              (AheadBlocks > 0 ? $"; precompiled before start: {AheadBlocks} blocks ({AheadTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms of compile time)" : "");
+              (AheadBlocks > 0 ? $"; precompiled before start: {AheadBlocks} blocks ({AheadTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms of compile time)" : "") +
+              (System.Runtime.Intrinsics.X86.X86Base.IsSupported ? $"; {VitaSharp.Core.Cpu.Native.HostCpuFeatures.Describe()}" : "");
 }
