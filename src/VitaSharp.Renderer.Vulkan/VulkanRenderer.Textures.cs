@@ -49,7 +49,10 @@ public sealed unsafe partial class VulkanRenderer
     private long _texUploadTicks, _texUploadRepeats;
     /// <summary>Textures uploaded again because the background ASTC encodes of their placeholders were ready.</summary>
     private long _texAstcRefines;
-    private readonly HashSet<ulong> _uploadedContents = new();
+    /// <summary>Contents uploaded so far (for the repeated-upload count), sized once: a video uploads new contents every
+    /// frame, and growing the set was a steady allocation on the GPU worker.</summary>
+    private HashSet<ulong>? _uploadedContents;
+    private const int MaxUploadedContents = 1 << 14;
     private long _sweptFrame = -1;
     private long _sweepTicks;
 
@@ -1247,7 +1250,8 @@ public sealed unsafe partial class VulkanRenderer
 
             ProfMark(ProfPhase.TexMemUpload);
             _texUploadTicks += System.Diagnostics.Stopwatch.GetTimestamp() - u0;
-            if (_uploadedContents.Count > 65536)
+            _uploadedContents ??= new HashSet<ulong>(MaxUploadedContents);
+            if (_uploadedContents.Count >= MaxUploadedContents)
             {
                 _uploadedContents.Clear();
             }

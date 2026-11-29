@@ -221,12 +221,59 @@ public sealed unsafe partial class VulkanRenderer
     {
         _evViews++;
         _evViewBytes += (long)mem.Size;
-        Release(() =>
+        ImageRelease? release;
+        lock (_freeImageReleases)
         {
-            _vk.DestroyImageView(_dev, view, null);
-            _vk.DestroyImage(_dev, image, null);
-            _imagePool.Free(mem);
-        }, now);
+            if (!_imageReleasesPrimed)
+            {
+                // the releases in flight wait for their frame to retire: more of them when the GPU lags (a loaded
+                // machine), so the pool starts with room for that instead of growing in the middle of a run
+                _imageReleasesPrimed = true;
+                for (int i = 0; i < PrimedImageReleases; i++)
+                {
+                    _freeImageReleases.Push(new ImageRelease(this));
+                }
+            }
+
+            _freeImageReleases.TryPop(out release);
+        }
+        release ??= new ImageRelease(this);
+        (release.Image, release.View, release.Mem) = (image, view, mem);
+        Release(release.Run, now);
+    }
+
+    /// <summary>A deferred image release with its delegate made once: a video's texture releases an image every frame,
+    /// and a closure per release was its upload's steady allocation. Recycled after it ran.</summary>
+    private sealed class ImageRelease
+    {
+        public Image Image;
+        public ImageView View;
+        public ImageMemoryPool.Allocation Mem;
+        public readonly Action Run;
+
+        public ImageRelease(VulkanRenderer renderer)
+        {
+            Run = () => renderer.RunImageRelease(this);
+        }
+    }
+
+    private const int PrimedImageReleases = 32;
+    private readonly Stack<ImageRelease> _freeImageReleases = new(256);
+    private bool _imageReleasesPrimed;
+
+    private void RunImageRelease(ImageRelease release)
+    {
+        _vk.DestroyImageView(_dev, release.View, null);
+        _vk.DestroyImage(_dev, release.Image, null);
+        _imagePool.Free(release.Mem);
+        release.Mem = default;
+        lock (_freeImageReleases)
+        {
+            if (_freeImageReleases.Count < 256)
+            {
+                _freeImageReleases.Push(release);
+            }
+        }
     }
 
     /// <summary>A depth texture (copied, or unpacked from multisampled depth with its attachment view).</summary>

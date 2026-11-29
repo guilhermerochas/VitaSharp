@@ -469,6 +469,8 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>Guest-memory textures whose bytes were hashed again (written since their last check) so far (tests).</summary>
     internal long TexturesHashed => _texHashed;
+    internal long TexturesInspected => _inspectDone + Interlocked.Read(ref _inspectBackground);
+    internal long TexturesInspectionsDeferred => _inspectDeferred;
 
     /// <summary>
     /// GPU worker, after VK_ERROR_DEVICE_LOST: true when the device is lost, so the caller records nothing. A lost
