@@ -42,6 +42,110 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
         _mixRate = freq > 0 ? freq : 48000;
         // unknown refresh: assume OpenAL Soft's default period of 1024 frames
         _updateSamples = refresh > 0 ? Math.Max(1, _mixRate / refresh) : 1024;
+        EnableBufferEvents();
+    }
+
+    // ---------------------------------------------------------------- buffer completion events (AL_SOFT_events)
+
+    const int AL_EVENT_TYPE_BUFFER_COMPLETED_SOFT = 0x19A4, AL_EVENT_TYPE_SOURCE_STATE_CHANGED_SOFT = 0x19A5;
+    /// <summary>Completed-buffer and source-state events of this backend's context (any stream), counted on the
+    /// OpenAL Soft event thread: a Submit that found its queue full waits for this to change instead of polling.</summary>
+    long _consumed;
+    readonly object _consumedSignal = new();
+    System.Runtime.InteropServices.GCHandle _self;
+    delegate* unmanaged[Cdecl]<void*, void*, void> _eventCallback;
+
+    /// <summary>A full queue's Submit blocks until OpenAL Soft reports a played buffer (AL_SOFT_events), as Vita3K's
+    /// cubeb backend waits on a condition variable its device callback signals; false: it polls every 1 ms (an OpenAL
+    /// without the extension, or VITASHARP_AUDIO_BUFFER_EVENTS=0).</summary>
+    public bool WakesOnBufferEvents => _eventCallback != null;
+
+    /// <summary>Registers <see cref="OnAlEvent"/> for the current context's buffer-completed and source-state events
+    /// (OpenAL Soft posts them from its mixer and calls the callback on its own event thread, never the mixer's).</summary>
+    void EnableBufferEvents()
+    {
+        try
+        {
+            if (Environment.GetEnvironmentVariable(EnvVars.AudioBufferEvents) is "0" or "off" || !_al.IsExtensionPresent("AL_SOFT_events"))
+            {
+                return;
+            }
+
+            var control = (delegate* unmanaged[Cdecl]<int, int*, byte, void>)_al.GetProcAddress("alEventControlSOFT");
+            var callback = (delegate* unmanaged[Cdecl]<void*, void*, void>)_al.GetProcAddress("alEventCallbackSOFT");
+            if (control == null || callback == null)
+            {
+                return;
+            }
+
+            _self = System.Runtime.InteropServices.GCHandle.Alloc(this, System.Runtime.InteropServices.GCHandleType.Weak);
+            callback((delegate* unmanaged[Cdecl]<int, uint, uint, int, byte*, void*, void>)&OnAlEvent, (void*)System.Runtime.InteropServices.GCHandle.ToIntPtr(_self));
+            int* types = stackalloc int[] { AL_EVENT_TYPE_BUFFER_COMPLETED_SOFT, AL_EVENT_TYPE_SOURCE_STATE_CHANGED_SOFT };
+            control(2, types, 1);
+            _eventCallback = callback;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Audio: OpenAL buffer events unavailable ({e.Message}); Submit polls");
+        }
+    }
+
+    /// <summary>OpenAL Soft's event callback (its event thread): a buffer finished playing or a source changed state,
+    /// so a blocked Submit looks at its queue again. No AL call and no allocation here.</summary>
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    static void OnAlEvent(int eventType, uint objectId, uint param, int length, byte* message, void* user)
+    {
+        if (System.Runtime.InteropServices.GCHandle.FromIntPtr((nint)user).Target is OpenAlAudio audio)
+        {
+            audio.NotifyConsumed();
+        }
+    }
+
+    void NotifyConsumed()
+    {
+        lock (_consumedSignal)
+        {
+            _consumed++;
+            Monitor.PulseAll(_consumedSignal);
+        }
+    }
+
+    /// <summary>The event count a Submit reads before it looks at its queue (<see cref="WaitForConsumption"/>).</summary>
+    long ConsumedSnapshot => Volatile.Read(ref _consumed);
+
+    /// <summary>Blocks until an event arrives after <paramref name="seen"/> or <paramref name="timeoutMs"/> pass (then
+    /// the stall and pause checks of Submit run); without events, one 1 ms sleep.</summary>
+    void WaitForConsumption(long seen, int timeoutMs)
+    {
+        if (_eventCallback == null)
+        {
+            Thread.Sleep(1); // 1 ms system timer while a game runs (Util/HostTimerResolution.cs)
+            return;
+        }
+
+        lock (_consumedSignal)
+        {
+            if (_consumed == seen)
+            {
+                Monitor.Wait(_consumedSignal, timeoutMs);
+            }
+        }
+    }
+
+    /// <summary>Turns the event callback off before the context goes (Dispose) and releases any waiting Submit.</summary>
+    void DisableBufferEvents()
+    {
+        if (_eventCallback != null)
+        {
+            _eventCallback(null, null);
+            _eventCallback = null;
+        }
+        if (_self.IsAllocated)
+        {
+            _self.Free();
+        }
+
+        NotifyConsumed();
     }
 
     const int ALC_DEFAULT_ALL_DEVICES_SPECIFIER = 0x1012, ALC_ALL_DEVICES_SPECIFIER = 0x1013;
@@ -224,13 +328,15 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
     /// <summary>Device, mixer settings and per-stream buffering (debug lines, F10 audio.txt, session summary).</summary>
     public string Describe()
     {
-        var sb = new System.Text.StringBuilder($"OpenAL '{_deviceName}' mixer {_mixRate} Hz, update {_updateSamples} samples ({_updateSamples * 1000.0 / _mixRate:F1} ms)");
+        var sb = new System.Text.StringBuilder($"OpenAL '{_deviceName}' mixer {_mixRate} Hz, update {_updateSamples} samples ({_updateSamples * 1000.0 / _mixRate:F1} ms), " +
+                                               $"a full queue waits {(WakesOnBufferEvents ? "for buffer events" : "by polling 1 ms")}");
         lock (_lock)
         {
             foreach (var s in _streams)
             {
                 sb.Append($"; stream {s.Rate} Hz grain {s.Grain}: up to {s.Capacity} grains queued ({s.Capacity * s.Grain * 1000.0 / s.Rate:F1} ms), " +
-                          $"starts at {s.StartGrains}, latency ~{s.StartGrains * s.Grain * 1000.0 / s.Rate + _updateSamples * 1000.0 / _mixRate:F0} ms, underruns {s.Underruns}");
+                          $"starts at {s.StartGrains}, latency ~{s.StartGrains * s.Grain * 1000.0 / s.Rate + _updateSamples * 1000.0 / _mixRate:F0} ms, underruns {s.Underruns}, " +
+                          s.DescribeBlocking());
             }
         }
 
@@ -271,6 +377,8 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
                 s.SetPaused(paused);
             }
         }
+        // a Submit waiting on a full queue looks at the pause state again
+        NotifyConsumed();
     }
 
     // one-shot host sound effects (the trophy chime): a static source of their own, never one of the guest's ports
@@ -316,7 +424,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
         }
     }
 
-    sealed class Stream : IAudioStream
+    internal sealed class Stream : IAudioStream
     {
         readonly OpenAlAudio _o;
         readonly uint _source;
@@ -328,6 +436,9 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
         public readonly int StartGrains;
         readonly Queue<uint> _free = new();
         int _queued, _underruns;
+        /// <summary>Grains whose Submit found the queue full and waited, the wake-ups of those waits (one per buffer
+        /// event, or one per 1 ms poll without events) and the time they blocked the guest's audio thread.</summary>
+        long _blockedGrains, _wakeups, _blockedTicks;
         bool _starved;
         float _volume = 1;
 
@@ -351,6 +462,20 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
         }
 
         public int Underruns => Volatile.Read(ref _underruns);
+
+        internal long BlockedGrains => Interlocked.Read(ref _blockedGrains);
+
+        internal long Wakeups => Interlocked.Read(ref _wakeups);
+
+        /// <summary>"blocked grains N, X wake-ups/grain, Y ms blocked/grain" (Describe: the AUDIO summary's device
+        /// line, F8 audio.txt).</summary>
+        internal string DescribeBlocking()
+        {
+            long grains = BlockedGrains;
+            double perGrain = grains == 0 ? 0 : (double)Wakeups / grains;
+            double msPerGrain = grains == 0 ? 0 : Interlocked.Read(ref _blockedTicks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / grains;
+            return $"blocked grains {grains}, {perGrain:F1} wake-ups/grain, {msPerGrain:F2} ms blocked/grain";
+        }
 
         public float Volume
         {
@@ -397,6 +522,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
         public void Submit(ReadOnlySpan<short> interleaved)
         {
             long waitStart = 0;
+            long blockStart = 0;
             while (true)
             {
                 if (_o._paused)
@@ -407,9 +533,13 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
                         return;
                     }
 
+                    // a pause is not a stalled device: the 1 s stall limit counts again from the resume
+                    waitStart = 0;
                     Thread.Sleep(5);
                     continue;
                 }
+                // read before looking at the queue: a buffer event after this point ends the wait below
+                long seen = _o.ConsumedSnapshot;
                 lock (_o._lock)
                 {
                     _o._alc.MakeContextCurrent(_o._context);
@@ -459,6 +589,11 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
                             _o._al.SourcePlay(_source);
                             _starved = false;
                         }
+                        if (blockStart != 0)
+                        {
+                            Interlocked.Add(ref _blockedTicks, System.Diagnostics.Stopwatch.GetTimestamp() - blockStart);
+                        }
+
                         return;
                     }
                 }
@@ -466,8 +601,17 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
                 {
                     waitStart = Environment.TickCount64;
                 }
+                if (blockStart == 0)
+                {
+                    blockStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                    Interlocked.Increment(ref _blockedGrains);
+                }
 
-                Thread.Sleep(1); // 1 ms system timer while a game runs (Runner: timeBeginPeriod)
+                // until OpenAL Soft reports a played buffer (the device took a grain), as the Vita's sceAudioOutOutput
+                // returns when the hardware takes the previous buffer; the timeout only lets the stall and pause
+                // checks above run
+                _o.WaitForConsumption(seen, 250);
+                Interlocked.Increment(ref _wakeups);
             }
         }
 
@@ -609,6 +753,11 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
                 _al.DeleteBuffer(_fxBuffer);
                 _fxBuffer = 0;
             }
+        }
+        lock (_lock)
+        {
+            _alc.MakeContextCurrent(_context);
+            DisableBufferEvents();
         }
         _alc.MakeContextCurrent(null);
         _alc.DestroyContext(_context);
