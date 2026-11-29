@@ -79,7 +79,7 @@ public static class WaitGraph
                     : ($"{kind} '{mutex.Name}' held by", owner);
             }
             case Semaphore semaphore:
-                return ($"sema '{semaphore.Name}' count {semaphore.Count}{Signalled(semaphore)}", null);
+                return ($"sema '{semaphore.Name}' 0x{semaphore.Uid:X} count {semaphore.Count}{Signalled(semaphore)}{semaphore.DescribeHistory(Util.GuestClock.Ticks)}", null);
             case KernelObject kernelObject:
                 return ($"{kernelObject.WaitDescription}{Signalled(kernelObject)}", null);
         }

@@ -756,6 +756,7 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
                     if (!WaiterAhead(priority) && Count >= need)
                     {
                         Count -= need;
+                        Record(HistoryOp.TookAtOnce);
                         ObserveSignal();
                         deadline.WriteLeft(timeout);
                         return SceError.OK;
@@ -763,6 +764,7 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
 
                     if (!deadline.PrepareSleep(timeout))
                     {
+                        Record(HistoryOp.TimedOut);
                         return SceError.WAIT_TIMEOUT;
                     }
 
@@ -800,6 +802,7 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
                 if (request.Granted)
                 {
                     result = SceError.OK; // a timeout or cancel that came after the units does not undo them
+                    Record(HistoryOp.Woken);
                     break;
                 }
 
@@ -814,6 +817,11 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
                 {
                     result = SceError.WAIT_TIMEOUT;
                     timeout.TrySet(0);
+                }
+
+                if (result == SceError.WAIT_TIMEOUT)
+                {
+                    Record(HistoryOp.TimedOut);
                 }
 
                 break;
@@ -974,6 +982,7 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
             }
 
             Count -= need;
+            Record(HistoryOp.TookAtOnce);
             ObserveSignal();
             return SceError.OK;
         }
@@ -993,7 +1002,10 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
 
             Count += n;
             RecordSignal();
-            if (Deliver())
+            int waitersFound = Waiters;
+            bool delivered = Deliver();
+            Record(HistoryOp.Signal, waitersFound);
+            if (delivered)
             {
                 WakeWaiters();
             }

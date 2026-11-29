@@ -224,13 +224,13 @@ public sealed unsafe partial class CpuCore
     internal static string LagTop()
     {
         int count = Math.Min(Volatile.Read(ref s_lagLedgerCount), s_lagLedgers.Length);
-        var top = new List<(long LeftOut, long Cut, string Name)>();
+        var top = new List<(long LeftOut, long Cut, string Name, int Uid)>();
         for (int i = 0; i < count; i++)
         {
             CpuCore? core = Volatile.Read(ref s_lagLedgers[i]);
             if (core != null && (core._lagLeftOut > 0 || core._lagCutAsks > 0))
             {
-                top.Add((core._lagLeftOut, core._lagCutAsks, core.Phases.ThreadName ?? "?"));
+                top.Add((core._lagLeftOut, core._lagCutAsks, core.Phases.ThreadName ?? "?", core.Phases.ThreadUid));
             }
         }
 
@@ -244,10 +244,18 @@ public sealed unsafe partial class CpuCore
         var sb = new System.Text.StringBuilder("; by:");
         for (int i = 0; i < Math.Min(8, top.Count); i++)
         {
-            sb.Append($" {top[i].Name} {top[i].LeftOut * ms:F1} ms ({top[i].Cut} cut)");
+            sb.Append(' ').Append(LagEntry(top[i].Name, top[i].Uid, top[i].LeftOut * ms, top[i].Cut));
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>One thread of the lag line: name, UID (a game's threads often share one name: every thread of an
+    /// so_loader port is "pthread"), the time it had left out and its asks cut by the budget.</summary>
+    internal static string LagEntry(string name, int uid, double leftOutMs, long cut)
+    {
+        string id = uid != 0 ? $" 0x{uid:X}" : "";
+        return $"{name}{id} {leftOutMs:F1} ms ({cut} cut)";
     }
 
     /// <summary>
