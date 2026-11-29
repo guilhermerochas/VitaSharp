@@ -60,7 +60,7 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>The draw's uniform bindings 0/1: in place in the uniform heap, else copied into the upload ring.</summary>
     private void DrawUniformInfos(DrawCommand d, DescriptorBufferInfo* infos)
     {
-        if (ShaderGenerator.SplitUniformSlots)
+        if (_generatorOptions.SplitUniformSlots)
         {
             SplitInfos(d, infos + 4);
         }

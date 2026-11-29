@@ -333,20 +333,17 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
                     CompileOnProgramLoad = false,
                     ShaderCacheDir = cache,
                     GpuQuirks = sessionQuirks ?? "",
+                    AdjustGeneratorOptions = flip switch
+                    {
+                        "per-sample-fetch" => o => o with { PerSampleFramebufferFetch = !o.PerSampleFramebufferFetch },
+                        "vector-loads" => o => o with { VectorLoads = !o.VectorLoads },
+                        _ => null,
+                    },
                 });
                 (int, int, ulong, string) stats = default;
                 WithRenderer("vkpackopt", r, h =>
                 {
-                    if (flip == "per-sample-fetch")
-                    {
-                        Core.Gxm.Shader.ShaderGenerator.PerSampleFramebufferFetch = !Core.Gxm.Shader.ShaderGenerator.PerSampleFramebufferFetch;
-                    }
-                    else if (flip == "vector-loads")
-                    {
-                        Core.Gxm.Shader.ShaderGenerator.VectorLoads = !Core.Gxm.Shader.ShaderGenerator.VectorLoads;
-                    }
-
-                    ulong word = Core.Gxm.Shader.ShaderGenerator.CurrentOptionWord();
+                    ulong word = Core.Gxm.Shader.ShaderGenerator.OptionWord(r.GeneratorOptions);
                     r.BeginTitle(Title);
                     var w = new RendererTextureTests.Workload(h);
                     w.Run(16);

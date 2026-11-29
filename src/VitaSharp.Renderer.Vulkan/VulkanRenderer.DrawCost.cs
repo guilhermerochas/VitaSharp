@@ -324,11 +324,11 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
-    private static string TryGenerate(GxpProgram program, Func<ShaderHints> hints)
+    private string TryGenerate(GxpProgram program, Func<ShaderHints> hints)
     {
         try
         {
-            return ShaderGenerator.Generate(program, hints()).Glsl;
+            return ShaderGenerator.Generate(program, hints(), _generatorOptions).Glsl;
         }
         catch (Exception e)
         {

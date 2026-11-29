@@ -389,7 +389,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         options = found;
-        return ShaderPackKey(programHash, hintKey, found.Mask, ShaderGenerator.CurrentOptionWord(), CompilerLevel);
+        return ShaderPackKey(programHash, hintKey, found.Mask, ShaderGenerator.OptionWord(_generatorOptions), CompilerLevel);
     }
 
     /// <summary>Boot check of the recorded shaders against the pack: the number to rebuild, and why (how many were never
@@ -398,7 +398,7 @@ public sealed unsafe partial class VulkanRenderer
     {
         summary = null;
         BlobPack pack = _shaderPack!;
-        ulong current = ShaderGenerator.CurrentOptionWord();
+        ulong current = ShaderGenerator.OptionWord(_generatorOptions);
         var staleBy = new Dictionary<string, int>();
         int notStored = 0, stale = 0;
         foreach (ShaderRecipe recipe in recipes)
@@ -451,7 +451,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         // the option word of this translation: its own reads as generated, the rest as now
-        ulong word = gen.OptionValues | (ShaderGenerator.CurrentOptionWord() & ~gen.OptionsRead);
+        ulong word = gen.OptionValues | (ShaderGenerator.OptionWord(_generatorOptions) & ~gen.OptionsRead);
         ulong mask;
         lock (_packOptionsLock)
         {
@@ -515,7 +515,7 @@ public sealed unsafe partial class VulkanRenderer
 
         // the options the record's translation read must have their current values (else: a key collision)
         ulong read = BinaryPrimitives.ReadUInt64LittleEndian(record);
-        if ((BinaryPrimitives.ReadUInt64LittleEndian(record.AsSpan(8)) & read) != (ShaderGenerator.CurrentOptionWord() & read))
+        if ((BinaryPrimitives.ReadUInt64LittleEndian(record.AsSpan(8)) & read) != (ShaderGenerator.OptionWord(_generatorOptions) & read))
         {
             return null;
         }
@@ -810,7 +810,7 @@ public sealed unsafe partial class VulkanRenderer
                 var prog = new GxpProgram(bytes, 0);
                 if (prog.IsVertex == vertex)
                 {
-                    ShaderGenerator.Generate(prog, r.Hints);
+                    ShaderGenerator.Generate(prog, r.Hints, _generatorOptions);
                 }
             }
             Log.Info($"[shadercache] shader translator warmed up in {Ms(Stopwatch.GetTimestamp() - t0):F0} ms (background)");

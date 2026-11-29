@@ -95,13 +95,6 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
   Fechado (triagem 15/11/2026): não reproduziu em 6 rodadas e o log agora diz `Process exit at guest frame N` em toda saída normal; se repetir, item novo com o código de saída e o WER.
 
 ## Testes de regressão
-- [ ] Opções do gerador de shaders por renderer, não globais do processo: o construtor do VulkanRenderer grava as
-  opções do `ShaderGenerator` (FarPlane, PerSampleFramebufferFetch, LowerDynamicIndexing, Vertex/FragmentStores,
-  RelaxHalfPrecision, UncheckedUniformLoads, VectorLoads, SplitUniformSlots) para o processo inteiro, e os testes de
-  shader viam as do perfil mali/adreno de outro teste (ShaderGeneratorVersionTests falhava junto com
-  RendererAttachmentSyncTests). Paliativo feito (fix/shadergen-options): o renderer devolve as opções anteriores ao
-  ser descartado e os testes de shader rodam na collection "guest" com os de renderer. Falta passar as opções como
-  instância ao gerador (Generate, UsseTranslator, GxmObjects.DataBytes, bindings do renderer)
 
 - [ ] [P1][G] Achar erros sem jogar (pedido do usuário, 21/11/2026: "não quero ter que jogar todos os jogos de Vita
   pra encontrar todos os problemas do emulador"). Prioridade máxima para os próximos dias. Regras de dados: o
@@ -3702,6 +3695,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Corrigido, falta o usuário testar
 
+- (29/11/2026, falta testar) [M] Opções do gerador de shaders por renderer, não globais do processo
+  (fix/shadergen-instance): cada `VulkanRenderer` escolhe as suas (`PickGeneratorOptions`: per-sample fetch, far
+  plane, stores, indexação dinâmica, as chaves de A/B) e traduz com elas (`ShaderGenerator.Generate(programa, dicas,
+  opções)`, válidas na thread durante a tradução, também no UsseTranslator e nas fatias de uniform), com as chaves de
+  cache pelo `OptionWord` delas; o renderer não grava mais nenhuma opção de tradução no processo, só publica o layout
+  de uniforms que o HLE do GXM empacota (`SplitUniformSlots`) e o devolve no Dispose. Os testes trocam opções por
+  renderer (`VulkanRendererOptions.AdjustGeneratorOptions`). Prova: `ShaderGeneratorDeviceOptionsTests`
+  (`ALivingRendererLeavesTheProcessOptionsAlone` falha sem a correção: o perfil adreno mudava `LowerDynamicIndexing`
+  do processo; duas threads traduzindo com far planes diferentes não se misturam, 50x). O que testar: nada visível;
+  jogos no PC e no celular renderizam como antes (as chaves de cache não mudam).
 - (29/11/2026, falta testar) [P3][M] Renderizador dentro do `maxStorageBufferRange` do dispositivo (fix/ssbo-range1,
   sobre 026f1687): o espelho da CDRAM (CDRAM 256 MB + 32 MB de rascunho + 16 MB da área de stores) é ligado inteiro só
   onde o limite deixa; abaixo (128 MB, o mínimo do Vulkan: lavapipe, SwiftShader, GPUs móveis) cada estágio liga uma
