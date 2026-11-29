@@ -11,9 +11,10 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// SceMotion's magnetometer (psp2/motion.h; driver_us 3.74 passes sceMotionMagnetometerOn/Off to the sensor driver and
 /// copies its field stability into SceMotionState +0xF4): with the magnetometer on and a host source whose
-/// magnetometer reads a steady Earth field, sceMotionGetState reports magFieldStability STABLE and the NED matrix (the
-/// device axes in North-East-Down) from gravity and the field; off, without a field, or with a disturbed one, UNSTABLE
-/// and the NED matrix = the rotation matrix, as before. VitaSharp only kept the switch: the compass never had a north.
+/// magnetometer reads a steady Earth field, sceMotionGetState reports magFieldStability STABLE. The NED matrix is the
+/// driver's world reference (FUN_8100b380): rows north, east and down in the device's axes, rebuilt from gravity and
+/// the filtered field on every field reading while the magnetometer is on (stable or not), kept while no field comes,
+/// and the constant identity with the magnetometer off. The device quaternion never takes the field.
 /// Synthetic: a source the test feeds with <see cref="MotionAxes.EarthField"/> readings.
 /// </summary>
 [Collection("guest")]
@@ -72,11 +73,26 @@ public sealed class MotionMagnetometerTests(GuestMemoryFixture fixture) : IDispo
 
     private static byte Stability(uint state) => GuestMemory.Read<byte>(state + 244);
 
-    /// <summary>Row <paramref name="axis"/> of the NED matrix: that device axis in (north, east, down).</summary>
-    private static Vector3 NedRow(uint state, int axis) => new(
-        GuestMemory.Read<float>(state + 120 + (uint)axis * 16),
-        GuestMemory.Read<float>(state + 124 + (uint)axis * 16),
-        GuestMemory.Read<float>(state + 128 + (uint)axis * 16));
+    /// <summary>Row <paramref name="row"/> of the NED matrix: north (0), east (1) or down (2) in the device's axes.</summary>
+    private static Vector3 NedRow(uint state, int row) => new(
+        GuestMemory.Read<float>(state + 120 + (uint)row * 16),
+        GuestMemory.Read<float>(state + 124 + (uint)row * 16),
+        GuestMemory.Read<float>(state + 128 + (uint)row * 16));
+
+    private static void AssertNedIsIdentity(uint state)
+    {
+        for (uint i = 0; i < 16; i++)
+        {
+            float expected = i % 5 == 0 ? 1f : 0f;
+            Assert.Equal(expected, GuestMemory.Read<float>(state + 120 + i * 4));
+        }
+    }
+
+    private static Vector4 DeviceQuaternion(uint state) => new(
+        GuestMemory.Read<float>(state + 40),
+        GuestMemory.Read<float>(state + 44),
+        GuestMemory.Read<float>(state + 48),
+        GuestMemory.Read<float>(state + 52));
 
     private static void AssertNear(Vector3 expected, Vector3 actual)
     {
@@ -106,35 +122,71 @@ public sealed class MotionMagnetometerTests(GuestMemoryFixture fixture) : IDispo
         AssertNear(new Vector3(-1, 0, 0), NedRow(state, 0));
         AssertNear(new Vector3(0, 1, 0), NedRow(state, 1));
 
-        // standing up (top edge raised 90 degrees) facing north: the screen faces south, the top edge is up
+        // standing up (top edge raised 90 degrees) facing north: the screen faces south, the top edge is up, so
+        // north is -z, east is x and down is -y in the device's axes (rows, not the device axes in NED)
         Vector3 standing = MotionAxes.TiltGravity(MathF.PI / 2, 0);
         source.Hold(standing, _ => MotionAxes.EarthField(0, MathF.PI / 2, 0));
         Assert.Equal(0, Call(Module, "sceMotionGetState", state));
         Assert.Equal(MotionDevice.FieldStable, Stability(state));
-        AssertNear(new Vector3(0, 0, -1), NedRow(state, 1)); // device y (top edge) points up
-        AssertNear(new Vector3(-1, 0, 0), NedRow(state, 2)); // device z (out of the screen) points south
+        AssertNear(new Vector3(0, 0, -1), NedRow(state, 0));
+        AssertNear(new Vector3(1, 0, 0), NedRow(state, 1));
+        AssertNear(new Vector3(0, -1, 0), NedRow(state, 2));
+        Assert.Equal(0f, GuestMemory.Read<float>(state + 120 + 12));   // w of each row
+        Assert.Equal(1f, GuestMemory.Read<float>(state + 120 + 60));
     }
 
     [Fact]
-    public void WithTheMagnetometerOffOrWithoutAFieldItIsUnstableAndTheNedMatrixIsTheRotation()
+    public void TheDeviceQuaternionDoesNotTakeTheField()
+    {
+        (TestMotion source, uint state) = Start();
+        Vector3 flat = MotionAxes.TiltGravity(0, 0);
+        source.Hold(flat, _ => Vector3.Zero);
+        Assert.Equal(0, Call(Module, "sceMotionGetState", state));
+        Vector4 withoutField = DeviceQuaternion(state);
+
+        // the magnetometer on and the unit facing east: the NED matrix turns, the attitude stays (gyro and gravity only)
+        Assert.Equal(0, Call(Module, "sceMotionMagnetometerOn"));
+        source.Hold(flat, _ => MotionAxes.EarthField(90, 0, 0));
+        Assert.Equal(0, Call(Module, "sceMotionGetState", state));
+        AssertNear(new Vector3(-1, 0, 0), NedRow(state, 0));
+        Vector4 withField = DeviceQuaternion(state);
+        Assert.True(Vector4.Distance(withoutField, withField) < 1e-4f, $"expected {withoutField}, got {withField}");
+    }
+
+    [Fact]
+    public void WithTheMagnetometerOffOrWithoutAFieldItIsUnstableAndTheNedMatrixIsTheIdentity()
     {
         (TestMotion source, uint state) = Start();
         Vector3 flat = MotionAxes.TiltGravity(0, 0);
 
-        // off (the default): the field is not used
+        // off (the default): the field is not used and the reference is the driver's constant, not the rotation
+        // (lying flat the rotation matrix is -90 degrees about x)
         source.Hold(flat, _ => MotionAxes.EarthField(90, 0, 0));
         Assert.Equal(0, Call(Module, "sceMotionGetState", state));
         Assert.Equal(MotionDevice.FieldUnstable, Stability(state));
-        for (uint i = 0; i < 16; i++)
-        {
-            Assert.Equal(GuestMemory.Read<float>(state + 56 + i * 4), GuestMemory.Read<float>(state + 120 + i * 4));
-        }
+        Assert.NotEqual(1f, GuestMemory.Read<float>(state + 56 + 20));
+        AssertNedIsIdentity(state);
 
-        // on, but the source has no magnetometer
+        // on, but the source has no magnetometer: still the starting reference
         Assert.Equal(0, Call(Module, "sceMotionMagnetometerOn"));
         source.Hold(flat, _ => Vector3.Zero);
         Assert.Equal(0, Call(Module, "sceMotionGetState", state));
         Assert.Equal(MotionDevice.FieldUnstable, Stability(state));
+        AssertNedIsIdentity(state);
+
+        // a heading, then the field goes away: the last reference stays
+        source.Hold(flat, _ => MotionAxes.EarthField(90, 0, 0));
+        Assert.Equal(0, Call(Module, "sceMotionGetState", state));
+        AssertNear(new Vector3(-1, 0, 0), NedRow(state, 0));
+        source.Hold(flat, _ => Vector3.Zero);
+        Assert.Equal(0, Call(Module, "sceMotionGetState", state));
+        Assert.Equal(MotionDevice.FieldUnstable, Stability(state));
+        AssertNear(new Vector3(-1, 0, 0), NedRow(state, 0));
+
+        // switched off: back to the constant
+        Assert.Equal(0, Call(Module, "sceMotionMagnetometerOff"));
+        Assert.Equal(0, Call(Module, "sceMotionGetState", state));
+        AssertNedIsIdentity(state);
     }
 
     [Fact]
@@ -144,10 +196,11 @@ public sealed class MotionMagnetometerTests(GuestMemoryFixture fixture) : IDispo
         Assert.Equal(0, Call(Module, "sceMotionMagnetometerOn"));
         Vector3 flat = MotionAxes.TiltGravity(0, 0);
 
-        // a magnet passing by: the readings jump
+        // a magnet passing by: the readings jump; the driver still builds the reference from the filtered field
         source.Hold(flat, i => MotionAxes.EarthField(0, 0, 0) + new Vector3(i % 2 == 0 ? 15 : -15, 0, 0));
         Assert.Equal(0, Call(Module, "sceMotionGetState", state));
         Assert.Equal(MotionDevice.FieldUnstable, Stability(state));
+        AssertNear(new Vector3(0, 1, 0), NedRow(state, 0));
 
         // far stronger than the Earth's field (a speaker magnet on the unit)
         source.Hold(flat, _ => MotionAxes.EarthField(0, 0, 0) * 5);

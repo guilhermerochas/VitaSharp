@@ -32,6 +32,10 @@ public sealed class MotionDevice
     readonly Vector3[] _fields = new Vector3[FieldWindow];
     int _fieldHead, _fieldCount;
 
+    /// <summary>The driver's world reference reported as the NED matrix (identity until the magnetometer gives a
+    /// heading, as driver_us 3.74 starts it).</summary>
+    Matrix4x4 _nedReference = Matrix4x4.Identity;
+
     /// <summary>Readings the stability looks at, and how far one may be from their mean (microtesla): a magnet or a
     /// metal object near the unit moves the field by more.</summary>
     const int FieldWindow = 8;
@@ -134,13 +138,13 @@ public sealed class MotionDevice
         }
     }
 
-    /// <summary>The magnetometer readings agree with each other and have the Earth field's magnitude (under the lock).</summary>
-    bool FieldIsStable(out Vector3 mean)
+    /// <summary>The mean of the magnetometer readings kept (the driver's filtered field); zero without any.</summary>
+    Vector3 FilteredField()
     {
-        mean = Vector3.Zero;
-        if (_fieldCount < FieldWindow)
+        Vector3 mean = Vector3.Zero;
+        if (_fieldCount == 0)
         {
-            return false;
+            return mean;
         }
 
         for (int i = 0; i < _fieldCount; i++)
@@ -148,7 +152,17 @@ public sealed class MotionDevice
             mean += _fields[i];
         }
 
-        mean /= _fieldCount;
+        return mean / _fieldCount;
+    }
+
+    /// <summary>The magnetometer readings agree with each other and have the Earth field's magnitude (under the lock).</summary>
+    bool FieldIsStable(Vector3 mean)
+    {
+        if (_fieldCount < FieldWindow)
+        {
+            return false;
+        }
+
         float magnitude = mean.Length();
         if (magnitude is < FieldMin or > FieldMax)
         {
@@ -167,10 +181,11 @@ public sealed class MotionDevice
     }
 
     /// <summary>
-    /// The NED matrix (SceMotionState +120): the device axes in the North-East-Down frame, in the layout of
-    /// <see cref="MotionFusion.ToMatrix"/> (row x, y, z = the device x, y, z axes; columns north, east, down). Down is
-    /// the gravity the accelerometer reads, east is down x the field, north is east x down (the field's dip drops out).
-    /// False when gravity and the field are parallel (no heading).
+    /// The NED matrix (SceMotionState +120) as driver_us 3.74 builds its world reference (FUN_8100b380, TRIAD): row 0
+    /// is north, row 1 east and row 2 down, each a unit vector in the device's axes, with w = 0 and a last row
+    /// (0, 0, 0, 1). Down is the acceleration the accelerometer reports (the driver uses that same vector, the one
+    /// sceMotionGetSensorState returns, unnegated), east is down x the field and north is east x down, so the field's
+    /// dip drops out. False when gravity and the field are parallel (no heading).
     /// </summary>
     public static bool NedMatrix(Vector3 gravity, Vector3 field, Span<float> m)
     {
@@ -190,21 +205,23 @@ public sealed class MotionDevice
         Vector3 north = Vector3.Cross(east, down);
         m.Clear();
         m[0] = north.X;
-        m[1] = east.X;
-        m[2] = down.X;
-        m[4] = north.Y;
+        m[1] = north.Y;
+        m[2] = north.Z;
+        m[4] = east.X;
         m[5] = east.Y;
-        m[6] = down.Y;
-        m[8] = north.Z;
-        m[9] = east.Z;
+        m[6] = east.Z;
+        m[8] = down.X;
+        m[9] = down.Y;
         m[10] = down.Z;
         m[15] = 1;
         return true;
     }
 
-    /// <summary>Writes SceMotionState (0xF8 bytes). With <paramref name="magnetometer"/> on
-    /// (sceMotionMagnetometerOn) and a stable field from the source, the NED matrix comes from gravity and the field and
-    /// magFieldStability is STABLE; otherwise the NED matrix is the rotation matrix and the field UNSTABLE.</summary>
+    /// <summary>Writes SceMotionState (0xF8 bytes). The NED matrix is the driver's world reference (driver_us 3.74):
+    /// with <paramref name="magnetometer"/> on (sceMotionMagnetometerOn) it is rebuilt from gravity and the filtered
+    /// field whenever the source reads a field, stable or not, and kept while it reads none; off, it is the constant
+    /// identity the driver resets it to. magFieldStability is STABLE only with the magnetometer on and a steady Earth
+    /// field. The device quaternion never uses the field: the driver fuses only the gyroscope and gravity.</summary>
     public void WriteState(uint state, long guestNowUs, bool magnetometer = false)
     {
         lock (_lock)
@@ -227,14 +244,27 @@ public sealed class MotionDevice
             GuestMemory.Write(state + 52, q.W);
             Span<float> m = stackalloc float[16];
             MotionFusion.ToMatrix(q, m);
-            Span<float> ned = stackalloc float[16];
-            bool stable = magnetometer && FieldIsStable(out Vector3 field) && NedMatrix(f.Acceleration, field, ned);
+            Vector3 field = FilteredField();
+            bool stable = magnetometer && FieldIsStable(field);
+            if (!magnetometer)
+            {
+                _nedReference = Matrix4x4.Identity;
+            }
+            else if (_fieldCount > 0)
+            {
+                Span<float> triad = stackalloc float[16];
+                if (NedMatrix(f.Acceleration, field, triad))
+                {
+                    _nedReference = MatrixFrom(triad);
+                }
+            }
+
             for (int i = 0; i < 16; i++)
             {
                 GuestMemory.Write(state + 56 + (uint)i * 4, m[i]);       // rotationMatrix
-                // nedMatrix: from gravity and the field; without a stable field the rotation matrix, as Vita3K
-                GuestMemory.Write(state + 120 + (uint)i * 4, stable ? ned[i] : m[i]);
             }
+
+            WriteMatrix(state + 120, _nedReference);                     // nedMatrix
             WriteVector(state + 188, f.BasicOrientation);                // basicOrientation
             GuestMemory.Write(state + 200, (ulong)last.TimestampUs);     // hostTimestamp
             GuestMemory.Write(state + 244, stable ? FieldStable : FieldUnstable); // magFieldStability
@@ -300,6 +330,23 @@ public sealed class MotionDevice
         GuestMemory.W32(p + 0x24, (uint)ts);             // timestamp (us)
         GuestMemory.W32(p + 0x28, counter);              // counter
         GuestMemory.Write(p + 0x30, (ulong)ts);          // hostTimestamp
+    }
+
+    static Matrix4x4 MatrixFrom(ReadOnlySpan<float> m) => new(
+        m[0], m[1], m[2], m[3],
+        m[4], m[5], m[6], m[7],
+        m[8], m[9], m[10], m[11],
+        m[12], m[13], m[14], m[15]);
+
+    static void WriteMatrix(uint p, Matrix4x4 m)
+    {
+        for (int row = 0; row < 4; row++)
+        {
+            for (int column = 0; column < 4; column++)
+            {
+                GuestMemory.Write(p + (uint)(row * 16 + column * 4), m[row, column]);
+            }
+        }
     }
 
     static void WriteVector(uint p, Vector3 v)

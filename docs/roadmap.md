@@ -2816,15 +2816,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   giroscópio) e o do bit 2 pelo FUN_8100a478 (provável acelerômetro), os dois sem sinal e corrigidos pela calibração
   de fábrica (`DAT_81015214`, `DAT_810152ac`). Montar a fila a partir da amostra do host exige inverter essa
   calibração (ler de onde ela vem: a calibração gravada do aparelho) e confirmar qual grupo é qual: [G];
-  (2) a fusão do campo no `deviceQuat` como o driver_us faz (hoje só a matriz NED e a estabilidade usam o campo).
-  Achado (small4, estudo do driver_us 3.74, timebox de 1 h sem fechar): na primeira amostra depois de um reset
-  (o pedido pendente em `DAT_81010148` por leitor), com o magnetômetro desligado (`DAT_81015258` = 0, posto pelo
-  `sceMotionMagnetometerOn`) a referência do mundo é a constante (0,1,0), (1,0,0), (0,0,1) (dados em 0x81004DE0);
-  com ele ligado o FUN_8100b380 monta a referência dos vetores normalizados da gravidade e do campo (produtos
-  vetoriais, TRIAD) e a orientação passa a ter o norte; a cada amostra o FUN_8100a5fc filtra o campo bruto (+0x32 da
-  amostra) para o campo usado. Falta: ler em que eixo do mundo o norte cai (a matriz que o FUN_8100b380 grava em
-  `param_1[0x10..]`) e se o campo corrige o yaw continuamente (os ramos com `DAT_81015258` em 0x810066xx); só então
-  trocar o `MotionFusion.Reset` (hoje só a gravidade) com teste; (3) o magnetômetro de um controle no PC (o SDL não
+  (2) o magnetômetro de um controle no PC (o SDL não
   expõe um).
 - [ ] [P3][G] Processador de mídia Venezia (núcleos MeP + IVC2) para código MeP que não é do firmware (plugin
   VVNZRunner e o homebrew sobre ele; `docs/notes/hardware-coverage.md`): o `vnzimg.skprx` sai do `self2elf` em claro,
@@ -4278,6 +4270,15 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Falta (item "Modelo PS TV" em "Firmware e sistema"): o `vs0` do PS TV, HDMI, USB host, barra de luz, os
   dispositivos dummy, o tipo de placa na informação de hardware e os controles no Android.
 
+- [ ] (29/11/2026, falta testar) [P3][M] Matriz NED do magnetômetro como o driver_us 3.74 (fix/magnet1;
+  `docs/notes/hardware-coverage.md`): o driver monta a referência do mundo (FUN_8100b380, TRIAD) a cada leitura do
+  campo com o magnetômetro ligado, estável ou não: linhas norte, leste e baixo nos eixos do aparelho (o baixo é a
+  aceleração que o sceMotionGetSensorState informa, sem inverter), w = 0; desligado, a identidade constante; o
+  quaternion só usa giroscópio e gravidade. O VitaSharp gravava a matriz transposta (os eixos do aparelho em NED),
+  a matriz de rotação com o magnetômetro desligado ou o campo instável, e não guardava a última referência sem campo.
+  Testes: `MotionMagnetometerTests` (em pé virado ao norte, desligado/sem campo/campo some, campo perturbado, o
+  quaternion não muda com o campo), `MotionTests` (NED identidade desligado). Testar: no Android, um app de bússola
+  ou mapa aponta o norte com o aparelho em pé e deitado.
 - [ ] (24/11/2026, falta testar) [P3][M] Magnetômetro (fix/adr4; `docs/notes/hardware-coverage.md`): no Vita o
   `sceMotionMagnetometerOn` liga o magnetômetro no driver de sensores e o `sceMotionGetState` traz a estabilidade do
   campo (+0xF4, copiada do registro do driver, driver_us 3.74) e a matriz NED (os eixos do aparelho em Norte-Leste-

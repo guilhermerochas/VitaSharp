@@ -297,12 +297,12 @@ public sealed class MotionTests(GuestMemoryFixture fixture)
         var q = new Quaternion(ReadVec(st + 40), GuestMemory.Read<float>(st + 52));
         Quaternion expected = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2);
         AssertSameRotation(expected, q, 0.01f);
-        // rotation matrix x row = device x in world; NED = same (no magnetometer)
+        // rotation matrix x row = device x in world; NED = the driver's constant reference (magnetometer off)
         AssertNear(Vector3.Transform(Vector3.UnitX, q), ReadVec(st + 56), 1e-4f);
         Assert.Equal(1f, GuestMemory.Read<float>(st + 56 + 60));
-        for (uint i = 0; i < 64; i += 4)
+        for (uint i = 0; i < 16; i++)
         {
-            Assert.Equal(GuestMemory.Read<float>(st + 56 + i), GuestMemory.Read<float>(st + 120 + i));
+            Assert.Equal(i % 5 == 0 ? 1f : 0f, GuestMemory.Read<float>(st + 120 + i * 4));
         }
 
         Assert.Equal(new Vector3(0, 0, 1), ReadVec(st + 188));                // basicOrientation
