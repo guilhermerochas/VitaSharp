@@ -400,6 +400,11 @@ public static class EnvVars
     /// tests of real installed modules take them from (LleLibrariesTests, the Piglet compiler tests). Unset: those
     /// tests are skipped. The suite itself always runs on a temporary data folder of its own (TestDataIsolation).</summary>
     public const string TestInstalledData = "VITASHARP_TEST_INSTALLED_DATA";
+    /// <summary>Tests: "i/n" (0 &lt;= i &lt; n) makes the test assembly discover and run only shard i of n, the test
+    /// classes whose FNV-1a hash of the full name modulo n is i; every class is in exactly one shard. build/test-shards
+    /// runs the n shards as n processes (each with its own static state, so the serial "guest" collection becomes n
+    /// queues) and checks that their total is the whole suite. Unset or empty: the whole suite.</summary>
+    public const string TestShard = "VITASHARP_TEST_SHARD";
     public const string TestTrace = "VITASHARP_TEST_TRACE";
     /// <summary>Tests: the qemu-user version a run is emulated by (build/qemu-arm64 sets it, e.g. "10.0.2"). With it, the
     /// ARM64 host tests are skipped when that qemu runs stale code after a rewrite through the code arena's write mapping
