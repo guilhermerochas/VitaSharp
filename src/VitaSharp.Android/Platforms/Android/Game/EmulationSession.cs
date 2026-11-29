@@ -84,6 +84,8 @@ public sealed partial class EmulationSession : IDisposable
         var prefs = AppServices.Prefs;
         _settings = EffectiveSettings.Resolve(prefs, AppServices.GameSettingsFor(game.TitleId));
         SessionLog.Open(data.Logs, game.TitleId);
+        // a SIGSEGV/SIGILL/SIGBUS of the previous session (its record in logs/) becomes a FATAL line; this one is armed
+        VitaSharp.Core.Util.NativeCrashRecord.Open(data.Logs);
         foreach (var line in RuntimeReport.Lines())
             Log.Info(line);
         Log.Info($"Game {game.TitleId} '{game.Title}' {game.Version}: CPU {(_settings.CpuBackend.Length > 0 ? _settings.CpuBackend : "auto")}, " +
@@ -678,6 +680,8 @@ public sealed partial class EmulationSession : IDisposable
         Core.Util.Developer.AutoCapture.Detach();
 #endif
         Capture.StopAndWait(300000);
+        // an orderly end: a fault the runtime handled is not a crash (Util/NativeCrashRecord.cs)
+        VitaSharp.Core.Util.NativeCrashRecord.MarkCleanExit();
         Capture.Dispose();
         // a GPU dump still recording is completed while the GPU worker runs
         if (GpuDumpRecorder.Current is { } dump && dump.StopNow(15000) == null)

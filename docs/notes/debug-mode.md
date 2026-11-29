@@ -41,8 +41,32 @@ they own, so a null reference in managed code is not reported; native code that 
 would be reported once). A fast fail (0xC0000409) is not logged: its exit code and the Application Error event tell
 it. Every orderly exit logs
 `Process exit at guest frame N`; a log without it and without a FATAL line ended in such a crash or from outside (a
-kill). Linux/macOS: no native line (the runtime owns the fault signals); the shell's signal status tells the crash.
-Developer self-test: `VITASHARP_DEBUG_NATIVE_CRASH=heap` (or `=access`) crashes the front-end right after the log opens.
+kill).
+
+Linux, Android and macOS (x86-64, ARM64): a signal handler cannot run managed code, so a SIGSEGV, SIGILL or SIGBUS
+is written by a handler in machine code (`Util/NativeCrashRecord.cs`, installed in front of the runtime's and chained
+to it: a managed null reference still becomes an exception, Android's crash report still runs) into
+`native-crash.bin`, one page next to the log mapped MAP_SHARED, which outlives the process. The next start (desktop:
+when the log opens; Android: the game session) logs it as
+`FATAL previous session crashed: native exception SIGSEGV (segmentation fault) at 0x<pc> (generated code +0x<offset>,
+guest block 0x<address> thumb|arm +0x<offset in the block>) on thread <tid> '<name>': address 0x<fault address>,
+x16=0x.. x30=0x.., guest R15=0x<r15> thumb|arm (state x19=0x..) (pid <pid>, <system>, started <UTC time>)` and
+keeps it for the F8 capture (context.txt `previous-session:`, report.txt "Previous session"). What it says:
+- the pc: `generated code +0x..` is a fault in the JIT's code arena (its block from a table of the arena's 256-byte
+  granules; `guest block unknown` when two small blocks share the granule); `outside the generated code` is native
+  code (the runtime, a driver, a library);
+- the address: what was read, written or jumped to (equal to the pc when the jump itself went to unmapped memory);
+- x16/x30 on ARM64 (the target of the last `br`/`blr` veneer and the return address: a jump to garbage leaves the pc
+  outside the arena and x30 inside it), rsp/rbp on x86-64;
+- the guest R15/Thumb last written to the state (x19 on ARM64, rbx on x86-64): it lags the block that runs, the
+  block names the code.
+A fault in the code arena is recorded as fatal at once; any other one is fatal only when the runtime's handler
+returns without moving the pc (it runs again and kills the process). A record a session left without a clean exit
+(`Process exit`, or the Android session's end) and not known fatal is logged as a WARN: `previous session ended
+without a clean exit; its last native fault, which the runtime may have handled (a managed null reference): ...`.
+Developer self-test: `VITASHARP_DEBUG_NATIVE_CRASH=heap` (or `=access`) crashes the front-end right after the log opens
+(Windows x64); `=jit` (Linux/Android/macOS) with a SIGSEGV in a page standing in for the generated code, whose record
+the next start logs.
 Above 256 M characters in one session, info lines are dropped (warnings/errors still written) so a runaway log cannot
 fill the disk.
 

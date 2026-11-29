@@ -1220,6 +1220,7 @@ public static class Runner
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
             Log.Info($"Process exit at guest frame {VitaSharp.Core.Hle.Modules.Display.FramesPresented}");
+            NativeCrashRecord.MarkCleanExit();
             Log.Flush();
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
@@ -1234,9 +1235,22 @@ public static class Runner
         };
         // native crashes (a driver's access violation, native heap corruption): a FATAL line with the exception code
         NativeCrashLog.Install();
+        // Linux, Android, macOS: a SIGSEGV/SIGILL/SIGBUS leaves a record next to the log, logged by the next start
+        if (Log.FilePath is { } logFile)
+        {
+            NativeCrashRecord.Open(Path.GetDirectoryName(logFile)!);
+        }
+
         if (Environment.GetEnvironmentVariable(EnvVars.DebugNativeCrash) is { Length: > 0 } crashKind)
         {
-            NativeCrashLog.CrashForTest(crashKind);
+            if (OperatingSystem.IsWindows())
+            {
+                NativeCrashLog.CrashForTest(crashKind);
+            }
+            else
+            {
+                NativeCrashRecord.CrashForTest(crashKind);
+            }
         }
     }
 

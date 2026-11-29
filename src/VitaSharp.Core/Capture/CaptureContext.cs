@@ -47,6 +47,9 @@ public static class CaptureContext
     /// <summary>Prefix of context.txt's internal resolution line.</summary>
     internal const string ResolutionPrefix = "gpu: internal resolution ";
 
+    /// <summary>context.txt's line of the previous session's native crash (<see cref="NativeCrashRecord"/>).</summary>
+    internal const string PreviousSessionPrefix = "previous-session: ";
+
     /// <summary>context.txt's internal resolution line: "gpu: internal resolution 2x (1920x1088)", or "native (960x544)".</summary>
     internal static string ResolutionLine(float scale)
     {
@@ -110,6 +113,11 @@ public static class CaptureContext
         sb.AppendLine(StateSetupLine(emu));
         // the internal resolution (report.txt's "Where"): a picture problem may exist only at one scale
         sb.AppendLine(ResolutionLine(emu.Gpu.Backend?.InternalScale ?? 1f));
+        // the previous session's native crash (Util/NativeCrashRecord.cs): report.txt's "Previous session"
+        if (NativeCrashRecord.PreviousSession is { } previous)
+        {
+            sb.AppendLine(PreviousSessionPrefix + previous);
+        }
         Emulator fg = vitaSystem.Foreground ?? emu;
         foreach (Emulator p in vitaSystem.Processes)
         {
