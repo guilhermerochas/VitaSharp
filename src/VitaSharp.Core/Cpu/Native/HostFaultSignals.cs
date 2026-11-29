@@ -41,22 +41,16 @@ public static unsafe partial class HostFaultSignals
 
     // Linux system calls (arm64 / x86-64) and flags
     private static readonly bool s_x64 = RuntimeInformation.ProcessArchitecture == Architecture.X64;
-    private static int SysRtSigaction => s_x64 ? 13 : 134;
-    private const int SysMprotect = 226, SysMprotectX64 = 10, SysRtSigactionArm64 = 134, SysRtSigactionX64 = 13, Sigsegv = 11;
-    private const ulong SaSiginfo = 4, SaOnstack = 0x0800_0000, SaRestorer = 0x0400_0000;
+    private const int SysMprotect = 226, SysMprotectX64 = 10, SysRtSigactionArm64 = 134, SysRtSigactionX64 = 13;
+    private const int Sigsegv = KernelSignalActions.Sigsegv;
+    private const ulong SaSiginfo = KernelSignalActions.SaSiginfo, SaOnstack = KernelSignalActions.SaOnstack;
+    private const ulong SaRestorer = KernelSignalActions.SaRestorer;
 
     private static byte* s_block;
     private static bool s_installed;
 
-    /// <summary>Kernel struct sigaction (arm64): handler, flags, restorer, mask (8 bytes).</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KernelSigaction
-    {
-        public ulong Handler, Flags, Restorer, Mask;
-    }
-
-    [LibraryImport("libc", SetLastError = true)]
-    private static partial long syscall(long number, long a, void* b, void* c, long d);
+    /// <summary>The SIGSEGV handler is installed (in front of the runtime's).</summary>
+    internal static bool Installed => s_installed;
 
     private static byte* Block
     {
@@ -96,14 +90,24 @@ public static unsafe partial class HostFaultSignals
         byte* handler = s_x64
             ? code.Place(rip => EmitHandlerX64(rip, (ulong)block, abortAddr, abortStatus, (ulong)GuestMemory.MappedTableOffset))
             : code.Place(_ => EmitHandler((ulong)block, abortAddr, abortStatus, (ulong)GuestMemory.MappedTableOffset));
-        KernelSigaction action = default, old = default;
-        if (syscall(SysRtSigaction, Sigsegv, null, &old, 8) != 0)
+        return InstallAction((ulong)handler, s_x64);
+    }
+
+    /// <summary>
+    /// Makes <paramref name="handler"/> the SIGSEGV action, chained to the current one (the crash record's, when it is
+    /// installed first, and the runtime's behind it). The tests call it with a table in place of the kernel's actions.
+    /// </summary>
+    internal static bool InstallAction(ulong handler, bool x64)
+    {
+        byte* block = Block;
+        KernelSigaction action = default;
+        if (!KernelSignalActions.Get(Sigsegv, out KernelSigaction old))
         {
             Util.Log.Warn("Data aborts: the current SIGSEGV action could not be read; the guards stay");
             return false;
         }
 
-        if (s_x64 && (old.Flags & SaRestorer) == 0)
+        if (x64 && (old.Flags & SaRestorer) == 0)
         {
             // x86-64 returns from a handler through its restorer only: without the runtime's there is none to reuse
             Util.Log.Warn("Data aborts: the current SIGSEGV action has no restorer; the guards stay");
@@ -114,11 +118,11 @@ public static unsafe partial class HostFaultSignals
         *(ulong*)(block + OldFlags) = old.Flags;
         *(ulong*)(block + OldRestorer) = old.Restorer;
         *(ulong*)(block + OldMask) = old.Mask;
-        action.Handler = (ulong)handler;
+        action.Handler = handler;
         action.Flags = SaSiginfo | SaOnstack | (old.Flags & SaRestorer);
         action.Restorer = old.Restorer;
         action.Mask = 0;
-        if (syscall(SysRtSigaction, Sigsegv, &action, null, 8) != 0)
+        if (!KernelSignalActions.Set(Sigsegv, action))
         {
             Util.Log.Warn("Data aborts: the SIGSEGV handler could not be installed; the guards stay");
             return false;
@@ -127,6 +131,54 @@ public static unsafe partial class HostFaultSignals
         s_installed = true;
         Util.Log.Info("Data aborts: host faults through a SIGSEGV handler (in front of the runtime's)");
         return true;
+    }
+
+    /// <summary>
+    /// A handler installed after this one (the crash record, <see cref="Util.NativeCrashRecord"/>) goes behind it, not in
+    /// front: in front, every data abort this handler resumes would reach it first, and one resumed by making the page
+    /// read/write again (the access runs again at the same pc) would stay recorded as a fatal crash. It takes this handler's previous action (<paramref name="previous"/>, which it chains
+    /// to) and becomes the one this handler chains to. False when this handler is not installed (the caller goes in front
+    /// of the kernel's action as usual).
+    /// </summary>
+    internal static bool InsertBehind(ulong handler, out KernelSigaction previous)
+    {
+        previous = default;
+        if (!s_installed)
+        {
+            return false;
+        }
+
+        byte* block = Block;
+        previous.Handler = *(ulong*)(block + OldHandler);
+        previous.Flags = *(ulong*)(block + OldFlags);
+        previous.Restorer = *(ulong*)(block + OldRestorer);
+        previous.Mask = *(ulong*)(block + OldMask);
+        // the handler is entered by a jump (br / jmp) with the signal's arguments: only the address changes
+        Volatile.Write(ref *(ulong*)(block + OldHandler), handler);
+        return true;
+    }
+
+    /// <summary>The handler this one chains to (tests).</summary>
+    internal static ulong PreviousHandler => *(ulong*)(Block + OldHandler);
+
+    /// <summary>The data block's size (tests allocate their own).</summary>
+    internal const int BlockBytes = BlockSize;
+
+    /// <summary>
+    /// Tests: a data block and installed state of their own in place of the process's (an installed handler keeps the
+    /// block its code was emitted with, so a real fault meanwhile is unaffected); returns the ones replaced.
+    /// </summary>
+    internal static (nint Block, bool Installed) SwapForTests(nint block, bool installed)
+    {
+        (nint Block, bool Installed) before = ((nint)s_block, s_installed);
+        s_block = (byte*)block;
+        s_installed = installed;
+        if (s_block != null)
+        {
+            *(ulong*)(s_block + HostPage) = (ulong)Environment.SystemPageSize;
+        }
+
+        return before;
     }
 
     /// <summary>A guest window the handler checks faults against.</summary>

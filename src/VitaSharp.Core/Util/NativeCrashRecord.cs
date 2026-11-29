@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Cpu;
+using VitaSharp.Core.Cpu.Native;
 
 namespace VitaSharp.Core.Util;
 
@@ -422,12 +423,6 @@ public static unsafe partial class NativeCrashRecord
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct KernelSigaction
-    {
-        public ulong Handler, Flags, Restorer, Mask;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     private struct MacSigaction
     {
         public ulong Handler;
@@ -435,11 +430,22 @@ public static unsafe partial class NativeCrashRecord
         public int Flags;
     }
 
-    private static bool InstallLinux(int signal, byte* code, bool x64)
+    /// <summary>
+    /// Puts the handler in front of <paramref name="signal"/>'s current action and keeps that action in the data block
+    /// (the one the handler chains to). SIGSEGV with the data aborts' handler already installed
+    /// (<see cref="HostFaultSignals"/>): behind it instead, so a data abort it resumes never reaches the record (in front,
+    /// one resumed at the same pc, the page made read/write again, would stay a fatal crash). The tests call it with a table in place of the
+    /// kernel's actions.
+    /// </summary>
+    internal static bool InstallLinux(int signal, byte* code, bool x64)
     {
-        long sysRtSigaction = x64 ? 13 : 134;
-        KernelSigaction old = default;
-        if (syscall(sysRtSigaction, signal, null, &old, 8) != 0)
+        if (signal == KernelSignalActions.Sigsegv && HostFaultSignals.InsertBehind((ulong)code, out KernelSigaction behind))
+        {
+            WritePrevious(signal, behind);
+            return true;
+        }
+
+        if (!KernelSignalActions.Get(signal, out KernelSigaction old))
         {
             return false;
         }
@@ -451,8 +457,7 @@ public static unsafe partial class NativeCrashRecord
             // x86-64 returns from a handler through its restorer: reuse one the runtime's libc installed
             foreach (int other in Signals)
             {
-                KernelSigaction any = default;
-                if (syscall(sysRtSigaction, other, null, &any, 8) == 0 && (any.Flags & SaRestorer) != 0)
+                if (KernelSignalActions.Get(other, out KernelSigaction any) && (any.Flags & SaRestorer) != 0)
                 {
                     restorer = any.Restorer;
                     restorerFlag = SaRestorer;
@@ -466,11 +471,7 @@ public static unsafe partial class NativeCrashRecord
             }
         }
 
-        byte* slot = s_data + DataOld + signal * 32;
-        *(ulong*)(slot + 8) = old.Flags;
-        *(ulong*)(slot + 16) = old.Restorer;
-        *(ulong*)(slot + 24) = old.Mask;
-        *(ulong*)slot = old.Handler;
+        WritePrevious(signal, old);
         KernelSigaction action = new()
         {
             Handler = (ulong)code,
@@ -478,7 +479,24 @@ public static unsafe partial class NativeCrashRecord
             Restorer = restorer,
             Mask = 0,
         };
-        return syscall(sysRtSigaction, signal, &action, null, 8) == 0;
+        return KernelSignalActions.Set(signal, action);
+    }
+
+    /// <summary>The action the handler chains to for <paramref name="signal"/> (the handler address last).</summary>
+    private static void WritePrevious(int signal, in KernelSigaction previous)
+    {
+        byte* slot = s_data + DataOld + signal * 32;
+        *(ulong*)(slot + 8) = previous.Flags;
+        *(ulong*)(slot + 16) = previous.Restorer;
+        *(ulong*)(slot + 24) = previous.Mask;
+        Volatile.Write(ref *(ulong*)slot, previous.Handler);
+    }
+
+    /// <summary>Tests: the handler data block <see cref="InstallLinux"/> writes into (null: none).</summary>
+    internal static byte* DataForTests
+    {
+        get => s_data;
+        set => s_data = value;
     }
 
     private static bool InstallMac(int signal, byte* code)
@@ -532,9 +550,6 @@ public static unsafe partial class NativeCrashRecord
 
         return (byte*)page;
     }
-
-    [LibraryImport("libc", SetLastError = true)]
-    private static partial long syscall(long number, long a, void* b, void* c, long d);
 
     [LibraryImport("libc", SetLastError = true)]
     private static partial int sigaction(int signal, MacSigaction* action, MacSigaction* old);
