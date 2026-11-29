@@ -162,6 +162,9 @@ public static class EnvVars
     public const string Cpu = "VITASHARP_CPU";
     public const string CpuMhz = "VITASHARP_CPU_MHZ";
     public const string Data = "VITASHARP_DATA";
+    /// <summary>The text file with the PSP compat core's KIRK keys (Compat/Psp/KirkKeys.cs); default: keys/kirk.txt in the
+    /// data folder. The keys are the user's and never in the repository (docs/notes/psp-compat.md, "KIRK").</summary>
+    public const string KirkKeys = "VITASHARP_KIRK_KEYS";
     public const string DebugFs = "VITASHARP_DEBUG_FS";
     public const string DebugInject = "VITASHARP_DEBUG_INJECT";
     public const string DebugMode = "VITASHARP_DEBUG_MODE";

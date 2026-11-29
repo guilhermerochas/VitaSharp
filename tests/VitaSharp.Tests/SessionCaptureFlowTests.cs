@@ -62,6 +62,10 @@ public sealed class SessionCaptureFlowTests(GuestMemoryFixture fixture) : IDispo
         Assert.NotNull(cap.Dir);
         Assert.True(File.Exists(Path.Combine(cap.Dir!, "frames.vsfr")));
         Assert.True(new FileInfo(Path.Combine(cap.Dir!, "frames.vsfr")).Length > 0);
+        // the PSP compat core's state (compat_core.txt) is in every capture, also without a PSP title running
+        string compatCore = Path.Combine(cap.Dir!, VitaSharp.Core.Hle.Modules.Compat.DiagnosticsFileName);
+        Assert.True(File.Exists(compatCore), "the capture has no " + VitaSharp.Core.Hle.Modules.Compat.DiagnosticsFileName);
+        Assert.NotEmpty(File.ReadAllLines(compatCore));
         Assert.NotNull(cap.LastZip);
         Assert.True(File.Exists(cap.LastZip));
         Assert.Equal(-1, cap.SavePercent);

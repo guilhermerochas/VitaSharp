@@ -53,7 +53,7 @@ public class CompatCoverageReportTests
     }
 
     /// <summary>Every block names code that exists and every implemented item's probe is in that code (what makes the
-    /// percentages measured); KIRK stays "not emulated by policy" and the UMD drive, which the Vita does not have, is
+    /// percentages measured); KIRK is emulated in part (the keys are the user's) and the UMD drive, which the Vita does not have, is
     /// used by no module.</summary>
     [Fact]
     public void EveryImplementedItemIsInTheBlocksCode()
@@ -71,7 +71,7 @@ public class CompatCoverageReportTests
             Assert.All(block.Items, item => Assert.True(item.Done || !string.IsNullOrWhiteSpace(item.Gap!.En) && !string.IsNullOrWhiteSpace(item.Gap.Pt), $"{block.Id}: {item.Id}"));
         }
 
-        Assert.Equal(CompatCoverageReport.BlockState.Policy, coverage.Blocks.Single(b => b.Id == "kirk").State);
+        Assert.Equal(CompatCoverageReport.BlockState.Partial, coverage.Blocks.Single(b => b.Id == "kirk").State);
         Assert.Equal(0, CompatCoverageReport.UsedBy(coverage, "umd"));
     }
 

@@ -25,6 +25,7 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
     private const int NotStarted = unchecked((int)0x80027205), NoCore = unchecked((int)0x80010086);
     private const int Unavailable = unchecked((int)0x80020004), BadLicense = unchecked((int)0x8001000D);
     private const int Timeout = unchecked((int)0x80028005), Empty = unchecked((int)0x80010016);
+    private const int NoResume = unchecked((int)0x8001008D);
     private const uint PcbcMagic = 0x43425350, PcffMagic = 0x46465350; // "PSBC", "PSFF"
     private const string ContentId = "UP0000-NPUZ00000_00-0000000000000000";
 
@@ -521,6 +522,186 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
         return image;
     }
 
+    /// <summary>
+    /// A boot that runs the boot handshake and halts; its handler takes virtual interrupt 10 (power, mailbox line 0x1A)
+    /// the way a PSP kernel answers a suspend: the slot cleared, <paramref name="token"/> at shared SRAM +0x1FC (0: it
+    /// saved nothing) and the handshake word back to 1.
+    /// </summary>
+    private static byte[] SuspendBoot(uint token)
+    {
+        uint[] main =
+        [
+            AllegrexAsm.Lui(S0, 0x8BD7),
+            AllegrexAsm.Ori(S0, S0, 0x8000),
+            AllegrexAsm.Lui(S1, 0xBFC0),
+            AllegrexAsm.Lui(S2, 0xBC30),
+            AllegrexAsm.Ori(S2, S2, 0x0040),
+            AllegrexAsm.Lui(AllegrexAsm.T0, 0x8860),
+            AllegrexAsm.Ori(AllegrexAsm.T0, AllegrexAsm.T0, 0x1000),
+            AllegrexAsm.Mtc0(AllegrexAsm.T0, AllegrexCore.Cop0EBase),
+            AllegrexAsm.Ori(AllegrexAsm.T0, AllegrexAsm.Zero, 0x0401), // IM2 | IE
+            AllegrexAsm.Mtc0(AllegrexAsm.T0, AllegrexCore.Cop0Status),
+            AllegrexAsm.Addiu(AllegrexAsm.T0, AllegrexAsm.Zero, 1),
+            AllegrexAsm.Sw(AllegrexAsm.T0, S0, 0), // state 1
+            AllegrexAsm.Addiu(AllegrexAsm.T2, AllegrexAsm.Zero, 2),
+            AllegrexAsm.Lw(AllegrexAsm.T1, S0, 0), // wait for 2
+            AllegrexAsm.Bne(AllegrexAsm.T1, AllegrexAsm.T2, -2),
+            AllegrexAsm.Nop,
+            AllegrexAsm.Addiu(AllegrexAsm.T0, AllegrexAsm.Zero, 3),
+            AllegrexAsm.Sw(AllegrexAsm.T0, S0, 0), // state 3
+            AllegrexAsm.Halt,
+            AllegrexAsm.Beq(AllegrexAsm.Zero, AllegrexAsm.Zero, -2),
+            AllegrexAsm.Nop,
+        ];
+        uint[] handler =
+        [
+            AllegrexAsm.Lw(AllegrexAsm.K0, S2, 0), // the lines pending for the core
+            AllegrexAsm.Lui(AllegrexAsm.K1, 0x0400), // line 0x1A: virtual interrupt 10
+            And(AllegrexAsm.K1, AllegrexAsm.K0, AllegrexAsm.K1),
+            AllegrexAsm.Beq(AllegrexAsm.K1, AllegrexAsm.Zero, 8),
+            AllegrexAsm.Nop,
+            AllegrexAsm.Sw(AllegrexAsm.K1, S2, 4), // acknowledge it
+            AllegrexAsm.Sw(AllegrexAsm.Zero, S1, 0x8C0 + 10 * 8), // its slot free again
+            AllegrexAsm.Lui(AllegrexAsm.T0, (int)(token >> 16)),
+            AllegrexAsm.Ori(AllegrexAsm.T0, AllegrexAsm.T0, (int)(token & 0xFFFF)),
+            AllegrexAsm.Sw(AllegrexAsm.T0, S1, 0x1FC), // the resume token
+            AllegrexAsm.Addiu(AllegrexAsm.T0, AllegrexAsm.Zero, 1),
+            AllegrexAsm.Sw(AllegrexAsm.T0, S0, 0), // the handshake word: suspended
+            AllegrexAsm.Eret,
+        ];
+        byte[] image = new byte[0x2000];
+        for (int i = 0; i < main.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(i * 4), main[i]);
+        }
+
+        for (int i = 0; i < handler.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(0x1000 + i * 4), handler[i]);
+        }
+
+        return image;
+    }
+
+    /// <summary>
+    /// The owner's suspend notice (processmgr's stop event 0x400) as SceCompat 3.74 handles it: virtual interrupt 10
+    /// to the running core, the handshake word read back as 1 and cleared, then the core's token at shared SRAM +0x1FC.
+    /// With a token the core is stopped (state 1) and sceCompatSuspendResume(1) restarts it through the start path (on
+    /// a retail unit the license step refuses it: 0x8001000D, and the token is gone: a second resume is 0x8001008D);
+    /// without one the core keeps running and there is nothing to resume.
+    /// </summary>
+    [Theory]
+    [InlineData(0x5EED0001u)]
+    [InlineData(0u)]
+    public void TheSuspendNoticeStopsACoreThatSavedItsStateAndResumeRestartsIt(uint token)
+    {
+        _harness.OnGuest(_ =>
+        {
+            uint window = Init(SuspendBoot(token));
+            Assert.Equal(0, Compat.ReleaseCoreForTests());
+            Assert.Equal(0, Call(Compat, "sceCompatWaitSpecialRequest", 1));
+            Assert.Equal(0, Call(Compat, "sceCompatSuspendResume", 1)); // running: nothing to do
+
+            Compat.OnProcessEvent(ProcessEvents.Stop, ProcessEvents.StopBegin); // not the notice: ignored
+            Assert.Equal(2, Call(Compat, "sceCompatGetStatus"));
+
+            Compat.OnProcessEvent(ProcessEvents.Stop, ProcessEvents.StopNotice);
+            Assert.Equal(0u, GuestMemory.R32(window + 0x3D78000));
+            Assert.Equal(0u, Compat.SharedSram.Read32(0x8C0 + 10 * 8));
+            if (token != 0)
+            {
+                Assert.Equal(1, Call(Compat, "sceCompatGetStatus"));
+                Assert.Null(Compat.Runner);
+                Assert.Equal(BadLicense, Call(Compat, "sceCompatSuspendResume", 1));
+                Assert.Equal(1, Call(Compat, "sceCompatGetStatus"));
+                Assert.Equal(NoResume, Call(Compat, "sceCompatSuspendResume", 1));
+            }
+            else
+            {
+                Assert.Equal(2, Call(Compat, "sceCompatGetStatus"));
+                Assert.True(Compat.Runner!.Running);
+                Assert.Equal(0, Call(Compat, "sceCompatStop"));
+                Assert.Equal(NoResume, Call(Compat, "sceCompatSuspendResume", 1));
+            }
+        });
+    }
+
+    /// <summary>The framebuffer block ScePspemu gives sceCompatFrameBufferInit (0x88000 bytes of "ScePspemuFrameBuffer").</summary>
+    private int FrameBufferBlock()
+    {
+        using (ProcessScope.Enter(_harness.Emu))
+        {
+            int block = Call(_harness.Module<SysmemKernel>(), "ksceKernelAllocMemBlock", _harness.Str("ScePspemuFrameBuffer"), 0x0C20D060u, 0x88000u, 0u);
+            Assert.True(block > 0, $"0x{block:X8}");
+            return block;
+        }
+    }
+
+    /// <summary>
+    /// The suspend notice with a framebuffer block, as SceCompat 3.74's stop handler does it: the suspend semaphore of
+    /// sceCompatSetSuspendSema signalled and the resume one taken; a core that has not passed the boot handshake is
+    /// not suspended (no power interrupt, the LCD DMA still running); after the handshake the LCD DMA closes its frame
+    /// and stops and the display loses the framebuffer before virtual interrupt 10 goes out, then the core is stopped
+    /// with its token. Each notice sets the display's colour space mode SceAVConfig gave again. The F8 capture's
+    /// compat_core.txt says what the last suspend did.
+    /// </summary>
+    [Fact]
+    public void TheSuspendNoticeClosesTheLcdFrameAndRemovesTheFramebufferBeforeThePowerInterrupt()
+    {
+        int block = FrameBufferBlock();
+        _harness.OnGuest(_ =>
+        {
+            ThreadMgr tm = _harness.Module<ThreadMgr>();
+            Display display = _harness.Module<Display>();
+            Init(SuspendBoot(0x5EED0001u));
+            Assert.Equal(0, Call(Compat, "sceCompatFrameBufferInit", block));
+            int suspend = Call(tm, "sceKernelCreateSema", "compat-suspend", 0u, 0, 2, 0u);
+            int resume = Call(tm, "sceKernelCreateSema", "compat-resume", 0u, 2, 2, 0u);
+            Assert.Equal(0, Call(Compat, "sceCompatSetSuspendSema", suspend, resume));
+            Assert.Equal(0, Call(Compat, "ksceCompatSetDisplayColorSpaceMode", 1));
+            Assert.Equal(0, Compat.ReleaseCoreForTests());
+            Assert.True(Compat.LcdDma.Running);
+
+            // before the boot handshake: the semaphores, the colour space, and nothing else
+            Assert.Equal(0, Call(display, "ksceDisplaySetColorSpaceMode", 0u, 0u));
+            Compat.OnProcessEvent(ProcessEvents.Stop, ProcessEvents.StopNotice);
+            Assert.Equal(1, _harness.Emu.Kernel.Objects.Get<VitaSharp.Core.Kernel.Semaphore>(suspend)!.Info().Count);
+            Assert.Equal(1, _harness.Emu.Kernel.Objects.Get<VitaSharp.Core.Kernel.Semaphore>(resume)!.Info().Count);
+            Assert.Equal(1u, display.HeadColorSpaceMode);
+            Assert.True(Compat.LcdDma.Running);
+            Assert.Equal(0L, Compat.LcdDma.FramesEnded);
+            Assert.Equal(2, Call(Compat, "sceCompatGetStatus"));
+            Assert.Contains(Compat.DiagnosticLines(), line => line.StartsWith("suspend: notices 1, last: the core has not passed the boot handshake", StringComparison.Ordinal));
+
+            Assert.Equal(0, Call(Compat, "sceCompatWaitSpecialRequest", 1));
+            Assert.Equal(0, Call(Compat, "sceCompatSetDisplayConfig", 0, 1u));
+            Assert.True(display.HasFrame);
+            bool lcdRunningAtTheInterrupt = true;
+            bool frameShownAtTheInterrupt = true;
+            Compat.VirtualInterruptRung = line =>
+            {
+                if (line == 10)
+                {
+                    lcdRunningAtTheInterrupt = Compat.LcdDma.Running;
+                    frameShownAtTheInterrupt = display.HasFrame;
+                }
+            };
+            Compat.OnProcessEvent(ProcessEvents.Stop, ProcessEvents.StopNotice);
+            Compat.VirtualInterruptRung = null;
+            Assert.False(lcdRunningAtTheInterrupt);
+            Assert.False(frameShownAtTheInterrupt);
+            Assert.Equal(1L, Compat.LcdDma.FramesEnded);
+            Assert.False(Compat.LcdDma.Running);
+            Assert.False(display.HasFrame);
+            Assert.Equal(1, Call(Compat, "sceCompatGetStatus"));
+            Assert.Equal(2, _harness.Emu.Kernel.Objects.Get<VitaSharp.Core.Kernel.Semaphore>(suspend)!.Info().Count);
+            Assert.Equal(0, _harness.Emu.Kernel.Objects.Get<VitaSharp.Core.Kernel.Semaphore>(resume)!.Info().Count);
+            IReadOnlyList<string> diagnostics = Compat.DiagnosticLines();
+            Assert.Contains(diagnostics, line => line.StartsWith("suspend: notices 2, last: the PSP core saved its state (token 0x5EED0001)", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.EndsWith("ended by a suspend 1", StringComparison.Ordinal));
+        });
+    }
+
     /// <summary>The same protocol with the real Allegrex interpreter running <see cref="MipsBoot"/>: the boot
     /// handshake, channel 3's request and its answer (and the core's answer interrupt reaching WaitIntr), the
     /// controller words and virtual interrupt 9 through the interrupt controller line, then Stop.</summary>
@@ -567,9 +748,20 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
             Assert.Equal(0x0000_0002u, GuestMemory.R32(results + 0x28));
             Assert.Null(Compat.Runner!.Failure);
 
+            // the F8 capture's compat_core.txt: the Allegrex, the runner, the PSP interrupts, the mailbox, the GE, KIRK
+            IReadOnlyList<string> diagnostics = Compat.DiagnosticLines();
+            Assert.Contains(diagnostics, line => line.StartsWith("SceCompat status 2", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("allegrex: pc 0x", StringComparison.Ordinal) && !line.Contains("instructions 0 ", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("runner: cycles ", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("psp interrupts: pending 0x", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("mailbox: pending for the core 0x", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("ge: running ", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("kirk: commands 0", StringComparison.Ordinal));
+
             Assert.Equal(0, Call(Compat, "sceCompatStop"));
             Assert.Null(Compat.Runner);
             Assert.Equal(1, Call(Compat, "sceCompatGetStatus"));
+            Assert.DoesNotContain(Compat.DiagnosticLines(), line => line.StartsWith("runner:", StringComparison.Ordinal));
         });
     }
 

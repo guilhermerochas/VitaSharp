@@ -71,14 +71,49 @@ public sealed partial class CompatLcdDma(IAllegrexBus source, PspLcdc lcdc)
         Volatile.Write(ref _running, _destination != 0 && _width > 0 && _height > 0);
     }
 
+    /// <summary>The frames closed by the suspend path's end-of-frame request (diagnostics).</summary>
+    public long FramesEnded => Interlocked.Read(ref _framesEnded);
+
+    private long _framesEnded;
+
+    // held while a frame is copied: the end of frame and the stop wait for the copy in flight
+    private readonly Lock _frameLock = new();
+
+    /// <summary>
+    /// +0xBC = 0x1000000, then bit 24 polled: the engine closes the frame it is on before the suspend stops it. A frame
+    /// is copied whole at a PSP vertical blank (<see cref="OnVblank"/>, on the thread that moves the PSP hardware):
+    /// a copy in flight is waited for, so the block holds the last whole picture, never a torn one.
+    /// </summary>
+    public void EndFrame()
+    {
+        lock (_frameLock)
+        {
+            if (_running)
+            {
+                Interlocked.Increment(ref _framesEnded);
+            }
+        }
+    }
+
     /// <summary>+0 = 1: the engine stops (+8 reads 0).</summary>
     public void Stop()
     {
-        Volatile.Write(ref _running, false);
+        lock (_frameLock)
+        {
+            Volatile.Write(ref _running, false);
+        }
     }
 
     /// <summary>A PSP vertical blank: copies the picture when the engine runs and the PSP scans one out.</summary>
     public void OnVblank()
+    {
+        lock (_frameLock)
+        {
+            CopyFrame();
+        }
+    }
+
+    private void CopyFrame()
     {
         if (!Running || !lcdc.ScanningOut || lcdc.FramebufferAddress == 0)
         {

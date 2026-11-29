@@ -22,7 +22,7 @@ public sealed partial class CompatSharedSram
 
 /// <summary>Save states: the destination, the size, whether it runs and the frames copied (the callbacks are the
 /// session's).</summary>
-[GenerateSnapshot, SnapshotIgnoreFields("FrameDone", "BeforeRead")]
+[GenerateSnapshot, SnapshotIgnoreFields("FrameDone", "BeforeRead", "_frameLock", "_framesEnded")]
 public sealed partial class CompatLcdDma
 {
 }

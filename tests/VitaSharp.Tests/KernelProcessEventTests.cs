@@ -266,8 +266,8 @@ public sealed class KernelProcessEventTests : IDisposable
         Assert.Null(app.Kernel.MainThread is { } main ? _shell.Vita.Objects.Get<GuestThread>(main.Uid) : null);
     }
 
-    /// <summary>A suspended process (the shell took the screen back) hears stop, 0x200 and 0x800 before its threads
-    /// stop and 0x1000 after; resumed, start 0x20000 and then 0x40000.</summary>
+    /// <summary>A suspended process (the shell took the screen back) hears stop, first the notice 0x400, then 0x200
+    /// and 0x800 before its threads stop and 0x1000 after; resumed, start 0x20000 and then 0x40000.</summary>
     [Fact]
     public void AHandlerHearsAProcessStoppedAndStartedAgain()
     {
@@ -278,7 +278,7 @@ public sealed class KernelProcessEventTests : IDisposable
 
         app.Suspend();
         Assert.Equal((uint)app.Pid, stop.Pid);
-        Assert.Equal((uint)(ProcessEvents.StopBegin | ProcessEvents.StopThreads | ProcessEvents.StopDone), stop.Types);
+        Assert.Equal((uint)(ProcessEvents.StopNotice | ProcessEvents.StopBegin | ProcessEvents.StopThreads | ProcessEvents.StopDone), stop.Types);
         Assert.Equal((uint)ProcessEvents.StopDone, stop.LastType);
         Assert.Equal(Argument, stop.Argument);
         Assert.Equal(0u, start.Pid);

@@ -2713,15 +2713,36 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
      tempo do próprio núcleo pelo runner; VRAM e scratchpad do PSP no topo do banco 3.
      Feito (feat/alg6): o `sceDisplaySetFrameBufForCompat` na tela como plano 0 no retângulo com escala (preto em
      volta, bilinear pelo bit 20, overlay do shell por cima), tela preta com framebuffer null e a conversão com `opt`
-     para a memória. Falta: número de IRQ PSP das
-     campainhas da mailbox, versão do chip/fuses do núcleo, KIRK (confirmar tudo pelo trace
-     do boot real).
-  4. [G] ScePspemu de ponta a ponta: lacunas de HLE pelos logs, homebrew de PSP, jogo de PSP e de PSone,
-     suspensão/retomada e save state do núcleo.
+     para a memória.
+     Feito (feat/alg6b): o KIRK como hardware do núcleo (`0xBDE00000`, interrupção 24, `Compat/Psp/PspKirk.cs`):
+     comandos 1, 4, 7, 10, 11, 14 e 15 em C# próprio, com as chaves do arquivo do usuário `keys/kirk.txt` na pasta de
+     dados (ou `VITASHARP_KIRK_KEYS`), nunca no repositório; sem a chave, `KIRK_NOT_ENABLED` e uma linha de log. F8:
+     `compat_core.txt` com o estado do núcleo (PC do Allegrex, Status/Cause, instruções, regiões IL, ciclos e tempo
+     do runner, linhas de interrupção do PSP, mailbox, GE, LCD DMA, KIRK).
+     Falta: o número de IRQ PSP das campainhas da mailbox e a versão do chip/fuses do núcleo (os `kermit*.prx` do
+     pcff são `~PSP`, abertos só com as chaves do `pcbc` cifrado: sai do trace do boot real com o `pcbc.bin`; o que o
+     `vita_kermit` mostra do lado PSP está no psp-compat.md); KIRK: as variantes com chave do fuse/do usuário (5/6/8/9),
+     o DNAS (2/3) e o grupo ECDSA (12, 13, 16-18 e a forma ECDSA do comando 1).
+  4. [G] ScePspemu de ponta a ponta: lacunas de HLE pelos logs, homebrew de PSP, jogo de PSP e de PSone.
+     Feito (feat/alg6b): suspensão/retomada como o 3.74 — o processmgr manda primeiro o aviso stop `0x400` (antes de
+     `0x200`/`0x800`/`0x1000`), e o SceCompat do dono toca a interrupção virtual 10, espera o estado 1, lê o token em
+     SRAM `+0x1FC` e para o núcleo com o token; `sceCompatSuspendResume(1)` toma o núcleo, roda o start e o aperto de
+     mão 1-2-3 (sem token: `0x8001008D`). Teste `CompatCoreTests` com programa MIPS sintético.
+     Feito (feat/alg7): o resto do tratador stop do 3.74 — os semáforos do `sceCompatSetSuspendSema` (sinaliza o de
+     suspensão, espera o de retomada), com bloco de framebuffer o DMA do LCD fecha o quadro e para e a tela perde o
+     framebuffer (`ksceDisplaySetFrameBuf(NULL, 1)`) antes da interrupção 10, núcleo antes do aperto de mão não é
+     suspenso, e o modo de espaço de cor da tela posto de novo no fim; F8: linha `suspend:` no `compat_core.txt`.
+     Falta: o resto da fase depende do `pcbc.bin` (o kernel do pcff não sobe sem ele).
   5. [M] Adrenaline 6.61 pelos hooks dele (sem código específico), flash0 de `ux0:app/PSPEMUCFW/flash0`.
   6. [G] JIT do Allegrex e lotes do GE, medidos em gameplay.
+     Feito (feat/alg7): a camada IL compila os blocos com instruções gerais (mult/div, HI/LO, bytes/halfwords,
+     desalinhados, ll/sc, ext/ins...) entregando cada uma ao interpretador de dentro do código compilado, os desvios
+     blez/bgtz/REGIMM/branch-likely e lw/sw no delay slot; F8: a linha `il tier:` com os primeiros bloqueadores (a
+     contagem estava errada: span de `stackalloc` sem zerar no módulo com SkipLocalsInit). Bancada ainda não medida (as vagas não saíram).
+     Falta: medir em gameplay (depende do `pcbc.bin`), lwc1/swc1 e as VFPU além de vadd/vsub/vmul/vdot na IL, IL das
+     instruções gerais mais comuns (lbu/sb/mult inline em vez do interpretador), Android (sem IL).
   Bloqueios: a camada interna do `pcbc` só o processador seguro decifra (sem chaves; caminho = `pcbc.bin` tirado pelo
-  usuário, fora do repositório); as chaves do KIRK (publicadas no PPSSPP/Jpcsp) pedem decisão do lead antes da fase 3;
+  usuário, fora do repositório); as chaves do KIRK são do usuário (`keys/kirk.txt`, decisão registrada no psp-compat.md);
   o GE de compatibilidade do Vita não é documentado (modelo: GE do PSP).
   Lado SceCompat da fase 1 (feat/alg2, em andamento): barramento do núcleo (`src/VitaSharp.Core/Compat`: 4 bancos de
   16 MB, buraco espelhando o banco 1, SRAM compartilhada, mailbox nos dois sentidos com o lado PSP em

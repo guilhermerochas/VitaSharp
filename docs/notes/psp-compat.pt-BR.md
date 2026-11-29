@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=df0fb95cad4cda43adf509da1f369a4477308a224d60cd26276fbe93df7d8bc6 -->
+<!-- pair: psp-compat.md sha256=b59ca7717a44e3f31f6549d9e2ec444063eee1f5d1b98de862c62126559621e6 -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -73,8 +73,23 @@ Deslocamentos na SRAM compartilhada (visão ARM `+x` = PSP `0xBFC00000 + x`):
   espera.
 - IRQ `0x4A` ("SceCompatLcdc"): o vsync do controlador do LCD; `sceCompatLCDCSync` espera por ele (pela linha de
   varredura da tela: linhas `0x1E6`/`0x226`/`1000`/`0x28A` conforme a saída).
-- Um tratador de suspensão (`SceKernelSuspendForDriver_04C05D10`) e um de eventos de processo (o fim do processo
-  para o núcleo).
+- Um tratador de suspensão (`SceKernelSuspendForDriver_04C05D10`) e um de eventos de processo (tabela {exit, kill,
+  stop}: exit e kill param o núcleo). A entrada **stop** (0x81001a8c) age no evento stop do dono com o tipo `0x400`, o
+  aviso que o processmgr manda primeiro quando suspende um processo (antes de `0x200`/`0x800`/`0x1000`; processmgr
+  3.74 0x810000f4). Primeiro os semáforos do `sceCompatSetSuspendSema`: o de suspensão é sinalizado e, se deu certo,
+  espera-se o de retomada (o trabalho de suspensão do próprio ScePspemu roda nesse meio). Com o núcleo rodando e um
+  bloco de framebuffer, o DMA do LCD fecha o quadro (`+0xBC` = `0x1000000` até o bit 24 ler 1, 5 s), para (`+0` = 1
+  até `+8` ler 0), o estado dele é limpo (`+0xBC` = `0x11100000` até ler 0) e a tela perde o framebuffer no próximo
+  vblank (`ksceDisplaySetFrameBuf(NULL, 1)`; um erro deixa o núcleo rodando); um núcleo que não passou do aperto de
+  mão do boot não é suspenso. Depois toca a interrupção virtual 10 (energia), espera até 30 s a palavra do aperto de
+  mão ler 1, zera-a e lê o token de retomada do núcleo na SRAM compartilhada `+0x1FC`. Um token quer dizer que o
+  kernel do PSP salvou o estado: o núcleo para (Grab liberado, clock 0, estado 1) e o token fica para o
+  `sceCompatSuspendResume(1)`, que toma o núcleo de novo, manda o comando seguro `0x10006` com o token, roda o caminho
+  do start (ativação e licença) e o aperto de mão 1-2-3 do boot. Sem token, o núcleo continua rodando. Todo aviso do
+  dono termina pondo de novo o modo de espaço de cor da tela que o SceAVConfig deu (`ksceDisplaySetColorSpaceMode(0,
+  modo)`). O VitaSharp faz tudo isso (`Compat.OnProcessEvent`, `ProcessEvents.StopNotice`; o `CompatLcdDma.EndFrame`
+  espera a cópia de quadro em andamento, e o bloco fica com a última imagem inteira); o `compat_core.txt` da captura F8
+  tem a linha `suspend:` (avisos, o que o último fez, o token, os semáforos).
 
 ### Exports (SceCompat; toda entrada confere que quem chama é programa do sistema: `0x80010058`)
 
@@ -200,11 +215,35 @@ trace do boot confirma.
 | Controlador DDR (`0xBD000000`) | o flush que o driver kermit espera antes de tocar o ARM: `+4` = buffers termina na hora (lê 0), `+0` lê o último terminado (inferido do `sceKermitWait` do Adrenaline) | Jpcsp `MMIOHandlerDdr`, Adrenaline `cef/binary/main.c` |
 | Controlador de display (`0xBE740000`) | o tempo da varredura: clock de pixel de 9 MHz, 525 pixels x 286 linhas (59,94 Hz), o vblank a partir da linha 272 na interrupção travada 30; `+4` a linha (uma gravação reinicia o tempo), `+8` os vblanks; ativo desde o reset | Jpcsp `MMIOHandlerDisplayController`/`MMIOHandlerLcdc`, PSP IPL SDK `display.c` |
 | Canal de scan-out do DMACplus (`0xBC800100`) | a imagem que o LCD lê: endereço, formato de pixel (565/5551/4444/8888), largura, stride, scan-out ligado | PSP IPL SDK `dmacplus.c` |
+| KIRK (`0xBDE00000`, interrupção 24) | o motor criptográfico que o memlmd e os módulos de DRM usam: assinatura "KIRK", versão "0010", comando `+0x10`, origem/destino `+0x2C`/`+0x30`, início `+0x0C` (1 = fase 1), estado `+0x1C` (bit 0 pronto), resultado `+0x14`, `+0x28` = 1 confirma a interrupção. Comandos 1 (cabeçalho privado: as chaves AES e CMAC embrulhadas pela chave kirk1, os dois AES-CMAC conferidos, AES-128-CBC IV 0), 4/7 (AES-CBC IV 0 com a chave da semente), 10, 11 (SHA-1), 14 (aleatório, determinístico a partir do reset), 15; as variantes com chave do fuse/do usuário, o DNAS e o grupo ECDSA respondem "operação inválida". Um comando termina na hora, no tempo do núcleo. Chaves: veja "KIRK" abaixo | Jpcsp `MMIOHandlerKirk`, libkirk `kirk_engine.h` (comandos e códigos de resultado), RFC 4493 |
 
 Tempo: os blocos andam no tempo do próprio núcleo (`CompatCoreRunner.CoreTimeNs`: ciclos no clock de compatibilidade
 mais o tempo em halt), nunca no relógio do host; o runner os avança a cada fatia e acorda um núcleo em halt no próximo
-evento deles (o timer Count/Compare do COP0, IP7, é do próprio interpretador). Ainda não: o
-KIRK.
+evento deles (o timer Count/Compare do COP0, IP7, é do próprio interpretador).
+
+### KIRK
+
+Decisão (29/11/2026): o KIRK é hardware do núcleo de compatibilidade (o kernel do pcff traz o `memlmd`/`semaphore`
+do próprio PSP, que programam `0xBDE00000` direto; nenhum canal kermit nem comando do `compat_sm` leva trabalho do
+KIRK, e o `libpsardumper` do Adrenaline, do lado PSP, decifra o `661.PBP` pelo mesmo motor), então o VitaSharp emula o
+motor (`src/VitaSharp.Core/Compat/Psp/PspKirk.cs`, C# próprio; as chaves publicadas do PSP são informação pública,
+nenhum código copiado). As chaves **não ficam no repositório**: como os segredos do hardware de um console, vêm de um
+arquivo de texto do usuário, `keys/kirk.txt` na pasta de dados (ou `VITASHARP_KIRK_KEYS`), com linhas
+`kirk1 = <32 hex>` e `kirk7.XX = <32 hex>` (semente `XX`). Sem o arquivo o motor funciona (SHA-1, aleatório, os
+registradores), e um comando que precisa de uma chave ausente responde `KIRK_NOT_ENABLED` (1) com uma linha de log
+dizendo qual chave. Ainda não modelados: as variantes com chave do fuse e do usuário (5/6/8/9, precisam da chave do
+console derivada do fuse), o DNAS (2/3) e o grupo ECDSA (12, 13, 16-18 e a forma ECDSA do comando 1).
+
+### O que o trace do boot ainda precisa fixar
+
+- **O número de interrupção PSP das campainhas.** Todo `kermit*.prx` do pcff é cifrado (`~PSP`; 143 arquivos `~PSP`
+  no pacote; as chaves que os abrem ficam no `pcbc` cifrado), então o lado PSP não pode ser lido antes de o núcleo
+  bootá-lo. O que se sabe pelo kermit do lado PSP como o `vita_kermit` (DaveeFTW) o reconstruiu: um pedido pulsa o
+  bit `4 + proc` de `0xBC300050` (proc 0 geral, 1 áudio, 2 ME) e um pedido de "trabalho" primeiro liga o bit `pin` de
+  `0xBC300038` e depois pulsa o bit `pin` de `0xBC300050`; a resposta acorda um semáforo a partir de um tratador de
+  interrupção. O VitaSharp mantém as campainhas no IP2 ao lado do controlador (qualquer linha pendente para o núcleo o
+  segura) e `0xBC300038` como uma palavra comum do bloco do controlador até o trace dar o número.
+- **Versão do chip e fuses.** Lidos pelo `pcbc`/`memlmd` (cifrados); 0 até o trace ou um dump de um console.
 
 ### O GE (motor gráfico)
 
@@ -311,10 +350,19 @@ tomam um caminho curto enquanto os prefixos S, T e D estão em repouso. Todo o r
    conversão de bits nas bordas), carregados na entrada e gravados de volta em toda saída. Compila as instruções
    simples da ALU, lw/sw, add.s/sub.s/mul.s inline (a operação float do host, com a causa inexact e a faixa conferidas
    ao lado; a região só entra em arredondamento ao mais próximo sem exceção da FPU habilitada), vadd/vsub/vmul nas
-   lanes em locais e vdot por um `Dot4` escalar (a região só entra com os prefixos em repouso), e o desvio final.
+   lanes em locais e vdot por um `Dot4` escalar (a região só entra com os prefixos em repouso), e o desvio final:
+   beq/bne/j/jal/jr/jalr e, pela codificação, blez/bgtz, bltz/bgez/bltzal/bgezal e todas as formas branch-likely (não
+   tomado: o delay slot é anulado e não conta). As outras instruções que só mexem nos registradores gerais, em HI/LO e
+   na memória e não desviam nem encerram o bloco (mult/div, madd/msub, mfhi/mflo, deslocamentos variáveis, rotações,
+   clz/clo, min/max, add/sub/addi, traps, ext/ins/seb/seh/wsbh/bitrev, loads e stores de byte, halfword e
+   desalinhados, ll/sc) vão para o interpretador uma a uma de dentro do código compilado (`InterpretInline`: os locais
+   gravados vão para o núcleo antes e todos os locais são recarregados depois), como o
+   `Jit64::FallBackToInterpreter` do Dolphin e o fallback do IR do PPSSPP, em vez de deixar o bloco inteiro sem
+   compilar; um lw/sw no delay slot vai do mesmo jeito.
 4. Exatidão: um lw/sw desalinhado sai antes da instrução, e o interpretador gera o erro de endereço no PC exato; uma
    escrita que encerra a execução, ou uma exceção da FPU (do tratador completo para onde cai um caso fora do caminho
-   rápido), sai depois dela.
+   rápido), sai depois dela. Uma instrução que o interpretador roda de dentro do código compilado gera as próprias
+   exceções com o PC dela e, no delay slot, com Cause.BD e o PC do desvio, e o código compilado então sai.
 5. Invalidação: cada bloco membro lista a cabeça da região; descartar qualquer membro descarta a região.
 6. O Native AOT (Android) não tem Reflection.Emit: lá o `IlTierSupported` é falso, os blocos nunca pedem compilação e
    o cache de blocos é o caminho rápido (medido num PC com build Native AOT: cerca de 1,6 ns por instrução inteira,
@@ -329,7 +377,7 @@ tomam um caminho curto enquanto os prefixos S, T e D estão em repouso. Todo o r
 | Camada SELF do `pcff.skprx` | o processador seguro (SceSblFwLoader) | a decifração de SELF que já existe (`self2elf`) já dá o pacote em claro (nomes e ponteiros do PSP legíveis): nenhuma chave nova |
 | Camada interna do `pcbc.skprx` | o processador seguro (SceSblFwLoader / `compat_sm`) | depois do `self2elf` os `0x5CE0` bytes continuam cifrados (7,99 bits/byte). Chaves que o projeto não tem e não vai procurar nem derivar (decisão do lead, 11/11/2026). Único caminho: um `pcbc.bin` tirado pelo usuário do próprio console (CDRAM + `0x600000` depois do InitEx), nunca no repositório |
 | Comandos `0x10006`/`0x30006` do `compat_sm` | o processador seguro | nada a decifrar: emulados como status 0 |
-| Módulos `~PSP` dentro do flash0 e EBOOT/PRX dos jogos | o kernel do PSP (memlmd) pelo KIRK | o KIRK tem de ser emulado. Onde o KIRK fica no Vita (hardware de compatibilidade ou `compat_sm`) está a confirmar. As chaves do KIRK são chaves do PSP publicadas em emuladores de código aberto (libkirk do PPSSPP, Jpcsp): usá-las é **decisão do lead** (não tomada aqui; nenhuma chave está escrita nesta nota) |
+| Módulos `~PSP` dentro do flash0 e EBOOT/PRX dos jogos | o kernel do PSP (memlmd) pelo KIRK | o KIRK é emulado como hardware de compatibilidade (`PspKirk`); as chaves vêm do `keys/kirk.txt` do usuário, nunca do repositório (veja "KIRK"; nenhuma chave está escrita nesta nota) |
 | `661.PBP` (Adrenaline) | o lado PSP (PSAR pelo KIRK) | vem com o KIRK |
 | rif / act.dat / NPDRM | NpDrm do Vita (HLE) + npdrm do PSP (KIRK) | HLE existente do lado Vita; lado PSP vem com o KIRK |
 
@@ -376,7 +424,7 @@ Riscos e bloqueios:
 
 - **Cifra interna do `pcbc`** bloqueia da fase 3 em diante com o código de boot real até o usuário fornecer o
   `pcbc.bin`. As fases 1-2 não precisam dele.
-- **Chaves do KIRK:** sem a decisão do lead nenhum módulo `~PSP` carrega (fase 3).
+- **Chaves do KIRK:** sem o `keys/kirk.txt` do usuário nenhum módulo `~PSP` carrega (fase 3).
 - **Hardware do GE** no Vita não é documentado; o GE do PSP (PPSSPP/Jpcsp) é o modelo, com o risco de o hardware de
   compatibilidade ser diferente.
 - **Registradores de compatibilidade desconhecidos** (Grab, bancos da mailbox, bits do DMA do LCD): inferidos só do

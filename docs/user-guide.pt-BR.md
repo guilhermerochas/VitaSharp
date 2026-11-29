@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=2277583664794ea0094e1979801000841afd96a5db72be9549873610bddfdfab -->
+<!-- pair: user-guide.md sha256=30da3b5cb3b4a0cbfddff6976eb676fcf08f8bcf5b79cfdc4616fc8fce95fa50 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -68,7 +68,10 @@ Android) não abre o Sistema do Vita antes de elas estarem instaladas e diz o qu
 `os0:kd/pcbc.skprx`, cujo conteúdo só o processador seguro do console decifra. Para rodá-lo, tire do seu próprio
 console o código de boot decifrado (os 0x5CE0 bytes que o SceCompat carrega na janela + 0x600000) e coloque em
 `os0:kd/pcbc.bin` na pasta de dados (`%APPDATA%\VitaSharp\fs\os0\kd\pcbc.bin` no Windows, o mesmo `fs/os0/kd` dentro
-da pasta de dados no Linux e no macOS). O VitaSharp nunca o distribui. Situação e limites: as
+da pasta de dados no Linux e no macOS). O motor criptográfico KIRK do núcleo (que decifra os módulos `~PSP` do PSP)
+precisa das chaves do KIRK, que também não vêm no VitaSharp: coloque-as em `keys/kirk.txt` na pasta de dados (uma
+linha `nome = 32 dígitos hex` por chave: `kirk1` e `kirk7.XX` para a semente XX; `VITASHARP_KIRK_KEYS` aponta outro
+arquivo). Sem elas, o log diz qual chave falta. O VitaSharp não distribui nenhum dos dois. Situação e limites: as
 [notas de compatibilidade PSP](notes/psp-compat.pt-BR.md) e o [roadmap](roadmap.md) (item do núcleo de compatibilidade
 PSP).
 
