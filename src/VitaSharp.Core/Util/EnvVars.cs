@@ -91,11 +91,15 @@ public static class EnvVars
     public const string Astc = "VITASHARP_ASTC";
     /// <summary>Size limit in MB of a title's ASTC transcode disk cache (default 512).</summary>
     public const string AstcCacheMb = "VITASHARP_ASTC_CACHE_MB";
-    /// <summary>Where a BC/PVRTC level missing from the ASTC caches is encoded: =0 (gpu) on the GPU thread (desktop
-    /// default), =wait by the texture transcoder threads while the GPU thread waits (Android default: exact textures),
-    /// =placeholder by the transcoder threads while the texture shows a coarse placeholder and is uploaded again when
-    /// ready (opt-in, not the console's behaviour) (Renderer.Vulkan AstcTranscoder.cs).</summary>
+    /// <summary>Where a BC/PVRTC level missing from the ASTC caches is encoded (only GPUs without BCn transcode):
+    /// =provisional (default) by the texture transcoder threads while the texture shows the same data uncompressed
+    /// (RGBA8) and is uploaded again as ASTC when ready, the GPU thread never waits; =0 (gpu) on the GPU thread, as
+    /// before (A/B); =wait by the transcoder threads while the GPU thread waits; =placeholder by the transcoder threads
+    /// while the texture shows a coarse placeholder (opt-in, not the console's behaviour) (Renderer.Vulkan AstcTranscoder.cs).</summary>
     public const string AstcAsync = "VITASHARP_ASTC_ASYNC";
+    /// <summary>Memory limit in MB of the uncompressed images shown while their ASTC encode runs (provisional mode,
+    /// default 64); over it a texture is encoded on the GPU thread as before (Renderer.Vulkan VulkanRenderer.Astc.cs).</summary>
+    public const string AstcProvisionalMb = "VITASHARP_ASTC_PROVISIONAL_MB";
     /// <summary>Texture transcoder threads of the wait/placeholder modes (default: a quarter of the processors, 1-2).</summary>
     public const string AstcWorkers = "VITASHARP_ASTC_WORKERS";
     /// <summary>=0: in the wait mode the GPU thread only waits for the texture transcoders instead of running their

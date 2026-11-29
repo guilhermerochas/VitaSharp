@@ -45,4 +45,171 @@ public sealed unsafe partial class VulkanRenderer
         AstcTranscoder.Disk.StartPreload(s_astcPreloadBytes);
         Log.Info($"[texcache] BC/PVRTC textures are transcoded to ASTC 4x4; disk cache {AstcTranscoder.Disk.Directory} (limit {s_astcCacheBytes >> 20} MB, {AstcTranscoder.Disk.Bytes >> 20} MB used)");
     }
+
+    // ------------------------------------------------------------------ provisional textures (AstcMode.Provisional)
+
+    /// <summary>VITASHARP_ASTC_PROVISIONAL_MB: memory of the uncompressed (RGBA8) images shown while their ASTC encode
+    /// runs in the background (default 64 MB); a texture that would pass it is encoded on the GPU thread as before.</summary>
+    internal static long AstcProvisionalLimit { get; set; } = (long.TryParse(Environment.GetEnvironmentVariable(EnvVars.AstcProvisionalMb), out long provisionalMb) && provisionalMb >= 0 ? provisionalMb : 64) << 20;
+
+    /// <summary>Source bytes of provisional textures uploaded again as ASTC per frame, at least one texture (the swap
+    /// costs an image and a staging copy on the GPU thread: spread over frames when many encodes finish at once).</summary>
+    internal static long AstcRefineBytesPerFrame { get; set; } = 8L << 20;
+
+    /// <summary>Bytes of the provisional images alive now, textures uploaded provisionally, and the ones encoded on the
+    /// GPU thread instead because the provisional memory or the transcoder queue was full.</summary>
+    private long _astcProvisionalBytes, _texAstcProvisional, _texAstcProvisionalOverBudget, _texAstcProvisionalQueueFull;
+    private long _astcRefineFrame = -1, _astcRefineBytes;
+
+    /// <summary>Tests: the provisional state of the texture at <paramref name="addr"/> (its image format, whether it is
+    /// provisional, the levels pending), null when it is not cached.</summary>
+    internal (Format ImageFormat, bool Provisional, int Pending, ImageView View)? TextureStateAt(uint addr)
+    {
+        foreach ((TexKey key, Texture texture) in _textures)
+        {
+            if (key.Data == addr)
+            {
+                return (texture.ImageFormat, texture.ProvisionalBytes > 0, texture.AstcPending?.Length ?? 0, texture.View);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Host time spent in texture uploads so far (decode, transcode, staging copy) on the GPU thread
+    /// (replay-gpu's frame time report).</summary>
+    public long TextureUploadTicks => _texUploadTicks;
+
+    /// <summary>Tests: bytes of the provisional images alive now.</summary>
+    internal long AstcProvisionalBytes => _astcProvisionalBytes;
+
+    /// <summary>Tests: this device transcodes BC/PVRTC to ASTC (no BCn, ASTC LDR sampled).</summary>
+    internal bool AstcTranscodes => AstcUsable && !_core.TextureCompressionBC;
+
+    /// <summary>Tests: drops the cached textures of <paramref name="addr"/> (as an eviction does), with the GPU idle.</summary>
+    internal void ReleaseTexturesAt(uint addr)
+    {
+        List<TexKey> keys = [];
+        foreach (TexKey key in _textures.Keys)
+        {
+            if (key.Data == addr)
+            {
+                keys.Add(key);
+            }
+        }
+
+        foreach (TexKey key in keys)
+        {
+            ReleaseTexture(key, _textures[key], now: false);
+        }
+    }
+
+    /// <summary>A refine of a provisional texture may run this frame (<see cref="AstcRefineBytesPerFrame"/>).</summary>
+    private bool TakeAstcRefineBudget(uint bytes)
+    {
+        if (_astcRefineFrame != FrameCount)
+        {
+            _astcRefineFrame = FrameCount;
+            _astcRefineBytes = 0;
+        }
+
+        if (_astcRefineBytes > 0 && _astcRefineBytes + bytes > AstcRefineBytesPerFrame)
+        {
+            return false;
+        }
+
+        _astcRefineBytes += bytes;
+        return true;
+    }
+
+    /// <summary>RGBA8 bytes of the levels an upload of the texture writes (what its provisional image holds).</summary>
+    private static long ProvisionalBytesOf(in TexLayout layout, uint baseLevel, uint mips, uint faces)
+    {
+        long bytes = 0;
+        for (uint m = baseLevel; m < mips; m++)
+        {
+            bytes += (long)layout.Levels[(int)m].Width * layout.Levels[(int)m].Height * 4;
+        }
+
+        return bytes * faces;
+    }
+
+    /// <summary>
+    /// Provisional mode, before an ASTC upload: probes every level the upload would transcode (memory, read-ahead,
+    /// disk index; nothing is encoded) and queues the missing ones for the transcoder threads. Returns their keys
+    /// (the texture is then uploaded uncompressed and again once they are settled), or null when the ASTC upload can
+    /// run now, or when the provisional memory or the transcoder queue is full (it then encodes on this thread).
+    /// </summary>
+    private ulong[]? ProbeAstcLevels(GxmTextureDesc gxmTextureDesc, TexFormatInfo info, in TexLayout layout, uint mips, uint faces, uint baseLevel, long provisionalBytes)
+    {
+        if (_astcProvisionalBytes + provisionalBytes > AstcProvisionalLimit)
+        {
+            _texAstcProvisionalOverBudget++;
+            Log.WarnOnce("astc-provisional-full", $"[texcache] the uncompressed textures shown while their ASTC encode runs reached {AstcProvisionalLimit >> 20} MB (VITASHARP_ASTC_PROVISIONAL_MB): the next ones are encoded on the GPU thread until some are done");
+            return null;
+        }
+
+        ulong[]? missing;
+        bool queueFull;
+        AstcTranscoder.BeginProbe();
+        try
+        {
+            for (uint face = 0; face < faces; face++)
+            {
+                for (uint m = baseLevel; m < mips; m++)
+                {
+                    MipLayout mipLayout = layout.Levels[(int)m];
+                    uint baseAddr = gxmTextureDesc.DataAddress + face * layout.FaceStride + mipLayout.Offset;
+                    using Texels probed = TextureDecoder.Decode(gxmTextureDesc, info, baseAddr, mipLayout.Width, mipLayout.Height, mipLayout.RowPitch, SceneYuvProfiles, out _, out _);
+                }
+            }
+        }
+        finally
+        {
+            missing = AstcTranscoder.EndProbe(out queueFull);
+        }
+
+        if (queueFull)
+        {
+            _texAstcProvisionalQueueFull++;
+            Log.WarnOnce("astc-queue-full", $"[texcache] the ASTC transcoder queue holds {AstcTranscoder.QueuedSourceBytes >> 20} MB of levels: further levels are encoded on the GPU thread until it drains");
+        }
+
+        return missing;
+    }
+
+    /// <summary>The texture no longer holds a provisional image (replaced, released or kept for its content).</summary>
+    private void ForgetProvisional(Texture texture)
+    {
+        if (texture.ProvisionalBytes > 0)
+        {
+            _astcProvisionalBytes -= texture.ProvisionalBytes;
+            texture.ProvisionalBytes = 0;
+            Volatile.Write(ref FrameLedger.AstcProvisionalBytesNow, _astcProvisionalBytes);
+        }
+    }
+
+    /// <summary>The texture's image was created in another format than <paramref name="format"/> (a provisional RGBA8
+    /// image whose ASTC levels are ready, or the reverse for new contents): a new image; the old one goes once the
+    /// frames in flight are done with it (never into the content cache when it is provisional).</summary>
+    private void ReplaceTextureImageFormat(Texture texture, Format format, Func<(Image, ImageView, ImageMemoryPool.Allocation)> newImage)
+    {
+        if (texture.ImageFormat == format)
+        {
+            return;
+        }
+
+        if (texture.ImageFormat != Format.Undefined)
+        {
+            ReleaseImage(texture.Image, texture.View, texture.Mem, now: false);
+            ForgetProvisional(texture);
+            (texture.Image, texture.View, texture.Mem) = newImage();
+            BumpTexEpoch(0); // the texture's view changed
+        }
+
+        texture.ImageFormat = format;
+    }
+
+    private string AstcProvisionalReport() => _texAstcProvisional + _texAstcProvisionalOverBudget + _texAstcProvisionalQueueFull == 0 ? ""
+        : $", {_texAstcProvisional} uploads shown uncompressed while their ASTC encode ran ({_astcProvisionalBytes >> 20} MB now, {_texAstcProvisionalOverBudget} encoded on the GPU thread over the {AstcProvisionalLimit >> 20} MB limit, {_texAstcProvisionalQueueFull} with the transcoder queue full)";
 }

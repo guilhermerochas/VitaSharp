@@ -14,7 +14,7 @@ namespace VitaSharp.Tests;
 /// session (filled). Prints the numbers; the assertions are the structural ones (no encode on the GPU thread in the
 /// background mode), not times. Slow: not in the default suite.
 /// </summary>
-[Collection("AstcTranscoder")]
+[Collection("guest")] // AstcTranscoder is process-wide: never beside the renderer tests that transcode (they are in "guest" too)
 [Trait("Category", "Slow")]
 public sealed class AstcBurstBenchmark(ITestOutputHelper output) : IDisposable
 {
