@@ -114,7 +114,7 @@ public sealed class SystemLocationTests
     [Fact]
     public void TheSystemSettingAsksTheHostForItsSource()
     {
-        LocationSpec spec = LocationSpec.Parse("system");
+        var spec = LocationSpec.Parse("system");
         Assert.Equal(LocationSpecKind.System, spec.Kind);
         var made = new FixedLocationSource(new LocationFix(1, 2, 3, 4, 5, 6));
         Assert.Same(made, spec.CreateSource(() => made));
