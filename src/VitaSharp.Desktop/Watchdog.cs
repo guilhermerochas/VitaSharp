@@ -123,6 +123,7 @@ public sealed class Watchdog : IDisposable
 
             // whether Windows still honours the 1 ms timer (it drops it for a minimized or hidden window without the opt-out)
             Log.Info(HostTimerResolution.Line());
+            Log.Info(VitaSharp.Core.Util.FirstChanceExceptions.Line(frames));
 
             _perfAt = now;
             _perfFrames = frames;

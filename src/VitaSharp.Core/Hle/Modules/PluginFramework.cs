@@ -11,7 +11,7 @@ namespace VitaSharp.Core.Hle.Modules;
 /// export and import entries, and data injections into a module (the original bytes kept and written back on release).
 /// The Vita has no such libraries: they are the homebrew environment's, and with the option off (the pure firmware) each
 /// call does nothing, as an import nothing provides. The functions follow the scene framework's published behaviour
-/// (its error codes 0x9001xxxx, the 0x38-byte module information, the newest-module-first search).
+/// (its error codes 0x9001xxxx, the 0x38-byte module information, the oldest-module-first search).
 /// </summary>
 public sealed partial class PluginFramework : HleModule
 {
@@ -82,9 +82,9 @@ public sealed partial class PluginFramework : HleModule
 
     // ------------------------------------------------------------------ modules
 
-    /// <summary>The modules of <paramref name="pid"/> oldest first: a user process's firmware modules the HLE serves
-    /// (<see cref="ShellsOf"/>, preloaded before everything else), then its loaded modules; null for an unknown
-    /// process.</summary>
+    /// <summary>The modules of <paramref name="pid"/> oldest first: a user process's main module (the first one the
+    /// process loaded), then its firmware modules the HLE serves (<see cref="ShellsOf"/>, preloaded with the process),
+    /// then the rest of its loaded modules; null for an unknown process.</summary>
     List<LoadedModule>? ModulesOldestFirst(int pid)
     {
         List<LoadedModule>? modules = KernelSpace.ModulesOf(Emu, pid);
@@ -96,26 +96,22 @@ public sealed partial class PluginFramework : HleModule
         List<LoadedModule> shells = ShellsOf(pid);
         if (shells.Count > 0)
         {
-            modules.InsertRange(0, shells);
+            modules.InsertRange(Math.Min(1, modules.Count), shells);
         }
 
         return modules;
     }
 
-    /// <summary>The modules of <paramref name="pid"/> newest first (the framework walks the firmware's module list from
-    /// its end), or null for an unknown process.</summary>
-    List<LoadedModule>? ModulesNewestFirst(int pid)
-    {
-        List<LoadedModule>? modules = ModulesOldestFirst(pid);
-        modules?.Reverse();
-        return modules;
-    }
-
-    /// <summary>Finds a module by name (first 27 bytes) and/or module NID: no name and any NID is the newest module.</summary>
+    /// <summary>
+    /// Finds a module by name (first 27 bytes) and/or module NID, the oldest match first: no name and any NID is the
+    /// process's oldest module, its main module. The framework walks the module manager's list from its end, and the
+    /// module manager links each module it loads at the head of the process's list (SceKernelModulemgr of FW 3.74; the
+    /// list sceKernelGetModuleList returns is newest first), so the end is the oldest module.
+    /// </summary>
     int FindModule(int pid, string? name, uint nid, out LoadedModule? found)
     {
         found = null;
-        if (ModulesNewestFirst(pid) is not { } modules)
+        if (ModulesOldestFirst(pid) is not { } modules)
         {
             return SceError.INVALID_PID;
         }
@@ -186,7 +182,7 @@ public sealed partial class PluginFramework : HleModule
         return GetModuleInfoByNameNid(pid, namePtr, nid, info);
     }
 
-    /// <summary>Kernel: module information by name in process <paramref name="pid"/> (no name: the newest module).</summary>
+    /// <summary>Kernel: module information by name in process <paramref name="pid"/> (no name: the main module).</summary>
     [Hle(Nid = 0x6E931197, ReturnsValue = true)]
     int GetModuleInfoForKernel(int pid, uint namePtr, uint info)
     {

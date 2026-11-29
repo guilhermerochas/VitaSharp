@@ -114,7 +114,18 @@ public static class DecoderOutputs
             // game: drawing it now would step back in time. Ninja Gaiden Sigma 2 Plus decodes its movie into a ring of three
             // buffers; one picture of one buffer was never sampled, and from then on that buffer always served its previous
             // picture (every third frame of the intro two frames back)
-            Picture? found = list.FirstOrDefault(p => !p.Taken && p.Fits(w, h) && p.Seq > s_lastTaken.GetValueOrDefault((space, p.Width, p.Height)));
+            // a loop, not FirstOrDefault with a lambda: the lambda captured the parameters, so C# allocated its closure at
+            // the method's entry, on every resolve of a texture whose memory changed (God of War's video, 29/11/2026)
+            Picture? found = null;
+            foreach (Picture candidate in list)
+            {
+                if (!candidate.Taken && candidate.Fits(w, h) && candidate.Seq > s_lastTaken.GetValueOrDefault((space, candidate.Width, candidate.Height)))
+                {
+                    found = candidate;
+                    break;
+                }
+            }
+
             if (found != null)
             {
                 // every picture before it was drawn or skipped

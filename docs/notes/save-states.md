@@ -38,6 +38,22 @@ holds it, and blocks that a process that ended left behind are not saved. A load
 same session, then load); otherwise it is refused before anything stops, with the difference in the message. Covered
 by `SaveStateMultiProcessTests` (a synthetic shell and application at the same addresses).
 
+### Kernel setup of another computer
+
+The kernel process (pid 0x10005) and its modules (the user's kernel plugins, the firmware kernel modules shown to
+them) are console state, not an option of the session a state is loaded into: a state saved with "Enable Kernel
+Plugins" on (a phone capture) loads into the running game of a session started with it off, and the other way. Before
+the memory goes back, the load makes the kernel process when the state has its record (kernel.objects) and the system
+none, or ends the system's one when the state has none (`SaveStates.MatchKernelProcess`); after it, the state's kernel
+modules this session lacks are rebuilt from the state's memory as a boot from the state does (`AddStateKernelModules`,
+from the state's `boot` section; a state without it keeps the system's kernel). A kernel module loaded on both sides
+with another set (two different plugin lists) is still refused with the module's name: the check made before anything
+stops (`KernelSnapshot.ModuleDifference`) leaves out only the kernel modules of the side that has no kernel process.
+Ending the session's kernel process also takes its kernel modules out of the object table and of every process's
+module list. context.txt of a capture has the `state setup:` line (build, host system, the option and the kernel
+process with its module count), and report.txt shows it in "Where" as `save state setup:`. Covered by
+`SaveStateKernelSetupTests` and `SessionCaptureTests.Analyzer_reports_the_save_state_setup_of_the_recording`.
+
 ### States of other builds
 
 Each `[GenerateSnapshot]` type writes every field in its own length-prefixed block and its `SaveExtra` data in one

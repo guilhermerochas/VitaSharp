@@ -1104,32 +1104,47 @@ public sealed unsafe partial class CpuCore : IDisposable
         return s->Exit;
     }
 
+    /// <summary>Runs the block's instructions in the interpreter; a data abort stops it at the faulting instruction
+    /// (<see cref="RaiseDataAbort"/>).</summary>
     public static void Interpret(CpuState* s, Block b)
     {
-        DecodedInst[] insts = b.Insts;
-        delegate*<CpuState*, uint, uint, void>[] ptrs = HandlerTable.Pointers;
-        int i = 0;
+        int current = 0;
         try
         {
-            for (; i < insts.Length; i++)
-            {
-                ref DecodedInst d = ref insts[i];
-                if (d.EndsBlock || i == insts.Length - 1)
-                {
-                    s->R[15] = d.Address + d.Size;
-                }
-
-                if ((d.Flags & InstFlags.Conditional) != 0 && !Arm.CondPassed(s, d.Cond))
-                {
-                    continue;
-                }
-
-                ptrs[(int)d.Op](s, d.Raw, d.Address);
-            }
+            InterpretInstructions(s, b.Insts, ref current);
         }
         catch (GuestDataAbortException)
         {
-            RaiseDataAbort(s, b, i);
+            RaiseDataAbort(s, b, current);
+        }
+    }
+
+    /// <summary>
+    /// The per-instruction loop of <see cref="Interpret"/>, kept out of the method with the catch: the state, the
+    /// array and the index of a loop inside a try that its handler reads live in stack slots (every instruction
+    /// reloaded the state pointer and loaded, incremented and stored the index through memory), here they stay in
+    /// registers. The index of the instruction about to run is published through <paramref name="current"/> (one store)
+    /// for the handler. Not inlined: inside the try it would get the stack slots back.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void InterpretInstructions(CpuState* s, DecodedInst[] insts, ref int current)
+    {
+        delegate*<CpuState*, uint, uint, void>[] ptrs = HandlerTable.Pointers;
+        for (int i = 0; i < insts.Length; i++)
+        {
+            ref DecodedInst d = ref insts[i];
+            if (d.EndsBlock || i == insts.Length - 1)
+            {
+                s->R[15] = d.Address + d.Size;
+            }
+
+            if ((d.Flags & InstFlags.Conditional) != 0 && !Arm.CondPassed(s, d.Cond))
+            {
+                continue;
+            }
+
+            current = i;
+            ptrs[(int)d.Op](s, d.Raw, d.Address);
         }
     }
 
@@ -1353,44 +1368,52 @@ public sealed unsafe partial class CpuCore : IDisposable
     }
 
     /// <summary><see cref="Interpret"/> in VFP short-vector mode: the vector-capable VFP instructions run as vectors.</summary>
-    private static void InterpretVector(CpuState* s, Block b)
+    internal static void InterpretVector(CpuState* s, Block b)
     {
         if (!s_vectorModeSeen)
         {
             s_vectorModeSeen = true;
             Util.Log.Info($"VFP short-vector mode in use (FPSCR 0x{s->Fpscr:X8}, block 0x{b.Start:X8})");
         }
-        DecodedInst[] insts = b.Insts;
-        delegate*<CpuState*, uint, uint, void>[] ptrs = HandlerTable.Pointers;
-        int i = 0;
+        int current = 0;
         try
         {
-            for (; i < insts.Length; i++)
-            {
-                ref DecodedInst d = ref insts[i];
-                if (d.EndsBlock || i == insts.Length - 1)
-                {
-                    s->R[15] = d.Address + d.Size;
-                }
-
-                if ((d.Flags & InstFlags.Conditional) != 0 && !Arm.CondPassed(s, d.Cond))
-                {
-                    continue;
-                }
-
-                if ((s->Fpscr & Vfp.FpscrVectorMask) != 0 && Vfp.IsVectorCapable(d.Op, d.Raw))
-                {
-                    Vfp.VectorOp(s, d.Op, d.Raw, d.Address);
-                }
-                else
-                {
-                    ptrs[(int)d.Op](s, d.Raw, d.Address);
-                }
-            }
+            InterpretVectorInstructions(s, b.Insts, ref current);
         }
         catch (GuestDataAbortException)
         {
-            RaiseDataAbort(s, b, i);
+            RaiseDataAbort(s, b, current);
+        }
+    }
+
+    /// <summary>The loop of <see cref="InterpretVector"/> out of the method with the catch (see
+    /// <see cref="InterpretInstructions"/>).</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void InterpretVectorInstructions(CpuState* s, DecodedInst[] insts, ref int current)
+    {
+        delegate*<CpuState*, uint, uint, void>[] ptrs = HandlerTable.Pointers;
+        for (int i = 0; i < insts.Length; i++)
+        {
+            ref DecodedInst d = ref insts[i];
+            if (d.EndsBlock || i == insts.Length - 1)
+            {
+                s->R[15] = d.Address + d.Size;
+            }
+
+            if ((d.Flags & InstFlags.Conditional) != 0 && !Arm.CondPassed(s, d.Cond))
+            {
+                continue;
+            }
+
+            current = i;
+            if ((s->Fpscr & Vfp.FpscrVectorMask) != 0 && Vfp.IsVectorCapable(d.Op, d.Raw))
+            {
+                Vfp.VectorOp(s, d.Op, d.Raw, d.Address);
+            }
+            else
+            {
+                ptrs[(int)d.Op](s, d.Raw, d.Address);
+            }
         }
     }
 

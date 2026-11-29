@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=f07dfcbc75f04bc6fed3d86189b182b6ec53f3ce3a4312b333066835825d0247 -->
+<!-- pair: development.pt-BR.md sha256=6fd033af83f9a35221f2e6b0cb0a5732a4334c18cb002ac394a584245a2fedf0 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -22,6 +22,7 @@ dotnet run --project src/VitaSharp.Desktop -c Release          # opens the launc
 dotnet run --project src/VitaSharp.Desktop -c Release -- run <TITLEID>   # opens a game directly
 dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # quick tests (without the CPU fuzz)
 build/coverage.ps1                                              # test coverage report (HTML + summary; also .sh)
+build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <out>         # the test game headless: fails on a FAIL (also .sh)
 ```
 
 The command line also has `install`, `install-firmware`, `boot-shell`, `test <scenario>` (automatic scenarios in

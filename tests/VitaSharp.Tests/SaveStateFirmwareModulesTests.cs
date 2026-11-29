@@ -121,11 +121,14 @@ public sealed class SaveStateFirmwareModulesTests : IDisposable
 
     /// <summary>
     /// A module other than the firmware's own, loaded after the save, still refuses the state, now before anything
-    /// stops (the game goes on) and naming that module, not the firmware's ones it brought.
+    /// stops (the game goes on) and naming that module, not the firmware's ones it brought. The kernel process exists at
+    /// the save: a state without one is of another kernel setup, and its load ends this session's kernel process with
+    /// its modules (<see cref="SaveStateKernelSetupTests"/>).
     /// </summary>
     [Fact]
     public void AnotherModuleLoadedAfterTheSaveRefusesTheStateBeforeAnythingStops()
     {
+        Assert.NotNull(Kernel);
         SaveStates.Save(_emu, StatePath, timeoutMs: 60_000);
         LoadPlugin("SsFwAfter");
 

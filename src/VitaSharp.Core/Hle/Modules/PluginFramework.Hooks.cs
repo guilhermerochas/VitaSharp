@@ -700,7 +700,7 @@ public sealed partial class PluginFramework
     int HookExport(int pid, uint hookRefOut, uint namePtr, uint libraryNid, uint functionNid, uint hookFunction)
     {
         string? module = namePtr == 0 ? null : GuestMemory.ReadCString(namePtr, MaxNameLength);
-        string target = $"{NidDatabase.NameOf(functionNid)} of library 0x{libraryNid:X8}" + (module != null ? $" (module {module})" : "");
+        string target = $"{NidDatabase.NameOf(functionNid)} of library 0x{libraryNid:X8}" + (module != null ? $" (module {module})" : MainModuleText(pid, ""));
         int result = ExportFunction(pid, namePtr, libraryNid, functionNid, out uint function, out uint exportLibNid);
         if (result != Success)
         {
@@ -718,7 +718,7 @@ public sealed partial class PluginFramework
     {
         string? name = namePtr == 0 ? null : GuestMemory.ReadCString(namePtr, MaxNameLength);
         uint stub = 0;
-        string target = $"{NidDatabase.NameOf(functionNid)} of library 0x{libraryNid:X8}" + (name != null ? $" (import of module {name})" : "");
+        string target = $"{NidDatabase.NameOf(functionNid)} of library 0x{libraryNid:X8}" + (name != null ? $" (import of module {name})" : MainModuleText(pid, "import of "));
         int result = ImportStubOf(pid, name, libraryNid, functionNid, ref stub);
         if (result != Success)
         {
@@ -727,6 +727,18 @@ public sealed partial class PluginFramework
         }
 
         return HookNamed(pid, hookRefOut, stub, hookFunction, 0, 0, "import", target);
+    }
+
+    /// <summary>For the log and the recordings (F8): the module a hook without a module name means, the process's main
+    /// module, by name (" (import of the main module X)"), so a refused hook says which module was searched.</summary>
+    string MainModuleText(int pid, string kind)
+    {
+        if (FindModule(pid, null, IgnoreNid, out LoadedModule? main) != Success || main == null)
+        {
+            return $" ({kind}the main module: none)";
+        }
+
+        return $" ({kind}the main module {main.Name})";
     }
 
     int HookOffset(int pid, uint hookRefOut, int moduleId, int segment, uint offset, bool thumb, uint hookFunction)

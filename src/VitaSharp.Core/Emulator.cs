@@ -157,6 +157,8 @@ public sealed partial class Emulator : IDisposable
     {
         // a session starts: how long its first frame and its first minute take (StartupMeter), from the user's click
         StartupMeter.Current.Begin(EmulationPause.ActiveHostTicks);
+        // the PERF exceptions line counts every managed throw of the process (an exception as control flow on a hot path)
+        FirstChanceExceptions.Install();
         // the "waiting for input" lines name the title in front of this emulator's system
         Input.InputWaitMonitor.Attach(this);
         Options = options;
@@ -2162,11 +2164,11 @@ public sealed partial class Emulator : IDisposable
     private static bool InPluginFolder(string path) => !path.Contains(':', StringComparison.Ordinal);
 
     /// <summary>
-    /// With the option on: the first time (no configuration in the emulator's plugin folder yet), moves the Vita's plugin
-    /// configuration (ux0:tai, else ur0:tai) into the folder unchanged, keeping a copy as config.txt.bak; its lines keep
-    /// the Vita paths, and the plugins stay in ur0:tai / ux0:tai (homebrew checks their files there). A plugin an earlier
-    /// version moved into the folder, whose line was rewritten to its file name, goes back to the Vita path config.txt.bak
-    /// lists for it, and its line too. Nothing is deleted except by moving.
+    /// With the option on: the Vita's plugin configuration (ux0:tai, else ur0:tai) is read where it is and never moved or
+    /// changed, as the plugin loader of a console reads it. What earlier versions changed is put back: their folder next
+    /// to fs moves into ur0:kernel_plugins (<see cref="MoveLegacyPluginFolder"/>), a plugin they moved into the folder goes
+    /// back to its Vita path (<see cref="ReturnMovedPlugins"/>), and the Vita configuration they moved into the folder
+    /// goes back to the Vita (<see cref="ReturnMovedConfiguration"/>).
     /// </summary>
     internal void MigratePluginConfiguration()
     {
@@ -2174,19 +2176,70 @@ public sealed partial class Emulator : IDisposable
         if (File.Exists(PluginFolderConfig))
         {
             ReturnMovedPlugins();
-            return;
+            ReturnMovedConfiguration();
         }
+    }
 
-        string? source = PluginConfig.Paths.Select(p => Vfs.Resolve(p)).FirstOrDefault(h => h != null && File.Exists(h));
-        if (source == null || !PluginConfig.IsValid(File.ReadAllText(source)))
+    /// <summary>
+    /// The Vita configuration an earlier version moved into the emulator's plugin folder (config.txt with its copy
+    /// config.txt.bak, every module line a Vita path) goes back to the Vita when the Vita has no configuration: to
+    /// ux0:tai/config.txt when more of its lines name ux0: than ur0:, else to ur0:tai/config.txt (the plugin loader reads
+    /// either). The copy goes too when it is the same text; the folder, empty, is deleted.
+    /// </summary>
+    private void ReturnMovedConfiguration()
+    {
+        string backup = PluginFolderConfig + ".bak";
+        if (!File.Exists(backup) || PluginConfig.Paths.Any(p => Vfs.Resolve(p) is { } host && File.Exists(host)))
         {
             return;
         }
 
-        Directory.CreateDirectory(KernelPluginsFolder);
-        File.Copy(source, PluginFolderConfig + ".bak", overwrite: true);
-        File.Move(source, PluginFolderConfig);
-        Log.Info($"plugins: moved the plugin configuration to the emulator's plugin folder ({PluginFolderConfig}; a copy is config.txt.bak)");
+        string text = File.ReadAllText(PluginFolderConfig);
+        int ux0 = 0;
+        int ur0 = 0;
+        foreach (string raw in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.Length == 0 || line[0] is '#' or '*')
+            {
+                continue;
+            }
+
+            if (InPluginFolder(line))
+            {
+                // a file of the emulator's folder: the configuration belongs to the folder
+                return;
+            }
+
+            if (line.StartsWith("ux0:", StringComparison.OrdinalIgnoreCase))
+            {
+                ux0++;
+            }
+            else if (line.StartsWith("ur0:", StringComparison.OrdinalIgnoreCase))
+            {
+                ur0++;
+            }
+        }
+
+        string vitaPath = ux0 > ur0 ? "ux0:tai/config.txt" : "ur0:tai/config.txt";
+        if (Vfs.Resolve(vitaPath) is not { } target)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.Move(PluginFolderConfig, target);
+        if (File.ReadAllText(backup) == text)
+        {
+            File.Delete(backup);
+        }
+
+        if (!Directory.EnumerateFileSystemEntries(KernelPluginsFolder).Any())
+        {
+            Directory.Delete(KernelPluginsFolder);
+        }
+
+        Log.Info($"plugins: the plugin configuration an earlier version moved into {KernelPluginsFolder} went back to {vitaPath}");
     }
 
     /// <summary>The folder of earlier versions (<see cref="LegacyKernelPluginsFolder"/>) moves once into ur0:kernel_plugins:

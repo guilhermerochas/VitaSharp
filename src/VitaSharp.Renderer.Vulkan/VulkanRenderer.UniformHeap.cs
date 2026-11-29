@@ -93,8 +93,13 @@ public sealed unsafe partial class VulkanRenderer
 
         uniformChunk.BackendTag = _frameSerial;
         UniformArena.AddRef(uniformChunk);
-        F.Deferred.Add(() => UniformArena.Release(uniformChunk));
+        // the action is cached on the chunk: a lambda here captured the parameter, and C# allocates such a closure at
+        // the method's entry, so every draw paid for it even when its chunk was already held (God of War: ~10 KB per
+        // frame on the GPU worker in gameplay)
+        F.Deferred.Add(uniformChunk.BackendRelease ??= ReleaseAction(uniformChunk));
     }
+
+    private static Action ReleaseAction(UniformChunk uniformChunk) => () => UniformArena.Release(uniformChunk);
 
     /// <summary>Bindings 5-8 (<paramref name="infos"/> 0-3): the draw's split uniform slots, in place in the heap (several
     /// draws may share one), else copied into the upload ring; the dummy buffer where the stage has none.</summary>
