@@ -5189,6 +5189,19 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
+- [ ] [P2][M] SIGSEGV do testhost no Linux com o Mesa lavapipe 22.3.6 (Debian 12, LLVM 15) nas classes
+  `RendererPathsTests` e `CaptureVerifyRenderTests` (só lavapipe; o CI Linux usa um lavapipe mais novo). Achado (29/11/2026,
+  quick4, release d305cc0b, que já tem o fix/ssbo-range1): o `maxStorageBufferRange` NÃO era a causa, o crash continua.
+  `RendererPathsTests.DebugModeCaptureWritesTheTraceTexturesDrawRingAndReplay` sozinho derruba o testhost logo depois do
+  primeiro present (64x64) e da 2ª textura U8 64x64; pilha (gdb anexado ao testhost como root no WSL): thread
+  ".NET TP Worker" criada pelo próprio lavapipe (`start_thread` -> 8 quadros só de `libvulkan_lvp.so`, sem símbolos),
+  falha em `movdqu (%rsi),%xmm0`: a execução de um command buffer na fila do lavapipe lê um ponteiro do host inválido
+  (memória liberada ou mapeamento soltado antes da fila terminar). Não usamos `VK_EXT_external_memory_host` nem push
+  descriptors. Próximo passo: símbolos do Mesa (`mesa-vulkan-drivers-dbgsym` do repositório de debug do Debian) para
+  o nome da função, e conferir o que o teste destrói/desmapeia antes do `vkQueueWaitIdle` (buffers de readback,
+  staging, `vkUnmapMemory`); depois o teste que reproduz isso no SwiftShader com a validação ligada. Roteiro:
+  `<scratchpad>/quick4/wsl-gdb.sh` (testhost sob gdb, `ulimit -c 0`, coredump_filter 0; o dump de crash do WSL vai
+  para `%LOCALAPPDATA%\Temp\wsl-crashes` mesmo assim: apagar).
 - [x] [P1][M] Testes de hooks: interferência de memória compartilhada (23/11/2026, hookfix1/cifix17/hookmem1):
 - [ ] [P1][M] Assassin's Creed III Liberation (PCSE00053) em 2x: textura da parede piscando e imagem embaçada (relato do
   usuário, 23/11/2026; captura `PCSE00053_20261123_134501_tudo`, build 793a9e96, resolução interna 2x por atalho no
