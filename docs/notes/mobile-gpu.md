@@ -115,6 +115,15 @@ the scene goes on:
   and nothing is copied, packed or resampled into it; a scene without renderings still clears with a transfer.
   `VITASHARP_DEPTH_SEED_CLEAR=transfer` restores the transfer clear (A/B); the PERF gpu line ends with
   `depth seeds N cleared in the pass, N cleared by a transfer, N copied, N packed, N resampled`.
+- a display flip that reaches the GPU worker while a rendering of a scene is open (the display queue submits the flip
+  of frame N at its fence, after the game queued the start of scene N+1: Killzone Mercenary 0.2-0.45 per frame on
+  the phone) waits for the end of that scene and then runs in its queue order. On the Vita the flip only changes
+  what the display reads and the scene is rendered whole; here a present ends the frame (rendering ended, command
+  buffer submitted), so it used to split the scene: a 960x544 4X F16x4 scene stored and loaded back its samples and
+  its depth (~50 MB per split). A present of the open scene's own colour surface still runs at once; held presents
+  also run before sceGxmFinish, before a process ends and after 33 ms on an idle worker. GPU dumps number a present
+  when the worker took it. `VITASHARP_PRESENT_IN_SCENE=break` restores the split (A/B); the PERF gpu line counts
+  `presents held to the scene's end N, presents splitting a scene N`.
 
 Since feat/mobile-renderer desktop GPUs defer their single-sampled renderings the same way (still storing depth), so
 uploads and copies that do not read the scene are recorded before the rendering instead of ending it

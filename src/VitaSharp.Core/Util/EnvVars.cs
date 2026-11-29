@@ -581,6 +581,10 @@ public static class EnvVars
     /// scene (5ce57aa6). Default: the flip keeps its queue position, and the worker runs it early only while it holds a
     /// scene for a sync object (that scene waits for the flip).</summary>
     public const string DisplayFlipOrder = "VITASHARP_DISPLAY_FLIP_ORDER";
+    /// <summary>break (A/B): a display flip that reaches the GPU worker while a rendering of a scene is open ends that
+    /// rendering at once (the old split: on a tile-based GPU the scene's samples and depth are stored and loaded back).
+    /// Default: it waits for the end of the scene and runs in its queue order (VulkanRenderer.DeferredPresent.cs).</summary>
+    public const string PresentInScene = "VITASHARP_PRESENT_IN_SCENE";
     /// <summary>1 (A/B): sceGxmDisplayQueueAddEntry keeps at most displayQueueMaxPendingCount entries queued or flipping.</summary>
     public const string DisplayQueueStrict = "VITASHARP_DISPLAY_QUEUE_STRICT";
     /// <summary>0: sceDisplaySetFrameBuf in IMMEDIATE mode no longer flips at most once per vblank (by default a second

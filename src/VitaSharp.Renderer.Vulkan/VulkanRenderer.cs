@@ -787,6 +787,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         switch (command)
         {
             case ProcessEndedCommand pe:
+                RunDeferredPresents(); // in queue order: before what the process leaves goes
                 EndProcessScene(pe);
                 DropEndedProcess(pe);
                 break;
@@ -800,6 +801,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 EndScene(e);
                 break;
             case FinishCommand:
+                RunDeferredPresents(); // everything submitted before sceGxmFinish completes with it
                 Finish();
                 break;
             case MidSceneFlushCommand:
@@ -814,9 +816,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
                 break;
             case PresentCommand p:
-                _presentCmd = p;
-                Present(p.Frame);
-                _presentCmd = null;
+                ExecutePresent(p); // VulkanRenderer.DeferredPresent.cs: held while it would split the open scene
                 break;
             case CallbackCommand cb:
                 if (cb.WriteSize > 0 && !cb.Deferred)
@@ -826,6 +826,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
                 break;
         }
+
+        RunDeferredPresentsAfter(command);
     }
 
     // =================================================================== render targets
@@ -2126,7 +2128,9 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
     private RenderTarget? _cpuFramebuffer;
     private long _presentCount;
-    public long PresentCount => _presentCount;
+    /// <summary>The presents received, the ones held until their scene ends included (VulkanRenderer.DeferredPresent.cs):
+    /// a GPU dump numbers a present when the worker took it.</summary>
+    public long PresentCount => _presentCount + _deferredPresents.Count;
 
     private void Present(DisplayFrame frame)
     {

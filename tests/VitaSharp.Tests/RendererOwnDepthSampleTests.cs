@@ -57,6 +57,22 @@ public sealed class RendererOwnDepthSampleTests(GuestMemoryFixture fx)
         Assert.Equal((hoisted ? 0L : 1L, 0L), (breaks, untouchedBreaks));
     }
 
+    /// <summary>
+    /// The same scene with the display's present of another framebuffer arriving between its two sampling draws (the
+    /// flip of the previous frame, VulkanRenderer.DeferredPresent.cs): the present waits for the scene's end, so the
+    /// samples still see scene 1's depth and the rendering is neither split by the present nor by the samples.
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [InlineData((ushort)2, "+TileBased", null)]
+    [InlineData((ushort)2, null, "mali")]
+    public void SamplingItsOwnDepthWithAPresentInsideTheScene(ushort multisample, string? gpuQuirks, string? gpuProfile)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        (byte[] image, long breaks) = Run("owndepth-present", multisample, gpuQuirks, gpuProfile, deferred: true, drawOver: true, presentInside: true);
+        Assert.True(image.All(value => Math.Abs(value - 159) <= 2), $"the sampling draw saw depth {image[0]}, not scene 1's (159)");
+        Assert.Equal(0L, breaks);
+    }
+
     /// <summary>The PERF gpu line (and so the F8 report) gives the tile traffic per presented frame.</summary>
     [Fact]
     public void PerfLineGivesTheTileTrafficPerPresentedFrame()
@@ -68,7 +84,7 @@ public sealed class RendererOwnDepthSampleTests(GuestMemoryFixture fx)
     }
 
     /// <summary>The presented frame (R per pixel) and the mid-scene breaks of the sampling scene's kind.</summary>
-    private (byte[] Image, long Breaks) Run(string tag, ushort multisample, string? gpuQuirks, string? gpuProfile, bool deferred, bool drawOver)
+    private (byte[] Image, long Breaks) Run(string tag, ushort multisample, string? gpuQuirks, string? gpuProfile, bool deferred, bool drawOver, bool presentInside = false)
     {
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-owndepth-" + Guid.NewGuid().ToString("N"));
         try
@@ -94,7 +110,7 @@ public sealed class RendererOwnDepthSampleTests(GuestMemoryFixture fx)
                     RendererTextureTests.Workload workload = new(harness, multisample, 0, scaleMode: 1);
                     try
                     {
-                        RenderScenes(harness, workload, multisample, drawOver);
+                        RenderScenes(harness, workload, multisample, drawOver, presentInside);
                         harness.Emu.Gpu.WaitIdle();
                     }
                     finally
@@ -107,7 +123,7 @@ public sealed class RendererOwnDepthSampleTests(GuestMemoryFixture fx)
                     harness.Emu.Gpu.WaitIdle();
                     harness.Emu.Gpu.Backend = null;
                     var reasons = (Dictionary<string, long>)typeof(VulkanRenderer).GetField("_breakReasons", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!;
-                    breaks = reasons.GetValueOrDefault("UnpackedDepthTexture");
+                    breaks = reasons.GetValueOrDefault("UnpackedDepthTexture") + reasons.GetValueOrDefault("Present");
                     long scenes = (long)typeof(VulkanRenderer).GetField("_statMsScenes", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!;
                     renderer.Dispose();
                     Assert.True(deferredByDevice == deferred, $"the case expects renderings {(deferred ? "recorded first (tile-based or render passes)" : "begun directly")}, the device {(deferredByDevice ? "records them first" : "begins them directly")}");
@@ -144,7 +160,7 @@ public sealed class RendererOwnDepthSampleTests(GuestMemoryFixture fx)
         }
     }
 
-    private static void RenderScenes(HleHarness harness, RendererTextureTests.Workload workload, ushort multisample, bool drawOver)
+    private static void RenderScenes(HleHarness harness, RendererTextureTests.Workload workload, ushort multisample, bool drawOver, bool presentInside)
     {
         Gxm gxm = harness.Module<Gxm>();
         // the depth surface is sample-sized: 2x2 samples per pixel (4X), two samples one above the other (2X)
@@ -175,6 +191,13 @@ public sealed class RendererOwnDepthSampleTests(GuestMemoryFixture fx)
         }
 
         Draw(gxm, workload, far, depthTexture);
+        if (presentInside)
+        {
+            // the flip of the previous frame: another framebuffer
+            uint previous = harness.Alloc(W * H * 4);
+            harness.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(previous, W, W, H, DisplayPixelFormat.A8B8G8R8) });
+        }
+
         Draw(gxm, workload, far, depthTexture);
         Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
         harness.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(workload.Data, W, W, H, DisplayPixelFormat.A8B8G8R8) });
