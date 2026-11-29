@@ -43,7 +43,7 @@ public sealed unsafe partial class VulkanRenderer
         uint nb = ShaderGenerator.NanDraws ? 5u : 4u;
         // 5/6 vertex, 7/8 fragment: the split uniform slots (large bound buffers read from slices of their own, often one
         // copy shared by the draws of a scene; Hle/Modules/Gxm.CopySplit), dynamic like 0/1
-        if (ShaderGenerator.SplitUniformSlots)
+        if (_generatorOptions.SplitUniformSlots)
         {
             for (int k = 0; k < 4; k++)
             {
@@ -348,7 +348,7 @@ public sealed unsafe partial class VulkanRenderer
         try
         {
             long tg = System.Diagnostics.Stopwatch.GetTimestamp();
-            gen = ShaderGenerator.Generate(program, hints);
+            gen = ShaderGenerator.Generate(program, hints, _generatorOptions);
             long tc = System.Diagnostics.Stopwatch.GetTimestamp();
             FrameLedger.Add(background ? FrameLedger.Cat.BgShader : FrameLedger.Cat.ShaderTranslate, tc - tg);
             byte[]? spv = _compiler.Compile(gen.Glsl, gen.IsVertex, out string? err);
@@ -2217,7 +2217,7 @@ public sealed unsafe partial class VulkanRenderer
 
         try
         {
-            string glsl = !string.IsNullOrEmpty(gen?.Glsl) ? gen!.Glsl : ShaderGenerator.Generate(program, hints()).Glsl;
+            string glsl = !string.IsNullOrEmpty(gen?.Glsl) ? gen!.Glsl : ShaderGenerator.Generate(program, hints(), _generatorOptions).Glsl;
             File.WriteAllText(Path.Combine(dir, $"{program.Hash:x16}_{hintKey:x16}.{(program.IsVertex ? "vert" : "frag")}"), glsl);
         }
         catch (Exception e)

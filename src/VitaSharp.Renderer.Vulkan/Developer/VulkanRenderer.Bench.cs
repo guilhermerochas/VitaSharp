@@ -160,7 +160,7 @@ public sealed unsafe partial class VulkanRenderer
         string ext = program.IsVertex ? "vert" : "frag";
         if (GpuBenchState.FragmentDiscard && !program.IsVertex)
         {
-            var g = ShaderGenerator.Generate(program, hints(d, colorFormat));
+            var g = ShaderGenerator.Generate(program, hints(d, colorFormat), _generatorOptions);
             var code = _compiler.Compile("#version 450\nvoid main() { discard; }\n", false, out var derr) ?? throw new InvalidOperationException($"discard shader: {derr}");
             return _devShaders[key] = new ModuleEntry(CreateShaderModule(code), g);
         }
@@ -186,7 +186,7 @@ public sealed unsafe partial class VulkanRenderer
             return null;
         }
         // the translator's interface data (bindings, outputs) stays; only the code changes
-        var gen = ShaderGenerator.Generate(program, hints(d, colorFormat));
+        var gen = ShaderGenerator.Generate(program, hints(d, colorFormat), _generatorOptions);
         byte[]? spv;
         string? err = null;
         if (file.EndsWith(".spv", StringComparison.Ordinal))
