@@ -25,6 +25,7 @@ each area can be run again, the live input values can be watched and the results
 | `files` | `sceIo` mkdir, 64 KB write / read back, `getstat` size / type / time, `lseek` set / end / cur, append, `dopen` / `dread`, rename, remove, rmdir, missing file error; `app0:` reads (and that it is read-only); `savedata0:` write / read, save slot create / get param; save data removal as apputil 3.74 (an empty list or a bad item — `sce_sys`, a `savedata0:` prefix, `..` — refused with nothing removed, valid items removed with a missing path accepted, the empty path empties `savedata0:` but keeps its root, `sce_sys` and the slot params); the system save data dialog |
 | `threads` | thread create / start / exit status, mutex (two threads, try-lock, recursive), lightweight mutex, semaphores (producer / consumer, poll, info, wait timeout), event flags (AND wait, OR + clear poll, set / clear), message pipe (32 messages in order, empty try-receive; a pipe of size 0 without a buffer: a Try send alone moves nothing, a send goes straight to a waiting receiver, a polling and a blocking receive take a waiting sender's data in order), condition variable, a higher-priority thread making only trophy service calls (IPC) ends after the thread that started it recorded the start, `sceKernelDelayThread` 1 / 10 / 100 ms (never returning early; the lateness is reported, as it depends on how busy the machine is), RTC against the process clock, monotonic process time; a mixer round deadline (an output thread sleeps 11 ms and signals a mixer through a semaphore polled with 500 us waits, as pthread-embedded does; each round hands four jobs of VFP short-vector code to worker threads: every round, the first included, ends within the 11 ms in guest time, and the vector results show the vector length applied); wake-up latency in guest time (a semaphore signal to the waiting thread running again, with a plain wait and with 500 us polling waits, and the lateness of 500 / 1000 us delays: p50 / p99 / max, p99 within 1 ms); four 1 ms delays in a row (the 1 ms sleeps of a pthread-embedded mixer round): never shorter than 4 ms, median within 4.4 ms (a host timer half a millisecond late made it 4.5-4.6 ms) |
 | `system` | RTC local time, tick, resolution, leap years, days in month, day of week, tick round trip; system parameters (language, enter button, date / time format, time zone, daylight savings, user name length); battery and clocks; the power callbacks (notified at once on registration with only the bits a game may see, ScePower's errors for a second registration, a UID that is not a callback and an unregistered one); display refresh rate and 30 vblanks (in the console's clocks: every wait on a new vblank, some wait on the very next one (up to 300 waits when the machine is busy), the process time matching the vblanks seen, read as unpreempted pairs; how many waits came late is reported); free memory and model; network module, `sceNetCtl` state (no traffic); the registry syscalls (`sceRegMgrGetRegVersion`, the callback calls, the reset / backup / restore `sceRegMgrResetRegistryLv`, `sceRegMgrDbBackup`, `sceRegMgrDbRestore`) refused to a game (0x80010058); the system shader compiler (`sceSysmoduleLoadModule` 0x3E) refused to a game (0xC05A1000); the SceAppMgr calls kept for system programs refused to the app (`sceAppMgrSuspendUntilActivated`, `sceAppMgrEnableCoredumpForTest`); the MagicGate video and Marlin syscalls (SceMgVideo, SceMarlinHci: open and release, mutex lock and unlock, key kind, key object, state) refused to a game (0x80010058); message dialog; IME dialog |
+| `kplugin` | the test game's own kernel module and user plugins (see [Plugins](#plugins)) listed in a plugin configuration, read back through their exports: syscalls into the kernel module with four arguments and a result, a refused size, a user string copied in and out, a user buffer read and a NULL one refused; which configuration was read (ur0:tai or ux0:tai, by the path the module manager keeps); the caller's process and title ID as the kernel sees them; the `*KERNEL` modules started in file order, a module whose module_start fails and one that asks not to stay both unloaded, a module importing a library nobody exports never started, a missing and a corrupt file skipped without stopping the boot; a kernel memory block, a kernel thread's exit status and a resident kernel worker thread; a hook on a kernel module's export and on its import, code written over with the text-domain copy and the caches flushed, data injected and released; the `*ALL` plugin and the plugin of the title's section loaded into the process (in its module list, after the kernel modules), the plugin of another title's section not, no kernel module in the process's list; a user plugin's syscall from its module_start, its lookup of the main module, its hook on the main module's import and on another plugin's export. With the plugins expected off, the same calls must find nothing: no answer, no hook, no plugin module in the process |
 | `perf` | a heavy GXM scene (about 6000 depth-tested rotating triangles, four full-screen alpha layers, text) with an fps / frame-time counter: average fps (OK at 29 or more), worst frame, frames over 34 ms. 5 s in the automatic run, where they are only measured (SKIP with the value: an emulator's frame rate depends on the host and its load) and the check is that the scene renders; 60 s from the menu, which passes or fails them |
 
 Not covered (recorded as SKIP): cube textures. Sampling one needs a fragment program with a `samplerCUBE`, and the
@@ -117,6 +118,62 @@ VitaSDK runs inside WSL 2 (Debian or Ubuntu; `wsl --install -d Debian`). Inside 
   session: the window closes, a headless run stops well before its `--seconds` and the log has `VSTEST exit after the
   run` followed by `the game exited (0x0)`. A run that keeps going until `--seconds` is the regression.
 
+## Plugins
+
+The `kplugin` area tests a system's plugin loading with the test game's own modules, built with the app and packed
+into the VPK (`app0:plugins/`). Everything is VitaSDK code of this folder (`plugins/`); no third-party module is
+used.
+
+| File | Kind | What it does |
+| --- | --- | --- |
+| `testkmod.skprx` | kernel module | keeps the record of the boot (its module_start, a kernel memory block, a thread started with two arguments, a resident worker thread, the module_start of the modules after it); exports `VsTestKmod` (syscalls the app and the user plugins call) and `VsTestKmodForKernel` |
+| `testkorder.skprx` | kernel module | listed last in `*KERNEL`: records its start, hooks `testkmod`'s export `vstk_kadd` and `testkmod`'s import of `strnlen` (plugin framework calls) |
+| `testkfail.skprx` | kernel module | records its start and returns `SCE_KERNEL_START_FAILED`: must be unloaded |
+| `testknores.skprx` | kernel module | records its start and returns `SCE_KERNEL_START_NO_RESIDENT`: must be unloaded |
+| `testkorphan.skprx` | kernel module | imports a library no module exports: must never start |
+| `testkcorrupt.skprx` | not a module | a text file the configuration names: must be skipped |
+| `testumod_all.suprx` | user plugin, `*ALL` | exports `VsTestUmodAll`; records its start through a syscall |
+| `testumod.suprx` | user plugin, `*VSTEST001` | calls `testkmod` from module_start, looks up the main module, hooks the main module's import of `sceClibStrnlen` and `testumod_all`'s export; exports `VsTestUmod` |
+| `testumod_other.suprx` | user plugin, `*NPXS19999` | another title's plugin: must never be in the test game |
+
+The configuration (`plugins/setup_plugins.sh` or `.ps1` writes it) lists, in `*KERNEL`, `testkmod`, a missing
+module, `testkcorrupt`, `testkorphan`, `testkfail`, `testknores` and `testkorder`. The app imports the plugins'
+libraries weak, so it starts without them, and reads what to expect from `ux0:data/VSTEST/kplugin_expect.txt`:
+`on ur0`, `on ux0` (loaded from that configuration) or `off` (nothing loaded); without the file the area is SKIP.
+
+```sh
+plugins/setup_plugins.sh <scratch folder> ur0 on     # ur0:tai/config.txt, the plugins expected loaded
+plugins/setup_plugins.sh <scratch folder> ux0 on     # ux0:tai/config.txt
+plugins/setup_plugins.sh <scratch folder> both on    # both: ux0:tai is the one read
+plugins/setup_plugins.sh <scratch folder> ux0 off    # a configuration, the plugins expected not loaded
+echo kplugin > <scratch folder>/fs/ux0/data/VSTEST/only_areas     # optional: run only this area
+VitaSharp.Desktop run build/VitaSharpTest.vpk --reinstall --data=<scratch folder> --seconds=30 --kernel-plugins=on     --log=<log file>
+```
+
+On VitaSharp the plugins load only with the option "Enable Kernel Plugins" (`--kernel-plugins=on`); `off` is the
+expectation with the option off. Both mismatches fail the area: plugins expected but the option off fails every
+"loaded" check, and the option on with `off` expected fails every "nothing loaded" check. A run on a real PS Vita
+needs the modules copied to `ur0:tai` (`app0:plugins/` has them after the install), the configuration written and a
+reboot: kernel modules load only at boot. `config_source` reads the module's path with the FW 3.60 NID of
+`ksceKernelGetModuleInfo` (imported weak), so on firmware 3.65 and later it fails there.
+
+The five configurations that cover the area, each in a fresh scratch folder (`setup_plugins` arguments, then the
+option); every one must end with all `kplugin` cases OK:
+
+| Configuration | `setup_plugins` | `--kernel-plugins` | What it checks |
+| --- | --- | --- | --- |
+| off, ur0 | `ur0 off` | `off` | the pure firmware: a configuration and nothing loaded |
+| off, both | `both off` | `off` | the same with both configurations |
+| on, ur0 | `ur0 on` | `on` | every loaded case, read from `ur0:tai` |
+| on, ux0 | `ux0 on` | `on` | the same from `ux0:tai` |
+| on, both | `both on` | `on` | `ux0:tai` wins over `ur0:tai` (`config_source`) |
+
+After each run the configuration files must still be where `setup_plugins` wrote them, unchanged: the plugin loader
+only reads them.
+
+- **Only some areas**: with a file `ux0:data/VSTEST/only_areas` (the area names, e.g. `kplugin files`) the automatic
+  run runs only those areas.
+
 ## Folder layout
 
 ```
@@ -125,9 +182,12 @@ src/                  the app (C11, VitaSDK)
   app.c, app.h        pad, progress frames, result lists, dialog loop, test entry points
   gfx.c, gfx.h        raw sceGxm renderer: display, shader patcher, offscreen targets + readback, rectangles, text
   results.c, .h       results table, log lines, results.txt
-  test_*.c            one file per area (graphics, input, audio, video, files, threads, system, perf)
+  test_*.c            one file per area (graphics, input, audio, video, files, threads, system, perf, kplugin)
   savedata_dialog.h   sceSaveDataDialog declarations (VitaSDK has the stubs but no header)
   shaders.S           embeds the precompiled shaders
+plugins/              the test game's kernel module and user plugins ([Plugins](#plugins)): testkmod.c,
+                      testkaux.c, testumod.c, an exports yml per module, vstest_plugins.h (shared with the
+                      app), plugin_framework.h + plugin_stubs.yml (plugin framework imports), setup_plugins.sh / .ps1
 stubs/firmware_stubs.yml  import stubs by NID for firmware libraries VitaSDK has none for (built by the Makefile
                       with vita-libs-gen into build/stubs)
 third_party/

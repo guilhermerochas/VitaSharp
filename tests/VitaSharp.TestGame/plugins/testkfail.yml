@@ -1,0 +1,10 @@
+# testkfail.skprx (testkaux.c built with VSTK_KIND=VSTK_ID_FAIL): no library of its own.
+VsTestKFail:
+  attributes: 0
+  nid: 0x7E570021
+  version:
+    major: 1
+    minor: 1
+  main:
+    start: module_start
+    stop: module_stop

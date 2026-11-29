@@ -141,6 +141,108 @@ public static partial class SaveStates
         Log.Info($"Boot from a save state: {path}: {processes.Count} processes, {modules} modules rebuilt from its memory in {sw.ElapsedMilliseconds} ms (no file of the program read); loading the state");
     }
 
+    /// <summary>
+    /// The kernel process of a running system made like the state's, before a load puts the state's memory back: the
+    /// kernel and its modules (the firmware kernel modules, the user's kernel plugins) are part of the console the state
+    /// holds, not of the session's options. A state saved with the option "Enable Kernel Plugins" on (an Android
+    /// capture of God of War Collection) has a kernel process (pid <see cref="Kernel.KernelSpace.KernelPid"/>) that a session
+    /// started with it off does not have, and the load was refused ("the process record 0x10005 differs"); the other
+    /// way, the session's kernel (and its modules) was not in the state ("loaded in this session after the state was
+    /// saved"). Here the kernel process is created when the state has its record and the system has none, and ended,
+    /// with its modules, when the state has none (its threads stop with it); the state's kernel modules themselves
+    /// follow the memory (<see cref="AddStateKernelModules"/>, from the boot image: a state without one, of an earlier
+    /// build, rebuilds none). Returns the state's boot image (null without one).
+    /// </summary>
+    private static StateBootImage? MatchKernelProcess(Emulator emu, List<(string Name, byte[] Data)> sections)
+    {
+        if (sections.FirstOrDefault(s => s.Name == ObjectsSection).Data is not { } objects)
+        {
+            return null;
+        }
+
+        bool savedKernel = KernelSnapshot.HasProcessRecord(objects, Kernel.KernelSpace.KernelPid);
+        Emulator? kernel = emu.Vita.KernelProcess;
+        if (savedKernel && kernel == null)
+        {
+            emu.Vita.KernelProcessFor(emu);
+            Log.Info("Load state: the state has a kernel process and this session none: made here, its modules come from the state");
+        }
+        else if (!savedKernel && kernel != null)
+        {
+            // its modules go with it: their records leave the kernel's object table and every process's module list
+            foreach (Emulator process in emu.Vita.ProcessesAndKernel)
+            {
+                foreach (LoadedModule module in process.Kernel.Modules.Values)
+                {
+                    if (module.IsKernel)
+                    {
+                        process.Kernel.Modules.TryRemove(module.Uid, out _);
+                        process.Kernel.Objects.Remove(module.Uid);
+                    }
+                }
+            }
+
+            emu.Vita.EndKernelProcess();
+            Log.Info("Load state: the state has no kernel process and this session one: it ended with its modules");
+        }
+
+        return StateBoot(sections);
+    }
+
+    /// <summary>The state's boot image (its <c>boot</c> section), null for a state of a build before it.</summary>
+    private static StateBootImage? StateBoot(List<(string Name, byte[] Data)> sections)
+    {
+        byte[]? boot = sections.FirstOrDefault(s => s.Name == BootSection).Data;
+        return boot == null ? null : StateBootImage.Read(boot);
+    }
+
+    /// <summary>The kernel modules of the state (<paramref name="image"/>) that the running system's kernel process
+    /// does not have, rebuilt from the state's memory (already put back) as <see cref="BootFromState"/> does, so that
+    /// the load finds them; the firmware kernel modules among them are adopted by the kernel's firmware module
+    /// list.</summary>
+    private static void AddStateKernelModules(Emulator emu, StateBootImage? image)
+    {
+        if (image == null || emu.Vita.KernelProcess is not { } kernel)
+        {
+            return;
+        }
+
+        var shells = new List<LoadedModule>();
+        int added = 0;
+        foreach (StateBootImage.ModuleEntry entry in image.Modules)
+        {
+            if (!entry.Kernel)
+            {
+                continue;
+            }
+
+            uint segment0 = entry.Segments.TryGetValue(0, out SegmentInfo saved) ? saved.Address : 0;
+            bool loaded = kernel.Kernel.Modules.Values.Any(module => module.Path == entry.Path
+                && (module.Segments.TryGetValue(0, out SegmentInfo here) ? here.Address : 0) == segment0);
+            if (loaded)
+            {
+                continue;
+            }
+
+            LoadedModule module = kernel.AddModuleFromState(entry);
+            added++;
+            if (entry.FirmwareShell)
+            {
+                shells.Add(module);
+            }
+        }
+
+        if (shells.Count > 0)
+        {
+            kernel.FirmwareKernel.AdoptFromState(shells);
+        }
+
+        if (added > 0)
+        {
+            Log.Info($"Load state: {added} kernel modules rebuilt from the state's memory ({shells.Count} of the firmware)");
+        }
+    }
+
     /// <summary>A process of the state besides the first: its ids, its state at the save and its boot image.</summary>
     private sealed record SavedProcess(int Pid, int AppId, string TitleId, bool Suspended, bool Foreground, StateBootImage Image);
 

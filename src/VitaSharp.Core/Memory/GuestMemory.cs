@@ -16,6 +16,9 @@ public enum MemoryRegion
     Kernel,
     /// <summary>A fixed range outside the three allocator regions (<see cref="GuestMemory.MapFixed"/>: tests and tools).</summary>
     Fixed,
+    /// <summary>A mirror block (<see cref="GuestMemory.AllocMirror"/>): a second view of a CDRAM or kernel block's
+    /// memory in the alias window, shared by every address space.</summary>
+    Mirror,
 }
 
 /// <summary>
@@ -103,6 +106,10 @@ public sealed unsafe partial class GuestMemory : IDisposable
 
     private readonly object _lock = new();
     private readonly nint _kernelMemory, _cdramMemory;
+
+    // Windows: the alias window's backing where no mirror is (a SEC_RESERVE section as large as the window), see
+    // HostVirtualMemory.MapAliasPiece; 0 elsewhere (fresh anonymous pages back it)
+    private readonly nint _aliasBacking;
     private readonly Dictionary<uint, Block> _shared = new();   // CDRAM and kernel blocks (in every space)
     private readonly SortedList<uint, uint> _freeUser = new();   // start -> size: ranges no space uses
     private readonly SortedList<uint, uint> _freeCdram = new();
@@ -141,7 +148,12 @@ public sealed unsafe partial class GuestMemory : IDisposable
         {
             _kernelMemory = HostVirtualMemory.CreateSharedMemory(KernelEnd - KernelStart, "kernel");
             _cdramMemory = HostVirtualMemory.CreateSharedMemory(CdramEnd - CdramStart, "cdram");
-            separate = _kernelMemory != 0 && _cdramMemory != 0;
+            if (OperatingSystem.IsWindows())
+            {
+                _aliasBacking = HostVirtualMemory.CreateSharedMemory(MirrorEnd - MirrorStart, "alias");
+            }
+
+            separate = _kernelMemory != 0 && _cdramMemory != 0 && (_aliasBacking != 0 || !OperatingSystem.IsWindows());
         }
         AddressSpace? primary = separate ? NewSpace(true) : null;
         if (primary == null)
@@ -186,6 +198,8 @@ public sealed unsafe partial class GuestMemory : IDisposable
             [
                 new((nuint)MappedTableOffset, (nuint)LowAliasBytes, lowMemory),
                 new((nuint)(MappedTableOffset + KernelStart), KernelEnd - KernelStart, _kernelMemory),
+                new((nuint)(MappedTableOffset + MirrorStart), MirrorKernelStart - MirrorStart, 0),
+                new((nuint)(MappedTableOffset + MirrorKernelStart), MirrorEnd - MirrorKernelStart, 0),
                 new((nuint)(MappedTableOffset + CdramStart), CdramEnd - CdramStart, _cdramMemory),
                 new(unchecked((nuint)(MappedTableOffset + 0x1_0000_0000)), (nuint)LowAliasBytes, lowMemory),
             ];
@@ -213,6 +227,11 @@ public sealed unsafe partial class GuestMemory : IDisposable
         TopWraps = lowMemory != 0 && (_spaces.Count == 0 || TopWraps);
         Cpu.Native.HostFaultAborts.AddWindow(@base); // the host fault handler checks this window (Linux, Android)
         CopySharedMapping(space);
+        if (views)
+        {
+            MapWindowInto(space);
+        }
+
         _spaces.Add(space);
         _spaceSnapshot = _spaces.ToArray();
         return space;
@@ -510,7 +529,7 @@ public sealed unsafe partial class GuestMemory : IDisposable
         _ => _freeUser,
     };
 
-    private static bool IsSharedRegion(MemoryRegion r) => r is MemoryRegion.Cdram or MemoryRegion.Kernel;
+    private static bool IsSharedRegion(MemoryRegion r) => r is MemoryRegion.Cdram or MemoryRegion.Kernel or MemoryRegion.Mirror;
 
     /// <summary>Allocates in <paramref name="region"/>: user memory in the calling thread's address space (a range no
     /// other space uses either), CDRAM and kernel memory in all of them.</summary>
@@ -796,10 +815,22 @@ public sealed unsafe partial class GuestMemory : IDisposable
     {
         lock (_lock)
         {
+            if (b.Region == MemoryRegion.Mirror)
+            {
+                FreeMirror(b);
+                return;
+            }
+
             bool shared = b.Space == null;
             if (shared ? !_shared.Remove(b.Address) : !b.Space!._blocks.Remove(b.Address))
             {
                 return;
+            }
+
+            if (shared)
+            {
+                UnmapMirrorsOver(b.Address, b.Size);
+                ForgetUnmapped(b.Address, b.Size);
             }
 
             CommittedBytes -= b.Size;
@@ -1196,7 +1227,8 @@ public sealed unsafe partial class GuestMemory : IDisposable
         }
     }
 
-    private static bool InSharedRegion(uint addr) => addr - KernelStart < KernelEnd - KernelStart || addr - CdramStart < CdramEnd - CdramStart;
+    private static bool InSharedRegion(uint addr) => addr - KernelStart < KernelEnd - KernelStart || addr - CdramStart < CdramEnd - CdramStart
+        || addr - MirrorStart < MirrorEnd - MirrorStart;
 
     /// <summary>True for CDRAM and kernel addresses: the same memory in every address space.</summary>
     public static bool IsSharedAddress(uint addr) => InSharedRegion(addr);
@@ -1226,6 +1258,7 @@ public sealed unsafe partial class GuestMemory : IDisposable
 
         lock (_lock)
         {
+            UnmapAllMirrors();
             foreach (AddressSpace addressSpace in _spaces)
             {
                 HostVirtualMemory.ReleaseWithViews(addressSpace._parts);
@@ -1238,6 +1271,7 @@ public sealed unsafe partial class GuestMemory : IDisposable
         }
         HostVirtualMemory.ReleaseSharedMemory(_kernelMemory);
         HostVirtualMemory.ReleaseSharedMemory(_cdramMemory);
+        HostVirtualMemory.ReleaseSharedMemory(_aliasBacking);
         s_primaryBase = null;
         s_onePrimarySpace = false;
         t_base = null;
