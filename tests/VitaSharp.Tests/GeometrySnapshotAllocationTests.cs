@@ -67,7 +67,7 @@ public sealed class GeometrySnapshotAllocationTests(GuestMemoryFixture fixture) 
     private static long TakeAndRelease(List<DrawCommand> draws, out int ranges)
     {
         long before = GC.GetAllocatedBytesForCurrentThread();
-        GeometrySnapshot? snapshot = GeometrySnapshot.Take(draws);
+        var snapshot = GeometrySnapshot.Take(draws);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         ranges = snapshot?.RangeCount ?? 0;
         foreach (DrawCommand draw in draws)
