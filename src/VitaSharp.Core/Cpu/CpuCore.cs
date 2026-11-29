@@ -458,6 +458,10 @@ public sealed unsafe partial class CpuCore : IDisposable
         {
             _wakeDeadline = Math.Max(deadline, _blockedAt);
         }
+
+        // the lag ledger of the next holding starts there too (a call made while the thread still holds its core is
+        // dropped when it gives the core away: EndLagLedger)
+        _lagResumeAt = deadline;
     }
 
     /// <summary>

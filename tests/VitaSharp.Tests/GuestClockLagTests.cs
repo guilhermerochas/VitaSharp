@@ -29,6 +29,13 @@ public sealed unsafe class GuestClockLagTests : IDisposable
         _host.Advance(ticks);
     }
 
+    /// <summary>Most guest time a train of <paramref name="console"/> ticks may take: the allowance (one thread's jitter),
+    /// what the clock gave back of the time it left out (a tenth of the real time that passed) and a tick per step.</summary>
+    private static long MostFor(long console, long realElapsed, int steps)
+    {
+        return console + GuestClock.LagAllowanceTicks + realElapsed / GuestClock.LagRepayDivisor + steps * VirtualHostTime.Us;
+    }
+
     /// <summary>A core taken and running guest code (out of host work), as after Scheduler.Acquire and Run.</summary>
     private static CpuCore RunningCore()
     {
@@ -251,5 +258,158 @@ public sealed unsafe class GuestClockLagTests : IDisposable
         worker.ChargeInstructions(CpuCore.DefaultClockHz / 100); // 10 ms of instructions in 10 ms
         CpuCore.SettleLagClock();
         Assert.Equal(0, GuestClock.LagTicks);
+    }
+
+    /// <summary>
+    /// A thread that holds its core in many short stretches, each late by less than the allowance (the pthread-embedded
+    /// sem_wait of a so_loader port: PollEventFlag, a 500 µs timed WaitSema, GetProcessTimeLow, over and over; on the
+    /// phone each stretch between two calls took 0.3-1 ms of host time for a few hundred instructions). The allowance
+    /// is for the jitter of one thread, not a gift per core holding: twenty holdings 0.6 ms late each must not add 12
+    /// ms of guest time (Dead Space's first mixer round on the phone: ~11.5 ms of guest time against an 11.6 ms grain,
+    /// lag 0 in most stretches). On the console the train takes its waits plus its instructions.
+    /// </summary>
+    [Fact]
+    public void ShortHoldingsEachLateUnderTheAllowanceDoNotAddUpAsGuestTime()
+    {
+        using CpuCore worker = RunningCore();
+        worker.SettleThrottle(0);
+        const int holdings = 20;
+        long start = GuestClock.WaitTicks;
+        long hostStart = _host.Now;
+        for (int i = 0; i < holdings; i++)
+        {
+            worker.ResetThrottle(); // the wait ended: the thread takes its core
+            worker.LeaveHostWork();
+            Advance(600 * VirtualHostTime.Us); // 200 instructions in 0.6 ms of host time
+            worker.ChargeInstructions(200);
+            worker.SettleThrottle(0); // the next 500 µs timed wait: the core is given away
+            Advance(500 * VirtualHostTime.Us);
+        }
+
+        long moved = GuestClock.WaitTicks - start;
+        long console = holdings * (500 * VirtualHostTime.Us + 200 * Stopwatch.Frequency / CpuCore.DefaultClockHz);
+        Assert.InRange(moved, console, MostFor(console, _host.Now - hostStart, holdings));
+    }
+
+    /// <summary>The neighbour contract: short holdings that keep up with their emulated CPU (their host time is their
+    /// instructions' time) count in full, however many there are, and so do the waits between them.</summary>
+    [Fact]
+    public void ShortHoldingsThatKeepUpCountInFull()
+    {
+        using CpuCore worker = RunningCore();
+        worker.SettleThrottle(0);
+        const int holdings = 20;
+        long start = GuestClock.WaitTicks;
+        for (int i = 0; i < holdings; i++)
+        {
+            worker.ResetThrottle();
+            worker.LeaveHostWork();
+            Advance(600 * VirtualHostTime.Us);
+            worker.ChargeInstructions(CpuCore.DefaultClockHz * 6 / 10_000); // 0.6 ms of instructions in 0.6 ms
+            worker.SettleThrottle(0);
+            Advance(500 * VirtualHostTime.Us);
+        }
+
+        Assert.Equal(0, GuestClock.LagTotalTicks);
+        Assert.Equal(holdings * 1100 * VirtualHostTime.Us, GuestClock.WaitTicks - start);
+    }
+
+    /// <summary>The neighbour contract: host work on the core (an HLE call blocked in the host) in short holdings is
+    /// still not lateness, however many holdings there are.</summary>
+    [Fact]
+    public void HostWorkInShortHoldingsIsNotLateness()
+    {
+        using CpuCore worker = RunningCore();
+        worker.SettleThrottle(0);
+        for (int i = 0; i < 20; i++)
+        {
+            worker.ResetThrottle();
+            worker.LeaveHostWork();
+            worker.EnterHostWork();
+            Advance(600 * VirtualHostTime.Us);
+            worker.LeaveHostWork();
+            worker.SettleThrottle(0);
+            Advance(500 * VirtualHostTime.Us);
+        }
+
+        Assert.Equal(0, GuestClock.LagTotalTicks);
+    }
+
+    /// <summary>
+    /// A delay or a timeout resumes at its deadline on the console (threadmgr arms a microsecond timer), however late the
+    /// host thread wakes: the host time from the deadline until the thread holds its core again is lateness the clock
+    /// leaves out (<see cref="CpuCore.WokeAt"/> starts the next holding's ledger at the deadline). Dead Space's first
+    /// mixer round on the phone: DelayThread(1000) took 1.0-1.9 ms and WaitSema(500 µs) 0.7-1.5 ms of guest time.
+    /// </summary>
+    [Theory]
+    [InlineData(1000)] // sceKernelDelayThread(1000)
+    [InlineData(500)] // a 500 µs timeout of the pthread-embedded sem_wait
+    public void ATimedWaitResumesAtItsDeadlineHoweverLateTheHostWakes(int waitUs)
+    {
+        using CpuCore worker = RunningCore();
+        worker.SettleThrottle(0);
+        const int waits = 10;
+        long start = GuestClock.WaitTicks;
+        long hostStart = _host.Now;
+        for (int i = 0; i < waits; i++)
+        {
+            long deadline = GuestClock.WaitTicks + waitUs * VirtualHostTime.Us;
+            Advance(waitUs * VirtualHostTime.Us + VirtualHostTime.Ms); // the host thread wakes 1 ms after the deadline
+            worker.WokeAt(deadline);
+            worker.ResetThrottle();
+            worker.LeaveHostWork();
+            worker.ChargeInstructions(200);
+            worker.SettleThrottle(0);
+        }
+
+        long moved = GuestClock.WaitTicks - start;
+        long console = waits * (waitUs * VirtualHostTime.Us + 200 * Stopwatch.Frequency / CpuCore.DefaultClockHz);
+        Assert.True(moved >= console && moved <= MostFor(console, _host.Now - hostStart, waits),
+            $"moved {moved}, console {console}, left out {GuestClock.LagTotalTicks}, cut {GuestClock.LagRefusals}, lag now {GuestClock.LagTicks}");
+    }
+
+    /// <summary>The neighbour contract: a wait that ends by a signal before its deadline resumes at the signal, and
+    /// counts only until it (<see cref="CpuCore.SignalledAt"/>); one the host ends on time counts in full.</summary>
+    [Fact]
+    public void ASignalledWaitResumesAtTheSignal()
+    {
+        using CpuCore worker = RunningCore();
+        worker.SettleThrottle(0);
+        const int waits = 10;
+        long start = GuestClock.WaitTicks;
+        long hostStart = _host.Now;
+        for (int i = 0; i < waits; i++)
+        {
+            Advance(200 * VirtualHostTime.Us);
+            long signal = GuestClock.WaitTicks; // another thread signals 200 µs into a 500 µs timed wait
+            Advance(VirtualHostTime.Ms); // the woken host thread runs 1 ms later
+            worker.SignalledAt(signal);
+            worker.ResetThrottle();
+            worker.LeaveHostWork();
+            worker.SettleThrottle(0);
+        }
+
+        long moved = GuestClock.WaitTicks - start;
+        Assert.InRange(moved, waits * 200 * VirtualHostTime.Us, MostFor(waits * 200 * VirtualHostTime.Us, _host.Now - hostStart, waits));
+    }
+
+    [Fact]
+    public void ATimedWaitTheHostEndsOnTimeCountsInFull()
+    {
+        using CpuCore worker = RunningCore();
+        worker.SettleThrottle(0);
+        long start = GuestClock.WaitTicks;
+        for (int i = 0; i < 10; i++)
+        {
+            long deadline = GuestClock.WaitTicks + VirtualHostTime.Ms;
+            Advance(VirtualHostTime.Ms);
+            worker.WokeAt(deadline);
+            worker.ResetThrottle();
+            worker.LeaveHostWork();
+            worker.SettleThrottle(0);
+        }
+
+        Assert.Equal(0, GuestClock.LagTotalTicks);
+        Assert.Equal(10 * VirtualHostTime.Ms, GuestClock.WaitTicks - start);
     }
 }
