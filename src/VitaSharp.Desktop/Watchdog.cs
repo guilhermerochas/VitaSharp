@@ -121,6 +121,8 @@ public sealed class Watchdog : IDisposable
                 Log.Info($"PERF periodic f{frames} {r.VramSummary()}");
             }
 
+            Log.Info(VitaSharp.Core.Util.FirstChanceExceptions.Line(frames));
+
             _perfAt = now;
             _perfFrames = frames;
             _perfCpu = cpu;
