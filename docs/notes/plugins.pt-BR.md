@@ -35,10 +35,12 @@ A configuração fica na pasta do próprio emulador, `ur0:kernel_plugins/` ao la
 regras. As linhas dele são caminhos do Vita (`ur0:tai/kubridge.skprx`): os plugins ficam em `ur0:tai` / `ux0:tai`, onde
 os homebrews conferem os arquivos; uma linha sem dispositivo (`meu.skprx`) é um arquivo de `ur0:kernel_plugins/`
 (caminho relativo à configuração); um arquivo que não está lá é pulado com um aviso no log. Sem o
-`ur0:kernel_plugins/config.txt` é lida a configuração do Vita acima. Só o carregador do emulador lê a configuração. Na
-primeira vez com a opção ligada e sem configuração na pasta, o `config.txt` do Vita vai para `ur0:kernel_plugins/` sem
-mudanças (uma cópia fica como `ur0:kernel_plugins/config.txt.bak`; o log avisa); um plugin que uma versão anterior tinha
-movido para a pasta volta para o caminho do Vita que o `.bak` indica. A pasta das versões anteriores, `kernel_plugins/`
+`ur0:kernel_plugins/config.txt` é lida a configuração do Vita acima, onde ela está: o emulador nunca a move nem a muda
+(o carregador de plugins do console só a lê). Só o carregador do emulador lê a configuração. O que versões anteriores
+moveram volta: um plugin que elas tinham movido para a pasta volta para o caminho do Vita que o `.bak` indica, e o
+`config.txt` do Vita que elas tinham movido para `ur0:kernel_plugins/` (com a cópia `config.txt.bak`) volta para
+`ur0:tai/config.txt`, ou para `ux0:tai/config.txt` quando mais linhas dele citam `ux0:`, se o Vita não tiver configuração
+(o log avisa; a cópia sai junto quando é o mesmo texto, e a pasta vazia também). A pasta das versões anteriores, `kernel_plugins/`
 ao lado de `fs/` na pasta de dados, vai uma vez para `ur0:kernel_plugins/` (cada item que ainda não está lá; a pasta
 antiga vazia é apagada). Os plugins, o arquivo do próprio framework e os arquivos de dados dos plugins nunca são
 movidos. Nada mais é apagado.

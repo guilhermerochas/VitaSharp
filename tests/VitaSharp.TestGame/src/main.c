@@ -8,6 +8,7 @@
 #include <psp2/apputil.h>
 #include <psp2/common_dialog.h>
 #include <psp2/system_param.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/sysmodule.h>
@@ -32,6 +33,7 @@ typedef enum MenuAction
     MENU_THREADS,
     MENU_SYSTEM,
     MENU_PERFORMANCE,
+    MENU_PLUGINS,
     MENU_RESULTS,
     MENU_EXIT,
     MENU_COUNT
@@ -48,12 +50,13 @@ static const char *MENU_LABELS[MENU_COUNT] = {
     "Threads and sync",
     "System and dialogs",
     "Performance (60 s scene)",
+    "Kernel and user plugins",
     "All results",
     "Exit",
 };
 
 static const char *MENU_AREAS[MENU_COUNT] = {
-    NULL, "gfx", NULL, "input", "audio", "video", "files", "threads", "system", "perf", NULL, NULL,
+    NULL, "gfx", NULL, "input", "audio", "video", "files", "threads", "system", "perf", "kplugin", NULL, NULL,
 };
 
 static void init_system(void)
@@ -77,26 +80,79 @@ static void init_system(void)
     sceCommonDialogSetConfigParam(&config);
 }
 
+/* ux0:data/VSTEST/only_areas, when present: the areas the automatic run runs (their names, e.g. "kplugin files") */
+static char g_onlyAreas[128];
+static bool g_onlyAreasRead = false;
+
+static bool area_in_run(const char *area)
+{
+    if (!g_onlyAreasRead)
+    {
+        g_onlyAreasRead = true;
+        memset(g_onlyAreas, 0, sizeof(g_onlyAreas));
+        SceUID file = sceIoOpen(VSTEST_ONLY_AREAS_PATH, SCE_O_RDONLY, 0);
+        if (file >= 0)
+        {
+            sceIoRead(file, g_onlyAreas, sizeof(g_onlyAreas) - 1);
+            sceIoClose(file);
+            log_line("VSTEST only the areas of %s: %s", VSTEST_ONLY_AREAS_PATH, g_onlyAreas);
+        }
+    }
+    return g_onlyAreas[0] == '\0' || strstr(g_onlyAreas, area) != NULL;
+}
+
 static void run_all(void)
 {
     uint64_t start = time_now_us();
-    test_system_run(false);
-    results_write_file(false);
-    test_graphics_run();
-    results_write_file(false);
-    test_files_run();
-    results_write_file(false);
-    test_threads_run();
-    results_write_file(false);
-    test_audio_run();
-    results_write_file(false);
-    test_video_run();
-    results_write_file(false);
-    test_system_run(true);
-    results_write_file(false);
-    test_input_run(20);
-    results_write_file(false);
-    test_perf_run(5, false);
+    if (area_in_run("kplugin"))
+    {
+        test_kplugin_run();
+        results_write_file(false);
+    }
+    if (area_in_run("system"))
+    {
+        test_system_run(false);
+        results_write_file(false);
+    }
+    if (area_in_run("gfx"))
+    {
+        test_graphics_run();
+        results_write_file(false);
+    }
+    if (area_in_run("files"))
+    {
+        test_files_run();
+        results_write_file(false);
+    }
+    if (area_in_run("threads"))
+    {
+        test_threads_run();
+        results_write_file(false);
+    }
+    if (area_in_run("audio"))
+    {
+        test_audio_run();
+        results_write_file(false);
+    }
+    if (area_in_run("video"))
+    {
+        test_video_run();
+        results_write_file(false);
+    }
+    if (area_in_run("system"))
+    {
+        test_system_run(true);
+        results_write_file(false);
+    }
+    if (area_in_run("input"))
+    {
+        test_input_run(20);
+        results_write_file(false);
+    }
+    if (area_in_run("perf"))
+    {
+        test_perf_run(5, false);
+    }
     log_line("VSTEST run all took %llu ms", (unsigned long long)((time_now_us() - start) / 1000));
     results_write_file(true);
 }
@@ -146,6 +202,10 @@ static void run_menu_action(MenuAction action)
     else if (action == MENU_PERFORMANCE)
     {
         test_perf_run(60, true);
+    }
+    else if (action == MENU_PLUGINS)
+    {
+        test_kplugin_run();
     }
     else if (action == MENU_RESULTS)
     {

@@ -3702,6 +3702,17 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Corrigido, falta o usuário testar
 
+- (29/11/2026, falta testar) [P2][M] Opção "Ativar Plugins do Kernel" (test/tgk1): (1) a configuração de plugins do
+  Vita (`ux0:tai/config.txt`, senão `ur0:tai/config.txt`) é lida onde está e nunca mais é movida para
+  `ur0:kernel_plugins`; a que uma versão anterior moveu volta para o `tai` quando o Vita não tem nenhuma
+  (`KernelPluginOptionTests`). (2) A busca de módulo do framework de plugins acha o mais antigo primeiro, como o
+  framework sobre o módulo do firmware (a lista do SceKernelModulemgr é do mais novo para o mais antigo e ele anda do
+  fim): sem nome é o módulo principal, não o último plugin (`TheSearchFindsTheOldestModuleFirstSoNoNameIsTheMainModule`).
+  O log de um hook sem nome de módulo diz qual módulo principal foi procurado (também no F8). TestGame: área `kplugin`
+  com módulo de kernel próprio, auxiliares e plugins de usuário, nas 5 configurações (README do TestGame). O que
+  testar: um plugin de usuário que faz hook no módulo principal do jogo (ex.: um plugin de `*TITLEID` que troca uma
+  importação do jogo) com a opção ligada, e conferir que o `config.txt` continua em `ux0:tai`/`ur0:tai` depois de abrir
+  um jogo.
 - (28/11/2026, falta testar) [P1][M] Killzone mais leve na GPU do celular (perf/msaa1, perf/msaa2): o depth semeado da
   cena MSAA principal é limpo dentro do passe (em vez de clear por transfer + LOAD; ~16 MB/quadro a menos, depth loads
   1,3 → 0,35 por quadro na superfície principal; A/B no Redmi Note 14: +2-3 fps, −2-3 ms de GPU por quadro andando;

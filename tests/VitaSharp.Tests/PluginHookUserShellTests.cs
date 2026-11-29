@@ -13,7 +13,7 @@ namespace VitaSharp.Tests;
 /// taiHookFunctionExport(&amp;ref, "SceLibKernel", library, function, hook) finds it, patches its code and every call of
 /// the process goes through the hook. VitaSharp lists a shell of the module (its name, module NID and export tables,
 /// each entry an HLE stub) the first time the framework looks at the process's modules; before, the search returned
-/// 0x90010002 (not found). The shell is older than the loaded modules (the newest module is still the program's), the
+/// 0x90010002 (not found). The shell comes right after the main module (a search without a name still finds the program), the
 /// hook takes the process's import stubs of the function and its release gives them back, and nothing changes in a
 /// process without the module's library imported. Synthetic: a firmware os0:us module of <see cref="SceModuleBuilder"/>
 /// exporting sceClibStrnlen of SceLibKernel, a user module calling it through its import.
@@ -144,7 +144,7 @@ public sealed class PluginHookUserShellTests : IDisposable
     }
 
     [Fact]
-    public void TheShellIsListedWithTheFirmwaresTablesAndIsOlderThanTheLoadedModules()
+    public void TheShellIsListedWithTheFirmwaresTablesAndComesAfterTheMainModule()
     {
         InstallFirmwareLibKernel();
         Setup setup = Load();
@@ -165,10 +165,10 @@ public sealed class PluginHookUserShellTests : IDisposable
         Assert.Equal(0xE12FFF1Eu, GuestMemory.R32(entry + 4));
         Assert.Equal(Strnlen, GuestMemory.R32(entry + 8));
 
-        // the newest module is the program's last one, never the shell (it was preloaded)
+        // no name: the main module (the process's oldest), never the shell (preloaded after it) nor the newest
         GuestMemory.W32(info, 0x38);
         Assert.Equal(0, Call(Framework, "GetModuleInfoForUser", 0u, info));
-        Assert.Equal("ShellHookPlugin", GuestMemory.ReadCString(info + 0xC, 27));
+        Assert.Equal("StrnlenClient", GuestMemory.ReadCString(info + 0xC, 27));
 
         // looked at again: the same shell at the same address
         Assert.Equal(0, Call(Framework, "GetModuleInfoForUser", _harness.Str("SceLibKernel"), info));

@@ -1,0 +1,37 @@
+# Import stubs for the test game's plugins (vita-libs-gen database, built by the Makefile into build/plugin_stubs):
+# - the plugin framework libraries a homebrew environment offers to plugins (VitaSharp offers them with its option
+#   "Enable Kernel Plugins"); library and function NIDs of the framework's published export table, function names
+#   are the test game's own (plugin_framework.h);
+# - VsTestNobodyForKernel: a library no module exports, imported by testkorphan.skprx (a module that must not start).
+# testkmod's and the user plugins' own libraries come from their exports yml (vita-elf-export, Makefile).
+version: 2
+firmware: 3.60
+modules:
+  PluginFramework:
+    nid: 0x00000000
+    libraries:
+      PluginFrameworkForKernel:
+        kernel: true
+        nid: 0xCFE3E8C0
+        functions:
+          pfw_get_module_info_kernel: 0x6E931197
+          pfw_hook_export_kernel: 0x45CCFFC0
+          pfw_hook_import_kernel: 0x4519D882
+          pfw_hook_release_kernel: 0xD22678CA
+          pfw_inject_abs_kernel: 0xFC2F926F
+          pfw_inject_release_kernel: 0x51BB3EC9
+      PluginFramework:
+        kernel: false
+        nid: 0x203D1A28
+        functions:
+          pfw_get_module_info_user: 0xA5899384
+          pfw_hook_export_user: 0x8746A1CE
+          pfw_hook_import_user: 0x53636E5D
+  VsTestNobody:
+    nid: 0x00000000
+    libraries:
+      VsTestNobodyForKernel:
+        kernel: true
+        nid: 0x7E57DEAD
+        functions:
+          vstn_missing: 0x7E57DEAD
