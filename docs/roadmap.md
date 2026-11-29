@@ -3702,6 +3702,18 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Corrigido, falta o usuário testar
 
+- (28/11/2026, falta testar) [P1][M] Killzone mais leve na GPU do celular (perf/msaa1, perf/msaa2): o depth semeado da
+  cena MSAA principal é limpo dentro do passe (em vez de clear por transfer + LOAD; ~16 MB/quadro a menos, depth loads
+  1,3 → 0,35 por quadro na superfície principal; A/B no Redmi Note 14: +2-3 fps, −2-3 ms de GPU por quadro andando;
+  `VITASHARP_DEPTH_SEED_CLEAR=transfer` volta ao antigo) e o Present que chega com uma cena aberta espera o fim dela em vez
+  de partir a cena (`VITASHARP_PRESENT_IN_SCENE=break` volta ao antigo; linha PERF gpu "presents held to the scene's
+  end"). O que testar: Killzone andando (fps e engasgos), e a troca de tela no meio de uma cena (menus, pausa, cortes).
+- (28/11/2026, falta testar) [P2][M] Texturas novas não travam a thread da GPU no celular (perf/astc2): a codificação
+  ASTC sai da thread da GPU; a textura aparece em RGBA8 exato até o ASTC ficar pronto (`VITASHARP_ASTC_ASYNC=0` volta
+  ao antigo). O que testar: Killzone/God of War andando por áreas novas (cache ASTC frio): menos engasgos de texUpload.
+- (28/11/2026, falta testar) [P2][M] O cache de shaders não é refeito inteiro quando muda uma opção do renderizador
+  (perf/spack1): a chave do pack vale por opção que cada shader lê (formato 4 do shaders.pack; a 1ª sessão depois desta
+  versão recompila os shaders uma vez). O que testar: abrir um jogo duas vezes; a 2ª abre sem recompilar shaders.
 - (26/11/2026, falta testar) [P2][M] Perfil de fases da CPU por thread e alertas de orçamento (feat/perfdiag1): cada
   thread do guest conta ciclos por fase do despachante (interpretador, interpretador vetorial VFP, código vetorial,
   nativo, IL, troca de bloco, HLE, ritmo) e tempo do host amostrado (1 volta em 31), ligado durante a gravação/pré-roll
