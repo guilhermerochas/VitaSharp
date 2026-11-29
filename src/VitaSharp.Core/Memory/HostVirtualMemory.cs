@@ -445,6 +445,11 @@ internal static unsafe partial class HostVirtualMemory
             byte* p = Reserve(size, out lazyCommitted);
             foreach (View v in views)
             {
+                if (v.Memory == 0)
+                {
+                    continue; // the alias window: ordinary reserved memory until MapAlias maps a view there
+                }
+
                 void* m = mmap(p + v.Offset, v.Size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, (int)v.Memory - 1, 0);
                 if (m == (void*)-1)
                 {
@@ -476,9 +481,10 @@ internal static unsafe partial class HostVirtualMemory
         bool ok = true;
         foreach (View v in views)
         {
-            // split the placeholder that holds the view's range off, and map the shared memory in its place
+            // split the placeholder that holds the view's range off, and map the shared memory in its place (a view
+            // without memory stays a placeholder: the alias window, where MapAlias maps views later)
             if (!VirtualFree(p + v.Offset, v.Size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER)
-                || MapViewOfFile3(v.Memory, proc, p + v.Offset, 0, v.Size, MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, null, 0) == null)
+                || (v.Memory != 0 && MapViewOfFile3(v.Memory, proc, p + v.Offset, 0, v.Size, MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, null, 0) == null))
             {
                 ok = false;
                 break;
@@ -522,9 +528,10 @@ internal static unsafe partial class HostVirtualMemory
         {
             if (OperatingSystem.IsWindows())
             {
-                if (view)
+                if (view && !UnmapViewOfFile2(GetCurrentProcess(), (void*)a, 0))
                 {
-                    UnmapViewOfFile2(GetCurrentProcess(), (void*)a, 0);
+                    // the alias window's placeholder (its views were unmapped and the pieces coalesced before)
+                    VirtualFree((void*)a, 0, MEM_RELEASE);
                 }
                 else
                 {
@@ -535,6 +542,72 @@ internal static unsafe partial class HostVirtualMemory
             {
                 munmap((void*)a, len);
             }
+        }
+    }
+
+    private const uint MEM_COALESCE_PLACEHOLDERS = 0x1;
+    /// <summary>
+    /// Maps the first <paramref name="size"/> bytes of the alias window placeholder [<paramref name="at"/>, +
+    /// <paramref name="placeholderSize"/>): [<paramref name="offset"/>, + size) of shared memory <paramref name="memory"/>
+    /// (a mirror: a second view of the same pages, what a mirror block is on the Vita), or with memory 0 the window's
+    /// backing for ranges no mirror uses. Windows: the piece is split off the placeholder (the rest stays a placeholder,
+    /// as yuzu's and Ryujinx's placeholder managers split) and replaced by a view: <paramref name="backing"/> (a
+    /// SEC_RESERVE section as large as the window, at the piece's own window offset <paramref name="backingOffset"/>)
+    /// for a free range, so a stray access commits a page there through the lazy commit handler as anywhere else, never
+    /// an access violation of a placeholder; a mirror's pages commit when first touched, through either view. Linux,
+    /// Android, macOS: mmap MAP_FIXED of the memory file, or fresh anonymous pages for a free range. Addresses, sizes and
+    /// offsets 64 KB aligned. False when the host refuses.
+    /// </summary>
+    public static bool MapAliasPiece(byte* at, nuint size, nuint placeholderSize, nint memory, ulong offset, nint backing, ulong backingOffset)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            nint proc = GetCurrentProcess();
+            if (size < placeholderSize)
+            {
+                VirtualFree(at, size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
+            }
+
+            nint section = memory != 0 ? memory : backing;
+            ulong sectionOffset = memory != 0 ? offset : backingOffset;
+            if (MapViewOfFile3(section, proc, at, sectionOffset, size, MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, null, 0) == null)
+            {
+                Log.Warn($"Alias view: MapViewOfFile3 failed ({Marshal.GetLastPInvokeError()})");
+                return false;
+            }
+
+            // no commit here: a page commits on its first access through the lazy commit handler, as the source's do
+            // (one section page under both views), so a mirror takes no host memory its guest never touches
+            return true;
+        }
+
+        if (memory == 0)
+        {
+            Decommit(at, size); // fresh anonymous pages: the window's ordinary memory
+            return true;
+        }
+
+        void* m = mmap(at, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, (int)memory - 1, (nint)offset);
+        return m != (void*)-1;
+    }
+
+    /// <summary>Takes a view <see cref="MapAliasPiece"/> mapped off its range: Windows gives the range back to a
+    /// placeholder (another piece is mapped over it next); POSIX keeps it (the next piece maps over it).</summary>
+    public static void UnmapAliasPiece(byte* at)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            UnmapViewOfFile2(GetCurrentProcess(), at, MEM_PRESERVE_PLACEHOLDER);
+        }
+    }
+
+    /// <summary>Windows: joins the placeholders of [<paramref name="at"/>, + <paramref name="size"/>) of the alias window
+    /// into one (a free window range, or the whole window before the reservation is released).</summary>
+    public static void CoalesceAliasWindow(byte* at, nuint size)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            VirtualFree(at, size, MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS);
         }
     }
 
