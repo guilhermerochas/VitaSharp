@@ -7,8 +7,10 @@ using VitaSharp.Core.Memory;
 namespace VitaSharp.Core.Cpu;
 
 /// <summary>A translated block of a module, by where it is in the module: the segment and the offset from the
-/// segment's load address, so the entry holds wherever the loader places the module.</summary>
-public readonly record struct CodeCacheEntry(int Segment, uint Offset, bool Thumb);
+/// segment's load address, so the entry holds wherever the loader places the module. <paramref name="VectorFpscr"/>
+/// not 0: the block's VFP short-vector expansion for that FPSCR mode (LEN/STRIDE bits, <see cref="BlockBuilder.ForVectorMode"/>)
+/// ran compiled, not the block itself.</summary>
+public readonly record struct CodeCacheEntry(int Segment, uint Offset, bool Thumb, uint VectorFpscr = 0);
 
 /// <summary>
 /// The on-disk file of <see cref="CodeCache"/>: the blocks one module's code ran with compiled code, in the order they
@@ -16,9 +18,23 @@ public readonly record struct CodeCacheEntry(int Segment, uint Offset, bool Thum
 /// (<see cref="ConfigurationKey"/>), module image hash, entry count, then per entry the offset (u32), the segment (u8)
 /// and the instruction set (u8, 1 = Thumb), and last the XxHash64 of everything before it. A file of another format,
 /// configuration or image, a truncated or corrupted one, is ignored (and rewritten at the next save).
+/// <para>
+/// A short-vector expansion (<see cref="CodeCacheEntry.VectorFpscr"/>) has bit 7 of its segment byte set and its
+/// FPSCR mode in bits 1-6 of the instruction-set byte (FPSCR bits 16-21: LEN and STRIDE). A build that does not know
+/// them finds no segment 128 or above in the module and skips them, so the format version (part of the
+/// configuration key: a new one would leave every cache of every game cold) stays.
+/// </para>
 /// </summary>
 public static class CodeCacheFile
 {
+    /// <summary>Bit of the segment byte that marks a short-vector expansion entry.</summary>
+    private const byte VectorEntryBit = 0x80;
+
+    /// <summary>The FPSCR mode bits of an entry's instruction-set byte (bits 1-6) for <paramref name="fpscr"/>.</summary>
+    private static byte PackVectorMode(uint fpscr) => (byte)(((fpscr & Vfp.FpscrVectorMask) >> 16) << 1);
+
+    /// <summary>The FPSCR mode (LEN/STRIDE bits) of an entry's instruction-set byte.</summary>
+    private static uint UnpackVectorMode(byte flags) => (uint)((flags >> 1) & 0x37) << 16;
     public const uint Magic = 0x434A5356; // "VSJC"
 
     /// <summary>The file layout and meaning; bump when either changes (2: only blocks that ran, in first-use order).</summary>
@@ -58,8 +74,9 @@ public static class CodeCacheFile
         foreach (CodeCacheEntry entry in entries)
         {
             BinaryPrimitives.WriteUInt32LittleEndian(span[at..], entry.Offset);
-            span[at + 4] = (byte)entry.Segment;
-            span[at + 5] = entry.Thumb ? (byte)1 : (byte)0;
+            bool vector = (entry.VectorFpscr & Vfp.FpscrVectorMask) != 0;
+            span[at + 4] = (byte)((entry.Segment & 0x7F) | (vector ? VectorEntryBit : 0));
+            span[at + 5] = (byte)((entry.Thumb ? 1 : 0) | (vector ? PackVectorMode(entry.VectorFpscr) : 0));
             at += EntrySize;
         }
 
@@ -94,7 +111,11 @@ public static class CodeCacheFile
         var entries = new List<CodeCacheEntry>(count);
         for (int at = HeaderSize; at < end; at += EntrySize)
         {
-            entries.Add(new CodeCacheEntry(data[at + 4], BinaryPrimitives.ReadUInt32LittleEndian(data[at..]), data[at + 5] != 0));
+            byte segment = data[at + 4];
+            byte flags = data[at + 5];
+            bool vector = (segment & VectorEntryBit) != 0;
+            uint offset = BinaryPrimitives.ReadUInt32LittleEndian(data[at..]);
+            entries.Add(new CodeCacheEntry(segment & 0x7F, offset, (flags & 1) != 0, vector ? UnpackVectorMode(flags) : 0));
         }
 
         return entries;
@@ -162,6 +183,29 @@ public sealed class CodeCache
     private bool _started;
     private bool _stopped;
 
+    /// <summary>Recorded short-vector expansions waiting for <see cref="PrecompilePending"/>.</summary>
+    private readonly List<(uint Pc, bool Thumb, uint Mode)> _pendingVectors = [];
+
+    /// <summary>The address ranges the records cover (every module's segments and every code region), copied on write:
+    /// the first run of a block outside them looks for the executable memory it is in (<see cref="HeapRegionFound"/>).</summary>
+    private (uint Start, uint End)[] _codeRanges = [];
+
+    /// <summary>Guest memory blocks already looked at for code outside the records (taken as a region or not): each is
+    /// looked up once, not at every first run of a block in it.</summary>
+    private (uint Start, uint End)[] _examined = [];
+
+    private int _regionsPending;
+
+    /// <summary>
+    /// The largest guest memory block taken as a code region (<see cref="HeapRegionFound"/>): its bytes are hashed once
+    /// when it is found. An Android port's text (Dead Space's game library: ~20 MB) fits; a bigger block is most
+    /// likely a heap that only holds some code among changing data, whose hash would not match in the next session.
+    /// </summary>
+    public const uint MaxHeapRegionBytes = 64u << 20;
+
+    /// <summary>Code regions taken from executable memory outside the modules (statistics, F8 report).</summary>
+    public int HeapRegions { get; private set; }
+
     /// <summary>A module's recorded blocks: the order matters (first use), the set avoids duplicates.</summary>
     private sealed class ModuleRecord(LoadedModule module, List<CodeCacheEntry> known)
     {
@@ -186,6 +230,7 @@ public sealed class CodeCache
     /// <summary>A block's compiled code ran for the first time: the runs widen their frontier around it.</summary>
     private void OnFirstUse(Block block)
     {
+        CheckCovered(block);
         foreach (CodePrecompiler run in Volatile.Read(ref _active))
         {
             run.Expand(block);
@@ -195,11 +240,162 @@ public sealed class CodeCache
     /// <summary>The interpreter ran a block for the first time: the runs widen their frontier around it too.</summary>
     private void OnFirstRun(Block block)
     {
+        CheckCovered(block);
         foreach (CodePrecompiler run in Volatile.Read(ref _active))
         {
             run.Expand(block, interpreted: true);
         }
     }
+
+    private static bool InRanges((uint Start, uint End)[] ranges, uint pc)
+    {
+        foreach ((uint start, uint end) in ranges)
+        {
+            if (pc >= start && pc < end)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether a record (a module or a code region) covers <paramref name="pc"/>.</summary>
+    public bool Covers(uint pc) => InRanges(Volatile.Read(ref _codeRanges), pc);
+
+    /// <summary>
+    /// A block ran for the first time (on its guest thread): when no record covers it, it is marked
+    /// (<see cref="Block.OutsideCodeCache"/>, the F8 report's reason for its interpreted cycles) and the guest memory
+    /// block it is in, looked at once, may become a code region (<see cref="HeapRegionFound"/>).
+    /// </summary>
+    private void CheckCovered(Block block)
+    {
+        if (Covers(block.Start))
+        {
+            return;
+        }
+
+        block.OutsideCodeCache = true;
+        if (InRanges(Volatile.Read(ref _examined), block.Start) || GuestMemory.Instance is not { } memory)
+        {
+            return;
+        }
+
+        // also called on a JIT worker (a block compiled because it got hot): the lookup is in the process's space
+        AddressSpace? space = _code.Space ?? AddressSpace.Current;
+        GuestMemory.Block? found;
+        using (AddressSpace.Use(space))
+        {
+            found = memory.FindBlock(block.Start);
+        }
+
+        uint start = found?.Address ?? block.Start & ~0xFFFu;
+        uint end = found != null ? found.Address + found.Size : start + 0x1000;
+        bool take;
+        lock (_lock)
+        {
+            if (_stopped || InRanges(_examined, block.Start))
+            {
+                return;
+            }
+
+            _examined = [.. _examined, (start, end)];
+            take = found != null && found.Size <= MaxHeapRegionBytes && !OverlapsRecords(start, end);
+            if (take)
+            {
+                _regionsPending++;
+            }
+        }
+
+        if (!take)
+        {
+            if (found != null && found.Size > MaxHeapRegionBytes)
+            {
+                Util.Log.Info($"Code cache: code runs in {found.Name} at 0x{start:X8} ({found.Size >> 20} MB), larger than a code region ({MaxHeapRegionBytes >> 20} MB): not recorded");
+            }
+
+            return;
+        }
+
+        ThreadPool.UnsafeQueueUserWorkItem(static work => work.Cache.HeapRegionFound(work.Name, work.Start, work.Size, work.Space), (Cache: this, found!.Name, Start: start, found.Size, Space: space), preferLocal: false);
+    }
+
+    /// <summary>Whether [start, end) overlaps a record's range (a memory block holding part of a module stays out).</summary>
+    private bool OverlapsRecords(uint start, uint end)
+    {
+        foreach ((uint rangeStart, uint rangeEnd) in _codeRanges)
+        {
+            if (rangeStart < end && rangeEnd > start)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Code ran in a guest memory block outside every module: memory the guest mapped executable and wrote code into
+    /// itself (the library text an Android port's so_loader copies, relocates and patches into a memory block before
+    /// it calls it; a homebrew's own loader). The console runs such code like any other; here it gets what a module's
+    /// code gets: it is recorded, by the hash of its bytes now (<see cref="CodeRegionPlaced"/>, taken off the guest
+    /// thread), and what ran is precompiled in the next session; this session the frontier takes the blocks the game
+    /// reaches there (and those it reached before the region was found). The translations stay ordinary blocks: a
+    /// rewrite of the code drops them as it drops any (the guest's cache maintenance, a module load or unload), and a
+    /// later session whose bytes differ (another build of the library, another load address with relocated text) gets
+    /// another hash and finds nothing.
+    /// </summary>
+    private void HeapRegionFound(string name, uint address, uint size, AddressSpace? space)
+    {
+        try
+        {
+            using AddressSpace.Activation activation = AddressSpace.Use(space);
+            bool stopped;
+            lock (_lock)
+            {
+                stopped = _stopped;
+            }
+
+            if (stopped)
+            {
+                return;
+            }
+
+            LoadedModule region = CodeRegionPlaced(name, address, size, heapRegion: true);
+            HeapRegions++;
+            int recorded = 0;
+            lock (_lock)
+            {
+                ModuleRecord? record = _modules.Find(r => r.Module == region);
+                recorded = record?.SavedCount ?? 0;
+            }
+
+            Util.Log.Info($"Code cache: code region {name} at 0x{address:X8} ({size / 1024} KB, hash {region.ImageHash:x16}): {recorded} recorded blocks");
+            // the blocks that ran there before it was found: no longer outside, and the frontier takes them as it would have
+            foreach (Block block in _code.Blocks)
+            {
+                if (block.Start >= address && block.Start - address < size && block.OutsideCodeCache)
+                {
+                    block.OutsideCodeCache = false;
+                    foreach (CodePrecompiler run in Volatile.Read(ref _active))
+                    {
+                        run.Expand(block, interpreted: block.JitState != 2);
+                    }
+                }
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            Util.Log.Warn($"Code cache: code region {name} at 0x{address:X8} not recorded: {e.Message}");
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _regionsPending);
+        }
+    }
+
+    /// <summary>Waits until the code regions found so far are registered (tests).</summary>
+    internal bool WaitHeapRegions(TimeSpan timeout) => SpinWait.SpinUntil(() => Volatile.Read(ref _regionsPending) == 0, timeout);
 
     /// <summary>Recorded blocks waiting for <see cref="PrecompilePending"/>.</summary>
     public int PendingCount
@@ -231,41 +427,74 @@ public sealed class CodeCache
     /// <summary>Whether the static analysis runs (boot step and later module loads); off: only the recorded blocks.</summary>
     public bool Analyze { get; set; } = true;
 
-    private List<(uint Pc, bool Thumb)> Targets(LoadedModule module, List<CodeCacheEntry> entries)
+    /// <summary>The recorded blocks of <paramref name="module"/> at its addresses now: the blocks, and apart the
+    /// short-vector expansions (with their FPSCR mode).</summary>
+    private static (List<(uint Pc, bool Thumb)> Blocks, List<(uint Pc, bool Thumb, uint Mode)> Vectors) Targets(LoadedModule module, List<CodeCacheEntry> entries)
     {
         var targets = new List<(uint Pc, bool Thumb)>(entries.Count);
+        var vectors = new List<(uint Pc, bool Thumb, uint Mode)>();
         foreach (CodeCacheEntry entry in entries)
         {
-            if (module.Segments.TryGetValue(entry.Segment, out SegmentInfo segment) && entry.Offset < segment.Size)
+            if (!module.Segments.TryGetValue(entry.Segment, out SegmentInfo segment) || entry.Offset >= segment.Size)
+            {
+                continue;
+            }
+
+            if (entry.VectorFpscr == 0)
             {
                 targets.Add((segment.Address + entry.Offset, entry.Thumb));
             }
+            else if ((entry.VectorFpscr & Vfp.FpscrVectorMask) != 0)
+            {
+                vectors.Add((segment.Address + entry.Offset, entry.Thumb, entry.VectorFpscr & Vfp.FpscrVectorMask));
+            }
         }
 
-        return targets;
+        return (targets, vectors);
     }
 
     /// <summary>A module was loaded (its image hash set, its segments placed and relocated): its recorded blocks wait for
     /// the boot step or, once the process runs, are translated in the background with the module's analysis.</summary>
-    public void ModuleLoaded(LoadedModule module)
+    public void ModuleLoaded(LoadedModule module) => ModuleLoaded(module, heapRegion: false);
+
+    /// <param name="module">The module, or a region of code outside every module.</param>
+    /// <param name="heapRegion">Executable memory the guest mapped and ran code from (<see cref="HeapRegionFound"/>):
+    /// with the analysis on, its run starts even with nothing recorded, so the code the game reaches there joins the
+    /// frontier from this session on (the region has no entry points or index for the analysis to start from).</param>
+    private void ModuleLoaded(LoadedModule module, bool heapRegion)
     {
         List<CodeCacheEntry> entries = (_directory != null ? CodeCacheFile.Read(_directory, module.ImageHash, _configurationKey) : null) ?? [];
-        List<(uint Pc, bool Thumb)> targets = Targets(module, entries);
+        (List<(uint Pc, bool Thumb)> targets, List<(uint Pc, bool Thumb, uint Mode)> vectors) = Targets(module, entries);
         bool started;
         lock (_lock)
         {
             _modules.Add(new ModuleRecord(module, entries));
+            Volatile.Write(ref _codeRanges, [.. _codeRanges, .. RangesOf(module)]);
             started = _started;
             if (!started)
             {
                 _pending.AddRange(targets);
+                _pendingVectors.AddRange(vectors);
             }
         }
 
         if (started)
         {
-            Start(targets, [module], waitFor: null, null, CancellationToken.None, 0);
+            PrecompileVectors(vectors);
+            Start(targets, [module], waitFor: null, null, CancellationToken.None, 0, keepWithoutSeeds: heapRegion);
         }
+    }
+
+    /// <summary>The segments of <paramref name="module"/> as [start, end) ranges.</summary>
+    private static (uint Start, uint End)[] RangesOf(LoadedModule module)
+    {
+        var ranges = new List<(uint Start, uint End)>(module.Segments.Count);
+        foreach (KeyValuePair<int, SegmentInfo> segment in module.Segments)
+        {
+            ranges.Add((segment.Value.Address, segment.Value.Address + segment.Value.Size));
+        }
+
+        return [.. ranges];
     }
 
     /// <summary>
@@ -275,7 +504,9 @@ public sealed class CodeCache
     /// later session (the same build) finds what it ran, wherever it is placed. Code that changes between sessions gets
     /// another hash and simply finds nothing.
     /// </summary>
-    public LoadedModule CodeRegionPlaced(string name, uint address, uint size)
+    public LoadedModule CodeRegionPlaced(string name, uint address, uint size) => CodeRegionPlaced(name, address, size, heapRegion: false);
+
+    private LoadedModule CodeRegionPlaced(string name, uint address, uint size, bool heapRegion)
     {
         var region = new LoadedModule
         {
@@ -284,7 +515,7 @@ public sealed class CodeCache
             Segments = { [0] = new SegmentInfo(address, address, size) },
             SegmentFlags = { [0] = (5, size, size) }, // R X
         };
-        ModuleLoaded(region);
+        ModuleLoaded(region, heapRegion);
         return region;
     }
 
@@ -298,6 +529,13 @@ public sealed class CodeCache
             if (record != null)
             {
                 _modules.Remove(record);
+                var ranges = new List<(uint Start, uint End)>();
+                foreach (ModuleRecord left in _modules)
+                {
+                    ranges.AddRange(RangesOf(left.Module));
+                }
+
+                Volatile.Write(ref _codeRanges, [.. ranges]);
             }
         }
 
@@ -318,11 +556,14 @@ public sealed class CodeCache
     public CodePrecompiler.Result PrecompilePending(Action<CodePrecompileProgress>? progress, CancellationToken cancel, bool wait = true, int workers = 0)
     {
         (uint Pc, bool Thumb)[] targets;
+        List<(uint Pc, bool Thumb, uint Mode)> vectors;
         LoadedModule[] modules;
         lock (_lock)
         {
             targets = [.. _pending];
             _pending.Clear();
+            vectors = [.. _pendingVectors];
+            _pendingVectors.Clear();
             _started = true;
             modules = new LoadedModule[_modules.Count];
             for (int i = 0; i < modules.Length; i++)
@@ -332,6 +573,7 @@ public sealed class CodeCache
         }
 
         CachedSeeds = targets.Length;
+        PrecompileVectors(vectors);
         CodePrecompiler.Priority? waitFor = !wait ? null : targets.Length > 0 || !Analyze ? CodePrecompiler.Priority.Cached : CodePrecompiler.Priority.Flow;
         CodePrecompiler? run = Start(targets, modules, waitFor, progress == null ? null : (done, known) => progress(new CodePrecompileProgress(done, known, false)), cancel, workers);
         CodePrecompiler.Result result = run?.Statistics ?? default;
@@ -365,7 +607,7 @@ public sealed class CodeCache
     }
 
     private CodePrecompiler? Start(IReadOnlyList<(uint Pc, bool Thumb)> targets, LoadedModule[] modules, CodePrecompiler.Priority? waitFor,
-        Action<int, int>? progress, CancellationToken cancel, int workers)
+        Action<int, int>? progress, CancellationToken cancel, int workers, bool keepWithoutSeeds = false)
     {
         if (!Jit.Enabled || Jit.Chain.Length == 0)
         {
@@ -402,7 +644,7 @@ public sealed class CodeCache
 
             (follow, functionStart, pointersOf) = PrecompileQueries(maps);
         }
-        if (seeds.Count == 0)
+        if (seeds.Count == 0 && !(keepWithoutSeeds && follow != null))
         {
             return null;
         }
@@ -430,6 +672,70 @@ public sealed class CodeCache
         }
 
         return run;
+    }
+
+    /// <summary>Short-vector expansions translated ahead from the records (statistics, tests).</summary>
+    public int VectorsPrecompiled => Volatile.Read(ref _vectorsPrecompiled);
+
+    private int _vectorsPrecompiled;
+    private int _vectorsPending;
+
+    /// <summary>Waits until the recorded short-vector expansions queued so far are translated (tests).</summary>
+    internal bool WaitVectors(TimeSpan timeout) => SpinWait.SpinUntil(() => Volatile.Read(ref _vectorsPending) == 0, timeout);
+
+    /// <summary>
+    /// Translates the recorded short-vector expansions ahead (<see cref="CpuCore.PrecompileVector"/>), on one thread at
+    /// the JIT workers' priority, before the blocks: they are few (a mixer's inner loops) and, interpreted, each vector
+    /// instruction goes element by element through the managed VFP handler (Dead Space's first mixer job: 15.5k of its
+    /// 42k cycles), so the first run of a recorded one runs compiled, as a recorded block does.
+    /// </summary>
+    private void PrecompileVectors(List<(uint Pc, bool Thumb, uint Mode)> vectors)
+    {
+        if (vectors.Count == 0 || !Jit.Enabled || Jit.Chain.Length == 0)
+        {
+            return;
+        }
+
+        AddressSpace? space = _code.Space ?? AddressSpace.Current;
+        Interlocked.Increment(ref _vectorsPending);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                Util.NativeThread.Register("JIT precompile vector", Util.NativeThread.Role.JitWorker);
+                Util.HostThreads.Apply(Util.HostThreads.Role.JitWorker);
+                using AddressSpace.Activation activation = AddressSpace.Use(space);
+                foreach ((uint pc, bool thumb, uint mode) in vectors)
+                {
+                    if (Volatile.Read(ref _stopped))
+                    {
+                        break;
+                    }
+
+                    try
+                    {
+                        if (CpuCore.PrecompileVector(_code.GetFromAnyThread(pc, thumb), mode, space))
+                        {
+                            Interlocked.Increment(ref _vectorsPrecompiled);
+                        }
+                    }
+                    catch (Exception e) when (e is not OutOfMemoryException)
+                    {
+                        Console.Error.WriteLine($"[JIT] precompile vector {pc:X8}: {e.Message}");
+                    }
+                }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _vectorsPending);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "JIT precompile vector",
+            Priority = Jit.WorkerPriority,
+        };
+        thread.Start();
     }
 
     /// <summary>The process ends: the background translation stops.</summary>
@@ -480,6 +786,7 @@ public sealed class CodeCache
         }
 
         var ran = new List<Block>();
+        var vectors = new List<Block>();
         foreach (Block block in _code.Blocks)
         {
             // compiled and run: a block compiled while running got hot; a precompiled one is published (state 2) only
@@ -488,9 +795,16 @@ public sealed class CodeCache
             {
                 ran.Add(block);
             }
+
+            // a short-vector expansion is compiled once it ran (RunVectorBlock), or translated from a record
+            if (!block.Invalidated && block.VectorVariant is { JitState: 2, VectorFpscr: not 0 } vector && vector.Code != null)
+            {
+                vectors.Add(vector);
+            }
         }
 
         ran.Sort(static (a, b) => a.FirstUse.CompareTo(b.FirstUse));
+        ran.AddRange(vectors);
         foreach (Block block in ran)
         {
             foreach (ModuleRecord record in records)
@@ -500,7 +814,7 @@ public sealed class CodeCache
                     uint offset = block.Start - segment.Value.Address;
                     if (block.Start >= segment.Value.Address && offset < segment.Value.Size)
                     {
-                        var entry = new CodeCacheEntry(segment.Key, offset, block.Thumb);
+                        var entry = new CodeCacheEntry(segment.Key, offset, block.Thumb, block.VectorFpscr);
                         lock (record.Known)
                         {
                             if (record.Set.Add(entry))
@@ -624,7 +938,8 @@ public sealed class CodeCache
             + " (" + string.Join("; ", unfoundLines) + ")"
             + "; precompiled by priority (translated/ran/MB): " + string.Join(", ", Enumerable.Range(0, levels).Where(i => aheadBy[i] > 0)
                 .Select(i => $"{(CodePrecompiler.Priority)i} {aheadBy[i]}/{ranBy[i]}/{bytesBy[i] / (1024.0 * 1024):F1}"))
-            + "; samples: " + string.Join("; ", lines);
+            + "; samples: " + string.Join("; ", lines)
+            + $"; code regions found in executable memory outside the modules: {HeapRegions}; short-vector expansions precompiled from the records: {VectorsPrecompiled}";
     }
 
     /// <summary>

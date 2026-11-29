@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Cpu.Backends;
 using VitaSharp.Core.Cpu.Native;
+using VitaSharp.Core.Loader;
 using VitaSharp.Core.Memory;
 using Xunit;
 
@@ -322,6 +323,143 @@ public sealed unsafe class VfpShortVectorJitTests(GuestMemoryFixture fx)
         for (int i = 0; i < 4; i++)
         {
             Assert.Equal((17f + i) + (25f + i), ((float*)s->D)[8 + i]);
+        }
+    }
+
+    /// <summary>The vector loop of these tests (vmsr fpscr, r0; loop: vadd.f32 s8, s16, s24; subs r2; bne; vmsr fpscr, r1;
+    /// svc) as a module of its own, so the code cache records it.</summary>
+    private static LoadedModule LoopModule(ulong imageHash) => new()
+    {
+        Name = "vector cache test",
+        ImageHash = imageHash,
+        Segments = { [0] = new SegmentInfo(CodeBase, CodeBase, 0x1000) },
+        SegmentFlags = { [0] = (5, 0x1000, 0x1000) }, // R X
+    };
+
+    /// <summary>Runs the loop <paramref name="iterations"/> times in <paramref name="mode"/> with s0..s31 as
+    /// <see cref="Init"/> sets them; returns the registers after it.</summary>
+    private static ulong[] RunLoopOnce(CpuCore core, uint mode, uint iterations)
+    {
+        CpuState* s = core.State;
+        for (int i = 0; i < 32; i++)
+        {
+            ((float*)s->D)[i] = 1.5f + i * 1.25f;
+        }
+
+        s->R[0] = mode;
+        s->R[1] = BaseFpscr;
+        s->R[2] = iterations;
+        s->R[15] = CodeBase;
+        s->Thumb = 0;
+        s->Cpsr = 0x10;
+        s->Fpscr = BaseFpscr;
+        Assert.Equal(ExitReason.Svc, core.Run());
+        Assert.Equal(BaseFpscr, s->Fpscr);
+        return Registers(s);
+    }
+
+    /// <summary>
+    /// The code cache keeps the short-vector expansions that ran compiled, with their FPSCR mode in the entry, and the
+    /// next session translates them before they run: the first execution of the loop in the mode runs compiled (none of
+    /// it interpreted) and gives what the interpreter's vector execution gives, in every LEN/STRIDE mode. Before, every
+    /// session interpreted each expansion at its first runs (Dead Space's first mixer job: 15.5k of its 42k cycles in
+    /// the vector interpreter, the music then froze on a phone). Another mode does not take the recorded expansion: it
+    /// is interpreted at its first run, with the interpreter's results.
+    /// </summary>
+    [HostCodeFact] // generated code on this host: skipped under a qemu-user that runs stale code
+    public void RecordedShortVectorExpansionsRunCompiledAtTheirFirstExecutionInTheNextSession()
+    {
+        if (!Jit.Enabled || Jit.Chain.Length == 0)
+        {
+            return;
+        }
+
+        MapCode([0xEEE10A10, 0xEE384A0C, 0xE2522001, 0x1AFFFFFC, 0xEEE11A10, Svc]);
+        Block loop = BlockBuilder.Build(CodeBase + 4, false);
+        string directory = Path.Combine(Path.GetTempPath(), "vitasharp-vector-cache-" + Guid.NewGuid().ToString("N"));
+        CpuState* reference = CpuState.Allocate();
+        try
+        {
+            ulong hash = 0x5EC7_0000_0000;
+            foreach (uint mode in Modes())
+            {
+                LoadedModule module = LoopModule(++hash);
+                uint vectorMode = mode & Vfp.FpscrVectorMask;
+                // session 1: the loop runs in the mode and its expansions compile (on the thread, for the test)
+                var cache1 = new BlockCache();
+                var codeCache1 = new CodeCache(directory, cache1) { Analyze = false };
+                codeCache1.ModuleLoaded(module);
+                codeCache1.PrecompilePending(null, CancellationToken.None, wait: false);
+                CpuCore.CompileVectorBlocksInline = true;
+                try
+                {
+                    using var core1 = new CpuCore(cache1);
+                    RunLoopOnce(core1, mode, 2);
+                }
+                finally
+                {
+                    CpuCore.CompileVectorBlocksInline = false;
+                }
+
+                codeCache1.Save();
+                codeCache1.Stop();
+                List<CodeCacheEntry>? entries = CodeCacheFile.Read(directory, module.ImageHash, CodeCacheFile.ConfigurationKey);
+                Assert.NotNull(entries);
+                Assert.Contains(new CodeCacheEntry(0, 4, false, vectorMode), entries);
+                Assert.Contains(new CodeCacheEntry(0, 0x10, false, vectorMode), entries); // vmsr; svc: run in the mode too
+
+                // session 2: translated before they run; the first execution of the loop body runs compiled
+                var cache2 = new BlockCache();
+                var codeCache2 = new CodeCache(directory, cache2) { Analyze = false };
+                codeCache2.ModuleLoaded(module);
+                codeCache2.PrecompilePending(null, CancellationToken.None, workers: 1);
+                Assert.True(codeCache2.WaitVectors(TimeSpan.FromSeconds(60)), "the recorded expansions were not translated");
+                Assert.Equal(2, codeCache2.VectorsPrecompiled);
+                using var core2 = new CpuCore(cache2);
+                ulong[] registers = RunLoopOnce(core2, mode, 1);
+                Assert.True(core2.VectorInterpBlocks == 0, $"FPSCR 0x{mode:X8}: {core2.VectorInterpBlocks} vector-mode blocks interpreted at their first execution");
+                Assert.Equal(2, core2.VectorCodeBlocks);
+                Assert.True(Reference(reference, loop, mode).SequenceEqual(registers), $"FPSCR 0x{mode:X8}: the precompiled expansion against the vector interpreter");
+
+                // another mode at its first run: not the recorded expansion; interpreted, with the interpreter's results
+                uint other = BaseFpscr | (vectorMode == (3u << 16) ? 1u << 16 : 3u << 16);
+                long interpreted = core2.VectorInterpBlocks;
+                ulong[] otherRegisters = RunLoopOnce(core2, other, 1);
+                Assert.True(core2.VectorInterpBlocks > interpreted, $"FPSCR 0x{other:X8} ran the expansion recorded for 0x{mode:X8}");
+                Assert.True(Reference(reference, loop, other).SequenceEqual(otherRegisters), $"FPSCR 0x{other:X8} after 0x{mode:X8}");
+                Assert.True(CpuCore.WaitVectorCompiles(TimeSpan.FromSeconds(60)));
+                codeCache2.Stop();
+            }
+        }
+        finally
+        {
+            CpuState.Free(reference);
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>The cache file keeps a short-vector entry's FPSCR mode (LEN and STRIDE) apart from the block's, and a
+    /// build that does not know such entries sees a segment it does not have (it skips them).</summary>
+    [Fact]
+    public void ShortVectorEntriesKeepTheirModeInTheCacheFile()
+    {
+        ulong key = CodeCacheFile.KeyOf("native", Architecture.Arm64);
+        var entries = new List<CodeCacheEntry> { new(0, 0x10, false), new(1, 0x24, true) };
+        foreach (uint mode in Modes())
+        {
+            entries.Add(new CodeCacheEntry(1, 0x24, true, mode & Vfp.FpscrVectorMask));
+            entries.Add(new CodeCacheEntry(0, 0x100, false, mode & Vfp.FpscrVectorMask));
+        }
+
+        byte[] data = CodeCacheFile.Serialize(77, key, entries);
+        Assert.Equal(entries, CodeCacheFile.Deserialize(data, 77, key));
+        // an older build reads the segment byte as is: 128 and above, no such segment in any module
+        for (int i = 2; i < entries.Count; i++)
+        {
+            Assert.True(data[4 + 4 + 8 + 8 + 4 + 6 * i + 4] >= 0x80);
         }
     }
 }

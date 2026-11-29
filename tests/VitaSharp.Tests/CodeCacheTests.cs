@@ -1147,6 +1147,143 @@ public sealed unsafe class CodeCacheTests(GuestMemoryFixture fixture) : IDisposa
         });
     }
 
+    /// <summary>
+    /// Code in a memory block the guest maps and fills itself, outside every module (the library text an Android
+    /// port's so_loader copies, relocates and patches into a memory block before calling it: Dead Space's whole game).
+    /// Its first run makes the block a code region, recorded by the hash of its bytes like a module image: the frontier
+    /// takes what runs there from this session on, what ran compiled is saved, and the next session (the same bytes in
+    /// another block) translates it before it runs, so nothing compiles while the game runs. Before, such code was
+    /// outside the code cache and every analysis: interpreted until each block got hot, in every session. The
+    /// translations stay ordinary blocks: a rewrite drops them (cache maintenance, or a save state whose code differs),
+    /// and other bytes find no record.
+    /// </summary>
+    [Fact]
+    public void CodeInMemoryTheGuestFillsIsRecordedByItsBytesAndPrecompiledNextSession()
+    {
+        if (!NativeHost)
+        {
+            return;
+        }
+
+        uint first = fixture.Memory.Alloc(0x1000, "codecache heap 1");
+        uint second = fixture.Memory.Alloc(0x1000, "codecache heap 2");
+        uint third = fixture.Memory.Alloc(0x1000, "codecache heap 3");
+        foreach (uint block in new[] { first, second, third })
+        {
+            GuestMemory.Span(block, 0x1000).Clear();
+            WriteProgram(block);
+            GuestMemory.W32(block + 0x80, 0xEF000002); // stub: svc #2 (the first code to run there in the next session)
+        }
+
+        WithNative(() =>
+        {
+            // session 1: nothing recorded, no module; the program runs and its block becomes a code region
+            var cache1 = new BlockCache();
+            var codeCache1 = new CodeCache(_directory, cache1);
+            codeCache1.PrecompilePending(null, CancellationToken.None, wait: false);
+            Assert.False(codeCache1.Covers(first));
+            using (var core1 = new CpuCore(cache1))
+            {
+                Assert.Equal(300u, Run(core1, first));
+                Assert.True(codeCache1.WaitHeapRegions(TimeSpan.FromSeconds(60)));
+                Assert.True(codeCache1.Covers(first));
+                Assert.Equal(1, codeCache1.HeapRegions);
+                Assert.All(codeCache1.Runs, run => Assert.True(run.WaitFinished(TimeSpan.FromSeconds(60))));
+                Assert.Equal(300u, Run(core1, first)); // what the frontier translated runs (published, so recorded)
+                Assert.True(Jit.WaitIdle(TimeSpan.FromSeconds(60)));
+            }
+
+            ulong hash = System.IO.Hashing.XxHash64.HashToUInt64(GuestMemory.ReadSpan(first, 0x1000));
+            var ran = cache1.Blocks.Where(b => b.JitState == 2 && !b.Invalidated && b.Start - first < 0x1000).Select(b => b.Start - first).ToHashSet();
+            Assert.Contains(0x20u, ran);
+            codeCache1.Save();
+            Assert.True(File.Exists(CodeCacheFile.PathFor(_directory, hash)));
+            codeCache1.Stop();
+
+            // session 2: the same bytes in another block; the first code to run there (the stub) finds the record, and
+            // the program then runs from translations made before it ran: nothing compiles while it runs
+            var cache2 = new BlockCache();
+            var codeCache2 = new CodeCache(_directory, cache2);
+            codeCache2.PrecompilePending(null, CancellationToken.None, wait: false);
+            using (var core2 = new CpuCore(cache2))
+            {
+                Run(core2, second + 0x80);
+                long outsideBefore = core2.InterpOutsideCycles; // the stub's run, before the region was found
+                Assert.True(codeCache2.WaitHeapRegions(TimeSpan.FromSeconds(60)));
+                Assert.All(codeCache2.Runs, run => Assert.True(run.WaitFinished(TimeSpan.FromSeconds(60))));
+                foreach (uint offset in ran)
+                {
+                    Assert.True(cache2.TryGet(second + offset, false, out Block? block) && block!.Ahead
+                        && block.AheadPriority == (byte)CodePrecompiler.Priority.Cached, $"+0x{offset:X} was not precompiled from the record");
+                }
+
+                Assert.Equal(300u, Run(core2, second));
+                Assert.True(Jit.WaitIdle(TimeSpan.FromSeconds(60)));
+                Assert.Empty(Compiled(cache2));
+                Assert.Equal(outsideBefore, core2.InterpOutsideCycles); // every later first run was inside the record
+
+                // a save state with the same code keeps the translations; one whose func differs drops it
+                Assert.Equal(0, cache2.Revalidate().Dropped);
+                GuestMemory.W32(second + 0x20, 0xE2800007); // add r0, r0, #7
+                Assert.True(cache2.Revalidate().Dropped > 0);
+                Assert.Equal(700u, Run(core2, second));
+                // the guest rewrites func again and cleans the caches (the instruction-cache invalidation)
+                GuestMemory.W32(second + 0x20, 0xE2800002); // add r0, r0, #2
+                cache2.Invalidate(second + 0x20, 4);
+                Assert.Equal(200u, Run(core2, second));
+            }
+
+            codeCache2.Stop();
+
+            // other bytes (another build of the library): another hash, nothing recorded for them
+            GuestMemory.W32(third + 0x24, 0xE1A00000); // nop after func's return
+            var cache3 = new BlockCache();
+            var codeCache3 = new CodeCache(_directory, cache3);
+            codeCache3.PrecompilePending(null, CancellationToken.None, wait: false);
+            using (var core3 = new CpuCore(cache3))
+            {
+                Run(core3, third + 0x80);
+                Assert.True(codeCache3.WaitHeapRegions(TimeSpan.FromSeconds(60)));
+                Assert.All(codeCache3.Runs, run => Assert.True(run.WaitFinished(TimeSpan.FromSeconds(60))));
+            }
+
+            Assert.DoesNotContain(cache3.Blocks, b => b.Ahead && b.AheadPriority == (byte)CodePrecompiler.Priority.Cached);
+            codeCache3.Stop();
+        });
+    }
+
+    /// <summary>The F8 report says why code ran in the interpreter: outside every record of the code cache (no module
+    /// or code region covers it yet) or below the JIT's threshold in covered code.</summary>
+    [Fact]
+    public void InterpretedCyclesSayWhetherTheCodeWasOutsideTheCodeCache()
+    {
+        if (!NativeHost)
+        {
+            return;
+        }
+
+        uint inside = fixture.Memory.Alloc(0x1000, "codecache reason module");
+        uint outside = fixture.Memory.Alloc(0x1000, "codecache reason heap");
+        WriteProgram(inside);
+        WriteProgram(outside);
+        WithNative(() =>
+        {
+            var cache = new BlockCache();
+            var codeCache = new CodeCache(null, cache) { Analyze = false };
+            codeCache.ModuleLoaded(Module(inside, 21));
+            codeCache.PrecompilePending(null, CancellationToken.None, wait: false);
+            using var core = new CpuCore(cache);
+            Assert.Equal(300u, Run(core, inside));
+            Assert.Equal(0, core.InterpOutsideCycles);
+            Assert.True(core.InterpColdCycles > 0);
+            Assert.Equal(300u, Run(core, outside));
+            Assert.True(core.InterpOutsideCycles > 0, core.DescribeInterpretedReasons());
+            Assert.Contains("outside-code-cache", core.DescribeInterpretedReasons());
+            Assert.True(codeCache.WaitHeapRegions(TimeSpan.FromSeconds(60)));
+            codeCache.Stop();
+        });
+    }
+
     [Fact]
     public void PrecompiledCodeThatTheGameRewritesIsDropped()
     {

@@ -614,7 +614,45 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// (<see cref="RunVectorBlock"/>, one block per native entry). The PERF cycles line and the F8 report show them per
     /// thread.</summary>
     public long VectorInterpBlocks, VectorInterpCycles, VectorCodeBlocks, VectorCodeCycles;
+
+    /// <summary>
+    /// Of <see cref="InterpCycles"/> outside VFP short-vector mode, why the blocks ran in the interpreter: no compiled
+    /// code yet in code a record of the code cache covers (below the JIT's threshold, <see cref="Jit.MinExecutions"/>,
+    /// and not precompiled), the same outside every record (code no analysis or precompilation can reach until it is
+    /// a code region, <see cref="Block.OutsideCodeCache"/>), or queued for the JIT. The rest: verification, rejected by
+    /// every backend, a native block that returned before running. Interpreted short-vector cycles
+    /// (<see cref="VectorInterpCycles"/>) are expansions not compiled yet. The GAPTRACE lines and the F8 thread
+    /// descriptions show them.
+    /// </summary>
+    public long InterpColdCycles, InterpOutsideCycles, InterpQueuedCycles;
+
     private long _flushedNative, _flushedIl, _flushedInterp;
+
+    /// <summary>Counts an interpreted ordinary block's cycles by its reason (<see cref="InterpColdCycles"/>).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void CountInterpretedReason(Block b)
+    {
+        int state = b.JitState;
+        if (state == 0)
+        {
+            if (b.OutsideCodeCache)
+            {
+                InterpOutsideCycles += b.Cycles;
+            }
+            else
+            {
+                InterpColdCycles += b.Cycles;
+            }
+        }
+        else if (state == 1)
+        {
+            InterpQueuedCycles += b.Cycles;
+        }
+    }
+
+    /// <summary>"cold/outside/queued/vector-pending" interpreted cycles (F8 thread descriptions, GAPTRACE).</summary>
+    public string DescribeInterpretedReasons() =>
+        $"interpreted-why=[below-threshold {InterpColdCycles}, outside-code-cache {InterpOutsideCycles}, queued {InterpQueuedCycles}, vector-pending {VectorInterpCycles}]";
 
     /// <summary>Process-wide totals of <see cref="NativeCycles"/>, <see cref="IlCycles"/> and
     /// <see cref="InterpCycles"/> (all guest threads, also the ones that ended): [native, il, interp].</summary>
@@ -1002,6 +1040,8 @@ public sealed unsafe partial class CpuCore : IDisposable
                     {
                         Jit.ActivateAhead(b); // translated in the background after this core last looked it up
                     }
+
+                    CountInterpretedReason(b);
                 }
                 BlocksExecuted++;
                 InstructionsExecuted += b.InstLength;
@@ -1263,8 +1303,41 @@ public sealed unsafe partial class CpuCore : IDisposable
         Volatile.Write(ref vector.Code, code); // last: RunVectorBlock runs the code once it sees it
     }
 
-    /// <summary>Executions of a short-vector expansion before it is compiled (<see cref="RunVectorBlock"/>).</summary>
-    public const int VectorCompileExecutions = 2;
+    /// <summary>
+    /// Compiles the short-vector expansion of <paramref name="scalar"/> for <paramref name="mode"/> ahead of its run (the
+    /// code cache recorded that it ran compiled in an earlier session) and keeps it on the block, so its first run in
+    /// that mode runs compiled. False when the block has a compiled expansion for the mode already, another mode's is
+    /// there, or no backend takes it.
+    /// </summary>
+    internal static bool PrecompileVector(Block scalar, uint mode, Memory.AddressSpace? space)
+    {
+        mode &= Vfp.FpscrVectorMask;
+        Block? current = scalar.VectorVariant;
+        if (mode == 0 || scalar.Invalidated || (current != null && (current.VectorFpscr != mode || current.JitState != 0)))
+        {
+            return false;
+        }
+
+        Block vector = BlockBuilder.ForVectorMode(scalar, mode);
+        vector.JitState = 1;
+        CompileVectorHere(vector, space);
+        if (vector.Code == null)
+        {
+            return false;
+        }
+
+        // only over what was there (nothing, or an expansion for the mode not being compiled): a guest thread that built
+        // or queued one meanwhile keeps its own
+        return Interlocked.CompareExchange(ref scalar.VectorVariant, vector, current) == current;
+    }
+
+    /// <summary>
+    /// Executions of a short-vector expansion before it is compiled (<see cref="RunVectorBlock"/>): the first, in the
+    /// background (the thread interprets it this once and finds the code from then on), as Dynarmic, ARMeilleure and
+    /// Dolphin compile code at its first execution. A second run before the compile (the value was 2) only interpreted
+    /// one more pass of a vector loop whose blocks run a few times per pass (Dead Space's mixer).
+    /// </summary>
+    public const int VectorCompileExecutions = 1;
 
     /// <summary>Statistics: blocks compiled for VFP short-vector mode, and blocks run as that code.</summary>
     public static long VectorBlocksCompiled, VectorBlocksRun;
@@ -1288,8 +1361,22 @@ public sealed unsafe partial class CpuCore : IDisposable
         Block? vector = scalar.VectorVariant;
         if (vector == null || vector.VectorFpscr != mode)
         {
-            vector = BlockBuilder.ForVectorMode(scalar, mode);
-            scalar.VectorVariant = vector;
+            Block built = BlockBuilder.ForVectorMode(scalar, mode);
+            // the code cache's precompilation may install a compiled expansion meanwhile (PrecompileVector): it wins
+            Block? seen = Interlocked.CompareExchange(ref scalar.VectorVariant, built, vector);
+            if (seen == vector)
+            {
+                vector = built;
+            }
+            else if (seen != null && seen.VectorFpscr == mode)
+            {
+                vector = seen;
+            }
+            else
+            {
+                scalar.VectorVariant = built; // another mode's expansion went in meanwhile: this mode runs now
+                vector = built;
+            }
         }
 
         if (Volatile.Read(ref vector.Code) == null)

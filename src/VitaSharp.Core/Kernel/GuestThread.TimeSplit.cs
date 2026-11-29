@@ -236,6 +236,6 @@ public sealed partial class GuestThread
     /// <summary>For a thread description: the split since the thread started.</summary>
     private string DescribeTimeSplit()
     {
-        return _timeSplit.Code.Count + _timeSplit.Calls.Count + _timeSplit.Waits.Count == 0 ? "" : $" time-split=[{TimeSplitSoFar.Format()}]";
+        return _timeSplit.Code.Count + _timeSplit.Calls.Count + _timeSplit.Waits.Count == 0 ? "" : $" time-split=[{TimeSplitSoFar.Format()}] interpreted={Core.InterpCycles} {Core.DescribeInterpretedReasons()}";
     }
 }
