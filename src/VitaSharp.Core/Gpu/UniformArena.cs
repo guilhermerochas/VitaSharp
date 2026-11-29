@@ -172,7 +172,37 @@ public static class UniformArena
                 Retire(s_current);
                 s_current = null;
             }
+
+            DropFreeManagedChunks();
         }
+    }
+
+    /// <summary>A heap was attached: the free managed chunks (an earlier renderer's heap chunks moved to managed memory
+    /// by <see cref="Detach"/>, or chunks made before any heap) are dropped. <see cref="NewChunk"/> takes free chunks
+    /// first, so they were recycled forever and the new renderer copied every draw's uniforms into its upload ring
+    /// instead of binding them in place.</summary>
+    private static void DropFreeManagedChunks()
+    {
+        if (s_freeManaged == 0)
+        {
+            return;
+        }
+
+        UniformChunk[] chunks = s_free.ToArray(); // top first; Attach is rare (a renderer starts)
+        s_free.Clear();
+        for (int i = chunks.Length - 1; i >= 0; i--)
+        {
+            if (chunks[i].Heap != null)
+            {
+                s_free.Push(chunks[i]);
+            }
+            else
+            {
+                chunks[i]._inFree = false;
+            }
+        }
+
+        s_freeManaged = 0;
     }
 
     /// <summary>The heap is destroyed: its chunks, free or still held by queued draws, move to managed memory.</summary>
