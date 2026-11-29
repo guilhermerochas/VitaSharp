@@ -128,6 +128,10 @@ public static class EnvVars
     /// <summary>=0: a depth/stencil image created for a scene that loads its surface keeps Vulkan's undefined content
     /// instead of the surface's earlier image (A/B of VulkanRenderer.SeedLoadedDepth).</summary>
     public const string DepthSeed = "VITASHARP_DEPTH_SEED";
+    /// <summary>=transfer: a depth/stencil image that a force-loading scene only needs zeroed (nothing rendered the
+    /// load surface before) is cleared with a transfer before the scene and loaded by it, instead of the default clear
+    /// in the scene's first render pass (A/B of VulkanRenderer.SeedClearsInPass).</summary>
+    public const string DepthSeedClear = "VITASHARP_DEPTH_SEED_CLEAR";
     /// <summary>=1: FFmpeg video decoders hand pictures out as soon as decoded (decode order with B-frames) instead of in
     /// display order (A/B).</summary>
     public const string VideoLowDelay = "VITASHARP_VIDEO_LOW_DELAY";

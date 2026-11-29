@@ -20,7 +20,8 @@ public sealed unsafe partial class VulkanRenderer
         public BeginSceneCommand? Scene;
         public RenderTarget? Rt;
         public Format RtAttachFormat;
-        public bool RtGamma, DepthNeedsClear;
+        public bool RtGamma, DepthNeedsClear, DepthSeedPending;
+        public ClearDepthStencilValue DepthClearValue;
         public DepthTarget? Depth;
         public uint SceneW, SceneH;
         public long SceneSerial;
@@ -74,6 +75,8 @@ public sealed unsafe partial class VulkanRenderer
             RtAttachFormat = _rtAttachFormat,
             RtGamma = _rtGamma,
             DepthNeedsClear = _depthNeedsClear,
+            DepthSeedPending = _depthSeedPending,
+            DepthClearValue = _depthClearValue,
             Depth = _depth,
             SceneW = _sceneW,
             SceneH = _sceneH,
@@ -116,6 +119,8 @@ public sealed unsafe partial class VulkanRenderer
             (suspendedScene.Ss, suspendedScene.SsUnresolved, suspendedScene.Ms, suspendedScene.MsNeedsLoad, suspendedScene.MsUnresolved, suspendedScene.MsSceneRaw, suspendedScene.MsaaNoDownscale, suspendedScene.MsSamples);
         (_tw1Active, _tileWord1) = (suspendedScene.Tw1Active, suspendedScene.Tw1);
         _msRtss = suspendedScene.MsRtss;
+        _depthSeedPending = suspendedScene.DepthSeedPending;
+        _depthClearValue = suspendedScene.DepthClearValue;
         _sceneRegions.Clear();
         _sceneRegions.AddRange(suspendedScene.Regions);
         _renderTarget?.LastTouchedFrame = FrameCount;

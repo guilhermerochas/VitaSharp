@@ -108,6 +108,13 @@ the scene goes on:
   texture or mapped read; kept conservatively, GXM itself stores only when forced);
 - MSAA scenes (unchanged): samples start DONT_CARE (the scene-start copy is drawn into them), resolve inside the
   render pass, are discarded at the scene end; depth as above.
+- a force-loaded depth/stencil whose load surface no earlier scene rendered (sceGxmBeginSceneEx from an unrendered
+  surface: Killzone Mercenary's main 4X scene, every frame) reads as zeroed memory; the scene's first rendering
+  clears it to depth 0 / stencil 0 with its load op instead of a transfer clear before the scene and a load (on a
+  tiler: a 960x544 4X D24S8 image, 8 MB written and 8 MB read per frame). Only when the render area covers the image
+  and nothing is copied, packed or resampled into it; a scene without renderings still clears with a transfer.
+  `VITASHARP_DEPTH_SEED_CLEAR=transfer` restores the transfer clear (A/B); the PERF gpu line ends with
+  `depth seeds N cleared in the pass, N cleared by a transfer, N copied, N packed, N resampled`.
 
 Since feat/mobile-renderer desktop GPUs defer their single-sampled renderings the same way (still storing depth), so
 uploads and copies that do not read the scene are recorded before the rendering instead of ending it
