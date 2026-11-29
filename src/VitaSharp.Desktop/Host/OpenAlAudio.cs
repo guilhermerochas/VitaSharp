@@ -18,7 +18,10 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
     readonly ALContext _alc;
     readonly Device* _device;
     readonly Context* _context;
-    readonly object _lock = new();
+    /// <summary>The current OpenAL context is one per process: every instance switches it and makes its AL calls under
+    /// this one lock. A lock per instance let two backends (the launcher's shell sounds and a game, or two tests) switch
+    /// the context under each other, so one's buffers went to the other's context and its output stayed silent.</summary>
+    static readonly object s_contextLock = new();
     string _deviceName;
     /// <summary>Mixer rate and samples per mix update of the device.</summary>
     readonly int _mixRate, _updateSamples;
@@ -235,8 +238,13 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
                 return null;
             }
             var ctx = alc.CreateContext(dev, null);
-            alc.MakeContextCurrent(ctx);
-            var a = new OpenAlAudio(al, alc, dev, ctx, follower);
+            OpenAlAudio a;
+            lock (s_contextLock)
+            {
+                alc.MakeContextCurrent(ctx);
+                a = new OpenAlAudio(al, alc, dev, ctx, follower);
+            }
+
             Log.Info($"Audio: OpenAL Soft, {a.Describe()}");
             AudioDiagnostics.DeviceInfo = a.Describe;
             a.StartWatching();
@@ -294,8 +302,13 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
                 return null;
             }
 
-            alc.MakeContextCurrent(context);
-            var audio = new OpenAlAudio(al, alc, device, context, new AudioOutputFollower(""));
+            OpenAlAudio audio;
+            lock (s_contextLock)
+            {
+                alc.MakeContextCurrent(context);
+                audio = new OpenAlAudio(al, alc, device, context, new AudioOutputFollower(""));
+            }
+
             audio._renderSamples = renderSamples;
             return audio;
         }
@@ -315,7 +328,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
             throw new InvalidOperationException("not a loopback device");
         }
 
-        lock (_lock)
+        lock (s_contextLock)
         {
             _alc.MakeContextCurrent(_context);
             fixed (float* destination = interleaved)
@@ -330,7 +343,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
     {
         var sb = new System.Text.StringBuilder($"OpenAL '{_deviceName}' mixer {_mixRate} Hz, update {_updateSamples} samples ({_updateSamples * 1000.0 / _mixRate:F1} ms), " +
                                                $"a full queue waits {(WakesOnBufferEvents ? "for buffer events" : "by polling 1 ms")}");
-        lock (_lock)
+        lock (s_contextLock)
         {
             foreach (var s in _streams)
             {
@@ -345,7 +358,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
 
     public IAudioStream OpenStream(int sampleRate, int channels, int grainSamples)
     {
-        lock (_lock)
+        lock (s_contextLock)
         {
             _alc.MakeContextCurrent(_context);
             var s = new Stream(this, sampleRate, grainSamples);
@@ -363,7 +376,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
 
     public void SetPaused(bool paused)
     {
-        lock (_lock)
+        lock (s_contextLock)
         {
             if (_paused == paused)
             {
@@ -395,7 +408,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
             return;
         }
 
-        lock (_lock)
+        lock (s_contextLock)
         {
             _alc.MakeContextCurrent(_context);
             if (_fxSource == 0)
@@ -483,8 +496,11 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
             set
             {
                 _volume = value;
-                lock (_o._lock)
+                lock (s_contextLock)
                 {
+                    // source names are per context: without its own context current the gain lands on the source of
+                    // the same name in the context another backend made current last
+                    _o._alc.MakeContextCurrent(_o._context);
                     _o._al.SetSourceProperty(_source, SourceFloat.Gain, value);
                 }
             }
@@ -540,7 +556,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
                 }
                 // read before looking at the queue: a buffer event after this point ends the wait below
                 long seen = _o.ConsumedSnapshot;
-                lock (_o._lock)
+                lock (s_contextLock)
                 {
                     _o._alc.MakeContextCurrent(_o._context);
                     // a queue that stays full for 250 ms: the device stopped consuming (lost, or moved by the system).
@@ -619,7 +635,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
         {
             get
             {
-                lock (_o._lock)
+                lock (s_contextLock)
                 {
                     _o._alc.MakeContextCurrent(_o._context);
                     Reclaim();
@@ -631,7 +647,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
 
         public void Dispose()
         {
-            lock (_o._lock)
+            lock (s_contextLock)
             {
                 _o._streams.Remove(this);
                 _o._alc.MakeContextCurrent(_o._context);
@@ -684,7 +700,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
             {
                 var names = ListDevices(_alc, out var def);
                 int connected = 1;
-                lock (_lock)
+                lock (s_contextLock)
                 {
                     if (_alc.IsExtensionPresent(_device, "ALC_EXT_disconnect"))
                     {
@@ -711,7 +727,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
 
     void Reopen(string name)
     {
-        lock (_lock)
+        lock (s_contextLock)
         {
             var bytes = System.Text.Encoding.UTF8.GetBytes(name + "\0");
             byte ok;
@@ -739,7 +755,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
             AudioDiagnostics.DeviceInfo = null;
         }
 
-        lock (_lock)
+        lock (s_contextLock)
         {
             _alc.MakeContextCurrent(_context);
             if (_fxSource != 0)
@@ -754,13 +770,13 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
                 _fxBuffer = 0;
             }
         }
-        lock (_lock)
+        lock (s_contextLock)
         {
             _alc.MakeContextCurrent(_context);
             DisableBufferEvents();
+            _alc.MakeContextCurrent(null);
+            _alc.DestroyContext(_context);
+            _alc.CloseDevice(_device);
         }
-        _alc.MakeContextCurrent(null);
-        _alc.DestroyContext(_context);
-        _alc.CloseDevice(_device);
     }
 }
