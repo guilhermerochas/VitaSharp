@@ -10,7 +10,8 @@ public static class EnvVars
 
     /// <summary>Developer self-test of the native crash log (Util/NativeCrashLog.cs, Windows x64): =heap ends the
     /// desktop front-end with native heap corruption (0xC0000374) right after the log opens, =access with an access
-    /// violation in native code (0xC0000005) after a caught managed null reference.</summary>
+    /// violation in native code (0xC0000005) after a caught managed null reference; Linux/Android/macOS (Util/NativeCrashRecord.cs):
+    /// =jit ends it with a SIGSEGV in a page standing in for the generated code, whose record the next start logs.</summary>
     public const string DebugNativeCrash = "VITASHARP_DEBUG_NATIVE_CRASH";
 
     /// <summary>=0: BC/PVRTC textures are decoded to RGBA8 even on GPUs that sample ASTC (no ASTC transcoding).</summary>
@@ -170,6 +171,9 @@ public static class EnvVars
     public const string Cpu = "VITASHARP_CPU";
     public const string CpuMhz = "VITASHARP_CPU_MHZ";
     public const string Data = "VITASHARP_DATA";
+    /// <summary>The text file with the PSP compat core's KIRK keys (Compat/Psp/KirkKeys.cs); default: keys/kirk.txt in the
+    /// data folder. The keys are the user's and never in the repository (docs/notes/psp-compat.md, "KIRK").</summary>
+    public const string KirkKeys = "VITASHARP_KIRK_KEYS";
     public const string DebugFs = "VITASHARP_DEBUG_FS";
     public const string DebugInject = "VITASHARP_DEBUG_INJECT";
     public const string DebugMode = "VITASHARP_DEBUG_MODE";

@@ -90,6 +90,8 @@ public static class AstcTranscoder
     private static int s_started;
 
     [ThreadStatic] private static List<ulong>? s_threadPlaceholders;
+    // the list stays with its thread between uploads (a new list per upload was a steady allocation for a video)
+    [ThreadStatic] private static bool s_threadCollectingPlaceholders;
     [ThreadStatic] private static List<ulong>? s_threadProbeMisses;
     [ThreadStatic] private static bool s_threadProbing, s_threadProbeFull;
     // finished levels not taken by an upload yet, oldest first: bounded by the memory budget (a texture released before
@@ -164,14 +166,16 @@ public static class AstcTranscoder
     public static void BeginPlaceholders()
     {
         (s_threadPlaceholders ??= new List<ulong>()).Clear();
+        s_threadCollectingPlaceholders = true;
     }
 
     /// <summary>Ends the collection: the keys of the levels uploaded as placeholders, null when there were none.</summary>
     public static ulong[]? EndPlaceholders()
     {
         List<ulong>? list = s_threadPlaceholders;
-        s_threadPlaceholders = null;
-        return list is { Count: > 0 } ? list.ToArray() : null;
+        bool collecting = s_threadCollectingPlaceholders;
+        s_threadCollectingPlaceholders = false;
+        return collecting && list is { Count: > 0 } ? list.ToArray() : null;
     }
 
     /// <summary>
@@ -661,7 +665,7 @@ public static class AstcTranscoder
         }
 
         LevelWork work = Enqueue(key, tag, w, h, channels, source, texBase, twoBpp, ii);
-        if (Mode == AstcMode.Placeholder && s_threadPlaceholders is { } placeholders)
+        if (Mode == AstcMode.Placeholder && s_threadCollectingPlaceholders && s_threadPlaceholders is { } placeholders)
         {
             placeholders.Add(key);
             Interlocked.Increment(ref Placeholders);

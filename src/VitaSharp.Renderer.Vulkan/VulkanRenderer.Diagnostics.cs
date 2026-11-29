@@ -373,7 +373,7 @@ public sealed unsafe partial class VulkanRenderer
         sb.AppendLine($"Shaders: shaderc {_compiler.OptLevel} (setting {_options.ShaderOptimization ?? "default"}), async shaders {_asyncShaders}, async pipelines {_asyncPipelines}, workers setting {_options.ShaderWorkers}, generator v{ShaderGenerator.GeneratorVersion}, debug overrides {ShaderGenerator.DebugOverridesActive}");
         sb.AppendLine($"Shader cache: {_options.ShaderCacheDir ?? "(none)"}, title {_titleId ?? "-"}, pack {(_shaderPack != null ? "in use" : "not used")}"
             + $", missing at boot: {_packCheckSummary ?? "none"}");
-        sb.AppendLine($"Shader options: {ShaderOptions.DescribeWord(ShaderGenerator.CurrentOptionWord())} (each shader is cached by the ones its translation read)");
+        sb.AppendLine($"Shader options: {ShaderOptions.DescribeWord(ShaderGenerator.OptionWord(_generatorOptions))} (each shader is cached by the ones its translation read)");
         sb.AppendLine($"VSync {_options.VSync}, validation {_options.Validation}, presented frame {_lastFrameW}x{_lastFrameH}, swapchain {(_swapchain.Handle != 0 ? "yes" : "no (headless)")}");
         sb.AppendLine($"VRAM: {VramSummary()}");
         sb.AppendLine(_core.Caps.Describe());
@@ -469,6 +469,8 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>Guest-memory textures whose bytes were hashed again (written since their last check) so far (tests).</summary>
     internal long TexturesHashed => _texHashed;
+    internal long TexturesInspected => _inspectDone + Interlocked.Read(ref _inspectBackground);
+    internal long TexturesInspectionsDeferred => _inspectDeferred;
 
     /// <summary>
     /// GPU worker, after VK_ERROR_DEVICE_LOST: true when the device is lost, so the caller records nothing. A lost

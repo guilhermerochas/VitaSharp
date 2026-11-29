@@ -283,48 +283,148 @@ public sealed class NetHleTests(GuestMemoryFixture fx)
         Assert.Equal(pem2, Encoding.ASCII.GetString(certs[1]));
     }
 
+    /// <summary>A stand-in CA_LIST.cer with <paramref name="count"/> roots of different lengths ("#name" lines between
+    /// them as in the firmware's), written where the firmware keeps it; returns the PEM blocks in file order.</summary>
+    private static string[] WriteCaList(HleHarness h, int count)
+    {
+        string[] pems = new string[count];
+        var file = new StringBuilder();
+        for (int i = 0; i < count; i++)
+        {
+            pems[i] = "-----BEGIN CERTIFICATE-----\r\nROOT" + i.ToString("D2") + new string('A', i % 5) + "\r\n-----END CERTIFICATE-----\r\n";
+            file.Append("#Root ").Append(i).Append("\r\n").Append(pems[i]).Append("\r\n");
+        }
+
+        string caList = h.Emu.Vfs.Resolve("vs0:data/external/cert/CA_LIST.cer", forWrite: true)!;
+        Directory.CreateDirectory(Path.GetDirectoryName(caList)!);
+        File.WriteAllBytes(caList, Encoding.ASCII.GetBytes(file.ToString()));
+        return pems;
+    }
+
+    private static uint CaEntrySize(string pem) => (((uint)pem.Length + 1 + 3) & ~3u) + 8;
+
+    /// <summary>The CA_LIST.cer positions of the roots libssl 3.74 serves for category 0 and mask 0xFFFFFFFF, in its
+    /// order: categories 1-19, each by ascending bit (from libssl's per-category switch); category 20's root (57) is not
+    /// one of them on 3.71+.</summary>
+    private static readonly int[] s_allRootsOrder =
+    [
+        0, 1, 2, 3, 4, 19, 20, 21, 22, 23, 56, 8, 9, 10, 45, 54, 55, 17, 18, 38, 53, 24, 25, 26, 58, 67, 68, 15, 16, 50, 60,
+        6, 5, 7, 11, 12, 13, 14, 27, 28, 29, 61, 62, 63, 30, 31, 32, 33, 34, 35, 41, 36, 37, 39, 40, 42, 43, 44, 59, 46, 47,
+        48, 49, 52, 51, 64, 65, 66,
+    ];
+
+    /// <summary>Calls sceSslInternalGetCertificateAuthority with a buffer big enough and returns the CA_LIST positions
+    /// of the nodes, in list order (the texts checked against the file's blocks).</summary>
+    private static List<int> CaFill(HleHarness h, Ssl ssl, string[] pems, int category, uint mask, out int result)
+    {
+        uint used = h.Word(0x5555);
+        uint list = h.Word(0x1234);
+        uint size = 0x10000;
+        uint buffer = h.Alloc(size);
+        result = Call(ssl, "sceSslInternalGetCertificateAuthority", category, mask, list, buffer, size, used);
+        var order = new List<int>();
+        uint total = 0;
+        for (uint node = GuestMemory.R32(list); node != 0 && order.Count < 100; node = GuestMemory.R32(node + 4))
+        {
+            string text = GuestMemory.ReadCString(GuestMemory.R32(node), 0x100);
+            int index = Array.IndexOf(pems, text);
+            Assert.True(index >= 0, $"node 0x{node:X} holds no root of the file: {text}");
+            Assert.Equal(buffer + total + CaEntrySize(text) - 8, node);
+            total += CaEntrySize(text);
+            order.Add(index);
+        }
+
+        Assert.Equal(result < 0 ? 0u : total, GuestMemory.R32(used));
+        return order;
+    }
+
     /// <summary>
     /// sceSslInternalGetCertificateAuthority serves the roots of vs0:data/external/cert/CA_LIST.cer as libssl 3.74 does:
-    /// without the firmware's file 0x80010002; a size query (no list or buffer) writes only the size, each certificate
-    /// taking its text, a NUL padded to 4 and an 8-byte node; a fill copies the texts and appends a node per certificate
-    /// to the caller's list after the nodes already there; a buffer too small is 0x8001000C. Only the roots are handed
-    /// out: what the guest's TLS code verifies against them is its own.
+    /// without the firmware's file 0x80010002 (and *usedSize 0); category 0 with mask 0xFFFFFFFF (the system's call) is
+    /// every root of categories 1-19 in category-then-bit order, never category 20's; a size query (no list or buffer)
+    /// writes only the size, each root taking its text, a NUL padded to 4 and an 8-byte node; a fill starts a new list
+    /// (the caller's old *list is dropped) with the nodes right after their texts; a buffer too small is 0x8001000C with
+    /// *usedSize 0. Only the roots are handed out: what the guest's TLS code verifies against them is its own.
     /// </summary>
     [Fact]
     public void CertificateAuthoritiesComeFromTheFirmwaresCaList()
     {
         using var h = new HleHarness(fx, "ssl-ca");
         Ssl ssl = h.Module<Ssl>();
-        uint used = h.Word(0);
+        uint used = h.Word(0x5555);
         Assert.Equal(unchecked((int)0x80010002), Call(ssl, "sceSslInternalGetCertificateAuthority", 0, 0xFFFFFFFFu, 0u, 0u, 0u, used));
+        Assert.Equal(0u, GuestMemory.R32(used));
 
-        string pem1 = "-----BEGIN CERTIFICATE-----\r\nAAAA\r\n-----END CERTIFICATE-----\r\n";
-        string pem2 = "-----BEGIN CERTIFICATE-----\r\nBBBBBBB\r\n-----END CERTIFICATE-----\r\n";
-        string caList = h.Emu.Vfs.Resolve("vs0:data/external/cert/CA_LIST.cer", forWrite: true)!;
-        Directory.CreateDirectory(Path.GetDirectoryName(caList)!);
-        File.WriteAllBytes(caList, Encoding.ASCII.GetBytes("#Root A\r\n" + pem1 + "\r\n#Root B\r\n" + pem2));
         // the missing file is not remembered: the next call reads it
-        uint size1 = (((uint)pem1.Length + 1 + 3) & ~3u) + 8, size2 = (((uint)pem2.Length + 1 + 3) & ~3u) + 8;
-        Assert.Equal(2, Call(ssl, "sceSslInternalGetCertificateAuthority", 0, 0xFFFFFFFFu, 0u, 0u, 0u, used));
-        Assert.Equal(size1 + size2, GuestMemory.R32(used));
+        string[] pems = WriteCaList(h, 69);
+        uint all = 0;
+        foreach (int index in s_allRootsOrder)
+        {
+            all += CaEntrySize(pems[index]);
+        }
 
-        // the caller's list already holds one node: the roots go after it
-        uint existing = h.Alloc(8);
-        GuestMemory.W32(existing, 0x1234);
-        GuestMemory.W32(existing + 4, 0);
-        uint list = h.Word(existing);
-        uint buffer = h.Alloc(size1 + size2);
-        Assert.Equal(unchecked((int)0x8001000C), Call(ssl, "sceSslInternalGetCertificateAuthority", 0, 0xFFFFFFFFu, list, buffer, size1 + size2 - 1, used));
-        GuestMemory.W32(existing + 4, 0);
-        Assert.Equal(2, Call(ssl, "sceSslInternalGetCertificateAuthority", 0, 0xFFFFFFFFu, list, buffer, size1 + size2, used));
-        Assert.Equal(existing, GuestMemory.R32(list));
-        uint first = GuestMemory.R32(existing + 4);
-        Assert.Equal(buffer + size1 - 8, first);
-        Assert.Equal(pem1, GuestMemory.ReadCString(GuestMemory.R32(first), 0x100));
-        uint second = GuestMemory.R32(first + 4);
-        Assert.Equal(buffer + size1 + size2 - 8, second);
-        Assert.Equal(pem2, GuestMemory.ReadCString(GuestMemory.R32(second), 0x100));
-        Assert.Equal(0u, GuestMemory.R32(second + 4));
+        Assert.Equal(68, Call(ssl, "sceSslInternalGetCertificateAuthority", 0, 0xFFFFFFFFu, 0u, 0u, 0u, used));
+        Assert.Equal(all, GuestMemory.R32(used));
+
+        Assert.Equal(s_allRootsOrder, CaFill(h, ssl, pems, 0, 0xFFFFFFFFu, out int result));
+        Assert.Equal(68, result);
+
+        uint list = h.Word(0x1234);
+        uint buffer = h.Alloc(all);
+        GuestMemory.W32(used, 0x5555);
+        Assert.Equal(unchecked((int)0x8001000C), Call(ssl, "sceSslInternalGetCertificateAuthority", 0, 0xFFFFFFFFu, list, buffer, all - 1, used));
+        Assert.Equal(0u, GuestMemory.R32(used));
+        Assert.Equal(68, Call(ssl, "sceSslInternalGetCertificateAuthority", 0, 0xFFFFFFFFu, list, buffer, all, used));
+        Assert.Equal(all, GuestMemory.R32(used));
+    }
+
+    /// <summary>
+    /// The category and mask choose the roots as in libssl 3.74: one bit of one category is that root alone; several bits
+    /// go by ascending bit; mask 0xFFFFFFFF of a category is its default mask (category 6: bits 0-2, not its fourth root;
+    /// a category without a default, like 7: nothing); a bit the category does not accept, or a category above 19, is
+    /// 0x80010086; category 0 applies the mask to every category without checking it (bit 0: the first root of each of
+    /// the 19, bit 6: only category 10 has one).
+    /// </summary>
+    [Fact]
+    public void CertificateAuthoritiesByCategoryAndMask()
+    {
+        using var h = new HleHarness(fx, "ssl-ca-mask");
+        Ssl ssl = h.Module<Ssl>();
+        string[] pems = WriteCaList(h, 69);
+
+        Assert.Equal(new[] { 45 }, CaFill(h, ssl, pems, 3, 0x8, out int result));
+        Assert.Equal(1, result);
+        Assert.Equal(new[] { 56 }, CaFill(h, ssl, pems, 2, 0x20, out result));
+        Assert.Equal(new[] { 67, 68 }, CaFill(h, ssl, pems, 5, 0x30, out result));
+        Assert.Equal(2, result);
+        Assert.Equal(new[] { 15, 16, 50 }, CaFill(h, ssl, pems, 6, 0xFFFFFFFFu, out result));
+        Assert.Equal(new[] { 60 }, CaFill(h, ssl, pems, 6, 0x8, out result));
+        Assert.Equal(new[] { 30, 31, 32, 33, 34, 35, 41 }, CaFill(h, ssl, pems, 10, 0xFFFFFFFFu, out result));
+        Assert.Empty(CaFill(h, ssl, pems, 7, 0xFFFFFFFFu, out result));
+        Assert.Equal(0, result);
+
+        Assert.Empty(CaFill(h, ssl, pems, 11, 0x4, out result));
+        Assert.Equal(unchecked((int)0x80010086), result);
+        Assert.Empty(CaFill(h, ssl, pems, 20, 0x1, out result));
+        Assert.Equal(unchecked((int)0x80010086), result);
+
+        Assert.Equal(new[] { 0, 19, 8, 17, 24, 15, 6, 11, 27, 30, 36, 39, 42, 46, 47, 52, 51, 64, 66 }, CaFill(h, ssl, pems, 0, 0x1, out result));
+        Assert.Equal(19, result);
+        Assert.Equal(new[] { 41 }, CaFill(h, ssl, pems, 0, 0x40, out result));
+    }
+
+    /// <summary>A CA_LIST.cer without the root a bit names fails as libssl's hash check of that root does; the roots it
+    /// has are served.</summary>
+    [Fact]
+    public void ACaListWithoutTheRootOfABitIsAHashMismatch()
+    {
+        using var h = new HleHarness(fx, "ssl-ca-short");
+        Ssl ssl = h.Module<Ssl>();
+        string[] short2 = WriteCaList(h, 2);
+        Assert.Equal(new[] { 0, 1 }, CaFill(h, ssl, short2, 1, 0x3, out int result));
+        Assert.Equal(2, result);
+        Assert.Empty(CaFill(h, ssl, short2, 1, 0x4, out result));
+        Assert.Equal(unchecked((int)0x804351FE), result);
     }
 
     /// <summary>

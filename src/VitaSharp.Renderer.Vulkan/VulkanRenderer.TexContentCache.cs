@@ -17,6 +17,8 @@ public sealed unsafe partial class VulkanRenderer
 {
     private static readonly bool s_contentCacheOn = Environment.GetEnvironmentVariable(EnvVars.TexContentCache) != "0";
     private const ulong ContentCacheBudget = 48ul << 20;
+    /// <summary><see cref="ContentCacheBudget"/>; tests lower it to reach the steady keep-one-evict-one state at once.</summary>
+    internal ulong ContentCacheBudgetBytes { get; set; } = ContentCacheBudget;
     /// <summary>Larger textures are uploaded in place as before (one image would take much of the budget).</summary>
     private const uint ContentCacheMaxTexture = 4u << 20;
 
@@ -75,7 +77,7 @@ public sealed unsafe partial class VulkanRenderer
         (kept.Image, kept.View, kept.Mem, kept.Order, kept.Address, kept.Bytes, kept.SpaceId) = (image, view, mem, ++_contentOrder, key.Data, bytes, spaceId);
         _contentCache[contentKey] = kept;
         _contentCacheBytes += mem.Size;
-        while (_contentCacheBytes > ContentCacheBudget && _contentCache.Count > 0)
+        while (_contentCacheBytes > ContentCacheBudgetBytes && _contentCache.Count > 0)
         {
             var oldest = default(KeyValuePair<ContentKey, KeptImage>);
             foreach (KeyValuePair<ContentKey, KeptImage> kv in _contentCache)
@@ -89,6 +91,9 @@ public sealed unsafe partial class VulkanRenderer
             _contentCache.Remove(oldest.Key);
             _contentCacheBytes -= oldest.Value.Mem.Size;
             ReleaseImage(oldest.Value.Image, oldest.Value.View, oldest.Value.Mem, now: false);
+            // a video keeps one new content and evicts the oldest every frame: its record is the next one kept
+            oldest.Value.Mem = default;
+            _spareKept = oldest.Value;
         }
     }
 

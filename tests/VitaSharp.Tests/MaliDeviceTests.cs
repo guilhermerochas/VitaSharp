@@ -16,7 +16,7 @@ namespace VitaSharp.Tests;
 public class MaliDeviceTests
 {
     // a vertex program (position is always an output) and an empty fragment program
-    private static GxpProgram Program(bool fragment)
+    internal static GxpProgram Program(bool fragment)
     {
         ulong[] code = fragment ? [] : [0x6081000460600003, 0x50C9000A20200180];
         byte[] d = new byte[0x100 + code.Length * 8];

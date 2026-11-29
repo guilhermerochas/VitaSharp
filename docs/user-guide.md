@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=b99cb427a439f92239c80f5b8612b0f7aa4e5225f1dfaa3cdefd096f359e444f -->
+<!-- pair: user-guide.pt-BR.md sha256=32697039682cf29339e30b0044ec113c8977c7cf47c6b73be4295f2583ecf08d -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -66,7 +66,10 @@ firmware page show whether both font folders are there.
 content only the console's secure processor decrypts. To run it, dump the decrypted boot code from your own console
 (the 0x5CE0 bytes SceCompat loads at its window + 0x600000) and place it at `os0:kd/pcbc.bin` in the data folder
 (`%APPDATA%\VitaSharp\fs\os0\kd\pcbc.bin` on Windows, the same `fs/os0/kd` under the data folder on Linux and macOS).
-VitaSharp never ships it. Status and limits: the [PSP compatibility notes](notes/psp-compat.md) and the
+The core's KIRK crypto engine (which decrypts the PSP's `~PSP` modules) needs the KIRK keys, which are not in
+VitaSharp either: put them in `keys/kirk.txt` in the data folder (one `name = 32 hex digits` per line: `kirk1` and
+`kirk7.XX` for key seed XX; `VITASHARP_KIRK_KEYS` points at another file). Without them the log names the missing key.
+VitaSharp ships neither. Status and limits: the [PSP compatibility notes](notes/psp-compat.md) and the
 [roadmap](roadmap.md) (the PSP compat core item).
 
 ## Vita System
@@ -157,8 +160,12 @@ microphone captures is saved; a **Record everything** capture keeps only its for
 Apps and games that ask the Vita where it is get no position by default: the Vita answers that the application is
 not allowed, as when the player declines. **Settings > Audio > Location** (or
 `--location=<latitude,longitude[,altitude[,accuracy]]>`, decimal degrees with a point, metres) gives the Vita a fixed
-position, which it answers with that accuracy (10 m when not given); empty or `none` is off. The PC's own location
-service is not read yet. The position is never written to the log; a **Record everything** capture withholds it (the
+position, which it answers with that accuracy (10 m when not given); empty or `none` is off. `system`
+(`--location=system`) answers the PC's own location service, read through the system's location client: Windows,
+Windows PowerShell's location watcher (Settings > Privacy & security > Location on, with "Let desktop apps access your
+location"); Linux, GeoClue 2's `where-am-i` (`sudo apt install geoclue-2-demo`, Fedora `geoclue2-demos`); macOS,
+`CoreLocationCLI` (`brew install corelocationcli`, allowed once in the Location prompt). Without the client the log
+says what to install and location stays off. The position is never written to the log; a **Record everything** capture withholds it (the
 Vita answers "position undetermined" while the capture is armed or recording, and `session.txt` keeps
 `--location=<location>`) unless `--capture-location` (or `VITASHARP_CAPTURE_LOCATION=1`).
 

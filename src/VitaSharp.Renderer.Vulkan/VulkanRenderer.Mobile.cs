@@ -86,11 +86,11 @@ public sealed unsafe partial class VulkanRenderer
         Add($"MSAA framebuffer fetch {(_core.RasterizationOrderColor ? "rasterization-order input attachment (no barriers)" : "input attachment + by-region barrier")}, {(_core.SampleRateShading ? "per sample" : "sample 0 (no sampleRateShading)")}");
         Add(gpuCapabilities.Has(GpuQuirk.StaticExtendedDynamicState) ? "extended dynamic state baked into pipelines" : "extended dynamic state");
         Add(gpuCapabilities.Has(GpuQuirk.StaticDepthBiasEnable) ? "depth bias always enabled (zero when off)" : "dynamic depth bias enable");
-        Add(ShaderGenerator.LowerDynamicIndexing ? "dynamic register indexing lowered to switches" : "dynamic register indexing");
+        Add(_generatorOptions.LowerDynamicIndexing ? "dynamic register indexing lowered to switches" : "dynamic register indexing");
         Add(gpuCapabilities.Has(GpuQuirk.TileBased) ? "tile-based load/store ops" : "immediate-mode load/store ops");
         Add(RenderPassReport());
         Add(_core.DepthClamp ? "depth clamp" : "no depth clamp (near plane clips)");
-        Add(ShaderGenerator.FarPlane switch
+        Add(_generatorOptions.FarPlane switch
         {
             ShaderGenerator.FarPlaneClip.Discard => "far plane clipped by a fragment discard (no shaderClipDistance)",
             ShaderGenerator.FarPlaneClip.Hardware => "far plane clipped by the hardware (no shaderClipDistance, no depth clamp)",

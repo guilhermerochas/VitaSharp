@@ -229,9 +229,12 @@ public sealed partial class Display
         return 0;
     }
 
+    /// <summary>The colour space mode of head 0 (ksceDisplaySetColorSpaceMode).</summary>
+    internal uint HeadColorSpaceMode => _headColorSpace[0];
+
     /// <summary>ksceDisplaySetColorSpaceMode (0x8D79D187)(head, mode): head 0 only.</summary>
     [Hle(Nid = 0x8D79D187, Library = "SceDisplayForDriver")]
-    int ksceDisplaySetColorSpaceMode(uint head, uint mode)
+    internal int ksceDisplaySetColorSpaceMode(uint head, uint mode)
     {
         if (head != 0)
         {

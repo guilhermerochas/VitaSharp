@@ -1162,7 +1162,7 @@ public static class Program
         Console.WriteLine("               --camera-front=<...> / --camera-back=<...> one camera (default: front = first webcam,");
         Console.WriteLine("               back = the next other webcam, else the same one)");
         Console.WriteLine("               --microphone=<name|index|none|tone[:HZ]>  source of the Vita microphone (default: the system's default capture device)");
-        Console.WriteLine("               --location=<none|lat,lon[,alt[,accuracy]]>  position of the Vita (SceLibLocation; default: off)");
+        Console.WriteLine("               --location=<none|system|lat,lon[,alt[,accuracy]]>  position of the Vita (SceLibLocation; system = the PC's location service; default: off)");
         Console.WriteLine("               --model=<vita|pstv>  console model: a PlayStation TV takes up to 4 controllers on ports 1-4, with vibration");
         Console.WriteLine("               --bt-keyboard-mouse=on  the PC keyboard and mouse as the Vita's paired Bluetooth keyboard and mouse (SceHid)");
         Console.WriteLine("               --adhoc-lan=on  ad hoc Wi-Fi with other VitaSharp instances on the local network (UDP 30860; default: off)");

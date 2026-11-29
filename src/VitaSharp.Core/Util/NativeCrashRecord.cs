@@ -1,0 +1,565 @@
+using System.Globalization;
+using System.IO.MemoryMappedFiles;
+using System.Runtime.InteropServices;
+using VitaSharp.Core.Cpu;
+using VitaSharp.Core.Cpu.Native;
+
+namespace VitaSharp.Core.Util;
+
+/// <summary>
+/// Linux, Android and macOS: a SIGSEGV, SIGILL or SIGBUS in native code (the JIT's generated code above all) ends the
+/// process with nothing of ours in the log, since a signal handler cannot enter the runtime. This installs a handler
+/// written in machine code (async-signal-safe: no allocation, no lock, no call but the kernel's) in front of the
+/// runtime's, for those three signals. It writes a record into one page of a file mapped MAP_SHARED in the log folder
+/// (<see cref="FileName"/>), which the kernel keeps when the process dies: the signal, the host pc, the fault address,
+/// two registers (ARM64: x16, the target of a <c>br</c>, and x30, the return address; x86-64: rsp and rbp), the thread
+/// (id and name), and, when the pc is in the code arena, its offset there, the guest block whose code holds it (from a
+/// table of the arena's 256-byte granules, <see cref="RegisterBlock"/>) and the guest R15/Thumb of the state (x19 on
+/// ARM64, rbx on x86-64). Then it calls the previous handler (the .NET runtime's, Android's debuggerd behind it), so a
+/// managed null reference still becomes an exception and the system crash report still runs.
+/// <para>The record's state: a fault in the code arena is fatal at once (the runtime never resumes one; Mono's handler
+/// aborts without returning); any other one is "pending" until the previous handler returns: the pc unchanged means the
+/// fault runs again and kills the process (fatal), a changed pc means the runtime took it (the record is cleared).
+/// The next start (<see cref="Open"/>) turns a fatal record into a FATAL line ("previous session crashed: ...") and keeps
+/// it for the F8 capture (context.txt, report.txt "Previous session"); a pending record of a session that did not exit
+/// cleanly is a WARN line. An orderly exit clears the record (<see cref="MarkCleanExit"/>).</para>
+/// Windows keeps <see cref="NativeCrashLog"/> (the same "FATAL native exception" line, written by the crashing process).
+/// docs/notes/debug-mode.md says what the line holds.
+/// </summary>
+public static unsafe partial class NativeCrashRecord
+{
+    /// <summary>The record file, next to the log.</summary>
+    public const string FileName = "native-crash.bin";
+
+    /// <summary>The record page (the file's size).</summary>
+    public const int PageBytes = 4096;
+
+    // the record page: header written at the start of the session, the rest by the signal handler
+    internal const int OffMagic = 0, OffVersion = 4, OffState = 8, OffSignal = 12, OffPc = 16, OffAddress = 24,
+        OffReg1 = 32, OffReg2 = 40, OffArenaOffset = 48, OffStatePointer = 56, OffGuestR15 = 64, OffGuestThumb = 68,
+        OffBlockKey = 72, OffBlockOffset = 76, OffThreadId = 80, OffArch = 84, OffThreadName = 88, OffPid = 104,
+        OffOs = 108, OffStartMs = 112, OffInArena = 120;
+
+    internal const uint RecordMagic = 0x52435356; // "VSCR"
+    internal const uint RecordVersion = 1;
+    internal const uint StateEmpty = 0, StatePending = 1, StateFatal = 2;
+    internal const uint ArchArm64 = 1, ArchX64 = 2;
+    internal const uint OsLinux = 1, OsAndroid = 2, OsMac = 3;
+
+    // the handler's data block: the code arena, the block table, libc's signal (macOS), the previous actions
+    // (Linux kernel sigaction layout: handler, flags, restorer, mask) by signal number, a zeroed SIG_DFL action
+    internal const int DataArenaLo = 0, DataArenaHi = 8, DataTable = 16, DataSignalFn = 24, DataDefaultAction = 32,
+        DataOld = 64, DataSize = DataOld + 32 * 32;
+
+    /// <summary>The block table's granule: one 16-byte entry (start offset, size, guest pc | thumb) per 256 bytes.</summary>
+    internal const int GranuleShift = 8;
+
+    private const ulong SaSiginfo = 4, SaOnstack = 0x0800_0000, SaRestorer = 0x0400_0000;
+    private const int MacSaSiginfo = 0x40, MacSaOnstack = 0x1;
+
+    private static MemoryMappedFile? s_file;
+    private static MemoryMappedViewAccessor? s_view;
+    private static byte* s_page;
+    private static byte* s_data;
+    private static byte* s_table;
+    private static long s_tableEntries;
+
+    /// <summary>The handler is installed (Linux, Android, macOS; x86-64 or ARM64).</summary>
+    public static bool Installed { get; private set; }
+
+    /// <summary>The previous session's crash as read at this start (null: none), for the F8 capture.</summary>
+    public static string? PreviousSession { get; private set; }
+
+    /// <summary>The signals recorded: SIGILL, SIGBUS, SIGSEGV.</summary>
+    internal static int[] Signals => OperatingSystem.IsMacOS() ? [4, 10, 11] : [4, 7, 11];
+
+    /// <summary>
+    /// At the start of a session, once the log is open: reports and clears the record the previous session left in
+    /// <paramref name="logDir"/>, maps the page for this one and installs the handler. Returns the previous session's
+    /// line (also logged), or null. Windows and unknown hosts: nothing (the Windows log is <see cref="NativeCrashLog"/>).
+    /// </summary>
+    public static string? Open(string logDir)
+    {
+        if (OperatingSystem.IsWindows() || Installed || !(OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() || OperatingSystem.IsMacOS()))
+        {
+            return null;
+        }
+
+        Architecture arch = RuntimeInformation.ProcessArchitecture;
+        if (arch is not (Architecture.Arm64 or Architecture.X64))
+        {
+            return null;
+        }
+
+        string path = Path.Combine(logDir, FileName);
+        try
+        {
+            Directory.CreateDirectory(logDir);
+            PreviousSession = ReportPrevious(path);
+            using (var stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                stream.SetLength(PageBytes);
+            }
+
+            s_file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, PageBytes, MemoryMappedFileAccess.ReadWrite);
+            s_view = s_file.CreateViewAccessor(0, PageBytes, MemoryMappedFileAccess.ReadWrite);
+            byte* page = null;
+            s_view.SafeMemoryMappedViewHandle.AcquirePointer(ref page);
+            page += s_view.PointerOffset;
+            s_page = page;
+            WriteHeader(page, arch == Architecture.Arm64 ? ArchArm64 : ArchX64);
+            Installed = InstallHandlers(arch);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
+        {
+            Log.Warn($"native crash record not installed: {e.Message}");
+        }
+
+        return PreviousSession;
+    }
+
+    private static void WriteHeader(byte* page, uint arch)
+    {
+        new Span<byte>(page, PageBytes).Clear();
+        *(uint*)(page + OffVersion) = RecordVersion;
+        *(uint*)(page + OffArch) = arch;
+        *(uint*)(page + OffOs) = OperatingSystem.IsAndroid() ? OsAndroid : OperatingSystem.IsMacOS() ? OsMac : OsLinux;
+        *(uint*)(page + OffPid) = (uint)Environment.ProcessId;
+        *(long*)(page + OffStartMs) = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        *(uint*)(page + OffMagic) = RecordMagic;
+    }
+
+    /// <summary>The previous session's record, as a log line (null: none or not a crash); the file is left for the
+    /// caller to overwrite.</summary>
+    private static string? ReportPrevious(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        byte[] bytes;
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            bytes = new byte[Math.Min(stream.Length, PageBytes)];
+            stream.ReadExactly(bytes);
+        }
+
+        if (!TryParse(bytes, out CrashRecord record))
+        {
+            return null;
+        }
+
+        string? line = PreviousSessionLine(record);
+        if (line == null)
+        {
+            return null;
+        }
+
+        if (record.State == StateFatal)
+        {
+            Log.Error("FATAL " + line);
+        }
+        else
+        {
+            Log.Warn(line);
+        }
+
+        Log.Flush();
+        return line;
+    }
+
+    /// <summary>A record read back from the page.</summary>
+    public readonly record struct CrashRecord(uint State, int Signal, ulong Pc, ulong Address, ulong Reg1, ulong Reg2,
+        bool InArena, ulong ArenaOffset, ulong StatePointer, uint GuestR15, uint GuestThumb, uint BlockKey,
+        uint BlockOffset, uint ThreadId, string ThreadName, uint Arch, uint Os, uint Pid, long StartMs);
+
+    /// <summary>Reads a record page (false: not one, or empty).</summary>
+    public static bool TryParse(ReadOnlySpan<byte> page, out CrashRecord record)
+    {
+        record = default;
+        if (page.Length < 128 || U32(page, OffMagic) != RecordMagic || U32(page, OffVersion) != RecordVersion)
+        {
+            return false;
+        }
+
+        uint state = U32(page, OffState);
+        if (state is not (StatePending or StateFatal))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> name = page.Slice(OffThreadName, 16);
+        int end = name.IndexOf((byte)0);
+        string threadName = System.Text.Encoding.UTF8.GetString(end >= 0 ? name[..end] : name);
+        record = new CrashRecord(state, (int)U32(page, OffSignal), U64(page, OffPc), U64(page, OffAddress),
+            U64(page, OffReg1), U64(page, OffReg2), U32(page, OffInArena) != 0, U64(page, OffArenaOffset),
+            U64(page, OffStatePointer), U32(page, OffGuestR15), U32(page, OffGuestThumb), U32(page, OffBlockKey),
+            U32(page, OffBlockOffset), U32(page, OffThreadId), threadName, U32(page, OffArch), U32(page, OffOs),
+            U32(page, OffPid), (long)U64(page, OffStartMs));
+        return true;
+    }
+
+    private static uint U32(ReadOnlySpan<byte> page, int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(page[offset..]);
+
+    private static ulong U64(ReadOnlySpan<byte> page, int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(page[offset..]);
+
+    /// <summary>The next session's line for a record: "previous session crashed: ..." (fatal) or "previous session
+    /// ended without a clean exit; its last native fault ..." (pending).</summary>
+    public static string? PreviousSessionLine(in CrashRecord record)
+    {
+        string started = DateTimeOffset.FromUnixTimeMilliseconds(record.StartMs).ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
+        string session = $"pid {record.Pid}, {OsName(record.Os)}, started {started}";
+        return record.State switch
+        {
+            StateFatal => $"previous session crashed: {FormatLine(record)} ({session})",
+            StatePending => $"previous session ended without a clean exit; its last native fault, which the runtime may have handled (a managed null reference): {FormatLine(record)} ({session})",
+            _ => null,
+        };
+    }
+
+    /// <summary>The crash itself, in the words of <see cref="NativeCrashLog.FormatLine"/>.</summary>
+    public static string FormatLine(in CrashRecord record)
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.Append(CultureInfo.InvariantCulture, $"native exception {SignalName(record.Signal, record.Os)} ({DescribeSignal(record.Signal, record.Os)}) at 0x{record.Pc:X}");
+        if (record.InArena)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $" (generated code +0x{record.ArenaOffset:X}");
+            if (record.BlockKey != uint.MaxValue)
+            {
+                bool thumb = (record.BlockKey & 1) != 0;
+                sb.Append(CultureInfo.InvariantCulture, $", guest block 0x{record.BlockKey & ~1u:X8} {(thumb ? "thumb" : "arm")} +0x{record.ArenaOffset - record.BlockOffset:X}");
+            }
+            else
+            {
+                sb.Append(", guest block unknown");
+            }
+
+            sb.Append(')');
+        }
+        else
+        {
+            sb.Append(" (outside the generated code)");
+        }
+
+        string thread = record.ThreadName.Length > 0 ? $"thread {record.ThreadId} '{record.ThreadName}'" : $"thread {record.ThreadId}";
+        sb.Append(" on ").Append(thread);
+        (string reg1, string reg2) = record.Arch == ArchArm64 ? ("x16", "x30") : ("rsp", "rbp");
+        sb.Append(CultureInfo.InvariantCulture, $": address 0x{record.Address:X}, {reg1}=0x{record.Reg1:X} {reg2}=0x{record.Reg2:X}");
+        if (record.InArena)
+        {
+            string stateReg = record.Arch == ArchArm64 ? "x19" : "rbx";
+            sb.Append(CultureInfo.InvariantCulture, $", guest R15=0x{record.GuestR15:X8} {(record.GuestThumb != 0 ? "thumb" : "arm")} (state {stateReg}=0x{record.StatePointer:X})");
+        }
+
+        return sb.ToString();
+    }
+
+    private static string OsName(uint os) => os switch
+    {
+        OsAndroid => "Android",
+        OsMac => "macOS",
+        _ => "Linux",
+    };
+
+    /// <summary>The signal's name (SIGBUS is 7 on Linux, 10 on macOS).</summary>
+    public static string SignalName(int signal, uint os) => (signal, os == OsMac) switch
+    {
+        (4, _) => "SIGILL",
+        (5, _) => "SIGTRAP",
+        (7, false) => "SIGBUS",
+        (10, true) => "SIGBUS",
+        (8, _) => "SIGFPE",
+        (11, _) => "SIGSEGV",
+        _ => $"signal {signal}",
+    };
+
+    private static string DescribeSignal(int signal, uint os) => SignalName(signal, os) switch
+    {
+        "SIGILL" => "illegal instruction",
+        "SIGBUS" => "bus error",
+        "SIGSEGV" => "segmentation fault",
+        "SIGTRAP" => "trap",
+        "SIGFPE" => "arithmetic exception",
+        _ => "signal",
+    };
+
+    /// <summary>An orderly exit: the record of a handled fault is not a crash.</summary>
+    public static void MarkCleanExit()
+    {
+        if (s_page != null)
+        {
+            Volatile.Write(ref *(uint*)(s_page + OffState), StateEmpty);
+            s_view?.Flush();
+        }
+    }
+
+    /// <summary>The code arena (the native runtime, once it exists): faults there name their guest block.</summary>
+    public static void SetCodeArena(ulong execBase, long size)
+    {
+        if (s_data == null)
+        {
+            return;
+        }
+
+        if (s_table == null)
+        {
+            s_tableEntries = size >> GranuleShift;
+            s_table = (byte*)NativeMemory.AllocZeroed((nuint)(s_tableEntries * 16));
+        }
+
+        *(ulong*)(s_data + DataArenaHi) = execBase + (ulong)size;
+        *(ulong*)(s_data + DataArenaLo) = execBase;
+        Volatile.Write(ref *(ulong*)(s_data + DataTable), (ulong)s_table);
+    }
+
+    /// <summary>A block's code (the arena offset and size) and its guest pc: written into every granule it covers
+    /// (callers serialize: the native runtime's block registry lock).</summary>
+    public static void RegisterBlock(ulong arenaOffset, int size, uint guestPc, bool thumb)
+    {
+        if (s_table == null || size <= 0)
+        {
+            return;
+        }
+
+        WriteEntries(s_table, s_tableEntries, arenaOffset, size, (guestPc & ~1u) | (thumb ? 1u : 0u));
+    }
+
+    /// <summary>A block's code given back: its granules forget it.</summary>
+    public static void ReleaseBlock(ulong arenaOffset, int size)
+    {
+        if (s_table == null || size <= 0)
+        {
+            return;
+        }
+
+        for (ulong g = arenaOffset >> GranuleShift; g <= (arenaOffset + (ulong)size - 1) >> GranuleShift && g < (ulong)s_tableEntries; g++)
+        {
+            uint* entry = (uint*)(s_table + g * 16);
+            if (entry[0] == (uint)arenaOffset)
+            {
+                entry[1] = 0;
+            }
+        }
+    }
+
+    /// <summary>Fills the granule entries of a block (start offset, size, key), the size last.</summary>
+    internal static void WriteEntries(byte* table, long entries, ulong arenaOffset, int size, uint key)
+    {
+        for (ulong g = arenaOffset >> GranuleShift; g <= (arenaOffset + (ulong)size - 1) >> GranuleShift && g < (ulong)entries; g++)
+        {
+            uint* entry = (uint*)(table + g * 16);
+            entry[1] = 0;
+            entry[0] = (uint)arenaOffset;
+            entry[2] = key;
+            Volatile.Write(ref entry[1], (uint)size);
+        }
+    }
+
+    /// <summary>The handler's lookup, in C# (tests): the key and start of the block holding <paramref name="offset"/>,
+    /// from its granule's entry or the one before (null: unknown).</summary>
+    internal static (uint Key, uint Start)? LookupForTests(byte* table, long entries, ulong offset)
+    {
+        ulong g = offset >> GranuleShift;
+        for (int tries = 0; tries < 2 && g < (ulong)entries; tries++)
+        {
+            uint* entry = (uint*)(table + g * 16);
+            if (entry[1] != 0 && offset >= entry[0] && offset < (ulong)entry[0] + entry[1])
+            {
+                return (entry[2], entry[0]);
+            }
+
+            if (g == 0)
+            {
+                break;
+            }
+
+            g--;
+        }
+
+        return null;
+    }
+
+    private static bool InstallHandlers(Architecture arch)
+    {
+        s_data = (byte*)NativeMemory.AllocZeroed(DataSize);
+        CpuState* probe = CpuState.Allocate();
+        uint r15 = (uint)((byte*)&probe->R[15] - (byte*)probe);
+        uint thumb = (uint)((byte*)&probe->Thumb - (byte*)probe);
+        CpuState.Free(probe);
+        bool mac = OperatingSystem.IsMacOS();
+        if (mac)
+        {
+            nint libSystem = NativeLibrary.Load("/usr/lib/libSystem.B.dylib");
+            *(ulong*)(s_data + DataSignalFn) = (ulong)NativeLibrary.GetExport(libSystem, "signal");
+        }
+
+        var layout = SignalFrameLayout.For(arch, mac);
+        byte* code = PlaceCode(arch, rip => arch == Architecture.Arm64
+            ? EmitHandlerArm64(layout, (ulong)s_page, (ulong)s_data, r15, thumb, linuxSyscalls: !mac)
+            : EmitHandlerX64(rip, layout, (ulong)s_page, (ulong)s_data, r15, thumb, linuxSyscalls: !mac));
+        if (code == null)
+        {
+            Log.Warn("native crash record not installed: no executable page for the handler");
+            return false;
+        }
+
+        int installed = 0;
+        foreach (int signal in Signals)
+        {
+            if (mac ? InstallMac(signal, code) : InstallLinux(signal, code, arch == Architecture.X64))
+            {
+                installed++;
+            }
+        }
+
+        if (installed > 0)
+        {
+            Log.Info($"Native crash record: {installed} signal handlers (SIGSEGV/SIGILL/SIGBUS) in front of the runtime's, record in {FileName}");
+        }
+
+        return installed > 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MacSigaction
+    {
+        public ulong Handler;
+        public uint Mask;
+        public int Flags;
+    }
+
+    /// <summary>
+    /// Puts the handler in front of <paramref name="signal"/>'s current action and keeps that action in the data block
+    /// (the one the handler chains to). SIGSEGV with the data aborts' handler already installed
+    /// (<see cref="HostFaultSignals"/>): behind it instead, so a data abort it resumes never reaches the record (in front,
+    /// one resumed at the same pc, the page made read/write again, would stay a fatal crash). The tests call it with a table in place of the
+    /// kernel's actions.
+    /// </summary>
+    internal static bool InstallLinux(int signal, byte* code, bool x64)
+    {
+        if (signal == KernelSignalActions.Sigsegv && HostFaultSignals.InsertBehind((ulong)code, out KernelSigaction behind))
+        {
+            WritePrevious(signal, behind);
+            return true;
+        }
+
+        if (!KernelSignalActions.Get(signal, out KernelSigaction old))
+        {
+            return false;
+        }
+
+        ulong restorer = old.Restorer;
+        ulong restorerFlag = old.Flags & SaRestorer;
+        if (x64 && restorerFlag == 0)
+        {
+            // x86-64 returns from a handler through its restorer: reuse one the runtime's libc installed
+            foreach (int other in Signals)
+            {
+                if (KernelSignalActions.Get(other, out KernelSigaction any) && (any.Flags & SaRestorer) != 0)
+                {
+                    restorer = any.Restorer;
+                    restorerFlag = SaRestorer;
+                    break;
+                }
+            }
+
+            if (restorerFlag == 0)
+            {
+                return false;
+            }
+        }
+
+        WritePrevious(signal, old);
+        KernelSigaction action = new()
+        {
+            Handler = (ulong)code,
+            Flags = SaSiginfo | SaOnstack | restorerFlag,
+            Restorer = restorer,
+            Mask = 0,
+        };
+        return KernelSignalActions.Set(signal, action);
+    }
+
+    /// <summary>The action the handler chains to for <paramref name="signal"/> (the handler address last).</summary>
+    private static void WritePrevious(int signal, in KernelSigaction previous)
+    {
+        byte* slot = s_data + DataOld + signal * 32;
+        *(ulong*)(slot + 8) = previous.Flags;
+        *(ulong*)(slot + 16) = previous.Restorer;
+        *(ulong*)(slot + 24) = previous.Mask;
+        Volatile.Write(ref *(ulong*)slot, previous.Handler);
+    }
+
+    /// <summary>Tests: the handler data block <see cref="InstallLinux"/> writes into (null: none).</summary>
+    internal static byte* DataForTests
+    {
+        get => s_data;
+        set => s_data = value;
+    }
+
+    private static bool InstallMac(int signal, byte* code)
+    {
+        MacSigaction old = default;
+        if (sigaction(signal, null, &old) != 0)
+        {
+            return false;
+        }
+
+        byte* slot = s_data + DataOld + signal * 32;
+        *(ulong*)(slot + 8) = (ulong)old.Flags;
+        *(ulong*)slot = old.Handler;
+        MacSigaction action = new()
+        {
+            Handler = (ulong)code,
+            Mask = 0,
+            Flags = MacSaSiginfo | MacSaOnstack,
+        };
+        return sigaction(signal, &action, null) == 0;
+    }
+
+    /// <summary>One page of machine code of its own (mmap read/write, then read/execute): the handler exists before
+    /// the native runtime and its arena, and also when the native backend is off.</summary>
+    private static byte* PlaceCode(Architecture arch, Func<ulong, byte[]> assemble)
+    {
+        const int ProtRead = 1, ProtWrite = 2, ProtExec = 4;
+        int flags = OperatingSystem.IsMacOS() ? 0x1002 : 0x22; // MAP_PRIVATE | MAP_ANON(YMOUS)
+        void* page = mmap(null, PageBytes, ProtRead | ProtWrite, flags, -1, 0);
+        if (page == (void*)-1 || page == null)
+        {
+            return null;
+        }
+
+        byte[] code = assemble((ulong)page);
+        if (code.Length > PageBytes)
+        {
+            return null;
+        }
+
+        code.CopyTo(new Span<byte>(page, PageBytes));
+        if (mprotect(page, PageBytes, ProtRead | ProtExec) != 0)
+        {
+            return null;
+        }
+
+        if (arch == Architecture.Arm64 && OperatingSystem.IsMacOS())
+        {
+            sys_icache_invalidate(page, PageBytes);
+        }
+
+        return (byte*)page;
+    }
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int sigaction(int signal, MacSigaction* action, MacSigaction* old);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial void* mmap(void* address, nuint length, int prot, int flags, int fd, long offset);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int mprotect(void* address, nuint length, int prot);
+
+    [LibraryImport("libc")]
+    private static partial void sys_icache_invalidate(void* start, nuint length);
+}

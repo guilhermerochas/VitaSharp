@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=2277583664794ea0094e1979801000841afd96a5db72be9549873610bddfdfab -->
+<!-- pair: user-guide.md sha256=30da3b5cb3b4a0cbfddff6976eb676fcf08f8bcf5b79cfdc4616fc8fce95fa50 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -68,7 +68,10 @@ Android) não abre o Sistema do Vita antes de elas estarem instaladas e diz o qu
 `os0:kd/pcbc.skprx`, cujo conteúdo só o processador seguro do console decifra. Para rodá-lo, tire do seu próprio
 console o código de boot decifrado (os 0x5CE0 bytes que o SceCompat carrega na janela + 0x600000) e coloque em
 `os0:kd/pcbc.bin` na pasta de dados (`%APPDATA%\VitaSharp\fs\os0\kd\pcbc.bin` no Windows, o mesmo `fs/os0/kd` dentro
-da pasta de dados no Linux e no macOS). O VitaSharp nunca o distribui. Situação e limites: as
+da pasta de dados no Linux e no macOS). O motor criptográfico KIRK do núcleo (que decifra os módulos `~PSP` do PSP)
+precisa das chaves do KIRK, que também não vêm no VitaSharp: coloque-as em `keys/kirk.txt` na pasta de dados (uma
+linha `nome = 32 dígitos hex` por chave: `kirk1` e `kirk7.XX` para a semente XX; `VITASHARP_KIRK_KEYS` aponta outro
+arquivo). Sem elas, o log diz qual chave falta. O VitaSharp não distribui nenhum dos dois. Situação e limites: as
 [notas de compatibilidade PSP](notes/psp-compat.pt-BR.md) e o [roadmap](roadmap.md) (item do núcleo de compatibilidade
 PSP).
 
@@ -160,8 +163,13 @@ a não ser que `--capture-mic-audio` (ou `VITASHARP_CAPTURE_MIC_AUDIO=1`) peça 
 Apps e jogos que perguntam ao Vita onde ele está não recebem posição por padrão: o Vita responde que o aplicativo não
 tem permissão, como quando o jogador recusa. **Configurações > Áudio > Localização** (ou
 `--location=<latitude,longitude[,altitude[,precisão]]>`, graus decimais com ponto, metros) dá ao Vita uma posição
-fixa, respondida com essa precisão (10 m quando não informada); vazio ou `none` desliga. O serviço de localização do
-próprio PC ainda não é lido. A posição nunca vai para o log; uma captura **Gravar tudo** a omite (o Vita responde
+fixa, respondida com essa precisão (10 m quando não informada); vazio ou `none` desliga. `system`
+(`--location=system`) responde com o serviço de localização do próprio PC, lido pelo cliente de localização do
+sistema: no Windows, o observador de localização do Windows PowerShell (Configurações > Privacidade e segurança >
+Localização ligada, com "Permitir que aplicativos da área de trabalho acessem sua localização"); no Linux, o
+`where-am-i` do GeoClue 2 (`sudo apt install geoclue-2-demo`, Fedora `geoclue2-demos`); no macOS, o `CoreLocationCLI`
+(`brew install corelocationcli`, permitido uma vez no aviso de Localização). Sem o cliente, o log diz o que instalar e
+a localização fica desligada. A posição nunca vai para o log; uma captura **Gravar tudo** a omite (o Vita responde
 "posição indeterminada" enquanto a captura está armada ou gravando, e o `session.txt` guarda `--location=<location>`),
 a não ser com `--capture-location` (ou `VITASHARP_CAPTURE_LOCATION=1`).
 

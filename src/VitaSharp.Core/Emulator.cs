@@ -802,13 +802,13 @@ public sealed partial class Emulator : IDisposable
 
     /// <summary>A stop or start event of type <paramref name="eventType"/>, for a process the handlers were told was
     /// created.</summary>
-    private void TellProcessState(int eventId, int eventType)
+    private void TellProcessState(int eventId, int eventType, uint[]? paramWords = null)
     {
         lock (_processEventGate)
         {
             if (_toldCreated)
             {
-                InvokeProcessEvent(eventId, stopAtFailure: false, stopAt: 0, out _, eventType);
+                InvokeProcessEvent(eventId, stopAtFailure: false, stopAt: 0, out _, eventType, paramWords);
             }
         }
     }
@@ -855,7 +855,16 @@ public sealed partial class Emulator : IDisposable
     {
         failedUid = 0;
         List<KernelData> handlers = ProcessEvents.Handlers(Vita.Objects);
-        if (handlers.Count == 0)
+        List<ProcessEvents.IHandler> hleHandlers = [];
+        foreach (Hle.HleModule module in Hle.Modules)
+        {
+            if (module is ProcessEvents.IHandler hleHandler)
+            {
+                hleHandlers.Add(hleHandler);
+            }
+        }
+
+        if (handlers.Count == 0 && hleHandlers.Count == 0)
         {
             return 0;
         }
@@ -880,6 +889,13 @@ public sealed partial class Emulator : IDisposable
         RunOnKernelThread(kernel, "SceProcessEvent", self =>
         {
             result = ProcessEvents.Run(self, handlers, Pid, eventId, eventType, param, stopAtFailure, stopAt, out failed);
+            if (failed == 0)
+            {
+                foreach (ProcessEvents.IHandler hleHandler in hleHandlers)
+                {
+                    hleHandler.OnProcessEvent(eventId, eventType);
+                }
+            }
         }, $"the process event handlers (event {eventId})");
 
         Memory.Free(param);
@@ -1127,7 +1143,9 @@ public sealed partial class Emulator : IDisposable
             return;
         }
 
-        // processmgr's suspend: stop events before the threads stop (types 0x200 and 0x800) and after (0x1000)
+        // processmgr's suspend: the stop notice (0x400), stop events before the threads stop (types 0x200 and 0x800)
+        // and after (0x1000)
+        TellProcessState(ProcessEvents.Stop, ProcessEvents.StopNotice, [ProcessEvents.ParamSize, ProcessEvents.StateRunning, ProcessEvents.StopNoticeKind, IsSystemProgram ? 0u : ProcessEvents.ApplicationType]);
         TellProcessState(ProcessEvents.Stop, ProcessEvents.StopBegin);
         TellProcessState(ProcessEvents.Stop, ProcessEvents.StopThreads);
         Suspended = true;

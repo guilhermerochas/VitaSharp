@@ -41,8 +41,32 @@ they own, so a null reference in managed code is not reported; native code that 
 would be reported once). A fast fail (0xC0000409) is not logged: its exit code and the Application Error event tell
 it. Every orderly exit logs
 `Process exit at guest frame N`; a log without it and without a FATAL line ended in such a crash or from outside (a
-kill). Linux/macOS: no native line (the runtime owns the fault signals); the shell's signal status tells the crash.
-Developer self-test: `VITASHARP_DEBUG_NATIVE_CRASH=heap` (or `=access`) crashes the front-end right after the log opens.
+kill).
+
+Linux, Android and macOS (x86-64, ARM64): a signal handler cannot run managed code, so a SIGSEGV, SIGILL or SIGBUS
+is written by a handler in machine code (`Util/NativeCrashRecord.cs`, installed in front of the runtime's and chained
+to it: a managed null reference still becomes an exception, Android's crash report still runs) into
+`native-crash.bin`, one page next to the log mapped MAP_SHARED, which outlives the process. The next start (desktop:
+when the log opens; Android: the game session) logs it as
+`FATAL previous session crashed: native exception SIGSEGV (segmentation fault) at 0x<pc> (generated code +0x<offset>,
+guest block 0x<address> thumb|arm +0x<offset in the block>) on thread <tid> '<name>': address 0x<fault address>,
+x16=0x.. x30=0x.., guest R15=0x<r15> thumb|arm (state x19=0x..) (pid <pid>, <system>, started <UTC time>)` and
+keeps it for the F8 capture (context.txt `previous-session:`, report.txt "Previous session"). What it says:
+- the pc: `generated code +0x..` is a fault in the JIT's code arena (its block from a table of the arena's 256-byte
+  granules; `guest block unknown` when two small blocks share the granule); `outside the generated code` is native
+  code (the runtime, a driver, a library);
+- the address: what was read, written or jumped to (equal to the pc when the jump itself went to unmapped memory);
+- x16/x30 on ARM64 (the target of the last `br`/`blr` veneer and the return address: a jump to garbage leaves the pc
+  outside the arena and x30 inside it), rsp/rbp on x86-64;
+- the guest R15/Thumb last written to the state (x19 on ARM64, rbx on x86-64): it lags the block that runs, the
+  block names the code.
+A fault in the code arena is recorded as fatal at once; any other one is fatal only when the runtime's handler
+returns without moving the pc (it runs again and kills the process). A record a session left without a clean exit
+(`Process exit`, or the Android session's end) and not known fatal is logged as a WARN: `previous session ended
+without a clean exit; its last native fault, which the runtime may have handled (a managed null reference): ...`.
+Developer self-test: `VITASHARP_DEBUG_NATIVE_CRASH=heap` (or `=access`) crashes the front-end right after the log opens
+(Windows x64); `=jit` (Linux/Android/macOS) with a SIGSEGV in a page standing in for the generated code, whose record
+the next start logs.
 Above 256 M characters in one session, info lines are dropped (warnings/errors still written) so a runaway log cannot
 fill the disk.
 
@@ -280,6 +304,10 @@ Over a window of `VITASHARP_INPUT_WAIT_FRAMES` presented frames (default 60):
 
 - **still picture**: identical frames, a loop over at most 8 pictures (blinking "Press X"), or at most 6% of a 32x18
   luminance grid changing against the first picture of the run (a pulse, a small spinner, a scan line);
+- **partly animated picture**: the picture keeps changing, but at most 25% of the grid differs from the first picture
+  of the run (an animated region over a still screen: Killzone: Mercenary's SECURITY SCAN, a scan rectangle over moving
+  particles, waiting for a thumb held on the panel); with input read and nothing loading it is WAITING FOR INPUT (the
+  line ends screen partly animated since frame F (at most N% of it moved)), without input reads it stays ACTIVE;
 - **loading**: file reads of at least 256 KB/s (streamed music, ~40 KB/s, stays below), 2 file opens/s, any module
   load, any shader compiled, or 200 code blocks/s compiled by the JIT;
 - **input reads**: sceCtrl Peek/Read calls (any port) and sceTouchPeek/Read per panel (front, rear), at least 10/s.
@@ -289,7 +317,7 @@ Over a window of `VITASHARP_INPUT_WAIT_FRAMES` presented frames (default 60):
 | WAITING FOR INPUT | still, no loading, input read | `[input-wait] WAITING FOR INPUT: <title> — reads front touch N/s, ctrl buttons N/s, rear touch N/s; screen static since frame F` |
 | LOADING | still, loading | `[input-wait] LOADING: <title> — file reads N KB/s, N opens/s, N modules loaded, N shaders compiled, N code blocks/s; reads ...; screen static since frame F` |
 | BUSY | still, nothing loaded, no input read | `[input-wait] BUSY: <title> — no input read, no file I/O or compilation (the CPU/GPU works or the game hangs); screen static since frame F` |
-| ACTIVE | the picture changes | `[input-wait] ACTIVE: <title> — the picture changes (frame F); reads ...` |
+| ACTIVE | the picture changes (more than 25% of the screen, or a partly animated one with no input read) | `[input-wait] ACTIVE: <title> — the picture changes (frame F, N% of the screen against frame G); reads ...` (N: how much of the screen changed, to tell a waiting screen with a large animation from gameplay in an F8 capture) |
 
 A change is logged once it holds for a quarter of the window. The F8 capture writes the state at its start and stop
 in `context.txt` (`screen:`) and `report.txt` has a "Screen state" section (the state at the stop and the last 8
@@ -325,6 +353,7 @@ All lines carry the log timestamp; `[dbg]` lines also `f<guest frame> p<renderer
 | `PERF lag clock: X ms left out for guest threads behind their emulated CPU (Y ms not given back yet), in N steps; C asks cut by the budget (a budget per thread, 100 ms refilled at 1/D of real time); by: thread ms (cut) ...` | end of the run, the periodic summary, an F8 capture's context.txt. Time the guest clock stood still for threads holding a core that fell behind their emulated CPU (Util/GuestClock.Lag.cs). Each thread has its own budget (`VITASHARP_LAG_BUDGET=global` = one for all, `=none` = no budget, A/B; `VITASHARP_LAG_REFILL` = D, default 100); a thread with many cuts is late throughout |
 | `PERF work clock: on|off; H timed-wait checks held by a thread made ready and not yet run, S held slices (X ms), C ready threads past the 50 ms cap; N scans, U us each` | end of the run, the periodic summary, an F8 capture's context.txt. With `VITASHARP_GUEST_CLOCK=work` (Kernel/WorkClock.cs) a timed wait whose deadline passed ends only once no guest thread made ready before it (signalled, its host block ended, a core handed to it) is still waiting for its host thread, and that wait counts as the thread's lateness for the lag clock. C > 0 means the cap ended waits (a host thread late by 50 ms or more); U is the cost of a check |
 | `PERF periodic f..: fps, process cpu ms/frame, allocated KB/frame, GC counts, working set, GPU queue pending, threads` | every 60 s |
+| `PERF window (frames A-B, S s): GPU X ms/frame (busy Y% of the time); machine cpu M% of N logical CPUs, this process P%` | every 60 s with the PERF periodic line (desktop), the Android periodic summary, an F8 capture's context.txt (the stop section covers the recording). Util/PerfWindow.cs: the GPU time of the window (the PERF gpu line averages the whole run, boot and loads included) and the load of the whole machine, every process (Windows `GetSystemTimes`, Linux `/proc/stat`, macOS `host_statistics`; Android apps cannot read it: `unknown`), so a slow stretch on a machine busy with other programs is told apart from an emulator slowdown |
 | `PERF exceptions: X/s over the last N s, T first-chance in total (Y/frame); by type: ...; by site: Type at Class.Method ~count` | end of the run, the periodic summary (every 60 s), an F8 capture's report ("managed exceptions thrown"). Every managed throw of the process, caught or not (Util/FirstChanceExceptions.cs): a try costs ~nothing while nothing throws, a throw costs microseconds, so an exception used as control flow on a hot path shows here as hundreds or thousands per second. Sites past the first 16 throws of a type are sampled 1 in 256 (`~` = estimate). Killzone gameplay on the PC (29/11/2026): 10 in 7,900 frames (thread exits, files not found) |
 | `PERF heap blocks: N blocks in C code caches, P translated ahead and not reached, R without their decoded instructions, K compiled; ~X MB of the Y MB managed heap (Z%; instructions I MB)` | with every PERF report (log and F8 report): the translated guest code is the largest part of the managed heap after a precompilation (Devious Dungeon: 60%), and a large heap is what makes each full GC long |
 | `[dbg] WARN x<n>: <warning with numbers as #>`, `[dbg] HLE-ERR summary: ...`, `[dbg] HLE-UNIMPL summary: ...` | every 10 minutes and at the end of the session |

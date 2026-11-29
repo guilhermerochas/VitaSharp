@@ -18,12 +18,15 @@ namespace VitaSharp.Tests;
 public sealed unsafe partial class Arm64Sandbox : IArm64Runner
 {
     private const int UC_ARCH_ARM64 = 2, UC_MODE_ARM = 0, UC_PROT_ALL = 7, UC_PROT_READ = 1, UC_PROT_EXEC = 4;
-    private const int UC_HOOK_CODE = 4, UC_HOOK_MEM_UNMAPPED = 112, UC_HOOK_MEM_PROT = 128 | 256, UC_MEM_WRITE_PROT = 22, UC_PROT_NONE = 0;
+    private const int UC_HOOK_INTR = 1, UC_HOOK_CODE = 4, UC_HOOK_MEM_UNMAPPED = 112, UC_HOOK_MEM_PROT = 128 | 256, UC_MEM_WRITE_PROT = 22, UC_PROT_NONE = 0;
     private const int RegX0 = 199, RegX30 = 2, RegSp = 4, RegPc = 260;
     public const ulong CalloutStub = 0x1000, ReturnStub = 0x2000;
     /// <summary>A RET whose code hook calls <see cref="FakeFunction"/> with x0-x3 and puts its result in x0.</summary>
     public const ulong FakeStub = 0x1800;
     public Func<ulong, ulong, ulong, ulong, ulong>? FakeFunction;
+    /// <summary>An <c>svc #0</c> in the code (a signal handler's mprotect, rt_sigaction): called with x8 (the system
+    /// call number) and x0-x2, its result goes in x0; null: x0 = -38 (ENOSYS).</summary>
+    public Func<ulong, ulong, ulong, ulong, ulong>? Syscall;
     private const ulong Page = 0x1000;
 
     private nint _unicorn;
@@ -92,6 +95,7 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         };
         Check(uc_hook_add(_unicorn, out _, UC_HOOK_CODE, (void*)(delegate* unmanaged<nint, ulong, uint, void*, void>)&OnCallout, null, CalloutStub, CalloutStub), "hook callout");
         Check(uc_hook_add(_unicorn, out _, UC_HOOK_CODE, (void*)(delegate* unmanaged<nint, ulong, uint, void*, void>)&OnFake, null, FakeStub, FakeStub), "hook fake");
+        Check(uc_hook_add(_unicorn, out _, UC_HOOK_INTR, (void*)(delegate* unmanaged<nint, uint, void*, void>)&OnInterrupt, null, 1, 0), "hook svc");
         Check(uc_hook_add(_unicorn, out _, UC_HOOK_MEM_UNMAPPED, (void*)(delegate* unmanaged<nint, int, ulong, int, long, void*, int>)&OnUnmapped, null, 1, 0), "hook unmapped");
         Check(uc_hook_add(_unicorn, out _, UC_HOOK_MEM_PROT, (void*)(delegate* unmanaged<nint, int, ulong, int, long, void*, int>)&OnProtected, null, 1, 0), "hook protected");
         if (countInstructions)
@@ -247,6 +251,18 @@ public sealed unsafe partial class Arm64Sandbox : IArm64Runner
         uc_reg_read(uc, RegX0 + 2, &x2);
         uc_reg_read(uc, RegX0 + 3, &x3);
         ulong r = t_current?.FakeFunction?.Invoke(x0, x1, x2, x3) ?? 0;
+        uc_reg_write(uc, RegX0, &r);
+    }
+
+    [UnmanagedCallersOnly]
+    private static void OnInterrupt(nint uc, uint number, void* user)
+    {
+        ulong x0, x1, x2, x8;
+        uc_reg_read(uc, RegX0, &x0);
+        uc_reg_read(uc, RegX0 + 1, &x1);
+        uc_reg_read(uc, RegX0 + 2, &x2);
+        uc_reg_read(uc, RegX0 + 8, &x8);
+        ulong r = t_current?.Syscall?.Invoke(x8, x0, x1, x2) ?? unchecked((ulong)-38L);
         uc_reg_write(uc, RegX0, &r);
     }
 

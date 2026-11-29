@@ -95,13 +95,6 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
   Fechado (triagem 15/11/2026): não reproduziu em 6 rodadas e o log agora diz `Process exit at guest frame N` em toda saída normal; se repetir, item novo com o código de saída e o WER.
 
 ## Testes de regressão
-- [ ] Opções do gerador de shaders por renderer, não globais do processo: o construtor do VulkanRenderer grava as
-  opções do `ShaderGenerator` (FarPlane, PerSampleFramebufferFetch, LowerDynamicIndexing, Vertex/FragmentStores,
-  RelaxHalfPrecision, UncheckedUniformLoads, VectorLoads, SplitUniformSlots) para o processo inteiro, e os testes de
-  shader viam as do perfil mali/adreno de outro teste (ShaderGeneratorVersionTests falhava junto com
-  RendererAttachmentSyncTests). Paliativo feito (fix/shadergen-options): o renderer devolve as opções anteriores ao
-  ser descartado e os testes de shader rodam na collection "guest" com os de renderer. Falta passar as opções como
-  instância ao gerador (Generate, UsseTranslator, GxmObjects.DataBytes, bindings do renderer)
 
 - [ ] [P1][G] Achar erros sem jogar (pedido do usuário, 21/11/2026: "não quero ter que jogar todos os jogos de Vita
   pra encontrar todos os problemas do emulador"). Prioridade máxima para os próximos dias. Regras de dados: o
@@ -2291,9 +2284,10 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (versão 2: byte de flags no registro do fragment program). Prova: `TexcoordRemapRoutesTheVertexCoordinatesToTheFragmentLocations`,
   `GpuDumpTests.CommandsRoundTripThroughAFile` e `FragmentProgramForGlesChecksTheRemapAndSharesThePlainProgram` (save
   state) falham sem a correção; `TexcoordRemapVariantsHaveTheirOwnKeyAndLeaveOthersUnchanged` e a ida e volta das receitas.
-- [ ] [P3] NpMatching2: o Init do np_matching2 3.74 troca a porta de signaling para 0x2756 numa lista de títulos do
-  próprio módulo (a porta padrão é 9305; NID_B096B7A9/NID_40585786 já a definem e leem). Reproduzir lendo a lista do
-  np_matching2.suprx instalado (dados do firmware, não do emulador) quando o Matching2 tiver signaling real.
+- [ ] [P3] NpMatching2: o Init do np_matching2 3.74 troca a porta de signaling para 0x2756 para alguns títulos: lê o
+  título do próprio processo (`sceAppMgrAppParamGetString`, parâmetro 12) e o compara (`strncmp`) com 5 literais do
+  módulo. Fica só com o módulo real (LLE) quando o Matching2 tiver signaling real: o HLE não guarda lista de títulos
+  (regras: nada de IDs fixos), e até lá a porta só aparece no NID_40585786.
 - [ ] [P3][G] Ambiente de plugins do próprio sistema, todos funcionando (pedido do usuário, 13/11/2026: "o hardware original do
   Vita já implementa isso"). O firmware tem o seu sistema de plugins (o loader de plugins do libpaf usado pelo SceShell
   e pelos apps do sistema): `vs0:vsh/common` (auth_plugin, auth_reset_plugin, dbrecovery_plugin, idu_update_plugin,
@@ -2712,15 +2706,39 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
      tempo do próprio núcleo pelo runner; VRAM e scratchpad do PSP no topo do banco 3.
      Feito (feat/alg6): o `sceDisplaySetFrameBufForCompat` na tela como plano 0 no retângulo com escala (preto em
      volta, bilinear pelo bit 20, overlay do shell por cima), tela preta com framebuffer null e a conversão com `opt`
-     para a memória. Falta: número de IRQ PSP das
-     campainhas da mailbox, versão do chip/fuses do núcleo, KIRK (confirmar tudo pelo trace
-     do boot real).
-  4. [G] ScePspemu de ponta a ponta: lacunas de HLE pelos logs, homebrew de PSP, jogo de PSP e de PSone,
-     suspensão/retomada e save state do núcleo.
+     para a memória.
+     Feito (feat/alg6b): o KIRK como hardware do núcleo (`0xBDE00000`, interrupção 24, `Compat/Psp/PspKirk.cs`):
+     comandos 1, 4, 7, 10, 11, 14 e 15 em C# próprio, com as chaves do arquivo do usuário `keys/kirk.txt` na pasta de
+     dados (ou `VITASHARP_KIRK_KEYS`), nunca no repositório; sem a chave, `KIRK_NOT_ENABLED` e uma linha de log. F8:
+     `compat_core.txt` com o estado do núcleo (PC do Allegrex, Status/Cause, instruções, regiões IL, ciclos e tempo
+     do runner, linhas de interrupção do PSP, mailbox, GE, LCD DMA, KIRK).
+     Falta: o número de IRQ PSP das campainhas da mailbox e a versão do chip/fuses do núcleo (os `kermit*.prx` do
+     pcff são `~PSP`, abertos só com as chaves do `pcbc` cifrado: sai do trace do boot real com o `pcbc.bin`; o que o
+     `vita_kermit` mostra do lado PSP está no psp-compat.md); KIRK: as variantes com chave do fuse/do usuário (5/6/8/9),
+     o DNAS (2/3) e o grupo ECDSA (12, 13, 16-18 e a forma ECDSA do comando 1).
+  4. [G] ScePspemu de ponta a ponta: lacunas de HLE pelos logs, homebrew de PSP, jogo de PSP e de PSone.
+     Feito (feat/alg6b): suspensão/retomada como o 3.74 — o processmgr manda primeiro o aviso stop `0x400` (antes de
+     `0x200`/`0x800`/`0x1000`), e o SceCompat do dono toca a interrupção virtual 10, espera o estado 1, lê o token em
+     SRAM `+0x1FC` e para o núcleo com o token; `sceCompatSuspendResume(1)` toma o núcleo, roda o start e o aperto de
+     mão 1-2-3 (sem token: `0x8001008D`). Teste `CompatCoreTests` com programa MIPS sintético.
+     Feito (feat/alg7): o resto do tratador stop do 3.74 — os semáforos do `sceCompatSetSuspendSema` (sinaliza o de
+     suspensão, espera o de retomada), com bloco de framebuffer o DMA do LCD fecha o quadro e para e a tela perde o
+     framebuffer (`ksceDisplaySetFrameBuf(NULL, 1)`) antes da interrupção 10, núcleo antes do aperto de mão não é
+     suspenso, e o modo de espaço de cor da tela posto de novo no fim; F8: linha `suspend:` no `compat_core.txt`.
+     Falta: o resto da fase depende do `pcbc.bin` (o kernel do pcff não sobe sem ele).
   5. [M] Adrenaline 6.61 pelos hooks dele (sem código específico), flash0 de `ux0:app/PSPEMUCFW/flash0`.
   6. [G] JIT do Allegrex e lotes do GE, medidos em gameplay.
+     Feito (feat/alg7): a camada IL compila os blocos com instruções gerais (mult/div, HI/LO, bytes/halfwords,
+     desalinhados, ll/sc, ext/ins...) entregando cada uma ao interpretador de dentro do código compilado, os desvios
+     blez/bgtz/REGIMM/branch-likely e lw/sw no delay slot; F8: a linha `il tier:` com os primeiros bloqueadores (a
+     contagem estava errada: span de `stackalloc` sem zerar no módulo com SkipLocalsInit).
+     Feito (perf/alg9): lb/lbu/lh/lhu/sb/sh fora do delay slot, mult/multu, mfhi/mflo/mthi/mtlo, seb/seh/ext/ins direto
+     em IL; F8 `il tier:` com as instruções que o código compilado ainda entrega ao interpretador. Bancada
+     `BytesMultiplyAndLikelyBranches`: 8,38 ns/instrução (bloco recusado) → 3,19 (fallback) → 1,24 (IL direta).
+     Falta: medir em gameplay (depende do `pcbc.bin`), lwc1/swc1 e as VFPU além de vadd/vsub/vmul/vdot na IL, IL das
+     demais instruções gerais (div, madd/msub, lwl/lwr) se o F8 as mostrar quentes, Android (sem IL).
   Bloqueios: a camada interna do `pcbc` só o processador seguro decifra (sem chaves; caminho = `pcbc.bin` tirado pelo
-  usuário, fora do repositório); as chaves do KIRK (publicadas no PPSSPP/Jpcsp) pedem decisão do lead antes da fase 3;
+  usuário, fora do repositório); as chaves do KIRK são do usuário (`keys/kirk.txt`, decisão registrada no psp-compat.md);
   o GE de compatibilidade do Vita não é documentado (modelo: GE do PSP).
   Lado SceCompat da fase 1 (feat/alg2, em andamento): barramento do núcleo (`src/VitaSharp.Core/Compat`: 4 bancos de
   16 MB, buraco espelhando o banco 1, SRAM compartilhada, mailbox nos dois sentidos com o lado PSP em
@@ -2767,26 +2785,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (hoje só PDP), o Matching sobre o PDP, o modo ad hoc do próprio Vita (`ADHOC_CONN` do diálogo, `sceNetCtlAdhoc*`,
   sockets P2P do SceNetPs), o cabeçalho PDP do PSP no ar (conferir numa captura, para falar com um PSP/Vita de verdade),
   o canal WLAN do ScePspemu; só depois servidores de ad hoc da comunidade.
-- [ ] [P3][M] Localização (GPS) pelo host, o que falta (`docs/notes/hardware-coverage.md`; o feito está em
-  "Corrigido, falta o usuário testar"): (1) o serviço de localização do próprio PC (Geolocation do Windows, GeoClue
-  no Linux, Core Location no macOS) como fonte "system" no desktop; (2) o caminho do firmware: o liblocation.suprx
-  real é cliente IPC do `location_provider` do shell, que nos modelos 3G lê o `SceGps` (driver do modem); o VitaSharp emula um modelo Wi-Fi
-  (sem receptor, o `ksceGps` fica no estado 2 com driver e sem sessão), e o Near (NPXS10000) já usa o liblocation real
-  contra o provedor do shell sem posição. Achado (24/11/2026, fix/small2, só estudo do 3.74): o
-  `liblocation_provider.suprx` do shell não importa o `SceGps`; num modelo Wi-Fi ele tira a posição do serviço Skyhook
-  (`https://api.skyhookwireless.com/wps2`, protocolo XML "http://skyhookwireless.com/wps/2005") com a lista de redes
-  Wi-Fi vistas (`scePosNetCtlInetGetScanInfo`) pelo `SceHttp`. Esse serviço não existe mais; dar uma posição ao Near
-  pelo caminho do firmware é responder essa requisição com a posição do host (o `SceNetCtl` com redes vistas e uma
-  resposta WPS), e isso é [G]: decidir com o usuário antes. Usa: Near, Mapas.
-  Achado (25/11/2026, small5, sem fechar): a parte (1) não cabe num [M] multiplataforma: cada sistema tem a sua
-  API e nenhuma tem ligação no projeto. Windows: `Windows.Devices.Geolocation.Geolocator` é WinRT (o Desktop não
-  usa a TFM `-windows`; sem o CsWinRT seria ativar pelo `RoGetActivationFactory` e chamar a vtable à mão, com a
-  operação assíncrona `IAsyncOperation<Geoposition>`), e a localização do Windows vem desligada por padrão para apps
-  de desktop; Linux: GeoClue2 é só D-Bus (o cliente precisa ficar conectado: `CreateClient`, `Start`, sinal
-  `LocationUpdated`), e o projeto não tem biblioteca de D-Bus; macOS: o Core Location só pede a permissão a um app
-  em bundle com `NSLocationUsageDescription` (o binário solto herda a do terminal). Proposta: virar [G] com três
-  entregas (uma por sistema, cada uma com o teste do `ILocationSource` por trás de uma fonte falsa e o skip claro sem
-  o serviço), decidir com o usuário a ordem.
+- [ ] [P3][G] Localização (GPS) pelo caminho do firmware (`docs/notes/hardware-coverage.md`; a fonte do host está em
+  "Corrigido, falta o usuário testar"): o liblocation.suprx real é cliente IPC do `location_provider` do shell, que
+  nos modelos 3G lê o `SceGps` (driver do modem); o VitaSharp emula um modelo Wi-Fi (sem receptor, o `ksceGps` fica
+  no estado 2 com driver e sem sessão), e o Near (NPXS10000) já usa o liblocation real contra o provedor do shell sem
+  posição. Achado (24/11/2026, fix/small2, só estudo do 3.74): o `liblocation_provider.suprx` do shell não importa o
+  `SceGps`; num modelo Wi-Fi ele tira a posição do serviço Skyhook (`https://api.skyhookwireless.com/wps2`,
+  protocolo XML "http://skyhookwireless.com/wps/2005") com a lista de redes Wi-Fi vistas
+  (`scePosNetCtlInetGetScanInfo`) pelo `SceHttp`. Esse serviço não existe mais; dar uma posição ao Near pelo caminho
+  do firmware é responder essa requisição com a posição do host (o `SceNetCtl` com redes vistas e uma resposta WPS):
+  decidir com o usuário antes. Usa: Near, Mapas.
 - [ ] [P3][M] Magnetômetro, o que falta (o feito está em "Corrigido, falta o usuário testar"): (1) o anel de
   registros brutos do driver (`sceMotionDevRead`/`ReadForMagnCalib` copiam os registros do leitor, modo 0x10005 do
   FUN_81004420; o formato do registro ainda não foi lido) e o `dataInfo`. Achado (25/11/2026, small4, estudo do
@@ -3702,6 +3710,65 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Corrigido, falta o usuário testar
 
+- (29/11/2026, falta testar) [P3][M] Localização do próprio PC como fonte "system" (feat/gps-host1):
+  `--location=system` (ou "system" no campo Localização) passa a responder ao SceLibLocation com o serviço de
+  localização do sistema, lido pelo cliente de localização de cada SO num processo filho (`Desktop/SystemLocation.cs`):
+  Windows, o `GeoCoordinateWatcher` do Windows PowerShell (serviço de localização do Windows); Linux, o `where-am-i`
+  do GeoClue 2 (`geoclue-2-demo`/`geoclue2-demos`, sem prazo, nível exato); macOS, o `CoreLocationCLI`
+  (`brew install corelocationcli`). Sem o cliente, o log diz o que instalar e a localização fica desligada; a posição
+  nunca vai para o log. Requisitos no `docs/user-guide.md`/`.pt-BR.md`. Testes `SystemLocationTests` (cliente por SO,
+  o que falta instalar, linha "fix" com NaN/-1 como desconhecido, blocos do GeoClue). O caminho do firmware (Skyhook)
+  continua em aberto em "Firmware e sistema". O que testar: no Windows com a localização ligada (e "Permitir que
+  aplicativos da área de trabalho acessem sua localização"), Localização = system, um jogo ou app que pede a posição (o
+  SceLibLocation em HLE; o Near usa o caminho do firmware, ainda sem posição) e o log com "the PC's location service".
+- (29/11/2026, falta testar) [P3][P] `sceSslInternalGetCertificateAuthority` por categoria e máscara como no libssl
+  3.74 (fix/sslca1): a tabela do libssl (categoria e bit de cada uma das 69 raízes do `CA_LIST.cer`, conferida contra o
+  switch, os deslocamentos/tamanhos e o SHA-1 do arquivo do 3.74) escolhe as raízes; a categoria 0 percorre as
+  categorias 1-19 na ordem categoria → bit (68 raízes: a da categoria 20 só existe no 3.65-3.70), uma categoria com
+  0xFFFFFFFF usa a máscara padrão dela, bit que a categoria não aceita ou categoria acima de 19 é 0x80010086, e o
+  `*list`/`*usedSize` começam em 0 (antes a lista do chamador era continuada e todas as 69 iam sempre, em ordem de
+  arquivo). Testes `CertificateAuthoritiesComeFromTheFirmwaresCaList`, `CertificateAuthoritiesByCategoryAndMask`,
+  `ACaListWithoutTheRootOfABitIsAHashMismatch`. O que testar: o navegador do Vita abrindo uma página HTTPS (sem o aviso
+  de "certificado raiz" e com as imagens), e um jogo/app que entra na PSN ou baixa algo por HTTPS.
+- (29/11/2026, falta testar) [P3][M] Linha `PERF window` no log e no F8 (feat/perf-window1): a cada 60 s (junto do
+  `PERF periodic` no PC, no resumo periódico do Android) e no `context.txt` da captura F8 (a linha da parada cobre a
+  gravação): ms de GPU por quadro da janela (o `PERF gpu` faz a média da execução inteira, boot e cargas juntos), a
+  fração do tempo com a GPU ocupada, a carga da CPU da máquina inteira (Windows `GetSystemTimes`, Linux `/proc/stat`,
+  macOS `host_statistics`; no Android o app não pode ler: `unknown`) e a deste processo. Cada leitor tem a sua janela
+  (`Util/PerfWindow.cs`). Recurso novo, sem bug a reproduzir: a prova são os testes `PerfWindowLineTests` (formato,
+  sem timestamps/quadros/tempos da máquina, janelas independentes, `/proc/stat`, leitura do host nos 3 sistemas) e
+  `SessionReportTests.EndOfRunAndPeriodicLines` (a linha no resumo periódico e no `context.txt`). O que testar: num
+  jogo no PC, depois de 2 min o log tem `PERF window (frames A-B, 60.0 s): GPU X ms/frame ...; machine cpu M% of 8
+  logical CPUs, this process P%`; uma captura F8 tem a linha no `context.txt` da parada.
+- (29/11/2026, falta testar) [P3][M] `[input-wait]` reconhece a tela parcialmente animada e o `wait` do `--nav` sem
+  prazo total (feat/inputwait-part1). Uma tela que muda sempre, mas em no máximo 25% da grade 32x18 contra a primeira
+  imagem da sequência (`InputWaitDetector.PartlyAnimatedCellsLimit`: o retângulo do SECURITY SCAN do Killzone:
+  Mercenary sobre partículas), com entrada lida e nada carregando, é WAITING FOR INPUT (`screen partly animated since
+  frame F (at most N% of it moved)`); carregando é LOADING; sem leitura de entrada é ACTIVE (nunca BUSY); a linha
+  ACTIVE diz quanto da tela mudou (`N% of the screen against frame G`), o número para calibrar o limite por uma
+  captura F8. O `wait FRAMES` do `--nav` (e a soltura de cada ação) desiste só depois de 120 s sem quadro novo, não
+  120 s no total (`NavScript.WaitFramesUntil`, relógio injetado). Testes: `InputWaitDetectorTests` (tela parcial com
+  toque frontal; vizinhos: carregando, sem leitura, animação grande) e `NavScriptWaitTests` (espera longa num guest
+  lento, guest que para de apresentar, alvo atingido/saída) — os 4 de comportamento falham sem a correção. O que
+  testar: Killzone: Mercenary na tela SECURITY SCAN, com `VITASHARP_INPUT_WAIT=1`, o log mostra `[input-wait] WAITING
+  FOR INPUT ... screen partly animated`; em gameplay continua ACTIVE.
+- (29/11/2026, falta testar) [P3][P] NpMatching2: porta de signaling 9307 no Init com o bit 0 da palavra de opção
+  (fix/np2-port1). Pelo np_matching2.suprx 3.74 (estudo): o `sceNpMatching2Init` (NID 0xEBB1FE74), depois de criar o
+  contexto e antes de iniciar a biblioteca, passa a porta de signaling para 0x245B (9307) quando o NID_28CF3F83 (apps
+  do sistema) guardou uma palavra de opção com o bit 0; o HLE ficava em 9305. O Term volta a 9305 (já era assim).
+  Teste: `GeneralHelpersTests.TheOptionWordsBit0MovesSignalingToItsOwnPortAtInit` (sem palavra, bit 0 apagado, 0x1,
+  0x5; os casos com o bit falham sem a correção: 9305). O que testar: nada a ver na tela; um app do sistema que usa o
+  Matching2 lê 9307 pelo NID_40585786 depois do Init.
+- (29/11/2026, falta testar) [M] Opções do gerador de shaders por renderer, não globais do processo
+  (fix/shadergen-instance): cada `VulkanRenderer` escolhe as suas (`PickGeneratorOptions`: per-sample fetch, far
+  plane, stores, indexação dinâmica, as chaves de A/B) e traduz com elas (`ShaderGenerator.Generate(programa, dicas,
+  opções)`, válidas na thread durante a tradução, também no UsseTranslator e nas fatias de uniform), com as chaves de
+  cache pelo `OptionWord` delas; o renderer não grava mais nenhuma opção de tradução no processo, só publica o layout
+  de uniforms que o HLE do GXM empacota (`SplitUniformSlots`) e o devolve no Dispose. Os testes trocam opções por
+  renderer (`VulkanRendererOptions.AdjustGeneratorOptions`). Prova: `ShaderGeneratorDeviceOptionsTests`
+  (`ALivingRendererLeavesTheProcessOptionsAlone` falha sem a correção: o perfil adreno mudava `LowerDynamicIndexing`
+  do processo; duas threads traduzindo com far planes diferentes não se misturam, 50x). O que testar: nada visível;
+  jogos no PC e no celular renderizam como antes (as chaves de cache não mudam).
 - (29/11/2026, falta testar) [P3][M] Renderizador dentro do `maxStorageBufferRange` do dispositivo (fix/ssbo-range1,
   sobre 026f1687): o espelho da CDRAM (CDRAM 256 MB + 32 MB de rascunho + 16 MB da área de stores) é ligado inteiro só
   onde o limite deixa; abaixo (128 MB, o mínimo do Vulkan: lavapipe, SwiftShader, GPUs móveis) cada estágio liga uma
@@ -5126,11 +5193,19 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
-- [ ] [P3][P] `sceSslInternalGetCertificateAuthority` (feat/browser-1, trazido em fix/recover1) entrega todas as raízes do
-  `vs0:data/external/cert/CA_LIST.cer` para qualquer categoria e máscara. No libssl 3.74 (FUN_810482b0, só estudo)
-  cada categoria (1, 2, ...) e cada bit da máscara escolhem um trecho do arquivo por uma tabela de deslocamentos e
-  tamanhos; o sistema só pede (0, 0xFFFFFFFF), que é a lista inteira. Reproduzir a tabela e testar uma categoria e um
-  bit isolados. A validação dos certificados continua no código TLS do guest (nada é aceito pelo emulador).
+- [ ] [P2][M] SIGSEGV do testhost no Linux com o Mesa lavapipe 22.3.6 (Debian 12, LLVM 15) nas classes
+  `RendererPathsTests` e `CaptureVerifyRenderTests` (só lavapipe; o CI Linux usa um lavapipe mais novo). Achado (29/11/2026,
+  quick4, release d305cc0b, que já tem o fix/ssbo-range1): o `maxStorageBufferRange` NÃO era a causa, o crash continua.
+  `RendererPathsTests.DebugModeCaptureWritesTheTraceTexturesDrawRingAndReplay` sozinho derruba o testhost logo depois do
+  primeiro present (64x64) e da 2ª textura U8 64x64; pilha (gdb anexado ao testhost como root no WSL): thread
+  ".NET TP Worker" criada pelo próprio lavapipe (`start_thread` -> 8 quadros só de `libvulkan_lvp.so`, sem símbolos),
+  falha em `movdqu (%rsi),%xmm0`: a execução de um command buffer na fila do lavapipe lê um ponteiro do host inválido
+  (memória liberada ou mapeamento soltado antes da fila terminar). Não usamos `VK_EXT_external_memory_host` nem push
+  descriptors. Próximo passo: símbolos do Mesa (`mesa-vulkan-drivers-dbgsym` do repositório de debug do Debian) para
+  o nome da função, e conferir o que o teste destrói/desmapeia antes do `vkQueueWaitIdle` (buffers de readback,
+  staging, `vkUnmapMemory`); depois o teste que reproduz isso no SwiftShader com a validação ligada. Roteiro:
+  `<scratchpad>/quick4/wsl-gdb.sh` (testhost sob gdb, `ulimit -c 0`, coredump_filter 0; o dump de crash do WSL vai
+  para `%LOCALAPPDATA%\Temp\wsl-crashes` mesmo assim: apagar).
 - [x] [P1][M] Testes de hooks: interferência de memória compartilhada (23/11/2026, hookfix1/cifix17/hookmem1):
 - [ ] [P1][M] Assassin's Creed III Liberation (PCSE00053) em 2x: textura da parede piscando e imagem embaçada (relato do
   usuário, 23/11/2026; captura `PCSE00053_20261123_134501_tudo`, build 793a9e96, resolução interna 2x por atalho no

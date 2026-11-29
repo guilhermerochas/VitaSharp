@@ -305,12 +305,20 @@
       "note": { "en": "the Vita has no UMD drive and this flash0 has no UMD or ATA driver: ISO titles are read by np9660/isofs through the Memory Stick channel", "pt": "o Vita não tem leitor de UMD e este flash0 não tem driver de UMD nem de ATA: os títulos ISO são lidos pelo np9660/isofs pelo canal do Memory Stick" }
     },
     {
-      "id": "kirk", "state": "policy",
+      "id": "kirk",
       "name": { "en": "KIRK crypto engine", "pt": "Motor criptográfico KIRK" },
-      "code": [],
-      "note": { "en": "decrypts every ~PSP module (memlmd) and the DRM; not emulated by policy (its keys are a lead decision)", "pt": "decifra todo módulo ~PSP (memlmd) e o DRM; não emulado por política (as chaves são decisão do lead)" },
+      "code": ["src/VitaSharp.Core/Compat/Psp/PspKirk.cs", "src/VitaSharp.Core/Compat/Psp/KirkKeys.cs"],
+      "note": { "en": "0xBDE00000, interrupt 24: decrypts every ~PSP module (memlmd) and the DRM; the keys come from the user's file (keys/kirk.txt), never from the repository", "pt": "0xBDE00000, interrupção 24: decifra todo módulo ~PSP (memlmd) e o DRM; as chaves vêm do arquivo do usuário (keys/kirk.txt), nunca do repositório" },
       "items": [
-        {"id": "decryption of ~PSP modules and DRM", "gap": {"en": "not emulated by policy (its keys are a lead decision)", "pt": "não emulado por política (as chaves são decisão do lead)"}}
+        {"id": "registers, status and interrupt 24 (0x00..0x30)", "probe": "case EndRegister:"},
+        {"id": "command 1: private header decryption (CMAC checks, AES-CBC)", "probe": "CommandDecryptPrivate"},
+        {"id": "commands 4/7: AES-CBC IV 0 with the key seed's key", "probe": "CommandEncryptIv0"},
+        {"id": "command 10: private signature check", "probe": "CommandPrivateSignatureCheck"},
+        {"id": "command 11: SHA-1", "probe": "CommandSha1"},
+        {"id": "commands 14/15: random bytes and initialisation", "probe": "CommandPrng"},
+        {"id": "commands 5/6/8/9: fuse and user keys", "gap": {"en": "the fuse-derived and user key variants are not modelled: invalid operation", "pt": "as variantes com chave do fuse e do usuário não são modeladas: operação inválida"}},
+        {"id": "commands 2/3: DNAS encryption and decryption", "gap": {"en": "not modelled: invalid operation", "pt": "não modeladas: operação inválida"}},
+        {"id": "commands 12, 13, 16..18: ECDSA and certificates, and the ECDSA form of command 1", "gap": {"en": "the elliptic curve group is not modelled (signature check invalid / invalid operation)", "pt": "o grupo de curva elíptica não é modelado (assinatura inválida / operação inválida)"}}
       ]
     }
   ],

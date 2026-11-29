@@ -64,6 +64,9 @@ public sealed class VulkanRendererOptions
     /// <summary>Quirks forced on (+Name) or off (-Name), comma-separated, as VITASHARP_GPU_QUIRKS (null = that variable):
     /// tests run one path, such as the tile-based renderings (+TileBased), on the software device.</summary>
     public string? GpuQuirks;
+    /// <summary>Changes the shader generator options the renderer picked for its device (null = as picked): tests run
+    /// one option on the software device without touching the process defaults.</summary>
+    public Func<Core.Gxm.Shader.ShaderGenerator.DeviceOptions, Core.Gxm.Shader.ShaderGenerator.DeviceOptions>? AdjustGeneratorOptions;
     /// <summary>GPU time per rendering (VulkanRenderer.PassTime.cs; null = VITASHARP_GPU_PASS_TIME, else the build's
     /// default: on in developer builds).</summary>
     public bool? PassTime;
@@ -278,6 +281,16 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         _dev = _core.Device;
         _cmd = new VkCmd(_vk, _dev);
         _imagePool = new ImageMemoryPool(_core);
+        // the shader generator options of this device, before any worker can translate a shader
+        _generatorOptions = PickGeneratorOptions(_core);
+        if (options.AdjustGeneratorOptions is { } adjust)
+        {
+            _generatorOptions = adjust(_generatorOptions);
+        }
+
+        // the GXM HLE packs the uniform data in the layout this renderer binds: publish it, put back by Dispose
+        _savedSplitUniformSlots = Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots;
+        Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots = _generatorOptions.SplitUniformSlots;
         // VITASHARP_DEBUG_NAN=draws: the instrumented SPIR-V stays out of the on-disk cache
         _compiler = new ShaderCompiler(Core.Gxm.Shader.ShaderGenerator.NanDraws ? null : options.ShaderCacheDir, ShaderCompiler.ResolveOptLevel(options.ShaderOptimization));
         ConfigureAsyncShaders(options);
@@ -285,31 +298,6 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         InitPipelineLibrary(options.PipelineLibrary);
         ShaderCompiler.WarmProcessInBackground(); // glslang's one-time initialisation off the first new shader's frame
         InitTrace();
-        // the process-wide generator options before this renderer sets them for its device: put back by Dispose
-        _savedGeneratorOptions = Core.Gxm.Shader.ShaderGenerator.CaptureDeviceOptions();
-        // programmable blending in multisampled scenes reads per sample only where sample-rate shading exists
-        Core.Gxm.Shader.ShaderGenerator.PerSampleFramebufferFetch = _core.SampleRateShading;
-        // Qualcomm proprietary driver: dynamically indexed register words through switch helpers (GLSL changes only then)
-        Core.Gxm.Shader.ShaderGenerator.LowerDynamicIndexing = _core.Caps.Has(GpuQuirk.DynamicIndexLowering);
-        // the GXM far plane: a clip distance, else a fragment discard (depth clamp on) or the hardware's own clip
-        Core.Gxm.Shader.ShaderGenerator.FarPlane = _core.Caps.Has(GpuQuirk.FarPlaneDiscard) ? Core.Gxm.Shader.ShaderGenerator.FarPlaneClip.Discard
-            : _core.Caps.Has(GpuFeature.ShaderClipDistance) ? Core.Gxm.Shader.ShaderGenerator.FarPlaneClip.ClipDistance
-            : Core.Gxm.Shader.ShaderGenerator.FarPlaneClip.Hardware;
-        // memory stores of GXM programs write the mirror of guest memory (VulkanRenderer.Mapped.cs) where allowed
-        Core.Gxm.Shader.ShaderGenerator.VertexStores = _core.VertexStores;
-        Core.Gxm.Shader.ShaderGenerator.RelaxHalfPrecision = Environment.GetEnvironmentVariable(EnvVars.ShaderFp16)?.Trim() == "half";
-        Core.Gxm.Shader.ShaderGenerator.UncheckedUniformLoads = Environment.GetEnvironmentVariable(EnvVars.UniformUnchecked)?.Trim() switch
-        {
-            "1" => true,
-            "0" => false,
-            _ => _core.Caps.Has(GpuQuirk.TileBased)
-        };
-        Core.Gxm.Shader.ShaderGenerator.FragmentStores = _core.FragmentStores;
-        Core.Gxm.Shader.ShaderGenerator.VectorLoads = Environment.GetEnvironmentVariable(EnvVars.ShaderVec4Loads)?.Trim() == "1";
-        // split uniform slots need six dynamic storage buffers in set 0 (two more per stage)
-        Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots = Environment.GetEnvironmentVariable(EnvVars.UbShare)?.Trim() != "0"
-            && _core.Properties.Limits.MaxDescriptorSetStorageBuffersDynamic >= 6
-            && !_core.Caps.Has(GpuQuirk.AvoidSplitUniformSlots);
         for (int i = 0; i < s_framesInFlight; i++)
         {
             _frames[i] = CreateFrame();
@@ -2750,13 +2738,53 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
     private bool _disposingForReplacement;
 
-    private readonly Core.Gxm.Shader.ShaderGenerator.DeviceOptions _savedGeneratorOptions;
+    /// <summary>The shader generator options of this renderer's device and switches: every shader it generates is
+    /// translated with them and its cache keys use their option word; nothing process-wide is set from them except
+    /// the uniform layout (<see cref="_savedSplitUniformSlots"/>).</summary>
+    private readonly Core.Gxm.Shader.ShaderGenerator.DeviceOptions _generatorOptions;
+
+    /// <summary>The GXM HLE's uniform layout before this renderer published its own: put back by Dispose.</summary>
+    private readonly bool _savedSplitUniformSlots;
+
+    /// <summary>The generator options of this renderer (tests compare them with the process defaults).</summary>
+    public Core.Gxm.Shader.ShaderGenerator.DeviceOptions GeneratorOptions => _generatorOptions;
+
+    /// <summary>The generator options for a device: per-sample framebuffer fetch only with sample-rate shading,
+    /// switch-lowered dynamic indexing on Qualcomm's driver, the far-plane clip the device can do, memory stores
+    /// where the device allows them, and the A/B switches of the environment.</summary>
+    internal static Core.Gxm.Shader.ShaderGenerator.DeviceOptions PickGeneratorOptions(VkCore core)
+    {
+        Core.Gxm.Shader.ShaderGenerator.FarPlaneClip farPlane = core.Caps.Has(GpuQuirk.FarPlaneDiscard) ? Core.Gxm.Shader.ShaderGenerator.FarPlaneClip.Discard
+            : core.Caps.Has(GpuFeature.ShaderClipDistance) ? Core.Gxm.Shader.ShaderGenerator.FarPlaneClip.ClipDistance
+            : Core.Gxm.Shader.ShaderGenerator.FarPlaneClip.Hardware;
+        bool uncheckedUniformLoads = Environment.GetEnvironmentVariable(EnvVars.UniformUnchecked)?.Trim() switch
+        {
+            "1" => true,
+            "0" => false,
+            _ => core.Caps.Has(GpuQuirk.TileBased)
+        };
+        // split uniform slots need six dynamic storage buffers in set 0 (two more per stage)
+        bool splitUniformSlots = Environment.GetEnvironmentVariable(EnvVars.UbShare)?.Trim() != "0"
+            && core.Properties.Limits.MaxDescriptorSetStorageBuffersDynamic >= 6
+            && !core.Caps.Has(GpuQuirk.AvoidSplitUniformSlots);
+        return new Core.Gxm.Shader.ShaderGenerator.DeviceOptions(
+            PerSampleFramebufferFetch: core.SampleRateShading,
+            LowerDynamicIndexing: core.Caps.Has(GpuQuirk.DynamicIndexLowering),
+            FarPlane: farPlane,
+            VertexStores: core.VertexStores,
+            FragmentStores: core.FragmentStores,
+            RelaxHalfPrecision: Environment.GetEnvironmentVariable(EnvVars.ShaderFp16)?.Trim() == "half",
+            UncheckedUniformLoads: uncheckedUniformLoads,
+            VectorLoads: Environment.GetEnvironmentVariable(EnvVars.ShaderVec4Loads)?.Trim() == "1",
+            SplitUniformSlots: splitUniformSlots);
+    }
+
 
     public void Dispose()
     {
         StopShaderWorkers();
         // no shader of this renderer is generated from here on
-        Core.Gxm.Shader.ShaderGenerator.RestoreDeviceOptions(in _savedGeneratorOptions);
+        Core.Gxm.Shader.ShaderGenerator.SplitUniformSlots = _savedSplitUniformSlots;
         CloseTitleCaches();
         StopPresentThread();
         _core.WaitIdle();

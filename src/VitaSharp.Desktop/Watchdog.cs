@@ -104,6 +104,8 @@ public sealed class Watchdog : IDisposable
         }
     }
 
+    private readonly VitaSharp.Core.Util.PerfWindow _perfWindow = new();
+
     void Periodic(DateTime now, long frames)
     {
         if ((now - _perfAt).TotalSeconds >= 60)
@@ -124,6 +126,11 @@ public sealed class Watchdog : IDisposable
             // whether Windows still honours the 1 ms timer (it drops it for a minimized or hidden window without the opt-out)
             Log.Info(HostTimerResolution.Line());
             Log.Info(VitaSharp.Core.Util.FirstChanceExceptions.Line(frames));
+            // the GPU time and the machine's load over the same minute (the PERF gpu line averages the whole run)
+            if (_perfWindow.Line(frames) is { } window)
+            {
+                Log.Info(window);
+            }
 
             _perfAt = now;
             _perfFrames = frames;

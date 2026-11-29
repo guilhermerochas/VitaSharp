@@ -63,6 +63,36 @@ public sealed class AllegrexIlTierTests
         Assert.Equal(interpreted.Bus.Read32(Base + 0x3000), compiled.Bus.Read32(Base + 0x3000));
     }
 
+    /// <summary>The F8 capture's IL statistics: a loop the tier takes runs its instructions in compiled code; a hot
+    /// block with an instruction it does not take (lwc1, then mfc1) is counted with that instruction as its first
+    /// blocker, by primary opcode (or SPECIAL function), each kind once, most frequent first (the list is built in a
+    /// stackalloc'd span the module does not zero: SkipLocalsInit).</summary>
+    [Fact]
+    public void TheTierCountsItsInstructionsAndTheBlockersOfHotBlocks()
+    {
+        if (!AllegrexCore.IlTierSupported)
+        {
+            return;
+        }
+
+        AllegrexRig compiled = RunLoop(0, out _);
+        Assert.True(compiled.Core.IlInstructions > compiled.Core.ExecutedInstructions / 2);
+        Assert.Equal(0, compiled.Core.IlRejectedBlocks);
+        Assert.Equal("none", compiled.Core.IlBlockerSummary(4));
+
+        using IDisposable tier = AllegrexCore.ForceIlTier(0);
+        uint lwc1 = (0x31u << 26) | ((uint)A0 << 21) | (3u << 16);
+        uint mfc1 = (0x11u << 26) | (3u << 11) | ((uint)V1 << 16);
+        AllegrexRig rig = new(lwc1, Addiu(T1, T1, 1), Bne(T1, A1, -3), Nop, mfc1, Addiu(T2, T2, 1), Bne(T2, A1, -3), Nop, Nop);
+        rig[A0] = Base + 0x3000;
+        rig[A1] = 100;
+        rig.Core.Run(800);
+        Assert.Equal(0L, rig.Core.IlInstructions);
+        Assert.Equal(2, rig.Core.IlRejectedBlocks);
+        Assert.Equal("op 0x11 x1, op 0x31 x1", rig.Core.IlBlockerSummary(4));
+        Assert.Equal("op 0x11 x1", rig.Core.IlBlockerSummary(1));
+    }
+
     /// <summary>
     /// A two-block loop with FPU and VFPU arithmetic (one region: the blocks jump to each other in compiled code),
     /// with the Count/Compare timer interrupt arriving inside it, and optionally the inexact exception enabled.
@@ -143,6 +173,290 @@ public sealed class AllegrexIlTierTests
         Assert.Equal(Base + 4, rig.Core.Epc);
         Assert.Equal(1u, rig[T0]);
         Assert.True(rig.Core.CompiledBlocks >= 1);
+    }
+
+    private const int S0 = 16, S1 = 17, S2 = 18, T3 = 11, T4 = 12, T5 = 13;
+
+    private static uint Lbu(int rt, int baseRegister, int offset) => IType(0x24, rt, baseRegister, offset);
+
+    private static uint Lb(int rt, int baseRegister, int offset) => IType(0x20, rt, baseRegister, offset);
+
+    private static uint Lh(int rt, int baseRegister, int offset) => IType(0x21, rt, baseRegister, offset);
+
+    private static uint Sb(int rt, int baseRegister, int offset) => IType(0x28, rt, baseRegister, offset);
+
+    private static uint Sh(int rt, int baseRegister, int offset) => IType(0x29, rt, baseRegister, offset);
+
+    /// <summary>
+    /// A loop of four blocks with what the tier used to refuse: lbu/lb/sb/sh, mult with mflo/mfhi, a load and stores
+    /// in delay slots, bgtz, beql (taken on even counts, its slot annulled on odd ones), bltzal (never taken, still
+    /// linking) and bgez closing the loop; a0 walks the data, a2 counts down, a3 is a second buffer.
+    /// </summary>
+    private static uint[] GeneralLoop()
+    {
+        return
+        [
+            Lbu(T0, A0, 0),                   // 0
+            Lb(T1, A0, 1),
+            RType(0x18, 0, T0, T1),           // mult t0, t1
+            RType(0x12, T2, 0, 0),            // mflo t2
+            RType(0x10, T3, 0, 0),            // mfhi t3
+            Addu(V0, V0, T2),
+            RType(0x26, V1, V1, T3),          // xor v1, v1, t3
+            Sb(T2, A0, 3),
+            Sh(T3, A0, 6),
+            Addiu(A0, A0, 4),
+            Addiu(A2, A2, -1),
+            IType(0x07, 0, A2, 3),            // 11: bgtz a2, 15
+            Lw(T4, A0, -4),                   // slot: a load
+            Beq(Zero, Zero, 10),              // 13: out to 24
+            Nop,
+            Addu(S0, S0, T4),                 // 15
+            IType(0x0C, T5, A2, 1),           // andi t5, a2, 1
+            IType(0x14, T5, Zero, 3),         // 17: beql zero, t5, 21
+            Addiu(S1, S1, 1),                 // likely slot
+            IType(0x01, 0x10, A2, 1),         // 19: bltzal a2, 21
+            Sw(S0, A3, 0),                    // slot: a store
+            Addiu(S2, S2, 3),                 // 21
+            IType(0x01, 0x01, A2, -23),       // 22: bgez a2, 0
+            Sh(S2, A3, 4),                    // slot: a store
+            Beq(Zero, Zero, -1),              // 24: the end
+            Nop,
+        ];
+    }
+
+    private static AllegrexRig RunGeneralLoop(long hotInstructions, int instructions)
+    {
+        using IDisposable tier = AllegrexCore.ForceIlTier(hotInstructions);
+        AllegrexRig rig = new(GeneralLoop());
+        for (uint i = 0; i < 0x200; i += 4)
+        {
+            rig.Bus.Write32(Base + 0x3000 + i, (i * 0x9E3779B1u) ^ 0x80FF7F01u);
+        }
+
+        rig[A0] = Base + 0x3000;
+        rig[A2] = 40;
+        rig[A3] = Base + 0x3800;
+        rig.Core.Run(instructions);
+        return rig;
+    }
+
+    private static void AssertSameState(AllegrexRig interpreted, AllegrexRig compiled, uint memory, uint bytes)
+    {
+        for (int register = 0; register < 32; register++)
+        {
+            Assert.True(interpreted[register] == compiled[register], $"r{register}: 0x{interpreted[register]:X8} interpreted, 0x{compiled[register]:X8} compiled");
+        }
+
+        Assert.Equal(interpreted.Core.Hi, compiled.Core.Hi);
+        Assert.Equal(interpreted.Core.Lo, compiled.Core.Lo);
+        Assert.Equal(interpreted.Core.Pc, compiled.Core.Pc);
+        Assert.Equal(interpreted.Core.Epc, compiled.Core.Epc);
+        Assert.Equal(interpreted.Core.Cause, compiled.Core.Cause);
+        Assert.Equal(interpreted.Core.ReadCop0(AllegrexCore.Cop0BadVAddr), compiled.Core.ReadCop0(AllegrexCore.Cop0BadVAddr));
+        Assert.Equal(interpreted.Core.ExecutedInstructions, compiled.Core.ExecutedInstructions);
+        Assert.Equal(interpreted.Core.ReadCop0(AllegrexCore.Cop0Count), compiled.Core.ReadCop0(AllegrexCore.Cop0Count));
+        for (uint i = 0; i < bytes; i += 4)
+        {
+            Assert.Equal(interpreted.Bus.Read32(memory + i), compiled.Bus.Read32(memory + i));
+        }
+    }
+
+    /// <summary>
+    /// The general instructions in compiled code (handed to the interpreter one at a time), the branches decoded from
+    /// the encoding (blez/bgtz, REGIMM, branch-likely) and loads/stores in delay slots: the loop compiles whole, runs
+    /// almost all of its instructions in compiled code and ends, at every budget (stops inside the loop included),
+    /// with the interpreter's registers, HI/LO, PC, Count and memory.
+    /// </summary>
+    [Theory]
+    [InlineData(37)]
+    [InlineData(401)]
+    [InlineData(5000)]
+    public void GeneralInstructionsAndBranchesInCompiledCodeKeepTheInterpretersState(int instructions)
+    {
+        if (!AllegrexCore.IlTierSupported)
+        {
+            return;
+        }
+
+        AllegrexRig interpreted = RunGeneralLoop(long.MaxValue, instructions);
+        AllegrexRig compiled = RunGeneralLoop(0, instructions);
+        Assert.Equal(0, interpreted.Core.CompiledBlocks);
+        Assert.True(compiled.Core.CompiledBlocks > 0);
+        Assert.Equal(0, compiled.Core.IlRejectedBlocks);
+        AssertSameState(interpreted, compiled, Base + 0x3000, 0x900);
+        if (instructions == 5000)
+        {
+            Assert.True(compiled.Core.IlInstructions > compiled.Core.ExecutedInstructions * 9 / 10, $"{compiled.Core.IlInstructions} of {compiled.Core.ExecutedInstructions} compiled");
+        }
+    }
+
+    /// <summary>
+    /// Address errors from instructions the interpreter runs inside compiled code: a misaligned lh in the body raises at
+    /// its PC, one in a delay slot (and a misaligned lw there) at the branch with Cause.BD; the exception's vector,
+    /// EPC, BadVAddr and the instructions counted are the interpreter's.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void AddressErrorsOfInterpretedInstructionsInCompiledCodeAreTheInterpreters(int where)
+    {
+        if (!AllegrexCore.IlTierSupported)
+        {
+            return;
+        }
+
+        uint[] code = where switch
+        {
+            0 => [Addiu(T0, T0, 1), Lh(V1, A0, 1), Addiu(T0, T0, 1), Bne(T0, Zero, -4), Nop],
+            1 => [Addiu(T0, T0, 1), Addiu(T1, T1, 2), Bne(T0, Zero, -3), Lh(V1, A0, 1), Nop],
+            _ => [Addiu(T0, T0, 1), Addiu(T1, T1, 2), Bne(T0, Zero, -3), Lw(V1, A0, 2), Nop],
+        };
+        AllegrexRig Run(long hot)
+        {
+            using IDisposable tier = AllegrexCore.ForceIlTier(hot);
+            AllegrexRig rig = new(code);
+            rig[A0] = Base + 0x3000;
+            rig.Core.Run(6);
+            return rig;
+        }
+
+        AllegrexRig interpreted = Run(long.MaxValue);
+        AllegrexRig compiled = Run(0);
+        Assert.True(compiled.Core.CompiledBlocks > 0);
+        AssertSameState(interpreted, compiled, Base + 0x3000, 16);
+        Assert.Equal(where == 0 ? Base + 4 : Base + 8, compiled.Core.Epc);
+        Assert.Equal(where == 0 ? 0u : 0x80000000u, compiled.Core.Cause & 0x80000000u);
+    }
+
+    private const int S3 = 19, S4 = 20, S5 = 21, S6 = 22, S7 = 23;
+
+    private static uint Lhu(int rt, int baseRegister, int offset) => IType(0x25, rt, baseRegister, offset);
+
+    /// <summary>
+    /// One block of the general instructions the tier compiles straight to IL: lbu/lb/lh/lhu, mult/multu with
+    /// mflo/mfhi, mthi/mtlo, seb/seh, ext/ins, sb/sh, closed by bgtz with a byte store in its delay slot (which the
+    /// interpreter still takes: an address error there would point at the branch). a0 walks the data, a3 a second
+    /// buffer, a2 counts down.
+    /// </summary>
+    private static uint[] CompiledGeneralLoop()
+    {
+        return
+        [
+            Lbu(T0, A0, 0),
+            Lb(T1, A0, 1),
+            Lh(T2, A0, 2),
+            Lhu(T3, A0, 4),
+            RType(0x18, 0, T0, T1),           // mult t0, t1
+            RType(0x12, V0, 0, 0),            // mflo v0
+            RType(0x10, V1, 0, 0),            // mfhi v1
+            RType(0x19, 0, T2, T3),           // multu t2, t3
+            RType(0x12, T4, 0, 0),            // mflo t4
+            RType(0x10, T5, 0, 0),            // mfhi t5
+            Special3(0x20, S0, 0, T2, 0x10),  // seb s0, t2
+            Special3(0x20, S1, 0, T3, 0x18),  // seh s1, t3
+            Special3(0x00, 8, T4, S2, 3),     // ext s2, t4, 3, 9
+            Special3(0x04, 12, T5, S3, 5),    // ins s3, t5, 5, 8 (msb 12)
+            Addu(S4, S4, V0),
+            RType(0x26, S5, S5, V1),          // xor s5, s5, v1
+            Addu(S6, S6, S0),
+            Addu(S6, S6, S1),
+            RType(0x26, S7, S7, S2),          // xor s7, s7, s2
+            Addu(S7, S7, S3),
+            Sb(V0, A3, 0),
+            Sh(V1, A3, 2),
+            RType(0x11, 0, S6, 0),            // mthi s6
+            RType(0x13, 0, S7, 0),            // mtlo s7
+            Addiu(A0, A0, 8),
+            Addiu(A3, A3, 4),
+            Addiu(A2, A2, -1),
+            IType(0x07, 0, A2, -28),          // bgtz a2, start
+            Sb(T4, A3, 1),                    // slot: a byte store
+            Beq(Zero, Zero, -1),              // the end
+            Nop,
+        ];
+    }
+
+    private static AllegrexRig RunCompiledGeneralLoop(long hotInstructions, int instructions)
+    {
+        using IDisposable tier = AllegrexCore.ForceIlTier(hotInstructions);
+        AllegrexRig rig = new(CompiledGeneralLoop());
+        for (uint i = 0; i < 0x400; i += 4)
+        {
+            rig.Bus.Write32(Base + 0x3000 + i, (i * 0x9E3779B1u) ^ 0x80FF7F81u);
+        }
+
+        rig[A0] = Base + 0x3000;
+        rig[A2] = 100;
+        rig[A3] = Base + 0x3800;
+        rig.Core.Run(instructions);
+        return rig;
+    }
+
+    /// <summary>
+    /// The general instructions the tier compiles straight to IL run in compiled code without the interpreter (only
+    /// the delay slot's byte store goes to it) and end, at every budget (stops inside the block included), with the
+    /// interpreter's registers, HI/LO, PC, Count and memory. Before, each one was an interpreter call that wrote the
+    /// register locals back and loaded them all again. The F8 capture's list of instructions handed to the interpreter
+    /// names that one store.
+    /// </summary>
+    [Theory]
+    [InlineData(23)]
+    [InlineData(411)]
+    [InlineData(2900)]
+    public void HotGeneralInstructionsCompileWithoutTheInterpreterAndKeepItsState(int instructions)
+    {
+        if (!AllegrexCore.IlTierSupported)
+        {
+            return;
+        }
+
+        AllegrexRig interpreted = RunCompiledGeneralLoop(long.MaxValue, instructions);
+        AllegrexRig compiled = RunCompiledGeneralLoop(0, instructions);
+        Assert.Equal(0, interpreted.Core.CompiledBlocks);
+        Assert.True(compiled.Core.CompiledBlocks > 0);
+        Assert.Equal(0, compiled.Core.IlRejectedBlocks);
+        AssertSameState(interpreted, compiled, Base + 0x3000, 0xA00);
+        if (instructions == 2900)
+        {
+            // 100 iterations of 29 instructions: at most one interpreter call per iteration, the slot's sb
+            Assert.True(compiled.Core.IlInterpretedInstructions <= 100, $"{compiled.Core.IlInterpretedInstructions} instructions handed to the interpreter: {compiled.Core.IlInterpretedSummary(8)}");
+            Assert.Equal($"op 0x28 x{compiled.Core.IlInterpretedInstructions}", compiled.Core.IlInterpretedSummary(8));
+        }
+    }
+
+    /// <summary>A misaligned lh/lhu/sh compiled straight to IL raises its address error at its own PC, as the
+    /// interpreter does: the compiled code leaves before it and the interpreter takes it (EPC, BadVAddr, the count of
+    /// instructions run, and memory untouched by the store).</summary>
+    [Theory]
+    [InlineData(0x21)]
+    [InlineData(0x25)]
+    [InlineData(0x29)]
+    public void AMisalignedHalfwordInCompiledCodeRaisesAtItsPc(int opcode)
+    {
+        if (!AllegrexCore.IlTierSupported)
+        {
+            return;
+        }
+
+        uint[] code = [Addiu(T0, T0, 1), Lbu(T1, A0, 0), IType(opcode, V1, A0, 1), Addiu(T0, T0, 1), Bne(T0, Zero, -5), Nop];
+        AllegrexRig Run(long hot)
+        {
+            using IDisposable tier = AllegrexCore.ForceIlTier(hot);
+            AllegrexRig rig = new(code);
+            rig[A0] = Base + 0x3000;
+            rig[V1] = 0x1234;
+            rig.Core.Run(7);
+            return rig;
+        }
+
+        AllegrexRig interpreted = Run(long.MaxValue);
+        AllegrexRig compiled = Run(0);
+        Assert.True(compiled.Core.CompiledBlocks > 0);
+        AssertSameState(interpreted, compiled, Base + 0x3000, 16);
+        Assert.Equal(Base + 8, compiled.Core.Epc);
+        Assert.Equal(Base + 0x3001, compiled.Core.ReadCop0(AllegrexCore.Cop0BadVAddr));
     }
 
     /// <summary>The Allegrex tests to run again with the tier forced: (class, method, InlineData row).</summary>

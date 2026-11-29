@@ -300,21 +300,36 @@ public static class ShaderGenerator
         get
         {
             ShaderOptions.NoteRead(ShaderOptions.PerSampleFramebufferFetch);
-            return s_perSampleFramebufferFetch;
+            return s_threadScoped ? s_threadOptions.PerSampleFramebufferFetch : s_perSampleFramebufferFetch;
         }
         set => s_perSampleFramebufferFetch = value;
     }
 
     private static bool s_perSampleFramebufferFetch = true;
 
-    /// <summary>The process-wide generator options a renderer sets from its device and switches (the fields listed here): a
-    /// renderer takes a snapshot before it sets them and puts it back when it is disposed, so a renderer made for
-    /// another device profile (tests, a replaced renderer) does not leave its options to the next user.</summary>
+    /// <summary>The generator options a renderer picks from its device and switches (the fields listed here). Each
+    /// renderer keeps its own and passes them to <see cref="Generate(GxpProgram, ShaderHints, in DeviceOptions)"/>,
+    /// so two renderers (tests with different device profiles, a replaced renderer) never see each other's options.
+    /// The static properties of the same names are the process defaults, used by a generation without options (tools,
+    /// tests); <see cref="SplitUniformSlots"/> is also the uniform layout the GXM HLE packs, which the renderer
+    /// publishes.</summary>
     public readonly record struct DeviceOptions(bool PerSampleFramebufferFetch, bool LowerDynamicIndexing, FarPlaneClip FarPlane, bool VertexStores,
         bool FragmentStores, bool RelaxHalfPrecision, bool UncheckedUniformLoads, bool VectorLoads, bool SplitUniformSlots);
 
-    public static DeviceOptions CaptureDeviceOptions() => new(PerSampleFramebufferFetch, LowerDynamicIndexing, FarPlane, VertexStores, FragmentStores,
-        RelaxHalfPrecision, UncheckedUniformLoads, VectorLoads, SplitUniformSlots);
+    /// <summary>The options a <see cref="Generate(GxpProgram, ShaderHints, in DeviceOptions)"/> call on this thread
+    /// translates with (<see cref="s_threadScoped"/>): every option property reads them instead of the process defaults.</summary>
+    [ThreadStatic]
+    private static DeviceOptions s_threadOptions;
+
+    [ThreadStatic]
+    private static bool s_threadScoped;
+
+    /// <summary>The options a generation on this thread reads now: the scoped ones inside a generation with options,
+    /// else the process defaults (not a read).</summary>
+    public static DeviceOptions CaptureDeviceOptions() => s_threadScoped ? s_threadOptions : ProcessDefaults();
+
+    private static DeviceOptions ProcessDefaults() => new(s_perSampleFramebufferFetch, s_lowerDynamicIndexing, s_farPlane, s_vertexStores, s_fragmentStores,
+        s_relaxHalfPrecision, s_uncheckedUniformLoads, s_vectorLoads, s_splitUniformSlots);
 
     public static void RestoreDeviceOptions(in DeviceOptions options)
     {
@@ -393,7 +408,7 @@ public static class ShaderGenerator
         get
         {
             ShaderOptions.NoteRead(ShaderOptions.LowerDynamicIndexing);
-            return s_lowerDynamicIndexing;
+            return s_threadScoped ? s_threadOptions.LowerDynamicIndexing : s_lowerDynamicIndexing;
         }
         set => s_lowerDynamicIndexing = value;
     }
@@ -450,7 +465,7 @@ public static class ShaderGenerator
         get
         {
             ShaderOptions.NoteRead(ShaderOptions.FarPlane);
-            return s_farPlane;
+            return s_threadScoped ? s_threadOptions.FarPlane : s_farPlane;
         }
         set => s_farPlane = value;
     }
@@ -469,7 +484,7 @@ public static class ShaderGenerator
         get
         {
             ShaderOptions.NoteRead(ShaderOptions.VertexStores);
-            return s_vertexStores;
+            return s_threadScoped ? s_threadOptions.VertexStores : s_vertexStores;
         }
         set => s_vertexStores = value;
     }
@@ -480,7 +495,7 @@ public static class ShaderGenerator
         get
         {
             ShaderOptions.NoteRead(ShaderOptions.FragmentStores);
-            return s_fragmentStores;
+            return s_threadScoped ? s_threadOptions.FragmentStores : s_fragmentStores;
         }
         set => s_fragmentStores = value;
     }
@@ -497,7 +512,7 @@ public static class ShaderGenerator
         get
         {
             ShaderOptions.NoteRead(ShaderOptions.RelaxHalfPrecision);
-            return s_relaxHalfPrecision;
+            return s_threadScoped ? s_threadOptions.RelaxHalfPrecision : s_relaxHalfPrecision;
         }
         set => s_relaxHalfPrecision = value;
     }
@@ -513,7 +528,7 @@ public static class ShaderGenerator
         get
         {
             ShaderOptions.NoteRead(ShaderOptions.UncheckedUniformLoads);
-            return s_uncheckedUniformLoads;
+            return s_threadScoped ? s_threadOptions.UncheckedUniformLoads : s_uncheckedUniformLoads;
         }
         set => s_uncheckedUniformLoads = value;
     }
@@ -530,7 +545,7 @@ public static class ShaderGenerator
         get
         {
             ShaderOptions.NoteRead(ShaderOptions.VectorLoads);
-            return s_vectorLoads;
+            return s_threadScoped ? s_threadOptions.VectorLoads : s_vectorLoads;
         }
         set => s_vectorLoads = value;
     }
@@ -549,13 +564,13 @@ public static class ShaderGenerator
         get
         {
             ShaderOptions.NoteRead(ShaderOptions.SplitUniformSlots);
-            return s_splitUniformSlots;
+            return s_threadScoped ? s_threadOptions.SplitUniformSlots : s_splitUniformSlots;
         }
         set => s_splitUniformSlots = value;
     }
 
     /// <summary><see cref="SplitUniformSlots"/> without recording a read (only where the GLSL cannot depend on it).</summary>
-    internal static bool SplitUniformSlotsUntracked => s_splitUniformSlots;
+    internal static bool SplitUniformSlotsUntracked => s_threadScoped ? s_threadOptions.SplitUniformSlots : s_splitUniformSlots;
 
     private static bool s_splitUniformSlots;
     /// <summary>Bound buffers at least this large get a split binding (two per stage at most).</summary>
@@ -745,21 +760,25 @@ float packC10(vec3 c) {
         return text.ToString();
     }
 
-    /// <summary>The current values of every <see cref="ShaderOptions"/> field, as one option word (not a read).</summary>
-    public static ulong CurrentOptionWord() =>
-        (s_perSampleFramebufferFetch ? ShaderOptions.PerSampleFramebufferFetch : 0)
-        | (s_lowerDynamicIndexing ? ShaderOptions.LowerDynamicIndexing : 0)
-        | (ulong)s_farPlane << 2
-        | (s_vertexStores ? ShaderOptions.VertexStores : 0)
-        | (s_fragmentStores ? ShaderOptions.FragmentStores : 0)
-        | (s_relaxHalfPrecision ? ShaderOptions.RelaxHalfPrecision : 0)
-        | (s_uncheckedUniformLoads ? ShaderOptions.UncheckedUniformLoads : 0)
-        | (s_splitUniformSlots ? ShaderOptions.SplitUniformSlots : 0)
-        | (s_vectorLoads ? ShaderOptions.VectorLoads : 0)
+    /// <summary>The values of every <see cref="ShaderOptions"/> field a generation on this thread reads now
+    /// (<see cref="CaptureDeviceOptions"/>), as one option word (not a read).</summary>
+    public static ulong CurrentOptionWord() => OptionWord(CaptureDeviceOptions());
+
+    /// <summary>The option word of a generation with <paramref name="options"/> (the shader cache key fields).</summary>
+    public static ulong OptionWord(in DeviceOptions options) =>
+        (options.PerSampleFramebufferFetch ? ShaderOptions.PerSampleFramebufferFetch : 0)
+        | (options.LowerDynamicIndexing ? ShaderOptions.LowerDynamicIndexing : 0)
+        | (ulong)options.FarPlane << 2
+        | (options.VertexStores ? ShaderOptions.VertexStores : 0)
+        | (options.FragmentStores ? ShaderOptions.FragmentStores : 0)
+        | (options.RelaxHalfPrecision ? ShaderOptions.RelaxHalfPrecision : 0)
+        | (options.UncheckedUniformLoads ? ShaderOptions.UncheckedUniformLoads : 0)
+        | (options.SplitUniformSlots ? ShaderOptions.SplitUniformSlots : 0)
+        | (options.VectorLoads ? ShaderOptions.VectorLoads : 0)
         | (ulong)s_faceRegister << 10;
 
-    /// <summary>GLSL and metadata of a program, with the process-wide options its translation read
-    /// (<see cref="GeneratedShader.OptionsRead"/>). Thread-safe: the reads are recorded per thread.</summary>
+    /// <summary>GLSL and metadata of a program translated with the process default options, with the options its
+    /// translation read (<see cref="GeneratedShader.OptionsRead"/>). Thread-safe: the reads are recorded per thread.</summary>
     public static GeneratedShader Generate(GxpProgram program, ShaderHints hints)
     {
         ShaderOptions.BeginTracking();
@@ -767,6 +786,25 @@ float packC10(vec3 c) {
         shader.OptionsRead = ShaderOptions.EndTracking();
         shader.OptionValues = CurrentOptionWord() & shader.OptionsRead;
         return shader;
+    }
+
+    /// <summary><see cref="Generate(GxpProgram, ShaderHints)"/> with a renderer's own options instead of the process
+    /// defaults: they hold for this thread for the whole translation and nothing process-wide changes.</summary>
+    public static GeneratedShader Generate(GxpProgram program, ShaderHints hints, in DeviceOptions options)
+    {
+        bool outerScoped = s_threadScoped;
+        DeviceOptions outerOptions = s_threadOptions;
+        s_threadOptions = options;
+        s_threadScoped = true;
+        try
+        {
+            return Generate(program, hints);
+        }
+        finally
+        {
+            s_threadOptions = outerOptions;
+            s_threadScoped = outerScoped;
+        }
     }
 
     private static GeneratedShader GenerateGlsl(GxpProgram program, ShaderHints hints)
