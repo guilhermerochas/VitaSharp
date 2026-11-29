@@ -752,6 +752,7 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
             IReadOnlyList<string> diagnostics = Compat.DiagnosticLines();
             Assert.Contains(diagnostics, line => line.StartsWith("SceCompat status 2", StringComparison.Ordinal));
             Assert.Contains(diagnostics, line => line.StartsWith("allegrex: pc 0x", StringComparison.Ordinal) && !line.Contains("instructions 0 ", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("il tier: ", StringComparison.Ordinal) && line.Contains("handed to the interpreter inside compiled code ", StringComparison.Ordinal));
             Assert.Contains(diagnostics, line => line.StartsWith("runner: cycles ", StringComparison.Ordinal));
             Assert.Contains(diagnostics, line => line.StartsWith("psp interrupts: pending 0x", StringComparison.Ordinal));
             Assert.Contains(diagnostics, line => line.StartsWith("mailbox: pending for the core 0x", StringComparison.Ordinal));
