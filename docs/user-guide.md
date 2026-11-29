@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=b99cb427a439f92239c80f5b8612b0f7aa4e5225f1dfaa3cdefd096f359e444f -->
+<!-- pair: user-guide.pt-BR.md sha256=32697039682cf29339e30b0044ec113c8977c7cf47c6b73be4295f2583ecf08d -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -66,7 +66,10 @@ firmware page show whether both font folders are there.
 content only the console's secure processor decrypts. To run it, dump the decrypted boot code from your own console
 (the 0x5CE0 bytes SceCompat loads at its window + 0x600000) and place it at `os0:kd/pcbc.bin` in the data folder
 (`%APPDATA%\VitaSharp\fs\os0\kd\pcbc.bin` on Windows, the same `fs/os0/kd` under the data folder on Linux and macOS).
-VitaSharp never ships it. Status and limits: the [PSP compatibility notes](notes/psp-compat.md) and the
+The core's KIRK crypto engine (which decrypts the PSP's `~PSP` modules) needs the KIRK keys, which are not in
+VitaSharp either: put them in `keys/kirk.txt` in the data folder (one `name = 32 hex digits` per line: `kirk1` and
+`kirk7.XX` for key seed XX; `VITASHARP_KIRK_KEYS` points at another file). Without them the log names the missing key.
+VitaSharp ships neither. Status and limits: the [PSP compatibility notes](notes/psp-compat.md) and the
 [roadmap](roadmap.md) (the PSP compat core item).
 
 ## Vita System

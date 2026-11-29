@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=bbbf90e0b5210c52884b94a6da1d66a77000f6f1d1afe4a39e97d125c7612138 -->
+<!-- pair: psp-compat.pt-BR.md sha256=632618261599cec07b5d32ce39a96b38a483c04c85119a8c1013a020a1d3c3c1 -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -70,7 +70,23 @@ Shared SRAM offsets (ARM view `+x` = PSP `0xBFC00000 + x`):
   waits on.
 - IRQ `0x4A` ("SceCompatLcdc"): the LCD controller's vsync; `sceCompatLCDCSync` waits on it (through the display's
   scan line: lines `0x1E6`/`0x226`/`1000`/`0x28A` depending on the head).
-- A suspend handler (`SceKernelSuspendForDriver_04C05D10`) and a process event handler (process exit stops the core).
+- A suspend handler (`SceKernelSuspendForDriver_04C05D10`) and a process event handler (table {exit, kill, stop}:
+  exit and kill stop the core). Its **stop** entry (0x81001a8c) acts on the owner's stop event of type `0x400`, the
+  notice processmgr sends first when it suspends a process (before `0x200`/`0x800`/`0x1000`; processmgr 3.74
+  0x810000f4). First the semaphores of `sceCompatSetSuspendSema`: the suspend one is signalled and, when that worked,
+  the resume one waited for (ScePspemu's own suspend work runs in between). With the core running and a framebuffer
+  block, the LCD DMA closes its frame (`+0xBC` = `0x1000000` until bit 24 reads 1, 5 s), stops (`+0` = 1 until `+8`
+  reads 0), its status is cleared (`+0xBC` = `0x11100000` until it reads 0) and the display loses the framebuffer at
+  the next vblank (`ksceDisplaySetFrameBuf(NULL, 1)`; an error leaves the core running); a core that has not passed
+  the boot handshake is not suspended at all. Then it rings virtual interrupt 10 (power), waits up to 30 s for the
+  handshake word to read 1, clears it and reads the core's resume token at shared SRAM `+0x1FC`. A token means the PSP kernel saved its
+  state: the core is stopped (Grab released, clock 0, state 1) and the token kept for `sceCompatSuspendResume(1)`,
+  which takes the core again, sends secure command `0x10006` with the token, runs the start path (activation and
+  license) and the boot handshake 1-2-3. No token: the core keeps running. Every owner's notice ends by setting the
+  display's colour space mode SceAVConfig gave (`ksceDisplaySetColorSpaceMode(0, mode)`). VitaSharp does all of it
+  (`Compat.OnProcessEvent`, `ProcessEvents.StopNotice`; `CompatLcdDma.EndFrame` waits for a frame copy in flight, so
+  the block keeps the last whole picture); the F8 capture's `compat_core.txt` has a `suspend:` line (notices, what the
+  last one did, the token, the semaphores).
 
 ### Exports (SceCompat, every entry checks the caller is a system program: `0x80010058`)
 
@@ -324,10 +340,19 @@ S, T and D prefixes are at rest. Anything else takes the full handler (`Allegrex
    the boundaries), loaded at entry and written back at every exit. It compiles the plain ALU instructions, lw/sw,
    add.s/sub.s/mul.s inline (the host's float operation, with the inexact cause and the range checked beside it; the
    region is entered only in round-to-nearest with no FPU exception enabled), vadd/vsub/vmul on the lane locals and
-   vdot through a scalar `Dot4` (the region is entered only with the prefixes at rest), and the closing branch.
+   vdot through a scalar `Dot4` (the region is entered only with the prefixes at rest), and the closing branch:
+   beq/bne/j/jal/jr/jalr and, from the encoding, blez/bgtz, bltz/bgez/bltzal/bgezal and every branch-likely form (not
+   taken: the delay slot is annulled and not counted). The other instructions that touch only the general registers,
+   HI/LO and memory and neither branch nor end a block (mult/div, madd/msub, mfhi/mflo, variable shifts, rotations,
+   clz/clo, min/max, add/sub/addi, traps, ext/ins/seb/seh/wsbh/bitrev, byte, halfword and unaligned loads and stores,
+   ll/sc) are handed to the interpreter one at a time from inside the compiled code (`InterpretInline`: the written
+   register locals go to the core first and every local is loaded again after), as Dolphin's
+   `Jit64::FallBackToInterpreter` and PPSSPP's IR fallback do, instead of leaving the whole block uncompiled; a lw/sw
+   in a delay slot goes the same way.
 4. Exactness: a misaligned lw/sw leaves before the instruction, so the interpreter raises the address error at the
    exact PC; a store that ends the run, or an FPU exception (from the full handler a non-fast case falls to), leaves
-   after it.
+   after it. An instruction the interpreter runs from compiled code raises its own exceptions with its PC and, in a
+   delay slot, Cause.BD and the branch's PC, and compiled code then leaves.
 5. Invalidation: every member block lists the region's head; dropping any member drops the region.
 6. Native AOT (Android) has no Reflection.Emit: `IlTierSupported` is false there, blocks never ask to be compiled, and
    the block cache is the fast path (measured on a PC with a Native AOT build: about 1.6 ns per integer instruction,

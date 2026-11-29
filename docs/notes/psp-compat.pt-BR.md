@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=df0fb95cad4cda43adf509da1f369a4477308a224d60cd26276fbe93df7d8bc6 -->
+<!-- pair: psp-compat.md sha256=b59ca7717a44e3f31f6549d9e2ec444063eee1f5d1b98de862c62126559621e6 -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -73,8 +73,23 @@ Deslocamentos na SRAM compartilhada (visão ARM `+x` = PSP `0xBFC00000 + x`):
   espera.
 - IRQ `0x4A` ("SceCompatLcdc"): o vsync do controlador do LCD; `sceCompatLCDCSync` espera por ele (pela linha de
   varredura da tela: linhas `0x1E6`/`0x226`/`1000`/`0x28A` conforme a saída).
-- Um tratador de suspensão (`SceKernelSuspendForDriver_04C05D10`) e um de eventos de processo (o fim do processo
-  para o núcleo).
+- Um tratador de suspensão (`SceKernelSuspendForDriver_04C05D10`) e um de eventos de processo (tabela {exit, kill,
+  stop}: exit e kill param o núcleo). A entrada **stop** (0x81001a8c) age no evento stop do dono com o tipo `0x400`, o
+  aviso que o processmgr manda primeiro quando suspende um processo (antes de `0x200`/`0x800`/`0x1000`; processmgr
+  3.74 0x810000f4). Primeiro os semáforos do `sceCompatSetSuspendSema`: o de suspensão é sinalizado e, se deu certo,
+  espera-se o de retomada (o trabalho de suspensão do próprio ScePspemu roda nesse meio). Com o núcleo rodando e um
+  bloco de framebuffer, o DMA do LCD fecha o quadro (`+0xBC` = `0x1000000` até o bit 24 ler 1, 5 s), para (`+0` = 1
+  até `+8` ler 0), o estado dele é limpo (`+0xBC` = `0x11100000` até ler 0) e a tela perde o framebuffer no próximo
+  vblank (`ksceDisplaySetFrameBuf(NULL, 1)`; um erro deixa o núcleo rodando); um núcleo que não passou do aperto de
+  mão do boot não é suspenso. Depois toca a interrupção virtual 10 (energia), espera até 30 s a palavra do aperto de
+  mão ler 1, zera-a e lê o token de retomada do núcleo na SRAM compartilhada `+0x1FC`. Um token quer dizer que o
+  kernel do PSP salvou o estado: o núcleo para (Grab liberado, clock 0, estado 1) e o token fica para o
+  `sceCompatSuspendResume(1)`, que toma o núcleo de novo, manda o comando seguro `0x10006` com o token, roda o caminho
+  do start (ativação e licença) e o aperto de mão 1-2-3 do boot. Sem token, o núcleo continua rodando. Todo aviso do
+  dono termina pondo de novo o modo de espaço de cor da tela que o SceAVConfig deu (`ksceDisplaySetColorSpaceMode(0,
+  modo)`). O VitaSharp faz tudo isso (`Compat.OnProcessEvent`, `ProcessEvents.StopNotice`; o `CompatLcdDma.EndFrame`
+  espera a cópia de quadro em andamento, e o bloco fica com a última imagem inteira); o `compat_core.txt` da captura F8
+  tem a linha `suspend:` (avisos, o que o último fez, o token, os semáforos).
 
 ### Exports (SceCompat; toda entrada confere que quem chama é programa do sistema: `0x80010058`)
 
@@ -335,10 +350,19 @@ tomam um caminho curto enquanto os prefixos S, T e D estão em repouso. Todo o r
    conversão de bits nas bordas), carregados na entrada e gravados de volta em toda saída. Compila as instruções
    simples da ALU, lw/sw, add.s/sub.s/mul.s inline (a operação float do host, com a causa inexact e a faixa conferidas
    ao lado; a região só entra em arredondamento ao mais próximo sem exceção da FPU habilitada), vadd/vsub/vmul nas
-   lanes em locais e vdot por um `Dot4` escalar (a região só entra com os prefixos em repouso), e o desvio final.
+   lanes em locais e vdot por um `Dot4` escalar (a região só entra com os prefixos em repouso), e o desvio final:
+   beq/bne/j/jal/jr/jalr e, pela codificação, blez/bgtz, bltz/bgez/bltzal/bgezal e todas as formas branch-likely (não
+   tomado: o delay slot é anulado e não conta). As outras instruções que só mexem nos registradores gerais, em HI/LO e
+   na memória e não desviam nem encerram o bloco (mult/div, madd/msub, mfhi/mflo, deslocamentos variáveis, rotações,
+   clz/clo, min/max, add/sub/addi, traps, ext/ins/seb/seh/wsbh/bitrev, loads e stores de byte, halfword e
+   desalinhados, ll/sc) vão para o interpretador uma a uma de dentro do código compilado (`InterpretInline`: os locais
+   gravados vão para o núcleo antes e todos os locais são recarregados depois), como o
+   `Jit64::FallBackToInterpreter` do Dolphin e o fallback do IR do PPSSPP, em vez de deixar o bloco inteiro sem
+   compilar; um lw/sw no delay slot vai do mesmo jeito.
 4. Exatidão: um lw/sw desalinhado sai antes da instrução, e o interpretador gera o erro de endereço no PC exato; uma
    escrita que encerra a execução, ou uma exceção da FPU (do tratador completo para onde cai um caso fora do caminho
-   rápido), sai depois dela.
+   rápido), sai depois dela. Uma instrução que o interpretador roda de dentro do código compilado gera as próprias
+   exceções com o PC dela e, no delay slot, com Cause.BD e o PC do desvio, e o código compilado então sai.
 5. Invalidação: cada bloco membro lista a cabeça da região; descartar qualquer membro descarta a região.
 6. O Native AOT (Android) não tem Reflection.Emit: lá o `IlTierSupported` é falso, os blocos nunca pedem compilação e
    o cache de blocos é o caminho rápido (medido num PC com build Native AOT: cerca de 1,6 ns por instrução inteira,
