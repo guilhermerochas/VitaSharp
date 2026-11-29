@@ -858,7 +858,7 @@ public sealed partial class Emulator : IDisposable
         List<ProcessEvents.IHandler> hleHandlers = [];
         foreach (Hle.HleModule module in Hle.Modules)
         {
-            if (module is ProcessEvents.IHandler hleHandler)
+            if (module is ProcessEvents.IHandler hleHandler && hleHandler.HandlesProcessEvent(eventId, eventType))
             {
                 hleHandlers.Add(hleHandler);
             }

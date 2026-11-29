@@ -926,9 +926,12 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     /// state, so it is stopped and the token kept for <see cref="sceCompatSuspendResume"/>; without one the core keeps
     /// running. Last, whatever happened, the display's colour space mode SceAVConfig set is set again.
     /// </summary>
+    public bool HandlesProcessEvent(int eventId, int eventType) =>
+        eventId == Kernel.ProcessEvents.Stop && eventType == Kernel.ProcessEvents.StopNotice && Owner;
+
     public void OnProcessEvent(int eventId, int eventType)
     {
-        if (eventId != Kernel.ProcessEvents.Stop || eventType != Kernel.ProcessEvents.StopNotice || !Owner)
+        if (!HandlesProcessEvent(eventId, eventType))
         {
             return;
         }

@@ -245,6 +245,20 @@ public sealed class KernelProcessEventTests : IDisposable
         Assert.Equal((uint)app.Pid, handlers.Exit.Pid);
     }
 
+    /// <summary>Without a kernel module (no guest handler; the HLE ones, SceCompat's, act only on their own process's
+    /// stop notice) a process's events run nothing: they do not make the kernel process, which a save state of the
+    /// session then records as present. SceCompat's handler made it for every process from its first create.</summary>
+    [Fact]
+    public void EventsNoHandlerActsOnDoNotMakeTheKernelProcess()
+    {
+        Assert.Null(_shell.Vita.KernelProcess);
+        Emulator app = OpenApp("VSTS00002");
+        HleHarness.Until(() => app.Kernel.Threads.Any(), "the process's main thread");
+        app.EndProcess(0);
+        WaitReleased(app);
+        Assert.Null(_shell.Vita.KernelProcess);
+    }
+
     /// <summary>A create handler that fails refuses the process: it never starts, the handler registered before it
     /// hears that it exits and the one after it is not called.</summary>
     [Fact]
