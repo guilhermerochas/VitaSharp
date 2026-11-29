@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+#
+# Runs the test game (tests/VitaSharp.TestGame, VSTEST001) headless in VitaSharp and checks its results.txt: the run
+# must finish ("# done" line) with no FAIL. SKIP lines (host-dependent timings, input nobody gives, the perf scene)
+# do not fail it. Used by the CI test-game job and by hand (same as build/testgame-run.ps1).
+# Usage: build/testgame-run.sh <VitaSharp.Desktop executable or .dll> <VitaSharpTest.vpk> <output folder> [seconds]
+#   output folder: gets the test data folder, testgame.log, testgame.out and results.txt.
+#   seconds: the limit of the run (default 600); the game exits by itself when it is done
+#            (ux0:data/VSTEST/exit_after_run), so the limit only stops a hung run.
+# The input checks get every button, both sticks, both touch panels and a tilt from --input (the README's steps).
+# Requirements: the VitaSharp.Desktop build (dotnet for a .dll) and a Vulkan device (a software one is enough:
+# Windows SwiftShader or Mesa lavapipe, Linux Mesa lavapipe, macOS MoltenVK).
+
+set -uo pipefail
+ulimit -c 0
+
+readonly INPUT_STEPS='cross@f60:10,circle@f75:10,square@f90:10,triangle@f105:10,up@f120:10,down@f135:10,left@f150:10,right@f165:10,ltrigger@f180:10,rtrigger@f195:10,start@f210:10,select@f225:10,lstick@f240:1:0:15,rstick@f260:0:-1:15,tap@f280:0.5:0.5:15,btap@f300:0.3:0.6:15,tilt@f320:40:20:60'
+
+#######################################
+# Prints the usage (the header above).
+#######################################
+usage() {
+  sed -n '3,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+#######################################
+# Runs the game and checks the results.
+# Arguments:
+#   Desktop executable or dll, VPK, output folder, seconds.
+# Returns:
+#   0 when the run finished without FAIL; 1 otherwise.
+#######################################
+run_testgame() {
+  local desktop="$1" vpk="$2" out="$3" seconds="$4"
+  local data="${out}/testgame-data"
+  # the input window's steps, in presented frames after the automatic dialogs (tests/VitaSharp.TestGame/README.md)
+  local input="${INPUT_STEPS}"
+  local results="${data}/fs/ux0/data/VSTEST/results.txt"
+  local -a launcher=("${desktop}")
+  if [[ "${desktop}" == *.dll ]]; then
+    launcher=(dotnet "${desktop}")
+  fi
+  rm -rf "${data:?}"
+  mkdir -p "${data}/fs/ux0/data/VSTEST"
+  : >"${data}/fs/ux0/data/VSTEST/exit_after_run"
+  local start code
+  start="$(date +%s)"
+  DOTNET_DbgEnableMiniDump=0 "${launcher[@]}" run "${vpk}" --reinstall --data="${data}" --vulkan --seconds="${seconds}" \
+    --dialogs=auto --ime-text=VitaSharp --input="${input}" --log="${out}/testgame.log" >"${out}/testgame.out" 2>&1
+  code=$?
+  echo "testgame-run: VitaSharp exit ${code} after $(($(date +%s) - start)) s (log ${out}/testgame.log)"
+  if [[ ! -f "${results}" ]]; then
+    echo "testgame-run: no results.txt; the last lines of the log:" >&2
+    tail -n 40 "${out}/testgame.log" >&2 2>/dev/null || tail -n 40 "${out}/testgame.out" >&2
+    return 1
+  fi
+  cp "${results}" "${out}/results.txt"
+  local failures
+  failures="$(grep -c "$(printf '\tFAIL\t')" "${out}/results.txt" || true)"
+  if [[ "${failures}" -gt 0 ]]; then
+    echo "testgame-run: ${failures} FAIL:" >&2
+    grep "$(printf '\tFAIL\t')" "${out}/results.txt" >&2
+  fi
+  if ! grep '^# done' "${out}/results.txt"; then
+    echo "testgame-run: the run did not finish (no '# done' line); the last results:" >&2
+    tail -n 10 "${out}/results.txt" >&2
+    return 1
+  fi
+  if [[ "${failures}" -gt 0 ]]; then
+    return 1
+  fi
+  echo "testgame-run: ok"
+  return 0
+}
+
+main() {
+  if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    usage
+    return 0
+  fi
+  if [[ $# -lt 3 ]]; then
+    usage >&2
+    return 2
+  fi
+  local desktop="$1" vpk="$2" out="$3" seconds="${4:-600}"
+  if [[ ! -f "${desktop}" ]]; then
+    echo "testgame-run: no VitaSharp.Desktop at ${desktop}" >&2
+    return 2
+  fi
+  if [[ ! -f "${vpk}" ]]; then
+    echo "testgame-run: no VPK at ${vpk} (build it with tests/VitaSharp.TestGame/build.sh)" >&2
+    return 2
+  fi
+  mkdir -p "${out}"
+  out="$(cd "${out}" && pwd)"
+  run_testgame "${desktop}" "${vpk}" "${out}" "${seconds}"
+}
+
+main "$@"
