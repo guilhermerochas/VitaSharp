@@ -41,6 +41,16 @@ public sealed class AllocLedgerTests
         Assert.Equal("PERF gc window (frames 600-2400, 30.0 s): 50.0 KB/frame, GC gen0 +24 gen1 +6 gen2 +0, pause 408 ms (1.4% of the time, 17.0 ms per GC), longest pause in one frame 29.4 ms", line);
     }
 
+    /// <summary>The window splits its pauses by kind: a long young GC with little promoted is card marking, a long
+    /// frame with a gen2 GC is the live graph (the capture alone tells them apart).</summary>
+    [Fact]
+    public void GcWindowSplitsThePausesByKind()
+    {
+        string kinds = GcWindow.Kinds(21.5, 412.0, new GcWindow.Gen2Gc(0, 0), new GcWindow.Gen2Gc(57, 3.25));
+
+        Assert.Equal("; longest young GC 21.5 ms, longest frame with a gen2 GC 412.0 ms; last blocking gen2 none, last background gen2 #57 paused 3.3 ms", kinds);
+    }
+
     [Fact]
     public void TheGcWindowSampleOfAFrameAllocatesNothing()
     {
