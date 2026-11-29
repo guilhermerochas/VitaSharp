@@ -752,6 +752,9 @@ public static class EnvVars
     /// and slow HLE calls, with the host costs in each (JIT, page faults, runtime pauses, lag clock, thread CPU time;
     /// Kernel/GuestThread.GapTrace.cs, docs/notes/debug-mode.md).</summary>
     public const string GapTrace = "VITASHARP_GAP_TRACE";
+    /// <summary>=0: code that runs in guest memory outside the modules (an Android port's library text) is not made a
+    /// code region of the code cache (A/B; Cpu/CodeCache.cs HeapRegionFound); default: it is recorded and precompiled.</summary>
+    public const string CodeCacheHeapRegions = "VITASHARP_CODECACHE_HEAP";
     /// <summary>=0: the guest clock goes on while a guest thread holding an emulated core falls behind its emulated CPU
     /// (A/B); default: that time is left out, within a budget (Util/GuestClock.Lag.cs).</summary>
     public const string LagClock = "VITASHARP_LAG_CLOCK";

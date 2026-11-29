@@ -196,6 +196,9 @@ public sealed class CodeCache
 
     private int _regionsPending;
 
+    /// <summary>Whether code outside the modules becomes code regions (<see cref="Util.EnvVars.CodeCacheHeapRegions"/>=0: no, for A/B).</summary>
+    private static readonly bool s_heapRegionsOn = Environment.GetEnvironmentVariable(Util.EnvVars.CodeCacheHeapRegions) != "0";
+
     /// <summary>
     /// The largest guest memory block taken as a code region (<see cref="HeapRegionFound"/>): its bytes are hashed once
     /// when it is found. An Android port's text (Dead Space's game library: ~20 MB) fits; a bigger block is most
@@ -276,7 +279,7 @@ public sealed class CodeCache
         }
 
         block.OutsideCodeCache = true;
-        if (InRanges(Volatile.Read(ref _examined), block.Start) || GuestMemory.Instance is not { } memory)
+        if (!s_heapRegionsOn || InRanges(Volatile.Read(ref _examined), block.Start) || GuestMemory.Instance is not { } memory)
         {
             return;
         }
