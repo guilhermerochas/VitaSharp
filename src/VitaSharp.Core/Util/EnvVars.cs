@@ -128,6 +128,10 @@ public static class EnvVars
     /// <summary>=0: a depth/stencil image created for a scene that loads its surface keeps Vulkan's undefined content
     /// instead of the surface's earlier image (A/B of VulkanRenderer.SeedLoadedDepth).</summary>
     public const string DepthSeed = "VITASHARP_DEPTH_SEED";
+    /// <summary>=transfer: a depth/stencil image that a force-loading scene only needs zeroed (nothing rendered the
+    /// load surface before) is cleared with a transfer before the scene and loaded by it, instead of the default clear
+    /// in the scene's first render pass (A/B of VulkanRenderer.SeedClearsInPass).</summary>
+    public const string DepthSeedClear = "VITASHARP_DEPTH_SEED_CLEAR";
     /// <summary>=1: FFmpeg video decoders hand pictures out as soon as decoded (decode order with B-frames) instead of in
     /// display order (A/B).</summary>
     public const string VideoLowDelay = "VITASHARP_VIDEO_LOW_DELAY";
@@ -577,6 +581,10 @@ public static class EnvVars
     /// scene (5ce57aa6). Default: the flip keeps its queue position, and the worker runs it early only while it holds a
     /// scene for a sync object (that scene waits for the flip).</summary>
     public const string DisplayFlipOrder = "VITASHARP_DISPLAY_FLIP_ORDER";
+    /// <summary>break (A/B): a display flip that reaches the GPU worker while a rendering of a scene is open ends that
+    /// rendering at once (the old split: on a tile-based GPU the scene's samples and depth are stored and loaded back).
+    /// Default: it waits for the end of the scene and runs in its queue order (VulkanRenderer.DeferredPresent.cs).</summary>
+    public const string PresentInScene = "VITASHARP_PRESENT_IN_SCENE";
     /// <summary>1 (A/B): sceGxmDisplayQueueAddEntry keeps at most displayQueueMaxPendingCount entries queued or flipping.</summary>
     public const string DisplayQueueStrict = "VITASHARP_DISPLAY_QUEUE_STRICT";
     /// <summary>0: sceDisplaySetFrameBuf in IMMEDIATE mode no longer flips at most once per vblank (by default a second

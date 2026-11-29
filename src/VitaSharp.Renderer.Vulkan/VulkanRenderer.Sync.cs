@@ -141,6 +141,7 @@ public sealed unsafe partial class VulkanRenderer
             return;
         }
 
+        RunOverdueDeferredPresents(); // VulkanRenderer.DeferredPresent.cs
         if (VitaSharp.Core.EmulationPause.IsPaused)
         {
             PresentWhilePaused();

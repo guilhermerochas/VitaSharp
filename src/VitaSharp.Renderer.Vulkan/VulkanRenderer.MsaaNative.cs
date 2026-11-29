@@ -453,7 +453,6 @@ public sealed unsafe partial class VulkanRenderer
         RenderTarget rt = _renderTarget!;
         MsaaImage msaaImage = GetMsaaImage(rt, _msSamples);
         Format format = _renderRaw ? _rawFormat : _rtAttachFormat;
-        DepthSurfaceInfo? depthSurfaceInfo = _scene?.Depth;
         _msPass = new MsaaPass
         {
             Image = msaaImage,
@@ -465,7 +464,7 @@ public sealed unsafe partial class VulkanRenderer
             ColorLoad = _msNeedsLoad ? AttachmentLoadOp.DontCare : AttachmentLoadOp.Load,
             Depth = _depth.View,
             DepthLoad = _depthNeedsClear ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
-            DepthClear = new ClearValue(depthStencil: new ClearDepthStencilValue(Math.Clamp(depthSurfaceInfo?.BackgroundDepth ?? 1f, 0f, 1f), depthSurfaceInfo?.BackgroundStencil ?? 0)),
+            DepthClear = new ClearValue(depthStencil: _depthClearValue),
             Area = SceneArea,
             Word = _tw1Active ? _tileWord1!.View : default,
             WordImage = _tw1Active ? _tileWord1!.Image : default,

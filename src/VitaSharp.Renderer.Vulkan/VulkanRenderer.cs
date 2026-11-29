@@ -787,6 +787,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         switch (command)
         {
             case ProcessEndedCommand pe:
+                RunDeferredPresents(); // in queue order: before what the process leaves goes
                 EndProcessScene(pe);
                 DropEndedProcess(pe);
                 break;
@@ -800,6 +801,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 EndScene(e);
                 break;
             case FinishCommand:
+                RunDeferredPresents(); // everything submitted before sceGxmFinish completes with it
                 Finish();
                 break;
             case MidSceneFlushCommand:
@@ -814,9 +816,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
                 break;
             case PresentCommand p:
-                _presentCmd = p;
-                Present(p.Frame);
-                _presentCmd = null;
+                ExecutePresent(p); // VulkanRenderer.DeferredPresent.cs: held while it would split the open scene
                 break;
             case CallbackCommand cb:
                 if (cb.WriteSize > 0 && !cb.Deferred)
@@ -826,6 +826,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
                 break;
         }
+
+        RunDeferredPresentsAfter(command);
     }
 
     // =================================================================== render targets
@@ -1354,6 +1356,13 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     // =================================================================== scenes
 
     private bool _inScene, _rendering, _depthNeedsClear;
+    /// <summary>What the scene's depth/stencil starts with when <see cref="_depthNeedsClear"/> clears it in its first
+    /// rendering: the surface's background, or depth 0 / stencil 0 for a force-loaded surface nothing rendered before
+    /// (<see cref="SeedLoadedDepth"/>).</summary>
+    private ClearDepthStencilValue _depthClearValue;
+    /// <summary>The scene's depth seed is its first rendering's clear (<see cref="SeedLoadedDepth"/>); a scene that ends
+    /// without a rendering clears the image then.</summary>
+    private bool _depthSeedPending;
     private long _sceneSerial;
     private BeginSceneCommand? _scene;
     /// <summary>The colour space converters' profiles of the open scene (sceGxmBeginScene latches them): the matrices
@@ -1472,9 +1481,12 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
 
         (float texelsPerSampleX, float texelsPerSampleY) = DepthTexelsPerSample(beginSceneCommand.Multisample, _multisampled, _supersampled, _msaaNoDownscale);
-        if (beginSceneCommand.Depth is { ForceLoad: true } loaded && (s_seedDepth || loaded.LoadsFromOtherSurface))
+        DepthSurfaceInfo? sceneDepth = beginSceneCommand.Depth;
+        _depthClearValue = new ClearDepthStencilValue(Math.Clamp(sceneDepth?.BackgroundDepth ?? 1f, 0f, 1f), sceneDepth?.BackgroundStencil ?? 0);
+        bool seedClearedInPass = false;
+        if (sceneDepth is { ForceLoad: true } loaded && (s_seedDepth || loaded.LoadsFromOtherSurface))
         {
-            SeedLoadedDepth(_depth, loaded.LoadDepthData, loaded.LoadStencilData, texelsPerSampleX, texelsPerSampleY);
+            seedClearedInPass = SeedLoadedDepth(_depth, loaded.LoadDepthData, loaded.LoadStencilData, texelsPerSampleX, texelsPerSampleY);
         }
 
         _depth.TexelsPerSampleX = texelsPerSampleX;
@@ -1491,7 +1503,13 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             _depth.ForceStored = true;
         }
 
-        _depthNeedsClear = beginSceneCommand.Depth == null || !beginSceneCommand.Depth.ForceLoad;
+        _depthNeedsClear = sceneDepth == null || !sceneDepth.ForceLoad || seedClearedInPass;
+        _depthSeedPending = seedClearedInPass;
+        if (seedClearedInPass)
+        {
+            // what the load reads: zeroed memory (see SeedLoadedDepth), cleared by the scene's first rendering
+            _depthClearValue = new ClearDepthStencilValue(0f, 0);
+        }
     }
 
     /// <summary>
@@ -1518,6 +1536,49 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     /// store surface) starts with the load surface's newest content, never its own, also with VITASHARP_DEPTH_SEED=0.
     /// </summary>
     private static readonly bool s_seedDepth = Environment.GetEnvironmentVariable(Core.Util.EnvVars.DepthSeed) != "0";
+
+    /// <summary>VITASHARP_DEPTH_SEED_CLEAR=transfer: a seed that only zeroes the image clears it with a transfer before
+    /// the scene and the scene loads it (the earlier behaviour, A/B); default: the scene's first rendering clears it.</summary>
+    private static readonly bool s_seedClearInPass = SeedClearInPassSwitch(Environment.GetEnvironmentVariable(Core.Util.EnvVars.DepthSeedClear));
+
+    /// <summary>Depth seeds (<see cref="SeedLoadedDepth"/>) by what they did: cleared in the scene's render pass, cleared by
+    /// a transfer, copied from an image of the same layout, packed from a one-sample image, resampled (PERF gpu line).</summary>
+    private long _statSeedInPass, _statSeedTransferClears, _statSeedCopied, _statSeedPacked, _statSeedResampled;
+
+    /// <summary>VITASHARP_DEPTH_SEED_CLEAR: "transfer" clears zero-only seeds with a transfer, anything else in the pass.</summary>
+    internal static bool SeedClearInPassSwitch(string? value) =>
+        !string.Equals(value?.Trim(), "transfer", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether a depth seed is the scene's first rendering clearing to depth 0 / stencil 0 instead of a transfer clear
+    /// before a load: the image is new to the load surface (<paramref name="fresh"/>), nothing is copied, packed or
+    /// resampled into it, and the render area covers the whole image (a clear in the render pass leaves the rest of
+    /// the image as it was, a transfer clears all of it).
+    /// </summary>
+    internal static bool SeedClearsInPass(bool fresh, bool hasSource, Extent2D renderArea, uint imageWidth, uint imageHeight, bool enabled) =>
+        enabled && fresh && !hasSource && renderArea.Width >= imageWidth && renderArea.Height >= imageHeight;
+
+    /// <summary>Clears a depth/stencil image to depth 0 / stencil 0 with a transfer, outside any rendering.</summary>
+    private void ClearDepthToZero(DepthTarget dt)
+    {
+        BeginFrameIfNeeded();
+        EndRendering();
+        const ImageAspectFlags DepthStencilAspect = ImageAspectFlags.DepthBit | ImageAspectFlags.StencilBit;
+        PipelineStageFlags tests = PipelineStageFlags.EarlyFragmentTestsBit | PipelineStageFlags.LateFragmentTestsBit;
+        AccessFlags attRw = AccessFlags.DepthStencilAttachmentReadBit | AccessFlags.DepthStencilAttachmentWriteBit;
+        Barrier(dt.Image, ImageLayout.DepthStencilAttachmentOptimal, ImageLayout.TransferDstOptimal, DepthStencilAspect, tests, PipelineStageFlags.TransferBit, attRw, AccessFlags.TransferWriteBit);
+        var clear = new ClearDepthStencilValue(0f, 0);
+        var range = new ImageSubresourceRange(DepthStencilAspect, 0, 1, 0, 1);
+        _vk.CmdClearDepthStencilImage(Cmd, dt.Image, ImageLayout.TransferDstOptimal, in clear, 1, in range);
+        Barrier(dt.Image, ImageLayout.TransferDstOptimal, ImageLayout.DepthStencilAttachmentOptimal, DepthStencilAspect, PipelineStageFlags.TransferBit, tests,
+            AccessFlags.TransferWriteBit, attRw);
+        _statSeedTransferClears++;
+        dt.Version++;
+    }
+
+    /// <summary>"depth seeds: ..." for the PERF gpu line.</summary>
+    private string DepthSeedReport() =>
+        $"depth seeds {_statSeedInPass} cleared in the pass, {_statSeedTransferClears} cleared by a transfer, {_statSeedCopied} copied, {_statSeedPacked} packed, {_statSeedResampled} resampled";
 
     /// <summary>
     /// Image texels per sample of the guest's depth surface for a one-sample depth image of a scene. The depth surface
@@ -1552,7 +1613,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     public static bool DepthResamplable(float dstTexelsX, float dstTexelsY, SampleCountFlags src, bool srcForceStored, float srcTexelsX, float srcTexelsY) =>
         src == SampleCountFlags.Count1Bit ? srcTexelsX != dstTexelsX || srcTexelsY != dstTexelsY : srcForceStored;
 
-    private void SeedLoadedDepth(DepthTarget dt, uint loadAddress, uint loadStencilAddress, float texelsPerSampleX, float texelsPerSampleY)
+    private bool SeedLoadedDepth(DepthTarget dt, uint loadAddress, uint loadStencilAddress, float texelsPerSampleX, float texelsPerSampleY)
     {
         DepthTarget? src = null;
         DepthTarget? single = null;
@@ -1601,7 +1662,17 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         DepthTarget? convert = resample != null && resample.LastScene > newestOwn ? resample : null;
         if (!fresh && pack == null && convert == null && (src == null || src.LastScene < dt.LastScene))
         {
-            return; // this image holds the surface's newest content
+            return false; // this image holds the surface's newest content
+        }
+
+        if (SeedClearsInPass(fresh, src != null || pack != null || convert != null, SceneArea, dt.Width, dt.Height, s_seedClearInPass))
+        {
+            // nothing to copy, pack or resample: the image only has to read as zeroed memory, and the scene's first
+            // rendering clears it in its render pass (on a tiler the clear stays on chip, where a transfer clear writes
+            // the whole image to memory and the load reads it back: Killzone Mercenary's 4X depth, 8 MB each way, every
+            // frame)
+            _statSeedInPass++;
+            return true;
         }
 
         BeginFrameIfNeeded();
@@ -1617,6 +1688,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         if (fresh)
         {
             _vk.CmdClearDepthStencilImage(Cmd, dt.Image, ImageLayout.TransferDstOptimal, in clear, 1, in range);
+            _statSeedTransferClears++;
         }
 
         if (pack != null)
@@ -1625,7 +1697,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 AccessFlags.TransferWriteBit, attRw);
             PackDepthSamples(dt, pack);
             dt.Version++;
-            return;
+            _statSeedPacked++;
+            return false;
         }
 
         if (convert != null)
@@ -1634,7 +1707,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 AccessFlags.TransferWriteBit, attRw);
             ResampleDepth(dt, texelsPerSampleX, texelsPerSampleY, convert);
             dt.Version++;
-            return;
+            _statSeedResampled++;
+            return false;
         }
 
         if (src != null)
@@ -1654,14 +1728,24 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             Barrier(src.Image, ImageLayout.TransferSrcOptimal, ImageLayout.DepthStencilAttachmentOptimal, DepthStencilAspect, PipelineStageFlags.TransferBit, tests,
                 AccessFlags.TransferReadBit, attRw);
             src.LastTouchedFrame = FrameCount;
+            _statSeedCopied++;
         }
         Barrier(dt.Image, ImageLayout.TransferDstOptimal, ImageLayout.DepthStencilAttachmentOptimal, DepthStencilAspect, PipelineStageFlags.TransferBit, tests,
             AccessFlags.TransferWriteBit, attRw);
         dt.Version++;
+        return false;
     }
 
     private void EndScene(EndSceneCommand endSceneCommand)
     {
+        if (_depthSeedPending && _depthNeedsClear && _depth != null)
+        {
+            // a seeded scene without renderings: its image still has to read as zeroed memory
+            ClearDepthToZero(_depth);
+            _depthNeedsClear = false;
+        }
+
+        _depthSeedPending = false;
         EndRendering(final: true);
         FlushChain(true); // renderings ended earlier and waiting to be merged: the scene ends with them
         EndTileWord1();
@@ -1804,7 +1888,6 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             };
         }
 
-        DepthSurfaceInfo? depthSurfaceInfo = _scene?.Depth;
         var depth = new RenderingAttachmentInfo
         {
             SType = StructureType.RenderingAttachmentInfo,
@@ -1812,7 +1895,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
             LoadOp = _depthNeedsClear ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
             StoreOp = AttachmentStoreOp.Store,
-            ClearValue = new ClearValue(depthStencil: new ClearDepthStencilValue(Math.Clamp(depthSurfaceInfo?.BackgroundDepth ?? 1f, 0f, 1f), depthSurfaceInfo?.BackgroundStencil ?? 0)),
+            ClearValue = new ClearValue(depthStencil: _depthClearValue),
         };
         _depthNeedsClear = false;
         _renderingSerial++;
@@ -2045,7 +2128,9 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
     private RenderTarget? _cpuFramebuffer;
     private long _presentCount;
-    public long PresentCount => _presentCount;
+    /// <summary>The presents received, the ones held until their scene ends included (VulkanRenderer.DeferredPresent.cs):
+    /// a GPU dump numbers a present when the worker took it.</summary>
+    public long PresentCount => _presentCount + _deferredPresents.Count;
 
     private void Present(DisplayFrame frame)
     {

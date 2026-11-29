@@ -117,7 +117,6 @@ public sealed unsafe partial class VulkanRenderer
     {
         RenderTarget rt = _renderTarget!;
         Format format = _rtAttachFormat;
-        DepthSurfaceInfo? depthSurfaceInfo = _scene?.Depth;
         _msPass = new MsaaPass
         {
             Image = null!,
@@ -128,7 +127,7 @@ public sealed unsafe partial class VulkanRenderer
             ColorLoad = AttachmentLoadOp.Load,
             Depth = _depth.View,
             DepthLoad = _depthNeedsClear ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
-            DepthClear = new ClearValue(depthStencil: new ClearDepthStencilValue(Math.Clamp(depthSurfaceInfo?.BackgroundDepth ?? 1f, 0f, 1f), depthSurfaceInfo?.BackgroundStencil ?? 0)),
+            DepthClear = new ClearValue(depthStencil: _depthClearValue),
             Area = SceneArea,
         };
         _depthNeedsClear = false;
