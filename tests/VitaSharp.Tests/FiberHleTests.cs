@@ -213,4 +213,84 @@ public sealed unsafe class FiberHleTests(GuestMemoryFixture fixture)
             CpuState.Free(s);
         }
     }
+
+    /// <summary>
+    /// A fiber suspended with its context, saved and loaded (a save state: the loaded context carries no host part of
+    /// the CpuState), resumes with its guest registers while the running thread keeps its own host part (MemBase, the
+    /// dispatch table, the MXCSR words, the pacing counter). 4410f211: the whole context was copied over the thread's
+    /// state, MemBase became null and Ninja Gaiden Sigma 2 Plus's main thread crashed on its first memory access after
+    /// a load.
+    /// </summary>
+    [Fact]
+    public void AFiberLoadedFromASaveStateResumesWithTheThreadsHostPart()
+    {
+        Emulator emu = NewEmulator();
+        var f = new Fiber { Emu = emu };
+        uint a = Alloc(128), b = Alloc(128), name = Alloc(32), ctxA = Alloc(0x1000);
+        GuestMemory.WriteCString(name, "fib");
+        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", a, name, EntryA, 0x11u, ctxA, 0x1000u));
+        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", b, name, EntryB, 0x22u, 0u, 0u));
+        CpuState* s = EnterFakeThread(emu);
+        try
+        {
+            byte* memBase = (byte*)0x1234_0000;
+            s->MemBase = memBase;
+            s->DispatchTable = 0x5678;
+            s->MxcsrHost = 0x1F80;
+            s->MxcsrGuest = 0x9FC0;
+            s->CycleAcc = 77;
+            s->R[14] = ThreadLr;
+            s->R[13] = ThreadSp;
+            Call(f, "sceFiberRun", a, 0u, 0u);
+            // A saves its callee-saved registers and switches to B: A is suspended with its context
+            for (int i = 4; i <= 11; i++)
+            {
+                s->R[i] = 0xA000u + (uint)i;
+            }
+
+            s->D[8] = 0x4008_0000_0000_0000UL;
+            CallFrom(s, 0x8200_0200, ctxA + 0xF00);
+            Call(f, "sceFiberSwitch", b, 0u, 0u);
+            CallFrom(s, 0x8300_0300, ThreadSp - 0x40);
+            Call(f, "sceFiberReturnToThread", 0u, 0u);
+            Assert.Equal(ThreadLr & ~1u, s->R[15]);
+
+            var w = new VitaSharp.Core.SaveState.SnapshotWriter();
+            ((VitaSharp.Core.SaveState.ISnapshotState)f).SaveState(w);
+            var loaded = new Fiber { Emu = emu };
+            var r = new VitaSharp.Core.SaveState.SnapshotReader(w.Data.ToArray());
+            ((VitaSharp.Core.SaveState.ISnapshotState)loaded).LoadState(r);
+            Assert.True(r.AtEnd, $"{r.Remaining} bytes of the fiber state were not read back");
+
+            // the thread (another host state now: a new session) runs the loaded A: it resumes after its switch
+            for (int i = 4; i <= 11; i++)
+            {
+                s->R[i] = 0;
+            }
+
+            s->D[8] = 0;
+            s->R[14] = ThreadLr;
+            s->R[13] = ThreadSp;
+            Call(loaded, "sceFiberRun", a, 0u, 0u);
+            Assert.Equal(0x8200_0204u, s->R[15]);
+            Assert.Equal(ctxA + 0xF00, s->R[13]);
+            Assert.Equal(0u, s->R[0]);
+            for (int i = 4; i <= 11; i++)
+            {
+                Assert.Equal(0xA000u + (uint)i, s->R[i]);
+            }
+
+            Assert.Equal(0x4008_0000_0000_0000UL, s->D[8]);
+            // the host part is the thread's, not the loaded context's (which has none)
+            Assert.True(s->MemBase == memBase, "MemBase was replaced by the fiber context's");
+            Assert.Equal((nint)0x5678, s->DispatchTable);
+            Assert.Equal(0x1F80u, s->MxcsrHost);
+            Assert.Equal(0x9FC0u, s->MxcsrGuest);
+        }
+        finally
+        {
+            LeaveFakeThread();
+            CpuState.Free(s);
+        }
+    }
 }

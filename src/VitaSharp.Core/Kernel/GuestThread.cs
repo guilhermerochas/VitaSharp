@@ -1149,7 +1149,20 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         string coreWait = CoreWaitCount > 0
             ? $" core-waits={CoreWaitCount} ({CoreWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms, {CoreBusyWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms of them with every core taken, longest {LongestCoreWaitMicroseconds / 1000.0:F2} ms behind [{LongestCoreWaitHolders}])"
             : "";
-        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{coreWait}{bt}";
+        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{coreWait}{bt}";
+    }
+
+    /// <summary>The thread's callback state for the thread list (F8 threads_*.txt): notified callbacks not run yet and,
+    /// inside a running callback, that they are held until it returns (callbacks do not nest).</summary>
+    private string DescribeCallbacks()
+    {
+        int pending = Volatile.Read(ref PendingCallbacks);
+        if (CallbackDepth > 0)
+        {
+            return $" in-callback pending-callbacks={pending} (held until the callback returns: callbacks do not nest)";
+        }
+
+        return pending > 0 ? $" pending-callbacks={pending}" : "";
     }
 
     public void RequestStop()
