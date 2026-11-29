@@ -1715,7 +1715,31 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
         public long LimitUs = -1;
         /// <summary>A condition wait taking its mutex back: a save state reissues the cond wait, not this lock.</summary>
         public bool Reacquire;
+
+        /// <summary>A request ready for a new wait: the fields as a new one has them.</summary>
+        public WaitRequest Reset(int count, int priority, int threadUid, GuestThread thread, bool reacquire)
+        {
+            Count = count;
+            Priority = priority;
+            ThreadUid = threadUid;
+            Thread = thread;
+            Granted = false;
+            Error = 0;
+            StartTicks = 0;
+            LimitUs = -1;
+            Reacquire = reacquire;
+            return this;
+        }
     }
+
+    /// <summary>
+    /// The calling thread's request of its last blocking lock that ended off every list (queue, granted, restored),
+    /// taken by its next one, as the semaphore's: a blocking sceKernelLockMutex / LockLwMutex allocates nothing
+    /// (Killzone: Mercenary's job threads contend on their lightweight mutexes every frame).
+    /// </summary>
+    [ThreadStatic]
+    [SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
+    private static WaitRequest? t_spareRequest;
 
     /// <summary>The wait queue, in the order an unlock hands the mutex over.</summary>
     private readonly List<WaitRequest> _queue = new();
@@ -2049,7 +2073,8 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
                         return SceError.WAIT_TIMEOUT;
                     }
 
-                    request = new WaitRequest { Count = count, Priority = self.Priority, ThreadUid = self.Uid, Thread = self, Reacquire = reacquire };
+                    request = (t_spareRequest ?? new WaitRequest()).Reset(count, self.Priority, self.Uid, self, reacquire);
+                    t_spareRequest = null;
                     Enqueue(request);
                     Waiters++;
                 }
@@ -2105,6 +2130,12 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
                 }
 
                 break;
+            }
+
+            // off the queue and off the granted list: the thread's next blocking lock takes it
+            if (!_queue.Contains(request) && !_granted.Contains(request) && !_restored.Contains(request))
+            {
+                t_spareRequest = request;
             }
         }
         if (woken && result == SceError.OK)

@@ -913,6 +913,7 @@ public sealed partial class Gxm : HleModule
         if (hold != null)
         {
             _lastHold = hold;
+            _lastHoldGeneration = hold.Generation;
         }
 
         if (_sceneGate is { } stale)
@@ -1186,7 +1187,7 @@ public sealed partial class Gxm : HleModule
     }
 
     /// <summary>Holds the GPU worker until the display releases the scene's colour buffer; the hold (null: no wait).</summary>
-    DisplayHold? WaitForDisplayRelease(uint fragmentSync)
+    internal DisplayHold? WaitForDisplayRelease(uint fragmentSync)
     {
         if (!DisplaySync || fragmentSync == 0 || !_syncObjects.TryGetValue(fragmentSync, out var s))
         {
@@ -1203,40 +1204,100 @@ public sealed partial class Gxm : HleModule
             }
         }
 
-        var hold = new DisplayHold();
-        Gpu.Submit(new CallbackCommand
+        // the waits the worker passed are reused (it passes them in submission order): a hold, its command and two
+        // closures per held scene were most of sceGxmBeginScene's allocations in gameplay (God of War)
+        while (_displayWaitsInFlight.TryPeek(out DisplayReleaseWait? oldest) && oldest.Hold.Done)
         {
-            Action = () =>
-            {
-                // a flip takes a few vblanks; a buffer that never leaves the screen must not hang the GPU
-                long w0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                bool ok = Gpu.WorkerWait(() => s.Released >= target || !Emu.Running, s, 250);
-                GpuQueue.CountDisplayHold(w0);
-                if (TraceDisplaySync && ++_syncWaits % 30 == 1) Log.Info($"[display-sync] wait {_syncWaits}: sync 0x{s.Handle:X8} {System.Diagnostics.Stopwatch.GetElapsedTime(w0).TotalMilliseconds:F1} ms");
-                if (!ok)
-                {
-                    Interlocked.Increment(ref SyncTimeouts);
-                    Log.WarnOnce("gxm-sync-timeout", $"sceGxmBeginScene: sync object 0x{s.Handle:X8} still displayed after 250 ms (display {s.Released}/{target}); rendering anyway");
-                }
+            _freeDisplayWaits.Push(_displayWaitsInFlight.Dequeue());
+        }
 
-                hold.Release();
-            },
-        });
-        return hold;
+        if (!_freeDisplayWaits.TryPop(out DisplayReleaseWait? wait))
+        {
+            wait = new DisplayReleaseWait(this);
+            Interlocked.Increment(ref s_displayWaitsMade);
+        }
+
+        wait.Hold.Reuse();
+        wait.Sync = s;
+        wait.Target = target;
+        _displayWaitsInFlight.Enqueue(wait);
+        Gpu.Submit(wait.Command);
+        return wait.Hold;
     }
 
+    /// <summary>
+    /// One display-release wait of the GPU worker (<see cref="WaitForDisplayRelease"/>): the hold, the command that
+    /// runs the wait and its delegates are made once and reused for later holds once the worker passed this one, so a
+    /// held scene allocates nothing.
+    /// </summary>
+    sealed class DisplayReleaseWait
+    {
+        readonly Gxm _gxm;
+        readonly Func<bool> _released;
+        public readonly DisplayHold Hold = new();
+        public readonly CallbackCommand Command;
+        public GxmSyncObject Sync = null!;
+        public long Target;
+
+        public DisplayReleaseWait(Gxm gxm)
+        {
+            _gxm = gxm;
+            _released = Released;
+            Command = new CallbackCommand { Action = Run };
+        }
+
+        bool Released() => Sync.Released >= Target || !_gxm.Emu.Running;
+
+        /// <summary>GPU worker: waits for the display to release the buffer, then passes the hold.</summary>
+        void Run()
+        {
+            GxmSyncObject sync = Sync;
+            long target = Target;
+            // a flip takes a few vblanks; a buffer that never leaves the screen must not hang the GPU
+            long w0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            bool ok = _gxm.Gpu.WorkerWait(_released, sync, 250);
+            GpuQueue.CountDisplayHold(w0);
+            if (TraceDisplaySync && ++_syncWaits % 30 == 1)
+            {
+                Log.Info($"[display-sync] wait {_syncWaits}: sync 0x{sync.Handle:X8} {System.Diagnostics.Stopwatch.GetElapsedTime(w0).TotalMilliseconds:F1} ms");
+            }
+
+            if (!ok)
+            {
+                Interlocked.Increment(ref SyncTimeouts);
+                Log.WarnOnce("gxm-sync-timeout", $"sceGxmBeginScene: sync object 0x{sync.Handle:X8} still displayed after 250 ms (display {sync.Released}/{target}); rendering anyway");
+            }
+
+            Hold.Release(); // the last access: from here on the guest may reuse this wait
+        }
+    }
+
+    static long s_displayWaitsMade;
+
+    /// <summary>PERF held scenes: display-release waits made (each is reused for later holds once the worker passed it).</summary>
+    internal static long DisplayWaitsMade => Interlocked.Read(ref s_displayWaitsMade);
+
+    /// <summary>Tests: the sync object of <paramref name="handle"/>.</summary>
+    internal GxmSyncObject? SyncObjectForTests(uint handle) => _syncObjects.TryGetValue(handle, out GxmSyncObject? syncObject) ? syncObject : null;
+
+    /// <summary>Display-release waits submitted, oldest first, and the ones the worker passed (guest thread only).</summary>
+    [VitaSharp.Core.SaveState.SnapshotIgnore] readonly Queue<DisplayReleaseWait> _displayWaitsInFlight = new();
+    [VitaSharp.Core.SaveState.SnapshotIgnore] readonly Stack<DisplayReleaseWait> _freeDisplayWaits = new();
+
     /// <summary>The last display-release hold submitted (the worker passes the holds in order: once it is done, so are
-    /// the earlier ones).</summary>
+    /// the earlier ones), and its use (holds are reused).</summary>
     [VitaSharp.Core.SaveState.SnapshotIgnore] DisplayHold? _lastHold;
+    [VitaSharp.Core.SaveState.SnapshotIgnore] int _lastHoldGeneration;
     [VitaSharp.Core.SaveState.SnapshotIgnore] List<DrawCommand>? _spareHeldDraws;
 
     /// <summary>A scene gate, queued behind the last hold when the worker has not passed it.</summary>
     SceneGate NewSceneGate()
     {
         var gate = new SceneGate();
-        if (_lastHold is { Done: false } hold)
+        if (_lastHold is { } hold && !hold.Passed(_lastHoldGeneration))
         {
             gate.Hold = hold;
+            gate.HoldGeneration = _lastHoldGeneration;
         }
         else
         {
@@ -1265,7 +1326,7 @@ public sealed partial class Gxm : HleModule
         {
             lock (hold.Lock)
             {
-                if (!hold.Done)
+                if (!hold.Passed(gate.HoldGeneration))
                 {
                     foreach (DrawCommand draw in draws)
                     {

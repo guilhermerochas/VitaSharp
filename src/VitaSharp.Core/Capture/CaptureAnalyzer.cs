@@ -1201,8 +1201,16 @@ public static class CaptureAnalyzer
         var stalls = new List<string>();
         string? allocators = null;
         string? gcWindow = null;
+        string? exceptions = null;
         foreach (string l in File.ReadLines(log))
         {
+            int thrown = l.IndexOf("PERF exceptions: ", StringComparison.Ordinal);
+            if (thrown >= 0)
+            {
+                exceptions = l[(thrown + "PERF exceptions: ".Length)..];
+                continue;
+            }
+
             int alloc = l.IndexOf("PERF allocators: ", StringComparison.Ordinal);
             if (alloc >= 0)
             {
@@ -1237,7 +1245,7 @@ public static class CaptureAnalyzer
             hitches.Add((ms, text));
         }
 
-        if (hitches.Count == 0 && stalls.Count == 0 && allocators == null && gcWindow == null)
+        if (hitches.Count == 0 && stalls.Count == 0 && allocators == null && gcWindow == null && exceptions == null)
         {
             return lines;
         }
@@ -1268,6 +1276,12 @@ public static class CaptureAnalyzer
         {
             // since the previous report, boot excluded: the PERF allocated line counts from the start of the process
             lines.Add("  GC over the last report's stretch (the last PERF gc window line): " + gcWindow);
+        }
+
+        if (exceptions != null)
+        {
+            // a throw costs microseconds: thousands per second on a hot path are a stutter of their own
+            lines.Add("  managed exceptions thrown (the last PERF exceptions line): " + exceptions);
         }
 
         return lines;

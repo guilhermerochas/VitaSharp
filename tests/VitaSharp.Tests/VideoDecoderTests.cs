@@ -66,6 +66,56 @@ public sealed class VideoDecoderTests(ITestOutputHelper output)
         Assert.False(FFmpegVideoDecoder.ContainsIdr(s[1].Au));
     }
 
+    /// <summary>
+    /// A reset (the player's seek: a jump, or a looping movie starting over) gives the pictures not taken yet back to
+    /// the free list, and a burst of pictures handed back is kept whole: the next pass decodes into the same planes
+    /// (Killzone: Mercenary's looping in-game video screens allocated their planes again on every pass).
+    /// </summary>
+    [Fact]
+    public void AResetAndABurstReuseThePictures()
+    {
+        if (!FFmpegLoader.Available)
+        {
+            output.WriteLine("FFmpeg not available: skipped");
+            return;
+        }
+        using FFmpegVideoDecoder d = FFmpegVideoDecoder.Create(AVCodecID.AV_CODEC_ID_H264, AVHWDeviceType.AV_HWDEVICE_TYPE_NONE)!;
+        List<(byte[] Au, byte[] Y, byte[] U, byte[] V)> s = Stream(6);
+        void DecodeAll()
+        {
+            for (int i = 0; i < s.Count; i++)
+            {
+                d.Send(s[i].Au, i);
+            }
+
+            d.Flush();
+        }
+
+        DecodeAll();
+        long created = d.PictureBytesCreated;
+        Assert.True(created > 0);
+        // a seek before the guest took them
+        d.Reset();
+        DecodeAll();
+        Assert.Equal(created, d.PictureBytesCreated);
+        // the whole burst taken and handed back
+        var taken = new List<DecodedPicture>();
+        while (d.Take() is { } p)
+        {
+            taken.Add(p);
+        }
+
+        Assert.Equal(s.Count, taken.Count);
+        foreach (DecodedPicture p in taken)
+        {
+            d.Recycle(p);
+        }
+
+        d.Reset();
+        DecodeAll();
+        Assert.Equal(created, d.PictureBytesCreated);
+    }
+
     [Fact]
     public void SoftwareDecoderIsBitExact()
     {

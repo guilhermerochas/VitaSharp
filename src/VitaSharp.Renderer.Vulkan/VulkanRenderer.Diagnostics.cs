@@ -464,6 +464,12 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>Bytes copied into upload memory (rings, overflow buffers, vertex cache) so far.</summary>
     internal long UploadedBytes => _uploadBytes;
 
+    /// <summary>Draws whose uniform blocks were bound in place in the uniform heap so far (tests).</summary>
+    internal long UniformDrawsInHeap => _statUniformInHeap;
+
+    /// <summary>Guest-memory textures whose bytes were hashed again (written since their last check) so far (tests).</summary>
+    internal long TexturesHashed => _texHashed;
+
     /// <summary>
     /// GPU worker, after VK_ERROR_DEVICE_LOST: true when the device is lost, so the caller records nothing. A lost
     /// device never completes a submission again, so no frame retires and nothing recorded is ever reused: every upload

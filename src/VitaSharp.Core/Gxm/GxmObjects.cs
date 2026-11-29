@@ -32,7 +32,24 @@ public sealed class GxmProgramInfo
     /// first process). Keyed by guest address and static (one emulated system per host process), the cache otherwise
     /// kept the programs of every earlier session alive: each renderer test of the suite left its programs behind.
     /// </summary>
-    public static void Clear() => s_cache.Clear();
+    public static void Clear()
+    {
+        s_cache.Clear();
+        s_byContent.Clear();
+    }
+
+    /// <summary>The parsed programs by content (hash and size of their bytes): a program registered again at another
+    /// address (Killzone: Mercenary registers the programs of each streamed level part from the buffer it loaded them
+    /// into) reuses the parse instead of copying and parsing the same bytes again (~18 KB per frame in gameplay).</summary>
+    private static readonly ConcurrentDictionary<(ulong Hash, int Size), GxmProgramInfo> s_byContent = new();
+
+    private static long s_parsed, s_reused;
+
+    /// <summary>Programs parsed from guest memory, and programs found already parsed at another address (PERF gxm
+    /// programs).</summary>
+    public static long ParsedCount => Interlocked.Read(ref s_parsed);
+
+    public static long ReusedCount => Interlocked.Read(ref s_reused);
 
     /// <summary>The program at <paramref name="address"/> if it was parsed already (a registered program), else null:
     /// nothing is read from guest memory.</summary>
@@ -48,9 +65,23 @@ public sealed class GxmProgramInfo
                 return info;
             }
         }
-        var p = GxpProgram.FromGuest(address);
-        (List<UniformBufferSlot>? slots, int bytes) = ShaderGenerator.UniformLayout(p);
-        info = new GxmProgramInfo { Address = address, Program = p, UniformSlots = slots, UniformBytes = bytes, TexturesUsed = p.TexturesUsed(), CubeSamplers = p.CubeSamplers() };
+        ReadOnlySpan<byte> code = GuestMemory.ReadSpan(address, GxpProgram.GuestSize(address));
+        (ulong Hash, int Size) key = (System.IO.Hashing.XxHash64.HashToUInt64(code), code.Length);
+        if (s_byContent.TryGetValue(key, out GxmProgramInfo? same) && code.SequenceEqual(same.Program.Data))
+        {
+            // the same program at another address: the parse is shared, only the address is this one's
+            info = new GxmProgramInfo { Address = address, Program = same.Program, UniformSlots = same.UniformSlots, UniformBytes = same.UniformBytes, TexturesUsed = same.TexturesUsed, CubeSamplers = same.CubeSamplers };
+            Interlocked.Increment(ref s_reused);
+        }
+        else
+        {
+            var p = new GxpProgram(code.ToArray(), address);
+            (List<UniformBufferSlot>? slots, int bytes) = ShaderGenerator.UniformLayout(p);
+            info = new GxmProgramInfo { Address = address, Program = p, UniformSlots = slots, UniformBytes = bytes, TexturesUsed = p.TexturesUsed(), CubeSamplers = p.CubeSamplers() };
+            s_byContent[key] = info;
+            Interlocked.Increment(ref s_parsed);
+        }
+
         s_cache[address] = info;
         return info;
     }
