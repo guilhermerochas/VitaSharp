@@ -8,7 +8,7 @@ namespace VitaSharp.Core.Compat.Psp;
 /// the same base), then the GE. The blocks' wiring (the interrupt controller and clock they drive, the core's bus, the
 /// callbacks) is the running session's and is not saved.
 /// </summary>
-[GenerateSnapshot, SnapshotIgnoreFields("_devices", "_timed", "Interrupts", "Ge", "Display", "Lcdc")]
+[GenerateSnapshot, SnapshotIgnoreFields("_devices", "_timed", "Interrupts", "Ge", "Display", "Lcdc", "Kirk")]
 public sealed partial class PspHardware
 {
     private void SaveExtra(SnapshotWriter w)
@@ -122,5 +122,12 @@ public sealed partial class PspLcdc
 /// callback is the session's).</summary>
 [GenerateSnapshot, SnapshotIgnoreFields("_clock", "_interrupts", "VblankStarted")]
 public sealed partial class PspDisplayController
+{
+}
+
+/// <summary>Save states: the KIRK engine's registers and its random generator (the keys and callbacks are the
+/// session's).</summary>
+[GenerateSnapshot, SnapshotIgnoreFields("_interrupts", "_memory", "Keys", "CodeWritten", "KeyMissing")]
+public sealed partial class PspKirk
 {
 }

@@ -200,11 +200,35 @@ trace do boot confirma.
 | Controlador DDR (`0xBD000000`) | o flush que o driver kermit espera antes de tocar o ARM: `+4` = buffers termina na hora (lê 0), `+0` lê o último terminado (inferido do `sceKermitWait` do Adrenaline) | Jpcsp `MMIOHandlerDdr`, Adrenaline `cef/binary/main.c` |
 | Controlador de display (`0xBE740000`) | o tempo da varredura: clock de pixel de 9 MHz, 525 pixels x 286 linhas (59,94 Hz), o vblank a partir da linha 272 na interrupção travada 30; `+4` a linha (uma gravação reinicia o tempo), `+8` os vblanks; ativo desde o reset | Jpcsp `MMIOHandlerDisplayController`/`MMIOHandlerLcdc`, PSP IPL SDK `display.c` |
 | Canal de scan-out do DMACplus (`0xBC800100`) | a imagem que o LCD lê: endereço, formato de pixel (565/5551/4444/8888), largura, stride, scan-out ligado | PSP IPL SDK `dmacplus.c` |
+| KIRK (`0xBDE00000`, interrupção 24) | o motor criptográfico que o memlmd e os módulos de DRM usam: assinatura "KIRK", versão "0010", comando `+0x10`, origem/destino `+0x2C`/`+0x30`, início `+0x0C` (1 = fase 1), estado `+0x1C` (bit 0 pronto), resultado `+0x14`, `+0x28` = 1 confirma a interrupção. Comandos 1 (cabeçalho privado: as chaves AES e CMAC embrulhadas pela chave kirk1, os dois AES-CMAC conferidos, AES-128-CBC IV 0), 4/7 (AES-CBC IV 0 com a chave da semente), 10, 11 (SHA-1), 14 (aleatório, determinístico a partir do reset), 15; as variantes com chave do fuse/do usuário, o DNAS e o grupo ECDSA respondem "operação inválida". Um comando termina na hora, no tempo do núcleo. Chaves: veja "KIRK" abaixo | Jpcsp `MMIOHandlerKirk`, libkirk `kirk_engine.h` (comandos e códigos de resultado), RFC 4493 |
 
 Tempo: os blocos andam no tempo do próprio núcleo (`CompatCoreRunner.CoreTimeNs`: ciclos no clock de compatibilidade
 mais o tempo em halt), nunca no relógio do host; o runner os avança a cada fatia e acorda um núcleo em halt no próximo
-evento deles (o timer Count/Compare do COP0, IP7, é do próprio interpretador). Ainda não: o
-KIRK.
+evento deles (o timer Count/Compare do COP0, IP7, é do próprio interpretador).
+
+### KIRK
+
+Decisão (29/11/2026): o KIRK é hardware do núcleo de compatibilidade (o kernel do pcff traz o `memlmd`/`semaphore`
+do próprio PSP, que programam `0xBDE00000` direto; nenhum canal kermit nem comando do `compat_sm` leva trabalho do
+KIRK, e o `libpsardumper` do Adrenaline, do lado PSP, decifra o `661.PBP` pelo mesmo motor), então o VitaSharp emula o
+motor (`src/VitaSharp.Core/Compat/Psp/PspKirk.cs`, C# próprio; as chaves publicadas do PSP são informação pública,
+nenhum código copiado). As chaves **não ficam no repositório**: como os segredos do hardware de um console, vêm de um
+arquivo de texto do usuário, `keys/kirk.txt` na pasta de dados (ou `VITASHARP_KIRK_KEYS`), com linhas
+`kirk1 = <32 hex>` e `kirk7.XX = <32 hex>` (semente `XX`). Sem o arquivo o motor funciona (SHA-1, aleatório, os
+registradores), e um comando que precisa de uma chave ausente responde `KIRK_NOT_ENABLED` (1) com uma linha de log
+dizendo qual chave. Ainda não modelados: as variantes com chave do fuse e do usuário (5/6/8/9, precisam da chave do
+console derivada do fuse), o DNAS (2/3) e o grupo ECDSA (12, 13, 16-18 e a forma ECDSA do comando 1).
+
+### O que o trace do boot ainda precisa fixar
+
+- **O número de interrupção PSP das campainhas.** Todo `kermit*.prx` do pcff é cifrado (`~PSP`; 143 arquivos `~PSP`
+  no pacote; as chaves que os abrem ficam no `pcbc` cifrado), então o lado PSP não pode ser lido antes de o núcleo
+  bootá-lo. O que se sabe pelo kermit do lado PSP como o `vita_kermit` (DaveeFTW) o reconstruiu: um pedido pulsa o
+  bit `4 + proc` de `0xBC300050` (proc 0 geral, 1 áudio, 2 ME) e um pedido de "trabalho" primeiro liga o bit `pin` de
+  `0xBC300038` e depois pulsa o bit `pin` de `0xBC300050`; a resposta acorda um semáforo a partir de um tratador de
+  interrupção. O VitaSharp mantém as campainhas no IP2 ao lado do controlador (qualquer linha pendente para o núcleo o
+  segura) e `0xBC300038` como uma palavra comum do bloco do controlador até o trace dar o número.
+- **Versão do chip e fuses.** Lidos pelo `pcbc`/`memlmd` (cifrados); 0 até o trace ou um dump de um console.
 
 ### O GE (motor gráfico)
 
@@ -329,7 +353,7 @@ tomam um caminho curto enquanto os prefixos S, T e D estão em repouso. Todo o r
 | Camada SELF do `pcff.skprx` | o processador seguro (SceSblFwLoader) | a decifração de SELF que já existe (`self2elf`) já dá o pacote em claro (nomes e ponteiros do PSP legíveis): nenhuma chave nova |
 | Camada interna do `pcbc.skprx` | o processador seguro (SceSblFwLoader / `compat_sm`) | depois do `self2elf` os `0x5CE0` bytes continuam cifrados (7,99 bits/byte). Chaves que o projeto não tem e não vai procurar nem derivar (decisão do lead, 11/11/2026). Único caminho: um `pcbc.bin` tirado pelo usuário do próprio console (CDRAM + `0x600000` depois do InitEx), nunca no repositório |
 | Comandos `0x10006`/`0x30006` do `compat_sm` | o processador seguro | nada a decifrar: emulados como status 0 |
-| Módulos `~PSP` dentro do flash0 e EBOOT/PRX dos jogos | o kernel do PSP (memlmd) pelo KIRK | o KIRK tem de ser emulado. Onde o KIRK fica no Vita (hardware de compatibilidade ou `compat_sm`) está a confirmar. As chaves do KIRK são chaves do PSP publicadas em emuladores de código aberto (libkirk do PPSSPP, Jpcsp): usá-las é **decisão do lead** (não tomada aqui; nenhuma chave está escrita nesta nota) |
+| Módulos `~PSP` dentro do flash0 e EBOOT/PRX dos jogos | o kernel do PSP (memlmd) pelo KIRK | o KIRK é emulado como hardware de compatibilidade (`PspKirk`); as chaves vêm do `keys/kirk.txt` do usuário, nunca do repositório (veja "KIRK"; nenhuma chave está escrita nesta nota) |
 | `661.PBP` (Adrenaline) | o lado PSP (PSAR pelo KIRK) | vem com o KIRK |
 | rif / act.dat / NPDRM | NpDrm do Vita (HLE) + npdrm do PSP (KIRK) | HLE existente do lado Vita; lado PSP vem com o KIRK |
 
@@ -376,7 +400,7 @@ Riscos e bloqueios:
 
 - **Cifra interna do `pcbc`** bloqueia da fase 3 em diante com o código de boot real até o usuário fornecer o
   `pcbc.bin`. As fases 1-2 não precisam dele.
-- **Chaves do KIRK:** sem a decisão do lead nenhum módulo `~PSP` carrega (fase 3).
+- **Chaves do KIRK:** sem o `keys/kirk.txt` do usuário nenhum módulo `~PSP` carrega (fase 3).
 - **Hardware do GE** no Vita não é documentado; o GE do PSP (PPSSPP/Jpcsp) é o modelo, com o risco de o hardware de
   compatibilidade ser diferente.
 - **Registradores de compatibilidade desconhecidos** (Grab, bancos da mailbox, bits do DMA do LCD): inferidos só do

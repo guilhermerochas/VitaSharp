@@ -17,7 +17,7 @@ namespace VitaSharp.Core.Firmware;
 /// one of the block's code files (<see cref="MissingProbes"/>: the generator and CompatCoverageReportTests refuse a
 /// probe the code does not have); an item the code does not do has a <c>gap</c> saying why. A block's percentage is
 /// its implemented items over its items, its state follows from it (all: done, none: missing, else partial) except
-/// KIRK (not emulated by policy) and the UMD drive (absent on the Vita), which are declared. A module's percentage is
+/// the UMD drive (absent on the Vita), which is declared. A module's percentage is
 /// the implemented items over the items of the blocks it uses (the mean of their percentages weighted by item count);
 /// the global one is every block's implemented items over every block's items (absent left out).
 /// </para>
@@ -35,7 +35,7 @@ public static class CompatCoverageReport
     public const string BadgePath = HleStatusReport.AssetDir + "/badge-compat.svg";
 
     /// <summary>A block's state in VitaSharp. Done, partial and missing are measured from the items. Policy: not
-    /// emulated by a project decision (KIRK). Absent: hardware the Vita's compat core does not have (no module of the
+    /// emulated by a project decision (no block today). Absent: hardware the Vita's compat core does not have (no module of the
     /// flash0 drives it).</summary>
     public enum BlockState
     {
@@ -547,10 +547,10 @@ public static class CompatCoverageReport
             b.Append("## Como a porcentagem é medida\n\n");
             b.Append("- Cada bloco lista os seus **itens de contrato**: a interface que o firmware usa nele (os registradores de um bloco MMIO, os grupos de instruções de uma unidade da CPU, o caminho de pedidos e o serviço do Vita de um canal kermit), tirados das fontes que o código do bloco cita (uOFW, Jpcsp, o SDK do IPL, Adrenaline, [psp-compat.pt-BR.md](../notes/psp-compat.pt-BR.md)).\n");
             b.Append("- Um item está **implementado** quando tem uma *sonda*: um texto (o rótulo `case` do registrador, o nome do tratador ou da função HLE) que precisa estar num dos arquivos de código do bloco. O `compat-coverage` e o `CompatCoverageReportTests` recusam uma sonda que o código não tem, então a porcentagem segue o código e não uma opinião. Um item que o código não faz tem uma *lacuna* que diz por quê.\n");
-            b.Append("- **Bloco:** itens implementados ÷ itens; o estado sai da conta (todos: feito, nenhum: falta, senão parcial). Só o KIRK (não emulado por política) e o drive de UMD (ausente no Vita) são declarados.\n");
+            b.Append("- **Bloco:** itens implementados ÷ itens; o estado sai da conta (todos: feito, nenhum: falta, senão parcial). Só o drive de UMD (ausente no Vita) é declarado.\n");
             b.Append("- **Módulo do flash0:** itens implementados ÷ itens dos blocos que ele usa (a média das porcentagens desses blocos ponderada pelo número de itens). **Região e selo:** a soma do mesmo jeito; a global é a de todos os blocos (o ausente fica fora).\n");
             b.Append("- Os canais kermit (Memory Stick, flash, áudio, Media Engine, Wi-Fi, USB, syscon, utilitários) chegam ao ScePspemu real como pedidos; o item que falta em todos é rodá-los de ponta a ponta com ele.\n");
-            b.Append("- Todo módulo do flash0 é cifrado (`~PSP`) e carregado pelo `memlmd`, que precisa do KIRK: não emulado por política, contado nos módulos que o chamam (memlmd e os de DRM). O código de boot (`pcbc`) continua cifrado para o processador seguro: o núcleo só sobe o firmware real com um `pcbc.bin` tirado pelo usuário (psp-compat.pt-BR.md).\n");
+            b.Append("- Todo módulo do flash0 é cifrado (`~PSP`) e carregado pelo `memlmd`, que usa o KIRK: as chaves do KIRK são do usuário (`keys/kirk.txt`, fora do repositório), e o bloco conta nos módulos que o chamam (memlmd e os de DRM). O código de boot (`pcbc`) continua cifrado para o processador seguro: o núcleo só sobe o firmware real com um `pcbc.bin` tirado pelo usuário (psp-compat.pt-BR.md).\n");
             b.Append("- Os nomes dos módulos vêm da tabela de arquivos do `pcff`; os papéis, do uOFW, dos canais kermit e das listas de módulos do psdevwiki (\"a confirmar\" onde nenhuma fonte dá o papel).\n\n");
         }
         else
@@ -560,10 +560,10 @@ public static class CompatCoverageReport
             b.Append("## How the percentage is measured\n\n");
             b.Append("- Every block lists its **contract items**: the interface the firmware drives on it (the registers of an MMIO block, the instruction groups of a CPU unit, the request path and the Vita service of a kermit channel), taken from the sources the block's code cites (uOFW, Jpcsp, the IPL SDK, Adrenaline, [psp-compat.md](../notes/psp-compat.md)).\n");
             b.Append("- An item is **implemented** when it has a *probe*: a text (the register's `case` label, the handler's or the HLE function's name) that must be in one of the block's code files. `compat-coverage` and `CompatCoverageReportTests` refuse a probe the code does not have, so the percentage follows the code, not an opinion. An item the code does not do has a *gap* that says why.\n");
-            b.Append("- **Block:** implemented items ÷ items; its state follows (all: done, none: missing, else partial). Only KIRK (not emulated by policy) and the UMD drive (absent on the Vita) are declared.\n");
+            b.Append("- **Block:** implemented items ÷ items; its state follows (all: done, none: missing, else partial). Only the UMD drive (absent on the Vita) is declared.\n");
             b.Append("- **flash0 module:** implemented items ÷ the items of the blocks it uses (the mean of those blocks' percentages weighted by their item count). **Region and badge:** the same sum; the global one is over every block (the absent one left out).\n");
             b.Append("- The kermit channels (Memory Stick, flash, audio, Media Engine, Wi-Fi, USB, syscon, utilities) reach the real ScePspemu as requests; the item they all miss is running them end to end with it.\n");
-            b.Append("- Every flash0 module is encrypted (`~PSP`) and loaded through `memlmd`, which needs KIRK: not emulated by policy, counted on the modules that call it (memlmd and the DRM ones). The boot code (`pcbc`) is still encrypted for the secure processor: the core boots the real firmware only with a `pcbc.bin` dumped by the user (psp-compat.md).\n");
+            b.Append("- Every flash0 module is encrypted (`~PSP`) and loaded through `memlmd`, which uses KIRK: its keys are the user's (`keys/kirk.txt`, outside the repository), and the block counts on the modules that call it (memlmd and the DRM ones). The boot code (`pcbc`) is still encrypted for the secure processor: the core boots the real firmware only with a `pcbc.bin` dumped by the user (psp-compat.md).\n");
             b.Append("- Module names come from the file table of `pcff`; roles from uOFW, the kermit channels and psdevwiki's PSP module lists (\"to confirm\" where no source gives the role).\n\n");
         }
 

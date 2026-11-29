@@ -524,7 +524,14 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
             {
                 dmac.CodeWritten = invalidate;
             }
+
+            _hardware.Kirk!.CodeWritten = invalidate;
         }
+
+        // the KIRK engine's keys are the hardware's: the user's file (never in the repository)
+        string kirkPath = KirkKeys.DefaultPath(Emu.Vfs.FsRoot);
+        _hardware.Kirk!.Keys = KirkKeys.Load(kirkPath);
+        _hardware.Kirk.KeyMissing = name => Log.WarnOnce("kirk-key:" + name, $"SceCompat: the PSP core's KIRK engine needs the key \"{name}\", which is not in {kirkPath} (docs/notes/psp-compat.md, \"KIRK\")");
 
         _sram.Clear();
         _mailbox.Reset();

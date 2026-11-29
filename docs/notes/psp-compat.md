@@ -193,10 +193,35 @@ has no PSP-side block here. Which of the blocks below the compat core really has
 | DDR controller (`0xBD000000`) | the flush the kermit driver waits on before ringing the ARM: `+4` = buffers completes at once (reads 0), `+0` reads the last completed (inferred from Adrenaline's `sceKermitWait`) | Jpcsp `MMIOHandlerDdr`, Adrenaline `cef/binary/main.c` |
 | Display controller (`0xBE740000`) | the scan timing: 9 MHz pixel clock, 525 pixels x 286 lines (59.94 Hz), the vertical blank from line 272 on the latched interrupt 30; `+4` the line (a write restarts the timing), `+8` the blanks; running from the reset | Jpcsp `MMIOHandlerDisplayController`/`MMIOHandlerLcdc`, PSP IPL SDK `display.c` |
 | DMACplus scan-out channel (`0xBC800100`) | the picture the LCD reads: address, pixel format (565/5551/4444/8888), width, stride, scan-out enable | PSP IPL SDK `dmacplus.c` |
+| KIRK (`0xBDE00000`, interrupt 24) | the crypto engine memlmd and the DRM modules drive: signature "KIRK", version "0010", command `+0x10`, source/destination `+0x2C`/`+0x30`, start `+0x0C` (1 = phase 1), status `+0x1C` (bit 0 done), result `+0x14`, `+0x28` = 1 acknowledges the interrupt. Commands 1 (private header: the AES and CMAC keys wrapped by the kirk1 key, both AES-CMACs checked, AES-128-CBC IV 0), 4/7 (AES-CBC IV 0 with the key seed's key), 10, 11 (SHA-1), 14 (random, deterministic from the reset), 15; the fuse/user key variants, DNAS and the ECDSA group answer "invalid operation". A command completes at once on the core's time. Keys: see "KIRK" below | Jpcsp `MMIOHandlerKirk`, libkirk `kirk_engine.h` (command set and result codes), RFC 4493 |
 
 Time: the blocks run on the core's own time (`CompatCoreRunner.CoreTimeNs`: cycles at the compat clock plus the
 time halted), never the host clock; the runner moves them after every slice and wakes a halted core at their next
-event (the COP0 Count/Compare timer, IP7, is the interpreter's own). Not here yet: KIRK.
+event (the COP0 Count/Compare timer, IP7, is the interpreter's own).
+
+### KIRK
+
+Decision (29/11/2026): KIRK is hardware of the compat core (the pcff kernel carries the PSP's own `memlmd`/`semaphore`,
+which program `0xBDE00000` directly; no kermit channel or `compat_sm` command carries KIRK work, and Adrenaline's
+PSP-side `libpsardumper` decrypts `661.PBP` through the same engine), so VitaSharp emulates the engine
+(`src/VitaSharp.Core/Compat/Psp/PspKirk.cs`, own C#; the published PSP keys are public information, no code copied).
+The keys are **not in the repository**: like a console's hardware secrets they come from a text file the user
+provides, `keys/kirk.txt` in the data folder (or `VITASHARP_KIRK_KEYS`), with lines `kirk1 = <32 hex>` and
+`kirk7.XX = <32 hex>` (key seed `XX`). Without the file the engine runs (SHA-1, random, the registers), and a command
+that needs a missing key answers `KIRK_NOT_ENABLED` (1) with one log line naming the key. Not modelled yet: the fuse
+and user key variants (5/6/8/9, they need the console's fuse-derived key), DNAS (2/3) and the ECDSA group (12, 13,
+16-18 and command 1's ECDSA form).
+
+### What the boot trace still has to fix
+
+- **The doorbells' PSP interrupt number.** Every `kermit*.prx` in pcff is `~PSP`-encrypted (143 `~PSP` files in
+  the package; the keys that open them sit in the encrypted `pcbc`), so the PSP side cannot be read before the core
+  boots it. What is known from the PSP-side kermit as reverse-engineered by `vita_kermit` (DaveeFTW): a request
+  pulses bit `4 + proc` of `0xBC300050` (proc 0 general, 1 audio, 2 ME) and a "work" request first sets bit `pin` of
+  `0xBC300038`, then pulses bit `pin` of `0xBC300050`; the answer wakes a semaphore from an interrupt handler.
+  VitaSharp keeps the doorbells on IP2 beside the controller (any line pending for the core holds it) and
+  `0xBC300038` as a plain word of the controller's block until the trace gives the number.
+- **Chip version and fuses.** Read by `pcbc`/`memlmd` (encrypted); 0 until the trace or a dump from a console.
 
 ### The GE (graphics engine)
 
@@ -317,7 +342,7 @@ S, T and D prefixes are at rest. Anything else takes the full handler (`Allegrex
 | `pcff.skprx` SELF layer | the secure processor (SceSblFwLoader) | the existing SELF decryption (`self2elf`) already yields the plain package (names and PSP pointers readable): no new key |
 | `pcbc.skprx` inner layer | the secure processor (SceSblFwLoader / `compat_sm`) | after `self2elf` the `0x5CE0` bytes are still encrypted (7.99 bits/byte). Keys the project does not have and will not search for or derive (lead decision, 11/11/2026). Only path: a `pcbc.bin` dumped by the user from their own console (CDRAM + `0x600000` after InitEx), never in the repository |
 | `compat_sm` commands `0x10006`/`0x30006` | the secure processor | no data to decrypt: emulated as status 0 |
-| `~PSP` modules inside flash0 and the games' EBOOT/PRX | the PSP kernel (memlmd) through KIRK | KIRK must be emulated. Where KIRK lives on the Vita (compat hardware or `compat_sm`) is to confirm. The KIRK keys are PSP keys published in open-source emulators (PPSSPP's libkirk, Jpcsp): using them is a **lead decision** (not taken here; no key is written in this note) |
+| `~PSP` modules inside flash0 and the games' EBOOT/PRX | the PSP kernel (memlmd) through KIRK | KIRK is emulated as compat hardware (`PspKirk`); its keys come from the user's `keys/kirk.txt`, never from the repository (see "KIRK"; no key is written in this note) |
 | `661.PBP` (Adrenaline) | the PSP side (PSAR through KIRK) | follows from KIRK |
 | rif / act.dat / NPDRM | Vita NpDrm (HLE) + PSP npdrm (KIRK) | existing HLE on the Vita side; PSP side follows from KIRK |
 
@@ -364,7 +389,7 @@ Risks and blockers:
 
 - **`pcbc` inner encryption** blocks phase 3 onwards with the real boot code until the user provides `pcbc.bin`.
   Phases 1-2 do not need it.
-- **KIRK keys:** without the lead's decision no `~PSP` module loads (phase 3).
+- **KIRK keys:** without the user's `keys/kirk.txt` no `~PSP` module loads (phase 3).
 - **GE hardware** on the Vita is undocumented; the PSP GE (PPSSPP/Jpcsp) is the model, with the risk that the compat
   hardware differs.
 - **Unknown compat registers** (Grab, mailbox banks, LCD DMA bits): inferred from SceCompat only; the boot trace

@@ -1,20 +1,20 @@
-<!-- pair: progress.md sha256=023b97d717ccfb505eb24ebc15082eb651d0ba804660d016733fd9522c645ade -->
+<!-- pair: progress.md sha256=56fad7b4a2710d65ca87d50b09e6ecc43e6f438461de18c1145651087648789c -->
 # Cobertura do hardware do Compat
 
 *English: [progress.md](progress.md).*
 
 <!-- Gerado por build/hle-status (VitaSharp.Desktop compat-coverage --status) a partir de docs/compat/coverage.json; não edite à mão. -->
 
-O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex dentro do SoC, que o firmware chama de SceCompat) precisa do hardware emulado. O VitaSharp não reimplementa os módulos que rodam nele (não há HLE deste lado): como um Vita, ele roda o firmware 6.61 que vem no `pcff` (o flash0 kermit que vem no app de sistema do emulador de PSP) nesse núcleo ([psp-compat.pt-BR.md](../notes/psp-compat.pt-BR.md)). Por isso esta página mede o hardware: **89.7%** dos itens de contrato implementados (122/136).
+O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex dentro do SoC, que o firmware chama de SceCompat) precisa do hardware emulado. O VitaSharp não reimplementa os módulos que rodam nele (não há HLE deste lado): como um Vita, ele roda o firmware 6.61 que vem no `pcff` (o flash0 kermit que vem no app de sistema do emulador de PSP) nesse núcleo ([psp-compat.pt-BR.md](../notes/psp-compat.pt-BR.md)). Por isso esta página mede o hardware: **88.8%** dos itens de contrato implementados (128/144).
 
 ## Como a porcentagem é medida
 
 - Cada bloco lista os seus **itens de contrato**: a interface que o firmware usa nele (os registradores de um bloco MMIO, os grupos de instruções de uma unidade da CPU, o caminho de pedidos e o serviço do Vita de um canal kermit), tirados das fontes que o código do bloco cita (uOFW, Jpcsp, o SDK do IPL, Adrenaline, [psp-compat.pt-BR.md](../notes/psp-compat.pt-BR.md)).
 - Um item está **implementado** quando tem uma *sonda*: um texto (o rótulo `case` do registrador, o nome do tratador ou da função HLE) que precisa estar num dos arquivos de código do bloco. O `compat-coverage` e o `CompatCoverageReportTests` recusam uma sonda que o código não tem, então a porcentagem segue o código e não uma opinião. Um item que o código não faz tem uma *lacuna* que diz por quê.
-- **Bloco:** itens implementados ÷ itens; o estado sai da conta (todos: feito, nenhum: falta, senão parcial). Só o KIRK (não emulado por política) e o drive de UMD (ausente no Vita) são declarados.
+- **Bloco:** itens implementados ÷ itens; o estado sai da conta (todos: feito, nenhum: falta, senão parcial). Só o drive de UMD (ausente no Vita) é declarado.
 - **Módulo do flash0:** itens implementados ÷ itens dos blocos que ele usa (a média das porcentagens desses blocos ponderada pelo número de itens). **Região e selo:** a soma do mesmo jeito; a global é a de todos os blocos (o ausente fica fora).
 - Os canais kermit (Memory Stick, flash, áudio, Media Engine, Wi-Fi, USB, syscon, utilitários) chegam ao ScePspemu real como pedidos; o item que falta em todos é rodá-los de ponta a ponta com ele.
-- Todo módulo do flash0 é cifrado (`~PSP`) e carregado pelo `memlmd`, que precisa do KIRK: não emulado por política, contado nos módulos que o chamam (memlmd e os de DRM). O código de boot (`pcbc`) continua cifrado para o processador seguro: o núcleo só sobe o firmware real com um `pcbc.bin` tirado pelo usuário (psp-compat.pt-BR.md).
+- Todo módulo do flash0 é cifrado (`~PSP`) e carregado pelo `memlmd`, que usa o KIRK: as chaves do KIRK são do usuário (`keys/kirk.txt`, fora do repositório), e o bloco conta nos módulos que o chamam (memlmd e os de DRM). O código de boot (`pcbc`) continua cifrado para o processador seguro: o núcleo só sobe o firmware real com um `pcbc.bin` tirado pelo usuário (psp-compat.pt-BR.md).
 - Os nomes dos módulos vêm da tabela de arquivos do `pcff`; os papéis, do uOFW, dos canais kermit e das listas de módulos do psdevwiki ("a confirmar" onde nenhuma fonte dá o papel).
 
 <picture>
@@ -25,11 +25,11 @@ O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex den
 | Estado | Blocos | Itens | Módulos (pior bloco) |
 |---|---:|---:|---:|
 | feito | 9 | 69/69 | 25 |
-| parcial | 11 | 53/66 | 100 |
+| parcial | 12 | 59/75 | 117 |
 | falta | 0 | 0/0 | 0 |
-| não emulado por política | 1 | 0/1 | 17 |
+| não emulado por política | 0 | 0/0 | 0 |
 | ausente no Vita | 1 | - | - |
-| Total | 22 | 122/136 (89.7%) | 142 |
+| Total | 22 | 128/144 (88.8%) | 142 |
 
 ## Blocos de hardware (22)
 
@@ -56,7 +56,7 @@ O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex den
 | USB (canais 8 e 12) | `usb` | 75% | 3/4 | parcial | 6 | [Compat.cs](../../src/VitaSharp.Core/Hle/Modules/Compat.cs), [MtpIf.cs](../../src/VitaSharp.Core/Hle/Modules/MtpIf.cs) | kermit_usb atendido pelo ScePspemu real; do lado do Vita o cabo fica sempre desconectado (a resposta do firmware sem host) |
 | Utilitários: OSK e diálogos (canal 13) | `utility` | 80% | 4/5 | parcial | 3 | [Compat.cs](../../src/VitaSharp.Core/Hle/Modules/Compat.cs), [CommonDialog.cs](../../src/VitaSharp.Core/Hle/Modules/CommonDialog.cs) | pedidos do kermit_utility (teclado na tela, diálogo de rede) mostrados pelo ScePspemu real com os diálogos do Vita; ainda não rodado de ponta a ponta |
 | Leitor de UMD / ATA | `umd` | - | - | ausente no Vita | 0 | - | o Vita não tem leitor de UMD e este flash0 não tem driver de UMD nem de ATA: os títulos ISO são lidos pelo np9660/isofs pelo canal do Memory Stick |
-| Motor criptográfico KIRK | `kirk` | 0% | 0/1 | não emulado por política | 17 | - | decifra todo módulo ~PSP (memlmd) e o DRM; não emulado por política (as chaves são decisão do lead) |
+| Motor criptográfico KIRK | `kirk` | 66.6% | 6/9 | parcial | 17 | [PspKirk.cs](../../src/VitaSharp.Core/Compat/Psp/PspKirk.cs), [KirkKeys.cs](../../src/VitaSharp.Core/Compat/Psp/KirkKeys.cs) | 0xBDE00000, interrupção 24: decifra todo módulo ~PSP (memlmd) e o DRM; as chaves vêm do arquivo do usuário (keys/kirk.txt), nunca do repositório |
 
 ## Itens que faltam
 
@@ -75,7 +75,9 @@ O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex den
 | `wlan` | run end to end with the real ScePspemu | nenhum teste nem trace de boot roda ainda os pedidos deste canal pelo ScePspemu real |
 | `usb` | run end to end with the real ScePspemu | nenhum teste nem trace de boot roda ainda os pedidos deste canal pelo ScePspemu real |
 | `utility` | run end to end with the real ScePspemu | nenhum teste nem trace de boot roda ainda os pedidos deste canal pelo ScePspemu real |
-| `kirk` | decryption of ~PSP modules and DRM | não emulado por política (as chaves são decisão do lead) |
+| `kirk` | commands 5/6/8/9: fuse and user keys | as variantes com chave do fuse e do usuário não são modeladas: operação inválida |
+| `kirk` | commands 2/3: DNAS encryption and decryption | não modeladas: operação inválida |
+| `kirk` | commands 12, 13, 16..18: ECDSA and certificates, and the ECDSA form of command 1 | o grupo de curva elíptica não é modelado (assinatura inválida / operação inválida) |
 
 ## Itens implementados (sondas)
 
@@ -203,6 +205,12 @@ O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex den
 | `utility` | answers return to the core (sceCompatReturnValueEx) | `int sceCompatReturnValueEx(` |
 | `utility` | on-screen keyboard (sceImeDialog) | `int sceImeDialogInit(` |
 | `utility` | network dialog (sceNetCheckDialog) | `int sceNetCheckDialogInit(` |
+| `kirk` | registers, status and interrupt 24 (0x00..0x30) | `case EndRegister:` |
+| `kirk` | command 1: private header decryption (CMAC checks, AES-CBC) | `CommandDecryptPrivate` |
+| `kirk` | commands 4/7: AES-CBC IV 0 with the key seed's key | `CommandEncryptIv0` |
+| `kirk` | command 10: private signature check | `CommandPrivateSignatureCheck` |
+| `kirk` | command 11: SHA-1 | `CommandSha1` |
+| `kirk` | commands 14/15: random bytes and initialisation | `CommandPrng` |
 
 ## Módulos do firmware 6.61 (142)
 
@@ -216,26 +224,26 @@ O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex den
 | `kd/systimer.prx` | driver dos timers de hardware | `timers`, `intc` | 100% | feito |
 | `kd/dmacman.prx` | gerenciador dos controladores de DMA | `dmac`, `intc` | 93.7% | parcial |
 | `kd/iofilemgr.prx` | gerenciador de arquivos de I/O | `cpu` | 100% | feito |
-| `kd/iofilemgr_dnas.prx` | gerenciador de I/O para arquivos protegidos por DNAS | `cpu`, `kirk` | 91.6% | não emulado por política |
+| `kd/iofilemgr_dnas.prx` | gerenciador de I/O para arquivos protegidos por DNAS | `cpu`, `kirk` | 85% | parcial |
 | `kd/modulemgr.prx` | gerenciador de módulos | `cpu`, `memory` | 100% | feito |
 | `kd/init.prx` | carregador de módulos do boot | `cpu` | 100% | feito |
 | `kd/loadexec_01g.prx` | carregador de executáveis e reboot | `cpu`, `memory` | 100% | feito |
-| `kd/memlmd_01g.prx` | decifra os módulos ~PSP antes de carregar | `cpu`, `kirk` | 91.6% | não emulado por política |
-| `kd/mesg_led_01g.prx` | decifração de módulos (de jogos e do atualizador) | `cpu`, `kirk` | 91.6% | não emulado por política |
+| `kd/memlmd_01g.prx` | decifra os módulos ~PSP antes de carregar | `cpu`, `kirk` | 85% | parcial |
+| `kd/mesg_led_01g.prx` | decifração de módulos (de jogos e do atualizador) | `cpu`, `kirk` | 85% | parcial |
 | `kd/registry.prx` | registro do sistema (flash1) | `cpu`, `flash` | 93.7% | parcial |
-| `kd/chkreg.prx` | checagem de região pelo ID storage | `flash`, `kirk` | 66.6% | não emulado por política |
+| `kd/chkreg.prx` | checagem de região pelo ID storage | `flash`, `kirk` | 71.4% | parcial |
 | `kd/ifhandle.prx` | handles das interfaces de rede | `cpu`, `wlan` | 94.1% | parcial |
 | `kd/usersystemlib.prx` | biblioteca do kernel em modo usuário | `cpu` | 100% | feito |
-| `kd/memab.prx` | criptografia de autenticação do ad hoc | `cpu`, `kirk` | 91.6% | não emulado por política |
-| `kd/openpsid.prx` | ID do console (OpenPSID) | `flash`, `kirk` | 66.6% | não emulado por política |
-| `kd/npdrm.prx` | NPDRM do PSP (licenças, EDAT) | `cpu`, `kirk` | 91.6% | não emulado por política |
-| `kd/amctrl.prx` | decifração do DRM do conteúdo da PSN | `cpu`, `kirk` | 91.6% | não emulado por política |
-| `kd/chnnlsv.prx` | criptografia dos saves | `cpu`, `kirk` | 91.6% | não emulado por política |
+| `kd/memab.prx` | criptografia de autenticação do ad hoc | `cpu`, `kirk` | 85% | parcial |
+| `kd/openpsid.prx` | ID do console (OpenPSID) | `flash`, `kirk` | 71.4% | parcial |
+| `kd/npdrm.prx` | NPDRM do PSP (licenças, EDAT) | `cpu`, `kirk` | 85% | parcial |
+| `kd/amctrl.prx` | decifração do DRM do conteúdo da PSN | `cpu`, `kirk` | 85% | parcial |
+| `kd/chnnlsv.prx` | criptografia dos saves | `cpu`, `kirk` | 85% | parcial |
 | `kd/cert_loader.prx` | carrega os certificados SSL do flash0 | `cpu`, `flash` | 93.7% | parcial |
 | `kd/exitgame.prx` | callback de sair do jogo | `cpu` | 100% | feito |
 | `kd/mediasync.prx` | espera a mídia do jogo | `cpu`, `ms` | 93.3% | parcial |
 | `kd/isofs.prx` | sistema de arquivos ISO 9660 da imagem do disco | `cpu`, `ms` | 93.3% | parcial |
-| `kd/np9660.prx` | imagem de disco da PSN (NPUMDIMG) como UMD | `ms`, `kirk` | 60% | não emulado por política |
+| `kd/np9660.prx` | imagem de disco da PSN (NPUMDIMG) como UMD | `ms`, `kirk` | 69.2% | parcial |
 | `kd/impose_kermit.prx` | ajustes do overlay HOME (volume, brilho) | `kermit`, `syscon`, `display` | 86.3% | parcial |
 | `kd/kermit.prx` | transporte dos pedidos kermit para o ARM | `kermit`, `intc` | 84.6% | parcial |
 | `kd/kermit_audio.prx` | driver de saída de áudio | `kermit`, `audio` | 76.9% | parcial |
@@ -275,8 +283,8 @@ O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex den
 | `kd/mgvideo.prx` | reprodução de vídeo (papel a confirmar) | `me` | 80% | parcial |
 | `kd/mcctrl.prx` | papel a confirmar | `cpu` | 100% | feito |
 | `kd/pops_01g.prx` | emulador de PSone | `cpu`, `display`, `audio` | 96% | parcial |
-| `kd/popsman.prx` | gerenciador das imagens de PSone (decifração) | `ms`, `kirk` | 60% | não emulado por política |
-| `kd/psheet.prx` | folha de DRM do conteúdo da PSN | `cpu`, `kirk` | 91.6% | não emulado por política |
+| `kd/popsman.prx` | gerenciador das imagens de PSone (decifração) | `ms`, `kirk` | 69.2% | parcial |
+| `kd/psheet.prx` | folha de DRM do conteúdo da PSN | `cpu`, `kirk` | 85% | parcial |
 | `kd/sircs.prx` | controle remoto infravermelho (SIRCS) | `syscon` | 80% | parcial |
 | `kd/http_storage.prx` | download HTTP para o armazenamento | `wlan`, `ms` | 80% | parcial |
 | `kd/libhttp.prx` | cliente HTTP | `wlan` | 83.3% | parcial |
@@ -285,8 +293,8 @@ O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex den
 | `kd/libssl.prx` | SSL/TLS | `wlan` | 83.3% | parcial |
 | `kd/libupdown.prx` | biblioteca de upload/download | `wlan` | 83.3% | parcial |
 | `kd/libgameupdate.prx` | checagem de atualização de jogo | `wlan` | 83.3% | parcial |
-| `kd/libdnas.prx` | autenticação DNAS | `wlan`, `kirk` | 71.4% | não emulado por política |
-| `kd/libdnas_core.prx` | núcleo do DNAS | `wlan`, `kirk` | 71.4% | não emulado por política |
+| `kd/libdnas.prx` | autenticação DNAS | `wlan`, `kirk` | 73.3% | parcial |
+| `kd/libdnas_core.prx` | núcleo do DNAS | `wlan`, `kirk` | 73.3% | parcial |
 | `kd/pspnet.prx` | núcleo de rede | `wlan` | 83.3% | parcial |
 | `kd/pspnet_inet.prx` | sockets TCP/IP | `wlan` | 83.3% | parcial |
 | `kd/pspnet_apctl.prx` | conexão ao ponto de acesso | `wlan` | 83.3% | parcial |
@@ -295,7 +303,7 @@ O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex den
 | `kd/pspnet_wispr.prx` | login de hotspot WISPr | `wlan` | 83.3% | parcial |
 | `kd/pspnet_adhoc.prx` | PDP/PTP ad hoc | `wlan` | 83.3% | parcial |
 | `kd/pspnet_adhocctl.prx` | controle de grupos ad hoc | `wlan` | 83.3% | parcial |
-| `kd/pspnet_adhoc_auth.prx` | autenticação ad hoc | `wlan`, `kirk` | 71.4% | não emulado por política |
+| `kd/pspnet_adhoc_auth.prx` | autenticação ad hoc | `wlan`, `kirk` | 73.3% | parcial |
 | `kd/pspnet_adhoc_discover.prx` | descoberta ad hoc | `wlan` | 83.3% | parcial |
 | `kd/pspnet_adhoc_download.prx` | download do compartilhamento de jogo ad hoc | `wlan` | 83.3% | parcial |
 | `kd/pspnet_adhoc_matching.prx` | matching ad hoc | `wlan` | 83.3% | parcial |
@@ -337,8 +345,8 @@ O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex den
 | `vsh/module/hvauth_r.prx` | autenticação do visualizador HTML | `wlan` | 83.3% | parcial |
 | `vsh/module/netfront.prx` | motor do navegador | `wlan`, `ge` | 95.4% | parcial |
 | `vsh/module/libwww.prx` | biblioteca web | `wlan` | 83.3% | parcial |
-| `vsh/module/auth_plugin.prx` | diálogo de autenticação | `wlan`, `kirk` | 71.4% | não emulado por política |
-| `vsh/module/dnas_plugin.prx` | diálogo do DNAS | `wlan`, `kirk` | 71.4% | não emulado por política |
+| `vsh/module/auth_plugin.prx` | diálogo de autenticação | `wlan`, `kirk` | 73.3% | parcial |
+| `vsh/module/dnas_plugin.prx` | diálogo do DNAS | `wlan`, `kirk` | 73.3% | parcial |
 | `vsh/module/netplay_server_utility.prx` | servidor de compartilhamento de jogo | `wlan` | 83.3% | parcial |
 | `vsh/module/netplay_server_plus_utility.prx` | servidor de compartilhamento de jogo (plus) | `wlan` | 83.3% | parcial |
 | `vsh/module/netplay_server2_utility.prx` | servidor de compartilhamento de jogo (2) | `wlan` | 83.3% | parcial |

@@ -46,13 +46,16 @@ public sealed partial class PspHardware
     /// <summary>The DMACplus scan-out channel (0xBC800100, the picture) of the standard set; null otherwise.</summary>
     public PspLcdc? Lcdc { get; private set; }
 
+    /// <summary>The KIRK crypto engine (0xBDE00000, interrupt 24) of the standard set; null otherwise.</summary>
+    public PspKirk? Kirk { get; private set; }
+
     /// <summary>The blocks, in the order they were added.</summary>
     public IReadOnlyList<IPspMmioDevice> Devices => _devices;
 
     /// <summary>
     /// The compat core's standard set: the interrupt controller, the system control registers, the CPU/bus clocks,
     /// the four hardware timers, the system time, the two DMA controllers (over <paramref name="memory"/>, the core's
-    /// bus), the DDR controller, the DMACplus scan-out channel, the display controller and, when
+    /// bus), the DDR controller, the DMACplus scan-out channel, the display controller, the KIRK engine and, when
     /// <paramref name="memory"/> is also the GE's memory, the GE.
     /// </summary>
     public static PspHardware CreateStandard(IAllegrexBus memory)
@@ -70,6 +73,8 @@ public sealed partial class PspHardware
         hardware.Add(hardware.Lcdc);
         hardware.Display = new PspDisplayController(hardware.Clock, hardware.Interrupts);
         hardware.Add(hardware.Display);
+        hardware.Kirk = new PspKirk(hardware.Interrupts, memory);
+        hardware.Add(hardware.Kirk);
         if (memory is IGeMemory geMemory)
         {
             GeEngine ge = new(geMemory);
