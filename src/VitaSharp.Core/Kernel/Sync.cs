@@ -138,6 +138,12 @@ public static class Wait
                     int a = abort(state);
                     if (a != 0)
                     {
+                        if (a == SceError.WAIT_TIMEOUT && limitUs.HasValue && self != null && !self.HasCore)
+                        {
+                            // expired in the queue at its deadline (ReleaseExpired): the thread resumes there
+                            self.Core.WokeAt(start + GuestClock.FromSeconds(limitUs.Value / 1e6 / TimeScale.Wait));
+                        }
+
                         if (TakeCoreBack(sync, self))
                         {
                             continue; // the lock was left: look again with the core
@@ -156,6 +162,13 @@ public static class Wait
                 }
                 if (ready(state))
                 {
+                    // on the console the thread resumes at the signal: the host time until its host thread runs again
+                    // is lateness for the lag clock, not guest time
+                    if (waited && self != null && !self.HasCore && sync is KernelObject resumedBy && resumedBy.SignalTicks > start)
+                    {
+                        self.Core.SignalledAt(resumedBy.SignalTicks);
+                    }
+
                     if (TakeCoreBack(sync, self))
                     {
                         continue; // the lock was left: another thread may have taken the object meanwhile
@@ -228,6 +241,12 @@ public static class Wait
 
                     if (leftUs <= 0)
                     {
+                        if (self != null && !self.HasCore)
+                        {
+                            // on the console the thread resumes at its deadline, however late the host noticed it
+                            self.Core.WokeAt(start + GuestClock.FromSeconds(limitUs.Value / 1e6 / TimeScale.Wait));
+                        }
+
                         if (TakeCoreBack(sync, self))
                         {
                             continue; // ready may have come while the lock was left

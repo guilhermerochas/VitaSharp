@@ -79,13 +79,48 @@ public sealed unsafe partial class CpuCore
     /// its ledger starts there and the host time it waited to run counts as lateness.</summary>
     public long LagReadyAt;
 
+    /// <summary>Guest ticks (<see cref="GuestClock.Ticks"/>) where the thread's last wait ended on the console, when the
+    /// wait knows it (0 = now): the deadline of a delay or of a timeout that expired (<see cref="WokeAt"/>), the signal
+    /// of an object that ended the wait (<see cref="SignalledAt"/>). The ledger of the next core holding starts there,
+    /// so the host time from that moment until the thread runs again (its host thread waking late, a host core taken)
+    /// is lateness the clock leaves out, not guest time: on the Vita a 1 ms delay or a 500 µs timeout resumes after 1 ms
+    /// or 500 µs (Dead Space's first mixer round on the phone: DelayThread(1000) 1.0-1.9 ms and WaitSema(500 µs)
+    /// 0.7-1.5 ms of guest time).</summary>
+    private long _lagResumeAt;
+
+    /// <summary>Lateness of the thread's earlier core holdings within the allowance (ticks, 0 to
+    /// <see cref="GuestClock.LagAllowanceTicks"/>): it carries into the next holding, so the allowance is the jitter of
+    /// one thread, not one per holding. A thread that holds its core in many short stretches between waits (a so_loader
+    /// port's sem_wait: PollEventFlag, a 500 µs timed WaitSema, GetProcessTimeLow, over and over) was late by up to
+    /// 1 ms in each of them without the clock ever leaving any of it out.</summary>
+    private long _lagCarry;
+
+    /// <summary>The guest clock as waits measure it when the thread last gave its core away (the earliest a wait that
+    /// followed can end).</summary>
+    private long _lagEndedAt;
+
+    /// <summary>A wait of this thread ended because the object was signalled at <paramref name="signalTicks"/> (guest
+    /// ticks): the thread resumes there on the console.</summary>
+    public void SignalledAt(long signalTicks)
+    {
+        _lagResumeAt = signalTicks;
+    }
+
     private void BeginLagLedger()
     {
         _lagInstructions = 0;
         _lagHostWork = 0;
         long now = GuestClock.WaitTicks;
         long readyAt = LagReadyAt;
+        if (readyAt == 0 && _lagResumeAt != 0)
+        {
+            // never before the thread gave its core away (a reading taken at the clock's floor, right after time was
+            // left out, is a little late: the lateness counted is then a little short, never too long)
+            readyAt = Math.Max(_lagResumeAt, _lagEndedAt);
+        }
+
         LagReadyAt = 0;
+        _lagResumeAt = 0;
         _lagGuestStart = readyAt != 0 && readyAt < now ? Math.Max(readyAt, now - GuestClock.LagBurstTicks) : now;
         Volatile.Write(ref _lagStart, GuestClock.HostNow());
     }
@@ -93,7 +128,15 @@ public sealed unsafe partial class CpuCore
     private void EndLagLedger(long pendingInstructions)
     {
         ReportLag(pendingInstructions);
+        if (Volatile.Read(ref _lagStart) != 0 && GuestClock.LagClockEnabled && InstructionsPerSecond > 0)
+        {
+            // what is left of the lateness (within the allowance, or past a budget that cut the ask) carries over
+            _lagCarry = Math.Clamp(LagRaw(pendingInstructions, InstructionsPerSecond), 0, GuestClock.LagAllowanceTicks);
+        }
+
         Volatile.Write(ref _lagStart, 0);
+        _lagEndedAt = GuestClock.WaitTicks;
+        _lagResumeAt = 0; // set again by the wait that follows, when it knows where it ends
     }
 
     /// <summary>The thread leaves guest code for host work (an HLE call, the end of <see cref="Run"/>).</summary>
@@ -132,15 +175,7 @@ public sealed unsafe partial class CpuCore
             return;
         }
 
-        // guest time since the core was taken, as the waits see it: the time already left out (for this thread or
-        // another one) and the GC pauses are not in it, so a stall never feeds itself (a thread that slept off its
-        // pacing while the clock stood still is not late for it), and threads late over the same stretch ask once
-        long now = GuestClock.HostNow();
-        long since = Volatile.Read(ref _lagHostWorkSince);
-        long hostWork = _lagHostWork + (since != 0 ? now - Math.Max(since, start) : 0);
-        double speed = GuestClock.Speed;
-        long guestTicks = GuestClock.WaitTicks - _lagGuestStart - (speed == 1.0 ? hostWork : (long)(hostWork * speed));
-        long late = LagBeyondAllowance(guestTicks, _lagInstructions + pendingInstructions, rate);
+        long late = LagRaw(pendingInstructions, rate) - GuestClock.LagAllowanceTicks;
         if (late > 0)
         {
             long grown = GuestClock.LeaveOutLag(GuestClock.LagTicks + late, ref _lagBudget, out bool cut);
@@ -154,6 +189,24 @@ public sealed unsafe partial class CpuCore
                 Interlocked.Increment(ref _lagCutAsks);
             }
         }
+    }
+
+    /// <summary>How far the thread is behind its emulated CPU (guest clock ticks, before the allowance; negative =
+    /// ahead): the guest time since it took its core, as the waits see it, without its host work, plus the lateness its
+    /// earlier holdings carried (<see cref="_lagCarry"/>), against the time of its instructions at
+    /// <paramref name="rate"/>.</summary>
+    private long LagRaw(long pendingInstructions, long rate)
+    {
+        // guest time since the core was taken, as the waits see it: the time already left out (for this thread or
+        // another one) and the GC pauses are not in it, so a stall never feeds itself (a thread that slept off its
+        // pacing while the clock stood still is not late for it), and threads late over the same stretch ask once
+        long start = Volatile.Read(ref _lagStart);
+        long now = GuestClock.HostNow();
+        long since = Volatile.Read(ref _lagHostWorkSince);
+        long hostWork = _lagHostWork + (since != 0 ? now - Math.Max(since, start) : 0);
+        double speed = GuestClock.Speed;
+        long guestTicks = GuestClock.WaitTicks - _lagGuestStart - (speed == 1.0 ? hostWork : (long)(hostWork * speed));
+        return LagBeyondAllowance(guestTicks + _lagCarry, _lagInstructions + pendingInstructions, rate) + GuestClock.LagAllowanceTicks;
     }
 
     /// <summary>How far <paramref name="guestTicks"/> on a core are ahead of the emulated time of
