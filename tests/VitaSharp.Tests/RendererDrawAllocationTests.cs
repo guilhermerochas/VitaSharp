@@ -1,0 +1,209 @@
+using System.Runtime.CompilerServices;
+using VitaSharp.Core.Gpu;
+using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
+using VitaSharp.Renderer.Vulkan;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// Steady draws allocate nothing on the GPU worker: the same textured scene drawn frame after frame (after the frames
+/// that built its shaders, pipelines and textures) adds nothing to the "GPU worker DrawCommand" site of the PERF
+/// allocators line. A lambda in a draw-path method that captured its parameter or locals made C# allocate the closure
+/// at the method's entry on every draw (the uniform chunk's frame hold: God of War ~10 KB per frame in gameplay; the
+/// memory texture resolve ~5 KB; the fragment shader lookup ~1.6 KB, 29/11/2026).
+/// </summary>
+[Collection("guest")]
+public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
+{
+    private const int WarmFrames = 12, MeasuredFrames = 30;
+
+    [SoftwareVulkanFact]
+    public void SteadyDrawsAllocateNothingOnTheGpuWorker()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var h = new HleHarness(fx, "draw-alloc");
+        StrongBox<long> drawSite = AllocLedger.Site("GPU worker DrawCommand");
+        var renderer = new VulkanRenderer(FlashScene.Options());
+        try
+        {
+            h.Emu.Gpu.Backend = renderer;
+            var scene = new FlashScene(h);
+            for (int i = 0; i < WarmFrames; i++)
+            {
+                scene.Frame();
+            }
+
+            h.Emu.Gpu.WaitIdle();
+            long before = Interlocked.Read(ref drawSite.Value);
+            for (int i = 0; i < MeasuredFrames; i++)
+            {
+                scene.Frame();
+            }
+
+            h.Emu.Gpu.WaitIdle();
+            long allocated = Interlocked.Read(ref drawSite.Value) - before;
+            Assert.True(allocated == 0, $"{MeasuredFrames} steady frames allocated {allocated} bytes executing their draws");
+            scene.Workload.Terminate();
+        }
+        finally
+        {
+            h.Emu.Gpu.WaitIdle();
+            h.Emu.Gpu.Backend = null;
+            renderer.Dispose();
+        }
+    }
+
+    /// <summary>Draws whose uniform blocks live in the uniform heap: the chunk's frame hold (one per chunk and frame,
+    /// then a check per draw) allocates nothing. Its lambda captured the chunk, so C# made the closure at the method's
+    /// entry: one per draw, held chunk or not.</summary>
+    [SoftwareVulkanFact]
+    public void DrawsWithUniformsInTheHeapAllocateNothing()
+    {
+        long allocated = MeasureSteadyFrames(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false }, rewriteTexture: false,
+            (renderer, before) => Assert.True(renderer.UniformDrawsInHeap > before.UniformDrawsInHeap, $"no draw bound its uniforms in the heap ({renderer.UniformDrawsInHeap} in all)"));
+        Assert.True(allocated == 0, $"{MeasuredFrames} steady frames with heap uniforms allocated {allocated} bytes executing their draws");
+    }
+
+    /// <summary>A texture the guest rewrites every frame (a video picture, a render-to-memory effect): its resolve
+    /// hashes it again and takes its image back from the content cache, allocating nothing. Three allocations per changed
+    /// texture were found here: the resolve's local function for a new image, passed as a delegate (C# allocated the
+    /// captured locals at the method's entry); the content cache's record of the image it keeps (now reused); and the
+    /// decoder-output lookup's LINQ lambda, which captured the parameters (a closure at that method's entry).</summary>
+    [SoftwareVulkanFact]
+    public void ATextureRewrittenEveryFrameAllocatesNothing()
+    {
+        long allocated = MeasureSteadyFrames(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false }, rewriteTexture: true,
+            (renderer, before) => Assert.True(renderer.TexturesHashed - before.TexturesHashed >= MeasuredFrames, $"the rewritten texture was hashed {renderer.TexturesHashed - before.TexturesHashed} times in {MeasuredFrames} frames"));
+        Assert.True(allocated == 0, $"{MeasuredFrames} frames rewriting a texture allocated {allocated} bytes executing their draws");
+    }
+
+    /// <summary>Above native resolution the fragment shader lookup skips the memo and keys every draw: the keyed lookup
+    /// allocates nothing on a cache hit (its render-target reinterpretation lambda captured its locals at the entry).</summary>
+    [SoftwareVulkanFact]
+    public void KeyedFragmentShaderLookupsAboveNativeAllocateNothing()
+    {
+        long allocated = MeasureSteadyFrames(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, ResScale = 2 }, rewriteTexture: false, null);
+        Assert.True(allocated == 0, $"{MeasuredFrames} steady frames at 2x allocated {allocated} bytes executing their draws");
+    }
+
+    /// <summary>The vertex/index cache's eviction (a full cache, every 300 frames) removes the ranges in place: it
+    /// copied the whole cache into a list first (God of War: a KeyValuePair array of a few hundred KB per eviction).</summary>
+    [SoftwareVulkanFact]
+    public void EvictingTheVertexCacheAllocatesNothing()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        var renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false });
+        try
+        {
+            const int Ranges = 2000;
+            for (int i = 0; i < Ranges; i++)
+            {
+                // every other range is in use (kept), the others went unused long ago
+                renderer.AddVolatileRangeForTests(0x81000000u + (uint)i * 0x10000, 0x4000, i % 2 == 0 ? -1000 : 1000);
+            }
+
+            renderer.EvictRanges(force: false);
+            Assert.Equal(Ranges / 2, renderer.CachedRangeCount);
+            for (int i = 0; i < Ranges; i += 2)
+            {
+                renderer.AddVolatileRangeForTests(0x81000000u + (uint)i * 0x10000, 0x4000, -1000);
+            }
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            renderer.EvictRanges(force: true);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(Ranges / 2, renderer.CachedRangeCount);
+            Assert.True(allocated == 0, $"evicting {Ranges / 2} of {Ranges} cached ranges allocated {allocated} bytes");
+        }
+        finally
+        {
+            renderer.Dispose();
+        }
+    }
+
+    private readonly record struct Counters(long UniformDrawsInHeap, long TexturesHashed);
+
+    /// <summary>Bytes the GPU worker allocated executing the draws of <see cref="MeasuredFrames"/> frames after
+    /// <see cref="WarmFrames"/>: each frame draws the surface with a fragment program that has a default uniform buffer
+    /// (its block in the uniform heap), sampling a texture (rewritten with one of two contents each frame when
+    /// <paramref name="rewriteTexture"/>), and a second draw with another texture without uniforms.</summary>
+    private long MeasureSteadyFrames(VulkanRendererOptions options, bool rewriteTexture, Action<VulkanRenderer, Counters>? check)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        using var h = new HleHarness(fx, "draw-alloc-scene");
+        StrongBox<long> drawSite = AllocLedger.Site("GPU worker DrawCommand");
+        var renderer = new VulkanRenderer(options);
+        try
+        {
+            h.Emu.Gpu.Backend = renderer;
+            Gxm gxm = h.Module<Gxm>();
+            var workload = new RendererTextureTests.Workload(h);
+            byte[] gxp = RendererTextureTests.SamplingFragmentGxp();
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(0x64), 4); // a default uniform buffer of 4 words
+            uint uniformProgram = workload.CreateFragmentProgram(gxp, 0);
+            uint texels = h.Alloc(8 * 8 * 4), texture = h.Alloc(16), other = workload.Textures[0];
+            Assert.Equal(0, HleHarness.Call(gxm, "sceGxmTextureInitLinear", texture, texels, 0x0C000000u, 8u, 8u, 1u));
+            void Texels(int frame)
+            {
+                for (uint i = 0; i < 64; i++)
+                {
+                    GuestMemory.Write(texels + i * 4, (frame & 1) == 0 ? 0xFF00FF00u : 0xFFFF00FFu); // marks the page written, as a CPU store does
+                }
+            }
+
+            void Frame(int frame)
+            {
+                if (rewriteTexture)
+                {
+                    Texels(frame);
+                }
+
+                Assert.Equal(0, HleHarness.Call(gxm, "sceGxmBeginScene", workload.Ctx, 0u, workload.Rt, 0u, 0u, 0u, workload.Color, 0u));
+                HleHarness.Invoke(gxm, "sceGxmSetVertexProgram", workload.Ctx, workload.Vp);
+                HleHarness.Invoke(gxm, "sceGxmSetFrontDepthFunc", workload.Ctx, 0x00E00000u); // ALWAYS
+                HleHarness.Invoke(gxm, "sceGxmSetCullMode", workload.Ctx, 0u);
+                Assert.Equal(0, HleHarness.Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, workload.Verts));
+                HleHarness.Invoke(gxm, "sceGxmSetFragmentProgram", workload.Ctx, uniformProgram);
+                Assert.Equal(0, HleHarness.Call(gxm, "sceGxmSetFragmentTexture", workload.Ctx, 3u, texture));
+                Assert.Equal(0, HleHarness.Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, workload.Idx, 3u));
+                HleHarness.Invoke(gxm, "sceGxmSetFragmentProgram", workload.Ctx, workload.Fp);
+                Assert.Equal(0, HleHarness.Call(gxm, "sceGxmSetFragmentTexture", workload.Ctx, 3u, other));
+                Assert.Equal(0, HleHarness.Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, workload.Idx, 3u));
+                Assert.Equal(0, HleHarness.Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+                h.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(workload.Data, FlashScene.W, FlashScene.W, FlashScene.H, DisplayPixelFormat.A8B8G8R8) });
+                if (rewriteTexture)
+                {
+                    h.Emu.Gpu.WaitIdle(); // the next frame's write comes after this frame read the texture, as a game's does
+                }
+            }
+
+            Texels(0);
+            for (int i = 0; i < WarmFrames; i++)
+            {
+                Frame(i);
+            }
+
+            h.Emu.Gpu.WaitIdle();
+            var before = new Counters(renderer.UniformDrawsInHeap, renderer.TexturesHashed);
+            long allocatedBefore = Interlocked.Read(ref drawSite.Value);
+            for (int i = 0; i < MeasuredFrames; i++)
+            {
+                Frame(WarmFrames + i);
+            }
+
+            h.Emu.Gpu.WaitIdle();
+            long allocated = Interlocked.Read(ref drawSite.Value) - allocatedBefore;
+            check?.Invoke(renderer, before);
+            workload.Terminate();
+            return allocated;
+        }
+        finally
+        {
+            h.Emu.Gpu.WaitIdle();
+            h.Emu.Gpu.Backend = null;
+            renderer.Dispose();
+        }
+    }
+}

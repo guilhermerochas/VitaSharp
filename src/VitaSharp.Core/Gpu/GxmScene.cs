@@ -267,6 +267,9 @@ public sealed class SceneGate
     /// earlier scene's the worker has not passed yet); null: none.</summary>
     public DisplayHold? Hold;
 
+    /// <summary>The use of <see cref="Hold"/> the scene is queued behind (holds are reused: <see cref="DisplayHold.Passed"/>).</summary>
+    public int HoldGeneration;
+
     /// <summary>With <see cref="Hold"/>: the draws submitted into this scene, snapshot at its kick (guest thread only).</summary>
     public List<DrawCommand>? HeldDraws;
 

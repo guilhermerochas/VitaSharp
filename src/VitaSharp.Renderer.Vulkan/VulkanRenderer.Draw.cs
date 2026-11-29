@@ -609,6 +609,11 @@ public sealed unsafe partial class VulkanRenderer
         return found;
     }
 
+    /// <summary>The hints with the render-target reinterpretation. A separate method: a lambda in the caller captured its
+    /// locals, and C# allocates such a closure at the method's entry, on every draw's cache lookup.</summary>
+    private static Func<DrawCommand, uint, ShaderHints> WithRtReinterpretHints(Func<DrawCommand, uint, ShaderHints> plain, uint[] rtBits) =>
+        (dd, cf) => WithRtReinterpret(plain(dd, cf), rtBits);
+
     private FsEntry GetFragmentShaderKeyed(DrawCommand d, GxmFragmentProgram gxmFragmentProgram, uint colorFormat, bool fetchInput, bool tileWord1, bool fetchSingle,
         bool floatBits = false)
     {
@@ -632,8 +637,7 @@ public sealed unsafe partial class VulkanRenderer
         };
         if (rtBits != null)
         {
-            Func<DrawCommand, uint, ShaderHints> plain = hints;
-            hints = (dd, cf) => WithRtReinterpret(plain(dd, cf), rtBits);
+            hints = WithRtReinterpretHints(hints, rtBits);
         }
         ModuleEntry moduleEntry = GetModule(gxmFragmentProgram.Info.Program, hk, hints, d, colorFormat);
         fsEntry = new FsEntry { Module = moduleEntry.Module, Gen = moduleEntry.Gen, Failed = moduleEntry.Module.Handle == 0 || moduleEntry.Gen == null, ProgramHash = gxmFragmentProgram.Info.Program.Hash, HintKey = hk };

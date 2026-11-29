@@ -115,14 +115,22 @@ public sealed unsafe class MediaPlayer : MediaPlayerBase
         return index;
     }
 
+    /// <summary>"PERF allocators" site of the decoder threads (they are no guest thread, so their garbage was "not
+    /// attributed").</summary>
+    private static readonly System.Runtime.CompilerServices.StrongBox<long> s_allocations = Util.AllocLedger.Site("AvPlayer decoder");
+
     private void DecodeLoop()
     {
         AVPacket* pkt = ffmpeg.av_packet_alloc();
         AVFrame* frame = ffmpeg.av_frame_alloc();
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
         try
         {
             while (!StopRequested)
             {
+                long allocatedNow = GC.GetAllocatedBytesForCurrentThread();
+                Util.AllocLedger.Add(s_allocations, allocatedNow - allocated);
+                allocated = allocatedNow;
                 lock (SyncRoot)
                 {
                     while (!StopRequested && SeekRequestUs < 0 && (DemuxDone || (HasVideo ? VideoQueue.Count >= MaxVideoFrames : AudioQueue.Count >= MaxAudioChunks)
