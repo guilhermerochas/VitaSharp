@@ -84,6 +84,10 @@ public sealed class VulkanRendererOptions
     public string? ShotPath;
     /// <summary>Internal resolution scale of render targets (0.5, 0.75; per game on Android): 0 = VITASHARP_RES_SCALE, else native (VulkanRenderer.ResScale.cs).</summary>
     public float ResScale;
+    /// <summary>Megabytes: the storage-buffer range the CDRAM mirror may be bound with when it is below the device's
+    /// maxStorageBufferRange (tests: a device that declares the Vulkan minimum of 128 MB); 0 = the device's limit.
+    /// <see cref="EnvVars.GpuMaxStorageRange"/> lowers it further (VulkanRenderer.Mapped.cs, MappedWindow.cs).</summary>
+    public ulong MaxStorageRangeMb;
     /// <summary>MSAA scenes: "native" (real multisampling), "ss" (2x supersampling) or "off"; null = VITASHARP_MSAA, else
     /// native (VulkanRenderer.MsaaNative.cs). The F3 hotkey sets it and replaces the renderer.</summary>
     public string? Msaa;
