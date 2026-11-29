@@ -106,7 +106,8 @@ public sealed unsafe partial class VulkanRenderer
     // InspectBudgetMs per frame inline, the rest on a background thread. Deferring them to the GPU thread's idle time
     // instead still cost hitches: one large decode there delays the next frame's commands.
     private const double InspectBudgetMs = 1.5;
-    private readonly HashSet<ulong> _inspected = new();
+    private const int MaxInspectedContents = 1 << 14;
+    private HashSet<ulong>? _inspected; // sized once, on the first inspection: a video never grows it
     private readonly System.Collections.Concurrent.ConcurrentQueue<(GxmTextureDesc D, TexFormatInfo Info, uint W, uint H, ulong Hash, uint Addr, int Len)> _inspectQueue = new();
     private readonly SemaphoreSlim _inspectSignal = new(0);
     private Thread? _inspectWorker;
@@ -121,6 +122,13 @@ public sealed unsafe partial class VulkanRenderer
         {
             _inspectFrame = FrameCount;
             _inspectFrameTicks = 0;
+        }
+        _inspected ??= new HashSet<ulong>(MaxInspectedContents);
+        if (_inspected.Count >= MaxInspectedContents)
+        {
+            // a video uploads new contents every frame: forget the old keys instead of growing for the whole run (an
+            // old content seen again is inspected once more, which only costs time)
+            _inspected.Clear();
         }
         if (!_inspected.Add(InspectKey(gxmTextureDesc, w, h, hash)))
         {
@@ -257,59 +265,74 @@ public sealed unsafe partial class VulkanRenderer
             return texels;
         }
 
-        byte[] data;
-        using (texels)
-        {
-            data = texels.ToArray();
-        }
-
         if (info.Compressed && info.Convert == TexConvert.None)
         {
+            byte[] blocks;
+            using (texels)
+            {
+                blocks = texels.ToArray();
+            }
+
             return GxmFormats.BaseOf(gxmTextureDesc.Format) switch
             {
-                TexBase.UBC1 => BcDecode.Bc1(data, w, h),
-                TexBase.UBC2 => BcDecode.Bc2(data, w, h),
-                TexBase.UBC3 => BcDecode.Bc3(data, w, h),
+                TexBase.UBC1 => BcDecode.Bc1(blocks, w, h),
+                TexBase.UBC2 => BcDecode.Bc2(blocks, w, h),
+                TexBase.UBC3 => BcDecode.Bc3(blocks, w, h),
                 _ => default,
             };
         }
-        return Wrap(info.Format switch
+        if (info.Format is Format.Astc4x4UnormBlock or Format.Astc4x4SrgbBlock)
         {
-            Format.R8G8B8A8Unorm or Format.R8G8B8A8Srgb => data,
-            Format.R8Unorm => Expand(data, w * h, 1, (s, i) => (s[i], s[i], s[i], (byte)255)),
-            Format.R8G8Unorm => Expand(data, w * h, 2, (s, i) => (s[i], s[i + 1], (byte)0, (byte)255)),
-            Format.R16Sfloat => Expand(data, w * h, 2, (s, i) =>
+            byte[] blocks;
+            using (texels)
             {
-                byte v = ToByte((float)BitConverter.ToHalf(s, i));
-                return (v, v, v, (byte)255);
-            }),
-            Format.R16G16B16A16Sfloat => Expand(data, w * h, 8, (s, i) => (ToByte((float)BitConverter.ToHalf(s, i)), ToByte((float)BitConverter.ToHalf(s, i + 2)), ToByte((float)BitConverter.ToHalf(s, i + 4)), ToByte((float)BitConverter.ToHalf(s, i + 6)))),
-            Format.R32Sfloat => Expand(data, w * h, 4, (s, i) =>
-            {
-                byte v = ToByte(BitConverter.ToSingle(s, i));
-                return (v, v, v, (byte)255);
-            }),
-            Format.R5G6B5UnormPack16 => Expand(data, w * h, 2, (s, i) =>
-            {
-                int v = s[i] | s[i + 1] << 8;
-                return ((byte)((v >> 11) * 255 / 31), (byte)(((v >> 5) & 63) * 255 / 63), (byte)((v & 31) * 255 / 31), (byte)255);
-            }),
-            Format.R4G4B4A4UnormPack16 => Expand(data, w * h, 2, (s, i) =>
-            {
-                int v = s[i] | s[i + 1] << 8;
-                return ((byte)((v >> 12) * 17), (byte)(((v >> 8) & 15) * 17), (byte)(((v >> 4) & 15) * 17), (byte)((v & 15) * 17));
-            }),
-            Format.A1R5G5B5UnormPack16 => Expand(data, w * h, 2, (s, i) =>
-            {
-                int v = s[i] | s[i + 1] << 8;
-                return ((byte)(((v >> 10) & 31) * 255 / 31), (byte)(((v >> 5) & 31) * 255 / 31), (byte)((v & 31) * 255 / 31), (byte)((v >> 15) * 255));
-            }),
-            Format.R8G8B8A8SNorm => Expand(data, w * h, 4, (s, i) => ((byte)(s[i] + 128), (byte)(s[i + 1] + 128), (byte)(s[i + 2] + 128), (byte)255)),
-            Format.Astc4x4UnormBlock or Format.Astc4x4SrgbBlock => AstcToRgba(data, w, h),
-            _ => null,
-        });
+                blocks = texels.ToArray();
+            }
 
-        static Texels Wrap(byte[]? a) => a == null ? default : Texels.Wrap(a);
+            return Texels.Wrap(AstcToRgba(blocks, w, h));
+        }
+
+        // Every other format is expanded from the pooled decode into a pooled RGBA8 buffer: a test run inspects each
+        // new upload, and a video's planes (8-bit luma/chroma) are new every frame (God of War II's Bink cutscene
+        // allocated ~2.5 MB a frame through the copies this replaced).
+        using (texels)
+        {
+            ReadOnlySpan<byte> data = texels.Span;
+            uint count = w * h;
+            return info.Format switch
+            {
+                Format.R8Unorm => Expand(data, count, 1, static (s, i) => (s[i], s[i], s[i], (byte)255)),
+                Format.R8G8Unorm => Expand(data, count, 2, static (s, i) => (s[i], s[i + 1], (byte)0, (byte)255)),
+                Format.R16Sfloat => Expand(data, count, 2, static (s, i) =>
+                {
+                    byte v = ToByte((float)BitConverter.ToHalf(s.Slice(i, 2)));
+                    return (v, v, v, (byte)255);
+                }),
+                Format.R16G16B16A16Sfloat => Expand(data, count, 8, static (s, i) => (ToByte((float)BitConverter.ToHalf(s.Slice(i, 2))), ToByte((float)BitConverter.ToHalf(s.Slice(i + 2, 2))), ToByte((float)BitConverter.ToHalf(s.Slice(i + 4, 2))), ToByte((float)BitConverter.ToHalf(s.Slice(i + 6, 2))))),
+                Format.R32Sfloat => Expand(data, count, 4, static (s, i) =>
+                {
+                    byte v = ToByte(BitConverter.ToSingle(s.Slice(i, 4)));
+                    return (v, v, v, (byte)255);
+                }),
+                Format.R5G6B5UnormPack16 => Expand(data, count, 2, static (s, i) =>
+                {
+                    int v = s[i] | s[i + 1] << 8;
+                    return ((byte)((v >> 11) * 255 / 31), (byte)(((v >> 5) & 63) * 255 / 63), (byte)((v & 31) * 255 / 31), (byte)255);
+                }),
+                Format.R4G4B4A4UnormPack16 => Expand(data, count, 2, static (s, i) =>
+                {
+                    int v = s[i] | s[i + 1] << 8;
+                    return ((byte)((v >> 12) * 17), (byte)(((v >> 8) & 15) * 17), (byte)(((v >> 4) & 15) * 17), (byte)((v & 15) * 17));
+                }),
+                Format.A1R5G5B5UnormPack16 => Expand(data, count, 2, static (s, i) =>
+                {
+                    int v = s[i] | s[i + 1] << 8;
+                    return ((byte)(((v >> 10) & 31) * 255 / 31), (byte)(((v >> 5) & 31) * 255 / 31), (byte)((v & 31) * 255 / 31), (byte)((v >> 15) * 255));
+                }),
+                Format.R8G8B8A8SNorm => Expand(data, count, 4, static (s, i) => ((byte)(s[i] + 128), (byte)(s[i + 1] + 128), (byte)(s[i + 2] + 128), (byte)255)),
+                _ => default,
+            };
+        }
     }
 
     /// <summary>
@@ -383,16 +406,21 @@ public sealed unsafe partial class VulkanRenderer
         return rgba;
     }
 
-    private static byte[] Expand(byte[] src, uint count, int bpp, Func<byte[], int, (byte, byte, byte, byte)> f)
+    /// <summary>Reads one source texel at a byte offset as RGBA8.</summary>
+    private delegate (byte R, byte G, byte B, byte A) TexelReader(ReadOnlySpan<byte> src, int offset);
+
+    /// <summary>RGBA8 expansion of <paramref name="count"/> texels of <paramref name="bpp"/> bytes into a pooled buffer.</summary>
+    private static Texels Expand(ReadOnlySpan<byte> src, uint count, int bpp, TexelReader read)
     {
-        byte[] dst = new byte[count * 4];
+        Texels dst = Texels.Rent(count * 4L);
+        Span<byte> output = dst.Span;
         for (int i = 0; i < count && (i + 1) * bpp <= src.Length; i++)
         {
-            (byte r, byte g, byte b, byte a) = f(src, i * bpp);
-            dst[i * 4] = r;
-            dst[i * 4 + 1] = g;
-            dst[i * 4 + 2] = b;
-            dst[i * 4 + 3] = a;
+            (byte r, byte g, byte b, byte a) = read(src, i * bpp);
+            output[i * 4] = r;
+            output[i * 4 + 1] = g;
+            output[i * 4 + 2] = b;
+            output[i * 4 + 3] = a;
         }
         return dst;
     }

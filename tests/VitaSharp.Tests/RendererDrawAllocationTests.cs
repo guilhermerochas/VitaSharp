@@ -79,6 +79,30 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
         Assert.True(allocated == 0, $"{MeasuredFrames} frames rewriting a texture allocated {allocated} bytes executing their draws");
     }
 
+    /// <summary>A test run (<c>--dump-frames</c>) inspects every new texture content; a video's 8-bit planes are new every
+    /// frame. God of War II's Bink cutscene allocated ~2.5 MB a frame on the GPU worker in test runs: the inspection
+    /// copied each plane out of its pooled decode and expanded it into a new RGBA8 array. Both buffers are pooled now, and
+    /// the set of inspected contents stops growing.</summary>
+    [SoftwareVulkanFact]
+    public void InspectingAVideoPlaneEveryFrameAllocatesNothing()
+    {
+        long allocated = MeasureSteadyFrames(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, InspectTextures = true }, rewriteTexture: true,
+            (renderer, before) => Assert.True(renderer.TexturesInspected - before.TexturesInspected >= MeasuredFrames, $"the plane was inspected {renderer.TexturesInspected - before.TexturesInspected} times in {MeasuredFrames} frames"),
+            new TextureUnderTest(0x00005000u, 16, true)); // U8_1RRR 16x16
+        Assert.True(allocated == 0, $"{MeasuredFrames} frames inspecting a new 8-bit plane allocated {allocated} bytes executing their draws");
+    }
+
+    /// <summary>The player's side of the same video: an 8-bit plane with new contents every frame, without the test
+    /// inspection, allocates nothing on the GPU worker.</summary>
+    [SoftwareVulkanFact]
+    public void AVideoPlaneWithNewContentsEveryFrameAllocatesNothing()
+    {
+        long allocated = MeasureSteadyFrames(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false }, rewriteTexture: true,
+            (renderer, before) => Assert.True(renderer.TexturesHashed - before.TexturesHashed >= MeasuredFrames, $"the plane was hashed {renderer.TexturesHashed - before.TexturesHashed} times in {MeasuredFrames} frames"),
+            new TextureUnderTest(0x00005000u, 16, true));
+        Assert.True(allocated == 0, $"{MeasuredFrames} frames uploading a new 8-bit plane allocated {allocated} bytes executing their draws");
+    }
+
     /// <summary>Above native resolution the fragment shader lookup skips the memo and keys every draw: the keyed lookup
     /// allocates nothing on a cache hit (its render-target reinterpretation lambda captured its locals at the entry).</summary>
     [SoftwareVulkanFact]
@@ -123,14 +147,19 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
         }
     }
 
-    private readonly record struct Counters(long UniformDrawsInHeap, long TexturesHashed);
+    private readonly record struct Counters(long UniformDrawsInHeap, long TexturesHashed, long TexturesInspected = 0);
+
+    /// <summary>The rewritten texture: its GXM format, side (256 bytes of texels in all) and whether every frame writes
+    /// contents never seen before (a video plane) instead of alternating two.</summary>
+    private readonly record struct TextureUnderTest(uint Format, uint Side, bool NewContentEveryFrame);
 
     /// <summary>Bytes the GPU worker allocated executing the draws of <see cref="MeasuredFrames"/> frames after
     /// <see cref="WarmFrames"/>: each frame draws the surface with a fragment program that has a default uniform buffer
     /// (its block in the uniform heap), sampling a texture (rewritten with one of two contents each frame when
     /// <paramref name="rewriteTexture"/>), and a second draw with another texture without uniforms.</summary>
-    private long MeasureSteadyFrames(VulkanRendererOptions options, bool rewriteTexture, Action<VulkanRenderer, Counters>? check)
+    private long MeasureSteadyFrames(VulkanRendererOptions options, bool rewriteTexture, Action<VulkanRenderer, Counters>? check, TextureUnderTest? texture = null)
     {
+        TextureUnderTest sampled = texture ?? new TextureUnderTest(0x0C000000u, 8, false);
         using IDisposable driver = SoftwareVulkan.Use();
         using var h = new HleHarness(fx, "draw-alloc-scene");
         StrongBox<long> drawSite = AllocLedger.Site("GPU worker DrawCommand");
@@ -144,12 +173,13 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
             System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(0x64), 4); // a default uniform buffer of 4 words
             uint uniformProgram = workload.CreateFragmentProgram(gxp, 0);
             uint texels = h.Alloc(8 * 8 * 4), texture = h.Alloc(16), other = workload.Textures[0];
-            Assert.Equal(0, HleHarness.Call(gxm, "sceGxmTextureInitLinear", texture, texels, 0x0C000000u, 8u, 8u, 1u));
+            Assert.Equal(0, HleHarness.Call(gxm, "sceGxmTextureInitLinear", texture, texels, sampled.Format, sampled.Side, sampled.Side, 1u));
             void Texels(int frame)
             {
                 for (uint i = 0; i < 64; i++)
                 {
-                    GuestMemory.Write(texels + i * 4, (frame & 1) == 0 ? 0xFF00FF00u : 0xFFFF00FFu); // marks the page written, as a CPU store does
+                    uint word = sampled.NewContentEveryFrame ? (uint)frame * 0x9E3779B1u ^ i * 0x85EBCA6Bu : (frame & 1) == 0 ? 0xFF00FF00u : 0xFFFF00FFu;
+                    GuestMemory.Write(texels + i * 4, word); // marks the page written, as a CPU store does
                 }
             }
 
@@ -186,7 +216,7 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
             }
 
             h.Emu.Gpu.WaitIdle();
-            var before = new Counters(renderer.UniformDrawsInHeap, renderer.TexturesHashed);
+            var before = new Counters(renderer.UniformDrawsInHeap, renderer.TexturesHashed, renderer.TexturesInspected);
             long allocatedBefore = Interlocked.Read(ref drawSite.Value);
             for (int i = 0; i < MeasuredFrames; i++)
             {
