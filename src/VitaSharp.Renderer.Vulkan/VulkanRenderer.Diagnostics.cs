@@ -413,6 +413,10 @@ public sealed unsafe partial class VulkanRenderer
     {
         var sb = new StringBuilder();
         sb.Append($"renderer: present #{_presentCount}, GPU frames {FrameCount}, frame slot {_frameIndex}, in scene {_inScene}, rt 0x{_renderTarget?.Address ?? 0:X8}, draws this frame {_drawSerial}, device lost {_deviceLost}, shader jobs in flight {_inflight.Count}");
+        if (_mirror.Handle != 0)
+        {
+            sb.Append($"\n  mapped binding: limit {_mappedRangeLimit >> 20} MB, mirror {MirrorBytes >> 20} MB, largest bound {_mappedRangeBoundMax >> 20} MB, windows {_mappedWindowBinds}, ranges too far apart {_mappedWindowMisses}");
+        }
         for (int i = 0; i < _frames.Length; i++)
         {
             Frame f = _frames[i];
@@ -459,6 +463,12 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>Bytes copied into upload memory (rings, overflow buffers, vertex cache) so far.</summary>
     internal long UploadedBytes => _uploadBytes;
+
+    /// <summary>Draws whose uniform blocks were bound in place in the uniform heap so far (tests).</summary>
+    internal long UniformDrawsInHeap => _statUniformInHeap;
+
+    /// <summary>Guest-memory textures whose bytes were hashed again (written since their last check) so far (tests).</summary>
+    internal long TexturesHashed => _texHashed;
 
     /// <summary>
     /// GPU worker, after VK_ERROR_DEVICE_LOST: true when the device is lost, so the caller records nothing. A lost

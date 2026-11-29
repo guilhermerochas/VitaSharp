@@ -504,6 +504,13 @@ public static class SessionReport
             yield return ubs;
         }
 
+        // registered shader programs: a parse copies the program and builds its descriptors (managed garbage); one found
+        // already parsed at another address costs only its record
+        yield return $"PERF gxm programs: {VitaSharp.Core.Gxm.GxmProgramInfo.ParsedCount} parsed, {VitaSharp.Core.Gxm.GxmProgramInfo.ReusedCount} registered again at another address (parse shared)";
+        // scenes into a buffer still displayed: the worker waits for its release, and draws kicked meanwhile read a copy
+        // of their geometry; both reuse their objects (a count that keeps growing means something allocates per scene)
+        yield return $"PERF held scenes: {VitaSharp.Core.Gpu.GeometrySnapshot.Taken / (double)frames:F2} geometry snapshots/frame ({VitaSharp.Core.Gpu.GeometrySnapshot.CopiedBytes / 1024.0 / frames:F0} KB/frame copied), {VitaSharp.Core.Gpu.GeometrySnapshot.Made} snapshot objects and {VitaSharp.Core.Hle.Modules.Gxm.DisplayWaitsMade} display waits made in all (reused once passed)";
+
         yield return "PERF delays (per frame: 0 / <=100us / <=1ms / <=5ms / longer; host sleeps, asked and late on average):" + string.Concat(VitaSharp.Core.Kernel.Wait.Delays.OrderByDescending(kv => kv.Value.Sum()).Take(8).Select(kv => $" {kv.Key} {kv.Value[0] / (double)frames:F1}/{kv.Value[1] / (double)frames:F1}/{kv.Value[2] / (double)frames:F1}/{kv.Value[3] / (double)frames:F1}/{kv.Value[4] / (double)frames:F1} slept {kv.Value[5] / (double)frames:F1} (asked {kv.Value[6] / Math.Max(1.0, kv.Value[5]):F0} us, late {kv.Value[7] / Math.Max(1.0, kv.Value[5]):F0} us);"));
         yield return $"PERF sched: core acquires that waited {VitaSharp.Core.Kernel.Scheduler.AcquireBlocked / (double)frames:F1}/frame, re-waits after a wake without a core {VitaSharp.Core.Kernel.Scheduler.AcquireRewaits / (double)frames:F1}/frame; blocking syscall host waits {VitaSharp.Core.Kernel.Wait.BlockingWaits / (double)frames:F1}/frame, wake-up latencies {VitaSharp.Core.Kernel.Wait.Latencies / (double)frames:F1}/frame; calls that waited for their waker {VitaSharp.Core.Kernel.GuestThread.WakerWaits / (double)frames:F1}/frame ({VitaSharp.Core.Kernel.GuestThread.WakerWaitTimeouts} hit the limit)";
         yield return HostTimeoutTimer.PerfLine(frames);
@@ -515,6 +522,7 @@ public static class SessionReport
         }
 
         yield return VitaSharp.Core.Cpu.BlockCache.HeapLine();
+        yield return FirstChanceExceptions.Line(frames);
         yield return $"PERF allocated {GC.GetTotalAllocatedBytes() / 1048576.0:F0} MB total ({GC.GetTotalAllocatedBytes() / 1024.0 / frames:F0} KB/frame), GC gen0 {GC.CollectionCount(0)} gen1 {GC.CollectionCount(1)} gen2 {GC.CollectionCount(2)}, pause {gcInfo.PauseTimePercentage:F1}%, heap {gcInfo.HeapSizeBytes / 1048576.0:F0} MB, working set {Environment.WorkingSet / 1048576.0:F0} MB; {GcDetail()}";
     }
 

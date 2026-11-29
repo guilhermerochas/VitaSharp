@@ -9,8 +9,10 @@ namespace VitaSharp.Tests;
 /// The geometry copy of a held scene's draws at its kick (GeometrySnapshot.Take, sceGxmEndScene when the worker waits
 /// for a display release): what it allocates does not grow with the scene. Two new lists sized for the draws per
 /// kicked scene were Dead Space's largest allocation in gameplay (sceGxmEndScene ~6.5 KB per frame on the PERF
-/// allocators line); the lists are now the guest thread's and the range arrays come from the pool, given back with the
-/// copy. What is left is the snapshot object itself. The copy still serves the ranges it holds and nothing else.
+/// allocators line); the lists are now the guest thread's, and the snapshot with its arrays is reused once its draws
+/// ran (it used ArrayPool.Shared and a new snapshot object per kick: God of War's trace showed new arrays from the
+/// pool's Rent, rented on the guest thread and returned on the GPU worker). The copy still serves the ranges it holds
+/// and nothing else.
 /// </summary>
 [Collection("guest")]
 public sealed class GeometrySnapshotAllocationTests(GuestMemoryFixture fixture) : IDisposable
@@ -61,11 +63,13 @@ public sealed class GeometrySnapshotAllocationTests(GuestMemoryFixture fixture) 
         return draws;
     }
 
-    private static long TakeAndRelease(List<DrawCommand> draws, out GeometrySnapshot? snapshot)
+    /// <summary>Takes a snapshot of <paramref name="draws"/> (the bytes it allocated), its range count, and releases it.</summary>
+    private static long TakeAndRelease(List<DrawCommand> draws, out int ranges)
     {
         long before = GC.GetAllocatedBytesForCurrentThread();
-        snapshot = GeometrySnapshot.Take(draws);
+        var snapshot = GeometrySnapshot.Take(draws);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        ranges = snapshot?.RangeCount ?? 0;
         foreach (DrawCommand draw in draws)
         {
             draw.Geometry = null;
@@ -76,18 +80,56 @@ public sealed class GeometrySnapshotAllocationTests(GuestMemoryFixture fixture) 
     }
 
     [Fact]
-    public void AKickedSceneAllocatesOnlyItsSnapshotWhateverItsSize()
+    public void AKickedSceneAllocatesNothingWhateverItsSize()
     {
         List<DrawCommand> small = Draws(4);
         List<DrawCommand> large = Draws(200);
         TakeAndRelease(large, out _); // warm-up: the thread's lists grow to the largest scene once, and the pool
         TakeAndRelease(small, out _); // has arrays of both sizes
-        long smallBytes = TakeAndRelease(small, out GeometrySnapshot? smallSnapshot);
-        long largeBytes = TakeAndRelease(large, out GeometrySnapshot? largeSnapshot);
-        Assert.Equal(4, smallSnapshot!.RangeCount); // a draw's indices and vertices merge into one range
-        Assert.Equal(200, largeSnapshot!.RangeCount);
-        Assert.Equal(smallBytes, largeBytes); // nothing sized by the scene
-        Assert.InRange(largeBytes, 1, 128); // the snapshot object
+        long smallBytes = TakeAndRelease(small, out int smallRanges);
+        long largeBytes = TakeAndRelease(large, out int largeRanges);
+        Assert.Equal(4, smallRanges); // a draw's indices and vertices merge into one range
+        Assert.Equal(200, largeRanges);
+        Assert.Equal(0, smallBytes);
+        Assert.Equal(0, largeBytes);
+    }
+
+    /// <summary>As in the emulator: the guest thread takes the snapshot at the kick and the GPU worker releases it once
+    /// the draws ran. A steady stream of held scenes allocates nothing on the guest thread (no new snapshot, no new arrays).</summary>
+    [Fact]
+    public void SnapshotsReleasedOnAnotherThreadAreReused()
+    {
+        List<DrawCommand> draws = Draws(16);
+        void ReleaseOnWorker(GeometrySnapshot snapshot)
+        {
+            var worker = new Thread(() =>
+            {
+                foreach (DrawCommand draw in draws)
+                {
+                    draw.Geometry = null;
+                    snapshot.Release();
+                }
+            });
+            worker.Start();
+            worker.Join();
+        }
+
+        for (int i = 0; i < 4; i++)
+        {
+            ReleaseOnWorker(GeometrySnapshot.Take(draws)!);
+        }
+
+        long allocated = 0, made = GeometrySnapshot.Made;
+        for (int i = 0; i < 50; i++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            GeometrySnapshot snapshot = GeometrySnapshot.Take(draws)!;
+            allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+            ReleaseOnWorker(snapshot);
+        }
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(made, GeometrySnapshot.Made); // the PERF held scenes line's count
     }
 
     /// <summary>The pooled range arrays are longer than the ranges: a read past the last range, between two ranges or

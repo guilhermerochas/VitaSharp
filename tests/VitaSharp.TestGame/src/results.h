@@ -35,6 +35,12 @@ void result_add(const char *area, const char *check, ResultStatus status, const 
 void result_check(const char *area, const char *check, bool condition, const char *valueFormat, ...)
     __attribute__((format(printf, 4, 5)));
 
+/* A check with a contract and a host-dependent bound (how late a delay or a wake-up is on a busy host): FAIL when the
+ * contract does not hold, OK when the bound holds too, SKIP with the value when only the bound was missed (the result
+ * depends on the machine's load, as the perf scene's frame rate does, and never fails the run). */
+void result_timing(const char *area, const char *check, bool contract, bool withinBound, const char *valueFormat, ...)
+    __attribute__((format(printf, 5, 6)));
+
 /* Removes the entries of one area (before it runs again). */
 void results_clear_area(const char *area);
 

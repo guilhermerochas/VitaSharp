@@ -513,7 +513,9 @@ void test_video_run(void)
     results_clear_area(AREA);
     app_show_progress("Video", "sceAvPlayer: movie to its end, then skipped");
     int moduleResult = sceSysmoduleLoadModule(SCE_SYSMODULE_AVPLAYER);
-    result_check(AREA, "load_module", moduleResult >= 0, "0x%08X", (unsigned int)moduleResult);
+    int loaded = sceSysmoduleIsLoaded(SCE_SYSMODULE_AVPLAYER);
+    result_check(AREA, "load_module", moduleResult >= 0 && loaded == SCE_SYSMODULE_LOADED, "0x%08X, is loaded 0x%08X",
+                 (unsigned int)moduleResult, (unsigned int)loaded);
     if (moduleResult < 0)
     {
         return;

@@ -135,6 +135,7 @@ public sealed unsafe partial class VulkanRenderer
                 }
                 WriteHeader(data, s, PrepareMapped(addr, s.DeclaredBytes, writes));
             }
+            _mappedRangeBoundMax = Math.Max(_mappedRangeBoundMax, MirrorBytes);
             return new DescriptorBufferInfo(_mirror, 0, MirrorBytes);
         }
 
@@ -145,13 +146,34 @@ public sealed unsafe partial class VulkanRenderer
     private const uint NullSlot = uint.MaxValue;
     private ulong _mappedRangeLimit = ulong.MaxValue;
     private ulong _mappedRangeAlignment = 1;
+    private long _mappedWindowBinds;
+    private long _mappedWindowMisses;
+    private ulong _mappedRangeBoundMax;
+
+    /// <summary>The storage-buffer range the mapped binding may use (the device's maxStorageBufferRange, lowered by
+    /// <see cref="VulkanRendererOptions.MaxStorageRangeMb"/> and <see cref="EnvVars.GpuMaxStorageRange"/>).</summary>
+    internal ulong MappedRangeLimit => _mappedRangeLimit;
+
+    /// <summary>The largest range a stage's mapped binding was bound with (never above <see cref="MappedRangeLimit"/>:
+    /// VUID-VkWriteDescriptorSet-descriptorType-00333).</summary>
+    internal ulong MappedRangeBoundMax => _mappedRangeBoundMax;
+
+    /// <summary>Stages bound through a window of the mirror, and those whose ranges did not fit one window (copied
+    /// into the scratch area).</summary>
+    internal (long Windows, long Misses) MappedWindowCounts => (_mappedWindowBinds, _mappedWindowMisses);
 
     /// <summary>Reads the device's storage-buffer limits for the mirror binding; <see cref="EnvVars.GpuMaxStorageRange"/>
-    /// lowers the range (MB) to exercise the windowed binding on drivers that allow the whole mirror.</summary>
+    /// and <see cref="VulkanRendererOptions.MaxStorageRangeMb"/> lower the range (MB) to exercise the windowed binding
+    /// on drivers that allow the whole mirror.</summary>
     private void InitMappedRangeLimit()
     {
         _mappedRangeLimit = _core.Properties.Limits.MaxStorageBufferRange;
         _mappedRangeAlignment = Math.Max(1, _core.Properties.Limits.MinStorageBufferOffsetAlignment);
+        if (_options.MaxStorageRangeMb > 0)
+        {
+            _mappedRangeLimit = Math.Min(_mappedRangeLimit, _options.MaxStorageRangeMb << 20);
+        }
+
         if (ulong.TryParse(Environment.GetEnvironmentVariable(EnvVars.GpuMaxStorageRange), out ulong megabytes) && megabytes > 0)
         {
             _mappedRangeLimit = Math.Min(_mappedRangeLimit, megabytes << 20);
@@ -193,8 +215,10 @@ public sealed unsafe partial class VulkanRenderer
             spans[spanCount++] = new MappedWindow.Span(offsets[i], offsets[i] + (ulong)Math.Max(4, s.DeclaredBytes));
         }
 
+        _mappedWindowBinds++;
         if (!MappedWindow.TryPlace(spans[..spanCount], MirrorBytes, _mappedRangeLimit, _mappedRangeAlignment, out ulong windowBase, out ulong windowRange))
         {
+            _mappedWindowMisses++;
             if (writes)
             {
                 Log.WarnOnce("mapped-window-store", "[gpu] a program stores through mapped slots too far apart for one storage-buffer window: later draws do not see what it wrote");
@@ -218,6 +242,7 @@ public sealed unsafe partial class VulkanRenderer
                 WriteHeader(data, slots[i], offsets[i] == NullSlot ? (uint)windowRange : (uint)(offsets[i] - windowBase));
             }
         }
+        _mappedRangeBoundMax = Math.Max(_mappedRangeBoundMax, windowRange);
         return new DescriptorBufferInfo(_mirror, windowBase, windowRange);
     }
 

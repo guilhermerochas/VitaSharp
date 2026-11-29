@@ -221,11 +221,13 @@ public sealed unsafe partial class VulkanRenderer
         _smallCache.Clear();
     }
 
-    /// <summary>Frees ranges unused for 300 frames (all unused ones this frame when <paramref name="force"/>).</summary>
-    private void EvictRanges(bool force)
+    /// <summary>Frees ranges unused for 300 frames (all unused ones this frame when <paramref name="force"/>). Removes
+    /// while it enumerates (a Dictionary allows Remove during enumeration): a copy of the cache (ToList) was a few
+    /// hundred KB per full cache on the GPU worker.</summary>
+    internal void EvictRanges(bool force)
     {
         _rangeSweepFrame = FrameCount;
-        foreach (((uint Addr, uint Length, int Space) k, CachedRange? cachedRange) in _rangeCache.ToList())
+        foreach (((uint Addr, uint Length, int Space) k, CachedRange? cachedRange) in _rangeCache)
         {
             if (cachedRange.LastUsedFrame >= FrameCount - (force ? 0 : 300))
             {
@@ -242,6 +244,13 @@ public sealed unsafe partial class VulkanRenderer
             _rangeCacheBytes -= k.Length;
         }
     }
+
+    /// <summary>Tests: a cached range entry with no buffer of its own (a volatile one) last used at
+    /// <paramref name="lastUsedFrame"/>.</summary>
+    internal void AddVolatileRangeForTests(uint addr, uint length, long lastUsedFrame) =>
+        _rangeCache[(addr, length, 0)] = new CachedRange { LastUsedFrame = lastUsedFrame };
+
+    internal int CachedRangeCount => _rangeCache.Count;
 
     private void DestroyRangeCache()
     {

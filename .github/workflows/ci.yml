@@ -156,6 +156,92 @@ jobs:
           name: test-results-${{ matrix.os }}
           path: test-results
 
+  # The test game (tests/VitaSharp.TestGame, a VitaSDK homebrew) run headless in VitaSharp on every platform: one
+  # check per scenario of the console's contracts (threads, timers, files, audio, input, GXM, video, system). The VPK
+  # is built once on Linux (VitaSDK from its official vdpm bootstrap, cached), then each OS builds VitaSharp.Desktop and
+  # runs it with build/testgame-run.sh / .ps1, which fails on any FAIL line or a run that does not finish. SKIP lines
+  # (timings that depend on the runner's load, input nobody gives, the perf scene's frame rate) do not fail it.
+  testgame-vpk:
+    name: Test game VPK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/vitasdk
+          key: vitasdk-${{ runner.os }}-${{ hashFiles('tests/VitaSharp.TestGame/build.sh') }}
+      - name: Build the VPK
+        shell: bash
+        run: |
+          cd tests/VitaSharp.TestGame
+          if [[ -x "${HOME}/vitasdk/bin/arm-vita-eabi-gcc" ]]; then ./build.sh; else ./build.sh --install-sdk; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testgame-vpk
+          path: tests/VitaSharp.TestGame/build/VitaSharpTest.vpk
+
+  testgame:
+    name: Test game (${{ matrix.os }})
+    needs: testgame-vpk
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache@v4
+        with:
+          path: third_party/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/FFmpeg.targets') }}
+      # the same software Vulkan devices as build-test (the game draws with GXM)
+      - name: Install a software Vulkan device and shaderc (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev
+      - name: Install MoltenVK (macOS)
+        if: runner.os == 'macOS'
+        run: brew install molten-vk vulkan-loader
+      - name: Register SwiftShader with the Vulkan loader (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\*\vk_swiftshader.dll" |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+          $icd = if ($dll) { Join-Path $dll.DirectoryName 'vk_swiftshader_icd.json' }
+          if (-not $icd -or -not (Test-Path $icd)) { Write-Error 'no vk_swiftshader_icd.json next to Microsoft Edge'; exit 1 }
+          $key = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+          if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+          New-ItemProperty -Path $key -Name $icd -PropertyType DWord -Value 0 -Force | Out-Null
+          "registered $icd under $key"
+      - name: Build VitaSharp.Desktop
+        run: dotnet build src/VitaSharp.Desktop -c Release -o desktop-out
+      - uses: actions/download-artifact@v4
+        with:
+          name: testgame-vpk
+          path: testgame-vpk
+      - name: Run the test game (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./build/testgame-run.ps1 desktop-out/VitaSharp.Desktop.dll testgame-vpk/VitaSharpTest.vpk testgame-results 1200
+      - name: Run the test game
+        if: runner.os != 'Windows'
+        shell: bash
+        run: build/testgame-run.sh desktop-out/VitaSharp.Desktop.dll testgame-vpk/VitaSharpTest.vpk testgame-results 1200
+      - name: Upload the test game results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testgame-results-${{ matrix.os }}
+          path: |
+            testgame-results/results.txt
+            testgame-results/testgame.log
+            testgame-results/testgame.out
+
   # Line coverage of the Category!=Slow suite (build/coverage.ps1) against the minimums in build/coverage-gate.txt: the
   # job fails when the overall coverage or an assembly's drops below its minimum. Windows, where the measured values
   # come from: the runner's Microsoft Edge ships SwiftShader, the software Vulkan device the renderer tests use.
@@ -193,6 +279,13 @@ jobs:
       - name: Coverage and gate
         shell: pwsh
         run: ./build/coverage.ps1 coverage --gate
+      # the numbers on the run's page (ReportGenerator's Markdown summary: overall and per assembly)
+      - name: Coverage summary
+        if: always()
+        shell: pwsh
+        run: |
+          $summary = 'coverage/report/Summary.md'
+          if (Test-Path $summary) { Get-Content $summary | Add-Content $env:GITHUB_STEP_SUMMARY }
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v4

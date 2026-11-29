@@ -1,4 +1,3 @@
-using System.Buffers;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
@@ -20,6 +19,20 @@ public sealed class DisplayHold
 
     /// <summary>The worker passed the hold (the buffer was released, or the wait gave up).</summary>
     public bool Done => _done;
+
+    /// <summary>The hold is reused once the worker passed it (no allocation per held scene): each use has its own
+    /// generation, and whoever keeps a hold beyond its use keeps the generation too (<see cref="Passed"/>).</summary>
+    public int Generation { get; private set; }
+
+    /// <summary>The use <paramref name="generation"/> of this hold was passed (also when the hold is in a later use).</summary>
+    public bool Passed(int generation) => generation != Generation || _done;
+
+    /// <summary>Guest thread: a new use of a hold the worker passed (<see cref="Done"/>).</summary>
+    public void Reuse()
+    {
+        Generation++;
+        _done = false;
+    }
 
     /// <summary>GPU worker, after the wait: from here on the draws behind the hold read guest memory themselves. Waits for
     /// a snapshot the guest is taking under <see cref="Lock"/>, so no draw behind the hold runs before it is complete.</summary>
@@ -66,12 +79,21 @@ public sealed class GeometrySnapshot
         set => s_current = value;
     }
 
-    // pooled arrays (ArrayPool: longer than _count), given back with the copy by the last draw's Release
-    private readonly uint[] _starts, _ends;
-    private readonly int[] _offsets;
-    private readonly int _count;
-    private readonly byte[] _data;
+    // the snapshot's own arrays (longer than _count and the copy), kept with it when the last draw's Release gives it
+    // back to s_free and grown by a later Take that needs more
+    private uint[] _starts = [], _ends = [];
+    private int[] _offsets = [];
+    private int _count;
+    private byte[] _data = [];
     private int _references;
+
+    /// <summary>Snapshots whose draws all ran, with their arrays, for the next <see cref="Take"/>. The pair of the
+    /// guest thread's Take and the GPU worker's Release used ArrayPool.Shared (rented on the guest thread, returned on
+    /// the worker): God of War's allocation trace showed its Rent making new arrays in sceGxmEndScene, and the
+    /// snapshot object was new each time. A few are kept; one whose copy is larger than <see cref="MaxKeptBytes"/> drops it.</summary>
+    private static readonly Stack<GeometrySnapshot> s_free = new();
+    private const int MaxFree = 8;
+    private const int MaxKeptBytes = 8 << 20;
 
     /// <summary>The guest thread's lists of <see cref="Take"/> (one held scene at a time per thread): a new pair per
     /// kicked scene, sized for its draws, was Dead Space's largest allocation in gameplay (sceGxmEndScene ~6.5 KB per
@@ -81,15 +103,48 @@ public sealed class GeometrySnapshot
         Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
     private static List<(uint Start, uint End)>? t_ranges, t_merged;
 
-    private GeometrySnapshot(uint[] starts, uint[] ends, int[] offsets, int count, byte[] data, int references)
+    private GeometrySnapshot()
     {
-        _starts = starts;
-        _ends = ends;
-        _offsets = offsets;
-        _count = count;
-        _data = data;
-        _references = references;
-        Interlocked.Increment(ref s_alive);
+    }
+
+    private static long s_taken, s_copiedBytes, s_made;
+
+    /// <summary>PERF held scenes: snapshots taken, bytes copied into them, snapshot objects made (the rest were reused).</summary>
+    public static long Taken => Interlocked.Read(ref s_taken);
+
+    public static long CopiedBytes => Interlocked.Read(ref s_copiedBytes);
+
+    public static long Made => Interlocked.Read(ref s_made);
+
+    /// <summary>A free snapshot whose arrays hold <paramref name="ranges"/> ranges and <paramref name="bytes"/> bytes.</summary>
+    private static GeometrySnapshot Rent(int ranges, int bytes)
+    {
+        GeometrySnapshot? snapshot;
+        lock (s_free)
+        {
+            s_free.TryPop(out snapshot);
+        }
+
+        if (snapshot == null)
+        {
+            snapshot = new GeometrySnapshot();
+            Interlocked.Increment(ref s_made);
+        }
+
+        if (snapshot._starts.Length < ranges)
+        {
+            int length = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)ranges);
+            snapshot._starts = new uint[length];
+            snapshot._ends = new uint[length];
+            snapshot._offsets = new int[length];
+        }
+
+        if (snapshot._data.Length < bytes)
+        {
+            snapshot._data = new byte[(int)Math.Min(System.Numerics.BitOperations.RoundUpToPowerOf2((uint)bytes), (uint)Array.MaxLength)];
+        }
+
+        return snapshot;
     }
 
     /// <summary>The ranges copied (tests and traces).</summary>
@@ -133,13 +188,24 @@ public sealed class GeometrySnapshot
     /// <summary>One draw that used the snapshot was executed (or dropped); the last one gives the copy back.</summary>
     public void Release()
     {
-        if (Interlocked.Decrement(ref _references) == 0)
+        if (Interlocked.Decrement(ref _references) != 0)
         {
-            ArrayPool<byte>.Shared.Return(_data);
-            ArrayPool<uint>.Shared.Return(_starts);
-            ArrayPool<uint>.Shared.Return(_ends);
-            ArrayPool<int>.Shared.Return(_offsets);
-            Interlocked.Decrement(ref s_alive);
+            return;
+        }
+
+        Interlocked.Decrement(ref s_alive);
+        _count = 0;
+        if (_data.Length > MaxKeptBytes)
+        {
+            _data = [];
+        }
+
+        lock (s_free)
+        {
+            if (s_free.Count < MaxFree)
+            {
+                s_free.Push(this);
+            }
         }
     }
 
@@ -197,10 +263,10 @@ public sealed class GeometrySnapshot
             return null;
         }
 
-        byte[] data = ArrayPool<byte>.Shared.Rent((int)Math.Max(total, 1));
-        uint[] starts = ArrayPool<uint>.Shared.Rent(merged.Count);
-        uint[] ends = ArrayPool<uint>.Shared.Rent(merged.Count);
-        int[] offsets = ArrayPool<int>.Shared.Rent(merged.Count);
+        GeometrySnapshot snapshot = Rent(merged.Count, (int)Math.Max(total, 1));
+        uint[] starts = snapshot._starts, ends = snapshot._ends;
+        int[] offsets = snapshot._offsets;
+        byte[] data = snapshot._data;
         int offset = 0;
         for (int i = 0; i < merged.Count; i++)
         {
@@ -212,7 +278,11 @@ public sealed class GeometrySnapshot
             offset += (int)(end - start);
         }
 
-        var snapshot = new GeometrySnapshot(starts, ends, offsets, merged.Count, data, draws.Count);
+        snapshot._count = merged.Count;
+        Interlocked.Increment(ref s_taken);
+        Interlocked.Add(ref s_copiedBytes, total);
+        snapshot._references = draws.Count;
+        Interlocked.Increment(ref s_alive);
         foreach (DrawCommand draw in draws)
         {
             draw.Geometry = snapshot;

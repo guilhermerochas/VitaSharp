@@ -49,8 +49,16 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         _contentCacheBytes -= k.Mem.Size;
-        return (k.Image, k.View, k.Mem);
+        (Image, ImageView, ImageMemoryPool.Allocation) taken = (k.Image, k.View, k.Mem);
+        k.Mem = default;
+        _spareKept = k;
+        return taken;
     }
+
+    /// <summary>The record of the last image taken back, for the next <see cref="KeepContent"/>: a texture whose
+    /// contents alternate (a video picture, a double-buffered effect) takes one image back and keeps another every
+    /// frame, and a new record each time was its resolve's only allocation.</summary>
+    private KeptImage? _spareKept;
 
     /// <summary>Keeps an image the texture stops showing under its content <paramref name="hash"/> (0: unknown content,
     /// the image goes); evicts the oldest kept images over the budget.</summary>
@@ -62,7 +70,10 @@ public sealed unsafe partial class VulkanRenderer
             ReleaseImage(image, view, mem, now: false);
             return;
         }
-        _contentCache[contentKey] = new KeptImage { Image = image, View = view, Mem = mem, Order = ++_contentOrder, Address = key.Data, Bytes = bytes, SpaceId = spaceId };
+        KeptImage kept = _spareKept ?? new KeptImage();
+        _spareKept = null;
+        (kept.Image, kept.View, kept.Mem, kept.Order, kept.Address, kept.Bytes, kept.SpaceId) = (image, view, mem, ++_contentOrder, key.Data, bytes, spaceId);
+        _contentCache[contentKey] = kept;
         _contentCacheBytes += mem.Size;
         while (_contentCacheBytes > ContentCacheBudget && _contentCache.Count > 0)
         {

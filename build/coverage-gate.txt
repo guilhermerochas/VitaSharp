@@ -5,8 +5,10 @@
 # timing-dependent paths does not fail the build. The minimums come from the CI job's coverage-report artifact, never
 # a local run: the runner has no firmware, so FirmwareTests, the LLE comparisons and the Piglet compiler skip there.
 # 11/11/2026 (user-approved rebaseline): CI Overall 64.4 / Core 70.0 vs local 65.8 / 72.2.
-Overall 63.9
-VitaSharp.Core 69.5
-VitaSharp.Desktop 28.4
-VitaSharp.Mobile.Core 83.8
-VitaSharp.Renderer.Vulkan 43.6
+# 29/11/2026 raised from the lowest of CI runs 46189125971, 46191966215 and 46223574799: Overall 80.2, Core 82.2,
+# Desktop 59.1, Mobile.Core 89.3, Renderer.Vulkan 74.6 (75.5 in the last: the renderer varies by about a point).
+Overall 79.7
+VitaSharp.Core 81.7
+VitaSharp.Desktop 58.6
+VitaSharp.Mobile.Core 88.8
+VitaSharp.Renderer.Vulkan 74.1

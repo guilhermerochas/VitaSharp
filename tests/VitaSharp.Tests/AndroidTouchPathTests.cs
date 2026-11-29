@@ -420,6 +420,112 @@ public sealed class AndroidTouchPathTests : IDisposable
         Assert.Empty(failures);
     }
 
+    /// <summary>One read of a panel as a guest call makes it (Peek or Read with 16 buffers); returns the buffers written.</summary>
+    private int ReadPanel(string kind, int port, uint data)
+        => Call(_touch, kind == "read" ? "sceTouchRead" : "sceTouchPeek", port, data, (uint)Buffers);
+
+    /// <summary>The timestamps of the <paramref name="count"/> buffers a read wrote are in time order.</summary>
+    private static void AssertInOrder(uint data, int count, string who)
+    {
+        ulong previous = 0;
+        for (int b = 0; b < count; b++)
+        {
+            ulong stamp = GuestMemory.Read<ulong>(data + (uint)(b * BufferSize));
+            Assert.True(stamp > previous, $"{who}: buffer {b} stamp {stamp} after {previous}");
+            previous = stamp;
+        }
+    }
+
+    /// <summary>
+    /// The driver's mutex per panel (SceTouch 3.74), with the order forced: the first reader is stopped between taking
+    /// its samples and copying them (<see cref="Touch.SamplesTakenForTest"/>), the second reader of the same panel
+    /// arrives, and it does not take or copy samples until the first has finished: Peek and Peek, Read and Peek, Peek
+    /// and Read, on either panel (a second Read would wait for the next vblank first, holding nothing).
+    /// A read of the other panel meanwhile is not held (one mutex per panel).
+    /// </summary>
+    [Theory]
+    [InlineData("peek", "peek", 0)]
+    [InlineData("read", "peek", 0)]
+    [InlineData("peek", "read", 0)]
+    [InlineData("peek", "peek", 1)]
+    [InlineData("read", "peek", 1)]
+    public void ASecondReaderOfAPanelWaitsUntilTheFirstHasCopied(string first, string second, int port)
+    {
+        Assert.Equal(0, Call(_touch, "sceTouchSetSamplingState", 1, 1u));
+        for (int step = 0; step < 6; step++)
+        {
+            Down(0, step / 10f, 0.5f);
+            Wait(17);
+        }
+
+        uint firstData = _harness.Alloc(BufferSize * Buffers);
+        uint secondData = _harness.Alloc(BufferSize * Buffers);
+        uint otherData = _harness.Alloc(BufferSize * Buffers);
+        using var firstInside = new ManualResetEventSlim();
+        using var releaseFirst = new ManualResetEventSlim();
+        int inside = 0;
+        int blocker = 0;
+        var overlaps = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Touch.SamplesTakenForTest = panel =>
+        {
+            if (panel != port)
+            {
+                return;
+            }
+
+            if (Interlocked.Increment(ref inside) > 1)
+            {
+                overlaps.Add($"a second reader of panel {panel} took its samples while the first had not copied");
+            }
+
+            if (Interlocked.CompareExchange(ref blocker, Environment.CurrentManagedThreadId, 0) == 0)
+            {
+                firstInside.Set();
+                releaseFirst.Wait();
+            }
+
+            Interlocked.Decrement(ref inside);
+        };
+        try
+        {
+            int firstCount = 0;
+            int secondCount = 0;
+            bool secondStarted = false;
+            bool secondDone = false;
+            var firstThread = new Thread(() => firstCount = ReadPanel(first, port, firstData)) { IsBackground = true };
+            firstThread.Start();
+            Assert.True(firstInside.Wait(120_000), "the first reader never took its samples");
+            var secondThread = new Thread(() =>
+            {
+                Volatile.Write(ref secondStarted, true);
+                secondCount = ReadPanel(second, port, secondData);
+                Volatile.Write(ref secondDone, true);
+            })
+            { IsBackground = true };
+            secondThread.Start();
+            // the second reader is blocked on the panel (or, without the mutex, ran through the first's copy)
+            Until(() => Volatile.Read(ref secondStarted)
+                && (Volatile.Read(ref secondDone) || (secondThread.ThreadState & ThreadState.WaitSleepJoin) != 0), "the second reader at the panel");
+            // the other panel is not held by this one's reader
+            int other = ReadPanel("peek", 1 - port, otherData);
+            Assert.InRange(other, 1, Buffers);
+            Assert.False(Volatile.Read(ref secondDone), "the second reader finished while the first held the panel");
+            releaseFirst.Set();
+            Assert.True(firstThread.Join(120_000) && secondThread.Join(120_000), "a reader did not finish");
+            Assert.Empty(overlaps);
+            // a peek returns 0 when a read of the same vblank has taken its samples (here the second reader's read)
+            Assert.InRange(firstCount, 0, Buffers);
+            Assert.InRange(secondCount, 0, Buffers);
+            AssertInOrder(firstData, firstCount, "first reader");
+            AssertInOrder(secondData, secondCount, "second reader");
+        }
+        finally
+        {
+            releaseFirst.Set();
+            Touch.SamplesTakenForTest = null;
+        }
+    }
+
     /// <summary>Waits for the script's own thread to reach a state (a deadline only against a hang: the result is
     /// decided by the state, never by the time).</summary>
     private static void WaitUntil(Func<bool> done)

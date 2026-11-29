@@ -24,6 +24,10 @@
 
 #define AREA "system"
 #define NET_MEMORY_SIZE (256 * 1024)
+#define MEMORY_PROBE_SIZE (1024 * 1024)
+#define DEFAULT_ARM_CLOCK_MHZ 333
+#define NET_ERROR_BUSY 0x80410110
+#define NETCTL_ERROR_NOT_TERMINATED 0x80412102
 
 /* VitaSDK ships the stubs of these two (libSceAppMgr_stub) but no declarations. */
 int sceAppMgrSuspendUntilActivated(void);
@@ -42,14 +46,20 @@ static void check_rtc(void)
     result_check(AREA, "rtc_local_time", sane, "%04d-%02d-%02d %02d:%02d:%02d", now.year, now.month, now.day,
                  now.hour, now.minute, now.second);
 
+    /* the tick moves with the process clock across a 20 ms delay: never less than the delay, and by what the process
+     * clock moved (both are the console's clocks; how long the delay took on the host does not matter) */
     SceRtcTick firstTick;
     SceRtcTick secondTick;
     sceRtcGetCurrentTick(&firstTick);
+    uint64_t processFirst = time_now_us();
     sceKernelDelayThread(20000);
     sceRtcGetCurrentTick(&secondTick);
+    uint64_t processDelta = time_now_us() - processFirst;
     uint64_t tickDelta = secondTick.tick - firstTick.tick;
-    result_check(AREA, "rtc_tick_advances", tickDelta >= 15000 && tickDelta < 60000, "%llu us in 20 ms",
-                 (unsigned long long)tickDelta);
+    int64_t tickDrift = (int64_t)tickDelta - (int64_t)processDelta;
+    result_check(AREA, "rtc_tick_advances", tickDelta >= 20000 && tickDrift > -2000 && tickDrift < 2000,
+                 "%llu us in a 20 ms delay, process clock %llu us", (unsigned long long)tickDelta,
+                 (unsigned long long)processDelta);
     unsigned int resolution = sceRtcGetTickResolution();
     result_check(AREA, "rtc_tick_resolution", resolution == 1000000, "%u", resolution);
 
@@ -165,8 +175,21 @@ static void check_power_callback(void)
 
 static void check_power(void)
 {
+    /* the percentage is the remaining capacity over the full one (a console without a battery reports 0 for both) */
     int percent = scePowerGetBatteryLifePercent();
-    result_check(AREA, "battery_percent", percent >= 0 && percent <= 100, "%d%%", percent);
+    int remain = scePowerGetBatteryRemainCapacity();
+    int full = scePowerGetBatteryFullCapacity();
+    int expectedPercent = full > 0 ? remain * 100 / full : -1;
+    if (full > 0)
+    {
+        result_check(AREA, "battery_percent",
+                     percent >= 0 && percent <= 100 && percent >= expectedPercent - 1 && percent <= expectedPercent + 1,
+                     "%d%% (%d of %d mAh)", percent, remain, full);
+    }
+    else
+    {
+        result_add(AREA, "battery_percent", RESULT_SKIP, "%d%% (no battery capacity: %d of %d)", percent, remain, full);
+    }
     int charging = scePowerIsBatteryCharging();
     int online = scePowerIsPowerOnline();
     result_check(AREA, "battery_charging_flags", (charging == 0 || charging == 1) && (online == 0 || online == 1),
@@ -177,8 +200,10 @@ static void check_power(void)
     int voltage = scePowerGetBatteryVolt();
     result_add(AREA, "battery_temp_volt", (temperature > 0 && voltage > 0) ? RESULT_OK : RESULT_SKIP,
                "temp %d volt %d mV", temperature, voltage);
+    /* nothing in the test game sets the clocks: the CPU runs at the system's default for applications */
     int armClock = scePowerGetArmClockFrequency();
-    result_check(AREA, "clock_arm", armClock >= 41 && armClock <= 500, "%d MHz", armClock);
+    result_check(AREA, "clock_arm", armClock == DEFAULT_ARM_CLOCK_MHZ, "%d MHz (want %d)", armClock,
+                 DEFAULT_ARM_CLOCK_MHZ);
     int busClock = scePowerGetBusClockFrequency();
     int gpuClock = scePowerGetGpuClockFrequency();
     result_check(AREA, "clock_bus_gpu", busClock > 0 && gpuClock > 0, "bus %d gpu %d MHz", busClock, gpuClock);
@@ -252,8 +277,25 @@ static void check_display_and_memory(void)
     memset(&memoryInfo, 0, sizeof(memoryInfo));
     memoryInfo.size = sizeof(memoryInfo);
     int memoryResult = sceKernelGetFreeMemorySize(&memoryInfo);
-    result_check(AREA, "free_memory", memoryResult >= 0 && memoryInfo.size_user > 0, "user %d KB cdram %d KB",
-                 memoryInfo.size_user / 1024, memoryInfo.size_cdram / 1024);
+    /* a 1 MB user block takes at least 1 MB from the free user memory, and freeing it gives it back */
+    SceUID probe = sceKernelAllocMemBlock("vstest_memprobe", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, MEMORY_PROBE_SIZE, NULL);
+    SceKernelFreeMemorySizeInfo withBlock;
+    memset(&withBlock, 0, sizeof(withBlock));
+    withBlock.size = sizeof(withBlock);
+    sceKernelGetFreeMemorySize(&withBlock);
+    if (probe >= 0)
+    {
+        sceKernelFreeMemBlock(probe);
+    }
+    SceKernelFreeMemorySizeInfo afterFree;
+    memset(&afterFree, 0, sizeof(afterFree));
+    afterFree.size = sizeof(afterFree);
+    sceKernelGetFreeMemorySize(&afterFree);
+    bool accounted = probe >= 0 && memoryInfo.size_user - withBlock.size_user >= MEMORY_PROBE_SIZE &&
+                     afterFree.size_user == memoryInfo.size_user;
+    result_check(AREA, "free_memory", memoryResult >= 0 && memoryInfo.size_user > 0 && accounted,
+                 "user %d KB, %d KB with a 1 MB block, %d KB after freeing it; cdram %d KB", memoryInfo.size_user / 1024,
+                 withBlock.size_user / 1024, afterFree.size_user / 1024, memoryInfo.size_cdram / 1024);
     int model = sceKernelGetModel();
     result_check(AREA, "kernel_model", model == 0x10000 || model == 0x20000, "0x%X", (unsigned int)model);
 }
@@ -267,9 +309,16 @@ static void check_network(void)
     initParam.size = NET_MEMORY_SIZE;
     initParam.flags = 0;
     int netInit = sceNetInit(&initParam);
-    result_check(AREA, "net_init", netInit >= 0 || netInit == (int)0x80410110, "0x%08X", (unsigned int)netInit);
+    /* initialised (or already, by the system): a second init is refused as busy, so the stack is really up */
+    int netAgain = sceNetInit(&initParam);
+    result_check(AREA, "net_init", (netInit >= 0 || netInit == (int)NET_ERROR_BUSY) && netAgain == (int)NET_ERROR_BUSY,
+                 "0x%08X, again 0x%08X", (unsigned int)netInit, (unsigned int)netAgain);
     int ctlInit = sceNetCtlInit();
-    result_check(AREA, "netctl_init", ctlInit >= 0 || ctlInit == (int)0x80412102, "0x%08X", (unsigned int)ctlInit);
+    int ctlAgain = sceNetCtlInit();
+    result_check(AREA, "netctl_init",
+                 (ctlInit >= 0 || ctlInit == (int)NETCTL_ERROR_NOT_TERMINATED) &&
+                     ctlAgain == (int)NETCTL_ERROR_NOT_TERMINATED,
+                 "0x%08X, again 0x%08X", (unsigned int)ctlInit, (unsigned int)ctlAgain);
     int state = -1;
     int stateResult = sceNetCtlInetGetState(&state);
     /* Any state is fine (no network is needed); the call must answer with a known one. */
