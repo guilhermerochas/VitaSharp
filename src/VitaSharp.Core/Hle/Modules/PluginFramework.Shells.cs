@@ -18,7 +18,7 @@ namespace VitaSharp.Core.Hle.Modules;
 /// and takes the process's import stubs of the function, as every caller of the Vita's module goes through the hooked
 /// code. The shells are made, at stable addresses, the first time the framework looks at the process's modules, for
 /// the firmware modules exporting a library the process imports that no loaded module of the process exports; they are
-/// older than every loaded module (they were preloaded), so "the newest module" is never one. They are not linked:
+/// right after the main module (preloaded with the process), so "the main module" is never one. They are not linked:
 /// imports keep binding to the HLE as before.
 /// </summary>
 public sealed partial class PluginFramework

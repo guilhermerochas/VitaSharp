@@ -74,10 +74,74 @@ public sealed class PluginFrameworkTests(GuestMemoryFixture fixture) : IDisposab
         Assert.Equal(ErrorNotFound, Call(framework, "GetModuleInfoForKernel", KernelSpace.KernelPid, harness.Str("NoSuchModule"), info));
         Assert.Equal(ErrorSystem, Call(framework, "GetModuleInfoForKernel", KernelSpace.KernelPid, harness.Str("ProbeModule"), Info(harness, 0x34)));
 
-        // no name: the newest module of the process
-        uint newest = Info(harness, 0x38);
-        Assert.Equal(0, Call(framework, "GetModuleInfoForKernel", KernelSpace.KernelPid, 0u, newest));
-        Assert.Equal((uint)probe.Uid, GuestMemory.R32(newest + 4));
+        // no name: the oldest module of the process (the probe is the kernel's only module here)
+        uint oldest = Info(harness, 0x38);
+        Assert.Equal(0, Call(framework, "GetModuleInfoForKernel", KernelSpace.KernelPid, 0u, oldest));
+        Assert.Equal((uint)probe.Uid, GuestMemory.R32(oldest + 4));
+    }
+
+    private static LoadedModule LoadUser(HleHarness harness, string file, string name, uint moduleNid)
+    {
+        SceModuleBuilder builder = new SceModuleBuilder(name).ModuleNid(moduleNid);
+        builder.ReturnConstant(0);
+        string dir = Path.Combine(harness.Root, "ur0", "data");
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, file), builder.Build());
+        return harness.Emu.LoadModule($"ur0:data/{file}");
+    }
+
+    /// <summary>
+    /// The search walks the module manager's list from its end: the module manager links each module it loads at the
+    /// head of the process's list (FW 3.74 SceKernelModulemgr), so the oldest match is found first. No name and any NID
+    /// (the framework's "main module" name) is the main module, the process's first; a name two modules share is the older one. Before, the
+    /// search went newest first and a plugin asking for the main module got the newest plugin (the test game's
+    /// testumod hooked its own imports instead of the program's).
+    /// </summary>
+    [Fact]
+    public void TheSearchFindsTheOldestModuleFirstSoNoNameIsTheMainModule()
+    {
+        HleHarness harness = Harness(true);
+        PluginFramework framework = harness.Module<PluginFramework>();
+        LoadedModule main = LoadUser(harness, "main.suprx", "MainProgram", 0x11111111);
+        LoadedModule firstTwin = LoadUser(harness, "twin1.suprx", "TwinPlugin", 0x22222222);
+        LoadedModule secondTwin = LoadUser(harness, "twin2.suprx", "TwinPlugin", 0x33333333);
+        LoadedModule newest = LoadUser(harness, "newest.suprx", "NewestPlugin", 0x44444444);
+        Assert.True(main.Uid < newest.Uid);
+
+        uint info = Info(harness, 0x38);
+        Assert.Equal(0, Call(framework, "GetModuleInfoForUser", 0u, info));
+        Assert.Equal((uint)main.Uid, GuestMemory.R32(info + 4));
+        Assert.Equal("MainProgram", GuestMemory.ReadCString(info + 0xC, 27));
+
+        uint twin = Info(harness, 0x38);
+        Assert.Equal(0, Call(framework, "GetModuleInfoForUser", harness.Str("TwinPlugin"), twin));
+        Assert.Equal((uint)firstTwin.Uid, GuestMemory.R32(twin + 4));
+
+        // a name and a module NID: the twin with that NID, whatever its age
+        uint byNid = Info(harness, 0x38);
+        Assert.Equal(0, Call(framework, "ModuleGetByNameNid", harness.Emu.Pid, harness.Str("TwinPlugin"), 0x33333333u, byNid));
+        Assert.Equal((uint)secondTwin.Uid, GuestMemory.R32(byNid + 4));
+
+        // no name and a module NID: that module
+        uint onlyNid = Info(harness, 0x38);
+        Assert.Equal(0, Call(framework, "ModuleGetByNameNid", harness.Emu.Pid, 0u, 0x44444444u, onlyNid));
+        Assert.Equal((uint)newest.Uid, GuestMemory.R32(onlyNid + 4));
+
+        // the kernel call on the process without a name: the main module too
+        uint kernelCall = Info(harness, 0x38);
+        Assert.Equal(0, Call(framework, "ModuleGetByNameNid", harness.Emu.Pid, 0u, 0xFFFFFFFFu, kernelCall));
+        Assert.Equal((uint)main.Uid, GuestMemory.R32(kernelCall + 4));
+
+        // a hook without a module name names the main module it searched in the log and the recordings (F8)
+        uint args = harness.Alloc(0x14);
+        GuestMemory.W32(args, 0x14);
+        GuestMemory.W32(args + 4, 0);
+        GuestMemory.W32(args + 8, 0x0BADF00Du);
+        GuestMemory.W32(args + 0xC, 0x13572468u);
+        GuestMemory.W32(args + 0x10, 0x81000001u);
+        Assert.Equal(ErrorNotFound, Call(framework, "HookFunctionImportForUser", harness.Word(0), args));
+        Assert.Contains(PluginFramework.HookContextLines(harness.Emu),
+            l => l.Contains("(import of the main module MainProgram)", StringComparison.Ordinal) && l.Contains("refused", StringComparison.Ordinal));
     }
 
     [Fact]
