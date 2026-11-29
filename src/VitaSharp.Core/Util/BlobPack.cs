@@ -297,6 +297,18 @@ public sealed class BlobPack : IDisposable
     /// <summary>Appends a blob (no-op when the key is already stored).</summary>
     public void Add(ulong key, ReadOnlySpan<byte> data)
     {
+        Append(key, data, replace: false);
+    }
+
+    /// <summary>Appends a blob that takes the place of the key's current one, if any (the older record stays in the
+    /// file, unreferenced: the last record of a key wins when the pack is opened).</summary>
+    public void Replace(ulong key, ReadOnlySpan<byte> data)
+    {
+        Append(key, data, replace: true);
+    }
+
+    private void Append(ulong key, ReadOnlySpan<byte> data, bool replace)
+    {
         if (data.Length > MaxBlob || IsReadOnly)
         {
             return;
@@ -304,7 +316,8 @@ public sealed class BlobPack : IDisposable
 
         lock (_lock)
         {
-            if (_disposed || _index.ContainsKey(key))
+            bool known = _index.ContainsKey(key);
+            if (_disposed || (known && !replace))
             {
                 return;
             }
@@ -326,7 +339,11 @@ public sealed class BlobPack : IDisposable
                 return;
             }
             _index[key] = (_end + RecordHeaderSize, data.Length);
-            _order.Add(key);
+            if (!known)
+            {
+                _order.Add(key);
+            }
+
             _end += RecordHeaderSize + data.Length;
         }
     }

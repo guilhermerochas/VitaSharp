@@ -302,6 +302,95 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         }
     }
 
+    /// <summary>
+    /// The shader pack keeps a shader when a GPU quirk or option changes something its translation does not read
+    /// (God of War II's first session on the phone after AvoidSplitUniformSlots turned SplitUniformSlots off rebuilt all
+    /// 294 shaders, which have no slot to split), and recompiles exactly the shaders that read it: every one for the
+    /// far-plane clip, only the programmable-blending one for the per-sample fetch. Session 1 runs with the device's
+    /// defaults, session 2 with the change (the software device has no room for split slots, so the quirk of the report
+    /// is stood in for by two other options no shader of the workload reads); the translations counted are those of the GPU thread and of the boot
+    /// rebuild (which retranslates what the pack lacks).
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [InlineData("+DynamicIndexLowering", null, "none")]
+    [InlineData(null, "vector-loads", "none")]
+    [InlineData("+FarPlaneDiscard", null, "all")]
+    [InlineData(null, "per-sample-fetch", "fetch")]
+    public void AChangedOptionRecompilesOnlyTheShadersThatReadIt(string? quirks, string? option, string recompiled)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string cache = Path.Combine(Path.GetTempPath(), "vitasharp-vkpackopt-" + Guid.NewGuid().ToString("N"));
+        const string Title = "PCSA00078";
+        try
+        {
+            (int Translated, int Shaders, ulong Word, string Report) Session(string? sessionQuirks, string? flip)
+            {
+                VulkanRenderer r = new(new VulkanRendererOptions
+                {
+                    VSync = false,
+                    AsyncShaders = false,
+                    AsyncPipelines = false,
+                    CompileOnProgramLoad = false,
+                    ShaderCacheDir = cache,
+                    GpuQuirks = sessionQuirks ?? "",
+                });
+                (int, int, ulong, string) stats = default;
+                WithRenderer("vkpackopt", r, h =>
+                {
+                    if (flip == "per-sample-fetch")
+                    {
+                        Core.Gxm.Shader.ShaderGenerator.PerSampleFramebufferFetch = !Core.Gxm.Shader.ShaderGenerator.PerSampleFramebufferFetch;
+                    }
+                    else if (flip == "vector-loads")
+                    {
+                        Core.Gxm.Shader.ShaderGenerator.VectorLoads = !Core.Gxm.Shader.ShaderGenerator.VectorLoads;
+                    }
+
+                    ulong word = Core.Gxm.Shader.ShaderGenerator.CurrentOptionWord();
+                    r.BeginTitle(Title);
+                    var w = new RendererTextureTests.Workload(h);
+                    w.Run(16);
+                    w.RunFetch();
+                    h.Emu.Gpu.WaitIdle();
+                    int translated = Stat(r, "_statShaderMisses") + Stat(r, "_statRebuiltShaders");
+                    stats = (translated, Stat(r, "_statShaderPackHits") + Stat(r, "_statShaderMisses") + Stat(r, "_statShaderMemHits"), word, r.DescribeForDiagnostics());
+                    w.Terminate();
+                });
+                return stats;
+            }
+
+            (int Translated, int Shaders, ulong Word, string Report) first = Session(null, null);
+            Assert.True(first.Translated >= 3, $"first session: {first.Translated} shaders translated");
+            (int Translated, int Shaders, ulong Word, string Report) second = Session(quirks, option);
+            Assert.NotEqual(first.Word, second.Word); // the change reaches the generator options
+            switch (recompiled)
+            {
+                case "none":
+                    Assert.True(second.Translated == 0, $"{second.Translated} shaders recompiled for an option no shader reads");
+                    Assert.Contains("missing at boot: none", second.Report);
+                    break;
+                case "all":
+                    Assert.Equal(first.Translated, second.Translated);
+                    Assert.Contains("FarPlane ClipDistance->Discard", second.Report);
+                    break;
+                default:
+                    // the programmable-blending fragment shader only (one per variant it was drawn with)
+                    Assert.InRange(second.Translated, 1, first.Translated - 2);
+                    Assert.Contains("PerSampleFramebufferFetch", second.Report);
+                    break;
+            }
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(cache, true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
     /// <summary>"Carregar o cache de shaders antes de jogar": with the option, the second session's recorded pipelines are all built before the
     /// game's first frame, so that frame translates no shader and builds no pipeline on the GPU thread. Without it the
     /// game starts at once and its first frame races the (below normal priority) prewarm.</summary>

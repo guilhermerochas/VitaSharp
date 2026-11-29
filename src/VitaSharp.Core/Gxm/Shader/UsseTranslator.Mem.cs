@@ -315,7 +315,8 @@ public sealed partial class UsseTranslator
             int k = 0;
             bool constantAddress = src0.Bank == Bank.SecAttr && ConstantPointerWords.Contains(src0.Num + s0off)
                                    && src1.Bank == Bank.Immediate && src2.Bank == Bank.Immediate;
-            if (ShaderGenerator.VectorLoads && !constantAddress)
+            // (the option is read only where it can change the loads: a constant address stays word loads either way)
+            if (!constantAddress && words >= 4 && ShaderGenerator.VectorLoads)
             {
                 // four words with one 128-bit load where the address is 16-byte aligned (fetch4 falls back to four
                 // word loads otherwise): the Mali load/store unit takes one cycle per load, whatever its width.
