@@ -114,7 +114,9 @@ void test_audio_run(void)
     app_show_progress("Audio", "two tones on two ports for about one second ...");
 
     int mainPort = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, GRAIN, 48000, SCE_AUDIO_OUT_MODE_STEREO);
-    result_check(AREA, "open_main_48k", mainPort >= 0, "0x%08X", (unsigned int)mainPort);
+    int mainRate = mainPort >= 0 ? sceAudioOutGetConfig(mainPort, SCE_AUDIO_OUT_CONFIG_TYPE_FREQ) : -1;
+    result_check(AREA, "open_main_48k", mainPort >= 0 && mainRate == 48000, "0x%08X at %d Hz", (unsigned int)mainPort,
+                 mainRate);
     int bgmPort = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM, GRAIN, 44100, SCE_AUDIO_OUT_MODE_STEREO);
     result_check(AREA, "open_bgm_44k", bgmPort >= 0, "0x%08X", (unsigned int)bgmPort);
     int badPort = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, GRAIN, 12345, SCE_AUDIO_OUT_MODE_STEREO);

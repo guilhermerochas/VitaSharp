@@ -98,6 +98,19 @@ void result_check(const char *area, const char *check, bool condition, const cha
     va_end(args);
 }
 
+void result_timing(const char *area, const char *check, bool contract, bool withinBound, const char *valueFormat, ...)
+{
+    ResultStatus status = RESULT_FAIL;
+    if (contract)
+    {
+        status = withinBound ? RESULT_OK : RESULT_SKIP;
+    }
+    va_list args;
+    va_start(args, valueFormat);
+    add_entry(area, check, status, valueFormat, args);
+    va_end(args);
+}
+
 void results_clear_area(const char *area)
 {
     int kept = 0;

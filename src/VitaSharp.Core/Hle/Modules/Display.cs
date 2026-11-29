@@ -1086,6 +1086,11 @@ public sealed partial class Touch : HleModule
         }
     }
 
+    /// <summary>Test seam: called by a read of a panel (Peek, Read) between taking its samples and copying them, holding
+    /// the panel's lock, so a test can stop one reader there and force another reader of the panel to arrive. Null in
+    /// normal runs (one static read per call).</summary>
+    internal static Action<int>? SamplesTakenForTest { get; set; }
+
     /// <summary>sceTouchPeek: the newest samples, up to <paramref name="count"/> (how many the ring holds); returns
     /// how many buffers were written. A stopped panel still succeeds, with one buffer and no reports (Vita3K:
     /// reportNum = 0).</summary>
@@ -1112,6 +1117,7 @@ public sealed partial class Touch : HleModule
                 return 1;
             }
 
+            SamplesTakenForTest?.Invoke(port);
             int buffers = (int)Math.Min(count, Math.Min(_rings[port].Written, SampleRing.Size));
             WriteSamples(port, data, buffers);
             TouchDiagnostics.Peeked(port, buffers);
@@ -1179,6 +1185,7 @@ public sealed partial class Touch : HleModule
                 return 1;
             }
 
+            SamplesTakenForTest?.Invoke(port);
             long unread = Math.Min(ring.Written - ring.ReadUpTo, SampleRing.Size);
             int buffers = (int)Math.Max(1, Math.Min(count, unread));
             WriteSamples(port, data, buffers);
