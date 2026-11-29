@@ -733,7 +733,7 @@ public sealed unsafe class CodeCacheTests(GuestMemoryFixture fixture) : IDisposa
                 Assert.True(run.WaitFinished(TimeSpan.FromSeconds(60)));
                 Assert.True(run.Statistics.Evicted > 0, $"nothing evicted ({run.Statistics})");
                 // over the budget by at most the last block translated (the room is made before each translation)
-                int largest = cache.Blocks.Max(b => b.Code?.Native is { } info ? info.Size : 0);
+                int largest = cache.Blocks.Max(b => b.NativeInfo is { } info ? info.Size : 0);
                 Assert.True(Volatile.Read(ref Jit.SpeculativeBytes) <= Jit.SpeculativeBudget + largest, $"{Jit.SpeculativeBytes} > {Jit.SpeculativeBudget} + {largest}");
                 // the deepest guesses went first: the start of the flow (main) is still translated, the end of the
                 // chain is not even cached any more, and its code went back to the arena
@@ -1387,7 +1387,7 @@ public sealed unsafe class CodeCacheTests(GuestMemoryFixture fixture) : IDisposa
             cache.Invalidate(code + 0x20, 4);
             Assert.True(func.Invalidated);
             // never published: its code goes back to the arena and leaves the speculative budget at once
-            Assert.Null(func.Code);
+            Assert.False(func.HasCode);
             Assert.True(Volatile.Read(ref Jit.SpeculativeBytes) < speculative);
             Assert.True(Volatile.Read(ref Jit.EvictedBlocks) > evicted);
             using var core = new CpuCore(cache);

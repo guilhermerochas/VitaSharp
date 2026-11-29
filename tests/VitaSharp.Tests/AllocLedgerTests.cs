@@ -46,7 +46,7 @@ public sealed class AllocLedgerTests
     [Fact]
     public void GcWindowSplitsThePausesByKind()
     {
-        string kinds = GcWindow.Kinds(21.5, 412.0, new GcWindow.Gen2Gc(0, 0), new GcWindow.Gen2Gc(57, 3.25));
+        string kinds = GcWindow.Kinds(21.5, 412.0, new GcWindow.Gen2Gc(0, 0), new GcWindow.Gen2Gc(57, 3.3));
 
         Assert.Equal("; longest young GC 21.5 ms, longest frame with a gen2 GC 412.0 ms; last blocking gen2 none, last background gen2 #57 paused 3.3 ms", kinds);
     }

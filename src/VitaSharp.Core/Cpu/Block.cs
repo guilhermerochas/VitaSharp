@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using VitaSharp.Core.Memory;
 
 namespace VitaSharp.Core.Cpu;
@@ -79,8 +78,40 @@ public sealed unsafe class Block
     public long HotAt = long.MaxValue;
     /// <summary>Managed code of the block (IL backend).</summary>
     public JitBlockFn? Compiled;
-    /// <summary>Whatever backend compiled the block.</summary>
-    public Backends.CompiledBlock? Code;
+    /// <summary>Whether a backend compiled the block (<see cref="SetCode"/>). The compiled code's record is kept in the
+    /// block's own fields, not as a separate object: a large game's code cache holds 150-200k compiled blocks, and a
+    /// record object per block was that many more objects for every full GC to mark, each stored (young) into an old
+    /// block by the JIT thread (a dirty card for the next young GC).</summary>
+    public bool HasCode => _hasCode;
+
+    /// <summary>Native code entry of the compiled code (0 for the IL backend), whether or not it is published yet
+    /// (<see cref="NativeEntry"/> is set when it is).</summary>
+    public nint CodeEntry => _codeEntry;
+
+    /// <summary>Size and exits of the native code, null without native code.</summary>
+    public Backends.NativeCodeInfo? NativeInfo => _hasCode && _codeEntry != 0 ? _codeInfo : null;
+
+    private volatile bool _hasCode;
+    private nint _codeEntry;
+    private Backends.NativeCodeInfo _codeInfo;
+
+    /// <summary>Keeps what <paramref name="code"/> describes (its native entry and info; the IL backend's delegate is
+    /// <see cref="Compiled"/>, set by the caller). <see cref="HasCode"/> is written last (a release write): a thread that
+    /// sees it sees the rest.</summary>
+    internal void SetCode(Backends.CompiledBlock code)
+    {
+        _codeEntry = code.NativeEntry;
+        _codeInfo = code.Native ?? default;
+        _hasCode = true;
+    }
+
+    /// <summary>Forgets the compiled code (an evicted block translated ahead).</summary>
+    internal void ClearCode()
+    {
+        _hasCode = false;
+        _codeEntry = 0;
+        _codeInfo = default;
+    }
     /// <summary>Native code entry (native backend), 0 when none. Run through <see cref="Native.NativeRuntime.Run"/>.</summary>
     public nint NativeEntry;
     /// <summary>Set when the block was dropped from the cache (guest code rewritten): exits must not link to it.</summary>
@@ -108,8 +139,29 @@ public sealed unsafe class Block
     /// <summary>When it first ran, no record of the code cache covered the block (no module, no code region yet): its
     /// interpreted cycles count as "outside the code cache" in the F8 report (<see cref="CpuCore.InterpOutsideCycles"/>).</summary>
     public bool OutsideCodeCache;
-    /// <summary>Exit link slots that jump into this block's native code (cleared on invalidation).</summary>
-    internal List<nint>? _linkedFrom;
+    /// <summary>Exit link slots that jump into this block's native code (cleared on invalidation): the first
+    /// <see cref="_linkedCount"/> entries. An array and a count, not a list: one object per linked block instead of two.</summary>
+    internal nint[]? _linkedFrom;
+    internal int _linkedCount;
+
+    /// <summary>Adds an exit link slot to <see cref="_linkedFrom"/> (under the block's lock).</summary>
+    internal void AddLink(nint slot)
+    {
+        nint[]? links = _linkedFrom;
+        if (links == null)
+        {
+            links = new nint[2];
+            _linkedFrom = links;
+        }
+        else if (_linkedCount == links.Length)
+        {
+            Array.Resize(ref links, links.Length * 2);
+            _linkedFrom = links;
+        }
+
+        links[_linkedCount] = slot;
+        _linkedCount++;
+    }
     /// <summary>The cache (process) the block belongs to: its indirect-exit table is the process's.</summary>
     public BlockCache? Owner;
     /// <summary>Guest state slots the block overwrites before reading them (<see cref="Native.StateLiveness"/>: bits 0-14
@@ -479,7 +531,7 @@ public static unsafe class BlockBuilder
 /// </summary>
 public sealed unsafe class BlockCache
 {
-    private readonly ConcurrentDictionary<ulong, Block> _blocks = new();
+    private readonly BlockTable _blocks = new();
 
     private static readonly List<WeakReference<BlockCache>> s_caches = [];
 
@@ -496,12 +548,13 @@ public sealed unsafe class BlockCache
     public readonly record struct HeapCensus(int Caches, long Blocks, long Pending, long Released, long Compiled, long InstructionBytes)
     {
         /// <summary>Managed bytes of one block apart from its instruction array, 64-bit layout (measured with
-        /// dotnet-gcdump, Devious Dungeon 28/11/2026): the block (152 B), its cache entry (48 B), the crash map entry of
-        /// its native code (32 B).</summary>
-        public const int BlockBytes = 152 + 48 + 32;
+        /// dotnet-gcdump, Devious Dungeon 28/11/2026: 152 B before the code record moved in; its 24 B of fields make
+        /// 168 B), its slot in the cache's table (8 B, the table at most half full: 16 B), the crash map entry of its
+        /// native code (32 B).</summary>
+        public const int BlockBytes = 168 + 16 + 32;
 
-        /// <summary>The compiled code record of a translated block (<see cref="Backends.CompiledBlock"/>, 56 B).</summary>
-        public const int CompiledBytes = 56;
+        /// <summary>The compiled code record of a translated block: kept in the block itself (<see cref="Block.SetCode"/>).</summary>
+        public const int CompiledBytes = 0;
 
         public long EstimatedBytes => Blocks * BlockBytes + Compiled * CompiledBytes + InstructionBytes;
     }
@@ -537,12 +590,11 @@ public sealed unsafe class BlockCache
         long instructionBytes = 0;
         foreach (BlockCache cache in caches)
         {
-            foreach (KeyValuePair<ulong, Block> entry in cache._blocks)
+            foreach (Block block in cache._blocks)
             {
-                Block block = entry.Value;
                 blocks++;
                 pending += block.JitState == Jit.AheadPending ? 1 : 0;
-                compiled += block.Code != null ? 1 : 0;
+                compiled += block.HasCode ? 1 : 0;
                 if (block.InstructionsReleased)
                 {
                     released++;
@@ -650,15 +702,6 @@ public sealed unsafe class BlockCache
     public AddressSpace? Space;
 
     /// <summary>
-    /// The cache key of a block: its address and mode, multiplied by an odd constant (Fibonacci hashing, a bijection
-    /// on 64 bits, so keys stay unique and are never decoded). The plain address hashes to itself, and block starts
-    /// share their low bits (4-byte ARM code, aligned functions): the dictionary's buckets and locks filled unevenly
-    /// and it grew its table far more often than its size needs, re-creating every node each time (371 B per block
-    /// added for addresses 32 bytes apart against 154 B for spread keys, measured on x64).
-    /// </summary>
-    private static ulong Key(uint pc, bool thumb) => (pc | (thumb ? 1ul << 32 : 0)) * 0x9E3779B97F4A7C15UL;
-
-    /// <summary>
     /// Counts the invalidations (<see cref="Invalidate"/>, <see cref="Revalidate"/>, <see cref="Clear"/>): a block
     /// decoded while one ran may hold the code from before the rewrite and reach the cache after the invalidation looked
     /// for it (a JIT worker or another guest thread decoding while a plugin patches the code), so <see cref="Get"/>
@@ -679,27 +722,26 @@ public sealed unsafe class BlockCache
 
     public Block Get(uint pc, bool thumb)
     {
-        ulong key = Key(pc, thumb);
-        if (_blocks.TryGetValue(key, out Block? b))
+        if (_blocks.TryGetValue(pc, thumb, out Block? b))
         {
-            return b;
+            return b!;
         }
 
         PhaseProfile? onGuestThread = CpuCore.RunningProfile;
         if (onGuestThread == null)
         {
-            return BuildMiss(pc, thumb, key);
+            return BuildMiss(pc, thumb);
         }
 
         // decoded on the guest thread: rare and microseconds each, so always timed (the thread's phase profile)
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
-        Block built = BuildMiss(pc, thumb, key);
+        Block built = BuildMiss(pc, thumb);
         onGuestThread.BlockBuilt(System.Diagnostics.Stopwatch.GetTimestamp() - started);
         return built;
     }
 
     /// <summary>The miss path of <see cref="Get"/>: decodes the block and puts it in the cache.</summary>
-    private Block BuildMiss(uint pc, bool thumb, ulong key)
+    private Block BuildMiss(uint pc, bool thumb)
     {
         Block? b;
         while (true)
@@ -708,7 +750,7 @@ public sealed unsafe class BlockCache
             Block built = BlockBuilder.Build(pc, thumb);
             built.Owner = this;
             AfterDecode?.Invoke(built);
-            b = _blocks.GetOrAdd(key, built);
+            b = _blocks.GetOrAdd(built);
             if (ReferenceEquals(b, built))
             {
                 built._inCache = true;
@@ -728,7 +770,7 @@ public sealed unsafe class BlockCache
                 return b;
             }
 
-            if (_blocks.TryRemove(new KeyValuePair<ulong, Block>(key, b)))
+            if (_blocks.TryRemove(b))
             {
                 b._inCache = false;
                 Retire(b);
@@ -880,12 +922,12 @@ public sealed unsafe class BlockCache
         }
     }
 
-    public bool TryGet(uint pc, bool thumb, out Block? block) => _blocks.TryGetValue(Key(pc, thumb), out block);
+    public bool TryGet(uint pc, bool thumb, out Block? block) => _blocks.TryGetValue(pc, thumb, out block);
 
     /// <summary>Removes <paramref name="block"/> if it is still the cached block at its start (<see cref="Jit.EvictAhead"/>).</summary>
     internal bool Remove(Block block)
     {
-        if (!_blocks.TryRemove(new KeyValuePair<ulong, Block>(Key(block.Start, block.Thumb), block)))
+        if (!_blocks.TryRemove(block))
         {
             return false;
         }
@@ -899,9 +941,9 @@ public sealed unsafe class BlockCache
     /// targets of the block it compiles): decodes in <see cref="Space"/>.</summary>
     public Block GetFromAnyThread(uint pc, bool thumb)
     {
-        if (_blocks.TryGetValue(Key(pc, thumb), out Block? b))
+        if (_blocks.TryGetValue(pc, thumb, out Block? b))
         {
-            return b;
+            return b!;
         }
 
         using (AddressSpace.Use(Space ?? AddressSpace.Current))
@@ -917,7 +959,7 @@ public sealed unsafe class BlockCache
         Interlocked.Increment(ref s_codeChanges);
         foreach (Block b in TakeOverlapping(addr, size))
         {
-            if (_blocks.TryRemove(new KeyValuePair<ulong, Block>(Key(b.Start, b.Thumb), b)))
+            if (_blocks.TryRemove(b))
             {
                 b._inCache = false;
                 Retire(b);
@@ -939,42 +981,42 @@ public sealed unsafe class BlockCache
         Interlocked.Increment(ref _invalidations);
         Interlocked.Increment(ref s_codeChanges);
         var unchanged = new HashSet<(uint Start, uint End)>();
-        var changed = new List<KeyValuePair<ulong, Block>>();
-        var withDeps = new List<KeyValuePair<ulong, Block>>();
-        foreach (KeyValuePair<ulong, Block> kv in _blocks)
+        var changed = new List<Block>();
+        var withDeps = new List<Block>();
+        foreach (Block block in _blocks.Snapshot())
         {
-            if (!kv.Value.Invalidated && CodeUnchanged(kv.Value))
+            if (!block.Invalidated && CodeUnchanged(block))
             {
-                unchanged.Add((kv.Value.Start, kv.Value.End));
-                if (kv.Value._deps != null)
+                unchanged.Add((block.Start, block.End));
+                if (block._deps != null)
                 {
-                    withDeps.Add(kv);
+                    withDeps.Add(block);
                 }
             }
             else
             {
-                changed.Add(kv);
+                changed.Add(block);
             }
         }
-        foreach (KeyValuePair<ulong, Block> kv in withDeps)
+        foreach (Block block in withDeps)
         {
-            uint[] deps = kv.Value._deps!;
+            uint[] deps = block._deps!;
             for (int i = 0; i + 1 < deps.Length; i += 2)
             {
                 if (!unchanged.Contains((deps[i], deps[i + 1])))
                 {
-                    changed.Add(kv);
+                    changed.Add(block);
                     break;
                 }
             }
         }
         int dropped = 0;
-        foreach (KeyValuePair<ulong, Block> kv in changed)
+        foreach (Block block in changed)
         {
-            if (_blocks.TryRemove(kv.Key, out _))
+            if (_blocks.TryRemove(block))
             {
-                kv.Value._inCache = false;
-                Retire(kv.Value);
+                block._inCache = false;
+                Retire(block);
                 dropped++;
             }
         }
@@ -1013,13 +1055,14 @@ public sealed unsafe class BlockCache
     {
         Interlocked.Increment(ref _invalidations);
         Interlocked.Increment(ref s_codeChanges);
-        foreach (KeyValuePair<ulong, Block> kv in _blocks)
+        Block[] blocks = _blocks.Snapshot();
+        _blocks.Clear();
+        foreach (Block block in blocks)
         {
-            kv.Value._inCache = false;
-            Retire(kv.Value);
+            block._inCache = false;
+            Retire(block);
         }
 
-        _blocks.Clear();
         lock (_pagesLock)
         {
             _blocksByPage.Clear();
@@ -1048,7 +1091,10 @@ public sealed unsafe class BlockCache
     public int Count => _blocks.Count;
 
     /// <summary>A snapshot of the cached blocks (<see cref="CodeCache"/> records the translated ones).</summary>
-    public ICollection<Block> Blocks => _blocks.Values;
+    public IReadOnlyList<Block> Blocks => _blocks.Snapshot();
+
+    /// <summary>The cached blocks, walked in place (no copy; blocks added or removed meanwhile may or may not be seen).</summary>
+    internal BlockTable LiveBlocks => _blocks;
 
     /// <summary>Called once per block when its compiled code is first used (<see cref="Jit.ActivateAhead"/>, or the JIT
     /// compiled it because it got hot): the ARM code precompilation widens its frontier there.</summary>

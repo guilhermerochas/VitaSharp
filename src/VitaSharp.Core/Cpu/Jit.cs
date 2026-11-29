@@ -297,7 +297,7 @@ public static unsafe class Jit
     }
 
     /// <summary>Native code bytes of a block's translation (0 when it has none).</summary>
-    private static int CodeSize(Block b) => b.Code?.Native is { } info ? info.Size : 0;
+    private static int CodeSize(Block b) => b.NativeInfo is { } info ? info.Size : 0;
 
     /// <summary>
     /// Drops a block translated ahead that the guest has not reached (<see cref="AheadPending"/>): its code goes back
@@ -314,9 +314,9 @@ public static unsafe class Jit
 
         b.Invalidated = true; // a core that looked it up just before interprets it once, then decodes it again
         b.Owner?.Remove(b);
-        Backends.CompiledBlock? code = b.Code;
+        nint entry = b.CodeEntry;
         int size = CodeSize(b);
-        b.Code = null;
+        b.ClearCode();
         if (b.Speculative)
         {
             Interlocked.Add(ref SpeculativeBytes, -size);
@@ -325,9 +325,9 @@ public static unsafe class Jit
         Interlocked.Add(ref AheadBytes, -size);
         Interlocked.Increment(ref EvictedBlocks);
         Interlocked.Add(ref EvictedBytes, size);
-        if (code != null && code.NativeEntry != 0 && size > 0)
+        if (entry != 0 && size > 0)
         {
-            Native.NativeRuntime.Instance.Release(code.NativeEntry, size);
+            Native.NativeRuntime.Instance.Release(entry, size);
         }
 
         return true;
@@ -358,7 +358,7 @@ public static unsafe class Jit
         }
 
         b.FirstUse = Interlocked.Increment(ref s_uses);
-        b.NativeEntry = b.Code!.NativeEntry;
+        b.NativeEntry = b.CodeEntry;
         Native.NativeRuntime.Instance.Publish(b);
         b.Owner?.FirstUse?.Invoke(b);
         return true;
@@ -433,7 +433,7 @@ public static unsafe class Jit
         {
             // published when the guest first reaches it (ActivateAhead): until then no exit links to it, and the
             // code cache learns which precompiled blocks the game really runs, and in which order
-            b.Code = cb;
+            b.SetCode(cb);
             b.Ahead = true;
             Interlocked.Increment(ref AheadBlocks);
             if (cb.Native is { } info)
@@ -471,7 +471,7 @@ public static unsafe class Jit
 
     private static void Install(Block b, CompiledBlock cb)
     {
-        b.Code = cb;
+        b.SetCode(cb);
         if (cb.Managed != null)
         {
             b.Compiled = cb.Managed;

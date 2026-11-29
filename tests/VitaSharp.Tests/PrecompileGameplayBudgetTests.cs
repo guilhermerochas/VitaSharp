@@ -58,7 +58,7 @@ public sealed class PrecompileGameplayBudgetTests(GuestMemoryFixture fixture, IT
         for (int i = 0; i < Blocks; i++)
         {
             Block block = cache.Get(code + (uint)i * 16, false);
-            sizes[i] = block.Code?.Native is { } native ? native.Size : 0;
+            sizes[i] = block.NativeInfo is { } native ? native.Size : 0;
         }
 
         return sizes;
