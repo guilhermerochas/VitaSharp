@@ -169,6 +169,27 @@ public sealed unsafe partial class NativeJitTests
     [Fact]
     public void InterpreterRaisesPreciseDataAborts() => CheckDataAborts("interpreter", static (s, b) => CpuCore.Interpret(s, b));
 
+    /// <summary>The VFP short-vector interpreter loop (<see cref="CpuCore.InterpretVector"/>) stops at the faulting
+    /// instruction as the scalar one does.</summary>
+    [Fact]
+    public void VectorModeInterpreterRaisesPreciseDataAborts() => CheckDataAborts("interpreter (short-vector loop)", static (s, b) => CpuCore.InterpretVector(s, b));
+
+    /// <summary>The interpreter's per-instruction loops run in methods without exception handling, not inlined into
+    /// the ones with the data abort catch: a loop inside a try whose handler reads the loop's locals keeps them in
+    /// stack slots (the state pointer reloaded and the index loaded, incremented and stored through memory on every
+    /// instruction).</summary>
+    [Fact]
+    public void TheInterpreterLoopsHaveNoExceptionHandling()
+    {
+        foreach (string name in new[] { "InterpretInstructions", "InterpretVectorInstructions" })
+        {
+            System.Reflection.MethodInfo? loop = typeof(CpuCore).GetMethod(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            Assert.True(loop != null, $"CpuCore.{name} is missing: the loop is back inside the method with the catch");
+            Assert.Empty(loop.GetMethodBody()!.ExceptionHandlingClauses);
+            Assert.True((loop.MethodImplementationFlags & System.Reflection.MethodImplAttributes.NoInlining) != 0, $"CpuCore.{name} may be inlined into the try");
+        }
+    }
+
     [Fact]
     public void IlBackendRaisesPreciseDataAborts()
     {
