@@ -1510,6 +1510,13 @@ public static class CaptureAnalyzer
             o.Add("  internal resolution: " + resolution);
         }
 
+        // what the capture's save state (state_start.vss) was saved with: a state that does not load on another
+        // computer is explained from the report alone
+        if (start.FirstOrDefault(l => l.StartsWith(CaptureContext.StateSetupPrefix, StringComparison.Ordinal)) is { } setup)
+        {
+            o.Add("  save state setup: " + setup[CaptureContext.StateSetupPrefix.Length..]);
+        }
+
         if (sheet.Count > 0)
         {
             int rows = (sheet.Count + SheetCols - 1) / SheetCols;
