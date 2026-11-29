@@ -282,10 +282,10 @@ public sealed unsafe class GuestClockLagTests : IDisposable
     {
         using CpuCore worker = RunningCore();
         worker.SettleThrottle(0);
-        const int holdings = 20;
+        const int Holdings = 20;
         long start = GuestClock.WaitTicks;
         long hostStart = _host.Now;
-        for (int i = 0; i < holdings; i++)
+        for (int i = 0; i < Holdings; i++)
         {
             worker.ResetThrottle(); // the wait ended: the thread takes its core
             worker.LeaveHostWork();
@@ -296,8 +296,8 @@ public sealed unsafe class GuestClockLagTests : IDisposable
         }
 
         long moved = GuestClock.WaitTicks - start;
-        long console = holdings * (500 * VirtualHostTime.Us + 200 * Stopwatch.Frequency / CpuCore.DefaultClockHz);
-        Assert.InRange(moved, console, MostFor(console, _host.Now - hostStart, holdings));
+        long console = Holdings * (500 * VirtualHostTime.Us + 200 * Stopwatch.Frequency / CpuCore.DefaultClockHz);
+        Assert.InRange(moved, console, MostFor(console, _host.Now - hostStart, Holdings));
     }
 
     /// <summary>The neighbour contract: short holdings that keep up with their emulated CPU (their host time is their
@@ -307,9 +307,9 @@ public sealed unsafe class GuestClockLagTests : IDisposable
     {
         using CpuCore worker = RunningCore();
         worker.SettleThrottle(0);
-        const int holdings = 20;
+        const int Holdings = 20;
         long start = GuestClock.WaitTicks;
-        for (int i = 0; i < holdings; i++)
+        for (int i = 0; i < Holdings; i++)
         {
             worker.ResetThrottle();
             worker.LeaveHostWork();
@@ -320,7 +320,7 @@ public sealed unsafe class GuestClockLagTests : IDisposable
         }
 
         Assert.Equal(0, GuestClock.LagTotalTicks);
-        Assert.Equal(holdings * 1100 * VirtualHostTime.Us, GuestClock.WaitTicks - start);
+        Assert.Equal(Holdings * 1100 * VirtualHostTime.Us, GuestClock.WaitTicks - start);
     }
 
     /// <summary>The neighbour contract: host work on the core (an HLE call blocked in the host) in short holdings is
@@ -357,10 +357,10 @@ public sealed unsafe class GuestClockLagTests : IDisposable
     {
         using CpuCore worker = RunningCore();
         worker.SettleThrottle(0);
-        const int waits = 10;
+        const int Waits = 10;
         long start = GuestClock.WaitTicks;
         long hostStart = _host.Now;
-        for (int i = 0; i < waits; i++)
+        for (int i = 0; i < Waits; i++)
         {
             long deadline = GuestClock.WaitTicks + waitUs * VirtualHostTime.Us;
             Advance(waitUs * VirtualHostTime.Us + VirtualHostTime.Ms); // the host thread wakes 1 ms after the deadline
@@ -372,8 +372,8 @@ public sealed unsafe class GuestClockLagTests : IDisposable
         }
 
         long moved = GuestClock.WaitTicks - start;
-        long console = waits * (waitUs * VirtualHostTime.Us + 200 * Stopwatch.Frequency / CpuCore.DefaultClockHz);
-        Assert.True(moved >= console && moved <= MostFor(console, _host.Now - hostStart, waits),
+        long console = Waits * (waitUs * VirtualHostTime.Us + 200 * Stopwatch.Frequency / CpuCore.DefaultClockHz);
+        Assert.True(moved >= console && moved <= MostFor(console, _host.Now - hostStart, Waits),
             $"moved {moved}, console {console}, left out {GuestClock.LagTotalTicks}, cut {GuestClock.LagRefusals}, lag now {GuestClock.LagTicks}");
     }
 
@@ -384,10 +384,10 @@ public sealed unsafe class GuestClockLagTests : IDisposable
     {
         using CpuCore worker = RunningCore();
         worker.SettleThrottle(0);
-        const int waits = 10;
+        const int Waits = 10;
         long start = GuestClock.WaitTicks;
         long hostStart = _host.Now;
-        for (int i = 0; i < waits; i++)
+        for (int i = 0; i < Waits; i++)
         {
             Advance(200 * VirtualHostTime.Us);
             long signal = GuestClock.WaitTicks; // another thread signals 200 µs into a 500 µs timed wait
@@ -399,7 +399,7 @@ public sealed unsafe class GuestClockLagTests : IDisposable
         }
 
         long moved = GuestClock.WaitTicks - start;
-        Assert.InRange(moved, waits * 200 * VirtualHostTime.Us, MostFor(waits * 200 * VirtualHostTime.Us, _host.Now - hostStart, waits));
+        Assert.InRange(moved, Waits * 200 * VirtualHostTime.Us, MostFor(Waits * 200 * VirtualHostTime.Us, _host.Now - hostStart, Waits));
     }
 
     [Fact]
