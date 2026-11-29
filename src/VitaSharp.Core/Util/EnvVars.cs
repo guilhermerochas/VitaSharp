@@ -112,6 +112,9 @@ public static class EnvVars
     public const string AsyncPipelines = "VITASHARP_ASYNC_PIPELINES";
     public const string AsyncShaders = "VITASHARP_ASYNC_SHADERS";
     public const string AudioDevice = "VITASHARP_AUDIO_DEVICE";
+    /// <summary>=0: the desktop audio output (OpenAL Soft) polls every 1 ms while a stream's queue is full instead of
+    /// waiting for the buffer-completed events (AL_SOFT_events; A/B; Desktop Host/OpenAlAudio.cs).</summary>
+    public const string AudioBufferEvents = "VITASHARP_AUDIO_BUFFER_EVENTS";
     /// <summary>0|1: "compilar shaders ao carregar o programa" (VulkanRendererOptions.CompileOnProgramLoad, --compile-on-program-load).</summary>
     public const string CompileOnProgramLoad = "VITASHARP_COMPILE_ON_PROGRAM_LOAD";
     /// <summary>Android: folder (relative to the data folder) for per-port WAVs of the guest's audio (desktop: --audio-dump).</summary>
@@ -158,6 +161,12 @@ public static class EnvVars
     /// swapchain, so the windowed path (presents, renderer swaps on state loads) runs on a PC that is in use; no audio
     /// output either.</summary>
     public const string HiddenWindow = "VITASHARP_HIDDEN_WINDOW";
+    /// <summary>=runtime: the x64 native backend takes its instruction sets from .NET's IsSupported also in a Native AOT
+    /// build (there they only know the compile-time target, x86-64-v2; default: CPUID/XGETBV; A/B;
+    /// Cpu/Native/HostCpuFeatures.cs).</summary>
+    public const string HostIsa = "VITASHARP_HOST_ISA";
+    /// <summary>=0: no "always honour the timer resolution" opt-out on Windows 11 (A/B; Util/HostTimerResolution.cs).</summary>
+    public const string TimerOptOut = "VITASHARP_TIMER_OPTOUT";
     public const string BtDraw = "VITASHARP_BT_DRAW";
     public const string Cpu = "VITASHARP_CPU";
     public const string CpuMhz = "VITASHARP_CPU_MHZ";

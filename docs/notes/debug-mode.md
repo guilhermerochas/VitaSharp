@@ -261,6 +261,13 @@ and Android read 0) and `runtime pauses X ms` (stop-the-world collections). The 
 its uid (`PERF cycles pthread 0x40010301: ...`, threads often share a name) and end with `host JIT on the thread X ms in
 the span` when there was some; `PERF host: N page faults since the last report (X/s, whole process)` comes with the
 PERF cpu lines (Windows: all faults; Linux and Android: minor + major from /proc/self/stat; macOS: not reported).
+`PERF timer: requested 1 ms (timeBeginPeriod), ignore-timer-resolution opt-out on, system resolution X ms (range
+...), Sleep(1) p50 Y ms` (start of the run, end of the run, debug-mode periodic lines, F8 `context.txt`;
+`Util/HostTimerResolution.cs`): the host timer the run's millisecond waits get. Windows 11 drops a process's 1 ms
+request once its window is minimized or hidden (Sleep(1) 2.0 -> 15.6 ms ~20 s later on the reference PC) unless the
+process opts out (`SetProcessInformation(ProcessPowerThrottling, IGNORE_TIMER_RESOLUTION)`, which the emulator does;
+`VITASHARP_TIMER_OPTOUT=0` leaves it off for an A/B). `Sleep(1) p50` is measured when the line is written: ~2 ms =
+the 1 ms timer holds, ~15.6 ms = Windows dropped it. Off Windows the line only has the Sleep(1) figure.
 Dead Space's mixer worker spent 12-14 ms of its first job in the JIT (17 methods of the VFP vector-mode interpreter).
 
 `VITASHARP_GAP_TRACE=<uid>[-<last uid>]` (hex) adds a `GAPTRACE` line for every stretch of guest code longer than
@@ -554,7 +561,7 @@ at 5, latency ~47 ms, underruns N`) appears in the summary, the snapshot and aud
 | Line | When |
 |---|---|
 | `Audio: underrun burst #n on port 1 MAIN at f..: host queue ran dry, X ms since the previous output (grain Y ms), host queue N samples` | first underrun of a burst (underruns less than 1 s apart are one burst). With debug mode off: bursts 1-3, 10, 100, ... |
-| `AUDIO summary: device ...` and `AUDIO summary: port <id> <MAIN/BGM/VOICE> grain G F Hz stereo volume l/r: N outputs in T s (R/s while active, expected E), gap avg/max, underruns n (n/min) in b bursts, silent s` | end of the session (window and test runs; test reports include them). `while active` = outputs over the time spent between outputs, so a port that is idle for a while is not penalised; `(guest time: min/avg/max, n under half a grain)` = the same gaps on the guest clock, the pace the guest sees its outputs return at (the console takes one grain per grain played) |
+| `AUDIO summary: device ...` and `AUDIO summary: port <id> <MAIN/BGM/VOICE> grain G F Hz stereo volume l/r: N outputs in T s (R/s while active, expected E), gap avg/max, underruns n (n/min) in b bursts, silent s` | end of the session (window and test runs; test reports include them). `while active` = outputs over the time spent between outputs, so a port that is idle for a while is not penalised; `(guest time: min/avg/max, n under half a grain)` = the same gaps on the guest clock, the pace the guest sees its outputs return at (the console takes one grain per grain played). The desktop device part ends each stream with `blocked grains N, W wake-ups/grain, B ms blocked/grain`: the outputs that found the host queue full, how often their wait woke (1 per grain when OpenAL Soft's buffer events wake it, `a full queue waits for buffer events`; ~5 per grain when it polls every 1 ms, `by polling 1 ms`, with `VITASHARP_AUDIO_BUFFER_EVENTS=0` or an OpenAL without AL_SOFT_events) and how long they held the guest's audio thread |
 
 **Debug mode adds** (all `[dbg] f<frame> AUDIO ...`):
 

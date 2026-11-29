@@ -937,7 +937,10 @@ into main, not pushed. The foundation for the Android port; also Apple silicon m
 Everything the x64 backend inlines is inline on ARM64 too (the frontend and IR are shared): the integer core, flags,
 fastmem loads/stores, LDM/STM, linking, the indirect-exit table, SVC/exits, CLREX/barriers, MRC/MCR, LDREX/STREX and
 LDREXD/STREXD, VFP transfers and scalar fast paths, VCVTB/VCVTT, and every `VecKind` (ARM64's `SupportsVec` is true for
-all kinds; on x64 the FMA/F16C/AVX2 kinds depend on the host). The callouts are the same on both (see "Still
+all kinds; on x64 the FMA/F16C/AVX2 kinds depend on the host: `Cpu/Native/HostCpuFeatures.cs`, from CPUID/XGETBV in
+Native AOT builds, whose `IsSupported` only knows the compile-time target x86-64-v2 and answered false for
+AVX2/FMA/LZCNT on a CPU with them; the `CPU backend` line ends with `x64 ISA: ... (cpuid|runtime; .NET code ...)`,
+`VITASHARP_HOST_ISA=runtime` keeps the runtime's answer for an A/B). The callouts are the same on both (see "Still
 callouts" above: VQSHL/VRSHL register, the remaining ThreeDiff forms, VCVT fixed point, byte/halfword exclusives, SWP,
 MRS/MSR, ...), except VSHL (register) on 8/16-bit lanes, inline only on ARM64 (x86 has no variable 8/16-bit shifts).
 

@@ -1,7 +1,6 @@
 using Iced.Intel;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics.X86;
 using static Iced.Intel.AssemblerRegisters;
 
 namespace VitaSharp.Core.Cpu.Native;
@@ -15,12 +14,14 @@ namespace VitaSharp.Core.Cpu.Native;
 /// </summary>
 public sealed unsafe partial class X64Emitter
 {
+    // features from HostCpuFeatures (the CPU, not the instruction set the .NET code was compiled for: a Native AOT
+    // package answers IsSupported = false for AVX2/FMA on a CPU that has them)
     /// <summary>The host features the vector lowering relies on (SSE4.1 implies SSSE3 on every shipping CPU, checked anyway).</summary>
-    public static readonly bool NeonSupported = Sse41.IsSupported && Ssse3.IsSupported;
-    private static readonly bool s_hasSse42 = Sse42.IsSupported;
-    private static readonly bool s_hasAvx2 = Avx2.IsSupported;
-    private static readonly bool s_hasFma = Fma.IsSupported;
-    private static readonly bool s_hasF16c = Avx.IsSupported && (X86Base.CpuId(1, 0).Ecx & (1 << 29)) != 0;
+    public static readonly bool NeonSupported = HostCpuFeatures.Has(HostCpuFeatures.Isa.Sse41 | HostCpuFeatures.Isa.Ssse3);
+    private static readonly bool s_hasSse42 = HostCpuFeatures.Has(HostCpuFeatures.Isa.Sse42);
+    private static readonly bool s_hasAvx2 = HostCpuFeatures.Has(HostCpuFeatures.Isa.Avx2);
+    private static readonly bool s_hasFma = HostCpuFeatures.Has(HostCpuFeatures.Isa.Fma);
+    private static readonly bool s_hasF16c = HostCpuFeatures.Has(HostCpuFeatures.Isa.F16c);
 
     /// <summary>Whether <paramref name="k"/> (at lane <paramref name="size"/>) has an inline lowering on this host.</summary>
     public static bool SupportsVec(VecKind k, uint size = 2)

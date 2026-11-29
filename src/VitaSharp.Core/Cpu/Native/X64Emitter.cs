@@ -30,7 +30,7 @@ public sealed unsafe partial class X64Emitter
     public const int SpillSlots = 64;
     public const int ShadowSpace = 32;
 
-    private static readonly bool s_hasLzcnt = System.Runtime.Intrinsics.X86.Lzcnt.IsSupported;
+    private static readonly bool s_hasLzcnt = HostCpuFeatures.Has(HostCpuFeatures.Isa.Lzcnt);
 
     // CpuState field offsets
     private static readonly int s_offR = 0;

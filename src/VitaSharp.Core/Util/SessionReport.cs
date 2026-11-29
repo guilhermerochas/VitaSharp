@@ -468,6 +468,8 @@ public static class SessionReport
         GCMemoryInfo gcInfo = GC.GetGCMemoryInfo();
         var proc = System.Diagnostics.Process.GetCurrentProcess();
         yield return $"PERF cpu {proc.TotalProcessorTime.TotalSeconds:F1} s ({proc.TotalProcessorTime.TotalMilliseconds / frames:F1} ms/frame, user {proc.UserProcessorTime.TotalSeconds:F1} s, kernel {proc.PrivilegedProcessorTime.TotalSeconds:F1} s), threads {proc.Threads.Count}";
+        // the host timer the run's millisecond waits get (Windows 11 drops the 1 ms request of a hidden/minimized window)
+        yield return HostTimerResolution.Line();
         var byCpu = new List<(string Name, double Ms)>();
         foreach (System.Diagnostics.ProcessThread t in proc.Threads)
         {

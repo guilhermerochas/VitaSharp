@@ -102,6 +102,10 @@
   <PropertyGroup Condition="'$(VitaSharpRelease)' == 'true' and '$(VitaSharpAot)' == 'true'">
     <PublishAot>true</PublishAot>
     <OptimizationPreference>Speed</OptimizationPreference>
+    <!-- no IlcInstructionSet: the C# code keeps the default x86-64-v2 target (up to SSE4.2), so the package still starts
+         on CPUs without AVX2 (a Native AOT executable built for x86-64-v3 refuses to start there, with no fallback).
+         The guest code the x64 backend generates does not depend on it: it picks AVX2/FMA/F16C/LZCNT from CPUID
+         (Cpu/Native/HostCpuFeatures.cs; the CPU backend log line says which) -->
     <!-- pdb (Windows) / dbg (Unix) symbols beside the executable instead of inside it -->
     <DebugType>portable</DebugType>
   </PropertyGroup>
