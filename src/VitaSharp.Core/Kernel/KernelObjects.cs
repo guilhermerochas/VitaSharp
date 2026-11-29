@@ -322,9 +322,9 @@ public sealed partial class ObjectTable
     {
         int uid = Interlocked.Add(ref _next, 2);
         kernelObject.Uid = uid;
-        if (kernelObject is GuestThread registered)
+        if (kernelObject is GuestThread { Core: { } registeredCore })
         {
-            registered.Core.Phases.ThreadUid = uid;
+            registeredCore.Phases.ThreadUid = uid;
         }
 
         kernelObject.OwnerPid = kernelObject switch
