@@ -3702,6 +3702,15 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Corrigido, falta o usuário testar
 
+- (29/11/2026, falta testar) [P3][P] `sceSslInternalGetCertificateAuthority` por categoria e máscara como no libssl
+  3.74 (fix/sslca1): a tabela do libssl (categoria e bit de cada uma das 69 raízes do `CA_LIST.cer`, conferida contra o
+  switch, os deslocamentos/tamanhos e o SHA-1 do arquivo do 3.74) escolhe as raízes; a categoria 0 percorre as
+  categorias 1-19 na ordem categoria → bit (68 raízes: a da categoria 20 só existe no 3.65-3.70), uma categoria com
+  0xFFFFFFFF usa a máscara padrão dela, bit que a categoria não aceita ou categoria acima de 19 é 0x80010086, e o
+  `*list`/`*usedSize` começam em 0 (antes a lista do chamador era continuada e todas as 69 iam sempre, em ordem de
+  arquivo). Testes `CertificateAuthoritiesComeFromTheFirmwaresCaList`, `CertificateAuthoritiesByCategoryAndMask`,
+  `ACaListWithoutTheRootOfABitIsAHashMismatch`. O que testar: o navegador do Vita abrindo uma página HTTPS (sem o aviso
+  de "certificado raiz" e com as imagens), e um jogo/app que entra na PSN ou baixa algo por HTTPS.
 - (29/11/2026, falta testar) [P2][M] Opção "Ativar Plugins do Kernel" (test/tgk1): (1) a configuração de plugins do
   Vita (`ux0:tai/config.txt`, senão `ur0:tai/config.txt`) é lida onde está e nunca mais é movida para
   `ur0:kernel_plugins`; a que uma versão anterior moveu volta para o `tai` quando o Vita não tem nenhuma
@@ -5116,11 +5125,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
-- [ ] [P3][P] `sceSslInternalGetCertificateAuthority` (feat/browser-1, trazido em fix/recover1) entrega todas as raízes do
-  `vs0:data/external/cert/CA_LIST.cer` para qualquer categoria e máscara. No libssl 3.74 (FUN_810482b0, só estudo)
-  cada categoria (1, 2, ...) e cada bit da máscara escolhem um trecho do arquivo por uma tabela de deslocamentos e
-  tamanhos; o sistema só pede (0, 0xFFFFFFFF), que é a lista inteira. Reproduzir a tabela e testar uma categoria e um
-  bit isolados. A validação dos certificados continua no código TLS do guest (nada é aceito pelo emulador).
 - [ ] Renderizador passa do `maxStorageBufferRange` do dispositivo: o espelho da CDRAM dos slots mapeados
   (`VulkanRenderer.Mapped.cs`: CDRAM 256 MB + 32 MB de rascunho) é ligado como um storage buffer de 288 MB, e o
   limite é 128 MB no lavapipe do Mesa 22.3 (e em várias GPUs móveis). A camada de validação acusa
