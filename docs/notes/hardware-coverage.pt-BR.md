@@ -185,11 +185,14 @@ compatibilidade PSP". Impacto: todo título de PSP e PSone, homebrew de PSP, Adr
 ### (b) Magnetômetro
 
 - **Hoje:** a amostra de movimento do host traz o campo magnético (magnetômetro do celular, `heading@` no roteiro);
-  com o magnetômetro ligado e o campo estável, o `sceMotionGetState` dá a matriz NED e STABLE
-  (`Hle/Motion/MotionDevice.cs`). A calibração que o atualizador do shell grava fica guardada como no 3.74
+  com o magnetômetro ligado e o campo estável, o `sceMotionGetState` dá STABLE (`Hle/Motion/MotionDevice.cs`). A
+  matriz NED é a referência do mundo do driver como o driver_us 3.74 a monta (FUN_8100b380, a cada leitura do campo
+  com o magnetômetro ligado, estável ou não): linhas norte, leste e baixo nos eixos do aparelho, com o baixo = a
+  aceleração informada (o driver usa o mesmo vetor, sem inverter); com o magnetômetro desligado é a identidade
+  constante. O quaternion da fusão só usa o giroscópio e a gravidade no 3.74 (o campo nunca entra nele). A calibração que o atualizador do shell grava fica guardada como no 3.74
   (`sceMotionDevUpdateMagnCalibData` / `GetCurrentMagnCalibData`: 12 palavras e um contador de atualizações; as
   leituras brutas conferem os argumentos como o 3.74). Falta: o anel de registros brutos do driver (o que
-  `sceMotionDevRead`/`ReadForMagnCalib` copiam: nenhum ainda) e o campo no quaternion da fusão.
+  `sceMotionDevRead`/`ReadForMagnCalib` copiam: nenhum ainda).
 - **Impacto:** direção da bússola (Mapas, Near, títulos de RA que usam o norte), `magFieldStability` e a matriz NED.
 - **Tamanho:** [M]. **Primeira entrega testável:** a leitura de movimento do host ganha campo magnético; um campo
   roteirizado dá a direção e um `magFieldStability` estável no `sceMotionGetSensorState`/`GetState`.

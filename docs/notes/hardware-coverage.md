@@ -183,11 +183,14 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
 ### (b) Magnetometer
 
 - **Today:** the host motion sample carries the magnetic field (phone magnetometer, scripted `heading@`); with the
-  magnetometer on and a stable field, `sceMotionGetState` gives the NED matrix and STABLE (`Hle/Motion/MotionDevice.cs`).
+  magnetometer on and a stable field, `sceMotionGetState` gives STABLE (`Hle/Motion/MotionDevice.cs`). The NED matrix
+  is the driver's world reference as driver_us 3.74 builds it (FUN_8100b380, on every field reading while the
+  magnetometer is on, stable or not): rows north, east and down in the device's axes, down being the reported
+  acceleration (the driver uses that same vector, unnegated); with the magnetometer off it is the constant identity.
+  The fused quaternion takes only the gyroscope and gravity in 3.74 (the field never enters it).
   The calibration the shell's updater stores is kept as 3.74 (`sceMotionDevUpdateMagnCalibData` /
   `GetCurrentMagnCalibData`: 12 words and an update counter; the raw reads check their arguments as 3.74). Missing:
-  the driver's raw sensor ring (the records `sceMotionDevRead`/`ReadForMagnCalib` copy: none yet) and the field in
-  the fused quaternion.
+  the driver's raw sensor ring (the records `sceMotionDevRead`/`ReadForMagnCalib` copy: none yet).
 - **Impact:** compass heading (Maps, Near, AR titles that use the north), `magFieldStability` and the NED matrix.
 - **Size:** [M]. **First testable delivery:** the host motion reading gets a magnetic field; a scripted field gives
   the heading and a stable `magFieldStability` in `sceMotionGetSensorState`/`GetState`.
