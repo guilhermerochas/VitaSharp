@@ -41,6 +41,13 @@ public sealed class SessionReportTests(GuestMemoryFixture fixture)
             // of the process's managed throws, which the periodic summary carries
             Assert.DoesNotContain(periodic, l => l.Contains("exception", StringComparison.OrdinalIgnoreCase) && !l.StartsWith("PERF exceptions: ", StringComparison.Ordinal));
             Assert.Contains(periodic, l => l.StartsWith("PERF exceptions: ", StringComparison.Ordinal));
+            // the PERF window (GPU ms/frame, machine load) since the previous summary: the second summary has one
+            var again = SessionReport.PeriodicLines(emu).ToList();
+            Assert.Contains(again, l => l.StartsWith("PERF window (frames ", StringComparison.Ordinal));
+            // the F8 capture's context.txt: the start section begins the window, the stop section's line covers it
+            Core.Capture.CaptureContext.Describe(emu, "start of the recording");
+            string stop = Core.Capture.CaptureContext.Describe(emu, "stop of the recording");
+            Assert.Contains("PERF window (frames ", stop);
         }
         finally
         {

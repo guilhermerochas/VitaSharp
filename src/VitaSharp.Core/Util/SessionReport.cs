@@ -172,6 +172,7 @@ public static class SessionReport
         Add(() => AllocatorsLine(emu) is { } allocators ? [allocators] : []);
         Add(() => HleTimeReport.Lines(emu));
         Add(() => GpuLines(emu));
+        Add(() => s_periodicWindow.Line(VitaSharp.Core.Hle.Modules.Display.FramesPresented) is { } window ? [window] : []);
         Add(AudioDiagnostics.SummaryLines);
         Add(() => [GuestClock.LagLine()]);
         Add(() => [VitaSharp.Core.Kernel.WorkClock.Line()]);
@@ -196,6 +197,8 @@ public static class SessionReport
         GcWindow.Line(frame);
     }
 
+    /// <summary>The periodic summary's PERF window (GPU time and machine load since the previous summary).</summary>
+    private static readonly PerfWindow s_periodicWindow = new();
     private static long s_lastPeriodicFrame = -1;
     private static long s_stallReportedAt = -1;
 

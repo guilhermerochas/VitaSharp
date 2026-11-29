@@ -81,6 +81,9 @@ public static class CaptureContext
             + $"kernel plugins {(emu.KernelPluginsEnabled ? "on" : "off")}, kernel process {kernel}";
     }
 
+    /// <summary>context.txt's PERF window: the start section begins it, the stop section's line covers the recording.</summary>
+    private static readonly Util.PerfWindow s_captureWindow = new();
+
     /// <summary>context.txt: the screen, the processes and the audio (ports, the BGM port, decoders).</summary>
     public static string Describe(Emulator emu, string when)
     {
@@ -146,6 +149,8 @@ public static class CaptureContext
         // the guest clock's time left out for late threads (Util/GuestClock.Lag.cs)
         sb.AppendLine(GuestClock.LagLine());
         sb.AppendLine(VitaSharp.Core.Kernel.WorkClock.Line());
+        // the GPU time and the machine's load: at the stop, over the recording (other programs loading the machine)
+        sb.AppendLine(s_captureWindow.Line(Hle.Modules.Display.FramesPresented) ?? "PERF window: from here (the stop's line covers the recording)");
 
         // guards or host faults for data aborts: the guards cost generated code time on every thread
         sb.AppendLine(Cpu.Native.HostFaultAborts.ModeLine(emu.Vita.DataAbortHandlerRegistered));
