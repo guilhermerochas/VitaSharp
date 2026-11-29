@@ -273,6 +273,10 @@ Over a window of `VITASHARP_INPUT_WAIT_FRAMES` presented frames (default 60):
 
 - **still picture**: identical frames, a loop over at most 8 pictures (blinking "Press X"), or at most 6% of a 32x18
   luminance grid changing against the first picture of the run (a pulse, a small spinner, a scan line);
+- **partly animated picture**: the picture keeps changing, but at most 25% of the grid differs from the first picture
+  of the run (an animated region over a still screen: Killzone: Mercenary's SECURITY SCAN, a scan rectangle over moving
+  particles, waiting for a thumb held on the panel); with input read and nothing loading it is WAITING FOR INPUT (the
+  line ends screen partly animated since frame F (at most N% of it moved)), without input reads it stays ACTIVE;
 - **loading**: file reads of at least 256 KB/s (streamed music, ~40 KB/s, stays below), 2 file opens/s, any module
   load, any shader compiled, or 200 code blocks/s compiled by the JIT;
 - **input reads**: sceCtrl Peek/Read calls (any port) and sceTouchPeek/Read per panel (front, rear), at least 10/s.
@@ -282,7 +286,7 @@ Over a window of `VITASHARP_INPUT_WAIT_FRAMES` presented frames (default 60):
 | WAITING FOR INPUT | still, no loading, input read | `[input-wait] WAITING FOR INPUT: <title> — reads front touch N/s, ctrl buttons N/s, rear touch N/s; screen static since frame F` |
 | LOADING | still, loading | `[input-wait] LOADING: <title> — file reads N KB/s, N opens/s, N modules loaded, N shaders compiled, N code blocks/s; reads ...; screen static since frame F` |
 | BUSY | still, nothing loaded, no input read | `[input-wait] BUSY: <title> — no input read, no file I/O or compilation (the CPU/GPU works or the game hangs); screen static since frame F` |
-| ACTIVE | the picture changes | `[input-wait] ACTIVE: <title> — the picture changes (frame F); reads ...` |
+| ACTIVE | the picture changes (more than 25% of the screen, or a partly animated one with no input read) | `[input-wait] ACTIVE: <title> — the picture changes (frame F, N% of the screen against frame G); reads ...` (N: how much of the screen changed, to tell a waiting screen with a large animation from gameplay in an F8 capture) |
 
 A change is logged once it holds for a quarter of the window. The F8 capture writes the state at its start and stop
 in `context.txt` (`screen:`) and `report.txt` has a "Screen state" section (the state at the stop and the last 8

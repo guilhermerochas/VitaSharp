@@ -131,6 +131,59 @@ public sealed class InputWaitDetectorTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal(ScreenActivity.Active, moving.State);
     }
 
+    /// <summary>A picture of grey <paramref name="level"/> whose left <paramref name="columns"/> columns are drawn with
+    /// a level that moves every frame (an animated region over a still screen).</summary>
+    private static byte[] Animated(int frame, int columns)
+    {
+        byte[] px = Picture(40, boxX: 40);
+        byte moving = (byte)(frame * 37 % 200 + 40);
+        for (int y = 0; y < H; y++)
+        {
+            for (int x = 0; x < columns; x++)
+            {
+                int p = (y * W + x) * 4;
+                px[p] = moving;
+                px[p + 1] = moving;
+                px[p + 2] = moving;
+            }
+        }
+
+        return px;
+    }
+
+    /// <summary>Killzone: Mercenary's SECURITY SCAN: an animated scan region (here a fifth of the screen) over a still
+    /// background while the game reads the front panel every frame and loads nothing waits for the player; the line
+    /// says the screen is partly animated and how much of it moved.</summary>
+    [Fact]
+    public void APartlyAnimatedScreenThatReadsTheTouchPanelWaitsForInput()
+    {
+        // 12 of 64 columns = 6 of the 32 grid columns, 18.75% of the cells
+        InputWaitDetector d = Run(200, (i, c) => (Animated(i, 12), c with { FrontTouchReads = c.FrontTouchReads + 1 }), out List<ScreenActivity> changes);
+        Assert.Equal(ScreenActivity.WaitingForInput, d.State);
+        Assert.Equal([ScreenActivity.WaitingForInput], changes);
+        string line = d.Line("PCSX00000");
+        Assert.StartsWith("WAITING FOR INPUT: PCSX00000 — reads front touch 60/s", line);
+        Assert.EndsWith("screen partly animated since frame 1000 (at most 19% of it moved)", line);
+    }
+
+    /// <summary>The neighbours: the same animation with the game loading is LOADING; with no input read it is an
+    /// animation (ACTIVE, never BUSY); an animation over most of the screen (gameplay, a video) stays ACTIVE and the
+    /// line says how much of the screen changed (the number to tune <see cref="InputWaitDetector.PartlyAnimatedCellsLimit"/>
+    /// from an F8 capture).</summary>
+    [Fact]
+    public void APartlyAnimatedScreenLoadingOrWithoutReadsAndALargeAnimationAreNotWaiting()
+    {
+        InputWaitDetector loading = Run(200, (i, c) => (Animated(i, 12), c with { FrontTouchReads = c.FrontTouchReads + 1, FileBytes = c.FileBytes + 65536 }), out _);
+        Assert.Equal(ScreenActivity.Loading, loading.State);
+        InputWaitDetector noReads = Run(200, (i, c) => (Animated(i, 12), c), out List<ScreenActivity> noReadChanges);
+        Assert.Equal(ScreenActivity.Active, noReads.State);
+        Assert.DoesNotContain(ScreenActivity.Busy, noReadChanges);
+        // 24 of 64 columns: 37.5% of the cells move
+        InputWaitDetector large = Run(200, (i, c) => (Animated(i, 24), c with { FrontTouchReads = c.FrontTouchReads + 1 }), out _);
+        Assert.Equal(ScreenActivity.Active, large.State);
+        Assert.Matches(@"^ACTIVE: t — the picture changes \(frame \d+, 3[0-9]% of the screen against frame \d+\)", large.Line("t"));
+    }
+
     [Fact]
     public void AChangeIsReportedOnlyOnceItHolds()
     {

@@ -3702,6 +3702,18 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Corrigido, falta o usuário testar
 
+- (29/11/2026, falta testar) [P3][M] `[input-wait]` reconhece a tela parcialmente animada e o `wait` do `--nav` sem
+  prazo total (feat/inputwait-part1). Uma tela que muda sempre, mas em no máximo 25% da grade 32x18 contra a primeira
+  imagem da sequência (`InputWaitDetector.PartlyAnimatedCellsLimit`: o retângulo do SECURITY SCAN do Killzone:
+  Mercenary sobre partículas), com entrada lida e nada carregando, é WAITING FOR INPUT (`screen partly animated since
+  frame F (at most N% of it moved)`); carregando é LOADING; sem leitura de entrada é ACTIVE (nunca BUSY); a linha
+  ACTIVE diz quanto da tela mudou (`N% of the screen against frame G`), o número para calibrar o limite por uma
+  captura F8. O `wait FRAMES` do `--nav` (e a soltura de cada ação) desiste só depois de 120 s sem quadro novo, não
+  120 s no total (`NavScript.WaitFramesUntil`, relógio injetado). Testes: `InputWaitDetectorTests` (tela parcial com
+  toque frontal; vizinhos: carregando, sem leitura, animação grande) e `NavScriptWaitTests` (espera longa num guest
+  lento, guest que para de apresentar, alvo atingido/saída) — os 4 de comportamento falham sem a correção. O que
+  testar: Killzone: Mercenary na tela SECURITY SCAN, com `VITASHARP_INPUT_WAIT=1`, o log mostra `[input-wait] WAITING
+  FOR INPUT ... screen partly animated`; em gameplay continua ACTIVE.
 - (29/11/2026, falta testar) [P3][M] Renderizador dentro do `maxStorageBufferRange` do dispositivo (fix/ssbo-range1,
   sobre 026f1687): o espelho da CDRAM (CDRAM 256 MB + 32 MB de rascunho + 16 MB da área de stores) é ligado inteiro só
   onde o limite deixa; abaixo (128 MB, o mínimo do Vulkan: lavapipe, SwiftShader, GPUs móveis) cada estágio liga uma
