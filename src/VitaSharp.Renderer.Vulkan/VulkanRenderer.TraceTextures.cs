@@ -176,7 +176,7 @@ public sealed unsafe partial class VulkanRenderer
                         Interlocked.Increment(ref _inspectStale);
                         continue;
                     }
-                    string? stats = InspectStats(q.D, q.Info, q.W, q.H);
+                    InspectResult? stats = InspectStats(q.D, q.Info, q.W, q.H);
                     if (HashOf(q.Addr, q.Len) != q.Hash)
                     {
                         Interlocked.Increment(ref _inspectStale);
@@ -207,19 +207,19 @@ public sealed unsafe partial class VulkanRenderer
     /// </summary>
     private void InspectUploadedTexture(GxmTextureDesc gxmTextureDesc, TexFormatInfo info, uint w, uint h) => ReportInspection(gxmTextureDesc, w, h, InspectStats(gxmTextureDesc, info, w, h));
 
-    private void ReportInspection(GxmTextureDesc gxmTextureDesc, uint w, uint h, string? stats)
+    private void ReportInspection(GxmTextureDesc gxmTextureDesc, uint w, uint h, InspectResult? stats)
     {
-        if (stats == null || !stats.Contains("SUSPECT"))
+        if (stats is not { Suspect: true })
         {
             return;
         }
 
         Interlocked.Increment(ref _suspectTextures);
-        Log.WarnOnce($"texsuspect{gxmTextureDesc.DataAddress:X}{gxmTextureDesc.Format:X}", $"[gpu] TEXTURE SUSPECT 0x{gxmTextureDesc.DataAddress:X8} fmt 0x{gxmTextureDesc.Format:X8} ({GxmFormats.BaseOf(gxmTextureDesc.Format)}) type 0x{gxmTextureDesc.TextureType:X8} {w}x{h} lodMin {gxmTextureDesc.LodMin}: {stats}");
+        Log.WarnOnce($"texsuspect{gxmTextureDesc.DataAddress:X}{gxmTextureDesc.Format:X}", $"[gpu] TEXTURE SUSPECT 0x{gxmTextureDesc.DataAddress:X8} fmt 0x{gxmTextureDesc.Format:X8} ({GxmFormats.BaseOf(gxmTextureDesc.Format)}) type 0x{gxmTextureDesc.TextureType:X8} {w}x{h} lodMin {gxmTextureDesc.LodMin}: {stats.Value}");
     }
 
     /// <summary>Noise/seam statistics of the texture's first sampled level, or null when it is not inspected.</summary>
-    private static string? InspectStats(GxmTextureDesc gxmTextureDesc, TexFormatInfo info, uint w, uint h)
+    private static InspectResult? InspectStats(GxmTextureDesc gxmTextureDesc, TexFormatInfo info, uint w, uint h)
     {
         try
         {
@@ -412,7 +412,7 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>RGBA8 expansion of <paramref name="count"/> texels of <paramref name="bpp"/> bytes into a pooled buffer.</summary>
     private static Texels Expand(ReadOnlySpan<byte> src, uint count, int bpp, TexelReader read)
     {
-        Texels dst = Texels.Rent(count * 4L);
+        var dst = Texels.Rent(count * 4L);
         Span<byte> output = dst.Span;
         for (int i = 0; i < count && (i + 1) * bpp <= src.Length; i++)
         {
@@ -430,7 +430,16 @@ public sealed unsafe partial class VulkanRenderer
     /// around 0.02-0.15, random data around 0.33. seams: neighbour difference across 4-pixel block boundaries divided
     /// by the difference inside blocks; a correctly decoded block format stays near 1, a broken one jumps well above.
     /// </summary>
-    private static string Inspect(ReadOnlySpan<byte> px, int w, int h)
+    /// <summary>The numbers of <see cref="Inspect"/>; the text is made only for a suspect texture or a trace (a test
+    /// run inspects every new upload, a video's planes every frame).</summary>
+    private readonly record struct InspectResult(double Mean, double Alpha, double Noise, double Seams, string Flag)
+    {
+        public bool Suspect => Flag.Length > 0;
+
+        public override string ToString() => $"mean {Mean:F3} alpha {Alpha:F3} noise {Noise:F3} seams {Seams:F2}{Flag}";
+    }
+
+    private static InspectResult Inspect(ReadOnlySpan<byte> px, int w, int h)
     {
         double sum = 0, sumA = 0, diffIn = 0, diffEdge = 0;
         long nIn = 0, nEdge = 0;
@@ -462,7 +471,7 @@ public sealed unsafe partial class VulkanRenderer
         double noise = (diffIn + diffEdge) / Math.Max(1, nIn + nEdge) / 765.0;
         double seams = nEdge > 0 && diffIn > 0 ? (diffEdge / nEdge) / (diffIn / nIn) : 1;
         string flag = noise > 0.28 ? " SUSPECT-NOISE" : seams > 2.6 && noise > 0.015 ? " SUSPECT-SEAMS" : "";
-        return $"mean {sum / (3.0 * n) / 255:F3} alpha {sumA / n / 255:F3} noise {noise:F3} seams {seams:F2}{flag}";
+        return new InspectResult(sum / (3.0 * n) / 255, sumA / n / 255, noise, seams, flag);
     }
 }
 

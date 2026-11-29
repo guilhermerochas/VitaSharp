@@ -88,18 +88,19 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
     {
         long allocated = MeasureSteadyFrames(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, InspectTextures = true }, rewriteTexture: true,
             (renderer, before) => Assert.True(renderer.TexturesInspected - before.TexturesInspected >= MeasuredFrames, $"the plane was inspected {renderer.TexturesInspected - before.TexturesInspected} times in {MeasuredFrames} frames"),
-            new TextureUnderTest(0x00005000u, 16, true)); // U8_1RRR 16x16
+            new TextureUnderTest(0x00005000u, 16, true, ContentCacheBudget: 1)); // U8_1RRR 16x16
         Assert.True(allocated == 0, $"{MeasuredFrames} frames inspecting a new 8-bit plane allocated {allocated} bytes executing their draws");
     }
 
     /// <summary>The player's side of the same video: an 8-bit plane with new contents every frame, without the test
-    /// inspection, allocates nothing on the GPU worker.</summary>
+    /// inspection, allocates nothing on the GPU worker. It allocated ~470 bytes a frame: the content cache made a new
+    /// record for each image it kept while dropping the evicted one's, and the set of uploaded contents grew.</summary>
     [SoftwareVulkanFact]
     public void AVideoPlaneWithNewContentsEveryFrameAllocatesNothing()
     {
         long allocated = MeasureSteadyFrames(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false }, rewriteTexture: true,
             (renderer, before) => Assert.True(renderer.TexturesHashed - before.TexturesHashed >= MeasuredFrames, $"the plane was hashed {renderer.TexturesHashed - before.TexturesHashed} times in {MeasuredFrames} frames"),
-            new TextureUnderTest(0x00005000u, 16, true));
+            new TextureUnderTest(0x00005000u, 16, true, ContentCacheBudget: 1));
         Assert.True(allocated == 0, $"{MeasuredFrames} frames uploading a new 8-bit plane allocated {allocated} bytes executing their draws");
     }
 
@@ -150,20 +151,26 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
     private readonly record struct Counters(long UniformDrawsInHeap, long TexturesHashed, long TexturesInspected = 0);
 
     /// <summary>The rewritten texture: its GXM format, side (256 bytes of texels in all) and whether every frame writes
-    /// contents never seen before (a video plane) instead of alternating two.</summary>
-    private readonly record struct TextureUnderTest(uint Format, uint Side, bool NewContentEveryFrame);
+    /// contents never seen before (a video plane) instead of alternating two. A video fills the content cache in a few
+    /// dozen frames and then keeps one image and evicts the oldest every frame; a tiny cache budget
+    /// (<paramref name="ContentCacheBudget"/>, 0 = the default) reaches that state within the warm-up frames.</summary>
+    private readonly record struct TextureUnderTest(uint Format, uint Side, bool NewContentEveryFrame, ulong ContentCacheBudget = 0);
 
     /// <summary>Bytes the GPU worker allocated executing the draws of <see cref="MeasuredFrames"/> frames after
     /// <see cref="WarmFrames"/>: each frame draws the surface with a fragment program that has a default uniform buffer
     /// (its block in the uniform heap), sampling a texture (rewritten with one of two contents each frame when
     /// <paramref name="rewriteTexture"/>), and a second draw with another texture without uniforms.</summary>
-    private long MeasureSteadyFrames(VulkanRendererOptions options, bool rewriteTexture, Action<VulkanRenderer, Counters>? check, TextureUnderTest? texture = null)
+    private long MeasureSteadyFrames(VulkanRendererOptions options, bool rewriteTexture, Action<VulkanRenderer, Counters>? check, TextureUnderTest? textureUnderTest = null)
     {
-        TextureUnderTest sampled = texture ?? new TextureUnderTest(0x0C000000u, 8, false);
+        TextureUnderTest sampled = textureUnderTest ?? new TextureUnderTest(0x0C000000u, 8, false);
         using IDisposable driver = SoftwareVulkan.Use();
         using var h = new HleHarness(fx, "draw-alloc-scene");
         StrongBox<long> drawSite = AllocLedger.Site("GPU worker DrawCommand");
         var renderer = new VulkanRenderer(options);
+        if (sampled.ContentCacheBudget != 0)
+        {
+            renderer.ContentCacheBudgetBytes = sampled.ContentCacheBudget;
+        }
         try
         {
             h.Emu.Gpu.Backend = renderer;
