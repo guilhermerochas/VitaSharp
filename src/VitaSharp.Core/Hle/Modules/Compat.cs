@@ -25,7 +25,7 @@ namespace VitaSharp.Core.Hle.Modules;
 /// configuration and LCDC sync, rif name, title list, ID storage, secure tick, update state, peripheral state).
 /// Every entry is for the PSP emulator or a system program (0x80010058 otherwise).
 /// </summary>
-public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareInternalFunctions
+public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareInternalFunctions, Kernel.ProcessEvents.IHandler
 {
     const int ERR_PERM = unchecked((int)0x80010058), ERR_NOT_STARTED = unchecked((int)0x80027205),
         ERR_NOT_OWNER = unchecked((int)0x8002F001), ERR_ARG = unchecked((int)0x80020005), ERR_INVAL = unchecked((int)0x80010016),
@@ -106,6 +106,15 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
 
     /// <summary>SceCompat's limits on the core: the boot handshake, the suspend handshakes, a virtual interrupt slot.</summary>
     const ulong HandshakeTimeoutUs = 5_000_000, SuspendTimeoutUs = 30_000_000, VirtualSlotTimeoutUs = 1_000_000;
+
+    /// <summary>The virtual interrupt the suspend sends the core (kermit's power channel).</summary>
+    const int PowerVirtualInterrupt = 10;
+
+    /// <summary>The shared SRAM word where the core leaves its resume token when it has saved its state.</summary>
+    const int SuspendTokenOffset = 0x1FC;
+
+    [SaveState.SnapshotMissing] // states of builds before it: no suspend kept
+    uint _suspendToken;       // the core's resume token of the last suspend (0: nothing to resume)
 
     int _owner = -1;          // the process that took the memory window
     uint _window;             // the 64 MB window's cached base (the hole at +0x2000000..+0x3000000 is unmapped)
@@ -848,7 +857,12 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
         return Allowed ? _status : ERR_PERM;
     }
 
-    /// <summary>(int resume): 1 resumes a suspended compat core; nothing was suspended: 0x8001008D.</summary>
+    /// <summary>
+    /// (int resume): 1 with the core stopped resumes the core a suspend stopped (SceCompat 3.74 0x8100240c): no token
+    /// kept 0x8001008D; else the banks mapped again, the compat clock, the core taken, the secure processor's command
+    /// 0x10006 with the token (status 0), the start path (activation, license, release from reset) and the handshake
+    /// 1-2-3 of the boot; any failure runs the stop path. Anything else: 0.
+    /// </summary>
     [Hle]
     int sceCompatSuspendResume(int resume)
     {
@@ -857,7 +871,73 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
             return ERR_PERM;
         }
 
-        return resume == 1 && _status == 1 ? ERR_NO_RESUME : 0;
+        if (resume != 1 || _status != 1)
+        {
+            return 0;
+        }
+
+        if (_suspendToken == 0)
+        {
+            return ERR_NO_RESUME;
+        }
+
+        MapBanks();
+        _suspendToken = 0;
+        int result = StartCore();
+        if (result == 0)
+        {
+            result = WaitHandshake(HandshakeReady, HandshakeTimeoutUs);
+        }
+
+        if (result == 0)
+        {
+            result = BootHandshake();
+        }
+
+        if (result < 0)
+        {
+            StopCore();
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// SceCompat's stop handler (3.74 0x81001a8c) for the notice (type 0x400) of the owner's suspend: a running core
+    /// is told by virtual interrupt 10 (power), SceCompat waits up to 30 s of the core's time for the handshake word to
+    /// read 1, clears it, and reads the core's resume token from the shared SRAM (+0x1FC): a token means the core
+    /// saved its state, so it is stopped and the token kept for <see cref="sceCompatSuspendResume"/>; without one the
+    /// core keeps running.
+    /// </summary>
+    public void OnProcessEvent(int eventId, int eventType)
+    {
+        if (eventId != Kernel.ProcessEvents.Stop || eventType != Kernel.ProcessEvents.StopNotice || !Owner || _status != 2)
+        {
+            return;
+        }
+
+        _suspendToken = 0;
+        if (VirtualInterrupt(PowerVirtualInterrupt) != 0)
+        {
+            return;
+        }
+
+        if (WaitHandshake(HandshakeReady, SuspendTimeoutUs) < 0)
+        {
+            Log.Info("SceCompat: suspend: the PSP core did not answer the power interrupt");
+            return;
+        }
+
+        WriteHandshake(HandshakeIdle);
+        uint token = _sram.Read32(SuspendTokenOffset);
+        if (token == 0)
+        {
+            return;
+        }
+
+        StopCore();
+        _suspendToken = token;
+        Log.Info($"SceCompat: suspend: the PSP core saved its state (token 0x{token:X8}) and is stopped");
     }
 
     // ---- the core's interrupts on the ARM (they run on the core's thread, as interrupt handlers)
@@ -995,6 +1075,14 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
             return 0;
         }
 
+        return BootHandshake();
+    }
+
+    /// <summary>The boot handshake after the core wrote state 1 (WaitSpecialRequest(1) and the resume): the secure
+    /// processor's command 0x30006, the core marked ready, every mailbox line but 1 and 0xE acknowledged, state 2 and
+    /// up to 5 s for 3, then 0.</summary>
+    int BootHandshake()
+    {
         int secure = (int)SecureHandshake();
         if (secure != 0)
         {
@@ -1015,7 +1103,7 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
         }
 
         WriteHandshake(HandshakeAcknowledged);
-        reached = WaitHandshake(HandshakeRunning, HandshakeTimeoutUs);
+        int reached = WaitHandshake(HandshakeRunning, HandshakeTimeoutUs);
         if (reached < 0)
         {
             return reached;
@@ -1116,6 +1204,13 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
             return ERR_PERM;
         }
 
+        return VirtualInterrupt(line);
+    }
+
+    /// <summary>The virtual interrupt itself (SceCompat 3.74 0x81001970), which the export and the suspend path
+    /// call.</summary>
+    int VirtualInterrupt(int line)
+    {
         if ((uint)(line - 1) >= 15)
         {
             return ERR_INVAL;

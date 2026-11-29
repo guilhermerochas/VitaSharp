@@ -16,14 +16,27 @@ namespace VitaSharp.Core.Kernel;
 /// </summary>
 public static class ProcessEvents
 {
+    /// <summary>An HLE module that stands for a kernel module with a process event handler: told every event of its
+    /// process on the same kernel thread, after the guest handlers (the HLE modules' handlers were registered at
+    /// boot).</summary>
+    public interface IHandler
+    {
+        void OnProcessEvent(int eventId, int eventType);
+    }
+
     /// <summary>The event ids processmgr passes (FW 3.74 processmgr: 1 when the process is created, 2 when it exits, 3
     /// when it is killed).</summary>
     public const int Create = 1, Exit = 2, Kill = 3, Stop = 4, Start = 5;
 
-    /// <summary>The types of the stop and start events (FW 3.74 processmgr): a suspend sends stop 0x200 and 0x800 before
-    /// the process's threads stop and 0x1000 after; a resume sends start 0x20000 before they run again and 0x40000
-    /// after.</summary>
-    public const int StopBegin = 0x200, StopThreads = 0x800, StopDone = 0x1000, StartBegin = 0x20000, StartDone = 0x40000;
+    /// <summary>The types of the stop and start events (FW 3.74 processmgr): a suspend first sends stop 0x400, the
+    /// notice (FUN_810000f4: the process gets flag 0x100000 and the handlers the block {0x10, the process state, 0x40,
+    /// the process type}; SceCompat's handler suspends the PSP core there), then 0x200 and 0x800 before the process's
+    /// threads stop and 0x1000 after; a resume sends start 0x20000 before they run again and 0x40000 after.</summary>
+    public const int StopNotice = 0x400, StopBegin = 0x200, StopThreads = 0x800, StopDone = 0x1000, StartBegin = 0x20000, StartDone = 0x40000;
+
+    /// <summary>The third word of the stop notice's block (processmgr 3.74: 0x40 for a process without flag 0x2000000,
+    /// 0x10 with it).</summary>
+    public const uint StopNoticeKind = 0x40;
 
     /// <summary>The switch events (FW 3.74 processmgr): 0x10 when an application process resumes (its budget's active
     /// count becomes non-zero), 0x11 when it is suspended (the count drops to 0). They go to the handler's switch entry

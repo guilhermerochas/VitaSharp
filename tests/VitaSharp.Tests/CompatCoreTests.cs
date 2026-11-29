@@ -25,6 +25,7 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
     private const int NotStarted = unchecked((int)0x80027205), NoCore = unchecked((int)0x80010086);
     private const int Unavailable = unchecked((int)0x80020004), BadLicense = unchecked((int)0x8001000D);
     private const int Timeout = unchecked((int)0x80028005), Empty = unchecked((int)0x80010016);
+    private const int NoResume = unchecked((int)0x8001008D);
     private const uint PcbcMagic = 0x43425350, PcffMagic = 0x46465350; // "PSBC", "PSFF"
     private const string ContentId = "UP0000-NPUZ00000_00-0000000000000000";
 
@@ -519,6 +520,110 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
         }
 
         return image;
+    }
+
+    /// <summary>
+    /// A boot that runs the boot handshake and halts; its handler takes virtual interrupt 10 (power, mailbox line 0x1A)
+    /// the way a PSP kernel answers a suspend: the slot cleared, <paramref name="token"/> at shared SRAM +0x1FC (0: it
+    /// saved nothing) and the handshake word back to 1.
+    /// </summary>
+    private static byte[] SuspendBoot(uint token)
+    {
+        uint[] main =
+        [
+            AllegrexAsm.Lui(S0, 0x8BD7),
+            AllegrexAsm.Ori(S0, S0, 0x8000),
+            AllegrexAsm.Lui(S1, 0xBFC0),
+            AllegrexAsm.Lui(S2, 0xBC30),
+            AllegrexAsm.Ori(S2, S2, 0x0040),
+            AllegrexAsm.Lui(AllegrexAsm.T0, 0x8860),
+            AllegrexAsm.Ori(AllegrexAsm.T0, AllegrexAsm.T0, 0x1000),
+            AllegrexAsm.Mtc0(AllegrexAsm.T0, AllegrexCore.Cop0EBase),
+            AllegrexAsm.Ori(AllegrexAsm.T0, AllegrexAsm.Zero, 0x0401), // IM2 | IE
+            AllegrexAsm.Mtc0(AllegrexAsm.T0, AllegrexCore.Cop0Status),
+            AllegrexAsm.Addiu(AllegrexAsm.T0, AllegrexAsm.Zero, 1),
+            AllegrexAsm.Sw(AllegrexAsm.T0, S0, 0), // state 1
+            AllegrexAsm.Addiu(AllegrexAsm.T2, AllegrexAsm.Zero, 2),
+            AllegrexAsm.Lw(AllegrexAsm.T1, S0, 0), // wait for 2
+            AllegrexAsm.Bne(AllegrexAsm.T1, AllegrexAsm.T2, -2),
+            AllegrexAsm.Nop,
+            AllegrexAsm.Addiu(AllegrexAsm.T0, AllegrexAsm.Zero, 3),
+            AllegrexAsm.Sw(AllegrexAsm.T0, S0, 0), // state 3
+            AllegrexAsm.Halt,
+            AllegrexAsm.Beq(AllegrexAsm.Zero, AllegrexAsm.Zero, -2),
+            AllegrexAsm.Nop,
+        ];
+        uint[] handler =
+        [
+            AllegrexAsm.Lw(AllegrexAsm.K0, S2, 0), // the lines pending for the core
+            AllegrexAsm.Lui(AllegrexAsm.K1, 0x0400), // line 0x1A: virtual interrupt 10
+            And(AllegrexAsm.K1, AllegrexAsm.K0, AllegrexAsm.K1),
+            AllegrexAsm.Beq(AllegrexAsm.K1, AllegrexAsm.Zero, 8),
+            AllegrexAsm.Nop,
+            AllegrexAsm.Sw(AllegrexAsm.K1, S2, 4), // acknowledge it
+            AllegrexAsm.Sw(AllegrexAsm.Zero, S1, 0x8C0 + 10 * 8), // its slot free again
+            AllegrexAsm.Lui(AllegrexAsm.T0, (int)(token >> 16)),
+            AllegrexAsm.Ori(AllegrexAsm.T0, AllegrexAsm.T0, (int)(token & 0xFFFF)),
+            AllegrexAsm.Sw(AllegrexAsm.T0, S1, 0x1FC), // the resume token
+            AllegrexAsm.Addiu(AllegrexAsm.T0, AllegrexAsm.Zero, 1),
+            AllegrexAsm.Sw(AllegrexAsm.T0, S0, 0), // the handshake word: suspended
+            AllegrexAsm.Eret,
+        ];
+        byte[] image = new byte[0x2000];
+        for (int i = 0; i < main.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(i * 4), main[i]);
+        }
+
+        for (int i = 0; i < handler.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(0x1000 + i * 4), handler[i]);
+        }
+
+        return image;
+    }
+
+    /// <summary>
+    /// The owner's suspend notice (processmgr's stop event 0x400) as SceCompat 3.74 handles it: virtual interrupt 10
+    /// to the running core, the handshake word read back as 1 and cleared, then the core's token at shared SRAM +0x1FC.
+    /// With a token the core is stopped (state 1) and sceCompatSuspendResume(1) restarts it through the start path (on
+    /// a retail unit the license step refuses it: 0x8001000D, and the token is gone: a second resume is 0x8001008D);
+    /// without one the core keeps running and there is nothing to resume.
+    /// </summary>
+    [Theory]
+    [InlineData(0x5EED0001u)]
+    [InlineData(0u)]
+    public void TheSuspendNoticeStopsACoreThatSavedItsStateAndResumeRestartsIt(uint token)
+    {
+        _harness.OnGuest(_ =>
+        {
+            uint window = Init(SuspendBoot(token));
+            Assert.Equal(0, Compat.ReleaseCoreForTests());
+            Assert.Equal(0, Call(Compat, "sceCompatWaitSpecialRequest", 1));
+            Assert.Equal(0, Call(Compat, "sceCompatSuspendResume", 1)); // running: nothing to do
+
+            Compat.OnProcessEvent(ProcessEvents.Stop, ProcessEvents.StopBegin); // not the notice: ignored
+            Assert.Equal(2, Call(Compat, "sceCompatGetStatus"));
+
+            Compat.OnProcessEvent(ProcessEvents.Stop, ProcessEvents.StopNotice);
+            Assert.Equal(0u, GuestMemory.R32(window + 0x3D78000));
+            Assert.Equal(0u, Compat.SharedSram.Read32(0x8C0 + 10 * 8));
+            if (token != 0)
+            {
+                Assert.Equal(1, Call(Compat, "sceCompatGetStatus"));
+                Assert.Null(Compat.Runner);
+                Assert.Equal(BadLicense, Call(Compat, "sceCompatSuspendResume", 1));
+                Assert.Equal(1, Call(Compat, "sceCompatGetStatus"));
+                Assert.Equal(NoResume, Call(Compat, "sceCompatSuspendResume", 1));
+            }
+            else
+            {
+                Assert.Equal(2, Call(Compat, "sceCompatGetStatus"));
+                Assert.True(Compat.Runner!.Running);
+                Assert.Equal(0, Call(Compat, "sceCompatStop"));
+                Assert.Equal(NoResume, Call(Compat, "sceCompatSuspendResume", 1));
+            }
+        });
     }
 
     /// <summary>The same protocol with the real Allegrex interpreter running <see cref="MipsBoot"/>: the boot
