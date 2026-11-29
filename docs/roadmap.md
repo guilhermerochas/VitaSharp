@@ -3702,6 +3702,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Corrigido, falta o usuário testar
 
+- (29/11/2026, falta testar) [P3][M] Renderizador dentro do `maxStorageBufferRange` do dispositivo (fix/ssbo-range1,
+  sobre 026f1687): o espelho da CDRAM (CDRAM 256 MB + 32 MB de rascunho + 16 MB da área de stores) é ligado inteiro só
+  onde o limite deixa; abaixo (128 MB, o mínimo do Vulkan: lavapipe, SwiftShader, GPUs móveis) cada estágio liga uma
+  janela de até o limite com os trechos que lê (`MappedWindow`), e os trechos longe demais vão para o rascunho. Agora
+  há o teste de ponta a ponta com um dispositivo que declara 128 MB (`VulkanRendererOptions.MaxStorageRangeMb`):
+  `RendererMemoryStoreTests.ADeviceWithA128MbStorageRangeBindsWindowsAndReadsTheSame` (CDRAM e memória de usuário,
+  com e sem `+TileBased`: nenhum binding acima de 128 MB, os desenhos leem o que o programa e a CPU gravaram). F8: o
+  `renderer.txt` (e o estado do watchdog/device lost) tem a linha `mapped binding: limit, mirror, largest bound,
+  windows, ranges too far apart`. O que testar: um jogo com slots mapeados (Killzone Mercenary, FIFA 13) no Android
+  (Mali/Adreno) e no PC com `VITASHARP_GPU_MAX_STORAGE_RANGE=128`: imagem igual à de sempre, sem erro de validação.
 - (29/11/2026, falta testar) [P2][M] Opção "Ativar Plugins do Kernel" (test/tgk1): (1) a configuração de plugins do
   Vita (`ux0:tai/config.txt`, senão `ur0:tai/config.txt`) é lida onde está e nunca mais é movida para
   `ur0:kernel_plugins`; a que uma versão anterior moveu volta para o `tai` quando o Vita não tem nenhuma
@@ -5121,12 +5131,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   cada categoria (1, 2, ...) e cada bit da máscara escolhem um trecho do arquivo por uma tabela de deslocamentos e
   tamanhos; o sistema só pede (0, 0xFFFFFFFF), que é a lista inteira. Reproduzir a tabela e testar uma categoria e um
   bit isolados. A validação dos certificados continua no código TLS do guest (nada é aceito pelo emulador).
-- [ ] Renderizador passa do `maxStorageBufferRange` do dispositivo: o espelho da CDRAM dos slots mapeados
-  (`VulkanRenderer.Mapped.cs`: CDRAM 256 MB + 32 MB de rascunho) é ligado como um storage buffer de 288 MB, e o
-  limite é 128 MB no lavapipe do Mesa 22.3 (e em várias GPUs móveis). A camada de validação acusa
-  `VUID-VkWriteDescriptorSet-descriptorType-00333`, e o lavapipe 22.3 cai com SIGSEGV em
-  `RendererTextureTests.EveryTextureFormatAndLayoutSamplesAndTheDumpReplaysTheSame`. Ligar uma janela dentro do limite
-  (ou dividir o espelho) e testar com um dispositivo que declara 128 MB.
 - [x] [P1][M] Testes de hooks: interferência de memória compartilhada (23/11/2026, hookfix1/cifix17/hookmem1):
 - [ ] [P1][M] Assassin's Creed III Liberation (PCSE00053) em 2x: textura da parede piscando e imagem embaçada (relato do
   usuário, 23/11/2026; captura `PCSE00053_20261123_134501_tudo`, build 793a9e96, resolução interna 2x por atalho no

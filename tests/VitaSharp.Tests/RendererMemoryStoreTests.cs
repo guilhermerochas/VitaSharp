@@ -114,7 +114,8 @@ public sealed class RendererMemoryStoreTests(GuestMemoryFixture fx)
 
     /// <summary>The RGB of every pixel of each presented frame: frame 0 stores then reads, frame 1 only reads, frame 2
     /// reads after the CPU rewrote the buffer with 0x33 bytes.</summary>
-    private List<byte[]> Run(string tag, MemoryRegion region, uint word, string? gpuQuirks, byte[]? memoryAfterStore = null)
+    private List<byte[]> Run(string tag, MemoryRegion region, uint word, string? gpuQuirks, byte[]? memoryAfterStore = null,
+        ulong maxStorageRangeMb = 0, Action<VulkanRenderer>? inspect = null)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-store-" + Guid.NewGuid().ToString("N"));
@@ -126,6 +127,7 @@ public sealed class RendererMemoryStoreTests(GuestMemoryFixture fx)
                 AsyncShaders = false,
                 AsyncPipelines = false,
                 GpuQuirks = gpuQuirks,
+                MaxStorageRangeMb = maxStorageRangeMb,
                 DumpFramesDir = frames,
                 DumpEvery = 1,
             });
@@ -174,6 +176,7 @@ public sealed class RendererMemoryStoreTests(GuestMemoryFixture fx)
                         Scene(store: false);
                         GuestMemory.Fill(buffer, 0x33, BufferBytes);
                         Scene(store: false);
+                        inspect?.Invoke(renderer);
                     }
                     finally
                     {
@@ -248,6 +251,45 @@ public sealed class RendererMemoryStoreTests(GuestMemoryFixture fx)
         Assert.True(Matching(frames[0], stored) == total, $"{setup}: the draw after the store read {Matching(frames[0], stored)} of {total} pixels right ({Matching(frames[0], (0x11, 0x11, 0x11))} read the stale guest memory)");
         Assert.True(Matching(frames[1], stored) == total, $"{setup}: the next frame read {Matching(frames[1], stored)} of {total} pixels right ({Matching(frames[1], (0x11, 0x11, 0x11))} read the stale guest memory)");
         // the CPU rewrote the memory: its pages go back to the guest copy
+        Assert.True(Matching(frames[2], (0x33, 0x33, 0x33)) == total, $"{setup}: after the CPU rewrote the buffer {Matching(frames[2], (0x33, 0x33, 0x33))} of {total} pixels read it");
+    }
+
+    /// <summary>
+    /// A device whose maxStorageBufferRange is the Vulkan minimum of 128 MB (lavapipe, SwiftShader, mobile drivers),
+    /// below the CDRAM mirror (CDRAM, scratch and store area): every stage binds a window of the mirror no larger than
+    /// the limit (VUID-VkWriteDescriptorSet-descriptorType-00333; lavapipe 22.3 crashed on the whole-mirror binding),
+    /// and the programs still read what they and the CPU wrote, in CDRAM and in the store area past the scratch.
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [InlineData(MemoryRegion.User, 1u, null)]
+    [InlineData(MemoryRegion.Cdram, 1u, null)]
+    [InlineData(MemoryRegion.User, 0u, "+TileBased")]
+    [InlineData(MemoryRegion.Cdram, 0u, "+TileBased")]
+    public void ADeviceWithA128MbStorageRangeBindsWindowsAndReadsTheSame(MemoryRegion region, uint word, string? gpuQuirks)
+    {
+        const ulong Limit = 128ul << 20;
+        ulong limit = 0;
+        ulong boundMax = 0;
+        (long Windows, long Misses) counts = default;
+        string state = "";
+        List<byte[]> frames = Run($"store128{region}{word}{gpuQuirks}", region, word, gpuQuirks, null, Limit >> 20, renderer =>
+        {
+            limit = renderer.MappedRangeLimit;
+            boundMax = renderer.MappedRangeBoundMax;
+            counts = renderer.MappedWindowCounts;
+            state = renderer.DebugState();
+        });
+        string setup = $"{region} memory, word {word}, GPU quirks {gpuQuirks ?? "of the device"}";
+        Assert.True(limit <= Limit, $"{setup}: the mapped binding limit is {limit >> 20} MB, not at most 128 MB");
+        Assert.True(boundMax is > 0 and <= Limit, $"{setup}: a stage bound {boundMax} bytes of the mirror, above the device's {Limit} (VUID-VkWriteDescriptorSet-descriptorType-00333)");
+        Assert.True(counts.Windows > 0, $"{setup}: no stage was bound through a window");
+        Assert.Equal(0, counts.Misses);
+        Assert.Contains("mapped binding: limit 128 MB", state);
+        Assert.Equal(3, frames.Count);
+        (byte, byte, byte) stored = word == 0 ? ((byte)0x00, (byte)0x00, (byte)0xE0) : ((byte)0x11, (byte)0x2A, (byte)0x15);
+        int total = W * H;
+        Assert.True(Matching(frames[0], stored) == total, $"{setup}: the draw after the store read {Matching(frames[0], stored)} of {total} pixels right");
+        Assert.True(Matching(frames[1], stored) == total, $"{setup}: the next frame read {Matching(frames[1], stored)} of {total} pixels right");
         Assert.True(Matching(frames[2], (0x33, 0x33, 0x33)) == total, $"{setup}: after the CPU rewrote the buffer {Matching(frames[2], (0x33, 0x33, 0x33))} of {total} pixels read it");
     }
 
