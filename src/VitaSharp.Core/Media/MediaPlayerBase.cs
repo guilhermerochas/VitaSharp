@@ -109,9 +109,22 @@ public abstract class MediaPlayerBase : IDisposable
     }
 
     // decoded planes/samples handed back by the consumer once copied out (no garbage per video frame or audio chunk);
-    // guarded by SyncRoot, at most a few of each are kept
+    // guarded by SyncRoot. Each list keeps as many buffers as its queue holds: the decoder fills the queue in bursts
+    // after the guest took several pictures, and a list capped below the queue's depth dropped the buffers the guest
+    // gave back between two bursts and allocated them again in the next one (Killzone: Mercenary's in-game video
+    // screens, ~7 KB per frame in gameplay); the buffers were live in the queue already, so keeping them costs nothing
     protected readonly Stack<byte[]> FreeNv12 = new();
     protected readonly Stack<short[]> FreeSamples = new();
+
+    private long _bufferBytesCreated;
+
+    /// <summary>Bytes of picture and sample buffers this player had to allocate because its free lists had none of
+    /// the size (statistics, tests): in steady playback the buffers come back from the consumer and this stops
+    /// growing.</summary>
+    public long BufferBytesCreated => Interlocked.Read(ref _bufferBytesCreated);
+
+    /// <summary>Buffers a free list keeps: the depth of the queue it feeds.</summary>
+    private static int FreeListCap<T>() => typeof(T) == typeof(byte) ? MaxVideoFrames : MaxAudioChunks;
 
     protected T[] RentBuffer<T>(Stack<T[]> free, int length)
     {
@@ -126,6 +139,7 @@ public abstract class MediaPlayerBase : IDisposable
             }
         }
 
+        Interlocked.Add(ref _bufferBytesCreated, (long)length * System.Runtime.CompilerServices.Unsafe.SizeOf<T>());
         return new T[length];
     }
 
@@ -133,10 +147,7 @@ public abstract class MediaPlayerBase : IDisposable
     {
         lock (SyncRoot)
         {
-            if (free.Count < 4)
-            {
-                free.Push(buffer);
-            }
+            ReturnBufferLocked(free, buffer);
         }
     }
 
@@ -188,9 +199,20 @@ public abstract class MediaPlayerBase : IDisposable
         {
             SeekRequestUs = Math.Max(0, timeUs);
             JumpTargetUs = LegacyJumps ? -1 : SeekRequestUs;
+            // the queued pictures and chunks go back to the free lists (a game that jumps or loops often otherwise
+            // dropped a whole queue of buffers per jump)
+            foreach (VideoFrame queued in VideoQueue)
+            {
+                ReturnBufferLocked(FreeNv12, queued.Nv12);
+            }
+
             VideoQueue.Clear();
             LastTakenUs = -1;
-            AudioQueue.Clear();
+            while (AudioQueue.Count > 0)
+            {
+                ReturnBufferLocked(FreeSamples, AudioQueue.Dequeue().Samples);
+            }
+
             DemuxDone = false;
             Monitor.PulseAll(SyncRoot);
         }
@@ -302,6 +324,7 @@ public abstract class MediaPlayerBase : IDisposable
 
             if (SeekRequestUs >= 0)
             {
+                ReturnBufferLocked(FreeNv12, videoFrame.Nv12); // decoded before the seek: never shown
                 return;
             }
 
@@ -357,7 +380,7 @@ public abstract class MediaPlayerBase : IDisposable
 
     private static void ReturnBufferLocked<T>(Stack<T[]> free, T[] buffer)
     {
-        if (free.Count < 4)
+        if (free.Count < FreeListCap<T>())
         {
             free.Push(buffer);
         }
@@ -374,6 +397,7 @@ public abstract class MediaPlayerBase : IDisposable
 
             if (SeekRequestUs >= 0)
             {
+                ReturnBufferLocked(FreeSamples, chunk.Samples);
                 return;
             }
 

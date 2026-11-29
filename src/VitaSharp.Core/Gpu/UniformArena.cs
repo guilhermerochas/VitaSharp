@@ -22,6 +22,9 @@ public sealed unsafe class UniformChunk
     public readonly int HeapId;
     /// <summary>Owned by the backend's worker thread (e.g. the frame that last took a reference).</summary>
     public long BackendTag = -1;
+    /// <summary>Owned by the backend's worker thread: its cached "release this chunk" action, made once per chunk (a
+    /// chunk is recycled, not freed), so holding it for a frame allocates nothing.</summary>
+    public Action? BackendRelease;
     internal int _used, _outstanding;
     internal bool _retired, _dedicated;
     /// <summary>On the free stack (guards against a second recycle: see UniformArena.Release).</summary>

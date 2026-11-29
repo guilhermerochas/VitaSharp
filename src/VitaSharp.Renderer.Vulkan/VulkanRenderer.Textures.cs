@@ -1182,7 +1182,12 @@ public sealed unsafe partial class VulkanRenderer
         if (!fromCache)
         {
             // provisional RGBA8 <-> ASTC: another image; then this upload's provisional memory is counted
-            ReplaceTextureImageFormat(tex, format, NewTextureImage);
+            if (ReleaseImageOfOtherFormat(tex, format))
+            {
+                (tex.Image, tex.View, tex.Mem) = NewTextureImage();
+                BumpTexEpoch(0); // the texture's view changed
+            }
+
             if (provisional != null)
             {
                 ForgetProvisional(tex);

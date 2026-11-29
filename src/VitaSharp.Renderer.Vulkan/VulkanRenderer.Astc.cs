@@ -190,24 +190,26 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>The texture's image was created in another format than <paramref name="format"/> (a provisional RGBA8
-    /// image whose ASTC levels are ready, or the reverse for new contents): a new image; the old one goes once the
-    /// frames in flight are done with it (never into the content cache when it is provisional).</summary>
-    private void ReplaceTextureImageFormat(Texture texture, Format format, Func<(Image, ImageView, ImageMemoryPool.Allocation)> newImage)
+    /// image whose ASTC levels are ready, or the reverse for new contents): the old image goes once the frames in flight
+    /// are done with it (never into the content cache when it is provisional), and true asks the caller for a new image
+    /// (then <see cref="BumpTexEpoch"/>: the texture's view changed). No delegate for the new image: passing the
+    /// caller's local function as one made every texture resolve allocate its captured locals.</summary>
+    private bool ReleaseImageOfOtherFormat(Texture texture, Format format)
     {
         if (texture.ImageFormat == format)
         {
-            return;
+            return false;
         }
 
-        if (texture.ImageFormat != Format.Undefined)
+        bool replace = texture.ImageFormat != Format.Undefined;
+        if (replace)
         {
             ReleaseImage(texture.Image, texture.View, texture.Mem, now: false);
             ForgetProvisional(texture);
-            (texture.Image, texture.View, texture.Mem) = newImage();
-            BumpTexEpoch(0); // the texture's view changed
         }
 
         texture.ImageFormat = format;
+        return replace;
     }
 
     private string AstcProvisionalReport() => _texAstcProvisional + _texAstcProvisionalOverBudget + _texAstcProvisionalQueueFull == 0 ? ""

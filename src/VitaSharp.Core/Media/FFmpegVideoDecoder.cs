@@ -462,7 +462,12 @@ public sealed unsafe class FFmpegVideoDecoder : IVideoDecoder
             ffmpeg.avcodec_flush_buffers(_ctx);
         }
 
-        _ready.Clear();
+        // the pictures not taken yet go back to the free list (a looping or jumping movie resets on every pass)
+        while (_ready.Count > 0)
+        {
+            Recycle(_ready.Dequeue());
+        }
+
         _sinceIdr.Clear();
         _sinceIdrBytes = 0;
         _skip = _producedSinceIdr = 0;
@@ -470,12 +475,19 @@ public sealed unsafe class FFmpegVideoDecoder : IVideoDecoder
 
     public DecodedPicture? Take() => _ready.Count > 0 ? _ready.Dequeue() : null;
 
-    /// <summary>Pictures the caller is done with; their planes are reused by later frames of the same size.</summary>
+    /// <summary>Pictures the caller is done with; their planes are reused by later frames of the same size. As many as
+    /// one receive can make ready at once (a flush or a hardware decoder's burst): capped at 4, the rest of a burst was
+    /// dropped and allocated again by the next one.</summary>
     private readonly Stack<DecodedPicture> _free = new();
+
+    private const int FreePictures = 16;
+
+    /// <summary>Bytes of picture planes allocated because no free picture of the size was left (tests, statistics).</summary>
+    public long PictureBytesCreated { get; private set; }
 
     public void Recycle(DecodedPicture decodedPicture)
     {
-        if (_free.Count < 4)
+        if (_free.Count < FreePictures)
         {
             _free.Push(decodedPicture);
         }
@@ -491,6 +503,7 @@ public sealed unsafe class FFmpegVideoDecoder : IVideoDecoder
                 return decodedPicture; // other sizes are dropped
             }
         }
+        PictureBytesCreated += w * h + 2L * cw * ch;
         return new DecodedPicture { Y = new byte[w * h], U = new byte[cw * ch], V = new byte[cw * ch] };
     }
 

@@ -74,4 +74,48 @@ public sealed class GxpProgramLifetimeTests(GuestMemoryFixture fixture)
         GC.Collect();
         Assert.False(info.IsAlive, "a parsed program outlived its emulator");
     }
+
+    /// <summary>
+    /// A program registered again at another address (Killzone: Mercenary registers each streamed level part's
+    /// programs from the buffer it loaded them into) shares the parse made for the same bytes: no copy of the program
+    /// and no descriptor lists, only the record with its own address (sceGxmVertexProgramGetProgram returns it).
+    /// </summary>
+    [Fact]
+    public void TheSameProgramAtAnotherAddressSharesItsParse()
+    {
+        using var harness = new HleHarness(fixture, "gxp-content");
+        byte[] bytes = ProgramWithGarbageCounts();
+        uint first = harness.Alloc((uint)bytes.Length);
+        uint second = harness.Alloc((uint)bytes.Length);
+        bytes.CopyTo(GuestMemory.Span(first, bytes.Length));
+        bytes.CopyTo(GuestMemory.Span(second, bytes.Length));
+        var parsed = GxmProgramInfo.Get(first);
+        long parses = GxmProgramInfo.ParsedCount;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var again = GxmProgramInfo.Get(second);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Same(parsed.Program, again.Program);
+        Assert.Same(parsed.UniformSlots, again.UniformSlots);
+        Assert.Equal(second, again.Address);
+        Assert.Equal(first, parsed.Address);
+        Assert.Equal(parses, GxmProgramInfo.ParsedCount);
+        // the record and its cache entry, not a copy of the program's bytes
+        Assert.True(allocated < bytes.Length, $"registering the same program again allocated {allocated} bytes");
+    }
+
+    [Fact]
+    public void AnotherProgramOfTheSameSizeIsParsedAnew()
+    {
+        using var harness = new HleHarness(fixture, "gxp-content2");
+        byte[] bytes = ProgramWithGarbageCounts();
+        uint first = harness.Alloc((uint)bytes.Length);
+        uint second = harness.Alloc((uint)bytes.Length);
+        bytes.CopyTo(GuestMemory.Span(first, bytes.Length));
+        bytes[0x100] ^= 0xFF; // other code, same size and header
+        bytes.CopyTo(GuestMemory.Span(second, bytes.Length));
+        var parsed = GxmProgramInfo.Get(first);
+        var other = GxmProgramInfo.Get(second);
+        Assert.NotSame(parsed.Program, other.Program);
+        Assert.Equal(bytes, other.Program.Data);
+    }
 }

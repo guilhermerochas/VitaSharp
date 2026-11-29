@@ -175,7 +175,11 @@ public sealed class GxpProgram
         return (int)Math.Min(count, (uint)((Data.Length - tableStart) / entryBytes));
     }
 
-    public static GxpProgram FromGuest(uint address)
+    public static GxpProgram FromGuest(uint address) => new(Memory.GuestMemory.ReadSpan(address, GuestSize(address)).ToArray(), address);
+
+    /// <summary>The size of the program at <paramref name="address"/> (its header's size field; 4 KB when that is not
+    /// plausible).</summary>
+    public static int GuestSize(uint address)
     {
         uint size = Memory.GuestMemory.R32(address + 8);
         if (size == 0 || size > 16 * 1024 * 1024)
@@ -183,7 +187,7 @@ public sealed class GxpProgram
             size = 0x1000;
         }
 
-        return new GxpProgram(Memory.GuestMemory.ReadSpan(address, (int)size).ToArray(), address);
+        return (int)size;
     }
 
     public IEnumerable<GxpAttributeDescriptor> FragmentAttributeDescriptors()
