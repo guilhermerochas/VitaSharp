@@ -17,6 +17,10 @@
 #define DEFAULT_PRIORITY 0x10000100
 #define STACK_SIZE (16 * 1024)
 #define COUNTER_LOOPS 20000
+#define IDENTITY_PRIORITY 100
+#define IDENTITY_CHANGED_PRIORITY 120
+#define LOCK_TIMEOUT_US 10000
+#define ERROR_WAIT_TIMEOUT 0x80028005
 #define MSGPIPE_MODE_FULL 1
 #define MSGPIPE_MESSAGES 32
 
@@ -68,6 +72,21 @@ static int exit_status_thread(SceSize argumentSize, void *argument)
     return 0;
 }
 
+/* What a thread sees of itself: its UID (the one sceKernelCreateThread returned to the creator), the priority it was
+ * created with, and the priority sceKernelChangeThreadPriority(SELF) gave it (its exit status). */
+static volatile SceUID g_identityId;
+static volatile int g_identityPriority;
+
+static int identity_thread(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    (void)argument;
+    g_identityId = sceKernelGetThreadId();
+    g_identityPriority = sceKernelGetThreadCurrentPriority();
+    sceKernelChangeThreadPriority(0, IDENTITY_CHANGED_PRIORITY);
+    return sceKernelGetThreadCurrentPriority();
+}
+
 static void check_thread_basics(void)
 {
     SceUID thread = sceKernelCreateThread("vstest_exit", exit_status_thread, DEFAULT_PRIORITY, STACK_SIZE, 0, 0, NULL);
@@ -84,10 +103,25 @@ static void check_thread_basics(void)
     result_check(AREA, "start_wait_exit_status", startResult >= 0 && waitResult >= 0 && exitStatus == 42,
                  "start 0x%08X wait 0x%08X status %d", (unsigned int)startResult, (unsigned int)waitResult,
                  exitStatus);
+    sceKernelDeleteThread(thread);
+
+    g_identityId = -1;
+    g_identityPriority = -1;
+    SceUID identity = sceKernelCreateThread("vstest_identity", identity_thread, IDENTITY_PRIORITY, STACK_SIZE, 0, 0,
+                                            NULL);
+    if (identity >= 0)
+    {
+        sceKernelStartThread(identity, 0, NULL);
+    }
+    int changedPriority = wait_and_delete(identity);
     int threadId = sceKernelGetThreadId();
-    result_check(AREA, "get_thread_id", threadId > 0, "0x%08X", (unsigned int)threadId);
-    int priority = sceKernelGetThreadCurrentPriority();
-    result_check(AREA, "current_priority", priority > 0, "%d", priority);
+    result_check(AREA, "get_thread_id", identity > 0 && g_identityId == identity && threadId > 0 && threadId != identity,
+                 "child 0x%08X saw 0x%08X, own 0x%08X", (unsigned int)identity, (unsigned int)g_identityId,
+                 (unsigned int)threadId);
+    result_check(AREA, "current_priority",
+                 g_identityPriority == IDENTITY_PRIORITY && changedPriority == IDENTITY_CHANGED_PRIORITY,
+                 "created %d saw %d, changed to %d saw %d", IDENTITY_PRIORITY, g_identityPriority,
+                 IDENTITY_CHANGED_PRIORITY, changedPriority);
 }
 
 static int mutex_thread(SceSize argumentSize, void *argument)
@@ -105,9 +139,9 @@ static int mutex_thread(SceSize argumentSize, void *argument)
             sceKernelLockMutex(g_counter.mutex, 1, NULL);
         }
         int value = g_counter.value;
-        if ((loop & 63) == 0)
+        if ((loop & 15) == 0)
         {
-            sceKernelDelayThread(0);
+            sceKernelDelayThread(0); /* inside the locked region: the other thread gets the CPU here and must be held */
         }
         g_counter.value = value + 1;
         if (useLightweight)
@@ -122,10 +156,86 @@ static int mutex_thread(SceSize argumentSize, void *argument)
     return 0;
 }
 
+/* Another thread's try-lock of a held mutex fails and its timed lock times out, whatever the interleaving (the lock
+ * is held all along); once released, its lock succeeds. Returns 0 when all held, else the step that did not. */
+static int mutex_contender(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    int useLightweight = *(int *)argument;
+    SceUInt timeout = LOCK_TIMEOUT_US;
+    int tryResult = useLightweight ? sceKernelTryLockLwMutex(g_counter.lwMutex, 1)
+                                   : sceKernelTryLockMutex(g_counter.mutex, 1);
+    int timedResult = useLightweight ? sceKernelLockLwMutex(g_counter.lwMutex, 1, &timeout)
+                                     : sceKernelLockMutex(g_counter.mutex, 1, &timeout);
+    if (tryResult >= 0)
+    {
+        return 1;
+    }
+    if (timedResult != (int)ERROR_WAIT_TIMEOUT)
+    {
+        return 2;
+    }
+    g_counter.value = 1; /* the owner releases now */
+    int lockResult = useLightweight ? sceKernelLockLwMutex(g_counter.lwMutex, 1, NULL)
+                                    : sceKernelLockMutex(g_counter.mutex, 1, NULL);
+    if (lockResult < 0)
+    {
+        return 3;
+    }
+    if (useLightweight)
+    {
+        sceKernelUnlockLwMutex(g_counter.lwMutex, 1);
+    }
+    else
+    {
+        sceKernelUnlockMutex(g_counter.mutex, 1);
+    }
+    return 0;
+}
+
+static void check_mutex_excludes(int useLightweight)
+{
+    int locked = useLightweight ? sceKernelLockLwMutex(g_counter.lwMutex, 1, NULL)
+                                : sceKernelLockMutex(g_counter.mutex, 1, NULL);
+    g_counter.value = 0;
+    SceUID contender = start_thread("vstest_contender", mutex_contender, useLightweight);
+    for (int poll = 0; poll < 5000 && g_counter.value == 0 && contender >= 0; poll++)
+    {
+        sceKernelDelayThread(1000);
+        SceKernelThreadInfo info;
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        if (sceKernelGetThreadInfo(contender, &info) < 0 || info.status == SCE_THREAD_DORMANT)
+        {
+            break; /* it gave up early (a step failed): its exit status says which */
+        }
+    }
+    if (useLightweight)
+    {
+        sceKernelUnlockLwMutex(g_counter.lwMutex, 1);
+    }
+    else
+    {
+        sceKernelUnlockMutex(g_counter.mutex, 1);
+    }
+    int step = wait_and_delete(contender);
+    result_check(AREA, useLightweight ? "lwmutex_excludes_other_thread" : "mutex_excludes_other_thread",
+                 locked >= 0 && step == 0, "lock 0x%08X, contender step %d (0: all held)", (unsigned int)locked, step);
+}
+
 static void check_mutexes(void)
 {
     g_counter.mutex = sceKernelCreateMutex("vstest_mutex", 0, 0, NULL);
-    result_check(AREA, "mutex_create", g_counter.mutex >= 0, "0x%08X", (unsigned int)g_counter.mutex);
+    SceKernelMutexInfo mutexInfo;
+    memset(&mutexInfo, 0, sizeof(mutexInfo));
+    mutexInfo.size = sizeof(mutexInfo);
+    int mutexInfoResult = sceKernelGetMutexInfo(g_counter.mutex, &mutexInfo);
+    result_check(AREA, "mutex_create",
+                 g_counter.mutex >= 0 && mutexInfoResult >= 0 && mutexInfo.mutexId == g_counter.mutex &&
+                     strcmp(mutexInfo.name, "vstest_mutex") == 0 && mutexInfo.currentCount == 0,
+                 "0x%08X info 0x%08X '%s' count %d", (unsigned int)g_counter.mutex, (unsigned int)mutexInfoResult,
+                 mutexInfo.name, mutexInfo.currentCount);
+    check_mutex_excludes(0);
     g_counter.value = 0;
     SceUID first = start_thread("vstest_mutex_a", mutex_thread, 0);
     SceUID second = start_thread("vstest_mutex_b", mutex_thread, 0);
@@ -155,6 +265,10 @@ static void check_mutexes(void)
 
     int lwCreate = sceKernelCreateLwMutex(&g_lwMutexWork, "vstest_lw", 0, 0, NULL);
     g_counter.lwMutex = &g_lwMutexWork;
+    if (lwCreate >= 0)
+    {
+        check_mutex_excludes(1);
+    }
     g_counter.value = 0;
     first = start_thread("vstest_lw_a", mutex_thread, 1);
     second = start_thread("vstest_lw_b", mutex_thread, 1);
@@ -184,7 +298,16 @@ static int semaphore_consumer(SceSize argumentSize, void *argument)
 static void check_semaphores(void)
 {
     g_semaphore = sceKernelCreateSema("vstest_sema", 0, 0, 100, NULL);
-    result_check(AREA, "sema_create", g_semaphore >= 0, "0x%08X", (unsigned int)g_semaphore);
+    SceKernelSemaInfo created;
+    memset(&created, 0, sizeof(created));
+    created.size = sizeof(created);
+    int createdInfo = sceKernelGetSemaInfo(g_semaphore, &created);
+    result_check(AREA, "sema_create",
+                 g_semaphore >= 0 && createdInfo >= 0 && created.semaId == g_semaphore &&
+                     strcmp(created.name, "vstest_sema") == 0 && created.initCount == 0 && created.currentCount == 0 &&
+                     created.maxCount == 100,
+                 "0x%08X '%s' init %d count %d max %d", (unsigned int)g_semaphore, created.name, created.initCount,
+                 created.currentCount, created.maxCount);
     g_semaphoreConsumed = 0;
     SceUID consumer = start_thread("vstest_consumer", semaphore_consumer, 50);
     for (int index = 0; index < 50; index++)
@@ -214,8 +337,9 @@ static void check_semaphores(void)
     SceUInt timeout = 20000;
     int timedOut = sceKernelWaitSema(g_semaphore, 5, &timeout);
     uint64_t waited = time_now_us() - start;
-    result_check(AREA, "sema_wait_timeout", timedOut == (int)0x80028005 && waited >= 18000 && waited < 60000,
-                 "0x%08X after %llu us", (unsigned int)timedOut, (unsigned long long)waited);
+    /* the timeout never ends the wait early (guest time); how late it ends depends on the host's load */
+    result_timing(AREA, "sema_wait_timeout", timedOut == (int)ERROR_WAIT_TIMEOUT && waited >= 20000, waited < 60000,
+                  "0x%08X after %llu us", (unsigned int)timedOut, (unsigned long long)waited);
     sceKernelDeleteSema(g_semaphore);
 }
 
@@ -233,7 +357,15 @@ static int event_setter(SceSize argumentSize, void *argument)
 static void check_event_flags(void)
 {
     g_eventFlag = sceKernelCreateEventFlag("vstest_evf", 0, 0, NULL);
-    result_check(AREA, "evf_create", g_eventFlag >= 0, "0x%08X", (unsigned int)g_eventFlag);
+    SceKernelEventFlagInfo created;
+    memset(&created, 0, sizeof(created));
+    created.size = sizeof(created);
+    int createdInfo = sceKernelGetEventFlagInfo(g_eventFlag, &created);
+    result_check(AREA, "evf_create",
+                 g_eventFlag >= 0 && createdInfo >= 0 && strcmp(created.name, "vstest_evf") == 0 &&
+                     created.initPattern == 0 && created.currentPattern == 0,
+                 "0x%08X '%s' init 0x%X now 0x%X", (unsigned int)g_eventFlag, created.name, created.initPattern,
+                 created.currentPattern);
     SceUID setter = start_thread("vstest_evf_set", event_setter, 0);
     unsigned int outBits = 0;
     SceUInt timeout = 2000000;
@@ -274,7 +406,15 @@ static int pipe_sender(SceSize argumentSize, void *argument)
 static void check_message_pipe(void)
 {
     g_msgPipe = sceKernelCreateMsgPipe("vstest_pipe", 0x40, 12, 0x1000, NULL);
-    result_check(AREA, "msgpipe_create", g_msgPipe >= 0, "0x%08X", (unsigned int)g_msgPipe);
+    SceKernelMppInfo created;
+    memset(&created, 0, sizeof(created));
+    created.size = sizeof(created);
+    int createdInfo = g_msgPipe >= 0 ? sceKernelGetMsgPipeInfo(g_msgPipe, &created) : -1;
+    result_check(AREA, "msgpipe_create",
+                 g_msgPipe >= 0 && createdInfo >= 0 && strcmp(created.name, "vstest_pipe") == 0 &&
+                     created.bufSize == 0x1000 && created.freeSize == 0x1000,
+                 "0x%08X '%s' buffer %d free %d", (unsigned int)g_msgPipe, created.name, created.bufSize,
+                 created.freeSize);
     if (g_msgPipe < 0)
     {
         return;
@@ -318,7 +458,12 @@ static void check_message_pipe_size_zero(void)
         sceKernelDeleteMsgPipe(zero);
     }
     SceUID one = sceKernelCreateMsgPipe("vstest_pipe1", 0x40, 0, 1, NULL);
-    result_check(AREA, "msgpipe1_create", one >= 0, "0x%08X", (unsigned int)one);
+    SceKernelMppInfo oneInfo;
+    memset(&oneInfo, 0, sizeof(oneInfo));
+    oneInfo.size = sizeof(oneInfo);
+    int oneInfoResult = one >= 0 ? sceKernelGetMsgPipeInfo(one, &oneInfo) : -1;
+    result_check(AREA, "msgpipe1_create", one >= 0 && oneInfoResult >= 0 && oneInfo.bufSize == 0x1000,
+                 "0x%08X buffer %d (one page)", (unsigned int)one, oneInfo.bufSize);
     if (one >= 0)
     {
         sceKernelDeleteMsgPipe(one);
@@ -341,7 +486,13 @@ static void check_condition_variable(void)
 {
     g_condMutex = sceKernelCreateMutex("vstest_cond_mutex", 0, 0, NULL);
     g_cond = sceKernelCreateCond("vstest_cond", 0, g_condMutex, NULL);
-    result_check(AREA, "cond_create", g_cond >= 0, "0x%08X", (unsigned int)g_cond);
+    SceUID orphan = sceKernelCreateCond("vstest_cond_bad", 0, -1, NULL); /* no such mutex: refused */
+    result_check(AREA, "cond_create", g_cond >= 0 && g_cond != g_condMutex && orphan < 0, "0x%08X, bad mutex 0x%08X",
+                 (unsigned int)g_cond, (unsigned int)orphan);
+    if (orphan >= 0)
+    {
+        sceKernelDeleteCond(orphan);
+    }
     g_condReady = 0;
     sceKernelLockMutex(g_condMutex, 1, NULL);
     SceUID signaller = start_thread("vstest_cond_sig", cond_signaller, 0);
@@ -605,8 +756,8 @@ static void check_mixer_deadline(const char *checkName, bool withLoader)
     {
         result_check(AREA, "mixer_vector_jobs", vectorOk, "s11 0x%08X (want 0x%08X)", g_jobResult[0], expectedBits);
     }
-    result_check(AREA, checkName,
-                 g_roundsDone == MIXER_ROUNDS && worst <= MIXER_PERIOD_US && busySignals == 0,
+    /* contract: every round ran (the semaphore protocol); the deadline in guest time depends on the host's load */
+    result_timing(AREA, checkName, g_roundsDone == MIXER_ROUNDS, worst <= MIXER_PERIOD_US && busySignals == 0,
                  "%d rounds, first %llu us, worst %llu us (period %d us), %d signals to a busy mixer", g_roundsDone,
                  (unsigned long long)(g_roundsDone > 0 ? g_roundUs[0] : 0), (unsigned long long)worst,
                  MIXER_PERIOD_US, busySignals);
@@ -694,7 +845,7 @@ static void check_signal_wake(const char *name, int polling)
 
     SceUInt64 p50, p99, max;
     percentiles(g_wakeLatency, count, &p50, &p99, &max);
-    result_check(AREA, name, count == WAKE_SAMPLES && p99 <= WAKE_P99_LIMIT_US,
+    result_timing(AREA, name, count == WAKE_SAMPLES, p99 <= WAKE_P99_LIMIT_US,
                  "%d wakes: p50 %llu us, p99 %llu us, max %llu us (limit p99 %d us)", count, (unsigned long long)p50,
                  (unsigned long long)p99, (unsigned long long)max, WAKE_P99_LIMIT_US);
 }
@@ -702,19 +853,24 @@ static void check_signal_wake(const char *name, int polling)
 static void check_delay_lateness(const char *name, SceUInt delayUs)
 {
     SceUInt64 late[WAKE_SAMPLES];
+    int early = 0;
     for (int sample = 0; sample < WAKE_SAMPLES; sample++)
     {
         SceUInt64 start = sceKernelGetProcessTimeWide();
         sceKernelDelayThread(delayUs);
         SceUInt64 elapsed = sceKernelGetProcessTimeWide() - start;
+        if (elapsed < delayUs)
+        {
+            early++;
+        }
         late[sample] = elapsed > delayUs ? elapsed - delayUs : 0;
     }
     SceUInt64 p50, p99, max;
     percentiles(late, WAKE_SAMPLES, &p50, &p99, &max);
-    result_check(AREA, name, p99 <= WAKE_P99_LIMIT_US,
-                 "%d delays of %u us, late by: p50 %llu us, p99 %llu us, max %llu us (limit p99 %d us)", WAKE_SAMPLES,
-                 delayUs, (unsigned long long)p50, (unsigned long long)p99, (unsigned long long)max,
-                 WAKE_P99_LIMIT_US);
+    result_timing(AREA, name, early == 0, p99 <= WAKE_P99_LIMIT_US,
+                  "%d delays of %u us, %d early, late by: p50 %llu us, p99 %llu us, max %llu us (limit p99 %d us)",
+                  WAKE_SAMPLES, delayUs, early, (unsigned long long)p50, (unsigned long long)p99,
+                  (unsigned long long)max, WAKE_P99_LIMIT_US);
 }
 
 /*
@@ -739,11 +895,20 @@ static void check_delay_round(void)
         }
         rounds[round] = sceKernelGetProcessTimeWide() - start;
     }
+    int shortRounds = 0;
+    for (int round = 0; round < DELAY_ROUNDS; round++)
+    {
+        if (rounds[round] < 4000)
+        {
+            shortRounds++;
+        }
+    }
     SceUInt64 p50, p99, max;
     percentiles(rounds, DELAY_ROUNDS, &p50, &p99, &max);
-    result_check(AREA, "delay_round_4x1ms", rounds[0] >= 4000 && p50 <= 4000 + DELAY_ROUND_SLACK_US,
-                 "%d rounds of 4 x 1000 us: p50 %llu us, max %llu us (limit p50 %d us)", DELAY_ROUNDS,
-                 (unsigned long long)p50, (unsigned long long)max, 4000 + DELAY_ROUND_SLACK_US);
+    /* contract: no round shorter than its four delays (guest time); the median is the host's timer and load */
+    result_timing(AREA, "delay_round_4x1ms", shortRounds == 0, p50 <= 4000 + DELAY_ROUND_SLACK_US,
+                  "%d rounds of 4 x 1000 us, %d short: p50 %llu us, max %llu us (limit p50 %d us)", DELAY_ROUNDS,
+                  shortRounds, (unsigned long long)p50, (unsigned long long)max, 4000 + DELAY_ROUND_SLACK_US);
 }
 
 /* SceNpTrophy (np_trophy: a SceIpmi client of the system's trophy server; every call is an IPC request) */

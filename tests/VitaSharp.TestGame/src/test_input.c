@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <psp2/ctrl.h>
+#include <psp2/display.h>
 #include <psp2/motion.h>
 #include <psp2/touch.h>
 
@@ -133,7 +134,16 @@ void test_input_run(int timeoutSeconds)
     memset(&motion, 0, sizeof(motion));
     int motionResult = sceMotionGetState(&motion);
     seen.restAcceleration = vector_length(motion.acceleration);
-    result_check(AREA, "motion_get_state", motionResult >= 0, "0x%08X", (unsigned int)motionResult);
+    /* a sample a vblank later is a newer one (the sensor's microsecond timestamp moves on) */
+    sceDisplayWaitVblankStart();
+    SceMotionState later;
+    memset(&later, 0, sizeof(later));
+    int laterResult = sceMotionGetState(&later);
+    result_check(AREA, "motion_get_state",
+                 motionResult >= 0 && laterResult >= 0 && motion.hostTimestamp > 0 &&
+                     later.hostTimestamp > motion.hostTimestamp,
+                 "0x%08X, timestamps %llu then %llu us", (unsigned int)motionResult,
+                 (unsigned long long)motion.hostTimestamp, (unsigned long long)later.hostTimestamp);
     result_check(AREA, "motion_gravity_1g", seen.restAcceleration > 0.8f && seen.restAcceleration < 1.2f,
                  "|a| %.3f g (%.2f %.2f %.2f)", (double)seen.restAcceleration, (double)motion.acceleration.x,
                  (double)motion.acceleration.y, (double)motion.acceleration.z);

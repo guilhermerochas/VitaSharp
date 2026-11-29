@@ -49,7 +49,10 @@ O nome do usuário nunca é gravado (só o tamanho dele).
 
 SKIP quer dizer que a verificação não pôde ser decidida sem o usuário (itens da entrada quando a janela é parada com
 START+SELECT, valores de bateria que um console sem bateria informa como 0, `app0:` gravável quando instalado como
-inseguro) ou é uma medida que depende do host (o fps da rodada automática do `perf`).
+inseguro) ou é uma medida que depende do host (o fps da rodada automática do `perf`). As verificações de tempo
+(`delay_*`, `wake_*`, `delay_round_4x1ms`, `mixer_round_deadline*`, `sema_wait_timeout`) se dividem em duas: o
+contrato do console (um delay ou um timeout nunca termina antes no tempo do guest, toda rodada do mixer roda) dá OK ou
+FAIL, e o limite que depende da carga do host (quanto atrasa) só troca um OK por SKIP com o valor.
 
 ### Convenções de layout que o teste assume
 
@@ -118,6 +121,10 @@ O `build.ps1` roda o `build.sh` dentro do WSL. Defina `VITASDK` para usar um Vit
   automática, como o "Sair" de um jogo. Um Vita de verdade volta ao LiveArea; o VitaSharp sem o shell encerra a
   sessão: a janela fecha, uma rodada headless termina bem antes do `--seconds` e o log tem `VSTEST exit after the
   run` seguido de `the game exited (0x0)`. Uma rodada que segue até o `--seconds` é a regressão.
+- **Rodada conferida** (a que o job test-game do CI roda no Windows, no Linux e no macOS): `build/testgame-run.sh` /
+  `build/testgame-run.ps1 <executável ou .dll do VitaSharp.Desktop> build/VitaSharpTest.vpk <pasta de saída>` faz a
+  rodada automática acima (pasta de dados de teste, `exit_after_run`, `--vulkan`, os passos da entrada) e falha quando
+  uma linha é FAIL ou a rodada não chega ao `# done`.
 
 ## Organização da pasta
 

@@ -48,7 +48,10 @@ printed to the system log (`sceClibPrintf`) prefixed with `VSTEST`, so an emulat
 is never written (only its length).
 
 SKIP means the check could not be decided without the user (input items when the window is stopped with
-START+SELECT, battery values a console without a battery reports as 0, `app0:` writable when installed as unsafe) or is a measurement that depends on the host (the frame rate of the automatic `perf` run).
+START+SELECT, battery values a console without a battery reports as 0, `app0:` writable when installed as unsafe) or is a measurement that depends on the host (the frame rate of the automatic `perf` run). The timing checks
+(`delay_*`, `wake_*`, `delay_round_4x1ms`, `mixer_round_deadline*`, `sema_wait_timeout`) split in two: the console's
+contract (a delay or a timeout never ends early in guest time, every mixer round runs) is OK or FAIL, and the bound that
+depends on how busy the host is (how late it ends) only turns an OK into a SKIP with the value.
 
 ### Layout conventions the test assumes
 
@@ -116,6 +119,10 @@ VitaSDK runs inside WSL 2 (Debian or Ubuntu; `wsl --install -d Debian`). Inside 
   automatic run, as a game's Quit does. A real Vita goes back to the LiveArea; VitaSharp without the shell ends the
   session: the window closes, a headless run stops well before its `--seconds` and the log has `VSTEST exit after the
   run` followed by `the game exited (0x0)`. A run that keeps going until `--seconds` is the regression.
+- **Checked run** (what the CI's test-game job runs on Windows, Linux and macOS): `build/testgame-run.sh` /
+  `build/testgame-run.ps1 <VitaSharp.Desktop executable or .dll> build/VitaSharpTest.vpk <output folder>` does the
+  automatic run above (scratch data folder, `exit_after_run`, `--vulkan`, the input steps) and fails when a line is
+  FAIL or the run does not reach `# done`.
 
 ## Folder layout
 
