@@ -157,8 +157,12 @@ microphone captures is saved; a **Record everything** capture keeps only its for
 Apps and games that ask the Vita where it is get no position by default: the Vita answers that the application is
 not allowed, as when the player declines. **Settings > Audio > Location** (or
 `--location=<latitude,longitude[,altitude[,accuracy]]>`, decimal degrees with a point, metres) gives the Vita a fixed
-position, which it answers with that accuracy (10 m when not given); empty or `none` is off. The PC's own location
-service is not read yet. The position is never written to the log; a **Record everything** capture withholds it (the
+position, which it answers with that accuracy (10 m when not given); empty or `none` is off. `system`
+(`--location=system`) answers the PC's own location service, read through the system's location client: Windows,
+Windows PowerShell's location watcher (Settings > Privacy & security > Location on, with "Let desktop apps access your
+location"); Linux, GeoClue 2's `where-am-i` (`sudo apt install geoclue-2-demo`, Fedora `geoclue2-demos`); macOS,
+`CoreLocationCLI` (`brew install corelocationcli`, allowed once in the Location prompt). Without the client the log
+says what to install and location stays off. The position is never written to the log; a **Record everything** capture withholds it (the
 Vita answers "position undetermined" while the capture is armed or recording, and `session.txt` keeps
 `--location=<location>`) unless `--capture-location` (or `VITASHARP_CAPTURE_LOCATION=1`).
 

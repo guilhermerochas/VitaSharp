@@ -160,8 +160,13 @@ a não ser que `--capture-mic-audio` (ou `VITASHARP_CAPTURE_MIC_AUDIO=1`) peça 
 Apps e jogos que perguntam ao Vita onde ele está não recebem posição por padrão: o Vita responde que o aplicativo não
 tem permissão, como quando o jogador recusa. **Configurações > Áudio > Localização** (ou
 `--location=<latitude,longitude[,altitude[,precisão]]>`, graus decimais com ponto, metros) dá ao Vita uma posição
-fixa, respondida com essa precisão (10 m quando não informada); vazio ou `none` desliga. O serviço de localização do
-próprio PC ainda não é lido. A posição nunca vai para o log; uma captura **Gravar tudo** a omite (o Vita responde
+fixa, respondida com essa precisão (10 m quando não informada); vazio ou `none` desliga. `system`
+(`--location=system`) responde com o serviço de localização do próprio PC, lido pelo cliente de localização do
+sistema: no Windows, o observador de localização do Windows PowerShell (Configurações > Privacidade e segurança >
+Localização ligada, com "Permitir que aplicativos da área de trabalho acessem sua localização"); no Linux, o
+`where-am-i` do GeoClue 2 (`sudo apt install geoclue-2-demo`, Fedora `geoclue2-demos`); no macOS, o `CoreLocationCLI`
+(`brew install corelocationcli`, permitido uma vez no aviso de Localização). Sem o cliente, o log diz o que instalar e
+a localização fica desligada. A posição nunca vai para o log; uma captura **Gravar tudo** a omite (o Vita responde
 "posição indeterminada" enquanto a captura está armada ou gravando, e o `session.txt` guarda `--location=<location>`),
 a não ser com `--capture-location` (ou `VITASHARP_CAPTURE_LOCATION=1`).
 
