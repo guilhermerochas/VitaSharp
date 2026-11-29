@@ -12,7 +12,8 @@ public sealed partial class Compat
     public const string DiagnosticsFileName = "compat_core.txt";
 
     /// <summary>The state lines: SceCompat's status, the Allegrex (PC, Status, Cause, halted, instructions, IL
-    /// regions), the runner's cycles and time, the PSP interrupt lines, the mailbox, the GE, the LCD DMA and KIRK.</summary>
+    /// regions), the runner's cycles and time, the PSP interrupt lines, the mailbox, the GE, the LCD DMA, the last
+    /// suspend and KIRK.</summary>
     public IReadOnlyList<string> DiagnosticLines()
     {
         CultureInfo inv = CultureInfo.InvariantCulture;
@@ -51,7 +52,8 @@ public sealed partial class Compat
             lines.Add(string.Create(inv, $"ge: running {_hardware.Ge.Running} vertex 0x{_hardware.Ge.VertexAddress:X8} index 0x{_hardware.Ge.IndexAddress:X8}"));
         }
 
-        lines.Add(string.Create(inv, $"lcd dma: running {_lcdDma.Running} frames {_lcdDma.Frames}"));
+        lines.Add(string.Create(inv, $"lcd dma: running {_lcdDma.Running} frames {_lcdDma.Frames} ended by a suspend {_lcdDma.FramesEnded}"));
+        lines.Add(string.Create(inv, $"suspend: notices {_suspendNotices}, last: {_lastSuspend}; resume token 0x{_suspendToken:X8}; semaphores suspend {_suspendSema} resume {_resumeSema}"));
         if (_hardware.Kirk != null)
         {
             PspKirk kirk = _hardware.Kirk;

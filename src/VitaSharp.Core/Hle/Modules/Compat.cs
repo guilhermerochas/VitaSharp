@@ -116,6 +116,18 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     [SaveState.SnapshotMissing] // states of builds before it: no suspend kept
     uint _suspendToken;       // the core's resume token of the last suspend (0: nothing to resume)
 
+    [SaveState.SnapshotMissing] // states of builds before them: no suspend semaphores
+    int _suspendSema;         // sceCompatSetSuspendSema: signalled at the suspend notice (0: none)
+
+    [SaveState.SnapshotMissing]
+    int _resumeSema;          // waited for after the suspend semaphore was signalled (0: none)
+
+    [SaveState.SnapshotIgnore] // diagnostics (F8) only
+    string _lastSuspend = "none";
+
+    [SaveState.SnapshotIgnore]
+    int _suspendNotices;
+
     int _owner = -1;          // the process that took the memory window
     uint _window;             // the 64 MB window's cached base (the hole at +0x2000000..+0x3000000 is unmapped)
     uint _kernelWindow;       // the same memory through "SceCompatCdram", which SceCompat's own accesses use
@@ -903,41 +915,83 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     }
 
     /// <summary>
-    /// SceCompat's stop handler (3.74 0x81001a8c) for the notice (type 0x400) of the owner's suspend: a running core
-    /// is told by virtual interrupt 10 (power), SceCompat waits up to 30 s of the core's time for the handshake word to
-    /// read 1, clears it, and reads the core's resume token from the shared SRAM (+0x1FC): a token means the core
-    /// saved its state, so it is stopped and the token kept for <see cref="sceCompatSuspendResume"/>; without one the
-    /// core keeps running.
+    /// SceCompat's stop handler (3.74 0x81001a8c) for the notice (type 0x400) of the owner's suspend. First the
+    /// suspend semaphores of sceCompatSetSuspendSema: the suspend one is signalled and, when that worked, the resume one
+    /// waited for (ScePspemu's own suspend work runs in between). Then, with the core running: when a framebuffer
+    /// block exists the LCD DMA closes its frame (+0xBC = 0x1000000 until bit 24, then +0 = 1 until +8 reads 0, the
+    /// status cleared) and the display loses the framebuffer at the next vblank (ksceDisplaySetFrameBuf(NULL, 1)); a
+    /// core that has not passed the boot handshake is left running (nothing is suspended). The core is told by
+    /// virtual interrupt 10 (power), SceCompat waits up to 30 s of the core's time for the handshake word to read 1,
+    /// clears it, and reads the core's resume token from the shared SRAM (+0x1FC): a token means the core saved its
+    /// state, so it is stopped and the token kept for <see cref="sceCompatSuspendResume"/>; without one the core keeps
+    /// running. Last, whatever happened, the display's colour space mode SceAVConfig set is set again.
     /// </summary>
     public void OnProcessEvent(int eventId, int eventType)
     {
-        if (eventId != Kernel.ProcessEvents.Stop || eventType != Kernel.ProcessEvents.StopNotice || !Owner || _status != 2)
+        if (eventId != Kernel.ProcessEvents.Stop || eventType != Kernel.ProcessEvents.StopNotice || !Owner)
         {
             return;
         }
 
+        _suspendNotices++;
+        if (_suspendSema > 0 && Tm.sceKernelSignalSemaThroughEntry(_suspendSema, 1) == 0 && _resumeSema > 0)
+        {
+            Tm.sceKernelWaitSemaThroughEntry(_resumeSema, 1, new Ptr<uint>(0));
+        }
+
+        if (_status == 2)
+        {
+            _lastSuspend = SuspendCore();
+            Log.Info("SceCompat: suspend: " + _lastSuspend);
+        }
+        else
+        {
+            _lastSuspend = "core not running (status " + _status.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+        }
+
+        Emu.Hle.Modules.OfType<Display>().First().ksceDisplaySetColorSpaceModeThroughEntry(0, (uint)_displayColorSpaceMode);
+    }
+
+    /// <summary>The suspend of a running core (see <see cref="OnProcessEvent"/>); what happened, for the log and F8.</summary>
+    string SuspendCore()
+    {
         _suspendToken = 0;
+        if (_fbUid != 0)
+        {
+            if (_coreReady == 0)
+            {
+                return "the core has not passed the boot handshake: left running";
+            }
+
+            _lcdDma.EndFrame();
+            _lcdDma.Stop();
+            int removed = Emu.Hle.Modules.OfType<Display>().First().SetFrameBufThroughEntry(0, 1);
+            if (removed != 0)
+            {
+                return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"the display kept the framebuffer (0x{removed:X8}): left running");
+            }
+        }
+
         if (VirtualInterrupt(PowerVirtualInterrupt) != 0)
         {
-            return;
+            return "virtual interrupt 10 not delivered: left running";
         }
 
         if (WaitHandshake(HandshakeReady, SuspendTimeoutUs) < 0)
         {
-            Log.Info("SceCompat: suspend: the PSP core did not answer the power interrupt");
-            return;
+            return "the PSP core did not answer the power interrupt";
         }
 
         WriteHandshake(HandshakeIdle);
         uint token = _sram.Read32(SuspendTokenOffset);
         if (token == 0)
         {
-            return;
+            return "the PSP core saved nothing (no token): left running";
         }
 
         StopCore();
         _suspendToken = token;
-        Log.Info($"SceCompat: suspend: the PSP core saved its state (token 0x{token:X8}) and is stopped");
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"the PSP core saved its state (token 0x{token:X8}) and is stopped");
     }
 
     // ---- the core's interrupts on the ARM (they run on the core's thread, as interrupt handlers)
@@ -1228,9 +1282,14 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
             _sram.Write32(slot, 1);
             _mailbox.ArmAcknowledge(VirtualLine + line);
             _mailbox.ArmRing(VirtualLine + line);
+            VirtualInterruptRung?.Invoke(line);
             return 0;
         }
     }
+
+    /// <summary>Tests: a virtual interrupt went to the core (its line), on the thread that sent it.</summary>
+    [SaveState.SnapshotIgnore]
+    internal Action<int>? VirtualInterruptRung;
 
     /// <summary>(int slot &lt; 3, const u32 info[2], u64 value): the answer to the core's request in the slot: the
     /// shared SRAM block 0x840 + slot * 0x20 gets { value, info[0], info[1] } as 64-bit words, then mailbox line
@@ -1585,6 +1644,8 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
             return SceError.INVALID_UID;
         }
 
+        _suspendSema = suspend;
+        _resumeSema = resume;
         return 0;
     }
 

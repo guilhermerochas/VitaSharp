@@ -626,6 +626,82 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
         });
     }
 
+    /// <summary>The framebuffer block ScePspemu gives sceCompatFrameBufferInit (0x88000 bytes of "ScePspemuFrameBuffer").</summary>
+    private int FrameBufferBlock()
+    {
+        using (ProcessScope.Enter(_harness.Emu))
+        {
+            int block = Call(_harness.Module<SysmemKernel>(), "ksceKernelAllocMemBlock", _harness.Str("ScePspemuFrameBuffer"), 0x0C20D060u, 0x88000u, 0u);
+            Assert.True(block > 0, $"0x{block:X8}");
+            return block;
+        }
+    }
+
+    /// <summary>
+    /// The suspend notice with a framebuffer block, as SceCompat 3.74's stop handler does it: the suspend semaphore of
+    /// sceCompatSetSuspendSema signalled and the resume one taken; a core that has not passed the boot handshake is
+    /// not suspended (no power interrupt, the LCD DMA still running); after the handshake the LCD DMA closes its frame
+    /// and stops and the display loses the framebuffer before virtual interrupt 10 goes out, then the core is stopped
+    /// with its token. Each notice sets the display's colour space mode SceAVConfig gave again. The F8 capture's
+    /// compat_core.txt says what the last suspend did.
+    /// </summary>
+    [Fact]
+    public void TheSuspendNoticeClosesTheLcdFrameAndRemovesTheFramebufferBeforeThePowerInterrupt()
+    {
+        int block = FrameBufferBlock();
+        _harness.OnGuest(_ =>
+        {
+            ThreadMgr tm = _harness.Module<ThreadMgr>();
+            Display display = _harness.Module<Display>();
+            Init(SuspendBoot(0x5EED0001u));
+            Assert.Equal(0, Call(Compat, "sceCompatFrameBufferInit", block));
+            int suspend = Call(tm, "sceKernelCreateSema", "compat-suspend", 0u, 0, 2, 0u);
+            int resume = Call(tm, "sceKernelCreateSema", "compat-resume", 0u, 2, 2, 0u);
+            Assert.Equal(0, Call(Compat, "sceCompatSetSuspendSema", suspend, resume));
+            Assert.Equal(0, Call(Compat, "ksceCompatSetDisplayColorSpaceMode", 1));
+            Assert.Equal(0, Compat.ReleaseCoreForTests());
+            Assert.True(Compat.LcdDma.Running);
+
+            // before the boot handshake: the semaphores, the colour space, and nothing else
+            Assert.Equal(0, Call(display, "ksceDisplaySetColorSpaceMode", 0u, 0u));
+            Compat.OnProcessEvent(ProcessEvents.Stop, ProcessEvents.StopNotice);
+            Assert.Equal(1, _harness.Emu.Kernel.Objects.Get<VitaSharp.Core.Kernel.Semaphore>(suspend)!.Info().Count);
+            Assert.Equal(1, _harness.Emu.Kernel.Objects.Get<VitaSharp.Core.Kernel.Semaphore>(resume)!.Info().Count);
+            Assert.Equal(1u, display.HeadColorSpaceMode);
+            Assert.True(Compat.LcdDma.Running);
+            Assert.Equal(0L, Compat.LcdDma.FramesEnded);
+            Assert.Equal(2, Call(Compat, "sceCompatGetStatus"));
+            Assert.Contains(Compat.DiagnosticLines(), line => line.StartsWith("suspend: notices 1, last: the core has not passed the boot handshake", StringComparison.Ordinal));
+
+            Assert.Equal(0, Call(Compat, "sceCompatWaitSpecialRequest", 1));
+            Assert.Equal(0, Call(Compat, "sceCompatSetDisplayConfig", 0, 1u));
+            Assert.True(display.HasFrame);
+            bool lcdRunningAtTheInterrupt = true;
+            bool frameShownAtTheInterrupt = true;
+            Compat.VirtualInterruptRung = line =>
+            {
+                if (line == 10)
+                {
+                    lcdRunningAtTheInterrupt = Compat.LcdDma.Running;
+                    frameShownAtTheInterrupt = display.HasFrame;
+                }
+            };
+            Compat.OnProcessEvent(ProcessEvents.Stop, ProcessEvents.StopNotice);
+            Compat.VirtualInterruptRung = null;
+            Assert.False(lcdRunningAtTheInterrupt);
+            Assert.False(frameShownAtTheInterrupt);
+            Assert.Equal(1L, Compat.LcdDma.FramesEnded);
+            Assert.False(Compat.LcdDma.Running);
+            Assert.False(display.HasFrame);
+            Assert.Equal(1, Call(Compat, "sceCompatGetStatus"));
+            Assert.Equal(2, _harness.Emu.Kernel.Objects.Get<VitaSharp.Core.Kernel.Semaphore>(suspend)!.Info().Count);
+            Assert.Equal(0, _harness.Emu.Kernel.Objects.Get<VitaSharp.Core.Kernel.Semaphore>(resume)!.Info().Count);
+            IReadOnlyList<string> diagnostics = Compat.DiagnosticLines();
+            Assert.Contains(diagnostics, line => line.StartsWith("suspend: notices 2, last: the PSP core saved its state (token 0x5EED0001)", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.EndsWith("ended by a suspend 1", StringComparison.Ordinal));
+        });
+    }
+
     /// <summary>The same protocol with the real Allegrex interpreter running <see cref="MipsBoot"/>: the boot
     /// handshake, channel 3's request and its answer (and the core's answer interrupt reaching WaitIntr), the
     /// controller words and virtual interrupt 9 through the interrupt controller line, then Stop.</summary>
