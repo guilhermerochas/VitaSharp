@@ -22,8 +22,9 @@ public sealed class LauncherSettings
     /// <summary>"Microfone" (--microphone=): "" = the system's default capture device, "none" = off (silence), "tone" = a
     /// 440 Hz test tone, or a capture device name (<see cref="Core.Host.MicrophoneSpec"/>).</summary>
     public string Microphone { get; set; } = "";
-    /// <summary>"Localizacao" (--location=): "" = off (the default), or "latitude,longitude[,altitude[,accuracy]]", a fixed
-    /// position the Vita's location service answers (<see cref="Core.Host.LocationSpec"/>).</summary>
+    /// <summary>"Localizacao" (--location=): "" = off (the default), "system" = the PC's location service
+    /// (<see cref="SystemLocation"/>), or "latitude,longitude[,altitude[,accuracy]]", a fixed position the Vita's location
+    /// service answers (<see cref="Core.Host.LocationSpec"/>).</summary>
     public string Location { get; set; } = "";
     /// <summary>"Modelo" (--model=): "" = the PS Vita handheld (PCH-1000, the default), "pstv" = a PlayStation TV (up to four
     /// controllers on ports 1-4, vibration; <see cref="Core.Hle.ConsoleModel"/>).</summary>

@@ -2782,26 +2782,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (hoje só PDP), o Matching sobre o PDP, o modo ad hoc do próprio Vita (`ADHOC_CONN` do diálogo, `sceNetCtlAdhoc*`,
   sockets P2P do SceNetPs), o cabeçalho PDP do PSP no ar (conferir numa captura, para falar com um PSP/Vita de verdade),
   o canal WLAN do ScePspemu; só depois servidores de ad hoc da comunidade.
-- [ ] [P3][M] Localização (GPS) pelo host, o que falta (`docs/notes/hardware-coverage.md`; o feito está em
-  "Corrigido, falta o usuário testar"): (1) o serviço de localização do próprio PC (Geolocation do Windows, GeoClue
-  no Linux, Core Location no macOS) como fonte "system" no desktop; (2) o caminho do firmware: o liblocation.suprx
-  real é cliente IPC do `location_provider` do shell, que nos modelos 3G lê o `SceGps` (driver do modem); o VitaSharp emula um modelo Wi-Fi
-  (sem receptor, o `ksceGps` fica no estado 2 com driver e sem sessão), e o Near (NPXS10000) já usa o liblocation real
-  contra o provedor do shell sem posição. Achado (24/11/2026, fix/small2, só estudo do 3.74): o
-  `liblocation_provider.suprx` do shell não importa o `SceGps`; num modelo Wi-Fi ele tira a posição do serviço Skyhook
-  (`https://api.skyhookwireless.com/wps2`, protocolo XML "http://skyhookwireless.com/wps/2005") com a lista de redes
-  Wi-Fi vistas (`scePosNetCtlInetGetScanInfo`) pelo `SceHttp`. Esse serviço não existe mais; dar uma posição ao Near
-  pelo caminho do firmware é responder essa requisição com a posição do host (o `SceNetCtl` com redes vistas e uma
-  resposta WPS), e isso é [G]: decidir com o usuário antes. Usa: Near, Mapas.
-  Achado (25/11/2026, small5, sem fechar): a parte (1) não cabe num [M] multiplataforma: cada sistema tem a sua
-  API e nenhuma tem ligação no projeto. Windows: `Windows.Devices.Geolocation.Geolocator` é WinRT (o Desktop não
-  usa a TFM `-windows`; sem o CsWinRT seria ativar pelo `RoGetActivationFactory` e chamar a vtable à mão, com a
-  operação assíncrona `IAsyncOperation<Geoposition>`), e a localização do Windows vem desligada por padrão para apps
-  de desktop; Linux: GeoClue2 é só D-Bus (o cliente precisa ficar conectado: `CreateClient`, `Start`, sinal
-  `LocationUpdated`), e o projeto não tem biblioteca de D-Bus; macOS: o Core Location só pede a permissão a um app
-  em bundle com `NSLocationUsageDescription` (o binário solto herda a do terminal). Proposta: virar [G] com três
-  entregas (uma por sistema, cada uma com o teste do `ILocationSource` por trás de uma fonte falsa e o skip claro sem
-  o serviço), decidir com o usuário a ordem.
+- [ ] [P3][G] Localização (GPS) pelo caminho do firmware (`docs/notes/hardware-coverage.md`; a fonte do host está em
+  "Corrigido, falta o usuário testar"): o liblocation.suprx real é cliente IPC do `location_provider` do shell, que
+  nos modelos 3G lê o `SceGps` (driver do modem); o VitaSharp emula um modelo Wi-Fi (sem receptor, o `ksceGps` fica
+  no estado 2 com driver e sem sessão), e o Near (NPXS10000) já usa o liblocation real contra o provedor do shell sem
+  posição. Achado (24/11/2026, fix/small2, só estudo do 3.74): o `liblocation_provider.suprx` do shell não importa o
+  `SceGps`; num modelo Wi-Fi ele tira a posição do serviço Skyhook (`https://api.skyhookwireless.com/wps2`,
+  protocolo XML "http://skyhookwireless.com/wps/2005") com a lista de redes Wi-Fi vistas
+  (`scePosNetCtlInetGetScanInfo`) pelo `SceHttp`. Esse serviço não existe mais; dar uma posição ao Near pelo caminho
+  do firmware é responder essa requisição com a posição do host (o `SceNetCtl` com redes vistas e uma resposta WPS):
+  decidir com o usuário antes. Usa: Near, Mapas.
 - [ ] [P3][M] Magnetômetro, o que falta (o feito está em "Corrigido, falta o usuário testar"): (1) o anel de
   registros brutos do driver (`sceMotionDevRead`/`ReadForMagnCalib` copiam os registros do leitor, modo 0x10005 do
   FUN_81004420; o formato do registro ainda não foi lido) e o `dataInfo`. Achado (25/11/2026, small4, estudo do
@@ -3717,6 +3707,17 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Corrigido, falta o usuário testar
 
+- (29/11/2026, falta testar) [P3][M] Localização do próprio PC como fonte "system" (feat/gps-host1):
+  `--location=system` (ou "system" no campo Localização) passa a responder ao SceLibLocation com o serviço de
+  localização do sistema, lido pelo cliente de localização de cada SO num processo filho (`Desktop/SystemLocation.cs`):
+  Windows, o `GeoCoordinateWatcher` do Windows PowerShell (serviço de localização do Windows); Linux, o `where-am-i`
+  do GeoClue 2 (`geoclue-2-demo`/`geoclue2-demos`, sem prazo, nível exato); macOS, o `CoreLocationCLI`
+  (`brew install corelocationcli`). Sem o cliente, o log diz o que instalar e a localização fica desligada; a posição
+  nunca vai para o log. Requisitos no `docs/user-guide.md`/`.pt-BR.md`. Testes `SystemLocationTests` (cliente por SO,
+  o que falta instalar, linha "fix" com NaN/-1 como desconhecido, blocos do GeoClue). O caminho do firmware (Skyhook)
+  continua em aberto em "Firmware e sistema". O que testar: no Windows com a localização ligada (e "Permitir que
+  aplicativos da área de trabalho acessem sua localização"), Localização = system, um jogo ou app que pede a posição (o
+  SceLibLocation em HLE; o Near usa o caminho do firmware, ainda sem posição) e o log com "the PC's location service".
 - (29/11/2026, falta testar) [P3][P] `sceSslInternalGetCertificateAuthority` por categoria e máscara como no libssl
   3.74 (fix/sslca1): a tabela do libssl (categoria e bit de cada uma das 69 raízes do `CA_LIST.cer`, conferida contra o
   switch, os deslocamentos/tamanhos e o SHA-1 do arquivo do 3.74) escolhe as raízes; a categoria 0 percorre as

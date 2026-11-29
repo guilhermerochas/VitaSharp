@@ -27,19 +27,16 @@ public static class Runner
     internal static IMicrophoneSource? CreateMicrophone(string? value) =>
         MicrophoneSpec.Parse(value).CreateSource(spec => OpenAlMicrophone.TryCreate(spec));
 
-    /// <summary>The SceLibLocation source of --location=: off, or a fixed position. The PC's own location service
-    /// ("system") is not read yet: location stays off then. The position itself is never logged.</summary>
+    /// <summary>The SceLibLocation source of --location=: off, a fixed position, or "system", the PC's own location
+    /// service (<see cref="SystemLocation"/>). The position itself is never logged.</summary>
     internal static ILocationSource? CreateLocation(string? value)
     {
         LocationSpec spec = LocationSpec.Parse(value);
-        ILocationSource? source = spec.CreateSource(() =>
-        {
-            Log.Warn("Location: the PC's location service is not supported yet; location stays off (give latitude,longitude)");
-            return null;
-        });
+        ILocationSource? source = spec.CreateSource(SystemLocation.TryCreate);
         if (source != null)
         {
-            Log.Info("Location: on (a fixed position); withheld while Gravar tudo is armed or recording, unless --capture-location");
+            string kind = spec.Kind == LocationSpecKind.System ? "the PC's location service" : "a fixed position";
+            Log.Info($"Location: on ({kind}); withheld while Gravar tudo is armed or recording, unless --capture-location");
         }
 
         return source;
