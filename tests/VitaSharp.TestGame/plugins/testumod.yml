@@ -1,0 +1,16 @@
+# testumod.suprx (testumod.c built with VSUM_KIND=VSTK_ID_UMOD). NIDs as in vstest_plugins.h.
+VsTestUmod:
+  attributes: 0
+  nid: 0x7E570030
+  version:
+    major: 1
+    minor: 1
+  main:
+    start: module_start
+    stop: module_stop
+  libraries:
+    VsTestUmod:
+      nid: 0x7E570010
+      functions:
+        - vsum_value: 0x7E573001
+        - vsum_get_state: 0x7E573002
