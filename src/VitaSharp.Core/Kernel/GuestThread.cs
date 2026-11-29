@@ -80,7 +80,78 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// <summary>The longest wait for an emulated core so far: host microseconds, and who held the cores when it ended
     /// (names, uids, priorities); shown in the thread description of the F8 report.</summary>
     public long LongestCoreWaitMicroseconds;
-    public string LongestCoreWaitHolders = "";
+
+    /// <summary>Who held the cores when the longest wait for a core ended, formatted when read (the F8 report): the
+    /// scheduler records them into <see cref="_coreWaitHolders"/> on the waiting thread, which must not allocate there
+    /// (a string built per new longest wait was 5.7 KB on a blocking sceKernelLockMutex under host load).</summary>
+    public string LongestCoreWaitHolders
+    {
+        get
+        {
+            lock (_coreWaitHolders)
+            {
+                var text = new System.Text.StringBuilder();
+                for (int i = 0; i < _coreWaitHolderCount; i++)
+                {
+                    if (i > 0)
+                    {
+                        text.Append(", ");
+                    }
+
+                    CoreWaitHolder holder = _coreWaitHolders[i];
+                    text.Append($"'{holder.Name}' 0x{holder.Uid:X} prio {holder.Priority}");
+                }
+                if (_coreWaitHoldersLeftOut > 0)
+                {
+                    text.Append($" and {_coreWaitHoldersLeftOut} more");
+                }
+
+                return text.ToString();
+            }
+        }
+    }
+
+    /// <summary>A thread that held a core when the longest wait for a core ended.</summary>
+    private struct CoreWaitHolder
+    {
+        public string Name;
+        public int Uid;
+        public int Priority;
+    }
+
+    /// <summary>The holders of <see cref="LongestCoreWaitHolders"/>: room for more cores than the Vita gives a process,
+    /// the rest only counted (<c>--cores</c> may set any number).</summary>
+    private readonly CoreWaitHolder[] _coreWaitHolders = new CoreWaitHolder[8];
+    private int _coreWaitHolderCount, _coreWaitHoldersLeftOut;
+
+    /// <summary>Records the threads holding the cores at the end of a new longest wait for a core, without allocating
+    /// (the caller holds the scheduler pool's lock, so <paramref name="holders"/> does not change meanwhile).</summary>
+    internal void RecordCoreWaitHolders(List<GuestThread> holders)
+    {
+        lock (_coreWaitHolders)
+        {
+            int count = 0;
+            int leftOut = 0;
+            foreach (GuestThread holder in holders)
+            {
+                if (holder == this)
+                {
+                    continue; // a core handed to this thread puts it among the holders before the wait is noted
+                }
+
+                if (count == _coreWaitHolders.Length)
+                {
+                    leftOut++;
+                    continue;
+                }
+
+                _coreWaitHolders[count++] = new CoreWaitHolder { Name = holder.Name, Uid = holder.Uid, Priority = holder.Priority };
+            }
+
+            _coreWaitHolderCount = count;
+            _coreWaitHoldersLeftOut = leftOut;
+        }
+    }
     /// <summary>Times the thread has given its emulated core away (blocked, yielded, exited); see
     /// <see cref="WaitForWaker"/>.</summary>
     internal int CoreReleases => Volatile.Read(ref _coreReleases);

@@ -317,19 +317,8 @@ public static class Scheduler
             return;
         }
 
-        var holders = new System.Text.StringBuilder();
-        foreach (GuestThread holder in pool.Holders)
-        {
-            if (holders.Length > 0)
-            {
-                holders.Append(", ");
-            }
-
-            holders.Append($"'{holder.Name}' 0x{holder.Uid:X} prio {holder.Priority}");
-        }
-
         t.LongestCoreWaitMicroseconds = microseconds;
-        t.LongestCoreWaitHolders = holders.ToString();
+        t.RecordCoreWaitHolders(pool.Holders);
     }
 
     private static bool HigherPriorityWaiting(Pool pool, int priority)

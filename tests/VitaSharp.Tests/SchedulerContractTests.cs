@@ -141,6 +141,63 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         Assert.Contains("core-waits=1", waiter.Thread.Describe());
     }
 
+    /// <summary>
+    /// A new longest wait for a core records its holders without allocating on the waiting thread: the record was a
+    /// string built there (5.7 KB), so a blocking sceKernelLockMutex under host load, whose waiter took its core back
+    /// late, broke MutexLockAllocationTests 2-3 times in 64. The waiter waits twice, the second time longer than the
+    /// first (a new longest wait, so it records again); the lengths are forced by the test, as above.
+    /// </summary>
+    [Fact]
+    public void ALongerWaitForACoreAllocatesNothingOnTheWaitingThread()
+    {
+        ManualResetEventSlim released = Gate(), go = Gate(), again = Gate(), releasedAgain = Gate();
+        long allocated = -1;
+        GuestRun waiter = _h.Start(self =>
+        {
+            Scheduler.Release(self);
+            released.Set();
+            go.Wait();
+            Scheduler.Acquire(self); // warm-up: the first long wait
+            Scheduler.Release(self);
+            releasedAgain.Set();
+            again.Wait();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            Scheduler.Acquire(self);
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }, "waiter", 160);
+        released.Wait();
+        WaitBehindHolders(waiter, go, 2000);
+        releasedAgain.Wait();
+        long firstLongest = waiter.Thread.LongestCoreWaitMicroseconds;
+        WaitBehindHolders(waiter, again, firstLongest + 2000);
+        _h.Join(waiter);
+        Assert.Equal(2, waiter.Thread.CoreWaitCount);
+        Assert.True(firstLongest >= 2000, $"first wait {firstLongest} us");
+        Assert.True(waiter.Thread.LongestCoreWaitMicroseconds > firstLongest, "the second wait is a new longest one, so it recorded its holders");
+        // the threads that still held a core when it got one, never the waiter itself (a core handed to it put it among
+        // the holders before the wait was noted)
+        Assert.Equal(0L, allocated);
+        Assert.DoesNotContain("'waiter'", waiter.Thread.LongestCoreWaitHolders);
+    }
+
+    /// <summary>Fills the cores with holders, lets <paramref name="waiter"/> get in line through <paramref name="go"/>,
+    /// keeps the cores at least <paramref name="microseconds"/> and lets the holders go.</summary>
+    private void WaitBehindHolders(GuestRun waiter, ManualResetEventSlim go, long microseconds)
+    {
+        ManualResetEventSlim gate = Gate();
+        List<GuestRun> holders = FillCores(gate);
+        go.Set();
+        Until(() => Scheduler.IsWaitingForCore(waiter.Thread), "the waiter in line for a core");
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (waited.Elapsed < TimeSpan.FromTicks(microseconds * 10))
+        {
+            Thread.Yield();
+        }
+
+        gate.Set();
+        JoinAll(holders);
+    }
+
     /// <summary>With one core freed at a time, the order is the full priority order.</summary>
     [Fact]
     public void OneFreedCoreAtATimeRunsTheWaitersInPriorityOrder()
