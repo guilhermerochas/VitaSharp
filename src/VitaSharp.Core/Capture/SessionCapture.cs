@@ -1461,6 +1461,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
             }
         });
         Step(r, AudioInputRecorder.Folder + "/", () => r.AudioInputsSummary = r.AudioInputs?.Write(dir, r.PreRoll?.StartNs ?? r.StartNs));
+        Step(r, Hle.Modules.Compat.DiagnosticsFileName, () => File.WriteAllLines(Path.Combine(dir, Hle.Modules.Compat.DiagnosticsFileName), _emu.Hle.Modules.OfType<Hle.Modules.Compat>().FirstOrDefault()?.DiagnosticLines() ?? ["(no SceCompat in this process)"]));
         Step(r, "io_failures.txt", () => File.WriteAllLines(Path.Combine(dir, "io_failures.txt"), _emu.Hle.Modules.OfType<Hle.Modules.IoFileMgr>().FirstOrDefault()?.Failures.Lines() ?? ["(no IoFileMgr)"]));
         Step(r, "hle_errors.txt", () => File.WriteAllLines(Path.Combine(dir, "hle_errors.txt"), DebugMode.HleSummary().DefaultIfEmpty("(no HLE error returns or unimplemented calls recorded)").Concat(callSummary)));
         if (wavs.Count > 0)

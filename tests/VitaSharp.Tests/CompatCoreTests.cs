@@ -672,9 +672,20 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
             Assert.Equal(0x0000_0002u, GuestMemory.R32(results + 0x28));
             Assert.Null(Compat.Runner!.Failure);
 
+            // the F8 capture's compat_core.txt: the Allegrex, the runner, the PSP interrupts, the mailbox, the GE, KIRK
+            IReadOnlyList<string> diagnostics = Compat.DiagnosticLines();
+            Assert.Contains(diagnostics, line => line.StartsWith("SceCompat status 2", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("allegrex: pc 0x", StringComparison.Ordinal) && !line.Contains("instructions 0 ", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("runner: cycles ", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("psp interrupts: pending 0x", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("mailbox: pending for the core 0x", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("ge: running ", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, line => line.StartsWith("kirk: commands 0", StringComparison.Ordinal));
+
             Assert.Equal(0, Call(Compat, "sceCompatStop"));
             Assert.Null(Compat.Runner);
             Assert.Equal(1, Call(Compat, "sceCompatGetStatus"));
+            Assert.DoesNotContain(Compat.DiagnosticLines(), line => line.StartsWith("runner:", StringComparison.Ordinal));
         });
     }
 
