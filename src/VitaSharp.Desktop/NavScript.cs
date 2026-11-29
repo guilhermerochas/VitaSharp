@@ -20,7 +20,8 @@ namespace VitaSharp.Desktop;
 ///                                   default 30 frames)
 ///   hold BUTTONS                    keep buttons held (comma separated, e.g. rtrigger,cross) under the following
 ///                                   commands until "hold none": accelerate while lstick steers
-///   wait FRAMES                     presented frames
+///   wait FRAMES                     presented frames (no total time limit: gives up only after 120 s without a new
+///                                   frame, with a NAV warning)
 ///   sleep SECONDS                   wall-clock seconds
 ///   stable [SECONDS] [TIMEOUT]      until the picture has not changed for SECONDS (default 1.5; give up after TIMEOUT,
 ///                                   default 60, with a NAV warning)
@@ -306,18 +307,49 @@ sealed class NavScript : IInputBackend, ITouchHistory
 
     static byte Axis(float v) => (byte)Math.Clamp((int)MathF.Round((v + 1) * 127.5f), 0, 255);
 
+    /// <summary>Host seconds without a new presented frame after which a frame wait gives up (a guest that stopped
+    /// presenting must not stall the script).</summary>
+    internal const double FrameStallSeconds = 120;
+
     void WaitFrames(long target)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(120); // a guest that stopped presenting must not stall the script
-        while (Frames < target && !Quit && DateTime.UtcNow < deadline)
+        long stalledAt = WaitFramesUntil(target, () => Frames, () => Quit, TimeSpan.FromSeconds(FrameStallSeconds), () => DateTime.UtcNow, () => Thread.Sleep(5));
+        if (stalledAt >= 0)
         {
-            Thread.Sleep(5);
+            Log.Warn($"NAV no frames presented for {FrameStallSeconds:F0} s (waiting for frame {target}, at {stalledAt})");
+        }
+    }
+
+    /// <summary>Waits until <paramref name="frames"/> reaches <paramref name="target"/>. The limit is a stall, not a
+    /// total: it restarts at every new frame, so a long wait on a slow machine (a loading screen at a few fps) runs to
+    /// the end, and only <paramref name="stall"/> without any frame gives up. Returns the frame it gave up at, or -1
+    /// (reached, or quit). The clock and the pause are passed in (tests drive them).</summary>
+    internal static long WaitFramesUntil(long target, Func<long> frames, Func<bool> quit, TimeSpan stall, Func<DateTime> now, Action pause)
+    {
+        long last = frames();
+        DateTime lastProgress = now();
+        while (!quit())
+        {
+            long current = frames();
+            if (current >= target)
+            {
+                return -1;
+            }
+
+            if (current != last)
+            {
+                last = current;
+                lastProgress = now();
+            }
+            else if (now() - lastProgress >= stall)
+            {
+                return current;
+            }
+
+            pause();
         }
 
-        if (Frames < target && !Quit)
-        {
-            Log.Warn($"NAV no frames presented for 120 s (waiting for frame {target}, at {Frames})");
-        }
+        return -1;
     }
 
     void Stable(double seconds, double timeout)

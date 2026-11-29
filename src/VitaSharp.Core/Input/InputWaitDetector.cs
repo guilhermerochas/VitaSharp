@@ -42,6 +42,12 @@ public sealed class InputWaitDetector
     public const double ChangedCellsLimit = 0.06;
     /// <summary>Distinct pictures a still run may loop over (blinking text, a 2-4 frame pulse).</summary>
     public const int LoopPictures = 8;
+    /// <summary>A picture that keeps changing but only in part of the screen (an animated scan rectangle over a
+    /// background of moving particles: Killzone: Mercenary's SECURITY SCAN, which waits for a thumb held on the
+    /// panel) is "partly animated" while at most this fraction of the cells differ from the first picture of the run.
+    /// With input read every frame and nothing loading it waits for the player like a still one; gameplay moves the
+    /// camera and changes most of the screen.</summary>
+    public const double PartlyAnimatedCellsLimit = 0.25;
     /// <summary>Input reads per second (any source) that count as "reads the input every frame" (a 30 fps game reads at
     /// least 30/s; 10 leaves room for a game that polls every few frames).</summary>
     public const double ReadsPerSecond = 10;
@@ -58,6 +64,11 @@ public sealed class InputWaitDetector
     private readonly ulong[] _loopHashes = new ulong[LoopPictures];
     private int _loopCount;
     private long _stillSincePresent = -1, _stillSinceFrame = -1;
+    private readonly byte[] _partAnchorGrid = new byte[GridW * GridH];
+    private long _partSincePresent = -1, _partSinceFrame = -1;
+    private int _partChangedCells, _partMaxChangedCells;
+    /// <summary>The last decision rests on a partly animated picture (<see cref="PartlyAnimatedCellsLimit"/>).</summary>
+    private bool _partlyAnimated;
     private ScreenActivity _candidate;
     private int _candidateRun;
 
@@ -90,6 +101,7 @@ public sealed class InputWaitDetector
     {
         ulong hash = Signature(rgba, width, height, _grid);
         TrackStillness(present, guestFrame, hash);
+        TrackPartlyAnimated(present, guestFrame);
         int slot = (int)(_fed % _window);
         _present[slot] = present;
         _frame[slot] = guestFrame;
@@ -141,7 +153,9 @@ public sealed class InputWaitDetector
             b.ShaderCompiles - a.ShaderCompiles,
             (b.CodeBlocks - a.CodeBlocks) / seconds);
         bool still = _stillSincePresent >= 0 && present - _stillSincePresent >= _window - 1;
-        if (!still)
+        bool partly = !still && _partSincePresent >= 0 && present - _partSincePresent >= _window - 1;
+        _partlyAnimated = partly;
+        if (!still && !partly)
         {
             return ScreenActivity.Active;
         }
@@ -153,14 +167,23 @@ public sealed class InputWaitDetector
             return ScreenActivity.Loading;
         }
 
-        return rates.Ctrl + rates.Front + rates.Rear >= ReadsPerSecond ? ScreenActivity.WaitingForInput : ScreenActivity.Busy;
+        bool reads = rates.Ctrl + rates.Front + rates.Rear >= ReadsPerSecond;
+        if (partly)
+        {
+            // an animation that reads no input is just an animation, not a hang
+            return reads ? ScreenActivity.WaitingForInput : ScreenActivity.Active;
+        }
+
+        return reads ? ScreenActivity.WaitingForInput : ScreenActivity.Busy;
     }
 
     private string Describe(ScreenActivity state, in Rates r, long guestFrame)
     {
         CultureInfo inv = CultureInfo.InvariantCulture;
         string reads = string.Format(inv, "reads front touch {0:F0}/s, ctrl buttons {1:F0}/s, rear touch {2:F0}/s", r.Front, r.Ctrl, r.Rear);
-        string since = string.Format(inv, "screen static since frame {0}", _stillSinceFrame);
+        string since = _partlyAnimated
+            ? string.Format(inv, "screen partly animated since frame {0} (at most {1:F0}% of it moved)", _partSinceFrame, 100.0 * _partMaxChangedCells / _grid.Length)
+            : string.Format(inv, "screen static since frame {0}", _stillSinceFrame);
         return state switch
         {
             ScreenActivity.WaitingForInput => $"{reads}; {since}",
@@ -168,7 +191,8 @@ public sealed class InputWaitDetector
                 "file reads {0:F0} KB/s, {1:F1} opens/s, {2} modules loaded, {3} shaders compiled, {4:F0} code blocks/s; {5}; {6}",
                 r.FileBytes / 1024, r.Opens, r.Modules, r.Shaders, r.Blocks, reads, since),
             ScreenActivity.Busy => $"no input read, no file I/O or compilation (the CPU/GPU works or the game hangs); {since}",
-            _ => string.Format(inv, "the picture changes (frame {0}); {1}", guestFrame, reads),
+            _ => string.Format(inv, "the picture changes (frame {0}, {1:F0}% of the screen against frame {2}); {3}", guestFrame,
+                100.0 * _partChangedCells / _grid.Length, _partSinceFrame, reads),
         };
     }
 
@@ -214,6 +238,26 @@ public sealed class InputWaitDetector
         _loopCount = 1;
         _stillSincePresent = present;
         _stillSinceFrame = guestFrame;
+    }
+
+    /// <summary>Continues or restarts the partly animated run with this frame's grid (<see cref="_grid"/>).</summary>
+    private void TrackPartlyAnimated(long present, long guestFrame)
+    {
+        if (_partSincePresent >= 0)
+        {
+            int changed = ChangedCells(_partAnchorGrid, _grid);
+            _partChangedCells = changed;
+            if (changed <= PartlyAnimatedCellsLimit * _grid.Length)
+            {
+                _partMaxChangedCells = Math.Max(_partMaxChangedCells, changed);
+                return;
+            }
+        }
+
+        _grid.CopyTo(_partAnchorGrid, 0);
+        _partSincePresent = present;
+        _partSinceFrame = guestFrame;
+        _partMaxChangedCells = 0;
     }
 
     private static int ChangedCells(byte[] a, byte[] b)
