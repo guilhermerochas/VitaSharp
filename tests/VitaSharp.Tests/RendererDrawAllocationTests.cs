@@ -92,6 +92,18 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
         Assert.True(allocated == 0, $"{MeasuredFrames} frames inspecting a new 8-bit plane allocated {allocated} bytes executing their draws");
     }
 
+    /// <summary>The same plane when a frame goes over the inline inspection budget: the inspection goes to the background
+    /// worker (the first deferral starts it); a deferred inspection allocates nothing on the GPU worker either.</summary>
+    [SoftwareVulkanFact]
+    public void InspectingAVideoPlaneOverTheFrameBudgetAllocatesNothing()
+    {
+        long allocated = MeasureSteadyFrames(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, InspectTextures = true }, rewriteTexture: true,
+            (renderer, before) => Assert.True(renderer.TexturesInspectionsDeferred - before.TexturesInspectionsDeferred >= MeasuredFrames, $"{renderer.TexturesInspectionsDeferred - before.TexturesInspectionsDeferred} inspections deferred in {MeasuredFrames} frames"),
+            new TextureUnderTest(0x00005000u, 16, true, ContentCacheBudget: 1),
+            afterWarmUp: renderer => renderer.InspectBudgetTicks = -1); // every frame from here on is over the budget
+        Assert.True(allocated == 0, $"{MeasuredFrames} frames deferring the inspection of a new 8-bit plane allocated {allocated} bytes executing their draws");
+    }
+
     /// <summary>The player's side of the same video: an 8-bit plane with new contents every frame, without the test
     /// inspection, allocates nothing on the GPU worker. It allocated ~470 bytes a frame: the content cache made a new
     /// record for each image it kept while dropping the evicted one's, and the set of uploaded contents grew.</summary>
@@ -148,7 +160,7 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
         }
     }
 
-    private readonly record struct Counters(long UniformDrawsInHeap, long TexturesHashed, long TexturesInspected = 0);
+    private readonly record struct Counters(long UniformDrawsInHeap, long TexturesHashed, long TexturesInspected = 0, long TexturesInspectionsDeferred = 0);
 
     /// <summary>The rewritten texture: its GXM format, side (256 bytes of texels in all) and whether every frame writes
     /// contents never seen before (a video plane) instead of alternating two. A video fills the content cache in a few
@@ -160,7 +172,7 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
     /// <see cref="WarmFrames"/>: each frame draws the surface with a fragment program that has a default uniform buffer
     /// (its block in the uniform heap), sampling a texture (rewritten with one of two contents each frame when
     /// <paramref name="rewriteTexture"/>), and a second draw with another texture without uniforms.</summary>
-    private long MeasureSteadyFrames(VulkanRendererOptions options, bool rewriteTexture, Action<VulkanRenderer, Counters>? check, TextureUnderTest? textureUnderTest = null)
+    private long MeasureSteadyFrames(VulkanRendererOptions options, bool rewriteTexture, Action<VulkanRenderer, Counters>? check, TextureUnderTest? textureUnderTest = null, Action<VulkanRenderer>? afterWarmUp = null)
     {
         TextureUnderTest sampled = textureUnderTest ?? new TextureUnderTest(0x0C000000u, 8, false);
         using IDisposable driver = SoftwareVulkan.Use();
@@ -223,7 +235,8 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
             }
 
             h.Emu.Gpu.WaitIdle();
-            var before = new Counters(renderer.UniformDrawsInHeap, renderer.TexturesHashed, renderer.TexturesInspected);
+            afterWarmUp?.Invoke(renderer);
+            var before = new Counters(renderer.UniformDrawsInHeap, renderer.TexturesHashed, renderer.TexturesInspected, renderer.TexturesInspectionsDeferred);
             long allocatedBefore = Interlocked.Read(ref drawSite.Value);
             for (int i = 0; i < MeasuredFrames; i++)
             {

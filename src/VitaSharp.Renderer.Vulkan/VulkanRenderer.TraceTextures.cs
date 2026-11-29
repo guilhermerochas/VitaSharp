@@ -106,6 +106,9 @@ public sealed unsafe partial class VulkanRenderer
     // InspectBudgetMs per frame inline, the rest on a background thread. Deferring them to the GPU thread's idle time
     // instead still cost hitches: one large decode there delays the next frame's commands.
     private const double InspectBudgetMs = 1.5;
+    /// <summary>The inline budget per frame in Stopwatch ticks (<see cref="InspectBudgetMs"/>); tests set a negative
+    /// one to send every inspection to the background worker.</summary>
+    internal long InspectBudgetTicks { get; set; } = (long)(InspectBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000);
     private const int MaxInspectedContents = 1 << 14;
     private HashSet<ulong>? _inspected; // sized once, on the first inspection: a video never grows it
     private readonly System.Collections.Concurrent.ConcurrentQueue<(GxmTextureDesc D, TexFormatInfo Info, uint W, uint H, ulong Hash, uint Addr, int Len)> _inspectQueue = new();
@@ -135,7 +138,7 @@ public sealed unsafe partial class VulkanRenderer
             _inspectDuplicate++;
             return;
         }
-        if (_inspectFrameTicks > InspectBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000)
+        if (_inspectFrameTicks > InspectBudgetTicks)
         {
             _inspectDeferred++;
             // palette textures hash their palette too; only the texel data can be re-checked on the worker

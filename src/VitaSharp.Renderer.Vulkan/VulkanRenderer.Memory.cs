@@ -224,6 +224,17 @@ public sealed unsafe partial class VulkanRenderer
         ImageRelease? release;
         lock (_freeImageReleases)
         {
+            if (!_imageReleasesPrimed)
+            {
+                // the releases in flight wait for their frame to retire: more of them when the GPU lags (a loaded
+                // machine), so the pool starts with room for that instead of growing in the middle of a run
+                _imageReleasesPrimed = true;
+                for (int i = 0; i < PrimedImageReleases; i++)
+                {
+                    _freeImageReleases.Push(new ImageRelease(this));
+                }
+            }
+
             _freeImageReleases.TryPop(out release);
         }
         release ??= new ImageRelease(this);
@@ -246,7 +257,9 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
-    private readonly Stack<ImageRelease> _freeImageReleases = new();
+    private const int PrimedImageReleases = 32;
+    private readonly Stack<ImageRelease> _freeImageReleases = new(256);
+    private bool _imageReleasesPrimed;
 
     private void RunImageRelease(ImageRelease release)
     {
