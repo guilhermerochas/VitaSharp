@@ -121,6 +121,9 @@ public sealed class Watchdog : IDisposable
                 Log.Info($"PERF periodic f{frames} {r.VramSummary()}");
             }
 
+            // whether Windows still honours the 1 ms timer (it drops it for a minimized or hidden window without the opt-out)
+            Log.Info(HostTimerResolution.Line());
+
             _perfAt = now;
             _perfFrames = frames;
             _perfCpu = cpu;

@@ -187,11 +187,9 @@ public static class Runner
     public static int Run(string appPath, string[] options)
     {
         ApplyEnvOptions(options);
-        // 1 ms system timer resolution while a game runs (guest wait timeouts and audio/vsync pacing rely on it)
-        if (OperatingSystem.IsWindows())
-        {
-            timeBeginPeriod(1);
-        }
+        // 1 ms system timer resolution while a game runs (guest wait timeouts and audio/vsync pacing rely on it), kept
+        // when the window is minimized or hidden (Windows 11 drops the request then: Util/HostTimerResolution.cs)
+        HostTimerResolution.Begin();
         // guest threads and the GPU worker above normal host priority (docs/notes/thread-priority.md); VITASHARP_HOST_PRIO wins
         HostThreads.Enabled = OnOff(options, "--host-prio") ?? true;
         try
@@ -222,10 +220,7 @@ public static class Runner
         }
         finally
         {
-            if (OperatingSystem.IsWindows())
-            {
-                timeEndPeriod(1);
-            }
+            HostTimerResolution.End();
         }
     }
 
@@ -247,9 +242,6 @@ public static class Runner
 
         return null;
     }
-
-    [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
-    [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
 
     static int RunCore(string appPath, string[] options)
     {
@@ -298,6 +290,7 @@ public static class Runner
         }
 
         InstallCrashLogging();
+        Log.Info(HostTimerResolution.Line());
         // --ime-text=<text>: every IME dialog / SceIme keyboard is answered with this text and Enter, without any UI
         // (automated runs; "\n" in the value is a line break for multiline dialogs)
         if (Opt(options, "--ime-text") is { } imeText)
