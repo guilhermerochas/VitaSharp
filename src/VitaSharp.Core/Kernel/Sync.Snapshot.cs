@@ -642,6 +642,11 @@ public sealed partial class ObjectTable
     internal bool TryRegisterAs(KernelObject kernelObject, int uid)
     {
         kernelObject.Uid = uid;
+        if (kernelObject is GuestThread registered)
+        {
+            registered.Core.Phases.ThreadUid = uid;
+        }
+
         kernelObject.OwnerPid = kernelObject is ProcessObject ? uid : ProcessScope.CurrentPid;
         return _objects.TryAdd(uid, kernelObject);
     }

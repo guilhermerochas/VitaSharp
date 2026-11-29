@@ -111,10 +111,53 @@ public sealed class WaitGraphTests(GuestMemoryFixture fixture) : IDisposable
             GuestRun waiter = _h.Start(_ => Assert.Equal(0, Call(Tm, "sceKernelWaitSema", sema, 1, new Ptr<uint>(0))), "wg-sema-waiter");
             Until(() => waiter.Thread.Status == ThreadStatus.Waiting && waiter.Thread.CurrentWaitSync is Semaphore, "the semaphore wait");
 
-            Assert.Contains($"wait {N(waiter)} -> sema 'wg-sema' count 0, last signalled by {WaitGraph.Named(main)}", Graph());
+            Assert.Contains(Graph(), line => line.StartsWith($"wait {N(waiter)} -> sema 'wg-sema' 0x{sema:X} count 0, last signalled by {WaitGraph.Named(main)}", StringComparison.Ordinal));
 
             Assert.Equal(0, Call(Tm, "sceKernelSignalSema", sema, 1));
             _h.Join(waiter);
+        });
+    }
+
+    /// <summary>
+    /// A wake-up lost for good shows in the waited semaphore's last operations: a signal that found no waiter (the
+    /// count kept the unit), the unit taken at once by a later wait, the polling waits that timed out after it (folded
+    /// into one entry) and the waiter that sleeps since. Dead Space's port posted its mixer while the mixer was still in
+    /// its round; the mixer took that unit at once a round later and the output thread never posted again, and the dump
+    /// only said "count 0, last signalled by" the output thread.
+    /// </summary>
+    [Fact]
+    public void ASemaphoreWaitShowsTheLastOperationsOfAStaleUnit()
+    {
+        _h.OnGuest(main =>
+        {
+            int sema = Call(Tm, "sceKernelCreateSema", "wg-stale", 0u, 0, 32767, 0u);
+            Assert.Equal(0, Call(Tm, "sceKernelSignalSema", sema, 1)); // nobody waits: the unit stays in the count
+            using var polled = new ManualResetEventSlim();
+            GuestRun mixer = _h.Start(_ =>
+            {
+                Assert.Equal(0, Call(Tm, "sceKernelWaitSema", sema, 1, new Ptr<uint>(0))); // the stale unit, at once
+                for (int i = 0; i < 3; i++)
+                {
+                    Assert.Equal(SceError.WAIT_TIMEOUT, Call(Tm, "sceKernelWaitSema", sema, 1, new Ptr<uint>(_h.Word(0))));
+                }
+
+                polled.Set();
+                Assert.Equal(0, Call(Tm, "sceKernelWaitSema", sema, 1, new Ptr<uint>(0)));
+            }, "wg-mixer");
+            Assert.True(polled.Wait(TimeSpan.FromSeconds(30)));
+            Until(() => mixer.Thread.Status == ThreadStatus.Waiting && mixer.Thread.CurrentWaitSync is Semaphore, "the mixer's wait");
+
+            string line = Assert.Single(Graph(), l => l.StartsWith($"wait {N(mixer)}", StringComparison.Ordinal));
+            string mainUid = $"0x{main.Uid:X}";
+            string mixerUid = $"0x{mixer.Thread.Uid:X}";
+            int signal = line.IndexOf($"signal by {mainUid} found no waiter (count 1)", StringComparison.Ordinal);
+            int tookAtOnce = line.IndexOf($"{mixerUid} took units at once (count 0)", StringComparison.Ordinal);
+            int timedOut = line.IndexOf($"{mixerUid} timed out x3", StringComparison.Ordinal);
+            Assert.True(signal >= 0 && tookAtOnce > signal && timedOut > tookAtOnce, line);
+
+            Assert.Equal(0, Call(Tm, "sceKernelSignalSema", sema, 1));
+            _h.Join(mixer);
+            Assert.Contains($"signal by {mainUid} found 1 waiting (count 0)", _h.Emu.Kernel.Objects.Get<Semaphore>(sema)!.DescribeHistory(0), StringComparison.Ordinal);
         });
     }
 }

@@ -51,6 +51,15 @@ public sealed unsafe class GuestClockLagTests : IDisposable
         Assert.True(GuestClock.Ticks >= waitStart + 28 * Ms - GuestClock.LagTicks, "the clock went back");
     }
 
+    /// <summary>The lag line names each late thread with its UID: an so_loader port's threads are all "pthread", and
+    /// the line has to tell the mixer's worker from the loader whose asks the budget cut.</summary>
+    [Fact]
+    public void TheLagLineNamesTheLateThreadsByUid()
+    {
+        Assert.Equal("pthread 0x400102F9 12.5 ms (3 cut)", CpuCore.LagEntry("pthread", 0x400102F9, 12.5, 3).Replace(',', '.'));
+        Assert.Equal("main 1.0 ms (0 cut)", CpuCore.LagEntry("main", 0, 1.0, 0).Replace(',', '.')); // no UID yet: the name
+    }
+
     [Fact]
     public void WithTheLagClockOffTheWaitEndsInsideTheBurst()
     {

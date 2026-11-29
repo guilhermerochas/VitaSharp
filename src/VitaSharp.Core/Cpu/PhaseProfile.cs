@@ -126,6 +126,9 @@ public sealed class PhaseProfile
     /// <summary>The thread's name in alerts and reports.</summary>
     public string ThreadName { get; set; } = "";
 
+    /// <summary>The thread's UID (0 until the kernel registers it), so reports tell threads of the same name apart.</summary>
+    public int ThreadUid { get; set; }
+
     /// <summary>Alerts raised so far (logged or not).</summary>
     public long AlertCount => Volatile.Read(ref _c[Alerts]);
 

@@ -211,6 +211,7 @@ thread 'main' uid=0x... Waiting wait=[sema ...] pc=... lr=... bt:...
 mutex 'X' held by 'Y' (Waiting) count 1, 2 waiting
 wait 'main' 0x400100F5 -> end of 'pthread' 0x4001022F (Running in sceKernelLoadStartModule)
 wait 'a' 0x... -> mutex 'm2' held by 'b' 0x... (Waiting) -> mutex 'm1' held by 'a' 0x... (Waiting) (DEADLOCK: cycle)
+wait 'pthread' 0x4001032F -> sema '' 0x40010325 count 0, last signalled by 'pthread' 0x4001033D; last ops: -2210.4 ms signal by 0x4001033D found no waiter (count 1), -2203.1 ms 0x4001032F took units at once (count 0), -0.3 ms 0x4001032F timed out x4012
 last frames: ...
 ```
 
@@ -218,8 +219,14 @@ and repeats it at 30 s and 120 s of the same stall. `executing` is the GPU comma
 backend when it stays the same), `(not returned)` marks the HLE call a thread is blocked in (debug mode only; the last 6 calls per thread here, 16 in
 a capture's state.txt). The `wait` lines are the wait graph (`Kernel/WaitGraph.cs`): each waiting thread, the object
 it waits on and the thread that holds it (mutex owner) or that it waits for (thread end), followed to the end of the
-chain; a chain back to a thread already in it is a deadlock. Semaphores and event flags name their last signaller. The
-same lines are in the F8 capture's thread state and in the end-of-run report.
+chain; a chain back to a thread already in it is a deadlock. Semaphores and event flags name their last signaller. A
+semaphore also lists its last 6 operations (`Kernel/Sync.SemaHistory.cs`, kept in the object, no allocation per
+operation), in guest time before the dump: a signal and whether it found a waiter (`found no waiter (count N)`: the unit
+stayed in the count), a wait or poll that took units at once or was woken with them, and timed-out waits (repeats of the
+same thread folded: `timed out xN`). A wake-up lost for good reads from it: a signal that found no waiter, the unit taken
+at once a round later, then only timeouts (Dead Space's mixer). The
+same lines are in the F8 capture's thread state and in the end-of-run report. The `PERF lag clock` line names each
+thread with its UID (`by: pthread 0x400102F9 12.3 ms (40 cut)`): a port's threads all share one name.
 
 ### Host costs of a guest thread (always on)
 
