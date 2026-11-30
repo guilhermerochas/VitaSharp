@@ -74,6 +74,13 @@ public sealed class HleBinderGenerator : IIncrementalGenerator
         // the core implements HleBindings.GeneratedModules(); any other assembly using the generator (the tests' probe
         // modules) gets its own internal table
         bool core = compilation.AssemblyName == "VitaSharp.Core";
+        if (!core && types.Count == 0)
+        {
+            // an assembly that uses the generators for something else (Renderer.Vulkan's Bool32 report) and has no
+            // HLE module: no empty table, which would clash with the tests' own HleLocalBindings (CS0436)
+            return;
+        }
+
         if (core)
         {
             sb.AppendLine("namespace VitaSharp.Core.Hle;");

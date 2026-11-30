@@ -1,7 +1,5 @@
 using Silk.NET.Core;
 using Silk.NET.Vulkan;
-using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 using System.Text;
 
 namespace VitaSharp.Renderer.Vulkan;
@@ -12,33 +10,53 @@ namespace VitaSharp.Renderer.Vulkan;
 /// 1.0-1.3 feature the device lacks, the limits the renderer depends on, the formats it prefers, and the extension list.
 /// <see cref="Core.Gpu.GpuCapabilities.Describe"/> is the renderer's interpretation of it (features used, quirks).
 /// </summary>
-internal static unsafe class VulkanCapabilityReport
+internal static unsafe partial class VulkanCapabilityReport
 {
     /// <summary>Names of the Bool32 fields of a feature struct that are false (true ones go to <paramref name="have"/> when given).</summary>
-    public static List<string> Missing<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields)] T>(in T features, List<string>? have = null) where T : struct
+    public static List<string> Missing(in PhysicalDeviceFeatures features, List<string>? have = null)
     {
         var missing = new List<string>();
-        object boxed = features;
-        foreach (FieldInfo fieldInfo in typeof(T).GetFields())
-        {
-            if (fieldInfo.FieldType != typeof(Bool32))
-            {
-                continue;
-            }
-
-            bool on = ((Bool32)fieldInfo.GetValue(boxed)!).Value != 0;
-            string name = char.ToLowerInvariant(fieldInfo.Name[0]) + fieldInfo.Name[1..];
-            if (!on)
-            {
-                missing.Add(name);
-            }
-            else
-            {
-                have?.Add(name);
-            }
-        }
+        Report(features, missing, have);
         return missing;
     }
+
+    /// <inheritdoc cref="Missing(in PhysicalDeviceFeatures, List{string}?)"/>
+    public static List<string> Missing(in PhysicalDeviceVulkan11Features features, List<string>? have = null)
+    {
+        var missing = new List<string>();
+        Report(features, missing, have);
+        return missing;
+    }
+
+    /// <inheritdoc cref="Missing(in PhysicalDeviceFeatures, List{string}?)"/>
+    public static List<string> Missing(in PhysicalDeviceVulkan12Features features, List<string>? have = null)
+    {
+        var missing = new List<string>();
+        Report(features, missing, have);
+        return missing;
+    }
+
+    /// <inheritdoc cref="Missing(in PhysicalDeviceFeatures, List{string}?)"/>
+    public static List<string> Missing(in PhysicalDeviceVulkan13Features features, List<string>? have = null)
+    {
+        var missing = new List<string>();
+        Report(features, missing, have);
+        return missing;
+    }
+
+    // The bodies come from Bool32ReportGenerator (VitaSharp.Core.Generators): one direct read per Bool32 field, in
+    // declaration order, instead of typeof(T).GetFields() + FieldInfo.GetValue on a boxed copy at every device start.
+    [Bool32FieldReport]
+    private static partial void Report(in PhysicalDeviceFeatures features, List<string> missing, List<string>? have);
+
+    [Bool32FieldReport]
+    private static partial void Report(in PhysicalDeviceVulkan11Features features, List<string> missing, List<string>? have);
+
+    [Bool32FieldReport]
+    private static partial void Report(in PhysicalDeviceVulkan12Features features, List<string> missing, List<string>? have);
+
+    [Bool32FieldReport]
+    private static partial void Report(in PhysicalDeviceVulkan13Features features, List<string> missing, List<string>? have);
 
     public static List<string> Lines(in PhysicalDeviceProperties props, in PhysicalDeviceFeatures physicalDeviceFeatures, in PhysicalDeviceVulkan11Features physicalDeviceVulkan11Features,
         in PhysicalDeviceVulkan12Features physicalDeviceVulkan12Features, in PhysicalDeviceVulkan13Features physicalDeviceVulkan13Features, uint api, HashSet<string> exts, Func<Format, string> format, Func<Format, bool>? vertex = null)
@@ -75,4 +93,12 @@ internal static unsafe class VulkanCapabilityReport
     }
 
     private static string Join(List<string> names) => names.Count == 0 ? "none" : string.Join(" ", names);
+}
+
+/// <summary>Marks a <c>static partial void M(in TStruct features, List&lt;string&gt; missing, List&lt;string&gt;? have)</c>
+/// whose body <c>Bool32ReportGenerator</c> (VitaSharp.Core.Generators) writes: every public Bool32 field of the struct,
+/// by name, into <c>missing</c> (false) or <c>have</c> (true).</summary>
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class Bool32FieldReportAttribute : Attribute
+{
 }

@@ -27,7 +27,7 @@ public static unsafe class FastCopy
 
     static FastCopy()
     {
-        bool mono = Type.GetType("Mono.RuntimeStructs") != null;
+        bool mono = HostRuntime.IsMono;
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid())
         {
             return;
