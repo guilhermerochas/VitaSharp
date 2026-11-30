@@ -1006,11 +1006,15 @@ public sealed unsafe class VkCore : IDisposable
         Vk.InvalidateMappedMemoryRanges(Device, 1, in range);
     }
 
-    private bool TryFindMemoryType(uint typeBits, MemoryPropertyFlags flags, out uint type)
+    private bool TryFindMemoryType(uint typeBits, MemoryPropertyFlags flags, out uint type) =>
+        TryFindMemoryType(MemoryProperties, typeBits, flags, out type);
+
+    /// <summary>The first memory type of <paramref name="typeBits"/> with all of <paramref name="flags"/>.</summary>
+    internal static bool TryFindMemoryType(in PhysicalDeviceMemoryProperties properties, uint typeBits, MemoryPropertyFlags flags, out uint type)
     {
-        for (int i = 0; i < MemoryProperties.MemoryTypeCount; i++)
+        for (int i = 0; i < properties.MemoryTypeCount; i++)
         {
-            if ((typeBits & (1u << i)) != 0 && (MemoryProperties.MemoryTypes[i].PropertyFlags & flags) == flags)
+            if ((typeBits & (1u << i)) != 0 && (properties.MemoryTypes[i].PropertyFlags & flags) == flags)
             {
                 type = (uint)i;
                 return true;
@@ -1019,6 +1023,25 @@ public sealed unsafe class VkCore : IDisposable
 
         type = 0;
         return false;
+    }
+
+    /// <summary>
+    /// The memory type of a host buffer the CPU writes: cached and coherent when the device has it, else coherent. A
+    /// device without the cached coherent type (common on mobile and some desktop drivers) takes the second choice
+    /// directly: the first lookup failing used to throw and catch an exception on every host buffer created.
+    /// </summary>
+    internal static uint HostBufferMemoryType(in PhysicalDeviceMemoryProperties properties, uint typeBits)
+    {
+        const MemoryPropertyFlags Visible = MemoryPropertyFlags.HostVisibleBit;
+        const MemoryPropertyFlags Coherent = MemoryPropertyFlags.HostCoherentBit;
+        const MemoryPropertyFlags Cached = MemoryPropertyFlags.HostCachedBit;
+        if (TryFindMemoryType(properties, typeBits, Visible | Coherent | Cached, out uint type)
+            || TryFindMemoryType(properties, typeBits, Visible | Coherent, out type))
+        {
+            return type;
+        }
+
+        throw new InvalidOperationException($"No memory type for {Visible | Coherent}");
     }
 
     /// <param name="reclaim">On out-of-memory the renderer may free memory and the allocation is retried (the
@@ -1030,15 +1053,7 @@ public sealed unsafe class VkCore : IDisposable
         try
         {
             Vk.GetBufferMemoryRequirements(Device, buf, out MemoryRequirements req);
-            uint type;
-            try
-            {
-                type = FindMemoryType(req.MemoryTypeBits, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit | MemoryPropertyFlags.HostCachedBit);
-            }
-            catch
-            {
-                type = FindMemoryType(req.MemoryTypeBits, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
-            }
+            uint type = HostBufferMemoryType(MemoryProperties, req.MemoryTypeBits);
             DeviceMemory mem = AllocateMemory(req.Size, type, category, "vkAllocateMemory(host buffer)", reclaim);
             Vk.BindBufferMemory(Device, buf, mem, 0);
             void* p;

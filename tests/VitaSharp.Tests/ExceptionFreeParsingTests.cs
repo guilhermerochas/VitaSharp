@@ -176,6 +176,62 @@ public sealed class ExceptionFreeParsingTests : IDisposable
     }
 
     [Fact]
+    public void ADamagedFirmwareLibrariesCacheIsRebuiltNotThrown()
+    {
+        // an NID past 32 bits in the regenerable cache threw OverflowException out of the boot (the catch took only
+        // FormatException/ArgumentException)
+        File.WriteAllLines(Path.Combine(_root, FirmwareLibraries.CacheFileName),
+        [
+            "vs0:sys/external/a.suprx\t1\t2\tSceA\tSceALib:123456789",
+            "vs0:sys/external/b.suprx\t1\t2\tSceB\tSceBLib",
+        ]);
+        try
+        {
+            Assert.Equal(0, ThrowsDuring(() => FirmwareLibraries.For(_root)));
+        }
+        finally
+        {
+            FirmwareLibraries.Forget(_root);
+        }
+    }
+
+    private static Silk.NET.Vulkan.PhysicalDeviceMemoryProperties Memory(params Silk.NET.Vulkan.MemoryPropertyFlags[] types)
+    {
+        var properties = new Silk.NET.Vulkan.PhysicalDeviceMemoryProperties { MemoryTypeCount = (uint)types.Length };
+        for (int i = 0; i < types.Length; i++)
+        {
+            properties.MemoryTypes[i] = new Silk.NET.Vulkan.MemoryType(types[i], 0);
+        }
+
+        return properties;
+    }
+
+    [Fact]
+    public void AHostBufferOnADeviceWithoutCachedCoherentMemoryPicksCoherentWithoutAThrow()
+    {
+        const Silk.NET.Vulkan.MemoryPropertyFlags Local = Silk.NET.Vulkan.MemoryPropertyFlags.DeviceLocalBit;
+        const Silk.NET.Vulkan.MemoryPropertyFlags Visible = Silk.NET.Vulkan.MemoryPropertyFlags.HostVisibleBit;
+        const Silk.NET.Vulkan.MemoryPropertyFlags Coherent = Silk.NET.Vulkan.MemoryPropertyFlags.HostCoherentBit;
+        const Silk.NET.Vulkan.MemoryPropertyFlags Cached = Silk.NET.Vulkan.MemoryPropertyFlags.HostCachedBit;
+
+        // cached non-coherent and plain coherent (common on mobile): the coherent one, chosen without an exception
+        Silk.NET.Vulkan.PhysicalDeviceMemoryProperties mobile = Memory(Local, Visible | Cached, Visible | Coherent);
+        uint type = 99;
+        Assert.Equal(0, ThrowsDuring(() => type = VitaSharp.Renderer.Vulkan.VkCore.HostBufferMemoryType(mobile, 0b111)));
+        Assert.Equal(2u, type);
+
+        // cached coherent present: preferred
+        Silk.NET.Vulkan.PhysicalDeviceMemoryProperties desktop = Memory(Local, Visible | Coherent, Visible | Coherent | Cached);
+        Assert.Equal(2u, VitaSharp.Renderer.Vulkan.VkCore.HostBufferMemoryType(desktop, 0b111));
+
+        // the buffer's allowed types restrict the choice
+        Assert.Equal(1u, VitaSharp.Renderer.Vulkan.VkCore.HostBufferMemoryType(desktop, 0b011));
+
+        // no host-visible coherent type at all: the same error as before
+        Assert.Throws<InvalidOperationException>(() => VitaSharp.Renderer.Vulkan.VkCore.HostBufferMemoryType(Memory(Local, Visible | Cached), 0b11));
+    }
+
+    [Fact]
     public void ADamagedInputProfileFileFallsBackToTheDefaultsAndSaysWhy()
     {
         string path = Path.Combine(_root, "input.json");

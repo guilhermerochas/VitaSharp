@@ -187,7 +187,8 @@ public static unsafe class Jit
                     }
                     catch (Exception e)
                     {
-                        Console.Error.WriteLine($"[JIT] {b}: {e.Message}");
+                        // the block stays interpreted; the log (and the F8 report) says it, once per failure type
+                        Util.Log.WarnOnce("jit-compile-" + e.GetType().Name, $"[JIT] {b} not compiled, interpreted instead: {e.GetType().Name} {e.Message}");
                         b.JitState = 3;
                     }
                     finally
