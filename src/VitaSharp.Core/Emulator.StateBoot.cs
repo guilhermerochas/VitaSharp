@@ -55,6 +55,35 @@ public sealed partial class Emulator
     }
 
     /// <summary>
+    /// The first process of a state booted without its programs takes the pid and application id it had when the state
+    /// was saved: the state's memory, kernel objects and the other processes' records name it by them. A new system
+    /// gives its first process the same ids whether the session started with the shell or with a game, so this only moves
+    /// anything for a state whose first process had others (saved from another process of the system, the shell then
+    /// being one of the others). Only before anything is loaded; true when the ids moved.
+    /// </summary>
+    internal bool TakeStateIds(int pid, int appId)
+    {
+        if (pid == Pid && appId == AppId)
+        {
+            return false;
+        }
+
+        if (Parent != null || MainModule != null || Running)
+        {
+            throw new SnapshotException($"the ids of {Describe()} can change only before a state boots into it");
+        }
+
+        int oldPid = Pid;
+        int oldAppId = AppId;
+        Vita.MoveFirstProcess(this, oldPid, oldAppId, pid);
+        Pid = pid;
+        Vita.MoveFirstApp(this, appId);
+        AppId = appId;
+        Log.Info($"Boot from a save state: the first process takes the state's ids (pid 0x{oldPid:X} -> 0x{pid:X}, application 0x{oldAppId:X} -> 0x{appId:X})");
+        return true;
+    }
+
+    /// <summary>
     /// Another process of a state of several processes (an application the shell had opened), brought up next to this
     /// one without reading its program: it takes the pid and application id it had (the state's memory and kernel
     /// objects name them), its identity and mounts from its own boot image (<see cref="PrepareStateBoot"/>), and its

@@ -52,6 +52,16 @@ by `SaveStateMultiProcessTests` (a synthetic shell and application at the same a
 launch and queued shell events, booted without their programs; an application that ended before the save; a process
 without its boot section; a state without the `appmgr` section).
 
+Pids are kernel object uids (on the Vita the processmgr makes each process an object of sysmem's uid table; only the
+kernel process has a fixed one, 0x10005). A new system gives its first process the same pid and application id
+whether the session started with the shell or with a game, so a state's first process has the ids its boot gets. A
+state whose first process had others (a system that made other objects before its first process; saves are taken
+from the first process only) boots too: before anything is made, the first process takes the state's ids
+(`Emulator.TakeStateIds`, log
+`Boot from a save state: the first process takes the state's ids (pid .. -> ..)`), and a state whose first process
+and process list disagree, or whose other process repeats the first one's ids, is refused with the ids
+(`SaveStateFirstProcessIdsTests`).
+
 ### Kernel setup of another computer
 
 The kernel process (pid 0x10005) and its modules (the user's kernel plugins, the firmware kernel modules shown to
