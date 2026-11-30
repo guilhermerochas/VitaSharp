@@ -67,6 +67,11 @@ without a clean exit; its last native fault, which the runtime may have handled 
 Developer self-test: `VITASHARP_DEBUG_NATIVE_CRASH=heap` (or `=access`) crashes the front-end right after the log opens
 (Windows x64); `=jit` (Linux/Android/macOS) with a SIGSEGV in a page standing in for the generated code, whose record
 the next start logs.
+A session that starts after another ended in the same host process (Android: leave the game, open another; the
+test host) logs `previous sessions: N ended in this process, none held` (INFO), or, as a WARN, `... K still held in
+memory after full collections (a leak: something process-wide keeps them)`: an ended emulator something process-wide
+still points at (a static, an event, a cache) two full GCs after its end (Util/SessionLifetime.cs). The F8 capture's
+context.txt has the same line. Each held session keeps its whole system (hundreds of MB).
 Above 256 M characters in one session, info lines are dropped (warnings/errors still written) so a runaway log cannot
 fill the disk.
 

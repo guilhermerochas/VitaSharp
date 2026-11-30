@@ -97,7 +97,7 @@ public sealed partial class ThreadMgr
             int result = sceKernelLockLwMutex(work, count, timeout);
             if (Volatile.Read(ref self.PendingCallbacks) > 0 && self.CallbackDepth == 0)
             {
-                GuestThread.CallbackProcessor?.Invoke(self);
+                self.CallbackProcessor?.Invoke(self);
             }
 
             return result;

@@ -380,7 +380,7 @@ public sealed partial class Display : HleModule
     static void RunCallbacks()
     {
         if (GuestThread.Current is { CanRunCallbacks: true } t && Volatile.Read(ref t.PendingCallbacks) > 0)
-            GuestThread.CallbackProcessor?.Invoke(t);
+            t.CallbackProcessor?.Invoke(t);
     }
 
     // ---- vblank start callbacks: a host thread observes the vblank clock (it never advances guest time, which matters in

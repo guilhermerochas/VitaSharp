@@ -17,6 +17,11 @@ public sealed class Kernel
     private ObjectTable? _standalone;
     public ConcurrentDictionary<int, LoadedModule> Modules { get; } = new();
 
+    /// <summary>Runs a thread's notified callbacks (<see cref="Hle.Modules.ThreadMgr.ProcessCallbacks"/> of this
+    /// process's threadmgr): each process's own, never a process-wide one. A static slot held the last emulator's
+    /// threadmgr, which kept every ended session alive and ran the callbacks of a new session through the old one.</summary>
+    public Func<GuestThread, int>? CallbackProcessor { get; set; }
+
     public uint ThreadExitTrap { get; private set; }
     public uint TlsInit { get; set; }
     public uint TlsInitSize { get; set; }
