@@ -640,6 +640,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 - [ ] [P3][G] try/catch de Core (fora Hle/Kernel) e Renderer.Vulkan revalidados (branch perf/trycatch-core): 417 try, nenhum novo por draw/instrução (os quentes são os já medidos do trycatch2). Feito: leitura de registro, chaves KIRK, patches, zRIF sem exceção como fluxo (`HexText`, `TryFromBase64String`); números que estouravam (OverflowException) no registro, nos patches, no cache de bibliotecas do firmware e na entrada da captura F8 não derrubam mais a carga; buffer de host num device sem memória cached+coherent não lança e pega mais uma exceção a cada criação; catches que engoliam erro (dump de shader, cache SPIR-V, loader Vulkan, input.json, good-runs, hook de thread) e falhas do JIT/pré-compilação (antes só no stderr) agora dizem no log; `PERF exceptions` nomeia o nosso método que chamou a biblioteca que lançou (`X via Y`). Os catches vazios restantes (~45) são limpeza best-effort (apagar temporário, fallback de entry point) e ficam; nenhum try novo por draw/instrução na área. Falta: entrar na release com a suíte do lote.
 
+- [ ] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
+  Android). Feito (perf/trycatch-ui): censo dos 196 sites, nenhum em caminho por quadro e nenhuma exceção como fluxo
+  normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado vai para o log; um passo com
+  número fora da faixa não lança mais `OverflowException` para a leitura do pad do jogo), no launcher (`ShellOpen`:
+  abrir pasta/link que falha vai para o log) e no `BufferedPcmStream` (Pause/Resume do dispositivo de áudio que falha
+  vai para o log). Falta: `Runner` (título da janela) e `Sampler.HostThreadCpu` ainda têm `catch { }` — trocar por
+  `WarnOnce` quando houver como testar sem janela/processo real.
 - [ ] [P2][G] Pré-compilação do código ARM antes do boot, como o "Compiling PPU modules" do RPCS3 (pedido do usuário,
   18/11/2026): no 1º boot de um jogo (e depois de cada atualização do emulador), com tela de progresso, achar o código
   do eboot.bin e dos módulos (análise de fluxo a partir das entradas, exportações, tabelas de relocação) e traduzi-lo

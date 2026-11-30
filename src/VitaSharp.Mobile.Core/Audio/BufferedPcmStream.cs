@@ -234,7 +234,11 @@ public sealed class BufferedPcmStream : IAudioStream
         {
             pcmSink.Pause();
         }
-        catch (Exception) { }
+        catch (Exception e)
+        {
+            // the stream closes anyway (Dispose below); the reason goes to the log
+            Log.Warn($"Audio: pausing the output before closing it: {e.Message}");
+        }
         try
         {
             pcmSink.Dispose();
@@ -564,7 +568,11 @@ public sealed class BufferedPcmStream : IAudioStream
         {
             _sink?.Pause();
         }
-        catch (Exception) { }
+        catch (Exception e)
+        {
+            // a device that refuses to pause keeps draining what is queued; the next Resume starts it again
+            Log.Warn($"Audio: pausing the output failed: {e.Message}");
+        }
     }
 
     public void Resume()
@@ -577,7 +585,11 @@ public sealed class BufferedPcmStream : IAudioStream
                 _sink?.Start();
             }
         }
-        catch (Exception) { }
+        catch (Exception e)
+        {
+            // the output stays silent until the device is reopened (a device change, Disconnected): say so in the log
+            Log.Warn($"Audio: restarting the output after the pause failed: {e.Message}");
+        }
         lock (_lock)
         {
             Monitor.PulseAll(_lock);
