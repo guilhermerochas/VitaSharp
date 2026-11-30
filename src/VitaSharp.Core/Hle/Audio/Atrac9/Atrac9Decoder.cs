@@ -11,6 +11,10 @@ namespace VitaSharp.Core.Hle.Audio.Atrac9
         public Atrac9Config Config { get; private set; }
 
         private Frame Frame { get; set; }
+
+        /// <summary>VitaSharp: whether the last <see cref="Decode"/> filled band-extension bins with the codec's
+        /// pseudo-random noise (band-extension modes 0 and 1).</summary>
+        internal bool NoiseFilled => Frame.NoiseFilled;
         private BitReader Reader { get; set; }
         private bool _initialized;
 
@@ -39,6 +43,7 @@ namespace VitaSharp.Core.Hle.Audio.Atrac9
             if (!_initialized) throw new InvalidOperationException("Decoder must be initialized before decoding.");
 
             ValidateDecodeBuffers(atrac9Data, pcmOut);
+            Frame.NoiseFilled = false;
             Reader.SetBuffer(atrac9Data);
             DecodeSuperFrame(pcmOut);
         }

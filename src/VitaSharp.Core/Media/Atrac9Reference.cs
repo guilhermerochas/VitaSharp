@@ -1,6 +1,6 @@
+using FFmpeg.AutoGen;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
-using FFmpeg.AutoGen;
 using VitaSharp.Core.Hle.Audio.Atrac9;
 
 namespace VitaSharp.Core.Media;
@@ -10,7 +10,9 @@ namespace VitaSharp.Core.Media;
 /// <param name="Samples">samples compared (all channels)</param>
 /// <param name="MaxError">largest |ours - reference|</param>
 /// <param name="RmsError">root mean square of ours - reference</param>
-/// <param name="Status">"ok", or why the superframe was not compared ("ours: ...", "ffmpeg: ...")</param>
+/// <param name="Status">"ok"; "noise" or "history" when both decoded it but the samples cannot match (see
+/// <see cref="Atrac9Reference.Noise"/>, <see cref="Atrac9Reference.History"/>; the errors are still measured); or why
+/// a decoder refused it ("ours: ...", "ffmpeg: ...")</param>
 public readonly record struct Atrac9BlockDiff(int Index, int Samples, double MaxError, double RmsError, string Status);
 
 /// <summary>
@@ -27,6 +29,12 @@ public readonly record struct Atrac9BlockDiff(int Index, int Samples, double Max
 /// rounding to 16 bits our decoder does and the float reference does not (uniform, RMS 0.289 LSB, at most 0.5 LSB),
 /// so <see cref="MaxRmsError"/> = 0.289 + 0.289 and <see cref="MaxAbsError"/> = 2 + 0.5. A wrong band, scale factor,
 /// stereo or band-extension decision is hundreds to thousands of LSB, far above both.</para>
+/// <para><b>Noise.</b> Band-extension modes 0 and 1 fill the high bins with pseudo-random noise. Ours uses the
+/// codec's own generator (LibAtrac9's xorshift seeded from the scale factors, reverse engineered from Sony's decoder);
+/// FFmpeg substitutes its own Gaussian generator (av_bmg_get on an LFG seeded 0xFBADF00D). Both are scaled by the same
+/// band-extension scale factors, but the samples cannot match, so such superframes are marked <see cref="Noise"/>,
+/// and the next superframe <see cref="History"/> (its first half overlaps the noisy one through the MDCT), as is the
+/// superframe after one a decoder refused (the two decoders keep different overlap states).</para>
 /// </summary>
 public sealed unsafe class Atrac9Reference : IDisposable
 {
@@ -35,6 +43,21 @@ public sealed unsafe class Atrac9Reference : IDisposable
 
     /// <summary>Largest RMS of ours - FFmpeg allowed on a superframe, in 16-bit steps (see the class remarks).</summary>
     public const double MaxRmsError = 0.578;
+
+    /// <summary>Status of a superframe whose band extension filled bins with noise (different generators).</summary>
+    public const string Noise = "noise";
+
+    /// <summary>Status of a superframe right after a noisy or refused one (the MDCT overlap differs).</summary>
+    public const string History = "history";
+
+    /// <summary>FFmpeg's sample (±1 full scale) to ours (16-bit steps). Negative: FFmpeg's output is ours negated, on
+    /// every superframe (measured: least-squares gain -1.0000 on random superframes, 30/11/2026). The bitstream fixes
+    /// the spectrum, not the sign convention of the inverse MDCT: LibAtrac9's (reverse engineered from Sony's decoder,
+    /// also what Vita3K plays) and av_tx's differ by a sign, a polarity inversion that is inaudible on its own. Which
+    /// one is Sony's is not settled (no Sony reference PCM here); the comparison is up to that sign.</summary>
+    public const double ReferenceScale = -32768.0;
+
+    private bool _previousDiverged;
 
     private readonly Atrac9Decoder _ours = new();
     private readonly short[][] _oursPcm;
@@ -107,8 +130,8 @@ public sealed unsafe class Atrac9Reference : IDisposable
     }
 
     /// <summary>Decodes one superframe both ways and compares; <paramref name="oursPcm"/> (optional) gets our
-    /// interleaved PCM.</summary>
-    public Atrac9BlockDiff Compare(int index, ReadOnlySpan<byte> superframe, Span<short> oursPcm = default)
+    /// interleaved PCM, <paramref name="referencePcm"/> (optional) FFmpeg's, interleaved, in 16-bit steps and unclamped.</summary>
+    public Atrac9BlockDiff Compare(int index, ReadOnlySpan<byte> superframe, Span<short> oursPcm = default, Span<double> referencePcm = default)
     {
         int channels = Config.ChannelCount;
         int samples = Config.SuperframeSamples;
@@ -127,6 +150,7 @@ public sealed unsafe class Atrac9Reference : IDisposable
             // keep FFmpeg's overlap state in step with ours: it decodes the superframe too (and may refuse it)
             DecodeReference(out _);
             ffmpeg.av_frame_unref(_frame);
+            _previousDiverged = true;
             return new Atrac9BlockDiff(index, 0, 0, 0, "ours: " + e.GetType().Name);
         }
 
@@ -144,12 +168,14 @@ public sealed unsafe class Atrac9Reference : IDisposable
         string? error = DecodeReference(out int got);
         if (error != null)
         {
+            _previousDiverged = true;
             return new Atrac9BlockDiff(index, 0, 0, 0, "ffmpeg: " + error);
         }
 
         if (got != samples)
         {
             ffmpeg.av_frame_unref(_frame);
+            _previousDiverged = true;
             return new Atrac9BlockDiff(index, 0, 0, 0, $"ffmpeg: {got} samples, ours {samples}");
         }
 
@@ -161,7 +187,12 @@ public sealed unsafe class Atrac9Reference : IDisposable
             short[] ours = _oursPcm[c];
             for (int i = 0; i < samples; i++)
             {
-                double reference = Math.Clamp(plane[i] * 32768.0, -32768.0, 32767.0);
+                if (!referencePcm.IsEmpty && (i + 1) * channels <= referencePcm.Length)
+                {
+                    referencePcm[i * channels + c] = plane[i] * ReferenceScale;
+                }
+
+                double reference = Math.Clamp(plane[i] * ReferenceScale, -32768.0, 32767.0);
                 double error2 = ours[i] - reference;
                 sumSquares += error2 * error2;
                 max = Math.Max(max, Math.Abs(error2));
@@ -170,7 +201,9 @@ public sealed unsafe class Atrac9Reference : IDisposable
 
         ffmpeg.av_frame_unref(_frame);
         int compared = samples * channels;
-        return new Atrac9BlockDiff(index, compared, max, Math.Sqrt(sumSquares / compared), "ok");
+        string status = _ours.NoiseFilled ? Noise : _previousDiverged ? History : "ok";
+        _previousDiverged = _ours.NoiseFilled;
+        return new Atrac9BlockDiff(index, compared, max, Math.Sqrt(sumSquares / compared), status);
     }
 
     /// <summary>Whether a compared superframe is within the tolerance (<see cref="MaxAbsError"/>, <see cref="MaxRmsError"/>).</summary>

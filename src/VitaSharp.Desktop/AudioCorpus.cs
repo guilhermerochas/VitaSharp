@@ -12,13 +12,15 @@ namespace VitaSharp.Desktop;
 /// <param name="Config">the 4-byte ATRAC9 configuration, hex</param>
 /// <param name="Superframes">superframes in the data chunk</param>
 /// <param name="Compared">superframes both decoders decoded and were compared</param>
+/// <param name="Noise">superframes both decoded whose band extension fills bins with noise, or right after one or after
+/// a refusal: different generators/overlap, measured but not held to the tolerance (<see cref="Atrac9Reference.Noise"/>)</param>
 /// <param name="RefusedOurs">superframes our decoder threw on</param>
 /// <param name="RefusedFfmpeg">superframes FFmpeg refused (ours decoded them)</param>
 /// <param name="Over">compared superframes beyond the tolerance</param>
 /// <param name="MaxError">largest |ours - FFmpeg| over the file, in 16-bit steps</param>
 /// <param name="RmsError">largest per-superframe RMS over the file, in 16-bit steps</param>
 /// <param name="WorstIndex">the superframe of <paramref name="MaxError"/></param>
-public sealed record AudioCorpusEntry(string Title, ulong Hash, string Config, int Superframes, int Compared, int RefusedOurs, int RefusedFfmpeg,
+public sealed record AudioCorpusEntry(string Title, ulong Hash, string Config, int Superframes, int Compared, int Noise, int RefusedOurs, int RefusedFfmpeg,
     int Over, double MaxError, double RmsError, int WorstIndex)
 {
     /// <summary>"ok" (all compared within tolerance), "differs" (some beyond), "refused" (a decoder refused some), "no-ffmpeg-config".</summary>
@@ -34,7 +36,7 @@ public sealed record AudioCorpusEntry(string Title, ulong Hash, string Config, i
 public static class AudioCorpus
 {
     /// <summary>The table's header line.</summary>
-    public const string Header = "title\tfile_xxh3\tconfig\tsuperframes\tcompared\trefused_ours\trefused_ffmpeg\tover_tolerance\tmax_lsb\trms_lsb\tworst_superframe\tverdict";
+    public const string Header = "title\tfile_xxh3\tconfig\tsuperframes\tcompared\tnoise\trefused_ours\trefused_ffmpeg\tover_tolerance\tmax_lsb\trms_lsb\tworst_superframe\tverdict";
 
     /// <summary>The default folder of the tables (Windows %LOCALAPPDATA%, Linux ~/.local/share, macOS ~/Library/Application Support).</summary>
     public static string DefaultFolder =>
@@ -58,6 +60,7 @@ public static class AudioCorpus
         int size = reference.Config.SuperframeBytes;
         int superframes = at9.DataLength / size;
         int compared = 0;
+        int noise = 0;
         int refusedOurs = 0;
         int refusedFfmpeg = 0;
         int over = 0;
@@ -70,6 +73,12 @@ public static class AudioCorpus
             if (diff.Status.StartsWith("ours", StringComparison.Ordinal))
             {
                 refusedOurs++;
+                continue;
+            }
+
+            if (diff.Status is Atrac9Reference.Noise or Atrac9Reference.History)
+            {
+                noise++;
                 continue;
             }
 
@@ -94,7 +103,7 @@ public static class AudioCorpus
             rms = Math.Max(rms, diff.RmsError);
         }
 
-        return new AudioCorpusEntry(title, XxHash3.HashToUInt64(file), Convert.ToHexString(at9.Config), superframes, compared, refusedOurs, refusedFfmpeg,
+        return new AudioCorpusEntry(title, XxHash3.HashToUInt64(file), Convert.ToHexString(at9.Config), superframes, compared, noise, refusedOurs, refusedFfmpeg,
             over, max, rms, worst);
     }
 
@@ -156,7 +165,7 @@ public static class AudioCorpus
         foreach (AudioCorpusEntry e in entries)
         {
             sb.Append(string.Create(CultureInfo.InvariantCulture,
-                $"{e.Title}\t{e.Hash:x16}\t{e.Config}\t{e.Superframes}\t{e.Compared}\t{e.RefusedOurs}\t{e.RefusedFfmpeg}\t{e.Over}\t{e.MaxError:F3}\t{e.RmsError:F4}\t{e.WorstIndex}\t{e.Verdict}"))
+                $"{e.Title}\t{e.Hash:x16}\t{e.Config}\t{e.Superframes}\t{e.Compared}\t{e.Noise}\t{e.RefusedOurs}\t{e.RefusedFfmpeg}\t{e.Over}\t{e.MaxError:F3}\t{e.RmsError:F4}\t{e.WorstIndex}\t{e.Verdict}"))
                 .Append('\n');
         }
 
@@ -186,7 +195,7 @@ public static class AudioCorpus
         double max = entries.Count == 0 ? 0 : entries.Max(e => e.MaxError);
         double rms = entries.Count == 0 ? 0 : entries.Max(e => e.RmsError);
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"files {entries.Count}: ok {entries.Count(e => e.Verdict == "ok")}, differs {entries.Count(e => e.Verdict == "differs")}, refused {entries.Count(e => e.Verdict == "refused")}; superframes {superframes}, compared {compared}, refused by ours {entries.Sum(e => e.RefusedOurs)}, by FFmpeg {entries.Sum(e => e.RefusedFfmpeg)}; worst max {max:F3} LSB, worst rms {rms:F4} LSB (tolerance {Atrac9Reference.MaxAbsError} / {Atrac9Reference.MaxRmsError})"));
+            $"files {entries.Count}: ok {entries.Count(e => e.Verdict == "ok")}, differs {entries.Count(e => e.Verdict == "differs")}, refused {entries.Count(e => e.Verdict == "refused")}; superframes {superframes}, compared {compared}, noise-filled or after one {entries.Sum(e => e.Noise)}, refused by ours {entries.Sum(e => e.RefusedOurs)}, by FFmpeg {entries.Sum(e => e.RefusedFfmpeg)}; worst max {max:F3} LSB, worst rms {rms:F4} LSB (tolerance {Atrac9Reference.MaxAbsError} / {Atrac9Reference.MaxRmsError})"));
         Console.WriteLine($"table: {table}");
         return entries.Any(e => e.Verdict == "differs") ? 1 : 0;
     }
