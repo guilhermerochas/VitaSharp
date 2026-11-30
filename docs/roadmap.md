@@ -3730,6 +3730,149 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Corrigido, falta o usuário testar
 
+- [ ] (29/11/2026, falta testar: o usuário testa) [P1][M] (precisa do usuário/aparelho) Textura quebrada no MGS3 depois de trocar de jogo pelo shell (relato do usuário, 15/11/2026; captura `shell_20261115_225727_tudo`, com dump da GPU de 177 quadros): shell → Metal Gear Solid HD → God of War Collection → de volta ao MGS, e na abertura do MGS3 (avião) a cabeça do tripulante sai com textura errada e sombra em blocos. Pistas do log: dois jogos vivos ao mesmo tempo ("scenes of several processes interleaved"), e `[vram] pressure 198% ... evicting 0 MB` repetido (VRAM acima do orçamento e nada liberado). Suspeitas: cache de texturas/alvos chaveado só pelo endereço do guest e compartilhado entre processos (o GoW usa os mesmos endereços), ou textura descartada/não recarregada sob pressão de VRAM. Primeiro passo: `replay-gpu --frame=37` do dump e comparar com o MGS aberto direto, sem o GoW.
+  Achados (16/11/2026, kill2, 1h20): (1) o `--frame` do replay-gpu é o número do present, não o índice no dump:
+  o "quadro 37" da captura é `--frame=17120`. (2) O defeito **reproduz no replay de um renderer novo**, inclusive com
+  `--no-targets` (sem o estado de render targets gravado no início do dump): não vem de estado do renderer deixado
+  pelo GoW, e a hipótese do cache chaveado só pelo endereço fica descartada para este quadro (as texturas já levam o
+  espaço de endereço; os blocos CDRAM do GoW, 0x6B8xxxxx, não cruzam os do MGS, 0x60D00000-0x62FFFFFF). (3) O
+  `[vram] pressure 198%` é do heap 2 (72 MB, host-visible) e não das texturas: ruído do log, nada a liberar ali.
+  (4) No quadro 17120 (`--trace-draws=17120`) a cena 3D principal (alvo 0x61800000 768x480, depth 0x61980000
+  carregado) sai quase vazia (escura, só silhuetas), e a imagem da cabeça vem do alvo 0x88A43400 640x360 (memória
+  do processo), composto pela draw 498 a partir de 0x61800000 e do depth 0x61980000 como textura; o relatório da
+  captura marca o quadro como "frozen-picture" (a mesma imagem 1,6-3,9 s com o jogo flipando). No dump bom
+  `PCSE00020_20261112_225611_tudo` (mesmo trecho dos créditos, sem troca de jogo) o alvo equivalente 0x60B00000
+  768x480 tem a cena inteira. (5) Os render targets do GoW (0x6B8xxxxx 720x408/960x544) continuam no renderer depois
+  que o processo terminou (o ProcessEndedCommand só fecha a cena aberta): vazamento a corrigir à parte, não é a
+  causa deste quadro. Próximo passo: comparar a cena 0x61800000 do dump ruim com a do dump bom draw a draw
+  (`--draw-limit=N@17120` para achar a primeira draw que diverge: depth carregado de 0x61980000 com valores velhos
+  é o suspeito), e uma captura do mesmo plano com o MGS aberto direto (sem o GoW) para saber se depende da troca.
+  Bisect (16/11/2026, kill2, `--draw-limit=N@17120 --trace-draws=17120`): depois das draws 24-92 (a primeira cena
+  em 0x61800000) o alvo já mostra só a cabeça com o cabelo e o fone sobre o fundo verde chapado: o renderer desenha
+  o que recebe; é o **jogo que manda menos draws** (as cenas em 0x61800000 somam ~140 draws no quadro 17120 contra
+  ~240 na cena equivalente do dump bom de 12/11) e a câmera fica parada ("frozen-picture" com legendas avançando).
+  O cabelo é textura legítima (a tripulante ruiva de fone aparece nos créditos de 11/11); falta o cenário. Não há
+  consultas de visibilidade nas draws (não é culling por occlusion query). Suspeita agora: estado do jogo depois do
+  suspend/resume com outro jogo rodando (modelos do cenário não carregados, streaming ou animação da cutscene
+  parados); as threads do MGS no início da captura não estão presas em nada anormal. Falta a captura do mesmo plano
+  com o MGS aberto direto (pedida ao usuário em 16/11) para separar "depende da troca" de "o plano é assim aqui".
+  Entrega movida para "Corrigido, falta o usuário testar" (liberação dos recursos da GPU, vram1, 22/11/2026); o resto segue aberto aqui.
+  27/11/2026 (mgs1): a captura `shell_20261115_225727_tudo` e o dump bom de 12/11 já não existem na pasta de capturas;
+  o `replay-gpu` do quadro não pôde ser refeito. Corrigido o `[vram] pressure 198% ... evicting 0 MB`: a pressão contava
+  o heap pequeno device-local/host-visible (BAR) onde o renderer não aloca, e a cada 4 presents devolvia as páginas
+  vazias do pool sem nada a liberar; agora só contam os heaps onde o renderer aloca, e o log diz o heap, a folga do pool
+  e a reserva (`VramPressureHeapTests`). Não explica as draws que faltam. Falta: nova captura "Gravar tudo" do plano
+  depois da troca e uma do MGS aberto direto (sem o GoW), para comparar draw a draw.
+- [ ] (29/11/2026, falta testar: o usuário testa) [P1][G] Metal Gear Solid HD Collection (PCSE00020), abertura do MGS3 dentro do avião (relato do usuário, 10/11/2026;
+  (18/11/2026, usuário: as partes (2) cunhas/borrão e (3) trava do End Frame confirmadas como corrigidas; a parte (1) segue aberta)
+  `captures\PCSE00020_20261110_214209_tudo`, `_214218_tudo` com dump da GPU, `_214309_tudo` com a trava). Agente B
+  (fix/bugs-b-7). Referência do Vita de verdade: YouTube GaPPb3zatq0 (longplay, 1:45-4:00).
+  - **(2) cunhas vermelhas/azuis e borrão no interior: correção feita, validada só no replay** (2ae181d). A composição
+    final lê a profundidade 0x60C80000 como textura X8U24 720x448. Ordem do quadro: cena de 1 amostra 768x480 que grava
+    a profundidade, depois uma cena 4X com downscale 360x224 (efeitos, hélices, vidros) que carrega essa profundidade e
+    não a grava. O renderizador pegava o alvo mais recente (o 4X, amostras não gravadas) e caía na memória do guest
+    (nunca escrita); agora usa o último alvo cuja profundidade está gravada, como a memória do hardware. Replay do dump
+    214218 (343 quadros): quadros com cunha vermelha 47 -> 1, personagens visíveis e imagem nítida (antes a névoa/DOF
+    borrava tudo). As texturas P8 do quadro (trace) decodificam certo. **No jogo rodando** (estado da captura, 75 s)
+    ainda aparecem cunhas de um quadro (5 de 111 quadros amostrados; main: 1 de 56), com o formato dos "flashes" do
+    relatório: triângulos finos saindo de um ponto e regiões chapadas vermelhas/azuis que mudam a cada quadro, o que
+    aponta para dados de vértice/uniform lidos fora de hora (ver FIFA 13, `UbLate`), não para a profundidade.
+    Próximo: `--gpu-dump-at` num trecho com cunha no jogo rodando e `--trace-draws` no quadro ruim.
+    `replay-gpu --compare` contra a main nos 24 dumps de `captures` e `gpudumps`: só os dois do PCSE00020 mudam; no
+    PCSE00333_20261108_194141 29 de 1080 quadros diferem em até 0,05% dos pixels (ruído do replay: o dump não tem cena
+    MSAA nem leitura de profundidade, o caminho alterado não roda).
+  - **(1) vidro da cabine (vista externa "Flying over Pakistan"): em andamento (correção feita, ainda não confirmada).**
+    Os vidros e o borrão das hélices são desenhados na cena 4X 360x224 com teste GREATER_EQUAL contra a profundidade
+    que ela carrega da cena de 1 amostra 768x480 (superfície de profundidade em amostras: amostra (x&1, y&1) do pixel
+    (x/2, y/2) = texel (x, y)). MSAA nativo (o modo do usuário: sem opção por jogo, padrão `native`): o empacotamento
+    dos texels nas amostras já existe desde 2f785aca (`PackDepthSamples`). fix/mgs3g fecha os outros caminhos do
+    `SeedLoadedDepth`: com MSAA `ss` a imagem 720x448 (1 texel por amostra) não carregava nada (só copiava entre
+    imagens supersampled) e com MSAA `off` (opção do Android) a imagem 360x224 copiava o quarto superior esquerdo da
+    768x480; agora cada imagem de 1 amostra guarda quantos texels tem por amostra (`DepthTexelsPerSample`) e, quando o
+    conteúdo mais novo da superfície está noutra imagem, copia (mesmo mapeamento) ou reamostra (`ResampleDepth`, também
+    a partir das amostras de uma cena multisampled com FORCE_STORE, o sentido inverso). Testes
+    `RendererSurfaceReuseTests.FourXSceneLoadsTheDepthAOneSampleSceneStored` (native/ss/off x LESS/GREATER_EQUAL) e
+    `OneSampleSceneLoadsTheDepthAForceStored4XSceneStored`. Se no MSAA nativo o vidro continuar errado, a causa não
+    é a profundidade carregada: falta uma captura "Gravar tudo" do trecho (as de 10/11 foram apagadas) para olhar o
+    stencil (o empacotamento não copia stencil: sem VK_EXT_shader_stencil_export) e o shader do vidro.
+  - Ainda aparecem triângulos soltos de um quadro (faixas azuladas finas, ex. quadros 2725 e 2898 do replay).
+  - **(3) trava: correção feita (fix/mgs-endframe-2), ainda não validada pelo usuário; a trava do "End Frame Event" sumiu nos boots de teste (main 15 de 21, correção 0 de 21), mas sob carga pesada ainda aparecem outras travas (ver o fim do item).** Reproduz no boot carregando o
+    `state_start.vss` da captura 214218 (o boot vai direto ao MGS3.self): 4 de 5 boots param entre os quadros 4 e 36
+    com `main` e `End Frame Thread` esperando o mesmo event flag "End Frame Event". Protocolo (trace HLE):
+    main `Wait(2)`, `Set(1)`, `Clear(~2)`; End Frame `Wait(1, clear pat)`, trabalho, `Set(2)`. Trava quando o End Frame
+    faz o ciclo inteiro e `Set(2)` antes de a main chegar ao `Clear(~2)` logo depois do `Set(1)` (a main então apaga o
+    "pronto" e as duas esperam para sempre). No Vita o `Set`→`Clear` da main leva ~1 us; aqui o relógio emulado da main
+    pula ~5,7 ms entre as duas chamadas (ela perde o núcleo/thread do host). A trava do usuário no quadro 3416 tem o
+    mesmo formato (End Frame esperando o flag; a main aparecia "Running" num callback, o que b86dc3b corrige no dump).
+    Tentativas medidas (5 boots cada, base 4/5 travando): liberar os waiters na hora do `Set` como o kernel (2/5),
+    CPU sem ritmo `--cpu-mhz=0` (2/5), ceder o núcleo a uma thread de prioridade maior em todo retorno de HLE (3/5):
+    nenhuma resolve, todas revertidas. Próximo passo: instrumentar o Scheduler (quem segura os 3 núcleos quando a main
+    espera núcleo depois do `Set`, e por quanto tempo) e o tempo de host da main entre as duas chamadas.
+    Instrumentado (12/11/2026, fix/mgs-endframe-hang; trace temporário de cada chamada no flag e das esperas de núcleo
+    da main/End Frame): na trava a main registra o `Clear(~2)` 0,2 ms depois do `Set(1)`, mas só executa o clear
+    depois do `Set(2)` do End Frame, 35 ms mais tarde (a chamada seguinte da main vem 155 ms depois); nenhuma espera de
+    núcleo do Scheduler nem `Yield` da main nesse intervalo. O End Frame segurava o lock do flag ao acordar (inclusive
+    durante a latência de syscall de 30 us, servida dentro do lock), a main bloqueou nesse lock do host e o Windows só
+    a rodou dezenas de ms depois (máquina carregada: as travas aparecem quando outros emuladores dividem os mesmos
+    núcleos; 1 em 13 boots com o trace e a máquina mais livre). Como o console faz (threadmgr, `ksceKernelSetEventFlag`
+    0xD4780C3E, só estudo): o set percorre a fila de espera em ordem, satisfaz cada waiter cuja condição vale e aplica
+    o modo de clear dele ali mesmo, até o padrão zerar; o waiter só volta com o resultado. Corrigido no HLE (com
+    testes que falham sem a correção): o set entrega o resultado ao waiter (`EventFlag.Set`), fila FIFO ou por
+    prioridade (`SCE_KERNEL_ATTR_TH_PRIO` 0x2000), cancel/delete tiram todos da fila, a latência de acordar é servida
+    fora do lock (`Wait.UntilGranted`) e o save state devolve os bits de um waiter satisfeito que ainda não voltou.
+    **A trava não some com isso** (A/B intercalado a partir do `state_start.vss` da 214218, 30 s sem entrada, máquina carregada por outros agentes: main 5 de 10 boots travados, com a correção 2 de 10, todos com main e End Frame no "End Frame Event"; amostra pequena, meta de 20+20 não completada): a causa que sobra é a
+    thread do host da main ficar sem CPU por dezenas de ms entre duas chamadas que no console são adjacentes (~1 us),
+    enquanto o End Frame anda no outro núcleo. Próximo passo: medir com ETW/`dotnet-trace` o estado da thread da main
+    no intervalo (pronta sem CPU ou bloqueada) e, se for falta de CPU, um modelo em que um núcleo emulado que não
+    roda no host não deixa o tempo do guest dos outros andar (lockstep por núcleo).
+    **Causa e correção (12/11/2026, fix/mgs-endframe-2).** No Vita os núcleos andam no mesmo relógio: quando uma
+    syscall acorda uma thread em outro núcleo, quem acordou segue na mesma velocidade, então a chamada seguinte dele
+    (~1 us depois) sempre vem antes de qualquer coisa que a acordada faça depois de acordar (saída do kernel e troca de
+    contexto: dezenas de us). Aqui cada thread do guest é uma thread do host, e o host pode parar a main por
+    milissegundos logo depois do `Set(1)`: host ocupado (a thread acordada toma a CPU de quem acordou) ou o sono do
+    ritmo da CPU, que o dbf8b48a (perf/desktop-23) passou a fazer logo depois de uma chamada HLE cara, ou seja,
+    entre o `Set` e o `Clear`. Isso deixou a trava mais frequente. Nenhum commit sozinho a cria: com os boots fixados
+    em 4 CPUs também trava o 974b097e (antes do dbf8b48a, 1 de 6), o dbf8b48a trava em 2 de 6 e o 9ccbb138 em 3 de 6.
+    Na máquina livre, o A/B do lead deu ebec3997 0 de 8 e 9ccbb138 3 de 8. Correção genérica (`GuestThread.Waker.cs`):
+    uma thread acordada por outra guarda quem a acordou (`KernelObject.WakeWaiters`). Em cada syscall dela (entrada do
+    HLE), ela não pode estar mais longe do próprio despertar, em ciclos do guest, do que quem acordou está da
+    chamada que acordou, enquanto quem acordou ainda tem núcleo emulado. Isso vale só na janela dos primeiros 100.000
+    ciclos (~0,3 ms) e acaba quando quem acordou bloqueia, cede o núcleo ou sai da janela. É a sincronização
+    conservadora dos simuladores paralelos, limitada aos pares que um despertar torna causais, e vale para todos os
+    objetos do threadmgr que acordam alguém. A primeira versão, que mantinha as duas threads no mesmo passo
+    durante toda a corrida (sem janela), somava 9 s de esperas em 75 s e deixava o loading mais lento; com a
+    janela são ~0,6 esperas por quadro e 0,15 s no total. Achar o objeto já pronto, sem esperar (wait já
+    satisfeito, poll), conta como despertar por quem o sinalizou: é o caso em que a thread do host do End Frame
+    chega atrasada ao `Wait(1)`, depois do `Set(1)`. Testes (`ThreadMgrHleTests`, pelo despacho real do HLE, com a
+    main parada logo depois da chamada pela costura de teste `GuestThread.HleReturned`):
+    `WokenThreadDoesNotRunAheadOfAStoppedWaker`, `WokenThreadWaitsForAStoppedWakerOnEveryWakingObject` (semáforo,
+    mutex, event flag), `ThreadFindingTheObjectReadyDoesNotRunAheadOfAStoppedSignaller`,
+    `WokenThreadGoesOnOnceItsWakerIsPastTheWake` e `ThreadWokenByTheHostDoesNotWait`; sem a correção, todos falham
+    menos o último, que cobre o caso sem waker.
+    Boots de teste (menu da coleção → X → MGS3, 60 s, 3 em paralelo, cada um fixado em 2 CPUs, com um build rodando
+    ao mesmo tempo, `<scratchpad>/mgsfix`): main 9ccbb138 com 15 de 21 boots presos de vez no "End Frame Event"; a
+    correção (primeira versão, sem o caso do objeto já pronto) com 0 de 21 nessa trava. Nessa carga a correção ainda
+    teve 4 boots presos por outros motivos: 2 com a main em `condvar SceFiosOpWait` (a main também teve 2 assim) e 2
+    com a main "Running" em laço (pc 0x818AC5D8 e 0x81017598) e o End Frame esperando o flag, que pode ser o caso do
+    objeto já pronto, coberto depois. Sem carga, nos boots sequenciais de 75 s: main 3 de 6 presos, correção 0 de 6,
+    e o gameplay nos mesmos 30 fps.
+    Depois: os testes paravam a main com `Thread.Sleep(50)` e o limite de segurança de 100 ms (relógio do host)
+    soltava a thread acordada quando o host demorava mais (o runner macOS arm64 do CI dormiu além dos 100 ms e 3
+    testes falharam). Agora o limite é por thread (`WakerWaitLimitTicks`, costura de teste): os testes o desligam e
+    param a main até ver a thread acordada presa na syscall (`IsWaitingForWaker`), sem sono decidindo o resultado;
+    `WokenThreadGoesOnWhenItsWakerMakesNoProgressForTheLimit` cobre o limite. Isso mostrou uma falha do mecanismo:
+    quem acordou bloquear por pouco tempo (um delay de 1 ms) entre duas olhadas da thread acordada não encerrava a
+    dependência, e ela esperava até o limite ou até quem acordou passar da janela. Agora conta quantas vezes a thread
+    cedeu o núcleo (`GuestThread.CoreReleases`, gravado no sinal junto com os ciclos): qualquer bloqueio desde a
+    chamada que acordou encerra a dependência.
+  - **MGS2 a partir do menu da coleção: trava logo depois de abrir** (boot limpo, menu MGS3|MGS2, direita + X no
+    quadro 260): `LoadExec app0:MGS2.self` ok, módulos, NGS, troféus e BPE Render Thread criados, e no quadro 523 a
+    main espera o fim da thread 'BackgroundLoadSDX', que espera uma operação do FIOS (condvar SceFiosOpWait) que nunca
+    termina; as threads do FIOS (SceFiosIO, SceFiosCallback...) dormem em SceFiosSchedulerWakeup. Nenhum erro de HLE
+    ou arquivo no log. Uma tentativa só; próximo: `--trace-hle-only=sceIo+sceFios+sceKernelSignalCond` nesse boot para
+    ver se a operação chegou ao sceIo e quem deveria acordar o escalonador do FIOS (pode ser o mesmo tipo de corrida
+    da trava do MGS3).
+  Entrega movida para "Corrigido, falta o usuário testar" (vidro do MGS3, mgs3g, 22/11/2026); o resto segue aberto aqui.
 - (29/11/2026, falta testar) [P3][M] Localização do próprio PC como fonte "system" (feat/gps-host1):
   `--location=system` (ou "system" no campo Localização) passa a responder ao SceLibLocation com o serviço de
   localização do sistema, lido pelo cliente de localização de cada SO num processo filho (`Desktop/SystemLocation.cs`):
@@ -5534,39 +5677,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   vermelhas e pista cinza (antes verde listrado e ruído). Outros dumps: só os do RR3 e o `VSTEST001_20261111` têm ETC1
   (o caminho mudado é exclusivo do ETC1). O `GL_INVALID_VALUE: mtTextureGL::CreateEmpty` do log é outro assunto (o
   vitaGL recusou um formato numa textura vazia) e não muda a imagem do replay. Falta o usuário confirmar no jogo.
-- [ ] [P1][M] (precisa do usuário/aparelho) Textura quebrada no MGS3 depois de trocar de jogo pelo shell (relato do usuário, 15/11/2026; captura `shell_20261115_225727_tudo`, com dump da GPU de 177 quadros): shell → Metal Gear Solid HD → God of War Collection → de volta ao MGS, e na abertura do MGS3 (avião) a cabeça do tripulante sai com textura errada e sombra em blocos. Pistas do log: dois jogos vivos ao mesmo tempo ("scenes of several processes interleaved"), e `[vram] pressure 198% ... evicting 0 MB` repetido (VRAM acima do orçamento e nada liberado). Suspeitas: cache de texturas/alvos chaveado só pelo endereço do guest e compartilhado entre processos (o GoW usa os mesmos endereços), ou textura descartada/não recarregada sob pressão de VRAM. Primeiro passo: `replay-gpu --frame=37` do dump e comparar com o MGS aberto direto, sem o GoW.
-  Achados (16/11/2026, kill2, 1h20): (1) o `--frame` do replay-gpu é o número do present, não o índice no dump:
-  o "quadro 37" da captura é `--frame=17120`. (2) O defeito **reproduz no replay de um renderer novo**, inclusive com
-  `--no-targets` (sem o estado de render targets gravado no início do dump): não vem de estado do renderer deixado
-  pelo GoW, e a hipótese do cache chaveado só pelo endereço fica descartada para este quadro (as texturas já levam o
-  espaço de endereço; os blocos CDRAM do GoW, 0x6B8xxxxx, não cruzam os do MGS, 0x60D00000-0x62FFFFFF). (3) O
-  `[vram] pressure 198%` é do heap 2 (72 MB, host-visible) e não das texturas: ruído do log, nada a liberar ali.
-  (4) No quadro 17120 (`--trace-draws=17120`) a cena 3D principal (alvo 0x61800000 768x480, depth 0x61980000
-  carregado) sai quase vazia (escura, só silhuetas), e a imagem da cabeça vem do alvo 0x88A43400 640x360 (memória
-  do processo), composto pela draw 498 a partir de 0x61800000 e do depth 0x61980000 como textura; o relatório da
-  captura marca o quadro como "frozen-picture" (a mesma imagem 1,6-3,9 s com o jogo flipando). No dump bom
-  `PCSE00020_20261112_225611_tudo` (mesmo trecho dos créditos, sem troca de jogo) o alvo equivalente 0x60B00000
-  768x480 tem a cena inteira. (5) Os render targets do GoW (0x6B8xxxxx 720x408/960x544) continuam no renderer depois
-  que o processo terminou (o ProcessEndedCommand só fecha a cena aberta): vazamento a corrigir à parte, não é a
-  causa deste quadro. Próximo passo: comparar a cena 0x61800000 do dump ruim com a do dump bom draw a draw
-  (`--draw-limit=N@17120` para achar a primeira draw que diverge: depth carregado de 0x61980000 com valores velhos
-  é o suspeito), e uma captura do mesmo plano com o MGS aberto direto (sem o GoW) para saber se depende da troca.
-  Bisect (16/11/2026, kill2, `--draw-limit=N@17120 --trace-draws=17120`): depois das draws 24-92 (a primeira cena
-  em 0x61800000) o alvo já mostra só a cabeça com o cabelo e o fone sobre o fundo verde chapado: o renderer desenha
-  o que recebe; é o **jogo que manda menos draws** (as cenas em 0x61800000 somam ~140 draws no quadro 17120 contra
-  ~240 na cena equivalente do dump bom de 12/11) e a câmera fica parada ("frozen-picture" com legendas avançando).
-  O cabelo é textura legítima (a tripulante ruiva de fone aparece nos créditos de 11/11); falta o cenário. Não há
-  consultas de visibilidade nas draws (não é culling por occlusion query). Suspeita agora: estado do jogo depois do
-  suspend/resume com outro jogo rodando (modelos do cenário não carregados, streaming ou animação da cutscene
-  parados); as threads do MGS no início da captura não estão presas em nada anormal. Falta a captura do mesmo plano
-  com o MGS aberto direto (pedida ao usuário em 16/11) para separar "depende da troca" de "o plano é assim aqui".
-  Entrega movida para "Corrigido, falta o usuário testar" (liberação dos recursos da GPU, vram1, 22/11/2026); o resto segue aberto aqui.
-  27/11/2026 (mgs1): a captura `shell_20261115_225727_tudo` e o dump bom de 12/11 já não existem na pasta de capturas;
-  o `replay-gpu` do quadro não pôde ser refeito. Corrigido o `[vram] pressure 198% ... evicting 0 MB`: a pressão contava
-  o heap pequeno device-local/host-visible (BAR) onde o renderer não aloca, e a cada 4 presents devolvia as páginas
-  vazias do pool sem nada a liberar; agora só contam os heaps onde o renderer aloca, e o log diz o heap, a folga do pool
-  e a reserva (`VramPressureHeapTests`). Não explica as draws que faltam. Falta: nova captura "Gravar tudo" do plano
-  depois da troca e uma do MGS aberto direto (sem o GoW), para comparar draw a draw.
 - [x] (18/11/2026, usuário: corrigido; reabre se aparecer de novo) [P1][G] Metal Gear Solid HD Collection (PCSE00020), subitem que sobrou do relato de 11/11/2026 (o resto está em "Corrigido, falta o usuário testar"):
   - **Ainda aberto: escurecimento de um quadro (cabeça do tripulante e bloom, flashes 2752-2778 da captura
     010709; são os flashes que sobram com a correção acima).** No replay do dump 010709 (quadros 2740-2790) aparecem
@@ -5864,116 +5974,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   fila do host esvaziou) era alarme falso: uma saída depois de uma pausa maior que 4 grains (mínimo 250 ms) conta como
   "começo depois de pausa", sem aviso, e aparece no resumo da porta (agente snd1, fix/shell-audio)
 
-- [ ] [P1][G] Metal Gear Solid HD Collection (PCSE00020), abertura do MGS3 dentro do avião (relato do usuário, 10/11/2026;
-  (18/11/2026, usuário: as partes (2) cunhas/borrão e (3) trava do End Frame confirmadas como corrigidas; a parte (1) segue aberta)
-  `captures\PCSE00020_20261110_214209_tudo`, `_214218_tudo` com dump da GPU, `_214309_tudo` com a trava). Agente B
-  (fix/bugs-b-7). Referência do Vita de verdade: YouTube GaPPb3zatq0 (longplay, 1:45-4:00).
-  - **(2) cunhas vermelhas/azuis e borrão no interior: correção feita, validada só no replay** (2ae181d). A composição
-    final lê a profundidade 0x60C80000 como textura X8U24 720x448. Ordem do quadro: cena de 1 amostra 768x480 que grava
-    a profundidade, depois uma cena 4X com downscale 360x224 (efeitos, hélices, vidros) que carrega essa profundidade e
-    não a grava. O renderizador pegava o alvo mais recente (o 4X, amostras não gravadas) e caía na memória do guest
-    (nunca escrita); agora usa o último alvo cuja profundidade está gravada, como a memória do hardware. Replay do dump
-    214218 (343 quadros): quadros com cunha vermelha 47 -> 1, personagens visíveis e imagem nítida (antes a névoa/DOF
-    borrava tudo). As texturas P8 do quadro (trace) decodificam certo. **No jogo rodando** (estado da captura, 75 s)
-    ainda aparecem cunhas de um quadro (5 de 111 quadros amostrados; main: 1 de 56), com o formato dos "flashes" do
-    relatório: triângulos finos saindo de um ponto e regiões chapadas vermelhas/azuis que mudam a cada quadro, o que
-    aponta para dados de vértice/uniform lidos fora de hora (ver FIFA 13, `UbLate`), não para a profundidade.
-    Próximo: `--gpu-dump-at` num trecho com cunha no jogo rodando e `--trace-draws` no quadro ruim.
-    `replay-gpu --compare` contra a main nos 24 dumps de `captures` e `gpudumps`: só os dois do PCSE00020 mudam; no
-    PCSE00333_20261108_194141 29 de 1080 quadros diferem em até 0,05% dos pixels (ruído do replay: o dump não tem cena
-    MSAA nem leitura de profundidade, o caminho alterado não roda).
-  - **(1) vidro da cabine (vista externa "Flying over Pakistan"): em andamento (correção feita, ainda não confirmada).**
-    Os vidros e o borrão das hélices são desenhados na cena 4X 360x224 com teste GREATER_EQUAL contra a profundidade
-    que ela carrega da cena de 1 amostra 768x480 (superfície de profundidade em amostras: amostra (x&1, y&1) do pixel
-    (x/2, y/2) = texel (x, y)). MSAA nativo (o modo do usuário: sem opção por jogo, padrão `native`): o empacotamento
-    dos texels nas amostras já existe desde 2f785aca (`PackDepthSamples`). fix/mgs3g fecha os outros caminhos do
-    `SeedLoadedDepth`: com MSAA `ss` a imagem 720x448 (1 texel por amostra) não carregava nada (só copiava entre
-    imagens supersampled) e com MSAA `off` (opção do Android) a imagem 360x224 copiava o quarto superior esquerdo da
-    768x480; agora cada imagem de 1 amostra guarda quantos texels tem por amostra (`DepthTexelsPerSample`) e, quando o
-    conteúdo mais novo da superfície está noutra imagem, copia (mesmo mapeamento) ou reamostra (`ResampleDepth`, também
-    a partir das amostras de uma cena multisampled com FORCE_STORE, o sentido inverso). Testes
-    `RendererSurfaceReuseTests.FourXSceneLoadsTheDepthAOneSampleSceneStored` (native/ss/off x LESS/GREATER_EQUAL) e
-    `OneSampleSceneLoadsTheDepthAForceStored4XSceneStored`. Se no MSAA nativo o vidro continuar errado, a causa não
-    é a profundidade carregada: falta uma captura "Gravar tudo" do trecho (as de 10/11 foram apagadas) para olhar o
-    stencil (o empacotamento não copia stencil: sem VK_EXT_shader_stencil_export) e o shader do vidro.
-  - Ainda aparecem triângulos soltos de um quadro (faixas azuladas finas, ex. quadros 2725 e 2898 do replay).
-  - **(3) trava: correção feita (fix/mgs-endframe-2), ainda não validada pelo usuário; a trava do "End Frame Event" sumiu nos boots de teste (main 15 de 21, correção 0 de 21), mas sob carga pesada ainda aparecem outras travas (ver o fim do item).** Reproduz no boot carregando o
-    `state_start.vss` da captura 214218 (o boot vai direto ao MGS3.self): 4 de 5 boots param entre os quadros 4 e 36
-    com `main` e `End Frame Thread` esperando o mesmo event flag "End Frame Event". Protocolo (trace HLE):
-    main `Wait(2)`, `Set(1)`, `Clear(~2)`; End Frame `Wait(1, clear pat)`, trabalho, `Set(2)`. Trava quando o End Frame
-    faz o ciclo inteiro e `Set(2)` antes de a main chegar ao `Clear(~2)` logo depois do `Set(1)` (a main então apaga o
-    "pronto" e as duas esperam para sempre). No Vita o `Set`→`Clear` da main leva ~1 us; aqui o relógio emulado da main
-    pula ~5,7 ms entre as duas chamadas (ela perde o núcleo/thread do host). A trava do usuário no quadro 3416 tem o
-    mesmo formato (End Frame esperando o flag; a main aparecia "Running" num callback, o que b86dc3b corrige no dump).
-    Tentativas medidas (5 boots cada, base 4/5 travando): liberar os waiters na hora do `Set` como o kernel (2/5),
-    CPU sem ritmo `--cpu-mhz=0` (2/5), ceder o núcleo a uma thread de prioridade maior em todo retorno de HLE (3/5):
-    nenhuma resolve, todas revertidas. Próximo passo: instrumentar o Scheduler (quem segura os 3 núcleos quando a main
-    espera núcleo depois do `Set`, e por quanto tempo) e o tempo de host da main entre as duas chamadas.
-    Instrumentado (12/11/2026, fix/mgs-endframe-hang; trace temporário de cada chamada no flag e das esperas de núcleo
-    da main/End Frame): na trava a main registra o `Clear(~2)` 0,2 ms depois do `Set(1)`, mas só executa o clear
-    depois do `Set(2)` do End Frame, 35 ms mais tarde (a chamada seguinte da main vem 155 ms depois); nenhuma espera de
-    núcleo do Scheduler nem `Yield` da main nesse intervalo. O End Frame segurava o lock do flag ao acordar (inclusive
-    durante a latência de syscall de 30 us, servida dentro do lock), a main bloqueou nesse lock do host e o Windows só
-    a rodou dezenas de ms depois (máquina carregada: as travas aparecem quando outros emuladores dividem os mesmos
-    núcleos; 1 em 13 boots com o trace e a máquina mais livre). Como o console faz (threadmgr, `ksceKernelSetEventFlag`
-    0xD4780C3E, só estudo): o set percorre a fila de espera em ordem, satisfaz cada waiter cuja condição vale e aplica
-    o modo de clear dele ali mesmo, até o padrão zerar; o waiter só volta com o resultado. Corrigido no HLE (com
-    testes que falham sem a correção): o set entrega o resultado ao waiter (`EventFlag.Set`), fila FIFO ou por
-    prioridade (`SCE_KERNEL_ATTR_TH_PRIO` 0x2000), cancel/delete tiram todos da fila, a latência de acordar é servida
-    fora do lock (`Wait.UntilGranted`) e o save state devolve os bits de um waiter satisfeito que ainda não voltou.
-    **A trava não some com isso** (A/B intercalado a partir do `state_start.vss` da 214218, 30 s sem entrada, máquina carregada por outros agentes: main 5 de 10 boots travados, com a correção 2 de 10, todos com main e End Frame no "End Frame Event"; amostra pequena, meta de 20+20 não completada): a causa que sobra é a
-    thread do host da main ficar sem CPU por dezenas de ms entre duas chamadas que no console são adjacentes (~1 us),
-    enquanto o End Frame anda no outro núcleo. Próximo passo: medir com ETW/`dotnet-trace` o estado da thread da main
-    no intervalo (pronta sem CPU ou bloqueada) e, se for falta de CPU, um modelo em que um núcleo emulado que não
-    roda no host não deixa o tempo do guest dos outros andar (lockstep por núcleo).
-    **Causa e correção (12/11/2026, fix/mgs-endframe-2).** No Vita os núcleos andam no mesmo relógio: quando uma
-    syscall acorda uma thread em outro núcleo, quem acordou segue na mesma velocidade, então a chamada seguinte dele
-    (~1 us depois) sempre vem antes de qualquer coisa que a acordada faça depois de acordar (saída do kernel e troca de
-    contexto: dezenas de us). Aqui cada thread do guest é uma thread do host, e o host pode parar a main por
-    milissegundos logo depois do `Set(1)`: host ocupado (a thread acordada toma a CPU de quem acordou) ou o sono do
-    ritmo da CPU, que o dbf8b48a (perf/desktop-23) passou a fazer logo depois de uma chamada HLE cara, ou seja,
-    entre o `Set` e o `Clear`. Isso deixou a trava mais frequente. Nenhum commit sozinho a cria: com os boots fixados
-    em 4 CPUs também trava o 974b097e (antes do dbf8b48a, 1 de 6), o dbf8b48a trava em 2 de 6 e o 9ccbb138 em 3 de 6.
-    Na máquina livre, o A/B do lead deu ebec3997 0 de 8 e 9ccbb138 3 de 8. Correção genérica (`GuestThread.Waker.cs`):
-    uma thread acordada por outra guarda quem a acordou (`KernelObject.WakeWaiters`). Em cada syscall dela (entrada do
-    HLE), ela não pode estar mais longe do próprio despertar, em ciclos do guest, do que quem acordou está da
-    chamada que acordou, enquanto quem acordou ainda tem núcleo emulado. Isso vale só na janela dos primeiros 100.000
-    ciclos (~0,3 ms) e acaba quando quem acordou bloqueia, cede o núcleo ou sai da janela. É a sincronização
-    conservadora dos simuladores paralelos, limitada aos pares que um despertar torna causais, e vale para todos os
-    objetos do threadmgr que acordam alguém. A primeira versão, que mantinha as duas threads no mesmo passo
-    durante toda a corrida (sem janela), somava 9 s de esperas em 75 s e deixava o loading mais lento; com a
-    janela são ~0,6 esperas por quadro e 0,15 s no total. Achar o objeto já pronto, sem esperar (wait já
-    satisfeito, poll), conta como despertar por quem o sinalizou: é o caso em que a thread do host do End Frame
-    chega atrasada ao `Wait(1)`, depois do `Set(1)`. Testes (`ThreadMgrHleTests`, pelo despacho real do HLE, com a
-    main parada logo depois da chamada pela costura de teste `GuestThread.HleReturned`):
-    `WokenThreadDoesNotRunAheadOfAStoppedWaker`, `WokenThreadWaitsForAStoppedWakerOnEveryWakingObject` (semáforo,
-    mutex, event flag), `ThreadFindingTheObjectReadyDoesNotRunAheadOfAStoppedSignaller`,
-    `WokenThreadGoesOnOnceItsWakerIsPastTheWake` e `ThreadWokenByTheHostDoesNotWait`; sem a correção, todos falham
-    menos o último, que cobre o caso sem waker.
-    Boots de teste (menu da coleção → X → MGS3, 60 s, 3 em paralelo, cada um fixado em 2 CPUs, com um build rodando
-    ao mesmo tempo, `<scratchpad>/mgsfix`): main 9ccbb138 com 15 de 21 boots presos de vez no "End Frame Event"; a
-    correção (primeira versão, sem o caso do objeto já pronto) com 0 de 21 nessa trava. Nessa carga a correção ainda
-    teve 4 boots presos por outros motivos: 2 com a main em `condvar SceFiosOpWait` (a main também teve 2 assim) e 2
-    com a main "Running" em laço (pc 0x818AC5D8 e 0x81017598) e o End Frame esperando o flag, que pode ser o caso do
-    objeto já pronto, coberto depois. Sem carga, nos boots sequenciais de 75 s: main 3 de 6 presos, correção 0 de 6,
-    e o gameplay nos mesmos 30 fps.
-    Depois: os testes paravam a main com `Thread.Sleep(50)` e o limite de segurança de 100 ms (relógio do host)
-    soltava a thread acordada quando o host demorava mais (o runner macOS arm64 do CI dormiu além dos 100 ms e 3
-    testes falharam). Agora o limite é por thread (`WakerWaitLimitTicks`, costura de teste): os testes o desligam e
-    param a main até ver a thread acordada presa na syscall (`IsWaitingForWaker`), sem sono decidindo o resultado;
-    `WokenThreadGoesOnWhenItsWakerMakesNoProgressForTheLimit` cobre o limite. Isso mostrou uma falha do mecanismo:
-    quem acordou bloquear por pouco tempo (um delay de 1 ms) entre duas olhadas da thread acordada não encerrava a
-    dependência, e ela esperava até o limite ou até quem acordou passar da janela. Agora conta quantas vezes a thread
-    cedeu o núcleo (`GuestThread.CoreReleases`, gravado no sinal junto com os ciclos): qualquer bloqueio desde a
-    chamada que acordou encerra a dependência.
-  - **MGS2 a partir do menu da coleção: trava logo depois de abrir** (boot limpo, menu MGS3|MGS2, direita + X no
-    quadro 260): `LoadExec app0:MGS2.self` ok, módulos, NGS, troféus e BPE Render Thread criados, e no quadro 523 a
-    main espera o fim da thread 'BackgroundLoadSDX', que espera uma operação do FIOS (condvar SceFiosOpWait) que nunca
-    termina; as threads do FIOS (SceFiosIO, SceFiosCallback...) dormem em SceFiosSchedulerWakeup. Nenhum erro de HLE
-    ou arquivo no log. Uma tentativa só; próximo: `--trace-hle-only=sceIo+sceFios+sceKernelSignalCond` nesse boot para
-    ver se a operação chegou ao sceIo e quem deveria acordar o escalonador do FIOS (pode ser o mesmo tipo de corrida
-    da trava do MGS3).
-  Entrega movida para "Corrigido, falta o usuário testar" (vidro do MGS3, mgs3g, 22/11/2026); o resto segue aberto aqui.
 - [x] [P2][M] (15/11/2026, confirmado pelo usuário; parte (1), o L2, corrigido em c7ab6b57/4402b87a) Android, controle conectado no celular (relato do usuário, 10/11/2026): (1) o L2 não funciona (conferir o
   mapeamento do eixo/botão do gatilho: no Android o L2 pode chegar como AXIS_LTRIGGER/AXIS_BRAKE ou KEYCODE_BUTTON_L2,
   conforme o controle; o Vita não tem L2, então conferir para o que o VitaSharp o mapeia (toque traseiro/atalho) e se
