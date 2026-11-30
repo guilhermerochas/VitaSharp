@@ -16,7 +16,7 @@ namespace VitaSharp.Tests;
 /// aborts, and every resumed one would pay the record's system calls (thread id and name).
 /// The sessions open the record first (Runner, EmulationSession) and the data aborts' handler comes with the native
 /// runtime; the record installed after it goes behind it. The installers run against a table in place of the kernel's
-/// actions (<see cref="KernelSignalActions.TestTable"/>), in both orders.
+/// actions (<see cref="KernelSignalActions.s_testTable"/>), in both orders.
 /// </summary>
 public sealed unsafe partial class NativeJitTests
 {
@@ -41,7 +41,7 @@ public sealed unsafe partial class NativeJitTests
             _savedFaults = HostFaultSignals.SwapForTests((nint)Block, installed: false);
             _savedData = (nint)NativeCrashRecord.DataForTests;
             NativeCrashRecord.DataForTests = crashData;
-            KernelSignalActions.TestTable = Table;
+            KernelSignalActions.s_testTable = Table;
         }
 
         /// <summary>Installs both handlers, the data aborts' one first or second.</summary>
@@ -63,7 +63,7 @@ public sealed unsafe partial class NativeJitTests
 
         public void Dispose()
         {
-            KernelSignalActions.TestTable = null;
+            KernelSignalActions.s_testTable = null;
             NativeCrashRecord.DataForTests = (byte*)_savedData;
             HostFaultSignals.SwapForTests(_savedFaults.Block, _savedFaults.Installed);
             NativeMemory.Free(Block);
