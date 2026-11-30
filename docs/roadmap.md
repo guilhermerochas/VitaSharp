@@ -253,45 +253,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   NpCommerce2Firmware (cada parser do firmware rodava 2x, corrigido), NativeJit 46 s, Ngs 25 s, ThreadMgr 21 s,
   CpuFuzz 21 s (um Unicorn novo por iteração, como o NEON).
   Fechado 15/11/2026 (217eb288): as duas metas batidas (pico 1,59 GB, suíte 6 m 09 s); o < 5 min fica como melhoria
-- [ ] [P2][M] **Testhost cresce até ~10 GB: emuladores descartados continuam alcançáveis.** Medido 29/11/2026
-  (release/20261129, suíte inteira, 8.411 testes, 536 s): working set 0,9 GB (1 min) → 4,4 GB (2,5 min) → 7,1 GB
-  (4 min) → 9,7 GB (8 min); é heap gerenciado retido (comitado do GC 8,3 GB; gen2 4,1 GB + LOH 3,9 GB depois de 42
-  GCs de gen2), não memória nativa. O gcdump (limite de 10 M objetos) mostra ~280 cópias de estruturas por sistema
-  emulado (`MotionSample[]`, `GeVertex[]`, `Dictionary<uint, Func<uint>>`, dicionários de `HleCost`): emuladores
-  inteiros retidos. Prova: um `HleHarness` criado e descartado (`using`), com 3 `GC.Collect`, deixa o `Emulator`
-  vivo (`WeakReference.IsAlive` = true). Suspeita principal: algo do sistema se registra no `GuestMemory` do
-  `GuestMemoryFixture` (compartilhado pela coleção "guest" inteira) ou num estático e não sai no `Emulator.Dispose`.
-  Falta: `dotnet-dump` do teste mínimo (criar/descartar um `HleHarness`) + `gcroot` do `Emulator` para achar a raiz,
-  corrigir a saída no `Dispose` (é bug de produto se a raiz for do Core: uma sessão nova do desktop vaza a anterior),
-  e o teste: N ciclos de `HleHarness` → o `Emulator` coletado. Com os shards (`build/test-shards`) o pico por
-  processo deve cair (não medido), mas o vazamento continua.
-  1ª raiz corrigida (fix/leak1 dd7895a5): o `gcroot` mostrou o estático `GuestThread.CallbackProcessor` (o
-  `ThreadMgr` do último processo criado). Agora o slot é por processo (`Kernel.CallbackProcessor`), e a linha
-  `previous sessions:` sai no log e no context.txt do F8. Com isso, 3 `HleHarness` seguidos são coletados. Falta:
-  a 2ª raiz suspeita é o estático `HleGuestCode.Placed` (chave `(AddressSpace, Id, owner)`, com owner = o
-  `HleRegistry` → `Emulator`; só sai no `Replace`). Ele cresce a cada emulador que pede um guest-code
-  (`GetHleGuestCode`) e nunca é limpo no `Dispose`. Correção: `HleGuestCode.Forget(owner)` no
-  `HleRegistry.DisposeModules`, com teste (`GetHleGuestCode` de um NID com guest code → `Dispose` → `Emulator`
-  coletado). Também falta medir a suíte antes/depois (pico do testhost e tempo, `HEAVY_EXCLUSIVE=1`) e procurar
-  outras raízes na suíte (dump no meio da suíte + `gcroot` de 2 ou 3 `Emulator`).
-  2ª, 3ª e 4ª raízes corrigidas (fix/leak2, 30/11/2026), cada uma com teste em `EmulatorLifetimeTests` que cria e
-  descarta 3 sessões e conta as vivas com `WeakReference` depois de `GC.Collect`: (2) `HleGuestCode.Placed`
-  (estático, chave com o `HleRegistry`): `HleGuestCode.Forget(owner)` no `HleRegistry.DisposeModules`
-  (`EndedSessionsThatPlacedGuestCodeAreCollected`, sem a correção Expected 0 / Actual 3;
-  `EndingASessionKeepsTheGuestCodeOfTheOthers`); (3) `RegMgrSystem` assinava o `Registry.Changed` (um `Registry` por
-  pasta de dados, vive o processo) com um callback do registro iniciado e nunca desassinava: agora `IDisposable`
-  (`EndedSessionsThatWatchedTheRegistryAreCollected`); (4) achada pelo `gcroot` (`HandleTable strong -> Object[] ->
-  CpuCore[] -> CpuCore -> GuestThread -> Emulator`): a tabela estática `CpuCore.s_lagLedgers` (4096 vagas, lida por
-  toda espera com prazo) recebia o núcleo de cada thread na construção e só o soltava no `Dispose` do núcleo, que só
-  a carga de estado chama; toda sessão que rodou uma thread do guest ficava presa, e depois de 4096 núcleos os de uma
-  sessão nova não entravam mais no livro (bug funcional do relógio de atraso no Android/testhost). Agora o núcleo
-  de uma thread do guest entra no livro quando a thread do host começa e sai quando ela termina
-  (`EndedSessionsWhoseThreadsRanAreCollected` e `AThreadsCoreIsInTheLagLedgerOnlyWhileItRuns`, sem a correção
-  Expected 0 / Actual 3 e Expected False / Actual True). Falta: 50x dos testes de vida sob carga, a medida do pico
-  do testhost antes×depois num shard (roteiro pronto `measure.sh`/`shardprobe.sh` do leak3: reverte as correções do
-  `src`, mede o shard 0/4, reaplica e mede de novo) e um `gcroot` no fim de um shard para achar as raízes que
-  sobram. A linha `previous sessions: N ended, M still held` conta as sessões presas mas não diz a raiz: para achá-la,
-  `dotnet-dump collect --type Heap` + `gcroot` de um `Emulator` (receita em docs/notes/debug-mode.md).
 - [x] [P3][M] **Ponto de teste de atraso de thread:** atrasar a execução de host de uma thread do guest num ponto escolhido
   (depois de um retorno de HLE, antes da próxima chamada), para reproduzir corridas do escalonador de forma
   determinística.
@@ -688,29 +649,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Desempenho (PC)
 
-- [ ] [P3][M] Unwind do arena do JIT x64 para perfis de CPU e pilha de crash (branch perf/unwind1): uma
-  `RUNTIME_FUNCTION` do trampolim ao fim do arena com o prólogo do trampolim (8 push + `sub rsp,552`), registrada com
-  `RtlAddGrowableFunctionTable` (como o CoreCLR; modelo do Dynarmic), nada por bloco; `VITASHARP_NATIVE_UNWIND=0`
-  desliga. Linux/macOS: `VITASHARP_PERF_MAP=1` grava `/tmp/perf-<pid>.map` (gravado também ao sair do processo).
-  F8: linha `FATAL native exception call chain (innermost first)` no crash nativo do Windows, atravessando o arena.
-  Feito: `X64UnwindTests` (caminhada `RtlVirtualUnwind` de dentro de um bloco chega aos mesmos quadros do chamador do
-  trampolim; sem o registro falha), `NativeCrashLogTests` (a linha no crash de verdade, falha sem ela), 0 B em 1000
-  blocos; no WSL o mapa sai com as linhas dos blocos. Falta: pilha atravessando o arena no Linux (`perf --call-graph
-  dwarf` precisa de jitdump com unwinding info) e a pilha no PerfView em gameplay (ETW de kernel pede admin).
 - [ ] [P2][M] MXCSR do guest na entrada/saída do código x64 (branch perf/mxcsr1): o trampolim carrega o modo VFP
   do guest uma vez, o epílogo e cada chamada ao host (`X64Emitter.CallHost`) voltam ao do host; 0 `ldmxcsr` por op VFP
   (eram 2). Feito: testes `NativeJitTests.Mxcsr` (cada restauração tirada derruba 3 a 10 casos), afetados verdes, e a
   bancada `CpuVfpLoopBenchmarks`: laço de 8 ops VFP −60% (122-136 → 43-53 us), laço com chamada −35%. Falta: o PERF
   da thread principal do Killzone em gameplay antes × depois.
-- [ ] [P3][G] try/catch de Core (fora Hle/Kernel) e Renderer.Vulkan revalidados (branch perf/trycatch-core): 417 try, nenhum novo por draw/instrução (os quentes são os já medidos do trycatch2). Feito: leitura de registro, chaves KIRK, patches, zRIF sem exceção como fluxo (`HexText`, `TryFromBase64String`); números que estouravam (OverflowException) no registro, nos patches, no cache de bibliotecas do firmware, na leitura do /proc do relatório de threads e na entrada da captura F8 não derrubam mais a carga; buffer de host num device sem memória cached+coherent não lança e pega mais uma exceção a cada criação; catches que engoliam erro (dump de shader, cache SPIR-V, loader Vulkan, input.json, good-runs, hook de thread) e falhas do JIT/pré-compilação (antes só no stderr) agora dizem no log; `PERF exceptions` nomeia o nosso método que chamou a biblioteca que lançou (`X via Y`). Os catches vazios restantes (~45) são limpeza best-effort (apagar temporário, fallback de entry point) e ficam; nenhum try novo por draw/instrução na área. Falta: entrar na release com a suíte do lote.
 
-- [ ] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
-  Android). Feito (perf/trycatch-ui): censo dos 196 sites, nenhum em caminho por quadro e nenhuma exceção como fluxo
-  normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado vai para o log; um passo com
-  número fora da faixa não lança mais `OverflowException` para a leitura do pad do jogo), no launcher (`ShellOpen`:
-  abrir pasta/link que falha vai para o log) e no `BufferedPcmStream` (Pause/Resume do dispositivo de áudio que falha
-  vai para o log). Falta: `Runner` (título da janela) e `Sampler.HostThreadCpu` ainda têm `catch { }` — trocar por
-  `WarnOnce` quando houver como testar sem janela/processo real.
 - [x] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
   Android). Feito (perf/trycatch-ui): censo dos 196 sites com o motivo de cada um, nenhum em caminho por quadro e
   nenhuma exceção como fluxo normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado
@@ -1543,13 +1487,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `BuildTextureSet` e `UniformSet` compilam direto em FullOpts (têm stackalloc, então ficam sem PGO dinâmico); em `Draw`,
   os getters `FetchPassMerge` e `DepthFeedback` fazem um switch de string por chamada; nada disso aparece acima do ruído
   (candidatos baratos anotados em perf_knowledge)
-- [ ] [P3] try/catch em Hle/Kernel (294 sites revistos, branch perf/trycatch-hle): feitos `Rtc.TryCreateDate` (Rtc e Fios
-  sem exceção como fluxo), `nan("0x")` com TryParse, `Utf8.IsValid` na checagem UTF-8 do AppUtil, `TryFromBase64String`
-  no sceNpWebApiUtilityParseNpId, log da falha ao abrir o stream de áudio do host (antes `catch { }`, que escondia
-  também um NullReferenceException) e o parse do sceJson com um só try/finally na entrada em vez de um por valor
-  (o de cada valor não era necessário; medida 0%: 98,96 x 98,97 ms por parse de ~1000 valores). Falta: conferir no
-  firmware (SceProcessmgr) o que `sceKernelLibcMktime` faz com ponteiro de tm inválido e estreitar o `catch { }` dele;
-  um `TryAlloc` no `GuestMemory` para os 9 sites do HLE que tratam falta de memória guest por OutOfMemoryException
 
 ## Android
 
@@ -3962,6 +3899,69 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P2][M] **Testhost cresce até ~10 GB: emuladores descartados continuam alcançáveis.** Medido 29/11/2026
+  (release/20261129, suíte inteira, 8.411 testes, 536 s): working set 0,9 GB (1 min) → 4,4 GB (2,5 min) → 7,1 GB
+  (4 min) → 9,7 GB (8 min); é heap gerenciado retido (comitado do GC 8,3 GB; gen2 4,1 GB + LOH 3,9 GB depois de 42
+  GCs de gen2), não memória nativa. O gcdump (limite de 10 M objetos) mostra ~280 cópias de estruturas por sistema
+  emulado (`MotionSample[]`, `GeVertex[]`, `Dictionary<uint, Func<uint>>`, dicionários de `HleCost`): emuladores
+  inteiros retidos. Prova: um `HleHarness` criado e descartado (`using`), com 3 `GC.Collect`, deixa o `Emulator`
+  vivo (`WeakReference.IsAlive` = true). Suspeita principal: algo do sistema se registra no `GuestMemory` do
+  `GuestMemoryFixture` (compartilhado pela coleção "guest" inteira) ou num estático e não sai no `Emulator.Dispose`.
+  Falta: `dotnet-dump` do teste mínimo (criar/descartar um `HleHarness`) + `gcroot` do `Emulator` para achar a raiz,
+  corrigir a saída no `Dispose` (é bug de produto se a raiz for do Core: uma sessão nova do desktop vaza a anterior),
+  e o teste: N ciclos de `HleHarness` → o `Emulator` coletado. Com os shards (`build/test-shards`) o pico por
+  processo deve cair (não medido), mas o vazamento continua.
+  1ª raiz corrigida (fix/leak1 dd7895a5): o `gcroot` mostrou o estático `GuestThread.CallbackProcessor` (o
+  `ThreadMgr` do último processo criado). Agora o slot é por processo (`Kernel.CallbackProcessor`), e a linha
+  `previous sessions:` sai no log e no context.txt do F8. Com isso, 3 `HleHarness` seguidos são coletados. Falta:
+  a 2ª raiz suspeita é o estático `HleGuestCode.Placed` (chave `(AddressSpace, Id, owner)`, com owner = o
+  `HleRegistry` → `Emulator`; só sai no `Replace`). Ele cresce a cada emulador que pede um guest-code
+  (`GetHleGuestCode`) e nunca é limpo no `Dispose`. Correção: `HleGuestCode.Forget(owner)` no
+  `HleRegistry.DisposeModules`, com teste (`GetHleGuestCode` de um NID com guest code → `Dispose` → `Emulator`
+  coletado). Também falta medir a suíte antes/depois (pico do testhost e tempo, `HEAVY_EXCLUSIVE=1`) e procurar
+  outras raízes na suíte (dump no meio da suíte + `gcroot` de 2 ou 3 `Emulator`).
+  2ª, 3ª e 4ª raízes corrigidas (fix/leak2, 30/11/2026), cada uma com teste em `EmulatorLifetimeTests` que cria e
+  descarta 3 sessões e conta as vivas com `WeakReference` depois de `GC.Collect`: (2) `HleGuestCode.Placed`
+  (estático, chave com o `HleRegistry`): `HleGuestCode.Forget(owner)` no `HleRegistry.DisposeModules`
+  (`EndedSessionsThatPlacedGuestCodeAreCollected`, sem a correção Expected 0 / Actual 3;
+  `EndingASessionKeepsTheGuestCodeOfTheOthers`); (3) `RegMgrSystem` assinava o `Registry.Changed` (um `Registry` por
+  pasta de dados, vive o processo) com um callback do registro iniciado e nunca desassinava: agora `IDisposable`
+  (`EndedSessionsThatWatchedTheRegistryAreCollected`); (4) achada pelo `gcroot` (`HandleTable strong -> Object[] ->
+  CpuCore[] -> CpuCore -> GuestThread -> Emulator`): a tabela estática `CpuCore.s_lagLedgers` (4096 vagas, lida por
+  toda espera com prazo) recebia o núcleo de cada thread na construção e só o soltava no `Dispose` do núcleo, que só
+  a carga de estado chama; toda sessão que rodou uma thread do guest ficava presa, e depois de 4096 núcleos os de uma
+  sessão nova não entravam mais no livro (bug funcional do relógio de atraso no Android/testhost). Agora o núcleo
+  de uma thread do guest entra no livro quando a thread do host começa e sai quando ela termina
+  (`EndedSessionsWhoseThreadsRanAreCollected` e `AThreadsCoreIsInTheLagLedgerOnlyWhileItRuns`, sem a correção
+  Expected 0 / Actual 3 e Expected False / Actual True). Falta: 50x dos testes de vida sob carga, a medida do pico
+  do testhost antes×depois num shard (roteiro pronto `measure.sh`/`shardprobe.sh` do leak3: reverte as correções do
+  `src`, mede o shard 0/4, reaplica e mede de novo) e um `gcroot` no fim de um shard para achar as raízes que
+  sobram. A linha `previous sessions: N ended, M still held` conta as sessões presas mas não diz a raiz: para achá-la,
+  `dotnet-dump collect --type Heap` + `gcroot` de um `Emulator` (receita em docs/notes/debug-mode.md).
+- (01/12/2026, falta testar) [P3][M] Unwind do arena do JIT x64 para perfis de CPU e pilha de crash (branch perf/unwind1): uma
+  `RUNTIME_FUNCTION` do trampolim ao fim do arena com o prólogo do trampolim (8 push + `sub rsp,552`), registrada com
+  `RtlAddGrowableFunctionTable` (como o CoreCLR; modelo do Dynarmic), nada por bloco; `VITASHARP_NATIVE_UNWIND=0`
+  desliga. Linux/macOS: `VITASHARP_PERF_MAP=1` grava `/tmp/perf-<pid>.map` (gravado também ao sair do processo).
+  F8: linha `FATAL native exception call chain (innermost first)` no crash nativo do Windows, atravessando o arena.
+  Feito: `X64UnwindTests` (caminhada `RtlVirtualUnwind` de dentro de um bloco chega aos mesmos quadros do chamador do
+  trampolim; sem o registro falha), `NativeCrashLogTests` (a linha no crash de verdade, falha sem ela), 0 B em 1000
+  blocos; no WSL o mapa sai com as linhas dos blocos. Falta: pilha atravessando o arena no Linux (`perf --call-graph
+  dwarf` precisa de jitdump com unwinding info) e a pilha no PerfView em gameplay (ETW de kernel pede admin).
+- (01/12/2026, falta testar) [P3][G] try/catch de Core (fora Hle/Kernel) e Renderer.Vulkan revalidados (branch perf/trycatch-core): 417 try, nenhum novo por draw/instrução (os quentes são os já medidos do trycatch2). Feito: leitura de registro, chaves KIRK, patches, zRIF sem exceção como fluxo (`HexText`, `TryFromBase64String`); números que estouravam (OverflowException) no registro, nos patches, no cache de bibliotecas do firmware, na leitura do /proc do relatório de threads e na entrada da captura F8 não derrubam mais a carga; buffer de host num device sem memória cached+coherent não lança e pega mais uma exceção a cada criação; catches que engoliam erro (dump de shader, cache SPIR-V, loader Vulkan, input.json, good-runs, hook de thread) e falhas do JIT/pré-compilação (antes só no stderr) agora dizem no log; `PERF exceptions` nomeia o nosso método que chamou a biblioteca que lançou (`X via Y`). Os catches vazios restantes (~45) são limpeza best-effort (apagar temporário, fallback de entry point) e ficam; nenhum try novo por draw/instrução na área. Falta: entrar na release com a suíte do lote.
+- (01/12/2026, falta testar) [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
+  Android). Feito (perf/trycatch-ui): censo dos 196 sites, nenhum em caminho por quadro e nenhuma exceção como fluxo
+  normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado vai para o log; um passo com
+  número fora da faixa não lança mais `OverflowException` para a leitura do pad do jogo), no launcher (`ShellOpen`:
+  abrir pasta/link que falha vai para o log) e no `BufferedPcmStream` (Pause/Resume do dispositivo de áudio que falha
+  vai para o log). Falta: `Runner` (título da janela) e `Sampler.HostThreadCpu` ainda têm `catch { }` — trocar por
+  `WarnOnce` quando houver como testar sem janela/processo real.
+- (01/12/2026, falta testar) [P3] try/catch em Hle/Kernel (294 sites revistos, branch perf/trycatch-hle): feitos `Rtc.TryCreateDate` (Rtc e Fios
+  sem exceção como fluxo), `nan("0x")` com TryParse, `Utf8.IsValid` na checagem UTF-8 do AppUtil, `TryFromBase64String`
+  no sceNpWebApiUtilityParseNpId, log da falha ao abrir o stream de áudio do host (antes `catch { }`, que escondia
+  também um NullReferenceException) e o parse do sceJson com um só try/finally na entrada em vez de um por valor
+  (o de cada valor não era necessário; medida 0%: 98,96 x 98,97 ms por parse de ~1000 valores). Falta: conferir no
+  firmware (SceProcessmgr) o que `sceKernelLibcMktime` faz com ponteiro de tm inválido e estreitar o `catch { }` dele;
+  um `TryAlloc` no `GuestMemory` para os 9 sites do HLE que tratam falta de memória guest por OutOfMemoryException
 - [ ] (30/11/2026, falta testar) [P3][M] Crash no código gerado diz se o bloco está "sujo" e cita as
   últimas linhas do log (feat/crashgen2): o decodificador guarda em cada bloco o tamanho e um hash de 16 bits dos bytes
   do guest que leu (`Block.GuestCode`, na 4ª palavra da tabela de grânulos); a linha `FATAL native exception ...` de um
