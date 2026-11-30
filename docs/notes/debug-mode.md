@@ -232,6 +232,9 @@ boot, or the GPU worker did not complete a command for 5 s while commands are pe
 
 ```
 [watchdog] STALL: no frame presented for 5 s (frame 1275)
+good run: ...
+hang cause: probable impasse: each thread waits with no timeout for an object the next one signalled last, and that one waits too: 'main' 0x40010003 waits eventflag End Frame Event, last signalled by 'End Frame' 0x40010011 (no timeout); 'End Frame' 0x40010011 waits eventflag Frame Start, last signalled by 'main' 0x40010003 (no timeout) (back to 'main' 0x40010003)
+  host: the GPU worker is executing nothing, 0 commands pending (submitted 912345, completed 912345)
 guest frame 1275; GPU queue: submitted 912345, completed 912300, executing DrawCommand
 renderer: present #1275, GPU frames ..., in scene True, rt 0x..., draws this frame 431, device lost False, ...
   frame slot 0: recording True, submitted True (seq ...), retired False, writebacks 2, signals 1
@@ -244,7 +247,26 @@ wait 'pthread' 0x4001032F -> sema '' 0x40010325 count 0, last signalled by 'pthr
 last frames: ...
 ```
 
-and repeats it at 30 s and 120 s of the same stall. `executing` is the GPU command the worker is inside (stuck in the
+and repeats it at 30 s and 120 s of the same stall. The `hang cause:` line (`Kernel/HangCause.cs`) is the verdict, per
+process (the shell's other processes on indented lines, named), the first that holds of:
+- `DEADLOCK: each thread holds what the next one waits for: 'a' .. waits mutex 'm2' held by 'b' ..; 'b' .. waits mutex
+  'm1' held by 'a' .. (back to 'a' ..)`: a cycle of owned objects (mutex owners, thread-end waits);
+- `probable impasse: ...`: threads that wait with no timeout for objects without an owner (event flag, semaphore, cond,
+  message pipe) whose last signaller is the next thread of a cycle, itself waiting with no timeout: no thread of the
+  cycle will signal again (the last signaller stands in for "the thread that would signal it");
+- `every guest thread waits with no timeout (N): none runs until a host event (vblank, an I/O or audio completion, a
+  callback) or another process signals one` (or `every guest thread waits (N, M with a timeout: ...)`), then one line
+  per waited object: its state and last signaller (or owner), and its waiters with their timeouts (`(it signalled it
+  last itself)` marks a waiter that set the flag it waits on); `every guest thread waits or sleeps (N, M waits with a
+  timeout, K in a delay: ...)` when some sleep in sceKernelDelayThread (a deadline armed: `'x' .. sleeps N us`), so a
+  real hang (no deadline anywhere) reads apart from threads that wait for a long timer;
+- `no guest wait holds it: K of N threads run: 'x' .. (Running in sceFoo)`, `(Running in guest code pc=0x...)`,
+  `, blocked in the host`: the hang is not a guest wait (a loop in guest code, an HLE call or host call that does not
+  return);
+then `host: the GPU worker is executing <command>, N commands pending` when the GPU queue is not idle. The thread
+lists of the F8 capture (`threads_start.txt`, `threads_stop.txt`), the Android session's `[session] STALL` (which
+also carries the thread list) and context.txt (`hang:` lines; report.txt section "Hang cause", with the last stall's
+verdict from the log) have the same lines. `executing` is the GPU command the worker is inside (stuck in the
 backend when it stays the same), `(not returned)` marks the HLE call a thread is blocked in (debug mode only; the last 6 calls per thread here, 16 in
 a capture's state.txt). The `wait` lines are the wait graph (`Kernel/WaitGraph.cs`): each waiting thread, the object
 it waits on and the thread that holds it (mutex owner) or that it waits for (thread end), followed to the end of the

@@ -641,14 +641,16 @@ public sealed partial class EmulationSession : IDisposable
 
     /// <summary>Stops the game and records the session in the game's statistics.</summary>
     /// <summary>Once a second: the frames to the good-run tracker; a stall (no frame for 5 s once the game presents, a
-    /// pause not counted) logs the version that last ran the title without one, as the desktop watchdog's STALL does.</summary>
+    /// pause not counted) logs the version that last ran the title without one, the hang's cause and the guest threads,
+    /// as the desktop watchdog's STALL does.</summary>
     void CheckGoodRun()
     {
         try
         {
             if (_goodRuns?.Tick(VitaSharp.Core.Hle.Modules.Display.FramesPresented, DateTime.Now, EmulationPause.IsPaused) is { } stall)
             {
-                Log.Warn("[session] " + stall);
+                // the cause and the threads, as the desktop watchdog's STALL dump (Core.Kernel.HangCause)
+                Log.Warn("[session] " + stall + "\n" + VitaSharp.Core.Capture.SessionCapture.DescribeThreads(_emu).TrimEnd());
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

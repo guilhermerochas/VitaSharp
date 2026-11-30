@@ -126,6 +126,7 @@ public static class Wait
         {
             self.Status = ThreadStatus.Waiting;
             self.WaitingOn = what;
+            self.WaitLimitUs = limitUs ?? -1;
             self.CurrentWaitSync = sync;
         }
         try
@@ -221,6 +222,7 @@ public static class Wait
                         // thread dumps and the watchdog show it waiting on its object again, not "Running"
                         self.Status = ThreadStatus.Waiting;
                         self.WaitingOn = what;
+                        self.WaitLimitUs = limitUs ?? -1;
                         self.CurrentWaitSync = sync;
                     }
                     continue;
@@ -315,6 +317,7 @@ public static class Wait
             {
                 self.Status = ThreadStatus.Running;
                 self.WaitingOn = "";
+                self.WaitLimitUs = -1;
                 self.CurrentWaitSync = null;
                 self.WorkMark.TookCore();
             }
@@ -510,6 +513,8 @@ public static class Wait
         }
         // guest time: follows the test speed factor, and turbo mode skips the wait
         Scheduler.Blocked blocked = Scheduler.Block();
+        self?.WaitLimitUs = (long)microseconds; // a deadline armed: the hang report tells a delay from a busy thread
+
         try
         {
             // the delay starts where the thread's emulated CPU time is, and it resumes at the deadline however late the
@@ -596,6 +601,7 @@ public static class Wait
         }
         finally
         {
+            self?.WaitLimitUs = -1;
             blocked.Dispose();
         }
     }

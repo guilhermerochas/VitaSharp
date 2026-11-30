@@ -44,12 +44,15 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
     a receber os eventos do aplicativo (o `IsShell` agora vem da imagem) e que a tela certa fica na frente.
 
 - [ ] [P3][G] **O log e a captura F8 dizem a causa de uma trava de cara:**
-  - **Histórico de cada objeto de sincronização** (event flag, semáforo, mutex, cond, msgpipe): um anel barato com as
+  - **Histórico de cada objeto de sincronização** (event flag, mutex, cond, msgpipe; o semáforo já tem o seu,
+    `Kernel/Sync.SemaHistory.cs`): um anel barato com as
     últimas operações (Set/Clear/Wait/Signal, thread, padrão de bits, ciclo de guest e tempo de host), despejado no
     STALL do watchdog e na F8 para os objetos que alguém está esperando.
-  - **Detector de impasse:** quando todas as threads de um ciclo esperam objetos que só elas mesmas sinalizariam, o
-    log diz isso numa linha ("impasse: main espera End Frame Event bits 0x2, apagados pela main em ...; End Frame
-    espera bit 0x1"), em vez de só a lista de threads.
+  - [x] **Detector de impasse:** quando todas as threads de um ciclo esperam objetos que só elas mesmas sinalizariam, o
+    log diz isso numa linha, em vez de só a lista de threads.
+    Feito (29/11/2026, feat/hangcause1; em "Corrigido, falta o usuário testar"): `Kernel/HangCause.cs`. Falta: o
+    "quem sinalizaria" vem do último sinalizador do objeto; com o histórico por objeto (item acima) dá para dizer
+    também os bits apagados por quem ("End Frame Event bits 0x2, apagados pela main em ...").
   - [x] **Tempo sem CPU por thread:** no STALL e no report, a maior lacuna de host entre duas chamadas HLE seguidas de cada
     thread, separando o sono do ritmo da CPU (pacing) da preempção do host.
     Feito (24/11/2026, feat/alg4-g; em "Corrigido, falta o usuário testar"): `GuestThread.HleGaps.cs`.
@@ -3743,6 +3746,19 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   soluções, `Directory.Build.targets`, testes e docs; só mecânico, sem mudança de comportamento
 
 ## Corrigido, falta o usuário testar
+
+- [ ] (29/11/2026, falta testar) [P3][M] O log e a F8 dizem a causa de uma trava numa linha (feat/hangcause1; item
+  "O log e a captura F8 dizem a causa de uma trava de cara" de Diagnóstico): o `[watchdog] STALL` do PC, o
+  `[session] STALL` do Android (que agora traz também a lista de threads) e os `threads_*.txt` da F8 começam com
+  `hang cause: ...` (`Kernel/HangCause.cs`), o primeiro que vale de: `DEADLOCK` (ciclo de mutex/fim de thread),
+  `probable impasse` (threads sem timeout esperando event flag/semáforo/cond cujo último sinalizador é a próxima do
+  ciclo, também sem timeout), `every guest thread waits with no timeout` (com uma linha por objeto esperado: estado,
+  último sinalizador, quem espera e com que timeout) ou `no guest wait holds it` (quem roda: em que HLE, pc no código
+  do guest, bloqueada no host); por processo, e o comando da GPU por último. A thread guarda o limite da espera
+  (`WaitLimitUs`). O context.txt tem as linhas `hang:` e o report.txt a seção "Hang cause" (no fim da gravação e o
+  último STALL do log). Testes: `HangCauseTests` (deadlock de mutex, impasse de event flags com e sem timeout, todas
+  esperando, thread rodando, a seção do report). Testar: num jogo que trava, a linha `hang cause:` do STALL (PC:
+  last.log; celular: logcat) e a seção "Hang cause" do report.txt da F8 dizem quem segura quem.
 
 - [ ] (29/11/2026, falta testar: o usuário testa) [P1][M] (precisa do usuário/aparelho) Textura quebrada no MGS3 depois de trocar de jogo pelo shell (relato do usuário, 15/11/2026; captura `shell_20261115_225727_tudo`, com dump da GPU de 177 quadros): shell → Metal Gear Solid HD → God of War Collection → de volta ao MGS, e na abertura do MGS3 (avião) a cabeça do tripulante sai com textura errada e sombra em blocos. Pistas do log: dois jogos vivos ao mesmo tempo ("scenes of several processes interleaved"), e `[vram] pressure 198% ... evicting 0 MB` repetido (VRAM acima do orçamento e nada liberado). Suspeitas: cache de texturas/alvos chaveado só pelo endereço do guest e compartilhado entre processos (o GoW usa os mesmos endereços), ou textura descartada/não recarregada sob pressão de VRAM. Primeiro passo: `replay-gpu --frame=37` do dump e comparar com o MGS aberto direto, sem o GoW.
   Achados (16/11/2026, kill2, 1h20): (1) o `--frame` do replay-gpu é o número do present, não o índice no dump:
