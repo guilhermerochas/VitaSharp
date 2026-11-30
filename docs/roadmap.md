@@ -10,9 +10,9 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 - [ ] [P3][M] **Crash no código gerado, o que falta no registro** (a entrega está em "Corrigido, falta o usuário
   testar"; referências: Box64 `src/libtools/signals.c`, PCSX2 `common/CrashHandler.cpp`):
-  - bloco "sujo" (modelo do Box64): guardar um hash curto dos bytes do guest na compilação do bloco e o repórter dizer
-    `block clean|dirty` (código do guest mudado sem invalidar o bloco); teste: reescrever um byte sem invalidar e cair;
-  - as últimas linhas do log (um anel fixo, sem alocar) na linha FATAL do Windows e no registro do Unix;
+  - macOS: o handler não relê o código do guest (`block unknown`); a chamada seria `mach_vm_read_overwrite` em
+    `mach_task_self()` (o que o KSCrash usa em `ksmem_copySafely`), chamada da libSystem pelo handler como o `signal`
+    de hoje, com teste num host macOS;
   - Linux/macOS: os registros do guest R0-R14 no registro (hoje só o R15; o Windows já escreve r0-lr);
   - testhost do Linux/macOS: o registro só é lido no próximo início do front-end, que um testhost não tem; o handler
     pode escrever a linha direto no stderr (write(2) é async-signal-safe).
@@ -34,8 +34,9 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 - [ ] [P2][G] **Gravar tudo: estados de vários processos sobem sem os programas, o que falta** (a 1ª entrega, cada
   processo com a sua seção `process<N>/boot`, está em "Corrigido, falta o usuário testar"):
-  - o load confere os pids: o primeiro processo do estado precisa ter o pid que o primeiro processo do boot recebe
-    (o mesmo numa sessão que começou pelo shell ou pelo jogo); falta o caso de um primeiro processo com outro pid;
+  - [x] o load confere os pids: o primeiro processo do estado tem o pid que o primeiro processo do boot recebe (o
+    mesmo numa sessão que começou pelo shell ou pelo jogo) e um primeiro processo com outro pid toma os ids do estado
+    antes do boot: feito (30/11/2026, feat/rec4; ver "Corrigido, falta o usuário testar");
   - [x] os lançamentos pendentes do appmgr (`PendingLaunch`) e a fila de eventos do shell: feito (29/11/2026,
     feat/rec3; seção `appmgr` do estado, ver "Corrigido, falta o usuário testar");
   - [x] processo ainda subindo no momento do estado (criado, `module_start` das bibliotecas rodando, sem a thread
@@ -45,10 +46,12 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
     a receber os eventos do aplicativo (o `IsShell` agora vem da imagem) e que a tela certa fica na frente.
 
 - [ ] [P3][G] **O log e a captura F8 dizem a causa de uma trava de cara:**
-  - **Histórico de cada objeto de sincronização** (event flag, mutex, cond, msgpipe; o semáforo já tem o seu,
-    `Kernel/Sync.SemaHistory.cs`): um anel barato com as
-    últimas operações (Set/Clear/Wait/Signal, thread, padrão de bits, ciclo de guest e tempo de host), despejado no
-    STALL do watchdog e na F8 para os objetos que alguém está esperando.
+  - [x] **Histórico de cada objeto de sincronização** (event flag, mutex, cond, msgpipe, semáforo, rwlock, simple event,
+    timer): um anel barato com as últimas operações (Set/Clear/Wait/Signal, thread, padrão de bits, ciclo de guest e
+    tempo), despejado no STALL do watchdog e na F8 para os objetos que alguém está esperando; a linha `hang cause:` cita
+    a última operação do objeto de cada passo do impasse e da espera com prazo.
+    Feito (30/11/2026, feat/synchist1; em "Corrigido, falta o usuário testar"): `Kernel/SyncHistory.cs`, ~3 ns por
+    operação.
   - [x] **Detector de impasse:** quando todas as threads de um ciclo esperam objetos que só elas mesmas sinalizariam, o
     log diz isso numa linha, em vez de só a lista de threads.
     Feito (29/11/2026, feat/hangcause1; em "Corrigido, falta o usuário testar"): `Kernel/HangCause.cs`. Falta: o
@@ -111,6 +114,15 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
      USSE de referência na CPU com milhares de entradas, comparando as saídas (cor, alfa, swizzle, precisão). Roda
      local (categoria de teste própria) e grava o relatório; no CI a mesma comparação roda com shaders sintéticos que
      cobrem cada instrução.
+     Feito o veredito estático (feat/shadercorpus1, 30/11/2026): `VitaSharp.Desktop shadercorpus` traduz todo programa
+     dos títulos da pasta de dados (`vs0:app`, `ux0:app`, `gro0:app`, `ux0:patch`, `grw0:patch`, pelo
+     `FirmwareLayout`) e grava a tabela local título/hash/estágio/veredito (`ok`, `warning`,
+     `unsupported-instruction`, `invalid-spirv`, `translate-exception`) em
+     `%LOCALAPPDATA%\VitaSharpTools\shader-corpus\<data>.tsv` + resumo por título; `shadercorpus compare <a> <b>` lista
+     o que piorou entre dois builds (saída 2). Doc: `docs/notes/shader-corpus.md`. 1ª rodada na pasta de teste: 2
+     títulos, 55 programas, 55 `ok`. Falta: rodar na biblioteca inteira do usuário (só ele, ou uma pasta de teste com
+     mais jogos); o `shaders.tsv` da captura F8 (hash, estágio, avisos dos programas usados na sessão); a execução
+     contra o interpretador USSE de referência.
   2. Tabela do GPU do Vita: formatos de textura × swizzle (~250), formatos de cor (~40), blend cor/alfa (~1.700),
      profundidade (16), stencil (~4.000), filtros/endereçamento (~30), MSAA (3); cada eixo inteiro e os pares entre
      eles (pairwise, ~3-5 mil casos de 8x8) contra um renderizador de referência em software; roda no CI em minutos.
@@ -140,6 +152,15 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
      triagem das divergências da primeira comparação (erro do emulador → correção com teste; variação real do console
      → `<*>` com motivo) e commit da gravação. Depois: casos novos do TestGame pedem uma gravação nova para entrar na
      comparação.
+  7. GPU dumps gravados como teste de regressão do renderizador (FifoCI local; feat/framecorpus1, 30/11/2026, feito o
+     mecanismo): `VitaSharp.Desktop framecorpus` reproduz cada GPU dump local (`<dados>/captures` ou `--corpus=`) num
+     Vulkan por software (SwiftShader no Windows, lavapipe no Linux), 2 vezes, grava título/dump/quadro/hash numa
+     tabela fora do git (`%LOCALAPPDATA%\VitaSharpTools\frame-corpus`) e lista os quadros que mudaram em relação à
+     tabela anterior (saída 1); quadros instáveis entre as 2 execuções ficam fora. O F8 grava `frames.tsv` (hash de
+     cada quadro apresentado) para comparar o replay com o que o jogador viu. Doc: `docs/notes/frame-corpus.md`.
+     Falta: um acervo de dumps (as pastas de teste dos agentes não têm nenhum: o usuário roda `framecorpus` sem
+     `--data` sobre as capturas dele, ou copia capturas para uma pasta local de agentes) e rodar a cada lote da
+     release.
 
 Divisão do trabalho: os jogos são testados pelo usuário; um erro que ele encontra é corrigido junto com o teste que o
 teria pegado; todo o resto do comportamento é garantido pela suíte do repositório, que qualquer pessoa roda sem nenhum
@@ -645,6 +666,23 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   teste agora acusa a exceção e confere o MXCSR na entrada); se não for isso, achar quem deixa DAZ ligado no host e
   corrigir na origem; (2) a bancada `CpuVfpLoopBenchmarks` antes × depois (`HEAVY_EXCLUSIVE=1`) e, se ganhar, o PERF
   da thread principal do Killzone em gameplay; sem ganho, não entra.
+- [ ] [P3][G] try/catch de Core (fora Hle/Kernel) e Renderer.Vulkan revalidados (branch perf/trycatch-core): 417 try, nenhum novo por draw/instrução (os quentes são os já medidos do trycatch2). Feito: leitura de registro, chaves KIRK, patches, zRIF sem exceção como fluxo (`HexText`, `TryFromBase64String`); números que estouravam (OverflowException) no registro, nos patches, no cache de bibliotecas do firmware, na leitura do /proc do relatório de threads e na entrada da captura F8 não derrubam mais a carga; buffer de host num device sem memória cached+coherent não lança e pega mais uma exceção a cada criação; catches que engoliam erro (dump de shader, cache SPIR-V, loader Vulkan, input.json, good-runs, hook de thread) e falhas do JIT/pré-compilação (antes só no stderr) agora dizem no log; `PERF exceptions` nomeia o nosso método que chamou a biblioteca que lançou (`X via Y`). Os catches vazios restantes (~45) são limpeza best-effort (apagar temporário, fallback de entry point) e ficam; nenhum try novo por draw/instrução na área. Falta: entrar na release com a suíte do lote.
+
+- [ ] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
+  Android). Feito (perf/trycatch-ui): censo dos 196 sites, nenhum em caminho por quadro e nenhuma exceção como fluxo
+  normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado vai para o log; um passo com
+  número fora da faixa não lança mais `OverflowException` para a leitura do pad do jogo), no launcher (`ShellOpen`:
+  abrir pasta/link que falha vai para o log) e no `BufferedPcmStream` (Pause/Resume do dispositivo de áudio que falha
+  vai para o log). Falta: `Runner` (título da janela) e `Sampler.HostThreadCpu` ainda têm `catch { }` — trocar por
+  `WarnOnce` quando houver como testar sem janela/processo real.
+- [x] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
+  Android). Feito (perf/trycatch-ui): censo dos 196 sites com o motivo de cada um, nenhum em caminho por quadro e
+  nenhuma exceção como fluxo normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado
+  vai para o log; um passo com número fora da faixa não lança mais `OverflowException` para a leitura do pad do jogo),
+  no launcher (`ShellOpen`: abrir pasta/link que falha vai para o log), no `BufferedPcmStream` (Pause/Resume do
+  dispositivo de áudio que falha vai para o log) e, pelo `HostGuard` (aviso uma vez por tipo), no título da janela, nas
+  imagens do launcher, na espera da captura F8 e nos tempos de CPU das threads da linha PERF (antes vazia sem aviso
+  onde o sistema não os dá).
 - [ ] [P2][G] Pré-compilação do código ARM antes do boot, como o "Compiling PPU modules" do RPCS3 (pedido do usuário,
   18/11/2026): no 1º boot de um jogo (e depois de cada atualização do emulador), com tela de progresso, achar o código
   do eboot.bin e dos módulos (análise de fluxo a partir das entradas, exportações, tabelas de relocação) e traduzi-lo
@@ -941,7 +979,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   modo ao lado do FPS no overlay ("30 FPS · Fixo em 30"); cada sessão começa no modo do jogo, senão no
   `VITASHARP_FRAME_RATE` do env.txt, senão nativo (um modo nunca passa de um jogo para o outro). Teste:
   AndroidAppTests.FrameRateIsAPerGameSettingThatStartsEverySession. Falta o usuário conferir no celular
-- [ ] [P3][M] Reflexão o mínimo possível (desktop e Android; ajuda o Native AOT, o Mono AOT e o tempo de início). Hoje
+- [x] [P3][M] Reflexão o mínimo possível (desktop e Android; ajuda o Native AOT, o Mono AOT e o tempo de início). Hoje
   (31/10/2026): `GetMethod(s)`/`GetProperty(s)` em 3 arquivos, `GetField(s)` em 1, `GetCustomAttribute` em 2,
   `Enum.GetValues/GetNames/Parse` em 5, `Assembly.GetTypes/GetExecutingAssembly` em 1 e `Reflection.Emit` em 3 (o
   backend IL do JIT, que precisa dele). Análises e trocas:
@@ -972,9 +1010,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     NIDs agora é uma tabela feita na compilação (`NidTableGenerator`: spans de dados do assembly e buscas binárias, o
     `NidInfo` criado quando pedido); depois: 118 ms e 6,4 MB no total, o construtor que usava o banco 9 ms e 1 MB. O
     resto passa de 1 ms a 6 ms cada (tabelas do ATRAC9, ASTC, HleBindings). Falta medir o app Android (celular)
-  - [ ] Caminhos quentes sem custos escondidos: boxing, `params object[]`, interpolação de string em logs desligados
-    (usar `[InterpolatedStringHandler]`/checar o nível antes), LINQ e lambdas que alocam por quadro, `ToString()` de
-    enums em logs; medir com o contador de alocações (`PERF allocated`) e zerar o que for por quadro
   - [x] Backend IL do JIT (único uso real de `Reflection.Emit`): manter só onde não há JIT nativo e documentar
     Conferido (16/11/2026, rm3): já é assim. O IL só pega o que o nativo não roda (blocos rejeitados, 0 nos jogos
     medidos; tier-up de blocos dominados por callouts NEON; watchpoints de escrita, que desligam os nativos;
@@ -982,6 +1017,39 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     AOT fica native > interp); o método que emite e o `IlDump` têm `[RequiresDynamicCode]` e o IL3050 é erro de build. Nos
     jogos medidos em 11/11 o IL roda 0,00% dos ciclos. Documentado em docs/notes/il-jit.md (seção "Where the IL
     backend is kept").
+  - [x] Fechamento (30/11/2026, perf/reflect2; em "Corrigido, falta o usuário testar"): cada uso restante em `src/`
+    trocado ou justificado. Trocados: o relatório de recursos do Vulkan (`VulkanCapabilityReport.Missing`, a cada
+    criação do dispositivo: `typeof(T).GetFields()` + `FieldInfo.GetValue` numa cópia em caixa por campo, 4 structs)
+    agora vem do `Bool32ReportGenerator` (leitura direta de cada campo Bool32, na ordem da declaração); a detecção do
+    Mono (`Type.GetType("Mono.RuntimeStructs")` em `FastCopy`, `NativeRuntime` e, a cada leitura, em
+    `RuntimeReport.IsMono`) agora é um campo só, `Core.Util.HostRuntime.IsMono`. Justificados (ficam): o backend IL
+    (`IlJitCompiler`, `AllegrexCore.Il`, `Op.Methods`/`OpHandlerTableGenerator`: `MethodInfo`/`FieldInfo` são a
+    entrada do `ILGenerator`, e tudo é `[RequiresDynamicCode]`, fora da cadeia no AOT); `Type.GetType` com nome
+    constante do Mono (o teste do próprio dotnet/runtime; o ILC analisa, sem aviso); atributos do assembly (versão em
+    `SaveStateFile`, `Diagnostics`, `Updater`, `RuntimeReport.AppMetadata`: 1 vez por processo, atributos mantidos no
+    AOT, o valor vem do MSBuild); `Enum.GetValues<T>`/`Parse<T>`/`TryParse<T>`/`IsDefined<T>` genéricos (seguros no
+    AOT; só boot, relatórios, scripts e leitura de configuração); `KindOf(Type)` do save state (`IsAssignableFrom`:
+    identidade de tipo, sem membros); `StackTrace` + `DiagnosticMethodInfo` do `VITASHARP_SYNC_CALLERS` (diagnóstico
+    ligado à mão, API própria do AOT); `ResourceManager`/`GetManifestResourceStream` (recursos, não reflexão); o
+    `GetMethods()` do `ScreenText` é texto de um script do PowerShell. O app Android (`Enum.Parse<T>`/`TryParse<T>`
+    genéricos em `SettingsView`, `UiScript`, `StorageSetup`) fica como está. Testes: `ReflectionFreeTablesTests` (as
+    quatro tabelas = a reflexão antiga, com campos ligados e desligados; a ordem das linhas do log; o Mono = a busca
+    pelo tipo). Medidas: início do shell headless (1º quadro, build de dev, dados em cache, A/B alternado): antes
+    5,74/4,86/5,11 s, depois 5,26/5,22/5,29 s, igual dentro do ruído (a reflexão removida custava menos que a
+    resolução do log); publish NativeAOT win-x64: os mesmos avisos antes e depois, todos de terceiros
+    (IL3000/IL3002/IL2104 do Silk.NET, NU1903), 0 IL2026/IL3050; exe 197 KB menor (75.169.792 → 74.972.672 bytes).
+    Linhas "Vulkan 1.x features missing" iguais no build de dev e no pacote AOT
+- [ ] [P3][M] Caminhos quentes sem custos escondidos (antes parte de "Reflexão o mínimo possível"): boxing,
+  `params object[]`, interpolação de string em logs desligados
+  (usar `[InterpolatedStringHandler]`/checar o nível antes), LINQ e lambdas que alocam por quadro, `ToString()` de
+  enums em logs; medir com o contador de alocações (`PERF allocated`) e zerar o que for por quadro
+  Andamento (30/11/2026, perf/reflect1; em "Corrigido, falta o usuário testar"): revalidada a reflexão do boot e do
+  caminho quente; a última de verdade era o `PluginFramework.s_nids` (GetMethods + atributos + LINQ no construtor
+  estático, que roda no 1º módulo carregado de todo boot), agora lido da tabela do `HleBinderGenerator`. LINQ por
+  quadro/por chamada HLE trocado por laço: `VitaSystem.BgmHolder` (cada saída de porta BGM copiava a lista de
+  processos), as buscas do `SharedFb.Registry` (Begin/End do shell e o `ComposesForeground` de cada flip do shell) e
+  o descarte de listas do `sceGxmEndCommandList`/`sceGxmDestroyDeferredContext`. Falta: boxing, `params`,
+  interpolação em logs desligados e `ToString()` de enum, que não entraram nesta revisão
 - [x] Instalação de `.pkg` + `work.bin` muito lenta no build Native AOT do desktop (relato do usuário, 31/10/2026).
   Medido com o WRC 4 (1,5 GB, 195 arquivos PFS): o AOT não tinha caminho lento próprio (CPU 2,7-3,8 s no AOT, 4,7 s
   no JIT); o tempo era E/S. O pacote era extraído ainda cifrado em PFS e cada arquivo era relido e regravado no
@@ -1439,6 +1507,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `BuildTextureSet` e `UniformSet` compilam direto em FullOpts (têm stackalloc, então ficam sem PGO dinâmico); em `Draw`,
   os getters `FetchPassMerge` e `DepthFeedback` fazem um switch de string por chamada; nada disso aparece acima do ruído
   (candidatos baratos anotados em perf_knowledge)
+- [ ] [P3] try/catch em Hle/Kernel (294 sites revistos, branch perf/trycatch-hle): feitos `Rtc.TryCreateDate` (Rtc e Fios
+  sem exceção como fluxo), `nan("0x")` com TryParse, `Utf8.IsValid` na checagem UTF-8 do AppUtil, `TryFromBase64String`
+  no sceNpWebApiUtilityParseNpId, log da falha ao abrir o stream de áudio do host (antes `catch { }`, que escondia
+  também um NullReferenceException) e o parse do sceJson com um só try/finally na entrada em vez de um por valor
+  (o de cada valor não era necessário; medida 0%: 98,96 x 98,97 ms por parse de ~1000 valores). Falta: conferir no
+  firmware (SceProcessmgr) o que `sceKernelLibcMktime` faz com ponteiro de tm inválido e estreitar o `catch { }` dele;
+  um `TryAlloc` no `GuestMemory` para os 9 sites do HLE que tratam falta de memória guest por OutOfMemoryException
 
 ## Android
 
@@ -3787,6 +3862,19 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- [ ] (30/11/2026, falta testar) [P3][M] Crash no código gerado diz se o bloco está "sujo" e cita as
+  últimas linhas do log (feat/crashgen2): o decodificador guarda em cada bloco o tamanho e um hash de 16 bits dos bytes
+  do guest que leu (`Block.GuestCode`, na 4ª palavra da tabela de grânulos); a linha `FATAL native exception ...` de um
+  pc no código gerado ganha `block clean` ou `block dirty (guest code hash 0x.... at compile, 0x.... now: ...)` (os
+  bytes relidos agora pelo MemBase do estado) e, depois do `detail`, `FATAL last log lines before the crash (oldest
+  first):` com as 16 últimas linhas (anel de 64 no `Log`, sem alocar). Autotestes `VITASHARP_DEBUG_NATIVE_CRASH=jit`
+  (clean) e `=jit-dirty`. Testes: `NativeCrashLogTests` (jit, jit-dirty, últimas linhas, anel), `NativeCrashBlockCodeTests`
+  (hash do decodificador = hash da memória em A32/T16/T32/VFP/NEON do Thumb). Linux/Android: o handler copia o hash
+  do bloco e relê os bytes do guest por `process_vm_readv` do próprio pid para o `native-crash.bin`, que ganhou um
+  anel das 64 últimas linhas do log (128 B cada); a linha do próximo início diz `block clean|dirty` e vem seguida de
+  `FATAL previous session's last log lines`. macOS: `block unknown` (em Diagnóstico). Testar: num crash do jogo no
+  código gerado (PC: no mesmo log; celular: no próximo início), o log e o F8 trazem `block clean|dirty` e as últimas
+  linhas antes do crash.
 - [ ] (29/11/2026, falta testar) [P2][M] Crash no código gerado deixa registro no log e na F8, também no Windows
   (feat/crashlog1 e test/sigorder1 para Linux/Android/macOS; fix/crashgen1 para o Windows): no Linux/Android/macOS um
   SIGSEGV/SIGILL/SIGBUS vira a linha `FATAL previous session crashed: ...` no próximo início e a seção "Previous
@@ -3799,6 +3887,24 @@ adiante.
   Windows. Testes: `NativeCrashLogTests` (processo filho que cai no código gerado; o testhost instala o log; o formato).
   Testar: num crash do jogo no código gerado (PC ou celular), o log (PC: na mesma sessão; celular: no próximo início) e o
   report.txt da F8 dizem o bloco do guest e o R15.
+- [ ] (30/11/2026, falta testar) [P3][M] O STALL e a F8 mostram as últimas operações de cada objeto esperado
+  (feat/synchist1; item "O log e a captura F8 dizem a causa de uma trava de cara" de Diagnóstico): depois das linhas
+  `wait`, uma linha `history of <tipo> <nome> <uid>: last ops: ...` por objeto que alguma thread espera (semáforo, event
+  flag, mutex/lwmutex, cond/lwcond, msgpipe) com as 6 últimas operações: tempo antes do despejo, ciclo de guest da
+  thread, thread e o que fez (set/clear com o padrão antes -> depois e quantos acordou, espera e como terminou, mutex
+  entregue a quem, signal de cond sem esperador, bytes do pipe e do buffer). Anel de 40 B × 6 no objeto, gravado sob o
+  lock que a operação já segura, 0 alocação; timeouts repetidos viram uma entrada (`timed out xN`); o despejo espera o
+  lock no máximo 50 ms e senão lê sem ele (`(read without the lock)`). Também rwlock (lock/try-lock/unlock e a quem
+  entregou), simple event e timer (set/pulse, clear, espera, poll, disparo do timer, start/stop, intervalo armado), e a
+  linha `hang cause:` cita entre colchetes a última operação do objeto de cada passo de um `DEADLOCK`/`probable
+  impasse` e, com threads esperando com prazo, a do objeto da primeira espera com prazo. Custo: o carimbo de tempo
+  passou do relógio do guest (~23 ns, lê o total de pausas do GC duas vezes) para o tick do host (`TickCount64`, ~1 ns,
+  degraus de ~16 ms no Windows; a ordem fica no anel e o ciclo de guest dá a posição fina). Testes: `SyncHistoryTests`
+  (um por tipo, inclusive rwlock/simple event/timer, anel que dá a volta, objeto apagado, lock tomado, 0 bytes) e
+  `HangCauseTests` (deadlock, impasse e espera com prazo citando a última operação). Testar: num jogo que trava (PC:
+  `[watchdog] STALL` no last.log; F8: `threads_*.txt` e report.txt), as linhas `history of` dos objetos esperados
+  mostram as últimas operações (quem sinalizou ou apagou o quê por último) e a linha `hang cause:` traz
+  `[last op: ...]` do objeto envolvido.
 - [ ] (29/11/2026, falta testar) [P3][M] O log e a F8 dizem a causa de uma trava numa linha (feat/hangcause1; item
   "O log e a captura F8 dizem a causa de uma trava de cara" de Diagnóstico): o `[watchdog] STALL` do PC, o
   `[session] STALL` do Android (que agora traz também a lista de threads) e os `threads_*.txt` da F8 começam com
@@ -4367,6 +4473,16 @@ adiante.
   lê esses dados na CPU (Croixleur Sigma e Jak and Daxter só desenham com eles). Testar: Croixleur Sigma
   (PCSG00537) na seleção de personagem e nos diálogos, e Jak and Daxter Collection (PCSA00080) nas sombras do chão:
   tudo igual a antes, sem queda de fps (a linha "program stores" no resumo da sessão mostra quanto é devolvido).
+- [ ] (30/11/2026, falta testar) [P2][G] Gravar tudo: estados de vários processos sobem sem os programas, 3ª entrega
+  (feat/rec4): os pids do primeiro processo. O boot de um estado não conferia o pid do primeiro processo: um estado
+  cujo primeiro processo tinha outro pid que o que o boot dá ao primeiro processo (um sistema que criou outros objetos
+  antes dele: o pid é um uid da tabela de objetos) era recusado depois do boot inteiro ("the process ids differ").
+  Agora o primeiro processo toma o pid e o id de aplicativo do estado antes de tudo (log
+  `Boot from a save state: the first process takes the state's ids`), e um estado cujo primeiro processo e lista de
+  processos não batem, ou com outro processo com os ids do primeiro, é recusado com os ids. Testes:
+  `SaveStateFirstProcessIdsTests` (shell com outro pid e um aplicativo; ids que não batem recusados; sessão pelo
+  shell, pelo jogo e estado sem lista de processos mantêm os ids). Testar: o mesmo da 2ª entrega (abrir um
+  jogo pela LiveArea do shell, gravar com F8, rodar o rerun numa pasta sem o jogo): os dois processos sobem e o log não tem "process ids differ".
 - [ ] (29/11/2026, falta testar) [P2][G] Gravar tudo: estados de vários processos sobem sem os programas, 2ª entrega
   (feat/rec3): o estado do appmgr do sistema. A fila de eventos do shell, os lançamentos pedidos por um aplicativo e
   ainda não atendidos pelo shell (`PendingLaunch`: título, pasta, flags, parâmetro, callback), os pedidos de
@@ -4479,6 +4595,24 @@ adiante.
   saem em silêncio (a síntese está no item de codecs). Testes: `AudiodecHleTests.ACelpDecoderTakesTheFramesOfItsBitRate`.
   Testar: um jogo com chat de voz ou que toca voz CELP não falha mais ao criar o decodificador (o log diz "no CELP
   decoder yet").
+- [ ] (30/11/2026, falta testar) [P3][M] Reflexão e LINQ fora do boot e do caminho quente (perf/reflect1; item "Reflexão
+  o mínimo possível" de Desempenho): os NIDs do framework de plugins vinham de reflexão sobre os métodos do módulo
+  (`GetMethods` + `GetCustomAttributes` + LINQ) a cada boot; agora vêm da tabela gerada na compilação. LINQ trocado por
+  laço sem alocação onde roda por quadro ou por chamada HLE: a escolha de quem toca a BGM (cada saída de porta BGM), as
+  buscas do framebuffer compartilhado do shell (por quadro do shell) e o descarte das listas de comandos da GXM (cada
+  `sceGxmEndCommandList`). Testes: `PluginFrameworkTests.OfferedNidsAreTheNidsOfTheHleDeclarations` (tabela = reflexão
+  antiga), `ShellLaunchRequestTests.BgmRoutingAllocatesNothingPerCall`, `SharedFbRegistryTests`,
+  `GxmFlowTests.CommandListsGoAwayWithTheirVdmMemoryOrTheirContext`. Testar: o boot de um jogo e do Sistema do Vita no
+  pacote AOT (abre como antes); com "Ativar Plugins do Kernel" ligado, os plugins carregam; a música do sistema some
+  ao abrir um jogo e volta na tela inicial; um jogo com listas de comandos (Tearaway) desenha como antes.
+- [ ] (30/11/2026, falta testar) [P3][M] Reflexão o mínimo possível, fechado (perf/reflect2; item de Desempenho):
+  o relatório de recursos do Vulkan, feito a cada criação do dispositivo, lia os campos dos structs do Silk.NET por
+  reflexão (`GetFields` + `GetValue` em caixa); agora o `Bool32ReportGenerator` gera a leitura direta de cada campo.
+  A detecção do Mono virou um campo só (`HostRuntime.IsMono`). O resto da reflexão em `src/` ficou justificado no
+  item (backend IL, atributos de versão, enums genéricos). Testes: `ReflectionFreeTablesTests` (tabelas geradas =
+  reflexão antiga, com campos ligados e desligados). Testar: abrir um jogo e o Sistema do Vita no pacote AOT; no log,
+  as linhas "Vulkan 1.0/1.1/1.2/1.3 features missing" saem como antes; o tempo até o 1º quadro não piora; o publish
+  AOT não ganha avisos IL2026/IL3050.
 - [ ] (24/11/2026, falta testar) [P3][M] Início sem o parse do banco de NIDs (feat/alg4-small; item "Reflexão o mínimo
   possível" de Desempenho): o nids.txt (15.183 NIDs) era lido e separado a cada início, o construtor estático mais caro
   do Core (44-46 ms, 10,4 MB). Feito: a tabela é feita na compilação (`NidTableGenerator`) e lida por buscas binárias;

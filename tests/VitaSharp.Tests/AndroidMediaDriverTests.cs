@@ -28,11 +28,13 @@ public sealed class AndroidMediaDriverTests : IDisposable
 
     /// <summary>A device stream that records what it is given; the "device" consumes frames when the test says so, or
     /// by itself when a blocking write finds the buffer full.</summary>
-    private sealed class FakeSink(int rate, int burst, int channels = 2) : IPcmSink
+    internal sealed class FakeSink(int rate, int burst, int channels = 2) : IPcmSink
     {
         public readonly List<short> Data = new();
         public int BufferFrames = int.MaxValue, Starts, Pauses, DisconnectOnWrite = -1, Writes;
         public bool Lost, Disposed;
+        /// <summary>A device whose Start/Pause fail (AAudio requestStart/requestPause returning an error).</summary>
+        public bool FailStartPause;
         /// <summary>A paused device: a blocking write on a full buffer finds no room (nothing drains).</summary>
         public bool Frozen;
         public int XRuns;
@@ -46,8 +48,23 @@ public sealed class AndroidMediaDriverTests : IDisposable
         public long FramesRead => Read;
         public int XRunCount => XRuns;
         public bool Disconnected => Lost;
-        public void Start() => Starts++;
-        public void Pause() => Pauses++;
+        public void Start()
+        {
+            Starts++;
+            if (FailStartPause)
+            {
+                throw new InvalidOperationException("fake device refused to start");
+            }
+        }
+
+        public void Pause()
+        {
+            Pauses++;
+            if (FailStartPause)
+            {
+                throw new InvalidOperationException("fake device refused to pause");
+            }
+        }
         public void Dispose() => Disposed = true;
 
         public int Write(ReadOnlySpan<short> interleaved, long timeoutNanos)
@@ -80,7 +97,7 @@ public sealed class AndroidMediaDriverTests : IDisposable
         public void ConsumeAll() => Read = FramesWritten;
     }
 
-    private static short[] Grain(int frames, short value = 1000) => Enumerable.Repeat(value, frames * 2).ToArray();
+    internal static short[] Grain(int frames, short value = 1000) => Enumerable.Repeat(value, frames * 2).ToArray();
 
     [Theory]
     [InlineData(256, 48000, 48000, 192, 4, 2)]   // a 4 ms burst: one grain per period

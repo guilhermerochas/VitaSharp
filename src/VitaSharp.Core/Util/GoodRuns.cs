@@ -28,11 +28,9 @@ public static class GoodRuns
                 return JsonSerializer.Deserialize(File.ReadAllText(path), GoodRunsJson.Default.DictionaryStringGoodRun) ?? [];
             }
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or IOException)
         {
-        }
-        catch (IOException)
-        {
+            Log.Warn($"good runs: {FilePath(dataRoot)} not read: {e.Message}");
         }
 
         return [];

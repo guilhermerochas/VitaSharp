@@ -139,7 +139,11 @@ public sealed unsafe class ShaderCompiler : IDisposable
                 Interlocked.Increment(ref DiskHits);
                 return cached;
             }
-            catch { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // a cached .spv that cannot be read (being replaced, no access) is compiled again; said once
+                Log.WarnOnce("spv-cache-read", $"[shadercache] cached SPIR-V not readable, compiling again: {e.Message}");
+            }
         }
 
         byte[] src = Encoding.UTF8.GetBytes(glsl);

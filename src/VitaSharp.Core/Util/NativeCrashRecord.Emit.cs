@@ -43,16 +43,24 @@ public static unsafe partial class NativeCrashRecord
     private const int X0 = 0, X1 = 1, X2 = 2, X8 = 8, X9 = 9, X10 = 10, X11 = 11, X12 = 12, X13 = 13, X14 = 14, X15 = 15,
         X16 = 16, X17 = 17, X19 = 19, X20 = 20, X21 = 21, X22 = 22, X23 = 23, X24 = 24;
 
-    private const uint SysGettidArm64 = 178, SysPrctlArm64 = 167, SysRtSigactionArm64 = 134;
-    private const int SysGettidX64 = 186, SysPrctlX64 = 157, SysRtSigactionX64 = 13, PrGetName = 16;
+    private const uint SysGettidArm64 = 178, SysPrctlArm64 = 167, SysRtSigactionArm64 = 134, SysGetpidArm64 = 172,
+        SysProcessVmReadvArm64 = 270;
+    private const int SysGettidX64 = 186, SysPrctlX64 = 157, SysRtSigactionX64 = 13, SysGetpidX64 = 39,
+        SysProcessVmReadvX64 = 310, PrGetName = 16;
+
+    /// <summary>No guest memory read back by the handler (the emitters' memBaseOffset).</summary>
+    public const uint NoMemBase = uint.MaxValue;
 
     /// <summary>
     /// The ARM64 handler (x0 = signal, x1 = siginfo, x2 = ucontext): see the class summary. It keeps x19-x24 (saved)
     /// across the previous handler's call and uses only x0-x17 besides (x18 is the platform register).
     /// <paramref name="linuxSyscalls"/>: the thread id and name (gettid, prctl) and the SIG_DFL reset through the
-    /// kernel; off on macOS (libc's signal resets the action) and in the sandbox tests.
+    /// kernel; off on macOS (libc's signal resets the action) and in the sandbox tests. A block found in the table also
+    /// gives its guest code word (<see cref="OffGuestCode"/>); with <paramref name="memBaseOffset"/> (the state's
+    /// MemBase) and the Linux syscalls, the block's guest bytes are read back into the page by process_vm_readv of the
+    /// process itself (a bad address is an EFAULT, not a second fault), for the next start to say clean or dirty.
     /// </summary>
-    public static byte[] EmitHandlerArm64(SignalFrameLayout layout, ulong page, ulong data, uint r15Offset, uint thumbOffset, bool linuxSyscalls)
+    public static byte[] EmitHandlerArm64(SignalFrameLayout layout, ulong page, ulong data, uint r15Offset, uint thumbOffset, bool linuxSyscalls, uint memBaseOffset = NoMemBase)
     {
         var a = new Arm64Assembler();
         int pending = a.NewLabel(), lookup = a.NewLabel(), entryLoop = a.NewLabel(), next = a.NewLabel(), chain = a.NewLabel();
@@ -93,6 +101,8 @@ public static unsafe partial class NativeCrashRecord
         a.MovImm(X10, uint.MaxValue);
         a.Str(X10, X22, OffBlockKey);
         a.Str(X10, X22, OffBlockOffset);
+        a.Str(ZR, X22, OffGuestCode);
+        a.Str(ZR, X22, OffGuestCodeRead);
         if (linuxSyscalls)
         {
             a.MovImm(X8, SysGettidArm64);
@@ -145,6 +155,42 @@ public static unsafe partial class NativeCrashRecord
         a.Ldr(X12, X16, 8);
         a.Str(X12, X22, OffBlockKey);
         a.Str(X10, X22, OffBlockOffset);
+        a.Ldr(X13, X16, 12);
+        a.Str(X13, X22, OffGuestCode);
+        if (linuxSyscalls && memBaseOffset != NoMemBase)
+        {
+            // x13 = its length, x11 = MemBase + the block's guest address
+            a.Uxth(X13, X13);
+            a.Cbz(X13, chain);
+            a.CmpImm(X13, GuestBytesMax);
+            a.BCond(Cond.HI, chain);
+            a.LdrX(X11, X22, OffStatePointer);
+            a.Cbz(X11, chain, x: true);
+            a.TstImm(X11, 7, x: true);
+            a.BCond(Cond.NE, chain);
+            a.LdrX(X11, X11, (int)memBaseOffset);
+            a.Cbz(X11, chain, x: true);
+            a.AndImm(X12, X12, 0xFFFFFFFE);
+            a.Add(X11, X11, X12, x: true);
+            a.StrX(X11, X22, OffIovRemote);
+            a.StrX(X13, X22, OffIovRemote + 8);
+            a.AddImm(X10, X22, OffGuestBytes, x: true);
+            a.StrX(X10, X22, OffIovLocal);
+            a.StrX(X13, X22, OffIovLocal + 8);
+            a.MovImm(X8, SysGetpidArm64);
+            a.Emit(0xD4000001);                     // svc #0: x0 = the pid
+            a.AddImm(X1, X22, OffIovLocal, x: true);
+            a.MovImm(X2, 1);
+            a.AddImm(X3, X22, OffIovRemote, x: true);
+            a.MovImm(X4, 1);
+            a.MovImm(X5, 0);
+            a.MovImm(X8, SysProcessVmReadvArm64);
+            a.Emit(0xD4000001);                     // x0 = the bytes read, or -errno
+            a.CmpImm(X0, 0, x: true);
+            a.BCond(Cond.LE, chain);
+            a.Str(X0, X22, OffGuestCodeRead);
+        }
+
         a.B(chain);
         a.Bind(next);
         a.SubImm(X17, X17, 1, x: true);
@@ -208,13 +254,13 @@ public static unsafe partial class NativeCrashRecord
         return a.Finish();
     }
 
-    private const int X3 = 3;
+    private const int X3 = 3, X4 = 4, X5 = 5;
 
     /// <summary>
     /// The x86-64 handler (System V: edi = signal, rsi = siginfo, rdx = ucontext), the same logic as
     /// <see cref="EmitHandlerArm64"/>: rbx, rbp and r12-r15 are kept across the previous handler's call.
     /// </summary>
-    public static byte[] EmitHandlerX64(ulong rip, SignalFrameLayout layout, ulong page, ulong data, uint r15Offset, uint thumbOffset, bool linuxSyscalls)
+    public static byte[] EmitHandlerX64(ulong rip, SignalFrameLayout layout, ulong page, ulong data, uint r15Offset, uint thumbOffset, bool linuxSyscalls, uint memBaseOffset = NoMemBase)
     {
         var a = new Assembler(64);
         Label pending = a.CreateLabel(), lookup = a.CreateLabel(), entryLoop = a.CreateLabel(), next = a.CreateLabel();
@@ -257,6 +303,8 @@ public static unsafe partial class NativeCrashRecord
         a.mov(__dword_ptr[r14 + OffInArena], 0);
         a.mov(__dword_ptr[r14 + OffBlockKey], -1);
         a.mov(__dword_ptr[r14 + OffBlockOffset], -1);
+        a.mov(__dword_ptr[r14 + OffGuestCode], 0);
+        a.mov(__dword_ptr[r14 + OffGuestCodeRead], 0);
         if (linuxSyscalls)
         {
             a.mov(eax, SysGettidX64);
@@ -309,6 +357,46 @@ public static unsafe partial class NativeCrashRecord
         a.mov(edx, __dword_ptr[r9 + 8]);
         a.mov(__dword_ptr[r14 + OffBlockKey], edx);
         a.mov(__dword_ptr[r14 + OffBlockOffset], ecx);
+        a.mov(esi, __dword_ptr[r9 + 12]);
+        a.mov(__dword_ptr[r14 + OffGuestCode], esi);
+        if (linuxSyscalls && memBaseOffset != NoMemBase)
+        {
+            // esi = its length, rdi = MemBase + the block's guest address
+            a.movzx(esi, si);
+            a.test(esi, esi);
+            a.jz(chain);
+            a.cmp(esi, GuestBytesMax);
+            a.ja(chain);
+            a.mov(rdi, __qword_ptr[r14 + OffStatePointer]);
+            a.test(rdi, rdi);
+            a.jz(chain);
+            a.test(dil, 7);
+            a.jnz(chain);
+            a.mov(rdi, __qword_ptr[rdi + (int)memBaseOffset]);
+            a.test(rdi, rdi);
+            a.jz(chain);
+            a.and(edx, -2);
+            a.add(rdi, rdx);
+            a.mov(__qword_ptr[r14 + OffIovRemote], rdi);
+            a.mov(__qword_ptr[r14 + OffIovRemote + 8], rsi);
+            a.lea(rdi, __qword_ptr[r14 + OffGuestBytes]);
+            a.mov(__qword_ptr[r14 + OffIovLocal], rdi);
+            a.mov(__qword_ptr[r14 + OffIovLocal + 8], rsi);
+            a.mov(eax, SysGetpidX64);
+            a.syscall();
+            a.mov(edi, eax);
+            a.lea(rsi, __qword_ptr[r14 + OffIovLocal]);
+            a.mov(edx, 1);
+            a.lea(r10, __qword_ptr[r14 + OffIovRemote]);
+            a.mov(r8d, 1);
+            a.xor(r9d, r9d);
+            a.mov(eax, SysProcessVmReadvX64);
+            a.syscall();                            // rax = the bytes read, or -errno
+            a.test(rax, rax);
+            a.jle(chain);
+            a.mov(__dword_ptr[r14 + OffGuestCodeRead], eax);
+        }
+
         a.jmp(chain);
         a.Label(ref next);
         a.dec(r10d);
@@ -394,14 +482,38 @@ public static unsafe partial class NativeCrashRecord
         return (r15, thumb);
     }
 
+    /// <summary>The self-tests' guest block (thumb), in both crash logs.</summary>
+    internal const uint SelfTestBlock = 0x81000100;
+
+    /// <summary>
+    /// The self-tests' guest code of <see cref="SelfTestBlock"/> (movs r0, #1; mov.w r1, #0; bx lr) in memory of its
+    /// own (<paramref name="guestCode"/>), and its guest code word as the decoder hashes it (its halfwords): the state's MemBase is set so that the
+    /// block's guest address lands on it.
+    /// </summary>
+    internal static uint SelfTestGuestCode(out byte* guestCode)
+    {
+        ReadOnlySpan<ushort> halfwords = [0x2001, 0xF04F, 0x0100, 0x4770];
+        guestCode = (byte*)NativeMemory.AllocZeroed(16);
+        uint hash = GuestHashSeed;
+        for (int i = 0; i < halfwords.Length; i++)
+        {
+            ((ushort*)guestCode)[i] = halfwords[i];
+            hash = HashHalfword(hash, halfwords[i]);
+        }
+
+        return PackGuestCode(hash, halfwords.Length * 2);
+    }
+
     /// <summary>
     /// Developer self-test (<see cref="EnvVars.DebugNativeCrash"/>=jit, Linux/Android/macOS): a page of code standing in
     /// for the code arena, with one registered block (guest 0x81000100 thumb), is entered with a state whose R15 is
-    /// 0x81000120 and loads from 0xDEA0 (SIGSEGV) on a thread named "crash self-test". The next start logs the record.
+    /// 0x81000120 and loads from 0xDEA0 (SIGSEGV) on a thread named "crash self-test". The next start logs the record,
+    /// "block clean" (Linux/Android; macOS "block unknown") and the self-test's last log line; =jit-dirty rewrites a byte
+    /// of the block's guest code first (<see cref="SelfTestGuestCode"/>), and the record says "block dirty".
     /// </summary>
     public static void CrashForTest(string kind)
     {
-        if (kind != "jit" || !Installed)
+        if (kind is not ("jit" or "jit-dirty") || !Installed)
         {
             return;
         }
@@ -443,10 +555,19 @@ public static unsafe partial class NativeCrashRecord
         }
 
         SetCodeArena((ulong)code, PageBytes);
-        RegisterBlock(0, 64, 0x81000100, thumb: true);
+        uint guestCodeWord = SelfTestGuestCode(out byte* guestCode);
+        RegisterBlock(0, 64, SelfTestBlock, thumb: true, guestCodeWord);
         CpuState* state = CpuState.Allocate();
+        state->MemBase = guestCode - SelfTestBlock;
         state->R[15] = 0x81000120;
         state->Thumb = 1;
+        if (kind == "jit-dirty")
+        {
+            // the guest rewrites its code (movs r0, #1 becomes movs r0, #2) and nothing invalidates the block
+            guestCode[0] = 0x02;
+        }
+
+        Log.Info($"{EnvVars.DebugNativeCrash}=jit: the last line before the crash (the report quotes it)");
         var thread = new Thread(() => ((delegate* unmanaged<CpuState*, void>)code)(state))
         {
             Name = "crash self-test",

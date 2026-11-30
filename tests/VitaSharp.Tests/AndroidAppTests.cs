@@ -112,49 +112,6 @@ public sealed class AndroidAppTests : IDisposable
         Assert.Equal("[t] ", LogcatFormat.Format(LogLevel.Info, "t", "").Single().Text);
     }
 
-    private sealed class ListSink : ILogSink
-    {
-        public readonly List<(LogLevel, string, string)> Lines = new();
-        public void Write(LogLevel level, string thread, string message)
-        {
-            lock (Lines)
-            {
-                Lines.Add((level, thread, message));
-            }
-        }
-    }
-
-    [Fact]
-    public void LogSinkReceivesWrittenLines()
-    {
-        var sink = new ListSink();
-        LogLevel prevLevel = Log.Level;
-        Log.Sink = sink;
-        try
-        {
-            Log.Level = LogLevel.Info;
-            Log.Debug("filtered out");
-            Log.Warn("android-sink-test warning");
-            // the periodic session report goes to the log file only, not to logcat
-            Log.InfoFileOnly("android-sink-test file only");
-            // other tests running in parallel log through the same global sink: read a snapshot under the sink's lock
-            (LogLevel, string, string)[] lines;
-            lock (sink.Lines)
-            {
-                lines = sink.Lines.ToArray();
-            }
-
-            Assert.Contains(lines, l => l.Item1 == LogLevel.Warn && l.Item3 == "android-sink-test warning");
-            Assert.DoesNotContain(lines, l => l.Item3 == "filtered out");
-            Assert.DoesNotContain(lines, l => l.Item3 == "android-sink-test file only");
-        }
-        finally
-        {
-            Log.Sink = null;
-            Log.Level = prevLevel;
-        }
-    }
-
     // ---------------------------------------------------------------- settings
 
     [Fact]

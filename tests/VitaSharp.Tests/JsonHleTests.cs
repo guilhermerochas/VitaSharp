@@ -61,6 +61,61 @@ public sealed unsafe class JsonHleTests(GuestMemoryFixture fixture, ITestOutputH
         });
     }
 
+    /// <summary>A guest fault at any allocation of a nested parse (numbers, reals, overflow, arrays in objects) leaves
+    /// the library's stack mark as it was before the call: the levels below the parse entry have no finally of
+    /// their own, the entry restores it. A parse after the faults still gives the same tree.</summary>
+    [Fact]
+    public void Hle_GuestFaultInANestedParseRestoresTheStackMark()
+    {
+        const string Doc = "{\"a\":[1,-2,{\"b\":[2.5,1e3,{\"c\":[18446744073709551616,-9223372036854775808]}]}],\"d\":\"x\"}";
+        using var harness = new JsonHarness(fixture, null);
+        harness.Run(useLle: false, d =>
+        {
+            d.Init();
+            uint before = Json.StackMark;
+            int faults = 0;
+            for (int n = 0; n < 40; n++)
+            {
+                uint v = d.NewValue();
+                harness.FaultAfter = n;
+                Exception? fault = Record.Exception(() => d.Parse(v, Doc));
+                harness.FaultAfter = -1;
+                Assert.Equal(before, Json.StackMark);
+                if (fault == null)
+                {
+                    break;
+                }
+
+                Assert.IsType<GuestFaultException>(fault);
+                faults++;
+            }
+
+            Assert.True(faults > 10, $"only {faults} allocations faulted: the document is not nested enough");
+        });
+    }
+
+    /// <summary>The parse contract the stack-mark change must keep: numbers (integer, negative, real, exponent,
+    /// overflow to real), nesting and invalid text, serialized back.</summary>
+    [Fact]
+    public void Hle_ParseContractKeepsNumbersNestingAndErrors()
+    {
+        using var harness = new JsonHarness(fixture, null);
+        harness.Run(useLle: false, d =>
+        {
+            d.Init();
+            uint before = Json.StackMark;
+            uint v = d.NewValue();
+            Assert.Equal(0, (int)d.Parse(v, "[0,-1,18446744073709551615,18446744073709551616,-9223372036854775808,2.5,1e3,{\"k\":[[],{}]}]"));
+            string serialized = Encoding.Latin1.GetString(d.Serialize(v));
+            // the overflowing integers go through the module's strtod as reals (as in the firmware module)
+            Assert.Equal("[0,-1,18446744073709551615,18446744073709551616,-9223372036854777856,2.500000,1000,{\"k\":[[],{}]}]", serialized);
+            Assert.Equal(Json.ERROR_PARSE_INVALID_CHAR, (int)d.Parse(v, "[1,{\"a\":[2,]}]"));
+            Assert.Equal(Json.ERROR_PARSE_INVALID_CHAR, (int)d.Parse(v, "{\"a\":"));
+            Assert.Equal(before, Json.StackMark);
+            d.DestroyValue(v);
+        });
+    }
+
     // ------------------------------------------------------------------ differential (firmware module)
 
     public static IEnumerable<object[]> Scenarios => JsonScenarios.All.Keys.Select(k => new object[] { k });
@@ -953,6 +1008,12 @@ internal sealed unsafe class JsonHarness : IDisposable
     private int _failAt = -1;
     /// <summary>Makes the allocator fail from the n-th next allocation on (-1: never).</summary>
     public int FailAfter { set => _failAt = value < 0 ? -1 : _allocCount + value; }
+
+    private int _faultAt = -1;
+
+    /// <summary>Makes the n-th next allocation raise a guest fault (the allocator's code touching bad memory), -1:
+    /// never. The fault leaves the HLE call by an exception, as a data abort in guest code does.</summary>
+    public int FaultAfter { set => _faultAt = value < 0 ? -1 : _allocCount + value; }
     public uint NullAnswer;
     public int SerializeFlushes = -1;
     public byte[] ReaderText = [];
@@ -1060,6 +1121,12 @@ internal sealed unsafe class JsonHarness : IDisposable
     private uint Allocate(uint size, uint user)
     {
         int n = _allocCount++;
+        if (_faultAt >= 0 && n == _faultAt)
+        {
+            _faultAt = -1;
+            throw new GuestFaultException($"json test: guest fault in allocation {n}");
+        }
+
         if (_failAt >= 0 && n >= _failAt)
         {
             Current!.Allocator.Add($"A {size} u={user:X} -> fail");
@@ -1189,6 +1256,7 @@ internal sealed unsafe class JsonHarness : IDisposable
         _allocCount = 0;
         _sizes.Clear();
         _failAt = -1;
+        _faultAt = -1;
         SerializeFlushes = -1;
         NullAnswer = 0;
         _fatal = null;

@@ -21,7 +21,7 @@ public static class RuntimeReport
     public static bool DynamicCodeCompiled => RuntimeFeature.IsDynamicCodeCompiled;
 
     /// <summary>Mono (the default .NET for Android runtime) or CoreCLR.</summary>
-    public static bool IsMono => Type.GetType("Mono.RuntimeStructs") != null;
+    public static bool IsMono => VitaSharp.Core.Util.HostRuntime.IsMono;
 
     /// <summary>Native AOT: no JIT, so no dynamic code (Mono and CoreCLR always have it here).</summary>
     public static bool IsNativeAot => !IsMono && !RuntimeFeature.IsDynamicCodeSupported;

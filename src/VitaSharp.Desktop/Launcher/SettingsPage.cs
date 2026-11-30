@@ -473,14 +473,7 @@ public sealed class SettingsPage : UserControl
             _k.Row("camera", S.PreRoll, S.PreRollDetail, _k.Switch(_settings.CapturePreRoll, v => Set(() => _settings.CapturePreRoll = v))),
             _k.Row("layers", S.KernelPlugins, S.KernelPluginsDetail, _k.Switch(_settings.KernelPlugins, v => Set(() => _settings.KernelPlugins = v))),
             _k.Row("hdd", S.DataFolder, DataFolderDetail(), _k.HStack(8,
-                _k.Secondary(S.Open, null, () =>
-                {
-                    try
-                    {
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Program.DataRoot) { UseShellExecute = true });
-                    }
-                    catch (Exception) { }
-                }, 36),
+                _k.Secondary(S.Open, null, () => ShellOpen.Open(Program.DataRoot, "the data folder"), 36),
                 _k.Secondary(S.DataFolderChangeButton, null, () => ChangeDataFolder?.Invoke(), 36)))));
         s.Children.Add(_k.GroupTitle(S.Shortcuts));
         s.Children.Add(_k.Card(_k.Wrap(S.ShortcutsText, 13, static p => p.TextSoft), 18, new Thickness(18, 14)));

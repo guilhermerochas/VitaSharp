@@ -53,6 +53,84 @@ public sealed class ScriptedPadTests
         }
     }
 
+    /// <summary>A bad live file (a number out of range, a step without its arguments) is refused with the reason in the
+    /// log and the pad keeps working: an OverflowException from int.Parse used to leave PollLive and reach the game's
+    /// pad read (the guest thread that polls the controller).</summary>
+    [Theory]
+    [InlineData("savestate@0:99999999999")]
+    [InlineData("lstick@0:x:1")]
+    [InlineData("cross@zero")]
+    [InlineData("jump@0")]
+    [InlineData("cross")]
+    public void ABadLiveFileIsRefusedWithItsReasonAndThePadKeepsWorking(string text)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "vitasharp-scriptedpad-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string live = Path.Combine(folder, "input_live");
+            File.WriteAllText(live, text + Environment.NewLine);
+            var pad = new ScriptedPad("") { LivePath = live };
+            ControllerState state = pad.Apply(default(ControllerState));
+            Assert.Equal(default(ControllerState).Buttons, state.Buttons);
+            Assert.False(File.Exists(live));
+            Assert.NotNull(pad.LastLiveError);
+            Assert.Contains(text, pad.LastLiveError);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    /// <summary>A good live file after a refused one is still taken, and an empty one is no error.</summary>
+    [Fact]
+    public void AGoodOrEmptyLiveFileIsNoError()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "vitasharp-scriptedpad-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string live = Path.Combine(folder, "input_live");
+            File.WriteAllText(live, "");
+            var pad = new ScriptedPad("") { LivePath = live };
+            pad.Apply(default(ControllerState));
+            Assert.Null(pad.LastLiveError);
+            Assert.False(File.Exists(live));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    /// <summary>The start script reports every bad step as a FormatException (the app shows it), also a number out of
+    /// range (it was an OverflowException).</summary>
+    [Theory]
+    [InlineData("savestate@0:99999999999")]
+    [InlineData("loadstate@0:-99999999999")]
+    [InlineData("cross@1,5")]
+    [InlineData("tap@0:0.5")]
+    [InlineData("cross@")]
+    [InlineData("cross@1:")]
+    public void ABadScriptIsAFormatException(string script)
+    {
+        Assert.Throws<FormatException>(() => new ScriptedPad(script));
+    }
+
+    /// <summary>The numbers keep the invariant syntax the scripts use (exponent, sign).</summary>
+    [Fact]
+    public void ScriptNumbersKeepTheInvariantSyntax()
+    {
+        var pad = new ScriptedPad("cross@0:1e3,circle@-0.5:2,loadstate@0:+7");
+        int slot = 0;
+        pad.StateRequested += (_, requested) => slot = requested;
+        ControllerState state = pad.Apply(default(ControllerState));
+        Assert.Equal(2, pad.Count);
+        Assert.Equal(7, slot);
+        Assert.True((state.Buttons & VitaButtons.Cross) != 0);
+    }
+
     /// <summary>Every thread starts polling at the same moment (a barrier), like guest threads reading the pad.</summary>
     private static void PollFromManyThreads(ScriptedPad pad)
     {

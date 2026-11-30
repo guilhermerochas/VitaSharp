@@ -192,7 +192,7 @@ public sealed partial class UsseTranslator
         uint op1 = i['o'];
         if (op1 != 1 && op1 != 2)
         {
-            Warnings.Add($"vldst op {op1}");
+            Unsupported($"vldst op {op1}");
             return;
         }
         bool isStore = op1 == 2;

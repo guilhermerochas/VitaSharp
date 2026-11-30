@@ -566,7 +566,7 @@ public sealed partial class Voice : HleModule
                         if (!o.StreamTried)
                         {
                             o.StreamTried = true;
-                            try { o.Stream = Emu?.Host.Audio?.OpenStream(16000, 1, TickSamples); } catch { o.Stream = null; }
+                            o.Stream = Audio.OpenHostStream(Emu?.Host.Audio, 16000, 1, TickSamples, "SceVoice output device");
                         }
                         // never block the guest: drop the tick when the host queue already holds ~100 ms
                         if (any && o.Stream is { } st && st.PendingSamples < 1600)

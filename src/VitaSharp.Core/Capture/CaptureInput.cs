@@ -312,9 +312,12 @@ public sealed class InputPlayback : IInputBackend, IMotionSource, IRandomHook, I
     /// <summary>Guest time of the last recorded event (the re-run's natural end).</summary>
     public long LastUs { get; private set; }
     public int Events { get; private set; }
+    /// <summary>Event lines that could not be read (damaged numbers or fields) and were left out.</summary>
+    public int Skipped { get; private set; }
 
     public InputPlayback(IEnumerable<InputEvent> events)
     {
+        string? firstSkipped = null;
         foreach (InputEvent inputEvent in events.OrderBy(e => e.GuestUs))
         {
             string[] p = inputEvent.Data.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -382,7 +385,18 @@ public sealed class InputPlayback : IInputBackend, IMotionSource, IRandomHook, I
                 Events++;
                 LastUs = Math.Max(LastUs, inputEvent.GuestUs);
             }
-            catch (FormatException) { }
+            catch (Exception e) when (e is FormatException or OverflowException or IndexOutOfRangeException)
+            {
+                // a damaged line (a number that does not parse or overflows its field, a touch without x:y) is
+                // skipped, never the whole re-run; how many is in the log (F8 report) instead of vanishing
+                Skipped++;
+                firstSkipped ??= $"{inputEvent.Kind} '{inputEvent.Data}' ({e.GetType().Name})";
+            }
+        }
+
+        if (Skipped > 0)
+        {
+            Log.Warn($"[capture] input: {Skipped} malformed event line(s) skipped, first: {firstSkipped}");
         }
 
         // several guest threads may read one port: the read numbers are what orders the changes

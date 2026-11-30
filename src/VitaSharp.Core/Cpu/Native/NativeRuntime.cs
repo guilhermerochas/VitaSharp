@@ -198,7 +198,7 @@ public sealed unsafe partial class NativeRuntime
     /// (<see cref="Arm64Emitter.EmitDispatchEntry"/>); 0 elsewhere.</summary>
     public readonly nint ResumeEntry;
 
-    private static readonly bool s_skipGcTransition = Type.GetType("Mono.RuntimeStructs") != null
+    private static readonly bool s_skipGcTransition = HostRuntime.IsMono
         && Environment.GetEnvironmentVariable(EnvVars.NativeGcTransition) is not ("on" or "1");
     private readonly delegate* unmanaged[SuppressGCTransition]<CpuState*, nint, void> _enterFast;
 
@@ -534,7 +534,8 @@ public sealed unsafe partial class NativeRuntime
         lock (_blocks)
         {
             _blocks[entry] = (size, b);
-            Util.NativeCrashRecord.RegisterBlock((ulong)entry - (ulong)Code.ExecBase, size, b.Start, b.Thumb);
+            // with the hash of the guest bytes the block was decoded from: a crash in its code says whether they changed
+            Util.NativeCrashRecord.RegisterBlock((ulong)entry - (ulong)Code.ExecBase, size, b.Start, b.Thumb, b.GuestCode);
         }
     }
 

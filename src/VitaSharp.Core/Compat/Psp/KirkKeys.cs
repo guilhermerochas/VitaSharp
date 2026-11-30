@@ -114,13 +114,10 @@ public sealed class KirkKeys
                 continue;
             }
 
-            try
+            // not a key (a non-hex digit): skipped
+            if (Util.HexText.TryDecode(hex, out byte[] key))
             {
-                _keys[name] = Convert.FromHexString(hex);
-            }
-            catch (FormatException)
-            {
-                // not a key: skipped
+                _keys[name] = key;
             }
         }
     }

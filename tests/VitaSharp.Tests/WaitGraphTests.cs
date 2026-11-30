@@ -147,7 +147,8 @@ public sealed class WaitGraphTests(GuestMemoryFixture fixture) : IDisposable
             Assert.True(polled.Wait(TimeSpan.FromSeconds(30)));
             Until(() => mixer.Thread.Status == ThreadStatus.Waiting && mixer.Thread.CurrentWaitSync is Semaphore, "the mixer's wait");
 
-            string line = Assert.Single(Graph(), l => l.StartsWith($"wait {N(mixer)}", StringComparison.Ordinal));
+            Assert.Single(Graph(), l => l.StartsWith($"wait {N(mixer)} -> sema 'wg-stale'", StringComparison.Ordinal));
+            string line = Assert.Single(Graph(), l => l.StartsWith($"history of semaphore wg-stale 0x{sema:X}: last ops:", StringComparison.Ordinal));
             string mainUid = $"0x{main.Uid:X}";
             string mixerUid = $"0x{mixer.Thread.Uid:X}";
             int signal = line.IndexOf($"signal by {mainUid} found no waiter (count 1)", StringComparison.Ordinal);

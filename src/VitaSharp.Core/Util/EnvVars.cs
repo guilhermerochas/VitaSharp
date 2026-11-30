@@ -11,7 +11,8 @@ public static class EnvVars
     /// <summary>Developer self-test of the native crash log (Util/NativeCrashLog.cs, Windows x64): =heap ends the
     /// desktop front-end with native heap corruption (0xC0000374) right after the log opens, =access with an access
     /// violation in native code (0xC0000005) after a caught managed null reference, =jit with one in a page standing in for
-    /// the generated code (the line names the guest block and R15); Linux/Android/macOS (Util/NativeCrashRecord.cs):
+    /// the generated code (the line names the guest block and R15, "block clean"), =jit-dirty the same after rewriting a
+    /// byte of the block's guest code without invalidating it ("block dirty"); Linux/Android/macOS (Util/NativeCrashRecord.cs):
     /// =jit ends it with a SIGSEGV in a page standing in for the generated code, whose record the next start logs.</summary>
     public const string DebugNativeCrash = "VITASHARP_DEBUG_NATIVE_CRASH";
 

@@ -111,9 +111,22 @@ public sealed unsafe partial class VulkanRenderer
     internal long InspectBudgetTicks { get; set; } = (long)(InspectBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000);
     private const int MaxInspectedContents = 1 << 14;
     private HashSet<ulong>? _inspected; // sized once, on the first inspection: a video never grows it
-    private readonly System.Collections.Concurrent.ConcurrentQueue<(GxmTextureDesc D, TexFormatInfo Info, uint W, uint H, ulong Hash, uint Addr, int Len)> _inspectQueue = new();
+    private const int InspectQueueCapacity = 4096;
+
+    /// <summary>An upload whose inspection went to the background worker.</summary>
+    private readonly record struct InspectRequest(GxmTextureDesc D, TexFormatInfo Info, uint W, uint H, ulong Hash, uint Addr, int Len);
+
+    // The deferred inspections: a fixed ring made with the worker, so queueing one allocates nothing on the GPU worker
+    // however far behind the background worker is. A ConcurrentQueue allocated a new, larger segment whenever more than
+    // 32 were pending (4864 bytes for the 33rd), which a BelowNormal worker on a loaded machine reached.
+    private InspectRequest[]? _inspectRing;
+    private int _inspectRingHead, _inspectRingCount;
+    private readonly object _inspectRingLock = new();
     private readonly SemaphoreSlim _inspectSignal = new(0);
     private Thread? _inspectWorker;
+    /// <summary>Tests: while set and not signalled, the background worker takes no queued inspection (a worker that
+    /// falls behind, as a BelowNormal thread does on a loaded machine).</summary>
+    internal ManualResetEventSlim? HoldInspectWorkerForTests { get; set; }
     private long _inspectTicks, _inspectFrameTicks, _inspectFrame = -1;
     private long _inspectDone, _inspectDuplicate, _inspectDeferred, _inspectStale, _inspectBackground;
 
@@ -142,11 +155,13 @@ public sealed unsafe partial class VulkanRenderer
         {
             _inspectDeferred++;
             // palette textures hash their palette too; only the texel data can be re-checked on the worker
-            if (requeue && _inspectQueue.Count < 4096)
+            if (requeue)
             {
-                _inspectQueue.Enqueue((gxmTextureDesc, info, w, h, hash, addr, len));
                 _inspectWorker ??= StartInspectWorker();
-                _inspectSignal.Release();
+                if (TryQueueInspection(new InspectRequest(gxmTextureDesc, info, w, h, hash, addr, len)))
+                {
+                    _inspectSignal.Release();
+                }
             }
             return;
         }
@@ -158,16 +173,66 @@ public sealed unsafe partial class VulkanRenderer
         _inspectDone++;
     }
 
+    /// <summary>Queues a deferred inspection; false (dropped) when <see cref="InspectQueueCapacity"/> are already
+    /// pending.</summary>
+    private bool TryQueueInspection(in InspectRequest request)
+    {
+        lock (_inspectRingLock)
+        {
+            InspectRequest[] ring = _inspectRing!;
+            if (_inspectRingCount == ring.Length)
+            {
+                return false;
+            }
+
+            ring[(_inspectRingHead + _inspectRingCount) % ring.Length] = request;
+            _inspectRingCount++;
+            return true;
+        }
+    }
+
+    private bool TryTakeInspection(out InspectRequest request)
+    {
+        lock (_inspectRingLock)
+        {
+            if (_inspectRingCount == 0)
+            {
+                request = default;
+                return false;
+            }
+
+            InspectRequest[] ring = _inspectRing!;
+            request = ring[_inspectRingHead];
+            _inspectRingHead = (_inspectRingHead + 1) % ring.Length;
+            _inspectRingCount--;
+            return true;
+        }
+    }
+
+    /// <summary>Deferred inspections the background worker has not taken yet.</summary>
+    private int InspectionsQueued
+    {
+        get
+        {
+            lock (_inspectRingLock)
+            {
+                return _inspectRingCount;
+            }
+        }
+    }
+
     /// <summary>Inspects deferred uploads off the GPU thread. The guest may rewrite a texture meanwhile, so its data is
     /// hashed before and after the decode and the result is dropped if it changed.</summary>
     private Thread StartInspectWorker()
     {
+        _inspectRing = new InspectRequest[InspectQueueCapacity];
         var t = new Thread(() =>
         {
             while (true)
             {
                 _inspectSignal.Wait();
-                if (!_inspectQueue.TryDequeue(out (GxmTextureDesc D, TexFormatInfo Info, uint W, uint H, ulong Hash, uint Addr, int Len) q))
+                HoldInspectWorkerForTests?.Wait();
+                if (!TryTakeInspection(out InspectRequest q))
                 {
                     continue;
                 }

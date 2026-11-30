@@ -138,7 +138,7 @@ public sealed partial class UsseTranslator
         (VOp op, DataType dt, bool isSub) = DecodeTest(i['l'], i['u'], i['a']);
         if (op == VOp.Invalid)
         {
-            Warnings.Add($"vtst op {i['l']}:{i['u']}");
+            Unsupported($"vtst op {i['l']}:{i['u']}");
             return;
         }
         uint chan = i['h'];
@@ -182,7 +182,7 @@ public sealed partial class UsseTranslator
         (VOp op, DataType dt, bool isSub) = DecodeTest(i['l'], i['g'], i['e']);
         if (op == VOp.Invalid)
         {
-            Warnings.Add("vtstmsk op");
+            Unsupported("vtstmsk op");
             return;
         }
         uint maskType = i['a'];
@@ -255,7 +255,7 @@ public sealed partial class UsseTranslator
         };
         if (op == VOp.Invalid)
         {
-            Warnings.Add($"vbw op1 {op1}");
+            Unsupported($"vbw op1 {op1}");
             return;
         }
         Operand src1 = DecodeSrc12(1, i['m'], i['f'], i.Bit('c'), false, 7);

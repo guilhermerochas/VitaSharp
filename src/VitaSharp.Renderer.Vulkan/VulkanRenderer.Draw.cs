@@ -471,7 +471,11 @@ public sealed unsafe partial class VulkanRenderer
             File.WriteAllText(Path.Combine(dir, $"{program.Hash:x16}.{(program.IsVertex ? "vert" : "frag")}"), text);
             File.WriteAllBytes(Path.Combine(dir, $"{program.Hash:x16}.gxp"), program.Data);
         }
-        catch { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // the failed shader's files are a diagnostic: the draw goes on without them, the log says why they are missing
+            Log.WarnOnce("shader-dump-failed", $"[gpu] failed shader {program.Hash:x16} not written: {e.Message}");
+        }
     }
 
     /// <summary>

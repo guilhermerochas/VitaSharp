@@ -38,15 +38,14 @@ public static class TitlePatches
                 Log.Warn($"patch {file}: bad line '{raw}'");
                 continue;
             }
-            try
-            {
-                uint addr = Convert.ToUInt32(parts[0], 16), value = Convert.ToUInt32(parts[1], 16);
-                Write(addr, value, parts[1].Trim().Length <= 4 ? 2 : 4, Path.GetFileName(file));
-            }
-            catch (FormatException)
+            // a bad number (not hex, more than 8 digits, empty) is a bad line, never an exception out of the loader
+            if (!HexText.TryParseUInt32(parts[0], out uint addr) || !HexText.TryParseUInt32(parts[1], out uint value))
             {
                 Log.Warn($"patch {file}: bad line '{raw}'");
+                continue;
             }
+
+            Write(addr, value, parts[1].Trim().Length <= 4 ? 2 : 4, Path.GetFileName(file));
         }
     }
 

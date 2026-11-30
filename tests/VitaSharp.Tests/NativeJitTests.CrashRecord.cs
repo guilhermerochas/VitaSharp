@@ -55,7 +55,7 @@ public sealed unsafe partial class NativeJitTests
         using var rig = new CrashRecordRig();
         ulong arenaLo = (ulong)code.ExecBase;
         NativeCrashRecord.PrepareDataForTests(rig.Data, arenaLo, arenaLo + ExecutableMemory.ReserveSize, rig.Table, Arm64Sandbox.FakeStub);
-        NativeCrashRecord.WriteEntries(rig.Table, rig.TableEntries, 0x1F80, 0x1A0, 0x81001234 | 1);
+        NativeCrashRecord.WriteEntries(rig.Table, rig.TableEntries, 0x1F80, 0x1A0, 0x81001234 | 1, 0xBEEF0040);
         (uint r15, uint thumb) = NativeCrashRecord.StateOffsets();
         SignalFrameLayout layout = SignalFrameLayout.LinuxArm64;
         byte* handler = code.Place(_ => NativeCrashRecord.EmitHandlerArm64(layout, (ulong)rig.Page, (ulong)rig.Data, r15, thumb, linuxSyscalls: false));
@@ -96,6 +96,8 @@ public sealed unsafe partial class NativeJitTests
         Assert.Equal(0x1F80u, record.BlockOffset);
         Assert.Equal(0x81001250u, record.GuestR15);
         Assert.Equal(1u, record.GuestThumb);
+        Assert.Equal(0xBEEF0040u, record.GuestCode); // the block table's guest code word, for the next start
+        Assert.Equal(0u, record.GuestCodeNow); // no syscalls in the sandbox: nothing read back
 
         // outside the arena, and the previous handler moves the pc (the runtime took the fault): cleared
         *(ulong*)(mc + layout.Pc) = 0x4000;
@@ -147,7 +149,7 @@ public sealed unsafe partial class NativeJitTests
             a.ret();
         }));
         NativeCrashRecord.PrepareDataForTests(rig.Data, arenaLo, arenaLo + ExecutableMemory.ReserveSize, rig.Table, (ulong)previous);
-        NativeCrashRecord.WriteEntries(rig.Table, rig.TableEntries, 0x2000, 0x40, 0x81000400);
+        NativeCrashRecord.WriteEntries(rig.Table, rig.TableEntries, 0x2000, 0x40, 0x81000400, 0xCAFE0008);
         (uint r15, uint thumb) = NativeCrashRecord.StateOffsets();
         byte* handler = code.Place(rip => NativeCrashRecord.EmitHandlerX64(rip, layout, (ulong)rig.Page, (ulong)rig.Data, r15, thumb, linuxSyscalls: false));
         byte* thunk = code.Place(rip => Assemble(rip, a =>
@@ -192,6 +194,8 @@ public sealed unsafe partial class NativeJitTests
             Assert.Equal(0x81000400u, record.BlockKey);
             Assert.Equal(0x2000u, record.BlockOffset);
             Assert.Equal(0x81000404u, record.GuestR15);
+            Assert.Equal(0xCAFE0008u, record.GuestCode);
+            Assert.Equal(0u, record.GuestCodeNow);
 
             // a pc in the arena but in no registered block: fatal, block unknown
             *(ulong*)(mc + layout.Pc) = arenaLo + 0x9000;

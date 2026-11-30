@@ -2228,6 +2228,22 @@ public sealed partial class Gxm : HleModule
     readonly Dictionary<uint, RecordedCommandList> _commandLists = new();
     uint _nextCommandListId = 1;
     long _commandListClock;
+
+    /// <summary>Drops the recorded lists of <paramref name="ctx"/> whose VDM memory overlaps [start, end) (every list of
+    /// the context with <paramref name="all"/>). Runs on every sceGxmEndCommandList (several per frame): a plain loop, no LINQ
+    /// enumerator, closure or id list allocated; removing while enumerating is allowed by Dictionary (.NET Core 3.0+).
+    /// The caller holds the <see cref="_commandLists"/> lock.</summary>
+    void RemoveCommandLists(uint ctx, bool all, uint start, uint end)
+    {
+        foreach (KeyValuePair<uint, RecordedCommandList> entry in _commandLists)
+        {
+            RecordedCommandList list = entry.Value;
+            if (list.Owner == ctx && (all || (list.VdmStart < end && start < list.VdmEnd)))
+            {
+                _commandLists.Remove(entry.Key);
+            }
+        }
+    }
     /// <summary>Id written for a list without draws: executing it does nothing, and it takes no table entry.</summary>
     const uint EmptyCommandListId = 0;
 
@@ -2316,7 +2332,10 @@ public sealed partial class Gxm : HleModule
         if (c.InCommandList) return ERR_WITHIN_COMMAND_LIST;
         _contexts.TryRemove(ctx, out _);
         lock (_commandLists)
-            foreach (var id in _commandLists.Where(kv => kv.Value.Owner == ctx).Select(kv => kv.Key).ToList()) _commandLists.Remove(id);
+        {
+            RemoveCommandLists(ctx, true, 0, 0);
+        }
+
         if (c.SizeScratch != 0) Emu.Memory.Free(c.SizeScratch);
         return 0;
     }
@@ -2369,8 +2388,10 @@ public sealed partial class Gxm : HleModule
         {
             // the VDM memory of older lists of this context that this one overwrote was reused: they are gone
             if (end > start)
-                foreach (var old in _commandLists.Values.Where(l => l.Owner == ctx && l.VdmStart < end && start < l.VdmEnd).Select(l => l.Id).ToList())
-                    _commandLists.Remove(old);
+            {
+                RemoveCommandLists(ctx, false, start, end);
+            }
+
             // lists without draws (common: Tearaway ends several per frame) need no record and never fill the table
             if (c.Recording!.Count > 0)
             {
