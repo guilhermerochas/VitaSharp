@@ -221,4 +221,106 @@ public sealed class CallbackNestingTests(GuestMemoryFixture fixture) : IDisposab
         });
         Assert.Equal(["A1", "A1 end", "B depth=1 count=2 arg=9"], events.ToArray());
     }
+
+    /// <summary>
+    /// A *CB wait left by an exception (a callback that ends the thread, run by the wait before it blocks) restores the
+    /// thread's CallbackWait flag and clears its in-guest-code mark (the callback's turn) on the way out, and the
+    /// exception reaches the caller with its type (the try/finally of the dispatcher's CB-wait path and of the guest
+    /// turn; moving them out of the hot methods must keep this).
+    /// </summary>
+    [Fact]
+    public void ACallbackWaitLeftByAThreadExitRestoresTheFlag()
+    {
+        int runs = 0;
+        uint stub = Stub("cbnest:exit", context =>
+        {
+            Interlocked.Increment(ref runs);
+            Assert.True(GuestThread.Current!.CallbackWait); // the wait's flag is set while its callbacks run
+            throw new GuestThreadExitException(0, false);
+        });
+        using var clock = ControlledGuestClock.Stop();
+        _h.OnGuest(main =>
+        {
+            bool flagBefore = true;
+            bool flagAfter = true;
+            bool inGuestAfter = true;
+            Exception? left = null;
+            GuestRun owner = _h.Start(th =>
+            {
+                int callback = Call(Tm, "sceKernelCreateCallback", "exit-cb", 0u, stub, 0u);
+                Assert.Equal(0, Call(Tm, "sceKernelNotifyCallback", callback, 1));
+                flagBefore = th.CallbackWait;
+                try
+                {
+                    th.DispatchForTest("sceKernelDelayThreadCB", 1_000u);
+                }
+                catch (Exception e)
+                {
+                    left = e;
+                }
+
+                flagAfter = th.CallbackWait;
+                inGuestAfter = th.InGuestCode; // the callback's guest turn ended by the exception is not guest code
+            }, "cbnest-exit");
+            _h.Join(owner);
+            Assert.False(flagBefore);
+            Assert.IsType<GuestThreadExitException>(left);
+            Assert.False(flagAfter);
+            Assert.False(inGuestAfter);
+        });
+        Assert.Equal(1, runs);
+    }
+
+    /// <summary>
+    /// A guest turn left by an exception thrown while guest code runs (not inside an HLE call, which clears the mark
+    /// itself) is no longer guest code: SuspendForVm and sceKernelSuspendThread read the mark and would wait for or
+    /// stop a thread that is not running guest code (the try/finally around the guest turn). The exception keeps its
+    /// type, and the thread's next guest call runs normally.
+    /// </summary>
+    [Fact]
+    public void AGuestTurnLeftByAnExceptionIsNoLongerGuestCode()
+    {
+        uint spin = _h.Alloc(16);
+        GuestMemory.W32(spin, 0xEAFFFFFE); // b . (ARM): runs until the core's periodic check
+        uint ret = spin + 8;
+        GuestMemory.W32(ret, 0xE3A0002A); // mov r0, #42
+        GuestMemory.W32(ret + 4, 0xE12FFF1E); // bx lr
+        _h.Emu.Code.Invalidate(spin, 16);
+        _h.OnGuest(main =>
+        {
+            Exception? left = null;
+            bool inGuestDuringTurn = false;
+            bool inGuestAfter = true;
+            uint nextCall = 0;
+            GuestRun owner = _h.Start(th =>
+            {
+                Func<bool>? shouldYield = th.Core.ShouldYield;
+                th.Core.ShouldYield = () =>
+                {
+                    inGuestDuringTurn = th.InGuestCode;
+                    throw new InvalidOperationException("turn left");
+                };
+                try
+                {
+                    th.CallGuest(spin);
+                }
+                catch (Exception e)
+                {
+                    left = e;
+                }
+                finally
+                {
+                    th.Core.ShouldYield = shouldYield;
+                }
+
+                inGuestAfter = th.InGuestCode;
+                nextCall = th.CallGuest(ret);
+            }, "guest-turn-exit");
+            _h.Join(owner);
+            Assert.IsType<InvalidOperationException>(left);
+            Assert.True(inGuestDuringTurn);
+            Assert.False(inGuestAfter);
+            Assert.Equal(42u, nextCall);
+        });
+    }
 }
