@@ -8,16 +8,11 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 ## Diagnóstico
 
-- [ ] [P2][M] **Crash no código gerado (Linux/Android ARM64) deixa registro no log e na F8:** hoje um SIGSEGV, SIGILL
-  ou SIGBUS dentro do código do JIT no celular encerra o processo sem nada nosso no log (o `NativeCrashLog` só existe
-  no Windows x64; o handler de `HostFaultSignals` só é instalado com os data aborts armados e encadeia para o runtime
-  sem registrar). O que a análise de um crash desses precisa e o log teria de mostrar: o sinal, o pc do host e se ele
-  cai na área de código (offset na área e o bloco do guest cujo código o contém), o endereço da falha, x16/x30
-  (destino de um `br` e retorno: um salto para lixo cai fora da área) e, do estado (x19), o R15 do guest e o último
-  bloco entrado. Caminho: o handler em código de máquina grava esse registro numa página de um arquivo mapeado
-  (MAP_SHARED, na pasta de logs), que sobrevive à morte do processo; o próximo início escreve a linha FATAL no log e a
-  F8 põe o registro no report.txt. Teste: processo filho que salta para lixo no código gerado (como
-  `NativeCrashLogTests`), rodado no PC sob o qemu 10 (`build/qemu-arm64`).
+- [ ] [P3][P] **Crash nativo no testhost do Linux/macOS deixa a linha no log do teste:** o testhost do Windows instala
+  o log de crash nativo (FATAL na saída de erro, que o `dotnet test` mostra em "Test host process crashed"); no Linux e
+  no macOS o registro (`NativeCrashRecord`, `native-crash.bin`) só é lido no próximo início do front-end, que um testhost
+  não tem. Falta: o testhost instalar o handler com um registro próprio e o próximo teste (ou o fim do `dotnet test`)
+  escrever a linha, ou o handler escrever direto no stderr (write(2) é async-signal-safe).
 
 - [ ] [P3][M] **Modo celular no PC, o que falta** (o perfil de fases, os testes de orçamento e o perfil celular do
   desktop, `--phone-profile` / `VITASHARP_PHONE_PROFILE=1` com `build/phone-profile.ps1`/`.sh`, estão em "Corrigido,
@@ -3729,6 +3724,19 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   soluções, `Directory.Build.targets`, testes e docs; só mecânico, sem mudança de comportamento
 
 ## Corrigido, falta o usuário testar
+
+- [ ] (29/11/2026, falta testar) [P2][M] Crash no código gerado deixa registro no log e na F8, também no Windows
+  (feat/crashlog1 e test/sigorder1 para Linux/Android/macOS; fix/crashgen1 para o Windows): no Linux/Android/macOS um
+  SIGSEGV/SIGILL/SIGBUS vira a linha `FATAL previous session crashed: ...` no próximo início e a seção "Previous
+  session" do report.txt (sinal, pc, `generated code +0x..`, bloco do guest, x16/x30, R15 do guest). No Windows x64 o
+  handler do 0xC0000005 guarda o ponteiro do CONTEXT e o repórter, com a thread que caiu esperando, lê rip/rbx/rsp/rbp:
+  um pc na área de código do JIT x64 sai como `at 0x.. (generated code +0x.., guest block 0x.. thumb +0x..) on thread
+  N, guest R15=0x.. thumb (state rbx=0x..), rsp=0x.. rbp=0x..` (a tabela de blocos do `NativeCrashRecord` agora existe
+  também no Windows; as leituras passam por ReadProcessMemory). O testhost do Windows instala o log
+  (`TestHostCrashLog`), com as linhas também na saída de erro. Autoteste `VITASHARP_DEBUG_NATIVE_CRASH=jit` também no
+  Windows. Testes: `NativeCrashLogTests` (processo filho que cai no código gerado; o testhost instala o log; o formato).
+  Testar: num crash do jogo no código gerado (PC ou celular), o log (PC: na mesma sessão; celular: no próximo início) e o
+  report.txt da F8 dizem o bloco do guest e o R15.
 
 - [ ] (29/11/2026, falta testar: o usuário testa) [P1][M] (precisa do usuário/aparelho) Textura quebrada no MGS3 depois de trocar de jogo pelo shell (relato do usuário, 15/11/2026; captura `shell_20261115_225727_tudo`, com dump da GPU de 177 quadros): shell → Metal Gear Solid HD → God of War Collection → de volta ao MGS, e na abertura do MGS3 (avião) a cabeça do tripulante sai com textura errada e sombra em blocos. Pistas do log: dois jogos vivos ao mesmo tempo ("scenes of several processes interleaved"), e `[vram] pressure 198% ... evicting 0 MB` repetido (VRAM acima do orçamento e nada liberado). Suspeitas: cache de texturas/alvos chaveado só pelo endereço do guest e compartilhado entre processos (o GoW usa os mesmos endereços), ou textura descartada/não recarregada sob pressão de VRAM. Primeiro passo: `replay-gpu --frame=37` do dump e comparar com o MGS aberto direto, sem o GoW.
   Achados (16/11/2026, kill2, 1h20): (1) o `--frame` do replay-gpu é o número do present, não o índice no dump:
