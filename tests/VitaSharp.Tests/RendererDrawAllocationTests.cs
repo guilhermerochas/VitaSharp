@@ -93,14 +93,18 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
     }
 
     /// <summary>The same plane when a frame goes over the inline inspection budget: the inspection goes to the background
-    /// worker (the first deferral starts it); a deferred inspection allocates nothing on the GPU worker either.</summary>
+    /// worker (the first deferral starts it); a deferred inspection allocates nothing on the GPU worker either. Every
+    /// frame is over the budget from the first warm-up frame, so the worker's one-time start is part of the warm-up:
+    /// with the budget lowered only after the warm-up, whether a warm-up frame already went over it depended on how
+    /// long its inspection took (a cold JIT did; late in the suite, warm, none did) and the start's ~200 bytes landed
+    /// in the measured frames now and then.</summary>
     [SoftwareVulkanFact]
     public void InspectingAVideoPlaneOverTheFrameBudgetAllocatesNothing()
     {
         long allocated = MeasureSteadyFrames(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, InspectTextures = true }, rewriteTexture: true,
             (renderer, before) => Assert.True(renderer.TexturesInspectionsDeferred - before.TexturesInspectionsDeferred >= MeasuredFrames, $"{renderer.TexturesInspectionsDeferred - before.TexturesInspectionsDeferred} inspections deferred in {MeasuredFrames} frames"),
             new TextureUnderTest(0x00005000u, 16, true, ContentCacheBudget: 1),
-            afterWarmUp: renderer => renderer.InspectBudgetTicks = -1); // every frame from here on is over the budget
+            beforeWarmUp: renderer => renderer.InspectBudgetTicks = -1); // every frame is over the budget
         Assert.True(allocated == 0, $"{MeasuredFrames} frames deferring the inspection of a new 8-bit plane allocated {allocated} bytes executing their draws");
     }
 
@@ -172,7 +176,7 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
     /// <see cref="WarmFrames"/>: each frame draws the surface with a fragment program that has a default uniform buffer
     /// (its block in the uniform heap), sampling a texture (rewritten with one of two contents each frame when
     /// <paramref name="rewriteTexture"/>), and a second draw with another texture without uniforms.</summary>
-    private long MeasureSteadyFrames(VulkanRendererOptions options, bool rewriteTexture, Action<VulkanRenderer, Counters>? check, TextureUnderTest? textureUnderTest = null, Action<VulkanRenderer>? afterWarmUp = null)
+    private long MeasureSteadyFrames(VulkanRendererOptions options, bool rewriteTexture, Action<VulkanRenderer, Counters>? check, TextureUnderTest? textureUnderTest = null, Action<VulkanRenderer>? beforeWarmUp = null)
     {
         TextureUnderTest sampled = textureUnderTest ?? new TextureUnderTest(0x0C000000u, 8, false);
         using IDisposable driver = SoftwareVulkan.Use();
@@ -228,6 +232,7 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
                 }
             }
 
+            beforeWarmUp?.Invoke(renderer);
             Texels(0);
             for (int i = 0; i < WarmFrames; i++)
             {
@@ -235,7 +240,6 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
             }
 
             h.Emu.Gpu.WaitIdle();
-            afterWarmUp?.Invoke(renderer);
             var before = new Counters(renderer.UniformDrawsInHeap, renderer.TexturesHashed, renderer.TexturesInspected, renderer.TexturesInspectionsDeferred);
             long allocatedBefore = Interlocked.Read(ref drawSite.Value);
             for (int i = 0; i < MeasuredFrames; i++)
