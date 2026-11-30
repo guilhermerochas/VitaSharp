@@ -1,4 +1,4 @@
-<!-- pair: captures.pt-BR.md sha256=8ce756c9c20cfce90f379a299402292e4d0025b2a018a0501c888a7b60385df5 -->
+<!-- pair: captures.pt-BR.md sha256=4876d40d17e9d57d1bd635e82202d816edaac29cdf43630ba1445f169ab49a33 -->
 # Analysing a Record everything capture without the game
 
 **English** | [Português](captures.pt-BR.md)
