@@ -183,13 +183,7 @@ public static unsafe class Jit
                 {
                     try
                     {
-                        Compile(b);
-                    }
-                    catch (Exception e)
-                    {
-                        // the block stays interpreted; the log (and the F8 report) says it, once per failure type
-                        Util.Log.WarnOnce("jit-compile-" + e.GetType().Name, $"[JIT] {b} not compiled, interpreted instead: {e.GetType().Name} {e.Message}");
-                        b.JitState = 3;
+                        CompileOnWorker(b, Compile);
                     }
                     finally
                     {
@@ -203,6 +197,21 @@ public static unsafe class Jit
                 Priority = WorkerPriority
             };
             t.Start();
+        }
+    }
+
+    /// <summary>A queued block compiled on a worker: a backend failure leaves it interpreted (state 3) and is said in
+    /// the log (and so the F8 report), once per failure type; it went only to the console before.</summary>
+    internal static void CompileOnWorker(Block b, Action<Block> compile)
+    {
+        try
+        {
+            compile(b);
+        }
+        catch (Exception e)
+        {
+            Util.Log.WarnOnce("jit-compile-" + e.GetType().Name, $"[JIT] {b} not compiled, interpreted instead: {e.GetType().Name} {e.Message}");
+            b.JitState = 3;
         }
     }
 
