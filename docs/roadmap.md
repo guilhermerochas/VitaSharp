@@ -207,6 +207,18 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   NpCommerce2Firmware (cada parser do firmware rodava 2x, corrigido), NativeJit 46 s, Ngs 25 s, ThreadMgr 21 s,
   CpuFuzz 21 s (um Unicorn novo por iteração, como o NEON).
   Fechado 15/11/2026 (217eb288): as duas metas batidas (pico 1,59 GB, suíte 6 m 09 s); o < 5 min fica como melhoria
+- [ ] [P2][M] **Testhost cresce até ~10 GB: emuladores descartados continuam alcançáveis.** Medido 29/11/2026
+  (release/20261129, suíte inteira, 8.411 testes, 536 s): working set 0,9 GB (1 min) → 4,4 GB (2,5 min) → 7,1 GB
+  (4 min) → 9,7 GB (8 min); é heap gerenciado retido (comitado do GC 8,3 GB; gen2 4,1 GB + LOH 3,9 GB depois de 42
+  GCs de gen2), não memória nativa. O gcdump (limite de 10 M objetos) mostra ~280 cópias de estruturas por sistema
+  emulado (`MotionSample[]`, `GeVertex[]`, `Dictionary<uint, Func<uint>>`, dicionários de `HleCost`): emuladores
+  inteiros retidos. Prova: um `HleHarness` criado e descartado (`using`), com 3 `GC.Collect`, deixa o `Emulator`
+  vivo (`WeakReference.IsAlive` = true). Suspeita principal: algo do sistema se registra no `GuestMemory` do
+  `GuestMemoryFixture` (compartilhado pela coleção "guest" inteira) ou num estático e não sai no `Emulator.Dispose`.
+  Falta: `dotnet-dump` do teste mínimo (criar/descartar um `HleHarness`) + `gcroot` do `Emulator` para achar a raiz,
+  corrigir a saída no `Dispose` (é bug de produto se a raiz for do Core: uma sessão nova do desktop vaza a anterior),
+  e o teste: N ciclos de `HleHarness` → o `Emulator` coletado. Com os shards (`build/test-shards`) o pico por
+  processo deve cair (não medido), mas o vazamento continua.
 - [x] [P3][M] **Ponto de teste de atraso de thread:** atrasar a execução de host de uma thread do guest num ponto escolhido
   (depois de um retorno de HLE, antes da próxima chamada), para reproduzir corridas do escalonador de forma
   determinística.

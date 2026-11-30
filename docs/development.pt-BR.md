@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=d55650ddea86a47aa463dce203be878c4a1b5202c9e244e8e9584e8563fb95e8 -->
+<!-- pair: development.md sha256=f8d55e54cf33ba6effb3859cd6c074e1b3358cacb14a4a3d4ae4ddd6642c3f3c -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -23,6 +23,7 @@ dotnet run --project src/VitaSharp.Desktop -c Release          # abre o launcher
 dotnet run --project src/VitaSharp.Desktop -c Release -- run <TITLEID>   # abre um jogo direto
 dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # testes rápidos (sem o fuzz da CPU)
 build/coverage.ps1                                              # relatório de cobertura dos testes (HTML + resumo; também .sh)
+build/test-shards.ps1                                           # a mesma suíte em 2 processos paralelos (também .sh; -Shards N)
 build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <saída>       # o jogo de teste sem janela: falha num FAIL (também .sh)
 ```
 
@@ -159,6 +160,12 @@ O que o `dotnet test tests/VitaSharp.Tests` precisa em cada sistema; um teste se
 - `VITASHARP_TEST_INSTALLED_DATA` (opcional, só leitura): uma pasta de dados do VitaSharp com jogos e firmware
   instalados, para os testes dos módulos reais instalados (`LleLibrariesTests`, o compilador do Piglet); sem ela, eles
   são pulados.
+- Shards: `build/test-shards.ps1` / `build/test-shards.sh` (bash 3.2 ou mais novo; Windows: Git Bash ou Windows
+  PowerShell; Linux/macOS: bash ou pwsh) roda a suíte em N processos paralelos (`VITASHARP_TEST_SHARD=i/N`: as classes
+  de teste cujo hash FNV-1a do nome completo módulo N é i, então cada processo tem o seu estado estático e a coleção
+  serial "guest" vira N filas). Falha quando um shard falha ou é abortado, não imprime resumo, roda menos testes do
+  que lista, ou quando os `--list-tests` dos shards não somam os da suíte inteira (`TestShardTests`,
+  `TestShardsShTests`, `TestShardsPs1Tests`). O test host de cada shard precisa da sua própria memória (hoje até ~10 GB).
 - Os testes do microfone (`MicrophoneTests`) usam um tom roteirizado num relógio que o próprio teste avança: nenhum
   dispositivo de captura, permissão ou placa de som é preciso em nenhum sistema.
 - Os testes de localização (`LocationSourceTests`) usam uma posição fixa e uma fonte que o teste move: nenhum
