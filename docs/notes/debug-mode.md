@@ -63,10 +63,18 @@ to it: a managed null reference still becomes an exception, Android's crash repo
 when the log opens; Android: the game session) logs it as
 `FATAL previous session crashed: native exception SIGSEGV (segmentation fault) at 0x<pc> (generated code +0x<offset>,
 guest block 0x<address> thumb|arm +0x<offset in the block>) on thread <tid> '<name>': address 0x<fault address>,
-x16=0x.. x30=0x.., guest R15=0x<r15> thumb|arm (state x19=0x..), block unknown (guest code not compared) (pid <pid>,
-<system>, started <UTC time>)` (the handler does not read the guest code back yet, so clean or dirty is not known
-here, nor are the last log lines in the record: roadmap, Diagnóstico) and
-keeps it for the F8 capture (context.txt `previous-session:`, report.txt "Previous session"). What it says:
+x16=0x.. x30=0x.., guest R15=0x<r15> thumb|arm (state x19=0x..), block clean|dirty (pid <pid>, <system>, started
+<UTC time>)`, then `FATAL previous session's last log lines (oldest first):` with its last 16 log lines, and
+keeps it for the F8 capture. `block clean|dirty` as on Windows: the handler copies the block's guest code word (length
+and hash at compile time, from the block table) and reads the block's guest bytes (MemBase of the state in x19/rbx
+plus the block's address) into the record by `process_vm_readv` of its own pid (a bad address is an error, not a
+second fault); the next start hashes them. `block unknown (guest code not compared)` when nothing could be read
+(macOS: the handler reads nothing back; the call it would need, `mach_vm_read_overwrite` on `mach_task_self()`, is
+what crash reporters such as KSCrash's `ksmem_copySafely` use, but it is a Mach message, not on the POSIX
+async-signal-safe list, and is not exercised here). The last lines come from a ring of 64 slots of 128 bytes after the
+record page of `native-crash.bin` (each log line's UTF-8, cut to the slot, written under the log's lock with no
+allocation), which the kernel keeps with the file when the process dies: also the buffered Info lines the log file lost.
+The record line goes to the F8 capture (context.txt `previous-session:`, report.txt "Previous session"). What it says:
 - the pc: `generated code +0x..` is a fault in the JIT's code arena (its block from a table of the arena's 256-byte
   granules; `guest block unknown` when two small blocks share the granule); `outside the generated code` is native
   code (the runtime, a driver, a library);
@@ -82,7 +90,7 @@ without a clean exit; its last native fault, which the runtime may have handled 
 Developer self-test: `VITASHARP_DEBUG_NATIVE_CRASH=heap` (or `=access`) crashes the front-end right after the log opens
 (Windows x64); `=jit` with a fault in a page standing in for the generated code (one block, guest 0x81000100 thumb,
 R15 0x81000120): on Windows x64 the FATAL line of that run names them (`block clean`, and the last log lines with the
-self-test's own last line), on Linux/Android/macOS the next start logs the record; `=jit-dirty` (Windows x64) rewrites a
+self-test's own last line), on Linux/Android/macOS the next start logs the record (`block clean` on Linux/Android, and the last lines); `=jit-dirty` rewrites a
 byte of the block's guest code before the crash, and the line says `block dirty`.
 A session that starts after another ended in the same host process (Android: leave the game, open another; the
 test host) logs `previous sessions: N ended in this process, none held` (INFO), or, as a WARN, `... K still held in

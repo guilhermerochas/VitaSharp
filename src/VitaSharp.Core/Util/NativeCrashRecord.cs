@@ -40,6 +40,19 @@ public static unsafe partial class NativeCrashRecord
         OffBlockKey = 72, OffBlockOffset = 76, OffThreadId = 80, OffArch = 84, OffThreadName = 88, OffPid = 104,
         OffOs = 108, OffStartMs = 112, OffInArena = 120;
 
+    // the crashing block's guest code: its length and hash at compile time (the block table's 4th word), how many of
+    // its bytes the handler read back (process_vm_readv of its own pid, Linux/Android: a bad address is an error, not a
+    // second fault), the two iovecs of that call, and the bytes
+    internal const int OffGuestCode = 124, OffGuestCodeRead = 128, OffIovLocal = 192, OffIovRemote = 208,
+        OffGuestBytes = 1024, GuestBytesMax = 2048;
+
+    /// <summary>The log ring after the record page: [0] lines written (uint), then <see cref="RingSlots"/> slots of
+    /// <see cref="RingSlotBytes"/> (a ushort length and the line's UTF-8, cut to fit) from <see cref="RingSlotsOffset"/>.</summary>
+    internal const int RingSlots = 64, RingSlotBytes = 128, RingSlotsOffset = 64, RingBytes = 2 * PageBytes + 64;
+
+    /// <summary>The record file's size: the record page and the log ring.</summary>
+    public const int FileBytes = PageBytes + RingBytes;
+
     internal const uint RecordMagic = 0x52435356; // "VSCR"
     internal const uint RecordVersion = 1;
     internal const uint StateEmpty = 0, StatePending = 1, StateFatal = 2;
@@ -100,16 +113,19 @@ public static unsafe partial class NativeCrashRecord
             PreviousSession = ReportPrevious(path);
             using (var stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite))
             {
-                stream.SetLength(PageBytes);
+                stream.SetLength(FileBytes);
             }
 
-            s_file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, PageBytes, MemoryMappedFileAccess.ReadWrite);
-            s_view = s_file.CreateViewAccessor(0, PageBytes, MemoryMappedFileAccess.ReadWrite);
+            s_file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, FileBytes, MemoryMappedFileAccess.ReadWrite);
+            s_view = s_file.CreateViewAccessor(0, FileBytes, MemoryMappedFileAccess.ReadWrite);
             byte* page = null;
             s_view.SafeMemoryMappedViewHandle.AcquirePointer(ref page);
             page += s_view.PointerOffset;
             s_page = page;
             WriteHeader(page, arch == Architecture.Arm64 ? ArchArm64 : ArchX64);
+            new Span<byte>(page + PageBytes, RingBytes).Clear();
+            // the log's lines from here on also go to the file (kept by the kernel if the process dies)
+            Log.NativeRing = page + PageBytes;
             Installed = InstallHandlers(arch);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
@@ -143,7 +159,7 @@ public static unsafe partial class NativeCrashRecord
         byte[] bytes;
         using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
         {
-            bytes = new byte[Math.Min(stream.Length, PageBytes)];
+            bytes = new byte[Math.Min(stream.Length, FileBytes)];
             stream.ReadExactly(bytes);
         }
 
@@ -158,13 +174,16 @@ public static unsafe partial class NativeCrashRecord
             return null;
         }
 
+        string lastLines = NativeCrashLog.FormatRecentLines(RingLines(bytes, NativeCrashLog.RecentLinesReported), "previous session's last log lines");
         if (record.State == StateFatal)
         {
             Log.Error("FATAL " + line);
+            Log.Error("FATAL " + lastLines);
         }
         else
         {
             Log.Warn(line);
+            Log.Warn(lastLines);
         }
 
         Log.Flush();
@@ -174,7 +193,46 @@ public static unsafe partial class NativeCrashRecord
     /// <summary>A record read back from the page.</summary>
     public readonly record struct CrashRecord(uint State, int Signal, ulong Pc, ulong Address, ulong Reg1, ulong Reg2,
         bool InArena, ulong ArenaOffset, ulong StatePointer, uint GuestR15, uint GuestThumb, uint BlockKey,
-        uint BlockOffset, uint ThreadId, string ThreadName, uint Arch, uint Os, uint Pid, long StartMs);
+        uint BlockOffset, uint ThreadId, string ThreadName, uint Arch, uint Os, uint Pid, long StartMs,
+        uint GuestCode = 0, uint GuestCodeNow = 0);
+
+    /// <summary>
+    /// The previous session's last log lines from its record file (oldest first, at most <paramref name="max"/>): the
+    /// ring after the record page (<see cref="AppendRingLine"/>). Empty when the file has no ring.
+    /// </summary>
+    public static string[] RingLines(ReadOnlySpan<byte> file, int max)
+    {
+        if (file.Length < FileBytes)
+        {
+            return [];
+        }
+
+        ReadOnlySpan<byte> ring = file.Slice(PageBytes, RingBytes);
+        uint written = U32(ring, 0);
+        int count = (int)Math.Min(Math.Min(written, (uint)RingSlots), (uint)max);
+        string[] lines = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            ReadOnlySpan<byte> slot = ring.Slice(RingSlotsOffset + (int)((written - (uint)count + (uint)i) % RingSlots) * RingSlotBytes, RingSlotBytes);
+            int length = Math.Min((int)System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(slot), RingSlotBytes - 2);
+            lines[i] = System.Text.Encoding.UTF8.GetString(slot.Slice(2, length));
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// A log line into the ring (<see cref="Log.NativeRing"/>, called under the log's lock): its UTF-8, cut to the
+    /// slot, then the count (a crash between the two leaves the older line in that slot). No allocation.
+    /// </summary>
+    internal static void AppendRingLine(byte* ring, string line)
+    {
+        uint written = *(uint*)ring;
+        byte* slot = ring + RingSlotsOffset + (int)(written % RingSlots) * RingSlotBytes;
+        System.Text.Unicode.Utf8.FromUtf16(line, new Span<byte>(slot + 2, RingSlotBytes - 2), out _, out int length, replaceInvalidSequences: true, isFinalBlock: true);
+        *(ushort*)slot = (ushort)length;
+        Volatile.Write(ref *(uint*)ring, written + 1);
+    }
 
     /// <summary>Reads a record page (false: not one, or empty).</summary>
     public static bool TryParse(ReadOnlySpan<byte> page, out CrashRecord record)
@@ -198,8 +256,21 @@ public static unsafe partial class NativeCrashRecord
             U64(page, OffReg1), U64(page, OffReg2), U32(page, OffInArena) != 0, U64(page, OffArenaOffset),
             U64(page, OffStatePointer), U32(page, OffGuestR15), U32(page, OffGuestThumb), U32(page, OffBlockKey),
             U32(page, OffBlockOffset), U32(page, OffThreadId), threadName, U32(page, OffArch), U32(page, OffOs),
-            U32(page, OffPid), (long)U64(page, OffStartMs));
+            U32(page, OffPid), (long)U64(page, OffStartMs), U32(page, OffGuestCode), GuestCodeReadBack(page));
         return true;
+    }
+
+    /// <summary>The guest code word of the bytes the handler read back at the crash (0: none, or not all of them).</summary>
+    private static uint GuestCodeReadBack(ReadOnlySpan<byte> page)
+    {
+        int length = GuestCodeLength(U32(page, OffGuestCode));
+        uint read = U32(page, OffGuestCodeRead);
+        if (length == 0 || read != (uint)length || length > GuestBytesMax || page.Length < OffGuestBytes + length)
+        {
+            return 0;
+        }
+
+        return GuestCodeOf(page.Slice(OffGuestBytes, length));
     }
 
     private static uint U32(ReadOnlySpan<byte> page, int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(page[offset..]);
@@ -242,8 +313,8 @@ public static unsafe partial class NativeCrashRecord
         {
             string stateReg = record.Arch == ArchArm64 ? "x19" : "rbx";
             sb.Append(FormatGuestState(record.GuestR15, record.GuestThumb, stateReg, record.StatePointer));
-            // the handler does not read the guest code back (Windows' reporter does): clean or dirty is not known
-            sb.Append(BlockUnknown);
+            // the guest code read back by the handler (Linux/Android); macOS reads none: clean or dirty is not known
+            sb.Append(record.GuestCode != 0 && record.GuestCodeNow != 0 ? FormatBlockCode(record.GuestCode, record.GuestCodeNow) : BlockUnknown);
         }
 
         return sb.ToString();
@@ -489,6 +560,7 @@ public static unsafe partial class NativeCrashRecord
         CpuState* probe = CpuState.Allocate();
         uint r15 = (uint)((byte*)&probe->R[15] - (byte*)probe);
         uint thumb = (uint)((byte*)&probe->Thumb - (byte*)probe);
+        uint memBase = (uint)((byte*)&probe->MemBase - (byte*)probe);
         CpuState.Free(probe);
         bool mac = OperatingSystem.IsMacOS();
         if (mac)
@@ -499,8 +571,8 @@ public static unsafe partial class NativeCrashRecord
 
         var layout = SignalFrameLayout.For(arch, mac);
         byte* code = PlaceCode(arch, rip => arch == Architecture.Arm64
-            ? EmitHandlerArm64(layout, (ulong)s_page, (ulong)s_data, r15, thumb, linuxSyscalls: !mac)
-            : EmitHandlerX64(rip, layout, (ulong)s_page, (ulong)s_data, r15, thumb, linuxSyscalls: !mac));
+            ? EmitHandlerArm64(layout, (ulong)s_page, (ulong)s_data, r15, thumb, linuxSyscalls: !mac, memBase)
+            : EmitHandlerX64(rip, layout, (ulong)s_page, (ulong)s_data, r15, thumb, linuxSyscalls: !mac, memBase));
         if (code == null)
         {
             Log.Warn("native crash record not installed: no executable page for the handler");

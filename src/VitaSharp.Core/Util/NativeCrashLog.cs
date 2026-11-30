@@ -208,9 +208,9 @@ public static unsafe partial class NativeCrashLog
     /// <summary>"FATAL last log lines before the crash (oldest first):" and the lines, each on its own line: what the
     /// process was doing (the log file may also hold them, but a buffered Info line can be lost with the process and a
     /// capture or report may carry only the crash).</summary>
-    public static string FormatRecentLines(ReadOnlySpan<string?> lines)
+    public static string FormatRecentLines(ReadOnlySpan<string?> lines, string title = "FATAL last log lines before the crash")
     {
-        var sb = new System.Text.StringBuilder("FATAL last log lines before the crash (oldest first):");
+        System.Text.StringBuilder sb = new System.Text.StringBuilder(title).Append(" (oldest first):");
         if (lines.IsEmpty)
         {
             sb.Append(" none");
@@ -528,20 +528,11 @@ public static unsafe partial class NativeCrashLog
             return;
         }
 
-        const uint GuestBlock = 0x81000100;
-        byte* guestCode = (byte*)NativeMemory.AllocZeroed(16);
-        ReadOnlySpan<byte> thumbCode = [0x01, 0x20, 0x4F, 0xF0, 0x00, 0x01, 0x70, 0x47];
-        thumbCode.CopyTo(new Span<byte>(guestCode, 16));
-        uint hash = NativeCrashRecord.GuestHashSeed;
-        foreach (ushort halfword in (ReadOnlySpan<ushort>)[0x2001, 0xF04F, 0x0100, 0x4770])
-        {
-            hash = NativeCrashRecord.HashHalfword(hash, halfword);
-        }
-
         NativeCrashRecord.SetCodeArena((ulong)page, 4096);
-        NativeCrashRecord.RegisterBlock(0, 64, GuestBlock, thumb: true, NativeCrashRecord.PackGuestCode(hash, thumbCode.Length));
+        uint guestCodeWord = NativeCrashRecord.SelfTestGuestCode(out byte* guestCode);
+        NativeCrashRecord.RegisterBlock(0, 64, NativeCrashRecord.SelfTestBlock, thumb: true, guestCodeWord);
         Cpu.CpuState* state = Cpu.CpuState.Allocate();
-        state->MemBase = guestCode - GuestBlock;
+        state->MemBase = guestCode - NativeCrashRecord.SelfTestBlock;
         state->R[15] = 0x81000120;
         state->R[0] = 0xDEA0;
         state->R[13] = 0x81FF0000;
