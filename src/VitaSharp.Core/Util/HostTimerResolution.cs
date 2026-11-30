@@ -42,6 +42,10 @@ public static class HostTimerResolution
     /// <summary>The result of the last opt-out call: null before any (or off Windows), else the Win32 error (0 = done).</summary>
     public static int? OptOutError { get; private set; }
 
+    /// <summary>True when the last <see cref="Begin"/> left the opt-out out because VITASHARP_TIMER_OPTOUT=0 asked for it
+    /// (an A/B of the behaviour before it): the PERF timer line says so, so a log or an F8 capture tells it apart.</summary>
+    public static bool OptOutOffByEnvironment { get; private set; }
+
     /// <summary>
     /// Starts the 1 ms timer for a game session and asks Windows to honour it whatever the window state
     /// (<see cref="OptOutOfTimerThrottling"/>). Windows only; nothing elsewhere. Pair with <see cref="End"/>.
@@ -55,7 +59,8 @@ public static class HostTimerResolution
 
         timeBeginPeriod(RequestedMs);
         Interlocked.Increment(ref s_requests);
-        if (Environment.GetEnvironmentVariable(EnvVars.TimerOptOut) is not ("0" or "off"))
+        OptOutOffByEnvironment = Environment.GetEnvironmentVariable(EnvVars.TimerOptOut) is "0" or "off";
+        if (!OptOutOffByEnvironment)
         {
             OptOutOfTimerThrottling();
         }
@@ -176,12 +181,7 @@ public static class HostTimerResolution
         if (OperatingSystem.IsWindows())
         {
             text.Append(Volatile.Read(ref s_requests) > 0 ? $"requested {RequestedMs} ms (timeBeginPeriod)" : "no request (timeBeginPeriod not active)");
-            text.Append(TimerOptOutOn switch
-            {
-                true => ", ignore-timer-resolution opt-out on",
-                false => OptOutError is { } error and not 0 ? $", ignore-timer-resolution opt-out not taken (error {error})" : ", ignore-timer-resolution opt-out off",
-                null => OptOutError is { } error ? $", opt-out call {(error == 0 ? "done" : $"error {error}")} (state not readable)" : ", opt-out state not readable",
-            });
+            text.Append(OptOutText(TimerOptOutOn, OptOutError, OptOutOffByEnvironment));
             if (SystemResolution() is { } resolution)
             {
                 text.Append($", system resolution {resolution.CurrentMs:F3} ms (range {resolution.FinestMs:F3}-{resolution.CoarsestMs:F3})");
@@ -194,6 +194,19 @@ public static class HostTimerResolution
 
         text.Append($", Sleep(1) p50 {MeasureSleep1():F2} ms");
         return text.ToString();
+    }
+
+    /// <summary>The opt-out part of the PERF timer line: the state the system reads back (<paramref name="on"/>, null when
+    /// not readable), the error of the call and whether VITASHARP_TIMER_OPTOUT=0 left it out.</summary>
+    public static string OptOutText(bool? on, int? error, bool offByEnvironment)
+    {
+        string forced = offByEnvironment ? $" ({EnvVars.TimerOptOut}=0)" : "";
+        return on switch
+        {
+            true => ", ignore-timer-resolution opt-out on",
+            false => error is { } failed and not 0 ? $", ignore-timer-resolution opt-out not taken (error {failed})" : $", ignore-timer-resolution opt-out off{forced}",
+            null => error is { } result ? $", opt-out call {(result == 0 ? "done" : $"error {result}")} (state not readable)" : $", opt-out state not readable{forced}",
+        };
     }
 
     [DllImport("winmm.dll")]
