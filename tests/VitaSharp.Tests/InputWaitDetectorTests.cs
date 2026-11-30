@@ -158,12 +158,122 @@ public sealed class InputWaitDetectorTests(GuestMemoryFixture fixture) : IDispos
     public void APartlyAnimatedScreenThatReadsTheTouchPanelWaitsForInput()
     {
         // 12 of 64 columns = 6 of the 32 grid columns, 18.75% of the cells
-        InputWaitDetector d = Run(200, (i, c) => (Animated(i, 12), c with { FrontTouchReads = c.FrontTouchReads + 1 }), out List<ScreenActivity> changes);
+        InputWaitDetector d = Run(800, (i, c) => (Animated(i, 12), c with { FrontTouchReads = c.FrontTouchReads + 1 }), out List<ScreenActivity> changes);
         Assert.Equal(ScreenActivity.WaitingForInput, d.State);
-        Assert.Equal([ScreenActivity.WaitingForInput], changes);
+        // an animation until it has held PartlyAnimatedWindows windows, then a waiting screen
+        Assert.Equal([ScreenActivity.Active, ScreenActivity.WaitingForInput], changes);
         string line = d.Line("PCSX00000");
         Assert.StartsWith("WAITING FOR INPUT: PCSX00000 — reads front touch 60/s", line);
         Assert.EndsWith("screen partly animated since frame 1000 (at most 19% of it moved)", line);
+    }
+
+    /// <summary>A 32x18 grid as a <see cref="W"/> x <see cref="H"/> picture (each cell a 2x2 block of its level: the
+    /// detector samples one pixel per cell at this size).</summary>
+    private static byte[] FromGrid(ReadOnlySpan<byte> grid)
+    {
+        byte[] px = new byte[W * H * 4];
+        for (int y = 0; y < H; y++)
+        {
+            for (int x = 0; x < W; x++)
+            {
+                byte level = grid[y / 2 * InputWaitDetector.GridW + x / 2];
+                int p = (y * W + x) * 4;
+                px[p] = level;
+                px[p + 1] = level;
+                px[p + 2] = level;
+                px[p + 3] = 255;
+            }
+        }
+
+        return px;
+    }
+
+    /// <summary>The grid of a partly animated picture: background <paramref name="background"/>, with the first
+    /// <paramref name="animatedCells"/> cells (from <paramref name="firstCell"/>) at <paramref name="level"/>.</summary>
+    private static byte[] PartlyAnimatedGrid(byte background, int firstCell, int animatedCells, byte level)
+    {
+        byte[] grid = new byte[InputWaitDetector.GridW * InputWaitDetector.GridH];
+        grid.AsSpan().Fill(background);
+        for (int i = 0; i < animatedCells; i++)
+        {
+            grid[(firstCell + i) % grid.Length] = level;
+        }
+
+        return grid;
+    }
+
+    private const long FrameUs30 = 33_333;
+
+    /// <summary>Feeds a 30 fps title (Killzone: Mercenary, God of War II on the Vita) that reads the front panel and the
+    /// rear panel once and the buttons twice per frame (the rates their [input-wait] lines showed: front 30/s, ctrl
+    /// 60/s, rear 30/s) and loads nothing; <paramref name="grid"/> gives frame i's luminance grid.</summary>
+    private static InputWaitDetector Run30(int frames, Func<int, byte[]> grid, out List<ScreenActivity> changes)
+    {
+        var detector = new InputWaitDetector(60);
+        var counters = default(ActivityCounters);
+        changes = [];
+        for (int i = 0; i < frames; i++)
+        {
+            counters = counters with
+            {
+                FrontTouchReads = counters.FrontTouchReads + 1,
+                RearTouchReads = counters.RearTouchReads + 1,
+                CtrlReads = counters.CtrlReads + 2,
+                FileBytes = counters.FileBytes + 800,
+            };
+            if (detector.Feed(i, 1000 + i, i * FrameUs30, FromGrid(grid(i)), W, H, counters))
+            {
+                changes.Add(detector.State);
+            }
+        }
+
+        return detector;
+    }
+
+    /// <summary>
+    /// Measured on real screens (the per-frame grids of VITASHARP_INPUT_WAIT_TRACE runs; only the numbers are here):
+    /// videos and gameplay that do NOT wait for the player change a part of the screen at a time, within 25% of the
+    /// cells of their first picture, for at most 431 presented frames (Killzone: Mercenary's star map video; its
+    /// briefing 310, God of War II combat 200, its cutscene 120) before they drift further; a screen that waits keeps
+    /// animating in place (Killzone's SECURITY SCAN, a looped video: at most 21-24% of the cells, 2,543 frames). A
+    /// partly animated picture that drifts every 431 frames is ACTIVE; one that loops in place for 1,200 frames waits.
+    /// The shipped 3faba8bd rule (one window, 60 frames) called the drifting ones WAITING FOR INPUT.
+    /// </summary>
+    [Theory]
+    [InlineData(431, 0.24)] // Killzone star map video
+    [InlineData(310, 0.25)] // Killzone mission briefing
+    [InlineData(200, 0.25)] // God of War II combat
+    [InlineData(120, 0.17)] // God of War II opening cutscene
+    public void APartlyAnimatedVideoOrGameplayThatDriftsIsNotWaiting(int runFrames, double animatedFraction)
+    {
+        int cells = InputWaitDetector.GridW * InputWaitDetector.GridH;
+        int animated = (int)(animatedFraction * cells);
+        // each run: a new background (every cell moves: the run ends) and a region that changes every frame
+        InputWaitDetector d = Run30(2000, i =>
+        {
+            int run = i / runFrames;
+            byte background = (byte)(40 + run % 2 * 60);
+            byte level = (byte)(background + (i % 2 == 0 ? 0 : 40));
+            return PartlyAnimatedGrid(background, run * 97, animated, level);
+        }, out List<ScreenActivity> changes);
+        Assert.DoesNotContain(ScreenActivity.WaitingForInput, changes);
+        Assert.Equal(ScreenActivity.Active, d.State);
+    }
+
+    /// <summary>The waiting screens of the same runs: Killzone's SECURITY SCAN (a 47-frame video loop over 21% of the
+    /// cells, front touch 30/s) and standing still in its gameplay (11%, particles) are WAITING FOR INPUT once the
+    /// animation held <see cref="InputWaitDetector.PartlyAnimatedWindows"/> windows in place.</summary>
+    [Theory]
+    [InlineData(0.21, 47)] // SECURITY SCAN: AvPlayer jumps back every ~1.57 s
+    [InlineData(0.11, 5)] // standing still in gameplay
+    public void APartlyAnimatedScreenThatLoopsInPlaceWaits(double animatedFraction, int loopFrames)
+    {
+        int cells = InputWaitDetector.GridW * InputWaitDetector.GridH;
+        int animated = (int)(animatedFraction * cells);
+        InputWaitDetector d = Run30(1200, i => PartlyAnimatedGrid(40, 200, animated, (byte)(40 + i % loopFrames * 150 / loopFrames)), out List<ScreenActivity> changes);
+        Assert.Equal(ScreenActivity.WaitingForInput, d.State);
+        Assert.Equal(ScreenActivity.WaitingForInput, changes[^1]);
+        Assert.Contains("reads front touch 30/s, ctrl buttons 60/s, rear touch 30/s; screen partly animated since frame 1000", d.Line("t"));
     }
 
     /// <summary>The neighbours: the same animation with the game loading is LOADING; with no input read it is an
@@ -173,13 +283,13 @@ public sealed class InputWaitDetectorTests(GuestMemoryFixture fixture) : IDispos
     [Fact]
     public void APartlyAnimatedScreenLoadingOrWithoutReadsAndALargeAnimationAreNotWaiting()
     {
-        InputWaitDetector loading = Run(200, (i, c) => (Animated(i, 12), c with { FrontTouchReads = c.FrontTouchReads + 1, FileBytes = c.FileBytes + 65536 }), out _);
+        InputWaitDetector loading = Run(800, (i, c) => (Animated(i, 12), c with { FrontTouchReads = c.FrontTouchReads + 1, FileBytes = c.FileBytes + 65536 }), out _);
         Assert.Equal(ScreenActivity.Loading, loading.State);
-        InputWaitDetector noReads = Run(200, (i, c) => (Animated(i, 12), c), out List<ScreenActivity> noReadChanges);
+        InputWaitDetector noReads = Run(800, (i, c) => (Animated(i, 12), c), out List<ScreenActivity> noReadChanges);
         Assert.Equal(ScreenActivity.Active, noReads.State);
         Assert.DoesNotContain(ScreenActivity.Busy, noReadChanges);
         // 24 of 64 columns: 37.5% of the cells move
-        InputWaitDetector large = Run(200, (i, c) => (Animated(i, 24), c with { FrontTouchReads = c.FrontTouchReads + 1 }), out _);
+        InputWaitDetector large = Run(800, (i, c) => (Animated(i, 24), c with { FrontTouchReads = c.FrontTouchReads + 1 }), out _);
         Assert.Equal(ScreenActivity.Active, large.State);
         Assert.Matches(@"^ACTIVE: t — the picture changes \(frame \d+, 3[0-9]% of the screen against frame \d+\)", large.Line("t"));
     }
@@ -308,6 +418,79 @@ public sealed class InputWaitDetectorTests(GuestMemoryFixture fixture) : IDispos
             InputWaitMonitor.Release();
             InputWaitMonitor.Reset();
         }
+    }
+
+    /// <summary>Killzone: Mercenary's SECURITY SCAN streams a looped mp4 through AvPlayer and opens files 2.0 times per
+    /// second with 24 KB/s read while it waits for the thumb: with every open counted it flapped between WAITING FOR
+    /// INPUT and LOADING every 2-6 s (OpensPerSecond = 2). Opening again one of the last files is not a new load; a
+    /// new file is, and the LOADING line names the last file opened.</summary>
+    [Fact]
+    public void ReopeningTheSameFileIsNotLoadingAndTheLoadingLineNamesTheFile()
+    {
+        InputWaitMonitor.Reset(16);
+        InputWaitMonitor.Retain();
+        try
+        {
+            long before = InputWaitMonitor.Counters(0).FileOpens;
+            for (int i = 0; i < 60; i++)
+            {
+                InputWaitMonitor.FileOpened("app0:movies/intro.mp4");
+            }
+
+            Assert.Equal(before + 1, InputWaitMonitor.Counters(0).FileOpens);
+            for (int i = 0; i < InputWaitMonitor.RecentOpens; i++)
+            {
+                InputWaitMonitor.FileOpened($"app0:level/part{i}.pak");
+            }
+
+            Assert.Equal(before + 1 + InputWaitMonitor.RecentOpens, InputWaitMonitor.Counters(0).FileOpens);
+            // pushed out by the 8 newer files: a new open again
+            InputWaitMonitor.FileOpened("app0:movies/intro.mp4");
+            Assert.Equal(before + 2 + InputWaitMonitor.RecentOpens, InputWaitMonitor.Counters(0).FileOpens);
+
+            InputWaitMonitor.FileOpened("app0:level/part3.pak");
+            byte[] still = Picture(40, boxX: 20);
+            var counters = default(ActivityCounters);
+            for (int i = 0; i < 40; i++)
+            {
+                counters = counters with { FrontTouchReads = counters.FrontTouchReads + 1, FileOpens = counters.FileOpens + 1 };
+                InputWaitMonitor.OnFrame(i, i, still, W, H, counters, i * FrameUs);
+            }
+
+            Assert.Equal(ScreenActivity.Loading, InputWaitMonitor.State);
+            Assert.EndsWith("; last file opened app0:level/part3.pak", InputWaitMonitor.LastLine);
+        }
+        finally
+        {
+            InputWaitMonitor.Release();
+            InputWaitMonitor.Reset();
+        }
+    }
+
+    /// <summary>VITASHARP_INPUT_WAIT_TRACE: a record keeps what the detector saw (hash, counters, grid), and replaying the
+    /// records through <see cref="InputWaitDetector.FeedGrid"/> makes the same decisions as the pixels did.</summary>
+    [Fact]
+    public void ATraceRecordRoundTripsAndItsReplayDecidesLikeThePixels()
+    {
+        var live = new InputWaitDetector(60);
+        var replay = new InputWaitDetector(60);
+        var counters = default(ActivityCounters);
+        byte[] buffer = new byte[InputWaitTrace.RecordBytes];
+        for (int i = 0; i < 900; i++)
+        {
+            counters = counters with { FrontTouchReads = counters.FrontTouchReads + 1, FileOpens = counters.FileOpens + (i > 700 ? 1 : 0) };
+            bool liveChanged = live.Feed(i, 50 + i, i * FrameUs, Animated(i, 12), W, H, counters);
+            var record = new InputWaitTraceRecord(i, 50 + i, i * FrameUs, live.LastHash, counters, live.LastGrid.ToArray());
+            InputWaitTrace.Encode(record, buffer);
+            InputWaitTraceRecord back = InputWaitTrace.Decode(buffer);
+            Assert.Equal(record.Counters, back.Counters);
+            Assert.Equal(record.Hash, back.Hash);
+            Assert.Equal(record.Grid, back.Grid);
+            Assert.Equal(liveChanged, replay.FeedGrid(back.Present, back.GuestFrame, back.TimeUs, back.Hash, back.Grid, back.Counters));
+            Assert.Equal(live.State, replay.State);
+        }
+
+        Assert.Equal(ScreenActivity.Loading, replay.State);
     }
 
     /// <summary>Off (no debug mode, no capture, no VITASHARP_INPUT_WAIT) the hooks count nothing.</summary>

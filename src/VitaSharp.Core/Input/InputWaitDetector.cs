@@ -48,6 +48,16 @@ public sealed class InputWaitDetector
     /// With input read every frame and nothing loading it waits for the player like a still one; gameplay moves the
     /// camera and changes most of the screen.</summary>
     public const double PartlyAnimatedCellsLimit = 0.25;
+    /// <summary>A partly animated picture counts only once it stayed within <see cref="PartlyAnimatedCellsLimit"/> of
+    /// its first picture for this many windows: a waiting screen animates in place (a loop, a pulse, particles), while
+    /// a video or a cutscene that changes only part of the screen at a time (a talking head in a window, a briefing
+    /// over a still frame, a fight with the camera on a few fighters) drifts away from its first picture within
+    /// seconds. Measured (presented frames, 30 per second, 32x18 grid): the runs that did not wait for the player
+    /// lasted at most 431 (Killzone: Mercenary's star map video), 310 (its mission briefing), 200 (God of War II
+    /// combat) and 120 (its opening cutscene); the waiting screens held 571 to 3,584 (Killzone's SECURITY SCAN 2,543,
+    /// standing still in gameplay 622, God of War II's main menu over its waving banner 3,584) and keep going until the
+    /// player acts. 10 windows (600 presents, 10-20 s) is the first multiple of the window above 431 with a margin.</summary>
+    public const int PartlyAnimatedWindows = 10;
     /// <summary>Input reads per second (any source) that count as "reads the input every frame" (a 30 fps game reads at
     /// least 30/s; 10 leaves room for a game that polls every few frames).</summary>
     public const double ReadsPerSecond = 10;
@@ -100,6 +110,26 @@ public sealed class InputWaitDetector
     public bool Feed(long present, long guestFrame, long timeUs, ReadOnlySpan<byte> rgba, int width, int height, in ActivityCounters counters)
     {
         ulong hash = Signature(rgba, width, height, _grid);
+        return FeedSignature(present, guestFrame, timeUs, hash, counters);
+    }
+
+    /// <summary>The luminance grid of the frame last fed (<see cref="GridW"/> x <see cref="GridH"/>).</summary>
+    public ReadOnlySpan<byte> LastGrid => _grid;
+
+    /// <summary>Feeds one frame already reduced to its picture hash and luminance grid (<see cref="Signature"/>): the
+    /// replay of a recorded <see cref="InputWaitTrace"/>. Returns true when <see cref="State"/> changed.</summary>
+    public bool FeedGrid(long present, long guestFrame, long timeUs, ulong hash, ReadOnlySpan<byte> grid, in ActivityCounters counters)
+    {
+        grid[..Math.Min(grid.Length, _grid.Length)].CopyTo(_grid);
+        return FeedSignature(present, guestFrame, timeUs, hash, counters);
+    }
+
+    /// <summary>The picture hash of the frame last fed.</summary>
+    public ulong LastHash { get; private set; }
+
+    private bool FeedSignature(long present, long guestFrame, long timeUs, ulong hash, in ActivityCounters counters)
+    {
+        LastHash = hash;
         TrackStillness(present, guestFrame, hash);
         TrackPartlyAnimated(present, guestFrame);
         int slot = (int)(_fed % _window);
@@ -153,7 +183,7 @@ public sealed class InputWaitDetector
             b.ShaderCompiles - a.ShaderCompiles,
             (b.CodeBlocks - a.CodeBlocks) / seconds);
         bool still = _stillSincePresent >= 0 && present - _stillSincePresent >= _window - 1;
-        bool partly = !still && _partSincePresent >= 0 && present - _partSincePresent >= _window - 1;
+        bool partly = !still && _partSincePresent >= 0 && present - _partSincePresent >= PartlyAnimatedWindows * _window - 1;
         _partlyAnimated = partly;
         if (!still && !partly)
         {
