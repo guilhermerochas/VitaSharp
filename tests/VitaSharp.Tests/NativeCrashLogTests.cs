@@ -71,6 +71,41 @@ public sealed class NativeCrashLogTests : IDisposable
         Assert.NotEqual(0, r.ExitCode);
     }
 
+    /// <summary>An access violation in the JIT's generated code (x64 backend) names where it is in the code arena, the
+    /// guest block whose code holds it and the guest R15/Thumb of the state in rbx, as the Linux/Android/macOS record
+    /// does; before, the Windows line had only the bare host address (no module: the arena is no DLL).</summary>
+    [WindowsX64Fact]
+    public void AnAccessViolationInGeneratedCodeNamesTheGuestBlockAndTheGuestPc()
+    {
+        (DesktopProcess.Result r, string log) = CrashWith("jit");
+        Assert.Contains("FATAL native exception 0xC0000005 (access violation)", log);
+        // the faulting load is 9 bytes into the block (push rbx; mov rbx, rcx; mov eax, 0xDEA0)
+        Assert.Matches(@"FATAL native exception 0xC0000005 \(access violation\) at 0x[0-9A-F]+ \(generated code \+0x9, guest block 0x81000100 thumb \+0x9\) on thread \d+, guest R15=0x81000120 thumb \(state rbx=0x[0-9A-F]+\), guest r0=0xDEA0 r1=0x0 r2=0x0 r3=0x0 r4=0x0 r5=0x0 r6=0x0 r7=0x0 r8=0x0 r9=0x0 r10=0x0 r11=0x0 r12=0x0 sp=0x81FF0000 lr=0x81000111, rsp=0x[0-9A-F]+ rbp=0x[0-9A-F]+: unless the native code handles it", log);
+        Assert.Matches(@"FATAL native exception detail: 0x[0-9A-F]+ \(generated code \+0x9, guest block 0x81000100 thumb \+0x9\) on thread \d+ 'crash self-test'", log);
+        Assert.DoesNotContain("did not crash", log);
+        Assert.NotEqual(0, r.ExitCode);
+    }
+
+    /// <summary>The test host installs the log too (<see cref="TestHostCrashLog"/>), with the lines on the standard
+    /// error, so a test that ends the host in native code says where in the runner's output.</summary>
+    [WindowsX64Fact]
+    public void TheTestHostInstallsTheCrashLog()
+    {
+        Assert.True(NativeCrashLog.Installed);
+        Assert.True(NativeCrashLog.AlsoToStandardError);
+    }
+
+    [Fact]
+    public void ALineInGeneratedCodeCarriesTheBlockAndTheGuestState()
+    {
+        string generated = NativeCrashRecord.FormatGenerated(0x2010, 0x81000101, 0x2000);
+        Assert.Equal("(generated code +0x2010, guest block 0x81000100 thumb +0x10)", generated);
+        Assert.Equal("(generated code +0x9000, guest block unknown)", NativeCrashRecord.FormatGenerated(0x9000, uint.MaxValue, 0));
+        string state = NativeCrashRecord.FormatGuestState(0x81000104, 1, "rbx", 0x1F000) + ", rsp=0x7F0 rbp=0x7F8";
+        Assert.Equal("FATAL native exception 0xC0000005 (access violation) at 0x7FF600002010 (generated code +0x2010, guest block 0x81000100 thumb +0x10) on thread 7, guest R15=0x81000104 thumb (state rbx=0x1F000), rsp=0x7F0 rbp=0x7F8: unless the native code handles it, the process ends with exit code 0xC0000005 (Windows Error Reporting records it as an Application Error)",
+            NativeCrashLog.FormatLine(0xC0000005, 0x7FF6_0000_2010, null, 0, 7, null, generated, state));
+    }
+
     [Fact]
     public void TheLineNamesTheCodeTheModuleAndTheThread()
     {
@@ -84,7 +119,7 @@ public sealed class NativeCrashLogTests : IDisposable
     }
 
     /// <summary>Off Windows x64 nothing is installed (the runtime owns the fault signals there); the Windows x64 case
-    /// is the child-process test above (the test host itself keeps its own handlers).</summary>
+    /// is the child-process tests above.</summary>
     [Fact]
     public void NothingIsInstalledOffWindowsX64()
     {

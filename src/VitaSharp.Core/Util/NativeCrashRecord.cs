@@ -63,6 +63,8 @@ public static unsafe partial class NativeCrashRecord
     private static byte* s_data;
     private static byte* s_table;
     private static long s_tableEntries;
+    private static ulong s_arenaLo;
+    private static ulong s_arenaHi;
 
     /// <summary>The handler is installed (Linux, Android, macOS; x86-64 or ARM64).</summary>
     public static bool Installed { get; private set; }
@@ -225,18 +227,7 @@ public static unsafe partial class NativeCrashRecord
         sb.Append(CultureInfo.InvariantCulture, $"native exception {SignalName(record.Signal, record.Os)} ({DescribeSignal(record.Signal, record.Os)}) at 0x{record.Pc:X}");
         if (record.InArena)
         {
-            sb.Append(CultureInfo.InvariantCulture, $" (generated code +0x{record.ArenaOffset:X}");
-            if (record.BlockKey != uint.MaxValue)
-            {
-                bool thumb = (record.BlockKey & 1) != 0;
-                sb.Append(CultureInfo.InvariantCulture, $", guest block 0x{record.BlockKey & ~1u:X8} {(thumb ? "thumb" : "arm")} +0x{record.ArenaOffset - record.BlockOffset:X}");
-            }
-            else
-            {
-                sb.Append(", guest block unknown");
-            }
-
-            sb.Append(')');
+            sb.Append(' ').Append(FormatGenerated(record.ArenaOffset, record.BlockKey, record.BlockOffset));
         }
         else
         {
@@ -250,7 +241,7 @@ public static unsafe partial class NativeCrashRecord
         if (record.InArena)
         {
             string stateReg = record.Arch == ArchArm64 ? "x19" : "rbx";
-            sb.Append(CultureInfo.InvariantCulture, $", guest R15=0x{record.GuestR15:X8} {(record.GuestThumb != 0 ? "thumb" : "arm")} (state {stateReg}=0x{record.StatePointer:X})");
+            sb.Append(FormatGuestState(record.GuestR15, record.GuestThumb, stateReg, record.StatePointer));
         }
 
         return sb.ToString();
@@ -298,7 +289,8 @@ public static unsafe partial class NativeCrashRecord
     /// <summary>The code arena (the native runtime, once it exists): faults there name their guest block.</summary>
     public static void SetCodeArena(ulong execBase, long size)
     {
-        if (s_data == null)
+        // Windows: no signal handler, but NativeCrashLog's reporter names the block from the same table
+        if (s_data == null && !NativeCrashLog.Installed)
         {
             return;
         }
@@ -309,10 +301,59 @@ public static unsafe partial class NativeCrashRecord
             s_table = (byte*)NativeMemory.AllocZeroed((nuint)(s_tableEntries * 16));
         }
 
-        *(ulong*)(s_data + DataArenaHi) = execBase + (ulong)size;
-        *(ulong*)(s_data + DataArenaLo) = execBase;
-        Volatile.Write(ref *(ulong*)(s_data + DataTable), (ulong)s_table);
+        s_arenaHi = execBase + (ulong)size;
+        s_arenaLo = execBase;
+        if (s_data != null)
+        {
+            *(ulong*)(s_data + DataArenaHi) = execBase + (ulong)size;
+            *(ulong*)(s_data + DataArenaLo) = execBase;
+            Volatile.Write(ref *(ulong*)(s_data + DataTable), (ulong)s_table);
+        }
     }
+
+    /// <summary>
+    /// Where a host pc is in the code arena, for a reporter running in managed code (Windows'
+    /// <see cref="NativeCrashLog"/>, whose crashing thread waits for it): false when the pc is outside the arena or no
+    /// arena exists; otherwise its offset and the block whose code holds it (key <see cref="uint.MaxValue"/>: none).
+    /// </summary>
+    public static bool Locate(ulong pc, out ulong arenaOffset, out uint blockKey, out uint blockStart)
+    {
+        arenaOffset = 0;
+        blockKey = uint.MaxValue;
+        blockStart = 0;
+        ulong lo = s_arenaLo;
+        if (lo == 0 || pc < lo || pc >= s_arenaHi)
+        {
+            return false;
+        }
+
+        arenaOffset = pc - lo;
+        if (s_table != null && Lookup(s_table, s_tableEntries, arenaOffset) is (uint key, uint start))
+        {
+            blockKey = key;
+            blockStart = start;
+        }
+
+        return true;
+    }
+
+    /// <summary>"(generated code +0x..., guest block 0x... thumb +0x...)" for a pc in the code arena: the words of both
+    /// crash lines (<see cref="FormatLine(in CrashRecord)"/>, <see cref="NativeCrashLog.FormatLine"/>).</summary>
+    public static string FormatGenerated(ulong arenaOffset, uint blockKey, uint blockStart)
+    {
+        if (blockKey == uint.MaxValue)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"(generated code +0x{arenaOffset:X}, guest block unknown)");
+        }
+
+        bool thumb = (blockKey & 1) != 0;
+        return string.Create(CultureInfo.InvariantCulture, $"(generated code +0x{arenaOffset:X}, guest block 0x{blockKey & ~1u:X8} {(thumb ? "thumb" : "arm")} +0x{arenaOffset - blockStart:X})");
+    }
+
+    /// <summary>", guest R15=0x... thumb (state rbx=0x...)": the guest pc last written to the state the generated code
+    /// runs on (the block entered last, or a later one of a chain).</summary>
+    public static string FormatGuestState(uint guestR15, uint guestThumb, string stateRegister, ulong statePointer) =>
+        string.Create(CultureInfo.InvariantCulture, $", guest R15=0x{guestR15:X8} {(guestThumb != 0 ? "thumb" : "arm")} (state {stateRegister}=0x{statePointer:X})");
 
     /// <summary>A block's code (the arena offset and size) and its guest pc: written into every granule it covers
     /// (callers serialize: the native runtime's block registry lock).</summary>
@@ -357,9 +398,9 @@ public static unsafe partial class NativeCrashRecord
         }
     }
 
-    /// <summary>The handler's lookup, in C# (tests): the key and start of the block holding <paramref name="offset"/>,
+    /// <summary>The handler's lookup, in C# (the tests, and Windows' reporter through <see cref="Locate"/>): the key and start of the block holding <paramref name="offset"/>,
     /// from its granule's entry or the one before (null: unknown).</summary>
-    internal static (uint Key, uint Start)? LookupForTests(byte* table, long entries, ulong offset)
+    internal static (uint Key, uint Start)? Lookup(byte* table, long entries, ulong offset)
     {
         ulong g = offset >> GranuleShift;
         for (int tries = 0; tries < 2 && g < (ulong)entries; tries++)

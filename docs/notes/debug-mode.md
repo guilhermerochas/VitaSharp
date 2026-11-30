@@ -38,7 +38,13 @@ An access violation in native code (0xC0000005, e.g. a Vulkan call on a destroye
 `FATAL native exception 0xC0000005 (access violation) at <address> ...: unless the native code handles it, the process
 ends with exit code 0xC0000005` (the handler runs after the runtime's and the guest memory's, which resume the faults
 they own, so a null reference in managed code is not reported; native code that handles its own access violations
-would be reported once). A fast fail (0xC0000409) is not logged: its exit code and the Application Error event tell
+would be reported once). When the pc is in the JIT's code arena (x64 backend) the line says where, as the Linux record
+does: `at 0x<pc> (generated code +0x<offset>, guest block 0x<address> thumb|arm +0x<offset in the block>) on thread
+<id>, guest R15=0x<r15> thumb|arm (state rbx=0x..), guest r0=0x.. ... r12=0x.. sp=0x.. lr=0x.., rsp=0x.. rbp=0x..`
+(the guest registers as the generated code last wrote them back to the state; the host registers read from the crashing
+thread's context while it waits for the reporter; `state rbx=0x.. unreadable` when rbx is no state). The test host
+installs the same log (`tests/VitaSharp.Tests/TestHostCrashLog.cs`) and also writes the lines to the standard error,
+which `dotnet test` prints under "Test host process crashed". A fast fail (0xC0000409) is not logged: its exit code and the Application Error event tell
 it. Every orderly exit logs
 `Process exit at guest frame N`; a log without it and without a FATAL line ended in such a crash or from outside (a
 kill).
@@ -65,8 +71,9 @@ returns without moving the pc (it runs again and kills the process). A record a 
 (`Process exit`, or the Android session's end) and not known fatal is logged as a WARN: `previous session ended
 without a clean exit; its last native fault, which the runtime may have handled (a managed null reference): ...`.
 Developer self-test: `VITASHARP_DEBUG_NATIVE_CRASH=heap` (or `=access`) crashes the front-end right after the log opens
-(Windows x64); `=jit` (Linux/Android/macOS) with a SIGSEGV in a page standing in for the generated code, whose record
-the next start logs.
+(Windows x64); `=jit` with a fault in a page standing in for the generated code (one block, guest 0x81000100 thumb,
+R15 0x81000120): on Windows x64 the FATAL line of that run names them, on Linux/Android/macOS the next start logs the
+record.
 A session that starts after another ended in the same host process (Android: leave the game, open another; the
 test host) logs `previous sessions: N ended in this process, none held` (INFO), or, as a WARN, `... K still held in
 memory after full collections (a leak: something process-wide keeps them)`: an ended emulator something process-wide

@@ -19,6 +19,8 @@ namespace VitaSharp.Core.Util;
 /// native code (25/11/2026: the renderer disposed under the GPU worker, 0xC0000005 in vkResetCommandPool, and the run
 /// ended after "Run finished" with only the runtime's "Fatal error" on the error output). Native code that catches its
 /// own access violations would also be reported once; the line says so.
+/// A pc in the JIT's code arena (x64 backend) adds where it is: its offset in the arena, the guest block whose code
+/// holds it (the block table of <see cref="NativeCrashRecord"/>), the guest R15/Thumb of the state in rbx and rsp/rbp.
 /// Not covered: a fast fail (0xC0000409) runs no handler at all. Linux and macOS: not installed (the runtime owns the
 /// fault signals there). A log without the "Process exit" line and a non-zero exit code tell those cases.
 /// </summary>
@@ -32,8 +34,9 @@ public static unsafe partial class NativeCrashLog
 
     // the page: one slot per reported code (0: heap corruption, 1: access violation), each [0] claimed (int),
     // [4] exception code (uint), [8] address (ulong), [16] thread id (uint), [24] its "crashed" event handle and
-    // [32] its "reported" event handle (ulong); the handler's code follows at CodeOffset
-    private const int SlotSize = 40;
+    // [32] its "reported" event handle (ulong), [40] the CONTEXT pointer (ulong: the crashing thread's registers, valid
+    // while it waits for the reporter); the handler's code follows at CodeOffset
+    private const int SlotSize = 48;
     private const int SlotCount = 2;
     private const int CodeOffset = 128;
 
@@ -144,6 +147,9 @@ public static unsafe partial class NativeCrashLog
         a.mov(__dword_ptr[rsi + 4], edx);
         a.mov(rdx, __qword_ptr[rax + 16]);
         a.mov(__qword_ptr[rsi + 8], rdx);
+        // EXCEPTION_POINTERS.ContextRecord
+        a.mov(rdx, __qword_ptr[rbx + 8]);
+        a.mov(__qword_ptr[rsi + 40], rdx);
         a.mov(rax, calls.GetCurrentThreadId);
         a.call(rax);
         a.mov(__dword_ptr[rsi + 16], eax);
@@ -176,14 +182,13 @@ public static unsafe partial class NativeCrashLog
                 uint code = *(uint*)(data + 4);
                 ulong address = *(ulong*)(data + 8);
                 uint threadId = *(uint*)(data + 16);
+                (string? generated, string? state) = DescribeGeneratedCode(address, *(ulong*)(data + 40));
                 // the line first: the crashing thread may hold the loader lock (a thread ending), which the module
                 // and thread name lookups can need; if they block, the line is already in the file when the wait
                 // times out
-                Log.Error(FormatLine(code, address, null, 0, threadId, null));
-                Log.Flush();
+                Report(FormatLine(code, address, null, 0, threadId, null, generated, state));
                 (string? module, ulong moduleBase) = ModuleOf(address);
-                Log.Error("FATAL native exception detail: " + FormatWhere(address, module, moduleBase, threadId, ThreadName(threadId)));
-                Log.Flush();
+                Report("FATAL native exception detail: " + FormatWhere(address, module, moduleBase, threadId, ThreadName(threadId), generated));
             }
             finally
             {
@@ -197,23 +202,104 @@ public static unsafe partial class NativeCrashLog
     {
         (string? module, ulong moduleBase) = ModuleOf((ulong)(nint)(delegate*<void>)&WarmUp);
         _ = FormatLine(HeapCorruption, moduleBase, module, moduleBase, 0, ThreadName(GetCurrentThreadId()));
+        ulong probe = 0;
+        _ = DescribeGeneratedCode((ulong)(nint)(delegate*<void>)&WarmUp, (ulong)&probe);
     }
 
+    /// <summary>A line of the reporter: to the log (flushed) and, in a process without a log file that asked for it (the
+    /// test host, <see cref="AlsoToStandardError"/>), to the standard error, which the test runner prints when its host
+    /// crashes.</summary>
+    private static void Report(string line)
+    {
+        Log.Error(line);
+        Log.Flush();
+        if (AlsoToStandardError)
+        {
+            Console.Error.WriteLine(line);
+            Console.Error.Flush();
+        }
+    }
+
+    /// <summary>The reporter's lines also go to the standard error (the test host: no log file, and the runner shows
+    /// the crashed host's standard error).</summary>
+    public static bool AlsoToStandardError { get; set; }
+
+    // CONTEXT (x64): rbx, rsp, rbp, rip
+    private const int ContextRbx = 0x90, ContextRsp = 0x98, ContextRbp = 0xA0, ContextRip = 0xF8;
+
+    /// <summary>
+    /// A pc in the JIT's code arena (<see cref="NativeCrashRecord.Locate"/>): its offset and guest block, then the guest
+    /// R15/Thumb of the state (rbx, the x64 emitter's CpuState register) and rsp/rbp, read from the crashing thread's
+    /// CONTEXT while it waits. Every read goes through ReadProcessMemory, so a bad pointer is a failed read, not a
+    /// second fault. (null, null) outside the arena.
+    /// </summary>
+    private static (string? Generated, string? State) DescribeGeneratedCode(ulong pc, ulong context)
+    {
+        if (!NativeCrashRecord.Locate(pc, out ulong arenaOffset, out uint blockKey, out uint blockStart))
+        {
+            return (null, null);
+        }
+
+        string generated = NativeCrashRecord.FormatGenerated(arenaOffset, blockKey, blockStart);
+        ulong rbx = 0;
+        ulong rsp = 0;
+        ulong rbp = 0;
+        if (context == 0 || !TryRead(context + ContextRbx, &rbx, 8) || !TryRead(context + ContextRsp, &rsp, 8) || !TryRead(context + ContextRbp, &rbp, 8))
+        {
+            return (generated, null);
+        }
+
+        (uint r15Offset, uint thumbOffset) = NativeCrashRecord.StateOffsets();
+        uint r15 = 0;
+        uint thumb = 0;
+        string registers = string.Create(System.Globalization.CultureInfo.InvariantCulture, $", rsp=0x{rsp:X} rbp=0x{rbp:X}");
+        if (rbx == 0 || !TryRead(rbx + r15Offset, &r15, 4) || !TryRead(rbx + thumbOffset, &thumb, 4))
+        {
+            return (generated, string.Create(System.Globalization.CultureInfo.InvariantCulture, $", state rbx=0x{rbx:X} unreadable") + registers);
+        }
+
+        return (generated, NativeCrashRecord.FormatGuestState(r15, thumb, "rbx", rbx) + GuestRegisters(rbx + r15Offset - 15 * 4) + registers);
+    }
+
+    /// <summary>", guest r0=.. ... r12=.. sp=.. lr=..": the guest registers of the state (R[0..14], written back by
+    /// the generated code at its exits and calls: a value cached in a host register since then is not seen), "" when
+    /// unreadable.</summary>
+    private static string GuestRegisters(ulong r0Address)
+    {
+        uint* guest = stackalloc uint[15];
+        if (!TryRead(r0Address, guest, 15 * 4))
+        {
+            return "";
+        }
+
+        var sb = new System.Text.StringBuilder(", guest");
+        for (int i = 0; i < 13; i++)
+        {
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" r{i}=0x{guest[i]:X}");
+        }
+
+        sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" sp=0x{guest[13]:X8} lr=0x{guest[14]:X8}");
+        return sb.ToString();
+    }
+
+    private static bool TryRead(ulong address, void* buffer, int size) =>
+        ReadProcessMemory(-1, (void*)address, buffer, (nuint)size, out nuint read) && read == (nuint)size;
+
     /// <summary>The log line of a fatal native exception.</summary>
-    public static string FormatLine(uint code, ulong address, string? module, ulong moduleBase, uint threadId, string? threadName)
+    public static string FormatLine(uint code, ulong address, string? module, ulong moduleBase, uint threadId, string? threadName, string? generated = null, string? state = null)
     {
         // an access violation is seen before the native code's own handlers (if it has any) run
         string ends = code == AccessViolation ? "unless the native code handles it, the process ends" : "the process ends";
-        return $"FATAL native exception 0x{code:X8} ({Describe(code)}) at {FormatWhere(address, module, moduleBase, threadId, threadName)}: {ends} with exit code 0x{code:X8} (Windows Error Reporting records it as an Application Error)";
+        return $"FATAL native exception 0x{code:X8} ({Describe(code)}) at {FormatWhere(address, module, moduleBase, threadId, threadName, generated)}{state}: {ends} with exit code 0x{code:X8} (Windows Error Reporting records it as an Application Error)";
     }
 
-    private static string FormatWhere(ulong address, string? module, ulong moduleBase, uint threadId, string? threadName)
+    private static string FormatWhere(ulong address, string? module, ulong moduleBase, uint threadId, string? threadName, string? generated = null)
     {
         // The module path is a Windows path (this log runs on Windows only), so the file name is cut at either
         // separator: Path.GetFileName on Linux and macOS would keep a backslash path whole.
         string where = module != null ? $"{module[(module.LastIndexOfAny(['\\', '/']) + 1)..]}+0x{address - moduleBase:X}" : $"0x{address:X}";
         string thread = string.IsNullOrEmpty(threadName) ? $"thread {threadId}" : $"thread {threadId} '{threadName}'";
-        return $"{where} on {thread}";
+        return generated != null ? $"{where} {generated} on {thread}" : $"{where} on {thread}";
     }
 
     /// <summary>What a Windows exception code means, for the log line.</summary>
@@ -325,8 +411,62 @@ public static unsafe partial class NativeCrashLog
             thread.Start();
             thread.Join();
         }
+        else if (kind == "jit")
+        {
+            CrashInGeneratedCode();
+        }
 
         Log.Warn($"{EnvVars.DebugNativeCrash}={kind}: the process did not crash");
+    }
+
+    /// <summary>
+    /// =jit: a page of code standing in for the code arena, with one registered block (guest 0x81000100 thumb), is
+    /// entered with a state whose R15 is 0x81000120 (in rbx, as the x64 emitter keeps it) and loads from 0xDEA0 on a
+    /// thread named "crash self-test": the line names the generated code, the block and the guest R15 (the same
+    /// self-test as Linux's, <see cref="NativeCrashRecord.CrashForTest"/>).
+    /// </summary>
+    private static void CrashInGeneratedCode()
+    {
+        byte* page = (byte*)VirtualAlloc(null, 4096, MemCommit | MemReserve, PageReadWrite);
+        if (page == null)
+        {
+            Log.Warn($"{EnvVars.DebugNativeCrash}=jit: no code page");
+            return;
+        }
+
+        var a = new Assembler(64);
+        a.push(rbx);
+        a.mov(rbx, rcx);
+        a.mov(eax, 0xDEA0);
+        a.mov(rax, __qword_ptr[rax]);
+        a.pop(rbx);
+        a.ret();
+        using (var ms = new MemoryStream())
+        {
+            a.Assemble(new StreamCodeWriter(ms), (ulong)page);
+            ms.ToArray().CopyTo(new Span<byte>(page, 4096));
+        }
+
+        if (!VirtualProtect(page, 4096, PageExecuteRead, out _))
+        {
+            Log.Warn($"{EnvVars.DebugNativeCrash}=jit: no code page");
+            return;
+        }
+
+        NativeCrashRecord.SetCodeArena((ulong)page, 4096);
+        NativeCrashRecord.RegisterBlock(0, 64, 0x81000100, thumb: true);
+        Cpu.CpuState* state = Cpu.CpuState.Allocate();
+        state->R[15] = 0x81000120;
+        state->R[0] = 0xDEA0;
+        state->R[13] = 0x81FF0000;
+        state->R[14] = 0x81000111;
+        state->Thumb = 1;
+        var thread = new Thread(() => ((delegate* unmanaged<Cpu.CpuState*, void>)page)(state))
+        {
+            Name = "crash self-test",
+        };
+        thread.Start();
+        thread.Join();
     }
 
     /// <summary>Null for the =access self-test (not inlined: the null reference is a real load in managed code).</summary>
@@ -336,6 +476,7 @@ public static unsafe partial class NativeCrashLog
     private const uint MemCommit = 0x1000;
     private const uint MemReserve = 0x2000;
     private const uint PageReadWrite = 0x04;
+    private const uint PageExecuteRead = 0x20;
     private const uint PageExecuteReadWrite = 0x40;
 
     [LibraryImport("kernel32.dll")]
@@ -376,6 +517,10 @@ public static unsafe partial class NativeCrashLog
 
     [LibraryImport("kernel32.dll")]
     private static partial uint GetCurrentThreadId();
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ReadProcessMemory(nint process, void* address, void* buffer, nuint size, out nuint read);
 
     [LibraryImport("kernel32.dll")]
     private static partial nint HeapCreate(uint options, nuint initialSize, nuint maximumSize);

@@ -66,7 +66,8 @@ public sealed unsafe partial class NativeRuntime
         }
 
         InitDispatch();
-        // a crash in the generated code names its offset and guest block (Linux, Android, macOS: Util/NativeCrashRecord.cs)
+        // a crash in the generated code names its offset and guest block (Linux, Android, macOS: Util/NativeCrashRecord.cs;
+        // Windows: Util/NativeCrashLog.cs, from the same table)
         Util.NativeCrashRecord.SetCodeArena((ulong)Code.ExecBase, ExecutableMemory.ReserveSize);
         if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
         {

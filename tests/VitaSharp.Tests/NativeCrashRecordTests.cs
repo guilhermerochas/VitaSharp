@@ -120,14 +120,14 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
             NativeCrashRecord.WriteEntries(table, Entries, 0x180, 0x200, 0x81000101);   // shares granule 1, covers 2-3
             NativeCrashRecord.WriteEntries(table, Entries, 0x400, 0x10, 0x81000200);    // small blocks in granule 4
             NativeCrashRecord.WriteEntries(table, Entries, 0x410, 0x10, 0x81000300);
-            Assert.Equal((0x81000000u, 0u), NativeCrashRecord.LookupForTests(table, Entries, 0x0FC));
-            Assert.Equal((0x81000000u, 0u), NativeCrashRecord.LookupForTests(table, Entries, 0x17C)); // granule 1 holds the later block
-            Assert.Equal((0x81000101u, 0x180u), NativeCrashRecord.LookupForTests(table, Entries, 0x180));
-            Assert.Equal((0x81000101u, 0x180u), NativeCrashRecord.LookupForTests(table, Entries, 0x37C));
-            Assert.Null(NativeCrashRecord.LookupForTests(table, Entries, 0x380));                    // past every block
-            Assert.Equal((0x81000300u, 0x410u), NativeCrashRecord.LookupForTests(table, Entries, 0x414));
-            Assert.Null(NativeCrashRecord.LookupForTests(table, Entries, 0x404));                    // overwritten: unknown, not wrong
-            Assert.Null(NativeCrashRecord.LookupForTests(table, Entries, 0x2000));                   // past the table
+            Assert.Equal((0x81000000u, 0u), NativeCrashRecord.Lookup(table, Entries, 0x0FC));
+            Assert.Equal((0x81000000u, 0u), NativeCrashRecord.Lookup(table, Entries, 0x17C)); // granule 1 holds the later block
+            Assert.Equal((0x81000101u, 0x180u), NativeCrashRecord.Lookup(table, Entries, 0x180));
+            Assert.Equal((0x81000101u, 0x180u), NativeCrashRecord.Lookup(table, Entries, 0x37C));
+            Assert.Null(NativeCrashRecord.Lookup(table, Entries, 0x380));                    // past every block
+            Assert.Equal((0x81000300u, 0x410u), NativeCrashRecord.Lookup(table, Entries, 0x414));
+            Assert.Null(NativeCrashRecord.Lookup(table, Entries, 0x404));                    // overwritten: unknown, not wrong
+            Assert.Null(NativeCrashRecord.Lookup(table, Entries, 0x2000));                   // past the table
         }
         finally
         {
