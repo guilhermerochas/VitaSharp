@@ -775,20 +775,22 @@ public sealed partial class VitaSystem
     /// </summary>
     public Emulator? BgmHolder(out int priority)
     {
+        // runs on every BGM port output (Audio.ProfileGain): the list is walked under the lock, without a copy
         Emulator? best = null;
-        priority = BgmNoPriority;
-        Emulator[] all;
+        Emulator? first = null;
         Emulator? fg;
+        priority = BgmNoPriority;
         lock (_lock)
         {
-            all = _processes.ToArray();
             fg = _foreground;
-        }
-        foreach (Emulator p in all)
-        {
-            if (!p.Suspended && p.BgmPriority > 0 && (best == null || p.BgmPriority > best.BgmPriority))
+            for (int i = 0; i < _processes.Count; i++)
             {
-                best = p;
+                Emulator p = _processes[i];
+                first ??= p;
+                if (!p.Suspended && p.BgmPriority > 0 && (best == null || p.BgmPriority > best.BgmPriority))
+                {
+                    best = p;
+                }
             }
         }
 
@@ -798,7 +800,7 @@ public sealed partial class VitaSystem
         }
         else
         {
-            best = fg ?? all.FirstOrDefault();
+            best = fg ?? first;
         }
 
         if (best != null && BgmProxyBy >= 0 && best.AppId == BgmProxyBy && ByAppId(BgmProxyApp) is { } player)

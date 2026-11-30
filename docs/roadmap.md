@@ -968,6 +968,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [ ] Caminhos quentes sem custos escondidos: boxing, `params object[]`, interpolação de string em logs desligados
     (usar `[InterpolatedStringHandler]`/checar o nível antes), LINQ e lambdas que alocam por quadro, `ToString()` de
     enums em logs; medir com o contador de alocações (`PERF allocated`) e zerar o que for por quadro
+    Andamento (30/11/2026, perf/reflect1; em "Corrigido, falta o usuário testar"): revalidada a reflexão do boot e do
+    caminho quente; a última de verdade era o `PluginFramework.s_nids` (GetMethods + atributos + LINQ no construtor
+    estático, que roda no 1º módulo carregado de todo boot), agora lido da tabela do `HleBinderGenerator`. LINQ por
+    quadro/por chamada HLE trocado por laço: `VitaSystem.BgmHolder` (cada saída de porta BGM copiava a lista de
+    processos), as buscas do `SharedFb.Registry` (Begin/End do shell e o `ComposesForeground` de cada flip do shell) e
+    o descarte de listas do `sceGxmEndCommandList`/`sceGxmDestroyDeferredContext`. Falta: boxing, `params`,
+    interpolação em logs desligados e `ToString()` de enum, que não entraram nesta revisão
   - [x] Backend IL do JIT (único uso real de `Reflection.Emit`): manter só onde não há JIT nativo e documentar
     Conferido (16/11/2026, rm3): já é assim. O IL só pega o que o nativo não roda (blocos rejeitados, 0 nos jogos
     medidos; tier-up de blocos dominados por callouts NEON; watchpoints de escrita, que desligam os nativos;
@@ -4472,6 +4479,16 @@ adiante.
   saem em silêncio (a síntese está no item de codecs). Testes: `AudiodecHleTests.ACelpDecoderTakesTheFramesOfItsBitRate`.
   Testar: um jogo com chat de voz ou que toca voz CELP não falha mais ao criar o decodificador (o log diz "no CELP
   decoder yet").
+- [ ] (30/11/2026, falta testar) [P3][M] Reflexão e LINQ fora do boot e do caminho quente (perf/reflect1; item "Reflexão
+  o mínimo possível" de Desempenho): os NIDs do framework de plugins vinham de reflexão sobre os métodos do módulo
+  (`GetMethods` + `GetCustomAttributes` + LINQ) a cada boot; agora vêm da tabela gerada na compilação. LINQ trocado por
+  laço sem alocação onde roda por quadro ou por chamada HLE: a escolha de quem toca a BGM (cada saída de porta BGM), as
+  buscas do framebuffer compartilhado do shell (por quadro do shell) e o descarte das listas de comandos da GXM (cada
+  `sceGxmEndCommandList`). Testes: `PluginFrameworkTests.OfferedNidsAreTheNidsOfTheHleDeclarations` (tabela = reflexão
+  antiga), `ShellLaunchRequestTests.BgmRoutingAllocatesNothingPerCall`, `SharedFbRegistryTests`,
+  `GxmFlowTests.CommandListsGoAwayWithTheirVdmMemoryOrTheirContext`. Testar: o boot de um jogo e do Sistema do Vita no
+  pacote AOT (abre como antes); com "Ativar Plugins do Kernel" ligado, os plugins carregam; a música do sistema some
+  ao abrir um jogo e volta na tela inicial; um jogo com listas de comandos (Tearaway) desenha como antes.
 - [ ] (24/11/2026, falta testar) [P3][M] Início sem o parse do banco de NIDs (feat/alg4-small; item "Reflexão o mínimo
   possível" de Desempenho): o nids.txt (15.183 NIDs) era lido e separado a cada início, o construtor estático mais caro
   do Core (44-46 ms, 10,4 MB). Feito: a tabela é feita na compilação (`NidTableGenerator`) e lida por buscas binárias;
