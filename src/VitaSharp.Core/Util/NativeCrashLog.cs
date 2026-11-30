@@ -258,7 +258,28 @@ public static unsafe partial class NativeCrashLog
             return (generated, string.Create(System.Globalization.CultureInfo.InvariantCulture, $", state rbx=0x{rbx:X} unreadable") + registers);
         }
 
-        return (generated, NativeCrashRecord.FormatGuestState(r15, thumb, "rbx", rbx) + registers);
+        return (generated, NativeCrashRecord.FormatGuestState(r15, thumb, "rbx", rbx) + GuestRegisters(rbx + r15Offset - 15 * 4) + registers);
+    }
+
+    /// <summary>", guest r0=.. ... r12=.. sp=.. lr=..": the guest registers of the state (R[0..14], written back by
+    /// the generated code at its exits and calls: a value cached in a host register since then is not seen), "" when
+    /// unreadable.</summary>
+    private static string GuestRegisters(ulong r0Address)
+    {
+        uint* guest = stackalloc uint[15];
+        if (!TryRead(r0Address, guest, 15 * 4))
+        {
+            return "";
+        }
+
+        var sb = new System.Text.StringBuilder(", guest");
+        for (int i = 0; i < 13; i++)
+        {
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" r{i}=0x{guest[i]:X}");
+        }
+
+        sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" sp=0x{guest[13]:X8} lr=0x{guest[14]:X8}");
+        return sb.ToString();
     }
 
     private static bool TryRead(ulong address, void* buffer, int size) =>
@@ -436,6 +457,9 @@ public static unsafe partial class NativeCrashLog
         NativeCrashRecord.RegisterBlock(0, 64, 0x81000100, thumb: true);
         Cpu.CpuState* state = Cpu.CpuState.Allocate();
         state->R[15] = 0x81000120;
+        state->R[0] = 0xDEA0;
+        state->R[13] = 0x81FF0000;
+        state->R[14] = 0x81000111;
         state->Thumb = 1;
         var thread = new Thread(() => ((delegate* unmanaged<Cpu.CpuState*, void>)page)(state))
         {

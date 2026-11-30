@@ -8,11 +8,14 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 ## Diagnóstico
 
-- [ ] [P3][P] **Crash nativo no testhost do Linux/macOS deixa a linha no log do teste:** o testhost do Windows instala
-  o log de crash nativo (FATAL na saída de erro, que o `dotnet test` mostra em "Test host process crashed"); no Linux e
-  no macOS o registro (`NativeCrashRecord`, `native-crash.bin`) só é lido no próximo início do front-end, que um testhost
-  não tem. Falta: o testhost instalar o handler com um registro próprio e o próximo teste (ou o fim do `dotnet test`)
-  escrever a linha, ou o handler escrever direto no stderr (write(2) é async-signal-safe).
+- [ ] [P3][M] **Crash no código gerado, o que falta no registro** (a entrega está em "Corrigido, falta o usuário
+  testar"; referências: Box64 `src/libtools/signals.c`, PCSX2 `common/CrashHandler.cpp`):
+  - bloco "sujo" (modelo do Box64): guardar um hash curto dos bytes do guest na compilação do bloco e o repórter dizer
+    `block clean|dirty` (código do guest mudado sem invalidar o bloco); teste: reescrever um byte sem invalidar e cair;
+  - as últimas linhas do log (um anel fixo, sem alocar) na linha FATAL do Windows e no registro do Unix;
+  - Linux/macOS: os registros do guest R0-R14 no registro (hoje só o R15; o Windows já escreve r0-lr);
+  - testhost do Linux/macOS: o registro só é lido no próximo início do front-end, que um testhost não tem; o handler
+    pode escrever a linha direto no stderr (write(2) é async-signal-safe).
 
 - [ ] [P3][M] **Modo celular no PC, o que falta** (o perfil de fases, os testes de orçamento e o perfil celular do
   desktop, `--phone-profile` / `VITASHARP_PHONE_PROFILE=1` com `build/phone-profile.ps1`/`.sh`, estão em "Corrigido,
@@ -3731,7 +3734,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   session" do report.txt (sinal, pc, `generated code +0x..`, bloco do guest, x16/x30, R15 do guest). No Windows x64 o
   handler do 0xC0000005 guarda o ponteiro do CONTEXT e o repórter, com a thread que caiu esperando, lê rip/rbx/rsp/rbp:
   um pc na área de código do JIT x64 sai como `at 0x.. (generated code +0x.., guest block 0x.. thumb +0x..) on thread
-  N, guest R15=0x.. thumb (state rbx=0x..), rsp=0x.. rbp=0x..` (a tabela de blocos do `NativeCrashRecord` agora existe
+  N, guest R15=0x.. thumb (state rbx=0x..), guest r0=.. ... sp=.. lr=.., rsp=0x.. rbp=0x..` (a tabela de blocos do `NativeCrashRecord` agora existe
   também no Windows; as leituras passam por ReadProcessMemory). O testhost do Windows instala o log
   (`TestHostCrashLog`), com as linhas também na saída de erro. Autoteste `VITASHARP_DEBUG_NATIVE_CRASH=jit` também no
   Windows. Testes: `NativeCrashLogTests` (processo filho que cai no código gerado; o testhost instala o log; o formato).

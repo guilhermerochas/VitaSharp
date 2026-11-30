@@ -40,7 +40,8 @@ ends with exit code 0xC0000005` (the handler runs after the runtime's and the gu
 they own, so a null reference in managed code is not reported; native code that handles its own access violations
 would be reported once). When the pc is in the JIT's code arena (x64 backend) the line says where, as the Linux record
 does: `at 0x<pc> (generated code +0x<offset>, guest block 0x<address> thumb|arm +0x<offset in the block>) on thread
-<id>, guest R15=0x<r15> thumb|arm (state rbx=0x..), rsp=0x.. rbp=0x..` (the registers read from the crashing
+<id>, guest R15=0x<r15> thumb|arm (state rbx=0x..), guest r0=0x.. ... r12=0x.. sp=0x.. lr=0x.., rsp=0x.. rbp=0x..`
+(the guest registers as the generated code last wrote them back to the state; the host registers read from the crashing
 thread's context while it waits for the reporter; `state rbx=0x.. unreadable` when rbx is no state). The test host
 installs the same log (`tests/VitaSharp.Tests/TestHostCrashLog.cs`) and also writes the lines to the standard error,
 which `dotnet test` prints under "Test host process crashed". A fast fail (0xC0000409) is not logged: its exit code and the Application Error event tell

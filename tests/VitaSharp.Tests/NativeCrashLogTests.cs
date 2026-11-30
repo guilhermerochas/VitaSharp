@@ -80,7 +80,7 @@ public sealed class NativeCrashLogTests : IDisposable
         (DesktopProcess.Result r, string log) = CrashWith("jit");
         Assert.Contains("FATAL native exception 0xC0000005 (access violation)", log);
         // the faulting load is 9 bytes into the block (push rbx; mov rbx, rcx; mov eax, 0xDEA0)
-        Assert.Matches(@"FATAL native exception 0xC0000005 \(access violation\) at 0x[0-9A-F]+ \(generated code \+0x9, guest block 0x81000100 thumb \+0x9\) on thread \d+, guest R15=0x81000120 thumb \(state rbx=0x[0-9A-F]+\), rsp=0x[0-9A-F]+ rbp=0x[0-9A-F]+: unless the native code handles it", log);
+        Assert.Matches(@"FATAL native exception 0xC0000005 \(access violation\) at 0x[0-9A-F]+ \(generated code \+0x9, guest block 0x81000100 thumb \+0x9\) on thread \d+, guest R15=0x81000120 thumb \(state rbx=0x[0-9A-F]+\), guest r0=0xDEA0 r1=0x0 r2=0x0 r3=0x0 r4=0x0 r5=0x0 r6=0x0 r7=0x0 r8=0x0 r9=0x0 r10=0x0 r11=0x0 r12=0x0 sp=0x81FF0000 lr=0x81000111, rsp=0x[0-9A-F]+ rbp=0x[0-9A-F]+: unless the native code handles it", log);
         Assert.Matches(@"FATAL native exception detail: 0x[0-9A-F]+ \(generated code \+0x9, guest block 0x81000100 thumb \+0x9\) on thread \d+ 'crash self-test'", log);
         Assert.DoesNotContain("did not crash", log);
         Assert.NotEqual(0, r.ExitCode);
