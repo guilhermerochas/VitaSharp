@@ -85,12 +85,22 @@ public static class FirstChanceExceptions
     /// The emulator method that called into the library which threw (int.Parse, Convert.FromHexString...): at first
     /// chance the exception's own trace holds only the throwing frame, so a library throw would name the library
     /// helper, not our site. The handler runs on the throwing thread before any unwinding, so the current stack still
-    /// has the caller: its first frame in our namespace (this counter's own frames skipped). Null when there is none.
+    /// has the caller: its first frame in our namespace below the throwing frame (the frames above it are the handler
+    /// and whoever subscribed it). Null when there is none.
     /// </summary>
-    internal static string? OurCaller()
+    internal static string? OurCaller(Exception exception)
     {
         string text = new StackTrace(1, false).ToString();
+        string? trace = exception.StackTrace;
+        int throwAt = trace?.IndexOf("at ", StringComparison.Ordinal) ?? -1;
         int at = 0;
+        if (throwAt >= 0)
+        {
+            int nameEnd = trace!.IndexOf('(', throwAt);
+            string thrower = nameEnd > throwAt ? trace[throwAt..nameEnd] : trace[throwAt..];
+            at = Math.Max(0, text.IndexOf(thrower, StringComparison.Ordinal));
+        }
+
         while ((at = text.IndexOf("at " + OurNamespace, at, StringComparison.Ordinal)) >= 0)
         {
             int start = at + 3;
@@ -168,7 +178,7 @@ internal sealed class FirstChanceCounter
         if (weight != 0)
         {
             string site = FirstChanceExceptions.SiteOf(exception);
-            if (!FirstChanceExceptions.ThrownByOurCode(exception) && FirstChanceExceptions.OurCaller() is { } caller)
+            if (!FirstChanceExceptions.ThrownByOurCode(exception) && FirstChanceExceptions.OurCaller(exception) is { } caller)
             {
                 site += " via " + caller;
             }

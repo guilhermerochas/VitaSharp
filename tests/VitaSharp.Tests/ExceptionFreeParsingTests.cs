@@ -60,7 +60,7 @@ public sealed class ExceptionFreeParsingTests : IDisposable
 
     public static TheoryData<string> HexNumbers => new()
     {
-        "0", "1F", "1f", "0x1F", "0X1f", "FFFFFFFF", "0xFFFFFFFF", "00000000FF", "100000000", "123456789", "",
+        "0", "+1F", "+0x1F", "++1", "+", "1F", "1f", "0x1F", "0X1f", "FFFFFFFF", "0xFFFFFFFF", "00000000FF", "100000000", "123456789", "",
         "0x", "x1", "1G", " 1F", "1F ", "-1", "+1", "1 F", "8100_0000",
     };
 
@@ -172,7 +172,19 @@ public sealed class ExceptionFreeParsingTests : IDisposable
     {
         const string Sample = "KO5ifR1dg/Fh7nENQDbVAGy/ASowxOc/AUEhYRFRMXEJSSlpGVk5+dEYH9wAAJu/CQk=";
         Assert.True(Zrif.LooksLikeZrif(Sample.TrimEnd('=')));
-        Assert.Equal(Zrif.Decode(Sample), Zrif.Decode(Sample[..20] + " \n" + Sample[20..]));
+        Assert.Equal(Zrif.Decode(Sample), Zrif.Decode(Sample[..20] + "  \n " + Sample[20..]));
+    }
+
+    [Fact]
+    public void ADamagedInputProfileFileFallsBackToTheDefaultsAndSaysWhy()
+    {
+        string path = Path.Combine(_root, "input.json");
+        File.WriteAllText(path, "{ not json");
+        var store = VitaSharp.Core.Input.InputProfileStore.Load(path);
+        Assert.NotNull(store.Config);
+        Assert.False(string.IsNullOrEmpty(store.LoadError));
+
+        Assert.Null(VitaSharp.Core.Input.InputProfileStore.Load(Path.Combine(_root, "missing.json")).LoadError);
     }
 
     [Fact]

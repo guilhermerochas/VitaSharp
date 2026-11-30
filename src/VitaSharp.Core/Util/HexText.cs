@@ -32,9 +32,15 @@ public static class HexText
     }
 
     /// <summary>Parses an unsigned 32-bit hex number the way <see cref="Convert.ToUInt32(string, int)"/> with base 16
-    /// reads it (an optional "0x"/"0X" prefix, at most 8 digits); false instead of its exceptions.</summary>
+    /// reads it (an optional "+" sign, then an optional "0x"/"0X" prefix, at most 8 digits); false instead of its
+    /// exceptions.</summary>
     public static bool TryParseUInt32(ReadOnlySpan<char> text, out uint value)
     {
+        if (text.Length >= 2 && text[0] == '+')
+        {
+            text = text[1..];
+        }
+
         if (text.Length >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))
         {
             text = text[2..];
