@@ -37,28 +37,32 @@ public static class Zrif
             return false;
         }
 
-        try
-        {
-            byte[] raw = Convert.FromBase64String(Pad(text));
-            return raw.Length > 6 && (raw[0] & 0xF) == 8 && ((raw[0] << 8) | raw[1]) % 31 == 0;
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
+        // a path or any other text is the common answer here: a false return, not a thrown FormatException
+        return TryFromBase64(text, out byte[] raw) && raw.Length > 6 && (raw[0] & 0xF) == 8 && ((raw[0] << 8) | raw[1]) % 31 == 0;
     }
 
     private static string Pad(string s) => s.Length % 4 == 0 ? s : s + new string('=', 4 - s.Length % 4);
 
+    /// <summary><see cref="Convert.FromBase64String"/> of the padded text (whitespace ignored the same way), false
+    /// instead of its <see cref="FormatException"/>.</summary>
+    private static bool TryFromBase64(string text, out byte[] raw)
+    {
+        string padded = Pad(text);
+        byte[] buffer = new byte[padded.Length / 4 * 3];
+        if (!Convert.TryFromBase64String(padded, buffer, out int written))
+        {
+            raw = [];
+            return false;
+        }
+
+        raw = written == buffer.Length ? buffer : buffer[..written];
+        return true;
+    }
+
     /// <summary>Decodes a zRIF into the .rif (512 bytes, or 1024 for a PlayStation Mobile license); throws <see cref="InvalidDataException"/> with a readable reason.</summary>
     public static byte[] Decode(string zrif)
     {
-        byte[] raw;
-        try
-        {
-            raw = Convert.FromBase64String(Pad(zrif.Trim()));
-        }
-        catch (FormatException)
+        if (!TryFromBase64(zrif.Trim(), out byte[] raw))
         {
             throw new InvalidDataException("zRIF is not valid base64");
         }

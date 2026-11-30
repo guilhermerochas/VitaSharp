@@ -60,11 +60,57 @@ public static class FirstChanceExceptions
             end = lineEnd >= 0 ? lineEnd : trace.Length;
         }
 
-        string method = trace[start..end].Trim();
-        // keep Type.Method: the namespace only makes the line longer
+        return ShortName(trace[start..end].Trim());
+    }
+
+    /// <summary>Type.Method of a "Namespace.Type.Method" name: the namespace only makes the line longer.</summary>
+    private static string ShortName(string method)
+    {
         int lastDot = method.LastIndexOf('.');
         int typeDot = lastDot > 0 ? method.LastIndexOf('.', lastDot - 1) : -1;
         return typeDot >= 0 ? method[(typeDot + 1)..] : method;
+    }
+
+    /// <summary>Whether the exception was thrown by the emulator's own code (the first frame of its trace).</summary>
+    internal static bool ThrownByOurCode(Exception exception)
+    {
+        string? trace = exception.StackTrace;
+        int start = trace?.IndexOf("at ", StringComparison.Ordinal) ?? -1;
+        return start >= 0 && trace!.AsSpan(start + 3).StartsWith(OurNamespace, StringComparison.Ordinal);
+    }
+
+    private const string OurNamespace = "VitaSharp.";
+
+    /// <summary>
+    /// The emulator method that called into the library which threw (int.Parse, Convert.FromHexString...): at first
+    /// chance the exception's own trace holds only the throwing frame, so a library throw would name the library
+    /// helper, not our site. The handler runs on the throwing thread before any unwinding, so the current stack still
+    /// has the caller: its first frame in our namespace (this counter's own frames skipped). Null when there is none.
+    /// </summary>
+    internal static string? OurCaller()
+    {
+        string text = new StackTrace(1, false).ToString();
+        int at = 0;
+        while ((at = text.IndexOf("at " + OurNamespace, at, StringComparison.Ordinal)) >= 0)
+        {
+            int start = at + 3;
+            int end = text.IndexOf('(', start);
+            int lineEnd = text.IndexOf('\n', start);
+            if (end < 0 || (lineEnd >= 0 && lineEnd < end))
+            {
+                end = lineEnd >= 0 ? lineEnd : text.Length;
+            }
+
+            string method = text[start..end].Trim();
+            at = end;
+            if (!method.StartsWith(typeof(FirstChanceExceptions).FullName!, StringComparison.Ordinal)
+                && !method.StartsWith(typeof(FirstChanceCounter).FullName!, StringComparison.Ordinal))
+            {
+                return ShortName(method);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The PERF exceptions line of the process (see <see cref="FirstChanceCounter.Line"/>).</summary>
@@ -112,14 +158,22 @@ internal sealed class FirstChanceCounter
         }
     }
 
-    /// <summary>Records one throw of <paramref name="exception"/>, its site resolved from the stack trace.</summary>
+    /// <summary>Records one throw of <paramref name="exception"/>, its site resolved from the stack trace; a throw
+    /// from a library (a parser, the file system) also names the emulator method that called it ("X via Y"), so the
+    /// line points at our code. Call it from the first-chance handler (the caller is read from the current stack).</summary>
     public void Record(Exception exception)
     {
         Type type = exception.GetType();
         long weight = CountType(type);
         if (weight != 0)
         {
-            AddSite(type, FirstChanceExceptions.SiteOf(exception), weight);
+            string site = FirstChanceExceptions.SiteOf(exception);
+            if (!FirstChanceExceptions.ThrownByOurCode(exception) && FirstChanceExceptions.OurCaller() is { } caller)
+            {
+                site += " via " + caller;
+            }
+
+            AddSite(type, site, weight);
         }
     }
 
