@@ -95,7 +95,7 @@ public sealed partial class UsseTranslator
             case UsseOp.BR:
                 return true;
             default:
-                Warnings.Add($"unhandled USSE op {usseInst.Op} ({usseInst.Raw:X16})");
+                Unsupported($"unhandled USSE op {usseInst.Op} ({usseInst.Raw:X16})");
                 return false;
         }
     }
@@ -289,7 +289,7 @@ public sealed partial class UsseTranslator
             case VOp.ISub:
                 return new Val($"(int({a}) - int({b}))", 'i', a.N);
             default:
-                Warnings.Add($"alu op {op} not supported");
+                Unsupported($"alu op {op} not supported");
                 return new Val(Splat(0f, a.N), 'f', a.N);
         }
     }

@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.RegularExpressions;
 using VitaSharp.Core.Util;
 
@@ -229,6 +229,8 @@ public sealed class GeneratedShader
     /// </summary>
     public bool FetchesRawWords { get; set; }
     public HashSet<string> Warnings { get; set; } = new();
+    /// <summary>The warnings that name an instruction the translator does not implement (a subset of <see cref="Warnings"/>).</summary>
+    public HashSet<string> UnsupportedInstructions { get; } = new();
     /// <summary>The program stores to memory through a mapped slot: its mapped-memory buffer is writable, and the
     /// renderer keeps what it wrote (vertex streams read later in the frame come from there).</summary>
     public bool WritesMemory { get; set; }
@@ -1228,6 +1230,11 @@ float packC10(vec3 c) {
             result.Warnings.Add(w);
         }
 
+        foreach (string w in t.UnsupportedInstructions)
+        {
+            result.UnsupportedInstructions.Add(w);
+        }
+
         string glsl = sb.ToString();
         // RelaxHalf only changes shaders with half values (unpacked halves, a half/8-bit colour output)
         if (MayRelaxHalf(glsl) && RelaxHalfPrecision)
@@ -1255,6 +1262,7 @@ float packC10(vec3 c) {
         dst.VertexInputs.AddRange(src.VertexInputs);
         dst.UniformBuffers.AddRange(src.UniformBuffers);
         dst.Textures.AddRange(src.Textures);
+        dst.UnsupportedInstructions.UnionWith(src.UnsupportedInstructions);
         return dst;
     }
 

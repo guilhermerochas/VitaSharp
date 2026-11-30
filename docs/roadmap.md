@@ -112,6 +112,15 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
      USSE de referência na CPU com milhares de entradas, comparando as saídas (cor, alfa, swizzle, precisão). Roda
      local (categoria de teste própria) e grava o relatório; no CI a mesma comparação roda com shaders sintéticos que
      cobrem cada instrução.
+     Feito o veredito estático (feat/shadercorpus1, 30/11/2026): `VitaSharp.Desktop shadercorpus` traduz todo programa
+     dos títulos da pasta de dados (`vs0:app`, `ux0:app`, `gro0:app`, `ux0:patch`, `grw0:patch`, pelo
+     `FirmwareLayout`) e grava a tabela local título/hash/estágio/veredito (`ok`, `warning`,
+     `unsupported-instruction`, `invalid-spirv`, `translate-exception`) em
+     `%LOCALAPPDATA%\VitaSharpTools\shader-corpus\<data>.tsv` + resumo por título; `shadercorpus compare <a> <b>` lista
+     o que piorou entre dois builds (saída 2). Doc: `docs/notes/shader-corpus.md`. 1ª rodada na pasta de teste: 2
+     títulos, 55 programas, 55 `ok`. Falta: rodar na biblioteca inteira do usuário (só ele, ou uma pasta de teste com
+     mais jogos); o `shaders.tsv` da captura F8 (hash, estágio, avisos dos programas usados na sessão); a execução
+     contra o interpretador USSE de referência.
   2. Tabela do GPU do Vita: formatos de textura × swizzle (~250), formatos de cor (~40), blend cor/alfa (~1.700),
      profundidade (16), stencil (~4.000), filtros/endereçamento (~30), MSAA (3); cada eixo inteiro e os pares entre
      eles (pairwise, ~3-5 mil casos de 8x8) contra um renderizador de referência em software; roda no CI em minutos.
