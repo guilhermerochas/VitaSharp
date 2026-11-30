@@ -28,6 +28,11 @@ public sealed unsafe class Block
     internal int _instructionCount;
     internal ulong _encodingFingerprint;
 
+    /// <summary>The guest bytes the block was decoded from, as their length and hash
+    /// (<see cref="Util.NativeCrashRecord.PackGuestCode"/>, 0: unknown): a crash in its generated code compares them
+    /// with the bytes in memory then ("block clean|dirty").</summary>
+    public uint GuestCode;
+
     /// <summary>The number of instructions, without decoding a block that gave them back again.</summary>
     public int InstLength => _insts?.Length ?? _instructionCount;
 
@@ -202,7 +207,7 @@ public static unsafe class BlockBuilder
     /// <paramref name="itState"/> (the return from an exception taken there).</summary>
     public static Block Build(uint pc, bool thumb, uint itState = 0)
     {
-        DecodedInst[] insts = Decode(pc, thumb, itState, out uint end);
+        DecodedInst[] insts = Decode(pc, thumb, itState, out uint end, out uint guestCode);
         long quarters = 0;
         ulong fingerprint = FingerprintSeed;
         foreach (ref DecodedInst d in insts.AsSpan())
@@ -219,6 +224,7 @@ public static unsafe class BlockBuilder
             Insts = insts,
             _instructionCount = insts.Length,
             _encodingFingerprint = fingerprint,
+            GuestCode = guestCode,
             Cycles = Math.Max(1, (quarters + CostUnit / 2) / CostUnit),
             HotAt = Jit.InitialThreshold,
         };
@@ -234,10 +240,14 @@ public static unsafe class BlockBuilder
     }
 
     /// <summary>The instructions <see cref="Build"/> decodes at <paramref name="pc"/> (the calling thread's space).</summary>
-    public static DecodedInst[] Decode(uint pc, bool thumb, uint itState) => Decode(pc, thumb, itState, out _);
+    public static DecodedInst[] Decode(uint pc, bool thumb, uint itState) => Decode(pc, thumb, itState, out _, out _);
 
-    private static DecodedInst[] Decode(uint pc, bool thumb, uint itState, out uint end)
+    /// <summary>The instructions at <paramref name="pc"/>, where they end and <paramref name="guestCode"/>: the hash and
+    /// length of the bytes read for them (<see cref="Block.GuestCode"/>; a fetch fault reads none).</summary>
+    private static DecodedInst[] Decode(uint pc, bool thumb, uint itState, out uint end, out uint guestCode)
     {
+        uint hash = Util.NativeCrashRecord.GuestHashSeed;
+        int bytes = 0;
         // the decoding thread's buffer: a block's instructions are copied out (Insts), so only that array and the block
         // are allocated per decode (the precompilation of a large game decodes ~700k blocks in the background)
         List<DecodedInst> list = t_decoded ??= new List<DecodedInst>(MaxInstructions + 8);
@@ -257,7 +267,10 @@ public static unsafe class BlockBuilder
                     list.Add(FetchFault(addr, false));
                     break;
                 }
-                DecodedInst d = Decoder.DecodeArm(GuestMemory.Read<uint>(addr), addr); // the building thread's (its process's) space
+                uint word = GuestMemory.Read<uint>(addr); // the building thread's (its process's) space
+                DecodedInst d = Decoder.DecodeArm(word, addr);
+                hash = Util.NativeCrashRecord.HashHalfword(Util.NativeCrashRecord.HashHalfword(hash, word), word >> 16);
+                bytes += 4;
                 list.Add(d);
                 addr += 4;
                 if (d.EndsBlock || list.Count >= MaxInstructions || d.Op == Op.Vfp_Vmsr)
@@ -283,14 +296,19 @@ public static unsafe class BlockBuilder
                     break;
                 }
                 ushort hw1 = GuestMemory.Read<ushort>(addr);
+                hash = Util.NativeCrashRecord.HashHalfword(hash, hw1);
                 DecodedInst d;
                 if (Decoder.IsThumb32(hw1))
                 {
-                    uint ins = ((uint)hw1 << 16) | GuestMemory.Read<ushort>(addr + 2);
+                    ushort hw2 = GuestMemory.Read<ushort>(addr + 2);
+                    hash = Util.NativeCrashRecord.HashHalfword(hash, hw2);
+                    bytes += 4;
+                    uint ins = ((uint)hw1 << 16) | hw2;
                     d = Decoder.DecodeThumb32(ins, addr, inIt, itCond);
                 }
                 else
                 {
+                    bytes += 2;
                     d = Decoder.DecodeThumb16(hw1, addr, inIt, itCond);
                 }
 
@@ -318,6 +336,7 @@ public static unsafe class BlockBuilder
             }
         }
         end = addr;
+        guestCode = Util.NativeCrashRecord.PackGuestCode(hash, bytes);
         return list.ToArray();
     }
 
@@ -362,6 +381,7 @@ public static unsafe class BlockBuilder
             End = scalar.End,
             Thumb = scalar.Thumb,
             Insts = list.ToArray(),
+            GuestCode = scalar.GuestCode, // the same guest bytes
             Cycles = Math.Max(1, (quarters + CostUnit / 2) / CostUnit),
             HotAt = Jit.InitialThreshold,
             Owner = scalar.Owner,

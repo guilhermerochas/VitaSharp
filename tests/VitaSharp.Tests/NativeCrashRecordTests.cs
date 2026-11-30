@@ -36,7 +36,7 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
     public void TheLineNamesTheSignalTheGuestBlockTheRegistersAndTheThread()
     {
         Assert.Equal(
-            "native exception SIGSEGV (segmentation fault) at 0x7F00012340 (generated code +0x12340, guest block 0x81001234 thumb +0x40) on thread 4321 'killzone_vita': address 0xDEA0, x16=0x1616 x30=0x7F00010000, guest R15=0x81001250 thumb (state x19=0x7E00001000)",
+            "native exception SIGSEGV (segmentation fault) at 0x7F00012340 (generated code +0x12340, guest block 0x81001234 thumb +0x40) on thread 4321 'killzone_vita': address 0xDEA0, x16=0x1616 x30=0x7F00010000, guest R15=0x81001250 thumb (state x19=0x7E00001000), block unknown (guest code not compared)",
             NativeCrashRecord.FormatLine(InArena()));
         NativeCrashRecord.CrashRecord native = InArena() with
         {
@@ -54,6 +54,111 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
         Assert.Equal("SIGBUS", NativeCrashRecord.SignalName(7, NativeCrashRecord.OsLinux));
         Assert.Equal("SIGBUS", NativeCrashRecord.SignalName(10, NativeCrashRecord.OsMac));
         Assert.Equal("signal 10", NativeCrashRecord.SignalName(10, NativeCrashRecord.OsLinux));
+    }
+
+    /// <summary>
+    /// The handler copies the crashing block's guest code word and reads its guest bytes back into the page
+    /// (process_vm_readv, Linux/Android); the next start hashes those bytes like the decoder did: the same is
+    /// "block clean", a rewritten byte "block dirty", nothing read (macOS, or a failed read) "block unknown".
+    /// </summary>
+    [Fact]
+    public void TheRecordSaysWhetherTheBlocksGuestCodeChanged()
+    {
+        byte[] code = [0x01, 0x20, 0x4F, 0xF0, 0x00, 0x01, 0x70, 0x47];
+        uint atCompile = NativeCrashRecord.GuestCodeOf(code);
+        byte[] page = new byte[NativeCrashRecord.PageBytes];
+        fixed (byte* p = page)
+        {
+            *(uint*)(p + NativeCrashRecord.OffMagic) = NativeCrashRecord.RecordMagic;
+            *(uint*)(p + NativeCrashRecord.OffVersion) = NativeCrashRecord.RecordVersion;
+            *(uint*)(p + NativeCrashRecord.OffState) = NativeCrashRecord.StateFatal;
+            *(uint*)(p + NativeCrashRecord.OffInArena) = 1;
+            *(uint*)(p + NativeCrashRecord.OffBlockKey) = 0x81000101;
+            *(uint*)(p + NativeCrashRecord.OffGuestCode) = atCompile;
+        }
+
+        // nothing read back: unknown
+        Assert.True(NativeCrashRecord.TryParse(page, out NativeCrashRecord.CrashRecord record));
+        Assert.EndsWith(", block unknown (guest code not compared)", NativeCrashRecord.FormatLine(record));
+
+        code.CopyTo(page, NativeCrashRecord.OffGuestBytes);
+        BitConverter.GetBytes((uint)code.Length).CopyTo(page, NativeCrashRecord.OffGuestCodeRead);
+        Assert.True(NativeCrashRecord.TryParse(page, out record));
+        Assert.Equal(atCompile, record.GuestCodeNow);
+        Assert.EndsWith(", block clean", NativeCrashRecord.FormatLine(record));
+
+        page[NativeCrashRecord.OffGuestBytes] = 0x02;
+        Assert.True(NativeCrashRecord.TryParse(page, out record));
+        Assert.Contains(", block dirty (guest code hash 0x", NativeCrashRecord.FormatLine(record));
+
+        // a short read (part of the block unmapped): not compared
+        BitConverter.GetBytes((uint)code.Length - 2).CopyTo(page, NativeCrashRecord.OffGuestCodeRead);
+        Assert.True(NativeCrashRecord.TryParse(page, out record));
+        Assert.Equal(0u, record.GuestCodeNow);
+    }
+
+    /// <summary>
+    /// The log ring in the record file: each line's UTF-8 in a slot of 128 bytes (a longer line is cut), the last 64
+    /// kept; the next start reads them back oldest first. Writing a line allocates nothing (it runs for every log line).
+    /// </summary>
+    [Fact]
+    public void TheRecordFileKeepsTheLastLogLines()
+    {
+        byte[] file = new byte[NativeCrashRecord.FileBytes];
+        fixed (byte* p = file)
+        {
+            byte* ring = p + NativeCrashRecord.PageBytes;
+            string[] lines = new string[NativeCrashRecord.RingSlots + 6];
+            for (int i = 0; i < lines.Length; i++)
+            {
+                lines[i] = $"[12:00:00.000] [Info ] [main] line {i} é";
+            }
+
+            NativeCrashRecord.AppendRingLine(ring, lines[0]);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 1; i < lines.Length; i++)
+            {
+                NativeCrashRecord.AppendRingLine(ring, lines[i]);
+            }
+
+            Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+            NativeCrashRecord.AppendRingLine(ring, new string('x', 300));
+        }
+
+        string[] back = NativeCrashRecord.RingLines(file, 16);
+        Assert.Equal(16, back.Length);
+        Assert.Equal($"[12:00:00.000] [Info ] [main] line {NativeCrashRecord.RingSlots - 9} é", back[0]);
+        Assert.Equal($"[12:00:00.000] [Info ] [main] line {NativeCrashRecord.RingSlots + 5} é", back[14]);
+        Assert.Equal(new string('x', NativeCrashRecord.RingSlotBytes - 2), back[15]);
+        Assert.Empty(NativeCrashRecord.RingLines(file.AsSpan(0, NativeCrashRecord.PageBytes), 16));
+        Assert.Empty(NativeCrashRecord.RingLines(new byte[NativeCrashRecord.FileBytes], 16));
+    }
+
+    /// <summary>The 4th word of a block's table entries carries its guest code; the handler's three words are
+    /// unchanged (the machine-code lookup reads offset, size and key only).</summary>
+    [Fact]
+    public void TheBlockTableKeepsTheGuestCodeInTheFourthWord()
+    {
+        const long Entries = 4;
+        byte* table = (byte*)NativeMemory.AllocZeroed((nuint)(Entries * 16));
+        try
+        {
+            NativeCrashRecord.WriteEntries(table, Entries, 0x80, 0x100, 0x81000101, 0x1234000C);
+            for (int g = 0; g < 2; g++)
+            {
+                uint* entry = (uint*)(table + g * 16);
+                Assert.Equal(0x80u, entry[0]);
+                Assert.Equal(0x100u, entry[1]);
+                Assert.Equal(0x81000101u, entry[2]);
+                Assert.Equal(0x1234000Cu, entry[3]);
+            }
+
+            Assert.Equal((0x81000101u, 0x80u), NativeCrashRecord.Lookup(table, Entries, 0x17F));
+        }
+        finally
+        {
+            NativeMemory.Free(table);
+        }
     }
 
     [Fact]
@@ -186,12 +291,46 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
         if (OperatingSystem.IsLinux())
         {
             Assert.Contains("'crash self-test'", next);
+            // the handler read the block's guest code back (process_vm_readv): untouched
+            Assert.Contains("(state " + (RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "x19" : "rbx") + "=0x", next);
+            Assert.Matches(@"guest R15=0x81000120 thumb \(state (x19|rbx)=0x[0-9A-F]+\), block clean \(pid", next);
         }
+        else
+        {
+            Assert.Contains("block unknown (guest code not compared)", next); // macOS: no read back in the handler
+        }
+
+        // the crashed session's last log lines, from the ring in the record file, with its last line before the crash
+        Assert.Contains("FATAL previous session's last log lines (oldest first):", next);
+        Assert.Matches(@"  \| \[[0-9:.]+\] \[Info \] \[[^\]]+\] VITASHARP_DEBUG_NATIVE_CRASH=jit: the last line before the crash", next);
 
         // reported once: the start after that has nothing to say
         string thirdLog = Path.Combine(_root, "third.log");
         DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1", $"--log={thirdLog}"], timeoutMs: 120_000, softwareVulkan: false);
         Assert.DoesNotContain("previous session", File.ReadAllText(thirdLog));
+    }
+
+    /// <summary>The guest rewrote a byte of the crashing block's code without the block being invalidated
+    /// (=jit-dirty): the next start says "block dirty" (Linux; macOS reads nothing back, "block unknown").</summary>
+    [UnixFact]
+    public void ASegfaultInABlockWhoseGuestCodeChangedSaysTheBlockIsDirtyAtTheNextStart()
+    {
+        string crashLog = Path.Combine(_root, "crash.log");
+        var env = new Dictionary<string, string> { [EnvVars.DebugNativeCrash] = "jit-dirty", ["DOTNET_DbgEnableMiniDump"] = "0" };
+        DesktopProcess.Result crashed = DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1", $"--log={crashLog}"], timeoutMs: 120_000, env: env, softwareVulkan: false);
+        Assert.NotEqual(0, crashed.ExitCode);
+        string nextLog = Path.Combine(_root, "next.log");
+        DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1", $"--log={nextLog}"], timeoutMs: 120_000, softwareVulkan: false);
+        string next = File.ReadAllText(nextLog);
+        Assert.Contains("FATAL previous session crashed:", next);
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.Matches(@"block dirty \(guest code hash 0x[0-9A-F]{4} at compile, 0x[0-9A-F]{4} now: the guest code changed without the block being invalidated\) \(pid", next);
+        }
+        else
+        {
+            Assert.Contains("block unknown (guest code not compared)", next);
+        }
     }
 }
 

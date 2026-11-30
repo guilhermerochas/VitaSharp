@@ -10,9 +10,9 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 - [ ] [P3][M] **Crash no código gerado, o que falta no registro** (a entrega está em "Corrigido, falta o usuário
   testar"; referências: Box64 `src/libtools/signals.c`, PCSX2 `common/CrashHandler.cpp`):
-  - bloco "sujo" (modelo do Box64): guardar um hash curto dos bytes do guest na compilação do bloco e o repórter dizer
-    `block clean|dirty` (código do guest mudado sem invalidar o bloco); teste: reescrever um byte sem invalidar e cair;
-  - as últimas linhas do log (um anel fixo, sem alocar) na linha FATAL do Windows e no registro do Unix;
+  - macOS: o handler não relê o código do guest (`block unknown`); a chamada seria `mach_vm_read_overwrite` em
+    `mach_task_self()` (o que o KSCrash usa em `ksmem_copySafely`), chamada da libSystem pelo handler como o `signal`
+    de hoje, com teste num host macOS;
   - Linux/macOS: os registros do guest R0-R14 no registro (hoje só o R15; o Windows já escreve r0-lr);
   - testhost do Linux/macOS: o registro só é lido no próximo início do front-end, que um testhost não tem; o handler
     pode escrever a linha direto no stderr (write(2) é async-signal-safe).
@@ -3812,6 +3812,19 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- [ ] (30/11/2026, falta testar) [P3][M] Crash no código gerado diz se o bloco está "sujo" e cita as
+  últimas linhas do log (feat/crashgen2): o decodificador guarda em cada bloco o tamanho e um hash de 16 bits dos bytes
+  do guest que leu (`Block.GuestCode`, na 4ª palavra da tabela de grânulos); a linha `FATAL native exception ...` de um
+  pc no código gerado ganha `block clean` ou `block dirty (guest code hash 0x.... at compile, 0x.... now: ...)` (os
+  bytes relidos agora pelo MemBase do estado) e, depois do `detail`, `FATAL last log lines before the crash (oldest
+  first):` com as 16 últimas linhas (anel de 64 no `Log`, sem alocar). Autotestes `VITASHARP_DEBUG_NATIVE_CRASH=jit`
+  (clean) e `=jit-dirty`. Testes: `NativeCrashLogTests` (jit, jit-dirty, últimas linhas, anel), `NativeCrashBlockCodeTests`
+  (hash do decodificador = hash da memória em A32/T16/T32/VFP/NEON do Thumb). Linux/Android: o handler copia o hash
+  do bloco e relê os bytes do guest por `process_vm_readv` do próprio pid para o `native-crash.bin`, que ganhou um
+  anel das 64 últimas linhas do log (128 B cada); a linha do próximo início diz `block clean|dirty` e vem seguida de
+  `FATAL previous session's last log lines`. macOS: `block unknown` (em Diagnóstico). Testar: num crash do jogo no
+  código gerado (PC: no mesmo log; celular: no próximo início), o log e o F8 trazem `block clean|dirty` e as últimas
+  linhas antes do crash.
 - [ ] (29/11/2026, falta testar) [P2][M] Crash no código gerado deixa registro no log e na F8, também no Windows
   (feat/crashlog1 e test/sigorder1 para Linux/Android/macOS; fix/crashgen1 para o Windows): no Linux/Android/macOS um
   SIGSEGV/SIGILL/SIGBUS vira a linha `FATAL previous session crashed: ...` no próximo início e a seção "Previous
