@@ -102,9 +102,15 @@ jobs:
       - name: Install a software Vulkan device, shaderc and tesseract (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev tesseract-ocr
-      - name: Install MoltenVK and tesseract (macOS)
+      # FFmpeg: build/FFmpeg.targets downloads nothing on macOS, FFmpegLoader looks in /opt/homebrew/lib and /usr/local/lib;
+      # FFmpeg.AutoGen 8.1 binds the 8.x libraries (libavcodec.62), which Homebrew's ffmpeg formula ships. The decoder tests
+      # fail (not skip) on CI without it (FFmpegRequirement)
+      - name: Install MoltenVK, FFmpeg and tesseract (macOS)
         if: runner.os == 'macOS'
-        run: brew install molten-vk vulkan-loader tesseract
+        run: |
+          brew install molten-vk vulkan-loader tesseract ffmpeg
+          ls "$(brew --prefix)/lib"/libavcodec*.dylib
+          ls "$(brew --prefix)/lib"/libavcodec.62.dylib
       # the window test's child process reaches SwiftShader through the system Vulkan loader (its window surface),
       # and the loader ignores VK_DRIVER_FILES in an elevated process (the runner's): register Edge's manifest instead
       # (the runner has no HKLM\SOFTWARE\Khronos key at all: -Force makes New-Item create the whole path); vulkaninfo,

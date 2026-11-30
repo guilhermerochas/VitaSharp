@@ -198,7 +198,7 @@ Every package is on the **Releases** page: numbered versions, and automatic `bui
 
 ### macOS
 
-1. Install Vulkan and FFmpeg: `brew install molten-vk vulkan-loader ffmpeg`.
+1. Install Vulkan and FFmpeg: `brew install molten-vk vulkan-loader ffmpeg`. FFmpeg must be the 8.x series (libavcodec.62), what FFmpeg.AutoGen 8.1 binds; on CI a missing FFmpeg fails the decoder tests instead of skipping them.
 2. Download `VitaSharp-<version>-osx-arm64.dmg` (or the `.app.zip`) and drag VitaSharp to Applications.
 3. The app is not signed: the first time, right-click it and choose **Open**.
 

@@ -711,7 +711,7 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
     [Fact]
     public void AvcencEncodesCameraPicture()
     {
-        if (!VitaSharp.Core.Media.FFmpegLoader.Available)
+        if (!FFmpegRequirement.CanRun())
         {
             return;
         }
