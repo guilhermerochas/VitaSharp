@@ -198,10 +198,18 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
             *(uint*)(p + NativeCrashRecord.OffPid) = 1234;
             *(long*)(p + NativeCrashRecord.OffStartMs) = 1_795_000_000_000;
             *(uint*)(p + NativeCrashRecord.OffInArena) = 1;
+            for (int i = 0; i < NativeCrashRecord.GuestRegisterCount; i++)
+            {
+                *(uint*)(p + NativeCrashRecord.OffGuestRegisters + i * 4) = 0x100u + (uint)i;
+            }
         }
 
         Assert.True(NativeCrashRecord.TryParse(page, out NativeCrashRecord.CrashRecord record));
-        Assert.Equal(InArena(), record);
+        // the guest r0-r14 the handler copied from the state (a fault in the arena with a valid state register)
+        Assert.Equal(Enumerable.Range(0, 15).Select(i => 0x100u + (uint)i), record.GuestRegisters!);
+        Assert.Equal(InArena(), record with { GuestRegisters = null });
+        Assert.Contains("(state x19=0x7E00001000), guest r0=0x100 r1=0x101", NativeCrashRecord.FormatLine(record));
+        Assert.Contains(" r12=0x10C sp=0x0000010D lr=0x0000010E, block unknown", NativeCrashRecord.FormatLine(record));
 
         // a header without a fault (the session ran and ended), another file, a short one: no record
         page[NativeCrashRecord.OffState] = (byte)NativeCrashRecord.StateEmpty;
@@ -280,6 +288,8 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
         Assert.DoesNotContain("did not crash", first);
         Assert.NotEqual(0, crashed.ExitCode);
         Assert.True(File.Exists(Path.Combine(_root, NativeCrashRecord.FileName)));
+        // the handler's own line on stderr (write(2)), for a process with no next start (a test host)
+        Assert.Matches(@"FATAL native exception \(crash record\): signal 0x0B at pc 0x[0-9A-F]{16} address 0x000000000000DEA0 generated code \+0x[0-9A-F]{8} guest block 0x81000101 thread 0x[0-9A-F]{8} guest R15=0x81000120 thumb=1 r0=0x00000000 ", crashed.Output);
 
         string nextLog = Path.Combine(_root, "next.log");
         DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1", $"--log={nextLog}"], timeoutMs: 120_000, softwareVulkan: false);
@@ -291,14 +301,12 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
         if (OperatingSystem.IsLinux())
         {
             Assert.Contains("'crash self-test'", next);
-            // the handler read the block's guest code back (process_vm_readv): untouched
-            Assert.Contains("(state " + (RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "x19" : "rbx") + "=0x", next);
-            Assert.Matches(@"guest R15=0x81000120 thumb \(state (x19|rbx)=0x[0-9A-F]+\), block clean \(pid", next);
         }
-        else
-        {
-            Assert.Contains("block unknown (guest code not compared)", next); // macOS: no read back in the handler
-        }
+
+        // the guest r0-r14 of the state (the self-test's are zero) and the block's guest code read back by the
+        // handler (process_vm_readv on Linux, mach_vm_read_overwrite on macOS): untouched
+        Assert.Contains("(state " + (RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "x19" : "rbx") + "=0x", next);
+        Assert.Matches(@"guest R15=0x81000120 thumb \(state (x19|rbx)=0x[0-9A-F]+\), guest r0=0x0 r1=0x0 [^,]* sp=0x00000000 lr=0x00000000, block clean \(pid", next);
 
         // the crashed session's last log lines, from the ring in the record file, with its last line before the crash
         Assert.Contains("FATAL previous session's last log lines (oldest first):", next);
@@ -311,7 +319,7 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
     }
 
     /// <summary>The guest rewrote a byte of the crashing block's code without the block being invalidated
-    /// (=jit-dirty): the next start says "block dirty" (Linux; macOS reads nothing back, "block unknown").</summary>
+    /// (=jit-dirty): the next start says "block dirty" (Linux and macOS).</summary>
     [UnixFact]
     public void ASegfaultInABlockWhoseGuestCodeChangedSaysTheBlockIsDirtyAtTheNextStart()
     {
@@ -323,14 +331,7 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
         DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1", $"--log={nextLog}"], timeoutMs: 120_000, softwareVulkan: false);
         string next = File.ReadAllText(nextLog);
         Assert.Contains("FATAL previous session crashed:", next);
-        if (OperatingSystem.IsLinux())
-        {
-            Assert.Matches(@"block dirty \(guest code hash 0x[0-9A-F]{4} at compile, 0x[0-9A-F]{4} now: the guest code changed without the block being invalidated\) \(pid", next);
-        }
-        else
-        {
-            Assert.Contains("block unknown (guest code not compared)", next);
-        }
+        Assert.Matches(@"block dirty \(guest code hash 0x[0-9A-F]{4} at compile, 0x[0-9A-F]{4} now: the guest code changed without the block being invalidated\) \(pid", next);
     }
 }
 
