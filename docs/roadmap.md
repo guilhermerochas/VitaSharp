@@ -3944,6 +3944,14 @@ adiante.
   Vita de verdade, é o critério de "funciona". O VitaSharp serve de ambiente de teste (roda o módulo e mostra o que ele
   importa/faz no log e no F8).
 
+- [ ] [M] **Conversor de ISO/BIN+CUE de PS1 para EBOOT.PBP** (ideia do usuário, 01/12/2026). No Vita de verdade um
+  jogo de PS1 só roda como PSone Classic (`EBOOT.PBP` em `ux0:pspemu/PSP/GAME/<ID>`); uma imagem própria precisa ser
+  convertida antes (hoje com ferramentas externas como PSX2PSP ou pop-fe) e roda pelo Adrenaline. A ideia é fazer essa
+  conversão dentro do VitaSharp (ou como ferramenta à parte): ler `.iso`/`.bin`+`.cue`/`.chd`, montar o PBP público
+  (`PARAM.SFO`, ícones, `DATA.PSP`, `PSISOIMG0000` com o disco em blocos comprimidos; `PSTITLEIMG` para multidisco) e
+  instalar no lugar do console. Formato documentado (psdevwiki, código do pop-fe/PSX2PSP só como contrato). Só faz
+  sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
+
 ## Corrigido, falta o usuário testar
 
 - [ ] (30/11/2026, falta testar) [P3][M] Crash no código gerado diz se o bloco está "sujo" e cita as
