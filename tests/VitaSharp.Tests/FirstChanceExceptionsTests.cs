@@ -18,11 +18,108 @@ public sealed class FirstChanceExceptionsTests
         throw new MarkerException();
     }
 
+    /// <summary>Six other exception types, each thrown <paramref name="times"/> times: a busy process whose top
+    /// types and sites push out a type thrown once (what the rest of the suite does to the process counter).</summary>
+    private static void ThrowOtherTypes(int times)
+    {
+        for (int round = 0; round < times; round++)
+        {
+            try
+            {
+                throw new ArgumentException();
+            }
+            catch (ArgumentException)
+            {
+            }
+
+            try
+            {
+                throw new InvalidOperationException();
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            try
+            {
+                throw new IOException();
+            }
+            catch (IOException)
+            {
+            }
+
+            try
+            {
+                throw new FormatException();
+            }
+            catch (FormatException)
+            {
+            }
+
+            try
+            {
+                throw new NotSupportedException();
+            }
+            catch (NotSupportedException)
+            {
+            }
+
+            try
+            {
+                throw new KeyNotFoundException();
+            }
+            catch (KeyNotFoundException)
+            {
+            }
+        }
+    }
+
     [Fact]
     public void ACaughtThrowIsCountedWithItsTypeAndSite()
     {
+        // the process counter is shared with every test running in parallel: the line is checked on a counter of
+        // our own, fed with the same exceptions, while the process counter is made busy with other types first
         FirstChanceExceptions.Install();
-        long before = FirstChanceExceptions.Total;
+        FirstChanceCounter counter = new();
+        ThrowOtherTypes(10);
+        for (int round = 0; round < 10; round++)
+        {
+            try
+            {
+                ThrowMarker();
+            }
+            catch (MarkerException e)
+            {
+                counter.Record(e);
+            }
+        }
+
+        try
+        {
+            ThrowMarker();
+        }
+        catch (MarkerException e)
+        {
+            counter.Record(e);
+        }
+
+        Assert.Equal(11, counter.Total);
+        Assert.Equal(11, counter.CountOf(typeof(MarkerException)));
+        string line = counter.Line(100);
+        Assert.StartsWith("PERF exceptions: ", line);
+        Assert.Contains(" 11 first-chance in total (", line);
+        Assert.Contains("by type: MarkerException 11", line);
+        Assert.Contains("MarkerException at FirstChanceExceptionsTests.ThrowMarker ~11", line);
+    }
+
+    [Fact]
+    public void TheInstalledHandlerCountsACaughtThrowOfTheProcess()
+    {
+        FirstChanceExceptions.Install();
+        ThrowOtherTypes(10);
+        // only this class throws MarkerException, and xUnit runs a class's tests one at a time
+        long before = FirstChanceExceptions.Process.CountOf(typeof(MarkerException));
+        long totalBefore = FirstChanceExceptions.Total;
         try
         {
             ThrowMarker();
@@ -31,12 +128,51 @@ public sealed class FirstChanceExceptionsTests
         {
         }
 
-        // other tests may throw meanwhile: at least ours
-        Assert.True(FirstChanceExceptions.Total >= before + 1);
-        string line = FirstChanceExceptions.Line(100);
-        Assert.StartsWith("PERF exceptions: ", line);
-        Assert.Contains("MarkerException", line);
-        Assert.Contains("MarkerException at FirstChanceExceptionsTests.ThrowMarker", line);
+        Assert.Equal(before + 1, FirstChanceExceptions.Process.CountOf(typeof(MarkerException)));
+        Assert.True(FirstChanceExceptions.Total >= totalBefore + 1);
+        Assert.StartsWith("PERF exceptions: ", FirstChanceExceptions.Line(100));
+    }
+
+    [Fact]
+    public void ASiteThatGetsHotAfterTheTableIsFullStillEntersIt()
+    {
+        // 64 sites of 64 types, three throws each, fill the table; a site that starts throwing afterwards takes the
+        // place of a smallest one (space-saving) instead of never being counted
+        FirstChanceCounter counter = new();
+        Type[] fillers = typeof(object).Assembly.GetExportedTypes().Where(t => !t.IsGenericTypeDefinition).Take(FirstChanceCounter.MaxSites).ToArray();
+        Assert.Equal(FirstChanceCounter.MaxSites, fillers.Length);
+        for (int round = 0; round < 3; round++)
+        {
+            foreach (Type filler in fillers)
+            {
+                counter.Record(filler, "Filler.Throw" + filler.Name);
+            }
+        }
+
+        for (int i = 0; i < 5; i++)
+        {
+            counter.Record(typeof(MarkerException), "Hot.Site");
+        }
+
+        string line = counter.Line(1);
+        // the first throw inherits the evicted count (3), so the estimate over-counts by at most that much
+        Assert.Contains("MarkerException at Hot.Site ~8", line);
+        Assert.Equal(FirstChanceCounter.MaxSites * 3 + 5, counter.Total);
+    }
+
+    [Fact]
+    public void PastTheExactThrowsOneSiteInTheSamplingStepIsCountedWithItsWeight()
+    {
+        FirstChanceCounter counter = new();
+        for (int i = 0; i < FirstChanceCounter.SiteSampling; i++)
+        {
+            counter.Record(typeof(MarkerException), "Storm.Site");
+        }
+
+        // 16 exact throws (weight 1) plus the 256th (weight 256): the estimate of 256 real throws
+        string line = counter.Line(1);
+        Assert.Contains("by type: MarkerException 256", line);
+        Assert.Contains("MarkerException at Storm.Site ~" + (FirstChanceCounter.SitesExact + FirstChanceCounter.SiteSampling), line);
     }
 
     [Fact]
