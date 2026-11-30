@@ -330,6 +330,8 @@ public static class Program
                 return 0;
             case "replay-gpu" when args.Length >= 2:
                 return ReplayGpu.Run(args[1], args.Skip(2).ToArray());
+            case "framecorpus":
+                return FrameCorpus.Run(args.Skip(1).ToArray());
             case "verify" when args.Length >= 2:
                 return VerifyCapture.Run(args[1], args.Skip(2).ToArray());
             case "rerun" when args.Length >= 2:
@@ -1133,6 +1135,7 @@ public static class Program
         Console.WriteLine("  test <scenario.txt> [options]        run an automated scenario (frames, contact sheet, report); run options given here win over the scenario's args=");
         ReplayGpu.PrintUsage();
         VerifyCapture.PrintUsage();
+        FrameCorpus.PrintUsage();
         ScreenTextCommand.PrintUsage();
         Console.WriteLine("  run options: --gpu-dump-at=F1:F2[:file]  record frames F1..F2 as a GPU dump (an F8 capture has its own)");
         Console.WriteLine("  run options: --capture-preroll[=S] --capture-at=A:B  Gravar tudo (F8): keep the last S s / record guest frames A..B");
