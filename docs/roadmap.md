@@ -140,6 +140,15 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
      triagem das divergências da primeira comparação (erro do emulador → correção com teste; variação real do console
      → `<*>` com motivo) e commit da gravação. Depois: casos novos do TestGame pedem uma gravação nova para entrar na
      comparação.
+  7. GPU dumps gravados como teste de regressão do renderizador (FifoCI local; feat/framecorpus1, 30/11/2026, feito o
+     mecanismo): `VitaSharp.Desktop framecorpus` reproduz cada GPU dump local (`<dados>/captures` ou `--corpus=`) num
+     Vulkan por software (SwiftShader no Windows, lavapipe no Linux), 2 vezes, grava título/dump/quadro/hash numa
+     tabela fora do git (`%LOCALAPPDATA%\VitaSharpTools\frame-corpus`) e lista os quadros que mudaram em relação à
+     tabela anterior (saída 1); quadros instáveis entre as 2 execuções ficam fora. O F8 grava `frames.tsv` (hash de
+     cada quadro apresentado) para comparar o replay com o que o jogador viu. Doc: `docs/notes/frame-corpus.md`.
+     Falta: um acervo de dumps (as pastas de teste dos agentes não têm nenhum: o usuário roda `framecorpus` sem
+     `--data` sobre as capturas dele, ou copia capturas para uma pasta local de agentes) e rodar a cada lote da
+     release.
 
 Divisão do trabalho: os jogos são testados pelo usuário; um erro que ele encontra é corrigido junto com o teste que o
 teria pegado; todo o resto do comportamento é garantido pela suíte do repositório, que qualquer pessoa roda sem nenhum

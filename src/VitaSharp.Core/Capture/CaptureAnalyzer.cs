@@ -27,6 +27,22 @@ public static class CaptureAnalyzer
         public bool Info => Detail.StartsWith("(info)", StringComparison.Ordinal);
     }
 
+    /// <summary>The report's line on frames.tsv: how many frames the GPU dump holds and how many presented pictures
+    /// have their hash in frames.tsv (and of those, how many are frames of the dump, the ones a replay can redo).</summary>
+    internal static string PresentedHashesLine(IReadOnlyDictionary<long, int> dumpPresents, IReadOnlyList<FrameHash.Row> presented)
+    {
+        int inDump = 0;
+        foreach (FrameHash.Row row in presented)
+        {
+            if (dumpPresents.ContainsKey(row.Present))
+            {
+                inDump++;
+            }
+        }
+
+        return $"gpu dump frames: {dumpPresents.Count}, presented hashes in {FrameHash.FileName} (xxh3 per present: {presented.Count} pictures, {inDump} of them frames of the dump)";
+    }
+
     internal sealed class FrameStat
     {
         public FramesFile.Frame F = null!;
@@ -74,6 +90,9 @@ public static class CaptureAnalyzer
         int total = CountFrames(dir, expectedFrames);
         HashSet<int> sheetAt = SheetIndices(total, SheetCells);
         var sheet = new SortedDictionary<int, byte[]>();
+        // the hash of every presented picture (frames.tsv): a replay of the GPU dump on another build is set against
+        // what the player saw (framecorpus' as_recorded column)
+        var presentedHashes = new List<FrameHash.Row>();
         if (File.Exists(framesPath))
         {
             foreach ((FramesFile.Frame? f, (byte[] Rgba, int W, int H)? pic) in FramesFile.ReadAll(framesPath))
@@ -90,6 +109,7 @@ public static class CaptureAnalyzer
                     (byte[]? px, int w, int h) = pv;
                     lastPicture = pv;
                     st.Hash = XxHash64.HashToUInt64(px);
+                    presentedHashes.Add(new FrameHash.Row(f.Info.Present, f.Info.Flip, f.PreRoll, w, h, FrameHash.Of(px, w, h)));
                     (st.Luma, st.Dark) = Brightness(px);
                     st.Thumb = Downscale(px, w, h, TW, TH);
                     if (sheetAt.Contains(stats.Count))
@@ -100,6 +120,10 @@ public static class CaptureAnalyzer
                 stats.Add(st);
             }
             FindFrames(stats, findings, threshold, ReadInput(dir));
+            if (presentedHashes.Count > 0)
+            {
+                FrameHash.Write(Path.Combine(dir, FrameHash.FileName), presentedHashes);
+            }
         }
         else
         {
@@ -154,6 +178,10 @@ public static class CaptureAnalyzer
             sb.AppendLine(dumpPresents.Count > 0
                 ? $"GPU dump: {dumpPresents.Count} frames, presents {dumpPresents.Keys.Min()}-{dumpPresents.Keys.Max()}"
                 : "GPU dump: none");
+            if (presentedHashes.Count > 0)
+            {
+                sb.AppendLine(PresentedHashesLine(dumpPresents, presentedHashes));
+            }
             if (dumpPresents.Count > 0 && DumpCostNote(dumpSummary, med) is { } costNote)
             {
                 sb.AppendLine(costNote);
