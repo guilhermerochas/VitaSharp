@@ -164,11 +164,8 @@ public sealed class Diagnostics
     /// <summary>Waits for a running capture (end of headless runs).</summary>
     public void WaitIdle(int ms = 120000)
     {
-        try
-        {
-            _last.Wait(ms);
-        }
-        catch { }
+        // the capture task catches its own failures; a fault left (a Status handler that threw) is reported once
+        HostGuard.Run("diag-wait", "[diag] waiting for the capture", () => _last.Wait(ms));
     }
 
     void Finish(string dir, string reason, long guestFrame, VulkanRenderer? renderer, DiagnosticCaptureResult? res, string? note)
