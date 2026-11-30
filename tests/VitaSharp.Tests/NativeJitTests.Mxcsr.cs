@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Cpu.Backends;
@@ -42,6 +43,7 @@ public sealed unsafe partial class NativeJitTests
     private static uint Conditional(uint ins, uint cond) => (ins & 0x0FFFFFFF) | cond << 28;
     private const uint AddR1R1One = 0xE2811001; // add r1, r1, #1 (integer code between VFP ops)
 
+    [SuppressMessage("Style", "IDE0044", Justification = "volatile on purpose: the JIT must not fold the denormal into a constant")]
     private static volatile uint s_denormalBits = SmallestDenormal;
 
     /// <summary>Managed float addition of two denormals: 2 * the smallest denormal unless the thread runs with DAZ/FTZ.</summary>
@@ -188,17 +190,17 @@ public sealed unsafe partial class NativeJitTests
     public void FpscrChangedByVmsrBetweenBlocksMatchesTheInterpreter()
     {
         using var arena = new ArenaScope();
-        const uint second = CodeBase + 8;
+        const uint Second = CodeBase + 8;
         WriteCode(CodeBase, VaddF32(20, 0, 1), VmsrFpscr(0), VaddF32(21, 0, 1), VmulF32(22, 2, 6), SvcEnd);
         CpuState* s = CpuState.Allocate();
         try
         {
             Block first = BlockBuilder.Build(CodeBase, false);
             Assert.Equal(2, first.Insts.Length);
-            Block next = BlockBuilder.Build(second, false);
+            Block next = BlockBuilder.Build(Second, false);
             InitOperands(s, VitaFpscr);
             CpuCore.Interpret(s, first);
-            s->R[15] = second;
+            s->R[15] = Second;
             CpuCore.Interpret(s, next);
             Snapshot interp = Take(s, null);
 
@@ -208,7 +210,7 @@ public sealed unsafe partial class NativeJitTests
             RunNative(s, firstCode.NativeEntry);
             Assert.Equal(0u, s->Fpscr & 0x0300_0000);
             Assert.Equal(0u, GetS(s, 20));                 // flushed in the Vita mode
-            s->R[15] = second;
+            s->R[15] = Second;
             RunNative(s, nextCode.NativeEntry);
             Assert.Equal(2 * SmallestDenormal, GetS(s, 21)); // FZ off now: a denormal sum
             Assert.Equal(0x007FFFFFu, GetS(s, 22));

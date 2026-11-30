@@ -18,7 +18,7 @@ public sealed class Atrac9ReferenceTests(ITestOutputHelper output)
     private static byte[] Config(int sampleRateIndex, int channelConfig, int frameBytes, int superframeIndex)
     {
         uint bits = (0xFEu << 24) | ((uint)sampleRateIndex << 20) | ((uint)channelConfig << 17) | ((uint)(frameBytes - 1) << 5) | ((uint)superframeIndex << 3);
-        var config = new byte[4];
+        byte[] config = new byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(config, bits);
         return config;
     }
@@ -62,7 +62,7 @@ public sealed class Atrac9ReferenceTests(ITestOutputHelper output)
             // a fresh pair per superframe: both start from silence, so no superframe inherits an overlap the two
             // decoders built differently (a refused or noise-filled one before it)
             using Atrac9Reference reference = Atrac9Reference.Create(config) ?? throw new InvalidOperationException("FFmpeg refused the configuration");
-            var superframe = new byte[reference.Config.SuperframeBytes];
+            byte[] superframe = new byte[reference.Config.SuperframeBytes];
             random.NextBytes(superframe);
             // the block header: "first in superframe" (0) and "reuse band parameters" (0), as every first frame has
             superframe[0] &= 0x3F;
@@ -115,7 +115,7 @@ public sealed class Atrac9ReferenceTests(ITestOutputHelper output)
         byte[] config = Config(7, 2, 64, 2);
         byte[] file = At9(config, new byte[256 * 3]);
 
-        At9File? at9 = At9File.Parse(file);
+        var at9 = At9File.Parse(file);
 
         Assert.NotNull(at9);
         Assert.Equal(config, at9.Config);
@@ -127,7 +127,7 @@ public sealed class Atrac9ReferenceTests(ITestOutputHelper output)
     /// <summary>A minimal .at9: RIFF/WAVE, the 52-byte WAVEFORMATEXTENSIBLE with the ATRAC9 GUID, a fact chunk, data.</summary>
     internal static byte[] At9(byte[] config, byte[] data)
     {
-        var fmt = new byte[52];
+        byte[] fmt = new byte[52];
         BinaryPrimitives.WriteUInt16LittleEndian(fmt, 0xFFFE);
         BinaryPrimitives.WriteUInt16LittleEndian(fmt.AsSpan(16), 34);
         new Guid("47E142D2-36BA-4D8D-88FC-61654F8C836C").TryWriteBytes(fmt.AsSpan(24));
