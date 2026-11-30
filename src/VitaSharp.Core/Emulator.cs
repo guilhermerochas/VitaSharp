@@ -530,6 +530,8 @@ public sealed partial class Emulator : IDisposable
     {
         Gpu.SharedByProcesses = true; // from now on GPU scenes are arbitrated between the processes
         var child = new Emulator(this, reservedApp) { _background = background, _createdByProcessmgr = createdByProcessmgr };
+        // starting until its start task has run its Start (every way out of that task clears it)
+        child._starting = 1;
         _children.Add(child);
         child.TitleId = Path.GetFileName(Path.TrimEndingDirectorySeparator(appDir));
         if (!string.IsNullOrEmpty(processTitleId) && !processTitleId.Equals(child.TitleId, StringComparison.OrdinalIgnoreCase))
@@ -564,6 +566,7 @@ public sealed partial class Emulator : IDisposable
         if (loadError is InvalidOperationException placement && placement.Message.Contains("cannot map fixed segment") && cannotPlace != null)
         {
             Log.Warn($"{child.Describe()}: {placement.Message}; it cannot run next to {Describe()}");
+            Volatile.Write(ref child._starting, 0);
             child.Discard("could not be placed");
             Task.Run(cannotPlace);
             return child;
@@ -573,6 +576,7 @@ public sealed partial class Emulator : IDisposable
         {
             int error = ModuleLoadError(loadError);
             Log.Error($"Process {child.Describe()} could not start (0x{error:X8}): {loadError}");
+            Volatile.Write(ref child._starting, 0);
             child.Discard("failed to load");
             throw new ProcessLoadException(error, loadError);
         }
@@ -639,6 +643,10 @@ public sealed partial class Emulator : IDisposable
                 {
                     Vita.PostShellEvent(ShellEvents.AppLaunched, -1);
                 }
+            }
+            finally
+            {
+                Volatile.Write(ref child._starting, 0);
             }
         }));
         return child;
@@ -991,6 +999,19 @@ public sealed partial class Emulator : IDisposable
 
     /// <summary>The process's executable loaded and the system was told about it (a process whose load failed never was).</summary>
     private bool _announced;
+
+    /// <summary>
+    /// The process is still starting: from the system's request to create it (<see cref="SpawnProcess"/>: its
+    /// executable loading) or the start of the first process, until <see cref="Start"/> has run the module_start of its
+    /// libraries and started its main thread. On the Vita this is one kernel call (the FW 3.74 processmgr creates the
+    /// process, the modulemgr loads and starts its modules, then the main thread runs); its half-done work lives on
+    /// host threads here (the loader, the start task waiting for each module_start), which a save state cannot hold, so
+    /// a save is refused with this as the reason and taken at the next try (RPCS3 refuses a savestate the same way while
+    /// a subsystem is not in a savable state).
+    /// </summary>
+    public bool Starting => Volatile.Read(ref _starting) != 0;
+
+    private int _starting;
 
     /// <summary>Ends this process (exit, crash, or killed by the shell): stops its threads, then frees its memory and kernel
     /// objects and gives the display back. The threads are joined on a host thread, so this can be called from one of them.</summary>
@@ -2551,8 +2572,22 @@ public sealed partial class Emulator : IDisposable
         return $"loaded and started ({loadedModule.Name})";
     }
 
-    /// <summary>Runs library module_start functions, then starts the main thread at the eboot entry.</summary>
+    /// <summary>Runs library module_start functions, then starts the main thread at the eboot entry (the process is
+    /// <see cref="Starting"/> meanwhile).</summary>
     public void Start(string[]? args = null)
+    {
+        Volatile.Write(ref _starting, 1);
+        try
+        {
+            StartModulesAndMainThread(args);
+        }
+        finally
+        {
+            Volatile.Write(ref _starting, 0);
+        }
+    }
+
+    private void StartModulesAndMainThread(string[]? args)
     {
         if (MainModule == null)
         {

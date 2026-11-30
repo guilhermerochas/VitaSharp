@@ -77,10 +77,37 @@ public sealed class SaveStateKernelSetupTests
         return (counter, before, saved, pluginSegment);
     }
 
-    /// <summary>The loaded state counts on from the saved value in <paramref name="again"/>.</summary>
-    private static void AssertCountsOn(Emulator again, uint counter, uint before, uint saved)
+    /// <summary>Loads the state into <paramref name="again"/> and returns the counter as the load put it back, read
+    /// before the game ran again (<see cref="SaveStates.Restored"/>: the emulation still paused). Read after the load
+    /// returned, the counting thread had already counted on (22 with 21 read just after the save: 2 in 5 runs).</summary>
+    private static uint LoadAndReadCounter(Emulator again, string statePath, uint counter)
     {
-        uint loaded = SaveStateBootFromStateTests.Read(again, counter);
+        uint? atRestore = null;
+        void OnRestored(Emulator emu)
+        {
+            if (ReferenceEquals(emu, again))
+            {
+                atRestore = SaveStateBootFromStateTests.Read(again, counter);
+            }
+        }
+
+        SaveStates.Restored += OnRestored;
+        try
+        {
+            SaveStates.Load(again, statePath);
+        }
+        finally
+        {
+            SaveStates.Restored -= OnRestored;
+        }
+
+        return atRestore ?? throw new InvalidOperationException("the load did not put the state back");
+    }
+
+    /// <summary>The loaded state (its counter <paramref name="loaded"/> as the load put it back) counts on from the
+    /// saved value in <paramref name="again"/>.</summary>
+    private static void AssertCountsOn(Emulator again, uint counter, uint loaded, uint before, uint saved)
+    {
         Assert.True(loaded >= before && loaded <= saved, $"the counter is the saved one ({loaded}; {before} before the save, {saved} after it)");
         Assert.Single(again.Kernel.Threads, t => t.Name == "VsKernelSetupCounter");
         HleHarness.Until(() => SaveStateBootFromStateTests.Read(again, counter) > loaded + 5, "counts after the load");
@@ -105,7 +132,7 @@ public sealed class SaveStateKernelSetupTests
             again.LoadTitle(SyntheticTitle.Install(pc.Root, TitleId));
             again.Start();
             Assert.Null(again.Vita.KernelProcess);
-            SaveStates.Load(again, statePath);
+            uint loaded = LoadAndReadCounter(again, statePath, counter);
 
             Emulator kernel = Assert.IsType<Emulator>(again.Vita.KernelProcess);
             LoadedModule restored = Assert.Single(kernel.Kernel.Modules.Values, m => m.Name == "KernelSetupPlugin");
@@ -113,7 +140,7 @@ public sealed class SaveStateKernelSetupTests
             Assert.Equal(pluginSegment, restored.Segments[0].Address);
             Assert.True(kernel.Linker.TryGetFunctionExport(PluginLib, PluginNid, out uint entry), "the plugin's export is in the kernel's library database");
             Assert.NotEqual(0u, entry);
-            AssertCountsOn(again, counter, before, saved);
+            AssertCountsOn(again, counter, loaded, before, saved);
             again.Stop();
         }
         finally
@@ -141,11 +168,11 @@ public sealed class SaveStateKernelSetupTests
             again.Start();
             LoadPlugin(phone);
             Assert.NotNull(again.Vita.KernelProcess);
-            SaveStates.Load(again, statePath);
+            uint loaded = LoadAndReadCounter(again, statePath, counter);
 
             Assert.Null(again.Vita.KernelProcess);
             Assert.DoesNotContain(again.Kernel.Modules.Values, m => m.Name == "KernelSetupPlugin");
-            AssertCountsOn(again, counter, before, saved);
+            AssertCountsOn(again, counter, loaded, before, saved);
             again.Stop();
         }
         finally

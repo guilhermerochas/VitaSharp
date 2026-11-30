@@ -25,7 +25,13 @@ saved: `processes` (each process's pid, application id, title id, suspended, on 
 `process<N>/system`, `process<N>/hle.functions` and `process<N>/hle:<Module>` for the other processes, and
 `memory.spaces` (before `memory.blocks`: the pid of the process whose address space holds each block, 0 for CDRAM
 and kernel memory); a block in another process's space than the first one's is `mem:<address>@<pid>`. A state of
-one process has the sections of the builds before.
+one process has the sections of the builds before. `appmgr` (since 29/11/2026) holds what the kernel appmgr keeps for
+the whole system: the shell's event queue (the 180 0x40-byte records `sceAppMgrReceiveShellEvent` drains), the launches
+an application asked for that the shell had not answered (`PendingLaunch`: title, folder, flags, parameter and
+callback on an application entry that has no process yet; the load makes that entry when the session does not have
+it), the notification requests, the audio-out and input owners, the BGM proxy and whether the shell finished starting.
+A state without it keeps the running system's; the load logs `Load state: appmgr: N shell events queued, M launches
+waiting for the shell (...)`.
 
 ### Several processes
 
@@ -35,8 +41,16 @@ table, the kernel process, CDRAM and kernel memory). A save holds them all: ever
 their safe points (a GPU scene open in any process waits), each private block is saved with the process whose space
 holds it, and blocks that a process that ended left behind are not saved. A load needs the same processes running
 (same pids, application ids and titles, each suspended or on screen as when saved: open the same applications in the
-same session, then load); otherwise it is refused before anything stops, with the difference in the message. Covered
-by `SaveStateMultiProcessTests` (a synthetic shell and application at the same addresses).
+same session, then load); otherwise it is refused before anything stops, with the difference in the message. A save
+while a process is still starting (from the system's request to create it until the module_start of its libraries
+has returned and its main thread runs: `Emulator.Starting`) is deferred with the reason `save state deferred: <title>
+(pid ..) is still starting`: that work lives on host threads a state cannot hold. The Gravar tudo start state tries
+again (its note says when it was taken and why not before), the pre-roll logs `pre-roll save state skipped:` with the
+reason and takes its next state (`SaveStateDeferredWhileStartingTests`). Covered
+by `SaveStateMultiProcessTests` (a synthetic shell and application at the same addresses) and
+`SaveStateBootAllProcessesTests` (the shell, an application and the kernel process with a plugin, with a pending
+launch and queued shell events, booted without their programs; an application that ended before the save; a process
+without its boot section; a state without the `appmgr` section).
 
 ### Kernel setup of another computer
 
