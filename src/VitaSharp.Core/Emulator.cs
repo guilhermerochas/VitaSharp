@@ -742,6 +742,7 @@ public sealed partial class Emulator : IDisposable
     /// application gives the shell (the shell never heard of it).</summary>
     private void Discard(string why)
     {
+        _endingThreads = true; // as in Terminate: no thread of it starts, also for a caller that comes second
         if (Interlocked.Exchange(ref _terminated, 1) != 0)
         {
             return;
@@ -1005,15 +1006,18 @@ public sealed partial class Emulator : IDisposable
             EndFirstProcess(_exiting ? _exitStatus : KilledProcessStatus, why, _exiting ? ProcessEvents.Exit : ProcessEvents.Kill);
             return;
         }
+
+        // from now on no thread of the process starts (GuestThread.Start), also not the main thread or a module_start
+        // its start task has not reached yet: the stop below reaches every thread that can run. Set before the check
+        // below: a second end that comes while the first is under way (a crash, a failed start, the shell's destroy)
+        // returns at once, and its caller must already find the process's threads refused
+        _endingThreads = true;
         if (Interlocked.Exchange(ref _terminated, 1) != 0)
         {
             return;
         }
 
         Log.Info($"Process {Describe()} {why}");
-        // from now on no thread of the process starts (GuestThread.Start), also not the main thread or a module_start
-        // its start task has not reached yet: the stop below reaches every thread that can run
-        _endingThreads = true;
         // an application destroyed (not exiting by itself): SceAppMgr tells the shell at once, event 3
         if (!_exiting && Vita.Shell is { } shellProcess && shellProcess != this && !_background && _announced)
         {

@@ -2,6 +2,7 @@ using VitaSharp.Core;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 using static VitaSharp.Tests.HleHarness;
 
 namespace VitaSharp.Tests;
@@ -77,6 +78,60 @@ public sealed class ProcessEndThreadTests : IDisposable
 
         Assert.Equal(SceError.ERROR, thread.Start(0, 0));
         Assert.Equal(ThreadStatus.Dormant, thread.Status);
+        Assert.True(thread.WaitForExit(0));
+    }
+
+    /// <summary>Holds the first end of a process at its log line (inside <see cref="Emulator.Terminate"/>, after it
+    /// claimed the end) until the test lets it go; every other line goes to the sink that was there.</summary>
+    private sealed class HoldFirstEnd(ILogSink? next, int holdThreadId, string holdSuffix) : ILogSink
+    {
+        public readonly ManualResetEventSlim Reached = new();
+        public readonly ManualResetEventSlim Release = new();
+
+        public void Write(LogLevel level, string thread, string message)
+        {
+            if (Environment.CurrentManagedThreadId == holdThreadId && message.EndsWith(holdSuffix, StringComparison.Ordinal))
+            {
+                Reached.Set();
+                Release.Wait(TimeSpan.FromMinutes(2)); // a bound against a hang only: the test releases it
+            }
+
+            next?.Write(level, thread, message);
+        }
+    }
+
+    /// <summary>Two ends of one process at the same time (a thread's crash and the shell's destroy, a failed start and
+    /// a kill): the one that comes second returns at once, and from then on no thread of the process starts either.
+    /// The second caller returned before the first had marked the process as ending, so a thread started right after
+    /// it ran in a process whose memory was about to go.</summary>
+    [Fact]
+    public void ASecondEndWhileTheFirstRunsStartsNoThreadEither()
+    {
+        Emulator app = Launch("VSTS00002");
+        GuestThread thread = LoopThread(app);
+        const string FirstWhy = "ended by the first caller";
+        ILogSink? saved = Log.Sink;
+        var firstEnd = new Thread(() => app.Terminate(FirstWhy)) { IsBackground = true, Name = "first-end" };
+        var hold = new HoldFirstEnd(saved, firstEnd.ManagedThreadId, " " + FirstWhy);
+        Log.Sink = hold;
+        try
+        {
+            firstEnd.Start();
+            Assert.True(hold.Reached.Wait(TimeSpan.FromMinutes(2)), "the first end did not reach its log line");
+
+            app.Terminate("ended by the second caller");
+
+            Assert.Equal(SceError.ERROR, thread.Start(0, 0));
+            Assert.Equal(ThreadStatus.Dormant, thread.Status);
+        }
+        finally
+        {
+            Log.Sink = saved;
+            hold.Release.Set();
+            firstEnd.Join();
+        }
+
+        Until(() => app.Vita.ByPid(app.Pid) == null, "the process's release");
         Assert.True(thread.WaitForExit(0));
     }
 
