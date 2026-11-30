@@ -70,7 +70,8 @@ CPU stacks skip native code) and is unchanged.
 
 **Making a profile (Linux).** `VITASHARP_PERF_MAP=1 DOTNET_PerfMapEnabled=1 perf record -g -p <pid> -- sleep 20`, then
 `cat /tmp/perf-<pid>-vitasharp.map >> /tmp/perf-<pid>.map` and `perf report`. Without `DOTNET_PerfMapEnabled` the
-managed frames are unnamed and the arena map is `/tmp/perf-<pid>.map` itself.
+managed frames are unnamed and the arena map is `/tmp/perf-<pid>.map` itself. The maps are flushed once a second and
+at process exit (`NativeCodeMap.FlushAll`), so a short run keeps its last blocks.
 
 **Crash records (F8).** The Windows crash log (`Util/NativeCrashLog.cs`, a vectored handler that names the arena
 offset and guest block of a fault) also writes `FATAL native exception call chain (innermost first): ...`, walked
@@ -78,8 +79,10 @@ from the crashing thread's CONTEXT with `RtlLookupFunctionEntry`/`RtlVirtualUnwi
 does; at most 48 frames, a frame without unwind data is a leaf). Each frame is `module+0x..`, the generated code and
 guest block in the arena, or the address (managed code). Through the arena it reaches the trampoline's managed caller
 (`NativeRuntime`/`CpuCore`), which the line could not show before the table. It is written last, after the recent log
-lines, because it reads the crashing thread's stack. Tests: the walk above and
-`X64UnwindTests.TheCrashLogCallChainLineNamesEveryFrame`. WER dumps and a debugger attached to a
+lines, because it reads the crashing thread's stack. Tests: the walk above,
+`X64UnwindTests.TheCrashLogCallChainLineNamesEveryFrame` and, end to end in a crashing process,
+`NativeCrashLogTests.AnAccessViolationInGeneratedCodeNamesTheGuestBlockAndTheGuestPc` (the line starts at the faulting
+instruction of the block). WER dumps and a debugger attached to a
 crashed process also show the full stack through the arena.
 
 ## Data aborts (feat/exc2, 2026-11-21)

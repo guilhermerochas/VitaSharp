@@ -1,7 +1,7 @@
+using Iced.Intel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
-using Iced.Intel;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Cpu.Native;
 using VitaSharp.Core.Util;
@@ -140,7 +140,7 @@ public sealed unsafe class X64UnwindTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static ulong[] RunThroughTheArena(nint trampoline, nint block)
     {
-        var callerStack = new ulong[NativeCrashLog.CallChainFrames];
+        ulong[] callerStack = new ulong[NativeCrashLog.CallChainFrames];
         int callerCount = WalkFromHere(callerStack);
         CpuState* state = CpuState.Allocate();
         try

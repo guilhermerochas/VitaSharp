@@ -20,6 +20,23 @@ public static unsafe class NativeCodeMap
 
     public static bool Enabled => s_writer != null || s_perfMap != null;
 
+    static NativeCodeMap()
+    {
+        if (s_writer != null || s_perfMap != null)
+        {
+            // the timer flushes once a second: without this a run shorter than that (a test, a crash-free exit right
+            // after the last blocks) leaves the last lines in the stream's buffer and the map short or empty
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => FlushAll();
+        }
+    }
+
+    /// <summary>Writes the buffered lines of both maps to their files.</summary>
+    public static void FlushAll()
+    {
+        s_writer?.Flush();
+        s_perfMap?.Flush();
+    }
+
     /// <summary>The perf map being written (<see cref="EnvVars.PerfMap"/>), or null.</summary>
     public static string? PerfMapPath { get; private set; }
 

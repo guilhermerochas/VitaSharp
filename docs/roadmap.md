@@ -670,6 +670,15 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Desempenho (PC)
 
+- [ ] [P3][M] Unwind do arena do JIT x64 para perfis de CPU e pilha de crash (branch perf/unwind1): uma
+  `RUNTIME_FUNCTION` do trampolim ao fim do arena com o prólogo do trampolim (8 push + `sub rsp,552`), registrada com
+  `RtlAddGrowableFunctionTable` (como o CoreCLR; modelo do Dynarmic), nada por bloco; `VITASHARP_NATIVE_UNWIND=0`
+  desliga. Linux/macOS: `VITASHARP_PERF_MAP=1` grava `/tmp/perf-<pid>.map` (gravado também ao sair do processo).
+  F8: linha `FATAL native exception call chain (innermost first)` no crash nativo do Windows, atravessando o arena.
+  Feito: `X64UnwindTests` (caminhada `RtlVirtualUnwind` de dentro de um bloco chega aos mesmos quadros do chamador do
+  trampolim; sem o registro falha), `NativeCrashLogTests` (a linha no crash de verdade, falha sem ela), 0 B em 1000
+  blocos; no WSL o mapa sai com as linhas dos blocos. Falta: pilha atravessando o arena no Linux (`perf --call-graph
+  dwarf` precisa de jitdump com unwinding info) e a pilha no PerfView em gameplay (ETW de kernel pede admin).
 - [ ] [P2][M] MXCSR do guest na entrada/saída do código x64 (branch perf/mxcsr1): o trampolim carrega o modo VFP
   do guest uma vez, o epílogo e cada chamada ao host (`X64Emitter.CallHost`) voltam ao do host; 0 `ldmxcsr` por op VFP
   (eram 2). Feito: testes `NativeJitTests.Mxcsr` (cada restauração tirada derruba 3 a 10 casos), afetados verdes, e a

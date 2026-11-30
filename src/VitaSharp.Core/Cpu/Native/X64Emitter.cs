@@ -2538,7 +2538,7 @@ public sealed unsafe partial class X64Emitter
         using var ms = new MemoryStream();
         AssemblerResult res = a.Assemble(new StreamCodeWriter(ms), rip, BlockEncoderOptions.ReturnNewInstructionOffsets);
         epilogueOffset = (int)res.GetLabelRIP(epi) - (int)rip;
-        var pushEnds = new int[saved.Length];
+        int[] pushEnds = new int[saved.Length];
         for (int i = 0; i < saved.Length; i++)
         {
             pushEnds[i] = (int)(res.GetLabelRIP(afterPrologueStep[i]) - rip);
