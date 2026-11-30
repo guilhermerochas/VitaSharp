@@ -80,10 +80,71 @@ public sealed class NativeCrashLogTests : IDisposable
         (DesktopProcess.Result r, string log) = CrashWith("jit");
         Assert.Contains("FATAL native exception 0xC0000005 (access violation)", log);
         // the faulting load is 9 bytes into the block (push rbx; mov rbx, rcx; mov eax, 0xDEA0)
-        Assert.Matches(@"FATAL native exception 0xC0000005 \(access violation\) at 0x[0-9A-F]+ \(generated code \+0x9, guest block 0x81000100 thumb \+0x9\) on thread \d+, guest R15=0x81000120 thumb \(state rbx=0x[0-9A-F]+\), guest r0=0xDEA0 r1=0x0 r2=0x0 r3=0x0 r4=0x0 r5=0x0 r6=0x0 r7=0x0 r8=0x0 r9=0x0 r10=0x0 r11=0x0 r12=0x0 sp=0x81FF0000 lr=0x81000111, rsp=0x[0-9A-F]+ rbp=0x[0-9A-F]+: unless the native code handles it", log);
+        Assert.Matches(@"FATAL native exception 0xC0000005 \(access violation\) at 0x[0-9A-F]+ \(generated code \+0x9, guest block 0x81000100 thumb \+0x9\) on thread \d+, guest R15=0x81000120 thumb \(state rbx=0x[0-9A-F]+\), guest r0=0xDEA0 r1=0x0 r2=0x0 r3=0x0 r4=0x0 r5=0x0 r6=0x0 r7=0x0 r8=0x0 r9=0x0 r10=0x0 r11=0x0 r12=0x0 sp=0x81FF0000 lr=0x81000111, block clean, rsp=0x[0-9A-F]+ rbp=0x[0-9A-F]+: unless the native code handles it", log);
         Assert.Matches(@"FATAL native exception detail: 0x[0-9A-F]+ \(generated code \+0x9, guest block 0x81000100 thumb \+0x9\) on thread \d+ 'crash self-test'", log);
+        Assert.DoesNotContain("block dirty", log);
         Assert.DoesNotContain("did not crash", log);
         Assert.NotEqual(0, r.ExitCode);
+    }
+
+    /// <summary>The guest rewrote a byte of the crashing block's code and nothing invalidated the block (self-modifying
+    /// code the JIT missed): the line says "block dirty" with both hashes (Box64's dirty block), where the untouched
+    /// block of the test above says "block clean".</summary>
+    [WindowsX64Fact]
+    public void AnAccessViolationInABlockWhoseGuestCodeChangedSaysTheBlockIsDirty()
+    {
+        (DesktopProcess.Result r, string log) = CrashWith("jit-dirty");
+        Assert.Matches(@"guest block 0x81000100 thumb \+0x9\) on thread \d+, guest R15=0x81000120 thumb .* lr=0x81000111, block dirty \(guest code hash 0x[0-9A-F]{4} at compile, 0x[0-9A-F]{4} now: the guest code changed without the block being invalidated\), rsp=", log);
+        Assert.DoesNotContain("block clean", log);
+        Assert.NotEqual(0, r.ExitCode);
+    }
+
+    /// <summary>The report quotes the log's last lines (a ring of <see cref="Log.RecentLineCount"/>): the self-test's
+    /// Info line written just before the crash is among them, after the FATAL lines.</summary>
+    [WindowsX64Fact]
+    public void TheCrashReportQuotesTheLastLogLines()
+    {
+        (_, string log) = CrashWith("jit");
+        int quoted = log.IndexOf("FATAL last log lines before the crash (oldest first):", StringComparison.Ordinal);
+        Assert.True(quoted >= 0, log);
+        Assert.True(quoted > log.IndexOf("FATAL native exception detail:", StringComparison.Ordinal));
+        string quote = log[quoted..];
+        Assert.Contains("  | [", quote);
+        Assert.Matches(@"  \| \[[0-9:.]+\] \[Info \] \[[^\]]+\] VITASHARP_DEBUG_NATIVE_CRASH=jit: the last line before the crash \(the report quotes it\)", quote);
+    }
+
+    [Fact]
+    public void TheQuotedLinesAreOnePerLineOldestFirst()
+    {
+        string text = NativeCrashLog.FormatRecentLines(["a", "b"]);
+        Assert.Equal($"FATAL last log lines before the crash (oldest first):{Environment.NewLine}  | a{Environment.NewLine}  | b", text);
+        Assert.Equal("FATAL last log lines before the crash (oldest first): none", NativeCrashLog.FormatRecentLines([]));
+    }
+
+    /// <summary>The ring keeps the last <see cref="Log.RecentLineCount"/> lines in order, and reading it allocates
+    /// nothing (it runs on the crash reporter).</summary>
+    [Fact]
+    public void TheLogRingKeepsTheLastLinesInOrder()
+    {
+        string tag = "ring-" + Guid.NewGuid().ToString("N");
+        for (int i = 0; i < Log.RecentLineCount + 6; i++)
+        {
+            Log.Write(Log.Level, $"{tag} {i}");
+        }
+
+        string?[] lines = new string?[Log.RecentLineCount];
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        int count = Log.CopyRecentLines(lines);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+        Assert.Equal(Log.RecentLineCount, count);
+        // other tests may log in parallel: ours are in order and end with the last one written
+        int[] mine = lines.OfType<string>().Where(l => l.Contains(tag, StringComparison.Ordinal))
+            .Select(l => int.Parse(l[(l.LastIndexOf(' ') + 1)..], System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        Assert.NotEmpty(mine);
+        Assert.Equal(Log.RecentLineCount + 5, mine[^1]);
+        Assert.Equal(Enumerable.Range(mine[0], mine.Length), mine);
+        Assert.Equal(1, Log.CopyRecentLines(lines.AsSpan(0, 1)));
     }
 
     /// <summary>The test host installs the log too (<see cref="TestHostCrashLog"/>), with the lines on the standard

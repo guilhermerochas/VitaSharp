@@ -82,6 +82,30 @@ public static class Log
         }
     }
 
+    /// <summary>How many of the last lines <see cref="CopyRecentLines"/> can return (a power of two).</summary>
+    public const int RecentLineCount = 64;
+
+    private static readonly string?[] s_recent = new string?[RecentLineCount];
+    private static int s_recentWritten;
+
+    /// <summary>
+    /// The last lines written (those that passed <see cref="Level"/>), oldest first, into <paramref name="destination"/>
+    /// (at most its length and <see cref="RecentLineCount"/>); returns how many. Read without the log lock: a crash
+    /// reporter calls it while the crashing thread may hold that lock, so a line being written at that moment can be
+    /// the older one of its slot.
+    /// </summary>
+    public static int CopyRecentLines(Span<string?> destination)
+    {
+        int written = Volatile.Read(ref s_recentWritten);
+        int count = Math.Min(Math.Min(written, destination.Length), RecentLineCount);
+        for (int i = 0; i < count; i++)
+        {
+            destination[i] = Volatile.Read(ref s_recent[(written - count + i) & (RecentLineCount - 1)]);
+        }
+
+        return count;
+    }
+
     public static void Write(LogLevel level, string msg) => Write(level, msg, toSink: true);
 
     /// <summary>An Info line for the log file (and the console) only, kept out of <see cref="Sink"/> (Android: logcat):
@@ -112,6 +136,10 @@ public static class Log
         string line = $"[{DateTime.Now:HH:mm:ss.fff}] [{level,-5}] [{thread}] {msg}";
         lock (s_lock)
         {
+            // the ring of the last lines (a crash report quotes them): one reference store, the line already exists
+            int written = s_recentWritten;
+            s_recent[written & (RecentLineCount - 1)] = line;
+            Volatile.Write(ref s_recentWritten, written + 1);
             if (ConsoleEnabled)
             {
                 if (level >= LogLevel.Warn)

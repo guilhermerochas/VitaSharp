@@ -36,7 +36,7 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
     public void TheLineNamesTheSignalTheGuestBlockTheRegistersAndTheThread()
     {
         Assert.Equal(
-            "native exception SIGSEGV (segmentation fault) at 0x7F00012340 (generated code +0x12340, guest block 0x81001234 thumb +0x40) on thread 4321 'killzone_vita': address 0xDEA0, x16=0x1616 x30=0x7F00010000, guest R15=0x81001250 thumb (state x19=0x7E00001000)",
+            "native exception SIGSEGV (segmentation fault) at 0x7F00012340 (generated code +0x12340, guest block 0x81001234 thumb +0x40) on thread 4321 'killzone_vita': address 0xDEA0, x16=0x1616 x30=0x7F00010000, guest R15=0x81001250 thumb (state x19=0x7E00001000), block unknown (guest code not compared)",
             NativeCrashRecord.FormatLine(InArena()));
         NativeCrashRecord.CrashRecord native = InArena() with
         {
@@ -54,6 +54,33 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
         Assert.Equal("SIGBUS", NativeCrashRecord.SignalName(7, NativeCrashRecord.OsLinux));
         Assert.Equal("SIGBUS", NativeCrashRecord.SignalName(10, NativeCrashRecord.OsMac));
         Assert.Equal("signal 10", NativeCrashRecord.SignalName(10, NativeCrashRecord.OsLinux));
+    }
+
+    /// <summary>The 4th word of a block's table entries carries its guest code; the handler's three words are
+    /// unchanged (the machine-code lookup reads offset, size and key only).</summary>
+    [Fact]
+    public void TheBlockTableKeepsTheGuestCodeInTheFourthWord()
+    {
+        const long Entries = 4;
+        byte* table = (byte*)NativeMemory.AllocZeroed((nuint)(Entries * 16));
+        try
+        {
+            NativeCrashRecord.WriteEntries(table, Entries, 0x80, 0x100, 0x81000101, 0x1234000C);
+            for (int g = 0; g < 2; g++)
+            {
+                uint* entry = (uint*)(table + g * 16);
+                Assert.Equal(0x80u, entry[0]);
+                Assert.Equal(0x100u, entry[1]);
+                Assert.Equal(0x81000101u, entry[2]);
+                Assert.Equal(0x1234000Cu, entry[3]);
+            }
+
+            Assert.Equal((0x81000101u, 0x80u), NativeCrashRecord.Lookup(table, Entries, 0x17F));
+        }
+        finally
+        {
+            NativeMemory.Free(table);
+        }
     }
 
     [Fact]

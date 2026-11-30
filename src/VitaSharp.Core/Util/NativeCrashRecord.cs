@@ -242,6 +242,8 @@ public static unsafe partial class NativeCrashRecord
         {
             string stateReg = record.Arch == ArchArm64 ? "x19" : "rbx";
             sb.Append(FormatGuestState(record.GuestR15, record.GuestThumb, stateReg, record.StatePointer));
+            // the handler does not read the guest code back (Windows' reporter does): clean or dirty is not known
+            sb.Append(BlockUnknown);
         }
 
         return sb.ToString();
@@ -316,11 +318,12 @@ public static unsafe partial class NativeCrashRecord
     /// <see cref="NativeCrashLog"/>, whose crashing thread waits for it): false when the pc is outside the arena or no
     /// arena exists; otherwise its offset and the block whose code holds it (key <see cref="uint.MaxValue"/>: none).
     /// </summary>
-    public static bool Locate(ulong pc, out ulong arenaOffset, out uint blockKey, out uint blockStart)
+    public static bool Locate(ulong pc, out ulong arenaOffset, out uint blockKey, out uint blockStart, out uint guestCode)
     {
         arenaOffset = 0;
         blockKey = uint.MaxValue;
         blockStart = 0;
+        guestCode = 0;
         ulong lo = s_arenaLo;
         if (lo == 0 || pc < lo || pc >= s_arenaHi)
         {
@@ -328,10 +331,12 @@ public static unsafe partial class NativeCrashRecord
         }
 
         arenaOffset = pc - lo;
-        if (s_table != null && Lookup(s_table, s_tableEntries, arenaOffset) is (uint key, uint start))
+        uint* entry = s_table != null ? FindEntry(s_table, s_tableEntries, arenaOffset) : null;
+        if (entry != null)
         {
-            blockKey = key;
-            blockStart = start;
+            blockKey = entry[2];
+            blockStart = entry[0];
+            guestCode = entry[3];
         }
 
         return true;
@@ -355,17 +360,65 @@ public static unsafe partial class NativeCrashRecord
     public static string FormatGuestState(uint guestR15, uint guestThumb, string stateRegister, ulong statePointer) =>
         string.Create(CultureInfo.InvariantCulture, $", guest R15=0x{guestR15:X8} {(guestThumb != 0 ? "thumb" : "arm")} (state {stateRegister}=0x{statePointer:X})");
 
-    /// <summary>A block's code (the arena offset and size) and its guest pc: written into every granule it covers
-    /// (callers serialize: the native runtime's block registry lock).</summary>
-    public static void RegisterBlock(ulong arenaOffset, int size, uint guestPc, bool thumb)
+    /// <summary>A block's code (the arena offset and size), its guest pc and <paramref name="guestCode"/> (the guest
+    /// bytes it was translated from, <see cref="Block.GuestCode"/>; 0: unknown): written
+    /// into every granule it covers (callers serialize: the native runtime's block registry lock).</summary>
+    public static void RegisterBlock(ulong arenaOffset, int size, uint guestPc, bool thumb, uint guestCode = 0)
     {
         if (s_table == null || size <= 0)
         {
             return;
         }
 
-        WriteEntries(s_table, s_tableEntries, arenaOffset, size, (guestPc & ~1u) | (thumb ? 1u : 0u));
+        WriteEntries(s_table, s_tableEntries, arenaOffset, size, (guestPc & ~1u) | (thumb ? 1u : 0u), guestCode);
     }
+
+    /// <summary>
+    /// The guest code a block was translated from (<see cref="Block.GuestCode"/>), the 4th word of its table entries:
+    /// the length in bytes (low 16 bits) and a 16-bit fold of the FNV-1a 32 of those bytes in memory order (high 16
+    /// bits), hashed by the decoder from the halfwords it read (<see cref="HashHalfword"/>, <see cref="PackGuestCode"/>):
+    /// not from <see cref="DecodedInst.Raw"/>, which a Thumb VFP/NEON instruction rewrites into its ARM form. A crash
+    /// reporter hashes the bytes in memory at the crash the same way (<see cref="GuestCodeOf"/>): another value is guest
+    /// code changed without the block being invalidated (Box64's "dirty" block, src/libtools/signals.c). 0: unknown.
+    /// </summary>
+    public const uint GuestHashSeed = 0x811C9DC5;
+
+    /// <summary>Folds a halfword of guest code (its low byte first, as in memory) into a guest code hash.</summary>
+    public static uint HashHalfword(uint hash, uint halfword)
+    {
+        hash = (hash ^ (halfword & 0xFF)) * FnvPrime;
+        return (hash ^ ((halfword >> 8) & 0xFF)) * FnvPrime;
+    }
+
+    /// <summary>The guest code word of <paramref name="length"/> bytes hashed to <paramref name="hash"/> (0: none).</summary>
+    public static uint PackGuestCode(uint hash, int length) =>
+        length <= 0 ? 0 : (((hash >> 16) ^ (hash & 0xFFFF)) << 16) | (uint)Math.Min(length, 0xFFFF);
+
+    /// <summary>The guest code word (<see cref="GuestHashSeed"/>) of bytes as they are in memory.</summary>
+    public static uint GuestCodeOf(ReadOnlySpan<byte> bytes)
+    {
+        uint hash = GuestHashSeed;
+        foreach (byte value in bytes)
+        {
+            hash = (hash ^ value) * FnvPrime;
+        }
+
+        return PackGuestCode(hash, bytes.Length);
+    }
+
+    /// <summary>The words of a crash whose block's guest code could not be compared with memory.</summary>
+    public const string BlockUnknown = ", block unknown (guest code not compared)";
+
+    /// <summary>The length in bytes a guest code value covers.</summary>
+    public static int GuestCodeLength(uint guestCode) => (int)(guestCode & 0xFFFF);
+
+    /// <summary>", block clean" or ", block dirty (...)": the guest code of the block at compile time against the bytes
+    /// read back at the crash (<paramref name="now"/>, <see cref="GuestCodeOf(ReadOnlySpan{byte})"/>).</summary>
+    public static string FormatBlockCode(uint atCompile, uint now) => atCompile == now
+        ? ", block clean"
+        : string.Create(CultureInfo.InvariantCulture, $", block dirty (guest code hash 0x{atCompile >> 16:X4} at compile, 0x{now >> 16:X4} now: the guest code changed without the block being invalidated)");
+
+    private const uint FnvPrime = 0x01000193;
 
     /// <summary>A block's code given back: its granules forget it.</summary>
     public static void ReleaseBlock(ulong arenaOffset, int size)
@@ -385,8 +438,8 @@ public static unsafe partial class NativeCrashRecord
         }
     }
 
-    /// <summary>Fills the granule entries of a block (start offset, size, key), the size last.</summary>
-    internal static void WriteEntries(byte* table, long entries, ulong arenaOffset, int size, uint key)
+    /// <summary>Fills the granule entries of a block (start offset, size, key, guest code), the size last.</summary>
+    internal static void WriteEntries(byte* table, long entries, ulong arenaOffset, int size, uint key, uint guestCode = 0)
     {
         for (ulong g = arenaOffset >> GranuleShift; g <= (arenaOffset + (ulong)size - 1) >> GranuleShift && g < (ulong)entries; g++)
         {
@@ -394,6 +447,7 @@ public static unsafe partial class NativeCrashRecord
             entry[1] = 0;
             entry[0] = (uint)arenaOffset;
             entry[2] = key;
+            entry[3] = guestCode;
             Volatile.Write(ref entry[1], (uint)size);
         }
     }
@@ -402,13 +456,20 @@ public static unsafe partial class NativeCrashRecord
     /// from its granule's entry or the one before (null: unknown).</summary>
     internal static (uint Key, uint Start)? Lookup(byte* table, long entries, ulong offset)
     {
+        uint* entry = FindEntry(table, entries, offset);
+        return entry != null ? (entry[2], entry[0]) : null;
+    }
+
+    /// <summary>The table entry of the block holding <paramref name="offset"/> (null: unknown).</summary>
+    private static uint* FindEntry(byte* table, long entries, ulong offset)
+    {
         ulong g = offset >> GranuleShift;
         for (int tries = 0; tries < 2 && g < (ulong)entries; tries++)
         {
             uint* entry = (uint*)(table + g * 16);
             if (entry[1] != 0 && offset >= entry[0] && offset < (ulong)entry[0] + entry[1])
             {
-                return (entry[2], entry[0]);
+                return entry;
             }
 
             if (g == 0)

@@ -40,9 +40,16 @@ ends with exit code 0xC0000005` (the handler runs after the runtime's and the gu
 they own, so a null reference in managed code is not reported; native code that handles its own access violations
 would be reported once). When the pc is in the JIT's code arena (x64 backend) the line says where, as the Linux record
 does: `at 0x<pc> (generated code +0x<offset>, guest block 0x<address> thumb|arm +0x<offset in the block>) on thread
-<id>, guest R15=0x<r15> thumb|arm (state rbx=0x..), guest r0=0x.. ... r12=0x.. sp=0x.. lr=0x.., rsp=0x.. rbp=0x..`
-(the guest registers as the generated code last wrote them back to the state; the host registers read from the crashing
-thread's context while it waits for the reporter; `state rbx=0x.. unreadable` when rbx is no state). The test host
+<id>, guest R15=0x<r15> thumb|arm (state rbx=0x..), guest r0=0x.. ... r12=0x.. sp=0x.. lr=0x.., block clean|dirty,
+rsp=0x.. rbp=0x..` (the guest registers as the generated code last wrote them back to the state; the host registers
+read from the crashing thread's context while it waits for the reporter; `state rbx=0x.. unreadable` when rbx is no
+state). `block clean` / `block dirty (guest code hash 0x.... at compile, 0x.... now: ...)` compares the bytes the
+decoder read for the block (their length and a 16-bit hash, kept in the block table) with the same bytes read now from
+the state's guest memory (MemBase): dirty is guest code rewritten without the block being invalidated (self-modifying
+code the JIT missed, Box64's "dirty" block); `block unknown (...)` when the block, the state's memory base or the bytes
+cannot be read. Then `FATAL last log lines before the crash (oldest first):` quotes the last 16 log lines (one
+per line, `  | <line>`), from a ring of the last 64 lines kept by the log (one reference stored per line, no
+allocation): what the process was doing, also when the log file lost its buffered Info lines. The test host
 installs the same log (`tests/VitaSharp.Tests/TestHostCrashLog.cs`) and also writes the lines to the standard error,
 which `dotnet test` prints under "Test host process crashed". A fast fail (0xC0000409) is not logged: its exit code and the Application Error event tell
 it. Every orderly exit logs
@@ -56,7 +63,9 @@ to it: a managed null reference still becomes an exception, Android's crash repo
 when the log opens; Android: the game session) logs it as
 `FATAL previous session crashed: native exception SIGSEGV (segmentation fault) at 0x<pc> (generated code +0x<offset>,
 guest block 0x<address> thumb|arm +0x<offset in the block>) on thread <tid> '<name>': address 0x<fault address>,
-x16=0x.. x30=0x.., guest R15=0x<r15> thumb|arm (state x19=0x..) (pid <pid>, <system>, started <UTC time>)` and
+x16=0x.. x30=0x.., guest R15=0x<r15> thumb|arm (state x19=0x..), block unknown (guest code not compared) (pid <pid>,
+<system>, started <UTC time>)` (the handler does not read the guest code back yet, so clean or dirty is not known
+here, nor are the last log lines in the record: roadmap, Diagnóstico) and
 keeps it for the F8 capture (context.txt `previous-session:`, report.txt "Previous session"). What it says:
 - the pc: `generated code +0x..` is a fault in the JIT's code arena (its block from a table of the arena's 256-byte
   granules; `guest block unknown` when two small blocks share the granule); `outside the generated code` is native
@@ -72,8 +81,9 @@ returns without moving the pc (it runs again and kills the process). A record a 
 without a clean exit; its last native fault, which the runtime may have handled (a managed null reference): ...`.
 Developer self-test: `VITASHARP_DEBUG_NATIVE_CRASH=heap` (or `=access`) crashes the front-end right after the log opens
 (Windows x64); `=jit` with a fault in a page standing in for the generated code (one block, guest 0x81000100 thumb,
-R15 0x81000120): on Windows x64 the FATAL line of that run names them, on Linux/Android/macOS the next start logs the
-record.
+R15 0x81000120): on Windows x64 the FATAL line of that run names them (`block clean`, and the last log lines with the
+self-test's own last line), on Linux/Android/macOS the next start logs the record; `=jit-dirty` (Windows x64) rewrites a
+byte of the block's guest code before the crash, and the line says `block dirty`.
 A session that starts after another ended in the same host process (Android: leave the game, open another; the
 test host) logs `previous sessions: N ended in this process, none held` (INFO), or, as a WARN, `... K still held in
 memory after full collections (a leak: something process-wide keeps them)`: an ended emulator something process-wide

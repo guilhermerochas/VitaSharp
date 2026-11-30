@@ -179,6 +179,8 @@ public static unsafe partial class NativeCrashLog
             byte* data = s_page + slot * SlotSize;
             try
             {
+                // the log's last lines first, before this thread's own lines enter the ring
+                int recentCount = Log.CopyRecentLines(s_recentLines);
                 uint code = *(uint*)(data + 4);
                 ulong address = *(ulong*)(data + 8);
                 uint threadId = *(uint*)(data + 16);
@@ -189,6 +191,7 @@ public static unsafe partial class NativeCrashLog
                 Report(FormatLine(code, address, null, 0, threadId, null, generated, state));
                 (string? module, ulong moduleBase) = ModuleOf(address);
                 Report("FATAL native exception detail: " + FormatWhere(address, module, moduleBase, threadId, ThreadName(threadId), generated));
+                Report(FormatRecentLines(s_recentLines.AsSpan(0, recentCount)));
             }
             finally
             {
@@ -197,9 +200,34 @@ public static unsafe partial class NativeCrashLog
         }
     }
 
+    /// <summary>How many of the log's last lines the crash report quotes.</summary>
+    public const int RecentLinesReported = 16;
+
+    private static readonly string?[] s_recentLines = new string?[RecentLinesReported];
+
+    /// <summary>"FATAL last log lines before the crash (oldest first):" and the lines, each on its own line: what the
+    /// process was doing (the log file may also hold them, but a buffered Info line can be lost with the process and a
+    /// capture or report may carry only the crash).</summary>
+    public static string FormatRecentLines(ReadOnlySpan<string?> lines)
+    {
+        var sb = new System.Text.StringBuilder("FATAL last log lines before the crash (oldest first):");
+        if (lines.IsEmpty)
+        {
+            sb.Append(" none");
+        }
+
+        foreach (string? line in lines)
+        {
+            sb.Append(Environment.NewLine).Append("  | ").Append(line);
+        }
+
+        return sb.ToString();
+    }
+
     /// <summary>Resolves what the reporter calls at crash time (P/Invoke targets, JIT) while the process is healthy.</summary>
     private static void WarmUp()
     {
+        _ = FormatRecentLines(s_recentLines.AsSpan(0, Log.CopyRecentLines(s_recentLines)));
         (string? module, ulong moduleBase) = ModuleOf((ulong)(nint)(delegate*<void>)&WarmUp);
         _ = FormatLine(HeapCorruption, moduleBase, module, moduleBase, 0, ThreadName(GetCurrentThreadId()));
         ulong probe = 0;
@@ -235,7 +263,7 @@ public static unsafe partial class NativeCrashLog
     /// </summary>
     private static (string? Generated, string? State) DescribeGeneratedCode(ulong pc, ulong context)
     {
-        if (!NativeCrashRecord.Locate(pc, out ulong arenaOffset, out uint blockKey, out uint blockStart))
+        if (!NativeCrashRecord.Locate(pc, out ulong arenaOffset, out uint blockKey, out uint blockStart, out uint guestCode))
         {
             return (null, null);
         }
@@ -258,7 +286,50 @@ public static unsafe partial class NativeCrashLog
             return (generated, string.Create(System.Globalization.CultureInfo.InvariantCulture, $", state rbx=0x{rbx:X} unreadable") + registers);
         }
 
-        return (generated, NativeCrashRecord.FormatGuestState(r15, thumb, "rbx", rbx) + GuestRegisters(rbx + r15Offset - 15 * 4) + registers);
+        return (generated, NativeCrashRecord.FormatGuestState(r15, thumb, "rbx", rbx) + GuestRegisters(rbx + r15Offset - 15 * 4) + BlockCode(rbx, blockKey, guestCode) + registers);
+    }
+
+    private static readonly uint s_memBaseOffset = MemBaseOffset();
+
+    private static uint MemBaseOffset()
+    {
+        Cpu.CpuState* probe = Cpu.CpuState.Allocate();
+        uint offset = (uint)((byte*)&probe->MemBase - (byte*)probe);
+        Cpu.CpuState.Free(probe);
+        return offset;
+    }
+
+    /// <summary>
+    /// ", block clean" / ", block dirty (...)": the guest code of the crashing block, read now from the guest memory of
+    /// the state (its MemBase plus the block's guest address), against what it was translated from
+    /// (<see cref="Cpu.Block.GuestCode"/>, kept in the block table). Dirty
+    /// is code the guest rewrote without the block being invalidated (Box64 prints the same test, signals.c).
+    /// </summary>
+    private static string BlockCode(ulong statePointer, uint blockKey, uint guestCode)
+    {
+        int length = NativeCrashRecord.GuestCodeLength(guestCode);
+        if (blockKey == uint.MaxValue || length == 0)
+        {
+            return NativeCrashRecord.BlockUnknown;
+        }
+
+        ulong memBase = 0;
+        if (!TryRead(statePointer + s_memBaseOffset, &memBase, 8) || memBase == 0)
+        {
+            return ", block unknown (the state's guest memory base is unreadable)";
+        }
+
+        ulong address = memBase + (blockKey & ~1u);
+        byte[] bytes = new byte[length];
+        fixed (byte* buffer = bytes)
+        {
+            if (!TryRead(address, buffer, length))
+            {
+                return string.Create(System.Globalization.CultureInfo.InvariantCulture, $", block unknown (its guest code, {length} bytes at host 0x{address:X}, is unreadable)");
+            }
+        }
+
+        return NativeCrashRecord.FormatBlockCode(guestCode, NativeCrashRecord.GuestCodeOf(bytes));
     }
 
     /// <summary>", guest r0=.. ... r12=.. sp=.. lr=..": the guest registers of the state (R[0..14], written back by
@@ -411,9 +482,9 @@ public static unsafe partial class NativeCrashLog
             thread.Start();
             thread.Join();
         }
-        else if (kind == "jit")
+        else if (kind is "jit" or "jit-dirty")
         {
-            CrashInGeneratedCode();
+            CrashInGeneratedCode(dirty: kind == "jit-dirty");
         }
 
         Log.Warn($"{EnvVars.DebugNativeCrash}={kind}: the process did not crash");
@@ -423,9 +494,13 @@ public static unsafe partial class NativeCrashLog
     /// =jit: a page of code standing in for the code arena, with one registered block (guest 0x81000100 thumb), is
     /// entered with a state whose R15 is 0x81000120 (in rbx, as the x64 emitter keeps it) and loads from 0xDEA0 on a
     /// thread named "crash self-test": the line names the generated code, the block and the guest R15 (the same
-    /// self-test as Linux's, <see cref="NativeCrashRecord.CrashForTest"/>).
+    /// self-test as Linux's, <see cref="NativeCrashRecord.CrashForTest"/>). The block's guest code (movs r0, #1;
+    /// mov.w r1, #0; bx lr) sits in a buffer the state's MemBase addresses and is registered with its hash: the line says
+    /// "block clean", and with <paramref name="dirty"/> (=jit-dirty) one byte of it is rewritten before the crash without
+    /// the block being registered again, so the line says "block dirty". A last Info line before the crash is the marker
+    /// the "last log lines" of the report must carry.
     /// </summary>
-    private static void CrashInGeneratedCode()
+    private static void CrashInGeneratedCode(bool dirty)
     {
         byte* page = (byte*)VirtualAlloc(null, 4096, MemCommit | MemReserve, PageReadWrite);
         if (page == null)
@@ -453,14 +528,32 @@ public static unsafe partial class NativeCrashLog
             return;
         }
 
+        const uint GuestBlock = 0x81000100;
+        byte* guestCode = (byte*)NativeMemory.AllocZeroed(16);
+        ReadOnlySpan<byte> thumbCode = [0x01, 0x20, 0x4F, 0xF0, 0x00, 0x01, 0x70, 0x47];
+        thumbCode.CopyTo(new Span<byte>(guestCode, 16));
+        uint hash = NativeCrashRecord.GuestHashSeed;
+        foreach (ushort halfword in (ReadOnlySpan<ushort>)[0x2001, 0xF04F, 0x0100, 0x4770])
+        {
+            hash = NativeCrashRecord.HashHalfword(hash, halfword);
+        }
+
         NativeCrashRecord.SetCodeArena((ulong)page, 4096);
-        NativeCrashRecord.RegisterBlock(0, 64, 0x81000100, thumb: true);
+        NativeCrashRecord.RegisterBlock(0, 64, GuestBlock, thumb: true, NativeCrashRecord.PackGuestCode(hash, thumbCode.Length));
         Cpu.CpuState* state = Cpu.CpuState.Allocate();
+        state->MemBase = guestCode - GuestBlock;
         state->R[15] = 0x81000120;
         state->R[0] = 0xDEA0;
         state->R[13] = 0x81FF0000;
         state->R[14] = 0x81000111;
         state->Thumb = 1;
+        if (dirty)
+        {
+            // the guest rewrites its code (movs r0, #1 becomes movs r0, #2) and nothing invalidates the block
+            guestCode[0] = 0x02;
+        }
+
+        Log.Info($"{EnvVars.DebugNativeCrash}=jit: the last line before the crash (the report quotes it)");
         var thread = new Thread(() => ((delegate* unmanaged<Cpu.CpuState*, void>)page)(state))
         {
             Name = "crash self-test",
