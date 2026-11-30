@@ -759,6 +759,28 @@ public static class HleGuestCode
         }
     }
 
+    /// <summary>The process of registry <paramref name="owner"/> ended: its routines' addresses are forgotten (the key
+    /// holds the registry, and with it the whole emulated system, for as long as the host process lives).</summary>
+    public static void Forget(object owner)
+    {
+        lock (Placed)
+        {
+            var ended = new List<(AddressSpace, int, object)>();
+            foreach ((AddressSpace, int, object) key in Placed.Keys)
+            {
+                if (ReferenceEquals(key.Item3, owner))
+                {
+                    ended.Add(key);
+                }
+            }
+
+            foreach ((AddressSpace, int, object) key in ended)
+            {
+                Placed.Remove(key);
+            }
+        }
+    }
+
     /// <summary>The name of the guest memory block holding the routines (also the name the code cache records them by).</summary>
     public const string BlockName = "HLE guest code";
 

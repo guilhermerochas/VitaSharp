@@ -264,6 +264,7 @@ public sealed partial class HleRegistry : IImportResolver
     /// device) when their process ends or re-executes; each once, a failure logged.</summary>
     public void DisposeModules()
     {
+        HleGuestCode.Forget(this); // the routines' table keys on this registry: an ended process leaves it
         foreach (HleModule module in Modules)
         {
             if (module is not IDisposable disposable)

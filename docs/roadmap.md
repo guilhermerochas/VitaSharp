@@ -228,6 +228,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `HleRegistry.DisposeModules`, com teste (`GetHleGuestCode` de um NID com guest code → `Dispose` → `Emulator`
   coletado). Também falta medir a suíte antes/depois (pico do testhost e tempo, `HEAVY_EXCLUSIVE=1`) e procurar
   outras raízes na suíte (dump no meio da suíte + `gcroot` de 2 ou 3 `Emulator`).
+  2ª e 3ª raízes, WIP (fix/leak2): `HleGuestCode.Forget(owner)` chamado no `HleFramework.DisposeModules`, e o
+  `RegMgrSystem` passa a ser `IDisposable` (tira o `OnRegistryChanged` do `Registry.Changed`: o `Registry` é um por
+  pasta de dados em `Registry.s_instances` e vive o processo; com um callback do registro iniciado, a sessão
+  encerrada ficava presa nele e seus callbacks seriam notificados). Testes escritos em `EmulatorLifetimeTests`
+  (`EndedSessionsThatPlacedGuestCodeAreCollected`, `EndedSessionsThatWatchedTheRegistryAreCollected`,
+  `EndingASessionKeepsTheGuestCodeOfTheOthers`), build 0 avisos, **ainda não rodados nem provados falhando sem a
+  correção** (interrompido). `Registry.s_instances` em si não segura emulador (os defaults dinâmicos vêm da tabela
+  estática do `RegMgr`), só cresce uma entrada pequena por pasta. Falta: rodar os testes e a prova de falha
+  (roteiro `fix.sh` do leak2: remove cada correção e roda `EmulatorLifetimeTests`), 50x, o dump no meio de um shard
+  (`VITASHARP_TEST_SHARD=0/12`, dump ao passar de 1,5 GB, `gcroot` de 1 a cada 7 `Emulator`) e a medida da suíte.
 - [x] [P3][M] **Ponto de teste de atraso de thread:** atrasar a execução de host de uma thread do guest num ponto escolhido
   (depois de um retorno de HLE, antes da próxima chamada), para reproduzir corridas do escalonador de forma
   determinística.
