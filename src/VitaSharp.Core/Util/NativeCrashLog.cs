@@ -192,6 +192,8 @@ public static unsafe partial class NativeCrashLog
                 (string? module, ulong moduleBase) = ModuleOf(address);
                 Report("FATAL native exception detail: " + FormatWhere(address, module, moduleBase, threadId, ThreadName(threadId), generated));
                 Report(FormatRecentLines(s_recentLines.AsSpan(0, recentCount)));
+                // last: the walk reads the crashing thread's stack; a corrupt one could fault here too
+                Report(FormatCallChain(*(ulong*)(data + 40)));
             }
             finally
             {
@@ -232,6 +234,10 @@ public static unsafe partial class NativeCrashLog
         _ = FormatLine(HeapCorruption, moduleBase, module, moduleBase, 0, ThreadName(GetCurrentThreadId()));
         ulong probe = 0;
         _ = DescribeGeneratedCode((ulong)(nint)(delegate*<void>)&WarmUp, (ulong)&probe);
+        byte* context = stackalloc byte[ContextSize + 16];
+        byte* aligned = (byte*)(((ulong)context + 15) & ~15UL);
+        RtlCaptureContext(aligned);
+        _ = FormatCallChain((ulong)aligned);
     }
 
     /// <summary>A line of the reporter: to the log (flushed) and, in a process without a log file that asked for it (the
@@ -355,6 +361,123 @@ public static unsafe partial class NativeCrashLog
 
     private static bool TryRead(ulong address, void* buffer, int size) =>
         ReadProcessMemory(-1, (void*)address, buffer, (nuint)size, out nuint read) && read == (nuint)size;
+
+    /// <summary>How many frames <see cref="FormatCallChain"/> prints at most.</summary>
+    public const int CallChainFrames = 48;
+
+    // CONTEXT (x64): 1232 bytes, 16-byte aligned
+    private const int ContextSize = 0x4D0;
+
+    /// <summary>
+    /// "FATAL native exception call chain: ..." from the crashing thread's CONTEXT: the faulting pc, then the return
+    /// address of every frame above it, walked with the system's unwinder (RtlLookupFunctionEntry + RtlVirtualUnwind,
+    /// the walk a debugger does), on a copy of the context. Through the JIT's code arena the walk goes on because the
+    /// arena registers its unwind data (<see cref="Cpu.Native.X64Unwind"/>): the chain reaches the managed caller of
+    /// the trampoline (CpuCore's run loop) instead of stopping at generated code. Each frame is "module+0x..",
+    /// "(generated code ...)" in the arena, or the address (managed code: the runtime's own JIT code has no module).
+    /// A frame without unwind data is a leaf: its return address is at rsp. The walk stops at a null pc, an unreadable
+    /// or non-increasing rsp, or after <see cref="CallChainFrames"/> frames.
+    /// </summary>
+    public static string FormatCallChain(ulong context)
+    {
+        var sb = new System.Text.StringBuilder("FATAL native exception call chain (innermost first):");
+        Span<ulong> pcs = stackalloc ulong[CallChainFrames];
+        int count = WalkCallChain(context, pcs, out string? stop);
+        for (int i = 0; i < count; i++)
+        {
+            sb.Append(i == 0 ? " " : " <- ").Append(DescribeFrame(pcs[i]));
+        }
+
+        if (stop != null)
+        {
+            sb.Append(count == 0 ? " none (" : " (").Append(stop).Append(')');
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// The walk of <see cref="FormatCallChain"/>: the pcs from <paramref name="context"/> (a CONTEXT*) outwards into
+    /// <paramref name="pcs"/>; <paramref name="stop"/> says why it ended early (null at a null pc or a full span).
+    /// </summary>
+    public static int WalkCallChain(ulong context, Span<ulong> pcs, out string? stop)
+    {
+        stop = null;
+        if (context == 0)
+        {
+            stop = "no context";
+            return 0;
+        }
+
+        byte* buffer = stackalloc byte[ContextSize + 16];
+        byte* copy = (byte*)(((ulong)buffer + 15) & ~15UL);
+        if (!TryRead(context, copy, ContextSize))
+        {
+            stop = "the context is unreadable";
+            return 0;
+        }
+
+        ulong* rip = (ulong*)(copy + ContextRip);
+        ulong* rsp = (ulong*)(copy + ContextRsp);
+        int count = 0;
+        while (*rip != 0 && count < pcs.Length)
+        {
+            ulong pc = *rip;
+            ulong sp = *rsp;
+            pcs[count++] = pc;
+            ulong returnAddress = 0;
+            if (!TryRead(sp, &returnAddress, 8))
+            {
+                stop = "stack unreadable";
+                break;
+            }
+
+            ulong imageBase = 0;
+            void* function = RtlLookupFunctionEntry(pc, &imageBase, null);
+            if (function == null)
+            {
+                // a leaf function: no frame, the return address is at rsp
+                *rip = returnAddress;
+                *rsp = sp + 8;
+            }
+            else
+            {
+                void* handlerData = null;
+                ulong establisherFrame = 0;
+                RtlVirtualUnwind(0, imageBase, pc, function, copy, &handlerData, &establisherFrame, null);
+            }
+
+            if (*rsp <= sp)
+            {
+                stop = "the stack does not unwind";
+                break;
+            }
+        }
+
+        return count;
+    }
+
+    private static string DescribeFrame(ulong pc)
+    {
+        if (NativeCrashRecord.Locate(pc, out ulong arenaOffset, out uint blockKey, out uint blockStart, out _))
+        {
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"0x{pc:X} {NativeCrashRecord.FormatGenerated(arenaOffset, blockKey, blockStart)}");
+        }
+
+        (string? module, ulong moduleBase) = ModuleOf(pc);
+        return module != null
+            ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{module[(module.LastIndexOfAny(['\\', '/']) + 1)..]}+0x{pc - moduleBase:X}")
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"0x{pc:X}");
+    }
+
+    [LibraryImport("kernel32.dll")]
+    private static partial void RtlCaptureContext(void* contextRecord);
+
+    [LibraryImport("ntdll.dll")]
+    private static partial void* RtlLookupFunctionEntry(ulong controlPc, ulong* imageBase, void* historyTable);
+
+    [LibraryImport("ntdll.dll")]
+    private static partial void* RtlVirtualUnwind(uint handlerType, ulong imageBase, ulong controlPc, void* functionEntry, void* contextRecord, void** handlerData, ulong* establisherFrame, void* contextPointers);
 
     /// <summary>The log line of a fatal native exception.</summary>
     public static string FormatLine(uint code, ulong address, string? module, ulong moduleBase, uint threadId, string? threadName, string? generated = null, string? state = null)

@@ -36,7 +36,9 @@ because its functions have their own frames, which ours do not).
   its own JIT code (a growable table is read in place by the kernel's stack walker, so ETW stacks work; a
   `RtlInstallFunctionTableCallback` table needs a user-mode callback that ETW cannot call). The fault filter placed
   before the trampoline stays outside the range (a leaf). `VITASHARP_NATIVE_UNWIND=0` turns it off (A/B).
-  Covered: ETW/PerfView/WPR/Visual Studio CPU stacks, debuggers, `RtlCaptureStackBackTrace`, exception dispatch.
+  Covered: ETW/PerfView/WPR/Visual Studio CPU stacks, debuggers, WER dumps, exception dispatch, the crash log's
+  call chain (`RtlVirtualUnwind`). `RtlCaptureStackBackTrace` is not: it stops at the first frame of the runtime's JIT
+  code, arena or not.
 - **Linux, macOS (opt-in):** `VITASHARP_PERF_MAP=1` writes `/tmp/perf-<pid>.map` (perf's `jit-interface.txt` format,
   one `address size vita_<guest pc>_arm|thumb` line per block and `vita_trampoline`), so perf names the samples in
   the arena instead of `[unknown]`. The .NET runtime writes the same file with `DOTNET_PerfMapEnabled` (truncating it
@@ -55,9 +57,10 @@ placements, `X64UnwindTests.EveryBlockPlacedAfterTheRegistrationIsCoveredWithout
 one formatted line per block into a reused buffer (0 bytes per line), only when enabled.
 
 **Test.** `X64UnwindTests.AStackWalkInsideGeneratedCodeReachesTheTrampolinesCaller`: a generated block calls back into
-C#, which captures the stack with `RtlCaptureStackBackTrace`; the walk passes the block (return address in the arena)
-and continues with exactly the frames the caller captured before entering the trampoline. Without the registration the
-walk ends at the block.
+C#, which walks the stack from its own registers (`RtlCaptureContext`, then `RtlLookupFunctionEntry`/`RtlVirtualUnwind`
+through `NativeCrashLog.WalkCallChain`); the walk passes the block (return address in the arena) and continues with
+exactly the frames the caller had before entering the trampoline. Without the registration the arena frame is read
+as a leaf and the walk goes astray (the test fails).
 
 **Making a profile (Windows).** PerfView (`PerfView collect -ThreadTime` or the GUI's CPU Stacks, admin for kernel
 ETW) or WPR (`wpr -start CPU`, `wpr -stop out.etl`, open in WPA). Samples in generated code show as `?!?` frames in an
@@ -69,11 +72,15 @@ CPU stacks skip native code) and is unchanged.
 `cat /tmp/perf-<pid>-vitasharp.map >> /tmp/perf-<pid>.map` and `perf report`. Without `DOTNET_PerfMapEnabled` the
 managed frames are unnamed and the arena map is `/tmp/perf-<pid>.map` itself.
 
-**Crash records.** With the table registered, the Windows crash log (`Util/NativeCrashLog.cs`, a vectored handler
-that already names the arena offset and guest block of a fault) could walk the host stack from the exception's
-CONTEXT with `RtlLookupFunctionEntry`/`RtlVirtualUnwind` and print the managed caller chain under the FATAL line (the
-frames would be addresses; the runtime's own stack trace is not available inside the handler). WER dumps and a
-debugger attached to a crashed process now show the full stack through the arena.
+**Crash records (F8).** The Windows crash log (`Util/NativeCrashLog.cs`, a vectored handler that names the arena
+offset and guest block of a fault) also writes `FATAL native exception call chain (innermost first): ...`, walked
+from the crashing thread's CONTEXT with `RtlLookupFunctionEntry`/`RtlVirtualUnwind` on a copy (the walk a debugger
+does; at most 48 frames, a frame without unwind data is a leaf). Each frame is `module+0x..`, the generated code and
+guest block in the arena, or the address (managed code). Through the arena it reaches the trampoline's managed caller
+(`NativeRuntime`/`CpuCore`), which the line could not show before the table. It is written last, after the recent log
+lines, because it reads the crashing thread's stack. Tests: the walk above and
+`X64UnwindTests.TheCrashLogCallChainLineNamesEveryFrame`. WER dumps and a debugger attached to a
+crashed process also show the full stack through the arena.
 
 ## Data aborts (feat/exc2, 2026-11-21)
 

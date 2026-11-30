@@ -49,7 +49,10 @@ the state's guest memory (MemBase): dirty is guest code rewritten without the bl
 code the JIT missed, Box64's "dirty" block); `block unknown (...)` when the block, the state's memory base or the bytes
 cannot be read. Then `FATAL last log lines before the crash (oldest first):` quotes the last 16 log lines (one
 per line, `  | <line>`), from a ring of the last 64 lines kept by the log (one reference stored per line, no
-allocation): what the process was doing, also when the log file lost its buffered Info lines. The test host
+allocation): what the process was doing, also when the log file lost its buffered Info lines. Last,
+`FATAL native exception call chain (innermost first): <pc> <- <return address> <- ...` walks the crashing thread's
+stack with the system unwinder (up to 48 frames: `module+0x..`, generated code with its guest block, or the address of
+managed code), through the JIT's code arena up to the managed caller (docs/notes/native-jit.md). The test host
 installs the same log (`tests/VitaSharp.Tests/TestHostCrashLog.cs`) and also writes the lines to the standard error,
 which `dotnet test` prints under "Test host process crashed". A fast fail (0xC0000409) is not logged: its exit code and the Application Error event tell
 it. Every orderly exit logs

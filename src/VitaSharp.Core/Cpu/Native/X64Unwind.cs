@@ -20,8 +20,8 @@ public sealed class X64Prologue
 /// trampoline's prologue, describes every instruction there: the same model as Dynarmic's
 /// <c>exception_handler_windows.cpp</c> (one RUNTIME_FUNCTION for the whole buffer). The table is registered with
 /// <c>RtlAddGrowableFunctionTable</c>, as CoreCLR does for its own JIT code, so profilers (ETW/PerfView, WPR,
-/// Visual Studio), debuggers, <c>RtlCaptureStackBackTrace</c> and exception dispatch can walk from a generated block
-/// to the managed caller of the trampoline instead of stopping (or reading garbage) there.
+/// Visual Studio), debuggers, WER, the crash log's call chain (<c>RtlVirtualUnwind</c>) and exception dispatch can
+/// walk from a generated block to the managed caller of the trampoline instead of stopping (or reading garbage) there.
 /// </summary>
 public static class X64Unwind
 {

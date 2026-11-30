@@ -142,8 +142,7 @@ public sealed class PerfMapWriter : IDisposable
                 n += kind.Length;
             }
 
-            line[n++] = (byte)'
-';
+            line[n++] = (byte)'\n';
             _stream.Write(line[..n]);
             _dirty = true;
         }

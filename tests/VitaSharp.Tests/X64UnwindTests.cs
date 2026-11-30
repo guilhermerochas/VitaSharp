@@ -4,6 +4,7 @@ using System.Text;
 using Iced.Intel;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Cpu.Native;
+using VitaSharp.Core.Util;
 using Xunit;
 using static Iced.Intel.AssemblerRegisters;
 
@@ -26,7 +27,7 @@ public sealed unsafe class X64UnwindTests
         Assert.Equal([3, 5, 6, 7, 12, 13, 14, 15], prologue.PushRegisters);
         Assert.Equal(19, prologue.AllocEnd);
         Assert.Equal(X64Emitter.ShadowSpace + 8 * X64Emitter.SpillSlots + 8, prologue.FrameSize);
-        var decoder = Decoder.Create(64, new ByteArrayCodeReader(trampoline), 0x10000);
+        var decoder = Iced.Intel.Decoder.Create(64, new ByteArrayCodeReader(trampoline), 0x10000);
         int offset = 0;
         for (int i = 0; i < 9; i++)
         {
@@ -74,21 +75,31 @@ public sealed unsafe class X64UnwindTests
 
     // ------------------------------------------------------------------ Windows x64: a real walk
 
-    private const int MaxFrames = 512;
-    private static readonly nint[] s_walk = new nint[MaxFrames];
+    // RtlCaptureStackBackTrace is not used: it stops at the first frame of the runtime's JIT code (it returned only the
+    // callback's own frame here, registered arena or not), so it shows nothing about the arena. The walk is the one a
+    // debugger or ETW does, RtlLookupFunctionEntry + RtlVirtualUnwind, through the crash log's walker.
+    private static readonly ulong[] s_walk = new ulong[NativeCrashLog.CallChainFrames];
     private static int s_walkCount;
+
+    /// <summary>The system unwinder's walk from the calling thread's registers here (<see cref="NativeCrashLog.WalkCallChain"/>,
+    /// the walk of the crash log's call chain line).</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int WalkFromHere(Span<ulong> pcs)
+    {
+        byte* context = stackalloc byte[0x4D0 + 16]; // CONTEXT (x64), 16-byte aligned
+        byte* aligned = (byte*)(((ulong)context + 15) & ~15UL);
+        RtlCaptureContext(aligned);
+        return NativeCrashLog.WalkCallChain((ulong)aligned, pcs, out _);
+    }
 
     [UnmanagedCallersOnly]
     private static void CaptureStack()
     {
-        fixed (nint* frames = s_walk)
-        {
-            s_walkCount = RtlCaptureStackBackTrace(0, MaxFrames, frames, null);
-        }
+        s_walkCount = WalkFromHere(s_walk);
     }
 
     [DllImport("kernel32.dll")]
-    private static extern ushort RtlCaptureStackBackTrace(uint framesToSkip, uint framesToCapture, nint* backTrace, uint* backTraceHash);
+    private static extern void RtlCaptureContext(void* contextRecord);
 
     [DllImport("kernel32.dll")]
     private static extern void* RtlLookupFunctionEntry(ulong controlPc, ulong* imageBase, void* historyTable);
@@ -125,17 +136,12 @@ public sealed unsafe class X64UnwindTests
         return ((nint)trampoline, (nint)block);
     }
 
-    /// <summary>Calls the trampoline into the block; returns the stack captured here, just before the call.</summary>
+    /// <summary>Calls the trampoline into the block; returns the walk from here, just before the call.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static nint[] RunThroughTheArena(nint trampoline, nint block)
+    private static ulong[] RunThroughTheArena(nint trampoline, nint block)
     {
-        var callerStack = new nint[MaxFrames];
-        int callerCount;
-        fixed (nint* frames = callerStack)
-        {
-            callerCount = RtlCaptureStackBackTrace(0, MaxFrames, frames, null);
-        }
-
+        var callerStack = new ulong[NativeCrashLog.CallChainFrames];
+        int callerCount = WalkFromHere(callerStack);
         CpuState* state = CpuState.Allocate();
         try
         {
@@ -150,11 +156,11 @@ public sealed unsafe class X64UnwindTests
         return callerStack[..callerCount];
     }
 
-    /// <summary>The frames of the walk captured inside the block, as text (test output).</summary>
-    private static string Describe(nint[] walk, ExecutableMemory code)
+    /// <summary>The frames of a walk, as text (test output).</summary>
+    private static string Describe(ulong[] walk, ExecutableMemory code)
     {
         var text = new StringBuilder();
-        foreach (nint pc in walk)
+        foreach (ulong pc in walk)
         {
             long offset = (long)pc - (long)code.ExecBase;
             text.Append(offset >= 0 && offset < ExecutableMemory.ReserveSize ? $"arena+0x{offset:X} " : $"0x{pc:X} ");
@@ -163,6 +169,13 @@ public sealed unsafe class X64UnwindTests
         return text.ToString();
     }
 
+    /// <summary>
+    /// A generated block calls back into C#, which walks the stack from its own registers: the walk passes the block
+    /// (the return address in the arena), RunThroughTheArena, and goes on with the same frames the caller's walk had
+    /// before entering the trampoline. This is the crash log's call chain line (NativeCrashLog.FormatCallChain) and the
+    /// walk of ETW, WER and debuggers. Without the registration the arena frame is read as a leaf and the walk goes
+    /// astray there.
+    /// </summary>
     [Fact]
     public void AStackWalkInsideGeneratedCodeReachesTheTrampolinesCaller()
     {
@@ -173,24 +186,38 @@ public sealed unsafe class X64UnwindTests
 
         using var code = new ExecutableMemory();
         (nint trampoline, nint block) = BuildArena(code, register: true);
-        Array.Clear(s_walk);
         s_walkCount = 0;
-        nint[] caller = RunThroughTheArena(trampoline, block);
-        nint[] walk = s_walk[..s_walkCount];
+        ulong[] caller = RunThroughTheArena(trampoline, block);
+        ulong[] walk = s_walk[..s_walkCount];
         string described = Describe(walk, code);
 
-        // the walk goes callback -> block (arena) -> RunThroughTheArena -> ... the same frames as the caller's capture
-        int arenaFrame = Array.FindIndex(walk, pc => (ulong)pc >= (ulong)code.ExecBase && (ulong)pc < (ulong)code.ExecBase + ExecutableMemory.ReserveSize);
-        Assert.True(arenaFrame >= 0, $"no frame in the arena: {described}");
-        Assert.Equal((ulong)block + 12, (ulong)walk[arenaFrame]); // the return address of the call in the block (mov rax, imm64 + call rax)
-        // RunThroughTheArena's own frame has another pc in each capture (and an inlined P/Invoke may add a stub
-        // frame there): every frame above it must be the same in both
-        int shared = caller.Length - 2;
-        int afterArena = walk.Length - arenaFrame - 1;
-        Assert.True(shared > 0 && caller.Length < MaxFrames, $"the caller's stack is not usable: {caller.Length} frames");
-        Assert.True(afterArena >= shared + 1,
-            $"the walk stops after the arena ({afterArena} frames after it, the caller has {caller.Length}): {described}");
-        Assert.Equal(caller[^shared..], walk[^shared..]);
+        int arenaFrame = Array.IndexOf(walk, (ulong)block + 12); // the return address of the call (mov rax, imm64 + call rax)
+        Assert.True(arenaFrame >= 0, $"the walk has no frame in the block: {described}");
+        // after the arena: RunThroughTheArena (another pc than at its own walk), then its caller and the same frames as
+        // the caller's walk, as many as the frame budget leaves
+        Assert.True(walk.Length > arenaFrame + 2, $"the walk stops after the arena: {described}");
+        int callerFrame = Array.IndexOf(caller, walk[arenaFrame + 2]);
+        Assert.True(callerFrame >= 0, $"the walk leaves the arena into frames the caller does not have: {described}");
+        int shared = Math.Min(caller.Length - callerFrame, walk.Length - arenaFrame - 2);
+        Assert.True(shared >= 3, $"the walk stops {shared} frames after the arena's caller: {described}");
+        Assert.Equal(caller[callerFrame..(callerFrame + shared)], walk[(arenaFrame + 2)..(arenaFrame + 2 + shared)]);
+    }
+
+    [Fact]
+    public void TheCrashLogCallChainLineNamesEveryFrame()
+    {
+        if (!WindowsX64)
+        {
+            return;
+        }
+
+        Assert.Equal("FATAL native exception call chain (innermost first): none (no context)", NativeCrashLog.FormatCallChain(0));
+        byte* context = stackalloc byte[0x4D0 + 16];
+        byte* aligned = (byte*)(((ulong)context + 15) & ~15UL);
+        RtlCaptureContext(aligned);
+        string line = NativeCrashLog.FormatCallChain((ulong)aligned);
+        // managed frames are addresses, native ones module+offset
+        Assert.Matches(@"^FATAL native exception call chain \(innermost first\): 0x[0-9A-F]+( <- (0x[0-9A-F]+|[^ ]+\+0x[0-9A-F]+))+", line);
     }
 
     [Fact]
