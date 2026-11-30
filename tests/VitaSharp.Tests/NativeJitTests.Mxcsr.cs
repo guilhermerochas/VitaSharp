@@ -31,7 +31,9 @@ public sealed unsafe partial class NativeJitTests
     private static uint VmulF32(int d, int n, int m) => VfpS(0xEE200A00, d, n, m);
     private static uint VdivF32(int d, int n, int m) => VfpS(0xEE800A00, d, n, m);
     private static uint VmlaF32(int d, int n, int m) => VfpS(0xEE000A00, d, n, m);
-    private static uint VaddF64(int d, int n, int m) => 0xEE300B00u | (uint)n << 16 | (uint)d << 12 | (uint)m;
+    // double-precision register fields: Dd = D:Vd, Dn = N:Vn, Dm = M:Vm (d16-d31 with the high bit)
+    private static uint VaddF64(int d, int n, int m) =>
+        0xEE300B00u | (uint)(d >> 4) << 22 | (uint)(n & 15) << 16 | (uint)(d & 15) << 12 | (uint)(n >> 4) << 7 | (uint)(m >> 4) << 5 | (uint)(m & 15);
     private static uint VcvtrS32F32(int d, int m) => VfpS(0xEEBD0A40, d, 0, m);  // rounds by FPSCR.RMode
     private static uint VcvtS32F32(int d, int m) => VfpS(0xEEBD0AC0, d, 0, m);   // round toward zero
     private static uint VmsrFpscr(int rt) => 0xEEE10A10u | (uint)rt << 12;
@@ -125,7 +127,7 @@ public sealed unsafe partial class NativeJitTests
         Conditional(VmulF32(27, 8, 9), 0x1),  // NE: skipped
         VdivF32(28, 6, 12),           // 1 / the largest finite: a denormal quotient
         VmlaF32(29, 13, 14),          // accumulate a tiny product
-        VaddF64(10, 8, 9),            // double: denormal + 1
+        VaddF64(16, 8, 9),            // double: denormal + 1 (d16: d0-d15 alias the single results above)
         VcvtrS32F32(30, 8),           // 1.5 by RMode
         VcvtrS32F32(31, 9),           // -1.5 by RMode
         VstrS(21, 2, 1),
@@ -144,7 +146,7 @@ public sealed unsafe partial class NativeJitTests
         WriteCode(CodeBase, s_mixedVfpBlock);
         string diff = InterpreterVsNative(VitaFpscr, out Snapshot native);
         Assert.True(diff.Length == 0, $"Vita mode:{diff}");
-        Assert.Equal(0u, (uint)native.D[10] & 0xFFFFFFFF);      // s20: denormal + denormal flushed
+        Assert.Equal(0ul, native.D[10]);                        // s20: denormal + denormal, s21: denormal * 1, flushed
         Assert.Equal(0x7FC00000u, (uint)(native.D[11] >> 32));  // s23: the default NaN
         Assert.True(HostKeepsDenormals(), "managed code after the run sees the guest MXCSR (FTZ/DAZ)");
     }
@@ -172,6 +174,7 @@ public sealed unsafe partial class NativeJitTests
         if ((fpscr & 0x0100_0000) == 0)
         {
             Assert.Equal(2 * SmallestDenormal, (uint)native.D[10]); // s20 = 2 denormals: computed by the handler on the host
+            Assert.Equal(0x007FFFFFu, (uint)(native.D[10] >> 32));  // s21 = the largest denormal * 1, kept
         }
 
         Assert.True(HostKeepsDenormals(), "managed code after the run sees the guest MXCSR (FTZ/DAZ)");
