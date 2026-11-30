@@ -50,6 +50,28 @@ public static class CaptureContext
     /// <summary>context.txt's line of the previous session's native crash (<see cref="NativeCrashRecord"/>).</summary>
     internal const string PreviousSessionPrefix = "previous-session: ";
 
+    /// <summary>context.txt's lines of the hang cause (<see cref="Kernel.HangCause"/>): the verdict, then its details.</summary>
+    internal const string HangPrefix = "hang: ";
+
+    /// <summary>The hang cause as context.txt lines ("hang: <verdict>", "hang:   <detail>").</summary>
+    internal static List<string> HangLines(Emulator emu)
+    {
+        var lines = new List<string>();
+        try
+        {
+            foreach (string l in Kernel.HangCause.Lines(emu))
+            {
+                lines.Add(HangPrefix + (l.StartsWith(Kernel.HangCause.Prefix, StringComparison.Ordinal) ? l[Kernel.HangCause.Prefix.Length..] : l));
+            }
+        }
+        catch (InvalidOperationException e)
+        {
+            lines.Add($"{HangPrefix}(thread list changed while reading: {e.Message})");
+        }
+
+        return lines;
+    }
+
     /// <summary>context.txt's internal resolution line: "gpu: internal resolution 2x (1920x1088)", or "native (960x544)".</summary>
     internal static string ResolutionLine(float scale)
     {
@@ -96,6 +118,12 @@ public static class CaptureContext
         sb.AppendLine($"where: {Where(emu)}");
         // waiting for the player, loading or busy (Input/InputWaitMonitor.cs): report.txt's "Screen state"
         sb.AppendLine($"screen: {Input.InputWaitMonitor.Describe()}");
+        // who holds whom (Kernel/HangCause.cs): report.txt's "Hang cause"
+        foreach (string l in HangLines(emu))
+        {
+            sb.AppendLine(l);
+        }
+
         // where the time to the first frame went (Util/StartupMeter.cs): boot steps, the game's own start, GC
         if (Util.StartupMeter.Current.Split is { } split)
         {

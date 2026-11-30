@@ -347,6 +347,16 @@ public static class CaptureAnalyzer
             }
         }
 
+        List<string> hangLines = HangCauseSection(dir, ctxStop);
+        if (hangLines.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in hangLines)
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         List<string> screenLines = ScreenStateSection(dir, ctxStop);
         // the text on the last frame (what the screen says: "SECURITY SCAN", "Press X"): Capture/ScreenText.cs
         if (lastPicture is { } last && !cancel.IsCancellationRequested)
@@ -1316,6 +1326,64 @@ public static class CaptureAnalyzer
         if (lines.Count > 0)
         {
             lines.Insert(0, "Previous session (native crash record, read at this start):");
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// "Hang cause": who holds whom (Kernel/HangCause.cs) at the stop of the recording (context.txt "hang:") and in the
+    /// last stall dump of the log (log.txt: the watchdog's or the Android session's STALL, its "hang cause:" line and
+    /// the indented details after it): a deadlock, a probable impasse, every thread waiting (on what, signalled last by
+    /// whom) or the threads that run.
+    /// </summary>
+    internal static List<string> HangCauseSection(string dir, List<string> ctxStop)
+    {
+        var lines = new List<string>();
+        foreach (string l in ctxStop)
+        {
+            if (l.StartsWith(CaptureContext.HangPrefix, StringComparison.Ordinal))
+            {
+                string text = l[CaptureContext.HangPrefix.Length..];
+                lines.Add(lines.Count == 0 ? "  at the stop: " + text : "    " + text.TrimStart());
+            }
+        }
+
+        string log = Path.Combine(dir, "log.txt");
+        if (File.Exists(log))
+        {
+            List<string>? last = null;
+            List<string>? current = null;
+            foreach (string l in File.ReadLines(log))
+            {
+                if (l.StartsWith(Kernel.HangCause.Prefix, StringComparison.Ordinal))
+                {
+                    current = [l[Kernel.HangCause.Prefix.Length..]];
+                    last = current;
+                }
+                else if (current != null && l.StartsWith("  ", StringComparison.Ordinal))
+                {
+                    current.Add(l.TrimStart());
+                }
+                else
+                {
+                    current = null;
+                }
+            }
+
+            if (last != null)
+            {
+                lines.Add("  the last stall in the log (log.txt): " + last[0]);
+                for (int i = 1; i < last.Count; i++)
+                {
+                    lines.Add("    " + last[i]);
+                }
+            }
+        }
+
+        if (lines.Count > 0)
+        {
+            lines.Insert(0, "Hang cause (who holds whom):");
         }
 
         return lines;

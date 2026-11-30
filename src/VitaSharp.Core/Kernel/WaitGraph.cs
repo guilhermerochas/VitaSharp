@@ -66,7 +66,7 @@ public static class WaitGraph
     }
 
     /// <summary>The waited object and the thread the wait depends on (null: none known).</summary>
-    private static (string What, GuestThread? Holder) Hop(object sync, IReadOnlyList<GuestThread> threads)
+    internal static (string What, GuestThread? Holder) Hop(object sync, IReadOnlyList<GuestThread> threads)
     {
         switch (sync)
         {
