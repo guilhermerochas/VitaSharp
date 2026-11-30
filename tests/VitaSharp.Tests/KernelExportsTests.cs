@@ -111,6 +111,33 @@ public sealed class KernelExportsTests(GuestMemoryFixture fixture) : IDisposable
         }
     }
 
+    /// <summary>A system that ends gives back the user memory its processes still held: the guest memory is one per
+    /// host process (here the tests' fixture), and the next system asks for the same fixed addresses (kubridge's
+    /// loaders do). Before, an ended system's blocks stayed, and a test suite's sessions piled up until a fixed user
+    /// address of a later test (0xA1000000 in <see cref="AllocMemBlockPlacesKernelAndUserTypes"/>) was taken.</summary>
+    [Fact]
+    public void AnEndedSystemsUserBlocksAreFreeForTheNextSystem()
+    {
+        const uint Fixed = 0xA2000000;
+        uint name = _harness.Str("leftover");
+        uint opt = Opt(0x1, Fixed);
+        var ended = new HleHarness(fixture, "kernexp-ended");
+        using (ProcessScope.Enter(ended.Emu))
+        {
+            int leftover = Call(ended.Module<SysmemKernel>(), "ksceKernelAllocMemBlock", name, UserRw, 0x2000u, opt);
+            Assert.True(leftover > 0, $"0x{leftover:X8}");
+            Assert.NotNull(_harness.Emu.Memory.FindBlock(Fixed));
+        }
+
+        ended.Dispose(); // the block was never freed: the system's end gives it back
+        Assert.Null(_harness.Emu.Memory.FindBlock(Fixed));
+
+        using ProcessScope.Scope scope = ProcessScope.Enter(_harness.Emu);
+        int again = Call(Sysmem, "ksceKernelAllocMemBlock", name, UserRw, 0x2000u, opt);
+        Assert.True(again > 0, $"0x{again:X8}");
+        Assert.Equal(0, Call(Sysmem, "ksceKernelFreeMemBlock", again));
+    }
+
     [Fact]
     public void CopiesCheckTheUserSide()
     {

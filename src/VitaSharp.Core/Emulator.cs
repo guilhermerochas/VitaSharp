@@ -2798,6 +2798,15 @@ public sealed partial class Emulator : IDisposable
         Vita.Power.Dispose();
         Gpu.Shutdown(); // the worker first, then the backend once the worker left it
         Host.Dispose();
+        // what the system's processes still hold goes back (the kernel process's went above, an ended process's at its
+        // exit): the guest memory is one per host process and outlives the system when the host passed it in
+        // (EmulatorOptions.Memory), so the next system finds its user addresses free, as a rebooted Vita does
+        foreach (Emulator process in Vita.Processes)
+        {
+            Memory.FreeOwnedBy(process.Pid);
+            Memory.ReleaseSpace(process.Space);
+        }
+
         SessionLifetime.Ended(this); // (Util/SessionLifetime.cs) the F8 capture says when an ended one stays in memory
     }
 }
