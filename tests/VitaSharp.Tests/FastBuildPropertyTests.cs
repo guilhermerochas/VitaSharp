@@ -80,12 +80,6 @@ public sealed class FastBuildPropertyTests
 
     private static string RepoRoot()
     {
-        string? dir = AppContext.BaseDirectory;
-        while (dir != null && !File.Exists(Path.Combine(dir, "VitaSharp.sln")))
-        {
-            dir = Path.GetDirectoryName(dir);
-        }
-
-        return dir ?? throw new InvalidOperationException("VitaSharp.sln not found above " + AppContext.BaseDirectory);
+        return TestRepoRoot.Get();
     }
 }
