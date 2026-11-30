@@ -16,8 +16,43 @@ namespace VitaSharp.Core.Cpu.Native;
 public static unsafe class NativeCodeMap
 {
     private static readonly NativeCodeMapWriter? s_writer = Open();
+    private static readonly PerfMapWriter? s_perfMap = OpenPerfMap();
 
-    public static bool Enabled => s_writer != null;
+    public static bool Enabled => s_writer != null || s_perfMap != null;
+
+    /// <summary>The perf map being written (<see cref="EnvVars.PerfMap"/>), or null.</summary>
+    public static string? PerfMapPath { get; private set; }
+
+    /// <summary>
+    /// <see cref="EnvVars.PerfMap"/>=1 on Linux/macOS: /tmp/perf-&lt;pid&gt;.map, the file perf (and the profilers that read
+    /// its format) uses to name addresses in anonymous executable memory. The .NET runtime writes the same file when
+    /// DOTNET_PerfMapEnabled is on and truncates it at start-up, without appending; two writers of one file would
+    /// overwrite each other's lines, so the blocks then go to /tmp/perf-&lt;pid&gt;-vitasharp.map, to be appended to the
+    /// runtime's map before the report (perf reads the map when it reports, not when it records).
+    /// </summary>
+    private static PerfMapWriter? OpenPerfMap()
+    {
+        if (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable(EnvVars.PerfMap) != "1")
+        {
+            return null;
+        }
+
+        string? runtimeMap = Environment.GetEnvironmentVariable("DOTNET_PerfMapEnabled");
+        bool runtimeWritesTheMap = runtimeMap is { Length: > 0 } && runtimeMap != "0";
+        string path = PerfMapWriter.PathFor(Environment.ProcessId, runtimeWritesTheMap);
+        try
+        {
+            var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16);
+            Log.Info($"Perf map: {path}");
+            PerfMapPath = path;
+            return new PerfMapWriter(file, flushPeriodMs: 1000);
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Perf map {path}: {e.Message}");
+            return null;
+        }
+    }
 
     private static NativeCodeMapWriter? Open()
     {
@@ -44,6 +79,103 @@ public static unsafe class NativeCodeMap
     public static void Add(nint code, int size, uint guestPc, bool thumb, string? name = null)
     {
         s_writer?.Add(new ReadOnlySpan<byte>((void*)code, size), (ulong)code, guestPc, thumb, name);
+        s_perfMap?.Add((ulong)code, size, guestPc, thumb, name);
+    }
+}
+
+/// <summary>
+/// Writes perf map lines (<c>start size name</c>, hexadecimal without prefix: the format perf's
+/// <c>tools/perf/Documentation/jit-interface.txt</c> defines for /tmp/perf-&lt;pid&gt;.map) without allocating per line:
+/// one reused buffer, a buffered stream flushed by a timer (like <see cref="NativeCodeMapWriter"/>). Blocks are named
+/// <c>vita_&lt;guest pc&gt;_arm|thumb</c>, runtime stubs <c>vita_&lt;name&gt;</c>.
+/// </summary>
+public sealed class PerfMapWriter : IDisposable
+{
+    private readonly object _lock = new();
+    private readonly Stream _stream;
+    private readonly Timer? _flushTimer;
+    private readonly byte[] _line = new byte[256];
+    private bool _dirty;
+
+    public PerfMapWriter(Stream stream, int flushPeriodMs)
+    {
+        _stream = stream;
+        if (flushPeriodMs > 0)
+        {
+            _flushTimer = new Timer(_ => Flush(), null, flushPeriodMs, flushPeriodMs);
+        }
+    }
+
+    /// <summary>The map perf reads for process <paramref name="processId"/>, or the side file when the .NET runtime
+    /// writes that one (<see cref="NativeCodeMap"/>).</summary>
+    public static string PathFor(int processId, bool runtimeWritesTheMap)
+    {
+        return runtimeWritesTheMap ? $"/tmp/perf-{processId}-vitasharp.map" : $"/tmp/perf-{processId}.map";
+    }
+
+    /// <summary>One line for <paramref name="size"/> bytes of code at <paramref name="hostAddress"/>.</summary>
+    public void Add(ulong hostAddress, int size, uint guestPc, bool thumb, string? name = null)
+    {
+        lock (_lock)
+        {
+            Span<byte> line = _line;
+            int n = 0;
+            Utf8Formatter.TryFormat(hostAddress, line, out int written, new StandardFormat('x'));
+            n += written;
+            line[n++] = (byte)' ';
+            Utf8Formatter.TryFormat(size, line[n..], out written, new StandardFormat('x'));
+            n += written;
+            line[n++] = (byte)' ';
+            "vita_"u8.CopyTo(line[n..]);
+            n += 5;
+            if (name != null)
+            {
+                int length = Math.Min(name.Length, line.Length - n - 1);
+                n += Encoding.ASCII.GetBytes(name.AsSpan(0, length), line[n..]);
+            }
+            else
+            {
+                Utf8Formatter.TryFormat(guestPc, line[n..], out written, new StandardFormat('X', 8));
+                n += written;
+                ReadOnlySpan<byte> kind = thumb ? "_thumb"u8 : "_arm"u8;
+                kind.CopyTo(line[n..]);
+                n += kind.Length;
+            }
+
+            line[n++] = (byte)'
+';
+            _stream.Write(line[..n]);
+            _dirty = true;
+        }
+    }
+
+    /// <summary>Writes the buffered lines to the underlying file.</summary>
+    public void Flush()
+    {
+        lock (_lock)
+        {
+            if (!_dirty)
+            {
+                return;
+            }
+
+            _dirty = false;
+            try
+            {
+                _stream.Flush();
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException)
+            {
+                Log.Warn($"Perf map: {e.Message}");
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _flushTimer?.Dispose();
+        Flush();
+        _stream.Dispose();
     }
 }
 

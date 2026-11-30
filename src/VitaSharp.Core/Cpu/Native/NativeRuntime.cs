@@ -123,8 +123,28 @@ public sealed unsafe partial class NativeRuntime
             AddVectoredExceptionHandler(1, filter);
         }
         int epilogueOffset = 0;
-        byte* tramp = Code.Place(rip => X64Emitter.EmitTrampoline(rip, out epilogueOffset));
+        X64Prologue? prologue = null;
+        int trampolineSize = 0;
+        byte* tramp = Code.Place(rip =>
+        {
+            byte[] code = X64Emitter.EmitTrampoline(rip, out epilogueOffset, out prologue);
+            trampolineSize = code.Length;
+            return code;
+        });
         _enter = (delegate* unmanaged<CpuState*, nint, void>)tramp;
+        if (NativeCodeMap.Enabled)
+        {
+            NativeCodeMap.Add((nint)tramp, trampolineSize, 0, false, "trampoline");
+        }
+
+        if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable(Util.EnvVars.NativeUnwind) != "0")
+        {
+            // profilers and debuggers walk from generated code to the trampoline's caller (X64Unwind)
+            Span<byte> unwindInfo = stackalloc byte[64];
+            int unwindLength = X64Unwind.WriteUnwindInfo(prologue!, unwindInfo);
+            Code.RegisterX64Unwind(tramp, unwindInfo[..unwindLength]);
+        }
+
         Stubs = new X64Emitter.Runtime
         {
             Epilogue = (ulong)(tramp + epilogueOffset),
