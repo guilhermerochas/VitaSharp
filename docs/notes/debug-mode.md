@@ -250,7 +250,9 @@ thread 'main' uid=0x... Waiting wait=[sema ...] pc=... lr=... bt:...
 mutex 'X' held by 'Y' (Waiting) count 1, 2 waiting
 wait 'main' 0x400100F5 -> end of 'pthread' 0x4001022F (Running in sceKernelLoadStartModule)
 wait 'a' 0x... -> mutex 'm2' held by 'b' 0x... (Waiting) -> mutex 'm1' held by 'a' 0x... (Waiting) (DEADLOCK: cycle)
-wait 'pthread' 0x4001032F -> sema '' 0x40010325 count 0, last signalled by 'pthread' 0x4001033D; last ops: -2210.4 ms signal by 0x4001033D found no waiter (count 1), -2203.1 ms 0x4001032F took units at once (count 0), -0.3 ms 0x4001032F timed out x4012
+wait 'pthread' 0x4001032F -> sema '' 0x40010325 count 0, last signalled by 'pthread' 0x4001033D
+history of semaphore  0x40010325: last ops: -2210.4 ms [cycle 81234567] signal by 0x4001033D found no waiter (count 1), -2203.1 ms [cycle 2210456] 0x4001032F took units at once (count 0), -0.3 ms [cycle 2290001] 0x4001032F timed out x4012
+history of eventflag Frame Start 0x40010041: last ops: -40.2 ms [cycle 9012345] 0x40010003 waits 0x3 AND (pattern 0x0), -33.4 ms [cycle 7712000] set 0x2 by 0x40010011 (0x0 -> 0x2, woke 0)
 last frames: ...
 ```
 
@@ -277,12 +279,31 @@ verdict from the log) have the same lines. `executing` is the GPU command the wo
 backend when it stays the same), `(not returned)` marks the HLE call a thread is blocked in (debug mode only; the last 6 calls per thread here, 16 in
 a capture's state.txt). The `wait` lines are the wait graph (`Kernel/WaitGraph.cs`): each waiting thread, the object
 it waits on and the thread that holds it (mutex owner) or that it waits for (thread end), followed to the end of the
-chain; a chain back to a thread already in it is a deadlock. Semaphores and event flags name their last signaller. A
-semaphore also lists its last 6 operations (`Kernel/Sync.SemaHistory.cs`, kept in the object, no allocation per
-operation), in guest time before the dump: a signal and whether it found a waiter (`found no waiter (count N)`: the unit
-stayed in the count), a wait or poll that took units at once or was woken with them, and timed-out waits (repeats of the
-same thread folded: `timed out xN`). A wake-up lost for good reads from it: a signal that found no waiter, the unit taken
-at once a round later, then only timeouts (Dead Space's mixer). The
+chain; a chain back to a thread already in it is a deadlock. Semaphores and event flags name their last signaller.
+After the `wait` lines, one `history of <kind> <name> <uid>: last ops: ...` line per object a thread waits on
+(semaphore, event flag, mutex and lightweight mutex, cond and lightweight cond, message pipe) lists its last 6
+operations (`Kernel/SyncHistory.cs`: a ring of 40-byte entries kept in the object, written under the lock the
+operation already holds, no allocation per operation), oldest first, each with its guest time before the dump, the
+calling thread's guest cycles (`[cycle N]`) and the thread:
+- semaphore: `signal by T found no waiter (count N)` (the unit stayed in the count) or `found K waiting`, `T took units
+  at once`, `T woken with its units`, `T timed out`;
+- event flag: `set 0xB by T (0xP -> 0xQ, woke K)` (Q: what the woken waiters' clear modes left), `clear to &0xM by T`,
+  `T waits 0xB AND|OR[|CLEAR|CLEARPAT] (pattern 0xP)`, `T took 0xB ... at once`, `T woken for 0xB ... (got 0xP)`,
+  `T polled 0xB ..., not set`, `T timed out waiting 0xB ...`;
+- mutex: `T locked at once (count N)`, `T waits (held by O)`, `T try-lock refused (held by O)`, `T timed out`,
+  `unlock by T handed to W (K waiting)` or `(free, no waiter)`, `T got it after waiting`; a lightweight mutex's
+  uncontended lock and unlock run in guest code and never reach the kernel, so only its contended operations are there;
+- cond: `signal by T found no waiter` (the classic lost wake-up: the signal is gone and the thread that waits after it
+  sleeps), `signal by T woke W`, `signal all by T woke K`, `signal to W by T: woke it|not waiting`, `T waits (mutex M
+  unlocked, K ahead)`, `T woken by a signal`, `T timed out`;
+- message pipe: `T sent|received N bytes at once (buffer B)`, `T waits to send|receive N bytes`, `... after waiting`,
+  `T try-send|try-receive N bytes refused`, `T timed out`;
+- any of them: `cancel by T (now 0xV, released K)`.
+Repeated refusals of the same thread fold into one entry (`timed out xN`, `polled ... xN`, `try-lock refused ... xN`).
+The dump takes the object's lock for at most 50 ms; when a host thread holds it longer, the ring is read as it is and
+the line ends with `(read without the lock)`, so the dump never hangs with the emulator. The history is not part of
+save states (it starts empty after a load). A wake-up lost for good reads from it: a signal that found no waiter, the
+unit taken at once a round later, then only timeouts (Dead Space's mixer). The
 same lines are in the F8 capture's thread state and in the end-of-run report. The `PERF lag clock` line names each
 thread with its UID (`by: pthread 0x400102F9 12.3 ms (40 cut)`): a port's threads all share one name.
 

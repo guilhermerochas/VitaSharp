@@ -12,11 +12,14 @@ namespace VitaSharp.Core.Kernel;
 public static class WaitGraph
 {
     /// <summary>One line per waiting thread: <c>wait 'main' 0x400100F5 -> end of 'pthread' 0x4001022F (Running in
-    /// sceIoRead)</c>, <c>wait 'a' 0x.. -> mutex 'm' held by 'b' 0x.. (Waiting) -> ...</c>.</summary>
+    /// sceIoRead)</c>, <c>wait 'a' 0x.. -> mutex 'm' held by 'b' 0x.. (Waiting) -> ...</c>; then, once per object a
+    /// thread waits on, its last operations (<see cref="SyncHistory"/>): <c>history of eventflag ev 0x..: last ops:
+    /// -3.0 ms [cycle 81234] set 0x2 by 0x40010040 (0x0 -> 0x2, woke 0), ...</c>.</summary>
     public static List<string> Lines(IEnumerable<GuestThread> threads)
     {
         GuestThread[] all = threads.ToArray();
         var lines = new List<string>();
+        var waited = new List<KernelObject>();
         foreach (GuestThread thread in all)
         {
             if (thread.Status != ThreadStatus.Waiting || thread.CurrentWaitSync == null)
@@ -25,6 +28,20 @@ public static class WaitGraph
             }
 
             lines.Add("wait " + Chain(thread, all));
+            if (thread.CurrentWaitSync is KernelObject waitedObject && !waited.Contains(waitedObject))
+            {
+                waited.Add(waitedObject);
+            }
+        }
+
+        long nowTicks = Util.GuestClock.Ticks;
+        foreach (KernelObject waitedObject in waited)
+        {
+            string history = waitedObject.DescribeHistory(nowTicks);
+            if (history.Length > 0)
+            {
+                lines.Add($"history of {waitedObject.WaitDescription} 0x{waitedObject.Uid:X}: {history}");
+            }
         }
 
         return lines;
@@ -79,7 +96,7 @@ public static class WaitGraph
                     : ($"{kind} '{mutex.Name}' held by", owner);
             }
             case Semaphore semaphore:
-                return ($"sema '{semaphore.Name}' 0x{semaphore.Uid:X} count {semaphore.Count}{Signalled(semaphore)}{semaphore.DescribeHistory(Util.GuestClock.Ticks)}", null);
+                return ($"sema '{semaphore.Name}' 0x{semaphore.Uid:X} count {semaphore.Count}{Signalled(semaphore)}", null);
             case KernelObject kernelObject:
                 return ($"{kernelObject.WaitDescription}{Signalled(kernelObject)}", null);
         }

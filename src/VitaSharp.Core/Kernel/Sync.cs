@@ -762,7 +762,7 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
                     if (!WaiterAhead(priority) && Count >= need)
                     {
                         Count -= need;
-                        Record(HistoryOp.TookAtOnce);
+                        Record(SyncOp.SemaTookAtOnce);
                         ObserveSignal();
                         deadline.WriteLeft(timeout);
                         return SceError.OK;
@@ -770,7 +770,7 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
 
                     if (!deadline.PrepareSleep(timeout))
                     {
-                        Record(HistoryOp.TimedOut);
+                        Record(SyncOp.TimedOut);
                         return SceError.WAIT_TIMEOUT;
                     }
 
@@ -808,7 +808,7 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
                 if (request.Granted)
                 {
                     result = SceError.OK; // a timeout or cancel that came after the units does not undo them
-                    Record(HistoryOp.Woken);
+                    Record(SyncOp.SemaWoken);
                     break;
                 }
 
@@ -827,7 +827,7 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
 
                 if (result == SceError.WAIT_TIMEOUT)
                 {
-                    Record(HistoryOp.TimedOut);
+                    Record(SyncOp.TimedOut);
                 }
 
                 break;
@@ -988,7 +988,7 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
             }
 
             Count -= need;
-            Record(HistoryOp.TookAtOnce);
+            Record(SyncOp.SemaTookAtOnce);
             ObserveSignal();
             return SceError.OK;
         }
@@ -1010,7 +1010,7 @@ public sealed partial class Semaphore : KernelObject, ICallbackInterruptedWait
             RecordSignal();
             int waitersFound = Waiters;
             bool delivered = Deliver();
-            Record(HistoryOp.Signal, waitersFound);
+            Record(SyncOp.SemaSignal, waitersFound);
             if (delivered)
             {
                 WakeWaiters();
@@ -1238,7 +1238,9 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
             if (Matches(bits, mode))
             {
                 outBits.TrySet(Pattern);
+                uint patternBefore = Pattern;
                 Consume(bits, mode);
+                _history.Record(SyncOp.FlagTookAtOnce, bits, patternBefore, Pattern, (int)mode);
                 ObserveSignal();
                 if (interrupted)
                 {
@@ -1255,6 +1257,7 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
                 if (leftUs == 0)
                 {
                     outBits.TrySet(Pattern);
+                    _history.Record(SyncOp.FlagTimedOut, bits, after: Pattern, extra: (int)mode);
                     return SceError.WAIT_TIMEOUT;
                 }
             }
@@ -1271,6 +1274,7 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
             };
             Enqueue(request);
             Waiters++;
+            _history.Record(SyncOp.FlagWaits, bits, after: Pattern, extra: (int)mode);
             int result;
             bool woken;
             try
@@ -1293,6 +1297,7 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
             }
             if (request.Granted)
             {
+                _history.Record(SyncOp.FlagWoken, bits, after: request.Result, extra: (int)mode);
                 outBits.TrySet(request.Result); // satisfied by a set: a timeout or cancel that came after it does not undo that
                 if (woken)
                 {
@@ -1315,6 +1320,7 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
                 if (request.Expired)
                 {
                     timeout.TrySet(0);
+                    _history.Record(SyncOp.FlagTimedOut, bits, after: request.Result, extra: (int)mode);
                 }
                 else
                 {
@@ -1328,6 +1334,11 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
             if (result != SceError.OK)
             {
                 outBits.TrySet(Pattern);
+                if (result == SceError.WAIT_TIMEOUT)
+                {
+                    _history.Record(SyncOp.FlagTimedOut, bits, after: Pattern, extra: (int)mode);
+                }
+
                 return result;
             }
 
@@ -1411,10 +1422,13 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
             outBits.TrySet(Pattern);
             if (!Matches(bits, mode))
             {
+                _history.Record(SyncOp.FlagPollFailed, bits, after: Pattern, extra: (int)mode);
                 return SceError.EVF_COND;
             }
 
+            uint patternBefore = Pattern;
             Consume(bits, mode);
+            _history.Record(SyncOp.FlagTookAtOnce, bits, patternBefore, Pattern, (int)mode);
             ObserveSignal();
             return SceError.OK;
         }
@@ -1435,7 +1449,7 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
             uint patternBefore = Pattern;
             Pattern |= bits;
             RecordSignal();
-            bool satisfied = false;
+            int satisfied = 0;
             bool expired = false;
             for (int i = 0; i < _queue.Count && Pattern != 0;)
             {
@@ -1465,9 +1479,10 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
                 _queue.RemoveAt(i);
                 _granted.Add(request);
                 Waiters--;
-                satisfied = true;
+                satisfied++;
             }
-            if (satisfied)
+            _history.Record(SyncOp.FlagSet, bits, patternBefore, Pattern, satisfied);
+            if (satisfied > 0)
             {
                 WakeWaiters();
             }
@@ -1482,7 +1497,9 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
     {
         lock (this)
         {
+            uint patternBefore = Pattern;
             Pattern &= bits;
+            _history.Record(SyncOp.FlagClear, bits, patternBefore, Pattern);
         }
     }
 
@@ -1491,9 +1508,11 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
         lock (this)
         {
             numWait.TrySet(Waiters);
+            _history.Record(SyncOp.Cancelled, before: Pattern, after: setPattern, extra: Waiters);
             Pattern = setPattern;
             _cancelled++;
             DequeueAll();
+
             WakeWaiters();
         }
         return SceError.OK;
@@ -1569,6 +1588,9 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
     /// <summary>The owner word, read without marking its page written.</summary>
     private unsafe int OwnerWordValue => Volatile.Read(ref *(int*)GuestMemory.Ptr(WorkArea + LwOwnerOffset));
     private uint OwnerUidWord => (uint)OwnerWordValue & ~Contended;
+
+    /// <summary>The owner's UID for the history (0: free).</summary>
+    private uint OwnerUid => IsLight ? OwnerUidWord : (uint)(_owner?.Uid ?? 0);
 
     /// <summary>The owning thread (a lightweight mutex: the UID in its work area).</summary>
     public GuestThread? Owner
@@ -1843,6 +1865,7 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
     private void ReleaseByOwner()
     {
         RecordSignal();
+        _history.Record(SyncOp.MutexUnlock, _queue.Count > 0 ? (uint)_queue[0].ThreadUid : 0, extra: _queue.Count);
         if (_queue.Count > 0)
         {
             WaitRequest request = _queue[0];
@@ -1971,6 +1994,7 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
 
             if (!Free)
             {
+                _history.Record(SyncOp.MutexTryFailed, OwnerUid);
                 return FailedToOwn;
             }
 
@@ -1981,9 +2005,11 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
 
             if (WaiterAhead(self.Priority) || !TakeFree(self, self.Uid, count))
             {
+                _history.Record(SyncOp.MutexTryFailed, OwnerUid);
                 return FailedToOwn;
             }
 
+            _history.Record(SyncOp.MutexLocked, after: (uint)LockCount);
             return SceError.OK;
         }
     }
@@ -2069,6 +2095,7 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
                 {
                     if (!WaiterAhead(self.Priority) && TakeFree(self, self.Uid, count))
                     {
+                        _history.Record(SyncOp.MutexLocked, after: (uint)LockCount);
                         ObserveSignal();
                         deadline.WriteLeft(timeout);
                         return SceError.OK;
@@ -2076,6 +2103,7 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
 
                     if (!deadline.PrepareSleep(timeout))
                     {
+                        _history.Record(SyncOp.TimedOut);
                         return SceError.WAIT_TIMEOUT;
                     }
 
@@ -2083,6 +2111,7 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
                     t_spareRequest = null;
                     Enqueue(request);
                     Waiters++;
+                    _history.Record(SyncOp.MutexWaits, OwnerUid);
                 }
 
                 request.Thread = self;
@@ -2119,6 +2148,7 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
                 if (request.Granted)
                 {
                     result = SceError.OK; // a timeout or cancel that came after the hand-over does not undo it
+                    _history.Record(SyncOp.MutexWoken, after: (uint)LockCount);
                     break;
                 }
 
@@ -2134,6 +2164,12 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
                     result = SceError.WAIT_TIMEOUT;
                     timeout.TrySet(0);
                 }
+
+                if (result == SceError.WAIT_TIMEOUT)
+                {
+                    _history.Record(SyncOp.TimedOut);
+                }
+
 
                 break;
             }
@@ -2224,8 +2260,10 @@ public sealed partial class Mutex : KernelObject, ICallbackInterruptedWait
 
             ReleaseExpired();
             numWait.TrySet(Waiters);
+            _history.Record(SyncOp.Cancelled, before: (uint)LockCount, after: (uint)newCount, extra: Waiters);
             DequeueAll(SceError.WAIT_CANCEL);
             LockCount = newCount;
+
             Owner = newCount > 0 ? self : null;
             WakeWaiters();
             return SceError.OK;
@@ -2408,6 +2446,7 @@ public sealed partial class CondVar : KernelObject, ICallbackInterruptedWait
                     if (!deadline.PrepareSleep(timeout))
                     {
                         r = SceError.WAIT_TIMEOUT; // the timer ran out during the callbacks: the mutex is locked again
+                        _history.Record(SyncOp.TimedOut);
                         break;
                     }
 
@@ -2419,6 +2458,7 @@ public sealed partial class CondVar : KernelObject, ICallbackInterruptedWait
                     w.LimitUs = timeout.IsNull ? -1 : timeout.Value;
                     Enqueue(node);
                     PublishQueued(_queue.Count);
+                    _history.Record(SyncOp.CondWaits, (uint)Mutex.Uid, extra: _queue.Count - 1);
                     try
                     {
                         r = Wait.Until(this, w, static t => t.Released || Wait.CallbacksPending(t.Thread), timeout,
@@ -2435,6 +2475,7 @@ public sealed partial class CondVar : KernelObject, ICallbackInterruptedWait
                     if (w.Released)
                     {
                         r = SceError.OK; // a timeout that came after the signal does not undo it
+                        _history.Record(SyncOp.CondWoken);
                         break;
                     }
 
@@ -2446,6 +2487,7 @@ public sealed partial class CondVar : KernelObject, ICallbackInterruptedWait
                     if (r == SceError.WAIT_TIMEOUT)
                     {
                         timeout.TrySet(0);
+                        _history.Record(SyncOp.TimedOut);
                         break;
                     }
 
@@ -2517,11 +2559,14 @@ public sealed partial class CondVar : KernelObject, ICallbackInterruptedWait
         lock (this)
         {
             ReleaseExpired();
+            uint released = 0;
             if (_queue.First is { } first)
             {
+                released = (uint)(first.Value.Thread?.Uid ?? 0);
                 Release(first);
             }
 
+            _history.Record(SyncOp.CondSignal, released);
             WakeWaiters();
         }
     }
@@ -2540,9 +2585,11 @@ public sealed partial class CondVar : KernelObject, ICallbackInterruptedWait
                 }
 
                 Release(n);
+                _history.Record(SyncOp.CondSignalTo, (uint)target.Uid, extra: 1);
                 WakeWaiters();
                 return true;
             }
+            _history.Record(SyncOp.CondSignalTo, (uint)target.Uid);
             return false;
         }
     }
@@ -2552,12 +2599,16 @@ public sealed partial class CondVar : KernelObject, ICallbackInterruptedWait
         lock (this)
         {
             ReleaseExpired();
+            int released = 0;
             while (_queue.First is { } first)
             {
                 Release(first);
+                released++;
             }
 
+            _history.Record(SyncOp.CondSignalAll, extra: released);
             WakeWaiters();
+
         }
     }
 
@@ -3297,10 +3348,13 @@ public sealed partial class MsgPipe : EventObject, ICallbackInterruptedWait
                 {
                     if (!GoesFirst(send, priority) || (full && size > (send ? SendRoom() : ReceivableBytes())))
                     {
+                        _history.Record(send ? SyncOp.PipeSendFailed : SyncOp.PipeReceiveFailed, (uint)size, after: (uint)_held);
                         return send ? SceError.MPP_FULL : SceError.MPP_EMPTY;
                     }
 
                     bool done = send ? Give(transfer) : Take(transfer);
+                    _history.Record(done ? (send ? SyncOp.PipeSent : SyncOp.PipeReceived) : (send ? SyncOp.PipeSendFailed : SyncOp.PipeReceiveFailed),
+                        (uint)size, after: (uint)_held);
                     WakeWaiters();
                     ObserveSignal();
                     return done ? SceError.OK : send ? SceError.MPP_FULL : SceError.MPP_EMPTY;
@@ -3337,6 +3391,7 @@ public sealed partial class MsgPipe : EventObject, ICallbackInterruptedWait
                         bool done = send ? Give(transfer) : Take(transfer);
                         if (done)
                         {
+                            _history.Record(send ? SyncOp.PipeSent : SyncOp.PipeReceived, (uint)size, after: (uint)_held);
                             WakeWaiters();
                             deadline.WriteLeft(timeout);
                             return SceError.OK;
@@ -3352,10 +3407,12 @@ public sealed partial class MsgPipe : EventObject, ICallbackInterruptedWait
 
                     if (!deadline.PrepareSleep(timeout))
                     {
+                        _history.Record(SyncOp.TimedOut);
                         return SceError.WAIT_TIMEOUT;
                     }
 
                     Enqueue(transfer);
+                    _history.Record(send ? SyncOp.PipeSendWaits : SyncOp.PipeReceiveWaits, (uint)size, after: (uint)_held);
                     WakeWaiters();
                 }
 
@@ -3393,6 +3450,7 @@ public sealed partial class MsgPipe : EventObject, ICallbackInterruptedWait
                 if (transfer.Served)
                 {
                     result0 = SceError.OK; // a timeout or cancel that came after the bytes does not undo them
+                    _history.Record(send ? SyncOp.PipeSendWoken : SyncOp.PipeReceiveWoken, (uint)size, after: (uint)_held);
                     break;
                 }
 
@@ -3406,7 +3464,9 @@ public sealed partial class MsgPipe : EventObject, ICallbackInterruptedWait
                 {
                     result0 = SceError.WAIT_TIMEOUT;
                     timeout.TrySet(0);
+                    _history.Record(SyncOp.TimedOut);
                 }
+
 
                 break;
             }
