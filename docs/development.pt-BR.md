@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=3a9a5373054f2aa82696087a87f7c8097eaa4d7b77626c91381411645debbbe8 -->
+<!-- pair: development.md sha256=c60f8bb81aae3b4bf4bfe5ee25c4a924ecc46805276ee6764f952ea2c6076277 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -15,7 +15,7 @@ Como compilar, testar e mudar o VitaSharp; de volta ao [README](../README.pt-BR.
 
 Precisa do [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). O primeiro build baixa o FFmpeg (vídeos
 e MP3/AAC); as outras bibliotecas nativas vêm do NuGet. No macOS o FFmpeg vem do sistema (`brew install ffmpeg`), e
-o Vulkan do MoltenVK (`brew install molten-vk vulkan-loader`).
+o Vulkan do MoltenVK (`brew install molten-vk vulkan-loader`). Precisa ser a série 8.x (libavcodec.62) em /opt/homebrew/lib ou /usr/local/lib; o job de macOS do CI instala, e os testes que decodificam com o FFmpeg falham (não são pulados) quando a variável `CI` está definida e ele falta (`FFmpegRequirement`); sem `CI` eles são pulados.
 
 O FFmpeg é baixado uma vez por usuário (`build/FFmpeg.proj`): o SHA-256 do arquivo é conferido e as cinco bibliotecas
 ficam num cache compartilhado, `%LOCALAPPDATA%\VitaSharp\cache\ffmpeg\<tag>\<rid>` no Windows e
