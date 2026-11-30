@@ -3,7 +3,8 @@
  *
  * File format (one line per check, tab separated):
  *   area<TAB>check<TAB>OK|FAIL|SKIP<TAB>measured value
- * Lines starting with '#' are comments; the last line of a complete run is "# done ok=N fail=N skip=N".
+ * Lines starting with '#' are comments: the second one is "# firmware <version string> 0x<version>" (the firmware the
+ * run saw), the last line of a complete run is "# done ok=N fail=N skip=N".
  */
 #ifndef VSTEST_RESULTS_H
 #define VSTEST_RESULTS_H

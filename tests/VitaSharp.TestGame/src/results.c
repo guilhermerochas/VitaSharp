@@ -7,6 +7,7 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
+#include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/processmgr.h>
 
 #define MAX_RESULTS 512
@@ -180,6 +181,15 @@ void results_write_file(bool finished)
     }
     char line[256];
     write_text(file, "# VitaSharp test game results: area\tcheck\tOK|FAIL|SKIP\tvalue\n");
+    /* the firmware the run saw: a recording made on a real console (build/testgame-compare.sh --record) keeps it */
+    SceKernelSystemSwVersion version;
+    memset(&version, 0, sizeof(version));
+    version.size = sizeof(version);
+    if (sceKernelGetSystemSwVersion(&version) == 0)
+    {
+        snprintf(line, sizeof(line), "# firmware %.27s 0x%08X\n", version.versionString, (unsigned int)version.version);
+        write_text(file, line);
+    }
     for (int index = 0; index < g_resultCount; index++)
     {
         const ResultEntry *entry = &g_results[index];

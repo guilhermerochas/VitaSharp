@@ -44,7 +44,8 @@ compilador de shaders do vitaGL precisa de um módulo do sistema que o homebrew 
 área<TAB>verificação<TAB>OK|FAIL|SKIP<TAB>valor medido
 ```
 
-Linhas começando com `#` são comentários; uma rodada completa termina com `# done ok=N fail=N skip=N`. Toda linha
+Linhas começando com `#` são comentários; a segunda, `# firmware <versão> 0x<versão>`, diz o firmware que a rodada viu
+(`sceKernelGetSystemSwVersion`), e uma rodada completa termina com `# done ok=N fail=N skip=N`. Toda linha
 também vai para o log do sistema (`sceClibPrintf`) com o prefixo `VSTEST`, então o log de um emulador também as mostra.
 O nome do usuário nunca é gravado (só o tamanho dele).
 
@@ -54,6 +55,36 @@ inseguro) ou é uma medida que depende do host (o fps da rodada automática do `
 (`delay_*`, `wake_*`, `delay_round_4x1ms`, `mixer_round_deadline*`, `sema_wait_timeout`) se dividem em duas: o
 contrato do console (um delay ou um timeout nunca termina antes no tempo do guest, toda rodada do mixer roda) dá OK ou
 FAIL, e o limite que depende da carga do host (quanto atrasa) só troca um OK por SKIP com o valor.
+
+### Resultados gravados num PS Vita de verdade
+
+As verificações decidem pelo contrato escrito neste app; uma rodada num console de verdade decide se esse contrato é o
+do console. Como nos pspautotests do PPSSPP (cujos `.expected` vêm de um PSP de verdade), o `results.txt` que um PS
+Vita de verdade grava é guardado como o resultado esperado, `expected/vita-<firmware>.txt`, e toda rodada do VitaSharp
+é comparada com ele: uma divergência é um erro do emulador, ou uma suposição deste app que o console desmente (os
+layouts de textura abaixo, a cobertura do MSAA, códigos de erro, valores padrão), achada sem nenhum jogo.
+
+Para gravar (uma vez por firmware, por quem tem um PS Vita com HENkaku / h-encore):
+
+1. Instale o VPK (artefato `testgame-vpk` do CI, ou `./build.sh`) pelo VitaShell e abra o *VitaSharp Test*. Não crie
+   `ux0:data/VSTEST/kplugin_expect.txt` (a área `kplugin` fica SKIP).
+2. Quando a janela de entrada abrir, aperte todos os botões, mexa os dois analógicos, toque os dois painéis e incline o
+   console; nos diálogos, confirme (X / OK) e digite `VitaSharp` no teclado.
+3. Quando a tela mostrar o menu, copie `ux0:data/VSTEST/results.txt` para o PC (FTP ou USB do VitaShell). O arquivo
+   só tem resultados e a versão do firmware: nada do nome do usuário (só o tamanho), da conta ou de número de série.
+4. `build/testgame-compare.sh --record <esse results.txt> tests/VitaSharp.TestGame/expected/vita-<firmware>.txt`
+   (Windows: `build/testgame-compare.ps1 -Record ...`) grava a gravação. Os valores que dependem do momento, do host
+   ou das configurações e da entrada do console ([`expected/volatile.txt`](expected/volatile.txt)) viram `<*>`; os IDs
+   de objetos do kernel num valor viram `<uid>`, e o resto do valor continua comparado.
+
+Comparar: `build/testgame-run.sh` / `.ps1` compara toda rodada com cada `expected/vita-*.txt` (`compare.txt` na pasta
+de saída) e falha numa divergência; à mão, `build/testgame-compare.sh <results.txt> <gravação>`. Uma linha é
+comparada quando os dois lados a têm: o status quando os dois são OK ou FAIL (SKIP de qualquer lado não é comparado,
+como um SKIP de tempo que depende do host no VitaSharp), e o valor também, a não ser que a gravação tenha `<*>`. Uma
+verificação gravada no console que falta na rodada é divergência; uma verificação mais nova que a gravação só é
+contada (grave de novo para cobri-la). Sem nenhuma gravação a rodada diz isso e só as verificações decidem, como
+antes. Depois de uma divergência que é variação real do console (não erro do emulador), o valor da linha vira `<*>`
+na gravação (ou uma regra no `volatile.txt`), com o motivo no commit.
 
 ### Convenções de layout que o teste assume
 
@@ -125,7 +156,8 @@ O `build.ps1` roda o `build.sh` dentro do WSL. Defina `VITASDK` para usar um Vit
 - **Rodada conferida** (a que o job test-game do CI roda no Windows, no Linux e no macOS): `build/testgame-run.sh` /
   `build/testgame-run.ps1 <executável ou .dll do VitaSharp.Desktop> build/VitaSharpTest.vpk <pasta de saída>` faz a
   rodada automática acima (pasta de dados de teste, `exit_after_run`, `--vulkan`, os passos da entrada) e falha quando
-  uma linha é FAIL ou a rodada não chega ao `# done`.
+  uma linha é FAIL, a rodada não chega ao `# done` ou diverge de uma gravação feita num PS Vita de verdade
+  ([acima](#resultados-gravados-num-ps-vita-de-verdade); um quinto argumento opcional escolhe outra pasta de gravações).
 
 ## Plugins
 
@@ -203,6 +235,8 @@ stubs/firmware_stubs.yml  stubs de importação por NID das bibliotecas do firmw
 third_party/
   vita2d-shaders/     shaders GXP pré-compilados (+ fontes Cg) do libvita2d, MIT
   font8x8/            fonte bitmap 8x8, domínio público
+expected/             resultados gravados num PS Vita de verdade (vita-<firmware>.txt) e volatile.txt, os valores
+                      que uma gravação não compara
 assets/icon0.png      ícone da LiveArea (gerado, 128x128 indexado)
 assets/vstest.mp4     o filme da área video (make_movie.sh / make_movie.ps1, FFmpeg com libx264)
 Makefile              regras de build (sem CMake)

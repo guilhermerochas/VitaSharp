@@ -6,7 +6,10 @@ namespace VitaSharp.Tests;
 /// build/testgame-run.sh and build/testgame-run.ps1 with a fake dotnet first on the PATH that "runs" the test game: it
 /// writes the results.txt and the log of a scenario. Without FFmpeg on the host (the log's "FFmpeg libraries not
 /// found", the macOS CI runner before it installed Homebrew's) the video checks' FAIL lines are skipped with that
-/// reason and the run passes; with FFmpeg they still fail, and a FAIL of another area fails the run either way.
+/// reason and the run passes; with FFmpeg they still fail, and a FAIL of another area fails the run either way. With a
+/// recording from a real PS Vita in the recordings folder (vita-*.txt) the run is also compared with it
+/// (build/testgame-compare): the same results pass, a value the console did not give fails the run; without one the
+/// run says so and only the checks decide.
 /// </summary>
 public abstract class TestGameRunScriptTests : IDisposable
 {
@@ -33,7 +36,7 @@ public abstract class TestGameRunScriptTests : IDisposable
 
     public static TheoryData<string> Cases => new()
     {
-        "no-ffmpeg", "ffmpeg", "no-ffmpeg-gfx-fail", "pass",
+        "no-ffmpeg", "ffmpeg", "no-ffmpeg-gfx-fail", "pass", "console-match", "console-diverge",
     };
 
     /// <summary>The fake dotnet: writes the scenario's results.txt under --data= and its log at --log=.</summary>
@@ -54,9 +57,10 @@ public abstract class TestGameRunScriptTests : IDisposable
         mkdir -p "$(dirname "${results}")"
         {
           printf '# VitaSharp test game results: area\tcheck\tOK|FAIL|SKIP\tvalue\n'
+          printf '# firmware 3.74 0x03740011\n'
           printf 'video\tinit\tOK\thandle 0x10\n'
           case "${scenario}" in
-            pass) printf 'video\tpictures\tOK\t120 of 120\n' ;;
+            pass | console-*) printf 'video\tpictures\tOK\t120 of 120\n' ;;
             *) printf 'video\tpictures\tFAIL\t0 of 120\n' ;;
           esac
           if [[ "${scenario}" == "no-ffmpeg-gfx-fail" ]]; then
@@ -100,6 +104,18 @@ public abstract class TestGameRunScriptTests : IDisposable
                 Assert.True(result.ExitCode == 0, result.Output);
                 Assert.Contains("testgame-run: ok", result.Output);
                 Assert.Contains("video\tpictures\tOK\t120 of 120", results);
+                Assert.Contains("no results recorded on a real PS Vita", result.Output);
+                break;
+            case "console-match":
+                Assert.True(result.ExitCode == 0, result.Output);
+                Assert.Contains("testgame-run: ok", result.Output);
+                Assert.Contains("2 compared, 0 diverged", CompareReport());
+                break;
+            case "console-diverge":
+                Assert.True(result.ExitCode != 0, result.Output);
+                Assert.DoesNotContain("testgame-run: ok", result.Output);
+                Assert.Contains("DIVERGE video pictures: value on the console \"119 of 120\", here \"120 of 120\"", result.Output);
+                Assert.Contains("DIVERGE video pictures", CompareReport());
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(testCase), testCase, null);
@@ -107,6 +123,27 @@ public abstract class TestGameRunScriptTests : IDisposable
     }
 
     protected sealed record Result(int ExitCode, string Output);
+
+    private string CompareReport()
+    {
+        return File.ReadAllText(Path.Combine(_root, "out", "compare.txt")).ReplaceLineEndings("\n");
+    }
+
+    /// <summary>The recordings folder of the run: a recording from a real console for the console-* scenarios (the
+    /// handle is any value, as volatile.txt makes it), none otherwise.</summary>
+    private string Recordings(string scenario)
+    {
+        string recordings = Path.Combine(_root, "recordings");
+        Directory.CreateDirectory(recordings);
+        if (scenario.StartsWith("console-", StringComparison.Ordinal))
+        {
+            string pictures = scenario == "console-match" ? "120 of 120" : "119 of 120";
+            File.WriteAllText(Path.Combine(recordings, "vita-3.74.txt"),
+                "# firmware 3.74 0x03740011\nvideo\tinit\tOK\thandle <*>\nvideo\tpictures\tOK\t" + pictures + "\n");
+        }
+
+        return recordings;
+    }
 
     private static string RepoRoot()
     {
@@ -168,9 +205,10 @@ public abstract class TestGameRunScriptTests : IDisposable
             CreateNoWindow = true,
             WorkingDirectory = _root,
         };
+        string recordings = Recordings(scenario);
         string[] arguments = script == "sh"
-            ? [scriptPath, desktop, vpk, output, "30"]
-            : ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, desktop, vpk, output, "30"];
+            ? [scriptPath, desktop, vpk, output, "30", recordings]
+            : ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, desktop, vpk, output, "30", recordings];
         foreach (string argument in arguments)
         {
             psi.ArgumentList.Add(argument);
