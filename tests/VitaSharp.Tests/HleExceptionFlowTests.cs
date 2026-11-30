@@ -162,6 +162,37 @@ public sealed class HleExceptionFlowTests(GuestMemoryFixture fixture) : IDisposa
     }
 
     [Fact]
+    public void OpenHostStream_LogsTheHostFailure()
+    {
+        string reason = "direct host audio refused " + Guid.NewGuid().ToString("N");
+        var backend = new ThrowingAudio(reason);
+        ILogSink? previous = Log.Sink;
+        var sink = new ListSink();
+        Log.Sink = sink;
+        IAudioStream? stream;
+        bool sinkKept;
+        try
+        {
+            stream = Audio.OpenHostStream(backend, 48000, 2, 256, "direct");
+            sinkKept = ReferenceEquals(Log.Sink, sink);
+        }
+        finally
+        {
+            Log.Sink = previous;
+        }
+
+        Assert.Null(stream);
+        Assert.Equal(1, backend.Opens);
+        string seen;
+        lock (sink.Lines)
+        {
+            seen = string.Join(" | ", sink.Lines);
+        }
+
+        Assert.True(seen.Contains(reason, StringComparison.Ordinal), $"sink kept {sinkKept}, level {Log.Level}, seen: {seen}");
+    }
+
+    [Fact]
     public void AudioPort_HostStreamFailureIsLoggedAndThePortStillOpens()
     {
         // the host failure used to be swallowed by a bare catch: the port opened silent with nothing in the log/F8

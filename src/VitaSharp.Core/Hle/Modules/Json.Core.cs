@@ -119,8 +119,15 @@ public sealed unsafe partial class Json
     static bool Red(uint node) => R8(node + 0x40) != 0;
 
     /// <summary>Lowest guest stack address this module uses on the current thread (0: none). Temporaries the library
-    /// keeps on its stack go below the caller's sp, and guest calls made meanwhile run below them.</summary>
+    /// keeps on its stack go below the caller's sp, and guest calls made meanwhile run below them.
+    /// The parse path (one temporary per parsed value) releases its temporaries by plain assignment, without a
+    /// try/finally per value: the public entries that reach it (<see cref="RunParse"/>, Object::operator[]) restore
+    /// the value they started with in one finally, so a guest fault in the middle of a nested parse still leaves it
+    /// as before the call (the thread goes on after an HLE exception the dispatcher turns into an error).</summary>
     [ThreadStatic] static uint t_sp;
+
+    /// <summary>The current thread's <see cref="t_sp"/> (tests: it must be back to its value after every call).</summary>
+    internal static uint StackMark => t_sp;
 
     static uint StackTop()
     {
@@ -1568,8 +1575,8 @@ public sealed unsafe partial class Json
     /// <summary>Object::operator[]'s lookup: inserts {key, null} unless the key exists; returns the node's Pair.</summary>
     uint LookupOrInsert(uint impl, uint keyRep)
     {
+        // no finally (once per member of a parsed object): the HLE entries restore t_sp on an exception (see t_sp)
         uint saved = t_sp;
-        try
         {
             uint f = Alloca(0x58);
             W32(f, 0);
@@ -1601,9 +1608,9 @@ public sealed unsafe partial class Json
             RepRelease(f + 0x20);
             ValueDtor(f + 8);
             if (R32(f) != 0) RepFree(R32(f));
+            t_sp = saved;
             return node + 0x20;
         }
-        finally { t_sp = saved; }
     }
 
     uint ObjectIndex(uint self, uint key)
@@ -1611,9 +1618,9 @@ public sealed unsafe partial class Json
         uint impl = R32(self);
         if (impl == 0 || R32(key) == 0) return NullValue;
         ParseEnter();
+        // no finally (once per member of a parsed object): the HLE entries restore t_sp on an exception (see t_sp)
         uint saved = t_sp;
         uint pair;
-        try
         {
             uint kd = R32(R32(key));
             uint tmp = Alloca(8);
@@ -1623,7 +1630,7 @@ public sealed unsafe partial class Json
             pair = LookupOrInsert(R32(self), tmp);
             if (R32(tmp) != Empty) Delete(R32(tmp));
         }
-        finally { t_sp = saved; }
+        t_sp = saved;
         if (ParseLeave()) return NullValue;
         if (R32(pair) != 0 && R32(key) != 0) RepCopy(R32(pair), R32(key));
         return pair + 8;
@@ -2116,10 +2123,17 @@ public sealed unsafe partial class Json
     bool ParseNumber(uint v, Reader r, uint parent)
     {
         if (Aborted) return false;
+        // no finally per value: RunParse restores t_sp on an exception (see t_sp)
         uint saved = t_sp;
-        try
+        bool parsed = ParseNumberInto(Alloca(4), v, r, parent);
+        t_sp = saved;
+        return parsed;
+    }
+
+    /// <summary><see cref="ParseNumber"/> with its String temporary at <paramref name="tmp"/>.</summary>
+    bool ParseNumberInto(uint tmp, uint v, Reader r, uint parent)
+    {
         {
-            uint tmp = Alloca(4);
             StringCtor(tmp);
             bool real = false;
             while (true)
@@ -2177,7 +2191,6 @@ public sealed unsafe partial class Json
             StringDtor(tmp);
             return true;
         }
-        finally { t_sp = saved; }
     }
 
     static bool StringEmpty(uint self) => R32(self) != 0 && R32(R32(self) + 4) == 0;
@@ -2200,16 +2213,14 @@ public sealed unsafe partial class Json
         }
         while (true)
         {
+            // no finally per element: RunParse restores t_sp on an exception (see t_sp)
             uint saved = t_sp;
-            try
-            {
-                uint tmp = Alloca(0x18);
-                ValueInit(tmp);
-                SetType(tmp, TNull);
-                ArrayPushBack(arr, tmp);
-                SetType(tmp, TNull);
-            }
-            finally { t_sp = saved; }
+            uint tmp = Alloca(0x18);
+            ValueInit(tmp);
+            SetType(tmp, TNull);
+            ArrayPushBack(arr, tmp);
+            SetType(tmp, TNull);
+            t_sp = saved;
             if (Aborted) return false;
             if (!ParseValue(ArrayBack(arr), r, v)) return false;
             c = SkipSpace(r);
@@ -2242,16 +2253,14 @@ public sealed unsafe partial class Json
             if (c == '}') return true;
             r.Pushed = true;
         }
+        // no finally per object: RunParse restores t_sp on an exception (see t_sp)
         uint saved = t_sp;
-        try
-        {
-            uint key = Alloca(4);
-            StringCtor(key);
-            bool ok = Members(obj, key, v, r);
-            StringDtor(key);
-            return ok;
-        }
-        finally { t_sp = saved; }
+        uint key = Alloca(4);
+        StringCtor(key);
+        bool ok = Members(obj, key, v, r);
+        StringDtor(key);
+        t_sp = saved;
+        return ok;
     }
 
     bool Members(uint obj, uint key, uint v, Reader r)
@@ -2292,16 +2301,30 @@ public sealed unsafe partial class Json
     }
 
     /// <summary>Runs one top-level parse: the parse counter around it, PARSE_INVALID_CHAR (or the source's own
-    /// negative result) on a syntax error, NOMEM when an allocation failed meanwhile.</summary>
+    /// negative result) on a syntax error, NOMEM when an allocation failed meanwhile. The one finally of the parse:
+    /// the levels below release their temporaries by assignment, and a guest fault in the middle (the allocator, the
+    /// reader callback) leaves t_sp as it was at the entry (see t_sp).</summary>
     int RunParse(uint v, Reader r)
     {
-        ParseEnter();
-        int result = 0;
-        if (!ParseValue(v, r, 0))
+        uint entryStack = t_sp;
+        try
         {
-            result = r.Ret;
-            if (result >= 0) result = ERROR_PARSE_INVALID_CHAR;
+            ParseEnter();
+            int result = 0;
+            if (!ParseValue(v, r, 0))
+            {
+                result = r.Ret;
+                if (result >= 0)
+                {
+                    result = ERROR_PARSE_INVALID_CHAR;
+                }
+            }
+
+            return ParseLeave() ? ERROR_NOMEM : result;
         }
-        return ParseLeave() ? ERROR_NOMEM : result;
+        finally
+        {
+            t_sp = entryStack;
+        }
     }
 }
