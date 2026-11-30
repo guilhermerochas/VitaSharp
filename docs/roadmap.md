@@ -2717,6 +2717,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   2. [G] O boot aberto (MIPS ou HLE no lado do núcleo) com teste: o pspemu real passa do `sceCompatInitEx` e o núcleo
      chega ao aperto de mão; F8 `compat_core.txt` diz qual boot rodou (aberto ou `pcbc.bin`).
   3. [G] Depois: os jogos de teste de PSP e PSone pelo pspemu do Vita até a primeira tela.
+  Linguagem (usuário, 29/11/2026): o boot aberto pode ser escrito em C quando precisar rodar como código do guest no
+  núcleo MIPS (é firmware do console emulado, não código do emulador; a regra "só C#" vale para o host). Compilado com
+  um toolchain MIPS/Allegrex aberto (ex.: pspdev/psp-gcc) para Windows, Linux e macOS; o binário gerado entra no
+  repositório ao lado do fonte, com o script de build em par `.sh`/`.ps1` e os requisitos no README, para quem não tem
+  o toolchain. O que for mais simples no lado do host (HLE do núcleo) continua em C#.
 - [ ] [P0][G] Núcleo de compatibilidade PSP (Allegrex) sob o `SceCompat`, para o ScePspemu real rodar PSP/PSone (prioridade do usuário: o trabalho inteiro de 24/11/2026, começando pela fase 1)
   (estudo e desenho: `docs/notes/psp-compat.md`). O núcleo é MIPS (Allegrex), não ARM: o `pcbc` (boot, PSP
   `0x88600000`) e o `pcff` (flash0 6.6x com os drivers `kermit_*`, PSP `0x8B000000`) rodam nele; o ScePspemu atende os
