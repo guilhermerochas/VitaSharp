@@ -951,7 +951,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   modo ao lado do FPS no overlay ("30 FPS · Fixo em 30"); cada sessão começa no modo do jogo, senão no
   `VITASHARP_FRAME_RATE` do env.txt, senão nativo (um modo nunca passa de um jogo para o outro). Teste:
   AndroidAppTests.FrameRateIsAPerGameSettingThatStartsEverySession. Falta o usuário conferir no celular
-- [ ] [P3][M] Reflexão o mínimo possível (desktop e Android; ajuda o Native AOT, o Mono AOT e o tempo de início). Hoje
+- [x] [P3][M] Reflexão o mínimo possível (desktop e Android; ajuda o Native AOT, o Mono AOT e o tempo de início). Hoje
   (31/10/2026): `GetMethod(s)`/`GetProperty(s)` em 3 arquivos, `GetField(s)` em 1, `GetCustomAttribute` em 2,
   `Enum.GetValues/GetNames/Parse` em 5, `Assembly.GetTypes/GetExecutingAssembly` em 1 e `Reflection.Emit` em 3 (o
   backend IL do JIT, que precisa dele). Análises e trocas:
@@ -982,16 +982,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     NIDs agora é uma tabela feita na compilação (`NidTableGenerator`: spans de dados do assembly e buscas binárias, o
     `NidInfo` criado quando pedido); depois: 118 ms e 6,4 MB no total, o construtor que usava o banco 9 ms e 1 MB. O
     resto passa de 1 ms a 6 ms cada (tabelas do ATRAC9, ASTC, HleBindings). Falta medir o app Android (celular)
-  - [ ] Caminhos quentes sem custos escondidos: boxing, `params object[]`, interpolação de string em logs desligados
-    (usar `[InterpolatedStringHandler]`/checar o nível antes), LINQ e lambdas que alocam por quadro, `ToString()` de
-    enums em logs; medir com o contador de alocações (`PERF allocated`) e zerar o que for por quadro
-    Andamento (30/11/2026, perf/reflect1; em "Corrigido, falta o usuário testar"): revalidada a reflexão do boot e do
-    caminho quente; a última de verdade era o `PluginFramework.s_nids` (GetMethods + atributos + LINQ no construtor
-    estático, que roda no 1º módulo carregado de todo boot), agora lido da tabela do `HleBinderGenerator`. LINQ por
-    quadro/por chamada HLE trocado por laço: `VitaSystem.BgmHolder` (cada saída de porta BGM copiava a lista de
-    processos), as buscas do `SharedFb.Registry` (Begin/End do shell e o `ComposesForeground` de cada flip do shell) e
-    o descarte de listas do `sceGxmEndCommandList`/`sceGxmDestroyDeferredContext`. Falta: boxing, `params`,
-    interpolação em logs desligados e `ToString()` de enum, que não entraram nesta revisão
   - [x] Backend IL do JIT (único uso real de `Reflection.Emit`): manter só onde não há JIT nativo e documentar
     Conferido (16/11/2026, rm3): já é assim. O IL só pega o que o nativo não roda (blocos rejeitados, 0 nos jogos
     medidos; tier-up de blocos dominados por callouts NEON; watchpoints de escrita, que desligam os nativos;
@@ -999,6 +989,39 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     AOT fica native > interp); o método que emite e o `IlDump` têm `[RequiresDynamicCode]` e o IL3050 é erro de build. Nos
     jogos medidos em 11/11 o IL roda 0,00% dos ciclos. Documentado em docs/notes/il-jit.md (seção "Where the IL
     backend is kept").
+  - [x] Fechamento (30/11/2026, perf/reflect2; em "Corrigido, falta o usuário testar"): cada uso restante em `src/`
+    trocado ou justificado. Trocados: o relatório de recursos do Vulkan (`VulkanCapabilityReport.Missing`, a cada
+    criação do dispositivo: `typeof(T).GetFields()` + `FieldInfo.GetValue` numa cópia em caixa por campo, 4 structs)
+    agora vem do `Bool32ReportGenerator` (leitura direta de cada campo Bool32, na ordem da declaração); a detecção do
+    Mono (`Type.GetType("Mono.RuntimeStructs")` em `FastCopy`, `NativeRuntime` e, a cada leitura, em
+    `RuntimeReport.IsMono`) agora é um campo só, `Core.Util.HostRuntime.IsMono`. Justificados (ficam): o backend IL
+    (`IlJitCompiler`, `AllegrexCore.Il`, `Op.Methods`/`OpHandlerTableGenerator`: `MethodInfo`/`FieldInfo` são a
+    entrada do `ILGenerator`, e tudo é `[RequiresDynamicCode]`, fora da cadeia no AOT); `Type.GetType` com nome
+    constante do Mono (o teste do próprio dotnet/runtime; o ILC analisa, sem aviso); atributos do assembly (versão em
+    `SaveStateFile`, `Diagnostics`, `Updater`, `RuntimeReport.AppMetadata`: 1 vez por processo, atributos mantidos no
+    AOT, o valor vem do MSBuild); `Enum.GetValues<T>`/`Parse<T>`/`TryParse<T>`/`IsDefined<T>` genéricos (seguros no
+    AOT; só boot, relatórios, scripts e leitura de configuração); `KindOf(Type)` do save state (`IsAssignableFrom`:
+    identidade de tipo, sem membros); `StackTrace` + `DiagnosticMethodInfo` do `VITASHARP_SYNC_CALLERS` (diagnóstico
+    ligado à mão, API própria do AOT); `ResourceManager`/`GetManifestResourceStream` (recursos, não reflexão); o
+    `GetMethods()` do `ScreenText` é texto de um script do PowerShell. O app Android (`Enum.Parse<T>`/`TryParse<T>`
+    genéricos em `SettingsView`, `UiScript`, `StorageSetup`) fica como está. Testes: `ReflectionFreeTablesTests` (as
+    quatro tabelas = a reflexão antiga, com campos ligados e desligados; a ordem das linhas do log; o Mono = a busca
+    pelo tipo). Medidas: início do shell headless (1º quadro, build de dev, dados em cache, A/B alternado): antes
+    5,74/4,86/5,11 s, depois 5,26/5,22/5,29 s, igual dentro do ruído (a reflexão removida custava menos que a
+    resolução do log); publish NativeAOT win-x64: os mesmos avisos antes e depois, todos de terceiros
+    (IL3000/IL3002/IL2104 do Silk.NET, NU1903), 0 IL2026/IL3050; exe 197 KB menor (75.169.792 → 74.972.672 bytes).
+    Linhas "Vulkan 1.x features missing" iguais no build de dev e no pacote AOT
+- [ ] [P3][M] Caminhos quentes sem custos escondidos (antes parte de "Reflexão o mínimo possível"): boxing,
+  `params object[]`, interpolação de string em logs desligados
+  (usar `[InterpolatedStringHandler]`/checar o nível antes), LINQ e lambdas que alocam por quadro, `ToString()` de
+  enums em logs; medir com o contador de alocações (`PERF allocated`) e zerar o que for por quadro
+  Andamento (30/11/2026, perf/reflect1; em "Corrigido, falta o usuário testar"): revalidada a reflexão do boot e do
+  caminho quente; a última de verdade era o `PluginFramework.s_nids` (GetMethods + atributos + LINQ no construtor
+  estático, que roda no 1º módulo carregado de todo boot), agora lido da tabela do `HleBinderGenerator`. LINQ por
+  quadro/por chamada HLE trocado por laço: `VitaSystem.BgmHolder` (cada saída de porta BGM copiava a lista de
+  processos), as buscas do `SharedFb.Registry` (Begin/End do shell e o `ComposesForeground` de cada flip do shell) e
+  o descarte de listas do `sceGxmEndCommandList`/`sceGxmDestroyDeferredContext`. Falta: boxing, `params`,
+  interpolação em logs desligados e `ToString()` de enum, que não entraram nesta revisão
 - [x] Instalação de `.pkg` + `work.bin` muito lenta no build Native AOT do desktop (relato do usuário, 31/10/2026).
   Medido com o WRC 4 (1,5 GB, 195 arquivos PFS): o AOT não tinha caminho lento próprio (CPU 2,7-3,8 s no AOT, 4,7 s
   no JIT); o tempo era E/S. O pacote era extraído ainda cifrado em PFS e cada arquivo era relido e regravado no
@@ -4513,6 +4536,14 @@ adiante.
   `GxmFlowTests.CommandListsGoAwayWithTheirVdmMemoryOrTheirContext`. Testar: o boot de um jogo e do Sistema do Vita no
   pacote AOT (abre como antes); com "Ativar Plugins do Kernel" ligado, os plugins carregam; a música do sistema some
   ao abrir um jogo e volta na tela inicial; um jogo com listas de comandos (Tearaway) desenha como antes.
+- [ ] (30/11/2026, falta testar) [P3][M] Reflexão o mínimo possível, fechado (perf/reflect2; item de Desempenho):
+  o relatório de recursos do Vulkan, feito a cada criação do dispositivo, lia os campos dos structs do Silk.NET por
+  reflexão (`GetFields` + `GetValue` em caixa); agora o `Bool32ReportGenerator` gera a leitura direta de cada campo.
+  A detecção do Mono virou um campo só (`HostRuntime.IsMono`). O resto da reflexão em `src/` ficou justificado no
+  item (backend IL, atributos de versão, enums genéricos). Testes: `ReflectionFreeTablesTests` (tabelas geradas =
+  reflexão antiga, com campos ligados e desligados). Testar: abrir um jogo e o Sistema do Vita no pacote AOT; no log,
+  as linhas "Vulkan 1.0/1.1/1.2/1.3 features missing" saem como antes; o tempo até o 1º quadro não piora; o publish
+  AOT não ganha avisos IL2026/IL3050.
 - [ ] (24/11/2026, falta testar) [P3][M] Início sem o parse do banco de NIDs (feat/alg4-small; item "Reflexão o mínimo
   possível" de Desempenho): o nids.txt (15.183 NIDs) era lido e separado a cada início, o construtor estático mais caro
   do Core (44-46 ms, 10,4 MB). Feito: a tabela é feita na compilação (`NidTableGenerator`) e lida por buscas binárias;
