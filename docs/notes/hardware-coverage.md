@@ -55,7 +55,7 @@ recorded, not to be emulated); **ok** covered.
 | Cameras (front/back), MIPI CSI-2, ISP | `SceCamera`, `lowio` (CSI) | host webcam / still picture / grey per camera (`Host/Camera.cs`, `CameraSetup.cs`); sensor registers kept | ok |
 | Front touch screen, rear touchpad | `SceTouch` | host mouse/touch for both panels | ok |
 | Motion: accelerometer, gyroscope | `SceMotionDev`, `SceMotion` | host gyro/accelerometer (SDL controller, phone sensors) | ok |
-| Motion: magnetometer | `SceMotionDev`, `SceMotion` | host field (phone magnetometer on Android, scripted `heading@` on the PC): NED matrix and stable field while the magnetometer is on | done (was **(b)**); the stored calibration as 3.74; the raw sensor ring missing |
+| Motion: magnetometer | `SceMotionDev`, `SceMotion` | host field (phone magnetometer on Android, scripted `heading@` on the PC): NED matrix and stable field while the magnetometer is on | done (was **(b)**); the stored calibration as 3.74; the driver record ring |
 | GPS / location | `SceGps` (driver from the modem), `liblocation`, `location_provider` | off by default ("this application not allowed"); a fixed position (PC) or the phone's location (Android) when the setting gives one | **(b)** |
 | 3G modem (PCH-1100) | `SceBbmc`, USB modem | absent, as on the Wi-Fi model the unit is (`0x80330003`) | (c) (faithful to the model; the 3G service is gone) |
 | Wi-Fi infrastructure | `SceWlanBt`, `SceNetPs`, `wlanbt_robin_img_ax.skprx` | host sockets (`--net=real`), offline profile otherwise | ok |
@@ -189,8 +189,12 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
   acceleration (the driver uses that same vector, unnegated); with the magnetometer off it is the constant identity.
   The fused quaternion takes only the gyroscope and gravity in 3.74 (the field never enters it).
   The calibration the shell's updater stores is kept as 3.74 (`sceMotionDevUpdateMagnCalibData` /
-  `GetCurrentMagnCalibData`: 12 words and an update counter; the raw reads check their arguments as 3.74). Missing:
-  the driver's raw sensor ring (the records `sceMotionDevRead`/`ReadForMagnCalib` copy: none yet).
+  `GetCurrentMagnCalibData`: 12 words and an update counter; the raw reads check their arguments as 3.74). The driver's
+  record ring is there too (`MotionDevice.WriteDriverRecords`): `sceMotionDevRead` (one reader per process) and
+  `ReadForMagnCalib` (reader 0x10005) copy the 0xF0-byte records the reader has not read (FUN_81004420), one host
+  sample each, with the gyro (+0x20), accelerometer (+0x2C) and field (+0x32, while the magnetometer is on) words in
+  the driver's axes and nominal calibration scales; the F8 context.txt has a `motion:` line. A PC controller has no
+  magnetometer in SDL: on the PC the field comes from `--input=heading@`.
 - **Impact:** compass heading (Maps, Near, AR titles that use the north), `magFieldStability` and the NED matrix.
 - **Size:** [M]. **First testable delivery:** the host motion reading gets a magnetic field; a scripted field gives
   the heading and a stable `magFieldStability` in `sceMotionGetSensorState`/`GetState`.

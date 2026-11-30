@@ -162,6 +162,9 @@ public static class CaptureContext
             sb.AppendLine(l);
         }
 
+        // the motion sensors and the magnetometer (Hle/Modules/Motion.cs): live or at rest, field stability, driver readers
+        sb.AppendLine(Hle.Modules.Sensors.ContextLine(emu));
+
         // the CPU phase profile of every guest thread (report.txt's "CPU phases" compares the start and the stop)
         foreach (Kernel.GuestThread t in emu.Kernel.Threads.ToArray())
         {
