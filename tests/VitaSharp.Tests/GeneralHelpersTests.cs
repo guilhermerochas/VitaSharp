@@ -143,6 +143,72 @@ public sealed class GeneralHelpersTests(GuestMemoryFixture fixture) : IDisposabl
         Assert.Equal(9305, GuestMemory.Read<ushort>(port));
     }
 
+    /// <summary>A synthetic vs0:sys/external/np_matching2.suprx exporting SceNpMatching2 with the title literals laid
+    /// out as the 3.74 module has them (9 characters, NUL, padding to 12 bytes), plus strings that are not title IDs.</summary>
+    private void InstallMatchingModule(params string[] titles)
+    {
+        var data = new List<byte>(Encoding.ASCII.GetBytes("\0PCSX0004\0NOTATITLE\0PCSB000450\0\0\0"));
+        foreach (string title in titles)
+        {
+            byte[] literal = new byte[12];
+            Encoding.ASCII.GetBytes(title).CopyTo(literal, 0);
+            data.AddRange(literal);
+        }
+
+        var builder = new SceModuleBuilder("SceNpMatching2");
+        int function = builder.ReturnConstant(0);
+        builder.Start(0);
+        builder.Export("SceNpMatching2", 0x7106F303, 0x0001, (0xB096B7A9, function));
+        builder.Payload(0x1000, [.. data]);
+        string file = Path.Combine(_harness.Root, "vs0", "sys", "external", "np_matching2.suprx");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllBytes(file, builder.Build());
+    }
+
+    /// <summary>np_matching2.suprx 3.74: starting signaling, sceNpMatching2Init compares the process's title ID with
+    /// the title literals of the module and sets port 10070 (0x2756) for a listed one, over the 9307 of the option
+    /// word; other titles keep 9305 (or 9307), and so does every title without the firmware module; Term puts 9305
+    /// back. The list is read from the installed module, never kept by the HLE.</summary>
+    [Theory]
+    [InlineData(true, "TEST00002", null, 10070)]
+    [InlineData(true, "TEST00001", null, 10070)]
+    [InlineData(true, "TEST00002", 0x1u, 10070)]
+    [InlineData(true, "TEST00003", 0x1u, 9307)]
+    [InlineData(true, "TEST00003", null, 9305)]
+    [InlineData(true, "PCSB00045", null, 9305)]
+    [InlineData(true, "PCSX0004", null, 9305)]
+    [InlineData(false, "TEST00002", null, 9305)]
+    public void TitlesTheFirmwareModuleListsGetTheirOwnSignalingPortAtInit(bool installed, string title, uint? option, int expected)
+    {
+        if (installed)
+        {
+            InstallMatchingModule("TEST00001", "TEST00002");
+        }
+
+        _harness.Emu.TitleId = title;
+        HleModule matching = ModuleNamed("NpMatching2");
+        uint port = _harness.Word(0);
+        if (option is { } word)
+        {
+            Assert.Equal(0, Call(matching, "NID_28CF3F83", _harness.Word(word)));
+        }
+
+        Assert.Equal(0, Call(matching, "sceNpMatching2Init", 0x10000u, 0, 0, 0u));
+        Assert.Equal(0, Call(matching, "NID_40585786", new Ptr<ushort>(port)));
+        Assert.Equal(expected, GuestMemory.Read<ushort>(port));
+        Assert.Equal(0, Call(matching, "sceNpMatching2Term"));
+        Assert.Equal(0, Call(matching, "NID_40585786", new Ptr<ushort>(port)));
+        Assert.Equal(9305, GuestMemory.Read<ushort>(port));
+    }
+
+    /// <summary>The scan finds only NUL-terminated title IDs that start a string, in order.</summary>
+    [Fact]
+    public void OnlyWholeTitleIdStringsAreReadFromAModule()
+    {
+        byte[] image = Encoding.ASCII.GetBytes("ABCD12345\0xABCD12345\0ABCD123456\0ABC012345\0\0\0WXYZ00001\0\0\0ABCD1234\0EFGH67890");
+        Assert.Equal(["ABCD12345", "WXYZ00001"], VitaSharp.Core.Firmware.FirmwareModuleData.ScanTitleIds(image));
+    }
+
     [Fact]
     public void TheThreadCheckedTlsSlotIsOnlyTheCallingThreads()
     {

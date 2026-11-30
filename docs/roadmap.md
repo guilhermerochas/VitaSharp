@@ -2375,10 +2375,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (versão 2: byte de flags no registro do fragment program). Prova: `TexcoordRemapRoutesTheVertexCoordinatesToTheFragmentLocations`,
   `GpuDumpTests.CommandsRoundTripThroughAFile` e `FragmentProgramForGlesChecksTheRemapAndSharesThePlainProgram` (save
   state) falham sem a correção; `TexcoordRemapVariantsHaveTheirOwnKeyAndLeaveOthersUnchanged` e a ida e volta das receitas.
-- [ ] [P3] NpMatching2: o Init do np_matching2 3.74 troca a porta de signaling para 0x2756 para alguns títulos: lê o
-  título do próprio processo (`sceAppMgrAppParamGetString`, parâmetro 12) e o compara (`strncmp`) com 5 literais do
-  módulo. Fica só com o módulo real (LLE) quando o Matching2 tiver signaling real: o HLE não guarda lista de títulos
-  (regras: nada de IDs fixos), e até lá a porta só aparece no NID_40585786.
 - [ ] [P3][G] Ambiente de plugins do próprio sistema, todos funcionando (pedido do usuário, 13/11/2026: "o hardware original do
   Vita já implementa isso"). O firmware tem o seu sistema de plugins (o loader de plugins do libpaf usado pelo SceShell
   e pelos apps do sistema): `vs0:vsh/common` (auth_plugin, auth_reset_plugin, dbrecovery_plugin, idu_update_plugin,
@@ -4251,6 +4247,17 @@ adiante.
   falham sem o ajuste. O que testar: Killzone: Mercenary com `VITASHARP_INPUT_WAIT=1` (ou F8) parado no SECURITY SCAN:
   `[input-wait] WAITING FOR INPUT ... screen partly animated` ~20 s depois de a tela aparecer, sem alternar com
   LOADING; no vídeo do briefing e no combate do God of War II, ACTIVE.
+- (01/12/2026, falta testar) [P3] NpMatching2: porta de signaling 10070 (0x2756) no Init para os títulos que o próprio
+  módulo lista (fix/npm2port). Pelo np_matching2.suprx 3.74 (estudo): ao iniciar o signaling, o `sceNpMatching2Init` lê
+  o title ID do processo (`sceAppMgrAppParamGetString` 12) e, se ele é igual (`strncmp`, 9 caracteres) a um dos 5
+  literais de título do módulo, passa a porta para 0x2756, depois (e por cima) da 9307 da palavra de opção. A lista é
+  lida do `np_matching2.suprx` do firmware instalado (`FirmwareModuleData.TitleIds`), nunca guardada no HLE; sem o
+  firmware, nenhum título é listado. Log/F8: `np_matching2: Init, signaling port <porta> (<motivo>)`. Testes:
+  `GeneralHelpersTests.TitlesTheFirmwareModuleListsGetTheirOwnSignalingPortAtInit` (título listado com e sem a palavra
+  de opção, não listado, prefixo/sufixo de literal, sem o módulo; os casos listados falham sem a correção: 9305/9307) e
+  `OnlyWholeTitleIdStringsAreReadFromAModule`. O que testar: nada a ver na tela; num jogo da lista do módulo 3.74 (o
+  Killzone: Mercenary é um deles) com o firmware instalado, o log mostra `signaling port 10070 (title ... is listed in
+  the firmware module)` quando o jogo inicia o Matching2; nos outros, 9305.
 - (29/11/2026, falta testar) [P3][P] NpMatching2: porta de signaling 9307 no Init com o bit 0 da palavra de opção
   (fix/np2-port1). Pelo np_matching2.suprx 3.74 (estudo): o `sceNpMatching2Init` (NID 0xEBB1FE74), depois de criar o
   contexto e antes de iniciar a biblioteca, passa a porta de signaling para 0x245B (9307) quando o NID_28CF3F83 (apps
