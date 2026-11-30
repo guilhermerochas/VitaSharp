@@ -384,6 +384,30 @@ tomam um caminho curto enquanto os prefixos S, T e D estão em repouso. Todo o r
    interpretador roda a primeira instrução delas: compilar os prefixos é o próximo passo da VFPU quando essa contagem
    for alta).
 
+### Boot aberto
+
+Boot próprio do kernel do PSP para quem não tem o `pcbc.bin` (item do roadmap "`pcbc` aberto", fatias a-g; o
+`pcbc.bin` do usuário continua tendo preferência quando existe). No Vita, o `pcbc` decifrado é o código de "reboot" do
+PSP 6.6x em `0x88600000` (Jpcsp `reboot.java`: base do reboot = início do kernel + `0x600000`): lê arquivos da tabela do
+pcff pelo nome (Adrenaline `payloadex`: `sceKernelBootLoadFile(BootFile{nome, buffer, tamanho})`), confere o
+`pspbtcnf.bin`, carrega sysmem e loadcore e salta ao bootstart deles; o cabeçalho `~PSP` é o cabeçalho de PRX do PSP
+(psdevwiki "PRX", uOFW, Jpcsp). Usados só como contrato; nada copiado.
+
+- **Fatia a (feita): o leitor do pcff** (`Compat/Psp/PcffPackage.cs`). Depois de o SceSblFwLoader carregar o pcff, o
+  InitEx lê a tabela em PSP `0x8B000000` (entradas de 12 bytes {nome, dados, tamanho}, ponteiros do PSP, terminada pelo
+  primeiro nome que não aponta para dentro do pacote) e o cabeçalho de cada `~PSP` (atributo `+0x04`, tamanho
+  decifrado `+0x28`, tamanho do arquivo `+0x2C`, tag `+0xD0`; o nome em `+0x0A` vem zerado no pcff). Nada é
+  decifrado. Tags conhecidas (pcff do FW 3.74): `0x4C94A1F0` kernel (todo módulo do btcnf e o próprio `pspbtcnf.bin`),
+  `0x457B9AF0` bibliotecas de usuário/vsh, `0x457B90F0` `hvauth_r.prx` (a única pública).
+- **F8 (`compat_core.txt`)**: `pcff: N modules in M files (tamanho), tags {0x4C94A1F0 kernel xN, ...}`; uma linha
+  `pcff problem: entry i "nome" <tipo>: <detalhe>` por arquivo com problema (`truncated`: nome ou dados além do pacote
+  carregado; `bad-header`: `~PSP` menor que `0x150`, tamanho do arquivo diferente da tabela, tamanho decifrado 0;
+  `unknown-tag`); `pcff: not read: <motivo>` sem tabela ou quando o loader falhou; e
+  `boot: open stage=pcff module=<nome|-> tag=<0x...|-> result=<ok|not-loaded|no-table|truncated|bad-header|unknown-tag>`.
+  O log tem a mesma etapa como `SceCompat: open boot: stage=pcff ...` e o resumo das tags.
+- **Próxima (fatia b, espera a decisão do lead sobre a chave):** decifrar `pspbtcnf.bin`, sysmem e loadcore precisa da
+  chave da tag `0x4C94A1F0`, que só o `pcbc` cifrado traz; virá de um arquivo do usuário como o `keys/kirk.txt`.
+
 ### O que exige chaves e o que não exige
 
 | Item | Quem decifra num Vita | VitaSharp |

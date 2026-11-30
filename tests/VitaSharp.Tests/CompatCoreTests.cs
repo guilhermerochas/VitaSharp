@@ -46,8 +46,8 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
     }
 
     /// <summary>The user's decrypted boot code (by default a magic word; or the test's MIPS boot) and a plain pcff
-    /// image (our own bytes).</summary>
-    private void PlaceBootImages(byte[]? bootCode = null)
+    /// image (our own bytes; by default a magic word without a file table).</summary>
+    private void PlaceBootImages(byte[]? bootCode = null, byte[]? pcffImage = null)
     {
         byte[] pcbc = bootCode ?? new byte[0x200];
         if (bootCode == null)
@@ -56,8 +56,12 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
         }
 
         File.WriteAllBytes(HostPath("os0:kd/pcbc.bin"), pcbc);
-        byte[] pcff = new byte[0x100];
-        BinaryPrimitives.WriteUInt32LittleEndian(pcff, PcffMagic);
+        byte[] pcff = pcffImage ?? new byte[0x100];
+        if (pcffImage == null)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(pcff, PcffMagic);
+        }
+
         File.WriteAllBytes(HostPath("vs0:app/NPXS10028/pcff.bin"), pcff);
     }
 
@@ -87,10 +91,10 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
     }
 
     /// <summary>The window taken, the images and the license placed, InitEx and SetRif done.</summary>
-    private uint Init(byte[]? bootCode = null)
+    private uint Init(byte[]? bootCode = null, byte[]? pcffImage = null)
     {
         _harness.Emu.IsSystemProgram = true;
-        PlaceBootImages(bootCode);
+        PlaceBootImages(bootCode, pcffImage);
         PlaceLicense();
         uint bases = _harness.Alloc(8);
         Assert.Equal(0, Call(Compat, "sceCompatAllocCdramWithHole", bases));
@@ -265,6 +269,44 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
             Assert.Equal(GuestMemory.R32(window + 0x3FFF00), Compat.Bus.Read32(0x883FFF00));
             Assert.Null(Compat.Runner);
             Assert.Equal(0, Call(Compat, "sceCompatGetStatus"));
+        });
+    }
+
+    /// <summary>The open boot's first stage on InitEx: the pcff table read from the core's memory where SceSblFwLoader
+    /// put it (window + 0x3000000, PSP 0x8B000000), in the F8's compat_core.txt as the "pcff:" line, a line per file
+    /// with a problem and the "boot: open stage=pcff" line; an image without a table says so; before InitEx, "not
+    /// loaded". The package is synthetic (PcffPackageTests).</summary>
+    [Fact]
+    public void InitExReadsThePcffTableIntoTheCapture()
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            Assert.Contains(Compat.DiagnosticLines(), line => line == "boot: open stage=pcff module=- tag=- result=not-loaded (InitEx has not loaded it)");
+            byte[] pcff = PcffPackageTests.Package(
+                ("/kd/pspbtcnf.bin", PcffPackageTests.PspModule(0x4C94A1F0)),
+                ("/kd/odd.prx", PcffPackageTests.PspModule(0x0BADF00D)),
+                ("/font/ltn0.pgf", new byte[0x20]));
+            Init(pcffImage: pcff);
+
+            IReadOnlyList<string> lines = Compat.DiagnosticLines();
+            Assert.Contains($"pcff: 2 modules in 3 files (0x{pcff.Length:X} bytes), tags {{0x4C94A1F0 kernel x1, 0x0BADF00D unknown x1}}", lines);
+            Assert.Contains("pcff problem: entry 1 \"/kd/odd.prx\" unknown-tag: unknown tag 0x0BADF00D", lines);
+            Assert.Contains("boot: open stage=pcff module=/kd/odd.prx tag=0x0BADF00D result=unknown-tag (unknown tag 0x0BADF00D)", lines);
+        });
+    }
+
+    /// <summary>An InitEx with the default image (no table): the capture says there is no table.</summary>
+    [Fact]
+    public void InitExWithoutAPcffTableSaysSo()
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            Init();
+            IReadOnlyList<string> lines = Compat.DiagnosticLines();
+            Assert.Contains("pcff: not read: no file table at 0x8B000000 (first name pointer 0x46465350)", lines);
+            Assert.Contains(lines, line => line.StartsWith("boot: open stage=pcff module=- tag=- result=no-table", StringComparison.Ordinal));
         });
     }
 

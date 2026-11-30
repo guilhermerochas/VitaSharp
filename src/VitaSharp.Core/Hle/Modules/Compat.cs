@@ -128,6 +128,9 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     [SaveState.SnapshotIgnore]
     int _suspendNotices;
 
+    [SaveState.SnapshotIgnore] // diagnostics (F8) only: the pcff table as the last InitEx loaded it
+    PcffPackage _pcff = PcffPackage.NotLoaded(0);
+
     int _owner = -1;          // the process that took the memory window
     uint _window;             // the 64 MB window's cached base (the hole at +0x2000000..+0x3000000 is unmapped)
     uint _kernelWindow;       // the same memory through "SceCompatCdram", which SceCompat's own accesses use
@@ -517,9 +520,13 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
         int loaded = LoadBlob(PcffPath, _kernelWindow + PcffOffset, PcffMaxSize);
         if (loaded < 0)
         {
+            _pcff = PcffPackage.NotLoaded(loaded);
+            Log.Info($"SceCompat: open boot: {_pcff.BootStage()}");
             Log.Info($"SceCompat: InitEx({bootParam}): SceSblFwLoader did not load {PcffPath} (0x{loaded:X8}): the PSP core is not taken");
             return loaded;
         }
+
+        ReadPcff();
 
         loaded = LoadBlob(PcbcPath, _kernelWindow + PcbcOffset, PcbcMaxSize);
         GuestMemory.W32(_kernelWindow + SeedOffset, _seed);
@@ -594,6 +601,20 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
 
             firmware.CallImport(FirmwareModuleName, GrabForDriverNid, SetMemoryBankAddressNid,
                 () => (uint)services.ksceGrabSetMemoryBankAddressThroughEntry(bankIndex, value), (uint)bankIndex, value);
+        }
+    }
+
+    /// <summary>The open boot's first stage (docs/notes/psp-compat.md, "Open boot"): the pcff file table and each
+    /// module's ~PSP header, read from the core's memory as SceSblFwLoader left it (the loaded size in the loader's
+    /// scratch word); nothing is decrypted. The F8's pcff and boot lines and the log line come from it.</summary>
+    void ReadPcff()
+    {
+        uint loadedSize = Math.Min(GuestMemory.R32(_loaderScratch), PcffMaxSize);
+        _pcff = PcffPackage.Read(GuestMemory.ReadSpan(_kernelWindow + PcffOffset, (int)loadedSize));
+        Log.Info($"SceCompat: open boot: {_pcff.BootStage()}");
+        if (_pcff.Problem is not PcffProblem.NoTable and not PcffProblem.NotLoaded)
+        {
+            Log.Info($"SceCompat: open boot: pcff tags {_pcff.TagSummary()}");
         }
     }
 

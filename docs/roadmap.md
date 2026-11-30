@@ -2836,6 +2836,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
      - a. Leitor do `pcff` na memória do núcleo (tabela {nome, buffer, tamanho} em `0x8B000000`, cabeçalho `~PSP`:
        tag, atributo, tamanhos); F8 `compat_core.txt` linha `pcff:` (arquivos, módulos por tag, qual tag não tem
        chave). Teste: `pcff` sintético.
+       **Feito (feat/pcbc1, 30/11/2026):** `Compat/Psp/PcffPackage.cs` lido no InitEx logo depois do pcff; F8
+       `pcff: N modules in M files, tags {...}`, `pcff problem: entry i "nome" truncated|bad-header|unknown-tag: ...`,
+       `pcff: not read: ...` e `boot: open stage=pcff module= tag= result=`; log `SceCompat: open boot: ...`. Testes
+       `PcffPackageTests` (tabela válida, entrada truncada, `~PSP` inválido, tag desconhecida, sem tabela) e
+       `CompatCoreTests.InitExReadsThePcffTableIntoTheCapture`. "Qual tag não tem chave" fica para a fatia b (hoje
+       nenhuma chave de tag é lida). Doc: `docs/notes/psp-compat.md` "Open boot".
      - b. Decifra de `~PSP` do kernel pelo `PspKirk` com a chave de tag do arquivo do usuário. Teste: módulo `~PSP`
        montado no teste com uma tag e chaves de teste; sem chave, erro e linha do F8.
      - c. `pspbtcnf.bin`: cabeçalho, modos, entradas {caminho, flags}; modo escolhido pelo apitype de `0x89FF0000`.
