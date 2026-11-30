@@ -489,14 +489,19 @@ public sealed class Registry
             return null;
         }
 
-        try
+        // a hand-edited or damaged line is skipped (not thrown): an int that does not parse or overflows, or a hex value
+        // of odd length or with a non-hex digit
+        if (key.Type == KeyType.Int)
         {
-            return (fields[0], key.Type == KeyType.Int ? BitConverter.GetBytes(int.Parse(fields[2])) : Convert.FromHexString(fields[2]));
+            if (!int.TryParse(fields[2], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.CurrentCulture, out int number))
+            {
+                return null;
+            }
+
+            return (fields[0], BitConverter.GetBytes(number));
         }
-        catch (FormatException)
-        {
-            return null;
-        }
+
+        return HexText.TryDecode(fields[2], out byte[] bytes) ? (fields[0], bytes) : null;
     }
 
     private void Load()
@@ -508,18 +513,16 @@ public sealed class Registry
 
         try
         {
+            // a damaged line is skipped alone (ParseLine), not the rest of the file after it
             foreach (string line in File.ReadAllLines(StorePath))
             {
-                string[] f = line.Split('\t');
-                if (f.Length != 3 || !_keys.TryGetValue(f[0], out Key? k))
+                if (ParseLine(line) is { } parsed)
                 {
-                    continue;
+                    _written[parsed.Path] = parsed.Value;
                 }
-
-                _written[f[0]] = k.Type == KeyType.Int ? BitConverter.GetBytes(int.Parse(f[2])) : Convert.FromHexString(f[2]);
             }
         }
-        catch (Exception e) when (e is IOException or FormatException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log.Warn($"registry: cannot read {StorePath}: {e.Message}");
         }

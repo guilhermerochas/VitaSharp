@@ -175,6 +175,65 @@ public sealed class FirstChanceExceptionsTests
         Assert.Contains("MarkerException at Storm.Site ~" + (FirstChanceCounter.SitesExact + FirstChanceCounter.SiteSampling), line);
     }
 
+    [ThreadStatic]
+    private static FirstChanceCounter? s_threadCounter;
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int ParseNotANumber()
+    {
+        return int.Parse("not a number", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    [Fact]
+    public void ALibraryThrowAlsoNamesTheEmulatorMethodThatCalledIt()
+    {
+        // int.Parse throws from a library helper: the site alone would name that helper, not the code to fix
+        static void OnThrow(object? sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
+        {
+            s_threadCounter?.Record(e.Exception);
+        }
+
+        FirstChanceCounter counter = new();
+        s_threadCounter = counter;
+        AppDomain.CurrentDomain.FirstChanceException += OnThrow;
+        try
+        {
+            ParseNotANumber();
+        }
+        catch (FormatException)
+        {
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= OnThrow;
+            s_threadCounter = null;
+        }
+
+        string line = counter.Line(1);
+        Assert.Contains("FormatException at ", line);
+        Assert.Contains(" via FirstChanceExceptionsTests.ParseNotANumber ~1", line);
+
+        // our own throw keeps its plain site (no "via")
+        FirstChanceCounter own = new();
+        s_threadCounter = own;
+        AppDomain.CurrentDomain.FirstChanceException += OnThrow;
+        try
+        {
+            ThrowMarker();
+        }
+        catch (MarkerException)
+        {
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= OnThrow;
+            s_threadCounter = null;
+        }
+
+        Assert.Contains("MarkerException at FirstChanceExceptionsTests.ThrowMarker ~1", own.Line(1));
+        Assert.DoesNotContain(" via ", own.Line(1));
+    }
+
     [Fact]
     public void TheSiteIsTheTypeAndMethodOfTheFirstStackFrame()
     {

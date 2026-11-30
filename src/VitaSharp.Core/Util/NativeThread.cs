@@ -48,11 +48,7 @@ public static class NativeThread
 
     public static void Register(string name)
     {
-        try
-        {
-            Names[CurrentId()] = name;
-        }
-        catch { }
+        Names[CurrentId()] = name;
     }
 
     /// <summary>What an emulator thread does, for host-side thread placement (the Android app pins the hot ones to the
@@ -71,14 +67,19 @@ public static class NativeThread
     /// <summary>Registers the calling thread's name and role.</summary>
     public static void Register(string name, Role role)
     {
+        int id = CurrentId();
+        Names[id] = name;
+        Roles[id] = role;
         try
         {
-            int id = CurrentId();
-            Names[id] = name;
-            Roles[id] = role;
             Registered?.Invoke(id, role);
         }
-        catch { }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // the host's placement hook (Android: timer slack, core pinning) failing must not stop the thread from
+            // starting, but it is said once instead of being swallowed
+            Log.WarnOnce("thread-registered-" + role, $"thread placement for {name} ({role}) failed: {e.GetType().Name} {e.Message}");
+        }
     }
 
     /// <summary>Raised on the registering thread itself (Android: per-thread timer slack, immediate placement).</summary>
