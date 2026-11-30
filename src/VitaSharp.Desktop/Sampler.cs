@@ -64,23 +64,27 @@ sealed class Sampler
     static Dictionary<string, double> HostThreadCpu()
     {
         var d = new Dictionary<string, double>();
-        try
+        HostGuard.Run("perf-host-threads", "PERF: the host thread CPU times are not readable", () => AddThreadCpu(d));
+        return d;
+    }
+
+    static void AddThreadCpu(Dictionary<string, double> d)
+    {
+        foreach (System.Diagnostics.ProcessThread t in System.Diagnostics.Process.GetCurrentProcess().Threads)
         {
-            foreach (System.Diagnostics.ProcessThread t in System.Diagnostics.Process.GetCurrentProcess().Threads)
+            try
             {
-                try
+                string n = NativeThread.Names.GetValueOrDefault(t.Id, "");
+                if (n.Length > 0)
                 {
-                    string n = NativeThread.Names.GetValueOrDefault(t.Id, "");
-                    if (n.Length > 0)
-                    {
-                        d[n] = d.GetValueOrDefault(n) + t.TotalProcessorTime.TotalMilliseconds;
-                    }
+                    d[n] = d.GetValueOrDefault(n) + t.TotalProcessorTime.TotalMilliseconds;
                 }
-                catch (InvalidOperationException) { }
+            }
+            catch (InvalidOperationException)
+            {
+                // the thread ended while the list was read
             }
         }
-        catch (Exception) { }
-        return d;
     }
     Dictionary<VitaSharp.Core.Kernel.GuestThread, (long Cycles, long Blocks, long Hle, long Instrs)>? _base;
     readonly Dictionary<VitaSharp.Core.Hle.HleFunction, (long Calls, long Charged)> _baseFn = new();

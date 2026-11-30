@@ -100,9 +100,9 @@ public sealed partial class Emulator : IDisposable
     /// <summary>The process that started this one (the shell, for an application it launched); null for the first.</summary>
     public Emulator? Parent { get; }
     /// <summary>Process id (the UID of its kernel process object; 0x40010003 for the first process).</summary>
-    public int Pid { get; }
+    public int Pid { get; private set; }
     /// <summary>SceAppMgr application id of the process (what the shell's launch call returns and its later calls name).</summary>
-    public int AppId { get; }
+    public int AppId { get; private set; }
     /// <summary>The process declared itself the shell (sceAppMgrDeclareShellProcess2): SceAppMgr's shell events go to it.</summary>
     public bool IsShell { get; set; }
     /// <summary>The flags the shell started the application with (sceAppMgrLaunchAppByName2ndStage), 0 otherwise.</summary>
@@ -530,6 +530,8 @@ public sealed partial class Emulator : IDisposable
     {
         Gpu.SharedByProcesses = true; // from now on GPU scenes are arbitrated between the processes
         var child = new Emulator(this, reservedApp) { _background = background, _createdByProcessmgr = createdByProcessmgr };
+        // starting until its start task has run its Start (every way out of that task clears it)
+        child._starting = 1;
         _children.Add(child);
         child.TitleId = Path.GetFileName(Path.TrimEndingDirectorySeparator(appDir));
         if (!string.IsNullOrEmpty(processTitleId) && !processTitleId.Equals(child.TitleId, StringComparison.OrdinalIgnoreCase))
@@ -564,6 +566,7 @@ public sealed partial class Emulator : IDisposable
         if (loadError is InvalidOperationException placement && placement.Message.Contains("cannot map fixed segment") && cannotPlace != null)
         {
             Log.Warn($"{child.Describe()}: {placement.Message}; it cannot run next to {Describe()}");
+            Volatile.Write(ref child._starting, 0);
             child.Discard("could not be placed");
             Task.Run(cannotPlace);
             return child;
@@ -573,6 +576,7 @@ public sealed partial class Emulator : IDisposable
         {
             int error = ModuleLoadError(loadError);
             Log.Error($"Process {child.Describe()} could not start (0x{error:X8}): {loadError}");
+            Volatile.Write(ref child._starting, 0);
             child.Discard("failed to load");
             throw new ProcessLoadException(error, loadError);
         }
@@ -639,6 +643,10 @@ public sealed partial class Emulator : IDisposable
                 {
                     Vita.PostShellEvent(ShellEvents.AppLaunched, -1);
                 }
+            }
+            finally
+            {
+                Volatile.Write(ref child._starting, 0);
             }
         }));
         return child;
@@ -742,6 +750,7 @@ public sealed partial class Emulator : IDisposable
     /// application gives the shell (the shell never heard of it).</summary>
     private void Discard(string why)
     {
+        _endingThreads = true; // as in Terminate: no thread of it starts, also for a caller that comes second
         if (Interlocked.Exchange(ref _terminated, 1) != 0)
         {
             return;
@@ -991,6 +1000,19 @@ public sealed partial class Emulator : IDisposable
     /// <summary>The process's executable loaded and the system was told about it (a process whose load failed never was).</summary>
     private bool _announced;
 
+    /// <summary>
+    /// The process is still starting: from the system's request to create it (<see cref="SpawnProcess"/>: its
+    /// executable loading) or the start of the first process, until <see cref="Start"/> has run the module_start of its
+    /// libraries and started its main thread. On the Vita this is one kernel call (the FW 3.74 processmgr creates the
+    /// process, the modulemgr loads and starts its modules, then the main thread runs); its half-done work lives on
+    /// host threads here (the loader, the start task waiting for each module_start), which a save state cannot hold, so
+    /// a save is refused with this as the reason and taken at the next try (RPCS3 refuses a savestate the same way while
+    /// a subsystem is not in a savable state).
+    /// </summary>
+    public bool Starting => Volatile.Read(ref _starting) != 0;
+
+    private int _starting;
+
     /// <summary>Ends this process (exit, crash, or killed by the shell): stops its threads, then frees its memory and kernel
     /// objects and gives the display back. The threads are joined on a host thread, so this can be called from one of them.</summary>
     public void Terminate(string why)
@@ -1005,15 +1027,18 @@ public sealed partial class Emulator : IDisposable
             EndFirstProcess(_exiting ? _exitStatus : KilledProcessStatus, why, _exiting ? ProcessEvents.Exit : ProcessEvents.Kill);
             return;
         }
+
+        // from now on no thread of the process starts (GuestThread.Start), also not the main thread or a module_start
+        // its start task has not reached yet: the stop below reaches every thread that can run. Set before the check
+        // below: a second end that comes while the first is under way (a crash, a failed start, the shell's destroy)
+        // returns at once, and its caller must already find the process's threads refused
+        _endingThreads = true;
         if (Interlocked.Exchange(ref _terminated, 1) != 0)
         {
             return;
         }
 
         Log.Info($"Process {Describe()} {why}");
-        // from now on no thread of the process starts (GuestThread.Start), also not the main thread or a module_start
-        // its start task has not reached yet: the stop below reaches every thread that can run
-        _endingThreads = true;
         // an application destroyed (not exiting by itself): SceAppMgr tells the shell at once, event 3
         if (!_exiting && Vita.Shell is { } shellProcess && shellProcess != this && !_background && _announced)
         {
@@ -2547,8 +2572,22 @@ public sealed partial class Emulator : IDisposable
         return $"loaded and started ({loadedModule.Name})";
     }
 
-    /// <summary>Runs library module_start functions, then starts the main thread at the eboot entry.</summary>
+    /// <summary>Runs library module_start functions, then starts the main thread at the eboot entry (the process is
+    /// <see cref="Starting"/> meanwhile).</summary>
     public void Start(string[]? args = null)
+    {
+        Volatile.Write(ref _starting, 1);
+        try
+        {
+            StartModulesAndMainThread(args);
+        }
+        finally
+        {
+            Volatile.Write(ref _starting, 0);
+        }
+    }
+
+    private void StartModulesAndMainThread(string[]? args)
     {
         if (MainModule == null)
         {

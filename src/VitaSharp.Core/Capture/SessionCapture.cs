@@ -1697,6 +1697,18 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
     public static string DescribeThreads(Emulator emu)
     {
         var sb = new StringBuilder();
+        try
+        {
+            foreach (string line in Kernel.HangCause.Lines(emu))
+            {
+                sb.AppendLine(line);
+            }
+        }
+        catch (Exception e)
+        {
+            sb.AppendLine($"{Kernel.HangCause.Prefix}(thread list changed while reading: {e.Message})");
+        }
+
         sb.AppendLine($"guest frame {Hle.Modules.Display.FramesPresented}; GPU queue: submitted {emu.Gpu.Submitted}, completed {emu.Gpu.Completed}, executing {emu.Gpu.Executing?.GetType().Name ?? "nothing"}");
         try
         {

@@ -245,6 +245,10 @@ public static class Program
                 string? tsv = args.Skip(2).FirstOrDefault(a => a.StartsWith("--tsv="))?["--tsv=".Length..];
                 return ListImports(args[1], exeArg, names, tsv);
             }
+            case "shadercorpus":
+                // shadercorpus [--out=<table.tsv>] [--keep-gxp] | shadercorpus compare <old.tsv> <new.tsv>: every GXP program of
+                // every installed title with a static verdict, in a local table (docs/notes/shader-corpus.md)
+                return ShaderCorpus.Run(args.Skip(1).ToArray());
             case "shadertest" when args.Length >= 2:
                 return ShaderTest.Run(ResolveApp(args[1]), args.Skip(2).ToArray());
             case "disasm" when args.Length >= 3:
@@ -326,6 +330,12 @@ public static class Program
                 return 0;
             case "replay-gpu" when args.Length >= 2:
                 return ReplayGpu.Run(args[1], args.Skip(2).ToArray());
+            case "framecorpus":
+                return FrameCorpus.Run(args.Skip(1).ToArray());
+            case "audiocorpus":
+                // audiocorpus [--out=<table.tsv>]: every .at9 of every installed title decoded by ours and by FFmpeg's
+                // ATRAC9 decoder, error per file in a local table (docs/notes/audio-corpus.md)
+                return AudioCorpus.Run(args.Skip(1).ToArray());
             case "verify" when args.Length >= 2:
                 return VerifyCapture.Run(args[1], args.Skip(2).ToArray());
             case "rerun" when args.Length >= 2:
@@ -1129,6 +1139,7 @@ public static class Program
         Console.WriteLine("  test <scenario.txt> [options]        run an automated scenario (frames, contact sheet, report); run options given here win over the scenario's args=");
         ReplayGpu.PrintUsage();
         VerifyCapture.PrintUsage();
+        FrameCorpus.PrintUsage();
         ScreenTextCommand.PrintUsage();
         Console.WriteLine("  run options: --gpu-dump-at=F1:F2[:file]  record frames F1..F2 as a GPU dump (an F8 capture has its own)");
         Console.WriteLine("  run options: --capture-preroll[=S] --capture-at=A:B  Gravar tudo (F8): keep the last S s / record guest frames A..B");

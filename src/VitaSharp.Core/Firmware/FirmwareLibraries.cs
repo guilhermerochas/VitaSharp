@@ -147,18 +147,42 @@ public sealed class FirmwareLibraries
                     continue;
                 }
 
-                (string, uint)[] libs = f[4].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x =>
+                if (!TryParseLibraries(f[4], out (string, uint)[] libs))
                 {
-                    int c = x.LastIndexOf(':');
-                    return (x[..c], Convert.ToUInt32(x[(c + 1)..], 16));
-                }).ToArray();
+                    // a damaged cache is rebuilt from the modules (as before), never an exception out of the boot:
+                    // an NID past 32 bits threw OverflowException, which the catch below did not take
+                    Log.Debug($"firmware libraries: {file} damaged, rebuilding it");
+                    d.Clear();
+                    return d;
+                }
+
                 d[f[0]] = ($"{f[1]}\t{f[2]}", new Module(f[0], f[3], libs));
             }
         }
-        catch (Exception e) when (e is IOException or FormatException or ArgumentException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            Log.Debug($"firmware libraries: {file} not read, rebuilding it: {e.Message}");
             d.Clear();
         }
         return d;
+    }
+
+    /// <summary>"Library:NID,..." of a cache line (NID in hex); false on a malformed entry.</summary>
+    private static bool TryParseLibraries(string text, out (string, uint)[] libraries)
+    {
+        string[] entries = text.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        libraries = new (string, uint)[entries.Length];
+        for (int i = 0; i < entries.Length; i++)
+        {
+            int colon = entries[i].LastIndexOf(':');
+            if (colon < 0 || !HexText.TryParseUInt32(entries[i].AsSpan(colon + 1), out uint nid))
+            {
+                return false;
+            }
+
+            libraries[i] = (entries[i][..colon], nid);
+        }
+
+        return true;
     }
 }

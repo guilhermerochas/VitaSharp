@@ -1,0 +1,40 @@
+# Values of the test game that a recording from a real PS Vita does not compare (build/testgame-compare.sh --record).
+# area<TAB>check (* = any text)<TAB>any|uid<TAB>why: any = the whole value becomes <*>; uid = kernel object IDs
+# (8-digit hex numbers below 0x80000000 other than 0) become <uid> and the rest is still compared. The status of
+# every line is still compared. Everything not listed here is compared exactly.
+system	rtc_local_time	any	the moment of the run
+system	rtc_tick_advances	any	measured time
+system	param_*	any	the console settings (language, buttons, time zone, user name)
+system	battery_*	any	the battery state
+system	display_vblank_30	any	measured time
+system	netctl_inet_state	any	the network connection of the console
+system	*_dialog_result	any	what the person answered
+files	save_dialog_answered	any	what the person answered
+files	save_dialog_result	any	what the person answered
+files	getstat_mtime	any	the moment of the run
+files	app0_eboot_stat	any	the size of the build installed
+files	dopen_dread	uid	the directory descriptor
+threads	create_thread	uid	kernel object ID
+threads	get_thread_id	uid	kernel object IDs
+threads	*_create	uid	kernel object IDs
+threads	delay_*	any	measured time
+threads	wake_latency_*	any	measured time
+threads	mixer_round_deadline*	any	measured time
+threads	sema_wait_timeout	any	measured time
+threads	rtc_vs_process_clock	any	measured time
+threads	system_time_wide	any	the moment of the run
+audio	*_block_period	any	measured time
+video	init	any	the player handle
+video	skip_init	any	the player handle
+video	reaches_end	any	measured time
+video	skip_stop	any	measured time
+video	skip_close	any	measured time
+video	paced_no_picture_skipped	any	measured time
+video	late_one_picture_per_call	any	measured time
+video	jump_once_per_loop_animates	any	measured time
+input	sticks_centered_at_rest	any	the sticks of the console
+input	motion_*	any	the sensors and how the person tilted the console
+input	touch_front	any	where the person touched
+input	touch_back	any	where the person touched
+perf	*	any	the frame rate of the host
+kplugin	*	any	the plugin configuration of the console

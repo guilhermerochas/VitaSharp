@@ -164,11 +164,8 @@ public sealed class Diagnostics
     /// <summary>Waits for a running capture (end of headless runs).</summary>
     public void WaitIdle(int ms = 120000)
     {
-        try
-        {
-            _last.Wait(ms);
-        }
-        catch { }
+        // the capture task catches its own failures; a fault left (a Status handler that threw) is reported once
+        HostGuard.Run("diag-wait", "[diag] waiting for the capture", () => _last.Wait(ms));
     }
 
     void Finish(string dir, string reason, long guestFrame, VulkanRenderer? renderer, DiagnosticCaptureResult? res, string? note)
@@ -295,12 +292,8 @@ public sealed class Diagnostics
     {
         var asm = Assembly.GetEntryAssembly() ?? typeof(Diagnostics).Assembly;
         string? info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        string when = "";
-        try
-        {
-            when = $", built {Updater.BuildTime().ToLocalTime():yyyy-MM-dd HH:mm}";
-        }
-        catch { }
+        // Updater.BuildTime never throws (an unreadable executable time falls back to now)
+        string when = $", built {Updater.BuildTime().ToLocalTime():yyyy-MM-dd HH:mm}";
         return $"VitaSharp {info ?? asm.GetName().Version?.ToString() ?? "?"}{when}";
     }
 

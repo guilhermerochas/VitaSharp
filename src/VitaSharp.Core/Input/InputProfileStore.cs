@@ -31,6 +31,9 @@ public sealed class InputProfileStore
         Path = path;
     }
 
+    /// <summary>Why the file given to <see cref="Load"/> could not be read (null when it was read or did not exist).</summary>
+    public string? LoadError { get; private set; }
+
     public static InputProfileStore Load(string path)
     {
         var s = new InputProfileStore(path);
@@ -42,9 +45,13 @@ public sealed class InputProfileStore
                 s.Config = Deserialize(File.ReadAllText(path)) ?? new();
             }
         }
-        catch (JsonException) { }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            // the defaults are used, but a damaged input.json is said instead of the player's mapping vanishing silently
+            s.LoadError = e.Message;
+            Util.Log.Warn($"input profiles: {path} not read, using the defaults: {e.Message}");
+        }
+
         return s;
     }
 

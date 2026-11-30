@@ -595,7 +595,9 @@ public sealed class AtracHleTests(GuestMemoryFixture fixture)
             Assert.StartsWith("3 frames (0 sceAudiodec decoders, 0 NGS voices, 1 libatrac streams)", summary);
             string[] lines = File.ReadAllLines(Path.Combine(capture, AudioInputRecorder.Folder, AudioInputRecorder.IndexFile));
             Assert.Equal(4, lines.Length);
-            Assert.All(lines.Skip(1), l => Assert.EndsWith("\tatrac", l));
+            Assert.All(lines.Skip(1), l => Assert.Contains("\tatrac\t", l));
+            // out_xxh3: each superframe's decoded PCM has its hash (16 hex digits, not "-")
+            Assert.All(lines.Skip(1), l => Assert.Matches("\t[0-9a-f]{16}$", l));
             Assert.Contains($"\t{buf}\t0x1003\t0\t{SfBytes}\t", lines[1]);
 
             // the re-run: the handle's data is not the game's (no game here)

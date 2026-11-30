@@ -27,6 +27,22 @@ public static class CaptureAnalyzer
         public bool Info => Detail.StartsWith("(info)", StringComparison.Ordinal);
     }
 
+    /// <summary>The report's line on frames.tsv: how many frames the GPU dump holds and how many presented pictures
+    /// have their hash in frames.tsv (and of those, how many are frames of the dump, the ones a replay can redo).</summary>
+    internal static string PresentedHashesLine(IReadOnlyDictionary<long, int> dumpPresents, IReadOnlyList<FrameHash.Row> presented)
+    {
+        int inDump = 0;
+        foreach (FrameHash.Row row in presented)
+        {
+            if (dumpPresents.ContainsKey(row.Present))
+            {
+                inDump++;
+            }
+        }
+
+        return $"gpu dump frames: {dumpPresents.Count}, presented hashes in {FrameHash.FileName} (xxh3 per present: {presented.Count} pictures, {inDump} of them frames of the dump)";
+    }
+
     internal sealed class FrameStat
     {
         public FramesFile.Frame F = null!;
@@ -74,6 +90,9 @@ public static class CaptureAnalyzer
         int total = CountFrames(dir, expectedFrames);
         HashSet<int> sheetAt = SheetIndices(total, SheetCells);
         var sheet = new SortedDictionary<int, byte[]>();
+        // the hash of every presented picture (frames.tsv): a replay of the GPU dump on another build is set against
+        // what the player saw (framecorpus' as_recorded column)
+        var presentedHashes = new List<FrameHash.Row>();
         if (File.Exists(framesPath))
         {
             foreach ((FramesFile.Frame? f, (byte[] Rgba, int W, int H)? pic) in FramesFile.ReadAll(framesPath))
@@ -90,6 +109,7 @@ public static class CaptureAnalyzer
                     (byte[]? px, int w, int h) = pv;
                     lastPicture = pv;
                     st.Hash = XxHash64.HashToUInt64(px);
+                    presentedHashes.Add(new FrameHash.Row(f.Info.Present, f.Info.Flip, f.PreRoll, w, h, FrameHash.Of(px, w, h)));
                     (st.Luma, st.Dark) = Brightness(px);
                     st.Thumb = Downscale(px, w, h, TW, TH);
                     if (sheetAt.Contains(stats.Count))
@@ -100,6 +120,10 @@ public static class CaptureAnalyzer
                 stats.Add(st);
             }
             FindFrames(stats, findings, threshold, ReadInput(dir));
+            if (presentedHashes.Count > 0)
+            {
+                FrameHash.Write(Path.Combine(dir, FrameHash.FileName), presentedHashes);
+            }
         }
         else
         {
@@ -154,6 +178,10 @@ public static class CaptureAnalyzer
             sb.AppendLine(dumpPresents.Count > 0
                 ? $"GPU dump: {dumpPresents.Count} frames, presents {dumpPresents.Keys.Min()}-{dumpPresents.Keys.Max()}"
                 : "GPU dump: none");
+            if (presentedHashes.Count > 0)
+            {
+                sb.AppendLine(PresentedHashesLine(dumpPresents, presentedHashes));
+            }
             if (dumpPresents.Count > 0 && DumpCostNote(dumpSummary, med) is { } costNote)
             {
                 sb.AppendLine(costNote);
@@ -342,6 +370,16 @@ public static class CaptureAnalyzer
         {
             sb.AppendLine();
             foreach (string l in previousLines)
+            {
+                sb.AppendLine(l);
+            }
+        }
+
+        List<string> hangLines = HangCauseSection(dir, ctxStop);
+        if (hangLines.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in hangLines)
             {
                 sb.AppendLine(l);
             }
@@ -1316,6 +1354,64 @@ public static class CaptureAnalyzer
         if (lines.Count > 0)
         {
             lines.Insert(0, "Previous session (native crash record, read at this start):");
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// "Hang cause": who holds whom (Kernel/HangCause.cs) at the stop of the recording (context.txt "hang:") and in the
+    /// last stall dump of the log (log.txt: the watchdog's or the Android session's STALL, its "hang cause:" line and
+    /// the indented details after it): a deadlock, a probable impasse, every thread waiting (on what, signalled last by
+    /// whom) or the threads that run.
+    /// </summary>
+    internal static List<string> HangCauseSection(string dir, List<string> ctxStop)
+    {
+        var lines = new List<string>();
+        foreach (string l in ctxStop)
+        {
+            if (l.StartsWith(CaptureContext.HangPrefix, StringComparison.Ordinal))
+            {
+                string text = l[CaptureContext.HangPrefix.Length..];
+                lines.Add(lines.Count == 0 ? "  at the stop: " + text : "    " + text.TrimStart());
+            }
+        }
+
+        string log = Path.Combine(dir, "log.txt");
+        if (File.Exists(log))
+        {
+            List<string>? last = null;
+            List<string>? current = null;
+            foreach (string l in File.ReadLines(log))
+            {
+                if (l.StartsWith(Kernel.HangCause.Prefix, StringComparison.Ordinal))
+                {
+                    current = [l[Kernel.HangCause.Prefix.Length..]];
+                    last = current;
+                }
+                else if (current != null && l.StartsWith("  ", StringComparison.Ordinal))
+                {
+                    current.Add(l.TrimStart());
+                }
+                else
+                {
+                    current = null;
+                }
+            }
+
+            if (last != null)
+            {
+                lines.Add("  the last stall in the log (log.txt): " + last[0]);
+                for (int i = 1; i < last.Count; i++)
+                {
+                    lines.Add("    " + last[i]);
+                }
+            }
+        }
+
+        if (lines.Count > 0)
+        {
+            lines.Insert(0, "Hang cause (who holds whom):");
         }
 
         return lines;

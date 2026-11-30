@@ -7,7 +7,8 @@ namespace VitaSharp.Desktop;
 
 /// <summary>
 /// Hang/stall watchdog (always on; one check per second, nothing logged while frames keep coming): when no frame is
-/// presented for <see cref="StallSeconds"/> or the GPU worker stops completing submitted commands, it logs the guest
+/// presented for <see cref="StallSeconds"/> or the GPU worker stops completing submitted commands, it logs the cause in
+/// a line (<see cref="Core.Kernel.HangCause"/>: deadlock, impasse, every thread waiting, or who runs), the guest
 /// threads (status, wait object, backtrace, recent HLE calls in debug mode), held mutexes with waiters, the GPU queue
 /// (submitted/completed, the command being executed) and the renderer state. Repeated at 30 s and 120 s of the same stall.
 /// Debug mode also logs a periodic PERF line and the warning/HLE-error summaries from here.
@@ -162,6 +163,19 @@ public sealed class Watchdog : IDisposable
     public static string DescribeState(Emulator emu, VulkanRenderer? renderer, int hleCalls = 6)
     {
         var sb = new StringBuilder();
+        // the cause in a line first: who holds whom (Core.Kernel.HangCause)
+        try
+        {
+            foreach (string line in Core.Kernel.HangCause.Lines(emu))
+            {
+                sb.AppendLine(line);
+            }
+        }
+        catch (Exception e)
+        {
+            sb.AppendLine($"{Core.Kernel.HangCause.Prefix}(thread list changed while reading: {e.Message})");
+        }
+
         sb.AppendLine($"guest frame {Core.Hle.Modules.Display.FramesPresented}; GPU queue: submitted {emu.Gpu.Submitted}, completed {emu.Gpu.Completed}, executing {emu.Gpu.Executing?.GetType().Name ?? "nothing"}");
         if (renderer != null)
         {

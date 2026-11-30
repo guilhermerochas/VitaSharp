@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=747fcd501af726251890bece8716f4861a6d687a2e9b3e49e5a10063f3f3427b -->
+<!-- pair: development.pt-BR.md sha256=00345141fa50663745104094057e7e24f06dcaf173ac1cf3bee3ce5b46e5e128 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -24,6 +24,7 @@ dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # quick 
 build/coverage.ps1                                              # test coverage report (HTML + summary; also .sh)
 build/test-shards.ps1                                           # the same suite as 2 parallel processes (also .sh; -Shards N)
 build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <out>         # the test game headless: fails on a FAIL (also .sh)
+build/testgame-compare.ps1 <results.txt> <recording>          # a test game run against a real PS Vita's results (also .sh; -Record)
 ```
 
 The command line also has `install`, `install-firmware`, `boot-shell`, `test <scenario>` (automatic scenarios in
@@ -109,7 +110,10 @@ Shell scripts follow the Google Shell Style Guide and must pass ShellCheck (CI j
   first session's first draw finds them ready. A draw whose texture or surface format differs from the prediction but
   translates to the same shader uses the same module. The colour surfaces the game initialises and the scenes it
   begins are remembered, and the programs that depend on the surface (programmable blending, native-colour or integer
-  outputs) are also built for each of them, with their fetch-pass and integer-view pipelines. The session's
+  outputs) are also built for each of them, with their fetch-pass and integer-view pipelines. This work runs after
+  the shaders and pipelines of submitted draws, the most recently created program first (a game draws a program soon
+  after creating it); a draw that needs a predicted shader no worker started yet moves it ahead of the rest, and the
+  shader pack also keeps the shader under the draw's own hints, so the next session finds it. The session's
   `[shadercache] session` line ends with what was queued and used ("at program load: ..."); `replay-gpu
   --compile-on-program-load=on` announces the dump's programs before its first command. Nothing extra to install,
   every OS.
@@ -138,7 +142,7 @@ What `dotnet test tests/VitaSharp.Tests` needs per system; a test whose requirem
 | shaderc (renderer and shader-compile tests; the renderer needs it too) | from the Silk.NET.Shaderc.Native package | from the package (found under `runtimes/linux-x64` also where Silk.NET's search misses it, as on Ubuntu); when that copy does not load: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; loaded as `libshaderc.so.1`) | from the package, else Homebrew's `brew install shaderc` |
 | A desktop window (game overlay tests) | always | an X11 or Wayland display; headless: `xvfb-run dotnet test tests/VitaSharp.Tests` (`sudo apt install xvfb`) | skipped: AppKit creates windows only on the main thread, and the tests run on worker threads |
 | OCR (`screen-text`, `ScreenTextTests`, the F8 report's screen text) | the system's Windows.Media.Ocr (Windows 10/11, through Windows PowerShell 5.1) with an OCR language installed (Settings > Time & language > Language; Japanese for Japanese menus) | `sudo apt install tesseract-ocr` (`tesseract-ocr-jpn` for Japanese) | `brew install tesseract` (`tesseract-lang` for Japanese) |
-| FFmpeg (video and audio decode tests) | downloaded by the first build | downloaded by the first build | the system's: `brew install ffmpeg` |
+| FFmpeg (video and audio decode tests, the test game's `video` checks) | downloaded by the first build | downloaded by the first build | the system's: `brew install ffmpeg` |
 
 - Any system: `VK_DRIVER_FILES` (or `VK_ICD_FILENAMES`) set to the ICD manifest of a downloaded SwiftShader or Mesa
   build is used instead.

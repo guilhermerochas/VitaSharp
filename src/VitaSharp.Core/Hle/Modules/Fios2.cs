@@ -350,13 +350,15 @@ public sealed partial class Fios2 : HleModule
     long sceFiosDateFromSceDateTime(uint dt)
     {
         if (dt == 0) return 0;
-        try
+        // components that name no date give 0 (the check of DateTime's constructor, without its exception)
+        if (!Rtc.TryCreateDate(GuestMemory.Read<ushort>(dt), GuestMemory.Read<ushort>(dt + 2), GuestMemory.Read<ushort>(dt + 4),
+                GuestMemory.Read<ushort>(dt + 6), GuestMemory.Read<ushort>(dt + 8), GuestMemory.Read<ushort>(dt + 10),
+                GuestMemory.R32(dt + 12) * 10L, DateTimeKind.Utc, out DateTime date))
         {
-            var d = new DateTime(GuestMemory.Read<ushort>(dt), GuestMemory.Read<ushort>(dt + 2), GuestMemory.Read<ushort>(dt + 4),
-                GuestMemory.Read<ushort>(dt + 6), GuestMemory.Read<ushort>(dt + 8), GuestMemory.Read<ushort>(dt + 10), DateTimeKind.Utc).AddTicks(GuestMemory.R32(dt + 12) * 10L);
-            return DateOf(d);
+            return 0;
         }
-        catch (ArgumentOutOfRangeException) { return 0; }
+
+        return DateOf(date);
     }
 
     // ------------------------------------------------------------------ paths

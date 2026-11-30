@@ -1,0 +1,288 @@
+using VitaSharp.Core.Capture;
+using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Kernel;
+using VitaSharp.Core.Memory;
+using static VitaSharp.Tests.HleHarness;
+using Mutex = VitaSharp.Core.Kernel.Mutex;
+using Semaphore = VitaSharp.Core.Kernel.Semaphore;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// The hang cause in a line (<see cref="HangCause"/>, at the top of the watchdog's and the Android session's STALL dump
+/// and in the F8 capture's threads files, context.txt "hang:" and report.txt "Hang cause"): a deadlock of owned objects,
+/// a probable impasse of event flags that each thread signalled last for the other (Metal Gear Solid HD's main and End
+/// Frame threads), every thread waiting with no timeout (grouped by the waited object), or the threads that run. The
+/// waits are reached in a forced order (each thread is seen waiting before the next step), never by the host's clock.
+/// </summary>
+[Collection("guest")]
+public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
+{
+    private readonly HleHarness _h = new(fixture, "hang-cause");
+
+    private ThreadMgr Tm => _h.Module<ThreadMgr>();
+
+    public void Dispose() => _h.Dispose();
+
+    private static string N(GuestThread thread) => WaitGraph.Named(thread);
+
+    private static void UntilWaiting<T>(GuestRun run, string what)
+        => Until(() => run.Thread.Status == ThreadStatus.Waiting && run.Thread.CurrentWaitSync is T, what);
+
+    /// <summary>Two threads that each hold the mutex the other waits for: a deadlock, named in the first line.</summary>
+    [Fact]
+    public void TwoThreadsHoldingEachOthersMutexAreADeadlock()
+    {
+        using var clock = ControlledGuestClock.Stop();
+        _h.OnGuest(main =>
+        {
+            const uint LimitUs = 1_000_000;
+            int first = Call(Tm, "sceKernelCreateMutex", "hc-first", 0u, 0, 0u);
+            int second = Call(Tm, "sceKernelCreateMutex", "hc-second", 0u, 0, 0u);
+            using var bothHold = new CountdownEvent(2);
+            GuestRun a = _h.Start(_ =>
+            {
+                Assert.Equal(0, Call(Tm, "sceKernelLockMutex", first, 1, new Ptr<uint>(0)));
+                bothHold.Signal();
+                bothHold.Wait();
+                Call(Tm, "sceKernelLockMutex", second, 1, new Ptr<uint>(_h.Word(LimitUs)));
+                Call(Tm, "sceKernelUnlockMutex", first, 1);
+            }, "hc-a");
+            GuestRun b = _h.Start(_ =>
+            {
+                Assert.Equal(0, Call(Tm, "sceKernelLockMutex", second, 1, new Ptr<uint>(0)));
+                bothHold.Signal();
+                bothHold.Wait();
+                Call(Tm, "sceKernelLockMutex", first, 1, new Ptr<uint>(_h.Word(LimitUs)));
+                Call(Tm, "sceKernelUnlockMutex", second, 1);
+            }, "hc-b");
+            UntilWaiting<Mutex>(a, "a's mutex wait");
+            UntilWaiting<Mutex>(b, "b's mutex wait");
+
+            List<string> lines = HangCause.Analyze(_h.Emu.Kernel.Threads.ToArray());
+            Assert.StartsWith("DEADLOCK: each thread holds what the next one waits for: ", lines[0]);
+            // each hop cites the mutex's last operation: the waiter's own wait on the mutex the other one holds
+            string hopA = $"{N(a.Thread)} waits mutex 'hc-second' held by {N(b.Thread)} [last op: ";
+            string lastOpA = $"0x{a.Thread.Uid:X} waits (held by 0x{b.Thread.Uid:X})]";
+            string hopB = $"{N(b.Thread)} waits mutex 'hc-first' held by {N(a.Thread)} [last op: ";
+            string lastOpB = $"0x{b.Thread.Uid:X} waits (held by 0x{a.Thread.Uid:X})]";
+            Assert.Contains(hopA, lines[0], StringComparison.Ordinal);
+            Assert.Contains(hopB, lines[0], StringComparison.Ordinal);
+            Assert.Contains(lastOpA, lines[0], StringComparison.Ordinal);
+            Assert.Contains(lastOpB, lines[0], StringComparison.Ordinal);
+            Assert.True(lines[0].EndsWith($" (back to {N(a.Thread)})", StringComparison.Ordinal) || lines[0].EndsWith($" (back to {N(b.Thread)})", StringComparison.Ordinal), lines[0]);
+            // the system's lines start with the prefix the F8 report finds in the log
+            Assert.StartsWith(HangCause.Prefix + "DEADLOCK", HangCause.Lines(_h.Emu)[0]);
+
+            clock.Advance(LimitUs + 1);
+            _h.Join(a);
+            _h.Join(b);
+        });
+    }
+
+    /// <summary>
+    /// Each thread waits with no timeout for an event flag bit that only the other one would set, and the other one
+    /// is the flag's last signaller: no owner links them (an event flag has none), so the wait graph alone showed two
+    /// unrelated waits. The verdict follows the last signallers around the cycle. The same pair with a timeout on one
+    /// side is no impasse (that wait ends by itself).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EventFlagsThatEachThreadSignalledLastForTheOtherAreAProbableImpasse(bool oneTimed)
+    {
+        using var clock = ControlledGuestClock.Stop();
+        _h.OnGuest(main =>
+        {
+            const uint LimitUs = 1_000_000;
+            int frameDone = Call(Tm, "sceKernelCreateEventFlag", "hc-frame-done", 0u, 0u, 0u);
+            int frameStart = Call(Tm, "sceKernelCreateEventFlag", "hc-frame-start", 0u, 0u, 0u);
+            using var mainSet = new ManualResetEventSlim();
+            // 'end frame' sets frame-done bit 0x1 (it is that flag's last signaller), then waits frame-start bit 0x2
+            GuestRun endFrame = _h.Start(_ =>
+            {
+                Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", frameDone, 0x1u));
+                mainSet.Wait();
+                Call(Tm, "sceKernelWaitEventFlag", frameStart, 0x2u, EventFlag.WaitAnd, new Ptr<uint>(0), new Ptr<uint>(oneTimed ? _h.Word(LimitUs) : 0));
+            }, "hc-end-frame");
+            // 'game' sets frame-start bit 0x1 (its last signaller), then waits frame-done bit 0x2
+            GuestRun game = _h.Start(_ =>
+            {
+                Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", frameStart, 0x1u));
+                mainSet.Set();
+                Call(Tm, "sceKernelWaitEventFlag", frameDone, 0x2u, EventFlag.WaitAnd, new Ptr<uint>(0), new Ptr<uint>(0));
+            }, "hc-game");
+            UntilWaiting<EventFlag>(endFrame, "end frame's flag wait");
+            UntilWaiting<EventFlag>(game, "the game's flag wait");
+
+            // the wait graph alone sees two unrelated waits (an event flag has no owner): no cycle there
+            Assert.DoesNotContain(WaitGraph.Lines(_h.Emu.Kernel.Threads), l => l.Contains("DEADLOCK", StringComparison.Ordinal));
+            List<string> lines = HangCause.Analyze(_h.Emu.Kernel.Threads.ToArray());
+            if (oneTimed)
+            {
+                Assert.DoesNotContain("impasse", lines[0], StringComparison.Ordinal);
+                Assert.Contains($"{N(main)} (Running", lines[0], StringComparison.Ordinal);
+                clock.Advance(LimitUs + 1);
+            }
+            else
+            {
+                Assert.StartsWith("probable impasse: each thread waits with no timeout for an object the next one signalled last, and that one waits too: ", lines[0]);
+                Assert.Contains($"{N(game.Thread)} waits eventflag hc-frame-done, last signalled by {N(endFrame.Thread)} (no timeout)", lines[0], StringComparison.Ordinal);
+                Assert.Contains($"{N(endFrame.Thread)} waits eventflag hc-frame-start, last signalled by {N(game.Thread)} (no timeout)", lines[0], StringComparison.Ordinal);
+                Assert.Contains(" (back to ", lines[0], StringComparison.Ordinal);
+                // each hop cites the flag's last operation: the waiter's own wait for the bit the other one never set
+                Assert.Contains("(no timeout) [last op: ", lines[0], StringComparison.Ordinal);
+                Assert.Contains($"0x{game.Thread.Uid:X} waits 0x2 AND (pattern 0x1)]", lines[0], StringComparison.Ordinal);
+                Assert.Contains($"0x{endFrame.Thread.Uid:X} waits 0x2 AND (pattern 0x1)]", lines[0], StringComparison.Ordinal);
+                Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", frameStart, 0x2u));
+            }
+
+            Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", frameDone, 0x2u));
+            _h.Join(endFrame);
+            _h.Join(game);
+        });
+    }
+
+    /// <summary>Every thread waits with no timeout and nothing links them: the line says no guest thread runs, and
+    /// each waited object follows once with all its waiters, its count and its last signaller (one that signalled it
+    /// last itself is marked).</summary>
+    [Fact]
+    public void EveryThreadWaitingWithNoTimeoutListsTheWaitedObjectsOnce()
+    {
+        _h.OnGuest(main =>
+        {
+            int sema = Call(Tm, "sceKernelCreateSema", "hc-sema", 0u, 0, 2, 0u);
+            int flag = Call(Tm, "sceKernelCreateEventFlag", "hc-flag", EventFlag.AttrMulti, 0u, 0u);
+            GuestRun first = _h.Start(_ => Assert.Equal(0, Call(Tm, "sceKernelWaitSema", sema, 1, new Ptr<uint>(0))), "hc-first-waiter");
+            GuestRun second = _h.Start(_ => Assert.Equal(0, Call(Tm, "sceKernelWaitSema", sema, 1, new Ptr<uint>(0))), "hc-second-waiter");
+            GuestRun self = _h.Start(_ =>
+            {
+                Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", flag, 0x1u));
+                Assert.Equal(0, Call(Tm, "sceKernelWaitEventFlag", flag, 0x2u, EventFlag.WaitAnd, new Ptr<uint>(0), new Ptr<uint>(0)));
+            }, "hc-self");
+            UntilWaiting<Semaphore>(first, "the first sema wait");
+            UntilWaiting<Semaphore>(second, "the second sema wait");
+            UntilWaiting<EventFlag>(self, "the flag wait");
+
+            List<string> lines = HangCause.Analyze([first.Thread, second.Thread, self.Thread]);
+            Assert.Equal("every guest thread waits with no timeout (3): none runs until a host event (vblank, an I/O or audio completion, a callback) or another process signals one", lines[0]);
+            string semaLine = Assert.Single(lines, l => l.StartsWith("sema 'hc-sema'", StringComparison.Ordinal));
+            Assert.Contains("count 0, never signalled by a thread", semaLine, StringComparison.Ordinal);
+            Assert.EndsWith($": waited by {N(first.Thread)} (no timeout), {N(second.Thread)} (no timeout)", semaLine);
+            string flagLine = Assert.Single(lines, l => l.StartsWith("eventflag hc-flag", StringComparison.Ordinal));
+            Assert.EndsWith($": waited by {N(self.Thread)} (no timeout) (it signalled it last itself)", flagLine);
+            Assert.Equal(3, lines.Count);
+
+            Assert.Equal(0, Call(Tm, "sceKernelSignalSema", sema, 2));
+            Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", flag, 0x2u));
+            _h.Join(first);
+            _h.Join(second);
+            _h.Join(self);
+        });
+    }
+
+    /// <summary>A thread that waits with a timeout is counted: it wakes by itself, so the line does not say "no
+    /// timeout"; with a thread that runs, the verdict is no wait at all but the running thread; a thread in a delay is a
+    /// sleeper with a deadline armed, not a busy thread.</summary>
+    [Fact]
+    public void ATimedWaitAndARunningThreadAreToldApart()
+    {
+        using var clock = ControlledGuestClock.Stop();
+        _h.OnGuest(main =>
+        {
+            const uint LimitUs = 500_000;
+            int sema = Call(Tm, "sceKernelCreateSema", "hc-timed", 0u, 0, 1, 0u);
+            GuestRun timed = _h.Start(_ => Call(Tm, "sceKernelWaitSema", sema, 1, new Ptr<uint>(_h.Word(LimitUs))), "hc-timed-waiter");
+            UntilWaiting<Semaphore>(timed, "the timed wait");
+
+            List<string> waiting = HangCause.Analyze([timed.Thread]);
+            Assert.Equal("every guest thread waits (1, 1 with a timeout: those wake by themselves and, with no progress, wait again)", waiting[0]);
+            Assert.EndsWith($": waited by {N(timed.Thread)} (timeout {LimitUs} us)", waiting[1]);
+
+            List<string> running = HangCause.Analyze([main, timed.Thread]);
+            Assert.StartsWith($"no guest wait holds it: 1 of 2 threads run: {N(main)} (Running", running[0]);
+
+            // a thread in sceKernelDelayThread stays Running but has a deadline armed: a sleeper, not a busy thread
+            GuestRun sleeper = _h.Start(_ => Call(Tm, "sceKernelDelayThread", LimitUs), "hc-sleeper");
+            Until(() => sleeper.Thread.WaitLimitUs == LimitUs, "the delay");
+            List<string> sleeping = HangCause.Analyze([timed.Thread, sleeper.Thread]);
+            Assert.Equal("every guest thread waits or sleeps (2, 1 waits with a timeout, 1 in a delay: those wake by themselves and, with no progress, wait again)", sleeping[0]);
+            Assert.StartsWith($"{N(sleeper.Thread)} sleeps {LimitUs} us (", sleeping[^1]);
+
+            clock.Advance(LimitUs + 1);
+            _h.Join(timed);
+            _h.Join(sleeper);
+            Assert.Equal(-1, timed.Thread.WaitLimitUs);
+            Assert.Equal(-1, sleeper.Thread.WaitLimitUs);
+        });
+    }
+
+    /// <summary>A wait with a deadline armed, on an event flag whose last operation set a bit the waiter does not wait
+    /// for: the verdict line itself names the object and that operation, so the line says why the timed loop never
+    /// ends.</summary>
+    [Fact]
+    public void ATimedWaitsVerdictCitesTheLastOperationOfItsObject()
+    {
+        using var clock = ControlledGuestClock.Stop();
+        _h.OnGuest(main =>
+        {
+            const uint LimitUs = 500_000;
+            int flag = Call(Tm, "sceKernelCreateEventFlag", "hc-timed-flag", EventFlag.AttrMulti, 0u, 0u);
+            GuestRun timed = _h.Start(_ => Call(Tm, "sceKernelWaitEventFlag", flag, 0x2u, EventFlag.WaitAnd, new Ptr<uint>(0), new Ptr<uint>(_h.Word(LimitUs))), "hc-timed-flag-waiter");
+            UntilWaiting<EventFlag>(timed, "the timed flag wait");
+            Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", flag, 0x1u));
+
+            List<string> lines = HangCause.Analyze([timed.Thread]);
+            Assert.StartsWith("every guest thread waits (1, 1 with a timeout: those wake by themselves and, with no progress, wait again); eventflag hc-timed-flag", lines[0]);
+            Assert.Contains("[last op: ", lines[0], StringComparison.Ordinal);
+            Assert.EndsWith($"set 0x1 by 0x{main.Uid:X} (0x0 -> 0x1, woke 0)]", lines[0]);
+
+            clock.Advance(LimitUs + 1);
+            _h.Join(timed);
+        });
+    }
+
+    /// <summary>report.txt's "Hang cause": the verdict at the stop (context.txt "hang:") and the last stall dump's
+    /// "hang cause:" line of the log with its indented details.</summary>
+    [Fact]
+    public void TheReportShowsTheVerdictAtTheStopAndTheLastStallOfTheLog()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "vitasharp-hangcause-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllLines(Path.Combine(dir, "log.txt"),
+            [
+                "[12:00:00.000] WARN  [watchdog] STALL: no frame presented for 5 s (frame 10)",
+                "hang cause: every guest thread waits with no timeout (2): old",
+                "  sema 'old': waited by 'x' 0x1 (no timeout)",
+                "guest frame 10; GPU queue: submitted 1, completed 1, executing nothing",
+                "[12:00:25.000] WARN  [watchdog] STALL: no frame presented for 30 s (frame 10)",
+                "hang cause: probable impasse: 'a' 0x2 waits eventflag f; 'b' 0x3 waits eventflag g (back to 'a' 0x2)",
+                "  host: the GPU worker is executing nothing, 1 commands pending",
+                "guest frame 10; GPU queue: submitted 2, completed 1, executing nothing",
+            ]);
+            List<string> context =
+            [
+                "screen: BUSY",
+                CaptureContext.HangPrefix + "every guest thread waits with no timeout (2): none runs",
+                CaptureContext.HangPrefix + "  sema 'old': waited by 'x' 0x1 (no timeout)",
+            ];
+
+            List<string> section = CaptureAnalyzer.HangCauseSection(dir, context);
+            Assert.Equal(
+            [
+                "Hang cause (who holds whom):",
+                "  at the stop: every guest thread waits with no timeout (2): none runs",
+                "    sema 'old': waited by 'x' 0x1 (no timeout)",
+                "  the last stall in the log (log.txt): probable impasse: 'a' 0x2 waits eventflag f; 'b' 0x3 waits eventflag g (back to 'a' 0x2)",
+                "    host: the GPU worker is executing nothing, 1 commands pending",
+            ], section);
+            Assert.Empty(CaptureAnalyzer.HangCauseSection(Path.Combine(dir, "missing"), ["screen: BUSY"]));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+}

@@ -683,6 +683,12 @@ public sealed unsafe class VkCore : IDisposable
             ApplyPortabilityLimits(hasPortability, ref feats);
         }
 
+        TriangleFansAsLists = TriangleFanIndices.DrawAsLists(portability, !portability || hasPortability.TriangleFans);
+        if (TriangleFansAsLists)
+        {
+            Log.Info("Vulkan triangle fans: drawn as triangle lists (index rewrite on upload)");
+        }
+
         var exts = new List<string>();
         if (present)
         {
@@ -811,10 +817,13 @@ public sealed unsafe class VkCore : IDisposable
     /// Killzone fix that introduced it (3dee370) needed affine depth, which the near clip keeps.</summary>
     public bool DepthClamp;
 
-    /// <summary>True on a portability-subset implementation (MoltenVK) that reports no triangle fan support. GXM fan
-    /// draws are still issued as fans (MoltenVK converts them internally for most draws); a fan-to-list index rewrite
-    /// can key off this flag.</summary>
+    /// <summary>True on a portability-subset implementation (MoltenVK) that reports no triangle fan support.</summary>
     public bool TriangleFansUnsupported;
+
+    /// <summary>GXM triangle fans are drawn as triangle lists on this device (<see cref="TriangleFanIndices"/>): it
+    /// has no fan support, or it is a portability-subset layer whose fans are an emulation of its own (MoltenVK's
+    /// compute-pass index rewrite drew nothing on the macOS CI runner).</summary>
+    public bool TriangleFansAsLists;
 
     /// <summary>
     /// MoltenVK reports what Metal cannot do through VkPhysicalDevicePortabilitySubsetFeaturesKHR. The renderer's
@@ -822,7 +831,8 @@ public sealed unsafe class VkCore : IDisposable
     ///  - samplerMipLodBias: Metal samplers have no LOD bias; the bias limit is forced to 0, so the existing clamp of
     ///    the GXM sampler bias yields 0 (textures may look slightly blurrier/sharper than on hardware);
     ///  - pointPolygons: GXM point fill mode would be invalid; polygon modes fall back to fill;
-    ///  - triangleFans, separateStencilMaskRef, constantAlphaColorBlendFactors: logged (no fallback yet).
+    ///  - triangleFans: GXM fans are drawn as lists (TriangleFansAsLists, also when the layer reports them emulated);
+    ///  - separateStencilMaskRef, constantAlphaColorBlendFactors: logged (no fallback yet).
     /// Geometry/tessellation shaders and 64-bit floats are not used by the renderer.
     /// </summary>
     private void ApplyPortabilityLimits(in PhysicalDevicePortabilitySubsetFeaturesKHR physicalDevicePortabilitySubsetFeaturesKHR, ref PhysicalDeviceFeatures feats)
@@ -996,11 +1006,15 @@ public sealed unsafe class VkCore : IDisposable
         Vk.InvalidateMappedMemoryRanges(Device, 1, in range);
     }
 
-    private bool TryFindMemoryType(uint typeBits, MemoryPropertyFlags flags, out uint type)
+    private bool TryFindMemoryType(uint typeBits, MemoryPropertyFlags flags, out uint type) =>
+        TryFindMemoryType(MemoryProperties, typeBits, flags, out type);
+
+    /// <summary>The first memory type of <paramref name="typeBits"/> with all of <paramref name="flags"/>.</summary>
+    internal static bool TryFindMemoryType(in PhysicalDeviceMemoryProperties properties, uint typeBits, MemoryPropertyFlags flags, out uint type)
     {
-        for (int i = 0; i < MemoryProperties.MemoryTypeCount; i++)
+        for (int i = 0; i < properties.MemoryTypeCount; i++)
         {
-            if ((typeBits & (1u << i)) != 0 && (MemoryProperties.MemoryTypes[i].PropertyFlags & flags) == flags)
+            if ((typeBits & (1u << i)) != 0 && (properties.MemoryTypes[i].PropertyFlags & flags) == flags)
             {
                 type = (uint)i;
                 return true;
@@ -1009,6 +1023,25 @@ public sealed unsafe class VkCore : IDisposable
 
         type = 0;
         return false;
+    }
+
+    /// <summary>
+    /// The memory type of a host buffer the CPU writes: cached and coherent when the device has it, else coherent. A
+    /// device without the cached coherent type (common on mobile and some desktop drivers) takes the second choice
+    /// directly: the first lookup failing used to throw and catch an exception on every host buffer created.
+    /// </summary>
+    internal static uint HostBufferMemoryType(in PhysicalDeviceMemoryProperties properties, uint typeBits)
+    {
+        const MemoryPropertyFlags Visible = MemoryPropertyFlags.HostVisibleBit;
+        const MemoryPropertyFlags Coherent = MemoryPropertyFlags.HostCoherentBit;
+        const MemoryPropertyFlags Cached = MemoryPropertyFlags.HostCachedBit;
+        if (TryFindMemoryType(properties, typeBits, Visible | Coherent | Cached, out uint type)
+            || TryFindMemoryType(properties, typeBits, Visible | Coherent, out type))
+        {
+            return type;
+        }
+
+        throw new InvalidOperationException($"No memory type for {Visible | Coherent}");
     }
 
     /// <param name="reclaim">On out-of-memory the renderer may free memory and the allocation is retried (the
@@ -1020,15 +1053,7 @@ public sealed unsafe class VkCore : IDisposable
         try
         {
             Vk.GetBufferMemoryRequirements(Device, buf, out MemoryRequirements req);
-            uint type;
-            try
-            {
-                type = FindMemoryType(req.MemoryTypeBits, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit | MemoryPropertyFlags.HostCachedBit);
-            }
-            catch
-            {
-                type = FindMemoryType(req.MemoryTypeBits, MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
-            }
+            uint type = HostBufferMemoryType(MemoryProperties, req.MemoryTypeBits);
             DeviceMemory mem = AllocateMemory(req.Size, type, category, "vkAllocateMemory(host buffer)", reclaim);
             Vk.BindBufferMemory(Device, buf, mem, 0);
             void* p;

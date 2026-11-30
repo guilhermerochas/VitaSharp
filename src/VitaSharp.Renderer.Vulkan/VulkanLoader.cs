@@ -76,7 +76,12 @@ public static class VulkanLoader
                 Log.Info($"Vulkan loader: {path}");
                 return vk;
             }
-            catch (Exception) { }
+            catch (Exception e)
+            {
+                // the next candidate is tried; why this one failed goes to the log and, if none loads, to the error
+                Log.Warn($"Vulkan loader {path} failed: {e.GetType().Name} {e.Message}");
+                first ??= e;
+            }
         }
         throw new DllNotFoundException("No Vulkan loader found. " + InstallHint() + $" ({first?.Message})", first);
     }

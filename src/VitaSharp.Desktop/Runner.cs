@@ -557,11 +557,8 @@ public static class Runner
                 st = Loc.Format("GameSavingRecordingPct", pct);
             }
 
-            try
-            {
-                window.Title = st != null ? $"VitaSharp | {rec}{st}" : $"VitaSharp | {rec}{emu.TitleId} {emu.Title} | {rate} | {renderer?.DeviceName}";
-            }
-            catch { }
+            HostGuard.Run("window-title", "Window: the title could not be set",
+                () => window.Title = st != null ? $"VitaSharp | {rec}{st}" : $"VitaSharp | {rec}{emu.TitleId} {emu.Title} | {rate} | {renderer?.DeviceName}");
         }
         // errors stay longer than the short confirmations (a refused save state was gone before it could be read)
         void ShowStatus(string s, int ms)

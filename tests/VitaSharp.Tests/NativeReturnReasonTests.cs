@@ -98,6 +98,87 @@ public sealed unsafe class NativeReturnReasonTests(GuestMemoryFixture fixture)
         }
     }
 
+    /// <summary>
+    /// A timed native entry (one in <c>NativeTimingSample</c>) clears <see cref="CpuCore.TimingNative"/> when it ends,
+    /// also when the turn then leaves <see cref="CpuCore.Run"/> by an exception of the HLE call that followed it (a
+    /// thread exit): the exception keeps its type, and the next HLE call made outside a timed entry reads no clock.
+    /// (the try/finally of the timed entry; moving it out of the dispatch loop must keep this).
+    /// </summary>
+    [Fact]
+    public void TimedNativeEntryClearsItsFlagWhenTheTurnThrows()
+    {
+        if (!NativeX64Compiler.Instance.IsSupported)
+        {
+            return; // the dispatcher runs native code only on an x64 host here
+        }
+
+        uint code = fixture.Memory.Alloc(0x10, "timed entry throw");
+        GuestMemory.W32(code + 0x00, 0xEF000001); // loop: svc #1
+        GuestMemory.W32(code + 0x04, 0xEAFFFFFD); //       b loop
+        long oldRate = CpuCore.InstructionsPerSecond;
+        long oldHot = NativeX64Compiler.Instance.HotInstructions;
+        string oldMode = Jit.Mode;
+        bool oldTurbo = GuestClock.Turbo;
+        CpuCore.InstructionsPerSecond = CpuCore.DefaultClockHz;
+        NativeX64Compiler.Instance.HotInstructions = 1;
+        GuestClock.Turbo = true;
+        using JitTestState.Scope jitOn = JitTestState.Enable();
+        try
+        {
+            Assert.True(Jit.Select("native"));
+            using var core = new CpuCore(new BlockCache());
+            var handler = new ThrowingHandler { LeaveAt = 300 };
+            core.SvcHandler = handler;
+            CpuState* s = core.State;
+            s->R[15] = code;
+            s->Thumb = 0;
+            Assert.Equal(ExitReason.Svc, core.Run()); // warm-up: the loop's blocks get hot and compiled
+            Assert.True(Jit.WaitIdle(TimeSpan.FromSeconds(60)));
+
+            core.NativeEntries = 0;
+            core.NativeTicks = 0;
+            handler.Calls = 0;
+            handler.LeaveAt = 0;
+            handler.ThrowAt = 200; // every SVC returns from native code: 200 entries, a dozen of them timed
+            s->R[15] = code;
+            Assert.Throws<TurnExit>(() => core.Run());
+            Assert.True(core.NativeEntries >= 100, $"native entries {core.NativeEntries}");
+            Assert.True(core.NativeTicks > 0, "no timed native entry ran");
+            Assert.False(core.TimingNative);
+        }
+        finally
+        {
+            CpuCore.InstructionsPerSecond = oldRate;
+            NativeX64Compiler.Instance.HotInstructions = oldHot;
+            GuestClock.Turbo = oldTurbo;
+            Jit.Select(oldMode);
+        }
+    }
+
+    private sealed class TurnExit : Exception;
+
+    /// <summary>Handles SVC #1: leaves it to the dispatcher at call <see cref="LeaveAt"/>, throws at call
+    /// <see cref="ThrowAt"/> (as a thread exit leaves an HLE call), else returns to the guest.</summary>
+    private sealed class ThrowingHandler : CpuCore.ISvcHandler
+    {
+        public int Calls;
+        public int LeaveAt;
+        public int ThrowAt;
+
+        public bool TryHandleSvc(CpuState* s)
+        {
+            Calls++;
+            if (Calls == ThrowAt)
+            {
+                throw new TurnExit();
+            }
+
+            return Calls != LeaveAt;
+        }
+
+        public bool TryHandleSvcNative(CpuState* s) => TryHandleSvc(s);
+    }
+
     /// <summary>Handles SVC #1 (it waits until the host clock moves, like a blocking HLE wait) and leaves the rest to
     /// the dispatcher.</summary>
     private sealed class WaitingHandler : CpuCore.ISvcHandler

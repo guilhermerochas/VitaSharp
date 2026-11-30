@@ -498,6 +498,39 @@ public sealed unsafe partial class VulkanRenderer
         pack.Add(ShaderPackKey(programHash, hintKey, mask, word, CompilerLevel), buf);
     }
 
+    /// <summary>Stores the pack record of (<paramref name="programHash"/>, <paramref name="fromHintKey"/>) under
+    /// <paramref name="toHintKey"/> as well (same SPIR-V and option record): a draw served the module of hints that
+    /// translate to the same shader (<see cref="TryProgramLoadModule"/>). Nothing when the source is not stored under the
+    /// current options or the target already is.</summary>
+    private void CopyPackedShader(ulong programHash, ulong fromHintKey, ulong toHintKey)
+    {
+        BlobPack? pack = _shaderPack;
+        if (pack == null || pack.IsReadOnly || CurrentShaderKey(pack, programHash, fromHintKey, out ShaderPackOptions options) is not { } fromKey)
+        {
+            return;
+        }
+
+        lock (_packOptionsLock)
+        {
+            if (PackOptions(pack, programHash, toHintKey) is not null)
+            {
+                return;
+            }
+
+            byte[]? record = pack.TryRead(fromKey);
+            if (record == null)
+            {
+                return;
+            }
+
+            Span<byte> optionRecord = stackalloc byte[OptionRecordSize];
+            options.Write(optionRecord);
+            pack.Replace(ShaderOptionRecordKey(programHash, toHintKey), optionRecord);
+            _packOptions[(programHash, toHintKey)] = options;
+            pack.Add(ShaderPackKey(programHash, toHintKey, options.Mask, ShaderGenerator.OptionWord(_generatorOptions), CompilerLevel), record);
+        }
+    }
+
     /// <summary>Module + metadata from the shader pack, or null (not stored, corrupted, or no pack).</summary>
     private ModuleEntry? LoadPackedShader(ulong programHash, ulong hintKey, bool vertex)
     {
@@ -636,7 +669,7 @@ public sealed unsafe partial class VulkanRenderer
         }
         var vs = new VsEntry { Module = vsM.Module, Gen = vsM.Gen, ProgramHash = r.VsHash, HintKey = r.VsHint };
         BuildVertexInput(r.Attributes, r.Streams, vsM.Gen, vs);
-        var topology = (PrimitiveTopology)r.Topology;
+        PrimitiveTopology topology = DeviceTopology((PrimitiveTopology)r.Topology);
         var key = new PipelineKey(vs.Module.Handle, fsM.Module.Handle, vs.LayoutHash, (Format)r.AttachFormat, r.HasColor, r.Blend,
             r.ColorFunc, r.AlphaFunc, r.ColorSrc, r.ColorDst, r.AlphaSrc, r.AlphaDst, r.Mask, TopologyClass(topology), (PolygonMode)r.Polygon,
             r.Samples == 0 ? SampleCountFlags.Count1Bit : (SampleCountFlags)r.Samples, TileWord1: r.TileWord1, InputPass: r.InputPass);
@@ -851,7 +884,7 @@ public sealed unsafe partial class VulkanRenderer
 
         VertexInputBindingDescription[] bindings = MemoryMarshal.Cast<byte, VertexInputBindingDescription>(r.Slice(LegacyRecordHead, nb * 12)).ToArray();
         VertexInputAttributeDescription[] attrs = MemoryMarshal.Cast<byte, VertexInputAttributeDescription>(r.Slice(LegacyRecordHead + nb * 12, na * 16)).ToArray();
-        var topology = (PrimitiveTopology)r[45];
+        PrimitiveTopology topology = DeviceTopology((PrimitiveTopology)r[45]);
         var key = new PipelineKey(vs.Module.Handle, fs.Module.Handle, LayoutHash(bindings, attrs), (Format)BinaryPrimitives.ReadInt32LittleEndian(r[32..]),
             r[36] != 0, r[37] != 0, r[38], r[39], r[40], r[41], r[42], r[43], r[44], TopologyClass(topology), (PolygonMode)r[46],
             r[51] == 0 ? SampleCountFlags.Count1Bit : (SampleCountFlags)r[51]);
@@ -1085,18 +1118,6 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
-    /// <summary>A draw needs a shader the rebuild has queued but not started: move it ahead of the rest.</summary>
-    private void PromoteRebuildJob(ulong programHash, ulong hintKey)
-    {
-        if (!_rebuildActive || !_inflight.TryGetValue((programHash, hintKey), out ShaderJob? job) || !job.TryPromote())
-        {
-            return;
-        }
-
-        _shaderJobs.Enqueue(job);
-        _workAvailable.Release();
-    }
-
     private void StopPrewarm()
     {
         _stopPrewarm = true;
@@ -1307,7 +1328,7 @@ public sealed unsafe partial class VulkanRenderer
                 + $" built-in pipelines on the GPU thread: {_statBuiltinPipelines} ({Ms(_statBuiltinTicks):F1} ms, worst {Ms(_statBuiltinMaxTicks):F1} ms), MSAA load built by the workers {_statMsLoadPrebuilt} ({_statMsLoadPrebuiltUsed} used);"
                 + $" frames stalled >= {HitchMs} ms by shader/pipeline work: {_statHitchFrames}, >= {LongHitchMs} ms: {_statLongHitchFrames}, >= {SevereHitchMs} ms: {_statSevereHitchFrames} (worst {Ms(_statWorstFrameStallTicks):F1} ms);"
                 + $" shaderc ({_compiler.OptLevel}): {ShaderCompiler.Compiled} compiled in {Ms(ShaderCompiler.CompileTicks):F0} ms, {ShaderCompiler.DiskHits} .spv disk hits; prefetch: {_statAsyncQueued} shaders queued to {(_shaderWorkers == null ? 0 : _workerBudget.Steady)}-{(_shaderWorkers?.Length ?? 0)} workers ({_statJobsInStall} jobs beyond {_workerBudget.Steady} while the GPU thread waited), {_statAsyncWaited} waited for by the GPU thread; {_statPipelinesPrefetched} pipelines prefetched, {_statPipelineWaits} waited for ({Ms(_statPipelineWaitTicks):F0} ms)"
-                + $"; rebuild: {_rebuildSummary ?? (_rebuildActive ? "still running" : "not needed")}" + PipelineLibraryReport() + ProgramLoadReport());
+                + $"; rebuild: {_rebuildSummary ?? (_rebuildActive ? "still running" : "not needed")}" + PipelineLibraryReport() + ProgramLoadReport() + GpuThreadPredictionReport());
         }
 
         if (_titleId != null)

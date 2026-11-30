@@ -296,6 +296,7 @@ public sealed partial class AtracStream
                     RecordInput();
                     _consume += SfBytes;
                     _decoder.Decode(_staging, _pcm);
+                    RecordOutput();
                     _nextStreamBlock++;
                 }
             }
@@ -316,6 +317,7 @@ public sealed partial class AtracStream
         GuestMemory.Span(Info.DataOffset + Buffer + (uint)block * (uint)SfBytes, SfBytes).CopyTo(_staging);
         RecordInput();
         _decoder.Decode(_staging, _pcm);
+        RecordOutput();
         _lastDecoded = block;
     }
 
@@ -334,6 +336,37 @@ public sealed partial class AtracStream
         inputs.Decoding(AudioInputSource.Atrac, Buffer, AudioInputCodec.Atrac9, _staging);
         inputs.Decoded(AudioInputSource.Atrac, Buffer, AudioInputCodec.Atrac9, _staging);
     }
+
+    /// <summary>Gravar tudo: the superframe just decoded, interleaved, goes to the recording as its PCM hash
+    /// (<c>out_xxh3</c>). Off (one read) without a capture.</summary>
+    void RecordOutput()
+    {
+        IAudioInputHook? inputs = CaptureHooks.AudioInputs;
+        if (inputs == null)
+        {
+            return;
+        }
+
+        int samples = _pcm.Length == 0 ? 0 : _pcm[0].Length;
+        if (_capturePcm == null || _capturePcm.Length != samples * Channels)
+        {
+            _capturePcm = new short[samples * Channels];
+        }
+
+        for (int c = 0; c < Channels; c++)
+        {
+            short[] plane = _pcm[c];
+            for (int i = 0; i < samples; i++)
+            {
+                _capturePcm[i * Channels + c] = plane[i];
+            }
+        }
+
+        inputs.Output(AudioInputSource.Atrac, Buffer, _capturePcm);
+    }
+
+    /// <summary>The interleaved superframe for <see cref="RecordOutput"/> (only while a capture records).</summary>
+    short[]? _capturePcm;
 
     void ReadRing(Span<byte> dst)
     {

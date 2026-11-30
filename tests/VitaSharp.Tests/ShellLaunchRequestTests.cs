@@ -56,6 +56,22 @@ public sealed class ShellLaunchRequestTests(GuestMemoryFixture fixture) : IDispo
         emu.BgmPriority = 0;
     }
 
+    /// <summary>The BGM routing runs on every output of a BGM port (sceAudioOutOutput): it walks the processes without
+    /// copying them, so a call allocates nothing.</summary>
+    [Fact]
+    public void BgmRoutingAllocatesNothingPerCall()
+    {
+        Emulator emu = Emu();
+        Assert.False(emu.Vita.BgmMuted(emu));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; i++)
+        {
+            emu.Vita.BgmMuted(emu);
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
     [Fact]
     public void ByNameReservesTheApplicationAndPostsEvent6()
     {

@@ -1,0 +1,339 @@
+using System.Globalization;
+using System.Text;
+
+namespace VitaSharp.Core.Kernel;
+
+/// <summary>
+/// The cause of a hang in one line, at the top of a stall dump (desktop watchdog, Android session, F8 capture): who holds
+/// whom, read from the guest threads' waits without the game. In order:
+/// <list type="number">
+/// <item>a deadlock: a chain of owned objects (a mutex's owner, the thread a thread-end wait waits for) that comes back
+/// to a thread in it;</item>
+/// <item>a probable impasse: threads that wait with no timeout for objects without an owner (event flag, semaphore,
+/// cond, message pipe) whose last signaller is the next thread of a cycle, itself waiting with no timeout (the Metal
+/// Gear Solid HD kind: main waits the End Frame thread's flag, End Frame waits main's);</item>
+/// <item>every guest thread waiting (or sleeping in a delay): with no timeout and no delay, no deadline is armed and only
+/// a host event (vblank, an I/O or audio completion, a callback) or another process can wake one; the waited objects
+/// follow, grouped, with their last signallers, then the delays;</item>
+/// <item>otherwise the threads that run (in guest code, in an HLE call, blocked in the host): the hang is no guest
+/// wait.</item>
+/// </list>
+/// The GPU worker's command and queue follow as the host side. docs/notes/debug-mode.md describes the lines.
+/// </summary>
+public static unsafe class HangCause
+{
+    /// <summary>The first line's prefix (the F8 report finds the last stall's line in the log by it).</summary>
+    public const string Prefix = "hang cause: ";
+
+    /// <summary>The lines for a whole system: one verdict per process (the first one with <see cref="Prefix"/>, the
+    /// others' processes named), then the GPU worker.</summary>
+    public static List<string> Lines(Emulator emu)
+    {
+        var lines = new List<string>();
+        Emulator[] others = emu.Vita?.Processes.Where(p => !ReferenceEquals(p, emu)).ToArray() ?? [];
+        AddProcess(lines, emu.Kernel.Threads.ToArray(), others.Length > 0 ? emu.Describe() : null);
+        foreach (Emulator process in others)
+        {
+            AddProcess(lines, process.Kernel.Threads.ToArray(), process.Describe() + (process.Suspended ? " (suspended)" : ""));
+        }
+
+        if (emu.Gpu.Executing != null || emu.Gpu.Pending > 0)
+        {
+            string executing = emu.Gpu.Executing?.GetType().Name ?? "nothing";
+            lines.Add($"  host: the GPU worker is executing {executing}, {emu.Gpu.Pending} commands pending (submitted {emu.Gpu.Submitted}, completed {emu.Gpu.Completed})");
+        }
+
+        return lines;
+    }
+
+    private static void AddProcess(List<string> lines, GuestThread[] threads, string? process)
+    {
+        List<string> verdict = Analyze(threads);
+        string head = verdict[0];
+        if (process != null)
+        {
+            head = $"{process}: {head}";
+        }
+
+        lines.Add(lines.Count == 0 ? Prefix + head : "  " + head);
+        for (int i = 1; i < verdict.Count; i++)
+        {
+            lines.Add("  " + verdict[i]);
+        }
+    }
+
+    /// <summary>The verdict for one process's threads: the first line, then its details.</summary>
+    public static List<string> Analyze(IReadOnlyList<GuestThread> threads)
+    {
+        var live = new List<GuestThread>();
+        foreach (GuestThread thread in threads)
+        {
+            if (thread.Status is not (ThreadStatus.Dormant or ThreadStatus.Dead))
+            {
+                live.Add(thread);
+            }
+        }
+
+        if (live.Count == 0)
+        {
+            return ["no live guest thread"];
+        }
+
+        if (FindCycle(live, threads, softEdges: false) is { } deadlock)
+        {
+            return ["DEADLOCK: each thread holds what the next one waits for: " + deadlock];
+        }
+
+        if (FindCycle(live, threads, softEdges: true) is { } impasse)
+        {
+            return ["probable impasse: each thread waits with no timeout for an object the next one signalled last, and that one waits too: " + impasse];
+        }
+
+        var running = new List<GuestThread>();
+        int timed = 0;
+        int delaying = 0;
+        GuestThread? firstTimed = null;
+        foreach (GuestThread thread in live)
+        {
+            if (IsDelaying(thread))
+            {
+                delaying++;
+            }
+            else if (!IsWaiting(thread))
+            {
+                running.Add(thread);
+            }
+            else if (thread.WaitLimitUs >= 0)
+            {
+                timed++;
+                firstTimed ??= thread;
+            }
+        }
+
+        if (running.Count > 0)
+        {
+            var sb = new StringBuilder($"no guest wait holds it: {running.Count} of {live.Count} threads run: ");
+            for (int i = 0; i < running.Count; i++)
+            {
+                if (i > 0)
+                {
+                    sb.Append(", ");
+                }
+
+                sb.Append(Running(running[i]));
+            }
+
+            return [sb.ToString()];
+        }
+
+        string verdict;
+        if (timed == 0 && delaying == 0)
+        {
+            verdict = $"every guest thread waits with no timeout ({live.Count}): none runs until a host event (vblank, an I/O or audio completion, a callback) or another process signals one";
+        }
+        else if (delaying == 0)
+        {
+            verdict = $"every guest thread waits ({live.Count}, {timed} with a timeout: those wake by themselves and, with no progress, wait again)";
+        }
+        else
+        {
+            verdict = $"every guest thread waits or sleeps ({live.Count}, {timed} waits with a timeout, {delaying} in a delay: those wake by themselves and, with no progress, wait again)";
+        }
+
+        if (firstTimed?.CurrentWaitSync is { } timedSync && LastOp(timedSync) is { Length: > 0 } timedLastOp)
+        {
+            // the timed wait's object: what last happened there says whether the loop can ever be satisfied
+            verdict += $"; {WaitGraph.Hop(timedSync, threads).What}{timedLastOp}";
+        }
+
+        var result = new List<string> { verdict };
+        result.AddRange(WaitedObjects(live, threads));
+        foreach (GuestThread thread in live)
+        {
+            if (IsDelaying(thread))
+            {
+                result.Add(string.Create(CultureInfo.InvariantCulture, $"{WaitGraph.Named(thread)} sleeps {thread.WaitLimitUs} us ({thread.ShortState()})"));
+            }
+        }
+
+        return result;
+    }
+
+    private static bool IsWaiting(GuestThread thread) => thread.Status == ThreadStatus.Waiting && thread.CurrentWaitSync != null;
+
+    /// <summary>" [last op: -3.0 ms [cycle N] set 0x2 by 0x..]": the waited object's last operation
+    /// (<see cref="SyncHistory"/>), so the verdict line itself says what last happened on the object of an impasse or a
+    /// timed wait; empty for an object without a history.</summary>
+    private static string LastOp(object? sync)
+    {
+        if (sync is not KernelObject kernelObject)
+        {
+            return "";
+        }
+
+        string last = kernelObject.DescribeHistory(SyncHistory.Now(), 1);
+        return last.Length == 0 ? "" : $" [{last}]";
+    }
+
+    /// <summary>In a delay (sceKernelDelayThread): Running, with a deadline armed.</summary>
+    private static bool IsDelaying(GuestThread thread) => thread.Status != ThreadStatus.Waiting && thread.WaitLimitUs >= 0;
+
+    private static bool WaitsForever(GuestThread thread) => IsWaiting(thread) && thread.WaitLimitUs < 0;
+
+    /// <summary>
+    /// The thread a waiting thread depends on: the owner of what it waits for (a mutex's owner, the thread a thread-end
+    /// wait waits for) or, with <paramref name="softEdges"/>, for an object without an owner that it waits for with no
+    /// timeout, the object's last signaller when that thread also waits with no timeout.
+    /// </summary>
+    private static (string What, GuestThread? Next, bool Owned) Hop(GuestThread thread, IReadOnlyList<GuestThread> threads, bool softEdges)
+    {
+        object? sync = thread.CurrentWaitSync;
+        if (sync == null || !IsWaiting(thread))
+        {
+            return ("", null, false);
+        }
+
+        (string what, GuestThread? holder) = WaitGraph.Hop(sync, threads);
+        if (holder != null || !softEdges)
+        {
+            return (what, holder, true);
+        }
+
+        if (sync is KernelObject kernelObject && WaitsForever(thread) && kernelObject.Signaller is { } signaller
+            && !ReferenceEquals(signaller, thread) && WaitsForever(signaller))
+        {
+            return (what + " (no timeout)", signaller, false);
+        }
+
+        return (what, null, false);
+    }
+
+    /// <summary>The first cycle of the wait graph, one hop per thread: "'a' 0x.. waits mutex 'm2' held by 'b' 0x..;
+    /// 'b' 0x.. waits mutex 'm1' held by 'a' 0x.. (back to 'a' 0x..)" (an object without an owner names its last
+    /// signaller itself: "waits eventflag f, last signalled by 'b' 0x.. (no timeout)").</summary>
+    private static string? FindCycle(List<GuestThread> live, IReadOnlyList<GuestThread> threads, bool softEdges)
+    {
+        foreach (GuestThread start in live)
+        {
+            var path = new List<(GuestThread Thread, string What, GuestThread Next, bool Owned)>();
+            var index = new Dictionary<GuestThread, int>();
+            GuestThread? current = start;
+            while (current != null && !index.ContainsKey(current))
+            {
+                (string what, GuestThread? next, bool owned) = Hop(current, threads, softEdges);
+                if (next == null)
+                {
+                    break;
+                }
+
+                index[current] = path.Count;
+                path.Add((current, what, next, owned));
+                current = next;
+            }
+
+            if (current == null || !index.TryGetValue(current, out int first))
+            {
+                continue;
+            }
+
+            var sb = new StringBuilder();
+            for (int i = first; i < path.Count; i++)
+            {
+                if (i > first)
+                {
+                    sb.Append("; ");
+                }
+
+                sb.Append(WaitGraph.Named(path[i].Thread)).Append(" waits ").Append(path[i].What);
+                if (path[i].Owned)
+                {
+                    sb.Append(' ').Append(WaitGraph.Named(path[i].Next));
+                }
+
+                sb.Append(LastOp(path[i].Thread.CurrentWaitSync));
+            }
+
+            sb.Append(" (back to ").Append(WaitGraph.Named(current)).Append(')');
+            return sb.ToString();
+        }
+
+        return null;
+    }
+
+    /// <summary>The waited objects of an all-waiting process, one line each: the object, its waiters (with or without a
+    /// timeout) and, from the wait graph, its owner or last signaller.</summary>
+    private static List<string> WaitedObjects(List<GuestThread> live, IReadOnlyList<GuestThread> threads)
+    {
+        var order = new List<object>();
+        var waiters = new Dictionary<object, List<GuestThread>>(ReferenceEqualityComparer.Instance);
+        foreach (GuestThread thread in live)
+        {
+            object? sync = thread.CurrentWaitSync;
+            if (sync == null)
+            {
+                continue;
+            }
+
+            if (!waiters.TryGetValue(sync, out List<GuestThread>? list))
+            {
+                list = [];
+                waiters[sync] = list;
+                order.Add(sync);
+            }
+
+            list.Add(thread);
+        }
+
+        var lines = new List<string>();
+        foreach (object sync in order)
+        {
+            (string what, GuestThread? holder) = WaitGraph.Hop(sync, threads);
+            var sb = new StringBuilder(what);
+            if (holder != null)
+            {
+                sb.Append(' ').Append(WaitGraph.Named(holder)).Append(" (").Append(holder.ShortState()).Append(')');
+            }
+
+            sb.Append(LastOp(sync));
+
+            sb.Append(": waited by ");
+            List<GuestThread> list = waiters[sync];
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (i > 0)
+                {
+                    sb.Append(", ");
+                }
+
+                GuestThread waiter = list[i];
+                sb.Append(WaitGraph.Named(waiter));
+                sb.Append(waiter.WaitLimitUs < 0 ? " (no timeout)" : string.Create(CultureInfo.InvariantCulture, $" (timeout {waiter.WaitLimitUs} us)"));
+                if (sync is KernelObject kernelObject && ReferenceEquals(kernelObject.Signaller, waiter))
+                {
+                    sb.Append(" (it signalled it last itself)");
+                }
+            }
+
+            lines.Add(sb.ToString());
+        }
+
+        return lines;
+    }
+
+    /// <summary>"'name' 0x.. (Running in sceX)", "(Ready in guest code pc=0x...)", "(... blocked in the host)".</summary>
+    private static string Running(GuestThread thread)
+    {
+        string where = thread.ShortState();
+        if (!where.Contains(" in ", StringComparison.Ordinal))
+        {
+            where += string.Create(CultureInfo.InvariantCulture, $" in guest code pc=0x{thread.Core.State->R[15]:X8}");
+        }
+
+        if (thread.BlockedInHost)
+        {
+            where += ", blocked in the host";
+        }
+
+        return $"{WaitGraph.Named(thread)} ({where})";
+    }
+}

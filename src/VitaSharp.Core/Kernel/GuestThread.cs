@@ -225,6 +225,10 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// <summary>A callback-processing wait (*CB) outside a callback: notified callbacks run inside it.</summary>
     public bool CanRunCallbacks => CallbackWait && CallbackDepth == 0;
     public volatile object? CurrentWaitSync;
+    /// <summary>The current wait's limit in microseconds (-1: none, only a signal ends it), or the length of the current
+    /// delay (sceKernelDelayThread: the thread stays Running): the hang report (<see cref="HangCause"/>) tells a wait or
+    /// delay that ends by itself from one that needs another thread, and a delaying thread from a busy one.</summary>
+    public long WaitLimitUs = -1;
     /// <summary>The thread's process's callback runner (<see cref="Kernel.CallbackProcessor"/>); null for a thread made
     /// without a process.</summary>
     public Func<GuestThread, int>? CallbackProcessor => _emu?.Kernel?.CallbackProcessor;

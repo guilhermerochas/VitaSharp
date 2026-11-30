@@ -10,7 +10,9 @@ public static class EnvVars
 
     /// <summary>Developer self-test of the native crash log (Util/NativeCrashLog.cs, Windows x64): =heap ends the
     /// desktop front-end with native heap corruption (0xC0000374) right after the log opens, =access with an access
-    /// violation in native code (0xC0000005) after a caught managed null reference; Linux/Android/macOS (Util/NativeCrashRecord.cs):
+    /// violation in native code (0xC0000005) after a caught managed null reference, =jit with one in a page standing in for
+    /// the generated code (the line names the guest block and R15, "block clean"), =jit-dirty the same after rewriting a
+    /// byte of the block's guest code without invalidating it ("block dirty"); Linux/Android/macOS (Util/NativeCrashRecord.cs):
     /// =jit ends it with a SIGSEGV in a page standing in for the generated code, whose record the next start logs.</summary>
     public const string DebugNativeCrash = "VITASHARP_DEBUG_NATIVE_CRASH";
 
@@ -518,6 +520,10 @@ public static class EnvVars
     public const string InputWait = "VITASHARP_INPUT_WAIT";
     /// <summary>Presented frames the "waiting for input" detector decides over (default 60).</summary>
     public const string InputWaitFrames = "VITASHARP_INPUT_WAIT_FRAMES";
+    /// <summary>=PATH: the "waiting for input" detector also appends every frame it is fed to PATH (binary: present,
+    /// guest frame, guest µs, the 8 activity counters and the 32x18 luminance grid; Input/InputWaitTrace.cs), so its
+    /// thresholds can be calibrated offline against real screens (a few hundred bytes per frame, no pixels).</summary>
+    public const string InputWaitTrace = "VITASHARP_INPUT_WAIT_TRACE";
     /// <summary>The screen knowledge base the agents' tools read (Capture/ScreenKnowledge.cs; default
     /// docs/games/screens.json above the working folder or the program).</summary>
     public const string Screens = "VITASHARP_SCREENS";

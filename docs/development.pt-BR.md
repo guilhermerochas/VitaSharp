@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=f8d55e54cf33ba6effb3859cd6c074e1b3358cacb14a4a3d4ae4ddd6642c3f3c -->
+<!-- pair: development.md sha256=2f383142d21e5c74f789e6d8605374aaf2de31b581b7d65f208a9c638ff177f6 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -25,6 +25,7 @@ dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # testes
 build/coverage.ps1                                              # relatório de cobertura dos testes (HTML + resumo; também .sh)
 build/test-shards.ps1                                           # a mesma suíte em 2 processos paralelos (também .sh; -Shards N)
 build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <saída>       # o jogo de teste sem janela: falha num FAIL (também .sh)
+build/testgame-compare.ps1 <results.txt> <gravação>           # uma rodada do jogo de teste contra a de um PS Vita de verdade (também .sh; -Record)
 ```
 
 A linha de comando tem também `install`, `install-firmware`, `boot-shell`, `test <cenário>` (cenários automáticos em
@@ -117,7 +118,10 @@ Os scripts shell seguem o Google Shell Style Guide e precisam passar no ShellChe
   textura ou de superfície difere do previsto mas traduz para o mesmo shader usa o mesmo módulo. As superfícies de cor
   que o jogo inicializa e as cenas que ele começa são lembradas, e os programas que dependem da superfície (blending
   programável, saída de cor nativa ou inteira) também são montados para cada uma delas, com os pipelines de fetch pass
-  e de integer view. A linha `[shadercache] session` da sessão termina com o que foi enfileirado e usado ("at program
+  e de integer view. Esse trabalho roda depois dos shaders e pipelines dos desenhos já enviados, o programa criado por
+  último primeiro (o jogo desenha um programa logo depois de criá-lo); um desenho que precisa de um shader previsto que
+  nenhum worker começou o passa à frente do resto, e o pack de shaders guarda o shader também com os hints do próprio
+  desenho, para a sessão seguinte achá-lo. A linha `[shadercache] session` da sessão termina com o que foi enfileirado e usado ("at program
   load: ..."); `replay-gpu --compile-on-program-load=on` anuncia os programas do dump antes do primeiro comando. Nada a
   mais para instalar, em todos os sistemas.
 - Workers de shader (`--shader-workers=N` fixa o número, `VITASHARP_SHADER_WORKERS=N` sobrepõe): por padrão o número
@@ -146,7 +150,7 @@ O que o `dotnet test tests/VitaSharp.Tests` precisa em cada sistema; um teste se
 | shaderc (testes do renderizador e de compilação de shaders; o renderizador também precisa dele) | vem do pacote Silk.NET.Shaderc.Native | vem do pacote (achado em `runtimes/linux-x64` também onde a busca do Silk.NET não acha, como no Ubuntu); quando essa cópia não carrega: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; carregado como `libshaderc.so.1`) | vem do pacote, senão o `brew install shaderc` do Homebrew |
 | Uma janela do desktop (testes do overlay do jogo) | sempre | uma tela X11 ou Wayland; sem tela: `xvfb-run dotnet test tests/VitaSharp.Tests` (`sudo apt install xvfb`) | pulados: o AppKit só cria janelas na thread principal, e os testes rodam em threads de trabalho |
 | OCR (`screen-text`, `ScreenTextTests`, o texto da tela no relatório do F8) | o Windows.Media.Ocr do sistema (Windows 10/11, pelo Windows PowerShell 5.1) com um idioma de OCR instalado (Configurações > Hora e idioma > Idioma; japonês para menus em japonês) | `sudo apt install tesseract-ocr` (`tesseract-ocr-jpn` para japonês) | `brew install tesseract` (`tesseract-lang` para japonês) |
-| FFmpeg (testes de decodificação de vídeo e áudio) | baixado pelo primeiro build | baixado pelo primeiro build | o do sistema: `brew install ffmpeg` |
+| FFmpeg (testes de decodificação de vídeo e áudio, os casos `video` do jogo de teste) | baixado pelo primeiro build | baixado pelo primeiro build | o do sistema: `brew install ffmpeg` |
 
 - Qualquer sistema: `VK_DRIVER_FILES` (ou `VK_ICD_FILENAMES`) com o manifesto ICD de um SwiftShader ou Mesa baixado é
   usado no lugar.

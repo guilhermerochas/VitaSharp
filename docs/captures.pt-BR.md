@@ -63,6 +63,8 @@ Android também a grava no `last.log` a cada 30 s (`[perf] touch:`), com o taman
 |---|---|---|
 | Relatório (quadros, travadas, áudio, achados) | `vitasharp-perf capture <pasta ou zip>` | nada |
 | GPU (o que foi desenhado) | `VitaSharp.Desktop replay-gpu <pasta>/gpu.vsgd --out=<dir>` | um dispositivo Vulkan (qualquer um; SwiftShader / lavapipe servem) |
+| Decodificador ATRAC9 contra o do FFmpeg em todo `.at9` instalado | `VitaSharp.Desktop audiocorpus` (docs/notes/audio-corpus.md) | FFmpeg com o decodificador `atrac9` (o build baixa) |
+| Regressões do renderizador em todos os dumps gravados | `VitaSharp.Desktop framecorpus [--corpus=<pasta>]` (docs/notes/frame-corpus.md) | um Vulkan por software: SwiftShader (Edge/Chrome) ou lavapipe no Windows, lavapipe no Linux, `VK_DRIVER_FILES` no macOS |
 | CPU, HLE, áudio, lógica (o jogo roda de novo) | `VitaSharp.Desktop rerun <pasta>` | um dispositivo Vulkan; sem jogo, sem plugins, sem firmware |
 | O lado do sistema | ler `hle_calls.tsv` e `hle_errors.txt` | nada |
 

@@ -245,7 +245,14 @@ public sealed partial class SharedFb : HleModule
     int sceSharedFbGetRenderingInfo(int pid)
     {
         if (Emu.Vita.ByPid(pid) is not { } p) return ERR_INVALID;
-        lock (Fbs) if (Fbs.All.Any(f => f.Clients.Contains(pid))) return 0;
+        lock (Fbs)
+        {
+            if (Fbs.WithClient(pid, compositorOnly: false) != null)
+            {
+                return 0;
+            }
+        }
+
         return p.Hle.Modules.OfType<Display>().Any(d => d.HasFrame) ? 0 : unchecked((int)0x80010016);
     }
 
@@ -256,7 +263,11 @@ public sealed partial class SharedFb : HleModule
         var fg = shell.Vita.Foreground;
         if (fg == null || ReferenceEquals(fg, shell)) return false;
         var fbs = shell.Vita.SharedFbs;
-        lock (fbs) return fbs.All.Any(f => f.Compositor && f.CreatorPid == shell.Pid && f.Clients.Contains(fg.Pid));
+        // runs on every flip of the shell while another process is in front (Display.PresentCurrent): no LINQ
+        lock (fbs)
+        {
+            return fbs.WithClient(fg.Pid, compositorOnly: true, creatorPid: shell.Pid) != null;
+        }
     }
 
     /// <summary>The shell whose framebuffer <paramref name="client"/> draws into (it composites it), or null.</summary>
@@ -266,7 +277,11 @@ public sealed partial class SharedFb : HleModule
         int creator;
         lock (fbs)
         {
-            if (fbs.All.FirstOrDefault(f => f.Compositor && f.Clients.Contains(client.Pid)) is not { } fb) return null;
+            if (fbs.WithClient(client.Pid, compositorOnly: true) is not { } fb)
+            {
+                return null;
+            }
+
             creator = fb.CreatorPid;
         }
         return client.Vita.ByPid(creator);
@@ -278,9 +293,49 @@ public sealed partial class SharedFb : HleModule
         readonly List<SharedFbObject> _fbs = new();
         /// <summary>The framebuffer whose shell frame is between UpdateProcessBegin and UpdateProcessEnd.</summary>
         internal volatile SharedFbObject? Updating;
-        internal IEnumerable<SharedFbObject> All => _fbs;
-        internal SharedFbObject? ByIndex(int index) => _fbs.FirstOrDefault(f => f.Index == index);
-        internal SharedFbObject? ByUid(int uid) => _fbs.FirstOrDefault(f => f.Uid == uid);
+        // The lookups below run on the shell's per-frame calls (sceSharedFbBegin/End, UpdateProcessBegin/End, its
+        // flips): plain loops, no LINQ enumerator or closure allocated per call.
+        internal SharedFbObject? ByIndex(int index)
+        {
+            foreach (SharedFbObject fb in _fbs)
+            {
+                if (fb.Index == index)
+                {
+                    return fb;
+                }
+            }
+
+            return null;
+        }
+
+        internal SharedFbObject? ByUid(int uid)
+        {
+            foreach (SharedFbObject fb in _fbs)
+            {
+                if (fb.Uid == uid)
+                {
+                    return fb;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>The first framebuffer <paramref name="clientPid"/> is a client of (only the shell's compositing ones
+        /// with <paramref name="compositorOnly"/>; only those of <paramref name="creatorPid"/> when it is not -1).</summary>
+        internal SharedFbObject? WithClient(int clientPid, bool compositorOnly, int creatorPid = -1)
+        {
+            foreach (SharedFbObject fb in _fbs)
+            {
+                if ((!compositorOnly || fb.Compositor) && (creatorPid == -1 || fb.CreatorPid == creatorPid) && fb.Clients.Contains(clientPid))
+                {
+                    return fb;
+                }
+            }
+
+            return null;
+        }
+
         internal void Set(SharedFbObject fb) { _fbs.RemoveAll(f => f.Index == fb.Index); _fbs.Add(fb); }
         internal void Remove(SharedFbObject fb) => _fbs.Remove(fb);
     }

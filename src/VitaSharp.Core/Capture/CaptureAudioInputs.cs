@@ -42,6 +42,13 @@ public interface IAudioInputHook
 
     /// <summary>The stream consumed <paramref name="consumed"/> (the start of the stream it read).</summary>
     void Decoded(AudioInputSource source, uint id, uint codec, ReadOnlySpan<byte> consumed);
+
+    /// <summary>The frame the stream last consumed decoded to <paramref name="pcm"/> (interleaved 16-bit): a recording
+    /// keeps its hash (the <c>out_xxh3</c> column), so the decoder's output can be checked against an independent
+    /// decoder without the game (docs/notes/audio-corpus.md).</summary>
+    void Output(AudioInputSource source, uint id, ReadOnlySpan<short> pcm)
+    {
+    }
 }
 
 /// <summary>One frame a stream consumed: when (guest time), which source, stream and codec, its number on that stream,
@@ -130,6 +137,10 @@ public sealed class AudioInputRecorder : IAudioInputHook
 
     private readonly object _lock = new();
     private readonly List<(AudioInputFrame Frame, long Ns)> _frames = new();
+    /// <summary>XxHash3 of the PCM each frame decoded to (<see cref="Output"/>), by its place in <see cref="_frames"/>.</summary>
+    private readonly List<ulong?> _outputs = new();
+    /// <summary>Each stream's last consumed frame (its place in <see cref="_frames"/>): where its output goes.</summary>
+    private readonly Dictionary<ulong, int> _lastFrame = new();
     private readonly Dictionary<ChunkHash, byte[]> _blobs = new();
     private readonly Dictionary<ulong, int> _next = new();
     private long _keptBytes;
@@ -160,10 +171,24 @@ public sealed class AudioInputRecorder : IAudioInputHook
             int index = _next.GetValueOrDefault(key);
             _next[key] = index + 1;
             _frames.Add((new AudioInputFrame(GuestClock.Microseconds, source, id, codec, index, consumed.Length, hash), CaptureClock.NowNs));
+            _outputs.Add(null);
+            _lastFrame[key] = _frames.Count - 1;
             if (!_blobs.ContainsKey(hash) && _keptBytes + consumed.Length <= MaxBytes)
             {
                 _blobs[hash] = consumed.ToArray();
                 _keptBytes += consumed.Length;
+            }
+        }
+    }
+
+    public void Output(AudioInputSource source, uint id, ReadOnlySpan<short> pcm)
+    {
+        ulong hash = System.IO.Hashing.XxHash3.HashToUInt64(System.Runtime.InteropServices.MemoryMarshal.AsBytes(pcm));
+        lock (_lock)
+        {
+            if (_lastFrame.Remove(AudioInputSourceNames.Key(source, id), out int at) && at < _outputs.Count)
+            {
+                _outputs[at] = hash;
             }
         }
     }
@@ -175,7 +200,17 @@ public sealed class AudioInputRecorder : IAudioInputHook
         lock (_lock)
         {
             int drop = _frames.FindIndex(f => f.Ns >= keepFromNs);
-            _frames.RemoveRange(0, drop < 0 ? _frames.Count : drop);
+            int dropped = drop < 0 ? _frames.Count : drop;
+            _frames.RemoveRange(0, dropped);
+            _outputs.RemoveRange(0, dropped);
+            foreach (ulong key in _lastFrame.Keys.ToList())
+            {
+                _lastFrame[key] -= dropped;
+                if (_lastFrame[key] < 0)
+                {
+                    _lastFrame.Remove(key);
+                }
+            }
             var used = _frames.Select(f => f.Frame.Hash).ToHashSet();
             foreach (ChunkHash hash in _blobs.Keys.Where(h => !used.Contains(h)).ToList())
             {
@@ -191,7 +226,8 @@ public sealed class AudioInputRecorder : IAudioInputHook
     {
         lock (_lock)
         {
-            var frames = _frames.Where(f => f.Ns >= fromNs).Select(f => f.Frame).ToList();
+            int first = _frames.FindIndex(f => f.Ns >= fromNs);
+            List<AudioInputFrame> frames = first < 0 ? [] : _frames.GetRange(first, _frames.Count - first).Select(f => f.Frame).ToList();
             if (frames.Count == 0)
             {
                 return null;
@@ -203,9 +239,13 @@ public sealed class AudioInputRecorder : IAudioInputHook
             int kept = 0;
             using var blobs = new FileStream(Path.Combine(dir, BlobFile), FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16);
             using var index = new StreamWriter(Path.Combine(dir, IndexFile), false, new UTF8Encoding(false));
-            index.WriteLine("# guestUs\tdecoder\tcodec\tindex\tlength\tsha256\tblob\tsource");
-            foreach (AudioInputFrame frame in frames)
+            // out_xxh3: XxHash3 of the frame's decoded PCM (interleaved 16-bit little-endian), "-" when the source
+            // reports none (the NGS voices)
+            index.WriteLine("# guestUs\tdecoder\tcodec\tindex\tlength\tsha256\tblob\tsource\tout_xxh3");
+            for (int n = 0; n < frames.Count; n++)
             {
+                AudioInputFrame frame = frames[n];
+                ulong? output = _outputs[first + n];
                 string blob = "-";
                 if (offsets.TryGetValue(frame.Hash, out long at))
                 {
@@ -224,7 +264,7 @@ public sealed class AudioInputRecorder : IAudioInputHook
                 }
 
                 index.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                    $"{frame.GuestUs}\t{frame.Decoder}\t0x{frame.Codec:X}\t{frame.Index}\t{frame.Length}\t{frame.Hash}\t{blob}\t{AudioInputSourceNames.Name(frame.Source)}"));
+                    $"{frame.GuestUs}\t{frame.Decoder}\t0x{frame.Codec:X}\t{frame.Index}\t{frame.Length}\t{frame.Hash}\t{blob}\t{AudioInputSourceNames.Name(frame.Source)}\t{(output is ulong o ? o.ToString("x16", CultureInfo.InvariantCulture) : "-")}"));
             }
 
             string streams = AudioInputSourceNames.Streams(frames.Select(f => AudioInputSourceNames.Key(f.Source, f.Decoder)).Distinct());

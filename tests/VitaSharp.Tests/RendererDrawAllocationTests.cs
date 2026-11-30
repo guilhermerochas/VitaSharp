@@ -108,6 +108,33 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
         Assert.True(allocated == 0, $"{MeasuredFrames} frames deferring the inspection of a new 8-bit plane allocated {allocated} bytes executing their draws");
     }
 
+    /// <summary>The same deferred inspections while the background worker falls behind (a BelowNormal thread on a
+    /// loaded machine, or still compiling its first inspection cold): the queue holds more than a few dozen pending
+    /// inspections. The deferral allocates nothing on the GPU worker however far behind the worker is. The queue was a
+    /// <c>ConcurrentQueue</c>, whose first ring holds 32 items: the 33rd pending one made it allocate a 64-slot segment
+    /// (4864 bytes) on the GPU worker, which failed the test above in 2 of 7 runs in the suite (30/11/2026).</summary>
+    [SoftwareVulkanFact]
+    public void DeferringInspectionsWhileTheWorkerFallsBehindAllocatesNothing()
+    {
+        using var hold = new ManualResetEventSlim(false);
+        long allocated = MeasureSteadyFrames(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, InspectTextures = true }, rewriteTexture: true,
+            (renderer, before) =>
+            {
+                long deferred = renderer.TexturesInspectionsDeferred - before.TexturesInspectionsDeferred;
+                long inspected = renderer.TexturesInspected - before.TexturesInspected;
+                hold.Set();
+                Assert.True(deferred >= 80 && inspected == 0, $"{deferred} inspections deferred and {inspected} done in 80 frames: the held worker must leave every one of them pending");
+            },
+            new TextureUnderTest(0x00005000u, 16, true, ContentCacheBudget: 1),
+            beforeWarmUp: renderer =>
+            {
+                renderer.InspectBudgetTicks = -1; // every frame is over the budget
+                renderer.HoldInspectWorkerForTests = hold;
+            },
+            measuredFrames: 80);
+        Assert.True(allocated == 0, $"80 frames deferring inspections behind a held worker allocated {allocated} bytes executing their draws");
+    }
+
     /// <summary>The player's side of the same video: an 8-bit plane with new contents every frame, without the test
     /// inspection, allocates nothing on the GPU worker. It allocated ~470 bytes a frame: the content cache made a new
     /// record for each image it kept while dropping the evicted one's, and the set of uploaded contents grew.</summary>
@@ -176,7 +203,7 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
     /// <see cref="WarmFrames"/>: each frame draws the surface with a fragment program that has a default uniform buffer
     /// (its block in the uniform heap), sampling a texture (rewritten with one of two contents each frame when
     /// <paramref name="rewriteTexture"/>), and a second draw with another texture without uniforms.</summary>
-    private long MeasureSteadyFrames(VulkanRendererOptions options, bool rewriteTexture, Action<VulkanRenderer, Counters>? check, TextureUnderTest? textureUnderTest = null, Action<VulkanRenderer>? beforeWarmUp = null)
+    private long MeasureSteadyFrames(VulkanRendererOptions options, bool rewriteTexture, Action<VulkanRenderer, Counters>? check, TextureUnderTest? textureUnderTest = null, Action<VulkanRenderer>? beforeWarmUp = null, int measuredFrames = MeasuredFrames)
     {
         TextureUnderTest sampled = textureUnderTest ?? new TextureUnderTest(0x0C000000u, 8, false);
         using IDisposable driver = SoftwareVulkan.Use();
@@ -242,7 +269,7 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
             h.Emu.Gpu.WaitIdle();
             var before = new Counters(renderer.UniformDrawsInHeap, renderer.TexturesHashed, renderer.TexturesInspected, renderer.TexturesInspectionsDeferred);
             long allocatedBefore = Interlocked.Read(ref drawSite.Value);
-            for (int i = 0; i < MeasuredFrames; i++)
+            for (int i = 0; i < measuredFrames; i++)
             {
                 Frame(WarmFrames + i);
             }

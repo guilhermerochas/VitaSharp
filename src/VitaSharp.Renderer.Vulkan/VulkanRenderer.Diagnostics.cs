@@ -373,6 +373,7 @@ public sealed unsafe partial class VulkanRenderer
         sb.AppendLine($"Shaders: shaderc {_compiler.OptLevel} (setting {_options.ShaderOptimization ?? "default"}), async shaders {_asyncShaders}, async pipelines {_asyncPipelines}, workers setting {_options.ShaderWorkers}, generator v{ShaderGenerator.GeneratorVersion}, debug overrides {ShaderGenerator.DebugOverridesActive}");
         sb.AppendLine($"Shader cache: {_options.ShaderCacheDir ?? "(none)"}, title {_titleId ?? "-"}, pack {(_shaderPack != null ? "in use" : "not used")}"
             + $", missing at boot: {_packCheckSummary ?? "none"}");
+        sb.AppendLine($"Pipelines so far: {_statGpuPipelines} compiled on the GPU thread, worst {Ms(_statGpuPipelineMaxTicks):F1} ms, frames stalled >= {LongHitchMs} ms {_statLongHitchFrames}, {_statPipelineWaits} waited for{GpuThreadPredictionReport()}");
         sb.AppendLine($"Shader options: {ShaderOptions.DescribeWord(ShaderGenerator.OptionWord(_generatorOptions))} (each shader is cached by the ones its translation read)");
         sb.AppendLine($"VSync {_options.VSync}, validation {_options.Validation}, presented frame {_lastFrameW}x{_lastFrameH}, swapchain {(_swapchain.Handle != 0 ? "yes" : "no (headless)")}");
         sb.AppendLine($"VRAM: {VramSummary()}");

@@ -209,6 +209,7 @@ public sealed unsafe partial class Audiodec : HleModule
             int r = DecodeOne(d, es + esUsed, esMax, out int consumed, out int samples);
             if (r != 0) return r;
             inputs?.Decoded(Capture.AudioInputSource.Audiodec, handle, d.Type, GuestMemory.Span(es + esUsed, Math.Clamp(consumed, 0, (int)esMax)));
+            inputs?.Output(Capture.AudioInputSource.Audiodec, handle, d.Pcm.AsSpan(0, Math.Min(samples * d.Channels, d.Pcm.Length)));
             int bytes = samples * d.Channels * 2;
             uint pcmCap = GuestMemory.R32(ctrl + 28); // maxPcmSize reported at creation: never write past the guest buffer
             if (pcmCap != 0 && bytes > pcmCap) bytes = (int)pcmCap / (d.Channels * 2) * (d.Channels * 2);

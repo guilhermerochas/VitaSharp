@@ -20,6 +20,8 @@ public sealed class RendererPipelineLibraryTests(GuestMemoryFixture fx)
 {
     private const int W = 32, H = 32;
     private static readonly byte[] s_masks = [0xF, 0x7, 0x3, 0x9];
+    private (int NotReached, int Mispredicted, int CreatedJustBefore) _lastPredictions;
+    private string _lastDescription = "";
 
     private static uint Program(HleHarness h, bool fragment)
     {
@@ -162,8 +164,31 @@ public sealed class RendererPipelineLibraryTests(GuestMemoryFixture fx)
         }
 
         VulkanRenderer.PipelineStatistics stats = renderer.PipelineStats;
+        _lastPredictions = renderer.GpuThreadPipelinePredictions;
+        _lastDescription = renderer.DescribeForDiagnostics();
         renderer.Dispose();
         return (stats, surfaces);
+    }
+
+    /// <summary>
+    /// F8/log: every pipeline the GPU thread builds itself is classified by what the workers had for its fragment
+    /// program (here none: workers off, so no prediction ever reached the program), in the session line and in the
+    /// capture's renderer description, outside debug mode. A cold Killzone level start showed 151 of 180 such
+    /// pipelines with no prediction at all, the program created milliseconds before its first draw; without this
+    /// split only the debug-mode "closest differs" lines told it apart from a wrong prediction.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void PipelinesBuiltOnTheGpuThreadAreClassifiedByTheWorkersPrediction()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        (VulkanRenderer.PipelineStatistics whole, _) = Run(pipelineLibrary: false, frames: 1);
+
+        Assert.Equal(s_masks.Length, whole.CompiledOnGpuThread);
+        Assert.Equal(s_masks.Length, _lastPredictions.NotReached);
+        Assert.Equal(0, _lastPredictions.Mispredicted);
+        Assert.InRange(_lastPredictions.CreatedJustBefore, 0, s_masks.Length);
+        Assert.Contains($"not reached by a worker {s_masks.Length} ", _lastDescription);
+        Assert.Contains("another key predicted 0", _lastDescription);
     }
 
     [SoftwareVulkanFact]

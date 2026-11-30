@@ -409,11 +409,7 @@ public sealed class LiveAreaView : ShellCanvas
 
     static void OpenLink(string url)
     {
-        try
-        {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
-        }
-        catch (Exception) { }
+        ShellOpen.Open(url, "a link");
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)

@@ -1219,6 +1219,63 @@ public sealed class GxmFlowTests : IDisposable
         Assert.Equal(INVALID_VALUE, Call(Gxm, "sceGxmDestroyDeferredContext", imm));
     }
 
+    /// <summary>A recorded list lives until its VDM memory is reused by a later list of the same context, or the
+    /// context is destroyed; another context's lists are untouched (the eviction loop of sceGxmEndCommandList and
+    /// sceGxmDestroyDeferredContext).</summary>
+    [Fact]
+    public void CommandListsGoAwayWithTheirVdmMemoryOrTheirContext()
+    {
+        Init();
+        uint imm = Context(), rt = RenderTarget(64, 64);
+        (uint vp, uint fp, uint _) = Programs();
+        uint idx = _harness.Alloc(16), vertices = _harness.Alloc(36);
+
+        uint Deferred()
+        {
+            uint parameters = _harness.Alloc(0x30), output = Out();
+            GuestMemory.W32(parameters + 0x18, _harness.Alloc(0x2000));
+            GuestMemory.W32(parameters + 0x1C, 0x2000);
+            GuestMemory.W32(parameters + 0x20, _harness.Alloc(0x4000));
+            GuestMemory.W32(parameters + 0x24, 0x4000);
+            GuestMemory.W32(parameters + 0x28, _harness.Alloc(0x4000));
+            GuestMemory.W32(parameters + 0x2C, 0x4000);
+            Assert.Equal(0, Call(Gxm, "sceGxmCreateDeferredContext", parameters, new Ptr<uint>(output)));
+            return GuestMemory.R32(output);
+        }
+
+        uint Record(uint context)
+        {
+            uint list = _harness.Alloc(32);
+            Assert.Equal(0, Call(Gxm, "sceGxmBeginCommandList", context));
+            Invoke(Gxm, "sceGxmSetVertexProgram", context, vp);
+            Invoke(Gxm, "sceGxmSetFragmentProgram", context, fp);
+            Call(Gxm, "sceGxmSetVertexStream", context, 0u, vertices);
+            Assert.Equal(0, Call(Gxm, "sceGxmDraw", context, 0u, 0u, idx, 3u));
+            Assert.Equal(0, Call(Gxm, "sceGxmEndCommandList", context, list));
+            return list;
+        }
+
+        uint first = Deferred(), second = Deferred();
+        uint mem = Out();
+        Assert.Equal(0, Call(Gxm, "sceGxmGetDeferredContextVdmBuffer", first, new Ptr<uint>(mem)));
+        uint vdm = GuestMemory.R32(mem);
+        uint old = Record(first), other = Record(second);
+        // the first context records over the same VDM memory again: its old list is gone, the other context's stays
+        Assert.Equal(0, Call(Gxm, "sceGxmSetDeferredContextVdmBuffer", first, vdm, 0x2000u));
+        uint renewed = Record(first);
+        Assert.Equal(0, Call(Gxm, "sceGxmBeginScene", imm, 0u, rt, 0u, 0u, 0u, SceneColor(64, 64), 0u));
+        Assert.Equal(INVALID_POINTER, Call(Gxm, "sceGxmExecuteCommandList", imm, old));
+        Assert.Equal(0, Call(Gxm, "sceGxmExecuteCommandList", imm, renewed));
+        Assert.Equal(0, Call(Gxm, "sceGxmExecuteCommandList", imm, other));
+        // destroying the first context drops its lists only
+        Assert.Equal(0, Call(Gxm, "sceGxmDestroyDeferredContext", first));
+        Assert.Equal(INVALID_POINTER, Call(Gxm, "sceGxmExecuteCommandList", imm, renewed));
+        Assert.Equal(0, Call(Gxm, "sceGxmExecuteCommandList", imm, other));
+        Assert.Equal(0, Call(Gxm, "sceGxmEndScene", imm, 0u, 0u));
+        Finish();
+        Assert.Equal(3, _rec.Draws);
+    }
+
     [Fact]
     public void PrecomputedDrawsAndStates()
     {

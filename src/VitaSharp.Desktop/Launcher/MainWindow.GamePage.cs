@@ -260,11 +260,8 @@ public sealed partial class MainWindow
             Bitmap? bmp = null;
             if (st.Header?.Thumbnail is { Length: > 0 } png)
             {
-                try
-                {
-                    bmp = new Bitmap(new MemoryStream(png));
-                }
-                catch (Exception) { }
+                // an unreadable picture leaves the slot without one (logged once)
+                HostGuard.Run("launcher-state-thumb", "Launcher: a save state picture could not be decoded", () => bmp = new Bitmap(new MemoryStream(png)));
             }
 
             thumb.Children.Add(new Border
@@ -350,14 +347,14 @@ public sealed partial class MainWindow
         bool hidden = t.Hidden && !unlocked;
         if (!hidden)
         {
-            try
+            // an unreadable icon leaves the empty tile (logged once)
+            HostGuard.Run("launcher-trophy-icon", "Launcher: a trophy icon could not be read", () =>
             {
                 if (set.Package.TrophyIcon(t.Id) is { } png)
                 {
                     pic.Background = new ImageBrush(new Bitmap(new MemoryStream(png))) { Stretch = Stretch.UniformToFill };
                 }
-            }
-            catch (Exception) { }
+            });
         }
         else
         {
