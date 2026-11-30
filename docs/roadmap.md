@@ -28,7 +28,8 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
     `killzone_vita` 2,7 ms/quadro contra 21,5; GPU worker 4,6 contra 31,2), então o perfil mostra os mesmos caminhos
     lentos, mas não o fps do celular. No Windows, as esperas sem giro acordam na granularidade de ~0,5 ms do timer
     (`delay_late_500us` p50 529 us contra 89 us no celular): o TestGame tem 7 FAIL contra 2 do celular (o mutex de
-    duas threads estoura os 5 s). Falta um modo de espera do perfil que imite o nanosleep do Linux no Windows;
+    duas threads estoura os 5 s). O modo de espera do perfil que imita o nanosleep do Linux está em "Corrigido, falta o
+    usuário testar";
   - o TestGame no perfil (Native AOT) termina com 0xC0000005 numa DLL nativa depois de "Run finished" (Dead Space e
     Killzone saem com 0): achar o módulo (endereço 0x7FF9BC2BF6D2 no log) e corrigir o encerramento.
 
@@ -3907,6 +3908,19 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
+
+- (01/12/2026, falta testar) [P3][M] **Modo celular no PC: as esperas acabam no prazo como o nanosleep do celular.**
+  O perfil celular (`--phone-profile`) desligava todo giro (`HostTuning.AvoidBusyWaits`, como no Android), mas no
+  Windows o timer de alta resolução acorda ~0,5 ms depois de um prazo curto, então um sceKernelDelayThread(1000) do
+  perfil durava 1,5 ms contra ~1 ms no celular (TestGame `delay_late_500us` p50 529 us no perfil contra 89 us no
+  celular). Agora o perfil mantém só o trecho que o desktop gira antes de um prazo (a latência medida do timer, na
+  thread de timers e no fim do `PreciseSleep.Until`: `HostTuning.PhoneTimerAccuracy`); o notificador de vblank
+  continua dormindo e o celular continua sem nenhum giro. `VITASHARP_PHONE_PRECISE_WAITS=0` volta a só dormir. A linha
+  `Phone profile:` do log e a nota `phone-profile:` da captura F8 dizem qual modo está ativo ("on time like the phone's
+  nanosleep" ou "as late as the host timer fires"). Teste: `PhoneProfileTests.TheProfilesWaitsEndOnTimeLikeThePhonesNanosleep`
+  (timer simulado que dispara 520 us atrasado: 1000 us com o perfil, 1520 sem o modo e no celular). O que testar: rodar
+  o TestGame com `build/phone-profile.ps1` no Windows e conferir `delay_late_500us` perto dos 89 us do celular (antes
+  529 us) e a linha `Phone profile: on: waits without spinning, on time like the phone's nanosleep` no log e no F8.
 
 - (01/12/2026, falta testar) [P2][M] **Testhost cresce até ~10 GB: emuladores descartados continuam alcançáveis.** Medido 29/11/2026
   (release/20261129, suíte inteira, 8.411 testes, 536 s): working set 0,9 GB (1 min) → 4,4 GB (2,5 min) → 7,1 GB

@@ -64,10 +64,17 @@ public static class PreciseSleep
     /// </summary>
     /// <param name="allowSpin">false: only sleep (may wake up a timer's overshoot late, but never burns a core); used by
     /// the CPU pacing, where accuracy matters less than battery. <see cref="HostTuning.AvoidBusyWaits"/> (phones) turns
-    /// spinning off everywhere.</param>
+    /// spinning off everywhere, except in the desktop's phone profile (<see cref="HostTuning.PhoneTimerAccuracy"/>).</param>
     public static void Until(long deadlineTicks, bool allowSpin = true)
     {
-        UntilCore(deadlineTicks, allowSpin && !HostTuning.AvoidBusyWaits, ref s_overshootTicks, default(HostTimer));
+        UntilCore(deadlineTicks, SpinAllowed(allowSpin), ref s_overshootTicks, default(HostTimer));
+    }
+
+    /// <summary>Whether <see cref="Until"/> spins the timer's lateness: asked for by the caller and allowed by
+    /// <see cref="HostTuning.SpinToDeadline"/> (not on phones; yes in the desktop's phone profile).</summary>
+    internal static bool SpinAllowed(bool allowSpin)
+    {
+        return allowSpin && HostTuning.SpinToDeadline;
     }
 
     /// <summary>The longest stretch <see cref="Until"/> spins (the estimate is capped here): the old fixed spin.</summary>

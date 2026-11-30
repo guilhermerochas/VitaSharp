@@ -99,6 +99,44 @@ public sealed class PhoneProfileTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Empty(Directory.EnumerateFileSystemEntries(folder));
     }
 
+    /// <summary>The profile's waits end on time like the phone's nanosleep (tens of microseconds late) although nothing
+    /// else spins: on a host timer that fires half a millisecond late (Windows' high-resolution timer), a 1 ms guest
+    /// delay ends after 1 ms, not 1.5 ms; VITASHARP_PHONE_PRECISE_WAITS=0 gives the plain sleep; the phone itself
+    /// (AvoidBusyWaits alone, as GamePerformance sets) never spins.</summary>
+    [Fact]
+    public void TheProfilesWaitsEndOnTimeLikeThePhonesNanosleep()
+    {
+        PhoneProfile.ResetForTests();
+        var env = new Dictionary<string, string>();
+        PhoneProfile.Apply(name => env.GetValueOrDefault(name), (name, value) => env[name] = value);
+        Assert.True(HostTuning.AvoidBusyWaits);
+        Assert.True(PreciseSleep.SpinAllowed(allowSpin: true));
+        Assert.False(PreciseSleep.SpinAllowed(allowSpin: false));
+        Assert.InRange(DelayMicroseconds(), 1000, 1000 + 21); // 500 us estimated at start, 520 us real
+        Assert.Contains("on time like the phone's nanosleep", PhoneProfile.Describe(name => env.GetValueOrDefault(name)));
+
+        PhoneProfile.ResetForTests();
+        env[EnvVars.PhonePreciseWaits] = "0";
+        PhoneProfile.Apply(name => env.GetValueOrDefault(name), (name, value) => env[name] = value);
+        Assert.False(PreciseSleep.SpinAllowed(allowSpin: true));
+        Assert.Equal(1520, DelayMicroseconds(), 0.5);
+        Assert.Contains("VITASHARP_PHONE_PRECISE_WAITS=0", PhoneProfile.Describe(name => env.GetValueOrDefault(name)));
+
+        PhoneProfile.ResetForTests();
+        HostTuning.AvoidBusyWaits = true;
+        Assert.False(HostTimeoutTimer.SpinAllowed());
+        Assert.Equal(1520, DelayMicroseconds(), 0.5);
+    }
+
+    /// <summary>A precise 1 ms deadline on the timer thread with the process's spin rule, on a simulated timer that
+    /// fires 520 us late; how long after its start it was pulsed (microseconds of the simulated clock).</summary>
+    private static double DelayMicroseconds()
+    {
+        var host = new HostTimerDeadlineTests.SimulatedHost { LateUs = [520] };
+        var queue = new HostTimeoutTimer.DeadlineQueue(host, HostTimerDeadlineTests.Us(500), HostTimeoutTimer.SpinAllowed);
+        return HostTimerDeadlineTests.OneWait(queue, host, 1000, precise: true);
+    }
+
     /// <summary>The log line and the F8 capture's notes say the profile was on and with what; off without it.</summary>
     [Fact]
     public void TheCaptureRecordsThatTheProfileWasOn()

@@ -21,7 +21,8 @@ namespace VitaSharp.Core.Util;
 /// mixer round (pthread-embedded's sem_destroy) took 2 ms more than the console. The timer thread wakes the host
 /// timer's measured lateness before such a deadline and spins the rest, then pulses the waiter: only this one thread
 /// spins, only near a deadline, instead of every delaying thread (the per-thread spin took half a host core per
-/// polling thread). Nothing spins where <see cref="HostTuning.AvoidBusyWaits"/> is set (phones), and where the host
+/// polling thread). Nothing spins where <see cref="HostTuning.AvoidBusyWaits"/> is set (phones; the desktop's phone profile keeps this
+/// spin, <see cref="HostTuning.PhoneTimerAccuracy"/>), and where the host
 /// timer is precise (Linux: tens of microseconds) the spin is that short.
 /// </para>
 /// </summary>
@@ -269,6 +270,13 @@ public static class HostTimeoutTimer
     /// </summary>
     public static bool PreciseDelays => Available && OperatingSystem.IsWindows();
 
+    /// <summary>Whether the timer thread spins the host timer's lateness before a precise deadline (read at every arm):
+    /// on the desktop and in its phone profile, never on a phone (<see cref="HostTuning.SpinToDeadline"/>).</summary>
+    internal static bool SpinAllowed()
+    {
+        return HostTuning.SpinToDeadline;
+    }
+
     /// <summary>
     /// Arms a pulse of <paramref name="sync"/> (which the caller holds and is about to Monitor.Wait on) at
     /// <paramref name="deadlineTicks"/> (Stopwatch ticks). The pulse cannot be lost: it takes <paramref name="sync"/>,
@@ -308,7 +316,7 @@ public static class HostTimeoutTimer
 
         double toUs = 1e6 / Stopwatch.Frequency;
         double lateUs = queue.TimerWakes > 0 ? queue.TimerLateTicks * toUs / queue.TimerWakes : 0;
-        return $"PERF host timer: {queue.Fired / frames:F1} deadlines/frame pulsed; timer late {lateUs:F0} us on average ({queue.TimerWakes} wakes), estimate {queue.OvershootTicks * toUs:F0} us; spun {queue.SpinTicks * toUs / 1000 / frames:F2} ms/frame before precise deadlines (delays {(PreciseDelays ? "on the timer" : "sleep on their thread")}{(HostTuning.AvoidBusyWaits ? ", no spin" : "")})";
+        return $"PERF host timer: {queue.Fired / frames:F1} deadlines/frame pulsed; timer late {lateUs:F0} us on average ({queue.TimerWakes} wakes), estimate {queue.OvershootTicks * toUs:F0} us; spun {queue.SpinTicks * toUs / 1000 / frames:F2} ms/frame before precise deadlines (delays {(PreciseDelays ? "on the timer" : "sleep on their thread")}{(SpinAllowed() ? "" : ", no spin")})";
     }
 
     private static bool EnsureStarted()
@@ -343,7 +351,7 @@ public static class HostTimeoutTimer
             }
 
             long initial = PreciseSleep.InitialOvershootMicroseconds(OperatingSystem.IsWindows()) * Stopwatch.Frequency / 1_000_000;
-            s_queue = new DeadlineQueue(new RealHost(timer), initial, static () => !HostTuning.AvoidBusyWaits);
+            s_queue = new DeadlineQueue(new RealHost(timer), initial, SpinAllowed);
             var thread = new Thread(Run) { IsBackground = true, Name = "HLE timeouts", Priority = ThreadPriority.AboveNormal };
             thread.Start();
             Volatile.Write(ref s_started, true);
