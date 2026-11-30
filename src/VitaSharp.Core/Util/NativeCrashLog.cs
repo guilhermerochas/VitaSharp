@@ -349,14 +349,7 @@ public static unsafe partial class NativeCrashLog
             return "";
         }
 
-        var sb = new System.Text.StringBuilder(", guest");
-        for (int i = 0; i < 13; i++)
-        {
-            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" r{i}=0x{guest[i]:X}");
-        }
-
-        sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" sp=0x{guest[13]:X8} lr=0x{guest[14]:X8}");
-        return sb.ToString();
+        return NativeCrashRecord.FormatGuestRegisters(new ReadOnlySpan<uint>(guest, 15));
     }
 
     private static bool TryRead(ulong address, void* buffer, int size) =>

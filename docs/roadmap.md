@@ -8,14 +8,11 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 ## Diagnóstico
 
-- [ ] [P3][M] **Crash no código gerado, o que falta no registro** (a entrega está em "Corrigido, falta o usuário
-  testar"; referências: Box64 `src/libtools/signals.c`, PCSX2 `common/CrashHandler.cpp`):
-  - macOS: o handler não relê o código do guest (`block unknown`); a chamada seria `mach_vm_read_overwrite` em
-    `mach_task_self()` (o que o KSCrash usa em `ksmem_copySafely`), chamada da libSystem pelo handler como o `signal`
-    de hoje, com teste num host macOS;
-  - Linux/macOS: os registros do guest R0-R14 no registro (hoje só o R15; o Windows já escreve r0-lr);
-  - testhost do Linux/macOS: o registro só é lido no próximo início do front-end, que um testhost não tem; o handler
-    pode escrever a linha direto no stderr (write(2) é async-signal-safe).
+- [ ] [P3][P] **Testhost do Linux/macOS com o registro de crash nativo** (o resto de "Crash no código gerado", em
+  "Corrigido, falta o usuário testar" de 01/12): o handler já escreve a linha `FATAL native exception (crash record)`
+  no stderr, mas o testhost não instala o `NativeCrashRecord` (só o `NativeCrashLog` do Windows, `TestHostCrashLog`);
+  falta instalá-lo numa pasta temporária do testhost sem quebrar os testes que conferem `Installed == false` e os que
+  trocam o bloco de dados (`DataForTests`).
 
 - [ ] [P3][M] **Modo celular no PC, o que falta** (o perfil de fases, os testes de orçamento e o perfil celular do
   desktop, `--phone-profile` / `VITASHARP_PHONE_PROFILE=1` com `build/phone-profile.ps1`/`.sh`, estão em "Corrigido,
@@ -3989,6 +3986,24 @@ adiante.
   (o de cada valor não era necessário; medida 0%: 98,96 x 98,97 ms por parse de ~1000 valores). Falta: conferir no
   firmware (SceProcessmgr) o que `sceKernelLibcMktime` faz com ponteiro de tm inválido e estreitar o `catch { }` dele;
   um `TryAlloc` no `GuestMemory` para os 9 sites do HLE que tratam falta de memória guest por OutOfMemoryException
+- [ ] (01/12/2026, falta testar) [P3][M] Crash no código gerado, o resto do registro (fix/crashrest; completa os
+  dois itens abaixo; referências: Box64 `src/libtools/signals.c`, KSCrash `ksmem_copySafely`): no Linux/Android/macOS
+  o handler copia os r0-r14 do guest junto com o R15 e a linha do registro ganha `guest r0=0x.. ... sp=0x.. lr=0x..`
+  (o mesmo texto do Windows, `NativeCrashRecord.FormatGuestRegisters`); no macOS ele relê os bytes do bloco por
+  `mach_vm_read_overwrite(mach_task_self(), ...)` (libSystem, chamada pelo handler como o `signal`), então a linha diz
+  `block clean|dirty` como no Linux; e todo crash fatal escreve do próprio handler uma linha no stderr (`write(2)`,
+  syscall no Linux/Android, a da libc no macOS): `FATAL native exception (crash record): signal 0x0B at pc 0x..
+  address 0x.. generated code +0x.. guest block 0x.. thread 0x.. guest R15=0x.. thumb=1 r0=0x.. ... lr=0x.. (hex; the
+  full record is in native-crash.bin)`, uma vez por falha, para o testhost (que não tem próximo início) dizer onde
+  caiu (o testhost ainda não instala o handler: item curto em Diagnóstico). Testes: `NativeJitTests.The{Arm64,X64}CrashHandlerRecordsGuestRegistersReadsMacGuestCodeAndWritesItsLine`
+  (handlers ARM64 no sandbox e x86-64 pelo thunk System V, com write e mach_vm_read_overwrite falsos: registros,
+  bloco limpo e sujo, a linha do stderr, nenhuma linha quando o runtime trata a falha) e
+  `NativeCrashRecordTests.ThePageReadsBackAsTheRecord` (registros na linha) e, no CI Linux/macOS, os testes de
+  processo filho `ASegfaultInGeneratedCode...`/`...GuestCodeChanged...` (linha do stderr, registros, clean/dirty
+  também no macOS). Testar: num crash do jogo no código gerado
+  no Linux/macOS/celular, a linha `FATAL previous session crashed` do próximo início traz `guest r0=... lr=...` (e no
+  macOS `block clean|dirty`); rodando pelo terminal, o stderr da sessão que caiu traz a linha `FATAL native exception
+  (crash record)`.
 - [ ] (30/11/2026, falta testar) [P3][M] Crash no código gerado diz se o bloco está "sujo" e cita as
   últimas linhas do log (feat/crashgen2): o decodificador guarda em cada bloco o tamanho e um hash de 16 bits dos bytes
   do guest que leu (`Block.GuestCode`, na 4ª palavra da tabela de grânulos); a linha `FATAL native exception ...` de um
