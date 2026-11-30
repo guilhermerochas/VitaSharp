@@ -1439,6 +1439,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `BuildTextureSet` e `UniformSet` compilam direto em FullOpts (têm stackalloc, então ficam sem PGO dinâmico); em `Draw`,
   os getters `FetchPassMerge` e `DepthFeedback` fazem um switch de string por chamada; nada disso aparece acima do ruído
   (candidatos baratos anotados em perf_knowledge)
+- [ ] [P3] try/catch em Hle/Kernel (294 sites, censo da branch perf/trycatch-hle): feitos o `Rtc.TryCreateDate` (Rtc e
+  Fios sem exceção como fluxo), `nan("0x")` com TryParse e o log da falha ao abrir o stream de áudio do host (antes
+  um `catch { }` vazio). Falta: conferir no firmware o que `sceKernelLibcMktime` faz com ponteiro inválido e estreitar
+  o `catch { }` dele (hoje engole o data abort); passar os ~200 sites frios restantes procurando `catch { }` e
+  `catch (Exception)` sem log (Paf.Common Utf8, NpServices base64 com `TryFromBase64String`); medir o parse do sceJson
+  (um try/finally por valor, mantido por correção) só se um jogo mostrar o sceJson no PERF
 
 ## Android
 

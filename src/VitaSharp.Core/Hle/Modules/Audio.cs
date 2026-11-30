@@ -35,6 +35,27 @@ public sealed partial class Audio : HleModule
     /// Normal ports use 1..8; the extended MAIN port (sceAudioOutOpenExtPort) is the ninth handle.</summary>
     const int FirstPortId = 1, MaxPorts = 8, ExtPortId = FirstPortId + MaxPorts;
 
+    /// <summary>Opens the host stream of a port (null without a host audio device). A host that cannot open one (no
+    /// device, a driver error) leaves the port silent, as before, but the reason goes to the log (and so to the F8
+    /// capture) instead of being swallowed: a game with no sound then shows why.</summary>
+    internal static IAudioStream? OpenHostStream(IAudioBackend? backend, int sampleRate, int channels, int grainSamples, string what)
+    {
+        if (backend == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return backend.OpenStream(sampleRate, channels, grainSamples);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            Log.Warn($"[audio] {what}: the host stream ({sampleRate} Hz, {channels} ch, grain {grainSamples}) did not open, the output is silent: {e.GetType().Name}: {e.Message}");
+            return null;
+        }
+    }
+
     [Hle(Cost = HleCost.SchedulerWait)]
     int sceAudioOutOpenPort(int type, int len, int freq, int mode)
     {
@@ -67,7 +88,7 @@ public sealed partial class Audio : HleModule
                 if (id < 0) return ERR_PORT_FULL;
             }
             var p = new Port { Type = type, Grain = len, Freq = freq <= 0 ? 48000 : freq, Channels = mode == 0 ? 1 : 2 };
-            try { p.Stream = Emu.Host.Audio?.OpenStream(p.Freq, 2, len); } catch { p.Stream = null; }
+            p.Stream = OpenHostStream(Emu.Host.Audio, p.Freq, 2, len, $"sceAudioOutOpenPort port {id}");
             p.Stats = AudioDiagnostics.OpenPort($"port {id} {TypeName(type)}{(ext ? " (ext)" : "")}", p.Grain, p.Freq, p.Channels, p.Stream);
             p.Stats.Owner = Emu;
             p.Stats.OwnerThread = GuestThread.Current?.Name ?? "";
@@ -212,7 +233,7 @@ public sealed partial class Audio : HleModule
             if (len > 0 || freq > 0)
             {
                 p.Stream?.Dispose();
-                try { p.Stream = Emu.Host.Audio?.OpenStream(p.Freq, 2, p.Grain); } catch { p.Stream = null; }
+                p.Stream = OpenHostStream(Emu.Host.Audio, p.Freq, 2, p.Grain, $"sceAudioOutSetConfig port {port}");
             }
             if (p.Stats != null) AudioDiagnostics.Reconfigure(p.Stats, p.Grain, p.Freq, p.Channels, p.Stream);
         }

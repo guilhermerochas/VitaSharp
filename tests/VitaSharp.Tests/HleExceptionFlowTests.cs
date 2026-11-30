@@ -1,0 +1,206 @@
+using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Host;
+using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
+using static VitaSharp.Tests.HleHarness;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// HLE functions that used an exception as normal flow (a DateTime constructor throwing on a date that does not
+/// exist, Convert/Parse throwing on a tag that is no number) now check first. The answers the guest sees are the
+/// same as with the exception: each case is compared with what the throwing code returned.
+/// </summary>
+[Collection("guest")]
+public sealed class HleExceptionFlowTests(GuestMemoryFixture fixture) : IDisposable
+{
+    private readonly HleHarness _harness = new(fixture, "hleflow");
+
+    public void Dispose() => _harness.Dispose();
+
+    /// <summary>What DateTime's constructor and AddTicks answer, with the exception (the old code).</summary>
+    private static DateTime? Throwing(int year, int month, int day, int hour, int minute, int second, long ticks)
+    {
+        try
+        {
+            return new DateTime(year, month, day, hour, minute, second, DateTimeKind.Utc).AddTicks(ticks);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
+    public static TheoryData<int, int, int, int, int, int, long> Dates => new()
+    {
+        { 2024, 2, 29, 0, 0, 0, 0 },                   // leap day
+        { 2023, 2, 29, 0, 0, 0, 0 },                   // no leap day
+        { 2023, 4, 31, 12, 0, 0, 0 },                  // April has 30 days
+        { 1, 1, 1, 0, 0, 0, 0 },
+        { 0, 1, 1, 0, 0, 0, 0 },
+        { 9999, 12, 31, 23, 59, 59, 9_999_999 },       // the last tick
+        { 9999, 12, 31, 23, 59, 59, 10_000_000 },      // one past
+        { 9999, 12, 31, 23, 59, 59, uint.MaxValue * 10L },
+        { 10000, 1, 1, 0, 0, 0, 0 },
+        { 65535, 13, 32, 24, 60, 60, 0 },              // every field past its range (u16 fields of SceDateTime)
+        { 2020, 0, 1, 0, 0, 0, 0 },
+        { 2020, 1, 0, 0, 0, 0, 0 },
+        { 2020, 6, 15, 23, 59, 59, 0 },
+        { 2020, 6, 15, 0, 0, 0, uint.MaxValue * 10L }, // the largest microsecond field
+    };
+
+    [Theory]
+    [MemberData(nameof(Dates))]
+    public void TryCreateDate_AnswersAsTheThrowingConstructor(int year, int month, int day, int hour, int minute, int second, long ticks)
+    {
+        DateTime? expected = Throwing(year, month, day, hour, minute, second, ticks);
+        bool ok = Rtc.TryCreateDate(year, month, day, hour, minute, second, ticks, DateTimeKind.Utc, out DateTime date);
+        Assert.Equal(expected.HasValue, ok);
+        if (ok)
+        {
+            Assert.Equal(expected!.Value, date);
+            Assert.Equal(DateTimeKind.Utc, date.Kind);
+        }
+    }
+
+    private uint SceDateTime(int year, int month, int day, int hour, int minute, int second, uint microsecond)
+    {
+        uint p = _harness.Alloc(16);
+        GuestMemory.Write(p, (ushort)year);
+        GuestMemory.Write(p + 2, (ushort)month);
+        GuestMemory.Write(p + 4, (ushort)day);
+        GuestMemory.Write(p + 6, (ushort)hour);
+        GuestMemory.Write(p + 8, (ushort)minute);
+        GuestMemory.Write(p + 10, (ushort)second);
+        GuestMemory.W32(p + 12, microsecond);
+        return p;
+    }
+
+    [Fact]
+    public void RtcReadDateTime_ClampsAndGivesTheEpochForNoDate()
+    {
+        // month and day clamped, time fields wrapped, as before
+        Assert.Equal(new DateTime(2020, 12, 31, 1, 2, 3, DateTimeKind.Utc).AddTicks(40), Rtc.ReadDateTime(SceDateTime(2020, 13, 40, 25, 62, 63, 4)));
+        Assert.Equal(new DateTime(1, 1, 1, 0, 0, 0, DateTimeKind.Utc), Rtc.ReadDateTime(SceDateTime(0, 0, 0, 0, 0, 0, 0)));
+        // no such date: the epoch
+        Assert.Equal(DateTime.UnixEpoch, Rtc.ReadDateTime(SceDateTime(2023, 2, 30, 0, 0, 0, 0)));
+        Assert.Equal(DateTime.UnixEpoch, Rtc.ReadDateTime(SceDateTime(10000, 1, 1, 0, 0, 0, 0)));
+        Assert.Equal(DateTime.UnixEpoch, Rtc.ReadDateTime(SceDateTime(9999, 12, 31, 23, 59, 59, uint.MaxValue)));
+    }
+
+    [Fact]
+    public void FiosDateFromSceDateTime_IsZeroForNoDate()
+    {
+        Fios2 fios = _harness.Module<Fios2>();
+        long Date(uint p) => Convert.ToInt64(Invoke(fios, "sceFiosDateFromSceDateTime", p));
+        long expected = (new DateTime(2024, 2, 29, 10, 20, 30, DateTimeKind.Utc).Ticks + 1230 - DateTime.UnixEpoch.Ticks) * 100;
+        Assert.Equal(expected, Date(SceDateTime(2024, 2, 29, 10, 20, 30, 123)));
+        Assert.Equal(0, Date(SceDateTime(2023, 2, 29, 0, 0, 0, 0)));
+        Assert.Equal(0, Date(SceDateTime(2020, 13, 1, 0, 0, 0, 0)));
+        Assert.Equal(0, Date(SceDateTime(2020, 1, 1, 24, 0, 0, 0)));
+        Assert.Equal(0, Date(SceDateTime(9999, 12, 31, 23, 59, 59, uint.MaxValue)));
+        Assert.Equal(0, Date(0));
+    }
+
+    [Fact]
+    public void Nan_WithAnEmptyHexTagIsTheDefaultNaN()
+    {
+        // nan("0x") threw ArgumentOutOfRangeException out of Convert.ToUInt64, and the call failed with ERROR
+        double nan = Convert.ToDouble(Invoke(_harness.Module<Libm>(), "nan", "0x"));
+        Assert.Equal(0x7FF8000000000000UL, BitConverter.DoubleToUInt64Bits(nan));
+        float nanf = Convert.ToSingle(Invoke(_harness.Module<Libm>(), "nanf", "0x"));
+        Assert.Equal(0x7FC00000u, BitConverter.SingleToUInt32Bits(nanf));
+    }
+
+    [Theory]
+    [InlineData("", 0UL)]
+    [InlineData("5", 5UL)]
+    [InlineData("18446744073709551615", ulong.MaxValue)]
+    [InlineData("18446744073709551616", 0UL)]     // overflow: the default NaN
+    [InlineData("12a", 0UL)]
+    [InlineData("-1", 0UL)]
+    [InlineData(" 1", 0UL)]
+    [InlineData("0x1F", 0x1FUL)]
+    [InlineData("0XfF", 0xFFUL)]
+    [InlineData("0x", 0UL)]                       // threw ArgumentOutOfRangeException (the call failed with ERROR)
+    [InlineData("0x1G", 0UL)]
+    [InlineData("0x10000000000000000", 0UL)]
+    public void NanPayload_IsTheTagsNumberOrZero(string tag, ulong payload)
+    {
+        Assert.Equal(payload, Libm.NanPayload(tag));
+    }
+
+    private sealed class ThrowingAudio(string reason) : IAudioBackend
+    {
+        public int Opens;
+
+        public IAudioStream OpenStream(int sampleRate, int channels, int grainSamples)
+        {
+            Opens++;
+            throw new InvalidOperationException(reason);
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class ListSink : ILogSink
+    {
+        public readonly List<string> Lines = [];
+
+        public void Write(LogLevel level, string thread, string message)
+        {
+            lock (Lines)
+            {
+                if (level == LogLevel.Warn)
+                {
+                    Lines.Add(message);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void AudioPort_HostStreamFailureIsLoggedAndThePortStillOpens()
+    {
+        // the host failure used to be swallowed by a bare catch: the port opened silent with nothing in the log/F8
+        string reason = "host audio refused " + Guid.NewGuid().ToString("N");
+        var backend = new ThrowingAudio(reason);
+        IAudioBackend? previousAudio = _harness.Emu.Host.Audio;
+        _harness.Emu.Host.Audio = backend;
+        Audio audio = _harness.Module<Audio>();
+        ILogSink? previous = Log.Sink;
+        var sink = new ListSink();
+        bool logged = false;
+        try
+        {
+            // Log.Sink is process-wide and another test class may swap it meanwhile: a few attempts
+            for (int attempt = 0; attempt < 3 && !logged; attempt++)
+            {
+                Log.Sink = sink;
+                int port = Call(audio, "sceAudioOutOpenPort", 0, 256, 48000, 1);
+                Assert.True(port > 0, $"port 0x{port:X8}");
+                Assert.Equal(0, Call(audio, "sceAudioOutReleasePort", port));
+                lock (sink.Lines)
+                {
+                    logged = sink.Lines.Any(line => line.Contains(reason, StringComparison.Ordinal) && line.Contains("sceAudioOutOpenPort", StringComparison.Ordinal));
+                }
+            }
+        }
+        finally
+        {
+            Log.Sink = previous;
+            _harness.Emu.Host.Audio = previousAudio;
+        }
+
+        Assert.True(backend.Opens > 0);
+        string seen;
+        lock (sink.Lines)
+        {
+            seen = string.Join(" | ", sink.Lines);
+        }
+
+        Assert.True(logged, $"the host stream failure was not logged (level {Log.Level}, warnings seen: {seen})");
+    }
+}
