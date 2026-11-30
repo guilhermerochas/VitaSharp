@@ -154,7 +154,8 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <param name="rebuild">queued by the boot rebuild (<see cref="RebuildFromRecipes"/>) rather than by a draw</param>
-    private sealed class ShaderJob(GxpProgram program, ulong hintKey, ShaderHints hints, bool rebuild = false)
+    /// <param name="speculative">queued when the game created the program (<see cref="_speculativeShaderJobs"/>)</param>
+    private sealed class ShaderJob(GxpProgram program, ulong hintKey, ShaderHints hints, bool rebuild = false, bool speculative = false)
     {
         private int _state; // 0 queued, 1 running/cancelled, 2 done
         private int _promoted;
@@ -200,9 +201,10 @@ public sealed unsafe partial class VulkanRenderer
             return true;
         }
 
-        /// <summary>A rebuild job a draw needs now: true once, if it has not started (the caller moves it to the
-        /// draw-driven queue, ahead of the rest of the rebuild; whichever queue reaches it first runs it).</summary>
-        public bool TryPromote() => rebuild && Volatile.Read(ref _state) == 0 && Interlocked.Exchange(ref _promoted, 1) == 0;
+        /// <summary>A rebuild or program-load job a draw needs now: true once, if it has not started (the caller moves
+        /// it to the draw-driven queue, ahead of the rest of the rebuild or the predictions; whichever queue reaches it
+        /// first runs it).</summary>
+        public bool TryPromote() => (rebuild || speculative) && Volatile.Read(ref _state) == 0 && Interlocked.Exchange(ref _promoted, 1) == 0;
 
         /// <summary>Shutdown: completes a job nobody started without compiling it (nothing is published, so a later
         /// renderer state never sees it; a waiter gets an empty module).</summary>
@@ -255,6 +257,10 @@ public sealed unsafe partial class VulkanRenderer
 
     private readonly ConcurrentDictionary<(ulong, ulong), ShaderJob> _inflight = new();
     private readonly ConcurrentQueue<ShaderJob> _shaderJobs = new();
+    /// <summary>The shaders predicted when the game creates a program (VulkanRenderer.ProgramLoad.cs): after the shaders
+    /// and pipelines of submitted draws, the newest program first (<see cref="RecentFirstQueue{T}"/>); a draw that
+    /// needs one before a worker reached it moves it to <see cref="_shaderJobs"/> (<see cref="PromoteQueuedJob"/>).</summary>
+    private readonly RecentFirstQueue<ShaderJob> _speculativeShaderJobs = new();
     private Thread[]? _shaderWorkers;
     private uint _prefetchColorFormat; // submitting thread(s): a stale value only mispredicts
     private int _statAsyncQueued, _statAsyncWaited;
@@ -313,7 +319,7 @@ public sealed unsafe partial class VulkanRenderer
                     }
                     else
                     {
-                        PromoteRebuildJob(gxmVertexProgram.Info.Program.Hash, vk);
+                        PromoteQueuedJob(gxmVertexProgram.Info.Program.Hash, vk);
                     }
 
                     GxmFragmentProgram gxmFragmentProgram = d.FragmentProgram;
@@ -325,7 +331,7 @@ public sealed unsafe partial class VulkanRenderer
                     }
                     else
                     {
-                        PromoteRebuildJob(gxmFragmentProgram.Info.Program.Hash, fk);
+                        PromoteQueuedJob(gxmFragmentProgram.Info.Program.Hash, fk);
                     }
 
                     if (_asyncPipelines)
@@ -438,17 +444,17 @@ public sealed unsafe partial class VulkanRenderer
     /// the pipelines of the draws just submitted behind them: the GPU thread built those itself, 300-557 ms each
     /// against 75-139 ms with the workers idle (the phone's compiler shares the cores), 3.6 s in one frame.
     /// </summary>
-    private readonly ConcurrentQueue<PipelineJob> _speculativePipelineJobs = new();
+    private readonly RecentFirstQueue<PipelineJob> _speculativePipelineJobs = new();
     private int _pipelineJobsRunning;
     /// <summary>The GPU thread is building a pipeline itself (speculative jobs wait).</summary>
     private int _gpuThreadBuildingPipeline;
     private int _statSpeculativeHeld;
 
     /// <summary>
-    /// The next pipeline job for a worker: the jobs of submitted draws first, then the speculative ones, which also
-    /// wait while <paramref name="gpuThreadBuilding"/> (unit-tested: <c>AsyncShaderQueueTests</c>).
+    /// The next pipeline job for a worker: the jobs of submitted draws first, then the speculative ones (the newest
+    /// program first), which also wait while <paramref name="gpuThreadBuilding"/> (unit-tested: <c>AsyncShaderQueueTests</c>).
     /// </summary>
-    internal static bool TryNextPipelineJob<T>(ConcurrentQueue<T> needed, ConcurrentQueue<T> speculative, bool gpuThreadBuilding, out T? job)
+    internal static bool TryNextPipelineJob<T>(ConcurrentQueue<T> needed, RecentFirstQueue<T> speculative, bool gpuThreadBuilding, out T? job)
         where T : class
     {
         if (needed.TryDequeue(out job))
@@ -673,15 +679,16 @@ public sealed unsafe partial class VulkanRenderer
 
     private bool NeedsJob(GxpProgram gxpProgram, ulong hk) => !_modules.ContainsKey((gxpProgram.Hash, hk)) && !_inflight.ContainsKey((gxpProgram.Hash, hk));
 
-    private void Queue(GxpProgram gxpProgram, ulong hk, ShaderHints hints)
+    /// <param name="speculativeBatch">non-zero: a program-load prediction of that batch (<see cref="_speculativeShaderJobs"/>)</param>
+    private void Queue(GxpProgram gxpProgram, ulong hk, ShaderHints hints, long speculativeBatch = 0)
     {
         // the same shader was queued when the game created the program (VulkanRenderer.ProgramLoad.cs)
-        if (TryProgramLoadModule(gxpProgram, hk, hints, wait: false, out _))
+        if (TryProgramLoadModule(gxpProgram, hk, hints, wait: false, out _, promote: speculativeBatch == 0))
         {
             return;
         }
 
-        var job = new ShaderJob(gxpProgram, hk, hints);
+        var job = new ShaderJob(gxpProgram, hk, hints, speculative: speculativeBatch != 0);
         if (!_inflight.TryAdd((gxpProgram.Hash, hk), job))
         {
             return;
@@ -693,9 +700,34 @@ public sealed unsafe partial class VulkanRenderer
             return;
         } // renderer shutting down: drop it
         Interlocked.Increment(ref _statAsyncQueued);
+        if (speculativeBatch != 0)
+        {
+            _speculativeShaderJobs.Enqueue(job, speculativeBatch);
+        }
+        else
+        {
+            _shaderJobs.Enqueue(job);
+        }
+
+        _workAvailable.Release();
+    }
+
+    /// <summary>A draw needs a shader the boot rebuild or a program load queued and no worker started yet: it moves
+    /// ahead of the rest of them, into the queue of the draws (DXVK: requestCompileShader raises a registered shader's
+    /// priority when a draw needs it).</summary>
+    private void PromoteQueuedJob(ulong programHash, ulong hintKey)
+    {
+        if (!_inflight.TryGetValue((programHash, hintKey), out ShaderJob? job) || !job.TryPromote())
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _statPromotedJobs);
         _shaderJobs.Enqueue(job);
         _workAvailable.Release();
     }
+
+    private int _statPromotedJobs;
 
     /// <summary>Starts the worker pool on first use; false once the renderer is shutting down.</summary>
     private bool EnsureShaderWorkers()
@@ -853,6 +885,22 @@ public sealed unsafe partial class VulkanRenderer
             return true;
         }
 
+        // the shaders predicted at program load without a pipeline of their own (a vertex program, a combination
+        // without a vertex program object), the newest program first
+        if (_speculativeShaderJobs.TryDequeue(out ShaderJob? speculativeJob) && speculativeJob != null)
+        {
+            if (_stopShaderJobs || _deviceLost)
+            {
+                speculativeJob.Cancel(this);
+            }
+            else
+            {
+                speculativeJob.TryRun(this);
+            }
+
+            return true;
+        }
+
         // the boot rebuild comes last: whatever the running game asks for goes first
         if (_rebuildJobs.TryDequeue(out object? rebuildItem))
         {
@@ -958,6 +1006,11 @@ public sealed unsafe partial class VulkanRenderer
         while (_shaderJobs.TryDequeue(out ShaderJob? shaderJob))
         {
             shaderJob.Cancel(this);
+        }
+
+        while (_speculativeShaderJobs.TryDequeue(out ShaderJob? speculativeJob))
+        {
+            speculativeJob?.Cancel(this);
         }
 
         _pipelineJobs.Clear();

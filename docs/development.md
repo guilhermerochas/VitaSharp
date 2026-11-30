@@ -110,7 +110,10 @@ Shell scripts follow the Google Shell Style Guide and must pass ShellCheck (CI j
   first session's first draw finds them ready. A draw whose texture or surface format differs from the prediction but
   translates to the same shader uses the same module. The colour surfaces the game initialises and the scenes it
   begins are remembered, and the programs that depend on the surface (programmable blending, native-colour or integer
-  outputs) are also built for each of them, with their fetch-pass and integer-view pipelines. The session's
+  outputs) are also built for each of them, with their fetch-pass and integer-view pipelines. This work runs after
+  the shaders and pipelines of submitted draws, the most recently created program first (a game draws a program soon
+  after creating it); a draw that needs a predicted shader no worker started yet moves it ahead of the rest, and the
+  shader pack also keeps the shader under the draw's own hints, so the next session finds it. The session's
   `[shadercache] session` line ends with what was queued and used ("at program load: ..."); `replay-gpu
   --compile-on-program-load=on` announces the dump's programs before its first command. Nothing extra to install,
   every OS.
