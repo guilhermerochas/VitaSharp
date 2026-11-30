@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=94a8a7340255fba5e45b7d3e704c183afbcb7bb7744a4f0ff4f610f7c3309528 -->
+<!-- pair: README.pt-BR.md sha256=7b7c98a9a2d46a5b3e10701c0ed433093a2dbbfb494df402e2875cb60b3271a3 -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -372,7 +372,10 @@ taken out), VitaSharp says so and uses the default folder. `--data` / `VITASHARP
 ### Build and test
 
 Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). The first build downloads FFmpeg (videos
-and MP3/AAC); the other native libraries come from NuGet.
+and MP3/AAC) once per user into a shared cache, checked by SHA-256 (`%LOCALAPPDATA%\VitaSharp\cache\ffmpeg` on
+Windows, `$XDG_CACHE_HOME/vitasharp/ffmpeg` or `~/.cache/vitasharp/ffmpeg` on Linux); other checkouts and worktrees
+take it from there. The other native libraries come from NuGet. Details:
+[development.md](docs/development.md#build-and-test).
 
 ```sh
 dotnet build -c Release

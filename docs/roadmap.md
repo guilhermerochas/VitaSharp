@@ -2833,13 +2833,49 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   SceCompat (contrato já mapeado no `docs/notes/psp-compat.md`), atende as interrupções e sobe o kernel do PSP que vem no
   `pcff` (flash0 do PSP 6.61). Como uma BIOS aberta (PCSX-Redux OpenBIOS, HLE BIOS do mGBA): nada copiado do firmware,
   só o contrato observado. Com o `pcbc.bin` do usuário presente, ele continua tendo preferência (o firmware original).
-  1. [M] Estudo antes do código: o que o `pcbc` faz que se observa pelo lado do Vita (escritas do SceCompat/pspemu,
-     layout do CDRAM, protocolo da mailbox, ordem do aperto de mão 1-2-3, IRQs) e se os módulos `~PSP` do `pcff`
-     (`kermit_*.prx`) abrem sem o `pcbc` original (KIRK já implementado com as chaves do usuário em `keys/kirk.txt`).
-     O resultado decide o tamanho: só o boot, ou também os módulos `kermit_*` reescritos.
-  2. [G] O boot aberto (MIPS ou HLE no lado do núcleo) com teste: o pspemu real passa do `sceCompatInitEx` e o núcleo
-     chega ao aperto de mão; F8 `compat_core.txt` diz qual boot rodou (aberto ou `pcbc.bin`).
+  1. [x] Estudo (feat/pcbc0, 30/11/2026). O `pcbc` é o
+     `reboot.bin` do PSP 6.6x adaptado ao Vita (mesmo endereço `0x88600000`; Adrenaline `payloadex` acha nele
+     `sceBoot`, `sceKernelBootLoadFile`, `sceKernelCheckPspConfig`, o bootstart do sysmem e o salto ao loadcore). O
+     contrato: ler os parâmetros que o ScePspemu grava em `0x89FF0000` (janela + `0x1FF0000`: apitype `0x123`/`0x124`
+     PSP, `0x144` PSone; tipo de boot `+4`; caminhos em `+0x08`/`+0x48`/`+0x88`; PARAM.SFO em `+0xC8`, tamanho em
+     `+0x14C8`; o bloco de launch de `0xDC` bytes em `+0x14CC`; o TITLEID em `+0x1510`), achar e decifrar o
+     `pspbtcnf.bin` do `pcff`, escolher o modo pelo apitype, carregar `sysmem` e `loadcore`, montar o
+     `SceLoadCoreBootInfo` com a lista de módulos (buffers ainda cifrados: o loadcore decifra o resto), chamar o
+     bootstart do sysmem e saltar ao do loadcore. O aperto de mão 1-2-3, as campainhas e os pedidos kermit são do
+     kernel do `pcff` (módulos `kermit*`), não do boot [H: confirmar no primeiro boot real].
+     **Bloqueio:** todo módulo do kernel do `pcff` (71, incluindo `pspbtcnf.bin`, `sysmem`, `loadcore`, `memlmd_01g`
+     e os `kermit*`) usa a tag `~PSP` `0x4C94A1F0`; os de usuário (71) a `0x457B9AF0`; só `hvauth_r.prx` usa uma tag
+     pública (`0x457B90F0`). A chave da `0x4C94A1F0` está dentro do `pcbc` cifrado. Sem ela o boot aberto não abre nem
+     o `pspbtcnf.bin`. Proposta (decisão do lead/usuário, por ser uma chave do `pcbc`): a mesma política do
+     `keys/kirk.txt`, com a chave da tag fornecida pelo usuário num arquivo dele (nunca no repositório); sem o
+     arquivo, o F8 diz qual chave falta.
+  2. [G] Fatias de 40 min (cada uma com teste sintético, sem firmware; código em C# no host + um stub MIPS de poucas
+     instruções gerado em C#, sem toolchain de C enquanto o boot não precisar de código residente no núcleo):
+     - a. Leitor do `pcff` na memória do núcleo (tabela {nome, buffer, tamanho} em `0x8B000000`, cabeçalho `~PSP`:
+       tag, atributo, tamanhos); F8 `compat_core.txt` linha `pcff:` (arquivos, módulos por tag, qual tag não tem
+       chave). Teste: `pcff` sintético.
+     - b. Decifra de `~PSP` do kernel pelo `PspKirk` com a chave de tag do arquivo do usuário. Teste: módulo `~PSP`
+       montado no teste com uma tag e chaves de teste; sem chave, erro e linha do F8.
+     - c. `pspbtcnf.bin`: cabeçalho, modos, entradas {caminho, flags}; modo escolhido pelo apitype de `0x89FF0000`.
+       Teste: btcnf sintético, ordem e filtro por modo.
+     - d. Carregador dos PRX do boot (sysmem no endereço fixo `0x88000000`, loadcore relocado; relocações MIPS e as
+       do formato PRX). Teste: PRX sintético com cada tipo de relocação.
+     - e. `SceLoadCoreBootInfo` + lista de módulos + parâmetros do pspemu; stub em `0x88600000` que chama o host
+       (`syscall` oferecido ao `TrapHandler`), depois o bootstart do sysmem (`a0` = 4) e o `module_start` do
+       loadcore com o boot info. Teste: sysmem/loadcore sintéticos que gravam os argumentos recebidos.
+     - f. Ligação ao `sceCompatInitEx`/`sceCompatStart`: com `os0:kd/pcbc.bin` do usuário, ele (o firmware
+       original); sem ele, o boot aberto. Teste: `pcff` sintético inteiro cujo "loadcore" faz o aperto de mão →
+       `sceCompatWaitSpecialRequest(1)` = 0.
+     - g. Com o firmware e as chaves do usuário (local, fora do CI): o trace do primeiro boot real (MMIO
+       desconhecido, até onde o kernel sobe) alimenta a fase 3 do item do núcleo abaixo.
   3. [G] Depois: os jogos de teste de PSP e PSone pelo pspemu do Vita até a primeira tela.
+  F8 (onde o boot aberto parou): `compat_core.txt`, linha `boot: open stage=<etapa> module=<arquivo> tag=<tag>
+  result=<motivo> handshake=<palavra de 0x8BD78000>`, e a mesma etapa no log (`SceCompat: open boot: ...`). Etapas
+  em ordem: `params`, `pcff`, `btcnf`, `decrypt`, `load`, `sysmem-start`, `loadcore-start`, `kernel` (entregue ao
+  kernel do `pcff`), `handshake-1`/`-3`. Com o `pcbc.bin` do usuário a linha diz `boot: pcbc.bin`.
+  Limites: o Adrenaline procura padrões do `pcbc` original em `0x88600000` e só roda com o `pcbc.bin`; nada do
+  `pcbc`/`pcff` decifrado nem chave entra no repositório; formatos públicos (uOFW `loadcore.h`, formato do btcnf)
+  e o Adrenaline (GPL-3) só como contrato.
   Linguagem (usuário, 29/11/2026): o boot aberto pode ser escrito em C quando precisar rodar como código do guest no
   núcleo MIPS (é firmware do console emulado, não código do emulador; a regra "só C#" vale para o host). Compilado com
   um toolchain MIPS/Allegrex aberto (ex.: pspdev/psp-gcc) para Windows, Linux e macOS; o binário gerado entra no

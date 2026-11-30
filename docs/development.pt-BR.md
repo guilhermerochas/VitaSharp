@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=2f383142d21e5c74f789e6d8605374aaf2de31b581b7d65f208a9c638ff177f6 -->
+<!-- pair: development.md sha256=f2438209829ae8eeeb84d2bf6c939b264fb3b9ee981352b957037e6b147c723b -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -16,6 +16,22 @@ Como compilar, testar e mudar o VitaSharp; de volta ao [README](../README.pt-BR.
 Precisa do [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). O primeiro build baixa o FFmpeg (vídeos
 e MP3/AAC); as outras bibliotecas nativas vêm do NuGet. No macOS o FFmpeg vem do sistema (`brew install ffmpeg`), e
 o Vulkan do MoltenVK (`brew install molten-vk vulkan-loader`).
+
+O FFmpeg é baixado uma vez por usuário (`build/FFmpeg.proj`): o SHA-256 do arquivo é conferido e as cinco bibliotecas
+ficam num cache compartilhado, `%LOCALAPPDATA%\VitaSharp\cache\ffmpeg\<tag>\<rid>` no Windows e
+`$XDG_CACHE_HOME/vitasharp/ffmpeg/<tag>/<rid>` (senão `~/.cache/vitasharp/ffmpeg/...`) no Linux, com uma lista `.sha256`
+de cada arquivo. Um checkout ou worktree sem `third_party/ffmpeg/<rid>` pega as bibliotecas do cache (links físicos no
+mesmo disco, cópias nos outros casos) depois de conferir cada arquivo com essa lista; assim uma worktree nova não
+baixa 80 MB nem guarda os seus próprios 125 MB, e um arquivo do cache que não bate mais é baixado de novo.
+`-p:FFmpegSharedCacheRoot=<pasta>` muda o cache de lugar, `-p:VitaSharpFFmpegSharedCache=false` baixa direto no
+checkout como antes, e as pastas de tags antigas do FFmpeg no cache podem ser apagadas a qualquer momento.
+`-p:VitaSharpSkipFFmpeg=true` compila sem o FFmpeg.
+
+Builds intermediários rápidos: `-p:VitaSharpFastBuild=true` pula os analisadores do Roslyn (estilo de código e as
+checagens `IL*` de trim/AOT, que são erro num build normal), o que corta boa parte de um build enquanto você itera.
+É só para esses builds: o build entregue, o `build/prepush-check` e o CI rodam sem ele, com todos os analisadores, e
+o `build/format-check` cobre o estilo. Só a forma `-p:` vale; o mesmo nome no ambiente é ignorado, para um `export`
+esquecido nunca chegar a um build de entrega.
 
 ```sh
 dotnet build -c Release

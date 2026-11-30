@@ -3,13 +3,79 @@
     Downloads and caches the FFmpeg libraries for one platform (see FFmpeg.targets). Projects call this through the
     MSBuild task instead of running the steps themselves: MSBuild builds a project with the same global properties
     once per build, so parallel projects (Desktop and Tests in a solution build) no longer race on the download.
+
+    Shared cache: the verified libraries are kept once per user, in FFmpegSharedCacheRoot/<FFmpegTag>/<rid>/
+    (Windows: %LOCALAPPDATA%\VitaSharp\cache\ffmpeg; Linux and macOS: $XDG_CACHE_HOME/vitasharp/ffmpeg, else
+    ~/.cache/vitasharp/ffmpeg), with a .sha256 list of every file. A checkout or worktree without third_party/ffmpeg/<rid>
+    takes the libraries from there (hard links when the cache is on the same volume, else copies) after checking each
+    file against that list; only when the cache is missing, of another FFmpeg or fails the check is the archive
+    downloaded (and its SHA-256 checked against FFmpegSha256, as always) into the cache. So a new worktree no longer
+    downloads 80 MB nor keeps its own 125 MB copy.
+    -p:VitaSharpFFmpegSharedCache=false (or an empty cache root: no LOCALAPPDATA/HOME) downloads straight into
+    third_party/ffmpeg/<rid>, as before. Folders of older FFmpegTag versions in the cache can be deleted at any time.
   -->
   <Import Project="FFmpeg.Common.props" />
 
+  <PropertyGroup>
+    <FFmpegSharedCacheRoot Condition="'$(FFmpegSharedCacheRoot)' == '' and $([MSBuild]::IsOSPlatform('Windows')) and '$(LOCALAPPDATA)' != ''">$(LOCALAPPDATA)/VitaSharp/cache/ffmpeg</FFmpegSharedCacheRoot>
+    <FFmpegSharedCacheRoot Condition="'$(FFmpegSharedCacheRoot)' == '' and '$(XDG_CACHE_HOME)' != ''">$(XDG_CACHE_HOME)/vitasharp/ffmpeg</FFmpegSharedCacheRoot>
+    <FFmpegSharedCacheRoot Condition="'$(FFmpegSharedCacheRoot)' == '' and '$(HOME)' != ''">$(HOME)/.cache/vitasharp/ffmpeg</FFmpegSharedCacheRoot>
+    <_FFmpegUseShared Condition="'$(VitaSharpFFmpegSharedCache)' != 'false' and '$(FFmpegSharedCacheRoot)' != ''">true</_FFmpegUseShared>
+    <FFmpegSharedDir Condition="'$(_FFmpegUseShared)' == 'true'">$([MSBuild]::NormalizeDirectory('$(FFmpegSharedCacheRoot)', '$(FFmpegTag)', '$(FFmpegRid)'))</FFmpegSharedDir>
+    <_FFmpegSharedStamp>$(FFmpegSharedDir).version</_FFmpegSharedStamp>
+    <_FFmpegSharedManifest>$(FFmpegSharedDir).sha256</_FFmpegSharedManifest>
+    <!-- the download lands where the libraries are kept: the shared cache, or this checkout without it -->
+    <_FFmpegFillDir Condition="'$(_FFmpegUseShared)' == 'true'">$(FFmpegSharedDir)</_FFmpegFillDir>
+    <_FFmpegFillDir Condition="'$(_FFmpegUseShared)' != 'true'">$(FFmpegDir)</_FFmpegFillDir>
+  </PropertyGroup>
+
   <Target Name="Fetch"
-          Condition="'$(VitaSharpSkipFFmpeg)' != 'true' and '$(FFmpegAsset)' != '' and '$(_FFmpegCurrent)' != '$(FFmpegAsset)'">
+          Condition="'$(VitaSharpSkipFFmpeg)' != 'true' and '$(FFmpegAsset)' != '' and '$(_FFmpegCurrent)' != '$(FFmpegAsset)'"
+          DependsOnTargets="_FFmpegCheckShared;_FFmpegDownload;_FFmpegCopyShared" />
+
+  <!-- the shared cache counts only when it holds this asset and every file still has the hash written when it was filled -->
+  <Target Name="_FFmpegCheckShared"
+          Condition="'$(_FFmpegUseShared)' == 'true' and Exists('$(_FFmpegSharedStamp)') and Exists('$(_FFmpegSharedManifest)')">
+    <PropertyGroup>
+      <_FFmpegSharedAsset>$([System.IO.File]::ReadAllText('$(_FFmpegSharedStamp)').Trim())</_FFmpegSharedAsset>
+    </PropertyGroup>
+    <ReadLinesFromFile Condition="'$(_FFmpegSharedAsset)' == '$(FFmpegAsset)'" File="$(_FFmpegSharedManifest)">
+      <Output TaskParameter="Lines" ItemName="_FFmpegManifestLine" />
+    </ReadLinesFromFile>
+    <!-- each line: "<sha256 in hex> <file name>" -->
+    <ItemGroup Condition="'@(_FFmpegManifestLine)' != ''">
+      <_FFmpegSharedFile Include="$(FFmpegSharedDir)$([System.String]::Copy('%(_FFmpegManifestLine.Identity)').Substring(65))">
+        <Expected>$([System.String]::Copy('%(_FFmpegManifestLine.Identity)').Substring(0, 64))</Expected>
+      </_FFmpegSharedFile>
+      <_FFmpegSharedMissing Include="@(_FFmpegSharedFile)" Condition="!Exists('%(FullPath)')" />
+    </ItemGroup>
+    <GetFileHash Condition="'@(_FFmpegSharedFile)' != '' and '@(_FFmpegSharedMissing)' == ''" Files="@(_FFmpegSharedFile)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="_FFmpegSharedHashed" />
+    </GetFileHash>
+    <ItemGroup>
+      <!-- MSBuild compares strings without case: upper and lower case hex are the same hash -->
+      <_FFmpegSharedBad Include="@(_FFmpegSharedHashed)" Condition="'%(FileHash)' != '%(Expected)'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_FFmpegSharedOk Condition="'@(_FFmpegSharedHashed)' != '' and '@(_FFmpegSharedBad)' == ''">true</_FFmpegSharedOk>
+    </PropertyGroup>
+    <Message Condition="'$(_FFmpegSharedOk)' == 'true'" Importance="high"
+             Text="FFmpeg $(FFmpegSeries) for $(FFmpegRid) from the shared cache $(FFmpegSharedDir)" />
+    <Message Condition="'$(_FFmpegSharedOk)' != 'true' and '$(_FFmpegSharedAsset)' == '$(FFmpegAsset)'" Importance="high"
+             Text="The shared FFmpeg cache $(FFmpegSharedDir) fails its checksum list (@(_FFmpegSharedMissing->'%(Filename)%(Extension) missing', ', ')@(_FFmpegSharedBad->'%(Filename)%(Extension) changed', ', ')): downloading again" />
+  </Target>
+
+  <Target Name="_FFmpegDownload" Condition="'$(_FFmpegSharedOk)' != 'true'">
+    <PropertyGroup>
+      <!-- a folder of its own per run: two worktrees filling the shared cache at the same time never share one -->
+      <_FFmpegWork>$(FFmpegCacheRoot).download/$(FFmpegRid)-$([System.Guid]::NewGuid().ToString('N'))/</_FFmpegWork>
+    </PropertyGroup>
     <Message Importance="high" Text="Downloading FFmpeg $(FFmpegSeries) for $(FFmpegRid): $(FFmpegUrl)" />
-    <RemoveDir Directories="$(_FFmpegWork);$(FFmpegDir)" />
+    <RemoveDir Directories="$(_FFmpegWork)" />
+    <RemoveDir Condition="'$(_FFmpegUseShared)' != 'true'" Directories="$(FFmpegDir)" />
+    <!-- the shared folder is not removed (another build may be copying from it): its list goes first, so nobody takes a
+         half-written cache, and the files are overwritten -->
+    <Delete Condition="'$(_FFmpegUseShared)' == 'true'" Files="$(_FFmpegSharedStamp);$(_FFmpegSharedManifest)" ContinueOnError="true" />
     <DownloadFile SourceUrl="$(FFmpegUrl)" DestinationFolder="$(_FFmpegWork)" Retries="3" RetryDelayMilliseconds="2000"
                   ContinueOnError="true">
       <Output TaskParameter="DownloadedFile" ItemName="_FFmpegArchive" />
@@ -20,6 +86,7 @@
     <GetFileHash Condition="'@(_FFmpegArchive)' != ''" Files="@(_FFmpegArchive)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="_FFmpegActualSha" />
     </GetFileHash>
+    <RemoveDir Condition="'@(_FFmpegArchive)' != '' and '$(_FFmpegActualSha.ToLowerInvariant())' != '$(FFmpegSha256)'" Directories="$(FFmpegCacheRoot).download" />
     <Error Condition="'@(_FFmpegArchive)' != '' and '$(_FFmpegActualSha.ToLowerInvariant())' != '$(FFmpegSha256)'"
            Text="FFmpeg archive checksum mismatch for $(FFmpegAsset): expected $(FFmpegSha256), got $(_FFmpegActualSha.ToLowerInvariant())." />
 
@@ -45,9 +112,35 @@
     </ItemGroup>
     <Error Condition="'@(_FFmpegArchive)' != '' and @(_FFmpegLib->Count()) != 5"
            Text="Expected 5 FFmpeg libraries in $(FFmpegAsset), found @(_FFmpegLib->Count()): @(_FFmpegLib->'%(Filename)%(Extension)', ', ')" />
-    <Copy Condition="'@(_FFmpegArchive)' != ''" SourceFiles="@(_FFmpegLib)" DestinationFiles="@(_FFmpegLib->'$(FFmpegDir)%(DestName)')" />
-    <Copy Condition="'@(_FFmpegArchive)' != ''" SourceFiles="@(_FFmpegLicense)" DestinationFolder="$(FFmpegDir)" />
-    <WriteLinesToFile Condition="'@(_FFmpegArchive)' != ''" File="$(FFmpegStamp)" Lines="$(FFmpegAsset)" Overwrite="true" />
+    <Copy Condition="'@(_FFmpegArchive)' != ''" SourceFiles="@(_FFmpegLib)" DestinationFiles="@(_FFmpegLib->'$(_FFmpegFillDir)%(DestName)')"
+          Retries="5" RetryDelayMilliseconds="500" />
+    <Copy Condition="'@(_FFmpegArchive)' != ''" SourceFiles="@(_FFmpegLicense)" DestinationFolder="$(_FFmpegFillDir)"
+          Retries="5" RetryDelayMilliseconds="500" />
+
+    <!-- shared cache: the checksum list of what was just written, then the stamp (last: it marks the cache complete) -->
+    <ItemGroup Condition="'@(_FFmpegArchive)' != '' and '$(_FFmpegUseShared)' == 'true'">
+      <_FFmpegSharedFile Remove="@(_FFmpegSharedFile)" />
+      <_FFmpegFilled Include="@(_FFmpegLib->'$(_FFmpegFillDir)%(DestName)');@(_FFmpegLicense->'$(_FFmpegFillDir)%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <GetFileHash Condition="'@(_FFmpegFilled)' != ''" Files="@(_FFmpegFilled)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="_FFmpegSharedFile" />
+    </GetFileHash>
+    <WriteLinesToFile Condition="'@(_FFmpegFilled)' != ''" File="$(_FFmpegSharedManifest)"
+                      Lines="@(_FFmpegSharedFile->'%(FileHash) %(Filename)%(Extension)')" Overwrite="true" />
+    <PropertyGroup Condition="'@(_FFmpegFilled)' != ''">
+      <_FFmpegSharedOk>true</_FFmpegSharedOk>
+    </PropertyGroup>
+
+    <WriteLinesToFile Condition="'@(_FFmpegArchive)' != '' and '$(_FFmpegUseShared)' == 'true'" File="$(_FFmpegSharedStamp)" Lines="$(FFmpegAsset)" Overwrite="true" />
+    <WriteLinesToFile Condition="'@(_FFmpegArchive)' != '' and '$(_FFmpegUseShared)' != 'true'" File="$(FFmpegStamp)" Lines="$(FFmpegAsset)" Overwrite="true" />
     <RemoveDir Directories="$(FFmpegCacheRoot).download" />
+  </Target>
+
+  <!-- this checkout's third_party/ffmpeg/<rid>: hard links to (or copies of) the checked shared files, then its stamp -->
+  <Target Name="_FFmpegCopyShared" Condition="'$(_FFmpegUseShared)' == 'true' and '$(_FFmpegSharedOk)' == 'true'">
+    <RemoveDir Directories="$(FFmpegDir)" />
+    <Copy SourceFiles="@(_FFmpegSharedFile)" DestinationFolder="$(FFmpegDir)" UseHardlinksIfPossible="true"
+          Retries="5" RetryDelayMilliseconds="500" />
+    <WriteLinesToFile File="$(FFmpegStamp)" Lines="$(FFmpegAsset)" Overwrite="true" />
   </Target>
 </Project>
