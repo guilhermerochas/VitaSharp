@@ -16,6 +16,18 @@
     <VitaSharpDotnet Condition="'$(VitaSharpDotnet)' == ''">net10.0</VitaSharpDotnet>
   </PropertyGroup>
 
+  <!--
+    Fast intermediate builds (docs/development.md): -p:VitaSharpFastBuild=true skips the Roslyn analyzers (code style
+    and the trim/AOT IL* errors of Directory.Build.targets); a clean build of the solution took 151 s instead of 324 s
+    (30/11/2026). Only for the builds while iterating: the delivered build, build/prepush-check and the CI run without
+    it. Honoured only as a -p: property: the same name left in the environment is ignored, so a forgotten export never
+    reaches those builds (FastBuildPropertyTests). Switching it on or off recompiles every project once.
+  -->
+  <PropertyGroup Condition="'$(VitaSharpFastBuild)' == 'true' and '$([System.Environment]::GetEnvironmentVariable(`VitaSharpFastBuild`))' == ''">
+    <RunAnalyzers>false</RunAnalyzers>
+    <RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
+  </PropertyGroup>
+
   <PropertyGroup>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj-dev/**;bin-dev/**</DefaultItemExcludes>
   </PropertyGroup>

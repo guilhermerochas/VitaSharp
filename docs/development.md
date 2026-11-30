@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=00345141fa50663745104094057e7e24f06dcaf173ac1cf3bee3ce5b46e5e128 -->
+<!-- pair: development.pt-BR.md sha256=6b3f5350feaa8c9006be352e84b65dd27247a86034701d0f120299273b5e7629 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -15,6 +15,21 @@ How to build, test and change VitaSharp; back to the [README](../README.md). Pho
 Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). The first build downloads FFmpeg (videos
 and MP3/AAC); the other native libraries come from NuGet. On macOS FFmpeg comes from the system (`brew install
 ffmpeg`), and Vulkan from MoltenVK (`brew install molten-vk vulkan-loader`).
+
+FFmpeg is downloaded once per user (`build/FFmpeg.proj`): the archive's SHA-256 is checked, and the five libraries
+are kept in a shared cache, `%LOCALAPPDATA%\VitaSharp\cache\ffmpeg\<tag>\<rid>` on Windows and
+`$XDG_CACHE_HOME/vitasharp/ffmpeg/<tag>/<rid>` (else `~/.cache/vitasharp/ffmpeg/...`) on Linux, with a `.sha256` list of
+every file. A checkout or worktree without `third_party/ffmpeg/<rid>` takes them from the cache (hard links on the
+same drive, copies otherwise) after checking each file against that list, so a new worktree neither downloads 80 MB
+nor keeps its own 125 MB; a cache file that no longer matches is downloaded again. `-p:FFmpegSharedCacheRoot=<folder>`
+moves the cache, `-p:VitaSharpFFmpegSharedCache=false` downloads straight into the checkout as before, and folders of
+older FFmpeg tags in the cache can be deleted at any time. `-p:VitaSharpSkipFFmpeg=true` builds without FFmpeg.
+
+Fast intermediate builds: `-p:VitaSharpFastBuild=true` skips the Roslyn analyzers (code style, and the trim/AOT
+`IL*` checks that are errors in a normal build), which cuts a large part of a build while you iterate. It is only for
+those builds: the build you deliver, `build/prepush-check` and the CI run without it, with every analyzer, and
+`build/format-check` covers the style. Only the `-p:` form counts; the same name in the environment is ignored, so a
+forgotten `export` never reaches a delivery build.
 
 ```sh
 dotnet build -c Release
