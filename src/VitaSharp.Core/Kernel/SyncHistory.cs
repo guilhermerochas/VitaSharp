@@ -116,7 +116,7 @@ internal struct SyncHistory
 
     /// <summary>How long a dump waits for the object's lock before it reads the ring without it: a host thread stuck
     /// holding the lock must not hang the watchdog too (RPCS3's thread dump uses a bounded try-lock the same way).</summary>
-    internal static int LockWaitMs = 50;
+    internal const int LockWaitMs = 50;
 
     private SyncHistoryRing _ring;
 
