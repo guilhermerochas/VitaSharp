@@ -600,6 +600,76 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
         Assert.Equal((0, 0, 0, 0), (on.GpuPipelines, on.Misses, on.ShaderWaits, on.PipelineWaits));
     }
 
+    /// <summary>
+    /// A draw served the module queued at program load for hints of the same canonical key (an aliased draw: a BC1 or
+    /// P8 texture where U8U8U8U8 was predicted) records its recipe under its own hint key, so the shader pack must hold
+    /// its record under that key too: the next boot finds every recorded shader stored and rebuilds none. Before, the
+    /// pack only had the program-load key and the next boot of Killzone Mercenary found 35 recipes "never stored"
+    /// (one per aliased draw of the cold session) and translated them again. Neighbouring contract: the draws that were
+    /// not aliased stay stored as before, and the second session translates nothing on the GPU thread.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void AliasedDrawsLeaveTheirShadersInThePackForTheNextSession()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string cache = Path.Combine(Path.GetTempPath(), "vitasharp-programload-alias-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            (int Aliases, int NotStored, int Stale, int Misses) Session()
+            {
+                var r = new VulkanRenderer(new VulkanRendererOptions
+                {
+                    VSync = false,
+                    AsyncShaders = false,
+                    AsyncPipelines = false,
+                    CompileOnProgramLoad = true,
+                    ShaderCacheDir = cache,
+                });
+                (int, int, int, int) stats = default;
+                WithRenderer("programload-alias", r, h =>
+                {
+                    r.BeginTitle("PCSA00086");
+                    int notStored = Stat(r, "_statPackNotStored");
+                    int stale = Stat(r, "_statPackStale");
+                    var w = new RendererTextureTests.Workload(h); // creates the programs: queued with U8U8U8U8 predicted
+                    Assert.True(r.WaitForBackgroundCompiles(CancellationToken.None));
+                    var keep = new List<uint>();
+                    for (int i = 0; i < w.Textures.Count; i++)
+                    {
+                        if (w.TextureFormats[i] is Core.Gxm.TexBase.UBC1 or Core.Gxm.TexBase.ETC1 or Core.Gxm.TexBase.P8 && !w.CubeTextures.Contains(w.Textures[i]))
+                        {
+                            keep.Add(w.Textures[i]);
+                        }
+                    }
+
+                    Assert.True(keep.Count >= 2, $"{keep.Count} textures of the class with another exact format");
+                    w.Textures.Clear();
+                    w.Textures.AddRange(keep);
+                    w.Run(keep.Count);
+                    h.Emu.Gpu.WaitIdle();
+                    stats = (r.ProgramLoadStats.Aliases, notStored, stale, Stat(r, "_statShaderMisses"));
+                    w.Terminate();
+                });
+                return stats;
+            }
+
+            (int Aliases, int NotStored, int Stale, int Misses) first = Session();
+            Assert.True(first.Aliases > 0, "no draw served by the module of its canonical hints");
+            (int Aliases, int NotStored, int Stale, int Misses) second = Session();
+            Assert.Equal((0, 0), (second.NotStored, second.Stale));
+            Assert.Equal(0, second.Misses);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(cache, true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
     /// <summary>The GPU queue's backend for <see cref="DrawPrefetchBuildsTheFetchPassOfEachDrawBeforeItRuns"/>: forwards
     /// everything to the renderer and, before each draw runs, waits for the shader workers. The draw's prefetch (on
     /// submit, before it is queued) has then finished, as when the game submits a frame ahead of the GPU thread, and

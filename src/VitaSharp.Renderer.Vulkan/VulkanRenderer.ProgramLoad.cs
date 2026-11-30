@@ -516,7 +516,7 @@ public sealed unsafe partial class VulkanRenderer
         {
             if (!_inflight.TryGetValue((program.Hash, loadKey), out ShaderJob? job))
             {
-                return _modules.TryGetValue((program.Hash, loadKey), out loaded) && PublishAlias(program.Hash, hintKey, loaded, out module);
+                return _modules.TryGetValue((program.Hash, loadKey), out loaded) && PublishAlias(program.Hash, loadKey, hintKey, loaded, out module);
             }
 
             if (!wait)
@@ -528,17 +528,20 @@ public sealed unsafe partial class VulkanRenderer
             Interlocked.Increment(ref _statAsyncWaited);
         }
 
-        return PublishAlias(program.Hash, hintKey, loaded, out module);
+        return PublishAlias(program.Hash, loadKey, hintKey, loaded, out module);
     }
 
     /// <summary>Publishes <paramref name="loaded"/> under a second key (never destroyed twice: <see cref="DestroyPipelines"/>
-    /// destroys each module once).</summary>
-    private bool PublishAlias(ulong programHash, ulong hintKey, ModuleEntry loaded, out ModuleEntry? module)
+    /// destroys each module once), and stores its shader-pack record under that key too: the draw records its recipe
+    /// under its own hint key (programs.pack), and without the record the next boot found that recipe "never stored"
+    /// and translated it again (Killzone Mercenary: 35 of 698 after a cold session, one per aliased draw).</summary>
+    private bool PublishAlias(ulong programHash, ulong loadKey, ulong hintKey, ModuleEntry loaded, out ModuleEntry? module)
     {
         module = _modules.GetOrAdd((programHash, hintKey), loaded);
         if (ReferenceEquals(module, loaded))
         {
             Interlocked.Increment(ref _statLoadAliases);
+            CopyPackedShader(programHash, loadKey, hintKey);
         }
 
         return true;

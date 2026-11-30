@@ -498,6 +498,39 @@ public sealed unsafe partial class VulkanRenderer
         pack.Add(ShaderPackKey(programHash, hintKey, mask, word, CompilerLevel), buf);
     }
 
+    /// <summary>Stores the pack record of (<paramref name="programHash"/>, <paramref name="fromHintKey"/>) under
+    /// <paramref name="toHintKey"/> as well (same SPIR-V and option record): a draw served the module of hints that
+    /// translate to the same shader (<see cref="TryProgramLoadModule"/>). Nothing when the source is not stored under the
+    /// current options or the target already is.</summary>
+    private void CopyPackedShader(ulong programHash, ulong fromHintKey, ulong toHintKey)
+    {
+        BlobPack? pack = _shaderPack;
+        if (pack == null || pack.IsReadOnly || CurrentShaderKey(pack, programHash, fromHintKey, out ShaderPackOptions options) is not { } fromKey)
+        {
+            return;
+        }
+
+        lock (_packOptionsLock)
+        {
+            if (PackOptions(pack, programHash, toHintKey) is not null)
+            {
+                return;
+            }
+
+            byte[]? record = pack.TryRead(fromKey);
+            if (record == null)
+            {
+                return;
+            }
+
+            Span<byte> optionRecord = stackalloc byte[OptionRecordSize];
+            options.Write(optionRecord);
+            pack.Replace(ShaderOptionRecordKey(programHash, toHintKey), optionRecord);
+            _packOptions[(programHash, toHintKey)] = options;
+            pack.Add(ShaderPackKey(programHash, toHintKey, options.Mask, ShaderGenerator.OptionWord(_generatorOptions), CompilerLevel), record);
+        }
+    }
+
     /// <summary>Module + metadata from the shader pack, or null (not stored, corrupted, or no pack).</summary>
     private ModuleEntry? LoadPackedShader(ulong programHash, ulong hintKey, bool vertex)
     {
