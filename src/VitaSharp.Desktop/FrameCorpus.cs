@@ -85,7 +85,10 @@ internal static class FrameCorpus
         string? baseline = Opt(args, "--baseline") ?? LatestTable(outDir);
         Directory.CreateDirectory(outDir);
         string work = Path.Combine(Path.GetTempPath(), "vitasharp-framecorpus-" + Guid.NewGuid().ToString("N"));
-        var table = new Table { Comment = $"framecorpus {DateTime.Now:yyyy-MM-dd HH:mm:ss}; device {driver}; runs {runs}{(passEnv.Count > 0 ? "; " + string.Join(' ', passEnv) : "")}" };
+        var table = new Table
+        {
+            Comment = $"framecorpus {DateTime.Now:yyyy-MM-dd HH:mm:ss}; device {driver}; runs {runs}{(passEnv.Count > 0 ? "; " + string.Join(' ', passEnv) : "")}",
+        };
         try
         {
             int index = 0;

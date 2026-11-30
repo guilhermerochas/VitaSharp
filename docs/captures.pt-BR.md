@@ -1,4 +1,4 @@
-<!-- pair: captures.md sha256=59c3932cada52e3e745e6818b9b2d32186ac2fa15e2381d65bb41e9ea69513ac -->
+<!-- pair: captures.md sha256=4ebb264b235078032439244357fb1dfa24efb8e0117b37d1e5a3508058d0a593 -->
 # Analisar uma gravação do Gravar tudo sem o jogo
 
 [English](captures.md) | **Português**
