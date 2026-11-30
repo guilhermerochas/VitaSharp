@@ -3747,6 +3747,23 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Feito (08/11/2026, refactor/mobile-core): pasta, projeto, namespaces `VitaSharp.Mobile.Core.*`, referências, as duas
   soluções, `Directory.Build.targets`, testes e docs; só mecânico, sem mudança de comportamento
 
+## Ideias (projetos à parte, fora do VitaSharp)
+
+Ideias registradas para depois. Não entram na fila de trabalho do emulador; cada uma vira um repositório próprio se for
+adiante.
+
+- [ ] [G] **SDK em C# para módulos de kernel e de usuário do Vita (projeto à parte)** (ideia do usuário, 29/11/2026).
+  Escrever `.skprx`/`.suprx` em C# em vez de C. Caminho escolhido: C# compilado sem runtime (sem GC, sem a biblioteca
+  padrão do .NET; só structs, ponteiros, `Span`, funções estáticas), no modelo do bflat `--stdlib:none`/zerolib ou do
+  NativeAOT sem runtime, gerando código ARMv7/Thumb-2; depois uma ferramenta própria converte o objeto para o ELF da
+  Sony (informação de módulo, tabelas de imports/exports por NID, relocações) e o empacota como o `vita-elf-create` +
+  `vita-make-fself` do VitaSDK fazem. As bibliotecas do sistema entram como `extern` com o NID (gerados a partir do
+  `vita-headers`/db.yml). Primeiro passo (estudo de 40 min): confirmar se o NativeAOT/bflat geram ARM de 32 bits no
+  modo sem runtime (alvo bare-metal ou linux-arm) e o que falta no objeto gerado para virar um módulo do Vita; um
+  "hello" de kernel que só registra uma linha no log, rodando no VitaSharp com a opção "Ativar Plugins do Kernel" e no
+  Vita de verdade, é o critério de "funciona". O VitaSharp serve de ambiente de teste (roda o módulo e mostra o que ele
+  importa/faz no log e no F8).
+
 ## Corrigido, falta o usuário testar
 
 - [ ] (29/11/2026, falta testar: o usuário testa) [P1][M] (precisa do usuário/aparelho) Textura quebrada no MGS3 depois de trocar de jogo pelo shell (relato do usuário, 15/11/2026; captura `shell_20261115_225727_tudo`, com dump da GPU de 177 quadros): shell → Metal Gear Solid HD → God of War Collection → de volta ao MGS, e na abertura do MGS3 (avião) a cabeça do tripulante sai com textura errada e sombra em blocos. Pistas do log: dois jogos vivos ao mesmo tempo ("scenes of several processes interleaved"), e `[vram] pressure 198% ... evicting 0 MB` repetido (VRAM acima do orçamento e nada liberado). Suspeitas: cache de texturas/alvos chaveado só pelo endereço do guest e compartilhado entre processos (o GoW usa os mesmos endereços), ou textura descartada/não recarregada sob pressão de VRAM. Primeiro passo: `replay-gpu --frame=37` do dump e comparar com o MGS aberto direto, sem o GoW.
