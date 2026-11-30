@@ -287,10 +287,15 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   sessão nova não entravam mais no livro (bug funcional do relógio de atraso no Android/testhost). Agora o núcleo
   de uma thread do guest entra no livro quando a thread do host começa e sai quando ela termina
   (`EndedSessionsWhoseThreadsRanAreCollected` e `AThreadsCoreIsInTheLagLedgerOnlyWhileItRuns`, sem a correção
-  Expected 0 / Actual 3 e Expected False / Actual True). Falta: 50x dos testes de vida sob carga, a medida do pico
-  do testhost antes×depois num shard (roteiro pronto `measure.sh`/`shardprobe.sh` do leak3: reverte as correções do
-  `src`, mede o shard 0/4, reaplica e mede de novo) e um `gcroot` no fim de um shard para achar as raízes que
-  sobram. A linha `previous sessions: N ended, M still held` conta as sessões presas mas não diz a raiz: para achá-la,
+  Expected 0 / Actual 3 e Expected False / Actual True). 50x sob carga dos testes de vida com thread +
+  `GuestClockLagTests` + `WorkClockTests`: 50 rodadas, 0 falhas. Medido (30/11/2026, shard 0/4 = 2.528 testes, 217 s
+  nos dois casos): pico do working set do testhost **2.127 MB na release → 990 MB com as correções (−53%)**.
+  Falta: um `gcroot` no fim de um shard para achar as raízes que sobram (o "depois" ainda sobe até ~1 GB em 3,5 min) e
+  liberar o `CpuState` nativo (<1 KB por thread) das threads apagadas: hoje só a carga de estado chama
+  `CpuCore.Dispose`. Liberar no fim da thread do host é errado (a thread encerrada fica DORMANT e pode ser reiniciada;
+  `HleContext.Cpu`, as esperas e o save state ainda leem `Core.State`); o caminho é liberar quando o `CpuCore` for
+  coletado (finalizador com guarda contra liberar duas vezes) ou no `DeleteThread` depois que nada mais o lê, com
+  teste. A linha `previous sessions: N ended, M still held` conta as sessões presas mas não diz a raiz: para achá-la,
   `dotnet-dump collect --type Heap` + `gcroot` de um `Emulator` (receita em docs/notes/debug-mode.md).
 - [x] [P3][M] **Ponto de teste de atraso de thread:** atrasar a execução de host de uma thread do guest num ponto escolhido
   (depois de um retorno de HLE, antes da próxima chamada), para reproduzir corridas do escalonador de forma
