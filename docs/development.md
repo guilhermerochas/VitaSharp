@@ -138,7 +138,7 @@ What `dotnet test tests/VitaSharp.Tests` needs per system; a test whose requirem
 | shaderc (renderer and shader-compile tests; the renderer needs it too) | from the Silk.NET.Shaderc.Native package | from the package (found under `runtimes/linux-x64` also where Silk.NET's search misses it, as on Ubuntu); when that copy does not load: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; loaded as `libshaderc.so.1`) | from the package, else Homebrew's `brew install shaderc` |
 | A desktop window (game overlay tests) | always | an X11 or Wayland display; headless: `xvfb-run dotnet test tests/VitaSharp.Tests` (`sudo apt install xvfb`) | skipped: AppKit creates windows only on the main thread, and the tests run on worker threads |
 | OCR (`screen-text`, `ScreenTextTests`, the F8 report's screen text) | the system's Windows.Media.Ocr (Windows 10/11, through Windows PowerShell 5.1) with an OCR language installed (Settings > Time & language > Language; Japanese for Japanese menus) | `sudo apt install tesseract-ocr` (`tesseract-ocr-jpn` for Japanese) | `brew install tesseract` (`tesseract-lang` for Japanese) |
-| FFmpeg (video and audio decode tests) | downloaded by the first build | downloaded by the first build | the system's: `brew install ffmpeg` |
+| FFmpeg (video and audio decode tests, the test game's `video` checks) | downloaded by the first build | downloaded by the first build | the system's: `brew install ffmpeg` |
 
 - Any system: `VK_DRIVER_FILES` (or `VK_ICD_FILENAMES`) set to the ICD manifest of a downloaded SwiftShader or Mesa
   build is used instead.

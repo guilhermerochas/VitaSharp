@@ -683,6 +683,12 @@ public sealed unsafe class VkCore : IDisposable
             ApplyPortabilityLimits(hasPortability, ref feats);
         }
 
+        TriangleFansAsLists = TriangleFanIndices.DrawAsLists(portability, !portability || hasPortability.TriangleFans);
+        if (TriangleFansAsLists)
+        {
+            Log.Info("Vulkan triangle fans: drawn as triangle lists (index rewrite on upload)");
+        }
+
         var exts = new List<string>();
         if (present)
         {
@@ -811,10 +817,13 @@ public sealed unsafe class VkCore : IDisposable
     /// Killzone fix that introduced it (3dee370) needed affine depth, which the near clip keeps.</summary>
     public bool DepthClamp;
 
-    /// <summary>True on a portability-subset implementation (MoltenVK) that reports no triangle fan support. GXM fan
-    /// draws are still issued as fans (MoltenVK converts them internally for most draws); a fan-to-list index rewrite
-    /// can key off this flag.</summary>
+    /// <summary>True on a portability-subset implementation (MoltenVK) that reports no triangle fan support.</summary>
     public bool TriangleFansUnsupported;
+
+    /// <summary>GXM triangle fans are drawn as triangle lists on this device (<see cref="TriangleFanIndices"/>): it
+    /// has no fan support, or it is a portability-subset layer whose fans are an emulation of its own (MoltenVK's
+    /// compute-pass index rewrite drew nothing on the macOS CI runner).</summary>
+    public bool TriangleFansAsLists;
 
     /// <summary>
     /// MoltenVK reports what Metal cannot do through VkPhysicalDevicePortabilitySubsetFeaturesKHR. The renderer's
@@ -822,7 +831,8 @@ public sealed unsafe class VkCore : IDisposable
     ///  - samplerMipLodBias: Metal samplers have no LOD bias; the bias limit is forced to 0, so the existing clamp of
     ///    the GXM sampler bias yields 0 (textures may look slightly blurrier/sharper than on hardware);
     ///  - pointPolygons: GXM point fill mode would be invalid; polygon modes fall back to fill;
-    ///  - triangleFans, separateStencilMaskRef, constantAlphaColorBlendFactors: logged (no fallback yet).
+    ///  - triangleFans: GXM fans are drawn as lists (TriangleFansAsLists, also when the layer reports them emulated);
+    ///  - separateStencilMaskRef, constantAlphaColorBlendFactors: logged (no fallback yet).
     /// Geometry/tessellation shaders and 64-bit floats are not used by the renderer.
     /// </summary>
     private void ApplyPortabilityLimits(in PhysicalDevicePortabilitySubsetFeaturesKHR physicalDevicePortabilitySubsetFeaturesKHR, ref PhysicalDeviceFeatures feats)

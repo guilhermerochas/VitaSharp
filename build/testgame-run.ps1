@@ -1,6 +1,8 @@
 # Runs the test game (tests/VitaSharp.TestGame, VSTEST001) headless in VitaSharp and checks its results.txt: the run
 # must finish ("# done" line) with no FAIL. SKIP lines (host-dependent timings, input nobody gives, the perf scene)
 # do not fail it. Used by the CI test-game job and by hand (same as build/testgame-run.sh).
+# Without FFmpeg on the host (the log's "FFmpeg libraries not found"), the video checks' FAIL lines become SKIP
+# lines that say so: the movie decoder needs it (README: FFmpeg per system; macOS: brew install ffmpeg).
 # Usage: build/testgame-run.ps1 <VitaSharp.Desktop executable or .dll> <VitaSharpTest.vpk> <output folder> [seconds]
 #   output folder: gets the test data folder, testgame.log, testgame.out and results.txt.
 #   seconds: the limit of the run (default 600); the game exits by itself when it is done
@@ -17,7 +19,7 @@ param(
 )
 $ErrorActionPreference = 'Continue'
 if ($Help -or -not $Desktop) {
-    Get-Content $PSCommandPath -TotalCount 10 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath -TotalCount 12 | ForEach-Object { $_ -replace '^# ?', '' }
     if ($Help) { exit 0 }
     exit 2
 }
@@ -66,8 +68,22 @@ if (-not (Test-Path $results)) {
     }
     exit 1
 }
-Copy-Item $results (Join-Path $Out 'results.txt') -Force
+$outResults = Join-Path $Out 'results.txt'
+Copy-Item $results $outResults -Force
 $lines = Get-Content $results
+if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch -Quiet 'FFmpeg libraries not found')) {
+    Write-Host 'testgame-run: no FFmpeg on this host: the video checks are skipped (README: FFmpeg per system)'
+    $lines = @($lines | ForEach-Object {
+            $fields = $_ -split "`t", 4
+            if ($fields.Count -eq 4 -and $fields[0] -eq 'video' -and $fields[2] -eq 'FAIL') {
+                "video`t$($fields[1])`tSKIP`tno FFmpeg on this host (the movie decoder needs it; README: FFmpeg per system): $($fields[3])"
+            }
+            else {
+                $_
+            }
+        })
+    Set-Content -Path $outResults -Value $lines -Encoding utf8
+}
 $failures = @($lines | Where-Object { $_ -match "`tFAIL`t" })
 if ($failures.Count -gt 0) {
     Write-Host "testgame-run: $($failures.Count) FAIL:"

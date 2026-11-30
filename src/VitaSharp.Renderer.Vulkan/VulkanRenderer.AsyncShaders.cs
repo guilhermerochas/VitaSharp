@@ -397,7 +397,7 @@ public sealed unsafe partial class VulkanRenderer
         sig = ShaderHints.Fnv.Mix(sig, (uint)(d.PrimitiveType | drawState.Front.PolygonMode << 8 | (drawState.Front.FragmentEnabled ? 1 << 16 : 0)));
         sig = ShaderHints.Fnv.Mix(sig, (uint)(gxmVertexProgram.Info.Program.Hash ^ d.FragmentProgram.Info.Program.Hash));
         // static-state pipelines (driver quirk) also depend on the draw's depth/stencil/cull state
-        ulong staticKey = StaticStateKey(in drawState, Formats.Topology(d.PrimitiveType));
+        ulong staticKey = StaticStateKey(in drawState, Formats.Topology(d.PrimitiveType, _core.TriangleFansAsLists));
         if (staticKey != 0)
         {
             sig = ShaderHints.Fnv.Mix(ShaderHints.Fnv.Mix(sig, (uint)staticKey), (uint)(staticKey >> 32));
@@ -536,7 +536,7 @@ public sealed unsafe partial class VulkanRenderer
         var vs = new VsEntry { Module = vsM.Module, Gen = vsM.Gen, ProgramHash = j.Vp.Info.Program.Hash, HintKey = j.Vk };
         BuildVertexInput(j.Vp, vsM.Gen, vs);
         var fs = new FsEntry { Module = fsM.Module, Gen = fsM.Gen, ProgramHash = j.Fs.Hash, HintKey = fsKey };
-        PrimitiveTopology topology = Formats.Topology(j.PrimitiveType);
+        PrimitiveTopology topology = Formats.Topology(j.PrimitiveType, _core.TriangleFansAsLists);
         byte mask = !j.FragEnabled || j.Fs.IsOutputUndefined ? (byte)0 : j.Blend?.ColorMask ?? 0xF; // see Draw
         bool blendOn = j.Blend is { } bi && !fsM.Gen.UsesFragColor && fsM.Gen.RawColorBits == 0 && !(bi.ColorFunc == 0 && bi.AlphaFunc == 0)
             && !(bi.ColorSrc == 1 && bi.ColorDst == 0 && bi.AlphaSrc == 1 && bi.AlphaDst == 0);

@@ -203,9 +203,10 @@ jobs:
       - name: Install a software Vulkan device and shaderc (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev
-      - name: Install MoltenVK (macOS)
+      # FFmpeg: macOS has no download in build/FFmpeg.targets, the movie decoder of the video checks uses Homebrew's
+      - name: Install MoltenVK and FFmpeg (macOS)
         if: runner.os == 'macOS'
-        run: brew install molten-vk vulkan-loader
+        run: brew install molten-vk vulkan-loader ffmpeg
       - name: Register SwiftShader with the Vulkan loader (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
