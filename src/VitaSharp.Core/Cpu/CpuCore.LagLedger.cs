@@ -33,6 +33,9 @@ public sealed unsafe partial class CpuCore
 
     private int _lagSlot = -1;
 
+    /// <summary>Whether the core is in the ledgers the waiters look at (tests: only while its guest thread runs).</summary>
+    internal bool InLagLedger => _lagSlot >= 0;
+
     /// <summary>Time the clock left out at this thread's ask, ticks, and its asks the budget cut short (diagnostics:
     /// the threads named in the PERF lag clock line).</summary>
     private long _lagLeftOut;
@@ -46,9 +49,17 @@ public sealed unsafe partial class CpuCore
     private static int s_lagLedgerCount;
     private static readonly ConcurrentStack<int> s_freeLagSlots = new();
 
-    private void RegisterLagLedger()
+    /// <summary>The core joins the ledgers the waiters look at (<see cref="SettleLagClock"/>, <see cref="LagTop"/>); a
+    /// second call does nothing. The table is process-wide: a core left in it held its guest thread and with it the
+    /// whole emulated system after the session ended (a host that runs one session after another kept every one whose
+    /// threads ran), and once its 4096 slots were taken the cores of a new session were no longer looked at.</summary>
+    internal void EnterLagLedger()
     {
-        EnterHostWork(); // until its first Run the thread is not in guest code
+        if (_lagSlot >= 0)
+        {
+            return;
+        }
+
         if (!s_freeLagSlots.TryPop(out int slot))
         {
             slot = Interlocked.Increment(ref s_lagLedgerCount) - 1;
@@ -62,7 +73,9 @@ public sealed unsafe partial class CpuCore
         Volatile.Write(ref s_lagLedgers[slot], this);
     }
 
-    private void UnregisterLagLedger()
+    /// <summary>The core leaves the ledgers (its guest thread's host thread ended, or the core is disposed); its slot
+    /// goes back for the next core.</summary>
+    internal void LeaveLagLedger()
     {
         if (_lagSlot < 0)
         {

@@ -305,7 +305,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         Attr = attr;
         Affinity = affinity;
         OnSystemCore = emu.RunsOnSystemCore;
-        Core = new CpuCore(emu.Code, emu.Space.Base);
+        Core = new CpuCore(emu.Code, emu.Space.Base, inLagLedger: false); // in the ledger while its host thread runs
         Core.Phases.ThreadName = Name;
         Hle = new HleContext { Cpu = Core.State, Thread = this, Emu = emu };
 
@@ -423,6 +423,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         bool delete = false;
         Core.ShouldYield = () => Scheduler.ShouldYield(this);
         Core.SvcHandler = this;
+        Core.EnterLagLedger(); // left when the host thread ends: the process-wide table must not keep an ended thread
         try
         {
             Scheduler.Acquire(this);
@@ -458,6 +459,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             }
             s_live.TryRemove(this, out _);
             WorkClock.Unregister(WorkMark);
+            Core.LeaveLagLedger();
             if (FinishingScene)
             {
                 _emu.OpenSceneThread = null;

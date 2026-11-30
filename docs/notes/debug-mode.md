@@ -100,6 +100,10 @@ test host) logs `previous sessions: N ended in this process, none held` (INFO), 
 memory after full collections (a leak: something process-wide keeps them)`: an ended emulator something process-wide
 still points at (a static, an event, a cache) two full GCs after its end (Util/SessionLifetime.cs). The F8 capture's
 context.txt has the same line. Each held session keeps its whole system (hundreds of MB).
+The line counts the held sessions; it does not name what holds them. To find the root: `dotnet-dump collect -p <pid>
+--type Heap`, then `dotnet-dump analyze` with `dumpheap -stat -type VitaSharp.Core.Emulator` (the exact class's MT),
+`dumpheap -mt <MT> -short` and `gcroot <address>` of one of them (the static named next to the array may be a guess of
+the tool: look for the static of that array's element type).
 Above 256 M characters in one session, info lines are dropped (warnings/errors still written) so a runaway log cannot
 fill the disk.
 

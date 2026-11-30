@@ -283,7 +283,7 @@ public sealed unsafe partial class GuestThread
         condMutex = r.ReadInt32();
         condCount = r.ReadInt32();
         OnSystemCore = emu.RunsOnSystemCore;
-        Core = new CpuCore(emu.Code, emu.Space.Base);
+        Core = new CpuCore(emu.Code, emu.Space.Base, inLagLedger: false); // in the ledger while its host thread runs
         Core.Phases.ThreadName = Name;
         Hle = new HleContext { Cpu = Core.State, Thread = this, Emu = emu };
         ReadCpu(r, Core.State);

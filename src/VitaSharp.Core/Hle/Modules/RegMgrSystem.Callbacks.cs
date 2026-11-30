@@ -22,7 +22,7 @@ namespace VitaSharp.Core.Hle.Modules;
 /// When a key's value really changes, every started slot that watches it is notified
 /// (ksceKernelNotifyCallback) with the index of the first watched category that holds the key (0 for "every key").
 /// </summary>
-public sealed partial class RegMgrSystem
+public sealed partial class RegMgrSystem : IDisposable
 {
     internal const int SlotCount = 16;
     internal const int CategoriesPerSlot = 5;
@@ -279,6 +279,13 @@ public sealed partial class RegMgrSystem
             Reg.Changed += OnRegistryChanged;
         }
 
+    }
+
+    /// <summary>The process ended: its callbacks stop listening. The registry is the data folder's and outlives the
+    /// session; a listener left on it held the ended system (and would notify callbacks of a process that is gone).</summary>
+    public void Dispose()
+    {
+        Reg.Changed -= OnRegistryChanged;
     }
 
     /// <summary>The place, among <paramref name="slot"/>'s categories, of the first one that holds

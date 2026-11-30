@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using VitaSharp.Core;
+using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Util;
@@ -20,6 +21,60 @@ public sealed class EmulatorLifetimeTests(GuestMemoryFixture fixture)
     {
         var harness = new HleHarness(fixture, "lifetime");
         var weak = new WeakReference(harness.Emu);
+        harness.Dispose();
+        return weak;
+    }
+
+    /// <summary>A session whose modules import a function with a guest-code implementation: the module loader asks
+    /// the HLE framework for the routine (<see cref="HleFramework.GetHleGuestCode(uint)"/>), which
+    /// writes the routines once per address space and registry.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private WeakReference CreateHarnessUsingGuestCode()
+    {
+        var harness = new HleHarness(fixture, "lifetime-guest-code");
+        var weak = new WeakReference(harness.Emu);
+        uint nid = NidDatabase.LookupName("sceKernelLockLwMutex").First(entry => entry.Library == "SceLibKernel").Nid;
+        if (HleGuestCode.Enabled)
+        {
+            Assert.NotEqual(0u, harness.Emu.Hle.GetHleGuestCode(nid));
+        }
+        harness.Dispose();
+        return weak;
+    }
+
+    /// <summary>A session whose system software started a registry callback: SceRegMgr listens to the registry, which
+    /// is one per data folder and outlives the session.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private WeakReference CreateHarnessWatchingTheRegistry()
+    {
+        var harness = new HleHarness(fixture, "lifetime-registry");
+        var weak = new WeakReference(harness.Emu);
+        Emulator emu = harness.Emu;
+        byte[] capability = new byte[VitaSharp.Core.Loader.Self.ProgramAccess.CapabilitySize];
+        capability[0] = 0x40;
+        emu.Access = new VitaSharp.Core.Loader.Self.ProgramAccess(0x2800000000000025UL, capability, false);
+        ThreadMgr threadmgr = harness.Module<ThreadMgr>();
+        RegMgrSystem regmgr = harness.Module<RegMgrSystem>();
+        int callback = 0;
+        harness.OnGuest(_ =>
+        {
+            callback = HleHarness.Call(threadmgr, "sceKernelCreateCallback", "lifetime-registry-cb", 0u, 0x81000001u, 0u);
+        });
+        Assert.Equal(0, HleHarness.Call(regmgr, "sceRegMgrRegisterCallback", callback));
+        Assert.Equal(0, HleHarness.Call(regmgr, "sceRegMgrStartCallback", callback));
+        harness.Dispose();
+        return weak;
+    }
+
+    /// <summary>A session that ran a guest thread (every session does): its core sat in the process-wide lag ledger.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private WeakReference CreateHarnessRunningAThread()
+    {
+        var harness = new HleHarness(fixture, "lifetime-thread");
+        var weak = new WeakReference(harness.Emu);
+        harness.OnGuest(_ =>
+        {
+        });
         harness.Dispose();
         return weak;
     }
@@ -58,6 +113,94 @@ public sealed class EmulatorLifetimeTests(GuestMemoryFixture fixture)
         }
         CollectEverything();
         Assert.Equal(0, CountAlive(sessions));
+    }
+
+    /// <summary>Sessions that placed the HLE guest-code routines (every title importing one of their functions): the
+    /// routines' table forgets an ended session's registry, so none of them stays.</summary>
+    [Fact]
+    public void EndedSessionsThatPlacedGuestCodeAreCollected()
+    {
+        var sessions = new List<WeakReference>();
+        for (int i = 0; i < Sessions; i++)
+        {
+            sessions.Add(CreateHarnessUsingGuestCode());
+        }
+        CollectEverything();
+        Assert.Equal(0, CountAlive(sessions));
+    }
+
+    /// <summary>Ending one session forgets only its own routines: a session still running keeps the block it placed
+    /// (its modules' imports point there), with no second copy written.</summary>
+    [Fact]
+    public void EndingASessionKeepsTheGuestCodeOfTheOthers()
+    {
+        if (!HleGuestCode.Enabled)
+        {
+            return;
+        }
+
+        uint nid = NidDatabase.LookupName("sceKernelLockLwMutex").First(entry => entry.Library == "SceLibKernel").Nid;
+        using var running = new HleHarness(fixture, "lifetime-guest-code-running");
+        uint placed = running.Emu.Hle.GetHleGuestCode(nid);
+        var ending = new HleHarness(fixture, "lifetime-guest-code-ending");
+        Assert.NotEqual(0u, ending.Emu.Hle.GetHleGuestCode(nid));
+        ending.Dispose();
+
+        Assert.NotEqual(0u, placed);
+        Assert.Equal(placed, running.Emu.Hle.GetHleGuestCode(nid));
+    }
+
+    /// <summary>Sessions whose system software listened to the registry (a started SceRegMgr callback): the registry
+    /// of the data folder stays for the next session, its listeners of an ended one do not.</summary>
+    [Fact]
+    public void EndedSessionsThatWatchedTheRegistryAreCollected()
+    {
+        var sessions = new List<WeakReference>();
+        for (int i = 0; i < Sessions; i++)
+        {
+            sessions.Add(CreateHarnessWatchingTheRegistry());
+        }
+        CollectEverything();
+        Assert.Equal(0, CountAlive(sessions));
+    }
+
+    /// <summary>Sessions whose guest threads ran and ended: the lag ledger (process-wide, read by every timed wait)
+    /// lets go of their cores, so none of them stays.</summary>
+    [Fact]
+    public void EndedSessionsWhoseThreadsRanAreCollected()
+    {
+        var sessions = new List<WeakReference>();
+        for (int i = 0; i < Sessions; i++)
+        {
+            sessions.Add(CreateHarnessRunningAThread());
+        }
+        CollectEverything();
+        Assert.Equal(0, CountAlive(sessions));
+    }
+
+    /// <summary>A guest thread's core is in the lag ledger only while its host thread runs: not when created, yes while
+    /// running, no once ended (before WaitForExit returns), and yes again when the thread is started anew
+    /// (sceKernelStartThread after its exit).</summary>
+    [Fact]
+    public void AThreadsCoreIsInTheLagLedgerOnlyWhileItRuns()
+    {
+        using var harness = new HleHarness(fixture, "lifetime-ledger");
+        GuestThread thread = harness.Emu.Kernel.CreateThread("ledger", 0, 0x10000100, 0x10000, 0, 0x70000);
+        Assert.False(thread.Core.InLagLedger);
+
+        var seen = new List<bool>();
+        thread.HostBody = running =>
+        {
+            seen.Add(running.Core.InLagLedger);
+        };
+        for (int run = 0; run < 2; run++)
+        {
+            Assert.Equal(0, thread.Start(0, 0));
+            Assert.True(thread.WaitForExit(120_000), "the thread did not end");
+            Assert.False(thread.Core.InLagLedger);
+        }
+
+        Assert.Equal([true, true], seen);
     }
 
     /// <summary>A second Dispose (a host closing twice) does nothing: no second end of the system.</summary>

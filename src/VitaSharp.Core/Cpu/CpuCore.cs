@@ -58,14 +58,20 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// <param name="cache">The process's translated code.</param>
     /// <param name="memBase">Guest address 0 of the process's address space (<see cref="Memory.AddressSpace.Base"/>);
     /// null = the creating thread's.</param>
-    public CpuCore(BlockCache cache, byte* memBase = null)
+    /// <param name="inLagLedger">Whether the core joins the lag ledger now (a core run directly); a guest thread's core
+    /// joins only while its host thread runs (<see cref="EnterLagLedger"/>/<see cref="LeaveLagLedger"/>).</param>
+    public CpuCore(BlockCache cache, byte* memBase = null, bool inLagLedger = true)
     {
         _cache = cache;
         State = CpuState.Allocate();
         _memBase = memBase != null ? memBase : State->MemBase;
         State->MemBase = _memBase;
         HandlerTable.EnsureInitialized();
-        RegisterLagLedger();
+        EnterHostWork(); // until its first Run the thread is not in guest code
+        if (inLagLedger)
+        {
+            EnterLagLedger();
+        }
     }
 
     private readonly byte* _memBase;
@@ -1419,7 +1425,7 @@ public sealed unsafe partial class CpuCore : IDisposable
 
     public void Dispose()
     {
-        UnregisterLagLedger();
+        LeaveLagLedger();
         CpuState.Free(State);
     }
 }
