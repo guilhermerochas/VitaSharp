@@ -310,11 +310,15 @@ Over a window of `VITASHARP_INPUT_WAIT_FRAMES` presented frames (default 60):
 - **still picture**: identical frames, a loop over at most 8 pictures (blinking "Press X"), or at most 6% of a 32x18
   luminance grid changing against the first picture of the run (a pulse, a small spinner, a scan line);
 - **partly animated picture**: the picture keeps changing, but at most 25% of the grid differs from the first picture
-  of the run (an animated region over a still screen: Killzone: Mercenary's SECURITY SCAN, a scan rectangle over moving
-  particles, waiting for a thumb held on the panel); with input read and nothing loading it is WAITING FOR INPUT (the
-  line ends screen partly animated since frame F (at most N% of it moved)), without input reads it stays ACTIVE;
+  of the run, and that holds for 10 windows (600 presented frames, 10-20 s): an animation in place (Killzone:
+  Mercenary's SECURITY SCAN, a looped video waiting for a thumb held on the panel; God of War II's main menu over its
+  waving banner; standing still in gameplay); with input read and nothing loading it is WAITING FOR INPUT (the line
+  ends screen partly animated since frame F (at most N% of it moved)), without input reads it stays ACTIVE. Videos,
+  cutscenes and gameplay that change a part of the screen at a time drift past 25% sooner (measured at most 431
+  frames: Killzone's star map video; God of War II combat 200) and stay ACTIVE;
 - **loading**: file reads of at least 256 KB/s (streamed music, ~40 KB/s, stays below), 2 file opens/s, any module
-  load, any shader compiled, or 200 code blocks/s compiled by the JIT;
+  load, any shader compiled, or 200 code blocks/s compiled by the JIT; opening again one of the last 8 files opened is
+  not counted (a looped video reopens its file on every jump back), and the LOADING line ends with the last file opened;
 - **input reads**: sceCtrl Peek/Read calls (any port) and sceTouchPeek/Read per panel (front, rear), at least 10/s.
 
 | State | Rule | Line |
@@ -324,7 +328,10 @@ Over a window of `VITASHARP_INPUT_WAIT_FRAMES` presented frames (default 60):
 | BUSY | still, nothing loaded, no input read | `[input-wait] BUSY: <title> — no input read, no file I/O or compilation (the CPU/GPU works or the game hangs); screen static since frame F` |
 | ACTIVE | the picture changes (more than 25% of the screen, or a partly animated one with no input read) | `[input-wait] ACTIVE: <title> — the picture changes (frame F, N% of the screen against frame G); reads ...` (N: how much of the screen changed, to tell a waiting screen with a large animation from gameplay in an F8 capture) |
 
-A change is logged once it holds for a quarter of the window. The F8 capture writes the state at its start and stop
+A change is logged once it holds for a quarter of the window. To calibrate the thresholds on real screens,
+`VITASHARP_INPUT_WAIT_TRACE=<file>` appends every frame the detector is fed to a binary file (present, guest frame,
+guest µs, picture hash, the 8 counters and the 32x18 grid: 672 bytes per frame, no pixels; `Input/InputWaitTrace.cs`),
+which `InputWaitTrace.Read` + `InputWaitDetector.FeedGrid` replay offline. The F8 capture writes the state at its start and stop
 in `context.txt` (`screen:`) and `report.txt` has a "Screen state" section (the state at the stop and the last 8
 `[input-wait]` changes of the log), followed by "Screen text (last frame)": the text the OCR reads on the last
 recorded frame, each line with its box and centre (`Capture/ScreenText.cs`; the same as

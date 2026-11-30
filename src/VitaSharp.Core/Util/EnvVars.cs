@@ -518,6 +518,10 @@ public static class EnvVars
     public const string InputWait = "VITASHARP_INPUT_WAIT";
     /// <summary>Presented frames the "waiting for input" detector decides over (default 60).</summary>
     public const string InputWaitFrames = "VITASHARP_INPUT_WAIT_FRAMES";
+    /// <summary>=PATH: the "waiting for input" detector also appends every frame it is fed to PATH (binary: present,
+    /// guest frame, guest µs, the 8 activity counters and the 32x18 luminance grid; Input/InputWaitTrace.cs), so its
+    /// thresholds can be calibrated offline against real screens (a few hundred bytes per frame, no pixels).</summary>
+    public const string InputWaitTrace = "VITASHARP_INPUT_WAIT_TRACE";
     /// <summary>The screen knowledge base the agents' tools read (Capture/ScreenKnowledge.cs; default
     /// docs/games/screens.json above the working folder or the program).</summary>
     public const string Screens = "VITASHARP_SCREENS";

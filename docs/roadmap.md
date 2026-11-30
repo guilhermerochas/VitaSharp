@@ -3939,7 +3939,7 @@ adiante.
   `SessionReportTests.EndOfRunAndPeriodicLines` (a linha no resumo periódico e no `context.txt`). O que testar: num
   jogo no PC, depois de 2 min o log tem `PERF window (frames A-B, 60.0 s): GPU X ms/frame ...; machine cpu M% of 8
   logical CPUs, this process P%`; uma captura F8 tem a linha no `context.txt` da parada.
-- (29/11/2026, falta testar) [P3][M] `[input-wait]` reconhece a tela parcialmente animada e o `wait` do `--nav` sem
+- (30/11/2026, corrigido, falta o usuário testar) [P3][M] `[input-wait]` reconhece a tela parcialmente animada e o `wait` do `--nav` sem
   prazo total (feat/inputwait-part1). Uma tela que muda sempre, mas em no máximo 25% da grade 32x18 contra a primeira
   imagem da sequência (`InputWaitDetector.PartlyAnimatedCellsLimit`: o retângulo do SECURITY SCAN do Killzone:
   Mercenary sobre partículas), com entrada lida e nada carregando, é WAITING FOR INPUT (`screen partly animated since
@@ -3951,6 +3951,31 @@ adiante.
   lento, guest que para de apresentar, alvo atingido/saída) — os 4 de comportamento falham sem a correção. O que
   testar: Killzone: Mercenary na tela SECURITY SCAN, com `VITASHARP_INPUT_WAIT=1`, o log mostra `[input-wait] WAITING
   FOR INPUT ... screen partly animated`; em gameplay continua ACTIVE.
+  **Validação em jogos (29/11/2026, fix/inputwait-val):** o caso de 25% sozinho (uma janela de 60 quadros) dava
+  WAITING falso em vídeo e combate, e o scan piscava LOADING. Ajuste: a animação parcial precisa durar 10 janelas
+  (`InputWaitDetector.PartlyAnimatedWindows`, 600 quadros) e reabrir um dos 8 últimos arquivos não conta como carga
+  (o LOADING diz o último arquivo aberto). Números do trace por quadro (`VITASHARP_INPUT_WAIT_TRACE`, só os números
+  nos testes `InputWaitDetectorTests`):
+
+  | Trecho | Espera o jogador? | Células mudando (máx. por janela) | Sequência parcial mais longa | 3faba8bd | Agora |
+  |---|---|---|---|---|---|
+  | Killzone SECURITY SCAN, 30 s parado | sim | 11-23% | 2.543 | WAITING 89%, LOADING 11% (pisca) | WAITING 100% |
+  | Killzone vídeo do briefing / mapa estelar | não | 0-100%, mediana 25% | 431 | WAITING 29% | 2% (só pausas paradas, regra antiga do quadro parado) |
+  | Killzone gameplay andando | não | mediana 69% | 69 | ACTIVE 99% | ACTIVE 99% |
+  | Killzone parado no gameplay / aviso "L で移動" | sim (nada anda sem o jogador) | 6-24% | 622 / 3.201 | WAITING | WAITING (depois de 20 s) |
+  | God of War II menu principal (bandeira animada) | sim | 0-1% | 3.584 | WAITING 92% | WAITING 92% |
+  | God of War II cutscene | não | mediana 55% | 120 | 1 WAITING de 2 s | ACTIVE 100% |
+  | God of War II combate | não | mediana 27% | 200 | WAITING 27% do tempo (15 vezes) | ACTIVE 100% |
+  | FIFA 13 "Press START" | sim | 0-1% | 5.000 | WAITING | WAITING |
+  | FIFA 13 arena do Messi parado | sim | 0-1% | 1.700 | WAITING 100% | WAITING 100% |
+  | FIFA 13 arena do Messi andando | não | mediana 23% | 198 | não medido | ACTIVE 94% (paradas entre os comandos) |
+
+  Shell/LiveArea não medido (a pasta de teste não tem `vs0:vsh/shell`); o menu com fundo animado medido foi o do God
+  of War II. Testes: `InputWaitDetectorTests` (vídeo/combate que deriva em 431/310/200/120 quadros → ACTIVE; loop do
+  scan 21% e parado 11% → WAITING; reabrir o mesmo arquivo não é LOADING; replay do trace = decisões ao vivo) — 6
+  falham sem o ajuste. O que testar: Killzone: Mercenary com `VITASHARP_INPUT_WAIT=1` (ou F8) parado no SECURITY SCAN:
+  `[input-wait] WAITING FOR INPUT ... screen partly animated` ~20 s depois de a tela aparecer, sem alternar com
+  LOADING; no vídeo do briefing e no combate do God of War II, ACTIVE.
 - (29/11/2026, falta testar) [P3][P] NpMatching2: porta de signaling 9307 no Init com o bit 0 da palavra de opção
   (fix/np2-port1). Pelo np_matching2.suprx 3.74 (estudo): o `sceNpMatching2Init` (NID 0xEBB1FE74), depois de criar o
   contexto e antes de iniciar a biblioteca, passa a porta de signaling para 0x245B (9307) quando o NID_28CF3F83 (apps

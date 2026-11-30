@@ -148,7 +148,7 @@ public sealed partial class IoFileMgr : HleModule
             Capture.CaptureHooks.Files?.Opened(Emu, path, host);
             if (Input.InputWaitMonitor.Active)
             {
-                Input.InputWaitMonitor.FileOpened();
+                Input.InputWaitMonitor.FileOpened(path);
             }
 
             Log.Debug($"sceIoOpen({path}, 0x{flags:X}) = {fd}");

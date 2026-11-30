@@ -91,8 +91,40 @@ public static class InputWaitMonitor
     /// <summary><paramref name="bytes"/> read from a file.</summary>
     public static void FileRead(long bytes) => Interlocked.Add(ref s_fileBytes, Math.Max(0, bytes));
 
-    /// <summary>A file was opened.</summary>
-    public static void FileOpened() => Interlocked.Increment(ref s_fileOpens);
+    /// <summary>A file was opened. Opening again one of the last <see cref="RecentOpens"/> files is not a new load and
+    /// is not counted: a game streaming a looped video reopens the same file on every jump back (Killzone: Mercenary's
+    /// SECURITY SCAN, an AvPlayer loop over one mp4, 2 opens/s with 24 KB/s read) while it waits for the player; a load
+    /// opens new files, or reads enough bytes to pass <see cref="InputWaitDetector.LoadBytesPerSecond"/>.</summary>
+    public static void FileOpened(string path)
+    {
+        // 0 marks an empty slot
+        int hash = StringComparer.OrdinalIgnoreCase.GetHashCode(path) | 1;
+        lock (s_recentOpens)
+        {
+            s_lastOpened = path;
+            for (int i = 0; i < s_recentOpens.Length; i++)
+            {
+                if (s_recentOpens[i] == hash)
+                {
+                    return;
+                }
+            }
+
+            s_recentOpens[s_recentOpenNext] = hash;
+            s_recentOpenNext = (s_recentOpenNext + 1) % s_recentOpens.Length;
+        }
+
+        Interlocked.Increment(ref s_fileOpens);
+    }
+
+    /// <summary>Distinct files remembered by <see cref="FileOpened"/>.</summary>
+    public const int RecentOpens = 8;
+    private static readonly int[] s_recentOpens = new int[RecentOpens];
+    private static int s_recentOpenNext;
+    private static string? s_lastOpened;
+
+    /// <summary>The last file opened (the LOADING line names it), or null.</summary>
+    public static string? LastOpened => Volatile.Read(ref s_lastOpened);
 
     /// <summary>A module file was loaded.</summary>
     public static void ModuleLoaded() => Interlocked.Increment(ref s_moduleLoads);
@@ -126,8 +158,13 @@ public static class InputWaitMonitor
         {
             if (s_detector.Feed(present, guestFrame, timeUs, rgba, width, height, counters))
             {
-                line = s_detector.Line(Title());
+                line = CurrentLine();
                 s_lastLine = line;
+            }
+
+            if (InputWaitTrace.Enabled)
+            {
+                InputWaitTrace.Write(new InputWaitTraceRecord(present, guestFrame, timeUs, s_detector.LastHash, counters, s_detector.LastGrid.ToArray()));
             }
 #if VITASHARP_DEVELOPER
             state = s_detector.State;
@@ -159,7 +196,7 @@ public static class InputWaitMonitor
                     : "UNKNOWN: the detector is off (debug mode, a capture or VITASHARP_INPUT_WAIT=1 turns it on)";
             }
 
-            return s_detector.Line(Title());
+            return CurrentLine();
         }
     }
 
@@ -186,6 +223,25 @@ public static class InputWaitMonitor
             s_detector = new InputWaitDetector(window > 0 ? window : s_window);
             s_lastLine = null;
         }
+
+        lock (s_recentOpens)
+        {
+            Array.Clear(s_recentOpens);
+            s_recentOpenNext = 0;
+            s_lastOpened = null;
+        }
+    }
+
+    /// <summary>The detector's line; a LOADING one also names the last file opened (what the game loads).</summary>
+    private static string CurrentLine()
+    {
+        string line = s_detector.Line(Title());
+        if (s_detector.State == ScreenActivity.Loading && LastOpened is { } file)
+        {
+            line += $"; last file opened {file}";
+        }
+
+        return line;
     }
 
     private static string Title()
