@@ -37,6 +37,10 @@ public sealed unsafe partial class VulkanRenderer
     private readonly ConcurrentDictionary<(ulong, ulong), ulong> _programLoadKeys = new();
 
     private int _statLoadShaders, _statLoadPipelines, _statLoadPipelinesBuilt, _statLoadAliases;
+    /// <summary>The last batch of program-load work (one per program created or surface met; 0 = not a prediction).</summary>
+    private long _programLoadBatch;
+
+    private long NextProgramLoadBatch() => Interlocked.Increment(ref _programLoadBatch);
 
     /// <summary>Program-load jobs queued and modules/pipelines built (tests and the session line).</summary>
     public (int Shaders, int Pipelines, int PipelinesBuilt, int Aliases) ProgramLoadStats =>
@@ -81,6 +85,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         NoteProgramCreated();
+        long batch = NextProgramLoadBatch();
         _loadedVertexPrograms.AddOrUpdate(vertexProgram.Info.Program.Hash, _ => [vertexProgram], (_, old) =>
         {
             if (Array.IndexOf(old, vertexProgram) >= 0)
@@ -97,7 +102,7 @@ public sealed unsafe partial class VulkanRenderer
         // without varying trimming the vertex shader does not depend on its fragment program (the usual case)
         if (!s_varyingTrim)
         {
-            QueueProgramLoadShader(vertexProgram.Info.Program, PredictedVertexHints(vertexProgram, 0, 0));
+            QueueProgramLoadShader(vertexProgram.Info.Program, PredictedVertexHints(vertexProgram, 0, 0), batch);
         }
     }
 
@@ -131,9 +136,10 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         NoteProgramCreated();
+        long batch = NextProgramLoadBatch();
         _loadedFragmentPrograms.TryAdd(fragmentProgram, vertexProgram);
         // the last scene (or the default one before any), then the surfaces the game used most recently
-        QueueForScene(fragmentProgram, vertexProgram, _prefetchScene.HasColor ? new KnownScene(_prefetchColorFormat, _prefetchScene) : DefaultKnownScene(), budgeted: false);
+        QueueForScene(fragmentProgram, vertexProgram, _prefetchScene.HasColor ? new KnownScene(_prefetchColorFormat, _prefetchScene) : DefaultKnownScene(), budgeted: false, batch);
         if (!DependsOnSurface(fragmentProgram.Info.Program))
         {
             return;
@@ -141,7 +147,7 @@ public sealed unsafe partial class VulkanRenderer
 
         foreach (KnownScene known in RecentScenes())
         {
-            QueueForScene(fragmentProgram, vertexProgram, known, budgeted: true);
+            QueueForScene(fragmentProgram, vertexProgram, known, budgeted: true, batch);
         }
     }
 
@@ -344,11 +350,12 @@ public sealed unsafe partial class VulkanRenderer
 
         PrebuildMsaaLoad(known.Scene);
         Interlocked.Increment(ref _statKnownScenes);
+        long batch = NextProgramLoadBatch();
         foreach ((GxmFragmentProgram fragmentProgram, GxmProgramInfo? vertexProgram) in _loadedFragmentPrograms)
         {
             if (DependsOnSurface(fragmentProgram.Info.Program))
             {
-                QueueForScene(fragmentProgram, vertexProgram, known, budgeted: true);
+                QueueForScene(fragmentProgram, vertexProgram, known, budgeted: true, batch);
             }
         }
     }
@@ -379,7 +386,8 @@ public sealed unsafe partial class VulkanRenderer
     /// raw-bit program, the fetch pass of a programmable-blending one). <paramref name="budgeted"/>: a combination
     /// beyond the program's primary prediction, counted in the load's budget (left out, and left for a later load, when
     /// the budget is spent).</summary>
-    private void QueueForScene(GxmFragmentProgram fragmentProgram, GxmProgramInfo? vertexProgram, KnownScene known, bool budgeted)
+    /// <param name="batch">the program creation or surface this work is predicted for (<see cref="RecentFirstQueue{T}"/>)</param>
+    private void QueueForScene(GxmFragmentProgram fragmentProgram, GxmProgramInfo? vertexProgram, KnownScene known, bool budgeted, long batch)
     {
         if (_queuedCombinations.ContainsKey((fragmentProgram, known)))
         {
@@ -404,7 +412,7 @@ public sealed unsafe partial class VulkanRenderer
 
         uint colorFormat = known.ColorFormat;
         PredictedScene scene = known.Scene;
-        ulong fragmentKey = QueueProgramLoadShader(fragmentProgram.Info.Program, PredictedFragmentHints(fragmentProgram, colorFormat, fetchInput: false));
+        ulong fragmentKey = QueueProgramLoadShader(fragmentProgram.Info.Program, PredictedFragmentHints(fragmentProgram, colorFormat, fetchInput: false), batch);
         if (vertexPrograms == null)
         {
             return;
@@ -416,7 +424,7 @@ public sealed unsafe partial class VulkanRenderer
         uint varyingMask = s_varyingTrim ? ShaderGenerator.FragmentVaryingMask(fragmentProgram.Info.Program) : 0;
         foreach (GxmVertexProgram vp in vertexPrograms)
         {
-            ulong vertexKey = QueueProgramLoadShader(vp.Info.Program, PredictedVertexHints(vp, varyingMask, fragmentProgram.TexcoordRemap));
+            ulong vertexKey = QueueProgramLoadShader(vp.Info.Program, PredictedVertexHints(vp, varyingMask, fragmentProgram.TexcoordRemap), batch);
             // drivers with broken extended dynamic state bake the draw's depth/stencil state into the pipeline: not predictable
             if (StaticEds || !EnsureShaderWorkers())
             {
@@ -426,7 +434,7 @@ public sealed unsafe partial class VulkanRenderer
             var job = new PipelineJob(vp, vertexKey, fragmentProgram.Info.Program, fragmentKey, fetchHints.Key(), fetchHints, scene, fragmentProgram.Blend,
                 FragEnabled: true, PrimitiveType: 0, PolygonMode: 0, Static: 0, ProgramLoad: true);
             Interlocked.Increment(ref _statLoadPipelines);
-            _speculativePipelineJobs.Enqueue(job);
+            _speculativePipelineJobs.Enqueue(job, batch);
             _workAvailable.Release();
         }
     }
@@ -481,7 +489,7 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>Queues the module of <paramref name="hints"/> unless it exists or is queued, and remembers it under its
     /// canonical key. Returns its hint key.</summary>
-    private ulong QueueProgramLoadShader(GxpProgram program, ShaderHints hints)
+    private ulong QueueProgramLoadShader(GxpProgram program, ShaderHints hints, long batch)
     {
         ulong hintKey = hints.Key();
         _programLoadKeys.TryAdd((program.Hash, hints.CanonicalKey()), hintKey);
@@ -493,7 +501,7 @@ public sealed unsafe partial class VulkanRenderer
         if (NeedsJob(program, hintKey))
         {
             Interlocked.Increment(ref _statLoadShaders);
-            Queue(program, hintKey, hints);
+            Queue(program, hintKey, hints, batch);
         }
 
         return hintKey;
@@ -504,7 +512,8 @@ public sealed unsafe partial class VulkanRenderer
     /// translate to the same shader (<see cref="ShaderHints.CanonicalKey"/>), published under the draw's key as well
     /// (waited for when a worker is still building it). False when there is none.
     /// </summary>
-    private bool TryProgramLoadModule(GxpProgram program, ulong hintKey, ShaderHints hints, bool wait, out ModuleEntry? module)
+    /// <param name="promote">a draw needs it (not another prediction): a queued job moves ahead of the other predictions</param>
+    private bool TryProgramLoadModule(GxpProgram program, ulong hintKey, ShaderHints hints, bool wait, out ModuleEntry? module, bool promote = true)
     {
         module = null;
         if (_programLoadKeys.IsEmpty || !_programLoadKeys.TryGetValue((program.Hash, hints.CanonicalKey()), out ulong loadKey) || loadKey == hintKey)
@@ -521,7 +530,13 @@ public sealed unsafe partial class VulkanRenderer
 
             if (!wait)
             {
-                return true; // the GPU thread waits for it (or runs it) at the draw
+                // a draw needs it: ahead of the other predictions (the GPU thread waits for it, or runs it, at the draw)
+                if (promote)
+                {
+                    PromoteQueuedJob(program.Hash, loadKey);
+                }
+
+                return true;
             }
 
             loaded = job.RunOrWait(this);
@@ -559,7 +574,7 @@ public sealed unsafe partial class VulkanRenderer
         try
         {
             var spin = new SpinWait();
-            while (!_shaderJobs.IsEmpty || !_pipelineJobs.IsEmpty || !_speculativePipelineJobs.IsEmpty || !_inflight.IsEmpty || !_pipelineInflight.IsEmpty || Volatile.Read(ref _pipelineJobsRunning) != 0)
+            while (!_shaderJobs.IsEmpty || !_speculativeShaderJobs.IsEmpty || !_pipelineJobs.IsEmpty || !_speculativePipelineJobs.IsEmpty || !_inflight.IsEmpty || !_pipelineInflight.IsEmpty || Volatile.Read(ref _pipelineJobsRunning) != 0)
             {
                 if (cancel.IsCancellationRequested || _stopShaderJobs || _deviceLost)
                 {
@@ -697,6 +712,6 @@ public sealed unsafe partial class VulkanRenderer
     private static string DbgTextureFormats(uint[] formats, GxpProgram program) => string.Join(",", formats.Select((f, unit) => (f, unit)).Where(t => (program.TexturesUsed() & (1u << t.unit)) != 0 || t.f != 0x0C000000u).Select(t => $"{t.unit}:{t.f:X8}"));
 
     private string ProgramLoadReport() => _compileOnProgramLoad
-        ? $"; at program load: {_statLoadShaders} shaders and {_statLoadPipelines} pipelines queued for {_loadedFragmentPrograms.Count} fragment programs x {_statKnownScenes + 1} surfaces ({_statLoadPipelinesBuilt} built, after the pipelines of submitted draws; held {Volatile.Read(ref _statSpeculativeHeld)} times while the GPU thread built one), {_statLoadAliases} draws served by a module of the same canonical hints; ceiling: {_programLoadSurfaces} recent surfaces ({_statSurfacesDropped} dropped), {_programLoadBudget} pipelines per load ({_statLoadBudgetSkipped} combinations left out)"
+        ? $"; at program load: {_statLoadShaders} shaders and {_statLoadPipelines} pipelines queued for {_loadedFragmentPrograms.Count} fragment programs x {_statKnownScenes + 1} surfaces ({_statLoadPipelinesBuilt} built, after the pipelines of submitted draws; held {Volatile.Read(ref _statSpeculativeHeld)} times while the GPU thread built one), {_statLoadAliases} draws served by a module of the same canonical hints, {Volatile.Read(ref _statPromotedJobs)} queued shaders moved ahead by a draw (newest program first); ceiling: {_programLoadSurfaces} recent surfaces ({_statSurfacesDropped} dropped), {_programLoadBudget} pipelines per load ({_statLoadBudgetSkipped} combinations left out)"
         : "; at program load: off";
 }

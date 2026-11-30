@@ -118,7 +118,10 @@ Os scripts shell seguem o Google Shell Style Guide e precisam passar no ShellChe
   textura ou de superfície difere do previsto mas traduz para o mesmo shader usa o mesmo módulo. As superfícies de cor
   que o jogo inicializa e as cenas que ele começa são lembradas, e os programas que dependem da superfície (blending
   programável, saída de cor nativa ou inteira) também são montados para cada uma delas, com os pipelines de fetch pass
-  e de integer view. A linha `[shadercache] session` da sessão termina com o que foi enfileirado e usado ("at program
+  e de integer view. Esse trabalho roda depois dos shaders e pipelines dos desenhos já enviados, o programa criado por
+  último primeiro (o jogo desenha um programa logo depois de criá-lo); um desenho que precisa de um shader previsto que
+  nenhum worker começou o passa à frente do resto, e o pack de shaders guarda o shader também com os hints do próprio
+  desenho, para a sessão seguinte achá-lo. A linha `[shadercache] session` da sessão termina com o que foi enfileirado e usado ("at program
   load: ..."); `replay-gpu --compile-on-program-load=on` anuncia os programas do dump antes do primeiro comando. Nada a
   mais para instalar, em todos os sistemas.
 - Workers de shader (`--shader-workers=N` fixa o número, `VITASHARP_SHADER_WORKERS=N` sobrepõe): por padrão o número

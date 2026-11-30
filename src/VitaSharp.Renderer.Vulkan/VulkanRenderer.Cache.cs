@@ -1118,18 +1118,6 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
-    /// <summary>A draw needs a shader the rebuild has queued but not started: move it ahead of the rest.</summary>
-    private void PromoteRebuildJob(ulong programHash, ulong hintKey)
-    {
-        if (!_rebuildActive || !_inflight.TryGetValue((programHash, hintKey), out ShaderJob? job) || !job.TryPromote())
-        {
-            return;
-        }
-
-        _shaderJobs.Enqueue(job);
-        _workAvailable.Release();
-    }
-
     private void StopPrewarm()
     {
         _stopPrewarm = true;

@@ -3045,11 +3045,25 @@ public sealed partial class Gxm : HleModule
     [Hle]
     int sceGxmShaderPatcherRegisterProgram(uint patcher, uint program, Ptr<uint> outId)
     {
-        if (!_patchers.TryGetValue(patcher, out var sp) || program == 0 || outId.Address == 0) return ERR_INVALID_POINTER;
+        if (!_patchers.TryGetValue(patcher, out var sp) || program == 0 || outId.Address == 0)
+        {
+            return ERR_INVALID_POINTER;
+        }
+
         uint id = AllocObj(16, "SceGxmRegisteredProgram");
         GuestMemory.W32(id, program);
-        lock (sp) sp.Registered[id] = program;
-        GxmProgramInfo.Get(program);
+        lock (sp)
+        {
+            sp.Registered[id] = program;
+        }
+
+        GxmProgramInfo info = GxmProgramInfo.Get(program);
+        if (DebugMode.Enabled)
+        {
+            // with the "program load" lines of the renderer: how long before its creation and first draw a game registers a program
+            Log.Info($"[dbg] program register: shader {info.Program.Hash:X16} {(info.Program.IsVertex ? "vertex" : "fragment")}");
+        }
+
         outId.Value = id;
         return 0;
     }
