@@ -129,6 +129,14 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
      decodificado pelo VitaSharp e por uma referência aberta (LibAtrac9 etc.), comparando amostra a amostra; efeitos
      do NGS contra a matemática documentada; buracos/underrun/sincronia viram critério de reprovação. No CI, fluxos
      sintéticos.
+     Em andamento (feat/audiocorpus1, 30/11/2026, WIP): `Atrac9Reference` decodifica cada superquadro ATRAC9 pelo nosso
+     decodificador (porte do LibAtrac9) e pelo `atrac9` do FFmpeg (independente; o pacote BtbN que o build baixa tem o
+     decodificador) e mede máx./RMS por superquadro em LSB, com a tolerância da ISO/IEC 11172-4 (MDCT em ponto
+     flutuante: determinístico, não bit-exato); `VitaSharp.Desktop audiocorpus` varre os `.at9` dos títulos e grava a
+     tabela local (`%LOCALAPPDATA%\VitaSharpTools\audio-corpus`); o F8 grava `out_xxh3` (hash do PCM decodificado) em
+     `audio_inputs/frames.tsv`. Doc: `docs/notes/audio-corpus.md`. Falta: superquadros aleatórios não servem de fluxo
+     sintético (o nosso recusa quase todos; em 12 kHz um aceito pelos dois diverge ~32 mil LSB: investigar qual dos
+     dois está certo); rodar o `audiocorpus` na pasta de teste (402 `.at9` do Killzone) e dar os números.
   Fontes além dos jogos do usuário: o compilador de shaders da Sony (`libshacccg`, rodando de verdade no emulador)
   compilando programas Cg sintéticos nossos; homebrews e ports abertos (VitaDB, vitaGL, vitasdk); e shaders USSE
   aleatórios válidos contra o interpretador.
