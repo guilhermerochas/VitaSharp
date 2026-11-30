@@ -66,7 +66,16 @@ public static partial class SaveStates
         byte[] boot = sections.FirstOrDefault(s => s.Name == BootSection).Data
             ?? throw new SnapshotException("the state has no boot section (saved by an earlier build): it loads only into the running game");
         var image = StateBootImage.Read(boot);
+        (int firstPid, int firstAppId) = FirstProcessIds(sections);
         List<SavedProcess> others = OtherProcesses(sections);
+        if (others.FirstOrDefault(other => other.Pid == firstPid || other.AppId == firstAppId) is { } clash)
+        {
+            throw new SnapshotException($"the state's process {clash.TitleId} (pid 0x{clash.Pid:X}) has the ids of its first process (pid 0x{firstPid:X}, application 0x{firstAppId:X})");
+        }
+
+        // the first process has the ids the state names it by (the same a new system gives it, unless the state was
+        // saved from another process), before any object of the boot is made
+        emu.TakeStateIds(firstPid, firstAppId);
         emu.PrepareStateBoot(image);
         if (SaveStateFile.Incompatibility(header, emu.TitleId) is { } why)
         {
@@ -83,6 +92,7 @@ public static partial class SaveStates
         // the objects made from here on (the processes' own, the modules) keep clear of the ids the state gives them
         // (the state's load puts its own object table in place)
         int highest = others.Count == 0 ? 0 : others.Max(other => Math.Max(other.Pid, other.AppId));
+        highest = Math.Max(highest, Math.Max(firstPid, firstAppId));
         if (emu.Vita.Objects.NextUid < highest)
         {
             emu.Vita.Objects.NextUid = highest;
@@ -241,6 +251,35 @@ public static partial class SaveStates
         {
             Log.Info($"Load state: {added} kernel modules rebuilt from the state's memory ({shells.Count} of the firmware)");
         }
+    }
+
+    /// <summary>The pid and application id of the state's first process (its <c>sys</c> section), checked against the
+    /// first entry of its process list when it has one.</summary>
+    private static (int Pid, int AppId) FirstProcessIds(List<(string Name, byte[] Data)> sections)
+    {
+        byte[] system = sections.FirstOrDefault(s => s.Name == SysSection).Data
+            ?? throw new SnapshotException($"the save state has no {SysSection} section");
+        var sys = new SnapshotReader(system);
+        sys.ReadString();
+        sys.ReadInt64();
+        int pid = sys.ReadInt32();
+        int appId = sys.ReadInt32();
+        byte[]? list = sections.FirstOrDefault(s => s.Name == ProcessesSection).Data;
+        if (list != null)
+        {
+            var reader = new SnapshotReader(list);
+            if (reader.ReadInt32() > 0)
+            {
+                int listedPid = reader.ReadInt32();
+                int listedAppId = reader.ReadInt32();
+                if (listedPid != pid || listedAppId != appId)
+                {
+                    throw new SnapshotException($"the state's first process is 0x{pid:X}/0x{appId:X} and its process list starts with 0x{listedPid:X}/0x{listedAppId:X}");
+                }
+            }
+        }
+
+        return (pid, appId);
     }
 
     /// <summary>A process of the state besides the first: its ids, its state at the save and its boot image.</summary>

@@ -34,8 +34,9 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 - [ ] [P2][G] **Gravar tudo: estados de vários processos sobem sem os programas, o que falta** (a 1ª entrega, cada
   processo com a sua seção `process<N>/boot`, está em "Corrigido, falta o usuário testar"):
-  - o load confere os pids: o primeiro processo do estado precisa ter o pid que o primeiro processo do boot recebe
-    (o mesmo numa sessão que começou pelo shell ou pelo jogo); falta o caso de um primeiro processo com outro pid;
+  - [x] o load confere os pids: o primeiro processo do estado tem o pid que o primeiro processo do boot recebe (o
+    mesmo numa sessão que começou pelo shell ou pelo jogo) e um primeiro processo com outro pid toma os ids do estado
+    antes do boot: feito (30/11/2026, feat/rec4; ver "Corrigido, falta o usuário testar");
   - [x] os lançamentos pendentes do appmgr (`PendingLaunch`) e a fila de eventos do shell: feito (29/11/2026,
     feat/rec3; seção `appmgr` do estado, ver "Corrigido, falta o usuário testar");
   - [x] processo ainda subindo no momento do estado (criado, `module_start` das bibliotecas rodando, sem a thread
@@ -4391,6 +4392,16 @@ adiante.
   lê esses dados na CPU (Croixleur Sigma e Jak and Daxter só desenham com eles). Testar: Croixleur Sigma
   (PCSG00537) na seleção de personagem e nos diálogos, e Jak and Daxter Collection (PCSA00080) nas sombras do chão:
   tudo igual a antes, sem queda de fps (a linha "program stores" no resumo da sessão mostra quanto é devolvido).
+- [ ] (30/11/2026, falta testar) [P2][G] Gravar tudo: estados de vários processos sobem sem os programas, 3ª entrega
+  (feat/rec4): os pids do primeiro processo. O boot de um estado não conferia o pid do primeiro processo: um estado
+  cujo primeiro processo tinha outro pid que o que o boot dá ao primeiro processo (um sistema que criou outros objetos
+  antes dele: o pid é um uid da tabela de objetos) era recusado depois do boot inteiro ("the process ids differ").
+  Agora o primeiro processo toma o pid e o id de aplicativo do estado antes de tudo (log
+  `Boot from a save state: the first process takes the state's ids`), e um estado cujo primeiro processo e lista de
+  processos não batem, ou com outro processo com os ids do primeiro, é recusado com os ids. Testes:
+  `SaveStateFirstProcessIdsTests` (shell com outro pid e um aplicativo; ids que não batem recusados; sessão pelo
+  shell, pelo jogo e estado sem lista de processos mantêm os ids). Testar: o mesmo da 2ª entrega (abrir um
+  jogo pela LiveArea do shell, gravar com F8, rodar o rerun numa pasta sem o jogo): os dois processos sobem e o log não tem "process ids differ".
 - [ ] (29/11/2026, falta testar) [P2][G] Gravar tudo: estados de vários processos sobem sem os programas, 2ª entrega
   (feat/rec3): o estado do appmgr do sistema. A fila de eventos do shell, os lançamentos pedidos por um aplicativo e
   ainda não atendidos pelo shell (`PendingLaunch`: título, pasta, flags, parâmetro, callback), os pedidos de

@@ -424,6 +424,31 @@ public sealed partial class VitaSystem
         return appId;
     }
 
+    /// <summary>The first process of a save state booted without its programs, moved from the ids it got here to the ones
+    /// it had when the state was saved (<see cref="Emulator.TakeStateIds"/>): its process and application records leave
+    /// their old uids before taking the state's (one of the new ids may be one of the old ones). Throws when another
+    /// object holds one of them.</summary>
+    internal void MoveFirstProcess(Emulator emulator, int oldPid, int oldAppId, int pid)
+    {
+        Objects.Remove(oldPid);
+        Objects.Remove(oldAppId);
+        if (!Objects.TryRegisterAs(new ProcessObject(emulator), pid))
+        {
+            throw new SaveState.SnapshotException($"the state's first process 0x{pid:X} cannot take its pid here: another object holds it");
+        }
+    }
+
+    /// <summary>The application record of the first process of a save state, under the id it had (after
+    /// <see cref="MoveFirstProcess"/>, once the process has its pid).</summary>
+    internal void MoveFirstApp(Emulator emulator, int appId)
+    {
+        using ProcessScope.Scope scope = ProcessScope.Enter(emulator);
+        if (!Objects.TryRegisterAs(new AppObject(emulator), appId))
+        {
+            throw new SaveState.SnapshotException($"the state's first application 0x{appId:X} cannot take its id here: another object holds it");
+        }
+    }
+
     /// <summary>The process on screen when a state booted without its programs was saved: nothing runs yet and nothing
     /// is shown (the state's load brings the display), so the process takes the screen without being told.</summary>
     internal void SetForegroundFromState(Emulator emulator)

@@ -100,9 +100,9 @@ public sealed partial class Emulator : IDisposable
     /// <summary>The process that started this one (the shell, for an application it launched); null for the first.</summary>
     public Emulator? Parent { get; }
     /// <summary>Process id (the UID of its kernel process object; 0x40010003 for the first process).</summary>
-    public int Pid { get; }
+    public int Pid { get; private set; }
     /// <summary>SceAppMgr application id of the process (what the shell's launch call returns and its later calls name).</summary>
-    public int AppId { get; }
+    public int AppId { get; private set; }
     /// <summary>The process declared itself the shell (sceAppMgrDeclareShellProcess2): SceAppMgr's shell events go to it.</summary>
     public bool IsShell { get; set; }
     /// <summary>The flags the shell started the application with (sceAppMgrLaunchAppByName2ndStage), 0 otherwise.</summary>
