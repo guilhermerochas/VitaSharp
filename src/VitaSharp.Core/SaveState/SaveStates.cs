@@ -19,7 +19,7 @@ public static partial class SaveStates
     private const string SysSection = "system", FunctionsSection = "hle.functions", ObjectsSection = "kernel.objects",
         BlocksSection = "memory.blocks", MirrorsSection = "memory.mirrors", MemPrefix = "mem:", WordPagesMemPrefix = "memw:", ModulePrefix = "hle:", LayoutsSection = "layouts",
         KernelModulePrefix = "kernel.hle:", ProcessesSection = "processes", SpacesSection = "memory.spaces",
-        SysconSection = "syscon";
+        SysconSection = "syscon", AppMgrSection = "appmgr";
 
     /// <summary>The prefix of the sections of the system's process number <paramref name="index"/> (0, the first
     /// process, has none: a state of one process has the layout of the builds before several processes were saved).</summary>
@@ -95,6 +95,12 @@ public static partial class SaveStates
             if (process.Execing || process.ExecRequest != null)
             {
                 throw new SnapshotException(ReferenceEquals(process, emu) ? "the game is restarting (LoadExec)" : $"{process.Describe()} is restarting (LoadExec)");
+            }
+
+            if (process.Starting)
+            {
+                // deferred, not lost: the Gravar tudo start state tries again, the pre-roll takes its next one
+                throw new SnapshotException($"save state deferred: {process.Describe()} is still starting (module_start of its libraries, then its main thread)");
             }
 
             if (!ReferenceEquals(process, emu) && (process.MainModule == null || !process.Running))
@@ -584,6 +590,11 @@ public static partial class SaveStates
         syscon.Write(emu.Vita.PowerState);
         syscon.Write(emu.Vita.RtcClocks);
         list.Add((SysconSection, syscon.Data.ToArray()));
+
+        // the kernel appmgr's system state: the shell's event queue, the launches waiting for the shell, the owners
+        var appMgr = new SnapshotWriter();
+        emu.Vita.SaveAppMgr(appMgr);
+        list.Add((AppMgrSection, appMgr.Data.ToArray()));
 
         // first in the file: a slot list checks it without reading the rest
         var lw = new SnapshotWriter();
@@ -1487,7 +1498,17 @@ public static partial class SaveStates
             }
         }
 
-        List<GuestThread> restored = KernelSnapshot.Load(emu, new SnapshotReader(Need(ObjectsSection)), out List<GuestThread> unclaimedServiceThreads);
+        // a launch the shell had not answered yet has an application record without a process: made here when this
+        // session does not have it (a boot from the state, or another moment of the same session)
+        byte[]? appMgrData = sections.GetValueOrDefault(AppMgrSection);
+        HashSet<int> pendingApps = Kernel.VitaSystem.PendingLaunchIds(appMgrData);
+        List<GuestThread> restored = KernelSnapshot.Load(emu, new SnapshotReader(Need(ObjectsSection)), out List<GuestThread> unclaimedServiceThreads, pendingApps);
+        // a state of a build before the section keeps the running system's
+        if (appMgrData != null)
+        {
+            emu.Vita.LoadAppMgr(appMgrData);
+        }
+
         for (int index = 0; index < processes.Count; index++)
         {
             processes[index].Kernel.MainThread = emu.Kernel.Objects.Get<GuestThread>(mainThreads[index]);

@@ -452,7 +452,7 @@ internal static class KernelSnapshot
     /// <summary>Replaces the object table; returns the restored live threads, to start once everything else is loaded,
     /// and, in <paramref name="unclaimed"/>, the saved service threads the running session does not run (for
     /// <see cref="AdoptServiceThreads"/>).</summary>
-    public static List<GuestThread> Load(Emulator emu, SnapshotReader r, out List<GuestThread> unclaimed)
+    public static List<GuestThread> Load(Emulator emu, SnapshotReader r, out List<GuestThread> unclaimed, IReadOnlySet<int>? pendingApps = null)
     {
         unclaimed = new List<GuestThread>();
         ObjectTable table = emu.Kernel.Objects;
@@ -628,6 +628,11 @@ internal static class KernelSnapshot
                     break;
                 case UltRecord:
                     o = Ult.LoadObject(b, name);
+                    break;
+                case App when pendingApps != null && pendingApps.Contains(uid):
+                    // a launch an application asked for and the shell had not answered: its entry has no process yet
+                    // (the appmgr section puts the launch back on it)
+                    o = new AppObject(null) { Name = name };
                     break;
                 case Process or App:
                     o = current.FirstOrDefault(x => x.Uid == uid && (kind == Process ? x is ProcessObject : x is AppObject))

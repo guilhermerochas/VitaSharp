@@ -38,8 +38,11 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
   processo com a sua seção `process<N>/boot`, está em "Corrigido, falta o usuário testar"):
   - o load confere os pids: o primeiro processo do estado precisa ter o pid que o primeiro processo do boot recebe
     (o mesmo numa sessão que começou pelo shell ou pelo jogo); falta o caso de um primeiro processo com outro pid;
-  - os lançamentos pendentes do appmgr (`PendingLaunch`, pedidos feitos e ainda não atendidos pelo shell) e os
-    processos que ainda estavam subindo no momento do estado não são guardados nem refeitos;
+  - [x] os lançamentos pendentes do appmgr (`PendingLaunch`) e a fila de eventos do shell: feito (29/11/2026,
+    feat/rec3; seção `appmgr` do estado, ver "Corrigido, falta o usuário testar");
+  - [x] processo ainda subindo no momento do estado (criado, `module_start` das bibliotecas rodando, sem a thread
+    principal): o save é adiado com o motivo (`save state deferred: ... is still starting`), feito (30/11/2026,
+    feat/rec3); guardar o meio do boot não é o modelo (RPCS3 também recusa);
   - conferir num rerun de uma captura real do shell LLE (shell.self + um jogo aberto pela LiveArea) que o shell volta
     a receber os eventos do aplicativo (o `IsShell` agora vem da imagem) e que a tela certa fica na frente.
 
@@ -4321,6 +4324,23 @@ adiante.
   lê esses dados na CPU (Croixleur Sigma e Jak and Daxter só desenham com eles). Testar: Croixleur Sigma
   (PCSG00537) na seleção de personagem e nos diálogos, e Jak and Daxter Collection (PCSA00080) nas sombras do chão:
   tudo igual a antes, sem queda de fps (a linha "program stores" no resumo da sessão mostra quanto é devolvido).
+- [ ] (29/11/2026, falta testar) [P2][G] Gravar tudo: estados de vários processos sobem sem os programas, 2ª entrega
+  (feat/rec3): o estado do appmgr do sistema. A fila de eventos do shell, os lançamentos pedidos por um aplicativo e
+  ainda não atendidos pelo shell (`PendingLaunch`: título, pasta, flags, parâmetro, callback), os pedidos de
+  notificação, os donos da saída de som e da entrada, o proxy de BGM e o "shell no ar" não iam no estado: um estado
+  com um lançamento pendente nem carregava ("the App record ... differs", a entrada do aplicativo não tem processo) e
+  o shell perdia os eventos ainda na fila. Agora vão na seção `appmgr` (estado antigo sem ela mantém o do sistema), o
+  load refaz a entrada sem processo e o log diz `Load state: appmgr: N shell events queued, M launches waiting for the
+  shell (...)`. Testes: `SaveStateBootAllProcessesTests` (shell + aplicativo + processo kernel com plugin, com
+  lançamento pendente e eventos na fila, sobe sem os programas com os mesmos módulos, threads e memória; aplicativo
+  que terminou antes não volta; processo sem a seção boot é recusado com o nome; estado sem `appmgr` ainda abre).
+  Testar: com o shell do Vita, abrir um jogo pela LiveArea, gravar (F8) e rodar o rerun numa pasta sem o jogo: os
+  dois processos sobem e o log tem a linha `Load state: appmgr:`.
+  Com o mesmo hash: um save pedido enquanto um processo ainda sobe (do pedido de criação até o `module_start` das
+  bibliotecas voltar e a thread principal existir) é adiado com o motivo `save state deferred: <título> (pid ..) is
+  still starting` (o estado do início do F8 tenta de novo e anota quando tirou; o pre-roll loga `pre-roll save state
+  skipped:`); antes ele era tirado e o processo voltava sem a thread principal. Testes:
+  `SaveStateDeferredWhileStartingTests` (aplicativo e primeiro processo).
 - [ ] (25/11/2026, falta testar) [P2][G] Gravar tudo: estados de vários processos sobem sem os programas, 1ª entrega
   (fix/cap4). `SaveStates.BootFromState` recusava todo estado de mais de um processo (o shell com aplicativos
   abertos), então um rerun de captura feita sob o shell só rodava com os mesmos programas instalados. Agora cada

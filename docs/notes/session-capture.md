@@ -209,7 +209,10 @@ plain name) or does not parse is skipped. A state of several
 processes (the shell with applications it opened) brings each process up the same way, from its own boot
 section (`process<N>/boot`: its modules as loaded, with the pid and application id it had); its programs are not
 needed either (a state of an earlier build without those sections loads only into a system running the same
-applications). `--boot=title` boots the installed game instead and loads the
+applications; the boot refuses it naming the process). The kernel appmgr's system state comes along (the state's
+`appmgr` section: the shell's queued events and the launches an application asked for that the shell had not answered
+yet), so a capture taken while the shell was about to open an application re-runs into the same second stage; an
+application that had ended before the state is not brought back. `--boot=title` boots the installed game instead and loads the
 state after 120 frames (states of earlier builds, without the boot section, need it).
 
 With the capture's run options (Jak 1's `--cpu-mhz=0` comes along), from `state_preroll.vss` (default when present)

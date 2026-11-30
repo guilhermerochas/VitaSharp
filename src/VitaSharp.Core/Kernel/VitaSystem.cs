@@ -117,7 +117,7 @@ public sealed class PendingLaunch
 /// runs the shell and an application side by side.
 /// </para>
 /// </summary>
-public sealed class VitaSystem
+public sealed partial class VitaSystem
 {
     public ObjectTable Objects { get; } = new();
 
