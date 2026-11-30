@@ -123,7 +123,9 @@ VitaSDK runs inside WSL 2 (Debian or Ubuntu; `wsl --install -d Debian`). Inside 
 - **Checked run** (what the CI's test-game job runs on Windows, Linux and macOS): `build/testgame-run.sh` /
   `build/testgame-run.ps1 <VitaSharp.Desktop executable or .dll> build/VitaSharpTest.vpk <output folder>` does the
   automatic run above (scratch data folder, `exit_after_run`, `--vulkan`, the input steps) and fails when a line is
-  FAIL or the run does not reach `# done`.
+  FAIL or the run does not reach `# done`. The `video` checks need FFmpeg on the host (Windows and Linux: downloaded
+  by the build; macOS: `brew install ffmpeg`, which the CI's macOS job installs); without it the log says `FFmpeg
+  libraries not found` and the script turns their FAIL lines into SKIP lines that say so.
 
 ## Plugins
 

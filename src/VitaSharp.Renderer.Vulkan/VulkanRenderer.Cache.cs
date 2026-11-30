@@ -636,7 +636,7 @@ public sealed unsafe partial class VulkanRenderer
         }
         var vs = new VsEntry { Module = vsM.Module, Gen = vsM.Gen, ProgramHash = r.VsHash, HintKey = r.VsHint };
         BuildVertexInput(r.Attributes, r.Streams, vsM.Gen, vs);
-        var topology = (PrimitiveTopology)r.Topology;
+        PrimitiveTopology topology = DeviceTopology((PrimitiveTopology)r.Topology);
         var key = new PipelineKey(vs.Module.Handle, fsM.Module.Handle, vs.LayoutHash, (Format)r.AttachFormat, r.HasColor, r.Blend,
             r.ColorFunc, r.AlphaFunc, r.ColorSrc, r.ColorDst, r.AlphaSrc, r.AlphaDst, r.Mask, TopologyClass(topology), (PolygonMode)r.Polygon,
             r.Samples == 0 ? SampleCountFlags.Count1Bit : (SampleCountFlags)r.Samples, TileWord1: r.TileWord1, InputPass: r.InputPass);
@@ -851,7 +851,7 @@ public sealed unsafe partial class VulkanRenderer
 
         VertexInputBindingDescription[] bindings = MemoryMarshal.Cast<byte, VertexInputBindingDescription>(r.Slice(LegacyRecordHead, nb * 12)).ToArray();
         VertexInputAttributeDescription[] attrs = MemoryMarshal.Cast<byte, VertexInputAttributeDescription>(r.Slice(LegacyRecordHead + nb * 12, na * 16)).ToArray();
-        var topology = (PrimitiveTopology)r[45];
+        PrimitiveTopology topology = DeviceTopology((PrimitiveTopology)r[45]);
         var key = new PipelineKey(vs.Module.Handle, fs.Module.Handle, LayoutHash(bindings, attrs), (Format)BinaryPrimitives.ReadInt32LittleEndian(r[32..]),
             r[36] != 0, r[37] != 0, r[38], r[39], r[40], r[41], r[42], r[43], r[44], TopologyClass(topology), (PolygonMode)r[46],
             r[51] == 0 ? SampleCountFlags.Count1Bit : (SampleCountFlags)r[51]);

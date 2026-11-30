@@ -436,6 +436,14 @@ public static class Formats
         _ => PrimitiveTopology.TriangleList,
     };
 
+    /// <summary>The topology a GXM primitive is drawn with on a device: fans become lists when the device draws them
+    /// as lists (<see cref="TriangleFanIndices"/>; the index buffer is rewritten on upload).</summary>
+    public static PrimitiveTopology Topology(byte prim, bool fansAsLists)
+    {
+        PrimitiveTopology topology = Topology(prim);
+        return fansAsLists && topology == PrimitiveTopology.TriangleFan ? PrimitiveTopology.TriangleList : topology;
+    }
+
     public static PolygonMode Polygon(byte mode) => mode switch
     {
         1 or 5 => PolygonMode.Line,

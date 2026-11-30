@@ -774,6 +774,20 @@ public sealed unsafe partial class VulkanRenderer
         _ => 2,
     };
 
+    /// <summary>Whether GXM fans are drawn as triangle lists (<see cref="VkCore.TriangleFansAsLists"/>); tests set it to
+    /// run a device without triangle fans on the software Vulkan device.</summary>
+    internal bool TriangleFansAsLists
+    {
+        get => _core.TriangleFansAsLists;
+        set => _core.TriangleFansAsLists = value;
+    }
+
+    /// <summary>A recorded or GXM-derived topology as this device draws it (fans as lists: <see cref="VkCore.TriangleFansAsLists"/>).</summary>
+    private PrimitiveTopology DeviceTopology(PrimitiveTopology topology)
+    {
+        return _core.TriangleFansAsLists && topology == PrimitiveTopology.TriangleFan ? PrimitiveTopology.TriangleList : topology;
+    }
+
     private Pipeline GetPipeline(in PipelineKey key, VsEntry vs, FsEntry fs, PrimitiveTopology topology)
     {
         if (_optimizedSeen != Volatile.Read(ref _optimizedReady))
@@ -1315,7 +1329,7 @@ public sealed unsafe partial class VulkanRenderer
 
         bool tw1 = _tw1Active && fs.Gen!.TileWord1 != 0 && fs.Gen.RawColorBits == 0;
         bool inputFetch = (fs.Gen!.UsesFragColor || tw1) && _multisampled && _msaaInputFetch && fs.Gen.RawColorBits == 0;
-        PrimitiveTopology topology = Formats.Topology(d.PrimitiveType);
+        PrimitiveTopology topology = Formats.Topology(d.PrimitiveType, _core.TriangleFansAsLists);
         if (topology == PrimitiveTopology.PointList && !_pointsSeen)
         {
             _pointsSeen = true; // once per renderer: tells whether a game draws point sprites (their size follows res_multiplier)
@@ -1430,7 +1444,24 @@ public sealed unsafe partial class VulkanRenderer
         // frame); not when the program reads the vertex index itself (gl_VertexIndex includes the offset)
         uint firstVertex = minIndex > 0 && (d.VertexProgram.Info.Program.Flags & Core.Gxm.Shader.GxpProgram.FlagIndexUsed) == 0 ? minIndex : 0;
         int vertexOffset = -(int)firstVertex;
-        (Buffer ib, ulong ibOff) = UploadRange(d.IndexAddress, d.IndexCount * (uint)indexSize);
+        // a fan on a device that draws fans as lists: its indices rewritten into the upload ring (TriangleFanIndices)
+        bool fanAsList = _core.TriangleFansAsLists && Formats.Topology(d.PrimitiveType) == PrimitiveTopology.TriangleFan;
+        uint drawIndexCount = fanAsList ? TriangleFanIndices.ListIndexCount(d.IndexCount) : d.IndexCount;
+        if (drawIndexCount == 0)
+        {
+            return;
+        }
+
+        Buffer ib;
+        ulong ibOff;
+        if (fanAsList)
+        {
+            (ib, ibOff) = UploadFanAsList(d.IndexAddress, d.IndexCount, d.Index32, drawIndexCount);
+        }
+        else
+        {
+            (ib, ibOff) = UploadRange(d.IndexAddress, d.IndexCount * (uint)indexSize);
+        }
         ProfMark(ProfPhase.GeoIndex);
         Buffer* vbufs = stackalloc Buffer[17];
         ulong* voffs = stackalloc ulong[17];
@@ -1688,7 +1719,7 @@ public sealed unsafe partial class VulkanRenderer
             else
             {
                 bool visQuery = BeginVisibilityQuery(cmd, d, out uint query);
-                _cmd.CmdDrawIndexed(cmd, d.IndexCount, d.InstanceCount, firstIndex, vertexOffset, 0);
+                _cmd.CmdDrawIndexed(cmd, drawIndexCount, d.InstanceCount, firstIndex, vertexOffset, 0);
                 _statDraws++;
                 if (visQuery)
                 {
@@ -1744,13 +1775,25 @@ public sealed unsafe partial class VulkanRenderer
             return false;
         }
 
-        if (topology is not (PrimitiveTopology.TriangleList or PrimitiveTopology.TriangleStrip))
+        // a fan drawn as a list (fans as lists) has no list indices in guest memory to split
+        if (topology is not (PrimitiveTopology.TriangleList or PrimitiveTopology.TriangleStrip) || Formats.Topology(d.PrimitiveType) == PrimitiveTopology.TriangleFan)
         {
             return false;
         }
 
         ReadOnlySpan<byte> raw = GuestMemory.ReadSpan(d.IndexAddress, (int)(d.IndexCount * (d.Index32 ? 4 : 2)));
         return Core.Gpu.FetchSplit.Pieces(raw, d.Index32, topology == PrimitiveTopology.TriangleStrip, _fetchPieces, FetchSplitMax);
+    }
+
+    /// <summary>A fan's guest indices as a triangle list in the upload ring (<see cref="TriangleFanIndices.ToList"/>).</summary>
+    private (Buffer Buffer, ulong Offset) UploadFanAsList(uint indexAddress, uint fanIndexCount, bool index32, uint listIndexCount)
+    {
+        int indexSize = index32 ? 4 : 2;
+        int listBytes = (int)listIndexCount * indexSize;
+        (Buffer buffer, ulong offset, nint pointer) = Upload((ulong)listBytes, 4);
+        ReadOnlySpan<byte> fan = GuestMemory.ReadSpan(indexAddress, (int)fanIndexCount * indexSize);
+        TriangleFanIndices.ToList(fan, index32, new Span<byte>((void*)pointer, listBytes));
+        return (buffer, offset);
     }
 
     private DescriptorBufferInfo UniformInfo(ReadOnlySpan<byte> data)
