@@ -332,6 +332,10 @@ public static class Program
                 return ReplayGpu.Run(args[1], args.Skip(2).ToArray());
             case "framecorpus":
                 return FrameCorpus.Run(args.Skip(1).ToArray());
+            case "audiocorpus":
+                // audiocorpus [--out=<table.tsv>]: every .at9 of every installed title decoded by ours and by FFmpeg's
+                // ATRAC9 decoder, error per file in a local table (docs/notes/audio-corpus.md)
+                return AudioCorpus.Run(args.Skip(1).ToArray());
             case "verify" when args.Length >= 2:
                 return VerifyCapture.Run(args[1], args.Skip(2).ToArray());
             case "rerun" when args.Length >= 2:

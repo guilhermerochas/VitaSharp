@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.IO.Hashing;
 using VitaSharp.Core.Capture;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
@@ -80,7 +82,9 @@ public sealed class AudioInputCaptureTests(GuestMemoryFixture fixture) : IDispos
         string[] lines = File.ReadAllLines(Path.Combine(_capture, AudioInputRecorder.Folder, AudioInputRecorder.IndexFile));
         Assert.Equal(3, lines.Length); // header and two frames
         Assert.Contains($"\t0x1006\t0\t16\t{ChunkHash.Of(original.AsSpan(0, FrameBytes))}\t", lines[1]);
-        Assert.EndsWith("\taudiodec", lines[1]);
+        Assert.Contains("\taudiodec\t", lines[1]);
+        // out_xxh3: the frame decoded to 160 samples of silence (12200 bps CELP, no synthesis yet), interleaved 16-bit
+        Assert.EndsWith("\t" + XxHash3.HashToUInt64(new byte[160 * 2]).ToString("x16", CultureInfo.InvariantCulture), lines[1]);
 
         // the re-run: the stream the guest has is not the game's (no game here)
         CapturedAudioInputs replay = CapturedAudioInputs.Load(_capture, long.MinValue)!;

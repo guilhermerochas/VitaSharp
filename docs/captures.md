@@ -63,6 +63,7 @@ touch:`) with the view size and where the image sits (`Touch: view ...`).
 | Report (frames, stalls, audio, findings) | `vitasharp-perf capture <folder or zip>` | nothing |
 | GPU (what was drawn) | `VitaSharp.Desktop replay-gpu <folder>/gpu.vsgd --out=<dir>` | a Vulkan device (any; SwiftShader / lavapipe work) |
 | Renderer regressions over every recorded dump | `VitaSharp.Desktop framecorpus [--corpus=<dir>]` (docs/notes/frame-corpus.md) | a software Vulkan device: SwiftShader (Edge/Chrome) or lavapipe on Windows, lavapipe on Linux, `VK_DRIVER_FILES` on macOS |
+| ATRAC9 decoder against FFmpeg's on every installed `.at9` | `VitaSharp.Desktop audiocorpus` (docs/notes/audio-corpus.md) | FFmpeg with its `atrac9` decoder (the build downloads it) |
 | CPU, HLE, audio, logic (the game runs again) | `VitaSharp.Desktop rerun <folder>` | a Vulkan device; no game, no plugins, no firmware |
 | The system's side | read `hle_calls.tsv` and `hle_errors.txt` | nothing |
 
