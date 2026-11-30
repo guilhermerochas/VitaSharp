@@ -400,12 +400,12 @@ public sealed class VideodecHleTests(GuestMemoryFixture fx) : IDisposable
 }
 
 /// <summary>[Fact] skipped when the FFmpeg libraries are not there (macOS uses the system FFmpeg, which a machine may
-/// not have): the pictures are decoded by FFmpeg.</summary>
+/// not have; on CI it is not skipped, so the missing FFmpeg fails): the pictures are decoded by FFmpeg.</summary>
 public sealed class FFmpegFactAttribute : FactAttribute
 {
     public FFmpegFactAttribute()
     {
-        if (!VitaSharp.Core.Media.FFmpegLoader.Available)
+        if (!VitaSharp.Core.Media.FFmpegLoader.Available && !FFmpegRequirement.IsCi(Environment.GetEnvironmentVariable("CI")))
         {
             Skip = "FFmpeg not available";
         }

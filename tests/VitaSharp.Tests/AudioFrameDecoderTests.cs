@@ -38,7 +38,7 @@ public sealed class AudioFrameDecoderTests(ITestOutputHelper output)
     [Fact]
     public unsafe void FFmpegDecodesOneFullFramePerFrame()
     {
-        if (!FFmpegLoader.Available)
+        if (!FFmpegRequirement.CanRun())
         {
             output.WriteLine("FFmpeg not available: skipped");
             return;

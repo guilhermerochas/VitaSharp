@@ -76,7 +76,7 @@ public sealed class FrameDecoderTests(ITestOutputHelper output)
     [Fact]
     public unsafe void AacFirstFrameIsAFullFrame()
     {
-        if (!FFmpegLoader.Available)
+        if (!FFmpegRequirement.CanRun())
         {
             output.WriteLine("FFmpeg not available: skipped");
             return;
@@ -168,7 +168,7 @@ public sealed class RawAacFrameLengthTests(ITestOutputHelper output)
     [Fact]
     public unsafe void FramesInFixedSlotsDecodeLikeExactPackets()
     {
-        if (!FFmpegLoader.Available)
+        if (!FFmpegRequirement.CanRun())
         {
             output.WriteLine("FFmpeg not available: skipped");
             return;

@@ -74,7 +74,7 @@ public sealed class VideoDecoderTests(ITestOutputHelper output)
     [Fact]
     public void AResetAndABurstReuseThePictures()
     {
-        if (!FFmpegLoader.Available)
+        if (!FFmpegRequirement.CanRun())
         {
             output.WriteLine("FFmpeg not available: skipped");
             return;
@@ -119,7 +119,7 @@ public sealed class VideoDecoderTests(ITestOutputHelper output)
     [Fact]
     public void SoftwareDecoderIsBitExact()
     {
-        if (!FFmpegLoader.Available)
+        if (!FFmpegRequirement.CanRun())
         {
             output.WriteLine("FFmpeg not available: skipped");
             return;
@@ -133,7 +133,7 @@ public sealed class VideoDecoderTests(ITestOutputHelper output)
     [Fact]
     public void HardwareDecoderMatchesOrFallsBack()
     {
-        if (!FFmpegLoader.Available)
+        if (!FFmpegRequirement.CanRun())
         {
             output.WriteLine("FFmpeg not available: skipped");
             return;
@@ -203,7 +203,7 @@ public sealed class VideoDecoderTests(ITestOutputHelper output)
     [InlineData("auto")]
     public void MediaPlayerDecodesMp4ThroughTheDecoderInterface(string mode)
     {
-        if (!FFmpegLoader.Available)
+        if (!FFmpegRequirement.CanRun())
         {
             output.WriteLine("FFmpeg not available: skipped");
             return;
@@ -288,7 +288,7 @@ public sealed class VideoDecoderTests(ITestOutputHelper output)
     [Fact]
     public void BackendHonoursSoftwareSetting()
     {
-        if (!FFmpegLoader.Available)
+        if (!FFmpegRequirement.CanRun())
         {
             output.WriteLine("FFmpeg not available: skipped");
             return;

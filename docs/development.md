@@ -14,7 +14,7 @@ How to build, test and change VitaSharp; back to the [README](../README.md). Pho
 
 Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). The first build downloads FFmpeg (videos
 and MP3/AAC); the other native libraries come from NuGet. On macOS FFmpeg comes from the system (`brew install
-ffmpeg`), and Vulkan from MoltenVK (`brew install molten-vk vulkan-loader`).
+ffmpeg`), and Vulkan from MoltenVK (`brew install molten-vk vulkan-loader`). It must be the 8.x series (libavcodec.62) in /opt/homebrew/lib or /usr/local/lib; the macOS CI job installs it, and the tests that decode with FFmpeg fail (not skip) when the `CI` variable is set and it is missing (`FFmpegRequirement`); without `CI` they skip.
 
 FFmpeg is downloaded once per user (`build/FFmpeg.proj`): the archive's SHA-256 is checked, and the five libraries
 are kept in a shared cache, `%LOCALAPPDATA%\VitaSharp\cache\ffmpeg\<tag>\<rid>` on Windows and
