@@ -371,6 +371,48 @@ S, T and D prefixes are at rest. Anything else takes the full handler (`Allegrex
    check sent lane by lane and the regions entered with a VFPU prefix set (the interpreter takes their first
    instruction: compiling the prefixes is the next VFPU step when that count is high).
 
+### Open boot
+
+Our own boot of the PSP kernel for users without a `pcbc.bin` (roadmap item "`pcbc` aberto", slices a-g; the user's
+`pcbc.bin` keeps priority when present). On a Vita the decrypted `pcbc` is the PSP 6.6x "reboot" code at `0x88600000`
+(Jpcsp `reboot.java`: reboot base = kernel start + `0x600000`): it reads files from the pcff table by name
+(Adrenaline `payloadex`: `sceKernelBootLoadFile(BootFile{name, buffer, size})`), checks `pspbtcnf.bin`, loads sysmem and
+loadcore and jumps to their bootstart; the `~PSP` header is the PSP's PRX header (psdevwiki "PRX", uOFW, Jpcsp). These
+are used as the contract only; nothing is copied.
+
+- **Slice a (done): the pcff reader** (`Compat/Psp/PcffPackage.cs`). After SceSblFwLoader loads pcff, InitEx reads the
+  table at PSP `0x8B000000` (12-byte entries {name, data, size}, PSP pointers, ended by the first name that is not a
+  pointer into the package) and each `~PSP` header (attribute `+0x04`, decrypted size `+0x28`, file size `+0x2C`,
+  tag `+0xD0`; the name at `+0x0A` is zeroed in the pcff). Nothing is decrypted. Known tags (FW 3.74's pcff):
+  `0x4C94A1F0` kernel (every boot-config module and `pspbtcnf.bin` itself), `0x457B9AF0` user/vsh libraries,
+  `0x457B90F0` `hvauth_r.prx` (the only public one).
+- **F8 (`compat_core.txt`)**: `pcff: N modules in M files (size), tags {0x4C94A1F0 kernel xN, ...}`; one
+  `pcff problem: entry i "name" <kind>: <detail>` line per file with a problem (`truncated`: name or data past the
+  loaded package; `bad-header`: `~PSP` shorter than `0x150`, file size not the table's, decrypted size 0;
+  `unknown-tag`); `pcff: not read: <why>` without a table or when the loader failed; and
+  `boot: open stage=pcff module=<name|-> tag=<0x...|-> result=<ok|not-loaded|no-table|truncated|bad-header|unknown-tag>`.
+  The log has the same stage as `SceCompat: open boot: stage=pcff ...` plus the tag summary.
+- **Slice c (done): the boot config and the boot mode** (`Compat/Psp/PspBootConfig.cs`). `PspBootConfig.Parse`
+  takes the decrypted `/kd/pspbtcnf.bin` (slice b will feed it): a `0x40`-byte header (signature `0x0F803001`, devkit
+  `+0x04`, mode table `+0x10`/count `+0x14`, module table `+0x20`/count `+0x24`, name table `+0x30`..`+0x34`), `0x20`-byte
+  modes {u16 entries scanned, u16 first entry, run level, second word} and `0x20`-byte module entries {path offset,
+  u16 run level mask at `+0x08`, load mode `+0x0A`, signature check `+0x0B`, hash `+0x10`} (public layout: pspsdk/procfw
+  `pspbtcnf.h`, Adrenaline `BtcnfHeader`; run level bits VSH `0x01`, GAME `0x02`, UPDATER `0x04`, POPS `0x08`, APP
+  `0x20`, UMDEMU `0x40`, MLNAPP `0x80`, the "VGUPAEM" letters of the btcnf text form). `Select(apitype)` maps the
+  apitype ScePspemu writes at PSP `0x89FF0000` to its run level (pspsdk `pspinit.h` names: `0x123`/`0x124` UMD
+  emulation from the memory stick = a PSP game / an EBOOT.PBP → UMDEMU, `0x144` the memory stick PSone → POPS, plus
+  disc, updater, VSH and MLN apps), takes the mode whose run level word is that bit (that the mode word holds the bit
+  is our reading of the public layout until the first decrypted boot config confirms it) and returns the entries of
+  its range with that bit, in table order. InitEx and Start read the apitype and choose the mode; while the file is
+  still `~PSP` (no key) the stage says so.
+- **F8 (`compat_core.txt`)**: `boot: open stage=btcnf module=</kd/pspbtcnf.bin|-> tag=<0x...|-> result=<ok|no-pcff|
+  not-found|encrypted-no-key|bad-magic|truncated|unterminated-path|unknown-apitype|no-mode> (<detail>)` (ok adds
+  `mode= runlevel= apitype= modules=`) and, with a mode, `btcnf: mode <n> (0x<apitype>): N modules [first six, +k]`.
+  On a Vita today: `result=encrypted-no-key` with tag `0x4C94A1F0`. The log has the same lines as
+  `SceCompat: open boot (InitEx|Start): ...`.
+- **Next (slice b, waits on the lead's key decision):** decrypting `pspbtcnf.bin`, sysmem and loadcore needs the key
+  of tag `0x4C94A1F0`, which only the encrypted `pcbc` carries; it will come from a user file like `keys/kirk.txt`.
+
 ### What needs keys and what does not
 
 | Item | Who decrypts on a Vita | VitaSharp |

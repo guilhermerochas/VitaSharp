@@ -2836,10 +2836,22 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
      - a. Leitor do `pcff` na memória do núcleo (tabela {nome, buffer, tamanho} em `0x8B000000`, cabeçalho `~PSP`:
        tag, atributo, tamanhos); F8 `compat_core.txt` linha `pcff:` (arquivos, módulos por tag, qual tag não tem
        chave). Teste: `pcff` sintético.
+       **Feito (feat/pcbc1, 30/11/2026):** `Compat/Psp/PcffPackage.cs` lido no InitEx logo depois do pcff; F8
+       `pcff: N modules in M files, tags {...}`, `pcff problem: entry i "nome" truncated|bad-header|unknown-tag: ...`,
+       `pcff: not read: ...` e `boot: open stage=pcff module= tag= result=`; log `SceCompat: open boot: ...`. Testes
+       `PcffPackageTests` (tabela válida, entrada truncada, `~PSP` inválido, tag desconhecida, sem tabela) e
+       `CompatCoreTests.InitExReadsThePcffTableIntoTheCapture`. "Qual tag não tem chave" fica para a fatia b (hoje
+       nenhuma chave de tag é lida). Doc: `docs/notes/psp-compat.md` "Open boot".
      - b. Decifra de `~PSP` do kernel pelo `PspKirk` com a chave de tag do arquivo do usuário. Teste: módulo `~PSP`
        montado no teste com uma tag e chaves de teste; sem chave, erro e linha do F8.
      - c. `pspbtcnf.bin`: cabeçalho, modos, entradas {caminho, flags}; modo escolhido pelo apitype de `0x89FF0000`.
        Teste: btcnf sintético, ordem e filtro por modo.
+       **Feito (feat/pcbc2, 30/11/2026):** `Compat/Psp/PspBootConfig.cs` (`Parse` dos bytes decifrados, `Select` pelo
+       apitype → nível de execução → modo → módulos na ordem); InitEx/Start leem o apitype em `0x89FF0000`. F8
+       `boot: open stage=btcnf ... result=` (no Vita hoje `encrypted-no-key`) e `btcnf: mode <n> (<apitype>): N modules
+       [...]`. Testes `PspBootConfigTests` (2 modos, sem modo, entrada truncada, caminho sem terminador, assinatura,
+       cifrado) e `CompatCoreTests.InitEx*BootConfig*/InitExChoosesTheBootModeForTheApitype`. Falta confirmar no 1º
+       btcnf decifrado que a palavra +0x04 do modo é o bit do nível (hoje [H]).
      - d. Carregador dos PRX do boot (sysmem no endereço fixo `0x88000000`, loadcore relocado; relocações MIPS e as
        do formato PRX). Teste: PRX sintético com cada tipo de relocação.
      - e. `SceLoadCoreBootInfo` + lista de módulos + parâmetros do pspemu; stub em `0x88600000` que chama o host

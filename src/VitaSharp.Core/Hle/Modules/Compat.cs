@@ -68,6 +68,10 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     internal const uint PcbcOffset = 0x600000, PcbcMaxSize = 0xA00000, PcffOffset = 0x3000000, PcffMaxSize = 0x2000000,
         SeedOffset = 0x3FFF00, HandshakeOffset = 0x3D78000;
 
+    /// <summary>ScePspemu's boot parameters (PSP 0x89FF0000): the apitype is the first word (0x123 a PSP game, 0x124
+    /// an EBOOT.PBP, 0x144 a PSone game; docs/notes/psp-compat.md).</summary>
+    internal const uint PspemuParamsOffset = 0x1FF0000;
+
     /// <summary>Where the core starts: the boot code (PSP 0x88600000). The reset vector of the core (0xBFC00000, the
     /// shared SRAM) is prepared by the secure side; custom boot code (VitaMips) placed at 0x88600000 runs from
     /// sceCompatStart, so the reset leads there.</summary>
@@ -127,6 +131,15 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
 
     [SaveState.SnapshotIgnore]
     int _suspendNotices;
+
+    [SaveState.SnapshotIgnore] // diagnostics (F8) only: the pcff table as the last InitEx loaded it
+    PcffPackage _pcff = PcffPackage.NotLoaded(0);
+
+    [SaveState.SnapshotIgnore] // diagnostics (F8) only: the boot config and the mode the last InitEx/Start chose
+    PspBootConfig _btcnf = PspBootConfig.NoPcff();
+
+    [SaveState.SnapshotIgnore]
+    BtcnfSelection? _btcnfSelection;
 
     int _owner = -1;          // the process that took the memory window
     uint _window;             // the 64 MB window's cached base (the hole at +0x2000000..+0x3000000 is unmapped)
@@ -517,9 +530,15 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
         int loaded = LoadBlob(PcffPath, _kernelWindow + PcffOffset, PcffMaxSize);
         if (loaded < 0)
         {
+            _pcff = PcffPackage.NotLoaded(loaded);
+            Log.Info($"SceCompat: open boot: {_pcff.BootStage()}");
             Log.Info($"SceCompat: InitEx({bootParam}): SceSblFwLoader did not load {PcffPath} (0x{loaded:X8}): the PSP core is not taken");
             return loaded;
         }
+
+        ReadPcff();
+        ReadBootConfig();
+        ChooseBootMode("InitEx");
 
         loaded = LoadBlob(PcbcPath, _kernelWindow + PcbcOffset, PcbcMaxSize);
         GuestMemory.W32(_kernelWindow + SeedOffset, _seed);
@@ -594,6 +613,74 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
 
             firmware.CallImport(FirmwareModuleName, GrabForDriverNid, SetMemoryBankAddressNid,
                 () => (uint)services.ksceGrabSetMemoryBankAddressThroughEntry(bankIndex, value), (uint)bankIndex, value);
+        }
+    }
+
+    /// <summary>The open boot's first stage (docs/notes/psp-compat.md, "Open boot"): the pcff file table and each
+    /// module's ~PSP header, read from the core's memory as SceSblFwLoader left it (the loaded size in the loader's
+    /// scratch word); nothing is decrypted. The F8's pcff and boot lines and the log line come from it.</summary>
+    void ReadPcff()
+    {
+        uint loadedSize = Math.Min(GuestMemory.R32(_loaderScratch), PcffMaxSize);
+        _pcff = PcffPackage.Read(GuestMemory.ReadSpan(_kernelWindow + PcffOffset, (int)loadedSize));
+        Log.Info($"SceCompat: open boot: {_pcff.BootStage()}");
+        if (_pcff.Problem is not PcffProblem.NoTable and not PcffProblem.NotLoaded)
+        {
+            Log.Info($"SceCompat: open boot: pcff tags {_pcff.TagSummary()}");
+        }
+    }
+
+    /// <summary>The open boot's btcnf stage (docs/notes/psp-compat.md, "Open boot"): the pcff's /kd/pspbtcnf.bin. A
+    /// file still in its ~PSP envelope needs the decryption stage (slice b, which hands the decrypted bytes to
+    /// <see cref="PspBootConfig.Parse"/>); without it the boot line says encrypted-no-key. A plain file is parsed as
+    /// it is.</summary>
+    void ReadBootConfig()
+    {
+        _btcnf = PspBootConfig.NotFound();
+        if (_pcff.Problem is PcffProblem.NotLoaded or PcffProblem.NoTable)
+        {
+            _btcnf = PspBootConfig.NoPcff();
+            return;
+        }
+
+        foreach (PcffFile file in _pcff.Files)
+        {
+            // the path is fixed by the PSP flash0 layout (the reboot code asks for it by this name)
+            if (file.Name != PspBootConfig.FileName || file.Problem == PcffProblem.Truncated)
+            {
+                continue;
+            }
+
+            if (file.IsModule)
+            {
+                _btcnf = PspBootConfig.EncryptedNoKey(file.Tag);
+            }
+            else
+            {
+                uint offset = file.Address - PcffPackage.BaseAddress;
+                _btcnf = PspBootConfig.Parse(GuestMemory.ReadSpan(_kernelWindow + PcffOffset + offset, (int)file.Size));
+            }
+
+            return;
+        }
+    }
+
+    /// <summary>The boot mode for the apitype ScePspemu wrote at PSP 0x89FF0000 (read when InitEx and Start run), into
+    /// the F8 and the log.</summary>
+    void ChooseBootMode(string when)
+    {
+        if (_kernelWindow == 0)
+        {
+            return;
+        }
+
+        uint apitype = GuestMemory.R32(_kernelWindow + PspemuParamsOffset);
+        BtcnfSelection selection = _btcnf.Select(apitype);
+        _btcnfSelection = selection;
+        Log.Info($"SceCompat: open boot ({when}): {_btcnf.BootStage(selection)}");
+        if (selection.Mode != null)
+        {
+            Log.Info($"SceCompat: open boot: {PspBootConfig.DiagnosticLine(selection)}");
         }
     }
 
@@ -674,6 +761,7 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
             return ERR_LICENSE;
         }
 
+        ChooseBootMode("Start");
         return ReleaseCore();
     }
 
