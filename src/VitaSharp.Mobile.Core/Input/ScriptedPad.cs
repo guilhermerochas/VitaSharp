@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Input;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Mobile.Core.Input;
 
@@ -43,7 +44,6 @@ public sealed class ScriptedPad
     private static List<Step> Parse(string script, double offset, List<(bool, int, double)> states)
     {
         var steps = new List<Step>();
-        CultureInfo invariant = CultureInfo.InvariantCulture;
         foreach (string raw in script.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             string[] at = raw.Split('@');
@@ -53,11 +53,11 @@ public sealed class ScriptedPad
             }
 
             string[] p = at[1].Split(':');
-            double start = offset + double.Parse(p[0], invariant);
+            double start = offset + Number(p[0], raw);
             string name = at[0].ToLowerInvariant();
             if (name is "savestate" or "loadstate")
             {
-                states.Add((name == "savestate", p.Length > 1 ? int.Parse(p[1], invariant) : 1, start));
+                states.Add((name == "savestate", p.Length > 1 ? Slot(p[1], raw) : 1, start));
                 continue;
             }
             if (name is "tap" or "btap")
@@ -67,8 +67,8 @@ public sealed class ScriptedPad
                     throw new FormatException($"bad tap step '{raw}'");
                 }
 
-                steps.Add(new Step(0, name == "tap" ? 3 : 4, start, p.Length > 3 ? double.Parse(p[3], invariant) : 0.25,
-                    float.Parse(p[1], invariant), float.Parse(p[2], invariant)));
+                steps.Add(new Step(0, name == "tap" ? 3 : 4, start, p.Length > 3 ? Number(p[3], raw) : 0.25,
+                    (float)Number(p[1], raw), (float)Number(p[2], raw)));
                 continue;
             }
             if (name is "lstick" or "rstick")
@@ -78,8 +78,8 @@ public sealed class ScriptedPad
                     throw new FormatException($"bad stick step '{raw}'");
                 }
 
-                steps.Add(new Step(0, name == "lstick" ? 1 : 2, start, p.Length > 3 ? double.Parse(p[3], invariant) : 0.25,
-                    float.Parse(p[1], invariant), float.Parse(p[2], invariant)));
+                steps.Add(new Step(0, name == "lstick" ? 1 : 2, start, p.Length > 3 ? Number(p[3], raw) : 0.25,
+                    (float)Number(p[1], raw), (float)Number(p[2], raw)));
                 continue;
             }
             VitaButtons button = name switch
@@ -96,11 +96,34 @@ public sealed class ScriptedPad
                 "right" => VitaButtons.Right,
                 "ltrigger" or "l" => VitaButtons.LTrigger,
                 "rtrigger" or "r" => VitaButtons.RTrigger,
-                _ => throw new FormatException($"unknown button '{at[0]}'"),
+                _ => throw new FormatException($"unknown button '{at[0]}' in step '{raw}'"),
             };
-            steps.Add(new Step(button, 0, start, p.Length > 1 ? double.Parse(p[1], invariant) : 0.25, 0, 0));
+            steps.Add(new Step(button, 0, start, p.Length > 1 ? Number(p[1], raw) : 0.25, 0, 0));
         }
         return steps;
+    }
+
+    /// <summary>A number of a step (seconds, coordinates; invariant culture, '.' as the decimal separator). A bad one is
+    /// a FormatException naming the step: the only exception <see cref="Parse"/> throws.</summary>
+    private static double Number(string text, string raw)
+    {
+        if (!double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out double value))
+        {
+            throw new FormatException($"bad number '{text}' in step '{raw}'");
+        }
+
+        return value;
+    }
+
+    /// <summary>The save state slot of a step; out of range (int) is a FormatException, not an OverflowException.</summary>
+    private static int Slot(string text, string raw)
+    {
+        if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int slot))
+        {
+            throw new FormatException($"bad slot '{text}' in step '{raw}'");
+        }
+
+        return slot;
     }
 
     public int Count => _steps.Count;
@@ -125,8 +148,20 @@ public sealed class ScriptedPad
             _steps = steps;
             _states = states;
         }
-        catch (Exception e) when (e is IOException or FormatException or UnauthorizedAccessException) { }
+        catch (FormatException e)
+        {
+            // the file is already gone: the script on the PC learns from the log that its steps were refused
+            LastLiveError = e.Message;
+            Log.Warn($"Scripted input: the live file was refused ({e.Message}); its steps were dropped");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // the PC is still writing the file (adb push) or it went away: the next poll reads it
+        }
     }
+
+    /// <summary>Why the last live file was refused (null: none was).</summary>
+    internal string? LastLiveError { get; private set; }
 
     /// <summary>Applies the steps active now to <paramref name="controllerState"/> (buttons OR-ed, sticks replaced).</summary>
     public ControllerState Apply(ControllerState controllerState)
