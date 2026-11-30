@@ -638,6 +638,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Desempenho (PC)
 
+- [ ] [P2][M] MXCSR do guest na entrada/saída do código x64 (branch perf/mxcsr1, WIP): o trampolim carrega o modo VFP
+  do guest uma vez, o epílogo e cada chamada ao host (`X64Emitter.CallHost`) voltam ao do host; 0 `ldmxcsr` por op VFP
+  (eram 2). Falta: (1) rodar `NativeJitTests.Mxcsr` isolado; os 3 casos com FZ=0 deram s20 = 0 nos dois lados; a
+  hipótese é que o `Diff` dos testes nativos ignora o estado quando interpretador e nativo lançam a mesma exceção (o
+  teste agora acusa a exceção e confere o MXCSR na entrada); se não for isso, achar quem deixa DAZ ligado no host e
+  corrigir na origem; (2) a bancada `CpuVfpLoopBenchmarks` antes × depois (`HEAVY_EXCLUSIVE=1`) e, se ganhar, o PERF
+  da thread principal do Killzone em gameplay; sem ganho, não entra.
 - [ ] [P2][G] Pré-compilação do código ARM antes do boot, como o "Compiling PPU modules" do RPCS3 (pedido do usuário,
   18/11/2026): no 1º boot de um jogo (e depois de cada atualização do emulador), com tela de progresso, achar o código
   do eboot.bin e dos módulos (análise de fluxo a partir das entradas, exportações, tabelas de relocação) e traduzi-lo
