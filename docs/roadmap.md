@@ -274,16 +274,24 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `HleRegistry.DisposeModules`, com teste (`GetHleGuestCode` de um NID com guest code → `Dispose` → `Emulator`
   coletado). Também falta medir a suíte antes/depois (pico do testhost e tempo, `HEAVY_EXCLUSIVE=1`) e procurar
   outras raízes na suíte (dump no meio da suíte + `gcroot` de 2 ou 3 `Emulator`).
-  2ª e 3ª raízes, WIP (fix/leak2): `HleGuestCode.Forget(owner)` chamado no `HleFramework.DisposeModules`, e o
-  `RegMgrSystem` passa a ser `IDisposable` (tira o `OnRegistryChanged` do `Registry.Changed`: o `Registry` é um por
-  pasta de dados em `Registry.s_instances` e vive o processo; com um callback do registro iniciado, a sessão
-  encerrada ficava presa nele e seus callbacks seriam notificados). Testes escritos em `EmulatorLifetimeTests`
-  (`EndedSessionsThatPlacedGuestCodeAreCollected`, `EndedSessionsThatWatchedTheRegistryAreCollected`,
-  `EndingASessionKeepsTheGuestCodeOfTheOthers`), build 0 avisos, **ainda não rodados nem provados falhando sem a
-  correção** (interrompido). `Registry.s_instances` em si não segura emulador (os defaults dinâmicos vêm da tabela
-  estática do `RegMgr`), só cresce uma entrada pequena por pasta. Falta: rodar os testes e a prova de falha
-  (roteiro `fix.sh` do leak2: remove cada correção e roda `EmulatorLifetimeTests`), 50x, o dump no meio de um shard
-  (`VITASHARP_TEST_SHARD=0/12`, dump ao passar de 1,5 GB, `gcroot` de 1 a cada 7 `Emulator`) e a medida da suíte.
+  2ª, 3ª e 4ª raízes corrigidas (fix/leak2, 30/11/2026), cada uma com teste em `EmulatorLifetimeTests` que cria e
+  descarta 3 sessões e conta as vivas com `WeakReference` depois de `GC.Collect`: (2) `HleGuestCode.Placed`
+  (estático, chave com o `HleRegistry`): `HleGuestCode.Forget(owner)` no `HleRegistry.DisposeModules`
+  (`EndedSessionsThatPlacedGuestCodeAreCollected`, sem a correção Expected 0 / Actual 3;
+  `EndingASessionKeepsTheGuestCodeOfTheOthers`); (3) `RegMgrSystem` assinava o `Registry.Changed` (um `Registry` por
+  pasta de dados, vive o processo) com um callback do registro iniciado e nunca desassinava: agora `IDisposable`
+  (`EndedSessionsThatWatchedTheRegistryAreCollected`); (4) achada pelo `gcroot` (`HandleTable strong -> Object[] ->
+  CpuCore[] -> CpuCore -> GuestThread -> Emulator`): a tabela estática `CpuCore.s_lagLedgers` (4096 vagas, lida por
+  toda espera com prazo) recebia o núcleo de cada thread na construção e só o soltava no `Dispose` do núcleo, que só
+  a carga de estado chama; toda sessão que rodou uma thread do guest ficava presa, e depois de 4096 núcleos os de uma
+  sessão nova não entravam mais no livro (bug funcional do relógio de atraso no Android/testhost). Agora o núcleo
+  de uma thread do guest entra no livro quando a thread do host começa e sai quando ela termina
+  (`EndedSessionsWhoseThreadsRanAreCollected` e `AThreadsCoreIsInTheLagLedgerOnlyWhileItRuns`, sem a correção
+  Expected 0 / Actual 3 e Expected False / Actual True). Falta: 50x dos testes de vida sob carga, a medida do pico
+  do testhost antes×depois num shard (roteiro pronto `measure.sh`/`shardprobe.sh` do leak3: reverte as correções do
+  `src`, mede o shard 0/4, reaplica e mede de novo) e um `gcroot` no fim de um shard para achar as raízes que
+  sobram. A linha `previous sessions: N ended, M still held` conta as sessões presas mas não diz a raiz: para achá-la,
+  `dotnet-dump collect --type Heap` + `gcroot` de um `Emulator` (receita em docs/notes/debug-mode.md).
 - [x] [P3][M] **Ponto de teste de atraso de thread:** atrasar a execução de host de uma thread do guest num ponto escolhido
   (depois de um retorno de HLE, antes da próxima chamada), para reproduzir corridas do escalonador de forma
   determinística.

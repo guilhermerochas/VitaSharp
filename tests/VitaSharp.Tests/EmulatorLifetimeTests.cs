@@ -66,6 +66,19 @@ public sealed class EmulatorLifetimeTests(GuestMemoryFixture fixture)
         return weak;
     }
 
+    /// <summary>A session that ran a guest thread (every session does): its core sat in the process-wide lag ledger.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private WeakReference CreateHarnessRunningAThread()
+    {
+        var harness = new HleHarness(fixture, "lifetime-thread");
+        var weak = new WeakReference(harness.Emu);
+        harness.OnGuest(_ =>
+        {
+        });
+        harness.Dispose();
+        return weak;
+    }
+
     private static void CollectEverything()
     {
         for (int i = 0; i < 3; i++)
@@ -149,6 +162,45 @@ public sealed class EmulatorLifetimeTests(GuestMemoryFixture fixture)
         }
         CollectEverything();
         Assert.Equal(0, CountAlive(sessions));
+    }
+
+    /// <summary>Sessions whose guest threads ran and ended: the lag ledger (process-wide, read by every timed wait)
+    /// lets go of their cores, so none of them stays.</summary>
+    [Fact]
+    public void EndedSessionsWhoseThreadsRanAreCollected()
+    {
+        var sessions = new List<WeakReference>();
+        for (int i = 0; i < Sessions; i++)
+        {
+            sessions.Add(CreateHarnessRunningAThread());
+        }
+        CollectEverything();
+        Assert.Equal(0, CountAlive(sessions));
+    }
+
+    /// <summary>A guest thread's core is in the lag ledger only while its host thread runs: not when created, yes while
+    /// running, no once ended (before WaitForExit returns), and yes again when the thread is started anew
+    /// (sceKernelStartThread after its exit).</summary>
+    [Fact]
+    public void AThreadsCoreIsInTheLagLedgerOnlyWhileItRuns()
+    {
+        using var harness = new HleHarness(fixture, "lifetime-ledger");
+        GuestThread thread = harness.Emu.Kernel.CreateThread("ledger", 0, 0x10000100, 0x10000, 0, 0x70000);
+        Assert.False(thread.Core.InLagLedger);
+
+        var seen = new List<bool>();
+        thread.HostBody = running =>
+        {
+            seen.Add(running.Core.InLagLedger);
+        };
+        for (int run = 0; run < 2; run++)
+        {
+            Assert.Equal(0, thread.Start(0, 0));
+            Assert.True(thread.WaitForExit(120_000), "the thread did not end");
+            Assert.False(thread.Core.InLagLedger);
+        }
+
+        Assert.Equal([true, true], seen);
     }
 
     /// <summary>A second Dispose (a host closing twice) does nothing: no second end of the system.</summary>
