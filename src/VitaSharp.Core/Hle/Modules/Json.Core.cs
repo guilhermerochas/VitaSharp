@@ -1580,7 +1580,10 @@ public sealed unsafe partial class Json
         uint f = Alloca(0x58);
         W32(f, 0);
         uint rep = RepNew();
-        if (rep != 0) W32(f, rep);
+        if (rep != 0)
+        {
+            W32(f, rep);
+        }
         ValueCtorType(f + 8, TNull);
         W32(f + 0x20, Empty);
         W32(f + 0x24, 0);
@@ -1606,7 +1609,10 @@ public sealed unsafe partial class Json
         }
         RepRelease(f + 0x20);
         ValueDtor(f + 8);
-        if (R32(f) != 0) RepFree(R32(f));
+        if (R32(f) != 0)
+        {
+            RepFree(R32(f));
+        }
         t_sp = saved;
         return node + 0x20;
     }
@@ -1625,7 +1631,10 @@ public sealed unsafe partial class Json
         W32(tmp + 4, 0);
         RepAssign(tmp, kd, kd != 0 ? StrLen(kd) : 0);
         pair = LookupOrInsert(R32(self), tmp);
-        if (R32(tmp) != Empty) Delete(R32(tmp));
+        if (R32(tmp) != Empty)
+        {
+            Delete(R32(tmp));
+        }
         t_sp = saved;
         if (ParseLeave()) return NullValue;
         if (R32(pair) != 0 && R32(key) != 0) RepCopy(R32(pair), R32(key));
@@ -2134,10 +2143,17 @@ public sealed unsafe partial class Json
         while (true)
         {
             int c = Get(r);
-            if (c is >= '0' and <= '9') { AppendChar(tmp, (byte)c); continue; }
+            if (c is >= '0' and <= '9')
+            {
+                AppendChar(tmp, (byte)c);
+                continue;
+            }
             if (c is '-' or '+' or '.' or 'e' or 'E')
             {
-                if (!StringEmpty(tmp)) real = true;
+                if (!StringEmpty(tmp))
+                {
+                    real = true;
+                }
                 AppendChar(tmp, (byte)c);
                 continue;
             }
@@ -2153,7 +2169,11 @@ public sealed unsafe partial class Json
             for (byte ch; (ch = R8(p)) != 0; p++)
             {
                 ulong next = unchecked(acc * 10 + (ulong)(long)(sbyte)(ch - '0'));
-                if (acc > next) { overflow = true; break; }
+                if (acc > next)
+                {
+                    overflow = true;
+                    break;
+                }
                 acc = next;
             }
             if (!overflow)
