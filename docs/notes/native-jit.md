@@ -835,11 +835,19 @@ budget and are recompiled by the IL backend when it runs out (tier-up; native co
 
 ### VFP fast paths
 `FpOp` runs natively only in the Vita's FPSCR mode (DN=1, FZ=1, round to nearest, LEN/STRIDE 0), checked at run
-time: SSE under FTZ+DAZ (MXCSR switched around the operation), NaN -> default NaN, VNMUL negates after the
+time: SSE under FTZ+DAZ, NaN -> default NaN, VNMUL negates after the
 substitution. Results equal to +/- the smallest normal (ARM detects tininess before rounding, x86 after),
 x86 "indefinite" conversion results and every other FPSCR mode run the interpreter handler. VFMA (VFPv4) is a
 callout. VCVT fixed point (perf/il-1): x * 2^frac in double (exact), cvttsd2si, saturated with cmov; fixed -> float as
 cvtsi2sd * 2^-frac (exact) and one rounding to single (VITASHARP_NATIVE_VCVT_FIXED=0: callout).
+MXCSR (perf/mxcsr1, like Dynarmic `SwitchMxcsrOnEntry`/`OnExit` and Ryujinx `EnterArmFpMode` per dispatch): the
+trampoline loads the guest VFP mode (`CpuState.MxcsrGuest`: FTZ+DAZ, round to nearest) once, every block runs and chains
+in it, the epilogue restores `MxcsrHost`; every call to host code from a block (callouts, VFP/NEON slow paths:
+`X64Emitter.CallHost`) swaps to the host mode and back; NEON runs switch to `MxcsrNeon` and back to the guest mode; the
+Windows fault filter gives the managed fault handler the CLR default (0x1F80). No `ldmxcsr` per VFP op (was 2). The
+MXCSR never depends on FPSCR: other modes take the handler path, which runs in the host mode.
+Tests: `NativeJitTests.Mxcsr.cs` (interpreter equivalence per FPSCR mode, VMSR between blocks, callouts between VFP ops,
+denormal arithmetic in handlers and in managed code after the run).
 
 ## Instruction coverage (inline in native code)
 - ARM: data processing (imm, imm-shift, reg-shift; all 16 opcodes; S; PC destinations), MOVW/MOVT, MUL/MLA/MLS/

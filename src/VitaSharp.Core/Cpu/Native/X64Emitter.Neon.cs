@@ -820,7 +820,8 @@ public sealed unsafe partial class X64Emitter
         assembler.call(rax);
         assembler.test(eax, eax);
         assembler.jnz(_abort);
-        assembler.ldmxcsr(State(s_offMxcsrNeon));   // the fast path's MXCSR state at the join
+        // the fast path's MXCSR state at the join (NEON after a float op, else the guest VFP mode blocks run in)
+        assembler.ldmxcsr(State(_neonMxcsr ? s_offMxcsrNeon : s_offMxcsrGuest));
         Place(ref done);
     }
 

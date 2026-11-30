@@ -574,7 +574,7 @@ public sealed unsafe partial class X64Emitter
         Assembler a = Asm;
         if (_neonMxcsr && x.Op is not (IrOp.VecOp or IrOp.VecLdSt))
         {
-            a.ldmxcsr(State(s_offMxcsrHost));
+            a.ldmxcsr(State(s_offMxcsrGuest)); // back to the VFP MXCSR every block runs in
             _neonMxcsr = false;
         }
         switch (x.Op)
@@ -1073,8 +1073,7 @@ public sealed unsafe partial class X64Emitter
                     a.mov(edx, x.Imm2);
                     a.mov(ecx, x.Imm3);
                 }
-                a.mov(rax, rt.Callout);
-                a.call(rax);
+                CallHost(rt.Callout);
                 a.test(eax, eax);
                 a.jnz(_abort);
                 return;
@@ -1322,7 +1321,7 @@ public sealed unsafe partial class X64Emitter
     /// Scalar VFP operation. Fast path only in the Vita's FPSCR mode (DN=1, FZ=1, round to nearest, no short vectors):
     /// SSE under FTZ+DAZ matches ARM flush-to-zero except for results that round up to the smallest normal (ARM
     /// detects tininess before rounding, x86 after): those, any other FPSCR mode and unrepresentable conversions run
-    /// the interpreter handler instead. NaN results become the default NaN. MXCSR is the host's outside fast paths.
+    /// the interpreter handler instead. NaN results become the default NaN. Blocks run with the guest MXCSR throughout (no switch per op).
     /// </summary>
     /// <summary>FPSCR DN, FZ and RMode: the mode bits a short-vector expansion's scalar ops depend on.</summary>
     private const int FpModeMaskVector = 0x03C00000;
@@ -1346,7 +1345,6 @@ public sealed unsafe partial class X64Emitter
         a.and(eax, _ir.VectorMode ? FpModeMaskVector : 0x03F70000);
         a.cmp(eax, 0x03000000);
         a.jne(slow);
-        a.ldmxcsr(State(s_offMxcsrGuest));
 
         switch (kind)
         {
@@ -1495,7 +1493,6 @@ public sealed unsafe partial class X64Emitter
                 a.jb(set);
                 a.mov(eax, 0x20000000u); // greater: C
                 Place(ref set);
-                a.ldmxcsr(State(s_offMxcsrHost));
                 a.mov(edx, State(s_offFpscr));
                 a.and(edx, 0x0FFFFFFF);
                 a.or(edx, eax);
@@ -1537,7 +1534,6 @@ public sealed unsafe partial class X64Emitter
                     }
                 }
                 // integers convert to normal numbers or zero: no fix-up needed
-                a.ldmxcsr(State(s_offMxcsrHost));
                 if (dbl)
                 {
                     a.movsd(Dq(dOff), xmm0);
@@ -1576,7 +1572,6 @@ public sealed unsafe partial class X64Emitter
                 }
                 a.cmp(eax, unchecked((int)0x80000000));
                 a.je(slowGuest);
-                a.ldmxcsr(State(s_offMxcsrHost));
                 a.mov(S(dOff), eax);
                 a.jmp(done);
                 break;
@@ -1620,7 +1615,6 @@ public sealed unsafe partial class X64Emitter
                 a.jbe(store);
                 a.mov(eax, edx);       // saturate
                 Place(ref store);
-                a.ldmxcsr(State(s_offMxcsrHost));
                 a.mov(S(dOff), eax);
                 a.jmp(done);
                 break;
@@ -1637,7 +1631,6 @@ public sealed unsafe partial class X64Emitter
                 a.vcvtps2ph(xmm0, xmm0, 0);
                 a.movd(eax, xmm0);
                 Place(ref store);
-                a.ldmxcsr(State(s_offMxcsrHost));
                 a.mov(__word_ptr[rbx + dOff], ax);
                 a.jmp(done);
                 break;
@@ -1654,7 +1647,6 @@ public sealed unsafe partial class X64Emitter
                 a.jnp(store);
                 a.mov(eax, 0x7FC00000);
                 Place(ref store);
-                a.ldmxcsr(State(s_offMxcsrHost));
                 a.mov(S(dOff), eax);
                 a.jmp(done);
                 break;
@@ -1688,7 +1680,6 @@ public sealed unsafe partial class X64Emitter
                 a.mov(rdx, (ulong)max);
                 a.cmp(rax, rdx);
                 a.cmovg(rax, rdx);
-                a.ldmxcsr(State(s_offMxcsrHost));
                 if (dbl)
                 {
                     a.mov(Dq(dOff), rax);
@@ -1735,7 +1726,6 @@ public sealed unsafe partial class X64Emitter
                     a.cvtsd2ss(xmm0, xmm0);
                 }
 
-                a.ldmxcsr(State(s_offMxcsrHost));
                 if (dbl)
                 {
                     a.movsd(Dq(dOff), xmm0);
@@ -1754,7 +1744,6 @@ public sealed unsafe partial class X64Emitter
         }
 
         Place(ref slowGuest);
-        a.ldmxcsr(State(s_offMxcsrHost));
         Place(ref slow);
         if (Windows)
         {
@@ -1770,11 +1759,24 @@ public sealed unsafe partial class X64Emitter
             a.mov(edx, x.Imm2);
             a.mov(ecx, x.Imm3);
         }
-        a.mov(rax, rt.Callout);
-        a.call(rax);
+        CallHost(rt.Callout);
         a.test(eax, eax);
         a.jnz(_abort);
         Place(ref done);
+    }
+
+    /// <summary>
+    /// Calls host code (an [UnmanagedCallersOnly] C# handler) from a block: generated code runs with the guest VFP
+    /// MXCSR (FTZ+DAZ, round to nearest, <see cref="EmitTrampoline"/>), the host's own MXCSR is put back for the call and
+    /// the guest one reloaded after it (Dynarmic: SwitchMxcsrOnExit/OnEntry around every host call). ldmxcsr keeps the
+    /// flags and rax: the handler's result is tested after it.
+    /// </summary>
+    private void CallHost(ulong target)
+    {
+        Asm.ldmxcsr(State(s_offMxcsrHost));
+        Asm.mov(rax, target);
+        Asm.call(rax);
+        Asm.ldmxcsr(State(s_offMxcsrGuest));
     }
 
     private void NegateXmm0(bool dbl)
@@ -1822,7 +1824,6 @@ public sealed unsafe partial class X64Emitter
                 a.btc(rax, 63);
             }
 
-            a.ldmxcsr(State(s_offMxcsrHost));
             a.mov(__qword_ptr[rbx + dOff], rax);
         }
         else
@@ -1843,7 +1844,6 @@ public sealed unsafe partial class X64Emitter
                 a.xor(eax, unchecked((int)0x80000000));
             }
 
-            a.ldmxcsr(State(s_offMxcsrHost));
             a.mov(State(dOff), eax);
         }
         a.jmp(done);
@@ -2430,6 +2430,9 @@ public sealed unsafe partial class X64Emitter
         return ms.ToArray();
     }
 
+    /// <summary>The MXCSR .NET runs with (all exceptions masked, round to nearest, no FTZ/DAZ).</summary>
+    public const int HostDefaultMxcsr = 0x1F80;
+
     public static byte[] EmitFaultFilter(ulong rip, ulong lo, ulong hi, ulong handler)
     {
         var a = new Assembler(64);
@@ -2442,6 +2445,12 @@ public sealed unsafe partial class X64Emitter
         a.mov(rdx, hi);
         a.cmp(rax, rdx);
         a.jae(no);
+        // the fault came from generated code, which runs with the guest MXCSR: the managed handler gets the CLR's
+        // default mode (0x1F80) instead; resuming restores the faulting context's own MXCSR (CONTEXT.MxCsr)
+        a.sub(rsp, 8);
+        a.mov(__dword_ptr[rsp], HostDefaultMxcsr);
+        a.ldmxcsr(__dword_ptr[rsp]);
+        a.add(rsp, 8);
         a.mov(rax, handler);
         a.jmp(rax);
         a.Label(ref no);
@@ -2496,7 +2505,7 @@ public sealed unsafe partial class X64Emitter
         }
 
         a.mov(r15, __qword_ptr[rbx + s_offMemBase]);
-        // VFP fast paths switch to FTZ+DAZ, round to nearest, all exceptions masked, and back to the host mode
+        // the guest VFP mode: FTZ+DAZ, round to nearest, all exceptions masked
         a.stmxcsr(__dword_ptr[rbx + s_offMxcsrHost]);
         a.mov(eax, __dword_ptr[rbx + s_offMxcsrHost]);
         a.and(eax, ~0x6000);
@@ -2505,6 +2514,9 @@ public sealed unsafe partial class X64Emitter
         // NEON fast paths: DAZ only (denormal inputs read as zero), results are flushed explicitly like the handlers do
         a.and(eax, ~0x8000);
         a.mov(__dword_ptr[rbx + s_offMxcsrNeon], eax);
+        // generated code runs with the guest VFP MXCSR from entry to exit (Dynarmic SwitchMxcsrOnEntry, Ryujinx
+        // EnterArmFpMode once per dispatch): no switch per VFP op; host calls swap around the call (CallHost)
+        a.ldmxcsr(__dword_ptr[rbx + s_offMxcsrGuest]);
         if (Windows)
         {
             a.jmp(rdx);
@@ -2515,6 +2527,7 @@ public sealed unsafe partial class X64Emitter
         }
 
         a.Label(ref epi);
+        a.ldmxcsr(__dword_ptr[rbx + s_offMxcsrHost]); // every exit leaves through here: the host mode is back
         a.add(rsp, frame);
         for (int i = saved.Length - 1; i >= 0; i--)
         {
