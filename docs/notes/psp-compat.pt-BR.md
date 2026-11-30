@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=d3239295613ca1c217595e65009f2e52d62d016ad70ec9c26edca54bfffe8a29 -->
+<!-- pair: psp-compat.md sha256=604c9fe0cf59665918e81f1ddacfeb0ae238ad26302ec5483a4111321f598a17 -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -423,8 +423,46 @@ pcff pelo nome (Adrenaline `payloadex`: `sceKernelBootLoadFile(BootFile{nome, bu
   `mode= runlevel= apitype= modules=`) e, com modo, `btcnf: mode <n> (0x<apitype>): N modules [seis primeiros, +k]`. Num
   Vita hoje: `result=encrypted-no-key` com a tag `0x4C94A1F0`. O log tem as mesmas linhas como
   `SceCompat: open boot (InitEx|Start): ...`.
-- **Próxima (fatia b, espera a decisão do lead sobre a chave):** decifrar `pspbtcnf.bin`, sysmem e loadcore precisa da
-  chave da tag `0x4C94A1F0`, que só o `pcbc` cifrado traz; virá de um arquivo do usuário como o `keys/kirk.txt`.
+- **Próxima (fatia b):** decifrar `pspbtcnf.bin`, sysmem e loadcore precisa da chave da tag `0x4C94A1F0`, que só o
+  `pcbc` cifrado traz; ela vem do `keys/pspemu.txt` do usuário (ver "Kernel do PSP" abaixo). Com a chave presente e a
+  decifração ainda não escrita, a linha do btcnf diz `result=encrypted-key-present`.
+
+### Kernel do PSP (opção do emulador)
+
+Uma opção do emulador (o Vita não tem), **Configurações > Avançado > Kernel do PSP**
+(`--psp-kernel=auto|firmware|reimplementation`, padrão `VITASHARP_PSP_KERNEL`, senão `auto`), escolhe de onde vem o
+kernel do PSP que o núcleo de compatibilidade inicia (`Compat/Psp/PspKernelSource.cs`):
+
+| Ajuste | Usa |
+|---|---|
+| Automático (padrão) | o firmware do seu console quando um arquivo seu válido existe, senão a reimplementação |
+| Firmware do console | só o seu arquivo; sem ele (ou com um inválido) o núcleo não é tomado, a página de configurações e o F8 dizem por quê, nada cai calado na outra fonte |
+| Reimplementação | o boot próprio do VitaSharp do kernel do PSP (o boot aberto acima, em construção: hoje para em `stage=btcnf result=encrypted-no-key`); seus arquivos são ignorados |
+
+Seus arquivos ficam na pasta `keys` da pasta de dados (ao lado de `fs`, a mesma pasta do `keys/kirk.txt`; no Windows
+`%APPDATA%\VitaSharp\keys`). O VitaSharp não distribui nenhum deles e nunca os grava numa captura:
+
+- `keys/pcbc.bin`: o código de boot decifrado (PSP `0x88600000`, os `0x5CE0` bytes que o SceCompat carrega na janela
+  + `0x600000`). O `os0:kd/pcbc.bin` (onde as versões anteriores o liam) continua valendo, depois do `keys/pcbc.bin`.
+  Conferido antes de usar: não vazio, no máximo `0xA00000` bytes, palavras de 32 bits inteiras, não é um contêiner
+  SELF/ELF/`~PSP`, não é texto cifrado (mais de 7,5 bits por byte: a camada interna do skprx, não o dump).
+- `keys/pspemu.txt`: a chave da tag `0x4C94A1F0` (os módulos de kernel do PSP no pcff), uma linha
+  `tag.4C94A1F0 = <32 ou 288 dígitos hex>`; `#` começa um comentário.
+
+**Como tirá-los do seu próprio Vita.** Os dois vêm só do console que você tem; o VitaSharp não procura, não deriva e
+não distribui chave nenhuma. Num Vita com o ambiente homebrew, use uma ferramenta pública de dump de memória do
+kernel da cena (qualquer plugin ou homebrew que copie memória do kernel para o cartão de memória) para copiar, depois
+que o emulador de PSP iniciou um título de PSP (depois do `sceCompatInitEx`), os `0x5CE0` bytes da janela do emulador
+de PSP + `0x600000` (a janela do SceCompat, PSP `0x88600000`) para `pcbc.bin`. Passe o arquivo para o PC pelo modo
+USB ou FTP do VitaShell e coloque-o em `keys/`. Uma chave que você tirou dessa imagem do seu próprio console vai no
+`keys/pspemu.txt` como acima.
+
+**F8 (`compat_core.txt`) e log:** `psp kernel: source=<firmware|reimplementation|none>
+(setting=<auto|firmware|reimplementation>) reason=<...>`; o motivo cita o arquivo (`keys/pcbc.bin`,
+`os0:kd/pcbc.bin`, `keys/pspemu.txt`, nunca um caminho do PC) com o tamanho e os 4 primeiros bytes do SHA-256, ou o
+que falta ou está inválido (`missing`, `empty`, `too-large`, `not-word-aligned`, `container`, `encrypted`,
+`no-tag-key`, `bad-key`). Antes do InitEx: `source=none ... reason=InitEx has not run`. O log tem a mesma linha como
+`SceCompat: psp kernel: ...` (um erro quando o firmware é pedido e falta).
 
 ### O que exige chaves e o que não exige
 

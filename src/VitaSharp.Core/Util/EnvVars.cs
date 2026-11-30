@@ -249,6 +249,11 @@ public static class EnvVars
     /// app's switch win over it): the plugins of ur0:kernel_plugins/config.txt (else ur0:tai / ux0:tai config.txt) are loaded. Default off: the pure firmware,
     /// no plugin.</summary>
     public const string KernelPlugins = "VITASHARP_KERNEL_PLUGINS";
+    /// <summary>auto|firmware|reimplementation: the emulator option "PSP kernel" (--psp-kernel=, the launcher's choice
+    /// wins over it; Compat/Psp/PspKernelSource.cs): the console's firmware from the user's keys/pcbc.bin or
+    /// keys/pspemu.txt, or VitaSharp's own boot of the PSP kernel. Default auto: the firmware when the user's file is
+    /// there, else the reimplementation.</summary>
+    public const string PspKernel = "VITASHARP_PSP_KERNEL";
     /// <summary>The first calls of each plugin hook whose action the log shows (arguments, continuation, the original's
     /// and the hook's returns, writes to the memory the arguments point to): 8 by default, 0 for none, at most 256; after
     /// them a hook costs only its counters.</summary>

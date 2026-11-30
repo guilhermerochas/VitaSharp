@@ -19,6 +19,10 @@ public enum BtcnfProblem
     /// <summary>The file is still a <c>~PSP</c> module and no key opens its tag (the decryption stage did not run).</summary>
     EncryptedNoKey,
 
+    /// <summary>The file is still a <c>~PSP</c> module; the user's key of its tag is present but the decryption stage
+    /// (open boot slice b) is not written yet.</summary>
+    EncryptedKeyPresent,
+
     /// <summary>The first word is not the boot config's signature.</summary>
     BadMagic,
 
@@ -164,6 +168,14 @@ public sealed class PspBootConfig
     {
         string detail = string.Create(CultureInfo.InvariantCulture, $"{FileName} is ~PSP tag 0x{tag:X8} and no key decrypted it");
         return new PspBootConfig(BtcnfProblem.EncryptedNoKey, detail, tag);
+    }
+
+    /// <summary>The boot config still in its ~PSP envelope while the user's key of <paramref name="tag"/> is present
+    /// (the decryption stage that would use it is not written yet).</summary>
+    public static PspBootConfig EncryptedKeyPresent(uint tag)
+    {
+        string detail = string.Create(CultureInfo.InvariantCulture, $"{FileName} is ~PSP tag 0x{tag:X8}; the user's key of the tag is present, the decryption stage is not written yet");
+        return new PspBootConfig(BtcnfProblem.EncryptedKeyPresent, detail, tag);
     }
 
     /// <summary>The run level an apitype boots in, 0 for an unknown one.</summary>
@@ -346,6 +358,7 @@ public sealed class PspBootConfig
             BtcnfProblem.NoPcff => "no-pcff",
             BtcnfProblem.NotFound => "not-found",
             BtcnfProblem.EncryptedNoKey => "encrypted-no-key",
+            BtcnfProblem.EncryptedKeyPresent => "encrypted-key-present",
             BtcnfProblem.BadMagic => "bad-magic",
             BtcnfProblem.Truncated => "truncated",
             BtcnfProblem.UnterminatedPath => "unterminated-path",

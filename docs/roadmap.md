@@ -2835,6 +2835,23 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     - Com ele: (a) o InitEx do HLE carrega o pcbc.bin em CDRAM+0x600000 e o pcff (já decifrável pelo self2elf, é
       dado) em CDRAM+0x3000000; (b) emular esse núcleo MIPS (bare-metal, CDRAM, o bloco compartilhado dos
       pedidos/interrupções do SceCompat descrito acima) e o lado PSP (Allegrex) que o pcff traz. Os dois jogos de teste param nesse ponto (o de PSP chama antes também `sceCompatFrameBufferInit`).
+- [ ] [P1][G] Opção "Kernel do PSP": firmware do console × reimplementação própria (decisão do usuário, 01/12/2026).
+  Os módulos de kernel do PSP dentro do firmware do Vita (pcff, tag 0x4C94A1F0) só abrem com a chave que está no pcbc
+  do console. Duas fontes, escolhidas em Ajustes (padrão Automático: firmware se houver `pcbc.bin`/chave do usuário,
+  senão a reimplementação): (1) firmware do console — `pcbc.bin` ou a chave tirados do Vita do próprio usuário, num
+  arquivo dele (como `keys/kirk.txt`), nunca no repositório; guia de dump na doc e aviso no F8/tela quando faltar;
+  (2) reimplementação (HLE, no modelo do PPSSPP) dos módulos de kernel do PSP, sem nada da Sony do lado PSP — o lado
+  Vita (ScePspemu) continua sendo o do firmware. O pcbc aberto (fatias a-g) é o começo do caminho (2). O F8 diz qual
+  fonte está em uso e por quê. Ordem: (1) primeiro (rápido), depois (2) em fatias.
+  Feito (1) + a opção (feat/pspkernel1): `Compat/Psp/PspKernelSource.cs` resolve Automático/Firmware/Reimplementação
+  contra `keys/pcbc.bin` (depois `os0:kd/pcbc.bin`) e `keys/pspemu.txt` (`tag.4C94A1F0 = hex`, 16 ou 0x90 bytes) da
+  pasta de dados; o pcbc.bin é conferido (tamanho, palavras inteiras, não SELF/ELF/`~PSP`, não cifrado) e, na fonte
+  firmware, o InitEx o carrega em PSP 0x88600000 pelo SceSblFwLoader; firmware sem arquivo = erro (InitEx 0x80020004,
+  log de erro, aviso vermelho na página de configurações), sem cair na outra fonte; reimplementação ignora os arquivos
+  do usuário. Opção em Configurações > Avançado, `--psp-kernel=`, `VITASHARP_PSP_KERNEL`. F8 `compat_core.txt`:
+  `psp kernel: source= (setting=) reason=` (só nome do arquivo, tamanho e hash curto); com só a chave, o btcnf diz
+  `encrypted-key-present`. Guia de dump em `docs/notes/psp-compat.md` "PSP kernel". Testes `PspKernelSourceTests`.
+  Falta: a decifração com a chave (fatia b do pcbc aberto), a opção nos Ajustes do Android, o caminho (2).
 - [ ] [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
   o caminho "esperar o `pcbc.bin` tirado do console" para quem não tem o arquivo). Código nosso, no repositório, que faz no
   núcleo MIPS (Allegrex) o mesmo que o `os0:kd/pcbc.skprx` decifrado faz depois do `sceCompatInitEx`: monta a memória do

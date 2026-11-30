@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=e8ea6ca9de4e65b60c93918a4fcc523acf193555b68765be44af0aa23eb3edb6 -->
+<!-- pair: psp-compat.pt-BR.md sha256=4e9f3fb147d496259eb69c5afaf2e3cf0cc87d9826d7a8b092a72d623d1ecb5f -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -410,8 +410,45 @@ are used as the contract only; nothing is copied.
   `mode= runlevel= apitype= modules=`) and, with a mode, `btcnf: mode <n> (0x<apitype>): N modules [first six, +k]`.
   On a Vita today: `result=encrypted-no-key` with tag `0x4C94A1F0`. The log has the same lines as
   `SceCompat: open boot (InitEx|Start): ...`.
-- **Next (slice b, waits on the lead's key decision):** decrypting `pspbtcnf.bin`, sysmem and loadcore needs the key
-  of tag `0x4C94A1F0`, which only the encrypted `pcbc` carries; it will come from a user file like `keys/kirk.txt`.
+- **Next (slice b):** decrypting `pspbtcnf.bin`, sysmem and loadcore needs the key of tag `0x4C94A1F0`, which only the
+  encrypted `pcbc` carries; it comes from the user's `keys/pspemu.txt` (see "PSP kernel" below). With the key there
+  and the decryption not written yet, the btcnf line says `result=encrypted-key-present`.
+
+### PSP kernel (emulator option)
+
+An emulator option (the Vita has none), **Settings > Advanced > PSP kernel**
+(`--psp-kernel=auto|firmware|reimplementation`, default `VITASHARP_PSP_KERNEL`, else `auto`), picks where the PSP
+kernel the compat core boots comes from (`Compat/Psp/PspKernelSource.cs`):
+
+| Setting | Uses |
+|---|---|
+| Automatic (default) | your console's firmware when a valid file of yours is there, else the reimplementation |
+| Console firmware | only your file; without it (or with an invalid one) the core is not taken, the settings page and the F8 say why, nothing falls back silently |
+| Reimplementation | VitaSharp's own boot of the PSP kernel (the open boot above, in progress: today it stops at `stage=btcnf result=encrypted-no-key`); your files are ignored |
+
+Your files go in the `keys` folder of the data folder (next to `fs`, the same folder as `keys/kirk.txt`; on Windows
+`%APPDATA%\VitaSharp\keys`). VitaSharp ships neither and never writes them to a capture:
+
+- `keys/pcbc.bin`: the decrypted boot code (PSP `0x88600000`, the `0x5CE0` bytes SceCompat loads at its window +
+  `0x600000`). `os0:kd/pcbc.bin` (where earlier versions read it) is still taken, after `keys/pcbc.bin`. Checked
+  before use: not empty, at most `0xA00000` bytes, whole 32-bit words, not a SELF/ELF/`~PSP` container, not
+  ciphertext (over 7.5 bits per byte: the skprx's inner layer, not the dump).
+- `keys/pspemu.txt`: the key of tag `0x4C94A1F0` (the PSP kernel modules in the pcff), one line
+  `tag.4C94A1F0 = <32 or 288 hex digits>`; `#` starts a comment.
+
+**How to get them from your own Vita.** Both come only from the console you own; VitaSharp does not search for,
+derive or ship any key. On a Vita running the homebrew environment, use a public kernel memory dump tool of the scene
+(any plugin or homebrew that copies kernel memory to the memory card) to copy, after the PSP emulator has started a
+PSP title (after `sceCompatInitEx`), the `0x5CE0` bytes at the PSP emulator's window + `0x600000` (the SceCompat
+window, PSP `0x88600000`) into `pcbc.bin`. Copy the file to the PC with VitaShell's USB or FTP mode and put it in
+`keys/`. A key you took from that image of your own console goes in `keys/pspemu.txt` as above.
+
+**F8 (`compat_core.txt`) and the log:** `psp kernel: source=<firmware|reimplementation|none>
+(setting=<auto|firmware|reimplementation>) reason=<...>`; the reason names the file (`keys/pcbc.bin`,
+`os0:kd/pcbc.bin`, `keys/pspemu.txt`, never a host path) with its size and the first 4 bytes of its SHA-256, or what
+is missing or invalid (`missing`, `empty`, `too-large`, `not-word-aligned`, `container`, `encrypted`, `no-tag-key`,
+`bad-key`). Before InitEx: `source=none ... reason=InitEx has not run`. The log has the same line as
+`SceCompat: psp kernel: ...` (an error when the firmware is asked for and missing).
 
 ### What needs keys and what does not
 

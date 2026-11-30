@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=12e17f40d4213981fbbd066d9c7aa0a7048c002a1d9efff05b00612e66cd28b2 -->
+<!-- pair: user-guide.pt-BR.md sha256=af89e7bdd21bf19be3447dade7117b66ff1f328868e946d8067033ef3b7472ed -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -64,8 +64,12 @@ firmware page show whether both font folders are there.
 
 **PSP compat core (in progress).** The PSP emulator of the firmware boots a MIPS core from `os0:kd/pcbc.skprx`, whose
 content only the console's secure processor decrypts. To run it, dump the decrypted boot code from your own console
-(the 0x5CE0 bytes SceCompat loads at its window + 0x600000) and place it at `os0:kd/pcbc.bin` in the data folder
-(`%APPDATA%\VitaSharp\fs\os0\kd\pcbc.bin` on Windows, the same `fs/os0/kd` under the data folder on Linux and macOS).
+(the 0x5CE0 bytes SceCompat loads at its window + 0x600000) and place it at `keys/pcbc.bin` in the data folder
+(`%APPDATA%\VitaSharp\keys\pcbc.bin` on Windows, the same `keys` folder next to `fs` on Linux and macOS; the older
+place `os0:kd/pcbc.bin` still works). The option **Settings > Advanced > PSP kernel**
+(`--psp-kernel=auto|firmware|reimplementation`) chooses between that file (your console's firmware) and VitaSharp's
+own reimplementation; Automatic, the default, takes the file when it is there. How to dump it and the F8 line:
+[PSP compatibility notes](notes/psp-compat.md), "PSP kernel".
 The core's KIRK crypto engine (which decrypts the PSP's `~PSP` modules) needs the KIRK keys, which are not in
 VitaSharp either: put them in `keys/kirk.txt` in the data folder (one `name = 32 hex digits` per line: `kirk1` and
 `kirk7.XX` for key seed XX; `VITASHARP_KIRK_KEYS` points at another file). Without them the log names the missing key.

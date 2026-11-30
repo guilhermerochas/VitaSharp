@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=68ed25b660d1b14e608b73e23d46cf75dab410c24b7168bf719c3c3df6d2ab5c -->
+<!-- pair: README.md sha256=895834abaa65a78936db7cfaae9d603a1a3cd5868160e57065ca05153092d6a6 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -309,6 +309,7 @@ Android tem as mesmas opções, com os mesmos nomes.
 | Microfone, Localização | Configurações > Áudio | O que o microfone do Vita ouve; uma posição fixa para apps que perguntam onde o Vita está |
 | Pré-gravação | Configurações > Avançado | Guarda os últimos segundos, para o **Gravar tudo** incluir o que aconteceu antes do `F8` |
 | Ativar Plugins do Kernel | Configurações > Avançado | Desligada por padrão (firmware puro); ligada, carrega os plugins do seu `config.txt` |
+| Kernel do PSP | Configurações > Avançado | Automático (padrão): o kernel do PSP do seu console pelo seu `keys/pcbc.bin` quando existe, senão o próprio do VitaSharp; ou só um dos dois ([notas PSP](docs/notes/psp-compat.pt-BR.md)) |
 
 Todas as opções, com a chave de linha de comando e os detalhes: [guia do usuário](docs/user-guide.pt-BR.md).
 

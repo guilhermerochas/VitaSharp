@@ -485,6 +485,13 @@ public static class Strings
     public static string RpcnTokenWatermark => T();
     public static string KernelPlugins => T();
     public static string KernelPluginsDetail => T();
+    public static string PspKernel => T();
+    public static string PspKernelDetail => T();
+    public static string PspKernelAuto => T();
+    public static string PspKernelFirmware => T();
+    public static string PspKernelReimplementation => T();
+    public static string PspKernelInUse(string source, string reason) => F(T(), source, reason);
+    public static string PspKernelMissing(string reason) => F(T(), reason);
     public static string PreRoll => T();
     public static string PreRollDetail => T();
     public static string DataFolder => T();

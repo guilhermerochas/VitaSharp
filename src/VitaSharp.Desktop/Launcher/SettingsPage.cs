@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using VitaSharp.Core.Compat.Psp;
 using VitaSharp.Core.Localization;
 using VitaSharp.Desktop.Input;
 using VitaSharp.Desktop.Launcher.Ui;
@@ -469,9 +470,31 @@ public sealed class SettingsPage : UserControl
 
         // ---------------------------------------------------------- Avancado
         s.Children.Add(Anchor(SectionAdvanced, S.SectionAdvanced));
+        var pspKernelChoices = new[] { PspKernelSetting.Auto, PspKernelSetting.Firmware, PspKernelSetting.Reimplementation };
+        var pspKernelStatus = _k.Wrap("", 12.5).Also(t => t.Margin = new Thickness(16, 0, 16, 8));
+        var pspKernelError = _k.Wrap("", 12.5, static p => p.Danger).Also(t => t.Margin = new Thickness(16, 0, 16, 8));
+        void SyncPspKernel()
+        {
+            PspKernelChoice choice = PspKernelChoice.Resolve(PspKernelChoice.ParseSetting(_settings.PspKernel) ?? PspKernelSetting.Auto, Program.FsRoot);
+            string source = choice.Source == PspKernelSourceKind.Firmware ? S.PspKernelFirmware : S.PspKernelReimplementation;
+            pspKernelStatus.Text = S.PspKernelInUse(source, choice.Reason);
+            pspKernelError.Text = S.PspKernelMissing(choice.Reason);
+            pspKernelStatus.IsVisible = !choice.IsError;
+            pspKernelError.IsVisible = choice.IsError;
+        }
+
+        SyncPspKernel();
+        var pspKernel = _k.Dropdown([S.PspKernelAuto, S.PspKernelFirmware, S.PspKernelReimplementation],
+            Math.Max(0, Array.IndexOf(pspKernelChoices, PspKernelChoice.ParseSetting(_settings.PspKernel) ?? PspKernelSetting.Auto)),
+            i =>
+            {
+                Set(() => _settings.PspKernel = PspKernelChoice.SettingName(pspKernelChoices[i]));
+                SyncPspKernel();
+            }, 300);
         s.Children.Add(_k.Group(
             _k.Row("camera", S.PreRoll, S.PreRollDetail, _k.Switch(_settings.CapturePreRoll, v => Set(() => _settings.CapturePreRoll = v))),
             _k.Row("layers", S.KernelPlugins, S.KernelPluginsDetail, _k.Switch(_settings.KernelPlugins, v => Set(() => _settings.KernelPlugins = v))),
+            _k.VStack(0, _k.Row("cpu", S.PspKernel, S.PspKernelDetail, pspKernel), pspKernelStatus, pspKernelError),
             _k.Row("hdd", S.DataFolder, DataFolderDetail(), _k.HStack(8,
                 _k.Secondary(S.Open, null, () => ShellOpen.Open(Program.DataRoot, "the data folder"), 36),
                 _k.Secondary(S.DataFolderChangeButton, null, () => ChangeDataFolder?.Invoke(), 36)))));

@@ -141,6 +141,9 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     [SaveState.SnapshotIgnore]
     BtcnfSelection? _btcnfSelection;
 
+    [SaveState.SnapshotIgnore] // diagnostics (F8) and the boot path of the last InitEx: chosen again on every InitEx
+    PspKernelChoice _kernelChoice = PspKernelChoice.NotChosen(PspKernelSetting.Auto);
+
     int _owner = -1;          // the process that took the memory window
     uint _window;             // the 64 MB window's cached base (the hole at +0x2000000..+0x3000000 is unmapped)
     uint _kernelWindow;       // the same memory through "SceCompatCdram", which SceCompat's own accesses use
@@ -519,6 +522,7 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
         }
 
         MapBanks();
+        ChooseKernelSource();
 
         // the middle kernel view goes with the banks set (0x810003f0): nothing maps the hole any more
         if (_cdramBlocks[1] > 0)
@@ -540,7 +544,7 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
         ReadBootConfig();
         ChooseBootMode("InitEx");
 
-        loaded = LoadBlob(PcbcPath, _kernelWindow + PcbcOffset, PcbcMaxSize);
+        loaded = LoadBootCode();
         GuestMemory.W32(_kernelWindow + SeedOffset, _seed);
         if (loaded < 0)
         {
@@ -616,6 +620,45 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
         }
     }
 
+    /// <summary>The option "PSP kernel" against the user's files (Compat/Psp/PspKernelSource.cs), into the F8 and the
+    /// log: the console's firmware (the user's pcbc.bin and/or tag key), the reimplementation, or none (the setting
+    /// asks for the firmware and its file is not there: an error, never a silent fall back).</summary>
+    void ChooseKernelSource()
+    {
+        _kernelChoice = PspKernelChoice.Resolve(Emu.PspKernelSetting, Emu.Vfs.FsRoot, Emu.KeysFolder);
+        if (_kernelChoice.IsError)
+        {
+            Log.Error($"SceCompat: {_kernelChoice.DiagnosticLine()}: put the file dumped from your own console in the data folder's keys folder or choose another PSP kernel in the settings (docs/notes/psp-compat.md, \"PSP kernel\")");
+            return;
+        }
+
+        Log.Info($"SceCompat: {_kernelChoice.DiagnosticLine()}");
+    }
+
+    /// <summary>The boot code at PSP 0x88600000 for the chosen source: the firmware's through SceSblFwLoader, given
+    /// the user's pcbc.bin when there is one; the reimplementation and an error take nothing from the user (the open
+    /// boot code is slices e-f of docs/notes/psp-compat.md "Open boot": until then 0x80020004, as the console without
+    /// a decrypted pcbc).</summary>
+    int LoadBootCode()
+    {
+        switch (_kernelChoice.Source)
+        {
+            case PspKernelSourceKind.Firmware when _kernelChoice.Pcbc != null:
+                Services.FwLoaderUserImage = (PcbcPath, _kernelChoice.Pcbc);
+                int result = LoadBlob(PcbcPath, _kernelWindow + PcbcOffset, PcbcMaxSize);
+                Services.FwLoaderUserImage = null;
+                return result;
+            case PspKernelSourceKind.Firmware:
+                Log.Info("SceCompat: open boot: the user's key is there but not a pcbc.bin; booting the kernel with it needs the open boot code (slices b, e-f): the PSP core is not taken");
+                return ERR_UNSUP;
+            case PspKernelSourceKind.Reimplementation:
+                Log.Info("SceCompat: open boot: the open boot code is not written yet (slices e-f): the PSP core is not taken");
+                return ERR_UNSUP;
+            default:
+                return ERR_UNSUP;
+        }
+    }
+
     /// <summary>The open boot's first stage (docs/notes/psp-compat.md, "Open boot"): the pcff file table and each
     /// module's ~PSP header, read from the core's memory as SceSblFwLoader left it (the loaded size in the loader's
     /// scratch word); nothing is decrypted. The F8's pcff and boot lines and the log line come from it.</summary>
@@ -653,7 +696,9 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
 
             if (file.IsModule)
             {
-                _btcnf = PspBootConfig.EncryptedNoKey(file.Tag);
+                _btcnf = _kernelChoice.TagKey != null && file.Tag == PspKernelChoice.KernelTag
+                    ? PspBootConfig.EncryptedKeyPresent(file.Tag)
+                    : PspBootConfig.EncryptedNoKey(file.Tag);
             }
             else
             {
