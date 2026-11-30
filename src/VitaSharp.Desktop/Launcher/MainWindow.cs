@@ -1072,27 +1072,19 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        try
-        {
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-        }
-        catch (Exception) { }
+        ShellOpen.Open(path, "a folder or file");
     }
 
     /// <summary>Shows a file in the system file manager (selected on Windows), else opens its folder.</summary>
     static void Reveal(string file)
     {
-        try
+        if (OperatingSystem.IsWindows() && File.Exists(file))
         {
-            if (OperatingSystem.IsWindows() && File.Exists(file))
-            {
-                Process.Start("explorer.exe", $"/select,\"{file}\"");
-            }
-            else
-            {
-                OpenPath(Path.GetDirectoryName(file) ?? file);
-            }
+            ShellOpen.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\""), "the file manager", static info => Process.Start(info));
         }
-        catch (Exception) { }
+        else
+        {
+            OpenPath(Path.GetDirectoryName(file) ?? file);
+        }
     }
 }
