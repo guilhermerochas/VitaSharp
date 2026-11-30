@@ -1456,6 +1456,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `BuildTextureSet` e `UniformSet` compilam direto em FullOpts (têm stackalloc, então ficam sem PGO dinâmico); em `Draw`,
   os getters `FetchPassMerge` e `DepthFeedback` fazem um switch de string por chamada; nada disso aparece acima do ruído
   (candidatos baratos anotados em perf_knowledge)
+- [ ] [P3] try/catch em Hle/Kernel (294 sites revistos, branch perf/trycatch-hle): feitos `Rtc.TryCreateDate` (Rtc e Fios
+  sem exceção como fluxo), `nan("0x")` com TryParse, `Utf8.IsValid` na checagem UTF-8 do AppUtil, `TryFromBase64String`
+  no sceNpWebApiUtilityParseNpId, log da falha ao abrir o stream de áudio do host (antes `catch { }`, que escondia
+  também um NullReferenceException) e o parse do sceJson com um só try/finally na entrada em vez de um por valor
+  (o de cada valor não era necessário; medida 0%: 98,96 x 98,97 ms por parse de ~1000 valores). Falta: conferir no
+  firmware (SceProcessmgr) o que `sceKernelLibcMktime` faz com ponteiro de tm inválido e estreitar o `catch { }` dele;
+  um `TryAlloc` no `GuestMemory` para os 9 sites do HLE que tratam falta de memória guest por OutOfMemoryException
 
 ## Android
 

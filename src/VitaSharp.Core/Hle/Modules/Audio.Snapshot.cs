@@ -36,7 +36,7 @@ public sealed partial class Audio
                 var p = new Port { Type = r.ReadInt32(), Grain = r.ReadInt32(), Freq = r.ReadInt32(), Channels = r.ReadInt32() };
                 p.Volume = r.ReadArray<float>() ?? [1, 1];
                 p.NextDeadline = r.ReadDouble();
-                try { p.Stream = Emu.Host.Audio?.OpenStream(p.Freq, 2, p.Grain); } catch { p.Stream = null; }
+                p.Stream = OpenHostStream(Emu?.Host.Audio, p.Freq, 2, p.Grain, "save state load");
                 p.Stats = AudioDiagnostics.OpenPort($"port {id} {TypeName(p.Type)}{(id == ExtPortId ? " (ext)" : "")}", p.Grain, p.Freq, p.Channels, p.Stream);
                 p.DumpName = $"port{id}_{TypeName(p.Type)}";
                 p.Dump = AudioDump.Open(p.DumpName, p.Freq);

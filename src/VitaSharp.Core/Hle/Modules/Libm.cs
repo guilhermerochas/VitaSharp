@@ -303,13 +303,18 @@ public sealed class Libm : HleModule
     double remquo(HleContext c, uint pquo) { double x = D(c, 0), y = D(c, 1); double r = Check(RemQuo(x, y, out int q), x, y); Memory.GuestMemory.W32(pquo, (uint)q); return r; }
     [Hle] float remquof(float x, float y, uint pquo) { float r = (float)Check(RemQuo(x, y, out int q), x, y); Memory.GuestMemory.W32(pquo, (uint)q); return r; }
 
-    /// <summary>nan(tag): a quiet NaN carrying the tag's number in its payload ("" = the default NaN).</summary>
-    static ulong NanPayload(string tag)
+    /// <summary>nan(tag): a quiet NaN carrying the tag's number in its payload ("" = the default NaN).
+    /// A tag that is no number (or does not fit 64 bits) gives the default NaN; "0x" alone too (Convert.ToUInt64 threw
+    /// ArgumentOutOfRangeException on it, which failed the call with SCE_KERNEL_ERROR_ERROR instead of returning a NaN).</summary>
+    internal static ulong NanPayload(string tag)
     {
-        ulong v = 0;
-        try { v = tag.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? System.Convert.ToUInt64(tag[2..], 16) : tag.Length > 0 && tag.All(char.IsDigit) ? ulong.Parse(tag) : 0; }
-        catch (Exception e) when (e is FormatException or OverflowException) { }
-        return v;
+        ulong payload;
+        if (tag.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            return ulong.TryParse(tag.AsSpan(2), System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out payload) ? payload : 0;
+        }
+
+        return ulong.TryParse(tag, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out payload) ? payload : 0;
     }
 
     [Hle("nan")] [Hle("nanl")] double nan(string tag) => BitConverter.UInt64BitsToDouble(0x7FF8000000000000UL | (NanPayload(tag) & 0x0007FFFFFFFFFFFFUL));

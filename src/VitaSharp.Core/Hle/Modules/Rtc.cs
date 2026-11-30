@@ -33,8 +33,36 @@ public sealed partial class Rtc : HleModule
         int y = GuestMemory.Read<ushort>(p), mo = GuestMemory.Read<ushort>(p + 2), d = GuestMemory.Read<ushort>(p + 4);
         int h = GuestMemory.Read<ushort>(p + 6), mi = GuestMemory.Read<ushort>(p + 8), s = GuestMemory.Read<ushort>(p + 10);
         uint us = GuestMemory.R32(p + 12);
-        try { return new DateTime(Math.Max(1, y), Math.Clamp(mo, 1, 12), Math.Clamp(d, 1, 31), h % 24, mi % 60, s % 60, DateTimeKind.Utc).AddTicks(us * 10L); }
-        catch { return DateTime.UnixEpoch; }
+        // a day past the month's end, a year past 9999 or ticks past the last date name no date: the epoch, without
+        // the exception DateTime's constructor would throw (this is read on every sceRtc call that takes a date)
+        if (!TryCreateDate(Math.Max(1, y), Math.Clamp(mo, 1, 12), Math.Clamp(d, 1, 31), h % 24, mi % 60, s % 60, us * 10L, DateTimeKind.Utc, out DateTime date))
+        {
+            return DateTime.UnixEpoch;
+        }
+
+        return date;
+    }
+
+    /// <summary>The date of the components plus <paramref name="extraTicks"/>, or false where DateTime's constructor
+    /// or AddTicks would throw: year outside 1..9999, month outside 1..12, a day the month does not have, a time field
+    /// out of range, or a result past <see cref="DateTime.MaxValue"/>. The same check, without an exception as flow.</summary>
+    internal static bool TryCreateDate(int year, int month, int day, int hour, int minute, int second, long extraTicks, DateTimeKind kind, out DateTime date)
+    {
+        date = default;
+        if (year is < 1 or > 9999 || month is < 1 or > 12 || day < 1 || day > DateTime.DaysInMonth(year, month)
+            || hour is < 0 or > 23 || minute is < 0 or > 59 || second is < 0 or > 59)
+        {
+            return false;
+        }
+
+        DateTime start = new(year, month, day, hour, minute, second, kind);
+        if (extraTicks < 0 || extraTicks > DateTime.MaxValue.Ticks - start.Ticks)
+        {
+            return false;
+        }
+
+        date = start.AddTicks(extraTicks);
+        return true;
     }
 
     [Hle("_sceRtcGetCurrentTick", Cost = HleCost.KernelEntry)]

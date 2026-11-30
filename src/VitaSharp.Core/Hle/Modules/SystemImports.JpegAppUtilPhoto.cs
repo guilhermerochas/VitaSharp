@@ -481,21 +481,13 @@ public sealed partial class AppUtil
         return bytes[..(end < 0 ? capacity : end)].IndexOfAny((byte)'\n', (byte)'\r') >= 0;
     }
 
-    static readonly UTF8Encoding StrictUtf8 = new(false, true);
-
+    /// <summary>The text up to its terminator within <paramref name="capacity"/> bytes is well-formed UTF-8 (the
+    /// check a throwing UTF8Encoding made, without the DecoderFallbackException as the answer for invalid text).</summary>
     static bool Utf8Valid(uint text, int capacity)
     {
-        ReadOnlySpan<byte> bytes = GuestMemory.Span(text, capacity);
+        ReadOnlySpan<byte> bytes = GuestMemory.ReadSpan(text, capacity);
         int end = bytes.IndexOf((byte)0);
-        try
-        {
-            StrictUtf8.GetCharCount(bytes[..(end < 0 ? capacity : end)]);
-            return true;
-        }
-        catch (DecoderFallbackException)
-        {
-            return false;
-        }
+        return System.Text.Unicode.Utf8.IsValid(bytes[..(end < 0 ? capacity : end)]);
     }
 }
 
