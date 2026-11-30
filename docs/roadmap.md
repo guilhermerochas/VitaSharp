@@ -1019,17 +1019,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     resolução do log); publish NativeAOT win-x64: os mesmos avisos antes e depois, todos de terceiros
     (IL3000/IL3002/IL2104 do Silk.NET, NU1903), 0 IL2026/IL3050; exe 197 KB menor (75.169.792 → 74.972.672 bytes).
     Linhas "Vulkan 1.x features missing" iguais no build de dev e no pacote AOT
-- [ ] [P3][M] Caminhos quentes sem custos escondidos (antes parte de "Reflexão o mínimo possível"): boxing,
-  `params object[]`, interpolação de string em logs desligados
-  (usar `[InterpolatedStringHandler]`/checar o nível antes), LINQ e lambdas que alocam por quadro, `ToString()` de
-  enums em logs; medir com o contador de alocações (`PERF allocated`) e zerar o que for por quadro
-  Andamento (30/11/2026, perf/reflect1; em "Corrigido, falta o usuário testar"): revalidada a reflexão do boot e do
-  caminho quente; a última de verdade era o `PluginFramework.s_nids` (GetMethods + atributos + LINQ no construtor
-  estático, que roda no 1º módulo carregado de todo boot), agora lido da tabela do `HleBinderGenerator`. LINQ por
-  quadro/por chamada HLE trocado por laço: `VitaSystem.BgmHolder` (cada saída de porta BGM copiava a lista de
-  processos), as buscas do `SharedFb.Registry` (Begin/End do shell e o `ComposesForeground` de cada flip do shell) e
-  o descarte de listas do `sceGxmEndCommandList`/`sceGxmDestroyDeferredContext`. Falta: boxing, `params`,
-  interpolação em logs desligados e `ToString()` de enum, que não entraram nesta revisão
+- [ ] [P3][P] Piglet (GLES2 sobre GXM): ~1,46 KB por draw continuam alocados fora do Piglet, no caminho GXM que ele
+  chama a cada draw (`sceGxmShaderPatcherCreateVertexProgram`/`CreateFragmentProgram`, `sceGxmDraw`, envio à GPU);
+  medido com `glDrawArrays`/`glDrawElements`/line strip num programa compilado pelo libshacccg, 200 quadros de 4
+  draws: 1.168.384 B. Achar o site com sondas (`.claude/knowledge-desktop/09` §0) e zerar, com teste de 0 bytes
+  `[PigletCompilerFact]`
+- [ ] [P3][P] `Log.WarnOnce`/`Log.InfoOnce` com chave concatenada (`"prefixo" + x`, ~40 chamadores, ex.
+  `Clib.Overflow`, `MediaPlayer` "avpix", `FFmpegVideoDecoder` "viddec-pix", `Audiodec` "audiodec-noffmpeg") montam a
+  chave e a mensagem a cada chamada, mesmo com a chave já vista: trocar por chave interpolada (`$"prefixo{x}"`, que
+  passa pelo `OnceKeyHandler` sem alocar) e dar ao `InfoOnce` a sobrecarga com handler; teste de 0 bytes com a chave
+  repetida
 - [x] Instalação de `.pkg` + `work.bin` muito lenta no build Native AOT do desktop (relato do usuário, 31/10/2026).
   Medido com o WRC 4 (1,5 GB, 195 arquivos PFS): o AOT não tinha caminho lento próprio (CPU 2,7-3,8 s no AOT, 4,7 s
   no JIT); o tempo era E/S. O pacote era extraído ainda cifrado em PFS e cada arquivo era relido e regravado no
@@ -3908,6 +3907,21 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P3][M] Caminhos quentes sem custos escondidos (antes parte de "Reflexão o mínimo
+  possível"): boxing, `params`, interpolação em logs desligados, LINQ e lambdas por quadro, `ToString()` de enum em
+  logs. Em duas partes. perf/reflect1 (30/11): reflexão do boot (`PluginFramework.s_nids` lido da tabela do
+  `HleBinderGenerator`) e LINQ por quadro/chamada HLE (`VitaSystem.BgmHolder`, `SharedFb.Registry`, descarte de listas
+  do `sceGxmEndCommandList`/`sceGxmDestroyDeferredContext`). perf/hotpaths (01/12): o Piglet (libScePiglet, GLES2
+  sobre GXM) por chamada e por draw: `glUniform*` sem `params float[]/int[]` nem closure por chamada (valores num span
+  na pilha ou lidos direto da memória do guest), 104 → 0 B por chamada; estado de blend de cada draw sem LINQ nem
+  array novo, 40 → 0 B por draw com cor de blend não branca; o draw sem lista de índices nova por
+  `glDrawArrays`/`glDrawElements` (buffer por thread), sem enumerador em caixa sobre `IReadOnlyList`, sem lista de
+  texturas nem array de streams novos, clear sem arrays novos: −744 B por quadro de 4 draws (1.317.184 → 1.168.384 B
+  em 200 quadros; o resto vem do caminho GXM, item aberto em "Desempenho (PC)"). Revalidado: `Log.Trace`/`Log.Debug`
+  já usam handler de string interpolada (nada formatado nem em caixa com o nível desligado) e nenhum chamador
+  concatena; nenhum `params object[]` em caminho quente; as chaves concatenadas do `WarnOnce`/`InfoOnce` ficaram num
+  item aberto. Teste: `PigletHotPathAllocationTests` (sem a correção 83.200 B e 8.000 B; com ela 0). O que testar: um
+  jogo ou app GLES2 (libScePiglet) desenha igual a antes, e a linha `PERF allocated` cai
 - (01/12/2026, falta testar) [P2][M] **Testhost cresce até ~10 GB: emuladores descartados continuam alcançáveis.** Medido 29/11/2026
   (release/20261129, suíte inteira, 8.411 testes, 536 s): working set 0,9 GB (1 min) → 4,4 GB (2,5 min) → 7,1 GB
   (4 min) → 9,7 GB (8 min); é heap gerenciado retido (comitado do GC 8,3 GB; gen2 4,1 GB + LOH 3,9 GB depois de 42

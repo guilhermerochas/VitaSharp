@@ -72,6 +72,7 @@ public sealed partial class Piglet : HleModule
     static void Err(PgContext c, uint e) { if (c.Error == Gl.NO_ERROR) c.Error = e; }
 
     // inspection (tests): the objects of the calling thread's current context
+    internal PgContext? CurrentContext => Cur;
     internal PgBuffer? Buffer(uint name) => Cur?.Shared.Buffers.GetValueOrDefault(name);
     internal PgTexture? Texture(uint name) => Cur?.Shared.Textures.GetValueOrDefault(name);
     internal PgProgram? ProgramObject(uint name) => Cur?.Shared.Programs.GetValueOrDefault(name);

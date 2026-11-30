@@ -626,33 +626,120 @@ public sealed partial class Piglet
 
     /// <summary>glUniform*: <paramref name="comps"/> values per element; sampler uniforms take only glUniform1i(v) with a
     /// valid texture unit; integer setters on floats (and the reverse) are GL_INVALID_OPERATION.</summary>
-    void SetUniform(int location, int count, int comps, bool integer, Func<int, float> value)
+    /// <remarks>The values come as a span (the immediate forms put theirs in a stack buffer) or from guest memory (the
+    /// v forms): no params array or closure per call, as games set uniforms before every draw.</remarks>
+    bool UniformTarget(int location, int count, int comps, bool integer, out PgContext? context, out PgUniform? uniform, out int element, out int elements)
     {
-        if (Cur is not { } c) return;
-        if (count < 0) { Err(c, Gl.INVALID_VALUE); return; }
-        if (UniformAt(c, location, out _) is not var (u, el)) return;
-        if (u.Components != comps || u.IsInt != integer) { Err(c, Gl.INVALID_OPERATION); return; }
-        if (count > 1 && u.ArraySize <= 1) { Err(c, Gl.INVALID_OPERATION); return; }
-        int n = Math.Min(count, Math.Max(u.ArraySize, 1) - el);
-        if (u.IsSampler)
-            for (int i = 0; i < n; i++)
-                if (value(i) is < 0 or >= TextureUnits) { Err(c, Gl.INVALID_VALUE); return; }
-        for (int i = 0; i < n * comps; i++) u.Values[el * comps + i] = value(i);
+        context = null;
+        uniform = null;
+        element = 0;
+        elements = 0;
+        if (Cur is not { } c)
+        {
+            return false;
+        }
+
+        context = c;
+        if (count < 0)
+        {
+            Err(c, Gl.INVALID_VALUE);
+            return false;
+        }
+
+        if (UniformAt(c, location, out _) is not var (u, el))
+        {
+            return false;
+        }
+
+        if (u.Components != comps || u.IsInt != integer)
+        {
+            Err(c, Gl.INVALID_OPERATION);
+            return false;
+        }
+
+        if (count > 1 && u.ArraySize <= 1)
+        {
+            Err(c, Gl.INVALID_OPERATION);
+            return false;
+        }
+
+        uniform = u;
+        element = el;
+        elements = Math.Min(count, Math.Max(u.ArraySize, 1) - el);
+        return true;
     }
 
-    void UniformF(int loc, int comps, params float[] v) => SetUniform(loc, 1, comps, false, i => v[i]);
-    void UniformI(int loc, int comps, params int[] v) => SetUniform(loc, 1, comps, true, i => v[i]);
-    void UniformFv(int loc, int count, int comps, uint p) => SetUniform(loc, count, comps, false, i => GuestMemory.Read<float>(p + (uint)i * 4));
-    void UniformIv(int loc, int count, int comps, uint p) => SetUniform(loc, count, comps, true, i => (int)GuestMemory.R32(p + (uint)i * 4));
+    void SetUniform(int location, int comps, bool integer, ReadOnlySpan<float> values)
+    {
+        if (!UniformTarget(location, 1, comps, integer, out PgContext? c, out PgUniform? u, out int el, out int n))
+        {
+            return;
+        }
 
-    [Hle] void glUniform1f(int location, float x) => UniformF(location, 1, x);
-    [Hle] void glUniform2f(int location, float x, float y) => UniformF(location, 2, x, y);
-    [Hle] void glUniform3f(int location, float x, float y, float z) => UniformF(location, 3, x, y, z);
-    [Hle] void glUniform4f(int location, float x, float y, float z, float w) => UniformF(location, 4, x, y, z, w);
-    [Hle] void glUniform1i(int location, int x) => UniformI(location, 1, x);
-    [Hle] void glUniform2i(int location, int x, int y) => UniformI(location, 2, x, y);
-    [Hle] void glUniform3i(int location, int x, int y, int z) => UniformI(location, 3, x, y, z);
-    [Hle] void glUniform4i(int location, int x, int y, int z, int w) => UniformI(location, 4, x, y, z, w);
+        if (u!.IsSampler)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                if (values[i] is < 0 or >= TextureUnits)
+                {
+                    Err(c!, Gl.INVALID_VALUE);
+                    return;
+                }
+            }
+        }
+
+        values[..(n * comps)].CopyTo(u.Values.AsSpan(el * comps));
+    }
+
+    void SetUniformFromGuest(int location, int count, int comps, bool integer, uint pointer)
+    {
+        if (!UniformTarget(location, count, comps, integer, out PgContext? c, out PgUniform? u, out int el, out int n))
+        {
+            return;
+        }
+
+        if (u!.IsSampler)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                if ((int)GuestMemory.R32(pointer + (uint)i * 4) is < 0 or >= TextureUnits)
+                {
+                    Err(c!, Gl.INVALID_VALUE);
+                    return;
+                }
+            }
+        }
+
+        for (int i = 0; i < n * comps; i++)
+        {
+            uint at = pointer + (uint)i * 4;
+            u.Values[el * comps + i] = integer ? (int)GuestMemory.R32(at) : GuestMemory.Read<float>(at);
+        }
+    }
+
+    void UniformF(int loc, float x, float y, float z, float w, int comps)
+    {
+        Span<float> values = [x, y, z, w];
+        SetUniform(loc, comps, false, values);
+    }
+
+    void UniformI(int loc, int x, int y, int z, int w, int comps)
+    {
+        Span<float> values = [x, y, z, w];
+        SetUniform(loc, comps, true, values);
+    }
+
+    void UniformFv(int loc, int count, int comps, uint p) => SetUniformFromGuest(loc, count, comps, false, p);
+    void UniformIv(int loc, int count, int comps, uint p) => SetUniformFromGuest(loc, count, comps, true, p);
+
+    [Hle] void glUniform1f(int location, float x) => UniformF(location, x, 0, 0, 0, 1);
+    [Hle] void glUniform2f(int location, float x, float y) => UniformF(location, x, y, 0, 0, 2);
+    [Hle] void glUniform3f(int location, float x, float y, float z) => UniformF(location, x, y, z, 0, 3);
+    [Hle] void glUniform4f(int location, float x, float y, float z, float w) => UniformF(location, x, y, z, w, 4);
+    [Hle] void glUniform1i(int location, int x) => UniformI(location, x, 0, 0, 0, 1);
+    [Hle] void glUniform2i(int location, int x, int y) => UniformI(location, x, y, 0, 0, 2);
+    [Hle] void glUniform3i(int location, int x, int y, int z) => UniformI(location, x, y, z, 0, 3);
+    [Hle] void glUniform4i(int location, int x, int y, int z, int w) => UniformI(location, x, y, z, w, 4);
     [Hle] void glUniform1fv(int location, int count, uint v) => UniformFv(location, count, 1, v);
     [Hle] void glUniform2fv(int location, int count, uint v) => UniformFv(location, count, 2, v);
     [Hle] void glUniform3fv(int location, int count, uint v) => UniformFv(location, count, 3, v);
