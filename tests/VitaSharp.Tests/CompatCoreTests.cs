@@ -90,14 +90,20 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
         return core;
     }
 
-    /// <summary>The window taken, the images and the license placed, InitEx and SetRif done.</summary>
-    private uint Init(byte[]? bootCode = null, byte[]? pcffImage = null)
+    /// <summary>The window taken, the images and the license placed, InitEx and SetRif done; with
+    /// <paramref name="apitype"/>, ScePspemu's boot parameters (PSP 0x89FF0000) written before InitEx.</summary>
+    private uint Init(byte[]? bootCode = null, byte[]? pcffImage = null, uint apitype = 0)
     {
         _harness.Emu.IsSystemProgram = true;
         PlaceBootImages(bootCode, pcffImage);
         PlaceLicense();
         uint bases = _harness.Alloc(8);
         Assert.Equal(0, Call(Compat, "sceCompatAllocCdramWithHole", bases));
+        if (apitype != 0)
+        {
+            GuestMemory.W32(GuestMemory.R32(bases) + 0x1FF0000, apitype);
+        }
+
         Assert.Equal(0, Call(Compat, "sceCompatSetRif", _harness.Str(ContentId)));
         Assert.Equal(0, Call(Compat, "sceCompatInitEx", 1));
         return GuestMemory.R32(bases);
@@ -293,6 +299,56 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
             Assert.Contains($"pcff: 2 modules in 3 files (0x{pcff.Length:X} bytes), tags {{0x4C94A1F0 kernel x1, 0x0BADF00D unknown x1}}", lines);
             Assert.Contains("pcff problem: entry 1 \"/kd/odd.prx\" unknown-tag: unknown tag 0x0BADF00D", lines);
             Assert.Contains("boot: open stage=pcff module=/kd/odd.prx tag=0x0BADF00D result=unknown-tag (unknown tag 0x0BADF00D)", lines);
+        });
+    }
+
+    /// <summary>The btcnf stage on InitEx: the pcff's /kd/pspbtcnf.bin still in its ~PSP envelope (the Vita's case:
+    /// no key for its tag) gives "result=encrypted-no-key" with the tag; before InitEx, "no-pcff".</summary>
+    [Fact]
+    public void InitExSaysTheEncryptedBootConfigHasNoKey()
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            Assert.Contains("boot: open stage=btcnf module=- tag=- result=no-pcff (the pcff was not read)", Compat.DiagnosticLines());
+            byte[] pcff = PcffPackageTests.Package(("/kd/pspbtcnf.bin", PcffPackageTests.PspModule(0x4C94A1F0)));
+            Init(pcffImage: pcff, apitype: 0x123);
+
+            IReadOnlyList<string> lines = Compat.DiagnosticLines();
+            Assert.Contains("boot: open stage=btcnf module=/kd/pspbtcnf.bin tag=0x4C94A1F0 result=encrypted-no-key (/kd/pspbtcnf.bin is ~PSP tag 0x4C94A1F0 and no key decrypted it)", lines);
+            Assert.DoesNotContain(lines, line => line.StartsWith("btcnf: mode", StringComparison.Ordinal));
+        });
+    }
+
+    /// <summary>The btcnf stage on InitEx with a decrypted boot config (what slice b will hand over; here a plain
+    /// synthetic file in the pcff) and ScePspemu's apitype at PSP 0x89FF0000: the mode and its modules in the F8; a
+    /// pcff without the file: not-found.</summary>
+    [Theory]
+    [InlineData(0x123u, "btcnf: mode 0 (0x123): 3 modules [/kd/sysmem.prx, /kd/loadcore.prx, /kd/np9660.prx]")]
+    [InlineData(0x144u, "btcnf: mode 1 (0x144): 3 modules [/kd/sysmem.prx, /kd/loadcore.prx, /kd/pops_01g.prx]")]
+    public void InitExChoosesTheBootModeForTheApitype(uint apitype, string expected)
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            byte[] pcff = PcffPackageTests.Package(("/kd/pspbtcnf.bin", PspBootConfigTests.TwoModes()));
+            Init(pcffImage: pcff, apitype: apitype);
+
+            IReadOnlyList<string> lines = Compat.DiagnosticLines();
+            Assert.Contains(expected, lines);
+            Assert.Contains(lines, line => line.StartsWith("boot: open stage=btcnf module=/kd/pspbtcnf.bin tag=- result=ok mode=", StringComparison.Ordinal));
+        });
+    }
+
+    /// <summary>A pcff table without /kd/pspbtcnf.bin: the btcnf stage says not-found.</summary>
+    [Fact]
+    public void InitExWithoutABootConfigSaysNotFound()
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            Init(pcffImage: PcffPackageTests.Package(("/font/ltn0.pgf", new byte[0x20])), apitype: 0x123);
+            Assert.Contains("boot: open stage=btcnf module=- tag=- result=not-found (the pcff has no /kd/pspbtcnf.bin)", Compat.DiagnosticLines());
         });
     }
 

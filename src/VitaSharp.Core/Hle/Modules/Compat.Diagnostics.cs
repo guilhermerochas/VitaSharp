@@ -11,7 +11,7 @@ public sealed partial class Compat
     /// <summary>The file the capture writes.</summary>
     public const string DiagnosticsFileName = "compat_core.txt";
 
-    /// <summary>The state lines: SceCompat's status, the pcff table and the open boot's stage, the Allegrex (PC, Status, Cause, halted, instructions, IL
+    /// <summary>The state lines: SceCompat's status, the pcff table, the open boot's pcff and btcnf stages (and the chosen mode), the Allegrex (PC, Status, Cause, halted, instructions, IL
     /// regions), the runner's cycles and time, the PSP interrupt lines, the mailbox, the GE, the LCD DMA, the last
     /// suspend and KIRK.</summary>
     public IReadOnlyList<string> DiagnosticLines()
@@ -24,6 +24,14 @@ public sealed partial class Compat
         PcffPackage pcff = _pcff;
         lines.AddRange(pcff.DiagnosticLines());
         lines.Add("boot: open " + pcff.BootStage());
+        PspBootConfig btcnf = _btcnf;
+        BtcnfSelection selection = _btcnfSelection ?? btcnf.Select(0);
+        lines.Add("boot: open " + btcnf.BootStage(selection));
+        if (selection.Mode != null)
+        {
+            lines.Add(PspBootConfig.DiagnosticLine(selection));
+        }
+
         ICompatCore? core = _core;
         if (core == null)
         {

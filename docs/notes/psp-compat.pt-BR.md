@@ -405,6 +405,24 @@ pcff pelo nome (Adrenaline `payloadex`: `sceKernelBootLoadFile(BootFile{nome, bu
   `unknown-tag`); `pcff: not read: <motivo>` sem tabela ou quando o loader falhou; e
   `boot: open stage=pcff module=<nome|-> tag=<0x...|-> result=<ok|not-loaded|no-table|truncated|bad-header|unknown-tag>`.
   O log tem a mesma etapa como `SceCompat: open boot: stage=pcff ...` e o resumo das tags.
+- **Fatia c (feita): o btcnf e o modo de boot** (`Compat/Psp/PspBootConfig.cs`). `PspBootConfig.Parse` recebe o
+  `/kd/pspbtcnf.bin` já decifrado (a fatia b vai alimentá-lo): cabeçalho de `0x40` bytes (assinatura `0x0F803001`,
+  devkit `+0x04`, tabela de modos `+0x10`/quantidade `+0x14`, tabela de módulos `+0x20`/quantidade `+0x24`, tabela de
+  nomes `+0x30`..`+0x34`), modos de `0x20` bytes {u16 entradas percorridas, u16 primeira entrada, nível de execução,
+  segunda palavra} e entradas de módulo de `0x20` bytes {offset do caminho, u16 máscara de níveis em `+0x08`, modo de
+  carga `+0x0A`, checagem de assinatura `+0x0B`, hash `+0x10`} (layout público: pspsdk/procfw `pspbtcnf.h`, Adrenaline
+  `BtcnfHeader`; bits VSH `0x01`, GAME `0x02`, UPDATER `0x04`, POPS `0x08`, APP `0x20`, UMDEMU `0x40`, MLNAPP `0x80`, as
+  letras "VGUPAEM" da forma texto do btcnf). `Select(apitype)` leva o apitype que o ScePspemu grava em PSP
+  `0x89FF0000` ao nível (nomes do pspsdk `pspinit.h`: `0x123`/`0x124` emulação de UMD pelo memory stick = jogo PSP /
+  EBOOT.PBP → UMDEMU, `0x144` PSone do memory stick → POPS, e disco, updater, VSH e apps MLN), pega o modo cuja palavra
+  de nível é esse bit (a palavra do modo conter o bit é a nossa leitura do layout público até o primeiro btcnf
+  decifrado confirmar) e devolve as entradas da faixa dele com o bit, na ordem da tabela. InitEx e Start leem o
+  apitype e escolhem o modo; enquanto o arquivo for `~PSP` (sem chave), a etapa diz isso.
+- **F8 (`compat_core.txt`)**: `boot: open stage=btcnf module=</kd/pspbtcnf.bin|-> tag=<0x...|-> result=<ok|no-pcff|
+  not-found|encrypted-no-key|bad-magic|truncated|unterminated-path|unknown-apitype|no-mode> (<detalhe>)` (ok acrescenta
+  `mode= runlevel= apitype= modules=`) e, com modo, `btcnf: mode <n> (0x<apitype>): N modules [seis primeiros, +k]`. Num
+  Vita hoje: `result=encrypted-no-key` com a tag `0x4C94A1F0`. O log tem as mesmas linhas como
+  `SceCompat: open boot (InitEx|Start): ...`.
 - **Próxima (fatia b, espera a decisão do lead sobre a chave):** decifrar `pspbtcnf.bin`, sysmem e loadcore precisa da
   chave da tag `0x4C94A1F0`, que só o `pcbc` cifrado traz; virá de um arquivo do usuário como o `keys/kirk.txt`.
 
