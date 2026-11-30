@@ -16,7 +16,7 @@ public sealed class MotionDevice
     /// <summary>Spacing of the synthesised at-rest records: unconfirmed, the vblank period like Ctrl/Touch.</summary>
     public const long SampleIntervalUs = 16667;
 
-    readonly record struct Record(Vector3 Accel, Vector3 Gyro, long TimestampUs, uint Counter);
+    readonly record struct Record(Vector3 Accel, Vector3 Gyro, Vector3 Field, long TimestampUs, uint Counter);
 
     readonly object _lock = new();
     readonly MotionSample[] _buffer = new MotionSample[1024];
@@ -109,7 +109,7 @@ public sealed class MotionDevice
                 long ts = guestNowUs - (long)Math.Min(newest - s.TimestampUs, 1_000_000UL);
                 if (ts <= _lastGuestUs) ts = _lastGuestUs + 1; // strictly increasing for the guest
                 _lastGuestUs = ts;
-                _ring[_head] = new Record(Fusion.Acceleration, s.AngularVelocity, ts, ++_counter);
+                _ring[_head] = new Record(Fusion.Acceleration, s.AngularVelocity, s.MagneticField, ts, ++_counter);
                 _head = (_head + 1) % MaxRecords;
                 if (_count < MaxRecords) _count++;
                 _live = true;
@@ -312,6 +312,108 @@ public sealed class MotionDevice
             }
         }
     }
+
+    /// <summary>The state the F8 capture reports: a live source or at rest, the magnetometer readings kept, whether the
+    /// field is stable and the latest field (uT), and how many samples the ring has taken.</summary>
+    public (bool Live, int FieldReadings, bool FieldStable, Vector3 Field, uint Samples) Status()
+    {
+        lock (_lock)
+        {
+            Vector3 mean = FilteredField();
+            return (_live, _fieldCount, FieldIsStable(mean), mean, _counter);
+        }
+    }
+
+    /// <summary>Size of one record of the sensor driver's ring (SceMotionDev 3.74, FUN_81004420 copies 0xF0 bytes).</summary>
+    public const int DriverRecordSize = 0xF0;
+
+    /// <summary>The sample bits of a driver record (+0x1E of each sample, FUN_810027e4/FUN_810003a4): the gyro triple
+    /// at +0x20, the accelerometer triple at +0x2C and the magnetometer triple at +0x32.</summary>
+    public const ushort DriverSampleGyro = 0x1, DriverSampleAccel = 0x4, DriverSampleField = 0x8;
+
+    /// <summary>
+    /// Nominal raw units of the driver records: the unsigned gyro and accelerometer words are centred on 0x8000, the
+    /// magnetometer word is the chip's reading shifted left by 2 (FUN_810003a4). driver_us converts them with the factory
+    /// calibration (FUN_8100a478/FUN_8100a52c: scale x (raw - zero); FUN_8100a5fc: scale x (raw - offset) / 10), which
+    /// this unit does not have; these scales are the ones that calibration would carry for the nominal ranges
+    /// (accelerometer +-8 G, gyro +-2000 deg/s, magnetometer 0.15 uT per word).
+    /// </summary>
+    public const float DriverAccelPerG = 4096f, DriverGyroPerRadS = 16.4f * 180f / MathF.PI, DriverFieldPerUt = 1f / 0.15f;
+    const int DriverRawZero = 0x8000;
+
+    /// <summary>
+    /// Copies the records of the sensor driver's ring that the reader has not seen yet into <paramref name="dest"/>
+    /// (0xF0 each, at most <paramref name="count"/>; with more waiting, the newest <paramref name="count"/>, as
+    /// FUN_81004420 skips the oldest), oldest first, and advances <paramref name="readerCounter"/>. One sample per record:
+    /// +0 the timestamp (us), +0xA low nibble the counter step, +0xB the sample count; the sample (+0x18 relative) has
+    /// the counter (step x sequence), +0x1C the sequence, +0x1E the bits, the gyro, accelerometer and field words in the
+    /// driver's axes (the inverse of the PCH-1000 mapping of FUN_8100a478/a52c/a5fc). At rest: one record of a unit lying
+    /// flat per call. Returns how many records were copied.
+    /// </summary>
+    public int WriteDriverRecords(uint dest, int count, ref uint readerCounter, long guestNowUs, bool fieldOn)
+    {
+        lock (_lock)
+        {
+            if (!_live)
+            {
+                _restCounter++;
+                WriteDriverRecord(dest, new Vector3(0, 0, -1), Vector3.Zero, Vector3.Zero, guestNowUs, _restCounter, false);
+                return 1;
+            }
+
+            uint waiting = _counter - readerCounter;
+            int available = (int)Math.Min(waiting, (uint)_count);
+            if (available <= 0)
+            {
+                return 0;
+            }
+
+            int copied = Math.Min(available, count);
+            for (int i = 0; i < copied; i++)
+            {
+                int age = copied - 1 - i;
+                Record record = _ring[(_head + MaxRecords - 1 - age) % MaxRecords];
+                bool hasField = fieldOn && record.Field != Vector3.Zero;
+                WriteDriverRecord(dest + (uint)(i * DriverRecordSize), record.Accel, record.Gyro, record.Field, record.TimestampUs, record.Counter, hasField);
+            }
+
+            readerCounter = _counter;
+            return copied;
+        }
+    }
+
+    static void WriteDriverRecord(uint p, Vector3 accel, Vector3 gyro, Vector3 field, long timestampUs, uint counter, bool hasField)
+    {
+        GuestMemory.Fill(p, 0, DriverRecordSize);
+        GuestMemory.Write(p, (ulong)timestampUs);
+        GuestMemory.Write(p + 0x9, (byte)1);   // one gyro range per sample (the packet's mode byte)
+        GuestMemory.Write(p + 0xA, (byte)1);   // counter step: the sample counter is the sequence itself
+        GuestMemory.Write(p + 0xB, (byte)1);   // one sample
+        ushort sequence = (ushort)counter;
+        ushort bits = (ushort)(DriverSampleGyro | DriverSampleAccel | (hasField ? DriverSampleField : 0));
+        GuestMemory.W32(p + 0x18, sequence);
+        GuestMemory.Write(p + 0x1C, sequence);
+        GuestMemory.Write(p + 0x1E, bits);
+        // gyro: x = raw y, y = -raw x, z = raw z
+        GuestMemory.Write(p + 0x20, UnsignedRaw(-gyro.Y * DriverGyroPerRadS));
+        GuestMemory.Write(p + 0x22, UnsignedRaw(gyro.X * DriverGyroPerRadS));
+        GuestMemory.Write(p + 0x24, UnsignedRaw(gyro.Z * DriverGyroPerRadS));
+        // accelerometer: x = -raw y, y = raw x, z = -raw z
+        GuestMemory.Write(p + 0x2C, UnsignedRaw(accel.Y * DriverAccelPerG));
+        GuestMemory.Write(p + 0x2E, UnsignedRaw(-accel.X * DriverAccelPerG));
+        GuestMemory.Write(p + 0x30, UnsignedRaw(-accel.Z * DriverAccelPerG));
+        if (hasField)
+        {
+            // magnetometer: x = -raw x, y = raw y, z = raw z
+            GuestMemory.Write(p + 0x32, SignedRaw(-field.X * DriverFieldPerUt));
+            GuestMemory.Write(p + 0x34, SignedRaw(field.Y * DriverFieldPerUt));
+            GuestMemory.Write(p + 0x36, SignedRaw(field.Z * DriverFieldPerUt));
+        }
+    }
+
+    static ushort UnsignedRaw(float value) => (ushort)Math.Clamp((int)MathF.Round(value) + DriverRawZero, 0, ushort.MaxValue);
+
+    static short SignedRaw(float value) => (short)Math.Clamp((int)MathF.Round(value), short.MinValue, short.MaxValue);
 
     internal static void WriteRestSensorStates(uint states, int numRecords, long nowUs, uint counter)
     {

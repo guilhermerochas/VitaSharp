@@ -441,21 +441,47 @@ public sealed partial class Sensors
         GuestMemory.Write(type, (byte)0);
         return 0;
     }
+    /// <summary>The position of each reader in the driver's record ring (FW 3.74 keeps one per reader, the process id
+    /// or 0x10005 for the calibration); a loaded state starts the readers over.</summary>
+    [SnapshotIgnore]
+    private readonly Dictionary<int, uint> _driverReaders = [];
+
+    /// <summary>The reader id FUN_81004420 gets from sceMotionDevReadForMagnCalib.</summary>
+    private const int MagnCalibReader = 0x10005;
+
+    /// <summary>Copies the reader's unread driver records (MotionDevice.WriteDriverRecords).</summary>
+    private int ReadDriverRecords(uint records, int count, int reader)
+    {
+        lock (_driverReaders)
+        {
+            Poll();
+            uint position = _driverReaders.GetValueOrDefault(reader);
+            int copied = _device.WriteDriverRecords(records, count, ref position, NowUs, _magnetometer);
+            _driverReaders[reader] = position;
+            return copied;
+        }
+    }
+
     /// <summary>
     /// (void *records, int count, uint *updated): the raw sensor records of the caller's ring, as FW 3.74 (SceMotionDev
-    /// 0xC0095F0F, FUN_81004420): a NULL argument or a count outside 1..64 is 0x80360001; *updated says whether the
-    /// driver has new samples, then how many records it copied. No raw sensor ring is emulated: none, nothing new.
+    /// 0xC0095F0F, FUN_81004420): a NULL buffer or a count outside 1..64 is 0x80360001; *updated (optional) says
+    /// whether the driver is sampling, then the records the process has not read yet (0xF0 each, oldest first) are
+    /// copied and their number returned.
     /// </summary>
     [Hle]
     int sceMotionDevRead(uint records, int count, uint updated)
     {
-        if (records == 0 || updated == 0 || count > 0x40 || count < 1)
+        if (records == 0 || count > 0x40 || count < 1)
         {
             return ERR_DEV_NULL;
         }
 
-        GuestMemory.W32(updated, 0);
-        return 0;
+        if (updated != 0)
+        {
+            GuestMemory.W32(updated, 1);
+        }
+
+        return ReadDriverRecords(records, count, ProcessScope.CurrentPid);
     }
 }
 

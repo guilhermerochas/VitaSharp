@@ -2973,29 +2973,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (`scePosNetCtlInetGetScanInfo`) pelo `SceHttp`. Esse serviço não existe mais; dar uma posição ao Near pelo caminho
   do firmware é responder essa requisição com a posição do host (o `SceNetCtl` com redes vistas e uma resposta WPS):
   decidir com o usuário antes. Usa: Near, Mapas.
-- [ ] [P3][M] Magnetômetro, o que falta (o feito está em "Corrigido, falta o usuário testar"): (1) o anel de
-  registros brutos do driver (`sceMotionDevRead`/`ReadForMagnCalib` copiam os registros do leitor, modo 0x10005 do
-  FUN_81004420; o formato do registro ainda não foi lido) e o `dataInfo`. Achado (25/11/2026, small4, estudo do
-  SceMotionDev 3.74): cada registro tem 0xF0 bytes copiados inteiros da fila do driver (até 64, a fila escolhida pelo
-  leitor entre 16); +0xA (4 bits baixos) e +0xB (quantas amostras) no cabeçalho, as amostras de 0x24 bytes a partir
-  de +0xC com o contador de tempo em +0x18 de cada uma (o driver desconta a volta do contador, 0xFFFF por unidade de
-  +0xA); +8 ganha o bit 0x40 quando o registro é de outro leitor. Falta ler o conteúdo de cada amostra (acelerômetro,
-  giroscópio e campo em unidades brutas do sensor). Mais (small4, timebox de 1 h sem fechar): a amostra i começa em
-  `registro + i*0x24` (tempo em +0x18, bandeiras em +0x1E, o bit 0x8 = campo válido, o campo em +0x32/+0x34/+0x36
-  como int16 << 2); o campo vem do magnetômetro no I2C 1, endereço 0x18, registro 0x11 (8 bytes, FUN_810003a4 e
-  vizinhas); acelerômetro e giroscópio chegam pelo syscon (`SceSysconForDriver_40FF3898`, pacotes de movimento):
-  falta ler esse caminho para saber as unidades brutas antes de montar a fila a partir da amostra do host.
-  Lido (small4, 2ª rodada, timebox de 1 h sem fechar): o pacote de movimento do syscon (FUN_81000610 -> FUN_810027e4)
-  tem [0] = 2, [1] = tamanho, [4] -> registro +9, [5] (4 bits baixos = intervalo) -> +0xA, [6..7] = contador da
-  primeira amostra, [8..11] = um nibble de bandeiras por amostra (até 6) e os dados a partir de +0xC, cada grupo de
-  3 x u16 presente conforme o nibble. Na amostra: +0x18 = intervalo x contador, +0x1C = contador, +0x1E = bandeiras
-  (bit 0: +0x20/+0x22/+0x24; bit 2: +0x2C/+0x2E/+0x30; bit 3: o campo +0x32..; bit 1 do nibble: formato largo, com
-  +0x26..+0x2A e +0x38/+0x3A). O driver_us lê o grupo do bit 0 pelo FUN_8100a52c (escalado pelo tempo, provável
-  giroscópio) e o do bit 2 pelo FUN_8100a478 (provável acelerômetro), os dois sem sinal e corrigidos pela calibração
-  de fábrica (`DAT_81015214`, `DAT_810152ac`). Montar a fila a partir da amostra do host exige inverter essa
-  calibração (ler de onde ela vem: a calibração gravada do aparelho) e confirmar qual grupo é qual: [G];
-  (2) o magnetômetro de um controle no PC (o SDL não
-  expõe um).
 - [ ] [P3][G] Processador de mídia Venezia (núcleos MeP + IVC2) para código MeP que não é do firmware (plugin
   VVNZRunner e o homebrew sobre ele; `docs/notes/hardware-coverage.md`): o `vnzimg.skprx` sai do `self2elf` em claro,
   sem chave. Primeira entrega: interpretador do núcleo MeP-c5 numa thread de guest com programa sintético no teste
@@ -3917,6 +3894,23 @@ adiante.
   (timer simulado que dispara 520 us atrasado: 1000 us com o perfil, 1520 sem o modo e no celular). O que testar: rodar
   o TestGame com `build/phone-profile.ps1` no Windows e conferir `delay_late_500us` perto dos 89 us do celular (antes
   529 us) e a linha `Phone profile: on: waits without spinning, on time like the phone's nanosleep` no log e no F8.
+- (01/12/2026, falta testar) [P3][M] Magnetômetro, a fila de registros do driver (fix/magrest;
+  `docs/notes/hardware-coverage.md`): no Vita o `sceMotionDevRead` (e o `sceMotionDevReadForMagnCalib` da
+  atualização de calibração, leitor 0x10005) copia da fila do SceMotionDev os registros de 0xF0 bytes que aquele
+  leitor ainda não leu (FW 3.74 FUN_81004420: até 64, com mais esperando ficam os mais novos; um leitor por processo);
+  cada amostra traz o contador, as bandeiras e as palavras brutas do giroscópio (+0x20), do acelerômetro (+0x2C) e do
+  campo (+0x32, bit 0x8), que o driver_us converte pela calibração de fábrica (FUN_8100a478/a52c/a5fc). O VitaSharp
+  devolvia 0 registros. Agora cada amostra do host vira um registro (um por amostra, contador e tempo crescentes, os
+  eixos do driver pela inversa do mapeamento do PCH-1000, escalas nominais da calibração: ±8 G, ±2000 °/s, 0,15 µT),
+  com o campo só com o magnetômetro ligado; parado, um registro do aparelho deitado por chamada; `*updated` opcional.
+  O `dataInfo` do `sceMotionGetSensorState` (+0x38) é o byte +8 do registro (o driver_us o copia), 0 sem
+  parada nem leitor alheio: o VitaSharp já o deixava 0.
+  F8: linha `motion:` no context.txt (fonte viva ou parada, magnetômetro, campo estável e valor, amostras, versão da
+  calibração, posição de cada leitor). O magnetômetro de um controle no PC não existe no SDL (só acelerômetro e
+  giroscópio); no PC o campo vem do `--input=heading@`. Testes: `MotionMagnetometerTests` (registros com o campo,
+  leitores independentes e os mais novos num buffer curto, parado, linha do F8) e `SystemKernelServicesTests`.
+  Testar: no Android, a calibração do magnetômetro do sistema (Configurações) ou um app de bússola vê o campo mudar ao
+  girar o celular; no PC, `--input=heading@0:90` e a captura F8 mostra `motion: ... magnetometer on, field stable`.
 
 - (01/12/2026, falta testar) [P2][M] **Testhost cresce até ~10 GB: emuladores descartados continuam alcançáveis.** Medido 29/11/2026
   (release/20261129, suíte inteira, 8.411 testes, 536 s): working set 0,9 GB (1 min) → 4,4 GB (2,5 min) → 7,1 GB
