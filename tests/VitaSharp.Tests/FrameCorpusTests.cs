@@ -15,7 +15,7 @@ public sealed class FrameCorpusTests(GuestMemoryFixture fx)
 {
     private static byte[] Picture(int w, int h, byte value)
     {
-        var rgba = new byte[w * h * 4];
+        byte[] rgba = new byte[w * h * 4];
         Array.Fill(rgba, value);
         return rgba;
     }
@@ -116,7 +116,7 @@ public sealed class FrameCorpusTests(GuestMemoryFixture fx)
         {
             FrameCorpus.Table t = Table("sw", E("a/gpu.vsgd", 1, "11"), E("a/gpu.vsgd", 2, "22", stable: false), E("x.vsgd", -1, "replay-failed"));
             t.Write(path);
-            FrameCorpus.Table read = FrameCorpus.Table.Read(path);
+            var read = FrameCorpus.Table.Read(path);
             Assert.Equal(t.Comment, read.Comment);
             Assert.Equal(t.Rows, read.Rows);
         }
@@ -175,7 +175,7 @@ public sealed class FrameCorpusTests(GuestMemoryFixture fx)
         Assert.True(first.ExitCode == 0, first.Output);
         Assert.Contains("this one is the baseline", first.Output, StringComparison.Ordinal);
         string baseline = Assert.Single(Directory.GetFiles(tables, "*.tsv"));
-        FrameCorpus.Table table = FrameCorpus.Table.Read(baseline);
+        var table = FrameCorpus.Table.Read(baseline);
         Assert.True(table.Rows.Count >= 8, first.Output);
         Assert.All(table.Rows, e => Assert.True(e.Stable && e.Frame >= 0 && e.Dump == "PCSA00000_20261130_000001_tudo/gpu.vsgd", e.ToString()));
         Assert.Contains(table.Rows, e => e.AsRecorded != "-");
