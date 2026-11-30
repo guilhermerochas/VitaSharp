@@ -2902,6 +2902,14 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   um toolchain MIPS/Allegrex aberto (ex.: pspdev/psp-gcc) para Windows, Linux e macOS; o binário gerado entra no
   repositório ao lado do fonte, com o script de build em par `.sh`/`.ps1` e os requisitos no README, para quem não tem
   o toolchain. O que for mais simples no lado do host (HLE do núcleo) continua em C#.
+- [ ] [P1][G] Opção "Kernel do PSP": firmware do console × reimplementação própria (decisão do usuário, 01/12/2026).
+  Os módulos de kernel do PSP dentro do firmware do Vita (pcff, tag 0x4C94A1F0) só abrem com a chave que está no pcbc
+  do console. Duas fontes, escolhidas em Ajustes (padrão Automático: firmware se houver `pcbc.bin`/chave do usuário,
+  senão a reimplementação): (1) firmware do console — `pcbc.bin` ou a chave tirados do Vita do próprio usuário, num
+  arquivo dele (como `keys/kirk.txt`), nunca no repositório; guia de dump na doc e aviso no F8/tela quando faltar;
+  (2) reimplementação (HLE, no modelo do PPSSPP) dos módulos de kernel do PSP, sem nada da Sony do lado PSP — o lado
+  Vita (ScePspemu) continua sendo o do firmware. O pcbc aberto (fatias a-g) é o começo do caminho (2). O F8 diz qual
+  fonte está em uso e por quê. Ordem: (1) primeiro (rápido), depois (2) em fatias.
 - [ ] [P0][G] Núcleo de compatibilidade PSP (Allegrex) sob o `SceCompat`, para o ScePspemu real rodar PSP/PSone (prioridade do usuário: o trabalho inteiro de 24/11/2026, começando pela fase 1)
   (estudo e desenho: `docs/notes/psp-compat.md`). O núcleo é MIPS (Allegrex), não ARM: o `pcbc` (boot, PSP
   `0x88600000`) e o `pcff` (flash0 6.6x com os drivers `kermit_*`, PSP `0x8B000000`) rodam nele; o ScePspemu atende os
