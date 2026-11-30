@@ -202,7 +202,7 @@ public static class Wait
                     throw new GuestThreadExitException(0, false);
                 }
 
-                if (self != null && self.CanRunCallbacks && Volatile.Read(ref self.PendingCallbacks) > 0 && GuestThread.CallbackProcessor != null)
+                if (self != null && self.CanRunCallbacks && Volatile.Read(ref self.PendingCallbacks) > 0 && self.CallbackProcessor is { } processCallbacks)
                 {
                     if (TakeCoreBack(sync, self))
                     {
@@ -212,7 +212,7 @@ public static class Wait
                     Monitor.Exit(sync);
                     try
                     {
-                        GuestThread.CallbackProcessor(self);
+                        processCallbacks(self);
                     }
                     finally
                     {
@@ -375,7 +375,7 @@ public static class Wait
     /// <summary>The thread is in a CB wait with notified callbacks to run (threadmgr 3.74: the thread's "callbacks
     /// notified" bit, which every CB wait loop checks before it looks at its object and when it wakes up).</summary>
     internal static bool CallbacksPending(GuestThread? thread)
-        => thread != null && thread.CanRunCallbacks && GuestThread.CallbackProcessor != null && Volatile.Read(ref thread.PendingCallbacks) > 0;
+        => thread != null && thread.CanRunCallbacks && thread.CallbackProcessor != null && Volatile.Read(ref thread.PendingCallbacks) > 0;
 
     /// <summary>Runs the thread's notified callbacks outside <paramref name="sync"/>'s lock (they are guest code that may
     /// call the object), taking the lock back after them.</summary>
@@ -384,7 +384,7 @@ public static class Wait
         Monitor.Exit(sync);
         try
         {
-            GuestThread.CallbackProcessor!(thread);
+            thread.CallbackProcessor!(thread);
         }
         finally
         {
@@ -522,7 +522,7 @@ public static class Wait
             // sceKernelDelayThreadCB: callbacks notified during the delay run inside it, as they arrive, and the delay
             // goes on. Jak and Daxter's vblank-callback thread sits in DelayThreadCB(0xFFFFFFFF) and counts vblanks in
             // its callback: run only on return, its callback never ran and the game's vsync counter stood still.
-            bool callbacks = self != null && self.CanRunCallbacks && GuestThread.CallbackProcessor != null;
+            bool callbacks = self != null && self.CanRunCallbacks && self.CallbackProcessor != null;
             while (GuestClock.WaitTicks < end || !LagSettled(end) || WorkClock.HoldsBack(end, self?.WorkMark))
             {
                 if (self != null && self.Core.StopRequested)
@@ -543,7 +543,7 @@ public static class Wait
                         blocked.Dispose(); // the callback is guest code: it runs holding an emulated core
                         try
                         {
-                            GuestThread.CallbackProcessor!(self);
+                            self.CallbackProcessor!(self);
                         }
                         finally
                         {
@@ -1106,7 +1106,7 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
 
         /// <summary>Its thread is in a CB wait with callbacks to run (a notification that came before the thread was
         /// in the queue, so <see cref="InterruptForCallbacks"/> did not find it).</summary>
-        public bool CallbacksPending => Thread != null && Thread.CanRunCallbacks && GuestThread.CallbackProcessor != null
+        public bool CallbacksPending => Thread != null && Thread.CanRunCallbacks && Thread.CallbackProcessor != null
             && Volatile.Read(ref Thread.PendingCallbacks) > 0;
     }
 
@@ -1204,7 +1204,7 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
 
     private int WaitLoop(GuestThread? self, uint bits, uint mode, Ptr<uint> outBits, Ptr<uint> timeout)
     {
-        bool callbacks = self != null && self.CanRunCallbacks && GuestThread.CallbackProcessor != null;
+        bool callbacks = self != null && self.CanRunCallbacks && self.CallbackProcessor != null;
         long startTicks = GuestClock.Ticks;
         long limitUs = timeout.IsNull ? -1 : timeout.Value;
         bool interrupted = false;
@@ -1216,7 +1216,7 @@ public sealed partial class EventFlag : KernelObject, ICallbackInterruptedWait
                 Monitor.Exit(this);
                 try
                 {
-                    GuestThread.CallbackProcessor!(self);
+                    self.CallbackProcessor!(self);
                 }
                 finally
                 {

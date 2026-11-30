@@ -225,7 +225,9 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// <summary>A callback-processing wait (*CB) outside a callback: notified callbacks run inside it.</summary>
     public bool CanRunCallbacks => CallbackWait && CallbackDepth == 0;
     public volatile object? CurrentWaitSync;
-    public static Func<GuestThread, int>? CallbackProcessor;
+    /// <summary>The thread's process's callback runner (<see cref="Kernel.CallbackProcessor"/>); null for a thread made
+    /// without a process.</summary>
+    public Func<GuestThread, int>? CallbackProcessor => _emu?.Kernel?.CallbackProcessor;
 
     /// <summary>The thread's callbacks in creation order (threadmgr keeps them in a list on the thread and runs them in
     /// that order). UIDs only grow, so the order is the UIDs' order, also after a save state.</summary>

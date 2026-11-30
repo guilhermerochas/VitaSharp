@@ -1275,7 +1275,7 @@ public sealed partial class ThreadMgr : HleModule
         return 0;
     }
 
-    public override void Initialize() => GuestThread.CallbackProcessor = ProcessCallbacks;
+    public override void Initialize() => K.CallbackProcessor = ProcessCallbacks;
 
     /// <summary>Callback runs held because the thread was already running a callback (see <see cref="GuestThread.CallbackDepth"/>).</summary>
     public static long NestedCallbacksHeld;
@@ -1732,7 +1732,7 @@ public sealed partial class ThreadMgr : HleModule
                 // threadmgr 3.74 (0x8101ed4c): a CB wait runs the notified callbacks before each pass over the events
                 if (Wait.CallbacksPending(self))
                 {
-                    GuestThread.CallbackProcessor!(self!);
+                    self!.CallbackProcessor!(self);
                 }
 
                 multi.BeginPass();

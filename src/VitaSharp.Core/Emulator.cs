@@ -214,6 +214,19 @@ public sealed partial class Emulator : IDisposable
         Vfs = new Vfs(options.FsRoot);
         InitProcess();
         EmulationPause.Changed += OnPauseChanged;
+        if (SessionLifetime.EndedCount > 0)
+        {
+            // an earlier session of this host process that something process-wide still holds (Util/SessionLifetime.cs)
+            List<Emulator> held = SessionLifetime.Held();
+            if (held.Count > 0)
+            {
+                Log.Warn(SessionLifetime.Line());
+            }
+            else
+            {
+                Log.Info(SessionLifetime.Line());
+            }
+        }
     }
 
     /// <summary>A further process of the same system (<see cref="SpawnProcess"/>): shares the guest memory's shared regions
@@ -2685,8 +2698,15 @@ public sealed partial class Emulator : IDisposable
         }
     }
 
+    private int _disposed;
+
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return; // ended already: a second Dispose (a host closing twice) does nothing
+        }
+
         if (Parent == null)
         {
             Vita.BeginEnd(); // no process starts any more (a child's start may still be on its host task)
@@ -2739,6 +2759,7 @@ public sealed partial class Emulator : IDisposable
         Vita.Power.Dispose();
         Gpu.Shutdown(); // the worker first, then the backend once the worker left it
         Host.Dispose();
+        SessionLifetime.Ended(this); // (Util/SessionLifetime.cs) the F8 capture says when an ended one stays in memory
     }
 }
 
