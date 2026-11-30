@@ -5484,6 +5484,20 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   cujo nível 0 é um alvo (VulkanRenderer.RtMips.cs) lia o nível 0 pela cópia nativa acima de 1x (não é o caso do AC3L);
   corrigido (rtmips1): acima de 1x a cadeia é montada na escala do alvo (nível 0 = o alvo ampliado, níveis da memória
   ampliados por nearest), o trace não marca mais "*2x>1x" nesse caminho; teste RendererRtMipsTests.
+  Andamento (ac3l2, 29/11/2026; pausado sem código): como o console faz o FORCE_LOAD depois de uma cena sem
+  FORCE_STORE: o SDK do GXM, o libgxm 3.74 (estudo do ac3depth) e o Vita3K concordam na semântica estrita: a
+  profundidade vive no tile buffer e só vai à memória com FORCE_STORE (ou num envio parcial da cena); o Vita3K usa um
+  anexo transitório para a cena sem load nem store (`renderer/src/vulkan/context.cpp`, "we don't read nor write it to
+  memory, use the transient attachment"). O VitaSharp não segue isso: guarda uma imagem de profundidade por superfície
+  e a cena com FORCE_LOAD vê o que a última cena desenhou nela, gravando ou não (`VulkanRenderer.cs` ~1479-1498). A
+  contradição a resolver antes de codar: o ac3depth/ac3w mediram que a carga "do último store" (o G-buffer do quadro
+  anterior) quebra a cena (3D preto / 77% falha), e o experimento do ac3blur ("sem carga" = fundo limpo) é que tira o
+  pisca. As duas coisas só fecham se a memória da superfície de carga do G-buffer nunca recebe um store (fica com o
+  valor inicial, ~fundo): conferir no dump (`--trace-draws=3637`) se o G-buffer usa sceGxmBeginSceneEx com superfície
+  de gravação diferente da de carga (`LoadsFromOtherSurface`, endereço da textura de profundidade lida pela luz) e o
+  que há na memória de 0x61100000 no início do dump. Se sim, a correção genérica é "carga lê só o que um store gravou
+  naquele endereço; sem store anterior, o conteúdo da memória do guest", com teste sintético (A sem store escreve,
+  B com load lê o anterior; com store; Ex com load≠store; MSAA) e `--compare` nos dumps.
 - [ ] [P1][G] PSM em Unity não abre (relato do usuário, 22/11/2026; log de 19:33, NPOA00239): o título traz o próprio
   runtime (`ux0:psm/<título>/runtime/eboot.bin`, PCSI00010 "Unity Runtime for PlayStation Mobile", mais mono_prx e
   bridge_prx), que está cifrado com a chave do conteúdo, e o carregador o lê como SELF comum: `InvalidDataException: Not
