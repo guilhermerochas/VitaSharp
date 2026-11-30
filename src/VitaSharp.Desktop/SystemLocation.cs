@@ -7,7 +7,7 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Desktop;
 
 /// <summary>
-/// The PC's own location service as the SceLibLocation source (--location=system, "Localização: do sistema"), read from
+/// The PC's own location service as the SceLibLocation source (--location=system, the launcher's "system" location option), read from
 /// the system's own location client in a child process, which keeps running and prints a line per position:
 /// <list type="bullet">
 /// <item>Windows: Windows PowerShell's <c>System.Device.Location.GeoCoordinateWatcher</c> (the Windows location service;
@@ -246,7 +246,7 @@ internal sealed class LocationLineParser
     /// <summary>Negative accuracy, course or speed: unknown (Core Location's -1, GeoClue's -1 heading/speed).</summary>
     private static float Known(float value) => value >= 0 && float.IsFinite(value) ? value : float.NaN;
 
-    /// <summary>The leading number of a value ("48.858400°", "25.000000 meters", "NaN").</summary>
+    /// <summary>The leading number of a value ("48.858400" and a degree sign, "25.000000 meters", "NaN").</summary>
     private static double Number(string value)
     {
         int end = 0;
