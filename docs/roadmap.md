@@ -2735,8 +2735,15 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
      Feito (perf/alg9): lb/lbu/lh/lhu/sb/sh fora do delay slot, mult/multu, mfhi/mflo/mthi/mtlo, seb/seh/ext/ins direto
      em IL; F8 `il tier:` com as instruções que o código compilado ainda entrega ao interpretador. Bancada
      `BytesMultiplyAndLikelyBranches`: 8,38 ns/instrução (bloco recusado) → 3,19 (fallback) → 1,24 (IL direta).
-     Falta: medir em gameplay (depende do `pcbc.bin`), lwc1/swc1 e as VFPU além de vadd/vsub/vmul/vdot na IL, IL das
-     demais instruções gerais (div, madd/msub, lwl/lwr) se o F8 as mostrar quentes, Android (sem IL).
+     Feito (perf/alg10): vadd/vsub/vmul numa operação SIMD sobre o banco da VFPU (sem locais; um vetor coluna é um load
+     de 16 bytes; NaN ou resultado ≤ FLT_MIN diferente de zero vai às regras lane a lane, bit a bit iguais ao
+     interpretador), na IL e no cache de blocos; vdot pelo `Dot4` escalar sobre o banco. Bancada `VfpuLoop`: IL 5,01 →
+     4,55 ns/instrução, cache de blocos (caminho do Android) 15,2 → 11,0. F8 `il tier:`: vetores feitos lane a lane e
+     regiões em que se entrou com prefixo da VFPU posto.
+     Falta: medir em gameplay (depende do `pcbc.bin`), o resto do custo da VFPU na IL (vdot exato em SIMD; prefixos
+     compilados se o F8 mostrar muitas regiões com prefixo), lwc1/swc1, lv.q/sv.q e as VFPU além de
+     vadd/vsub/vmul/vdot na IL, IL das demais instruções gerais (div, madd/msub, lwl/lwr) se o F8 as mostrar quentes,
+     Android (sem IL).
   Bloqueios: a camada interna do `pcbc` só o processador seguro decifra (sem chaves; caminho = `pcbc.bin` tirado pelo
   usuário, fora do repositório); as chaves do KIRK são do usuário (`keys/kirk.txt`, decisão registrada no psp-compat.md);
   o GE de compatibilidade do Vita não é documentado (modelo: GE do PSP).

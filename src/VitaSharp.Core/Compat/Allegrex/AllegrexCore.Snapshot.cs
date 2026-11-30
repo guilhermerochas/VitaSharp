@@ -13,7 +13,7 @@ namespace VitaSharp.Core.Compat.Allegrex;
 /// </summary>
 [GenerateSnapshot, SnapshotIgnoreFields("TrapHandler", "_laneS", "_laneT", "_laneD", "_matrixS", "_matrixT", "_matrixD",
     "_pages", "_codePages", "_spillPages", "_generation", "_endBlock", "_ilHotInstructions", "_compiledBlocks", "_ilInstructions", "_ilRejectedBlocks", "_ilBlockers", "_ilShapeRejected", "_ilInterpreted",
-    "_ilInterpretedInstructions", "_exceptionsTaken", "_blockLimit")]
+    "_ilInterpretedInstructions", "_vfpuLaneByLaneInstructions", "_ilVfpuPrefixExits", "_exceptionsTaken", "_blockLimit")]
 public sealed partial class AllegrexCore
 {
     private void AfterSnapshotLoad()

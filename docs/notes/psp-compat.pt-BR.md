@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=a0162dae9e39f595f41ab2a696683155d0d31283ae59ceb0d0d023a540210976 -->
+<!-- pair: psp-compat.md sha256=d3239295613ca1c217595e65009f2e52d62d016ad70ec9c26edca54bfffe8a29 -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -346,11 +346,16 @@ tomam um caminho curto enquanto os prefixos S, T e D estão em repouso. Todo o r
 2. Regiões: o bloco quente e até 15 blocos decodificados que os desvios dele alcançam (destinos tomado e não tomado,
    saltos) vão para um `DynamicMethod` só. Um desvio, ou um jr, para um bloco da região é um salto dentro dele, então
    um laço fica no código compilado; cada bloco só entra quando o orçamento de instruções cabe nele inteiro.
-3. Código: os registradores gerais, da FPU e da VFPU e o FCR31 que ele usa ficam em locais (os da FPU como float, com
-   conversão de bits nas bordas), carregados na entrada e gravados de volta em toda saída. Compila as instruções
+3. Código: os registradores gerais e da FPU e o FCR31 que ele usa ficam em locais (os da FPU como float, com conversão
+   de bits nas bordas), carregados na entrada e gravados de volta em toda saída; os da VFPU ficam no banco do núcleo.
+   Compila as instruções
    simples da ALU, lw/sw, add.s/sub.s/mul.s inline (a operação float do host, com a causa inexact e a faixa conferidas
-   ao lado; a região só entra em arredondamento ao mais próximo sem exceção da FPU habilitada), vadd/vsub/vmul nas
-   lanes em locais e vdot por um `Dot4` escalar (a região só entra com os prefixos em repouso), e o desvio final:
+   ao lado; a região só entra em arredondamento ao mais próximo sem exceção da FPU habilitada), vadd/vsub/vmul numa
+   operação SIMD só sobre o banco (`AllegrexCore.VfpuBank.cs`: um vetor coluna é um load de 16 bytes, qualquer outra
+   ordem de lanes é reunida; uma lane com resultado NaN ou diferente de zero e no máximo FLT_MIN manda a instrução às
+   regras lane a lane, e o resultado continua bit a bit o do interpretador; como o IRCompVFPU do PPSSPP transforma uma
+   operação do vetor inteiro numa operação Vec4 e o backend x64 numa instrução SSE) e vdot por um `Dot4` escalar sobre
+   o banco (a região só entra com os prefixos em repouso), e o desvio final:
    beq/bne/j/jal/jr/jalr e, pela codificação, blez/bgtz, bltz/bgez/bltzal/bgezal e todas as formas branch-likely (não
    tomado: o delay slot é anulado e não conta). As instruções gerais mais quentes também são compiladas direto em IL,
    como o IRCompALU/IRCompLoadStore do PPSSPP: lb/lbu/lh/lhu e sb/sh fora do delay slot, mult/multu (HI e LO no
@@ -368,12 +373,16 @@ tomam um caminho curto enquanto os prefixos S, T e D estão em repouso. Todo o r
 5. Invalidação: cada bloco membro lista a cabeça da região; descartar qualquer membro descarta a região.
 6. O Native AOT (Android) não tem Reflection.Emit: lá o `IlTierSupported` é falso, os blocos nunca pedem compilação e
    o cache de blocos é o caminho rápido (medido num PC com build Native AOT: cerca de 1,6 ns por instrução inteira,
-   10 ns por add.s/mul.s, 19 ns por vadd.q/vmul.q).
+   10 ns por add.s/mul.s, 19 ns por vadd.q/vmul.q antes de o vadd/vsub/vmul do cache de blocos passar ao mesmo código
+   SIMD).
 7. Testes: o `AllegrexIlTierTests` roda de novo todos os outros testes do Allegrex com o tier forçado e blocos de uma
    instrução, então até um teste que roda uma instrução só a roda compilada.
 8. A linha `il tier:` do `compat_core.txt` da captura F8 dá a fração de instruções em código compilado, os primeiros
    bloqueadores dos blocos quentes não compilados e as instruções que o código compilado ainda entrega ao
-   interpretador (contagem e os tipos mais frequentes): as próximas instruções que vale compilar.
+   interpretador (contagem e os tipos mais frequentes): as próximas instruções que vale compilar. Conta também os
+   vadd/vsub/vmul que a checagem SIMD mandou lane a lane e as regiões em que se entrou com um prefixo da VFPU posto (o
+   interpretador roda a primeira instrução delas: compilar os prefixos é o próximo passo da VFPU quando essa contagem
+   for alta).
 
 ### O que exige chaves e o que não exige
 
