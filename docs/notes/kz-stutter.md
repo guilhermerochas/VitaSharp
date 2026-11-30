@@ -162,3 +162,16 @@ Regressions (scratch data root, cold then bump): mania_boot frames pixel-identic
 rebuild); uc_walk same METRICS as main, no errors (frames differ only by the usual camera nondeterminism);
 Uncharted recreates its renderer once at boot, and the second renderer correctly rebuilds only what the first one
 had not finished.
+
+## Cold gameplay on the GTX 1650 (30/11/2026)
+
+Killzone first mission, empty shader cache and NVIDIA driver cache (`--shader-cache=<new dir>`,
+`__GL_SHADER_DISK_CACHE_PATH=<new dir>`), headless, emulator on 0xF0 with other work fenced to 0x0F. All the
+shader/pipeline stalls fall on the first frames of the level (the real-time intro cutscene into the first gameplay
+seconds); walking afterwards had none. Default: 95 frames >= 16.7 ms, 79 >= 50 ms, worst 12.5 s, 39 s stalled in all
+(1560 shaderc compiles, 180 pipelines built on the GPU thread, 151 of them for a fragment program no worker had
+reached yet, created milliseconds before its first draw). `VITASHARP_PIPELINE_LIBRARY=1`: 87 / 75 frames, worst
+15.8 s, 45 s: linking takes the driver compile off the GPU thread (72 ms of links) but the frames then wait for the
+shader translations and libraries instead. The `[shadercache] session` line and the F8 renderer description now
+end with "built on the GPU thread by prediction: not reached by a worker N (fragment program created < 100 ms
+before M), another key predicted K", outside debug mode.
