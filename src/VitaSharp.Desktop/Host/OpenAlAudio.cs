@@ -63,14 +63,25 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
     /// without the extension, or VITASHARP_AUDIO_BUFFER_EVENTS=0).</summary>
     public bool WakesOnBufferEvents => _eventCallback != null;
 
+    /// <summary>Why a full queue polls (null while it waits for buffer events): the A/B variable, an OpenAL without the
+    /// extension or entry points, or the error registering the callback. Shown in <see cref="Describe"/>.</summary>
+    string? _pollingReason = "buffer events not set up";
+
     /// <summary>Registers <see cref="OnAlEvent"/> for the current context's buffer-completed and source-state events
     /// (OpenAL Soft posts them from its mixer and calls the callback on its own event thread, never the mixer's).</summary>
     void EnableBufferEvents()
     {
         try
         {
-            if (Environment.GetEnvironmentVariable(EnvVars.AudioBufferEvents) is "0" or "off" || !_al.IsExtensionPresent("AL_SOFT_events"))
+            if (Environment.GetEnvironmentVariable(EnvVars.AudioBufferEvents) is "0" or "off")
             {
+                _pollingReason = $"{EnvVars.AudioBufferEvents}=0";
+                return;
+            }
+
+            if (!_al.IsExtensionPresent("AL_SOFT_events"))
+            {
+                _pollingReason = "no AL_SOFT_events";
                 return;
             }
 
@@ -78,6 +89,7 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
             var callback = (delegate* unmanaged[Cdecl]<void*, void*, void>)_al.GetProcAddress("alEventCallbackSOFT");
             if (control == null || callback == null)
             {
+                _pollingReason = "no AL_SOFT_events entry points";
                 return;
             }
 
@@ -86,9 +98,11 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
             int* types = stackalloc int[] { AL_EVENT_TYPE_BUFFER_COMPLETED_SOFT, AL_EVENT_TYPE_SOURCE_STATE_CHANGED_SOFT };
             control(2, types, 1);
             _eventCallback = callback;
+            _pollingReason = null;
         }
         catch (Exception e)
         {
+            _pollingReason = $"buffer events failed: {e.Message}";
             Log.Warn($"Audio: OpenAL buffer events unavailable ({e.Message}); Submit polls");
         }
     }
@@ -338,11 +352,16 @@ public sealed unsafe class OpenAlAudio : IAudioBackend
         }
     }
 
+    /// <summary>How a full queue's Submit waits, for <see cref="Describe"/>: "for buffer events", or "by polling 1 ms
+    /// (reason)" with why it polls (<see cref="_pollingReason"/>), so a log or an F8 capture tells an A/B run apart.</summary>
+    public static string QueueWaitText(string? pollingReason) =>
+        pollingReason == null ? "for buffer events" : $"by polling 1 ms ({pollingReason})";
+
     /// <summary>Device, mixer settings and per-stream buffering (debug lines, F10 audio.txt, session summary).</summary>
     public string Describe()
     {
         var sb = new System.Text.StringBuilder($"OpenAL '{_deviceName}' mixer {_mixRate} Hz, update {_updateSamples} samples ({_updateSamples * 1000.0 / _mixRate:F1} ms), " +
-                                               $"a full queue waits {(WakesOnBufferEvents ? "for buffer events" : "by polling 1 ms")}");
+                                               $"a full queue waits {QueueWaitText(_pollingReason)}");
         lock (s_contextLock)
         {
             foreach (var s in _streams)

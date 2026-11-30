@@ -43,7 +43,8 @@ public static unsafe class HostCpuFeatures
     /// <summary>The features the generated code may use on this host.</summary>
     public static readonly Isa Features;
 
-    /// <summary>Where <see cref="Features"/> came from: "runtime" (the .NET runtime's IsSupported) or "cpuid".</summary>
+    /// <summary>Where <see cref="Features"/> came from: "runtime" (the .NET runtime's IsSupported), "runtime
+    /// (VITASHARP_HOST_ISA=runtime)" when the variable turned the detection off in ahead-of-time code, or "cpuid".</summary>
     public static readonly string Source;
 
     public static bool Has(Isa isa) => (Features & isa) == isa;
@@ -51,11 +52,29 @@ public static unsafe class HostCpuFeatures
     static HostCpuFeatures()
     {
         Isa runtime = RuntimeSupported();
-        bool useRuntime = RuntimeFeature.IsDynamicCodeCompiled
-            || Environment.GetEnvironmentVariable(Util.EnvVars.HostIsa) is "runtime";
+        bool forcedRuntime = Environment.GetEnvironmentVariable(Util.EnvVars.HostIsa) is "runtime";
+        bool useRuntime = RuntimeFeature.IsDynamicCodeCompiled || forcedRuntime;
         Isa cpuid = useRuntime ? Isa.None : Detect();
         Features = Resolve(RuntimeFeature.IsDynamicCodeCompiled, runtime, cpuid, useRuntime);
-        Source = useRuntime || cpuid == Isa.None ? "runtime" : "cpuid";
+        Source = SourceName(RuntimeFeature.IsDynamicCodeCompiled, forcedRuntime, cpuid);
+    }
+
+    /// <summary>The <see cref="Source"/> text: under the JIT the runtime always answers; in ahead-of-time code
+    /// VITASHARP_HOST_ISA=runtime (an A/B of the behaviour before the detection) is named, so a log or an F8 capture
+    /// tells that run apart from a CPU without CPUID answers.</summary>
+    public static string SourceName(bool dynamicCode, bool forcedRuntime, Isa cpuid)
+    {
+        if (dynamicCode)
+        {
+            return "runtime";
+        }
+
+        if (forcedRuntime)
+        {
+            return $"runtime ({Util.EnvVars.HostIsa}=runtime)";
+        }
+
+        return cpuid == Isa.None ? "runtime" : "cpuid";
     }
 
     /// <summary>
