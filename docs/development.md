@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=6fd033af83f9a35221f2e6b0cb0a5732a4334c18cb002ac394a584245a2fedf0 -->
+<!-- pair: development.pt-BR.md sha256=747fcd501af726251890bece8716f4861a6d687a2e9b3e49e5a10063f3f3427b -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -22,6 +22,7 @@ dotnet run --project src/VitaSharp.Desktop -c Release          # opens the launc
 dotnet run --project src/VitaSharp.Desktop -c Release -- run <TITLEID>   # opens a game directly
 dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # quick tests (without the CPU fuzz)
 build/coverage.ps1                                              # test coverage report (HTML + summary; also .sh)
+build/test-shards.ps1                                           # the same suite as 2 parallel processes (also .sh; -Shards N)
 build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <out>         # the test game headless: fails on a FAIL (also .sh)
 ```
 
@@ -149,6 +150,12 @@ What `dotnet test tests/VitaSharp.Tests` needs per system; a test whose requirem
   `libshacccg.suprx` in `ur0:data` of Vita3K's data folder or of the folder named by `VITASHARP_TEST_INSTALLED_DATA`.
 - `VITASHARP_TEST_INSTALLED_DATA` (optional, read only): a VitaSharp data folder with installed games and firmware for
   the tests of real installed modules (`LleLibrariesTests`, the Piglet compiler); unset, they are skipped.
+- Shards: `build/test-shards.ps1` / `build/test-shards.sh` (bash 3.2 or newer; Windows: Git Bash or Windows
+  PowerShell; Linux/macOS: bash or pwsh) runs the suite as N processes in parallel (`VITASHARP_TEST_SHARD=i/N`: the
+  test classes whose FNV-1a hash of the full name modulo N is i, so each process has its own static state and the
+  serial "guest" collection becomes N queues). It fails when a shard fails or aborts, prints no summary, runs fewer
+  tests than it lists, or when the shards' `--list-tests` do not add up to the whole suite's (`TestShardTests`,
+  `TestShardsShTests`, `TestShardsPs1Tests`). Each shard's test host needs its own memory (up to ~10 GB today).
 - The microphone tests (`MicrophoneTests`) use a scripted tone on a clock the test moves: no capture device, no
   permission and no sound card are needed on any system.
 - The location tests (`LocationSourceTests`) use a fixed position and a source the test moves: no location service
