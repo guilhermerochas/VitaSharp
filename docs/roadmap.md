@@ -126,6 +126,16 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
   5. (Depende do OK do usuário, esbarra na regra de agentes não validarem em jogos) rodada automática local dos jogos
      instalados, sem janela e com entrada aleatória/roteirizada, com detectores de crash, tela preta, piscada, preto
      onde há blend, buracos no som e queda de fps.
+  6. Resultados do `VitaSharp.TestGame` gravados num Vita de verdade (modelo pspautotests; feat/noplay1, 30/11/2026,
+     feito o mecanismo): o `results.txt` ganhou a linha `# firmware <versão>`; `build/testgame-compare.sh/.ps1
+     --record` transforma o `results.txt` de um console numa gravação `tests/VitaSharp.TestGame/expected/vita-<fw>.txt`
+     (valores voláteis viram `<*>` e IDs do kernel `<uid>`, por `expected/volatile.txt`), e o `testgame-run` compara
+     toda rodada (CI incluso) com cada gravação: status, valor e caso faltando são divergência; sem gravação, tudo
+     como antes. Falta: **o usuário rodar o VPK uma vez no Vita dele** (passos no `tests/VitaSharp.TestGame/README.md`,
+     "Results recorded on a real PS Vita") e trazer o `ux0:data/VSTEST/results.txt`; um agente grava com `--record`,
+     triagem das divergências da primeira comparação (erro do emulador → correção com teste; variação real do console
+     → `<*>` com motivo) e commit da gravação. Depois: casos novos do TestGame pedem uma gravação nova para entrar na
+     comparação.
 
 Divisão do trabalho: os jogos são testados pelo usuário; um erro que ele encontra é corrigido junto com o teste que o
 teria pegado; todo o resto do comportamento é garantido pela suíte do repositório, que qualquer pessoa roda sem nenhum

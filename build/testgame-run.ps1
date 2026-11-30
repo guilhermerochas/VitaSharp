@@ -4,9 +4,12 @@
 # Without FFmpeg on the host (the log's "FFmpeg libraries not found"), the video checks' FAIL lines become SKIP
 # lines that say so: the movie decoder needs it (README: FFmpeg per system; macOS: brew install ffmpeg).
 # Usage: build/testgame-run.ps1 <VitaSharp.Desktop executable or .dll> <VitaSharpTest.vpk> <output folder> [seconds]
-#   output folder: gets the test data folder, testgame.log, testgame.out and results.txt.
+#                                [recordings folder]
+#   output folder: gets the test data folder, testgame.log, testgame.out, results.txt and compare.txt.
 #   seconds: the limit of the run (default 600); the game exits by itself when it is done
 #            (ux0:data/VSTEST/exit_after_run), so the limit only stops a hung run.
+#   recordings folder: results recorded on a real PS Vita (vita-*.txt, default tests/VitaSharp.TestGame/expected);
+#            build/testgame-compare.ps1 compares the run with each one, and a divergence fails the run too.
 # The input checks get every button, both sticks, both touch panels and a tilt from --input (the README's steps).
 # Requirements: the VitaSharp.Desktop build (dotnet for a .dll) and a Vulkan device (a software one is enough:
 # Windows SwiftShader or Mesa lavapipe, Linux Mesa lavapipe, macOS MoltenVK).
@@ -15,11 +18,12 @@ param(
     [Parameter(Position = 1)][string]$Vpk,
     [Parameter(Position = 2)][string]$Out,
     [Parameter(Position = 3)][int]$Seconds = 600,
+    [Parameter(Position = 4)][string]$Recordings,
     [switch]$Help
 )
 $ErrorActionPreference = 'Continue'
 if ($Help -or -not $Desktop) {
-    Get-Content $PSCommandPath -TotalCount 12 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath -TotalCount 15 | ForEach-Object { $_ -replace '^# ?', '' }
     if ($Help) { exit 0 }
     exit 2
 }
@@ -96,7 +100,30 @@ if ($done.Count -eq 0) {
     exit 1
 }
 Write-Host $done[0]
-if ($failures.Count -gt 0) {
+if (-not $Recordings) {
+    $Recordings = Join-Path $PSScriptRoot '../tests/VitaSharp.TestGame/expected'
+}
+$report = Join-Path $Out 'compare.txt'
+$diverged = $false
+$consoleRuns = @(Get-ChildItem -Path $Recordings -Filter 'vita-*.txt' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+if ($consoleRuns.Count -eq 0) {
+    $note = "testgame-run: no results recorded on a real PS Vita in $Recordings (vita-*.txt): only the checks' own contract decides"
+    Set-Content -Path $report -Value $note -Encoding utf8
+    Write-Host $note
+}
+else {
+    $reportLines = New-Object System.Collections.Generic.List[string]
+    foreach ($consoleRun in $consoleRuns) {
+        $compareOutput = & (Join-Path $PSScriptRoot 'testgame-compare.ps1') $outResults $consoleRun.FullName *>&1
+        if ($LASTEXITCODE -ne 0) {
+            $diverged = $true
+        }
+        $compareOutput | ForEach-Object { $reportLines.Add([string]$_) }
+    }
+    Set-Content -Path $report -Value $reportLines -Encoding utf8
+    $reportLines | ForEach-Object { Write-Host $_ }
+}
+if ($failures.Count -gt 0 -or $diverged) {
     exit 1
 }
 Write-Host 'testgame-run: ok'

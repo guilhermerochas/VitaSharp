@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=50b0c19138aa4dee3f0020e88ac55950dae4e300c418b1e04f8a5ca5403c80fa -->
+<!-- pair: development.pt-BR.md sha256=00345141fa50663745104094057e7e24f06dcaf173ac1cf3bee3ce5b46e5e128 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -24,6 +24,7 @@ dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # quick 
 build/coverage.ps1                                              # test coverage report (HTML + summary; also .sh)
 build/test-shards.ps1                                           # the same suite as 2 parallel processes (also .sh; -Shards N)
 build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <out>         # the test game headless: fails on a FAIL (also .sh)
+build/testgame-compare.ps1 <results.txt> <recording>          # a test game run against a real PS Vita's results (also .sh; -Record)
 ```
 
 The command line also has `install`, `install-firmware`, `boot-shell`, `test <scenario>` (automatic scenarios in

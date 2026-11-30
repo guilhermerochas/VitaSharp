@@ -44,7 +44,8 @@ system module that homebrew has to extract from the console.
 area<TAB>check<TAB>OK|FAIL|SKIP<TAB>measured value
 ```
 
-Lines starting with `#` are comments; a complete run ends with `# done ok=N fail=N skip=N`. Every line is also
+Lines starting with `#` are comments; the second one, `# firmware <version> 0x<version>`, names the firmware the run saw
+(`sceKernelGetSystemSwVersion`), and a complete run ends with `# done ok=N fail=N skip=N`. Every line is also
 printed to the system log (`sceClibPrintf`) prefixed with `VSTEST`, so an emulator log shows them too. The user name
 is never written (only its length).
 
@@ -53,6 +54,36 @@ START+SELECT, battery values a console without a battery reports as 0, `app0:` w
 (`delay_*`, `wake_*`, `delay_round_4x1ms`, `mixer_round_deadline*`, `sema_wait_timeout`) split in two: the console's
 contract (a delay or a timeout never ends early in guest time, every mixer round runs) is OK or FAIL, and the bound that
 depends on how busy the host is (how late it ends) only turns an OK into a SKIP with the value.
+
+### Results recorded on a real PS Vita
+
+The checks decide by the contract written in this app; a run on a real console decides whether that contract is the
+console's. As in PPSSPP's pspautotests (whose `.expected` files come from a real PSP), the `results.txt` a real PS
+Vita writes is kept as the expected results, `expected/vita-<firmware>.txt`, and every VitaSharp run is compared
+with it: a divergence is an emulator bug, or an assumption of this app the console refutes (the texture layouts
+below, MSAA coverage, error codes, defaults), found without any game.
+
+Recording it (once per firmware, by someone with a PS Vita on HENkaku / h-encore):
+
+1. Install the VPK (CI artifact `testgame-vpk`, or `./build.sh`) with VitaShell and start *VitaSharp Test*. Do not
+   create `ux0:data/VSTEST/kplugin_expect.txt` (the `kplugin` area is then SKIP).
+2. When the input window opens, press every button, move both sticks, touch both panels and tilt the console; in the
+   dialogs, confirm (cross / OK) and type `VitaSharp` in the keyboard.
+3. When the screen shows the menu, copy `ux0:data/VSTEST/results.txt` to the PC (VitaShell FTP or USB). The file has
+   only results and the firmware version: no user name (only its length), no account, no serial.
+4. `build/testgame-compare.sh --record <that results.txt> tests/VitaSharp.TestGame/expected/vita-<firmware>.txt`
+   (Windows: `build/testgame-compare.ps1 -Record ...`) writes the recording. The values that depend on the moment,
+   the host or the console's settings and input ([`expected/volatile.txt`](expected/volatile.txt)) become `<*>`; the
+   kernel object IDs in a value become `<uid>`, so the rest of it is still compared.
+
+Comparing: `build/testgame-run.sh` / `.ps1` compares every run with each `expected/vita-*.txt` (`compare.txt` in the
+output folder) and fails on a divergence; by hand, `build/testgame-compare.sh <results.txt> <recording>`. A line is
+compared when both sides have it: its status when both are OK or FAIL (SKIP on either side is not compared, as a
+host-dependent timing SKIP on VitaSharp), its value too unless the recording has `<*>`. A check recorded on the
+console and missing from the run is a divergence; a check newer than the recording is only counted (record again to
+cover it). Without any recording the run says so and the checks decide alone, as before. After a divergence that is
+the console's real variation (not an emulator bug), the line's value becomes `<*>` in the recording (or a rule in
+`volatile.txt`), with the reason in the commit.
 
 ### Layout conventions the test assumes
 
@@ -123,7 +154,8 @@ VitaSDK runs inside WSL 2 (Debian or Ubuntu; `wsl --install -d Debian`). Inside 
 - **Checked run** (what the CI's test-game job runs on Windows, Linux and macOS): `build/testgame-run.sh` /
   `build/testgame-run.ps1 <VitaSharp.Desktop executable or .dll> build/VitaSharpTest.vpk <output folder>` does the
   automatic run above (scratch data folder, `exit_after_run`, `--vulkan`, the input steps) and fails when a line is
-  FAIL or the run does not reach `# done`. The `video` checks need FFmpeg on the host (Windows and Linux: downloaded
+  FAIL, the run does not reach `# done` or it diverges from a recording made on a real PS Vita
+  ([above](#results-recorded-on-a-real-ps-vita); an optional fifth argument picks another recordings folder). The `video` checks need FFmpeg on the host (Windows and Linux: downloaded
   by the build; macOS: `brew install ffmpeg`, which the CI's macOS job installs); without it the log says `FFmpeg
   libraries not found` and the script turns their FAIL lines into SKIP lines that say so.
 
@@ -202,6 +234,8 @@ stubs/firmware_stubs.yml  import stubs by NID for firmware libraries VitaSDK has
 third_party/
   vita2d-shaders/     precompiled GXP shaders (+ their Cg sources) from libvita2d, MIT
   font8x8/            8x8 bitmap font, public domain
+expected/             results recorded on a real PS Vita (vita-<firmware>.txt) and volatile.txt, the values a
+                      recording does not compare
 assets/icon0.png      LiveArea icon (generated, 128x128 indexed)
 assets/vstest.mp4     the video area's movie (make_movie.sh / make_movie.ps1, FFmpeg with libx264)
 Makefile              build rules (no CMake)
