@@ -7,6 +7,10 @@ namespace VitaSharp.Core.Hle.Audio.Atrac9
         public int FrameIndex { get; set; }
         public Block[] Blocks { get; }
 
+        /// <summary>VitaSharp: a band-extension mode filled bins with the codec's pseudo-random noise since the last
+        /// reset (decoders with another noise generator cannot match those samples; see Atrac9Reference).</summary>
+        public bool NoiseFilled { get; set; }
+
         public Frame(Atrac9Config config)
         {
             Config = config;

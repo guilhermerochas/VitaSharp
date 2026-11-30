@@ -155,6 +155,7 @@ namespace VitaSharp.Core.Hle.Audio.Atrac9
 
         private static void AddNoiseToSpectrum(Channel channel, int index, int count)
         {
+            channel.Block.Frame.NoiseFilled = true;
             if (channel.Rng == null)
             {
                 int[] sf = channel.ScaleFactors;

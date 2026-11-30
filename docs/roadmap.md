@@ -131,6 +131,17 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
      decodificado pelo VitaSharp e por uma referência aberta (LibAtrac9 etc.), comparando amostra a amostra; efeitos
      do NGS contra a matemática documentada; buracos/underrun/sincronia viram critério de reprovação. No CI, fluxos
      sintéticos.
+     Em andamento (feat/audiocorpus1, 30/11/2026, WIP): `Atrac9Reference` decodifica cada superquadro ATRAC9 pelo nosso
+     decodificador (porte do LibAtrac9) e pelo `atrac9` do FFmpeg (independente; o pacote BtbN que o build baixa tem o
+     decodificador) e mede máx./RMS por superquadro em LSB, com a tolerância da ISO/IEC 11172-4 (MDCT em ponto
+     flutuante: determinístico, não bit-exato); `VitaSharp.Desktop audiocorpus` varre os `.at9` dos títulos e grava a
+     tabela local (`%LOCALAPPDATA%\VitaSharpTools\audio-corpus`); o F8 grava `out_xxh3` (hash do PCM decodificado) em
+     `audio_inputs/frames.tsv`. Doc: `docs/notes/audio-corpus.md`. Achados: o FFmpeg dá o nosso PCM negado em todo
+     superquadro (sinal da IMDCT: LibAtrac9/Vita3K × `av_tx`; inversão de polaridade inaudível; a comparação é feita
+     com o sinal trocado) e preenche o ruído da extensão de banda com outro gerador (superquadros `noise`, fora da
+     tolerância). Acervo do Killzone (390 `.at9` distintos, 885902 superquadros): todos dentro da tolerância (máx.
+     0,51 LSB). Falta: qual polaridade é a da Sony (PCM do decodificador da Sony para um fluxo); os 0-18% de
+     superquadros aleatórios extremos que ainda divergem; ler `audio_inputs/` de uma captura F8 e comparar `out_xxh3`.
   Fontes além dos jogos do usuário: o compilador de shaders da Sony (`libshacccg`, rodando de verdade no emulador)
   compilando programas Cg sintéticos nossos; homebrews e ports abertos (VitaDB, vitaGL, vitasdk); e shaders USSE
   aleatórios válidos contra o interpretador.
