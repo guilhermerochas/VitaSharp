@@ -49,5 +49,13 @@ public sealed class WakeLatencyStatsTests
         string? text = HostThreadPlacement.Parse(stat, core => core == 6 ? 2_000_000 : 0);
         Assert.Equal("host: core 6 (max 2000 MHz), nice 10, state S", text);
         Assert.Null(HostThreadPlacement.Parse("1234 (short) S 1 2", _ => 0));
+
+        // a core or nice field that is not a number (or past an int) is no description, never an exception out of
+        // the F8 thread report
+        fields[36] = "x6";
+        Assert.Null(HostThreadPlacement.Parse("1234 (Guest pthread) " + string.Join(' ', fields), _ => 0));
+        fields[36] = "6";
+        fields[16] = "99999999999";
+        Assert.Null(HostThreadPlacement.Parse("1234 (Guest pthread) " + string.Join(' ', fields), _ => 0));
     }
 }

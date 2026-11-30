@@ -44,8 +44,14 @@ public static class HostThreadPlacement
             return null;
         }
 
-        int nice = int.Parse(fields[16], CultureInfo.InvariantCulture);
-        int core = int.Parse(fields[36], CultureInfo.InvariantCulture);
+        // a field that is not a number (another kernel's layout) is no description, not an exception: Describe's
+        // catch takes only the file errors
+        if (!int.TryParse(fields[16], NumberStyles.Integer, CultureInfo.InvariantCulture, out int nice)
+            || !int.TryParse(fields[36], NumberStyles.Integer, CultureInfo.InvariantCulture, out int core))
+        {
+            return null;
+        }
+
         long khz = maxKhz(core);
         string clock = khz > 0 ? FormattableString.Invariant($" (max {khz / 1000} MHz)") : "";
         return FormattableString.Invariant($"host: core {core}{clock}, nice {nice}, state {fields[0]}");
