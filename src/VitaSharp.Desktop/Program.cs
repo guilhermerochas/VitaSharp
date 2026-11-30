@@ -245,6 +245,10 @@ public static class Program
                 string? tsv = args.Skip(2).FirstOrDefault(a => a.StartsWith("--tsv="))?["--tsv=".Length..];
                 return ListImports(args[1], exeArg, names, tsv);
             }
+            case "shadercorpus":
+                // shadercorpus [--out=<table.tsv>] [--keep-gxp] | shadercorpus compare <old.tsv> <new.tsv>: every GXP program of
+                // every installed title with a static verdict, in a local table (docs/notes/shader-corpus.md)
+                return ShaderCorpus.Run(args.Skip(1).ToArray());
             case "shadertest" when args.Length >= 2:
                 return ShaderTest.Run(ResolveApp(args[1]), args.Skip(2).ToArray());
             case "disasm" when args.Length >= 3:

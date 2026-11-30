@@ -84,6 +84,17 @@ public sealed partial class UsseTranslator
     public HashSet<int> ConstantPointerWords { get; } = new();
     public readonly Dictionary<int, SamplerUse> Samplers = new(); // keyed by SA offset (dependent) or REG_SA_COUNT+index
     public readonly HashSet<string> Warnings = new();
+    /// <summary>The warnings that name an instruction (or an encoding of one) the translator does not implement: the
+    /// program runs without it. A subset of <see cref="Warnings"/>, kept apart so tools can tell a missing instruction
+    /// from a degraded operand (the shader corpus verdict).</summary>
+    public readonly HashSet<string> UnsupportedInstructions = new();
+
+    /// <summary>Records an instruction the translator does not implement (a warning and an unsupported instruction).</summary>
+    private void Unsupported(string what)
+    {
+        Warnings.Add(what);
+        UnsupportedInstructions.Add(what);
+    }
     /// <summary>Banks accessed at a dynamic word index through the switch helpers (<see cref="ShaderGenerator.LowerDynamicIndexing"/>).</summary>
     public readonly SortedSet<string> DynBanks = new(StringComparer.Ordinal);
 
