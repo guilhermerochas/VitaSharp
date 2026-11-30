@@ -2703,6 +2703,20 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     - Com ele: (a) o InitEx do HLE carrega o pcbc.bin em CDRAM+0x600000 e o pcff (já decifrável pelo self2elf, é
       dado) em CDRAM+0x3000000; (b) emular esse núcleo MIPS (bare-metal, CDRAM, o bloco compartilhado dos
       pedidos/interrupções do SceCompat descrito acima) e o lado PSP (Allegrex) que o pcff traz. Os dois jogos de teste param nesse ponto (o de PSP chama antes também `sceCompatFrameBufferInit`).
+- [ ] [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
+  o caminho "esperar o `pcbc.bin` tirado do console" para quem não tem o arquivo). Código nosso, no repositório, que faz no
+  núcleo MIPS (Allegrex) o mesmo que o `os0:kd/pcbc.skprx` decifrado faz depois do `sceCompatInitEx`: monta a memória do
+  núcleo (CDRAM+0x600000 e o `pcff` em CDRAM+0x3000000), fala com o Vita pela mailbox e pelo bloco compartilhado do
+  SceCompat (contrato já mapeado no `docs/notes/psp-compat.md`), atende as interrupções e sobe o kernel do PSP que vem no
+  `pcff` (flash0 do PSP 6.61). Como uma BIOS aberta (PCSX-Redux OpenBIOS, HLE BIOS do mGBA): nada copiado do firmware,
+  só o contrato observado. Com o `pcbc.bin` do usuário presente, ele continua tendo preferência (o firmware original).
+  1. [M] Estudo antes do código: o que o `pcbc` faz que se observa pelo lado do Vita (escritas do SceCompat/pspemu,
+     layout do CDRAM, protocolo da mailbox, ordem do aperto de mão 1-2-3, IRQs) e se os módulos `~PSP` do `pcff`
+     (`kermit_*.prx`) abrem sem o `pcbc` original (KIRK já implementado com as chaves do usuário em `keys/kirk.txt`).
+     O resultado decide o tamanho: só o boot, ou também os módulos `kermit_*` reescritos.
+  2. [G] O boot aberto (MIPS ou HLE no lado do núcleo) com teste: o pspemu real passa do `sceCompatInitEx` e o núcleo
+     chega ao aperto de mão; F8 `compat_core.txt` diz qual boot rodou (aberto ou `pcbc.bin`).
+  3. [G] Depois: os jogos de teste de PSP e PSone pelo pspemu do Vita até a primeira tela.
 - [ ] [P0][G] Núcleo de compatibilidade PSP (Allegrex) sob o `SceCompat`, para o ScePspemu real rodar PSP/PSone (prioridade do usuário: o trabalho inteiro de 24/11/2026, começando pela fase 1)
   (estudo e desenho: `docs/notes/psp-compat.md`). O núcleo é MIPS (Allegrex), não ARM: o `pcbc` (boot, PSP
   `0x88600000`) e o `pcff` (flash0 6.6x com os drivers `kermit_*`, PSP `0x8B000000`) rodam nele; o ScePspemu atende os
