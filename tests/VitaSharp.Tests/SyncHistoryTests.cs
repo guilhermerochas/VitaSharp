@@ -27,7 +27,12 @@ public sealed class SyncHistoryTests(GuestMemoryFixture fixture) : IDisposable
 
     /// <summary>The dump's history line of the object <paramref name="uid"/>.</summary>
     private string HistoryLine(int uid)
-        => Assert.Single(Graph(), line => line.StartsWith("history of ", StringComparison.Ordinal) && line.Contains($" 0x{uid:X}: last ops:", StringComparison.Ordinal));
+    {
+        List<string> graph = Graph();
+        List<string> found = graph.FindAll(line => line.StartsWith("history of ", StringComparison.Ordinal) && line.Contains($" 0x{uid:X}: last ops:", StringComparison.Ordinal));
+        Assert.True(found.Count == 1, "no single history line in:\n" + string.Join('\n', graph));
+        return found[0];
+    }
 
     /// <summary>Each of <paramref name="parts"/> appears in <paramref name="line"/>, in that order.</summary>
     private static void InOrder(string line, params string[] parts)
@@ -73,7 +78,8 @@ public sealed class SyncHistoryTests(GuestMemoryFixture fixture) : IDisposable
     }
 
     /// <summary>A mutex wait: the polling locks that timed out (each a wait replaced by its timeout) fold into one
-    /// entry, the wait shows its owner, and the owner's unlock shows whom it handed the mutex to.</summary>
+    /// entry, the wait shows its owner, and the owner's unlock shows whom it handed the mutex to. A lock with a 0
+    /// timeout also waits (for no time): the test looks only at the wait after them.</summary>
     [Fact]
     public void MutexHistoryShowsTimeoutsTheWaitAndTheHandOver()
     {
@@ -81,6 +87,7 @@ public sealed class SyncHistoryTests(GuestMemoryFixture fixture) : IDisposable
         {
             int mutex = Call(Tm, "sceKernelCreateMutex", "sh-mutex", 0u, 0, 0u);
             Assert.Equal(0, Call(Tm, "sceKernelLockMutex", mutex, 1, new Ptr<uint>(0)));
+            using var timedOut = new ManualResetEventSlim();
             GuestRun locker = _h.Start(_ =>
             {
                 for (int i = 0; i < 3; i++)
@@ -88,9 +95,11 @@ public sealed class SyncHistoryTests(GuestMemoryFixture fixture) : IDisposable
                     Assert.Equal(SceError.WAIT_TIMEOUT, Call(Tm, "sceKernelLockMutex", mutex, 1, new Ptr<uint>(_h.Word(0))));
                 }
 
+                timedOut.Set();
                 Assert.Equal(0, Call(Tm, "sceKernelLockMutex", mutex, 1, new Ptr<uint>(0)));
                 Assert.Equal(0, Call(Tm, "sceKernelUnlockMutex", mutex, 1));
             }, "sh-locker");
+            timedOut.Wait();
             Until(() => locker.Thread.Status == ThreadStatus.Waiting && locker.Thread.CurrentWaitSync is Mutex, "the mutex wait");
 
             string line = HistoryLine(mutex);
@@ -165,6 +174,111 @@ public sealed class SyncHistoryTests(GuestMemoryFixture fixture) : IDisposable
             InOrder(_h.Emu.Kernel.Objects.Get<MsgPipe>(pipe)!.DescribeHistory(0),
                 $"{Uid(main)} received {capacity} bytes at once",
                 $"{Uid(sender.Thread)} sent 8 bytes after waiting (buffer 8)");
+        });
+    }
+
+    /// <summary>A rwlock writer that waits behind readers: refused try-locks fold, the wait names the readers, and the
+    /// last read unlock shows it handed the lock to the waiting writer.</summary>
+    [Fact]
+    public void RwLockHistoryShowsTheWriterWaitingBehindReaders()
+    {
+        _h.OnGuest(main =>
+        {
+            int rwLock = Call(Tm, "sceKernelCreateRWLock", "sh-rwlock", 0u, 0u);
+            Assert.Equal(0, Call(Tm, "sceKernelLockReadRWLock", rwLock, new Ptr<uint>(0)));
+            GuestRun writer = _h.Start(_ =>
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    Assert.Equal(SceError.RW_LOCK_FAILED_TO_LOCK, Call(Tm, "sceKernelTryLockWriteRWLock", rwLock));
+                }
+
+                Assert.Equal(0, Call(Tm, "sceKernelLockWriteRWLock", rwLock, new Ptr<uint>(0)));
+                Assert.Equal(0, Call(Tm, "sceKernelUnlockWriteRWLock", rwLock));
+            }, "sh-writer");
+            Until(() => writer.Thread.Status == ThreadStatus.Waiting && writer.Thread.CurrentWaitSync is RwLock, "the write lock wait");
+
+            string line = HistoryLine(rwLock);
+            Assert.StartsWith("history of ", line, StringComparison.Ordinal);
+            InOrder(line,
+                $"{Uid(main)} locked for reading at once (count 1)",
+                $"{Uid(writer.Thread)} try-lock for writing refused (readers or waiting writers) x2",
+                $"{Uid(writer.Thread)} waits to lock for writing (1 readers hold it)");
+
+            Assert.Equal(0, Call(Tm, "sceKernelUnlockReadRWLock", rwLock));
+            _h.Join(writer);
+            InOrder(_h.Emu.Kernel.Objects.Get<RwLock>(rwLock)!.DescribeHistory(0),
+                $"read unlock by {Uid(main)} (count 1, handed to 1 waiting)",
+                $"{Uid(writer.Thread)} got it for writing after waiting (count 1)",
+                $"write unlock by {Uid(writer.Thread)} (count 0, handed to nobody)");
+        });
+    }
+
+    /// <summary>A simple event set with a bit its waiter does not wait for wakes nobody; failed polls fold; the set of
+    /// the right bit shows the waiter woken with it (the pattern keeps the create bit 0x4).</summary>
+    [Fact]
+    public void SimpleEventHistoryShowsASetThatWokeNobody()
+    {
+        const uint BitA = 0x01000000;
+        const uint BitB = 0x02000000;
+        _h.OnGuest(main =>
+        {
+            int simpleEvent = Call(Tm, "sceKernelCreateSimpleEvent", _h.Str("sh-event"), 0u, 0u, 0u);
+            Assert.Equal(SceError.EVENT_COND, Call(Tm, "sceKernelPollEvent", simpleEvent, BitB, new Ptr<uint>(0), new Ptr<ulong>(0)));
+            Assert.Equal(SceError.EVENT_COND, Call(Tm, "sceKernelPollEvent", simpleEvent, BitB, new Ptr<uint>(0), new Ptr<ulong>(0)));
+            GuestRun waiter = _h.Start(_ =>
+            {
+                Assert.Equal(0, Call(Tm, "sceKernelWaitEvent", simpleEvent, BitB, new Ptr<uint>(0), new Ptr<ulong>(0), new Ptr<uint>(0)));
+            }, "sh-event-waiter");
+            Until(() => waiter.Thread.Status == ThreadStatus.Waiting && waiter.Thread.CurrentWaitSync is SimpleEvent, "the event wait");
+            Assert.Equal(0, Call(Tm, "sceKernelSetEvent", simpleEvent, BitA, 0UL));
+
+            string line = HistoryLine(simpleEvent);
+            InOrder(line,
+                $"{Uid(main)} polled 0x2000000, not set (pattern 0x4) x2",
+                $"{Uid(waiter.Thread)} waits 0x2000000 (pattern 0x4)",
+                $"set 0x1000000 by {Uid(main)} (0x4 -> 0x1000004, woke 0)");
+
+            Assert.Equal(0, Call(Tm, "sceKernelSetEvent", simpleEvent, BitB, 0UL));
+            _h.Join(waiter);
+            InOrder(_h.Emu.Kernel.Objects.Get<SimpleEvent>(simpleEvent)!.DescribeHistory(0),
+                $"set 0x2000000 by {Uid(main)} (0x1000004 -> 0x3000004, woke 1)",
+                $"{Uid(waiter.Thread)} woken for 0x2000000 (got 0x2000000)");
+        });
+    }
+
+    /// <summary>A timer waited for before its event fires: the dump shows the event armed, the start and the wait; the
+    /// fire shows the waiter it woke.</summary>
+    [Fact]
+    public void TimerHistoryShowsTheArmedEventTheWaitAndTheFire()
+    {
+        using var clock = ControlledGuestClock.Stop();
+        _h.OnGuest(main =>
+        {
+            const ulong IntervalUs = 10_000;
+            int timer = Call(Tm, "sceKernelCreateTimer", "sh-timer", 0u, 0u);
+            uint interval = _h.Alloc(8);
+            new Ptr<ulong>(interval).Value = IntervalUs;
+            Assert.Equal(0, Call(Tm, "sceKernelSetTimerEvent", timer, 0, new Ptr<ulong>(interval), 0));
+            Assert.Equal(0, Call(Tm, "sceKernelStartTimer", timer));
+            GuestRun waiter = _h.Start(_ =>
+            {
+                Assert.Equal(0, Call(Tm, "sceKernelWaitEvent", timer, EventBits.Timer, new Ptr<uint>(0), new Ptr<ulong>(0), new Ptr<uint>(0)));
+            }, "sh-timer-waiter");
+            Until(() => waiter.Thread.Status == ThreadStatus.Waiting && waiter.Thread.CurrentWaitSync is TimerObject, "the timer wait");
+
+            string line = HistoryLine(timer);
+            InOrder(line,
+                $"set event every {IntervalUs} us by {Uid(main)} (once)",
+                $"start by {Uid(main)}",
+                $"{Uid(waiter.Thread)} waits 0x8000 (pattern 0x0)");
+
+            clock.Advance((long)IntervalUs + 1);
+            _h.Join(waiter);
+            InOrder(_h.Emu.Kernel.Objects.Get<TimerObject>(timer)!.DescribeHistory(0),
+                "timer fired x1 on ",
+                "(0x0 -> 0x8000, woke 1)",
+                $"{Uid(waiter.Thread)} woken for 0x8000 (got 0x8000)");
         });
     }
 

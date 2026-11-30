@@ -251,8 +251,8 @@ mutex 'X' held by 'Y' (Waiting) count 1, 2 waiting
 wait 'main' 0x400100F5 -> end of 'pthread' 0x4001022F (Running in sceKernelLoadStartModule)
 wait 'a' 0x... -> mutex 'm2' held by 'b' 0x... (Waiting) -> mutex 'm1' held by 'a' 0x... (Waiting) (DEADLOCK: cycle)
 wait 'pthread' 0x4001032F -> sema '' 0x40010325 count 0, last signalled by 'pthread' 0x4001033D
-history of semaphore  0x40010325: last ops: -2210.4 ms [cycle 81234567] signal by 0x4001033D found no waiter (count 1), -2203.1 ms [cycle 2210456] 0x4001032F took units at once (count 0), -0.3 ms [cycle 2290001] 0x4001032F timed out x4012
-history of eventflag Frame Start 0x40010041: last ops: -40.2 ms [cycle 9012345] 0x40010003 waits 0x3 AND (pattern 0x0), -33.4 ms [cycle 7712000] set 0x2 by 0x40010011 (0x0 -> 0x2, woke 0)
+history of semaphore  0x40010325: last ops: -2210 ms [cycle 81234567] signal by 0x4001033D found no waiter (count 1), -2203 ms [cycle 2210456] 0x4001032F took units at once (count 0), -0 ms [cycle 2290001] 0x4001032F timed out x4012
+history of eventflag Frame Start 0x40010041: last ops: -40 ms [cycle 9012345] 0x40010003 waits 0x3 AND (pattern 0x0), -33 ms [cycle 7712000] set 0x2 by 0x40010011 (0x0 -> 0x2, woke 0)
 last frames: ...
 ```
 
@@ -281,9 +281,10 @@ a capture's state.txt). The `wait` lines are the wait graph (`Kernel/WaitGraph.c
 it waits on and the thread that holds it (mutex owner) or that it waits for (thread end), followed to the end of the
 chain; a chain back to a thread already in it is a deadlock. Semaphores and event flags name their last signaller.
 After the `wait` lines, one `history of <kind> <name> <uid>: last ops: ...` line per object a thread waits on
-(semaphore, event flag, mutex and lightweight mutex, cond and lightweight cond, message pipe) lists its last 6
-operations (`Kernel/SyncHistory.cs`: a ring of 40-byte entries kept in the object, written under the lock the
-operation already holds, no allocation per operation), oldest first, each with its guest time before the dump, the
+(semaphore, event flag, mutex and lightweight mutex, cond and lightweight cond, message pipe, rwlock, simple event,
+timer) lists its last 6 operations (`Kernel/SyncHistory.cs`: a ring of 40-byte entries kept in the object, written
+under the lock the operation already holds, no allocation, ~3 ns per operation), oldest first, each with its host
+time before the dump in ms (the host tick count, in ~16 ms steps on Windows; a pause of the emulation counts), the
 calling thread's guest cycles (`[cycle N]`) and the thread:
 - semaphore: `signal by T found no waiter (count N)` (the unit stayed in the count) or `found K waiting`, `T took units
   at once`, `T woken with its units`, `T timed out`;
@@ -298,7 +299,19 @@ calling thread's guest cycles (`[cycle N]`) and the thread:
   unlocked, K ahead)`, `T woken by a signal`, `T timed out`;
 - message pipe: `T sent|received N bytes at once (buffer B)`, `T waits to send|receive N bytes`, `... after waiting`,
   `T try-send|try-receive N bytes refused`, `T timed out`;
+- rwlock: `T locked for reading|writing at once (count N)`, `T waits to lock for writing (K readers hold it)` or `(held
+  for writing by O)`, `T try-lock for ... refused`, `read|write unlock by T (count N, handed to K waiting)` or
+  `handed to nobody`, `T got it for ... after waiting`, `T timed out`;
+- simple event and timer: `set|pulse 0xB by T (0xP -> 0xQ, woke K)`, `clear to &0xM by T`, `T waits 0xB (pattern
+  0xP)`, `T took 0xB at once`, `T woken for 0xB (got 0xG)`, `T polled 0xB, not set`, `T timed out`; a timer also has
+  `set event every N us by T (repeat|once[, pulse])`, `start|stop by T` and `timer fired xN on T (0xP -> 0xQ, woke K)`
+  (T: the thread that found the event due, often `host`, the timer dispatcher);
 - any of them: `cancel by T (now 0xV, released K)`.
+The `hang cause:` line cites the last operation of each object it names, in brackets: every hop of a `DEADLOCK` or
+`probable impasse` cycle (`... waits mutex 'm2' held by 'b' .. [last op: -3 ms [cycle N] 0x.. waits (held by
+0x..)]`), and, when the threads wait with a timeout (a deadline armed), the first timed wait's object
+(`every guest thread waits (1, 1 with a timeout: ...); eventflag F [last op: ... set 0x1 by 0x.. (0x0 -> 0x1, woke 0)]`:
+the bit that was set is not the one waited for); each waited-object line under it ends with the same bracket.
 Repeated refusals of the same thread fold into one entry (`timed out xN`, `polled ... xN`, `try-lock refused ... xN`).
 The dump takes the object's lock for at most 50 ms; when a host thread holds it longer, the ring is read as it is and
 the line ends with `(read without the lock)`, so the dump never hangs with the emulator. The history is not part of

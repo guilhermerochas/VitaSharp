@@ -75,13 +75,48 @@ internal enum SyncOp : byte
     PipeSendFailed,
     /// <summary>A Try receive refused (MPP_EMPTY). Arg: bytes asked; After: bytes in the buffer.</summary>
     PipeReceiveFailed,
+
+    /// <summary>A rwlock lock or try-lock that took it at once. Extra: 1 for writing; After: the lock count.</summary>
+    RwLocked,
+    /// <summary>A rwlock lock that goes to sleep. Arg: the writer's UID (0: readers hold it); Extra: 1 for writing;
+    /// After: the lock count.</summary>
+    RwWaits,
+    /// <summary>A rwlock lock that slept and was handed the lock. Extra: 1 for writing; After: the lock count.</summary>
+    RwWoken,
+    /// <summary>A rwlock try-lock refused. Arg: the writer's UID (0: readers or waiters); Extra: 1 for writing.</summary>
+    RwTryFailed,
+    /// <summary>A rwlock unlock. Arg: 1 for a write unlock; Extra: the waiters it handed the lock to; After: the count.</summary>
+    RwUnlock,
+
+    /// <summary>A simple event or timer set (pulse). Arg: bits; Before/After: the pattern; Extra: the waiters it
+    /// satisfied (bit 7: a pulse).</summary>
+    EventSet,
+    /// <summary>A simple event or timer clear (pattern AND Arg). Before/After: the pattern.</summary>
+    EventClear,
+    /// <summary>An event wait or poll satisfied at once. Arg: bits; Before/After: the pattern.</summary>
+    EventTookAtOnce,
+    /// <summary>An event wait that goes to sleep. Arg: bits; After: the pattern it found.</summary>
+    EventWaits,
+    /// <summary>An event wait satisfied while it slept. Arg: bits; After: the bits it got.</summary>
+    EventWoken,
+    /// <summary>An event poll that found none of its bits (EVENT_COND). Arg: bits; After: the pattern.</summary>
+    EventPollFailed,
+
+    /// <summary>A timer's event came due and fired. Arg: how many fires; Before/After: the pattern; Extra: the waiters
+    /// it satisfied.</summary>
+    TimerFired,
+    /// <summary>sceKernelStartTimer / StopTimer. Arg: 1 start, 0 stop; Extra: 1 when it changed the state.</summary>
+    TimerStartStop,
+    /// <summary>sceKernelSetTimerEvent. Arg: the interval (microseconds, low 32 bits); Extra: bit 0 repeat, bit 1 pulse.</summary>
+    TimerSetEvent,
 }
 
-/// <summary>One operation on a sync object: when (guest clock ticks), the calling thread and its guest cycles at that
+/// <summary>One operation on a sync object: when (<see cref="SyncHistory.Now"/>), the calling thread and its guest cycles at that
 /// moment, the op's argument and the object's state before and after it. 40 bytes.</summary>
 internal struct SyncHistoryEntry
 {
-    public long Ticks;
+    /// <summary>When, in <see cref="SyncHistory.Now"/> milliseconds.</summary>
+    public long Milliseconds;
     public long Cycles;
     public int ThreadUid;
     public uint Arg;
@@ -101,7 +136,8 @@ internal struct SyncHistoryRing
 }
 
 /// <summary>
-/// The last operations on a sync object (semaphore, event flag, mutex, cond, message pipe), for the thread dumps
+/// The last operations on a sync object (semaphore, event flag, mutex, cond, message pipe, rwlock, simple event,
+/// timer), for the thread dumps
 /// (watchdog STALL, F8 capture report, end of run), shown for the objects a thread waits on. A protocol that loses a
 /// wake-up shows there: Dead Space's audio stopped when the output thread's signal found no waiter; a cond signal that
 /// finds nobody waiting, a flag set of bits the waiter does not wait for, a mutex handed to someone else are the same
@@ -118,6 +154,17 @@ internal struct SyncHistory
     /// holding the lock must not hang the watchdog too (RPCS3's thread dump uses a bounded try-lock the same way).</summary>
     internal const int LockWaitMs = 50;
 
+    /// <summary>
+    /// The clock the entries are stamped with and the dumps measure ages against, in milliseconds: the host's tick
+    /// count (<see cref="Environment.TickCount64"/>, a memory read: ~1 ns; its step is the system tick, ~16 ms on
+    /// Windows, 1-4 ms on Linux/macOS). Measured per operation (exclusive run, 30/11/2026):
+    /// <see cref="GuestClock.Ticks"/> ~23 ns (it reads the GC pause total twice around the timestamp),
+    /// <see cref="System.Diagnostics.Stopwatch.GetTimestamp"/> ~12 ns, against an event flag operation of ~40 ns. A hang is seconds long,
+    /// so the coarse step costs nothing there; the order of the entries is the ring's, and the guest's own position is
+    /// the entry's cycle count. An age is host time (a pause of the emulation counts).
+    /// </summary>
+    internal static long Now() => Environment.TickCount64;
+
     private SyncHistoryRing _ring;
 
     /// <summary>Entries written so far (the next one goes at this modulo <see cref="Length"/>).</summary>
@@ -132,7 +179,7 @@ internal struct SyncHistory
         GuestThread? thread = GuestThread.Current;
         int threadUid = thread?.Uid ?? 0;
         long cycles = thread?.OwnCycles ?? 0;
-        long ticks = GuestClock.Ticks;
+        long milliseconds = Now();
         if ((op is SyncOp.TimedOut or SyncOp.FlagTimedOut) && _valid > 0)
         {
             ref SyncHistoryEntry wait = ref _ring[(_count - 1) % Length];
@@ -154,7 +201,7 @@ internal struct SyncHistory
                     last.Repeats++;
                 }
 
-                last.Ticks = ticks;
+                last.Milliseconds = milliseconds;
                 last.Cycles = cycles;
                 last.Before = before;
                 last.After = after;
@@ -163,7 +210,7 @@ internal struct SyncHistory
         }
 
         ref SyncHistoryEntry entry = ref _ring[_count % Length];
-        entry.Ticks = ticks;
+        entry.Milliseconds = milliseconds;
         entry.Cycles = cycles;
         entry.ThreadUid = threadUid;
         entry.Arg = arg;
@@ -178,11 +225,11 @@ internal struct SyncHistory
 
     /// <summary>The entry a thread writes when it goes to sleep; its timeout replaces it.</summary>
     private static bool Sleeps(SyncOp op) => op is SyncOp.FlagWaits or SyncOp.MutexWaits or SyncOp.CondWaits
-        or SyncOp.PipeSendWaits or SyncOp.PipeReceiveWaits;
+        or SyncOp.PipeSendWaits or SyncOp.PipeReceiveWaits or SyncOp.RwWaits or SyncOp.EventWaits;
 
     /// <summary>Refusals a thread repeats in a loop (a timed wait, a poll): one entry with a count.</summary>
     private static bool Folds(SyncOp op) => op is SyncOp.TimedOut or SyncOp.FlagTimedOut or SyncOp.FlagPollFailed
-        or SyncOp.MutexTryFailed or SyncOp.PipeSendFailed or SyncOp.PipeReceiveFailed;
+        or SyncOp.MutexTryFailed or SyncOp.PipeSendFailed or SyncOp.PipeReceiveFailed or SyncOp.RwTryFailed or SyncOp.EventPollFailed;
 
     /// <summary>The entries, oldest first, copied into <paramref name="destination"/> (at least <see cref="Length"/>
     /// long); returns how many.</summary>
@@ -198,12 +245,12 @@ internal struct SyncHistory
     }
 
     /// <summary>
-    /// The history as the thread dumps show it, times relative to <paramref name="nowTicks"/>:
-    /// <c>last ops: -12.1 ms [cycle 81234] set 0x2 by 0x40010040 (0x0 -&gt; 0x2, woke 0), ...</c>. Read under
+    /// The history as the thread dumps show it, times relative to <paramref name="nowTicks"/> (<see cref="Now"/>):
+    /// <c>last ops: -12 ms [cycle 81234] set 0x2 by 0x40010040 (0x0 -&gt; 0x2, woke 0), ...</c>. Read under
     /// <paramref name="gate"/> (the object's lock) when it can be taken within <see cref="LockWaitMs"/>; otherwise read
     /// as it is and marked so.
     /// </summary>
-    public static string Describe(object gate, ref SyncHistory history, long nowTicks)
+    public static string Describe(object gate, ref SyncHistory history, long nowTicks, int last = Length)
     {
         Span<SyncHistoryEntry> entries = stackalloc SyncHistoryEntry[Length];
         bool locked = Monitor.TryEnter(gate, LockWaitMs);
@@ -225,10 +272,11 @@ internal struct SyncHistory
             return locked ? "" : "last ops: none (read without the lock)";
         }
 
-        var sb = new StringBuilder("last ops:");
-        for (int i = 0; i < n; i++)
+        int first = Math.Max(0, n - last);
+        var sb = new StringBuilder(last == 1 ? "last op:" : "last ops:");
+        for (int i = first; i < n; i++)
         {
-            sb.Append(i == 0 ? " " : ", ");
+            sb.Append(i == first ? " " : ", ");
             Append(sb, entries[i], nowTicks);
         }
 
@@ -242,8 +290,8 @@ internal struct SyncHistory
 
     private static void Append(StringBuilder sb, in SyncHistoryEntry entry, long nowTicks)
     {
-        double agoMs = (nowTicks - entry.Ticks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-        sb.Append(FormattableString.Invariant($"-{agoMs:F1} ms [cycle {entry.Cycles}] "));
+        long agoMs = nowTicks - entry.Milliseconds;
+        sb.Append(FormattableString.Invariant($"-{agoMs} ms [cycle {entry.Cycles}] "));
         string thread = Uid(entry.ThreadUid);
         string repeats = entry.Repeats > 0 ? FormattableString.Invariant($" x{entry.Repeats + 1}") : "";
         switch (entry.Op)
@@ -344,6 +392,54 @@ internal struct SyncHistory
             case SyncOp.PipeReceiveFailed:
                 sb.Append(thread).Append($" try-receive {entry.Arg} bytes refused, empty (buffer {entry.After})").Append(repeats);
                 break;
+            case SyncOp.RwLocked:
+                sb.Append(thread).Append($" locked for {RwMode(entry.Extra)} at once (count {(int)entry.After})");
+                break;
+            case SyncOp.RwWaits:
+                sb.Append(thread).Append($" waits to lock for {RwMode(entry.Extra)} (")
+                    .Append(entry.Arg == 0 ? $"{(int)entry.After} readers hold it" : $"held for writing by {Uid((int)entry.Arg)}").Append(')');
+                break;
+            case SyncOp.RwWoken:
+                sb.Append(thread).Append($" got it for {RwMode(entry.Extra)} after waiting (count {(int)entry.After})");
+                break;
+            case SyncOp.RwTryFailed:
+                sb.Append(thread).Append($" try-lock for {RwMode(entry.Extra)} refused (")
+                    .Append(entry.Arg == 0 ? "readers or waiting writers" : $"held for writing by {Uid((int)entry.Arg)}").Append(')').Append(repeats);
+                break;
+            case SyncOp.RwUnlock:
+                sb.Append(entry.Arg == 1 ? "write unlock by " : "read unlock by ").Append(thread)
+                    .Append(entry.Extra == 0 ? $" (count {(int)entry.After}, handed to nobody)" : $" (count {(int)entry.After}, handed to {entry.Extra} waiting)");
+                break;
+            case SyncOp.EventSet:
+                sb.Append((entry.Extra & PulseBit) != 0 ? "pulse 0x" : "set 0x").Append($"{entry.Arg:X} by ").Append(thread)
+                    .Append($" (0x{entry.Before:X} -> 0x{entry.After:X}, woke {entry.Extra & ~PulseBit})");
+                break;
+            case SyncOp.EventClear:
+                sb.Append($"clear to &0x{entry.Arg:X} by ").Append(thread).Append($" (0x{entry.Before:X} -> 0x{entry.After:X})");
+                break;
+            case SyncOp.EventTookAtOnce:
+                sb.Append(thread).Append($" took 0x{entry.Arg:X} at once (0x{entry.Before:X} -> 0x{entry.After:X})");
+                break;
+            case SyncOp.EventWaits:
+                sb.Append(thread).Append($" waits 0x{entry.Arg:X} (pattern 0x{entry.After:X})");
+                break;
+            case SyncOp.EventWoken:
+                sb.Append(thread).Append($" woken for 0x{entry.Arg:X} (got 0x{entry.After:X})");
+                break;
+            case SyncOp.EventPollFailed:
+                sb.Append(thread).Append($" polled 0x{entry.Arg:X}, not set (pattern 0x{entry.After:X})").Append(repeats);
+                break;
+            case SyncOp.TimerFired:
+                sb.Append($"timer fired x{entry.Arg} on ").Append(thread)
+                    .Append($" (0x{entry.Before:X} -> 0x{entry.After:X}, woke {entry.Extra})");
+                break;
+            case SyncOp.TimerStartStop:
+                sb.Append(entry.Arg == 1 ? "start by " : "stop by ").Append(thread).Append(entry.Extra == 0 ? " (no change)" : "");
+                break;
+            case SyncOp.TimerSetEvent:
+                sb.Append("set event every ").Append(entry.Arg).Append(" us by ").Append(thread)
+                    .Append((entry.Extra & 1) != 0 ? " (repeat" : " (once").Append((entry.Extra & 2) != 0 ? ", pulse)" : ")");
+                break;
             default:
                 sb.Append(entry.Op.ToString());
                 break;
@@ -351,6 +447,11 @@ internal struct SyncHistory
     }
 
     private static string Uid(int uid) => uid == 0 ? "host" : $"0x{uid:X}";
+
+    /// <summary>The <see cref="SyncOp.EventSet"/> Extra bit that marks a pulse.</summary>
+    internal const int PulseBit = 0x80;
+
+    private static string RwMode(byte extra) => extra != 0 ? "writing" : "reading";
 
     private static string FlagMode(byte mode)
     {

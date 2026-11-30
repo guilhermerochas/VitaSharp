@@ -22,19 +22,21 @@ public static class WaitGraph
         var waited = new List<KernelObject>();
         foreach (GuestThread thread in all)
         {
-            if (thread.Status != ThreadStatus.Waiting || thread.CurrentWaitSync == null)
+            // read once: a wait that ends while the dump runs still gets the history of the object its line names
+            object? sync = thread.CurrentWaitSync;
+            if (thread.Status != ThreadStatus.Waiting || sync == null)
             {
                 continue;
             }
 
             lines.Add("wait " + Chain(thread, all));
-            if (thread.CurrentWaitSync is KernelObject waitedObject && !waited.Contains(waitedObject))
+            if (sync is KernelObject waitedObject && !waited.Contains(waitedObject))
             {
                 waited.Add(waitedObject);
             }
         }
 
-        long nowTicks = Util.GuestClock.Ticks;
+        long nowTicks = SyncHistory.Now();
         foreach (KernelObject waitedObject in waited)
         {
             string history = waitedObject.DescribeHistory(nowTicks);

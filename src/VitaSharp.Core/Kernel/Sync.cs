@@ -3837,7 +3837,13 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
 
             if (request == null && Writer == self)
             {
-                return LockAgain(write);
+                int again = LockAgain(write);
+                if (again == SceError.OK)
+                {
+                    _history.Record(SyncOp.RwLocked, after: (uint)LockCount, extra: 1);
+                }
+
+                return again;
             }
 
             var deadline = Wait.CallbackWaitDeadline.Start(timeout);
@@ -3863,6 +3869,7 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
                         {
                             ObserveSignal();
                             deadline.WriteLeft(timeout);
+                            _history.Record(SyncOp.RwLocked, after: (uint)LockCount, extra: write ? 1 : 0);
                         }
 
                         return taken;
@@ -3870,11 +3877,13 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
 
                     if (!deadline.PrepareSleep(timeout))
                     {
+                        _history.Record(SyncOp.TimedOut);
                         return SceError.WAIT_TIMEOUT;
                     }
 
                     request = new WaitRequest { Write = write, Priority = self.Priority, ThreadUid = self.Uid };
                     Enqueue(request);
+                    _history.Record(SyncOp.RwWaits, (uint)(Writer?.Uid ?? 0), after: (uint)LockCount, extra: write ? 1 : 0);
                 }
 
                 request.Thread = self;
@@ -3905,6 +3914,7 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
                 if (request.Granted)
                 {
                     result = SceError.OK; // a timeout or cancel that came after the hand-over does not undo it
+                    _history.Record(SyncOp.RwWoken, after: (uint)LockCount, extra: write ? 1 : 0);
                     break;
                 }
 
@@ -3919,6 +3929,11 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
                 {
                     result = SceError.WAIT_TIMEOUT;
                     timeout.TrySet(0);
+                }
+
+                if (result == SceError.WAIT_TIMEOUT)
+                {
+                    _history.Record(SyncOp.TimedOut);
                 }
 
                 break;
@@ -4150,6 +4165,7 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
             ReleaseExpired();
             if (!Available(write: false))
             {
+                _history.Record(SyncOp.RwTryFailed, (uint)(Writer?.Uid ?? 0));
                 return SceError.RW_LOCK_FAILED_TO_LOCK;
             }
 
@@ -4157,6 +4173,7 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
             if (taken == SceError.OK)
             {
                 ObserveSignal();
+                _history.Record(SyncOp.RwLocked, after: (uint)LockCount);
             }
 
             return taken;
@@ -4172,11 +4189,18 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
             ReleaseExpired();
             if (Writer == self)
             {
-                return LockAgain(write: true);
+                int again = LockAgain(write: true);
+                if (again == SceError.OK)
+                {
+                    _history.Record(SyncOp.RwLocked, after: (uint)LockCount, extra: 1);
+                }
+
+                return again;
             }
 
             if (!Available(write: true))
             {
+                _history.Record(SyncOp.RwTryFailed, (uint)(Writer?.Uid ?? 0), extra: 1);
                 return SceError.RW_LOCK_FAILED_TO_LOCK;
             }
 
@@ -4184,6 +4208,7 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
             if (taken == SceError.OK)
             {
                 ObserveSignal();
+                _history.Record(SyncOp.RwLocked, after: (uint)LockCount, extra: 1);
             }
 
             return taken;
@@ -4209,11 +4234,14 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
 
             LockCount--;
             RecordSignal();
+            int handed = 0;
             if (LockCount == 0 && WriteWaiters > 0 && GrantFirstWriter())
             {
+                handed = 1;
                 WakeWaiters();
             }
 
+            _history.Record(SyncOp.RwUnlock, after: (uint)LockCount, extra: handed);
             return SceError.OK;
         }
     }
@@ -4234,16 +4262,19 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
             RecordSignal();
             if (--LockCount > 0)
             {
+                _history.Record(SyncOp.RwUnlock, 1, after: (uint)LockCount);
                 return SceError.OK;
             }
 
             Writer = null;
             LockCount = 0;
+            int grantedBefore = _granted.Count;
             if (HandOver())
             {
                 WakeWaiters();
             }
 
+            _history.Record(SyncOp.RwUnlock, 1, after: (uint)LockCount, extra: _granted.Count - grantedBefore);
             return SceError.OK;
         }
     }
@@ -4263,6 +4294,7 @@ public sealed partial class RwLock : KernelObject, ICallbackInterruptedWait
             ReleaseExpired();
             numRead.TrySet((uint)ReadWaiters);
             numWrite.TrySet((uint)WriteWaiters);
+            _history.Record(SyncOp.Cancelled, before: (uint)LockCount, after: flag == 1 ? 1u : 0u, extra: ReadWaiters + WriteWaiters);
             DequeueAll(SceError.WAIT_CANCEL);
             Writer = flag == 1 ? self : null;
             LockCount = flag == 1 ? 1 : 0;
@@ -4467,10 +4499,12 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
         {
             if (Started)
             {
+                _history.Record(SyncOp.TimerStartStop, 1);
                 return 1;
             }
 
             Started = true;
+            _history.Record(SyncOp.TimerStartStop, 1, extra: 1);
             Base = Clock() - StoppedCount;
             if (Interval != 0)
             {
@@ -4488,10 +4522,12 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
         {
             if (!Started)
             {
+                _history.Record(SyncOp.TimerStartStop, 0);
                 return 0;
             }
 
             FireDue(Clock()); // an event that came before the stop fired
+            _history.Record(SyncOp.TimerStartStop, 0, extra: 1);
             StoppedCount = Clock() - Base;
             Started = false;
             NextEvent = ulong.MaxValue;
@@ -4538,6 +4574,7 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
             Pulse = type == 1;
             Repeat = repeat;
             Interval = interval;
+            _history.Record(SyncOp.TimerSetEvent, (uint)interval, extra: (repeat ? 1 : 0) | (Pulse ? 2 : 0));
             if (Started)
             {
                 Schedule();
@@ -4578,6 +4615,8 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
     private void FireDue(ulong now)
     {
         int fired = 0;
+        int woken = 0;
+        uint patternBefore = CurrentPattern;
         while (!_deleted && NextEvent != ulong.MaxValue && now > NextEvent)
         {
             if (fired == MaxCatchUp)
@@ -4588,17 +4627,24 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
             }
 
             NextEvent = Repeat && Interval != 0 ? NextEvent + Math.Max(Interval, MinRepeatInterval) : ulong.MaxValue;
-            ApplySet(EventBits.Timer, 0, Pulse);
+            woken += ApplySet(EventBits.Timer, 0, Pulse);
             NotifyRegisteredCallbacks(0);
             fired++;
+        }
+
+        if (fired > 0)
+        {
+            _history.Record(SyncOp.TimerFired, (uint)fired, patternBefore, CurrentPattern, woken);
         }
     }
 
     /// <summary>The event set (0x8101dcf8) or pulse (0x8101e370) on the timer's event (the caller holds the lock): the
     /// bits join the pattern, the user data is replaced, and every waiter the pattern matches, in queue order, takes
-    /// its bits (the auto reset clears them at the first); a pulse then puts the pattern and user data back.</summary>
-    private void ApplySet(uint bits, ulong userData, bool pulse)
+    /// its bits (the auto reset clears them at the first); a pulse then puts the pattern and user data back. Returns how
+    /// many waiters it satisfied.</summary>
+    private int ApplySet(uint bits, ulong userData, bool pulse)
     {
+        int woken = 0;
         uint oldPattern = CurrentPattern;
         ulong oldData = LastUserData;
         SetPattern(oldPattern | bits);
@@ -4627,6 +4673,7 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
                     SetPattern(CurrentPattern & ~hit);
                 }
 
+                woken += took ? 1 : 0;
                 _waiters.Remove(node);
             }
 
@@ -4639,10 +4686,16 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
         }
 
         WakeWaiters();
+        return woken;
     }
 
     /// <summary>sceKernelSet/PulseEventWithNotifyCallback on a timer: the user bits go through the timer's event set.</summary>
-    protected override void SetForNotify(uint setPattern, ulong userData, bool pulse) => ApplySet(setPattern, userData, pulse);
+    protected override void SetForNotify(uint setPattern, ulong userData, bool pulse)
+    {
+        uint patternBefore = CurrentPattern;
+        int woken = ApplySet(setPattern, userData, pulse);
+        _history.Record(SyncOp.EventSet, setPattern, patternBefore, CurrentPattern, woken | (pulse ? SyncHistory.PulseBit : 0));
+    }
 
     private int TryTake(uint waitPattern, Ptr<uint> result, Ptr<ulong> userData)
     {
@@ -4677,7 +4730,10 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
         lock (this)
         {
             FireDue(Clock());
-            return TryTake(waitPattern, result, userData);
+            uint patternBefore = CurrentPattern;
+            int taken = TryTake(waitPattern, result, userData);
+            RecordTake(taken, waitPattern, patternBefore);
+            return taken;
         }
     }
 
@@ -4687,11 +4743,26 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
         lock (this)
         {
             FireDue(Clock());
+            uint patternBefore = CurrentPattern;
             EventSet = false;
             UserPattern &= keepPattern;
+            _history.Record(SyncOp.EventClear, keepPattern, patternBefore, CurrentPattern);
         }
 
         return SceError.OK;
+    }
+
+    /// <summary>A poll's entry: the bits taken at once, or a poll that found none (folded when repeated).</summary>
+    private void RecordTake(int taken, uint waitPattern, uint patternBefore)
+    {
+        if (taken == SceError.OK)
+        {
+            _history.Record(SyncOp.EventTookAtOnce, waitPattern, patternBefore, CurrentPattern);
+        }
+        else
+        {
+            _history.Record(SyncOp.EventPollFailed, waitPattern, after: patternBefore);
+        }
     }
 
     /// <summary>Waits for the timer bit (the tests' and the old callers' shape).</summary>
@@ -4708,14 +4779,17 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
         {
             ulong now = Clock();
             FireDue(now);
+            uint patternBefore = CurrentPattern;
             int r = TryTake(waitPattern, result, userData);
             if (r != SceError.EVENT_COND)
             {
+                _history.Record(SyncOp.EventTookAtOnce, waitPattern, patternBefore, CurrentPattern);
                 return r;
             }
 
             var waiter = new Waiter { WaitPattern = waitPattern, Priority = self?.Priority ?? 0 };
             LinkedListNode<Waiter> node = Enqueue(waiter);
+            _history.Record(SyncOp.EventWaits, waitPattern, after: CurrentPattern);
             ulong start = now;
             long? limit = timeout.IsNull ? null : timeout.Value;
             try
@@ -4726,6 +4800,7 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
                     if (slice is <= 0)
                     {
                         timeout.TrySet(0);
+                        _history.Record(SyncOp.TimedOut);
                         return SceError.WAIT_TIMEOUT;
                     }
                     if (NextEvent != ulong.MaxValue)
@@ -4743,6 +4818,7 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
                 {
                     result.TrySet(waiter.Bits);
                     userData.TrySet(waiter.UserData);
+                    _history.Record(SyncOp.EventWoken, waitPattern, after: waiter.Bits);
                 }
                 else
                 {
@@ -4860,6 +4936,7 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
         {
             FireDue(Clock());
             numWait.TrySet((uint)_waiters.Count);
+            _history.Record(SyncOp.Cancelled, before: CurrentPattern, after: CurrentPattern, extra: _waiters.Count);
             EndWaiters(SceError.WAIT_CANCEL);
             Repeat = Pulse = false;
             Interval = 0;
@@ -5067,6 +5144,8 @@ public sealed partial class SimpleEvent : EventObject, ICallbackInterruptedWait
     private sealed class Waiter
     {
         public uint WaitPattern;
+        /// <summary>The bits a set handed the waiter (for the history).</summary>
+        public uint Bits;
         public Ptr<uint> Result;
         public Ptr<ulong> UserData;
         public int Priority;
@@ -5192,7 +5271,18 @@ public sealed partial class SimpleEvent : EventObject, ICallbackInterruptedWait
 
         lock (this)
         {
-            return TryTake(waitPattern, result, userData);
+            uint patternBefore = Pattern;
+            int taken = TryTake(waitPattern, result, userData);
+            if (taken == SceError.OK)
+            {
+                _history.Record(SyncOp.EventTookAtOnce, waitPattern, patternBefore, Pattern);
+            }
+            else
+            {
+                _history.Record(SyncOp.EventPollFailed, waitPattern, after: patternBefore);
+            }
+
+            return taken;
         }
     }
 
@@ -5220,20 +5310,24 @@ public sealed partial class SimpleEvent : EventObject, ICallbackInterruptedWait
                         return SceError.WAIT_DELETE;
                     }
                 }
+                uint patternBefore = Pattern;
                 int r = TryTake(waitPattern, result, userData);
                 if (r != SceError.EVENT_COND)
                 {
                     deadline.WriteLeft(timeout);
+                    _history.Record(SyncOp.EventTookAtOnce, waitPattern, patternBefore, Pattern);
                     return r;
                 }
 
                 if (!deadline.PrepareSleep(timeout))
                 {
+                    _history.Record(SyncOp.TimedOut);
                     return SceError.WAIT_TIMEOUT;
                 }
 
                 var w = new Waiter { WaitPattern = waitPattern, Result = result, UserData = userData, Priority = self?.Priority ?? 0, Space = AddressSpace.Current, Thread = self };
                 LinkedListNode<Waiter> node = Enqueue(w);
+                _history.Record(SyncOp.EventWaits, waitPattern, after: Pattern);
 
                 r = global::VitaSharp.Core.Kernel.Wait.Until(this, w, static w => w.Code.HasValue || global::VitaSharp.Core.Kernel.Wait.CallbacksPending(w.Thread),
                     timeout, null, WaitDescription);
@@ -5256,6 +5350,15 @@ public sealed partial class SimpleEvent : EventObject, ICallbackInterruptedWait
                     result.TrySet(EventBits.Error);
                     userData.TrySet(LastUserData);
                 }
+                else if (r == SceError.WAIT_TIMEOUT)
+                {
+                    _history.Record(SyncOp.TimedOut);
+                }
+                else if (r == SceError.OK)
+                {
+                    _history.Record(SyncOp.EventWoken, waitPattern, after: w.Bits);
+                }
+
                 return r;
             }
         }
@@ -5293,6 +5396,7 @@ public sealed partial class SimpleEvent : EventObject, ICallbackInterruptedWait
         {
             uint oldPattern = Pattern;
             ulong oldData = LastUserData;
+            int woken = 0;
             Pattern |= setPattern;
             LastUserData = userData;
             for (LinkedListNode<Waiter>? n = _waiters.First; n != null;)
@@ -5306,7 +5410,9 @@ public sealed partial class SimpleEvent : EventObject, ICallbackInterruptedWait
                     uint hit = Pattern & w.WaitPattern;
                     if (hit != 0)
                     {
-                        if (w.Multi.Record(w.MultiIndex, Uid, SceError.OK, hit, LastUserData) && AutoReset)
+                        bool took = w.Multi.Record(w.MultiIndex, Uid, SceError.OK, hit, LastUserData);
+                        woken += took ? 1 : 0;
+                        if (took && AutoReset)
                         {
                             Pattern &= ~w.WaitPattern;
                         }
@@ -5319,9 +5425,11 @@ public sealed partial class SimpleEvent : EventObject, ICallbackInterruptedWait
                 }
                 if ((Pattern & w.WaitPattern) != 0)
                 {
+                    w.Bits = Pattern & w.WaitPattern;
+                    woken++;
                     using (AddressSpace.Use(w.Space))
                     {
-                        w.Result.TrySet(Pattern & w.WaitPattern);
+                        w.Result.TrySet(w.Bits);
                         w.UserData.TrySet(LastUserData);
                     }
                     if (AutoReset)
@@ -5339,6 +5447,7 @@ public sealed partial class SimpleEvent : EventObject, ICallbackInterruptedWait
                 Pattern = oldPattern & ~setPattern;
                 LastUserData = oldData;
             }
+            _history.Record(SyncOp.EventSet, setPattern, oldPattern, Pattern, woken | (pulse ? SyncHistory.PulseBit : 0));
             WakeWaiters();
             return SceError.OK;
         }
@@ -5354,7 +5463,9 @@ public sealed partial class SimpleEvent : EventObject, ICallbackInterruptedWait
 
         lock (this)
         {
+            uint patternBefore = Pattern;
             Pattern &= keepPattern;
+            _history.Record(SyncOp.EventClear, keepPattern, patternBefore, Pattern);
         }
 
         return SceError.OK;
@@ -5371,6 +5482,7 @@ public sealed partial class SimpleEvent : EventObject, ICallbackInterruptedWait
         lock (this)
         {
             numWait.TrySet((uint)_waiters.Count);
+            _history.Record(SyncOp.Cancelled, before: Pattern, after: setPattern, extra: _waiters.Count);
             CancelWaiters();
             Pattern = setPattern;
             LastUserData = userData;
@@ -5384,6 +5496,7 @@ public sealed partial class SimpleEvent : EventObject, ICallbackInterruptedWait
         lock (this)
         {
             numWait.TrySet((uint)_waiters.Count);
+            _history.Record(SyncOp.Cancelled, before: Pattern, after: Pattern, extra: _waiters.Count);
             CancelWaiters();
             WakeWaiters();
             return SceError.OK;
