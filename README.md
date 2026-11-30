@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=85137755e1a310878b591c65e218759aa465ada5cd75ffbca2a9aeeeba10e230 -->
+<!-- pair: README.pt-BR.md sha256=6fa2d7453054b8f5135b590d9091a3bad391878f05b327967ecc9cebd894a2b0 -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -309,6 +309,7 @@ the same options with the same names.
 | Microphone, Location | Settings > Audio | What the Vita's microphone hears; a fixed position for apps that ask where the Vita is |
 | Pre-recording | Settings > Advanced | Keeps the last seconds, so **Record everything** includes what happened before `F8` |
 | Enable Kernel Plugins | Settings > Advanced | Off by default (pure firmware); on, loads the plugins of your `config.txt` |
+| PSP kernel | Settings > Advanced | Automatic (default): your console's PSP kernel from your own `keys/pcbc.bin` when there, else VitaSharp's own; or only one of them ([PSP notes](docs/notes/psp-compat.md)) |
 
 Every option, with its command-line switch and the details: [user guide](docs/user-guide.md).
 

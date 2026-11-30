@@ -72,6 +72,9 @@ public sealed class EmulatorOptions
     /// ur0:kernel_plugins (&lt;FsRoot&gt;/ur0/kernel_plugins), where the folder of earlier versions
     /// (&lt;DataRoot&gt;/kernel_plugins, next to <see cref="FsRoot"/>) moves once.</summary>
     public string? KernelPluginsDir { get; init; }
+    /// <summary>The emulator option "PSP kernel" (the Vita has no such setting): where the PSP compat core's kernel
+    /// comes from (Compat/Psp/PspKernelSource.cs). Null: VITASHARP_PSP_KERNEL, else auto.</summary>
+    public Compat.Psp.PspKernelSetting? PspKernel { get; init; }
     /// <summary>An existing guest address space to run in (there is one per process: unit tests that boot an
     /// emulator share the test fixture's). Null: the emulator creates it.</summary>
     public GuestMemory? Memory { get; init; }
@@ -1580,6 +1583,28 @@ public sealed partial class Emulator : IDisposable
     /// it runs with system privileges and uses the firmware's own user-mode libraries (LLE) where VitaSharp's HLE
     /// stops: the process preloads, the sysmodules it loads and the libraries those import.</summary>
     public bool IsSystemProgram { get; internal set; }
+
+    /// <summary>The emulator option "PSP kernel" in effect (<see cref="EmulatorOptions.PspKernel"/>, else
+    /// VITASHARP_PSP_KERNEL, else auto); SceCompat's InitEx resolves it against the user's files.</summary>
+    public Compat.Psp.PspKernelSetting PspKernelSetting
+    {
+        get => _pspKernelSetting ??= Options.PspKernel
+            ?? Compat.Psp.PspKernelChoice.ParseSetting(Environment.GetEnvironmentVariable(EnvVars.PspKernel))
+            ?? Compat.Psp.PspKernelSetting.Auto;
+        internal set => _pspKernelSetting = value;
+    }
+
+    private Compat.Psp.PspKernelSetting? _pspKernelSetting;
+
+    /// <summary>The folder of the user's key files (keys/ next to the file system root, as keys/kirk.txt): the PSP
+    /// kernel's pcbc.bin and pspemu.txt. Tests point it at their own folder.</summary>
+    public string KeysFolder
+    {
+        get => _keysFolder ??= Compat.Psp.PspKernelChoice.KeysFolder(Options.FsRoot);
+        internal set => _keysFolder = value;
+    }
+
+    private string? _keysFolder;
 
     /// <summary>The process is the shell (vs0:vsh/shell/shell.self): its threads run on the Vita's 4th core, the one
     /// the system keeps for itself, instead of the three application cores (<see cref="Kernel.Scheduler"/>).</summary>

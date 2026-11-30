@@ -40,6 +40,12 @@ public sealed partial class SystemServicesVsh
     [SaveState.SnapshotMissing] // states of builds before it: no path kept
     string _fwLoaderPath = "";
 
+    /// <summary>A decrypted image the caller already chose for one firmware path (SceCompat's InitEx with the option
+    /// "PSP kernel" on the console's firmware: the user's pcbc.bin, Compat/Psp/PspKernelSource.cs); the next Load of
+    /// that path gives it, once.</summary>
+    [SaveState.SnapshotIgnore] // set and used inside one InitEx
+    internal (string Path, byte[] Image)? FwLoaderUserImage;
+
     /// <summary>ksceSblFwLoaderLock (0xA6278D27)(const char *path, int zero): takes the loader for a firmware file.</summary>
     [Hle(Nid = 0xA6278D27, Library = "SceSblFwLoaderForDriver")]
     internal int ksceSblFwLoaderLock(uint path, int zero)
@@ -115,6 +121,13 @@ public sealed partial class SystemServicesVsh
     int FwLoaderBlob(string path, out byte[] blob)
     {
         blob = [];
+        if (FwLoaderUserImage is { } chosen && chosen.Path == path)
+        {
+            FwLoaderUserImage = null;
+            blob = chosen.Image;
+            return 0;
+        }
+
         int dot = path.LastIndexOf('.');
         int slash = Math.Max(path.LastIndexOf('/'), path.LastIndexOf(':'));
         string dumpPath = (dot > slash ? path[..dot] : path) + ".bin";

@@ -427,6 +427,10 @@ public static class Runner
             // --kernel-plugins=on|off: the emulator option "Enable Kernel Plugins" (launcher: Configuracoes > Avancado;
             // default VITASHARP_KERNEL_PLUGINS, else off = the pure firmware, no plugin)
             KernelPlugins = OnOff(options, "--kernel-plugins"),
+            // --psp-kernel=auto|firmware|reimplementation: the emulator option "PSP kernel" (launcher: Configuracoes >
+            // Avancado; default VITASHARP_PSP_KERNEL, else auto = the user's firmware file when there, else the
+            // reimplementation)
+            PspKernel = VitaSharp.Core.Compat.Psp.PspKernelChoice.ParseSetting(Opt(options, "--psp-kernel")),
             // --system-language=<0-19>: the launcher's "Idioma do sistema" per game (SceSystemParamLang the game reads)
             SystemLanguage = SystemLanguageOpt(options),
             // --load-shader-cache=on|off: the launcher's "Carregar o cache de shaders antes de jogar" (per game or the global

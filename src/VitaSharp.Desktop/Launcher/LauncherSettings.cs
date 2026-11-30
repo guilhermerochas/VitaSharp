@@ -88,6 +88,10 @@ public sealed class LauncherSettings
     /// <summary>The emulator option "Enable Kernel Plugins": the plugins of ur0:tai / ux0:tai config.txt load (off: the
     /// pure firmware, no plugin; --kernel-plugins).</summary>
     public bool KernelPlugins { get; set; }
+    /// <summary>The emulator option "PSP kernel": auto (the default: the console's firmware when the user's
+    /// keys/pcbc.bin or keys/pspemu.txt is there, else the reimplementation), firmware or reimplementation
+    /// (--psp-kernel=; Compat/Psp/PspKernelSource.cs).</summary>
+    public string PspKernel { get; set; } = "auto";
     /// <summary>RPCN server for Score/TUS ("host" or "host:port", --rpcn=); empty = the local PSN services. Used only
     /// with <see cref="RealInternet"/>.</summary>
     public string RpcnServer { get; set; } = "";
@@ -395,6 +399,8 @@ public sealed class LauncherSettings
         yield return PsnLocalServices ? "--psn-local=on" : "--psn-local=off";
         yield return RealInternet ? "--net=real" : "--net=off";
         yield return KernelPlugins ? "--kernel-plugins=on" : "--kernel-plugins=off";
+        VitaSharp.Core.Compat.Psp.PspKernelSetting pspKernel = VitaSharp.Core.Compat.Psp.PspKernelChoice.ParseSetting(PspKernel) ?? VitaSharp.Core.Compat.Psp.PspKernelSetting.Auto;
+        yield return "--psp-kernel=" + VitaSharp.Core.Compat.Psp.PspKernelChoice.SettingName(pspKernel);
         if (RealInternet && UsesRpcn)
         {
             yield return $"--rpcn={RpcnServer.Trim()}";

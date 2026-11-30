@@ -1208,6 +1208,7 @@ public static class Program
         Console.WriteLine("                             (default on; off = every PSN server request fails as unreachable)");
         Console.WriteLine("               --net=off|real  real internet for game sockets, DNS and HTTP (default off; Sony's servers stay blocked)");
         Console.WriteLine("               --kernel-plugins=on|off  emulator option: load the plugins of ur0:kernel_plugins/config.txt, else ur0:tai / ux0:tai (default off: pure firmware)");
+        Console.WriteLine("               --psp-kernel=auto|firmware|reimplementation  emulator option: the PSP compat core's kernel from your console's pcbc.bin/tag key (keys/ in the data folder) or VitaSharp's own (default auto: the file when there)");
         Console.WriteLine("               --net-allow=host,...  with --net=real, only these hosts/addresses are reachable (localhost = loopback)");
         Console.WriteLine("               --rpcn=host[:port] --rpcn-user=<name> [--rpcn-token=]  Score/TUS on an RPCN server (needs --net=real;");
         Console.WriteLine("                             password in " + EnvVars.RpcnPassword + ")");

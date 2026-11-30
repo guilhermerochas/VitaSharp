@@ -2757,6 +2757,27 @@
   <data name="KernelPluginsDetail" xml:space="preserve">
     <value>Opção do emulador (o Vita não tem): carrega os plugins da pasta ur0:kernel_plugins do emulador (config.txt; senão ur0:tai/config.txt), como um console com o ambiente homebrew instalado. Desligada: firmware puro, nenhum plugin</value>
   </data>
+  <data name="PspKernel" xml:space="preserve">
+    <value>Kernel do PSP</value>
+  </data>
+  <data name="PspKernelDetail" xml:space="preserve">
+    <value>Opção do emulador (o Vita não tem): de onde vem o kernel do núcleo de compatibilidade PSP. O firmware do console precisa de um arquivo tirado do seu próprio Vita na pasta keys da pasta de dados (pcbc.bin, ou a chave da tag do kernel em pspemu.txt; como tirar: docs/notes/psp-compat.pt-BR.md). Automático: o firmware se o arquivo existir, senão a reimplementação própria do VitaSharp (em construção)</value>
+  </data>
+  <data name="PspKernelAuto" xml:space="preserve">
+    <value>Automático</value>
+  </data>
+  <data name="PspKernelFirmware" xml:space="preserve">
+    <value>Firmware do console</value>
+  </data>
+  <data name="PspKernelReimplementation" xml:space="preserve">
+    <value>Reimplementação</value>
+  </data>
+  <data name="PspKernelInUse" xml:space="preserve">
+    <value>Em uso: {0} ({1})</value>
+  </data>
+  <data name="PspKernelMissing" xml:space="preserve">
+    <value>Firmware do console escolhido, mas o arquivo falta ou é inválido: {0}. Os títulos de PSP não iniciam até o arquivo estar na pasta keys ou outra opção ser escolhida</value>
+  </data>
   <data name="MKernelPlugins" xml:space="preserve">
     <value>Ativar Plugins do Kernel</value>
   </data>

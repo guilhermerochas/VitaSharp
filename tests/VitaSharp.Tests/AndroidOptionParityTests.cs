@@ -175,6 +175,7 @@ public sealed class AndroidOptionParityTests : IDisposable
         [nameof(LauncherSettings.SkippedUpdate)] = "the launcher's updater",
         [nameof(LauncherSettings.AudioDevice)] = "an OpenAL output of a PC (the phone routes audio itself)",
         [nameof(LauncherSettings.Model)] = "the PlayStation TV model option; its Android side (controllers on the phone) is the roadmap's PS TV item",
+        [nameof(LauncherSettings.PspKernel)] = "the PSP kernel option (VITASHARP_PSP_KERNEL works on both); its Android settings entry is part of the roadmap's \"Kernel do PSP\" item",
     };
 
     /// <summary>Per-game options: the same property on <see cref="GameSettings"/> or desktop-only.</summary>

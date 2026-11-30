@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=a233ecae7ab4ebd18da42dee2b1e77ffed9d0ffbe98b7ceeb2fc7357d8d97955 -->
+<!-- pair: user-guide.md sha256=a9ae9e93e8d9778bb897495a05991f847f680701887ef86df34958ca500bb714 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -67,8 +67,11 @@ Android) não abre o Sistema do Vita antes de elas estarem instaladas e diz o qu
 **Núcleo de compatibilidade PSP (em andamento).** O emulador de PSP do firmware dá boot num núcleo MIPS a partir do
 `os0:kd/pcbc.skprx`, cujo conteúdo só o processador seguro do console decifra. Para rodá-lo, tire do seu próprio
 console o código de boot decifrado (os 0x5CE0 bytes que o SceCompat carrega na janela + 0x600000) e coloque em
-`os0:kd/pcbc.bin` na pasta de dados (`%APPDATA%\VitaSharp\fs\os0\kd\pcbc.bin` no Windows, o mesmo `fs/os0/kd` dentro
-da pasta de dados no Linux e no macOS). O motor criptográfico KIRK do núcleo (que decifra os módulos `~PSP` do PSP)
+`keys/pcbc.bin` na pasta de dados (`%APPDATA%\VitaSharp\keys\pcbc.bin` no Windows, a mesma pasta `keys` ao lado de
+`fs` no Linux e no macOS; o lugar antigo `os0:kd/pcbc.bin` continua valendo). A opção **Configurações > Avançado >
+Kernel do PSP** (`--psp-kernel=auto|firmware|reimplementation`) escolhe entre esse arquivo (o firmware do seu console)
+e a reimplementação própria do VitaSharp; o Automático, padrão, usa o arquivo quando ele existe. Como tirá-lo e a linha
+do F8: [notas de compatibilidade PSP](notes/psp-compat.pt-BR.md), "Kernel do PSP". O motor criptográfico KIRK do núcleo (que decifra os módulos `~PSP` do PSP)
 precisa das chaves do KIRK, que também não vêm no VitaSharp: coloque-as em `keys/kirk.txt` na pasta de dados (uma
 linha `nome = 32 dígitos hex` por chave: `kirk1` e `kirk7.XX` para a semente XX; `VITASHARP_KIRK_KEYS` aponta outro
 arquivo). Sem elas, o log diz qual chave falta. O VitaSharp não distribui nenhum dos dois. Situação e limites: as
