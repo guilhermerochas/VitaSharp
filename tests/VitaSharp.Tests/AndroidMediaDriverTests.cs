@@ -28,7 +28,7 @@ public sealed class AndroidMediaDriverTests : IDisposable
 
     /// <summary>A device stream that records what it is given; the "device" consumes frames when the test says so, or
     /// by itself when a blocking write finds the buffer full.</summary>
-    private sealed class FakeSink(int rate, int burst, int channels = 2) : IPcmSink
+    internal sealed class FakeSink(int rate, int burst, int channels = 2) : IPcmSink
     {
         public readonly List<short> Data = new();
         public int BufferFrames = int.MaxValue, Starts, Pauses, DisconnectOnWrite = -1, Writes;
@@ -97,7 +97,7 @@ public sealed class AndroidMediaDriverTests : IDisposable
         public void ConsumeAll() => Read = FramesWritten;
     }
 
-    private static short[] Grain(int frames, short value = 1000) => Enumerable.Repeat(value, frames * 2).ToArray();
+    internal static short[] Grain(int frames, short value = 1000) => Enumerable.Repeat(value, frames * 2).ToArray();
 
     [Theory]
     [InlineData(256, 48000, 48000, 192, 4, 2)]   // a 4 ms burst: one grain per period
@@ -109,31 +109,6 @@ public sealed class AndroidMediaDriverTests : IDisposable
         var p = PcmBufferPolicy.For(grain, guest, device, burst);
         Assert.Equal(capacity, p.Capacity);
         Assert.Equal(start, p.StartGrains);
-    }
-
-    /// <summary>A device that refuses to pause or to start again after the pause (onPause/onResume) leaves the stream
-    /// working and says why in the log: both failures were swallowed without a line (silence with no trace in F8).</summary>
-    [Fact]
-    public void AFailedPauseOrResumeOfTheDeviceIsLogged()
-    {
-        var sink = new FakeSink(48000, 960);
-        using var s = new BufferedPcmStream(_ => sink, 48000, 2, 256);
-        for (int i = 0; i < 6; i++)
-        {
-            s.Submit(Grain(256));
-        }
-
-        Assert.Equal(1, sink.Starts);
-        sink.FailStartPause = true;
-        List<string> warnings = LogCapture.Warnings(() =>
-        {
-            s.Pause();
-            s.Resume();
-        });
-        Assert.Contains(warnings, w => w.Contains("pausing the output failed", StringComparison.Ordinal) && w.Contains("refused to pause", StringComparison.Ordinal));
-        Assert.Contains(warnings, w => w.Contains("restarting the output after the pause failed", StringComparison.Ordinal) && w.Contains("refused to start", StringComparison.Ordinal));
-        sink.FailStartPause = false;
-        s.Submit(Grain(256));
     }
 
     [Fact]
