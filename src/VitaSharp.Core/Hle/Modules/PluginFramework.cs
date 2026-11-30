@@ -70,12 +70,23 @@ public sealed partial class PluginFramework : HleModule
 
     bool Enabled => Emu.KernelPluginsEnabled;
 
-    /// <summary>The NIDs of the functions this module offers (read once from its [Hle] declarations).</summary>
-    static readonly HashSet<uint> s_nids = typeof(PluginFramework)
-        .GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-        .SelectMany(m => m.GetCustomAttributes(typeof(HleAttribute), false).Cast<HleAttribute>())
-        .Select(a => a.Nid)
-        .ToHashSet();
+    /// <summary>The NIDs of the functions this module offers: its [Hle] declarations, from the table the HLE binder
+    /// generates at compile time (<see cref="HleBindings"/>), not read with reflection at startup.</summary>
+    static readonly HashSet<uint> s_nids = OfferedNidsOf(HleBindings.For(typeof(PluginFramework))!);
+
+    /// <summary>The NIDs of the framework functions the emulator offers (tests compare them with the declarations).</summary>
+    internal static IReadOnlySet<uint> OfferedNids => s_nids;
+
+    static HashSet<uint> OfferedNidsOf(HleBinding[] bindings)
+    {
+        var nids = new HashSet<uint>(bindings.Length);
+        foreach (HleBinding binding in bindings)
+        {
+            nids.Add(binding.Nid);
+        }
+
+        return nids;
+    }
 
     /// <summary>True when <paramref name="nid"/> is one of the framework functions the emulator offers.</summary>
     internal bool Provides(uint nid) => s_nids.Contains(nid);

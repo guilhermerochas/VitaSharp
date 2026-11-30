@@ -1,3 +1,4 @@
+using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Loader;
@@ -48,6 +49,32 @@ public sealed class PluginFrameworkTests(GuestMemoryFixture fixture) : IDisposab
         GuestMemory.Fill(info, 0xEE, 0x40);
         GuestMemory.W32(info, size);
         return info;
+    }
+
+    /// <summary>The NIDs the framework offers come from the compile-time HLE table; they are exactly the NIDs of its
+    /// [Hle] declarations, as the reflection over its methods that built the set before gave.</summary>
+    [Fact]
+    public void OfferedNidsAreTheNidsOfTheHleDeclarations()
+    {
+        var declared = new HashSet<uint>();
+        foreach (System.Reflection.MethodInfo method in typeof(PluginFramework).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic))
+        {
+            foreach (HleAttribute attribute in method.GetCustomAttributes(typeof(HleAttribute), false).Cast<HleAttribute>())
+            {
+                declared.Add(attribute.Nid);
+            }
+        }
+
+        Assert.Equal(34, declared.Count);
+        Assert.True(declared.SetEquals(PluginFramework.OfferedNids), $"declared {declared.Count}, offered {PluginFramework.OfferedNids.Count}");
+        HleHarness harness = Harness(false);
+        PluginFramework framework = harness.Module<PluginFramework>();
+        foreach (uint nid in declared)
+        {
+            Assert.True(framework.Provides(nid), $"0x{nid:X8}");
+        }
+
+        Assert.False(framework.Provides(ProbeFunctionNid));
     }
 
     [Fact]
