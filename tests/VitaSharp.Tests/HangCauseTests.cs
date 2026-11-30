@@ -61,9 +61,16 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
 
             List<string> lines = HangCause.Analyze(_h.Emu.Kernel.Threads.ToArray());
             Assert.StartsWith("DEADLOCK: each thread holds what the next one waits for: ", lines[0]);
-            string fromA = $"{N(a.Thread)} waits mutex 'hc-second' held by {N(b.Thread)}; {N(b.Thread)} waits mutex 'hc-first' held by {N(a.Thread)} (back to {N(a.Thread)})";
-            string fromB = $"{N(b.Thread)} waits mutex 'hc-first' held by {N(a.Thread)}; {N(a.Thread)} waits mutex 'hc-second' held by {N(b.Thread)} (back to {N(b.Thread)})";
-            Assert.True(lines[0].EndsWith(fromA, StringComparison.Ordinal) || lines[0].EndsWith(fromB, StringComparison.Ordinal), lines[0]);
+            // each hop cites the mutex's last operation: the waiter's own wait on the mutex the other one holds
+            string hopA = $"{N(a.Thread)} waits mutex 'hc-second' held by {N(b.Thread)} [last op: ";
+            string lastOpA = $"0x{a.Thread.Uid:X} waits (held by 0x{b.Thread.Uid:X})]";
+            string hopB = $"{N(b.Thread)} waits mutex 'hc-first' held by {N(a.Thread)} [last op: ";
+            string lastOpB = $"0x{b.Thread.Uid:X} waits (held by 0x{a.Thread.Uid:X})]";
+            Assert.Contains(hopA, lines[0], StringComparison.Ordinal);
+            Assert.Contains(hopB, lines[0], StringComparison.Ordinal);
+            Assert.Contains(lastOpA, lines[0], StringComparison.Ordinal);
+            Assert.Contains(lastOpB, lines[0], StringComparison.Ordinal);
+            Assert.True(lines[0].EndsWith($" (back to {N(a.Thread)})", StringComparison.Ordinal) || lines[0].EndsWith($" (back to {N(b.Thread)})", StringComparison.Ordinal), lines[0]);
             // the system's lines start with the prefix the F8 report finds in the log
             Assert.StartsWith(HangCause.Prefix + "DEADLOCK", HangCause.Lines(_h.Emu)[0]);
 
@@ -123,6 +130,10 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
                 Assert.Contains($"{N(game.Thread)} waits eventflag hc-frame-done, last signalled by {N(endFrame.Thread)} (no timeout)", lines[0], StringComparison.Ordinal);
                 Assert.Contains($"{N(endFrame.Thread)} waits eventflag hc-frame-start, last signalled by {N(game.Thread)} (no timeout)", lines[0], StringComparison.Ordinal);
                 Assert.Contains(" (back to ", lines[0], StringComparison.Ordinal);
+                // each hop cites the flag's last operation: the waiter's own wait for the bit the other one never set
+                Assert.Contains("(no timeout) [last op: ", lines[0], StringComparison.Ordinal);
+                Assert.Contains($"0x{game.Thread.Uid:X} waits 0x2 AND (pattern 0x1)]", lines[0], StringComparison.Ordinal);
+                Assert.Contains($"0x{endFrame.Thread.Uid:X} waits 0x2 AND (pattern 0x1)]", lines[0], StringComparison.Ordinal);
                 Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", frameStart, 0x2u));
             }
 
@@ -203,6 +214,31 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
             _h.Join(sleeper);
             Assert.Equal(-1, timed.Thread.WaitLimitUs);
             Assert.Equal(-1, sleeper.Thread.WaitLimitUs);
+        });
+    }
+
+    /// <summary>A wait with a deadline armed, on an event flag whose last operation set a bit the waiter does not wait
+    /// for: the verdict line itself names the object and that operation, so the line says why the timed loop never
+    /// ends.</summary>
+    [Fact]
+    public void ATimedWaitsVerdictCitesTheLastOperationOfItsObject()
+    {
+        using var clock = ControlledGuestClock.Stop();
+        _h.OnGuest(main =>
+        {
+            const uint LimitUs = 500_000;
+            int flag = Call(Tm, "sceKernelCreateEventFlag", "hc-timed-flag", EventFlag.AttrMulti, 0u, 0u);
+            GuestRun timed = _h.Start(_ => Call(Tm, "sceKernelWaitEventFlag", flag, 0x2u, EventFlag.WaitAnd, new Ptr<uint>(0), new Ptr<uint>(_h.Word(LimitUs))), "hc-timed-flag-waiter");
+            UntilWaiting<EventFlag>(timed, "the timed flag wait");
+            Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", flag, 0x1u));
+
+            List<string> lines = HangCause.Analyze([timed.Thread]);
+            Assert.StartsWith("every guest thread waits (1, 1 with a timeout: those wake by themselves and, with no progress, wait again); eventflag hc-timed-flag", lines[0]);
+            Assert.Contains("[last op: ", lines[0], StringComparison.Ordinal);
+            Assert.EndsWith($"set 0x1 by 0x{main.Uid:X} (0x0 -> 0x1, woke 0)]", lines[0]);
+
+            clock.Advance(LimitUs + 1);
+            _h.Join(timed);
         });
     }
 

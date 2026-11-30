@@ -92,6 +92,7 @@ public static unsafe class HangCause
         var running = new List<GuestThread>();
         int timed = 0;
         int delaying = 0;
+        GuestThread? firstTimed = null;
         foreach (GuestThread thread in live)
         {
             if (IsDelaying(thread))
@@ -105,6 +106,7 @@ public static unsafe class HangCause
             else if (thread.WaitLimitUs >= 0)
             {
                 timed++;
+                firstTimed ??= thread;
             }
         }
 
@@ -138,6 +140,12 @@ public static unsafe class HangCause
             verdict = $"every guest thread waits or sleeps ({live.Count}, {timed} waits with a timeout, {delaying} in a delay: those wake by themselves and, with no progress, wait again)";
         }
 
+        if (firstTimed?.CurrentWaitSync is { } timedSync && LastOp(timedSync) is { Length: > 0 } timedLastOp)
+        {
+            // the timed wait's object: what last happened there says whether the loop can ever be satisfied
+            verdict += $"; {WaitGraph.Hop(timedSync, threads).What}{timedLastOp}";
+        }
+
         var result = new List<string> { verdict };
         result.AddRange(WaitedObjects(live, threads));
         foreach (GuestThread thread in live)
@@ -152,6 +160,20 @@ public static unsafe class HangCause
     }
 
     private static bool IsWaiting(GuestThread thread) => thread.Status == ThreadStatus.Waiting && thread.CurrentWaitSync != null;
+
+    /// <summary>" [last op: -3.0 ms [cycle N] set 0x2 by 0x..]": the waited object's last operation
+    /// (<see cref="SyncHistory"/>), so the verdict line itself says what last happened on the object of an impasse or a
+    /// timed wait; empty for an object without a history.</summary>
+    private static string LastOp(object? sync)
+    {
+        if (sync is not KernelObject kernelObject)
+        {
+            return "";
+        }
+
+        string last = kernelObject.DescribeHistory(SyncHistory.Now(), 1);
+        return last.Length == 0 ? "" : $" [{last}]";
+    }
 
     /// <summary>In a delay (sceKernelDelayThread): Running, with a deadline armed.</summary>
     private static bool IsDelaying(GuestThread thread) => thread.Status != ThreadStatus.Waiting && thread.WaitLimitUs >= 0;
@@ -227,6 +249,8 @@ public static unsafe class HangCause
                 {
                     sb.Append(' ').Append(WaitGraph.Named(path[i].Next));
                 }
+
+                sb.Append(LastOp(path[i].Thread.CurrentWaitSync));
             }
 
             sb.Append(" (back to ").Append(WaitGraph.Named(current)).Append(')');
@@ -269,6 +293,8 @@ public static unsafe class HangCause
             {
                 sb.Append(' ').Append(WaitGraph.Named(holder)).Append(" (").Append(holder.ShortState()).Append(')');
             }
+
+            sb.Append(LastOp(sync));
 
             sb.Append(": waited by ");
             List<GuestThread> list = waiters[sync];

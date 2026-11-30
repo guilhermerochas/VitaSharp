@@ -46,10 +46,12 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
     a receber os eventos do aplicativo (o `IsShell` agora vem da imagem) e que a tela certa fica na frente.
 
 - [ ] [P3][G] **O log e a captura F8 dizem a causa de uma trava de cara:**
-  - **Histórico de cada objeto de sincronização** (event flag, mutex, cond, msgpipe; o semáforo já tem o seu,
-    `Kernel/Sync.SemaHistory.cs`): um anel barato com as
-    últimas operações (Set/Clear/Wait/Signal, thread, padrão de bits, ciclo de guest e tempo de host), despejado no
-    STALL do watchdog e na F8 para os objetos que alguém está esperando.
+  - [x] **Histórico de cada objeto de sincronização** (event flag, mutex, cond, msgpipe, semáforo, rwlock, simple event,
+    timer): um anel barato com as últimas operações (Set/Clear/Wait/Signal, thread, padrão de bits, ciclo de guest e
+    tempo), despejado no STALL do watchdog e na F8 para os objetos que alguém está esperando; a linha `hang cause:` cita
+    a última operação do objeto de cada passo do impasse e da espera com prazo.
+    Feito (30/11/2026, feat/synchist1; em "Corrigido, falta o usuário testar"): `Kernel/SyncHistory.cs`, ~3 ns por
+    operação.
   - [x] **Detector de impasse:** quando todas as threads de um ciclo esperam objetos que só elas mesmas sinalizariam, o
     log diz isso numa linha, em vez de só a lista de threads.
     Feito (29/11/2026, feat/hangcause1; em "Corrigido, falta o usuário testar"): `Kernel/HangCause.cs`. Falta: o
@@ -3878,6 +3880,24 @@ adiante.
   Windows. Testes: `NativeCrashLogTests` (processo filho que cai no código gerado; o testhost instala o log; o formato).
   Testar: num crash do jogo no código gerado (PC ou celular), o log (PC: na mesma sessão; celular: no próximo início) e o
   report.txt da F8 dizem o bloco do guest e o R15.
+- [ ] (30/11/2026, falta testar) [P3][M] O STALL e a F8 mostram as últimas operações de cada objeto esperado
+  (feat/synchist1; item "O log e a captura F8 dizem a causa de uma trava de cara" de Diagnóstico): depois das linhas
+  `wait`, uma linha `history of <tipo> <nome> <uid>: last ops: ...` por objeto que alguma thread espera (semáforo, event
+  flag, mutex/lwmutex, cond/lwcond, msgpipe) com as 6 últimas operações: tempo antes do despejo, ciclo de guest da
+  thread, thread e o que fez (set/clear com o padrão antes -> depois e quantos acordou, espera e como terminou, mutex
+  entregue a quem, signal de cond sem esperador, bytes do pipe e do buffer). Anel de 40 B × 6 no objeto, gravado sob o
+  lock que a operação já segura, 0 alocação; timeouts repetidos viram uma entrada (`timed out xN`); o despejo espera o
+  lock no máximo 50 ms e senão lê sem ele (`(read without the lock)`). Também rwlock (lock/try-lock/unlock e a quem
+  entregou), simple event e timer (set/pulse, clear, espera, poll, disparo do timer, start/stop, intervalo armado), e a
+  linha `hang cause:` cita entre colchetes a última operação do objeto de cada passo de um `DEADLOCK`/`probable
+  impasse` e, com threads esperando com prazo, a do objeto da primeira espera com prazo. Custo: o carimbo de tempo
+  passou do relógio do guest (~23 ns, lê o total de pausas do GC duas vezes) para o tick do host (`TickCount64`, ~1 ns,
+  degraus de ~16 ms no Windows; a ordem fica no anel e o ciclo de guest dá a posição fina). Testes: `SyncHistoryTests`
+  (um por tipo, inclusive rwlock/simple event/timer, anel que dá a volta, objeto apagado, lock tomado, 0 bytes) e
+  `HangCauseTests` (deadlock, impasse e espera com prazo citando a última operação). Testar: num jogo que trava (PC:
+  `[watchdog] STALL` no last.log; F8: `threads_*.txt` e report.txt), as linhas `history of` dos objetos esperados
+  mostram as últimas operações (quem sinalizou ou apagou o quê por último) e a linha `hang cause:` traz
+  `[last op: ...]` do objeto envolvido.
 - [ ] (29/11/2026, falta testar) [P3][M] O log e a F8 dizem a causa de uma trava numa linha (feat/hangcause1; item
   "O log e a captura F8 dizem a causa de uma trava de cara" de Diagnóstico): o `[watchdog] STALL` do PC, o
   `[session] STALL` do Android (que agora traz também a lista de threads) e os `threads_*.txt` da F8 começam com
