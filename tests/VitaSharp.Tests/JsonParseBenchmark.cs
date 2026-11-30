@@ -52,9 +52,12 @@ public sealed class JsonParseBenchmark(GuestMemoryFixture fixture, ITestOutputHe
                     watch.Restart();
                     uint result = d.Call(JsonDriver.ParseBuf, value, text, (uint)document.Length);
                     watch.Stop();
-                    Assert.Equal(0u, result);
+                    Assert.True(result == 0, $"parse {i} of run {run}: 0x{result:X8}");
                     perParse.Add(watch.Elapsed.TotalMicroseconds);
                 }
+
+                // each run starts from a cleared arena: the library ends with it
+                d.Terminate();
             });
         }
 

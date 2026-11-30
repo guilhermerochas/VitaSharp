@@ -207,9 +207,15 @@ public sealed partial class NpWebApi : HleModule
     int sceNpWebApiUtilityParseNpId(string json, uint npId)
     {
         if (npId == 0) return ERR_INVALID_ARGUMENT;
-        string text;
-        try { text = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(json.Trim().Trim('"'))); }
-        catch (FormatException) { return ERR_INVALID_ARGUMENT; }
+        // not Base64: invalid argument (checked by TryFromBase64String, not by catching FromBase64String's exception)
+        string encoded = json.Trim().Trim('"');
+        byte[] decoded = new byte[(encoded.Length + 3) / 4 * 3];
+        if (!Convert.TryFromBase64String(encoded, decoded, out int decodedLength))
+        {
+            return ERR_INVALID_ARGUMENT;
+        }
+
+        string text = System.Text.Encoding.UTF8.GetString(decoded, 0, decodedLength);
         int at = text.IndexOf('@');
         string online = at >= 0 ? text[..at] : text;
         GuestMemory.Fill(npId, 0, 0x24);

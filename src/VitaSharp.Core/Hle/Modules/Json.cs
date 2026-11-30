@@ -945,19 +945,7 @@ public sealed unsafe partial class Json : HleModule
 
     /// <summary>The member's Value, inserted as null when absent; the module's null Value when out of memory.</summary>
     [Hle("_ZN3sce4Json6ObjectixERKNS0_6StringE")]
-    uint ObjectOperatorIndex(uint thisPtr, uint key)
-    {
-        // ObjectIndex releases its temporaries without a finally (it runs once per member of a parse): the entry does
-        uint entryStack = t_sp;
-        try
-        {
-            return ObjectIndex(thisPtr, key);
-        }
-        finally
-        {
-            t_sp = entryStack;
-        }
-    }
+    uint ObjectOperatorIndex(uint thisPtr, uint key) => ObjectIndex(thisPtr, key);
 
     [Hle("_ZN3sce4Json6Object6insertERKNS1_4PairE")]
     uint ObjectInsert(uint ret, uint thisPtr, uint pair)

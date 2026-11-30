@@ -102,6 +102,41 @@ public sealed class HleExceptionFlowTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Equal(0, Date(0));
     }
 
+    [Theory]
+    [InlineData("\"dXNlcjFAYTEuZXU=\"", 0, "user1")]   // "user1@a1.eu", quoted as in the JSON
+    [InlineData("dXNlcjI=", 0, "user2")]                // no suffix
+    [InlineData(" dXNl cjM= ", 0, "user3")]             // whitespace, as Convert.FromBase64String accepts
+    [InlineData("not base64!", unchecked((int)0x80550003), "")]
+    [InlineData("dXNlcj", unchecked((int)0x80550003), "")] // bad length
+    public void NpWebApiParseNpId_DecodesBase64OrRefuses(string json, int result, string onlineId)
+    {
+        NpWebApi webApi = _harness.Module<NpWebApi>();
+        uint npId = _harness.Alloc(0x24);
+        GuestMemory.Fill(npId, 0xAA, 0x24);
+        Assert.Equal(result, Call(webApi, "sceNpWebApiUtilityParseNpId", json, npId));
+        if (result == 0)
+        {
+            Assert.Equal(onlineId, System.Text.Encoding.UTF8.GetString(GuestMemory.ReadSpan(npId, 16)).TrimEnd('\0'));
+            Assert.Equal(1, GuestMemory.Read<byte>(npId + 0x1C));
+        }
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x41, 0x42, 0 }, 0)]
+    [InlineData(new byte[] { 0xC3, 0xA9, 0xE2, 0x82, 0xAC, 0xF0, 0x9F, 0x98, 0x80, 0 }, 0)] // 2, 3 and 4 bytes
+    [InlineData(new byte[] { 0x41, 0xC3, 0 }, unchecked((int)0x801006FF))]             // cut sequence
+    [InlineData(new byte[] { 0xC0, 0x80, 0 }, unchecked((int)0x801006FF))]             // overlong
+    [InlineData(new byte[] { 0xED, 0xA0, 0x80, 0 }, unchecked((int)0x801006FF))]       // encoded surrogate
+    [InlineData(new byte[] { 0xF4, 0x90, 0x80, 0x80, 0 }, unchecked((int)0x801006FF))] // past U+10FFFF
+    [InlineData(new byte[] { 0x41, 0, 0xFF }, 0)]                                        // after the terminator
+    public void AppUtilCheckUtf8_AcceptsWellFormedUtf8Only(byte[] text, int result)
+    {
+        AppUtil appUtil = _harness.Module<AppUtil>();
+        uint p = _harness.Alloc((uint)text.Length);
+        text.CopyTo(GuestMemory.Span(p, text.Length));
+        Assert.Equal(result, Call(appUtil, "AppUtilCheckUtf8", p, (uint)text.Length));
+    }
+
     [Fact]
     public void Nan_WithAnEmptyHexTagIsTheDefaultNaN()
     {
