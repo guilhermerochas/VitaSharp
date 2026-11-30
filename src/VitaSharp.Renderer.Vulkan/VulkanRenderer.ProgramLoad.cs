@@ -120,6 +120,11 @@ public sealed unsafe partial class VulkanRenderer
 
     private void FragmentProgramCreatedCore(GxmFragmentProgram fragmentProgram, GxmProgramInfo? vertexProgram)
     {
+        if (fragmentProgram.Info != null)
+        {
+            _fragmentProgramCreated.TryAdd(fragmentProgram.Info.Program.Hash, System.Diagnostics.Stopwatch.GetTimestamp());
+        }
+
         if (!ProgramLoadActive || fragmentProgram.IsMaskUpdate || fragmentProgram.Info == null)
         {
             return;
@@ -569,6 +574,42 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
+    /// <summary>Fragment programs with at least one pipeline built by a worker (program load or draw prefetch), in every
+    /// mode: tells a pipeline the GPU thread had to build whose program no worker had reached yet (queue behind, or the
+    /// program created right before its draw) from a wrong prediction.</summary>
+    private readonly ConcurrentDictionary<ulong, byte> _predictedFragmentPrograms = new();
+    /// <summary>When each fragment program was first created (sceGxmShaderPatcherCreateFragmentProgram), by its hash.</summary>
+    private readonly ConcurrentDictionary<ulong, long> _fragmentProgramCreated = new();
+    /// <summary>A fragment program created less than this before the GPU thread built one of its pipelines counts as
+    /// "created right before its draw": less than a pipeline's driver compile (60-90 ms on the GTX 1650), so no
+    /// worker could have had it ready.</summary>
+    internal const double CreatedBeforeDrawMs = 100;
+    private int _statGpuNotReached, _statGpuMispredicted, _statGpuCreatedJustBefore;
+
+    /// <summary>Pipelines the GPU thread built itself, by what the workers had for their fragment program: none yet
+    /// (and of those, how many were created less than <see cref="CreatedBeforeDrawMs"/> before), or another key.</summary>
+    public (int NotReached, int Mispredicted, int CreatedJustBefore) GpuThreadPipelinePredictions =>
+        (_statGpuNotReached, _statGpuMispredicted, _statGpuCreatedJustBefore);
+
+    /// <summary>GPU thread, for each pipeline it builds itself: classifies it by the workers' prediction.</summary>
+    private void NoteGpuThreadPipelinePrediction(ulong fsProgramHash)
+    {
+        if (_predictedFragmentPrograms.ContainsKey(fsProgramHash))
+        {
+            _statGpuMispredicted++;
+            return;
+        }
+
+        _statGpuNotReached++;
+        if (_fragmentProgramCreated.TryGetValue(fsProgramHash, out long created) && Ms(System.Diagnostics.Stopwatch.GetTimestamp() - created) < CreatedBeforeDrawMs)
+        {
+            _statGpuCreatedJustBefore++;
+        }
+    }
+
+    private string GpuThreadPredictionReport() =>
+        $"; built on the GPU thread by prediction: not reached by a worker {_statGpuNotReached} (fragment program created < {CreatedBeforeDrawMs:F0} ms before {_statGpuCreatedJustBefore}), another key predicted {_statGpuMispredicted}";
+
     /// <summary>Debug mode: the pipelines built at program load and by the draw prefetch, by fragment program hash (with
     /// the fragment hint key), to tell what a pipeline the GPU thread had to build was predicted as.</summary>
     private readonly ConcurrentDictionary<ulong, ConcurrentQueue<(ulong FsHintKey, PipelineKey Key, bool ProgramLoad)>> _dbgPredictedPipelines = new();
@@ -579,6 +620,7 @@ public sealed unsafe partial class VulkanRenderer
     /// built itself is logged: the prediction was right but came too late.</summary>
     private void DbgPredictedPipeline(ulong fsProgramHash, ulong fsHintKey, in PipelineKey key, bool programLoad)
     {
+        _predictedFragmentPrograms.TryAdd(fsProgramHash, 0);
         if (!DebugMode.Enabled)
         {
             return;
