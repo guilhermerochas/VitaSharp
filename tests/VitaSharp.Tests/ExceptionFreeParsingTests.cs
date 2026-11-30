@@ -113,7 +113,7 @@ public sealed class ExceptionFreeParsingTests : IDisposable
     [Fact]
     public void ARegistryFileWithDamagedLinesKeepsTheGoodOnesAndThrowsNothing()
     {
-        Registry registry = Registry.For(_root);
+        var registry = Registry.For(_root);
         registry.Define("/CONFIG/TEST/number", Registry.KeyType.Int, 4);
         registry.Define("/CONFIG/TEST/other", Registry.KeyType.Int, 4);
         registry.Define("/CONFIG/TEST/blob", Registry.KeyType.Bin, 2);
