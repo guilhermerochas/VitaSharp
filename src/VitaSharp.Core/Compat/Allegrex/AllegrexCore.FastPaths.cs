@@ -199,38 +199,8 @@ public sealed partial class AllegrexCore
             return;
         }
 
-        // every lane read before any is written (the vectors may overlap); in locals, with no span to bounds-check
-        // (what the Native AOT build, which has no IL tier, runs as fast as it can)
-        ref uint v = ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(_vfpr);
-        uint d0 = LaneResult(operation, Lane(ref v, lanesS, 0), Lane(ref v, lanesT, 0));
-        if (size == 1)
-        {
-            SetLane(ref v, lanesD, 0, d0);
-            return;
-        }
-
-        uint d1 = LaneResult(operation, Lane(ref v, lanesS, 1), Lane(ref v, lanesT, 1));
-        if (size == 2)
-        {
-            SetLane(ref v, lanesD, 0, d0);
-            SetLane(ref v, lanesD, 1, d1);
-            return;
-        }
-
-        uint d2 = LaneResult(operation, Lane(ref v, lanesS, 2), Lane(ref v, lanesT, 2));
-        if (size == 3)
-        {
-            SetLane(ref v, lanesD, 0, d0);
-            SetLane(ref v, lanesD, 1, d1);
-            SetLane(ref v, lanesD, 2, d2);
-            return;
-        }
-
-        uint d3 = LaneResult(operation, Lane(ref v, lanesS, 3), Lane(ref v, lanesT, 3));
-        SetLane(ref v, lanesD, 0, d0);
-        SetLane(ref v, lanesD, 1, d1);
-        SetLane(ref v, lanesD, 2, d2);
-        SetLane(ref v, lanesD, 3, d3);
+        // the four lanes in one SIMD operation (what the Native AOT build, which has no IL tier, runs as fast as it can)
+        VfpuLanesInBank(operation, size, lanesS, lanesT, lanesD);
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -282,16 +252,7 @@ public sealed partial class AllegrexCore
             return;
         }
 
-        uint[] v = _vfpr;
-        Span<uint> s = _laneS.AsSpan(0, 4);
-        Span<uint> t = _laneT.AsSpan(0, 4);
-        for (int i = 0; i < 4; i++)
-        {
-            s[i] = i < size ? v[(lanesS >> (i * 8)) & 0x7F] : 0;
-            t[i] = i < size ? v[(lanesT >> (i * 8)) & 0x7F] : 0;
-        }
-
-        v[lanesD & 0x7F] = SumResult(AllegrexVfpuMath.Dot(s, t));
+        VfpuDotInBank(size, lanesS, lanesT, lanesD);
     }
 
     private void ExecuteVfpuOriginal(uint instruction)

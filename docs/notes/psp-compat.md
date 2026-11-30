@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=58cad644f2729294d8e06ce5bfb9dac705aca9953d64cf9032f143b47d6e2785 -->
+<!-- pair: psp-compat.pt-BR.md sha256=e8ea6ca9de4e65b60c93918a4fcc523acf193555b68765be44af0aa23eb3edb6 -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -336,11 +336,15 @@ S, T and D prefixes are at rest. Anything else takes the full handler (`Allegrex
 2. Regions: the hot block and up to 15 decoded blocks its branches reach (taken and fall-through targets, jumps) go
    into one `DynamicMethod`. A branch, or a jr, to a block of the region is a jump inside it, so a loop stays in
    compiled code; each block is entered only when the instruction budget holds all of it.
-3. Code: the general, FPU and VFPU registers and FCR31 it touches live in locals (FPU registers as floats, bit-cast at
-   the boundaries), loaded at entry and written back at every exit. It compiles the plain ALU instructions, lw/sw,
+3. Code: the general and FPU registers and FCR31 it touches live in locals (FPU registers as floats, bit-cast at the
+   boundaries), loaded at entry and written back at every exit; the VFPU registers stay in the core's bank. It compiles the plain ALU instructions, lw/sw,
    add.s/sub.s/mul.s inline (the host's float operation, with the inexact cause and the range checked beside it; the
-   region is entered only in round-to-nearest with no FPU exception enabled), vadd/vsub/vmul on the lane locals and
-   vdot through a scalar `Dot4` (the region is entered only with the prefixes at rest), and the closing branch:
+   region is entered only in round-to-nearest with no FPU exception enabled), vadd/vsub/vmul as one SIMD operation on
+   the bank (`AllegrexCore.VfpuBank.cs`: a column vector is one 16-byte load, any other lane order is gathered; a lane
+   whose result is a NaN or a nonzero value at or below FLT_MIN sends the instruction to the lane-by-lane rules, so the
+   result stays bit for bit the interpreter's; as PPSSPP's IRCompVFPU turns a whole-vector op into one Vec4 op and its
+   x64 backend into one SSE instruction) and vdot through a scalar `Dot4` on the bank (the region is entered only with
+   the prefixes at rest), and the closing branch:
    beq/bne/j/jal/jr/jalr and, from the encoding, blez/bgtz, bltz/bgez/bltzal/bgezal and every branch-likely form (not
    taken: the delay slot is annulled and not counted). The hottest general instructions are also compiled straight to
    IL, as PPSSPP's IRCompALU/IRCompLoadStore do: lb/lbu/lh/lhu and sb/sh outside a delay slot, mult/multu (HI and LO
@@ -358,12 +362,14 @@ S, T and D prefixes are at rest. Anything else takes the full handler (`Allegrex
 5. Invalidation: every member block lists the region's head; dropping any member drops the region.
 6. Native AOT (Android) has no Reflection.Emit: `IlTierSupported` is false there, blocks never ask to be compiled, and
    the block cache is the fast path (measured on a PC with a Native AOT build: about 1.6 ns per integer instruction,
-   10 ns per add.s/mul.s, 19 ns per vadd.q/vmul.q).
+   10 ns per add.s/mul.s, 19 ns per vadd.q/vmul.q before the block cache's vadd/vsub/vmul took the same SIMD code).
 7. Tests: `AllegrexIlTierTests` runs every other Allegrex test again with the tier forced on and one-instruction
    blocks, so even a test that runs a single instruction runs it compiled.
 8. The F8 capture's `compat_core.txt` line `il tier:` gives the share of instructions in compiled code, the first
    blockers of hot blocks left uncompiled and the instructions compiled code still hands to the interpreter (count
-   and the most frequent kinds): the next instructions worth compiling.
+   and the most frequent kinds): the next instructions worth compiling. It also counts the vadd/vsub/vmul the SIMD
+   check sent lane by lane and the regions entered with a VFPU prefix set (the interpreter takes their first
+   instruction: compiling the prefixes is the next VFPU step when that count is high).
 
 ### What needs keys and what does not
 

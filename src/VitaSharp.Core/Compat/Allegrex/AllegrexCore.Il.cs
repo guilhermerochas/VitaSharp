@@ -37,7 +37,6 @@ public sealed partial class AllegrexCore
     private static readonly FieldInfo s_currentPcField = typeof(AllegrexCore).GetField(nameof(_currentPc), BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly FieldInfo s_currentInDelaySlotField = typeof(AllegrexCore).GetField(nameof(_currentInDelaySlot), BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly FieldInfo s_fprField = typeof(AllegrexCore).GetField(nameof(_fpr), BindingFlags.NonPublic | BindingFlags.Instance)!;
-    private static readonly FieldInfo s_vfprField = typeof(AllegrexCore).GetField(nameof(_vfpr), BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly FieldInfo s_fcr31Field = typeof(AllegrexCore).GetField(nameof(_fcr31), BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly MethodInfo s_store32 = typeof(AllegrexCore).GetMethod(nameof(Store32), BindingFlags.NonPublic | BindingFlags.Instance)!;
     private static readonly MethodInfo s_store16 = typeof(AllegrexCore).GetMethod(nameof(Store16), BindingFlags.NonPublic | BindingFlags.Instance)!;
@@ -58,10 +57,9 @@ public sealed partial class AllegrexCore
     private static readonly MethodInfo s_bitsToSingle = typeof(BitConverter).GetMethod(nameof(BitConverter.UInt32BitsToSingle))!;
     private static readonly MethodInfo s_singleToBits = typeof(BitConverter).GetMethod(nameof(BitConverter.SingleToUInt32Bits))!;
     private static readonly MethodInfo s_prefixesAtRest = typeof(AllegrexCore).GetMethod(nameof(VfpuPrefixesAtRest), BindingFlags.NonPublic | BindingFlags.Instance)!;
-    private static readonly MethodInfo s_vfpuDot = typeof(AllegrexCore).GetMethod(nameof(VfpuDot4), BindingFlags.NonPublic | BindingFlags.Static)!;
-    private static readonly MethodInfo s_vfpuAdd = typeof(AllegrexVfpuMath).GetMethod(nameof(AllegrexVfpuMath.Add))!;
-    private static readonly MethodInfo s_vfpuSubtract = typeof(AllegrexVfpuMath).GetMethod(nameof(AllegrexVfpuMath.Subtract))!;
-    private static readonly MethodInfo s_vfpuMultiply = typeof(AllegrexVfpuMath).GetMethod(nameof(AllegrexVfpuMath.Multiply))!;
+    private static readonly MethodInfo s_vfpuLanesInBank = typeof(AllegrexCore).GetMethod(nameof(VfpuLanesInBank), BindingFlags.NonPublic | BindingFlags.Instance)!;
+    private static readonly MethodInfo s_noteVfpuPrefixExit = typeof(AllegrexCore).GetMethod(nameof(NoteVfpuPrefixExit), BindingFlags.NonPublic | BindingFlags.Instance)!;
+    private static readonly MethodInfo s_vfpuDotInBank = typeof(AllegrexCore).GetMethod(nameof(VfpuDotInBank), BindingFlags.NonPublic | BindingFlags.Instance)!;
 
     /// <summary>Compiled region: runs from its head block with the general registers at <paramref name="registers"/>
     /// and at most <paramref name="budget"/> instructions; returns the next PC and, in <paramref name="executed"/>,
@@ -100,6 +98,18 @@ public sealed partial class AllegrexCore
 
     /// <summary>Instructions compiled code handed to the interpreter one at a time (<see cref="InterpretInline"/>).</summary>
     public long IlInterpretedInstructions => _ilInterpretedInstructions;
+
+    // regions with VFPU instructions entered with a prefix set (the interpreter took their first instruction)
+    private long _ilVfpuPrefixExits;
+
+    /// <summary>Compiled regions with VFPU instructions that the interpreter entered instead, because a VFPU prefix was
+    /// set (they compile for the prefixes at rest).</summary>
+    public long IlVfpuPrefixExits => _ilVfpuPrefixExits;
+
+    private void NoteVfpuPrefixExit()
+    {
+        _ilVfpuPrefixExits++;
+    }
 
     /// <summary>The <paramref name="top"/> instruction kinds compiled code hands to the interpreter most often, as in
     /// <see cref="IlBlockerSummary"/> ("op 0x22 x40"); "none" when there are none.</summary>
@@ -560,8 +570,6 @@ public sealed partial class AllegrexCore
         private readonly bool[] _gprWritten = new bool[32];
         private readonly LocalBuilder?[] _fpr = new LocalBuilder?[32];
         private readonly bool[] _fprWritten = new bool[32];
-        private readonly LocalBuilder?[] _vfpr = new LocalBuilder?[128];
-        private readonly bool[] _vfprWritten = new bool[128];
         private LocalBuilder? _fcr31;
         private bool _fcr31Written;
         private readonly LocalBuilder _consumed;
@@ -569,7 +577,6 @@ public sealed partial class AllegrexCore
         private readonly LocalBuilder _target;
         private readonly LocalBuilder _result;
         private readonly LocalBuilder _condition;
-        private readonly LocalBuilder[] _lanes = new LocalBuilder[4];
         private bool _usesVfpu;
 
         public RegionEmitter(ILGenerator il, List<Block> region)
@@ -587,10 +594,6 @@ public sealed partial class AllegrexCore
             _target = il.DeclareLocal(typeof(uint));
             _result = il.DeclareLocal(typeof(float));
             _condition = il.DeclareLocal(typeof(int));
-            for (int i = 0; i < 4; i++)
-            {
-                _lanes[i] = il.DeclareLocal(typeof(uint));
-            }
         }
 
         public void Emit()
@@ -631,6 +634,8 @@ public sealed partial class AllegrexCore
                 _il.Emit(OpCodes.Ldarg_0);
                 _il.Emit(OpCodes.Call, s_prefixesAtRest);
                 _il.Emit(OpCodes.Brtrue, atRest);
+                _il.Emit(OpCodes.Ldarg_0);
+                _il.Emit(OpCodes.Call, s_noteVfpuPrefixExit);
                 _il.Emit(OpCodes.Ldarg_3);
                 _il.Emit(OpCodes.Ldc_I4_0);
                 _il.Emit(OpCodes.Stind_I4);
@@ -660,17 +665,8 @@ public sealed partial class AllegrexCore
                     return;
                 case OpVfpuLanes:
                 case OpVfpuDot:
+                    // the VFPU registers stay in the core's bank (no locals): its instructions work on it in place
                     _usesVfpu = true;
-                    for (int i = 0; i < d.D; i++)
-                    {
-                        DeclareVfpr((int)((d.LanesS >> (i * 8)) & 0x7F));
-                        DeclareVfpr((int)((d.LanesT >> (i * 8)) & 0x7F));
-                        if (d.Op == OpVfpuLanes || i == 0)
-                        {
-                            DeclareVfpr((int)((d.LanesD >> (i * 8)) & 0x7F));
-                        }
-                    }
-
                     return;
                 default:
                     DeclareGpr(d.S);
@@ -724,14 +720,8 @@ public sealed partial class AllegrexCore
                     _fcr31Written = true;
                     return;
                 case OpVfpuLanes:
-                    for (int i = 0; i < d.D; i++)
-                    {
-                        _vfprWritten[(d.LanesD >> (i * 8)) & 0x7F] = true;
-                    }
-
-                    return;
                 case OpVfpuDot:
-                    _vfprWritten[d.LanesD & 0x7F] = true;
+                    // in the bank, written in place
                     return;
                 default:
                     // the plain ALU instructions, lw and jalr write D (never r0 here)
@@ -758,11 +748,6 @@ public sealed partial class AllegrexCore
             _fpr[register] ??= _il.DeclareLocal(typeof(float));
         }
 
-        private void DeclareVfpr(int index)
-        {
-            _vfpr[index] ??= _il.DeclareLocal(typeof(uint));
-        }
-
         // ---- loading and writing back the register locals
 
         private void LoadAll()
@@ -775,7 +760,6 @@ public sealed partial class AllegrexCore
         private void LoadFloat()
         {
             LoadArray(s_fprField, _fpr, true);
-            LoadArray(s_vfprField, _vfpr);
             if (_fcr31 != null)
             {
                 _il.Emit(OpCodes.Ldarg_0);
@@ -839,7 +823,6 @@ public sealed partial class AllegrexCore
         private void WriteBackFloat()
         {
             WriteBackArray(s_fprField, _fpr, _fprWritten, true);
-            WriteBackArray(s_vfprField, _vfpr, _vfprWritten);
             if (_fcr31Written)
             {
                 _il.Emit(OpCodes.Ldarg_0);
@@ -1495,55 +1478,28 @@ public sealed partial class AllegrexCore
             _il.MarkLabel(done);
         }
 
-        private void LoadLane(uint lanes, int i)
-        {
-            _il.Emit(OpCodes.Ldloc, _vfpr[(lanes >> (i * 8)) & 0x7F]!);
-        }
-
-        /// <summary>vadd/vsub/vmul: every lane computed before any is written (the vectors may overlap).</summary>
+        /// <summary>vadd/vsub/vmul on the bank, the whole vector in one SIMD operation
+        /// (<see cref="VfpuLanesInBank"/>, inlined with the decoded fields as constants).</summary>
         private void EmitVfpuLanes(ref DecodedInstruction d)
         {
-            MethodInfo operation = d.Immediate switch
-            {
-                0 => s_vfpuAdd,
-                1 => s_vfpuSubtract,
-                _ => s_vfpuMultiply,
-            };
-            for (int i = 0; i < d.D; i++)
-            {
-                LoadLane(d.LanesS, i);
-                LoadLane(d.LanesT, i);
-                _il.Emit(OpCodes.Call, operation);
-                _il.Emit(OpCodes.Stloc, _lanes[i]);
-            }
-
-            for (int i = 0; i < d.D; i++)
-            {
-                int index = (int)((d.LanesD >> (i * 8)) & 0x7F);
-                _il.Emit(OpCodes.Ldloc, _lanes[i]);
-                _il.Emit(OpCodes.Stloc, _vfpr[index]!);
-            }
+            _il.Emit(OpCodes.Ldarg_0);
+            _il.Emit(OpCodes.Ldc_I4, (int)d.Immediate);
+            _il.Emit(OpCodes.Ldc_I4, (int)d.D);
+            _il.Emit(OpCodes.Ldc_I4, (int)d.LanesS);
+            _il.Emit(OpCodes.Ldc_I4, (int)d.LanesT);
+            _il.Emit(OpCodes.Ldc_I4, (int)d.LanesD);
+            _il.Emit(OpCodes.Call, s_vfpuLanesInBank);
         }
 
+        /// <summary>vdot on the bank (<see cref="VfpuDotInBank"/>).</summary>
         private void EmitVfpuDot(ref DecodedInstruction d)
         {
-            foreach (uint lanes in new[] { d.LanesS, d.LanesT })
-            {
-                for (int i = 0; i < 4; i++)
-                {
-                    if (i < d.D)
-                    {
-                        LoadLane(lanes, i);
-                    }
-                    else
-                    {
-                        _il.Emit(OpCodes.Ldc_I4_0);
-                    }
-                }
-            }
-
-            _il.Emit(OpCodes.Call, s_vfpuDot);
-            _il.Emit(OpCodes.Stloc, _vfpr[(int)(d.LanesD & 0x7F)]!);
+            _il.Emit(OpCodes.Ldarg_0);
+            _il.Emit(OpCodes.Ldc_I4, (int)d.D);
+            _il.Emit(OpCodes.Ldc_I4, (int)d.LanesS);
+            _il.Emit(OpCodes.Ldc_I4, (int)d.LanesT);
+            _il.Emit(OpCodes.Ldc_I4, (int)d.LanesD);
+            _il.Emit(OpCodes.Call, s_vfpuDotInBank);
         }
 
         /// <summary>The branch's target into the target local (its registers read before the delay slot runs, the

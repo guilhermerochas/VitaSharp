@@ -459,6 +459,158 @@ public sealed class AllegrexIlTierTests
         Assert.Equal(Base + 0x3001, compiled.Core.ReadCop0(AllegrexCore.Cop0BadVAddr));
     }
 
+    private static uint VfpuOp(uint opcode, int size, int vd, int vs, int vt)
+    {
+        uint sizeBits = size switch
+        {
+            1 => 0u,
+            2 => 0x0080u,
+            3 => 0x8000u,
+            _ => 0x8080u,
+        };
+        return opcode | ((uint)vt << 16) | ((uint)vs << 8) | (uint)vd | sizeBits;
+    }
+
+    private const uint Vadd = 0x60000000u;
+    private const uint Vsub = 0x60800000u;
+    private const uint Vmul = 0x64000000u;
+    private const uint Vdot = 0x64800000u;
+
+    /// <summary>
+    /// A loop over every lane layout vadd/vsub/vmul/vdot take: whole columns (one vector load), rows (gathered), three
+    /// lanes, a pair from lane 2, a single lane, a destination that is also a source; operands that send the vector to
+    /// the lane-by-lane rules (denormal inputs, products below FLT_MIN, inf - inf and 0 * inf NaNs, sums growing to
+    /// infinity); and a second path that sets the D (saturation, write mask) and S (negation) prefixes before jumping
+    /// into a compiled block. The reference is the decoder alone, one instruction at a time.
+    /// </summary>
+    private static uint[] VfpuLoop()
+    {
+        uint jumpToThird = (0x02u << 26) | (((Base + 0x50) >> 2) & 0x03FFFFFF);
+        return
+        [
+            VfpuOp(Vadd, 4, 0, 1, 2),             // 0x00 vadd.q C000, C010, C020: whole columns
+            VfpuOp(Vsub, 4, 0x24, 0x25, 0x26),    // vsub.q R100, R110, R120: rows
+            VfpuOp(Vmul, 3, 8, 9, 10),            // vmul.t C200, C210, C220
+            VfpuOp(Vadd, 2, 0x4C, 0x4D, 0x4E),    // vadd.p C302, C312, C322: lanes 2 and 3
+            VfpuOp(Vmul, 1, 16, 17, 18),          // vmul.s S400, S410, S420
+            VfpuOp(Vmul, 4, 1, 1, 0),             // vmul.q C010, C010, C000: grows to infinity
+            VfpuOp(Vmul, 4, 20, 21, 22),          // vmul.q C500, C510, C520: products below FLT_MIN
+            VfpuOp(Vsub, 4, 24, 25, 26),          // vsub.q C600, C610, C620: inf - inf, denormal inputs
+            VfpuOp(Vdot, 4, 31, 0x3C, 0x3D),      // vdot.q S730, R700, R710
+            VfpuOp(Vdot, 3, 23, 20, 24),          // vdot.t S530, C500, C600 (NaN lanes)
+            Addiu(T1, T1, 1),
+            IType(0x0C, T2, T1, 1),               // andi t2, t1, 1
+            Bne(T2, Zero, 3),                     // 0x30: odd counts set the prefixes first
+            Nop,
+            Beq(Zero, Zero, 5),                   // even counts: straight into the third block
+            Nop,
+            0xDE00_0455u,                         // 0x40: vpfxd: saturate every lane to [0, 1], lane 2 not written
+            0xDC0A_00E4u,                         // vpfxs: negate lanes 1 and 3
+            jumpToThird,
+            Nop,
+            VfpuOp(Vadd, 4, 4, 5, 6),             // 0x50 vadd.q C100, C110, C120 (with or without the prefixes)
+            VfpuOp(Vmul, 4, 12, 4, 6),            // vmul.q C300, C100, C120
+            Bne(T1, A1, -23),                     // back to the start
+            Nop,
+            Beq(Zero, Zero, -1),                  // the end
+            Nop,
+        ];
+    }
+
+    private enum VfpuPath
+    {
+        Decoder,
+        BlockCache,
+        Compiled,
+    }
+
+    private static AllegrexRig RunVfpuLoop(VfpuPath path, int instructions)
+    {
+        using IDisposable tier = AllegrexCore.ForceIlTier(path == VfpuPath.Compiled ? 0 : long.MaxValue);
+        AllegrexRig rig = new(VfpuLoop());
+        for (int register = 0; register < 128; register++)
+        {
+            rig.Core.WriteVfpuRegister(register, BitConverter.SingleToUInt32Bits(0.75f + (register * 0.3125f)));
+        }
+
+        // C510/C520: products below FLT_MIN (one exactly at it, one rounding up to it); C610/C620: inf - inf, a NaN
+        // operand, denormal inputs, a zero difference
+        uint[] tinyLeft = [0x1E3C_E508u, 0x0080_0000u, 0x2000_0000u, 0x8000_0001u];
+        uint[] tinyRight = [0x1F00_0000u, 0x3F80_0000u, 0x1F7F_FFFFu, 0x4000_0000u];
+        uint[] differenceLeft = [0x7F80_0000u, 0x7FC0_0000u, 0x0000_0003u, 0x3F80_0000u];
+        uint[] differenceRight = [0x7F80_0000u, 0x3F80_0000u, 0x8040_0000u, 0x3F80_0000u];
+        for (int lane = 0; lane < 4; lane++)
+        {
+            rig.Core.WriteVfpuRegister(21 | (lane << 5), tinyLeft[lane]);
+            rig.Core.WriteVfpuRegister(22 | (lane << 5), tinyRight[lane]);
+            rig.Core.WriteVfpuRegister(25 | (lane << 5), differenceLeft[lane]);
+            rig.Core.WriteVfpuRegister(26 | (lane << 5), differenceRight[lane]);
+        }
+
+        rig[A1] = 60;
+        if (path != VfpuPath.Decoder)
+        {
+            rig.Core.Run(instructions);
+        }
+        else
+        {
+            for (int i = 0; i < instructions; i++)
+            {
+                rig.Core.StepThroughTheDecoder();
+            }
+        }
+
+        return rig;
+    }
+
+    /// <summary>
+    /// vadd/vsub/vmul/vdot in compiled code and in the block cache work on the register bank in place, a whole vector
+    /// per SIMD operation, and end at every budget (stops inside the loop and inside a block included) with the
+    /// decoder's 128 VFPU registers, prefixes and control registers, general registers, PC and Count; no VFPU
+    /// instruction goes to the interpreter one at a time. The vectors the SIMD check sends lane by lane and the regions
+    /// entered with a prefix set are counted for the F8 capture's il tier line.
+    /// </summary>
+    [Theory]
+    [InlineData(9)]
+    [InlineData(131)]
+    [InlineData(1500)]
+    public void VfpuVectorsInCompiledCodeKeepTheDecodersState(int instructions)
+    {
+        AllegrexRig decoded = RunVfpuLoop(VfpuPath.Decoder, instructions);
+        AllegrexRig cached = RunVfpuLoop(VfpuPath.BlockCache, instructions);
+        AssertSameVfpuState(decoded, cached);
+        Assert.Equal(0, cached.Core.CompiledBlocks);
+        if (!AllegrexCore.IlTierSupported)
+        {
+            return;
+        }
+
+        AllegrexRig compiled = RunVfpuLoop(VfpuPath.Compiled, instructions);
+        Assert.True(compiled.Core.CompiledBlocks > 0);
+        AssertSameVfpuState(decoded, compiled);
+        Assert.Equal(0L, compiled.Core.IlInterpretedInstructions);
+        if (instructions == 1500)
+        {
+            Assert.True(compiled.Core.IlInstructions > compiled.Core.ExecutedInstructions / 2, $"{compiled.Core.IlInstructions} of {compiled.Core.ExecutedInstructions} compiled");
+            Assert.True(compiled.Core.VfpuLaneByLaneInstructions > 0);
+            Assert.True(compiled.Core.IlVfpuPrefixExits > 0);
+        }
+    }
+
+    private static void AssertSameVfpuState(AllegrexRig decoded, AllegrexRig other)
+    {
+        AssertSameState(decoded, other, Base + 0x3000, 16);
+        for (int register = 0; register < 128; register++)
+        {
+            Assert.True(decoded.Core.ReadVfpuRegister(register) == other.Core.ReadVfpuRegister(register), $"VFPU register {register}: 0x{decoded.Core.ReadVfpuRegister(register):X8} decoded, 0x{other.Core.ReadVfpuRegister(register):X8} other");
+        }
+
+        for (int control = 0; control < AllegrexCore.VfpuControlCount; control++)
+        {
+            Assert.Equal(decoded.Core.ReadVfpuControl(control), other.Core.ReadVfpuControl(control));
+        }
+    }
+
     /// <summary>The Allegrex tests to run again with the tier forced: (class, method, InlineData row).</summary>
     public static TheoryData<string, string, int> AllegrexTests()
     {

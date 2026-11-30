@@ -341,6 +341,13 @@ public sealed partial class AllegrexCore
         return enabled && (status & (StatusExl | StatusErl)) == 0;
     }
 
+    /// <summary>Tests: one instruction through the decoder alone (no block cache, no short path, no compiled code), the
+    /// reference the faster paths are compared with.</summary>
+    internal void StepThroughTheDecoder()
+    {
+        Step();
+    }
+
     private void Step()
     {
         uint pc = _pc;
