@@ -36,7 +36,7 @@ public sealed class SaveStateDeferredWhileStartingTests
     /// is not zero; <paramref name="flagOffset"/> is that word's offset in the segment.</summary>
     private static byte[] SpinningLibrary(out uint flagOffset)
     {
-        var builder = new SceModuleBuilder(SpinModuleName).CodeSegmentFlags(7);
+        SceModuleBuilder builder = new SceModuleBuilder(SpinModuleName).CodeSegmentFlags(7);
         // ldr r0, [pc, #8] (the word at +12); cmp r0, #0; beq back to the ldr; movs r0, #0; bx lr; pad; the word
         int spin = builder.Thumb(0x4802, 0x2800, 0xD0FC, 0x2000, 0x4770, 0x0000, 0x0000, 0x0000);
         builder.StartWith(spin);
