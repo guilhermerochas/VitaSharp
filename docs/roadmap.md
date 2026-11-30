@@ -659,13 +659,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Desempenho (PC)
 
-- [ ] [P2][M] MXCSR do guest na entrada/saída do código x64 (branch perf/mxcsr1, WIP): o trampolim carrega o modo VFP
+- [ ] [P2][M] MXCSR do guest na entrada/saída do código x64 (branch perf/mxcsr1): o trampolim carrega o modo VFP
   do guest uma vez, o epílogo e cada chamada ao host (`X64Emitter.CallHost`) voltam ao do host; 0 `ldmxcsr` por op VFP
-  (eram 2). Falta: (1) rodar `NativeJitTests.Mxcsr` isolado; os 3 casos com FZ=0 deram s20 = 0 nos dois lados; a
-  hipótese é que o `Diff` dos testes nativos ignora o estado quando interpretador e nativo lançam a mesma exceção (o
-  teste agora acusa a exceção e confere o MXCSR na entrada); se não for isso, achar quem deixa DAZ ligado no host e
-  corrigir na origem; (2) a bancada `CpuVfpLoopBenchmarks` antes × depois (`HEAVY_EXCLUSIVE=1`) e, se ganhar, o PERF
-  da thread principal do Killzone em gameplay; sem ganho, não entra.
+  (eram 2). Feito: testes `NativeJitTests.Mxcsr` (cada restauração tirada derruba 3 a 10 casos), afetados verdes, e a
+  bancada `CpuVfpLoopBenchmarks`: laço de 8 ops VFP −60% (122-136 → 43-53 us), laço com chamada −35%. Falta: o PERF
+  da thread principal do Killzone em gameplay antes × depois.
 - [ ] [P3][G] try/catch de Core (fora Hle/Kernel) e Renderer.Vulkan revalidados (branch perf/trycatch-core): 417 try, nenhum novo por draw/instrução (os quentes são os já medidos do trycatch2). Feito: leitura de registro, chaves KIRK, patches, zRIF sem exceção como fluxo (`HexText`, `TryFromBase64String`); números que estouravam (OverflowException) no registro, nos patches, no cache de bibliotecas do firmware, na leitura do /proc do relatório de threads e na entrada da captura F8 não derrubam mais a carga; buffer de host num device sem memória cached+coherent não lança e pega mais uma exceção a cada criação; catches que engoliam erro (dump de shader, cache SPIR-V, loader Vulkan, input.json, good-runs, hook de thread) e falhas do JIT/pré-compilação (antes só no stderr) agora dizem no log; `PERF exceptions` nomeia o nosso método que chamou a biblioteca que lançou (`X via Y`). Os catches vazios restantes (~45) são limpeza best-effort (apagar temporário, fallback de entry point) e ficam; nenhum try novo por draw/instrução na área. Falta: entrar na release com a suíte do lote.
 
 - [ ] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
