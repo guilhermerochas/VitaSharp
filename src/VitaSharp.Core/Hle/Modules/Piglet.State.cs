@@ -505,14 +505,6 @@ public sealed partial class Piglet
 
     static bool ModeOk(uint mode) => mode <= Gl.TRIANGLE_FAN;
 
-    sealed class RangeList(uint first, uint count) : IReadOnlyList<uint>
-    {
-        public uint this[int index] => first + (uint)index;
-        public int Count => (int)count;
-        public IEnumerator<uint> GetEnumerator() { for (uint i = 0; i < count; i++) yield return first + i; }
-        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
-    }
-
     void DrawArrays(uint mode, int first, int count, int instances)
     {
         if (Cur is not { } c) return;
@@ -520,7 +512,13 @@ public sealed partial class Piglet
         if (first < 0 || count < 0 || instances < 0) { Err(c, Gl.INVALID_VALUE); return; }
         if (c.Framebuffer is { } f && FboStatus(f) != Gl.FRAMEBUFFER_COMPLETE) { Err(c, Gl.INVALID_FRAMEBUFFER_OPERATION); return; }
         if (count == 0 || instances == 0) return;
-        Draw(c, mode, new RangeList((uint)first, (uint)count), (uint)instances);
+        uint[] range = ThreadBuffer(ref t_drawIndices, count);
+        for (int i = 0; i < count; i++)
+        {
+            range[i] = (uint)first + (uint)i;
+        }
+
+        Draw(c, mode, range.AsSpan(0, count), (uint)instances);
     }
 
     void DrawElements(uint mode, int count, uint type, uint indices, int instances)
@@ -543,7 +541,7 @@ public sealed partial class Piglet
             if (indices == 0) { Err(c, Gl.INVALID_OPERATION); return; }
             src = indices;
         }
-        var list = new uint[count];
+        uint[] list = ThreadBuffer(ref t_drawIndices, count);
         for (int i = 0; i < count; i++)
             list[i] = size switch
             {
@@ -553,7 +551,7 @@ public sealed partial class Piglet
             };
         // an element buffer of 16/32-bit indices is drawn in place; bytes and client arrays are converted
         (PgBuffer, uint, bool)? direct = eb != null && size >= 2 && (indices & (uint)(size - 1)) == 0 ? (eb, indices, size == 4) : null;
-        Draw(c, mode, list, (uint)instances, direct);
+        Draw(c, mode, list.AsSpan(0, count), (uint)instances, direct);
     }
 
     [Hle] void glDrawArrays(uint mode, int first, int count) => DrawArrays(mode, first, count, 1);
