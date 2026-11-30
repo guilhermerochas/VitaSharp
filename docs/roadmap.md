@@ -219,6 +219,15 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   corrigir a saída no `Dispose` (é bug de produto se a raiz for do Core: uma sessão nova do desktop vaza a anterior),
   e o teste: N ciclos de `HleHarness` → o `Emulator` coletado. Com os shards (`build/test-shards`) o pico por
   processo deve cair (não medido), mas o vazamento continua.
+  1ª raiz corrigida (fix/leak1 dd7895a5): o `gcroot` mostrou o estático `GuestThread.CallbackProcessor` (o
+  `ThreadMgr` do último processo criado). Agora o slot é por processo (`Kernel.CallbackProcessor`), e a linha
+  `previous sessions:` sai no log e no context.txt do F8. Com isso, 3 `HleHarness` seguidos são coletados. Falta:
+  a 2ª raiz suspeita é o estático `HleGuestCode.Placed` (chave `(AddressSpace, Id, owner)`, com owner = o
+  `HleRegistry` → `Emulator`; só sai no `Replace`). Ele cresce a cada emulador que pede um guest-code
+  (`GetHleGuestCode`) e nunca é limpo no `Dispose`. Correção: `HleGuestCode.Forget(owner)` no
+  `HleRegistry.DisposeModules`, com teste (`GetHleGuestCode` de um NID com guest code → `Dispose` → `Emulator`
+  coletado). Também falta medir a suíte antes/depois (pico do testhost e tempo, `HEAVY_EXCLUSIVE=1`) e procurar
+  outras raízes na suíte (dump no meio da suíte + `gcroot` de 2 ou 3 `Emulator`).
 - [x] [P3][M] **Ponto de teste de atraso de thread:** atrasar a execução de host de uma thread do guest num ponto escolhido
   (depois de um retorno de HLE, antes da próxima chamada), para reproduzir corridas do escalonador de forma
   determinística.
