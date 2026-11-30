@@ -749,4 +749,8 @@ public static class EnvVars
     /// <summary>The phone profile's host cores: a mask, hex (0x30) or decimal; 0 = not pinned; default two cores of the
     /// upper half (CPUs n-4 and n-2).</summary>
     public const string PhoneAffinity = "VITASHARP_PHONE_AFFINITY";
+    /// <summary>The phone profile's waits: unset or 1 = they end on time like the phone's nanosleep (the host timer's
+    /// lateness is spun, HostTuning.PhoneTimerAccuracy); 0 = they only sleep, ending as late as the host timer fires
+    /// (Windows: about half a millisecond).</summary>
+    public const string PhonePreciseWaits = "VITASHARP_PHONE_PRECISE_WAITS";
 }

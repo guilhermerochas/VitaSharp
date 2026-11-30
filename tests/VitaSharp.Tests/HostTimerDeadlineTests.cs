@@ -15,7 +15,7 @@ namespace VitaSharp.Tests;
 /// </summary>
 public sealed class HostTimerDeadlineTests
 {
-    private static long Us(long microseconds) => microseconds * Stopwatch.Frequency / 1_000_000;
+    internal static long Us(long microseconds) => microseconds * Stopwatch.Frequency / 1_000_000;
 
     /// <summary>How late a precise deadline may end once the estimate has seen the timer's spread: the estimate falls a
     /// sixty-fourth of the way after an early wake-up, so the next late one can pass it by a few microseconds.</summary>
@@ -23,7 +23,7 @@ public sealed class HostTimerDeadlineTests
 
     /// <summary>A host whose timer fires the next of <see cref="LateUs"/> (in turn) after its expiry, as Windows' timer
     /// spreads over its tick, and whose spin takes 1 us.</summary>
-    private sealed class SimulatedHost : HostTimeoutTimer.IHost
+    internal sealed class SimulatedHost : HostTimeoutTimer.IHost
     {
         public long NowTicks = Us(1_000_000);
         public long[] LateUs = { 450, 520, 560, 480 };
@@ -84,7 +84,7 @@ public sealed class HostTimerDeadlineTests
 
     /// <summary>One wait: arms <paramref name="microseconds"/> from now and returns how long after its start the
     /// pulse came (microseconds of the simulated clock).</summary>
-    private static double OneWait(HostTimeoutTimer.DeadlineQueue queue, SimulatedHost host, long microseconds, bool precise)
+    internal static double OneWait(HostTimeoutTimer.DeadlineQueue queue, SimulatedHost host, long microseconds, bool precise)
     {
         var entry = new HostTimeoutTimer.DeadlineQueue.Entry();
         object sync = new();

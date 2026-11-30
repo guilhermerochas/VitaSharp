@@ -94,7 +94,7 @@ needed; Linux always is; macOS only on a case-sensitive volume), runs with `VITA
 
 | Option | Phone profile | Android |
 |---|---|---|
-| waits | `HostTuning.AvoidBusyWaits` (sleep, never spin) | the same (GamePerformance) |
+| waits | `HostTuning.AvoidBusyWaits` (sleep, never spin), ending on time like the phone's nanosleep: only the host timer's measured lateness before a deadline is spun (`HostTuning.PhoneTimerAccuracy`; Windows' timer fires ~0.5 ms late, Linux's tens of microseconds; `VITASHARP_PHONE_PRECISE_WAITS=0` = sleep only) | the same, without any spin (Linux's nanosleep is accurate to tens of microseconds) |
 | GPU | `VITASHARP_GPU_PROFILE=mali` (no BCn: ASTC transcoding, tile-based quirks, Mali limits) | the real Mali-G57 |
 | guest clock | `VITASHARP_CPU_MHZ=333` | 333 MHz |
 | host cores | two (`VITASHARP_PHONE_AFFINITY`, default CPUs n-4 and n-2; `0` = not pinned) | two fast cores + six slow ones |
@@ -107,5 +107,6 @@ the same as `phone-profile:` (`off` without it).
 
 What it does not reproduce: the ARM64 backend's code (the PC runs the x64 backend), the phone's slower cores (a PC
 core runs the same guest code several times faster; the phone's six slow cores, where the helper threads go, do not
-exist either), Linux's timers and the phone's thermal clocks. A game's own folder linked into a test data folder
+exist either) and the phone's thermal clocks. Linux's timer accuracy is imitated (the waits row), not its cost: the
+spin before a deadline takes host CPU the phone does not spend. A game's own folder linked into a test data folder
 keeps the case sensitivity of the folder it points to.

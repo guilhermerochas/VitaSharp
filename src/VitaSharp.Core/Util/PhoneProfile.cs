@@ -10,7 +10,9 @@ namespace VitaSharp.Core.Util;
 /// "Reproducing the phone's timing on the PC"): the desktop runs with what the Android build turns on, so the phone's
 /// slow paths show up on the PC.
 /// <list type="bullet">
-/// <item>waits without spinning (<see cref="HostTuning.AvoidBusyWaits"/>, as GamePerformance sets on the phone);</item>
+/// <item>waits without spinning (<see cref="HostTuning.AvoidBusyWaits"/>, as GamePerformance sets on the phone), ending
+/// on time like the phone's nanosleep: only the host timer's lateness before a deadline is spun
+/// (<see cref="HostTuning.PhoneTimerAccuracy"/>, VITASHARP_PHONE_PRECISE_WAITS=0 turns it off);</item>
 /// <item>the Mali GPU profile (VITASHARP_GPU_PROFILE=mali: no BCn, the tile-based quirks, the phone's limits);</item>
 /// <item>the phone's guest clock, 333 MHz (VITASHARP_CPU_MHZ);</item>
 /// <item>two host cores (VITASHARP_PHONE_AFFINITY, a mask; default two cores of different physical pairs in the
@@ -80,6 +82,7 @@ public static class PhoneProfile
         }
 
         HostTuning.AvoidBusyWaits = true;
+        HostTuning.PhoneTimerAccuracy = getEnv(EnvVars.PhonePreciseWaits)?.Trim() != "0";
         Active = true;
     }
 
@@ -220,7 +223,10 @@ public static class PhoneProfile
             false => "data folder NOT case-sensitive (the phone's is; build/phone-profile makes one)",
             null => "data folder case sensitivity unknown",
         };
-        return $"on: waits without spinning, GPU profile {getEnv(EnvVars.GpuProfile)}, guest clock {getEnv(EnvVars.CpuMhz)} MHz, {cores}, "
+        string waits = HostTuning.PhoneTimerAccuracy
+            ? "waits without spinning, on time like the phone's nanosleep (only the host timer's lateness is spun)"
+            : "waits without spinning, as late as the host timer fires (VITASHARP_PHONE_PRECISE_WAITS=0)";
+        return $"on: {waits}, GPU profile {getEnv(EnvVars.GpuProfile)}, guest clock {getEnv(EnvVars.CpuMhz)} MHz, {cores}, "
             + $"GC gen0 budget {getEnv(Gen0Variable) ?? "runtime default"}, {runtime}, {caseText}";
     }
 
@@ -232,5 +238,6 @@ public static class PhoneProfile
         AffinityNote = "";
         DataCaseSensitive = null;
         HostTuning.AvoidBusyWaits = false;
+        HostTuning.PhoneTimerAccuracy = false;
     }
 }
