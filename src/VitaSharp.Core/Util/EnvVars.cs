@@ -287,6 +287,14 @@ public static class EnvVars
     /// <summary>=file: the native backends write one line per generated block (host address, size, guest pc, code
     /// bytes) for attributing CPU-profiler samples in the code arena (Cpu/Native/NativeCodeMap).</summary>
     public const string NativeMap = "VITASHARP_NATIVE_MAP";
+    /// <summary>=1 (Linux, macOS): the native backends also write the perf map that perf and other Linux profilers read,
+    /// /tmp/perf-&lt;pid&gt;.map (one "address size name" line per block, named vita_&lt;guest pc&gt;_arm|thumb), or
+    /// /tmp/perf-&lt;pid&gt;-vitasharp.map when the .NET runtime writes its own (DOTNET_PerfMapEnabled): append that one to the
+    /// runtime's before perf report (docs/notes/native-jit.md, "Profiling generated code").</summary>
+    public const string PerfMap = "VITASHARP_PERF_MAP";
+    /// <summary>=0: the x64 code arena is not registered with the Windows unwinder (RtlAddGrowableFunctionTable, on by
+    /// default), so profilers, debuggers and stack captures stop at generated code (A/B of Cpu/Native/X64Unwind).</summary>
+    public const string NativeUnwind = "VITASHARP_NATIVE_UNWIND";
     /// <summary>Measurement of the data abort guards (Cpu/DataAborts.cs): =1 every process checks its guest accesses from
     /// the start, as when a kernel module registered a data abort handler (the guards' cost on any title); =0 they are
     /// never switched on, also when a handler is registered (unmapped accesses read zeros, as before).</summary>
