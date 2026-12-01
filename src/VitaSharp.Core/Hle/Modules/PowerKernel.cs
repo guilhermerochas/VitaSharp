@@ -821,14 +821,18 @@ public sealed partial class PowerKernel : HleModule
     [Hle(Nid = 0x6BC26FC7, Library = "ScePowerForDriver")]
     void kscePowerSetIdleTimer(HleContext context)
     {
-        uint slot = context.Gpr(0);
         long timeUs = (long)(context.Gpr(2) | (ulong)context.Gpr(3) << 32);
+        context.Return(SetIdleTimer(context.Gpr(0), timeUs));
+    }
+
+    /// <summary>The work of kscePowerSetIdleTimer, for the kernel callers in HLE (SceAVConfig's display dimming).</summary>
+    internal int SetIdleTimer(uint slot, long timeUs)
+    {
         lock (State)
         {
             if (slot >= ScePowerState.IdleTimerCount || State.IdleCallback[slot] == 0)
             {
-                context.Return(POWER_ERR_INVALID);
-                return;
+                return POWER_ERR_INVALID;
             }
 
             State.IdleTimeoutUs[slot] = timeUs;
@@ -843,7 +847,7 @@ public sealed partial class PowerKernel : HleModule
         }
 
         ArmIdleCheck();
-        context.Return(0);
+        return 0;
     }
 
     /// <summary>NID_FB5C3C75(pid, time (64 bits)): the system (0x10021): idle timer 0's time, with the slots that

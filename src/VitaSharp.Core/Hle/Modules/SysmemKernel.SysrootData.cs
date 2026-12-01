@@ -160,7 +160,7 @@ public sealed partial class SysmemKernel
                 WriteBigEndian16(param + 0xA2, ConsoleIdentity.ProductCode);
                 WriteBigEndian16(param + 0xA4, ConsoleIdentity.ProductSubCodeOf(Emu.Options.Model));
                 WriteBigEndian16(param + 0xA6, ConsoleIdentity.FactoryCode);
-                GuestMemory.W32(param + 0xD4, ConsoleIdentity.HardwareInfo);
+                GuestMemory.W32(param + 0xD4, ConsoleIdentity.HardwareInfoOf(Emu.Options.Model));
                 _kblParam = param;
             }
         }

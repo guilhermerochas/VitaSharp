@@ -200,10 +200,59 @@ public sealed partial class VshBridge
         return 0;
     }
 
-    [Hle] int sceAVConfigHdmiGetOutScalingRatio(uint ratio) => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
+    /// <summary>(struct { uint size; uint ratio; } *ratio): NULL 0x803A0102; handheld 0x803A0109; size under 9 (else
+    /// 0x803A0101); the ratio stored in the registry (/CONFIG/DISPLAY/hdmi_out_scaling_ratio, parts per 10^9), or
+    /// 900000000 when missing or outside 0.8 .. 1.2.</summary>
+    [Hle]
+    int sceAVConfigHdmiGetOutScalingRatio(uint ratio)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
 
-    /// <summary>(int mode): the colour space of the output (PS TV HDMI only on 3.74: 0x803A0109 on a handheld).</summary>
-    [Hle] int sceAVConfigSetDisplayColorSpaceMode(int mode) => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
+        if (ratio == 0)
+        {
+            return AVC_ERR_COPY;
+        }
+
+        if (!AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        if (GuestMemory.R32(ratio) >= 9)
+        {
+            return AVC_ERR_INVALID;
+        }
+
+        const int defaultRatio = 900_000_000;
+        bool stored = Firmware.Registry.For(Emu.Options.FsRoot).TryGetInt("/CONFIG/DISPLAY", "hdmi_out_scaling_ratio", out int value);
+        bool inRange = stored && value >= 800_000_000 && value <= 1_200_000_000;
+        GuestMemory.W32(ratio + 4, (uint)(inRange ? value : defaultRatio));
+        return 0;
+    }
+
+    /// <summary>(int mode): the colour space of the handheld's panel (FW 3.74: on a PS TV 0x803A0109). Mode 1 is
+    /// ksceDisplaySetColorSpaceMode(0, 2) and SceCompat's mode 2; any other mode 0 for both; the display's answer.</summary>
+    [Hle]
+    int sceAVConfigSetDisplayColorSpaceMode(int mode)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        if (AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        uint colorSpace = mode == 1 ? 2u : 0u;
+        int result = Emu.Hle.Modules.OfType<Display>().First().ksceDisplaySetColorSpaceModeThroughEntry(0, colorSpace);
+        Emu.Hle.Modules.OfType<Compat>().FirstOrDefault()?.ksceCompatSetDisplayColorSpaceModeThroughEntry((int)colorSpace);
+        return result;
+    }
 }
 
 public sealed partial class CodecEngine

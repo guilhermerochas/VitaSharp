@@ -87,6 +87,13 @@ public static class CaptureContext
 
     internal static string Name(Emulator emulator) => emulator.Title.Length > 0 ? $"{emulator.TitleId} '{emulator.Title}'" : emulator.TitleId.Length > 0 ? emulator.TitleId : $"process 0x{emulator.Pid:X}";
 
+    /// <summary>Prefix of context.txt's console model line.</summary>
+    internal const string ModelPrefix = "model: ";
+
+    /// <summary>context.txt's console model line: the model the unit is (handheld or PS TV, the option "Modelo") and
+    /// what changes on it (identity codes, controller ports, HDMI).</summary>
+    internal static string ModelLine(Emulator emu) => ModelPrefix + Hle.ConsoleIdentity.DescribeModel(emu.Options.Model);
+
     /// <summary>Prefix of context.txt's save state setup line.</summary>
     public const string StateSetupPrefix = "state setup: ";
 
@@ -116,6 +123,8 @@ public static class CaptureContext
         var sb = new StringBuilder();
         sb.AppendLine($"[{when}]");
         sb.AppendLine($"where: {Where(emu)}");
+        // the emulated console model and what differs on it (Hle/ConsoleIdentity.cs)
+        sb.AppendLine(ModelLine(emu));
         // waiting for the player, loading or busy (Input/InputWaitMonitor.cs): report.txt's "Screen state"
         sb.AppendLine($"screen: {Input.InputWaitMonitor.Describe()}");
         // who holds whom (Kernel/HangCause.cs): report.txt's "Hang cause"

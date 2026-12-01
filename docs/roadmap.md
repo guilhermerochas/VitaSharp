@@ -2710,11 +2710,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Manager, câmera/AR, apps de vídeo/música/browser) e abrir um item por recurso com o caminho (LLE do módulo real +
   HLE do que falta); os grupos que o plano do VitaSDK marcou como "não se aplica" (Mono do PSM, Piglet, ShaccCg)
   entram aqui como recursos a emular, não como ignorados
-- [ ] [P3][G] Modelo PS TV (VTE-1000), o que falta (`docs/notes/hardware-coverage.md`; a 1ª entrega está em
-  "Corrigido, falta o usuário testar"): o tipo de placa no hardware info, o `vs0` do target 2 do pacote (o software
-  de sistema do PS TV), os dispositivos "dummy" (câmera, toque, movimento), light bar, HDMI como monitor que aceita os
-  modos (AVConfig HDMI sem `0x803A0109`), USB host e Ethernet, e os controles do celular no Android. Também cobre os
-  outros modelos (PCH-2000: LCD e cartão interno de 1 GB; PCH-1100: modem 3G ausente = fiel).
+- [ ] [P3][G] Modelo PS TV (VTE-1000), o que falta (`docs/notes/hardware-coverage.md`; a 1ª e a 2ª entregas estão
+  em "Corrigido, falta o usuário testar"): o `vs0` do target 2 do pacote (o software de sistema do PS TV), os
+  dispositivos "dummy" (câmera, toque, movimento), a informação do monitor (EDID, `sceAVConfigHdmiGetMonitorInfo`
+  ainda `0x803A010A`) e o barramento CEC, light bar, USB host e Ethernet, e os controles do celular no Android. Também
+  cobre os outros modelos (PCH-2000: LCD e cartão interno de 1 GB; PCH-1100: modem 3G ausente = fiel).
 - [ ] [P3][G] Wi-Fi ad hoc entre instâncias do emulador, o que falta (`docs/notes/hardware-coverage.md`,
   `docs/notes/online-features.md`; a 1ª parte está em "Corrigido, falta o usuário testar"): PTP pelo meio ad hoc
   (hoje só PDP), o Matching sobre o PDP, o modo ad hoc do próprio Vita (`ADHOC_CONN` do diálogo, `sceNetCtlAdhoc*`,
@@ -4980,6 +4980,19 @@ adiante.
   conectados e um jogo com multijogador local (ou que vibra): cada controle move um jogador e a vibração chega.
   Falta (item "Modelo PS TV" em "Firmware e sistema"): o `vs0` do PS TV, HDMI, USB host, barra de luz, os
   dispositivos dummy, o tipo de placa na informação de hardware e os controles no Android.
+- [ ] (01/12/2026, falta testar) [P3][G] Modelo PS TV, 2ª entrega (feat/pstv2; `docs/notes/hardware-coverage.md`): no
+  3.74 o SceAVConfig testa o IsDolce em toda chamada HDMI e no volume master (depois da checagem do chamador e do
+  ponteiro NULL, `0x803A0102`), e o PS TV tem a placa 0x70 no hardware info. Feito: placa 0x70 no KBL, no
+  `ksceSysconGetHardwareInfo` e na ponte (`_vshSysconGetHardwareInfo`); no PS TV o HDMI é um monitor que aceita todo
+  modo da tabela (`ksceHdmiSetVideoMode`/`SetAudioMode` = 0), e o SceAVConfig guarda resolução (lista do módulo,
+  senão `0x803A0101`), faixa RGB 0..2, escala da saída (0,8..1,2 nos dois planos da cabeça 1; leitura pelo registro
+  `hdmi_out_scaling_ratio`, padrão 0,9), volume master 0..30 (gravado em `/CONFIG/SOUND/master_volume`),
+  escurecimento automático (timer de ociosidade 1 do ScePower) e repassa o CEC ao SceHdmi. Revalidação: no portátil
+  o `sceAVConfigSetDisplayColorSpaceMode` respondia `0x803A0109`, mas no 3.74 é o PS TV que recusa; agora ajusta o
+  espaço de cor do painel (e o do SceCompat). A captura F8 (`context.txt`) tem a linha `model:` com o modelo e o que
+  muda nele. Testes: `PsTvModelTests`. Testar: Configurações > Emulação > Modelo = PlayStation TV, no Sistema do Vita
+  abrir Configurações > Som e Exibição (resolução HDMI, faixa RGB, ajuste da área de exibição, volume): os ajustes
+  ficam e voltam depois de reiniciar; o F8 mostra "model: PS TV (VTE-1000)". Falta: ver o item "Modelo PS TV".
 
 - [ ] (29/11/2026, falta testar) [P3][M] Matriz NED do magnetômetro como o driver_us 3.74 (fix/magnet1;
   `docs/notes/hardware-coverage.md`): o driver monta a referência do mundo (FUN_8100b380, TRIAD) a cada leitura do

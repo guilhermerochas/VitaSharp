@@ -100,9 +100,9 @@ public sealed partial class SystemServicesVsh
     }
 
     /// <summary>Whether the hardware info word names one of the PS TV boards (0x51, 0x70, 0x72 in bits 16..23).</summary>
-    static bool AimgrIsDolceBoard()
+    bool AimgrIsDolceBoard()
     {
-        uint board = ConsoleIdentity.HardwareInfo & 0xFF0000;
+        uint board = ConsoleIdentity.HardwareInfoOf(Emu?.Options.Model ?? ConsoleModel.Handheld) & 0xFF0000;
         return board is 0x700000 or 0x720000 or 0x510000;
     }
 

@@ -52,6 +52,19 @@ public static class ConsoleIdentity
     /// the emulated handheld's word is 0 (the one ksceSysconGetHardwareInfo reports through the bridge).</summary>
     public const uint HardwareInfo = 0;
 
+    /// <summary>The hardware info word of the PS TV model: board kind 0x70 in bits 16..23 (the retail VTE-1000 board,
+    /// one of the three PS TV boards 0x51/0x70/0x72 that SceSblAIMgr and SceSyscon test in FW 3.74). The low bits
+    /// (revisions) of a retail unit are unconfirmed; no module studied reads them for the board.</summary>
+    public const uint PsTvHardwareInfo = 0x700000;
+
+    /// <summary>The hardware info word of <paramref name="model"/> (KBL +0xD4, ksceSysconGetHardwareInfo).</summary>
+    public static uint HardwareInfoOf(ConsoleModel model) => model == ConsoleModel.PsTv ? PsTvHardwareInfo : HardwareInfo;
+
+    /// <summary>The model as the F8 capture and the log name it, with what changes on it.</summary>
+    public static string DescribeModel(ConsoleModel model) => model == ConsoleModel.PsTv
+        ? "PS TV (VTE-1000): sub code 0x201, board 0x70; controllers on ports 1-4 with rumble; HDMI monitor accepts every mode; master volume"
+        : "PS Vita handheld (PCH-1000): sub code 0x10, board 0x00; built-in pad on port 0 only; no HDMI";
+
     /// <summary>
     /// The SoC revision word (ScePervasive misc register 0xE3100000, "revision0", what kscePervasiveGetSoCRevision
     /// answers): 0x80000042, the CXD5315GG of a retail PCH-1000 (IRS-002 board, 2 x 256 MiB LPDDR2), as identification
