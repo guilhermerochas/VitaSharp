@@ -395,6 +395,67 @@ public sealed partial class PspKirk : IPspMmioDevice
             return ResultNotEnabled;
         }
 
+        int aligned = (int)Align16(size);
+        int blockLength = Command1HeaderSize + (int)dataOffset + aligned;
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(blockLength);
+        try
+        {
+            Span<byte> block = buffer.AsSpan(0, blockLength);
+            ReadMemory(source, block);
+            uint result = DecryptPrivateBlock(block, kirk1, writeOutput);
+            if (result == ResultSuccess && writeOutput)
+            {
+                WriteMemory(destination, block.Slice(Command1HeaderSize + (int)dataOffset, aligned));
+            }
+
+            return result;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>
+    /// Command 1 (or 10 without <paramref name="decrypt"/>) over a block in host memory: the 0x90-byte header, the
+    /// data offset's bytes and the 16-aligned data. The header's AES and CMAC keys are unwrapped with
+    /// <paramref name="kirk1"/>, the header CMAC (header + 0x60..0x90) and the data CMAC (header + 0x60 to the end) are
+    /// checked, and with <paramref name="decrypt"/> the data is decrypted in place (AES-128-CBC, IV 0). The engine's
+    /// result code. The same check the PSP kernel's memlmd asks the engine for at the end of every <c>~PSP</c> module
+    /// (<see cref="PspModuleDecrypter"/>).
+    /// </summary>
+    public static uint DecryptPrivateBlock(Span<byte> block, byte[] kirk1, bool decrypt)
+    {
+        if (block.Length < Command1HeaderSize)
+        {
+            return ResultInvalidSize;
+        }
+
+        ReadOnlySpan<byte> header = block[..Command1HeaderSize];
+        if (BinaryPrimitives.ReadUInt32LittleEndian(header[0x60..]) != ModeCommand1)
+        {
+            return ResultInvalidMode;
+        }
+
+        if (header[0x64] != 0)
+        {
+            // the ECDSA-signed variant: its signature check is not modelled
+            return ResultSignatureCheckInvalid;
+        }
+
+        uint size = BinaryPrimitives.ReadUInt32LittleEndian(header[0x70..]);
+        uint dataOffset = BinaryPrimitives.ReadUInt32LittleEndian(header[0x74..]);
+        if (size == 0)
+        {
+            return ResultDataSizeZero;
+        }
+
+        int aligned = (int)Align16(size);
+        if (size > MaxDataSize || dataOffset > MaxDataSize || Command1HeaderSize + (long)dataOffset + aligned > block.Length)
+        {
+            return ResultInvalidSize;
+        }
+
         using var wrap = Aes.Create();
         wrap.Key = kirk1;
         Span<byte> iv = stackalloc byte[16];
@@ -411,31 +472,19 @@ public sealed partial class PspKirk : IPspMmioDevice
             return ResultHeaderHashInvalid;
         }
 
-        int aligned = (int)Align16(size);
         int signedLength = 0x30 + (int)dataOffset + aligned;
-        byte[] signedData = ArrayPool<byte>.Shared.Rent(signedLength);
-        try
+        Cmac(cmacAes, block.Slice(0x60, signedLength), mac);
+        if (!mac.SequenceEqual(header[0x30..0x40]))
         {
-            Span<byte> signedSpan = signedData.AsSpan(0, signedLength);
-            ReadMemory(source + 0x60, signedSpan);
-            Cmac(cmacAes, signedSpan, mac);
-            if (!mac.SequenceEqual(header[0x30..0x40]))
-            {
-                return ResultDataHashInvalid;
-            }
-
-            if (writeOutput)
-            {
-                Span<byte> data = signedSpan.Slice(0x30 + (int)dataOffset, aligned);
-                using var dataAes = Aes.Create();
-                dataAes.Key = keys[..16].ToArray();
-                dataAes.DecryptCbc(data, iv, data, PaddingMode.None);
-                WriteMemory(destination, data);
-            }
+            return ResultDataHashInvalid;
         }
-        finally
+
+        if (decrypt)
         {
-            ArrayPool<byte>.Shared.Return(signedData);
+            Span<byte> data = block.Slice(Command1HeaderSize + (int)dataOffset, aligned);
+            using var dataAes = Aes.Create();
+            dataAes.Key = keys[..16].ToArray();
+            dataAes.DecryptCbc(data, iv, data, PaddingMode.None);
         }
 
         return ResultSuccess;

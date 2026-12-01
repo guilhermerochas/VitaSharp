@@ -19,8 +19,8 @@ public enum BtcnfProblem
     /// <summary>The file is still a <c>~PSP</c> module and no key opens its tag (the decryption stage did not run).</summary>
     EncryptedNoKey,
 
-    /// <summary>The file is still a <c>~PSP</c> module; the user's key of its tag is present but the decryption stage
-    /// (open boot slice b) is not written yet.</summary>
+    /// <summary>The file is still a <c>~PSP</c> module; the user's key of its tag is present but the decryption failed
+    /// (the F8's "psp kernel decrypt:" line says why).</summary>
     EncryptedKeyPresent,
 
     /// <summary>The first word is not the boot config's signature.</summary>
@@ -138,7 +138,8 @@ public sealed class PspBootConfig
     /// <summary>The problem in words.</summary>
     public string Detail { get; private set; }
 
-    /// <summary>The <c>~PSP</c> tag of the still-encrypted file (0 when there is none).</summary>
+    /// <summary>The <c>~PSP</c> tag of the file (still encrypted, or decrypted with the user's key); 0 for a plain
+    /// file.</summary>
     public uint Tag { get; }
 
     /// <summary>The header's devkit word (the firmware version it was built for).</summary>
@@ -170,11 +171,11 @@ public sealed class PspBootConfig
         return new PspBootConfig(BtcnfProblem.EncryptedNoKey, detail, tag);
     }
 
-    /// <summary>The boot config still in its ~PSP envelope while the user's key of <paramref name="tag"/> is present
-    /// (the decryption stage that would use it is not written yet).</summary>
-    public static PspBootConfig EncryptedKeyPresent(uint tag)
+    /// <summary>The boot config still in its ~PSP envelope while the user's key of <paramref name="tag"/> is present:
+    /// the decryption failed for <paramref name="why"/> (<see cref="PspModuleDecrypter"/>).</summary>
+    public static PspBootConfig EncryptedKeyPresent(uint tag, string why)
     {
-        string detail = string.Create(CultureInfo.InvariantCulture, $"{FileName} is ~PSP tag 0x{tag:X8}; the user's key of the tag is present, the decryption stage is not written yet");
+        string detail = string.Create(CultureInfo.InvariantCulture, $"{FileName} is ~PSP tag 0x{tag:X8}; the user's key of the tag is present but the decryption failed: {why}");
         return new PspBootConfig(BtcnfProblem.EncryptedKeyPresent, detail, tag);
     }
 
@@ -212,7 +213,14 @@ public sealed class PspBootConfig
     /// module entry with its path. The first problem stops the parse.</summary>
     public static PspBootConfig Parse(ReadOnlySpan<byte> config)
     {
-        PspBootConfig boot = new(BtcnfProblem.None, "", 0);
+        return Parse(config, 0);
+    }
+
+    /// <summary>Parses a boot config decrypted from a <c>~PSP</c> module of <paramref name="tag"/> (the tag stays in
+    /// the boot line).</summary>
+    public static PspBootConfig Parse(ReadOnlySpan<byte> config, uint tag)
+    {
+        PspBootConfig boot = new(BtcnfProblem.None, "", tag);
         boot.ParseInto(config);
         return boot;
     }

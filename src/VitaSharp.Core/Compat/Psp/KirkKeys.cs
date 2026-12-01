@@ -31,14 +31,16 @@ public sealed class KirkKeys
     /// <paramref name="fsRoot"/>.</summary>
     public static string DefaultPath(string fsRoot)
     {
-        string? overridePath = Environment.GetEnvironmentVariable(Util.EnvVars.KirkKeys);
-        if (!string.IsNullOrEmpty(overridePath))
-        {
-            return overridePath;
-        }
-
         string dataRoot = Path.GetDirectoryName(Path.GetFullPath(fsRoot)) ?? fsRoot;
-        return Path.Combine(dataRoot, "keys", FileName);
+        return PathIn(Path.Combine(dataRoot, "keys"));
+    }
+
+    /// <summary>The path the keys are read from in the keys folder <paramref name="keysFolder"/> (the emulator's
+    /// chosen keys folder), unless <see cref="Util.EnvVars.KirkKeys"/> names another file.</summary>
+    public static string PathIn(string keysFolder)
+    {
+        string? overridePath = Environment.GetEnvironmentVariable(Util.EnvVars.KirkKeys);
+        return string.IsNullOrEmpty(overridePath) ? Path.Combine(keysFolder, FileName) : overridePath;
     }
 
     /// <summary>The keys of the file at <paramref name="path"/>; an empty store when it does not exist.</summary>
@@ -72,6 +74,25 @@ public sealed class KirkKeys
     public byte[]? ForSeed(uint seed)
     {
         return seed > 0xFF ? null : Find("kirk7." + seed.ToString("X2", CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>The command 4/7 key seeds the store has a key for, in ascending order.</summary>
+    public IReadOnlyList<uint> Seeds()
+    {
+        List<uint> seeds = [];
+        foreach (string name in _keys.Keys)
+        {
+            // the names are this file's own format (kirk7.XX), not a behaviour choice
+            if (name.StartsWith("kirk7.", StringComparison.OrdinalIgnoreCase)
+                && uint.TryParse(name.AsSpan(6), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint seed)
+                && seed <= 0xFF)
+            {
+                seeds.Add(seed);
+            }
+        }
+
+        seeds.Sort();
+        return seeds;
     }
 
     /// <summary>Sets a key (tests).</summary>

@@ -410,9 +410,22 @@ are used as the contract only; nothing is copied.
   `mode= runlevel= apitype= modules=`) and, with a mode, `btcnf: mode <n> (0x<apitype>): N modules [first six, +k]`.
   On a Vita today: `result=encrypted-no-key` with tag `0x4C94A1F0`. The log has the same lines as
   `SceCompat: open boot (InitEx|Start): ...`.
-- **Next (slice b):** decrypting `pspbtcnf.bin`, sysmem and loadcore needs the key of tag `0x4C94A1F0`, which only the
-  encrypted `pcbc` carries; it comes from the user's `keys/pspemu.txt` (see "PSP kernel" below). With the key there
-  and the decryption not written yet, the btcnf line says `result=encrypted-key-present`.
+- **Slice b (done): the kernel modules' decryption** (`Compat/Psp/PspModuleDecrypter.cs`). On a console the `~PSP`
+  modules of the pcff are decrypted on the PSP side (the pcbc's loader, then memlmd) by the KIRK engine: the tag key
+  spread over nine blocks (the first byte of block i is i) is decrypted with the kirk7 key of the tag's seed
+  (command 7); the `0x150`-byte header is reordered, its `0x5C..0xBC` part decrypted with the same seed carries the
+  header's SHA-1 (command 11 over `0x14C` bytes) and, mixed with the scrambled tag key, the KIRK command 1 header's
+  wrapped keys and CMACs; command 1 then checks both CMACs and decrypts the data (the 6.xx scheme for 16-byte tag
+  keys, as PPSSPP's PrxDecrypter documents it; own C#). VitaSharp runs the same steps on the host with the user's
+  keys: the tag key of `keys/pspemu.txt` and the KIRK keys of `keys/kirk.txt` (`kirk1` and the tag's `kirk7.XX`; the
+  seed is the one of the user's kirk7 keys that passes the header's SHA-1, the check memlmd itself makes). InitEx
+  decrypts `/kd/pspbtcnf.bin` this way and parses it (slice c). Not done: the 0x90-byte tag keys of the older scheme
+  (`unsupported-key`), the ECDSA-signed variant.
+- **F8 (`compat_core.txt`)**: `psp kernel decrypt: /kd/pspbtcnf.bin ok (kirk7 seed 0xNN, 0xN bytes)`, or
+  `... failed: <too-short|not-module|bad-size|unsupported-key|no-kirk1|no-kirk7-key|header-check-failed|kirk-failed>
+  (<why>)`, or `not run (no user key of tag 0x4C94A1F0)`; never a key byte. With the key and a failed decryption the
+  btcnf line says `result=encrypted-key-present (... the decryption failed: <why>)`; decrypted, the btcnf line is
+  `result=ok` with the tag.
 
 ### PSP kernel (emulator option)
 
@@ -434,7 +447,8 @@ Your files go in the `keys` folder of the data folder (next to `fs`, the same fo
   before use: not empty, at most `0xA00000` bytes, whole 32-bit words, not a SELF/ELF/`~PSP` container, not
   ciphertext (over 7.5 bits per byte: the skprx's inner layer, not the dump).
 - `keys/pspemu.txt`: the key of tag `0x4C94A1F0` (the PSP kernel modules in the pcff), one line
-  `tag.4C94A1F0 = <32 or 288 hex digits>`; `#` starts a comment.
+  `tag.4C94A1F0 = <32 or 288 hex digits>`; `#` starts a comment. Decrypting with it also needs `keys/kirk.txt`
+  (`kirk1` and the tag's `kirk7.XX`, see "KIRK"); the F8 line `psp kernel decrypt:` says ok or what is missing.
 
 **How to get them from your own Vita.** Both come only from the console you own; VitaSharp does not search for,
 derive or ship any key. On a Vita running the homebrew environment, use a public kernel memory dump tool of the scene
