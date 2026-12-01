@@ -14,12 +14,11 @@ namespace VitaSharp.Core.Hle.Modules;
 //    codec engine +0x10). The emulated memory is flat, so the three views of an address are the address itself;
 //  - transfer lists (the entries SceAvcodec builds for a decode): appending and flagging entries is plain memory work;
 //  - a DMA copy between two ARM ranges (SceDmacmgr's channel): a copy here;
-//  - what needs the engine itself: the RPCs to its firmware, the engine's memory windows (mapped when its firmware
-//    boots), the bounce buffers in them, the performance counters and the ops table behind the codec instance. The
-//    engine is not emulated (the HLE decoders do its work through FFmpeg at the user level): the windows map nothing
-//    (a translation is 0, as the module answers for an address outside them), an RPC is taken (0), the counters are
-//    0 and the ops entries answer 0x80620108 (no instance to run on), as the module does without its instance. Those
-//    are defaults.
+//  - the engine's memory windows and the bounce buffers in its shared SRAM (see "the engine's memory windows");
+//  - what needs the engine itself: the RPCs to its firmware, the performance counters and the ops table behind the
+//    codec instance. The engine is not emulated (the HLE decoders do its work through FFmpeg at the user level): an
+//    RPC is taken (0), the counters are 0 and the ops entries answer 0x80620108 (no instance to run on), as the
+//    module does without its instance. Those are defaults.
 public sealed partial class CodecEngine
 {
     const int CE_ERR_NOT_FOUND = unchecked((int)0x80600000);
@@ -176,13 +175,188 @@ public sealed partial class CodecEngine
         return 0;
     }
 
-    /// <summary>NID_F9495589(engineAddress) and NID_C7C150AE(armAddress): the translation through the engine's two
-    /// memory windows; no window is mapped (no engine firmware booted): 0, the module's answer outside them.</summary>
-    [Hle(Nid = 0xF9495589, Library = "SceCodecEngineWrapperForDriver", Default = true, ReturnsValue = true)]
-    [Hle(Nid = 0xC7C150AE, Library = "SceCodecEngineWrapperForDriver", Default = true, ReturnsValue = true)]
-    uint ksceCodecEngineWindowTranslate(uint address)
+    // ------------------------------------------------------------------ the engine's memory windows
+    //
+    // SceCodecEngineWrapper 3.74 sees the engine's memory through two windows, each an engine (physical) base, an ARM
+    // base and a size: the firmware image ("SceVeneziaImage", 0x81000878: the physical region sysmem reports as 8,
+    // mapped when the engine's firmware os0:kd/vnzimg.skprx is loaded) and the shared SRAM ("SceVeneziaSpram",
+    // 0x81001140: 0x20000 bytes at 0x1F840000, mapped at module start). The SRAM holds the RPC mailboxes and, from
+    // +0x1400, the communication memory the transfer lists' bounce buffers come from (0x81001f64: an allocator in
+    // 0x400-byte units, 0x81002988/0x810029b0/0x81002a6c). The firmware image is not loaded here (the decoders run in
+    // HLE), so only the SRAM window is mapped; it is allocated in kernel memory the first time it is used.
+
+    /// <summary>The SRAM window's engine (physical) base and size (0x81001140).</summary>
+    const uint SpramEngineBase = 0x1F840000, SpramSize = 0x20000;
+
+    /// <summary>The communication memory in the SRAM (0x81001434/0x81001448): from +0x1400 to the end.</summary>
+    const uint CommunicationOffset = 0x1400;
+
+    /// <summary>The communication memory's allocation unit (0x81001f64 passes 0x400 to the allocator).</summary>
+    const uint CommunicationUnit = 0x400;
+
+    const int CE_ERR_OVERLAP = unchecked((int)0x80600004);
+
+    /// <summary>The SRAM window's ARM base (0 until first used).</summary>
+    [SnapshotMissing] // states of builds before it: not mapped yet
+    uint _spramArm;
+
+    /// <summary>The communication memory's free ranges: offset from its start to size, in bytes.</summary>
+    [SnapshotMissing]
+    readonly Dictionary<uint, uint> _communicationFree = new();
+
+    /// <summary>The communication memory's allocations: ARM address to size, in bytes.</summary>
+    [SnapshotMissing]
+    readonly Dictionary<uint, uint> _communicationUsed = new();
+
+    /// <summary>The SRAM window's ARM base, mapping it (and making its communication memory one free range) on first
+    /// use (under _kernelLock).</summary>
+    uint SpramArm()
     {
+        if (_spramArm == 0)
+        {
+            using (ProcessScope.Enter(KernelSpace.KernelPid))
+            {
+                _spramArm = Mem.Alloc(SpramSize, "kernel:SceVeneziaSpram", MemoryRegion.Kernel, 0x1000);
+            }
+
+            GuestMemory.Fill(_spramArm, 0, SpramSize);
+            _communicationFree.Clear();
+            _communicationUsed.Clear();
+            _communicationFree[0] = SpramSize - CommunicationOffset;
+        }
+
+        return _spramArm;
+    }
+
+    /// <summary>The SRAM window (ARM base, size), mapping it if needed (tests, debugger).</summary>
+    public (uint Arm, uint Size) SpramWindow
+    {
+        get
+        {
+            lock (_kernelLock)
+            {
+                return (SpramArm(), SpramSize);
+            }
+        }
+    }
+
+    /// <summary>An engine address seen from the ARM through the windows (0 outside them, as the module answers).</summary>
+    uint EngineToArm(uint address)
+    {
+        uint arm = SpramArm();
+        return address - SpramEngineBase < SpramSize ? arm + (address - SpramEngineBase) : 0;
+    }
+
+    /// <summary>An ARM address seen from the engine through the windows (0 outside them).</summary>
+    uint ArmToEngine(uint address)
+    {
+        uint arm = SpramArm();
+        return address - arm < SpramSize ? SpramEngineBase + (address - arm) : 0;
+    }
+
+    /// <summary>NID_F9495589(engineAddress): the ARM address of an engine address through the engine's windows; 0
+    /// outside them.</summary>
+    [Hle(Nid = 0xF9495589, Library = "SceCodecEngineWrapperForDriver", ReturnsValue = true)]
+    uint ksceCodecEngineEngineToArm(uint address)
+    {
+        lock (_kernelLock)
+        {
+            return EngineToArm(address);
+        }
+    }
+
+    /// <summary>NID_C7C150AE(armAddress): the engine address of an ARM address through the windows; 0 outside them.</summary>
+    [Hle(Nid = 0xC7C150AE, Library = "SceCodecEngineWrapperForDriver", ReturnsValue = true)]
+    uint ksceCodecEngineArmToEngine(uint address)
+    {
+        lock (_kernelLock)
+        {
+            return ArmToEngine(address);
+        }
+    }
+
+    /// <summary>A bounce buffer from the communication memory (0x8100202c: the size rounded to 0x100, then to the
+    /// allocator's 0x400 unit, taken from the end of the first free range that holds it); 0 when none does (the module
+    /// then waits for a free; no other guest thread runs while the HLE call holds the allocator) (under _kernelLock).</summary>
+    uint AllocateCommunication(uint size)
+    {
+        uint arm = SpramArm();
+        uint bytes = (((size + 0xFF) & ~0xFFu) + CommunicationUnit - 1) & ~(CommunicationUnit - 1);
+        if (bytes == 0)
+        {
+            bytes = CommunicationUnit;
+        }
+
+        foreach (KeyValuePair<uint, uint> range in _communicationFree)
+        {
+            if (range.Value < bytes)
+            {
+                continue;
+            }
+
+            uint offset = range.Key + range.Value - bytes;
+            if (range.Value == bytes)
+            {
+                _communicationFree.Remove(range.Key);
+            }
+            else
+            {
+                _communicationFree[range.Key] = range.Value - bytes;
+            }
+
+            uint address = arm + CommunicationOffset + offset;
+            _communicationUsed[address] = bytes;
+            return address;
+        }
+
         return 0;
+    }
+
+    /// <summary>Gives a bounce buffer back, merging it with the free ranges next to it (0x81002a6c); an address the
+    /// allocator did not give is 0x80600000 (under _kernelLock).</summary>
+    int FreeCommunication(uint address)
+    {
+        if (!_communicationUsed.Remove(address, out uint bytes))
+        {
+            return CE_ERR_NOT_FOUND;
+        }
+
+        uint offset = address - SpramArm() - CommunicationOffset;
+        if (_communicationFree.Remove(offset + bytes, out uint after))
+        {
+            bytes += after;
+        }
+
+        foreach (KeyValuePair<uint, uint> range in _communicationFree)
+        {
+            if (range.Key + range.Value == offset)
+            {
+                _communicationFree[range.Key] = range.Value + bytes;
+                return 0;
+            }
+        }
+
+        _communicationFree[offset] = bytes;
+        return 0;
+    }
+
+    /// <summary>The communication memory still free, in bytes (tests, debugger).</summary>
+    public uint CommunicationFreeBytes
+    {
+        get
+        {
+            lock (_kernelLock)
+            {
+                SpramArm();
+                uint total = 0;
+                foreach (uint size in _communicationFree.Values)
+                {
+                    total += size;
+                }
+
+                return total;
+            }
+        }
     }
 
     /// <summary>NID_6A1184EA(index): a performance counter the engine reports; none runs: 0.</summary>
@@ -718,29 +892,127 @@ public sealed partial class CodecEngine
         return 0;
     }
 
-    /// <summary>NID_03EA6C2A(list): gives every bounce entry its buffer in the engine's memory, translated through the
-    /// windows: none is mapped here, so each gets 0. NID_1C2BC9F7(list) frees them and NID_D1F94D9D(list) copies them
-    /// to and from the engine: no engine memory, nothing to copy. 0.</summary>
-    [Hle(Nid = 0x03EA6C2A, Library = "SceCodecEngineWrapperForDriver", Default = true)]
+    /// <summary>NID_03EA6C2A(list): gives every bounce entry (+8) a buffer of its bounce size (+0x18) in the
+    /// communication memory and stores its engine address (+0x10); 0.</summary>
+    [Hle(Nid = 0x03EA6C2A, Library = "SceCodecEngineWrapperForDriver")]
     int ksceCodecEngineListAllocateBounce(uint list)
     {
         uint count = GuestMemory.R32(list + 4);
-        for (uint i = 0; i < count; i++)
+        lock (_kernelLock)
         {
-            uint entry = list + ListEntries + i * ListEntrySize;
-            if (GuestMemory.R32(entry + 8) != 0)
+            for (uint i = 0; i < count; i++)
             {
-                GuestMemory.W32(entry + 0x10, 0);
+                uint entry = list + ListEntries + i * ListEntrySize;
+                if (GuestMemory.R32(entry + 8) != 0)
+                {
+                    uint buffer = AllocateCommunication(GuestMemory.R32(entry + 0x18));
+                    GuestMemory.W32(entry + 0x10, buffer == 0 ? 0 : ArmToEngine(buffer));
+                }
             }
         }
 
         return 0;
     }
 
-    [Hle(Nid = 0x1C2BC9F7, Library = "SceCodecEngineWrapperForDriver", Default = true)]
-    [Hle(Nid = 0xD1F94D9D, Library = "SceCodecEngineWrapperForDriver", Default = true)]
-    int ksceCodecEngineListBounce(uint list)
+    /// <summary>NID_1C2BC9F7(list): gives the bounce entries' buffers (+0x10, an engine address) back to the
+    /// communication memory; 0.</summary>
+    [Hle(Nid = 0x1C2BC9F7, Library = "SceCodecEngineWrapperForDriver")]
+    int ksceCodecEngineListFreeBounce(uint list)
     {
+        uint count = GuestMemory.R32(list + 4);
+        lock (_kernelLock)
+        {
+            for (uint i = 0; i < count; i++)
+            {
+                uint entry = list + ListEntries + i * ListEntrySize;
+                if (GuestMemory.R32(entry + 8) != 0)
+                {
+                    FreeCommunication(EngineToArm(GuestMemory.R32(entry + 0x10)));
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// NID_D1F94D9D(list): copies the marked entries (+0) between their ARM range (+0xC) and their engine buffer (+0x10)
+    /// of the entry's size (+0x14): list +8 zero copies from the engine back to the ARM range, else to the engine. An
+    /// entry not in one piece (+4) goes through the list's DMA channel (+0), all of them at the end: a zero size
+    /// 0x80600001 and an ARM range that overlaps the engine buffer 0x80600004, and then nothing is copied; the others
+    /// are copied at once (options bit 4: a copy to or from user memory, the same here).
+    /// </summary>
+    [Hle(Nid = 0xD1F94D9D, Library = "SceCodecEngineWrapperForDriver")]
+    int ksceCodecEngineListCopy(uint list)
+    {
+        bool toEngine = GuestMemory.R32(list + 8) != 0;
+        uint count = GuestMemory.R32(list + 4);
+        // The module gathers at most 16 DMA descriptors on its stack (0x200 bytes of 0x20 each).
+        Span<(uint Destination, uint Source, uint Size)> dmaCopies = stackalloc (uint, uint, uint)[16];
+        int dmaCount = 0;
+        for (uint i = 0; i < count; i++)
+        {
+            uint entry = list + ListEntries + i * ListEntrySize;
+            if (GuestMemory.R32(entry) == 0)
+            {
+                continue;
+            }
+
+            uint address = GuestMemory.R32(entry + 0xC);
+            uint engine = GuestMemory.R32(entry + 0x10);
+            uint size = GuestMemory.R32(entry + 0x14);
+            uint buffer;
+            lock (_kernelLock)
+            {
+                buffer = EngineToArm(engine);
+            }
+
+            if (GuestMemory.R32(entry + 4) != 0)
+            {
+                if (size == 0)
+                {
+                    return CE_ERR_INVALID_SIZE;
+                }
+
+                bool apart = buffer <= address ? (ulong)buffer + size <= address : (ulong)address + size < buffer;
+                if (!apart)
+                {
+                    return CE_ERR_OVERLAP;
+                }
+
+                // The DMA reads the engine side by its physical address: one outside the windows is ARM memory, the
+                // same address in the flat emulated memory.
+                uint engineSide = buffer != 0 ? buffer : engine;
+                if (dmaCount == dmaCopies.Length)
+                {
+                    return CE_ERR_DMA_ARGUMENT;
+                }
+
+                dmaCopies[dmaCount] = toEngine ? (engineSide, address, size) : (address, engineSide, size);
+                dmaCount++;
+                continue;
+            }
+
+            if (buffer == 0)
+            {
+                continue;
+            }
+
+            if (toEngine)
+            {
+                GuestMemory.Copy(buffer, address, size);
+            }
+            else
+            {
+                GuestMemory.Copy(address, buffer, size);
+            }
+        }
+
+        for (int i = 0; i < dmaCount; i++)
+        {
+            GuestMemory.Copy(dmaCopies[i].Destination, dmaCopies[i].Source, dmaCopies[i].Size);
+        }
+
         return 0;
     }
 
