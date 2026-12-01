@@ -2313,7 +2313,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Falta: kscePervasiveDsiSetPixelClock, NID_243D0E78 e NID_7E813FC5 (tabela de 20 pixel clocks do módulo e o estado
   por porta DSI) e NID_E9D95643 (troca do clock base pelo caminho de transição da tabela do módulo).
 - [ ] [P2][G] Kernel de software ainda em resposta padrão (FW 3.74, do lote kernN). Contagem (01/12/2026): faltam
-  30 funções em resposta padrão (SceCoredumpForDriver 3, SceCodecEngineWrapperForDriver 27); feitos SceZlibForDriver
+  25 funções em resposta padrão (SceCoredumpForDriver 3, SceCodecEngineWrapperForDriver 22: os 8 RPCs ao firmware
+  do engine, o contador de desempenho e as 13 operações da instância, que rodam no processador de mídia, não emulado;
+  os decodificadores fazem o trabalho em HLE); feitos SceCodecEngineWrapperForDriver F9495589/C7C150AE (as janelas de
+  memória do engine: a SRAM "SceVeneziaSpram", 0x20000 bytes em 0x1F840000; a da imagem do firmware só existe com o
+  vnzimg.skprx carregado) e 03EA6C2A/1C2BC9F7/D1F94D9D (os buffers de bounce das listas de transferência na memória
+  de comunicação da SRAM, alocador em unidades de 0x400, e a cópia/DMA de ida e volta; com a memória cheia o módulo
+  espera um free e aqui o buffer fica 0), feitos SceZlibForDriver
   deflatePrime (encoder deflate próprio em nível de bit), ScePervasiveForDriver (palavras de identificação), ScePower
   SoftReset/0x3951AF53 e SceSyscon SetPowerMode e entradas (reboot do sistema emulado: SystemPower.Rebooted, o host
   boota de novo), SceIofilemgrForDriver vfsRmdev e NID_A39A9CA7 (vnodes de dispositivo de bloco dos mounts tipo 3 em

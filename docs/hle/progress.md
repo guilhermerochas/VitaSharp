@@ -11,11 +11,11 @@ How many of the functions that the PS Vita firmware 3.74 exports to user code (t
 
 | Group | Covered | Real | Default | LLE | Total | % |
 |---|---:|---:|---:|---:|---:|---:|
-| Games imports | 2,220 | 2,215 | 5 | 0 | 2,220 | 100% |
-| System imports | 7,270 | 6,884 | 386 | 0 | 7,270 | 100% |
-| General | 9,916 | 9,537 | 379 | 0 | 9,916 | 100% |
-| All firmware 3.74 exports | 19,406 | 5,145 | 770 | 13,491 | 19,406 | 100% |
-| VitaSDK user functions | 7,006 | 4,514 | 368 | 2,124 | 7,006 | 100% |
+| Games imports | 2,227 | 2,222 | 5 | 0 | 2,227 | 100% |
+| System imports | 7,263 | 6,884 | 379 | 0 | 7,263 | 100% |
+| General | 9,916 | 9,538 | 378 | 0 | 9,916 | 100% |
+| All firmware 3.74 exports | 19,406 | 5,153 | 762 | 13,491 | 19,406 | 100% |
+| VitaSDK user functions | 7,006 | 4,522 | 360 | 2,124 | 7,006 | 100% |
 
 ## Libraries provided by LLE
 
@@ -164,13 +164,13 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 
 | Kernel exports | Covered | Real | Default | Total | % |
 |---|---:|---:|---:|---:|---:|
-| All | 3,918 | 3,409 | 509 | 3,918 | 100% |
+| All | 3,918 | 3,483 | 435 | 3,918 | 100% |
 | Imported | 2,062 | - | - | 2,062 | 100% |
 
 | Library | Implemented / total | % | Default | Imported |
 |---|---:|---:|---:|---:|
 | SceAVConfigForDriver | 6 / 6 | 100% | - | 2 / 2 |
-| SceAppMgrForDriver | 76 / 76 | 100% | 6 | 24 / 24 |
+| SceAppMgrForDriver | 76 / 76 | 100% | - | 24 / 24 |
 | SceAudioForDriver | 20 / 20 | 100% | - | 11 / 11 |
 | SceAudioInForDriver | 10 / 10 | 100% | - | 6 / 6 |
 | SceAvcodecForDriver | 105 / 105 | 100% | - | 1 / 1 |
@@ -182,7 +182,7 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceCdramForDriver | 3 / 3 | 100% | 2 | - |
 | SceClockgenForDriver | 14 / 14 | 100% | 1 | 8 / 8 |
 | SceCodecEngineWrapperForDebugger | 1 / 1 | 100% | 1 | - |
-| SceCodecEngineWrapperForDriver | 50 / 50 | 100% | 30 | 47 / 47 |
+| SceCodecEngineWrapperForDriver | 50 / 50 | 100% | 22 | 47 / 47 |
 | SceCodecForDriver | 9 / 9 | 100% | 9 | 7 / 7 |
 | SceCompatForDriver | 1 / 1 | 100% | - | 1 / 1 |
 | SceCoredumpForDriver | 21 / 21 | 100% | 3 | 19 / 19 |
@@ -202,7 +202,7 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceGpioForDriver | 10 / 10 | 100% | - | 7 / 7 |
 | SceGpsForDriver | 7 / 7 | 100% | - | 6 / 6 |
 | SceGpuEs4ForDriver | 31 / 31 | 100% | - | 28 / 28 |
-| SceGrabForDriver | 8 / 8 | 100% | 8 | 5 / 5 |
+| SceGrabForDriver | 8 / 8 | 100% | 7 | 5 / 5 |
 | SceHdmiForDriver | 25 / 25 | 100% | 12 | 19 / 19 |
 | SceHidForDriver | 30 / 30 | 100% | 1 | 1 / 1 |
 | SceHpremoteForDriver | 11 / 11 | 100% | 1 | 6 / 6 |
@@ -211,7 +211,7 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceIftuForDriver | 9 / 9 | 100% | - | 9 / 9 |
 | SceIntrmgrForDriver | 23 / 23 | 100% | - | 13 / 13 |
 | SceIntrmgrForKernel | 21 / 21 | 100% | - | 12 / 12 |
-| SceIofilemgrForDriver | 148 / 148 | 100% | 15 | 96 / 96 |
+| SceIofilemgrForDriver | 148 / 148 | 100% | - | 96 / 96 |
 | SceKernelSuspendForDriver | 28 / 28 | 100% | - | 13 / 13 |
 | SceKernelUtilsForDriver | 57 / 57 | 100% | - | 33 / 33 |
 | SceLcdForDriver | 23 / 23 | 100% | 4 | 13 / 13 |
@@ -220,16 +220,16 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceModulemgrForDriver | 15 / 15 | 100% | - | 13 / 13 |
 | SceModulemgrForKernel | 48 / 48 | 100% | - | 24 / 24 |
 | SceMotionDevForDriver | 23 / 23 | 100% | 9 | 9 / 9 |
-| SceMsifForDriver | 12 / 12 | 100% | 4 | 8 / 8 |
+| SceMsifForDriver | 12 / 12 | 100% | 1 | 8 / 8 |
 | SceMtpIfForDriver | 17 / 17 | 100% | 12 | 11 / 11 |
 | SceNetPsForDriver | 20 / 20 | 100% | - | 3 / 3 |
 | SceNpDrmForDriver | 26 / 26 | 100% | 7 | 20 / 20 |
 | SceOledForDriver | 21 / 21 | 100% | 2 | 12 / 12 |
-| ScePervasiveForDriver | 156 / 156 | 100% | 5 | 88 / 88 |
+| ScePervasiveForDriver | 156 / 156 | 100% | - | 88 / 88 |
 | ScePfsFacadeForKernel | 6 / 6 | 100% | - | 6 / 6 |
 | ScePfsMgrForKernel | 14 / 14 | 100% | - | 11 / 11 |
 | ScePmMgrForDriver | 2 / 2 | 100% | - | 1 / 1 |
-| ScePowerForDriver | 109 / 109 | 100% | 2 | 52 / 52 |
+| ScePowerForDriver | 109 / 109 | 100% | - | 52 / 52 |
 | SceProcEventForDriver | 3 / 3 | 100% | - | 3 / 3 |
 | SceProcessmgrForDriver | 46 / 46 | 100% | - | 32 / 32 |
 | SceProcessmgrForKernel | 60 / 60 | 100% | - | 30 / 30 |
@@ -246,7 +246,7 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceSblAIMgrForDriver | 17 / 17 | 100% | - | 17 / 17 |
 | SceSblAuthMgrForDriver | 3 / 3 | 100% | 3 | 3 / 3 |
 | SceSblAuthMgrForKernel | 9 / 9 | 100% | 6 | 7 / 7 |
-| SceSblFwLoaderForDriver | 3 / 3 | 100% | 1 | 3 / 3 |
+| SceSblFwLoaderForDriver | 3 / 3 | 100% | - | 3 / 3 |
 | SceSblGcAuthMgrDrmBBForDriver | 20 / 20 | 100% | 18 | 7 / 7 |
 | SceSblGcAuthMgrGcAuthForDriver | 1 / 1 | 100% | 1 | 1 / 1 |
 | SceSblGcAuthMgrMlnpsnlForDriver | 2 / 2 | 100% | 2 | 2 / 2 |
@@ -260,12 +260,12 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceSblSmSchedProxyForKernel | 16 / 16 | 100% | 2 | 9 / 9 |
 | SceSblSsMgrForDriver | 40 / 40 | 100% | 10 | 33 / 33 |
 | SceSblSsMgrForKernel | 5 / 5 | 100% | - | 5 / 5 |
-| SceSdifForDriver | 59 / 59 | 100% | 34 | 31 / 31 |
+| SceSdifForDriver | 59 / 59 | 100% | 32 | 31 / 31 |
 | SceSysclibForDriver | 51 / 51 | 100% | - | 31 / 31 |
-| SceSysconForDriver | 311 / 311 | 100% | 6 | 198 / 198 |
-| SceSysmemForDriver | 114 / 114 | 100% | 1 | 79 / 79 |
-| SceSysmemForKernel | 169 / 169 | 100% | 4 | 77 / 77 |
-| SceSysrootForDriver | 181 / 181 | 100% | 7 | 111 / 111 |
+| SceSysconForDriver | 311 / 311 | 100% | 3 | 198 / 198 |
+| SceSysmemForDriver | 114 / 114 | 100% | - | 79 / 79 |
+| SceSysmemForKernel | 169 / 169 | 100% | - | 77 / 77 |
+| SceSysrootForDriver | 181 / 181 | 100% | - | 111 / 111 |
 | SceSysrootForKernel | 143 / 143 | 100% | - | 67 / 67 |
 | SceSystimerForDriver | 14 / 14 | 100% | - | 8 / 8 |
 | SceThreadmgrForDriver | 248 / 248 | 100% | - | 135 / 135 |
@@ -273,7 +273,7 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceTouchForDriver | 29 / 29 | 100% | - | 9 / 9 |
 | SceUartForKernel | 4 / 4 | 100% | 3 | 1 / 1 |
 | SceUdcdForDriver | 47 / 47 | 100% | 12 | 33 / 33 |
-| SceUlobjMgrForDriver | 19 / 19 | 100% | 14 | 12 / 12 |
+| SceUlobjMgrForDriver | 19 / 19 | 100% | - | 12 / 12 |
 | SceUsbAudioForDriver | 5 / 5 | 100% | 3 | - |
 | SceUsbEtherRtlForDriver | 3 / 3 | 100% | 3 | - |
 | SceUsbMassForDriver | 6 / 6 | 100% | - | 6 / 6 |
@@ -282,19 +282,19 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceUsbdForDriver | 21 / 21 | 100% | 12 | 20 / 20 |
 | SceUsbstorForDriver | 9 / 9 | 100% | - | 7 / 7 |
 | SceWlanBtForDriver | 4 / 4 | 100% | - | 2 / 2 |
-| SceZlibForDriver | 65 / 65 | 100% | 2 | 6 / 6 |
+| SceZlibForDriver | 65 / 65 | 100% | - | 6 / 6 |
 
 ## Per library (308)
 
 | Library | Module | Implemented / total | % | Default | Games | System |
 |---|---|---:|---:|---:|---:|---:|
 | SceAACPromoter | `vs0:vsh/common/mms/AACPromoter.suprx` | 4 / 4 | 100% | - | - | - |
-| SceAVConfig | `os0:kd/bootimage.skprx/SceAVConfig` | 34 / 34 | 100% | - | - | 31 / 31 |
+| SceAVConfig | `os0:kd/bootimage.skprx/SceAVConfig` | 34 / 34 | 100% | - | 4 / 4 | 27 / 27 |
 | SceAacenc | `vs0:sys/external/libnaac.suprx` | 12 / 12 | 100% | - | - | - |
 | SceAacencInternal | `vs0:sys/external/libnaac.suprx` | 12 / 12 | 100% | - | - | 6 / 6 |
 | SceActivityDb | `vs0:sys/external/activity_db.suprx` | 78 / 78 | 100% | - | - | 57 / 57 |
 | SceAppMgr | `os0:kd/bootimage.skprx/SceAppMgr` | 191 / 191 | 100% | - | 6 / 6 | 171 / 171 |
-| SceAppMgrUser | `os0:us/driver_us.suprx` | 128 / 128 | 100% | - | 14 / 14 | 95 / 95 |
+| SceAppMgrUser | `os0:us/driver_us.suprx` | 128 / 128 | 100% | - | 16 / 16 | 93 / 93 |
 | SceAppSettings | `vs0:vsh/common/app_settings.suprx` | 24 / 24 | 100% | - | - | 15 / 15 |
 | SceAppUtil | `vs0:sys/external/apputil.suprx` | 56 / 56 | 100% | - | 33 / 33 | 9 / 9 |
 | SceAppUtilAddcontForce | `vs0:sys/external/apputil.suprx` | 1 / 1 | 100% | - | - | - |
@@ -328,7 +328,7 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceBemp2sys | `vs0:sys/external/libSceBemp2sys.suprx` | 27 / 27 | 100% | - | - | 15 / 15 |
 | SceBgAppUtil | `vs0:sys/external/bgapputil.suprx` | 1 / 1 | 100% | - | - | - |
 | SceBmpPromoter | `vs0:vsh/common/mms/bmp_promoter.suprx` | 3 / 3 | 100% | - | - | - |
-| SceBt | `os0:kd/bootimage.skprx/SceBt` | 54 / 54 | 100% | 46 | - | 18 / 18 |
+| SceBt | `os0:kd/bootimage.skprx/SceBt` | 54 / 54 | 100% | 41 | - | 18 / 18 |
 | SceCamera | `os0:kd/bootimage.skprx/SceCamera` | 46 / 46 | 100% | - | 35 / 35 | 2 / 2 |
 | SceClipboard | `vs0:sys/external/libclipboard.suprx` | 2 / 2 | 100% | - | 2 / 2 | - |
 | SceCodecEngineUser | `os0:us/avcodec_us.suprx` | 6 / 6 | 100% | - | 4 / 4 | 2 / 2 |
@@ -337,7 +337,7 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceCommonDialogMain | `vs0:sys/external/libcdlg_main.suprx` | 15 / 15 | 100% | - | - | 11 / 11 |
 | SceCommonGuiDialog | `vs0:sys/external/common_gui_dialog.suprx` | 54 / 54 | 100% | - | - | 40 / 40 |
 | SceCompanionUtil | `vs0:sys/external/libSceCompanionUtil.suprx` | 14 / 14 | 100% | - | - | 14 / 14 |
-| SceCompat | `os0:kd/bootimage.skprx/SceCompat` | 34 / 34 | 100% | 3 | 3 / 3 | 30 / 30 |
+| SceCompat | `os0:kd/bootimage.skprx/SceCompat` | 34 / 34 | 100% | 1 | 3 / 3 | 30 / 30 |
 | SceCompatForVsh | `os0:kd/bootimage.skprx/SceCompat` | 3 / 3 | 100% | 1 | - | 3 / 3 |
 | SceContentOperation | `vs0:vsh/common/content_operation.suprx` | 10 / 10 | 100% | - | - | 10 / 10 |
 | SceCoredump | `os0:kd/bootimage.skprx/SceCoredump` | 2 / 2 | 100% | - | 2 / 2 | - |
@@ -512,7 +512,7 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceRegMgrForSDK | `os0:kd/bootimage.skprx/SceRegistryMgr` | 6 / 6 | 100% | - | - | 3 / 3 |
 | SceRegMgrService | `os0:kd/bootimage.skprx/SceRegistryMgr` | 5 / 5 | 100% | - | - | 4 / 4 |
 | SceRiffPromoter | `vs0:vsh/common/mms/RiffPromoter.suprx` | 6 / 6 | 100% | - | - | - |
-| SceRtabi | `os0:us/libkernel.suprx` | 16 / 16 | 100% | - | - | 4 / 4 |
+| SceRtabi | `os0:us/libkernel.suprx` | 16 / 16 | 100% | - | 1 / 1 | 3 / 3 |
 | SceRtc | `os0:kd/rtc.skprx` | 17 / 17 | 100% | - | 1 / 1 | 16 / 16 |
 | SceRtcUser | `os0:us/driver_us.suprx` | 44 / 44 | 100% | - | 32 / 32 | 10 / 10 |
 | SceSas | `vs0:sys/external/libsas.suprx` | 65 / 65 | 100% | - | 10 / 10 | - |
@@ -580,7 +580,7 @@ The functions the kernel modules of firmware 3.74 export to other kernel code (`
 | SceVideoencUser | `os0:us/avcodec_us.suprx` | 21 / 21 | 100% | - | - | 11 / 11 |
 | SceVoice | `vs0:sys/external/libvoice.suprx` | 28 / 28 | 100% | - | 18 / 18 | 2 / 2 |
 | SceVoiceQoS | `vs0:sys/external/libvoiceqos.suprx` | 17 / 17 | 100% | - | 10 / 10 | - |
-| SceVshBridge | `os0:kd/bootimage.skprx/SceVshBridge` | 206 / 206 | 100% | 41 | 4 / 4 | 136 / 136 |
+| SceVshBridge | `os0:kd/bootimage.skprx/SceVshBridge` | 206 / 206 | 100% | 40 | 4 / 4 | 136 / 136 |
 | SceWebFiltering | `vs0:data/external/webcore/jx_web_filtering.suprx` | 8 / 8 | 100% | - | - | 7 / 7 |
 | SceWebKit | `vs0:data/external/webcore/SceWebKitModule.suprx` | 803 / 803 | 100% | - | - | 58 / 58 |
 | SceWebUIPlugin | `vs0:sys/external/web_ui_plugin.suprx` | 30 / 30 | 100% | - | - | 11 / 11 |

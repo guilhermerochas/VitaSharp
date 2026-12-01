@@ -91,7 +91,7 @@ syscall (o que o código de usuário chama) ficam no censo do usuário (`progres
 | Biblioteca | Módulo (NID da biblioteca) | Funções | HLE+default antes | HLE | default | faltam | faltam e são importadas | sem nome |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | SceAVConfigForDriver | SceAVConfig (0xECC77DDB) | 6 | 6 | 6 | 0 | 0 | 0 | 6 |
-| SceAppMgrForDriver | SceAppMgr (0xDCE180F8) | 76 | 76 | 70 | 6 | 0 | 0 | 22 |
+| SceAppMgrForDriver | SceAppMgr (0xDCE180F8) | 76 | 76 | 76 | 0 | 0 | 0 | 22 |
 | SceAudioForDriver | SceAudio (0x15D711C1) | 20 | 20 | 20 | 0 | 0 | 0 | 0 |
 | SceAudioInForDriver | SceAudioin (0x60928C22) | 10 | 10 | 10 | 0 | 0 | 0 | 0 |
 | SceAvcodecForDriver | SceAvcodec (0x66845469) | 105 | 105 | 105 | 0 | 0 | 0 | 82 |
@@ -103,7 +103,7 @@ syscall (o que o código de usuário chama) ficam no censo do usuário (`progres
 | SceCdramForDriver | SceLowio (0xC8CD941E) | 3 | 3 | 1 | 2 | 0 | 0 | 3 |
 | SceClockgenForDriver | SceClockgen (0xFF160234) | 14 | 14 | 13 | 1 | 0 | 0 | 13 |
 | SceCodecEngineWrapperForDebugger | SceCodecEngineWrapper (0x615771E2) | 1 | 1 | 0 | 1 | 0 | 0 | 1 |
-| SceCodecEngineWrapperForDriver | SceCodecEngineWrapper (0x51593F20) | 50 | 50 | 20 | 30 | 0 | 0 | 50 |
+| SceCodecEngineWrapperForDriver | SceCodecEngineWrapper (0x51593F20) | 50 | 50 | 28 | 22 | 0 | 0 | 50 |
 | SceCodecForDriver | SceCodec (0x7697DFB4) | 9 | 9 | 0 | 9 | 0 | 0 | 0 |
 | SceCompatForDriver | SceCompat (0x7CFA62CD) | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
 | SceCoredumpForDriver | SceCoredump (0xA351714A) | 21 | 21 | 18 | 3 | 0 | 0 | 8 |
@@ -123,7 +123,7 @@ syscall (o que o código de usuário chama) ficam no censo do usuário (`progres
 | SceGpioForDriver | SceLowio (0xF0EF5743) | 10 | 10 | 10 | 0 | 0 | 0 | 0 |
 | SceGpsForDriver | SceGps (0x4E75DFF2) | 7 | 7 | 7 | 0 | 0 | 0 | 7 |
 | SceGpuEs4ForDriver | SceGpuEs4 (0x54802381) | 31 | 31 | 31 | 0 | 0 | 0 | 8 |
-| SceGrabForDriver | SceLowio (0x81C54BED) | 8 | 8 | 0 | 8 | 0 | 0 | 0 |
+| SceGrabForDriver | SceLowio (0x81C54BED) | 8 | 8 | 1 | 7 | 0 | 0 | 0 |
 | SceHdmiForDriver | SceHdmi (0x58A1A1C5) | 25 | 25 | 13 | 12 | 0 | 0 | 25 |
 | SceHidForDriver | SceHid (0xB6000991) | 30 | 30 | 29 | 1 | 0 | 0 | 2 |
 | SceHpremoteForDriver | SceHpremote (0xFD0B0E27) | 11 | 11 | 10 | 1 | 0 | 0 | 0 |
@@ -132,7 +132,7 @@ syscall (o que o código de usuário chama) ficam no censo do usuário (`progres
 | SceIftuForDriver | SceLowio (0xCAFCFE50) | 9 | 9 | 9 | 0 | 0 | 0 | 3 |
 | SceIntrmgrForDriver | SceKernelIntrMgr (0x9DF04041) | 23 | 23 | 23 | 0 | 0 | 0 | 1 |
 | SceIntrmgrForKernel | SceKernelIntrMgr (0xDF44892E) | 21 | 21 | 21 | 0 | 0 | 0 | 20 |
-| SceIofilemgrForDriver | SceIofilemgr (0x40FD29C7) | 148 | 148 | 133 | 15 | 0 | 0 | 18 |
+| SceIofilemgrForDriver | SceIofilemgr (0x40FD29C7) | 148 | 148 | 148 | 0 | 0 | 0 | 18 |
 | SceKernelSuspendForDriver | SceSysmem (0x7290B21C) | 28 | 28 | 28 | 0 | 0 | 0 | 24 |
 | SceKernelUtilsForDriver | SceSysmem (0x496AD8B4) | 57 | 57 | 57 | 0 | 0 | 0 | 14 |
 | SceLcdForDriver | SceLcd (0xFA916D71) | 23 | 23 | 19 | 4 | 0 | 0 | 15 |
@@ -141,16 +141,16 @@ syscall (o que o código de usuário chama) ficam no censo do usuário (`progres
 | SceModulemgrForDriver | SceKernelModulemgr (0xD4A60A52) | 15 | 15 | 15 | 0 | 0 | 0 | 0 |
 | SceModulemgrForKernel | SceKernelModulemgr (0x92C9FFC2) | 48 | 48 | 48 | 0 | 0 | 0 | 5 |
 | SceMotionDevForDriver | SceMotionDev (0xA501409A) | 23 | 23 | 14 | 9 | 0 | 0 | 12 |
-| SceMsifForDriver | SceMsif (0xB706084A) | 12 | 12 | 8 | 4 | 0 | 0 | 6 |
+| SceMsifForDriver | SceMsif (0xB706084A) | 12 | 12 | 11 | 1 | 0 | 0 | 6 |
 | SceMtpIfForDriver | SceMtpIfDriver (0x73309DFE) | 17 | 17 | 5 | 12 | 0 | 0 | 17 |
 | SceNetPsForDriver | SceNetPs (0xB2A5C920) | 20 | 20 | 20 | 0 | 0 | 0 | 7 |
 | SceNpDrmForDriver | SceNpDrm (0xD84DC44A) | 26 | 26 | 19 | 7 | 0 | 0 | 0 |
 | SceOledForDriver | SceOled (0x60C7478A) | 21 | 21 | 19 | 2 | 0 | 0 | 13 |
-| ScePervasiveForDriver | SceLowio (0xE692C727) | 156 | 156 | 151 | 5 | 0 | 0 | 131 |
+| ScePervasiveForDriver | SceLowio (0xE692C727) | 156 | 156 | 156 | 0 | 0 | 0 | 131 |
 | ScePfsFacadeForKernel | ScePfsMgr (0xC26DC7BD) | 6 | 6 | 6 | 0 | 0 | 0 | 6 |
 | ScePfsMgrForKernel | ScePfsMgr (0xA067B56F) | 14 | 14 | 14 | 0 | 0 | 0 | 5 |
 | ScePmMgrForDriver | SceSysmem (0xF13F32F9) | 2 | 2 | 2 | 0 | 0 | 0 | 0 |
-| ScePowerForDriver | ScePower (0x1590166F) | 109 | 109 | 107 | 2 | 0 | 0 | 23 |
+| ScePowerForDriver | ScePower (0x1590166F) | 109 | 109 | 109 | 0 | 0 | 0 | 23 |
 | SceProcEventForDriver | SceSysmem (0x887F19D0) | 3 | 3 | 3 | 0 | 0 | 0 | 0 |
 | SceProcessmgrForDriver | SceProcessmgr (0x746EC971) | 46 | 46 | 46 | 0 | 0 | 0 | 35 |
 | SceProcessmgrForKernel | SceProcessmgr (0xEB1F8EF7) | 60 | 60 | 60 | 0 | 0 | 0 | 49 |
@@ -167,7 +167,7 @@ syscall (o que o código de usuário chama) ficam no censo do usuário (`progres
 | SceSblAIMgrForDriver | SceSysmem (0xFD00C69A) | 17 | 17 | 17 | 0 | 0 | 0 | 0 |
 | SceSblAuthMgrForDriver | SceSblAuthMgr (0x4EB2B1BB) | 3 | 3 | 0 | 3 | 0 | 0 | 0 |
 | SceSblAuthMgrForKernel | SceSblAuthMgr (0x7ABF5135) | 9 | 9 | 3 | 6 | 0 | 0 | 1 |
-| SceSblFwLoaderForDriver | SceSblPostSsMgr (0x6FE424E4) | 3 | 3 | 2 | 1 | 0 | 0 | 0 |
+| SceSblFwLoaderForDriver | SceSblPostSsMgr (0x6FE424E4) | 3 | 3 | 3 | 0 | 0 | 0 | 0 |
 | SceSblGcAuthMgrDrmBBForDriver | SceSblGcAuthMgr (0x1926B182) | 20 | 20 | 2 | 18 | 0 | 0 | 17 |
 | SceSblGcAuthMgrGcAuthForDriver | SceSblGcAuthMgr (0xC6627F5E) | 1 | 1 | 0 | 1 | 0 | 0 | 0 |
 | SceSblGcAuthMgrMlnpsnlForDriver | SceSblGcAuthMgr (0x29ED0109) | 2 | 2 | 0 | 2 | 0 | 0 | 1 |
@@ -181,12 +181,12 @@ syscall (o que o código de usuário chama) ficam no censo do usuário (`progres
 | SceSblSmSchedProxyForKernel | SceSblSmschedProxy (0x15F25C84) | 16 | 16 | 14 | 2 | 0 | 0 | 2 |
 | SceSblSsMgrForDriver | SceSblSsMgr (0x61E9428D) | 40 | 40 | 30 | 10 | 0 | 0 | 3 |
 | SceSblSsMgrForKernel | SceSblSsMgr (0x74580D9F) | 5 | 5 | 5 | 0 | 0 | 0 | 1 |
-| SceSdifForDriver | SceSdif (0x96D306FA) | 59 | 59 | 25 | 34 | 0 | 0 | 42 |
+| SceSdifForDriver | SceSdif (0x96D306FA) | 59 | 59 | 27 | 32 | 0 | 0 | 42 |
 | SceSysclibForDriver | SceSysmem (0x7EE45391) | 51 | 51 | 51 | 0 | 0 | 0 | 0 |
-| SceSysconForDriver | SceSyscon (0x60A35F64) | 311 | 311 | 305 | 6 | 0 | 0 | 239 |
-| SceSysmemForDriver | SceSysmem (0x6F25E18A) | 114 | 114 | 113 | 1 | 0 | 0 | 14 |
-| SceSysmemForKernel | SceSysmem (0x02451F0F) | 169 | 169 | 165 | 4 | 0 | 0 | 140 |
-| SceSysrootForDriver | SceSysmem (0x2ED7F97A) | 181 | 181 | 174 | 7 | 0 | 0 | 156 |
+| SceSysconForDriver | SceSyscon (0x60A35F64) | 311 | 311 | 308 | 3 | 0 | 0 | 239 |
+| SceSysmemForDriver | SceSysmem (0x6F25E18A) | 114 | 114 | 114 | 0 | 0 | 0 | 14 |
+| SceSysmemForKernel | SceSysmem (0x02451F0F) | 169 | 169 | 169 | 0 | 0 | 0 | 140 |
+| SceSysrootForDriver | SceSysmem (0x2ED7F97A) | 181 | 181 | 181 | 0 | 0 | 0 | 156 |
 | SceSysrootForKernel | SceSysmem (0x3691DA45) | 143 | 143 | 143 | 0 | 0 | 0 | 105 |
 | SceSystimerForDriver | SceSystimer (0xA47EB09A) | 14 | 14 | 14 | 0 | 0 | 0 | 4 |
 | SceThreadmgrForDriver | SceKernelThreadMgr (0xE2C40624) | 248 | 248 | 248 | 0 | 0 | 0 | 136 |
@@ -194,7 +194,7 @@ syscall (o que o código de usuário chama) ficam no censo do usuário (`progres
 | SceTouchForDriver | SceTouch (0xA4A7DAFC) | 29 | 29 | 29 | 0 | 0 | 0 | 10 |
 | SceUartForKernel | SceSysmem (0x1CCD9BA3) | 4 | 4 | 1 | 3 | 0 | 0 | 0 |
 | SceUdcdForDriver | SceUdcd (0xBC05A8FB) | 47 | 47 | 35 | 12 | 0 | 0 | 15 |
-| SceUlobjMgrForDriver | SceUlobjMgr (0xD6A45C93) | 19 | 19 | 5 | 14 | 0 | 0 | 19 |
+| SceUlobjMgrForDriver | SceUlobjMgr (0xD6A45C93) | 19 | 19 | 19 | 0 | 0 | 0 | 19 |
 | SceUsbAudioForDriver | SceUsbAudio (0x066BBE8B) | 5 | 5 | 2 | 3 | 0 | 0 | 0 |
 | SceUsbEtherRtlForDriver | SceUsbEtherRtl (0x6AC379A7) | 3 | 3 | 0 | 3 | 0 | 0 | 3 |
 | SceUsbMassForDriver | SceUsbMass (0x15243EC5) | 6 | 6 | 6 | 0 | 0 | 0 | 6 |
@@ -203,6 +203,6 @@ syscall (o que o código de usuário chama) ficam no censo do usuário (`progres
 | SceUsbdForDriver | SceUsbd (0xA0EBCA41) | 21 | 21 | 9 | 12 | 0 | 0 | 0 |
 | SceUsbstorForDriver | SceUsbstorDriver (0x5D01DDE4) | 9 | 9 | 9 | 0 | 0 | 0 | 9 |
 | SceWlanBtForDriver | SceWlanBt (0xFD94FCE9) | 4 | 4 | 4 | 0 | 0 | 0 | 0 |
-| SceZlibForDriver | SceSblPostSsMgr (0xE241534E) | 65 | 65 | 63 | 2 | 0 | 0 | 65 |
-| **Total** | | **3918** | **3918** | **3409** | **509** | **0** | **0** | **2037** |
+| SceZlibForDriver | SceSblPostSsMgr (0xE241534E) | 65 | 65 | 65 | 0 | 0 | 0 | 65 |
+| **Total** | | **3918** | **3918** | **3483** | **435** | **0** | **0** | **2037** |
 
