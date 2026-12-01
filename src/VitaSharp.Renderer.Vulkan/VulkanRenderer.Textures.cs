@@ -1806,6 +1806,8 @@ public sealed unsafe partial class VulkanRenderer
                 t.ForceCheck = true;
             }
         }
+        // ... into a depth/stencil surface's memory: the next scene that force-loads it reads it (VulkanRenderer.DepthMemory.cs)
+        MarkDepthMemoryWritten(addr, size);
         // a CPU transfer into a render target's memory: reload it
         foreach (RenderTarget rt in _renderTargets.Values)
         {
