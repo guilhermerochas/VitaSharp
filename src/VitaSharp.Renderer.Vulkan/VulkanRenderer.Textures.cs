@@ -788,7 +788,7 @@ public sealed unsafe partial class VulkanRenderer
                         Log.WarnOnce("rt-immutable-gamma-tex", "[afbc] render target without an sRGB view sampled with gamma: read linear (measurement only)");
                     }
                 }
-                rt.SampledView = CreateView(rt.Image, viewFormat, ImageAspectFlags.ColorBit, 1, 1, false, viewSw);
+                rt.SampledView = CreateView(rt.Image, viewFormat, ImageAspectFlags.ColorBit, 1, 1, false, viewSw, RtViewUsage(rt, viewFormat));
                 rt.SampledSwizzle = componentMapping;
                 rt.SampledGamma = gamma;
             }

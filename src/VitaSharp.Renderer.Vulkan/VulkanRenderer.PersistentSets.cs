@@ -14,10 +14,11 @@ public sealed unsafe partial class VulkanRenderer
     {
         if (_persistentPool.Handle == 0)
         {
-            DescriptorPoolSize* sizes = stackalloc DescriptorPoolSize[2];
+            DescriptorPoolSize* sizes = stackalloc DescriptorPoolSize[3];
             sizes[0] = new DescriptorPoolSize(DescriptorType.CombinedImageSampler, 64);
             sizes[1] = new DescriptorPoolSize(DescriptorType.InputAttachment, 32); // framebuffer-fetch sets (set 3 bindings 2 and 3)
-            var pci = new DescriptorPoolCreateInfo { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = 16, PoolSizeCount = 2, PPoolSizes = sizes };
+            sizes[2] = new DescriptorPoolSize(DescriptorType.StorageImage, 16); // set 3 binding 6 with pixel interlock
+            var pci = new DescriptorPoolCreateInfo { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = 16, PoolSizeCount = _core.PixelInterlock ? 3u : 2u, PPoolSizes = sizes };
             _vk.CreateDescriptorPool(_dev, in pci, null, out _persistentPool).Ok("persistent descriptor pool");
         }
         var ai = new DescriptorSetAllocateInfo { SType = StructureType.DescriptorSetAllocateInfo, DescriptorPool = _persistentPool, DescriptorSetCount = 1, PSetLayouts = &layout };

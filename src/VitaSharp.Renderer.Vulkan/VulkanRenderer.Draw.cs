@@ -61,14 +61,16 @@ public sealed unsafe partial class VulkanRenderer
         // multisampled colour attachment as input attachment (real MSAA scenes rendered in render passes); 3/4: the
         // scene's tile-word attachment as input attachment / a copy of it, 5: its multisampled copy (VulkanRenderer.TileWord1.cs;
         // written only by the sets of draws whose shaders read it: descriptors no pipeline uses need not be valid)
-        DescriptorSetLayoutBinding* fb = stackalloc DescriptorSetLayoutBinding[6];
+        DescriptorSetLayoutBinding* fb = stackalloc DescriptorSetLayoutBinding[7];
         fb[0] = new DescriptorSetLayoutBinding(0, DescriptorType.CombinedImageSampler, 1, ShaderStageFlags.FragmentBit);
         fb[1] = new DescriptorSetLayoutBinding(1, DescriptorType.CombinedImageSampler, 1, ShaderStageFlags.FragmentBit);
         fb[2] = new DescriptorSetLayoutBinding(2, DescriptorType.InputAttachment, 1, ShaderStageFlags.FragmentBit);
         fb[3] = new DescriptorSetLayoutBinding(3, DescriptorType.InputAttachment, 1, ShaderStageFlags.FragmentBit);
         fb[4] = new DescriptorSetLayoutBinding(4, DescriptorType.CombinedImageSampler, 1, ShaderStageFlags.FragmentBit);
         fb[5] = new DescriptorSetLayoutBinding(5, DescriptorType.CombinedImageSampler, 1, ShaderStageFlags.FragmentBit);
-        var fbci = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = 6, PBindings = fb };
+        // 6: the surface as a storage image, read and written in a pixel-interlock critical section (VulkanRenderer.Interlock.cs)
+        fb[6] = new DescriptorSetLayoutBinding((uint)ShaderGenerator.InterlockColorBinding, DescriptorType.StorageImage, 1, ShaderStageFlags.FragmentBit);
+        var fbci = new DescriptorSetLayoutCreateInfo { SType = StructureType.DescriptorSetLayoutCreateInfo, BindingCount = _core.PixelInterlock ? 7u : 6u, PBindings = fb };
         _vk.CreateDescriptorSetLayout(_dev, in fbci, null, out _fbLayout).Ok("set layout");
 
         DescriptorSetLayout* layouts = stackalloc DescriptorSetLayout[4] { _uboLayout, _texLayoutV, _texLayoutF, _fbLayout };
@@ -115,7 +117,7 @@ public sealed unsafe partial class VulkanRenderer
     {
         _statSets++;
         Frame f = F;
-        DescriptorPoolSize* sizes = stackalloc DescriptorPoolSize[4]; // outside the loop (CA2014)
+        DescriptorPoolSize* sizes = stackalloc DescriptorPoolSize[5]; // outside the loop (CA2014)
         while (true)
         {
             if (f.DescPoolIndex >= f.DescPools.Count)
@@ -124,7 +126,8 @@ public sealed unsafe partial class VulkanRenderer
                 sizes[1] = new DescriptorPoolSize(DescriptorType.CombinedImageSampler, 65536);
                 sizes[2] = new DescriptorPoolSize(DescriptorType.InputAttachment, 16384); // two per framebuffer-fetch set
                 sizes[3] = new DescriptorPoolSize(DescriptorType.StorageBufferDynamic, (uint)DynamicUniformBindings * 8192);
-                var pci = new DescriptorPoolCreateInfo { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = 8192, PoolSizeCount = 4, PPoolSizes = sizes };
+                sizes[4] = new DescriptorPoolSize(DescriptorType.StorageImage, 8192); // one per framebuffer-fetch set with pixel interlock
+                var pci = new DescriptorPoolCreateInfo { SType = StructureType.DescriptorPoolCreateInfo, MaxSets = 8192, PoolSizeCount = _core.PixelInterlock ? 5u : 4u, PPoolSizes = sizes };
                 _vk.CreateDescriptorPool(_dev, in pci, null, out DescriptorPool pool).Ok("descriptor pool");
                 f.DescPools.Add(pool);
             }
@@ -197,7 +200,8 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     private static ulong HintKey(GxmTextureDesc[] tex, uint used, GxmVertexAttribute[]? attrs, GxmVertexStream[]? streams, uint colorFormat, bool fetchInput = false, uint outputFormat = 0, bool tileWord1 = false,
-        bool fetchSingle = false, uint varyingMask = 0, bool scaledPointSize = false, uint[]? rtBits = null, bool floatBits = false, ulong texcoordRemap = 0)
+        bool fetchSingle = false, uint varyingMask = 0, bool scaledPointSize = false, uint[]? rtBits = null, bool floatBits = false, ulong texcoordRemap = 0,
+        bool interlock = false)
     {
         ulong h = ShaderHints.Fnv.Offset;
         for (int i = 0; i < 16; i++)
@@ -244,6 +248,11 @@ public sealed unsafe partial class VulkanRenderer
         if (floatBits)
         {
             h = ShaderHints.Fnv.Mix(h, ShaderHints.FloatBitsKey);
+        }
+
+        if (interlock)
+        {
+            h = ShaderHints.Fnv.Mix(h, ShaderHints.FetchInterlockKey);
         }
 
         h = ShaderHints.MixTexcoordRemap(h, texcoordRemap);
@@ -403,6 +412,12 @@ public sealed unsafe partial class VulkanRenderer
     private static ShaderHints FragmentHintsInputFetchSingle(DrawCommand d, uint colorFormat) =>
         new(TextureFormats(d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed), [], colorFormat, FetchInputAttachment: true,
             OutputRegisterFormat: NativeOutputFormat(d.FragmentProgram), FetchInputSingleSample: true);
+
+    // one-sample scenes with pixel interlock: the surface is a storage image read and written in the critical section
+    // (VulkanRenderer.Interlock.cs)
+    private static ShaderHints FragmentHintsInterlock(DrawCommand d, uint colorFormat) =>
+        new(TextureFormats(d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed), [], colorFormat,
+            OutputRegisterFormat: NativeOutputFormat(d.FragmentProgram), FetchInterlock: true);
 
     // variants that keep the second output register word in the scene's tile-word attachment (VulkanRenderer.TileWord1.cs)
     private static ShaderHints FragmentHintsTileWord1(DrawCommand d, uint colorFormat) =>
@@ -591,15 +606,16 @@ public sealed unsafe partial class VulkanRenderer
     /// <param name="fetchInput">the variant whose programmable blending reads the input attachment</param>
     /// <param name="tileWord1">the variant that keeps the second output register word in the tile-word attachment</param>
     /// <param name="fetchSingle">with <paramref name="fetchInput"/>: the single-sampled input attachment variant</param>
-    private FsEntry GetFragmentShader(DrawCommand d, bool fetchInput = false, bool tileWord1 = false, bool fetchSingle = false, bool floatBits = false)
+    private FsEntry GetFragmentShader(DrawCommand d, bool fetchInput = false, bool tileWord1 = false, bool fetchSingle = false, bool floatBits = false,
+        bool interlock = false)
     {
         GxmFragmentProgram gxmFragmentProgram = d.FragmentProgram;
         uint colorFormat = _renderTarget?.ColorFormat ?? 0;
         // the plain variant only (the fetch and tile-word variants are rarer); render-target reinterpretation hints depend
         // on the textures' memory, not only their formats: no memo above native resolution
-        if (!s_shaderMemoOn || _resScale > 1f || fetchInput || tileWord1 || fetchSingle || floatBits)
+        if (!s_shaderMemoOn || _resScale > 1f || fetchInput || tileWord1 || fetchSingle || floatBits || interlock)
         {
-            return GetFragmentShaderKeyed(d, gxmFragmentProgram, colorFormat, fetchInput, tileWord1, fetchSingle, floatBits);
+            return GetFragmentShaderKeyed(d, gxmFragmentProgram, colorFormat, fetchInput, tileWord1, fetchSingle, floatBits, interlock);
         }
 
         ShaderMemo memo = MemoSlot(_fsMemo, gxmFragmentProgram);
@@ -619,12 +635,12 @@ public sealed unsafe partial class VulkanRenderer
         (dd, cf) => WithRtReinterpret(plain(dd, cf), rtBits);
 
     private FsEntry GetFragmentShaderKeyed(DrawCommand d, GxmFragmentProgram gxmFragmentProgram, uint colorFormat, bool fetchInput, bool tileWord1, bool fetchSingle,
-        bool floatBits = false)
+        bool floatBits = false, bool interlock = false)
     {
         // above native: textures that reinterpret a render target are sampled at the native texel mapping
         uint[]? rtBits = RtReinterpretHints(d.FragmentTextures, gxmFragmentProgram.Info.TexturesUsed);
         ulong hk = HintKey(d.FragmentTextures, gxmFragmentProgram.Info.TexturesUsed, null, null, colorFormat, fetchInput, NativeOutputFormat(gxmFragmentProgram), tileWord1, fetchSingle, rtBits: rtBits,
-            floatBits: floatBits);
+            floatBits: floatBits, interlock: interlock);
         if (_fsCache.TryGetValue((gxmFragmentProgram, hk), out FsEntry? fsEntry))
         {
             return fsEntry;
@@ -636,6 +652,7 @@ public sealed unsafe partial class VulkanRenderer
             (true, true) => FragmentHintsInputFetchTileWord1,
             (false, true) => FragmentHintsTileWord1,
             (true, false) => FragmentHintsInputFetch,
+            _ when interlock => FragmentHintsInterlock,
             _ when floatBits => FragmentHintsFloatBits,
             _ => FragmentHints,
         };
@@ -762,7 +779,8 @@ public sealed unsafe partial class VulkanRenderer
     /// is attached at location 1 and left unwritten; 2: attached and written</param>
     private readonly record struct PipelineKey(ulong Vs, ulong Fs, ulong VertexLayout, Format ColorFormat, bool HasColor,
         bool Blend, byte ColorFunc, byte AlphaFunc, byte ColorSrc, byte ColorDst, byte AlphaSrc, byte AlphaDst, byte Mask,
-        int TopologyClass, PolygonMode Polygon, SampleCountFlags Samples, ulong Static = 0, byte TileWord1 = 0, bool InputPass = false, bool Rtss = false);
+        int TopologyClass, PolygonMode Polygon, SampleCountFlags Samples, ulong Static = 0, byte TileWord1 = 0, bool InputPass = false, bool Rtss = false,
+        bool Interlock = false);
 
     /// <summary>GPU-thread view of the pipelines (lock-free lookups on the draw path).</summary>
     private readonly Dictionary<PipelineKey, Pipeline> _pipelines = new();
@@ -858,7 +876,8 @@ public sealed unsafe partial class VulkanRenderer
             DbgGpuThreadPipeline(key, vs, fs);
         }
 
-        if (_pipelineLibrary && key.Static == 0)
+        // (interlock pipelines render in a depth-only render pass of their own: compiled whole)
+        if (_pipelineLibrary && key.Static == 0 && !key.Interlock)
         {
             // linked from shader libraries instead of compiled whole; optimised in the background
             // (VulkanRenderer.PipelineLibrary.cs)
@@ -1036,7 +1055,8 @@ public sealed unsafe partial class VulkanRenderer
                 StencilAttachmentFormat = _core.DepthFormat,
             };
             // without dynamic rendering single-sampled scenes are render passes too (VulkanRenderer.RenderPasses.cs)
-            bool rpPass = !msPass && UseRenderPasses;
+            // pixel-interlock draws (no colour attachment) render in a depth-only render pass (VulkanRenderer.Interlock.cs)
+            bool rpPass = !msPass && (UseRenderPasses || key.Interlock);
             var gci = new GraphicsPipelineCreateInfo
             {
                 SType = StructureType.GraphicsPipelineCreateInfo,
@@ -1344,30 +1364,36 @@ public sealed unsafe partial class VulkanRenderer
         // a small programmable-blending draw in a one-sample scene: rendered in its own render pass that reads the
         // surface as an input attachment, piece by piece (FetchSplitDraw; VulkanRenderer.SingleFetch.cs)
         // (any size with rasterization-order access, VITASHARP_FETCH_LARGE: no pieces needed)
-        bool singleFetch = !inputFetch && !tw1 && fs.Gen.UsesFragColor && fs.Gen.RawColorBits == 0 && SingleFetchPossible()
+        // with pixel interlock a programmable-blending draw of any size reads and writes the surface as a storage image
+        // in primitive order, whole (VulkanRenderer.Interlock.cs); the fetch pass below covers the rest
+        byte interlockMask = !drawState.Front.FragmentEnabled || d.FragmentProgram.Info.Program.IsOutputUndefined ? (byte)0 : (byte)(d.FragmentProgram.Blend?.ColorMask ?? 0xF);
+        bool interlock = !inputFetch && !tw1 && fs.Gen.UsesFragColor && fs.Gen.RawColorBits == 0 && !_feedbackUsed && SingleFetchPossible()
+            && InterlockDraw(interlockMask);
+        bool singleFetch = !interlock && !inputFetch && !tw1 && fs.Gen.UsesFragColor && fs.Gen.RawColorBits == 0 && SingleFetchPossible()
             && (FetchLarge || FetchSplitDraw(d, topology));
         // a draw that renders in a fetch pass without reading the colour: it reads the scene's depth in place, or the
         // scene's open fetch pass takes it instead of ending (VITASHARP_FETCH_PASS_JOIN)
-        bool passDraw = singleFetch || _feedbackUsed
+        bool passDraw = !interlock && (singleFetch || _feedbackUsed
             || FetchPassJoin && !inputFetch && !tw1 && fs.Gen.RawColorBits == 0 && SingleFetchPossible()
-               && FetchPassContinues(_rtAttachFormat, drawState.Front.DepthWrite, false);
+               && FetchPassContinues(_rtAttachFormat, drawState.Front.DepthWrite, false));
         // a small programmable-blending draw of a multisampled scene that reads copies of the samples
         // (VITASHARP_MSAA_FETCH=copy): drawn piece by piece, each piece reading a new copy (what the earlier pieces drew)
         bool copySplit = _multisampled && !inputFetch && !tw1 && fs.Gen.UsesFragColor && fs.Gen.RawColorBits == 0 && FetchSplitDraw(d, topology);
-        if (inputFetch || tw1 || singleFetch)
+        if (inputFetch || tw1 || singleFetch || interlock)
         {
-            fs = GetFragmentShader(d, fetchInput: inputFetch || singleFetch, tileWord1: tw1, fetchSingle: singleFetch);
+            fs = GetFragmentShader(d, fetchInput: inputFetch || singleFetch, tileWord1: tw1, fetchSingle: singleFetch, interlock: interlock);
             if (fs.Failed)
             {
                 return;
             }
         }
-        DescriptorSet fbSet = inputFetch ? BuildMsaaInputFetchSet(tw1) : singleFetch ? BuildSingleInputFetchSet()
+        DescriptorSet fbSet = interlock ? BuildInterlockSet() : inputFetch ? BuildMsaaInputFetchSet(tw1) : singleFetch ? BuildSingleInputFetchSet()
             : fs.Gen!.UsesFragColor || tw1 ? BuildFramebufferFetchSet(tw1, fs.Gen.FetchesRawWords) : _emptyFbSet ??= BuildEmptyFbSet();
 
         ProfMark(ProfPhase.Texture);
         // ---- pipeline
-        bool hasColor = _renderTarget != null;
+        // (an interlock draw writes the colour from its shader: its pipeline has no colour attachment)
+        bool hasColor = _renderTarget != null && !interlock;
         GxmBlendInfo? blend = d.FragmentProgram.Blend;
         bool fragEnabled = drawState.Front.FragmentEnabled;
         // a program flagged OUTPUT_UNDEFINED writes no colour: its (uninitialised) output must not reach the surface, as
@@ -1437,7 +1463,8 @@ public sealed unsafe partial class VulkanRenderer
         }
         var key = new PipelineKey(vs.Module.Handle, fs.Module.Handle, vs.LayoutHash, attachFormat, hasColor,
             blendOn, blend?.ColorFunc ?? 0, blend?.AlphaFunc ?? 0, blend?.ColorSrc ?? 1, blend?.ColorDst ?? 0, blend?.AlphaSrc ?? 1, blend?.AlphaDst ?? 0,
-            mask, TopologyClass(topology), Formats.Polygon(drawState.Front.PolygonMode), SceneSamples, StaticStateKey(in drawState, topology), tw1Key, passDraw, _multisampled && _msRtss);
+            mask, TopologyClass(topology), Formats.Polygon(drawState.Front.PolygonMode), SceneSamples, StaticStateKey(in drawState, topology), tw1Key, passDraw, _multisampled && _msRtss,
+            interlock);
         Pipeline pipeline = GetPipeline(key, vs, fs, topology);
         if (_frameStallTicks != stall0)
         {
@@ -1603,6 +1630,10 @@ public sealed unsafe partial class VulkanRenderer
             {
                 cmd = BeginSingleFetchPass(attachFormat, DepthFeedback && !drawState.Front.DepthWrite);
             }
+            else if (interlock)
+            {
+                cmd = BeginInterlockPass();
+            }
             else
             {
                 BeginRendering();
@@ -1752,6 +1783,11 @@ public sealed unsafe partial class VulkanRenderer
             if (passDraw && !FetchPassMerge)
             {
                 EndSingleFetchPass();
+            }
+
+            if (interlock)
+            {
+                EndInterlockPass();
             }
         }
         ProfMark(ProfPhase.RecDraw);

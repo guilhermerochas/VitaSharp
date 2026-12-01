@@ -398,8 +398,13 @@ public sealed unsafe class VkCore : IDisposable
     /// attachment are ordered against earlier fragments without per-draw barriers (Adreno, Mali).</summary>
     public bool RasterizationOrderColor;
 
-    /// <summary>VK_EXT_fragment_shader_interlock pixel/sample interlock (detected for the startup log and F8; the
-    /// renderer does not enable it yet: see GpuCapabilities.ColourReadPathLine).</summary>
+    /// <summary>VK_EXT_fragment_shader_interlock with fragmentShaderPixelInterlock is enabled (no rasterization-order
+    /// access, fragment stores available): one-sample programmable-blending draws read and write the colour as a
+    /// storage image inside a pixel-interlock critical section (VulkanRenderer.Interlock.cs).</summary>
+    public bool PixelInterlock;
+
+    /// <summary>VK_EXT_fragment_shader_interlock pixel/sample interlock (for the startup log, F8 and
+    /// <see cref="PixelInterlock"/>; see GpuCapabilities.ColourReadPathLine).</summary>
     private (bool Pixel, bool Sample) QueryInterlock(HashSet<string> devExts)
     {
         if (!devExts.Contains(InterlockExt))
@@ -632,6 +637,22 @@ public sealed unsafe class VkCore : IDisposable
             PNext = RasterizationOrderColor ? &fRoaa : null,
         };
         void* featureTail = MultisampledRenderToSingleSampled ? &fRtss : RasterizationOrderColor ? &fRoaa : null;
+        // programmable blending without rasterization-order access: the colour read and written as a storage image in
+        // a pixel-interlock critical section (VulkanRenderer.Interlock.cs; VITASHARP_FETCH_INTERLOCK=0 turns it off)
+        PixelInterlock = !RasterizationOrderColor && Has(GpuFeature.FragmentShaderPixelInterlock) && Has(GpuFeature.FragmentStoresAndAtomics)
+            && Environment.GetEnvironmentVariable(EnvVars.FetchInterlock)?.Trim() != "0";
+        var fInterlock = new PhysicalDeviceFragmentShaderInterlockFeaturesEXT
+        {
+            SType = StructureType.PhysicalDeviceFragmentShaderInterlockFeaturesExt,
+            FragmentShaderPixelInterlock = true,
+            PNext = featureTail,
+        };
+        if (PixelInterlock)
+        {
+            featureTail = &fInterlock;
+        }
+
+        Caps.PixelInterlockEnabled = PixelInterlock;
         // dynamic rendering only where the renderer uses it; a Vulkan 1.1 device (or the adreno-vk11 profile) gets no
         // 1.2/1.3 feature structs at all, and mirror-clamp-to-edge through its extension
         bool chain13 = Has(GpuFeature.DynamicRendering) && !Caps.Has(GpuQuirk.RenderPasses);
@@ -729,6 +750,11 @@ public sealed unsafe class VkCore : IDisposable
         if (RasterizationOrderColor)
         {
             exts.Add(roaaName!);
+        }
+
+        if (PixelInterlock)
+        {
+            exts.Add(InterlockExt);
         }
 
         if (mirrorExt)
@@ -932,6 +958,13 @@ public sealed unsafe class VkCore : IDisposable
     {
         Vk.GetPhysicalDeviceFormatProperties(Physical, f, out FormatProperties props);
         return (props.BufferFeatures & FormatFeatureFlags.VertexBufferBit) != 0;
+    }
+
+    /// <summary>The format has <paramref name="feature"/> with optimal tiling.</summary>
+    public bool SupportsOptimalFeature(Format f, FormatFeatureFlags feature)
+    {
+        Vk.GetPhysicalDeviceFormatProperties(Physical, f, out FormatProperties props);
+        return (props.OptimalTilingFeatures & feature) != 0;
     }
 
     public bool SupportsSampled(Format f)

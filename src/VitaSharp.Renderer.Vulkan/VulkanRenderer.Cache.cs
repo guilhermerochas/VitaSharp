@@ -96,7 +96,7 @@ public sealed unsafe partial class VulkanRenderer
 
     private void NoteGpuThreadPipelineKind(in PipelineKey key)
     {
-        int kind = key.TileWord1 != 0 ? 0 : key.InputPass ? 1 : IsUintFormat(key.ColorFormat) ? 2 : key.Samples != SampleCountFlags.Count1Bit ? 3 : 4;
+        int kind = key.TileWord1 != 0 ? 0 : key.InputPass || key.Interlock ? 1 : IsUintFormat(key.ColorFormat) ? 2 : key.Samples != SampleCountFlags.Count1Bit ? 3 : 4;
         _statGpuPipelineKinds[kind]++;
     }
 
@@ -137,7 +137,7 @@ public sealed unsafe partial class VulkanRenderer
     private static string ShaderName(GxpProgram program, ulong hintKey) => $"{(program.IsVertex ? "vs" : "fs")} {program.Hash:X16}/{hintKey:X16}";
 
     private static string PipelineName(in PipelineKey key) =>
-        $"pipeline {key.ColorFormat} x{(int)key.Samples}{(key.TileWord1 != 0 ? " tile-word" : "")}{(key.InputPass ? " fetch-pass" : "")}{(key.Static != 0 ? " static-state" : "")}";
+        $"pipeline {key.ColorFormat} x{(int)key.Samples}{(key.TileWord1 != 0 ? " tile-word" : "")}{(key.InputPass ? " fetch-pass" : "")}{(key.Interlock ? " interlock" : "")}{(key.Static != 0 ? " static-state" : "")}";
 
     /// <summary>Called once per presented frame (GPU thread): counts frames stalled by shader/pipeline work.</summary>
     private void EndFrameStallStats()
@@ -608,10 +608,12 @@ public sealed unsafe partial class VulkanRenderer
             return;
         }
 
+        // a pixel-interlock pipeline (VulkanRenderer.Interlock.cs) is recorded as a fetch pass without colour: the only
+        // fetch-pass key that has none
         byte[] rec = new PipelineRecipe(vs.ProgramHash, vs.HintKey, fs.ProgramHash, fs.HintKey, (int)key.ColorFormat, key.HasColor, key.Blend,
             key.ColorFunc, key.AlphaFunc, key.ColorSrc, key.ColorDst, key.AlphaSrc, key.AlphaDst, key.Mask,
             (byte)topology, (byte)key.Polygon, (byte)key.Samples, fs.Gen.UsesFragColor, (byte)fs.Gen.RawColorBits, vp.Attributes, vp.Streams,
-            key.TileWord1, key.InputPass).Encode();
+            key.TileWord1, key.InputPass || key.Interlock).Encode();
         list.Add(PipelineRecipe.KeyOf(rec), rec);
     }
 
@@ -672,7 +674,8 @@ public sealed unsafe partial class VulkanRenderer
         PrimitiveTopology topology = DeviceTopology((PrimitiveTopology)r.Topology);
         var key = new PipelineKey(vs.Module.Handle, fsM.Module.Handle, vs.LayoutHash, (Format)r.AttachFormat, r.HasColor, r.Blend,
             r.ColorFunc, r.AlphaFunc, r.ColorSrc, r.ColorDst, r.AlphaSrc, r.AlphaDst, r.Mask, TopologyClass(topology), (PolygonMode)r.Polygon,
-            r.Samples == 0 ? SampleCountFlags.Count1Bit : (SampleCountFlags)r.Samples, TileWord1: r.TileWord1, InputPass: r.InputPass);
+            r.Samples == 0 ? SampleCountFlags.Count1Bit : (SampleCountFlags)r.Samples, TileWord1: r.TileWord1, InputPass: r.InputPass && r.HasColor,
+            Interlock: r.InputPass && !r.HasColor);
         // whole pipelines also with pipeline libraries: with a cold driver cache, linking the 447 recorded Killzone
         // pipelines from libraries took 51 s on two workers against 20 s whole (docs/notes/pipeline-skip.md)
         return BuildSharedPipeline(key, vs, fsM.Module, topology);

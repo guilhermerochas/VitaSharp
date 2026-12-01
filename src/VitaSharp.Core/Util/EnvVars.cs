@@ -194,6 +194,10 @@ public static class EnvVars
     /// <summary>1/0: with rasterization-order attachment access, programmable-blending draws of any size render in the
     /// one-sample fetch pass instead of reading a copy of the surface (default on tile-based GPUs; VulkanRenderer.SingleFetch.cs).</summary>
     public const string FetchLarge = "VITASHARP_FETCH_LARGE";
+    /// <summary>=0: one-sample programmable-blending draws keep the input-attachment fetch pass (pieces and barriers)
+    /// on GPUs with VK_EXT_fragment_shader_interlock pixel interlock and no rasterization-order access, instead of
+    /// reading and writing the colour as a storage image in an interlock critical section (VulkanRenderer.Interlock.cs).</summary>
+    public const string FetchInterlock = "VITASHARP_FETCH_INTERLOCK";
     /// <summary>=1: generated shaders copy register-resident uniforms into SA with a loop, as generator v19 did (A/B runs).</summary>
     public const string ShaderUniformLoop = "VITASHARP_SHADER_UNIFORM_LOOP";
     /// <summary>1/0: other draws of the scene keep rendering in an open fetch pass instead of ending it (default on

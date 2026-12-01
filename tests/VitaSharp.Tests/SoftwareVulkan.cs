@@ -308,6 +308,83 @@ public static class SoftwareVulkan
 
     private static readonly Lazy<string?> s_headless = new(FindHeadlessSurface);
 
+    private static readonly Lazy<string?> s_pixelInterlock = new(FindPixelInterlock);
+
+    /// <summary>Why the software device cannot run the pixel-interlock path of programmable blending
+    /// (VK_EXT_fragment_shader_interlock with fragmentShaderPixelInterlock and fragmentStoresAndAtomics; SwiftShader has none of it), or null when it can.</summary>
+    public static string? PixelInterlockSkipReason => SkipReason ?? s_pixelInterlock.Value;
+
+    private static unsafe string? FindPixelInterlock()
+    {
+        using IDisposable driver = Use();
+        try
+        {
+            Silk.NET.Vulkan.Vk vk = VulkanLoader.Load();
+            var app = new Silk.NET.Vulkan.ApplicationInfo { SType = Silk.NET.Vulkan.StructureType.ApplicationInfo, ApiVersion = Silk.NET.Vulkan.Vk.Version11 };
+            var ci = new Silk.NET.Vulkan.InstanceCreateInfo { SType = Silk.NET.Vulkan.StructureType.InstanceCreateInfo, PApplicationInfo = &app };
+            if (vk.CreateInstance(in ci, null, out Silk.NET.Vulkan.Instance instance) != Silk.NET.Vulkan.Result.Success)
+            {
+                return $"the software Vulkan driver {Driver} did not create an instance";
+            }
+
+            try
+            {
+                uint count = 0;
+                vk.EnumeratePhysicalDevices(instance, ref count, null);
+                var devices = new Silk.NET.Vulkan.PhysicalDevice[count];
+                fixed (Silk.NET.Vulkan.PhysicalDevice* p = devices)
+                {
+                    vk.EnumeratePhysicalDevices(instance, ref count, p);
+                }
+
+                foreach (Silk.NET.Vulkan.PhysicalDevice device in devices)
+                {
+                    var interlock = new Silk.NET.Vulkan.PhysicalDeviceFragmentShaderInterlockFeaturesEXT { SType = Silk.NET.Vulkan.StructureType.PhysicalDeviceFragmentShaderInterlockFeaturesExt };
+                    var features = new Silk.NET.Vulkan.PhysicalDeviceFeatures2 { SType = Silk.NET.Vulkan.StructureType.PhysicalDeviceFeatures2, PNext = &interlock };
+                    if (HasDeviceExtension(vk, device, "VK_EXT_fragment_shader_interlock"))
+                    {
+                        vk.GetPhysicalDeviceFeatures2(device, &features);
+                        if (interlock.FragmentShaderPixelInterlock && features.Features.FragmentStoresAndAtomics)
+                        {
+                            return null;
+                        }
+                    }
+                }
+
+                return $"the software Vulkan driver {Driver} has no VK_EXT_fragment_shader_interlock pixel interlock (the interlock path of programmable blending runs on GPUs that have it, e.g. NVIDIA and Intel desktop)";
+            }
+            finally
+            {
+                vk.DestroyInstance(instance, null);
+            }
+        }
+        catch (Exception e)
+        {
+            return $"the software Vulkan driver {Driver} did not load: {e.Message}";
+        }
+    }
+
+    private static unsafe bool HasDeviceExtension(Silk.NET.Vulkan.Vk vk, Silk.NET.Vulkan.PhysicalDevice device, string name)
+    {
+        uint count = 0;
+        vk.EnumerateDeviceExtensionProperties(device, (byte*)null, ref count, null);
+        var props = new Silk.NET.Vulkan.ExtensionProperties[count];
+        fixed (Silk.NET.Vulkan.ExtensionProperties* p = props)
+        {
+            vk.EnumerateDeviceExtensionProperties(device, (byte*)null, ref count, p);
+        }
+
+        foreach (Silk.NET.Vulkan.ExtensionProperties e in props)
+        {
+            if (Marshal.PtrToStringAnsi((nint)e.ExtensionName) == name)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Why the software driver cannot make a window-less presentation surface (VK_EXT_headless_surface: SwiftShader,
     /// lavapipe on Linux and MoltenVK have it; lavapipe on Windows does not), or null when it can.</summary>
     public static string? HeadlessSurfaceSkipReason => SkipReason ?? s_headless.Value;
@@ -394,6 +471,19 @@ public sealed class SoftwareVulkanHeadlessFactAttribute : FactAttribute
     public SoftwareVulkanHeadlessFactAttribute()
     {
         if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason ?? SoftwareVulkan.HeadlessSurfaceSkipReason) is { } r)
+        {
+            Skip = r;
+        }
+    }
+}
+
+/// <summary>[Fact] of the pixel-interlock path: skipped as <see cref="SoftwareVulkanFactAttribute"/>, and when the
+/// software device has no pixel interlock (<see cref="SoftwareVulkan.PixelInterlockSkipReason"/>).</summary>
+public sealed class SoftwareVulkanInterlockFactAttribute : FactAttribute
+{
+    public SoftwareVulkanInterlockFactAttribute()
+    {
+        if ((SoftwareVulkan.SkipReason ?? ShadercAvailability.SkipReason ?? SoftwareVulkan.PixelInterlockSkipReason) is { } r)
         {
             Skip = r;
         }

@@ -300,7 +300,12 @@ public sealed class GpuCapabilities
 
     /// <summary>How a draw that reads the colour of its own pixel (GXM programmable blending: input attachment /
     /// framebuffer fetch) is ordered against overlapping fragments of the same draw.</summary>
-    public ColourReadPath ColourReadPath => Has(GpuFeature.RasterizationOrderColor) ? ColourReadPath.RasterizationOrder : ColourReadPath.Undefined;
+    public ColourReadPath ColourReadPath => Has(GpuFeature.RasterizationOrderColor) ? ColourReadPath.RasterizationOrder
+        : PixelInterlockEnabled ? ColourReadPath.Interlock : ColourReadPath.Undefined;
+
+    /// <summary>The renderer enabled VK_EXT_fragment_shader_interlock pixel interlock for one-sample programmable
+    /// blending (set by the Vulkan device after creation; off with VITASHARP_FETCH_INTERLOCK=0).</summary>
+    public bool PixelInterlockEnabled { get; set; }
 
     /// <summary>The startup log / F8 line for <see cref="ColourReadPath"/>: the path in use and, when it is undefined,
     /// the features missing for an ordered path and whether the interlock path could run on this device.</summary>
@@ -313,6 +318,12 @@ public sealed class GpuCapabilities
 
         const GpuFeature InterlockNeeds = GpuFeature.FragmentShaderPixelInterlock | GpuFeature.FragmentStoresAndAtomics;
         const GpuFeature InterlockMsaaNeeds = GpuFeature.FragmentShaderSampleInterlock | GpuFeature.ShaderStorageImageMultisample | GpuFeature.FragmentStoresAndAtomics;
+        if (ColourReadPath == ColourReadPath.Interlock)
+        {
+            return "GPU colour read in the draw: interlock (one-sample scenes: RGBA8 surfaces read and written as a storage image in a pixel-interlock critical section; "
+                + $"other formats and MSAA scenes undefined; sample interlock for MSAA {(Has(InterlockMsaaNeeds) ? "possible" : "not possible")}, not implemented yet)";
+        }
+
         var missing = new List<string>();
         foreach (GpuFeature gpuFeature in new[] { GpuFeature.RasterizationOrderColor, GpuFeature.FragmentShaderPixelInterlock, GpuFeature.FragmentShaderSampleInterlock, GpuFeature.ShaderStorageImageMultisample, GpuFeature.FragmentStoresAndAtomics })
         {

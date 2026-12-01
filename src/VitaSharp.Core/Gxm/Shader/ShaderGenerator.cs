@@ -31,10 +31,18 @@ namespace VitaSharp.Core.Gxm.Shader;
 /// (<see cref="GxmFragmentProgram.TexcoordRemap"/>, sceGxmShaderPatcherCreateFragmentProgramForGles), packed by
 /// <see cref="GxmTexcoordRemap"/>: varying location 4 + i gets the program's TEXCOORD[remap[i]], which fragment
 /// TEXCOORDi reads. 0 = the identity (its own key bit only when set: every other key is unchanged)</param>
+/// <param name="FetchInterlock">fragment programs that read the framebuffer colour in a one-sample scene on a GPU with
+/// pixel interlock and no rasterization-order access (VulkanRenderer.Interlock.cs): the colour is an RGBA8 storage image
+/// (set 3 binding <see cref="ShaderGenerator.InterlockColorBinding"/>) loaded and stored inside a
+/// <c>beginInvocationInterlockARB</c>/<c>endInvocationInterlockARB</c> critical section (pixel_interlock_ordered), so
+/// overlapping primitives of one draw each blend over what the earlier ones wrote, in primitive order; the program
+/// writes no colour attachment</param>
 public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int ComponentCount, byte Format)[] Attributes, uint ColorFormat,
     bool FetchInputAttachment = false, uint OutputRegisterFormat = 0, bool TileWord1 = false, bool FetchInputSingleSample = false,
-    uint VaryingMask = 0, bool ScaledPointSize = false, bool FloatBitsOutput = false, ulong TexcoordRemap = 0)
+    uint VaryingMask = 0, bool ScaledPointSize = false, bool FloatBitsOutput = false, ulong TexcoordRemap = 0, bool FetchInterlock = false)
 {
+    /// <summary>Mixed into the key of <see cref="FetchInterlock"/> variants (other keys are unchanged).</summary>
+    public const uint FetchInterlockKey = 0x46494C4B;
     /// <summary>Mixed into the key, then the two words of <see cref="TexcoordRemap"/>, when it is set (other keys are unchanged).</summary>
     public const uint TexcoordRemapKey = 0x54435250;
     /// <summary>Mixed into the key of <see cref="FloatBitsOutput"/> variants (other keys are unchanged).</summary>
@@ -103,6 +111,11 @@ public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int Comp
             h = Fnv.Mix(h, FloatBitsKey);
         }
 
+        if (FetchInterlock)
+        {
+            h = Fnv.Mix(h, FetchInterlockKey);
+        }
+
         h = MixTexcoordRemap(h, TexcoordRemap);
         return VaryingMask != 0 ? Fnv.Mix(Fnv.Mix(h, VaryingMaskKey), VaryingMask) : h;
     }
@@ -149,7 +162,7 @@ public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int Comp
         h = Fnv.Mix(h, CanonicalColorFormat(ColorFormat));
         h = Fnv.Mix(h, OutputRegisterFormat);
         uint flags = (FetchInputAttachment ? 1u : 0) | (FetchInputSingleSample ? 2u : 0) | (TileWord1 ? 4u : 0) | (ScaledPointSize ? 8u : 0)
-            | (FloatBitsOutput ? 16u : 0);
+            | (FloatBitsOutput ? 16u : 0) | (FetchInterlock ? 32u : 0);
         h = Fnv.Mix(h, flags);
         h = Fnv.Mix(h, VaryingMask);
         return MixTexcoordRemap(h, TexcoordRemap);
@@ -228,6 +241,9 @@ public sealed class GeneratedShader
     /// come back bit-exact instead of through a 32-bit float view.
     /// </summary>
     public bool FetchesRawWords { get; set; }
+    /// <summary>The fragment shader reads and writes the colour as a storage image in a pixel-interlock critical
+    /// section (<see cref="ShaderHints.FetchInterlock"/>): it has no colour output.</summary>
+    public bool InterlockColor { get; set; }
     public HashSet<string> Warnings { get; set; } = new();
     /// <summary>The warnings that name an instruction the translator does not implement (a subset of <see cref="Warnings"/>).</summary>
     public HashSet<string> UnsupportedInstructions { get; } = new();
@@ -270,6 +286,9 @@ public enum TileWord1Use : byte
 public static class ShaderGenerator
 {
     public const int DefaultUniformHostIndex = 0;
+
+    /// <summary>Set 3 binding of the surface as an RGBA8 storage image in <see cref="ShaderHints.FetchInterlock"/> shaders.</summary>
+    public const int InterlockColorBinding = 6;
 
     /// <summary>
     /// Version of the translator output. Persistent shader caches are keyed by it: bump it whenever a change to the
@@ -1168,6 +1187,11 @@ float packC10(vec3 c) {
         // ---- assemble
         var sb = new StringBuilder();
         sb.AppendLine("#version 450");
+        if (result.InterlockColor)
+        {
+            sb.AppendLine("#extension GL_ARB_fragment_shader_interlock : require");
+            sb.AppendLine("layout(pixel_interlock_ordered) in;");
+        }
         sb.AppendLine($"// gxp {program.Hash:X16} ({(vertex ? "vertex" : "fragment")}) vo1 0x{program.VertexOutputs1:X8} vo2 0x{program.VertexOutputs2:X8}" +
                       (vertex ? "" : $" out {program.OutputParamType}x{program.OutputCompCount} start {program.FragmentOutputStart} surface 0x{hints.ColorFormat:X8} flags 0x{program.Flags:X8}" +
                                 (hints.OutputRegisterFormat != 0 ? $" outreg {hints.OutputRegisterFormat}" : "")));
@@ -1223,7 +1247,20 @@ float packC10(vec3 c) {
 
         sb.AppendLine(Helpers);
         sb.AppendLine("void main() {");
+        // the critical section spans the whole program (begin/end once each, at the top level of main): from the
+        // colour load to its store, every overlapping fragment of an earlier primitive has finished
+        if (result.InterlockColor)
+        {
+            sb.AppendLine("beginInvocationInterlockARB();");
+        }
+
         sb.Append(t.Body);
+        if (result.InterlockColor)
+        {
+            sb.AppendLine("imageStore(last_frag_img, ivec2(gl_FragCoord.xy), out_color);");
+            sb.AppendLine("endInvocationInterlockARB();");
+        }
+
         sb.AppendLine("}");
         foreach (string w in t.Warnings)
         {
@@ -1252,6 +1289,7 @@ float packC10(vec3 c) {
             RawColorBits = result.RawColorBits,
             TileWord1 = result.TileWord1,
             FetchesRawWords = result.FetchesRawWords,
+            InterlockColor = result.InterlockColor,
             Warnings = result.Warnings,
             WritesMemory = result.WritesMemory,
         }.CopyLists(result);
@@ -1671,7 +1709,15 @@ float packC10(vec3 c) {
             string sample = PerSampleFramebufferFetch ? "gl_SampleID" : "0";
             int rawFetchWords = NativeRawOutputWords(program, hints);
             Val src;
-            if (hints.FetchInputAttachment && hints.FetchInputSingleSample)
+            if (hints.FetchInterlock)
+            {
+                // one-sample scene on a GPU with pixel interlock: the surface is a storage image read (and, at the
+                // end of main, written) inside the critical section, in primitive order (ShaderHints.FetchInterlock)
+                decl.AppendLine($"layout(set = 3, binding = {InterlockColorBinding}, rgba8) uniform coherent image2D last_frag_img;");
+                src = new Val("imageLoad(last_frag_img, ivec2(gl_FragCoord.xy))", 'f', 4);
+                result.InterlockColor = true;
+            }
+            else if (hints.FetchInputAttachment && hints.FetchInputSingleSample)
             {
                 // one-sample scene, the draw rendered in a render pass: the colour attachment is the input attachment
                 decl.AppendLine("layout(input_attachment_index = 0, set = 3, binding = 2) uniform subpassInput last_frag_in;");
@@ -1929,6 +1975,10 @@ float packC10(vec3 c) {
                 result.RawColorBits = 32;
                 decl.AppendLine("layout(location = 0) out uvec4 out_raw;");
                 decl.AppendLine("vec4 out_color;"); // stored as its bits at the end (after the debug overrides)
+            }
+            else if (result.InterlockColor)
+            {
+                decl.AppendLine("vec4 out_color;"); // stored to the storage image at the end of main (critical section)
             }
             else
             {
