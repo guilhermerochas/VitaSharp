@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=ce2f995671c0a4e2da50acd37cabd846f82ad12c221a1234ee4ca43b72f31ce1 -->
+<!-- pair: development.pt-BR.md sha256=789331265e2eeab365c371d1d6af374eea9c46efe92a05bafb370eda80ff43a0 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -36,6 +36,7 @@ dotnet build -c Release
 dotnet run --project src/VitaSharp.Desktop -c Release          # opens the launcher
 dotnet run --project src/VitaSharp.Desktop -c Release -- run <TITLEID>   # opens a game directly
 dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # quick tests (without the CPU fuzz)
+# (-o <folder outside the repository> works: the build records the repo root in the test assembly; else set VITASHARP_REPO_ROOT)
 build/coverage.ps1                                              # test coverage report (HTML + summary; also .sh)
 build/test-shards.ps1                                           # the same suite as 2 parallel processes (also .sh; -Shards N)
 build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <out>         # the test game headless: fails on a FAIL (also .sh)
