@@ -1015,213 +1015,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   1,7-6,8 s (leitura ~3,1 GB/s, AES-CTR ~4 GB/s, PFS ~8,5 GB/s; a gravação, 240-1160 MB/s, é o limite). Arquivos
   instalados idênticos (SHA-256 dos 207 arquivos). VPK no mesmo pipeline; progresso com MB/s e tempo restante no
   launcher e no Android, no máximo a cada 100 ms
-- [ ] [P2][G] Engasgos de shader na primeira vez que se joga (plano escolhido): o custo é o driver montar cada pipeline
-  (~80 ms por pipeline na GTX 1650; traduzir os shaders do Vita custa no máximo ~116 ms por sessão), e na segunda
-  sessão o pré-aquecimento pela lista de pipelines já leva o Killzone de 62 para 16 quadros lentos. Frentes:
-  (1) opção do emulador "Carregar o cache de shaders antes de jogar", como o carregamento do cache no boot do RPCS3 e
-  do Ryujinx: antes de iniciar o jogo, com tela de progresso, montar o que as sessões anteriores gravaram (é o cache,
-  não uma pré-compilação: a 1ª sessão não tem nada gravado); (2) menos variantes de pipeline com estado
-  dinâmico (`VK_EXT_extended_dynamic_state` 2/3, como Ryujinx e yuzu), onde o driver tiver as extensões, mantendo o
-  caminho atual onde o suporte for parcial (Mali); (3) mais threads de compilação quando a CPU tiver folga (hoje 2
-  workers). Pular o desenho até o pipeline ficar pronto não entra como padrão (não é 1:1 com o console).
-  Andamento da frente (1) (feat/pre1, 18/11/2026; o usuário confirma): opção "Carregar o cache de shaders antes de
-  jogar" (global, ligada por padrão, e por jogo; `--load-shader-cache`, o nome antigo `--precompile-shaders` ainda
-  vale com aviso; a chave antiga do launcher.json é migrada; feat/uber1): antes do boot o jogo espera a reconstrução e o prewarm do que as
-  sessões anteriores gravaram (programs.pack, pipelines.list), com barra de progresso e "Cancelar" na barra de status do
-  launcher (`VulkanRenderer.ShaderCacheLoad.cs`, teste
-  `RendererPathsTests.ShaderCacheLoadBuildsTheRecordedPipelinesBeforeTheFirstFrame`).
-  Pré-compilar de verdade (traduzir antes do 1º uso os GXP achados nos arquivos do jogo) não basta e ficou de fora
-  (a varredura `GxpScanner` só serve à ferramenta `shadertest`): ela acha 2 dos 88
-  programas que o PCSE00269 usa e 10 dos 1.758 do Killzone (o resto está em arquivos comprimidos; 1,3 s e 4,0 s), e só
-  7-13% das variantes de shader gravadas (12.826 receitas de 67 títulos) dão para prever só pelo programa: os hints
-  são estado do draw (formatos de textura, formato dos atributos de vértice, cor da superfície). Falta: medir em
-  gameplay (Killzone, 2ª sessão, cache do driver frio e quente) os quadros lentos com/sem e o tempo da espera; Android
-  (opção e tela de progresso no app). Medido no replay do dump PCSA00029 (`replay-gpu --load-shader-cache=on`,
-  cache do driver quente, A/B 2x): espera de 130-249 ms para 20 pipelines e o mesmo 1 quadro >= 4 ms com e sem, porque
-  os 8 pipelines do passe de fetch (`InputPass`) não entram no pipelines.list e são montados no thread da GPU em toda
-  sessão. Feito (feat/pre2, 18/11/2026): os pipelines do passe de fetch e do anexo tile-word entram no pipelines.list
-  (bits livres do byte de flags do `PipelineRecipe`, sem trocar a versão: os registros antigos mantêm bytes e chaves)
-  e o prewarm/carregamento do cache os monta; teste `RendererPathsTests.SecondSessionBuildsNoFetchPassPipelineOnTheGpuThread`.
-  Replay do PCSA00029, 2ª sessão: pipelines no thread da GPU 8 → 0, quadros >= 4 ms de espera 1 → 0 (20 → 28
-  pipelines pré-aquecidos, 39-61 ms). Conferidas as outras famílias: clear, blit, resolve e cópias são comandos (sem
-  pipeline); não há compute de conversão de textura (o único compute é o do `VITASHARP_DEBUG_NAN`). Ficam fora da
-  lista os pipelines internos de shader fixo (carga de MSAA, unpack/pack de depth, ordem de memória, overlay do
-  shell): conjunto pequeno por formato/layout, montado na primeira vez no thread da GPU com GLSL próprio e sem entrar
-  na contagem "compiled on the GPU thread"; próximo passo, se aparecerem nos quadros lentos: contá-los e montá-los no
-  início da sessão
-  Frente (4), a 1ª sessão: compilar shaders ao carregar o programa (feat/uber1, 18/11/2026). Desenho, com os números
-  medidos (`docs/notes/pipeline-skip.md`): o engasgo da 1ª vez é o driver montando cada pipeline (60-90 ms na GTX
-  1650) e quase todo pipeline novo é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533).
-  Por isso tornar estado dinâmico (`VK_EXT_extended_dynamic_state3` para blend/máscara, `vertex_input_dynamic_state`
-  para o layout, como Ryujinx e yuzu) só tira as variantes de um par que já existe: 5-9% dos pipelines; fica para
-  depois, onde a extensão existir (Mali/Adreno sem ela: o caminho atual). O "ubershader" do Dolphin interpreta o
-  estado do TEV, que no GameCube é o próprio shader; no Vita o equivalente é o programa USSE, então um ubershader de
-  verdade seria um interpretador de USSE em SPIR-V (banco de registradores num array, decodificação e `switch` por
-  instrução, amostragem por formato em tempo de execução): semanas de trabalho, e custo de GPU alto (vários x por
-  pixel no desktop, inviável no Mali); fica como opção futura só se a alavanca abaixo não bastar. A alavanca grande
-  é o momento: o jogo cria os programas (`sceGxmShaderPatcherCreateVertexProgram`/`CreateFragmentProgram`)
-  normalmente na tela de carregamento, muito antes do 1º draw, e essas chamadas já fixam quase tudo: formatos e
-  streams dos atributos, formato do registrador de saída, MSAA, blend e o programa de vértice do par (6º argumento de
-  `CreateFragmentProgram`). O que falta é previsto: texturas pela classe (o tradutor só lê tipo e número de
-  componentes: U8x4, BC1-3, ETC1, PVRTC e P8 dão o mesmo shader; `ShaderHints.CanonicalKey`), a superfície da última
-  cena (antes da 1ª: U8U8U8U8 sem MSAA), triângulos preenchidos. Parte 1 (feita): opção "compilar shaders ao
-  carregar o programa" (`--compile-on-program-load`, `VITASHARP_COMPILE_ON_PROGRAM_LOAD`, ligada por padrão: só
-  usa os workers durante o carregamento, e um palpite errado só monta um módulo/pipeline que ninguém usa), que na
-  criação do programa traduz, compila e monta o pipeline do par nos workers (`VulkanRenderer.ProgramLoad.cs`); um draw
-  com formatos exatos diferentes do previsto mas com o mesmo shader usa o módulo previsto (e por isso o mesmo
-  pipeline). Teste `RendererPathsTests.FirstSessionCompilesAtProgramLoadAndTheGpuThreadWaitsForNothing` (1ª sessão:
-  0 shaders e 0 pipelines montados ou esperados no thread da GPU; sem a opção ele monta tudo) e
-  `CanonicalHintsTests` (formatos de mesma chave canônica traduzem igual, conferido no gerador para todos os
-  formatos). Medido no replay do dump PCSA00029 com caches frios (shader cache novo e cache do driver NVIDIA novo
-  por execução, `replay-gpu --async-shaders=on [--compile-on-program-load=on]`, 2x alternado, CPU dividida com
-  outros agentes): pipelines no thread da GPU 19 → 17 (643 ms → 292-326 ms; a 1ª execução sem a opção, 8.234 ms,
-  inclui o aquecimento), pior quadro 689 → 349-388 ms, quadros >= 4 ms de espera 1 → 1 (o 1º quadro do dump); 41
-  shaders e 33 pipelines montados na criação (23 usados), 2 draws servidos pela chave canônica; fps do replay
-  (rápido, inclui as compilações) 10,2 → 11,4 (a 1ª de cada: 2,5 e 24,0, ruído da máquina). Os 17 que sobram são
-  8 do passe de fetch e 9 de integer view: dependem da superfície em que o programa desenha (formato de 32/64 bits,
-  cena de uma amostra com blending programável), que a criação do programa não diz. Parte 2 (feita): as superfícies
-  que o jogo dá a conhecer (`sceGxmColorSurfaceInit`, os modos MSAA de `sceGxmCreateRenderTarget`, cada `BeginScene`
-  visto pelo prefetch; no replay, as cenas do dump) entram numa lista, e cada programa de fragmento que depende da
-  superfície (lê a cor: passe de fetch/input attachment; cor nativa ou saída inteira: integer view) é montado para
-  cada superfície conhecida, com essas variantes, nos workers; uma superfície nova monta as combinações com os
-  programas já criados antes dos seus draws. Replay frio do PCSA00029 (2x alternado, máquina dividida): pipelines no
-  thread da GPU 19 → 8 (440-457 ms → 15-28 ms numa máquina livre; 357 ms numa execução com a CPU cheia), pior
-  quadro 490-513 → 18-74 ms, quadros >= 50 ms 1 → 0 (0-1 com a CPU cheia), fps do replay 25,4/30,5 → 31,4/31,6.
-  Custo: 131 shaders e 189 pipelines montados na criação (173 prontos) para 19 usados, 2,2-3,4 s de workers na
-  "tela de carregamento" com o cache do driver frio. Os 8 que sobravam (feat/uber2, 19/11/2026, feito): eram do
-  passe de fetch numa superfície F16x4 e diferiam do previsto só no módulo do fragmento (texturas F16x4, S8x4, BC3,
-  PVRTII e U8, não a classe U8x4) e, em 2, na máscara 0 (log em modo debug: "pipeline built on the GPU thread ...
-  closest differs in [...]"); o prefetch de draw, que vê as texturas e a máscara exatas, montava só o pipeline simples
-  e a variante input-fetch de MSAA, nunca o do passe de fetch de uma cena de 1 amostra. Agora monta (teste
-  `RendererPathsTests.DrawPrefetchBuildsTheFetchPassOfEachDrawBeforeItRuns`). Replay frio do PCSA00029 (2x
-  alternado): pipelines no thread da GPU 8 → 0, quadros >= 4 ms 1 → 0, pior 20 → 0 ms. Outros dumps, replay frio
-  com a opção desligada → ligada: PCSE00053 50 → 1 (o que sobrava era 1 de integer view, 0,1-0,2 ms, sem quadro
-  >= 4 ms; feito em perf/uber3, 21/11/2026: era um draw de saída inteira, G-buffer numa superfície F32F32 pela view
-  R32G32Uint, com texturas de outra classe que a prevista na criação do programa, e o prefetch de draw, que vê as
-  texturas exatas, pulava todo pipeline de integer view; agora monta como o draw, `RawAttachmentFormat` da superfície
-  prevista, também ligando por biblioteca quando ela está ligada; teste
-  `RendererPathsTests.DrawPrefetchBuildsTheIntegerViewOfEachRawDrawBeforeItRuns`, U8x4/F16x4/F16x2/F32x2/F32, MSAA
-  4x, com e sem a criação do programa e com bibliotecas; replay frio, integer view no thread da GPU: PCSE00053 1 → 0
-  com a opção ligada e 37 → 0 desligada, PCSA00029 desligada 9 → 0, GTAVCECTY e PCSE01023 0 → 0; ficam fora, por
-  serem outra família, os pipelines internos de shader fixo e a variante `VITASHARP_FLOAT_BITS_JOIN`, desligada por
-  padrão), quadros >= 4 ms 1 → 0 (pior 2.862 → 0,2 ms); GTAVCECTY 1 → 0 (pior 200 → 0 ms); PCSE01023 0 → 0 (pior 38 →
-  0 ms). Teto (feito): um programa novo só é montado para as 8 superfícies usadas mais recentemente (cada BeginScene
-  renova a sua; `VulkanRendererOptions.ProgramLoadSurfaces`) e cada carregamento (termina depois de 30 presents sem
-  programa criado) enfileira no máximo 256 pipelines de combinações além da previsão principal
-  (`ProgramLoadBudget`); o que fica de fora é do prefetch de draw, como antes (teste
-  `RendererPathsTests.ProgramLoadBuildsOnlyRecentSurfacesWithinTheLoadBudget`). Nenhum dos 4 dumps chega ao teto
-  (2-8 superfícies, 3-211 pipelines). Memória (pico de memória privada, opção desligada → ligada): PCSA00029 966 →
-  1.009-1.011 MB (189 pipelines), PCSE00053 1.215 → 1.238-1.319 MB (211 pipelines; 1.241/1.259 MB repetido),
-  GTAVCECTY 670 → 676-680 MB, PCSE01023 587 → 596 MB. Sem dump do Killzone para medir o teto num jogo com ~670
-  shaders. Também feito: teste guarda `ShaderGeneratorVersionTests` (hash do GLSL e dos metadados de ~430 casos
-  sintéticos contra a `GeneratorVersion`: mudança de GLSL sem bump falha) e `replay-gpu` sem `--shader-cache` usa um
-  cache temporário, apagado no fim, com aviso no log (nunca o shadercache do usuário). Com a opção desligada
-  (perf/uber4, 21/11/2026, feito): os pipelines que sobravam na thread da GPU no replay frio (PCSE00053 8-13, PCSA00029
-  2-4, shell e PCSE01023 1) eram todos do 1º quadro do dump e estavam previstos certo pelo prefetch de draw (log em
-  modo debug: "pipeline jobs queued 88, running 0", depois "draw prefetch reached a pipeline the GPU thread built
-  itself"): os workers rodavam todos os shaders da fila antes de qualquer pipeline, e um quadro com 127 shaders novos
-  deixava os 40 pipelines atrás deles. Agora o pipeline mais antigo cujos shaders já não estão pendentes passa à frente
-  dos shaders de draws posteriores (ordem de submissão, como a thread da GPU precisa; teste
-  `RendererPathsTests.DrawPrefetchFinishesEachPipelineBeforeTheShadersOfLaterDraws`). Replay frio 2x alternado, opção
-  desligada, base → correção: PCSE00053 13/0 → 0/0, PCSA00029 4/2 → 0/0, shell 1/1 → 0/0, PCSE01023 1/0 → 0/0, o 2º
-  dump do PCSE00053 5/9 → 1/2 (e 1/0 em 2 execuções em modo debug: 1 pipeline de fetch pass previsto certo, 13 ms
-  atrasado, com os 2 workers ocupados e 17 jobs na fila: limite de vazão, alavanca da frente (3)), GTAVCECTY x2 e
-  PSVAS1178 0 → 0; opção ligada: 0 → 0 em todos; `--compare` dos 8 dumps nos dois modos pixel-idêntico. O engasgo do
-  1º quadro continua com a opção desligada (a thread da GPU passa a esperar os workers em vez de montar: 2,1-4,4 s no
-  PCSE00053 com a CPU da máquina a 83-96%), e é o que a opção ligada resolve. Próxima parte: Android: medir no
-  Killzone o tempo de carregamento a mais e a queda de pipelines no thread da GPU.
-  Estado dinâmico (frente 2; perf/stut1, 25/11/2026): contado, não implementado. Nos 10.973 pipelines gravados de 70
-  títulos (cópias dos `pipelines.list`), blend e máscara dinâmicos (`VK_EXT_extended_dynamic_state3`) tiram 6,7%,
-  vertex input dinâmico 2,8%, tudo junto 9,5%, mas quase tudo nos conjuntos 2D pequenos (GTAVCECTY 57 → 31); os 3D
-  que engasgam ficam com quase todos: PCSC00045 2.058 → 2.034 (1,2%), PCSE00333 809 → 794 (1,9%), PCSE00053 262 →
-  254 (3,1%), PCSA00017 0%. Com a compilação ao carregar o programa os replays frios já têm 0 pipelines na thread da
-  GPU e 0 quadros >= 4 ms, então não há quadro lento para tirar; só sobraria pouco trabalho a menos no carregamento.
-  Fica fora (tabela e motivo em `docs/notes/pipeline-skip.md`).
-  Workers pelo orçamento de CPU (frente 3; perf/uber5-uber6, 21/11/2026, feito): `ShaderWorkerBudget` deixa o
-  processo em no máximo 90% dos processadores lógicos, com 2 núcleos para a CPU emulada e a thread da GPU enquanto ela
-  trabalha (8 CPUs: 5 workers; fixado em 4: 2) e o orçamento inteiro quando ela espera um shader/pipeline, da 1ª
-  espera até o present daquele quadro, ou quando o jogo espera o carregamento do cache (8: 7; 4: 3). Android: 2 e 4
-  nos núcleos LITTLE (2 big + 6 LITTLE; antes 4 fixos). Referências: yuzu/Eden (todos os processadores menos 1,
-  prioridade baixa), Dolphin (núcleos - 3, 1-4), RPCS3 (tabela, 8 threads: 2), os três com um VkPipelineCache
-  compartilhado. Replay frio, opção desligada, base → orçamento (4 CPUs): 1º quadro PCSE00053 2.475-2.543 →
-  1.761-2.183 ms, 2º dump 2.431-2.828 → 1.770-2.057 ms; ligada: 0 → 0 em todos (números e escala em
-  `docs/notes/pipeline-skip.md`). Testes `RendererPathsTests.ShaderWorkersRunTheWholePoolFromAWaitUntilTheFrameIsPresented`
-  e `ShaderWorkerBudgetTests`. Falta: medir em 8 CPUs livres e no Android (Killzone).
-  Mais workers de folga (frente 3; perf/stut1, 25/11/2026, feito; juntado ao orçamento em fix/recover1, 25/11/2026):
-  a regra própria do stut1 (metade das CPUs em prioridade normal + folga abaixo do normal até 90% - 1, no máximo 8)
-  virou parte do `ShaderWorkerBudget`, para não haver duas regras de tamanho: os `Steady` workers rodam em prioridade
-  normal e os acima deles (`Spare`) são a folga, em prioridade abaixo do normal, e só rodam enquanto uma thread espera
-  os workers (8 CPUs: 5 + 2; 4: 2 + 1; 16: 8 + 4); `VITASHARP_SHADER_SPARE_WORKERS=N` (A/B) troca o número de folga
-  sobre o mesmo `Steady`. Referências: yuzu e forks `hardware_concurrency - 1` no desktop (forks Android: 3 núcleos
-  livres ou 2-8 escolhido), Ryujinx 8 threads de tradução e `min(ProcessorCount, 8)` compilações, Dolphin
-  `clamp(núcleos - 3, 1, 4)`; o pedido do draw atual já vai primeiro (a thread da GPU roda ela mesma o job que ainda
-  não começou). Teste `ShaderWorkerCountTests`. Medida do stut1 (antes da junção, com a folga rodando também fora
-  das esperas): replay frio do PCSE00053 (140 MB), fixado em 4 CPUs (2 workers lá; +1 equivale ao
-  4 → 6 de 8 CPUs), compilação ao carregar desligada, 2x alternado: esperas de pipeline 2.432/3.243 → 1.824/1.419 ms,
-  shaders esperados 21/12 → 4/5, pior quadro 2.326/3.550 → 1.788/2.120 ms (com 3 workers normais: o mesmo); com a
-  opção ligada (padrão) 0 quadros lentos nos dois e espera do carregamento 8,1 → 7,0-7,4 s (PCSE00333 0,93-1,03 →
-  0,86 s); 4 workers em 4 CPUs pioram (9,3 s). `--compare` dos 13 dumps contra a base: pixel-idênticos. Falta:
-  medir em gameplay no PC de 8 CPUs sem fixação (o efeito da prioridade baixa quando o jogo ocupa a CPU).
-  Pipelines internos (frente 5; perf/stut1, 25/11/2026, feito): agora contados (linha da sessão "built-in pipelines on
-  the GPU thread", uma linha de log por montagem) e somados à espera do quadro. Replay frio dos 13 dumps com a
-  compilação ao carregar ligada: 1 em 4 dumps, sempre o de carga de MSAA, 12-27 ms num quadro (GTAVCECTY x2, shell x2)
-  e era o único quadro lento deles (1 quadro >= 4 ms cada, 2 >= 16,7 ms); 0 nos outros 9; os de depth, ordem de
-  memória e overlay não apareceram. Uma cena multisample prevista (BeginScene do prefetch, superfície conhecida na
-  criação do programa) monta o pipeline de carga dela num worker, antes de qualquer outro job (`PrebuildMsaaLoad`,
-  `VulkanRenderer.MsaaNative.cs`; layout e shaders da carga criados sob lock). Nos 4 dumps: 1 → 0 montado na thread
-  da GPU, quadros >= 4 ms 1 → 0. Teste `RendererPathsTests.FirstMultisampledSceneFindsItsLoadPipelineBuiltByAWorker`
-  (2x e 4x, com e sem a criação do programa; sem a correção: (1, 0) em vez de (0, 1)). Ficam no 1º uso as variantes
-  tile-word e integer view da carga, que a previsão não vê.
-  Entrega movida para "Corrigido, falta o usuário testar" (uber2/uber3/uber4, 22/11/2026); o resto segue aberto aqui.
-  Junto aqui (triagem de 22/11/2026) o item das bibliotecas de pipeline, que já cai na frente (3): mais workers feito (acima).
-  [P2][G] Engasgos da primeira vez: montar os pipelines que faltam com `VK_EXT_graphics_pipeline_library` (ligação
-  rápida, sem otimizar, no thread da GPU) e trocar pelo otimizado em segundo plano; prever também as variantes
-  tile-word e de saída inteira. Pular o desenho foi analisado e descartado: quase nada do que trava pode ser pulado
-  sem risco (Killzone 0 de 91 engasgos, Tearaway 1 de 14), ver `docs/notes/pipeline-skip.md`
-  Tentado em 07/11/2026 (perf/desktop-res) e descartado: no Killzone com cache frio o thread da GPU passou a montar
-  mais pipelines (18,8-21,4 s contra 5,0-10,7 s; os mesmos ~90 quadros acima de 16,7 ms), porque no driver da NVIDIA
-  a biblioteca de shader custa quase um pipeline inteiro e o Killzone tem tantos shaders quanto pipelines. O limite é a
-  vazão de compilação (2 workers); ver `docs/notes/pipeline-skip.md`. Próximo passo, se voltar: mais workers ou
-  pipelines.list pré-gerado por jogo
-  Rodada de 08/11/2026 (perf/desktop-12; Injustice `inj_fight` novo cenário com luta no Treino, Killzone `kz_skin`,
-  FIFA 13; GTX 1650, 4 CPUs fixadas, caches frios = `--shader-cache` e cache do driver NVIDIA novos). Antes: Injustice
-  frio 61-83 desenhos travados (5,4-6,6 s) em 33-40 quadros, Killzone frio 375 desenhos (13,5 s), 95 quadros >= 16,7 ms.
-  Onde está o tempo: o driver da NVIDIA leva 60-90 ms por pipeline (83 ms medidos no replay, sozinho, sem disputa) e
-  quase cada pipeline é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533); o shaderc em
-  `zero` leva 2-12 ms por shader. O jogo pede o pipeline ~1 quadro depois do prefetch, então cada pipeline novo custa
-  quase os seus 60-90 ms. Medido e descartado: `--shaderc-opt=perf` (driver 83 -> 59 ms por pipeline, mas shaderc 12 ->
-  80 ms por shader: pior), sem `VkPipelineCache` (sem ganho; não serializa), 4 workers em 4 CPUs (mesmos engasgos, CPU
-  cheia), normalizar a chave do pipeline (estado de blend desligado, sem cor, layout de vértice: 2 duplicatas em 115,
-  3 em 552). Ubershader: não cabe (USSE arbitrário). Feito: shaderc e o tradutor aquecidos em segundo plano (o 1º shader
-  novo de uma sessão com cache quente: ~20 ms em vez de ~150-190 ms; 08aede3), prewarm também nos workers (cache do driver
-  frio: Killzone 21-22 s -> 11 s; 5ca2e0a) e o renderizador trocado (F1/F3/load state) passa a abrir os caches do jogo
-  (7d73f91). O que sobra no cache frio é o custo do driver por pipeline novo; só cai pulando desenho (descartado) ou
-  com menos SPIR-V por shader (gerar GLSL menor: o `-O` mostrou ~30% a menos no driver)
-  Segunda tentativa em 13/11/2026 (perf/desktop-26), no estilo do DXVK: quatro bibliotecas, ligadas sem LTO, inclusive
-  nos passes MSAA; o pipeline otimizado é compilado por último nos workers e trocado depois. Exige
-  `graphicsPipelineLibraryFastLinking`; fica desligada nos blobs de celular (`GpuQuirk.AvoidPipelineLibrary`) e nos
-  perfis mobile. Ficou no código desligada (`VITASHARP_PIPELINE_LIBRARY=1` liga), com o contador
-  `PipelineStats.CriticalPath` e o teste `RendererPipelineLibraryTests`. Medido no Killzone (GTX 1650, 4 CPUs):
-  no replay do dump F8, 488 compilações de estágio viram 346 bibliotecas (-29%), mas uma biblioteca custa ~metade de
-  um pipeline (pior quadro 31,3 -> 28,8 s; quadros idênticos). Em gameplay com os caches frios, piorou: 80 quadros
-  >= 16,7 ms contra 62 e 25,6 s parados contra 14,4 s, porque as bibliotecas tiram tempo dos 2 workers. O prewarm por
-  bibliotecas com o driver frio levou 51,5 s contra 19,7 s (removido). Já a segunda sessão com o prewarm normal cai
-  para 16 quadros (pior 116 ms). Próximo passo, se voltar: mais workers fora da fixação em 4 CPUs, ou medir a GPL em
-  AMD/Intel/Mesa, onde a biblioteca pode custar bem menos que o pipeline. Ver `docs/notes/pipeline-skip.md`
-  Pendente antes de ligar as bibliotecas: VUID-VkGraphicsPipelineCreateInfo-renderPass-09652 só com elas (replay do
-  dump do Killzone com `--validation`: 0 com `VITASHARP_PIPELINE_LIBRARY=0`). Ponto: shader de fragmento com
-  `last_frag_in` (input attachment 0, variantes fetch-input do `ShaderGenerator`) numa biblioteca de fragmento ou na
-  ligação com renderização dinâmica e `colorAttachmentCount` 0. Pôr os anexos de cor da chave na biblioteca e na
-  ligação não resolveu; a chamada exata ainda não foi identificada (quadros idênticos)
-  Medido de novo em 16/11/2026 com o replay que antecipa o prefetch um quadro (`replay-gpu --async-shaders=on
-  --speed=1`, caches do emulador e do driver frios, 4 CPUs, A/B alternado 2x): com as bibliotecas o Killzone não melhora
-  (quadros >= 50 ms 5/5 contra 5/6, >= 16,7 ms 5/5 contra 7/7, pior 3,6-3,7 s contra 3,5-3,9 s; 250 ligados em 3 ms, mas
-  os mesmos ~85 pipelines esperados nos workers). O que o GPU thread ainda monta sozinho em 5 dumps (linha da sessão,
-  por variante) não é tile-word nem visão inteira (0 em todos): Killzone 21 MSAA + 6 fetch, 13 deles no 1º quadro do dump,
-  com a fila dos workers cheia. O limite é a vazão: com `VITASHARP_SHADER_WORKERS=4` em vez dos 2 automáticos (4 CPUs)
-  o pior quadro cai de 3,7-4,5 s para 0,1-1,6 s no Killzone (esperas 75-87 -> 5-7) e de 1,4-3,0 s para 0,6-0,7 s no
-  PCSE00269. Próximo passo: medir em gameplay com o cache frio `--shader-workers=` acima do automático (metade das CPUs)
-  e, se ganhar lá, subir o padrão (o Dolphin usa todos os núcleos menos 3)
+- [ ] [P3][M] Engasgos da 1ª vez, o que sobrou do plano: (a) se a medida fria do Killzone (roteiro do item em
+  "Corrigido, falta o usuário testar") ainda mostrar "not reached by a worker" alto, medir Register → Create
+  (`[dbg] program register`, `dist.py`) e só então decidir traduzir no `sceGxmShaderPatcherRegisterProgram`;
+  (b) GPL (`VITASHARP_PIPELINE_LIBRARY=1`) junto da compilação ao carregar em AMD/Intel/Mesa, onde a biblioteca pode
+  custar menos que o pipeline (na NVIDIA: sem ganho, pipe1); (c) variante de formato de textura (base 05 §6 F4) só se
+  a contagem "another key predicted" passar a dominar.
 - [x] (16/11/2026, usuário: removido da lista; é regra de medição) [P3][P] Medidas de desempenho com a CPU saturada por outros trabalhos não valem: no Killzone (emulador quente, driver
   frio) o watchdog acusou a thread da GPU 11-31 s sem progresso, sem nada atribuído a shader/pipeline (pior 116 ms),
   e o áudio teve um buraco de 5,0 s. Repetido com a máquina livre (carga média 22%): nenhuma parada, buraco de 1,2 s.
@@ -3855,6 +3654,235 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P2][G] **Engasgos de shader na primeira vez que se joga** (feat/pre1-pre2,
+  feat/uber1-uber6, perf/stut1, perf/pipe1, perf/pipe2, perf/shaderstutter): o que o plano tinha de fazer está feito
+  (detalhes abaixo): carregar o cache antes de jogar, compilar ao carregar o programa e para cada superfície
+  conhecida, prefetch de draw com fetch pass/integer view/carga MSAA, workers pelo orçamento de CPU, fila das
+  previsões com o programa mais novo primeiro e o desenho promovendo o shader que precisa (pipe2), alias do
+  shaders.pack corrigido (pipe2: 35 receitas "never stored" por sessão fria do Killzone). Por último
+  (perf/shaderstutter): o F8 (`renderer.txt`, "Pipelines so far", escrito no meio do jogo, antes de existir a linha de
+  sessão) e a linha `[shadercache] session` mostram os quadros travados por shader/pipeline (>= 4 / 16,7 / 50 ms e o
+  pior), shaders do cache × traduzidos, "queued shaders moved ahead by a draw" e, novo, o tempo do driver em cada
+  pipeline montado pelos workers ("pipelines built by the workers N (H driver cache hits < 2 ms; p50, p90, worst)"):
+  separa sessão fria (30-420 ms por pipeline na GTX 1650) de quente pela captura (`PipelineBuildTimes`; testes
+  `PipelineBuildTimesTests`, `RendererPathsTests.CaptureDescribesTheWorkersPipelineBuildsAndTheStalledFrames`).
+  O que testar: (1) primeira vez num jogo (cache de shaders do jogo apagado, ou um jogo nunca aberto), Killzone:
+  Mercenary até o início da 1ª fase e andando: menos engasgos que antes na cena de abertura e nos primeiros segundos
+  (antes, frio: 95 quadros >= 16,7 ms, 79 >= 50 ms, pior 12,5 s); (2) na mesma sessão, F8: em `renderer.txt` a linha
+  "Pipelines so far" com "frames stalled by shader/pipeline work", "moved ahead by a draw", "pipelines built by the
+  workers" (numa 1ª vez quase nenhum "driver cache hit"; na 2ª vez quase todos) e "not reached by a worker";
+  (3) segunda vez no mesmo jogo: 0-3 quadros lentos e, ao sair, a linha `[shadercache] session` com 0 "never stored"
+  na abertura seguinte. Medida A/B no PC (frio A1 × quente A2, mesmo cache, máquina calma): roteiro
+  `<scratchpad>\shaderstutter\go.sh` (espera não haver outro Killzone nem emulador, compila esta branch e roda
+  `kz.sh` com `kzm.nav`, caches do VitaSharp e do driver em pastas novas, janela de medida do `heavy.sh`); ler a linha
+  de sessão de cada `runs\A*\run.log` e `dist.py <run.log>` para criação do programa → 1º desenho.
+  Histórico do item (plano escolhido): o custo é o driver montar cada pipeline
+  (~80 ms por pipeline na GTX 1650; traduzir os shaders do Vita custa no máximo ~116 ms por sessão), e na segunda
+  sessão o pré-aquecimento pela lista de pipelines já leva o Killzone de 62 para 16 quadros lentos. Frentes:
+  (1) opção do emulador "Carregar o cache de shaders antes de jogar", como o carregamento do cache no boot do RPCS3 e
+  do Ryujinx: antes de iniciar o jogo, com tela de progresso, montar o que as sessões anteriores gravaram (é o cache,
+  não uma pré-compilação: a 1ª sessão não tem nada gravado); (2) menos variantes de pipeline com estado
+  dinâmico (`VK_EXT_extended_dynamic_state` 2/3, como Ryujinx e yuzu), onde o driver tiver as extensões, mantendo o
+  caminho atual onde o suporte for parcial (Mali); (3) mais threads de compilação quando a CPU tiver folga (hoje 2
+  workers). Pular o desenho até o pipeline ficar pronto não entra como padrão (não é 1:1 com o console).
+  Andamento da frente (1) (feat/pre1, 18/11/2026; o usuário confirma): opção "Carregar o cache de shaders antes de
+  jogar" (global, ligada por padrão, e por jogo; `--load-shader-cache`, o nome antigo `--precompile-shaders` ainda
+  vale com aviso; a chave antiga do launcher.json é migrada; feat/uber1): antes do boot o jogo espera a reconstrução e o prewarm do que as
+  sessões anteriores gravaram (programs.pack, pipelines.list), com barra de progresso e "Cancelar" na barra de status do
+  launcher (`VulkanRenderer.ShaderCacheLoad.cs`, teste
+  `RendererPathsTests.ShaderCacheLoadBuildsTheRecordedPipelinesBeforeTheFirstFrame`).
+  Pré-compilar de verdade (traduzir antes do 1º uso os GXP achados nos arquivos do jogo) não basta e ficou de fora
+  (a varredura `GxpScanner` só serve à ferramenta `shadertest`): ela acha 2 dos 88
+  programas que o PCSE00269 usa e 10 dos 1.758 do Killzone (o resto está em arquivos comprimidos; 1,3 s e 4,0 s), e só
+  7-13% das variantes de shader gravadas (12.826 receitas de 67 títulos) dão para prever só pelo programa: os hints
+  são estado do draw (formatos de textura, formato dos atributos de vértice, cor da superfície). Falta: medir em
+  gameplay (Killzone, 2ª sessão, cache do driver frio e quente) os quadros lentos com/sem e o tempo da espera; Android
+  (opção e tela de progresso no app). Medido no replay do dump PCSA00029 (`replay-gpu --load-shader-cache=on`,
+  cache do driver quente, A/B 2x): espera de 130-249 ms para 20 pipelines e o mesmo 1 quadro >= 4 ms com e sem, porque
+  os 8 pipelines do passe de fetch (`InputPass`) não entram no pipelines.list e são montados no thread da GPU em toda
+  sessão. Feito (feat/pre2, 18/11/2026): os pipelines do passe de fetch e do anexo tile-word entram no pipelines.list
+  (bits livres do byte de flags do `PipelineRecipe`, sem trocar a versão: os registros antigos mantêm bytes e chaves)
+  e o prewarm/carregamento do cache os monta; teste `RendererPathsTests.SecondSessionBuildsNoFetchPassPipelineOnTheGpuThread`.
+  Replay do PCSA00029, 2ª sessão: pipelines no thread da GPU 8 → 0, quadros >= 4 ms de espera 1 → 0 (20 → 28
+  pipelines pré-aquecidos, 39-61 ms). Conferidas as outras famílias: clear, blit, resolve e cópias são comandos (sem
+  pipeline); não há compute de conversão de textura (o único compute é o do `VITASHARP_DEBUG_NAN`). Ficam fora da
+  lista os pipelines internos de shader fixo (carga de MSAA, unpack/pack de depth, ordem de memória, overlay do
+  shell): conjunto pequeno por formato/layout, montado na primeira vez no thread da GPU com GLSL próprio e sem entrar
+  na contagem "compiled on the GPU thread"; próximo passo, se aparecerem nos quadros lentos: contá-los e montá-los no
+  início da sessão
+  Frente (4), a 1ª sessão: compilar shaders ao carregar o programa (feat/uber1, 18/11/2026). Desenho, com os números
+  medidos (`docs/notes/pipeline-skip.md`): o engasgo da 1ª vez é o driver montando cada pipeline (60-90 ms na GTX
+  1650) e quase todo pipeline novo é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533).
+  Por isso tornar estado dinâmico (`VK_EXT_extended_dynamic_state3` para blend/máscara, `vertex_input_dynamic_state`
+  para o layout, como Ryujinx e yuzu) só tira as variantes de um par que já existe: 5-9% dos pipelines; fica para
+  depois, onde a extensão existir (Mali/Adreno sem ela: o caminho atual). O "ubershader" do Dolphin interpreta o
+  estado do TEV, que no GameCube é o próprio shader; no Vita o equivalente é o programa USSE, então um ubershader de
+  verdade seria um interpretador de USSE em SPIR-V (banco de registradores num array, decodificação e `switch` por
+  instrução, amostragem por formato em tempo de execução): semanas de trabalho, e custo de GPU alto (vários x por
+  pixel no desktop, inviável no Mali); fica como opção futura só se a alavanca abaixo não bastar. A alavanca grande
+  é o momento: o jogo cria os programas (`sceGxmShaderPatcherCreateVertexProgram`/`CreateFragmentProgram`)
+  normalmente na tela de carregamento, muito antes do 1º draw, e essas chamadas já fixam quase tudo: formatos e
+  streams dos atributos, formato do registrador de saída, MSAA, blend e o programa de vértice do par (6º argumento de
+  `CreateFragmentProgram`). O que falta é previsto: texturas pela classe (o tradutor só lê tipo e número de
+  componentes: U8x4, BC1-3, ETC1, PVRTC e P8 dão o mesmo shader; `ShaderHints.CanonicalKey`), a superfície da última
+  cena (antes da 1ª: U8U8U8U8 sem MSAA), triângulos preenchidos. Parte 1 (feita): opção "compilar shaders ao
+  carregar o programa" (`--compile-on-program-load`, `VITASHARP_COMPILE_ON_PROGRAM_LOAD`, ligada por padrão: só
+  usa os workers durante o carregamento, e um palpite errado só monta um módulo/pipeline que ninguém usa), que na
+  criação do programa traduz, compila e monta o pipeline do par nos workers (`VulkanRenderer.ProgramLoad.cs`); um draw
+  com formatos exatos diferentes do previsto mas com o mesmo shader usa o módulo previsto (e por isso o mesmo
+  pipeline). Teste `RendererPathsTests.FirstSessionCompilesAtProgramLoadAndTheGpuThreadWaitsForNothing` (1ª sessão:
+  0 shaders e 0 pipelines montados ou esperados no thread da GPU; sem a opção ele monta tudo) e
+  `CanonicalHintsTests` (formatos de mesma chave canônica traduzem igual, conferido no gerador para todos os
+  formatos). Medido no replay do dump PCSA00029 com caches frios (shader cache novo e cache do driver NVIDIA novo
+  por execução, `replay-gpu --async-shaders=on [--compile-on-program-load=on]`, 2x alternado, CPU dividida com
+  outros agentes): pipelines no thread da GPU 19 → 17 (643 ms → 292-326 ms; a 1ª execução sem a opção, 8.234 ms,
+  inclui o aquecimento), pior quadro 689 → 349-388 ms, quadros >= 4 ms de espera 1 → 1 (o 1º quadro do dump); 41
+  shaders e 33 pipelines montados na criação (23 usados), 2 draws servidos pela chave canônica; fps do replay
+  (rápido, inclui as compilações) 10,2 → 11,4 (a 1ª de cada: 2,5 e 24,0, ruído da máquina). Os 17 que sobram são
+  8 do passe de fetch e 9 de integer view: dependem da superfície em que o programa desenha (formato de 32/64 bits,
+  cena de uma amostra com blending programável), que a criação do programa não diz. Parte 2 (feita): as superfícies
+  que o jogo dá a conhecer (`sceGxmColorSurfaceInit`, os modos MSAA de `sceGxmCreateRenderTarget`, cada `BeginScene`
+  visto pelo prefetch; no replay, as cenas do dump) entram numa lista, e cada programa de fragmento que depende da
+  superfície (lê a cor: passe de fetch/input attachment; cor nativa ou saída inteira: integer view) é montado para
+  cada superfície conhecida, com essas variantes, nos workers; uma superfície nova monta as combinações com os
+  programas já criados antes dos seus draws. Replay frio do PCSA00029 (2x alternado, máquina dividida): pipelines no
+  thread da GPU 19 → 8 (440-457 ms → 15-28 ms numa máquina livre; 357 ms numa execução com a CPU cheia), pior
+  quadro 490-513 → 18-74 ms, quadros >= 50 ms 1 → 0 (0-1 com a CPU cheia), fps do replay 25,4/30,5 → 31,4/31,6.
+  Custo: 131 shaders e 189 pipelines montados na criação (173 prontos) para 19 usados, 2,2-3,4 s de workers na
+  "tela de carregamento" com o cache do driver frio. Os 8 que sobravam (feat/uber2, 19/11/2026, feito): eram do
+  passe de fetch numa superfície F16x4 e diferiam do previsto só no módulo do fragmento (texturas F16x4, S8x4, BC3,
+  PVRTII e U8, não a classe U8x4) e, em 2, na máscara 0 (log em modo debug: "pipeline built on the GPU thread ...
+  closest differs in [...]"); o prefetch de draw, que vê as texturas e a máscara exatas, montava só o pipeline simples
+  e a variante input-fetch de MSAA, nunca o do passe de fetch de uma cena de 1 amostra. Agora monta (teste
+  `RendererPathsTests.DrawPrefetchBuildsTheFetchPassOfEachDrawBeforeItRuns`). Replay frio do PCSA00029 (2x
+  alternado): pipelines no thread da GPU 8 → 0, quadros >= 4 ms 1 → 0, pior 20 → 0 ms. Outros dumps, replay frio
+  com a opção desligada → ligada: PCSE00053 50 → 1 (o que sobrava era 1 de integer view, 0,1-0,2 ms, sem quadro
+  >= 4 ms; feito em perf/uber3, 21/11/2026: era um draw de saída inteira, G-buffer numa superfície F32F32 pela view
+  R32G32Uint, com texturas de outra classe que a prevista na criação do programa, e o prefetch de draw, que vê as
+  texturas exatas, pulava todo pipeline de integer view; agora monta como o draw, `RawAttachmentFormat` da superfície
+  prevista, também ligando por biblioteca quando ela está ligada; teste
+  `RendererPathsTests.DrawPrefetchBuildsTheIntegerViewOfEachRawDrawBeforeItRuns`, U8x4/F16x4/F16x2/F32x2/F32, MSAA
+  4x, com e sem a criação do programa e com bibliotecas; replay frio, integer view no thread da GPU: PCSE00053 1 → 0
+  com a opção ligada e 37 → 0 desligada, PCSA00029 desligada 9 → 0, GTAVCECTY e PCSE01023 0 → 0; ficam fora, por
+  serem outra família, os pipelines internos de shader fixo e a variante `VITASHARP_FLOAT_BITS_JOIN`, desligada por
+  padrão), quadros >= 4 ms 1 → 0 (pior 2.862 → 0,2 ms); GTAVCECTY 1 → 0 (pior 200 → 0 ms); PCSE01023 0 → 0 (pior 38 →
+  0 ms). Teto (feito): um programa novo só é montado para as 8 superfícies usadas mais recentemente (cada BeginScene
+  renova a sua; `VulkanRendererOptions.ProgramLoadSurfaces`) e cada carregamento (termina depois de 30 presents sem
+  programa criado) enfileira no máximo 256 pipelines de combinações além da previsão principal
+  (`ProgramLoadBudget`); o que fica de fora é do prefetch de draw, como antes (teste
+  `RendererPathsTests.ProgramLoadBuildsOnlyRecentSurfacesWithinTheLoadBudget`). Nenhum dos 4 dumps chega ao teto
+  (2-8 superfícies, 3-211 pipelines). Memória (pico de memória privada, opção desligada → ligada): PCSA00029 966 →
+  1.009-1.011 MB (189 pipelines), PCSE00053 1.215 → 1.238-1.319 MB (211 pipelines; 1.241/1.259 MB repetido),
+  GTAVCECTY 670 → 676-680 MB, PCSE01023 587 → 596 MB. Sem dump do Killzone para medir o teto num jogo com ~670
+  shaders. Também feito: teste guarda `ShaderGeneratorVersionTests` (hash do GLSL e dos metadados de ~430 casos
+  sintéticos contra a `GeneratorVersion`: mudança de GLSL sem bump falha) e `replay-gpu` sem `--shader-cache` usa um
+  cache temporário, apagado no fim, com aviso no log (nunca o shadercache do usuário). Com a opção desligada
+  (perf/uber4, 21/11/2026, feito): os pipelines que sobravam na thread da GPU no replay frio (PCSE00053 8-13, PCSA00029
+  2-4, shell e PCSE01023 1) eram todos do 1º quadro do dump e estavam previstos certo pelo prefetch de draw (log em
+  modo debug: "pipeline jobs queued 88, running 0", depois "draw prefetch reached a pipeline the GPU thread built
+  itself"): os workers rodavam todos os shaders da fila antes de qualquer pipeline, e um quadro com 127 shaders novos
+  deixava os 40 pipelines atrás deles. Agora o pipeline mais antigo cujos shaders já não estão pendentes passa à frente
+  dos shaders de draws posteriores (ordem de submissão, como a thread da GPU precisa; teste
+  `RendererPathsTests.DrawPrefetchFinishesEachPipelineBeforeTheShadersOfLaterDraws`). Replay frio 2x alternado, opção
+  desligada, base → correção: PCSE00053 13/0 → 0/0, PCSA00029 4/2 → 0/0, shell 1/1 → 0/0, PCSE01023 1/0 → 0/0, o 2º
+  dump do PCSE00053 5/9 → 1/2 (e 1/0 em 2 execuções em modo debug: 1 pipeline de fetch pass previsto certo, 13 ms
+  atrasado, com os 2 workers ocupados e 17 jobs na fila: limite de vazão, alavanca da frente (3)), GTAVCECTY x2 e
+  PSVAS1178 0 → 0; opção ligada: 0 → 0 em todos; `--compare` dos 8 dumps nos dois modos pixel-idêntico. O engasgo do
+  1º quadro continua com a opção desligada (a thread da GPU passa a esperar os workers em vez de montar: 2,1-4,4 s no
+  PCSE00053 com a CPU da máquina a 83-96%), e é o que a opção ligada resolve. Próxima parte: Android: medir no
+  Killzone o tempo de carregamento a mais e a queda de pipelines no thread da GPU.
+  Estado dinâmico (frente 2; perf/stut1, 25/11/2026): contado, não implementado. Nos 10.973 pipelines gravados de 70
+  títulos (cópias dos `pipelines.list`), blend e máscara dinâmicos (`VK_EXT_extended_dynamic_state3`) tiram 6,7%,
+  vertex input dinâmico 2,8%, tudo junto 9,5%, mas quase tudo nos conjuntos 2D pequenos (GTAVCECTY 57 → 31); os 3D
+  que engasgam ficam com quase todos: PCSC00045 2.058 → 2.034 (1,2%), PCSE00333 809 → 794 (1,9%), PCSE00053 262 →
+  254 (3,1%), PCSA00017 0%. Com a compilação ao carregar o programa os replays frios já têm 0 pipelines na thread da
+  GPU e 0 quadros >= 4 ms, então não há quadro lento para tirar; só sobraria pouco trabalho a menos no carregamento.
+  Fica fora (tabela e motivo em `docs/notes/pipeline-skip.md`).
+  Workers pelo orçamento de CPU (frente 3; perf/uber5-uber6, 21/11/2026, feito): `ShaderWorkerBudget` deixa o
+  processo em no máximo 90% dos processadores lógicos, com 2 núcleos para a CPU emulada e a thread da GPU enquanto ela
+  trabalha (8 CPUs: 5 workers; fixado em 4: 2) e o orçamento inteiro quando ela espera um shader/pipeline, da 1ª
+  espera até o present daquele quadro, ou quando o jogo espera o carregamento do cache (8: 7; 4: 3). Android: 2 e 4
+  nos núcleos LITTLE (2 big + 6 LITTLE; antes 4 fixos). Referências: yuzu/Eden (todos os processadores menos 1,
+  prioridade baixa), Dolphin (núcleos - 3, 1-4), RPCS3 (tabela, 8 threads: 2), os três com um VkPipelineCache
+  compartilhado. Replay frio, opção desligada, base → orçamento (4 CPUs): 1º quadro PCSE00053 2.475-2.543 →
+  1.761-2.183 ms, 2º dump 2.431-2.828 → 1.770-2.057 ms; ligada: 0 → 0 em todos (números e escala em
+  `docs/notes/pipeline-skip.md`). Testes `RendererPathsTests.ShaderWorkersRunTheWholePoolFromAWaitUntilTheFrameIsPresented`
+  e `ShaderWorkerBudgetTests`. Falta: medir em 8 CPUs livres e no Android (Killzone).
+  Mais workers de folga (frente 3; perf/stut1, 25/11/2026, feito; juntado ao orçamento em fix/recover1, 25/11/2026):
+  a regra própria do stut1 (metade das CPUs em prioridade normal + folga abaixo do normal até 90% - 1, no máximo 8)
+  virou parte do `ShaderWorkerBudget`, para não haver duas regras de tamanho: os `Steady` workers rodam em prioridade
+  normal e os acima deles (`Spare`) são a folga, em prioridade abaixo do normal, e só rodam enquanto uma thread espera
+  os workers (8 CPUs: 5 + 2; 4: 2 + 1; 16: 8 + 4); `VITASHARP_SHADER_SPARE_WORKERS=N` (A/B) troca o número de folga
+  sobre o mesmo `Steady`. Referências: yuzu e forks `hardware_concurrency - 1` no desktop (forks Android: 3 núcleos
+  livres ou 2-8 escolhido), Ryujinx 8 threads de tradução e `min(ProcessorCount, 8)` compilações, Dolphin
+  `clamp(núcleos - 3, 1, 4)`; o pedido do draw atual já vai primeiro (a thread da GPU roda ela mesma o job que ainda
+  não começou). Teste `ShaderWorkerCountTests`. Medida do stut1 (antes da junção, com a folga rodando também fora
+  das esperas): replay frio do PCSE00053 (140 MB), fixado em 4 CPUs (2 workers lá; +1 equivale ao
+  4 → 6 de 8 CPUs), compilação ao carregar desligada, 2x alternado: esperas de pipeline 2.432/3.243 → 1.824/1.419 ms,
+  shaders esperados 21/12 → 4/5, pior quadro 2.326/3.550 → 1.788/2.120 ms (com 3 workers normais: o mesmo); com a
+  opção ligada (padrão) 0 quadros lentos nos dois e espera do carregamento 8,1 → 7,0-7,4 s (PCSE00333 0,93-1,03 →
+  0,86 s); 4 workers em 4 CPUs pioram (9,3 s). `--compare` dos 13 dumps contra a base: pixel-idênticos. Falta:
+  medir em gameplay no PC de 8 CPUs sem fixação (o efeito da prioridade baixa quando o jogo ocupa a CPU).
+  Pipelines internos (frente 5; perf/stut1, 25/11/2026, feito): agora contados (linha da sessão "built-in pipelines on
+  the GPU thread", uma linha de log por montagem) e somados à espera do quadro. Replay frio dos 13 dumps com a
+  compilação ao carregar ligada: 1 em 4 dumps, sempre o de carga de MSAA, 12-27 ms num quadro (GTAVCECTY x2, shell x2)
+  e era o único quadro lento deles (1 quadro >= 4 ms cada, 2 >= 16,7 ms); 0 nos outros 9; os de depth, ordem de
+  memória e overlay não apareceram. Uma cena multisample prevista (BeginScene do prefetch, superfície conhecida na
+  criação do programa) monta o pipeline de carga dela num worker, antes de qualquer outro job (`PrebuildMsaaLoad`,
+  `VulkanRenderer.MsaaNative.cs`; layout e shaders da carga criados sob lock). Nos 4 dumps: 1 → 0 montado na thread
+  da GPU, quadros >= 4 ms 1 → 0. Teste `RendererPathsTests.FirstMultisampledSceneFindsItsLoadPipelineBuiltByAWorker`
+  (2x e 4x, com e sem a criação do programa; sem a correção: (1, 0) em vez de (0, 1)). Ficam no 1º uso as variantes
+  tile-word e integer view da carga, que a previsão não vê.
+  Entrega movida para "Corrigido, falta o usuário testar" (uber2/uber3/uber4, 22/11/2026); o resto segue aberto aqui.
+  Junto aqui (triagem de 22/11/2026) o item das bibliotecas de pipeline, que já cai na frente (3): mais workers feito (acima).
+  [P2][G] Engasgos da primeira vez: montar os pipelines que faltam com `VK_EXT_graphics_pipeline_library` (ligação
+  rápida, sem otimizar, no thread da GPU) e trocar pelo otimizado em segundo plano; prever também as variantes
+  tile-word e de saída inteira. Pular o desenho foi analisado e descartado: quase nada do que trava pode ser pulado
+  sem risco (Killzone 0 de 91 engasgos, Tearaway 1 de 14), ver `docs/notes/pipeline-skip.md`
+  Tentado em 07/11/2026 (perf/desktop-res) e descartado: no Killzone com cache frio o thread da GPU passou a montar
+  mais pipelines (18,8-21,4 s contra 5,0-10,7 s; os mesmos ~90 quadros acima de 16,7 ms), porque no driver da NVIDIA
+  a biblioteca de shader custa quase um pipeline inteiro e o Killzone tem tantos shaders quanto pipelines. O limite é a
+  vazão de compilação (2 workers); ver `docs/notes/pipeline-skip.md`. Próximo passo, se voltar: mais workers ou
+  pipelines.list pré-gerado por jogo
+  Rodada de 08/11/2026 (perf/desktop-12; Injustice `inj_fight` novo cenário com luta no Treino, Killzone `kz_skin`,
+  FIFA 13; GTX 1650, 4 CPUs fixadas, caches frios = `--shader-cache` e cache do driver NVIDIA novos). Antes: Injustice
+  frio 61-83 desenhos travados (5,4-6,6 s) em 33-40 quadros, Killzone frio 375 desenhos (13,5 s), 95 quadros >= 16,7 ms.
+  Onde está o tempo: o driver da NVIDIA leva 60-90 ms por pipeline (83 ms medidos no replay, sozinho, sem disputa) e
+  quase cada pipeline é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533); o shaderc em
+  `zero` leva 2-12 ms por shader. O jogo pede o pipeline ~1 quadro depois do prefetch, então cada pipeline novo custa
+  quase os seus 60-90 ms. Medido e descartado: `--shaderc-opt=perf` (driver 83 -> 59 ms por pipeline, mas shaderc 12 ->
+  80 ms por shader: pior), sem `VkPipelineCache` (sem ganho; não serializa), 4 workers em 4 CPUs (mesmos engasgos, CPU
+  cheia), normalizar a chave do pipeline (estado de blend desligado, sem cor, layout de vértice: 2 duplicatas em 115,
+  3 em 552). Ubershader: não cabe (USSE arbitrário). Feito: shaderc e o tradutor aquecidos em segundo plano (o 1º shader
+  novo de uma sessão com cache quente: ~20 ms em vez de ~150-190 ms; 08aede3), prewarm também nos workers (cache do driver
+  frio: Killzone 21-22 s -> 11 s; 5ca2e0a) e o renderizador trocado (F1/F3/load state) passa a abrir os caches do jogo
+  (7d73f91). O que sobra no cache frio é o custo do driver por pipeline novo; só cai pulando desenho (descartado) ou
+  com menos SPIR-V por shader (gerar GLSL menor: o `-O` mostrou ~30% a menos no driver)
+  Segunda tentativa em 13/11/2026 (perf/desktop-26), no estilo do DXVK: quatro bibliotecas, ligadas sem LTO, inclusive
+  nos passes MSAA; o pipeline otimizado é compilado por último nos workers e trocado depois. Exige
+  `graphicsPipelineLibraryFastLinking`; fica desligada nos blobs de celular (`GpuQuirk.AvoidPipelineLibrary`) e nos
+  perfis mobile. Ficou no código desligada (`VITASHARP_PIPELINE_LIBRARY=1` liga), com o contador
+  `PipelineStats.CriticalPath` e o teste `RendererPipelineLibraryTests`. Medido no Killzone (GTX 1650, 4 CPUs):
+  no replay do dump F8, 488 compilações de estágio viram 346 bibliotecas (-29%), mas uma biblioteca custa ~metade de
+  um pipeline (pior quadro 31,3 -> 28,8 s; quadros idênticos). Em gameplay com os caches frios, piorou: 80 quadros
+  >= 16,7 ms contra 62 e 25,6 s parados contra 14,4 s, porque as bibliotecas tiram tempo dos 2 workers. O prewarm por
+  bibliotecas com o driver frio levou 51,5 s contra 19,7 s (removido). Já a segunda sessão com o prewarm normal cai
+  para 16 quadros (pior 116 ms). Próximo passo, se voltar: mais workers fora da fixação em 4 CPUs, ou medir a GPL em
+  AMD/Intel/Mesa, onde a biblioteca pode custar bem menos que o pipeline. Ver `docs/notes/pipeline-skip.md`
+  Pendente antes de ligar as bibliotecas: VUID-VkGraphicsPipelineCreateInfo-renderPass-09652 só com elas (replay do
+  dump do Killzone com `--validation`: 0 com `VITASHARP_PIPELINE_LIBRARY=0`). Ponto: shader de fragmento com
+  `last_frag_in` (input attachment 0, variantes fetch-input do `ShaderGenerator`) numa biblioteca de fragmento ou na
+  ligação com renderização dinâmica e `colorAttachmentCount` 0. Pôr os anexos de cor da chave na biblioteca e na
+  ligação não resolveu; a chamada exata ainda não foi identificada (quadros idênticos)
+  Medido de novo em 16/11/2026 com o replay que antecipa o prefetch um quadro (`replay-gpu --async-shaders=on
+  --speed=1`, caches do emulador e do driver frios, 4 CPUs, A/B alternado 2x): com as bibliotecas o Killzone não melhora
+  (quadros >= 50 ms 5/5 contra 5/6, >= 16,7 ms 5/5 contra 7/7, pior 3,6-3,7 s contra 3,5-3,9 s; 250 ligados em 3 ms, mas
+  os mesmos ~85 pipelines esperados nos workers). O que o GPU thread ainda monta sozinho em 5 dumps (linha da sessão,
+  por variante) não é tile-word nem visão inteira (0 em todos): Killzone 21 MSAA + 6 fetch, 13 deles no 1º quadro do dump,
+  com a fila dos workers cheia. O limite é a vazão: com `VITASHARP_SHADER_WORKERS=4` em vez dos 2 automáticos (4 CPUs)
+  o pior quadro cai de 3,7-4,5 s para 0,1-1,6 s no Killzone (esperas 75-87 -> 5-7) e de 1,4-3,0 s para 0,6-0,7 s no
+  PCSE00269. Próximo passo: medir em gameplay com o cache frio `--shader-workers=` acima do automático (metade das CPUs)
+  e, se ganhar lá, subir o padrão (o Dolphin usa todos os núcleos menos 3)
 - (01/12/2026, falta testar) [P2][M] **MXCSR do guest na entrada/saída do código x64** (perf/mxcsr1, merge f28d8ed4):
   o trampolim carrega o modo VFP do guest (FTZ+DAZ, arredondamento ao mais próximo) uma vez, o epílogo e cada chamada
   ao host (`X64Emitter.CallHost`: callouts, caminhos lentos VFP/NEON) voltam ao do host, e o filtro de falhas do

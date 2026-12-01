@@ -601,6 +601,74 @@ public sealed class RendererPathsTests(GuestMemoryFixture fx)
     }
 
     /// <summary>
+    /// F8/log for the first-session stutter item: the capture's renderer description (written mid-game, before the
+    /// session line exists) tells the player's capture apart from a warm one: frames stalled by shader/pipeline work
+    /// (>= 4, 16.7 and 50 ms), shaders translated, queued shaders moved ahead by a draw, and every pipeline a worker
+    /// built with its driver time (count, driver cache hits, p50/p90, worst). Before, the description only had the
+    /// frames >= 16.7 ms and the GPU-thread pipelines, and the log only the sum of the workers' pipeline time, so a
+    /// cold driver cache (30-420 ms per pipeline on the GTX 1650) could not be told from a warm one (under 2 ms).
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void CaptureDescribesTheWorkersPipelineBuildsAndTheStalledFrames()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string cache = Path.Combine(Path.GetTempPath(), "vitasharp-workertimes-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var r = new VulkanRenderer(new VulkanRendererOptions
+            {
+                VSync = false,
+                AsyncShaders = false,
+                AsyncPipelines = false,
+                CompileOnProgramLoad = true,
+                ShaderCacheDir = cache,
+            });
+            int built = 0;
+            long recorded = 0;
+            long cacheHits = 0;
+            double p50 = 0;
+            double p90 = 0;
+            double worst = 0;
+            string description = "";
+            WithRenderer("workertimes", r, h =>
+            {
+                r.BeginTitle("PCSA00082");
+                var w = new RendererTextureTests.Workload(h); // creates the programs: the workers build their pipelines
+                Assert.True(r.WaitForBackgroundCompiles(CancellationToken.None));
+                w.Run(1);
+                h.Emu.Gpu.WaitIdle();
+                built = r.ProgramLoadStats.PipelinesBuilt;
+                PipelineBuildTimes times = r.WorkerPipelineTimes;
+                recorded = times.Count;
+                cacheHits = times.CacheHits;
+                p50 = times.PercentileUpperMs(50);
+                p90 = times.PercentileUpperMs(90);
+                worst = times.WorstMs;
+                description = r.DescribeForDiagnostics();
+                w.Terminate();
+            });
+
+            Assert.True(built > 0, "no pipeline built at program load");
+            Assert.True(recorded >= built, $"{recorded} worker pipeline builds timed for {built} built at program load");
+            Assert.InRange(cacheHits, 0, recorded);
+            Assert.True(p50 > 0 && p50 <= p90 && p90 <= worst, $"p50 {p50} p90 {p90} worst {worst}");
+            Assert.Contains($"pipelines built by the workers {recorded} (", description);
+            Assert.Contains("frames stalled by shader/pipeline work >= 4 ms ", description);
+            Assert.Contains("queued shaders moved ahead by a draw", description);
+            Assert.Contains("translated+compiled", description);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(cache, true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>
     /// A draw served the module queued at program load for hints of the same canonical key (an aliased draw: a BC1 or
     /// P8 texture where U8U8U8U8 was predicted) records its recipe under its own hint key, so the shader pack must hold
     /// its record under that key too: the next boot finds every recorded shader stored and rebuilds none. Before, the
