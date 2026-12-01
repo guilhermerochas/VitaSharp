@@ -391,15 +391,31 @@ public sealed unsafe class VkCore : IDisposable
     }
 
     private const string RoaaExt = "VK_EXT_rasterization_order_attachment_access", RoaaArm = "VK_ARM_rasterization_order_attachment_access";
+    private const string InterlockExt = "VK_EXT_fragment_shader_interlock";
     private const string PushDescriptorExt = "VK_KHR_push_descriptor", CustomBorderColorExt = "VK_EXT_custom_border_color";
 
     /// <summary>VK_EXT/ARM_rasterization_order_attachment_access is enabled: framebuffer-fetch reads of the colour
     /// attachment are ordered against earlier fragments without per-draw barriers (Adreno, Mali).</summary>
     public bool RasterizationOrderColor;
 
+    /// <summary>VK_EXT_fragment_shader_interlock pixel/sample interlock (detected for the startup log and F8; the
+    /// renderer does not enable it yet: see GpuCapabilities.ColourReadPathLine).</summary>
+    private (bool Pixel, bool Sample) QueryInterlock(HashSet<string> devExts)
+    {
+        if (!devExts.Contains(InterlockExt))
+        {
+            return (false, false);
+        }
+
+        var interlockFeatures = new PhysicalDeviceFragmentShaderInterlockFeaturesEXT { SType = StructureType.PhysicalDeviceFragmentShaderInterlockFeaturesExt };
+        var features2 = new PhysicalDeviceFeatures2 { SType = StructureType.PhysicalDeviceFeatures2, PNext = &interlockFeatures };
+        Vk.GetPhysicalDeviceFeatures2(Physical, &features2);
+        return (interlockFeatures.FragmentShaderPixelInterlock, interlockFeatures.FragmentShaderSampleInterlock);
+    }
+
     /// <summary>The driver's identity and what it supports, for <see cref="GpuQuirkTable.Select"/>.</summary>
     private GpuDeviceInfo DescribeDevice(in PhysicalDeviceFeatures physicalDeviceFeatures, in PhysicalDeviceVulkan11Features physicalDeviceVulkan11Features, in PhysicalDeviceVulkan12Features physicalDeviceVulkan12Features,
-        HashSet<string> exts, bool roaa, uint timestampBits, bool bcPatched, bool dynamicRendering, bool pipelineLibrary)
+        HashSet<string> exts, bool roaa, uint timestampBits, bool bcPatched, bool dynamicRendering, bool pipelineLibrary, (bool Pixel, bool Sample) interlock)
     {
         uint driverId = 0;
         string driverName = "", driverInfo = "";
@@ -446,6 +462,10 @@ public sealed unsafe class VkCore : IDisposable
         Set(Properties.ApiVersion >= Vk.Version13, GpuFeature.ExtendedDynamicState);
         Set(physicalDeviceFeatures.ShaderClipDistance, GpuFeature.ShaderClipDistance);
         Set(pipelineLibrary, GpuFeature.GraphicsPipelineLibrary);
+        Set(interlock.Pixel, GpuFeature.FragmentShaderPixelInterlock);
+        Set(interlock.Sample, GpuFeature.FragmentShaderSampleInterlock);
+        Set(physicalDeviceFeatures.ShaderStorageImageMultisample, GpuFeature.ShaderStorageImageMultisample);
+        Set(physicalDeviceFeatures.FragmentStoresAndAtomics, GpuFeature.FragmentStoresAndAtomics);
         PhysicalDeviceLimits physicalDeviceLimits = Properties.Limits;
         bool unified = true;
         for (int i = 0; i < MemoryProperties.MemoryTypeCount; i++)
@@ -583,7 +603,7 @@ public sealed unsafe class VkCore : IDisposable
             }
         }
         Caps = GpuQuirkTable.Select(DescribeDevice(supported2.Features, has11, has12, devExts, roaaName != null && hasRoaa.RasterizationOrderColorAttachmentAccess,
-            families[QueueFamily].TimestampValidBits, bcPatched, dynamicRendering, pipelineLibrary), profile, quirkOverrides);
+            families[QueueFamily].TimestampValidBits, bcPatched, dynamicRendering, pipelineLibrary, QueryInterlock(devExts)), profile, quirkOverrides);
         bool Has(GpuFeature gpuFeature) => Caps.Has(gpuFeature);
         // the sample counts every multisampling check reads: the profile's (e.g. Mali: no 2x)
         var counts = (SampleCountFlags)Caps.Limits.FramebufferSampleCounts;

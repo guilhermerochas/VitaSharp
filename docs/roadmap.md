@@ -8657,6 +8657,21 @@ on-existing PPS 0 e nenhum quadro). Ainda aberto: depois da carga no meio do fil
   storage image multisample para o MSAA nativo), uma mudança grande no renderizador para diferenças de ±1; não feita
   nesta rodada. Primeiro passo se for fazer: conferir na GTX 1650 e na Iris Xe se `fragmentShaderSampleInterlock` e
   `shaderStorageImageMultisample` existem (logar no início, como o `GPU missing`)
+  Em andamento (01/12/2026, feat/msaainterlock): detecção feita. `GpuFeature` ganhou `FragmentShaderPixelInterlock`,
+  `FragmentShaderSampleInterlock` (VK_EXT_fragment_shader_interlock), `ShaderStorageImageMultisample` e
+  `FragmentStoresAndAtomics` (aparecem em `GPU features`/`GPU missing`; os perfis Adreno e Mali tiram o interlock), e o
+  log de início e o F8 (bloco da GPU do report) dizem o caminho em uso: `GPU colour read in the draw: rasterization-order`
+  ou `undefined (...); interlock possible (1x and MSAA|1x only), not implemented yet|interlock not possible; missing: ...`
+  (`GpuCapabilities.ColourReadPathLine`, testes em `GpuQuirkTests`). O `vulkaninfo` deste PC: GTX 1650 e Iris Xe têm
+  pixel e sample interlock, `shaderStorageImageMultisample` e `fragmentStoresAndAtomics`, sem rasterization-order: o
+  caminho completo do Vita3K cabe nas duas, inclusive com MSAA. Falta: (a) habilitar a extensão e as features na
+  criação do device; (b) variante do gerador de shader (`ShaderGenerator`, onde hoje sai o `subpassLoad`) com
+  `SPV_EXT_fragment_shader_interlock`, `beginInvocationInterlockARB`/`end...` em volta de `imageLoad` + mistura +
+  `imageStore` da cor; (c) a superfície de cor com `STORAGE` e uma visão UNORM separada da sRGB (formato mutável),
+  no descritor do input attachment uma storage image, e o render pass/rendering desses draws sem a cor como
+  attachment (ou com a escrita da cor desligada); (d) teste no SwiftShader/lavapipe com triângulos sobrepostos no mesmo
+  draw lendo a cor anterior (pular com motivo se o ICD do CI não tiver a extensão) e `replay-gpu --compare`; (e) MSAA
+  nativo com sample interlock e storage image multisample.
 - [x] Sonic Mania: ~18 estalos por segundo na saída de música (44,1 kHz); pode ser do próprio conteúdo, não investigado (29/10/2026, main c12927d, `mania_boot.txt` com `--audio-dump`: 522 estalos em 34,5 s de som, 15,1/s, sem relação com a fase do grain de 1024; sem underruns)
   Não reproduz (05/11/2026, fix/bugs-audio, os mesmos `mania_boot` e `--audio-dump`): porta BGM 44,1 kHz grain 1024, 62 s (34 s com som), `audrep.py` 0 estalos e um detector de segunda diferença mais sensível 0,1/s; sem underruns. A conversão 44,1→48 kHz da saída é do OpenAL (fora do dump); falta o usuário ouvir no PC.
   Agente C dia 11 (06/11/2026, fix/bugs-games-10, `mania_boot` com `--audio-dump`, 62 s, 35,6 s com som): nas emendas

@@ -388,6 +388,59 @@ public sealed class GpuQuirkTests
         Assert.Contains("GPU quirks: TileBased DynamicIndexLowering", d);
     }
 
+    // ------------------------------------------------------------------ colour read in the draw (programmable blending)
+
+    private const GpuFeature Interlock = GpuFeature.FragmentShaderPixelInterlock | GpuFeature.FragmentShaderSampleInterlock
+        | GpuFeature.ShaderStorageImageMultisample | GpuFeature.FragmentStoresAndAtomics;
+
+    [Fact]
+    public void ColourReadPathIsRasterizationOrderWhenTheDeviceHasIt()
+    {
+        GpuCapabilities c = GpuQuirkTable.Select(Device(GpuQuirkTable.VendorQualcomm, GpuQuirkTable.DriverQualcommProprietary, GpuQuirkTable.MakeVersion(512, 744),
+            Desktop | GpuFeature.RasterizationOrderColor), GpuProfile.Native);
+        Assert.Equal(ColourReadPath.RasterizationOrder, c.ColourReadPath);
+        Assert.Contains("GPU colour read in the draw: rasterization-order", c.Describe());
+    }
+
+    [Fact]
+    public void ColourReadPathWithoutRasterizationOrderNamesTheMissingFeaturesAndTheInterlockOption()
+    {
+        // GTX 1650 / Iris Xe: no rasterization-order attachment access, but pixel and sample interlock
+        GpuCapabilities withInterlock = GpuQuirkTable.Select(Device(GpuQuirkTable.VendorNvidia, GpuQuirkTable.DriverNvidiaProprietary, (566u << 22) | (36u << 14),
+            Desktop | Interlock), GpuProfile.Native);
+        Assert.Equal(ColourReadPath.Undefined, withInterlock.ColourReadPath);
+        string line = withInterlock.ColourReadPathLine();
+        Assert.StartsWith("GPU colour read in the draw: undefined", line);
+        Assert.Contains("interlock possible (1x and MSAA)", line);
+        Assert.EndsWith("missing: RasterizationOrderColor", line);
+        Assert.Contains(line, withInterlock.Describe());
+
+        // pixel interlock without multisampled storage images: only the 1x scenes could use it
+        GpuCapabilities pixelOnly = GpuQuirkTable.Select(Device(GpuQuirkTable.VendorIntel, 0, 0,
+            Desktop | GpuFeature.FragmentShaderPixelInterlock | GpuFeature.FragmentStoresAndAtomics), GpuProfile.Native);
+        Assert.Contains("interlock possible (1x only)", pixelOnly.ColourReadPathLine());
+        Assert.EndsWith("missing: RasterizationOrderColor FragmentShaderSampleInterlock ShaderStorageImageMultisample", pixelOnly.ColourReadPathLine());
+
+        // nothing at all (SwiftShader/lavapipe class)
+        GpuCapabilities none = GpuQuirkTable.Select(Device(0x1AE0, 0, 0, Desktop), GpuProfile.Native);
+        Assert.Contains("interlock not possible", none.ColourReadPathLine());
+        Assert.EndsWith("missing: RasterizationOrderColor FragmentShaderPixelInterlock FragmentShaderSampleInterlock ShaderStorageImageMultisample FragmentStoresAndAtomics",
+            none.ColourReadPathLine());
+    }
+
+    [Theory]
+    [InlineData(GpuProfile.Adreno)]
+    [InlineData(GpuProfile.Mali)]
+    public void MobileProfilesRemoveTheInterlock(GpuProfile profile)
+    {
+        GpuCapabilities c = GpuQuirkTable.Select(Device(GpuQuirkTable.VendorNvidia, GpuQuirkTable.DriverNvidiaProprietary, (566u << 22) | (36u << 14),
+            Desktop | Interlock), profile);
+        Assert.False(c.Has(GpuFeature.FragmentShaderPixelInterlock));
+        Assert.False(c.Has(GpuFeature.FragmentShaderSampleInterlock));
+        Assert.Contains("FragmentShaderPixelInterlock(profile)", c.ColourReadPathLine());
+        Assert.Contains("interlock not possible", c.ColourReadPathLine());
+    }
+
     // ------------------------------------------------------------------ custom drivers
 
     private static string MakeZip(string dir, string meta, params string[] files)
