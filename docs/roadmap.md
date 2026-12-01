@@ -2267,76 +2267,29 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   0x114; TrustZone, ver a regra do processador de segurança).
   Falta: kscePervasiveDsiSetPixelClock, NID_243D0E78 e NID_7E813FC5 (tabela de 20 pixel clocks do módulo e o estado
   por porta DSI) e NID_E9D95643 (troca do clock base pelo caminho de transição da tabela do módulo).
-- [ ] [P2][G] Kernel de software ainda em resposta padrão (FW 3.74, do lote kernN). Contagem (01/12/2026): faltam
-  25 funções em resposta padrão (SceCoredumpForDriver 3, SceCodecEngineWrapperForDriver 22: os 8 RPCs ao firmware
-  do engine, o contador de desempenho e as 13 operações da instância, que rodam no processador de mídia, não emulado;
-  os decodificadores fazem o trabalho em HLE); feitos SceCodecEngineWrapperForDriver F9495589/C7C150AE (as janelas de
-  memória do engine: a SRAM "SceVeneziaSpram", 0x20000 bytes em 0x1F840000; a da imagem do firmware só existe com o
-  vnzimg.skprx carregado) e 03EA6C2A/1C2BC9F7/D1F94D9D (os buffers de bounce das listas de transferência na memória
-  de comunicação da SRAM, alocador em unidades de 0x400, e a cópia/DMA de ida e volta; com a memória cheia o módulo
-  espera um free e aqui o buffer fica 0), feitos SceZlibForDriver
-  deflatePrime (encoder deflate próprio em nível de bit), ScePervasiveForDriver (palavras de identificação), ScePower
-  SoftReset/0x3951AF53 e SceSyscon SetPowerMode e entradas (reboot do sistema emulado: SystemPower.Rebooted, o host
-  boota de novo), SceIofilemgrForDriver vfsRmdev e NID_A39A9CA7 (vnodes de dispositivo de bloco dos mounts tipo 3 em
-  dev/tty/md) e a espera das chamadas de E/S pela mídia (em "Corrigido, falta o usuário testar"). Falta: quem zera
-  a palavra de presença e limpa o flag quando a mídia sai (o driver do cartão; não se emula a retirada);
-  SceCoredumpForDriver NID_A7D214A7 / NID_D064F6DC / NID_EF20949F (a validação, a fila de duas vagas e o arquivo
-  de core estão em "Corrigido, falta o usuário testar"; falta a suspensão do processo durante o dump e as notas da
-  Sony no .psp2dmp: PROCESS_INFO, THREAD_INFO, THREAD_REG_INFO, MODULE_INFO, MEM_BLK_INFO e as outras que o módulo
-  nomeia, cada uma com o formato dela. Estudo (25/11/2026, fix/small3): cada uma é uma nota ELF montada pelo
-  FUN_81011774 (namesz 0x10, descsz = tamanho - 0x1C, o tipo: SYSTEM_INFO 0x1001, PROCESS_INFO 0x1002, THREAD_INFO
-  0x1003, THREAD_REG_INFO 0x1004, MODULE_INFO 0x1005, LIBRARY_INFO 0x1006, MEM_BLK_INFO 0x1007, FILE_INFO 0x1009,
-  ..., KERNEL_INFO 0x3000; o nome em 16 bytes; o descritor começa pela versão: 1, 0x12, 0x11...), e os dados vêm das
-  estruturas de informação do kernel (PROCESS_INFO: 0x58 bytes do FUN_81001aa4, o nome do processo, 0x10 do
-  FUN_81001e00 e 8 do FUN_81001d44; THREAD_INFO: o número de threads e um registro por thread). Falta ler o layout de
-  cada uma; o FUN_81006ce8 do pedido só segura a referência do processo (0x0F5C84B7), a suspensão fica no thread de
-  dump); SceAppMgrForDriver 6 (1B6C2FED/C4924946 caminho de lançamento de debug atrás de
-  ksceSblACMgrIsDevelopmentMode; 1574E1A4 montagem por id 0x6A/0x6B/0xCD/600/900; 324DD34E, E8DB7942 e 504023C8
-  feitos em 23/11/2026, fix/quick3, em "Corrigido, falta o usuário testar");
-  dev/tty/md). Falta: SceIofilemgrForDriver NID_5B7E5AB8 (id -> caminho pela tabela de 0x20 entradas de 0x38 bytes
-  em 0x81022b30, marca a palavra +8 do bloco extra do mount e acorda o event flag dele: aviso de troca de mídia; achar
-  quem preenche a tabela) e NID_DD46CD63 (para cada objeto de arquivo da classe do módulo com +0x38 == mount, flags
-  +0x40 & máscara e +0x44 == 0, envia o aviso e marca +0x44: precisa desses campos no objeto de arquivo);
-  SceCoredumpForDriver NID_A7D214A7 / NID_D064F6DC / NID_EF20949F (validação do pedido e a fila do thread de dump,
-  escrever o .psp2dmp do processo); SceAppMgrForDriver: 324DD34E, E8DB7942 e 504023C8 feitos em 23/11/2026
-  (fix/quick3, em "Corrigido, falta o usuário testar"); C4924946 feito em 24/11/2026 (feat/alg4-g: num kit de
-  desenvolvimento o ProcessmgrKernel NID_5A57766C com os 6 argumentos e a configuração de depuração GXM do registro,
-  `AppMgr.GxmDebugging`, que o 324DD34E agora também passa; num retail 0x80020012). 1B6C2FED feito em 25/11/2026
-  (feat/kern9, em "Corrigido, falta o usuário testar": o pedido de lançamento por title id ao shell com a flag
-  0x20000 e o callback do módulo, que a segunda etapa notifica com o pid; a espera no semáforo com callbacks; junto,
-  o 99AA37C1, que só validava o nome, agora lança e recusa quem não é o processo do kernel). 1574E1A4 feito
-  (01/12/2026, feat/kernsw, em "Corrigido, falta o usuário testar": a montagem PFS por id 900/901 com o ponto "PD"+10 hex+"d", sealedkey, keystone, passcode e aprovação; falta só a checagem de conta do param.sfo
-  do save (0x81017c74), que só é alcançada quando o processador seguro decifrar sealedkey/keystone);
-  SceCodecEngineWrapperForDriver 27 (3 feitos em 25/11/2026, feat/kern9: as operações da instância que rodam no
-  próprio módulo, 8CD35820 memória do decodificador, 9EB3D63E fim de stream e 16506603 callbacks de notificação; o
-  resto precisa do motor de codec: a abertura do decodificador, 2B74706E, e as decodificações são RPCs ao firmware
-  do motor (tabelas em 0x81017cd4/0x81017d34), as janelas e os buffers de bounce só existem com ele no boot, os 8 RPCs
-  e o contador de desempenho idem; emular o motor, ou o protocolo dos seus RPCs, é o trabalho que falta);
-  SceUlobjMgrForDriver: feito (feat/kernO, 21/11/2026, ver "Corrigido, falta o usuário testar"; a versão do
-  kern9, de 8 consultas, não foi trazida). SceCoredumpForDriver 3: as notas do .psp2dmp são cerca de
-  40 (SYSTEM_INFO 0x1001 .. TTY_INFO 0x102A, KERNEL_INFO 0x3000; os construtores estão entre 0x81011774 e as funções
-  das linhas de THREAD_REG_INFO/LIBRARY_INFO/GPU_ACT_INFO do descompilado), cada uma com a sua versão e layout.
-  Entrega movida para "Corrigido, falta o usuário testar" (reboot do sistema, kernN, 22/11/2026); o resto segue aberto aqui.
-  27 funções em resposta padrão, todas do SceCodecEngineWrapperForDriver (SceCoredumpForDriver feito em 01/12/2026,
-  feat/coredump, em "Corrigido, falta o usuário testar"). Falta: SceCodecEngineWrapperForDriver 27 (3 feitos em
-  25/11/2026, feat/kern9: as operações da instância que rodam no próprio módulo, 8CD35820 memória do decodificador,
-  9EB3D63E fim de stream e 16506603 callbacks de notificação; o resto precisa do motor de codec: a abertura do
-  decodificador, 2B74706E, e as decodificações são RPCs ao firmware do motor (tabelas em 0x81017cd4/0x81017d34), as
-  janelas e os buffers de bounce só existem com ele no boot, os 8 RPCs e o contador de desempenho idem; emular o
-  motor, ou o protocolo dos seus RPCs, é o trabalho que falta). Também falta: quem zera a palavra de presença e limpa
-  o flag quando a mídia sai (o driver do cartão; não se emula a retirada); SceIofilemgrForDriver NID_5B7E5AB8 (id ->
-  caminho pela tabela de 0x20 entradas de 0x38 bytes em 0x81022b30, marca a palavra +8 do bloco extra do mount e
-  acorda o event flag dele: aviso de troca de mídia; achar quem preenche a tabela) e NID_DD46CD63 (para cada objeto
-  de arquivo da classe do módulo com +0x38 == mount, flags +0x40 & máscara e +0x44 == 0, envia o aviso e marca +0x44:
-  precisa desses campos no objeto de arquivo); SceAppMgrForDriver 1574E1A4: a checagem de conta do param.sfo do save
-  (0x81017c74), alcançada só quando o processador seguro decifrar sealedkey/keystone; no .psp2dmp, as notas que o
-  SceCoredump escreve além das nove já feitas (STACK_INFO 0x101B, SEMAPHORE_INFO 0x100A .. ULT_WQPOOL_INFO 0x1026,
-  SUMMARY_INFO 0x102E, SYSTEM_INFO2 0x102D, EXTNL_PROC_INFO 0x101E, BUDGET_INFO 0x101F, APP_LIST_INFO 0x1020,
-  GPU_ACT_INFO 0x2001, TTY_INFO 0x102A/TTY_INFO2 0x1031, EVENT_LOG_INFO 0x102C, SCREENSHOT_INFO 0x102B), cada uma com o
-  layout do seu construtor no descompilado. Os feitos antes (SceZlibForDriver deflatePrime, ScePervasiveForDriver,
-  ScePower SoftReset e SceSyscon SetPowerMode, SceIofilemgrForDriver vfsRmdev e NID_A39A9CA7, SceUlobjMgrForDriver,
-  SceAppMgrForDriver 324DD34E/E8DB7942/504023C8/C4924946/1B6C2FED/99AA37C1/1574E1A4) estão em "Corrigido, falta o
-  usuário testar".
+- [ ] [P2][G] Kernel de software ainda em resposta padrão (FW 3.74, do lote kernN). Faltam 22 funções em resposta padrão,
+  todas do SceCodecEngineWrapperForDriver: os 8 RPCs ao firmware do motor de codec, o contador de desempenho e as 13
+  operações da instância, que rodam no processador de mídia (não emulado; os decodificadores fazem o trabalho em HLE).
+  A abertura do decodificador (2B74706E) e as decodificações são RPCs ao firmware do motor (tabelas em
+  0x81017cd4/0x81017d34); emular o motor, ou o protocolo dos seus RPCs, é o trabalho que falta. Falta também:
+  - Quem zera a palavra de presença e limpa o flag quando a mídia sai (o driver do cartão; não se emula a retirada).
+  - SceIofilemgrForDriver NID_5B7E5AB8 (id -> caminho pela tabela de 0x20 entradas de 0x38 bytes em 0x81022b30, marca
+    a palavra +8 do bloco extra do mount e acorda o event flag dele: aviso de troca de mídia; achar quem preenche a
+    tabela) e NID_DD46CD63 (para cada objeto de arquivo da classe do módulo com +0x38 == mount, flags +0x40 & máscara e
+    +0x44 == 0, envia o aviso e marca +0x44: precisa desses campos no objeto de arquivo).
+  - SceCoredumpForDriver: a suspensão do processo durante o dump (o FUN_81006ce8 do pedido já segura a referência do
+    processo, 0x0F5C84B7; a suspensão fica no thread de dump) e as notas do .psp2dmp além das nove já feitas:
+    STACK_INFO 0x101B, SEMAPHORE_INFO 0x100A .. ULT_WQPOOL_INFO 0x1026, SUMMARY_INFO 0x102E, SYSTEM_INFO2 0x102D,
+    EXTNL_PROC_INFO 0x101E, BUDGET_INFO 0x101F, APP_LIST_INFO 0x1020, GPU_ACT_INFO 0x2001, TTY_INFO 0x102A/TTY_INFO2
+    0x1031, EVENT_LOG_INFO 0x102C, SCREENSHOT_INFO 0x102B, cada uma com o layout do seu construtor no descompilado
+    (as notas são cerca de 40, SYSTEM_INFO 0x1001 .. TTY_INFO 0x102A e KERNEL_INFO 0x3000; cada uma é uma nota ELF
+    montada pelo FUN_81011774: namesz 0x10, descsz = tamanho - 0x1C, nome em 16 bytes, descritor começando pela versão).
+  - SceAppMgrForDriver 1574E1A4: a checagem de conta do param.sfo do save (0x81017c74), alcançada só quando o processador
+    seguro decifrar sealedkey/keystone.
+  O que já foi feito (SceCodecEngineWrapperForDriver 5: F9495589, C7C150AE, 03EA6C2A, 1C2BC9F7, D1F94D9D; SceCoredump
+  A7D214A7/D064F6DC/EF20949F; SceZlib deflatePrime; ScePervasive; ScePower SoftReset e SceSyscon SetPowerMode;
+  SceIofilemgr vfsRmdev e NID_A39A9CA7; SceUlobjMgr; SceAppMgr 324DD34E/E8DB7942/504023C8/C4924946/1B6C2FED/99AA37C1 e a
+  montagem do 1574E1A4) está em "Corrigido, falta o usuário testar".
 - [x] (22/11/2026, fix/quick1 529bd5a0: a montagem id 0xCA de ux0:pspemu fica registrada no AppMgr como no SceAppMgr 3.74; sceAppMgrUmount e o par do apputil desmontam; testes falham sem) [P3][G] sceAppMgrPspSaveDataRootMount (HLE) escreve `ux0:pspemu` como ponto de montagem sem registrar uma
   montagem no AppMgr, então um sceAppMgrUmount dele falha: conferir no appmgr 3.74 o que é montado (o SAVEDATA do
   emulador de PSP) e o ponto devolvido; o par do apputil.suprx NID_C3CB128B/NID_C0418B1C (montagem
