@@ -223,6 +223,16 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
             return GuestMemory.R32(fp);
         }
 
+        /// <summary>Creates another fragment program object of the texture-sampling program with the blend info word
+        /// <paramref name="blendInfo"/> (SceGxmBlendInfo: mask, colour/alpha functions, colour/alpha factors).</summary>
+        public uint CreateBlendedProgram(uint blendInfo)
+        {
+            uint id = _h.Word(0), fp = _h.Word(0), info = _h.Word(blendInfo);
+            Assert.Equal(0, Call(_g, "sceGxmShaderPatcherRegisterProgram", _patcher, Copy(_h, SamplingFragmentGxp()), new Ptr<uint>(id)));
+            Assert.Equal(0, Call(_g, "sceGxmShaderPatcherCreateFragmentProgram", _patcher, GuestMemory.R32(id), 0u, 0u, info, _vertexGxp, new Ptr<uint>(fp)));
+            return GuestMemory.R32(fp);
+        }
+
         /// <summary>One scene drawing the whole surface once with <paramref name="fragmentProgram"/> and
         /// <paramref name="texture"/> on unit 3, and a present.</summary>
         public void RunWith(uint fragmentProgram, uint texture)

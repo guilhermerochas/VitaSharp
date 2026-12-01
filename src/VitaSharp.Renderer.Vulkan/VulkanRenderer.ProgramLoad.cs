@@ -378,7 +378,7 @@ public sealed unsafe partial class VulkanRenderer
             }
         }
 
-        return new PredictedScene(true, f, attach, samples);
+        return new PredictedScene(true, f, attach, samples, colorFormat);
     }
 
     /// <summary>Queues the fragment program's shader for <paramref name="known"/> and, for each vertex program object of

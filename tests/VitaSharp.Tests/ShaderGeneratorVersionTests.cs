@@ -20,9 +20,9 @@ namespace VitaSharp.Tests;
 public sealed class ShaderGeneratorVersionTests
 {
     /// <summary>The version the hash below was recorded with.</summary>
-    private const int RecordedVersion = 35;
+    private const int RecordedVersion = 36;
     /// <summary>The <see cref="TranslationHash"/> of <see cref="RecordedVersion"/>.</summary>
-    private const string RecordedHash = "7921C116EF22B581";
+    private const string RecordedHash = "C8C3639741EDAD5F";
 
     private static GxpProgram CodeProgram(ulong[] code, bool fragment, uint address)
     {
@@ -84,7 +84,7 @@ public sealed class ShaderGeneratorVersionTests
 
         uint[] plain = new uint[16];
         Array.Fill(plain, 0x0C000000u);
-        foreach (uint colorFormat in new uint[] { 0x00000000, 0x01000000, 0x10800000, 0x11000000, 0x41000000, 0x80800000, 0xC1000000 })
+        foreach (uint colorFormat in new uint[] { 0x00000000, 0x01000000, 0x10800000, 0x11000000, 0x41000000, 0x80800000, 0x80900000, 0xF0100000, 0xC1000000 })
         {
             yield return ($"colour 0x{colorFormat:X8}", sampling, new ShaderHints(plain, [], colorFormat));
             yield return ($"fetch 0x{colorFormat:X8}", fetch, new ShaderHints(plain, [], colorFormat));
