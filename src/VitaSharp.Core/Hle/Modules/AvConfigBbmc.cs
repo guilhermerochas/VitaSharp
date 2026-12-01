@@ -184,20 +184,20 @@ public sealed partial class VshBridge
             return AVC_ERR_NOT_DOLCE;
         }
 
-        return kind == 2 ? HdmiKernel.ksceHdmiCecOneTouchPlay(2) : AVC_ERR_INVALID;
+        return kind == 2 ? HdmiKernel.ksceHdmiCecOneTouchPlayThroughEntry(2) : AVC_ERR_INVALID;
     }
 
     /// <summary>(): ksceHdmiCecDisable on a PS TV.</summary>
     [Hle]
-    int sceAVConfigHdmiCecDisable() => !AvcAllowed ? AVC_ERR_PERM : AvcDolce ? HdmiKernel.ksceHdmiCecDisable() : AVC_ERR_NOT_DOLCE;
+    int sceAVConfigHdmiCecDisable() => !AvcAllowed ? AVC_ERR_PERM : AvcDolce ? HdmiKernel.ksceHdmiCecDisableThroughEntry() : AVC_ERR_NOT_DOLCE;
 
     /// <summary>(): ksceHdmiCecEnable on a PS TV.</summary>
     [Hle]
-    int sceAVConfigHdmiCecEnable() => !AvcAllowed ? AVC_ERR_PERM : AvcDolce ? HdmiKernel.ksceHdmiCecEnable() : AVC_ERR_NOT_DOLCE;
+    int sceAVConfigHdmiCecEnable() => !AvcAllowed ? AVC_ERR_PERM : AvcDolce ? HdmiKernel.ksceHdmiCecEnableThroughEntry() : AVC_ERR_NOT_DOLCE;
 
     /// <summary>(): ksceHdmiCecResetStats on a PS TV.</summary>
     [Hle]
-    int sceAVConfigHdmiClearCecInfo() => !AvcAllowed ? AVC_ERR_PERM : AvcDolce ? HdmiKernel.ksceHdmiCecResetStats() : AVC_ERR_NOT_DOLCE;
+    int sceAVConfigHdmiClearCecInfo() => !AvcAllowed ? AVC_ERR_PERM : AvcDolce ? HdmiKernel.ksceHdmiCecResetStatsThroughEntry() : AVC_ERR_NOT_DOLCE;
 
     /// <summary>(uint *info, 0x20 bytes): size up to 0x20 (else 0x803A0101); the CEC statistics (ksceHdmiCecGetStats).</summary>
     [Hle]
@@ -218,7 +218,7 @@ public sealed partial class VshBridge
             return AVC_ERR_NOT_DOLCE;
         }
 
-        return GuestMemory.R32(info) > 0x20 ? AVC_ERR_INVALID : HdmiKernel.ksceHdmiCecGetStats(info);
+        return GuestMemory.R32(info) > 0x20 ? AVC_ERR_INVALID : HdmiKernel.ksceHdmiCecGetStatsThroughEntry(info);
     }
 
     // ---- the PS TV master volume (handheld: 0x803A0109; no NULL check before it)

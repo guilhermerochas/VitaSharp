@@ -191,7 +191,7 @@ public sealed class PsTvModelTests(GuestMemoryFixture fixture)
             uint ratio = SizedBlock(harness, 8, 0);
             Assert.Equal(0, Call(vsh, "sceAVConfigHdmiGetOutScalingRatio", ratio));
             Assert.Equal(900_000_000u, GuestMemory.R32(ratio + 4)); // nothing stored: the default
-            Core.Firmware.Registry registry = Core.Firmware.Registry.For(harness.Emu.Options.FsRoot);
+            var registry = Core.Firmware.Registry.For(harness.Emu.Options.FsRoot);
             // keys of the 3.74 template (the harness has no firmware installed)
             registry.Define("/CONFIG/DISPLAY/hdmi_out_scaling_ratio", Core.Firmware.Registry.KeyType.Int, 4);
             registry.Define("/CONFIG/SOUND/master_volume", Core.Firmware.Registry.KeyType.Int, 4);

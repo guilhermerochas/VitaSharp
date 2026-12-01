@@ -249,8 +249,8 @@ public sealed partial class VshBridge
         }
 
         uint colorSpace = mode == 1 ? 2u : 0u;
-        int result = Emu.Hle.Modules.OfType<Display>().First().ksceDisplaySetColorSpaceMode(0, colorSpace);
-        Emu.Hle.Modules.OfType<Compat>().FirstOrDefault()?.ksceCompatSetDisplayColorSpaceMode((int)colorSpace);
+        int result = Emu.Hle.Modules.OfType<Display>().First().ksceDisplaySetColorSpaceModeThroughEntry(0, colorSpace);
+        Emu.Hle.Modules.OfType<Compat>().FirstOrDefault()?.ksceCompatSetDisplayColorSpaceModeThroughEntry((int)colorSpace);
         return result;
     }
 }
