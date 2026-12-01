@@ -272,7 +272,17 @@ public sealed partial class Net
 
     // NID_C03B9655: the same checks and request 0x20003 (FW 3.74 libnetctl)
     [Hle("sceNetCtl_C03B9655", Nid = 0xC03B9655, Library = "SceNetCtl")]
-    [Hle("sceNetCtl_300E8877", Nid = 0x300E8877, Library = "SceNetCtl")] int NetCtlSvc03(uint a, uint p) => SvcIntOut(0x20003, a, p, 4);
+    [Hle("sceNetCtl_300E8877", Nid = 0x300E8877, Library = "SceNetCtl")]
+    int NetCtlSvc03(uint a, uint p)
+    {
+        if (TryScanResult(a, p, out int scanResult))
+        {
+            return scanResult;
+        }
+
+        return SvcIntOut(0x20003, a, p, 4);
+    }
+
     [Hle("sceNetCtl_AC00BA34", Nid = 0xAC00BA34, Library = "SceNetCtl")] int NetCtlSvc05(uint a, uint p) => SvcIntOut(0x20005, a, p, 4);
     [Hle("sceNetCtl_92EB6B1A", Nid = 0x92EB6B1A, Library = "SceNetCtl")] int NetCtlSvc12(uint a, uint p) => SvcIntOut(0x20012, a, p, 0x60, 0x2C);
     [Hle("sceNetCtl_CDEBA500", Nid = 0xCDEBA500, Library = "SceNetCtl")] int NetCtlSvc21(uint a, uint p) => SvcIntOut(0x20021, a, p, 0x24, 0x0C);
@@ -365,6 +375,11 @@ public sealed partial class Net
             return NETCTL_NOT_INITIALIZED;
         }
 
+        if (TryScanBssids(p, a, out int scanResult))
+        {
+            return scanResult;
+        }
+
         if (Handler(0x30) is var h and not 0)
         {
             return CallHandler(h, p, a);
@@ -393,7 +408,15 @@ public sealed partial class Net
     /// <summary>(const uint8_t mac[6], void *out 0x60, void *data 0x800, uint *size): the size goes in (when data and size
     /// are given), the block, the data and the new size come back. Handler +0x34, method 0x20014.</summary>
     [Hle("sceNetCtl_1A254169", Nid = 0x1A254169, Library = "SceNetCtl")]
-    int NetCtlSvc14(uint mac, uint p, uint data, uint size) => MacQuery(0x20014, 0x34, mac, p, data, size);
+    int NetCtlSvc14(uint mac, uint p, uint data, uint size)
+    {
+        if (TryScanInfo(mac, p, out int scanResult))
+        {
+            return scanResult;
+        }
+
+        return MacQuery(0x20014, 0x34, mac, p, data, size);
+    }
 
     /// <summary>As NID_1A254169, handler +0x40, method 0x20017.</summary>
     [Hle("sceNetCtl_A59146E1", Nid = 0xA59146E1, Library = "SceNetCtl")]

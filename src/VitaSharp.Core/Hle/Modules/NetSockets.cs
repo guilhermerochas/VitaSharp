@@ -882,14 +882,31 @@ public sealed partial class Net
     [Hle("sceNetCtl_6A56FC3A", Nid = 0x6A56FC3A, Library = "SceNetCtl")]
     int sceNetCtlSetSsidList(uint ssids, int count, uint param)
     {
-        if (!_netctlInited) return NETCTL_NOT_INITIALIZED;
-        if (ssids == 0 && count != 0) return ERR_NETCTL_INVALID_ADDR;
-        if ((uint)count > 10) return NETCTL_TOO_MANY_SSIDS;
+        if (!_netctlInited)
+        {
+            return NETCTL_NOT_INITIALIZED;
+        }
+
+        if (ssids == 0 && count != 0)
+        {
+            return ERR_NETCTL_INVALID_ADDR;
+        }
+
+        if ((uint)count > 10)
+        {
+            return NETCTL_TOO_MANY_SSIDS;
+        }
+
         for (int i = 0; i < count; i++)
         {
-            uint p = GuestMemory.R32(ssids + (uint)i * 4);
-            if (p != 0 && GuestMemory.ReadCString(p, 0x22).Length >= 0x21) return NETCTL_SSID_TOO_LONG;
+            uint ssid = GuestMemory.R32(ssids + (uint)i * 4);
+            if (ssid != 0 && GuestMemory.ReadCString(ssid, 0x22).Length >= 0x21)
+            {
+                return NETCTL_SSID_TOO_LONG;
+            }
         }
+
+        TryStartSyntheticScan(); // with a location source the emulated Wi-Fi sees the synthetic networks (NetCtl.WifiScan.cs)
         return 0;
     }
 

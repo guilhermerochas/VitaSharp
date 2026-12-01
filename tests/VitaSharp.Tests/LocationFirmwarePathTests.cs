@@ -201,14 +201,14 @@ public sealed class LocationFirmwarePathTests(GuestMemoryFixture fixture) : IDis
     public void TheCaptureLineNamesTheSourceAndTheLastAnswerWithoutThePosition()
     {
         HostServices host = _harness.Emu.Host;
-        Assert.Equal("location: source off (the application is not allowed); last delivered: none yet",
+        Assert.Equal("location: source off (the application is not allowed); last delivered: none yet; Wi-Fi scan: none yet",
             host.LocationDeliveries.Describe(null, false));
 
         host.Location = new FixedLocationSource(s_synthetic);
         (int request, _) = Post(LocationUrl, Request);
         Read(request);
         string line = host.LocationDeliveries.Describe(host.Location, false);
-        Assert.Equal("location: source a fixed position (the setting); last delivered: fix ok via firmware Wi-Fi positioning (WPS) (1 answers)", line);
+        Assert.Equal("location: source a fixed position (the setting); last delivered: fix ok via firmware Wi-Fi positioning (WPS) (1 answers); Wi-Fi scan: none yet", line);
 
         host.LocationWithheld = true;
         Post(LocationUrl, Request);
@@ -230,6 +230,6 @@ public sealed class LocationFirmwarePathTests(GuestMemoryFixture fixture) : IDis
 
         Assert.Equal(0, Call(location, "sceLocationGetLocation", GuestMemory.R32(block), block + 0x10));
 
-        Assert.EndsWith("last delivered: fix ok via SceLibLocation (1 answers)", host.LocationDeliveries.Describe(host.Location, false), StringComparison.Ordinal);
+        Assert.Contains("last delivered: fix ok via SceLibLocation (1 answers);", host.LocationDeliveries.Describe(host.Location, false), StringComparison.Ordinal);
     }
 }
