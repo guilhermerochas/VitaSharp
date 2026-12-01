@@ -2936,16 +2936,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (hoje só PDP), o Matching sobre o PDP, o modo ad hoc do próprio Vita (`ADHOC_CONN` do diálogo, `sceNetCtlAdhoc*`,
   sockets P2P do SceNetPs), o cabeçalho PDP do PSP no ar (conferir numa captura, para falar com um PSP/Vita de verdade),
   o canal WLAN do ScePspemu; só depois servidores de ad hoc da comunidade.
-- [ ] [P3][G] Localização (GPS) pelo caminho do firmware (`docs/notes/hardware-coverage.md`; a fonte do host está em
-  "Corrigido, falta o usuário testar"): o liblocation.suprx real é cliente IPC do `location_provider` do shell, que
-  nos modelos 3G lê o `SceGps` (driver do modem); o VitaSharp emula um modelo Wi-Fi (sem receptor, o `ksceGps` fica
-  no estado 2 com driver e sem sessão), e o Near (NPXS10000) já usa o liblocation real contra o provedor do shell sem
-  posição. Achado (24/11/2026, fix/small2, só estudo do 3.74): o `liblocation_provider.suprx` do shell não importa o
-  `SceGps`; num modelo Wi-Fi ele tira a posição do serviço Skyhook (`https://api.skyhookwireless.com/wps2`,
-  protocolo XML "http://skyhookwireless.com/wps/2005") com a lista de redes Wi-Fi vistas
-  (`scePosNetCtlInetGetScanInfo`) pelo `SceHttp`. Esse serviço não existe mais; dar uma posição ao Near pelo caminho
-  do firmware é responder essa requisição com a posição do host (o `SceNetCtl` com redes vistas e uma resposta WPS):
-  decidir com o usuário antes. Usa: Near, Mapas.
+- [ ] [P3][M] Localização pelo caminho do firmware, o que falta (a resposta do serviço Skyhook está em "Corrigido, falta
+  o usuário testar"): as redes Wi-Fi vistas que o `liblocation_provider.suprx` pede antes de perguntar ao serviço
+  (`scePosNetCtlInetScan`/`GetScanInfo*`, um objeto de serviço do provedor, não os NIDs do SceNetCtl; ver se o cliente
+  WPS manda o `LocationRQ` sem pontos de acesso e, se não mandar, dar uma lista de varredura do Wi-Fi emulado), o
+  pedido de registro (`/registration`, resposta inferida) e a confirmação no Near (NPXS10000) com a posição do host.
 - [ ] [P3][G] Processador de mídia Venezia (núcleos MeP + IVC2) para código MeP que não é do firmware (plugin
   VVNZRunner e o homebrew sobre ele; `docs/notes/hardware-coverage.md`): o `vnzimg.skprx` sai do `self2elf` em claro,
   sem chave. Primeira entrega: interpretador do núcleo MeP-c5 numa thread de guest com programa sintético no teste
@@ -3855,6 +3850,19 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P3][G] **Localização pelo caminho do firmware: o serviço de posição Wi-Fi responde com a
+  fonte do host** (fix/gpsfw). Num Vita Wi-Fi o `liblocation_provider.suprx` do shell (FW 3.74, sem GPS) pergunta a
+  posição ao serviço Skyhook WPS (`https://api.skyhookwireless.com/wps2/location`, XML `LocationRQ`/`LocationRS`,
+  namespace `http://skyhookwireless.com/wps/2005`, versão 2.19) pelo SceHttp; o serviço não existe mais. Com uma fonte
+  de localização (`--location=`, "system", "Localização do celular") o SceHttp responde esse pedido sem rede com a
+  posição da fonte (`location` com `latitude`, `longitude`, `hpe` = precisão, `nap` = pontos de acesso do pedido); sem
+  posição (ou retida pela captura F8), o `error` do serviço; sem fonte, o pedido falha como antes
+  (`Hle/Modules/Http.Wps.cs`). F8: a linha `location:` do `session.txt` diz a fonte em uso, se a captura a retém e a
+  última resposta dada ao guest ("fix ok"/"no fix" e por qual caminho: SceLibLocation, callbacks, WPS do firmware),
+  nunca a posição. Testes `LocationFirmwarePathTests` (falham sem a mudança: o envio dá `0x80431063`). O que falta
+  (redes Wi-Fi vistas do provedor, confirmação no Near) segue em "Firmware e sistema". O que testar: com Localização
+  ligada, abrir o Near e ver se ele mostra a posição; no log, "Location: the firmware's Wi-Fi positioning request
+  answered"; uma captura F8 com a linha `location:`.
 - (01/12/2026, falta testar) [P2][M] **MXCSR do guest na entrada/saída do código x64** (perf/mxcsr1, merge f28d8ed4):
   o trampolim carrega o modo VFP do guest (FTZ+DAZ, arredondamento ao mais próximo) uma vez, o epílogo e cada chamada
   ao host (`X64Emitter.CallHost`: callouts, caminhos lentos VFP/NEON) voltam ao do host, e o filtro de falhas do

@@ -280,6 +280,9 @@ public sealed class HostServices : IDisposable
     /// answers "undetermined"), so a capture, which may go to a public report, never holds where the player is.</summary>
     public bool LocationWithheld { get; set; }
 
+    /// <summary>The last position answers the guest got (path and fix, never the position), for the capture.</summary>
+    public LocationDeliveries LocationDeliveries { get; } = new();
+
     /// <summary>The host capture of each process's microphone port; survives a process exec so the new process image
     /// closes what the old one left open (the host device must not stay on without a port).</summary>
     private readonly Dictionary<object, MicrophoneFeed> _microphoneFeeds = new();

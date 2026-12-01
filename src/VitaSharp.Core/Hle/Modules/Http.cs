@@ -374,7 +374,16 @@ public sealed partial class Http : HleModule
             int r = Find(reqId, out var o, Kind.Request);
             if (r < 0) return r;
             if (o.Aborted) return ERR_ABORTED;
-            if (Cfg.Real) return RealSendRequest(o, postData, size);
+            if (o.Ex == null && TryAnswerPositioning(o, postData, size))
+            {
+                return 0;
+            }
+
+            if (Cfg.Real || o.Ex != null)
+            {
+                return RealSendRequest(o, postData, size); // an exchange already answered (positioning) is not sent again
+            }
+
             // non-blocking request bound to an HTTP epoll: report "in progress" once, then the resolver failure as an event
             if (o.S.Nonblock != 0 && o.Epoll != null && !o.Sent)
             {

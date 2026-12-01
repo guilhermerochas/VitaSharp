@@ -174,7 +174,7 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
   that position (`Host/Location.cs`); the location callbacks report it from the "SceLocationCallback" thread as 3.74
   (`Hle/Modules/Location.Callbacks.cs`: the first position, then every `distance` metres). `--location=system` on the
   PC reads the system's location client in a child process (`Desktop/SystemLocation.cs`: Windows PowerShell's
-  GeoCoordinateWatcher, GeoClue 2's `where-am-i`, `CoreLocationCLI` on macOS). Missing: the heading callbacks (no compass in the service), the firmware path (liblocation LLE against the shell's provider, `SceGps` of a 3G model).
+  GeoCoordinateWatcher, GeoClue 2's `where-am-i`, `CoreLocationCLI` on macOS). The firmware path: the shell's `liblocation_provider` asks the Skyhook WPS service (`https://api.skyhookwireless.com/wps2/location`) through SceHttp, and SceHttp answers it from the same source (`Hle/Modules/Http.Wps.cs`); the F8 `session.txt` line `location:` names the source and the last answer (fix or not, never the position). Missing: the heading callbacks (no compass in the service), the Wi-Fi scan list the provider reads before asking, `SceGps` of a 3G model.
 - **Impact:** Near, Maps and the location features of apps and games.
 - **Size:** [M]: a host location interface (Windows Geolocation, GeoClue, Core Location, Android `LocationManager`)
   and a fixed position option. **First testable delivery:** a scripted position; with the application allowed,

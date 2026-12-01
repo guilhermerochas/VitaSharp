@@ -193,10 +193,12 @@ public sealed partial class Location : HleModule
         if (CurrentFix is not { } fix)
         {
             WriteInvalidLocation(info);
+            Emu?.Host.LocationDeliveries.Record("SceLibLocation", false);
             return INFO_UNDETERMINED_LOCATION;
         }
 
         WriteLocation(info, fix);
+        Emu?.Host.LocationDeliveries.Record("SceLibLocation", true);
         return 0;
     }
 
