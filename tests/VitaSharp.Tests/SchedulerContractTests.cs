@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using static VitaSharp.Tests.HleHarness;
 
@@ -395,5 +396,94 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         rest.Set();
         _h.Join(holder2);
         Assert.Equal(["w2", "w1"], _order);
+    }
+
+    /// <summary>
+    /// A higher-priority thread made ready while every core runs a lower-priority one (woken from a wait) takes a core at
+    /// the next check of a running thread, and in the end the core given up is the lowest-priority runner's, as threadmgr
+    /// preempts the lowest-priority running thread: the runner that happened to check first (p100) gives its core to the
+    /// woken thread, then takes back the core of the lowest-priority runner (p160) at that one's check; p130 keeps its
+    /// core. The checks happen in an order forced by the test (each runner's gate), never by host timing. The F8 thread
+    /// description tells the thread holding a core from the one in line for one.
+    /// </summary>
+    [Fact]
+    public void AWokenHigherPriorityThreadEndsUpPreemptingTheLowestPriorityRunner()
+    {
+        ManualResetEventSlim released = Gate(), wake = Gate(), finish = Gate();
+        GuestRun sleeper = _h.Start(th =>
+        {
+            Scheduler.Release(th); // in a wait: no core
+            released.Set();
+            wake.Wait();
+            Scheduler.Acquire(th); // woken: ready again
+            _order.Enqueue("p64");
+            finish.Wait();
+        }, "p64", 64);
+        released.Wait();
+        var checks = new Dictionary<int, ManualResetEventSlim>();
+        var runners = new Dictionary<int, GuestRun>();
+        foreach (int priority in new[] { 100, 130, 160 })
+        {
+            ManualResetEventSlim check = Gate();
+            checks[priority] = check;
+            bool running = false;
+            string name = $"p{priority}";
+            runners[priority] = _h.Start(th =>
+            {
+                Volatile.Write(ref running, true);
+                check.Wait();
+                Scheduler.Yield(th); // its periodic check
+                _order.Enqueue(name);
+                finish.Wait();
+            }, name, priority);
+            Until(() => Volatile.Read(ref running), $"{name} to take a core");
+        }
+
+        wake.Set();
+        Until(() => Scheduler.IsWaitingForCore(sleeper.Thread), "the woken thread in line for a core");
+        Assert.All(runners.Values, runner => Assert.True(Scheduler.ShouldYield(runner.Thread)));
+        checks[100].Set(); // p100 checks first: its core goes to the woken thread, p100 to the head of its priority
+        Until(() => _order.Contains("p64") && Scheduler.IsWaitingForCore(runners[100].Thread), "p64 to run and p100 to wait");
+        checks[160].Set(); // the lowest-priority runner checks: p100, waiting, is higher, so p160 gives its core to p100
+        Until(() => _order.Contains("p100"), "p100 to take p160's core");
+        checks[130].Set(); // p130 checks: nobody above it waits, it keeps its core
+        Until(() => _order.Contains("p130"), "p130's check");
+        Assert.True(Scheduler.IsWaitingForCore(runners[160].Thread));
+        Assert.False(Scheduler.IsWaitingForCore(runners[130].Thread));
+        // the F8 thread files say who holds a core and who is in line for one
+        Assert.Contains(" core=in-line", runners[160].Thread.Describe());
+        Assert.Contains(" core=held", runners[130].Thread.Describe());
+        Assert.Equal(["p64", "p100", "p130"], _order);
+        finish.Set();
+        JoinAll([sleeper, .. runners.Values]);
+        Assert.Equal("p160", _order.Last());
+    }
+
+    /// <summary>
+    /// The delay threadmgr arms (FW 3.74, os0:kd/threadmgr.skprx, the delay common to every sceKernelDelayThread*
+    /// export): a request of 1 to 199 us waits 200 us; the *200 exports raise anything under 201 us to 201 us first. The
+    /// HLE used the request as is (a 1 us delay slept 30 us of guest time, the host reschedule latency) and 200 us as the
+    /// *200 floor. Read from the delay's armed deadline on a stopped guest clock, never from the host's clock.
+    /// </summary>
+    [Theory]
+    [InlineData("sceKernelDelayThread", 1u, 200L)]
+    [InlineData("sceKernelDelayThread", 199u, 200L)]
+    [InlineData("sceKernelDelayThread", 200u, 200L)]
+    [InlineData("sceKernelDelayThread", 250u, 250L)]
+    [InlineData("sceKernelDelayThreadCB", 1u, 200L)]
+    [InlineData("sceKernelDelayThread200", 0u, 201L)]
+    [InlineData("sceKernelDelayThread200", 200u, 201L)]
+    [InlineData("sceKernelDelayThread200", 300u, 300L)]
+    [InlineData("sceKernelDelayThreadCB200", 0u, 201L)]
+    public void ADelayWaitsAtLeastThreadmgrsMinimum(string function, uint requestedUs, long armedUs)
+    {
+        using var clock = ControlledGuestClock.Stop();
+        ThreadMgr threadMgr = _h.Module<ThreadMgr>();
+        GuestRun sleeper = _h.Start(_ => Call(threadMgr, function, requestedUs), "delayer", 160);
+        Until(() => sleeper.Thread.WaitLimitUs >= 0, "the delay to be armed");
+        long armed = sleeper.Thread.WaitLimitUs;
+        clock.Advance(armedUs + 1);
+        _h.Join(sleeper);
+        Assert.Equal(armedUs, armed);
     }
 }

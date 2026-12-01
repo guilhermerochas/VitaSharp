@@ -375,8 +375,18 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Em andamento (16/11/2026, sched1, test/sched-contracts-1; junto em 18/11/2026, feat/pend1): ordem de prontos do
   threadmgr 3.74 no `Scheduler` (o núcleo livre vai ao primeiro da maior prioridade, por chegada dentro da prioridade;
   quem é preemptado por uma prioridade maior volta à frente da sua, quem cede a um igual vai para trás) e
-  `SchedulerContractTests` (6 casos, ordem forçada por portões e `Scheduler.IsWaitingForCore`). Falta: afinidade, o tempo
-  de guest por chamada HLE e por espera, e quem acorda quem.
+  `SchedulerContractTests` (6 casos, ordem forçada por portões e `Scheduler.IsWaitingForCore`). Feito em parte
+  (01/12/2026, sched1, test/sched1; em "Corrigido, falta o usuário testar"): preempção ao acordar uma prioridade maior e
+  o mínimo do sceKernelDelayThread. Falta: (1) **afinidade**: o `Scheduler` ignora `GuestThread.Affinity` (um pool só de
+  3 núcleos); no Vita duas threads presas ao mesmo núcleo (0x10000) nunca rodam juntas e o threadmgr preempta só nos
+  núcleos da máscara; precisa de um núcleo por vaga no pool, grande. (2) **sceKernelDelayThread(0)**: o threadmgr 3.74
+  devolve 0x80020005 sem esperar quando a versão de SDK do processo é maior que 0x020FFFFF (no processo do kernel
+  sempre) e só arma uma espera de 0 us para SDKs antigos; o HLE faz `Thread.Yield` do host e devolve 0, e o `sched_yield`
+  do Mono (MonoBridge) depende disso: muda o comportamento de laços de espera, A/B em jogo antes. (3) A preempção acontece
+  na checagem periódica (`CpuCore`, a cada janela de instruções), não na hora como a interrupção do Vita; o
+  `sceKernelChangeThreadPriority` que baixa a própria prioridade também só cede na próxima checagem. (4) O round-robin
+  entre iguais com todos os núcleos ocupados (`ShouldYield` cede a uma prioridade igual) não foi conferido no threadmgr:
+  se o Vita não fatiar o tempo entre iguais, é divergência. (5) O tempo de guest por chamada HLE e por espera.
 - [x] **Custos do HLE:** a classe de custo de cada função (código de usuário, entrada no kernel, espera) testada como
   contrato, sem depender do nome. Feito: `[Hle(Cost = HleCost...)]` por função e `HleModule.DefaultCost` por
   biblioteca, `CallbackWait = true` nas esperas com callbacks; `HleCostTests` confere as classes, o custo cobrado por
@@ -3459,6 +3469,18 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P3][G] **Contratos do escalonador: preempção ao acordar e mínimo do
+  sceKernelDelayThread** (test/sched1; parte do item "Contratos do escalonador e do ritmo da CPU"). Pelo threadmgr do
+  FW 3.74 (`fw374\decomp\os0__kd__threadmgr.skprx.c`, a espera comum a todos os exports sceKernelDelayThread*): um
+  atraso de 1 a 199 us espera 200 us, e os exports *200 sobem o pedido abaixo de 201 us para 201 us. O HLE usava o
+  pedido como veio (DelayThread(1) dormia 30 us de guest, a latência de reescalonamento) e 200 us no *200: corrigido
+  (`ThreadMgr.ArmedDelayUs`). `SchedulerContractTests.ADelayWaitsAtLeastThreadmgrsMinimum` (9 casos, relógio de guest
+  parado, 6 falham sem a correção) e `AWokenHigherPriorityThreadEndsUpPreemptingTheLowestPriorityRunner` (uma thread
+  de prioridade maior acordada com os 3 núcleos ocupados toma um núcleo, e no fim quem fica sem núcleo é a de menor
+  prioridade, como o threadmgr preempta a thread de menor prioridade em execução). F8: a linha de cada thread diz
+  `core=held` ou `core=in-line` (no núcleo ou na fila por um). O que testar: jogos com laços de
+  sceKernelDelayThread curtos (menos de 200 us) no ritmo de antes ou mais perto do Vita; uma captura F8 mostra
+  `core=` nas threads.
 - (01/12/2026, falta testar) [P1][G] **Opção "Kernel do PSP": decifração dos módulos do kernel do PSP com a chave do
   usuário** (feat/pspkernel2). Os módulos `~PSP` do pcff (tag 0x4C94A1F0) são decifrados como o memlmd faz com o
   KIRK (`Compat/Psp/PspModuleDecrypter.cs`), com a chave de tag de `keys/pspemu.txt` e as chaves KIRK de
