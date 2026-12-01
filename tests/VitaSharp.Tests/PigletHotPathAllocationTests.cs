@@ -1,4 +1,5 @@
 using System.Reflection;
+using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
 
@@ -169,6 +170,24 @@ public sealed class PigletHotPathAllocationTests(GuestMemoryFixture fx)
                 drawArrays(Triangles, 1, 3);
             }
 
+            // The arena is process-wide: what other tests left (or dropped, as Attach does) decides whether the draws of the
+            // window find a free chunk or open a new 1 MiB one. Renting past a few chunks and releasing every slice leaves
+            // free chunks on its stack, so the measured draws only recycle (what a game's earlier frames did).
+            static void PrimeUniformArena()
+            {
+                const int Slice = UniformArena.ChunkSize / 4;
+                var rented = new List<UniformChunk>();
+                for (int i = 0; i < 16; i++)
+                {
+                    rented.Add(UniformArena.Rent(Slice, out _, clear: false));
+                }
+
+                foreach (UniformChunk chunk in rented)
+                {
+                    UniformArena.Release(chunk);
+                }
+            }
+
             long MeasuredDraws()
             {
                 // a bigger scene first: it creates the programs and the patcher's cache entries, and the GPU queue's draw
@@ -182,6 +201,7 @@ public sealed class PigletHotPathAllocationTests(GuestMemoryFixture fx)
                 Assert.Equal(GlNoError, context.Error);
                 finish();
                 Draws(0);
+                PrimeUniformArena();
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < Calls; i++)
                 {

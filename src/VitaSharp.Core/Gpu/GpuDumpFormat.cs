@@ -579,7 +579,11 @@ public sealed class GpuDumpCodec
         switch (cmd)
         {
             case DrawCommand d:
-                WriteDraw(d, defs, w);
+                // reads the draw's arena chunks (UniformArena.Access)
+                using (UniformArena.Access())
+                {
+                    WriteDraw(d, defs, w);
+                }
                 return true;
             case BeginSceneCommand b:
                 w.U8((byte)GpuDumpRecord.BeginScene);

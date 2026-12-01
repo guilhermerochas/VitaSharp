@@ -189,8 +189,23 @@ public static unsafe class ExceptionModes
     /// <summary>An exception return: CPSR = SPSR, then the branch to <paramref name="target"/> in the restored state.</summary>
     public static void ReturnFromException(CpuState* s, uint target)
     {
+        uint fromMode = s->Mode;
         WriteCpsr(s, ReadSpsr(s));
         s->R[15] = s->Thumb != 0 ? target & ~1u : target & ~3u;
+        ExceptionReturned(s, fromMode);
+    }
+
+    /// <summary>
+    /// After an exception return from <paramref name="fromMode"/> (the pc and CPSR are the restored ones): one that left
+    /// the undefined or abort mode ends the exception delivered to the thread's handlers (the F8 ledger,
+    /// <see cref="Kernel.CpuExceptionLedger"/>). Exception returns are rare, so the check costs nothing elsewhere.
+    /// </summary>
+    public static void ExceptionReturned(CpuState* s, uint fromMode)
+    {
+        if (fromMode is Abort or Undefined && s->Mode is not (Abort or Undefined))
+        {
+            Kernel.GuestThread.Current?.ExceptionReturned(s);
+        }
     }
 
     /// <summary>

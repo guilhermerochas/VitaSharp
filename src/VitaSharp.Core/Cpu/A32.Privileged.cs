@@ -94,8 +94,10 @@ internal static unsafe partial class A32
             state->R[rn] = up ? baseValue + 8 : baseValue - 8;
         }
 
+        uint fromMode = state->Mode;
         ExceptionModes.WriteCpsr(state, status);
         state->R[15] = state->Thumb != 0 ? target & ~1u : target & ~3u;
+        ExceptionModes.ExceptionReturned(state, fromMode);
     }
 
     /// <summary>The first address of a block transfer of <paramref name="count"/> words (IA, IB, DA, DB).</summary>

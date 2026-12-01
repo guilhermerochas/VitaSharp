@@ -2081,28 +2081,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 - [x] [P1][G] Chamadas internas do HLE a funções do firmware passando pelo hook da entrada. No Vita um hook de exportação corrige o código da função, então todo chamador passa por ele, inclusive o próprio módulo do firmware. Feito (test/hookval1, feat/hookgen1): o gerador `HleEntryCallGenerator` emite, para cada método `[Hle]` chamado como `XxxThroughEntry`, um wrapper no próprio módulo que, sem hook, lê três campos estáticos (`HleEntryCalls.AnyHook`: processos do host com hook de usuário e entradas corrigidas dos módulos de kernel do firmware de qualquer sistema emulado, recontadas só quando `BlockCache.CodeChanges` muda; com algum, o `TryCall` confere o processo e o sistema do próprio módulo) e chama o C# sem alocar; com hook, roda a entrada corrigida (kernel) ou o thunk do hook de usuário do processo na thread que chamou, com os argumentos em palavras AAPCS. O analisador VSHLE010 acusa chamada direta a função exportada no VitaSharp.Core. 1.567 chamadas internas migradas em 68 bibliotecas (Libc 369, Paf 179, SysmemKernel 117, SqliteVsh 100, MonoBridge 82, IoFileMgr 74, PigletGxm 65, SystemServicesVsh 60, VshBridge 41, GeneralImports 35, Devices 31, Fios2User 28, Xml 28, NetSyscalls 26, AppMgr 23, Fios2 22, Display 20, PluginFramework 15, ModulemgrKernel 12, ProcessmgrKernel 8, ThreadMgr 8, ThreadmgrKernel 6, NpDrm 9 e as demais); 215 ficam diretas com `#pragma` justificado (formas de syscall por trás dos wrappers de usuário e entradas de kernel que dividem o corpo C# da chamada de usuário). Testes: `HleEntryCallTests` (rotas de usuário e de kernel, AAPCS, 0 bytes sem hook, todo wrapper do core alcança um hook), `HleEntryCallLibraryTests` (um caminho interno por biblioteca: sysmem, threadmgr, modulemgr, processmgr, iofilemgr, sblacmgr/npdrm, threadmgr de usuário, appmgr, libc; falham sem a migração), benchmark `HleEntryCallBenchmarks`. Fica de fora: funções com string C#, float, contexto do HLE ou varargs (sem wrapper; a chamada do guest a elas já passa pelo hook) e hooks de import nos stubs de import dos módulos do firmware (`CallImport`, por módulo). Corrigido, falta o usuário testar: com um plugin de kernel que faz hook de uma função do firmware (ex.: fd_fix no ksceVopLookup, ou qualquer hook de IO/threadmgr), abrir um jogo e conferir que o plugin age também nas chamadas internas e que o jogo roda igual.
 - [x] Bateria de validação de ponta a ponta dos hooks (test/hookval1): matriz tipo de hook × caminho de execução (interpretador, IL, nativo do host, pré-compilado), processo criado depois, save state com e sem hook, fuzz determinístico da cadeia contra o modelo do framework; tabela em `docs/notes/plugins.md`. Corrigido, falta o usuário testar: com kubridge + fd_fix ligados, abrir um jogo que lê arquivos de um mount do guest e conferir que nada mudou.
-- [ ] [P2][G] Exceções da CPU chegando aos handlers do SceExcpmgr (kubridge kuKernelRegisterExceptionHandler e outros plugins): estudo de 16/11/2026 (kplug, decompilado os0__kd__excpmgr.skprx.c): no firmware o vetor de abort entra na cadeia em modo abort (lr_abt = PC+8, spsr_abt = CPSR), registro {next, reservado, código em +8} (o vetor entra em head+8; as duas primeiras palavras têm de ser 0; a cadeia termina no handler padrão do firmware); o handler do kubridge é assembly de modo abort (SRS/push, MRC p15 DFAR/DFSR, RFE). Falta na CPU emulada: modos de exceção (CPS/SRS/RFE hoje NOP; sem SPSR nem registros banqueados abt/und/svc; MRS/MSR SPSR; subs/movs pc,lr; ldm ^; MRC DFAR/DFSR/IFAR/IFSR). Plano: P1 modos na CpuState nos dois backends (0 custo sem exceção, medir fps); P2 handler de falha do host convertendo acesso a página não mapeada em data abort do guest (só no JIT nativo; hoje a página é commitada e o guest lê zeros — mudar só quando houver handler registrado); P3 caminho do usuário do kubridge (registro + retorno por RFE). Testes sintéticos no formato do firmware em cada parte.
-  Feito (exc1, feat/exc1): P1 modos de exceção na CPU (`Cpu/ExceptionModes.cs`, `A32.Privileged.cs`): R13/R14 banqueados por modo (e R8-R12 do FIQ), SPSR por modo, CPS/SRS/RFE (ARM e Thumb-2, CPS de 16 bits), MRS/MSR do SPSR e do byte de controle, SUBS PC, LR / MOVS PC, LR e LDM ^ com PC como retorno de exceção, LDM/STM ^ dos registros de usuário, MRC/MCR p15 DFSR/DFAR/IFSR/IFAR/ADFSR/AIFSR; nos três backends (o nativo chama o interpretador para as novas instruções; MRC/MCR das falhas inline). Em modo usuário cada codificação faz o que fazia antes. Entrega: instrução indefinida e prefetch abort (salto para endereço não mapeado) entram na cadeia do SceExcpmgr quando há handler registrado (`GuestThread.Exceptions.cs`), com pilhas de abort/undef por thread; a cadeia termina num handler padrão (UDF em memória do kernel) que devolve a falha ao relatório de sempre. Registro do SceExcpmgr como o FW 3.74 (checagens de ponteiro/palavras/tipo/prioridade < 8, ordem por prioridade). P3: o protocolo do kubridge (contexto salvo na pilha do usuário, RFE para o handler de usuário, retorno por UDF + RFE) coberto por teste sintético; o kubridge real roda o próprio código (LLE).
-  Feito P2 (exc2, feat/exc2): data abort de acesso a página que nenhum bloco mapeia, entregue à cadeia do SceExcpmgr
-  só quando há handler de DABT registrado (o kubridge registra no module_start; sem handler de usuário ele passa ao
-  próximo): modo abort, LR = instrução + 8, SPSR com o estado IT, DFAR = endereço, DFSR = falha de tradução (WnR na
-  escrita), registros como antes da instrução (writeback não aplicado). Abort que nenhum handler pega (cadeia chega ao
-  padrão) é deixado passar: a página lê zeros, como antes; também no meio de um bloco IT (retomado com o IT do CPSR).
-  Mecanismo: um byte por página (tabela abaixo da tabela de páginas sujas, mantida no map/free); interpretador e IL
-  checam no `Mem.*` atrás de `CpuState.AbortGuard`; JIT nativo x64 e ARM64: guard no IR compartilhado
-  (`IrOp.PageMapped` + desvio + saída com o estado do início da instrução) no 1º e no último acesso de cada instrução,
-  só no código traduzido com handler (por sistema, `BlockCache.DataAbortGuards`; ligar descarta o código). Sem handler o
-  código gerado é o mesmo (teste: nenhum guard no IR). `VITASHARP_DATA_ABORT_GUARDS=1/0` força para medir. Testes:
-  `DataAbortDeliveryTests`, `NativeJitTests.*RaisesPreciseDataAborts` (interp/IL/x64/ARM64 no sandbox).
-  Custo com handler (laços `s_perfBlocks`): ARM64 +9..20% nos laços com memória (memcpy LDM/STM +42%, NEON +40%), 0%
-  sem memória; x64 BenchmarkDotNet laço 2 acessos/6 instr +22%. Dead Space (kubridge, headless 60 s): fps igual (60,
-  limitado por vsync), thread mais pesada 1,58 -> 1,98 ms/quadro em código gerado (+25%), CPU do processo +3%.
-  Cobertura ampliada (excp1, feat/excp1, sobre a exc2): `NativeJitTests.*DataAbortsMatchTheInterpreter` compara IL, x64 e ARM64 com o
-  interpretador em 23 formas (palavra/dupla/meia/byte, LDM/STM cruzando para página não mapeada, PUSH/POP, LDREX,
-  VLDR/VLDM/VLD1, condicionais executadas e puladas, Thumb 16/32); `DataAbortDeliveryTests` ganhou handler que conserta
-  a base e reexecuta (SUBS PC, LR, #8), ordem por prioridade e abort em Thumb (LR = instrução + 8, SPSR com T).
-  Corrigido, falta o usuário testar: com "Ativar Plugins do Kernel" e o kubridge, abrir um port que usa
-  kuKernelRegisterExceptionHandler (ou um jogo com kubridge, ex. Dead Space) e conferir que roda igual (fps e tela).
 - [ ] [P2][G] Data aborts com custo zero também com o handler registrado (o kubridge liga os guards em todo jogo com
   "Ativar Plugins do Kernel"): no lugar dos guards, falha do host em página protegida + tabela host-pc → instrução do
   guest com a receita de onde está cada registro do guest naquele ponto (Dolphin: backpatch do acesso para o caminho
@@ -2342,12 +2320,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   vnode (+0x5C), a classe SceVfsFile como SceClass de guest (ksceGUIDReferObjectWithClass com ela) e o +0x28 do
   arquivo dummy (um dado estático do iofilemgr).
   Entrega movida para "Corrigido, falta o usuário testar" (kernel HLE completo, save state com plugins de kernel, vfsMount/pipes, Dead Space com kubridge, 22/11/2026); o resto segue aberto aqui.
-- [ ] [P3][G] Modelo do chip syscon para o SceSysconForDriver (311 exportações, 198 importadas pelos módulos de kernel do
-  FW 3.74). 117 delas montam um pacote (comando de 16 bits, tamanho, dados) e chamam ksceSysconCmdExec/CmdExecAsync; o
-  syscon.skprx decompilado está em `fw374\decomp\os0__kd__syscon.skprx.c` (só estudo). Fazer: um modelo C# do chip (os
-  comandos que os módulos usam e as respostas de um PCH-1000: versão do baryon, hardware info, bateria, RTC, alarmes,
-  estado de energia) atrás de ksceSysconCmdExec, as exportações em cima dele, os callbacks registrados disparando nos
-  eventos que o VitaSharp tem (bateria, alarme, botão de energia). Antes: fonte confiável para os valores de hardware.
+- [ ] [P3][G] Modelo do chip syscon: as respostas de um PCH-1000 aos ~175 comandos que o chip ainda responde pelo
+  padrão (um set guardado como registro e lido de volta pelo par, uma leitura sem registro dá zeros): 0x10, 0x13-0x15,
+  0x100 (controles), 0x380/0x390 (touch), 0x86/0x88 (log), 0x8CE (temperatura) e os outros que a linha `syscon:` do F8
+  lista em "default (not modeled)". Feitos: o chip atrás de ksceSysconCmdExec, as 311 exportações, os callbacks nos
+  eventos, o RTC/alarme e a linha do F8 (ver "Corrigido, falta o usuário testar"). Antes: fonte confiável para os
+  valores de hardware (decomp `fw374\decomp\os0__kd__syscon.skprx.c`, só estudo).
 - [x] (22/11/2026, feito: 9bf24ad5 "ScePervasiveForDriver complete", na main: DsiSetPixelClock, NID_243D0E78, NID_7E813FC5 e NID_E9D95643; `KernelPervasiveSecureTests`) [P3][G] ScePervasiveForDriver (lowio.skprx do FW 3.74, 156 exportações): feitas as páginas de reset, gate,
   base clock e misc em memória de kernel com o layout físico, os getters de página, o UartSetBaudrate e os getters de
   identificação do SoC (palavras da página misc ao ligar de um PCH-1000: revisão 0x80000042, CXD5315GG; as outras
@@ -2710,11 +2688,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Manager, câmera/AR, apps de vídeo/música/browser) e abrir um item por recurso com o caminho (LLE do módulo real +
   HLE do que falta); os grupos que o plano do VitaSDK marcou como "não se aplica" (Mono do PSM, Piglet, ShaccCg)
   entram aqui como recursos a emular, não como ignorados
-- [ ] [P3][G] Modelo PS TV (VTE-1000), o que falta (`docs/notes/hardware-coverage.md`; a 1ª entrega está em
-  "Corrigido, falta o usuário testar"): o tipo de placa no hardware info, o `vs0` do target 2 do pacote (o software
-  de sistema do PS TV), os dispositivos "dummy" (câmera, toque, movimento), light bar, HDMI como monitor que aceita os
-  modos (AVConfig HDMI sem `0x803A0109`), USB host e Ethernet, e os controles do celular no Android. Também cobre os
-  outros modelos (PCH-2000: LCD e cartão interno de 1 GB; PCH-1100: modem 3G ausente = fiel).
+- [ ] [P3][G] Modelo PS TV (VTE-1000), o que falta (`docs/notes/hardware-coverage.md`; a 1ª e a 2ª entregas estão
+  em "Corrigido, falta o usuário testar"): o `vs0` do target 2 do pacote (o software de sistema do PS TV), os
+  dispositivos "dummy" (câmera, toque, movimento), a informação do monitor (EDID, `sceAVConfigHdmiGetMonitorInfo`
+  ainda `0x803A010A`) e o barramento CEC, light bar, USB host e Ethernet, e os controles do celular no Android. Também
+  cobre os outros modelos (PCH-2000: LCD e cartão interno de 1 GB; PCH-1100: modem 3G ausente = fiel).
 - [ ] [P3][G] Wi-Fi ad hoc entre instâncias do emulador, o que falta (`docs/notes/hardware-coverage.md`,
   `docs/notes/online-features.md`; a 1ª parte (grupo e PDP) e a 2ª (PTP) estão em "Corrigido, falta o usuário
   testar"): o Matching sobre o PDP, o modo ad hoc do próprio Vita (`ADHOC_CONN` do diálogo, `sceNetCtlAdhoc*`, sockets
@@ -2740,10 +2718,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   podem ser copiadas é questão jurídica); (2) pedir aos detentores uma licença compatível. Com um deles decidido:
   decodificador (LSP → LPC, excitação adaptativa + MPE, filtro de síntese, pós-filtro se o Vita aplicar) testado com
   quadros sintéticos de saída calculável, depois o codificador (análise LPC, busca MPE) com ida e volta.
-- [ ] [P3][G] Cartão de memória e eMMC como dispositivos de bloco, o que falta (`docs/notes/hardware-coverage.md`; a
-  primeira entrega está em "Corrigido, falta o usuário testar"): os dispositivos do `sdstor` por cima do eMMC com
-  imagem (tabela de partições, caminhos `sdstor0:int-lp-...`), a imagem do cartão de memória no `SceMsif`, e a lista
-  dos chamadores reais que o log mostrar.
+  Feito (01/12/2026, codecs2): cada codec pedido pelo jogo aparece pelo nome no log e no F8 (`context.txt` `codec:`,
+  seção "Codecs" do `report.txt`, os que faltam primeiro; `Media/CodecUsage.cs`). Caminhos para os que faltam: o
+  codificador G.729 pode vir do bcg729 (GPLv3, compatível; ~4 mil linhas do codificador em ponto fixo, sem VAD/DTX
+  na primeira entrega), testado em ida e volta pelo decodificador do FFmpeg; o JPEG dividido passa um bloco de
+  controle de 0x60 bytes ao SceAvcodec, que o manda ao Venezia (RPC 0x1C2, ksceJpegCreateSplitDecoder 0x361238E2
+  grava o índice do decodificador em +0x5C e guarda +0x58); o formato do bloco sai do estudo do `libscejpegarm`.
 - [ ] [P3][G] Porta USB de dispositivo conectada a um host emulado (Content Manager com PC/PS3, armazenamento USB;
   `docs/notes/hardware-coverage.md`): primeira entrega: evento "cabo conectado", `SceUdcd` em `0x20`, a espera de
   estado retorna e um host roteirizado completa um pedido de controle.
@@ -3648,6 +3628,67 @@ adiante.
   dois VitaSharp com "Ad hoc pela rede local" (ou dois no mesmo PC com `--adhoc-peer=127.0.0.1:<porta>`), um jogo com
   multijogador ad hoc que conecta por PTP: um cria a sala, o outro entra, a partida começa e segue sem travar; F8 nos
   dois mostra `adhoc: on` com 1 estação no grupo e os sockets PTP conectados.
+- (01/12/2026, falta testar) [P3][G] **Chip syscon: RTC e alarme no próprio chip, e o estado do chip no F8**
+  (feat/syscon, `KernelSysconChipTests`). Como o FW 3.74 faz (rtc.skprx e syscon.skprx decompilados, só estudo): o
+  SceRtc lê o contador do chip pelo comando 0x11 (meio segundo por unidade: a leitura vezes 500000 us), zera-o pelo
+  0x81 {0} ao acertar o relógio principal e grava o alarme pelo 0x82 {tempo, flag} (só o tempo antes do syscon
+  0x90907; {-1, 0} limpa), lido de volta pelo 0x12. Antes o chip guardava o 0x81/0x82 como registro e respondia 0 ao
+  0x11 e ao 0x12; agora o contador corre no tempo do guest, o alarme volta com a flag e ambos entram no save state.
+  O F8 (context.txt) ganhou a linha `syscon:` com a versão do baryon, status, bateria, contador RTC, alarme e os
+  comandos atendidos pelo modelo e pelo padrão (os que faltam modelar). Testar: numa captura F8 do Sistema, a linha
+  `syscon:` aparece no context.txt com comandos em "modeled" (0x11, 0x90, 0x800...) e a lista dos "default";
+  acertar data e hora no Sistema e conferir que o relógio segue certo depois de suspender e voltar.
+
+- (01/12/2026, falta testar) [P2][G] **Exceções da CPU chegando aos handlers do SceExcpmgr** (kubridge kuKernelRegisterExceptionHandler e outros plugins): estudo de 16/11/2026 (kplug, decompilado os0__kd__excpmgr.skprx.c): no firmware o vetor de abort entra na cadeia em modo abort (lr_abt = PC+8, spsr_abt = CPSR), registro {next, reservado, código em +8} (o vetor entra em head+8; as duas primeiras palavras têm de ser 0; a cadeia termina no handler padrão do firmware); o handler do kubridge é assembly de modo abort (SRS/push, MRC p15 DFAR/DFSR, RFE). Falta na CPU emulada: modos de exceção (CPS/SRS/RFE hoje NOP; sem SPSR nem registros banqueados abt/und/svc; MRS/MSR SPSR; subs/movs pc,lr; ldm ^; MRC DFAR/DFSR/IFAR/IFSR). Plano: P1 modos na CpuState nos dois backends (0 custo sem exceção, medir fps); P2 handler de falha do host convertendo acesso a página não mapeada em data abort do guest (só no JIT nativo; hoje a página é commitada e o guest lê zeros — mudar só quando houver handler registrado); P3 caminho do usuário do kubridge (registro + retorno por RFE). Testes sintéticos no formato do firmware em cada parte.
+  Feito (exc1, feat/exc1): P1 modos de exceção na CPU (`Cpu/ExceptionModes.cs`, `A32.Privileged.cs`): R13/R14 banqueados por modo (e R8-R12 do FIQ), SPSR por modo, CPS/SRS/RFE (ARM e Thumb-2, CPS de 16 bits), MRS/MSR do SPSR e do byte de controle, SUBS PC, LR / MOVS PC, LR e LDM ^ com PC como retorno de exceção, LDM/STM ^ dos registros de usuário, MRC/MCR p15 DFSR/DFAR/IFSR/IFAR/ADFSR/AIFSR; nos três backends (o nativo chama o interpretador para as novas instruções; MRC/MCR das falhas inline). Em modo usuário cada codificação faz o que fazia antes. Entrega: instrução indefinida e prefetch abort (salto para endereço não mapeado) entram na cadeia do SceExcpmgr quando há handler registrado (`GuestThread.Exceptions.cs`), com pilhas de abort/undef por thread; a cadeia termina num handler padrão (UDF em memória do kernel) que devolve a falha ao relatório de sempre. Registro do SceExcpmgr como o FW 3.74 (checagens de ponteiro/palavras/tipo/prioridade < 8, ordem por prioridade). P3: o protocolo do kubridge (contexto salvo na pilha do usuário, RFE para o handler de usuário, retorno por UDF + RFE) coberto por teste sintético; o kubridge real roda o próprio código (LLE).
+  Feito P2 (exc2, feat/exc2): data abort de acesso a página que nenhum bloco mapeia, entregue à cadeia do SceExcpmgr
+  só quando há handler de DABT registrado (o kubridge registra no module_start; sem handler de usuário ele passa ao
+  próximo): modo abort, LR = instrução + 8, SPSR com o estado IT, DFAR = endereço, DFSR = falha de tradução (WnR na
+  escrita), registros como antes da instrução (writeback não aplicado). Abort que nenhum handler pega (cadeia chega ao
+  padrão) é deixado passar: a página lê zeros, como antes; também no meio de um bloco IT (retomado com o IT do CPSR).
+  Mecanismo: um byte por página (tabela abaixo da tabela de páginas sujas, mantida no map/free); interpretador e IL
+  checam no `Mem.*` atrás de `CpuState.AbortGuard`; JIT nativo x64 e ARM64: guard no IR compartilhado
+  (`IrOp.PageMapped` + desvio + saída com o estado do início da instrução) no 1º e no último acesso de cada instrução,
+  só no código traduzido com handler (por sistema, `BlockCache.DataAbortGuards`; ligar descarta o código). Sem handler o
+  código gerado é o mesmo (teste: nenhum guard no IR). `VITASHARP_DATA_ABORT_GUARDS=1/0` força para medir. Testes:
+  `DataAbortDeliveryTests`, `NativeJitTests.*RaisesPreciseDataAborts` (interp/IL/x64/ARM64 no sandbox).
+  Custo com handler (laços `s_perfBlocks`): ARM64 +9..20% nos laços com memória (memcpy LDM/STM +42%, NEON +40%), 0%
+  sem memória; x64 BenchmarkDotNet laço 2 acessos/6 instr +22%. Dead Space (kubridge, headless 60 s): fps igual (60,
+  limitado por vsync), thread mais pesada 1,58 -> 1,98 ms/quadro em código gerado (+25%), CPU do processo +3%.
+  Cobertura ampliada (excp1, feat/excp1, sobre a exc2): `NativeJitTests.*DataAbortsMatchTheInterpreter` compara IL, x64 e ARM64 com o
+  interpretador em 23 formas (palavra/dupla/meia/byte, LDM/STM cruzando para página não mapeada, PUSH/POP, LDREX,
+  VLDR/VLDM/VLD1, condicionais executadas e puladas, Thumb 16/32); `DataAbortDeliveryTests` ganhou handler que conserta
+  a base e reexecuta (SUBS PC, LR, #8), ordem por prioridade e abort em Thumb (LR = instrução + 8, SPSR com T).
+  Feito (excpmgr, feat/excpmgr): registro no F8 e no log de cada exceção entregue a um handler do guest
+  (`Kernel/CpuExceptionLedger.cs`, um por sistema): tipo (instrução indefinida, prefetch abort, data abort), PC e
+  estado (ARM/Thumb), thread, endereço da falha (DFAR/IFAR), handler em que o vetor entrou (módulo+deslocamento) e o
+  resultado: o handler retornou (RFE, SUBS PC, LR, MOVS PC, LR, LDM ^ com PC ou o retorno do excpmgr NID_3E55B5C3) para
+  tal PC e modo, ou nenhum handler pegou (cadeia no handler padrão: falha relatada; data abort deixado passar, lendo
+  zeros). F8: no `context.txt` a linha `CPU exceptions delivered to guest handlers:` (contagem por tipo e resultado) e
+  as últimas 64 (`cpu-exception #N ...`); log: `[cpu-exception]` por entrega e por resultado (as 64 primeiras, depois
+  uma a cada 1024). Testes: `CpuExceptionLedgerTests` (indefinida e data abort pegas, nos backends interp/IL/nativo;
+  data abort deixado passar; indefinida relatada; ida e volta do protocolo do kubridge = 2 registros no contexto do F8).
+  O que testar: com "Ativar Plugins do Kernel" e o kubridge, abrir um port que usa kuKernelRegisterExceptionHandler (ou
+  um jogo com kubridge, ex. Dead Space) e conferir que roda igual (fps e tela); num F8, o `context.txt` tem a linha
+  `CPU exceptions delivered to guest handlers:` e, se houve exceção, as linhas `cpu-exception #N` com o resultado.
+- (01/12/2026, falta testar) [P3][G] **Cartão de memória e eMMC como dispositivos de bloco: o `sdstor0:` e a imagem
+  do cartão** (feat/blockdev2; `Host/SdstorDevices.cs`, `IoFileMgr.BlockDevices.cs`,
+  `SystemServicesVsh.MsifKernel.cs`). No 3.74 o `sdstor.skprx` registra o dispositivo `sdstor0:` (sistema de arquivos
+  `sdstor_dev_fs`) com nomes `<dispositivo>-<lp|pp>-<act|ina|ign>-<partição>` (int, ext, gcd, mcd, uma, usd, xmc;
+  unused, idstor, sloader, os, vsh, vshdata, vtrm, user, userext, gamero, gamerw, updater, sysdata, mediaid, pidata
+  na ordem dos códigos, e entire), e as partições vêm do bloco mestre SCE no setor 0 ("Sony Computer Entertainment
+  Inc.", 16 entradas de 17 bytes em 0x50, 0xAA55). Agora, com `VITASHARP_EMMC_IMAGE` (int) ou o novo
+  `VITASHARP_MEMCARD_IMAGE` (xmc/mcd), cada partição abre como um arquivo lido, gravado, posicionado, com
+  `sceIoPread/Pwrite`, cópia ativa (`act`), inativa (`ina`) ou qualquer (`ign`), e `entire` o dispositivo inteiro;
+  sem imagem ou sem a partição, ENOENT (como antes). O `ksceMsifRead/Write/EraseSector` usa a imagem do cartão
+  (antes falhavam sempre com 0x803D0000) e a capacidade do `ksceMsifGetMediaInfo` é a dela. O `context.txt` da
+  captura F8 lista os dispositivos de bloco (setores, MiB, partições com código, tipo, início e tamanho; nunca o
+  caminho). Testes: `SdstorBlockDeviceTests` (6 casos; os de abertura, cartão e F8 falham sem a mudança). Fica de
+  fora: cartão de jogo e armazenamento USB (sem imagem). Testar: com uma imagem crua do eMMC em
+  `VITASHARP_EMMC_IMAGE` (e/ou do cartão em `VITASHARP_MEMCARD_IMAGE`), ligar o Sistema do Vita, abrir um homebrew que
+  lê partições cruas (ex.: um dumper de os0/vs0) ou formatar o cartão pelos Ajustes, conferir que funciona, e mandar
+  o `last.log` com as linhas `[sectors]` (a lista dos chamadores reais) e a captura F8 (seção dos dispositivos de
+  bloco).
 - (01/12/2026, falta testar) [P3][G] **Temas do Vita: instalação e uso pelo shell real** (feat/themes). Como o FW 3.74
   faz (shell.self + SceAppMgr): o `.pkg` de tema (content type 0x1F) fica em `ux0:theme/<content id>` com a licença em
   `ux0:license/theme/<content id>.rif`; o shell guarda o tema aplicado em `/CONFIG/THEME/current_theme` (e o fundo em
@@ -3677,6 +3718,29 @@ adiante.
   evento, 0 BSSIDs) e `LocationFirmwarePathTests` (linha do F8). O que testar: com Localização ligada, abrir o Near
   (NPXS10000) e ver se ele mostra a posição do host; no log, "Location: the firmware's Wi-Fi positioning request
   answered" com o pedido trazendo pontos de acesso; uma captura F8 com "Wi-Fi scan: 3 synthetic networks".
+- (01/12/2026, falta testar) [P2][M] Falha intermitente 0xC0000005 na thread da GPU (`VulkanRenderer.UniformSet`,
+  durante a suíte) e dentro do coreclr (Dead Space) (fix/c0000005; item de "Bugs em aberto"). Causa achada no código:
+  os blocos de uniforms dos draws ficam em pedaços do `UniformArena` que são memória mapeada do Vulkan do renderer
+  (`IUniformHeap`); o `UniformArena.Detach` (fim do renderer: troca de backend no load de estado, resolução interna,
+  MSAA, LoadExec, `Dispose`) copiava o pedaço para memória gerenciada e o renderer liberava a memória logo depois,
+  sem esperar quem já tinha tomado o `Span` dela: a thread do guest escrevendo os uniforms de um draw
+  (`Gxm.SubmitDraw`), a cópia tardia de uniforms do worker da GPU e, na suíte (testes de Vulkan em paralelo e um
+  arena por processo), o worker de outro renderer copiando para o seu anel os uniforms de um pedaço do renderer que
+  terminava (`DrawUniformInfos`, logo antes do `UniformSet`). A escrita ia para memória liberada (AV no memmove do
+  coreclr) ou se perdia. Agora todo `Span` de pedaço é tomado e usado dentro de `UniformArena.Access()` (escopo por
+  thread, aninhável, uma troca atômica numa palavra da própria thread no escopo de fora) e o `Detach` marca o
+  pedido, espera todos os escopos abertos saírem e só então move os pedaços; um escopo que começa durante o
+  `Detach` espera ele terminar e já vê a memória gerenciada; `Detach` dentro de um escopo é recusado. Locais
+  cobertos: `Gxm.SubmitDraw`, a cópia tardia e o hash da checagem do `GpuQueue`, o draw do renderer e seus traces,
+  a gravação e a leitura do GPU dump e o `replay-gpu`. Os caminhos anteriores do mesmo tipo (worker sob o
+  `Dispose`, `FenceRetireWatcher`, fim da sessão, `Prefetch`) já estavam corrigidos (`GpuQueueDetachTests`,
+  `FenceRetireWatcherTests`, `GpuSessionEndTests`, `RendererPrefetchDisposeTests`); uma queda nova sai com
+  registradores, pilha e bloco pelo log de crash nativo, também no testhost (`TestHostCrashLog`). Testes:
+  `UniformArenaHeapTests` (o `Detach` espera a thread que escreve no pedaço e a escrita não se perde; escopo que
+  começa durante o `Detach` vê o pedaço movido; escopos aninhados e `Rent` dentro de um escopo não esperam o
+  `Detach`; `Detach` dentro de um escopo é recusado). Testar: carregar um save state, trocar a resolução interna e
+  sair de um jogo várias vezes no meio do gameplay (Dead Space): nenhum fechamento com 0xC0000005; no CI/suíte, a
+  queda intermitente não volta.
 - (01/12/2026, falta testar) [P3][G] **Localização pelo caminho do firmware: o serviço de posição Wi-Fi responde com a
   fonte do host** (fix/gpsfw). Num Vita Wi-Fi o `liblocation_provider.suprx` do shell (FW 3.74, sem GPS) pergunta a
   posição ao serviço Skyhook WPS (`https://api.skyhookwireless.com/wps2/location`, XML `LocationRQ`/`LocationRS`,
@@ -4970,6 +5034,19 @@ adiante.
   conectados e um jogo com multijogador local (ou que vibra): cada controle move um jogador e a vibração chega.
   Falta (item "Modelo PS TV" em "Firmware e sistema"): o `vs0` do PS TV, HDMI, USB host, barra de luz, os
   dispositivos dummy, o tipo de placa na informação de hardware e os controles no Android.
+- [ ] (01/12/2026, falta testar) [P3][G] Modelo PS TV, 2ª entrega (feat/pstv2; `docs/notes/hardware-coverage.md`): no
+  3.74 o SceAVConfig testa o IsDolce em toda chamada HDMI e no volume master (depois da checagem do chamador e do
+  ponteiro NULL, `0x803A0102`), e o PS TV tem a placa 0x70 no hardware info. Feito: placa 0x70 no KBL, no
+  `ksceSysconGetHardwareInfo` e na ponte (`_vshSysconGetHardwareInfo`); no PS TV o HDMI é um monitor que aceita todo
+  modo da tabela (`ksceHdmiSetVideoMode`/`SetAudioMode` = 0), e o SceAVConfig guarda resolução (lista do módulo,
+  senão `0x803A0101`), faixa RGB 0..2, escala da saída (0,8..1,2 nos dois planos da cabeça 1; leitura pelo registro
+  `hdmi_out_scaling_ratio`, padrão 0,9), volume master 0..30 (gravado em `/CONFIG/SOUND/master_volume`),
+  escurecimento automático (timer de ociosidade 1 do ScePower) e repassa o CEC ao SceHdmi. Revalidação: no portátil
+  o `sceAVConfigSetDisplayColorSpaceMode` respondia `0x803A0109`, mas no 3.74 é o PS TV que recusa; agora ajusta o
+  espaço de cor do painel (e o do SceCompat). A captura F8 (`context.txt`) tem a linha `model:` com o modelo e o que
+  muda nele. Testes: `PsTvModelTests`. Testar: Configurações > Emulação > Modelo = PlayStation TV, no Sistema do Vita
+  abrir Configurações > Som e Exibição (resolução HDMI, faixa RGB, ajuste da área de exibição, volume): os ajustes
+  ficam e voltam depois de reiniciar; o F8 mostra "model: PS TV (VTE-1000)". Falta: ver o item "Modelo PS TV".
 
 - [ ] (29/11/2026, falta testar) [P3][M] Matriz NED do magnetômetro como o driver_us 3.74 (fix/magnet1;
   `docs/notes/hardware-coverage.md`): o driver monta a referência do mundo (FUN_8100b380, TRIAD) a cada leitura do
@@ -6254,46 +6331,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   das versões anteriores vai uma vez para `ur0:kernel_plugins` (cada item que ainda não está lá; a pasta antiga vazia é
   apagada), e os `.skprx` continuam em `ur0:tai`. Testes: `KernelPluginOptionTests.TheFolderIsUr0KernelPlugins`,
   `TheFolderOfEarlierVersionsMovesIntoUr0`, `AnOldEntryNeverOverwritesTheNewFolder` (falham sem a mudança).
-- [ ] [P2][M] Falha intermitente 0xC0000005 (vista 2 vezes, 15/11/2026: uma em `VulkanRenderer.UniformSet`, na thread da
-  GPU, durante a suíte; uma dentro do coreclr no Dead Space). Não reproduziu (bugA2, timebox): 4 corridas das classes
-  Renderer/Vulkan/RetireWake/UniformSet (30 testes cada, SwiftShader, com a máquina carregada), 0 falhas. Pistas para
-  quem pegar: dentro do `UniformSet` o único código nativo é o `vkUpdateDescriptorSets` sobre um set recém-alocado,
-  com handles de buffer que vêm do `DescriptorBufferInfo` do draw. Um AV ali aponta para um buffer/set destruído
-  (o `Dispose` do renderer não para a thread que chama o `Draw`, e um teste que solta o renderer com a thread da
-  GPU ainda desenhando cairia assim) ou para um device compartilhado entre testes. Próximo passo: guardar o log do
-  testhost / `--blame-crash` (curto, apagando o dump) na próxima vez que acontecer e ver qual teste estava rodando.
-  Achado (23/11/2026, crash2): a suíte `Category!=Slow` caiu 2 vezes sem exceção gerenciada, com a máquina
-  sobrecarregada, perto do `PigletHleTests.Draw_TriangleAndTexturedQuad_ReadBack`. Causa confirmada de uma corrida
-  desse tipo: o `GpuQueue.Backend = null` não esperava o worker, que roda `Idle()` no renderer sempre que a fila
-  esvazia (submit, espera de fences); todos os testes de Vulkan fazem `WaitIdle(); Backend = null; renderer.Dispose()`
-  e destruíam o device sob o worker. Corrigido: o setter toma o `_backendLock` (a troca pelo `ReplaceOn` usa
-  `InstallBackend` sem tomar de novo); teste `GpuQueueDetachTests` (falha sem a correção). Falta: pegar um dump de uma
-  queda real para confirmar que era essa a pilha (o laço de Piglet/Renderer sob carga não reproduziu no timebox).
-  Para pegar a pilha (25/11/2026): o log de crash nativo (`Util/NativeCrashLog.cs`) cobre a corrupção de heap
-  (0xC0000374) e o AV em código nativo (0xC0000005, desde fix/endcrash1), só no front-end (o testhost não o instala).
-  Rodar a suíte sob `cdbX64 -o -G` com `sxd av` e `sxd -c2 "kn 60; !clrstack -f; q" av` (SOS do `dotnet-sos`), ou com
-  WER LocalDumps (precisa de administrador), e apagar o dump depois.
-  O `Prefetch` do `Submit` (fora do lock, na thread que envia) já era protegido pelo próprio renderer
-  (`_prefetchActive` + `StopShaderWorkers` no início do `Dispose`); faltava a barreira completa entre gravar o flag
-  e ler a contagem (no ARM64 a saída do lock é só release). Feito, contrato descrito no `IGpuBackend.Prefetch` e
-  coberto por `RendererPrefetchDisposeTests`.
-  Corrigido (24/11/2026, fix/small2): outro caminho nativo que sobrevivia ao `Dispose` era o watcher de fences
-  (`FenceRetireWatcher`, só com `VITASHARP_RETIRE_WAKE=1`/`measure`, ligado nos testes `RetireWake*`): o `Dispose`
-  fazia `Join(1000)` e destruía as fences, e o renderer o device logo depois, mesmo com a thread ainda dentro do
-  `vkWaitForFences` (uma thread sem CPU numa máquina sobrecarregada passa de 1 s). Agora o `Dispose` espera a thread
-  sair, sem prazo; ela confere o pedido de parada depois de cada espera (no máximo 50 ms). Teste:
-  `FenceRetireWatcherTests` (fences falsas com a espera presa; falha sem a correção). O resto continua: guardar o log
-  do testhost na próxima queda para ver a pilha.
-  Corrigido (25/11/2026, fix/endcrash1): mais um caminho do mesmo tipo, no fim da sessão. O `Emulator.Dispose` fazia
-  `Gpu.Dispose()` (para o worker com `Join(2000)`) e `Gpu.Backend?.Dispose()` sem o `_backendLock`: com SwiftShader numa
-  máquina carregada, um present ainda esperando a fence do quadro anterior passa de 2 s, e o `Dispose` do renderer
-  destruía os command pools debaixo dele (pilha no re-run do `SessionCaptureRerunTests`, 1 em 50: `Fatal error.
-  0xC0000005` em `Vk.ResetCommandPool` <- `BeginFrameIfNeeded` <- `Present` <- `GpuQueue.Run`, depois de "Run
-  finished"). Agora o fim usa `GpuQueue.Shutdown()`: para o worker, loga se ele ainda está num comando e descarta o
-  backend só com o lock (o worker fora dele), tirando-o da fila no mesmo passo; um worker que nunca sai (driver preso)
-  deixa o backend sem `Dispose` e uma linha de erro. Teste: `GpuSessionEndTests` (worker preso no Execute e no Idle;
-  falha sem a correção). O log de crash nativo passou a cobrir também o AV em código nativo (0xC0000005), com o
-  `VITASHARP_DEBUG_NATIVE_CRASH=access` e `NativeCrashLogTests`.
 - [x] Minecraft (PCSE00491) no Android fica mais lento com o tempo: duplicado (15/11/2026), junto no item "Minecraft
   (PCSE00491) fica lento jogando no celular" da seção Android. Nota que só estava aqui: no desktop o UC passou 18 s em
   sceAvcdecDeleteDecoder na tela de título com o main num PC só (f1567), a conferir

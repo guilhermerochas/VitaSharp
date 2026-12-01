@@ -38,7 +38,7 @@ public sealed partial class SysconKernel
     SysconChip Chip => Emu.Vita.Syscon;
 
     /// <summary>The hardware info word of the boot parameters (SceSysroot), which the module reads at start.</summary>
-    static uint BootHardwareInfo => ConsoleIdentity.HardwareInfo;
+    uint BootHardwareInfo => ConsoleIdentity.HardwareInfoOf(Emu.Options.Model);
 
     SystemServicesVsh Services => Emu.Hle.Modules.OfType<SystemServicesVsh>().First();
 

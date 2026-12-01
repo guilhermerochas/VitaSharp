@@ -168,8 +168,11 @@ static class ReplayGpu
                         draws++;
                         vub += d.VertexUniformsLength;
                         fub += d.FragmentUniformsLength;
-                        uniq.Add(System.IO.Hashing.XxHash3.HashToUInt64(d.VertexUniformSpan));
-                        uniqF.Add(System.IO.Hashing.XxHash3.HashToUInt64(d.FragmentUniformSpan));
+                        using (UniformArena.Access())
+                        {
+                            uniq.Add(System.IO.Hashing.XxHash3.HashToUInt64(d.VertexUniformSpan));
+                            uniqF.Add(System.IO.Hashing.XxHash3.HashToUInt64(d.FragmentUniformSpan));
+                        }
                     }
                     if (r.Kind == GpuDumpRecord.Present)
                     {

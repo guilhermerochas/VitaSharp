@@ -77,6 +77,10 @@ public sealed partial class SystemServicesVsh
     [SnapshotMissing]
     uint _hdmiControllerSetting;
 
+    /// <summary>A monitor is on the HDMI port: the PS TV model's output is the host window, a monitor that accepts
+    /// every video and audio mode of the module's table. The handheld has no transmitter.</summary>
+    bool HdmiMonitorPresent => Emu.Options.Model == ConsoleModel.PsTv;
+
     /// <summary>The callbacks, the video mode code and the plain settings, for the tests.</summary>
     internal (uint[] Callbacks, ushort VideoMode, uint Output, uint Display, uint Mode, uint Controller) HdmiKernelValues =>
         (_hdmiCallbacks, _hdmiVideoMode, _hdmiOutputSetting, _hdmiDisplaySetting, _hdmiMode, _hdmiControllerSetting);
@@ -96,7 +100,8 @@ public sealed partial class SystemServicesVsh
     }
 
     /// <summary>ksceHdmiSetVideoMode(const u16 *mode): NULL 0x80370004; the code is kept (one outside the table as no
-    /// mode) and sent to the chip, which does not take it (0x80370004).</summary>
+    /// mode) and sent to the chip: on the handheld nothing takes it (0x80370004); on the PS TV model the monitor
+    /// accepts every mode of the table (0).</summary>
     [Hle(Nid = 0x5A212BB3, Library = "SceHdmiForDriver", Default = true)]
     int ksceHdmiSetVideoMode(uint mode)
     {
@@ -106,8 +111,9 @@ public sealed partial class SystemServicesVsh
         }
 
         ushort code = GuestMemory.Read<ushort>(mode);
-        _hdmiVideoMode = HdmiVideoModeCodes.IndexOf(code) >= 0 ? code : (ushort)0;
-        return HDMI_ERR_VIDEO_MODE;
+        bool known = HdmiVideoModeCodes.IndexOf(code) >= 0;
+        _hdmiVideoMode = known ? code : (ushort)0;
+        return known && HdmiMonitorPresent ? 0 : HDMI_ERR_VIDEO_MODE;
     }
 
     /// <summary>ksceHdmiSetAvMute(int on): a chip setting; the chip does not take it (0x8037000B).</summary>
@@ -125,7 +131,8 @@ public sealed partial class SystemServicesVsh
     }
 
     /// <summary>ksceHdmiSetAudioMode(const u16 *mode): no video mode 0x80370006; a bad source (word 0 not 0 or 1)
-    /// 0x80370001; else the chip does not take it (2, the module's raw chip failure).</summary>
+    /// 0x80370001; else the chip does not take it (2, the module's raw chip failure), or, on the PS TV model, the
+    /// monitor takes it (0).</summary>
     [Hle(Nid = 0x854EEB78, Library = "SceHdmiForDriver", Default = true)]
     int ksceHdmiSetAudioMode(uint mode)
     {
@@ -139,7 +146,7 @@ public sealed partial class SystemServicesVsh
             return HDMI_ERR_INVALID_ARGUMENT;
         }
 
-        return 2;
+        return HdmiMonitorPresent ? 0 : 2;
     }
 
     /// <summary>ksceHdmiSetBlankScreen(int on): a chip setting; the chip does not take it (0x8037000B).</summary>
@@ -256,14 +263,14 @@ public sealed partial class SystemServicesVsh
 
     /// <summary>ksceHdmiCecEnable(): not a PS TV (0x8037000E).</summary>
     [Hle(Nid = 0xFA30ACFC, Library = "SceHdmiForDriver")]
-    int ksceHdmiCecEnable()
+    internal int ksceHdmiCecEnable()
     {
         return HDMI_ERR_CEC_UNSUPPORTED;
     }
 
     /// <summary>ksceHdmiCecDisable(): not a PS TV (0x8037000E).</summary>
     [Hle(Nid = 0x291F000B, Library = "SceHdmiForDriver")]
-    int ksceHdmiCecDisable()
+    internal int ksceHdmiCecDisable()
     {
         return HDMI_ERR_CEC_UNSUPPORTED;
     }
@@ -286,7 +293,7 @@ public sealed partial class SystemServicesVsh
     /// <summary>ksceHdmiCecOneTouchPlay(int kind): kind 1 and 2 need CEC running (0x8037000F); kind 0 is 0 more than
     /// 8 s after the CEC was last active, else 0x8037000F; other kinds 0x80370001.</summary>
     [Hle(Nid = 0x4C31F5E8, Library = "SceHdmiForDriver")]
-    int ksceHdmiCecOneTouchPlay(uint kind)
+    internal int ksceHdmiCecOneTouchPlay(uint kind)
     {
         if (kind == 0)
         {
@@ -317,7 +324,7 @@ public sealed partial class SystemServicesVsh
     /// <summary>ksceHdmiCecGetStats(uint *stats): NULL or a first word above 0x20 0x80370001; else the eight words of
     /// the statistics block; 0.</summary>
     [Hle(Nid = 0x93AA48AC, Library = "SceHdmiForDriver")]
-    int ksceHdmiCecGetStats(uint stats)
+    internal int ksceHdmiCecGetStats(uint stats)
     {
         if (stats == 0 || GuestMemory.R32(stats) > 0x20)
         {
@@ -334,7 +341,7 @@ public sealed partial class SystemServicesVsh
 
     /// <summary>ksceHdmiCecResetStats(): the statistics block: size 0x20, counters 0, the reset time; 0.</summary>
     [Hle(Nid = 0x47B753EB, Library = "SceHdmiForDriver")]
-    int ksceHdmiCecResetStats()
+    internal int ksceHdmiCecResetStats()
     {
         Array.Clear(_hdmiCecStats);
         _hdmiCecStats[0] = 0x20;

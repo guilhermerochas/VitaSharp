@@ -366,6 +366,9 @@ public sealed partial class VitaSystem
 
     /// <summary>A kernel module registered a data abort handler (<see cref="GuestThread.ArmDataAborts"/>): every process,
     /// also the ones started later, checks its guest accesses (<see cref="BlockCache.DataAbortGuards"/>).</summary>
+    /// <summary>The CPU exceptions delivered to guest exception handlers and their outcomes (F8 capture, log).</summary>
+    public CpuExceptionLedger CpuExceptions { get; } = new();
+
     internal bool DataAbortHandlerRegistered { get; set; } = Environment.GetEnvironmentVariable(EnvVars.DataAbortGuards) == "1";
 
     /// <summary><see cref="EnvVars.DataAbortGuards"/>=0 (measurement): the guards are never switched on.</summary>

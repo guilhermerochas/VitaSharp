@@ -29,6 +29,7 @@ public sealed unsafe partial class GuestThread
     private string? _deliveredFault;
     private uint _deliveredFaultPc;
     private uint _deliveredKind;
+    private long _deliveredSequence; // the exception's record in the system's CpuExceptionLedger (0: none)
     private ProcessmgrKernel? _exceptionManager; // the one whose chain the thread entered
 
     /// <summary>CPSR.M of the thread's CPU (diagnostics and tests).</summary>
@@ -128,9 +129,26 @@ public sealed unsafe partial class GuestThread
         _deliveredFault = message;
         _deliveredFaultPc = faultPc;
         _deliveredKind = kind;
+        uint faultAddress = kind == ExceptionDataAbort ? s->AbortAddr : faultPc;
+        bool thumb = s->Thumb != 0;
         s->Exit = ExitReason.None;
         ExceptionModes.EnterException(s, mode, link, vector);
+        Emulator handlerProcess = _emu.Vita.KernelProcess ?? _emu;
+        _deliveredSequence = _emu.Vita.CpuExceptions.Deliver(kind, Name, faultPc, faultAddress, thumb, vector, handlerProcess.Kernel.Symbolize(vector));
         return true;
+    }
+
+    /// <summary>A handler returned from the exception delivered to the thread (<see cref="ExceptionModes.ExceptionReturned"/>):
+    /// the ledger records where to and in which mode.</summary>
+    internal void ExceptionReturned(CpuState* s)
+    {
+        if (_deliveredSequence == 0 || _emu == null)
+        {
+            return;
+        }
+
+        _emu.Vita.CpuExceptions.Resolve(_deliveredSequence, CpuExceptionLedger.Outcome.Returned, s->R[15], s->Mode);
+        _deliveredSequence = 0;
     }
 
     /// <summary>
@@ -151,6 +169,9 @@ public sealed unsafe partial class GuestThread
         s->R[15] = _deliveredFaultPc;
         message = $"{_deliveredFault} (no exception handler took it)";
         _deliveredFault = null;
+        CpuExceptionLedger.Outcome outcome = kind == ExceptionDataAbort ? CpuExceptionLedger.Outcome.LetThrough : CpuExceptionLedger.Outcome.Reported;
+        _emu?.Vita.CpuExceptions.Resolve(_deliveredSequence, outcome, _deliveredFaultPc, s->Mode);
+        _deliveredSequence = 0;
         return true;
     }
 
@@ -164,18 +185,12 @@ public sealed unsafe partial class GuestThread
         s->Exit = ExitReason.None;
         bool write = (s->AbortStatus & DataAborts.WriteNotRead) != 0;
         string message = $"Data abort: {(write ? "write to" : "read of")} unmapped address 0x{s->AbortAddr:X8} at 0x{s->SvcPc:X8}";
-        uint pc = s->SvcPc, address = s->AbortAddr;
-        if (!TryDeliverException(s, ExceptionDataAbort, pc, message))
+        // a delivered one is logged by the system's CpuExceptionLedger
+        if (!TryDeliverException(s, ExceptionDataAbort, s->SvcPc, message))
         {
             LetDataAbortThrough(s);
         }
-        else if (Interlocked.Increment(ref s_dataAbortsDelivered) <= 8)
-        {
-            Log.Info($"Data abort at 0x{pc:X8} on unmapped address 0x{address:X8}{GuestMemory.DescribeUnmapped(address)}: entering the data abort handlers");
-        }
     }
-
-    private static int s_dataAbortsDelivered;
 
     /// <summary>
     /// A data abort no handler took: the page of the faulting address is let through (<see cref="GuestMemory.TolerateFault"/>)
