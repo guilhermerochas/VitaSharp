@@ -1011,16 +1011,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     resolução do log); publish NativeAOT win-x64: os mesmos avisos antes e depois, todos de terceiros
     (IL3000/IL3002/IL2104 do Silk.NET, NU1903), 0 IL2026/IL3050; exe 197 KB menor (75.169.792 → 74.972.672 bytes).
     Linhas "Vulkan 1.x features missing" iguais no build de dev e no pacote AOT
-- [ ] [P3][P] Piglet (GLES2 sobre GXM): ~1,46 KB por draw continuam alocados fora do Piglet, no caminho GXM que ele
-  chama a cada draw (`sceGxmShaderPatcherCreateVertexProgram`/`CreateFragmentProgram`, `sceGxmDraw`, envio à GPU);
-  medido com `glDrawArrays`/`glDrawElements`/line strip num programa compilado pelo libshacccg, 200 quadros de 4
-  draws: 1.168.384 B. Achar o site com sondas (`.claude/knowledge-desktop/09` §0) e zerar, com teste de 0 bytes
-  `[PigletCompilerFact]`
-- [ ] [P3][P] `Log.WarnOnce`/`Log.InfoOnce` com chave concatenada (`"prefixo" + x`, ~40 chamadores, ex.
-  `Clib.Overflow`, `MediaPlayer` "avpix", `FFmpegVideoDecoder` "viddec-pix", `Audiodec` "audiodec-noffmpeg") montam a
-  chave e a mensagem a cada chamada, mesmo com a chave já vista: trocar por chave interpolada (`$"prefixo{x}"`, que
-  passa pelo `OnceKeyHandler` sem alocar) e dar ao `InfoOnce` a sobrecarga com handler; teste de 0 bytes com a chave
-  repetida
 - [x] Instalação de `.pkg` + `work.bin` muito lenta no build Native AOT do desktop (relato do usuário, 31/10/2026).
   Medido com o WRC 4 (1,5 GB, 195 arquivos PFS): o AOT não tinha caminho lento próprio (CPU 2,7-3,8 s no AOT, 4,7 s
   no JIT); o tempo era E/S. O pacote era extraído ainda cifrado em PFS e cada arquivo era relido e regravado no
