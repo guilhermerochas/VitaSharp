@@ -1,3 +1,5 @@
+using Avalonia.Controls;
+using Avalonia.Threading;
 using VitaSharp.Core.Input;
 using VitaSharp.Core.Localization;
 using VitaSharp.Core.Util;
@@ -82,5 +84,53 @@ public sealed class ControlsScreenTests : IDisposable
         page.SaveControls();
         Assert.Equal(Loc.Get("CsSaveSaved"), panel.SaveStateText);
         Assert.Equal([InputBinding.OfKey("N")], InputProfileStore.Load(config).KeyboardProfile().Get(VitaControl.Circle));
+    }
+
+    /// <summary>
+    /// CI (macOS, a loaded runner): <c>ui-render</c> hung forever on the Controls page. Its live preview polls every 16 ms
+    /// and each tick invalidates the picture; when drawing that frame took longer than 16 ms, the plain DispatcherTimer
+    /// was due again as soon as the frame was done, so <see cref="Dispatcher.RunJobs()"/> never found the queue empty.
+    /// Here every tick queues a 20 ms "frame" (a render-priority job): one drain of the dispatcher must still end, with
+    /// the poll re-armed for later. The cut-off is a tick count, not a time limit.
+    /// </summary>
+    [Fact]
+    public void TheLivePreviewLetsTheDispatcherDrainWhenAFrameIsSlowerThanItsPoll()
+    {
+        string data = PrepareData();
+        using var pads = new SdlGamepads(null);
+        var panel = new ControllerSettingsPanel(data, pads);
+        const int LivelockTicks = 50;
+        int ticks = 0;
+        panel.TickedForTests = () =>
+        {
+            ticks++;
+            if (ticks >= LivelockTicks)
+            {
+                // the old timer would tick forever inside one RunJobs: stop it so the test can report the failure
+                throw new InvalidOperationException("live preview livelock");
+            }
+
+            Dispatcher.UIThread.Post(() => Thread.Sleep(20), DispatcherPriority.Render);
+        };
+        var window = new Window { Content = panel, Width = 960, Height = 600 };
+        window.Show();
+        try
+        {
+            for (int drain = 0; drain < 4; drain++)
+            {
+                int before = ticks;
+                // the poll is due (20 ms > 16 ms); a drain promotes due timers after each job it runs, so give it one
+                Thread.Sleep(20);
+                Dispatcher.UIThread.Post(() => { }, DispatcherPriority.Default);
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(ticks - before <= 2, $"drain {drain}: {ticks - before} ticks in one RunJobs (the poll re-armed before its frame was drawn)");
+                Assert.True(ticks - before >= 1, $"drain {drain}: the live preview stopped polling");
+            }
+        }
+        finally
+        {
+            panel.TickedForTests = null;
+            window.Close();
+        }
     }
 }
