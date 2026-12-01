@@ -330,8 +330,8 @@ public sealed partial class SystemMisc : HleModule
         }
         if (HleImplemented.Contains(lib)) Log.Info($"sceSysmoduleLoadModule: {lib} -> HLE");
         else if (HleFallback.Contains(lib)) Log.Info($"sceSysmoduleLoadModule: {lib}.suprx not installed (no firmware) -> HLE");
-        else Log.WarnOnce("sysmodule-" + lib, $"sceSysmoduleLoadModule: {lib}.suprx not found in app0:sce_module or vs0:sys/external " +
-                                              "(install the firmware to provide it); its functions stay unimplemented");
+        else Log.WarnOnce($"sysmodule-{lib}", $"sceSysmoduleLoadModule: {lib}.suprx not found in app0:sce_module or vs0:sys/external " +
+                                              $"(install the firmware to provide it); its functions stay unimplemented");
         return 0;
     }
 
@@ -379,7 +379,7 @@ public sealed partial class SystemMisc : HleModule
     void WarnMissingModule(string path)
     {
         if (path.StartsWith("vs0:", StringComparison.OrdinalIgnoreCase) || path.StartsWith("app0:", StringComparison.OrdinalIgnoreCase)) return;
-        Log.WarnOnce("missing-module:" + path, $"{path} is missing: the program loads a module that is not in the emulator's data folder " +
+        Log.WarnOnce($"missing-module:{path}", $"{path} is missing: the program loads a module that is not in the emulator's data folder " +
             $"({Emu.Vfs.Resolve(path) ?? path}). A module that is not part of the firmware is copied there from your own PS Vita.");
     }
 

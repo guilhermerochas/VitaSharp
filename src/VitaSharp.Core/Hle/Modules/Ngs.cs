@@ -1247,7 +1247,7 @@ public sealed partial class Ngs : HleModule
             }
             catch (Exception e)
             {
-                Log.WarnOnce("at9cfg" + config, $"NGS ATRAC9: bad config 0x{config:X8}: {e.GetBaseException()}");
+                Log.WarnOnce($"at9cfg{config}", $"NGS ATRAC9: bad config 0x{config:X8}: {e.GetBaseException()}");
                 v.Product = Emit(m, g);
                 return true;
             }

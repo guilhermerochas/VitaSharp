@@ -1022,11 +1022,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   medido com `glDrawArrays`/`glDrawElements`/line strip num programa compilado pelo libshacccg, 200 quadros de 4
   draws: 1.168.384 B. Achar o site com sondas (`.claude/knowledge-desktop/09` §0) e zerar, com teste de 0 bytes
   `[PigletCompilerFact]`
-- [ ] [P3][P] `Log.WarnOnce`/`Log.InfoOnce` com chave concatenada (`"prefixo" + x`, ~40 chamadores, ex.
-  `Clib.Overflow`, `MediaPlayer` "avpix", `FFmpegVideoDecoder` "viddec-pix", `Audiodec` "audiodec-noffmpeg") montam a
-  chave e a mensagem a cada chamada, mesmo com a chave já vista: trocar por chave interpolada (`$"prefixo{x}"`, que
-  passa pelo `OnceKeyHandler` sem alocar) e dar ao `InfoOnce` a sobrecarga com handler; teste de 0 bytes com a chave
-  repetida
 - [x] Instalação de `.pkg` + `work.bin` muito lenta no build Native AOT do desktop (relato do usuário, 31/10/2026).
   Medido com o WRC 4 (1,5 GB, 195 arquivos PFS): o AOT não tinha caminho lento próprio (CPU 2,7-3,8 s no AOT, 4,7 s
   no JIT); o tempo era E/S. O pacote era extraído ainda cifrado em PFS e cada arquivo era relido e regravado no
@@ -3878,6 +3873,18 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P3][P] `Log.WarnOnce`/`Log.InfoOnce` sem custo quando a chave já foi vista
+  (perf/logonce): os 39 chamadores de chave concatenada (`"prefixo" + x`: `Clib.Overflow`, `MediaPlayer` "avpix",
+  `FFmpegVideoDecoder` "viddec-pix", `Audiodec` "audiodec-noffmpeg", NIDs do NP/shell/troféus, Sas, Ngs, Jpeg, Vulkan,
+  JIT...) passaram a chave interpolada (`$"prefixo{x}"`, formatada pelo `OnceKeyHandler` num buffer por thread, a
+  mesma chave de antes); o `InfoOnce` ganhou as sobrecargas com handler (`InfoOnceMessageHandler`: com o nível info
+  desligado nada é formatado e a chave não é gasta, como o `InfoOnce(string, string)`), e `WarnOnce`/`InfoOnce` com
+  chave `string` e mensagem interpolada também só formatam a mensagem na primeira vez (vale para os ~200 chamadores de
+  chave fixa, sem mudar o código deles). A primeira chamada loga a mesma linha de antes. Testes em `AllocationTests`
+  (chamada repetida 0 B, primeira linha igual, nível info desligado, `Clib.Overflow` de verdade). O que testar: as
+  mensagens de aviso únicas continuam iguais no log e no F8 (ex.: `sceSysmoduleLoadModule: ... not found`), uma vez
+  por chave, e a linha `PERF allocated` não sobe num jogo que repete um desses avisos (truncamento do `__*_chk`,
+  formato de vídeo).
 - (01/12/2026, falta testar) [P3][M] **Modo celular no PC: as esperas acabam no prazo como o nanosleep do celular.**
   O perfil celular (`--phone-profile`) desligava todo giro (`HostTuning.AvoidBusyWaits`, como no Android), mas no
   Windows o timer de alta resolução acorda ~0,5 ms depois de um prazo curto, então um sceKernelDelayThread(1000) do

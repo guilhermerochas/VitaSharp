@@ -280,7 +280,7 @@ public sealed unsafe partial class VulkanRenderer
         Result result = _vk.CreateGraphicsPipelines(_dev, _vkPipelineCache, 1, in createInfo, null, out Pipeline pipeline);
         if (result != Result.Success)
         {
-            Log.WarnOnce("gpl-" + what, $"[gpu] {what} pipeline library failed: {result}");
+            Log.WarnOnce($"gpl-{what}", $"[gpu] {what} pipeline library failed: {result}");
             return default;
         }
 

@@ -16,7 +16,7 @@ public sealed partial class Ssl
 
     static void EngineUnavailable(string what)
     {
-        Log.InfoOnce("ssl-engine-" + what, $"SceSslInternal: {what}: no libssl TLS engine in the HLE (service unavailable, default)");
+        Log.InfoOnce($"ssl-engine-{what}", $"SceSslInternal: {what}: no libssl TLS engine in the HLE (service unavailable, default)");
     }
 
     /// <summary>NID_A374CD7B / NID_AC1DBE40 (): libssl's TLS client method tables (static, filled on first use with the

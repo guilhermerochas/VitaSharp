@@ -634,7 +634,7 @@ public sealed class UdpAdhocMedium : AdhocMedium
             }
             catch (SocketException e)
             {
-                Log.WarnOnce("adhoc-lan-send" + target, $"ad hoc LAN: cannot send to {target}: {e.SocketErrorCode}");
+                Log.WarnOnce($"adhoc-lan-send{target}", $"ad hoc LAN: cannot send to {target}: {e.SocketErrorCode}");
             }
             catch (ObjectDisposedException)
             {

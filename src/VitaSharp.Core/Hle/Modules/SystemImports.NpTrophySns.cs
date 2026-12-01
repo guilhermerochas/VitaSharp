@@ -65,7 +65,7 @@ public sealed partial class NpTrophy
             return result;
         }
 
-        Log.InfoOnce("trophy-" + nid, $"SceNpTrophy NID_{nid}: system trophy service request accepted (no system-side queue)");
+        Log.InfoOnce($"trophy-{nid}", $"SceNpTrophy NID_{nid}: system trophy service request accepted (no system-side queue)");
         return 0;
     }
 
@@ -224,7 +224,7 @@ public sealed partial class NpSnsFacebook
             return FB_INVALID_ARGUMENT;
         }
 
-        Log.InfoOnce("facebook-" + nid, $"SceNpSnsFacebook NID_{nid}: no Facebook service (no linked account)");
+        Log.InfoOnce($"facebook-{nid}", $"SceNpSnsFacebook NID_{nid}: no Facebook service (no linked account)");
         return PsnAccount.Current.ServerError;
     }
 

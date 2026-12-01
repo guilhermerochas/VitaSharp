@@ -140,7 +140,7 @@ public sealed partial class SystemServicesVsh
 
         if (Array.IndexOf(FwLoaderSecureInnerLayer, path) >= 0)
         {
-            Log.WarnOnce("fwloader-inner:" + path, $"SceSblFwLoader: {path} is decrypted by the secure processor: place the decrypted image dumped from your console at {dumpPath}");
+            Log.WarnOnce($"fwloader-inner:{path}", $"SceSblFwLoader: {path} is decrypted by the secure processor: place the decrypted image dumped from your console at {dumpPath}");
             return KERNEL_ERR_UNSUP;
         }
 

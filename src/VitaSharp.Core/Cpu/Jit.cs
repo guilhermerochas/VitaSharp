@@ -210,7 +210,7 @@ public static unsafe class Jit
         }
         catch (Exception e)
         {
-            Util.Log.WarnOnce("jit-compile-" + e.GetType().Name, $"[JIT] {b} not compiled, interpreted instead: {e.GetType().Name} {e.Message}");
+            Util.Log.WarnOnce($"jit-compile-{e.GetType().Name}", $"[JIT] {b} not compiled, interpreted instead: {e.GetType().Name} {e.Message}");
             b.JitState = 3;
         }
     }

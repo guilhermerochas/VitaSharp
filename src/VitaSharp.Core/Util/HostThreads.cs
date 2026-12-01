@@ -59,7 +59,7 @@ public static class HostThreads
         }
         catch (Exception e)
         {
-            Log.WarnOnce("host-prio-" + role, $"host thread priority for {role} not set: {e.Message}");
+            Log.WarnOnce($"host-prio-{role}", $"host thread priority for {role} not set: {e.Message}");
         }
     }
 

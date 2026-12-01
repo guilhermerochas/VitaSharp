@@ -225,6 +225,44 @@ public ref struct OnceMessageHandler
         _inner = enabled ? new DefaultInterpolatedStringHandler(literalLength, formattedCount) : default;
     }
 
+    /// <summary>A plain string key (constant or already built): the message is still only formatted when it is new.</summary>
+    public OnceMessageHandler(int literalLength, int formattedCount, string key, out bool enabled)
+    {
+        enabled = _enabled = Log.TryAddOnce(key);
+        _inner = enabled ? new DefaultInterpolatedStringHandler(literalLength, formattedCount) : default;
+    }
+
+    public void AppendLiteral(string s) => _inner.AppendLiteral(s);
+    public void AppendFormatted<T>(T value) => _inner.AppendFormatted(value);
+    public void AppendFormatted<T>(T value, string? format) => _inner.AppendFormatted(value, format);
+    public void AppendFormatted<T>(T value, int alignment) => _inner.AppendFormatted(value, alignment);
+    public void AppendFormatted<T>(T value, int alignment, string? format) => _inner.AppendFormatted(value, alignment, format);
+    public void AppendFormatted(ReadOnlySpan<char> value) => _inner.AppendFormatted(value);
+    public void AppendFormatted(string? value) => _inner.AppendFormatted(value);
+    internal string ToStringAndClear() => _inner.ToStringAndClear();
+}
+
+/// <summary>Message of <see cref="Log.InfoOnce(ref OnceKeyHandler, ref InfoOnceMessageHandler)"/>: like
+/// <see cref="OnceMessageHandler"/>, but with info logging off the key is not consumed and nothing is formatted (the
+/// contract of <see cref="Log.InfoOnce(string, string)"/>).</summary>
+[InterpolatedStringHandler]
+public ref struct InfoOnceMessageHandler
+{
+    private DefaultInterpolatedStringHandler _inner;
+    internal readonly bool _enabled;
+
+    public InfoOnceMessageHandler(int literalLength, int formattedCount, scoped ref OnceKeyHandler key, out bool enabled)
+    {
+        enabled = _enabled = Log.Level <= LogLevel.Info && Log.TryAddOnce(key.Text);
+        _inner = enabled ? new DefaultInterpolatedStringHandler(literalLength, formattedCount) : default;
+    }
+
+    public InfoOnceMessageHandler(int literalLength, int formattedCount, string key, out bool enabled)
+    {
+        enabled = _enabled = Log.Level <= LogLevel.Info && Log.TryAddOnce(key);
+        _inner = enabled ? new DefaultInterpolatedStringHandler(literalLength, formattedCount) : default;
+    }
+
     public void AppendLiteral(string s) => _inner.AppendLiteral(s);
     public void AppendFormatted<T>(T value) => _inner.AppendFormatted(value);
     public void AppendFormatted<T>(T value, string? format) => _inner.AppendFormatted(value, format);

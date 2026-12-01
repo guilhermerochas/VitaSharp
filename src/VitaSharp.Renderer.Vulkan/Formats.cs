@@ -26,7 +26,7 @@ public static class Formats
 
     private static TexFormatInfo Unknown(TexBase texBase)
     {
-        VitaSharp.Core.Util.Log.WarnOnce("texfmt" + texBase, $"[gpu] texture base format {texBase} (0x{(uint)texBase:X8}) is not supported: treated as RGBA8");
+        VitaSharp.Core.Util.Log.WarnOnce($"texfmt{texBase}", $"[gpu] texture base format {texBase} (0x{(uint)texBase:X8}) is not supported: treated as RGBA8");
         return new(Format.R8G8B8A8Unorm, 32, 1, 1, 0, TexConvert.None);
     }
 
