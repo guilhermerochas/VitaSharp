@@ -121,6 +121,7 @@ public sealed partial class ThreadMgr : HleModule
         if (t == null) return SceError.UNKNOWN_THREAD_ID;
         if (priority == 0) priority = t.InitPriority;
         t.Priority = ResolvePriority(priority);
+        Scheduler.PriorityChanged(t); // threadmgr reschedules on the change: a runner now below a waiter gives way at once
         return 0;
     }
 

@@ -7,7 +7,7 @@ namespace VitaSharp.Core.Compat;
 /// <summary>
 /// Runs the compat core between sceCompatStart and sceCompatStop on its own kernel guest thread ("SceCompatCore"),
 /// standing for the MIPS core of the SoC running beside the ARM cores: it runs the core in slices of
-/// <see cref="SliceCycles"/>, gives its emulated ARM core away between slices (<see cref="Scheduler.Yield"/>) and
+/// <see cref="SliceCycles"/>, gives its emulated ARM core away between slices (<see cref="Scheduler.YieldToEquals"/>) and
 /// sleeps without one while the core is halted (wait/halt) and no interrupt line changed. No thread exists while no
 /// core is started, so nothing is paid then.
 /// <para>
@@ -218,7 +218,7 @@ public sealed partial class CompatCoreRunner
                     continue;
                 }
 
-                Scheduler.Yield(self);
+                Scheduler.YieldToEquals(self); // a separate hardware core: it never keeps an ARM core from its equals
             }
         }
         catch (Exception failure) when (failure is not GuestThreadExitException)

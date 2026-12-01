@@ -387,6 +387,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `sceKernelChangeThreadPriority` que baixa a própria prioridade também só cede na próxima checagem. (4) O round-robin
   entre iguais com todos os núcleos ocupados (`ShouldYield` cede a uma prioridade igual) não foi conferido no threadmgr:
   se o Vita não fatiar o tempo entre iguais, é divergência. (5) O tempo de guest por chamada HLE e por espera.
+  (3) e (4) fechados (01/12/2026, sched2, test/sched2; em "Corrigido, falta o usuário testar"). Falta: (1), (2) e (5);
+  e a posição na fila de quem muda de prioridade (o threadmgr põe no fim da nova prioridade? não conferido).
 - [x] **Custos do HLE:** a classe de custo de cada função (código de usuário, entrada no kernel, espera) testada como
   contrato, sem depender do nome. Feito: `[Hle(Cost = HleCost...)]` por função e `HleModule.DefaultCost` por
   biblioteca, `CallbackWait = true` nas esperas com callbacks; `HleCostTests` confere as classes, o custo cobrado por
@@ -3486,6 +3488,25 @@ adiante.
   **O que testar:** F8 no Assassin's Creed III Liberation em gameplay: o report.txt deve ter a seção "Transfers into
   surfaces" com a cópia 704x576 sobre a profundidade e "FORCE_LOAD (reads it)". Testes:
   `GxmFlowTests.TransferIntoADepthSurfaceIsListedWithTheNextScenesLoad`, `SurfaceTransferBookkeepingDoesNotAllocate`.
+- (01/12/2026, falta testar) [P3][G] **Escalonador: sem fatia de tempo entre prioridades iguais, preempção na hora**
+  (test/sched2; parte do item "Contratos do escalonador e do ritmo da CPU"). Pelo threadmgr do FW 3.74
+  (`fw374\decomp\os0__kd__threadmgr.skprx.c`): a escolha da próxima thread (0x8100a720) mantém a que roda se a melhor
+  pronta tem prioridade igual ou menor; tornar uma thread pronta (0x810016e4, handler do SGI 0x81009bdc) só pede troca
+  se ela é de prioridade maior que a que roda; nada num timer pede troca (a checagem na saída de interrupção,
+  0xBB56D42F, só olha esse pedido). Ou seja: entre iguais é FIFO sem quantum, e a preempção por uma prioridade maior é
+  imediata (SGI ao núcleo, 0x81009b1c). O VitaSharp dava a vez a uma igual a cada checagem (~0,25 ms de guest) com os 3
+  núcleos ocupados, e só via a de prioridade maior na checagem seguinte: corrigido. Uma prioridade maior entrando na
+  fila (acordada, criada, ou por sceKernelChangeThreadPriority, inclusive a thread que baixa a própria) interrompe na
+  hora a thread de menor prioridade em execução (sai do código do guest no próximo bloco). O núcleo do compat (o MIPS,
+  um núcleo à parte que aqui empresta um núcleo ARM) continua cedendo a iguais entre fatias. A/B:
+  `VITASHARP_SCHED_EQUAL_SLICE=1` volta a vez entre iguais. F8: a linha da thread mostra `preempted=N`. Testes:
+  `SchedulerContractTests.ARunningThreadYieldsOnlyToAHigherPriority`, `ARunningThreadKeepsItsCoreAgainstItsEquals`,
+  `AHigherPriorityInLineInterruptsTheLowestPriorityRunnerAtOnce`, `AChangedPriorityPreemptsTheRunnerItPassesAtOnce`
+  (falham sem a correção), `TheCompatCoreYieldingToItsEqualsGoesBehindThem`. Efeito esperado: menos trocas de
+  núcleo (menos troca de contexto do host) quando há mais threads iguais prontas que núcleos; uma thread de prioridade
+  maior acordada roda até ~0,25 ms de guest antes. **O que testar:** fps e áudio em gameplay (FIFA 13 na arena,
+  Dead Space, Uncharted) iguais ou melhores; se algum jogo travar ou engasgar onde não engasgava, repetir com
+  `VITASHARP_SCHED_EQUAL_SLICE=1` e mandar F8 das duas execuções.
 - (01/12/2026, falta testar) [P3][G] **Contratos do escalonador: preempção ao acordar e mínimo do
   sceKernelDelayThread** (test/sched1; parte do item "Contratos do escalonador e do ritmo da CPU"). Pelo threadmgr do
   FW 3.74 (`fw374\decomp\os0__kd__threadmgr.skprx.c`, a espera comum a todos os exports sceKernelDelayThread*): um
