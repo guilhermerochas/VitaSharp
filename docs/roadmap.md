@@ -2720,11 +2720,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (hoje só PDP), o Matching sobre o PDP, o modo ad hoc do próprio Vita (`ADHOC_CONN` do diálogo, `sceNetCtlAdhoc*`,
   sockets P2P do SceNetPs), o cabeçalho PDP do PSP no ar (conferir numa captura, para falar com um PSP/Vita de verdade),
   o canal WLAN do ScePspemu; só depois servidores de ad hoc da comunidade.
-- [ ] [P3][M] Localização pelo caminho do firmware, o que falta (a resposta do serviço Skyhook está em "Corrigido, falta
-  o usuário testar"): as redes Wi-Fi vistas que o `liblocation_provider.suprx` pede antes de perguntar ao serviço
-  (`scePosNetCtlInetScan`/`GetScanInfo*`, um objeto de serviço do provedor, não os NIDs do SceNetCtl; ver se o cliente
-  WPS manda o `LocationRQ` sem pontos de acesso e, se não mandar, dar uma lista de varredura do Wi-Fi emulado), o
-  pedido de registro (`/registration`, resposta inferida) e a confirmação no Near (NPXS10000) com a posição do host.
 - [ ] [P3][G] Processador de mídia Venezia (núcleos MeP + IVC2) para código MeP que não é do firmware (plugin
   VVNZRunner e o homebrew sobre ele; `docs/notes/hardware-coverage.md`): o `vnzimg.skprx` sai do `self2elf` em claro,
   sem chave. Primeira entrega: interpretador do núcleo MeP-c5 numa thread de guest com programa sintético no teste
@@ -3646,6 +3641,23 @@ adiante.
   instalado e montado; erros; linha do F8), os de montagem falham sem a mudança. O que testar: instalar um tema
   gratuito da loja pelo diálogo de `.pkg`, abrir Configurações -> Tema e fundo, aplicar o tema (tela inicial, tela de
   bloqueio, fundo, música), reiniciar o shell e conferir que continua aplicado; F8 mostra `theme: installed <id>`.
+- (01/12/2026, falta testar) [P3][M] **Localização pelo caminho do firmware: a varredura de redes Wi-Fi do provedor**
+  (fix/gpsscan). No FW 3.74 (decomp, só estudo) o `liblocation_provider.suprx` pede a varredura ao objeto de serviço
+  que o shell lhe passa no module_start (6ª palavra dos 0x18 bytes); esse objeto chama o libnetctl:
+  `NID_AB1462C5(4)` e `NID_6A56FC3A(ssids, 0, NULL)` (início), o evento IPCINT 4 (`SCAN_REQ_FINISHED`) no callback
+  que o provedor registrou com `NID_AC326DB7`, `NID_300E8877(4, &erro)`, `NID_A840C74C(bssids[16], 16)` (quantos
+  BSSIDs) e `NID_1A254169(bssid, info 0x60, NULL, NULL)` por rede (+0x08/+0x50 tick RTC da varredura, +0x10 BSSID,
+  +0x18 SSID, +0x3C tamanho, +0x40 segurança, +0x44 RSSI dBm, +0x48 RSSI %, +0x4C canal); o provedor só monta o
+  `LocationRQ` com os pontos de acesso dessa lista. Com uma fonte de localização o Wi-Fi emulado vê agora uma lista
+  sintética estável (3 redes, BSSIDs administrados localmente `02:56:53:00:00:0x`, nomes inventados; nunca as redes
+  do host), o callback recebe o evento 4 numa thread de callback do HLE e as consultas são respondidas localmente
+  (`Hle/Modules/NetCtl.WifiScan.cs`); sem fonte, tudo segue para o serviço do shell como antes. A forma de um SSID
+  (`NID_BB163832`) varre igual. O registro (`/registration`) continua com a resposta inferida da entrega anterior
+  (`RegistrationRS` vazio = registrado). F8: a linha `location:` do `session.txt` ganhou "Wi-Fi scan: N synthetic
+  networks (k scans)" (ou "none yet"), sem SSID/BSSID. Testes `NetCtlWifiScanTests` (3 falham sem a mudança: nenhum
+  evento, 0 BSSIDs) e `LocationFirmwarePathTests` (linha do F8). O que testar: com Localização ligada, abrir o Near
+  (NPXS10000) e ver se ele mostra a posição do host; no log, "Location: the firmware's Wi-Fi positioning request
+  answered" com o pedido trazendo pontos de acesso; uma captura F8 com "Wi-Fi scan: 3 synthetic networks".
 - (01/12/2026, falta testar) [P3][G] **Localização pelo caminho do firmware: o serviço de posição Wi-Fi responde com a
   fonte do host** (fix/gpsfw). Num Vita Wi-Fi o `liblocation_provider.suprx` do shell (FW 3.74, sem GPS) pergunta a
   posição ao serviço Skyhook WPS (`https://api.skyhookwireless.com/wps2/location`, XML `LocationRQ`/`LocationRS`,
@@ -3655,8 +3667,8 @@ adiante.
   posição (ou retida pela captura F8), o `error` do serviço; sem fonte, o pedido falha como antes
   (`Hle/Modules/Http.Wps.cs`). F8: a linha `location:` do `session.txt` diz a fonte em uso, se a captura a retém e a
   última resposta dada ao guest ("fix ok"/"no fix" e por qual caminho: SceLibLocation, callbacks, WPS do firmware),
-  nunca a posição. Testes `LocationFirmwarePathTests` (falham sem a mudança: o envio dá `0x80431063`). O que falta
-  (redes Wi-Fi vistas do provedor, confirmação no Near) segue em "Firmware e sistema". O que testar: com Localização
+  nunca a posição. Testes `LocationFirmwarePathTests` (falham sem a mudança: o envio dá `0x80431063`). A varredura
+  de redes Wi-Fi do provedor está na entrega acima (fix/gpsscan). O que testar: com Localização
   ligada, abrir o Near e ver se ele mostra a posição; no log, "Location: the firmware's Wi-Fi positioning request
   answered"; uma captura F8 com a linha `location:`.
 - (01/12/2026, falta testar) [P2][G] **Engasgos de shader na primeira vez que se joga** (feat/pre1-pre2,

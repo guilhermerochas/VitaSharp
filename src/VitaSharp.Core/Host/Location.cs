@@ -30,6 +30,18 @@ public sealed class LocationDeliveries
     private string? _lastPath;
     private bool _lastHadFix;
     private long _count;
+    private long _scans;
+    private int _scanNetworks;
+
+    /// <summary>Records one Wi-Fi scan answered with <paramref name="networks"/> synthetic networks.</summary>
+    public void RecordScan(int networks)
+    {
+        lock (_lock)
+        {
+            _scans++;
+            _scanNetworks = networks;
+        }
+    }
 
     /// <summary>Records one answer given through <paramref name="path"/>.</summary>
     public void Record(string path, bool hadFix)
@@ -52,7 +64,10 @@ public sealed class LocationDeliveries
             string last = _lastPath == null
                 ? "none yet"
                 : $"{(_lastHadFix ? "fix ok" : "no fix")} via {_lastPath} ({_count} answers)";
-            return $"location: source {sourceText}{withheldText}; last delivered: {last}";
+            string scan = _scans == 0
+                ? "none yet"
+                : $"{_scanNetworks} synthetic networks ({_scans} scans)";
+            return $"location: source {sourceText}{withheldText}; last delivered: {last}; Wi-Fi scan: {scan}";
         }
     }
 }
