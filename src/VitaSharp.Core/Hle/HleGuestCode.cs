@@ -616,7 +616,7 @@ public static class HleGuestCode
 
     // ------------------------------------------------------------------ GXP program parameter queries
     //
-    // Reads of the program blob the game owns (Gxm/Shader/Gxp.cs layout): the parameter table at +0x28 (relative),
+    // Reads of the program blob the game owns (VitaSharp.Gxm.Shader/Gxp.cs layout): the parameter table at +0x28 (relative),
     // its count at +0x24, 16 bytes per parameter (name offset, category | type << 4, components | container << 4,
     // semantic, semantic index | cube << 4, array size, resource index). Killzone asks ~80 per frame.
 

@@ -12,6 +12,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- the shader translator (GXP/USSE to GLSL), its own project with no emulator state -->
+    <ProjectReference Include="..\VitaSharp.Gxm.Shader\VitaSharp.Gxm.Shader.csproj" />
     <!-- compile-time HLE binder (source generator, analyzer only) -->
     <ProjectReference Include="..\VitaSharp.Core.Generators\VitaSharp.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" UndefineProperties="RuntimeIdentifier;PublishAot;PublishTrimmed;SelfContained" />
   </ItemGroup>

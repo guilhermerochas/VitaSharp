@@ -3139,7 +3139,7 @@ public sealed partial class Gxm : HleModule
     {
         if (!_patchers.TryGetValue(patcher, out var sp) || programId == 0 || outFp.Address == 0) return ERR_INVALID_POINTER;
         uint program = GuestMemory.R32(programId);
-        var blend = GxmBlendInfo.Read(blendInfo);
+        var blend = GxmBlendInfoReader.Read(blendInfo);
         ulong blendKey = blendInfo == 0 ? ulong.MaxValue : GuestMemory.R32(blendInfo);
         var key = (program, outputFormat, multisampleMode, blendKey, vertexProgram);
         GxmFragmentProgram? created = null;
@@ -3225,7 +3225,7 @@ public sealed partial class Gxm : HleModule
         GuestMemory.W32(handle + 4, program);
         _fragmentPrograms[handle] = new GxmFragmentProgram
         {
-            Handle = handle, Info = GxmProgramInfo.Get(program), Blend = GxmBlendInfo.Read(blendInfo), OutputFormat = outputFormat,
+            Handle = handle, Info = GxmProgramInfo.Get(program), Blend = GxmBlendInfoReader.Read(blendInfo), OutputFormat = outputFormat,
             MultisampleMode = multisampleMode, TexcoordRemap = remap,
         };
         _texcoordRemaps[handle] = remap;

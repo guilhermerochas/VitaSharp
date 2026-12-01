@@ -47,6 +47,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\VitaSharp.Gxm.Shader\VitaSharp.Gxm.Shader.csproj" />
     <ProjectReference Include="..\..\src\VitaSharp.Core\VitaSharp.Core.csproj" />
     <!-- DeveloperGatingTests: the renderer of a normal build has none of the developer tooling -->
     <ProjectReference Include="..\..\src\VitaSharp.Renderer.Vulkan\VitaSharp.Renderer.Vulkan.csproj" />

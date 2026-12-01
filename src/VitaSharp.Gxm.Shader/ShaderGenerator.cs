@@ -1,6 +1,5 @@
 ﻿using System.Text;
 using System.Text.RegularExpressions;
-using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Gxm.Shader;
 
@@ -305,7 +304,7 @@ public static class ShaderGenerator
     /// files) behave as if <see cref="GeneratorVersion"/> had been bumped N times and every GLSL had changed, without
     /// changing the generated code. Used to measure the first session after an emulator update.
     /// </summary>
-    public static readonly int VersionSalt = int.TryParse(Environment.GetEnvironmentVariable(EnvVars.GeneratorVersionSalt), out int s) && s is > 0 and < 1000 ? s : 0;
+    public static readonly int VersionSalt = int.TryParse(Environment.GetEnvironmentVariable(ShaderEnvVars.GeneratorVersionSalt), out int s) && s is > 0 and < 1000 ? s : 0;
 
     /// <summary>The version persistent caches are keyed by (<see cref="GeneratorVersion"/> + <see cref="VersionSalt"/>).</summary>
     public static int CacheVersion => GeneratorVersion + VersionSalt;
@@ -457,7 +456,7 @@ public static class ShaderGenerator
         }
     }
 
-    private static readonly FaceRegisterMode s_faceRegister = Environment.GetEnvironmentVariable(EnvVars.G16) switch
+    private static readonly FaceRegisterMode s_faceRegister = Environment.GetEnvironmentVariable(ShaderEnvVars.G16) switch
     {
         "front-always" => FaceRegisterMode.FrontAlways,
         "zero" => FaceRegisterMode.Zero,
@@ -653,7 +652,7 @@ public static class ShaderGenerator
 
     /// <summary>VITASHARP_SHADER_UNIFORM_LOOP=1: register-resident uniforms are copied into SA by a loop (generator v19
     /// output, for A/B runs; bypasses the persistent caches like the debug overrides).</summary>
-    private static readonly bool s_uniformLoop = Environment.GetEnvironmentVariable(EnvVars.ShaderUniformLoop) == "1";
+    private static readonly bool s_uniformLoop = Environment.GetEnvironmentVariable(ShaderEnvVars.ShaderUniformLoop) == "1";
 
     private const string PushConstants = """
 layout(push_constant) uniform RenderInfo {
@@ -2180,13 +2179,13 @@ float packC10(vec3 c) {
         return bits != 0 && program.OutputCompCount * 4 == bytes ? bits : 0;
     }
 
-    private static readonly bool s_debugTex0 = Environment.GetEnvironmentVariable(EnvVars.DebugTex0) is "1" or "uv" or "alpha" or "lod";
-    private static readonly bool s_debugHash = Environment.GetEnvironmentVariable(EnvVars.DebugTex0) == "hash";
-    private static readonly string? s_debugFs = Environment.GetEnvironmentVariable(EnvVars.DebugFs);
-    private static readonly bool s_debugLod = Environment.GetEnvironmentVariable(EnvVars.DebugTex0) == "lod";
-    private static readonly bool s_debugAlpha = Environment.GetEnvironmentVariable(EnvVars.DebugTex0) == "alpha";
-    private static readonly bool s_debugUv = Environment.GetEnvironmentVariable(EnvVars.DebugTex0) == "uv";
-    private static readonly bool s_debugId = Environment.GetEnvironmentVariable(EnvVars.DebugTex0) == "id";
+    private static readonly bool s_debugTex0 = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) is "1" or "uv" or "alpha" or "lod";
+    private static readonly bool s_debugHash = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) == "hash";
+    private static readonly string? s_debugFs = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugFs);
+    private static readonly bool s_debugLod = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) == "lod";
+    private static readonly bool s_debugAlpha = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) == "alpha";
+    private static readonly bool s_debugUv = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) == "uv";
+    private static readonly bool s_debugId = Environment.GetEnvironmentVariable(ShaderEnvVars.DebugTex0) == "id";
 
     /// <summary>Some generated shader reads the push constants' draw number (VITASHARP_DEBUG_TEX0=id, VITASHARP_DEBUG_NAN=draws,
     /// or a VITASHARP_DEBUG_FS expression); otherwise the renderer leaves it 0, so equal push constants are not pushed again.</summary>
@@ -2197,7 +2196,7 @@ float packC10(vec3 c) {
     /// and records NaN/Inf fragments per draw id in a storage buffer (set 0, <see cref="NanDrawBinding"/>). The output
     /// itself is unchanged, but the GLSL differs, so it counts as a debug override (persistent caches bypassed).
     /// </summary>
-    public static readonly bool NanDraws = string.Equals(Environment.GetEnvironmentVariable(EnvVars.DebugNan), "draws", StringComparison.OrdinalIgnoreCase);
+    public static readonly bool NanDraws = string.Equals(Environment.GetEnvironmentVariable(ShaderEnvVars.DebugNan), "draws", StringComparison.OrdinalIgnoreCase);
     /// <summary>Set 0 binding of the NaN draw buffer, and its entries (4 uints per draw id: fragments, flags 1 = NaN
     /// 2 = Inf, 0xFFFFFFFF - first pixel (y &lt;&lt; 16 | x), unused); draw ids at or above the last slot share it.</summary>
     public const int NanDrawBinding = 4, NanDrawSlots = 4096;

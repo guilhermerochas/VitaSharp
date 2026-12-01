@@ -3046,7 +3046,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   com a mesma tabela. Prova: `ShellSvcEventTests` (chama pelos NIDs, seja qual for o módulo) falha sem a correção
   (o disparo de evento inválido dava 0x80100962) e passa com ela; `PafShellUtilTests`/`HleBatch10*` sem mudança.
 - [ ] [P3][M] Projeto próprio para o núcleo de compatibilidade: `src/VitaSharp.Core/Compat` (Allegrex, dispositivos do lado do núcleo, GE; ~18,5 mil linhas) sai do VitaSharp.Core para `src/VitaSharp.Compat` (nomes Compat, nunca PSP), na solução, referenciado pelo Core; o kernel reimplementado do núcleo (item P0 acima) fica nele ou ao lado. Objetivo: mudança dentro do Compat recompila só ele (assembly de referência inalterado não reconstrói o Core) e fronteira clara. Mover sem mudar comportamento; suíte inteira verde; Android (NativeAOT) e os três sistemas compilando; README (estrutura do projeto) atualizado.
-- [ ] [P3][M] Projeto próprio para o tradutor de shaders: `src/VitaSharp.Core/Gxm/Shader` (shader do Vita → SPIR-V, sem estado do emulador) sai para `src/VitaSharp.Gxm.Shader`, usado pelo Core, pelo renderizador e pelo comando `shadercorpus`. Objetivo: build e testes do tradutor isolados e rápidos. Mover sem mudar comportamento; `replay-gpu --compare` e suíte verdes; Android e os três sistemas compilando; README atualizado.
 - [ ] [P3][G] Refatoração, o que ficou para depois (11/11/2026, decisão do usuário: Hle, Desktop e Android outro dia). Em
   branches locais, não juntadas: estilo do Hle (`refactor/style-hle-3`, pronto, falta a suíte); nomes do Desktop
   (`refactor/naming-7`, WIP: falta build, format-check e IL incluindo `-p:Lockstep=true`); nomes do Android
@@ -3469,6 +3468,15 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P3][M] **Projeto próprio para o tradutor de shaders** (refactor/gxmshaderproj). O
+  tradutor (`Gxp`, `ShaderGenerator`, `UsseTranslator`, `UsseDecoder`, `UsseControlFlow`, `ShaderOptions`, as receitas,
+  `ShaderCorpusTable`) saiu de `src/VitaSharp.Core/Gxm/Shader` para o projeto `src/VitaSharp.Gxm.Shader` (nas duas
+  .sln), com os mesmos namespaces; Core, renderizador, Desktop, Android e testes o referenciam, sem referência
+  circular. Foram junto os tipos puros que ele usa (`GxmFormats`, `GxmColorSurface`, `GxmTexcoordRemap`,
+  `GxmVertexAttribute`/`GxmVertexStream`, `GxmBlendInfo` com `FromWord`); ficaram no Core o que lê memória do guest
+  ou arquivos (`GxmBlendInfoReader.Read`, o tamanho do programa no `GxmProgramInfo`, `GxpScanner`, `ShaderRecipeStore`
+  sobre o `BlobPack`). As variáveis de ambiente do tradutor tiram o valor de `ShaderEnvVars` (o `EnvVars` continua
+  listando todas). Versão do gerador igual (`ShaderGeneratorVersionTests`). Testar: nada visível; build e jogos iguais.
 - (01/12/2026, falta testar) [P2][G] **F8: "Transfers into surfaces"** (feat/f8transfers). O report.txt lista os
   sceGxmTransferCopy/Fill/Downscale que escrevem na memória de uma superfície de cor, profundidade ou stencil de uma
   cena: origem, destino, WxH, formato, qual superfície e o tamanho da cena, vezes e quadros, e o que a cena seguinte

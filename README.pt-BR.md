@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=826df4f56e183f74c6ef8ab7e57753df20884494f8e908c5be68377f1d92c2b6 -->
+<!-- pair: README.md sha256=f6c88b710c920fc0900df8e2ea7eac1fb54e7c1843d46f425503e7a463d6ea78 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -388,6 +388,11 @@ dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # testes
 Antes de um push rode `build/prepush-check.ps1` (Windows) / `build/prepush-check.sh` (Linux, macOS, Git Bash): sobre
 exatamente o que está commitado ele roda a paridade dos scripts, o `--help` dos scripts, o ShellCheck, o estilo do
 código, um build com 0 avisos e a suíte `Category!=Slow`; só suba depois de "prepush-check: ok".
+
+O código fica dividido em projetos em `src/`: o núcleo do emulador (`VitaSharp.Core`), o tradutor de shaders
+(`VitaSharp.Gxm.Shader`, shaders do Vita para SPIR-V, compila sozinho), o renderizador Vulkan, o app Desktop e o app
+Android (`VitaSharp.Mobile.Core` + `VitaSharp.Android`); a lista está em
+[development.pt-BR.md](docs/development.pt-BR.md#compilar-e-testar).
 
 O resto para quem contribui está em [`docs/development.pt-BR.md`](docs/development.pt-BR.md): a linha de comando, os
 pacotes, os requisitos dos testes por sistema, o estilo de código, as opções de desenvolvedor e o processo de release.

@@ -1,6 +1,5 @@
 ﻿using System.Buffers.Binary;
 using System.Text;
-using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Gxm.Shader;
 
@@ -173,21 +172,6 @@ public sealed class GxpProgram
         }
 
         return (int)Math.Min(count, (uint)((Data.Length - tableStart) / entryBytes));
-    }
-
-    public static GxpProgram FromGuest(uint address) => new(Memory.GuestMemory.ReadSpan(address, GuestSize(address)).ToArray(), address);
-
-    /// <summary>The size of the program at <paramref name="address"/> (its header's size field; 4 KB when that is not
-    /// plausible).</summary>
-    public static int GuestSize(uint address)
-    {
-        uint size = Memory.GuestMemory.R32(address + 8);
-        if (size == 0 || size > 16 * 1024 * 1024)
-        {
-            size = 0x1000;
-        }
-
-        return (int)size;
     }
 
     public IEnumerable<GxpAttributeDescriptor> FragmentAttributeDescriptors()
@@ -439,7 +423,7 @@ public sealed class ProgramInput
     /// (or nothing) and the skinned vertices were stretched across the screen.</summary>
     public const uint MaxUbArrayInFloat = 4096;
     /// <summary>Debug (VITASHARP_UB_UNBOUNDED=1): size every indexed uniform buffer as unbounded (read up to the next buffer).</summary>
-    private static readonly bool s_unboundedUbs = Environment.GetEnvironmentVariable(EnvVars.UbUnbounded) == "1";
+    private static readonly bool s_unboundedUbs = Environment.GetEnvironmentVariable(ShaderEnvVars.UbUnbounded) == "1";
     public static bool UnboundedUbsActive => s_unboundedUbs;
 
     public List<ProgramInputItem> Inputs { get; } = new();

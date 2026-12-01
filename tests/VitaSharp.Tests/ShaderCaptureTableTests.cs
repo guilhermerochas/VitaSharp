@@ -141,7 +141,7 @@ public sealed class ShaderCaptureTableTests : IDisposable
     {
         RegisterSession();
         string path = Path.Combine(_dir, SessionCapture.ShadersFile);
-        using ShaderCompiler compiler = ShaderCompiler.ForChecks();
+        using var compiler = ShaderCompiler.ForChecks();
 
         SessionCapture.WriteShaders(path, "TEST00001", compiler.CompileError, CancellationToken.None);
 
