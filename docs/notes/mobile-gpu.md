@@ -115,6 +115,17 @@ the scene goes on:
   and nothing is copied, packed or resampled into it; a scene without renderings still clears with a transfer.
   `VITASHARP_DEPTH_SEED_CLEAR=transfer` restores the transfer clear (A/B); the PERF gpu line ends with
   `depth seeds N cleared in the pass, N cleared by a transfer, N copied, N packed, N resampled`.
+- a depth/stencil surface whose guest memory a GPU transfer (sceGxmTransferCopy/Fill) wrote is reloaded from that
+  memory by the next scene that force-loads it (`VulkanRenderer.DepthMemory.cs`): on the Vita a scene without
+  SCE_GXM_DEPTH_STENCIL_FORCE_STORE leaves its depth in the tile buffer, so the load reads what the transfer wrote,
+  not what such scenes rendered into the renderer's one depth image per surface. Assassin's Creed III Liberation
+  copies a depth image over its depth surface every frame, renders an occlusion pre-pass there without a store and
+  then force-loads it for the G-buffer; loading the pre-pass's depth made a wall coplanar with an occluder flicker.
+  One-sample S8D24/D16 surfaces, linear or tiled, at any internal resolution (nearest); uniform memory is a clear.
+  A scene that stores the surface first drops the reload, and depth textures read guest memory until it happens.
+  The log says `transfer writes depth surface ...` and `... force-loaded from guest memory a transfer wrote ...`;
+  the PERF gpu line adds `depth surfaces loaded from guest memory a transfer wrote N (N as clears)`.
+  `VITASHARP_DEPTH_MEMORY_LOAD=0` keeps the image (A/B).
 - a display flip that reaches the GPU worker while a rendering of a scene is open (the display queue submits the flip
   of frame N at its fence, after the game queued the start of scene N+1: Killzone Mercenary 0.2-0.45 per frame on
   the phone) waits for the end of that scene and then runs in its queue order. On the Vita the flip only changes

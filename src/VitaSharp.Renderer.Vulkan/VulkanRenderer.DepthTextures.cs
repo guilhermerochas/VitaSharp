@@ -51,6 +51,11 @@ public sealed unsafe partial class VulkanRenderer
     /// </summary>
     private DepthTarget? StoredDepthSource(uint addr, bool stencil, bool unpack)
     {
+        if (!stencil && DepthMemoryNewer(addr))
+        {
+            return null; // a transfer wrote the surface's memory after its images (VulkanRenderer.DepthMemory.cs)
+        }
+
         DepthTarget? best = null, stored = null;
         foreach (DepthTarget dt in _depthTargets.Values)
         {

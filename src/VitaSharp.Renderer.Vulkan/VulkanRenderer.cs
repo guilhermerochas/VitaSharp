@@ -1476,7 +1476,21 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         DepthSurfaceInfo? sceneDepth = beginSceneCommand.Depth;
         _depthClearValue = new ClearDepthStencilValue(Math.Clamp(sceneDepth?.BackgroundDepth ?? 1f, 0f, 1f), sceneDepth?.BackgroundStencil ?? 0);
         bool seedClearedInPass = false;
-        if (sceneDepth is { ForceLoad: true } loaded && (s_seedDepth || loaded.LoadsFromOtherSurface))
+        uint rowsInSamples = beginSceneCommand.Multisample != 0 ? beginSceneCommand.Height * 2 : beginSceneCommand.Height;
+        if (sceneDepth != null)
+        {
+            NoteDepthSurface(sceneDepth, rowsInSamples);
+        }
+        // memory a transfer wrote after the last store is what the load reads (VulkanRenderer.DepthMemory.cs)
+        bool loadedFromMemory = sceneDepth is { ForceLoad: true } fromMemory && DepthMemoryNewer(fromMemory.LoadDepthData)
+            && LoadDepthFromGuestMemory(_depth, fromMemory, beginSceneCommand.Multisample == 2 ? beginSceneCommand.Width * 2 : beginSceneCommand.Width, rowsInSamples);
+        if (sceneDepth is { ForceStore: true } stored)
+        {
+            // the scene's store overwrites what the transfer left there
+            _depthMemoryWritten.Remove(stored.DepthData);
+        }
+
+        if (!loadedFromMemory && sceneDepth is { ForceLoad: true } loaded && (s_seedDepth || loaded.LoadsFromOtherSurface))
         {
             seedClearedInPass = SeedLoadedDepth(_depth, loaded.LoadDepthData, loaded.LoadStencilData, texelsPerSampleX, texelsPerSampleY);
         }
@@ -1570,7 +1584,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
     /// <summary>"depth seeds: ..." for the PERF gpu line.</summary>
     private string DepthSeedReport() =>
-        $"depth seeds {_statSeedInPass} cleared in the pass, {_statSeedTransferClears} cleared by a transfer, {_statSeedCopied} copied, {_statSeedPacked} packed, {_statSeedResampled} resampled";
+        $"depth seeds {_statSeedInPass} cleared in the pass, {_statSeedTransferClears} cleared by a transfer, {_statSeedCopied} copied, {_statSeedPacked} packed, {_statSeedResampled} resampled; {DepthMemoryReport()}";
 
     /// <summary>
     /// Image texels per sample of the guest's depth surface for a one-sample depth image of a scene. The depth surface

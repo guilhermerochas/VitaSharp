@@ -3516,6 +3516,30 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P1][M] Assassin's Creed III Liberation (PCSE00053) em 2x: textura da parede piscando e
+  imagem embaçada (relatos de 23/11 e 01/12/2026). Corrigido o pisca (fix/ac3l2x2): no dump da captura F8 de 01/12 o
+  jogo faz, todo quadro, `sceGxmTransferCopy` de uma imagem 704x576 (um alvo que ele renderiza uma vez no load) por
+  cima da memória da profundidade 0x61100000; depois vêm o pré-passe de oclusão (sem FORCE_LOAD nem FORCE_STORE) e o
+  G-buffer, que carrega a superfície (FORCE_LOAD) e desenha LESS_EQUAL. No Vita a profundidade de uma cena sem store
+  fica no tile buffer, então o G-buffer carrega o que o transfer escreveu; o VitaSharp guardava uma imagem por
+  superfície e carregava a do pré-passe, cujos oclusores ficam no mesmo plano da parede (1-2 LSB de D24 de
+  diferença): faixa pontilhada/escura que trocava de lado a cada quadro. Era o mesmo a 1x; a 2x só aparecia mais. Esse
+  transfer era o dado que faltava às análises anteriores (ac3blur/ac3depth/ac3w/ac3l2: a carga estrita sem ele lia
+  memória nunca escrita, daí o "3D preto"). Correção genérica (`VulkanRenderer.DepthMemory.cs`): um transfer na
+  memória de uma superfície de profundidade faz a próxima cena com FORCE_LOAD carregar a memória do guest (S8D24/D16,
+  linear ou tiled, na escala interna por nearest; memória uniforme vira clear); uma cena com store antes descarta;
+  texturas de profundidade leem a memória até lá; A/B `VITASHARP_DEPTH_MEMORY_LOAD=0`. F8: o log diz `transfer writes
+  depth surface ...` e `... force-loaded from guest memory a transfer wrote ...`, e a linha PERF gpu conta as cargas.
+  Testes: `RendererDepthMemoryTests` (transfer + pré-passe sem store + carga, linear/tiled, 1x/2x, tile-based ou não;
+  memória não uniforme; vizinho: store depois do transfer). Medido no `rerun` da captura a 2x (o jogo rodando a cena
+  do relato a partir do save state): com a correção desligada 22 [flash] em 300 quadros; ligada 0 em 318 e 0 em 270.
+  Imagem embaçada: a cena 3D do jogo é 704x384 ampliada para 960x544 também no aparelho (vídeo de captura direta do
+  Vita, YouTube qwGa8WQxNW4 2:50-3:20, também macio); a 2x todas as passadas saem a 2x e o quadro 2x é mais nítido que
+  o nativo (nenhuma passada na escala 1x). O que borrava a parede além disso era a faixa do empate de profundidade
+  (listras e mancha escura), que sumiu. Dumps antigos (23/11 e 01/12) não trazem a memória copiada: no replay deles,
+  use `--env=VITASHARP_DEPTH_MEMORY_LOAD=0`. O que testar: AC III Liberation em 2x, missão "Pegue a galinha!" (Nova
+  Orleans), andar e girar a câmera junto às paredes de tijolo com venezianas verdes: a parede fica inteira, sem piscar
+  nem faixa escura/listrada; comparar a nitidez com o modo nativo (2x deve ficar mais nítido).
 - (01/12/2026, falta testar) [P2][G] Avaliar o .NET 11 para desempenho, parte desktop (pedido do usuário, 09/11/2026). Fechado: **o desktop fica no .NET 10** (padrão, CI e pacote); o .NET 11 empata, sem ganho que pague a troca. 21/11/2026 (perf/net11, sobre release/20261117): `-p:VitaSharpDotnet=net11.0` troca o TFM de todos os projetos (o padrão continua net10.0); SDK 11.0.100 GA fora do repo (`%LOCALAPPDATA%\VitaSharpTools\dotnet11`, o exe net11 roda com `DOTNET_ROOT` apontando para ele). Desktop compila nos dois com 0 avisos. Medida no mesmo commit, sem janela, pinado em 0xF0, ABBA, cada execução esperando CPU <= 40% (segunda série; a primeira, com a máquina carregada, deu o mesmo empate com mais ruído): replay-gpu de 146 quadros (PCSE00053, CPU do processo) net10 9,1/7,3/7,3 s x net11 8,5/7,3/8,0 s; Uncharted boot 2400 quadros 15,2/15,4 x 15,7/15,4 ms de CPU por quadro; Killzone boot 2400 quadros 11,8/10,7 x 9,9/11,6 ms; alocação por quadro (KZ ~260 KB, UC ~400 KB), contagem de GCs e pausa iguais; pico de memória do processo igual (+-3%: KZ ~920 MB, UC ~1000 MB, replay ~700 MB). Microbenchmarks (BenchmarkDotNet em processo, `--inProcess`, CPUs 4-7, ordem 11 10 10 11, melhor das duas de cada; o 0.15.2 não reconhece o .NET 11 fora do processo e o ClrMD do DisassemblyDiagnoser falha nele, então as medianas saem do log): CpuDispatch RunLoop il 86 x 87 µs, interp 230 x 222 µs, native 27,5 x 26,3 µs; CpuHleCharge 7,7 x 7,5 µs; Decode 151 x 164 ns; CompileIl 2,36 x 2,65 ms; CompileNativeX64 11,1 x 11,6 µs; LwMutex lock/unlock 98 x 120 ns, try-lock 75 x 93 ns; Mutex 88,6 x 88,6 ns; Sema 60,7 x 58,7 ns (net11 x net10; a variação entre execuções iguais chegou a 1,7x com a máquina dividida). Para medir o .NET 11 fora do processo, o BenchmarkDotNet precisa subir para uma versão que conheça o net11.0. Conclusão: as melhorias do JIT 11 (devirtualização de métodos genéricos virtuais, mais eliminação de bounds check, escape analysis de enumeradores, Monitor mais rápido) não aparecem no custo por quadro do emulador, que é dominado pelo código ARM gerado e pelo renderer. 01/12/2026: `perf/net11` existe e o commit do `-p:VitaSharpDotnet=net11.0` já está na release/20261129 (Directory.Build.props, docs/development.md); `dotnet build VitaSharp.sln -c Release -m:2 -p:UseSharedCompilation=false -p:VitaSharpDotnet=net11.0` com o SDK 11.0.100 de `%LOCALAPPDATA%\VitaSharpTools\dotnet11` compila a sln inteira em net11.0 com 0 avisos e 0 erros (3 min 36 s). Reavaliar quando: (1) o .NET 11 tiver servicing (11.0.x depois do GA) e o BenchmarkDotNet novo que reconheça o net11.0 fora do processo e com o DisassemblyDiagnoser funcionando (hoje só `--inProcess`, medianas do log); (2) o JIT do guest ou o renderer virarem o custo dominante de um jogo em gameplay; (3) o NativeAOT/CoreCLR do Android decidirem a troca (item da seção Android), pois TFM e CI mudam juntos. Sem mudar código do emulador. O que testar: nada, a menos que queira repetir: `DOTNET_ROOT=%LOCALAPPDATA%\VitaSharpTools\dotnet11` e `dotnet build VitaSharp.sln -c Release -p:VitaSharpDotnet=net11.0`.
 
 - (01/12/2026, falta testar) [P2][G] **SceCoredumpForDriver NID_A7D214A7 / NID_D064F6DC / NID_EF20949F: suspensão do
@@ -5970,140 +5994,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   onde não acontece; no WSL o Mesa foi atualizado para o 25 do bookworm-backports (`knowledge-desktop/11` §9). O
   quirk que escrevia a textura dummy nos bindings não usados não entrou (o patch ficou fora do repositório).
 - [x] [P1][M] Testes de hooks: interferência de memória compartilhada (23/11/2026, hookfix1/cifix17/hookmem1):
-- [ ] [P1][M] Assassin's Creed III Liberation (PCSE00053) em 2x: textura da parede piscando e imagem embaçada (relato do
-  usuário, 23/11/2026; captura `PCSE00053_20261123_134501_tudo`, build 793a9e96, resolução interna 2x por atalho no
-  quadro 1587, dump da GPU de 34 quadros): o relatório marca 20 [flash] alternando quadro sim, quadro não (presents
-  3632-3660) na célula 2,0 (parede no alto, ao centro), e a imagem inteira sai borrada. Verificar no replay a 1x e a 2x
-  se o pisca e o borrão só aparecem a 2x (ex.: uma passada da cena — TAA/reprojeção, desfoque, reamostragem de
-  profundidade ou de uma textura intermediária — ainda na escala 1x ou com amostragem errada ao escalar) e corrigir
-  genericamente com teste. Os painéis do HUD já saem translúcidos (correção do ac3hud confirmada nessa captura).
-  Andamento (ac3blur, 23/11/2026; não resolvido): o pisca **não é da escala**: o replay a 1x pisca igual (`replay-gpu`
-  do dump, quadros 3637/3639/3641... = os que vão para o framebuffer 0x60000000). Quadro do jogo: pré-passe só de
-  profundidade 960x800 (ds 0x61100000, sem FORCE_LOAD nem FORCE_STORE, com consultas de visibilidade), mapa de sombras
-  2048x512, G-buffer 0x6078C000 704x576 (FORCE_LOAD + FORCE_STORE, desenhos LESS_EQUAL), luz 0x60AA4000, cena 704x384,
-  bloom, composição em 960x544. No quadro que pisca, o desenho da parede no G-buffer (vs C700C860B216CB68, 2329
-  vértices) falha o teste de profundidade numa faixa pontilhada (z-fighting) contra a profundidade que o pré-passe
-  deixou; o pré-passe não desenha esse buffer de vértices. Prova: tratar a cena com FORCE_LOAD que vem de uma cena sem
-  FORCE_STORE como "sem carga" (experimento, não entregue) tira o pisca em todos os quadros. Descartado: precisão da
-  posição (`invariant`/`precise` em gl_Position mudam 0 pixels). Falta decidir pelo console: o que a cena com
-  FORCE_LOAD lê na memória quando a cena anterior da mesma superfície não tinha FORCE_STORE (o GXM só grava a
-  profundidade forçado; então o G-buffer leria o que o G-buffer do quadro anterior gravou, não o pré-passe). Próximo
-  passo: guardar por superfície o conteúdo "gravado" (só cenas com FORCE_STORE o atualizam) e carregar dele no
-  FORCE_LOAD, com teste sintético (pré-passe sem store + cena com load) e --compare nos outros dumps (Injustice,
-  MGS3, LBP dependem da carga de profundidade). O "borrão" não é bug de escala: a cena 3D já sai em 1408x768 a 2x
-  (nítida contra a 1x); o jogo renderiza a 704x384 e amplia para 960x544, por isso é macia mesmo a 2x.
-  Andamento (ac3depth, 23/11/2026; não resolvido): **carregar a profundidade do pré-passe está certo.** No libgxm
-  3.74, SetForceLoadMode/SetForceStoreMode só ligam os bits 1/2 da palavra 0 da superfície, que o sceGxmBeginScene
-  repassa ao hardware (o BeginSceneEx tira o load da superfície de carga e o store da de gravação; quando o anel de
-  fragmentos enche, o envio parcial interno liga o store e depois o load para continuar a cena; o sceGxmMidSceneFlush
-  só envia o trabalho de vértices e não mexe nesses bits). Implementada a semântica estrita (a carga só lê
-  o que uma cena com FORCE_STORE gravou), o replay sai com o 3D todo preto: o G-buffer não limpa e carregaria a
-  própria profundidade do quadro anterior. No aparelho o jogo funciona, então o pré-passe (limpa + oclusores com
-  escrita) chega à memória. Cenas do quadro: pré-passe 960x800 (ds 0x61100000, sem load/store; quad ALWAYS que limpa,
-  oclusores 724271F2/C34E297C/07DF9995 com LESS_EQUAL e escrita, caixas E8D0292C só com consulta), sombra 2048x512
-  (outro ds, store), G-buffer (load+store, LESS_EQUAL, sem bias, stencil LESS_EQUAL ref 0), luz e cena (load, sem
-  store; a luz lê a profundidade como textura), final no framebuffer (sem load/store). Quadro par x ímpar: mesmas
-  cenas, mesmos estados (ds, formato, viewport, clip, bias 0, funções), pré-passe idêntico; o G-buffer só muda a
-  ordem de alguns draws, e a câmera anda ~0,001. No ímpar a parede (C700C860B216CB68, 2329 vértices) falha numa
-  área grande com borda pontilhada em degradê (empate quase exato com a profundidade de um oclusor); no par passa
-  inteira. Descartados: precisão do formato (imagens D32F em vez de D24S8: pisca igual), bias (0/0). Hipótese a
-  testar ao vivo (o dump já traz os uniforms copiados, o replay não muda isso): os oclusores leem a matriz de
-  vub1, fatias de 80 bytes num buffer que alterna entre dois endereços por quadro, e o pré-passe do quadro N começa
-  e termina antes do flip do quadro N-1. Se o jogo grava essas matrizes depois do sceGxmEndScene do pré-passe, a
-  cópia no fim da cena pega dados de outro quadro e o oclusor fica deslocado em quadros alternados. Rodar o jogo no
-  ponto do relato com VITASHARP_UB_SCENE_END=audit (e o A/B =frame) e ver se o vs 724271F2CFC4A93C aparece com
-  buffers reescritos depois do fim da cena e se o pisca some com =frame.
-  Andamento (ac3w, 25/11/2026; não resolvido): o audit refutou os uniforms atrasados (0 reescritas depois do draw, do
-  fim da cena e do flip em 65630 draws) e =frame não muda nada. Reprodução sem jogar: `run PCSE00053 --load-state=<o
-  quick.vss do relato> --kernel-plugins=on --headless --vulkan --frames=300 --flicker-check --dump-frames=<saída>
-  --dump-every=1` (docs/notes/session-capture.md) dá 34 [flash] em 300 quadros (parede escura em quadros alternados);
-  o estado só carrega com a correção do `SaveStates.ProgramOf` (88a769dc). No dump antigo, lendo a profundidade no fim
-  de cada cena: todas as cenas do ds 0x61100000 usam a mesma imagem 960x800 (sem cópia entre tamanhos); na área da
-  parede, no quadro ruim a profundidade final do G-buffer é igual à do pré-passe em 99,98% dos pixels (a parede falhou
-  o LESS_EQUAL; albedo preto) e no bom a parede fica 1-100 unidades de 2^24 na frente em 52% e empata no resto. O
-  oclusor (vs 724271F2, vértices 0x8E58BD5C, 61 índices) e a parede (vs C700C860, 0x8E59EC14, 2329 índices) usam a
-  MVP bit a bit igual no mesmo quadro (fatia de vub1; nada atrasado), e a face do oclusor está exatamente no plano de
-  uma face da parede (x = 11916/32767*11 nos dois), mas com outros vértices e outra triangulação: a profundidade
-  interpolada dos dois difere por arredondamento (~1 passo de 2^-24 com sinal que muda com a câmera), por isso a
-  invariância de posição (Invariant/NoContraction) não resolve. Falta saber como o hardware do Vita (ISP do SGX543:
-  profundidade por equação de plano, precisão, regra de empate) faz essa parede passar sempre, e reproduzir isso de
-  forma genérica (comparar com o Vita3K no mesmo ponto; estudar a interpolação de profundidade do PowerVR).
-  As saídas silenciosas das execuções headless desse comando (com e sem `--dump-frames`) foram corrigidas à parte
-  (fix/ldcrash, 25/11/2026): eram corrupção do heap nativo (0xC0000374) quando a thread do load terminava, no callback
-  por thread do compilador do driver Intel (igc64), porque sem janela a troca do backend destruía e recriava a
-  instância Vulkan nessa thread; agora a troca mantém a instância e o dispositivo também sem janela, e um crash nativo
-  deixa uma linha `FATAL native exception` no log.
-  Medido depois (ac3w, 25/11/2026): o ds 0x61100000 é S8D24 (fmt 0x01266000, stride 704); a área ruim fica em
-  x 158-648, y 0-151, dentro do recorte 704x576 das duas passadas (sem aliasing de stride). Com os vértices e as MVPs
-  do dump, a profundidade do oclusor no modelo (float32, numpy) bate com a do pré-passe do renderer (99,9% a 2 passos
-  de 2^-24). Sem os oclusores, a parede fica de 0 a 2 passos atrás do pré-passe no quadro ruim e 1-2 passos na frente
-  no bom: um empate de 1-2 LSB do D24 que troca de lado com a câmera. A semântica estrita (o G-buffer carregaria o
-  próprio G-buffer anterior, sem o pré-passe) faria 77% da cena falhar: o pré-passe chega mesmo ao G-buffer no Vita.
-  Patente da Imagination (WO2001095257A1): o ISP guarda A,B,C por polígono (12 bytes) e avalia A·x+B·y+C em relação
-  ao tile, sem regra de desempate descrita; com isso faces coplanares de triangulação diferente não dão profundidade
-  igual garantida, então recalcular a profundidade pelo plano não basta. Falta a referência (Vita3K ou o aparelho no
-  mesmo ponto) para saber de que lado o Vita resolve esse empate (conversão float→D24 ao gravar/carregar a superfície,
-  precisão do ISP) antes de mudar o renderer.
-  Referência do aparelho (ac3w, 25/11/2026): vídeo de captura direta do Vita (YouTube qwGa8WQxNW4, "Handheld Players",
-  2:59-3:06, "Catch the chicken!"): a mesma parede (treliça, porta, venezianas verdes, tijolo) aparece inteira em todos
-  os quadros (0 flashes na região em 160 quadros únicos), então o Vita resolve o empate a favor da parede. Com a
-  profundidade lida em float (imagens D32F), a parede fica 0 a 2 ulps de float32 (= passos de 2^-24) atrás do pré-passe
-  nos quadros ruins e 1-2 na frente nos bons; simulando as regras de gravação da superfície S8D24 (arredondar, truncar
-  ou teto ao converter float→D24, com a parede em float ou quantizada) nenhuma deixa a parede inteira no quadro ruim
-  (no máximo 33% dos pixels passam, como hoje). Ou seja, não é a conversão ao gravar/carregar: o Vita calcula a
-  profundidade dessas faces coplanares de um jeito que dá o mesmo valor (ou a parede na frente) e o nosso caminho
-  (z/w por vértice e interpolação do driver) dá 1-2 ulps de diferença. Próximo passo possível: descobrir no USSE/ISP
-  como a profundidade sai do vértice (ex.: z e w do mesmo registro, divisão, precisão) a partir do código do shader e
-  de testes; sem isso, qualquer viés de profundidade seria chute.
-  Andamento (ac3w2, 26/11/2026; não resolvido): o código USSE dos dois shaders (`--trace-draws=3637` do dump de
-  23/11) calcula a posição igual: atributo UNTYPED (f10) desempacotado pelo próprio shader (VPCK S16 normalizado para
-  xyz, o w S16 cru = ±11 como escala), xyz·w e a MVP com VMAD (fma) z, y, x; z e w saem de cadeias separadas e a
-  profundidade é z/w ≈ 1 - 0,1/w (projeção de far infinito), então cada vértice tem ~1-2 passos de D24 de ruído de
-  arredondamento. A parede guarda 32 dos 45 vértices do plano com o sinal trocado (xyz e w negativos: -11916·-11),
-  o oclusor todos positivos; com a conversão simétrica x/32767 (a nossa e a do Vita3K) os dois dão o mesmo ponto.
-  Testado no replay a conversão do GLES2/SGX (2x+1)/65535, que não é simétrica (`ac3w2/snorm-experiment.patch` no
-  scratchpad): a parede passa a perder sempre (retângulo preto estável em 33/33 quadros, contra o pisca de 17 trocas
-  na base), ao contrário do vídeo do aparelho, então o Vita não converte assim; nenhuma conversão plausível
-  (x/32767, x/32768, (2x+1)/65535) deixa a parede sempre na frente. Medido também: a MVP da parede não tem jitter
-  (a câmera anda suave de quadro a quadro), então a troca par/ímpar não vem da projeção. O que falta para decidir
-  não é dado da captura (o dump e o `--trace-draws` já trazem vértices, MVP, código e estado): é o comportamento do
-  SGX543 em z/w e no ISP (precisão da divisão e da equação de plano, regra de empate), que só se mede no aparelho
-  (homebrew que desenha duas faces coplanares de triangulações diferentes com LESS_EQUAL e lê a profundidade).
-  Andamento (ac3l1, 27/11/2026; não resolvido): nada muda entre 1x e 2x nessa cena. Replay do dump de 23/11 a 1x e a
-  2x: o pisca cai nos mesmos quadros (célula 2,0: 17 e 15 trocas em 34 quadros, 3637/3639/3641.../3660 nos dois), e o
-  `--trace-draws=3637` a 2x mostra todas as cenas a 2x (pré-passe, sombra, G-buffer, luz, cena, final) e todas as
-  texturas lidas de alvos na escala deles (5 depth, 10 reinterpretações do G-buffer de 8 bytes por pixel como U8U8U8U8/S8S8S8S8, 3
-  regiões, 2 scene-start, 2 alvos diretos; 767 da memória), nenhuma pela cópia em tamanho do Vita. O borrão é o do
-  jogo (cena 704x384 ampliada para 960x544, também no aparelho). O F8 agora diz a resolução interna (context.txt
-  "gpu:" e report.txt "internal resolution:"), e o trace e o draw ring dizem a escala de cada cena e a origem e a
-  escala de cada textura ("*2x", "*2x>1x" quando a resolução interna se perde). Achado à parte: uma textura com mips
-  cujo nível 0 é um alvo (VulkanRenderer.RtMips.cs) lia o nível 0 pela cópia nativa acima de 1x (não é o caso do AC3L);
-  corrigido (rtmips1): acima de 1x a cadeia é montada na escala do alvo (nível 0 = o alvo ampliado, níveis da memória
-  ampliados por nearest), o trace não marca mais "*2x>1x" nesse caminho; teste RendererRtMipsTests.
-  Andamento (ac3l2, 29/11/2026; pausado sem código): como o console faz o FORCE_LOAD depois de uma cena sem
-  FORCE_STORE: o SDK do GXM, o libgxm 3.74 (estudo do ac3depth) e o Vita3K concordam na semântica estrita: a
-  profundidade vive no tile buffer e só vai à memória com FORCE_STORE (ou num envio parcial da cena); o Vita3K usa um
-  anexo transitório para a cena sem load nem store (`renderer/src/vulkan/context.cpp`, "we don't read nor write it to
-  memory, use the transient attachment"). O VitaSharp não segue isso: guarda uma imagem de profundidade por superfície
-  e a cena com FORCE_LOAD vê o que a última cena desenhou nela, gravando ou não (`VulkanRenderer.cs` ~1479-1498). A
-  contradição a resolver antes de codar: o ac3depth/ac3w mediram que a carga "do último store" (o G-buffer do quadro
-  anterior) quebra a cena (3D preto / 77% falha), e o experimento do ac3blur ("sem carga" = fundo limpo) é que tira o
-  pisca. As duas coisas só fecham se a memória da superfície de carga do G-buffer nunca recebe um store (fica com o
-  valor inicial, ~fundo): conferir no dump (`--trace-draws=3637`) se o G-buffer usa sceGxmBeginSceneEx com superfície
-  de gravação diferente da de carga (`LoadsFromOtherSurface`, endereço da textura de profundidade lida pela luz) e o
-  que há na memória de 0x61100000 no início do dump. Se sim, a correção genérica é "carga lê só o que um store gravou
-  naquele endereço; sem store anterior, o conteúdo da memória do guest", com teste sintético (A sem store escreve,
-  B com load lê o anterior; com store; Ex com load≠store; MSAA) e `--compare` nos dumps.
-  Andamento (ac3l2x, 30/11/2026; não resolvido, sem código): `--trace-draws=3637` do dump de 23/11 a 1x e a 2x:
-  nenhuma cena usa sceGxmBeginSceneEx (todas com `loadDs` = `ds`; o G-buffer carrega e grava o próprio 0x61100000), então
-  a hipótese "carga de outra superfície que nunca recebeu store" do ac3l2 está descartada. A 2x todas as cenas saem a
-  2x (ds 1920x1600) e a composição final (draw 963) lê a cena 704x384 e o bloom 176x96 como alvos `*2x`; não há
-  amostragem, resolve, mip ou cópia de superfície na escala 1x nesse quadro: o borrão é a ampliação 704x384→960x544
-  do próprio jogo. O pisca continua sendo o empate de 1-2 LSB entre a parede do G-buffer e os oclusores do pré-passe
-  (sem FORCE_STORE) que o VitaSharp deixa visíveis à carga do G-buffer; a captura F8/dump já traz tudo o que o
-  replay precisa. O que falta é comportamento do SGX543 (o que a carga do G-buffer lê quando o pré-passe não grava,
-  e a precisão/regra de empate do ISP), medível só num homebrew no aparelho (pré-passe sem store + cena com load e
-  LESS_EQUAL em faces coplanares, lendo a profundidade gravada).
 - [ ] [P1][G] PSM em Unity não abre (relato do usuário, 22/11/2026; log de 19:33, NPOA00239): o título traz o próprio
   runtime (`ux0:psm/<título>/runtime/eboot.bin`, PCSI00010 "Unity Runtime for PlayStation Mobile", mais mono_prx e
   bridge_prx), que está cifrado com a chave do conteúdo, e o carregador o lê como SELF comum: `InvalidDataException: Not

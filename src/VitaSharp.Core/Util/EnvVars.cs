@@ -143,6 +143,9 @@ public static class EnvVars
     /// load surface before) is cleared with a transfer before the scene and loaded by it, instead of the default clear
     /// in the scene's first render pass (A/B of VulkanRenderer.SeedClearsInPass).</summary>
     public const string DepthSeedClear = "VITASHARP_DEPTH_SEED_CLEAR";
+    /// <summary>=0: a scene that force-loads a depth/stencil surface a GPU transfer wrote keeps the surface's depth
+    /// image instead of loading the guest memory the transfer wrote (A/B of VulkanRenderer.LoadDepthFromGuestMemory).</summary>
+    public const string DepthMemoryLoad = "VITASHARP_DEPTH_MEMORY_LOAD";
     /// <summary>=1: FFmpeg video decoders hand pictures out as soon as decoded (decode order with B-frames) instead of in
     /// display order (A/B).</summary>
     public const string VideoLowDelay = "VITASHARP_VIDEO_LOW_DELAY";
