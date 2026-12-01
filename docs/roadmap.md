@@ -24,19 +24,6 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
   - o TestGame no perfil (Native AOT) termina com 0xC0000005 numa DLL nativa depois de "Run finished" (Dead Space e
     Killzone saem com 0): achar o módulo (endereço 0x7FF9BC2BF6D2 no log) e corrigir o encerramento.
 
-- [ ] [P2][G] **Gravar tudo: estados de vários processos sobem sem os programas, o que falta** (a 1ª entrega, cada
-  processo com a sua seção `process<N>/boot`, está em "Corrigido, falta o usuário testar"):
-  - [x] o load confere os pids: o primeiro processo do estado tem o pid que o primeiro processo do boot recebe (o
-    mesmo numa sessão que começou pelo shell ou pelo jogo) e um primeiro processo com outro pid toma os ids do estado
-    antes do boot: feito (30/11/2026, feat/rec4; ver "Corrigido, falta o usuário testar");
-  - [x] os lançamentos pendentes do appmgr (`PendingLaunch`) e a fila de eventos do shell: feito (29/11/2026,
-    feat/rec3; seção `appmgr` do estado, ver "Corrigido, falta o usuário testar");
-  - [x] processo ainda subindo no momento do estado (criado, `module_start` das bibliotecas rodando, sem a thread
-    principal): o save é adiado com o motivo (`save state deferred: ... is still starting`), feito (30/11/2026,
-    feat/rec3); guardar o meio do boot não é o modelo (RPCS3 também recusa);
-  - conferir num rerun de uma captura real do shell LLE (shell.self + um jogo aberto pela LiveArea) que o shell volta
-    a receber os eventos do aplicativo (o `IsShell` agora vem da imagem) e que a tela certa fica na frente.
-
 - [ ] [P3][G] **O log e a captura F8 dizem a causa de uma trava de cara:**
   - [x] **Histórico de cada objeto de sincronização** (event flag, mutex, cond, msgpipe, semáforo, rwlock, simple event,
     timer): um anel barato com as últimas operações (Set/Clear/Wait/Signal, thread, padrão de bits, ciclo de guest e
@@ -4802,6 +4789,20 @@ adiante.
   lê esses dados na CPU (Croixleur Sigma e Jak and Daxter só desenham com eles). Testar: Croixleur Sigma
   (PCSG00537) na seleção de personagem e nos diálogos, e Jak and Daxter Collection (PCSA00080) nas sombras do chão:
   tudo igual a antes, sem queda de fps (a linha "program stores" no resumo da sessão mostra quanto é devolvido).
+- [ ] (01/12/2026, falta testar) [P2][G] Gravar tudo: estados de vários processos sobem sem os programas, 4ª entrega
+  (fix/multiproc; fecha o item): o parentesco e o modo de lançamento de cada processo. O boot de um estado punha todo
+  processo além do primeiro como filho do primeiro, sem as flags de lançamento e com entrada no SceAppMgr: um processo
+  que um aplicativo abriu (o motor web do Browser, um serviço com a flag 0x200000) voltava filho do shell, e quando ele
+  terminava a tela ia para o shell e não para o aplicativo; o status que o shell lê (+0x74) perdia a flag de serviço; e
+  um processo criado pelo kernel (ksceKernelCreateProcess, sem entrada no SceAppMgr) era destruído por um aplicativo
+  novo do mesmo nome. A imagem de boot (versão 3) guarda o pid do pai, as flags de lançamento e se o processo tem
+  entrada; o boot cria cada processo debaixo do pai (estado antigo: debaixo do primeiro, como antes). Testes:
+  `SaveStateBootAllProcessesTests.TheShellGetsTheApplicationsEventsAndEachProcessKeepsItsParentAndLaunchFlags` (shell
+  declarado, aplicativo, filho do aplicativo na frente e processo sem entrada: o shell continua o shell, a tela certa
+  na frente, ao fim do filho a tela volta ao aplicativo e o shell recebe os eventos 3 e 4, o botão PS pede a LiveArea
+  do aplicativo). Testar: com o shell do Vita, abrir um jogo pela LiveArea (ou o Browser), gravar com F8, rodar o
+  rerun numa pasta sem o jogo: o jogo (ou o Browser) fica na frente; apertar o PS abre a LiveArea dele e voltar ao
+  jogo funciona; fechar o jogo pela LiveArea volta ao shell.
 - [ ] (30/11/2026, falta testar) [P2][G] Gravar tudo: estados de vários processos sobem sem os programas, 3ª entrega
   (feat/rec4): os pids do primeiro processo. O boot de um estado não conferia o pid do primeiro processo: um estado
   cujo primeiro processo tinha outro pid que o que o boot dá ao primeiro processo (um sistema que criou outros objetos

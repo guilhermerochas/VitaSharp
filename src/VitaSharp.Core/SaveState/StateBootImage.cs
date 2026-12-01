@@ -15,8 +15,9 @@ namespace VitaSharp.Core.SaveState;
 public sealed class StateBootImage
 {
     /// <summary>2: <see cref="IsShell"/>, <see cref="LaunchedTitleId"/>, <see cref="Background"/> (version 1 reads
-    /// them as false, none, false).</summary>
-    private const int Version = 2;
+    /// them as false, none, false). 3: <see cref="ParentPid"/>, <see cref="LaunchFlags"/>,
+    /// <see cref="WithoutAppMgrEntry"/> (version 2 reads them as the first process, 0, false).</summary>
+    private const int Version = 3;
 
     public string TitleId = "", Title = "", Self = "eboot.bin";
     /// <summary>The application's folder as the system names it ("ux0:app/PCSE00333"); empty outside the data folder.</summary>
@@ -30,6 +31,14 @@ public sealed class StateBootImage
     public string LaunchedTitleId = "";
     /// <summary>A background service, launched without the screen.</summary>
     public bool Background;
+    /// <summary>The process that started this one (0: none, or the system's first process): an application's own child
+    /// (a web engine the Browser started) goes back to it, not to the shell, and the screen with it when it ends.</summary>
+    public int ParentPid;
+    /// <summary>The flags of the launch that started the process (the status the shell reads: +0x74).</summary>
+    public int LaunchFlags;
+    /// <summary>A process a kernel caller made with ksceKernelCreateProcess: no SceAppMgr entry, the shell is not told
+    /// about it.</summary>
+    public bool WithoutAppMgrEntry;
     public uint ProcessParam, TlsInit, TlsInitSize, TlsAreaSize;
     public int MainModuleUid;
     public List<ModuleEntry> Modules = [];
@@ -64,6 +73,9 @@ public sealed class StateBootImage
             IsShell = emu.IsShell,
             LaunchedTitleId = emu.LaunchedTitleId ?? "",
             Background = emu.IsBackgroundProcess,
+            ParentPid = emu.Parent?.Pid ?? 0,
+            LaunchFlags = emu.LaunchFlags,
+            WithoutAppMgrEntry = emu.WithoutAppMgrEntry,
             ProcessParam = emu.Kernel.ProcessParam,
             TlsInit = emu.Kernel.TlsInit,
             TlsInitSize = emu.Kernel.TlsInitSize,
@@ -160,6 +172,9 @@ public sealed class StateBootImage
         w.Write(IsShell);
         w.Write(LaunchedTitleId);
         w.Write(Background);
+        w.Write(ParentPid);
+        w.Write(LaunchFlags);
+        w.Write(WithoutAppMgrEntry);
         w.Write(ProcessParam);
         w.Write(TlsInit);
         w.Write(TlsInitSize);
@@ -225,6 +240,13 @@ public sealed class StateBootImage
             image.IsShell = r.ReadBool();
             image.LaunchedTitleId = r.ReadStringNotNull();
             image.Background = r.ReadBool();
+        }
+
+        if (version >= 3)
+        {
+            image.ParentPid = r.ReadInt32();
+            image.LaunchFlags = r.ReadInt32();
+            image.WithoutAppMgrEntry = r.ReadBool();
         }
 
         image.ProcessParam = r.ReadUInt32();

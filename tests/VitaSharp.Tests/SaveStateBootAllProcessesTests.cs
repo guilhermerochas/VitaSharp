@@ -48,10 +48,11 @@ public sealed class SaveStateBootAllProcessesTests
         }
     }
 
-    private static Emulator StartApplication(HleHarness recorded, Emulator shell, string titleId)
+    private static Emulator StartApplication(HleHarness recorded, Emulator parent, string titleId, bool createdByProcessmgr = false)
     {
         using var started = new ManualResetEventSlim();
-        Emulator app = shell.SpawnProcess(SyntheticTitle.Install(recorded.Root, titleId), "eboot.bin", [], started: _ => started.Set());
+        Emulator app = parent.SpawnProcess(SyntheticTitle.Install(recorded.Root, titleId), "eboot.bin", [], started: _ => started.Set(),
+            createdByProcessmgr: createdByProcessmgr);
         Assert.True(started.Wait(60_000), "the application did not start");
         HleHarness.Until(() => app.MainModule != null && app.Kernel.Threads.Any(), "the application's main thread");
         return app;
@@ -186,6 +187,97 @@ public sealed class SaveStateBootAllProcessesTests
             HleHarness.Until(() => SaveStateBootFromStateTests.Read(again, shellCounter) > shellLoaded + 5
                 && SaveStateBootFromStateTests.Read(restoredApp, appCounter) > appLoaded + 5, "counts of both processes after the boot");
             restoredApp.Stop();
+            again.Stop();
+        }
+        finally
+        {
+            File.Delete(statePath);
+        }
+    }
+
+    /// <summary>
+    /// The shell (declared: sceAppMgrDeclareShellProcess2), an application it opened and a process that application
+    /// started itself (a service with the launch flag 0x200000, in front, as the Browser's web engine) and a process a
+    /// kernel caller made without an SceAppMgr entry, booted without their programs: the shell is the shell again
+    /// (its events go to it), the process in front is the same, every process keeps the parent that started it (when it
+    /// ends, the screen goes back to that parent, as SceAppMgr gives it back to the caller) and its launch flags (the
+    /// status the shell reads, +0x74), and a new application of the name of the process without an entry does not replace
+    /// it (SceAppMgr replaces only its own entries). Before, every
+    /// other process came back as a child of the first one with no launch flags and an SceAppMgr entry: when the
+    /// service ended the shell took the screen instead of the application, and the process without an entry was destroyed.
+    /// </summary>
+    [Fact]
+    public void TheShellGetsTheApplicationsEventsAndEachProcessKeepsItsParentAndLaunchFlags()
+    {
+        const int ServiceFlags = 0x600000;
+        string statePath = NewStatePath();
+        int appPid, servicePid, hiddenPid;
+        try
+        {
+            using (var recorded = new HleHarness(_fixture, "allproc-shellrec"))
+            {
+                Emulator shell = recorded.Emu;
+                shell.LoadTitle(SyntheticTitle.Install(recorded.Root, "VSTS00001"));
+                shell.IsShell = true;
+                shell.Start();
+                Emulator app = StartApplication(recorded, shell, "VSTS00002");
+                Emulator service = StartApplication(recorded, app, "VSTS00003");
+                service.LaunchFlags = ServiceFlags;
+                Emulator hidden = StartApplication(recorded, shell, "VSTS00004", createdByProcessmgr: true);
+                shell.Vita.SetForeground(service);
+                appPid = app.Pid;
+                servicePid = service.Pid;
+                hiddenPid = hidden.Pid;
+                SaveStates.Save(shell, statePath, timeoutMs: 60_000);
+                shell.Stop();
+            }
+
+            using var analyst = new HleHarness(_fixture, "allproc-shellrun");
+            Emulator again = analyst.Emu;
+            SaveStates.BootFromState(again, statePath);
+            SaveStates.Load(again, statePath);
+            Emulator restoredApp = Assert.IsType<Emulator>(again.Vita.ByPid(appPid));
+            Emulator restoredService = Assert.IsType<Emulator>(again.Vita.ByPid(servicePid));
+            Emulator restoredHidden = Assert.IsType<Emulator>(again.Vita.ByPid(hiddenPid));
+
+            Assert.True(again.IsShell, "the first process is the shell again");
+            Assert.Same(again, again.Vita.Shell);
+            Assert.Same(restoredService, again.Vita.Foreground);
+            Assert.Same(again, restoredApp.Parent);
+            Assert.Same(restoredApp, restoredService.Parent);
+            Assert.Equal(ServiceFlags, restoredService.LaunchFlags);
+            Assert.Equal(0, restoredApp.LaunchFlags);
+
+            // the process a kernel caller made has no SceAppMgr entry: a new application of its name does not replace it
+            Emulator sameName = StartApplication(analyst, again, "VSTS00004");
+            Assert.True(restoredHidden.Running, "the process without an SceAppMgr entry was replaced by an application of its name");
+            Assert.Same(restoredHidden, again.Vita.ByPid(hiddenPid));
+            sameName.Terminate("ended by the test");
+            HleHarness.Until(() => again.Vita.ByPid(sameName.Pid) == null, "the new application's release");
+            again.Vita.SetForeground(restoredService);
+            while (again.Vita.TakeShellEvent() != null)
+            {
+            }
+
+
+            // the service ends: the screen goes back to the application that started it, and the shell is told
+            restoredService.Terminate("ended by the test");
+            Assert.Same(restoredApp, again.Vita.Foreground);
+            HleHarness.Until(() => again.Vita.ByPid(servicePid) == null, "the service's release");
+            var types = new List<int>();
+            while (again.Vita.TakeShellEvent() is { } shellEvent)
+            {
+                Assert.Equal(servicePid, BitConverter.ToInt32(shellEvent, 4));
+                types.Add(BitConverter.ToInt32(shellEvent, 0));
+            }
+
+            Assert.Equal([ShellEvents.AppTerminating, ShellEvents.AppEnded], types);
+
+            // the PS button with the application in front: the shell is asked for that application's LiveArea
+            again.Vita.OnPsButton();
+            byte[] liveArea = Assert.IsType<byte[]>(again.Vita.TakeShellEvent());
+            Assert.Equal(ShellEvents.ShowLiveArea, BitConverter.ToInt32(liveArea, 0));
+            Assert.Equal(restoredApp.AppId, BitConverter.ToInt32(liveArea, 4));
             again.Stop();
         }
         finally

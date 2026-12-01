@@ -98,9 +98,13 @@ public static partial class SaveStates
             emu.Vita.Objects.NextUid = highest;
         }
 
+        // each one as the child of the process that started it (the first process for a state of a build before the
+        // parent was saved): the screen goes back to that parent when it ends, and it ends with it. The process list is in
+        // creation order, so a parent comes before its children
         foreach (SavedProcess other in others)
         {
-            processes.Add((emu.AddProcessFromState(other.Pid, other.AppId, other.Image, other.Suspended), other.Image));
+            Emulator parent = ParentOf(processes, other);
+            processes.Add((parent.AddProcessFromState(other.Pid, other.AppId, other.Image, other.Suspended), other.Image));
         }
 
         var mains = new LoadedModule?[processes.Count];
@@ -251,6 +255,30 @@ public static partial class SaveStates
         {
             Log.Info($"Load state: {added} kernel modules rebuilt from the state's memory ({shells.Count} of the firmware)");
         }
+    }
+
+    /// <summary>The process already brought up that started <paramref name="other"/>: the first process when the image
+    /// names none (or it is the first one) or a process that is not in the state's list.</summary>
+    private static Emulator ParentOf(List<(Emulator Process, StateBootImage Image)> processes, SavedProcess other)
+    {
+        int parentPid = other.Image.ParentPid;
+        Emulator first = processes[0].Process;
+        if (parentPid == 0 || parentPid == first.Pid)
+        {
+            return first;
+        }
+
+        foreach ((Emulator process, _) in processes)
+        {
+            if (process.Pid == parentPid)
+            {
+                return process;
+            }
+        }
+
+        // started by a process that is not one of the state's (the kernel process): it hangs off the first one
+        Log.Warn($"Boot from a save state: {other.TitleId} (pid 0x{other.Pid:X}) was started by process 0x{parentPid:X}, not in the state's process list: it goes under the first process");
+        return first;
     }
 
     /// <summary>The pid and application id of the state's first process (its <c>sys</c> section), checked against the
