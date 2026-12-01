@@ -210,15 +210,7 @@ public abstract class PrepushCheckTests : IDisposable
 
     private static string RepoRoot()
     {
-        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
-        {
-            if (File.Exists(Path.Combine(d.FullName, "VitaSharp.sln")))
-            {
-                return d.FullName;
-            }
-        }
-
-        throw new InvalidOperationException("VitaSharp.sln not found above " + AppContext.BaseDirectory);
+        return TestRepoRoot.Get();
     }
 
     /// <summary>Git Bash on Windows (next to git, never WSL's bash.exe), bash elsewhere.</summary>

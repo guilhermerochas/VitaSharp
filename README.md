@@ -171,7 +171,7 @@ their probe is in the block's code; a module's percentage is over the items of t
 | --- | --- | --- | --- | --- |
 | System | Windows 10 or 11, x64 | x64 distribution (tested: Debian 12) | Apple silicon (arm64) | Android 8.0 or newer, arm64 |
 | GPU | Vulkan 1.3 driver (recent NVIDIA, AMD or Intel) | Vulkan 1.3 driver (Mesa or the vendor's) and the Vulkan loader | MoltenVK 1.3 or newer | Vulkan 1.1 or newer |
-| Extra software | none | `libvulkan1` (`sudo apt install libvulkan1 mesa-vulkan-drivers`) | `brew install molten-vk vulkan-loader ffmpeg` (or the LunarG Vulkan SDK + `brew install ffmpeg`) | none |
+| Extra software | none | `libvulkan1` (`sudo apt install libvulkan1 mesa-vulkan-drivers`) | `brew install molten-vk vulkan-loader ffmpeg@8` (or the LunarG Vulkan SDK + `brew install ffmpeg@8`) | none |
 | CPU | several cores | several cores | several cores | several cores |
 
 The firmware is optional for most games ([below](#firmware-and-system-fonts)). Building from source has its own
@@ -198,7 +198,7 @@ Every package is on the **Releases** page: numbered versions, and automatic `bui
 
 ### macOS
 
-1. Install Vulkan and FFmpeg: `brew install molten-vk vulkan-loader ffmpeg`. FFmpeg must be the 8.x series (libavcodec.62), what FFmpeg.AutoGen 8.1 binds; on CI a missing FFmpeg fails the decoder tests instead of skipping them.
+1. Install Vulkan and FFmpeg: `brew install molten-vk vulkan-loader ffmpeg@8`. FFmpeg must be the 8.x series (libavcodec.62), what FFmpeg.AutoGen 8.1 binds; on CI a missing FFmpeg fails the decoder tests instead of skipping them.
 2. Download `VitaSharp-<version>-osx-arm64.dmg` (or the `.app.zip`) and drag VitaSharp to Applications.
 3. The app is not signed: the first time, right-click it and choose **Open**.
 

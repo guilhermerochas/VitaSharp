@@ -171,7 +171,7 @@ usa ([`docs/compat/progress.pt-BR.md`](docs/compat/progress.pt-BR.md)). Atualiza
 | --- | --- | --- | --- | --- |
 | Sistema | Windows 10 ou 11, x64 | distribuição x64 (testada: Debian 12) | Apple silicon (arm64) | Android 8.0 ou mais novo, arm64 |
 | GPU | driver Vulkan 1.3 (NVIDIA, AMD ou Intel recentes) | driver Vulkan 1.3 (Mesa ou o do fabricante) e o carregador Vulkan | MoltenVK 1.3 ou mais novo | Vulkan 1.1 ou mais novo |
-| Programas extras | nenhum | `libvulkan1` (`sudo apt install libvulkan1 mesa-vulkan-drivers`) | `brew install molten-vk vulkan-loader ffmpeg` (ou o Vulkan SDK da LunarG + `brew install ffmpeg`) | nenhum |
+| Programas extras | nenhum | `libvulkan1` (`sudo apt install libvulkan1 mesa-vulkan-drivers`) | `brew install molten-vk vulkan-loader ffmpeg@8` (ou o Vulkan SDK da LunarG + `brew install ffmpeg@8`) | nenhum |
 | CPU | vários núcleos | vários núcleos | vários núcleos | vários núcleos |
 
 O firmware é opcional para a maioria dos jogos ([abaixo](#firmware-e-fontes-do-sistema)). Compilar pelo código tem os
@@ -198,7 +198,7 @@ build da `main` cujas checagens passaram. Os pacotes não são assinados e nunca
 
 ### macOS
 
-1. Instale o Vulkan e o FFmpeg: `brew install molten-vk vulkan-loader ffmpeg`. O FFmpeg precisa ser da série 8.x (libavcodec.62), a que o FFmpeg.AutoGen 8.1 usa; no CI, a falta do FFmpeg faz os testes dos decodificadores falharem em vez de serem pulados.
+1. Instale o Vulkan e o FFmpeg: `brew install molten-vk vulkan-loader ffmpeg@8`. O FFmpeg precisa ser da série 8.x (libavcodec.62), a que o FFmpeg.AutoGen 8.1 usa; no CI, a falta do FFmpeg faz os testes dos decodificadores falharem em vez de serem pulados.
 2. Baixe o `VitaSharp-<versão>-osx-arm64.dmg` (ou o `.app.zip`) e arraste o VitaSharp para Aplicativos.
 3. O app não é assinado: na primeira vez, clique nele com o botão direito e escolha **Abrir**.
 

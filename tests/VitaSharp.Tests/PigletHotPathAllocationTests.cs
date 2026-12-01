@@ -149,12 +149,12 @@ public sealed class PigletHotPathAllocationTests(GuestMemoryFixture fx)
             h.Call("glVertexAttribPointer", 0u, 2, 0x1406u, false, 0, positions); // FLOAT
             h.Call("glEnableVertexAttribArray", 1u);
             h.Call("glVertexAttribPointer", 1u, 4, 0x1401u, true, 0, colors); // UNSIGNED_BYTE
-            var drawArrays = Bind<Action<uint, int, int>>(h.Piglet, "glDrawArrays");
-            var drawElements = Bind<Action<uint, int, uint, uint>>(h.Piglet, "glDrawElements");
-            var uniform4f = Bind<Action<int, float, float, float, float>>(h.Piglet, "glUniform4f");
-            var enable = Bind<Action<uint>>(h.Piglet, "glEnable");
-            var disable = Bind<Action<uint>>(h.Piglet, "glDisable");
-            var finish = Bind<Action>(h.Piglet, "glFinish");
+            Action<uint, int, int> drawArrays = Bind<Action<uint, int, int>>(h.Piglet, "glDrawArrays");
+            Action<uint, int, uint, uint> drawElements = Bind<Action<uint, int, uint, uint>>(h.Piglet, "glDrawElements");
+            Action<int, float, float, float, float> uniform4f = Bind<Action<int, float, float, float, float>>(h.Piglet, "glUniform4f");
+            Action<uint> enable = Bind<Action<uint>>(h.Piglet, "glEnable");
+            Action<uint> disable = Bind<Action<uint>>(h.Piglet, "glDisable");
+            Action finish = Bind<Action>(h.Piglet, "glFinish");
             const uint Triangles = 4, TriangleStrip = 5, LineStrip = 3, UnsignedShort = 0x1403, Blend = 0xBE2;
 
             void Draws(int i)

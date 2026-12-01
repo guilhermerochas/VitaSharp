@@ -1,4 +1,5 @@
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 
 namespace VitaSharp.Core.Hle.Modules;
 
@@ -47,12 +48,15 @@ public sealed partial class VshBridge
     bool AvcDolce => Emu.Options.Model == ConsoleModel.PsTv;
 
     /// <summary>The HDMI resolution code last asked for (-1 none), as sceAVConfigHdmiSetResolution keeps it.</summary>
+    [SnapshotMissing(-1)] // states of builds before the PS TV model: no resolution asked yet, as the module starts
     int _hdmiResolution = -1;
 
     /// <summary>The HDMI RGB range mode last asked for (sceAVConfigHdmiSetRgbRangeMode, 0..2).</summary>
+    [SnapshotMissing(0)] // states of builds before the PS TV model: the mode the module starts with
     int _hdmiRgbRange;
 
     /// <summary>The PS TV master volume (0..30), kept by sceAVConfigSetMasterVol.</summary>
+    [SnapshotMissing(0)] // states of builds before the PS TV model: the value the module starts with
     int _masterVolume;
 
     /// <summary>The HDMI settings kept on a PS TV, for the tests.</summary>

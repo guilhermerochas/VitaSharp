@@ -42,7 +42,10 @@ public sealed partial class NetAdhoc
         public int State;
         public uint AlertFlags;
         public bool Deleted;
+        [SnapshotMissing(int.MaxValue)] // states of builds before it: the listener took every request (no backlog)
         public int Backlog;
+
+        [SnapshotMissing(0u)] // states of builds before it: 0 = the module's default interval (DefaultRetransmitUs)
         public uint RetransmitUs;
 
         // the connection (in flight on the network: not kept in save states, as the PDP inboxes)

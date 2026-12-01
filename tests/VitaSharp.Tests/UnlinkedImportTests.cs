@@ -72,7 +72,7 @@ public sealed class UnlinkedImportTests(GuestMemoryFixture fixture) : IDisposabl
         uint stub = StubCalledBy(call);
         Assert.Equal(Linker.UnlinkedStubWord0, GuestMemory.R32(stub));
 
-        SceModuleBuilder provider = new SceModuleBuilder("MissingProvider");
+        var provider = new SceModuleBuilder("MissingProvider");
         int function = provider.ReturnConstant(42);
         Load("provider.suprx", provider.Start(0).Export("SceMissingLibrary", MissingLibrary, 0x0001, (MissingFunction, function)).Build());
 

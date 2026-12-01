@@ -202,7 +202,7 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
     public void TheCaptureNamesTheAppliedThemeAndItsFolder()
     {
         Directory.CreateDirectory(_root);
-        Core.Firmware.Registry registry = Core.Firmware.Registry.Open(_root);
+        var registry = Core.Firmware.Registry.Open(_root);
         registry.Define(Core.Firmware.SystemTheme.CurrentThemeKey, Core.Firmware.Registry.KeyType.Str, 0x100);
         Assert.Equal("theme: unknown (no system registry)", Core.Firmware.SystemTheme.CaptureLine(null, _root));
         Assert.Contains("the default", Core.Firmware.SystemTheme.CaptureLine(registry, _root));
