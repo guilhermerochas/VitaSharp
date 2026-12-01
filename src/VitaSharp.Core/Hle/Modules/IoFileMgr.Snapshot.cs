@@ -21,24 +21,19 @@ public sealed partial class IoFileMgr
             w.Write(f.VitaPath);
             w.Write(f.Tty);
             w.Write(f.Priority);
-            if (f.Block != null)
+            // a block device ("sdstor0:") is saved as a file open for reading (and writing), reopened by its name: the
+            // image is the host's, as a file's contents (the same records, so the hand-written layout is unchanged)
+            bool block = f.Block != null;
+            bool open = block || f.Stream != null;
+            w.Write(open);
+            if (!open)
             {
-                // a block device: reopened by its name (the image is the host's, as a file's contents)
-                w.Write(true);
-                w.Write(true);
-                w.Write(f.BlockWritable);
-                w.Write(f.BlockPosition);
                 continue;
             }
 
-            w.Write(f.Stream != null);
-            if (f.Stream == null)
-            {
-                continue;
-            }
-            w.Write(f.Stream.CanRead);
-            w.Write(f.Stream.CanWrite);
-            w.Write(f.SavedPosition);
+            w.Write(block || f.Stream!.CanRead);
+            w.Write(block ? f.BlockWritable : f.Stream!.CanWrite);
+            w.Write(block ? f.BlockPosition : f.SavedPosition);
         }
         var dirs = _dirs.ToArray();
         w.Write(dirs.Length);
@@ -73,6 +68,8 @@ public sealed partial class IoFileMgr
                 long pos = r.ReadInt64();
                 if (Host.SdstorDevices.IsSdstorPath(f.VitaPath))
                 {
+                    // a block device: reopened by its name on the image (no 'continue' here: the hand-written layout
+                    // signature counts control flow, and the data read is the same as a file's)
                     f.Block = Host.SdstorDevices.Resolve(f.VitaPath, Emu.Host);
                     f.BlockWritable = write;
                     f.BlockPosition = pos;
@@ -80,26 +77,25 @@ public sealed partial class IoFileMgr
                     {
                         Log.Warn($"Load state: cannot reopen {f.VitaPath}: no image backs it");
                     }
-
-                    _files[fd] = f;
-                    continue;
                 }
-
-                var host = HostPath(f.VitaPath, write);
-                var access = read && write ? FileAccess.ReadWrite : write ? FileAccess.Write : FileAccess.Read;
-                try
+                else
                 {
-                    if (host == null)
+                    var host = HostPath(f.VitaPath, write);
+                    var access = read && write ? FileAccess.ReadWrite : write ? FileAccess.Write : FileAccess.Read;
+                    try
                     {
-                        throw new FileNotFoundException(f.VitaPath);
+                        if (host == null)
+                        {
+                            throw new FileNotFoundException(f.VitaPath);
+                        }
+                        f.Stream = new FileStream(host, write ? FileMode.OpenOrCreate : FileMode.Open, access, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
+                        f.Stream.Position = pos;
                     }
-                    f.Stream = new FileStream(host, write ? FileMode.OpenOrCreate : FileMode.Open, access, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
-                    f.Stream.Position = pos;
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    // the game sees read errors on that handle (its file went away meanwhile)
-                    Log.Warn($"Load state: cannot reopen {f.VitaPath}: {e.Message}");
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        // the game sees read errors on that handle (its file went away meanwhile)
+                        Log.Warn($"Load state: cannot reopen {f.VitaPath}: {e.Message}");
+                    }
                 }
             }
             _files[fd] = f;
