@@ -5927,6 +5927,16 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   que há na memória de 0x61100000 no início do dump. Se sim, a correção genérica é "carga lê só o que um store gravou
   naquele endereço; sem store anterior, o conteúdo da memória do guest", com teste sintético (A sem store escreve,
   B com load lê o anterior; com store; Ex com load≠store; MSAA) e `--compare` nos dumps.
+  Andamento (ac3l2x, 30/11/2026; não resolvido, sem código): `--trace-draws=3637` do dump de 23/11 a 1x e a 2x:
+  nenhuma cena usa sceGxmBeginSceneEx (todas com `loadDs` = `ds`; o G-buffer carrega e grava o próprio 0x61100000), então
+  a hipótese "carga de outra superfície que nunca recebeu store" do ac3l2 está descartada. A 2x todas as cenas saem a
+  2x (ds 1920x1600) e a composição final (draw 963) lê a cena 704x384 e o bloom 176x96 como alvos `*2x`; não há
+  amostragem, resolve, mip ou cópia de superfície na escala 1x nesse quadro: o borrão é a ampliação 704x384→960x544
+  do próprio jogo. O pisca continua sendo o empate de 1-2 LSB entre a parede do G-buffer e os oclusores do pré-passe
+  (sem FORCE_STORE) que o VitaSharp deixa visíveis à carga do G-buffer; a captura F8/dump já traz tudo o que o
+  replay precisa. O que falta é comportamento do SGX543 (o que a carga do G-buffer lê quando o pré-passe não grava,
+  e a precisão/regra de empate do ISP), medível só num homebrew no aparelho (pré-passe sem store + cena com load e
+  LESS_EQUAL em faces coplanares, lendo a profundidade gravada).
 - [ ] [P1][G] PSM em Unity não abre (relato do usuário, 22/11/2026; log de 19:33, NPOA00239): o título traz o próprio
   runtime (`ux0:psm/<título>/runtime/eboot.bin`, PCSI00010 "Unity Runtime for PlayStation Mobile", mais mono_prx e
   bridge_prx), que está cifrado com a chave do conteúdo, e o carregador o lê como SELF comum: `InvalidDataException: Not
