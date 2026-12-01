@@ -662,8 +662,11 @@ public sealed class GpuQueue : IDisposable
 
     private static uint CopyAndHash(DrawCommand d)
     {
-        LateUniformCopy?.Invoke(d);
-        return System.IO.Hashing.XxHash32.HashToUInt32(d.VertexUniformSpan) ^ System.IO.Hashing.XxHash32.HashToUInt32(d.FragmentUniformSpan) * 31;
+        using (UniformArena.Access())
+        {
+            LateUniformCopy?.Invoke(d);
+            return System.IO.Hashing.XxHash32.HashToUInt32(d.VertexUniformSpan) ^ System.IO.Hashing.XxHash32.HashToUInt32(d.FragmentUniformSpan) * 31;
+        }
     }
 
     /// <summary>The highest command sequence a guest thread waits for (<see cref="WaitFor"/>).</summary>
@@ -1020,7 +1023,15 @@ public sealed class GpuQueue : IDisposable
                 WaitSceneGate(lateDraw, gate);
             }
 
-            LateUniformCopy?.Invoke(lateDraw);
+            if (LateUniformCopy is { } lateUniformCopy)
+            {
+                // writes into the draw's arena chunks (UniformArena.Access)
+                using (UniformArena.Access())
+                {
+                    lateUniformCopy(lateDraw);
+                }
+            }
+
             if (lateDraw.Scene is { } scene)
             {
                 ReadBound = scene.ReadBound;

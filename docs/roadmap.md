@@ -3664,6 +3664,29 @@ adiante.
   evento, 0 BSSIDs) e `LocationFirmwarePathTests` (linha do F8). O que testar: com Localização ligada, abrir o Near
   (NPXS10000) e ver se ele mostra a posição do host; no log, "Location: the firmware's Wi-Fi positioning request
   answered" com o pedido trazendo pontos de acesso; uma captura F8 com "Wi-Fi scan: 3 synthetic networks".
+- (01/12/2026, falta testar) [P2][M] Falha intermitente 0xC0000005 na thread da GPU (`VulkanRenderer.UniformSet`,
+  durante a suíte) e dentro do coreclr (Dead Space) (fix/c0000005; item de "Bugs em aberto"). Causa achada no código:
+  os blocos de uniforms dos draws ficam em pedaços do `UniformArena` que são memória mapeada do Vulkan do renderer
+  (`IUniformHeap`); o `UniformArena.Detach` (fim do renderer: troca de backend no load de estado, resolução interna,
+  MSAA, LoadExec, `Dispose`) copiava o pedaço para memória gerenciada e o renderer liberava a memória logo depois,
+  sem esperar quem já tinha tomado o `Span` dela: a thread do guest escrevendo os uniforms de um draw
+  (`Gxm.SubmitDraw`), a cópia tardia de uniforms do worker da GPU e, na suíte (testes de Vulkan em paralelo e um
+  arena por processo), o worker de outro renderer copiando para o seu anel os uniforms de um pedaço do renderer que
+  terminava (`DrawUniformInfos`, logo antes do `UniformSet`). A escrita ia para memória liberada (AV no memmove do
+  coreclr) ou se perdia. Agora todo `Span` de pedaço é tomado e usado dentro de `UniformArena.Access()` (escopo por
+  thread, aninhável, uma troca atômica numa palavra da própria thread no escopo de fora) e o `Detach` marca o
+  pedido, espera todos os escopos abertos saírem e só então move os pedaços; um escopo que começa durante o
+  `Detach` espera ele terminar e já vê a memória gerenciada; `Detach` dentro de um escopo é recusado. Locais
+  cobertos: `Gxm.SubmitDraw`, a cópia tardia e o hash da checagem do `GpuQueue`, o draw do renderer e seus traces,
+  a gravação e a leitura do GPU dump e o `replay-gpu`. Os caminhos anteriores do mesmo tipo (worker sob o
+  `Dispose`, `FenceRetireWatcher`, fim da sessão, `Prefetch`) já estavam corrigidos (`GpuQueueDetachTests`,
+  `FenceRetireWatcherTests`, `GpuSessionEndTests`, `RendererPrefetchDisposeTests`); uma queda nova sai com
+  registradores, pilha e bloco pelo log de crash nativo, também no testhost (`TestHostCrashLog`). Testes:
+  `UniformArenaHeapTests` (o `Detach` espera a thread que escreve no pedaço e a escrita não se perde; escopo que
+  começa durante o `Detach` vê o pedaço movido; escopos aninhados e `Rent` dentro de um escopo não esperam o
+  `Detach`; `Detach` dentro de um escopo é recusado). Testar: carregar um save state, trocar a resolução interna e
+  sair de um jogo várias vezes no meio do gameplay (Dead Space): nenhum fechamento com 0xC0000005; no CI/suíte, a
+  queda intermitente não volta.
 - (01/12/2026, falta testar) [P3][G] **Localização pelo caminho do firmware: o serviço de posição Wi-Fi responde com a
   fonte do host** (fix/gpsfw). Num Vita Wi-Fi o `liblocation_provider.suprx` do shell (FW 3.74, sem GPS) pergunta a
   posição ao serviço Skyhook WPS (`https://api.skyhookwireless.com/wps2/location`, XML `LocationRQ`/`LocationRS`,
@@ -6241,46 +6264,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   das versões anteriores vai uma vez para `ur0:kernel_plugins` (cada item que ainda não está lá; a pasta antiga vazia é
   apagada), e os `.skprx` continuam em `ur0:tai`. Testes: `KernelPluginOptionTests.TheFolderIsUr0KernelPlugins`,
   `TheFolderOfEarlierVersionsMovesIntoUr0`, `AnOldEntryNeverOverwritesTheNewFolder` (falham sem a mudança).
-- [ ] [P2][M] Falha intermitente 0xC0000005 (vista 2 vezes, 15/11/2026: uma em `VulkanRenderer.UniformSet`, na thread da
-  GPU, durante a suíte; uma dentro do coreclr no Dead Space). Não reproduziu (bugA2, timebox): 4 corridas das classes
-  Renderer/Vulkan/RetireWake/UniformSet (30 testes cada, SwiftShader, com a máquina carregada), 0 falhas. Pistas para
-  quem pegar: dentro do `UniformSet` o único código nativo é o `vkUpdateDescriptorSets` sobre um set recém-alocado,
-  com handles de buffer que vêm do `DescriptorBufferInfo` do draw. Um AV ali aponta para um buffer/set destruído
-  (o `Dispose` do renderer não para a thread que chama o `Draw`, e um teste que solta o renderer com a thread da
-  GPU ainda desenhando cairia assim) ou para um device compartilhado entre testes. Próximo passo: guardar o log do
-  testhost / `--blame-crash` (curto, apagando o dump) na próxima vez que acontecer e ver qual teste estava rodando.
-  Achado (23/11/2026, crash2): a suíte `Category!=Slow` caiu 2 vezes sem exceção gerenciada, com a máquina
-  sobrecarregada, perto do `PigletHleTests.Draw_TriangleAndTexturedQuad_ReadBack`. Causa confirmada de uma corrida
-  desse tipo: o `GpuQueue.Backend = null` não esperava o worker, que roda `Idle()` no renderer sempre que a fila
-  esvazia (submit, espera de fences); todos os testes de Vulkan fazem `WaitIdle(); Backend = null; renderer.Dispose()`
-  e destruíam o device sob o worker. Corrigido: o setter toma o `_backendLock` (a troca pelo `ReplaceOn` usa
-  `InstallBackend` sem tomar de novo); teste `GpuQueueDetachTests` (falha sem a correção). Falta: pegar um dump de uma
-  queda real para confirmar que era essa a pilha (o laço de Piglet/Renderer sob carga não reproduziu no timebox).
-  Para pegar a pilha (25/11/2026): o log de crash nativo (`Util/NativeCrashLog.cs`) cobre a corrupção de heap
-  (0xC0000374) e o AV em código nativo (0xC0000005, desde fix/endcrash1), só no front-end (o testhost não o instala).
-  Rodar a suíte sob `cdbX64 -o -G` com `sxd av` e `sxd -c2 "kn 60; !clrstack -f; q" av` (SOS do `dotnet-sos`), ou com
-  WER LocalDumps (precisa de administrador), e apagar o dump depois.
-  O `Prefetch` do `Submit` (fora do lock, na thread que envia) já era protegido pelo próprio renderer
-  (`_prefetchActive` + `StopShaderWorkers` no início do `Dispose`); faltava a barreira completa entre gravar o flag
-  e ler a contagem (no ARM64 a saída do lock é só release). Feito, contrato descrito no `IGpuBackend.Prefetch` e
-  coberto por `RendererPrefetchDisposeTests`.
-  Corrigido (24/11/2026, fix/small2): outro caminho nativo que sobrevivia ao `Dispose` era o watcher de fences
-  (`FenceRetireWatcher`, só com `VITASHARP_RETIRE_WAKE=1`/`measure`, ligado nos testes `RetireWake*`): o `Dispose`
-  fazia `Join(1000)` e destruía as fences, e o renderer o device logo depois, mesmo com a thread ainda dentro do
-  `vkWaitForFences` (uma thread sem CPU numa máquina sobrecarregada passa de 1 s). Agora o `Dispose` espera a thread
-  sair, sem prazo; ela confere o pedido de parada depois de cada espera (no máximo 50 ms). Teste:
-  `FenceRetireWatcherTests` (fences falsas com a espera presa; falha sem a correção). O resto continua: guardar o log
-  do testhost na próxima queda para ver a pilha.
-  Corrigido (25/11/2026, fix/endcrash1): mais um caminho do mesmo tipo, no fim da sessão. O `Emulator.Dispose` fazia
-  `Gpu.Dispose()` (para o worker com `Join(2000)`) e `Gpu.Backend?.Dispose()` sem o `_backendLock`: com SwiftShader numa
-  máquina carregada, um present ainda esperando a fence do quadro anterior passa de 2 s, e o `Dispose` do renderer
-  destruía os command pools debaixo dele (pilha no re-run do `SessionCaptureRerunTests`, 1 em 50: `Fatal error.
-  0xC0000005` em `Vk.ResetCommandPool` <- `BeginFrameIfNeeded` <- `Present` <- `GpuQueue.Run`, depois de "Run
-  finished"). Agora o fim usa `GpuQueue.Shutdown()`: para o worker, loga se ele ainda está num comando e descarta o
-  backend só com o lock (o worker fora dele), tirando-o da fila no mesmo passo; um worker que nunca sai (driver preso)
-  deixa o backend sem `Dispose` e uma linha de erro. Teste: `GpuSessionEndTests` (worker preso no Execute e no Idle;
-  falha sem a correção). O log de crash nativo passou a cobrir também o AV em código nativo (0xC0000005), com o
-  `VITASHARP_DEBUG_NATIVE_CRASH=access` e `NativeCrashLogTests`.
 - [x] Minecraft (PCSE00491) no Android fica mais lento com o tempo: duplicado (15/11/2026), junto no item "Minecraft
   (PCSE00491) fica lento jogando no celular" da seção Android. Nota que só estava aqui: no desktop o UC passou 18 s em
   sceAvcdecDeleteDecoder na tela de título com o main num PC só (f1567), a conferir
