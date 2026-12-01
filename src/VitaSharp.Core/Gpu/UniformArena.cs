@@ -211,26 +211,159 @@ public static class UniformArena
         s_freeManaged = 0;
     }
 
-    /// <summary>The heap is destroyed: its chunks, free or still held by queued draws, move to managed memory.</summary>
+    /// <summary>The heap is destroyed: its chunks, free or still held by queued draws, move to managed memory. Waits
+    /// until no thread is inside an <see cref="Access"/> scope (one that took a chunk's <see cref="UniformChunk.Span"/>
+    /// before the move would write or read the heap memory the caller frees right after: the access violations of a
+    /// guest thread writing a draw's uniforms, or of another renderer's GPU worker copying them, while a renderer was
+    /// disposed). The caller must not be inside a scope itself.</summary>
     public static void Detach(IUniformHeap heap)
     {
-        lock (s_lock)
+        lock (s_detachLock)
         {
-            if (s_heap == heap)
+            if (t_access is { Depth: > 0 })
             {
-                s_heap = null;
+                throw new InvalidOperationException("UniformArena.Detach inside an access scope would wait for itself");
             }
 
-            foreach (UniformChunk uniformChunk in s_heapChunks)
+            lock (s_lock)
             {
-                if (uniformChunk.Heap == heap)
+                if (s_heap == heap)
                 {
-                    uniformChunk.Detach();
+                    s_heap = null;
                 }
             }
 
-            s_heapChunks.RemoveAll(c => c.Heap == null);
-            s_freeManaged = s_free.Count(c => c.Heap == null);
+            Volatile.Write(ref s_detaching, true);
+            Interlocked.MemoryBarrier(); // pairs with the exchange in Access: either the scope is seen, or it sees the flag
+            try
+            {
+                WaitForAccessScopes();
+                lock (s_lock)
+                {
+                    foreach (UniformChunk uniformChunk in s_heapChunks)
+                    {
+                        if (uniformChunk.Heap == heap)
+                        {
+                            uniformChunk.Detach();
+                        }
+                    }
+
+                    s_heapChunks.RemoveAll(c => c.Heap == null);
+                    s_freeManaged = s_free.Count(c => c.Heap == null);
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref s_detaching, false);
+            }
+        }
+    }
+
+    /// <summary>A thread's <see cref="Access"/> nesting depth (registered once per thread, read by <see cref="Detach"/>).</summary>
+    private sealed class AccessSlot(Thread owner)
+    {
+        public readonly Thread Owner = owner;
+        public int Depth;
+    }
+
+    [ThreadStatic]
+    private static AccessSlot? t_access;
+    private static readonly List<AccessSlot> s_accessSlots = new();
+    private static readonly object s_detachLock = new();
+    private static bool s_detaching;
+
+    /// <summary>Statistics (tests): how many times a scope waited for a <see cref="Detach"/> before it began.</summary>
+    public static long AccessWaits;
+
+    /// <summary>
+    /// A scope in which the calling thread may take <see cref="UniformChunk.Span"/> of any chunk and read or write it:
+    /// a heap chunk's span points into a renderer's GPU-visible memory, which <see cref="Detach"/> moves to managed
+    /// memory and its renderer frees right after, so no span may be taken before the scope or kept after it. Scopes
+    /// nest; the outermost one waits while a <see cref="Detach"/> is moving chunks. Inside a scope nothing may wait for
+    /// another thread (a GPU queue slot, a fence, the backend lock): a <see cref="Detach"/> waits for the scope. Cost:
+    /// one interlocked exchange on a per-thread word for the outermost scope.
+    /// </summary>
+    public static AccessScope Access()
+    {
+        AccessSlot slot = t_access ?? RegisterAccessSlot();
+        if (slot.Depth > 0)
+        {
+            slot.Depth++;
+            return new AccessScope(slot);
+        }
+
+        while (true)
+        {
+            Interlocked.Exchange(ref slot.Depth, 1); // a full fence before reading the flag (Dekker with Detach)
+            if (!Volatile.Read(ref s_detaching))
+            {
+                return new AccessScope(slot);
+            }
+
+            Volatile.Write(ref slot.Depth, 0);
+            Interlocked.Increment(ref AccessWaits);
+            var spinWait = new SpinWait();
+            while (Volatile.Read(ref s_detaching))
+            {
+                spinWait.SpinOnce();
+            }
+        }
+    }
+
+    /// <summary>Ends an <see cref="Access"/> scope (dispose it with <c>using</c>).</summary>
+    public readonly ref struct AccessScope
+    {
+        private readonly AccessSlot _slot;
+
+        internal AccessScope(object slot)
+        {
+            _slot = (AccessSlot)slot;
+        }
+
+        public void Dispose()
+        {
+            // release: the scope's reads and writes of heap memory happen before Detach sees the depth drop
+            Volatile.Write(ref _slot.Depth, _slot.Depth - 1);
+        }
+    }
+
+    /// <summary>True while a <see cref="Detach"/> waits for the access scopes or moves the chunks.</summary>
+    public static bool DetachPending => Volatile.Read(ref s_detaching);
+
+    /// <summary>True when the calling thread is inside an <see cref="Access"/> scope.</summary>
+    public static bool InAccessScope => t_access is { Depth: > 0 };
+
+    private static AccessSlot RegisterAccessSlot()
+    {
+        var slot = new AccessSlot(Thread.CurrentThread);
+        lock (s_accessSlots)
+        {
+            s_accessSlots.RemoveAll(s => !s.Owner.IsAlive);
+            s_accessSlots.Add(slot);
+        }
+
+        t_access = slot;
+        return slot;
+    }
+
+    /// <summary>Waits until every thread is out of its <see cref="Access"/> scopes (<see cref="s_detaching"/> is set,
+    /// so no new outermost scope begins). The registry lock is not held while waiting: a thread registering its first
+    /// scope then would block the waiter's own progress; a slot registered after the snapshot sees the flag.</summary>
+    private static void WaitForAccessScopes()
+    {
+        AccessSlot[] slots;
+        lock (s_accessSlots)
+        {
+            slots = s_accessSlots.ToArray();
+        }
+
+        foreach (AccessSlot slot in slots)
+        {
+            var spinWait = new SpinWait();
+            while (Volatile.Read(ref slot.Depth) != 0)
+            {
+                spinWait.SpinOnce();
+            }
         }
     }
 

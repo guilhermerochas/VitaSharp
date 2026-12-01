@@ -2164,28 +2164,32 @@ public sealed partial class Gxm : HleModule
         cmd.State = state;
         // one zero-filled arena slice holds both stages' uniform blocks until the GPU worker executed the draw
         int vBytes = vp.Info.DataBytes, fBytes = fp.Info?.DataBytes ?? 0, vAligned = UniformArena.Align(vBytes);
-        if (vBytes + fBytes > 0)
+        // the chunk spans are heap memory a renderer frees when it ends: taken and used only inside the scope
+        using (UniformArena.Access())
         {
-            // the slice is zero (UniformArena); CopyUniforms writes the buffers' bytes and marks them
-            var chunk = cmd.UniformChunk = UniformArena.Rent(vAligned + fBytes, out int off, clear: false);
-            cmd.VertexUniformsOffset = off;
-            cmd.FragmentUniformsOffset = off + vAligned;
-            if (UbZeroFull) { chunk.Span.Slice(off, vAligned + fBytes).Clear(); chunk.MarkWritten(off, vAligned + fBytes); }
-            else if (UbZeroCheck) System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(chunk.Span.Slice(off, vAligned + fBytes)).Fill(PoisonWord);
+            if (vBytes + fBytes > 0)
+            {
+                // the slice is zero (UniformArena); CopyUniforms writes the buffers' bytes and marks them
+                var chunk = cmd.UniformChunk = UniformArena.Rent(vAligned + fBytes, out int off, clear: false);
+                cmd.VertexUniformsOffset = off;
+                cmd.FragmentUniformsOffset = off + vAligned;
+                if (UbZeroFull) { chunk.Span.Slice(off, vAligned + fBytes).Clear(); chunk.MarkWritten(off, vAligned + fBytes); }
+                else if (UbZeroCheck) System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(chunk.Span.Slice(off, vAligned + fBytes)).Fill(PoisonWord);
+            }
+            var uniforms = cmd.UniformChunk is { } uc ? uc.Span : default;
+            cmd.UniformsLate = UbLate && GpuQueue.LateUniformCopy != null;
+            cmd.Gate = cmd.UniformsLate && UbAtSceneEnd ? _sceneGate : null;
+            cmd.Scene = _sceneGate;
+            cmd.VertexUniformsLength = CopyUniforms(vp.Info, vUbs, uniforms.Slice(cmd.VertexUniformsOffset, vBytes), cmd.UniformChunk, cmd.VertexUniformsOffset, cmd, 0, cmd.UniformsLate);
+            cmd.FragmentUniformsLength = fp.Info != null ? CopyUniforms(fp.Info, fUbs, uniforms.Slice(cmd.FragmentUniformsOffset, fBytes), cmd.UniformChunk, cmd.FragmentUniformsOffset, cmd, 2, cmd.UniformsLate) : 0;
+            if (UbZeroCheck && !cmd.UniformsLate && cmd.UniformChunk != null)
+            {
+                CheckPoison(vp.Info, uniforms.Slice(cmd.VertexUniformsOffset, vBytes));
+                if (fp.Info != null) CheckPoison(fp.Info, uniforms.Slice(cmd.FragmentUniformsOffset, fBytes));
+            }
+            if (UbAudit) AuditDraw(vp, vUbs, cmd.VertexUniformsLength);
+            if (BtDrawIndexCount != 0 && indexCount == BtDrawIndexCount) LogDrawUniforms(vp, uniforms.Slice(cmd.VertexUniformsOffset, vBytes));
         }
-        var uniforms = cmd.UniformChunk is { } uc ? uc.Span : default;
-        cmd.UniformsLate = UbLate && GpuQueue.LateUniformCopy != null;
-        cmd.Gate = cmd.UniformsLate && UbAtSceneEnd ? _sceneGate : null;
-        cmd.Scene = _sceneGate;
-        cmd.VertexUniformsLength = CopyUniforms(vp.Info, vUbs, uniforms.Slice(cmd.VertexUniformsOffset, vBytes), cmd.UniformChunk, cmd.VertexUniformsOffset, cmd, 0, cmd.UniformsLate);
-        cmd.FragmentUniformsLength = fp.Info != null ? CopyUniforms(fp.Info, fUbs, uniforms.Slice(cmd.FragmentUniformsOffset, fBytes), cmd.UniformChunk, cmd.FragmentUniformsOffset, cmd, 2, cmd.UniformsLate) : 0;
-        if (UbZeroCheck && !cmd.UniformsLate && cmd.UniformChunk != null)
-        {
-            CheckPoison(vp.Info, uniforms.Slice(cmd.VertexUniformsOffset, vBytes));
-            if (fp.Info != null) CheckPoison(fp.Info, uniforms.Slice(cmd.FragmentUniformsOffset, fBytes));
-        }
-        if (UbAudit) AuditDraw(vp, vUbs, cmd.VertexUniformsLength);
-        if (BtDrawIndexCount != 0 && indexCount == BtDrawIndexCount) LogDrawUniforms(vp, uniforms.Slice(cmd.VertexUniformsOffset, vBytes));
         vUbs.AsSpan(0, Math.Min(vUbs.Length, 15)).CopyTo(cmd.VertexUniformAddrs);
         fUbs.AsSpan(0, Math.Min(fUbs.Length, 15)).CopyTo(cmd.FragmentUniformAddrs);
         cmd.PrimitiveType = (byte)(primType >> 26);
