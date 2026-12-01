@@ -124,10 +124,22 @@ public sealed partial class AppMgr : HleModule
         Directory.CreateDirectory(hostDir);
         // each mount gets its own device (trophy_dat0:, trophy_dat1:...): the shell's trophy server keeps the user's
         // file (302) and a title's data (303) mounted at the same time and opens files through the names it got
+        return MountUnique(device, hostDir, mountPoint);
+    }
+
+    /// <summary>Mounts <paramref name="hostDir"/> on the first free device of <paramref name="device"/>'s family
+    /// ("theme0", "theme1"...), registers it as this process's mount and writes "device:" to the 16-byte
+    /// <paramref name="mountPoint"/>.</summary>
+    int MountUnique(string device, string hostDir, uint mountPoint)
+    {
         lock (_mounts)
         {
             string prefix = device.TrimEnd('0');
-            for (int i = 0; _mounts.Contains(device); i++) device = $"{prefix}{i}";
+            for (int i = 0; _mounts.Contains(device); i++)
+            {
+                device = $"{prefix}{i}";
+            }
+
             _mounts.Add(device);
         }
         Emu.Vfs.Mount(device, hostDir);

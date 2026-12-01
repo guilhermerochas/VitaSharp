@@ -2611,15 +2611,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   montagem no AppMgr, então um sceAppMgrUmount dele falha: conferir no appmgr 3.74 o que é montado (o SAVEDATA do
   emulador de PSP) e o ponto devolvido; o par do apputil.suprx NID_C3CB128B/NID_C0418B1C (montagem
   da raiz de saves do PSP com contagem de uso, dono 0xCA) já está feito (9c263ffe).
-- [ ] [P3][G] Temas do Vita (pedido do usuário, 10/11/2026): instalar e usar temas como no aparelho. (1) Instalação: `.pkg` de
-  tema da loja (content type de tema; o agente de PKG já detecta o tipo) com a licença, extraído para `ux0:theme/<id>`
-  com o `theme.xml` e as imagens/sons, e registrado como o firmware faz (banco do shell / app.db, lista de temas das
-  Configurações); também os temas personalizados que o Vita aceita. (2) Uso pelo shell de verdade: Configurações ->
-  Tema e fundo lista os temas instalados, aplicar troca a tela inicial, a tela de bloqueio, os ícones do sistema, o
-  fundo e a música de fundo, como no Vita (o shell.self/libpaf faz isso sozinho se o sistema embaixo responder certo:
-  arquivos em ux0:theme, registro `/CONFIG/THEME`, notificação ao shell). (3) Launcher: instalar tema pelo mesmo
-  diálogo de `.pkg` e mostrar o tipo. Validar com um tema oficial gratuito e um personalizado: aplicar, reiniciar o
-  shell e conferir que continua aplicado.
+- [ ] [P3][G] Temas do Vita (pedido do usuário, 10/11/2026). A instalação do `.pkg` de tema e o uso pelo shell real
+  estão em "Corrigido, falta o usuário testar" (feat/themes, 01/12/2026). Falta: (3) Launcher: mostrar o tipo "tema"
+  no diálogo de `.pkg`; temas personalizados (pasta com `theme.xml` sem licença, como o Vita com HENkaku aceita).
   (4) Baixar temas (pedido do usuário, 13/11/2026: "temas do shell do Vita, seja exportando o link dos oficiais ou
   temas que a comunidade cria que eu possa customizar o meu Vita"), no launcher e no Android: colar o link de um
   tema oficial (o `.pkg` da loja; instala com a licença real da conta do usuário, nunca gerada) ou escolher/colar
@@ -3841,6 +3835,18 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P3][G] **Temas do Vita: instalação e uso pelo shell real** (feat/themes). Como o FW 3.74
+  faz (shell.self + SceAppMgr): o `.pkg` de tema (content type 0x1F) fica em `ux0:theme/<content id>` com a licença em
+  `ux0:license/theme/<content id>.rif`; o shell guarda o tema aplicado em `/CONFIG/THEME/current_theme` (e o fundo em
+  `wallpaper`), lista `ux0:theme` sozinho na `tbl_theme` do app.db (livespace_db) e, para aplicar ou mostrar um tema,
+  chama `sceAppMgrThemeDataMount(content id, NULL, NULL, char mountPoint[16])` e lê o `theme.xml` pelo ponto de
+  montagem devolvido. O HLE lia o 2º argumento como o caminho (NULL: todo tema instalado falhava com 0x80802016) e não
+  devolvia ponto de montagem; agora monta a pasta do tema num ponto próprio por montagem (`theme0:`, `theme1:`...),
+  desmontado pelo `sceAppMgrUmount`. F8: a linha `theme:` do `context.txt` diz o tema aplicado, a pasta (caminho do
+  guest) e se o `theme.xml` e a licença estão onde o shell abre. Testes em `AppMgrHleTests` (pacote de tema sintético
+  instalado e montado; erros; linha do F8), os de montagem falham sem a mudança. O que testar: instalar um tema
+  gratuito da loja pelo diálogo de `.pkg`, abrir Configurações -> Tema e fundo, aplicar o tema (tela inicial, tela de
+  bloqueio, fundo, música), reiniciar o shell e conferir que continua aplicado; F8 mostra `theme: installed <id>`.
 - (01/12/2026, falta testar) [P3][G] **Localização pelo caminho do firmware: o serviço de posição Wi-Fi responde com a
   fonte do host** (fix/gpsfw). Num Vita Wi-Fi o `liblocation_provider.suprx` do shell (FW 3.74, sem GPS) pergunta a
   posição ao serviço Skyhook WPS (`https://api.skyhookwireless.com/wps2/location`, XML `LocationRQ`/`LocationRS`,
