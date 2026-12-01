@@ -140,6 +140,8 @@ public static class CaptureContext
         sb.AppendLine(Storage.DataFolder.CacheLine());
         // the Vita's time zone and summer time against the host's (a clock an hour off is read from here)
         sb.AppendLine(Firmware.SystemTimeZone.ClockLine(Hle.Modules.AppUtil.SystemRegistry(emu)));
+        // the home screen's applied theme and its folder, with its theme.xml and licence (guest paths only)
+        sb.AppendLine(Firmware.SystemTheme.CaptureLine(Hle.Modules.AppUtil.SystemRegistry(emu), emu.Options.FsRoot));
         // what the capture's save states were saved with (another computer loads them: rerun, --load-state)
         sb.AppendLine(StateSetupLine(emu));
         // the internal resolution (report.txt's "Where"): a picture problem may exist only at one scale
