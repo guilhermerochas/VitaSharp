@@ -110,6 +110,31 @@ public sealed partial class IoFileMgr
         return 0;
     }
 
+    /// <summary>SceCoredump's FILE_INFO: the process's open files (fd, path, position, size), by fd.</summary>
+    internal List<(int Fd, string Path, long Position, long Size)> OpenFilesForDump()
+    {
+        List<(int Fd, string Path, long Position, long Size)> files = [];
+        foreach ((int fd, OpenFile file) in _files)
+        {
+            long position = 0;
+            long size = 0;
+            try
+            {
+                position = file.Stream?.Position ?? file.BlockPosition;
+                size = file.Stream?.Length ?? 0;
+            }
+            catch (ObjectDisposedException)
+            {
+                // closed meanwhile: listed without its position
+            }
+
+            files.Add((fd, file.VitaPath, position, size));
+        }
+
+        files.Sort((a, b) => a.Fd.CompareTo(b.Fd));
+        return files;
+    }
+
     /// <summary>The debugger's fd list: the open file and directory fds of the process, up to <paramref name="max"/>
     /// into <paramref name="list"/>; *count the number written. NULL count 0x80010016.</summary>
     int FdList(uint list, uint max, uint count)
