@@ -175,3 +175,10 @@ reached yet, created milliseconds before its first draw). `VITASHARP_PIPELINE_LI
 shader translations and libraries instead. The `[shadercache] session` line and the F8 renderer description now
 end with "built on the GPU thread by prediction: not reached by a worker N (fragment program created < 100 ms
 before M), another key predicted K", outside debug mode.
+
+The F8 renderer description ("Pipelines so far", written mid-game, before the session line exists) and the session
+line also report the frames stalled by shader/pipeline work (>= 4 / 16.7 / 50 ms and the worst), shaders from the
+cache vs translated, the queued shaders a draw moved ahead (newest program first), and the driver time of every
+pipeline the workers built: "pipelines built by the workers N (H driver cache hits < 2 ms; p50 <= X ms, p90 <= Y ms,
+worst Z ms, T ms in all)" (`PipelineBuildTimes`, power-of-two buckets). A cold driver cache shows few hits and
+p50 in the tens of ms (30-420 ms per pipeline on the GTX 1650); a warm one, almost all hits.

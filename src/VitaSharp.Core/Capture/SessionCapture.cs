@@ -1615,6 +1615,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         sb.AppendLine(Input.TouchDiagnostics.Describe());
         sb.AppendLine($"files: {r.FilesSummary ?? "none recorded"}");
         sb.AppendLine($"audio-inputs: {r.AudioInputsSummary ?? "none recorded"}");
+        sb.AppendLine(_emu.Host.LocationDeliveries.Describe(_emu.Host.Location, _emu.Host.LocationWithheld));
         lock (_stateStopMs)
         {
             if (_stateStopMs.Count > 0)

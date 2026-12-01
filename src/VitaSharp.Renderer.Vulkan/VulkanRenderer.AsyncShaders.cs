@@ -600,7 +600,13 @@ public sealed unsafe partial class VulkanRenderer
 
             long t0 = FrameLedger.Now();
             Pipeline p = CreatePipeline(key, vs.Module, fsModule, vs.Bindings, vs.Attributes, topology);
-            FrameLedger.AddSince(FrameLedger.Cat.BgPipeline, t0);
+            long buildTicks = FrameLedger.Now() - t0;
+            FrameLedger.Add(FrameLedger.Cat.BgPipeline, buildTicks);
+            if (p.Handle != 0)
+            {
+                _workerPipelineTimes.Record(buildTicks);
+            }
+
             if (p.Handle == 0)
             {
                 return SharedBuild.Failed;
@@ -728,6 +734,13 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     private int _statPromotedJobs;
+
+    /// <summary>Driver time of each pipeline the workers built (program load, draw prefetch, prewarm): cold or warm
+    /// driver cache, in the session line and the F8 renderer description.</summary>
+    private readonly PipelineBuildTimes _workerPipelineTimes = new();
+
+    /// <summary>The workers' pipeline build times so far (tests, diagnostics).</summary>
+    internal PipelineBuildTimes WorkerPipelineTimes => _workerPipelineTimes;
 
     /// <summary>Starts the worker pool on first use; false once the renderer is shutting down.</summary>
     private bool EnsureShaderWorkers()
