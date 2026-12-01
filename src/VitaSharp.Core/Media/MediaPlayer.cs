@@ -367,7 +367,7 @@ public sealed unsafe class MediaPlayer : MediaPlayerBase
             }
             else
             {
-                Log.WarnOnce("avpix" + fmt, $"AvPlayer: unsupported pixel format {fmt}, showing luma only");
+                Log.WarnOnce($"avpix{fmt}", $"AvPlayer: unsupported pixel format {fmt}, showing luma only");
                 new Span<byte>(uv, w * h / 2).Fill(128);
             }
         }

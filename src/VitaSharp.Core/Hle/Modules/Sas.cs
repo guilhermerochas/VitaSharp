@@ -130,7 +130,7 @@ public sealed partial class Sas : HleModule
             int eq = token.IndexOf('=');
             if (eq <= 0 || !TryParseInt(token[(eq + 1)..], out int value))
             {
-                Log.WarnOnce("sas-cfg-" + token, $"sceSas: unparsed config token '{token}'");
+                Log.WarnOnce($"sas-cfg-{token}", $"sceSas: unparsed config token '{token}'");
                 continue;
             }
 
@@ -146,7 +146,7 @@ public sealed partial class Sas : HleModule
                     cfg = cfg with { Reverbs = value };
                     break;
                 default:
-                    Log.WarnOnce("sas-cfg-" + token, $"sceSas: unknown config key '{token}'");
+                    Log.WarnOnce($"sas-cfg-{token}", $"sceSas: unknown config key '{token}'");
                     break;
             }
         }
@@ -592,7 +592,7 @@ public sealed partial class Sas : HleModule
 
         if (type is not (SasEngine.EffectOff or SasEngine.EffectEcho or SasEngine.EffectDelay))
         {
-            Log.WarnOnce("sas-reverb" + type, $"sceSasSetEffectType({type}): reverb not modelled, the wet send passes through");
+            Log.WarnOnce($"sas-reverb{type}", $"sceSasSetEffectType({type}): reverb not modelled, the wet send passes through");
         }
 
         if (engine.EffectType != type)

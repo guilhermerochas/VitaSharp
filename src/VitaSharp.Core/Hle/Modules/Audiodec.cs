@@ -156,7 +156,7 @@ public sealed unsafe partial class Audiodec : HleModule
                 return ERR_INVALID_TYPE;
         }
         if (d.Codec == null && d.At9 == null && d.Type != TYPE_CELP)
-            Log.WarnOnce("audiodec-noffmpeg" + d.Type, $"sceAudiodec: no {CodecName(d.Type)} decoder (FFmpeg is unavailable): frames decode to silence");
+            Log.WarnOnce($"audiodec-noffmpeg{d.Type}", $"sceAudiodec: no {CodecName(d.Type)} decoder (FFmpeg is unavailable): frames decode to silence");
         d.Pcm = new short[pcmMax / 2 + 4096];
         lock (_decoders)
         {

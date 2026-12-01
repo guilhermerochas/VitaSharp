@@ -21,7 +21,7 @@ public sealed partial class Handwriting : HleModule
     internal uint Mode { get { lock (_lock) return _mode; } }
 
     static void Warn(string fn, uint r0 = 0, uint r1 = 0, uint r2 = 0, uint r3 = 0) =>
-        Log.WarnOnce("handwriting-" + fn, $"{fn}(0x{r0:X8}, 0x{r1:X8}, 0x{r2:X8}, 0x{r3:X8}): handwriting recognition is not emulated (prototype inferred)");
+        Log.WarnOnce($"handwriting-{fn}", $"{fn}(0x{r0:X8}, 0x{r1:X8}, 0x{r2:X8}, 0x{r3:X8}): handwriting recognition is not emulated (prototype inferred)");
 
     [Hle]
     int sceHandwritingGetBufferSize(uint r0)

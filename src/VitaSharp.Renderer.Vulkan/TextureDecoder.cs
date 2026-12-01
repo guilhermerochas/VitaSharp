@@ -258,7 +258,7 @@ public static class TextureDecoder
 
     private static Texels Unhandled(TexFormatInfo info, ReadOnlySpan<byte> data)
     {
-        Log.WarnOnce("texconv" + info.Convert, $"[gpu] texture conversion {info.Convert} is not implemented: texels passed through raw");
+        Log.WarnOnce($"texconv{info.Convert}", $"[gpu] texture conversion {info.Convert} is not implemented: texels passed through raw");
         var copy = Texels.Rent(data.Length);
         data.CopyTo(copy.Span);
         return copy;

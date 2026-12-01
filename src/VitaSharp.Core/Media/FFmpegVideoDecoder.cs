@@ -606,7 +606,7 @@ public sealed unsafe class FFmpegVideoDecoder : IVideoDecoder
         }
         else
         {
-            Log.WarnOnce("viddec-pix" + fmt, $"Video decoder: unsupported pixel format {fmt}, showing luma only");
+            Log.WarnOnce($"viddec-pix{fmt}", $"Video decoder: unsupported pixel format {fmt}, showing luma only");
             decodedPicture.U.AsSpan().Fill(128);
             decodedPicture.V.AsSpan().Fill(128);
         }

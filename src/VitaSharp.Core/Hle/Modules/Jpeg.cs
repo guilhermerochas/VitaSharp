@@ -347,7 +347,7 @@ public sealed partial class Jpeg : HleModule
         int n = data.Length;
         if (size < (uint)n)
         {
-            Log.WarnOnce("jpeg-short-" + what, $"sceJpeg decode: {what} buffer of {size} bytes, {n} needed; output truncated");
+            Log.WarnOnce($"jpeg-short-{what}", $"sceJpeg decode: {what} buffer of {size} bytes, {n} needed; output truncated");
             n = (int)size;
         }
         data.AsSpan(0, n).CopyTo(GuestMemory.Span(dst, n));

@@ -149,7 +149,7 @@ public sealed partial class NpSnsFacebook
             return FB_INVALID_ARGUMENT;
         }
 
-        Log.InfoOnce("facebook-" + nid, $"SceNpSnsFacebook NID_{nid}: no Facebook service (no linked account)");
+        Log.InfoOnce($"facebook-{nid}", $"SceNpSnsFacebook NID_{nid}: no Facebook service (no linked account)");
         return PsnAccount.Current.ServerError;
     }
 

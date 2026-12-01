@@ -211,7 +211,7 @@ public sealed partial class TriggerUtil
             return TRIGGER_ERR_KIND;
         }
 
-        Log.InfoOnce("trigger-" + nid, $"SceTriggerUtil NID_{nid}: kind {kind} accepted (no automatic start is scheduled)");
+        Log.InfoOnce($"trigger-{nid}", $"SceTriggerUtil NID_{nid}: kind {kind} accepted (no automatic start is scheduled)");
         return 0;
     }
 
@@ -264,7 +264,7 @@ public sealed partial class NpSocial
             return BASIC_INVALID_ARGUMENT;
         }
 
-        Log.InfoOnce("npbasic-" + nid, $"SceNpBasic NID_{nid}: no friend data on the local NP service");
+        Log.InfoOnce($"npbasic-{nid}", $"SceNpBasic NID_{nid}: no friend data on the local NP service");
         return PsnAccount.Current.ServerError;
     }
 

@@ -1063,7 +1063,7 @@ public sealed class GpuQueue : IDisposable
         }
         catch (Exception e)
         {
-            Log.WarnOnce("gpu-" + cmd.GetType().Name + e.GetType().Name, $"GPU backend failed on {cmd.GetType().Name}: {e}");
+            Log.WarnOnce($"gpu-{cmd.GetType().Name}{e.GetType().Name}", $"GPU backend failed on {cmd.GetType().Name}: {e}");
         }
         if (geometry != null)
         {

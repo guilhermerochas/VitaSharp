@@ -398,7 +398,7 @@ public sealed unsafe partial class Json
 
     /// <summary>The module asserts (BKPT) on an out-of-range position; this HLE logs and carries on like a debugger
     /// continuing past it.</summary>
-    static void OutOfRange(string what) => Log.WarnOnce("json-range-" + what, $"sce::Json::String::{what}: position out of range (the firmware module would hit a BKPT here)");
+    static void OutOfRange(string what) => Log.WarnOnce($"json-range-{what}", $"sce::Json::String::{what}: position out of range (the firmware module would hit a BKPT here)");
 
     uint RFind(uint rep, uint s, uint pos, uint n)
     {

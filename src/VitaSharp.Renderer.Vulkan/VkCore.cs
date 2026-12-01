@@ -322,7 +322,7 @@ public sealed unsafe class VkCore : IDisposable
         // once per kind of message: handles stripped (they differ per frame and command buffer), the rest kept
         // (a synchronization hazard names the conflicting command after the first 120 characters)
         string kind = System.Text.RegularExpressions.Regex.Replace(msg, "0x[0-9a-fA-F]+", "#");
-        Log.WarnOnce("vk:" + kind[..Math.Min(kind.Length, 400)], $"[Vulkan] {msg}");
+        Log.WarnOnce($"vk:{kind.AsSpan(0, Math.Min(kind.Length, 400))}", $"[Vulkan] {msg}");
         return Vk.False;
     }
 
