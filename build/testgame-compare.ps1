@@ -27,7 +27,9 @@ function Show-Usage {
 }
 
 function ConvertTo-GlobRegex([string]$glob) {
-    $parts = $glob -split '\*', -1 | ForEach-Object { [regex]::Escape($_) }
+    # No limit: -split keeps the empty parts in both editions, and a negative limit means "split from the right, at
+    # most N parts" in PowerShell 7 (pwsh on Linux and macOS) but "no limit" in Windows PowerShell 5.1.
+    $parts = $glob -split '\*' | ForEach-Object { [regex]::Escape($_) }
     return '^' + ($parts -join '.*') + '$'
 }
 

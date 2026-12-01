@@ -167,15 +167,7 @@ public abstract class TestGameCompareScriptTests : IDisposable
 
     private static string RepoRoot()
     {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "VitaSharp.sln")))
-            {
-                return directory.FullName;
-            }
-        }
-
-        throw new InvalidOperationException("VitaSharp.sln not found above " + AppContext.BaseDirectory);
+        return TestRepoRoot.Get();
     }
 
     private Result Run(string script, bool record, string first, string second, string? volatilePath)
