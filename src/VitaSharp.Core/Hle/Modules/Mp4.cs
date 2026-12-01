@@ -58,6 +58,18 @@ public sealed partial class Mp4 : HleModule
         if (demux == null)
         {
             Log.Warn($"sceMp4OpenFile: cannot open {path}");
+            if (temp.Length > 0)
+            {
+                // the copy spooled through the callbacks is not a movie: it would stay in the temp folder
+                try
+                {
+                    System.IO.File.Delete(temp);
+                }
+                catch (IOException)
+                {
+                }
+            }
+
             return 0;
         }
         var f = new File { Demux = demux, TempPath = temp, HostPath = host };
@@ -65,37 +77,74 @@ public sealed partial class Mp4 : HleModule
         lock (_files) { _files[_nextHandle] = f; return _nextHandle++; }
     }
 
-    /// <summary>Copies the movie through the game's file callbacks {arg, open, close, readOffset, size} into a temp file.</summary>
-    string? ReadThroughCallbacks(uint cb, string path)
+    /// <summary>
+    /// The size of each readOffset call: libscemp4 (FW 3.74, the streaming loop of its reader thread) reads the file
+    /// in sequential blocks of at most 0x10000 bytes, and game readers are written for that pattern. Metal Gear Solid
+    /// 3's reader serves reads from a 512 KB ring that it keeps filled up to 256 KB past the last offset read, and it
+    /// refills only while some bytes past that offset are buffered: reads of 256 KB ran past the filled part of the
+    /// ring, and the third one found nothing buffered, so its refill loop waited forever inside sceMp4OpenFile (a
+    /// black screen after skipping a cutscene with X).
+    /// </summary>
+    internal const uint CallbackReadBlock = 0x10000;
+
+    /// <summary>Copies the movie through the game's file callbacks {arg, open, close, readOffset, size} into a temp
+    /// file, in the library's sequential reads of <see cref="CallbackReadBlock"/> bytes.</summary>
+    internal string? ReadThroughCallbacks(uint cb, string path)
     {
-        if (GuestThread.Current is not { } t) return null;
-        uint arg = GuestMemory.R32(cb), open = GuestMemory.R32(cb + 4), close = GuestMemory.R32(cb + 8);
-        uint read = GuestMemory.R32(cb + 12), size = GuestMemory.R32(cb + 16);
-        if (open == 0 || read == 0 || size == 0) return null;
+        if (GuestThread.Current is not { } thread)
+        {
+            return null;
+        }
+
+        uint arg = GuestMemory.R32(cb);
+        uint open = GuestMemory.R32(cb + 4);
+        uint close = GuestMemory.R32(cb + 8);
+        uint read = GuestMemory.R32(cb + 12);
+        uint size = GuestMemory.R32(cb + 16);
+        if (open == 0 || read == 0 || size == 0)
+        {
+            return null;
+        }
+
         uint pathBuf = Emu.Memory.Alloc((uint)path.Length + 1, "mp4 path");
         GuestMemory.WriteCString(pathBuf, path);
         try
         {
-            if ((int)t.CallGuest(open, arg, pathBuf) < 0) return null;
-            uint total = t.CallGuest(size, arg);
-            const uint Chunk = 256 * 1024;
-            uint buf = Emu.Memory.Alloc(Chunk, "mp4 read");
-            var tmp = TempMovies.NewPath("mp4", Guid.NewGuid().ToString("N"));
-            using (var fs = System.IO.File.Create(tmp))
+            if ((int)thread.CallGuest(open, arg, pathBuf) < 0)
             {
-                for (uint off = 0; off < total; off += Chunk)
+                return null;
+            }
+
+            uint total = thread.CallGuest(size, arg);
+            uint buffer = Emu.Memory.Alloc(CallbackReadBlock, "mp4 read");
+            string tempPath = TempMovies.NewPath("mp4", Guid.NewGuid().ToString("N"));
+            using (FileStream output = System.IO.File.Create(tempPath))
+            {
+                for (uint offset = 0; offset < total; offset += CallbackReadBlock)
                 {
-                    uint n = Math.Min(Chunk, total - off);
+                    uint count = Math.Min(CallbackReadBlock, total - offset);
                     // readOffset(arg, buffer, uint64 offset, size)
-                    if ((int)t.CallGuest(read, arg, buf, off, 0, n) < 0) break;
-                    fs.Write(GuestMemory.Span(buf, (int)n));
+                    if ((int)thread.CallGuest(read, arg, buffer, offset, 0, count) < 0)
+                    {
+                        break;
+                    }
+
+                    output.Write(GuestMemory.Span(buffer, (int)count));
                 }
             }
-            Emu.Memory.Free(buf);
-            if (close != 0) t.CallGuest(close, arg);
-            return tmp;
+
+            Emu.Memory.Free(buffer);
+            if (close != 0)
+            {
+                thread.CallGuest(close, arg);
+            }
+
+            return tempPath;
         }
-        finally { Emu.Memory.Free(pathBuf); }
+        finally
+        {
+            Emu.Memory.Free(pathBuf);
+        }
     }
 
     [Hle]

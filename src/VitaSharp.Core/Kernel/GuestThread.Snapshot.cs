@@ -127,7 +127,7 @@ public sealed unsafe partial class GuestThread
                 return IsParked ? null : $"thread '{Name}' (host) is not parked at its safe point yet";
             }
 
-            return BlockedInHost && _callDepth == 0 ? null : $"thread '{Name}' (host) is busy (depth {_callDepth}, parked {_parkedDepth}, {Status}, in {InWhat()})";
+            return BlockedInHost && _callDepth == 0 ? null : $"thread '{Name}' (host) is busy (depth {_callDepth}, parked {_parkedDepth}, {Status}, in {InWhat()}){DescribeGuestCalls()}";
         }
         int parked = _parkedDepth;
         if (parked == 0)
@@ -137,7 +137,7 @@ public sealed unsafe partial class GuestThread
         }
         if (parked > 0 || _callDepth > 0)
         {
-            return $"thread '{Name}' is inside a guest callback";
+            return $"thread '{Name}' is inside a guest callback{DescribeGuestCalls()}";
         }
 
         if ((_hleSeq & 1) == 1 && (Status == ThreadStatus.Waiting || BlockedInHost))
