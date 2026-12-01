@@ -5921,6 +5921,18 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
+- [ ] [P1][M] **ModNation Racers: Road Trip (PCSA00001): pista escura / sombra errada no Test drive** (em andamento,
+  01/12/2026, fix/mnrshadow). Feito no branch: superfícies de cor de 1 componente gravam o componente do SWIZZLE1
+  (`U8_A`/`S8_A` = alfa, `U16_G`/`S16_G`/`F16_G` = verde; `Core/Gxm/GxmColorSurface.cs`, gerador v36, máscara/blend do
+  componente no vermelho do host; teste `RendererColorSurfaceComponentTests`, falha sem a correção). A máscara de
+  sombra do jogo é uma `U8_A` 128x128 (0x6431D080), mas no dump do relato ela sai 0 nos dois casos (limpa com cor 0 e
+  os casters escrevem 0): o replay antes/depois deu 207/207 quadros iguais, **não é a causa do relato**. Causa provável
+  em aberto: as ~490 superfícies `U8_R` 32x32/64x64 que a pista lê como textura L8 (`U8` swizzle `1RRR`, unidade 2 dos
+  fs `2DB0CFBDF048F7F3`/`23727AB48B3CF8C5`/`05BBAE8CE0E22F32`: mapas de luz por peça) estão todas 0 no renderer; foram
+  renderizadas no carregamento da pista, antes do dump (cenas ~338), e `--no-targets` dá a mesma imagem. Próximo:
+  captura F8 com o preroll cobrindo o carregamento do Test drive (ou `VITASHARP_GPU_DUMP` desde o boot do menu) para
+  ver o programa/formato que as gera e a primeira divergência; o que o Vita guarda nelas (vídeo do jogo real: asfalto
+  cinza com sombra do kart).
 - [x] [P2][M] SIGSEGV do testhost no Linux com o Mesa lavapipe 22.3.6 (Debian 12) em `RendererPathsTests` e
   `CaptureVerifyRenderTests` (29/11/2026, quick5): fechado como ambiente local. Com os símbolos do Mesa
   (`mesa-vulkan-drivers-dbgsym`) a pilha é `fill_sampler_stage` (lvp_execute.c:1116) <- `handle_set_stage` na thread

@@ -2694,6 +2694,10 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
         var sb = new System.Text.StringBuilder();
         sb.Append($"rt 0x{rt.Address:X8} {rt.Width}x{rt.Height} fmt 0x{rt.ColorFormat:X8} {rt.Format} scene {rt.LastScene}:");
+        if (GxmColorSurface.StoredComponent(rt.ColorFormat) is var stored && stored != GxmColorSurface.Red)
+        {
+            sb.Append($" (stores the fragment {(stored == GxmColorSurface.Alpha ? "alpha" : "green")} in r)");
+        }
         for (int c = 0; c < 4; c++)
         {
             sb.Append($" {"rgba"[c]}[{min[c]:G4}..{max[c]:G4} mean {sum[c] / n:G4}]");

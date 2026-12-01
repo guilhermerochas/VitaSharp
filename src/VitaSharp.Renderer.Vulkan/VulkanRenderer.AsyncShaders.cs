@@ -354,7 +354,7 @@ public sealed unsafe partial class VulkanRenderer
     /// rules as BeginScene/ChooseMsaaPath (a wrong prediction only builds a pipeline nobody uses). Immutable and swapped
     /// as one reference: several guest threads may submit, and a torn tuple could pair a format with a sample count it
     /// does not support.</summary>
-    private sealed record PredictedScene(bool HasColor, Format RtFormat, Format Attach, SampleCountFlags Samples);
+    private sealed record PredictedScene(bool HasColor, Format RtFormat, Format Attach, SampleCountFlags Samples, uint ColorFormat = 0);
 
     private static readonly PredictedScene s_noColorScene = new(false, Format.Undefined, Format.Undefined, SampleCountFlags.Count1Bit);
     private PredictedScene _prefetchScene = s_noColorScene;
@@ -385,7 +385,7 @@ public sealed unsafe partial class VulkanRenderer
                 samples = sampleCountFlags;
             }
         }
-        _prefetchScene = new PredictedScene(true, f, attach, samples);
+        _prefetchScene = new PredictedScene(true, f, attach, samples, c.ColorFormat);
         PrebuildMsaaLoad(_prefetchScene);
     }
 
@@ -546,6 +546,12 @@ public sealed unsafe partial class VulkanRenderer
         byte mask = !j.FragEnabled || j.Fs.IsOutputUndefined ? (byte)0 : j.Blend?.ColorMask ?? 0xF; // see Draw
         bool blendOn = j.Blend is { } bi && !fsM.Gen.UsesFragColor && fsM.Gen.RawColorBits == 0 && !(bi.ColorFunc == 0 && bi.AlphaFunc == 0)
             && !(bi.ColorSrc == 1 && bi.ColorDst == 0 && bi.AlphaSrc == 1 && bi.AlphaDst == 0);
+        GxmBlendInfo? blend = j.Blend;
+        // as Draw: a one-component surface storing green or alpha blends and masks the host image's red channel
+        if (predictedScene.HasColor && GxmColorSurface.StoredComponent(predictedScene.ColorFormat) is var stored && stored != GxmColorSurface.Red)
+        {
+            (mask, blend) = GxmColorSurface.HostBlend(stored, mask, blend);
+        }
         // a programmable-blending program of a one-sample scene draws small pieces in a fetch pass (VulkanRenderer.SingleFetch.cs)
         if (fsM.Gen.UsesFragColor && fsM.Gen.RawColorBits == 0 && !ms && predictedScene.HasColor && j.FetchHints != null)
         {
@@ -553,7 +559,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         var key = new PipelineKey(vs.Module.Handle, fs.Module.Handle, vs.LayoutHash, attach, predictedScene.HasColor,
-            blendOn, j.Blend?.ColorFunc ?? 0, j.Blend?.AlphaFunc ?? 0, j.Blend?.ColorSrc ?? 1, j.Blend?.ColorDst ?? 0, j.Blend?.AlphaSrc ?? 1, j.Blend?.AlphaDst ?? 0,
+            blendOn, blend?.ColorFunc ?? 0, blend?.AlphaFunc ?? 0, blend?.ColorSrc ?? 1, blend?.ColorDst ?? 0, blend?.AlphaSrc ?? 1, blend?.AlphaDst ?? 0,
             mask, TopologyClass(topology), Formats.Polygon(j.PolygonMode), predictedScene.Samples, j.Static);
         DbgPredictedPipeline(j.Fs.Hash, fsKey, key, j.ProgramLoad);
 

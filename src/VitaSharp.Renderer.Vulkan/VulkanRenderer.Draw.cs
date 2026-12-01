@@ -1244,6 +1244,7 @@ public sealed unsafe partial class VulkanRenderer
     private int _drawSerial;
 
     private readonly HashSet<(uint, Format)> _rawLogged = new();
+    private readonly HashSet<uint> _storedComponentLogged = new();
     private readonly Dictionary<Format, bool> _rawFormatOk = new();
 
     private void DrawCore(DrawCommand d)
@@ -1425,6 +1426,15 @@ public sealed unsafe partial class VulkanRenderer
             blendOn = false;
         }
         byte tw1Key = !_tw1Active ? (byte)0 : tw1 && mask != 0 && (fs.Gen!.TileWord1 & TileWord1Use.Writes) != 0 ? (byte)2 : (byte)1;
+        // a one-component surface storing green or alpha: its mask bit and blend act on the host image's red channel
+        if (hasColor && GxmColorSurface.StoredComponent(_renderTarget!.ColorFormat) is var stored && stored != GxmColorSurface.Red)
+        {
+            (mask, blend) = GxmColorSurface.HostBlend(stored, mask, blend);
+            if (_storedComponentLogged.Add(_renderTarget.Address))
+            {
+                Log.Info($"[gpu] render target 0x{_renderTarget.Address:X8} {_renderTarget.Width}x{_renderTarget.Height} fmt 0x{_renderTarget.ColorFormat:X8}: one-component surface storing the fragment {(stored == GxmColorSurface.Alpha ? "alpha" : "green")}, written to the host image's red channel with that component's mask bit and blend");
+            }
+        }
         var key = new PipelineKey(vs.Module.Handle, fs.Module.Handle, vs.LayoutHash, attachFormat, hasColor,
             blendOn, blend?.ColorFunc ?? 0, blend?.AlphaFunc ?? 0, blend?.ColorSrc ?? 1, blend?.ColorDst ?? 0, blend?.AlphaSrc ?? 1, blend?.AlphaDst ?? 0,
             mask, TopologyClass(topology), Formats.Polygon(drawState.Front.PolygonMode), SceneSamples, StaticStateKey(in drawState, topology), tw1Key, passDraw, _multisampled && _msRtss);

@@ -275,7 +275,7 @@ public static class ShaderGenerator
     /// Version of the translator output. Persistent shader caches are keyed by it: bump it whenever a change to the
     /// USSE translation or to this generator alters the GLSL (or its metadata) produced for an existing program.
     /// </summary>
-    public const int GeneratorVersion = 35;
+    public const int GeneratorVersion = 36;
 
     /// <summary>Clip distances the generated vertex shaders may write (index 0 the far plane, 1-7 the GXM user clip
     /// planes 0-6): the Vulkan minimum of maxClipDistances.</summary>
@@ -1936,6 +1936,14 @@ float packC10(vec3 c) {
             }
 
             usseTranslator.Line($"out_color = {v.E};");
+            // a one-component surface that stores green or alpha (U8_A, F16_G...): the host's one-channel image keeps
+            // red, so the stored component goes there (alpha stays for the blend factors; GxmColorSurface)
+            int storedComponent = GxmColorSurface.StoredComponent(hints.ColorFormat);
+            if (storedComponent != GxmColorSurface.Red)
+            {
+                char c = GxmColorSurface.ComponentLetter(storedComponent);
+                usseTranslator.Line($"out_color = vec4(out_color.{c}{c}{c}, out_color.a);");
+            }
             // a one-word colour with the second output register word written: scratch the tile keeps (TileWord1Use)
             if (program.IsNativeColor && hints.OutputRegisterFormat != 0 && color.Type is DataType.UInt8 or DataType.Int8 && usseTranslator.WordType(Bank.Output, 1) != null)
             {
