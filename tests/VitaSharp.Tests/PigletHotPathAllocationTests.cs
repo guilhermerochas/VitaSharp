@@ -41,11 +41,11 @@ public sealed class PigletHotPathAllocationTests(GuestMemoryFixture fx)
         h.Run(() =>
         {
             (PgContext context, PgProgram program) = CurrentProgram(h);
-            var uniform2f = Bind<Action<int, float, float>>(h.Piglet, "glUniform2f");
-            var uniform1i = Bind<Action<int, int>>(h.Piglet, "glUniform1i");
-            var uniform1f = Bind<Action<int, float>>(h.Piglet, "glUniform1f");
-            var uniform4fv = Bind<Action<int, int, uint>>(h.Piglet, "glUniform4fv");
-            var uniform1iv = Bind<Action<int, int, uint>>(h.Piglet, "glUniform1iv");
+            Action<int, float, float> uniform2f = Bind<Action<int, float, float>>(h.Piglet, "glUniform2f");
+            Action<int, int> uniform1i = Bind<Action<int, int>>(h.Piglet, "glUniform1i");
+            Action<int, float> uniform1f = Bind<Action<int, float>>(h.Piglet, "glUniform1f");
+            Action<int, int, uint> uniform4fv = Bind<Action<int, int, uint>>(h.Piglet, "glUniform4fv");
+            Action<int, int, uint> uniform1iv = Bind<Action<int, int, uint>>(h.Piglet, "glUniform1iv");
             uint values = h.Floats(1, 2, 3, 4, 5, 6, 7, 8);
             uint units = h.Ints(5);
 
@@ -89,7 +89,7 @@ public sealed class PigletHotPathAllocationTests(GuestMemoryFixture fx)
         {
             h.MakeCurrentPbuffer(16, 16);
             PgContext context = h.Piglet.CurrentContext!;
-            var blendInfo = Bind<Func<PgContext, bool[], bool, uint>>(h.Piglet, "BlendInfo");
+            Func<PgContext, bool[], bool, uint> blendInfo = Bind<Func<PgContext, bool[], bool, uint>>(h.Piglet, "BlendInfo");
             // a blend colour that is not white, without and with a constant factor (the warning path)
             context.BlendColor[0] = 0.5f;
             context.BlendSrcRgb = 0x302; // SRC_ALPHA
