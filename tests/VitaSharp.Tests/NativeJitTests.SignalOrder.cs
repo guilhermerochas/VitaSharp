@@ -28,7 +28,7 @@ public sealed unsafe partial class NativeJitTests
         public readonly KernelSigaction[] Table = new KernelSigaction[65];
         public readonly byte* Block = (byte*)NativeMemory.AllocZeroed(HostFaultSignals.BlockBytes);
         private readonly (nint Block, bool Installed) _savedFaults;
-        private readonly nint _savedData;
+        private readonly byte* _crashData;
 
         public SignalOrderRig(byte* crashData, ulong runtimeHandler)
         {
@@ -39,8 +39,7 @@ public sealed unsafe partial class NativeJitTests
                 Restorer = FakeRuntimeRestorer,
             };
             _savedFaults = HostFaultSignals.SwapForTests((nint)Block, installed: false);
-            _savedData = (nint)NativeCrashRecord.DataForTests;
-            NativeCrashRecord.DataForTests = crashData;
+            _crashData = crashData;
             KernelSignalActions.s_testTable = Table;
         }
 
@@ -50,11 +49,11 @@ public sealed unsafe partial class NativeJitTests
             if (dataAbortsFirst)
             {
                 Assert.True(HostFaultSignals.InstallAction(dataAbortsHandler, x64));
-                Assert.True(NativeCrashRecord.InstallLinux(KernelSignalActions.Sigsegv, (byte*)crashHandler, x64));
+                Assert.True(NativeCrashRecord.InstallLinux(KernelSignalActions.Sigsegv, (byte*)crashHandler, x64, _crashData));
             }
             else
             {
-                Assert.True(NativeCrashRecord.InstallLinux(KernelSignalActions.Sigsegv, (byte*)crashHandler, x64));
+                Assert.True(NativeCrashRecord.InstallLinux(KernelSignalActions.Sigsegv, (byte*)crashHandler, x64, _crashData));
                 Assert.True(HostFaultSignals.InstallAction(dataAbortsHandler, x64));
             }
         }
@@ -64,7 +63,6 @@ public sealed unsafe partial class NativeJitTests
         public void Dispose()
         {
             KernelSignalActions.s_testTable = null;
-            NativeCrashRecord.DataForTests = (byte*)_savedData;
             HostFaultSignals.SwapForTests(_savedFaults.Block, _savedFaults.Installed);
             NativeMemory.Free(Block);
         }
@@ -109,8 +107,8 @@ public sealed unsafe partial class NativeJitTests
         {
             using var rig = new SignalOrderRig(data, Runtime);
             rig.Table[4] = rig.Table[KernelSignalActions.Sigsegv];
-            Assert.True(NativeCrashRecord.InstallLinux(KernelSignalActions.Sigsegv, (byte*)CrashHandler, x64));
-            Assert.True(NativeCrashRecord.InstallLinux(4, (byte*)CrashHandler, x64));
+            Assert.True(NativeCrashRecord.InstallLinux(KernelSignalActions.Sigsegv, (byte*)CrashHandler, x64, data));
+            Assert.True(NativeCrashRecord.InstallLinux(4, (byte*)CrashHandler, x64, data));
             Assert.Equal(CrashHandler, rig.KernelHandler);
             Assert.Equal(CrashHandler, rig.Table[4].Handler);
             Assert.Equal(Runtime, CrashPrevious(data, 0));

@@ -104,4 +104,150 @@ public sealed class UniformArenaHeapTests
             UniformArena.Detach(second);
         }
     }
+
+    /// <summary>Waits (no host clock) until <paramref name="condition"/> holds.</summary>
+    private static void SpinUntil(Func<bool> condition)
+    {
+        var spinWait = new SpinWait();
+        while (!condition())
+        {
+            spinWait.SpinOnce();
+        }
+    }
+
+    /// <summary>A renderer that ends (its heap detached, then freed) while a guest thread writes a draw's uniforms into
+    /// one of its chunks: the Detach waits until the writer is out of its access scope, so the write lands before the
+    /// contents move to managed memory and nothing touches the heap memory once it is freed. Before, the Detach copied
+    /// the chunk and the renderer freed the memory under the writer (0xC0000005 in the copy, or a lost write).</summary>
+    [Fact]
+    public void ADetachWaitsForAThreadWritingIntoAHeapChunk()
+    {
+        using var heap = new NativeHeap();
+        UniformArena.Attach(heap, 16);
+        UniformChunk chunk = UniformArena.Rent(256, out int offset, clear: false);
+        Assert.Same(heap, chunk.Heap);
+        using var spanTaken = new ManualResetEventSlim();
+        bool detached = false;
+        bool detachedDuringTheWrite = false;
+        var writer = new Thread(() =>
+        {
+            using (UniformArena.Access())
+            {
+                Span<byte> slice = chunk.Span.Slice(offset, 256);
+                spanTaken.Set();
+                SpinUntil(() => UniformArena.DetachPending || Volatile.Read(ref detached));
+                // the detaching thread is in Detach now: give it every chance to finish before the write
+                for (int i = 0; i < 2000 && !Volatile.Read(ref detached); i++)
+                {
+                    Thread.Yield();
+                }
+
+                detachedDuringTheWrite = Volatile.Read(ref detached);
+                slice.Fill(0x5A);
+            }
+        });
+        writer.Start();
+        spanTaken.Wait();
+        var detacher = new Thread(() =>
+        {
+            UniformArena.Detach(heap);
+            Volatile.Write(ref detached, true);
+        });
+        detacher.Start();
+        writer.Join();
+        detacher.Join();
+        Assert.False(detachedDuringTheWrite, "the Detach finished while a thread was writing into the heap chunk");
+        Assert.Null(chunk.Heap);
+        Assert.True(chunk.Span.Slice(offset, 256).ToArray().All(b => b == 0x5A), "the write was lost by the Detach");
+        UniformArena.Release(chunk);
+    }
+
+    /// <summary>A scope that begins while a Detach is moving chunks waits for it and then sees the chunk in managed
+    /// memory (a span taken then would point into memory freed right after).</summary>
+    [Fact]
+    public void AScopeThatBeginsDuringADetachSeesTheMovedChunk()
+    {
+        using var heap = new NativeHeap();
+        UniformArena.Attach(heap, 16);
+        UniformChunk chunk = UniformArena.Rent(64, out int offset, clear: false);
+        using var holderIn = new ManualResetEventSlim();
+        using var holderOut = new ManualResetEventSlim();
+        var holder = new Thread(() =>
+        {
+            using (UniformArena.Access())
+            {
+                holderIn.Set();
+                holderOut.Wait();
+            }
+        });
+        holder.Start();
+        holderIn.Wait();
+        var detacher = new Thread(() => UniformArena.Detach(heap));
+        detacher.Start();
+        SpinUntil(() => UniformArena.DetachPending);
+        long waits = Interlocked.Read(ref UniformArena.AccessWaits);
+        IUniformHeap? seenHeap = heap;
+        var late = new Thread(() =>
+        {
+            using (UniformArena.Access())
+            {
+                seenHeap = chunk.Heap;
+                chunk.Span.Slice(offset, 64).Fill(1);
+            }
+        });
+        late.Start();
+        SpinUntil(() => Interlocked.Read(ref UniformArena.AccessWaits) > waits || !late.IsAlive);
+        holderOut.Set();
+        holder.Join();
+        late.Join();
+        detacher.Join();
+        Assert.Null(seenHeap);
+        Assert.True(Interlocked.Read(ref UniformArena.AccessWaits) > waits, "the late scope did not wait for the Detach");
+        UniformArena.Release(chunk);
+    }
+
+    /// <summary>Inside a scope a thread may nest scopes and rent more slices (the late uniform copy rents a split slot's
+    /// slice while it writes the draw's chunk) while a Detach waits for it: neither waits for the Detach.</summary>
+    [Fact]
+    public void NestedScopesAndRentsDoNotWaitForAPendingDetach()
+    {
+        using var heap = new NativeHeap();
+        UniformArena.Attach(heap, 16);
+        Thread? detacher = null;
+        using (UniformArena.Access())
+        {
+            detacher = new Thread(() => UniformArena.Detach(heap));
+            detacher.Start();
+            SpinUntil(() => UniformArena.DetachPending);
+            using (UniformArena.Access())
+            {
+                UniformChunk chunk = UniformArena.Rent(64, out int offset, clear: false);
+                chunk.Span.Slice(offset, 64).Clear();
+                UniformArena.Release(chunk);
+            }
+
+            Assert.True(detacher.IsAlive, "the Detach finished while a scope was open");
+        }
+
+        detacher.Join();
+    }
+
+    /// <summary>A Detach from inside a scope would wait for itself: it is refused.</summary>
+    [Fact]
+    public void ADetachInsideAScopeIsRefused()
+    {
+        using var heap = new NativeHeap();
+        UniformArena.Attach(heap, 16);
+        try
+        {
+            using (UniformArena.Access())
+            {
+                Assert.Throws<InvalidOperationException>(() => UniformArena.Detach(heap));
+            }
+        }
+        finally
+        {
+            UniformArena.Detach(heap);
+        }
+    }
 }

@@ -229,6 +229,11 @@ public sealed class HostServices : IDisposable
     /// <see cref="Util.EnvVars.EmmcImage"/>); null = no image, the sector commands reach no device (the partitions
     /// are served at the file level either way).</summary>
     public BlockImage? EmmcImage { get; set; } = BlockImage.FromEnvironment(Util.EnvVars.EmmcImage);
+
+    /// <summary>The image file backing the memory card at the block level (SceMsif's sectors and "sdstor0:xmc-..."
+    /// <see cref="Util.EnvVars.MemoryCardImage"/>); null = no image, the raw sector commands fail (the card's ux0: is
+    /// served at the file level either way).</summary>
+    public BlockImage? MemoryCardImage { get; set; } = BlockImage.FromEnvironment(Util.EnvVars.MemoryCardImage);
     /// <summary>The Wi-Fi's ad hoc mode between emulator instances (the LAN medium, <see cref="UdpAdhocMedium"/>); null =
     /// off (the default: ad hoc finds no one, as a Vita alone).</summary>
     public AdhocMedium? Adhoc { get; set; }
@@ -279,6 +284,9 @@ public sealed class HostServices : IDisposable
     /// <summary>"Gravar tudo" is armed or recording without --capture-location: the position is withheld (the service
     /// answers "undetermined"), so a capture, which may go to a public report, never holds where the player is.</summary>
     public bool LocationWithheld { get; set; }
+
+    /// <summary>The last position answers the guest got (path and fix, never the position), for the capture.</summary>
+    public LocationDeliveries LocationDeliveries { get; } = new();
 
     /// <summary>The host capture of each process's microphone port; survives a process exec so the new process image
     /// closes what the old one left open (the host device must not stay on without a port).</summary>
@@ -333,6 +341,7 @@ public sealed class HostServices : IDisposable
         Microphone?.Dispose();
         Location?.Dispose();
         EmmcImage?.Dispose();
+        MemoryCardImage?.Dispose();
         Adhoc?.Dispose();
         lock (CameraStreams)
         {

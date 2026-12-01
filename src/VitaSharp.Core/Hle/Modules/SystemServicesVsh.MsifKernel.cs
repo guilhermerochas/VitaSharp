@@ -10,8 +10,10 @@ namespace VitaSharp.Core.Hle.Modules;
 // codes into its own through a table (codes outside it are 0x803D0000). The emulated unit has its memory card
 // inserted (ux0:): probe, media check and access mode succeed and the information block reports the capacity of the
 // card the emulator serves (DeviceCapacity, the same source as sceAppMgrGetDevInfo). The card's contents are served at
-// the file level, not as a block device: the raw sector reads, writes and erases, and the card's authentication
-// protocol, fail as a failed card command does (the module's generic 0x803D0000).
+// the file level; with an image file backing the card at the block level (VITASHARP_MEMCARD_IMAGE,
+// HostServices.MemoryCardImage) the capacity is the image's and the raw sector reads, writes and erases work on it (an
+// erase leaves zeros; a range past its end fails as a failed card command). Without an image those, and always the
+// card's authentication protocol, fail as a failed card command does (the module's generic 0x803D0000).
 public sealed partial class SystemServicesVsh
 {
     /// <summary>SceMsif: a NULL pointer or a zero count (0x803D0001).</summary>
@@ -38,6 +40,11 @@ public sealed partial class SystemServicesVsh
     /// <summary>The bytes of the inserted card: the capacity of the ux0: the emulator serves.</summary>
     ulong MsifCardBytes()
     {
+        if (Emu.Host.MemoryCardImage is { } image)
+        {
+            return (ulong)image.SectorCount * MsifSectorSize;
+        }
+
         string? host = Emu.Vfs.Resolve("ux0:");
         ulong total = host == null ? DeviceCapacity.MaxBytes : DeviceCapacity.Of(host).Total;
         return total & ~(ulong)(MsifSectorSize - 1);
@@ -71,8 +78,9 @@ public sealed partial class SystemServicesVsh
     }
 
     /// <summary>The checks of a sector transfer: a NULL buffer or no sectors 0x803D0001, an unaligned buffer
-    /// 0x803D0002; then the raw card command fails (0x803D0000).</summary>
-    static int MsifTransfer(uint buffer, uint sectors)
+    /// 0x803D0002; then the card command: on the card's image when one backs it (a range past its end 0x803D0000),
+    /// else it fails (0x803D0000).</summary>
+    int MsifTransfer(uint sector, uint buffer, uint sectors, bool write)
     {
         if (sectors == 0 || buffer == 0)
         {
@@ -84,32 +92,76 @@ public sealed partial class SystemServicesVsh
             return MSIF_ERR_ALIGNMENT;
         }
 
-        return MSIF_ERR_DEVICE;
+        if (Emu.Host.MemoryCardImage is not { } image || !image.Contains(sector, sectors))
+        {
+            return MSIF_ERR_DEVICE;
+        }
+
+        const uint ChunkSectors = 128;
+        for (uint done = 0; done < sectors; done += ChunkSectors)
+        {
+            uint chunk = Math.Min(ChunkSectors, sectors - done);
+            int bytes = (int)(chunk * MsifSectorSize);
+            uint address = buffer + done * MsifSectorSize;
+            if (write)
+            {
+                image.Write(sector + done, GuestMemory.ReadSpan(address, bytes));
+            }
+            else
+            {
+                image.Read(sector + done, GuestMemory.Span(address, bytes));
+            }
+        }
+
+        return 0;
     }
 
-    /// <summary>ksceMsifReadSector(int sector, void *buffer, int count): no raw block access (0x803D0000).</summary>
-    [Hle(Nid = 0x58654AA3, Library = "SceMsifForDriver", Default = true)]
+    /// <summary>ksceMsifReadSector(int sector, void *buffer, int count): from the card's image, else the command fails
+    /// (0x803D0000).</summary>
+    [Hle(Nid = 0x58654AA3, Library = "SceMsifForDriver")]
     int ksceMsifReadSector(uint sector, uint buffer, uint count)
     {
-        int result = MsifTransfer(buffer, count);
+        int result = MsifTransfer(sector, buffer, count, write: false);
         LogSectorAccess("msif read (memory card)", sector, count, result);
         return result;
     }
 
-    /// <summary>ksceMsifWriteSector(int sector, const void *buffer, int count): no raw block access (0x803D0000).</summary>
-    [Hle(Nid = 0x329035EF, Library = "SceMsifForDriver", Default = true)]
+    /// <summary>ksceMsifWriteSector(int sector, const void *buffer, int count): to the card's image, else the command
+    /// fails (0x803D0000).</summary>
+    [Hle(Nid = 0x329035EF, Library = "SceMsifForDriver")]
     int ksceMsifWriteSector(uint sector, uint buffer, uint count)
     {
-        int result = MsifTransfer(buffer, count);
+        int result = MsifTransfer(sector, buffer, count, write: true);
         LogSectorAccess("msif write (memory card)", sector, count, result);
         return result;
     }
 
-    /// <summary>ksceMsifEraseSector(int sector, int count): no sectors 0x803D0001; no raw block access (0x803D0000).</summary>
-    [Hle(Nid = 0x0F86BEEA, Library = "SceMsifForDriver", Default = true)]
+    /// <summary>ksceMsifEraseSector(int sector, int count): no sectors 0x803D0001; on the card's image the sectors
+    /// read back as zeros (a range past its end 0x803D0000); without an image the command fails (0x803D0000).</summary>
+    [Hle(Nid = 0x0F86BEEA, Library = "SceMsifForDriver")]
     int ksceMsifEraseSector(uint sector, uint count)
     {
-        int result = count == 0 ? MSIF_ERR_INVALID_ARGUMENT : MSIF_ERR_DEVICE;
+        int result;
+        if (count == 0)
+        {
+            result = MSIF_ERR_INVALID_ARGUMENT;
+        }
+        else if (Emu.Host.MemoryCardImage is not { } image || !image.Contains(sector, count))
+        {
+            result = MSIF_ERR_DEVICE;
+        }
+        else
+        {
+            byte[] zeros = new byte[128 * MsifSectorSize];
+            for (uint done = 0; done < count; done += 128)
+            {
+                uint chunk = Math.Min(128u, count - done);
+                image.Write(sector + done, zeros.AsSpan(0, (int)(chunk * MsifSectorSize)));
+            }
+
+            result = 0;
+        }
+
         LogSectorAccess("msif erase (memory card)", sector, count, result);
         return result;
     }

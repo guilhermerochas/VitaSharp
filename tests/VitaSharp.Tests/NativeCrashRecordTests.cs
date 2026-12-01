@@ -333,6 +333,64 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
         Assert.Contains("FATAL previous session crashed:", next);
         Assert.Matches(@"block dirty \(guest code hash 0x[0-9A-F]{4} at compile, 0x[0-9A-F]{4} now: the guest code changed without the block being invalidated\) \(pid", next);
     }
+
+    /// <summary>The value of <see cref="EnvVars.DebugNativeCrash"/> that makes <see cref="TheTestHostCrashSelfTest"/>
+    /// end its test host (only the child host of <see cref="ATestHostThatCrashesInGeneratedCodePrintsTheFatalLine"/>).</summary>
+    private const string TestHostCrashValue = "testhost";
+
+    /// <summary>The test host installs the record too (<see cref="TestHostCrashLog"/>) and leaves no file behind.</summary>
+    [UnixFact]
+    public void TheTestHostInstallsTheCrashRecordAndLeavesNoFile()
+    {
+        Assert.True(NativeCrashRecord.Installed);
+        Assert.False(Directory.Exists(TestHostCrashLog.RecordFolder));
+    }
+
+    /// <summary>Ends its test host with the self-test's SIGSEGV in generated code, only when asked
+    /// (<see cref="TestHostCrashValue"/>); otherwise it does nothing.</summary>
+    [UnixFact]
+    public void TheTestHostCrashSelfTest()
+    {
+        if (Environment.GetEnvironmentVariable(EnvVars.DebugNativeCrash) != TestHostCrashValue)
+        {
+            return;
+        }
+
+        NativeCrashRecord.CrashForTest("jit");
+    }
+
+    /// <summary>
+    /// A test host that dies in generated code (a child <c>dotnet test</c> of this assembly running
+    /// <see cref="TheTestHostCrashSelfTest"/>): the runner's output carries the handler's own stderr line, with the
+    /// signal, the arena offset and the guest block, where it used to say only "Test host process crashed".
+    /// </summary>
+    [UnixFact]
+    public void ATestHostThatCrashesInGeneratedCodePrintsTheFatalLine()
+    {
+        string dotnet = Environment.ProcessPath is { } host && Path.GetFileNameWithoutExtension(host) == "dotnet"
+            ? host
+            : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+        var psi = new System.Diagnostics.ProcessStartInfo(dotnet)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            WorkingDirectory = _root,
+        };
+        psi.ArgumentList.Add("test");
+        psi.ArgumentList.Add(typeof(NativeCrashRecordTests).Assembly.Location);
+        psi.ArgumentList.Add("--filter");
+        psi.ArgumentList.Add($"FullyQualifiedName={typeof(NativeCrashRecordTests).FullName}.{nameof(TheTestHostCrashSelfTest)}");
+        psi.Environment[EnvVars.DebugNativeCrash] = TestHostCrashValue;
+        psi.Environment["DOTNET_DbgEnableMiniDump"] = "0";
+        using System.Diagnostics.Process child = System.Diagnostics.Process.Start(psi)!;
+        Task<string> standardError = child.StandardError.ReadToEndAsync();
+        string output = child.StandardOutput.ReadToEnd();
+        Assert.True(child.WaitForExit(120_000), "the child test run did not end in 120 s");
+        output += standardError.Result;
+        Assert.NotEqual(0, child.ExitCode);
+        Assert.Matches(@"FATAL native exception \(crash record\): signal 0x0B at pc 0x[0-9A-F]{16} address 0x000000000000DEA0 generated code \+0x[0-9A-F]{8} guest block 0x81000101 thread 0x[0-9A-F]{8} guest R15=0x81000120 thumb=1 ", output);
+    }
 }
 
 /// <summary>[Fact] for Linux and macOS hosts (POSIX signals).</summary>

@@ -83,6 +83,11 @@ guest block 0x<key> thread 0x<tid> guest R15=0x<r15> thumb=<0|1> r0=0x.. ... sp=
 in native-crash.bin)` (all values in hex, zero when unknown: `guest block 0xFFFFFFFF` is none). The last lines come from a ring of 64 slots of 128 bytes after the
 record page of `native-crash.bin` (each log line's UTF-8, cut to the slot, written under the log's lock with no
 allocation), which the kernel keeps with the file when the process dies: also the buffered Info lines the log file lost.
+The test host installs the record too (`tests/VitaSharp.Tests/TestHostCrashLog.cs`): it maps `native-crash.bin` in
+`<temp>/vitasharp-testhost-crash-<pid>` and unlinks it at once (nothing is left behind; the mapping stays the handler's
+page), so a test that ends the host in native code leaves that stderr line in the output of `dotnet test`, under
+"Test host process crashed". `VITASHARP_DEBUG_NATIVE_CRASH=testhost` makes `NativeCrashRecordTests.TheTestHostCrashSelfTest`
+end its host that way (the child run of `ATestHostThatCrashesInGeneratedCodePrintsTheFatalLine`).
 The record line goes to the F8 capture (context.txt `previous-session:`, report.txt "Previous session"). What it says:
 - the pc: `generated code +0x..` is a fault in the JIT's code arena (its block from a table of the arena's 256-byte
   granules; `guest block unknown` when two small blocks share the granule); `outside the generated code` is native
@@ -200,6 +205,10 @@ also keeps a compact record of every draw and scene of the last 128 presented fr
   `replay-gpu --trace-draws=N`) has the same source after each draw as `[tex] id=<draw> tN=<addr>:<fmt>:<w>x<h>
   src=<source>`, and `scale=` on its `[scene] begin` lines. The F8 report's "Where" says the session's internal
   resolution (context.txt `gpu: internal resolution ...` at the start and the stop).
+- context.txt `theme:` (Firmware/SystemTheme.cs): the home screen's applied theme (`/CONFIG/THEME/current_theme`):
+  `the default`, `built-in, folder vs0:...`, or `installed <content id>, folder ux0:theme/<content id>` with whether
+  its `theme.xml` and its licence (`ux0:license/theme/<content id>.rif`) are where the shell opens them. Guest paths
+  only, never the host's.
 - `index.txt`, one line per frame:
 
 ```

@@ -561,7 +561,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
 
                     if (!GuestMemory.IsMapped(s->SvcPc))
                     {
-                        string prefetch = $"Prefetch abort: jump to unmapped address 0x{s->SvcPc:X8} (lr=0x{s->R[14]:X8})";
+                        string prefetch = $"Prefetch abort: jump to unmapped address 0x{s->SvcPc:X8} (lr=0x{s->R[14]:X8}){UnlinkedImportCalled(s)}";
                         if (TryDeliverException(s, ExceptionPrefetchAbort, s->SvcPc, prefetch))
                         {
                             break;
@@ -899,12 +899,6 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             if (!hleFunction.WarnedUnimplemented)
             {
                 hleFunction.WarnedUnimplemented = true;
-                // a NID the firmware does not have either: on a Vita 3.74 the stub would not be linked at all
-                if (VitaSharp.Core.Hle.NidDatabase.Lookup(hleFunction.Nid) == null)
-                {
-                    DebugMode.UnlinkedImport(hleFunction.Nid, hleFunction.Library, s->R[14]);
-                }
-
                 Log.WarnOnce($"nid{hleFunction.Nid}", $"Unimplemented HLE function {hleFunction.Library}::{hleFunction.Name} (NID 0x{hleFunction.Nid:X8}) called from 0x{s->R[14]:X8}");
             }
             if (dbg || DebugMode.CollectHleErrors)
@@ -962,6 +956,20 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
 
     /// <summary>r1 when the last <see cref="CallGuestOnStack"/> returned (the high word of a 64-bit result).</summary>
     public uint LastCallR1 { get; private set; }
+
+    /// <summary>For a jump to 0: the import a call through an unlinked stub (sub r12, pc, #8; mov pc, #0, so r12 = the
+    /// stub) was meant to reach, for the fault message the log and the F8 capture carry; empty otherwise.</summary>
+    private string UnlinkedImportCalled(CpuState* s)
+    {
+        uint stub = s->R[12];
+        if (s->SvcPc != 0 || !GuestMemory.IsMapped(stub) || GuestMemory.R32(stub) != Loader.Linker.UnlinkedStubWord0
+            || !_emu.Linker.TryGetBinding(stub, out uint nid, out string library))
+        {
+            return "";
+        }
+
+        return $": a call of the unlinked import stub 0x{stub:X8} (NID 0x{nid:X8}, library {library}), which no loaded module exports";
+    }
 
     /// <summary>Like <see cref="CallGuest"/>, with sp set to <paramref name="stackTop"/> (0 = just below the current sp).</summary>
     public uint CallGuestOnStack(uint addr, uint stackTop, params ReadOnlySpan<uint> args)

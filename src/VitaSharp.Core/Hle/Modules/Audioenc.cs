@@ -131,7 +131,7 @@ public sealed partial class Audioenc : HleModule
         }
         GuestMemory.W32(ctrl + 0x10, (uint)(f.Samples * 2)); // maxPcmSize
         GuestMemory.W32(ctrl + 0x1C, (uint)f.Bytes);         // maxEsSize
-        Log.WarnOnce("audioenc-celp", "sceAudioenc: no CELP encoder, frames are emitted with a silent (zero) payload");
+        Media.CodecUsage.Record("CELP encoder (SceAudioenc)", false, "no CELP encoder: frames are emitted with a silent (zero) payload");
         return 0;
     }
 

@@ -48,6 +48,15 @@ public sealed class GpuDumpReader : IDisposable
     /// them in place); the slice is given back when the next draw is read.</summary>
     private static void MoveUniformsToArena(DrawCommand d)
     {
+        // the chunk spans are heap memory a renderer frees when it ends (UniformArena.Access)
+        using (UniformArena.Access())
+        {
+            MoveUniformsToArenaInScope(d);
+        }
+    }
+
+    private static void MoveUniformsToArenaInScope(DrawCommand d)
+    {
         // dumps hold each stage's whole uniform layout; split slots (ShaderGenerator.SplitUniformSlots) are bound apart
         if (d.VertexProgram.Info.HasSplit)
         {

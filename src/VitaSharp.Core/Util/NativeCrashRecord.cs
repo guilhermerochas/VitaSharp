@@ -639,7 +639,7 @@ public static unsafe partial class NativeCrashRecord
         int installed = 0;
         foreach (int signal in Signals)
         {
-            if (mac ? InstallMac(signal, code) : InstallLinux(signal, code, arch == Architecture.X64))
+            if (mac ? InstallMac(signal, code) : InstallLinux(signal, code, arch == Architecture.X64, s_data))
             {
                 installed++;
             }
@@ -665,14 +665,15 @@ public static unsafe partial class NativeCrashRecord
     /// Puts the handler in front of <paramref name="signal"/>'s current action and keeps that action in the data block
     /// (the one the handler chains to). SIGSEGV with the data aborts' handler already installed
     /// (<see cref="HostFaultSignals"/>): behind it instead, so a data abort it resumes never reaches the record (in front,
-    /// one resumed at the same pc, the page made read/write again, would stay a fatal crash). The tests call it with a table in place of the
-    /// kernel's actions.
+    /// one resumed at the same pc, the page made read/write again, would stay a fatal crash). The previous action goes
+    /// into <paramref name="data"/>, the handler's data block. The tests call it with a table in place of the kernel's
+    /// actions and a data block of their own, never the installed handler's (the test host has one: TestHostCrashLog).
     /// </summary>
-    internal static bool InstallLinux(int signal, byte* code, bool x64)
+    internal static bool InstallLinux(int signal, byte* code, bool x64, byte* data)
     {
         if (signal == KernelSignalActions.Sigsegv && HostFaultSignals.InsertBehind((ulong)code, out KernelSigaction behind))
         {
-            WritePrevious(signal, behind);
+            WritePrevious(data, signal, behind);
             return true;
         }
 
@@ -702,7 +703,7 @@ public static unsafe partial class NativeCrashRecord
             }
         }
 
-        WritePrevious(signal, old);
+        WritePrevious(data, signal, old);
         KernelSigaction action = new()
         {
             Handler = (ulong)code,
@@ -714,20 +715,13 @@ public static unsafe partial class NativeCrashRecord
     }
 
     /// <summary>The action the handler chains to for <paramref name="signal"/> (the handler address last).</summary>
-    private static void WritePrevious(int signal, in KernelSigaction previous)
+    private static void WritePrevious(byte* data, int signal, in KernelSigaction previous)
     {
-        byte* slot = s_data + DataOld + signal * 32;
+        byte* slot = data + DataOld + signal * 32;
         *(ulong*)(slot + 8) = previous.Flags;
         *(ulong*)(slot + 16) = previous.Restorer;
         *(ulong*)(slot + 24) = previous.Mask;
         Volatile.Write(ref *(ulong*)slot, previous.Handler);
-    }
-
-    /// <summary>Tests: the handler data block <see cref="InstallLinux"/> writes into (null: none).</summary>
-    internal static byte* DataForTests
-    {
-        get => s_data;
-        set => s_data = value;
     }
 
     private static bool InstallMac(int signal, byte* code)

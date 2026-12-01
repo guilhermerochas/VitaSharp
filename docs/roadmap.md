@@ -8,12 +8,6 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 ## Diagnóstico
 
-- [ ] [P3][P] **Testhost do Linux/macOS com o registro de crash nativo** (o resto de "Crash no código gerado", em
-  "Corrigido, falta o usuário testar" de 01/12): o handler já escreve a linha `FATAL native exception (crash record)`
-  no stderr, mas o testhost não instala o `NativeCrashRecord` (só o `NativeCrashLog` do Windows, `TestHostCrashLog`);
-  falta instalá-lo numa pasta temporária do testhost sem quebrar os testes que conferem `Installed == false` e os que
-  trocam o bloco de dados (`DataForTests`).
-
 - [ ] [P3][M] **Modo celular no PC, o que falta** (o perfil de fases, os testes de orçamento e o perfil celular do
   desktop, `--phone-profile` / `VITASHARP_PHONE_PROFILE=1` com `build/phone-profile.ps1`/`.sh`, estão em "Corrigido,
   falta o usuário testar", assim como os núcleos lentos `VITASHARP_PHONE_CORE_SLOWDOWN`; docs/notes/cpu-phases.md diz
@@ -440,15 +434,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   tabelas (25/11/2026, adr4): tamanhos das entradas de exports/imports como o modulemgr 3.74, em "Corrigido, falta o
   usuário testar". Fechado (25/11/2026, adr4); o que ficou de fora é a opção futura do stub do 3.74 logo abaixo.
   Entradas de import antes do link (small4): em "Corrigido, falta o usuário testar".
-- [ ] [P3][M] (opção futura, decisão do lead: não agora) Import sem quem exporte com o stub do 3.74: no modulemgr 3.74
-  (decomp, só estudo) um NID que a biblioteca não exporta ("Library function entry not found ... (ignored)") ou de uma
-  biblioteca ainda não carregada fica com o stub "não ligado" `sub r12, pc, #8; mov pc, #0` (0xE24FC008, 0xE3A0F000):
-  a chamada salta para 0 e o processo cai (r12 = o stub); o stub original só é aceito se for 0xE24FC008, 0xE3E00000
-  (`mvn r0, #0`) ou `movw r12` (senão 0x8002D00A), e é religado quando a biblioteca carrega. Proposta: escrever esse
-  stub para um NID que nenhum módulo carregado exporta e que não está no `nids.txt` (o censo do 3.74), mantendo o
-  retorno 0 para NIDs do firmware que o HLE não implementa; teste com módulo sintético (cai em 0; NID do firmware sem
-  HLE devolve 0; biblioteca carregada depois religa). Risco que adiou: um NID real do 3.74 ausente do `nids.txt` faria
-  um jogo cair onde hoje recebe 0.
 - [x] [P3][M] **Save states:** ida e volta de cada módulo HLE e do escalonador com threads em espera. Feito
   (16/11/2026, rm1, test/savestate-waiting-thread): os módulos HLE já eram cobertos por
   `ModuleSnapshotTests.EveryModuleStateRoundTrips` (cada módulo salvo, carregado noutro emulador e salvo de novo, byte
@@ -645,12 +630,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Concluído por decisão do usuário (06/11/2026): Jak and Daxter fechado, exceto o save state no gameplay (item abaixo)
 
 ## Desempenho (PC)
-
-- [ ] [P2][M] MXCSR do guest na entrada/saída do código x64 (branch perf/mxcsr1): o trampolim carrega o modo VFP
-  do guest uma vez, o epílogo e cada chamada ao host (`X64Emitter.CallHost`) voltam ao do host; 0 `ldmxcsr` por op VFP
-  (eram 2). Feito: testes `NativeJitTests.Mxcsr` (cada restauração tirada derruba 3 a 10 casos), afetados verdes, e a
-  bancada `CpuVfpLoopBenchmarks`: laço de 8 ops VFP −60% (122-136 → 43-53 us), laço com chamada −35%. Falta: o PERF
-  da thread principal do Killzone em gameplay antes × depois.
 
 - [x] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
   Android). Feito (perf/trycatch-ui): censo dos 196 sites com o motivo de cada um, nenhum em caminho por quadro e
@@ -1016,11 +995,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     resolução do log); publish NativeAOT win-x64: os mesmos avisos antes e depois, todos de terceiros
     (IL3000/IL3002/IL2104 do Silk.NET, NU1903), 0 IL2026/IL3050; exe 197 KB menor (75.169.792 → 74.972.672 bytes).
     Linhas "Vulkan 1.x features missing" iguais no build de dev e no pacote AOT
-- [ ] [P3][P] Piglet (GLES2 sobre GXM): ~1,46 KB por draw continuam alocados fora do Piglet, no caminho GXM que ele
-  chama a cada draw (`sceGxmShaderPatcherCreateVertexProgram`/`CreateFragmentProgram`, `sceGxmDraw`, envio à GPU);
-  medido com `glDrawArrays`/`glDrawElements`/line strip num programa compilado pelo libshacccg, 200 quadros de 4
-  draws: 1.168.384 B. Achar o site com sondas (`.claude/knowledge-desktop/09` §0) e zerar, com teste de 0 bytes
-  `[PigletCompilerFact]`
 - [x] Instalação de `.pkg` + `work.bin` muito lenta no build Native AOT do desktop (relato do usuário, 31/10/2026).
   Medido com o WRC 4 (1,5 GB, 195 arquivos PFS): o AOT não tinha caminho lento próprio (CPU 2,7-3,8 s no AOT, 4,7 s
   no JIT); o tempo era E/S. O pacote era extraído ainda cifrado em PFS e cada arquivo era relido e regravado no
@@ -1031,213 +1005,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   1,7-6,8 s (leitura ~3,1 GB/s, AES-CTR ~4 GB/s, PFS ~8,5 GB/s; a gravação, 240-1160 MB/s, é o limite). Arquivos
   instalados idênticos (SHA-256 dos 207 arquivos). VPK no mesmo pipeline; progresso com MB/s e tempo restante no
   launcher e no Android, no máximo a cada 100 ms
-- [ ] [P2][G] Engasgos de shader na primeira vez que se joga (plano escolhido): o custo é o driver montar cada pipeline
-  (~80 ms por pipeline na GTX 1650; traduzir os shaders do Vita custa no máximo ~116 ms por sessão), e na segunda
-  sessão o pré-aquecimento pela lista de pipelines já leva o Killzone de 62 para 16 quadros lentos. Frentes:
-  (1) opção do emulador "Carregar o cache de shaders antes de jogar", como o carregamento do cache no boot do RPCS3 e
-  do Ryujinx: antes de iniciar o jogo, com tela de progresso, montar o que as sessões anteriores gravaram (é o cache,
-  não uma pré-compilação: a 1ª sessão não tem nada gravado); (2) menos variantes de pipeline com estado
-  dinâmico (`VK_EXT_extended_dynamic_state` 2/3, como Ryujinx e yuzu), onde o driver tiver as extensões, mantendo o
-  caminho atual onde o suporte for parcial (Mali); (3) mais threads de compilação quando a CPU tiver folga (hoje 2
-  workers). Pular o desenho até o pipeline ficar pronto não entra como padrão (não é 1:1 com o console).
-  Andamento da frente (1) (feat/pre1, 18/11/2026; o usuário confirma): opção "Carregar o cache de shaders antes de
-  jogar" (global, ligada por padrão, e por jogo; `--load-shader-cache`, o nome antigo `--precompile-shaders` ainda
-  vale com aviso; a chave antiga do launcher.json é migrada; feat/uber1): antes do boot o jogo espera a reconstrução e o prewarm do que as
-  sessões anteriores gravaram (programs.pack, pipelines.list), com barra de progresso e "Cancelar" na barra de status do
-  launcher (`VulkanRenderer.ShaderCacheLoad.cs`, teste
-  `RendererPathsTests.ShaderCacheLoadBuildsTheRecordedPipelinesBeforeTheFirstFrame`).
-  Pré-compilar de verdade (traduzir antes do 1º uso os GXP achados nos arquivos do jogo) não basta e ficou de fora
-  (a varredura `GxpScanner` só serve à ferramenta `shadertest`): ela acha 2 dos 88
-  programas que o PCSE00269 usa e 10 dos 1.758 do Killzone (o resto está em arquivos comprimidos; 1,3 s e 4,0 s), e só
-  7-13% das variantes de shader gravadas (12.826 receitas de 67 títulos) dão para prever só pelo programa: os hints
-  são estado do draw (formatos de textura, formato dos atributos de vértice, cor da superfície). Falta: medir em
-  gameplay (Killzone, 2ª sessão, cache do driver frio e quente) os quadros lentos com/sem e o tempo da espera; Android
-  (opção e tela de progresso no app). Medido no replay do dump PCSA00029 (`replay-gpu --load-shader-cache=on`,
-  cache do driver quente, A/B 2x): espera de 130-249 ms para 20 pipelines e o mesmo 1 quadro >= 4 ms com e sem, porque
-  os 8 pipelines do passe de fetch (`InputPass`) não entram no pipelines.list e são montados no thread da GPU em toda
-  sessão. Feito (feat/pre2, 18/11/2026): os pipelines do passe de fetch e do anexo tile-word entram no pipelines.list
-  (bits livres do byte de flags do `PipelineRecipe`, sem trocar a versão: os registros antigos mantêm bytes e chaves)
-  e o prewarm/carregamento do cache os monta; teste `RendererPathsTests.SecondSessionBuildsNoFetchPassPipelineOnTheGpuThread`.
-  Replay do PCSA00029, 2ª sessão: pipelines no thread da GPU 8 → 0, quadros >= 4 ms de espera 1 → 0 (20 → 28
-  pipelines pré-aquecidos, 39-61 ms). Conferidas as outras famílias: clear, blit, resolve e cópias são comandos (sem
-  pipeline); não há compute de conversão de textura (o único compute é o do `VITASHARP_DEBUG_NAN`). Ficam fora da
-  lista os pipelines internos de shader fixo (carga de MSAA, unpack/pack de depth, ordem de memória, overlay do
-  shell): conjunto pequeno por formato/layout, montado na primeira vez no thread da GPU com GLSL próprio e sem entrar
-  na contagem "compiled on the GPU thread"; próximo passo, se aparecerem nos quadros lentos: contá-los e montá-los no
-  início da sessão
-  Frente (4), a 1ª sessão: compilar shaders ao carregar o programa (feat/uber1, 18/11/2026). Desenho, com os números
-  medidos (`docs/notes/pipeline-skip.md`): o engasgo da 1ª vez é o driver montando cada pipeline (60-90 ms na GTX
-  1650) e quase todo pipeline novo é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533).
-  Por isso tornar estado dinâmico (`VK_EXT_extended_dynamic_state3` para blend/máscara, `vertex_input_dynamic_state`
-  para o layout, como Ryujinx e yuzu) só tira as variantes de um par que já existe: 5-9% dos pipelines; fica para
-  depois, onde a extensão existir (Mali/Adreno sem ela: o caminho atual). O "ubershader" do Dolphin interpreta o
-  estado do TEV, que no GameCube é o próprio shader; no Vita o equivalente é o programa USSE, então um ubershader de
-  verdade seria um interpretador de USSE em SPIR-V (banco de registradores num array, decodificação e `switch` por
-  instrução, amostragem por formato em tempo de execução): semanas de trabalho, e custo de GPU alto (vários x por
-  pixel no desktop, inviável no Mali); fica como opção futura só se a alavanca abaixo não bastar. A alavanca grande
-  é o momento: o jogo cria os programas (`sceGxmShaderPatcherCreateVertexProgram`/`CreateFragmentProgram`)
-  normalmente na tela de carregamento, muito antes do 1º draw, e essas chamadas já fixam quase tudo: formatos e
-  streams dos atributos, formato do registrador de saída, MSAA, blend e o programa de vértice do par (6º argumento de
-  `CreateFragmentProgram`). O que falta é previsto: texturas pela classe (o tradutor só lê tipo e número de
-  componentes: U8x4, BC1-3, ETC1, PVRTC e P8 dão o mesmo shader; `ShaderHints.CanonicalKey`), a superfície da última
-  cena (antes da 1ª: U8U8U8U8 sem MSAA), triângulos preenchidos. Parte 1 (feita): opção "compilar shaders ao
-  carregar o programa" (`--compile-on-program-load`, `VITASHARP_COMPILE_ON_PROGRAM_LOAD`, ligada por padrão: só
-  usa os workers durante o carregamento, e um palpite errado só monta um módulo/pipeline que ninguém usa), que na
-  criação do programa traduz, compila e monta o pipeline do par nos workers (`VulkanRenderer.ProgramLoad.cs`); um draw
-  com formatos exatos diferentes do previsto mas com o mesmo shader usa o módulo previsto (e por isso o mesmo
-  pipeline). Teste `RendererPathsTests.FirstSessionCompilesAtProgramLoadAndTheGpuThreadWaitsForNothing` (1ª sessão:
-  0 shaders e 0 pipelines montados ou esperados no thread da GPU; sem a opção ele monta tudo) e
-  `CanonicalHintsTests` (formatos de mesma chave canônica traduzem igual, conferido no gerador para todos os
-  formatos). Medido no replay do dump PCSA00029 com caches frios (shader cache novo e cache do driver NVIDIA novo
-  por execução, `replay-gpu --async-shaders=on [--compile-on-program-load=on]`, 2x alternado, CPU dividida com
-  outros agentes): pipelines no thread da GPU 19 → 17 (643 ms → 292-326 ms; a 1ª execução sem a opção, 8.234 ms,
-  inclui o aquecimento), pior quadro 689 → 349-388 ms, quadros >= 4 ms de espera 1 → 1 (o 1º quadro do dump); 41
-  shaders e 33 pipelines montados na criação (23 usados), 2 draws servidos pela chave canônica; fps do replay
-  (rápido, inclui as compilações) 10,2 → 11,4 (a 1ª de cada: 2,5 e 24,0, ruído da máquina). Os 17 que sobram são
-  8 do passe de fetch e 9 de integer view: dependem da superfície em que o programa desenha (formato de 32/64 bits,
-  cena de uma amostra com blending programável), que a criação do programa não diz. Parte 2 (feita): as superfícies
-  que o jogo dá a conhecer (`sceGxmColorSurfaceInit`, os modos MSAA de `sceGxmCreateRenderTarget`, cada `BeginScene`
-  visto pelo prefetch; no replay, as cenas do dump) entram numa lista, e cada programa de fragmento que depende da
-  superfície (lê a cor: passe de fetch/input attachment; cor nativa ou saída inteira: integer view) é montado para
-  cada superfície conhecida, com essas variantes, nos workers; uma superfície nova monta as combinações com os
-  programas já criados antes dos seus draws. Replay frio do PCSA00029 (2x alternado, máquina dividida): pipelines no
-  thread da GPU 19 → 8 (440-457 ms → 15-28 ms numa máquina livre; 357 ms numa execução com a CPU cheia), pior
-  quadro 490-513 → 18-74 ms, quadros >= 50 ms 1 → 0 (0-1 com a CPU cheia), fps do replay 25,4/30,5 → 31,4/31,6.
-  Custo: 131 shaders e 189 pipelines montados na criação (173 prontos) para 19 usados, 2,2-3,4 s de workers na
-  "tela de carregamento" com o cache do driver frio. Os 8 que sobravam (feat/uber2, 19/11/2026, feito): eram do
-  passe de fetch numa superfície F16x4 e diferiam do previsto só no módulo do fragmento (texturas F16x4, S8x4, BC3,
-  PVRTII e U8, não a classe U8x4) e, em 2, na máscara 0 (log em modo debug: "pipeline built on the GPU thread ...
-  closest differs in [...]"); o prefetch de draw, que vê as texturas e a máscara exatas, montava só o pipeline simples
-  e a variante input-fetch de MSAA, nunca o do passe de fetch de uma cena de 1 amostra. Agora monta (teste
-  `RendererPathsTests.DrawPrefetchBuildsTheFetchPassOfEachDrawBeforeItRuns`). Replay frio do PCSA00029 (2x
-  alternado): pipelines no thread da GPU 8 → 0, quadros >= 4 ms 1 → 0, pior 20 → 0 ms. Outros dumps, replay frio
-  com a opção desligada → ligada: PCSE00053 50 → 1 (o que sobrava era 1 de integer view, 0,1-0,2 ms, sem quadro
-  >= 4 ms; feito em perf/uber3, 21/11/2026: era um draw de saída inteira, G-buffer numa superfície F32F32 pela view
-  R32G32Uint, com texturas de outra classe que a prevista na criação do programa, e o prefetch de draw, que vê as
-  texturas exatas, pulava todo pipeline de integer view; agora monta como o draw, `RawAttachmentFormat` da superfície
-  prevista, também ligando por biblioteca quando ela está ligada; teste
-  `RendererPathsTests.DrawPrefetchBuildsTheIntegerViewOfEachRawDrawBeforeItRuns`, U8x4/F16x4/F16x2/F32x2/F32, MSAA
-  4x, com e sem a criação do programa e com bibliotecas; replay frio, integer view no thread da GPU: PCSE00053 1 → 0
-  com a opção ligada e 37 → 0 desligada, PCSA00029 desligada 9 → 0, GTAVCECTY e PCSE01023 0 → 0; ficam fora, por
-  serem outra família, os pipelines internos de shader fixo e a variante `VITASHARP_FLOAT_BITS_JOIN`, desligada por
-  padrão), quadros >= 4 ms 1 → 0 (pior 2.862 → 0,2 ms); GTAVCECTY 1 → 0 (pior 200 → 0 ms); PCSE01023 0 → 0 (pior 38 →
-  0 ms). Teto (feito): um programa novo só é montado para as 8 superfícies usadas mais recentemente (cada BeginScene
-  renova a sua; `VulkanRendererOptions.ProgramLoadSurfaces`) e cada carregamento (termina depois de 30 presents sem
-  programa criado) enfileira no máximo 256 pipelines de combinações além da previsão principal
-  (`ProgramLoadBudget`); o que fica de fora é do prefetch de draw, como antes (teste
-  `RendererPathsTests.ProgramLoadBuildsOnlyRecentSurfacesWithinTheLoadBudget`). Nenhum dos 4 dumps chega ao teto
-  (2-8 superfícies, 3-211 pipelines). Memória (pico de memória privada, opção desligada → ligada): PCSA00029 966 →
-  1.009-1.011 MB (189 pipelines), PCSE00053 1.215 → 1.238-1.319 MB (211 pipelines; 1.241/1.259 MB repetido),
-  GTAVCECTY 670 → 676-680 MB, PCSE01023 587 → 596 MB. Sem dump do Killzone para medir o teto num jogo com ~670
-  shaders. Também feito: teste guarda `ShaderGeneratorVersionTests` (hash do GLSL e dos metadados de ~430 casos
-  sintéticos contra a `GeneratorVersion`: mudança de GLSL sem bump falha) e `replay-gpu` sem `--shader-cache` usa um
-  cache temporário, apagado no fim, com aviso no log (nunca o shadercache do usuário). Com a opção desligada
-  (perf/uber4, 21/11/2026, feito): os pipelines que sobravam na thread da GPU no replay frio (PCSE00053 8-13, PCSA00029
-  2-4, shell e PCSE01023 1) eram todos do 1º quadro do dump e estavam previstos certo pelo prefetch de draw (log em
-  modo debug: "pipeline jobs queued 88, running 0", depois "draw prefetch reached a pipeline the GPU thread built
-  itself"): os workers rodavam todos os shaders da fila antes de qualquer pipeline, e um quadro com 127 shaders novos
-  deixava os 40 pipelines atrás deles. Agora o pipeline mais antigo cujos shaders já não estão pendentes passa à frente
-  dos shaders de draws posteriores (ordem de submissão, como a thread da GPU precisa; teste
-  `RendererPathsTests.DrawPrefetchFinishesEachPipelineBeforeTheShadersOfLaterDraws`). Replay frio 2x alternado, opção
-  desligada, base → correção: PCSE00053 13/0 → 0/0, PCSA00029 4/2 → 0/0, shell 1/1 → 0/0, PCSE01023 1/0 → 0/0, o 2º
-  dump do PCSE00053 5/9 → 1/2 (e 1/0 em 2 execuções em modo debug: 1 pipeline de fetch pass previsto certo, 13 ms
-  atrasado, com os 2 workers ocupados e 17 jobs na fila: limite de vazão, alavanca da frente (3)), GTAVCECTY x2 e
-  PSVAS1178 0 → 0; opção ligada: 0 → 0 em todos; `--compare` dos 8 dumps nos dois modos pixel-idêntico. O engasgo do
-  1º quadro continua com a opção desligada (a thread da GPU passa a esperar os workers em vez de montar: 2,1-4,4 s no
-  PCSE00053 com a CPU da máquina a 83-96%), e é o que a opção ligada resolve. Próxima parte: Android: medir no
-  Killzone o tempo de carregamento a mais e a queda de pipelines no thread da GPU.
-  Estado dinâmico (frente 2; perf/stut1, 25/11/2026): contado, não implementado. Nos 10.973 pipelines gravados de 70
-  títulos (cópias dos `pipelines.list`), blend e máscara dinâmicos (`VK_EXT_extended_dynamic_state3`) tiram 6,7%,
-  vertex input dinâmico 2,8%, tudo junto 9,5%, mas quase tudo nos conjuntos 2D pequenos (GTAVCECTY 57 → 31); os 3D
-  que engasgam ficam com quase todos: PCSC00045 2.058 → 2.034 (1,2%), PCSE00333 809 → 794 (1,9%), PCSE00053 262 →
-  254 (3,1%), PCSA00017 0%. Com a compilação ao carregar o programa os replays frios já têm 0 pipelines na thread da
-  GPU e 0 quadros >= 4 ms, então não há quadro lento para tirar; só sobraria pouco trabalho a menos no carregamento.
-  Fica fora (tabela e motivo em `docs/notes/pipeline-skip.md`).
-  Workers pelo orçamento de CPU (frente 3; perf/uber5-uber6, 21/11/2026, feito): `ShaderWorkerBudget` deixa o
-  processo em no máximo 90% dos processadores lógicos, com 2 núcleos para a CPU emulada e a thread da GPU enquanto ela
-  trabalha (8 CPUs: 5 workers; fixado em 4: 2) e o orçamento inteiro quando ela espera um shader/pipeline, da 1ª
-  espera até o present daquele quadro, ou quando o jogo espera o carregamento do cache (8: 7; 4: 3). Android: 2 e 4
-  nos núcleos LITTLE (2 big + 6 LITTLE; antes 4 fixos). Referências: yuzu/Eden (todos os processadores menos 1,
-  prioridade baixa), Dolphin (núcleos - 3, 1-4), RPCS3 (tabela, 8 threads: 2), os três com um VkPipelineCache
-  compartilhado. Replay frio, opção desligada, base → orçamento (4 CPUs): 1º quadro PCSE00053 2.475-2.543 →
-  1.761-2.183 ms, 2º dump 2.431-2.828 → 1.770-2.057 ms; ligada: 0 → 0 em todos (números e escala em
-  `docs/notes/pipeline-skip.md`). Testes `RendererPathsTests.ShaderWorkersRunTheWholePoolFromAWaitUntilTheFrameIsPresented`
-  e `ShaderWorkerBudgetTests`. Falta: medir em 8 CPUs livres e no Android (Killzone).
-  Mais workers de folga (frente 3; perf/stut1, 25/11/2026, feito; juntado ao orçamento em fix/recover1, 25/11/2026):
-  a regra própria do stut1 (metade das CPUs em prioridade normal + folga abaixo do normal até 90% - 1, no máximo 8)
-  virou parte do `ShaderWorkerBudget`, para não haver duas regras de tamanho: os `Steady` workers rodam em prioridade
-  normal e os acima deles (`Spare`) são a folga, em prioridade abaixo do normal, e só rodam enquanto uma thread espera
-  os workers (8 CPUs: 5 + 2; 4: 2 + 1; 16: 8 + 4); `VITASHARP_SHADER_SPARE_WORKERS=N` (A/B) troca o número de folga
-  sobre o mesmo `Steady`. Referências: yuzu e forks `hardware_concurrency - 1` no desktop (forks Android: 3 núcleos
-  livres ou 2-8 escolhido), Ryujinx 8 threads de tradução e `min(ProcessorCount, 8)` compilações, Dolphin
-  `clamp(núcleos - 3, 1, 4)`; o pedido do draw atual já vai primeiro (a thread da GPU roda ela mesma o job que ainda
-  não começou). Teste `ShaderWorkerCountTests`. Medida do stut1 (antes da junção, com a folga rodando também fora
-  das esperas): replay frio do PCSE00053 (140 MB), fixado em 4 CPUs (2 workers lá; +1 equivale ao
-  4 → 6 de 8 CPUs), compilação ao carregar desligada, 2x alternado: esperas de pipeline 2.432/3.243 → 1.824/1.419 ms,
-  shaders esperados 21/12 → 4/5, pior quadro 2.326/3.550 → 1.788/2.120 ms (com 3 workers normais: o mesmo); com a
-  opção ligada (padrão) 0 quadros lentos nos dois e espera do carregamento 8,1 → 7,0-7,4 s (PCSE00333 0,93-1,03 →
-  0,86 s); 4 workers em 4 CPUs pioram (9,3 s). `--compare` dos 13 dumps contra a base: pixel-idênticos. Falta:
-  medir em gameplay no PC de 8 CPUs sem fixação (o efeito da prioridade baixa quando o jogo ocupa a CPU).
-  Pipelines internos (frente 5; perf/stut1, 25/11/2026, feito): agora contados (linha da sessão "built-in pipelines on
-  the GPU thread", uma linha de log por montagem) e somados à espera do quadro. Replay frio dos 13 dumps com a
-  compilação ao carregar ligada: 1 em 4 dumps, sempre o de carga de MSAA, 12-27 ms num quadro (GTAVCECTY x2, shell x2)
-  e era o único quadro lento deles (1 quadro >= 4 ms cada, 2 >= 16,7 ms); 0 nos outros 9; os de depth, ordem de
-  memória e overlay não apareceram. Uma cena multisample prevista (BeginScene do prefetch, superfície conhecida na
-  criação do programa) monta o pipeline de carga dela num worker, antes de qualquer outro job (`PrebuildMsaaLoad`,
-  `VulkanRenderer.MsaaNative.cs`; layout e shaders da carga criados sob lock). Nos 4 dumps: 1 → 0 montado na thread
-  da GPU, quadros >= 4 ms 1 → 0. Teste `RendererPathsTests.FirstMultisampledSceneFindsItsLoadPipelineBuiltByAWorker`
-  (2x e 4x, com e sem a criação do programa; sem a correção: (1, 0) em vez de (0, 1)). Ficam no 1º uso as variantes
-  tile-word e integer view da carga, que a previsão não vê.
-  Entrega movida para "Corrigido, falta o usuário testar" (uber2/uber3/uber4, 22/11/2026); o resto segue aberto aqui.
-  Junto aqui (triagem de 22/11/2026) o item das bibliotecas de pipeline, que já cai na frente (3): mais workers feito (acima).
-  [P2][G] Engasgos da primeira vez: montar os pipelines que faltam com `VK_EXT_graphics_pipeline_library` (ligação
-  rápida, sem otimizar, no thread da GPU) e trocar pelo otimizado em segundo plano; prever também as variantes
-  tile-word e de saída inteira. Pular o desenho foi analisado e descartado: quase nada do que trava pode ser pulado
-  sem risco (Killzone 0 de 91 engasgos, Tearaway 1 de 14), ver `docs/notes/pipeline-skip.md`
-  Tentado em 07/11/2026 (perf/desktop-res) e descartado: no Killzone com cache frio o thread da GPU passou a montar
-  mais pipelines (18,8-21,4 s contra 5,0-10,7 s; os mesmos ~90 quadros acima de 16,7 ms), porque no driver da NVIDIA
-  a biblioteca de shader custa quase um pipeline inteiro e o Killzone tem tantos shaders quanto pipelines. O limite é a
-  vazão de compilação (2 workers); ver `docs/notes/pipeline-skip.md`. Próximo passo, se voltar: mais workers ou
-  pipelines.list pré-gerado por jogo
-  Rodada de 08/11/2026 (perf/desktop-12; Injustice `inj_fight` novo cenário com luta no Treino, Killzone `kz_skin`,
-  FIFA 13; GTX 1650, 4 CPUs fixadas, caches frios = `--shader-cache` e cache do driver NVIDIA novos). Antes: Injustice
-  frio 61-83 desenhos travados (5,4-6,6 s) em 33-40 quadros, Killzone frio 375 desenhos (13,5 s), 95 quadros >= 16,7 ms.
-  Onde está o tempo: o driver da NVIDIA leva 60-90 ms por pipeline (83 ms medidos no replay, sozinho, sem disputa) e
-  quase cada pipeline é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533); o shaderc em
-  `zero` leva 2-12 ms por shader. O jogo pede o pipeline ~1 quadro depois do prefetch, então cada pipeline novo custa
-  quase os seus 60-90 ms. Medido e descartado: `--shaderc-opt=perf` (driver 83 -> 59 ms por pipeline, mas shaderc 12 ->
-  80 ms por shader: pior), sem `VkPipelineCache` (sem ganho; não serializa), 4 workers em 4 CPUs (mesmos engasgos, CPU
-  cheia), normalizar a chave do pipeline (estado de blend desligado, sem cor, layout de vértice: 2 duplicatas em 115,
-  3 em 552). Ubershader: não cabe (USSE arbitrário). Feito: shaderc e o tradutor aquecidos em segundo plano (o 1º shader
-  novo de uma sessão com cache quente: ~20 ms em vez de ~150-190 ms; 08aede3), prewarm também nos workers (cache do driver
-  frio: Killzone 21-22 s -> 11 s; 5ca2e0a) e o renderizador trocado (F1/F3/load state) passa a abrir os caches do jogo
-  (7d73f91). O que sobra no cache frio é o custo do driver por pipeline novo; só cai pulando desenho (descartado) ou
-  com menos SPIR-V por shader (gerar GLSL menor: o `-O` mostrou ~30% a menos no driver)
-  Segunda tentativa em 13/11/2026 (perf/desktop-26), no estilo do DXVK: quatro bibliotecas, ligadas sem LTO, inclusive
-  nos passes MSAA; o pipeline otimizado é compilado por último nos workers e trocado depois. Exige
-  `graphicsPipelineLibraryFastLinking`; fica desligada nos blobs de celular (`GpuQuirk.AvoidPipelineLibrary`) e nos
-  perfis mobile. Ficou no código desligada (`VITASHARP_PIPELINE_LIBRARY=1` liga), com o contador
-  `PipelineStats.CriticalPath` e o teste `RendererPipelineLibraryTests`. Medido no Killzone (GTX 1650, 4 CPUs):
-  no replay do dump F8, 488 compilações de estágio viram 346 bibliotecas (-29%), mas uma biblioteca custa ~metade de
-  um pipeline (pior quadro 31,3 -> 28,8 s; quadros idênticos). Em gameplay com os caches frios, piorou: 80 quadros
-  >= 16,7 ms contra 62 e 25,6 s parados contra 14,4 s, porque as bibliotecas tiram tempo dos 2 workers. O prewarm por
-  bibliotecas com o driver frio levou 51,5 s contra 19,7 s (removido). Já a segunda sessão com o prewarm normal cai
-  para 16 quadros (pior 116 ms). Próximo passo, se voltar: mais workers fora da fixação em 4 CPUs, ou medir a GPL em
-  AMD/Intel/Mesa, onde a biblioteca pode custar bem menos que o pipeline. Ver `docs/notes/pipeline-skip.md`
-  Pendente antes de ligar as bibliotecas: VUID-VkGraphicsPipelineCreateInfo-renderPass-09652 só com elas (replay do
-  dump do Killzone com `--validation`: 0 com `VITASHARP_PIPELINE_LIBRARY=0`). Ponto: shader de fragmento com
-  `last_frag_in` (input attachment 0, variantes fetch-input do `ShaderGenerator`) numa biblioteca de fragmento ou na
-  ligação com renderização dinâmica e `colorAttachmentCount` 0. Pôr os anexos de cor da chave na biblioteca e na
-  ligação não resolveu; a chamada exata ainda não foi identificada (quadros idênticos)
-  Medido de novo em 16/11/2026 com o replay que antecipa o prefetch um quadro (`replay-gpu --async-shaders=on
-  --speed=1`, caches do emulador e do driver frios, 4 CPUs, A/B alternado 2x): com as bibliotecas o Killzone não melhora
-  (quadros >= 50 ms 5/5 contra 5/6, >= 16,7 ms 5/5 contra 7/7, pior 3,6-3,7 s contra 3,5-3,9 s; 250 ligados em 3 ms, mas
-  os mesmos ~85 pipelines esperados nos workers). O que o GPU thread ainda monta sozinho em 5 dumps (linha da sessão,
-  por variante) não é tile-word nem visão inteira (0 em todos): Killzone 21 MSAA + 6 fetch, 13 deles no 1º quadro do dump,
-  com a fila dos workers cheia. O limite é a vazão: com `VITASHARP_SHADER_WORKERS=4` em vez dos 2 automáticos (4 CPUs)
-  o pior quadro cai de 3,7-4,5 s para 0,1-1,6 s no Killzone (esperas 75-87 -> 5-7) e de 1,4-3,0 s para 0,6-0,7 s no
-  PCSE00269. Próximo passo: medir em gameplay com o cache frio `--shader-workers=` acima do automático (metade das CPUs)
-  e, se ganhar lá, subir o padrão (o Dolphin usa todos os núcleos menos 3)
+- [ ] [P3][M] Engasgos da 1ª vez, o que sobrou do plano: (a) se a medida fria do Killzone (roteiro do item em
+  "Corrigido, falta o usuário testar") ainda mostrar "not reached by a worker" alto, medir Register → Create
+  (`[dbg] program register`, `dist.py`) e só então decidir traduzir no `sceGxmShaderPatcherRegisterProgram`;
+  (b) GPL (`VITASHARP_PIPELINE_LIBRARY=1`) junto da compilação ao carregar em AMD/Intel/Mesa, onde a biblioteca pode
+  custar menos que o pipeline (na NVIDIA: sem ganho, pipe1); (c) variante de formato de textura (base 05 §6 F4) só se
+  a contagem "another key predicted" passar a dominar.
 - [x] (16/11/2026, usuário: removido da lista; é regra de medição) [P3][P] Medidas de desempenho com a CPU saturada por outros trabalhos não valem: no Killzone (emulador quente, driver
   frio) o watchdog acusou a thread da GPU 11-31 s sem progresso, sem nada atribuído a shader/pipeline (pior 116 ms),
   e o áudio teve um buraco de 5,0 s. Repetido com a máquina livre (carga média 22%): nenhuma parada, buraco de 1,2 s.
@@ -2307,28 +2080,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 - [x] [P1][G] Chamadas internas do HLE a funções do firmware passando pelo hook da entrada. No Vita um hook de exportação corrige o código da função, então todo chamador passa por ele, inclusive o próprio módulo do firmware. Feito (test/hookval1, feat/hookgen1): o gerador `HleEntryCallGenerator` emite, para cada método `[Hle]` chamado como `XxxThroughEntry`, um wrapper no próprio módulo que, sem hook, lê três campos estáticos (`HleEntryCalls.AnyHook`: processos do host com hook de usuário e entradas corrigidas dos módulos de kernel do firmware de qualquer sistema emulado, recontadas só quando `BlockCache.CodeChanges` muda; com algum, o `TryCall` confere o processo e o sistema do próprio módulo) e chama o C# sem alocar; com hook, roda a entrada corrigida (kernel) ou o thunk do hook de usuário do processo na thread que chamou, com os argumentos em palavras AAPCS. O analisador VSHLE010 acusa chamada direta a função exportada no VitaSharp.Core. 1.567 chamadas internas migradas em 68 bibliotecas (Libc 369, Paf 179, SysmemKernel 117, SqliteVsh 100, MonoBridge 82, IoFileMgr 74, PigletGxm 65, SystemServicesVsh 60, VshBridge 41, GeneralImports 35, Devices 31, Fios2User 28, Xml 28, NetSyscalls 26, AppMgr 23, Fios2 22, Display 20, PluginFramework 15, ModulemgrKernel 12, ProcessmgrKernel 8, ThreadMgr 8, ThreadmgrKernel 6, NpDrm 9 e as demais); 215 ficam diretas com `#pragma` justificado (formas de syscall por trás dos wrappers de usuário e entradas de kernel que dividem o corpo C# da chamada de usuário). Testes: `HleEntryCallTests` (rotas de usuário e de kernel, AAPCS, 0 bytes sem hook, todo wrapper do core alcança um hook), `HleEntryCallLibraryTests` (um caminho interno por biblioteca: sysmem, threadmgr, modulemgr, processmgr, iofilemgr, sblacmgr/npdrm, threadmgr de usuário, appmgr, libc; falham sem a migração), benchmark `HleEntryCallBenchmarks`. Fica de fora: funções com string C#, float, contexto do HLE ou varargs (sem wrapper; a chamada do guest a elas já passa pelo hook) e hooks de import nos stubs de import dos módulos do firmware (`CallImport`, por módulo). Corrigido, falta o usuário testar: com um plugin de kernel que faz hook de uma função do firmware (ex.: fd_fix no ksceVopLookup, ou qualquer hook de IO/threadmgr), abrir um jogo e conferir que o plugin age também nas chamadas internas e que o jogo roda igual.
 - [x] Bateria de validação de ponta a ponta dos hooks (test/hookval1): matriz tipo de hook × caminho de execução (interpretador, IL, nativo do host, pré-compilado), processo criado depois, save state com e sem hook, fuzz determinístico da cadeia contra o modelo do framework; tabela em `docs/notes/plugins.md`. Corrigido, falta o usuário testar: com kubridge + fd_fix ligados, abrir um jogo que lê arquivos de um mount do guest e conferir que nada mudou.
-- [ ] [P2][G] Exceções da CPU chegando aos handlers do SceExcpmgr (kubridge kuKernelRegisterExceptionHandler e outros plugins): estudo de 16/11/2026 (kplug, decompilado os0__kd__excpmgr.skprx.c): no firmware o vetor de abort entra na cadeia em modo abort (lr_abt = PC+8, spsr_abt = CPSR), registro {next, reservado, código em +8} (o vetor entra em head+8; as duas primeiras palavras têm de ser 0; a cadeia termina no handler padrão do firmware); o handler do kubridge é assembly de modo abort (SRS/push, MRC p15 DFAR/DFSR, RFE). Falta na CPU emulada: modos de exceção (CPS/SRS/RFE hoje NOP; sem SPSR nem registros banqueados abt/und/svc; MRS/MSR SPSR; subs/movs pc,lr; ldm ^; MRC DFAR/DFSR/IFAR/IFSR). Plano: P1 modos na CpuState nos dois backends (0 custo sem exceção, medir fps); P2 handler de falha do host convertendo acesso a página não mapeada em data abort do guest (só no JIT nativo; hoje a página é commitada e o guest lê zeros — mudar só quando houver handler registrado); P3 caminho do usuário do kubridge (registro + retorno por RFE). Testes sintéticos no formato do firmware em cada parte.
-  Feito (exc1, feat/exc1): P1 modos de exceção na CPU (`Cpu/ExceptionModes.cs`, `A32.Privileged.cs`): R13/R14 banqueados por modo (e R8-R12 do FIQ), SPSR por modo, CPS/SRS/RFE (ARM e Thumb-2, CPS de 16 bits), MRS/MSR do SPSR e do byte de controle, SUBS PC, LR / MOVS PC, LR e LDM ^ com PC como retorno de exceção, LDM/STM ^ dos registros de usuário, MRC/MCR p15 DFSR/DFAR/IFSR/IFAR/ADFSR/AIFSR; nos três backends (o nativo chama o interpretador para as novas instruções; MRC/MCR das falhas inline). Em modo usuário cada codificação faz o que fazia antes. Entrega: instrução indefinida e prefetch abort (salto para endereço não mapeado) entram na cadeia do SceExcpmgr quando há handler registrado (`GuestThread.Exceptions.cs`), com pilhas de abort/undef por thread; a cadeia termina num handler padrão (UDF em memória do kernel) que devolve a falha ao relatório de sempre. Registro do SceExcpmgr como o FW 3.74 (checagens de ponteiro/palavras/tipo/prioridade < 8, ordem por prioridade). P3: o protocolo do kubridge (contexto salvo na pilha do usuário, RFE para o handler de usuário, retorno por UDF + RFE) coberto por teste sintético; o kubridge real roda o próprio código (LLE).
-  Feito P2 (exc2, feat/exc2): data abort de acesso a página que nenhum bloco mapeia, entregue à cadeia do SceExcpmgr
-  só quando há handler de DABT registrado (o kubridge registra no module_start; sem handler de usuário ele passa ao
-  próximo): modo abort, LR = instrução + 8, SPSR com o estado IT, DFAR = endereço, DFSR = falha de tradução (WnR na
-  escrita), registros como antes da instrução (writeback não aplicado). Abort que nenhum handler pega (cadeia chega ao
-  padrão) é deixado passar: a página lê zeros, como antes; também no meio de um bloco IT (retomado com o IT do CPSR).
-  Mecanismo: um byte por página (tabela abaixo da tabela de páginas sujas, mantida no map/free); interpretador e IL
-  checam no `Mem.*` atrás de `CpuState.AbortGuard`; JIT nativo x64 e ARM64: guard no IR compartilhado
-  (`IrOp.PageMapped` + desvio + saída com o estado do início da instrução) no 1º e no último acesso de cada instrução,
-  só no código traduzido com handler (por sistema, `BlockCache.DataAbortGuards`; ligar descarta o código). Sem handler o
-  código gerado é o mesmo (teste: nenhum guard no IR). `VITASHARP_DATA_ABORT_GUARDS=1/0` força para medir. Testes:
-  `DataAbortDeliveryTests`, `NativeJitTests.*RaisesPreciseDataAborts` (interp/IL/x64/ARM64 no sandbox).
-  Custo com handler (laços `s_perfBlocks`): ARM64 +9..20% nos laços com memória (memcpy LDM/STM +42%, NEON +40%), 0%
-  sem memória; x64 BenchmarkDotNet laço 2 acessos/6 instr +22%. Dead Space (kubridge, headless 60 s): fps igual (60,
-  limitado por vsync), thread mais pesada 1,58 -> 1,98 ms/quadro em código gerado (+25%), CPU do processo +3%.
-  Cobertura ampliada (excp1, feat/excp1, sobre a exc2): `NativeJitTests.*DataAbortsMatchTheInterpreter` compara IL, x64 e ARM64 com o
-  interpretador em 23 formas (palavra/dupla/meia/byte, LDM/STM cruzando para página não mapeada, PUSH/POP, LDREX,
-  VLDR/VLDM/VLD1, condicionais executadas e puladas, Thumb 16/32); `DataAbortDeliveryTests` ganhou handler que conserta
-  a base e reexecuta (SUBS PC, LR, #8), ordem por prioridade e abort em Thumb (LR = instrução + 8, SPSR com T).
-  Corrigido, falta o usuário testar: com "Ativar Plugins do Kernel" e o kubridge, abrir um port que usa
-  kuKernelRegisterExceptionHandler (ou um jogo com kubridge, ex. Dead Space) e conferir que roda igual (fps e tela).
 - [ ] [P2][G] Data aborts com custo zero também com o handler registrado (o kubridge liga os guards em todo jogo com
   "Ativar Plugins do Kernel"): no lugar dos guards, falha do host em página protegida + tabela host-pc → instrução do
   guest com a receita de onde está cada registro do guest naquele ponto (Dolphin: backpatch do acesso para o caminho
@@ -2568,12 +2319,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   vnode (+0x5C), a classe SceVfsFile como SceClass de guest (ksceGUIDReferObjectWithClass com ela) e o +0x28 do
   arquivo dummy (um dado estático do iofilemgr).
   Entrega movida para "Corrigido, falta o usuário testar" (kernel HLE completo, save state com plugins de kernel, vfsMount/pipes, Dead Space com kubridge, 22/11/2026); o resto segue aberto aqui.
-- [ ] [P3][G] Modelo do chip syscon para o SceSysconForDriver (311 exportações, 198 importadas pelos módulos de kernel do
-  FW 3.74). 117 delas montam um pacote (comando de 16 bits, tamanho, dados) e chamam ksceSysconCmdExec/CmdExecAsync; o
-  syscon.skprx decompilado está em `fw374\decomp\os0__kd__syscon.skprx.c` (só estudo). Fazer: um modelo C# do chip (os
-  comandos que os módulos usam e as respostas de um PCH-1000: versão do baryon, hardware info, bateria, RTC, alarmes,
-  estado de energia) atrás de ksceSysconCmdExec, as exportações em cima dele, os callbacks registrados disparando nos
-  eventos que o VitaSharp tem (bateria, alarme, botão de energia). Antes: fonte confiável para os valores de hardware.
+- [ ] [P3][G] Modelo do chip syscon: as respostas de um PCH-1000 aos ~175 comandos que o chip ainda responde pelo
+  padrão (um set guardado como registro e lido de volta pelo par, uma leitura sem registro dá zeros): 0x10, 0x13-0x15,
+  0x100 (controles), 0x380/0x390 (touch), 0x86/0x88 (log), 0x8CE (temperatura) e os outros que a linha `syscon:` do F8
+  lista em "default (not modeled)". Feitos: o chip atrás de ksceSysconCmdExec, as 311 exportações, os callbacks nos
+  eventos, o RTC/alarme e a linha do F8 (ver "Corrigido, falta o usuário testar"). Antes: fonte confiável para os
+  valores de hardware (decomp `fw374\decomp\os0__kd__syscon.skprx.c`, só estudo).
 - [x] (22/11/2026, feito: 9bf24ad5 "ScePervasiveForDriver complete", na main: DsiSetPixelClock, NID_243D0E78, NID_7E813FC5 e NID_E9D95643; `KernelPervasiveSecureTests`) [P3][G] ScePervasiveForDriver (lowio.skprx do FW 3.74, 156 exportações): feitas as páginas de reset, gate,
   base clock e misc em memória de kernel com o layout físico, os getters de página, o UartSetBaudrate e os getters de
   identificação do SoC (palavras da página misc ao ligar de um PCH-1000: revisão 0x80000042, CXD5315GG; as outras
@@ -2636,15 +2387,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   montagem no AppMgr, então um sceAppMgrUmount dele falha: conferir no appmgr 3.74 o que é montado (o SAVEDATA do
   emulador de PSP) e o ponto devolvido; o par do apputil.suprx NID_C3CB128B/NID_C0418B1C (montagem
   da raiz de saves do PSP com contagem de uso, dono 0xCA) já está feito (9c263ffe).
-- [ ] [P3][G] Temas do Vita (pedido do usuário, 10/11/2026): instalar e usar temas como no aparelho. (1) Instalação: `.pkg` de
-  tema da loja (content type de tema; o agente de PKG já detecta o tipo) com a licença, extraído para `ux0:theme/<id>`
-  com o `theme.xml` e as imagens/sons, e registrado como o firmware faz (banco do shell / app.db, lista de temas das
-  Configurações); também os temas personalizados que o Vita aceita. (2) Uso pelo shell de verdade: Configurações ->
-  Tema e fundo lista os temas instalados, aplicar troca a tela inicial, a tela de bloqueio, os ícones do sistema, o
-  fundo e a música de fundo, como no Vita (o shell.self/libpaf faz isso sozinho se o sistema embaixo responder certo:
-  arquivos em ux0:theme, registro `/CONFIG/THEME`, notificação ao shell). (3) Launcher: instalar tema pelo mesmo
-  diálogo de `.pkg` e mostrar o tipo. Validar com um tema oficial gratuito e um personalizado: aplicar, reiniciar o
-  shell e conferir que continua aplicado.
+- [ ] [P3][G] Temas do Vita (pedido do usuário, 10/11/2026). A instalação do `.pkg` de tema e o uso pelo shell real
+  estão em "Corrigido, falta o usuário testar" (feat/themes, 01/12/2026). Falta: (3) Launcher: mostrar o tipo "tema"
+  no diálogo de `.pkg`; temas personalizados (pasta com `theme.xml` sem licença, como o Vita com HENkaku aceita).
   (4) Baixar temas (pedido do usuário, 13/11/2026: "temas do shell do Vita, seja exportando o link dos oficiais ou
   temas que a comunidade cria que eu possa customizar o meu Vita"), no launcher e no Android: colar o link de um
   tema oficial (o `.pkg` da loja; instala com a licença real da conta do usuário, nunca gerada) ou escolher/colar
@@ -2942,26 +2687,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Manager, câmera/AR, apps de vídeo/música/browser) e abrir um item por recurso com o caminho (LLE do módulo real +
   HLE do que falta); os grupos que o plano do VitaSDK marcou como "não se aplica" (Mono do PSM, Piglet, ShaccCg)
   entram aqui como recursos a emular, não como ignorados
-- [ ] [P3][G] Modelo PS TV (VTE-1000), o que falta (`docs/notes/hardware-coverage.md`; a 1ª entrega está em
-  "Corrigido, falta o usuário testar"): o tipo de placa no hardware info, o `vs0` do target 2 do pacote (o software
-  de sistema do PS TV), os dispositivos "dummy" (câmera, toque, movimento), light bar, HDMI como monitor que aceita os
-  modos (AVConfig HDMI sem `0x803A0109`), USB host e Ethernet, e os controles do celular no Android. Também cobre os
-  outros modelos (PCH-2000: LCD e cartão interno de 1 GB; PCH-1100: modem 3G ausente = fiel).
+- [ ] [P3][G] Modelo PS TV (VTE-1000), o que falta (`docs/notes/hardware-coverage.md`; a 1ª e a 2ª entregas estão
+  em "Corrigido, falta o usuário testar"): o `vs0` do target 2 do pacote (o software de sistema do PS TV), os
+  dispositivos "dummy" (câmera, toque, movimento), a informação do monitor (EDID, `sceAVConfigHdmiGetMonitorInfo`
+  ainda `0x803A010A`) e o barramento CEC, light bar, USB host e Ethernet, e os controles do celular no Android. Também
+  cobre os outros modelos (PCH-2000: LCD e cartão interno de 1 GB; PCH-1100: modem 3G ausente = fiel).
 - [ ] [P3][G] Wi-Fi ad hoc entre instâncias do emulador, o que falta (`docs/notes/hardware-coverage.md`,
   `docs/notes/online-features.md`; a 1ª parte está em "Corrigido, falta o usuário testar"): PTP pelo meio ad hoc
   (hoje só PDP), o Matching sobre o PDP, o modo ad hoc do próprio Vita (`ADHOC_CONN` do diálogo, `sceNetCtlAdhoc*`,
   sockets P2P do SceNetPs), o cabeçalho PDP do PSP no ar (conferir numa captura, para falar com um PSP/Vita de verdade),
   o canal WLAN do ScePspemu; só depois servidores de ad hoc da comunidade.
-- [ ] [P3][G] Localização (GPS) pelo caminho do firmware (`docs/notes/hardware-coverage.md`; a fonte do host está em
-  "Corrigido, falta o usuário testar"): o liblocation.suprx real é cliente IPC do `location_provider` do shell, que
-  nos modelos 3G lê o `SceGps` (driver do modem); o VitaSharp emula um modelo Wi-Fi (sem receptor, o `ksceGps` fica
-  no estado 2 com driver e sem sessão), e o Near (NPXS10000) já usa o liblocation real contra o provedor do shell sem
-  posição. Achado (24/11/2026, fix/small2, só estudo do 3.74): o `liblocation_provider.suprx` do shell não importa o
-  `SceGps`; num modelo Wi-Fi ele tira a posição do serviço Skyhook (`https://api.skyhookwireless.com/wps2`,
-  protocolo XML "http://skyhookwireless.com/wps/2005") com a lista de redes Wi-Fi vistas
-  (`scePosNetCtlInetGetScanInfo`) pelo `SceHttp`. Esse serviço não existe mais; dar uma posição ao Near pelo caminho
-  do firmware é responder essa requisição com a posição do host (o `SceNetCtl` com redes vistas e uma resposta WPS):
-  decidir com o usuário antes. Usa: Near, Mapas.
 - [ ] [P3][G] Processador de mídia Venezia (núcleos MeP + IVC2) para código MeP que não é do firmware (plugin
   VVNZRunner e o homebrew sobre ele; `docs/notes/hardware-coverage.md`): o `vnzimg.skprx` sai do `self2elf` em claro,
   sem chave. Primeira entrega: interpretador do núcleo MeP-c5 numa thread de guest com programa sintético no teste
@@ -2981,10 +2716,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   podem ser copiadas é questão jurídica); (2) pedir aos detentores uma licença compatível. Com um deles decidido:
   decodificador (LSP → LPC, excitação adaptativa + MPE, filtro de síntese, pós-filtro se o Vita aplicar) testado com
   quadros sintéticos de saída calculável, depois o codificador (análise LPC, busca MPE) com ida e volta.
-- [ ] [P3][G] Cartão de memória e eMMC como dispositivos de bloco, o que falta (`docs/notes/hardware-coverage.md`; a
-  primeira entrega está em "Corrigido, falta o usuário testar"): os dispositivos do `sdstor` por cima do eMMC com
-  imagem (tabela de partições, caminhos `sdstor0:int-lp-...`), a imagem do cartão de memória no `SceMsif`, e a lista
-  dos chamadores reais que o log mostrar.
+  Feito (01/12/2026, codecs2): cada codec pedido pelo jogo aparece pelo nome no log e no F8 (`context.txt` `codec:`,
+  seção "Codecs" do `report.txt`, os que faltam primeiro; `Media/CodecUsage.cs`). Caminhos para os que faltam: o
+  codificador G.729 pode vir do bcg729 (GPLv3, compatível; ~4 mil linhas do codificador em ponto fixo, sem VAD/DTX
+  na primeira entrega), testado em ida e volta pelo decodificador do FFmpeg; o JPEG dividido passa um bloco de
+  controle de 0x60 bytes ao SceAvcodec, que o manda ao Venezia (RPC 0x1C2, ksceJpegCreateSplitDecoder 0x361238E2
+  grava o índice do decodificador em +0x5C e guarda +0x58); o formato do bloco sai do estudo do `libscejpegarm`.
 - [ ] [P3][G] Porta USB de dispositivo conectada a um host emulado (Content Manager com PC/PS3, armazenamento USB;
   `docs/notes/hardware-coverage.md`): primeira entrega: evento "cabo conectado", `SceUdcd` em `0x20`, a espera de
   estado retorna e um host roteirizado completa um pedido de controle.
@@ -3871,6 +3608,387 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P3][G] **Chip syscon: RTC e alarme no próprio chip, e o estado do chip no F8**
+  (feat/syscon, `KernelSysconChipTests`). Como o FW 3.74 faz (rtc.skprx e syscon.skprx decompilados, só estudo): o
+  SceRtc lê o contador do chip pelo comando 0x11 (meio segundo por unidade: a leitura vezes 500000 us), zera-o pelo
+  0x81 {0} ao acertar o relógio principal e grava o alarme pelo 0x82 {tempo, flag} (só o tempo antes do syscon
+  0x90907; {-1, 0} limpa), lido de volta pelo 0x12. Antes o chip guardava o 0x81/0x82 como registro e respondia 0 ao
+  0x11 e ao 0x12; agora o contador corre no tempo do guest, o alarme volta com a flag e ambos entram no save state.
+  O F8 (context.txt) ganhou a linha `syscon:` com a versão do baryon, status, bateria, contador RTC, alarme e os
+  comandos atendidos pelo modelo e pelo padrão (os que faltam modelar). Testar: numa captura F8 do Sistema, a linha
+  `syscon:` aparece no context.txt com comandos em "modeled" (0x11, 0x90, 0x800...) e a lista dos "default";
+  acertar data e hora no Sistema e conferir que o relógio segue certo depois de suspender e voltar.
+
+- (01/12/2026, falta testar) [P2][G] **Exceções da CPU chegando aos handlers do SceExcpmgr** (kubridge kuKernelRegisterExceptionHandler e outros plugins): estudo de 16/11/2026 (kplug, decompilado os0__kd__excpmgr.skprx.c): no firmware o vetor de abort entra na cadeia em modo abort (lr_abt = PC+8, spsr_abt = CPSR), registro {next, reservado, código em +8} (o vetor entra em head+8; as duas primeiras palavras têm de ser 0; a cadeia termina no handler padrão do firmware); o handler do kubridge é assembly de modo abort (SRS/push, MRC p15 DFAR/DFSR, RFE). Falta na CPU emulada: modos de exceção (CPS/SRS/RFE hoje NOP; sem SPSR nem registros banqueados abt/und/svc; MRS/MSR SPSR; subs/movs pc,lr; ldm ^; MRC DFAR/DFSR/IFAR/IFSR). Plano: P1 modos na CpuState nos dois backends (0 custo sem exceção, medir fps); P2 handler de falha do host convertendo acesso a página não mapeada em data abort do guest (só no JIT nativo; hoje a página é commitada e o guest lê zeros — mudar só quando houver handler registrado); P3 caminho do usuário do kubridge (registro + retorno por RFE). Testes sintéticos no formato do firmware em cada parte.
+  Feito (exc1, feat/exc1): P1 modos de exceção na CPU (`Cpu/ExceptionModes.cs`, `A32.Privileged.cs`): R13/R14 banqueados por modo (e R8-R12 do FIQ), SPSR por modo, CPS/SRS/RFE (ARM e Thumb-2, CPS de 16 bits), MRS/MSR do SPSR e do byte de controle, SUBS PC, LR / MOVS PC, LR e LDM ^ com PC como retorno de exceção, LDM/STM ^ dos registros de usuário, MRC/MCR p15 DFSR/DFAR/IFSR/IFAR/ADFSR/AIFSR; nos três backends (o nativo chama o interpretador para as novas instruções; MRC/MCR das falhas inline). Em modo usuário cada codificação faz o que fazia antes. Entrega: instrução indefinida e prefetch abort (salto para endereço não mapeado) entram na cadeia do SceExcpmgr quando há handler registrado (`GuestThread.Exceptions.cs`), com pilhas de abort/undef por thread; a cadeia termina num handler padrão (UDF em memória do kernel) que devolve a falha ao relatório de sempre. Registro do SceExcpmgr como o FW 3.74 (checagens de ponteiro/palavras/tipo/prioridade < 8, ordem por prioridade). P3: o protocolo do kubridge (contexto salvo na pilha do usuário, RFE para o handler de usuário, retorno por UDF + RFE) coberto por teste sintético; o kubridge real roda o próprio código (LLE).
+  Feito P2 (exc2, feat/exc2): data abort de acesso a página que nenhum bloco mapeia, entregue à cadeia do SceExcpmgr
+  só quando há handler de DABT registrado (o kubridge registra no module_start; sem handler de usuário ele passa ao
+  próximo): modo abort, LR = instrução + 8, SPSR com o estado IT, DFAR = endereço, DFSR = falha de tradução (WnR na
+  escrita), registros como antes da instrução (writeback não aplicado). Abort que nenhum handler pega (cadeia chega ao
+  padrão) é deixado passar: a página lê zeros, como antes; também no meio de um bloco IT (retomado com o IT do CPSR).
+  Mecanismo: um byte por página (tabela abaixo da tabela de páginas sujas, mantida no map/free); interpretador e IL
+  checam no `Mem.*` atrás de `CpuState.AbortGuard`; JIT nativo x64 e ARM64: guard no IR compartilhado
+  (`IrOp.PageMapped` + desvio + saída com o estado do início da instrução) no 1º e no último acesso de cada instrução,
+  só no código traduzido com handler (por sistema, `BlockCache.DataAbortGuards`; ligar descarta o código). Sem handler o
+  código gerado é o mesmo (teste: nenhum guard no IR). `VITASHARP_DATA_ABORT_GUARDS=1/0` força para medir. Testes:
+  `DataAbortDeliveryTests`, `NativeJitTests.*RaisesPreciseDataAborts` (interp/IL/x64/ARM64 no sandbox).
+  Custo com handler (laços `s_perfBlocks`): ARM64 +9..20% nos laços com memória (memcpy LDM/STM +42%, NEON +40%), 0%
+  sem memória; x64 BenchmarkDotNet laço 2 acessos/6 instr +22%. Dead Space (kubridge, headless 60 s): fps igual (60,
+  limitado por vsync), thread mais pesada 1,58 -> 1,98 ms/quadro em código gerado (+25%), CPU do processo +3%.
+  Cobertura ampliada (excp1, feat/excp1, sobre a exc2): `NativeJitTests.*DataAbortsMatchTheInterpreter` compara IL, x64 e ARM64 com o
+  interpretador em 23 formas (palavra/dupla/meia/byte, LDM/STM cruzando para página não mapeada, PUSH/POP, LDREX,
+  VLDR/VLDM/VLD1, condicionais executadas e puladas, Thumb 16/32); `DataAbortDeliveryTests` ganhou handler que conserta
+  a base e reexecuta (SUBS PC, LR, #8), ordem por prioridade e abort em Thumb (LR = instrução + 8, SPSR com T).
+  Feito (excpmgr, feat/excpmgr): registro no F8 e no log de cada exceção entregue a um handler do guest
+  (`Kernel/CpuExceptionLedger.cs`, um por sistema): tipo (instrução indefinida, prefetch abort, data abort), PC e
+  estado (ARM/Thumb), thread, endereço da falha (DFAR/IFAR), handler em que o vetor entrou (módulo+deslocamento) e o
+  resultado: o handler retornou (RFE, SUBS PC, LR, MOVS PC, LR, LDM ^ com PC ou o retorno do excpmgr NID_3E55B5C3) para
+  tal PC e modo, ou nenhum handler pegou (cadeia no handler padrão: falha relatada; data abort deixado passar, lendo
+  zeros). F8: no `context.txt` a linha `CPU exceptions delivered to guest handlers:` (contagem por tipo e resultado) e
+  as últimas 64 (`cpu-exception #N ...`); log: `[cpu-exception]` por entrega e por resultado (as 64 primeiras, depois
+  uma a cada 1024). Testes: `CpuExceptionLedgerTests` (indefinida e data abort pegas, nos backends interp/IL/nativo;
+  data abort deixado passar; indefinida relatada; ida e volta do protocolo do kubridge = 2 registros no contexto do F8).
+  O que testar: com "Ativar Plugins do Kernel" e o kubridge, abrir um port que usa kuKernelRegisterExceptionHandler (ou
+  um jogo com kubridge, ex. Dead Space) e conferir que roda igual (fps e tela); num F8, o `context.txt` tem a linha
+  `CPU exceptions delivered to guest handlers:` e, se houve exceção, as linhas `cpu-exception #N` com o resultado.
+- (01/12/2026, falta testar) [P3][G] **Cartão de memória e eMMC como dispositivos de bloco: o `sdstor0:` e a imagem
+  do cartão** (feat/blockdev2; `Host/SdstorDevices.cs`, `IoFileMgr.BlockDevices.cs`,
+  `SystemServicesVsh.MsifKernel.cs`). No 3.74 o `sdstor.skprx` registra o dispositivo `sdstor0:` (sistema de arquivos
+  `sdstor_dev_fs`) com nomes `<dispositivo>-<lp|pp>-<act|ina|ign>-<partição>` (int, ext, gcd, mcd, uma, usd, xmc;
+  unused, idstor, sloader, os, vsh, vshdata, vtrm, user, userext, gamero, gamerw, updater, sysdata, mediaid, pidata
+  na ordem dos códigos, e entire), e as partições vêm do bloco mestre SCE no setor 0 ("Sony Computer Entertainment
+  Inc.", 16 entradas de 17 bytes em 0x50, 0xAA55). Agora, com `VITASHARP_EMMC_IMAGE` (int) ou o novo
+  `VITASHARP_MEMCARD_IMAGE` (xmc/mcd), cada partição abre como um arquivo lido, gravado, posicionado, com
+  `sceIoPread/Pwrite`, cópia ativa (`act`), inativa (`ina`) ou qualquer (`ign`), e `entire` o dispositivo inteiro;
+  sem imagem ou sem a partição, ENOENT (como antes). O `ksceMsifRead/Write/EraseSector` usa a imagem do cartão
+  (antes falhavam sempre com 0x803D0000) e a capacidade do `ksceMsifGetMediaInfo` é a dela. O `context.txt` da
+  captura F8 lista os dispositivos de bloco (setores, MiB, partições com código, tipo, início e tamanho; nunca o
+  caminho). Testes: `SdstorBlockDeviceTests` (6 casos; os de abertura, cartão e F8 falham sem a mudança). Fica de
+  fora: cartão de jogo e armazenamento USB (sem imagem). Testar: com uma imagem crua do eMMC em
+  `VITASHARP_EMMC_IMAGE` (e/ou do cartão em `VITASHARP_MEMCARD_IMAGE`), ligar o Sistema do Vita, abrir um homebrew que
+  lê partições cruas (ex.: um dumper de os0/vs0) ou formatar o cartão pelos Ajustes, conferir que funciona, e mandar
+  o `last.log` com as linhas `[sectors]` (a lista dos chamadores reais) e a captura F8 (seção dos dispositivos de
+  bloco).
+- (01/12/2026, falta testar) [P3][G] **Temas do Vita: instalação e uso pelo shell real** (feat/themes). Como o FW 3.74
+  faz (shell.self + SceAppMgr): o `.pkg` de tema (content type 0x1F) fica em `ux0:theme/<content id>` com a licença em
+  `ux0:license/theme/<content id>.rif`; o shell guarda o tema aplicado em `/CONFIG/THEME/current_theme` (e o fundo em
+  `wallpaper`), lista `ux0:theme` sozinho na `tbl_theme` do app.db (livespace_db) e, para aplicar ou mostrar um tema,
+  chama `sceAppMgrThemeDataMount(content id, NULL, NULL, char mountPoint[16])` e lê o `theme.xml` pelo ponto de
+  montagem devolvido. O HLE lia o 2º argumento como o caminho (NULL: todo tema instalado falhava com 0x80802016) e não
+  devolvia ponto de montagem; agora monta a pasta do tema num ponto próprio por montagem (`theme0:`, `theme1:`...),
+  desmontado pelo `sceAppMgrUmount`. F8: a linha `theme:` do `context.txt` diz o tema aplicado, a pasta (caminho do
+  guest) e se o `theme.xml` e a licença estão onde o shell abre. Testes em `AppMgrHleTests` (pacote de tema sintético
+  instalado e montado; erros; linha do F8), os de montagem falham sem a mudança. O que testar: instalar um tema
+  gratuito da loja pelo diálogo de `.pkg`, abrir Configurações -> Tema e fundo, aplicar o tema (tela inicial, tela de
+  bloqueio, fundo, música), reiniciar o shell e conferir que continua aplicado; F8 mostra `theme: installed <id>`.
+- (01/12/2026, falta testar) [P3][M] **Localização pelo caminho do firmware: a varredura de redes Wi-Fi do provedor**
+  (fix/gpsscan). No FW 3.74 (decomp, só estudo) o `liblocation_provider.suprx` pede a varredura ao objeto de serviço
+  que o shell lhe passa no module_start (6ª palavra dos 0x18 bytes); esse objeto chama o libnetctl:
+  `NID_AB1462C5(4)` e `NID_6A56FC3A(ssids, 0, NULL)` (início), o evento IPCINT 4 (`SCAN_REQ_FINISHED`) no callback
+  que o provedor registrou com `NID_AC326DB7`, `NID_300E8877(4, &erro)`, `NID_A840C74C(bssids[16], 16)` (quantos
+  BSSIDs) e `NID_1A254169(bssid, info 0x60, NULL, NULL)` por rede (+0x08/+0x50 tick RTC da varredura, +0x10 BSSID,
+  +0x18 SSID, +0x3C tamanho, +0x40 segurança, +0x44 RSSI dBm, +0x48 RSSI %, +0x4C canal); o provedor só monta o
+  `LocationRQ` com os pontos de acesso dessa lista. Com uma fonte de localização o Wi-Fi emulado vê agora uma lista
+  sintética estável (3 redes, BSSIDs administrados localmente `02:56:53:00:00:0x`, nomes inventados; nunca as redes
+  do host), o callback recebe o evento 4 numa thread de callback do HLE e as consultas são respondidas localmente
+  (`Hle/Modules/NetCtl.WifiScan.cs`); sem fonte, tudo segue para o serviço do shell como antes. A forma de um SSID
+  (`NID_BB163832`) varre igual. O registro (`/registration`) continua com a resposta inferida da entrega anterior
+  (`RegistrationRS` vazio = registrado). F8: a linha `location:` do `session.txt` ganhou "Wi-Fi scan: N synthetic
+  networks (k scans)" (ou "none yet"), sem SSID/BSSID. Testes `NetCtlWifiScanTests` (3 falham sem a mudança: nenhum
+  evento, 0 BSSIDs) e `LocationFirmwarePathTests` (linha do F8). O que testar: com Localização ligada, abrir o Near
+  (NPXS10000) e ver se ele mostra a posição do host; no log, "Location: the firmware's Wi-Fi positioning request
+  answered" com o pedido trazendo pontos de acesso; uma captura F8 com "Wi-Fi scan: 3 synthetic networks".
+- (01/12/2026, falta testar) [P2][M] Falha intermitente 0xC0000005 na thread da GPU (`VulkanRenderer.UniformSet`,
+  durante a suíte) e dentro do coreclr (Dead Space) (fix/c0000005; item de "Bugs em aberto"). Causa achada no código:
+  os blocos de uniforms dos draws ficam em pedaços do `UniformArena` que são memória mapeada do Vulkan do renderer
+  (`IUniformHeap`); o `UniformArena.Detach` (fim do renderer: troca de backend no load de estado, resolução interna,
+  MSAA, LoadExec, `Dispose`) copiava o pedaço para memória gerenciada e o renderer liberava a memória logo depois,
+  sem esperar quem já tinha tomado o `Span` dela: a thread do guest escrevendo os uniforms de um draw
+  (`Gxm.SubmitDraw`), a cópia tardia de uniforms do worker da GPU e, na suíte (testes de Vulkan em paralelo e um
+  arena por processo), o worker de outro renderer copiando para o seu anel os uniforms de um pedaço do renderer que
+  terminava (`DrawUniformInfos`, logo antes do `UniformSet`). A escrita ia para memória liberada (AV no memmove do
+  coreclr) ou se perdia. Agora todo `Span` de pedaço é tomado e usado dentro de `UniformArena.Access()` (escopo por
+  thread, aninhável, uma troca atômica numa palavra da própria thread no escopo de fora) e o `Detach` marca o
+  pedido, espera todos os escopos abertos saírem e só então move os pedaços; um escopo que começa durante o
+  `Detach` espera ele terminar e já vê a memória gerenciada; `Detach` dentro de um escopo é recusado. Locais
+  cobertos: `Gxm.SubmitDraw`, a cópia tardia e o hash da checagem do `GpuQueue`, o draw do renderer e seus traces,
+  a gravação e a leitura do GPU dump e o `replay-gpu`. Os caminhos anteriores do mesmo tipo (worker sob o
+  `Dispose`, `FenceRetireWatcher`, fim da sessão, `Prefetch`) já estavam corrigidos (`GpuQueueDetachTests`,
+  `FenceRetireWatcherTests`, `GpuSessionEndTests`, `RendererPrefetchDisposeTests`); uma queda nova sai com
+  registradores, pilha e bloco pelo log de crash nativo, também no testhost (`TestHostCrashLog`). Testes:
+  `UniformArenaHeapTests` (o `Detach` espera a thread que escreve no pedaço e a escrita não se perde; escopo que
+  começa durante o `Detach` vê o pedaço movido; escopos aninhados e `Rent` dentro de um escopo não esperam o
+  `Detach`; `Detach` dentro de um escopo é recusado). Testar: carregar um save state, trocar a resolução interna e
+  sair de um jogo várias vezes no meio do gameplay (Dead Space): nenhum fechamento com 0xC0000005; no CI/suíte, a
+  queda intermitente não volta.
+- (01/12/2026, falta testar) [P3][G] **Localização pelo caminho do firmware: o serviço de posição Wi-Fi responde com a
+  fonte do host** (fix/gpsfw). Num Vita Wi-Fi o `liblocation_provider.suprx` do shell (FW 3.74, sem GPS) pergunta a
+  posição ao serviço Skyhook WPS (`https://api.skyhookwireless.com/wps2/location`, XML `LocationRQ`/`LocationRS`,
+  namespace `http://skyhookwireless.com/wps/2005`, versão 2.19) pelo SceHttp; o serviço não existe mais. Com uma fonte
+  de localização (`--location=`, "system", "Localização do celular") o SceHttp responde esse pedido sem rede com a
+  posição da fonte (`location` com `latitude`, `longitude`, `hpe` = precisão, `nap` = pontos de acesso do pedido); sem
+  posição (ou retida pela captura F8), o `error` do serviço; sem fonte, o pedido falha como antes
+  (`Hle/Modules/Http.Wps.cs`). F8: a linha `location:` do `session.txt` diz a fonte em uso, se a captura a retém e a
+  última resposta dada ao guest ("fix ok"/"no fix" e por qual caminho: SceLibLocation, callbacks, WPS do firmware),
+  nunca a posição. Testes `LocationFirmwarePathTests` (falham sem a mudança: o envio dá `0x80431063`). A varredura
+  de redes Wi-Fi do provedor está na entrega acima (fix/gpsscan). O que testar: com Localização
+  ligada, abrir o Near e ver se ele mostra a posição; no log, "Location: the firmware's Wi-Fi positioning request
+  answered"; uma captura F8 com a linha `location:`.
+- (01/12/2026, falta testar) [P2][G] **Engasgos de shader na primeira vez que se joga** (feat/pre1-pre2,
+  feat/uber1-uber6, perf/stut1, perf/pipe1, perf/pipe2, perf/shaderstutter): o que o plano tinha de fazer está feito
+  (detalhes abaixo): carregar o cache antes de jogar, compilar ao carregar o programa e para cada superfície
+  conhecida, prefetch de draw com fetch pass/integer view/carga MSAA, workers pelo orçamento de CPU, fila das
+  previsões com o programa mais novo primeiro e o desenho promovendo o shader que precisa (pipe2), alias do
+  shaders.pack corrigido (pipe2: 35 receitas "never stored" por sessão fria do Killzone). Por último
+  (perf/shaderstutter): o F8 (`renderer.txt`, "Pipelines so far", escrito no meio do jogo, antes de existir a linha de
+  sessão) e a linha `[shadercache] session` mostram os quadros travados por shader/pipeline (>= 4 / 16,7 / 50 ms e o
+  pior), shaders do cache × traduzidos, "queued shaders moved ahead by a draw" e, novo, o tempo do driver em cada
+  pipeline montado pelos workers ("pipelines built by the workers N (H driver cache hits < 2 ms; p50, p90, worst)"):
+  separa sessão fria (30-420 ms por pipeline na GTX 1650) de quente pela captura (`PipelineBuildTimes`; testes
+  `PipelineBuildTimesTests`, `RendererPathsTests.CaptureDescribesTheWorkersPipelineBuildsAndTheStalledFrames`).
+  O que testar: (1) primeira vez num jogo (cache de shaders do jogo apagado, ou um jogo nunca aberto), Killzone:
+  Mercenary até o início da 1ª fase e andando: menos engasgos que antes na cena de abertura e nos primeiros segundos
+  (antes, frio: 95 quadros >= 16,7 ms, 79 >= 50 ms, pior 12,5 s); (2) na mesma sessão, F8: em `renderer.txt` a linha
+  "Pipelines so far" com "frames stalled by shader/pipeline work", "moved ahead by a draw", "pipelines built by the
+  workers" (numa 1ª vez quase nenhum "driver cache hit"; na 2ª vez quase todos) e "not reached by a worker";
+  (3) segunda vez no mesmo jogo: 0-3 quadros lentos e, ao sair, a linha `[shadercache] session` com 0 "never stored"
+  na abertura seguinte. Medida A/B no PC (frio A1 × quente A2, mesmo cache, máquina calma): roteiro
+  `<scratchpad>\shaderstutter\go.sh` (espera não haver outro Killzone nem emulador, compila esta branch e roda
+  `kz.sh` com `kzm.nav`, caches do VitaSharp e do driver em pastas novas, janela de medida do `heavy.sh`); ler a linha
+  de sessão de cada `runs\A*\run.log` e `dist.py <run.log>` para criação do programa → 1º desenho.
+  Histórico do item (plano escolhido): o custo é o driver montar cada pipeline
+  (~80 ms por pipeline na GTX 1650; traduzir os shaders do Vita custa no máximo ~116 ms por sessão), e na segunda
+  sessão o pré-aquecimento pela lista de pipelines já leva o Killzone de 62 para 16 quadros lentos. Frentes:
+  (1) opção do emulador "Carregar o cache de shaders antes de jogar", como o carregamento do cache no boot do RPCS3 e
+  do Ryujinx: antes de iniciar o jogo, com tela de progresso, montar o que as sessões anteriores gravaram (é o cache,
+  não uma pré-compilação: a 1ª sessão não tem nada gravado); (2) menos variantes de pipeline com estado
+  dinâmico (`VK_EXT_extended_dynamic_state` 2/3, como Ryujinx e yuzu), onde o driver tiver as extensões, mantendo o
+  caminho atual onde o suporte for parcial (Mali); (3) mais threads de compilação quando a CPU tiver folga (hoje 2
+  workers). Pular o desenho até o pipeline ficar pronto não entra como padrão (não é 1:1 com o console).
+  Andamento da frente (1) (feat/pre1, 18/11/2026; o usuário confirma): opção "Carregar o cache de shaders antes de
+  jogar" (global, ligada por padrão, e por jogo; `--load-shader-cache`, o nome antigo `--precompile-shaders` ainda
+  vale com aviso; a chave antiga do launcher.json é migrada; feat/uber1): antes do boot o jogo espera a reconstrução e o prewarm do que as
+  sessões anteriores gravaram (programs.pack, pipelines.list), com barra de progresso e "Cancelar" na barra de status do
+  launcher (`VulkanRenderer.ShaderCacheLoad.cs`, teste
+  `RendererPathsTests.ShaderCacheLoadBuildsTheRecordedPipelinesBeforeTheFirstFrame`).
+  Pré-compilar de verdade (traduzir antes do 1º uso os GXP achados nos arquivos do jogo) não basta e ficou de fora
+  (a varredura `GxpScanner` só serve à ferramenta `shadertest`): ela acha 2 dos 88
+  programas que o PCSE00269 usa e 10 dos 1.758 do Killzone (o resto está em arquivos comprimidos; 1,3 s e 4,0 s), e só
+  7-13% das variantes de shader gravadas (12.826 receitas de 67 títulos) dão para prever só pelo programa: os hints
+  são estado do draw (formatos de textura, formato dos atributos de vértice, cor da superfície). Falta: medir em
+  gameplay (Killzone, 2ª sessão, cache do driver frio e quente) os quadros lentos com/sem e o tempo da espera; Android
+  (opção e tela de progresso no app). Medido no replay do dump PCSA00029 (`replay-gpu --load-shader-cache=on`,
+  cache do driver quente, A/B 2x): espera de 130-249 ms para 20 pipelines e o mesmo 1 quadro >= 4 ms com e sem, porque
+  os 8 pipelines do passe de fetch (`InputPass`) não entram no pipelines.list e são montados no thread da GPU em toda
+  sessão. Feito (feat/pre2, 18/11/2026): os pipelines do passe de fetch e do anexo tile-word entram no pipelines.list
+  (bits livres do byte de flags do `PipelineRecipe`, sem trocar a versão: os registros antigos mantêm bytes e chaves)
+  e o prewarm/carregamento do cache os monta; teste `RendererPathsTests.SecondSessionBuildsNoFetchPassPipelineOnTheGpuThread`.
+  Replay do PCSA00029, 2ª sessão: pipelines no thread da GPU 8 → 0, quadros >= 4 ms de espera 1 → 0 (20 → 28
+  pipelines pré-aquecidos, 39-61 ms). Conferidas as outras famílias: clear, blit, resolve e cópias são comandos (sem
+  pipeline); não há compute de conversão de textura (o único compute é o do `VITASHARP_DEBUG_NAN`). Ficam fora da
+  lista os pipelines internos de shader fixo (carga de MSAA, unpack/pack de depth, ordem de memória, overlay do
+  shell): conjunto pequeno por formato/layout, montado na primeira vez no thread da GPU com GLSL próprio e sem entrar
+  na contagem "compiled on the GPU thread"; próximo passo, se aparecerem nos quadros lentos: contá-los e montá-los no
+  início da sessão
+  Frente (4), a 1ª sessão: compilar shaders ao carregar o programa (feat/uber1, 18/11/2026). Desenho, com os números
+  medidos (`docs/notes/pipeline-skip.md`): o engasgo da 1ª vez é o driver montando cada pipeline (60-90 ms na GTX
+  1650) e quase todo pipeline novo é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533).
+  Por isso tornar estado dinâmico (`VK_EXT_extended_dynamic_state3` para blend/máscara, `vertex_input_dynamic_state`
+  para o layout, como Ryujinx e yuzu) só tira as variantes de um par que já existe: 5-9% dos pipelines; fica para
+  depois, onde a extensão existir (Mali/Adreno sem ela: o caminho atual). O "ubershader" do Dolphin interpreta o
+  estado do TEV, que no GameCube é o próprio shader; no Vita o equivalente é o programa USSE, então um ubershader de
+  verdade seria um interpretador de USSE em SPIR-V (banco de registradores num array, decodificação e `switch` por
+  instrução, amostragem por formato em tempo de execução): semanas de trabalho, e custo de GPU alto (vários x por
+  pixel no desktop, inviável no Mali); fica como opção futura só se a alavanca abaixo não bastar. A alavanca grande
+  é o momento: o jogo cria os programas (`sceGxmShaderPatcherCreateVertexProgram`/`CreateFragmentProgram`)
+  normalmente na tela de carregamento, muito antes do 1º draw, e essas chamadas já fixam quase tudo: formatos e
+  streams dos atributos, formato do registrador de saída, MSAA, blend e o programa de vértice do par (6º argumento de
+  `CreateFragmentProgram`). O que falta é previsto: texturas pela classe (o tradutor só lê tipo e número de
+  componentes: U8x4, BC1-3, ETC1, PVRTC e P8 dão o mesmo shader; `ShaderHints.CanonicalKey`), a superfície da última
+  cena (antes da 1ª: U8U8U8U8 sem MSAA), triângulos preenchidos. Parte 1 (feita): opção "compilar shaders ao
+  carregar o programa" (`--compile-on-program-load`, `VITASHARP_COMPILE_ON_PROGRAM_LOAD`, ligada por padrão: só
+  usa os workers durante o carregamento, e um palpite errado só monta um módulo/pipeline que ninguém usa), que na
+  criação do programa traduz, compila e monta o pipeline do par nos workers (`VulkanRenderer.ProgramLoad.cs`); um draw
+  com formatos exatos diferentes do previsto mas com o mesmo shader usa o módulo previsto (e por isso o mesmo
+  pipeline). Teste `RendererPathsTests.FirstSessionCompilesAtProgramLoadAndTheGpuThreadWaitsForNothing` (1ª sessão:
+  0 shaders e 0 pipelines montados ou esperados no thread da GPU; sem a opção ele monta tudo) e
+  `CanonicalHintsTests` (formatos de mesma chave canônica traduzem igual, conferido no gerador para todos os
+  formatos). Medido no replay do dump PCSA00029 com caches frios (shader cache novo e cache do driver NVIDIA novo
+  por execução, `replay-gpu --async-shaders=on [--compile-on-program-load=on]`, 2x alternado, CPU dividida com
+  outros agentes): pipelines no thread da GPU 19 → 17 (643 ms → 292-326 ms; a 1ª execução sem a opção, 8.234 ms,
+  inclui o aquecimento), pior quadro 689 → 349-388 ms, quadros >= 4 ms de espera 1 → 1 (o 1º quadro do dump); 41
+  shaders e 33 pipelines montados na criação (23 usados), 2 draws servidos pela chave canônica; fps do replay
+  (rápido, inclui as compilações) 10,2 → 11,4 (a 1ª de cada: 2,5 e 24,0, ruído da máquina). Os 17 que sobram são
+  8 do passe de fetch e 9 de integer view: dependem da superfície em que o programa desenha (formato de 32/64 bits,
+  cena de uma amostra com blending programável), que a criação do programa não diz. Parte 2 (feita): as superfícies
+  que o jogo dá a conhecer (`sceGxmColorSurfaceInit`, os modos MSAA de `sceGxmCreateRenderTarget`, cada `BeginScene`
+  visto pelo prefetch; no replay, as cenas do dump) entram numa lista, e cada programa de fragmento que depende da
+  superfície (lê a cor: passe de fetch/input attachment; cor nativa ou saída inteira: integer view) é montado para
+  cada superfície conhecida, com essas variantes, nos workers; uma superfície nova monta as combinações com os
+  programas já criados antes dos seus draws. Replay frio do PCSA00029 (2x alternado, máquina dividida): pipelines no
+  thread da GPU 19 → 8 (440-457 ms → 15-28 ms numa máquina livre; 357 ms numa execução com a CPU cheia), pior
+  quadro 490-513 → 18-74 ms, quadros >= 50 ms 1 → 0 (0-1 com a CPU cheia), fps do replay 25,4/30,5 → 31,4/31,6.
+  Custo: 131 shaders e 189 pipelines montados na criação (173 prontos) para 19 usados, 2,2-3,4 s de workers na
+  "tela de carregamento" com o cache do driver frio. Os 8 que sobravam (feat/uber2, 19/11/2026, feito): eram do
+  passe de fetch numa superfície F16x4 e diferiam do previsto só no módulo do fragmento (texturas F16x4, S8x4, BC3,
+  PVRTII e U8, não a classe U8x4) e, em 2, na máscara 0 (log em modo debug: "pipeline built on the GPU thread ...
+  closest differs in [...]"); o prefetch de draw, que vê as texturas e a máscara exatas, montava só o pipeline simples
+  e a variante input-fetch de MSAA, nunca o do passe de fetch de uma cena de 1 amostra. Agora monta (teste
+  `RendererPathsTests.DrawPrefetchBuildsTheFetchPassOfEachDrawBeforeItRuns`). Replay frio do PCSA00029 (2x
+  alternado): pipelines no thread da GPU 8 → 0, quadros >= 4 ms 1 → 0, pior 20 → 0 ms. Outros dumps, replay frio
+  com a opção desligada → ligada: PCSE00053 50 → 1 (o que sobrava era 1 de integer view, 0,1-0,2 ms, sem quadro
+  >= 4 ms; feito em perf/uber3, 21/11/2026: era um draw de saída inteira, G-buffer numa superfície F32F32 pela view
+  R32G32Uint, com texturas de outra classe que a prevista na criação do programa, e o prefetch de draw, que vê as
+  texturas exatas, pulava todo pipeline de integer view; agora monta como o draw, `RawAttachmentFormat` da superfície
+  prevista, também ligando por biblioteca quando ela está ligada; teste
+  `RendererPathsTests.DrawPrefetchBuildsTheIntegerViewOfEachRawDrawBeforeItRuns`, U8x4/F16x4/F16x2/F32x2/F32, MSAA
+  4x, com e sem a criação do programa e com bibliotecas; replay frio, integer view no thread da GPU: PCSE00053 1 → 0
+  com a opção ligada e 37 → 0 desligada, PCSA00029 desligada 9 → 0, GTAVCECTY e PCSE01023 0 → 0; ficam fora, por
+  serem outra família, os pipelines internos de shader fixo e a variante `VITASHARP_FLOAT_BITS_JOIN`, desligada por
+  padrão), quadros >= 4 ms 1 → 0 (pior 2.862 → 0,2 ms); GTAVCECTY 1 → 0 (pior 200 → 0 ms); PCSE01023 0 → 0 (pior 38 →
+  0 ms). Teto (feito): um programa novo só é montado para as 8 superfícies usadas mais recentemente (cada BeginScene
+  renova a sua; `VulkanRendererOptions.ProgramLoadSurfaces`) e cada carregamento (termina depois de 30 presents sem
+  programa criado) enfileira no máximo 256 pipelines de combinações além da previsão principal
+  (`ProgramLoadBudget`); o que fica de fora é do prefetch de draw, como antes (teste
+  `RendererPathsTests.ProgramLoadBuildsOnlyRecentSurfacesWithinTheLoadBudget`). Nenhum dos 4 dumps chega ao teto
+  (2-8 superfícies, 3-211 pipelines). Memória (pico de memória privada, opção desligada → ligada): PCSA00029 966 →
+  1.009-1.011 MB (189 pipelines), PCSE00053 1.215 → 1.238-1.319 MB (211 pipelines; 1.241/1.259 MB repetido),
+  GTAVCECTY 670 → 676-680 MB, PCSE01023 587 → 596 MB. Sem dump do Killzone para medir o teto num jogo com ~670
+  shaders. Também feito: teste guarda `ShaderGeneratorVersionTests` (hash do GLSL e dos metadados de ~430 casos
+  sintéticos contra a `GeneratorVersion`: mudança de GLSL sem bump falha) e `replay-gpu` sem `--shader-cache` usa um
+  cache temporário, apagado no fim, com aviso no log (nunca o shadercache do usuário). Com a opção desligada
+  (perf/uber4, 21/11/2026, feito): os pipelines que sobravam na thread da GPU no replay frio (PCSE00053 8-13, PCSA00029
+  2-4, shell e PCSE01023 1) eram todos do 1º quadro do dump e estavam previstos certo pelo prefetch de draw (log em
+  modo debug: "pipeline jobs queued 88, running 0", depois "draw prefetch reached a pipeline the GPU thread built
+  itself"): os workers rodavam todos os shaders da fila antes de qualquer pipeline, e um quadro com 127 shaders novos
+  deixava os 40 pipelines atrás deles. Agora o pipeline mais antigo cujos shaders já não estão pendentes passa à frente
+  dos shaders de draws posteriores (ordem de submissão, como a thread da GPU precisa; teste
+  `RendererPathsTests.DrawPrefetchFinishesEachPipelineBeforeTheShadersOfLaterDraws`). Replay frio 2x alternado, opção
+  desligada, base → correção: PCSE00053 13/0 → 0/0, PCSA00029 4/2 → 0/0, shell 1/1 → 0/0, PCSE01023 1/0 → 0/0, o 2º
+  dump do PCSE00053 5/9 → 1/2 (e 1/0 em 2 execuções em modo debug: 1 pipeline de fetch pass previsto certo, 13 ms
+  atrasado, com os 2 workers ocupados e 17 jobs na fila: limite de vazão, alavanca da frente (3)), GTAVCECTY x2 e
+  PSVAS1178 0 → 0; opção ligada: 0 → 0 em todos; `--compare` dos 8 dumps nos dois modos pixel-idêntico. O engasgo do
+  1º quadro continua com a opção desligada (a thread da GPU passa a esperar os workers em vez de montar: 2,1-4,4 s no
+  PCSE00053 com a CPU da máquina a 83-96%), e é o que a opção ligada resolve. Próxima parte: Android: medir no
+  Killzone o tempo de carregamento a mais e a queda de pipelines no thread da GPU.
+  Estado dinâmico (frente 2; perf/stut1, 25/11/2026): contado, não implementado. Nos 10.973 pipelines gravados de 70
+  títulos (cópias dos `pipelines.list`), blend e máscara dinâmicos (`VK_EXT_extended_dynamic_state3`) tiram 6,7%,
+  vertex input dinâmico 2,8%, tudo junto 9,5%, mas quase tudo nos conjuntos 2D pequenos (GTAVCECTY 57 → 31); os 3D
+  que engasgam ficam com quase todos: PCSC00045 2.058 → 2.034 (1,2%), PCSE00333 809 → 794 (1,9%), PCSE00053 262 →
+  254 (3,1%), PCSA00017 0%. Com a compilação ao carregar o programa os replays frios já têm 0 pipelines na thread da
+  GPU e 0 quadros >= 4 ms, então não há quadro lento para tirar; só sobraria pouco trabalho a menos no carregamento.
+  Fica fora (tabela e motivo em `docs/notes/pipeline-skip.md`).
+  Workers pelo orçamento de CPU (frente 3; perf/uber5-uber6, 21/11/2026, feito): `ShaderWorkerBudget` deixa o
+  processo em no máximo 90% dos processadores lógicos, com 2 núcleos para a CPU emulada e a thread da GPU enquanto ela
+  trabalha (8 CPUs: 5 workers; fixado em 4: 2) e o orçamento inteiro quando ela espera um shader/pipeline, da 1ª
+  espera até o present daquele quadro, ou quando o jogo espera o carregamento do cache (8: 7; 4: 3). Android: 2 e 4
+  nos núcleos LITTLE (2 big + 6 LITTLE; antes 4 fixos). Referências: yuzu/Eden (todos os processadores menos 1,
+  prioridade baixa), Dolphin (núcleos - 3, 1-4), RPCS3 (tabela, 8 threads: 2), os três com um VkPipelineCache
+  compartilhado. Replay frio, opção desligada, base → orçamento (4 CPUs): 1º quadro PCSE00053 2.475-2.543 →
+  1.761-2.183 ms, 2º dump 2.431-2.828 → 1.770-2.057 ms; ligada: 0 → 0 em todos (números e escala em
+  `docs/notes/pipeline-skip.md`). Testes `RendererPathsTests.ShaderWorkersRunTheWholePoolFromAWaitUntilTheFrameIsPresented`
+  e `ShaderWorkerBudgetTests`. Falta: medir em 8 CPUs livres e no Android (Killzone).
+  Mais workers de folga (frente 3; perf/stut1, 25/11/2026, feito; juntado ao orçamento em fix/recover1, 25/11/2026):
+  a regra própria do stut1 (metade das CPUs em prioridade normal + folga abaixo do normal até 90% - 1, no máximo 8)
+  virou parte do `ShaderWorkerBudget`, para não haver duas regras de tamanho: os `Steady` workers rodam em prioridade
+  normal e os acima deles (`Spare`) são a folga, em prioridade abaixo do normal, e só rodam enquanto uma thread espera
+  os workers (8 CPUs: 5 + 2; 4: 2 + 1; 16: 8 + 4); `VITASHARP_SHADER_SPARE_WORKERS=N` (A/B) troca o número de folga
+  sobre o mesmo `Steady`. Referências: yuzu e forks `hardware_concurrency - 1` no desktop (forks Android: 3 núcleos
+  livres ou 2-8 escolhido), Ryujinx 8 threads de tradução e `min(ProcessorCount, 8)` compilações, Dolphin
+  `clamp(núcleos - 3, 1, 4)`; o pedido do draw atual já vai primeiro (a thread da GPU roda ela mesma o job que ainda
+  não começou). Teste `ShaderWorkerCountTests`. Medida do stut1 (antes da junção, com a folga rodando também fora
+  das esperas): replay frio do PCSE00053 (140 MB), fixado em 4 CPUs (2 workers lá; +1 equivale ao
+  4 → 6 de 8 CPUs), compilação ao carregar desligada, 2x alternado: esperas de pipeline 2.432/3.243 → 1.824/1.419 ms,
+  shaders esperados 21/12 → 4/5, pior quadro 2.326/3.550 → 1.788/2.120 ms (com 3 workers normais: o mesmo); com a
+  opção ligada (padrão) 0 quadros lentos nos dois e espera do carregamento 8,1 → 7,0-7,4 s (PCSE00333 0,93-1,03 →
+  0,86 s); 4 workers em 4 CPUs pioram (9,3 s). `--compare` dos 13 dumps contra a base: pixel-idênticos. Falta:
+  medir em gameplay no PC de 8 CPUs sem fixação (o efeito da prioridade baixa quando o jogo ocupa a CPU).
+  Pipelines internos (frente 5; perf/stut1, 25/11/2026, feito): agora contados (linha da sessão "built-in pipelines on
+  the GPU thread", uma linha de log por montagem) e somados à espera do quadro. Replay frio dos 13 dumps com a
+  compilação ao carregar ligada: 1 em 4 dumps, sempre o de carga de MSAA, 12-27 ms num quadro (GTAVCECTY x2, shell x2)
+  e era o único quadro lento deles (1 quadro >= 4 ms cada, 2 >= 16,7 ms); 0 nos outros 9; os de depth, ordem de
+  memória e overlay não apareceram. Uma cena multisample prevista (BeginScene do prefetch, superfície conhecida na
+  criação do programa) monta o pipeline de carga dela num worker, antes de qualquer outro job (`PrebuildMsaaLoad`,
+  `VulkanRenderer.MsaaNative.cs`; layout e shaders da carga criados sob lock). Nos 4 dumps: 1 → 0 montado na thread
+  da GPU, quadros >= 4 ms 1 → 0. Teste `RendererPathsTests.FirstMultisampledSceneFindsItsLoadPipelineBuiltByAWorker`
+  (2x e 4x, com e sem a criação do programa; sem a correção: (1, 0) em vez de (0, 1)). Ficam no 1º uso as variantes
+  tile-word e integer view da carga, que a previsão não vê.
+  Entrega movida para "Corrigido, falta o usuário testar" (uber2/uber3/uber4, 22/11/2026); o resto segue aberto aqui.
+  Junto aqui (triagem de 22/11/2026) o item das bibliotecas de pipeline, que já cai na frente (3): mais workers feito (acima).
+  [P2][G] Engasgos da primeira vez: montar os pipelines que faltam com `VK_EXT_graphics_pipeline_library` (ligação
+  rápida, sem otimizar, no thread da GPU) e trocar pelo otimizado em segundo plano; prever também as variantes
+  tile-word e de saída inteira. Pular o desenho foi analisado e descartado: quase nada do que trava pode ser pulado
+  sem risco (Killzone 0 de 91 engasgos, Tearaway 1 de 14), ver `docs/notes/pipeline-skip.md`
+  Tentado em 07/11/2026 (perf/desktop-res) e descartado: no Killzone com cache frio o thread da GPU passou a montar
+  mais pipelines (18,8-21,4 s contra 5,0-10,7 s; os mesmos ~90 quadros acima de 16,7 ms), porque no driver da NVIDIA
+  a biblioteca de shader custa quase um pipeline inteiro e o Killzone tem tantos shaders quanto pipelines. O limite é a
+  vazão de compilação (2 workers); ver `docs/notes/pipeline-skip.md`. Próximo passo, se voltar: mais workers ou
+  pipelines.list pré-gerado por jogo
+  Rodada de 08/11/2026 (perf/desktop-12; Injustice `inj_fight` novo cenário com luta no Treino, Killzone `kz_skin`,
+  FIFA 13; GTX 1650, 4 CPUs fixadas, caches frios = `--shader-cache` e cache do driver NVIDIA novos). Antes: Injustice
+  frio 61-83 desenhos travados (5,4-6,6 s) em 33-40 quadros, Killzone frio 375 desenhos (13,5 s), 95 quadros >= 16,7 ms.
+  Onde está o tempo: o driver da NVIDIA leva 60-90 ms por pipeline (83 ms medidos no replay, sozinho, sem disputa) e
+  quase cada pipeline é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533); o shaderc em
+  `zero` leva 2-12 ms por shader. O jogo pede o pipeline ~1 quadro depois do prefetch, então cada pipeline novo custa
+  quase os seus 60-90 ms. Medido e descartado: `--shaderc-opt=perf` (driver 83 -> 59 ms por pipeline, mas shaderc 12 ->
+  80 ms por shader: pior), sem `VkPipelineCache` (sem ganho; não serializa), 4 workers em 4 CPUs (mesmos engasgos, CPU
+  cheia), normalizar a chave do pipeline (estado de blend desligado, sem cor, layout de vértice: 2 duplicatas em 115,
+  3 em 552). Ubershader: não cabe (USSE arbitrário). Feito: shaderc e o tradutor aquecidos em segundo plano (o 1º shader
+  novo de uma sessão com cache quente: ~20 ms em vez de ~150-190 ms; 08aede3), prewarm também nos workers (cache do driver
+  frio: Killzone 21-22 s -> 11 s; 5ca2e0a) e o renderizador trocado (F1/F3/load state) passa a abrir os caches do jogo
+  (7d73f91). O que sobra no cache frio é o custo do driver por pipeline novo; só cai pulando desenho (descartado) ou
+  com menos SPIR-V por shader (gerar GLSL menor: o `-O` mostrou ~30% a menos no driver)
+  Segunda tentativa em 13/11/2026 (perf/desktop-26), no estilo do DXVK: quatro bibliotecas, ligadas sem LTO, inclusive
+  nos passes MSAA; o pipeline otimizado é compilado por último nos workers e trocado depois. Exige
+  `graphicsPipelineLibraryFastLinking`; fica desligada nos blobs de celular (`GpuQuirk.AvoidPipelineLibrary`) e nos
+  perfis mobile. Ficou no código desligada (`VITASHARP_PIPELINE_LIBRARY=1` liga), com o contador
+  `PipelineStats.CriticalPath` e o teste `RendererPipelineLibraryTests`. Medido no Killzone (GTX 1650, 4 CPUs):
+  no replay do dump F8, 488 compilações de estágio viram 346 bibliotecas (-29%), mas uma biblioteca custa ~metade de
+  um pipeline (pior quadro 31,3 -> 28,8 s; quadros idênticos). Em gameplay com os caches frios, piorou: 80 quadros
+  >= 16,7 ms contra 62 e 25,6 s parados contra 14,4 s, porque as bibliotecas tiram tempo dos 2 workers. O prewarm por
+  bibliotecas com o driver frio levou 51,5 s contra 19,7 s (removido). Já a segunda sessão com o prewarm normal cai
+  para 16 quadros (pior 116 ms). Próximo passo, se voltar: mais workers fora da fixação em 4 CPUs, ou medir a GPL em
+  AMD/Intel/Mesa, onde a biblioteca pode custar bem menos que o pipeline. Ver `docs/notes/pipeline-skip.md`
+  Pendente antes de ligar as bibliotecas: VUID-VkGraphicsPipelineCreateInfo-renderPass-09652 só com elas (replay do
+  dump do Killzone com `--validation`: 0 com `VITASHARP_PIPELINE_LIBRARY=0`). Ponto: shader de fragmento com
+  `last_frag_in` (input attachment 0, variantes fetch-input do `ShaderGenerator`) numa biblioteca de fragmento ou na
+  ligação com renderização dinâmica e `colorAttachmentCount` 0. Pôr os anexos de cor da chave na biblioteca e na
+  ligação não resolveu; a chamada exata ainda não foi identificada (quadros idênticos)
+  Medido de novo em 16/11/2026 com o replay que antecipa o prefetch um quadro (`replay-gpu --async-shaders=on
+  --speed=1`, caches do emulador e do driver frios, 4 CPUs, A/B alternado 2x): com as bibliotecas o Killzone não melhora
+  (quadros >= 50 ms 5/5 contra 5/6, >= 16,7 ms 5/5 contra 7/7, pior 3,6-3,7 s contra 3,5-3,9 s; 250 ligados em 3 ms, mas
+  os mesmos ~85 pipelines esperados nos workers). O que o GPU thread ainda monta sozinho em 5 dumps (linha da sessão,
+  por variante) não é tile-word nem visão inteira (0 em todos): Killzone 21 MSAA + 6 fetch, 13 deles no 1º quadro do dump,
+  com a fila dos workers cheia. O limite é a vazão: com `VITASHARP_SHADER_WORKERS=4` em vez dos 2 automáticos (4 CPUs)
+  o pior quadro cai de 3,7-4,5 s para 0,1-1,6 s no Killzone (esperas 75-87 -> 5-7) e de 1,4-3,0 s para 0,6-0,7 s no
+  PCSE00269. Próximo passo: medir em gameplay com o cache frio `--shader-workers=` acima do automático (metade das CPUs)
+  e, se ganhar lá, subir o padrão (o Dolphin usa todos os núcleos menos 3)
+- (01/12/2026, falta testar) [P2][M] **MXCSR do guest na entrada/saída do código x64** (perf/mxcsr1, merge f28d8ed4):
+  o trampolim carrega o modo VFP do guest (FTZ+DAZ, arredondamento ao mais próximo) uma vez, o epílogo e cada chamada
+  ao host (`X64Emitter.CallHost`: callouts, caminhos lentos VFP/NEON) voltam ao do host, e o filtro de falhas do
+  Windows dá ao handler gerenciado o modo padrão do CLR (0x1F80); 0 `ldmxcsr` por op VFP (eram 2), como o Dynarmic
+  (`SwitchMxcsrOnEntry`/`OnExit`) e o Ryujinx. Testes `NativeJitTests.Mxcsr` (cada restauração tirada derruba 3 a 10
+  casos; data abort no meio de código VFP sai com o modo do host), bancada `CpuVfpLoopBenchmarks`: laço de 8 ops VFP
+  −60% (122-136 → 43-53 us), laço com chamada −35%. Doc: `docs/notes/native-jit.md` (VFP fast paths). O que testar:
+  Killzone: Mercenary no PC em gameplay (andando com HUD e arma, com print): fps e a linha `PERF steady thread
+  killzone_vita` (ms/quadro) antes × depois, pelo roteiro A/B `<scratchpad>\mxcsrclose\kzab.sh` (mesmo código com e
+  sem o diff do merge, `kzm.nav`, `--audio`, janela de medida do `heavy.sh`), máquina calma; e que a física/áudio do
+  jogo não mudou (nenhum número de ponto flutuante do guest muda: os testes conferem bit a bit com o interpretador).
+- (01/12/2026, falta testar) [P3][M] Import sem quem exporte com o stub do 3.74 (fix/importstub). No modulemgr 3.74
+  (decomp, só estudo) um NID que nenhuma biblioteca carregada exporta ("Library function entry not found ...
+  (ignored)") fica com o stub "não ligado": só as duas primeiras palavras são escritas, `sub r12, pc, #8; mov pc, #0`
+  (0xE24FC008, 0xE3A0F000), a chamada salta para 0 com r12 = o stub, e o stub é ligado quando uma biblioteca que o
+  exporta carrega (e volta a "não ligado" quando ela sai). O VitaSharp dava a esses imports o stub de HLE que devolvia
+  0. Agora o linker escreve o stub "não ligado" para um NID que nenhum módulo carregado exporta, que não está no
+  `nids.txt` e que o HLE não implementa (os NIDs do firmware sem HLE continuam com o stub de HLE que devolve 0; o censo
+  do 3.74 em `docs/hle/data` não tem nenhum NID fora do `nids.txt`); o módulo que exporta depois religa o stub. Log e
+  F8: o aviso "import sem quem exporte: NID ..., biblioteca ..., stub ..." sai na ligação, a linha "UNLINKED import"
+  do resumo de HLE (`hle_errors.txt` da captura, relatório da sessão) diz que a chamada salta para 0, e o prefetch
+  abort do salto para 0 nomeia o stub, o NID e a biblioteca. Testes: `UnlinkedImportTests` (stub escrito, a falha
+  nomeia o import, o exportador carregado depois religa, NID do firmware sem HLE devolve 0), e os de
+  `KernelModuleLoaderTests`, `SaveStatePluginTests` e `ModuleLoadCodeInvalidationTests` que esperavam o stub de HLE.
+  O que testar: os jogos e homebrews de sempre continuam abrindo; um homebrew que importa de um plugin não instalado
+  cai (como no Vita) e o log/F8 dizem qual import ficou sem quem exporte; com o plugin instalado ele roda.
 - (01/12/2026, falta testar) [P3][P] `Log.WarnOnce`/`Log.InfoOnce` sem custo quando a chave já foi vista
   (perf/logonce): os 39 chamadores de chave concatenada (`"prefixo" + x`: `Clib.Overflow`, `MediaPlayer` "avpix",
   `FFmpegVideoDecoder` "viddec-pix", `Audiodec` "audiodec-noffmpeg", NIDs do NP/shell/troféus, Sas, Ngs, Jpeg, Vulkan,
@@ -3908,6 +4026,34 @@ adiante.
   jogo com `build/phone-profile.ps1` e `VITASHARP_PHONE_CORE_SLOWDOWN=7` e comparar o `PERF phases` (ms de CPU por
   quadro das threads do guest) com o do celular (Killzone `killzone_vita` 21,5 ms/quadro no celular, 2,7 no PC sem o
   fator) e a linha `Phone profile:` no log e no F8.
+- (01/12/2026, falta testar) [P3][P] **Testhost do Linux/macOS com o registro de crash nativo** (fix/testhostcrash;
+  o resto de "Crash no código gerado"): o testhost instala o `NativeCrashRecord` no Linux/macOS
+  (`tests/VitaSharp.Tests/TestHostCrashLog.cs`): o arquivo é mapeado em `<temp>/vitasharp-testhost-crash-<pid>` e
+  apagado na hora (o mapeamento continua sendo a página do handler; nada fica para trás), então um teste que derruba o
+  testhost em código nativo deixa a linha `FATAL native exception (crash record): signal 0x0B at pc ... generated code
+  +0x... guest block ... guest R15=... r0=...` na saída do `dotnet test`, em "Test host process crashed", onde antes
+  só havia a mensagem do runtime. Os testes da ordem dos handlers não trocam mais o bloco de dados global
+  (`DataForTests` saiu): `InstallLinux` recebe o bloco, e eles passam o seu, sem tocar no handler instalado do
+  testhost. Testes: `NativeCrashRecordTests.TheTestHostInstallsTheCrashRecordAndLeavesNoFile` e
+  `ATestHostThatCrashesInGeneratedCodePrintsTheFatalLine` (um `dotnet test` filho com
+  `VITASHARP_DEBUG_NATIVE_CRASH=testhost` cai no `TheTestHostCrashSelfTest` e a saída tem a linha). O que testar: no
+  Linux, no macOS ou no WSL, `VITASHARP_DEBUG_NATIVE_CRASH=testhost dotnet test tests/VitaSharp.Tests --filter
+  FullyQualifiedName=VitaSharp.Tests.NativeCrashRecordTests.TheTestHostCrashSelfTest` termina com "Test host process
+  crashed : FATAL native exception (crash record): signal 0x0B ..." e sem pasta `vitasharp-testhost-crash-*` no temp.
+- (01/12/2026, falta testar) [P3][P] Piglet (GLES2 sobre GXM): o caminho de cada draw sem alocação (perf/gxmdraw).
+  Achado por sondas com `GC.GetAllocatedBytesForCurrentThread()` em volta de cada passo do draw: 96 B da comparação
+  das duas faces do stencil (`PgStencilSide` era `struct` sem igualdade própria: o `Equals` punha as duas em caixa;
+  agora `record struct`); 72 B de um `PgTarget` novo por draw só para comparar com o da cena aberta (agora descrito
+  num alvo reusado, que vira o da cena quando uma cena nova começa); com um framebuffer object, 1.088 B da checagem de
+  completude (`FboStatus`, feita duas vezes por draw, com LINQ, lista e array; agora sem nada alocado, mesma ordem dos
+  erros); e ~1,3 KB do `DrawCommand` do `sceGxmDraw` só com a fila da GPU fria (os comandos voltam ao pool quando o
+  worker os executa; numa cena do tamanho das anteriores o draw não aloca). `CreateVertexProgram`/
+  `CreateFragmentProgram` repetidos, buffers de uniforms padrão e o `sceGxmDraw` com o pool cheio já davam 0. Fica por
+  cena, não por draw: os comandos `BeginScene`/`EndScene`/`Finish` enviados à GPU (~280 B por cena). Teste:
+  `PigletHotPathAllocationTests.TheGxmWorkOfADrawAllocatesNothing` (glDrawArrays, glDrawElements e line strip de
+  arrays do cliente, uniforms e blend mudando, no pbuffer e num framebuffer object com depth e stencil de duas faces,
+  800 draws cada; sem a correção 134.400 B no pbuffer, com ela 0 e 0). O que testar: um jogo ou app GLES2 (libScePiglet) desenha igual a
+  antes, e a linha `PERF allocated` do F8 cai
 - (01/12/2026, falta testar) [P3][M] **Modo celular no PC: as esperas acabam no prazo como o nanosleep do celular.**
   O perfil celular (`--phone-profile`) desligava todo giro (`HostTuning.AvoidBusyWaits`, como no Android), mas no
   Windows o timer de alta resolução acorda ~0,5 ms depois de um prazo curto, então um sceKernelDelayThread(1000) do
@@ -4740,7 +4886,7 @@ adiante.
   quem exporte: NID ..., biblioteca ...; no Vita 3.74 este stub saltaria para 0" e a lista entra no resumo de HLE que
   o `hle_errors.txt` da captura F8 e o relatório da sessão trazem ("UNLINKED import"). Testes:
   `UnlinkedImportTests`. Testar: num homebrew que importa de um plugin não instalado, o log e a captura F8 dizem qual
-  import ficou sem quem exporte.
+  import ficou sem quem exporte. Atualizado em 01/12/2026 (fix/importstub): o import agora fica com o stub "não ligado" do 3.74 em vez de devolver 0.
 
 - [ ] (24/11/2026, falta testar) [P3][M] Montagens somente leitura como o 3.74 (fix/adr4). O iofilemgr 3.74 guarda
   no ponto de montagem a marca de somente leitura (0x1000) e responde EROFS (0x8001001E) a abrir para escrita, criar,
@@ -4881,6 +5027,19 @@ adiante.
   conectados e um jogo com multijogador local (ou que vibra): cada controle move um jogador e a vibração chega.
   Falta (item "Modelo PS TV" em "Firmware e sistema"): o `vs0` do PS TV, HDMI, USB host, barra de luz, os
   dispositivos dummy, o tipo de placa na informação de hardware e os controles no Android.
+- [ ] (01/12/2026, falta testar) [P3][G] Modelo PS TV, 2ª entrega (feat/pstv2; `docs/notes/hardware-coverage.md`): no
+  3.74 o SceAVConfig testa o IsDolce em toda chamada HDMI e no volume master (depois da checagem do chamador e do
+  ponteiro NULL, `0x803A0102`), e o PS TV tem a placa 0x70 no hardware info. Feito: placa 0x70 no KBL, no
+  `ksceSysconGetHardwareInfo` e na ponte (`_vshSysconGetHardwareInfo`); no PS TV o HDMI é um monitor que aceita todo
+  modo da tabela (`ksceHdmiSetVideoMode`/`SetAudioMode` = 0), e o SceAVConfig guarda resolução (lista do módulo,
+  senão `0x803A0101`), faixa RGB 0..2, escala da saída (0,8..1,2 nos dois planos da cabeça 1; leitura pelo registro
+  `hdmi_out_scaling_ratio`, padrão 0,9), volume master 0..30 (gravado em `/CONFIG/SOUND/master_volume`),
+  escurecimento automático (timer de ociosidade 1 do ScePower) e repassa o CEC ao SceHdmi. Revalidação: no portátil
+  o `sceAVConfigSetDisplayColorSpaceMode` respondia `0x803A0109`, mas no 3.74 é o PS TV que recusa; agora ajusta o
+  espaço de cor do painel (e o do SceCompat). A captura F8 (`context.txt`) tem a linha `model:` com o modelo e o que
+  muda nele. Testes: `PsTvModelTests`. Testar: Configurações > Emulação > Modelo = PlayStation TV, no Sistema do Vita
+  abrir Configurações > Som e Exibição (resolução HDMI, faixa RGB, ajuste da área de exibição, volume): os ajustes
+  ficam e voltam depois de reiniciar; o F8 mostra "model: PS TV (VTE-1000)". Falta: ver o item "Modelo PS TV".
 
 - [ ] (29/11/2026, falta testar) [P3][M] Matriz NED do magnetômetro como o driver_us 3.74 (fix/magnet1;
   `docs/notes/hardware-coverage.md`): o driver monta a referência do mundo (FUN_8100b380, TRIAD) a cada leitura do
@@ -5939,6 +6098,16 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   que há na memória de 0x61100000 no início do dump. Se sim, a correção genérica é "carga lê só o que um store gravou
   naquele endereço; sem store anterior, o conteúdo da memória do guest", com teste sintético (A sem store escreve,
   B com load lê o anterior; com store; Ex com load≠store; MSAA) e `--compare` nos dumps.
+  Andamento (ac3l2x, 30/11/2026; não resolvido, sem código): `--trace-draws=3637` do dump de 23/11 a 1x e a 2x:
+  nenhuma cena usa sceGxmBeginSceneEx (todas com `loadDs` = `ds`; o G-buffer carrega e grava o próprio 0x61100000), então
+  a hipótese "carga de outra superfície que nunca recebeu store" do ac3l2 está descartada. A 2x todas as cenas saem a
+  2x (ds 1920x1600) e a composição final (draw 963) lê a cena 704x384 e o bloom 176x96 como alvos `*2x`; não há
+  amostragem, resolve, mip ou cópia de superfície na escala 1x nesse quadro: o borrão é a ampliação 704x384→960x544
+  do próprio jogo. O pisca continua sendo o empate de 1-2 LSB entre a parede do G-buffer e os oclusores do pré-passe
+  (sem FORCE_STORE) que o VitaSharp deixa visíveis à carga do G-buffer; a captura F8/dump já traz tudo o que o
+  replay precisa. O que falta é comportamento do SGX543 (o que a carga do G-buffer lê quando o pré-passe não grava,
+  e a precisão/regra de empate do ISP), medível só num homebrew no aparelho (pré-passe sem store + cena com load e
+  LESS_EQUAL em faces coplanares, lendo a profundidade gravada).
 - [ ] [P1][G] PSM em Unity não abre (relato do usuário, 22/11/2026; log de 19:33, NPOA00239): o título traz o próprio
   runtime (`ux0:psm/<título>/runtime/eboot.bin`, PCSI00010 "Unity Runtime for PlayStation Mobile", mais mono_prx e
   bridge_prx), que está cifrado com a chave do conteúdo, e o carregador o lê como SELF comum: `InvalidDataException: Not
@@ -6155,46 +6324,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   das versões anteriores vai uma vez para `ur0:kernel_plugins` (cada item que ainda não está lá; a pasta antiga vazia é
   apagada), e os `.skprx` continuam em `ur0:tai`. Testes: `KernelPluginOptionTests.TheFolderIsUr0KernelPlugins`,
   `TheFolderOfEarlierVersionsMovesIntoUr0`, `AnOldEntryNeverOverwritesTheNewFolder` (falham sem a mudança).
-- [ ] [P2][M] Falha intermitente 0xC0000005 (vista 2 vezes, 15/11/2026: uma em `VulkanRenderer.UniformSet`, na thread da
-  GPU, durante a suíte; uma dentro do coreclr no Dead Space). Não reproduziu (bugA2, timebox): 4 corridas das classes
-  Renderer/Vulkan/RetireWake/UniformSet (30 testes cada, SwiftShader, com a máquina carregada), 0 falhas. Pistas para
-  quem pegar: dentro do `UniformSet` o único código nativo é o `vkUpdateDescriptorSets` sobre um set recém-alocado,
-  com handles de buffer que vêm do `DescriptorBufferInfo` do draw. Um AV ali aponta para um buffer/set destruído
-  (o `Dispose` do renderer não para a thread que chama o `Draw`, e um teste que solta o renderer com a thread da
-  GPU ainda desenhando cairia assim) ou para um device compartilhado entre testes. Próximo passo: guardar o log do
-  testhost / `--blame-crash` (curto, apagando o dump) na próxima vez que acontecer e ver qual teste estava rodando.
-  Achado (23/11/2026, crash2): a suíte `Category!=Slow` caiu 2 vezes sem exceção gerenciada, com a máquina
-  sobrecarregada, perto do `PigletHleTests.Draw_TriangleAndTexturedQuad_ReadBack`. Causa confirmada de uma corrida
-  desse tipo: o `GpuQueue.Backend = null` não esperava o worker, que roda `Idle()` no renderer sempre que a fila
-  esvazia (submit, espera de fences); todos os testes de Vulkan fazem `WaitIdle(); Backend = null; renderer.Dispose()`
-  e destruíam o device sob o worker. Corrigido: o setter toma o `_backendLock` (a troca pelo `ReplaceOn` usa
-  `InstallBackend` sem tomar de novo); teste `GpuQueueDetachTests` (falha sem a correção). Falta: pegar um dump de uma
-  queda real para confirmar que era essa a pilha (o laço de Piglet/Renderer sob carga não reproduziu no timebox).
-  Para pegar a pilha (25/11/2026): o log de crash nativo (`Util/NativeCrashLog.cs`) cobre a corrupção de heap
-  (0xC0000374) e o AV em código nativo (0xC0000005, desde fix/endcrash1), só no front-end (o testhost não o instala).
-  Rodar a suíte sob `cdbX64 -o -G` com `sxd av` e `sxd -c2 "kn 60; !clrstack -f; q" av` (SOS do `dotnet-sos`), ou com
-  WER LocalDumps (precisa de administrador), e apagar o dump depois.
-  O `Prefetch` do `Submit` (fora do lock, na thread que envia) já era protegido pelo próprio renderer
-  (`_prefetchActive` + `StopShaderWorkers` no início do `Dispose`); faltava a barreira completa entre gravar o flag
-  e ler a contagem (no ARM64 a saída do lock é só release). Feito, contrato descrito no `IGpuBackend.Prefetch` e
-  coberto por `RendererPrefetchDisposeTests`.
-  Corrigido (24/11/2026, fix/small2): outro caminho nativo que sobrevivia ao `Dispose` era o watcher de fences
-  (`FenceRetireWatcher`, só com `VITASHARP_RETIRE_WAKE=1`/`measure`, ligado nos testes `RetireWake*`): o `Dispose`
-  fazia `Join(1000)` e destruía as fences, e o renderer o device logo depois, mesmo com a thread ainda dentro do
-  `vkWaitForFences` (uma thread sem CPU numa máquina sobrecarregada passa de 1 s). Agora o `Dispose` espera a thread
-  sair, sem prazo; ela confere o pedido de parada depois de cada espera (no máximo 50 ms). Teste:
-  `FenceRetireWatcherTests` (fences falsas com a espera presa; falha sem a correção). O resto continua: guardar o log
-  do testhost na próxima queda para ver a pilha.
-  Corrigido (25/11/2026, fix/endcrash1): mais um caminho do mesmo tipo, no fim da sessão. O `Emulator.Dispose` fazia
-  `Gpu.Dispose()` (para o worker com `Join(2000)`) e `Gpu.Backend?.Dispose()` sem o `_backendLock`: com SwiftShader numa
-  máquina carregada, um present ainda esperando a fence do quadro anterior passa de 2 s, e o `Dispose` do renderer
-  destruía os command pools debaixo dele (pilha no re-run do `SessionCaptureRerunTests`, 1 em 50: `Fatal error.
-  0xC0000005` em `Vk.ResetCommandPool` <- `BeginFrameIfNeeded` <- `Present` <- `GpuQueue.Run`, depois de "Run
-  finished"). Agora o fim usa `GpuQueue.Shutdown()`: para o worker, loga se ele ainda está num comando e descarta o
-  backend só com o lock (o worker fora dele), tirando-o da fila no mesmo passo; um worker que nunca sai (driver preso)
-  deixa o backend sem `Dispose` e uma linha de erro. Teste: `GpuSessionEndTests` (worker preso no Execute e no Idle;
-  falha sem a correção). O log de crash nativo passou a cobrir também o AV em código nativo (0xC0000005), com o
-  `VITASHARP_DEBUG_NATIVE_CRASH=access` e `NativeCrashLogTests`.
 - [x] Minecraft (PCSE00491) no Android fica mais lento com o tempo: duplicado (15/11/2026), junto no item "Minecraft
   (PCSE00491) fica lento jogando no celular" da seção Android. Nota que só estava aqui: no desktop o UC passou 18 s em
   sceAvcdecDeleteDecoder na tela de título com o main num PC só (f1567), a conferir

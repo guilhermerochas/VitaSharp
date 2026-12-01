@@ -17,24 +17,44 @@ public sealed partial class IoFileMgr
         w.Write(files.Length);
         foreach (var (fd, f) in files)
         {
-            w.Write(fd); w.Write(f.VitaPath); w.Write(f.Tty); w.Write(f.Priority);
-            w.Write(f.Stream != null);
-            if (f.Stream == null) continue;
-            w.Write(f.Stream.CanRead); w.Write(f.Stream.CanWrite); w.Write(f.SavedPosition);
+            w.Write(fd);
+            w.Write(f.VitaPath);
+            w.Write(f.Tty);
+            w.Write(f.Priority);
+            // a block device ("sdstor0:") is saved as a file open for reading (and writing), reopened by its name: the
+            // image is the host's, as a file's contents (the same records, so the hand-written layout is unchanged)
+            bool block = f.Block != null;
+            bool open = block || f.Stream != null;
+            w.Write(open);
+            if (!open)
+            {
+                continue;
+            }
+
+            w.Write(block || f.Stream!.CanRead);
+            w.Write(block ? f.BlockWritable : f.Stream!.CanWrite);
+            w.Write(block ? f.BlockPosition : f.SavedPosition);
         }
         var dirs = _dirs.ToArray();
         w.Write(dirs.Length);
         foreach (var (fd, d) in dirs)
         {
-            w.Write(fd); w.Write(d.Entries.Length);
-            foreach (var e in d.Entries) w.Write(e);
+            w.Write(fd);
+            w.Write(d.Entries.Length);
+            foreach (var e in d.Entries)
+            {
+                w.Write(e);
+            }
             w.Write(d.Index);
         }
     }
 
     void LoadExtra(SnapshotReader r)
     {
-        foreach (var f in _files.Values) f.Stream?.Dispose();
+        foreach (var f in _files.Values)
+        {
+            f.Stream?.Dispose();
+        }
         _files.Clear();
         _dirs.Clear();
         int n = r.ReadInt32();
@@ -46,18 +66,36 @@ public sealed partial class IoFileMgr
             {
                 bool read = r.ReadBool(), write = r.ReadBool();
                 long pos = r.ReadInt64();
-                var host = HostPath(f.VitaPath, write);
-                var access = read && write ? FileAccess.ReadWrite : write ? FileAccess.Write : FileAccess.Read;
-                try
+                if (Host.SdstorDevices.IsSdstorPath(f.VitaPath))
                 {
-                    if (host == null) throw new FileNotFoundException(f.VitaPath);
-                    f.Stream = new FileStream(host, write ? FileMode.OpenOrCreate : FileMode.Open, access, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
-                    f.Stream.Position = pos;
+                    // a block device: reopened by its name on the image (no 'continue' here: the hand-written layout
+                    // signature counts control flow, and the data read is the same as a file's)
+                    f.Block = Host.SdstorDevices.Resolve(f.VitaPath, Emu.Host);
+                    f.BlockWritable = write;
+                    f.BlockPosition = pos;
+                    if (f.Block == null)
+                    {
+                        Log.Warn($"Load state: cannot reopen {f.VitaPath}: no image backs it");
+                    }
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                else
                 {
-                    // the game sees read errors on that handle (its file went away meanwhile)
-                    Log.Warn($"Load state: cannot reopen {f.VitaPath}: {e.Message}");
+                    var host = HostPath(f.VitaPath, write);
+                    var access = read && write ? FileAccess.ReadWrite : write ? FileAccess.Write : FileAccess.Read;
+                    try
+                    {
+                        if (host == null)
+                        {
+                            throw new FileNotFoundException(f.VitaPath);
+                        }
+                        f.Stream = new FileStream(host, write ? FileMode.OpenOrCreate : FileMode.Open, access, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
+                        f.Stream.Position = pos;
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        // the game sees read errors on that handle (its file went away meanwhile)
+                        Log.Warn($"Load state: cannot reopen {f.VitaPath}: {e.Message}");
+                    }
                 }
             }
             _files[fd] = f;
@@ -67,7 +105,10 @@ public sealed partial class IoFileMgr
         {
             int fd = r.ReadInt32();
             var entries = new string[r.ReadInt32()];
-            for (int j = 0; j < entries.Length; j++) entries[j] = r.ReadStringNotNull();
+            for (int j = 0; j < entries.Length; j++)
+            {
+                entries[j] = r.ReadStringNotNull();
+            }
             _dirs[fd] = new OpenDir { Entries = entries, Index = r.ReadInt32() };
         }
     }

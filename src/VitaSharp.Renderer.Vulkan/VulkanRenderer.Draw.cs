@@ -1532,9 +1532,15 @@ public sealed unsafe partial class VulkanRenderer
         ProfMark(ProfPhase.GeoStreams);
         // ---- uniforms
         DescriptorBufferInfo* bufInfos = stackalloc DescriptorBufferInfo[8];
-        bufInfos[2] = ResolveMappedSlots(d.VertexProgram.Info.UniformSlots, d.VertexUniformSpan, d.VertexUniformAddrs, vs.Gen?.WritesMemory == true);
-        bufInfos[3] = ResolveMappedSlots(d.FragmentProgram.Info.UniformSlots, d.FragmentUniformSpan, d.FragmentUniformAddrs, fs.Gen?.WritesMemory == true);
-        DrawUniformInfos(d, bufInfos);
+        // the draw's arena chunks may be another renderer's heap memory, freed when that renderer ends (a draw rented
+        // them while it was attached): read only inside the scope, which its UniformArena.Detach waits for
+        using (UniformArena.Access())
+        {
+            bufInfos[2] = ResolveMappedSlots(d.VertexProgram.Info.UniformSlots, d.VertexUniformSpan, d.VertexUniformAddrs, vs.Gen?.WritesMemory == true);
+            bufInfos[3] = ResolveMappedSlots(d.FragmentProgram.Info.UniformSlots, d.FragmentUniformSpan, d.FragmentUniformAddrs, fs.Gen?.WritesMemory == true);
+            DrawUniformInfos(d, bufInfos);
+        }
+
         // dynamic offsets in binding order: 0, 1, then the split slots 5-8 (bufInfos 4-7)
         uint* dynOffsets = stackalloc uint[6] { (uint)bufInfos[0].Offset, (uint)bufInfos[1].Offset, (uint)bufInfos[4].Offset, (uint)bufInfos[5].Offset, (uint)bufInfos[6].Offset, (uint)bufInfos[7].Offset };
         DescriptorSet uSet = UniformSet(bufInfos);
@@ -2169,7 +2175,14 @@ public sealed unsafe partial class VulkanRenderer
             sb.Append($" vub{s.GuestIndex}=0x{d.VertexUniformAddrs[Math.Min(s.GuestIndex, 14)]:X8}+{s.ByteSize}");
         }
 
-        byte[] vu = d.VertexUniformSpan.ToArray(), fu = d.FragmentUniformSpan.ToArray();
+        byte[] vu;
+        byte[] fu;
+        using (UniformArena.Access())
+        {
+            vu = d.VertexUniformSpan.ToArray();
+            fu = d.FragmentUniformSpan.ToArray();
+        }
+
         if (s_traceUniformsDir is { } tud)
         {
             Directory.CreateDirectory(tud);
@@ -2209,7 +2222,7 @@ public sealed unsafe partial class VulkanRenderer
 
         if (d.FragmentUniformsLength >= 16)
         {
-            sb.Append($" fu0=({BitConverter.ToSingle(d.FragmentUniformSpan)},{BitConverter.ToSingle(d.FragmentUniformSpan[4..])},{BitConverter.ToSingle(d.FragmentUniformSpan[8..])},{BitConverter.ToSingle(d.FragmentUniformSpan[12..])})");
+            sb.Append($" fu0=({BitConverter.ToSingle(fu)},{BitConverter.ToSingle(fu, 4)},{BitConverter.ToSingle(fu, 8)},{BitConverter.ToSingle(fu, 12)})");
         }
 
         sb.Append($" msaa={(_multisampled ? ((int)_msSamples).ToString() + "x" : _supersampled ? "ss2x" : "off")}");

@@ -128,7 +128,9 @@ sealed class PgVertexAttrib
     public uint EffectiveStride => Stride != 0 ? Stride : (uint)(Size * Piglet.TypeSize(Type));
 }
 
-struct PgStencilSide
+/// <summary>One face's stencil state. A record struct: each draw compares the two faces, and a plain struct's Equals
+/// boxes both.</summary>
+record struct PgStencilSide
 {
     public uint Func, Ref, ValueMask, WriteMask, Fail, ZFail, ZPass;
     public static PgStencilSide Default => new() { Func = Gl.ALWAYS, ValueMask = 0xFFFFFFFF, WriteMask = 0xFFFFFFFF, Fail = Gl.KEEP, ZFail = Gl.KEEP, ZPass = Gl.KEEP };
