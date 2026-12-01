@@ -2320,12 +2320,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   vnode (+0x5C), a classe SceVfsFile como SceClass de guest (ksceGUIDReferObjectWithClass com ela) e o +0x28 do
   arquivo dummy (um dado estático do iofilemgr).
   Entrega movida para "Corrigido, falta o usuário testar" (kernel HLE completo, save state com plugins de kernel, vfsMount/pipes, Dead Space com kubridge, 22/11/2026); o resto segue aberto aqui.
-- [ ] [P3][G] Modelo do chip syscon para o SceSysconForDriver (311 exportações, 198 importadas pelos módulos de kernel do
-  FW 3.74). 117 delas montam um pacote (comando de 16 bits, tamanho, dados) e chamam ksceSysconCmdExec/CmdExecAsync; o
-  syscon.skprx decompilado está em `fw374\decomp\os0__kd__syscon.skprx.c` (só estudo). Fazer: um modelo C# do chip (os
-  comandos que os módulos usam e as respostas de um PCH-1000: versão do baryon, hardware info, bateria, RTC, alarmes,
-  estado de energia) atrás de ksceSysconCmdExec, as exportações em cima dele, os callbacks registrados disparando nos
-  eventos que o VitaSharp tem (bateria, alarme, botão de energia). Antes: fonte confiável para os valores de hardware.
+- [ ] [P3][G] Modelo do chip syscon: as respostas de um PCH-1000 aos ~175 comandos que o chip ainda responde pelo
+  padrão (um set guardado como registro e lido de volta pelo par, uma leitura sem registro dá zeros): 0x10, 0x13-0x15,
+  0x100 (controles), 0x380/0x390 (touch), 0x86/0x88 (log), 0x8CE (temperatura) e os outros que a linha `syscon:` do F8
+  lista em "default (not modeled)". Feitos: o chip atrás de ksceSysconCmdExec, as 311 exportações, os callbacks nos
+  eventos, o RTC/alarme e a linha do F8 (ver "Corrigido, falta o usuário testar"). Antes: fonte confiável para os
+  valores de hardware (decomp `fw374\decomp\os0__kd__syscon.skprx.c`, só estudo).
 - [x] (22/11/2026, feito: 9bf24ad5 "ScePervasiveForDriver complete", na main: DsiSetPixelClock, NID_243D0E78, NID_7E813FC5 e NID_E9D95643; `KernelPervasiveSecureTests`) [P3][G] ScePervasiveForDriver (lowio.skprx do FW 3.74, 156 exportações): feitas as páginas de reset, gate,
   base clock e misc em memória de kernel com o layout físico, os getters de página, o UartSetBaudrate e os getters de
   identificação do SoC (palavras da página misc ao ligar de um PCH-1000: revisão 0x80000042, CXD5315GG; as outras
@@ -3612,6 +3612,17 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
+
+- (01/12/2026, falta testar) [P3][G] **Chip syscon: RTC e alarme no próprio chip, e o estado do chip no F8**
+  (feat/syscon, `KernelSysconChipTests`). Como o FW 3.74 faz (rtc.skprx e syscon.skprx decompilados, só estudo): o
+  SceRtc lê o contador do chip pelo comando 0x11 (meio segundo por unidade: a leitura vezes 500000 us), zera-o pelo
+  0x81 {0} ao acertar o relógio principal e grava o alarme pelo 0x82 {tempo, flag} (só o tempo antes do syscon
+  0x90907; {-1, 0} limpa), lido de volta pelo 0x12. Antes o chip guardava o 0x81/0x82 como registro e respondia 0 ao
+  0x11 e ao 0x12; agora o contador corre no tempo do guest, o alarme volta com a flag e ambos entram no save state.
+  O F8 (context.txt) ganhou a linha `syscon:` com a versão do baryon, status, bateria, contador RTC, alarme e os
+  comandos atendidos pelo modelo e pelo padrão (os que faltam modelar). Testar: numa captura F8 do Sistema, a linha
+  `syscon:` aparece no context.txt com comandos em "modeled" (0x11, 0x90, 0x800...) e a lista dos "default";
+  acertar data e hora no Sistema e conferir que o relógio segue certo depois de suspender e voltar.
 
 - (01/12/2026, falta testar) [P2][G] **Exceções da CPU chegando aos handlers do SceExcpmgr** (kubridge kuKernelRegisterExceptionHandler e outros plugins): estudo de 16/11/2026 (kplug, decompilado os0__kd__excpmgr.skprx.c): no firmware o vetor de abort entra na cadeia em modo abort (lr_abt = PC+8, spsr_abt = CPSR), registro {next, reservado, código em +8} (o vetor entra em head+8; as duas primeiras palavras têm de ser 0; a cadeia termina no handler padrão do firmware); o handler do kubridge é assembly de modo abort (SRS/push, MRC p15 DFAR/DFSR, RFE). Falta na CPU emulada: modos de exceção (CPS/SRS/RFE hoje NOP; sem SPSR nem registros banqueados abt/und/svc; MRS/MSR SPSR; subs/movs pc,lr; ldm ^; MRC DFAR/DFSR/IFAR/IFSR). Plano: P1 modos na CpuState nos dois backends (0 custo sem exceção, medir fps); P2 handler de falha do host convertendo acesso a página não mapeada em data abort do guest (só no JIT nativo; hoje a página é commitada e o guest lê zeros — mudar só quando houver handler registrado); P3 caminho do usuário do kubridge (registro + retorno por RFE). Testes sintéticos no formato do firmware em cada parte.
   Feito (exc1, feat/exc1): P1 modos de exceção na CPU (`Cpu/ExceptionModes.cs`, `A32.Privileged.cs`): R13/R14 banqueados por modo (e R8-R12 do FIQ), SPSR por modo, CPS/SRS/RFE (ARM e Thumb-2, CPS de 16 bits), MRS/MSR do SPSR e do byte de controle, SUBS PC, LR / MOVS PC, LR e LDM ^ com PC como retorno de exceção, LDM/STM ^ dos registros de usuário, MRC/MCR p15 DFSR/DFAR/IFSR/IFAR/ADFSR/AIFSR; nos três backends (o nativo chama o interpretador para as novas instruções; MRC/MCR das falhas inline). Em modo usuário cada codificação faz o que fazia antes. Entrega: instrução indefinida e prefetch abort (salto para endereço não mapeado) entram na cadeia do SceExcpmgr quando há handler registrado (`GuestThread.Exceptions.cs`), com pilhas de abort/undef por thread; a cadeia termina num handler padrão (UDF em memória do kernel) que devolve a falha ao relatório de sempre. Registro do SceExcpmgr como o FW 3.74 (checagens de ponteiro/palavras/tipo/prioridade < 8, ordem por prioridade). P3: o protocolo do kubridge (contexto salvo na pilha do usuário, RFE para o handler de usuário, retorno por UDF + RFE) coberto por teste sintético; o kubridge real roda o próprio código (LLE).

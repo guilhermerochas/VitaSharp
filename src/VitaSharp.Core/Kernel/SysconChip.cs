@@ -108,6 +108,53 @@ public sealed partial class SysconChip
     [SnapshotIgnore]
     public long Commands;
 
+    /// <summary>The chip's RTC counts half seconds (SceRtc multiplies its reading by 500000 us).</summary>
+    public const long RtcUnitUs = 500_000;
+
+    /// <summary>The alarm the chip holds when none is set (SceRtc sends {-1, 0} to clear it).</summary>
+    public const uint NoAlarm = 0xFFFFFFFF;
+
+    /// <summary>The guest time in microseconds the RTC counter runs on (the system's process time); without it the
+    /// counter stays at its last set value.</summary>
+    [SnapshotIgnore]
+    public Func<ulong>? GuestClockUs;
+
+    /// <summary>The RTC counter's value at guest microsecond <see cref="RtcBaseUs"/> (command 0x81 sets it).</summary>
+    [SnapshotMissing]
+    public uint RtcBaseCount;
+
+    [SnapshotMissing]
+    public ulong RtcBaseUs;
+
+    /// <summary>The alarm (command 0x82 {time, flag}, read back by 0x12): the RTC count it rings at and its flag. The
+    /// ringing itself (status bit 3, then the alarm event) is SceRtc's alarm in the guest-time scheduler (RtcKernel),
+    /// which raises the chip's bit.</summary>
+    [SnapshotMissing(NoAlarm)]
+    public uint AlarmCount = NoAlarm;
+
+    [SnapshotMissing]
+    public byte AlarmFlag;
+
+    /// <summary>Per command number, how many times the chip answered it with its own model (<see cref="Modeled"/>)
+    /// or only with the default (a set kept as a register, a read of zeros or of its pair: <see cref="Defaulted"/>):
+    /// the F8 capture's syscon line.</summary>
+    [SnapshotIgnore]
+    public readonly SortedDictionary<ushort, long> Modeled = new();
+
+    [SnapshotIgnore]
+    public readonly SortedDictionary<ushort, long> Defaulted = new();
+
+    /// <summary>The RTC counter now (command 0x11): half seconds counted from its last set value.</summary>
+    public uint RtcCount
+    {
+        get
+        {
+            ulong now = GuestClockUs?.Invoke() ?? RtcBaseUs;
+            ulong elapsed = now > RtcBaseUs ? now - RtcBaseUs : 0;
+            return unchecked(RtcBaseCount + (uint)(elapsed / RtcUnitUs));
+        }
+    }
+
     private readonly object _lock = new();
 
     /// <summary>The inverted byte sum the frames end with.</summary>
@@ -135,7 +182,14 @@ public sealed partial class SysconChip
         lock (_lock)
         {
             Commands++;
-            answerLength = Answer(command, data, answer);
+            bool modeled = TryModel(command, data, answer, out answerLength);
+            if (!modeled)
+            {
+                answerLength = Answer(command, data, answer);
+            }
+
+            SortedDictionary<ushort, long> counts = modeled ? Modeled : Defaulted;
+            counts[command] = counts.GetValueOrDefault(command) + 1;
         }
 
         int room = Math.Max(0, rx.Length - 5);
@@ -147,6 +201,109 @@ public sealed partial class SysconChip
         answer[..answerLength].CopyTo(rx[4..]);
         rx[4 + answerLength] = Checksum(rx[..(4 + answerLength)]);
         return answerLength + 2;
+    }
+
+    /// <summary>The commands the chip answers from its own state (RTC, alarm, scratchpads, battery): fills
+    /// <paramref name="answer"/> and its length; false for the others, which <see cref="Answer"/>'s default takes.
+    /// </summary>
+    private bool TryModel(ushort command, ReadOnlySpan<byte> data, Span<byte> answer, out int length)
+    {
+        answer.Clear();
+        length = 0;
+        switch (command)
+        {
+            case 0x11:
+                length = Word(answer, RtcCount);
+                return true;
+            case 0x81:
+                if (data.Length < 4)
+                {
+                    return false;
+                }
+
+                RtcBaseCount = ReadWord(data);
+                RtcBaseUs = GuestClockUs?.Invoke() ?? 0;
+                return true;
+            case 0x12:
+                Write32(answer, AlarmCount);
+                answer[4] = AlarmFlag;
+                length = 5;
+                return true;
+            case 0x82:
+                if (data.Length < 4)
+                {
+                    return false;
+                }
+
+                // a syscon before 0x90907 takes only the time (the module sends 4 bytes): the flag is then 0
+                AlarmCount = ReadWord(data);
+                AlarmFlag = data.Length > 4 ? data[4] : (byte)0;
+                return true;
+            case 0x90:
+            case 0x91:
+            case 0x92:
+            case 0x93:
+            case 0x800:
+            case 0x900:
+            case 0x901:
+            case 0x902:
+            case 0x903:
+            case 0x981:
+            case 0x983:
+            case 0x984:
+            case 0x985:
+            case 0x98A:
+            case 0x98C:
+                length = Answer(command, data, answer);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static uint ReadWord(ReadOnlySpan<byte> data) => (uint)(data[0] | data[1] << 8 | data[2] << 16 | data[3] << 24);
+
+    /// <summary>The F8 capture's line: the chip's state (baryon, status, battery, RTC, alarm) and the commands it
+    /// answered, by its model and by the default (those still to model).</summary>
+    public string CaptureLine()
+    {
+        var line = new System.Text.StringBuilder();
+        IFormatProvider invariant = System.Globalization.CultureInfo.InvariantCulture;
+        lock (_lock)
+        {
+            line.Append(invariant, $"syscon: baryon 0x{BaryonVersion:X8}, status byte 0x{StatusByte:X2} word 0x{StatusWord:X8}, ");
+            line.Append(invariant, $"battery {Battery.Level}/{Battery.MaxLevel}{(Battery.Charging ? " charging" : "")}, ");
+            line.Append(invariant, $"rtc {RtcCount} half-seconds, ");
+            if (AlarmCount == NoAlarm)
+            {
+                line.Append("no alarm, ");
+            }
+            else
+            {
+                line.Append(invariant, $"alarm at {AlarmCount} flag {AlarmFlag}, ");
+            }
+
+            line.Append(invariant, $"{Commands} commands; modeled:");
+            AppendCounts(line, Modeled);
+            line.Append("; default (not modeled):");
+            AppendCounts(line, Defaulted);
+        }
+
+        return line.ToString();
+    }
+
+    private static void AppendCounts(System.Text.StringBuilder line, SortedDictionary<ushort, long> counts)
+    {
+        if (counts.Count == 0)
+        {
+            line.Append(" none");
+            return;
+        }
+
+        foreach ((ushort command, long count) in counts)
+        {
+            line.Append(System.Globalization.CultureInfo.InvariantCulture, $" 0x{command:X}x{count}");
+        }
     }
 
     /// <summary>The chip's answer to one command: fills <paramref name="answer"/> and returns its length.</summary>

@@ -216,6 +216,8 @@ public sealed partial class Emulator : IDisposable
         AppId = Vita.RegisterApp(this);
         Vfs = new Vfs(options.FsRoot);
         InitProcess();
+        // the syscon chip's RTC counter runs on the system's guest time (Kernel/SysconChip.cs)
+        Vita.Syscon.GuestClockUs = () => Kernel.ProcessTimeUs;
         EmulationPause.Changed += OnPauseChanged;
         if (SessionLifetime.EndedCount > 0)
         {
