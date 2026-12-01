@@ -192,6 +192,7 @@ public abstract class AdhocMedium : IDisposable
 
         byte[] datagram = AdhocWire.Data(Mac, destination, bssid, ssid, etherType, payload);
         Transmit(datagram, destination);
+        Interlocked.Increment(ref _framesSent);
         return true;
     }
 
@@ -265,6 +266,7 @@ public abstract class AdhocMedium : IDisposable
 
         if (deliver)
         {
+            Interlocked.Increment(ref _framesReceived);
             FrameReceived?.Invoke(new AdhocFrame(packet.Source, packet.Destination, packet.EtherType, packet.Payload));
         }
 
@@ -286,6 +288,35 @@ public abstract class AdhocMedium : IDisposable
 
         Beacon();
         PeersChanged?.Invoke();
+    }
+
+    private long _framesSent;
+    private long _framesReceived;
+
+    /// <summary>
+    /// The medium's state for the F8 capture (context.txt "adhoc:"): the joined group's name (after "_L_" in its SSID),
+    /// the stations heard lately (in the group and in all), the networks heard and the frames sent and delivered. No
+    /// address or nickname (they identify people).
+    /// </summary>
+    public virtual string Describe()
+    {
+        long now = Environment.TickCount64;
+        int heard;
+        int inGroup;
+        int networks;
+        string group;
+        lock (_lock)
+        {
+            var recent = _stations.Values.Where(s => now - s.HeardMs < StationTimeoutMs).ToList();
+            heard = recent.Count;
+            inGroup = _ssid == null ? 0 : recent.Count(s => s.Ssid == _ssid && s.Bssid.AsSpan().SequenceEqual(_bssid));
+            networks = recent.Select(s => Convert.ToHexString(s.Bssid)).Distinct().Count();
+            int at = _ssid?.IndexOf("_L_", StringComparison.Ordinal) ?? -1;
+            group = _ssid == null ? "none" : at < 0 ? "?" : $"'{_ssid[(at + 3)..]}'";
+        }
+
+        return $"group {group}, stations heard {heard} ({inGroup} in the group, {networks} networks), "
+            + $"frames sent {Interlocked.Read(ref _framesSent)} delivered {Interlocked.Read(ref _framesReceived)}";
     }
 
     public virtual void Dispose()
@@ -564,6 +595,20 @@ public sealed class UdpAdhocMedium : AdhocMedium
 
     /// <summary>The UDP port the medium listens on.</summary>
     public int LocalPort => _listening.LocalPort;
+
+    /// <summary>The UDP port, the LAN group on or off and how many stations were added by address (never the
+    /// addresses), then the medium's state.</summary>
+    public override string Describe()
+    {
+        int added;
+        lock (_addressLock)
+        {
+            added = _stations.Count;
+        }
+
+        return $"UDP port {LocalPort}, LAN multicast {(_group != null ? "on" : "off")}, {added} stations by address, "
+            + base.Describe();
+    }
 
     /// <summary>Adds a station by address (datagrams go there too, besides the multicast group).</summary>
     public void AddStation(IPEndPoint address)

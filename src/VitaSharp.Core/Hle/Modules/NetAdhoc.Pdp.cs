@@ -55,10 +55,26 @@ public sealed partial class NetAdhoc
     {
         lock (_lock)
         {
-            if (_ctlInited) return CTL_ERR_ALREADY_INITIALIZED;
-            if (adhocId == 0) return CTL_ERR_INVALID_ARG;
-            if (GuestMemory.R32(adhocId) > 2) return CTL_ERR_INVALID_ID_TYPE;
-            if (!Net.Initialized) return CTL_ERR_NO_MEMORY;
+            if (_ctlInited)
+            {
+                return CTL_ERR_ALREADY_INITIALIZED;
+            }
+
+            if (adhocId == 0)
+            {
+                return CTL_ERR_INVALID_ARG;
+            }
+
+            if (GuestMemory.R32(adhocId) > 2)
+            {
+                return CTL_ERR_INVALID_ID_TYPE;
+            }
+
+            if (!Net.Initialized)
+            {
+                return CTL_ERR_NO_MEMORY;
+            }
+
             GuestMemory.ReadSpan(adhocId, 16).CopyTo(_adhocId);
             _ctlInited = true;
             return 0;
@@ -90,8 +106,15 @@ public sealed partial class NetAdhoc
     {
         lock (_lock)
         {
-            if (!_ctlInited) return CTL_ERR_NOT_INITIALIZED;
-            if (addr == 0) return CTL_ERR_INVALID_ARG;
+            if (!_ctlInited)
+            {
+                return CTL_ERR_NOT_INITIALIZED;
+            }
+
+            if (addr == 0)
+            {
+                return CTL_ERR_INVALID_ARG;
+            }
         }
         UnitMac.CopyTo(GuestMemory.Span(addr, 6));
         return 0;
@@ -102,21 +125,48 @@ public sealed partial class NetAdhoc
     [Hle]
     int sceNetAdhocPdpCreate(uint saddr, uint sport, uint bufsize, int flag)
     {
-        if (saddr == 0 || flag != 0) return ERR_INVALID_ARG;
+        if (saddr == 0 || flag != 0)
+        {
+            return ERR_INVALID_ARG;
+        }
+
         lock (_lock)
         {
-            if (!_inited) return ERR_NOT_INITIALIZED;
-            if (bufsize == 0) return ERR_INVALID_BUFLEN;
+            if (!_inited)
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
+            if (bufsize == 0)
+            {
+                return ERR_INVALID_BUFLEN;
+            }
+
             ushort port = (ushort)sport;
             if (port == 0)
             {
                 port = 0x8000;
-                while (_pdp.Values.Any(s => s.Port == port)) port++;
+                while (_pdp.Values.Any(s => s.Port == port))
+                {
+                    port++;
+                }
             }
-            else if (_pdp.Values.Any(s => s.Port == port)) return ERR_PORT_IN_USE;
+            else if (_pdp.Values.Any(s => s.Port == port))
+            {
+                return ERR_PORT_IN_USE;
+            }
+
             int id = 1;
-            while (_pdp.ContainsKey(id)) id++;
-            if (id > MaxSockets) return ERR_SOCKET_ID_NOT_AVAIL;
+            while (_pdp.ContainsKey(id))
+            {
+                id++;
+            }
+
+            if (id > MaxSockets)
+            {
+                return ERR_SOCKET_ID_NOT_AVAIL;
+            }
+
             _pdp[id] = new PdpSocket { Port = port, BufferSize = bufsize };
             ListenToMedium();
             return id;
@@ -129,8 +179,16 @@ public sealed partial class NetAdhoc
     {
         lock (_lock)
         {
-            if (!_inited) return ERR_NOT_INITIALIZED;
-            if (!_pdp.Remove(id, out var s)) return ERR_INVALID_SOCKET_ID;
+            if (!_inited)
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
+            if (!_pdp.Remove(id, out var s))
+            {
+                return ERR_INVALID_SOCKET_ID;
+            }
+
             s.Deleted = true;
             Monitor.PulseAll(_lock);
             return 0;
@@ -145,14 +203,41 @@ public sealed partial class NetAdhoc
     {
         lock (_lock)
         {
-            if (!_inited) return ERR_NOT_INITIALIZED;
-            if (!_pdp.TryGetValue(id, out var s)) return ERR_INVALID_SOCKET_ID;
-            if ((s.AlertFlags & AlertSend) != 0) return ERR_SOCKET_ALERTED;
+            if (!_inited)
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
+            if (!_pdp.TryGetValue(id, out var s))
+            {
+                return ERR_INVALID_SOCKET_ID;
+            }
+
+            if ((s.AlertFlags & AlertSend) != 0)
+            {
+                return ERR_SOCKET_ALERTED;
+            }
         }
-        if (daddr == 0) return ERR_INVALID_ADDR;
-        if ((ushort)dport == 0) return ERR_INVALID_PORT;
-        if (len < 0 || (len > 0 && data == 0)) return ERR_INVALID_DATALEN;
-        if (len > AdhocMedium.PayloadMax - PdpHeaderSize) return ERR_INVALID_DATALEN;
+        if (daddr == 0)
+        {
+            return ERR_INVALID_ADDR;
+        }
+
+        if ((ushort)dport == 0)
+        {
+            return ERR_INVALID_PORT;
+        }
+
+        if (len < 0 || (len > 0 && data == 0))
+        {
+            return ERR_INVALID_DATALEN;
+        }
+
+        if (len > AdhocMedium.PayloadMax - PdpHeaderSize)
+        {
+            return ERR_INVALID_DATALEN;
+        }
+
         ushort sourcePort;
         lock (_lock)
         {
@@ -173,19 +258,54 @@ public sealed partial class NetAdhoc
     {
         lock (_lock)
         {
-            if (!_inited) return ERR_NOT_INITIALIZED;
-            if (!_pdp.TryGetValue(id, out var s)) return ERR_INVALID_SOCKET_ID;
-            if (saddr == 0 || sport == 0 || buf == 0 || len.IsNull) return ERR_INVALID_ARG;
-            if (len.Value <= 0) return ERR_INVALID_BUFLEN;
-            if ((s.AlertFlags & AlertRecv) != 0) return ERR_SOCKET_ALERTED;
+            if (!_inited)
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
+            if (!_pdp.TryGetValue(id, out var s))
+            {
+                return ERR_INVALID_SOCKET_ID;
+            }
+
+            if (saddr == 0 || sport == 0 || buf == 0 || len.IsNull)
+            {
+                return ERR_INVALID_ARG;
+            }
+
+            if (len.Value <= 0)
+            {
+                return ERR_INVALID_BUFLEN;
+            }
+
+            if ((s.AlertFlags & AlertRecv) != 0)
+            {
+                return ERR_SOCKET_ALERTED;
+            }
+
             if (s.Inbox.Count == 0)
             {
-                if ((flag & FlagNonBlock) != 0) return ERR_WOULD_BLOCK;
+                if ((flag & FlagNonBlock) != 0)
+                {
+                    return ERR_WOULD_BLOCK;
+                }
+
                 int r = Kernel.Wait.Until(_lock, () => s.Deleted || (s.AlertFlags & AlertRecv) != 0 || s.Inbox.Count > 0,
                     timeout == 0 ? null : (long)timeout, null, "adhoc pdp recv");
-                if (r == SceError.WAIT_TIMEOUT) return ERR_TIMEOUT;
-                if (s.Deleted) return ERR_SOCKET_DELETED;
-                if (s.Inbox.Count == 0) return ERR_SOCKET_ALERTED;
+                if (r == SceError.WAIT_TIMEOUT)
+                {
+                    return ERR_TIMEOUT;
+                }
+
+                if (s.Deleted)
+                {
+                    return ERR_SOCKET_DELETED;
+                }
+
+                if (s.Inbox.Count == 0)
+                {
+                    return ERR_SOCKET_ALERTED;
+                }
             }
 
             PdpDatagram datagram = s.Inbox.Peek();
@@ -205,17 +325,36 @@ public sealed partial class NetAdhoc
         }
     }
 
-    /// <summary>(int id, int flag): the socket's alert flags (send 1, recv 2, poll 4, connect 8, accept 0x10); an alerted
+    /// <summary>(int id, int flag): the PDP or PTP socket's alert flags (send 1, recv 2, poll 4, connect 8, accept 0x10); an alerted
     /// operation fails with SOCKET_ALERTED and a blocked receiver wakes.</summary>
     [Hle]
     int sceNetAdhocSetSocketAlert(int id, int flag)
     {
-        if ((flag & ~(int)(AlertSend | AlertRecv | AlertPoll | AlertConnect | AlertAccept)) != 0) return ERR_INVALID_ARG;
+        if ((flag & ~(int)(AlertSend | AlertRecv | AlertPoll | AlertConnect | AlertAccept)) != 0)
+        {
+            return ERR_INVALID_ARG;
+        }
+
         lock (_lock)
         {
-            if (!_inited) return ERR_NOT_INITIALIZED;
-            if (!_pdp.TryGetValue(id, out var s)) return ERR_INVALID_SOCKET_ID;
-            s.AlertFlags = (uint)flag;
+            if (!_inited)
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
+            if (_pdp.TryGetValue(id, out PdpSocket? datagrams))
+            {
+                datagrams.AlertFlags = (uint)flag;
+            }
+            else if (_ptp.TryGetValue(id, out PtpSocket? stream))
+            {
+                stream.AlertFlags = (uint)flag;
+            }
+            else
+            {
+                return ERR_INVALID_SOCKET_ID;
+            }
+
             Monitor.PulseAll(_lock);
             return 0;
         }
@@ -227,10 +366,31 @@ public sealed partial class NetAdhoc
     {
         lock (_lock)
         {
-            if (!_inited) return ERR_NOT_INITIALIZED;
-            if (!_pdp.TryGetValue(id, out var s)) return ERR_INVALID_SOCKET_ID;
-            if (flag.IsNull) return ERR_INVALID_ARG;
-            flag.Value = (int)s.AlertFlags;
+            if (!_inited)
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
+            uint alerts;
+            if (_pdp.TryGetValue(id, out PdpSocket? datagrams))
+            {
+                alerts = datagrams.AlertFlags;
+            }
+            else if (_ptp.TryGetValue(id, out PtpSocket? stream))
+            {
+                alerts = stream.AlertFlags;
+            }
+            else
+            {
+                return ERR_INVALID_SOCKET_ID;
+            }
+
+            if (flag.IsNull)
+            {
+                return ERR_INVALID_ARG;
+            }
+
+            flag.Value = (int)alerts;
             return 0;
         }
     }

@@ -59,7 +59,7 @@ recorded, not to be emulated); **ok** covered.
 | GPS / location | `SceGps` (driver from the modem), `liblocation`, `location_provider` | off by default ("this application not allowed"); a fixed position (PC) or the phone's location (Android) when the setting gives one | **(b)** |
 | 3G modem (PCH-1100) | `SceBbmc`, USB modem | absent, as on the Wi-Fi model the unit is (`0x80330003`) | (c) (faithful to the model; the 3G service is gone) |
 | Wi-Fi infrastructure | `SceWlanBt`, `SceNetPs`, `wlanbt_robin_img_ax.skprx` | host sockets (`--net=real`), offline profile otherwise | ok |
-| Wi-Fi ad hoc | `SceNetPs` ad hoc, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | off by default; with `--adhoc-lan=on` PSP ad hoc groups and PDP between instances on the LAN | **(b)**, first part done |
+| Wi-Fi ad hoc | `SceNetPs` ad hoc, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | off by default; with `--adhoc-lan=on` PSP ad hoc groups, PDP and PTP between instances on the LAN | **(b)**, PDP and PTP done |
 | Bluetooth | `SceBt`, `SceHid` | nothing paired: no headset, keyboard or mouse (`NoHardware.KernelServices.cs`) | **(b)** (keyboard/mouse; controllers under PS TV) |
 | USB device port (multi connector) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cable always disconnected (`0x10`) | **(b)** (Content Manager, USB storage) |
 | USB host ports (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nothing attached | **(b)**, part of the PS TV model |
@@ -158,14 +158,19 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
   multicast group, TTL 1, and to `--adhoc-peer=` addresses; port 30860, which the firewall must let in; no server;
   each instance gets its own MAC). The dialog's PSP modes create/join the group's IBSS (JOIN waits for its beacon up
   to the timeout, else canceled), `sceNetAdhocctlGetPeerList`/`GetPeerInfo`/`GetAddrByName`/`GetNameByAddr`/
-  `GetParameter` follow the joined group, and PDP datagrams travel as frames of EtherType 0x88C8 (ports, then data;
-  the PSP's own on-air header is to confirm). Missing: PTP over the medium, Matching, the Vita's own ad hoc mode
-  (`ADHOC_CONN`, `sceNetCtlAdhoc*` and P2P sockets), PSP titles in ScePspemu, community ad hoc servers.
+  `GetParameter` follow the joined group, and PDP datagrams and PTP connections travel as frames of EtherType 0x88C8
+  (a kind, the ports, then the data or the PTP header; the PSP's own on-air header is to confirm). PTP: SYN resent
+  every rexmt_int until the timeout, the backlog, accept answering SYN-ACK, an in-order stream with the window of the
+  peer's buffer, acknowledgements on arrival (flush) and on read (window), FIN with the stream's end; the poll reports
+  the real events. The F8 capture's `context.txt` has an `adhoc:` line (medium, port, stations heard, group, frames,
+  sockets; no address or nickname). Missing: Matching, the Vita's own ad hoc mode (`ADHOC_CONN`, `sceNetCtlAdhoc*` and
+  P2P sockets), resending lost PTP data frames (only SYN is resent), PSP titles in ScePspemu, community ad hoc servers.
 - **Impact:** local multiplayer between two units (`docs/notes/online-features.md` lists Persona 4 Golden, Minecraft,
   Sakatsuku and Soul Sacrifice Delta among the users); later the PSP titles' ad hoc through ScePspemu's WLAN channel.
 - **Size:** [G]. **First delivery (done):** two emulator instances in one test (`AdhocLanTests`) over UDP loopback:
   one creates a group through the dialog, the other hears its beacon and joins, both list each other and a PDP
-  datagram goes both ways.
+  datagram goes both ways. **Second delivery (done):** PTP over the medium in the same test (connect before
+  listen, accept, the stream both ways with a small window, flush, poll, statistics, close).
 
 ### (b) GPS / location
 
