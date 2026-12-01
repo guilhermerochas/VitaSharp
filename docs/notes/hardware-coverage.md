@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.pt-BR.md sha256=e7889f5c0efeb7486609a4790dc34f7fa56f490ad192c1289543f88cf94e2b6e -->
+<!-- pair: hardware-coverage.pt-BR.md sha256=ecba08f2bdf3013f1bdf1d5111c21922115926cfb0c5d8c062b827e423ea7bbf -->
 # Hardware coverage (PS Vita SoC and console)
 
 *Português: [hardware-coverage.pt-BR.md](hardware-coverage.pt-BR.md).*
@@ -51,7 +51,7 @@ recorded, not to be emulated); **ok** covered.
 | VIP image units | `SceCodecEngineWrapper` ("SceVipDriverPu0/1") loads `vipimg.skprx` | not emulated; the camera and JPEG work is done by the HLE libraries | ok (high level); what it serves is to confirm |
 | DMA controllers, DMAC5 crypto DMA | `dmacmgr.skprx`, `ss_mgr` (DMAC5) | copies in HLE; DMAC5 AES/DES/HMAC with a key in memory implemented; key slots filled by the secure processor refuse | ok; key slots (c) |
 | Display: IFTU planes, DSI heads, OLED / LCD panel | `display.skprx`, `lowio` (IFTU, DSI), `oled.skprx`, `lcd.skprx` | SceDisplay HLE composes the planes; head 0 = OLED panel (DDB id 0); LCD answers "no panel" (PCH-1000) | ok (PCH-1000) |
-| HDMI transmitter + CEC (PS TV) | `hdmi.skprx`, DSI head 1, `SceAVConfig` HDMI | "no transmitter, no monitor"; AVConfig HDMI calls `0x803A0109` (not a PS TV) | **(b)**, part of the PS TV model |
+| HDMI transmitter + CEC (PS TV) | `hdmi.skprx`, DSI head 1, `SceAVConfig` HDMI | handheld: "no transmitter, no monitor", AVConfig HDMI calls `0x803A0109` after the NULL check; PS TV model: a monitor that accepts every video/audio mode of the table, resolution, RGB range, output scaling (head 1 planes), master volume, auto dimming | **(b)**: monitor information (EDID), CEC bus |
 | Cameras (front/back), MIPI CSI-2, ISP | `SceCamera`, `lowio` (CSI) | host webcam / still picture / grey per camera (`Host/Camera.cs`, `CameraSetup.cs`); sensor registers kept | ok |
 | Front touch screen, rear touchpad | `SceTouch` | host mouse/touch for both panels | ok |
 | Motion: accelerometer, gyroscope | `SceMotionDev`, `SceMotion` | host gyro/accelerometer (SDL controller, phone sensors) | ok |
@@ -70,7 +70,7 @@ recorded, not to be emulated); **ok** covered.
 | Microphone | `SceAudioin`, `SceCodec` | host capture (OpenAL Soft on the desktop, `AudioRecord` on Android) resampled to the port's rate at the guest's grain pace; silent without a device | done (was **(b)**) |
 | Controllers beyond the built-in pad, vibration, light bar | `SceCtrl`, `SceDs3`, `SceHid`, `SceBt` | only port 0 (the built-in pad); `sceCtrlSetActuator`/`SetLightBar` ignored; `sceCtrlIsMultiControllerSupported` = 0 | **(b)**, part of the PS TV model |
 | Interrupts, timers, GPIO, I2C, clock generator, pervasive registers | `intrmgr`, `systimer`, `lowio`, `SceClockgen` | HLE models; system timers raise interrupts in guest time; GPIO/I2C have no devices behind them | ok |
-| Console model (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, syscon hardware info, per-model `vs0` | fixed PCH-1000 CEX (`Hle/ConsoleIdentity.cs`) | **(b)** (PS TV; PCH-2000's internal card) |
+| Console model (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, syscon hardware info, per-model `vs0` | PCH-1000 CEX or the PS TV model (`ConsoleModel`; sub code 0x201, board 0x70 in the hardware info); the F8 capture's `model:` line | **(b)** (PS TV `vs0` and devices; PCH-2000's internal card) |
 
 ## The gaps, in detail
 
@@ -115,9 +115,14 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
   the USB Ethernet adapter work.
 - **Today:** the model option (`--model=pstv`, `VITASHARP_MODEL`, Settings > Emulation > Model; `ConsoleModel`) makes
   the unit a PS TV: sub code bit 0x200 (IsDolce / IsGenuineDolce = 1), `sceCtrlIsMultiControllerSupported` = 1, ports
-  1-4 = the host's controllers one by one, `sceCtrlSetActuator` to the controller's motors (SDL rumble). Missing: the
-  PS TV `vs0`, the PS TV devices (camera/touch/motion dummies), HDMI ("a monitor that accepts every mode"), USB host,
-  light bar, the hardware info board kind, Android controllers.
+  1-4 = the host's controllers one by one, `sceCtrlSetActuator` to the controller's motors (SDL rumble), board kind
+  0x70 in the hardware info (KBL, `ksceSysconGetHardwareInfo`, the bridge), and HDMI as a monitor that accepts every
+  mode of the table (`ksceHdmiSetVideoMode`/`SetAudioMode` 0; SceAVConfig's resolution, RGB range, output scaling on
+  head 1, master volume in `/CONFIG/SOUND/master_volume`, auto dimming as ScePower idle timer 1). The handheld's
+  `sceAVConfigSetDisplayColorSpaceMode` sets the panel's colour space (it was answering the PS TV refusal). The F8
+  capture's context names the model and what changes on it. Missing: the PS TV `vs0`, the PS TV devices
+  (camera/touch/motion dummies), the monitor information (EDID) and the CEC bus, USB host and Ethernet, light bar,
+  Android controllers.
 - **Impact:** local multiplayer with several controllers (titles that check `sceCtrlIsMultiControllerSupported` and
   read ports 1-4; which titles is to confirm), rumble on host gamepads, the PS TV's own system software and its
   settings (HDMI resolution, controllers, Ethernet).

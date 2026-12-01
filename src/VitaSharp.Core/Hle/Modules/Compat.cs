@@ -254,7 +254,7 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     /// it just set (ksceDisplaySetColorSpaceMode(0, mode)); the PSP emulator's display path sets that mode again when
     /// it gives the display back. Always 0.</summary>
     [Hle("NID_6EBD9E01", Nid = 0x6EBD9E01, Library = "SceCompatForDriver")]
-    int ksceCompatSetDisplayColorSpaceMode(int mode)
+    internal int ksceCompatSetDisplayColorSpaceMode(int mode)
     {
         _displayColorSpaceMode = mode;
         return 0;

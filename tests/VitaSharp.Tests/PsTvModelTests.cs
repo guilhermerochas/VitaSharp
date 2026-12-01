@@ -135,6 +135,161 @@ public sealed class PsTvModelTests(GuestMemoryFixture fixture)
         }
     }
 
+    private const int AvcNotDolce = unchecked((int)0x803A0109), AvcCopy = unchecked((int)0x803A0102),
+        AvcInvalid = unchecked((int)0x803A0101), AvcRange = unchecked((int)0x803A0103), AvcNoMonitorInfo = unchecked((int)0x803A010A);
+
+    private static uint SizedBlock(HleHarness harness, uint size, uint value)
+    {
+        uint block = harness.Alloc(0x40);
+        GuestMemory.W32(block, size);
+        GuestMemory.W32(block + 4, value);
+        return block;
+    }
+
+    private static uint Halfword(HleHarness harness, ushort value)
+    {
+        uint word = harness.Alloc(4);
+        GuestMemory.Write(word, value);
+        return word;
+    }
+
+    [Fact]
+    public void APsTvHasThePsTvBoardInItsHardwareInfo()
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.PsTv, 1);
+        using (harness)
+        {
+            Assert.Equal(0x700000, Call(harness.Module<SysconKernel>(), "ksceSysconGetHardwareInfo"));
+            harness.Emu.IsSystemProgram = true;
+            uint info = harness.Alloc(4);
+            Assert.Equal(0, Call(harness.Module<VshBridge>(), "_vshSysconGetHardwareInfo", info));
+            Assert.Equal(0x700000u, GuestMemory.R32(info));
+        }
+    }
+
+    [Fact]
+    public void APsTvHdmiTakesTheResolutionRangeScalingAndMasterVolume()
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.PsTv, 1);
+        using (harness)
+        {
+            harness.Emu.IsSystemProgram = true;
+            VshBridge vsh = harness.Module<VshBridge>();
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiSetResolution", 0x8600, 1));
+            Assert.Equal(AvcInvalid, Call(vsh, "sceAVConfigHdmiSetResolution", 0x1234, 1));
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiSetRgbRangeMode", 2, 0));
+            Assert.Equal(AvcInvalid, Call(vsh, "sceAVConfigHdmiSetRgbRangeMode", 3, 0));
+            Assert.Equal((0x8600, 2, 0), vsh.AvcHdmiValues);
+
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiSetOutScalingRatio", SizedBlock(harness, 8, 950_000_000)));
+            Display display = harness.Module<Display>();
+            Assert.Equal(0.95f, display.PlaneScale(1, 0), 4);
+            Assert.Equal(0.95f, display.PlaneScale(1, 1), 4);
+            Assert.Equal(AvcInvalid, Call(vsh, "sceAVConfigHdmiSetOutScalingRatio", SizedBlock(harness, 9, 950_000_000)));
+            Assert.Equal(AvcCopy, Call(vsh, "sceAVConfigHdmiSetOutScalingRatio", 0u));
+
+            uint ratio = SizedBlock(harness, 8, 0);
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiGetOutScalingRatio", ratio));
+            Assert.Equal(900_000_000u, GuestMemory.R32(ratio + 4)); // nothing stored: the default
+            Core.Firmware.Registry registry = Core.Firmware.Registry.For(harness.Emu.Options.FsRoot);
+            // keys of the 3.74 template (the harness has no firmware installed)
+            registry.Define("/CONFIG/DISPLAY/hdmi_out_scaling_ratio", Core.Firmware.Registry.KeyType.Int, 4);
+            registry.Define("/CONFIG/SOUND/master_volume", Core.Firmware.Registry.KeyType.Int, 4);
+            registry.SetInt("/CONFIG/DISPLAY", "hdmi_out_scaling_ratio", 1_100_000_000);
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiGetOutScalingRatio", ratio));
+            Assert.Equal(1_100_000_000u, GuestMemory.R32(ratio + 4));
+            registry.SetInt("/CONFIG/DISPLAY", "hdmi_out_scaling_ratio", 700_000_000);
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiGetOutScalingRatio", ratio));
+            Assert.Equal(900_000_000u, GuestMemory.R32(ratio + 4)); // outside 0.8 .. 1.2: the default
+
+            Assert.Equal(0, Call(vsh, "sceAVConfigSetMasterVol", 20));
+            Assert.Equal(AvcRange, Call(vsh, "sceAVConfigSetMasterVol", 31));
+            uint volume = harness.Alloc(4);
+            Assert.Equal(0, Call(vsh, "sceAVConfigGetMasterVol", volume));
+            Assert.Equal(20u, GuestMemory.R32(volume));
+            Assert.Equal(0, Call(vsh, "sceAVConfigWriteMasterVol"));
+            Assert.True(registry.TryGetInt("/CONFIG/SOUND", "master_volume", out int stored));
+            Assert.Equal(20, stored);
+
+            uint monitor = SizedBlock(harness, 0x40, 0);
+            Assert.Equal(AvcNoMonitorInfo, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
+            GuestMemory.W32(monitor, 0x41);
+            Assert.Equal(AvcInvalid, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
+            Assert.Equal(AvcInvalid, Call(vsh, "sceAVConfigHdmiCecCmdOneTouchPlay", 1));
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiClearCecInfo"));
+            uint cec = SizedBlock(harness, 0x20, 0);
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiGetCecInfo", cec));
+            Assert.Equal(0x20u, GuestMemory.R32(cec)); // the statistics block after the reset
+
+            Assert.Equal(0, Call(vsh, "sceAVConfigSetAutoDisplayDimming", 30));
+            Assert.Equal(AvcNotDolce, Call(vsh, "sceAVConfigSetDisplayColorSpaceMode", 1)); // the handheld panel only
+        }
+    }
+
+    [Fact]
+    public void APsTvMonitorAcceptsEveryVideoAndAudioModeOfTheTable()
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.PsTv, 1);
+        using (harness)
+        {
+            SystemServicesVsh services = harness.Module<SystemServicesVsh>();
+            Assert.Equal(0, Call(services, "ksceHdmiSetVideoMode", Halfword(harness, 0x8600)));
+            Assert.Equal(0, Call(services, "ksceHdmiSetAudioMode", Halfword(harness, 0)));
+            Assert.Equal(unchecked((int)0x80370004), Call(services, "ksceHdmiSetVideoMode", Halfword(harness, 0x1234)));
+        }
+    }
+
+    [Fact]
+    public void TheHandheldRefusesHdmiInTheModuleOrderAndSetsItsPanelColorSpace()
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.Handheld, 1);
+        using (harness)
+        {
+            Assert.Equal(0, Call(harness.Module<SysconKernel>(), "ksceSysconGetHardwareInfo"));
+            SystemServicesVsh services = harness.Module<SystemServicesVsh>();
+            Assert.Equal(unchecked((int)0x80370004), Call(services, "ksceHdmiSetVideoMode", Halfword(harness, 0x8600)));
+
+            VshBridge vsh = harness.Module<VshBridge>();
+            Assert.Equal(unchecked((int)0x80010058), Call(vsh, "sceAVConfigHdmiSetResolution", 0x8600, 1));
+            harness.Emu.IsSystemProgram = true;
+            Assert.Equal(AvcNotDolce, Call(vsh, "sceAVConfigHdmiSetResolution", 0x8600, 1));
+            Assert.Equal(AvcCopy, Call(vsh, "sceAVConfigHdmiSetOutScalingRatio", 0u)); // NULL is checked first
+            Assert.Equal(AvcCopy, Call(vsh, "sceAVConfigHdmiGetOutScalingRatio", 0u));
+            Assert.Equal(AvcCopy, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", 0u));
+            Assert.Equal(AvcCopy, Call(vsh, "sceAVConfigHdmiGetCecInfo", 0u));
+            Assert.Equal(AvcNotDolce, Call(vsh, "sceAVConfigHdmiSetOutScalingRatio", SizedBlock(harness, 8, 950_000_000)));
+            Assert.Equal(AvcNotDolce, Call(vsh, "sceAVConfigGetMasterVol", 0u)); // no NULL check before the model check
+            Assert.Equal(AvcNotDolce, Call(vsh, "sceAVConfigSetMasterVol", 20));
+            Assert.Equal(AvcNotDolce, Call(vsh, "sceAVConfigSetAutoDisplayDimming", 30));
+            Assert.Equal(AvcNotDolce, Call(vsh, "sceAVConfigHdmiCecEnable"));
+
+            Assert.Equal(0, Call(vsh, "sceAVConfigSetDisplayColorSpaceMode", 1));
+            Assert.Equal(2u, harness.Module<Display>().HeadColorSpaceMode);
+            Assert.Equal(2, harness.Module<Compat>().DisplayColorSpaceMode);
+            Assert.Equal(0, Call(vsh, "sceAVConfigSetDisplayColorSpaceMode", 0));
+            Assert.Equal(0u, harness.Module<Display>().HeadColorSpaceMode);
+        }
+    }
+
+    [Fact]
+    public void TheCaptureNamesTheModelAndWhatChangesOnIt()
+    {
+        (HleHarness tv, _) = Make(ConsoleModel.PsTv, 1);
+        using (tv)
+        {
+            string line = Core.Capture.CaptureContext.ModelLine(tv.Emu);
+            Assert.StartsWith("model: PS TV (VTE-1000)", line);
+            Assert.Contains("ports 1-4", line);
+            Assert.Contains("HDMI", line);
+        }
+
+        (HleHarness handheld, _) = Make(ConsoleModel.Handheld, 1);
+        using (handheld)
+        {
+            Assert.StartsWith("model: PS Vita handheld (PCH-1000)", Core.Capture.CaptureContext.ModelLine(handheld.Emu));
+        }
+    }
+
     [Fact]
     public void TheModelOptionNamesThePsTv()
     {

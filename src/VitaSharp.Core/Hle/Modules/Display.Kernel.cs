@@ -284,27 +284,30 @@ public sealed partial class Display
     [Hle(Nid = 0xEB390A76, Library = "SceDisplayForDriver")]
     void ksceDisplaySetScaleConf(HleContext context)
     {
-        float scale = context.Fpr(0);
-        uint head = context.Gpr(0);
-        uint plane = context.Gpr(1);
-        uint flags = context.Gpr(2);
+        context.Return(SetScaleConf(context.Fpr(0), context.Gpr(0), context.Gpr(1), context.Gpr(2)));
+    }
+
+    /// <summary>The work of ksceDisplaySetScaleConf, for the kernel callers in HLE (SceAVConfig's HDMI scaling).</summary>
+    internal int SetScaleConf(float scale, uint head, uint plane, uint flags)
+    {
         if (!HeadAndPlane(head, plane))
         {
-            context.Return(ErrorInvalidHead);
-            return;
+            return ErrorInvalidHead;
         }
 
         bool badScale = (flags & 1) != 0 ? (flags & 0xC0) != 0 || scale < 0.8f || scale > 1.2f : float.IsNaN(scale);
         if (badScale)
         {
-            context.Return(ErrorInvalidValue);
-            return;
+            return ErrorInvalidValue;
         }
 
         _planeScaleFlags[head * 2 + plane] = flags;
         _planeScale[head * 2 + plane] = scale;
-        context.Return(0);
+        return 0;
     }
+
+    /// <summary>The scale of a head's plane (ksceDisplaySetScaleConf), for the tests.</summary>
+    internal float PlaneScale(uint head, uint plane) => _planeScale[head * 2 + plane];
 
     /// <summary>ksceDisplaySetViewportConf (0xEE5EB52D)(head, plane, conf): the plane's viewport (conf 0x14 bytes: x,
     /// y, width, height; NULL the whole screen).</summary>

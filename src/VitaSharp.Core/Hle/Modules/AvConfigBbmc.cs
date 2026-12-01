@@ -14,6 +14,12 @@ public sealed partial class VshBridge
     const int AVC_ERR_NOT_DOLCE = unchecked((int)0x803A0109), AVC_ERR_COPY = unchecked((int)0x803A0102),
         AVC_ERR_PERM = unchecked((int)0x80010058), AVC_ERR_RANGE = unchecked((int)0x803A0103);
 
+    /// <summary>SceAVConfig: a bad argument (size, resolution, mode; 0x803A0101).</summary>
+    const int AVC_ERR_INVALID = unchecked((int)0x803A0101);
+
+    /// <summary>SceAVConfig: no monitor information read yet (0x803A010A).</summary>
+    const int AVC_ERR_NO_MONITOR_INFO = unchecked((int)0x803A010A);
+
     int _shutterVol = 1, _btVol, _btVolChanged, _brightness = 0x10000, _autoSuspend, _dimming, _connectedDevice;
     int _lastVolKey, _soundOutput, _muteRequests;
 
@@ -33,22 +39,253 @@ public sealed partial class VshBridge
         return 0;
     }
 
-    // ---- HDMI (PS TV only)
-    [Hle] int sceAVConfigHdmiSetOutScalingRatio(uint ratio) => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
-    [Hle] int sceAVConfigHdmiGetMonitorInfo(uint info) => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
-    [Hle] int sceAVConfigHdmiSetResolution(int resolution, int mode) => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
-    [Hle] int sceAVConfigHdmiSetRgbRangeMode(int mode, int a) => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
-    [Hle] int sceAVConfigHdmiCecCmdOneTouchPlay(int a) => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
-    [Hle] int sceAVConfigHdmiCecDisable() => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
-    [Hle] int sceAVConfigHdmiCecEnable() => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
-    [Hle] int sceAVConfigHdmiClearCecInfo() => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
-    [Hle] int sceAVConfigHdmiGetCecInfo(uint info) => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
+    // ---- HDMI (PS TV only). Each entry checks, in the module's order: the caller (0x80010058), a NULL pointer
+    // (0x803A0102), the module started (always here), then the unit is a PS TV (0x803A0109 on a handheld).
 
-    // ---- the PS TV master volume (handheld: 0x803A0109)
-    [Hle] int sceAVConfigGetMasterVol(uint vol) => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
-    [Hle] int sceAVConfigSetMasterVol(int vol) => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
-    [Hle] int sceAVConfigWriteMasterVol() => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
+    /// <summary>The unit is a PS TV (<see cref="ConsoleModel.PsTv"/>): SceSblAIMgr's IsDolce, which every HDMI entry
+    /// and the master volume test.</summary>
+    bool AvcDolce => Emu.Options.Model == ConsoleModel.PsTv;
 
+    /// <summary>The HDMI resolution code last asked for (-1 none), as sceAVConfigHdmiSetResolution keeps it.</summary>
+    int _hdmiResolution = -1;
+
+    /// <summary>The HDMI RGB range mode last asked for (sceAVConfigHdmiSetRgbRangeMode, 0..2).</summary>
+    int _hdmiRgbRange;
+
+    /// <summary>The PS TV master volume (0..30), kept by sceAVConfigSetMasterVol.</summary>
+    int _masterVolume;
+
+    /// <summary>The HDMI settings kept on a PS TV, for the tests.</summary>
+    internal (int Resolution, int RgbRange, int MasterVolume) AvcHdmiValues => (_hdmiResolution, _hdmiRgbRange, _masterVolume);
+
+    /// <summary>The resolution codes SceAVConfig accepts (480p .. 1080i and the automatic choice 0x10000000).</summary>
+    static ReadOnlySpan<int> AvcHdmiResolutions => [0x8300, 0x8480, 0x8500, 0x8580, 0x8600, 0x8680, 0x8710, 0x8730, 0x10000000];
+
+    SystemServicesVsh HdmiKernel => Emu.Hle.Modules.OfType<SystemServicesVsh>().First();
+
+    /// <summary>(struct { uint size; uint ratio; } *ratio): size under 9 (else 0x803A0101); the ratio, in parts per
+    /// 10^9 (0.8 .. 1.2), scales both planes of the HDMI head (ksceDisplaySetScaleConf(ratio, 1, plane, 1)).</summary>
+    [Hle]
+    int sceAVConfigHdmiSetOutScalingRatio(uint ratio)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        if (ratio == 0)
+        {
+            return AVC_ERR_COPY;
+        }
+
+        if (!AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        if (GuestMemory.R32(ratio) >= 9)
+        {
+            return AVC_ERR_INVALID;
+        }
+
+        float scale = GuestMemory.R32(ratio + 4) / 1e9f;
+        Display display = Emu.Hle.Modules.OfType<Display>().First();
+        int result = display.SetScaleConf(scale, 1, 0, 1);
+        if (result >= 0)
+        {
+            result = display.SetScaleConf(scale, 1, 1, 1);
+        }
+
+        return result;
+    }
+
+    /// <summary>(struct { uint size; uint ratio; } *info, 0x40 bytes): the monitor's information, kept from the last
+    /// EDID read; the transmitter's monitor information is not modelled yet, so 0x803A010A (none read), as a PS TV
+    /// before a monitor answered. Size above 0x40: 0x803A0101.</summary>
+    [Hle]
+    int sceAVConfigHdmiGetMonitorInfo(uint info)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        if (info == 0)
+        {
+            return AVC_ERR_COPY;
+        }
+
+        if (!AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        return GuestMemory.R32(info) > 0x40 ? AVC_ERR_INVALID : AVC_ERR_NO_MONITOR_INFO;
+    }
+
+    /// <summary>(int resolution, int mode): a resolution of the module's list (else 0x803A0101), kept and sent to the
+    /// transmitter, which the monitor accepts; 0.</summary>
+    [Hle]
+    int sceAVConfigHdmiSetResolution(int resolution, int mode)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        if (!AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        if (AvcHdmiResolutions.IndexOf(resolution) < 0)
+        {
+            return AVC_ERR_INVALID;
+        }
+
+        _hdmiResolution = resolution;
+        return 0;
+    }
+
+    /// <summary>(int mode, ...): the RGB range 0..2 (else 0x803A0101), kept for the current resolution; 0.</summary>
+    [Hle]
+    int sceAVConfigHdmiSetRgbRangeMode(int mode, int a)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        if (!AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        if ((uint)mode > 2)
+        {
+            return AVC_ERR_INVALID;
+        }
+
+        _hdmiRgbRange = mode;
+        return 0;
+    }
+
+    /// <summary>(int kind): only kind 2 (else 0x803A0101), passed to ksceHdmiCecOneTouchPlay.</summary>
+    [Hle]
+    int sceAVConfigHdmiCecCmdOneTouchPlay(int kind)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        if (!AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        return kind == 2 ? HdmiKernel.ksceHdmiCecOneTouchPlay(2) : AVC_ERR_INVALID;
+    }
+
+    /// <summary>(): ksceHdmiCecDisable on a PS TV.</summary>
+    [Hle]
+    int sceAVConfigHdmiCecDisable() => !AvcAllowed ? AVC_ERR_PERM : AvcDolce ? HdmiKernel.ksceHdmiCecDisable() : AVC_ERR_NOT_DOLCE;
+
+    /// <summary>(): ksceHdmiCecEnable on a PS TV.</summary>
+    [Hle]
+    int sceAVConfigHdmiCecEnable() => !AvcAllowed ? AVC_ERR_PERM : AvcDolce ? HdmiKernel.ksceHdmiCecEnable() : AVC_ERR_NOT_DOLCE;
+
+    /// <summary>(): ksceHdmiCecResetStats on a PS TV.</summary>
+    [Hle]
+    int sceAVConfigHdmiClearCecInfo() => !AvcAllowed ? AVC_ERR_PERM : AvcDolce ? HdmiKernel.ksceHdmiCecResetStats() : AVC_ERR_NOT_DOLCE;
+
+    /// <summary>(uint *info, 0x20 bytes): size up to 0x20 (else 0x803A0101); the CEC statistics (ksceHdmiCecGetStats).</summary>
+    [Hle]
+    int sceAVConfigHdmiGetCecInfo(uint info)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        if (info == 0)
+        {
+            return AVC_ERR_COPY;
+        }
+
+        if (!AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        return GuestMemory.R32(info) > 0x20 ? AVC_ERR_INVALID : HdmiKernel.ksceHdmiCecGetStats(info);
+    }
+
+    // ---- the PS TV master volume (handheld: 0x803A0109; no NULL check before it)
+
+    /// <summary>(int *vol): the master volume.</summary>
+    [Hle]
+    int sceAVConfigGetMasterVol(uint vol)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        if (!AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        if (vol == 0)
+        {
+            return AVC_ERR_COPY;
+        }
+
+        GuestMemory.W32(vol, (uint)_masterVolume);
+        return 0;
+    }
+
+    /// <summary>(int vol): 0..30 (else 0x803A0103), kept and posted to the module's worker.</summary>
+    [Hle]
+    int sceAVConfigSetMasterVol(int vol)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        if (!AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        if ((uint)vol > 30)
+        {
+            return AVC_ERR_RANGE;
+        }
+
+        _masterVolume = vol;
+        return 0;
+    }
+
+    /// <summary>(): stores the master volume in the registry (/CONFIG/SOUND/master_volume).</summary>
+    [Hle]
+    int sceAVConfigWriteMasterVol()
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        if (!AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        Firmware.Registry.For(Emu.Options.FsRoot).SetInt("/CONFIG/SOUND", "master_volume", _masterVolume);
+        return 0;
+    }
     // ---- volumes
     /// <summary>The camera shutter sound volume the module keeps (+0x13C; no permission check, plain read).</summary>
     [Hle] int sceAVConfigGetShutterVol() => _shutterVol;
@@ -235,8 +472,25 @@ public sealed partial class VshBridge
         return 0;
     }
 
-    /// <summary>(int seconds): the screen auto-dim time; PS TV only on 3.74 (handheld: 0x803A0109).</summary>
-    [Hle] int sceAVConfigSetAutoDisplayDimming(int seconds) => AvcAllowed ? AVC_ERR_NOT_DOLCE : AVC_ERR_PERM;
+    /// <summary>(int seconds): the screen auto-dim time; PS TV only on 3.74 (handheld: 0x803A0109). On a PS TV the
+    /// time is kept and becomes ScePower's idle timer 1 (kscePowerSetIdleTimer(1, seconds * 10^6)); 0.</summary>
+    [Hle]
+    int sceAVConfigSetAutoDisplayDimming(int seconds)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        if (!AvcDolce)
+        {
+            return AVC_ERR_NOT_DOLCE;
+        }
+
+        _dimming = seconds;
+        Emu.Hle.Modules.OfType<PowerKernel>().FirstOrDefault()?.SetIdleTimer(1, (long)(uint)seconds * 1_000_000);
+        return 0;
+    }
 }
 
 // SceBbmc: the 3G modem (baseband) manager. Its kernel module starts its state only on a unit with a modem; on the

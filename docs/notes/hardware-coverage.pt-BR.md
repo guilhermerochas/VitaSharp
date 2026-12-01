@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.md sha256=b5c0b764569353c25d46f43b40882d24287169e94a24ef119dbd9cd05b8ac459 -->
+<!-- pair: hardware-coverage.md sha256=3ba5dea8e4694c662cac93d48d58ea7109494acc727bb04329c5cb4c5f4f040a -->
 # Cobertura do hardware (SoC e console do PS Vita)
 
 *English: [hardware-coverage.md](hardware-coverage.md).*
@@ -53,7 +53,7 @@ registrado, não é para emular); **ok** coberto.
 | Unidades de imagem VIP | `SceCodecEngineWrapper` ("SceVipDriverPu0/1") carrega o `vipimg.skprx` | não emulado; o trabalho de câmera e JPEG é feito pelas bibliotecas em HLE | ok (nível alto); a confirmar o que elas atendem |
 | Controladores de DMA, DMA de cripto DMAC5 | `dmacmgr.skprx`, `ss_mgr` (DMAC5) | cópias em HLE; AES/DES/HMAC do DMAC5 com chave em memória implementados; slots de chave preenchidos pelo processador seguro recusam | ok; slots de chave (c) |
 | Tela: planos IFTU, cabeças DSI, painel OLED / LCD | `display.skprx`, `lowio` (IFTU, DSI), `oled.skprx`, `lcd.skprx` | o HLE do SceDisplay compõe os planos; cabeça 0 = painel OLED (DDB id 0); o LCD responde "sem painel" (PCH-1000) | ok (PCH-1000) |
-| Transmissor HDMI + CEC (PS TV) | `hdmi.skprx`, cabeça DSI 1, HDMI do `SceAVConfig` | "sem transmissor, sem monitor"; chamadas HDMI do AVConfig `0x803A0109` (não é PS TV) | **(b)**, parte do modelo PS TV |
+| Transmissor HDMI + CEC (PS TV) | `hdmi.skprx`, cabeça DSI 1, HDMI do `SceAVConfig` | portátil: "sem transmissor, sem monitor", chamadas HDMI do AVConfig `0x803A0109` depois da checagem de NULL; modelo PS TV: um monitor que aceita todo modo de vídeo/áudio da tabela, resolução, faixa RGB, escala da saída (planos da cabeça 1), volume master, escurecimento automático | **(b)**: informação do monitor (EDID), barramento CEC |
 | Câmeras (frontal/traseira), MIPI CSI-2, ISP | `SceCamera`, `lowio` (CSI) | webcam do host / imagem fixa / cinza por câmera (`Host/Camera.cs`, `CameraSetup.cs`); registradores do sensor guardados | ok |
 | Tela de toque frontal, touchpad traseiro | `SceTouch` | mouse/toque do host nos dois painéis | ok |
 | Movimento: acelerômetro, giroscópio | `SceMotionDev`, `SceMotion` | giroscópio/acelerômetro do host (controle SDL, sensores do celular) | ok |
@@ -72,7 +72,7 @@ registrado, não é para emular); **ok** coberto.
 | Microfone | `SceAudioin`, `SceCodec` | captura do host (OpenAL Soft no desktop, `AudioRecord` no Android) reamostrada para a taxa da porta no ritmo de grain do guest; silêncio sem dispositivo | feito (era **(b)**) |
 | Controles além do embutido, vibração, light bar | `SceCtrl`, `SceDs3`, `SceHid`, `SceBt` | só a porta 0 (o controle embutido); `sceCtrlSetActuator`/`SetLightBar` ignorados; `sceCtrlIsMultiControllerSupported` = 0 | **(b)**, parte do modelo PS TV |
 | Interrupções, timers, GPIO, I2C, gerador de clock, registradores pervasive | `intrmgr`, `systimer`, `lowio`, `SceClockgen` | modelos em HLE; os timers do sistema geram interrupções em tempo de guest; GPIO/I2C sem dispositivos atrás | ok |
-| Modelo do console (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, hardware info do syscon, `vs0` por modelo | PCH-1000 CEX fixo (`Hle/ConsoleIdentity.cs`) | **(b)** (PS TV; cartão interno do PCH-2000) |
+| Modelo do console (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, hardware info do syscon, `vs0` por modelo | PCH-1000 CEX ou o modelo PS TV (`ConsoleModel`; sub code 0x201, placa 0x70 no hardware info); a linha `model:` da captura F8 | **(b)** (`vs0` e dispositivos do PS TV; cartão interno do PCH-2000) |
 
 ## As lacunas em detalhe
 
@@ -118,8 +118,14 @@ compatibilidade PSP". Impacto: todo título de PSP e PSone, homebrew de PSP, Adr
   quatro controles DS3/DS4 (portas 1-4, vibração pelo `sceCtrlSetActuator`, light bar), o transmissor HDMI e o CEC
   funcionam, o `SceCameraDummy`, o `SceTouchDummy` e o `SceMotionDevDummy` substituem os dispositivos do portátil, e
   as portas USB de host e o adaptador Ethernet USB funcionam.
-- **Hoje:** a unidade é sempre um PCH-1000 (`Hle/ConsoleIdentity.cs`). Só a porta 0, vibração e light bar
-  descartadas, HDMI e USB host respondem "não é PS TV" / "nada conectado".
+- **Hoje:** a opção de modelo (`ConsoleModel`) faz do aparelho um PS TV: sub code 0x201, placa 0x70 no hardware info
+  (KBL, `ksceSysconGetHardwareInfo`, a ponte), portas 1-4 e vibração nos controles do host, e o HDMI como um monitor
+  que aceita todo modo da tabela (`ksceHdmiSetVideoMode`/`SetAudioMode` 0; no SceAVConfig resolução, faixa RGB, escala
+  da saída na cabeça 1, volume master em `/CONFIG/SOUND/master_volume`, escurecimento como o timer de ociosidade 1 do
+  ScePower). No portátil o `sceAVConfigSetDisplayColorSpaceMode` ajusta o espaço de cor do painel (respondia a recusa
+  do PS TV). O contexto da captura F8 diz o modelo e o que muda nele. Falta: o `vs0` do PS TV, os dispositivos do PS
+  TV (câmera/toque/movimento "dummy"), a informação do monitor (EDID) e o barramento CEC, USB host e Ethernet, light
+  bar, os controles no Android.
 - **Impacto:** multijogador local com vários controles (títulos que consultam `sceCtrlIsMultiControllerSupported` e
   leem as portas 1-4; quais títulos, a confirmar), vibração nos controles do host, o software de sistema do próprio
   PS TV e os ajustes dele (resolução HDMI, controles, Ethernet).

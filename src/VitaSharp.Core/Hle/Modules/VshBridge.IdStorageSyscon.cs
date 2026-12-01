@@ -182,7 +182,8 @@ public sealed partial class VshBridge
     [Hle(Default = true)] int _vshSysconCtrlManualChargeMode(int mode) => Vsh ? 0 : VSH_ERR_PERM;
     /// <summary>(uint *status): the USB cable detection: nothing plugged.</summary>
     [Hle(Default = true)] int _vshSysconGetUsbDetStatus(uint status) => VshOut(status, 4, _ => { });
-    [Hle(Default = true)] int _vshSysconGetHardwareInfo(uint info) => VshOut(info, 4, _ => { });
+    /// <summary>(uint *info): the hardware info word (the board kind in bits 16..23; 0x70 on the PS TV model).</summary>
+    [Hle] int _vshSysconGetHardwareInfo(uint info) => VshOut(info, 4, p => GuestMemory.W32(p, ConsoleIdentity.HardwareInfoOf(Emu.Options.Model)));
     /// <summary>(void *info, const SceSize *size): the extended hardware information (0x10 bytes): zeros.</summary>
     [Hle(Default = true)]
     int _vshSysconGetHardwareInfo2(uint info, uint size)
