@@ -110,7 +110,7 @@ public sealed partial class SystemServicesVsh
     /// <summary>ksceSblRngPseudoRandomNumber (0x4F9BFBE5)(void *result, SceSize size): random bytes of the module's
     /// pseudo random generator, any length. 0.</summary>
     [Hle(Nid = 0x4F9BFBE5, Library = "SceSblSsMgrForDriver")]
-    int ksceSblRngPseudoRandomNumber(uint result, uint size)
+    internal int ksceSblRngPseudoRandomNumber(uint result, uint size)
     {
         RandomNumberGenerator.Fill(GuestMemory.Span(result, (int)size));
         return 0;
