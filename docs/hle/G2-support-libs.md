@@ -168,7 +168,7 @@ no caso do Ult, como especificação de fallback.
 (`ux0:app/<id>`) que use `SCE_SYSMODULE_JSON` / `SQLITE` (ex.: amostras do VitaSDK compiladas contra os stubs
 `SceLibJson_stub`/`SceSqlite_stub`) e verificar no log `Loaded module libSceJson (vs0:sys/external/...)`, a
 reescrita dos stubs e a ausência de `Unimplemented HLE function` para NIDs da biblioteca. Criar cenário
-`tests/scenarios/hb_json.txt` quando houver o homebrew.
+`hb_json.txt` quando houver o homebrew.
 
 ---
 

@@ -15,7 +15,7 @@ and runs on hardware, so the firmware accepts `data == NULL`; only the surface p
 be attached later with `sceGxmColorSurfaceSetData`). VitaSharp and Vita3K both refused NULL data.
 
 Fix: `Gxm.sceGxmColorSurfaceInit` checks only `surface`. Unit test `GxmHleTests.ColorSurfaceInitAcceptsNullData`;
-scenario `tests/scenarios/ztd_boot.txt`.
+scenario `ztd_boot.txt`.
 
 ## How far it gets (31/10/2026)
 

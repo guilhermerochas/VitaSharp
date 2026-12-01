@@ -2064,7 +2064,7 @@ recusa, a confirmar). Stream sem EOI mas com ao menos um scan é aceito.
   `malloc(0)` nos jogos); progressivo = todos os coeficientes do frame em 16 bits (`blocos × 128`, alinhado a 256).
   Também usado por `sceJpegArmGetOutputInfo`.
 - **Validação:** teste unitário com JPEGs 4:2:0, 4:2:2, 4:4:4 e gray (gerar com FFmpeg/`System.Drawing` fora do
-  repo) comparando pitches com a tabela; cenário `tests/scenarios` quando um jogo usar.
+  repo) comparando pitches com a tabela; cenário quando um jogo usar.
 
 ### sceJpegDecodeMJpeg
 - [x] **Prioridade:** P2 · **Biblioteca:** SceJpegUser · **NID:** 0x6215B095

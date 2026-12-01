@@ -67,13 +67,13 @@ optimised, so there is no tier-0 copy):
 ```powershell
 $names = (Get-Content <folder>\index.tsv | Select-Object -Skip 1 -First 10 | ForEach-Object { ($_ -split "`t")[0] }) -join ' '
 $env:DOTNET_JitDisasm = $names; $env:DOTNET_JitStdOutFile = "<folder>\disasm.txt"
-VitaSharp.Desktop test tests/scenarios/<name>.txt --data=<test data> --cpu=il
+VitaSharp.Desktop test <scenario file> --data=<test data> --cpu=il
 ```
 
 ```bash
 names="$(tail -n +2 <folder>/index.tsv | head -n 10 | cut -f1 | tr '\n' ' ')"
 DOTNET_JitDisasm="${names}" DOTNET_JitStdOutFile=<folder>/disasm.txt \
-  VitaSharp.Desktop test tests/scenarios/<name>.txt --data=<test data> --cpu=il
+  VitaSharp.Desktop test <scenario file> --data=<test data> --cpu=il
 ```
 
 `DOTNET_JitDisasm="blk_*"` prints every block (large). The block addresses are stable between runs of the same

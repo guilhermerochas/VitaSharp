@@ -97,7 +97,7 @@ Estado novo da classe `Touch`: `SceTouchSamplingState[2] _sampling` (padrão STO
   o Vita3K usa). **Risco:** um jogo que lê o touch sem nunca chamar `SetSamplingState` perderia o touch. Dos jogos
   instalados, todos os que importam SceTouch também importam `SetSamplingState`. Para Uncharted (PCSA00029) a lista de
   imports não foi verificada (a carga dele falha na ferramenta). Confirmar com `VitaSharp.Desktop imports PCSA00029`.
-- **Validação:** `tests/scenarios/gow_menu.txt`, `kz_gameplay.txt`, `dd_boot.txt` e `f1_menu.txt` sem regressão
+- **Validação:** `gow_menu.txt`, `kz_gameplay.txt`, `dd_boot.txt` e `f1_menu.txt` sem regressão
   (taps continuam funcionando). Log Debug da chamada mostra `state=1` no boot desses jogos.
 
 ### sceTouchGetSamplingState
@@ -282,7 +282,7 @@ Códigos de erro de `psp2/motion.h`: NOT_SAMPLING `0x80360206`, ALREADY_SAMPLING
   `ts = now - (numRecords-1-i)*16667`; `W32(p+0x24, (uint)ts)`; `W32(p+0x28, _counter - (numRecords-1-i))`;
   `W64(p+0x30, ts)`. Depois, `_counter++`.
 - **Implementado:** `NOT_SAMPLING` **não** é exigido (permissivo como `sceMotionGetState`, ver o risco na família STUB); registros do mais antigo ao mais novo, intervalo de 16 667 µs.
-- **Validação:** `VitaSharp.Desktop imports PCSA00552` deixa de listar a função. Criar `tests/scenarios/inv_boot.txt`
+- **Validação:** `VitaSharp.Desktop imports PCSA00552` deixa de listar a função. Criar `inv_boot.txt`
   (`title=PCSA00552`, `data=%APPDATA%\VitaSharp`, `args=--seconds=90 --dump-every=60`) e conferir
   que o modo AR não trava na leitura de sensores.
 

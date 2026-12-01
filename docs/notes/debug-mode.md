@@ -543,7 +543,7 @@ relative to it.
 Test switch: `VITASHARP_DEBUG_INJECT=<kind>@<present>[:<count>]` (kind = green, blue, magenta, black, white; count
 default 4) paints the replay copies of those presents (green/blue/magenta over the top half, black/white over the
 whole frame) before they are measured (`[anomaly] test injection (green) into present #N`), so both the detector and
-the saved `replay/` see it; the rendered frame is untouched. `tests/scenarios/kz_replay.txt` with
+the saved `replay/` see it; the rendered frame is untouched. `kz_replay.txt` with
 `VITASHARP_DEBUG_INJECT=green@3000:2` checks a 2-frame burst end to end (auto capture with the green frames in
 `replay/`) and the `--diag-at` path. The rules themselves are unit-tested (`FrameAnomalyDetectorTests`).
 

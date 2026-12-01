@@ -43,8 +43,7 @@ build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <out>         # the test game h
 build/testgame-compare.ps1 <results.txt> <recording>          # a test game run against a real PS Vita's results (also .sh; -Record)
 ```
 
-The command line also has `install`, `install-firmware`, `boot-shell`, `test <scenario>` (automatic scenarios in
-[`tests/scenarios`](../tests/scenarios)), `replay-gpu`, `rerun`, `verify`, `imports`, `update` and more:
+The command line also has `install`, `install-firmware`, `boot-shell`, `test <scenario>` (automatic scenarios), `replay-gpu`, `rerun`, `verify`, `imports`, `update` and more:
 `VitaSharp.Desktop --help`. Ready packages (zip, installer, tar.gz, AppImage, .app, .dmg; ReadyToRun or Native AOT):
 `build/publish.ps1` / `build/publish.sh`.
 

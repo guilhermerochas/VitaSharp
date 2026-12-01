@@ -117,7 +117,7 @@ Regras por função (aplicam-se a toda família salvo indicação):
 1. **Mínima ("FINISHED com resultado cancelado")**: `Init` valida e já deixa `status = FINISHED` com
    `result = USER_CANCELED` (ou o resultado padrão descrito por família). É o que o VitaSharp já faz para MsgDialog,
    NetCheck e TrophySetup. Funciona para diálogos de serviços online (o console emulado está offline e deslogado da
-   PSN) e é o fallback do modo headless (`--headless`, cenários `tests/scenarios`).
+   PSN) e é o fallback do modo headless (`--headless`, cenários).
    Atenção: alguns jogos só esperam ver `RUNNING` pelo menos uma vez antes de `FINISHED`; se um jogo travar em loop,
    devolver `RUNNING` na primeira chamada de `GetStatus` após `Init` e `FINISHED` a partir da segunda (contador no
    estado global) — comportamento seguro em ambos os casos.
@@ -301,7 +301,7 @@ Erros próprios (`SceImeDialogErrorCode`): `PARAM` 0x80102001, `INTERNAL` 0x8010
   caixas de texto do libpaf conversam com o `ime_plugin` do shell por IPC (nenhum módulo do firmware importa SceIme);
   digitar no shell real usa o teclado na tela do próprio firmware.
 - **Validação:** Sakatsuku: cenário `st_*` até a tela de nome do clube (adicionar `--trace-hle-only=sceImeDialog`);
-  conferir que o nome aparece na UI do jogo. Invizimals: criar `tests/scenarios/inv_ime.txt` até a criação de perfil.
+  conferir que o nome aparece na UI do jogo. Invizimals: criar `inv_ime.txt` até a criação de perfil.
   `VitaSharp.Desktop imports PCSA00552` / `PCSG00198` não devem mais listar `sceImeDialog*`.
 
 ### sceImeDialogGetStatus
@@ -562,7 +562,7 @@ apenas `+0x00 = USER_CANCELED` e, se existir contador de selecionados em `+0x04`
   a confirmar; preferir 0 + cancelado, que é o caminho que todo jogo trata.)
 - **Estruturas:** a confirmar (ver acima).
 - **Implementação no VitaSharp:** `CommonDialog`, tipo `NpFriendList`.
-- **Validação:** Invizimals: criar `tests/scenarios/inv_friends.txt` acionando o menu de amigos/convite; o jogo deve
+- **Validação:** Invizimals: criar `inv_friends.txt` acionando o menu de amigos/convite; o jogo deve
   voltar ao menu. `imports PCSA00552` sem `sceNpFriendListDialog*`.
 
 ### sceNpFriendListDialogGetStatus
@@ -909,7 +909,7 @@ documentação do SDK); só são necessários se o VitaSharp algum dia injetar e
 - **Implementação no VitaSharp:** `AppUtil`, uma linha como os outros `Parse*`
   (`=> eventParam == 0 ? 0x80100600 : 0x80100620`). Declarar só `uint eventParam, uint out` (o binder ignora argumentos
   extras).
-- **Validação:** `imports PCSA00552` sem a função; boot do Invizimals até o menu (criar `tests/scenarios/inv_boot.txt`)
+- **Validação:** `imports PCSA00552` sem a função; boot do Invizimals até o menu (criar `inv_boot.txt`)
   sem regressão.
 
 ### sceAppUtilStoreBrowse

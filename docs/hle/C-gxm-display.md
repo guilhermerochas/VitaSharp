@@ -104,7 +104,7 @@ confirmar). Opcional, só quando houver um modo de trace no renderer: submeter u
 - **Implementação no VitaSharp:** `[Hle] int sceGxmPushUserMarker(uint ctx, string tag)` em `Gxm`; ver família acima.
   Usar `uint tag` em vez de `string` se houver risco de tag nula (o binder de `string` com ponteiro 0 deve ser
   verificado em `HleFramework.cs`).
-- **Validação:** `VitaSharp.Desktop imports PCSA00126` sem o nome na lista de faltantes; `test tests/scenarios/gow_boot.txt`
+- **Validação:** `VitaSharp.Desktop imports PCSA00126` sem o nome na lista de faltantes; `test gow_boot.txt`
   e `gow_game.txt` sem `Unimplemented HLE function` e sem regressão nos frames.
 
 ### sceGxmPopUserMarker
@@ -127,7 +127,7 @@ confirmar). Opcional, só quando houver um modo de trace no renderer: submeter u
 - **Estruturas:** nenhuma.
 - **Implementação no VitaSharp:** `[Hle] int sceGxmSetWarningEnabled(uint warning, uint enable) => 0;` junto de
   `sceGxmSetValidationEnable` (Gxm.cs:144).
-- **Validação:** `imports PCSG00198`; `test tests/scenarios/st_boot.txt` sem o aviso de função não implementada.
+- **Validação:** `imports PCSG00198`; `test st_boot.txt` sem o aviso de função não implementada.
 
 ### sceGxmSetWBufferEnable
 - [x] **Prioridade:** P0 (Sakatsuku 2013, PCSG00198) · **Biblioteca:** SceGxm · **NID:** 0xEED86975
@@ -251,7 +251,7 @@ biblioteca no sistema (o jogo controla se o usuário pode tirar screenshot e com
      `CurrentFrame`). No renderer: `FindRenderTargetByAddress` + o mesmo caminho de readback de `RecordReadback`
      (VulkanRenderer.cs:608) e `Png.Write` (TextureDecoder.cs:285) para `<data>/screenshots/<TITLEID>_<n>.png`.
      Compor o overlay é opcional.
-- **Validação:** `imports PCSA00552`; criar `tests/scenarios/iz_boot.txt` (title=PCSA00552) e chegar ao ponto da
+- **Validação:** `imports PCSA00552`; criar `iz_boot.txt` (title=PCSA00552) e chegar ao ponto da
   captura; conferir o log dos argumentos.
 
 ---

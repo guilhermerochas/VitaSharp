@@ -443,7 +443,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Fluxo de cada correção: (1) teste unitário que vira teste de regressão; (2) a correção confirmada uma vez no jogo do
   relato; (3) o mesmo cenário reproduzido como um caso do `VitaSharp.TestGame`.
 - [x] (15/11/2026, pelo usuário: já é feito continuamente — regras.md, todo fix traz um teste que falha sem ele) [P3][G] **Cada cenário hoje verificado rodando um jogo vira um teste sintético** que simula o mesmo cenário sem o jogo:
-  os 67 roteiros de `tests/scenarios` (cerca de 44 jogos) e as verificações dos relatórios dos agentes, agrupados pelo
+  os 67 roteiros (cerca de 44 jogos) e as verificações dos relatórios dos agentes, agrupados pelo
   que verificam:
   - boot até o gameplay: ordem de carga de módulos, imports, inicialização do HLE que o jogo usa;
   - travas e impasses: os protocolos de sincronização de cada trava já vista (End Frame do Metal Gear, waits do
@@ -1153,7 +1153,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (`KZV_Campaign_Intro.mp4`): "INCOMING TRANSMISSION", a leitura de digital esperando o toque e, depois do toque, o
   briefing com o sistema Vekta e os vídeos. O áudio do briefing não está no mp4 (só vídeo; vem dos .at9 do jogo).
   Teste: `MediaMiscHleTests.AvPlayerIsActiveFromInitUntilStopped` (falha sem a correção: 0 em vez de 1). Falta: os
-  cenários `tests/scenarios/kz*.txt` (as entradas até a dificuldade vão 600 quadros depois, com um botão na tela de
+  cenários `kz*.txt` (as entradas até a dificuldade vão 600 quadros depois, com um botão na tela de
   título, f750, e o toque na digital ~f3450; o briefing de ~4 min não pula com START, então os comandos de gameplay
   precisam do quadro em que a fase abre, a medir)
 - [x] Rodada 21 de desempenho (perf/desktop-21, 10/11/2026): **cópias de uniforms do worker da GPU**. Medido com a
@@ -2792,7 +2792,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   esperados. Primeiro caso: Música → Artistas mostra erro (log do usuário 18:55, `AVCH ... SQL Failed: DROP TRIGGER`,
   `IO: unmapped path ''`). Entregar checklist por app em `docs/notes/system-apps.md` e roteiros (.ps1/.sh) para rodar de
   novo como teste de regressão (branch fix/system-apps-4)
-  Estado (05/11/2026, fix/user-bugs-6): runner `build/sysapps-sweep.ps1/.sh` + `tests/nav/sysapps/{settings,music}.nav`;
+  Estado (05/11/2026, fix/user-bugs-6): `sysapps/{settings,music}.nav`;
   checklist em docs/notes/system-apps.md. Validados: configuração inicial, Configurações (todas as páginas menos
   Sistema/Formatar/Economia de energia e a segunda abertura: o roteiro precisa de ajuste), Música
   (Artistas/Álbuns/Conectar; o `SQL Failed: DROP TRIGGER` sai em todo início antes de qualquer banco ser aberto e não
@@ -2803,7 +2803,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   + câmera, Email, Calendário, Gerenciador de conteúdo, near, PS3 Remote Play). Câmera: o 3.74 não tem `vs0:app/NPXS10007`
   (nem no Vita3K); a câmera é o modo do app Fotos (NPXS10004, `photocam_plugin.rco`); a webcam do PC funciona
   (`camera-test 0`: Integrated Camera 640x480). Texto cortado no boot direto: não testado nesta rodada
-  Rodada fix/system-apps-5 (05/11/2026): roteiros para todos os apps que faltavam (`tests/nav/sysapps/*.nav`, um
+  Rodada fix/system-apps-5 (05/11/2026): roteiros para todos os apps que faltavam (`sysapps/*.nav`, um
   gerador só) e checklist em docs/notes/system-apps.md; 0 crash. Corrigidos: Amigos (ac4507b, safe memory), miniatura
   preta no LiveArea (44180e7), fechar pelo LiveArea levava 10 s (03cbb63). Validados: Mensagens, Party, PS4 Link,
   Controle dos pais, Vídeos, Fotos (câmera com `--camera=0` mostra a webcam), Email, Gerenciador de conteúdo, PS3 Remote
@@ -7422,7 +7422,7 @@ on-existing PPS 0 e nenhum quadro). Ainda aberto: depois da carga no meio do fil
 - [x] 99Vidas (PCSE00914): gravação do usuário no boot sem nenhum quadro (06/11/2026, release 99396f5,
   `captures\PCSE00914_20261106_221719_tudo`; AsyncReadManager do Unity rodando, quadro 0). A main tem o 1dfb147
   (sceNpManagerGetCachedParam, com o qual o jogo chega à abertura aqui): conferir com o build novo antes de investigar
-  Conferido (07/11/2026, agente C, main 176f5d6): 	ests/scenarios/99vidas_boot.txt chega ao tutorial com as lutas a
+  Conferido (07/11/2026, agente C, main 176f5d6): 99vidas_boot.txt chega ao tutorial com as lutas a
   60 fps (quadro 3988, bugsC3_data/tests/99vidas_boot/sheet_3.png): o boot sem quadros era do release antigo
   Confirmado pelo usuário (08/11/2026)
 - [x] Mudar o mapeamento de controle não vale com o jogo aberto (relato do usuário, 06/11/2026): o novo mapeamento só
@@ -8027,7 +8027,7 @@ on-existing PPS 0 e nenhum quadro). Ainda aberto: depois da carga no meio do fil
   Comparar com `VITASHARP_AT9_ERROR_SILENCE=0`, e tratar o silêncio só nas vozes que terminam (narração) ou suavizar
   as emendas do loop.
   Achados (05/11/2026, fix/bugs-audio-2, sem causa no emulador; o log citado não existe, a sessão é o `logs\last.log`):
-  três partidas de 10 min (`tests/nav/fifa13_match.nav`, `VITASHARP_NGS_TRACE=1` + `--audio-dump`), duas com o padrão
+  três partidas de 10 min (`fifa13_match.nav`, `VITASHARP_NGS_TRACE=1` + `--audio-dump`), duas com o padrão
   e uma com `VITASHARP_AT9_ERROR_SILENCE=0`. As vozes de torcida (anéis ATRAC9 de 6720 bytes, superframes de 40 bytes
   = 1 quadro de 256 amostras, mono) não têm buraco nem degrau: o fim de cada clipe já chega em silêncio antes dos 3-7
   superframes zerados (16-37 ms) e do kill+play do próximo clipe (0 quedas de >30 dB em 2,5 ms nos WAVs das vozes nem
@@ -8586,7 +8586,7 @@ on-existing PPS 0 e nenhum quadro). Ainda aberto: depois da carga no meio do fil
   esperando shader (80 ms) só na 1ª vez. Não passou do diálogo: a versão japonesa confirma com Círculo e o "はい" fica
   acima de "戻る" (selecionado); o Start do roteiro chega cedo ou tarde conforme o boot (roteiros `bugsC10_scn/akiba*.txt`;
   usar `--nav` esperando a tela). Falta o jogo em si
-  Agente C dia 12 (06/11/2026, fix/bugs-games-11): roteiro `tests/nav/akibas_beat_start.nav` (com
+  Agente C dia 12 (06/11/2026, fix/bugs-games-11): roteiro `akibas_beat_start.nav` (com
   `VITASHARP_DISPLAY_IMMEDIATE_PACE=1`; o `--nav` ganhou `lstick`/`rstick`): título, New Game, "はい", o filme de evento
   pulado (Start, "はい") e o primeiro calabouço: andar, virar, câmera, os ataques, o encontro com o primeiro inimigo
   ("Encounter"), a batalha com a 1ª caixa de tutorial e o passo "aproxime-se e afaste-se" (analógico à esquerda e à
@@ -8822,7 +8822,7 @@ on-existing PPS 0 e nenhum quadro). Ainda aberto: depois da carga no meio do fil
   russo do Call of Duty não é defeito (04/11/2026): o PCSB00232 instalado é a edição `DECLASSIFIEDEU02` (russo e
   polonês; o `TITLE` padrão do param.sfo é "(рус)" e só há "(Polski)" como alternativa); o jogo lê o idioma 1 (inglês)
   pelo `sceAppUtilSystemParamGetInt` e, sem inglês nessa edição, fica no russo, como faria no Vita
-  Revalidado (10/11/2026, agente B, fix/bugs-b-3 sobre a main 2cfe1ec, headless, cenários de `tests/scenarios` com uma
+  Revalidado (10/11/2026, agente B, fix/bugs-b-3 sobre a main 2cfe1ec, headless, cenários com uma
   raiz de dados sem saves; folhas em `<scratchpad>\bB2\runs\rv_*\frames`; fps das janelas de 5 s do log):
   - Zero Time Dilemma: menu do título 57-60 fps (era 47-57) e 60 até a abertura, 30 nas cenas (a taxa do jogo): ok.
   - Call of Duty: logos e título a 30 fps estáveis; o russo continua sendo da edição (não é defeito): ok.
