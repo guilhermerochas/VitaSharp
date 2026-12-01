@@ -2333,7 +2333,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   0x114; TrustZone, ver a regra do processador de segurança).
   Falta: kscePervasiveDsiSetPixelClock, NID_243D0E78 e NID_7E813FC5 (tabela de 20 pixel clocks do módulo e o estado
   por porta DSI) e NID_E9D95643 (troca do clock base pelo caminho de transição da tabela do módulo).
-- [ ] [P2][G] Kernel de software ainda em resposta padrão (FW 3.74, do lote kernN): feitos SceZlibForDriver
+- [ ] [P2][G] Kernel de software ainda em resposta padrão (FW 3.74, do lote kernN). Contagem (01/12/2026): faltam
+  30 funções em resposta padrão (SceCoredumpForDriver 3, SceCodecEngineWrapperForDriver 27); feitos SceZlibForDriver
   deflatePrime (encoder deflate próprio em nível de bit), ScePervasiveForDriver (palavras de identificação), ScePower
   SoftReset/0x3951AF53 e SceSyscon SetPowerMode e entradas (reboot do sistema emulado: SystemPower.Rebooted, o host
   boota de novo), SceIofilemgrForDriver vfsRmdev e NID_A39A9CA7 (vnodes de dispositivo de bloco dos mounts tipo 3 em
@@ -2363,17 +2364,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `AppMgr.GxmDebugging`, que o 324DD34E agora também passa; num retail 0x80020012). 1B6C2FED feito em 25/11/2026
   (feat/kern9, em "Corrigido, falta o usuário testar": o pedido de lançamento por title id ao shell com a flag
   0x20000 e o callback do módulo, que a segunda etapa notifica com o pid; a espera no semáforo com callbacks; junto,
-  o 99AA37C1, que só validava o nome, agora lança e recusa quem não é o processo do kernel). Falta um, [G]:
-  1574E1A4 (0x810232ec): feitas a checagem de permissão por id (0x6A/0x6B PSM ou sistema, 0xCD 456DA7AC, 600
-  4DB7F512, 0x6E-0x70/0x12E-0x130/500-505/900/901 pelo authority ID do chamador), 0x80800001 para os ids que não
-  montam, e o caminho do overlay (ksceFiosKernelOverlayResolveSync) nas pastas do id (900: ux0:/app/, ux0:/patch/,
-  gro0:/app/, grw0:/patch/; 901: ux0:/user/NN/savedata/, grw0:/savedata/, ux0:/data/savedata; senão 0x8080000C).
-  Falta a montagem em si: normaliza o caminho (FUN_81015a44, 0x124 bytes; o mesmo caminho já montado 0x80800003),
-  registro de 0x1D0 bytes numa lista do módulo, ponto de montagem "<prefixo do 0x81044c7c>" + 12 hex aleatórios
-  (SceSblSsMgrForDriver 4F9BFBE5) + "0:", 16 vagas de authority ID (a primeira livre recebe 0x2F00000000000001;
-  cheias 0x8080001E), kscePfsMount modo 10 (900) ou 9/7 (901, com a chave de FUN_81016ed4 e a keystone:
-  ksceSblPostSsMgrVerifyKeystone/WithPasscode com o passcode do 3º argumento), FUN_81016698 e FUN_8101807c, e
-  kscePfsApprove para 0x2800000000000001 e 0x2800000000007001; hoje devolve 0x80800007 (default);
+  o 99AA37C1, que só validava o nome, agora lança e recusa quem não é o processo do kernel). 1574E1A4 feito
+  (01/12/2026, feat/kernsw, em "Corrigido, falta o usuário testar": a montagem PFS por id 900/901 com o ponto "PD"+10 hex+"d", sealedkey, keystone, passcode e aprovação; falta só a checagem de conta do param.sfo
+  do save (0x81017c74), que só é alcançada quando o processador seguro decifrar sealedkey/keystone);
   SceCodecEngineWrapperForDriver 27 (3 feitos em 25/11/2026, feat/kern9: as operações da instância que rodam no
   próprio módulo, 8CD35820 memória do decodificador, 9EB3D63E fim de stream e 16506603 callbacks de notificação; o
   resto precisa do motor de codec: a abertura do decodificador, 2B74706E, e as decodificações são RPCs ao firmware
@@ -3609,6 +3602,15 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P2][G] **SceAppMgrForDriver NID_1574E1A4: montagem PFS por id (900 aplicativo, 901 save)**
+  (feat/kernsw): como o SceAppMgr 3.74 (0x810232ec): caminho normalizado (0x81015a44, ".." recusado; o mesmo caminho
+  já montado 0x80800003), ponto "PD" + 10 hex do número aleatório do processador seguro + "d", kscePfsMount com o
+  authority ID 0x2F00000000000001 (900 modo 10 sem chave; 901 com a chave do sce_sys/sealedkey em modo 9 e, conforme
+  o keystone, de novo em modo 7), saída "<ponto>0:", leitura do sce_sys/keystone pela overlay, passcode fora de
+  host0:/ux0:data, aprovação para 0x2800000000000001 e 0x2800000000007001; falha desmonta e limpa a saída. Testes:
+  `AppMgrKernelTests.TheMountByIdMountsThroughPfsAndTheSealedKey` e `TheMountByIdNormalizesItsPath`. O que testar:
+  nada visível hoje (num Vita retail o pfsmgr recusa o modo 10 e o processador seguro não é emulado); conferir que
+  o shell e os apps do sistema abrem como antes.
 - (01/12/2026, falta testar) [P3][G] **Chip syscon: RTC e alarme no próprio chip, e o estado do chip no F8**
   (feat/syscon, `KernelSysconChipTests`). Como o FW 3.74 faz (rtc.skprx e syscon.skprx decompilados, só estudo): o
   SceRtc lê o contador do chip pelo comando 0x11 (meio segundo por unidade: a leitura vezes 500000 us), zera-o pelo

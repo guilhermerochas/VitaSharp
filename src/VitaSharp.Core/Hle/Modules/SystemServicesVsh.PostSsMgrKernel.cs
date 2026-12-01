@@ -80,7 +80,7 @@ public sealed partial class SystemServicesVsh
     /// <summary>ksceSblPostSsMgrDecryptSealedkey (const SceSblPostSsMgrSealedkey *sealed, void *key 0x10): NULL
     /// 0x800F0016, a bad magic 0x800F0024, an unknown version 0x800F0037.</summary>
     [Hle("ksceSblPostSsMgrDecryptSealedkey", Nid = 0x33275F95, Library = "SceSblPostSsMgrForDriver", Default = true)]
-    int ksceSblPostSsMgrDecryptSealedkey(uint sealedKey, uint key)
+    internal int ksceSblPostSsMgrDecryptSealedkey(uint sealedKey, uint key)
     {
         if (sealedKey == 0 || key == 0)
         {
@@ -114,7 +114,7 @@ public sealed partial class SystemServicesVsh
     /// <summary>ksceSblPostSsMgrVerifyKeystone (const SceSblPostSsMgrKeystone *keystone, int type): NULL 0x800F0016,
     /// a keystone of another type (+0xA) 0x800F0002.</summary>
     [Hle("ksceSblPostSsMgrVerifyKeystone", Nid = 0xDDA6FA6D, Library = "SceSblPostSsMgrForDriver", Default = true)]
-    int ksceSblPostSsMgrVerifyKeystone(uint keystone, uint type)
+    internal int ksceSblPostSsMgrVerifyKeystone(uint keystone, uint type)
     {
         if (keystone == 0)
         {
@@ -127,7 +127,7 @@ public sealed partial class SystemServicesVsh
     /// <summary>ksceSblPostSsMgrVerifyKeystoneWithPasscode (const SceSblPostSsMgrKeystone *keystone, const char
     /// *passcode): NULL 0x800F0016.</summary>
     [Hle("ksceSblPostSsMgrVerifyKeystoneWithPasscode", Nid = 0xF86F1452, Library = "SceSblPostSsMgrForDriver", Default = true)]
-    int ksceSblPostSsMgrVerifyKeystoneWithPasscode(uint keystone, uint passcode) =>
+    internal int ksceSblPostSsMgrVerifyKeystoneWithPasscode(uint keystone, uint passcode) =>
         keystone == 0 || passcode == 0 ? POSTSS_ERR_INVALID : KERNEL_ERR_UNSUP;
 
     /// <summary>ksceSblPostSsMgrGenerateAppKey (const SceSblPostSsMgrAppKeyParam *param (+0 0x10 or 0x20), void
@@ -266,7 +266,7 @@ public sealed partial class SystemServicesVsh
     [Hle("ksceSblUtMgrHasFlag7", Nid = 0xC93C0A0D, Library = "SceSblPostSsMgrForDriver", ReturnsValue = true, Default = true)]
     [Hle("ksceSblUtMgrHasFlag8", Nid = 0x9B49C249, Library = "SceSblPostSsMgrForDriver", ReturnsValue = true, Default = true)]
     [Hle("ksceSblUtMgrHasFlag9", Nid = 0x1923D80D, Library = "SceSblPostSsMgrForDriver", ReturnsValue = true, Default = true)]
-    int ksceSblUtMgrHasFlag() => 0;
+    internal int ksceSblUtMgrHasFlag() => 0;
 
     /// <summary>ksceSblUtMgrIsAllowComTest (pid): the communication test flag and the utoken's program: none.</summary>
     [Hle("ksceSblUtMgrIsAllowComTest", Nid = 0x128FB35A, Library = "SceSblPostSsMgrForDriver", ReturnsValue = true, Default = true)]
