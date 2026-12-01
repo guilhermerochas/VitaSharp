@@ -69,6 +69,16 @@ public enum GpuFeature : long
     /// from shader libraries compiled once per module instead of compiled whole, and the optimised pipeline replaces it
     /// from a background thread (VulkanRenderer.PipelineLibrary.cs; DXVK requires the same property).</summary>
     GraphicsPipelineLibrary = 1L << 25,
+    /// <summary>VK_EXT_fragment_shader_interlock fragmentShaderPixelInterlock: a draw that reads the colour of its own
+    /// pixel (GXM programmable blending) can order overlapping fragments of the same draw without
+    /// <see cref="RasterizationOrderColor"/>, with the colour as a storage image (Vita3K's high-accuracy path).</summary>
+    FragmentShaderPixelInterlock = 1L << 26,
+    /// <summary>VK_EXT_fragment_shader_interlock fragmentShaderSampleInterlock: the same, per sample (MSAA scenes).</summary>
+    FragmentShaderSampleInterlock = 1L << 27,
+    /// <summary>shaderStorageImageMultisample: a multisampled colour surface can be a storage image (interlock path with MSAA).</summary>
+    ShaderStorageImageMultisample = 1L << 28,
+    /// <summary>fragmentStoresAndAtomics: fragment shaders may write storage images (needed by the interlock path).</summary>
+    FragmentStoresAndAtomics = 1L << 29,
 }
 
 /// <summary>Driver workarounds and tile-based-GPU behaviour. Each one is selected by <see cref="GpuQuirkTable"/>.</summary>
@@ -160,6 +170,17 @@ public sealed record GpuDeviceInfo
     public GpuLimits Limits { get; init; } = new();
     /// <summary>All device-local heaps are also host-visible / there is a single heap (phones, integrated GPUs).</summary>
     public bool UnifiedMemory { get; init; }
+}
+
+/// <summary>How a draw that reads its own pixel's colour is ordered against overlapping fragments of the same draw.</summary>
+public enum ColourReadPath
+{
+    /// <summary>No ordering: overlapping fragments of one draw may read the colour before the earlier one wrote it.</summary>
+    Undefined,
+    /// <summary>VK_EXT/ARM_rasterization_order_attachment_access: input-attachment reads are in primitive order.</summary>
+    RasterizationOrder,
+    /// <summary>VK_EXT_fragment_shader_interlock: the colour is a storage image read and written in a critical section.</summary>
+    Interlock,
 }
 
 /// <summary>Emulated device classes for testing the mobile paths on a desktop GPU (--gpu-profile / VITASHARP_GPU_PROFILE).</summary>
@@ -260,6 +281,7 @@ public sealed class GpuCapabilities
         GpuFeature[] all = Enum.GetValues<GpuFeature>().Where(f => f != GpuFeature.None).ToArray();
         sb.AppendLine($"GPU features: {string.Join(" ", all.Where(Has).Select(f => f.ToString()))}");
         sb.AppendLine($"GPU missing: {string.Join(" ", all.Where(f => !Has(f)).Select(f => f.ToString() + ((Masked & f) != 0 ? "(profile)" : "")))}");
+        sb.AppendLine(ColourReadPathLine());
         GpuLimits gpuLimits = Limits;
         sb.AppendLine($"GPU limits: pushConstants {gpuLimits.MaxPushConstantsSize}, sets {gpuLimits.MaxBoundDescriptorSets}, per-stage samplers {gpuLimits.MaxPerStageDescriptorSamplers}/sampled images {gpuLimits.MaxPerStageDescriptorSampledImages}/storage buffers {gpuLimits.MaxPerStageDescriptorStorageBuffers}/input attachments {gpuLimits.MaxPerStageDescriptorInputAttachments}/resources {gpuLimits.MaxPerStageResources}, set samplers {gpuLimits.MaxDescriptorSetSamplers}, framebuffer samples {SampleCounts(gpuLimits.FramebufferSampleCounts)}, max 2D {gpuLimits.MaxImageDimension2D}");
         sb.Append($"GPU quirks: {(Quirks == GpuQuirk.None ? "none" : string.Join(" ", Enum.GetValues<GpuQuirk>().Where(q => q != GpuQuirk.None && Has(q))))}");
@@ -274,6 +296,36 @@ public sealed class GpuCapabilities
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>How a draw that reads the colour of its own pixel (GXM programmable blending: input attachment /
+    /// framebuffer fetch) is ordered against overlapping fragments of the same draw.</summary>
+    public ColourReadPath ColourReadPath => Has(GpuFeature.RasterizationOrderColor) ? ColourReadPath.RasterizationOrder : ColourReadPath.Undefined;
+
+    /// <summary>The startup log / F8 line for <see cref="ColourReadPath"/>: the path in use and, when it is undefined,
+    /// the features missing for an ordered path and whether the interlock path could run on this device.</summary>
+    public string ColourReadPathLine()
+    {
+        if (ColourReadPath == ColourReadPath.RasterizationOrder)
+        {
+            return "GPU colour read in the draw: rasterization-order (overlapping fragments of a draw read the colour in order)";
+        }
+
+        const GpuFeature InterlockNeeds = GpuFeature.FragmentShaderPixelInterlock | GpuFeature.FragmentStoresAndAtomics;
+        const GpuFeature InterlockMsaaNeeds = GpuFeature.FragmentShaderSampleInterlock | GpuFeature.ShaderStorageImageMultisample | GpuFeature.FragmentStoresAndAtomics;
+        var missing = new List<string>();
+        foreach (GpuFeature gpuFeature in new[] { GpuFeature.RasterizationOrderColor, GpuFeature.FragmentShaderPixelInterlock, GpuFeature.FragmentShaderSampleInterlock, GpuFeature.ShaderStorageImageMultisample, GpuFeature.FragmentStoresAndAtomics })
+        {
+            if (!Has(gpuFeature))
+            {
+                missing.Add(gpuFeature.ToString() + ((Masked & gpuFeature) != 0 ? "(profile)" : ""));
+            }
+        }
+
+        string interlock = Has(InterlockNeeds)
+            ? $"interlock possible ({(Has(InterlockMsaaNeeds) ? "1x and MSAA" : "1x only")}), not implemented yet"
+            : "interlock not possible";
+        return $"GPU colour read in the draw: undefined (overlapping fragments of a draw may read a stale colour); {interlock}; missing: {string.Join(" ", missing)}";
     }
 
     private static string SampleCounts(uint bits)
@@ -422,13 +474,14 @@ public static class GpuQuirkTable
         // shaderStorageImageWriteWithoutFormat, no memory budget, sample-rate shading treated as unusable
         GpuProfile.Adreno => GpuFeature.TextureCompressionBC | GpuFeature.ShaderStorageImageWriteWithoutFormat | GpuFeature.SampleRateShading
                              | GpuFeature.MemoryBudget | GpuFeature.FillModeNonSolid | GpuFeature.LogicOp | GpuFeature.Storage16Bit | GpuFeature.WideLines
-                             | GpuFeature.PushDescriptor | GpuFeature.CustomBorderColor | GpuFeature.GraphicsPipelineLibrary,
+                             | GpuFeature.PushDescriptor | GpuFeature.CustomBorderColor | GpuFeature.GraphicsPipelineLibrary
+                             | GpuFeature.FragmentShaderPixelInterlock | GpuFeature.FragmentShaderSampleInterlock,
         GpuProfile.AdrenoVulkan11 => ProfileMask(GpuProfile.Adreno) | GpuFeature.DynamicRendering | GpuFeature.ExtendedDynamicState,
         // Mali-G57 MC2 (Valhall) on the r54 proprietary driver, as measured on a Redmi Note 14 (Android 16): no BCn, no
         // non-solid fill, no memory budget and no shaderClipDistance (the far plane is clipped by a fragment discard,
         // GpuQuirk.FarPlaneDiscard); it has depth clamp, sample-rate shading, geometry shaders, logic op and wide lines
         GpuProfile.Mali => GpuFeature.TextureCompressionBC | GpuFeature.FillModeNonSolid | GpuFeature.MemoryBudget | GpuFeature.ShaderClipDistance
-                           | GpuFeature.GraphicsPipelineLibrary,
+                           | GpuFeature.GraphicsPipelineLibrary | GpuFeature.FragmentShaderPixelInterlock | GpuFeature.FragmentShaderSampleInterlock,
         _ => GpuFeature.None,
     };
 
