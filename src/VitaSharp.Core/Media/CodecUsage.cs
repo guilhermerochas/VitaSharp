@@ -20,7 +20,7 @@ public static class CodecUsage
         public long Uses;
     }
 
-    static readonly ConcurrentDictionary<string, Entry> s_entries = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, Entry> s_entries = new(StringComparer.Ordinal);
 
     /// <summary>The prefix of a codec's line in a recording's context.txt.</summary>
     public const string ContextPrefix = "codec: ";
@@ -123,7 +123,7 @@ public static class CodecUsage
         return lines;
     }
 
-    static List<string[]> Rows(IEnumerable<string> context)
+    private static List<string[]> Rows(IEnumerable<string> context)
     {
         List<string[]> rows = new();
         foreach (string line in context)
