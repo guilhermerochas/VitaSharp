@@ -3459,6 +3459,15 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P2][G] **F8: "Transfers into surfaces"** (feat/f8transfers). O report.txt lista os
+  sceGxmTransferCopy/Fill/Downscale que escrevem na memória de uma superfície de cor, profundidade ou stencil de uma
+  cena: origem, destino, WxH, formato, qual superfície e o tamanho da cena, vezes e quadros, e o que a cena seguinte
+  fez (FORCE_LOAD = lê o que o transfer escreveu; sem FORCE_LOAD = descarta; cor = desenhada por cima). Vem das linhas
+  `surface-transfer:` do context.txt, então vale também sem GPU dump; o log diz cada linha nova uma vez
+  (`[gxm] transfer into a scene surface`). Tabelas fixas, sem alocação por quadro (`Gpu/SurfaceTransfers.cs`).
+  **O que testar:** F8 no Assassin's Creed III Liberation em gameplay: o report.txt deve ter a seção "Transfers into
+  surfaces" com a cópia 704x576 sobre a profundidade e "FORCE_LOAD (reads it)". Testes:
+  `GxmFlowTests.TransferIntoADepthSurfaceIsListedWithTheNextScenesLoad`, `SurfaceTransferBookkeepingDoesNotAllocate`.
 - (01/12/2026, falta testar) [P1][G] **Opção "Kernel do PSP": decifração dos módulos do kernel do PSP com a chave do
   usuário** (feat/pspkernel2). Os módulos `~PSP` do pcff (tag 0x4C94A1F0) são decifrados como o memlmd faz com o
   KIRK (`Compat/Psp/PspModuleDecrypter.cs`), com a chave de tag de `keys/pspemu.txt` e as chaves KIRK de
