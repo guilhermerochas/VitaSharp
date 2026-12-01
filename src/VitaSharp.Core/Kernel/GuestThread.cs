@@ -54,6 +54,14 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// <summary>The thread currently holds one of the emulated CPU cores (see <see cref="Scheduler"/>).</summary>
     public bool HasCore;
 
+    /// <summary>The emulated core the thread holds or was handed (0-based within its pool), -1 without one; written under
+    /// the scheduler's lock (see <see cref="Scheduler"/>).</summary>
+    public int CoreIndex = -1;
+
+    /// <summary>The emulated core the thread last ran on, -1 before it ever ran: threadmgr prefers it when it places the
+    /// thread again (TCB 0xC8).</summary>
+    public int LastCore = -1;
+
     /// <summary>Wakes this thread when a freed emulated core goes to it (<see cref="Scheduler"/>: only the chosen
     /// thread is woken).</summary>
     public readonly SemaphoreSlim CoreWake = new(0, 1);
@@ -1275,9 +1283,13 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             : "";
         // where the thread stands with the emulated cores now: running on one (or handed one), or in line for one
         string core = HasCore || CoreGranted ? " core=held" : Scheduler.IsWaitingForCore(this) ? " core=in-line" : "";
+        // which emulated core it holds, or the one it last ran on (threadmgr places it there again when it can)
+        int coreIndex = CoreIndex;
+        int lastCore = LastCore;
+        string cpu = coreIndex >= 0 ? $" cpu={coreIndex}" : lastCore >= 0 ? $" last-cpu={lastCore}" : "";
         int preemptions = Preemptions;
         string preempted = preemptions > 0 ? $" preempted={preemptions}" : "";
-        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{core}{preempted}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{DescribeGuestCalls()}{coreWait}{bt}";
+        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{core}{cpu}{preempted}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{DescribeGuestCalls()}{coreWait}{bt}";
     }
 
     /// <summary>

@@ -434,15 +434,16 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
     }
 
     /// <summary>
-    /// A higher-priority thread made ready while every core runs a lower-priority one (woken from a wait) takes a core at
-    /// the next check of a running thread, and in the end the core given up is the lowest-priority runner's, as threadmgr
-    /// preempts the lowest-priority running thread: the runner that happened to check first (p100) gives its core to the
-    /// woken thread, then takes back the core of the lowest-priority runner (p160) at that one's check; p130 keeps its
-    /// core. The checks happen in an order forced by the test (each runner's gate), never by host timing. The F8 thread
-    /// description tells the thread holding a core from the one in line for one.
+    /// A higher-priority thread made ready while every core runs a lower-priority one (woken from a wait) is placed on the
+    /// core running the lowest priority (p160) and only that core gives way, as threadmgr places a thread made ready on the
+    /// lowest-priority core of its mask and sends the reschedule to that core alone (0x81001a28, 0x81001b3c): p100 and
+    /// p130 keep their cores at their checks (before, every runner above the woken thread's priority gave way at its next
+    /// check, and the core given up was whichever checked first). The checks happen in an order forced by the test (each
+    /// runner's gate), never by host timing. The F8 thread description tells the thread holding a core (and which core)
+    /// from the one in line for one.
     /// </summary>
     [Fact]
-    public void AWokenHigherPriorityThreadEndsUpPreemptingTheLowestPriorityRunner()
+    public void AWokenHigherPriorityThreadPreemptsOnlyTheLowestPriorityRunner()
     {
         ManualResetEventSlim released = Gate(), wake = Gate(), finish = Gate();
         GuestRun sleeper = _h.Start(th =>
@@ -476,19 +477,24 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
 
         wake.Set();
         Until(() => Scheduler.IsWaitingForCore(sleeper.Thread), "the woken thread in line for a core");
-        Assert.All(runners.Values, runner => Assert.True(Scheduler.ShouldYield(runner.Thread)));
-        checks[100].Set(); // p100 checks first: its core goes to the woken thread, p100 to the head of its priority
-        Until(() => _order.Contains("p64") && Scheduler.IsWaitingForCore(runners[100].Thread), "p64 to run and p100 to wait");
-        checks[160].Set(); // the lowest-priority runner checks: p100, waiting, is higher, so p160 gives its core to p100
-        Until(() => _order.Contains("p100"), "p100 to take p160's core");
+        Assert.True(Scheduler.ShouldYield(runners[160].Thread));
+        Assert.False(Scheduler.ShouldYield(runners[100].Thread));
+        Assert.False(Scheduler.ShouldYield(runners[130].Thread));
+        int preemptedCore = runners[160].Thread.CoreIndex;
+        checks[100].Set(); // p100 checks first: the woken thread is not placed on its core, it keeps it
+        Until(() => _order.Contains("p100"), "p100's check");
+        Assert.True(Scheduler.IsWaitingForCore(sleeper.Thread));
+        checks[160].Set(); // the lowest-priority runner checks: its core goes to the woken thread
+        Until(() => _order.Contains("p64") && Scheduler.IsWaitingForCore(runners[160].Thread), "p64 to take p160's core");
+        Assert.Equal(preemptedCore, sleeper.Thread.CoreIndex);
         checks[130].Set(); // p130 checks: nobody above it waits, it keeps its core
         Until(() => _order.Contains("p130"), "p130's check");
         Assert.True(Scheduler.IsWaitingForCore(runners[160].Thread));
         Assert.False(Scheduler.IsWaitingForCore(runners[130].Thread));
-        // the F8 thread files say who holds a core and who is in line for one
-        Assert.Contains(" core=in-line", runners[160].Thread.Describe());
-        Assert.Contains(" core=held", runners[130].Thread.Describe());
-        Assert.Equal(["p64", "p100", "p130"], _order);
+        // the F8 thread files say who holds a core (and which) and who is in line for one (and where it last ran)
+        Assert.Contains(" core=in-line last-cpu=" + preemptedCore, runners[160].Thread.Describe());
+        Assert.Contains(" core=held cpu=" + runners[130].Thread.CoreIndex, runners[130].Thread.Describe());
+        Assert.Equal(["p100", "p64", "p130"], _order);
         finish.Set();
         JoinAll([sleeper, .. runners.Values]);
         Assert.Equal("p160", _order.Last());
@@ -554,6 +560,156 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         gate.Set();
         JoinAll(runners.Values);
         _h.Join(waiter);
+    }
+
+    /// <summary>
+    /// The affinity mask picks the cores, as threadmgr's pick takes only a thread whose mask has the picking core
+    /// (0x8100a720): a thread pinned to a busy core waits for that core even with another core free, a thread allowed
+    /// everywhere passes it and takes the free core, and the pinned thread runs on its own core once that one is freed
+    /// (before: the cores were one pool, and the pinned thread took the free core at once). Read from the core each
+    /// thread runs on (<see cref="GuestThread.CoreIndex"/>), with the order forced by gates.
+    /// </summary>
+    [Fact]
+    public void APinnedThreadWaitsForItsCoreWhileAnotherIsFree()
+    {
+        ManualResetEventSlim first = Gate(), rest = Gate();
+        GuestRun pinnedHolder = Holder(first, "holder-pinned-core");
+        GuestRun otherHolder = Holder(rest, "holder-other");
+        int pinnedCore = pinnedHolder.Thread.CoreIndex;
+        Assert.InRange(pinnedCore, 0, 2);
+        Assert.NotEqual(pinnedCore, otherHolder.Thread.CoreIndex);
+        var ranOn = new ConcurrentDictionary<string, int>();
+        GuestRun pinned = _h.Start(th =>
+        {
+            ranOn["pinned"] = th.CoreIndex;
+            _order.Enqueue("pinned");
+        }, "pinned", 64, 0x10000 << pinnedCore);
+        Until(() => Scheduler.IsWaitingForCore(pinned.Thread) || _order.Contains("pinned"), "the pinned thread to wait or run");
+        Assert.True(Scheduler.IsWaitingForCore(pinned.Thread)); // a core is free, but not its own
+        GuestRun anywhere = _h.Start(th =>
+        {
+            ranOn["anywhere"] = th.CoreIndex;
+            _order.Enqueue("anywhere");
+        }, "anywhere", 64);
+        _h.Join(anywhere); // passes the pinned thread: the free core is in its mask
+        Assert.True(Scheduler.IsWaitingForCore(pinned.Thread));
+        Assert.Contains(" affinity=0x" + (0x10000 << pinnedCore).ToString("X"), pinned.Thread.Describe());
+        first.Set(); // its core is freed
+        _h.Join(pinnedHolder);
+        _h.Join(pinned);
+        Assert.Equal(pinnedCore, ranOn["pinned"]);
+        Assert.NotEqual(pinnedCore, ranOn["anywhere"]);
+        Assert.Equal(["anywhere", "pinned"], _order);
+        rest.Set();
+        _h.Join(otherHolder);
+    }
+
+    /// <summary>
+    /// A higher-priority thread pinned to one core preempts that core's runner, never a lower-priority runner outside
+    /// its mask (threadmgr places a thread made ready among the cores of its mask, 0x81001a28); allowed on two cores, it
+    /// preempts the one running the lower priority of the two. Read from the interrupt requests, as above.
+    /// </summary>
+    [Fact]
+    public void AHigherPriorityThreadPreemptsOnlyARunnerInsideItsMask()
+    {
+        ManualResetEventSlim gate = Gate();
+        var runners = new Dictionary<int, GuestRun>();
+        foreach (int priority in new[] { 100, 160, 130 })
+        {
+            runners[priority] = Holder(gate, $"p{priority}", priority);
+        }
+
+        int core100 = runners[100].Thread.CoreIndex;
+        int core130 = runners[130].Thread.CoreIndex;
+        GuestRun pinned = _h.Start(_ => _order.Enqueue("pinned"), "pinned", 64, 0x10000 << core100);
+        Until(() => Scheduler.IsWaitingForCore(pinned.Thread), "the pinned thread in line for a core");
+        Assert.True(runners[100].Thread.Core.InterruptRequested); // its only core
+        Assert.False(runners[160].Thread.Core.InterruptRequested); // the lowest priority, but outside its mask
+        Assert.False(runners[130].Thread.Core.InterruptRequested);
+        Assert.True(Scheduler.ShouldYield(runners[100].Thread));
+        Assert.False(Scheduler.ShouldYield(runners[160].Thread));
+        runners[100].Thread.Core.InterruptRequested = false;
+        GuestRun two = _h.Start(_ => _order.Enqueue("two"), "two", 64, (0x10000 << core100) | (0x10000 << core130));
+        Until(() => Scheduler.IsWaitingForCore(two.Thread), "the two-core thread in line for a core");
+        Assert.True(runners[130].Thread.Core.InterruptRequested); // core100 is already the pinned thread's
+        Assert.False(runners[160].Thread.Core.InterruptRequested);
+        Assert.True(Scheduler.ShouldYield(runners[130].Thread));
+        Assert.False(Scheduler.ShouldYield(runners[160].Thread));
+        runners[100].Thread.Core.InterruptRequested = false;
+        runners[130].Thread.Core.InterruptRequested = false;
+        gate.Set();
+        JoinAll(runners.Values);
+        JoinAll([pinned, two]);
+    }
+
+    /// <summary>
+    /// Among cores running the same lower priority, a thread made ready preempts the core it last ran on, as threadmgr
+    /// prefers the thread's last core (TCB 0xC8) over its round-robin (0x81001a28); before, the first runner found gave
+    /// way.
+    /// </summary>
+    [Fact]
+    public void AThreadMadeReadyPreemptsTheCoreItLastRanOnAmongEqualRunners()
+    {
+        ManualResetEventSlim released = Gate(), wake = Gate(), gate = Gate();
+        GuestRun waker = _h.Start(th =>
+        {
+            Scheduler.Release(th); // in a wait: no core
+            released.Set();
+            wake.Wait();
+            Scheduler.Acquire(th); // woken: ready again
+            _order.Enqueue("waker");
+        }, "waker", 64);
+        released.Wait();
+        List<GuestRun> holders = [Holder(gate, "h0", 160), Holder(gate, "h1", 160), Holder(gate, "h2", 160)];
+        waker.Thread.LastCore = holders[2].Thread.CoreIndex; // where it ran last (set while it waits)
+        wake.Set();
+        Until(() => Scheduler.IsWaitingForCore(waker.Thread), "the woken thread in line for a core");
+        Assert.True(holders[2].Thread.Core.InterruptRequested);
+        Assert.False(holders[0].Thread.Core.InterruptRequested);
+        Assert.False(holders[1].Thread.Core.InterruptRequested);
+        holders[2].Thread.Core.InterruptRequested = false;
+        gate.Set();
+        JoinAll(holders);
+        _h.Join(waker);
+    }
+
+    /// <summary>
+    /// sceKernelChangeThreadCpuAffinityMask on a running thread moves it off a core its new mask leaves at once (its
+    /// interrupt is raised and its check gives the core away); a mask that keeps the core changes nothing.
+    /// </summary>
+    [Fact]
+    public void ARunnerWhoseMaskLeavesItsCoreGivesItAwayAtOnce()
+    {
+        ManualResetEventSlim gate = Gate();
+        ThreadMgr threadMgr = _h.Module<ThreadMgr>();
+        GuestRun runner = Holder(gate, "runner", 100);
+        int core = runner.Thread.CoreIndex;
+        Assert.Equal(0x70000, threadMgr.sceKernelChangeThreadCpuAffinityMask(runner.Thread.Uid, 0x10000 << core));
+        Assert.False(runner.Thread.Core.InterruptRequested);
+        Assert.False(Scheduler.ShouldYield(runner.Thread));
+        threadMgr.sceKernelChangeThreadCpuAffinityMask(runner.Thread.Uid, 0x10000 << ((core + 1) % 3));
+        Assert.True(runner.Thread.Core.InterruptRequested);
+        Assert.True(Scheduler.ShouldYield(runner.Thread));
+        runner.Thread.Core.InterruptRequested = false;
+        gate.Set();
+        _h.Join(runner);
+    }
+
+    /// <summary>The cores a mask allows: SCE_KERNEL_CPU_MASK_USER_0..2 (0x10000 &lt;&lt; n) or the kernel form, and 0 or a
+    /// mask with none of the pool's cores (the system core's 0x80000 on an application thread) is every core.</summary>
+    [Theory]
+    [InlineData(0, 3, 0b111)]
+    [InlineData(0x10000, 3, 0b001)]
+    [InlineData(0x20000, 3, 0b010)]
+    [InlineData(0x40000, 3, 0b100)]
+    [InlineData(0x60000, 3, 0b110)]
+    [InlineData(0x70000, 3, 0b111)]
+    [InlineData(0x80000, 3, 0b111)]
+    [InlineData(0x2, 3, 0b010)]
+    [InlineData(0x80000, 1, 0b1)]
+    public void AnAffinityMaskAllowsItsCores(int affinity, int cores, int allowed)
+    {
+        Assert.Equal(allowed, Scheduler.AllowedCores(affinity, cores));
     }
 
     /// <summary>

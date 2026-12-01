@@ -95,10 +95,10 @@ public sealed class HleHarness : IDisposable
     }
 
     /// <summary>Starts <paramref name="body"/> on a new guest thread; <see cref="Join"/> waits for it and rethrows.</summary>
-    public GuestRun Start(Action<GuestThread> body, string name = "hle-test", int priority = 0x10000100)
+    public GuestRun Start(Action<GuestThread> body, string name = "hle-test", int priority = 0x10000100, int affinity = 0x70000)
     {
         var run = new GuestRun();
-        GuestThread t = Emu.Kernel.CreateThread(name, 0, priority, 0x10000, 0, 0x70000);
+        GuestThread t = Emu.Kernel.CreateThread(name, 0, priority, 0x10000, 0, affinity);
         run.Thread = t;
         t.HostBody = th =>
         {

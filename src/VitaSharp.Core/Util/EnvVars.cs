@@ -176,6 +176,10 @@ public static class EnvVars
     /// <summary>=1: a running guest thread gives its emulated core to an equal-priority thread at its periodic check when
     /// every core is busy (a turn among equals threadmgr does not take; A/B only; Kernel/Scheduler.cs).</summary>
     public const string SchedEqualSlice = "VITASHARP_SCHED_EQUAL_SLICE";
+    /// <summary>=0: the scheduler ignores the threads' CPU affinity masks and treats the emulated cores as one pool (any
+    /// thread on any free core, the lowest-priority runner preempted), as before 01/12/2026 (A/B only;
+    /// Kernel/Scheduler.cs).</summary>
+    public const string SchedAffinity = "VITASHARP_SCHED_AFFINITY";
     public const string BtDraw = "VITASHARP_BT_DRAW";
     public const string Cpu = "VITASHARP_CPU";
     public const string CpuMhz = "VITASHARP_CPU_MHZ";

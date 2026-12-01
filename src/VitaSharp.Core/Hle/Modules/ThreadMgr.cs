@@ -126,12 +126,13 @@ public sealed partial class ThreadMgr : HleModule
     }
 
     [Hle(Cost = HleCost.SchedulerWait)]
-    int sceKernelChangeThreadCpuAffinityMask(int thid, int mask)
+    internal int sceKernelChangeThreadCpuAffinityMask(int thid, int mask)
     {
         var t = K.GetThread(thid);
         if (t == null) return SceError.UNKNOWN_THREAD_ID;
         int old = t.Affinity;
         t.Affinity = mask;
+        Scheduler.AffinityChanged(t); // a runner whose core left its mask moves at once
         return old;
     }
 

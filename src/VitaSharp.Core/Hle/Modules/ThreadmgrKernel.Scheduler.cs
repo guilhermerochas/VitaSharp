@@ -178,6 +178,7 @@ public sealed partial class ThreadmgrKernel
             thread.Affinity = (int)affinity;
         }
 
+        Scheduler.AffinityChanged(thread); // reschedules on the new priority and mask at once
         return 0;
     }
 
