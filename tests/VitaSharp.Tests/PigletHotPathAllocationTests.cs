@@ -111,4 +111,113 @@ public sealed class PigletHotPathAllocationTests(GuestMemoryFixture fx)
             Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
         });
     }
+
+    private const string DrawVs = "void main(float2 aPos : POSITION, float4 aColor : COLOR, uniform float4 uOffset,\n" +
+        " out float4 oPos : POSITION, out float4 oColor : COLOR) { oPos = float4(aPos + uOffset.xy, 0.0f, 1.0f); oColor = aColor; }";
+    private const string DrawFs = "float4 main(float4 vColor : COLOR, uniform float4 uTint) : COLOR { return vColor * uTint; }";
+
+    /// <summary>The GXM work Piglet makes for each draw allocates nothing once the programs exist: the target it
+    /// compares with the open scene's, the raster state (both stencil faces compared), the vertex and fragment programs
+    /// it asks the shader patcher for again on every draw, the default uniform buffers and sceGxmDraw. Draws of
+    /// glDrawArrays, glDrawElements and a line strip from client arrays, with the uniforms and the blend state changing
+    /// between draws, into the pbuffer and then into a framebuffer object with a depth renderbuffer and the stencil test.
+    /// Beginning and ending a scene (the commands sent to the GPU) is per scene, outside the measured draws.</summary>
+    [PigletCompilerFact]
+    public void TheGxmWorkOfADrawAllocatesNothing()
+    {
+        using var h = new PigletHarness(fx, true);
+        h.Run(() =>
+        {
+            h.MakeCurrentPbuffer(64, 64);
+            PgContext context = h.Piglet.CurrentContext!;
+            uint program = h.Program(DrawVs, DrawFs, out string log);
+            Assert.True(program != 0, log);
+            h.Call("glUseProgram", program);
+            int offset = h.I("glGetUniformLocation", program, "uOffset");
+            int tint = h.I("glGetUniformLocation", program, "uTint");
+            uint positions = h.Floats(-1, -1, 1, -1, -1, 1, 1, 1);
+            uint colors = h.Ints(-1, -1, -1, -1);
+            uint indices = h.Mem(12);
+            ushort[] quad = [0, 1, 2, 2, 1, 3];
+            for (int i = 0; i < quad.Length; i++)
+            {
+                GuestMemory.Write(indices + (uint)i * 2, quad[i]);
+            }
+
+            h.Call("glEnableVertexAttribArray", 0u);
+            h.Call("glVertexAttribPointer", 0u, 2, 0x1406u, false, 0, positions); // FLOAT
+            h.Call("glEnableVertexAttribArray", 1u);
+            h.Call("glVertexAttribPointer", 1u, 4, 0x1401u, true, 0, colors); // UNSIGNED_BYTE
+            var drawArrays = Bind<Action<uint, int, int>>(h.Piglet, "glDrawArrays");
+            var drawElements = Bind<Action<uint, int, uint, uint>>(h.Piglet, "glDrawElements");
+            var uniform4f = Bind<Action<int, float, float, float, float>>(h.Piglet, "glUniform4f");
+            var enable = Bind<Action<uint>>(h.Piglet, "glEnable");
+            var disable = Bind<Action<uint>>(h.Piglet, "glDisable");
+            var finish = Bind<Action>(h.Piglet, "glFinish");
+            const uint Triangles = 4, TriangleStrip = 5, LineStrip = 3, UnsignedShort = 0x1403, Blend = 0xBE2;
+
+            void Draws(int i)
+            {
+                uniform4f(offset, i & 1, 0, 0, 0);
+                uniform4f(tint, 1, 1, 1, 1);
+                drawArrays(TriangleStrip, 0, 4);
+                enable(Blend);
+                uniform4f(tint, 0.5f, 1, 1, 1);
+                drawElements(Triangles, 6, UnsignedShort, indices);
+                drawArrays(LineStrip, 0, 4);
+                disable(Blend);
+                drawArrays(Triangles, 1, 3);
+            }
+
+            long MeasuredDraws()
+            {
+                // a bigger scene first: it creates the programs and the patcher's cache entries, and the GPU queue's draw
+                // commands, which go back to its pool once the GPU worker ran them (a game's earlier frames do the same; the
+                // margin covers the last ones the worker is still putting back when glFinish returns)
+                for (int i = 0; i < 2 * Calls; i++)
+                {
+                    Draws(i);
+                }
+
+                Assert.Equal(GlNoError, context.Error);
+                finish();
+                Draws(0);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < Calls; i++)
+                {
+                    Draws(i);
+                }
+
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.Equal(GlNoError, context.Error);
+                finish();
+                return allocated;
+            }
+
+            Assert.Equal(0, MeasuredDraws());
+
+            // a framebuffer object: colour texture, depth renderbuffer, depth and stencil tests on
+            uint names = h.Mem(16);
+            h.Call("glGenTextures", 1, names);
+            uint colorTexture = GuestMemory.R32(names);
+            h.Call("glBindTexture", 0xDE1u, colorTexture); // TEXTURE_2D
+            h.Call("glTexImage2D", 0xDE1u, 0, 0x1908, 32, 32, 0, 0x1908u, 0x1401u, 0u); // RGBA, UNSIGNED_BYTE
+            h.Call("glGenRenderbuffers", 1, names);
+            uint depth = GuestMemory.R32(names);
+            h.Call("glBindRenderbuffer", 0x8D41u, depth); // RENDERBUFFER
+            h.Call("glRenderbufferStorage", 0x8D41u, 0x88F0u, 32, 32); // DEPTH24_STENCIL8
+            h.Call("glGenFramebuffers", 1, names);
+            h.Call("glBindFramebuffer", 0x8D40u, GuestMemory.R32(names)); // FRAMEBUFFER
+            h.Call("glFramebufferTexture2D", 0x8D40u, 0x8CE0u, 0xDE1u, colorTexture, 0); // COLOR_ATTACHMENT0
+            h.Call("glFramebufferRenderbuffer", 0x8D40u, 0x8D00u, 0x8D41u, depth); // DEPTH_ATTACHMENT
+            h.Call("glFramebufferRenderbuffer", 0x8D40u, 0x8D20u, 0x8D41u, depth); // STENCIL_ATTACHMENT
+            Assert.Equal(0x8CD5u, h.U("glCheckFramebufferStatus", 0x8D40u)); // FRAMEBUFFER_COMPLETE
+            h.Call("glViewport", 0, 0, 32, 32);
+            h.Call("glEnable", 0xB71u); // DEPTH_TEST
+            h.Call("glEnable", 0xB90u); // STENCIL_TEST
+            h.Call("glStencilFuncSeparate", 0x405u, 0x207u, 1, 0xFFu); // BACK, ALWAYS: the faces differ (two-sided)
+            Assert.Equal(GlNoError, context.Error);
+            Assert.Equal(0, MeasuredDraws());
+        });
+    }
 }

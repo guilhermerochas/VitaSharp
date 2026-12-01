@@ -1016,6 +1016,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   medido com `glDrawArrays`/`glDrawElements`/line strip num programa compilado pelo libshacccg, 200 quadros de 4
   draws: 1.168.384 B. Achar o site com sondas (`.claude/knowledge-desktop/09` §0) e zerar, com teste de 0 bytes
   `[PigletCompilerFact]`
+- [ ] [P3][P] `Log.WarnOnce`/`Log.InfoOnce` com chave concatenada (`"prefixo" + x`, ~40 chamadores, ex.
+  `Clib.Overflow`, `MediaPlayer` "avpix", `FFmpegVideoDecoder` "viddec-pix", `Audiodec` "audiodec-noffmpeg") montam a
+  chave e a mensagem a cada chamada, mesmo com a chave já vista: trocar por chave interpolada (`$"prefixo{x}"`, que
+  passa pelo `OnceKeyHandler` sem alocar) e dar ao `InfoOnce` a sobrecarga com handler; teste de 0 bytes com a chave
+  repetida
 - [x] Instalação de `.pkg` + `work.bin` muito lenta no build Native AOT do desktop (relato do usuário, 31/10/2026).
   Medido com o WRC 4 (1,5 GB, 195 arquivos PFS): o AOT não tinha caminho lento próprio (CPU 2,7-3,8 s no AOT, 4,7 s
   no JIT); o tempo era E/S. O pacote era extraído ainda cifrado em PFS e cada arquivo era relido e regravado no
@@ -3904,6 +3909,20 @@ adiante.
   Linux, no macOS ou no WSL, `VITASHARP_DEBUG_NATIVE_CRASH=testhost dotnet test tests/VitaSharp.Tests --filter
   FullyQualifiedName=VitaSharp.Tests.NativeCrashRecordTests.TheTestHostCrashSelfTest` termina com "Test host process
   crashed : FATAL native exception (crash record): signal 0x0B ..." e sem pasta `vitasharp-testhost-crash-*` no temp.
+- (01/12/2026, falta testar) [P3][P] Piglet (GLES2 sobre GXM): o caminho de cada draw sem alocação (perf/gxmdraw).
+  Achado por sondas com `GC.GetAllocatedBytesForCurrentThread()` em volta de cada passo do draw: 96 B da comparação
+  das duas faces do stencil (`PgStencilSide` era `struct` sem igualdade própria: o `Equals` punha as duas em caixa;
+  agora `record struct`); 72 B de um `PgTarget` novo por draw só para comparar com o da cena aberta (agora descrito
+  num alvo reusado, que vira o da cena quando uma cena nova começa); com um framebuffer object, 1.088 B da checagem de
+  completude (`FboStatus`, feita duas vezes por draw, com LINQ, lista e array; agora sem nada alocado, mesma ordem dos
+  erros); e ~1,3 KB do `DrawCommand` do `sceGxmDraw` só com a fila da GPU fria (os comandos voltam ao pool quando o
+  worker os executa; numa cena do tamanho das anteriores o draw não aloca). `CreateVertexProgram`/
+  `CreateFragmentProgram` repetidos, buffers de uniforms padrão e o `sceGxmDraw` com o pool cheio já davam 0. Fica por
+  cena, não por draw: os comandos `BeginScene`/`EndScene`/`Finish` enviados à GPU (~280 B por cena). Teste:
+  `PigletHotPathAllocationTests.TheGxmWorkOfADrawAllocatesNothing` (glDrawArrays, glDrawElements e line strip de
+  arrays do cliente, uniforms e blend mudando, no pbuffer e num framebuffer object com depth e stencil de duas faces,
+  800 draws cada; sem a correção 134.400 B no pbuffer, com ela 0 e 0). O que testar: um jogo ou app GLES2 (libScePiglet) desenha igual a
+  antes, e a linha `PERF allocated` do F8 cai
 - (01/12/2026, falta testar) [P3][M] **Modo celular no PC: as esperas acabam no prazo como o nanosleep do celular.**
   O perfil celular (`--phone-profile`) desligava todo giro (`HostTuning.AvoidBusyWaits`, como no Android), mas no
   Windows o timer de alta resolução acorda ~0,5 ms depois de um prazo curto, então um sceKernelDelayThread(1000) do
