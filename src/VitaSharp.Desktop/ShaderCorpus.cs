@@ -4,6 +4,7 @@ using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Io;
 using VitaSharp.Core.Package;
 using VitaSharp.Renderer.Vulkan;
+using static VitaSharp.Core.Gxm.Shader.ShaderCorpusTable;
 
 namespace VitaSharp.Desktop;
 
@@ -100,9 +101,8 @@ public static class ShaderCorpus
         string table = args.FirstOrDefault(a => a.StartsWith("--out=", StringComparison.Ordinal))?["--out=".Length..]
             ?? Path.Combine(DefaultFolder, stamp + ".tsv");
         string? keepGxp = args.Contains("--keep-gxp") ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(table))!, "gxp") : null;
-        using var compiler = new ShaderCompiler(null);
-        List<ShaderCorpusEntry> entries = Scan(Program.FsRoot, (glsl, vertex) => compiler.Compile(glsl, vertex, out string? error) == null ? error ?? "no SPIR-V" : null,
-            keepGxp, Console.WriteLine);
+        using ShaderCompiler compiler = ShaderCompiler.ForChecks();
+        List<ShaderCorpusEntry> entries = Scan(Program.FsRoot, compiler.CompileError, keepGxp, Console.WriteLine);
         Write(table, entries);
         List<string> summary = Summary(entries);
         string summaryPath = Path.ChangeExtension(table, ".summary.tsv");

@@ -51,6 +51,29 @@ public sealed class GxmProgramInfo
 
     public static long ReusedCount => Interlocked.Read(ref s_reused);
 
+    /// <summary>Every distinct program (by content) the session registered, ordered by hash: the F8 capture's
+    /// shaders.tsv. Programs registered at several addresses appear once.</summary>
+    public static List<GxpProgram> DistinctPrograms()
+    {
+        var programs = new List<GxpProgram>(s_byContent.Count);
+        foreach (KeyValuePair<(ulong Hash, int Size), GxmProgramInfo> entry in s_byContent)
+        {
+            programs.Add(entry.Value.Program);
+        }
+
+        programs.Sort((a, b) => a.Hash != b.Hash ? a.Hash.CompareTo(b.Hash) : a.Data.Length.CompareTo(b.Data.Length));
+        return programs;
+    }
+
+    /// <summary>Registers a parsed program as if the guest had (tests: the capture's shaders.tsv without a GPU).</summary>
+    internal static void RegisterForTest(uint address, GxpProgram program)
+    {
+        (ulong Hash, int Size) key = (System.IO.Hashing.XxHash64.HashToUInt64(program.Data), program.Data.Length);
+        var info = new GxmProgramInfo { Address = address, Program = program, UniformSlots = [], UniformBytes = 0, TexturesUsed = 0 };
+        s_byContent[key] = info;
+        s_cache[address] = info;
+    }
+
     /// <summary>The program at <paramref name="address"/> if it was parsed already (a registered program), else null:
     /// nothing is read from guest memory.</summary>
     public static GxmProgramInfo? Parsed(uint address) => address != 0 && s_cache.TryGetValue(address, out GxmProgramInfo? info) ? info : null;

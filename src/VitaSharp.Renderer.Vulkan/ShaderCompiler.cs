@@ -12,6 +12,9 @@ public sealed unsafe class ShaderCompiler : IDisposable
     // one shaderc compiler per thread: the GPU thread and the shader workers compile concurrently
     private readonly ThreadLocal<nint> _compilers;
     private readonly string? _cacheDir;
+    // false: a check off the game's path (the F8 capture's shaders.tsv): left out of the process counters, which the
+    // input-wait monitor reads as "the game is loading shaders"
+    private readonly bool _counted = true;
 
     /// <summary>shaderc optimisation level (default Zero = the launcher's "Compilação rápida de shaders"; --shaderc-opt=,
     /// and VITASHARP_SHADERC_OPT overrides both). spirv-opt was ~85% of the GLSL to SPIR-V time (Killzone: 44 ms -> 7 ms
@@ -114,6 +117,26 @@ public sealed unsafe class ShaderCompiler : IDisposable
         sc.ResultRelease(res);
     }
 
+    /// <summary>
+    /// A compiler for checks off the game's path (the F8 capture's shaders.tsv, the shadercorpus command): no disk
+    /// cache, and its compilations stay out of <see cref="Compiled"/>/<see cref="CompileTicks"/> (the PERF line and the
+    /// input-wait monitor count the game's shaders only).
+    /// </summary>
+    public static ShaderCompiler ForChecks() => new(null, counted: false);
+
+    /// <summary>Its compilations count in <see cref="Compiled"/>/<see cref="CompileTicks"/> (false for
+    /// <see cref="ForChecks"/>).</summary>
+    public bool CountsCompilations => _counted;
+
+    private ShaderCompiler(string? cacheDir, bool counted)
+        : this(cacheDir)
+    {
+        _counted = counted;
+    }
+
+    /// <summary>The GLSL to SPIR-V check of the shader corpus table: null when it compiled, else the compiler's error.</summary>
+    public string? CompileError(string glsl, bool vertex) => Compile(glsl, vertex, out string? error) == null ? error ?? "no SPIR-V" : null;
+
     public byte[]? Compile(string glsl, bool vertex, out string? error) =>
         Compile(glsl, vertex ? ShaderKind.VertexShader : ShaderKind.FragmentShader, out error);
 
@@ -168,8 +191,12 @@ public sealed unsafe class ShaderCompiler : IDisposable
                 res = _shaderc.CompileIntoSpv(compiler, s, (nuint)src.Length, kind, n, e, opts);
             }
 
-            Interlocked.Add(ref CompileTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
-            Interlocked.Increment(ref Compiled);
+            if (_counted)
+            {
+                Interlocked.Add(ref CompileTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+                Interlocked.Increment(ref Compiled);
+            }
+
             _shaderc.CompileOptionsRelease(opts);
         }
         try

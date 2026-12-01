@@ -99,8 +99,8 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
      `%LOCALAPPDATA%\VitaSharpTools\shader-corpus\<data>.tsv` + resumo por título; `shadercorpus compare <a> <b>` lista
      o que piorou entre dois builds (saída 2). Doc: `docs/notes/shader-corpus.md`. 1ª rodada na pasta de teste: 2
      títulos, 55 programas, 55 `ok`. Falta: rodar na biblioteca inteira do usuário (só ele, ou uma pasta de teste com
-     mais jogos); o `shaders.tsv` da captura F8 (hash, estágio, avisos dos programas usados na sessão); a execução
-     contra o interpretador USSE de referência.
+     mais jogos); a execução contra o interpretador USSE de referência. O `shaders.tsv` da captura F8 foi feito
+     (feat/nogame1, 01/12/2026; em "Corrigido, falta o usuário testar").
   2. Tabela do GPU do Vita: formatos de textura × swizzle (~250), formatos de cor (~40), blend cor/alfa (~1.700),
      profundidade (16), stencil (~4.000), filtros/endereçamento (~30), MSAA (3); cada eixo inteiro e os pares entre
      eles (pairwise, ~3-5 mil casos de 8x8) contra um renderizador de referência em software; roda no CI em minutos.
@@ -3515,6 +3515,18 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
+
+- (01/12/2026, falta testar) [P1][G] **Achar erros sem jogar, frente 1: `shaders.tsv` na captura F8** (feat/nogame1).
+  O F8 grava `shaders.tsv`: cada programa GXP distinto que a sessão registrou (`GxmProgramInfo.DistinctPrograms`, por
+  conteúdo), traduzido de novo com dicas neutras e com o GLSL conferido pelo shaderc, no formato da tabela do
+  `shadercorpus` (título = title ID, hash, estágio, veredito, avisos; só hashes e vereditos, nunca o programa). O
+  `session.txt` ganha a linha `shaders:` (contagem por veredito, SPIR-V conferido, ms) e o `report.txt` a seção
+  "Shaders" (contagem e os programas que não são `ok`, do pior ao melhor, até 20 por veredito). O compilador da
+  conferência (`ShaderCompiler.ForChecks`) não entra nos contadores do PERF nem no monitor de espera de entrada.
+  Testes: `ShaderCaptureTableTests`. O que testar: num jogo, F8 ("Gravar tudo") por alguns segundos; na pasta da
+  captura conferir `shaders.tsv`, a linha `shaders:` do `session.txt` e a seção "Shaders" do `report.txt`; depois
+  `VitaSharp.Desktop --data=<pasta> shadercorpus` e `VitaSharp.Desktop shadercorpus compare <tabela do acervo>
+  <captura>/shaders.tsv` (lista o que piorou; os programas do acervo que a sessão não usou contam como "gone").
 
 - (01/12/2026, falta testar) [P2][G] Avaliar o .NET 11 para desempenho, parte desktop (pedido do usuário, 09/11/2026). Fechado: **o desktop fica no .NET 10** (padrão, CI e pacote); o .NET 11 empata, sem ganho que pague a troca. 21/11/2026 (perf/net11, sobre release/20261117): `-p:VitaSharpDotnet=net11.0` troca o TFM de todos os projetos (o padrão continua net10.0); SDK 11.0.100 GA fora do repo (`%LOCALAPPDATA%\VitaSharpTools\dotnet11`, o exe net11 roda com `DOTNET_ROOT` apontando para ele). Desktop compila nos dois com 0 avisos. Medida no mesmo commit, sem janela, pinado em 0xF0, ABBA, cada execução esperando CPU <= 40% (segunda série; a primeira, com a máquina carregada, deu o mesmo empate com mais ruído): replay-gpu de 146 quadros (PCSE00053, CPU do processo) net10 9,1/7,3/7,3 s x net11 8,5/7,3/8,0 s; Uncharted boot 2400 quadros 15,2/15,4 x 15,7/15,4 ms de CPU por quadro; Killzone boot 2400 quadros 11,8/10,7 x 9,9/11,6 ms; alocação por quadro (KZ ~260 KB, UC ~400 KB), contagem de GCs e pausa iguais; pico de memória do processo igual (+-3%: KZ ~920 MB, UC ~1000 MB, replay ~700 MB). Microbenchmarks (BenchmarkDotNet em processo, `--inProcess`, CPUs 4-7, ordem 11 10 10 11, melhor das duas de cada; o 0.15.2 não reconhece o .NET 11 fora do processo e o ClrMD do DisassemblyDiagnoser falha nele, então as medianas saem do log): CpuDispatch RunLoop il 86 x 87 µs, interp 230 x 222 µs, native 27,5 x 26,3 µs; CpuHleCharge 7,7 x 7,5 µs; Decode 151 x 164 ns; CompileIl 2,36 x 2,65 ms; CompileNativeX64 11,1 x 11,6 µs; LwMutex lock/unlock 98 x 120 ns, try-lock 75 x 93 ns; Mutex 88,6 x 88,6 ns; Sema 60,7 x 58,7 ns (net11 x net10; a variação entre execuções iguais chegou a 1,7x com a máquina dividida). Para medir o .NET 11 fora do processo, o BenchmarkDotNet precisa subir para uma versão que conheça o net11.0. Conclusão: as melhorias do JIT 11 (devirtualização de métodos genéricos virtuais, mais eliminação de bounds check, escape analysis de enumeradores, Monitor mais rápido) não aparecem no custo por quadro do emulador, que é dominado pelo código ARM gerado e pelo renderer. 01/12/2026: `perf/net11` existe e o commit do `-p:VitaSharpDotnet=net11.0` já está na release/20261129 (Directory.Build.props, docs/development.md); `dotnet build VitaSharp.sln -c Release -m:2 -p:UseSharedCompilation=false -p:VitaSharpDotnet=net11.0` com o SDK 11.0.100 de `%LOCALAPPDATA%\VitaSharpTools\dotnet11` compila a sln inteira em net11.0 com 0 avisos e 0 erros (3 min 36 s). Reavaliar quando: (1) o .NET 11 tiver servicing (11.0.x depois do GA) e o BenchmarkDotNet novo que reconheça o net11.0 fora do processo e com o DisassemblyDiagnoser funcionando (hoje só `--inProcess`, medianas do log); (2) o JIT do guest ou o renderer virarem o custo dominante de um jogo em gameplay; (3) o NativeAOT/CoreCLR do Android decidirem a troca (item da seção Android), pois TFM e CI mudam juntos. Sem mudar código do emulador. O que testar: nada, a menos que queira repetir: `DOTNET_ROOT=%LOCALAPPDATA%\VitaSharpTools\dotnet11` e `dotnet build VitaSharp.sln -c Release -p:VitaSharpDotnet=net11.0`.
 

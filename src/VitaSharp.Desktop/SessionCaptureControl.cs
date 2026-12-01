@@ -31,6 +31,8 @@ sealed class SessionCaptureControl : IDisposable
         o.DumpHeader = () => GpuDumpControl.BuildHeader(emu, renderer(), options, hostInfo?.Invoke());
         o.Threads = () => Watchdog.DescribeState(emu, renderer(), 16);
         o.LogFile = () => Log.FilePath;
+        // shaders.tsv: the GLSL of each program checked by a compiler of its own, made at the first capture
+        o.CompileShader = (glsl, vertex) => SpirvCheck().CompileError(glsl, vertex);
         o.Status = status;
         o.RunOptions = options;
         o.Info = () =>
@@ -178,6 +180,18 @@ sealed class SessionCaptureControl : IDisposable
         Core.Hle.Modules.Display.Presented = _scheduledPresented;
     }
 
+    readonly object _spirvLock = new();
+    ShaderCompiler? _spirv;
+
+    /// <summary>The shaders.tsv compiler (<see cref="ShaderCompiler.ForChecks"/>), made at the first capture.</summary>
+    ShaderCompiler SpirvCheck()
+    {
+        lock (_spirvLock)
+        {
+            return _spirv ??= ShaderCompiler.ForChecks();
+        }
+    }
+
     public void Dispose()
     {
         if (_scheduledPresented != null && Core.Hle.Modules.Display.Presented == _scheduledPresented)
@@ -190,6 +204,11 @@ sealed class SessionCaptureControl : IDisposable
 #endif
         Capture.StopAndWait();
         Capture.Dispose();
+        lock (_spirvLock)
+        {
+            _spirv?.Dispose();
+            _spirv = null;
+        }
     }
 
     // ------------------------------------------------------------------ re-run

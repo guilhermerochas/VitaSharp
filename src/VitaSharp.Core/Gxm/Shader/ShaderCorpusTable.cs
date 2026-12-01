@@ -63,9 +63,10 @@ public static class ShaderCorpusTable
 
     /// <summary>
     /// Translates one program as the renderer does with neutral hints and gives its verdict. <paramref name="compile"/>
-    /// (GLSL, is vertex) returns null when the GLSL compiled to SPIR-V, else the compiler's error.
+    /// (GLSL, is vertex) returns null when the GLSL compiled to SPIR-V, else the compiler's error; null: the SPIR-V is
+    /// not checked (no compiler at hand), the verdict is the translator's alone.
     /// </summary>
-    public static ShaderCorpusEntry Evaluate(string title, GxpProgram program, Func<string, bool, string?> compile)
+    public static ShaderCorpusEntry Evaluate(string title, GxpProgram program, Func<string, bool, string?>? compile)
     {
         string stage = program.IsVertex ? "vert" : "frag";
         GeneratedShader generated;
@@ -79,7 +80,7 @@ public static class ShaderCorpusTable
         }
 
         string warnings = Clean(string.Join("; ", generated.Warnings.Order(StringComparer.Ordinal)));
-        string? error = compile(generated.Glsl, generated.IsVertex);
+        string? error = compile?.Invoke(generated.Glsl, generated.IsVertex);
         if (error != null)
         {
             return new ShaderCorpusEntry(title, program.Hash, stage, ShaderVerdict.InvalidSpirv, Clean(FirstLine(error)));
@@ -139,6 +140,70 @@ public static class ShaderCorpusTable
         }
 
         return entries;
+    }
+
+    /// <summary>How many programs got each verdict, the empty ones left out: "ok 12, warning 2".</summary>
+    public static string Counts(IReadOnlyCollection<ShaderCorpusEntry> entries)
+    {
+        var parts = new List<string>();
+        foreach (ShaderVerdict verdict in Enum.GetValues<ShaderVerdict>())
+        {
+            int count = entries.Count(e => e.Verdict == verdict);
+            if (count > 0)
+            {
+                parts.Add(FormattableString.Invariant($"{Name(verdict)} {count}"));
+            }
+        }
+
+        return parts.Count == 0 ? "none" : string.Join(", ", parts);
+    }
+
+    /// <summary>The most programs of a verdict the capture report lists one by one.</summary>
+    public const int ReportListMax = 20;
+
+    /// <summary>
+    /// The "Shaders" section of a capture's report.txt from its shaders.tsv (<paramref name="table"/>): the count of
+    /// each verdict, then the programs that are not ok, the worst first (up to <see cref="ReportListMax"/> per verdict),
+    /// and how to compare the table with a corpus. Empty when the capture has no table.
+    /// </summary>
+    public static List<string> ReportSection(string table)
+    {
+        var lines = new List<string>();
+        if (!File.Exists(table))
+        {
+            return lines;
+        }
+
+        List<ShaderCorpusEntry> entries;
+        try
+        {
+            entries = Read(table);
+        }
+        catch (Exception e) when (e is InvalidDataException or FormatException or IOException)
+        {
+            lines.Add($"Shaders ({Path.GetFileName(table)}): unreadable: {e.Message}");
+            return lines;
+        }
+
+        lines.Add(FormattableString.Invariant($"Shaders ({Path.GetFileName(table)}): {entries.Count} distinct programs: {Counts(entries)}"));
+        ShaderVerdict[] verdicts = Enum.GetValues<ShaderVerdict>();
+        for (int v = verdicts.Length - 1; v > 0; v--)
+        {
+            var bad = entries.Where(e => e.Verdict == verdicts[v]).ToList();
+            for (int i = 0; i < bad.Count && i < ReportListMax; i++)
+            {
+                ShaderCorpusEntry e = bad[i];
+                lines.Add(FormattableString.Invariant($"  {Name(e.Verdict)} {e.Stage} {e.Hash:x16}: {(e.Detail.Length > 0 ? e.Detail : "-")}"));
+            }
+
+            if (bad.Count > ReportListMax)
+            {
+                lines.Add(FormattableString.Invariant($"  ... {bad.Count - ReportListMax} more {Name(verdicts[v])} programs in the table"));
+            }
+        }
+
+        lines.Add("  compare with a corpus: VitaSharp.Desktop shadercorpus compare <corpus.tsv> " + Path.GetFileName(table));
+        return lines;
     }
 
     /// <summary>The per-title summary: the program count and the count of each verdict, then the total.</summary>
