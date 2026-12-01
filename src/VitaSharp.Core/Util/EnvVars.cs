@@ -758,4 +758,9 @@ public static class EnvVars
     /// lateness is spun, HostTuning.PhoneTimerAccuracy); 0 = they only sleep, ending as late as the host timer fires
     /// (Windows: about half a millisecond).</summary>
     public const string PhonePreciseWaits = "VITASHARP_PHONE_PRECISE_WAITS";
+    /// <summary>The phone profile's slow cores: a factor k above 1 (e.g. 7) makes each stretch of guest code take k
+    /// times its host time on its core (the thread spins (k-1) times it, Cpu/CpuCore.SlowCore.cs); unset or at most 1 =
+    /// cores at host speed; at most 20. Measured 27/11: a desktop core (i5-11300H) runs a frame's guest code ~7x faster
+    /// than the phone's A76.</summary>
+    public const string PhoneCoreSlowdown = "VITASHARP_PHONE_CORE_SLOWDOWN";
 }
