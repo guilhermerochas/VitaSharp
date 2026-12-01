@@ -209,7 +209,9 @@ whose bytes the recording kept as a hash only (the default: the re-run reads zer
 capture is untrusted: a line whose path would leave `.files/` (a drive or root path, `..`, a device that is not a
 plain name) or does not parse is skipped. A state of several
 processes (the shell with applications it opened) brings each process up the same way, from its own boot
-section (`process<N>/boot`: its modules as loaded, with the pid and application id it had); its programs are not
+section (`process<N>/boot`: its modules as loaded, with the pid and application id it had, the process that started
+it, its launch flags and whether it has an SceAppMgr entry), under the same parent (the screen goes back to that parent
+when it ends, as on the console); its programs are not
 needed either (a state of an earlier build without those sections loads only into a system running the same
 applications; the boot refuses it naming the process). The kernel appmgr's system state comes along (the state's
 `appmgr` section: the shell's queued events and the launches an application asked for that the shell had not answered

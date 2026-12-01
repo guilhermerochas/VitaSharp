@@ -84,17 +84,22 @@ public sealed partial class Emulator
     }
 
     /// <summary>
-    /// Another process of a state of several processes (an application the shell had opened), brought up next to this
-    /// one without reading its program: it takes the pid and application id it had (the state's memory and kernel
-    /// objects name them), its identity and mounts from its own boot image (<see cref="PrepareStateBoot"/>), and its
-    /// address space; its modules follow once the state's memory is in place (<see cref="AddModuleFromState"/>). As
-    /// for the first process, nothing runs: the state's load brings its threads. The system was told about it when it
-    /// was created (the shell's events are in the state).
+    /// Another process of a state of several processes (an application the shell had opened), brought up as a child of
+    /// this one (the process that had started it) without reading its program: it takes the pid and application id it
+    /// had (the state's memory and kernel objects name them), its identity, launch flags and mounts from its own boot
+    /// image (<see cref="PrepareStateBoot"/>), and its address space; its modules follow once the state's memory is in
+    /// place (<see cref="AddModuleFromState"/>). As for the first process, nothing runs: the state's load brings its
+    /// threads. The system was told about it when it was created (the shell's events are in the state).
     /// </summary>
     internal Emulator AddProcessFromState(int pid, int appId, StateBootImage image, bool suspended)
     {
         Gpu.SharedByProcesses = true; // GPU scenes are arbitrated between the processes, as after a launch
-        var child = new Emulator(this, null, pid, appId) { _background = image.Background };
+        var child = new Emulator(this, null, pid, appId)
+        {
+            _background = image.Background,
+            _withoutAppMgrEntry = image.WithoutAppMgrEntry,
+            LaunchFlags = image.LaunchFlags,
+        };
         _children.Add(child);
         child.Running = true;
         child.PrepareStateBoot(image);

@@ -704,6 +704,9 @@ public sealed partial class Emulator : IDisposable
     /// <summary>The process is one a kernel caller made with ksceKernelCreateProcess, without an SceAppMgr entry.</summary>
     private bool _withoutAppMgrEntry;
 
+    /// <summary>The process has no SceAppMgr entry (<see cref="_withoutAppMgrEntry"/>): saved in its state boot image.</summary>
+    internal bool WithoutAppMgrEntry => _withoutAppMgrEntry;
+
     /// <summary>
     /// The module manager's error for an executable or module that could not be loaded: a missing file
     /// 0x8002D01C (SCE_KERNEL_ERROR_MODULEMGR_NOENT), a file that is no SELF 0x80025002 (ILLEGAL_SELF_HEADER), anything
