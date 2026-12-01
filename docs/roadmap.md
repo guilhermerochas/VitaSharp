@@ -2666,10 +2666,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   ainda `0x803A010A`) e o barramento CEC, light bar, USB host e Ethernet, e os controles do celular no Android. Também
   cobre os outros modelos (PCH-2000: LCD e cartão interno de 1 GB; PCH-1100: modem 3G ausente = fiel).
 - [ ] [P3][G] Wi-Fi ad hoc entre instâncias do emulador, o que falta (`docs/notes/hardware-coverage.md`,
-  `docs/notes/online-features.md`; a 1ª parte está em "Corrigido, falta o usuário testar"): PTP pelo meio ad hoc
-  (hoje só PDP), o Matching sobre o PDP, o modo ad hoc do próprio Vita (`ADHOC_CONN` do diálogo, `sceNetCtlAdhoc*`,
-  sockets P2P do SceNetPs), o cabeçalho PDP do PSP no ar (conferir numa captura, para falar com um PSP/Vita de verdade),
-  o canal WLAN do ScePspemu; só depois servidores de ad hoc da comunidade.
+  `docs/notes/online-features.md`; a 1ª parte (grupo e PDP) e a 2ª (PTP) estão em "Corrigido, falta o usuário
+  testar"): o Matching sobre o PDP, o modo ad hoc do próprio Vita (`ADHOC_CONN` do diálogo, `sceNetCtlAdhoc*`, sockets
+  P2P do SceNetPs), reenvio de dados PTP perdidos (hoje só o SYN é reenviado: um quadro de dados perdido na rede local
+  trava a conexão), o cabeçalho PDP/PTP do PSP no ar (conferir numa captura, para falar com um PSP/Vita de verdade), o
+  canal WLAN do ScePspemu; só depois servidores de ad hoc da comunidade.
 - [ ] [P3][G] Processador de mídia Venezia (núcleos MeP + IVC2) para código MeP que não é do firmware (plugin
   VVNZRunner e o homebrew sobre ele; `docs/notes/hardware-coverage.md`): o `vnzimg.skprx` sai do `self2elf` em claro,
   sem chave. Primeira entrega: interpretador do núcleo MeP-c5 numa thread de guest com programa sintético no teste
@@ -3590,6 +3591,24 @@ adiante.
   `AppMgrKernelTests.TheMountByIdMountsThroughPfsAndTheSealedKey` e `TheMountByIdNormalizesItsPath`. O que testar:
   nada visível hoje (num Vita retail o pfsmgr recusa o modo 10 e o processador seguro não é emulado); conferir que
   o shell e os apps do sistema abrem como antes.
+- (01/12/2026, falta testar) [P3][G] **Wi-Fi ad hoc entre instâncias do emulador, 2ª parte: PTP** (feat/adhoc2). No
+  FW 3.74 o `pspnet_adhoc` leva o PTP (fluxo com conexão) no mesmo socket de enlace de EtherType 0x88C8 do PDP; antes,
+  um connect nunca achava o outro lado (só tempo esgotado) e send/recv davam NOT_CONNECTED. Agora, sobre o meio ad hoc
+  (`Host/AdhocNetwork.cs`): o connect manda SYN à porta do par e o reenvia a cada rexmt_int até o tempo limite (o outro
+  lado pode começar a escutar depois), o listen guarda os pedidos até o backlog, o accept cria o socket conectado
+  (endereço e porta do par) e responde; os dados são um fluxo em ordem com janela do tamanho do buffer do par (o send
+  manda o que cabe e diz quanto em *len; sem espaço, WOULD_BLOCK ou espera), cada quadro é confirmado na chegada (o
+  flush espera isso) e cada leitura libera janela; o close manda FIN com o fim do fluxo (o par lê o que falta e depois
+  recebe DISCONNECTED). O sceNetAdhocPollSocket passou a dizer os eventos de verdade (SEND, RECV, CONNECT, ACCEPT,
+  FLUSH, DISCONNECT, ALERT) e espera um deles; o alerta de socket vale também para PTP; GetPtpStat mostra o que está em
+  trânsito. F8: linha `adhoc:` do `context.txt` (meio desligado ou porta UDP, multicast, estações por endereço,
+  estações ouvidas e no grupo, nome do grupo, quadros enviados/entregues; biblioteca e controle iniciados; sockets PDP
+  e PTP por estado e quadros de cada tipo; sem IP nem apelido). Testes: `AdhocLanTests` (duas instâncias no mesmo
+  processo por loopback: connect antes do listen, accept, fluxo nos dois sentidos com janela de 8 bytes, flush, poll,
+  estatística, linha do F8, close -> DISCONNECTED; sem meio, ninguém responde), falham sem a mudança. O que testar:
+  dois VitaSharp com "Ad hoc pela rede local" (ou dois no mesmo PC com `--adhoc-peer=127.0.0.1:<porta>`), um jogo com
+  multijogador ad hoc que conecta por PTP: um cria a sala, o outro entra, a partida começa e segue sem travar; F8 nos
+  dois mostra `adhoc: on` com 1 estação no grupo e os sockets PTP conectados.
 - (01/12/2026, falta testar) [P3][G] **Chip syscon: RTC e alarme no próprio chip, e o estado do chip no F8**
   (feat/syscon, `KernelSysconChipTests`). Como o FW 3.74 faz (rtc.skprx e syscon.skprx decompilados, só estudo): o
   SceRtc lê o contador do chip pelo comando 0x11 (meio segundo por unidade: a leitura vezes 500000 us), zera-o pelo

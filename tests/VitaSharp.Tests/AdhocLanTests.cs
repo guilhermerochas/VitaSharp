@@ -12,12 +12,18 @@ namespace VitaSharp.Tests;
 /// network check dialog in a PSP ad hoc mode with a group name: one instance creates the group (its IBSS, SSID from the
 /// ad hoc id and the name), the other joins it once its beacon is heard; then each sees the other in
 /// sceNetAdhocctlGetPeerList and PDP datagrams go both ways (sender MAC and port, data; a small buffer gets
-/// NOT_ENOUGH_SPACE and the size). Before, the dialog canceled and nothing ever arrived.
+/// NOT_ENOUGH_SPACE and the size). Before, the dialog canceled and nothing ever arrived. PTP over the same medium: a
+/// connect (sent before the peer listens) is accepted, the stream goes both ways in order with the window of the
+/// peer's buffer, a flush waits for the acknowledgement, the poll reports ACCEPT/CONNECT/RECV/SEND/DISCONNECT and a
+/// close reaches the peer as DISCONNECTED; before, a connect never found the other side.
 /// </summary>
 [Collection("guest")]
 public sealed class AdhocLanTests : IDisposable
 {
-    private const int NotEnoughSpace = unchecked((int)0x80410706);
+    private const int NotEnoughSpace = unchecked((int)0x80410706), WouldBlock = unchecked((int)0x80410709),
+        Disconnected = unchecked((int)0x8041070C);
+    private const int PollSend = 0x1, PollRecv = 0x2, PollConnect = 0x4, PollAccept = 0x8, PollDisconnect = 0x800;
+    private const ushort PtpPort = 0x30A;
     private const int ModePspAdhocCreate = 6, ModePspAdhocJoin = 7;
     private const ushort Port = 0x309;
 
@@ -168,5 +174,148 @@ public sealed class AdhocLanTests : IDisposable
         Assert.Equal(0, Call(dialogs, "sceNetCheckDialogTerm"));
         GuestMemory.W32(param + 0x64, 0);
         Assert.Equal(unchecked((int)0x80100C07), Call(dialogs, "sceNetCheckDialogInit", param));
+    }
+
+    /// <summary>Both instances in the same group (the dialog's CREATE and JOIN).</summary>
+    private void MakeGroup()
+    {
+        StartAdhoc(_creator);
+        StartAdhoc(_joiner);
+        Assert.Equal(0, CheckDialog(_creator, ModePspAdhocCreate, "PTPGRP"));
+        Assert.Equal(0, CheckDialog(_joiner, ModePspAdhocJoin, "PTPGRP"));
+    }
+
+    private static uint OwnMac(HleHarness h)
+    {
+        uint own = h.Alloc(8);
+        h.Emu.Host.Adhoc!.Mac.CopyTo(GuestMemory.Span(own, 6));
+        return own;
+    }
+
+    private static int Listen(HleHarness h, uint bufferSize)
+    {
+        int id = Call(h.Module<NetAdhoc>(), "sceNetAdhocPtpListen", OwnMac(h), (uint)PtpPort, bufferSize, 50_000u, 10, 4, 0);
+        Assert.True(id > 0, $"listen gave 0x{id:X8}");
+        return id;
+    }
+
+    private static int Open(HleHarness h, byte[] peer, uint bufferSize)
+    {
+        uint own = h.Alloc(8);
+        uint to = h.Alloc(8);
+        peer.CopyTo(GuestMemory.Span(to, 6));
+        int id = Call(h.Module<NetAdhoc>(), "sceNetAdhocPtpOpen", own, 0u, to, (uint)PtpPort, bufferSize, 50_000u, 10, 0);
+        Assert.True(id > 0, $"open gave 0x{id:X8}");
+        return id;
+    }
+
+    /// <summary>sceNetAdhocPollSocket on one socket for <paramref name="events"/>, non-blocking; its revents (0: none).</summary>
+    private static int PollNow(HleHarness h, int socket, int events)
+    {
+        uint entry = h.Alloc(12);
+        GuestMemory.W32(entry, (uint)socket);
+        GuestMemory.W32(entry + 4, (uint)events);
+        int ready = Call(h.Module<NetAdhoc>(), "sceNetAdhocPollSocket", entry, 1, 0u, 1);
+        Assert.True(ready == 1 || ready == WouldBlock, $"poll gave 0x{ready:X8}");
+        return ready == 1 ? (int)GuestMemory.R32(entry + 8) : 0;
+    }
+
+    private static (int Result, int Length) SendPtp(HleHarness h, int socket, byte[] data, int flag)
+    {
+        uint buffer = h.Alloc((uint)data.Length);
+        data.CopyTo(GuestMemory.Span(buffer, data.Length));
+        uint length = h.Word((uint)data.Length);
+        int result = Call(h.Module<NetAdhoc>(), "sceNetAdhocPtpSend", socket, buffer, new Ptr<int>(length), 0u, flag);
+        return (result, (int)GuestMemory.R32(length));
+    }
+
+    /// <summary>A blocking sceNetAdhocPtpRecv of up to <paramref name="max"/> bytes on a guest thread.</summary>
+    private static (int Result, byte[] Data) RecvPtp(HleHarness h, int socket, int max)
+    {
+        uint buffer = h.Alloc((uint)max);
+        uint length = h.Word((uint)max);
+        int result = 0;
+        h.OnGuest(_ => result = Call(h.Module<NetAdhoc>(), "sceNetAdhocPtpRecv", socket, buffer, new Ptr<int>(length), 10_000_000u, 0));
+        return (result, result == 0 ? GuestMemory.ReadSpan(buffer, (int)GuestMemory.R32(length)).ToArray() : []);
+    }
+
+    [Fact]
+    public void PtpConnectsAndStreamsBothWays()
+    {
+        MakeGroup();
+        NetAdhoc creatorAdhoc = _creator.Module<NetAdhoc>();
+        NetAdhoc joinerAdhoc = _joiner.Module<NetAdhoc>();
+
+        // the joiner connects before the creator listens: the SYN is resent until the listener hears it
+        int client = Open(_joiner, _creatorMedium.Mac, 0x1000);
+        int connected = -1;
+        HleHarness.GuestRun connecting = _joiner.Start(_ => connected = Call(joinerAdhoc, "sceNetAdhocPtpConnect", client, 10_000_000u, 0));
+        int listener = Listen(_creator, 8);
+        Until(() => PollNow(_creator, listener, PollAccept) == PollAccept, "the listener hears the connect");
+        uint peer = _creator.Alloc(8);
+        uint peerPort = _creator.Word(0);
+        int server = 0;
+        _creator.OnGuest(_ => server = Call(creatorAdhoc, "sceNetAdhocPtpAccept", listener, peer, peerPort, 10_000_000u, 0));
+        Assert.True(server > 0 && server != listener, $"accept gave 0x{server:X8}");
+        Assert.Equal(_joinerMedium.Mac, GuestMemory.ReadSpan(peer, 6).ToArray());
+        _joiner.Join(connecting);
+        Assert.Equal(0, connected);
+        Assert.Equal(PollConnect, PollNow(_joiner, client, PollConnect));
+
+        // the stream in order; the server's 8-byte buffer is the client's window
+        (int result, int sent) = SendPtp(_joiner, client, Encoding.ASCII.GetBytes("hello, server"), 1);
+        Assert.Equal(0, result);
+        Assert.Equal(8, sent);
+        Assert.Equal((WouldBlock, 13), SendPtp(_joiner, client, Encoding.ASCII.GetBytes("hello, server"), 1));
+        _joiner.OnGuest(_ => Assert.Equal(0, Call(joinerAdhoc, "sceNetAdhocPtpFlush", client, 10_000_000u, 0)));
+        (int first, byte[] head) = RecvPtp(_creator, server, 3);
+        Assert.Equal(0, first);
+        Assert.Equal("hel", Encoding.ASCII.GetString(head));
+        Until(() => PollNow(_joiner, client, PollSend) == PollSend, "the read frees window");
+        Assert.Equal((0, 3), SendPtp(_joiner, client, Encoding.ASCII.GetBytes("ser"), 0));
+        _joiner.OnGuest(_ => Assert.Equal(0, Call(joinerAdhoc, "sceNetAdhocPtpFlush", client, 10_000_000u, 0))); // all of it arrived
+        Assert.Equal("lo, sser", Encoding.ASCII.GetString(RecvPtp(_creator, server, 64).Data));
+
+        // and back
+        Assert.Equal((0, 4), SendPtp(_creator, server, [9, 8, 7, 6], 0));
+        Until(() => PollNow(_joiner, client, PollRecv) == PollRecv, "the client has data");
+        Assert.Equal([9, 8, 7, 6], RecvPtp(_joiner, client, 64).Data);
+
+        // the statistics: connected (4), the peer and its port
+        uint stat = _joiner.Alloc(0x24 * 4);
+        uint size = _joiner.Word(0x24 * 4);
+        Assert.Equal(0, Call(joinerAdhoc, "sceNetAdhocGetPtpStat", new Ptr<int>(size), stat));
+        Assert.Equal(4u, GuestMemory.R32(stat + 0x20));
+        Assert.Equal(_creatorMedium.Mac, GuestMemory.ReadSpan(stat + 0xE, 6).ToArray());
+        Assert.Equal(PtpPort, GuestMemory.Read<ushort>(stat + 0x16));
+
+        // the F8 line: the medium, the group, the sockets and frames, no address or nickname
+        string line = NetAdhoc.ContextLine(_joiner.Emu);
+        Assert.Contains($"UDP port {_joinerMedium.LocalPort}", line);
+        Assert.Contains("group 'PTPGRP'", line);
+        Assert.Contains("1 in the group", line);
+        Assert.Contains("PTP sockets 1 (1 connected", line);
+        Assert.DoesNotContain("127.0.0.1", line);
+        Assert.DoesNotContain("creator", line);
+
+        // the server closes: the client drains, then DISCONNECTED
+        Assert.Equal((0, 2), SendPtp(_creator, server, [1, 2], 0));
+        Assert.Equal(0, Call(creatorAdhoc, "sceNetAdhocPtpClose", server, 0));
+        Until(() => (PollNow(_joiner, client, PollDisconnect) & PollDisconnect) != 0, "the client hears the close");
+        Assert.Equal([1, 2], RecvPtp(_joiner, client, 64).Data);
+        Assert.Equal(Disconnected, RecvPtp(_joiner, client, 64).Result);
+        Assert.Equal(Disconnected, SendPtp(_joiner, client, [1], 0).Result);
+    }
+
+    /// <summary>With ad hoc off a connect finds nobody: WOULD_BLOCK non-blocking, no CONNECT event, the line says off.</summary>
+    [Fact]
+    public void PtpWithoutMediumFindsNobody()
+    {
+        _joiner.Emu.Host.Adhoc = null;
+        StartAdhoc(_joiner);
+        int client = Open(_joiner, _creatorMedium.Mac, 0x1000);
+        Assert.Equal(WouldBlock, Call(_joiner.Module<NetAdhoc>(), "sceNetAdhocPtpConnect", client, 0u, 1));
+        Assert.Equal(0, PollNow(_joiner, client, PollConnect));
+        Assert.StartsWith("adhoc: off", NetAdhoc.ContextLine(_joiner.Emu));
     }
 }
