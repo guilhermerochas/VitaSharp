@@ -281,6 +281,23 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     private readonly ManualResetEventSlim _finished = new(true);
     private int _callDepth;
 
+    /// <summary>The guest calls (<see cref="CallGuestOnStack"/>) this thread is inside, outermost first, for the
+    /// thread list of the F8 capture and the stall report (<see cref="DescribeGuestCalls"/>): which HLE function (or
+    /// host body) called which guest address, and the guest return address of that HLE call. A thread stuck in a
+    /// game callback (Metal Gear Solid 3's movie reader looping inside sceMp4OpenFile) showed only "inside a guest
+    /// callback" before. Fixed size: no allocation per call; deeper frames are counted, not kept.</summary>
+    private readonly GuestCallFrame[] _guestCalls = new GuestCallFrame[GuestCallFramesKept];
+    private const int GuestCallFramesKept = 8;
+
+    /// <summary>One <see cref="_guestCalls"/> entry: the HLE function index (SVC immediate) or -1 for host code, the
+    /// guest address called, and lr at the call.</summary>
+    private struct GuestCallFrame
+    {
+        public int HleIndex;
+        public uint Target;
+        public uint CallerLr;
+    }
+
     [SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
     [ThreadStatic] private static GuestThread? t_current;
     public static GuestThread? Current => t_current;
@@ -999,6 +1016,14 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             s->R[14] = _emu.Kernel.ThreadExitTrap;
             s->R[15] = addr & ~1u;
             s->Thumb = addr & 1;
+            if (_callDepth < GuestCallFramesKept)
+            {
+                ref GuestCallFrame frame = ref _guestCalls[_callDepth];
+                frame.HleIndex = (_hleSeq & 1) == 1 ? (int)saved.SvcImm : -1;
+                frame.Target = addr;
+                frame.CallerLr = saved.R[14];
+            }
+
             _callDepth++;
             s->Exit = ExitReason.None;
             return RunUntilTrap();
@@ -1236,7 +1261,41 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         string coreWait = CoreWaitCount > 0
             ? $" core-waits={CoreWaitCount} ({CoreWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms, {CoreBusyWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F1} ms of them with every core taken, longest {LongestCoreWaitMicroseconds / 1000.0:F2} ms behind [{LongestCoreWaitHolders}])"
             : "";
-        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{coreWait}{bt}";
+        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{DescribeGuestCalls()}{coreWait}{bt}";
+    }
+
+    /// <summary>
+    /// The guest calls the thread is inside, outermost first (F8 threads_*.txt, the stall report, the save state's "not
+    /// at a safe point" reason): " guest-calls=[sceMp4OpenFile (lr 0x81685B6D) -> 0x81685A45]"; empty at depth 0.
+    /// </summary>
+    internal string DescribeGuestCalls()
+    {
+        int depth = _callDepth;
+        if (depth <= 0)
+        {
+            return "";
+        }
+
+        var text = new System.Text.StringBuilder(" guest-calls=[");
+        int kept = Math.Min(depth, GuestCallFramesKept);
+        for (int i = 0; i < kept; i++)
+        {
+            GuestCallFrame frame = _guestCalls[i];
+            if (i > 0)
+            {
+                text.Append(", ");
+            }
+
+            string from = frame.HleIndex >= 0 ? _emu.Hle.GetFunction((uint)frame.HleIndex).Name : "host code";
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"{from} (lr 0x{frame.CallerLr:X8}) -> 0x{frame.Target:X8}");
+        }
+
+        if (depth > kept)
+        {
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $", {depth - kept} deeper");
+        }
+
+        return text.Append(']').ToString();
     }
 
     /// <summary>The thread's callback state for the thread list (F8 threads_*.txt): notified callbacks not run yet and,
