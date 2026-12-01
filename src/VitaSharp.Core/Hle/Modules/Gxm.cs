@@ -1230,7 +1230,7 @@ public sealed partial class Gxm : HleModule
     /// runs the wait and its delegates are made once and reused for later holds once the worker passed this one, so a
     /// held scene allocates nothing.
     /// </summary>
-    sealed class DisplayReleaseWait
+    sealed class DisplayReleaseWait : GpuQueue.IWaitSubject
     {
         readonly Gxm _gxm;
         readonly Func<bool> _released;
@@ -1248,6 +1248,9 @@ public sealed partial class Gxm : HleModule
 
         bool Released() => Sync.Released >= Target || !_gxm.Emu.Running;
 
+        /// <summary>Hang reports: the buffer the held scene renders into and how far the display got.</summary>
+        public string DescribeWait() => $"sync object 0x{Sync.Handle:X8} to leave the display (sceGxmBeginScene's fragment sync object: displays released {Interlocked.Read(ref Sync.Released)}, the scene needs {Target})";
+
         /// <summary>GPU worker: waits for the display to release the buffer, then passes the hold.</summary>
         void Run()
         {
@@ -1255,7 +1258,7 @@ public sealed partial class Gxm : HleModule
             long target = Target;
             // a flip takes a few vblanks; a buffer that never leaves the screen must not hang the GPU
             long w0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            bool ok = _gxm.Gpu.WorkerWait(_released, sync, 250);
+            bool ok = _gxm.Gpu.WorkerWait(_released, sync, 250, this);
             GpuQueue.CountDisplayHold(w0);
             if (TraceDisplaySync && ++_syncWaits % 30 == 1)
             {

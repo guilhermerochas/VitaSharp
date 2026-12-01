@@ -199,7 +199,9 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
             Assert.Equal("every guest thread waits (1, 1 with a timeout: those wake by themselves and, with no progress, wait again)", waiting[0]);
             Assert.EndsWith($": waited by {N(timed.Thread)} (timeout {LimitUs} us)", waiting[1]);
 
-            List<string> running = HangCause.Analyze([main, timed.Thread]);
+            // nowMs 0: before every HLE return, so no thread counts as a loop without kernel calls (a stalled host thread
+            // must not change the verdict)
+            List<string> running = HangCause.Analyze([main, timed.Thread], 0);
             Assert.StartsWith($"no guest wait holds it: 1 of 2 threads run: {N(main)} (Running", running[0]);
 
             // a thread in sceKernelDelayThread stays Running but has a deadline armed: a sleeper, not a busy thread
@@ -284,5 +286,121 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
         {
             Directory.Delete(dir, true);
         }
+    }
+
+    /// <summary>One thread waits with no timeout for an event flag no thread ever set while another runs: the verdict
+    /// names the running thread and, below it, the wait nothing in the process will end (a loader waiting a flag that
+    /// is never set while the main thread draws a loading screen). Without the line only the running thread was named.</summary>
+    [Fact]
+    public void AWaitNoThreadEverSignalsIsNamedWhileAnotherThreadRuns()
+    {
+        _h.OnGuest(main =>
+        {
+            int flag = Call(Tm, "sceKernelCreateEventFlag", "hc-never-set", EventFlag.AttrMulti, 0u, 0u);
+            GuestRun waiter = _h.Start(_ => Assert.Equal(0, Call(Tm, "sceKernelWaitEventFlag", flag, 0x4u, EventFlag.WaitAnd, new Ptr<uint>(0), new Ptr<uint>(0))), "hc-loader");
+            UntilWaiting<EventFlag>(waiter, "the loader's flag wait");
+
+            List<string> lines = HangCause.Analyze([main, waiter.Thread], 0);
+            Assert.StartsWith($"no guest wait holds it: 1 of 2 threads run: {N(main)} (Running", lines[0]);
+            Assert.Equal(2, lines.Count);
+            Assert.StartsWith($"{N(waiter.Thread)} waits with no timeout for eventflag hc-never-set", lines[1]);
+            Assert.Contains(", never signalled by a thread [last op: ", lines[1], StringComparison.Ordinal);
+            Assert.EndsWith($"0x{waiter.Thread.Uid:X} waits 0x4 AND (pattern 0x0)]", lines[1]);
+
+            // once a thread set it, the wait is no longer one nobody signals
+            Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", flag, 0x1u));
+            Assert.Single(HangCause.Analyze([main, waiter.Thread], 0));
+
+            Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", flag, 0x4u));
+            _h.Join(waiter);
+        });
+    }
+
+    /// <summary>A thread that runs with no HLE call for longer than <see cref="HangCause.LoopWithoutCallMs"/> (a spin on
+    /// a variable no other thread writes): the verdict says a thread loops in guest code with no kernel call and that
+    /// thread's entry gives the gap (host time, pacing, guest cycles). The host time is passed in, never read from the
+    /// clock: a gap shorter than the limit is a thread that runs normally.</summary>
+    [Fact]
+    public void AThreadLoopingWithoutAKernelCallIsNamed()
+    {
+        _h.OnGuest(main =>
+        {
+            using var release = new ManualResetEventSlim();
+            using var spinning = new ManualResetEventSlim();
+            GuestRun spinner = _h.Start(self =>
+            {
+                Call(Tm, "sceKernelGetThreadId");
+                spinning.Set();
+                release.Wait();
+            }, "hc-spinner");
+            spinning.Wait();
+            Assert.Equal(ThreadStatus.Running, spinner.Thread.Status);
+
+            long later = Environment.TickCount64 + 60_000;
+            List<string> looping = HangCause.Analyze([spinner.Thread], later);
+            Assert.StartsWith($"no guest wait holds it: 1 of 1 threads run, 1 in a loop of guest code with no kernel call for over {HangCause.LoopWithoutCallMs} ms: {N(spinner.Thread)} (Running in guest code pc=0x", looping[0]);
+            Assert.Contains(", no HLE call for ", looping[0], StringComparison.Ordinal);
+            Assert.Contains(" K guest cycles", looping[0], StringComparison.Ordinal);
+
+            List<string> normal = HangCause.Analyze([spinner.Thread], 0);
+            Assert.StartsWith($"no guest wait holds it: 1 of 1 threads run: {N(spinner.Thread)} (Running in guest code pc=0x", normal[0]);
+            Assert.DoesNotContain("no HLE call", normal[0], StringComparison.Ordinal);
+
+            release.Set();
+            _h.Join(spinner);
+        });
+    }
+
+    /// <summary>A wait the GPU worker makes inside a command (the fragment sync object of sceGxmBeginScene, held until
+    /// the display releases the buffer): the GPU line of the hang cause names what the worker waits for and since when,
+    /// and, after a wait that ran out of time, how many did and the last one. A guest thread waiting for the GPU's
+    /// progress is counted on the same line.</summary>
+    [Fact]
+    public void TheGpuWorkerWaitingForASyncObjectIsNamed()
+    {
+        Core.Gpu.GpuQueue gpu = _h.Emu.Gpu;
+        var subject = new TestWaitSubject();
+        object monitor = new();
+        bool released = false;
+        using var waiting = new ManualResetEventSlim();
+        long timeoutsBefore = gpu.WorkerWaitTimeouts;
+        gpu.Submit(new Core.Gpu.CallbackCommand
+        {
+            Action = () =>
+            {
+                waiting.Set();
+                gpu.WorkerWait(() => released, monitor, int.MaxValue, subject);
+            },
+        });
+        waiting.Wait();
+        Until(() => gpu.DescribeWorkerWait(System.Diagnostics.Stopwatch.GetTimestamp()).Length > 0, "the worker's sync wait");
+
+        string? line = HangCause.GpuLine(gpu, System.Diagnostics.Stopwatch.GetTimestamp());
+        Assert.NotNull(line);
+        Assert.StartsWith("host: the GPU worker is executing CallbackCommand waiting ", line);
+        Assert.Contains(" ms for sync object 0x12340000 to leave the display (test), ", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("ran out of time", line, StringComparison.Ordinal);
+        Assert.Contains(HangCause.Lines(_h.Emu), l => l.StartsWith("  host: the GPU worker is executing CallbackCommand waiting ", StringComparison.Ordinal));
+
+        lock (monitor)
+        {
+            released = true;
+            Monitor.PulseAll(monitor);
+        }
+
+        gpu.WaitIdle();
+
+        // a wait that runs out of time is counted with its subject
+        gpu.Submit(new Core.Gpu.CallbackCommand { Action = () => gpu.WorkerWait(static () => false, monitor, 0, subject) });
+        gpu.WaitIdle();
+        Assert.Equal(timeoutsBefore + 1, gpu.WorkerWaitTimeouts);
+        string? after = HangCause.GpuLine(gpu, System.Diagnostics.Stopwatch.GetTimestamp());
+        Assert.NotNull(after);
+        Assert.Contains($"; {timeoutsBefore + 1} of its sync waits ran out of time (last: sync object 0x12340000 to leave the display (test))", after, StringComparison.Ordinal);
+    }
+
+    private sealed class TestWaitSubject : Core.Gpu.GpuQueue.IWaitSubject
+    {
+        public string DescribeWait() => "sync object 0x12340000 to leave the display (test)";
     }
 }

@@ -42,6 +42,10 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
     do `playtime.json`); o log de uma sessão que trava diz "PCSE00020 rodou sem travar na versão ebec3997" — é o
     ponto de partida de uma bisseção sem perguntar ao usuário.
     Feito (24/11/2026, feat/alg4-g; em "Corrigido, falta o usuário testar"): `Core.Util.GoodRuns`, no PC e no Android.
+  - [x] **Os outros tipos de trava numa linha:** espera que ninguém sinaliza com outras threads rodando, laço sem
+    chamada ao kernel e a GPU esperando um objeto de sync.
+    Feito (01/12/2026, feat/hangcause2; em "Corrigido, falta o usuário testar"): `Kernel/HangCause.cs`,
+    `Gpu/GpuQueue.cs` (`WorkerWait`/`DescribeWorkerWait`).
   - **Executáveis guardados por merge na main**, para que uma bisseção só precise bootar, sem compilar.
 
 - [x] Gravar tudo (F8) diz o contexto no próprio report.txt (pedido do usuário, 10/11/2026; agente snd1,
@@ -3574,6 +3578,25 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P3][M] **A linha `hang cause:` cobre também laço sem chamada ao kernel, espera que
+  ninguém sinaliza e a GPU esperando sync** (feat/hangcause2; item "O log e a captura F8 dizem a causa de uma trava de
+  cara" de Diagnóstico). Com threads rodando, o veredito `no guest wait holds it` agora (1) diz `L in a loop of guest
+  code with no kernel call for over 1000 ms` quando uma thread roda código do guest sem nenhuma chamada HLE há 1 s ou
+  mais, com `, no HLE call for <lacuna>` (ms de host, sono de ritmo, ciclos de guest) na entrada dela, e (2) traz uma
+  linha por thread que espera sem prazo um objeto que nenhuma thread sinalizou (`'x' waits with no timeout for
+  eventflag f ..., never signalled by a thread [last op: ...]`) — antes só a thread que rodava aparecia. A linha da GPU
+  (`host: the GPU worker is executing ...`) diz o que o worker espera dentro do comando e há quanto tempo (`waiting N
+  ms for sync object 0x.. to leave the display (sceGxmBeginScene's fragment sync object: displays released R, the
+  scene needs T)` ou o scene gate), quantas esperas de sync esgotaram os 250 ms e a última, e quantas threads esperam o
+  progresso da GPU (sceGxmFinish, flip). Como o console faz: no Vita a GPU segura a cena no fragment sync object até o
+  display soltar o buffer, e as esperas do guest são os objetos do SceThreadmgr (estado WAITING com tipo e id do
+  objeto); o VitaSharp já registrava isso no `WaitGraph`/`SyncHistory`, faltava o lado da GPU e o laço sem chamada.
+  Testes: `HangCauseTests` (deadlock, impasse e espera com prazo já existiam;
+  `AWaitNoThreadEverSignalsIsNamedWhileAnotherThreadRuns`, `AThreadLoopingWithoutAKernelCallIsNamed`,
+  `TheGpuWorkerWaitingForASyncObjectIsNamed`). O que testar: o diagnóstico só conta como confirmado numa trava real
+  de jogo — num jogo que trava (PC: `[watchdog] STALL` no last.log; F8: `threads_*.txt`, context.txt `hang:` e a
+  seção "Hang cause" do report.txt), conferir se a linha `hang cause:` aponta o tipo certo (laço sem chamada, espera
+  nunca sinalizada, ou a GPU esperando o sync object) e se bate com o que se vê.
 - (01/12/2026, falta testar) [P2][G] **SceAppMgrForDriver NID_1574E1A4: montagem PFS por id (900 aplicativo, 901 save)**
   (feat/kernsw): como o SceAppMgr 3.74 (0x810232ec): caminho normalizado (0x81015a44, ".." recusado; o mesmo caminho
   já montado 0x80800003), ponto "PD" + 10 hex do número aleatório do processador seguro + "d", kscePfsMount com o

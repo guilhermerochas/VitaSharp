@@ -311,8 +311,18 @@ process (the shell's other processes on indented lines, named), the first that h
   real hang (no deadline anywhere) reads apart from threads that wait for a long timer;
 - `no guest wait holds it: K of N threads run: 'x' .. (Running in sceFoo)`, `(Running in guest code pc=0x...)`,
   `, blocked in the host`: the hang is not a guest wait (a loop in guest code, an HLE call or host call that does not
-  return);
-then `host: the GPU worker is executing <command>, N commands pending` when the GPU queue is not idle. The thread
+  return). A thread that runs guest code with no HLE call for 1 s or more (`HangCause.LoopWithoutCallMs`) is a loop
+  with no kernel call: the line becomes `K of N threads run, L in a loop of guest code with no kernel call for over
+  1000 ms:` and that thread's entry adds `, no HLE call for <gap>` (host ms, pacing sleep, guest cycles, host late).
+  Below it, one line per thread that waits with no timeout for an object no thread ever signalled (`'loader' .. waits
+  with no timeout for eventflag f ..., never signalled by a thread [last op: ...]`): a wait nothing in the process
+  ends, while other threads keep running (a loading screen that never ends);
+then `host: the GPU worker is executing <command>, N commands pending` when the GPU queue is not idle. When the worker
+waits inside a command, ` waiting N ms for <what>` follows the command: `sync object 0x.. to leave the display
+(sceGxmBeginScene's fragment sync object: displays released R, the scene needs T)` (the GPU holds a scene until the
+display flips away from its buffer) or `the guest to end the open scene of a held draw (scene gate)`; `; K of its sync
+waits ran out of time (last: ...)` counts the waits that hit their limit (250 ms); `; M threads wait for the GPU's
+progress (up to command S)` counts the threads blocked until the GPU finishes a command (`sceGxmFinish`, a flip). The thread
 lists of the F8 capture (`threads_start.txt`, `threads_stop.txt`), the Android session's `[session] STALL` (which
 also carries the thread list) and context.txt (`hang:` lines; report.txt section "Hang cause", with the last stall's
 verdict from the log) have the same lines. `executing` is the GPU command the worker is inside (stuck in the
