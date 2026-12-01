@@ -17,7 +17,10 @@ public sealed partial class IoFileMgr
         w.Write(files.Length);
         foreach (var (fd, f) in files)
         {
-            w.Write(fd); w.Write(f.VitaPath); w.Write(f.Tty); w.Write(f.Priority);
+            w.Write(fd);
+            w.Write(f.VitaPath);
+            w.Write(f.Tty);
+            w.Write(f.Priority);
             if (f.Block != null)
             {
                 // a block device: reopened by its name (the image is the host's, as a file's contents)
@@ -29,22 +32,34 @@ public sealed partial class IoFileMgr
             }
 
             w.Write(f.Stream != null);
-            if (f.Stream == null) continue;
-            w.Write(f.Stream.CanRead); w.Write(f.Stream.CanWrite); w.Write(f.SavedPosition);
+            if (f.Stream == null)
+            {
+                continue;
+            }
+            w.Write(f.Stream.CanRead);
+            w.Write(f.Stream.CanWrite);
+            w.Write(f.SavedPosition);
         }
         var dirs = _dirs.ToArray();
         w.Write(dirs.Length);
         foreach (var (fd, d) in dirs)
         {
-            w.Write(fd); w.Write(d.Entries.Length);
-            foreach (var e in d.Entries) w.Write(e);
+            w.Write(fd);
+            w.Write(d.Entries.Length);
+            foreach (var e in d.Entries)
+            {
+                w.Write(e);
+            }
             w.Write(d.Index);
         }
     }
 
     void LoadExtra(SnapshotReader r)
     {
-        foreach (var f in _files.Values) f.Stream?.Dispose();
+        foreach (var f in _files.Values)
+        {
+            f.Stream?.Dispose();
+        }
         _files.Clear();
         _dirs.Clear();
         int n = r.ReadInt32();
@@ -74,7 +89,10 @@ public sealed partial class IoFileMgr
                 var access = read && write ? FileAccess.ReadWrite : write ? FileAccess.Write : FileAccess.Read;
                 try
                 {
-                    if (host == null) throw new FileNotFoundException(f.VitaPath);
+                    if (host == null)
+                    {
+                        throw new FileNotFoundException(f.VitaPath);
+                    }
                     f.Stream = new FileStream(host, write ? FileMode.OpenOrCreate : FileMode.Open, access, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
                     f.Stream.Position = pos;
                 }
@@ -91,7 +109,10 @@ public sealed partial class IoFileMgr
         {
             int fd = r.ReadInt32();
             var entries = new string[r.ReadInt32()];
-            for (int j = 0; j < entries.Length; j++) entries[j] = r.ReadStringNotNull();
+            for (int j = 0; j < entries.Length; j++)
+            {
+                entries[j] = r.ReadStringNotNull();
+            }
             _dirs[fd] = new OpenDir { Entries = entries, Index = r.ReadInt32() };
         }
     }
