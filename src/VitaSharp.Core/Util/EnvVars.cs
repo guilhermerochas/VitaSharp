@@ -557,6 +557,10 @@ public static class EnvVars
     /// <summary>Path of a raw image file (512-byte sectors) backing the internal eMMC at the block level (SceSdif host 0:
     /// the raw sector reads and writes of sdstor and homebrew). Unset = none. The file is read and written.</summary>
     public const string EmmcImage = "VITASHARP_EMMC_IMAGE";
+    /// <summary>Path of a raw image file (512-byte sectors) backing the memory card at the block level (SceMsif's
+    /// sector reads, writes and erases, and the "sdstor0:xmc-..."/"mcd-..." devices). Unset = none. The file is read
+    /// and written.</summary>
+    public const string MemoryCardImage = "VITASHARP_MEMCARD_IMAGE";
     /// <summary>1: log every raw sector access of the memory card and the eMMC (op, sectors, caller, result); without
     /// it only the first access of each caller and operation is logged.</summary>
     public const string TraceSectors = "VITASHARP_TRACE_SECTORS";

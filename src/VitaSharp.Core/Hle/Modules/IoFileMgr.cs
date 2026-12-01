@@ -25,6 +25,11 @@ public sealed partial class IoFileMgr : HleModule
         public int Priority = -1;
         /// <summary>A file on a guest driver's mount: its vnode and file object (0: a host file).</summary>
         public uint GuestVnode, GuestFile;
+        /// <summary>A partition of a block device ("sdstor0:", <see cref="Host.SdstorDevices"/>), its position and
+        /// whether it was opened for writing; null for files.</summary>
+        public Host.SdstorWindow? Block;
+        public long BlockPosition;
+        public bool BlockWritable;
 
         /// <summary>
         /// Where the read now waiting for its device time (<see cref="IoTiming.Read"/>) started, or -1. The host read is
@@ -104,6 +109,11 @@ public sealed partial class IoFileMgr : HleModule
         if (ResolveGuestMount(path, out string guestPath) is { } guestMount)
         {
             return GuestOpen(guestMount, path, guestPath, flags, mode);
+        }
+
+        if (Host.SdstorDevices.IsSdstorPath(path))
+        {
+            return OpenBlockDevice(path, flags);
         }
 
         // the walk the vfs makes before the open (a hook on ksceVopLookup sees it)
@@ -195,6 +205,11 @@ public sealed partial class IoFileMgr : HleModule
             return GuestTransfer(t, 0x10, buf, size);
         }
 
+        if (t is { Block: not null })
+        {
+            return BlockTransfer(t, buf, size, write: false);
+        }
+
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
         int n;
         long pos;
@@ -249,6 +264,11 @@ public sealed partial class IoFileMgr : HleModule
             return GuestTransfer(tf, 0x14, buf, size);
         }
 
+        if (tf is { Block: not null })
+        {
+            return BlockTransfer(tf, buf, size, write: true);
+        }
+
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
         lock (f)
         {
@@ -271,6 +291,11 @@ int fd, long offset, int whence)
             }
 
             return ksceVopLseekThroughEntry(guest.GuestVnode, guest.GuestFile, (uint)offset, (uint)(offset >> 32), (uint)whence);
+        }
+
+        if (guest is { Block: not null })
+        {
+            return BlockSeek(guest, offset, whence);
         }
 
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
@@ -335,6 +360,11 @@ int fd, long offset, int whence)
     [Hle]
     internal int sceIoPread(int fd, uint buf, uint size, long offset)
     {
+        if (_files.TryGetValue(fd, out OpenFile? block) && block.Block != null)
+        {
+            return BlockRead(block, buf, size, offset);
+        }
+
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
         int n;
         // the host read only, as in sceIoRead: the device model's wait is not a hitch of the frame
@@ -357,6 +387,11 @@ int fd, long offset, int whence)
     [Hle]
     internal int sceIoPwrite(int fd, uint buf, uint size, long offset)
     {
+        if (_files.TryGetValue(fd, out OpenFile? block) && block.Block != null)
+        {
+            return BlockWrite(block, buf, size, offset);
+        }
+
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
         RandomAccess.Write(f.Stream.SafeFileHandle, GuestMemory.ReadSpan(buf, (int)size), offset);
         return (int)size;

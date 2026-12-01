@@ -6310,7 +6310,7 @@
 0x40351E1A	sceMp4Reset	Mp4	SceMp4	-
 0x30E49E4D	sceMp4StartFileStreaming	Mp4	SceMp4	-
 0x6B69F900	sceMp4TimeToPTS	Mp4	SceMp4	-
-0x0F86BEEA	SceMsifForDriver_0F86BEEA	SystemServicesVsh	SceMsifForDriver	-	default
+0x0F86BEEA	SceMsifForDriver_0F86BEEA	SystemServicesVsh	SceMsifForDriver	-
 0x4EA579EF	SceMsifForDriver_4EA579EF	SystemServicesVsh	SceMsifForDriver	-
 0x6EDE7DBA	SceMsifForDriver_6EDE7DBA	SystemServicesVsh	SceMsifForDriver	-
 0x718BDFDE	SceMsifForDriver_718BDFDE	SystemServicesVsh	SceMsifForDriver	-	default
@@ -6320,8 +6320,8 @@
 0x4B751CE6	ksceMsifEnableSlowMode	SystemServicesVsh	SceMsifForDriver	-
 0xD0307849	ksceMsifGetMsInfo	SystemServicesVsh	SceMsifForDriver	-
 0x491E25B5	ksceMsifGetSlowModeState	SystemServicesVsh	SceMsifForDriver	-
-0x58654AA3	ksceMsifReadSector	SystemServicesVsh	SceMsifForDriver	-	default
-0x329035EF	ksceMsifWriteSector	SystemServicesVsh	SceMsifForDriver	-	default
+0x58654AA3	ksceMsifReadSector	SystemServicesVsh	SceMsifForDriver	-
+0x329035EF	ksceMsifWriteSector	SystemServicesVsh	SceMsifForDriver	-
 0x8A307D8B	MtpBgObserver::Initialize	MtpClient	SceMtpClient	-
 0xF13F51AF	MtpBgObserver::MtpBgObserver	MtpClient	SceMtpClient	-
 0xA513AD28	MtpBgObserver::Register	MtpClient	SceMtpClient	-

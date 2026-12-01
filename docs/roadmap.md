@@ -3645,6 +3645,24 @@ adiante.
   O que testar: com "Ativar Plugins do Kernel" e o kubridge, abrir um port que usa kuKernelRegisterExceptionHandler (ou
   um jogo com kubridge, ex. Dead Space) e conferir que roda igual (fps e tela); num F8, o `context.txt` tem a linha
   `CPU exceptions delivered to guest handlers:` e, se houve exceção, as linhas `cpu-exception #N` com o resultado.
+- (01/12/2026, falta testar) [P3][G] **Cartão de memória e eMMC como dispositivos de bloco: o `sdstor0:` e a imagem
+  do cartão** (feat/blockdev2; `Host/SdstorDevices.cs`, `IoFileMgr.BlockDevices.cs`,
+  `SystemServicesVsh.MsifKernel.cs`). No 3.74 o `sdstor.skprx` registra o dispositivo `sdstor0:` (sistema de arquivos
+  `sdstor_dev_fs`) com nomes `<dispositivo>-<lp|pp>-<act|ina|ign>-<partição>` (int, ext, gcd, mcd, uma, usd, xmc;
+  unused, idstor, sloader, os, vsh, vshdata, vtrm, user, userext, gamero, gamerw, updater, sysdata, mediaid, pidata
+  na ordem dos códigos, e entire), e as partições vêm do bloco mestre SCE no setor 0 ("Sony Computer Entertainment
+  Inc.", 16 entradas de 17 bytes em 0x50, 0xAA55). Agora, com `VITASHARP_EMMC_IMAGE` (int) ou o novo
+  `VITASHARP_MEMCARD_IMAGE` (xmc/mcd), cada partição abre como um arquivo lido, gravado, posicionado, com
+  `sceIoPread/Pwrite`, cópia ativa (`act`), inativa (`ina`) ou qualquer (`ign`), e `entire` o dispositivo inteiro;
+  sem imagem ou sem a partição, ENOENT (como antes). O `ksceMsifRead/Write/EraseSector` usa a imagem do cartão
+  (antes falhavam sempre com 0x803D0000) e a capacidade do `ksceMsifGetMediaInfo` é a dela. O `context.txt` da
+  captura F8 lista os dispositivos de bloco (setores, MiB, partições com código, tipo, início e tamanho; nunca o
+  caminho). Testes: `SdstorBlockDeviceTests` (6 casos; os de abertura, cartão e F8 falham sem a mudança). Fica de
+  fora: cartão de jogo e armazenamento USB (sem imagem). Testar: com uma imagem crua do eMMC em
+  `VITASHARP_EMMC_IMAGE` (e/ou do cartão em `VITASHARP_MEMCARD_IMAGE`), ligar o Sistema do Vita, abrir um homebrew que
+  lê partições cruas (ex.: um dumper de os0/vs0) ou formatar o cartão pelos Ajustes, conferir que funciona, e mandar
+  o `last.log` com as linhas `[sectors]` (a lista dos chamadores reais) e a captura F8 (seção dos dispositivos de
+  bloco).
 - (01/12/2026, falta testar) [P3][G] **Temas do Vita: instalação e uso pelo shell real** (feat/themes). Como o FW 3.74
   faz (shell.self + SceAppMgr): o `.pkg` de tema (content type 0x1F) fica em `ux0:theme/<content id>` com a licença em
   `ux0:license/theme/<content id>.rif`; o shell guarda o tema aplicado em `/CONFIG/THEME/current_theme` (e o fundo em
