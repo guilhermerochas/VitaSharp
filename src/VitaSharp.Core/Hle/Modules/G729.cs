@@ -83,7 +83,7 @@ public sealed unsafe partial class G729 : HleModule
             {
                 d.Tried = true;
                 d.Codec = FrameDecoder.Create(AVCodecID.AV_CODEC_ID_G729, 8000, 1);
-                if (d.Codec == null) Log.WarnOnce("g729-noffmpeg", "sceG729: FFmpeg g729 decoder unavailable, frames decode to silence");
+                Media.CodecUsage.Record("G.729 decoder (SceG729)", d.Codec != null, d.Codec != null ? "" : "FFmpeg g729 decoder unavailable: frames decode to silence");
             }
             int n = d.Codec?.Decode(GuestMemory.Ptr(input), FrameBytes, _pcm, 1) ?? 0;
             var dst = GuestMemory.Span<short>(output, FrameSamples);
@@ -121,7 +121,7 @@ public sealed unsafe partial class G729 : HleModule
         if (ctx == 0 || input == 0 || output == 0) return ERR_INVALID_ARGUMENT;
         lock (_lock)
             if (!_enc.ContainsKey(ctx)) return ERR_INVALID_ARGUMENT;
-        Log.WarnOnce("g729-enc", "sceG729: no G.729 encoder, emitting zero frames");
+        Media.CodecUsage.Record("G.729 encoder (SceG729)", false, "no G.729 encoder: zero 10-byte frames");
         GuestMemory.Fill(output, 0, FrameBytes);
         return 0;
     }

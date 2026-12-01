@@ -152,6 +152,7 @@ public sealed partial class Jpeg : HleModule
             dump = " ctrl[0..0x40]=" + Convert.ToHexString(b);
         }
         Log.WarnOnce(name, $"{name}(0x{a0:X8}, 0x{a1:X8}, 0x{a2:X8}, 0x{a3:X8}): split decoder layout unknown, refused{dump}");
+        Media.CodecUsage.Record("JPEG split decoder (SceJpeg)", false, "creation refused with EXCEED_MAX_SPLIT_DECODER (whole-image decoding works)");
         return ERR_EXCEED_MAX_SPLIT_DECODER;
     }
 
@@ -307,6 +308,7 @@ public sealed partial class Jpeg : HleModule
 
     int Decode(uint jpeg, uint isize, int mode, uint dst, uint osize, int format, uint temp, uint tempSize, bool limitSize)
     {
+        Media.CodecUsage.Record("JPEG decoder (SceJpeg)", true);
         if (jpeg == 0 || isize == 0 || dst == 0) return ERR_INVALID_POINTER;
         JpegImage img;
         try { img = JpegDecoder.Decode(GuestMemory.Span(jpeg, (int)isize)); }
