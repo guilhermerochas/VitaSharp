@@ -83,6 +83,11 @@ guest block 0x<key> thread 0x<tid> guest R15=0x<r15> thumb=<0|1> r0=0x.. ... sp=
 in native-crash.bin)` (all values in hex, zero when unknown: `guest block 0xFFFFFFFF` is none). The last lines come from a ring of 64 slots of 128 bytes after the
 record page of `native-crash.bin` (each log line's UTF-8, cut to the slot, written under the log's lock with no
 allocation), which the kernel keeps with the file when the process dies: also the buffered Info lines the log file lost.
+The test host installs the record too (`tests/VitaSharp.Tests/TestHostCrashLog.cs`): it maps `native-crash.bin` in
+`<temp>/vitasharp-testhost-crash-<pid>` and unlinks it at once (nothing is left behind; the mapping stays the handler's
+page), so a test that ends the host in native code leaves that stderr line in the output of `dotnet test`, under
+"Test host process crashed". `VITASHARP_DEBUG_NATIVE_CRASH=testhost` makes `NativeCrashRecordTests.TheTestHostCrashSelfTest`
+end its host that way (the child run of `ATestHostThatCrashesInGeneratedCodePrintsTheFatalLine`).
 The record line goes to the F8 capture (context.txt `previous-session:`, report.txt "Previous session"). What it says:
 - the pc: `generated code +0x..` is a fault in the JIT's code arena (its block from a table of the arena's 256-byte
   granules; `guest block unknown` when two small blocks share the granule); `outside the generated code` is native

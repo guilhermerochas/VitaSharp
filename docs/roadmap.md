@@ -8,12 +8,6 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 ## Diagnóstico
 
-- [ ] [P3][P] **Testhost do Linux/macOS com o registro de crash nativo** (o resto de "Crash no código gerado", em
-  "Corrigido, falta o usuário testar" de 01/12): o handler já escreve a linha `FATAL native exception (crash record)`
-  no stderr, mas o testhost não instala o `NativeCrashRecord` (só o `NativeCrashLog` do Windows, `TestHostCrashLog`);
-  falta instalá-lo numa pasta temporária do testhost sem quebrar os testes que conferem `Installed == false` e os que
-  trocam o bloco de dados (`DataForTests`).
-
 - [ ] [P3][M] **Modo celular no PC, o que falta** (o perfil de fases, os testes de orçamento e o perfil celular do
   desktop, `--phone-profile` / `VITASHARP_PHONE_PROFILE=1` com `build/phone-profile.ps1`/`.sh`, estão em "Corrigido,
   falta o usuário testar"; docs/notes/cpu-phases.md diz o que ele liga e o que não reproduz):
@@ -3896,6 +3890,20 @@ adiante.
   simulado de tick de 0,5 ms: 0 us girados e a série no tempo do dispositivo + 1 tick; sem a correção girava 6.000 us).
   O que testar: Dead Space no PC num trecho com carregamento (boot/streaming): o tempo de carga igual ao de antes e a
   CPU do processo menor na linha `PERF steady` (thread principal).
+- (01/12/2026, falta testar) [P3][P] **Testhost do Linux/macOS com o registro de crash nativo** (fix/testhostcrash;
+  o resto de "Crash no código gerado"): o testhost instala o `NativeCrashRecord` no Linux/macOS
+  (`tests/VitaSharp.Tests/TestHostCrashLog.cs`): o arquivo é mapeado em `<temp>/vitasharp-testhost-crash-<pid>` e
+  apagado na hora (o mapeamento continua sendo a página do handler; nada fica para trás), então um teste que derruba o
+  testhost em código nativo deixa a linha `FATAL native exception (crash record): signal 0x0B at pc ... generated code
+  +0x... guest block ... guest R15=... r0=...` na saída do `dotnet test`, em "Test host process crashed", onde antes
+  só havia a mensagem do runtime. Os testes da ordem dos handlers não trocam mais o bloco de dados global
+  (`DataForTests` saiu): `InstallLinux` recebe o bloco, e eles passam o seu, sem tocar no handler instalado do
+  testhost. Testes: `NativeCrashRecordTests.TheTestHostInstallsTheCrashRecordAndLeavesNoFile` e
+  `ATestHostThatCrashesInGeneratedCodePrintsTheFatalLine` (um `dotnet test` filho com
+  `VITASHARP_DEBUG_NATIVE_CRASH=testhost` cai no `TheTestHostCrashSelfTest` e a saída tem a linha). O que testar: no
+  Linux, no macOS ou no WSL, `VITASHARP_DEBUG_NATIVE_CRASH=testhost dotnet test tests/VitaSharp.Tests --filter
+  FullyQualifiedName=VitaSharp.Tests.NativeCrashRecordTests.TheTestHostCrashSelfTest` termina com "Test host process
+  crashed : FATAL native exception (crash record): signal 0x0B ..." e sem pasta `vitasharp-testhost-crash-*` no temp.
 - (01/12/2026, falta testar) [P3][M] **Modo celular no PC: as esperas acabam no prazo como o nanosleep do celular.**
   O perfil celular (`--phone-profile`) desligava todo giro (`HostTuning.AvoidBusyWaits`, como no Android), mas no
   Windows o timer de alta resolução acorda ~0,5 ms depois de um prazo curto, então um sceKernelDelayThread(1000) do
