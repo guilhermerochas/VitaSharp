@@ -28,7 +28,7 @@ public static unsafe partial class HostFaultSignals
 {
     // data block (8-byte words)
     private const int ArenaLo = 0, ArenaHi = 8, WindowCount = 16, Sites = 24, SiteCount = 32, OldHandler = 40,
-        OldFlags = 48, OldRestorer = 56, OldMask = 64, HostPage = 72, DefaultAction = 80, Windows = 128;
+        OldFlags = 48, OldRestorer = 56, OldMask = 64, HostPage = 72, DefaultAction = 80, EnteredCount = 120, Windows = 128;
 
     private const int MaxWindows = 64, BlockSize = Windows + 8 * MaxWindows;
 
@@ -157,6 +157,9 @@ public static unsafe partial class HostFaultSignals
         Volatile.Write(ref *(ulong*)(block + OldHandler), handler);
         return true;
     }
+
+    /// <summary>Data aborts the handler sent to a fault exit (statistics, tests; <see cref="HostFaultAborts.EnteredTotal"/>).</summary>
+    internal static long Entered => s_block == null ? 0 : Volatile.Read(ref *(long*)(s_block + EnteredCount));
 
     /// <summary>The handler this one chains to (tests).</summary>
     internal static ulong PreviousHandler => *(ulong*)(Block + OldHandler);
@@ -289,6 +292,9 @@ public static unsafe partial class HostFaultSignals
         a.Cbnz(X15, esrLoop, x: true);
         a.Bind(esrDone);
         a.Str(X12, X11, (int)abortStatusOffset);
+        a.LdrX(X16, X9, EnteredCount);          // statistics: two threads faulting at once may count one
+        a.AddImm(X16, X16, 1, x: true);
+        a.StrX(X16, X9, EnteredCount);
         a.StrX(X10, X2, Pc);                    // resume at the exit
         a.Ret();
         // a guest page touched otherwise: read/write again (mprotect of the host page), then the access runs again
@@ -392,6 +398,7 @@ public static unsafe partial class HostFaultSignals
         a.shl(r11d, 10);                          // -> WnR (bit 11)
         a.or(r11d, (int)DataAborts.TranslationFault);
         a.mov(__dword_ptr[r15 + (int)abortStatusOffset], r11d);
+        a.@lock.inc(__qword_ptr[r9 + EnteredCount]);
         a.mov(__qword_ptr[rdx + GregRip], r13);  // resume at the exit
         a.jmp(leave);
         // a guest page touched otherwise: read/write again (mprotect of the host page), then the access runs again

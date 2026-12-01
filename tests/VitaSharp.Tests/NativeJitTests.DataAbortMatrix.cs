@@ -192,11 +192,11 @@ public sealed unsafe partial class NativeJitTests
         Block b = AbortMatrixBlock(thumb, words);
         Assert.True(b.Owner!.HostFaultAborts);
         Assert.DoesNotContain(new ArmFrontend { HostFaultExits = true }.Translate(b).Insts, x => x.Op == IrOp.PageMapped);
-        long before = Interlocked.Read(ref HostFaultAborts.Entered);
+        long before = HostFaultAborts.EnteredTotal;
         CheckAbortMatrix("x64 host faults", static (s, b) => RunNative(s, NativeX64Compiler.Instance.Compile(b)!.NativeEntry), thumb, words, r0, r0Offset, sp, spOffset, abortAt);
         if (abortAt >= 0)
         {
-            Assert.True(Interlocked.Read(ref HostFaultAborts.Entered) > before, "the abort did not come through a host fault");
+            Assert.True(HostFaultAborts.EnteredTotal > before, "the abort did not come through a host fault");
         }
     }
     [Arm64SandboxTheory]
@@ -232,11 +232,11 @@ public sealed unsafe partial class NativeJitTests
             Block probe = AbortMatrixBlock(thumb, words);
             IrBlock faultIr = WithFaultExits(NativeArm64Compiler.NewFrontend()).Translate(probe);
             Assert.DoesNotContain(faultIr.Insts, x => x.Op == IrOp.PageMapped);
-            long before = Interlocked.Read(ref HostFaultAborts.Entered);
+            long before = HostFaultAborts.EnteredTotal;
             CheckAbortMatrix("arm64 host faults", (s, b) => RunArm64(sandbox, s, NativeArm64Compiler.Instance.Compile(b, sandbox.Stubs)!.NativeEntry), thumb, words, r0, r0Offset, sp, spOffset, abortAt);
             if (abortAt >= 0)
             {
-                Assert.True(Interlocked.Read(ref HostFaultAborts.Entered) > before, "the abort did not come through the fault handler");
+                Assert.True(HostFaultAborts.EnteredTotal > before, "the abort did not come through the fault handler");
             }
         }
         finally

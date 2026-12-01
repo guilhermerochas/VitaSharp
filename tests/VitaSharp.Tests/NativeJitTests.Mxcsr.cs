@@ -267,7 +267,7 @@ public sealed unsafe partial class NativeJitTests
             s->R[4] = AbortTestAddress;
             SetS(s, 20, Sentinel);
             SetS(s, 21, Sentinel);
-            long before = Interlocked.Read(ref HostFaultAborts.Entered);
+            long before = HostFaultAborts.EnteredTotal;
             RunNative(s, cb.NativeEntry);
             Assert.True(ExitReason.DataAbort == s->Exit, $"exit {s->Exit}");
             Assert.Equal(CodeBase + 4, s->R[15]);
@@ -276,7 +276,7 @@ public sealed unsafe partial class NativeJitTests
             Assert.Equal(Sentinel, GetS(s, 21)); // after the abort: not run
             if (HostFaultAborts.Supported && HostFaultAborts.X64FaultExits)
             {
-                Assert.True(Interlocked.Read(ref HostFaultAborts.Entered) > before, "the abort did not come through a host fault");
+                Assert.True(HostFaultAborts.EnteredTotal > before, "the abort did not come through a host fault");
             }
         }
         finally

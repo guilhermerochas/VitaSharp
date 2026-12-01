@@ -136,7 +136,8 @@ The interpreter, the IL backend, callouts, the ARM64 backend and the other hosts
 ### Host faults on Linux and Android (ARM64, x86-64)
 
 The same design on Linux/Android ARM64 and Linux x86-64 hosts with 4 KB pages: on by default on ARM64 since 27/11
-(`VITASHARP_DATA_ABORT_FAULTS=0` keeps the guards), opt-in with `=1` on Linux x86-64 until a Linux host confirms it;
+and on Linux x86-64 since 01/12 (the data abort matrix, the excpmgr and exception ledger tests pass through the
+SIGSEGV handler on a Linux x86-64 host; `VITASHARP_DATA_ABORT_FAULTS=0` keeps the guards);
 16 KB host pages (Apple silicon, some Android kernels) and macOS keep the guards. Why the default changed (perf/dsperf1):
 Dead Space's mixer thread (an Android port, kubridge registers a handler at boot) spends 66-91% of its CPU in generated
 code at 7.0-9.0 ns per guest cycle with the guards (six phone runs, ColdGuards included) and 5.1 ns with host faults
