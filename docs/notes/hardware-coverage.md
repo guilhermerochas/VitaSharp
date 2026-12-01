@@ -98,6 +98,9 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
   open MPEG-4 CELP implementation exists, the standard's tables come from the ISO/IEC 14496-5 reference software), and the CELP and G.729
   encoders produce zero frames; the split JPEG decoder is refused. Users: voice chat (`SceVoice`, Party), voice
   recording, games that record and play back the microphone.
+  Every codec the guest asks for is named once in the log (`codec: <name> requested (supported)` or `... but MISSING in
+  the emulator: <what it outputs>`) and in every F8 capture (`codec:` lines of `context.txt`, "Codecs" section of
+  `report.txt`, missing first; `Media/CodecUsage.cs`).
 - **Size:** MeP core interpreter [G]; IVC2 [G, unknown ISA]; running `vnzimg` to state 8 and serving RPCs [G]. CELP
   decoder from ISO/IEC 14496-3 [G].
 - **First testable delivery:** a MeP-c5 core interpreter (the base ISA is documented by Toshiba's MeP manuals) on a

@@ -432,6 +432,16 @@ public static class CaptureAnalyzer
             }
         }
 
+        List<string> codecLines = VitaSharp.Core.Media.CodecUsage.ReportSection(ContextSection(dir, stop: false), ctxStop);
+        if (codecLines.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in codecLines)
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         List<string> hooks = VitaSharp.Core.Hle.Modules.PluginHookStats.ReportSection(ContextSection(dir, stop: false), ctxStop);
         if (hooks.Count > 0)
         {

@@ -204,6 +204,12 @@ public static class CaptureContext
             sb.AppendLine(l);
         }
 
+        // the codecs the guest asked for, supported or missing (Media/CodecUsage.cs): report.txt's "Codecs"
+        foreach (string l in Media.CodecUsage.ContextLines())
+        {
+            sb.AppendLine(l);
+        }
+
         foreach (string l in MemBlockLines(emu))
         {
             sb.AppendLine(l);

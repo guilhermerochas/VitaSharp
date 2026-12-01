@@ -2739,6 +2739,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   podem ser copiadas é questão jurídica); (2) pedir aos detentores uma licença compatível. Com um deles decidido:
   decodificador (LSP → LPC, excitação adaptativa + MPE, filtro de síntese, pós-filtro se o Vita aplicar) testado com
   quadros sintéticos de saída calculável, depois o codificador (análise LPC, busca MPE) com ida e volta.
+  Feito (01/12/2026, codecs2): cada codec pedido pelo jogo aparece pelo nome no log e no F8 (`context.txt` `codec:`,
+  seção "Codecs" do `report.txt`, os que faltam primeiro; `Media/CodecUsage.cs`). Caminhos para os que faltam: o
+  codificador G.729 pode vir do bcg729 (GPLv3, compatível; ~4 mil linhas do codificador em ponto fixo, sem VAD/DTX
+  na primeira entrega), testado em ida e volta pelo decodificador do FFmpeg; o JPEG dividido passa um bloco de
+  controle de 0x60 bytes ao SceAvcodec, que o manda ao Venezia (RPC 0x1C2, ksceJpegCreateSplitDecoder 0x361238E2
+  grava o índice do decodificador em +0x5C e guarda +0x58); o formato do bloco sai do estudo do `libscejpegarm`.
 - [ ] [P3][G] Cartão de memória e eMMC como dispositivos de bloco, o que falta (`docs/notes/hardware-coverage.md`; a
   primeira entrega está em "Corrigido, falta o usuário testar"): os dispositivos do `sdstor` por cima do eMMC com
   imagem (tabela de partições, caminhos `sdstor0:int-lp-...`), a imagem do cartão de memória no `SceMsif`, e a lista
