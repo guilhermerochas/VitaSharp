@@ -690,6 +690,7 @@ public sealed class GpuQueue : IDisposable
         bool ended = false, sceneSeen = gate.SceneEnded;
         int timeoutMs = SceneGateTimeoutMs;
         long until = Environment.TickCount64 + timeoutMs;
+        BeginWorkerWait(SceneGateSubject, System.Diagnostics.Stopwatch.GetTimestamp());
         while (!_stopping && Interlocked.Read(ref _maxWaited) < d.Sequence && (timeoutMs == Timeout.Infinite || Environment.TickCount64 < until))
         {
             // the work recorded so far goes to the GPU and finished frames retire while the draw waits: a sync point
@@ -717,6 +718,7 @@ public sealed class GpuQueue : IDisposable
                 atSceneEnd = CopyAndHash(d);
             }
         }
+        EndWorkerWait();
         FrameLedger.AddSince(FrameLedger.Cat.GpuIdle, ti);
         if (s_gateCheck)
         {
@@ -843,6 +845,59 @@ public sealed class GpuQueue : IDisposable
 
     public int Pending => (int)(Submitted - Completed);
 
+    // ---- what the worker waits for inside a command (hang cause: the GPU waiting for a sync object). On the Vita the
+    // GPU waits at a scene's fragment sync object until the display released the buffer (sceGxmBeginScene), and the
+    // guest's libgxm/SceGpuEs4 calls wait for the GPU's notifications: a hang report names both sides without the game.
+
+    /// <summary>A wait of the GPU worker that a hang report describes (read only when a report is made).</summary>
+    public interface IWaitSubject
+    {
+        /// <summary>"sync object 0x.. to leave the display (released 3 of 4)".</summary>
+        string DescribeWait();
+    }
+
+    private const string SyncPointSubject = "a sync point";
+    private const string SceneGateSubject = "the guest to end the open scene of a held draw (scene gate)";
+    private object? _workerWaitSubject;
+    private long _workerWaitSince;
+    private long _workerWaitTimeouts;
+    private string? _lastWorkerWaitTimeout;
+
+    /// <summary>Waits of the worker (<see cref="WorkerWait"/>) that ran out of time.</summary>
+    public long WorkerWaitTimeouts => Interlocked.Read(ref _workerWaitTimeouts);
+
+    /// <summary>Threads inside <see cref="WaitFor"/> now (guest threads waiting for the GPU's progress).</summary>
+    public int ProgressWaiters => Volatile.Read(ref _progressWaiters);
+
+    /// <summary>The highest command sequence a thread waited for (<see cref="WaitFor"/>).</summary>
+    public long MaxWaited => Interlocked.Read(ref _maxWaited);
+
+    private void BeginWorkerWait(object subject, long since)
+    {
+        Volatile.Write(ref _workerWaitSince, since);
+        Volatile.Write(ref _workerWaitSubject, subject);
+    }
+
+    private void EndWorkerWait() => Volatile.Write(ref _workerWaitSubject, null);
+
+    private static string DescribeSubject(object subject) => subject is IWaitSubject waitSubject ? waitSubject.DescribeWait() : subject.ToString() ?? "";
+
+    /// <summary>" waiting 120 ms for sync object 0x.. to leave the display (...)" while the worker waits inside a
+    /// command, then, when any of its waits ran out of time, "; N of its sync waits ran out of time (last: ...)"; empty
+    /// when neither.</summary>
+    public string DescribeWorkerWait(long nowTimestamp)
+    {
+        string now = "";
+        if (Volatile.Read(ref _workerWaitSubject) is { } subject)
+        {
+            double ms = (nowTimestamp - Volatile.Read(ref _workerWaitSince)) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            now = string.Create(System.Globalization.CultureInfo.InvariantCulture, $" waiting {Math.Max(0, ms):F0} ms for {DescribeSubject(subject)}");
+        }
+
+        long timeouts = WorkerWaitTimeouts;
+        return timeouts == 0 ? now : $"{now}; {timeouts} of its sync waits ran out of time (last: {Volatile.Read(ref _lastWorkerWaitTimeout)})";
+    }
+
     /// <summary>The command the worker is executing (null between commands): hang reports show where the GPU thread is stuck.</summary>
     public GpuCommand? Executing => _executing;
     private volatile GpuCommand? _executing;
@@ -968,6 +1023,9 @@ public sealed class GpuQueue : IDisposable
         }
 
         TrackExecutedScene(cmd);
+        // set before the command's callback and its scene gate run: a hang report names the command the worker is held
+        // in (a sync object wait inside a callback, a held draw), not "nothing"
+        _executing = cmd;
 
         // the command's guest addresses are its process's: the worker reads and writes that address space until the
         // next command (deferred work in Idle runs in the last one; results that outlive it carry their own space)
@@ -1048,7 +1106,6 @@ public sealed class GpuQueue : IDisposable
 
         try
         {
-            _executing = cmd;
 #if VITASHARP_DEVELOPER
             Util.Developer.DevTrace.GpuCommand(cmd is PresentCommand);
 #endif
@@ -1217,9 +1274,30 @@ public sealed class GpuQueue : IDisposable
     /// flip that releases the buffer a held scene renders into shows that buffer before the scene draws into it).
     /// Returns false on the timeout.
     /// </summary>
-    public bool WorkerWait(Func<bool> done, object monitor, int timeoutMs)
+    public bool WorkerWait(Func<bool> done, object monitor, int timeoutMs, IWaitSubject? subject = null)
     {
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        object what = subject ?? (object)SyncPointSubject;
+        BeginWorkerWait(what, t0);
+        try
+        {
+            if (WorkerWaitLoop(done, monitor, timeoutMs, t0))
+            {
+                return true;
+            }
+
+            Interlocked.Increment(ref _workerWaitTimeouts);
+            Volatile.Write(ref _lastWorkerWaitTimeout, DescribeSubject(what));
+            return false;
+        }
+        finally
+        {
+            EndWorkerWait();
+        }
+    }
+
+    private bool WorkerWaitLoop(Func<bool> done, object monitor, int timeoutMs, long t0)
+    {
         while (true)
         {
             RunFlips();

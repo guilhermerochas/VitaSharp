@@ -37,13 +37,34 @@ public static unsafe class HangCause
             AddProcess(lines, process.Kernel.Threads.ToArray(), process.Describe() + (process.Suspended ? " (suspended)" : ""));
         }
 
-        if (emu.Gpu.Executing != null || emu.Gpu.Pending > 0)
+        if (GpuLine(emu.Gpu, System.Diagnostics.Stopwatch.GetTimestamp()) is { } gpu)
         {
-            string executing = emu.Gpu.Executing?.GetType().Name ?? "nothing";
-            lines.Add($"  host: the GPU worker is executing {executing}, {emu.Gpu.Pending} commands pending (submitted {emu.Gpu.Submitted}, completed {emu.Gpu.Completed})");
+            lines.Add("  " + gpu);
         }
 
         return lines;
+    }
+
+    /// <summary>"host: the GPU worker is executing X waiting N ms for sync object 0x.. to leave the display (...), M
+    /// commands pending (...); K threads wait for the GPU's progress (up to command S)", or null when the GPU is idle
+    /// with nothing waited.</summary>
+    public static string? GpuLine(VitaSharp.Core.Gpu.GpuQueue gpu, long nowTimestamp)
+    {
+        string waiting = gpu.DescribeWorkerWait(nowTimestamp);
+        int progressWaiters = gpu.ProgressWaiters;
+        if (gpu.Executing == null && gpu.Pending <= 0 && waiting.Length == 0 && progressWaiters == 0)
+        {
+            return null;
+        }
+
+        string executing = gpu.Executing?.GetType().Name ?? "nothing";
+        string line = $"host: the GPU worker is executing {executing}{waiting}, {gpu.Pending} commands pending (submitted {gpu.Submitted}, completed {gpu.Completed})";
+        if (progressWaiters > 0)
+        {
+            line += $"; {progressWaiters} threads wait for the GPU's progress (up to command {gpu.MaxWaited})";
+        }
+
+        return line;
     }
 
     private static void AddProcess(List<string> lines, GuestThread[] threads, string? process)
@@ -63,7 +84,15 @@ public static unsafe class HangCause
     }
 
     /// <summary>The verdict for one process's threads: the first line, then its details.</summary>
-    public static List<string> Analyze(IReadOnlyList<GuestThread> threads)
+    public static List<string> Analyze(IReadOnlyList<GuestThread> threads) => Analyze(threads, Environment.TickCount64);
+
+    /// <summary>A thread that runs guest code this long (host ms) without an HLE call is named as a loop with no kernel
+    /// call: a game thread calls the kernel many times a second, a spin on a variable no other thread writes does not.</summary>
+    public const long LoopWithoutCallMs = 1000;
+
+    /// <summary><see cref="Analyze(IReadOnlyList{GuestThread})"/> at host time <paramref name="nowMs"/>
+    /// (Environment.TickCount64: the open gap since each running thread's last HLE call).</summary>
+    public static List<string> Analyze(IReadOnlyList<GuestThread> threads, long nowMs)
     {
         var live = new List<GuestThread>();
         foreach (GuestThread thread in threads)
@@ -112,7 +141,19 @@ public static unsafe class HangCause
 
         if (running.Count > 0)
         {
-            var sb = new StringBuilder($"no guest wait holds it: {running.Count} of {live.Count} threads run: ");
+            int looping = 0;
+            foreach (GuestThread thread in running)
+            {
+                if (LoopGap(thread, nowMs) != null)
+                {
+                    looping++;
+                }
+            }
+
+            string head = looping > 0
+                ? $"no guest wait holds it: {running.Count} of {live.Count} threads run, {looping} in a loop of guest code with no kernel call for over {LoopWithoutCallMs} ms: "
+                : $"no guest wait holds it: {running.Count} of {live.Count} threads run: ";
+            var sb = new StringBuilder(head);
             for (int i = 0; i < running.Count; i++)
             {
                 if (i > 0)
@@ -120,10 +161,12 @@ public static unsafe class HangCause
                     sb.Append(", ");
                 }
 
-                sb.Append(Running(running[i]));
+                sb.Append(Running(running[i], nowMs));
             }
 
-            return [sb.ToString()];
+            var details = new List<string> { sb.ToString() };
+            details.AddRange(NeverSignalled(live, threads));
+            return details;
         }
 
         string verdict;
@@ -320,13 +363,53 @@ public static unsafe class HangCause
         return lines;
     }
 
-    /// <summary>"'name' 0x.. (Running in sceX)", "(Ready in guest code pc=0x...)", "(... blocked in the host)".</summary>
-    private static string Running(GuestThread thread)
+    /// <summary>The gap since the thread's last HLE call when it runs guest code (not inside a call, not blocked in the
+    /// host) for more than <see cref="LoopWithoutCallMs"/>; otherwise null.</summary>
+    private static GuestThread.HleGap? LoopGap(GuestThread thread, long nowMs)
+    {
+        if (thread.BlockedInHost || thread.OpenHleGap(nowMs) is not { } gap || gap.Milliseconds <= LoopWithoutCallMs)
+        {
+            return null;
+        }
+
+        return gap;
+    }
+
+    /// <summary>The threads that wait with no timeout for an object without an owner that no thread ever signalled,
+    /// while others run: "'loader' 0x.. waits with no timeout for eventflag f ..., never signalled by a thread [last op:
+    /// ...]" (a wait nothing in the process is going to end).</summary>
+    private static List<string> NeverSignalled(List<GuestThread> live, IReadOnlyList<GuestThread> threads)
+    {
+        var lines = new List<string>();
+        foreach (GuestThread thread in live)
+        {
+            if (!WaitsForever(thread) || thread.CurrentWaitSync is not KernelObject kernelObject || kernelObject.Signaller != null)
+            {
+                continue;
+            }
+
+            (string what, GuestThread? holder) = WaitGraph.Hop(kernelObject, threads);
+            if (holder == null)
+            {
+                lines.Add($"{WaitGraph.Named(thread)} waits with no timeout for {what}{LastOp(kernelObject)}");
+            }
+        }
+
+        return lines;
+    }
+
+    /// <summary>"'name' 0x.. (Running in sceX)", "(Ready in guest code pc=0x...)", "(... blocked in the host)", "(Running
+    /// in guest code pc=0x..., no HLE call for 5000 ms (...))".</summary>
+    private static string Running(GuestThread thread, long nowMs)
     {
         string where = thread.ShortState();
         if (!where.Contains(" in ", StringComparison.Ordinal))
         {
             where += string.Create(CultureInfo.InvariantCulture, $" in guest code pc=0x{thread.Core.State->R[15]:X8}");
+            if (LoopGap(thread, nowMs) is { } gap)
+            {
+                where += $", no HLE call for {gap}";
+            }
         }
 
         if (thread.BlockedInHost)

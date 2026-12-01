@@ -42,6 +42,10 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
     do `playtime.json`); o log de uma sessão que trava diz "PCSE00020 rodou sem travar na versão ebec3997" — é o
     ponto de partida de uma bisseção sem perguntar ao usuário.
     Feito (24/11/2026, feat/alg4-g; em "Corrigido, falta o usuário testar"): `Core.Util.GoodRuns`, no PC e no Android.
+  - [x] **Os outros tipos de trava numa linha:** espera que ninguém sinaliza com outras threads rodando, laço sem
+    chamada ao kernel e a GPU esperando um objeto de sync.
+    Feito (01/12/2026, feat/hangcause2; em "Corrigido, falta o usuário testar"): `Kernel/HangCause.cs`,
+    `Gpu/GpuQueue.cs` (`WorkerWait`/`DescribeWorkerWait`).
   - **Executáveis guardados por merge na main**, para que uma bisseção só precise bootar, sem compilar.
 
 - [x] Gravar tudo (F8) diz o contexto no próprio report.txt (pedido do usuário, 10/11/2026; agente snd1,
@@ -3476,6 +3480,26 @@ adiante.
   HLE chamou qual endereço (`guest-calls=[sceMp4OpenFile (lr ...) -> 0x...]`), também no motivo de "sem save state".
   Testar: MGS3, começar o jogo e apertar X para pular a cutscene: o jogo segue em vez de ficar com a tela preta.
 
+- (01/12/2026, falta testar) [P3][M] **A linha `hang cause:` cobre também laço sem chamada ao kernel, espera que
+  ninguém sinaliza e a GPU esperando sync** (feat/hangcause2; item "O log e a captura F8 dizem a causa de uma trava de
+  cara" de Diagnóstico). Com threads rodando, o veredito `no guest wait holds it` agora (1) diz `L in a loop of guest
+  code with no kernel call for over 1000 ms` quando uma thread roda código do guest sem nenhuma chamada HLE há mais
+  de 1 s, com `, no HLE call for <lacuna>` (ms de host, sono de ritmo, ciclos de guest) na entrada dela, e (2) traz uma
+  linha por thread que espera sem prazo um objeto que nenhuma thread sinalizou (`'x' waits with no timeout for
+  eventflag f ..., never signalled by a thread [last op: ...]`) — antes só a thread que rodava aparecia. A linha da GPU
+  (`host: the GPU worker is executing ...`) diz o que o worker espera dentro do comando e há quanto tempo (`waiting N
+  ms for sync object 0x.. to leave the display (sceGxmBeginScene's fragment sync object: displays released R, the
+  scene needs T)` ou o scene gate), quantas esperas de sync esgotaram os 250 ms e a última, e quantas threads esperam o
+  progresso da GPU (sceGxmFinish, flip); o comando citado é aquele em que o worker está preso também durante o
+  callback e o scene gate (antes a linha dizia `executing nothing` justamente nessa espera). Como o console faz: no Vita a GPU segura a cena no fragment sync object até o
+  display soltar o buffer, e as esperas do guest são os objetos do SceThreadmgr (estado WAITING com tipo e id do
+  objeto); o VitaSharp já registrava isso no `WaitGraph`/`SyncHistory`, faltava o lado da GPU e o laço sem chamada.
+  Testes: `HangCauseTests` (deadlock, impasse e espera com prazo já existiam;
+  `AWaitNoThreadEverSignalsIsNamedWhileAnotherThreadRuns`, `AThreadLoopingWithoutAKernelCallIsNamed`,
+  `TheGpuWorkerWaitingForASyncObjectIsNamed`). O que testar: o diagnóstico só conta como confirmado numa trava real
+  de jogo — num jogo que trava (PC: `[watchdog] STALL` no last.log; F8: `threads_*.txt`, context.txt `hang:` e a
+  seção "Hang cause" do report.txt), conferir se a linha `hang cause:` aponta o tipo certo (laço sem chamada, espera
+  nunca sinalizada, ou a GPU esperando o sync object) e se bate com o que se vê.
 - (01/12/2026, falta testar) [P2][G] Avaliar o .NET 11 para desempenho, parte desktop (pedido do usuário, 09/11/2026). Fechado: **o desktop fica no .NET 10** (padrão, CI e pacote); o .NET 11 empata, sem ganho que pague a troca. 21/11/2026 (perf/net11, sobre release/20261117): `-p:VitaSharpDotnet=net11.0` troca o TFM de todos os projetos (o padrão continua net10.0); SDK 11.0.100 GA fora do repo (`%LOCALAPPDATA%\VitaSharpTools\dotnet11`, o exe net11 roda com `DOTNET_ROOT` apontando para ele). Desktop compila nos dois com 0 avisos. Medida no mesmo commit, sem janela, pinado em 0xF0, ABBA, cada execução esperando CPU <= 40% (segunda série; a primeira, com a máquina carregada, deu o mesmo empate com mais ruído): replay-gpu de 146 quadros (PCSE00053, CPU do processo) net10 9,1/7,3/7,3 s x net11 8,5/7,3/8,0 s; Uncharted boot 2400 quadros 15,2/15,4 x 15,7/15,4 ms de CPU por quadro; Killzone boot 2400 quadros 11,8/10,7 x 9,9/11,6 ms; alocação por quadro (KZ ~260 KB, UC ~400 KB), contagem de GCs e pausa iguais; pico de memória do processo igual (+-3%: KZ ~920 MB, UC ~1000 MB, replay ~700 MB). Microbenchmarks (BenchmarkDotNet em processo, `--inProcess`, CPUs 4-7, ordem 11 10 10 11, melhor das duas de cada; o 0.15.2 não reconhece o .NET 11 fora do processo e o ClrMD do DisassemblyDiagnoser falha nele, então as medianas saem do log): CpuDispatch RunLoop il 86 x 87 µs, interp 230 x 222 µs, native 27,5 x 26,3 µs; CpuHleCharge 7,7 x 7,5 µs; Decode 151 x 164 ns; CompileIl 2,36 x 2,65 ms; CompileNativeX64 11,1 x 11,6 µs; LwMutex lock/unlock 98 x 120 ns, try-lock 75 x 93 ns; Mutex 88,6 x 88,6 ns; Sema 60,7 x 58,7 ns (net11 x net10; a variação entre execuções iguais chegou a 1,7x com a máquina dividida). Para medir o .NET 11 fora do processo, o BenchmarkDotNet precisa subir para uma versão que conheça o net11.0. Conclusão: as melhorias do JIT 11 (devirtualização de métodos genéricos virtuais, mais eliminação de bounds check, escape analysis de enumeradores, Monitor mais rápido) não aparecem no custo por quadro do emulador, que é dominado pelo código ARM gerado e pelo renderer. 01/12/2026: `perf/net11` existe e o commit do `-p:VitaSharpDotnet=net11.0` já está na release/20261129 (Directory.Build.props, docs/development.md); `dotnet build VitaSharp.sln -c Release -m:2 -p:UseSharedCompilation=false -p:VitaSharpDotnet=net11.0` com o SDK 11.0.100 de `%LOCALAPPDATA%\VitaSharpTools\dotnet11` compila a sln inteira em net11.0 com 0 avisos e 0 erros (3 min 36 s). Reavaliar quando: (1) o .NET 11 tiver servicing (11.0.x depois do GA) e o BenchmarkDotNet novo que reconheça o net11.0 fora do processo e com o DisassemblyDiagnoser funcionando (hoje só `--inProcess`, medianas do log); (2) o JIT do guest ou o renderer virarem o custo dominante de um jogo em gameplay; (3) o NativeAOT/CoreCLR do Android decidirem a troca (item da seção Android), pois TFM e CI mudam juntos. Sem mudar código do emulador. O que testar: nada, a menos que queira repetir: `DOTNET_ROOT=%LOCALAPPDATA%\VitaSharpTools\dotnet11` e `dotnet build VitaSharp.sln -c Release -p:VitaSharpDotnet=net11.0`.
 
 - (01/12/2026, falta testar) [P2][G] **SceCoredumpForDriver NID_A7D214A7 / NID_D064F6DC / NID_EF20949F: suspensão do
