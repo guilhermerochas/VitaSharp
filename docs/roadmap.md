@@ -2453,7 +2453,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   do usuário. Opção em Configurações > Avançado, `--psp-kernel=`, `VITASHARP_PSP_KERNEL`. F8 `compat_core.txt`:
   `psp kernel: source= (setting=) reason=` (só nome do arquivo, tamanho e hash curto); com só a chave, o btcnf diz
   `encrypted-key-present`. Guia de dump em `docs/notes/psp-compat.md` "PSP kernel". Testes `PspKernelSourceTests`.
-  Falta: a decifração com a chave (fatia b do pcbc aberto), a opção nos Ajustes do Android, o caminho (2).
+  Feito a decifração (feat/pspkernel2, 01/12/2026; em "Corrigido, falta o usuário testar"): fatia b do pcbc aberto.
+  Falta: a opção nos Ajustes do Android, o caminho (2).
 - [ ] [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
   o caminho "esperar o `pcbc.bin` tirado do console" para quem não tem o arquivo). Código nosso, no repositório, que faz no
   núcleo MIPS (Allegrex) o mesmo que o `os0:kd/pcbc.skprx` decifrado faz depois do `sceCompatInitEx`: monta a memória do
@@ -2490,6 +2491,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
        nenhuma chave de tag é lida). Doc: `docs/notes/psp-compat.md` "Open boot".
      - b. Decifra de `~PSP` do kernel pelo `PspKirk` com a chave de tag do arquivo do usuário. Teste: módulo `~PSP`
        montado no teste com uma tag e chaves de teste; sem chave, erro e linha do F8.
+       **Feito (feat/pspkernel2, 01/12/2026):** `Compat/Psp/PspModuleDecrypter.cs` (esquema das chaves de tag de 16
+       bytes, como o memlmd: chave de tag em 9 blocos pela kirk7 da seed, cabeçalho reordenado, SHA-1, KIRK comando 1
+       por `PspKirk.DecryptPrivateBlock`); o InitEx decifra o `/kd/pspbtcnf.bin` e o `PspBootConfig.Parse` lê. F8
+       `psp kernel decrypt: ... ok|failed: <motivo>|not run`. Testes `PspModuleDecrypterTests` (chaves e módulo
+       sintéticos) e `PspKernelSourceTests`. Fora: chaves de 0x90 bytes (esquema antigo) e a variante ECDSA.
      - c. `pspbtcnf.bin`: cabeçalho, modos, entradas {caminho, flags}; modo escolhido pelo apitype de `0x89FF0000`.
        Teste: btcnf sintético, ordem e filtro por modo.
        **Feito (feat/pcbc2, 30/11/2026):** `Compat/Psp/PspBootConfig.cs` (`Parse` dos bytes decifrados, `Select` pelo
@@ -3543,6 +3549,16 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P1][G] **Opção "Kernel do PSP": decifração dos módulos do kernel do PSP com a chave do
+  usuário** (feat/pspkernel2). Os módulos `~PSP` do pcff (tag 0x4C94A1F0) são decifrados como o memlmd faz com o
+  KIRK (`Compat/Psp/PspModuleDecrypter.cs`), com a chave de tag de `keys/pspemu.txt` e as chaves KIRK de
+  `keys/kirk.txt` (kirk1 e a kirk7 da seed da tag, achada pelo SHA-1 do cabeçalho); o InitEx decifra o
+  `/kd/pspbtcnf.bin` e lê o modo de boot. F8 `compat_core.txt`: `psp kernel decrypt: /kd/pspbtcnf.bin ok (kirk7 seed
+  0xNN, 0xN bytes)` ou `failed: <motivo> (<por quê>)`, nunca bytes de chave. **O que testar:** com o `keys/pspemu.txt`
+  (e o `keys/kirk.txt`) do seu Vita na pasta de dados, abrir um jogo de PSP e gravar o F8: o `compat_core.txt` deve
+  dizer `psp kernel decrypt: /kd/pspbtcnf.bin ok` e `boot: open stage=btcnf ... tag=0x4C94A1F0 result=ok mode=...`.
+  Se disser `failed`, mandar a linha (o motivo diz o que falta). Testes: `PspModuleDecrypterTests`,
+  `PspKernelSourceTests`.
 - (01/12/2026, falta testar) [P2][G] Avaliar o .NET 11 para desempenho, parte desktop (pedido do usuário, 09/11/2026). Fechado: **o desktop fica no .NET 10** (padrão, CI e pacote); o .NET 11 empata, sem ganho que pague a troca. 21/11/2026 (perf/net11, sobre release/20261117): `-p:VitaSharpDotnet=net11.0` troca o TFM de todos os projetos (o padrão continua net10.0); SDK 11.0.100 GA fora do repo (`%LOCALAPPDATA%\VitaSharpTools\dotnet11`, o exe net11 roda com `DOTNET_ROOT` apontando para ele). Desktop compila nos dois com 0 avisos. Medida no mesmo commit, sem janela, pinado em 0xF0, ABBA, cada execução esperando CPU <= 40% (segunda série; a primeira, com a máquina carregada, deu o mesmo empate com mais ruído): replay-gpu de 146 quadros (PCSE00053, CPU do processo) net10 9,1/7,3/7,3 s x net11 8,5/7,3/8,0 s; Uncharted boot 2400 quadros 15,2/15,4 x 15,7/15,4 ms de CPU por quadro; Killzone boot 2400 quadros 11,8/10,7 x 9,9/11,6 ms; alocação por quadro (KZ ~260 KB, UC ~400 KB), contagem de GCs e pausa iguais; pico de memória do processo igual (+-3%: KZ ~920 MB, UC ~1000 MB, replay ~700 MB). Microbenchmarks (BenchmarkDotNet em processo, `--inProcess`, CPUs 4-7, ordem 11 10 10 11, melhor das duas de cada; o 0.15.2 não reconhece o .NET 11 fora do processo e o ClrMD do DisassemblyDiagnoser falha nele, então as medianas saem do log): CpuDispatch RunLoop il 86 x 87 µs, interp 230 x 222 µs, native 27,5 x 26,3 µs; CpuHleCharge 7,7 x 7,5 µs; Decode 151 x 164 ns; CompileIl 2,36 x 2,65 ms; CompileNativeX64 11,1 x 11,6 µs; LwMutex lock/unlock 98 x 120 ns, try-lock 75 x 93 ns; Mutex 88,6 x 88,6 ns; Sema 60,7 x 58,7 ns (net11 x net10; a variação entre execuções iguais chegou a 1,7x com a máquina dividida). Para medir o .NET 11 fora do processo, o BenchmarkDotNet precisa subir para uma versão que conheça o net11.0. Conclusão: as melhorias do JIT 11 (devirtualização de métodos genéricos virtuais, mais eliminação de bounds check, escape analysis de enumeradores, Monitor mais rápido) não aparecem no custo por quadro do emulador, que é dominado pelo código ARM gerado e pelo renderer. 01/12/2026: `perf/net11` existe e o commit do `-p:VitaSharpDotnet=net11.0` já está na release/20261129 (Directory.Build.props, docs/development.md); `dotnet build VitaSharp.sln -c Release -m:2 -p:UseSharedCompilation=false -p:VitaSharpDotnet=net11.0` com o SDK 11.0.100 de `%LOCALAPPDATA%\VitaSharpTools\dotnet11` compila a sln inteira em net11.0 com 0 avisos e 0 erros (3 min 36 s). Reavaliar quando: (1) o .NET 11 tiver servicing (11.0.x depois do GA) e o BenchmarkDotNet novo que reconheça o net11.0 fora do processo e com o DisassemblyDiagnoser funcionando (hoje só `--inProcess`, medianas do log); (2) o JIT do guest ou o renderer virarem o custo dominante de um jogo em gameplay; (3) o NativeAOT/CoreCLR do Android decidirem a troca (item da seção Android), pois TFM e CI mudam juntos. Sem mudar código do emulador. O que testar: nada, a menos que queira repetir: `DOTNET_ROOT=%LOCALAPPDATA%\VitaSharpTools\dotnet11` e `dotnet build VitaSharp.sln -c Release -p:VitaSharpDotnet=net11.0`.
 
 - (01/12/2026, falta testar) [P2][G] **SceAppMgrForDriver NID_1574E1A4: montagem PFS por id (900 aplicativo, 901 save)**

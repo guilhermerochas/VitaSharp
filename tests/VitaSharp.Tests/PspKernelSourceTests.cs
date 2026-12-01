@@ -66,15 +66,18 @@ public sealed class PspKernelSourceTests(GuestMemoryFixture fixture) : IDisposab
 
     /// <summary>The window taken, a pcff with an encrypted pspbtcnf.bin placed, the setting chosen, InitEx run: its
     /// result and the window.</summary>
-    private (int Result, uint Window) InitEx(PspKernelSetting setting)
+    private (int Result, uint Window) InitEx(PspKernelSetting setting, byte[]? btcnf = null)
     {
         _harness.Emu.IsSystemProgram = true;
         _harness.Emu.PspKernelSetting = setting;
         _harness.Emu.KeysFolder = Keys;
-        byte[] pcff = PcffPackageTests.Package(("/kd/pspbtcnf.bin", PcffPackageTests.PspModule(PspKernelChoice.KernelTag)));
+        byte[] pcff = PcffPackageTests.Package(("/kd/pspbtcnf.bin", btcnf ?? PcffPackageTests.PspModule(PspKernelChoice.KernelTag)));
         File.WriteAllBytes(HostPath("vs0:app/NPXS10028/pcff.bin"), pcff);
         uint bases = _harness.Alloc(8);
         Assert.Equal(0, Call(Compat, "sceCompatAllocCdramWithHole", bases));
+
+        // ScePspemu's apitype of a PSP game (0x123) in the parameters at PSP 0x89FF0000
+        GuestMemory.W32(GuestMemory.R32(bases) + 0x1FF0000, 0x123);
         int result = Call(Compat, "sceCompatInitEx", 1);
         return (result, GuestMemory.R32(bases));
     }
@@ -132,6 +135,7 @@ public sealed class PspKernelSourceTests(GuestMemoryFixture fixture) : IDisposab
             Assert.Equal(Unavailable, result);
             Assert.Equal(0u, GuestMemory.R32(window + 0x600000));
             Assert.Equal("psp kernel: source=reimplementation (setting=auto) reason=no user pcbc.bin (keys/pcbc.bin or os0:kd/pcbc.bin) or key tag.4C94A1F0 (keys/pspemu.txt)", KernelLine());
+            Assert.Contains("psp kernel decrypt: not run (no user key of tag 0x4C94A1F0)", Compat.DiagnosticLines());
             Assert.Contains(Compat.DiagnosticLines(), line => line.StartsWith("boot: open stage=btcnf module=/kd/pspbtcnf.bin tag=0x4C94A1F0 result=encrypted-no-key", StringComparison.Ordinal));
         });
     }
@@ -200,8 +204,52 @@ public sealed class PspKernelSourceTests(GuestMemoryFixture fixture) : IDisposab
         });
     }
 
+    /// <summary>The user's tag key and KIRK keys (synthetic, random) with a pcff whose pspbtcnf.bin is a ~PSP module of
+    /// tag 0x4C94A1F0 encrypted under them: InitEx decrypts it as memlmd does, parses the boot config (the boot line is
+    /// ok with the tag), and the F8 says "decrypt ... ok" with the seed and size, never a key byte.</summary>
+    [Fact]
+    public void TheUsersTagKeyDecryptsTheBootConfig()
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            PspModuleDecrypterTests.SyntheticKeys keys = PspModuleDecrypterTests.NewKeys();
+            byte[] plain = PspBootConfigTests.TwoModes();
+            WriteKeysFile("pspemu.txt", Encoding.ASCII.GetBytes(keys.TagKeyText));
+            WriteKeysFile("kirk.txt", Encoding.ASCII.GetBytes(keys.KirkText));
+            InitEx(PspKernelSetting.Auto, PspModuleDecrypterTests.Encrypt(plain, PspKernelChoice.KernelTag, keys));
+
+            IReadOnlyList<string> lines = Compat.DiagnosticLines();
+            Assert.Contains($"psp kernel decrypt: /kd/pspbtcnf.bin ok (kirk7 seed 0x5A, 0x{plain.Length:X} bytes)", lines);
+            Assert.Contains(lines, line => line.StartsWith("boot: open stage=btcnf module=/kd/pspbtcnf.bin tag=0x4C94A1F0 result=ok", StringComparison.Ordinal));
+            string all = string.Join("\n", lines);
+            foreach (byte[] key in new[] { keys.TagKey, keys.Kirk1, keys.SeedKey })
+            {
+                Assert.DoesNotContain(Convert.ToHexString(key), all, StringComparison.OrdinalIgnoreCase);
+            }
+        });
+    }
+
+    /// <summary>The tag key without the user's kirk.txt: not decrypted, the F8 says why (no kirk1) and the btcnf stays
+    /// encrypted-key-present with the same reason.</summary>
+    [Fact]
+    public void WithoutTheKirkKeysTheDecryptionSaysWhy()
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            PspModuleDecrypterTests.SyntheticKeys keys = PspModuleDecrypterTests.NewKeys();
+            WriteKeysFile("pspemu.txt", Encoding.ASCII.GetBytes(keys.TagKeyText));
+            InitEx(PspKernelSetting.Auto, PspModuleDecrypterTests.Encrypt(PspBootConfigTests.TwoModes(), PspKernelChoice.KernelTag, keys));
+
+            IReadOnlyList<string> lines = Compat.DiagnosticLines();
+            Assert.Contains("psp kernel decrypt: /kd/pspbtcnf.bin failed: no-kirk1 (keys/kirk.txt has no kirk1)", lines);
+            Assert.Contains(lines, line => line.StartsWith("boot: open stage=btcnf module=/kd/pspbtcnf.bin tag=0x4C94A1F0 result=encrypted-key-present", StringComparison.Ordinal) && line.Contains("decryption failed: keys/kirk.txt has no kirk1", StringComparison.Ordinal));
+        });
+    }
+
     /// <summary>Automatic with only the user's key of tag 0x4C94A1F0: the firmware (the kernel modules' key), the btcnf
-    /// stage says the key is there (decrypting is slice b), the F8 has the key's size and short hash, never the key.</summary>
+    /// stage says the key is there, the F8 has the key's size and short hash, never the key.</summary>
     [Fact]
     public void AutoWithOnlyTheTagKeyUsesTheFirmwareKey()
     {

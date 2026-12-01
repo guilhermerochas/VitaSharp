@@ -144,6 +144,12 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     [SaveState.SnapshotIgnore] // diagnostics (F8) and the boot path of the last InitEx: chosen again on every InitEx
     PspKernelChoice _kernelChoice = PspKernelChoice.NotChosen(PspKernelSetting.Auto);
 
+    const string KernelDecryptNotRun = "psp kernel decrypt: not run (no kernel-tag pspbtcnf.bin read)";
+    const string KernelDecryptNoKey = "psp kernel decrypt: not run (no user key of tag 0x4C94A1F0)";
+
+    [SaveState.SnapshotIgnore] // diagnostics (F8): the decryption of the kernel modules with the user's key
+    string _kernelDecrypt = KernelDecryptNotRun;
+
     int _owner = -1;          // the process that took the memory window
     uint _window;             // the 64 MB window's cached base (the hole at +0x2000000..+0x3000000 is unmapped)
     uint _kernelWindow;       // the same memory through "SceCompatCdram", which SceCompat's own accesses use
@@ -573,7 +579,7 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
         }
 
         // the KIRK engine's keys are the hardware's: the user's file (never in the repository)
-        string kirkPath = KirkKeys.DefaultPath(Emu.Vfs.FsRoot);
+        string kirkPath = KirkKeys.PathIn(Emu.KeysFolder);
         _hardware.Kirk!.Keys = KirkKeys.Load(kirkPath);
         _hardware.Kirk.KeyMissing = name => Log.WarnOnce($"kirk-key:{name}", $"SceCompat: the PSP core's KIRK engine needs the key \"{name}\", which is not in {kirkPath} (docs/notes/psp-compat.md, \"KIRK\")");
 
@@ -674,12 +680,13 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     }
 
     /// <summary>The open boot's btcnf stage (docs/notes/psp-compat.md, "Open boot"): the pcff's /kd/pspbtcnf.bin. A
-    /// file still in its ~PSP envelope needs the decryption stage (slice b, which hands the decrypted bytes to
-    /// <see cref="PspBootConfig.Parse"/>); without it the boot line says encrypted-no-key. A plain file is parsed as
-    /// it is.</summary>
+    /// file still in its ~PSP envelope of the kernel tag is decrypted with the user's tag key and KIRK keys
+    /// (<see cref="PspModuleDecrypter"/>, slice b) and parsed; the F8's "psp kernel decrypt:" line says ok or why not.
+    /// Without the user's key the boot line says encrypted-no-key. A plain file is parsed as it is.</summary>
     void ReadBootConfig()
     {
         _btcnf = PspBootConfig.NotFound();
+        _kernelDecrypt = _kernelChoice.TagKey == null ? KernelDecryptNoKey : KernelDecryptNotRun;
         if (_pcff.Problem is PcffProblem.NotLoaded or PcffProblem.NoTable)
         {
             _btcnf = PspBootConfig.NoPcff();
@@ -694,20 +701,39 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
                 continue;
             }
 
-            if (file.IsModule)
+            uint offset = file.Address - PcffPackage.BaseAddress;
+            ReadOnlySpan<byte> bytes = GuestMemory.ReadSpan(_kernelWindow + PcffOffset + offset, (int)file.Size);
+            if (!file.IsModule)
             {
-                _btcnf = _kernelChoice.TagKey != null && file.Tag == PspKernelChoice.KernelTag
-                    ? PspBootConfig.EncryptedKeyPresent(file.Tag)
-                    : PspBootConfig.EncryptedNoKey(file.Tag);
-            }
-            else
-            {
-                uint offset = file.Address - PcffPackage.BaseAddress;
-                _btcnf = PspBootConfig.Parse(GuestMemory.ReadSpan(_kernelWindow + PcffOffset + offset, (int)file.Size));
+                _btcnf = PspBootConfig.Parse(bytes);
+                return;
             }
 
+            if (_kernelChoice.TagKey == null || file.Tag != PspKernelChoice.KernelTag)
+            {
+                _btcnf = PspBootConfig.EncryptedNoKey(file.Tag);
+                return;
+            }
+
+            // the user's key of the kernel tag: decrypted as memlmd does it, with the KIRK keys of the user's kirk.txt
+            KirkKeys kirk = KirkKeys.Load(KirkKeys.PathIn(Emu.KeysFolder));
+            PspModuleDecryption decryption = PspModuleDecrypter.Decrypt(bytes, _kernelChoice.TagKey, kirk);
+            _kernelDecrypt = KernelDecryptLine(file.Name, decryption);
+            Log.Info($"SceCompat: open boot: {_kernelDecrypt}");
+            _btcnf = decryption.Ok
+                ? PspBootConfig.Parse(decryption.Plain, file.Tag)
+                : PspBootConfig.EncryptedKeyPresent(file.Tag, decryption.Detail);
             return;
         }
+    }
+
+    /// <summary>The F8 line of the kernel module decryption with the user's key: which file, ok or the problem and
+    /// why (the seed number and sizes, never a key byte).</summary>
+    static string KernelDecryptLine(string fileName, PspModuleDecryption decryption)
+    {
+        return decryption.Ok
+            ? $"psp kernel decrypt: {fileName} ok ({decryption.Detail})"
+            : $"psp kernel decrypt: {fileName} failed: {PspModuleDecrypter.ProblemName(decryption.Problem)} ({decryption.Detail})";
     }
 
     /// <summary>The boot mode for the apitype ScePspemu wrote at PSP 0x89FF0000 (read when InitEx and Start run), into

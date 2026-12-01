@@ -22,6 +22,7 @@ public sealed partial class Compat
             string.Create(inv, $"SceCompat status {_status} (0 after InitEx, 2 running, 1 stopped); window 0x{_window:X8}"),
         ];
         lines.Add(_kernelChoice.DiagnosticLine());
+        lines.Add(_kernelDecrypt);
         PcffPackage pcff = _pcff;
         lines.AddRange(pcff.DiagnosticLines());
         lines.Add("boot: open " + pcff.BootStage());
