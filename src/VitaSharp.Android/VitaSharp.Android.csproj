@@ -197,6 +197,7 @@
   </Target>
 
   <ItemGroup>
+    <ProjectReference Include="..\VitaSharp.Gxm.Shader\VitaSharp.Gxm.Shader.csproj" />
     <ProjectReference Include="..\VitaSharp.Core\VitaSharp.Core.csproj" />
     <ProjectReference Include="..\VitaSharp.Renderer.Vulkan\VitaSharp.Renderer.Vulkan.csproj" />
     <ProjectReference Include="..\VitaSharp.Mobile.Core\VitaSharp.Mobile.Core.csproj" />
@@ -267,6 +268,7 @@
     <MauiFont Include="Resources\Fonts\*.ttf" />
     <TrimmerRootAssembly Include="VitaSharp.Core" RootMode="All" />
     <TrimmerRootAssembly Include="VitaSharp.Renderer.Vulkan" RootMode="All" />
+    <TrimmerRootAssembly Include="VitaSharp.Gxm.Shader" RootMode="All" />
   </ItemGroup>
 
 </Project>

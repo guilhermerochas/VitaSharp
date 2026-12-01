@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=1e474bba48b91070c63db5f18d8c6f0fe4fbde803d137b99e6f440da60880814 -->
+<!-- pair: README.pt-BR.md sha256=9bcddd834a227f719ae2290e6d868b313727b0abb828ee680596b8bdb57b98bb -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -388,6 +388,11 @@ dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # quick 
 Before a push run `build/prepush-check.ps1` (Windows) / `build/prepush-check.sh` (Linux, macOS, Git Bash): on exactly
 what is committed it runs script parity, the scripts' `--help`, ShellCheck, the code style, a 0-warning build and the
 `Category!=Slow` suite; push only after "prepush-check: ok".
+
+The code is split into projects in `src/`: the emulator core (`VitaSharp.Core`), the shader translator
+(`VitaSharp.Gxm.Shader`, Vita shaders to SPIR-V, builds on its own), the Vulkan renderer, the Desktop app and the
+Android app (`VitaSharp.Mobile.Core` + `VitaSharp.Android`); the list is in
+[development.md](docs/development.md#build-and-test).
 
 Everything else for contributors is in [`docs/development.md`](docs/development.md): the command line, packages, the
 test requirements per system, the code style, the developer options and the release process. Also:

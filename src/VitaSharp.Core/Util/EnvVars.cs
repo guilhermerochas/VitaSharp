@@ -180,11 +180,11 @@ public static class EnvVars
     /// <summary>The text file with the PSP compat core's KIRK keys (Compat/Psp/KirkKeys.cs); default: keys/kirk.txt in the
     /// data folder. The keys are the user's and never in the repository (docs/notes/psp-compat.md, "KIRK").</summary>
     public const string KirkKeys = "VITASHARP_KIRK_KEYS";
-    public const string DebugFs = "VITASHARP_DEBUG_FS";
+    public const string DebugFs = Gxm.Shader.ShaderEnvVars.DebugFs;
     public const string DebugInject = "VITASHARP_DEBUG_INJECT";
     public const string DebugMode = "VITASHARP_DEBUG_MODE";
-    public const string DebugNan = "VITASHARP_DEBUG_NAN";
-    public const string DebugTex0 = "VITASHARP_DEBUG_TEX0";
+    public const string DebugNan = Gxm.Shader.ShaderEnvVars.DebugNan;
+    public const string DebugTex0 = Gxm.Shader.ShaderEnvVars.DebugTex0;
     public const string DyldRelaunched = "VITASHARP_DYLD_RELAUNCHED";
     public const string FetchSplit = "VITASHARP_FETCH_SPLIT";
     /// <summary>1/0: consecutive programmable-blending draws of a one-sample scene share one fetch pass (the default on
@@ -195,7 +195,7 @@ public static class EnvVars
     /// one-sample fetch pass instead of reading a copy of the surface (default on tile-based GPUs; VulkanRenderer.SingleFetch.cs).</summary>
     public const string FetchLarge = "VITASHARP_FETCH_LARGE";
     /// <summary>=1: generated shaders copy register-resident uniforms into SA with a loop, as generator v19 did (A/B runs).</summary>
-    public const string ShaderUniformLoop = "VITASHARP_SHADER_UNIFORM_LOOP";
+    public const string ShaderUniformLoop = Gxm.Shader.ShaderEnvVars.ShaderUniformLoop;
     /// <summary>1/0: other draws of the scene keep rendering in an open fetch pass instead of ending it (default on
     /// tile-based GPUs; VulkanRenderer.SingleFetch.cs).</summary>
     public const string FetchPassJoin = "VITASHARP_FETCH_PASS_JOIN";
@@ -214,8 +214,8 @@ public static class EnvVars
     public const string FirmwareDir = "VITASHARP_FIRMWARE_DIR";
     public const string Ffmpeg = "VITASHARP_FFMPEG";
     public const string FuzzIter = "VITASHARP_FUZZ_ITER";
-    public const string G16 = "VITASHARP_G16";
-    public const string GeneratorVersionSalt = "VITASHARP_GENERATOR_VERSION_SALT";
+    public const string G16 = Gxm.Shader.ShaderEnvVars.G16;
+    public const string GeneratorVersionSalt = Gxm.Shader.ShaderEnvVars.GeneratorVersionSalt;
     public const string GlfwPlatform = "VITASHARP_GLFW_PLATFORM";
     public const string GpuDumpAt = "VITASHARP_GPU_DUMP_AT";
     /// <summary>=1: undefined Vulkan contents get loud values (new render targets magenta, depth/stencil discarded at a
@@ -504,7 +504,7 @@ public static class EnvVars
     public const string TscaleProcThread = "VITASHARP_TSCALE_PROC_THREAD";
     public const string TscaleVblank = "VITASHARP_TSCALE_VBLANK";
     public const string TscaleWait = "VITASHARP_TSCALE_WAIT";
-    public const string UbUnbounded = "VITASHARP_UB_UNBOUNDED";
+    public const string UbUnbounded = Gxm.Shader.ShaderEnvVars.UbUnbounded;
     /// <summary>=0 (A/B): the GPU worker does not re-read uniform buffers written after the draw call (default: re-read).</summary>
     public const string UbLate = "VITASHARP_UB_LATE";
     /// <summary>=0 (A/B): the late uniform copy happens when the GPU worker gets the draw, not after the guest ended the

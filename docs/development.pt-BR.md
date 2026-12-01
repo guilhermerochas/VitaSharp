@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=3bc6e3df18bca98053becbc484cf9a19ed08c065bb3c98b604c414ea2855c99e -->
+<!-- pair: development.md sha256=b10cd53e7dae7469f7c8f51a69a9b10464d3d57097479f92bbd4c1ca855f6c49 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -44,6 +44,14 @@ build/test-shards.ps1                                           # a mesma suíte
 build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <saída>       # o jogo de teste sem janela: falha num FAIL (também .sh)
 build/testgame-compare.ps1 <results.txt> <gravação>           # uma rodada do jogo de teste contra a de um PS Vita de verdade (também .sh; -Record)
 ```
+
+Projetos em `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memória; sem janela nem API gráfica), `VitaSharp.Gxm.Shader`
+(o tradutor de shaders: programas GXP/USSE do Vita para o GLSL compilado em SPIR-V, sem estado do emulador; usado pelo
+core, pelo renderizador Vulkan, pelo comando `shadercorpus` do Desktop e pelo Android, e compila sozinho com `dotnet
+build src/VitaSharp.Gxm.Shader`), `VitaSharp.Renderer.Vulkan`, `VitaSharp.Desktop`, `VitaSharp.Mobile.Core`,
+`VitaSharp.Android` e `VitaSharp.Core.Generators` (geradores de código). O projeto do tradutor não pode referenciar o
+core: o que os dois usam (`GxmFormats`, `GxmColorSurface`, as structs de vértice e de blend) fica no tradutor, e o que
+mexe com a memória do guest ou com arquivos (`GxmBlendInfoReader`, `GxpScanner`, `ShaderRecipeStore`) fica no core.
 
 A linha de comando tem também `install`, `install-firmware`, `boot-shell`, `test <cenário>` (cenários automáticos), `replay-gpu`, `rerun`, `verify`, `imports`, `update` e outras:
 `VitaSharp.Desktop --help`. Pacotes prontos (zip, instalador, tar.gz, AppImage, .app, .dmg; ReadyToRun ou Native AOT):
@@ -153,7 +161,9 @@ Os scripts shell seguem o Google Shell Style Guide e precisam passar no ShellChe
 - Perfil: `dotnet-trace` / `dotnet-counters` (`dotnet tool install -g dotnet-trace`, todos os sistemas); no Windows
   também o PerfView e o WPR/WPA (Windows Performance Toolkit). Mais em
   [`docs/notes/developer-tools.md`](notes/developer-tools.md).
-- Toda variável de ambiente é declarada em `src/VitaSharp.Core/Util/EnvVars.cs`, com o que ela faz.
+- Toda variável de ambiente é declarada em `src/VitaSharp.Core/Util/EnvVars.cs`, com o que ela faz. As que o tradutor
+  de shaders lê tiram o valor de `src/VitaSharp.Gxm.Shader/ShaderEnvVars.cs` (esse projeto não pode referenciar o
+  core); o `EnvVars` continua listando todas.
 
 ## Requisitos dos testes
 

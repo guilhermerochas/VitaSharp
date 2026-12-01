@@ -6,7 +6,7 @@
 #   --gate: fail (exit 3) when the overall line coverage or an assembly's is below its minimum in build/coverage-gate.txt
 #           (the CI coverage job). Raise the minimums when a measurement passes them; never lower them.
 #   env: REPORTGENERATOR (a reportgenerator executable to use; otherwise installed with --tool-path under <out>\tools).
-# Measured: the src projects the test project references (Core, Mobile.Core, Renderer.Vulkan, Desktop), without the
+# Measured: the src projects the test project references (Core, Gxm.Shader, Mobile.Core, Renderer.Vulkan, Desktop), without the
 # code third-party source generators write (System.Text.Json, LibraryImport). Android needs its workload and is not
 # built by the tests, so it is not in the report. The renderer's tests need a software Vulkan device
 # (Windows: Mesa lavapipe in %LOCALAPPDATA%\VitaSharpTools\mesa, else SwiftShader from Edge/Chrome;
