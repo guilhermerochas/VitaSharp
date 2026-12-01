@@ -3523,14 +3523,15 @@ adiante.
 - (01/12/2026, falta testar) [P3][M] **A linha `hang cause:` cobre também laço sem chamada ao kernel, espera que
   ninguém sinaliza e a GPU esperando sync** (feat/hangcause2; item "O log e a captura F8 dizem a causa de uma trava de
   cara" de Diagnóstico). Com threads rodando, o veredito `no guest wait holds it` agora (1) diz `L in a loop of guest
-  code with no kernel call for over 1000 ms` quando uma thread roda código do guest sem nenhuma chamada HLE há 1 s ou
-  mais, com `, no HLE call for <lacuna>` (ms de host, sono de ritmo, ciclos de guest) na entrada dela, e (2) traz uma
+  code with no kernel call for over 1000 ms` quando uma thread roda código do guest sem nenhuma chamada HLE há mais
+  de 1 s, com `, no HLE call for <lacuna>` (ms de host, sono de ritmo, ciclos de guest) na entrada dela, e (2) traz uma
   linha por thread que espera sem prazo um objeto que nenhuma thread sinalizou (`'x' waits with no timeout for
   eventflag f ..., never signalled by a thread [last op: ...]`) — antes só a thread que rodava aparecia. A linha da GPU
   (`host: the GPU worker is executing ...`) diz o que o worker espera dentro do comando e há quanto tempo (`waiting N
   ms for sync object 0x.. to leave the display (sceGxmBeginScene's fragment sync object: displays released R, the
   scene needs T)` ou o scene gate), quantas esperas de sync esgotaram os 250 ms e a última, e quantas threads esperam o
-  progresso da GPU (sceGxmFinish, flip). Como o console faz: no Vita a GPU segura a cena no fragment sync object até o
+  progresso da GPU (sceGxmFinish, flip); o comando citado é aquele em que o worker está preso também durante o
+  callback e o scene gate (antes a linha dizia `executing nothing` justamente nessa espera). Como o console faz: no Vita a GPU segura a cena no fragment sync object até o
   display soltar o buffer, e as esperas do guest são os objetos do SceThreadmgr (estado WAITING com tipo e id do
   objeto); o VitaSharp já registrava isso no `WaitGraph`/`SyncHistory`, faltava o lado da GPU e o laço sem chamada.
   Testes: `HangCauseTests` (deadlock, impasse e espera com prazo já existiam;

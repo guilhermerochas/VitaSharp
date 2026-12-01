@@ -311,7 +311,7 @@ process (the shell's other processes on indented lines, named), the first that h
   real hang (no deadline anywhere) reads apart from threads that wait for a long timer;
 - `no guest wait holds it: K of N threads run: 'x' .. (Running in sceFoo)`, `(Running in guest code pc=0x...)`,
   `, blocked in the host`: the hang is not a guest wait (a loop in guest code, an HLE call or host call that does not
-  return). A thread that runs guest code with no HLE call for 1 s or more (`HangCause.LoopWithoutCallMs`) is a loop
+  return). A thread that runs guest code with no HLE call for more than 1 s (`HangCause.LoopWithoutCallMs`) is a loop
   with no kernel call: the line becomes `K of N threads run, L in a loop of guest code with no kernel call for over
   1000 ms:` and that thread's entry adds `, no HLE call for <gap>` (host ms, pacing sleep, guest cycles, host late).
   Below it, one line per thread that waits with no timeout for an object no thread ever signalled (`'loader' .. waits
@@ -325,7 +325,7 @@ waits ran out of time (last: ...)` counts the waits that hit their limit (250 ms
 progress (up to command S)` counts the threads blocked until the GPU finishes a command (`sceGxmFinish`, a flip). The thread
 lists of the F8 capture (`threads_start.txt`, `threads_stop.txt`), the Android session's `[session] STALL` (which
 also carries the thread list) and context.txt (`hang:` lines; report.txt section "Hang cause", with the last stall's
-verdict from the log) have the same lines. `executing` is the GPU command the worker is inside (stuck in the
+verdict from the log) have the same lines. `executing` is the GPU command the worker is inside, from its callback and a held draw's scene gate on (stuck in the
 backend when it stays the same), `(not returned)` marks the HLE call a thread is blocked in (debug mode only; the last 6 calls per thread here, 16 in
 a capture's state.txt). The `wait` lines are the wait graph (`Kernel/WaitGraph.cs`): each waiting thread, the object
 it waits on and the thread that holds it (mutex owner) or that it waits for (thread end), followed to the end of the
