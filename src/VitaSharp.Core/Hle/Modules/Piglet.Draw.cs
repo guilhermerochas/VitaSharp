@@ -20,9 +20,32 @@ public sealed partial class Piglet
         /// texture's row order (row 0 = t 0).</summary>
         public bool FlipY;
         public bool Same(PgTarget o) => o.ColorAddr == ColorAddr && o.DepthSurface == DepthSurface && o.Width == Width && o.Height == Height;
+
+        /// <summary>Every field back to a new target's (a reused target describes a new surface or framebuffer).</summary>
+        public void Reset()
+        {
+            Surface = null;
+            Fbo = null;
+            ColorSurface = 0;
+            DepthSurface = 0;
+            ColorAddr = 0;
+            ColorStride = 0;
+            ColorFormat = 0;
+            Width = 0;
+            Height = 0;
+            FragmentSync = 0;
+            ColorBpp = 0;
+            HasDepth = false;
+            HasStencil = false;
+            FlipY = false;
+        }
     }
 
     PgTarget? _sceneTarget;
+
+    /// <summary>The target each draw describes to compare with the open scene's: reused while the scene goes on (a draw
+    /// allocates no target), it becomes the scene's own target when a new scene begins on it.</summary>
+    PgTarget _drawTarget = new();
     readonly Dictionary<(uint, uint), uint> _renderTargets = [];
     readonly HashSet<uint> _depthWritten = [];
     readonly Dictionary<PgFramebuffer, (uint Color, uint Depth)> _fboSurfaces = [];
@@ -41,28 +64,51 @@ public sealed partial class Piglet
         return _renderTargets[(w, h)] = rt;
     }
 
-    PgTarget DefaultTarget(PgSurface s) => new()
-    {
-        Surface = s, ColorSurface = s.ColorSurface, DepthSurface = s.DepthSurface, ColorAddr = s.ColorBuffer, ColorStride = s.Stride,
-        ColorFormat = s.Config.Is565 ? 0x30100000u : 0u, ColorBpp = s.Config.Is565 ? 2 : 4, Width = s.Width, Height = s.Height,
-        FragmentSync = s.Window ? s.SyncObjects[s.Back] : 0, HasDepth = s.Config.Depth > 0, HasStencil = s.Config.Stencil > 0, FlipY = true,
-    };
+    PgTarget DefaultTarget(PgSurface s) => DefaultTarget(s, new PgTarget());
 
-    /// <summary>The draw target of <paramref name="c"/>: its framebuffer object (when complete) or its draw surface.</summary>
-    PgTarget? CurrentTarget(PgContext c)
+    /// <summary>The target of a window or pbuffer surface, written into <paramref name="t"/>.</summary>
+    static PgTarget DefaultTarget(PgSurface s, PgTarget t)
     {
-        if (c.Framebuffer is { } f) return FboStatus(f) == Gl.FRAMEBUFFER_COMPLETE ? FboTarget(f) : null;
-        return c.Draw is { } s ? DefaultTarget(s) : null;
+        t.Reset();
+        t.Surface = s;
+        t.ColorSurface = s.ColorSurface;
+        t.DepthSurface = s.DepthSurface;
+        t.ColorAddr = s.ColorBuffer;
+        t.ColorStride = s.Stride;
+        t.ColorFormat = s.Config.Is565 ? 0x30100000u : 0u;
+        t.ColorBpp = s.Config.Is565 ? 2 : 4;
+        t.Width = s.Width;
+        t.Height = s.Height;
+        t.FragmentSync = s.Window ? s.SyncObjects[s.Back] : 0;
+        t.HasDepth = s.Config.Depth > 0;
+        t.HasStencil = s.Config.Stencil > 0;
+        t.FlipY = true;
+        return t;
     }
 
-    PgTarget FboTarget(PgFramebuffer f)
+    /// <summary>The draw target of <paramref name="c"/>: its framebuffer object (when complete) or its draw surface,
+    /// written into <paramref name="into"/>.</summary>
+    PgTarget? CurrentTarget(PgContext c, PgTarget into)
+    {
+        if (c.Framebuffer is { } f)
+        {
+            return FboStatus(f) == Gl.FRAMEBUFFER_COMPLETE ? FboTarget(f, into) : null;
+        }
+
+        return c.Draw is { } s ? DefaultTarget(s, into) : null;
+    }
+
+    PgTarget FboTarget(PgFramebuffer f) => FboTarget(f, new PgTarget());
+
+    PgTarget FboTarget(PgFramebuffer f, PgTarget t)
     {
         if (!_fboSurfaces.TryGetValue(f, out var surf))
         {
             surf = (Alloc(0x30, "fbo color surface"), Alloc(0x14, "fbo depth surface"));
             _fboSurfaces[f] = surf;
         }
-        var t = new PgTarget { Fbo = f, FlipY = false };
+        t.Reset();
+        t.Fbo = f;
         // colour
         if (f.Color.Texture is { } tex)
         {
@@ -130,12 +176,18 @@ public sealed partial class Piglet
     /// bound framebuffer object is incomplete or nothing can be drawn into.</summary>
     PgTarget? SceneFor(PgContext c)
     {
-        if (CurrentTarget(c) is not { } t)
+        if (CurrentTarget(c, _drawTarget) is not { } t)
         {
             if (c.Framebuffer != null) Err(c, Gl.INVALID_FRAMEBUFFER_OPERATION);
             return null;
         }
-        if (_sceneTarget == null || !_sceneTarget.Same(t)) BeginSceneOn(t);
+        if (_sceneTarget == null || !_sceneTarget.Same(t))
+        {
+            // the scene keeps this target: the next draws describe theirs in a new one
+            BeginSceneOn(t);
+            _drawTarget = new PgTarget();
+        }
+
         return _sceneTarget;
     }
 

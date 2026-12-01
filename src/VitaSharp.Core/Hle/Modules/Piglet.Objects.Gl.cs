@@ -1141,34 +1141,117 @@ public sealed partial class Piglet
     }
 
     /// <summary>GLES 2.0 4.4.5 framebuffer completeness, plus what GXM cannot render: separate depth and stencil
-    /// renderbuffers (one depth/stencil surface) and swizzled (cube map) or non-renderable colour textures.</summary>
+    /// renderbuffers (one depth/stencil surface) and swizzled (cube map) or non-renderable colour textures. Every draw
+    /// checks it: no LINQ, list or array.</summary>
     uint FboStatus(PgFramebuffer f)
     {
-        var atts = new[] { f.Color, f.Depth, f.Stencil }.Where(a => a.Type != 0).ToList();
-        if (atts.Count == 0) return Gl.FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
-        var sizes = new List<(uint, uint)>();
-        foreach (var a in atts)
+        var sizes = new AttachmentSizes();
+        uint status = AttachmentStatus(f, f.Color, ref sizes);
+        if (status == 0)
         {
-            if (a.Texture is { } t)
-            {
-                if (t.Deleted || !t.HasStorage || a.Level >= t.LevelCount || !t.Levels[a.Face, a.Level].Defined) return Gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
-                if (a != f.Color || !t.Format!.Renderable) return Gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
-                if (t.GxmType != TexLinear) return Gl.FRAMEBUFFER_UNSUPPORTED;
-                var lv = t.Levels[a.Face, a.Level];
-                sizes.Add((lv.W, lv.H));
-            }
-            else if (a.Renderbuffer is { } rb)
-            {
-                if (rb.Deleted || rb.Width == 0 || rb.Height == 0) return Gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
-                bool ok = a == f.Color ? rb.IsColor : a == f.Depth ? rb.IsDepth : rb.IsStencil;
-                if (!ok) return Gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
-                sizes.Add((rb.Width, rb.Height));
-            }
+            status = AttachmentStatus(f, f.Depth, ref sizes);
         }
-        if (sizes.Distinct().Count() > 1) return Gl.FRAMEBUFFER_INCOMPLETE_DIMENSIONS;
-        if (f.Depth.Renderbuffer is { } d && f.Stencil.Renderbuffer is { } s && d != s) return Gl.FRAMEBUFFER_UNSUPPORTED;
-        if (f.Color.Type == 0) return Gl.FRAMEBUFFER_UNSUPPORTED; // GXM scenes render a colour surface
+
+        if (status == 0)
+        {
+            status = AttachmentStatus(f, f.Stencil, ref sizes);
+        }
+
+        if (sizes.Attachments == 0)
+        {
+            return Gl.FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
+        }
+
+        if (status != 0)
+        {
+            return status;
+        }
+
+        if (sizes.Differ)
+        {
+            return Gl.FRAMEBUFFER_INCOMPLETE_DIMENSIONS;
+        }
+
+        if (f.Depth.Renderbuffer is { } depthBuffer && f.Stencil.Renderbuffer is { } stencilBuffer && depthBuffer != stencilBuffer)
+        {
+            return Gl.FRAMEBUFFER_UNSUPPORTED;
+        }
+
+        if (f.Color.Type == 0)
+        {
+            return Gl.FRAMEBUFFER_UNSUPPORTED; // GXM scenes render a colour surface
+        }
+
         return Gl.FRAMEBUFFER_COMPLETE;
+    }
+
+    /// <summary>The attachments of a framebuffer object seen so far and whether their sizes differ.</summary>
+    struct AttachmentSizes
+    {
+        public int Attachments, Sized;
+        public uint Width, Height;
+        public bool Differ;
+
+        public void Add(uint width, uint height)
+        {
+            if (Sized > 0 && (width != Width || height != Height))
+            {
+                Differ = true;
+            }
+
+            Width = width;
+            Height = height;
+            Sized++;
+        }
+    }
+
+    /// <summary>The status of one attachment (0: complete or not attached), its size added to
+    /// <paramref name="sizes"/>.</summary>
+    static uint AttachmentStatus(PgFramebuffer f, PgAttachment a, ref AttachmentSizes sizes)
+    {
+        if (a.Type == 0)
+        {
+            return 0;
+        }
+
+        sizes.Attachments++;
+        if (a.Texture is { } t)
+        {
+            if (t.Deleted || !t.HasStorage || a.Level >= t.LevelCount || !t.Levels[a.Face, a.Level].Defined)
+            {
+                return Gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+            }
+
+            if (a != f.Color || !t.Format!.Renderable)
+            {
+                return Gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+            }
+
+            if (t.GxmType != TexLinear)
+            {
+                return Gl.FRAMEBUFFER_UNSUPPORTED;
+            }
+
+            var level = t.Levels[a.Face, a.Level];
+            sizes.Add(level.W, level.H);
+        }
+        else if (a.Renderbuffer is { } rb)
+        {
+            if (rb.Deleted || rb.Width == 0 || rb.Height == 0)
+            {
+                return Gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+            }
+
+            bool ok = a == f.Color ? rb.IsColor : a == f.Depth ? rb.IsDepth : rb.IsStencil;
+            if (!ok)
+            {
+                return Gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+            }
+
+            sizes.Add(rb.Width, rb.Height);
+        }
+
+        return 0;
     }
 
     [Hle]
