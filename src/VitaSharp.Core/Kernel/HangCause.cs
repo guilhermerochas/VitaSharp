@@ -364,10 +364,10 @@ public static unsafe class HangCause
     }
 
     /// <summary>The gap since the thread's last HLE call when it runs guest code (not inside a call, not blocked in the
-    /// host) for <see cref="LoopWithoutCallMs"/> or more; otherwise null.</summary>
+    /// host) for more than <see cref="LoopWithoutCallMs"/>; otherwise null.</summary>
     private static GuestThread.HleGap? LoopGap(GuestThread thread, long nowMs)
     {
-        if (thread.BlockedInHost || thread.OpenHleGap(nowMs) is not { } gap || gap.Milliseconds < LoopWithoutCallMs)
+        if (thread.BlockedInHost || thread.OpenHleGap(nowMs) is not { } gap || gap.Milliseconds <= LoopWithoutCallMs)
         {
             return null;
         }

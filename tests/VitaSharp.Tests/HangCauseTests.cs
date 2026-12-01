@@ -318,36 +318,45 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
 
     /// <summary>A thread that runs with no HLE call for longer than <see cref="HangCause.LoopWithoutCallMs"/> (a spin on
     /// a variable no other thread writes): the verdict says a thread loops in guest code with no kernel call and that
-    /// thread's entry gives the gap (host time, pacing, guest cycles). The host time is passed in, never read from the
-    /// clock: a gap shorter than the limit is a thread that runs normally.</summary>
+    /// thread's entry gives the gap (host time, pacing, guest cycles). The times are passed in, never read from the
+    /// clock: a gap of exactly the limit is still a thread that runs normally, one millisecond more is a loop.</summary>
     [Fact]
     public void AThreadLoopingWithoutAKernelCallIsNamed()
     {
+        const long ReturnedAt = 10_000;
         _h.OnGuest(main =>
         {
             using var release = new ManualResetEventSlim();
             using var spinning = new ManualResetEventSlim();
             GuestRun spinner = _h.Start(self =>
             {
+                // the harness calls HLE functions directly, past the svc dispatch that stamps the return: stamp it as the
+                // dispatch does, at a host time the test chooses
                 Call(Tm, "sceKernelGetThreadId");
+                self.NoteHleReturn(ReturnedAt);
                 spinning.Set();
                 release.Wait();
             }, "hc-spinner");
             spinning.Wait();
-            Assert.Equal(ThreadStatus.Running, spinner.Thread.Status);
+            try
+            {
+                Assert.Equal(ThreadStatus.Running, spinner.Thread.Status);
 
-            long later = Environment.TickCount64 + 60_000;
-            List<string> looping = HangCause.Analyze([spinner.Thread], later);
-            Assert.StartsWith($"no guest wait holds it: 1 of 1 threads run, 1 in a loop of guest code with no kernel call for over {HangCause.LoopWithoutCallMs} ms: {N(spinner.Thread)} (Running in guest code pc=0x", looping[0]);
-            Assert.Contains(", no HLE call for ", looping[0], StringComparison.Ordinal);
-            Assert.Contains(" K guest cycles", looping[0], StringComparison.Ordinal);
+                List<string> looping = HangCause.Analyze([spinner.Thread], ReturnedAt + HangCause.LoopWithoutCallMs + 1);
+                Assert.StartsWith($"no guest wait holds it: 1 of 1 threads run, 1 in a loop of guest code with no kernel call for over {HangCause.LoopWithoutCallMs} ms: {N(spinner.Thread)} (Running in guest code pc=0x", looping[0]);
+                Assert.Contains($", no HLE call for {HangCause.LoopWithoutCallMs + 1} ms (pacing ", looping[0], StringComparison.Ordinal);
+                Assert.Contains(" K guest cycles", looping[0], StringComparison.Ordinal);
 
-            List<string> normal = HangCause.Analyze([spinner.Thread], 0);
-            Assert.StartsWith($"no guest wait holds it: 1 of 1 threads run: {N(spinner.Thread)} (Running in guest code pc=0x", normal[0]);
-            Assert.DoesNotContain("no HLE call", normal[0], StringComparison.Ordinal);
-
-            release.Set();
-            _h.Join(spinner);
+                List<string> normal = HangCause.Analyze([spinner.Thread], ReturnedAt + HangCause.LoopWithoutCallMs);
+                Assert.StartsWith($"no guest wait holds it: 1 of 1 threads run: {N(spinner.Thread)} (Running in guest code pc=0x", normal[0]);
+                Assert.DoesNotContain("no HLE call", normal[0], StringComparison.Ordinal);
+            }
+            finally
+            {
+                // a failed assertion must not leave the thread running into the next test
+                release.Set();
+                _h.Join(spinner);
+            }
         });
     }
 
@@ -372,23 +381,31 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
                 gpu.WorkerWait(() => released, monitor, int.MaxValue, subject);
             },
         });
-        waiting.Wait();
-        Until(() => gpu.DescribeWorkerWait(System.Diagnostics.Stopwatch.GetTimestamp()).Length > 0, "the worker's sync wait");
-
-        string? line = HangCause.GpuLine(gpu, System.Diagnostics.Stopwatch.GetTimestamp());
-        Assert.NotNull(line);
-        Assert.StartsWith("host: the GPU worker is executing CallbackCommand waiting ", line);
-        Assert.Contains(" ms for sync object 0x12340000 to leave the display (test), ", line, StringComparison.Ordinal);
-        Assert.DoesNotContain("ran out of time", line, StringComparison.Ordinal);
-        Assert.Contains(HangCause.Lines(_h.Emu), l => l.StartsWith("  host: the GPU worker is executing CallbackCommand waiting ", StringComparison.Ordinal));
-
-        lock (monitor)
+        try
         {
-            released = true;
-            Monitor.PulseAll(monitor);
+            waiting.Wait();
+            Until(() => gpu.DescribeWorkerWait(System.Diagnostics.Stopwatch.GetTimestamp()).Length > 0, "the worker's sync wait");
+
+            string? line = HangCause.GpuLine(gpu, System.Diagnostics.Stopwatch.GetTimestamp());
+            Assert.NotNull(line);
+            Assert.StartsWith("host: the GPU worker is executing CallbackCommand waiting ", line);
+            Assert.Contains(" ms for sync object 0x12340000 to leave the display (test), ", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("ran out of time", line, StringComparison.Ordinal);
+            Assert.Contains(HangCause.Lines(_h.Emu), l => l.StartsWith("  host: the GPU worker is executing CallbackCommand waiting ", StringComparison.Ordinal));
+        }
+        finally
+        {
+            // a failed assertion must not leave the GPU worker held for the next test
+            lock (monitor)
+            {
+                released = true;
+                Monitor.PulseAll(monitor);
+            }
+
+            gpu.WaitIdle();
         }
 
-        gpu.WaitIdle();
+        Assert.Equal("", gpu.DescribeWorkerWait(System.Diagnostics.Stopwatch.GetTimestamp()));
 
         // a wait that runs out of time is counted with its subject
         gpu.Submit(new Core.Gpu.CallbackCommand { Action = () => gpu.WorkerWait(static () => false, monitor, 0, subject) });

@@ -1023,6 +1023,9 @@ public sealed class GpuQueue : IDisposable
         }
 
         TrackExecutedScene(cmd);
+        // set before the command's callback and its scene gate run: a hang report names the command the worker is held
+        // in (a sync object wait inside a callback, a held draw), not "nothing"
+        _executing = cmd;
 
         // the command's guest addresses are its process's: the worker reads and writes that address space until the
         // next command (deferred work in Idle runs in the last one; results that outlive it carry their own space)
@@ -1103,7 +1106,6 @@ public sealed class GpuQueue : IDisposable
 
         try
         {
-            _executing = cmd;
 #if VITASHARP_DEVELOPER
             Util.Developer.DevTrace.GpuCommand(cmd is PresentCommand);
 #endif
