@@ -36,14 +36,20 @@ public sealed unsafe class H264Encoder : IDisposable
         _pkt = ffmpeg.av_packet_alloc();
     }
 
+    /// <summary>The encoders SceAvcenc may use, in the order they are tried: Cisco's OpenH264 (in the LGPL FFmpeg build
+    /// the emulator ships), then FFmpeg's default H.264 encoder ("", libx264 in GPL builds such as Homebrew's). The
+    /// tests hold each of them to SceAvcenc's contract; other encoders FFmpeg may have (asynchronous hardware ones such
+    /// as h264_videotoolbox or h264_mf) are never picked by name.</summary>
+    internal static IReadOnlyList<string> EncoderCandidates { get; } = ["libopenh264", ""];
+
     public static H264Encoder? TryCreate(int width, int height, int fps, int bitRate, int gop)
     {
-        return TryCreate(width, height, fps, bitRate, gop, ["libopenh264", ""]);
+        return TryCreate(width, height, fps, bitRate, gop, EncoderCandidates);
     }
 
     /// <summary>The encoder from the first of the given FFmpeg encoder names that opens ("" = FFmpeg's default H.264
-    /// encoder). Tests name each H.264 encoder the loaded FFmpeg has, to hold every one to SceAvcenc's contract.</summary>
-    internal static H264Encoder? TryCreate(int width, int height, int fps, int bitRate, int gop, string[] encoderNames)
+    /// encoder). Tests name each of <see cref="EncoderCandidates"/> alone, to hold every one to SceAvcenc's contract.</summary>
+    internal static H264Encoder? TryCreate(int width, int height, int fps, int bitRate, int gop, IReadOnlyList<string> encoderNames)
     {
         if (width <= 0 || height <= 0 || (width & 1) != 0 || (height & 1) != 0 || !FFmpegLoader.Available)
         {
