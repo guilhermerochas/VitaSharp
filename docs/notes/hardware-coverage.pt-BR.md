@@ -66,7 +66,7 @@ registrado, não é para emular); **ok** coberto.
 | Porta USB de dispositivo (conector multiuso) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cabo sempre desconectado (`0x10`) | **(b)** (Content Manager, armazenamento USB) |
 | Portas USB de host (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nada conectado | **(b)**, parte do modelo PS TV |
 | Slot do cartucho | `sdif` host 1, `gcauthmgr` | dump do cartucho servido por arquivos (`gro0:`/`grw0:`); a autenticação recusa | ok; autenticação (c) |
-| Cartão de memória, eMMC interno | `msif.skprx`, `sdif` host 0, `sdstor.skprx` | partições servidas por arquivos; leitura/escrita de setores falha (`0x803D0000`, `0x8032001A`), com log por chamador; um arquivo de imagem pode servir o eMMC | **(b)** |
+| Cartão de memória, eMMC interno | `msif.skprx`, `sdif` host 0, `sdstor.skprx` | partições servidas por arquivos; acesso a setores com log por chamador; arquivos de imagem podem servir o eMMC e o cartão de memória (setores e partições do `sdstor0:`); sem eles o acesso cru falha (`0x803D0000`, `0x8032001A`) | **(b)** |
 | Syscon, energia, bateria, RTC, botões | `syscon.skprx`, `ScePower`, `rtc.skprx` | HLE com bateria, carregador, eventos, timers de ociosidade, botão de energia, alarmes | ok |
 | Saída de áudio, chip de codec, conector de fone | `SceAudio`, `SceCodec` (I2C 0x34), `SceHpremote` | dispositivo de áudio do host; ajustes do codec aceitos; nada no conector | ok |
 | Microfone | `SceAudioin`, `SceCodec` | captura do host (OpenAL Soft no desktop, `AudioRecord` no Android) reamostrada para a taxa da porta no ritmo de grain do guest; silêncio sem dispositivo | feito (era **(b)**) |
@@ -224,8 +224,15 @@ compatibilidade PSP". Impacto: todo título de PSP e PSone, homebrew de PSP, Adr
   acesso cru a setores do cartão de memória e do eMMC vai para o log com quem chamou (`[sectors] ...`: o primeiro de
   cada chamador e operação, todos com `VITASHARP_TRACE_SECTORS=1`), e `VITASHARP_EMMC_IMAGE=<imagem crua>` faz um
   arquivo de imagem servir os comandos de setor do eMMC (lido e gravado; além do fim, 0x8032011F, o
-  ADDRESS_OUT_OF_RANGE do cartão como o sdif informa). Falta: os dispositivos do `sdstor` por cima (tabela de
-  partições, caminhos `sdstor0:`), a imagem do cartão de memória.
+  ADDRESS_OUT_OF_RANGE do cartão como o sdif informa). `VITASHARP_MEMCARD_IMAGE=<imagem crua>` faz o mesmo para o
+  cartão de memória (leitura, escrita e apagamento de setores do SceMsif; a capacidade informada é a da imagem; além
+  do fim, 0x803D0000). Sobre as duas imagens, o dispositivo `sdstor0:` do `sdstor` serve as partições do bloco mestre
+  SCE (setor 0: "Sony Computer Entertainment Inc.", 16 entradas de 17 bytes em 0x50) pelos nomes do sdstor,
+  `<int|xmc|mcd>-<lp|pp>-<act|ina|ign>-<os|vsh|user|userext|...|entire>`, como arquivos lidos, gravados e posicionados
+  pelas chamadas normais de E/S (`Host/SdstorDevices.cs`, `IoFileMgr.BlockDevices.cs`); um nome sem imagem ou sem a
+  partição é ENOENT. O `context.txt` da captura F8 lista cada dispositivo de bloco (tamanho da imagem, partições; nunca
+  o caminho). Falta: a lista dos chamadores reais pelos logs dos usuários, o cartão de jogo e o armazenamento USB (sem
+  imagem).
 - **Impacto:** o que o firmware faz no nível de bloco: formatar o cartão de memória pelos Ajustes, a atualização do
   sistema pelos Ajustes gravando `os0`/`vs0`, homebrew que lê ou grava partições cruas (os drivers de armazenamento
   da cena).

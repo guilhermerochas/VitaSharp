@@ -138,6 +138,11 @@ public static class CaptureContext
         sb.AppendLine(Storage.DataFolder.CaptureLine());
         // where the shader and code caches are (Android keeps them in the app's internal storage)
         sb.AppendLine(Storage.DataFolder.CacheLine());
+        // the block devices exposed (Host/SdstorDevices.cs): an image per device, its size and partitions, never its path
+        foreach (string l in Host.SdstorDevices.CaptureLines(emu.Host))
+        {
+            sb.AppendLine(l);
+        }
         // the Vita's time zone and summer time against the host's (a clock an hour off is read from here)
         sb.AppendLine(Firmware.SystemTimeZone.ClockLine(Hle.Modules.AppUtil.SystemRegistry(emu)));
         // the home screen's applied theme and its folder, with its theme.xml and licence (guest paths only)

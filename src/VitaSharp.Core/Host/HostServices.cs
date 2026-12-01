@@ -229,6 +229,11 @@ public sealed class HostServices : IDisposable
     /// <see cref="Util.EnvVars.EmmcImage"/>); null = no image, the sector commands reach no device (the partitions
     /// are served at the file level either way).</summary>
     public BlockImage? EmmcImage { get; set; } = BlockImage.FromEnvironment(Util.EnvVars.EmmcImage);
+
+    /// <summary>The image file backing the memory card at the block level (SceMsif's sectors and "sdstor0:xmc-..."
+    /// <see cref="Util.EnvVars.MemoryCardImage"/>); null = no image, the raw sector commands fail (the card's ux0: is
+    /// served at the file level either way).</summary>
+    public BlockImage? MemoryCardImage { get; set; } = BlockImage.FromEnvironment(Util.EnvVars.MemoryCardImage);
     /// <summary>The Wi-Fi's ad hoc mode between emulator instances (the LAN medium, <see cref="UdpAdhocMedium"/>); null =
     /// off (the default: ad hoc finds no one, as a Vita alone).</summary>
     public AdhocMedium? Adhoc { get; set; }
@@ -336,6 +341,7 @@ public sealed class HostServices : IDisposable
         Microphone?.Dispose();
         Location?.Dispose();
         EmmcImage?.Dispose();
+        MemoryCardImage?.Dispose();
         Adhoc?.Dispose();
         lock (CameraStreams)
         {

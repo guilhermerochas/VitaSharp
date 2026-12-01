@@ -18,6 +18,16 @@ public sealed partial class IoFileMgr
         foreach (var (fd, f) in files)
         {
             w.Write(fd); w.Write(f.VitaPath); w.Write(f.Tty); w.Write(f.Priority);
+            if (f.Block != null)
+            {
+                // a block device: reopened by its name (the image is the host's, as a file's contents)
+                w.Write(true);
+                w.Write(true);
+                w.Write(f.BlockWritable);
+                w.Write(f.BlockPosition);
+                continue;
+            }
+
             w.Write(f.Stream != null);
             if (f.Stream == null) continue;
             w.Write(f.Stream.CanRead); w.Write(f.Stream.CanWrite); w.Write(f.SavedPosition);
@@ -46,6 +56,20 @@ public sealed partial class IoFileMgr
             {
                 bool read = r.ReadBool(), write = r.ReadBool();
                 long pos = r.ReadInt64();
+                if (Host.SdstorDevices.IsSdstorPath(f.VitaPath))
+                {
+                    f.Block = Host.SdstorDevices.Resolve(f.VitaPath, Emu.Host);
+                    f.BlockWritable = write;
+                    f.BlockPosition = pos;
+                    if (f.Block == null)
+                    {
+                        Log.Warn($"Load state: cannot reopen {f.VitaPath}: no image backs it");
+                    }
+
+                    _files[fd] = f;
+                    continue;
+                }
+
                 var host = HostPath(f.VitaPath, write);
                 var access = read && write ? FileAccess.ReadWrite : write ? FileAccess.Write : FileAccess.Read;
                 try
