@@ -435,15 +435,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   tabelas (25/11/2026, adr4): tamanhos das entradas de exports/imports como o modulemgr 3.74, em "Corrigido, falta o
   usuário testar". Fechado (25/11/2026, adr4); o que ficou de fora é a opção futura do stub do 3.74 logo abaixo.
   Entradas de import antes do link (small4): em "Corrigido, falta o usuário testar".
-- [ ] [P3][M] (opção futura, decisão do lead: não agora) Import sem quem exporte com o stub do 3.74: no modulemgr 3.74
-  (decomp, só estudo) um NID que a biblioteca não exporta ("Library function entry not found ... (ignored)") ou de uma
-  biblioteca ainda não carregada fica com o stub "não ligado" `sub r12, pc, #8; mov pc, #0` (0xE24FC008, 0xE3A0F000):
-  a chamada salta para 0 e o processo cai (r12 = o stub); o stub original só é aceito se for 0xE24FC008, 0xE3E00000
-  (`mvn r0, #0`) ou `movw r12` (senão 0x8002D00A), e é religado quando a biblioteca carrega. Proposta: escrever esse
-  stub para um NID que nenhum módulo carregado exporta e que não está no `nids.txt` (o censo do 3.74), mantendo o
-  retorno 0 para NIDs do firmware que o HLE não implementa; teste com módulo sintético (cai em 0; NID do firmware sem
-  HLE devolve 0; biblioteca carregada depois religa). Risco que adiou: um NID real do 3.74 ausente do `nids.txt` faria
-  um jogo cair onde hoje recebe 0.
 - [x] [P3][M] **Save states:** ida e volta de cada módulo HLE e do escalonador com threads em espera. Feito
   (16/11/2026, rm1, test/savestate-waiting-thread): os módulos HLE já eram cobertos por
   `ModuleSnapshotTests.EveryModuleStateRoundTrips` (cada módulo salvo, carregado noutro emulador e salvo de novo, byte
@@ -3861,6 +3852,21 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P3][M] Import sem quem exporte com o stub do 3.74 (fix/importstub). No modulemgr 3.74
+  (decomp, só estudo) um NID que nenhuma biblioteca carregada exporta ("Library function entry not found ...
+  (ignored)") fica com o stub "não ligado": só as duas primeiras palavras são escritas, `sub r12, pc, #8; mov pc, #0`
+  (0xE24FC008, 0xE3A0F000), a chamada salta para 0 com r12 = o stub, e o stub é ligado quando uma biblioteca que o
+  exporta carrega (e volta a "não ligado" quando ela sai). O VitaSharp dava a esses imports o stub de HLE que devolvia
+  0. Agora o linker escreve o stub "não ligado" para um NID que nenhum módulo carregado exporta, que não está no
+  `nids.txt` e que o HLE não implementa (os NIDs do firmware sem HLE continuam com o stub de HLE que devolve 0; o censo
+  do 3.74 em `docs/hle/data` não tem nenhum NID fora do `nids.txt`); o módulo que exporta depois religa o stub. Log e
+  F8: o aviso "import sem quem exporte: NID ..., biblioteca ..., stub ..." sai na ligação, a linha "UNLINKED import"
+  do resumo de HLE (`hle_errors.txt` da captura, relatório da sessão) diz que a chamada salta para 0, e o prefetch
+  abort do salto para 0 nomeia o stub, o NID e a biblioteca. Testes: `UnlinkedImportTests` (stub escrito, a falha
+  nomeia o import, o exportador carregado depois religa, NID do firmware sem HLE devolve 0), e os de
+  `KernelModuleLoaderTests`, `SaveStatePluginTests` e `ModuleLoadCodeInvalidationTests` que esperavam o stub de HLE.
+  O que testar: os jogos e homebrews de sempre continuam abrindo; um homebrew que importa de um plugin não instalado
+  cai (como no Vita) e o log/F8 dizem qual import ficou sem quem exporte; com o plugin instalado ele roda.
 - (01/12/2026, falta testar) [P3][P] `Log.WarnOnce`/`Log.InfoOnce` sem custo quando a chave já foi vista
   (perf/logonce): os 39 chamadores de chave concatenada (`"prefixo" + x`: `Clib.Overflow`, `MediaPlayer` "avpix",
   `FFmpegVideoDecoder` "viddec-pix", `Audiodec` "audiodec-noffmpeg", NIDs do NP/shell/troféus, Sas, Ngs, Jpeg, Vulkan,
@@ -4745,7 +4751,7 @@ adiante.
   quem exporte: NID ..., biblioteca ...; no Vita 3.74 este stub saltaria para 0" e a lista entra no resumo de HLE que
   o `hle_errors.txt` da captura F8 e o relatório da sessão trazem ("UNLINKED import"). Testes:
   `UnlinkedImportTests`. Testar: num homebrew que importa de um plugin não instalado, o log e a captura F8 dizem qual
-  import ficou sem quem exporte.
+  import ficou sem quem exporte. Atualizado em 01/12/2026 (fix/importstub): o import agora fica com o stub "não ligado" do 3.74 em vez de devolver 0.
 
 - [ ] (24/11/2026, falta testar) [P3][M] Montagens somente leitura como o 3.74 (fix/adr4). O iofilemgr 3.74 guarda
   no ponto de montagem a marca de somente leitura (0x1000) e responde EROFS (0x8001001E) a abrir para escrita, criar,

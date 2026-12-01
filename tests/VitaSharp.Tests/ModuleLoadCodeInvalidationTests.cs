@@ -57,7 +57,8 @@ public sealed class ModuleLoadCodeInvalidationTests(GuestMemoryFixture fixture) 
         LoadedModule clientModule = _harness.Emu.LoadModule(Write("client.suprx", client.Build()));
         uint clientBase = clientModule.Segments[0].Address;
         uint stub = Assert.Single(_harness.Emu.Linker.BoundStubs(TestFn, TestLib, kernel: false));
-        Assert.Equal(0xEFu, GuestMemory.R32(stub) >> 24); // bound to the HLE until a module exports it
+        // a function neither the firmware nor the HLE has: left unlinked (sub r12, pc, #8) until a module exports it
+        Assert.Equal(Linker.UnlinkedStubWord0, GuestMemory.R32(stub));
         Block stubBlock = _harness.Emu.Code.GetFromAnyThread(stub, false);
         uint ownCode = SceModuleBuilder.FunctionAddress(clientBase, returnThree) & ~1u;
         Block ownBlock = _harness.Emu.Code.GetFromAnyThread(ownCode, true);

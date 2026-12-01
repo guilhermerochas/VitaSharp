@@ -146,6 +146,15 @@ public sealed unsafe class SaveStatePluginTests : IDisposable
         }
     }
 
+    /// <summary>The import stub <paramref name="caller"/> (a <see cref="SceModuleBuilder.CallImport"/> function) calls
+    /// is the FW 3.74 "not linked" stub: no module exports the function, and a call would jump to 0.</summary>
+    private static void AssertUnlinked(uint caller)
+    {
+        uint stub = GuestMemory.R32((caller & ~1u) + 8);
+        Assert.Equal(Linker.UnlinkedStubWord0, GuestMemory.R32(stub));
+        Assert.Equal(Linker.UnlinkedStubWord1, GuestMemory.R32(stub + 4));
+    }
+
     private uint RunGuest(uint function)
     {
         uint result = 0;
@@ -289,8 +298,8 @@ public sealed unsafe class SaveStatePluginTests : IDisposable
         return module.ExportLibraries.Single(library => library.LibNid == PluginLib).EntryAddress;
     }
 
-    /// <summary>A kernel module that imports the plugin's library weakly (bound while it is in the database, to the HLE
-    /// otherwise); returns its function that calls the import.</summary>
+    /// <summary>A kernel module that imports the plugin's library weakly (bound while it is in the database, left
+    /// unlinked otherwise); returns its function that calls the import.</summary>
     private uint LoadLibraryCaller(string name)
     {
         SceModuleBuilder builder = new SceModuleBuilder(name).WeakImport("SsPluginLib", PluginLib, PluginNid);
@@ -328,14 +337,14 @@ public sealed unsafe class SaveStatePluginTests : IDisposable
     {
         uint entry = LoadPluginLibrary();
         uint caller = LoadLibraryCaller("SsLibCaller");
-        Assert.NotEqual(7u, RunGuest(caller));
+        AssertUnlinked(caller);
         Assert.Equal(0, RegisterLibrary(entry));
         Assert.Equal(7u, RunGuest(caller));
 
         SaveStates.Save(_emu, StatePath, timeoutMs: 60_000);
         Assert.Equal(0, ReleaseLibrary(entry));
         Assert.False(LibraryInDatabase);
-        Assert.NotEqual(7u, RunGuest(caller));
+        AssertUnlinked(caller);
 
         SaveStates.Load(_emu, StatePath);
 
@@ -343,7 +352,7 @@ public sealed unsafe class SaveStatePluginTests : IDisposable
         Assert.Equal(7u, RunGuest(caller));
         Assert.Equal(LibraryAlreadyRegistered, RegisterLibrary(entry));
         Assert.Equal(0, ReleaseLibrary(entry));
-        Assert.NotEqual(7u, RunGuest(caller));
+        AssertUnlinked(caller);
 
         // the other way round: saved while it is out of the database, registered after the save
         SaveStates.Save(_emu, StateB, timeoutMs: 60_000);
@@ -353,10 +362,10 @@ public sealed unsafe class SaveStatePluginTests : IDisposable
         SaveStates.Load(_emu, StateB);
 
         Assert.False(LibraryInDatabase);
-        Assert.NotEqual(7u, RunGuest(caller));
+        AssertUnlinked(caller);
         Assert.Equal(LibraryNotRegistered, ReleaseLibrary(entry));
         uint later = LoadLibraryCaller("SsLibLaterCaller");
-        Assert.NotEqual(7u, RunGuest(later));
+        AssertUnlinked(later);
         Assert.Equal(0, RegisterLibrary(entry));
         Assert.Equal(7u, RunGuest(later));
     }
@@ -463,7 +472,7 @@ public sealed unsafe class SaveStatePluginTests : IDisposable
         Assert.Equal(0, ReleaseLibrary(entry));
         RunWorkTask(task, counter);
         Assert.Equal(7u, RunGuest(target));
-        Assert.NotEqual(7u, RunGuest(caller));
+        AssertUnlinked(caller);
         Assert.Equal(2u, GuestMemory.R32(counter));
 
         SaveStates.Load(_emu, StatePath);
