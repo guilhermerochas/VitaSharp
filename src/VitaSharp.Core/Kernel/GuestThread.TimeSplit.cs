@@ -63,6 +63,11 @@ public sealed partial class GuestThread
         /// <summary>HLE calls that wait or reschedule in the scheduler.</summary>
         public TimeSplitPart Waits;
 
+        /// <summary>Of <see cref="Waits"/>: the IPC requests to a system service (<see cref="HleCost.ServiceCall"/>: NP,
+        /// libshellsvc, liblocation, screenshot and media export), so a report tells a service's round trips from
+        /// the thread's own waits.</summary>
+        public long ServiceCalls;
+
         /// <summary>Times the thread gave its emulated core away.</summary>
         public long CoreReleases;
 
@@ -73,14 +78,15 @@ public sealed partial class GuestThread
                 Code = Code.Minus(earlier.Code),
                 Calls = Calls.Minus(earlier.Calls),
                 Waits = Waits.Minus(earlier.Waits),
+                ServiceCalls = ServiceCalls - earlier.ServiceCalls,
                 CoreReleases = CoreReleases - earlier.CoreReleases,
             };
         }
 
-        /// <summary>"code n h/g/lag ms, calls ..., waits ..., core releases n".</summary>
+        /// <summary>"code n h/g/lag ms, calls ..., waits ... (service calls n), core releases n".</summary>
         public readonly string Format()
         {
-            return $"code {Code.Format()}, calls {Calls.Format()}, waits {Waits.Format()} (n host/guest/lag ms), core releases {CoreReleases}";
+            return $"code {Code.Format()}, calls {Calls.Format()}, waits {Waits.Format()} (n host/guest/lag ms; service calls {ServiceCalls}), core releases {CoreReleases}";
         }
     }
 
@@ -129,6 +135,10 @@ public sealed partial class GuestThread
         if (function.CostClass is HleCost.SchedulerWait or HleCost.ServiceCall)
         {
             SplitAt(ref _timeSplit.Waits);
+            if (function.CostClass == HleCost.ServiceCall)
+            {
+                _timeSplit.ServiceCalls++;
+            }
         }
         else
         {

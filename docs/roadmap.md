@@ -1575,10 +1575,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   0 por padrão). Não era o JIT: a função real da thread rodada no sandbox ARM64 contra o interpretador (blocos,
   superblocos, succ, fault exits, guards, links) deu as 197 chamadas idênticas. Testes: `ServiceCallTests`, caso
   `service_call_start_race` no TestGame. O ponto (A) antigo (Toolkit::NP sai) não apareceu nas capturas de 28/11
-- [ ] Bibliotecas do firmware que são clientes SceIpmi de um serviço (decompilado 3.74): np_basic, np_manager,
-  np_message, np_party, np_ranking, np_signaling, np_tus, np_sns_facebook, liblocation, libSceScreenShot,
-  libScePhotoExport, libSceMusicExport, dbutil, libshellsvc. Conferir no decompilado quais exports chegam ao pedido
-  IPC e declarar os módulos HLE delas como `HleCost.ServiceCall` (hoje só o NpTrophy), com teste por biblioteca
 - [ ] Núcleos com identidade no `Scheduler`: hoje um pool global, e uma thread de prioridade maior iniciada com os 3
   núcleos ocupados toma o núcleo da primeira thread que passar por uma checagem (normalmente a que a iniciou). Estudar
   no threadmgr 3.74 (os0:kd/threadmgr.skprx) para qual núcleo vai uma thread iniciada (afinidade, fila por núcleo) e
@@ -3469,6 +3465,19 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
+
+- (01/12/2026, falta testar) **Chamadas IPC das bibliotecas clientes SceIpmi como `HleCost.ServiceCall`**
+  (feat/ipmicost). No decompilado 3.74, export a export (o export chega a uma chamada `SceIpmi_*` ou a um pedido
+  síncrono do cliente): np_basic 41/41, np_manager 83/91 (+ OAuth), np_party 13/13, np_ranking 32/32, np_signaling
+  3/18, np_tus 67/67, np_sns_facebook 61/61, liblocation 19/33, libSceScreenShot 8/9, libScePhotoExport 7/10,
+  libSceMusicExport 2/2, libshellsvc (SceShellUtil 4/40, SceShellSvc 1/10) viraram `Cost = HleCost.ServiceCall` no
+  `[Hle]` (383 declarações); os que respondem localmente seguem como entrada no kernel. np_message: nenhum dos 11
+  exports chega ao IPC (o pedido roda na thread da própria biblioteca), nada a marcar. dbutil: 31/214 exports chegam ao
+  IPC, mas nenhum deles existe em HLE (o HLE só tem 9 exports locais); entra quando forem implementados. A descrição da
+  thread (F8, GAPTRACE) conta as chamadas de serviço à parte (`service calls n` no time-split). Testes:
+  `HleCostTests.ServiceClientLibraries` (um export IPC e um local por biblioteca; os 12 IPC falham sem a marcação),
+  `GuestThreadTimeSplitTests.ServiceCallsAreWaitsCountedApart`. O que testar: jogos com NP/troféus/localização/
+  captura de tela (boot e menus online) continuam abrindo como antes.
 
 - (01/12/2026, falta testar) [P3][M] **Projeto próprio para o tradutor de shaders** (refactor/gxmshaderproj). O
   tradutor (`Gxp`, `ShaderGenerator`, `UsseTranslator`, `UsseDecoder`, `UsseControlFlow`, `ShaderOptions`, as receitas,

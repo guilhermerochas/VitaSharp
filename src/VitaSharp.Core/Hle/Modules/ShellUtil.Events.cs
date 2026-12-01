@@ -231,10 +231,10 @@ public sealed partial class ShellUtil : HleModule
     // ------------------------------------------------------------------ requests that wait for the shell
 
     /// <summary>The synchronous queries (0xC000B/C/D, 0xC0017): no shell service to answer.</summary>
-    [Hle("NID_8F2F143D", Nid = 0x8F2F143D, Library = Lib, Default = true)] int Sync0B(uint v) => SVC_UNAVAILABLE;
-    [Hle("NID_636544FB", Nid = 0x636544FB, Library = Lib, Default = true)] int Sync0C(uint v) => SVC_UNAVAILABLE;
-    [Hle("NID_BB54D049", Nid = 0xBB54D049, Library = Lib, Default = true)] int Sync0D(uint a, uint b, uint c) => SVC_UNAVAILABLE;
-    [Hle("NID_6F730976", Nid = 0x6F730976, Library = Lib, Default = true)] int Sync17() => SVC_UNAVAILABLE;
+    [Hle("NID_8F2F143D", Nid = 0x8F2F143D, Library = Lib, Default = true, Cost = HleCost.ServiceCall)] int Sync0B(uint v) => SVC_UNAVAILABLE;
+    [Hle("NID_636544FB", Nid = 0x636544FB, Library = Lib, Default = true, Cost = HleCost.ServiceCall)] int Sync0C(uint v) => SVC_UNAVAILABLE;
+    [Hle("NID_BB54D049", Nid = 0xBB54D049, Library = Lib, Default = true, Cost = HleCost.ServiceCall)] int Sync0D(uint a, uint b, uint c) => SVC_UNAVAILABLE;
+    [Hle("NID_6F730976", Nid = 0x6F730976, Library = Lib, Default = true, Cost = HleCost.ServiceCall)] int Sync17() => SVC_UNAVAILABLE;
 
     /// <summary>(const SceShellUtilLaunchAppParam *param = { const char *cmd (up to 959 characters) }): the shell
     /// launches the application of the command; without it nothing can start one.</summary>
@@ -471,7 +471,7 @@ public sealed partial class ShellUtil : HleModule
     }
 
     /// <summary>Connects to the shell's IPC server ("SceShellSvc"); always answers 0.</summary>
-    [Hle("NID_E91AEAD4", Nid = 0xE91AEAD4, Library = "SceShellSvc")] int Connect() => 0;
+    [Hle("NID_E91AEAD4", Nid = 0xE91AEAD4, Library = "SceShellSvc", Cost = HleCost.ServiceCall)] int Connect() => 0;
 
     /// <summary>Raises an event's flags (tests; the shell does it on the Vita).</summary>
     internal void RaiseEvent(int ev, bool state)

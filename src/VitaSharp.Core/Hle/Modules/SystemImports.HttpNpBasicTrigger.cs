@@ -46,7 +46,7 @@ public sealed partial class NpSocial
     /// 0x9000E (clear it) to the NP service. As sceNpBasicSetInGamePresence / Unset: no friends see it; with the
     /// local PSN services accepted, otherwise the server's error.
     /// </summary>
-    [Hle("NID_7F13243D", Nid = 0x7F13243D, Library = "SceNpBasic")]
+    [Hle("NID_7F13243D", Nid = 0x7F13243D, Library = "SceNpBasic", Cost = HleCost.ServiceCall)]
     int NpBasicSystemSetPresence(uint presence)
     {
         if (presence == 0)
@@ -63,7 +63,7 @@ public sealed partial class NpSocial
         return PsnAccount.Current.UsesLocalServices ? 0 : PsnAccount.Current.ServerError;
     }
 
-    [Hle("NID_FB1B7762", Nid = 0xFB1B7762, Library = "SceNpBasic")]
+    [Hle("NID_FB1B7762", Nid = 0xFB1B7762, Library = "SceNpBasic", Cost = HleCost.ServiceCall)]
     int NpBasicSystemClearPresence()
     {
         return PsnAccount.Current.UsesLocalServices ? 0 : PsnAccount.Current.ServerError;
@@ -77,7 +77,7 @@ public sealed partial class NpManager
 
     /// <summary>NID_44DF26F5 (SceNpManager)(uint32 *out): NULL 0x80550003, before the library's initialisation
     /// 0x80550002; then the synchronous request 0x90038 to the shell's NP service with one 4-byte output.</summary>
-    [Hle("NID_44DF26F5", Nid = 0x44DF26F5, Library = "SceNpManager")]
+    [Hle("NID_44DF26F5", Nid = 0x44DF26F5, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpManagerRequest90038(uint output)
     {
         if (output == 0)
@@ -99,7 +99,7 @@ public sealed partial class NpManager
     /// of five entitlements (sceNpAuthGetEntitlementById). An entitlement check: the ticket is the PSN server's, which
     /// cannot be reached (its error), and the local services' ticket carries none: never 1 unless the registry says so.
     /// </summary>
-    [Hle("NID_BF8921C8", Nid = 0xBF8921C8, Library = "SceNpManager")]
+    [Hle("NID_BF8921C8", Nid = 0xBF8921C8, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpManagerHasEntitlement(uint has)
     {
         GuestMemory.W32(has, 0);

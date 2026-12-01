@@ -230,24 +230,24 @@ public sealed partial class NpManager
     // ---- request ids
 
     /// <summary>(void): a new request of type 1 (the auth ticket request); its id or the error.</summary>
-    [Hle("sceNpManager_8D7981D4", Nid = 0x8D7981D4, Library = "SceNpManager")] int NpIpmiNewRequest1() => NewRequest(1, 0, true);
+    [Hle("sceNpManager_8D7981D4", Nid = 0x8D7981D4, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiNewRequest1() => NewRequest(1, 0, true);
     /// <summary>(void): a new request of type 2.</summary>
-    [Hle("sceNpManager_21F1D18E", Nid = 0x21F1D18E, Library = "SceNpManager")] int NpIpmiNewRequest2() => NewRequest(2, 0, true);
+    [Hle("sceNpManager_21F1D18E", Nid = 0x21F1D18E, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiNewRequest2() => NewRequest(2, 0, true);
     /// <summary>(int *id): a new request of type 4, its id written out.</summary>
-    [Hle("sceNpManager_4110B787", Nid = 0x4110B787, Library = "SceNpManager")] int NpIpmiNewRequest4(uint id) => NewRequest(4, id, false);
-    [Hle("sceNpManager_3907F96A", Nid = 0x3907F96A, Library = "SceNpManager")] int NpIpmiDeleteRequestA(uint id) => DeleteRequest(id);
-    [Hle("sceNpManager_A3E472B8", Nid = 0xA3E472B8, Library = "SceNpManager")] int NpIpmiDeleteRequestB(uint id) => DeleteRequest(id);
-    [Hle("sceNpManager_737B2820", Nid = 0x737B2820, Library = "SceNpManager")] int NpIpmiAbortRequestA(uint id) => AbortRequest(id);
-    [Hle("sceNpManager_6EA27D2A", Nid = 0x6EA27D2A, Library = "SceNpManager")] int NpIpmiAbortRequestB(uint id) => AbortRequest(id);
+    [Hle("sceNpManager_4110B787", Nid = 0x4110B787, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiNewRequest4(uint id) => NewRequest(4, id, false);
+    [Hle("sceNpManager_3907F96A", Nid = 0x3907F96A, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiDeleteRequestA(uint id) => DeleteRequest(id);
+    [Hle("sceNpManager_A3E472B8", Nid = 0xA3E472B8, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiDeleteRequestB(uint id) => DeleteRequest(id);
+    [Hle("sceNpManager_737B2820", Nid = 0x737B2820, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiAbortRequestA(uint id) => AbortRequest(id);
+    [Hle("sceNpManager_6EA27D2A", Nid = 0x6EA27D2A, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiAbortRequestB(uint id) => AbortRequest(id);
 
     // ---- requests
 
     /// <summary>(id, SceNpId *out): 0xB0000/1, the request's NpId (0x24).</summary>
-    [Hle("sceNpManager_82DA7CFD", Nid = 0x82DA7CFD, Library = "SceNpManager")]
+    [Hle("sceNpManager_82DA7CFD", Nid = 0x82DA7CFD, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpIpmiB0000(uint id, uint npId) => Request(id, 0xB0000, [Buf.Of(id)], _ => [new(npId, 0x24)]);
 
     /// <summary>(id, SceNpId *out): 0xB0002/3.</summary>
-    [Hle("sceNpManager_2841C20F", Nid = 0x2841C20F, Library = "SceNpManager")]
+    [Hle("sceNpManager_2841C20F", Nid = 0x2841C20F, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpIpmiB0002(uint id, uint npId) => Request(id, 0xB0002, [Buf.Of(id)], _ => [new(npId, 0x24)]);
 
     /// <summary>(id, void *ticket 0x600, uint *size): a ticket request; the size in is *size when a buffer is given,
@@ -259,13 +259,13 @@ public sealed partial class NpManager
         return Request(id, method, [Buf.Of(id, GuestMemory.R32(extra))], _ => [new(size, 4), new(extra, 4), new(ticket, 0x600)]);
     }, MGR_NOT_INITIALIZED);
 
-    [Hle("sceNpManager_7CE94530", Nid = 0x7CE94530, Library = "SceNpManager")] int NpIpmiB0004(uint id, uint ticket, uint size) => TicketRequest(0xB0004, id, ticket, size);
-    [Hle("sceNpManager_E2FAC2CA", Nid = 0xE2FAC2CA, Library = "SceNpManager")] int NpIpmiB0006(uint id, uint ticket, uint size) => TicketRequest(0xB0006, id, ticket, size);
-    [Hle("sceNpManager_5EB63590", Nid = 0x5EB63590, Library = "SceNpManager")] int NpIpmiB0008(uint id, uint ticket, uint size) => TicketRequest(0xB0008, id, ticket, size);
+    [Hle("sceNpManager_7CE94530", Nid = 0x7CE94530, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiB0004(uint id, uint ticket, uint size) => TicketRequest(0xB0004, id, ticket, size);
+    [Hle("sceNpManager_E2FAC2CA", Nid = 0xE2FAC2CA, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiB0006(uint id, uint ticket, uint size) => TicketRequest(0xB0006, id, ticket, size);
+    [Hle("sceNpManager_5EB63590", Nid = 0x5EB63590, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiB0008(uint id, uint ticket, uint size) => TicketRequest(0xB0008, id, ticket, size);
 
     /// <summary>(id, void *a 0x1D0, void *b 0x10): 0xB000A/B with which outputs are wanted; both arrive in local
     /// buffers and are copied out once the request id is given back.</summary>
-    [Hle("sceNpManager_2FE3625C", Nid = 0x2FE3625C, Library = "SceNpManager")]
+    [Hle("sceNpManager_2FE3625C", Nid = 0x2FE3625C, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpIpmiB000A(uint id, uint a, uint b) => WithScratch(t =>
     {
         uint la = Scratch(t, 0x1D0), lb = Scratch(t, 0x10);
@@ -277,15 +277,15 @@ public sealed partial class NpManager
     }, MGR_NOT_INITIALIZED);
 
     /// <summary>(id, const void *a 0x44, const void *b 0x24): 0xB000C/D, nothing back but the result.</summary>
-    [Hle("sceNpManager_63EF4853", Nid = 0x63EF4853, Library = "SceNpManager")]
+    [Hle("sceNpManager_63EF4853", Nid = 0x63EF4853, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpIpmiB000C(uint id, uint a, uint b) => Request(id, 0xB000C, [Buf.Of(id), new(a, 0x44), new(b, 0x24)], _ => []);
 
     /// <summary>(id, void *out 0x108): 0xB0042/3 (the give-back's error is not reported).</summary>
-    [Hle("sceNpManager_FDE78C74", Nid = 0xFDE78C74, Library = "SceNpManager")]
+    [Hle("sceNpManager_FDE78C74", Nid = 0xFDE78C74, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpIpmiB0042(uint id, uint outp) => Request(id, 0xB0042, [Buf.Of(id)], _ => [new(outp, 0x108)], ignoreGive: true);
 
     /// <summary>(id, const SceNpId *npId, int b, void *out 0x1C8): 0xB002C/D.</summary>
-    [Hle("sceNpManager_FF0D6501", Nid = 0xFF0D6501, Library = "SceNpManager")]
+    [Hle("sceNpManager_FF0D6501", Nid = 0xFF0D6501, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpIpmiB002C(uint id, uint npId, uint b, uint outp) => outp == 0 || npId == 0 ? MGR_INVALID_ARGUMENT
         : Request(id, 0xB002C, [Buf.Of(id, b), new(npId, 0x24)], _ => [new(outp, 0x1C8)]);
 
@@ -299,13 +299,13 @@ public sealed partial class NpManager
             return Request(id, method, [Buf.Of(id, a, b, count)], _ => [new(n, 4), new(items, GuestMemory.R32(n) * 0x19C), new(got, 4)]);
         }, MGR_NOT_INITIALIZED);
 
-    [Hle("sceNpManager_A5F0BD9C", Nid = 0xA5F0BD9C, Library = "SceNpManager")] int NpIpmiB0030(uint id, uint a, uint b, uint items, uint count, uint got) => ItemList(0xB0030, id, a, b, items, count, got);
-    [Hle("sceNpManager_89E693FB", Nid = 0x89E693FB, Library = "SceNpManager")] int NpIpmiB0034(uint id, uint a, uint b, uint items, uint count, uint got) => ItemList(0xB0034, id, a, b, items, count, got);
-    [Hle("sceNpManager_6D13F55F", Nid = 0x6D13F55F, Library = "SceNpManager")] int NpIpmiB0038(uint id, uint a, uint b, uint items, uint count, uint got) => ItemList(0xB0038, id, a, b, items, count, got);
+    [Hle("sceNpManager_A5F0BD9C", Nid = 0xA5F0BD9C, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiB0030(uint id, uint a, uint b, uint items, uint count, uint got) => ItemList(0xB0030, id, a, b, items, count, got);
+    [Hle("sceNpManager_89E693FB", Nid = 0x89E693FB, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiB0034(uint id, uint a, uint b, uint items, uint count, uint got) => ItemList(0xB0034, id, a, b, items, count, got);
+    [Hle("sceNpManager_6D13F55F", Nid = 0x6D13F55F, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiB0038(uint id, uint a, uint b, uint items, uint count, uint got) => ItemList(0xB0038, id, a, b, items, count, got);
 
     /// <summary>(id, const int *key, a, b, int *ids, char (*names)[0x80], int count, int *got): 0xB0032/3: in {id, a, b,
     /// count} and the key word; out the count, count ids (4 bytes), count names (0x80), the number written.</summary>
-    [Hle("sceNpManager_D6C54CC2", Nid = 0xD6C54CC2, Library = "SceNpManager")]
+    [Hle("sceNpManager_D6C54CC2", Nid = 0xD6C54CC2, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpIpmiB0032(uint id, uint key, uint a, uint b, uint ids, uint names, uint count, uint got) =>
         key == 0 || ids == 0 || names == 0 || got == 0 ? MGR_INVALID_ARGUMENT : WithScratch(t =>
         {
@@ -320,7 +320,7 @@ public sealed partial class NpManager
 
     /// <summary>(id, const int *key, a, b, int *x, int *y, char (*names)[0x80], int count, int *got): 0xB0036/7, as
     /// NID_D6C54CC2 with two word arrays.</summary>
-    [Hle("sceNpManager_28DED5D1", Nid = 0x28DED5D1, Library = "SceNpManager")]
+    [Hle("sceNpManager_28DED5D1", Nid = 0x28DED5D1, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpIpmiB0036(uint id, uint key, uint a, uint b, uint x, uint y, uint names, uint count, uint got) =>
         key == 0 || x == 0 || y == 0 || names == 0 || got == 0 ? MGR_INVALID_ARGUMENT : WithScratch(t =>
         {
@@ -336,7 +336,7 @@ public sealed partial class NpManager
     /// <summary>(id, a, b, const int *key, c, d, int *ids, char (*names)[0x80], int *more, int count, int *got1,
     /// int *got2): 0xB003E/F: in {id, a, b, c, d, count, more == NULL} and the key; out the count, ids, names, the
     /// second count (count when more is given, else 0), more (4 bytes each), both numbers written.</summary>
-    [Hle("sceNpManager_557D5CC1", Nid = 0x557D5CC1, Library = "SceNpManager")]
+    [Hle("sceNpManager_557D5CC1", Nid = 0x557D5CC1, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpIpmiB003E(uint id, uint a, uint b, uint key, uint c, uint d, uint ids, uint names, uint more, uint count, uint got1, uint got2) =>
         key == 0 || ids == 0 || names == 0 || got1 == 0 || got2 == 0 ? MGR_INVALID_ARGUMENT : WithScratch(t =>
         {
@@ -351,7 +351,7 @@ public sealed partial class NpManager
         }, MGR_NOT_INITIALIZED);
 
     /// <summary>(id, a, b, c, d, char out[0x80]): 0xB0040/1.</summary>
-    [Hle("sceNpManager_D891AB9A", Nid = 0xD891AB9A, Library = "SceNpManager")]
+    [Hle("sceNpManager_D891AB9A", Nid = 0xD891AB9A, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpIpmiB0040(uint id, uint a, uint b, uint c, uint d, uint outp) => outp == 0 ? MGR_INVALID_ARGUMENT
         : Request(id, 0xB0040, [Buf.Of(id, a, b, c, d)], _ => [new(outp, 0x80)]);
 
@@ -359,7 +359,7 @@ public sealed partial class NpManager
     /// int f, const uint *g, const void *h, int i, void *out 0x1C8, int *o1, int *o2, void *o3 8, const void *data,
     /// uint dataSize): 0xB002E/F. The optional blocks are copied (zero when NULL) and sent with flags saying which were
     /// given; the four outputs come back.</summary>
-    [Hle("sceNpManager_2BB7D844", Nid = 0x2BB7D844, Library = "SceNpManager")]
+    [Hle("sceNpManager_2BB7D844", Nid = 0x2BB7D844, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpIpmiB002E(uint id, uint a, uint b, uint c, uint d, uint e, uint f, uint g, uint h, uint i, uint outp, uint o1,
         uint o2, uint o3, uint data, uint dataSize) =>
         outp == 0 || o1 == 0 || o2 == 0 || o3 == 0 || data == 0 ? MGR_INVALID_ARGUMENT : WithScratch(t =>
@@ -381,8 +381,8 @@ public sealed partial class NpManager
         }, MGR_NOT_INITIALIZED);
 
     /// <summary>(void): synchronous 0xB0048 on the connection.</summary>
-    [Hle("sceNpManager_F66A7AAE", Nid = 0xF66A7AAE, Library = "SceNpManager")] int NpIpmiB0048() => Sync(0xB0048, []);
+    [Hle("sceNpManager_F66A7AAE", Nid = 0xF66A7AAE, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiB0048() => Sync(0xB0048, []);
 
     /// <summary>(void *a 0x108, uint8_t *b): synchronous 0xB0049, both filled.</summary>
-    [Hle("sceNpManager_1F0C6314", Nid = 0x1F0C6314, Library = "SceNpManager")] int NpIpmiB0049(uint a, uint b) => Sync(0xB0049, [new(a, 0x108), new(b, 1)]);
+    [Hle("sceNpManager_1F0C6314", Nid = 0x1F0C6314, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpIpmiB0049(uint a, uint b) => Sync(0xB0049, [new(a, 0x108), new(b, 1)]);
 }

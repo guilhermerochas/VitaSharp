@@ -14,8 +14,8 @@ public sealed partial class NpSignaling : HleModule
     readonly HashSet<int> _ctx = new();
     readonly Dictionary<(int Ctx, int Opt), int> _opts = new();
 
-    [Hle] int sceNpSignalingInit(uint poolSize, int prio, int affinity, uint stackSize) { lock (_lock) _inited = true; return 0; }
-    [Hle] int sceNpSignalingTerm() { lock (_lock) { _inited = false; _ctx.Clear(); _opts.Clear(); } return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpSignalingInit(uint poolSize, int prio, int affinity, uint stackSize) { lock (_lock) _inited = true; return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpSignalingTerm() { lock (_lock) { _inited = false; _ctx.Clear(); _opts.Clear(); } return 0; }
 
     [Hle]
     int sceNpSignalingCreateCtx(uint npId, uint handler, uint arg, Ptr<int> ctxId)
@@ -63,7 +63,7 @@ public sealed partial class NpSignaling : HleModule
     [Hle] int sceNpSignalingGetConnectionFromNpId(int ctxId, uint npId, uint connId) => PsnAccount.Current.ServerError;
     [Hle] int sceNpSignalingGetConnectionFromPeerAddress(int ctxId, uint addr, uint port, uint connId) => PsnAccount.Current.ServerError;
     [Hle] int sceNpSignalingGetLocalNetInfo(int ctxId, uint info) => PsnAccount.Current.ServerError;
-    [Hle] int sceNpSignalingGetPeerNetInfo(int ctxId, uint npId, uint reqId) => PsnAccount.Current.ServerError;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpSignalingGetPeerNetInfo(int ctxId, uint npId, uint reqId) => PsnAccount.Current.ServerError;
     [Hle] int sceNpSignalingCancelPeerNetInfo(int ctxId, int reqId) => 0;
     [Hle] int sceNpSignalingGetPeerNetInfoResult(int ctxId, int reqId, uint info) => PsnAccount.Current.ServerError;
     [Hle] int sceNpSignalingGetMemoryInfo(uint info) { if (info != 0) GuestMemory.Fill(info, 0, 12); return 0; }
@@ -467,11 +467,11 @@ public sealed partial class NpSnsFacebook : HleModule
     bool _inited;
     int _nextReq = 1;
 
-    [Hle] int sceNpSnsFacebookInit(uint param) { _inited = true; return 0; }
-    [Hle] int sceNpSnsFacebookTerm() { _inited = false; return 0; }
-    [Hle] int sceNpSnsFacebookCreateRequest() => Interlocked.Increment(ref _nextReq);
-    [Hle] int sceNpSnsFacebookDeleteRequest(int req) => 0;
-    [Hle] int sceNpSnsFacebookAbortRequest(int req) => 0;
-    [Hle] int sceNpSnsFacebookGetAccessToken(int req, uint param, uint result) => param == 0 || result == 0 ? ERR_INVALID_ARGUMENT : ERR_NOT_SIGNED_IN;
-    [Hle] int sceNpSnsFacebookGetLongAccessToken(int req, uint param, uint result) => param == 0 || result == 0 ? ERR_INVALID_ARGUMENT : ERR_NOT_SIGNED_IN;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpSnsFacebookInit(uint param) { _inited = true; return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpSnsFacebookTerm() { _inited = false; return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpSnsFacebookCreateRequest() => Interlocked.Increment(ref _nextReq);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpSnsFacebookDeleteRequest(int req) => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpSnsFacebookAbortRequest(int req) => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpSnsFacebookGetAccessToken(int req, uint param, uint result) => param == 0 || result == 0 ? ERR_INVALID_ARGUMENT : ERR_NOT_SIGNED_IN;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpSnsFacebookGetLongAccessToken(int req, uint param, uint result) => param == 0 || result == 0 ? ERR_INVALID_ARGUMENT : ERR_NOT_SIGNED_IN;
 }

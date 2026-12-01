@@ -217,24 +217,24 @@ public sealed partial class Np : HleModule
 {
 
     // NP initialisation, service state and auth live in NpManager (Np.cs); Lookup in NpUtility (NpCommunity.cs).
-    [Hle] int sceNpBasicInit(uint opt) => 0;
-    [Hle] int sceNpBasicTerm() => 0;
-    [Hle] int sceNpBasicCheckCallback() => 0;
-    [Hle] int sceNpBasicRegisterHandler(uint handlers, uint ctx, uint arg) => 0;
-    [Hle] int sceNpBasicUnregisterHandler() => 0;
-    [Hle] int sceNpBasicRegisterJoinGameAckHandler(uint h, uint arg) => 0;
-    [Hle] int sceNpBasicUnregisterJoinGameAckHandler() => 0;
-    [Hle] int sceNpBasicJoinGameAckResponseSend(uint p) => PsnAccount.Current.ServerError;
-    [Hle] int sceNpBasicSendInGameDataMessage(uint to, uint data, uint size) => PsnAccount.Current.ServerError;
-    [Hle] int sceNpBasicSetInGamePresence(uint p) => PsnAccount.Current.UsesLocalServices ? 0 : PsnAccount.Current.ServerError; // no friends to see it
-    [Hle] int sceNpBasicGetFriendListEntryCount(Ptr<uint> count) { count.TrySet(0); return 0; }
-    [Hle] int sceNpBasicGetFriendListEntries(uint start, uint entries, uint num, Ptr<uint> retrieved) { retrieved.TrySet(0); return 0; }
-    [Hle] int sceNpBasicRecordPlaySessionLog(uint npId, uint type) => 0; // the "recently played with" list lives on PSN
-    [Hle] int sceNpManagerGetChatRestrictionFlag(Ptr<int> flag) { flag.TrySet(0); return 0; }
-    [Hle] int sceNpBasicGetBlockListEntryCount(Ptr<uint> count) { count.TrySet(0); return 0; }
-    [Hle] int sceNpBasicGetBlockListEntries(uint start, uint entries, uint num, Ptr<uint> retrieved) { retrieved.TrySet(0); return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicInit(uint opt) => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicTerm() => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicCheckCallback() => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicRegisterHandler(uint handlers, uint ctx, uint arg) => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicUnregisterHandler() => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicRegisterJoinGameAckHandler(uint h, uint arg) => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicUnregisterJoinGameAckHandler() => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicJoinGameAckResponseSend(uint p) => PsnAccount.Current.ServerError;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicSendInGameDataMessage(uint to, uint data, uint size) => PsnAccount.Current.ServerError;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicSetInGamePresence(uint p) => PsnAccount.Current.UsesLocalServices ? 0 : PsnAccount.Current.ServerError; // no friends to see it
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetFriendListEntryCount(Ptr<uint> count) { count.TrySet(0); return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetFriendListEntries(uint start, uint entries, uint num, Ptr<uint> retrieved) { retrieved.TrySet(0); return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicRecordPlaySessionLog(uint npId, uint type) => 0; // the "recently played with" list lives on PSN
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpManagerGetChatRestrictionFlag(Ptr<int> flag) { flag.TrySet(0); return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetBlockListEntryCount(Ptr<uint> count) { count.TrySet(0); return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetBlockListEntries(uint start, uint entries, uint num, Ptr<uint> retrieved) { retrieved.TrySet(0); return 0; }
 
-    [Hle] int sceNpBasicRegisterInGameDataMessageHandler(uint handler, uint arg) => 0; // messages only arrive from PSN
-    [Hle] int sceNpBasicUnregisterInGameDataMessageHandler() => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicRegisterInGameDataMessageHandler(uint handler, uint arg) => 0; // messages only arrive from PSN
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicUnregisterInGameDataMessageHandler() => 0;
 
 }
