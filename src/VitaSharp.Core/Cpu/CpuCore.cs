@@ -1035,6 +1035,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                 _lagInstructions += sinceCheck;
                 sinceCheck = 0;
                 _chargedSinceCheck = 0;
+                PaySlowdown(stillInGuest: true); // a long stretch of guest code: stretched before the pacing sees it
                 long throttleStart = Stamp(turnStart);
                 Throttle();
                 if (throttleStart != 0)

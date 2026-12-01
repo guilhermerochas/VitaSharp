@@ -10,11 +10,10 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 - [ ] [P3][M] **Modo celular no PC, o que falta** (o perfil de fases, os testes de orçamento e o perfil celular do
   desktop, `--phone-profile` / `VITASHARP_PHONE_PROFILE=1` com `build/phone-profile.ps1`/`.sh`, estão em "Corrigido,
-  falta o usuário testar"; docs/notes/cpu-phases.md diz o que ele liga e o que não reproduz):
+  falta o usuário testar", assim como os núcleos lentos `VITASHARP_PHONE_CORE_SLOWDOWN`; docs/notes/cpu-phases.md diz
+  o que ele liga e o que não reproduz):
   - o código do backend ARM64 no PC: medir no sandbox ARM64 dos testes (`Arm64Runner`) os blocos quentes de uma
     captura (ns por ciclo do guest), já que o x64 não mostra o custo do código ARM64;
-  - núcleos mais lentos: um núcleo do PC roda o código do guest várias vezes mais rápido que o A76 do celular; falta
-    um jeito de simular o clock (limite de CPU por cota divide o tempo em fatias e não equivale a um núcleo lento).
   - medido em 27/11 (Windows, i5-11300H, núcleos 0x50): o custo de CPU por quadro fica ~7x menor que no celular (Killzone
     `killzone_vita` 2,7 ms/quadro contra 21,5; GPU worker 4,6 contra 31,2), então o perfil mostra os mesmos caminhos
     lentos, mas não o fps do celular. No Windows, as esperas sem giro acordam na granularidade de ~0,5 ms do timer
@@ -4045,6 +4044,19 @@ adiante.
   simulado de tick de 0,5 ms: 0 us girados e a série no tempo do dispositivo + 1 tick; sem a correção girava 6.000 us).
   O que testar: Dead Space no PC num trecho com carregamento (boot/streaming): o tempo de carga igual ao de antes e a
   CPU do processo menor na linha `PERF steady` (thread principal).
+- (01/12/2026, falta testar) [P3][M] **Modo celular no PC: núcleos lentos.** Um núcleo do PC roda o código do guest
+  ~7x mais rápido que o A76 do celular (medido em 27/11), e um limite de CPU por cota só divide o tempo em fatias de
+  velocidade total e nenhuma. Agora `VITASHARP_PHONE_CORE_SLOWDOWN=k` (k > 1, até 20; só com o perfil celular) faz
+  cada trecho de código do guest levar k vezes o seu tempo de host no núcleo: a thread gira (k-1)x o tempo do trecho
+  no fim dele (chamada HLE, fim do `Run`) e na janela de ritmo dentro de um trecho longo (~0,25 ms de guest), antes do
+  ritmo de 333 MHz olhar (`Cpu/CpuCore.SlowCore.cs`). O trabalho de host das chamadas HLE e as esperas não são
+  esticados. A linha `Phone profile:` do log e a nota `phone-profile:` da captura F8 dizem
+  `cores 7x slower (each stretch of guest code spun 6x more, ...)` ou `cores at host speed`. Testes:
+  `PhoneProfileTests.SlowCoresSpinTheirGuestCodeButNotTheirHleWork` (relógio de host simulado; HLE que bloqueia 1 s
+  simulado por chamada não é esticado; k = 1 não gira) e `TheSlowCoresFactorIsReadAndReported`. O que testar: rodar um
+  jogo com `build/phone-profile.ps1` e `VITASHARP_PHONE_CORE_SLOWDOWN=7` e comparar o `PERF phases` (ms de CPU por
+  quadro das threads do guest) com o do celular (Killzone `killzone_vita` 21,5 ms/quadro no celular, 2,7 no PC sem o
+  fator) e a linha `Phone profile:` no log e no F8.
 - (01/12/2026, falta testar) [P3][P] **Testhost do Linux/macOS com o registro de crash nativo** (fix/testhostcrash;
   o resto de "Crash no código gerado"): o testhost instala o `NativeCrashRecord` no Linux/macOS
   (`tests/VitaSharp.Tests/TestHostCrashLog.cs`): o arquivo é mapeado em `<temp>/vitasharp-testhost-crash-<pid>` e
