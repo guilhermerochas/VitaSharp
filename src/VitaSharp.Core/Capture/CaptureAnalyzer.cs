@@ -432,6 +432,16 @@ public static class CaptureAnalyzer
             }
         }
 
+        List<string> shaderLines = Gxm.Shader.ShaderCorpusTable.ReportSection(Path.Combine(dir, SessionCapture.ShadersFile));
+        if (shaderLines.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in shaderLines)
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         List<string> codecLines = VitaSharp.Core.Media.CodecUsage.ReportSection(ContextSection(dir, stop: false), ctxStop);
         if (codecLines.Count > 0)
         {

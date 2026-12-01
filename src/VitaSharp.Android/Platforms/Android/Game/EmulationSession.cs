@@ -218,6 +218,8 @@ public sealed partial class EmulationSession : IDisposable
             SetPresentTap = tap => _rendererOptions.PresentTap = tap,
             DumpHeader = DumpHeader,
             LogFile = () => Path.Combine(AppServices.Data.Logs, "last.log"),
+            // shaders.tsv: the GLSL of each program checked by a compiler of its own, made at the first capture
+            CompileShader = (glsl, vertex) => SpirvCheck().CompileError(glsl, vertex),
             Info = () => $"build: android {RuntimeReport.BuildRuntime ?? "?"}, {RuntimeReport.Runtime}\n{RuntimeReport.CodegenLine(RuntimeReport.BuildCodegen, RuntimeReport.CpuFeatures())}\naudio: {AudioSummary}\nrenderer: {_renderer?.DeviceName}\nsettings: CPU {(_settings.CpuBackend.Length > 0 ? _settings.CpuBackend : "auto")}, {_settings.ClockHz / 1_000_000} MHz, GPU profile {(_settings.GpuProfile.Length > 0 ? _settings.GpuProfile : "native")}, VSync {_settings.VSync}",
             RunOptions = [$"--cpu-mhz={_settings.ClockHz / 1_000_000}"],
             // a phone has less memory and slower cores than a PC
@@ -659,6 +661,18 @@ public sealed partial class EmulationSession : IDisposable
         }
     }
 
+    readonly object _spirvLock = new();
+    VitaSharp.Renderer.Vulkan.ShaderCompiler? _spirv;
+
+    /// <summary>The capture's shaders.tsv compiler (ShaderCompiler.ForChecks), made at the first capture.</summary>
+    VitaSharp.Renderer.Vulkan.ShaderCompiler SpirvCheck()
+    {
+        lock (_spirvLock)
+        {
+            return _spirv ??= VitaSharp.Renderer.Vulkan.ShaderCompiler.ForChecks();
+        }
+    }
+
     public void Dispose()
     {
         lock (_surfaceLock)
@@ -685,6 +699,11 @@ public sealed partial class EmulationSession : IDisposable
         // an orderly end: a fault the runtime handled is not a crash (Util/NativeCrashRecord.cs)
         VitaSharp.Core.Util.NativeCrashRecord.MarkCleanExit();
         Capture.Dispose();
+        lock (_spirvLock)
+        {
+            _spirv?.Dispose();
+            _spirv = null;
+        }
         // a GPU dump still recording is completed while the GPU worker runs
         if (GpuDumpRecorder.Current is { } dump && dump.StopNow(15000) == null)
             Log.Warn("[gpudump] the recording did not finish in time");

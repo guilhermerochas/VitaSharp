@@ -26,6 +26,9 @@ public sealed class SessionCaptureOptions
     public Func<string>? Threads;
     /// <summary>Extra session.txt lines: build, renderer, window, settings.</summary>
     public Func<string>? Info;
+    /// <summary>The GLSL to SPIR-V check of shaders.tsv (GLSL, is vertex): null when it compiled, else the compiler's
+    /// error (the renderer's shaderc). Without it the programs' verdicts leave out invalid-spirv.</summary>
+    public Func<string, bool, string?>? CompileShader;
     /// <summary>The session log file (copied to log.txt at the stop).</summary>
     public Func<string?>? LogFile;
     /// <summary>Installs (or with null removes) the renderer's present tap (VulkanRendererOptions.PresentTap).</summary>
@@ -223,6 +226,8 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         public string? FilesSummary;
         public AudioInputRecorder? AudioInputs;
         public string? AudioInputsSummary;
+        /// <summary>The shaders.tsv line of session.txt.</summary>
+        public string? ShadersSummary;
         public GpuDumpRecorder? Dump;
         public GpuDumpResult? DumpResult;
         public readonly ManualResetEventSlim DumpDone = new(true);
@@ -1463,6 +1468,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         Step(r, AudioInputRecorder.Folder + "/", () => r.AudioInputsSummary = r.AudioInputs?.Write(dir, r.PreRoll?.StartNs ?? r.StartNs));
         Step(r, Hle.Modules.Compat.DiagnosticsFileName, () => File.WriteAllLines(Path.Combine(dir, Hle.Modules.Compat.DiagnosticsFileName), _emu.Hle.Modules.OfType<Hle.Modules.Compat>().FirstOrDefault()?.DiagnosticLines() ?? ["(no SceCompat in this process)"]));
         Step(r, "io_failures.txt", () => File.WriteAllLines(Path.Combine(dir, "io_failures.txt"), _emu.Hle.Modules.OfType<Hle.Modules.IoFileMgr>().FirstOrDefault()?.Failures.Lines() ?? ["(no IoFileMgr)"]));
+        Step(r, ShadersFile, () => r.ShadersSummary = WriteShaders(Path.Combine(dir, ShadersFile), _emu.TitleId, _options.CompileShader, _hurry.Token));
         Step(r, "hle_errors.txt", () => File.WriteAllLines(Path.Combine(dir, "hle_errors.txt"), DebugMode.HleSummary().DefaultIfEmpty("(no HLE error returns or unimplemented calls recorded)").Concat(callSummary)));
         if (wavs.Count > 0)
         {
@@ -1526,6 +1532,38 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         }
         Log.Info(FormattableString.Invariant($"[capture] saved {zip ?? dir} in {saveClock.Elapsed.TotalSeconds:F1} s (analysis {analysisS:F1} s{(_hurry.IsCancellationRequested ? ", hurried: the window is closing" : "")})"));
         _options.Status?.Invoke(Localization.Loc.Format("CaptureSaved", zip ?? dir));
+    }
+
+    /// <summary>The capture's table of the session's shader programs (<see cref="ShaderCorpusTable"/>).</summary>
+    public const string ShadersFile = "shaders.tsv";
+
+    /// <summary>
+    /// Writes <paramref name="path"/>: every distinct program the session registered
+    /// (<see cref="Gxm.GxmProgramInfo.DistinctPrograms"/>) translated again with neutral hints and given its static
+    /// verdict, as the <c>shadercorpus</c> command does over the installed titles, under the title ID, so
+    /// <c>shadercorpus compare &lt;corpus&gt; shaders.tsv</c> works on it. Only hashes, verdicts and warnings, never a
+    /// program. Returns the session.txt line.
+    /// </summary>
+    internal static string WriteShaders(string path, string? titleId, Func<string, bool, string?>? compile, CancellationToken cancel)
+    {
+        var clock = Stopwatch.StartNew();
+        string title = string.IsNullOrEmpty(titleId) ? "NOTITLE" : titleId;
+        List<Gxm.Shader.GxpProgram> programs = Gxm.GxmProgramInfo.DistinctPrograms();
+        var entries = new List<Gxm.Shader.ShaderCorpusEntry>(programs.Count);
+        foreach (Gxm.Shader.GxpProgram program in programs)
+        {
+            // the window is closing: what was evaluated so far is written
+            if (cancel.IsCancellationRequested)
+            {
+                break;
+            }
+
+            entries.Add(Gxm.Shader.ShaderCorpusTable.Evaluate(title, program, compile));
+        }
+
+        Gxm.Shader.ShaderCorpusTable.Write(path, entries);
+        string cut = entries.Count < programs.Count ? $", cut short at {entries.Count} of {programs.Count} (the window was closing)" : "";
+        return FormattableString.Invariant($"{ShadersFile} {entries.Count} distinct programs ({Gxm.Shader.ShaderCorpusTable.Counts(entries)}), SPIR-V {(compile != null ? "checked" : "not checked")}, {clock.Elapsed.TotalMilliseconds:F0} ms{cut}");
     }
 
     /// <summary>One step of the save: a failure is logged and becomes an "error:" line of session.txt; the rest goes on.</summary>
@@ -1615,6 +1653,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         sb.AppendLine(Input.TouchDiagnostics.Describe());
         sb.AppendLine($"files: {r.FilesSummary ?? "none recorded"}");
         sb.AppendLine($"audio-inputs: {r.AudioInputsSummary ?? "none recorded"}");
+        sb.AppendLine($"shaders: {r.ShadersSummary ?? "none written"}");
         sb.AppendLine(_emu.Host.LocationDeliveries.Describe(_emu.Host.Location, _emu.Host.LocationWithheld));
         lock (_stateStopMs)
         {
@@ -1651,6 +1690,8 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         sb.AppendLine("  context.txt           where the player is (screen, application in front, processes) and the audio ports with");
         sb.AppendLine("                        their owners, at the start and the stop; frames.png: a contact sheet of the recording");
         sb.AppendLine("  input_before.tsv      the last button and touch changes before the recording started");
+        sb.AppendLine("  shaders.tsv           every distinct GXP program of the session: hash, stage, static verdict, translator warnings");
+        sb.AppendLine("                        (shadercorpus table: VitaSharp.Desktop shadercorpus compare <corpus.tsv> shaders.tsv)");
         sb.AppendLine("Re-run (desktop): VitaSharp.Desktop rerun <this folder> [--from=preroll|start|markN] [--window]");
         sb.AppendLine("Analyze again: vitasharp-perf capture <this folder>");
         File.WriteAllText(Path.Combine(r.Dir, "session.txt"), sb.ToString());
