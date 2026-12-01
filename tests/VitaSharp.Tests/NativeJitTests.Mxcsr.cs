@@ -241,4 +241,49 @@ public sealed unsafe partial class NativeJitTests
         Assert.Equal(0x7FC00000u, (uint)(native.D[11] >> 32)); // s23: the default NaN
         Assert.True(HostKeepsDenormals(), "managed code after the run sees the guest MXCSR (FTZ/DAZ)");
     }
+
+    /// <summary>
+    /// A data abort in the middle of VFP code (Windows x64: a host fault, the native filter and the managed handler;
+    /// elsewhere the guard): the op before the access ran flushed under the guest MXCSR, the one after it never ran,
+    /// and the abort's exit leaves through the epilogue, so managed code after the run has the host mode back.
+    /// </summary>
+    [NativeFact]
+    public void ADataAbortBetweenVfpOpsLeavesWithTheHostMxcsr()
+    {
+        using var arena = new ArenaScope();
+        const uint Sentinel = 0x1234_5678;
+        // vadd.f32 s20, s0, s1; ldr r3, [r4] (an unmapped page); vadd.f32 s21, s0, s1
+        WriteCode(CodeBase, VaddF32(20, 0, 1), 0xE5943000, VaddF32(21, 0, 1), SvcEnd);
+        Assert.Equal(0, GuestMemory.MappedTable(GuestMemory.Base)[AbortTestAddress >> 12]);
+        var cache = new BlockCache();
+        cache.ArmDataAborts();
+        Block b = cache.Get(CodeBase, false);
+        CompiledBlock cb = NativeX64Compiler.Instance.Compile(b)!;
+        CpuState* s = CpuState.Allocate();
+        try
+        {
+            InitOperands(s, VitaFpscr);
+            s->AbortGuard = 1;
+            s->R[4] = AbortTestAddress;
+            SetS(s, 20, Sentinel);
+            SetS(s, 21, Sentinel);
+            long before = Interlocked.Read(ref HostFaultAborts.Entered);
+            RunNative(s, cb.NativeEntry);
+            Assert.True(ExitReason.DataAbort == s->Exit, $"exit {s->Exit}");
+            Assert.Equal(CodeBase + 4, s->R[15]);
+            Assert.Equal(AbortTestAddress, s->AbortAddr);
+            Assert.Equal(0u, GetS(s, 20));        // denormal + denormal under FZ: flushed
+            Assert.Equal(Sentinel, GetS(s, 21)); // after the abort: not run
+            if (HostFaultAborts.Supported && HostFaultAborts.X64FaultExits)
+            {
+                Assert.True(Interlocked.Read(ref HostFaultAborts.Entered) > before, "the abort did not come through a host fault");
+            }
+        }
+        finally
+        {
+            CpuState.Free(s);
+        }
+
+        Assert.True(HostKeepsDenormals(), "managed code after a data abort sees the guest MXCSR (FTZ/DAZ)");
+    }
 }

@@ -641,12 +641,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Desempenho (PC)
 
-- [ ] [P2][M] MXCSR do guest na entrada/saída do código x64 (branch perf/mxcsr1): o trampolim carrega o modo VFP
-  do guest uma vez, o epílogo e cada chamada ao host (`X64Emitter.CallHost`) voltam ao do host; 0 `ldmxcsr` por op VFP
-  (eram 2). Feito: testes `NativeJitTests.Mxcsr` (cada restauração tirada derruba 3 a 10 casos), afetados verdes, e a
-  bancada `CpuVfpLoopBenchmarks`: laço de 8 ops VFP −60% (122-136 → 43-53 us), laço com chamada −35%. Falta: o PERF
-  da thread principal do Killzone em gameplay antes × depois.
-
 - [x] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
   Android). Feito (perf/trycatch-ui): censo dos 196 sites com o motivo de cada um, nenhum em caminho por quadro e
   nenhuma exceção como fluxo normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado
@@ -3861,6 +3855,17 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P2][M] **MXCSR do guest na entrada/saída do código x64** (perf/mxcsr1, merge f28d8ed4):
+  o trampolim carrega o modo VFP do guest (FTZ+DAZ, arredondamento ao mais próximo) uma vez, o epílogo e cada chamada
+  ao host (`X64Emitter.CallHost`: callouts, caminhos lentos VFP/NEON) voltam ao do host, e o filtro de falhas do
+  Windows dá ao handler gerenciado o modo padrão do CLR (0x1F80); 0 `ldmxcsr` por op VFP (eram 2), como o Dynarmic
+  (`SwitchMxcsrOnEntry`/`OnExit`) e o Ryujinx. Testes `NativeJitTests.Mxcsr` (cada restauração tirada derruba 3 a 10
+  casos; data abort no meio de código VFP sai com o modo do host), bancada `CpuVfpLoopBenchmarks`: laço de 8 ops VFP
+  −60% (122-136 → 43-53 us), laço com chamada −35%. Doc: `docs/notes/native-jit.md` (VFP fast paths). O que testar:
+  Killzone: Mercenary no PC em gameplay (andando com HUD e arma, com print): fps e a linha `PERF steady thread
+  killzone_vita` (ms/quadro) antes × depois, pelo roteiro A/B `<scratchpad>\mxcsrclose\kzab.sh` (mesmo código com e
+  sem o diff do merge, `kzm.nav`, `--audio`, janela de medida do `heavy.sh`), máquina calma; e que a física/áudio do
+  jogo não mudou (nenhum número de ponto flutuante do guest muda: os testes conferem bit a bit com o interpretador).
 - (01/12/2026, falta testar) [P3][P] `Log.WarnOnce`/`Log.InfoOnce` sem custo quando a chave já foi vista
   (perf/logonce): os 39 chamadores de chave concatenada (`"prefixo" + x`: `Clib.Overflow`, `MediaPlayer` "avpix",
   `FFmpegVideoDecoder` "viddec-pix", `Audiodec` "audiodec-noffmpeg", NIDs do NP/shell/troféus, Sas, Ngs, Jpeg, Vulkan,
