@@ -236,6 +236,13 @@ public static class CaptureContext
             sb.AppendLine(l);
         }
 
+        // GXM transfers into a scene's colour/depth/stencil memory (Gpu/SurfaceTransfers.cs): report.txt's "Transfers
+        // into surfaces", also when the capture has no GPU dump
+        foreach (string l in Gpu.SurfaceTransfers.ContextLines())
+        {
+            sb.AppendLine(l);
+        }
+
         foreach (string l in MemBlockLines(emu))
         {
             sb.AppendLine(l);

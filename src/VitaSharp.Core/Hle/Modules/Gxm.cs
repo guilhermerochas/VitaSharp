@@ -922,13 +922,17 @@ public sealed partial class Gxm : HleModule
         }
 
         _sceneGate = NewSceneGate();
-        Gpu.Submit(new BeginSceneCommand
+        var begin = new BeginSceneCommand
         {
             Width = rt.Width, Height = rt.Height, Multisample = rt.MultisampleMode,
             Color = color,
             Depth = depth,
             YuvProfiles = new GxmYuvProfiles(c.YuvProfile[0], c.YuvProfile[1]),
-        });
+        };
+        // the transfers waiting on this scene's surfaces get their verdict (F8 "Transfers into surfaces")
+        uint colorBytes = color != null ? (ColorFormatTable(color.ColorFormat & 0xF1800000).BitsPerPixel + 7u) / 8u : 0u;
+        SurfaceTransfers.NoteScene(begin, colorBytes);
+        Gpu.Submit(begin);
         return 0;
     }
 
@@ -3464,6 +3468,8 @@ public sealed partial class Gxm : HleModule
         MarkTransferred(syncObject);
         int bpp = TransferBpp(srcFormat);
         var notif = ReadNotification(notification);
+        SurfaceTransfers.NoteTransfer(SurfaceTransfers.Operation.Copy, srcAddr, srcType, dstAddr, dstType, (uint)Math.Abs(dstStride) * (dstY + height),
+            width, height, dstFormat, Display.FramesPresented);
         Gpu.Submit(new CallbackCommand
         {
             WriteAddress = dstAddr, WriteSize = (uint)Math.Abs(dstStride) * (dstY + height),
@@ -3501,6 +3507,8 @@ public sealed partial class Gxm : HleModule
         MarkTransferred(syncObject);
         int bpp = TransferBpp(dstFormat);
         var notif = ReadNotification(notification);
+        SurfaceTransfers.NoteTransfer(SurfaceTransfers.Operation.Fill, 0, 0, dstAddr, 0, (uint)Math.Abs(dstStride) * (dstY + height),
+            width, height, dstFormat, Display.FramesPresented);
         Gpu.Submit(new CallbackCommand
         {
             WriteAddress = dstAddr, WriteSize = (uint)Math.Abs(dstStride) * (dstY + height),
@@ -3536,6 +3544,8 @@ public sealed partial class Gxm : HleModule
         MarkTransferred(syncObject);
         int bpp = TransferBpp(srcFormat);
         var notif = ReadNotification(notification);
+        SurfaceTransfers.NoteTransfer(SurfaceTransfers.Operation.Downscale, srcAddr, 0, dstAddr, 0, (uint)Math.Abs(dstStride) * (dstY + srcHeight / 2),
+            srcWidth, srcHeight, dstFormat, Display.FramesPresented);
         Log.DebugOnce($"downscale-{srcAddr:X8}-{dstAddr:X8}", $"[gxm] TransferDownscale 0x{srcAddr:X8} ({srcX},{srcY} {srcWidth}x{srcHeight} stride {srcStride}) -> 0x{dstAddr:X8} ({dstX},{dstY} stride {dstStride}) fmt 0x{srcFormat:X8}");
         Gpu.Submit(new CallbackCommand
         {

@@ -442,6 +442,16 @@ public static class CaptureAnalyzer
             }
         }
 
+        List<string> transferLines = Gpu.SurfaceTransfers.ReportSection(ContextSection(dir, stop: false), ctxStop);
+        if (transferLines.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in transferLines)
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         List<string> hooks = VitaSharp.Core.Hle.Modules.PluginHookStats.ReportSection(ContextSection(dir, stop: false), ctxStop);
         if (hooks.Count > 0)
         {
