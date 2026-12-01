@@ -232,4 +232,97 @@ public sealed class KernelSysconChipTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Equal(0xBE, ((byte[])ChipMember("Scratchpad")!)[0x40]);
         Assert.Equal(1, Call(Syscon, "NID_50CAE242"));
     }
+
+    [Fact]
+    public void TheRtcCounterRunsInHalfSecondsOfGuestTimeFromItsSetValue()
+    {
+        using var clock = ControlledGuestClock.Stop();
+        uint value = _harness.Alloc(4);
+        Assert.Equal(0, Call(Syscon, "NID_9B6A6F64", 100u));
+        Assert.Equal(0, Call(Syscon, "NID_D7BEFF8B", value));
+        Assert.Equal(100u, GuestMemory.R32(value));
+
+        // 1.6 s later: three whole half seconds
+        clock.Advance(1_600_000);
+        Assert.Equal(0, Call(Syscon, "NID_D7BEFF8B", value));
+        Assert.Equal(103u, GuestMemory.R32(value));
+
+        // SceRtc's main clock set starts the counter again (command 0x81 {0}) and clears the alarm
+        Assert.Equal(0, Call(Syscon, "NID_51164951", 0x40u, 1u));
+        uint tick = _harness.Alloc(8);
+        GuestMemory.Write(tick, 63_900_000_000_000_000UL);
+        Assert.Equal(0, Call(_harness.Emu.Hle.Modules.Single(module => module.GetType().Name == "RtcKernel"), "ksceRtcSetCurrentTick", tick));
+        Assert.Equal(0, Call(Syscon, "NID_D7BEFF8B", value));
+        Assert.Equal(0u, GuestMemory.R32(value));
+        clock.Advance(500_000);
+        Assert.Equal(0, Call(Syscon, "NID_D7BEFF8B", value));
+        Assert.Equal(1u, GuestMemory.R32(value));
+        uint time = _harness.Alloc(4), flag = _harness.Alloc(4);
+        Assert.Equal(0, Call(Syscon, "NID_3168F3AF", time, flag));
+        Assert.Equal(0xFFFFFFFFu, GuestMemory.R32(time));
+        Assert.Equal(0u, GuestMemory.R32(flag));
+    }
+
+    [Fact]
+    public void TheAlarmIsKeptOnTheChipAndReadBackWithItsFlag()
+    {
+        uint time = _harness.Alloc(4), flag = _harness.Alloc(4);
+
+        // none at power on: {-1, 0}
+        Assert.Equal(0, Call(Syscon, "NID_3168F3AF", time, flag));
+        Assert.Equal(0xFFFFFFFFu, GuestMemory.R32(time));
+        Assert.Equal(0u, GuestMemory.R32(flag));
+
+        Assert.Equal(0, Call(Syscon, "NID_51164951", 0x12345u, 1u));
+        Assert.Equal(0, Call(Syscon, "NID_3168F3AF", time, flag));
+        Assert.Equal(0x12345u, GuestMemory.R32(time));
+        Assert.Equal(1u, GuestMemory.R32(flag));
+
+        // the flag pointer is optional; the time pointer is not
+        Assert.Equal(0, Call(Syscon, "NID_3168F3AF", time, 0u));
+        Assert.Equal(Null, Call(Syscon, "NID_3168F3AF", 0u, flag));
+
+        // an older syscon (before 0x90907) takes only the time: the flag is 0
+        SetChip("BaryonVersion", 0x70504u);
+        Assert.Equal(0, Call(Syscon, "NID_51164951", 0x777u, 1u));
+        Assert.Equal(0, Call(Syscon, "NID_3168F3AF", time, flag));
+        Assert.Equal(0x777u, GuestMemory.R32(time));
+        Assert.Equal(0u, GuestMemory.R32(flag));
+    }
+
+    [Fact]
+    public void TheCaptureLineShowsTheChipAndTheCommandsModeledAndNot()
+    {
+        uint value = _harness.Alloc(4);
+        Assert.Equal(0, Call(Syscon, "NID_D7BEFF8B", value));
+        Assert.Equal(0, Call(Syscon, "NID_D7BEFF8B", value));
+        Assert.Equal(0, Call(Syscon, "ksceSysconGetManufacturesStatus", value));
+        Assert.Equal(0, Call(Syscon, "NID_51164951", 0x20u, 0u));
+
+        object chip = Chip;
+        string line = (string)chip.GetType().GetMethod("CaptureLine")!.Invoke(chip, null)!;
+        Assert.StartsWith("syscon: baryon 0x01040105", line);
+        Assert.Contains("alarm at 32 flag 0", line);
+        Assert.Contains("modeled: 0x11x2 0x82x1;", line);
+        Assert.Contains("default (not modeled): 0x15x1", line);
+
+        // the F8 capture's context carries it
+        Assert.Contains(line, VitaSharp.Core.Capture.CaptureContext.Describe(_harness.Emu, "test"));
+    }
+
+    [Fact]
+    public void TheRtcAndTheAlarmAreInTheSaveState()
+    {
+        Assert.Equal(0, Call(Syscon, "NID_9B6A6F64", 500u));
+        Assert.Equal(0, Call(Syscon, "NID_51164951", 0x300u, 1u));
+        var writer = new SnapshotWriter();
+        writer.Write((ISnapshotState)Chip);
+
+        Assert.Equal(0, Call(Syscon, "NID_9B6A6F64", 0u));
+        Assert.Equal(0, Call(Syscon, "NID_51164951", 0xFFFFFFFFu, 0u));
+        Assert.True(new SnapshotReader(writer.Data.ToArray()).ReadInto((ISnapshotState)Chip));
+        Assert.Equal(500u, (uint)ChipMember("RtcBaseCount")!);
+        Assert.Equal(0x300u, (uint)ChipMember("AlarmCount")!);
+        Assert.Equal((byte)1, (byte)ChipMember("AlarmFlag")!);
+    }
 }
