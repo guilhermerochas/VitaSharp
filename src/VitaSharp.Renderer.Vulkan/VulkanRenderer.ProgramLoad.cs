@@ -419,7 +419,9 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         bool multisampled = scene.Samples != SampleCountFlags.Count1Bit;
+        byte loadMask = fragmentProgram.Info.Program.IsOutputUndefined ? (byte)0 : (byte)(fragmentProgram.Blend?.ColorMask ?? 0xF);
         ShaderHints fetchHints = multisampled ? PredictedFragmentHints(fragmentProgram, colorFormat, fetchInput: true)
+            : InterlockPredicted(scene.Attach, loadMask) ? PredictedFragmentHints(fragmentProgram, colorFormat, fetchInput: false) with { FetchInterlock = true }
             : PredictedFragmentHints(fragmentProgram, colorFormat, fetchInput: true) with { FetchInputSingleSample = true };
         uint varyingMask = s_varyingTrim ? ShaderGenerator.FragmentVaryingMask(fragmentProgram.Info.Program) : 0;
         foreach (GxmVertexProgram vp in vertexPrograms)
@@ -450,9 +452,11 @@ public sealed unsafe partial class VulkanRenderer
             return;
         }
 
-        var key = new PipelineKey(vs.Module.Handle, fetch.Module.Handle, vs.LayoutHash, attach, true,
+        // the interlock variant (VulkanRenderer.Interlock.cs) has no colour attachment and its own depth-only pass
+        bool interlock = j.FetchHints!.FetchInterlock;
+        var key = new PipelineKey(vs.Module.Handle, fetch.Module.Handle, vs.LayoutHash, attach, !interlock,
             false, j.Blend?.ColorFunc ?? 0, j.Blend?.AlphaFunc ?? 0, j.Blend?.ColorSrc ?? 1, j.Blend?.ColorDst ?? 0, j.Blend?.AlphaSrc ?? 1, j.Blend?.AlphaDst ?? 0,
-            mask, TopologyClass(topology), Formats.Polygon(j.PolygonMode), SampleCountFlags.Count1Bit, j.Static, 0, InputPass: true);
+            mask, TopologyClass(topology), Formats.Polygon(j.PolygonMode), SampleCountFlags.Count1Bit, j.Static, 0, InputPass: !interlock, Interlock: interlock);
         DbgPredictedPipeline(j.Fs.Hash, j.FetchKey, key, j.ProgramLoad);
 
         if (BuildSharedPipeline(key, vs, fetch.Module, topology) == SharedBuild.Built)

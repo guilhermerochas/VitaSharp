@@ -8684,6 +8684,18 @@ on-existing PPS 0 e nenhum quadro). Ainda aberto: depois da carga no meio do fil
   attachment (ou com a escrita da cor desligada); (d) teste no SwiftShader/lavapipe com triângulos sobrepostos no mesmo
   draw lendo a cor anterior (pular com motivo se o ICD do CI não tiver a extensão) e `replay-gpu --compare`; (e) MSAA
   nativo com sample interlock e storage image multisample.
+  Em andamento (01/12/2026, feat/msaainterlock2): feitos (a)-(c) para cenas de 1 amostra. Com pixel interlock e sem
+  rasterization-order, a extensão e a feature são ligadas na criação do device (`VITASHARP_FETCH_INTERLOCK=0` desliga);
+  o draw de blending programável numa superfície RGBA8 sem gamma, máscara cheia, renderiza inteiro (sem pedaços nem
+  cópia) num render pass só de depth/stencil, com a variante `ShaderHints.FetchInterlock` (storage image rgba8 no set 3
+  binding 6, programa inteiro dentro de begin/endInvocationInterlockARB, imageLoad/imageStore); render targets RGBA8
+  ganham STORAGE e a visão sRGB sai com o uso restrito. Pipelines gravados na pipelines.list e previstos no program
+  load/prefetch. F8/log: `GPU colour read in the draw: interlock (...)`; PERF: `pixel-interlock draws`
+  (docs/notes/msaa-real.md). Testes: `FetchInterlockTests` (GLSL, chave/receita, SPIR-V com a capability e as instruções
+  de interlock), `RendererInterlockTests` (pula com o motivo onde o device não tem interlock, como o SwiftShader; na GTX 1650 e na Iris Xe por
+  `VK_DRIVER_FILES` passam, com a camada de validação sem erro do caminho novo). Falta: (d) teste de pixels com um
+  programa que acumula a cor anterior (o programa de fetch dos testes só lê a cor e devolve a textura); superfícies sRGB
+  (visão UNORM + conversão no shader), outros formatos, cenas supersampled; (e) MSAA nativo com sample interlock.
 - [x] Sonic Mania: ~18 estalos por segundo na saída de música (44,1 kHz); pode ser do próprio conteúdo, não investigado (29/10/2026, main c12927d, `mania_boot.txt` com `--audio-dump`: 522 estalos em 34,5 s de som, 15,1/s, sem relação com a fase do grain de 1024; sem underruns)
   Não reproduz (05/11/2026, fix/bugs-audio, os mesmos `mania_boot` e `--audio-dump`): porta BGM 44,1 kHz grain 1024, 62 s (34 s com som), `audrep.py` 0 estalos e um detector de segunda diferença mais sensível 0,1/s; sem underruns. A conversão 44,1→48 kHz da saída é do OpenAL (fora do dump); falta o usuário ouvir no PC.
   Agente C dia 11 (06/11/2026, fix/bugs-games-10, `mania_boot` com `--audio-dump`, 62 s, 35,6 s com som): nas emendas

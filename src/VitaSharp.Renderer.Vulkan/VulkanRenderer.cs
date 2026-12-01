@@ -838,6 +838,9 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         public bool SampledGamma;
         public ImageView SrgbView;    // attachment view for scenes with surface gamma
         public ImageView RawView;     // integer attachment view for raw-bit fragment outputs (see RawAttachmentView)
+        /// <summary>The image has STORAGE usage (RGBA8 surfaces with pixel interlock, VulkanRenderer.Interlock.cs):
+        /// views in formats without storage support are created with the usage restricted (<see cref="RtViewUsage"/>).</summary>
+        public bool Storage;
         public ImageMemoryPool.Allocation Mem;
         /// <summary>The formats the image can be viewed with (VITASHARP_RT_FORMAT_LIST); null = any of its size class.</summary>
         public Format[]? ViewFormats;
@@ -1035,11 +1038,15 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         return list.ToArray();
     }
 
-    private ImageView CreateView(Image image, Format format, ImageAspectFlags aspect, uint mips, uint layers, bool cube, ComponentMapping swizzle)
+    /// <param name="usage">nonzero: the view's usage (VkImageViewUsageCreateInfo), a subset of the image's</param>
+    private ImageView CreateView(Image image, Format format, ImageAspectFlags aspect, uint mips, uint layers, bool cube, ComponentMapping swizzle,
+        ImageUsageFlags usage = 0)
     {
+        var viewUsage = new ImageViewUsageCreateInfo { SType = StructureType.ImageViewUsageCreateInfo, Usage = usage };
         var vci = new ImageViewCreateInfo
         {
             SType = StructureType.ImageViewCreateInfo,
+            PNext = usage != 0 ? &viewUsage : null,
             Image = image,
             ViewType = cube ? ImageViewType.TypeCube : ImageViewType.Type2D,
             Format = format,
@@ -1122,11 +1129,13 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         float scale = TargetScale(colorSurfaceInfo.Width, colorSurfaceInfo.Height, format); // internal resolution (VulkanRenderer.ResScale.cs)
         // input attachment: programmable-blending draws of one-sample scenes read it in a render pass (VulkanRenderer.SingleFetch.cs)
         Format[]? views = RenderTargetViewFormats(format);
+        // storage: programmable-blending draws read and write it in a pixel-interlock critical section (VulkanRenderer.Interlock.cs)
+        bool storage = InterlockSurfaceFormat(format);
         (Image img, ImageView view, ImageMemoryPool.Allocation mem) = CreateImage(MemCat.RenderTarget, ScaleDim(colorSurfaceInfo.Width, scale), ScaleDim(colorSurfaceInfo.Height, scale), format,
-            ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.InputAttachmentBit,
+            RtUsage | (storage ? ImageUsageFlags.StorageBit : 0),
             ImageAspectFlags.ColorBit, mutable: views is not { Length: 1 }, viewFormats: views is { Length: > 1 } ? views : null,
             renderToSingleSampled: _core.MultisampledRenderToSingleSampled);
-        rt = new RenderTarget { ViewFormats = views, Address = colorSurfaceInfo.Data, Width = colorSurfaceInfo.Width, Height = colorSurfaceInfo.Height, ColorFormat = colorSurfaceInfo.ColorFormat, Stride = colorSurfaceInfo.StrideInPixels, Format = format, Image = img, View = view, Mem = mem, LastTouchedFrame = FrameCount, Scale = scale };
+        rt = new RenderTarget { ViewFormats = views, Address = colorSurfaceInfo.Data, Width = colorSurfaceInfo.Width, Height = colorSurfaceInfo.Height, ColorFormat = colorSurfaceInfo.ColorFormat, Stride = colorSurfaceInfo.StrideInPixels, Format = format, Image = img, View = view, Mem = mem, LastTouchedFrame = FrameCount, Scale = scale, Storage = storage };
         // start from the guest memory content (games often fill the surface with the CPU first)
         UploadSurfaceFromGuest(rt);
         // the replaced surfaces are released after the copy of their pixels is recorded: released first, an upload that
@@ -1425,7 +1434,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
         if (_rtGamma && _renderTarget!.SrgbView.Handle == 0)
         {
-            _renderTarget.SrgbView = CreateView(_renderTarget.Image, srgb, ImageAspectFlags.ColorBit, 1, 1, false, default);
+            _renderTarget.SrgbView = CreateView(_renderTarget.Image, srgb, ImageAspectFlags.ColorBit, 1, 1, false, default, RtViewUsage(_renderTarget, srgb));
         }
 
         if (beginSceneCommand.Color is { } cs)
@@ -1836,7 +1845,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
         if (rt.RawView.Handle == 0)
         {
-            rt.RawView = CreateView(rt.Image, format, ImageAspectFlags.ColorBit, 1, 1, false, default);
+            rt.RawView = CreateView(rt.Image, format, ImageAspectFlags.ColorBit, 1, 1, false, default, RtViewUsage(rt, format));
         }
 
         return rt.RawView;
@@ -2863,6 +2872,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         DestroyUniformHeap();
         DestroyRangeCache();
         DestroyPersistentSets();
+        DestroySinglePasses();
         DestroyTexSetPool();
         DestroyMsaa();
         DestroyTileWord1();

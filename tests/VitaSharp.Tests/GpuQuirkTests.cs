@@ -428,6 +428,20 @@ public sealed class GpuQuirkTests
             none.ColourReadPathLine());
     }
 
+    [Fact]
+    public void ColourReadPathSaysInterlockWhenTheRendererEnabledIt()
+    {
+        GpuCapabilities c = GpuQuirkTable.Select(Device(GpuQuirkTable.VendorNvidia, GpuQuirkTable.DriverNvidiaProprietary, (566u << 22) | (36u << 14),
+            Desktop | Interlock), GpuProfile.Native);
+        c.PixelInterlockEnabled = true;
+
+        Assert.Equal(ColourReadPath.Interlock, c.ColourReadPath);
+        string line = c.ColourReadPathLine();
+        Assert.StartsWith("GPU colour read in the draw: interlock (one-sample scenes", line);
+        Assert.Contains("sample interlock for MSAA possible, not implemented yet", line);
+        Assert.Contains(line, c.Describe());
+    }
+
     [Theory]
     [InlineData(GpuProfile.Adreno)]
     [InlineData(GpuProfile.Mali)]

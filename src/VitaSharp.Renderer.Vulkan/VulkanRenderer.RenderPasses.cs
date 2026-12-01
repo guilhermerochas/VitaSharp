@@ -41,6 +41,21 @@ public sealed unsafe partial class VulkanRenderer
     private RenderPass SingleCompatPass(Format color, bool word) =>
         SinglePass(new SinglePassKey(color, word && color != Format.Undefined, AttachmentLoadOp.Load, AttachmentStoreOp.Store));
 
+    /// <summary>At dispose: the one-sample render passes (render-pass devices, and the depth-only passes of
+    /// pixel-interlock draws, VulkanRenderer.Interlock.cs).</summary>
+    private void DestroySinglePasses()
+    {
+        lock (_singlePasses)
+        {
+            foreach (RenderPass renderPass in _singlePasses.Values)
+            {
+                _vk.DestroyRenderPass(_dev, renderPass, null);
+            }
+
+            _singlePasses.Clear();
+        }
+    }
+
     private RenderPass SinglePass(SinglePassKey k)
     {
         lock (_singlePasses)

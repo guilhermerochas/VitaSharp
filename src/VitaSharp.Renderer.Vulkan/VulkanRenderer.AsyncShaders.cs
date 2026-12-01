@@ -421,10 +421,16 @@ public sealed unsafe partial class VulkanRenderer
         // four-unsigned-byte class and the colour written (the replay of a dump left its 8 fetch-pass pipelines, F16x4,
         // S8x4 and compressed textures, two of them with the mask 0, to the GPU thread)
         bool fetchPass = !ms && scene.HasColor && d.FragmentProgram.Info.Program.IsFragColorUsed;
-        ulong fetchKey = ms || fetchPass
+        // (or, with pixel interlock, the interlock variant: VulkanRenderer.Interlock.cs)
+        byte drawMask = !drawState.Front.FragmentEnabled || d.FragmentProgram.Info.Program.IsOutputUndefined ? (byte)0 : (byte)(blend?.ColorMask ?? 0xF);
+        bool interlockPass = fetchPass && InterlockPredicted(scene.Attach, drawMask);
+        ulong fetchKey = interlockPass
+            ? HintKey(d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed, null, null, colorFormat, false, NativeOutputFormat(d.FragmentProgram), interlock: true)
+            : ms || fetchPass
             ? HintKey(d.FragmentTextures, d.FragmentProgram.Info.TexturesUsed, null, null, colorFormat, true, NativeOutputFormat(d.FragmentProgram), fetchSingle: fetchPass)
             : 0;
-        ShaderHints? fetchHints = ms ? FragmentHintsInputFetch(d, colorFormat) : fetchPass ? FragmentHintsInputFetchSingle(d, colorFormat) : null;
+        ShaderHints? fetchHints = ms ? FragmentHintsInputFetch(d, colorFormat) : interlockPass ? FragmentHintsInterlock(d, colorFormat)
+            : fetchPass ? FragmentHintsInputFetchSingle(d, colorFormat) : null;
         var job = new PipelineJob(gxmVertexProgram, vk, d.FragmentProgram.Info.Program, fk, fetchKey, fetchHints,
             scene, blend, drawState.Front.FragmentEnabled, d.PrimitiveType, drawState.Front.PolygonMode, staticKey);
         if (!EnsureShaderWorkers())
