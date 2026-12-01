@@ -82,7 +82,7 @@ public sealed class SdstorBlockDeviceTests(GuestMemoryFixture fixture) : IDispos
     public void TheMasterBlockGivesThePartitionsByCode()
     {
         string path = Image("table.img", 8, (3, true, 1, 2), (3, false, 3, 2), (7, true, 5, 3));
-        using BlockImage image = BlockImage.Open(path);
+        using var image = BlockImage.Open(path);
         SdstorPartition[] partitions = SdstorDevices.ReadPartitions(image)!;
         Assert.Equal(3, partitions.Length);
         Assert.Equal(new SdstorPartition(3, 7, true, 1, 2), partitions[0]);
@@ -95,7 +95,7 @@ public sealed class SdstorBlockDeviceTests(GuestMemoryFixture fixture) : IDispos
         Assert.Null(SdstorDevices.PartitionName(0xF));
 
         string plain = Image("plain.img", 4);
-        using BlockImage raw = BlockImage.Open(plain);
+        using var raw = BlockImage.Open(plain);
         Assert.Null(SdstorDevices.ReadPartitions(raw));   // no magic: no table
     }
 

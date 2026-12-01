@@ -27,13 +27,8 @@ public static class FFmpegLoader
 
     private static bool Init()
     {
-        string[] candidates =
-        [
-            Environment.GetEnvironmentVariable(EnvVars.Ffmpeg) ?? "",
-            Path.Combine(AppContext.BaseDirectory, "ffmpeg"),
-            AppContext.BaseDirectory,
-            .. OperatingSystem.IsMacOS() ? new[] { "/opt/homebrew/lib", "/usr/local/lib" } : [],
-        ];
+        IReadOnlyList<string> candidates = SearchFolders(Environment.GetEnvironmentVariable(EnvVars.Ffmpeg), AppContext.BaseDirectory,
+            OperatingSystem.IsMacOS());
         // "avcodec-62.dll" on Windows, "libavcodec.so.62" on Linux, "libavcodec.62.dylib" on macOS
         foreach (string? dir in candidates.Where(d => d.Length > 0 && HasAvcodec(d)))
         {
@@ -51,6 +46,28 @@ public static class FFmpegLoader
         Log.Warn(MissingMessage(MediaPlayers.Backend != null, VideoDecoders.Backend is not FFmpegVideoBackend, Mp4Demuxers.Backend != null,
             AudioFrameDecoders.AacBackend != null, AudioFrameDecoders.Mp3Backend != null));
         return false;
+    }
+
+    /// <summary>
+    /// The folders tried in order: VITASHARP_FFMPEG, the copy next to the executable, then on macOS Homebrew's
+    /// versioned ffmpeg@8 keg before its shared lib folder. FFmpeg.AutoGen 8.1 binds the 8.x libraries (libavcodec.62);
+    /// once Homebrew's plain ffmpeg formula moved to 9.x (libavcodec.63), the 8.x series is only in the keg-only
+    /// ffmpeg@8 formula (opt/ffmpeg@8/lib, never linked into lib), on Apple silicon (/opt/homebrew) and Intel (/usr/local).
+    /// </summary>
+    internal static IReadOnlyList<string> SearchFolders(string? environmentFolder, string baseDirectory, bool macOS)
+    {
+        var folders = new List<string>
+        {
+            environmentFolder ?? "",
+            Path.Combine(baseDirectory, "ffmpeg"),
+            baseDirectory,
+        };
+        if (macOS)
+        {
+            folders.AddRange(["/opt/homebrew/opt/ffmpeg@8/lib", "/usr/local/opt/ffmpeg@8/lib", "/opt/homebrew/lib", "/usr/local/lib"]);
+        }
+
+        return folders;
     }
 
     /// <summary>

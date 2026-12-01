@@ -4,7 +4,7 @@
 # must finish ("# done" line) with no FAIL. SKIP lines (host-dependent timings, input nobody gives, the perf scene)
 # do not fail it. Used by the CI test-game job and by hand (same as build/testgame-run.ps1).
 # Without FFmpeg on the host (the log's "FFmpeg libraries not found"), the video checks' FAIL lines become SKIP
-# lines that say so: the movie decoder needs it (README: FFmpeg per system; macOS: brew install ffmpeg).
+# lines that say so: the movie decoder needs it (README: FFmpeg per system; macOS: brew install ffmpeg@8).
 # Usage: build/testgame-run.sh <VitaSharp.Desktop executable or .dll> <VitaSharpTest.vpk> <output folder> [seconds]
 #                               [recordings folder]
 #   output folder: gets the test data folder, testgame.log, testgame.out, results.txt and compare.txt.

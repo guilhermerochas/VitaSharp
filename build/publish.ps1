@@ -4,7 +4,7 @@
 #   build\publish.ps1 -Aot -Rid win-x64       Native AOT (see below)
 #   build\publish.ps1 -Package -Rid win-x64   also build the Windows packages (see below)
 # Output: artifacts\publish\<rid>\ (override with -Out). ReadyToRun builds can be published for any platform from any
-# host; FFmpeg is downloaded for the target platform (macOS uses the system FFmpeg: brew install ffmpeg).
+# host; FFmpeg is downloaded for the target platform (macOS uses the system FFmpeg: brew install ffmpeg@8).
 #
 # -Aot compiles the whole app to native code ahead of time (faster start, less memory, no JIT at run time). Native
 # AOT cannot cross-compile between operating systems, so it is used only for platforms of the host OS (Windows: win-*,

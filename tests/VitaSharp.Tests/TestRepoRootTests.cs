@@ -77,7 +77,7 @@ public class TestRepoRootTests : IDisposable
     {
         string missing = Path.Combine(_outsideOutput, "nowhere");
 
-        var failure = Assert.Throws<InvalidOperationException>(() => TestRepoRoot.Find(missing, "  ", _outsideOutput));
+        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => TestRepoRoot.Find(missing, "  ", _outsideOutput));
 
         Assert.Contains("assembly metadata RepoRoot = " + Path.GetFullPath(missing), failure.Message);
         Assert.Contains("environment variable VITASHARP_REPO_ROOT: not set", failure.Message);
