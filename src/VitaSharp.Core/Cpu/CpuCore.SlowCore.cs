@@ -19,13 +19,13 @@ public sealed unsafe partial class CpuCore
 
     /// <summary>This core's slowdown factor (from <see cref="DefaultSlowdown"/> when it was created; values at or
     /// below 1 = off).</summary>
-    internal double Slowdown = DefaultSlowdown;
+    internal double Slowdown { get; set; } = DefaultSlowdown;
 
     /// <summary>The host clock the slowdown measures with (a simulated one in tests).</summary>
-    internal Func<long> SlowdownClock = Stopwatch.GetTimestamp;
+    internal Func<long> SlowdownClock { get; set; } = Stopwatch.GetTimestamp;
 
     /// <summary>Spins the given host ticks (a recorder in tests).</summary>
-    internal Action<long> SlowdownSpin = SpinHostTicks;
+    internal Action<long> SlowdownSpin { get; set; } = SpinHostTicks;
 
     /// <summary>Host ticks this core spun to be slower (the thread's own; diagnostics and tests).</summary>
     public long SlowdownSpunTicks;
