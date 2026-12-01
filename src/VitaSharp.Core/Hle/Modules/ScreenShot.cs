@@ -30,10 +30,10 @@ public sealed partial class ScreenShot : HleModule
     public int OverlayX { get; private set; }
     public int OverlayY { get; private set; }
 
-    [Hle] int sceScreenShotEnable() { Enabled = true; return 0; }
-    [Hle] int sceScreenShotDisable() { Enabled = false; return 0; }
-    [Hle] int sceScreenShotEnableNotification() { Notification = true; return 0; }
-    [Hle] int sceScreenShotDisableNotification() { Notification = false; return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceScreenShotEnable() { Enabled = true; return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceScreenShotDisable() { Enabled = false; return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceScreenShotEnableNotification() { Notification = true; return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceScreenShotDisableNotification() { Notification = false; return 0; }
 
     /// <summary>Reads a NUL-terminated UTF-32LE string of at most <paramref name="maxChars"/> characters.</summary>
     internal static string? ReadUtf32(uint addr, int maxChars)
@@ -66,7 +66,7 @@ public sealed partial class ScreenShot : HleModule
     /// (NULL). As libSceScreenShot 3.74: a NULL param or a non-NULL reserved word is 0x80102F01; a NULL string is an
     /// empty one; a title of 0x100 bytes or more, or a comment of 0x200 or more, is 0x80102F01. The module then hands the
     /// three strings to the screenshot service of the shell, which keeps them for the captures.</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceScreenShotSetParam(uint param)
     {
         return SetParam(param, persistent: false);
@@ -74,7 +74,7 @@ public sealed partial class ScreenShot : HleModule
 
     /// <summary>NID_0757A17F(param): sceScreenShotSetParam's twin; the module sends the same request with its flag
     /// byte set to 1 instead of 0.</summary>
-    [Hle("NID_0757A17F", Nid = 0x0757A17F, Library = "SceScreenShot")]
+    [Hle("NID_0757A17F", Nid = 0x0757A17F, Library = "SceScreenShot", Cost = HleCost.ServiceCall)]
     int ScreenShotSetParamFlagged(uint param)
     {
         return SetParam(param, persistent: true);
@@ -184,7 +184,7 @@ public sealed partial class ScreenShot : HleModule
     }
 
     /// <summary>Registers the watermark drawn over captures (normally a PNG in app0:); a null path removes it.</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceScreenShotSetOverlayImage(uint pathPtr, int offsetX, int offsetY)
     {
         if (pathPtr == 0)
@@ -207,7 +207,7 @@ public sealed partial class ScreenShot : HleModule
 
     /// <summary>Programmatic capture to the photo gallery. The prototype is not public (not in the SDK headers, not
     /// implemented by Vita3K): the arguments are logged so a game that calls it reveals them. Nothing is written.</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceScreenShotCapture(uint a0, uint a1, uint a2, uint a3)
     {
         Log.WarnOnce("screenshot-capture", $"sceScreenShotCapture(0x{a0:X8}, 0x{a1:X8}, 0x{a2:X8}, 0x{a3:X8}): capture not saved (no host capture yet)");

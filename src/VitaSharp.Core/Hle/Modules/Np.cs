@@ -98,7 +98,7 @@ public sealed partial class NpManager : HleModule
 
     /// <summary>SceNpCommunicationConfig (0xC): +0 npCommId*, +4 npCommPass*, +8 npCommSign*.
     /// SceNpCommunicationId (0xC): data[9], term, num (+0xA), dummy.</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpInit(uint config, uint opt)
     {
         lock (_lock)
@@ -118,7 +118,7 @@ public sealed partial class NpManager : HleModule
         return 0;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpTerm()
     {
         bool closeIpmi;
@@ -199,11 +199,11 @@ public sealed partial class NpManager : HleModule
         return 0;
     }
 
-    [Hle] int sceNpGetServiceState(Ptr<int> state) { if (state.Address == 0) return ERR_INVALID_ARGUMENT; state.Value = ServiceState; return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpGetServiceState(Ptr<int> state) { if (state.Address == 0) return ERR_INVALID_ARGUMENT; state.Value = ServiceState; return 0; }
 
     /// <summary>np_manager 3.74 (0x44239C35): INVALID_ARGUMENT for a NULL callback, NOT_INITIALIZED before sceNpInit;
     /// the callback replaces the one registered before (one slot), and the daemon posts the current state to it.</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpRegisterServiceStateCallback(uint cb, uint arg)
     {
         if (cb == 0)
@@ -228,7 +228,7 @@ public sealed partial class NpManager : HleModule
     }
 
     /// <summary>np_manager 3.74 (0xD9E6E56C): NOT_INITIALIZED before sceNpInit; clears the one callback.</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpUnregisterServiceStateCallback()
     {
         if (!NpManagerReady)
@@ -247,7 +247,7 @@ public sealed partial class NpManager : HleModule
     }
 
     /// <summary>The signed-in account's SceNpId (like Vita3K: online id, platform "psp2", isIdValid; the rest zero).</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpManagerGetNpId(uint npId)
     {
         if (npId == 0) return MGR_INVALID_ARGUMENT;
@@ -267,11 +267,11 @@ public sealed partial class NpManager : HleModule
         GuestMemory.Write(npId + 0x1C, (byte)1);
     }
 
-    [Hle] int sceNpManagerGetContentRatingFlag(Ptr<int> isRestricted, Ptr<int> age) { isRestricted.TrySet(0); age.TrySet(18); return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpManagerGetContentRatingFlag(Ptr<int> isRestricted, Ptr<int> age) { isRestricted.TrySet(0); age.TrySet(18); return 0; }
 
     /// <summary>SceNpCountryCode (4: "us\0\0") and the account language (the system language, English US); signed out
     /// there is no account and so no region (coherent with sceNpManagerGetNpId).</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpManagerGetAccountRegion(uint countryCode, uint languageCode)
     {
         if (countryCode == 0 || languageCode == 0) return MGR_INVALID_ARGUMENT;
@@ -301,7 +301,7 @@ public sealed partial class NpManager : HleModule
 
     /// <summary>(uint poolSize, 0 = 0x1000): the system-side library initialisation (its own heap); a second call
     /// fails with ALREADY_INITIALIZED.</summary>
-    [Hle("sceNpManager_C89E0B94", Nid = 0xC89E0B94, Library = "SceNpManager")]
+    [Hle("sceNpManager_C89E0B94", Nid = 0xC89E0B94, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int sceNpManagerInitForSystem(uint poolSize)
     {
         lock (_lock)
@@ -314,20 +314,20 @@ public sealed partial class NpManager : HleModule
 
     /// <summary>(int mode): np_manager connects to the service over IPMI (errors map to 0x80550581/0x80550582). The
     /// HLE service is always there.</summary>
-    [Hle("sceNpManager_29C9B8A5", Nid = 0x29C9B8A5, Library = "SceNpManager")] int sceNpManagerConnectService(int mode) => 0;
+    [Hle("sceNpManager_29C9B8A5", Nid = 0x29C9B8A5, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int sceNpManagerConnectService(int mode) => 0;
 
     /// <summary>(): the shell's trophy server (SceNpTrophyServerJob, shell 812D09A3/812D1813) and the trophy app ask it
     /// before syncing a set with the network: &lt; 0 fails, 0 skips the sync (returns success), &gt; 0 goes on to
     /// connect. VitaSharp has no trophy network service, so the sync is always skipped.</summary>
-    [Hle("sceNpManager_A775A452", Nid = 0xA775A452, Library = "SceNpManager")] int sceNpManagerSysTrophySyncAllowed() => 0;
+    [Hle("sceNpManager_A775A452", Nid = 0xA775A452, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int sceNpManagerSysTrophySyncAllowed() => 0;
 
     /// <summary>Requests 0xA0000 (int *out: NID_B24FC028), 0xA0005 (32 bytes: NID_CFAEB050), 0xB0015 (0x148 bytes:
     /// NID_E45E4003): the system user's account record, which is empty without an account (all zero: no account id,
     /// not signed in). Messages reads NID_B24FC028 and offers "Sign up" on 0 (an error leaves it waiting); the daily
     /// checker, the console-information sender and the activity poster skip their PSN work.</summary>
-    [Hle("sceNpManager_B24FC028", Nid = 0xB24FC028, Library = "SceNpManager")] int sceNpManagerSysGetAccountInt(uint p) => ZeroRecord(p, 4);
-    [Hle("sceNpManager_CFAEB050", Nid = 0xCFAEB050, Library = "SceNpManager")] int sceNpManagerSysGetAccountData(uint p) => ZeroRecord(p, 0x20);
-    [Hle("sceNpManager_E45E4003", Nid = 0xE45E4003, Library = "SceNpManager")] int sceNpManagerSysGetAccountInfo(uint p) => ZeroRecord(p, 0x148);
+    [Hle("sceNpManager_B24FC028", Nid = 0xB24FC028, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int sceNpManagerSysGetAccountInt(uint p) => ZeroRecord(p, 4);
+    [Hle("sceNpManager_CFAEB050", Nid = 0xCFAEB050, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int sceNpManagerSysGetAccountData(uint p) => ZeroRecord(p, 0x20);
+    [Hle("sceNpManager_E45E4003", Nid = 0xE45E4003, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int sceNpManagerSysGetAccountInfo(uint p) => ZeroRecord(p, 0x148);
 
     static int ZeroRecord(uint p, uint size)
     {
@@ -340,7 +340,7 @@ public sealed partial class NpManager : HleModule
     /// 0x24 and 8 bytes; NULL ones go to a scratch buffer). Like the records above it is empty without an account (all
     /// zero, success): the shell's trophy server job reads the account id into TRPUSER.DAT and, on an error, deletes
     /// the file and Trophy Collection shows "Could not restore the trophy information (NP-2042-8)".</summary>
-    [Hle("sceNpManager_DDF30B0E", Nid = 0xDDF30B0E, Library = "SceNpManager")]
+    [Hle("sceNpManager_DDF30B0E", Nid = 0xDDF30B0E, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int sceNpManagerSysGetAccountIds(uint info, uint npId, uint accountId)
     {
         if (info != 0) GuestMemory.Fill(info, 0, 0x44);
@@ -351,12 +351,12 @@ public sealed partial class NpManager : HleModule
 
     /// <summary>(void *a, void *b, void *c, void *d): account details with optional outputs (NULL ones go to a scratch
     /// buffer): NID_ED12AF16 (Sign Up). Signed out.</summary>
-    [Hle("sceNpManager_ED12AF16", Nid = 0xED12AF16, Library = "SceNpManager")] int sceNpManagerSysGetAccountDetails(uint a, uint b, uint c, uint d) => ERR_SIGNED_OUT;
+    [Hle("sceNpManager_ED12AF16", Nid = 0xED12AF16, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int sceNpManagerSysGetAccountDetails(uint a, uint b, uint c, uint d) => ERR_SIGNED_OUT;
 
     /// <summary>(void *callback, void *arg): a system-side event callback in np_manager's four-slot table (full:
     /// 0x80550504); the library registers it with the service and returns the service's id for it. The signed-out
     /// service never raises an event, so the callback never runs.</summary>
-    [Hle("sceNpManager_351A74C2", Nid = 0x351A74C2, Library = "SceNpManager")]
+    [Hle("sceNpManager_351A74C2", Nid = 0x351A74C2, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int sceNpManagerSysRegisterCallback(uint callback, uint arg)
     {
         lock (_lock)
@@ -386,7 +386,7 @@ public sealed partial class NpManager : HleModule
     /// to param+0x24; the record's error is returned as is, otherwise 0. The emulated account's record holds its NpId
     /// (as sceNpManagerGetNpId) and no avatar URL; without an account it is all zero, as for the system.
     /// </summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpManagerGetCachedParam(uint param)
     {
         if (param == 0) return MGR_INVALID_ARGUMENT;
@@ -396,10 +396,10 @@ public sealed partial class NpManager : HleModule
         return 0;
     }
 
-    [Hle] int sceNpAuthCreateOAuthRequest() { lock (_oauthReqs) { int id = _nextReq++; _oauthReqs.Add(id); return id; } }
-    [Hle] int sceNpAuthDeleteOAuthRequest(int reqId) { lock (_oauthReqs) return _oauthReqs.Remove(reqId) ? 0 : MGR_INVALID_ARGUMENT; }
-    [Hle] int sceNpAuthAbortOAuthRequest(int reqId) => 0;
-    [Hle] int sceNpAuthGetAuthorizationCode(int reqId, uint param, uint code, uint issuerId) => PsnAccount.Current.ServerError;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpAuthCreateOAuthRequest() { lock (_oauthReqs) { int id = _nextReq++; _oauthReqs.Add(id); return id; } }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpAuthDeleteOAuthRequest(int reqId) { lock (_oauthReqs) return _oauthReqs.Remove(reqId) ? 0 : MGR_INVALID_ARGUMENT; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpAuthAbortOAuthRequest(int reqId) => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpAuthGetAuthorizationCode(int reqId, uint param, uint code, uint issuerId) => PsnAccount.Current.ServerError;
 
     // ---------------------------------------------------------------- auth tickets (SceNpCommon)
 
@@ -570,7 +570,7 @@ public sealed partial class NpManager : HleModule
 
     [Hle("sceNpManager_27112D01", Nid = 0x27112D01, Library = "SceNpManager")] int NpSysRequestPrepare() => 0;
 
-    [Hle("sceNpManager_E41932D4", Nid = 0xE41932D4, Library = "SceNpManager")]
+    [Hle("sceNpManager_E41932D4", Nid = 0xE41932D4, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpSysRequestStart(uint outReq, int arg)
     {
         if (outReq == 0) return ERR_INVALID_ARGUMENT;
@@ -578,16 +578,16 @@ public sealed partial class NpManager : HleModule
         return 0;
     }
 
-    [Hle("sceNpManager_D1D191FB", Nid = 0xD1D191FB, Library = "SceNpManager")] int NpSysRequestState(int req) => SYSREQ_FINISHED;
+    [Hle("sceNpManager_D1D191FB", Nid = 0xD1D191FB, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpSysRequestState(int req) => SYSREQ_FINISHED;
 
-    [Hle("sceNpManager_96534006", Nid = 0x96534006, Library = "SceNpManager")]
+    [Hle("sceNpManager_96534006", Nid = 0x96534006, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpSysRequestResult(int req, uint result)
     {
         if (result != 0) GuestMemory.W32(result, 0);
         return 0;
     }
 
-    [Hle("sceNpManager_EB16514C", Nid = 0xEB16514C, Library = "SceNpManager")] int NpSysRequestAbort(int req) => 0;
+    [Hle("sceNpManager_EB16514C", Nid = 0xEB16514C, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpSysRequestAbort(int req) => 0;
 
     [Hle("sceNpManager_FAEA7A73", Nid = 0xFAEA7A73, Library = "SceNpManager")] int NpSysRequestEnd() => 0;
 
@@ -595,16 +595,16 @@ public sealed partial class NpManager : HleModule
     // h = D157DC12(3); 0F6AC47E(h, 0, 0, 3, int *value); 80036A44(h). A value other than 0 (or a negative return)
     // makes the setup say "You must update the system software to link your account" (unimplemented, the value was
     // whatever the stack held). The emulated system is up to date: the value is 0.
-    [Hle("sceNpManager_D157DC12", Nid = 0xD157DC12, Library = "SceNpManager")] int NpBindCheckOpen(int type) => _sysReqNext++;
+    [Hle("sceNpManager_D157DC12", Nid = 0xD157DC12, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpBindCheckOpen(int type) => _sysReqNext++;
 
-    [Hle("sceNpManager_0F6AC47E", Nid = 0x0F6AC47E, Library = "SceNpManager")]
+    [Hle("sceNpManager_0F6AC47E", Nid = 0x0F6AC47E, Library = "SceNpManager", Cost = HleCost.ServiceCall)]
     int NpBindCheckGetValue(int handle, int a, int b, int c, uint value)
     {
         if (value != 0) GuestMemory.W32(value, 0);
         return 0;
     }
 
-    [Hle("sceNpManager_80036A44", Nid = 0x80036A44, Library = "SceNpManager")] int NpBindCheckClose(int handle) => 0;
+    [Hle("sceNpManager_80036A44", Nid = 0x80036A44, Library = "SceNpManager", Cost = HleCost.ServiceCall)] int NpBindCheckClose(int handle) => 0;
 
     /// <summary>(char env[16]): the NP environment np_common keeps (set from the registry's /CONFIG/NP/env at start:
     /// "np", the production servers); copied with strncpy, always 0.</summary>
@@ -781,20 +781,20 @@ public sealed partial class NpSocial : HleModule
     /// <summary>np_basic.suprx's system-side pair (FW 3.74) that near uses for a place's metadata: NID_6F1B58F9
     /// (const void *query, void *out, uint size) asks the server, which cannot be reached; NID_B414E768 ends the
     /// request and clears the library's request slot.</summary>
-    [Hle("sceNpBasic_6F1B58F9", Nid = 0x6F1B58F9, Library = "SceNpBasic")]
+    [Hle("sceNpBasic_6F1B58F9", Nid = 0x6F1B58F9, Library = "SceNpBasic", Cost = HleCost.ServiceCall)]
     int sceNpBasicSysGetMetadata(uint query, uint outBuf, uint size) => query == 0 || outBuf == 0 ? BASIC_INVALID_ARGUMENT : PsnAccount.Current.ServerError;
-    [Hle("sceNpBasic_B414E768", Nid = 0xB414E768, Library = "SceNpBasic")] int sceNpBasicSysEndRequest(uint p) => 0;
-    [Hle] int sceNpBasicGetFriendOnlineStatus(uint friendId, uint status) => FriendQuery(friendId, status);
+    [Hle("sceNpBasic_B414E768", Nid = 0xB414E768, Library = "SceNpBasic", Cost = HleCost.ServiceCall)] int sceNpBasicSysEndRequest(uint p) => 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetFriendOnlineStatus(uint friendId, uint status) => FriendQuery(friendId, status);
 
     /// <summary>NID_1CAAF066(friendId, out): np_basic.suprx 3.74 runs sceNpBasicGetFriendOnlineStatus's code with
     /// another request to the NP service (0x3D instead of 0x2C): the same checks, and the server cannot be reached.</summary>
-    [Hle("sceNpBasic_1CAAF066", Nid = 0x1CAAF066, Library = "SceNpBasic")]
+    [Hle("sceNpBasic_1CAAF066", Nid = 0x1CAAF066, Library = "SceNpBasic", Cost = HleCost.ServiceCall)]
     int NID_1CAAF066(uint friendId, uint outPtr) => FriendQuery(friendId, outPtr);
-    [Hle] int sceNpBasicGetFriendContextState(uint friendId, uint state) => FriendQuery(friendId, state);
-    [Hle] int sceNpBasicGetGamePresenceOfFriend(uint friendId, uint presence) => FriendQuery(friendId, presence);
-    [Hle] int sceNpBasicGetGameJoiningPresence(uint friendId, uint presence) => PsnAccount.Current.ServerError;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetFriendContextState(uint friendId, uint state) => FriendQuery(friendId, state);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetGamePresenceOfFriend(uint friendId, uint presence) => FriendQuery(friendId, presence);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetGameJoiningPresence(uint friendId, uint presence) => PsnAccount.Current.ServerError;
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpBasicCheckIfPlayerIsBlocked(uint player, Ptr<int> blocked)
     {
         if (player == 0 || blocked.IsNull) return BASIC_INVALID_ARGUMENT;
@@ -802,13 +802,13 @@ public sealed partial class NpSocial : HleModule
         return 0;
     }
 
-    [Hle] int sceNpBasicGetFriendRequestEntryCount(Ptr<uint> count) { count.TrySet(0); return 0; }
-    [Hle] int sceNpBasicGetFriendRequestEntries(uint start, uint entries, uint num, Ptr<uint> retrieved) { retrieved.TrySet(0); return 0; }
-    [Hle] int sceNpBasicGetRequestedFriendRequestEntryCount(Ptr<uint> count) { count.TrySet(0); return 0; }
-    [Hle] int sceNpBasicGetRequestedFriendRequestEntries(uint start, uint entries, uint num, Ptr<uint> retrieved) { retrieved.TrySet(0); return 0; }
-    [Hle] int sceNpBasicGetPlaySessionLogSize(int type, Ptr<uint> size) { size.TrySet(0); return 0; }
-    [Hle] int sceNpBasicGetPlaySessionLog(int type, uint index, uint log) => BASIC_INVALID_ARGUMENT; // the log is empty
-    [Hle] int sceNpBasicUnsetInGamePresence() => PsnAccount.Current.UsesLocalServices ? 0 : PsnAccount.Current.ServerError;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetFriendRequestEntryCount(Ptr<uint> count) { count.TrySet(0); return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetFriendRequestEntries(uint start, uint entries, uint num, Ptr<uint> retrieved) { retrieved.TrySet(0); return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetRequestedFriendRequestEntryCount(Ptr<uint> count) { count.TrySet(0); return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetRequestedFriendRequestEntries(uint start, uint entries, uint num, Ptr<uint> retrieved) { retrieved.TrySet(0); return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetPlaySessionLogSize(int type, Ptr<uint> size) { size.TrySet(0); return 0; }
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetPlaySessionLog(int type, uint index, uint log) => BASIC_INVALID_ARGUMENT; // the log is empty
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicUnsetInGamePresence() => PsnAccount.Current.UsesLocalServices ? 0 : PsnAccount.Current.ServerError;
 
     // ---------------------------------------------------------------- SceNpMessage: no messages without PSN
 
@@ -863,7 +863,7 @@ public sealed partial class NpSocial : HleModule
     /// (const SceNpPartyInitParam *param): param +0 is the SDK version; from SDK 3.50 the 12 bytes after it must be
     /// zero (0x80552504); a second init 0x80552502. Then the library connects to the shell's party service.
     /// </summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpPartyInit(uint param)
     {
         if (param == 0)
@@ -888,7 +888,7 @@ public sealed partial class NpSocial : HleModule
         return 0;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpPartyTerm()
     {
         if (!_partyInitialized)
@@ -901,12 +901,12 @@ public sealed partial class NpSocial : HleModule
     }
 
     /// <summary>Delivers the party service's events to the handlers: never in a party, there are none.</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpPartyCheckCallback() => _partyInitialized ? 0 : PARTY_NOT_INITIALIZED;
 
     /// <summary>(const SceNpPartyEventHandlers *handlers, void *arg): keeps the event and voice handlers, and the
     /// session handler for SDK 3.30 or later.</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpPartyRegisterHandler(uint handlers, uint arg)
     {
         if (!_partyInitialized)
@@ -943,21 +943,21 @@ public sealed partial class NpSocial : HleModule
         return argumentsValid ? 0 : PARTY_INVALID_ARGUMENT;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpPartyGetMembers(uint members)
     {
         int result = PartyCall(members != 0);
         return result != 0 ? result : ERR_NOT_IN_PARTY;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpPartyGetMemberInfo(uint memberId, uint info)
     {
         int result = PartyCall(memberId != 0 && info != 0);
         return result != 0 ? result : ERR_NOT_IN_PARTY;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpPartyGetMemberVoiceInfo(ushort memberId, uint info)
     {
         int result = PartyCall(info != 0, _partyVoiceHandler == 0 ? PARTY_NO_VOICE_HANDLER : 0);
@@ -966,7 +966,7 @@ public sealed partial class NpSocial : HleModule
 
     /// <summary>Writes the "not in a party" state. Its numeric value is unconfirmed (no header, Vita3K
     /// unimplemented); 0 is used and the call is logged once.</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpPartyGetState(uint state)
     {
         int result = PartyCall(state != 0);
@@ -980,21 +980,21 @@ public sealed partial class NpSocial : HleModule
         return 0;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpPartyGetId(uint id)
     {
         int result = PartyCall(id != 0);
         return result != 0 ? result : ERR_NOT_IN_PARTY;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpPartyGetMemberSessionInfo(ushort memberId, uint info)
     {
         int result = PartyCall(info != 0, _partySessionHandler == 0 ? PARTY_NO_SESSION_HANDLER : 0);
         return result != 0 ? result : ERR_NOT_IN_PARTY;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpPartyGetGameSessionReadyState(uint state)
     {
         int result = PartyCall(state != 0, _partySessionHandler == 0 ? PARTY_NO_SESSION_HANDLER : 0);
@@ -1004,7 +1004,7 @@ public sealed partial class NpSocial : HleModule
     /// <summary>NID_6370CEB6 / NID_089134D1 (): np_party.suprx 3.74 sends the party service the argument-less requests
     /// 0x110018 / 0x110019 and answers the service's result. The party service has no party here (nothing to join
     /// without PSN), so it answers as the other party requests do: not in a party.</summary>
-    [Hle("NID_6370CEB6", Nid = 0x6370CEB6, Library = "SceNpPartyGameUtil", Default = true)]
+    [Hle("NID_6370CEB6", Nid = 0x6370CEB6, Library = "SceNpPartyGameUtil", Default = true, Cost = HleCost.ServiceCall)]
     int NpPartyRequest110018()
     {
         if (!_partyInitialized)
@@ -1016,7 +1016,7 @@ public sealed partial class NpSocial : HleModule
         return ERR_NOT_IN_PARTY;
     }
 
-    [Hle("NID_089134D1", Nid = 0x089134D1, Library = "SceNpPartyGameUtil", Default = true)]
+    [Hle("NID_089134D1", Nid = 0x089134D1, Library = "SceNpPartyGameUtil", Default = true, Cost = HleCost.ServiceCall)]
     int NpPartyRequest110019()
     {
         if (!_partyInitialized)

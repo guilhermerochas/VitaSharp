@@ -279,18 +279,18 @@ public sealed partial class NpScore : HleModule
     const uint RankDataSize = 128, PlayerRankDataSize = 136, CommentSize = 64, GameInfoSize = 64, VarGameInfoSize = 196;
     const int MaxRange = 100, MaxNpIds = 101;
 
-    [Hle] int sceNpScoreInit(int prio, int affinity, uint opt) => _lib.Init();
-    [Hle] int sceNpScoreTerm() => _lib.Term();
-    [Hle] int sceNpScoreCreateTitleCtx(uint commId, uint passphrase, uint selfNpId) => _lib.CreateTitleCtx(commId, () => NpCommunity.DefaultCommId(Emu));
-    [Hle] int sceNpScoreDeleteTitleCtx(int id) => _lib.DeleteTitleCtx(id);
-    [Hle] int sceNpScoreCreateRequest(int ctxId) => _lib.CreateRequest(ctxId);
-    [Hle] int sceNpScoreDeleteRequest(int reqId) => _lib.DeleteRequest(reqId);
-    [Hle] int sceNpScoreAbortRequest(int reqId) => _lib.Abort(reqId);
-    [Hle] int sceNpScorePollAsync(int reqId, uint result) => _lib.Poll(reqId, result);
-    [Hle] int sceNpScoreWaitAsync(int reqId, uint result) => _lib.Poll(reqId, result);
-    [Hle] int sceNpScoreSetTimeout(int id) => _lib.ValidateId(id);
-    [Hle] int sceNpScoreSetPlayerCharacterId(int id, int pcId) => _lib.ValidateId(id);
-    [Hle] int sceNpScoreChangeModeForOtherSaveDataOwners() => _lib.Inited ? 0 : NpCommunity.NOT_INITIALIZED;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreInit(int prio, int affinity, uint opt) => _lib.Init();
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreTerm() => _lib.Term();
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreCreateTitleCtx(uint commId, uint passphrase, uint selfNpId) => _lib.CreateTitleCtx(commId, () => NpCommunity.DefaultCommId(Emu));
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreDeleteTitleCtx(int id) => _lib.DeleteTitleCtx(id);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreCreateRequest(int ctxId) => _lib.CreateRequest(ctxId);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreDeleteRequest(int reqId) => _lib.DeleteRequest(reqId);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreAbortRequest(int reqId) => _lib.Abort(reqId);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScorePollAsync(int reqId, uint result) => _lib.Poll(reqId, result);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreWaitAsync(int reqId, uint result) => _lib.Poll(reqId, result);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreSetTimeout(int id) => _lib.ValidateId(id);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreSetPlayerCharacterId(int id, int pcId) => _lib.ValidateId(id);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreChangeModeForOtherSaveDataOwners() => _lib.Inited ? 0 : NpCommunity.NOT_INITIALIZED;
 
     // ---------------------------------------------------------------- board info
 
@@ -307,8 +307,8 @@ public sealed partial class NpScore : HleModule
         });
     }
 
-    [Hle] int sceNpScoreGetBoardInfo(int reqId, uint boardId, uint boardInfo, uint option) => GetBoardInfo(reqId, boardId, boardInfo, false);
-    [Hle] int sceNpScoreGetBoardInfoAsync(int reqId, uint boardId, uint boardInfo, uint option) => GetBoardInfo(reqId, boardId, boardInfo, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreGetBoardInfo(int reqId, uint boardId, uint boardInfo, uint option) => GetBoardInfo(reqId, boardId, boardInfo, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreGetBoardInfoAsync(int reqId, uint boardId, uint boardInfo, uint option) => GetBoardInfo(reqId, boardId, boardInfo, true);
 
     // ---------------------------------------------------------------- record
 
@@ -333,9 +333,9 @@ public sealed partial class NpScore : HleModule
         });
     }
 
-    [Hle] int sceNpScoreRecordScore(int reqId, uint boardId, long score, uint comment, uint gameInfo, uint tmpRank, uint compareDate, uint option) =>
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreRecordScore(int reqId, uint boardId, long score, uint comment, uint gameInfo, uint tmpRank, uint compareDate, uint option) =>
         RecordScore(reqId, boardId, score, comment, gameInfo, tmpRank, false);
-    [Hle] int sceNpScoreRecordScoreAsync(int reqId, uint boardId, long score, uint comment, uint gameInfo, uint tmpRank, uint compareDate, uint option) =>
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreRecordScoreAsync(int reqId, uint boardId, long score, uint comment, uint gameInfo, uint tmpRank, uint compareDate, uint option) =>
         RecordScore(reqId, boardId, score, comment, gameInfo, tmpRank, true);
 
     /// <summary>int (reqId, boardId, score, SceSize totalSize, SceSize sendSize, const void *data, void *option): the data
@@ -356,9 +356,9 @@ public sealed partial class NpScore : HleModule
         });
     }
 
-    [Hle] int sceNpScoreRecordGameData(int reqId, uint boardId, long score, uint totalSize, uint sendSize, uint data, uint option) =>
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreRecordGameData(int reqId, uint boardId, long score, uint totalSize, uint sendSize, uint data, uint option) =>
         RecordGameData(reqId, boardId, score, totalSize, sendSize, data, false);
-    [Hle] int sceNpScoreRecordGameDataAsync(int reqId, uint boardId, long score, uint totalSize, uint sendSize, uint data, uint option) =>
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreRecordGameDataAsync(int reqId, uint boardId, long score, uint totalSize, uint sendSize, uint data, uint option) =>
         RecordGameData(reqId, boardId, score, totalSize, sendSize, data, true);
 
     /// <summary>int (reqId, boardId, const SceNpId *npId, SceSize *totalSize, SceSize recvSize, void *data, void *option):
@@ -384,9 +384,9 @@ public sealed partial class NpScore : HleModule
         });
     }
 
-    [Hle] int sceNpScoreGetGameData(int reqId, uint boardId, uint npId, uint totalSize, uint recvSize, uint data, uint option) =>
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreGetGameData(int reqId, uint boardId, uint npId, uint totalSize, uint recvSize, uint data, uint option) =>
         GetGameData(reqId, boardId, npId, totalSize, recvSize, data, false);
-    [Hle] int sceNpScoreGetGameDataAsync(int reqId, uint boardId, uint npId, uint totalSize, uint recvSize, uint data, uint option) =>
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreGetGameDataAsync(int reqId, uint boardId, uint npId, uint totalSize, uint recvSize, uint data, uint option) =>
         GetGameData(reqId, boardId, npId, totalSize, recvSize, data, true);
 
     // ---------------------------------------------------------------- rankings
@@ -478,12 +478,12 @@ public sealed partial class NpScore : HleModule
         });
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpScoreGetRankingByRange(int reqId, uint boardId, uint start, uint rankArray, uint rankArraySize, uint commentArray, uint commentArraySize,
         uint infoArray, uint infoArraySize, uint arrayNum, uint lastSortDate, uint totalRecord, uint option) =>
         GetRankingByRange(reqId, boardId, start, new(rankArray, rankArraySize, commentArray, commentArraySize, infoArray, infoArraySize, (int)arrayNum, lastSortDate, totalRecord), false);
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpScoreGetRankingByRangeAsync(int reqId, uint boardId, uint start, uint rankArray, uint rankArraySize, uint commentArray, uint commentArraySize,
         uint infoArray, uint infoArraySize, uint arrayNum, uint lastSortDate, uint totalRecord, uint option) =>
         GetRankingByRange(reqId, boardId, start, new(rankArray, rankArraySize, commentArray, commentArraySize, infoArray, infoArraySize, (int)arrayNum, lastSortDate, totalRecord), true);
@@ -511,22 +511,22 @@ public sealed partial class NpScore : HleModule
         });
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpScoreGetRankingByNpId(int reqId, uint boardId, uint npIdArray, uint npIdArraySize, uint rankArray, uint rankArraySize, uint commentArray,
         uint commentArraySize, uint infoArray, uint infoArraySize, uint arrayNum, uint lastSortDate, uint totalRecord, uint option) =>
         GetRankingByIds(reqId, boardId, npIdArray, npIdArraySize, false, new(rankArray, rankArraySize, commentArray, commentArraySize, infoArray, infoArraySize, (int)arrayNum, lastSortDate, totalRecord), false);
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpScoreGetRankingByNpIdAsync(int reqId, uint boardId, uint npIdArray, uint npIdArraySize, uint rankArray, uint rankArraySize, uint commentArray,
         uint commentArraySize, uint infoArray, uint infoArraySize, uint arrayNum, uint lastSortDate, uint totalRecord, uint option) =>
         GetRankingByIds(reqId, boardId, npIdArray, npIdArraySize, false, new(rankArray, rankArraySize, commentArray, commentArraySize, infoArray, infoArraySize, (int)arrayNum, lastSortDate, totalRecord), true);
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpScoreGetRankingByNpIdPcId(int reqId, uint boardId, uint idArray, uint idArraySize, uint rankArray, uint rankArraySize, uint commentArray,
         uint commentArraySize, uint infoArray, uint infoArraySize, uint arrayNum, uint lastSortDate, uint totalRecord, uint option) =>
         GetRankingByIds(reqId, boardId, idArray, idArraySize, true, new(rankArray, rankArraySize, commentArray, commentArraySize, infoArray, infoArraySize, (int)arrayNum, lastSortDate, totalRecord), false);
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpScoreGetRankingByNpIdPcIdAsync(int reqId, uint boardId, uint idArray, uint idArraySize, uint rankArray, uint rankArraySize, uint commentArray,
         uint commentArraySize, uint infoArray, uint infoArraySize, uint arrayNum, uint lastSortDate, uint totalRecord, uint option) =>
         GetRankingByIds(reqId, boardId, idArray, idArraySize, true, new(rankArray, rankArraySize, commentArray, commentArraySize, infoArray, infoArraySize, (int)arrayNum, lastSortDate, totalRecord), true);
@@ -546,20 +546,20 @@ public sealed partial class NpScore : HleModule
         });
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpScoreGetFriendsRanking(int reqId, uint boardId, int includeSelf, uint rankArray, uint rankArraySize, uint commentArray, uint commentArraySize,
         uint infoArray, uint infoArraySize, uint arrayNum, uint lastSortDate, uint totalRecord, uint option) =>
         GetFriendsRanking(reqId, boardId, includeSelf, new(rankArray, rankArraySize, commentArray, commentArraySize, infoArray, infoArraySize, (int)arrayNum, lastSortDate, totalRecord), false);
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpScoreGetFriendsRankingAsync(int reqId, uint boardId, int includeSelf, uint rankArray, uint rankArraySize, uint commentArray, uint commentArraySize,
         uint infoArray, uint infoArraySize, uint arrayNum, uint lastSortDate, uint totalRecord, uint option) =>
         GetFriendsRanking(reqId, boardId, includeSelf, new(rankArray, rankArraySize, commentArray, commentArraySize, infoArray, infoArraySize, (int)arrayNum, lastSortDate, totalRecord), true);
 
     // ---------------------------------------------------------------- comments: nothing is censored locally
 
-    [Hle] int sceNpScoreCensorComment(int reqId, uint comment, uint option) => comment == 0 ? NpCommunity.INSUFFICIENT_ARGUMENT : _lib.Sync(reqId);
-    [Hle] int sceNpScoreCensorCommentAsync(int reqId, uint comment, uint option) => comment == 0 ? NpCommunity.INSUFFICIENT_ARGUMENT : _lib.StartAsync(reqId);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreCensorComment(int reqId, uint comment, uint option) => comment == 0 ? NpCommunity.INSUFFICIENT_ARGUMENT : _lib.Sync(reqId);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreCensorCommentAsync(int reqId, uint comment, uint option) => comment == 0 ? NpCommunity.INSUFFICIENT_ARGUMENT : _lib.StartAsync(reqId);
 
     int Sanitize(int reqId, uint comment, uint sanitized, bool async)
     {
@@ -568,8 +568,8 @@ public sealed partial class NpScore : HleModule
         return _lib.Run(reqId, async, _ => { GuestMemory.WriteCString(sanitized, text, 64); return 0; });
     }
 
-    [Hle] int sceNpScoreSanitizeComment(int reqId, uint comment, uint sanitized, uint option) => Sanitize(reqId, comment, sanitized, false);
-    [Hle] int sceNpScoreSanitizeCommentAsync(int reqId, uint comment, uint sanitized, uint option) => Sanitize(reqId, comment, sanitized, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreSanitizeComment(int reqId, uint comment, uint sanitized, uint option) => Sanitize(reqId, comment, sanitized, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpScoreSanitizeCommentAsync(int reqId, uint comment, uint sanitized, uint option) => Sanitize(reqId, comment, sanitized, true);
 }
 
 /// <summary>
@@ -590,17 +590,17 @@ public sealed partial class NpTus : HleModule
     public const uint VariableSize = 120, DataStatusSize = 488, DataInfoSize = 392;
     const int MaxSlots = 64, MaxUsers = 101, VUserIdSize = 20, NpIdSize = 36;
 
-    [Hle] int sceNpTusInit(int prio, int affinity, uint opt) => _lib.Init();
-    [Hle] int sceNpTusTerm() => _lib.Term();
-    [Hle] int sceNpTusCreateTitleCtx(uint commId, uint passphrase, uint selfNpId) => _lib.CreateTitleCtx(commId, () => NpCommunity.DefaultCommId(Emu));
-    [Hle] int sceNpTusDeleteTitleCtx(int id) => _lib.DeleteTitleCtx(id);
-    [Hle] int sceNpTusCreateRequest(int ctxId) => _lib.CreateRequest(ctxId);
-    [Hle] int sceNpTusDeleteRequest(int reqId) => _lib.DeleteRequest(reqId);
-    [Hle] int sceNpTusAbortRequest(int reqId) => _lib.Abort(reqId);
-    [Hle] int sceNpTusPollAsync(int reqId, uint result) => _lib.Poll(reqId, result);
-    [Hle] int sceNpTusWaitAsync(int reqId, uint result) => _lib.Poll(reqId, result);
-    [Hle] int sceNpTusSetTimeout(int id) => _lib.ValidateId(id);
-    [Hle] int sceNpTusChangeModeForOtherSaveDataOwners() => _lib.Inited ? 0 : NpCommunity.NOT_INITIALIZED;
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusInit(int prio, int affinity, uint opt) => _lib.Init();
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusTerm() => _lib.Term();
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusCreateTitleCtx(uint commId, uint passphrase, uint selfNpId) => _lib.CreateTitleCtx(commId, () => NpCommunity.DefaultCommId(Emu));
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusDeleteTitleCtx(int id) => _lib.DeleteTitleCtx(id);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusCreateRequest(int ctxId) => _lib.CreateRequest(ctxId);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusDeleteRequest(int reqId) => _lib.DeleteRequest(reqId);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusAbortRequest(int reqId) => _lib.Abort(reqId);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusPollAsync(int reqId, uint result) => _lib.Poll(reqId, result);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusWaitAsync(int reqId, uint result) => _lib.Poll(reqId, result);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusSetTimeout(int id) => _lib.ValidateId(id);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusChangeModeForOtherSaveDataOwners() => _lib.Inited ? 0 : NpCommunity.NOT_INITIALIZED;
 
     static string Owner(uint target) => NpCommunity.ReadOnlineId(target);
 
@@ -667,10 +667,10 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusSetMultiSlotVariable(int reqId, uint target, uint slots, uint vars, int num, uint opt) => SetMultiSlotVariable(reqId, target, slots, vars, num, false);
-    [Hle] int sceNpTusSetMultiSlotVariableAsync(int reqId, uint target, uint slots, uint vars, int num, uint opt) => SetMultiSlotVariable(reqId, target, slots, vars, num, true);
-    [Hle] int sceNpTusSetMultiSlotVariableVUser(int reqId, uint target, uint slots, uint vars, int num, uint opt) => SetMultiSlotVariable(reqId, target, slots, vars, num, false);
-    [Hle] int sceNpTusSetMultiSlotVariableVUserAsync(int reqId, uint target, uint slots, uint vars, int num, uint opt) => SetMultiSlotVariable(reqId, target, slots, vars, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusSetMultiSlotVariable(int reqId, uint target, uint slots, uint vars, int num, uint opt) => SetMultiSlotVariable(reqId, target, slots, vars, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusSetMultiSlotVariableAsync(int reqId, uint target, uint slots, uint vars, int num, uint opt) => SetMultiSlotVariable(reqId, target, slots, vars, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusSetMultiSlotVariableVUser(int reqId, uint target, uint slots, uint vars, int num, uint opt) => SetMultiSlotVariable(reqId, target, slots, vars, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusSetMultiSlotVariableVUserAsync(int reqId, uint target, uint slots, uint vars, int num, uint opt) => SetMultiSlotVariable(reqId, target, slots, vars, num, true);
 
     /// <summary>int (reqId, const SceNpId *targetNpId, const SceNpTusSlotId *slotIdArray, SceNpTusVariable *variableArray,
     /// SceSize variableArraySize, int arrayNum, void *option). Returns arrayNum; empty slots have hasData 0.</summary>
@@ -691,10 +691,10 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusGetMultiSlotVariable(int reqId, uint target, uint slots, uint vars, uint size, int num, uint opt) => GetMultiSlotVariable(reqId, target, slots, vars, size, num, false);
-    [Hle] int sceNpTusGetMultiSlotVariableAsync(int reqId, uint target, uint slots, uint vars, uint size, int num, uint opt) => GetMultiSlotVariable(reqId, target, slots, vars, size, num, true);
-    [Hle] int sceNpTusGetMultiSlotVariableVUser(int reqId, uint target, uint slots, uint vars, uint size, int num, uint opt) => GetMultiSlotVariable(reqId, target, slots, vars, size, num, false);
-    [Hle] int sceNpTusGetMultiSlotVariableVUserAsync(int reqId, uint target, uint slots, uint vars, uint size, int num, uint opt) => GetMultiSlotVariable(reqId, target, slots, vars, size, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiSlotVariable(int reqId, uint target, uint slots, uint vars, uint size, int num, uint opt) => GetMultiSlotVariable(reqId, target, slots, vars, size, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiSlotVariableAsync(int reqId, uint target, uint slots, uint vars, uint size, int num, uint opt) => GetMultiSlotVariable(reqId, target, slots, vars, size, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiSlotVariableVUser(int reqId, uint target, uint slots, uint vars, uint size, int num, uint opt) => GetMultiSlotVariable(reqId, target, slots, vars, size, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiSlotVariableVUserAsync(int reqId, uint target, uint slots, uint vars, uint size, int num, uint opt) => GetMultiSlotVariable(reqId, target, slots, vars, size, num, true);
 
     /// <summary>int (reqId, const SceNpId *targetNpIdArray, SceNpTusSlotId slotId, SceNpTusVariable *variableArray,
     /// SceSize variableArraySize, int arrayNum, void *option): one slot of several users.</summary>
@@ -713,10 +713,10 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusGetMultiUserVariable(int reqId, uint targets, int slot, uint vars, uint size, int num, uint opt) => GetMultiUserVariable(reqId, targets, NpIdSize, slot, vars, size, num, false);
-    [Hle] int sceNpTusGetMultiUserVariableAsync(int reqId, uint targets, int slot, uint vars, uint size, int num, uint opt) => GetMultiUserVariable(reqId, targets, NpIdSize, slot, vars, size, num, true);
-    [Hle] int sceNpTusGetMultiUserVariableVUser(int reqId, uint targets, int slot, uint vars, uint size, int num, uint opt) => GetMultiUserVariable(reqId, targets, VUserIdSize, slot, vars, size, num, false);
-    [Hle] int sceNpTusGetMultiUserVariableVUserAsync(int reqId, uint targets, int slot, uint vars, uint size, int num, uint opt) => GetMultiUserVariable(reqId, targets, VUserIdSize, slot, vars, size, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiUserVariable(int reqId, uint targets, int slot, uint vars, uint size, int num, uint opt) => GetMultiUserVariable(reqId, targets, NpIdSize, slot, vars, size, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiUserVariableAsync(int reqId, uint targets, int slot, uint vars, uint size, int num, uint opt) => GetMultiUserVariable(reqId, targets, NpIdSize, slot, vars, size, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiUserVariableVUser(int reqId, uint targets, int slot, uint vars, uint size, int num, uint opt) => GetMultiUserVariable(reqId, targets, VUserIdSize, slot, vars, size, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiUserVariableVUserAsync(int reqId, uint targets, int slot, uint vars, uint size, int num, uint opt) => GetMultiUserVariable(reqId, targets, VUserIdSize, slot, vars, size, num, true);
 
     /// <summary>int (reqId, SceNpTusSlotId slotId, int includeSelf, int sortType, SceNpTusVariable *variableArray,
     /// SceSize variableArraySize, int arrayNum, void *option): no friends, so only the user's own slot (includeSelf).</summary>
@@ -735,8 +735,8 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusGetFriendsVariable(int reqId, int slot, int includeSelf, int sortType, uint vars, uint size, int num, uint opt) => GetFriendsVariable(reqId, slot, includeSelf, vars, size, num, false);
-    [Hle] int sceNpTusGetFriendsVariableAsync(int reqId, int slot, int includeSelf, int sortType, uint vars, uint size, int num, uint opt) => GetFriendsVariable(reqId, slot, includeSelf, vars, size, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetFriendsVariable(int reqId, int slot, int includeSelf, int sortType, uint vars, uint size, int num, uint opt) => GetFriendsVariable(reqId, slot, includeSelf, vars, size, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetFriendsVariableAsync(int reqId, int slot, int includeSelf, int sortType, uint vars, uint size, int num, uint opt) => GetFriendsVariable(reqId, slot, includeSelf, vars, size, num, true);
 
     /// <summary>int (reqId, const SceNpId *targetNpId, SceNpTusSlotId slotId, SceNpInt64 inVariable, SceNpTusVariable *outVariable,
     /// SceSize outVariableSize, SceNpTusAddAndGetVariableOptParam *option).</summary>
@@ -753,10 +753,10 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusAddAndGetVariable(int reqId, uint target, int slot, long add, uint outVar, uint outSize, uint opt) => AddAndGetVariable(reqId, target, slot, add, outVar, outSize, false);
-    [Hle] int sceNpTusAddAndGetVariableAsync(int reqId, uint target, int slot, long add, uint outVar, uint outSize, uint opt) => AddAndGetVariable(reqId, target, slot, add, outVar, outSize, true);
-    [Hle] int sceNpTusAddAndGetVariableVUser(int reqId, uint target, int slot, long add, uint outVar, uint outSize, uint opt) => AddAndGetVariable(reqId, target, slot, add, outVar, outSize, false);
-    [Hle] int sceNpTusAddAndGetVariableVUserAsync(int reqId, uint target, int slot, long add, uint outVar, uint outSize, uint opt) => AddAndGetVariable(reqId, target, slot, add, outVar, outSize, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusAddAndGetVariable(int reqId, uint target, int slot, long add, uint outVar, uint outSize, uint opt) => AddAndGetVariable(reqId, target, slot, add, outVar, outSize, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusAddAndGetVariableAsync(int reqId, uint target, int slot, long add, uint outVar, uint outSize, uint opt) => AddAndGetVariable(reqId, target, slot, add, outVar, outSize, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusAddAndGetVariableVUser(int reqId, uint target, int slot, long add, uint outVar, uint outSize, uint opt) => AddAndGetVariable(reqId, target, slot, add, outVar, outSize, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusAddAndGetVariableVUserAsync(int reqId, uint target, int slot, long add, uint outVar, uint outSize, uint opt) => AddAndGetVariable(reqId, target, slot, add, outVar, outSize, true);
 
     /// <summary>int (reqId, const SceNpId *targetNpId, SceNpTusSlotId slotId, int opeType, SceNpInt64 variable,
     /// SceNpTusVariable *resultVariable, SceSize resultVariableSize, SceNpTusTryAndSetVariableOptParam *option)
@@ -778,10 +778,10 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusTryAndSetVariable(int reqId, uint target, int slot, int ope, long value, uint res, uint size, uint opt) => TryAndSetVariable(reqId, target, slot, ope, value, res, size, opt, false);
-    [Hle] int sceNpTusTryAndSetVariableAsync(int reqId, uint target, int slot, int ope, long value, uint res, uint size, uint opt) => TryAndSetVariable(reqId, target, slot, ope, value, res, size, opt, true);
-    [Hle] int sceNpTusTryAndSetVariableVUser(int reqId, uint target, int slot, int ope, long value, uint res, uint size, uint opt) => TryAndSetVariable(reqId, target, slot, ope, value, res, size, opt, false);
-    [Hle] int sceNpTusTryAndSetVariableVUserAsync(int reqId, uint target, int slot, int ope, long value, uint res, uint size, uint opt) => TryAndSetVariable(reqId, target, slot, ope, value, res, size, opt, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusTryAndSetVariable(int reqId, uint target, int slot, int ope, long value, uint res, uint size, uint opt) => TryAndSetVariable(reqId, target, slot, ope, value, res, size, opt, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusTryAndSetVariableAsync(int reqId, uint target, int slot, int ope, long value, uint res, uint size, uint opt) => TryAndSetVariable(reqId, target, slot, ope, value, res, size, opt, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusTryAndSetVariableVUser(int reqId, uint target, int slot, int ope, long value, uint res, uint size, uint opt) => TryAndSetVariable(reqId, target, slot, ope, value, res, size, opt, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusTryAndSetVariableVUserAsync(int reqId, uint target, int slot, int ope, long value, uint res, uint size, uint opt) => TryAndSetVariable(reqId, target, slot, ope, value, res, size, opt, true);
 
     /// <summary>int (reqId, const SceNpId *targetNpId, const SceNpTusSlotId *slotIdArray, int arrayNum, void *option).</summary>
     int DeleteMultiSlot(int reqId, uint target, uint slotIdArray, int arrayNum, bool data, bool async)
@@ -799,14 +799,14 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusDeleteMultiSlotVariable(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, false, false);
-    [Hle] int sceNpTusDeleteMultiSlotVariableAsync(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, false, true);
-    [Hle] int sceNpTusDeleteMultiSlotVariableVUser(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, false, false);
-    [Hle] int sceNpTusDeleteMultiSlotVariableVUserAsync(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, false, true);
-    [Hle] int sceNpTusDeleteMultiSlotData(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, true, false);
-    [Hle] int sceNpTusDeleteMultiSlotDataAsync(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, true, true);
-    [Hle] int sceNpTusDeleteMultiSlotDataVUser(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, true, false);
-    [Hle] int sceNpTusDeleteMultiSlotDataVUserAsync(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, true, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusDeleteMultiSlotVariable(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, false, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusDeleteMultiSlotVariableAsync(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, false, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusDeleteMultiSlotVariableVUser(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, false, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusDeleteMultiSlotVariableVUserAsync(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, false, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusDeleteMultiSlotData(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, true, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusDeleteMultiSlotDataAsync(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, true, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusDeleteMultiSlotDataVUser(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, true, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusDeleteMultiSlotDataVUserAsync(int reqId, uint target, uint slots, int num, uint opt) => DeleteMultiSlot(reqId, target, slots, num, true, true);
 
     // ---------------------------------------------------------------- data
 
@@ -839,10 +839,10 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusSetData(int reqId, uint target, int slot, uint total, uint send, uint data, uint info, uint infoSize, uint opt) => SetData(reqId, target, slot, total, send, data, info, infoSize, false);
-    [Hle] int sceNpTusSetDataAsync(int reqId, uint target, int slot, uint total, uint send, uint data, uint info, uint infoSize, uint opt) => SetData(reqId, target, slot, total, send, data, info, infoSize, true);
-    [Hle] int sceNpTusSetDataVUser(int reqId, uint target, int slot, uint total, uint send, uint data, uint info, uint infoSize, uint opt) => SetData(reqId, target, slot, total, send, data, info, infoSize, false);
-    [Hle] int sceNpTusSetDataVUserAsync(int reqId, uint target, int slot, uint total, uint send, uint data, uint info, uint infoSize, uint opt) => SetData(reqId, target, slot, total, send, data, info, infoSize, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusSetData(int reqId, uint target, int slot, uint total, uint send, uint data, uint info, uint infoSize, uint opt) => SetData(reqId, target, slot, total, send, data, info, infoSize, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusSetDataAsync(int reqId, uint target, int slot, uint total, uint send, uint data, uint info, uint infoSize, uint opt) => SetData(reqId, target, slot, total, send, data, info, infoSize, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusSetDataVUser(int reqId, uint target, int slot, uint total, uint send, uint data, uint info, uint infoSize, uint opt) => SetData(reqId, target, slot, total, send, data, info, infoSize, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusSetDataVUserAsync(int reqId, uint target, int slot, uint total, uint send, uint data, uint info, uint infoSize, uint opt) => SetData(reqId, target, slot, total, send, data, info, infoSize, true);
 
     /// <summary>int (reqId, const SceNpId *targetNpId, SceNpTusSlotId slotId, SceNpTusDataStatus *dataStatus,
     /// SceSize dataStatusSize, void *data, SceSize recvSize, void *option). Returns the bytes copied (the rest comes with
@@ -870,10 +870,10 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusGetData(int reqId, uint target, int slot, uint status, uint statusSize, uint data, uint recvSize, uint opt) => GetData(reqId, target, slot, status, statusSize, data, recvSize, false);
-    [Hle] int sceNpTusGetDataAsync(int reqId, uint target, int slot, uint status, uint statusSize, uint data, uint recvSize, uint opt) => GetData(reqId, target, slot, status, statusSize, data, recvSize, true);
-    [Hle] int sceNpTusGetDataVUser(int reqId, uint target, int slot, uint status, uint statusSize, uint data, uint recvSize, uint opt) => GetData(reqId, target, slot, status, statusSize, data, recvSize, false);
-    [Hle] int sceNpTusGetDataVUserAsync(int reqId, uint target, int slot, uint status, uint statusSize, uint data, uint recvSize, uint opt) => GetData(reqId, target, slot, status, statusSize, data, recvSize, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetData(int reqId, uint target, int slot, uint status, uint statusSize, uint data, uint recvSize, uint opt) => GetData(reqId, target, slot, status, statusSize, data, recvSize, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetDataAsync(int reqId, uint target, int slot, uint status, uint statusSize, uint data, uint recvSize, uint opt) => GetData(reqId, target, slot, status, statusSize, data, recvSize, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetDataVUser(int reqId, uint target, int slot, uint status, uint statusSize, uint data, uint recvSize, uint opt) => GetData(reqId, target, slot, status, statusSize, data, recvSize, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetDataVUserAsync(int reqId, uint target, int slot, uint status, uint statusSize, uint data, uint recvSize, uint opt) => GetData(reqId, target, slot, status, statusSize, data, recvSize, true);
 
     /// <summary>int (reqId, const SceNpId *targetNpId, const SceNpTusSlotId *slotIdArray, SceNpTusDataStatus *statusArray,
     /// SceSize statusArraySize, int arrayNum, void *option).</summary>
@@ -894,10 +894,10 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusGetMultiSlotDataStatus(int reqId, uint target, uint slots, uint status, uint size, int num, uint opt) => GetMultiSlotDataStatus(reqId, target, slots, status, size, num, false);
-    [Hle] int sceNpTusGetMultiSlotDataStatusAsync(int reqId, uint target, uint slots, uint status, uint size, int num, uint opt) => GetMultiSlotDataStatus(reqId, target, slots, status, size, num, true);
-    [Hle] int sceNpTusGetMultiSlotDataStatusVUser(int reqId, uint target, uint slots, uint status, uint size, int num, uint opt) => GetMultiSlotDataStatus(reqId, target, slots, status, size, num, false);
-    [Hle] int sceNpTusGetMultiSlotDataStatusVUserAsync(int reqId, uint target, uint slots, uint status, uint size, int num, uint opt) => GetMultiSlotDataStatus(reqId, target, slots, status, size, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiSlotDataStatus(int reqId, uint target, uint slots, uint status, uint size, int num, uint opt) => GetMultiSlotDataStatus(reqId, target, slots, status, size, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiSlotDataStatusAsync(int reqId, uint target, uint slots, uint status, uint size, int num, uint opt) => GetMultiSlotDataStatus(reqId, target, slots, status, size, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiSlotDataStatusVUser(int reqId, uint target, uint slots, uint status, uint size, int num, uint opt) => GetMultiSlotDataStatus(reqId, target, slots, status, size, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiSlotDataStatusVUserAsync(int reqId, uint target, uint slots, uint status, uint size, int num, uint opt) => GetMultiSlotDataStatus(reqId, target, slots, status, size, num, true);
 
     /// <summary>int (reqId, const SceNpId *targetNpIdArray, SceNpTusSlotId slotId, SceNpTusDataStatus *statusArray,
     /// SceSize statusArraySize, int arrayNum, void *option).</summary>
@@ -916,10 +916,10 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusGetMultiUserDataStatus(int reqId, uint targets, int slot, uint status, uint size, int num, uint opt) => GetMultiUserDataStatus(reqId, targets, NpIdSize, slot, status, size, num, false);
-    [Hle] int sceNpTusGetMultiUserDataStatusAsync(int reqId, uint targets, int slot, uint status, uint size, int num, uint opt) => GetMultiUserDataStatus(reqId, targets, NpIdSize, slot, status, size, num, true);
-    [Hle] int sceNpTusGetMultiUserDataStatusVUser(int reqId, uint targets, int slot, uint status, uint size, int num, uint opt) => GetMultiUserDataStatus(reqId, targets, VUserIdSize, slot, status, size, num, false);
-    [Hle] int sceNpTusGetMultiUserDataStatusVUserAsync(int reqId, uint targets, int slot, uint status, uint size, int num, uint opt) => GetMultiUserDataStatus(reqId, targets, VUserIdSize, slot, status, size, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiUserDataStatus(int reqId, uint targets, int slot, uint status, uint size, int num, uint opt) => GetMultiUserDataStatus(reqId, targets, NpIdSize, slot, status, size, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiUserDataStatusAsync(int reqId, uint targets, int slot, uint status, uint size, int num, uint opt) => GetMultiUserDataStatus(reqId, targets, NpIdSize, slot, status, size, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiUserDataStatusVUser(int reqId, uint targets, int slot, uint status, uint size, int num, uint opt) => GetMultiUserDataStatus(reqId, targets, VUserIdSize, slot, status, size, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetMultiUserDataStatusVUserAsync(int reqId, uint targets, int slot, uint status, uint size, int num, uint opt) => GetMultiUserDataStatus(reqId, targets, VUserIdSize, slot, status, size, num, true);
 
     /// <summary>int (reqId, SceNpTusSlotId slotId, int includeSelf, int sortType, SceNpTusDataStatus *statusArray,
     /// SceSize statusArraySize, int arrayNum, void *option): no friends, only the user's own slot (includeSelf).</summary>
@@ -938,8 +938,8 @@ public sealed partial class NpTus : HleModule
         });
     }
 
-    [Hle] int sceNpTusGetFriendsDataStatus(int reqId, int slot, int includeSelf, int sortType, uint status, uint size, int num, uint opt) => GetFriendsDataStatus(reqId, slot, includeSelf, status, size, num, false);
-    [Hle] int sceNpTusGetFriendsDataStatusAsync(int reqId, int slot, int includeSelf, int sortType, uint status, uint size, int num, uint opt) => GetFriendsDataStatus(reqId, slot, includeSelf, status, size, num, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetFriendsDataStatus(int reqId, int slot, int includeSelf, int sortType, uint status, uint size, int num, uint opt) => GetFriendsDataStatus(reqId, slot, includeSelf, status, size, num, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTusGetFriendsDataStatusAsync(int reqId, int slot, int includeSelf, int sortType, uint status, uint size, int num, uint opt) => GetFriendsDataStatus(reqId, slot, includeSelf, status, size, num, true);
 
     // ---------------------------------------------------------------- TSS (title small storage): data the developer
     // publishes on the server; nothing is published locally, so every slot is empty.
@@ -947,7 +947,7 @@ public sealed partial class NpTus : HleModule
     int TssResult => NpCommunity.SERVER_USER_STORAGE_TITLE_MASTER_NOT_FOUND;
 
     /// <summary>int (reqId, void *data, SceSize maxSize, SceSize *contentLength, const void *option) (Vita3K).</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpTssGetSmallStorageAsync(int reqId, uint data, uint maxSize, uint contentLength)
     {
         if (data == 0 || contentLength == 0) return NpCommunity.INSUFFICIENT_ARGUMENT;
@@ -955,7 +955,7 @@ public sealed partial class NpTus : HleModule
         return _lib.StartAsync(reqId, TssResult);
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceNpTssGetSmallStorage(int reqId, uint data, uint maxSize, uint contentLength)
     {
         if (data == 0 || contentLength == 0) return NpCommunity.INSUFFICIENT_ARGUMENT;
@@ -972,12 +972,12 @@ public sealed partial class NpTus : HleModule
         return async ? _lib.StartAsync(reqId, TssResult) : _lib.Sync(reqId, TssResult);
     }
 
-    [Hle] int sceNpTssGetData(int reqId, int slotId, uint dataStatus, uint dataStatusSize) => TssGetData(reqId, slotId, dataStatus, dataStatusSize, false);
-    [Hle] int sceNpTssGetDataAsync(int reqId, int slotId, uint dataStatus, uint dataStatusSize) => TssGetData(reqId, slotId, dataStatus, dataStatusSize, true);
-    [Hle] int sceNpTssGetDataNoLimit(int reqId) => _lib.Sync(reqId, TssResult);
-    [Hle] int sceNpTssGetDataNoLimitAsync(int reqId) => _lib.StartAsync(reqId, TssResult);
-    [Hle] int sceNpTssGetStorage(int reqId) => _lib.Sync(reqId, TssResult);
-    [Hle] int sceNpTssGetStorageAsync(int reqId) => _lib.StartAsync(reqId, TssResult);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTssGetData(int reqId, int slotId, uint dataStatus, uint dataStatusSize) => TssGetData(reqId, slotId, dataStatus, dataStatusSize, false);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTssGetDataAsync(int reqId, int slotId, uint dataStatus, uint dataStatusSize) => TssGetData(reqId, slotId, dataStatus, dataStatusSize, true);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTssGetDataNoLimit(int reqId) => _lib.Sync(reqId, TssResult);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTssGetDataNoLimitAsync(int reqId) => _lib.StartAsync(reqId, TssResult);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTssGetStorage(int reqId) => _lib.Sync(reqId, TssResult);
+    [Hle(Cost = HleCost.ServiceCall)] int sceNpTssGetStorageAsync(int reqId) => _lib.StartAsync(reqId, TssResult);
 }
 
 /// <summary>SceNpUtility: Lookup and WordFilter (community model) and BandwidthTest. The lookup server has no other
