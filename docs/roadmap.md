@@ -387,8 +387,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `sceKernelChangeThreadPriority` que baixa a própria prioridade também só cede na próxima checagem. (4) O round-robin
   entre iguais com todos os núcleos ocupados (`ShouldYield` cede a uma prioridade igual) não foi conferido no threadmgr:
   se o Vita não fatiar o tempo entre iguais, é divergência. (5) O tempo de guest por chamada HLE e por espera.
-  (3) e (4) fechados (01/12/2026, sched2, test/sched2; em "Corrigido, falta o usuário testar"). Falta: (1), (2) e (5);
-  e a posição na fila de quem muda de prioridade (o threadmgr põe no fim da nova prioridade? não conferido).
+  (3) e (4) fechados (01/12/2026, sched2, test/sched2; em "Corrigido, falta o usuário testar"). (1) fechado
+  (01/12/2026, sched3, test/sched3; em "Corrigido, falta o usuário testar"). Falta: (2) e (5); e a posição na fila de
+  quem muda de prioridade: o threadmgr 3.74 tira a thread pronta da fila e a põe no **fim** da nova prioridade
+  (0x81001964 e depois 0x810015a4, no caminho do sceKernelChangeThreadPriority); o `Scheduler` mantém a posição dela na
+  lista de espera (divergência a corrigir, com teste).
 - [x] **Custos do HLE:** a classe de custo de cada função (código de usuário, entrada no kernel, espera) testada como
   contrato, sem depender do nome. Feito: `[Hle(Cost = HleCost...)]` por função e `HleModule.DefaultCost` por
   biblioteca, `CallbackWait = true` nas esperas com callbacks; `HleCostTests` confere as classes, o custo cobrado por
@@ -1579,10 +1582,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   np_message, np_party, np_ranking, np_signaling, np_tus, np_sns_facebook, liblocation, libSceScreenShot,
   libScePhotoExport, libSceMusicExport, dbutil, libshellsvc. Conferir no decompilado quais exports chegam ao pedido
   IPC e declarar os módulos HLE delas como `HleCost.ServiceCall` (hoje só o NpTrophy), com teste por biblioteca
-- [ ] Núcleos com identidade no `Scheduler`: hoje um pool global, e uma thread de prioridade maior iniciada com os 3
-  núcleos ocupados toma o núcleo da primeira thread que passar por uma checagem (normalmente a que a iniciou). Estudar
-  no threadmgr 3.74 (os0:kd/threadmgr.skprx) para qual núcleo vai uma thread iniciada (afinidade, fila por núcleo) e
-  quem ela preempta, e seguir isso
 - [ ] JIT ARM64 com todas as otimizações desligadas (`VITASHARP_NATIVE_A64_NOOPT=all`) trava o Minecraft no boot
   (0 fps logo depois de criar 'Toolkit::NP'): alguma combinação das opções desligadas está errada; achar qual
   (desligar uma a uma) e cobrir com teste do backend no sandbox
@@ -3488,6 +3487,27 @@ adiante.
   **O que testar:** F8 no Assassin's Creed III Liberation em gameplay: o report.txt deve ter a seção "Transfers into
   surfaces" com a cópia 704x576 sobre a profundidade e "FORCE_LOAD (reads it)". Testes:
   `GxmFlowTests.TransferIntoADepthSurfaceIsListedWithTheNextScenesLoad`, `SurfaceTransferBookkeepingDoesNotAllocate`.
+- (01/12/2026, falta testar) [P3][G] **Escalonador: núcleos com identidade e afinidade das threads** (test/sched3;
+  parte do item "Contratos do escalonador e do ritmo da CPU", pendência (1)). Pelo threadmgr do FW 3.74
+  (`fw374\decomp\os0__kd__threadmgr.skprx.c`): as threads de aplicação (prioridade interna 0x80-0xFB) ficam numa fila
+  de prontos global (0x810015a4 fim, 0x8100178c frente); o núcleo que escolhe a próxima (0x8100a720) pega a primeira da
+  maior prioridade cuja máscara tem aquele núcleo, e manda o SGI ao núcleo da máscara com a menor prioridade quando a
+  thread pulada a supera; uma thread que fica pronta é colocada antes num núcleo (0x81001a28): máscara da thread (0 =
+  padrão do processo, todos os núcleos da aplicação), entre esses o que roda a menor prioridade abaixo da dela (livre
+  conta como a menor), no empate o último núcleo em que ela rodou, senão rodízio; só esse núcleo é preemptado
+  (0x81001b3c, SGI 0x8100a1d4). O VitaSharp tratava os 3 núcleos como um pool: uma thread presa a um núcleo ocupado
+  rodava em outro, e uma prioridade maior fazia ceder qualquer thread que passasse pela checagem (não só a do núcleo
+  escolhido). Agora o `Scheduler` tem um dono por núcleo, `GuestThread.CoreIndex`/`LastCore`, a máscara
+  (`SCE_KERNEL_CPU_MASK_USER_0..2` ou a forma do kernel) escolhe os núcleos, só o núcleo onde o firmware põe a thread
+  é interrompido, e `sceKernelChangeThreadCpuAffinityMask` tira na hora uma thread de um núcleo que saiu da máscara.
+  A/B: `VITASHARP_SCHED_AFFINITY=0` ignora as máscaras. F8: a linha da thread mostra `cpu=N` (núcleo em que roda) ou
+  `last-cpu=N` (onde rodou por último). Testes: `SchedulerContractTests.APinnedThreadWaitsForItsCoreWhileAnotherIsFree`,
+  `AHigherPriorityThreadPreemptsOnlyARunnerInsideItsMask`, `AThreadMadeReadyPreemptsTheCoreItLastRanOnAmongEqualRunners`,
+  `ARunnerWhoseMaskLeavesItsCoreGivesItAwayAtOnce`, `AnAffinityMaskAllowsItsCores`,
+  `AWokenHigherPriorityThreadPreemptsOnlyTheLowestPriorityRunner` (falham sem a correção). **O que testar:** fps e
+  áudio em gameplay (FIFA 13 na arena, Dead Space, Uncharted) iguais ou melhores; jogos que prendem threads a núcleos
+  (máscara 0x10000/0x20000/0x40000 na linha `Created thread` do log) sem travar; se algum jogo travar ou engasgar onde
+  não engasgava, repetir com `VITASHARP_SCHED_AFFINITY=0` e mandar o F8 das duas execuções.
 - (01/12/2026, falta testar) [P3][G] **Escalonador: sem fatia de tempo entre prioridades iguais, preempção na hora**
   (test/sched2; parte do item "Contratos do escalonador e do ritmo da CPU"). Pelo threadmgr do FW 3.74
   (`fw374\decomp\os0__kd__threadmgr.skprx.c`): a escolha da próxima thread (0x8100a720) mantém a que roda se a melhor
