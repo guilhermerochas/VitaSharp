@@ -198,6 +198,12 @@ public static class CaptureContext
         // guards or host faults for data aborts: the guards cost generated code time on every thread
         sb.AppendLine(Cpu.Native.HostFaultAborts.ModeLine(emu.Vita.DataAbortHandlerRegistered));
 
+        // CPU exceptions delivered to guest exception handlers (SceExcpmgr chain): kind, pc, handler, outcome
+        foreach (string l in emu.Vita.CpuExceptions.Lines())
+        {
+            sb.AppendLine(l);
+        }
+
         // the plugin hooks and their counters (report.txt's "Plugin hooks" compares the start and the stop)
         foreach (string l in Hle.Modules.PluginFramework.HookContextLines(emu))
         {
