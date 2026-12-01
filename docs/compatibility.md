@@ -1,4 +1,4 @@
-<!-- pair: compatibility.pt-BR.md sha256=80b457ef2610a02ce4181fab321fdb7ad7bd3f276188376bad8c472d5972b95c -->
+<!-- pair: compatibility.pt-BR.md sha256=f33cb47295c8013ca49fad453a7cef170b4eab206e9e0569bdacf7f2ab65c078 -->
 # Compatibility
 
 **English** | [Português](compatibility.pt-BR.md)
