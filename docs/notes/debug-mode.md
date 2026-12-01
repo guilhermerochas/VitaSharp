@@ -400,6 +400,8 @@ the three application cores held, the rest from a core being handed to the threa
 cycles lines carry each thread's priority and affinity mask, its VFP short-vector blocks per frame (interpreted and
 compiled) and `ready without an emulated core since start`; a thread line of the F8 report adds `prio=`, `affinity=`,
 `core=held` or `core=in-line` (the thread runs on an emulated core, or is ready and in line for one, at the capture),
+`preempted=N` (times a higher-priority thread took its core while it ran; threadmgr has no time slice among equal
+priorities, so a thread only loses its core by waiting, exiting or this),
 `core-waits=N (X ms, Y ms of them with every core taken, longest Z ms behind [the threads that held the cores])` and,
 in `longest-hle-gap=`, the interpreted cycles of the gap (of them in VFP short-vector mode).
 

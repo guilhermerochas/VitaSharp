@@ -8,8 +8,10 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// The scheduler's contract with the guest, as threadmgr does it (FW 3.74, os0:kd/threadmgr.skprx): who gets an emulated
 /// core first, by priority and by arrival; when a running thread gives its core away (a higher-priority thread
-/// waiting, or an equal-priority one with every core busy); where a thread that gave its core away goes back in line
-/// (the head of its priority when preempted, the tail when it made room for an equal-priority thread). A performance
+/// waiting, never an equal-priority one: threadmgr has no time slice among equals); that a higher priority getting in
+/// line (woken, created, its priority changed) interrupts the lowest-priority runner at once; where a thread that gave
+/// its core away goes back in line (the head of its priority when preempted, the tail when the compat core made room
+/// for an equal-priority thread). A performance
 /// change that alters the order among threads breaks one of these.
 /// The order is forced by the test, never by host timing: holder threads keep the application's cores busy until they
 /// are let go, each thread is seen in line for a core (<see cref="Scheduler.IsWaitingForCore"/>) before the next one
@@ -44,14 +46,14 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
     }
 
     /// <summary>A thread that takes a core and keeps it (it never checks for preemption) until its gate opens.</summary>
-    private GuestRun Holder(ManualResetEventSlim gate, string name)
+    private GuestRun Holder(ManualResetEventSlim gate, string name, int priority = 64)
     {
         bool running = false;
         GuestRun run = _h.Start(_ =>
         {
             Volatile.Write(ref running, true);
             gate.Wait();
-        }, name, 64);
+        }, name, priority);
         Until(() => Volatile.Read(ref running), $"{name} to take a core");
         return run;
     }
@@ -238,12 +240,13 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
     }
 
     /// <summary>
-    /// When a running thread gives its core away at a check (<see cref="Scheduler.ShouldYield"/>): a higher-priority
-    /// thread waits; an equal-priority one waits and every core is busy. A lower-priority waiter never takes the core
-    /// of a running thread.
+    /// When a running thread gives its core away at a check (<see cref="Scheduler.ShouldYield"/>): only when a
+    /// higher-priority thread waits. An equal-priority waiter does not get a turn even with every core busy (threadmgr
+    /// FW 3.74 picks another thread only for a strictly higher ready priority, 0x8100a720, and no timer asks for a
+    /// reschedule), and a lower-priority one never takes the core of a running thread.
     /// </summary>
     [Fact]
-    public void ARunningThreadYieldsOnlyToHigherOrEqualPriority()
+    public void ARunningThreadYieldsOnlyToAHigherPriority()
     {
         ManualResetEventSlim gate = Gate(), runnerGate = Gate();
         List<GuestRun> holders = FillCores(gate, leaveFree: 1);
@@ -259,7 +262,7 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         GuestRun lower = Queued("p150", 150);
         Assert.False(Scheduler.ShouldYield(r)); // a lower priority does not preempt
         GuestRun equal = Queued("p120", 120);
-        Assert.True(Scheduler.ShouldYield(r)); // equal priority, every core busy: it gets a turn
+        Assert.False(Scheduler.ShouldYield(r)); // equal priority, every core busy: no time slice among equals
         GuestRun higher = Queued("p60", 60);
         Assert.True(Scheduler.ShouldYield(r)); // higher priority: preempts
         runnerGate.Set();
@@ -279,11 +282,13 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         ManualResetEventSlim gate = Gate(), go = Gate();
         List<GuestRun> holders = FillCores(gate, leaveFree: 1);
         bool running = false;
+        string described = "";
         GuestRun preempted = _h.Start(th =>
         {
             Volatile.Write(ref running, true);
             go.Wait();
             Scheduler.Yield(th); // its check: the higher-priority thread is waiting
+            described = th.Describe();
             _order.Enqueue("preempted");
         }, "preempted", 120);
         Until(() => Volatile.Read(ref running), "the thread to be preempted to take the last core");
@@ -292,14 +297,44 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         go.Set();
         JoinAll([preempted, higher, waiting]);
         Assert.Equal(["higher", "preempted", "equal"], _order);
+        Assert.Equal(1, preempted.Thread.Preemptions);
+        Assert.Contains(" preempted=1", described); // the F8 thread line
         gate.Set();
         JoinAll(holders);
     }
 
-    /// <summary>A thread that gives its core to an equal-priority thread (every core busy) goes to the tail of its
-    /// priority: the threads of its priority that were waiting all run before it does again.</summary>
+    /// <summary>A running thread keeps its core against equal-priority threads in line, every core busy, at its check:
+    /// they run when it gives the core up itself (here: it finishes), in their arrival order. The old turn among equals
+    /// made it give the core away and go behind them.</summary>
     [Fact]
-    public void AThreadYieldingToItsEqualsGoesBehindThem()
+    public void ARunningThreadKeepsItsCoreAgainstItsEquals()
+    {
+        ManualResetEventSlim gate = Gate(), go = Gate();
+        List<GuestRun> holders = FillCores(gate, leaveFree: 1);
+        bool running = false;
+        GuestRun runner = _h.Start(th =>
+        {
+            Volatile.Write(ref running, true);
+            go.Wait();
+            Scheduler.Yield(th); // its check: only equals wait
+            _order.Enqueue("runner");
+        }, "runner", 120);
+        Until(() => Volatile.Read(ref running), "the runner to take the last core");
+        GuestRun first = Queued("first", 120), second = Queued("second", 120);
+        Assert.False(runner.Thread.Core.InterruptRequested); // equals in line interrupt nobody
+        go.Set();
+        JoinAll([runner, first, second]);
+        Assert.Equal(["runner", "first", "second"], _order);
+        Assert.Equal(0, runner.Thread.Preemptions);
+        gate.Set();
+        JoinAll(holders);
+    }
+
+    /// <summary>The compat core's runner (a separate hardware core borrowing an emulated one) gives its core to an
+    /// equal-priority thread between slices when every core is busy and goes to the tail of its priority: the threads
+    /// of its priority that were waiting all run before it does again.</summary>
+    [Fact]
+    public void TheCompatCoreYieldingToItsEqualsGoesBehindThem()
     {
         ManualResetEventSlim gate = Gate(), go = Gate();
         List<GuestRun> holders = FillCores(gate, leaveFree: 1);
@@ -308,7 +343,7 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         {
             Volatile.Write(ref running, true);
             go.Wait();
-            Scheduler.Yield(th);
+            Scheduler.YieldToEquals(th);
             _order.Enqueue("yielder");
         }, "yielder", 120);
         Until(() => Volatile.Read(ref running), "the yielding thread to take the last core");
@@ -457,6 +492,68 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         finish.Set();
         JoinAll([sleeper, .. runners.Values]);
         Assert.Equal("p160", _order.Last());
+    }
+
+    /// <summary>
+    /// A higher-priority thread getting in line while every core runs a lower priority interrupts the lowest-priority
+    /// runner at once (its core leaves guest code at the next block boundary and gives way), as threadmgr sends the
+    /// reschedule SGI to that core (0x81009b1c) instead of waiting for a periodic check (before: up to ~0.25 ms of guest
+    /// time later). Equal and lower priorities in line interrupt nobody. Read from the runners' interrupt requests, with
+    /// holders that never run guest code, so nothing depends on host timing.
+    /// </summary>
+    [Fact]
+    public void AHigherPriorityInLineInterruptsTheLowestPriorityRunnerAtOnce()
+    {
+        ManualResetEventSlim gate = Gate();
+        var runners = new Dictionary<int, GuestRun>();
+        foreach (int priority in new[] { 100, 160, 130 })
+        {
+            runners[priority] = Holder(gate, $"p{priority}", priority);
+        }
+
+        GuestRun lower = Queued("p170", 170);
+        GuestRun equal = Queued("p160", 160);
+        Assert.All(runners.Values, runner => Assert.False(runner.Thread.Core.InterruptRequested));
+        GuestRun higher = Queued("p64", 64);
+        Assert.True(runners[160].Thread.Core.InterruptRequested); // the lowest-priority runner
+        Assert.False(runners[100].Thread.Core.InterruptRequested);
+        Assert.False(runners[130].Thread.Core.InterruptRequested);
+        runners[160].Thread.Core.InterruptRequested = false;
+        gate.Set();
+        JoinAll(runners.Values);
+        JoinAll([higher, equal, lower]);
+    }
+
+    /// <summary>
+    /// sceKernelChangeThreadPriority reschedules at once: raising a thread in line above a runner interrupts the
+    /// lowest-priority runner, and a runner lowering its own priority below a thread in line is interrupted itself
+    /// (before: both waited for the runner's next periodic check). Read from the interrupt requests, as above.
+    /// </summary>
+    [Fact]
+    public void AChangedPriorityPreemptsTheRunnerItPassesAtOnce()
+    {
+        ManualResetEventSlim gate = Gate();
+        ThreadMgr threadMgr = _h.Module<ThreadMgr>();
+        var runners = new Dictionary<int, GuestRun>();
+        foreach (int priority in new[] { 100, 130, 160 })
+        {
+            runners[priority] = Holder(gate, $"p{priority}", priority);
+        }
+
+        GuestRun waiter = Queued("waiter", 170);
+        Assert.All(runners.Values, runner => Assert.False(runner.Thread.Core.InterruptRequested));
+        Assert.Equal(0, threadMgr.sceKernelChangeThreadPriority(waiter.Thread.Uid, 120)); // above p130 and p160
+        Assert.True(runners[160].Thread.Core.InterruptRequested);
+        Assert.False(runners[130].Thread.Core.InterruptRequested);
+        Assert.False(runners[100].Thread.Core.InterruptRequested);
+        runners[160].Thread.Core.InterruptRequested = false;
+        Assert.Equal(0, threadMgr.sceKernelChangeThreadPriority(runners[160].Thread.Uid, 110)); // the runner passes it
+        Assert.False(runners[160].Thread.Core.InterruptRequested);
+        Assert.True(runners[130].Thread.Core.InterruptRequested); // now the lowest below the waiter
+        runners[130].Thread.Core.InterruptRequested = false;
+        gate.Set();
+        JoinAll(runners.Values);
+        _h.Join(waiter);
     }
 
     /// <summary>

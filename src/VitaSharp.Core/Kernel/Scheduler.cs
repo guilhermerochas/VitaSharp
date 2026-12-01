@@ -1,8 +1,11 @@
+using VitaSharp.Core.Util;
+
 namespace VitaSharp.Core.Kernel;
 
 /// <summary>
 /// Models the Vita's CPU cores: at most <see cref="Cores"/> guest threads execute at any moment, chosen by priority
-/// (lower number = higher priority, strict: a runnable higher-priority thread preempts a lower one at its next check).
+/// (lower number = higher priority, strict: a runnable higher-priority thread preempts the lowest-priority runner at
+/// once, see <see cref="PreemptLowestRunner"/>).
 /// Guest threads are host threads; a thread holds a "core" while it runs guest code or non-blocking HLE, and releases
 /// it while blocked in a kernel wait or sleep. Without this, every guest thread runs truly in parallel on the host,
 /// and games whose job systems rely on the real scheduling (3 cores, priorities) hit races that never occur on
@@ -24,6 +27,13 @@ namespace VitaSharp.Core.Kernel;
 /// core back with one host core).
 /// The freed core is the chosen thread's from the hand-over on (<see cref="GrantFreeCores"/>), so several cores freed at
 /// once go to several threads at once instead of one after the other as the host runs each.
+/// No time slicing among equal priorities: threadmgr picks another thread only when a strictly higher priority is ready
+/// (its pick keeps the running thread when the best ready priority is equal or lower, 0x8100a720), a thread made ready
+/// asks for a reschedule only when its priority is higher than the running one's (0x810016e4, the SGI handler
+/// 0x81009bdc), and nothing on a timer asks for one (the interrupt-exit check 0xBB56D42F only looks at that request), so
+/// a running thread keeps its core against its equals until it waits, exits or is preempted. The compat core (a separate
+/// hardware core here borrowing an emulated one) is the exception: it gives way to equals between its slices
+/// (<see cref="YieldToEquals"/>). <see cref="EnvVars.SchedEqualSlice"/>=1 brings back the old turn among equals (A/B).
 /// </summary>
 public static class Scheduler
 {
@@ -54,6 +64,13 @@ public static class Scheduler
     /// <summary>How long a thread in line sleeps before it looks at the cores again without being woken: only a safety
     /// net (every core hand-over wakes the chosen thread itself), so it is long.</summary>
     internal const int SafetyPollMilliseconds = 100;
+
+    /// <summary>A/B (<see cref="EnvVars.SchedEqualSlice"/>=1): a running thread also gives its core to an equal-priority one
+    /// at its periodic check when every core is busy (the turn among equals VitaSharp had before 01/12/2026).</summary>
+    public static bool EqualPrioritySlicing = Environment.GetEnvironmentVariable(EnvVars.SchedEqualSlice) == "1";
+
+    /// <summary>Statistics and tests: preemptions asked of a running thread the moment a higher priority got in line.</summary>
+    public static long PreemptRequests;
 
     private static Pool PoolOf(GuestThread t) => t.OnSystemCore ? s_sys : s_app;
     private static int CoresOf(Pool pool) => pool == s_sys ? SystemCores : Cores;
@@ -137,6 +154,7 @@ public static class Scheduler
                     pool.Waiting.Add(t);
                     t.WorkMark.InCoreLine = true; // every core taken: it would wait on the console too
                     AcquireBlocked++;
+                    PreemptLowestRunner(pool, cores);
                 }
                 else if (woken)
                 {
@@ -241,8 +259,14 @@ public static class Scheduler
         }
     }
 
-    /// <summary>Called periodically by a running thread: a higher-priority thread is waiting for its core.</summary>
+    /// <summary>Called by a running thread at its periodic check and when it is interrupted: a higher-priority thread is
+    /// waiting for its core (threadmgr preempts only for a strictly higher priority, see the class summary).</summary>
     public static bool ShouldYield(GuestThread t)
+    {
+        return ShouldYield(t, EqualPrioritySlicing);
+    }
+
+    private static bool ShouldYield(GuestThread t, bool toEquals)
     {
         Pool pool = PoolOf(t);
         int cores = CoresOf(pool);
@@ -253,18 +277,86 @@ public static class Scheduler
 
         lock (pool.L)
         {
-            return HigherPriorityWaiting(pool, t.Priority) || (pool.Running >= cores && SamePriorityWaiting(pool, t.Priority));
+            return HigherPriorityWaiting(pool, t.Priority) || (toEquals && pool.Running >= cores && SamePriorityWaiting(pool, t.Priority));
         }
     }
 
     /// <summary>
-    /// Gives the core away (if anyone of higher or equal priority wants it) and takes one again. Preempted by a
-    /// higher-priority thread, it goes back to the head of its priority, as threadmgr re-queues a preempted thread;
-    /// giving the core to an equal-priority thread (the cores are all busy) puts it at the tail, behind that thread.
+    /// A thread got in line (or a priority changed) while every core is busy: the lowest-priority runner below the best
+    /// waiting priority leaves its guest code at its next block boundary and gives its core away (<see cref="Yield"/>),
+    /// as threadmgr asks the core running the lowest priority to reschedule at once (an SGI to that core, 0x81009b1c;
+    /// the handler makes the thread ready and drops the core's next-thread choice when the new thread's priority is
+    /// higher, 0x81009bdc). Before, the runner only saw the waiter at its periodic check, up to ~0.25 ms of guest time
+    /// later. The caller holds the pool's lock.
+    /// </summary>
+    private static void PreemptLowestRunner(Pool pool, int cores)
+    {
+        if (pool.Running < cores || pool.Waiting.Count == 0)
+        {
+            return;
+        }
+
+        int best = int.MaxValue;
+        foreach (GuestThread waiter in pool.Waiting)
+        {
+            best = Math.Min(best, waiter.Priority);
+        }
+
+        GuestThread? victim = null;
+        foreach (GuestThread holder in pool.Holders)
+        {
+            if (holder.Priority > best && (victim == null || holder.Priority > victim.Priority))
+            {
+                victim = holder;
+            }
+        }
+
+        if (victim != null)
+        {
+            Interlocked.Increment(ref PreemptRequests);
+            victim.Core.InterruptRequested = true;
+        }
+    }
+
+    /// <summary>A thread's priority changed (sceKernelChangeThreadPriority): a runner now below a waiting thread is
+    /// preempted at once, as threadmgr reschedules on the change instead of at a later check.</summary>
+    public static void PriorityChanged(GuestThread t)
+    {
+        Pool pool = PoolOf(t);
+        int cores = CoresOf(pool);
+        if (cores <= 0)
+        {
+            return;
+        }
+
+        lock (pool.L)
+        {
+            PreemptLowestRunner(pool, cores);
+        }
+    }
+
+    /// <summary>
+    /// Gives the core away if a higher-priority thread wants it, and takes one again. Preempted by a higher-priority
+    /// thread, it goes back to the head of its priority, as threadmgr re-queues a preempted thread.
     /// </summary>
     public static void Yield(GuestThread t)
     {
-        if (!t.HasCore || !ShouldYield(t))
+        Yield(t, EqualPrioritySlicing);
+    }
+
+    /// <summary>
+    /// <see cref="Yield"/> that also gives the core to an equal-priority thread when every core is busy, going to the
+    /// tail of its priority behind it. Only for the compat core's runner, which stands for a separate hardware core and
+    /// must not keep an emulated ARM core from the threads of its priority.
+    /// </summary>
+    public static void YieldToEquals(GuestThread t)
+    {
+        Yield(t, true);
+    }
+
+    private static void Yield(GuestThread t, bool toEquals)
+    {
+        if (!t.HasCore || !ShouldYield(t, toEquals))
         {
             return;
         }
@@ -281,6 +373,7 @@ public static class Scheduler
             if (HigherPriorityWaiting(pool, t.Priority))
             {
                 pool.Waiting.Insert(0, t);
+                t.CountPreemption();
             }
             else
             {
@@ -294,6 +387,7 @@ public static class Scheduler
             t.HasCore = false;
             t.CountCoreRelease();
             GrantFreeCores(pool, cores);
+            PreemptLowestRunner(pool, cores); // the preempted thread may outrank another runner
         }
         Thread.Yield();
         AcquireCore(t, pool, cores);

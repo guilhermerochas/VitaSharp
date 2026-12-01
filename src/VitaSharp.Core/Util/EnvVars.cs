@@ -173,6 +173,9 @@ public static class EnvVars
     public const string HostIsa = "VITASHARP_HOST_ISA";
     /// <summary>=0: no "always honour the timer resolution" opt-out on Windows 11 (A/B; Util/HostTimerResolution.cs).</summary>
     public const string TimerOptOut = "VITASHARP_TIMER_OPTOUT";
+    /// <summary>=1: a running guest thread gives its emulated core to an equal-priority thread at its periodic check when
+    /// every core is busy (a turn among equals threadmgr does not take; A/B only; Kernel/Scheduler.cs).</summary>
+    public const string SchedEqualSlice = "VITASHARP_SCHED_EQUAL_SLICE";
     public const string BtDraw = "VITASHARP_BT_DRAW";
     public const string Cpu = "VITASHARP_CPU";
     public const string CpuMhz = "VITASHARP_CPU_MHZ";

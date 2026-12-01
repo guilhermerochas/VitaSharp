@@ -164,6 +164,18 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         Interlocked.Increment(ref _coreReleases);
     }
 
+    /// <summary>Times a higher-priority thread took the thread's emulated core while it ran (threadmgr's preempt count;
+    /// F8 " preempted=N").</summary>
+    internal int Preemptions => Volatile.Read(ref _preemptions);
+
+    private int _preemptions;
+
+    /// <summary>A higher-priority thread took the thread's core (<see cref="Scheduler.Yield"/>).</summary>
+    internal void CountPreemption()
+    {
+        Interlocked.Increment(ref _preemptions);
+    }
+
     /// <summary>The thread runs on the system software's core, not the application cores (see <see cref="Scheduler"/>).</summary>
     public bool OnSystemCore { get; }
     /// <summary>Blocked inside host-side HLE work (audio device, GPU queue, display queue): not waiting for a core.</summary>
@@ -1263,7 +1275,9 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             : "";
         // where the thread stands with the emulated cores now: running on one (or handed one), or in line for one
         string core = HasCore || CoreGranted ? " core=held" : Scheduler.IsWaitingForCore(this) ? " core=in-line" : "";
-        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{core}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{DescribeGuestCalls()}{coreWait}{bt}";
+        int preemptions = Preemptions;
+        string preempted = preemptions > 0 ? $" preempted={preemptions}" : "";
+        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{core}{preempted}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{DescribeGuestCalls()}{coreWait}{bt}";
     }
 
     /// <summary>
