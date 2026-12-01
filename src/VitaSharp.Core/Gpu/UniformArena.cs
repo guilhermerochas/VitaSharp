@@ -220,7 +220,7 @@ public static class UniformArena
     {
         lock (s_detachLock)
         {
-            if (t_access is { Depth: > 0 })
+            if (s_access is { Depth: > 0 })
             {
                 throw new InvalidOperationException("UniformArena.Detach inside an access scope would wait for itself");
             }
@@ -267,7 +267,7 @@ public static class UniformArena
     }
 
     [ThreadStatic]
-    private static AccessSlot? t_access;
+    private static AccessSlot? s_access;
     private static readonly List<AccessSlot> s_accessSlots = new();
     private static readonly object s_detachLock = new();
     private static bool s_detaching;
@@ -285,7 +285,7 @@ public static class UniformArena
     /// </summary>
     public static AccessScope Access()
     {
-        AccessSlot slot = t_access ?? RegisterAccessSlot();
+        AccessSlot slot = s_access ?? RegisterAccessSlot();
         if (slot.Depth > 0)
         {
             slot.Depth++;
@@ -331,7 +331,7 @@ public static class UniformArena
     public static bool DetachPending => Volatile.Read(ref s_detaching);
 
     /// <summary>True when the calling thread is inside an <see cref="Access"/> scope.</summary>
-    public static bool InAccessScope => t_access is { Depth: > 0 };
+    public static bool InAccessScope => s_access is { Depth: > 0 };
 
     private static AccessSlot RegisterAccessSlot()
     {
@@ -342,7 +342,7 @@ public static class UniformArena
             s_accessSlots.Add(slot);
         }
 
-        t_access = slot;
+        s_access = slot;
         return slot;
     }
 
