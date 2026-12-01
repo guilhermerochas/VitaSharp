@@ -2081,31 +2081,10 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 - [x] [P1][G] Chamadas internas do HLE a funções do firmware passando pelo hook da entrada. No Vita um hook de exportação corrige o código da função, então todo chamador passa por ele, inclusive o próprio módulo do firmware. Feito (test/hookval1, feat/hookgen1): o gerador `HleEntryCallGenerator` emite, para cada método `[Hle]` chamado como `XxxThroughEntry`, um wrapper no próprio módulo que, sem hook, lê três campos estáticos (`HleEntryCalls.AnyHook`: processos do host com hook de usuário e entradas corrigidas dos módulos de kernel do firmware de qualquer sistema emulado, recontadas só quando `BlockCache.CodeChanges` muda; com algum, o `TryCall` confere o processo e o sistema do próprio módulo) e chama o C# sem alocar; com hook, roda a entrada corrigida (kernel) ou o thunk do hook de usuário do processo na thread que chamou, com os argumentos em palavras AAPCS. O analisador VSHLE010 acusa chamada direta a função exportada no VitaSharp.Core. 1.567 chamadas internas migradas em 68 bibliotecas (Libc 369, Paf 179, SysmemKernel 117, SqliteVsh 100, MonoBridge 82, IoFileMgr 74, PigletGxm 65, SystemServicesVsh 60, VshBridge 41, GeneralImports 35, Devices 31, Fios2User 28, Xml 28, NetSyscalls 26, AppMgr 23, Fios2 22, Display 20, PluginFramework 15, ModulemgrKernel 12, ProcessmgrKernel 8, ThreadMgr 8, ThreadmgrKernel 6, NpDrm 9 e as demais); 215 ficam diretas com `#pragma` justificado (formas de syscall por trás dos wrappers de usuário e entradas de kernel que dividem o corpo C# da chamada de usuário). Testes: `HleEntryCallTests` (rotas de usuário e de kernel, AAPCS, 0 bytes sem hook, todo wrapper do core alcança um hook), `HleEntryCallLibraryTests` (um caminho interno por biblioteca: sysmem, threadmgr, modulemgr, processmgr, iofilemgr, sblacmgr/npdrm, threadmgr de usuário, appmgr, libc; falham sem a migração), benchmark `HleEntryCallBenchmarks`. Fica de fora: funções com string C#, float, contexto do HLE ou varargs (sem wrapper; a chamada do guest a elas já passa pelo hook) e hooks de import nos stubs de import dos módulos do firmware (`CallImport`, por módulo). Corrigido, falta o usuário testar: com um plugin de kernel que faz hook de uma função do firmware (ex.: fd_fix no ksceVopLookup, ou qualquer hook de IO/threadmgr), abrir um jogo e conferir que o plugin age também nas chamadas internas e que o jogo roda igual.
 - [x] Bateria de validação de ponta a ponta dos hooks (test/hookval1): matriz tipo de hook × caminho de execução (interpretador, IL, nativo do host, pré-compilado), processo criado depois, save state com e sem hook, fuzz determinístico da cadeia contra o modelo do framework; tabela em `docs/notes/plugins.md`. Corrigido, falta o usuário testar: com kubridge + fd_fix ligados, abrir um jogo que lê arquivos de um mount do guest e conferir que nada mudou.
-- [ ] [P2][G] Data aborts com custo zero também com o handler registrado (o kubridge liga os guards em todo jogo com
-  "Ativar Plugins do Kernel"): no lugar dos guards, falha do host em página protegida + tabela host-pc → instrução do
-  guest com a receita de onde está cada registro do guest naquele ponto (Dolphin: backpatch do acesso para o caminho
-  lento; dynarmic: fastmem com fallback recompilado; FEX/Box64: registros do guest em registros fixos do host, tabela de
-  RIP por instrução). Exige: páginas não mapeadas protegidas (Windows: reservadas; POSIX: mprotect PROT_NONE, que não
-  separa páginas de 4 KB em host de 16 KB), handler VEH/SIGSEGV encadeado (CoreCLR e Mono), receita por acesso nos dois
-  emitters (inclusive caches de registros NEON e flags lazy). Decisão do usuário pendente.
-  Feito P1 (excp1, feat/excp1): Windows x64 — páginas não mapeadas inacessíveis no host (privadas decommitadas;
-  compartilhadas PAGE_NOACCESS na view, também ao liberar), saída de data abort fora de linha por instrução e VEH na frente do
-  lazy-commit (`HostFaultAborts`); o caminho principal não tem instrução a mais. Custo com handler no
-  `CpuDataAbortGuardBenchmarks`: nativo 11,97 -> 11,87 us (0%; com guards 11,38 -> 15,48 us). `VITASHARP_DATA_ABORT_FAULTS=0`
-  volta aos guards. Testes: `NativeJitTests.DataAbortMatrix` (23 formas com guards e com falha do host, página
-  compartilhada liberada nos dois modos, leitura perdida do host).
-  Feito P3/P2 (excp1): Android/Linux ARM64 e Linux x64 com página de host de 4 KB — páginas não mapeadas PROT_NONE, handler
-  SIGSEGV em código de máquina (rt_sigaction, encadeado ao do runtime; `HostFaultSignals`), saídas fora de linha no emitter
-  ARM64. Ligado só com `VITASHARP_DATA_ABORT_FAULTS=1` até confirmar no aparelho; 16 KB (Apple, alguns Android) e macOS
-  ficam com guards. Testes no sandbox ARM64 (matriz + o próprio handler em frames montados) e o handler x64 por thunk.
-  Falta confirmar no aparelho: com `VITASHARP_DATA_ABORT_FAULTS=1` no env.txt, kubridge ligado, o jogo roda igual e o fps
-  volta ao de sem plugins (log: "host faults through a SIGSEGV handler"); depois, ligar por padrão.
-  Ligado por padrão no ARM64 com páginas de 4 KB (perf/dsperf1, 27/11; `VITASHARP_DATA_ABORT_FAULTS=0` volta aos guards):
-  a pthread do mixer do Dead Space gasta 66-91% da CPU em código gerado, a 7,0-9,0 ns por ciclo do guest com guards
-  (seis execuções no celular, ColdGuards incluído) e 5,1 ns com falha do host (uma execução, o jogo rodou igual). A linha
-  `data aborts:` do log e do context.txt do F8 diz o modo. Falta no aparelho: A/B 3x alternado `=0` x padrão no Dead
-  Space (código gerado da pthread do mixer em ms/quadro, saídas de áudio/s, underruns) e no Killzone (fps em gameplay,
-  sem plugins: não pode mudar); build Mono do Android também (o encadeamento ao handler do Mono não foi visto no aparelho).
+- [ ] [P2][G] Data aborts com custo zero com o handler registrado em hosts de páginas de 16 KB (Apple silicon, alguns
+  Android) e no macOS x64: hoje os guards ficam (uma página do host cobre quatro páginas do guest com mapeamentos
+  diferentes; macOS precisa do handler Mach/SIGBUS com o layout do ucontext do Darwin). O resto (Windows x64, Linux
+  x86-64 e ARM64 com 4 KB) está em "Corrigido, falta o usuário testar".
 - [x] [P3] GXM: aplicar no tradutor de shaders o remapeamento de coordenadas de textura de
   `sceGxmShaderPatcherCreateFragmentProgramForGles` (tabela de 10 bytes: TEXCOORDi do fragment lê o TEXCOORD[remap[i]]
   do vertex). Feito (16/11/2026, rm1, fix/gxm-texcoord-remap): a tabela fica empacotada no programa
@@ -3622,6 +3601,37 @@ adiante.
   `syscon:` aparece no context.txt com comandos em "modeled" (0x11, 0x90, 0x800...) e a lista dos "default";
   acertar data e hora no Sistema e conferir que o relógio segue certo depois de suspender e voltar.
 
+- (01/12/2026, falta testar) [P2][G] **Data aborts com custo zero também com o handler registrado** (o kubridge liga
+  os guards em todo jogo com "Ativar Plugins do Kernel"): no lugar dos guards, falha do host em página protegida + tabela
+  host-pc → instrução do guest (Dolphin: backpatch; dynarmic: fastmem com fallback; FEX/Box64: tabela de RIP por instrução).
+  Feito P1 (excp1, feat/excp1): Windows x64 — páginas não mapeadas inacessíveis no host (privadas decommitadas;
+  compartilhadas PAGE_NOACCESS na view, também ao liberar), saída de data abort fora de linha por instrução e VEH na frente do
+  lazy-commit (`HostFaultAborts`); o caminho principal não tem instrução a mais. Custo com handler no
+  `CpuDataAbortGuardBenchmarks`: nativo 11,97 -> 11,87 us (0%; com guards 11,38 -> 15,48 us). `VITASHARP_DATA_ABORT_FAULTS=0`
+  volta aos guards. Testes: `NativeJitTests.DataAbortMatrix` (23 formas com guards e com falha do host, página
+  compartilhada liberada nos dois modos, leitura perdida do host).
+  Feito P3/P2 (excp1): Android/Linux ARM64 e Linux x64 com página de host de 4 KB — páginas não mapeadas PROT_NONE, handler
+  SIGSEGV em código de máquina (rt_sigaction, encadeado ao do runtime; `HostFaultSignals`), saídas fora de linha no emitter
+  ARM64. Ligado só com `VITASHARP_DATA_ABORT_FAULTS=1` até confirmar no aparelho; 16 KB (Apple, alguns Android) e macOS
+  ficam com guards. Testes no sandbox ARM64 (matriz + o próprio handler em frames montados) e o handler x64 por thunk.
+  Falta confirmar no aparelho: com `VITASHARP_DATA_ABORT_FAULTS=1` no env.txt, kubridge ligado, o jogo roda igual e o fps
+  volta ao de sem plugins (log: "host faults through a SIGSEGV handler"); depois, ligar por padrão.
+  Ligado por padrão no ARM64 com páginas de 4 KB (perf/dsperf1, 27/11; `VITASHARP_DATA_ABORT_FAULTS=0` volta aos guards):
+  a pthread do mixer do Dead Space gasta 66-91% da CPU em código gerado, a 7,0-9,0 ns por ciclo do guest com guards
+  (seis execuções no celular, ColdGuards incluído) e 5,1 ns com falha do host (uma execução, o jogo rodou igual). A linha
+  `data aborts:` do log e do context.txt do F8 diz o modo. Falta no aparelho: A/B 3x alternado `=0` x padrão no Dead
+  Space (código gerado da pthread do mixer em ms/quadro, saídas de áudio/s, underruns) e no Killzone (fps em gameplay,
+  sem plugins: não pode mudar); build Mono do Android também (o encadeamento ao handler do Mono não foi visto no aparelho).
+  Feito (dabortfast, perf/dabortfast): ligado por padrão também no Linux x86-64 com páginas de 4 KB (o handler SIGSEGV
+  e as saídas fora de linha do emitter x64 já existiam atrás de `=1`). Confirmado num host Linux x86-64 (WSL): a matriz
+  de data aborts, a entrega ao SceExcpmgr e o registro de exceções (`CpuExceptionLedgerTests`, interp/IL/nativo) passam
+  pelo handler sem a variável; `HostFaultDefaultsTests` fixa a decisão por host. `VITASHARP_DATA_ABORT_FAULTS=0` volta
+  aos guards. O contador de entradas do handler (`HostFaultAborts.EnteredTotal`) agora soma também as do handler de
+  sinal (código de máquina, palavra no bloco de dados), e os testes da matriz/MXCSR provam no Linux que o abort veio pela
+  falha do host. Medida (`CpuDataAbortGuardBenchmarks`, WSL x86-64, --job short, núcleos 4-7, mediana): nativo sem
+  handler 10,89 us; com handler por falha do host 11,39 us; com guards (`=0`) 13,98 us (rodada ruidosa).
+  O que testar: no PC (Windows/Linux), um jogo com "Ativar Plugins do Kernel" ligado (kubridge) roda igual e com o
+  mesmo fps de sem plugins; a linha `data aborts:` do log/F8 diz "through host faults". No celular: o A/B acima.
 - (01/12/2026, falta testar) [P2][G] **Exceções da CPU chegando aos handlers do SceExcpmgr** (kubridge kuKernelRegisterExceptionHandler e outros plugins): estudo de 16/11/2026 (kplug, decompilado os0__kd__excpmgr.skprx.c): no firmware o vetor de abort entra na cadeia em modo abort (lr_abt = PC+8, spsr_abt = CPSR), registro {next, reservado, código em +8} (o vetor entra em head+8; as duas primeiras palavras têm de ser 0; a cadeia termina no handler padrão do firmware); o handler do kubridge é assembly de modo abort (SRS/push, MRC p15 DFAR/DFSR, RFE). Falta na CPU emulada: modos de exceção (CPS/SRS/RFE hoje NOP; sem SPSR nem registros banqueados abt/und/svc; MRS/MSR SPSR; subs/movs pc,lr; ldm ^; MRC DFAR/DFSR/IFAR/IFSR). Plano: P1 modos na CpuState nos dois backends (0 custo sem exceção, medir fps); P2 handler de falha do host convertendo acesso a página não mapeada em data abort do guest (só no JIT nativo; hoje a página é commitada e o guest lê zeros — mudar só quando houver handler registrado); P3 caminho do usuário do kubridge (registro + retorno por RFE). Testes sintéticos no formato do firmware em cada parte.
   Feito (exc1, feat/exc1): P1 modos de exceção na CPU (`Cpu/ExceptionModes.cs`, `A32.Privileged.cs`): R13/R14 banqueados por modo (e R8-R12 do FIQ), SPSR por modo, CPS/SRS/RFE (ARM e Thumb-2, CPS de 16 bits), MRS/MSR do SPSR e do byte de controle, SUBS PC, LR / MOVS PC, LR e LDM ^ com PC como retorno de exceção, LDM/STM ^ dos registros de usuário, MRC/MCR p15 DFSR/DFAR/IFSR/IFAR/ADFSR/AIFSR; nos três backends (o nativo chama o interpretador para as novas instruções; MRC/MCR das falhas inline). Em modo usuário cada codificação faz o que fazia antes. Entrega: instrução indefinida e prefetch abort (salto para endereço não mapeado) entram na cadeia do SceExcpmgr quando há handler registrado (`GuestThread.Exceptions.cs`), com pilhas de abort/undef por thread; a cadeia termina num handler padrão (UDF em memória do kernel) que devolve a falha ao relatório de sempre. Registro do SceExcpmgr como o FW 3.74 (checagens de ponteiro/palavras/tipo/prioridade < 8, ordem por prioridade). P3: o protocolo do kubridge (contexto salvo na pilha do usuário, RFE para o handler de usuário, retorno por UDF + RFE) coberto por teste sintético; o kubridge real roda o próprio código (LLE).
   Feito P2 (exc2, feat/exc2): data abort de acesso a página que nenhum bloco mapeia, entregue à cadeia do SceExcpmgr
