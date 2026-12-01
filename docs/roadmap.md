@@ -2723,10 +2723,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   na primeira entrega), testado em ida e volta pelo decodificador do FFmpeg; o JPEG dividido passa um bloco de
   controle de 0x60 bytes ao SceAvcodec, que o manda ao Venezia (RPC 0x1C2, ksceJpegCreateSplitDecoder 0x361238E2
   grava o índice do decodificador em +0x5C e guarda +0x58); o formato do bloco sai do estudo do `libscejpegarm`.
-- [ ] [P3][G] Cartão de memória e eMMC como dispositivos de bloco, o que falta (`docs/notes/hardware-coverage.md`; a
-  primeira entrega está em "Corrigido, falta o usuário testar"): os dispositivos do `sdstor` por cima do eMMC com
-  imagem (tabela de partições, caminhos `sdstor0:int-lp-...`), a imagem do cartão de memória no `SceMsif`, e a lista
-  dos chamadores reais que o log mostrar.
 - [ ] [P3][G] Porta USB de dispositivo conectada a um host emulado (Content Manager com PC/PS3, armazenamento USB;
   `docs/notes/hardware-coverage.md`): primeira entrega: evento "cabo conectado", `SceUdcd` em `0x20`, a espera de
   estado retorna e um host roteirizado completa um pedido de controle.
