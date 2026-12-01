@@ -1,4 +1,5 @@
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 using static VitaSharp.Core.Util.BinaryHelpers;
 
 namespace VitaSharp.Core.Loader;
@@ -77,6 +78,9 @@ public interface IImportResolver
 {
     /// <summary>Returns the 24-bit SVC number of an HLE function for this NID (always succeeds; unknown NIDs get a logging stub).</summary>
     uint GetHleFunctionIndex(uint nid, uint libNid, string libName);
+    /// <summary>False for a function NID neither the HLE nor the firmware has: its import stub is left unlinked, as the
+    /// FW 3.74 module manager leaves it (<see cref="Linker.WriteUnlinkedStub"/>).</summary>
+    bool ProvidesFunction(uint nid) => true;
     /// <summary>Guest address of an HLE-provided variable, or 0.</summary>
     uint GetHleVariable(uint nid);
     /// <summary>Guest address of an HLE function implemented as guest code (Hle/HleGuestCode), or 0: the import then
@@ -274,6 +278,27 @@ public sealed class Linker(IImportResolver importResolver)
         }
     }
 
+    /// <summary>The function and library an import stub at <paramref name="stub"/> was bound for.</summary>
+    public bool TryGetBinding(uint stub, out uint nid, out string library)
+    {
+        lock (_lock)
+        {
+            foreach ((uint bnid, uint _, string libName, uint bstub, bool _) in _funcBindings)
+            {
+                if (bstub == stub)
+                {
+                    nid = bnid;
+                    library = libName;
+                    return true;
+                }
+            }
+        }
+
+        nid = 0;
+        library = "";
+        return false;
+    }
+
     /// <summary>The export an import of <paramref name="nid"/> from library <paramref name="libNid"/> by a kernel
     /// (<paramref name="kernelImporter"/>) or user module binds to, when a loaded module provides one it may see.</summary>
     public bool TryGetVisibleExport(uint nid, uint libNid, bool kernelImporter, out uint addr)
@@ -300,12 +325,30 @@ public sealed class Linker(IImportResolver importResolver)
         GuestMemory.W32(stub + 8, nid);
     }
 
+    /// <summary>The FW 3.74 module manager's "not linked" stub (sub r12, pc, #8; mov pc, #0), written over the first two
+    /// words of an import stub no loaded module exports: a call jumps to address 0 with r12 = the stub, and the stub is
+    /// linked when a module exporting the function loads. The third word is left as the importer had it.</summary>
+    public static void WriteUnlinkedStub(uint stub)
+    {
+        GuestMemory.W32(stub, UnlinkedStubWord0);
+        GuestMemory.W32(stub + 4, UnlinkedStubWord1);
+    }
+
+    /// <summary>The two words of <see cref="WriteUnlinkedStub"/>: sub r12, pc, #8 and mov pc, #0.</summary>
+    public const uint UnlinkedStubWord0 = 0xE24FC008, UnlinkedStubWord1 = 0xE3A0F000;
+
     private void BindHle(uint stub, uint nid, uint libNid, string libName)
     {
         uint code = importResolver.GetHleGuestCode(nid, libNid);
         if (code != 0)
         {
             WriteJumpStub(stub, code);
+        }
+        else if (!importResolver.ProvidesFunction(nid))
+        {
+            // no loaded module exports it and the firmware has no such function: FW 3.74 leaves the stub unlinked
+            WriteUnlinkedStub(stub);
+            DebugMode.UnlinkedImport(nid, libName, stub);
         }
         else
         {
