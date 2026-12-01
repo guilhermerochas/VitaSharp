@@ -197,7 +197,7 @@ public sealed class PspModuleDecrypterTests
     [Fact]
     public void KirkKeysListTheirSeeds()
     {
-        KirkKeys kirk = KirkKeys.FromText("kirk1 = 00000000000000000000000000000000\nkirk7.5A = 00000000000000000000000000000000\nkirk7.03 = 00000000000000000000000000000000\nkirk7.zz = 00000000000000000000000000000000\n");
+        var kirk = KirkKeys.FromText("kirk1 = 00000000000000000000000000000000\nkirk7.5A = 00000000000000000000000000000000\nkirk7.03 = 00000000000000000000000000000000\nkirk7.zz = 00000000000000000000000000000000\n");
 
         Assert.Equal([0x03u, 0x5Au], kirk.Seeds());
     }
