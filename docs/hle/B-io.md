@@ -120,7 +120,7 @@ Nenhuma variante Async nem as funções de prioridade são importadas pelos 7 jo
      (`sceClibPuts`/`sceKernelDebugPuts`-like), removida dos headers depois; (b) um `sceKernelPrintf` sem varargs. As
      hipóteses "variante de `sceIoOpen`", "`sceKernelGetStdin`" e "ioctl de tty" **estão descartadas**: a função
      recebe só a string de erro e é chamada **depois** da falha do open, com o resultado ignorado.
-- **Validação:** `VitaSharp.Desktop run PCSE00002 --seconds=20` (ou o cenário `tests/scenarios/f1_boot.txt`). O log
+- **Validação:** `VitaSharp.Desktop run PCSE00002 --seconds=20` (ou o cenário `f1_boot.txt`). O log
   não pode mais ter `Unimplemented HLE function SceLibKernel::NID_023EAA62`. Com o mapeamento de tty abaixo, também
   não podem aparecer `IO: unmapped path 'tty0:'` nem `[guest] openStdio : failed`. O mesmo vale para
   `run PCSA00029`.

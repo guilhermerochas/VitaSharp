@@ -21,7 +21,7 @@ pré-requisito transversal (códigos de erro errados em `SceError`) que afeta qu
 ## Ordem sugerida de implementação
 
 1. **0.1 Correções em `SceError`** (P0): corrigir os valores em `Kernel/KernelObjects.cs` e os literais espalhados. Uma passada, rodar
-   todos os cenários de `tests/scenarios`.
+   todos os cenários.
 2. **0.2 helpers** (`WriteInfo`, `OpenByName`, `UidClass`, contador de Open) e a classe `ThreadEventHandler`
    (libera o nome `SimpleEvent` para os eventos de verdade).
 3. **P0 `sceKernelGetMutexInfo`** (Invizimals) e os STUB `Close*`/`Open*`/`GetThreadmgrUIDClass`.
@@ -120,7 +120,7 @@ enum interno).
 
 - **Implementação:** trocar os valores em `SceError`; os nomes continuam iguais, então nada mais precisa mudar além
   dos literais da segunda tabela. Os `IO_*` da mesma classe foram conferidos: seguem `0x80010000 + errno` do newlib (ENOENT 2, EBADF 9, EACCES 0xD, EEXIST 0x11, ENOTDIR 0x14, EISDIR 0x15, EINVAL 0x16, EMFILE 0x18, ENOSPC 0x1C, ENOTEMPTY 0x5A) e batem com o Vita3K (`SCE_ERROR_ERRNO_*`); `OK`, `ERROR` 0x80020001 e `NOT_IMPLEMENTED` 0x80020002 também estão certos. Uso de I/O fica no [B-io.md](B-io.md).
-- **Validação:** `dotnet test`; rodar todos os cenários de `tests/scenarios` (F1, GoW, Killzone, Devious Dungeon) e
+- **Validação:** `dotnet test`; rodar todos os cenários (F1, GoW, Killzone, Devious Dungeon) e
   comparar logs `Unimplemented`/travamentos antes e depois. Atenção especial a laços `TryLock` e `PollSema`, que agora
   vão reconhecer o erro.
 
@@ -200,7 +200,7 @@ enum interno).
      também `app0:Media/Modules/*.suprx` e `app0:Media/Plugins/*.suprx` (só para análise, sem rodar `module_start`)
      ou marcar como "LLE (módulo do jogo)" os imports cuja biblioteca é exportada por algum `.suprx` dentro de `app0:`.
      Isso tira `pthread`/`Il2CppAssemblies` da lista de faltantes e evita retrabalho.
-- **Validação:** cenário `tests/scenarios/dd_boot.txt` (60 s, `cross@10..40`): o log deve mostrar os dois módulos,
+- **Validação:** cenário `dd_boot.txt` (60 s, `cross@10..40`): o log deve mostrar os dois módulos,
   nenhum `Unimplemented HLE function` com NIDs `pthread`/`Il2Cpp`, e a ferramenta `imports PCSB01240` não deve mais
   listar essas bibliotecas.
 

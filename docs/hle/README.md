@@ -86,7 +86,7 @@ implementação no Vita3K), sempre com o método para confirmar. Confirme antes 
 - **Retorno/erros:** valor de sucesso e cada código de erro relevante (nome + valor hex).
 - **Estruturas:** layout com offsets, quando há struct.
 - **Implementação no VitaSharp:** arquivo/classe onde entra, helpers e objetos existentes a reaproveitar.
-- **Validação:** como confirmar (jogo, cenário em `tests/scenarios`, teste unitário).
+- **Validação:** como confirmar (jogo, cenário, teste unitário).
 ```
 
 Famílias de funções idênticas (atomics, `Init/GetStatus/GetResult/Term/Abort` de diálogos) têm uma seção comum e uma

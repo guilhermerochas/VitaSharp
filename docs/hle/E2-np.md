@@ -492,7 +492,7 @@ RegisterHandler,GetMembers,GetMemberInfo,GetMemberVoiceInfo}`. Os `sceNpMessageD
   O Vita real guarda a região da conta localmente, então esse comportamento também é plausível.
 - **Estruturas:** `SceNpCountryCode` (4): `data[2]` + `term` + `padding` (o vita-headers declara `data[4]`).
 - **Implementação no VitaSharp:** `Np` (`Online.cs`), uma linha.
-- **Validação:** Invizimals (não há cenário ainda; criar `tests/scenarios/inv_boot.txt` com `title=PCSA00552`,
+- **Validação:** Invizimals (não há cenário ainda; criar `inv_boot.txt` com `title=PCSA00552`,
   `args=--seconds=60 --dump-every=60` ao implementar). O boot deve passar do menu inicial.
 
 ### Demais funções SceNpManager (P1)

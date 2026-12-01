@@ -37,7 +37,7 @@ Jogos com que o VitaSharp foi testado; de volta ao [README](../README.pt-BR.md).
 
 ## Jogos testados
 
-O VitaSharp é testado com os jogos abaixo por cenários automáticos em [`tests/scenarios`](../tests/scenarios)
+O VitaSharp é testado com os jogos abaixo por cenários automáticos
 (veja [Compilar e testar](../README.pt-BR.md#compilar-e-testar)). A tabela mostra o que foi observado até agora; não é
 uma promessa, e o ponto mais distante a que um cenário chega não é o fim do jogo.
 

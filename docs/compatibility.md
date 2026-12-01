@@ -37,7 +37,7 @@ Games VitaSharp has been tested with, back to the [README](../README.md).
 
 ## Tested games
 
-VitaSharp is tested against the games below through automated scenarios in [`tests/scenarios`](../tests/scenarios)
+VitaSharp is tested against the games below through automated scenarios
 (see [Build and test](../README.md#build-and-test)). The table lists what has been observed so far; it is not a promise, and the furthest
 point a scenario reaches is not the end of the game.
 
