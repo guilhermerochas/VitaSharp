@@ -308,7 +308,7 @@ public sealed class Mp4CallbackReadTests(GuestMemoryFixture fixture)
         Assert.StartsWith($"'{Mp4.StreamingThreadName}'", described);
         Assert.Contains($"host code (lr 0x", described);
         Assert.Contains($"-> 0x{readAddress:X8}", described);
-        Assert.Contains("activity=[SceMp4 streaming app0:movie/none.mp4: 0x10000/0x29000 bytes]", described);
+        Assert.Contains("activity=[SceMp4 streaming app0:movie/none.mp4: 0x10000/0x29000 bytes", described);
     }
 
     /// <summary>sceMp4CloseFile.</summary>
@@ -394,5 +394,165 @@ public sealed class Mp4CallbackReadTests(GuestMemoryFixture fixture)
         Assert.Empty(reader.Violations);
         Assert.Equal("mp4cb-test", openThread);
         Assert.Equal([Mp4.StreamingThreadName], readThreads);
+    }
+
+    /// <summary>
+    /// The callbacks of a reader that gets its buffers back only as the demuxer consumes the movie (Metal Gear Solid 2's
+    /// readOffset retries its allocator until then): a read more than <paramref name="limit"/> bytes past the demuxer's
+    /// position would spin forever in the game, so the model records it and fails the read.
+    /// </summary>
+    private static uint ConsumerBoundCallbacks(Harness harness, uint total, Func<long> demuxerAt, long limit, List<string> violations, List<long> reads, int emptyFirst = 0)
+    {
+        var emptyLeft = new Dictionary<long, int>();
+        uint open = harness.Host("mp4cbtest:open", c => c.Return(0));
+        uint read = harness.Host("mp4cbtest:read", c =>
+        {
+            uint buffer = c.Gpr(1);
+            long offset = (long)HleContext.ArgU64(c, 2);
+            uint size = c.Gpr(4);
+            lock (reads)
+            {
+                reads.Add(offset);
+            }
+
+            if (offset >= demuxerAt() + limit)
+            {
+                lock (violations)
+                {
+                    violations.Add($"read at 0x{offset:X} is 0x{offset - demuxerAt():X} bytes past the demuxer: the game's allocator never gets memory");
+                }
+
+                c.Return(-1);
+                return;
+            }
+
+            // "nothing yet": readOffset returns 0 bytes the first times for a block
+            int left = emptyLeft.GetValueOrDefault(offset, emptyFirst);
+            if (left > 0)
+            {
+                emptyLeft[offset] = left - 1;
+                c.Return(0);
+                return;
+            }
+
+            for (uint i = 0; i < size; i++)
+            {
+                GuestMemory.Write(buffer + i, Pattern(offset + i));
+            }
+
+            c.Return(size);
+        });
+        uint sizeCallback = harness.Host("mp4cbtest:size", c => c.Return(total));
+        uint callbacks = harness.Emu.Memory.Alloc(20, "mp4 callbacks");
+        GuestMemory.W32(callbacks + 4, open);
+        GuestMemory.W32(callbacks + 12, read);
+        GuestMemory.W32(callbacks + 16, sizeCallback);
+        return callbacks;
+    }
+
+    private static void AssertPattern(ReadOnlySpan<byte> bytes, long offset)
+    {
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            if (bytes[i] != Pattern(offset + i))
+            {
+                Assert.Fail($"byte 0x{offset + i:X} read as 0x{bytes[i]:X2}, expected 0x{Pattern(offset + i):X2}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// libscemp4 3.74's reader: the streaming thread stays at most three blocks (its 0x30000 pool) past the block the
+    /// demuxer reads, and a demuxer read outside the queue (the header parser jumping to a "moov" atom at the end of
+    /// the file) moves the stream there. Metal Gear Solid 2's movie has its moov at the end and its readOffset gets
+    /// buffers back only as the movie is consumed: reading the whole file ahead stopped at 10 MB with the demuxer
+    /// waiting for the last bytes (the collection logo after "Start Game").
+    /// </summary>
+    [Fact]
+    public void TheStreamFollowsTheDemuxerAndStaysThreeBlocksAhead()
+    {
+        using var harness = new Harness(fixture);
+        const uint Total = 0x123457;
+        long demuxerAt = 0;
+        var violations = new List<string>();
+        var reads = new List<long>();
+        uint callbacks = ConsumerBoundCallbacks(harness, Total, () => Volatile.Read(ref demuxerAt), PoolBlocks * Mp4.CallbackReadBlock, violations, reads);
+        uint openFile = harness.HleStub(0x05474AF0, "SceMp4");
+        uint closeFile = harness.HleStub(CloseFileNid, "SceMp4");
+        uint path = harness.Emu.Memory.Alloc(32, "mp4 path");
+        GuestMemory.WriteCString(path, "app0:movie/test.mp4");
+        Mp4 mp4 = harness.Emu.Hle.Modules.OfType<Mp4>().Single();
+        harness.Run(thread =>
+        {
+            int handle = (int)thread.CallGuest(openFile, path, callbacks, 0, 0, 0, 0, 0);
+            Assert.True(handle > 0, $"sceMp4OpenFile = 0x{handle:X8}");
+            Mp4.MovieStream movie = mp4.StreamingOf(handle)!;
+            using var stream = new Mp4.GrowingMovieStream(movie);
+            byte[] bytes = new byte[0x1000];
+
+            // the header: "ftyp" at the start, then the "moov" atom at the end of the file
+            Assert.Equal(0x100, stream.Read(bytes, 0, 0x100));
+            AssertPattern(bytes.AsSpan(0, 0x100), 0);
+            Volatile.Write(ref demuxerAt, Total - 0x40);
+            stream.Position = Total - 0x40;
+            Assert.Equal(0x40, stream.Read(bytes, 0, 0x1000));
+            AssertPattern(bytes.AsSpan(0, 0x40), Total - 0x40);
+
+            // then the samples, from the start of "mdat" to the end
+            long position = 0x100;
+            Volatile.Write(ref demuxerAt, position);
+            stream.Position = position;
+            while (position < Total)
+            {
+                int count = stream.Read(bytes, 0, bytes.Length);
+                Assert.True(count > 0, $"read at 0x{position:X} ended early ({movie.Progress()})");
+                AssertPattern(bytes.AsSpan(0, count), position);
+                position += count;
+                Volatile.Write(ref demuxerAt, position);
+            }
+
+            thread.CallGuest(closeFile, (uint)handle);
+        });
+        Assert.Empty(violations);
+        lock (reads)
+        {
+            // the seek back from the "moov" atom drops the queue: block 0 is read again through the callbacks
+            Assert.Equal(2, reads.Count(offset => offset == 0));
+            Assert.All(reads, offset => Assert.Equal(0, offset % Mp4.CallbackReadBlock));
+        }
+    }
+
+    /// <summary>libscemp4 3.74's pool (three blocks) plus the block being read.</summary>
+    private const long PoolBlocks = 4;
+
+    /// <summary>A readOffset that returns 0 bytes ("nothing yet") is called again for the same block (libscemp4 3.74
+    /// waits 100 us and retries); the spool never takes the buffer's old contents as movie bytes.</summary>
+    [Fact]
+    public void AnEmptyReadIsRetriedForTheSameBlock()
+    {
+        using var harness = new Harness(fixture);
+        const uint Total = 0x2345F;
+        var violations = new List<string>();
+        var reads = new List<long>();
+        uint callbacks = ConsumerBoundCallbacks(harness, Total, () => 0, long.MaxValue / 2, violations, reads, emptyFirst: 2);
+        Mp4 mp4 = harness.Emu.Hle.Modules.OfType<Mp4>().Single();
+        string? spool = null;
+        harness.Run(_ => spool = mp4.ReadThroughCallbacks(callbacks, "app0:movie/test.mp4"));
+        try
+        {
+            Assert.Empty(violations);
+            Assert.NotNull(spool);
+            byte[] bytes = File.ReadAllBytes(spool!);
+            Assert.Equal((int)Total, bytes.Length);
+            AssertPattern(bytes, 0);
+            Assert.Equal(3 * 3, reads.Count);
+        }
+        finally
+        {
+            if (spool != null)
+            {
+                File.Delete(spool);
+            }
+        }
     }
 }

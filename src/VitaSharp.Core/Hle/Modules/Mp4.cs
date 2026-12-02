@@ -40,6 +40,33 @@ public sealed partial class Mp4 : HleModule
         /// <summary>The movie's spool while the streaming thread reads it through the game's callbacks; the demuxer is
         /// opened on it the first time the handle is used (<see cref="OpenDemuxer"/>).</summary>
         public MovieStream? Streaming;
+
+        /// <summary>F8: StartFileStreaming returned, units the game read per stream, the end of stream reached.</summary>
+        public bool StreamingStarted;
+        public long[] Units = [];
+        public bool EndReached;
+
+        /// <summary>F8: "handle 1: StartFileStreaming done, units read video#0 12 audio#1 30".</summary>
+        public string Describe(int handle)
+        {
+            if (Demux == null)
+            {
+                return $"handle {handle}: demuxer not open yet";
+            }
+
+            var text = new System.Text.StringBuilder($"handle {handle}: StartFileStreaming {(StreamingStarted ? "done" : "not called yet")}, units read");
+            for (int i = 0; i < Units.Length && i < Demux.Streams.Count; i++)
+            {
+                text.Append($" {(Demux.Streams[i].Video ? "video" : "audio")}#{i}{(Enabled.Contains(i) ? "" : " (off)")} {Volatile.Read(ref Units[i])}");
+            }
+
+            if (EndReached)
+            {
+                text.Append(", end of stream returned");
+            }
+
+            return text.ToString();
+        }
     }
 
     readonly Dictionary<int, File> _files = new();
@@ -85,6 +112,7 @@ public sealed partial class Mp4 : HleModule
         }
 
         f.Demux = demux;
+        f.Units = new long[demux.Streams.Count];
         for (int i = 0; i < demux.Streams.Count; i++)
         {
             f.Enabled.Add(i);
@@ -119,7 +147,7 @@ public sealed partial class Mp4 : HleModule
                 return 0;
             }
 
-            f = new File { Demux = demux, HostPath = host };
+            f = new File { Demux = demux, HostPath = host, Units = new long[demux.Streams.Count] };
             for (int i = 0; i < demux.Streams.Count; i++)
             {
                 f.Enabled.Add(i);
@@ -128,8 +156,16 @@ public sealed partial class Mp4 : HleModule
 
         lock (_files)
         {
-            _files[_nextHandle] = f;
-            return _nextHandle++;
+            int handle = _nextHandle++;
+            _files[handle] = f;
+            if (f.Streaming?.Thread is { } thread)
+            {
+                // F8: the streaming thread's entry says where the game is in the API for this movie
+                MovieStream movie = f.Streaming;
+                thread.HostActivity = () => $"{movie.Progress()}; {f.Describe(handle)}";
+            }
+
+            return handle;
         }
     }
 
@@ -177,6 +213,7 @@ public sealed partial class Mp4 : HleModule
         // 0x8100ccee; its sceMp4TimeToPTS takes the same unit: time * 90000 / 10000). In 90 kHz ticks the camera's
         // player showed a 7 s clip as 1:09.
         duration.TrySet((ulong)f.Demux.Duration90k / 9);
+        f.StreamingStarted = true;
         return 0;
     }
 
@@ -272,9 +309,15 @@ public sealed partial class Mp4 : HleModule
         if (Get(h) is not { } f) return ERR_INVALID_HANDLE;
         var u = f.Demux.Next(s => f.Enabled.Contains(s));
         f.Last = u;
+        if (u != null && u.Stream < f.Units.Length)
+        {
+            Interlocked.Increment(ref f.Units[u.Stream]);
+        }
+
         if (u == null)
         {
             Log.Debug($"sceMp4: end of stream (handle {h})");
+            f.EndReached = true;
             return END_OF_STREAM;
         }
         if (f.BufferSize < u.Data.Length)

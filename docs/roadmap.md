@@ -4608,6 +4608,23 @@ adiante.
     sobre um arquivo que cresce (AVIO próprio que espera os bytes com espera de guest) em vez de esperar o arquivo
     inteiro. Teste: o modelo do leitor em Mp4CallbackReadTests com um alocador que só libera quando a thread de quem
     chamou o OpenFile volta a rodar.
+    Feito em 5bc00711 (OpenFile só chama o `open`; a thread "avPlayer FileStreaming" lê). Medido em 02/12/2026
+    (fix/mp4unit, WIP): o "Movie Decode Event" não é o problema (ele é setado e a Movie Decode Thread acorda em
+    laço); quem trava é o `sceMp4StartFileStreaming` na thread 'avPlayer Demux': o FFmpeg, depois de ler o moov (no
+    começo, ~0x8921) e achar o mdat, pula para o átomo de 0x36 bytes depois do mdat (0xF98942, fim do arquivo) para
+    procurar fragmentos; com o streaming sequencial antigo isso esperava o arquivo inteiro e o readOffset do jogo
+    parava no alocador em 0xA00000 (lê 10 MB à frente do consumo). No fix/mp4unit o streaming segue o leitor do
+    libscemp4 3.74 (decomp 0x81005fd0/0x8100682a, só estudo): fila de no máximo 3 blocos de 0x10000 à frente do bloco
+    que o demuxer lê, leitura fora da fila descarta a fila e reposiciona a thread (seek), readOffset = 0 é "ainda não"
+    (nova chamada após 100 us), curto = fim; F8: a entrada da thread de streaming diz o estado do handle
+    (`next block, demuxer at, seeks; handle N: StartFileStreaming done/not called, units read video#0 457 ...`).
+    Com isso o StartFileStreaming volta e o filme começa (457 unidades), mas o readOffset do MGS2 volta a girar no
+    alocador depois do pulo ao fim e da volta (o leitor do jogo não espera esse pulo; o libscemp4 nunca o faz).
+    Próximo (1 tentativa feita, não entregue): fazer o FFmpeg ler o cabeçalho só para a frente como o libscemp4
+    (ex.: `AVIOContext.seekable = 0` só durante o `avformat_open_input`; o teste
+    `AStreamedMovieHeaderIsReadFrontToBack` com um MP4 de moov no começo + átomo final falha sem isso, "read at
+    0x3CA26, past mdat"), mas essa troca deu access violation no `StreamIo.Dispose` (`av_freep(&context->buffer)`)
+    e no jogo ainda houve 2 seeks: falta ver quem mexe no buffer da AVIO no modo não-seekable e o que causa os seeks.
   Entrega movida para "Corrigido, falta o usuário testar" (vidro do MGS3, mgs3g, 22/11/2026); o resto segue aberto aqui.
 - (29/11/2026, falta testar) [P3][M] Localização do próprio PC como fonte "system" (feat/gps-host1):
   `--location=system` (ou "system" no campo Localização) passa a responder ao SceLibLocation com o serviço de
