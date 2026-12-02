@@ -157,7 +157,80 @@ public sealed class ArScene
             }
         }
 
+        LoadPdfCards(folder, loaded);
         return loaded;
+    }
+
+    /// <summary>Why the card PDF of the folder gave no card (vectors, not JPEG, unreadable), for the panel and the log;
+    /// null when there is no PDF or it gave cards.</summary>
+    public string? PdfNotice { get; private set; }
+
+    /// <summary>
+    /// The cards still without a picture of their own come from the folder's PDF (the first *.pdf by name): its JPEG
+    /// images in file order are cards 1, 2, ... 6 (<see cref="PdfCardImages"/>); the loose pictures 1.png ... 6.png win.
+    /// </summary>
+    private void LoadPdfCards(string folder, List<int> loaded)
+    {
+        PdfNotice = null;
+        string? pdf;
+        try
+        {
+            pdf = Directory.EnumerateFiles(folder, "*.pdf").Order(StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        if (pdf == null)
+        {
+            return;
+        }
+
+        PdfCardScan scan;
+        try
+        {
+            scan = PdfCardImages.Scan(File.ReadAllBytes(pdf));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            scan = new PdfCardScan([], 0, e.Message);
+        }
+
+        var fromPdf = new List<int>();
+        foreach (ArCard card in Cards)
+        {
+            int index = card.Number - 1;
+            if (loaded.Contains(card.Number) || index >= scan.Jpegs.Count)
+            {
+                continue;
+            }
+
+            try
+            {
+                (byte[] rgba, int width, int height) = StillImageCamera.Decode(scan.Jpegs[index], pdf);
+                card.Face = ArCardFace.FromRgba(rgba, width, height, $"{Path.GetFileName(pdf)} image {index + 1}");
+                fromPdf.Add(card.Number);
+            }
+            catch (Exception e) when (e is InvalidDataException or IndexOutOfRangeException or ArgumentException or NotSupportedException)
+            {
+                Log.Warn($"AR cards: image {index + 1} of '{Path.GetFileName(pdf)}' could not be read: {e.Message} (generic marker {card.Number:00} kept)");
+            }
+        }
+
+        loaded.AddRange(fromPdf);
+        loaded.Sort();
+        if (fromPdf.Count > 0)
+        {
+            Log.Info($"AR cards: card(s) {string.Join(", ", fromPdf)} from '{Path.GetFileName(pdf)}' ({scan.Jpegs.Count} JPEG image(s) in it)");
+            return;
+        }
+
+        if (scan.Problem != null)
+        {
+            PdfNotice = $"{Path.GetFileName(pdf)}: {scan.Problem}";
+            Log.Warn($"AR cards: no card from '{Path.GetFileName(pdf)}': {scan.Problem}; save each card as an image (1.png ... 6.png) in the card folder");
+        }
     }
 
     /// <summary>One line for the log and the F8 capture: the background and which cards lie on the table, with their

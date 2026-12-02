@@ -627,6 +627,9 @@
   <data name="ArCardsBackgroundWebcam" xml:space="preserve">
     <value>Minha webcam atrás</value>
   </data>
+  <data name="ArPanelPdfNoCards" xml:space="preserve">
+    <value>O PDF não tem imagens JPEG das cartas: salve-as como 1.png ... 6.png</value>
+  </data>
   <data name="CsHeaderTilt" xml:space="preserve">
     <value>Movimento (inclinar o Vita)</value>
   </data>

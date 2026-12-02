@@ -68,7 +68,13 @@ public static class ArPanelOverlay
                 Button(canvas, font, ArPanel.DarkButton, Loc.Get("ArPanelDark"), snapshot.Background == ArBackground.Dark);
                 Button(canvas, font, ArPanel.RoomButton, Loc.Get("ArPanelRoom"), snapshot.Background == ArBackground.Room);
                 Button(canvas, font, ArPanel.WebcamButton, Loc.Get("ArPanelWebcam"), snapshot.Background == ArBackground.Webcam);
-                if (environment.WebcamMissing)
+                if (environment.CardNotice != null)
+                {
+                    // the card PDF gave no card: say why (the player saves the cards as images)
+                    using var warn = new SKPaint { Color = s_warn, IsAntialias = true };
+                    canvas.DrawText(Loc.Get("ArPanelPdfNoCards"), ArPanel.Margin, ArPanel.Height - 18, font, warn);
+                }
+                else if (environment.WebcamMissing)
                 {
                     // "Minha webcam atras" without a webcam picture: grey, and why
                     using var warn = new SKPaint { Color = s_warn, IsAntialias = true };
