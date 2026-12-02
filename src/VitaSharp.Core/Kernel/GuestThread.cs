@@ -244,6 +244,19 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         Interlocked.Increment(ref _coreReleases);
     }
 
+    /// <summary>Times the thread gave its core away to wait (blocked on a kernel object or in the host, exited, paused),
+    /// not counting the times a higher-priority thread or the end of a slice took it (<see cref="Scheduler.Yield"/>): a
+    /// thread preempted while it polls is still in its busy loop (<see cref="CallsSinceLastBlock"/>).</summary>
+    internal int WaitReleases => Volatile.Read(ref _waitReleases);
+
+    private int _waitReleases;
+
+    /// <summary>The thread gave its core away to wait (<see cref="Scheduler.Release"/>).</summary>
+    internal void CountWaitRelease()
+    {
+        Interlocked.Increment(ref _waitReleases);
+    }
+
     /// <summary>Times a higher-priority thread took the thread's emulated core while it ran (threadmgr's preempt count;
     /// F8 " preempted=N").</summary>
     internal int Preemptions => Volatile.Read(ref _preemptions);

@@ -335,6 +335,8 @@ public static class Scheduler
             LeaveCore(pool, t);
             GrantFreeCores(pool, CoresOf(pool));
         }
+
+        t.CountWaitRelease();
     }
 
     /// <summary>Called by a running thread at its periodic check and when it is interrupted: a higher-priority thread is

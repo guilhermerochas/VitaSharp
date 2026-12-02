@@ -145,17 +145,18 @@ public sealed partial class GuestThread
         else
         {
             SplitAt(ref _timeSplit.Calls);
-            int releases = CoreReleases;
+            int releases = WaitReleases;
             if (releases != _releasesAtLastBlock)
             {
-                // the call blocked (a contended lock, a yield): the thread gave its core away
+                // the call blocked (a contended lock, a host wait): the thread gave its core away to wait. A preemption
+                // or the end of a slice (Scheduler.Yield) does not count: the loop goes on when the core comes back
                 _releasesAtLastBlock = releases;
                 _callsAtLastBlock = _timeSplit.Calls.Count;
             }
         }
     }
 
-    // ---- busy loop (HangCause): HLE calls since the thread last waited or gave its core away ----
+    // ---- busy loop (HangCause): HLE calls since the thread last waited (a preemption does not end the loop) ----
 
     private long _callsAtLastBlock;
     private int _releasesAtLastBlock;
@@ -166,9 +167,11 @@ public sealed partial class GuestThread
     private uint _loopOtherArg0;
     private uint _loopOtherLr;
 
-    /// <summary>HLE calls (not waits) the thread made since it last waited or gave its core away: a thread that polls a
-    /// word under a lock (lock, read, unlock, again) makes millions of them while no other thread runs its part (racy
-    /// read by the hang report).</summary>
+    /// <summary>HLE calls (not waits) the thread made since it last waited (a wait call, or a call that blocked and gave
+    /// its core away to wait): a thread that polls a word under a lock (lock, read, unlock, again) makes millions of them
+    /// while no other thread runs its part. Preemptions and slice ends (<see cref="Scheduler.Yield"/>) do not start the
+    /// count again: a poller preempted every 100,000 calls is still in its busy loop (racy read by the hang
+    /// report).</summary>
     public long CallsSinceLastBlock => _timeSplit.Calls.Count - _callsAtLastBlock;
 
     /// <summary>The guest words the thread read most in its current busy loop (<see cref="Cpu.LoopReads"/>), null until
