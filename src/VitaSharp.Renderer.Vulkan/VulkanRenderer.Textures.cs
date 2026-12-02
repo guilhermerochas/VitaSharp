@@ -856,7 +856,7 @@ public sealed unsafe partial class VulkanRenderer
         // Metal Gear Solid HD's 1024x512 bloom atlas and its 360x224 scene share 0x60E0CA00: the scene's writeback
         // landing after the atlas was rendered made the next scene start from memory in some runs and from the atlas
         // in the others (frame 2749 of the 010709 capture differed between replays)
-        if (WritebackLandedSince(_recentWritebacks, start, end, rt.MemStamp))
+        if (WritebackLandedSince(_recentWritebacks.Entries, start, end, rt.MemStamp))
         {
             return false;
         }

@@ -1458,8 +1458,23 @@ public sealed unsafe class VkCore : IDisposable
     /// Any thread (a physical-device query).</summary>
     public HeapInfo[] Heaps()
     {
+        var heaps = new HeapInfo[MemoryProperties.MemoryHeapCount];
+        Heaps(heaps);
+        return heaps;
+    }
+
+    /// <summary>Vulkan's VK_MAX_MEMORY_HEAPS: a span this long holds every heap of any device.</summary>
+    public const int MaxMemoryHeaps = 16;
+
+    /// <summary>
+    /// <see cref="Heaps()"/> into <paramref name="heaps"/> (at least <see cref="MemoryHeapCount"/> long), allocating
+    /// nothing: <see cref="DevicePressure(out int)"/> runs every 4 presents, and the array it made there was the 64 bytes
+    /// per present frame of the GPU worker's PresentCommand site.
+    /// </summary>
+    /// <returns>The number of heaps written.</returns>
+    public int Heaps(Span<HeapInfo> heaps)
+    {
         int n = (int)MemoryProperties.MemoryHeapCount;
-        var heaps = new HeapInfo[n];
         var budget = new PhysicalDeviceMemoryBudgetPropertiesEXT { SType = StructureType.PhysicalDeviceMemoryBudgetPropertiesExt };
         var p2 = new PhysicalDeviceMemoryProperties2 { SType = StructureType.PhysicalDeviceMemoryProperties2, PNext = &budget };
         if (MemoryBudgetSupported)
@@ -1473,8 +1488,11 @@ public sealed unsafe class VkCore : IDisposable
             heaps[i] = new HeapInfo(i, memoryHeap.Size, (memoryHeap.Flags & MemoryHeapFlags.DeviceLocalBit) != 0,
                 MemoryBudgetSupported ? budget.HeapBudget[i] : 0, MemoryBudgetSupported ? budget.HeapUsage[i] : 0);
         }
-        return heaps;
+        return n;
     }
+
+    /// <summary>The device's memory heap count.</summary>
+    public int MemoryHeapCount => (int)MemoryProperties.MemoryHeapCount;
 
     /// <summary>
     /// How full device-local memory is, 0..1+: with the budget cap, the renderer's device-local bytes over the cap;
@@ -1493,7 +1511,8 @@ public sealed unsafe class VkCore : IDisposable
             return DeviceBytes / (double)BudgetCap;
         }
 
-        HeapInfo[] heaps = Heaps();
+        Span<HeapInfo> heaps = stackalloc HeapInfo[MaxMemoryHeaps];
+        heaps = heaps[..Heaps(heaps)];
         if (MemoryBudgetSupported)
         {
             return HeapPressure(heaps, DeviceHeapMask, out heapIndex);

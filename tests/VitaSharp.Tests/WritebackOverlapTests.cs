@@ -38,4 +38,46 @@ public sealed class WritebackOverlapTests
     {
         Assert.False(VulkanRenderer.WritebackLandedSince([], 0x60E0CA00, 0x60E40000, 1));
     }
+    /// <summary>
+    /// The writebacks that landed are recorded when a frame retires, and a frame retires inside whatever command the GPU
+    /// worker runs when the GPU finished it: a draw, when the GPU runs late. Recording them past the ring's capacity and
+    /// checking a range against them allocate nothing. The record was a <c>Queue</c> that grew to 32 and 64 entries
+    /// (536 and 1048 bytes) as writebacks landed, and the steady-draw allocation test failed when that retirement fell
+    /// inside a draw (~1 in 30 runs under load, 01/12/2026).
+    /// </summary>
+    [Fact]
+    public void RecordingLandedWritebacksAllocatesNothing()
+    {
+        const int Capacity = 64;
+        var ring = new VulkanRenderer.RecentWritebackRing(Capacity);
+        ring.Add(0x60000000, 0x60001000, 1); // first call: JIT, out of the measured window
+        Assert.True(VulkanRenderer.WritebackLandedSince(ring.Entries, 0x60000000, 0x60001000, 1));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        bool landed = false;
+        for (uint i = 1; i < Capacity * 3; i++)
+        {
+            ring.Add(0x60000000 + i * 0x1000, 0x60001000 + i * 0x1000, i);
+            landed |= VulkanRenderer.WritebackLandedSince(ring.Entries, 0x70000000, 0x70001000, 1);
+        }
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.False(landed);
+        Assert.True(allocated == 0, $"recording {Capacity * 3} landed writebacks allocated {allocated} bytes");
+    }
+
+    /// <summary>The ring keeps the latest writebacks: once full, the oldest one is the one replaced.</summary>
+    [Fact]
+    public void TheRingKeepsTheLatestWritebacks()
+    {
+        var ring = new VulkanRenderer.RecentWritebackRing(4);
+        for (uint i = 0; i < 6; i++)
+        {
+            ring.Add(0x60000000 + i * 0x1000, 0x60001000 + i * 0x1000, 50);
+        }
+
+        Assert.Equal(4, ring.Count);
+        Assert.False(VulkanRenderer.WritebackLandedSince(ring.Entries, 0x60000000, 0x60002000, 50)); // writebacks 0 and 1: replaced
+        Assert.True(VulkanRenderer.WritebackLandedSince(ring.Entries, 0x60002000, 0x60003000, 50));
+        Assert.True(VulkanRenderer.WritebackLandedSince(ring.Entries, 0x60005000, 0x60006000, 50));
+    }
 }
