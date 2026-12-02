@@ -155,4 +155,57 @@ public static unsafe class LoopReads
 
         return sb.ToString();
     }
+
+    /// <summary>Bytes of guest memory shown before a most-read word (<see cref="DescribeAround"/>): a polled flag tends to
+    /// sit near the end of the record that holds it (an operation's "done" word at +0x6C, its state at +0x68).</summary>
+    public const uint AroundBefore = 0x70;
+
+    /// <summary>Bytes shown from the most-read word on (<see cref="DescribeAround"/>).</summary>
+    public const uint AroundAfter = 0x10;
+
+    /// <summary>"; around 0x8102006C: 0x81020000: 00000001 00000000 ...": the words around each of the first
+    /// <paramref name="count"/> most-read words that is not inside an earlier window (from <see cref="AroundBefore"/>
+    /// bytes before to <see cref="AroundAfter"/> bytes after, values now, "--------" when unmapped): the record the loop
+    /// polls (its state, links and owner) without knowing its layout.</summary>
+    public static string DescribeAround(IReadOnlyList<Word> words, Func<uint, uint?> read, int count = 2)
+    {
+        var sb = new StringBuilder();
+        Span<uint> starts = stackalloc uint[Math.Max(count, 1)];
+        int shown = 0;
+        for (int i = 0; i < words.Count && shown < count; i++)
+        {
+            uint word = words[i].Address & ~3u;
+            bool inside = false;
+            for (int j = 0; j < shown; j++)
+            {
+                if (word - starts[j] < AroundBefore + AroundAfter)
+                {
+                    inside = true;
+                }
+            }
+
+            if (inside)
+            {
+                continue;
+            }
+
+            uint start = word - AroundBefore;
+            starts[shown++] = start;
+            sb.Append(CultureInfo.InvariantCulture, $"; around 0x{word:X8}: 0x{start:X8}:");
+            for (uint offset = 0; offset < AroundBefore + AroundAfter; offset += 4)
+            {
+                uint? value = read(start + offset);
+                if (value is { } v)
+                {
+                    sb.Append(CultureInfo.InvariantCulture, $" {v:X8}");
+                }
+                else
+                {
+                    sb.Append(" --------");
+                }
+            }
+        }
+
+        return sb.ToString();
+    }
 }

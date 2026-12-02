@@ -110,4 +110,33 @@ public sealed unsafe class LoopReadsTests(GuestMemoryFixture fixture)
             Jit.Select(oldMode);
         }
     }
+
+    /// <summary>The words around the most-read ones (the record the loop polls: an operation's state at +0x68 and its
+    /// "done" word at +0x6C, its slot and links before them): one window per word that is not inside an earlier
+    /// window, from <see cref="LoopReads.AroundBefore"/> bytes before to <see cref="LoopReads.AroundAfter"/> after,
+    /// unmapped words as dashes.</summary>
+    [Fact]
+    public void TheMostReadWordsComeWithTheRecordAroundThem()
+    {
+        LoopReads.Word[] words = [new(0x8100006C, 50), new(0x81000068, 40), new(0x81000004, 30), new(0x82000000, 20)];
+        static uint? Read(uint address) => address >= 0x82000000 ? null : address & 0xFFFF;
+
+        string text = LoopReads.DescribeAround(words, Read);
+
+        var first = new System.Text.StringBuilder("; around 0x8100006C: 0x80FFFFFC:");
+        for (uint address = 0x80FFFFFC; address < 0x8100007C; address += 4)
+        {
+            first.Append(System.Globalization.CultureInfo.InvariantCulture, $" {address & 0xFFFF:X8}");
+        }
+
+        var second = new System.Text.StringBuilder("; around 0x82000000: 0x81FFFF90:");
+        for (uint address = 0x81FFFF90; address < 0x82000010; address += 4)
+        {
+            second.Append(address >= 0x82000000 ? " --------" : System.FormattableString.Invariant($" {address & 0xFFFF:X8}"));
+        }
+
+        // 0x81000068 and 0x81000004 fall inside the first window: the next one is 0x82000000
+        Assert.Equal(first.ToString() + second, text);
+        Assert.Equal("", LoopReads.DescribeAround([], Read));
+    }
 }

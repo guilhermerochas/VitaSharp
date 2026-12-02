@@ -414,7 +414,8 @@ public static unsafe class HangCause
             return "";
         }
 
-        return ", reads most: " + Cpu.LoopReads.Describe(words, address => Memory.GuestMemory.IsPageMapped(address) ? Memory.GuestMemory.R32(address) : null);
+        Func<uint, uint?> read = address => Memory.GuestMemory.IsPageMapped(address) ? Memory.GuestMemory.R32(address) : null;
+        return ", reads most: " + Cpu.LoopReads.Describe(words, read) + Cpu.LoopReads.DescribeAround(words, read);
     }
 
     /// <summary>The gap since the thread's last HLE call when it runs guest code (not inside a call, not blocked in the
