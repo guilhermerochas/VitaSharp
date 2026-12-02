@@ -493,19 +493,120 @@ public sealed partial class AppMgr : HleModule
         return 0;
     }
 
-    /// <summary>Sets the CONTENT_ID (100) / TITLE (101) overrides returned by sceAppMgrAppParamGetString. The
-    /// prototype is inferred; both (param, string) and (pid, param, string) forms are accepted.</summary>
+    const int AppParamContentId = 100, AppParamTitle = 101;
+    const int AppParamStringMax = 0x400, AppParamTitleMax = 0x80;
+
+    /// <summary>
+    /// <c>int sceAppMgrAppParamSetString(int param, const char *value)</c> (FW 3.74 driver_us 0x5B07C10B, the kernel's
+    /// SceAppMgr 0x5957390F): the PSM runtime gives the process the CONTENT_ID (100) and TITLE (101) of the PSM title
+    /// it runs, which sceAppMgrAppParamGetString then returns. The syscall copies the string (up to 0x400 bytes, an
+    /// unterminated one 0x8002710B); another param, or a caller that is not a PSM runtime, is 0x80800009; a NULL value,
+    /// a title of 0x80 characters or more, or a content ID not of the form XXYYYY-AAAA00000_00-ZZZZZZZZZZZZZZZZ is
+    /// 0x80801000. The PSM runtime's libpsm sets the title from the localized name in the app's app.info
+    /// (&lt;name&gt;&lt;localized_item locale value&gt;) and aborts the app (0x103) when this call fails; an app.info
+    /// without a name gives it NULL, so the failure is logged with what that app.info has.
+    /// </summary>
     [Hle]
-    int sceAppMgrAppParamSetString(uint a0, uint a1, uint a2)
+    int sceAppMgrAppParamSetString(int param, uint value)
     {
-        int param; uint str;
-        if (a0 is 100 or 101) { param = (int)a0; str = a1; }
-        else { param = (int)a1; str = a2; }
-        if (param is not (100 or 101)) return ERR_INVALID_VALUE;
-        if (str == 0) return ERR_NULL;
-        var sys = Emu.Hle.Modules.OfType<SystemMisc>().First();
-        lock (sys.AppParamOverrides) sys.AppParamOverrides[param] = GuestMemory.ReadCString(str, 0x400);
+        string? text = null;
+        if (value != 0)
+        {
+            text = GuestMemory.ReadCString(value, AppParamStringMax);
+            if (text.Length >= AppParamStringMax)
+            {
+                return ERR_TOO_LONG;
+            }
+        }
+
+        if (param is not (AppParamContentId or AppParamTitle) || !Emu.Access.IsPsmRuntime)
+        {
+            return ERR_NOT_ALLOWED;
+        }
+
+        bool valid = param == AppParamTitle
+            ? text is { Length: < AppParamTitleMax }
+            : text != null && IsContentId(text);
+        if (!valid)
+        {
+            LogRefusedAppParam(param, text);
+            return ERR_INVALID_VALUE;
+        }
+
+        SystemMisc sys = Emu.Hle.Modules.OfType<SystemMisc>().First();
+        lock (sys.AppParamOverrides)
+        {
+            sys.AppParamOverrides[param] = text!;
+        }
+
         return 0;
+    }
+
+    /// <summary>A content ID as appmgr checks it: 36 characters, XXYYYY-AAAA00000_00-ZZZZZZZZZZZZZZZZ (X and A capital
+    /// letters, Y and Z capital letters or digits, 0 digits).</summary>
+    internal static bool IsContentId(string id)
+    {
+        if (id.Length != 36 || id[6] != '-' || id[16] != '_' || id[19] != '-')
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> span = id.AsSpan();
+        return span[..2].IndexOfAnyExceptInRange('A', 'Z') < 0
+            && IsUpperAlphanumeric(span[2..6])
+            && span[7..11].IndexOfAnyExceptInRange('A', 'Z') < 0
+            && span[11..16].IndexOfAnyExceptInRange('0', '9') < 0
+            && span[17..19].IndexOfAnyExceptInRange('0', '9') < 0
+            && IsUpperAlphanumeric(span[20..]);
+    }
+
+    static bool IsUpperAlphanumeric(ReadOnlySpan<char> span)
+    {
+        foreach (char c in span)
+        {
+            if (c is not ((>= 'A' and <= 'Z') or (>= '0' and <= '9')))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The log line (and so the F8 capture) of a refused PSM title or content ID: the value, and for the title
+    /// what the running PSM title's app.info has (its default locale and names), the reason the runtime gave none.</summary>
+    void LogRefusedAppParam(int param, string? text)
+    {
+        string what = param == AppParamTitle ? "TITLE" : "CONTENT_ID";
+        string shown = text == null ? "NULL" : $"\"{text}\" ({text.Length} chars)";
+        string appInfo = "";
+        if (param == AppParamTitle)
+        {
+            appInfo = "; " + DescribePsmAppInfo();
+        }
+
+        Log.Warn($"PSM: sceAppMgrAppParamSetString({param} {what}, {shown}) refused (0x{ERR_INVALID_VALUE:X8}), the runtime aborts the app{appInfo}");
+    }
+
+    /// <summary>What the app.info of the running PSM title gives the runtime: its default locale and whether it has a
+    /// name (&lt;name&gt;&lt;localized_item&gt;) for it. The runtime reads it from the app's read-only mount (am106:, the
+    /// application data mount 106), before it names the title with sceAppMgrInitSafeMemoryById.</summary>
+    string DescribePsmAppInfo()
+    {
+        string guest = _psmTitleId != null
+            ? Io.FirmwareLayout.PsmTitles.Guest(_psmTitleId, Io.FirmwareLayout.PsmReadOnly, Io.FirmwareLayout.PsmAppInfo)
+            : "am106:" + Io.FirmwareLayout.PsmAppInfo;
+        string? host = Emu.Vfs.Resolve(guest);
+        if (host == null || Package.PsmAppInfo.Load(host) is not { } info)
+        {
+            return $"{guest}: not readable";
+        }
+
+        string name = info.Name(info.DefaultLocale);
+        string found = name.Length > 0
+            ? $"name \"{name}\""
+            : "no <name><localized_item locale value> in it (the app's app.xml has no name; the console refuses it too)";
+        return $"{guest}: default_locale \"{info.DefaultLocale}\", {found}";
     }
 
     // Application events (FW 3.74 kernel appmgr): one pending flag per event in the application's control block, not a

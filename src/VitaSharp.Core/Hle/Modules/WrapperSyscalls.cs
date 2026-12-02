@@ -73,7 +73,7 @@ public sealed partial class ProcessMgr
 
 public sealed partial class AppMgr
 {
-    [Hle] int _sceAppMgrAppParamSetString(uint a0, uint a1, uint a2, uint scratch) => sceAppMgrAppParamSetString(a0, a1, a2);
+    [Hle] int _sceAppMgrAppParamSetString(int param, uint value, uint scratch) => sceAppMgrAppParamSetString(param, value);
     [Hle] int _sceAppMgrCheckRifGD(uint appPath, uint info, uint opt, uint scratch) => sceAppMgrCheckRifGD(appPath, info, opt);
     [Hle] int _sceAppMgrConvertVs0UserDrivePath(uint src, uint dst, int len, uint scratch) => sceAppMgrConvertVs0UserDrivePath(src, dst, len);
     [Hle] int _sceAppMgrGetAppParam(uint param, uint scratch) => sceAppMgrGetAppParam(param);
