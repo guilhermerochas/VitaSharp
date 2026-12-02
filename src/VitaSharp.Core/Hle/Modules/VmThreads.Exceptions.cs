@@ -1,5 +1,6 @@
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
@@ -24,8 +25,11 @@ public sealed unsafe partial class VmThreads
     private const uint MaxInfoSize = 0x18;
 
     private readonly object _exceptionLock = new();
+    [SnapshotMissing] // states of builds before it: no exception was ever queued
     private readonly List<VmException> _pendingExceptions = [];
+    [SnapshotMissing] // states of builds before it: no thread waited in sceKernelWaitException
     private readonly List<GuestThread> _exceptionWaiters = [];
+    [SnapshotMissing] // states of builds before it: delivery was never armed
     private volatile bool _exceptionDeliveryArmed;
 
     /// <summary>A delivered exception: the thread, its kind, the fault address (data abort) and the faulting pc.</summary>
