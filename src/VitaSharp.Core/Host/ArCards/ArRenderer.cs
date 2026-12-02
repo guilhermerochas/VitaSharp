@@ -6,8 +6,10 @@ namespace VitaSharp.Core.Host.ArCards;
 /// <summary>
 /// Software renderer of the rear camera's picture in the "Ambiente AR virtual". The table and the cards all lie on the
 /// plane z = 0, so each pixel is one exact ray / plane intersection (the camera's homography, no triangles, no depth
-/// buffer); cards are sampled bilinearly, the room is a box around the table. About 1-3 ms for 640x480 on a desktop
-/// core (ArCardsTests prints the measure), well inside a 30 fps camera's 33 ms, and nothing is allocated per frame.
+/// buffer); cards are sampled bilinearly, the room is a box around the table. Bands of rows are rendered on several
+/// cores at once (<see cref="Bands"/>), each row exactly as on one core; ArRendererSpeedTests prints the time per
+/// 640x480 frame and checks the picture byte for byte against the single-threaded renderer before the speed-up.
+/// Nothing is allocated per frame.
 /// </summary>
 public static class ArRenderer
 {
@@ -36,8 +38,16 @@ public static class ArRenderer
     /// (<see cref="ArBackground.Webcam"/>) everything that is not the table is <paramref name="backdrop"/> (RGBA8,
     /// <paramref name="backdropWidth"/> x <paramref name="backdropHeight"/>) stretched over the whole picture, as a
     /// backdrop behind the table (the prototype's webcam background); an empty backdrop is grey.</summary>
+    /// <summary>Rows are split into this many bands rendered at the same time (half the host's logical cores, at most 4;
+    /// 1 = all on the calling thread). Every row is computed the same way whatever the split, so the picture does not
+    /// depend on it.</summary>
+    public static int Bands { get; set; } = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+
+    /// <summary>Pictures shorter than this are rendered on the calling thread alone.</summary>
+    private const int MinRowsToSplit = 96;
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public static void Render(ArScene scene, ArPose pose, Span<byte> rgba, int width, int height,
+    public static unsafe void Render(ArScene scene, ArPose pose, Span<byte> rgba, int width, int height,
         ReadOnlySpan<byte> backdrop = default, int backdropWidth = 0, int backdropHeight = 0)
     {
         if (rgba.Length < width * height * 4)
@@ -46,40 +56,91 @@ public static class ArRenderer
         }
 
         Quaternion orientation = pose.Orientation;
-        Vector3 eye = pose.Position;
-        var right = Vector3.Transform(Vector3.UnitX, orientation);
-        var up = Vector3.Transform(Vector3.UnitY, orientation);
-        var back = Vector3.Transform(Vector3.UnitZ, orientation);
-        float focal = FocalPixels(height);
-        Vector3 step = right / focal;
-        ArBackground background = scene.Background;
-        bool hasBackdrop = backdropWidth > 0 && backdropHeight > 0 && backdrop.Length >= backdropWidth * backdropHeight * 4;
-
-        var slots = new CardSlots();
-        Span<CardSlot> cards = slots;
-        int cardCount = 0;
+        var job = new Job
+        {
+            Eye = pose.Position,
+            Right = Vector3.Transform(Vector3.UnitX, orientation),
+            Up = Vector3.Transform(Vector3.UnitY, orientation),
+            Back = Vector3.Transform(Vector3.UnitZ, orientation),
+            Focal = FocalPixels(height),
+            Width = width,
+            Height = height,
+            Background = scene.Background,
+            TableHalfWidth = scene.TableHalfWidth,
+            TableHalfDepth = scene.TableHalfDepth,
+            HasBackdrop = backdropWidth > 0 && backdropHeight > 0 && backdrop.Length >= backdropWidth * backdropHeight * 4,
+            BackdropWidth = backdropWidth,
+            BackdropHeight = backdropHeight,
+        };
+        Span<CardSlot> cards = job.Cards;
         foreach (ArCard card in scene.Cards)
         {
-            if (card.OnTable && cardCount < cards.Length)
+            if (card.OnTable && job.CardCount < cards.Length)
             {
-                cards[cardCount++] = new CardSlot(card.X, card.Y, MathF.Cos(card.Rotation), MathF.Sin(card.Rotation), card.Face);
+                cards[job.CardCount++] = new CardSlot(card.X, card.Y, MathF.Cos(card.Rotation), MathF.Sin(card.Rotation), card.Face);
             }
         }
 
-        for (int py = 0; py < height; py++)
+        fixed (byte* pixels = rgba)
+        fixed (byte* backdropPixels = backdrop)
+        {
+            job.Pixels = pixels;
+            job.Backdrop = backdropPixels;
+            int bands = Math.Min(Bands, height / (MinRowsToSplit / 2));
+            if (bands > 1 && height >= MinRowsToSplit && BandPool.TryRun(ref job, bands))
+            {
+                return;
+            }
+
+            RenderRows(in job, 0, height);
+        }
+    }
+
+    /// <summary>Everything a band needs (the pointers stay valid: the caller waits for every band).</summary>
+    private unsafe struct Job
+    {
+        public Vector3 Eye, Right, Up, Back;
+        public float Focal, TableHalfWidth, TableHalfDepth;
+        public int Width, Height, BackdropWidth, BackdropHeight, CardCount;
+        public ArBackground Background;
+        public bool HasBackdrop;
+        public byte* Pixels;
+        public byte* Backdrop;
+        public CardSlots Cards;
+    }
+
+    /// <summary>Rows <paramref name="firstRow"/> to <paramref name="endRow"/> (exclusive) of the picture.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static unsafe void RenderRows(in Job job, int firstRow, int endRow)
+    {
+        int width = job.Width;
+        int height = job.Height;
+        float focal = job.Focal;
+        Vector3 eye = job.Eye;
+        Vector3 up = job.Up;
+        Vector3 back = job.Back;
+        Vector3 right = job.Right;
+        Vector3 step = right / focal;
+        ArBackground background = job.Background;
+        float tableHalfWidth = job.TableHalfWidth;
+        float tableHalfDepth = job.TableHalfDepth;
+        CardSlots slots = job.Cards;
+        ReadOnlySpan<CardSlot> cards = ((ReadOnlySpan<CardSlot>)slots)[..job.CardCount];
+        var backdrop = new ReadOnlySpan<byte>(job.Backdrop, job.HasBackdrop ? job.BackdropWidth * job.BackdropHeight * 4 : 0);
+        for (int py = firstRow; py < endRow; py++)
         {
             float v = -(py + 0.5f - height / 2f) / focal;
             Vector3 direction = up * v - back + right * ((0.5f - width / 2f) / focal);
-            Span<byte> row = rgba.Slice(py * width * 4, width * 4);
-            int backdropRow = hasBackdrop ? Math.Min(backdropHeight - 1, py * backdropHeight / height) * backdropWidth * 4 : 0;
+            var row = new Span<byte>(job.Pixels + (long)py * width * 4, width * 4);
+            int backdropRow = job.HasBackdrop ? Math.Min(job.BackdropHeight - 1, py * job.BackdropHeight / height) * job.BackdropWidth * 4 : 0;
             for (int px = 0; px < width; px++, direction += step)
             {
                 int o = px * 4;
-                if (!TryShadeTable(scene, eye, direction, cards[..cardCount], background, out Vector3 color) && background == ArBackground.Webcam)
+                if (!TryShadeTable(tableHalfWidth, tableHalfDepth, eye, direction, cards, background, out Vector3 color) && background == ArBackground.Webcam)
                 {
-                    if (hasBackdrop)
+                    if (job.HasBackdrop)
                     {
-                        int source = backdropRow + Math.Min(backdropWidth - 1, px * backdropWidth / width) * 4;
+                        int source = backdropRow + Math.Min(job.BackdropWidth - 1, px * job.BackdropWidth / width) * 4;
                         row[o] = backdrop[source];
                         row[o + 1] = backdrop[source + 1];
                         row[o + 2] = backdrop[source + 2];
@@ -103,10 +164,75 @@ public static class ArRenderer
         }
     }
 
+    /// <summary>
+    /// The threads that render bands of rows: made once, each waits for a frame, renders its band and signals; the
+    /// caller renders the first band itself. One frame at a time (a second caller meanwhile renders alone on its own
+    /// thread), nothing allocated per frame.
+    /// </summary>
+    private static class BandPool
+    {
+        private static readonly object s_lock = new();
+        private static readonly List<AutoResetEvent> s_go = new();
+        private static readonly CountdownEvent s_done = new(1);
+        private static Job s_job;
+        private static int s_bands;
+
+        /// <summary>Renders the picture in <paramref name="bands"/> bands; false when another frame holds the pool.</summary>
+        public static bool TryRun(ref Job job, int bands)
+        {
+            if (!Monitor.TryEnter(s_lock))
+            {
+                return false;
+            }
+
+            try
+            {
+                while (s_go.Count < bands - 1)
+                {
+                    int index = s_go.Count + 1;
+                    var go = new AutoResetEvent(false);
+                    var thread = new Thread(() => Work(index, go)) { IsBackground = true, Name = "AR render " + index };
+                    s_go.Add(go);
+                    thread.Start();
+                }
+
+                s_job = job;
+                s_bands = bands;
+                s_done.Reset(bands - 1);
+                for (int i = 0; i < bands - 1; i++)
+                {
+                    s_go[i].Set();
+                }
+
+                (int first, int end) = Band(0, bands, job.Height);
+                RenderRows(in s_job, first, end);
+                s_done.Wait();
+                return true;
+            }
+            finally
+            {
+                Monitor.Exit(s_lock);
+            }
+        }
+
+        private static (int First, int End) Band(int index, int bands, int height) => (height * index / bands, height * (index + 1) / bands);
+
+        private static void Work(int index, AutoResetEvent go)
+        {
+            while (true)
+            {
+                go.WaitOne();
+                (int first, int end) = Band(index, s_bands, s_job.Height);
+                RenderRows(in s_job, first, end);
+                s_done.Signal();
+            }
+        }
+    }
+
     /// <summary>The table (and cards) where the ray meets it, else the dark or room background; false when the ray
     /// misses the table.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static bool TryShadeTable(ArScene scene, Vector3 eye, Vector3 direction, ReadOnlySpan<CardSlot> cards, ArBackground background, out Vector3 color)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryShadeTable(float tableHalfWidth, float tableHalfDepth, Vector3 eye, Vector3 direction, ReadOnlySpan<CardSlot> cards, ArBackground background, out Vector3 color)
     {
         bool dark = background == ArBackground.Dark;
         if (direction.Z < -1e-6f && eye.Z > 0)
@@ -114,7 +240,7 @@ public static class ArRenderer
             float t = -eye.Z / direction.Z;
             float hx = eye.X + t * direction.X;
             float hy = eye.Y + t * direction.Y;
-            if (MathF.Abs(hx) <= scene.TableHalfWidth && MathF.Abs(hy) <= scene.TableHalfDepth)
+            if (MathF.Abs(hx) <= tableHalfWidth && MathF.Abs(hy) <= tableHalfDepth)
             {
                 // a lamp above the middle of the table in the dark scene; even room light otherwise
                 float light = dark ? Math.Clamp(1.1f - (hx * hx + hy * hy) * 1.6f, 0.12f, 1f) : 0.95f;
@@ -177,13 +303,22 @@ public static class ArRenderer
     private readonly struct CardSlot(float x, float y, float cos, float sin, ArCardFace face)
     {
         private const float Half = ArScene.CardSize / 2;
+        /// <summary>No point of the card is farther than this from its centre along x or y (half the diagonal, with a
+        /// margin): a cheap test that skips the rotation for the points that cannot be on it.</summary>
+        private const float Reach = Half * 1.4143f;
 
         /// <summary>The card's colour at table point (hx, hy), false when the point is off the card.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TrySample(float hx, float hy, out Vector3 color)
         {
             float dx = hx - x;
             float dy = hy - y;
+            if (MathF.Abs(dx) > Reach || MathF.Abs(dy) > Reach)
+            {
+                color = default;
+                return false;
+            }
+
             // into the card's own axes (undo its rotation): u along its right edge, v towards its top edge
             float u = dx * cos + dy * sin;
             float v = -dx * sin + dy * cos;
@@ -199,7 +334,7 @@ public static class ArRenderer
             return true;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector3 Bilinear(ArCardFace face, float s, float t)
         {
             int x0 = (int)MathF.Floor(s);
@@ -215,6 +350,7 @@ public static class ArRenderer
             return Vector3.Lerp(top, bottom, fy);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector3 Texel(ArCardFace face, int x, int y)
         {
             int o = (y * face.Width + x) * 3;

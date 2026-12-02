@@ -34,6 +34,15 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
     // sensors: the orientation of the last sample and its host time
     private long _lastUs = -1;
     private Quaternion _sampled;
+    // the lens position of the last sample, its velocity and the smoothed linear acceleration (world, m and s)
+    private Vector3 _sampledPosition, _velocity, _linear;
+
+    /// <summary>Standard gravity (m/s²): the accelerometer reads the linear acceleration in these units of G.</summary>
+    public const float StandardGravity = 9.80665f;
+    /// <summary>The linear acceleration closes this share of the gap each sample (the prototype's smoothing).</summary>
+    public const float LinearSmoothing = 0.25f;
+    /// <summary>The accelerometer's range in G on each axis (the prototype's clamp).</summary>
+    public const float AccelerometerRange = 7f;
 
     /// <param name="scene">The table and cards (null = the default layout with the generic markers).</param>
     /// <param name="front">The Vita's front camera, which keeps its own setting (null = grey).</param>
@@ -365,10 +374,14 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
         lock (_lock)
         {
             Quaternion target = _pose.Orientation;
+            Vector3 targetPosition = _pose.Position;
             if (_lastUs < 0)
             {
                 _lastUs = nowUs;
                 _sampled = target;
+                _sampledPosition = targetPosition;
+                _velocity = Vector3.Zero;
+                _linear = Vector3.Zero;
                 dest[0] = new MotionSample((ulong)nowUs, Input.VirtualMotion.Gravity(target), Vector3.Zero);
                 return 1;
             }
@@ -387,9 +400,18 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
 
             int n = (int)Math.Min(steps, dest.Length);
             Quaternion start = _sampled;
+            Vector3 startPosition = _sampledPosition;
+            const float StepSeconds = StepUs / 1e6f;
             for (int i = 0; i < n; i++)
             {
-                var next = Quaternion.Normalize(Quaternion.Slerp(start, target, (i + 1) / (float)steps));
+                float along = (i + 1) / (float)steps;
+                var next = Quaternion.Normalize(Quaternion.Slerp(start, target, along));
+                // the lens moves the same way: its velocity and (smoothed) acceleration, as the prototype's sensors
+                var position = Vector3.Lerp(startPosition, targetPosition, along);
+                Vector3 velocity = (position - _sampledPosition) / StepSeconds;
+                _linear = Vector3.Lerp(_linear, (velocity - _velocity) / StepSeconds, LinearSmoothing);
+                _velocity = velocity;
+                _sampledPosition = position;
                 var delta = Quaternion.Normalize(Quaternion.Conjugate(_sampled) * next);
                 if (delta.W < 0)
                 {
@@ -406,10 +428,22 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
 
                 _lastUs += StepUs;
                 _sampled = next;
-                dest[i] = new MotionSample((ulong)_lastUs, Input.VirtualMotion.Gravity(next), gyro);
+                dest[i] = new MotionSample((ulong)_lastUs, Accelerometer(next, _linear), gyro);
             }
 
             return n;
         }
+    }
+
+    /// <summary>
+    /// What the accelerometer of a Vita in <paramref name="orientation"/> reads while its lens accelerates by
+    /// <paramref name="linear"/> (world, m/s²): gravity minus the acceleration, in G, in the Vita's axes (held still and
+    /// flat: (0, 0, -1)), each axis within <see cref="AccelerometerRange"/>.
+    /// </summary>
+    public static Vector3 Accelerometer(Quaternion orientation, Vector3 linear)
+    {
+        Vector3 world = new Vector3(0, 0, -1) - linear / StandardGravity;
+        var device = Vector3.Transform(world, Quaternion.Conjugate(orientation));
+        return Vector3.Clamp(device, new Vector3(-AccelerometerRange), new Vector3(AccelerometerRange));
     }
 }

@@ -2069,7 +2069,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     o lê no centro enquanto move o Vita), L2+analógico anda, R2+analógico aproxima; giroscópio do controle gira o
     Vita com "Usar giroscópio do controle" ligado. A pose segue o alvo suavemente (1 - e^(-9 dt) por passo). Atalhos
     novos remapeáveis em Controles, grupo "Cartas VR (novo)" (`VitaControl.ArZoomIn/ArZoomOut/ArGrabCard/ArPadMove`).
-    Testes: `ArCardsControlsTests`. Falta: aceleração linear no acelerômetro (andar com o Vita).
+    Testes: `ArCardsControlsTests`.
   - [x] Fatia 3 (01/12/2026, feat/arcards): painel "Ambiente AR virtual" sobre o jogo (overlay à direita da janela,
     F9 abre/fecha, remapeável; o jogo segue rodando e o mouse no painel não chega ao jogo): vista de cima da mesa com
     os cartões e o Vita, caixas 01-06 (na mesa/fora), Todos/Nenhum/Só o selecionado, arrastar cartões, girar 15°,
@@ -2097,8 +2097,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     (`LauncherSettings.SaveGameArCards`; o launcher a relê quando o jogo termina). Testes: `ArCardsSwitchTests`.
   - [ ] Fatia 5, parte Android (chat Android): a opção nos Ajustes e por jogo e o botão na tela que abre o mesmo
     painel (`ArPanel` + `ArCardsSwitch` do Core).
-  - [ ] Desempenho do renderizador: linhas em SIMD/`Vector<float>` e rejeição por caixa dos cartões (meta < 3 ms por
-    quadro 640x480).
+  - [x] Desempenho do renderizador (01/12/2026, feat/arcards): 14,3 → 2,5 ms por quadro 640x480 (Release, 4 faixas
+    de linhas em threads próprias; 6,3 ms num núcleo só): descarte rápido dos cartões longe do ponto, funções
+    pequenas embutidas, faixas sem alocação (`ArRenderer.Bands`). Imagem idêntica byte a byte ao renderizador
+    anterior (`ArRendererReference`, `ArRendererSpeedTests`, 11 cenas). Aceleração linear no acelerômetro ao
+    andar com o Vita (gravidade − aceleração, suavizada, ±7 G, como o protótipo): `ArCardsAccelerometerTests`.
 
 ## Firmware e sistema
 
