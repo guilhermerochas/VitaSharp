@@ -2252,6 +2252,23 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (licença não aceita) e fica em sceKernelDelayThread; ainda antes de scePsmDrmGetRifKey/RifInfo e de app.exe, sem
   quadro do app. A fazer: qual função do psmkdc recusa a licença (caminho ux0:psm/<id>/RO/License/<nome da
   scePsmDrmGetRifName> e o que ela confere).
+  Feito (fix/psmlic, 02/12/2026): o psmkdc pede scePsmDrmGetRifName(conta do chamador, que tem de ser a da ativação),
+  lê 0x400 bytes de `<RO>/License/<nome>` e, sem o arquivo, devolve 0x808F040D, que vira o recover_psm_license. O
+  nome do SceNpDrm 3.74 é o nome AES (flag 0, conta), igual ao nosso HLE; não existe nome especial para FAKE.rif. Quem
+  põe a licença lá no console é o NoPsmDrm: o hook dele em ksceKernelCreateProcess (tipo 0x1000000, caminho com
+  "PCSI00011" ou "runtime") monta ux0:psm/<1º argumento>/RO/License, lê /CONFIG/NP/account_id, pede
+  ksceNpDrmGetRifName(conta) e copia FAKE.rif para esse nome a cada abertura. O emulador passava o ID do runtime
+  (PCSI00011) como 1º argumento, e o plugin procurava a licença na pasta errada; agora a criação do processo de um
+  título PSM leva o ID do título PSM, como o appmgr faz para a bolha (teste
+  `KernelPluginBootOrderTests.APsmTitlesProcessIsCreatedWithThePsmTitlesId`). O log/F8 tem uma linha por
+  scePsmDrmGetRifName com quem chamou, a conta, o nome e o caminho que o runtime abre (presente ou MISSING, com os
+  arquivos que há na pasta). Com a correção o plugin passa a ler a pasta do título, mas os dois apps ainda param no
+  recover_psm_license: a unidade emulada não tem conta (/CONFIG/NP/account_id ausente = 0), e com conta 0
+  ksceNpDrmGetRifName devolve 0x8087000C no 3.74, então o plugin não tem nome para a cópia e o runtime abre
+  `79ca736d94b8c1765938daee39ce80ba.rif` (nome AES da conta 0), que não existe. Um Vita sem conta PSN com NoPsmDrm
+  recusaria do mesmo jeito. A fazer: confirmar pelo log do plugin (ksceIoDopen/ksceNpDrmGetRifName no hook) e, com
+  uma conta na unidade (o mesmo cenário de um Vita que já entrou na PSN), conferir que a cópia acontece e o app
+  chega a scePsmDrmGetRifKey/app.exe.
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e

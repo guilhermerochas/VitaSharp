@@ -58,7 +58,33 @@ public sealed partial class SystemServicesVsh
         }
 
         GuestMemory.Fill(name, 0, 0x30);
-        return WriteRifName(name, 0, (ulong)accountHigh << 32 | accountLow);
+        ulong accountId = (ulong)accountHigh << 32 | accountLow;
+        int result = WriteRifName(name, 0, accountId);
+        string fileName = GuestMemory.ReadCString(name, 0x30);
+        Log.Info($"scePsmDrmGetRifName from {PsmDrmCaller()}: 0x{result:X8}; account 0x{accountId:X16}, name \"{fileName}\"; "
+            + PsmLicenseFileState(fileName));
+        return result;
+    }
+
+    /// <summary>For the PSM DRM log (and the F8 capture): which license file the runtime opens next (its title's
+    /// RO/License/&lt;name&gt;; psmkdc then reads 0x400 bytes, and a missing file is its 0x808F040D, the
+    /// settings_dlg:recover_psm_license prompt) and whether it is there, with the files that are.</summary>
+    string PsmLicenseFileState(string fileName)
+    {
+        string? titleId = Emu.Hle.Modules.OfType<AppMgr>().FirstOrDefault()?.PsmTitleId ?? Emu.PsmLaunchTitleId;
+        if (titleId == null)
+        {
+            return "no PSM title launched";
+        }
+
+        string guest = Io.FirmwareLayout.PsmTitles.Guest(titleId, Io.FirmwareLayout.PsmReadOnly, Io.FirmwareLayout.PsmLicense, fileName);
+        string folder = Io.FirmwareLayout.PsmTitles.Host(Emu.Options.FsRoot, titleId, Io.FirmwareLayout.PsmReadOnly, Io.FirmwareLayout.PsmLicense);
+        string[] present = Directory.Exists(folder) ? Directory.GetFiles(folder).Select(Path.GetFileName).OfType<string>().ToArray() : [];
+        bool found = fileName.Length > 0 && File.Exists(Path.Combine(folder, fileName));
+        string listing = present.Length > 0 ? string.Join(", ", present) : "none";
+        return found
+            ? $"the runtime opens {guest}: present"
+            : $"the runtime opens {guest}: MISSING (license not accepted: 0x808F040D, recover_psm_license; files there: {listing})";
     }
 
     /// <summary>(char name[0x30], const ScePsmDrmLicense *license): the name a PSM license is installed under. The
