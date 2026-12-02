@@ -14,7 +14,7 @@ namespace VitaSharp.Core.Hle.Modules;
 ///  - GetStreamInfo(h, index, info[0x158]): +0 type (0 video, 1 audio), +4 codec (video 1 = AVC; audio 2 = AAC),
 ///    video +8 width, +0xC height, +0x30 duration; audio +0x38 sample rate, +0x4C channels; +0x50 language[4]
 ///  - GetNextUnit(h, unit[0x38]): +0 data, +8 size, +0x10 pts, +0x18 dts, +0x28 sync, +0x2C stream, +0x30 type
-/// Timestamps are 90 kHz ticks; PTSToTime/TimeToPTS convert to microseconds.
+/// Timestamps are 90 kHz ticks; TimeToPTS takes 1/10000 s, PTSToTime returns whole seconds (pts / 90000).
 /// </summary>
 public sealed partial class Mp4 : HleModule
 {
@@ -298,8 +298,25 @@ public sealed partial class Mp4 : HleModule
         return 0;
     }
 
-    [Hle] ulong sceMp4PTSToTime(ulong pts) => pts * 100 / 9;   // 90 kHz -> µs
-    [Hle] ulong sceMp4TimeToPTS(ulong time) => time * 9 / 100;
+    /// <summary>
+    /// libscemp4 3.74 (0x810003b0, NID A7C09746): an unsigned 64-bit pts / 90000, nothing else (the result is whole
+    /// seconds, not the 1/10000 s of TimeToPTS; the firmware's own asymmetry, kept as is).
+    /// </summary>
+    [Hle]
+    ulong sceMp4PTSToTime(ulong pts)
+    {
+        return pts / 90000;
+    }
+
+    /// <summary>
+    /// libscemp4 3.74 (0x810003c2, NID 6B69F900): time in 1/10000 s (the unit of StartFileStreaming's duration) to
+    /// 90 kHz ticks, time * 90000 (64-bit, wrapping) / 10000 unsigned.
+    /// </summary>
+    [Hle]
+    ulong sceMp4TimeToPTS(ulong time)
+    {
+        return unchecked(time * 90000) / 10000;
+    }
 
     [Hle("sceMp4GetNextUnit")]
     [Hle("sceMp4GetNextUnit2Ref")]

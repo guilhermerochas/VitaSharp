@@ -555,4 +555,32 @@ public sealed class Mp4CallbackReadTests(GuestMemoryFixture fixture)
             }
         }
     }
+
+    /// <summary>
+    /// The time conversions as libscemp4 3.74 computes them (0x810003b0 and 0x810003c2): TimeToPTS takes 1/10000 s
+    /// (the unit of StartFileStreaming's duration), time * 90000 / 10000 with a wrapping 64-bit product; PTSToTime is
+    /// pts / 90000, whole seconds. The old HLE used microseconds both ways (7 s came out as 630 ticks, not 630000).
+    /// </summary>
+    [Fact]
+    public void TimeConversionsUseTheLibraryUnits()
+    {
+        var module = new Mp4();
+        const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        ulong Convert(string name, ulong value)
+        {
+            return (ulong)typeof(Mp4).GetMethod(name, Flags)!.Invoke(module, [value])!;
+        }
+
+        ulong TimeToPts(ulong time) => Convert("sceMp4TimeToPTS", time);
+        ulong PtsToTime(ulong pts) => Convert("sceMp4PTSToTime", pts);
+
+        Assert.Equal(630000UL, TimeToPts(70000));
+        Assert.Equal(9UL, TimeToPts(1));
+        Assert.Equal(0UL, TimeToPts(0));
+        Assert.Equal(unchecked(ulong.MaxValue * 90000UL) / 10000UL, TimeToPts(ulong.MaxValue));
+        Assert.Equal(7UL, PtsToTime(630000));
+        Assert.Equal(0UL, PtsToTime(89999));
+        Assert.Equal(1UL, PtsToTime(90000));
+        Assert.Equal(ulong.MaxValue / 90000UL, PtsToTime(ulong.MaxValue));
+    }
 }
