@@ -124,7 +124,7 @@ public sealed class PsmDrmKernelTests : IDisposable
         Assert.Equal(0x55, UserCallOnGuest("PsmDrmGetRifKey", license, keys, 0u, times, 0u));
         // the other export is not hooked: the firmware's answer (this synthetic module has no license key)
         uint content = _harness.Alloc(0x30);
-        Assert.Equal(Unsupported, UserCallOnGuest("PsmDrmGetRifInfo", license, content, 0u, 0u, 0u));
+        Assert.Equal(Unsupported, UserCallOnGuest("PsmDrmGetRifInfo", license, content, 0u, times));
     }
 
     [Fact]
@@ -148,7 +148,7 @@ public sealed class PsmDrmKernelTests : IDisposable
     }
 
     /// <summary>The syscalls pass all five arguments to the export (the fifth on the stack): a hook that answers its
-    /// fifth argument sees the expiration time pointer of both calls.</summary>
+    /// fifth argument sees the expiration time pointer of both calls (scePsmDrmGetRifInfo's from its times block).</summary>
     [Fact]
     public void The_fifth_argument_reaches_the_hooked_export()
     {
@@ -159,12 +159,24 @@ public sealed class PsmDrmKernelTests : IDisposable
         (uint license, uint keys, uint times) = SignedLicense();
         uint expiration = _harness.Alloc(8);
         Assert.Equal((int)expiration, UserCallOnGuest("PsmDrmGetRifKey", license, keys, 0u, times, expiration));
-        Assert.Equal((int)expiration, UserCallOnGuest("PsmDrmGetRifInfo", license, 0u, 0u, times, expiration));
+        Assert.Equal((int)expiration, UserCallOnGuest("PsmDrmGetRifInfo", license, 0u, 0u, TimesBlock(0, expiration)));
     }
 
-    /// <summary>scePsmDrmGetActInfo passes its five outputs to the export as SceNpDrm 3.74's syscall does (the fifth
-    /// on the caller's stack): a license plugin's hook that fills the fifth (the activation's expiration time) writes
-    /// into the caller's buffer, and the call answers what the hook answers.</summary>
+    /// <summary>The block a scePsmDrmGetActInfo/scePsmDrmGetRifInfo caller passes as its fourth argument: the start
+    /// and expiration time pointers, then two unused words (0xCC, as a caller's stack leaves them).</summary>
+    private uint TimesBlock(uint start, uint expiration)
+    {
+        uint block = _harness.Alloc(0x10);
+        GuestMemory.Fill(block, 0xCC, 0x10);
+        GuestMemory.W32(block, start);
+        GuestMemory.W32(block + 4, expiration);
+        return block;
+    }
+
+    /// <summary>scePsmDrmGetActInfo has four arguments (SceNpDrm 3.74's syscall): the fourth points to the start and
+    /// expiration time pointers, which reach the export as its fourth and fifth (on the stack): a license plugin's
+    /// hook that fills the fifth (the activation's expiration time) writes into the caller's expiration buffer, and
+    /// the call answers what the hook answers.</summary>
     [Fact]
     public void GetActInfo_passes_the_fifth_output_to_the_hooked_export()
     {
@@ -172,8 +184,60 @@ public sealed class PsmDrmKernelTests : IDisposable
         uint hook = LoadHookPlugin(b => b.Arm(LdrR0SpThenBxLr, 0xE3A01077, 0xE5801000, 0xE3A00000, BxLr));
         WriteJump(_harness.Emu.FirmwareKernel.EntryOf(PsmDrmForDriver, GetActInfo), hook);
         uint expiration = _harness.Word(0xFFFFFFFF);
-        Assert.Equal(0, UserCallOnGuest("PsmDrmGetActInfo", 0u, 0u, 0u, 0u, expiration));
+        Assert.Equal(0, UserCallOnGuest("PsmDrmGetActInfo", 0u, 0u, 0u, TimesBlock(0, expiration)));
         Assert.Equal(0x77u, GuestMemory.R32(expiration));
+    }
+
+    /// <summary>
+    /// The PSM runtime's DRM module (psmkdc) asks the activation with its five outputs packed as the library does
+    /// (start and expiration pointers in a block passed as the fourth argument) and refuses an expiration before the
+    /// secure clock (0x808F0405). A license plugin's hook answers success with start 0 and expiration
+    /// 0x7FFFFFFFFFFFFFFF: those must land in the caller's start and expiration buffers, and the block itself must
+    /// stay as it was. Read as five plain arguments, the block was zeroed as a "start time" and the expiration
+    /// buffer never written (garbage, so the runtime showed 0x808F0405).
+    /// </summary>
+    [Fact]
+    public void GetActInfo_fills_the_callers_time_buffers_through_its_times_block()
+    {
+        // ldr r0, [sp] (the fifth argument: expiration); mvn r1, #0; str r1, [r0]; mvn r1, #0x80000000;
+        // str r1, [r0, #4]; mov r0, #0; bx lr
+        uint hook = LoadHookPlugin(b => b.Arm(LdrR0SpThenBxLr, 0xE3E01000, 0xE5801000, 0xE3E01102, 0xE5801004,
+            0xE3A00000, BxLr));
+        WriteJump(_harness.Emu.FirmwareKernel.EntryOf(PsmDrmForDriver, GetActInfo), hook);
+        uint words = _harness.Alloc(8);
+        uint account = _harness.Alloc(8);
+        uint start = _harness.Alloc(8);
+        uint expiration = _harness.Alloc(8);
+        GuestMemory.Fill(words, 0xEE, 8);
+        GuestMemory.Fill(account, 0xEE, 8);
+        GuestMemory.Fill(start, 0xEE, 8);
+        GuestMemory.Fill(expiration, 0xEE, 8);
+        uint block = TimesBlock(start, expiration);
+        Assert.Equal(0, UserCallOnGuest("PsmDrmGetActInfo", words, words + 4, account, block));
+        Assert.Equal(0x7FFFFFFFFFFFFFFFUL, GuestMemory.Read<ulong>(expiration));
+        Assert.Equal(0UL, GuestMemory.Read<ulong>(start));
+        Assert.Equal(0UL, GuestMemory.Read<ulong>(account));
+        Assert.Equal(0UL, GuestMemory.Read<ulong>(words));
+        Assert.Equal(start, GuestMemory.R32(block));
+        Assert.Equal(expiration, GuestMemory.R32(block + 4));
+        Assert.Equal(0xCCCCCCCCCCCCCCCCUL, GuestMemory.Read<ulong>(block + 8));
+    }
+
+    /// <summary>The times block is copied in before anything else: NULL or unreadable is the copy's error, and no
+    /// output is touched; NULL time pointers inside it are skipped.</summary>
+    [Fact]
+    public void GetActInfo_and_GetRifInfo_copy_their_times_block_first()
+    {
+        uint word0 = _harness.Word(0xFFFFFFFF);
+        Assert.Equal(Core.Kernel.KernelSpace.UserCopyFault, UserCallOnGuest("PsmDrmGetActInfo", word0, 0u, 0u, 0u));
+        Assert.Equal(0xFFFFFFFFu, GuestMemory.R32(word0));
+        Assert.Equal(NotActivated, UserCallOnGuest("PsmDrmGetActInfo", word0, 0u, 0u, TimesBlock(0, 0)));
+        Assert.Equal(0u, GuestMemory.R32(word0));
+        (uint license, _, _) = SignedLicense();
+        uint content = _harness.Alloc(0x30);
+        GuestMemory.Fill(content, 0xEE, 0x30);
+        Assert.Equal(Core.Kernel.KernelSpace.UserCopyFault, UserCallOnGuest("PsmDrmGetRifInfo", license, content, 0u, 0u));
+        Assert.Equal(0xEEEEEEEEu, GuestMemory.R32(content));
     }
 
     /// <summary>Without a hook and without activation data: the outputs are NULL-tolerant and come back zeroed (the
@@ -185,11 +249,11 @@ public sealed class PsmDrmKernelTests : IDisposable
         uint word1 = _harness.Word(0xFFFFFFFF);
         uint times = _harness.Alloc(0x18);
         GuestMemory.Fill(times, 0xEE, 0x18);
-        Assert.Equal(NotActivated, UserCallOnGuest("PsmDrmGetActInfo", word0, word1, times, times + 8, times + 16));
+        Assert.Equal(NotActivated, UserCallOnGuest("PsmDrmGetActInfo", word0, word1, times, TimesBlock(times + 8, times + 16)));
         Assert.Equal(0u, GuestMemory.R32(word0));
         Assert.Equal(0u, GuestMemory.R32(word1));
         Assert.Equal(new byte[0x18], GuestMemory.ReadSpan(times, 0x18).ToArray());
-        Assert.Equal(NotActivated, UserCallOnGuest("PsmDrmGetActInfo", 0u, 0u, 0u, 0u, 0u));
+        Assert.Equal(NotActivated, UserCallOnGuest("PsmDrmGetActInfo", 0u, 0u, 0u, TimesBlock(0, 0)));
     }
 
     /// <summary>The runtime's PSSE reader (pss_crypto_open) takes its content key from scePsmDrmGetRifKey, as on the

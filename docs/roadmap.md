@@ -2237,6 +2237,21 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   scePsmDrmGetRifKey/RifInfo e de abrir app.exe; nenhum quadro do app (só o do diálogo do runtime). A fazer: achar o
   que o runtime confere depois de scePsmDrmGetActInfo (os campos que o hook deixa zerados: palavras 0/1, conta,
   início) e o que gera 0x808F0405.
+  Feito (fix/psmkdc, 02/12/2026): o 0x808F0405 é do psmkdc (vs0:sys/external/psmkdc.suprx, SceDrmPsmKdc
+  0xF562D06D/0xC16EDCD9/0xD342757C): "ativação vencida", fim da validade da ativação antes do relógio seguro.
+  Causa: scePsmDrmGetActInfo e scePsmDrmGetRifInfo têm QUATRO argumentos no syscall do SceNpDrm 3.74; o 4º aponta
+  para um bloco de 16 bytes com os ponteiros de início e fim da validade (a biblioteca empacota o 4º e o 5º ali; o
+  syscall copia o bloco antes de tudo e chama o kernel com cinco). O HLE lia cinco argumentos: zerava o bloco como
+  "início", o hook escrevia 0x7FFFFFFFFFFFFFFF no buffer de início e o fim ficava com lixo da pilha. Agora os dois
+  seguem o syscall (bloco copiado primeiro: NULL/ilegível = erro da cópia; saídas zeradas e copiadas de volta), e o
+  log/F8 tem uma linha por chamada com quem chamou (módulo+offset), resposta, conta, início, fim e o relógio seguro.
+  As 10 importações "sem quem exporte" do eboot não eram a causa: são do psmkdc e do libpsm, que carregam depois e
+  religam os stubs.
+  Com isso os dois apps passam as três checagens de ativação do psmkdc (sem 0x808F0405, sem MsgDialog) e param em
+  seguida: depois de 2x scePsmDrmGetRifName o runtime chama sceAppMgrLaunchAppByUri2("settings_dlg:recover_psm_license")
+  (licença não aceita) e fica em sceKernelDelayThread; ainda antes de scePsmDrmGetRifKey/RifInfo e de app.exe, sem
+  quadro do app. A fazer: qual função do psmkdc recusa a licença (caminho ux0:psm/<id>/RO/License/<nome da
+  scePsmDrmGetRifName> e o que ela confere).
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e
