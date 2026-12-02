@@ -120,6 +120,18 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
         }
     }
 
+    /// <summary>Why the card PDF gave no card (shown in the panel), or null.</summary>
+    public string? CardNotice
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _scene.PdfNotice;
+            }
+        }
+    }
+
     /// <summary>The webcam background is chosen but no webcam picture arrives (none, or not started yet): it is grey.</summary>
     public bool WebcamMissing
     {

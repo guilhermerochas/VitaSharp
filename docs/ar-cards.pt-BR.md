@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=136bc41a1a9ca4f7b8fbf834e78531e902d227cc440b99ede9899fbd935dfdee -->
+<!-- pair: ar-cards.md sha256=ac5f6252e631adae6ab8bcbb67c4e136e9ed0a073523d0b86cc8658301cf4e39 -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -40,7 +40,12 @@ uma foto ou uma imagem exportada das cartas que você imprimiu). Coloque-as na p
 A pasta é criada (vazia) quando você liga a opção; **Configurações > Emulação > Pasta das cartas VR > Abrir pasta das
 cartas** a abre. Carta sem imagem mostra um marcador genérico (`01` ... `06`, uma moldura preta com o número), que só
 existe para testes: os jogos não o reconhecem. Recorte cada imagem na face da carta, em pé (a borda de cima da carta no
-alto da imagem). PDF ainda não é lido: exporte cada carta como imagem.
+alto da imagem).
+
+Você também pode pôr na pasta o PDF das cartas que imprimiu (por exemplo `cartas.pdf`): o VitaSharp usa as imagens JPEG
+de dentro dele, na ordem em que estão no arquivo, como as cartas 1, 2, ... 6; uma imagem solta (`1.png`...) vale mais que
+o PDF para a carta dela. PDF com as cartas desenhadas em vetor, ou com imagens que não são JPEG (Flate, JPEG 2000), não
+dá carta nenhuma: o painel e o log avisam, e aí você salva cada carta como imagem.
 
 ## Mover o Vita virtual
 

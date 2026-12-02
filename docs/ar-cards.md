@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=52155f95dfd62ca1e7ce12cffd2d3fbb56b258f12c3b3b1eae865ecc54cad220 -->
+<!-- pair: ar-cards.pt-BR.md sha256=a76aa4ed76529f2b789790e222f2da0d35ff87257edf57ca472f87259560c89c -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -40,7 +40,12 @@ a photo or an image you exported from the cards you printed). Put them in the **
 The folder is created (empty) when you turn the option on; **Settings > Emulation > VR card folder > Open card folder**
 opens it. A card without a picture shows a generic marker (`01` ... `06`, a black frame with the number), which is
 only there for tests: games do not recognise it. Crop each picture to the card's face, upright (the card's top edge at
-the top of the picture). PDFs are not read yet: export each card as an image.
+the top of the picture).
+
+You can also put the PDF of the cards you printed in the folder (for example `cards.pdf`): VitaSharp takes the
+JPEG images inside it, in the order they are in the file, as the cards 1, 2, ... 6; a loose picture (`1.png`...) wins
+over the PDF for its card. A PDF whose cards are drawn as vectors, or whose images are not JPEG (Flate, JPEG 2000), gives
+no card: the panel and the log say so, and then you save each card as an image.
 
 ## Moving the virtual Vita
 
