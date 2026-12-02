@@ -208,10 +208,18 @@ public static class Scheduler
                     t.WorkMark.InCoreLine = true; // every core it may run on taken: it would wait on the console too
                     AcquireBlocked++;
                     PreemptForWaiters(pool, cores);
+                    // who runs on the cores this thread may take as it gets in line, with the preemptions just asked
+                    // (F8 core-waits); noted again at each safety poll of a long wait
+                    t.NoteInLineHolders(pool.Owners, cores, AllowedCores(t.Affinity, cores));
                 }
                 else if (woken)
                 {
                     AcquireRewaits++; // woken without a core (a stale wake-up): back to sleep
+                }
+                else
+                {
+                    // a safety poll of a long wait: who runs on the cores this thread may take (F8 core-waits)
+                    t.NoteInLineHolders(pool.Owners, cores, AllowedCores(t.Affinity, cores));
                 }
             }
 
