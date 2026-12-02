@@ -4627,6 +4627,16 @@ adiante.
     (headless, nav: wait 260, direita, X, wait 90, X): o MGS2 passa do logo e o filme de abertura toca (890 unidades
     de vídeo no quadro 1405, 0 seeks, streaming 3 blocos à frente). Testar: MGS2 pelo menu da coleção → Start Game: o
     filme "KONAMI ... PRESENTS / A HIDEO KOJIMA GAME" toca e o jogo segue.
+    Verificado em 02/12/2026 (fix/mp4unit 6f1e4902): sem `seekable = 0` (o callback de seek recusa o pulo, o
+    contexto da AVIO não muda de modo; o `StreamIo.Dispose` não solta a entrada na reabertura). Testes: o do
+    cabeçalho e o novo `Mp4CallbackReadTests.TimeConversionsUseTheLibraryUnits` falham sem as correções e passam;
+    Mp4*/AvPlayer*/HangCause*/SpooledMovie* 50x sob carga, 0 falhas. sceMp4TimeToPTS/PTSToTime corrigidos como o
+    libscemp4 3.74 (0x810003c2: tempo em 1/10000 s, t * 90000 / 10000; 0x810003b0: pts / 90000, segundos inteiros;
+    o HLE usava microssegundos). No jogo (headless): MGS2 passa do logo, o filme toca (885 unidades, 0 seeks, print
+    "A HIDEO KOJIMA GAME"); MGS3 chega ao PRESS START e o filme de abertura toca (sceMp4OpenFile/StartFileStreaming
+    = 0, 756 unidades, 0 seeks). Falta: confirmar que X pula a 1ª cutscene do MGS3 (no único boot que chegou ao
+    filme, um X durante "KONAMI presents" e 300 quadros depois o filme seguia; os boots seguintes perderam o Start
+    no título por tempo da navegação).
   Entrega movida para "Corrigido, falta o usuário testar" (vidro do MGS3, mgs3g, 22/11/2026); o resto segue aberto aqui.
 - (29/11/2026, falta testar) [P3][M] Localização do próprio PC como fonte "system" (feat/gps-host1):
   `--location=system` (ou "system" no campo Localização) passa a responder ao SceLibLocation com o serviço de
