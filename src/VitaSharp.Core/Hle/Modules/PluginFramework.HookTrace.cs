@@ -11,7 +11,10 @@ namespace VitaSharp.Core.Hle.Modules;
 /// A traced call's stub (<see cref="OnEvent"/>) keeps the caller's lr in the stub's own saved-lr word of that call and
 /// gives the hook the stub's return word instead (an SVC into <see cref="OnReturn"/>, which puts the saved lr back), so
 /// the guest's registers and stack stay as they were and a call in flight survives a save state. After the traced
-/// calls a hook costs only its counters.
+/// calls a hook costs only its counters. While a traced call runs in the hook itself (not in the original it continued
+/// to), the HLE calls its thread makes are recorded (<see cref="IHleCallRecorder"/>): the kernel calls a hook makes
+/// (ksceIoOpen/Dopen, ksceNpDrmGetRifName...) appear in the call's line, with their key arguments and results, and in
+/// the hook's summary.
 /// </summary>
 internal sealed partial class PluginHookStats
 {
@@ -24,10 +27,18 @@ internal sealed partial class PluginHookStats
         public int Changed;
         public int Wrote;
         public readonly Dictionary<uint, int> Returns = new();
+        /// <summary>The HLE calls the traced calls made inside the hook, by function: how many and the last result.</summary>
+        public readonly Dictionary<string, (int Count, uint Last)> HookCalls = new(StringComparer.Ordinal);
     }
 
+    /// <summary>The calls recorded per traced call (the rest are only counted).</summary>
+    internal const int RecordedCallsPerTrace = 24;
+
+    /// <summary>The longest string an argument pointer is shown as.</summary>
+    const int ShownStringBytes = 96;
+
     /// <summary>One traced call in flight: the hook's (or, <see cref="Original"/>, its continuation to the original's).</summary>
-    sealed class Frame
+    sealed class Frame : IHleCallRecorder
     {
         public required Entry Entry;
         public required uint Data;
@@ -44,6 +55,121 @@ internal sealed partial class PluginHookStats
         public bool HasInner;
         public uint Inner;
         public Frame? Parent;
+        /// <summary>The recorder of the thread before this call began (an outer traced hook call), put back at its end.</summary>
+        public IHleCallRecorder? Outer;
+        /// <summary>The recorded calls the hook made, one phrase each, and the ones past <see cref="RecordedCallsPerTrace"/>.</summary>
+        public readonly List<string> Calls = new();
+        public int CallsNotShown;
+        readonly List<Pending> _pending = new();
+
+        /// <summary>A recorded call in flight: its function, arguments and the strings they pointed to.</summary>
+        sealed class Pending
+        {
+            public required HleFunction Function;
+            public readonly uint[] Arguments = new uint[4];
+            public readonly string?[] Strings = new string?[4];
+        }
+
+        public int Enter(HleFunction function, uint r0, uint r1, uint r2, uint r3)
+        {
+            // the emulator's own stubs (this trace's events and returns) and the original's work are not the hook's calls
+            if (function.Library == "host" || (ToOriginal && !HasInner))
+            {
+                return -1;
+            }
+
+            var pending = new Pending { Function = function };
+            pending.Arguments[0] = r0;
+            pending.Arguments[1] = r1;
+            pending.Arguments[2] = r2;
+            pending.Arguments[3] = r3;
+            for (int i = 0; i < 4; i++)
+            {
+                pending.Strings[i] = StringAt(pending.Arguments[i]);
+            }
+
+            _pending.Add(pending);
+            return _pending.Count - 1;
+        }
+
+        public void Returned(int token, uint result)
+        {
+            if (token >= _pending.Count)
+            {
+                return;
+            }
+
+            Pending pending = _pending[token];
+            _pending.RemoveRange(token, _pending.Count - token);
+            lock (Entry.Trace)
+            {
+                Entry.Trace.HookCalls[pending.Function.Name] = (Entry.Trace.HookCalls.GetValueOrDefault(pending.Function.Name).Count + 1, result);
+            }
+
+            if (Calls.Count >= RecordedCallsPerTrace)
+            {
+                CallsNotShown++;
+                return;
+            }
+
+            var call = new StringBuilder();
+            call.Append(pending.Function.Name).Append('(');
+            for (int i = 0; i < 4; i++)
+            {
+                call.Append(i > 0 ? ", " : "").Append($"0x{pending.Arguments[i]:X}");
+                if (pending.Strings[i] is { } text)
+                {
+                    call.Append($" \"{text}\"");
+                }
+            }
+
+            call.Append($") = 0x{result:X8}");
+            for (int i = 0; i < 4; i++)
+            {
+                // an output string the call wrote (a name or a path asked for)
+                string? after = StringAt(pending.Arguments[i]);
+                if (after != null && after != pending.Strings[i])
+                {
+                    call.Append($", r{i} now \"{after}\"");
+                }
+            }
+
+            Calls.Add(call.ToString());
+        }
+    }
+
+    /// <summary>The printable ASCII string (2 or more characters, NUL-terminated) <paramref name="address"/> points to, or
+    /// null: how a path or a name argument is shown.</summary>
+    internal static string? StringAt(uint address)
+    {
+        if (address < 0x1000 || !KernelSpace.IsMappedRange(address, 1))
+        {
+            return null;
+        }
+
+        var text = new StringBuilder();
+        for (uint i = 0; i < ShownStringBytes; i++)
+        {
+            if (!KernelSpace.IsMappedRange(address + i, 1))
+            {
+                return null;
+            }
+
+            byte value = GuestMemory.ReadSpan(address + i, 1)[0];
+            if (value == 0)
+            {
+                return text.Length >= 2 ? text.ToString() : null;
+            }
+
+            if (value < 0x20 || value > 0x7E)
+            {
+                return null;
+            }
+
+            text.Append((char)value);
+        }
+
+        return text.Append("...").ToString();
     }
 
     /// <summary>The bytes an argument pointer's memory is compared over (before the call and at its return).</summary>
@@ -108,6 +234,9 @@ internal sealed partial class PluginHookStats
             entry.Trace.Started++;
             _frames.Add(frame);
         }
+
+        frame.Outer = thread.HleCallRecorder;
+        thread.HleCallRecorder = frame;
     }
 
     /// <summary>A traced call continues to the original (continuation number <paramref name="continuation"/>): the
@@ -207,6 +336,11 @@ internal sealed partial class PluginHookStats
                 return;
             }
 
+            if (!frame.Original && frame.Thread.HleCallRecorder == frame)
+            {
+                frame.Thread.HleCallRecorder = frame.Outer;
+            }
+
             if (frame.Original)
             {
                 if (frame.Parent != null)
@@ -269,6 +403,15 @@ internal sealed partial class PluginHookStats
             line.Append(" (changed)");
         }
 
+        if (frame.Calls.Count > 0)
+        {
+            line.Append("; calls in the hook: ").Append(string.Join("; ", frame.Calls));
+            if (frame.CallsNotShown > 0)
+            {
+                line.Append($"; {frame.CallsNotShown} more");
+            }
+        }
+
         bool wrote = false;
         for (int i = 0; i < 4; i++)
         {
@@ -323,7 +466,16 @@ internal sealed partial class PluginHookStats
             string values = string.Join(", ", totals.Returns.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).Take(5).Select(kv => $"0x{kv.Key:X} x{kv.Value}"));
             int unfinished = totals.Started - totals.Finished;
             string open = unfinished > 0 ? $", {unfinished} did not return yet" : "";
-            return $"first {totals.Started} calls traced: returned {values}, changed {totals.Changed}, answered itself {totals.Answered}, wrote outputs {totals.Wrote}{open}";
+            string made = "";
+            lock (totals)
+            {
+                if (totals.HookCalls.Count > 0)
+                {
+                    made = "; calls made in the hook: " + string.Join(", ", totals.HookCalls.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key} x{kv.Value.Count} (last 0x{kv.Value.Last:X})"));
+                }
+            }
+
+            return $"first {totals.Started} calls traced: returned {values}, changed {totals.Changed}, answered itself {totals.Answered}, wrote outputs {totals.Wrote}{open}{made}";
         }
     }
 }

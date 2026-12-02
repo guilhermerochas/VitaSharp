@@ -42,7 +42,9 @@ saves, which a reinstall keeps); the game stays protected as sold and is opened 
 It also needs the **PSM Runtime Package** (`PCSI00011`, a normal PS Vita `.pkg` with its license). The library lists
 an installed PSM game with the name and icon from the game itself, and the **Vita System** home screen shows its bubble
 once the system has rebuilt its database (at its next start after the install, as on the console). Running PSM games
-is still in progress (see the [roadmap](roadmap.md)); a PSM game installed with an earlier version must be installed
+is still in progress (see the [roadmap](roadmap.md)). As on the console, a PSM game needs a PSN account on the unit (the
+system registry's `/CONFIG/NP/account_id`): the runtime names the game's license by that account, and a license plugin
+(like NoPsmDrm) only works on a unit that has one. A PSM game installed with an earlier version must be installed
 again.
 
 ## Firmware
