@@ -161,4 +161,43 @@ public sealed class WaitGraphTests(GuestMemoryFixture fixture) : IDisposable
             Assert.Contains($"signal by {mainUid} found 1 waiting (count 0)", _h.Emu.Kernel.Objects.Get<Semaphore>(sema)!.DescribeHistory(0), StringComparison.Ordinal);
         });
     }
+
+    /// <summary>
+    /// A thread parked in a kernel service wait on its own wait lock (sceKernelWaitExceptionForMono: a managed runtime's
+    /// exception handler thread waits there for the whole run) waits for no other thread: it is not "the end of" itself
+    /// and never a cycle, in the wait graph or in the hang verdict. A thread that joins it still waits for its end. Both
+    /// PlayStation Mobile titles had their 'PssExceptionHandlerThread' reported as a deadlock with itself.
+    /// </summary>
+    [Fact]
+    public void AServiceWaitOnTheThreadsOwnLockIsNotACycleWithItself()
+    {
+        _h.OnGuest(_ =>
+        {
+            VmThreads vm = _h.Module<VmThreads>();
+            GuestRun handler = _h.Start(_ => Call(vm, "sceKernelWaitExceptionForMono"), "wg-exception-handler");
+            Until(() => handler.Thread.Status == ThreadStatus.Waiting && ReferenceEquals(handler.Thread.CurrentWaitSync, handler.Thread.WaitLock), "the exception wait");
+
+            List<string> graph = Graph();
+            Assert.Contains($"wait {N(handler)} -> exception (forever) (a service wait, no other thread)", graph);
+            Assert.DoesNotContain(graph, line => line.Contains("DEADLOCK", StringComparison.Ordinal));
+            List<string> verdict = HangCause.Analyze([handler.Thread]);
+            Assert.DoesNotContain(verdict, line => line.Contains("DEADLOCK", StringComparison.Ordinal) || line.Contains("impasse", StringComparison.Ordinal));
+            Assert.StartsWith("every guest thread waits with no timeout (1)", verdict[0], StringComparison.Ordinal);
+            Assert.Contains(verdict, line => line.StartsWith("exception (forever) (a service wait, no other thread): waited by ", StringComparison.Ordinal));
+
+            // a thread that waits for the handler's end shares its wait lock: that wait still depends on the handler
+            GuestRun joiner = _h.Start(_ => Call(Tm, "sceKernelWaitThreadEnd", handler.Thread.Uid, new Ptr<int>(0), new Ptr<uint>(0)), "wg-handler-joiner");
+            Until(() => joiner.Thread.Status == ThreadStatus.Waiting && ReferenceEquals(joiner.Thread.CurrentWaitSync, handler.Thread.WaitLock), "the thread-end wait");
+            graph = Graph();
+            Assert.Contains($"wait {N(joiner)} -> end of {N(handler)} (Waiting) -> exception (forever) (a service wait, no other thread)", graph);
+            Assert.Contains($"wait {N(handler)} -> exception (forever) (a service wait, no other thread)", graph);
+            Assert.DoesNotContain(graph, line => line.Contains("DEADLOCK", StringComparison.Ordinal));
+            verdict = HangCause.Analyze([handler.Thread, joiner.Thread]);
+            Assert.DoesNotContain(verdict, line => line.Contains("DEADLOCK", StringComparison.Ordinal) || line.Contains("impasse", StringComparison.Ordinal));
+
+            handler.Thread.RequestStop();
+            _h.Join(handler);
+            _h.Join(joiner);
+        });
+    }
 }

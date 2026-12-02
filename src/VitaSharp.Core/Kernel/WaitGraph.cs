@@ -64,7 +64,7 @@ public static class WaitGraph
                 break;
             }
 
-            (string what, GuestThread? holder) = Hop(sync, threads);
+            (string what, GuestThread? holder) = Hop(sync, threads, current);
             sb.Append(" -> ").Append(what);
             if (holder == null)
             {
@@ -84,8 +84,10 @@ public static class WaitGraph
         return sb.ToString();
     }
 
-    /// <summary>The waited object and the thread the wait depends on (null: none known).</summary>
-    internal static (string What, GuestThread? Holder) Hop(object sync, IReadOnlyList<GuestThread> threads)
+    /// <summary>The waited object and the thread the wait depends on (null: none known). A thread that waits on its own
+    /// wait lock (<paramref name="waiter"/>) waits for a kernel service (sceKernelWaitException, a sleep, a delay), not
+    /// for its own end: no thread can end it, so the wait depends on none and never forms a cycle with itself.</summary>
+    internal static (string What, GuestThread? Holder) Hop(object sync, IReadOnlyList<GuestThread> threads, GuestThread? waiter = null)
     {
         switch (sync)
         {
@@ -109,6 +111,12 @@ public static class WaitGraph
         {
             if (ReferenceEquals(thread.WaitLock, sync))
             {
+                if (ReferenceEquals(thread, waiter))
+                {
+                    string service = waiter.WaitingOn.Length > 0 ? waiter.WaitingOn : "its own wake-up";
+                    return ($"{service} (a service wait, no other thread)", null);
+                }
+
                 return ("end of", thread);
             }
         }

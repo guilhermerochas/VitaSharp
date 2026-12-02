@@ -2310,7 +2310,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   jogo corrigido), conferido nos dois builds (sem e com esta correção, 60 s sem entrada): o GravityNinja chega à tela
   de título (START) e fica nela a ~59 quadros/s, primeiro quadro 20 s depois do início do jogo; o psmtetris continua
   parando no título NULL (o app.xml dele segue sem `<name>`; sem a correção o aborto 0x103 não deixava linha no log).
-  Falta (teste do usuário): tocar em START no GravityNinja e seguir até o gameplay.
+  Feito (fix/psmplay, 02/12/2026): com o psmtetris reassinado (app.xml com `<name>`), ele carrega app.exe e chega ao
+  gameplay sem entrada (peças caindo e empilhando, ~60 quadros/s, primeiro quadro 15,7 s depois do início). No
+  GravityNinja o START leva da tela de título a "PICK A WORLD" (~60 quadros/s); X e toques de roteiro (`--input tap@...` no
+  mundo 0, sceTouchPeek lido ~1.500 vezes/s) não escolhem o mundo: a fazer, conferir o toque no simulador oficial e
+  a fase de toque (down/up) que o Sce.PlayStation.Core.Input recebe do sceTouchPeek. Diagnóstico do F8/watchdog: a thread 'PssExceptionHandlerThread' parada em sceKernelWaitExceptionForMono
+  (espera de serviço do threadmgr sobre a própria trava) aparecia como `end of` ela mesma `(DEADLOCK: cycle)`; agora o
+  grafo de espera e o veredito (HangCause) tratam a espera de uma thread na própria trava como espera de serviço, sem
+  thread dona e sem ciclo, e quem espera o fim dela continua apontando para ela. Teste
+  `WaitGraphTests.AServiceWaitOnTheThreadsOwnLockIsNotACycleWithItself` (falha sem a correção).
+  Falta (teste do usuário): no GravityNinja, tocar num mundo e numa fase e jogar.
   Divergência anotada, não corrigida (ThreadMgr, área do fix/schedcore): sceKernelCreateSema com contagem inválida
   devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do 3.74 devolve 0x8002000F (ILLEGAL_COUNT), e atributo fora de
   0xA080 (0x8000 só com permissão) 0x8002000E e opt->size > 4 0x8002000B; os testes de ThreadMgr/KernelSyscallForms
