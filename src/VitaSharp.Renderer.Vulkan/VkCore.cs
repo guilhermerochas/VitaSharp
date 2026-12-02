@@ -1722,8 +1722,15 @@ public sealed unsafe class ImageMemoryPool : IDisposable
         public ulong Size;
         public uint Type;
         public ulong Used;
-        public readonly SortedList<ulong, ulong> Free = new(); // offset -> size
+        /// <summary>Offset -> size. Made with room for <see cref="FreeRangesReserved"/> ranges: it started empty and
+        /// doubled as images left holes, and a frame's retirement frees its released images here, so a loaded machine
+        /// (frames retiring later, more released images in flight) reached a new high-water mark in the middle of a run:
+        /// 176 or 272 bytes on the GPU worker inside a draw.</summary>
+        public readonly SortedList<ulong, ulong> Free = new(FreeRangesReserved);
     }
+
+    /// <summary>Free ranges a page holds without growing its free list (a hole per image released between live ones).</summary>
+    internal const int FreeRangesReserved = 256;
 
     private readonly List<Page> _pages = new();
     private long _pagesFreed;
