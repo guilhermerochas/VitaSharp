@@ -97,6 +97,8 @@ public static class WaitGraph
                     ? ($"{kind} '{mutex.Name}' (free)", null)
                     : ($"{kind} '{mutex.Name}' held by", owner);
             }
+            case CondVar { WorkArea: not 0 } cond:
+                return ($"{cond.WaitDescription}{cond.DescribeLwState()}{Signalled(cond)}", null);
             case Semaphore semaphore:
                 return ($"sema '{semaphore.Name}' 0x{semaphore.Uid:X} count {semaphore.Count}{Signalled(semaphore)}", null);
             case KernelObject kernelObject:

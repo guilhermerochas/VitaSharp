@@ -2336,6 +2336,31 @@ public sealed partial class CondVar : KernelObject, ICallbackInterruptedWait
         }
     }
 
+    /// <summary>For a hang dump: a lightweight cond's published waiter word (+8, what the guest fast path of a signal
+    /// reads) against the kernel's queue: ", lw word +8 = 1, kernel queue 1"; a difference is named, since a word of 0
+    /// with a queued waiter makes every signal a no-op in guest code (a lost wake). Empty for a cond without a work
+    /// area.</summary>
+    public string DescribeLwState()
+    {
+        if (WorkArea == 0)
+        {
+            return "";
+        }
+
+        lock (this)
+        {
+            uint word = GuestMemory.R32(WorkArea + LwQueuedOffset);
+            int queued = _queue.Count;
+            string text = $", lw word +8 = {word}, kernel queue {queued}";
+            if (word != (uint)queued)
+            {
+                text += " (MISMATCH: the guest fast path of a signal reads the word, a waiter it does not count is never woken)";
+            }
+
+            return text;
+        }
+    }
+
     private void PublishQueued(int n)
     {
         if (WorkArea != 0)

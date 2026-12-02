@@ -181,6 +181,42 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
         });
     }
 
+    /// <summary>A lightweight cond's line shows its published waiter word (+8, what the guest fast path of a signal
+    /// reads) next to the kernel's queue, and names a difference: a word of 0 with a queued waiter turns every signal
+    /// into a no-op in guest code (the FIOS scheduler parked in SceFiosSchedulerWakeup with work queued).</summary>
+    [Fact]
+    public void ALightweightCondsLineShowsItsWaiterWordAgainstTheKernelQueue()
+    {
+        _h.OnGuest(main =>
+        {
+            uint mutexWork = _h.Alloc(32), condWork = _h.Alloc(32);
+            Assert.Equal(0, Call(Tm, "sceKernelCreateLwMutex", mutexWork, "hc-lw-mutex", 0u, 0, 0u));
+            Assert.Equal(0, Call(Tm, "sceKernelCreateLwCond", condWork, "hc-lw-cond", 0u, mutexWork, 0u));
+            GuestRun waiter = _h.Start(_ =>
+            {
+                Assert.Equal(0, Call(Tm, "sceKernelLockLwMutex", mutexWork, 1, new Ptr<uint>(0)));
+                Assert.Equal(0, Call(Tm, "sceKernelWaitLwCond", condWork, new Ptr<uint>(0)));
+                Assert.Equal(0, Call(Tm, "sceKernelUnlockLwMutex", mutexWork, 1));
+            }, "hc-lw-waiter");
+            UntilWaiting<CondVar>(waiter, "the lw cond wait");
+
+            List<string> lines = HangCause.Analyze([waiter.Thread]);
+            string condLine = Assert.Single(lines, l => l.StartsWith("condvar hc-lw-cond", StringComparison.Ordinal));
+            Assert.Contains(", lw word +8 = 1, kernel queue 1, never signalled", condLine, StringComparison.Ordinal);
+
+            GuestMemory.W32(condWork + CondVar.LwQueuedOffset, 0);
+            lines = HangCause.Analyze([waiter.Thread]);
+            condLine = Assert.Single(lines, l => l.StartsWith("condvar hc-lw-cond", StringComparison.Ordinal));
+            Assert.Contains(", lw word +8 = 0, kernel queue 1 (MISMATCH: ", condLine, StringComparison.Ordinal);
+
+            GuestMemory.W32(condWork + CondVar.LwQueuedOffset, 1);
+            Assert.Equal(0, Call(Tm, "sceKernelLockLwMutex", mutexWork, 1, new Ptr<uint>(0)));
+            Assert.Equal(0, Call(Tm, "sceKernelSignalLwCond", condWork));
+            Assert.Equal(0, Call(Tm, "sceKernelUnlockLwMutex", mutexWork, 1));
+            _h.Join(waiter);
+        });
+    }
+
     /// <summary>A thread that waits with a timeout is counted: it wakes by itself, so the line does not say "no
     /// timeout"; with a thread that runs, the verdict is no wait at all but the running thread; a thread in a delay is a
     /// sleeper with a deadline armed, not a busy thread.</summary>

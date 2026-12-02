@@ -4557,6 +4557,13 @@ adiante.
     ou arquivo no log. Uma tentativa só; próximo: `--trace-hle-only=sceIo+sceFios+sceKernelSignalCond` nesse boot para
     ver se a operação chegou ao sceIo e quem deveria acordar o escalonador do FIOS (pode ser o mesmo tipo de corrida
     da trava do MGS3).
+    Reproduzido em 02/12/2026 (headless com `--vulkan`, menu → direita → X → X "Start Game" no quadro ~390;
+    `LoadExec app0:MGS2.self` e trava no quadro 1004): outro retrato. As threads do FIOS NÃO estão paradas com
+    trabalho: o SceFiosIO fez `sceIoPread` de 64 KB até o fim e voltou a esperar no SceFiosSchedulerWakeup (nenhum sinal
+    de suspensão ou de wake perdido). Quem trava é a main: `Running in sceKernelLockLwMutex`, pc 0x811B57AC, since-hle 0,
+    8 milhões de Lock/UnlockLwMutex em ~20 s (um laço de espera ativa do jogo com lock/unlock), enquanto as outras 17
+    threads esperam e a SceGxmDisplayQueue fica "blocked in the host" (pc 0). Próximo: descobrir o que esse laço lê
+    (endereço do lwmutex e a palavra testada, `--watch` no pc 0x811B5798..0x811B57AC) e quem deveria escrevê-la.
   Entrega movida para "Corrigido, falta o usuário testar" (vidro do MGS3, mgs3g, 22/11/2026); o resto segue aberto aqui.
 - (29/11/2026, falta testar) [P3][M] Localização do próprio PC como fonte "system" (feat/gps-host1):
   `--location=system` (ou "system" no campo Localização) passa a responder ao SceLibLocation com o serviço de
