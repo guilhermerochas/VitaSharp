@@ -2365,6 +2365,20 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   tem as falhas de IO por caminho (io_failures.txt); aqui nenhuma chamada falhou, falta ver a exceção gerenciada que o
   jogo engole.
   psmtetris com a entrega de exceções: 60 fps no gameplay (2409 quadros em 60 s, nenhuma exceção entregue).
+  Em andamento (fix/psmcopy, 02/12/2026, WIP; libpsm 2.01 e libmono_bridge 2.01 descompilados só para estudo em
+  `%LOCALAPPDATA%\VitaSharpTools\fw374\decomp\PCSI00011__*.c`): o stat do libpsm (`FUN_810074b6`, o sceIoGetstat de
+  lr libpsm+0x74DF) copia o tamanho (+8) e converte as três datas com sceRtcGetTime64_t (falha = 0; datas zeradas são
+  preenchidas umas pelas outras); marca **diretório** quando `(st_mode & 0xF000) == 0x1000` e **só leitura** quando
+  `(st_mode & 0x180) != 0x180`. Os métodos por montagem (`pssfilesystem.cpp`; raiz em +0x34, bit 2 de +0x30 =
+  montagem gravável: sem ele o arquivo sai marcado só leitura) têm a cópia `FUN_81005080`: stat da origem; diretório
+  -> 0x80010021; arquivo -> `FUN_81007738` (sceIoOpen da origem só leitura, do destino 0x602/0x102 com 0x180, blocos
+  de 0x1000). No jogo esse sceIoOpen nunca acontece: quem desiste vem antes, no caminho do File.Copy entre montagens
+  (Application -> Documents) do mono_bridge/libpsm, ainda não identificado (as pilhas do `--bt` são por varredura e
+  não servem aqui). O nosso stat de `pss0:/top/Application/...` devolve 0x1FF (gravável); no Vita a Application é
+  montagem só leitura. A fazer: achar no libmono_bridge a exportação que o io-layer do Mono chama para CopyFile e o
+  que ela checa antes de abrir; F8: registrar a exceção gerenciada mesmo quando o jogo a captura (tipo + mensagem),
+  ainda não feito (precisa de um ponto genérico no throw do Mono).
+  Feito (fix/psmcopy, caixa 5): a montagem 106 (conteúdo do título PSM, `RO`) passa a ser só leitura no VFS: sceIoGetstat/GetstatByFd/Dread devolvem r-x (0x16D, sem 0x92) e escritas dão EROFS; a 107 (`RW`) segue rwx (`PsmMountStatTests`, falha sem). Tamanho: fica o do arquivo como está no disco; o runtime decifra o PSSE sozinho (libmono_bridge `FUN_81009982`: cabeçalho 0x680, blocos de 0x8000; no jogo o Bgm faz sceIoLseek32(fim) = tamanho cifrado e lê a partir de 0x680), e o ScePfsMgr 3.74 não conhece PSSE. Resultado no GravityNinja: mesmo trace (stats da origem = 0 e r-x, destino 0x80010002, pasta 0, nenhum sceIoOpen/mkdir) e "COULD NOT ACCESS SAVE": o modo não era a causa. Fica para o coordenador decidir se a cópia do save do jogo (código do jogo, não do emulador) vira leitura/gravação de texto.
   Divergência anotada, não corrigida (ThreadMgr, área do fix/schedcore): sceKernelCreateSema com contagem inválida
   devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do 3.74 devolve 0x8002000F (ILLEGAL_COUNT), e atributo fora de
   0xA080 (0x8000 só com permissão) 0x8002000E e opt->size > 4 0x8002000B; os testes de ThreadMgr/KernelSyscallForms

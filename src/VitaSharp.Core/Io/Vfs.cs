@@ -8,6 +8,7 @@ public sealed class Vfs
 {
     private readonly Dictionary<string, string> _mounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _app0Overlays = new();
+    private readonly HashSet<string> _readOnlyMounts = new(StringComparer.OrdinalIgnoreCase);
 
     public string FsRoot { get; }
 
@@ -134,7 +135,34 @@ public sealed class Vfs
     public void Mount(string device, string hostPath)
     {
         _mounts[device.TrimEnd(':')] = hostPath;
+        lock (_readOnlyMounts)
+        {
+            _readOnlyMounts.Remove(device.TrimEnd(':'));
+        }
+
         Directory.CreateDirectory(hostPath);
+    }
+
+    /// <summary>
+    /// The device is a read-only mount, as the kernel mounts it (the read-only content of a PlayStation Mobile title,
+    /// sceAppMgrAppDataMountById(106)): writes fail with EROFS and sceIoGetstat reports no write permission. Mounting
+    /// the device again makes it writable.
+    /// </summary>
+    public void MarkReadOnly(string device)
+    {
+        lock (_readOnlyMounts)
+        {
+            _readOnlyMounts.Add(device.TrimEnd(':'));
+        }
+    }
+
+    /// <summary>The device was marked read-only (<see cref="MarkReadOnly"/>).</summary>
+    public bool IsReadOnlyMount(string device)
+    {
+        lock (_readOnlyMounts)
+        {
+            return _readOnlyMounts.Count != 0 && _readOnlyMounts.Contains(device.TrimEnd(':'));
+        }
     }
 
     /// <summary>Mounts <paramref name="hostPath"/> as it is, without making the folder: app0 of a program booted from a
