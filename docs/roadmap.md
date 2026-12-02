@@ -2305,12 +2305,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `PsmHleTests.AppParamSetStringTakesThePsmTitleAndContentIdAsAppMgrChecksThem` e
   `PsmHleTests.RefusedPsmTitleIsLoggedWithWhatTheAppInfoHas` (falham sem a correção). Para rodar o psmtetris: o
   app.xml precisa de `<name><localized_item locale="en-US" value="..."/></name>` e ser recompilado/assinado.
-  GravityNinja: o Bgm abre `/Application/sounds/Music/levelMusic.mp3` (AppMain.Initialize → AudioManager.AddMusic);
-  o arquivo existe no build sem assinatura, mas o pacote assinado não o tem: o pacote foi assinado de um build
-  incompleto (o log do sign_pss lista 46 arquivos; faltam 72 dos 118 do build: textures/*, sounds/Music,
-  maps/level9.tmx, assets/HUD Side Piece.png, ...; as pastas do build têm hora de 12 s antes da assinatura).
-  Defeito do pacote, nada a corrigir no emulador. Com o pacote completo, o simulador oficial também cai depois do
-  título (NullReferenceException em GravityDuck.AppMain.InitializeGame): defeito do próprio jogo.
+  GravityNinja: o Bgm abria `/Application/sounds/Music/levelMusic.mp3`, ausente do pacote antigo (o sign_pss no
+  Windows pulava o último arquivo de cada pasta). Com os pacotes reassinados (02/12, sign_pss corrigido, save do
+  jogo corrigido), conferido nos dois builds (sem e com esta correção, 60 s sem entrada): o GravityNinja chega à tela
+  de título (START) e fica nela a ~59 quadros/s, primeiro quadro 20 s depois do início do jogo; o psmtetris continua
+  parando no título NULL (o app.xml dele segue sem `<name>`; sem a correção o aborto 0x103 não deixava linha no log).
+  Falta (teste do usuário): tocar em START no GravityNinja e seguir até o gameplay.
   Divergência anotada, não corrigida (ThreadMgr, área do fix/schedcore): sceKernelCreateSema com contagem inválida
   devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do 3.74 devolve 0x8002000F (ILLEGAL_COUNT), e atributo fora de
   0xA080 (0x8000 só com permissão) 0x8002000E e opt->size > 4 0x8002000B; os testes de ThreadMgr/KernelSyscallForms
