@@ -231,6 +231,10 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     public readonly object SignalLock = new();
     public long CpuTimeTicks;
     public string WaitingOn = "";
+    /// <summary>F8 (threads_*.txt, the stall report): what host code running on or blocking this thread is doing, when
+    /// set by it (SceMp4's "avPlayer FileStreaming" thread: the movie and the bytes read of its size). Read only when a
+    /// thread is described.</summary>
+    public Func<string>? HostActivity;
     /// <summary>When set, the thread runs this host code instead of guest code at Entry (it may still CallGuest).</summary>
     public Action<GuestThread>? HostBody { get; set; }
 
@@ -1293,7 +1297,14 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         string line = place > 0 ? $" line={place}" : "";
         int preemptions = Preemptions;
         string preempted = preemptions > 0 ? $" preempted={preemptions}" : "";
-        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{core}{cpu}{line}{preempted}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{DescribeGuestCalls()}{coreWait}{bt}";
+        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{core}{cpu}{line}{preempted}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{DescribeGuestCalls()}{DescribeHostActivity()}{coreWait}{bt}";
+    }
+
+    /// <summary>The host activity of the thread (<see cref="HostActivity"/>): " activity=[...]"; empty without one.</summary>
+    internal string DescribeHostActivity()
+    {
+        Func<string>? activity = HostActivity;
+        return activity == null ? "" : $" activity=[{activity()}]";
     }
 
     /// <summary>
