@@ -1,0 +1,113 @@
+using VitaSharp.Core.Cpu;
+using VitaSharp.Core.Memory;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// <see cref="LoopReads"/>: the F8 busy-loop sample counts the guest loads of the sampled thread only, by address,
+/// most read first, and gives the other threads their backends back when it ends.
+/// </summary>
+[Collection("guest")]
+public sealed unsafe class LoopReadsTests(GuestMemoryFixture fixture)
+{
+    private const uint CodeBase = 0x0032_0000;
+    private const uint DataBase = 0x0033_0000;
+
+    private void Map()
+    {
+        if (fixture.Memory.FindBlock(CodeBase) == null)
+        {
+            fixture.Memory.MapFixed(CodeBase, 0x1000, "loop reads code");
+        }
+
+        if (fixture.Memory.FindBlock(DataBase) == null)
+        {
+            fixture.Memory.MapFixed(DataBase, 0x1000, "loop reads data");
+        }
+
+        uint[] program =
+        [
+            0xE3A03064, // 00 mov r3, #100
+            0xE5901000, // 04 loop: ldr r1, [r0]
+            0xE5942000, // 08 ldr r2, [r4]
+            0xE5945000, // 0C ldr r5, [r4]
+            0xE5D06004, // 10 ldrb r6, [r0, #4]
+            0xE2533001, // 14 subs r3, r3, #1
+            0x1AFFFFF9, // 18 bne loop
+            0xEF000000, // 1C svc 0
+        ];
+        for (int i = 0; i < program.Length; i++)
+        {
+            GuestMemory.Write(CodeBase + (uint)(i * 4), program[i]);
+        }
+    }
+
+    private static void Prepare(CpuState* s)
+    {
+        s->R[0] = DataBase + 0x10;
+        s->R[4] = DataBase + 0x6C;
+        s->R[15] = CodeBase;
+        s->Thumb = 0;
+    }
+
+    [Fact]
+    public void ASampleCountsTheLoopsReadsMostReadFirst()
+    {
+        Map();
+        GuestMemory.Write(DataBase + 0x6C, 0u);
+        string oldMode = Jit.Mode;
+        try
+        {
+            Assert.True(Jit.Select("interp"));
+            using var looping = new CpuCore(new BlockCache());
+            using var other = new CpuCore(new BlockCache());
+            LoopReads.Word[]? sample = null;
+            Assert.True(LoopReads.Start(looping.State, words => sample = words, blocks: 1_000_000));
+            Assert.False(LoopReads.Start(other.State, _ => { })); // one sample at a time
+            Prepare(other.State);
+            Assert.Equal(ExitReason.Svc, other.Run()); // another thread: not counted
+            Prepare(looping.State);
+            Assert.Equal(ExitReason.Svc, looping.Run());
+            Assert.Null(sample);
+            LoopReads.Stop();
+            Assert.Null(CpuCore.BlockHook);
+            Assert.NotNull(sample);
+            Assert.Equal(
+                [new LoopReads.Word(DataBase + 0x6C, 200), new LoopReads.Word(DataBase + 0x10, 100), new LoopReads.Word(DataBase + 0x14, 100)],
+                sample);
+            GuestMemory.Write(DataBase + 0x6C, 1u);
+            string text = LoopReads.Describe(sample, address => GuestMemory.R32(address));
+            Assert.StartsWith($"0x{DataBase + 0x6C:X8}=0x00000001 x200, 0x{DataBase + 0x10:X8}=", text);
+        }
+        finally
+        {
+            LoopReads.Stop();
+            Jit.Select(oldMode);
+        }
+    }
+
+    [Fact]
+    public void ASampleEndsByItselfAfterItsBlocks()
+    {
+        Map();
+        string oldMode = Jit.Mode;
+        try
+        {
+            Assert.True(Jit.Select("interp"));
+            using var looping = new CpuCore(new BlockCache());
+            LoopReads.Word[]? sample = null;
+            Assert.True(LoopReads.Start(looping.State, words => sample = words, blocks: 10));
+            Prepare(looping.State);
+            Assert.Equal(ExitReason.Svc, looping.Run());
+            Assert.NotNull(sample);
+            Assert.Null(CpuCore.BlockHook);
+            Assert.Equal(DataBase + 0x6C, sample[0].Address);
+            Assert.InRange(sample[0].Count, 2, 20); // two reads per loop block, about ten blocks
+        }
+        finally
+        {
+            LoopReads.Stop();
+            Jit.Select(oldMode);
+        }
+    }
+}
