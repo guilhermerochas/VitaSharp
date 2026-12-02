@@ -2352,12 +2352,19 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (leitura em 0 entregue, pc 0x852996B0), e o app para no quadro 1011. Ainda não entra na fase.
   Aproximação: toda thread do processo conta como tendo os tipos na máscara (thread+0x17C no 3.74: quem liga não foi
   achado); a fila não entra no save state.
-  A fazer (próximo item): o save do jogo. `AppMain.Initialize` imprime "COULD NOT ACCESS SAVE": o
-  `File.Exists("/Documents/savedata.xml")` dá falso, o `File.Copy("/Application/Documents/SaveData.xml",
-  "/Documents/savedata.xml")` não deixa arquivo em `RW/Documents` (o arquivo existe em `RO/Application/Documents`), e
-  sem save a lista de recordes fica nula (o NullReference). O log não tem linha de IO para esses caminhos (o mono_bridge
-  usa o overlay FIOS `pss0:top/Documents -> am107:Documents`): conferir no simulador oficial e seguir a cópia
-  (FIOS/sceIo) até a falha.
+  Em andamento (fix/psmmono, 02/12/2026, WIP): o save do jogo. `AppMain.Initialize` imprime "COULD NOT ACCESS SAVE"
+  e sem save a lista de recordes fica nula (o NullReference). Trace de HLE (quadro 0, sem VMDomain/sync): o
+  `File.Copy("/Application/Documents/SaveData.xml", "/Documents/savedata.xml")` faz só sceIoGetstat pelo libpsm
+  (lr libpsm+0x74DF): origem `pss0:/top/Application/Documents/SaveData.xml` = 0, destino
+  `pss0:/top/Documents/savedata.xml` = 0x80010002 (+ sceIoDopen = 0x80010002), pasta `pss0:/top/Documents/` = 0, origem
+  de novo = 0 (com 3 sceRtcGetTime64_t por stat); depois **nenhuma** chamada de IO (nem sceIoOpen da origem, nem
+  O_CREAT do destino, nem mkdir) até o "COULD NOT ACCESS SAVE": a cópia desiste dentro do libpsm/Mono a partir do que
+  os stats devolvem. `am107:/Documents` foi criado no boot (sceIoMkdir = 0). Suspeitas a conferir no libpsm 2.01
+  (PCSI00011, só estudo): o que o CopyFile do io-layer checa no SceIoStat da origem (modo/atributo de um arquivo do
+  pss0 Application, que no Vita é montagem só leitura; tamanho do arquivo PSSE cifrado x decifrado; datas). O F8 já
+  tem as falhas de IO por caminho (io_failures.txt); aqui nenhuma chamada falhou, falta ver a exceção gerenciada que o
+  jogo engole.
+  psmtetris com a entrega de exceções: 60 fps no gameplay (2409 quadros em 60 s, nenhuma exceção entregue).
   Divergência anotada, não corrigida (ThreadMgr, área do fix/schedcore): sceKernelCreateSema com contagem inválida
   devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do 3.74 devolve 0x8002000F (ILLEGAL_COUNT), e atributo fora de
   0xA080 (0x8000 só com permissão) 0x8002000E e opt->size > 4 0x8002000B; os testes de ThreadMgr/KernelSyscallForms
