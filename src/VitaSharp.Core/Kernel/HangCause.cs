@@ -383,7 +383,7 @@ public static unsafe class HangCause
     /// waits.</summary>
     public const long BusyLoopCalls = 1_000_000;
 
-    private static bool IsBusyLoop(GuestThread thread) => !thread.BlockedInHost && thread.CallsSinceLastBlock > BusyLoopCalls;
+    internal static bool IsBusyLoop(GuestThread thread) => !thread.BlockedInHost && thread.CallsSinceLastBlock > BusyLoopCalls;
 
     /// <summary>", busy loop: N HLE calls with no wait, pc=0x.., calling sceA(0x..) lr=0x.. and sceB(0x..) lr=0x..,
     /// word at 0x..: 0x..": the loop's pc, its two calls and the first word of the object the last call took.</summary>
