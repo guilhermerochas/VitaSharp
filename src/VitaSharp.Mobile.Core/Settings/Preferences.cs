@@ -96,6 +96,9 @@ public sealed class AppPreferences
     /// camera and the motion sensors come from the "Ambiente AR virtual" (--ar-cards=on,
     /// VitaSharp.Core.Host.ArCards.ArCardsOption), as the desktop launcher's option; off by default.</summary>
     public bool ArCards { get; set; } = VitaSharp.Core.Host.ArCards.ArCardsOption.DefaultEnabled;
+    /// <summary>"Fundo das cartas VR": "" = all dark (the default), "room", "webcam" (the phone's back camera), as the
+    /// desktop launcher's option.</summary>
+    public string ArCardsBackground { get; set; } = "";
     /// <summary>"Ao abrir o emulador": "library" (the default) or "system" (the shell boots when the app opens), the
     /// desktop launcher's option (<see cref="StartupViews"/>).</summary>
     public string StartupView { get; set; } = StartupViews.Library;

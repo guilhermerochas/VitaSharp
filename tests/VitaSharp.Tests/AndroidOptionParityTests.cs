@@ -132,7 +132,7 @@ public sealed class AndroidOptionParityTests : IDisposable
         nameof(LauncherSettings.CpuBackend), nameof(LauncherSettings.CpuMhz), nameof(LauncherSettings.FastLoading), nameof(LauncherSettings.ResScale),
         nameof(LauncherSettings.FastShaderCompile), nameof(LauncherSettings.BackgroundShaderCompile),
         nameof(LauncherSettings.LoadShaderCacheBeforePlaying), nameof(LauncherSettings.PrecompileCode),
-        nameof(LauncherSettings.KernelPlugins), nameof(LauncherSettings.StartupView), nameof(LauncherSettings.TrophySound), nameof(LauncherSettings.ArCards),
+        nameof(LauncherSettings.KernelPlugins), nameof(LauncherSettings.StartupView), nameof(LauncherSettings.TrophySound), nameof(LauncherSettings.ArCards), nameof(LauncherSettings.ArCardsBackground),
         nameof(LauncherSettings.Language),
     ];
 

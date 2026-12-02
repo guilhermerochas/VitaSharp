@@ -1178,6 +1178,7 @@ public static class Program
         Console.WriteLine("               --bt-keyboard-mouse=on  the PC keyboard and mouse as the Vita's paired Bluetooth keyboard and mouse (SceHid)");
         Console.WriteLine("               --ar-cards=on   \"Ativar cartas VR\": the rear camera and motion sensors come from a virtual table with");
         Console.WriteLine("                               cards (Ambiente AR virtual); card pictures from <data>/ar-cards/1.png ... 6.png (default: off)");
+        Console.WriteLine("               --ar-cards-background=dark|room|webcam  what is behind the VR cards' table (default: dark)");
         Console.WriteLine("               --adhoc-lan=on  ad hoc Wi-Fi with other VitaSharp instances on the local network (UDP 30860; default: off)");
         Console.WriteLine("               --adhoc-peer=<host[:port],...>  with --adhoc-lan: stations reached by address too (VPN, filtered multicast)");
         Console.WriteLine("               --ime-text=<text>  answer every IME dialog / in-game keyboard with this text and Enter, no UI");

@@ -11,6 +11,10 @@ public enum ArBackground
 
     /// <summary>"Sala simples": a plain room (floor, walls, ceiling) around the table.</summary>
     Room,
+
+    /// <summary>"Minha webcam atras": the host's webcam (the rear camera's own source) behind the table; grey without
+    /// one.</summary>
+    Webcam,
 }
 
 /// <summary>A card face as RGB bytes (3 per pixel, top-down rows; row 0 is the card's top edge).</summary>
@@ -163,6 +167,12 @@ public sealed class ArScene
         IEnumerable<string> on = Cards.Where(c => c.OnTable).Select(c => string.Create(CultureInfo.InvariantCulture,
             $"{c.Number:00} at ({c.X:0.000}, {c.Y:0.000}) {c.Rotation * 180 / MathF.PI:0} deg [{c.Face.Source}]"));
         string list = string.Join("; ", on);
-        return $"background {(Background == ArBackground.Dark ? "dark" : "room")}, cards on the table: {(list.Length == 0 ? "none" : list)}";
+        string background = Background switch
+        {
+            ArBackground.Dark => "dark",
+            ArBackground.Room => "room",
+            _ => "webcam",
+        };
+        return $"background {background}, cards on the table: {(list.Length == 0 ? "none" : list)}";
     }
 }

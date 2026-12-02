@@ -606,6 +606,27 @@
   <data name="ArPanelEnable" xml:space="preserve">
     <value>Ativar cartas VR neste jogo</value>
   </data>
+  <data name="ArPanelWebcam" xml:space="preserve">
+    <value>Webcam</value>
+  </data>
+  <data name="ArPanelNoWebcam" xml:space="preserve">
+    <value>Sem webcam: fundo cinza (escolha uma câmera traseira)</value>
+  </data>
+  <data name="ArCardsBackground" xml:space="preserve">
+    <value>Fundo das cartas VR</value>
+  </data>
+  <data name="ArCardsBackgroundDetail" xml:space="preserve">
+    <value>O que fica atrás da mesa das cartas VR: tudo escuro, uma sala simples ou a sua webcam (a da câmera traseira; cinza sem uma)</value>
+  </data>
+  <data name="ArCardsBackgroundDark" xml:space="preserve">
+    <value>Tudo escuro</value>
+  </data>
+  <data name="ArCardsBackgroundRoom" xml:space="preserve">
+    <value>Sala simples</value>
+  </data>
+  <data name="ArCardsBackgroundWebcam" xml:space="preserve">
+    <value>Minha webcam atrás</value>
+  </data>
   <data name="CsHeaderTilt" xml:space="preserve">
     <value>Movimento (inclinar o Vita)</value>
   </data>

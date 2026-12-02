@@ -19,6 +19,7 @@ public static class ArPanelOverlay
     private static readonly SKColor s_accent = new(0x6E, 0x9B, 0xFF);
     private static readonly SKColor s_text = new(0xE8, 0xEC, 0xF2);
     private static readonly SKColor s_muted = new(0x9A, 0xA4, 0xB2);
+    private static readonly SKColor s_warn = new(0xF2, 0xB4, 0x5A);
 
     /// <summary>The panel's scale for a window <paramref name="windowHeight"/> pixels tall (1x at 544 lines).</summary>
     public static float Scale(int windowHeight) => Math.Clamp(windowHeight / 544f, 1f, 3f);
@@ -65,7 +66,17 @@ public static class ArPanelOverlay
                 canvas.DrawText(Loc.Get("ArPanelBackground"), ArPanel.Margin, ArPanel.DarkButton.Y + 20, font, textPaint);
                 Button(canvas, font, ArPanel.DarkButton, Loc.Get("ArPanelDark"), snapshot.Background == ArBackground.Dark);
                 Button(canvas, font, ArPanel.RoomButton, Loc.Get("ArPanelRoom"), snapshot.Background == ArBackground.Room);
-                canvas.DrawText(Loc.Format("ArPanelHint", toggleKey), ArPanel.Margin, ArPanel.Height - 18, font, mutedPaint);
+                Button(canvas, font, ArPanel.WebcamButton, Loc.Get("ArPanelWebcam"), snapshot.Background == ArBackground.Webcam);
+                if (environment.WebcamMissing)
+                {
+                    // "Minha webcam atras" without a webcam picture: grey, and why
+                    using var warn = new SKPaint { Color = s_warn, IsAntialias = true };
+                    canvas.DrawText(Loc.Get("ArPanelNoWebcam"), ArPanel.Margin, ArPanel.Height - 18, font, warn);
+                }
+                else
+                {
+                    canvas.DrawText(Loc.Format("ArPanelHint", toggleKey), ArPanel.Margin, ArPanel.Height - 18, font, mutedPaint);
+                }
                 bool enabled = cardsSwitch?.Enabled ?? true;
                 if (!enabled)
                 {

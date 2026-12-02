@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=5b571a2287b179a4c12d5dffbfd50df8a542957f85608ad82c5340b82312572c -->
+<!-- pair: ar-cards.md sha256=ac4c2f99b19efbe780494f9f5db93af2f36d3d83bef80ec360b5af45cbe05712 -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -80,9 +80,15 @@ jogo, com a opção ligada ou desligada; o jogo continua rodando atrás, e os cl
 | Girar 15° | Gira o cartão selecionado |
 | Olhar o selecionado | O Vita vai para cima do cartão selecionado |
 | Distância `-` / `+` | A distância do Vita até o ponto para onde ele olha (2 cm por clique) |
-| Fundo | Tudo escuro ou uma sala simples atrás da mesa |
+| Fundo | Tudo escuro, uma sala simples ou **Webcam** ("Minha webcam atrás") atrás da mesa |
 
-O fundo de webcam chega numa próxima atualização desta funcionalidade; o plano está no roadmap.
+## O fundo
+
+**Configurações > Emulação > Fundo das cartas VR** (ou `--ar-cards-background=dark|room|webcam`) escolhe o que fica
+atrás da mesa quando o jogo começa; o painel o troca durante o jogo. **Minha webcam atrás** mostra a imagem da sua webcam
+atrás da mesa e dos cartões (a webcam da **Câmera traseira** nas mesmas configurações; se o jogo já a usa, a mesma
+imagem, a webcam é aberta uma vez só). Sem webcam, ou antes de ela mandar uma imagem, o fundo fica cinza e o painel avisa
+("Sem webcam"); o log tem o mesmo aviso. O padrão é tudo escuro.
 
 ## O que a captura diz
 

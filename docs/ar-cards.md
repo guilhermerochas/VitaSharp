@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=f0a96ab664e1cc97524726e2a02724addbc3c23006d95afeabf5b4e5c75b6ae1 -->
+<!-- pair: ar-cards.pt-BR.md sha256=063cb9702ace956bd894e60aa6e7444ddd9a36322934d3de649a753679897c38 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -80,9 +80,15 @@ with the option on or off; the game keeps running behind it, and clicks on the p
 | Turn 15° | Turns the selected card |
 | Look at selected | The Vita moves over the selected card |
 | Distance `-` / `+` | The Vita's distance to the point it looks at (2 cm a click) |
-| Background | All dark or a plain room behind the table |
+| Background | All dark, a plain room or **Webcam** ("My webcam behind") behind the table |
 
-The webcam background comes in a next update of this feature; the plan is in the roadmap.
+## The background
+
+**Settings > Emulation > VR cards background** (or `--ar-cards-background=dark|room|webcam`) chooses what is behind the
+table when a game starts; the panel changes it while you play. **My webcam behind** shows your webcam's picture behind
+the table and the cards (the webcam of **Back camera** in the same settings; when the game already uses it, the same
+picture, the webcam is opened once). Without a webcam, or before it sends a picture, the background is grey and the
+panel says so ("No webcam"); the log has the same notice. Dark is the default.
 
 ## What a capture says
 

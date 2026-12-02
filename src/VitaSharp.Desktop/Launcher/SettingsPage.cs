@@ -436,6 +436,20 @@ public sealed class SettingsPage : UserControl
                     }
                 })),
                 tip: S.ArCardsTip),
+            _k.Row("camera", S.ArCardsBackground, S.ArCardsBackgroundDetail,
+                _k.Dropdown([S.ArCardsBackgroundDark, S.ArCardsBackgroundRoom, S.ArCardsBackgroundWebcam],
+                    _settings.ArCardsBackground switch
+                    {
+                        "room" => 1,
+                        "webcam" => 2,
+                        _ => 0,
+                    },
+                    i => Set(() => _settings.ArCardsBackground = i switch
+                    {
+                        1 => "room",
+                        2 => "webcam",
+                        _ => "",
+                    }), 300)),
             _k.Row("image", S.ArCardsFolder, S.ArCardsFolderDetail(ArCardFolder),
                 _k.Secondary(S.ArCardsOpenFolder, null, () =>
                 {

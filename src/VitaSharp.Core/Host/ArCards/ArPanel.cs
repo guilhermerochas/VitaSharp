@@ -12,7 +12,7 @@ public readonly record struct ArPanelRect(float X, float Y, float Width, float H
 public enum ArPanelItem
 {
     None, Enable, TopView, CardCheck, CardChip, AllCards, NoCards, OnlySelected, Rotate, LookAtSelected, Closer, Farther,
-    BackgroundDark, BackgroundRoom,
+    BackgroundDark, BackgroundRoom, BackgroundWebcam,
 }
 
 /// <summary>
@@ -74,8 +74,9 @@ public sealed class ArPanel
     public static readonly ArPanelRect LookButton = new(176f, Top + 342f, Width - Margin - 176f, 30f);
     public static readonly ArPanelRect CloserButton = new(200f, Top + 382f, 40f, 30f);
     public static readonly ArPanelRect FartherButton = new(Width - Margin - 40f, Top + 382f, 40f, 30f);
-    public static readonly ArPanelRect DarkButton = new(100f, Top + 422f, 120f, 30f);
-    public static readonly ArPanelRect RoomButton = new(226f, Top + 422f, Width - Margin - 226f, 30f);
+    public static readonly ArPanelRect DarkButton = new(96f, Top + 422f, 80f, 30f);
+    public static readonly ArPanelRect RoomButton = new(182f, Top + 422f, 80f, 30f);
+    public static readonly ArPanelRect WebcamButton = new(268f, Top + 422f, Width - Margin - 268f, 30f);
 
     /// <summary>What is at panel point (x, y) and, for a card item, which card.</summary>
     public static (ArPanelItem Item, int Card) HitTest(float x, float y)
@@ -108,6 +109,7 @@ public sealed class ArPanel
             (AllButton, ArPanelItem.AllCards), (NoneButton, ArPanelItem.NoCards), (OnlySelectedButton, ArPanelItem.OnlySelected),
             (RotateButton, ArPanelItem.Rotate), (LookButton, ArPanelItem.LookAtSelected), (CloserButton, ArPanelItem.Closer),
             (FartherButton, ArPanelItem.Farther), (DarkButton, ArPanelItem.BackgroundDark), (RoomButton, ArPanelItem.BackgroundRoom),
+            (WebcamButton, ArPanelItem.BackgroundWebcam),
         ];
         foreach ((ArPanelRect rect, ArPanelItem item) in buttons)
         {
@@ -195,6 +197,9 @@ public sealed class ArPanel
                 return true;
             case ArPanelItem.BackgroundRoom:
                 _environment.SetBackground(ArBackground.Room);
+                return true;
+            case ArPanelItem.BackgroundWebcam:
+                _environment.SetBackground(ArBackground.Webcam);
                 return true;
             default:
                 return false;

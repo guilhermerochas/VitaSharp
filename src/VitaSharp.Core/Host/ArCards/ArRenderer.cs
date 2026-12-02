@@ -28,10 +28,17 @@ public static class ArRenderer
     /// <summary>Focal length in pixels of a <paramref name="height"/>-pixel picture.</summary>
     public static float FocalPixels(int height) => height / 2f / MathF.Tan(VerticalFovDegrees * MathF.PI / 360f);
 
+    /// <summary>The background of "Minha webcam atras" while the webcam has no picture (none, or not started yet).</summary>
+    public const byte NoWebcamGrey = 128;
+
     /// <summary>Renders <paramref name="scene"/> seen from <paramref name="pose"/> into <paramref name="rgba"/>
-    /// (<paramref name="width"/> x <paramref name="height"/> RGBA8, top-down).</summary>
+    /// (<paramref name="width"/> x <paramref name="height"/> RGBA8, top-down). With the webcam background
+    /// (<see cref="ArBackground.Webcam"/>) everything that is not the table is <paramref name="backdrop"/> (RGBA8,
+    /// <paramref name="backdropWidth"/> x <paramref name="backdropHeight"/>) stretched over the whole picture, as a
+    /// backdrop behind the table (the prototype's webcam background); an empty backdrop is grey.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public static void Render(ArScene scene, ArPose pose, Span<byte> rgba, int width, int height)
+    public static void Render(ArScene scene, ArPose pose, Span<byte> rgba, int width, int height,
+        ReadOnlySpan<byte> backdrop = default, int backdropWidth = 0, int backdropHeight = 0)
     {
         if (rgba.Length < width * height * 4)
         {
@@ -45,7 +52,8 @@ public static class ArRenderer
         var back = Vector3.Transform(Vector3.UnitZ, orientation);
         float focal = FocalPixels(height);
         Vector3 step = right / focal;
-        bool dark = scene.Background == ArBackground.Dark;
+        ArBackground background = scene.Background;
+        bool hasBackdrop = backdropWidth > 0 && backdropHeight > 0 && backdrop.Length >= backdropWidth * backdropHeight * 4;
 
         var slots = new CardSlots();
         Span<CardSlot> cards = slots;
@@ -63,10 +71,30 @@ public static class ArRenderer
             float v = -(py + 0.5f - height / 2f) / focal;
             Vector3 direction = up * v - back + right * ((0.5f - width / 2f) / focal);
             Span<byte> row = rgba.Slice(py * width * 4, width * 4);
+            int backdropRow = hasBackdrop ? Math.Min(backdropHeight - 1, py * backdropHeight / height) * backdropWidth * 4 : 0;
             for (int px = 0; px < width; px++, direction += step)
             {
-                Vector3 color = Shade(scene, eye, direction, cards[..cardCount], dark);
                 int o = px * 4;
+                if (!TryShadeTable(scene, eye, direction, cards[..cardCount], background, out Vector3 color) && background == ArBackground.Webcam)
+                {
+                    if (hasBackdrop)
+                    {
+                        int source = backdropRow + Math.Min(backdropWidth - 1, px * backdropWidth / width) * 4;
+                        row[o] = backdrop[source];
+                        row[o + 1] = backdrop[source + 1];
+                        row[o + 2] = backdrop[source + 2];
+                    }
+                    else
+                    {
+                        row[o] = NoWebcamGrey;
+                        row[o + 1] = NoWebcamGrey;
+                        row[o + 2] = NoWebcamGrey;
+                    }
+
+                    row[o + 3] = 255;
+                    continue;
+                }
+
                 row[o] = (byte)Math.Clamp(color.X + 0.5f, 0f, 255f);
                 row[o + 1] = (byte)Math.Clamp(color.Y + 0.5f, 0f, 255f);
                 row[o + 2] = (byte)Math.Clamp(color.Z + 0.5f, 0f, 255f);
@@ -75,9 +103,12 @@ public static class ArRenderer
         }
     }
 
+    /// <summary>The table (and cards) where the ray meets it, else the dark or room background; false when the ray
+    /// misses the table.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private static Vector3 Shade(ArScene scene, Vector3 eye, Vector3 direction, ReadOnlySpan<CardSlot> cards, bool dark)
+    private static bool TryShadeTable(ArScene scene, Vector3 eye, Vector3 direction, ReadOnlySpan<CardSlot> cards, ArBackground background, out Vector3 color)
     {
+        bool dark = background == ArBackground.Dark;
         if (direction.Z < -1e-6f && eye.Z > 0)
         {
             float t = -eye.Z / direction.Z;
@@ -98,11 +129,13 @@ public static class ArRenderer
                     }
                 }
 
-                return surface * light;
+                color = surface * light;
+                return true;
             }
         }
 
-        return dark ? s_dark : Room(eye, direction);
+        color = dark ? s_dark : background == ArBackground.Room ? Room(eye, direction) : default;
+        return false;
     }
 
     /// <summary>The plain room: the first of floor, walls and ceiling the ray meets from inside the box.</summary>
