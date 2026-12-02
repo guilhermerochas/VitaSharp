@@ -142,17 +142,31 @@ public static unsafe class HangCause
         if (running.Count > 0)
         {
             int looping = 0;
+            int busy = 0;
             foreach (GuestThread thread in running)
             {
                 if (LoopGap(thread, nowMs) != null)
                 {
                     looping++;
                 }
+                else if (IsBusyLoop(thread))
+                {
+                    busy++;
+                }
             }
 
-            string head = looping > 0
-                ? $"no guest wait holds it: {running.Count} of {live.Count} threads run, {looping} in a loop of guest code with no kernel call for over {LoopWithoutCallMs} ms: "
-                : $"no guest wait holds it: {running.Count} of {live.Count} threads run: ";
+            string head = $"no guest wait holds it: {running.Count} of {live.Count} threads run";
+            if (looping > 0)
+            {
+                head += $", {looping} in a loop of guest code with no kernel call for over {LoopWithoutCallMs} ms";
+            }
+
+            if (busy > 0)
+            {
+                head += $", {busy} in a busy loop (over {BusyLoopCalls} HLE calls with no wait: polling a word another thread should write)";
+            }
+
+            head += ": ";
             var sb = new StringBuilder(head);
             for (int i = 0; i < running.Count; i++)
             {
@@ -363,6 +377,34 @@ public static unsafe class HangCause
         return lines;
     }
 
+    /// <summary>HLE calls with no wait and no core release after which a running thread is named a busy loop: a game
+    /// thread waits (vblank, a flag, I/O) many times a second, a thread polling a word under a lock (lock, read,
+    /// unlock, again: Metal Gear Solid 2's main inside a movie read callback) makes millions of calls and never
+    /// waits.</summary>
+    public const long BusyLoopCalls = 1_000_000;
+
+    private static bool IsBusyLoop(GuestThread thread) => !thread.BlockedInHost && thread.CallsSinceLastBlock > BusyLoopCalls;
+
+    /// <summary>", busy loop: N HLE calls with no wait, pc=0x.., calling sceA(0x..) lr=0x.. and sceB(0x..) lr=0x..,
+    /// word at 0x..: 0x..": the loop's pc, its two calls and the first word of the object the last call took.</summary>
+    private static string BusyLoop(GuestThread thread)
+    {
+        string text = string.Create(CultureInfo.InvariantCulture, $", busy loop: {thread.CallsSinceLastBlock} HLE calls with no wait, pc=0x{thread.Core.State->R[15]:X8}");
+        string calls = thread.DescribeLoopCalls();
+        if (calls.Length > 0)
+        {
+            text += ", calling " + calls;
+        }
+
+        uint arg0 = thread.LoopLastArg0;
+        if (arg0 != 0 && Memory.GuestMemory.IsPageMapped(arg0))
+        {
+            text += $", word at 0x{arg0:X8}: 0x{Memory.GuestMemory.R32(arg0):X8}";
+        }
+
+        return text;
+    }
+
     /// <summary>The gap since the thread's last HLE call when it runs guest code (not inside a call, not blocked in the
     /// host) for more than <see cref="LoopWithoutCallMs"/>; otherwise null.</summary>
     private static GuestThread.HleGap? LoopGap(GuestThread thread, long nowMs)
@@ -410,6 +452,11 @@ public static unsafe class HangCause
             {
                 where += $", no HLE call for {gap}";
             }
+        }
+
+        if (IsBusyLoop(thread))
+        {
+            where += BusyLoop(thread);
         }
 
         if (thread.BlockedInHost)

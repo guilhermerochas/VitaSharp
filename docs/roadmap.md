@@ -4562,6 +4562,20 @@ adiante.
     8 milhões de Lock/UnlockLwMutex em ~20 s (um laço de espera ativa do jogo com lock/unlock), enquanto as outras 17
     threads esperam e a SceGxmDisplayQueue fica "blocked in the host" (pc 0). Próximo: descobrir o que esse laço lê
     (endereço do lwmutex e a palavra testada, `--watch` no pc 0x811B5798..0x811B57AC) e quem deveria escrevê-la.
+    Medido em 02/12/2026 (fix/mgs2loop, WIP): o F8 agora diz "busy loop" (main: 9 M chamadas HLE sem espera,
+    `sceKernelLockLwMutex(0x82172438) lr=0x811B5763` + `sceKernelUnlockLwMutex2(0x82172438) lr=0x811B5779`). O laço é
+    um alocador do jogo (0x811B574C: trava o lwmutex global, desiste se heap+0x3C != 0, senão percorre os blocos com
+    marcador 0xFF e tamanho em +4; devolve 0 sem bloco livre), chamado em volta até conseguir memória, de dentro do
+    callback readOffset do leitor de filmes (0x81599948: enche o anel até 0x40000 à frente chamando a função de
+    enchimento em arg+0x5C) — e o readOffset roda na main, dentro do `sceMp4OpenFile` (guest-calls). Causa: no
+    libscemp4 3.74 o OpenFile só chama o `open` do jogo na thread de quem chama e cria a thread "avPlayer
+    FileStreaming" (decomp 0x81006750..: sceKernelCreateThread + StartThread), e é ELA que chama size/readOffset em
+    blocos de 0x10000; o nosso HLE lê o arquivo inteiro na main antes de devolver, então quem libera os blocos do
+    alocador (provavelmente a própria main, no laço do jogo; não medido) nunca roda. Correção a fazer: OpenFile devolve depois do `open` e uma
+    thread guest "avPlayer FileStreaming" (Kernel.CreateThread + HostBody) faz as leituras; o demuxer precisa abrir
+    sobre um arquivo que cresce (AVIO próprio que espera os bytes com espera de guest) em vez de esperar o arquivo
+    inteiro. Teste: o modelo do leitor em Mp4CallbackReadTests com um alocador que só libera quando a thread de quem
+    chamou o OpenFile volta a rodar.
   Entrega movida para "Corrigido, falta o usuário testar" (vidro do MGS3, mgs3g, 22/11/2026); o resto segue aberto aqui.
 - (29/11/2026, falta testar) [P3][M] Localização do próprio PC como fonte "system" (feat/gps-host1):
   `--location=system` (ou "system" no campo Localização) passa a responder ao SceLibLocation com o serviço de

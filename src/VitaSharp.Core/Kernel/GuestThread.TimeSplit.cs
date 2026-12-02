@@ -139,12 +139,74 @@ public sealed partial class GuestThread
             {
                 _timeSplit.ServiceCalls++;
             }
+
+            _callsAtLastBlock = _timeSplit.Calls.Count;
         }
         else
         {
             SplitAt(ref _timeSplit.Calls);
+            int releases = CoreReleases;
+            if (releases != _releasesAtLastBlock)
+            {
+                // the call blocked (a contended lock, a yield): the thread gave its core away
+                _releasesAtLastBlock = releases;
+                _callsAtLastBlock = _timeSplit.Calls.Count;
+            }
         }
     }
+
+    // ---- busy loop (HangCause): HLE calls since the thread last waited or gave its core away ----
+
+    private long _callsAtLastBlock;
+    private int _releasesAtLastBlock;
+    private HleFunction? _loopLastCall;
+    private uint _loopLastArg0;
+    private uint _loopLastLr;
+    private HleFunction? _loopOtherCall;
+    private uint _loopOtherArg0;
+    private uint _loopOtherLr;
+
+    /// <summary>HLE calls (not waits) the thread made since it last waited or gave its core away: a thread that polls a
+    /// word under a lock (lock, read, unlock, again) makes millions of them while no other thread runs its part (racy
+    /// read by the hang report).</summary>
+    public long CallsSinceLastBlock => _timeSplit.Calls.Count - _callsAtLastBlock;
+
+    /// <summary>At an HLE call's entry: the function, its first argument and the caller's lr, kept for the last call
+    /// and for the last call of another function (a busy loop's two calls, e.g. lock and unlock). Field writes only.</summary>
+    internal void NoteHleCallForLoop(HleFunction function, uint arg0, uint lr)
+    {
+        if (!ReferenceEquals(function, _loopLastCall))
+        {
+            _loopOtherCall = _loopLastCall;
+            _loopOtherArg0 = _loopLastArg0;
+            _loopOtherLr = _loopLastLr;
+        }
+
+        _loopLastCall = function;
+        _loopLastArg0 = arg0;
+        _loopLastLr = lr;
+    }
+
+    /// <summary>"sceA(0x..) lr=0x.. and sceB(0x..) lr=0x..": the busy loop's last calls (racy, for the hang report).</summary>
+    public string DescribeLoopCalls()
+    {
+        HleFunction? last = _loopLastCall;
+        if (last == null)
+        {
+            return "";
+        }
+
+        string text = $"{last.Name}(0x{_loopLastArg0:X8}) lr=0x{_loopLastLr:X8}";
+        if (_loopOtherCall is { } other)
+        {
+            text += $" and {other.Name}(0x{_loopOtherArg0:X8}) lr=0x{_loopOtherLr:X8}";
+        }
+
+        return text;
+    }
+
+    /// <summary>The first argument of the loop's last call (the polled object: a lightweight mutex's work area).</summary>
+    public uint LoopLastArg0 => _loopLastArg0;
 
     /// <summary>The split since this thread's previous GAPTRACE line (for the next one), and starts the next interval.</summary>
     private string TimeSplitSinceLastGapLine()
