@@ -2378,6 +2378,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   montagem só leitura. A fazer: achar no libmono_bridge a exportação que o io-layer do Mono chama para CopyFile e o
   que ela checa antes de abrir; F8: registrar a exceção gerenciada mesmo quando o jogo a captura (tipo + mensagem),
   ainda não feito (precisa de um ponto genérico no throw do Mono).
+  Feito (fix/psmcopy, caixa 5): a montagem 106 (conteúdo do título PSM, `RO`) passa a ser só leitura no VFS: sceIoGetstat/GetstatByFd/Dread devolvem r-x (0x16D, sem 0x92) e escritas dão EROFS; a 107 (`RW`) segue rwx (`PsmMountStatTests`, falha sem). Tamanho: fica o do arquivo como está no disco; o runtime decifra o PSSE sozinho (libmono_bridge `FUN_81009982`: cabeçalho 0x680, blocos de 0x8000; no jogo o Bgm faz sceIoLseek32(fim) = tamanho cifrado e lê a partir de 0x680), e o ScePfsMgr 3.74 não conhece PSSE. Resultado no GravityNinja: mesmo trace (stats da origem = 0 e r-x, destino 0x80010002, pasta 0, nenhum sceIoOpen/mkdir) e "COULD NOT ACCESS SAVE": o modo não era a causa. Fica para o coordenador decidir se a cópia do save do jogo (código do jogo, não do emulador) vira leitura/gravação de texto.
   Divergência anotada, não corrigida (ThreadMgr, área do fix/schedcore): sceKernelCreateSema com contagem inválida
   devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do 3.74 devolve 0x8002000F (ILLEGAL_COUNT), e atributo fora de
   0xA080 (0x8000 só com permissão) 0x8002000E e opt->size > 4 0x8002000B; os testes de ThreadMgr/KernelSyscallForms

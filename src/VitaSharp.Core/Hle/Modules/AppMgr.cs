@@ -269,7 +269,14 @@ public sealed partial class AppMgr : HleModule
 
         string part = id == 106 ? Io.FirmwareLayout.PsmReadOnly : Io.FirmwareLayout.PsmWritable;
         Directory.CreateDirectory(Io.FirmwareLayout.PsmTitles.Host(Emu.Options.FsRoot, tid, part));
-        return MountAlias($"am{id}", Io.FirmwareLayout.PsmTitles.Relative(tid, part), mountPoint);
+        int result = MountAlias($"am{id}", Io.FirmwareLayout.PsmTitles.Relative(tid, part), mountPoint);
+        if (result == 0 && id == 106)
+        {
+            // the title's content is mounted read-only (its RO folder): no write, no write permission in its stats
+            Emu.Vfs.MarkReadOnly($"am{id}");
+        }
+
+        return result;
     }
 
     int _gameDataMounts;
