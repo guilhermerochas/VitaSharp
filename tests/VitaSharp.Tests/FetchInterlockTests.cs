@@ -81,7 +81,7 @@ public sealed class FetchInterlockTests
         Assert.NotEqual(plain.CanonicalKey(), interlock.CanonicalKey());
         // the key of every other variant is unchanged: the hint only mixes its own constant in
         Assert.Equal(ShaderHints.Fnv.Mix(plain.Key(), ShaderHints.FetchInterlockKey), interlock.Key());
-        ShaderRecipe? back = ShaderRecipe.Decode(new ShaderRecipe(7, interlock.Key(), false, interlock).Encode());
+        var back = ShaderRecipe.Decode(new ShaderRecipe(7, interlock.Key(), false, interlock).Encode());
         Assert.NotNull(back);
         Assert.True(back!.Hints.FetchInterlock);
         Assert.Equal(interlock.Key(), back.HintKey);
