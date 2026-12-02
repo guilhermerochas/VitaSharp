@@ -12,7 +12,7 @@ public sealed class DesktopProcessTests
 {
     /// <summary>How long the test waits for <see cref="DesktopProcess.Collect"/> to give an answer: far above the
     /// limits the tests pass to it (1 s and 10 s), below the life of the process holding the output (120 s).</summary>
-    private static readonly TimeSpan AnswerLimit = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan s_answerLimit = TimeSpan.FromSeconds(60);
 
     /// <summary>A shell that starts a process holding its stdout and stderr for 120 s, writes that process's id to
     /// <paramref name="pidFile"/> and ends at once.</summary>
@@ -44,12 +44,12 @@ public sealed class DesktopProcessTests
     }
 
     /// <summary>Runs <see cref="DesktopProcess.Collect"/> on another thread and returns how it failed; fails when it
-    /// gives no answer in <see cref="AnswerLimit"/> (the hang this guards against).</summary>
+    /// gives no answer in <see cref="s_answerLimit"/> (the hang this guards against).</summary>
     private static string FailureOf(Process process, int timeoutMs)
     {
         // 10 s: the bounded waits of the test (the life of the holder is 120 s)
         Task<DesktopProcess.Result> collect = Task.Run(() => DesktopProcess.Collect(process, "the shell", timeoutMs, true, TimeSpan.FromSeconds(10)));
-        Assert.True(((IAsyncResult)collect).AsyncWaitHandle.WaitOne(AnswerLimit), "the wait for the process's output did not end: it is unbounded");
+        Assert.True(((IAsyncResult)collect).AsyncWaitHandle.WaitOne(s_answerLimit), "the wait for the process's output did not end: it is unbounded");
         Exception failure = Assert.ThrowsAny<Exception>(() => collect.GetAwaiter().GetResult());
         return failure.Message;
     }
@@ -63,7 +63,7 @@ public sealed class DesktopProcessTests
 
         try
         {
-            using Process process = Process.GetProcessById(pid);
+            using var process = Process.GetProcessById(pid);
             process.Kill(true);
         }
         catch (ArgumentException)

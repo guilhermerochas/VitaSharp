@@ -56,13 +56,13 @@ public static class DesktopProcess
         }
 
         using Process p = Process.Start(psi)!;
-        return Collect(p, "VitaSharp.Desktop " + string.Join(' ', args), timeoutMs, withStandardError, OutputDrainLimit);
+        return Collect(p, "VitaSharp.Desktop " + string.Join(' ', args), timeoutMs, withStandardError, s_outputDrainLimit);
     }
 
     /// <summary>The longest the output of a process that ended (or was killed) is still waited for. A process it started
     /// that outlives it keeps the pipes open: an unbounded wait for their end hung the whole test run (macOS CI, the
     /// blame collector's 20 min inactivity abort) instead of failing the one test with the output it had.</summary>
-    internal static readonly TimeSpan OutputDrainLimit = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan s_outputDrainLimit = TimeSpan.FromSeconds(30);
 
     /// <summary>Reads the output of the started <paramref name="process"/> (redirected stdout and stderr) until it ends
     /// and its output reached its end. Fails the test, with the end of the output, when the process does not end in
