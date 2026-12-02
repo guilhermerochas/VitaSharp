@@ -1304,6 +1304,7 @@ public sealed unsafe partial class X64Emitter
         a.xor(ecx, 1);                          // status: 0 ok, 1 failed
         a.jmp(done);
         Place(ref fail);
+        a.mov(State(s_offExValid), 0);          // any STREX opens the local monitor, also one to another address
         a.mov(ecx, 1u);
         Place(ref done);
         int d = Def(x.D, RCX);

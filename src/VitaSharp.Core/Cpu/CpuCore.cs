@@ -1090,6 +1090,9 @@ public sealed unsafe partial class CpuCore : IDisposable
             if (InterruptRequested)
             {
                 InterruptRequested = false;
+                // the thread may lose its core here: the Vita's kernel clears the exclusive monitor on every context
+                // switch (CLREX, ARM DDI 0406C A3.4.4), so a STREX after the thread resumes fails and its loop retries
+                s->ExclusiveValid = 0;
                 return ExitReason.Yield;
             }
         }

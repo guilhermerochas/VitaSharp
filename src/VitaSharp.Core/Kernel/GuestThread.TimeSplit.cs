@@ -171,6 +171,10 @@ public sealed partial class GuestThread
     /// read by the hang report).</summary>
     public long CallsSinceLastBlock => _timeSplit.Calls.Count - _callsAtLastBlock;
 
+    /// <summary>The guest words the thread read most in its current busy loop (<see cref="Cpu.LoopReads"/>), null until
+    /// a sample of this loop ended (set by <see cref="FramesWithoutProgress"/>).</summary>
+    public volatile Cpu.LoopReads.Word[]? LoopReadSample;
+
     /// <summary>At an HLE call's entry: the function, its first argument and the caller's lr, kept for the last call
     /// and for the last call of another function (a busy loop's two calls, e.g. lock and unlock). Field writes only.</summary>
     internal void NoteHleCallForLoop(HleFunction function, uint arg0, uint lr)

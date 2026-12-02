@@ -2386,6 +2386,7 @@ public sealed unsafe partial class Arm64Emitter
         assembler.Bind(lockFail);
         assembler.Clrex();
         assembler.Bind(fail);
+        StState(ZR, s_offExValid);                    // any STREX opens the local monitor, also one to another address
         assembler.MovImm(X0, 1);
         assembler.Bind(done);
         int d = Def(x.D, X2);

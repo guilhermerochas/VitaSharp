@@ -402,7 +402,19 @@ public static unsafe class HangCause
             text += $", word at 0x{arg0:X8}: 0x{Memory.GuestMemory.R32(arg0):X8}";
         }
 
-        return text;
+        return text + LoopReadText(thread);
+    }
+
+    /// <summary>", reads most: 0x..=0x.. xN, ...": the words the busy loop read most in its sample
+    /// (<see cref="Cpu.LoopReads"/>) with their values now; empty before a sample ended.</summary>
+    internal static string LoopReadText(GuestThread thread)
+    {
+        if (thread.LoopReadSample is not { Length: > 0 } words)
+        {
+            return "";
+        }
+
+        return ", reads most: " + Cpu.LoopReads.Describe(words, address => Memory.GuestMemory.IsPageMapped(address) ? Memory.GuestMemory.R32(address) : null);
     }
 
     /// <summary>The gap since the thread's last HLE call when it runs guest code (not inside a call, not blocked in the
