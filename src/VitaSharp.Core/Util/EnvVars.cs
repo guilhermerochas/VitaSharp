@@ -180,6 +180,10 @@ public static class EnvVars
     /// thread on any free core, the lowest-priority runner preempted), as before 01/12/2026 (A/B only;
     /// Kernel/Scheduler.cs).</summary>
     public const string SchedAffinity = "VITASHARP_SCHED_AFFINITY";
+    /// <summary>=0: a thread waiting for a core keeps its place in line when sceKernelChangeThreadPriority changes its
+    /// priority, instead of joining the tail of its new priority as threadmgr does, as before 01/12/2026 (A/B only;
+    /// Kernel/Scheduler.cs).</summary>
+    public const string SchedPriorityTail = "VITASHARP_SCHED_PRIORITY_TAIL";
     public const string BtDraw = "VITASHARP_BT_DRAW";
     public const string Cpu = "VITASHARP_CPU";
     public const string CpuMhz = "VITASHARP_CPU_MHZ";

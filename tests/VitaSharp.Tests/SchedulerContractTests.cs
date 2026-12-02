@@ -695,6 +695,88 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         _h.Join(runner);
     }
 
+    /// <summary>
+    /// A thread in line whose priority changes joins the tail of its new priority (threadmgr FW 3.74 takes the ready
+    /// thread off its queue, 0x81001964, and puts it back at the end, 0x810015a4): it got in line first, at a lower
+    /// priority, and once raised to the priority of the two threads in line after it, it runs after both of them. The
+    /// scheduler kept its place, and it ran first.
+    /// </summary>
+    [Fact]
+    public void AReadyThreadWhosePriorityChangesJoinsTheTailOfItsNewPriority()
+    {
+        ManualResetEventSlim rest = Gate(), first = Gate();
+        ThreadMgr threadMgr = _h.Module<ThreadMgr>();
+        GuestRun one = Holder(first, "holder-first");
+        List<GuestRun> others = [Holder(rest, "holder-a"), Holder(rest, "holder-b")];
+        GuestRun raised = Queued("raised", 130);
+        GuestRun[] equals = [Queued("a", 120), Queued("b", 120)];
+        Assert.Equal(0, threadMgr.sceKernelChangeThreadPriority(raised.Thread.Uid, 120));
+        first.Set(); // one core: each waiter runs, finishes and hands it to the next
+        JoinAll([raised, .. equals]);
+        Assert.Equal(["a", "b", "raised"], _order);
+        rest.Set();
+        _h.Join(one);
+        JoinAll(others);
+    }
+
+    /// <summary>
+    /// Changing a ready thread to the priority it already has still moves it to the tail of that priority (threadmgr
+    /// re-queues it whatever the new priority is): the first in line goes behind its two equals, and the F8 thread line
+    /// shows its place ("line=1" before, "line=3" after).
+    /// </summary>
+    [Fact]
+    public void AReadyThreadChangedToItsOwnPriorityGoesBehindItsEquals()
+    {
+        ManualResetEventSlim rest = Gate(), first = Gate();
+        ThreadMgr threadMgr = _h.Module<ThreadMgr>();
+        GuestRun one = Holder(first, "holder-first");
+        List<GuestRun> others = [Holder(rest, "holder-a"), Holder(rest, "holder-b")];
+        GuestRun[] waiters = [Queued("w0", 120), Queued("w1", 120), Queued("w2", 120)];
+        Assert.Contains(" line=1", waiters[0].Thread.Describe());
+        Assert.Equal(0, threadMgr.sceKernelChangeThreadPriority(waiters[0].Thread.Uid, 120));
+        Assert.Contains(" line=3", waiters[0].Thread.Describe());
+        Assert.Contains(" line=1", waiters[1].Thread.Describe());
+        first.Set();
+        JoinAll(waiters);
+        Assert.Equal(["w1", "w2", "w0"], _order);
+        rest.Set();
+        _h.Join(one);
+        JoinAll(others);
+    }
+
+    /// <summary>
+    /// A running thread that sets its own priority to the one it has keeps its core: threadmgr does not re-queue the
+    /// running thread and asks for a reschedule only when a ready thread now has a strictly higher priority (0x8100b930),
+    /// so it is no yield to the equal-priority thread in line, which runs only once the runner is done.
+    /// </summary>
+    [Fact]
+    public void ARunnerSettingItsOwnPriorityAgainKeepsItsCore()
+    {
+        ManualResetEventSlim gate = Gate(), go = Gate();
+        ThreadMgr threadMgr = _h.Module<ThreadMgr>();
+        List<GuestRun> holders = FillCores(gate, leaveFree: 1);
+        bool running = false;
+        bool yielded = true;
+        GuestRun runner = _h.Start(th =>
+        {
+            Volatile.Write(ref running, true);
+            go.Wait();
+            threadMgr.sceKernelChangeThreadPriority(th.Uid, 120);
+            yielded = th.Core.InterruptRequested || Scheduler.ShouldYield(th);
+            Scheduler.Yield(th); // its check: only an equal waits
+            _order.Enqueue("runner");
+        }, "runner", 120);
+        Until(() => Volatile.Read(ref running), "the runner to take the last core");
+        GuestRun equal = Queued("equal", 120);
+        go.Set();
+        JoinAll([runner, equal]);
+        Assert.False(yielded);
+        Assert.Equal(["runner", "equal"], _order);
+        Assert.Equal(0, runner.Thread.Preemptions);
+        gate.Set();
+        JoinAll(holders);
+    }
+
     /// <summary>The cores a mask allows: SCE_KERNEL_CPU_MASK_USER_0..2 (0x10000 &lt;&lt; n) or the kernel form, and 0 or a
     /// mask with none of the pool's cores (the system core's 0x80000 on an application thread) is every core.</summary>
     [Theory]

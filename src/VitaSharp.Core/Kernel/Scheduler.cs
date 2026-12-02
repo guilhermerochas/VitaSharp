@@ -474,8 +474,15 @@ public static class Scheduler
         }
     }
 
-    /// <summary>A thread's priority changed (sceKernelChangeThreadPriority): a runner now below a waiting thread is
-    /// preempted at once, as threadmgr reschedules on the change instead of at a later check.</summary>
+    /// <summary>
+    /// A thread's priority changed (sceKernelChangeThreadPriority): a runner now below a waiting thread is preempted at
+    /// once, as threadmgr reschedules on the change instead of at a later check. A thread in line for a core leaves its
+    /// place and joins the tail of its new priority, also when the priority did not change: threadmgr takes a ready
+    /// thread off its queue (0x81001964) and puts it back at the end (0x810015a4) in the change (0x81002b80). A running
+    /// thread (the caller changing its own priority) is not re-queued: it keeps its core unless a ready thread now has a
+    /// strictly higher priority (the change asks for a reschedule only then, 0x8100b930), so changing to the same
+    /// priority is no yield.
+    /// </summary>
     public static void PriorityChanged(GuestThread t)
     {
         Pool pool = PoolOf(t);
@@ -487,9 +494,18 @@ public static class Scheduler
 
         lock (pool.L)
         {
+            if (TailOnPriorityChange && pool.Waiting.Remove(t))
+            {
+                pool.Waiting.Add(t);
+            }
+
             PreemptForWaiters(pool, cores);
         }
     }
+
+    /// <summary>A/B (<see cref="EnvVars.SchedPriorityTail"/>=0): a thread in line keeps its place when its priority
+    /// changes (VitaSharp before 01/12/2026).</summary>
+    public static bool TailOnPriorityChange = Environment.GetEnvironmentVariable(EnvVars.SchedPriorityTail) != "0";
 
     /// <summary>A thread's affinity mask changed (sceKernelChangeThreadCpuAffinityMask): a runner whose core left its
     /// mask leaves it at once, and a thread in line may now preempt a core of its new mask.</summary>
@@ -611,6 +627,36 @@ public static class Scheduler
         lock (pool.L)
         {
             return pool.Waiting.Contains(t);
+        }
+    }
+
+    /// <summary>
+    /// The thread's place in line for a core, 1 for the next one a free core goes to (0: not in line), in threadmgr's
+    /// ready-queue order: every thread of a higher priority first, then the ones of its priority that got in line
+    /// before it (F8 thread line, "line=N"). The affinity masks may still let a later thread take a core it cannot.
+    /// </summary>
+    internal static int PlaceInLine(GuestThread t)
+    {
+        Pool pool = PoolOf(t);
+        lock (pool.L)
+        {
+            int index = pool.Waiting.IndexOf(t);
+            if (index < 0)
+            {
+                return 0;
+            }
+
+            int ahead = 0;
+            for (int i = 0; i < pool.Waiting.Count; i++)
+            {
+                int priority = pool.Waiting[i].Priority;
+                if (priority < t.Priority || (priority == t.Priority && i < index))
+                {
+                    ahead++;
+                }
+            }
+
+            return ahead + 1;
         }
     }
 

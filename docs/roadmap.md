@@ -388,10 +388,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   entre iguais com todos os núcleos ocupados (`ShouldYield` cede a uma prioridade igual) não foi conferido no threadmgr:
   se o Vita não fatiar o tempo entre iguais, é divergência. (5) O tempo de guest por chamada HLE e por espera.
   (3) e (4) fechados (01/12/2026, sched2, test/sched2; em "Corrigido, falta o usuário testar"). (1) fechado
-  (01/12/2026, sched3, test/sched3; em "Corrigido, falta o usuário testar"). Falta: (2) e (5); e a posição na fila de
-  quem muda de prioridade: o threadmgr 3.74 tira a thread pronta da fila e a põe no **fim** da nova prioridade
-  (0x81001964 e depois 0x810015a4, no caminho do sceKernelChangeThreadPriority); o `Scheduler` mantém a posição dela na
-  lista de espera (divergência a corrigir, com teste).
+  (01/12/2026, sched3, test/sched3; em "Corrigido, falta o usuário testar"). A posição na fila de quem muda de
+  prioridade fechada (01/12/2026, sched4, test/sched4; em "Corrigido, falta o usuário testar"). Falta: (2) e (5).
 - [x] **Custos do HLE:** a classe de custo de cada função (código de usuário, entrada no kernel, espera) testada como
   contrato, sem depender do nome. Feito: `[Hle(Cost = HleCost...)]` por função e `HleModule.DefaultCost` por
   biblioteca, `CallbackWait = true` nas esperas com callbacks; `HleCostTests` confere as classes, o custo cobrado por
@@ -3504,6 +3502,20 @@ adiante.
   **O que testar:** F8 no Assassin's Creed III Liberation em gameplay: o report.txt deve ter a seção "Transfers into
   surfaces" com a cópia 704x576 sobre a profundidade e "FORCE_LOAD (reads it)". Testes:
   `GxmFlowTests.TransferIntoADepthSurfaceIsListedWithTheNextScenesLoad`, `SurfaceTransferBookkeepingDoesNotAllocate`.
+- (01/12/2026, falta testar) [P3][G] **Escalonador: quem muda de prioridade vai para o fim da fila** (test/sched4;
+  parte do item "Contratos do escalonador e do ritmo da CPU"). Pelo threadmgr do FW 3.74
+  (`fw374\decomp\os0__kd__threadmgr.skprx.c`, 0x81002b80, a mudança de prioridade/afinidade): uma thread **pronta**
+  sai da fila (0x81001964) e volta no **fim** da nova prioridade (0x810015a4), também quando a prioridade é a mesma; uma
+  thread **rodando** (inclusive a que muda a própria) não volta para a fila: fica no núcleo e só pede troca se uma pronta
+  tem agora prioridade estritamente maior (0x8100b930), então mudar para a mesma prioridade não é um "yield"; uma thread
+  rodando em outro núcleo recebe a mudança por pedido àquele núcleo (0x8100a2c8). O `Scheduler` mantinha o lugar da
+  thread na fila. Agora `Scheduler.PriorityChanged` a põe no fim; A/B `VITASHARP_SCHED_PRIORITY_TAIL=0` (lugar mantido).
+  F8: a linha da thread na fila mostra `line=N` (posição na fila de prontos, 1 = a próxima a ganhar um núcleo). Testes:
+  `SchedulerContractTests.AReadyThreadWhosePriorityChangesJoinsTheTailOfItsNewPriority`,
+  `AReadyThreadChangedToItsOwnPriorityGoesBehindItsEquals` (falham sem a correção) e
+  `ARunnerSettingItsOwnPriorityAgainKeepsItsCore` (contrato). **O que testar:** fps e áudio em gameplay (FIFA 13 na
+  arena, Dead Space, Uncharted) iguais ou melhores; se algum jogo travar ou engasgar onde não engasgava, repetir com
+  `VITASHARP_SCHED_PRIORITY_TAIL=0` e mandar o F8 das duas execuções.
 - (01/12/2026, falta testar) [P3][G] **Escalonador: núcleos com identidade e afinidade das threads** (test/sched3;
   parte do item "Contratos do escalonador e do ritmo da CPU", pendência (1)). Pelo threadmgr do FW 3.74
   (`fw374\decomp\os0__kd__threadmgr.skprx.c`): as threads de aplicação (prioridade interna 0x80-0xFB) ficam numa fila

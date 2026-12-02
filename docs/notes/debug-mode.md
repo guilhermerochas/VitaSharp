@@ -401,6 +401,8 @@ cycles lines carry each thread's priority and affinity mask, its VFP short-vecto
 compiled) and `ready without an emulated core since start`; a thread line of the F8 report adds `prio=`, `affinity=`,
 `core=held` or `core=in-line` (the thread runs on an emulated core, or is ready and in line for one, at the capture),
 `cpu=N` (the emulated core it holds) or `last-cpu=N` (the core it last ran on; threadmgr places it there again on a tie),
+`line=N` (in line: its place in the ready queue, 1 = the next to get a core; priority first, then arrival; a thread whose
+priority changes goes to the tail of its new priority),
 `preempted=N` (times a higher-priority thread took its core while it ran; threadmgr has no time slice among equal
 priorities, so a thread only loses its core by waiting, exiting or this),
 `core-waits=N (X ms, Y ms of them with every core taken, longest Z ms behind [the threads that held the cores])` and,
