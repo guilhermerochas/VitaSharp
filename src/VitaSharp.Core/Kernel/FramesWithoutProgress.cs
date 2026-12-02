@@ -4,36 +4,83 @@ namespace VitaSharp.Core.Kernel;
 
 /// <summary>
 /// A hang that still presents frames: the display keeps showing the same image (a logo, a loading screen) while a game
-/// thread spins in a busy loop (<see cref="HangCause.IsBusyLoop"/>: over <see cref="HangCause.BusyLoopCalls"/> HLE calls
-/// with no wait and no core release) for <see cref="StallMs"/> and more. The no-frame watchdog never fires there, so
-/// without this the F8 capture of such a hang has no "hang cause" (Metal Gear Solid 3 at the collection logo: main polls
-/// sceKernelGetProcessTime in its update loop for minutes with every FIOS thread idle, while frames keep coming).
-/// Called about once a second (desktop watchdog) with the guest threads; returns the STALL line to log, at
-/// <see cref="StallMs"/>, 30 s and 120 s of the same loop, else null.
+/// thread spins in a loop that does not advance, for <see cref="StallMs"/> and more. The no-frame watchdog never fires
+/// there, so without this the F8 capture of such a hang has no "hang cause". Two kinds of loop are caught:
+/// <list type="bullet">
+/// <item>a busy loop (<see cref="HangCause.IsBusyLoop"/>: over <see cref="HangCause.BusyLoopCalls"/> HLE calls with no
+/// wait): Metal Gear Solid 2's main polling a word under a lock;</item>
+/// <item>a hot loop that still waits every frame: the thread's HLE calls per presented frame stay at
+/// <see cref="HotFactor"/> times its own average and at least <see cref="HotCallsPerFrame"/> (Metal Gear Solid 3 at the
+/// collection logo: main polls an FIOS operation with sceKernelGetProcessTime about 15,000 times between its 3-4 waits
+/// of each frame, 31-40 million calls in a minute against 1.4 million in a good boot, so its count since the last wait
+/// never reaches the busy-loop limit).</item>
+/// </list>
+/// Called about once a second (desktop watchdog) with the guest threads and the frames presented; returns the STALL line
+/// to log, at <see cref="StallMs"/>, 30 s and 120 s of the same loop, else null. Only reads counters the threads keep
+/// anyway: nothing is added to the HLE call path.
 /// </summary>
 public sealed unsafe class FramesWithoutProgress
 {
-    /// <summary>Host ms a thread must stay in the same busy loop before it is reported: a long but finite run of calls
-    /// (a sort calling memcmp a million times, about 1.5 s) is no hang.</summary>
+    /// <summary>Host ms a thread must stay in the same loop before it is reported: a long but finite run of calls (a
+    /// sort calling memcmp a million times, about 1.5 s) is no hang.</summary>
     public const long StallMs = 5000;
+
+    /// <summary>HLE calls per presented frame below which a thread is never named a hot loop, and only windows below it
+    /// (quiet ones) make the thread's average: Metal Gear Solid 3's main makes 500-900 calls a frame in a normal boot
+    /// (single one-second bursts of 5,000-9,000 at the title), its render thread about 550; stuck at the logo, main makes
+    /// about 15,000 for minutes.</summary>
+    public const long HotCallsPerFrame = 5000;
+
+    /// <summary>How many times its own average (over its earlier quiet windows) a thread's HLE calls per frame must be
+    /// to be named a hot loop. A thread with fewer than <see cref="AverageWindows"/> quiet windows (it entered the loop
+    /// as it started, or right after its loading: Metal Gear Solid 3's main) is judged by
+    /// <see cref="HotCallsPerFrame"/> alone. Loading windows are never averaged: at a few frames a second they reach
+    /// 13,000-17,000 calls a frame and would hide the hang behind a high average.</summary>
+    public const long HotFactor = 10;
+
+    /// <summary>Frames per host second below which a window is a slow one (loading): it ends any hot loop and is not
+    /// averaged. A hang that presents frames presents them at the game's pace; a loading screen at 1-2 frames a second
+    /// makes any busy loader (a sort calling memcmp a million times) look hot per frame.</summary>
+    public const long MinFramesPerSecond = 10;
+
+    /// <summary>Quiet windows (about seconds) a thread needs before its average counts (<see cref="HotFactor"/>).</summary>
+    public const int AverageWindows = 8;
+
+    /// <summary>Host ms a read sample may run before it is ended with what it has.</summary>
+    public const long SampleMs = 2000;
 
     private static readonly long[] s_thresholds = [StallMs, 30_000, 120_000];
 
+    /// <summary>One thread's HLE call rate between two checks.</summary>
+    private sealed class Rate
+    {
+        public long Calls;
+        public long Waits;
+        public long Frames;
+        public long AtMs;
+        public long AveragePerFrame;
+        public int NormalWindows;
+        public long HotSinceMs = -1;
+        public long PerFrame;
+        public long WaitsPerFrame;
+        public bool Seen;
+    }
+
+    private readonly Dictionary<GuestThread, Rate> _rates = new(ReferenceEqualityComparer.Instance);
     private GuestThread? _thread;
+    private bool _hot;
     private long _sinceMs;
     private long _lastCalls;
     private int _reports;
     private bool _sampled;
     private long _sampleStartMs;
 
-    /// <summary>Host ms a read sample may run before it is ended with what it has.</summary>
-    public const long SampleMs = 2000;
-
-    /// <summary>The STALL line when the longest busy loop among <paramref name="threads"/> has lasted past the next
-    /// threshold at host time <paramref name="nowMs"/>, else null. A loop that waited (its count went down) or ended
-    /// starts over.</summary>
+    /// <summary>The STALL line when the longest busy loop among <paramref name="threads"/> (else the longest hot loop)
+    /// has lasted past the next threshold at host time <paramref name="nowMs"/>, else null. A busy loop that waited (its
+    /// count went down) or a hot loop that cooled down for one check starts over.</summary>
     public string? Check(IReadOnlyList<GuestThread> threads, long frames, long nowMs)
     {
+        UpdateRates(threads, frames, nowMs);
         GuestThread? busiest = null;
         long busiestCalls = 0;
         foreach (GuestThread thread in threads)
@@ -51,23 +98,38 @@ public sealed unsafe class FramesWithoutProgress
             }
         }
 
+        Rate? hotRate = null;
+        busiest ??= Hottest(out hotRate);
+
         if (busiest == null)
         {
-            _thread = null;
             if (_sampled)
             {
                 Cpu.LoopReads.Stop(); // the loop ended before its sample did: the other threads get their backends back
+                _sampled = false;
             }
+
+            _thread?.LoopReadSample = null; // the loop ended: no hang cause names it any more
+            _thread = null;
 
             return null;
         }
 
-        if (!ReferenceEquals(busiest, _thread) || busiestCalls < _lastCalls)
+        bool hot = hotRate != null;
+        if (!ReferenceEquals(busiest, _thread) || hot != _hot || (!hot && busiestCalls < _lastCalls))
         {
+            if (_sampled)
+            {
+                Cpu.LoopReads.Stop();
+            }
+
             _thread = busiest;
-            _sinceMs = nowMs;
+            _hot = hot;
+            _sinceMs = hotRate?.HotSinceMs ?? nowMs;
             _reports = 0;
             busiest.LoopReadSample = null;
+            busiest.LoopOwnReadPercent = -1;
+            busiest.LoopReadOutside = null;
             _sampled = false;
         }
 
@@ -75,7 +137,14 @@ public sealed unsafe class FramesWithoutProgress
         {
             // what the loop polls: the words it reads most, for the STALL line and the F8 hang cause
             GuestThread sampled = busiest;
-            _sampled = Cpu.LoopReads.Start(sampled.Core.State, words => sampled.LoopReadSample = words);
+            // a hot loop waits a frame at a time: its sample runs for SampleMs (many frames), not a fixed block count
+            int blocks = hot ? int.MaxValue : Cpu.LoopReads.SampleBlocks;
+            _sampled = Cpu.LoopReads.Start(sampled.Core.State, sample =>
+            {
+                sampled.LoopOwnReadPercent = sample.OwnPercent;
+                sampled.LoopReadOutside = sample.Outside;
+                sampled.LoopReadSample = sample.Words;
+            }, blocks, sampled.StackAddr, sampled.StackSize);
             _sampleStartMs = nowMs;
         }
         else if (busiest.LoopReadSample == null && nowMs - _sampleStartMs >= SampleMs)
@@ -92,7 +161,119 @@ public sealed unsafe class FramesWithoutProgress
 
         _reports++;
         string reads = HangCause.LoopReadText(busiest);
+        if (hotRate != null)
+        {
+            string average = hotRate.NormalWindows >= AverageWindows
+                ? string.Create(CultureInfo.InvariantCulture, $"{hotRate.PerFrame / Math.Max(1, hotRate.AveragePerFrame)}x its average of {hotRate.AveragePerFrame}")
+                : "no established average";
+            return string.Create(CultureInfo.InvariantCulture,
+                $"frames presented but the game does not advance: {WaitGraph.Named(busiest)} has been in a hot loop for {elapsed / 1000} s ({hotRate.PerFrame} HLE calls per frame, {average}, {hotRate.WaitsPerFrame} waits per frame, pc=0x{busiest.Core.State->R[15]:X8}, calling {busiest.DescribeLoopCalls()}{reads}) (frame {frames})");
+        }
+
         return string.Create(CultureInfo.InvariantCulture,
             $"frames presented but the game does not advance: {WaitGraph.Named(busiest)} has been in a busy loop for {elapsed / 1000} s ({busiestCalls} HLE calls with no wait, pc=0x{busiest.Core.State->R[15]:X8}, calling {busiest.DescribeLoopCalls()}{reads}) (frame {frames})");
+    }
+
+    /// <summary>Ends each live thread's window at this check: its HLE calls and waits per frame presented since the last
+    /// check, then whether that window is hot (it starts or continues the thread's hot loop) or normal (it joins the
+    /// thread's average and ends any hot loop). A check with no new frame changes nothing (a frame stall is the other
+    /// watchdog's).</summary>
+    private void UpdateRates(IReadOnlyList<GuestThread> threads, long frames, long nowMs)
+    {
+        foreach (Rate rate in _rates.Values)
+        {
+            rate.Seen = false;
+        }
+
+        foreach (GuestThread thread in threads)
+        {
+            if (thread.Status is ThreadStatus.Dormant or ThreadStatus.Dead)
+            {
+                continue;
+            }
+
+            GuestThread.TimeSplit split = thread.TimeSplitSoFar;
+            long calls = split.Calls.Count;
+            long waits = split.Waits.Count + thread.WaitReleases;
+            if (!_rates.TryGetValue(thread, out Rate? rate))
+            {
+                _rates[thread] = new Rate { Calls = calls, Waits = waits, Frames = frames, AtMs = nowMs, Seen = true };
+                continue;
+            }
+
+            rate.Seen = true;
+            long newFrames = frames - rate.Frames;
+            if (newFrames <= 0)
+            {
+                continue;
+            }
+
+            rate.PerFrame = (calls - rate.Calls) / newFrames;
+            rate.WaitsPerFrame = (waits - rate.Waits) / newFrames;
+            bool slow = newFrames * 1000 < MinFramesPerSecond * Math.Max(1, nowMs - rate.AtMs);
+            bool quiet = rate.PerFrame < HotCallsPerFrame;
+            bool hot = !slow && !quiet
+                && (rate.NormalWindows < AverageWindows || rate.PerFrame >= HotFactor * Math.Max(1, rate.AveragePerFrame));
+            if (hot)
+            {
+                if (rate.HotSinceMs < 0)
+                {
+                    rate.HotSinceMs = rate.AtMs; // the loop began within this window: timed from the window's start
+                }
+            }
+            else
+            {
+                rate.HotSinceMs = -1;
+            }
+
+            if (quiet && !slow)
+            {
+                rate.NormalWindows++;
+                // the mean of the first quiet windows, then a moving average weighting the last AverageWindows or so
+                int weight = Math.Min(rate.NormalWindows, AverageWindows);
+                rate.AveragePerFrame += (rate.PerFrame - rate.AveragePerFrame) / weight;
+            }
+
+            rate.Calls = calls;
+            rate.Waits = waits;
+            rate.Frames = frames;
+            rate.AtMs = nowMs;
+        }
+
+        List<GuestThread>? gone = null;
+        foreach (KeyValuePair<GuestThread, Rate> entry in _rates)
+        {
+            if (!entry.Value.Seen)
+            {
+                gone ??= [];
+                gone.Add(entry.Key);
+            }
+        }
+
+        if (gone != null)
+        {
+            foreach (GuestThread thread in gone)
+            {
+                _rates.Remove(thread);
+            }
+        }
+    }
+
+    /// <summary>The thread whose hot loop began first (the longest one) and its rate; null when none is in one.</summary>
+    private GuestThread? Hottest(out Rate? hottestRate)
+    {
+        GuestThread? hottest = null;
+        hottestRate = null;
+        foreach (KeyValuePair<GuestThread, Rate> entry in _rates)
+        {
+            Rate rate = entry.Value;
+            if (rate.HotSinceMs >= 0 && (hottestRate == null || rate.HotSinceMs < hottestRate.HotSinceMs))
+            {
+                hottest = entry.Key;
+                hottestRate = rate;
+            }
+        }
+
+        return hottest;
     }
 }
