@@ -134,8 +134,12 @@ public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int Comp
         | (format & ShaderGenerator.RtReinterpretBits);
 
     /// <summary>What the generator reads of a colour surface format: the base format bits (0xF1800000, the output type,
-    /// the raw-bit views, the stored components) and whether its swizzle is not the default (raw output bits).</summary>
-    public static uint CanonicalColorFormat(uint format) => (format & 0xF1800000) | (((format >> 20) & 3) != 0 ? 0x00100000u : 0);
+    /// the raw-bit views, the stored components), whether its swizzle is not the default (raw output bits) and, for a
+    /// one-component base, the component its SWIZZLE1 bit stores (<see cref="GxmColorSurface.StoredComponent"/>: the
+    /// shader moves green or alpha into red, so <c>S16_G</c> (SWIZZLE1 G) and the same base with swizzle 2 translate
+    /// differently). The stored component goes into the low bits, which no base format uses.</summary>
+    public static uint CanonicalColorFormat(uint format) =>
+        (format & 0xF1800000) | (((format >> 20) & 3) != 0 ? 0x00100000u : 0) | (uint)GxmColorSurface.StoredComponent(format);
 
     /// <summary>
     /// The key of the shader these hints translate to: <see cref="Key"/> with each texture and the colour format
