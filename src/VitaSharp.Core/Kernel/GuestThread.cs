@@ -799,6 +799,10 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// <summary>The thread's allocated bytes when its last HLE call returned (Util.AllocLedger: guest code between
     /// calls).</summary>
     private long _allocAtHleReturn = -1;
+
+    /// <summary>What records this thread's HLE calls while it runs a traced plugin hook call (the kernel calls the hook
+    /// makes: file opens, NpDrm queries...), null otherwise; only this thread sets and reads it.</summary>
+    internal IHleCallRecorder? HleCallRecorder { get; set; }
     private static readonly System.Runtime.CompilerServices.StrongBox<long> s_guestCodeAlloc = Util.AllocLedger.Site("guest code (CPU backend)");
 
     private void DispatchHle(CpuState* s)
@@ -860,6 +864,14 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             traceBuffer = _callTrace;
         }
 
+        // a traced plugin hook call on this thread records the calls it makes (one field read when none runs)
+        IHleCallRecorder? recorder = HleCallRecorder;
+        int recordToken = -1;
+        if (recorder != null)
+        {
+            recordToken = recorder.Enter(hleFunction, s->R[0], s->R[1], s->R[2], s->R[3]);
+        }
+
         if (hleFunction.Invoke != null)
         {
             if (hleFunction.IsCallbackWait)
@@ -917,6 +929,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 Capture.HleCallTrace.Returned(traceBuffer!, traceSlot, s->R[0]);
             }
 
+            if (recordToken >= 0)
+            {
+                recorder!.Returned(recordToken, s->R[0]);
+            }
+
             if (ContextReplaced)
             {
                 ContextReplaced = false;
@@ -948,6 +965,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             if (traceSlot >= 0)
             {
                 Capture.HleCallTrace.Returned(traceBuffer!, traceSlot, 0);
+            }
+
+            if (recordToken >= 0)
+            {
+                recorder!.Returned(recordToken, 0);
             }
         }
         // The stub's next instruction is "bx lr": return directly.

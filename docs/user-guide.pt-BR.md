@@ -44,8 +44,10 @@ outro jogo é recusada. Ele vai para onde o console põe, `ux0:psm/<TITLEID>` (`
 o runtime do PSM, com a sua licença. Também precisa do **PSM Runtime Package** (`PCSI00011`, um `.pkg` normal de PS
 Vita com a licença dele). A Biblioteca mostra um jogo de PSM instalado com o nome e o ícone do próprio jogo, e a tela
 inicial do **Sistema do Vita** mostra a bolha dele depois que o sistema reconstrói a sua base (na inicialização seguinte
-à instalação, como no console). Rodar jogos de PSM ainda está em andamento (veja o [roadmap](roadmap.md)); um jogo de
-PSM instalado por uma versão anterior precisa ser instalado de novo.
+à instalação, como no console). Rodar jogos de PSM ainda está em andamento (veja o [roadmap](roadmap.md)).
+Como no console, um jogo de PSM precisa de uma conta PSN na unidade (`/CONFIG/NP/account_id` no registro do sistema):
+o runtime dá à licença do jogo o nome dessa conta, e um plugin de licença (como o NoPsmDrm) só funciona numa
+unidade que tenha uma. Um jogo de PSM instalado por uma versão anterior precisa ser instalado de novo.
 
 ## Firmware
 

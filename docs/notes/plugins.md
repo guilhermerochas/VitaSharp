@@ -149,6 +149,11 @@ return word, which puts it back: the guest's registers and stack stay as they we
 save state. The summary adds, per hook, the calls that answered themselves and, for the traced calls, the values
 returned (top 5), how many were changed and how many wrote an output. After the traced calls a hook costs only its
 counters.
+The HLE calls the hook itself makes during a traced call (the kernel's file, registry and NpDrm
+functions a license plugin uses) are listed in that call's line, `calls in the hook: ksceIoOpen(0x... "ux0:...", 0x1,
+0x0, 0x0) = 0x...; ...` (an argument that points to a printable string shows it, and an output string the call wrote
+shows as `r0 now "..."`; 24 per call, the rest counted), and the summary adds `calls made in the hook:` per function
+with the count and the last result. The original the hook continues to is not one of them.
 
 A recording (F8) keeps the hooks too: its context.txt lists each hook with its counters at the start and at the stop
 (one tab-separated `plugin hook:` line each), its log.txt has the `called` lines, and report.txt has a "Plugin hooks"

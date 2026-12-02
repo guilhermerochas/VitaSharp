@@ -2269,6 +2269,26 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   recusaria do mesmo jeito. A fazer: confirmar pelo log do plugin (ksceIoDopen/ksceNpDrmGetRifName no hook) e, com
   uma conta na unidade (o mesmo cenário de um Vita que já entrou na PSN), conferir que a cópia acontece e o app
   chega a scePsmDrmGetRifKey/app.exe.
+  Feito (fix/psmacct, 02/12/2026): o log/F8 mostra as chamadas que um hook de plugin faz nas chamadas rastreadas
+  (`plugin hook N call M: ...; calls in the hook: ksceIoDopen("ux0:psm/<id>/RO/License", ...) = 0x101; ...`, com os
+  caminhos/nomes apontados pelos argumentos e as saídas em texto; o resumo `Plugin hooks` soma por função com o último
+  resultado; o original para o qual o hook segue não entra). Teste
+  `PluginHookCallLogTests.TheKernelCallsAHookMakesAreLoggedWithTheirPathsAndResults` (falha sem a correção). Com uma
+  conta sintética no registro da unidade (/CONFIG/NP/account_id), o hook de ksceKernelCreateProcess do NoPsmDrm abre
+  `ux0:psm/<id>/RO/License`, lê FAKE.RIF/FAKE.RIF_ANDROID e grava a licença com o nome AES da conta; o psmkdc acha a
+  licença (GetRifName/GetRifInfo = 0, sem recover_psm_license). Nenhuma divergência do emulador no caminho da conta
+  (GetRifName com conta não-zero dá o nome AES do 3.74). Jogos PSM precisam de uma conta configurada na unidade,
+  como no Vita (o NoPsmDrm só funciona num Vita ativado na PSN).
+  Onde cada app para agora: GravityNinja (NPNA99998) passa scePsmDrmGetRifKey, carrega app.exe e as DLLs
+  (EDATA), inicia o GLES (Piglet/Gxm) e a Main do app lança `FileNotFoundException` em
+  `Sce.PlayStation.Core.Audio.Bgm..ctor` (AudioManager.AddMusic): o pacote só tem `sounds/Effects/*.wav`, sem
+  música, então é provável que falhe igual num Vita (a confirmar qual arquivo o Bgm abre); nenhum quadro do app.
+  psmtetris (NPNA99999) para antes do app.exe: depois do ScePsmBootCheck o libpsm lê `am106:Application/app.info`
+  (0x220 bytes, lseek 0x50 e 0x170), sceAppUtilInit devolve 0x80100603, sceAppMgrAppParamSetString(0x65, NULL)
+  devolve 0x80800001 e o runtime desmonta e chama sceKernelCallAbortHandler(0x103), sem imprimir o app.info (o
+  GravityNinja imprime `app.info : memory : ...`). A fazer: a primeira divergência do psmtetris (o app.info dele
+  não tem os valores de memória/tela; conferir no libpsm o que leva ao 0x103 e se o Vita recusa igual) e o arquivo
+  que o Bgm do GravityNinja pede.
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e

@@ -158,6 +158,11 @@ palavra própria e entrega ao hook a palavra de retorno da stub, que o devolve: 
 ficam como estavam, e uma chamada em andamento sobrevive a um save state. O resumo acrescenta, por hook, as chamadas que
 responderam sozinhas e, nas chamadas rastreadas, os valores devolvidos (os 5 mais comuns), quantos foram alterados e
 quantas escreveram numa saída. Depois das chamadas rastreadas, um hook custa só os contadores.
+As chamadas HLE que o próprio hook faz numa chamada rastreada (as funções de arquivo, registro e NpDrm do kernel que um
+plugin de licença usa) aparecem na linha da chamada, `calls in the hook: ksceIoOpen(0x... "ux0:...", 0x1, 0x0, 0x0) =
+0x...; ...` (um argumento que aponta para um texto legível o mostra, e um texto de saída que a chamada escreveu aparece
+como `r0 now "..."`; 24 por chamada, o resto contado), e o resumo soma `calls made in the hook:` por função, com o
+número e o último resultado. A original para a qual o hook segue não entra.
 
 Uma gravação (F8) também guarda os hooks: o context.txt lista cada hook com os contadores no início e no fim (uma linha
 `plugin hook:` separada por tabulações para cada um), o log.txt tem as linhas `called` e o report.txt tem a seção
