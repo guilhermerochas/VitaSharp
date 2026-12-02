@@ -2319,7 +2319,28 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   grafo de espera e o veredito (HangCause) tratam a espera de uma thread na própria trava como espera de serviço, sem
   thread dona e sem ciclo, e quem espera o fim dela continua apontando para ela. Teste
   `WaitGraphTests.AServiceWaitOnTheThreadsOwnLockIsNotACycleWithItself` (falha sem a correção).
-  Falta (teste do usuário): no GravityNinja, tocar num mundo e numa fase e jogar.
+  Feito (fix/psmtouch, 02/12/2026): o toque não tinha defeito; o roteiro tocava na hora errada. O GravityNinja lê a
+  escolha do mundo só por toque: `UISystem.Update(Touch.GetData(0))` a cada quadro e `Button.ButtonAction` (toque
+  que desce e sobe dentro do botão) nos 27 botões de "PICK A WORLD"; X não faz nada nessa tela (no título, X com
+  "play" selecionado e o toque no círculo START avançam). O runtime PSM (scePssThread) lê com `sceTouchPeek(0, d, 1)`
+  e recebe o toque inteiro: reportNum=1, o mesmo id e x 99 y 423 (0..1919 x 0..1087) enquanto o dedo fica, depois
+  reportNum=0. No roteiro antigo (`start@f200,tap@f400,tap@f700,tap@f1000,tap@f1300,cross@f1500`) todos os toques
+  caíam ainda no título; só o X do f1500 levava a "PICK A WORLD", sem toque depois. Com
+  `tap@f600:0.75:0.40,tap@f1000:0.052:0.39` (círculo START, depois o mundo 0) o mundo 0 é escolhido e o jogo começa
+  a carregar a fase (InitializeGame, leituras EDATA), mas o Mono do runtime aborta ~7 s depois: `* Assertion at
+  c:\source\mono-psm\mono\mini\mini-exceptions.c:458, condition 'generic_info' not met` e BKPT em
+  SceLibMonoBridge+0x2F1A (ScePsmMain), na pilha de exceção do Mono (SceLibMono+0xC8D5A...). Item novo abaixo. O
+  F8/log ganhou a linha `[touch] front peek(count=1) -> 1: vblank V t=T reportNum=N [id I x X y Y force F]` a cada
+  mudança do que uma leitura entrega (no máximo 400 por painel), com teste
+  `DisplayCtrlTouchTests.APeekAtATimeSeesDownHoldUpAndTheLogKeepsTheSequence` (falha sem a linha).
+  Falta: a asserção `generic_info` do Mono no carregamento da fase (próximo item); depois, o usuário tocar num mundo
+  e jogar.
+- [ ] [P1] PSM: GravityNinja (NPNA99998) aborta ao carregar a fase escolhida em "PICK A WORLD": o Mono do runtime
+  (PCSI00011) falha em `mini-exceptions.c:458, condition 'generic_info' not met` durante o desenrolar de uma exceção
+  gerenciada (BKPT em SceLibMonoBridge+0x2F1A, pilha SceLibMono+0xC8D5A, +0xC90C4, +0xCEC66, +0xD4B94), ~7 s depois
+  do toque, entre as leituras EDATA do InitializeGame. A fazer: qual exceção gerenciada é lançada (o mini lê o
+  contexto genérico do quadro: registro/slot de rgctx/vtable) e onde o emulador diverge (CPU, desenrolar, memória).
+  Roteiro: `--input=tap@f600:0.75:0.40,tap@f1000:0.052:0.39`.
   Divergência anotada, não corrigida (ThreadMgr, área do fix/schedcore): sceKernelCreateSema com contagem inválida
   devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do 3.74 devolve 0x8002000F (ILLEGAL_COUNT), e atributo fora de
   0xA080 (0x8000 só com permissão) 0x8002000E e opt->size > 4 0x8002000B; os testes de ThreadMgr/KernelSyscallForms
