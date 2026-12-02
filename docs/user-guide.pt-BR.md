@@ -209,18 +209,17 @@ busca de exports e imports, injeção de dados, hooks de função), como um cons
 
 - **Como ligar:** launcher **Configurações > Avançado**; Android **Configurações > Depuração**; linha de comando
   `--kernel-plugins=on|off`; ambiente `VITASHARP_KERNEL_PLUGINS=1` (as chaves valem sobre a variável).
-- **Pasta:** `ur0:kernel_plugins/` (no computador `fs/ur0/kernel_plugins/`, igual no Windows, Linux, macOS e Android),
-  ao lado de `ur0:tai`, guarda o `config.txt`. As linhas dele são caminhos do Vita, como no Vita
-  (`ur0:tai/kubridge.skprx`): os plugins ficam em `fs/ur0/tai` (ou `fs/ux0/tai`), onde os homebrews conferem os
-  arquivos. Uma linha sem dispositivo (`meu.skprx`) é um arquivo que você coloca em `ur0:kernel_plugins/`. Seções como
-  no Vita: `*KERNEL` para os plugins de kernel, `*ALL` / `*TITLEID` para os de usuário, `*main` é a tela inicial.
-- **Alternativa:** sem `ur0:kernel_plugins/config.txt`, é lido o `fs/ux0/tai/config.txt` do Vita (senão
-  `fs/ur0/tai/config.txt`), como copiado de um Vita.
-- **Mudança automática:** na primeira vez com a opção ligada, o `config.txt` do Vita vai para `ur0:kernel_plugins/`
-  sem mudanças (uma cópia fica como `ur0:kernel_plugins/config.txt.bak`); os plugins, o arquivo do próprio framework e
-  os arquivos de dados dos plugins ficam em `ur0:tai`. O arquivo do próprio framework nunca é carregado: o emulador
-  oferece as bibliotecas dele. A pasta das versões anteriores (`kernel_plugins/` ao lado de `fs/` na pasta de dados)
-  vai do mesmo jeito para `ur0:kernel_plugins/`, e a pasta antiga vazia é apagada.
+- **Configuração:** a do Vita, como no Vita: `fs/ux0/tai/config.txt`, senão `fs/ur0/tai/config.txt`, como copiado de
+  um Vita, lida onde está (nunca movida nem mudada). As linhas dele são caminhos do Vita (`ur0:tai/kubridge.skprx`); os
+  plugins ficam em `fs/ur0/tai` (ou `fs/ux0/tai`), onde os homebrews conferem os arquivos. Seções como no Vita:
+  `*KERNEL` para os plugins de kernel, `*ALL` / `*TITLEID` para os de usuário, `*main` é a tela inicial. O arquivo do
+  próprio framework nunca é carregado: o emulador oferece as bibliotecas dele.
+- **Alternativa:** só quando o Vita não tem configuração é lida a pasta do emulador `ur0:kernel_plugins/` (no
+  computador `fs/ur0/kernel_plugins/`, igual no Windows, Linux, macOS e Android): o `config.txt` dela, onde uma linha
+  sem dispositivo (`meu.skprx`) é um arquivo que você coloca nessa pasta. Um `ur0:kernel_plugins/config.txt` ao lado de
+  uma configuração do Vita (a cópia que versões anteriores faziam) fica guardado e não é lido; o log avisa. A pasta das
+  versões anteriores (`kernel_plugins/` ao lado de `fs/` na pasta de dados) vai para `ur0:kernel_plugins/`, e a pasta
+  antiga vazia é apagada.
 - **Log:** uma linha por plugin, `kernel plugin <caminho>: loaded and started (<nome>) (at system boot)`, `... not
   started: no module provides ...` ou `... not loaded (...)`. Os plugins de `*KERNEL` carregam no boot do sistema, antes
   do lançamento do título, mesmo quando esse lançamento falha.

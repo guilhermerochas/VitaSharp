@@ -97,16 +97,32 @@ public sealed partial class SystemServicesVsh
     int PsmDrmRemoveActData(uint accountId) =>
         ThroughPsmDrmExport(0x4CD5375C, () => kscePsmDrmRemoveActDataThroughEntry(accountId), accountId);
 
-    /// <summary>(5 outputs): the PSM activation's fields, through kscePsmDrmGetActInfo.</summary>
+    /// <summary>
+    /// (int *word0, int *word1, SceUInt64 *accountId, SceUInt64 *startTime, SceUInt64 *expirationTime): the PSM
+    /// activation's fields, as SceNpDrm 3.74's syscall gets them: every output may be NULL (no check of its own); each
+    /// non-NULL one gets a zeroed kernel copy (4, 4, 8, 8, 8 bytes) that kscePsmDrmGetActInfo fills and that is copied
+    /// out whatever it answers. All five arguments (the fifth on the caller's stack) reach the export through its entry,
+    /// so a kernel plugin hook on it fills them as on the console.
+    /// </summary>
     [Hle("scePsmDrmGetActInfo", Default = true)]
-    int PsmDrmGetActInfo(uint first, uint second, uint third, uint fourth)
+    int PsmDrmGetActInfo(uint word0, uint word1, uint accountId, uint startTime, uint expirationTime)
     {
-        if (first == 0)
-        {
-            return NPDRM_ERR_INVALID;
-        }
+        ZeroOutput(word0, 4);
+        ZeroOutput(word1, 4);
+        ZeroOutput(accountId, 8);
+        ZeroOutput(startTime, 8);
+        ZeroOutput(expirationTime, 8);
+        return ThroughPsmDrmExport(0xB09003A7,
+            () => kscePsmDrmGetActInfoThroughEntry(word0, word1, accountId, startTime, expirationTime),
+            word0, word1, accountId, startTime, expirationTime);
+    }
 
-        return ThroughPsmDrmExport(0xB09003A7, () => kscePsmDrmGetActInfoThroughEntry(first), first, second, third, fourth);
+    static void ZeroOutput(uint output, uint size)
+    {
+        if (output != 0)
+        {
+            GuestMemory.Fill(output, 0, size);
+        }
     }
 
     [Hle("_sceNpDrmCheckActData", Default = true)]

@@ -2449,17 +2449,24 @@ public sealed partial class Emulator : IDisposable
         return results;
     }
 
-    /// <summary>The plugin configuration's text: the emulator's plugin folder's config.txt, else ux0:tai/config.txt, or
-    /// ur0:tai/config.txt only when that does not exist (the plugin loader's order); null without one or when the plugin
-    /// loader would refuse it (<see cref="PluginConfig.IsValid"/>).</summary>
+    /// <summary>The plugin configuration's text, as the console's plugin loader picks it: ux0:tai/config.txt, else
+    /// ur0:tai/config.txt (the recovery one); the emulator's plugin folder's config.txt only when the Vita has neither
+    /// (a configuration of its own, or one an earlier version left there, never hides the Vita's: it stays untouched and
+    /// the log says it is not read). Null without one or when the plugin loader would refuse it
+    /// (<see cref="PluginConfig.IsValid"/>).</summary>
     private string? ReadPluginConfig()
     {
-        foreach (string path in PluginConfig.Paths.Prepend(PluginFolderConfig))
+        foreach (string path in PluginConfig.Paths.Append(PluginFolderConfig))
         {
             string? host = path == PluginFolderConfig ? path : Vfs.Resolve(path);
             if (host == null || !File.Exists(host))
             {
                 continue;
+            }
+
+            if (path != PluginFolderConfig && File.Exists(PluginFolderConfig))
+            {
+                Log.Info($"plugins: {path} is the configuration (the Vita's, read first); ur0:kernel_plugins/config.txt is kept as it is and not read");
             }
 
             string text = File.ReadAllText(host);
