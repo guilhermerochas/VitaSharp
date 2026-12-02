@@ -4620,11 +4620,13 @@ adiante.
     (`next block, demuxer at, seeks; handle N: StartFileStreaming done/not called, units read video#0 457 ...`).
     Com isso o StartFileStreaming volta e o filme começa (457 unidades), mas o readOffset do MGS2 volta a girar no
     alocador depois do pulo ao fim e da volta (o leitor do jogo não espera esse pulo; o libscemp4 nunca o faz).
-    Próximo (1 tentativa feita, não entregue): fazer o FFmpeg ler o cabeçalho só para a frente como o libscemp4
-    (ex.: `AVIOContext.seekable = 0` só durante o `avformat_open_input`; o teste
-    `AStreamedMovieHeaderIsReadFrontToBack` com um MP4 de moov no começo + átomo final falha sem isso, "read at
-    0x3CA26, past mdat"), mas essa troca deu access violation no `StreamIo.Dispose` (`av_freep(&context->buffer)`)
-    e no jogo ainda houve 2 seeks: falta ver quem mexe no buffer da AVIO no modo não-seekable e o que causa os seeks.
+    Corrigido em 5eb6ff43 (fix/mp4unit): o `Mp4Demuxer.Open(Stream)` lê o cabeçalho só para a frente, como o
+    libscemp4 (durante o `avformat_open_input` o callback de seek da AVIO recusa pulos para depois dos bytes já lidos;
+    o tamanho continua respondendo; um filme com o moov depois do mdat é reaberto com seeks livres). Teste
+    `VideoDecoderTests.AStreamedMovieHeaderIsReadFrontToBack` (falha sem: "read at 0x3CA26, past mdat"). No jogo
+    (headless, nav: wait 260, direita, X, wait 90, X): o MGS2 passa do logo e o filme de abertura toca (890 unidades
+    de vídeo no quadro 1405, 0 seeks, streaming 3 blocos à frente). Testar: MGS2 pelo menu da coleção → Start Game: o
+    filme "KONAMI ... PRESENTS / A HIDEO KOJIMA GAME" toca e o jogo segue.
   Entrega movida para "Corrigido, falta o usuário testar" (vidro do MGS3, mgs3g, 22/11/2026); o resto segue aberto aqui.
 - (29/11/2026, falta testar) [P3][M] Localização do próprio PC como fonte "system" (feat/gps-host1):
   `--location=system` (ou "system" no campo Localização) passa a responder ao SceLibLocation com o serviço de
