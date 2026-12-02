@@ -402,10 +402,12 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
     /// sceKernelUnlockLwMutex2 with every other thread waiting, reported only as "Running in sceKernelLockLwMutex").
     /// Over <see cref="HangCause.BusyLoopCalls"/> calls with no wait and no core release, the verdict counts a busy loop
     /// and the thread's entry gives the calls, the pc, both functions with their first argument and lr, and the word
-    /// that argument points at. Exactly the limit is not one; a wait or a blocked call starts the count again.</summary>
+    /// that argument points at. Exactly the limit is not one; a wait or a blocked call starts the count again, a
+    /// preemption does not.</summary>
     [Fact]
     public void AThreadPollingUnderALockIsNamedABusyLoop()
     {
+        const long PreemptEvery = 100_000;
         var lockCall = new HleFunction { Nid = 0, Name = "sceTestLock", Library = "test", CostClass = HleCost.KernelEntry };
         var unlockCall = new HleFunction { Nid = 1, Name = "sceTestUnlock", Library = "test", CostClass = HleCost.KernelEntry };
         var waitCall = new HleFunction { Nid = 2, Name = "sceTestWait", Library = "test", CostClass = HleCost.SchedulerWait };
@@ -446,9 +448,23 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
                             Poll(self, HangCause.BusyLoopCalls);
                             break;
                         case 3:
-                            // the lock blocked once: the thread gave its core away
-                            self.CountCoreRelease();
+                            // the lock blocked once: the thread gave its core away to wait
+                            Scheduler.Release(self);
+                            Scheduler.Acquire(self);
                             Poll(self, HangCause.BusyLoopCalls);
+                            break;
+                        case 4:
+                            // preempted every 100,000 calls (what Scheduler.Yield does to the thread: its core taken
+                            // back, a preemption counted), never waiting after one wait: still one busy loop
+                            self.NoteHleCallForLoop(waitCall, 0, 0x81000030u);
+                            self.SplitAtHleReturn(waitCall);
+                            for (long done = 0; done <= HangCause.BusyLoopCalls; done += PreemptEvery)
+                            {
+                                self.CountCoreRelease();
+                                self.CountPreemption();
+                                Poll(self, PreemptEvery);
+                            }
+
                             break;
                         default:
                             return;
@@ -482,13 +498,19 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
                 Run(2);
                 Assert.DoesNotContain("busy loop", HangCause.Analyze([poller.Thread], 0)[0], StringComparison.Ordinal);
 
-                // so does a call that blocked (a core release)
+                // so does a call that blocked (the core given away to wait)
                 Run(3);
                 Assert.DoesNotContain("busy loop", HangCause.Analyze([poller.Thread], 0)[0], StringComparison.Ordinal);
+
+                // a preemption is not a wait: the count goes on through it (Metal Gear Solid 3's main at the logo,
+                // preempted all the time by the scheduler of 01/12, never passed the limit and the sample never ran)
+                Run(4);
+                List<string> preempted = HangCause.Analyze([poller.Thread], 0);
+                Assert.Contains($", busy loop: {HangCause.BusyLoopCalls / PreemptEvery * PreemptEvery + PreemptEvery} HLE calls with no wait, pc=0x", preempted[0], StringComparison.Ordinal);
             }
             finally
             {
-                Volatile.Write(ref phase, 4);
+                Volatile.Write(ref phase, 5);
                 step.Release();
                 _h.Join(poller);
             }
