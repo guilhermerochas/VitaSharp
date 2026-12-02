@@ -614,6 +614,13 @@ public sealed class ControllerSettingsPanel : UserControl
                 _motionRowsHeader = h;
                 _bindingRows.Children.Add(h);
             }
+            if (c == VitaControl.ArZoomIn)
+            {
+                // new: the virtual Vita of "Ativar cartas VR" (only read while the option is on)
+                var h = Header(Loc.Get("CsHeaderArCards"));
+                h.FontSize = 13;
+                _bindingRows.Children.Add(h);
+            }
             if (c == VitaControl.PauseEmulation)
             {
                 // host hotkeys: handled by the emulator, never seen by the game

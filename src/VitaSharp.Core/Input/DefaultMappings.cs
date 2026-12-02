@@ -79,6 +79,8 @@ public static class DefaultMappings
         (VitaControl.TiltLeft, ["Keypad4", "F"]), (VitaControl.TiltRight, ["Keypad6", "H"]),
         (VitaControl.TwistLeft, ["Keypad7", "R"]), (VitaControl.TwistRight, ["Keypad9", "Y"]),
         (VitaControl.MotionRecenter, ["Keypad5", "B"]),
+        // "Ativar cartas VR" (only read while the option is on)
+        (VitaControl.ArZoomIn, ["PageUp"]), (VitaControl.ArZoomOut, ["PageDown"]), (VitaControl.ArGrabCard, ["M"]),
     ];
 
     /// <summary>Binds the default motion keys to the motion controls that have no binding yet, skipping keys the
@@ -128,6 +130,8 @@ public static class DefaultMappings
         p.Add(VitaControl.Right, InputBinding.Of(PadButton.DpadRight));
         p.Add(VitaControl.L3, InputBinding.Of(PadButton.LeftStick));
         p.Add(VitaControl.R3, InputBinding.Of(PadButton.RightStick));
+        // "Ativar cartas VR": R3 also gives the right stick to the virtual Vita (handheld games ignore R3)
+        p.Add(VitaControl.ArPadMove, InputBinding.Of(PadButton.RightStick));
         p.Add(VitaControl.LStickLeft, InputBinding.Of(PadAxis.LeftX, -1));
         p.Add(VitaControl.LStickRight, InputBinding.Of(PadAxis.LeftX, 1));
         p.Add(VitaControl.LStickUp, InputBinding.Of(PadAxis.LeftY, -1));

@@ -2062,10 +2062,14 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     5 do teclado numérico e a tecla 5 (Digit5), F8: log `Camera: Back camera -> Ambiente AR virtual ...` e linha
     `rear camera:` do `context.txt`. Testes: `ArCardsTests`. Custo medido: ~16 ms por quadro 640x480 numa CPU
     carregada (só re-renderiza quando a pose muda, na thread própria da câmera).
-  - [ ] Fatia 2: controles do Vita virtual (botão do meio + arrastar gira/inclina, Shift + meio anda, roda e
-    PageUp/PageDown aproximam, T/G/F/H inclinam, Shift+T/G/F/H andam, R/Y giram, M segurado arrasta o cartão sob o
-    mouse; controle: R3 alterna o analógico direito, L2+analógico anda, R2+analógico aproxima; giroscópio do controle
-    movendo a pose), suavização da pose, aceleração linear no acelerômetro.
+  - [x] Fatia 2 (01/12/2026, feat/arcards): controles do Vita virtual como no protótipo v3, só com a opção ligada
+    (`ArEnvironment.Controls.cs`, `ArCardsInput`): botão do meio + arrastar gira/inclina, Shift + meio anda, roda e
+    PageUp/PageDown aproximam, T/G/F/H inclinam, Shift+T/G/F/H andam, R/Y giram, B/5/Num5 recentralizam, M segurado
+    arrasta o cartão sob o mouse (raio da câmera traseira até a mesa); controle: R3 alterna o analógico direito (o jogo
+    o lê no centro enquanto move o Vita), L2+analógico anda, R2+analógico aproxima; giroscópio do controle gira o
+    Vita com "Usar giroscópio do controle" ligado. A pose segue o alvo suavemente (1 - e^(-9 dt) por passo). Atalhos
+    novos remapeáveis em Controles, grupo "Cartas VR (novo)" (`VitaControl.ArZoomIn/ArZoomOut/ArGrabCard/ArPadMove`).
+    Testes: `ArCardsControlsTests`. Falta: aceleração linear no acelerômetro (andar com o Vita).
   - [ ] Fatia 3: janela "Ambiente AR virtual" (mesa vista de fora, marcar quais cartões ficam na mesa, arrastar,
     girar 15°, olhar para o cartão selecionado, distância).
   - [ ] Fatia 4: fundo "sala simples" na UI e "minha webcam atrás" (webcam como fundo da mesa); importar o PDF das

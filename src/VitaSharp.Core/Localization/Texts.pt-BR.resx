@@ -552,6 +552,21 @@
   <data name="CsHeaderOptions" xml:space="preserve">
     <value>Opções</value>
   </data>
+  <data name="CtlArZoomIn" xml:space="preserve">
+    <value>Cartas VR: aproximar</value>
+  </data>
+  <data name="CtlArZoomOut" xml:space="preserve">
+    <value>Cartas VR: afastar</value>
+  </data>
+  <data name="CtlArGrabCard" xml:space="preserve">
+    <value>Cartas VR: segurar o cartão sob o mouse</value>
+  </data>
+  <data name="CtlArPadMove" xml:space="preserve">
+    <value>Cartas VR: analógico direito move o Vita (alterna)</value>
+  </data>
+  <data name="CsHeaderArCards" xml:space="preserve">
+    <value>Cartas VR (novo) - só com Ativar cartas VR ligada</value>
+  </data>
   <data name="CsHeaderTilt" xml:space="preserve">
     <value>Movimento (inclinar o Vita)</value>
   </data>

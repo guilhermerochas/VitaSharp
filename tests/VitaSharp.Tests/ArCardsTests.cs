@@ -257,17 +257,17 @@ public sealed class ArCardsTests(ITestOutputHelper output) : IDisposable
         var away = new ArPose(0.3f, -0.2f, 1f, 0.5f, 0.8f, 0.4f);
         environment.Pose = away;
         environment.SetKeys(new HashSet<string> { "Number5" }, mappedRecenter: false);
-        Assert.Equal(ArPose.OverTable, environment.Pose);
+        Assert.Equal(ArPose.OverTable, environment.Goal);
 
         // held: no repeat
         environment.Pose = away;
         environment.SetKeys(new HashSet<string> { "Number5" }, mappedRecenter: false);
-        Assert.Equal(away.Clamped(new ArScene()), environment.Pose);
+        Assert.Equal(away.Clamped(new ArScene()), environment.Goal);
 
         // released, then B / keypad 5 (the mapped "Recentralizar")
         environment.SetKeys(new HashSet<string>(), mappedRecenter: false);
         environment.SetKeys(new HashSet<string> { "B" }, mappedRecenter: true);
-        Assert.Equal(ArPose.OverTable, environment.Pose);
+        Assert.Equal(ArPose.OverTable, environment.Goal);
     }
 
     [Fact]

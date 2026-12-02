@@ -552,6 +552,21 @@
   <data name="CsHeaderOptions" xml:space="preserve">
     <value>Options</value>
   </data>
+  <data name="CtlArZoomIn" xml:space="preserve">
+    <value>VR cards: closer</value>
+  </data>
+  <data name="CtlArZoomOut" xml:space="preserve">
+    <value>VR cards: farther</value>
+  </data>
+  <data name="CtlArGrabCard" xml:space="preserve">
+    <value>VR cards: hold the card under the mouse</value>
+  </data>
+  <data name="CtlArPadMove" xml:space="preserve">
+    <value>VR cards: right stick moves the Vita (toggle)</value>
+  </data>
+  <data name="CsHeaderArCards" xml:space="preserve">
+    <value>VR cards (new) - only with Enable VR cards on</value>
+  </data>
   <data name="CsHeaderTilt" xml:space="preserve">
     <value>Motion (tilting the Vita)</value>
   </data>

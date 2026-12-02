@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=bf3d006d9293e1002345c42ea257f551c09237e8f4da39a6e47cefa68bcdbdaa -->
+<!-- pair: ar-cards.pt-BR.md sha256=ff9674130d79b1e3e23a5631040a6345fc2f299f3e9ed74bd3327a6cad9d1c85 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -44,12 +44,29 @@ the top of the picture). PDFs are not read yet: export each card as an image.
 
 ## Moving the virtual Vita
 
+The controls work only while the option is on; off, every key, button and the mouse do what they did before. The
+new ones (closer, farther, hold the card, right stick moves the Vita) are remappable in **Settings > Controls**, in the
+**VR cards (new)** group; the tilt, twist and re-centre keys are the ones of the motion group there.
+
 | Control | What it does |
 | --- | --- |
+| Middle mouse button + drag | Turns (left/right) and tilts (up/down) the Vita around the point it looks at |
+| `Shift` + middle button + drag | Walks over the table |
+| Mouse wheel, `PageUp` / `PageDown` | Closer / farther |
+| `T` / `G` / `F` / `H` (keypad `8` `2` `4` `6`) | Tilt forward / back / left / right |
+| `Shift` + `T` / `G` / `F` / `H` | Walk forward / back / left / right over the table |
+| `R` / `Y` (keypad `7` `9`) | Turn left / right |
 | `B`, keypad `5` or the `5` key | Re-centre: back to "holding the Vita over the table" |
+| `M` held with the mouse over a card | Drags that card on the table (release `M` to drop it) |
+| Controller `R3` | Switches the right stick between the game and the Vita (while it moves the Vita, the game reads it centred) |
+| Right stick (after `R3`) | Turns and tilts; with `L2` held it walks, with `R2` held it moves closer / farther |
+| Controller gyroscope | With **Use the controller's gyroscope** on (Settings > Controls), turning the controller turns the Vita |
 
-More controls (mouse, keyboard, controller, the window that shows the table from outside, the room and webcam
-backgrounds) come in the next updates of this feature; the plan is in the roadmap.
+`Shift` is the left one: the right `Shift` is also Select in the default keyboard mapping. The triggers act as L/R in
+the default controller mapping, so the game also sees L/R while `L2` / `R2` are held.
+
+The window that shows the table from outside, the room and webcam backgrounds come in the next updates of this
+feature; the plan is in the roadmap.
 
 ## What a capture says
 
