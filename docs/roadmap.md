@@ -2341,23 +2341,23 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   do toque, entre as leituras EDATA do InitializeGame. A fazer: qual exceção gerenciada é lançada (o mini lê o
   contexto genérico do quadro: registro/slot de rgctx/vtable) e onde o emulador diverge (CPU, desenrolar, memória).
   Roteiro: `--input=tap@f600:0.75:0.40,tap@f1000:0.052:0.39`.
-  Em andamento (fix/psmmono, 02/12/2026, WIP sem correção): reproduzido (quadro 1011, 46 s); antes da asserção o log
-  não tem nenhuma linha de data abort: sem tratador de exceção registrado as guardas de data abort ficam desligadas e
-  uma leitura de endereço não mapeado (ex.: campo de um objeto nulo) devolve zeros em silêncio. No Vita a verificação
-  implícita de nulo do Mono é um data abort: o threadmgr 3.74 (`FUN_81008a84`, só estudo) suspende a thread de usuário
-  que faltou (estado 0x100), põe na fila do objeto de exceção do processo um registro {+4 uid da thread, +8 tipo
-  (0x1 data abort, com +0x10 = endereço da falta; 0x100 prefetch abort; 0x200 evento de depuração/BKPT), se o
-  bit do tipo estiver na máscara da thread} e acorda quem espera em `_sceKernelWaitException(máscara 0x1|0x100|0x200,
-  info de até 0x18 bytes, timeout)` (`FUN_81028d80`; `sceKernelWaitExceptionForMono` = `sceKernelWaitException` na
-  libkernel). A 'PssExceptionHandlerThread' do mono_bridge espera aí, lê o contexto
-  (`sceKernelGetThreadContextForMono`), transforma em NullReferenceException e retoma a thread. O VitaSharp
-  (`VmThreads.WaitException`) bloqueia para sempre e nunca entrega: o `this` nulo de uma chamada que no Vita lançaria
-  NullReferenceException entra no método genérico compartilhado, e a próxima exceção gerenciada que desempilha esse
-  quadro lê o contexto genérico nulo (a asserção). Hipótese forte, não provada por teste. A fazer: entregar data
-  abort/prefetch abort/BKPT de thread de usuário à fila de exceções do processo quando há uma thread em
-  sceKernelWaitException (armar as guardas nesse momento), com o registro de 0x18 bytes e a suspensão da thread como o
-  threadmgr; descobrir quem liga a máscara por thread (thread+0x17C no 3.74) e os argumentos exatos que o mono_bridge
-  passa; F8: linha por leitura de endereço não mapeado enquanto há tratador de VM esperando.
+  Feito (fix/psmmono, 02/12/2026): exceções de CPU entregues ao runtime gerenciado como o threadmgr 3.74
+  (`FUN_81008a84`/`FUN_81028d80`, só estudo). Uma thread em `sceKernelWaitException(ForMono)(máscara 0x1|0x100|0x200,
+  info de até 0x18 bytes, timeout)` arma a entrega do processo (e as guardas de data abort, só nesse caso); um data
+  abort, prefetch abort ou BKPT de thread de usuário suspende a thread na instrução que faltou e entrega o registro
+  {+4 uid, +8 tipo, +0x10 endereço do data abort}; `sceKernelSetThreadContextForMono` aplica o CPSR e um pc Thumb.
+  Linha `[vm-exception] <tipo> of thread '<nome>' uid=... at pc ... address ...` por entrega. Testes
+  `VmExceptionDeliveryTests` (falham sem). No GravityNinja a asserção `generic_info` sumiu: o Mono agora mostra a
+  exceção de verdade, `Unhandled Exception: System.NullReferenceException at GravityDuck.AppMain.InitializeGame ()`
+  (leitura em 0 entregue, pc 0x852996B0), e o app para no quadro 1011. Ainda não entra na fase.
+  Aproximação: toda thread do processo conta como tendo os tipos na máscara (thread+0x17C no 3.74: quem liga não foi
+  achado); a fila não entra no save state.
+  A fazer (próximo item): o save do jogo. `AppMain.Initialize` imprime "COULD NOT ACCESS SAVE": o
+  `File.Exists("/Documents/savedata.xml")` dá falso, o `File.Copy("/Application/Documents/SaveData.xml",
+  "/Documents/savedata.xml")` não deixa arquivo em `RW/Documents` (o arquivo existe em `RO/Application/Documents`), e
+  sem save a lista de recordes fica nula (o NullReference). O log não tem linha de IO para esses caminhos (o mono_bridge
+  usa o overlay FIOS `pss0:top/Documents -> am107:Documents`): conferir no simulador oficial e seguir a cópia
+  (FIOS/sceIo) até a falha.
   Divergência anotada, não corrigida (ThreadMgr, área do fix/schedcore): sceKernelCreateSema com contagem inválida
   devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do 3.74 devolve 0x8002000F (ILLEGAL_COUNT), e atributo fora de
   0xA080 (0x8000 só com permissão) 0x8002000E e opt->size > 4 0x8002000B; os testes de ThreadMgr/KernelSyscallForms

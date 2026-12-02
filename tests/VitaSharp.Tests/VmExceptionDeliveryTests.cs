@@ -100,6 +100,13 @@ public sealed class VmExceptionDeliveryTests(GuestMemoryFixture fixture) : IDisp
         Assert.Equal(NullField, GuestMemory.R32(info + 0x10)); // the address read
         Assert.Equal(user + 8, GuestMemory.R32(context + 8 + 15 * 4) - 4); // the context's pc: the faulting load
         Assert.Empty(Vm.PendingExceptions());
+
+        // the log (and the F8 capture's detailed log) names each delivered exception: thread, kind, pc and address
+        string?[] lines = new string?[VitaSharp.Core.Util.Log.RecentLineCount];
+        int count = VitaSharp.Core.Util.Log.CopyRecentLines(lines);
+        Assert.Contains(lines.Take(count), line => line != null
+            && line.Contains("[vm-exception] data abort of thread 'vm-faulting'", StringComparison.Ordinal)
+            && line.Contains($"at pc 0x{user + 8:X8} address 0x{NullField:X8}", StringComparison.Ordinal));
     }
 
     [Fact]
