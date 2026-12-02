@@ -353,7 +353,7 @@ public sealed class VideoDecoderTests(ITestOutputHelper output)
             byte[] file = [.. File.ReadAllBytes(path), .. trailer];
             long trailerAt = file.Length - trailer.Length;
             var input = new ReadRecorder(file);
-            using Mp4Demuxer? demux = Mp4Demuxer.Open(input);
+            using var demux = Mp4Demuxer.Open(input);
             Assert.NotNull(demux);
             int units = 0;
             while (demux!.Next(_ => true) is { } unit)
