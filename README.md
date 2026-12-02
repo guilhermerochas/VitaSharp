@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=8156407d308a5ae6ae976eb1bb0325a2c72ef676b26247d3d68b0013899e530c -->
+<!-- pair: README.pt-BR.md sha256=00d7fc4ed10593e2302663cea57d07494107b9ec422faf07d0cc846ac581a4ec -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -288,6 +288,7 @@ bottom button is always Cross) and the gyroscope. Everything can be remapped in 
 | `F6` | Save state picker over the paused game: the quick slot and slots 1-9 with their picture, date, play time and version; save (overwriting asks, showing the old and the current picture), load (with the picture large), delete (`Del` / Triangle) |
 | `F8` | Starts / stops **Record everything** (see [Report a bug](#report-a-bug)) |
 | `Shift+F8` | While recording: marks the problem (a mark and a save state of that moment go into the recording) |
+| `F9` | With **Enable VR cards** on: opens / closes the **Ambiente AR virtual** panel over the game ([VR cards](docs/ar-cards.md)) |
 | `F11` | Full screen |
 | `P` | Pauses / resumes the emulation |
 

@@ -608,6 +608,11 @@ public static class Runner
                 return pcm;
             })
             : null;
+        // "Ativar cartas VR": the "Ambiente AR virtual" panel over the game (F9 opens / closes it)
+        using var arPanel = window.ArCards is { } arEnvironment
+            ? new ArPanelHost(arEnvironment, (bgra, w, h) => renderer?.SetSideOverlay(bgra, w, h), () => window.FramebufferSize, () => window.ArPanelKeyLabel)
+            : null;
+        window.ArPanel = arPanel;
         using var trophyToast = new TrophyToast((bgra, w, h) => renderer?.SetOverlay(bgra, w, h), () => window.FramebufferSize.Height,
             trophySound != null ? () => audio!.PlayEffect(trophySound.Value) : null);
         // text entry for the IME dialog and SceIme: an overlay over the game typed with the physical keyboard

@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=ff9674130d79b1e3e23a5631040a6345fc2f299f3e9ed74bd3327a6cad9d1c85 -->
+<!-- pair: ar-cards.pt-BR.md sha256=35da5f7648a850ac2f11fccedb4200342e5570d1ee51fbebbe46ec761f7b55c7 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -62,11 +62,26 @@ new ones (closer, farther, hold the card, right stick moves the Vita) are remapp
 | Right stick (after `R3`) | Turns and tilts; with `L2` held it walks, with `R2` held it moves closer / farther |
 | Controller gyroscope | With **Use the controller's gyroscope** on (Settings > Controls), turning the controller turns the Vita |
 
-`Shift` is the left one: the right `Shift` is also Select in the default keyboard mapping. The triggers act as L/R in
-the default controller mapping, so the game also sees L/R while `L2` / `R2` are held.
+`Shift` is the left one; the right `Shift` counts too only while your keyboard mapping binds it to nothing (the default
+mapping makes it Select). While `R3` has given the right stick to the Vita, the game gets neither that stick nor
+`L2` / `R2` (which the default controller mapping makes L/R); `R3` again gives them back.
 
-The window that shows the table from outside, the room and webcam backgrounds come in the next updates of this
-feature; the plan is in the roadmap.
+## The Ambiente AR virtual panel
+
+`F9` (remappable: **Settings > Controls > VR cards (new)**) opens and closes a panel on the right of the game window;
+the game keeps running behind it, and clicks on the panel never reach the game.
+
+| Part of the panel | What it does |
+| --- | --- |
+| View from above | The table, its cards and the Vita (a dot where the lens is, a line to where it looks); the selected card has a blue outline. Drag a card to move it (it stays on the table) |
+| `01` ... `06` | The box puts the card on the table or takes it off; a click on the number selects the card |
+| All / None / Only selected | Which cards lie on the table |
+| Turn 15° | Turns the selected card |
+| Look at selected | The Vita moves over the selected card |
+| Distance `-` / `+` | The Vita's distance to the point it looks at (2 cm a click) |
+| Background | All dark or a plain room behind the table |
+
+The webcam background comes in a next update of this feature; the plan is in the roadmap.
 
 ## What a capture says
 

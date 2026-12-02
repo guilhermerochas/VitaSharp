@@ -29,6 +29,8 @@ public enum VitaControl
     /// from the table, hold to drag the card under the pointer, and the controller button that gives the right stick to
     /// the virtual Vita (R3 by default). Only read while the option is on.</summary>
     ArZoomIn, ArZoomOut, ArGrabCard, ArPadMove,
+    /// <summary>"Ativar cartas VR": opens / closes the "Ambiente AR virtual" panel over the game (F9 by default).</summary>
+    ArPanel,
     /// <summary>The POWER button on the top edge: a press puts the system in standby (and wakes it), a hold of 2 s
     /// opens the shell's power menu, held on the system turns off (<see cref="Kernel.SystemPower"/>).</summary>
     Power,
@@ -76,7 +78,7 @@ public static class VitaControls
 
     /// <summary>Controls of the virtual Vita of "Ativar cartas VR" (zoom, drag a card, the stick toggle), never seen by
     /// the game.</summary>
-    public static bool IsArCards(VitaControl vitaControl) => vitaControl is >= VitaControl.ArZoomIn and <= VitaControl.ArPadMove;
+    public static bool IsArCards(VitaControl vitaControl) => vitaControl is >= VitaControl.ArZoomIn and <= VitaControl.ArPanel;
 
     /// <summary>English label for the configuration screen.</summary>
     public static string Label(VitaControl vitaControl) => vitaControl switch
@@ -117,6 +119,7 @@ public static class VitaControls
         VitaControl.ArZoomOut => "VR cards: farther",
         VitaControl.ArGrabCard => "VR cards: hold the card under the mouse",
         VitaControl.ArPadMove => "VR cards: right stick moves the Vita",
+        VitaControl.ArPanel => "VR cards: open / close the AR environment panel",
         VitaControl.Power => "POWER button",
         VitaControl.PauseEmulation => "Pause emulation",
         _ => vitaControl.ToString(),

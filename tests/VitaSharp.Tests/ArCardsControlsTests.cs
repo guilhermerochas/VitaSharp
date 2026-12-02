@@ -196,7 +196,7 @@ public sealed class ArCardsControlsTests
         Assert.Equal(-0.16f, environment.Goal.Yaw, Tolerance);
 
         // a saved profile from before the option (no binding for it) still toggles with R3
-        var old = DefaultMappings.Gamepad("id", "pad", ControllerKind.Generic);
+        ControllerProfile old = DefaultMappings.Gamepad("id", "pad", ControllerKind.Generic);
         old.Set(VitaControl.ArPadMove, null);
         pad.Buttons[(int)PadButton.RightStick] = false;
         ArEnvironment other = At(Flat);

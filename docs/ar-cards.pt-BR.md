@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=2b8b6a8a7a8e77bbb401536122418e52a79b2ef6fce47ff77a9f69e1b9bce1c3 -->
+<!-- pair: ar-cards.md sha256=3f025adbb27c2d360a94e3af54b765ddf3023ae33c0711dc66bb5c44055ee984 -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -62,11 +62,26 @@ no grupo **Cartas VR (novo)**; as teclas de inclinar, girar e recentralizar são
 | Analógico direito (depois do `R3`) | Gira e inclina; com `L2` segurado anda, com `R2` segurado aproxima / afasta |
 | Giroscópio do controle | Com **Usar giroscópio do controle** ligado (Configurações > Controles), girar o controle gira o Vita |
 
-O `Shift` é o da esquerda: o `Shift` da direita também é o Select no mapeamento padrão do teclado. Os gatilhos fazem
-L/R no mapeamento padrão do controle, então o jogo também vê L/R enquanto `L2` / `R2` estão segurados.
+O `Shift` é o da esquerda; o da direita só conta enquanto o seu mapeamento do teclado não o usa para nada (o
+mapeamento padrão faz dele o Select). Enquanto o `R3` deu o analógico direito ao Vita, o jogo não recebe esse analógico
+nem o `L2` / `R2` (que o mapeamento padrão do controle faz de L/R); outro `R3` os devolve ao jogo.
 
-A janela que mostra a mesa de fora e os fundos sala e webcam chegam nas próximas atualizações desta funcionalidade; o
-plano está no roadmap.
+## O painel Ambiente AR virtual
+
+O `F9` (remapeável: **Configurações > Controles > Cartas VR (novo)**) abre e fecha um painel à direita da janela do
+jogo; o jogo continua rodando atrás, e os cliques no painel nunca chegam ao jogo.
+
+| Parte do painel | O que faz |
+| --- | --- |
+| Vista de cima | A mesa, os cartões e o Vita (um ponto onde está a lente, uma linha até onde ele olha); o cartão selecionado tem contorno azul. Arraste um cartão para movê-lo (ele fica na mesa) |
+| `01` ... `06` | A caixa põe o cartão na mesa ou o tira; um clique no número seleciona o cartão |
+| Todos / Nenhum / Só o selecionado | Quais cartões ficam na mesa |
+| Girar 15° | Gira o cartão selecionado |
+| Olhar o selecionado | O Vita vai para cima do cartão selecionado |
+| Distância `-` / `+` | A distância do Vita até o ponto para onde ele olha (2 cm por clique) |
+| Fundo | Tudo escuro ou uma sala simples atrás da mesa |
+
+O fundo de webcam chega numa próxima atualização desta funcionalidade; o plano está no roadmap.
 
 ## O que a captura diz
 

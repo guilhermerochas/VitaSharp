@@ -151,6 +151,13 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
             ReloadIfChanged();
             var m = InputMapper.Map(_keyboard, null, _keys);
             _keySlew.Apply(ref m, System.Diagnostics.Stopwatch.GetTimestamp(), System.Diagnostics.Stopwatch.Frequency);
+            // "Ativar cartas VR": the controller moves the virtual Vita first; while R3 gives it the right stick, that
+            // stick and L2/R2 do not reach the game (nothing of this with the option off)
+            if (ArCards != null)
+            {
+                FeedArCards(ArCards);
+            }
+
             if (_pads != null)
             {
                 int k = 0;
@@ -161,12 +168,16 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
                         continue;
                     }
 
+                    VitaSharp.Core.Host.ArCards.ArCardsInput.HideVitaControlsFromGame(_scratch, ArCards);
                     m = InputMapper.Combine(m, InputMapper.Map(ProfileFor(info), _scratch, null), 100 * ++k);
                 }
             }
             else if (_fallback != null && _fallbackProfile != null)
             {
-                m = InputMapper.Combine(m, InputMapper.Map(_fallbackProfile, _fallback, null));
+                // a copy: the window's fallback state stays whole for the next read
+                _fallback.CopyTo(_scratch);
+                VitaSharp.Core.Host.ArCards.ArCardsInput.HideVitaControlsFromGame(_scratch, ArCards);
+                m = InputMapper.Combine(m, InputMapper.Map(_fallbackProfile, _scratch, null));
             }
 
             if (MouseIsStick)
@@ -174,11 +185,7 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
                 m = InputMapper.Combine(m, _mouse.Mapped(_mouseMode));
             }
 
-            if (ArCards != null)
-            {
-                FeedArCards(ArCards);
-                VitaSharp.Core.Host.ArCards.ArCardsInput.KeepRightStickFromGame(ref m, ArCards);
-            }
+            VitaSharp.Core.Host.ArCards.ArCardsInput.KeepRightStickFromGame(ref m, ArCards);
 
             return m;
         }

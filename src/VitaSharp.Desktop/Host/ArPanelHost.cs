@@ -1,0 +1,180 @@
+using VitaSharp.Core.Host.ArCards;
+using VitaSharp.Core.Util;
+
+namespace VitaSharp.Desktop.Host;
+
+/// <summary>
+/// The "Ambiente AR virtual" panel of the game window: the panel key (F9 by default) opens and closes it on the right of
+/// the window, over the running game; while it is open it is redrawn (at most 15 times a second) whenever the table or
+/// the Vita moved, and the left button inside it acts on the panel (<see cref="ArPanel"/>), never on the game.
+/// </summary>
+public sealed class ArPanelHost : IDisposable
+{
+    private const int RefreshMs = 66;
+
+    private readonly ArPanel _panel;
+    private readonly Action<byte[]?, int, int> _show;
+    private readonly Func<(int Width, int Height)> _framebuffer;
+    private readonly Func<string> _keyLabel;
+    private readonly Timer _timer;
+    private readonly object _lock = new();
+    private bool _open;
+    private long _shownVersion = -1;
+    private float _scale = 1f;
+    private int _width, _height;
+    private bool _pressed;
+
+    /// <param name="show">sets (or clears, null) the side overlay: BGRA bytes, width, height</param>
+    /// <param name="framebuffer">the window's framebuffer size (the overlay's coordinate space)</param>
+    /// <param name="keyLabel">the panel key's name for the hint ("F9")</param>
+    public ArPanelHost(ArEnvironment environment, Action<byte[]?, int, int> show, Func<(int Width, int Height)> framebuffer, Func<string> keyLabel)
+    {
+        _panel = new ArPanel(environment);
+        _show = show;
+        _framebuffer = framebuffer;
+        _keyLabel = keyLabel;
+        _timer = new Timer(_ => Refresh(force: false), null, Timeout.Infinite, Timeout.Infinite);
+        environment.PanelToggled += Toggle;
+    }
+
+    public bool IsOpen
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _open;
+            }
+        }
+    }
+
+    public void Toggle()
+    {
+        lock (_lock)
+        {
+            _open = !_open;
+            _pressed = false;
+            _panel.PointerUp();
+            if (!_open)
+            {
+                _timer.Change(Timeout.Infinite, Timeout.Infinite);
+                _show(null, 0, 0);
+                Log.Info("AR cards: panel closed");
+                return;
+            }
+
+            _timer.Change(RefreshMs, RefreshMs);
+            Log.Info("AR cards: panel open (" + _panel.Environment.Describe() + ")");
+        }
+
+        Refresh(force: true);
+    }
+
+    /// <summary>Redraws the panel when it is open and something changed (or <paramref name="force"/>).</summary>
+    public void Refresh(bool force)
+    {
+        lock (_lock)
+        {
+            if (!_open)
+            {
+                return;
+            }
+
+            long version = _panel.Environment.Version;
+            (int _, int fbHeight) = _framebuffer();
+            float scale = ArPanelOverlay.Scale(fbHeight);
+            if (!force && version == _shownVersion && scale == _scale)
+            {
+                return;
+            }
+
+            if (ArPanelOverlay.Render(_panel.Environment, scale, _keyLabel()) is { } image)
+            {
+                _show(image.Bgra, image.Width, image.Height);
+                _width = image.Width;
+                _height = image.Height;
+                _scale = scale;
+                _shownVersion = version;
+            }
+        }
+    }
+
+    /// <summary>The panel point of framebuffer pixel (x, y), or null outside the open panel.</summary>
+    private (float X, float Y)? PanelPoint(int x, int y)
+    {
+        if (!_open || _width == 0)
+        {
+            return null;
+        }
+
+        (int fbWidth, int fbHeight) = _framebuffer();
+        (int ox, int oy) = VitaSharp.Renderer.Vulkan.VulkanRenderer.SideOverlayOrigin(_width, _height, fbWidth, fbHeight);
+        if (x < ox || y < oy || x >= ox + _width || y >= oy + _height)
+        {
+            return null;
+        }
+
+        return ((x - ox) / _scale, (y - oy) / _scale);
+    }
+
+    /// <summary>A mouse button went down at framebuffer pixel (x, y): true when the panel takes it (the game must not
+    /// see it).</summary>
+    public bool MouseDown(int x, int y, bool left)
+    {
+        lock (_lock)
+        {
+            if (PanelPoint(x, y) is not { } point)
+            {
+                return false;
+            }
+
+            if (left)
+            {
+                _panel.PointerDown(point.X, point.Y);
+                _pressed = true;
+            }
+        }
+
+        Refresh(force: true);
+        return true;
+    }
+
+    /// <summary>The mouse moved: a card being dragged in the panel follows it. True while the panel holds the button.</summary>
+    public bool MouseMove(int x, int y)
+    {
+        lock (_lock)
+        {
+            if (!_pressed)
+            {
+                return false;
+            }
+
+            (int fbWidth, int fbHeight) = _framebuffer();
+            (int ox, int oy) = VitaSharp.Renderer.Vulkan.VulkanRenderer.SideOverlayOrigin(_width, _height, fbWidth, fbHeight);
+            _panel.PointerMove((x - ox) / _scale, (y - oy) / _scale);
+            return true;
+        }
+    }
+
+    /// <summary>The left button went up: true when the panel had it.</summary>
+    public bool MouseUp()
+    {
+        lock (_lock)
+        {
+            if (!_pressed)
+            {
+                return false;
+            }
+
+            _pressed = false;
+            _panel.PointerUp();
+            return true;
+        }
+    }
+
+    public void Dispose()
+    {
+        _panel.Environment.PanelToggled -= Toggle;
+        _timer.Dispose();
+    }
+}
