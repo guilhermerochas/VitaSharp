@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=a76aa4ed76529f2b789790e222f2da0d35ff87257edf57ca472f87259560c89c -->
+<!-- pair: ar-cards.pt-BR.md sha256=a785ac9d846f6061094f84416ec488d137e8962516aebd18ee60206732c11bfe -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -58,10 +58,10 @@ new ones (closer, farther, hold the card, right stick moves the Vita) are remapp
 | Middle mouse button + drag | Turns (left/right) and tilts (up/down) the Vita around the point it looks at |
 | `Shift` + middle button + drag | Walks over the table |
 | Mouse wheel, `PageUp` / `PageDown` | Closer / farther |
-| `T` / `G` / `F` / `H` (keypad `8` `2` `4` `6`) | Tilt forward / back / left / right |
+| `T` / `G` / `F` / `H` (keypad `8` `5` `4` `6`) | Tilt forward / back / left / right |
 | `Shift` + `T` / `G` / `F` / `H` | Walk forward / back / left / right over the table |
 | `R` / `Y` (keypad `7` `9`) | Turn left / right |
-| `B`, keypad `5` or the `5` key | Re-centre: back to "holding the Vita over the table" |
+| `B`, keypad `2` or the `2` key | Re-centre: back to "holding the Vita over the table" |
 | `M` held with the mouse over a card | Drags that card on the table (release `M` to drop it) |
 | Controller `R3` | Switches the right stick between the game and the Vita (while it moves the Vita, the game reads it centred) |
 | Right stick (after `R3`) | Turns and tilts; with `L2` held it walks, with `R2` held it moves closer / farther |

@@ -188,7 +188,7 @@ também chegam ao Vita como seus controles de consumidor, no Windows, Linux (X11
 **Configurações > Emulação > Ativar cartas VR** (ou a página do jogo, ou `--ar-cards=on`) vem desligada por padrão e,
 desligada, não muda nada. Ligada, a câmera traseira do Vita mostra uma mesa virtual com as suas cartas AR, vista de um
 Vita virtual que você move, e os sensores de movimento o seguem. Coloque imagens das suas cartas 1 a 6 como `1.png` ...
-`6.png` na pasta `ar-cards` da pasta de dados (**Abrir pasta das cartas** a abre); `B`, `5` do teclado numérico ou `5`
+`6.png` na pasta `ar-cards` da pasta de dados (**Abrir pasta das cartas** a abre); `B`, `2` do teclado numérico ou `2`
 recentralizam. Detalhes: [Cartas VR](ar-cards.pt-BR.md).
 
 ## Ad hoc (multijogador local)

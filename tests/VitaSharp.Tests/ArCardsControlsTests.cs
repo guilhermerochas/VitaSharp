@@ -111,7 +111,7 @@ public sealed class ArCardsControlsTests
         Assert.True(ArCardsInput.Held(keyboard, Keys("PageDown")).ZoomOut);
         Assert.True(ArCardsInput.Held(keyboard, Keys("M")).Grab);
         Assert.True(ArCardsInput.Held(keyboard, Keys("B")).Recenter);
-        Assert.True(ArCardsInput.Held(keyboard, Keys("Keypad5")).Recenter);
+        Assert.True(ArCardsInput.Held(keyboard, Keys("Keypad2")).Recenter);
         ArHeldControls walk = ArCardsInput.Held(keyboard, Keys("ShiftLeft", "T"));
         Assert.True(walk.Shift);
         Assert.Equal(1f, walk.TiltForward);
@@ -128,10 +128,58 @@ public sealed class ArCardsControlsTests
     }
 
     [Fact]
-    public void ReCentreEasesThePoseBackOverTheTable()
+    public void Keypad2RecentresAndKeypad5TiltsBackByDefault()
+    {
+        var keyboard = new CompiledProfile(DefaultMappings.Keyboard());
+        Assert.True(ArCardsInput.Held(keyboard, Keys("Keypad2")).Recenter);
+        Assert.Equal(0f, ArCardsInput.Held(keyboard, Keys("Keypad2")).TiltBack);
+        Assert.Equal(1f, ArCardsInput.Held(keyboard, Keys("Keypad5")).TiltBack);
+        Assert.False(ArCardsInput.Held(keyboard, Keys("Keypad5")).Recenter);
+    }
+
+    [Fact]
+    public void TheNumberRowKeysDoTheSameInThisMode()
     {
         ArEnvironment environment = At(new ArPose(0.3f, -0.2f, 0.5f, 0.6f, 0.8f, 0.3f));
         environment.SetKeys(Keys("Number5"), new ArHeldControls());
+        Assert.NotEqual(ArPose.OverTable, environment.Goal); // 5 no longer re-centres
+        float elevation = environment.Goal.Elevation;
+        environment.Tick(Start + TenthUs);
+        Assert.NotEqual(elevation, environment.Goal.Elevation); // it tilts back
+        environment.SetKeys(Keys(), new ArHeldControls());
+        environment.SetKeys(Keys("Number2"), new ArHeldControls());
+        Assert.Equal(ArPose.OverTable, environment.Goal);
+    }
+
+    [Fact]
+    public void ASavedKeyboardProfileKeepsTheKeysTheUserLeft()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "vs-key52-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            ControllerProfile old = DefaultMappings.Keyboard();
+            old.Set(VitaControl.MotionRecenter, InputBinding.OfKey("Keypad5"));
+            old.Add(VitaControl.MotionRecenter, InputBinding.OfKey("B"));
+            old.Set(VitaControl.TiltBack, InputBinding.OfKey("Keypad2"));
+            old.Add(VitaControl.TiltBack, InputBinding.OfKey("G"));
+            var store = new InputProfileStore(path);
+            store.Put(old);
+            ControllerProfile loaded = store.KeyboardProfile();
+            Assert.Contains(loaded.Get(VitaControl.MotionRecenter), b => b.ToString() == InputBinding.OfKey("Keypad5").ToString());
+            Assert.DoesNotContain(loaded.Get(VitaControl.MotionRecenter), b => b.ToString() == InputBinding.OfKey("Keypad2").ToString());
+            Assert.Contains(loaded.Get(VitaControl.TiltBack), b => b.ToString() == InputBinding.OfKey("Keypad2").ToString());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ReCentreEasesThePoseBackOverTheTable()
+    {
+        ArEnvironment environment = At(new ArPose(0.3f, -0.2f, 0.5f, 0.6f, 0.8f, 0.3f));
+        environment.SetKeys(Keys("Number2"), new ArHeldControls());
         Assert.Equal(ArPose.OverTable, environment.Goal);
         environment.Tick(Start + TenthUs);
         float k = 1f - MathF.Exp(-0.1f * ArEnvironment.FollowRate);

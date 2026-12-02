@@ -256,30 +256,30 @@ public sealed class ArCardsTests(ITestOutputHelper output) : IDisposable
         Assert.True(environment.HasSensors);
     }
 
-    // ------------------------------------------------------------------ re-centre: B, keypad 5 and the 5 key
+    // ------------------------------------------------------------------ re-centre: B, keypad 2 and the 2 key
 
     [Fact]
-    public void TheFiveKeyAndTheMappedRecenterBringTheVitaBackOverTheTable()
+    public void TheTwoKeyAndTheMappedRecenterBringTheVitaBackOverTheTable()
     {
         var environment = new ArEnvironment();
         var away = new ArPose(0.3f, -0.2f, 1f, 0.5f, 0.8f, 0.4f);
         environment.Pose = away;
-        environment.SetKeys(new HashSet<string> { "Number5" }, mappedRecenter: false);
+        environment.SetKeys(new HashSet<string> { "Number2" }, mappedRecenter: false);
         Assert.Equal(ArPose.OverTable, environment.Goal);
 
         // held: no repeat
         environment.Pose = away;
-        environment.SetKeys(new HashSet<string> { "Number5" }, mappedRecenter: false);
+        environment.SetKeys(new HashSet<string> { "Number2" }, mappedRecenter: false);
         Assert.Equal(away.Clamped(new ArScene()), environment.Goal);
 
-        // released, then B / keypad 5 (the mapped "Recentralizar")
+        // released, then B / keypad 2 (the mapped "Recentralizar")
         environment.SetKeys(new HashSet<string>(), mappedRecenter: false);
         environment.SetKeys(new HashSet<string> { "B" }, mappedRecenter: true);
         Assert.Equal(ArPose.OverTable, environment.Goal);
     }
 
     [Fact]
-    public void TheFiveKeyPressesNoVitaButtonInTheDefaultKeyboardProfile()
+    public void TheTwoAndFiveKeysPressNoVitaButtonInTheDefaultKeyboardProfile()
     {
         ControllerProfile keyboard = DefaultMappings.Keyboard();
         string five = InputBinding.OfKey(ArEnvironment.RecenterKeys[0]).ToString();

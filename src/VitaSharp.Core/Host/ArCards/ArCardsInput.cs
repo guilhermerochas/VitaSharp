@@ -33,7 +33,7 @@ public static class ArCardsInput
     }
 
     /// <summary>The held controls of the keyboard profile: tilt and twist keys (T/G/F/H, R/Y, the keypad), zoom
-    /// (PageUp / PageDown), hold the card (M), re-centre (B, keypad 5), Shift.</summary>
+    /// (PageUp / PageDown), hold the card (M), re-centre (B, keypad 2), Shift.</summary>
     public static ArHeldControls Held(CompiledProfile keyboard, IReadOnlySet<string> keys)
     {
         float threshold = keyboard.Profile.ButtonThreshold is > 0 and <= 1 ? keyboard.Profile.ButtonThreshold : 0.5f;
