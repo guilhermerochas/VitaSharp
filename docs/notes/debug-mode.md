@@ -296,7 +296,11 @@ history of eventflag Frame Start 0x40010041: last ops: -40 ms [cycle 9012345] 0x
 last frames: ...
 ```
 
-and repeats it at 30 s and 120 s of the same stall. The `hang cause:` line (`Kernel/HangCause.cs`) is the verdict, per
+and repeats it at 30 s and 120 s of the same stall. A hang that still presents frames (a logo or loading screen that
+never ends while the display keeps flipping) gets the same dump headed `[watchdog] STALL: frames presented but the game
+does not advance: 'main' 0x.. has been in a busy loop for 5 s (N HLE calls with no wait, pc=0x.., calling sceA(0x..)
+lr=0x.. and sceB(0x..) lr=0x..) (frame F)`: a thread in a busy loop (below) for 5 s, again at 30 s and 120 s of the
+same loop (`Kernel/FramesWithoutProgress.cs`; a wait starts it over). The `hang cause:` line (`Kernel/HangCause.cs`) is the verdict, per
 process (the shell's other processes on indented lines, named), the first that holds of:
 - `DEADLOCK: each thread holds what the next one waits for: 'a' .. waits mutex 'm2' held by 'b' ..; 'b' .. waits mutex
   'm1' held by 'a' .. (back to 'a' ..)`: a cycle of owned objects (mutex owners, thread-end waits);
