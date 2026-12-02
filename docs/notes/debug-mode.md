@@ -314,6 +314,10 @@ process (the shell's other processes on indented lines, named), the first that h
   return). A thread that runs guest code with no HLE call for more than 1 s (`HangCause.LoopWithoutCallMs`) is a loop
   with no kernel call: the line becomes `K of N threads run, L in a loop of guest code with no kernel call for over
   1000 ms:` and that thread's entry adds `, no HLE call for <gap>` (host ms, pacing sleep, guest cycles, host late).
+  A thread that made over 1 M HLE calls (`HangCause.BusyLoopCalls`) with no wait and no core release since it last
+  blocked is a busy loop (polling a word under a lock: lock, read, unlock, again): the line adds `, L in a busy loop
+  (...)` and the entry `, busy loop: N HLE calls with no wait, pc=0x.., calling sceA(0x<arg0>) lr=0x.. and
+  sceB(0x<arg0>) lr=0x.., word at 0x<arg0>: 0x..` (the loop's two calls and the first word of what they take).
   Below it, one line per thread that waits with no timeout for an object no thread ever signalled (`'loader' .. waits
   with no timeout for eventflag f ..., never signalled by a thread [last op: ...]`): a wait nothing in the process
   ends, while other threads keep running (a loading screen that never ends);

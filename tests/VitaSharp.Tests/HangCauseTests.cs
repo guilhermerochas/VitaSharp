@@ -1,4 +1,5 @@
 using VitaSharp.Core.Capture;
+using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
@@ -392,6 +393,104 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
                 // a failed assertion must not leave the thread running into the next test
                 release.Set();
                 _h.Join(spinner);
+            }
+        });
+    }
+
+    /// <summary>A thread that polls a word under a lock (lock, read, unlock, again) makes HLE calls all the time, so the
+    /// "no kernel call" loop never names it (Metal Gear Solid 2's main: 16 million sceKernelLockLwMutex +
+    /// sceKernelUnlockLwMutex2 with every other thread waiting, reported only as "Running in sceKernelLockLwMutex").
+    /// Over <see cref="HangCause.BusyLoopCalls"/> calls with no wait and no core release, the verdict counts a busy loop
+    /// and the thread's entry gives the calls, the pc, both functions with their first argument and lr, and the word
+    /// that argument points at. Exactly the limit is not one; a wait or a blocked call starts the count again.</summary>
+    [Fact]
+    public void AThreadPollingUnderALockIsNamedABusyLoop()
+    {
+        var lockCall = new HleFunction { Nid = 0, Name = "sceTestLock", Library = "test", CostClass = HleCost.KernelEntry };
+        var unlockCall = new HleFunction { Nid = 1, Name = "sceTestUnlock", Library = "test", CostClass = HleCost.KernelEntry };
+        var waitCall = new HleFunction { Nid = 2, Name = "sceTestWait", Library = "test", CostClass = HleCost.SchedulerWait };
+        _h.OnGuest(main =>
+        {
+            uint lockWord = _h.Word(0x1234);
+            using var step = new SemaphoreSlim(0);
+            using var done = new SemaphoreSlim(0);
+            int phase = 0;
+
+            void Poll(GuestThread self, long calls)
+            {
+                for (long i = 0; i < calls; i++)
+                {
+                    self.SplitAtHleEntry();
+                    HleFunction call = (i & 1) == 0 ? lockCall : unlockCall;
+                    self.NoteHleCallForLoop(call, lockWord, (i & 1) == 0 ? 0x81000010u : 0x81000020u);
+                    self.SplitAtHleReturn(call);
+                }
+            }
+
+            GuestRun poller = _h.Start(self =>
+            {
+                while (true)
+                {
+                    step.Wait();
+                    switch (Volatile.Read(ref phase))
+                    {
+                        case 0:
+                            Poll(self, HangCause.BusyLoopCalls);
+                            break;
+                        case 1:
+                            Poll(self, 1);
+                            break;
+                        case 2:
+                            self.NoteHleCallForLoop(waitCall, 0, 0x81000030u);
+                            self.SplitAtHleReturn(waitCall);
+                            Poll(self, HangCause.BusyLoopCalls);
+                            break;
+                        case 3:
+                            // the lock blocked once: the thread gave its core away
+                            self.CountCoreRelease();
+                            Poll(self, HangCause.BusyLoopCalls);
+                            break;
+                        default:
+                            return;
+                    }
+
+                    done.Release();
+                }
+            }, "hc-poller");
+
+            void Run(int next)
+            {
+                Volatile.Write(ref phase, next);
+                step.Release();
+                done.Wait();
+            }
+
+            try
+            {
+                Run(0);
+                List<string> atLimit = HangCause.Analyze([poller.Thread], 0);
+                Assert.DoesNotContain("busy loop", atLimit[0], StringComparison.Ordinal);
+
+                Run(1);
+                List<string> busy = HangCause.Analyze([poller.Thread], 0);
+                Assert.StartsWith($"no guest wait holds it: 1 of 1 threads run, 1 in a busy loop (over {HangCause.BusyLoopCalls} HLE calls with no wait: polling a word another thread should write): {N(poller.Thread)} (", busy[0]);
+                Assert.Contains($", busy loop: {HangCause.BusyLoopCalls + 1} HLE calls with no wait, pc=0x", busy[0], StringComparison.Ordinal);
+                Assert.Contains($", calling sceTestLock(0x{lockWord:X8}) lr=0x81000010 and sceTestUnlock(0x{lockWord:X8}) lr=0x81000020", busy[0], StringComparison.Ordinal);
+                Assert.Contains($", word at 0x{lockWord:X8}: 0x00001234", busy[0], StringComparison.Ordinal);
+
+                // a wait starts the count again
+                Run(2);
+                Assert.DoesNotContain("busy loop", HangCause.Analyze([poller.Thread], 0)[0], StringComparison.Ordinal);
+
+                // so does a call that blocked (a core release)
+                Run(3);
+                Assert.DoesNotContain("busy loop", HangCause.Analyze([poller.Thread], 0)[0], StringComparison.Ordinal);
+            }
+            finally
+            {
+                Volatile.Write(ref phase, 4);
+                step.Release();
+                _h.Join(poller);
             }
         });
     }

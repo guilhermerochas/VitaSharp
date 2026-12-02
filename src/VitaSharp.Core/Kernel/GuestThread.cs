@@ -820,6 +820,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             GapTraceEntry(hleFunction.Name);
         }
 
+        NoteHleCallForLoop(hleFunction, s->R[0], s->R[14]);
         hleFunction.CallCount++;
         long charged0 = Core.ChargedCycles;
         Core.ChargeInstructions(hleFunction.Cost);
