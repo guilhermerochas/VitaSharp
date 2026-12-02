@@ -1468,7 +1468,7 @@ public sealed class GxmFlowTests : IDisposable
 
         // the PlayStation Mobile skybox cube: 128x128 U8U8U8U8, mip count 0
         Assert.Equal(0, Call(Gxm, "sceGxmTextureInitCube", t, 0x81000000u, 0x0C000000u, 128u, 128u, 0u));
-        GxmTextureDesc desc = GxmTextureDesc.Read(t);
+        var desc = GxmTextureDesc.Read(t);
         Assert.Equal(1u, desc.MipCount);
         uint faceStride = TextureLayout.CubeFaceStride(desc.MipCountRaw, desc.MipCount, desc.Width, desc.Height, 32, false, 1, 1, 4, 128 * 128 * 4);
         Assert.Equal(128u * 128 * 4, faceStride);
