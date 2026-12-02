@@ -164,6 +164,8 @@ static class UiRender
                 }
                 if (main.IsRunning)
                 {
+                    // where a run that hangs stopped: started, waiting for the game's end (a test's output tail shows it)
+                    Console.WriteLine($"  launch {launch}: started, waiting up to {seconds + 90} s for it to end");
                     var deadline = DateTime.UtcNow.AddSeconds(seconds + 90);
                     bool shotRunning = false;
                     while (exit == null && DateTime.UtcNow < deadline)
@@ -186,6 +188,11 @@ static class UiRender
                     if (exit != 0 || after <= before)
                     {
                         failures++;
+                        // the game's own last lines: where its run stopped
+                        foreach (var line in main.LogLines.TakeLast(12))
+                        {
+                            Console.WriteLine("    game: " + line);
+                        }
                     }
 
                     Shot("after-launch");

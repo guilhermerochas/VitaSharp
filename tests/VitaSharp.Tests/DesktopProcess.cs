@@ -56,10 +56,45 @@ public static class DesktopProcess
         }
 
         using Process p = Process.Start(psi)!;
+        return Collect(p, "VitaSharp.Desktop " + string.Join(' ', args), timeoutMs, withStandardError, OutputDrainLimit);
+    }
+
+    /// <summary>The longest the output of a process that ended (or was killed) is still waited for. A process it started
+    /// that outlives it keeps the pipes open: an unbounded wait for their end hung the whole test run (macOS CI, the
+    /// blame collector's 20 min inactivity abort) instead of failing the one test with the output it had.</summary>
+    internal static readonly TimeSpan OutputDrainLimit = TimeSpan.FromSeconds(30);
+
+    /// <summary>Reads the output of the started <paramref name="process"/> (redirected stdout and stderr) until it ends
+    /// and its output reached its end. Fails the test, with the end of the output, when the process does not end in
+    /// <paramref name="timeoutMs"/> (it is killed with its children) or when its output stays open
+    /// <paramref name="drainLimit"/> after it ended: every wait here is bounded.</summary>
+    internal static Result Collect(Process process, string what, int timeoutMs, bool withStandardError, TimeSpan drainLimit)
+    {
         var output = new System.Text.StringBuilder();
-        p.OutputDataReceived += (_, e) =>
+        using var outputEnded = new ManualResetEventSlim();
+        using var errorEnded = new ManualResetEventSlim();
+        process.OutputDataReceived += (_, e) =>
         {
-            if (e.Data != null)
+            if (e.Data == null)
+            {
+                outputEnded.Set();
+                return;
+            }
+
+            lock (output)
+            {
+                output.AppendLine(e.Data);
+            }
+        };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data == null)
+            {
+                errorEnded.Set();
+                return;
+            }
+
+            if (withStandardError)
             {
                 lock (output)
                 {
@@ -67,32 +102,32 @@ public static class DesktopProcess
                 }
             }
         };
-        p.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data != null && withStandardError)
-            {
-                lock (output)
-                {
-                    output.AppendLine(e.Data);
-                }
-            }
-        };
-        p.BeginOutputReadLine();
-        p.BeginErrorReadLine();
-        if (!p.WaitForExit(timeoutMs))
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        // a finite WaitForExit does not wait for the redirected streams; the waits for their end below are bounded too
+        if (!process.WaitForExit(timeoutMs))
         {
             try
             {
-                p.Kill(true);
+                process.Kill(true);
             }
-            catch (InvalidOperationException) { }
-            p.WaitForExit();
-            Assert.Fail($"VitaSharp.Desktop {string.Join(' ', args)} did not end in {timeoutMs / 1000} s:\n{Tail(output)}");
+            catch (InvalidOperationException)
+            {
+            }
+
+            bool killed = process.WaitForExit((int)drainLimit.TotalMilliseconds);
+            Assert.Fail($"{what} did not end in {timeoutMs / 1000} s{(killed ? "" : " (and did not end after it was killed)")}:\n{Tail(output)}");
         }
-        p.WaitForExit(); // the redirected streams are drained
+
+        if (!outputEnded.Wait(drainLimit) || !errorEnded.Wait(drainLimit))
+        {
+            Assert.Fail($"{what} ended with code {process.ExitCode}, but its output was still open {drainLimit.TotalSeconds:0} s later " +
+                        $"(a process it started still holds it):\n{Tail(output)}");
+        }
+
         lock (output)
         {
-            return new Result(p.ExitCode, output.ToString());
+            return new Result(process.ExitCode, output.ToString());
         }
     }
 
