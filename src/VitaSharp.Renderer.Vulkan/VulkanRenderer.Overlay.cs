@@ -19,7 +19,6 @@ public sealed unsafe partial class VulkanRenderer
     private readonly (Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[] _overlayBufs = new (Buffer, DeviceMemory, nint, ulong)[s_framesInFlight];
     private readonly (Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[] _centerOverlayBufs = new (Buffer, DeviceMemory, nint, ulong)[s_framesInFlight];
     private readonly (Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[] _statusOverlayBufs = new (Buffer, DeviceMemory, nint, ulong)[s_framesInFlight];
-    private readonly (Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[] _sideOverlayBufs = new (Buffer, DeviceMemory, nint, ulong)[s_framesInFlight];
 
     private static OverlayImage? NewOverlay(byte[]? bgra, int width, int height) =>
         bgra == null || width <= 0 || height <= 0 || bgra.Length < width * height * 4 ? null : new OverlayImage(bgra, width, height);
@@ -37,7 +36,8 @@ public sealed unsafe partial class VulkanRenderer
     public void SetStatusOverlay(byte[]? bgra, int width, int height) => Volatile.Write(ref _statusOverlay, NewOverlay(bgra, width, height));
 
     /// <summary>Like <see cref="SetOverlay"/>, on the right edge, centred vertically (a panel over the game: the
-    /// "Ambiente AR virtual" of "Ativar cartas VR"); drawn under the corner overlay. Any thread.</summary>
+    /// "Ambiente AR virtual" of "Ativar cartas VR"), translucent (<see cref="SideOverlayOpacity"/>: the game shows
+    /// through); drawn under the corner overlay. Any thread.</summary>
     public void SetSideOverlay(byte[]? bgra, int width, int height) => Volatile.Write(ref _sideOverlay, NewOverlay(bgra, width, height));
 
     /// <summary>Where the side overlay of <paramref name="width"/> x <paramref name="height"/> is drawn in a window image
@@ -74,8 +74,14 @@ public sealed unsafe partial class VulkanRenderer
         }
         if (Volatile.Read(ref _sideOverlay) is { } side)
         {
+            // translucent: blended over the game (VulkanRenderer.SideOverlay.cs)
             (int sx, int sy) = SideOverlayOrigin(side.Width, side.Height, (int)_swapExtent.Width, (int)_swapExtent.Height);
-            CopyOverlay(dst, side, _sideOverlayBufs, sx, sy);
+            BlendSideOverlay(dst, _swapFormat, _swapExtent.Width, _swapExtent.Height, side, sx, sy);
+        }
+        else if (_sideTex.Handle != 0)
+        {
+            // the panel closed: its texture goes too (nothing is drawn or kept while it is closed)
+            DestroySideTexture();
         }
 
         if (Volatile.Read(ref _overlay) is { } o)
@@ -131,7 +137,15 @@ public sealed unsafe partial class VulkanRenderer
 
     private void DestroyOverlay()
     {
-        foreach ((Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[]? bufs in new[] { _overlayBufs, _centerOverlayBufs, _statusOverlayBufs, _sideOverlayBufs })
+        if (_sideTex.Handle != 0)
+        {
+            _vk.DestroyImageView(_dev, _sideTexView, null);
+            _vk.DestroyImage(_dev, _sideTex, null);
+            _imagePool.Free(_sideTexMem);
+            _sideTex = default;
+        }
+
+        foreach ((Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[]? bufs in new[] { _overlayBufs, _centerOverlayBufs, _statusOverlayBufs })
         {
             for (int i = 0; i < bufs.Length; i++)
             {

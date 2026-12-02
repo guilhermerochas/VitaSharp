@@ -11,6 +11,7 @@ namespace VitaSharp.Tests;
 /// camera's own source) behind the table and the cards, the same stream the game already opened (a webcam is opened
 /// once), grey with a notice without a webcam, and the setting on both apps. Fake webcams with known pictures.
 /// </summary>
+[Collection("launcher")] // the in-game switch sets CaptureContext.RearCameraInfo, which ArCardsTests reads
 public sealed class ArCardsWebcamTests
 {
     private const int Width = 320;

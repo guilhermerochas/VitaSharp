@@ -2076,13 +2076,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     olhar o selecionado, distância, fundo escuro/sala. Modelo e toque no Core (`ArPanel`, `ArEnvironment.Table.cs`,
     reaproveitável no Android), desenho no Desktop (`ArPanelOverlay`, `ArPanelHost`, `VulkanRenderer.SetSideOverlay`).
     Também: com o analógico direito no Vita (R3), L2/R2 não vão para o jogo; o Shift direito só anda se não estiver
-    mapeado. Testes: `ArCardsPanelTests`. O painel é opaco (o overlay é uma cópia sobre a imagem da janela).
+    mapeado. Testes: `ArCardsPanelTests`.
   - [x] Fatia 4a (01/12/2026, feat/arcards): fundo "Minha webcam atrás": a webcam da câmera traseira do host atrás da
     mesa e dos cartões (a mesma stream que o jogo já abriu; aberta uma vez), cinza com aviso no painel e no log sem
     webcam; escolhível no painel do F9 e em Configurações > Emulação > "Fundo das cartas VR" (`--ar-cards-background=`,
     mesma chave no Android). Testes: `ArCardsWebcamTests`.
   - [ ] Fatia 4b: importar o PDF das cartas que o usuário imprimiu (sem dependência nova; senão só imagem).
-  - [ ] Painel translúcido: compor o overlay com mistura no Vulkan (hoje é uma cópia opaca sobre a imagem da janela).
+  - [x] Painel translúcido (01/12/2026, feat/arcards): o overlay lateral é misturado sobre o jogo a 85% de opacidade
+    (`VulkanRenderer.SideOverlay.cs`: textura do tamanho da janela, atualizada só quando o painel muda, e um passo com
+    mistura de cores recortado no painel, com o pipeline do overlay do shell); painel fechado = nenhum passo e a textura
+    liberada. Teste: `SideOverlayBlendTests` (Vulkan por software).
   - [x] Fatia 5, parte Desktop (01/12/2026, feat/arcards): ligar/desligar no jogo, na hora, pela primeira linha do
     painel do F9 ("Ativar cartas VR neste jogo"; o F9 abre o painel também com a opção desligada). `ArCardsSwitch`
     (Core) embrulha câmera e sensores do host: a stream da câmera traseira que o jogo já abriu troca de fonte
