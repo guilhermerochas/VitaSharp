@@ -64,6 +64,112 @@ public sealed class AllocationTests
     }
 
     [Fact]
+    public void InfoOnceWithInterpolatedKeyLogsTheSameLineOnceAndThenCostsNothing()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        uint nid = 0xCAFE1234;
+        long before = 0;
+        long after = 0;
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () =>
+        {
+            Log.InfoOnce($"alloc-info-{tag}-{nid}", $"SceTest NID_{nid}: first {tag}");
+            before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                Log.InfoOnce($"alloc-info-{tag}-{nid}", $"SceTest NID_{nid}: again {i}");
+            }
+
+            after = GC.GetAllocatedBytesForCurrentThread();
+        });
+
+        Assert.Equal([$"SceTest NID_{nid}: first {tag}"], lines.Where(l => l.Contains(tag, StringComparison.Ordinal)));
+        Assert.Equal(0, after - before);
+        // the interpolated key is the same entry as the string key the old callers built ("prefix" + value)
+        Assert.DoesNotContain(LogCapture.Lines(LogLevel.Info, () => Log.InfoOnce("alloc-info-" + tag + "-" + nid, "never")), l => l == "never");
+    }
+
+    [Fact]
+    public void InfoOnceWithInfoOffNeitherFormatsNorConsumesTheKey()
+    {
+        string tag = Guid.NewGuid().ToString("N");
+        LogLevel level = Log.Level;
+        try
+        {
+            Log.Level = LogLevel.Warn;
+            s_evaluations = 0;
+            // warm up (the first call of each path loads its handler types)
+            Log.InfoOnce($"alloc-info-off-{tag}-{0}", $"off {Evaluate()}");
+            Log.InfoOnce("alloc-info-off-const", $"off {Evaluate()}");
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                Log.InfoOnce($"alloc-info-off-{tag}-{i & 3}", $"off {Evaluate()}");
+                Log.InfoOnce("alloc-info-off-const", $"off {Evaluate()}");
+            }
+
+            Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+            Assert.Equal(0, s_evaluations);
+        }
+        finally
+        {
+            Log.Level = level;
+        }
+        // the key was not used up while info was off (InfoOnce(string, string) behaves the same)
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () => Log.InfoOnce($"alloc-info-off-{tag}-{1}", $"on {tag}"));
+        Assert.Contains($"on {tag}", lines);
+    }
+
+    [Fact]
+    public void OnceWithAStringKeyFormatsTheMessageOnlyTheFirstTime()
+    {
+        string warnKey = "alloc-warn-str-" + Guid.NewGuid().ToString("N");
+        string infoKey = "alloc-info-str-" + Guid.NewGuid().ToString("N");
+        s_evaluations = 0;
+        long before = 0;
+        long after = 0;
+        List<string> warnings = LogCapture.Warnings(() =>
+        {
+            Log.WarnOnce(warnKey, $"{warnKey}: first {Evaluate()}");
+            Log.InfoOnce(infoKey, $"{infoKey}: first {Evaluate()}");
+            before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                Log.WarnOnce(warnKey, $"{warnKey}: again {Evaluate()}");
+                Log.InfoOnce(infoKey, $"{infoKey}: again {Evaluate()}");
+            }
+
+            after = GC.GetAllocatedBytesForCurrentThread();
+        });
+
+        Assert.Equal([$"{warnKey}: first 42"], warnings.Where(l => l.Contains(warnKey, StringComparison.Ordinal)));
+        Assert.Equal(2, s_evaluations);
+        Assert.Equal(0, after - before);
+    }
+
+    [Fact]
+    public void ARepeatedGuestOverflowWarningLogsItsLineOnceAndThenCostsNothing()
+    {
+        // Clib's checked string functions report every truncation through here: a guest loop hits it per call
+        string fn = "__strcpy_chk_" + Guid.NewGuid().ToString("N");
+        long before = 0;
+        long after = 0;
+        List<string> warnings = LogCapture.Warnings(() =>
+        {
+            VitaSharp.Core.Hle.Modules.Clib.Overflow(fn);
+            before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                VitaSharp.Core.Hle.Modules.Clib.Overflow(fn);
+            }
+
+            after = GC.GetAllocatedBytesForCurrentThread();
+        });
+
+        Assert.Equal([$"{fn}: destination buffer too small (guest bug), truncating"], warnings.Where(l => l.Contains(fn, StringComparison.Ordinal)));
+        Assert.Equal(0, after - before);
+    }
+
+    [Fact]
     public void UniformArenaSlicesAreZeroedAndReused()
     {
         var chunks = new List<(UniformChunk Chunk, int Offset)>();

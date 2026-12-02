@@ -761,21 +761,37 @@ public sealed partial class AppMgr
         return mountPoint == 0 ? ERR_NULL_POINTER : 0;
     }
 
-    /// <summary>(const char *contentId, const char *themePath, const char *rifPath, opt): mounts a theme package
-    /// (Settings > Theme). The emulator reads installed themes as plain folders: the theme path must exist
-    /// (0x80801002 otherwise), nothing more is mounted.</summary>
-    [Hle] int sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint) => ThemeDataMount(themePath);
-    [Hle] int _sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint opt) => ThemeDataMount(themePath);
+    /// <summary>(const char *contentId, const char *themePath, const char *rifPath, char mountPoint[16]): mounts an
+    /// installed theme and writes the mount point the theme's files are opened through. FW 3.74 shell.self: applying
+    /// or showing a theme of ux0:theme calls it with the folder's name (the content ID) and NULL path and licence
+    /// (the firmware then uses ux0:theme/&lt;content id&gt; and ux0:license/theme/&lt;content id&gt;.rif), reads
+    /// theme.xml and the images through the returned "xxx:" and gives it back with sceAppMgrUmount; the Settings'
+    /// preview passes a path and a licence. driver_us forwards the four arguments to the syscall unchanged. The
+    /// emulator installs themes decrypted, so the folder is mounted as it is: a missing folder 0x80801002.</summary>
+    [Hle] int sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint) => ThemeDataMount(contentId, themePath, mountPoint);
+    [Hle] int _sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint) => ThemeDataMount(contentId, themePath, mountPoint);
 
-    int ThemeDataMount(uint themePath)
+    int ThemeDataMount(uint contentId, uint themePath, uint mountPoint)
     {
-        var p = KString(themePath, 0x124);
-        if (p == null)
+        if (contentId == 0 || mountPoint == 0)
         {
-            return themePath == 0 ? ERR_NULL_POINTER : ERR_TOO_LONG;
+            return ERR_NULL_POINTER;
         }
 
-        return Emu.Vfs.Resolve(p) is { } h && Directory.Exists(h) ? 0 : ERR_MOUNT_NOT_FOUND;
+        string? id = KString(contentId, 0x124);
+        string? path = themePath == 0 ? null : KString(themePath, 0x124);
+        if (id == null || (themePath != 0 && path == null))
+        {
+            return ERR_TOO_LONG;
+        }
+
+        string folder = path ?? Io.FirmwareLayout.Themes.Guest(id);
+        if (Emu.Vfs.Resolve(folder) is not { } host || !Directory.Exists(host))
+        {
+            return ERR_MOUNT_NOT_FOUND;
+        }
+
+        return MountUnique("theme0", host, mountPoint);
     }
 
     /// <summary>(const char *titleId, const SceAppMgrAcidDirParam *param 0x10, const char *path 0x124): binds a

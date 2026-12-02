@@ -102,9 +102,15 @@ jobs:
       - name: Install a software Vulkan device, shaderc and tesseract (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev tesseract-ocr
-      - name: Install MoltenVK and tesseract (macOS)
+      # FFmpeg: build/FFmpeg.targets downloads nothing on macOS; FFmpeg.AutoGen 8.1 binds the 8.x libraries (libavcodec.62),
+      # which Homebrew now ships only in the keg-only ffmpeg@8 formula (plain ffmpeg is 9.x, libavcodec.63); FFmpegLoader
+      # looks in opt/ffmpeg@8/lib before lib. The decoder tests fail (not skip) on CI without it (FFmpegRequirement)
+      - name: Install MoltenVK, FFmpeg and tesseract (macOS)
         if: runner.os == 'macOS'
-        run: brew install molten-vk vulkan-loader tesseract
+        run: |
+          brew install molten-vk vulkan-loader tesseract ffmpeg@8
+          ls "$(brew --prefix ffmpeg@8)/lib"/libavcodec*.dylib
+          ls "$(brew --prefix ffmpeg@8)/lib"/libavcodec.62.dylib
       # the window test's child process reaches SwiftShader through the system Vulkan loader (its window surface),
       # and the loader ignores VK_DRIVER_FILES in an elevated process (the runner's): register Edge's manifest instead
       # (the runner has no HKLM\SOFTWARE\Khronos key at all: -Force makes New-Item create the whole path); vulkaninfo,
@@ -206,7 +212,7 @@ jobs:
       # FFmpeg: macOS has no download in build/FFmpeg.targets, the movie decoder of the video checks uses Homebrew's
       - name: Install MoltenVK and FFmpeg (macOS)
         if: runner.os == 'macOS'
-        run: brew install molten-vk vulkan-loader ffmpeg
+        run: brew install molten-vk vulkan-loader ffmpeg@8
       - name: Register SwiftShader with the Vulkan loader (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

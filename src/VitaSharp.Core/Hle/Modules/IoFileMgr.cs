@@ -13,7 +13,7 @@ public sealed partial class IoFileMgr : HleModule
     public override HleCost DefaultCost => HleCost.SchedulerWait;
 
     const int O_RDONLY = 1, O_WRONLY = 2, O_RDWR = 3, O_APPEND = 0x100, O_CREAT = 0x200, O_TRUNC = 0x400, O_EXCL = 0x800;
-    const uint S_IFDIR = 0x1000, S_IFREG = 0x2000, S_RWX = 0x01FF;
+    const uint S_IFDIR = 0x1000, S_IFREG = 0x2000, S_RWX = 0x01FF, S_RX = 0x016D;
 
     sealed class OpenFile
     {
@@ -25,6 +25,11 @@ public sealed partial class IoFileMgr : HleModule
         public int Priority = -1;
         /// <summary>A file on a guest driver's mount: its vnode and file object (0: a host file).</summary>
         public uint GuestVnode, GuestFile;
+        /// <summary>A partition of a block device ("sdstor0:", <see cref="Host.SdstorDevices"/>), its position and
+        /// whether it was opened for writing; null for files.</summary>
+        public Host.SdstorWindow? Block;
+        public long BlockPosition;
+        public bool BlockWritable;
 
         /// <summary>
         /// Where the read now waiting for its device time (<see cref="IoTiming.Read"/>) started, or -1. The host read is
@@ -45,6 +50,8 @@ public sealed partial class IoFileMgr : HleModule
         public int Index;
         /// <summary>A directory on a guest driver's mount: its vnode and file object (0: a host folder).</summary>
         public uint GuestVnode, GuestFile;
+        /// <summary>The folder is on a read-only mount: its entries report no write permission.</summary>
+        public bool ReadOnly;
     }
 
     readonly ConcurrentDictionary<int, OpenFile> _files = new();
@@ -104,6 +111,11 @@ public sealed partial class IoFileMgr : HleModule
         if (ResolveGuestMount(path, out string guestPath) is { } guestMount)
         {
             return GuestOpen(guestMount, path, guestPath, flags, mode);
+        }
+
+        if (Host.SdstorDevices.IsSdstorPath(path))
+        {
+            return OpenBlockDevice(path, flags);
         }
 
         // the walk the vfs makes before the open (a hook on ksceVopLookup sees it)
@@ -195,6 +207,11 @@ public sealed partial class IoFileMgr : HleModule
             return GuestTransfer(t, 0x10, buf, size);
         }
 
+        if (t is { Block: not null })
+        {
+            return BlockTransfer(t, buf, size, write: false);
+        }
+
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
         int n;
         long pos;
@@ -249,6 +266,11 @@ public sealed partial class IoFileMgr : HleModule
             return GuestTransfer(tf, 0x14, buf, size);
         }
 
+        if (tf is { Block: not null })
+        {
+            return BlockTransfer(tf, buf, size, write: true);
+        }
+
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
         lock (f)
         {
@@ -271,6 +293,11 @@ int fd, long offset, int whence)
             }
 
             return ksceVopLseekThroughEntry(guest.GuestVnode, guest.GuestFile, (uint)offset, (uint)(offset >> 32), (uint)whence);
+        }
+
+        if (guest is { Block: not null })
+        {
+            return BlockSeek(guest, offset, whence);
         }
 
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
@@ -335,6 +362,11 @@ int fd, long offset, int whence)
     [Hle]
     internal int sceIoPread(int fd, uint buf, uint size, long offset)
     {
+        if (_files.TryGetValue(fd, out OpenFile? block) && block.Block != null)
+        {
+            return BlockRead(block, buf, size, offset);
+        }
+
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
         int n;
         // the host read only, as in sceIoRead: the device model's wait is not a hitch of the frame
@@ -357,6 +389,11 @@ int fd, long offset, int whence)
     [Hle]
     internal int sceIoPwrite(int fd, uint buf, uint size, long offset)
     {
+        if (_files.TryGetValue(fd, out OpenFile? block) && block.Block != null)
+        {
+            return BlockWrite(block, buf, size, offset);
+        }
+
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
         RandomAccess.Write(f.Stream.SafeFileHandle, GuestMemory.ReadSpan(buf, (int)size), offset);
         return (int)size;
@@ -632,7 +669,7 @@ int fd, long offset, int whence)
         }
 
         int fd = Interlocked.Increment(ref _nextFd);
-        _dirs[fd] = new OpenDir { Entries = entries };
+        _dirs[fd] = new OpenDir { Entries = entries, ReadOnly = IsReadOnlyDevice(path) };
         // the capture lists the folder the path resolves to (with an update, the update's layer)
         if (Emu.Vfs.Resolve(resolved) is { } host && Directory.Exists(host))
         {
@@ -659,7 +696,7 @@ int fd, long offset, int whence)
         if (d.Index >= d.Entries.Length) return 0;
         var e = d.Entries[d.Index++];
         GuestMemory.Span(dirent, 352).Clear();
-        WriteStat(dirent, e);
+        WriteStat(dirent, e, d.ReadOnly);
         GuestMemory.WriteCString(dirent + 88, Path.GetFileName(e), 256);
         return 1;
     }
@@ -686,11 +723,13 @@ int fd, long offset, int whence)
         GuestMemory.W32(p + 12, (uint)(t.Ticks % TimeSpan.TicksPerSecond / 10));
     }
 
-    static void WriteStat(uint stat, string host)
+    /// <summary>The SceIoStat of a host file or folder. On a read-only mount the mode has no write permission
+    /// (r-x for owner, group and others), as the kernel reports it there; elsewhere rwx.</summary>
+    static void WriteStat(uint stat, string host, bool readOnly)
     {
         bool dir = Directory.Exists(host);
         var info = dir ? (FileSystemInfo)new DirectoryInfo(host) : new FileInfo(host);
-        GuestMemory.W32(stat, (dir ? S_IFDIR : S_IFREG) | S_RWX);
+        GuestMemory.W32(stat, (dir ? S_IFDIR : S_IFREG) | (readOnly ? S_RX : S_RWX));
         GuestMemory.W32(stat + 4, dir ? 0x10u : 0x20u);
         GuestMemory.Write(stat + 8, dir ? 0L : ((FileInfo)info).Length);
         WriteDateTime(stat + 16, info.CreationTime);
@@ -720,7 +759,7 @@ int fd, long offset, int whence)
         var host = HostPath(path);
         if (host == null || (!File.Exists(host) && !Directory.Exists(host))) return SceError.IO_ENOENT;
         GuestMemory.Span(stat, 88).Clear();
-        WriteStat(stat, host);
+        WriteStat(stat, host, IsReadOnlyDevice(path));
         Capture.CaptureHooks.Files?.Opened(Emu, path, host);
         return 0;
     }
@@ -741,7 +780,7 @@ int fd, long offset, int whence)
 
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
         GuestMemory.Span(stat, 88).Clear();
-        WriteStat(stat, f.Stream.Name);
+        WriteStat(stat, f.Stream.Name, IsReadOnlyDevice(f.VitaPath));
         return 0;
     }
 
@@ -815,6 +854,13 @@ int fd, long offset, int whence)
     /// </summary>
     bool IsReadOnlyDevice(string path)
     {
+        _fios ??= Emu.Hle.Modules.OfType<Fios2User>().FirstOrDefault();
+        string resolved = _fios != null ? _fios.Resolve(path) : path;
+        if (Emu.Vfs.IsReadOnlyMount(Io.Vfs.Split(resolved).device))
+        {
+            return true;
+        }
+
         string device = Io.Vfs.Split(path).device;
         if (!ReadOnlyDevices.Contains(device, StringComparer.OrdinalIgnoreCase))
         {

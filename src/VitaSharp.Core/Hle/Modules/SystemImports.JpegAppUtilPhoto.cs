@@ -588,7 +588,7 @@ public sealed partial class MediaExport
     /// into photo0: as scePhotoExportFromFile does. The media server's id of the copy: the emulated photo library
     /// keeps no database, so it is 0 (a failure writes -1 to both words, as the module does).
     /// </summary>
-    [Hle("NID_76640642", Nid = 0x76640642, Library = "ScePhotoExport")]
+    [Hle("NID_76640642", Nid = 0x76640642, Library = "ScePhotoExport", Cost = HleCost.ServiceCall)]
     int PhotoExportFromFileWithId(uint pathPtr, uint param, uint workingMemory, int flags, uint cancelCb, uint user, uint id)
     {
         int result = PhotoExportSystem(pathPtr, param, cancelCb, user, 0, 0);
@@ -602,7 +602,7 @@ public sealed partial class MediaExport
         return result;
     }
 
-    [Hle("NID_719ACE85", Nid = 0x719ACE85, Library = "ScePhotoExport")]
+    [Hle("NID_719ACE85", Nid = 0x719ACE85, Library = "ScePhotoExport", Cost = HleCost.ServiceCall)]
     int PhotoExportFromFileWithPath(uint pathPtr, uint param, uint workingMemory, int flags, uint cancelCb, uint user, uint outPath, int outPathSize)
     {
         int result = PhotoExportSystem(pathPtr, param, cancelCb, user, outPath, outPathSize);
@@ -645,7 +645,7 @@ public sealed partial class MediaExport
     /// emulated photo library keeps no database: the files are already where the library reads them, each result
     /// gets its path and id 0 (a default).
     /// </summary>
-    [Hle("NID_2EFB7250", Nid = 0x2EFB7250, Library = "ScePhotoExport", Default = true)]
+    [Hle("NID_2EFB7250", Nid = 0x2EFB7250, Library = "ScePhotoExport", Default = true, Cost = HleCost.ServiceCall)]
     int PhotoExportRegister(uint entries, uint count, uint workingMemory, uint cancelCb, uint option, uint user, uint reserved, uint results)
     {
         if (entries == 0 || count == 0 || count > PhotoBatchMax)
@@ -716,7 +716,7 @@ public sealed partial class MediaExport
     /// 0x80101A0F; not .mp4 0x80101A09; a missing file 0x80101A02. The emulated library keeps no database: the id is
     /// 0 (a default).
     /// </summary>
-    [Hle("NID_05D5A482", Nid = 0x05D5A482, Library = "ScePhotoExport", Default = true)]
+    [Hle("NID_05D5A482", Nid = 0x05D5A482, Library = "ScePhotoExport", Default = true, Cost = HleCost.ServiceCall)]
     int PhotoExportRegisterVideo(uint pathPtr, uint workingMemory, uint workingMemorySize, uint cancelCb, uint user, uint id)
     {
         if (pathPtr == 0 || workingMemory == 0 || workingMemorySize < 0x10000)
@@ -753,7 +753,7 @@ public sealed partial class MediaExport
     /// <summary>NID_16B1028E (ScePhotoExport)(int arg): opens a session with the media server (the argument goes with
     /// it) and closes it again, answering the session's result. The emulated photo library is always there: 0 (a
     /// default).</summary>
-    [Hle("NID_16B1028E", Nid = 0x16B1028E, Library = "ScePhotoExport", Default = true)]
+    [Hle("NID_16B1028E", Nid = 0x16B1028E, Library = "ScePhotoExport", Default = true, Cost = HleCost.ServiceCall)]
     int PhotoExportPing(uint argument)
     {
         Log.InfoOnce("photo-16B1028E", "ScePhotoExport NID_16B1028E: media server session opened and closed");

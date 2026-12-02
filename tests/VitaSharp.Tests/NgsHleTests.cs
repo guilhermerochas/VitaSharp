@@ -498,7 +498,9 @@ public sealed class NgsHleTests(GuestMemoryFixture fx) : IDisposable
             Assert.Contains("(0 sceAudiodec decoders, 1 NGS voices, 0 libatrac streams)", summary);
             string[] lines = File.ReadAllLines(Path.Combine(capture, AudioInputRecorder.Folder, AudioInputRecorder.IndexFile));
             Assert.True(lines.Length >= 2);
-            Assert.All(lines.Skip(1), l => Assert.EndsWith("\tngs", l));
+            Assert.EndsWith("\tsource\tout_xxh3", lines[0]);
+            // source ngs; out_xxh3 "-": an NGS voice reports no decoded PCM of its own (docs/notes/session-capture.md)
+            Assert.All(lines.Skip(1), l => Assert.EndsWith("\tngs\t-", l));
             Assert.Contains($"\t{voice}\t0x0\t0\t", lines[1]);
 
             // the re-run: the voice starts over on a buffer that is not the game's (no game here)

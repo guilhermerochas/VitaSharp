@@ -70,7 +70,7 @@ public sealed class ControllerSettingsPanel : UserControl
     readonly MotionSample[] _tiltScratch = new MotionSample[64];
     TextBlock? _motionRowsHeader;
     readonly System.Diagnostics.Stopwatch _tiltClock = System.Diagnostics.Stopwatch.StartNew();
-    readonly DispatcherTimer _timer;
+    readonly FramePacedTimer _timer;
     int _ticks;
     bool _updatingUi;
 
@@ -291,7 +291,10 @@ public sealed class ControllerSettingsPanel : UserControl
         Content = root;
         Focusable = true;
 
-        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Input, (_, _) => Tick());
+        // paced by the frames it draws: a plain 16 ms DispatcherTimer kept the headless dispatcher busy forever when a
+        // frame of this page took longer than 16 ms to render (ui-render hung on a loaded macOS CI runner)
+        _timer = new FramePacedTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Input, Tick);
+        _timer.Start();
         SyncDevices();
         if (_pads == null)
         {
@@ -609,6 +612,13 @@ public sealed class ControllerSettingsPanel : UserControl
                 var h = Header(Loc.Get("CsHeaderTilt"));
                 h.FontSize = 13;
                 _motionRowsHeader = h;
+                _bindingRows.Children.Add(h);
+            }
+            if (c == VitaControl.ArZoomIn)
+            {
+                // new: the virtual Vita of "Ativar cartas VR" (only read while the option is on)
+                var h = Header(Loc.Get("CsHeaderArCards"));
+                h.FontSize = 13;
                 _bindingRows.Children.Add(h);
             }
             if (c == VitaControl.PauseEmulation)
@@ -1049,7 +1059,12 @@ public sealed class ControllerSettingsPanel : UserControl
         {
             _status.Text = Loc.Format("CsPressed", Pressed(m.State.Buttons)) + (m.FrontCount > 0 ? Loc.Format("CsFrontTouch", m.FrontCount) : "") + (m.BackCount > 0 ? Loc.Format("CsBackTouch", m.BackCount) : "");
         }
+
+        TickedForTests?.Invoke();
     }
+
+    /// <summary>Tests: runs at the end of every live-preview tick.</summary>
+    internal Action? TickedForTests { get; set; }
 
     static string Pressed(VitaButtons b)
     {

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Kernel;
+using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
 using Xunit;
 
@@ -17,7 +18,7 @@ namespace VitaSharp.Tests;
 /// line said so: the gap showed host time with 8 K guest cycles and nothing else.
 /// </summary>
 [Collection("guest")]
-public sealed unsafe class HostCostsTests(GuestMemoryFixture fixture) : IDisposable
+public sealed unsafe partial class HostCostsTests(GuestMemoryFixture fixture) : IDisposable
 {
     private readonly HleHarness _harness = new(fixture, "hostcosts");
 
@@ -119,27 +120,42 @@ public sealed unsafe class HostCostsTests(GuestMemoryFixture fixture) : IDisposa
             return;
         }
 
-        const int Size = 16 << 20;
-        long before = HostCosts.ProcessPageFaults();
-        Assert.True(before >= 0);
-        byte* memory = (byte*)NativeMemory.AlignedAlloc(Size, 4096);
+        // A new anonymous mapping, never a heap block: NativeMemory.AlignedAlloc came from glibc's heap once its dynamic
+        // mmap threshold had grown past 16 MB (every free of a large mmapped block raises it, up to 32 MB), and a block
+        // other code had already touched faulted 0 times (ubuntu CI, 01/12/2026). Committed pages of a new mapping are
+        // backed only on first touch, on every system; on Linux, no transparent huge pages either (one fault per 2 MB).
+        const int Pages = 4096;
+        const int PageSize = 4096;
+        const nuint Size = (nuint)Pages * PageSize;
+        byte* memory = HostVirtualMemory.Reserve(Size, out _);
         try
         {
-            for (int at = 0; at < Size; at += 4096)
+            HostVirtualMemory.Commit(memory, Size);
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsAndroid())
             {
-                memory[at] = 1;
+                const int MadviseNoHugePage = 15;
+                madvise(memory, Size, MadviseNoHugePage); // fails only on kernels without THP, which fault per page anyway
+            }
+
+            long before = HostCosts.ProcessPageFaults();
+            Assert.True(before >= 0);
+            for (int at = 0; at < Pages; at++)
+            {
+                memory[at * PageSize] = 1;
             }
 
             long after = HostCosts.ProcessPageFaults();
-            // 4096 fresh pages: at least a good part of them fault on first touch (large pages or a recycled heap
-            // block can spare some)
-            Assert.True(after - before >= 256, $"{after - before} faults");
+            // each fresh page faults once on its first touch; other threads can only add to the count
+            Assert.True(after - before >= Pages, $"{after - before} faults touching {Pages} fresh pages");
         }
         finally
         {
-            NativeMemory.AlignedFree(memory);
+            HostVirtualMemory.Release(memory, Size);
         }
     }
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int madvise(void* address, nuint length, int advice);
 
     [Fact]
     public void ThePerfHostLineGivesTheFaultsOfTheWindow()

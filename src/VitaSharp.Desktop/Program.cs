@@ -1176,6 +1176,9 @@ public static class Program
         Console.WriteLine("               --location=<none|system|lat,lon[,alt[,accuracy]]>  position of the Vita (SceLibLocation; system = the PC's location service; default: off)");
         Console.WriteLine("               --model=<vita|pstv>  console model: a PlayStation TV takes up to 4 controllers on ports 1-4, with vibration");
         Console.WriteLine("               --bt-keyboard-mouse=on  the PC keyboard and mouse as the Vita's paired Bluetooth keyboard and mouse (SceHid)");
+        Console.WriteLine("               --ar-cards=on   \"Ativar cartas VR\": the rear camera and motion sensors come from a virtual table with");
+        Console.WriteLine("                               cards (Ambiente AR virtual); card pictures from <data>/ar-cards/1.png ... 6.png (default: off)");
+        Console.WriteLine("               --ar-cards-background=dark|room|webcam  what is behind the VR cards' table (default: dark)");
         Console.WriteLine("               --adhoc-lan=on  ad hoc Wi-Fi with other VitaSharp instances on the local network (UDP 30860; default: off)");
         Console.WriteLine("               --adhoc-peer=<host[:port],...>  with --adhoc-lan: stations reached by address too (VPN, filtered multicast)");
         Console.WriteLine("               --ime-text=<text>  answer every IME dialog / in-game keyboard with this text and Enter, no UI");
@@ -1207,7 +1210,8 @@ public static class Program
         Console.WriteLine("               --psn-local=on|off  local PSN services: TUS/Cross-Save, rankings, tickets, matching in <data>/np");
         Console.WriteLine("                             (default on; off = every PSN server request fails as unreachable)");
         Console.WriteLine("               --net=off|real  real internet for game sockets, DNS and HTTP (default off; Sony's servers stay blocked)");
-        Console.WriteLine("               --kernel-plugins=on|off  emulator option: load the plugins of ur0:kernel_plugins/config.txt, else ur0:tai / ux0:tai (default off: pure firmware)");
+        Console.WriteLine("               --kernel-plugins=on|off  emulator option: load the plugins of ux0:tai, else ur0:tai config.txt (else ur0:kernel_plugins) (default off: pure firmware)");
+        Console.WriteLine("               --psp-kernel=auto|firmware|reimplementation  emulator option: the PSP compat core's kernel from your console's pcbc.bin/tag key (keys/ in the data folder) or VitaSharp's own (default auto: the file when there)");
         Console.WriteLine("               --net-allow=host,...  with --net=real, only these hosts/addresses are reachable (localhost = loopback)");
         Console.WriteLine("               --rpcn=host[:port] --rpcn-user=<name> [--rpcn-token=]  Score/TUS on an RPCN server (needs --net=real;");
         Console.WriteLine("                             password in " + EnvVars.RpcnPassword + ")");

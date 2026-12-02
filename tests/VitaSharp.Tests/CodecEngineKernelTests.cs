@@ -102,7 +102,7 @@ public sealed class CodecEngineKernelTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal(0, Call(Engine, "ksceCodecEngineSetWindowBase", 0x2345_6789u));
         Assert.Equal(0, Call(Engine, "ksceCodecEngineSetWindowBase", 0x8123_4567u));
         Assert.Equal((0x23400000u, 0x81200000u), Engine.WindowBases);
-        Assert.Equal(0u, (uint)Invoke(Engine, "ksceCodecEngineWindowTranslate", 0x23400000u)!);
+        Assert.Equal(0u, (uint)Invoke(Engine, "ksceCodecEngineEngineToArm", 0x23400000u)!); // outside the windows
         for (uint i = 0; i < 4; i++)
         {
             Assert.Equal(0, Call(Engine, "ksceCodecEngineRegisterCallbackA", 0x81000001u + i));
@@ -161,11 +161,128 @@ public sealed class CodecEngineKernelTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal(0u, GuestMemory.R32(first));
         Assert.Equal(1u, GuestMemory.R32(second));
         Assert.Equal(0u, GuestMemory.R32(third));
-        // no engine memory: the bounce buffers translate to nothing
-        GuestMemory.W32(second + 0x10, 0xDEADBEEF);
+        // the bounce entries get a buffer in the engine's SRAM (its engine address); the in-place one keeps its own
         Assert.Equal(0, Call(Engine, "ksceCodecEngineListAllocateBounce", list));
-        Assert.Equal(0u, GuestMemory.R32(second + 0x10));
+        Assert.InRange(GuestMemory.R32(second + 0x10), SpramEngine + 0x1400, SpramEngine + 0x20000 - 0x400);
+        Assert.InRange(GuestMemory.R32(third + 0x10), SpramEngine + 0x1400, SpramEngine + 0x20000 - 0x400);
+        Assert.NotEqual(GuestMemory.R32(second + 0x10), GuestMemory.R32(third + 0x10));
         Assert.Equal(buffer, GuestMemory.R32(first + 0x10));
+    }
+
+    private const uint SpramEngine = 0x1F840000;
+    private const int Overlap = unchecked((int)0x80600004);
+
+    [Fact]
+    public void TheSpramWindowTranslatesBothWays()
+    {
+        (uint arm, uint size) = Engine.SpramWindow;
+        Assert.NotEqual(0u, arm);
+        Assert.Equal(0x20000u, size);
+        Assert.Equal(arm + 0x1400, (uint)Invoke(Engine, "ksceCodecEngineEngineToArm", SpramEngine + 0x1400)!);
+        Assert.Equal(arm + 0x1FFFF, (uint)Invoke(Engine, "ksceCodecEngineEngineToArm", SpramEngine + 0x1FFFF)!);
+        Assert.Equal(0u, (uint)Invoke(Engine, "ksceCodecEngineEngineToArm", SpramEngine + 0x20000)!);
+        Assert.Equal(0u, (uint)Invoke(Engine, "ksceCodecEngineEngineToArm", SpramEngine - 1)!);
+        Assert.Equal(SpramEngine + 0x10, (uint)Invoke(Engine, "ksceCodecEngineArmToEngine", arm + 0x10)!);
+        Assert.Equal(0u, (uint)Invoke(Engine, "ksceCodecEngineArmToEngine", arm + 0x20000)!);
+        Assert.Equal(0u, (uint)Invoke(Engine, "ksceCodecEngineArmToEngine", arm - 1)!);
+    }
+
+    /// <summary>A list of one bounce entry for <paramref name="buffer"/> (filled, not in one piece when
+    /// <paramref name="dma"/>).</summary>
+    private uint BounceList(uint buffer, uint size, bool dma)
+    {
+        uint list = _harness.Alloc(0xC + 4 * 0x20);
+        GuestMemory.Fill(list, 0, 0xC + 4 * 0x20);
+        uint options = _harness.Alloc(8);
+        GuestMemory.W32(options, dma ? 3u : 1u);
+        GuestMemory.W32(options + 4, size);
+        Assert.Equal(0, Call(Engine, "ksceCodecEngineListAdd", list, buffer, size, options));
+        return list;
+    }
+
+    [Fact]
+    public void BounceBuffersRoundTripThroughTheSpram()
+    {
+        foreach (bool dma in new[] { false, true })
+        {
+            uint freeBefore = Engine.CommunicationFreeBytes;
+            uint buffer = _harness.Alloc(0x300);
+            for (uint i = 0; i < 0x300; i++)
+            {
+                GuestMemory.Write(buffer + i, (byte)(i * 7 + 1));
+            }
+
+            uint list = BounceList(buffer, 0x300, dma);
+            Assert.Equal(0, Call(Engine, "ksceCodecEngineListAllocateBounce", list));
+            Assert.Equal(freeBefore - 0x400, Engine.CommunicationFreeBytes); // 0x300 rounded to the 0x400 unit
+            uint engine = GuestMemory.R32(list + 0xC + 0x10);
+            uint bounce = (uint)Invoke(Engine, "ksceCodecEngineEngineToArm", engine)!;
+            Assert.NotEqual(0u, bounce);
+
+            // to the engine (+8 non-zero), the engine changes it, back to the ARM range (+8 zero)
+            GuestMemory.W32(list + 8, 1);
+            Assert.Equal(0, Call(Engine, "ksceCodecEngineListCopy", list));
+            Assert.Equal(GuestMemory.Read<byte>(buffer + 0x2FF), GuestMemory.Read<byte>(bounce + 0x2FF));
+            GuestMemory.Write(bounce + 5, (byte)0xEE);
+            GuestMemory.W32(list + 8, 0);
+            Assert.Equal(0, Call(Engine, "ksceCodecEngineListCopy", list));
+            Assert.Equal(0xEE, GuestMemory.Read<byte>(buffer + 5));
+
+            Assert.Equal(0, Call(Engine, "ksceCodecEngineListFreeBounce", list));
+            Assert.Equal(freeBefore, Engine.CommunicationFreeBytes);
+        }
+    }
+
+    [Fact]
+    public void FreedBounceBuffersMergeBackIntoOneRange()
+    {
+        uint total = Engine.CommunicationFreeBytes;
+        Assert.Equal(0x20000u - 0x1400, total);
+        uint buffer = _harness.Alloc(0x1000);
+        uint[] lists = [BounceList(buffer, 0x800, false), BounceList(buffer, 0x100, false), BounceList(buffer, 0xC00, false)];
+        foreach (uint list in lists)
+        {
+            Assert.Equal(0, Call(Engine, "ksceCodecEngineListAllocateBounce", list));
+        }
+
+        Assert.Equal(total - 0x800 - 0x400 - 0xC00, Engine.CommunicationFreeBytes);
+        // freed out of order: the middle one last
+        Assert.Equal(0, Call(Engine, "ksceCodecEngineListFreeBounce", lists[0]));
+        Assert.Equal(0, Call(Engine, "ksceCodecEngineListFreeBounce", lists[2]));
+        Assert.Equal(0, Call(Engine, "ksceCodecEngineListFreeBounce", lists[1]));
+        Assert.Equal(total, Engine.CommunicationFreeBytes);
+        // the whole memory is one range again: one allocation of all of it fits
+        uint whole = BounceList(buffer, total, false);
+        Assert.Equal(0, Call(Engine, "ksceCodecEngineListAllocateBounce", whole));
+        Assert.Equal(SpramEngine + 0x1400, GuestMemory.R32(whole + 0xC + 0x10));
+        Assert.Equal(0u, Engine.CommunicationFreeBytes);
+        Assert.Equal(0, Call(Engine, "ksceCodecEngineListFreeBounce", whole));
+    }
+
+    [Fact]
+    public void TheDmaCopyRefusesEmptyAndOverlappingEntries()
+    {
+        uint buffer = _harness.Alloc(0x100);
+        uint list = BounceList(buffer, 0x100, true);
+        Assert.Equal(0, Call(Engine, "ksceCodecEngineListAllocateBounce", list));
+        uint entry = list + 0xC;
+        uint bounce = (uint)Invoke(Engine, "ksceCodecEngineEngineToArm", GuestMemory.R32(entry + 0x10))!;
+        GuestMemory.W32(entry + 0x14, 0);
+        Assert.Equal(BadSize, Call(Engine, "ksceCodecEngineListCopy", list));
+        // an ARM range that runs into the engine buffer: nothing is copied
+        GuestMemory.W32(entry + 0x14, 0x20);
+        GuestMemory.W32(entry + 0xC, bounce - 0x10);
+        GuestMemory.W32(list + 8, 1);
+        GuestMemory.Write(bounce, (byte)0x5A);
+        Assert.Equal(Overlap, Call(Engine, "ksceCodecEngineListCopy", list));
+        Assert.Equal(0x5A, GuestMemory.Read<byte>(bounce));
+        // an entry that is not marked is never copied
+        GuestMemory.W32(entry + 0xC, buffer);
+        GuestMemory.W32(entry, 0);
+        GuestMemory.Write(buffer, (byte)0x11);
+        Assert.Equal(0, Call(Engine, "ksceCodecEngineListCopy", list));
+        Assert.Equal(0x5A, GuestMemory.Read<byte>(bounce));
+        Assert.Equal(0, Call(Engine, "ksceCodecEngineListFreeBounce", list));
     }
 
     [Fact]

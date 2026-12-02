@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=68ed25b660d1b14e608b73e23d46cf75dab410c24b7168bf719c3c3df6d2ab5c -->
+<!-- pair: README.md sha256=d5a58d0464d08871d1603bf0eb217e7d4344cf7db9776f72591611535912cd9c -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -171,7 +171,7 @@ usa ([`docs/compat/progress.pt-BR.md`](docs/compat/progress.pt-BR.md)). Atualiza
 | --- | --- | --- | --- | --- |
 | Sistema | Windows 10 ou 11, x64 | distribuição x64 (testada: Debian 12) | Apple silicon (arm64) | Android 8.0 ou mais novo, arm64 |
 | GPU | driver Vulkan 1.3 (NVIDIA, AMD ou Intel recentes) | driver Vulkan 1.3 (Mesa ou o do fabricante) e o carregador Vulkan | MoltenVK 1.3 ou mais novo | Vulkan 1.1 ou mais novo |
-| Programas extras | nenhum | `libvulkan1` (`sudo apt install libvulkan1 mesa-vulkan-drivers`) | `brew install molten-vk vulkan-loader ffmpeg` (ou o Vulkan SDK da LunarG + `brew install ffmpeg`) | nenhum |
+| Programas extras | nenhum | `libvulkan1` (`sudo apt install libvulkan1 mesa-vulkan-drivers`) | `brew install molten-vk vulkan-loader ffmpeg@8` (ou o Vulkan SDK da LunarG + `brew install ffmpeg@8`) | nenhum |
 | CPU | vários núcleos | vários núcleos | vários núcleos | vários núcleos |
 
 O firmware é opcional para a maioria dos jogos ([abaixo](#firmware-e-fontes-do-sistema)). Compilar pelo código tem os
@@ -198,7 +198,7 @@ build da `main` cujas checagens passaram. Os pacotes não são assinados e nunca
 
 ### macOS
 
-1. Instale o Vulkan e o FFmpeg: `brew install molten-vk vulkan-loader ffmpeg`.
+1. Instale o Vulkan e o FFmpeg: `brew install molten-vk vulkan-loader ffmpeg@8`. O FFmpeg precisa ser da série 8.x (libavcodec.62), a que o FFmpeg.AutoGen 8.1 usa; no CI, a falta do FFmpeg faz os testes dos decodificadores falharem em vez de serem pulados.
 2. Baixe o `VitaSharp-<versão>-osx-arm64.dmg` (ou o `.app.zip`) e arraste o VitaSharp para Aplicativos.
 3. O app não é assinado: na primeira vez, clique nele com o botão direito e escolha **Abrir**.
 
@@ -288,6 +288,7 @@ giroscópio. Tudo pode ser remapeado em **Configurações > Controles**, por con
 | `F6` | Tela de estados por cima do jogo pausado: o slot rápido e os slots 1-9 com o print, a data, o tempo de jogo e a versão; salvar (substituir pergunta antes, mostrando o print antigo e o atual), carregar (com o print grande), apagar (`Del` / Triângulo) |
 | `F8` | Inicia / para o **Gravar tudo** (ver [Relatar um bug](#relatar-um-bug)) |
 | `Shift+F8` | Durante a gravação: marca o problema (uma marca e um estado salvo daquele momento vão na gravação) |
+| `Tab` | Abre / fecha o painel **Ambiente AR virtual** sobre o jogo: liga ou desliga **Ativar cartas VR** neste jogo na hora, e mexe nos cartões ([Cartas VR](docs/ar-cards.pt-BR.md)) |
 | `F11` | Tela cheia |
 | `P` | Pausa / retoma a emulação |
 
@@ -306,9 +307,11 @@ Android tem as mesmas opções, com os mesmos nomes.
 | Modelo | Configurações > Emulação | PS Vita portátil (padrão) ou PlayStation TV |
 | Teclado e mouse Bluetooth | Configurações > Emulação | Dá o teclado e o mouse do PC aos jogos e apps que os leem (navegador, chat) |
 | Ad hoc pela rede local | Configurações > Emulação | Multijogador local com outras instâncias do VitaSharp na mesma rede |
+| Ativar cartas VR | Configurações > Emulação; página do jogo | Desligada por padrão (nada muda). Ligada, a câmera traseira mostra uma mesa virtual com as suas cartas AR, vista de um Vita virtual que você move, e os sensores de movimento o seguem; coloque as cartas 1 a 6 como `1.png` ... `6.png` na pasta `ar-cards` da [pasta de dados](#onde-ficam-os-seus-dados); `B` ou `5` recentralizam ([Cartas VR](docs/ar-cards.pt-BR.md)) |
 | Microfone, Localização | Configurações > Áudio | O que o microfone do Vita ouve; uma posição fixa para apps que perguntam onde o Vita está |
 | Pré-gravação | Configurações > Avançado | Guarda os últimos segundos, para o **Gravar tudo** incluir o que aconteceu antes do `F8` |
 | Ativar Plugins do Kernel | Configurações > Avançado | Desligada por padrão (firmware puro); ligada, carrega os plugins do seu `config.txt` |
+| Kernel do PSP | Configurações > Avançado | Automático (padrão): o kernel do PSP do seu console pelo seu `keys/pcbc.bin` quando existe, senão o próprio do VitaSharp; ou só um dos dois ([notas PSP](docs/notes/psp-compat.pt-BR.md)) |
 
 Todas as opções, com a chave de linha de comando e os detalhes: [guia do usuário](docs/user-guide.pt-BR.md).
 
@@ -344,7 +347,7 @@ seus plugins (para desenvolvedores: [`docs/captures.pt-BR.md`](docs/captures.pt-
 | Android | `/sdcard/.vitasharp` (com "Acesso a todos os arquivos"; senão `Android/data/io.github.vitasharp/files`) |
 
 Dentro dela: `fs/` é o armazenamento do Vita (jogos em `fs/ux0/app`, saves em `fs/ux0/user/00/savedata`, firmware em
-`fs/os0`, `fs/vs0`...), mais `logs/`, `savestates/`, `captures/` (Gravar tudo) e `shadercache/`. `--data=<pasta>` ou a variável `VITASHARP_DATA` usam outra pasta. Atualizar o VitaSharp nunca muda
+`fs/os0`, `fs/vs0`...), mais `logs/`, `savestates/`, `captures/` (Gravar tudo), `shadercache/` e `ar-cards/` (as suas cartas VR, `1.png` ... `6.png`). `--data=<pasta>` ou a variável `VITASHARP_DATA` usam outra pasta. Atualizar o VitaSharp nunca muda
 essa pasta. Antes de desinstalar o app Android sem "Acesso a todos os arquivos", copie o `fs/ux0/user/00/savedata`
 para fora.
 
@@ -387,6 +390,11 @@ dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # testes
 Antes de um push rode `build/prepush-check.ps1` (Windows) / `build/prepush-check.sh` (Linux, macOS, Git Bash): sobre
 exatamente o que está commitado ele roda a paridade dos scripts, o `--help` dos scripts, o ShellCheck, o estilo do
 código, um build com 0 avisos e a suíte `Category!=Slow`; só suba depois de "prepush-check: ok".
+
+O código fica dividido em projetos em `src/`: o núcleo do emulador (`VitaSharp.Core`), o tradutor de shaders
+(`VitaSharp.Gxm.Shader`, shaders do Vita para SPIR-V, compila sozinho), o renderizador Vulkan, o app Desktop e o app
+Android (`VitaSharp.Mobile.Core` + `VitaSharp.Android`); a lista está em
+[development.pt-BR.md](docs/development.pt-BR.md#compilar-e-testar).
 
 O resto para quem contribui está em [`docs/development.pt-BR.md`](docs/development.pt-BR.md): a linha de comando, os
 pacotes, os requisitos dos testes por sistema, o estilo de código, as opções de desenvolvedor e o processo de release.

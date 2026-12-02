@@ -8,42 +8,20 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 ## Diagnóstico
 
-- [ ] [P3][M] **Crash no código gerado, o que falta no registro** (a entrega está em "Corrigido, falta o usuário
-  testar"; referências: Box64 `src/libtools/signals.c`, PCSX2 `common/CrashHandler.cpp`):
-  - macOS: o handler não relê o código do guest (`block unknown`); a chamada seria `mach_vm_read_overwrite` em
-    `mach_task_self()` (o que o KSCrash usa em `ksmem_copySafely`), chamada da libSystem pelo handler como o `signal`
-    de hoje, com teste num host macOS;
-  - Linux/macOS: os registros do guest R0-R14 no registro (hoje só o R15; o Windows já escreve r0-lr);
-  - testhost do Linux/macOS: o registro só é lido no próximo início do front-end, que um testhost não tem; o handler
-    pode escrever a linha direto no stderr (write(2) é async-signal-safe).
-
 - [ ] [P3][M] **Modo celular no PC, o que falta** (o perfil de fases, os testes de orçamento e o perfil celular do
   desktop, `--phone-profile` / `VITASHARP_PHONE_PROFILE=1` com `build/phone-profile.ps1`/`.sh`, estão em "Corrigido,
-  falta o usuário testar"; docs/notes/cpu-phases.md diz o que ele liga e o que não reproduz):
+  falta o usuário testar", assim como os núcleos lentos `VITASHARP_PHONE_CORE_SLOWDOWN`; docs/notes/cpu-phases.md diz
+  o que ele liga e o que não reproduz):
   - o código do backend ARM64 no PC: medir no sandbox ARM64 dos testes (`Arm64Runner`) os blocos quentes de uma
     captura (ns por ciclo do guest), já que o x64 não mostra o custo do código ARM64;
-  - núcleos mais lentos: um núcleo do PC roda o código do guest várias vezes mais rápido que o A76 do celular; falta
-    um jeito de simular o clock (limite de CPU por cota divide o tempo em fatias e não equivale a um núcleo lento).
   - medido em 27/11 (Windows, i5-11300H, núcleos 0x50): o custo de CPU por quadro fica ~7x menor que no celular (Killzone
     `killzone_vita` 2,7 ms/quadro contra 21,5; GPU worker 4,6 contra 31,2), então o perfil mostra os mesmos caminhos
     lentos, mas não o fps do celular. No Windows, as esperas sem giro acordam na granularidade de ~0,5 ms do timer
     (`delay_late_500us` p50 529 us contra 89 us no celular): o TestGame tem 7 FAIL contra 2 do celular (o mutex de
-    duas threads estoura os 5 s). Falta um modo de espera do perfil que imite o nanosleep do Linux no Windows;
+    duas threads estoura os 5 s). O modo de espera do perfil que imita o nanosleep do Linux está em "Corrigido, falta o
+    usuário testar";
   - o TestGame no perfil (Native AOT) termina com 0xC0000005 numa DLL nativa depois de "Run finished" (Dead Space e
     Killzone saem com 0): achar o módulo (endereço 0x7FF9BC2BF6D2 no log) e corrigir o encerramento.
-
-- [ ] [P2][G] **Gravar tudo: estados de vários processos sobem sem os programas, o que falta** (a 1ª entrega, cada
-  processo com a sua seção `process<N>/boot`, está em "Corrigido, falta o usuário testar"):
-  - [x] o load confere os pids: o primeiro processo do estado tem o pid que o primeiro processo do boot recebe (o
-    mesmo numa sessão que começou pelo shell ou pelo jogo) e um primeiro processo com outro pid toma os ids do estado
-    antes do boot: feito (30/11/2026, feat/rec4; ver "Corrigido, falta o usuário testar");
-  - [x] os lançamentos pendentes do appmgr (`PendingLaunch`) e a fila de eventos do shell: feito (29/11/2026,
-    feat/rec3; seção `appmgr` do estado, ver "Corrigido, falta o usuário testar");
-  - [x] processo ainda subindo no momento do estado (criado, `module_start` das bibliotecas rodando, sem a thread
-    principal): o save é adiado com o motivo (`save state deferred: ... is still starting`), feito (30/11/2026,
-    feat/rec3); guardar o meio do boot não é o modelo (RPCS3 também recusa);
-  - conferir num rerun de uma captura real do shell LLE (shell.self + um jogo aberto pela LiveArea) que o shell volta
-    a receber os eventos do aplicativo (o `IsShell` agora vem da imagem) e que a tela certa fica na frente.
 
 - [ ] [P3][G] **O log e a captura F8 dizem a causa de uma trava de cara:**
   - [x] **Histórico de cada objeto de sincronização** (event flag, mutex, cond, msgpipe, semáforo, rwlock, simple event,
@@ -64,6 +42,10 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
     do `playtime.json`); o log de uma sessão que trava diz "PCSE00020 rodou sem travar na versão ebec3997" — é o
     ponto de partida de uma bisseção sem perguntar ao usuário.
     Feito (24/11/2026, feat/alg4-g; em "Corrigido, falta o usuário testar"): `Core.Util.GoodRuns`, no PC e no Android.
+  - [x] **Os outros tipos de trava numa linha:** espera que ninguém sinaliza com outras threads rodando, laço sem
+    chamada ao kernel e a GPU esperando um objeto de sync.
+    Feito (01/12/2026, feat/hangcause2; em "Corrigido, falta o usuário testar"): `Kernel/HangCause.cs`,
+    `Gpu/GpuQueue.cs` (`WorkerWait`/`DescribeWorkerWait`).
   - **Executáveis guardados por merge na main**, para que uma bisseção só precise bootar, sem compilar.
 
 - [x] Gravar tudo (F8) diz o contexto no próprio report.txt (pedido do usuário, 10/11/2026; agente snd1,
@@ -121,8 +103,8 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
      `%LOCALAPPDATA%\VitaSharpTools\shader-corpus\<data>.tsv` + resumo por título; `shadercorpus compare <a> <b>` lista
      o que piorou entre dois builds (saída 2). Doc: `docs/notes/shader-corpus.md`. 1ª rodada na pasta de teste: 2
      títulos, 55 programas, 55 `ok`. Falta: rodar na biblioteca inteira do usuário (só ele, ou uma pasta de teste com
-     mais jogos); o `shaders.tsv` da captura F8 (hash, estágio, avisos dos programas usados na sessão); a execução
-     contra o interpretador USSE de referência.
+     mais jogos); a execução contra o interpretador USSE de referência. O `shaders.tsv` da captura F8 foi feito
+     (feat/nogame1, 01/12/2026; em "Corrigido, falta o usuário testar").
   2. Tabela do GPU do Vita: formatos de textura × swizzle (~250), formatos de cor (~40), blend cor/alfa (~1.700),
      profundidade (16), stencil (~4.000), filtros/endereçamento (~30), MSAA (3); cada eixo inteiro e os pares entre
      eles (pairwise, ~3-5 mil casos de 8x8) contra um renderizador de referência em software; roda no CI em minutos.
@@ -253,50 +235,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   NpCommerce2Firmware (cada parser do firmware rodava 2x, corrigido), NativeJit 46 s, Ngs 25 s, ThreadMgr 21 s,
   CpuFuzz 21 s (um Unicorn novo por iteração, como o NEON).
   Fechado 15/11/2026 (217eb288): as duas metas batidas (pico 1,59 GB, suíte 6 m 09 s); o < 5 min fica como melhoria
-- [ ] [P2][M] **Testhost cresce até ~10 GB: emuladores descartados continuam alcançáveis.** Medido 29/11/2026
-  (release/20261129, suíte inteira, 8.411 testes, 536 s): working set 0,9 GB (1 min) → 4,4 GB (2,5 min) → 7,1 GB
-  (4 min) → 9,7 GB (8 min); é heap gerenciado retido (comitado do GC 8,3 GB; gen2 4,1 GB + LOH 3,9 GB depois de 42
-  GCs de gen2), não memória nativa. O gcdump (limite de 10 M objetos) mostra ~280 cópias de estruturas por sistema
-  emulado (`MotionSample[]`, `GeVertex[]`, `Dictionary<uint, Func<uint>>`, dicionários de `HleCost`): emuladores
-  inteiros retidos. Prova: um `HleHarness` criado e descartado (`using`), com 3 `GC.Collect`, deixa o `Emulator`
-  vivo (`WeakReference.IsAlive` = true). Suspeita principal: algo do sistema se registra no `GuestMemory` do
-  `GuestMemoryFixture` (compartilhado pela coleção "guest" inteira) ou num estático e não sai no `Emulator.Dispose`.
-  Falta: `dotnet-dump` do teste mínimo (criar/descartar um `HleHarness`) + `gcroot` do `Emulator` para achar a raiz,
-  corrigir a saída no `Dispose` (é bug de produto se a raiz for do Core: uma sessão nova do desktop vaza a anterior),
-  e o teste: N ciclos de `HleHarness` → o `Emulator` coletado. Com os shards (`build/test-shards`) o pico por
-  processo deve cair (não medido), mas o vazamento continua.
-  1ª raiz corrigida (fix/leak1 dd7895a5): o `gcroot` mostrou o estático `GuestThread.CallbackProcessor` (o
-  `ThreadMgr` do último processo criado). Agora o slot é por processo (`Kernel.CallbackProcessor`), e a linha
-  `previous sessions:` sai no log e no context.txt do F8. Com isso, 3 `HleHarness` seguidos são coletados. Falta:
-  a 2ª raiz suspeita é o estático `HleGuestCode.Placed` (chave `(AddressSpace, Id, owner)`, com owner = o
-  `HleRegistry` → `Emulator`; só sai no `Replace`). Ele cresce a cada emulador que pede um guest-code
-  (`GetHleGuestCode`) e nunca é limpo no `Dispose`. Correção: `HleGuestCode.Forget(owner)` no
-  `HleRegistry.DisposeModules`, com teste (`GetHleGuestCode` de um NID com guest code → `Dispose` → `Emulator`
-  coletado). Também falta medir a suíte antes/depois (pico do testhost e tempo, `HEAVY_EXCLUSIVE=1`) e procurar
-  outras raízes na suíte (dump no meio da suíte + `gcroot` de 2 ou 3 `Emulator`).
-  2ª, 3ª e 4ª raízes corrigidas (fix/leak2, 30/11/2026), cada uma com teste em `EmulatorLifetimeTests` que cria e
-  descarta 3 sessões e conta as vivas com `WeakReference` depois de `GC.Collect`: (2) `HleGuestCode.Placed`
-  (estático, chave com o `HleRegistry`): `HleGuestCode.Forget(owner)` no `HleRegistry.DisposeModules`
-  (`EndedSessionsThatPlacedGuestCodeAreCollected`, sem a correção Expected 0 / Actual 3;
-  `EndingASessionKeepsTheGuestCodeOfTheOthers`); (3) `RegMgrSystem` assinava o `Registry.Changed` (um `Registry` por
-  pasta de dados, vive o processo) com um callback do registro iniciado e nunca desassinava: agora `IDisposable`
-  (`EndedSessionsThatWatchedTheRegistryAreCollected`); (4) achada pelo `gcroot` (`HandleTable strong -> Object[] ->
-  CpuCore[] -> CpuCore -> GuestThread -> Emulator`): a tabela estática `CpuCore.s_lagLedgers` (4096 vagas, lida por
-  toda espera com prazo) recebia o núcleo de cada thread na construção e só o soltava no `Dispose` do núcleo, que só
-  a carga de estado chama; toda sessão que rodou uma thread do guest ficava presa, e depois de 4096 núcleos os de uma
-  sessão nova não entravam mais no livro (bug funcional do relógio de atraso no Android/testhost). Agora o núcleo
-  de uma thread do guest entra no livro quando a thread do host começa e sai quando ela termina
-  (`EndedSessionsWhoseThreadsRanAreCollected` e `AThreadsCoreIsInTheLagLedgerOnlyWhileItRuns`, sem a correção
-  Expected 0 / Actual 3 e Expected False / Actual True). 50x sob carga dos testes de vida com thread +
-  `GuestClockLagTests` + `WorkClockTests`: 50 rodadas, 0 falhas. Medido (30/11/2026, shard 0/4 = 2.528 testes, 217 s
-  nos dois casos): pico do working set do testhost **2.127 MB na release → 990 MB com as correções (−53%)**.
-  Falta: um `gcroot` no fim de um shard para achar as raízes que sobram (o "depois" ainda sobe até ~1 GB em 3,5 min) e
-  liberar o `CpuState` nativo (<1 KB por thread) das threads apagadas: hoje só a carga de estado chama
-  `CpuCore.Dispose`. Liberar no fim da thread do host é errado (a thread encerrada fica DORMANT e pode ser reiniciada;
-  `HleContext.Cpu`, as esperas e o save state ainda leem `Core.State`); o caminho é liberar quando o `CpuCore` for
-  coletado (finalizador com guarda contra liberar duas vezes) ou no `DeleteThread` depois que nada mais o lê, com
-  teste. A linha `previous sessions: N ended, M still held` conta as sessões presas mas não diz a raiz: para achá-la,
-  `dotnet-dump collect --type Heap` + `gcroot` de um `Emulator` (receita em docs/notes/debug-mode.md).
 - [x] [P3][M] **Ponto de teste de atraso de thread:** atrasar a execução de host de uma thread do guest num ponto escolhido
   (depois de um retorno de HLE, antes da próxima chamada), para reproduzir corridas do escalonador de forma
   determinística.
@@ -437,8 +375,21 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Em andamento (16/11/2026, sched1, test/sched-contracts-1; junto em 18/11/2026, feat/pend1): ordem de prontos do
   threadmgr 3.74 no `Scheduler` (o núcleo livre vai ao primeiro da maior prioridade, por chegada dentro da prioridade;
   quem é preemptado por uma prioridade maior volta à frente da sua, quem cede a um igual vai para trás) e
-  `SchedulerContractTests` (6 casos, ordem forçada por portões e `Scheduler.IsWaitingForCore`). Falta: afinidade, o tempo
-  de guest por chamada HLE e por espera, e quem acorda quem.
+  `SchedulerContractTests` (6 casos, ordem forçada por portões e `Scheduler.IsWaitingForCore`). Feito em parte
+  (01/12/2026, sched1, test/sched1; em "Corrigido, falta o usuário testar"): preempção ao acordar uma prioridade maior e
+  o mínimo do sceKernelDelayThread. Falta: (1) **afinidade**: o `Scheduler` ignora `GuestThread.Affinity` (um pool só de
+  3 núcleos); no Vita duas threads presas ao mesmo núcleo (0x10000) nunca rodam juntas e o threadmgr preempta só nos
+  núcleos da máscara; precisa de um núcleo por vaga no pool, grande. (2) **sceKernelDelayThread(0)**: o threadmgr 3.74
+  devolve 0x80020005 sem esperar quando a versão de SDK do processo é maior que 0x020FFFFF (no processo do kernel
+  sempre) e só arma uma espera de 0 us para SDKs antigos; o HLE faz `Thread.Yield` do host e devolve 0, e o `sched_yield`
+  do Mono (MonoBridge) depende disso: muda o comportamento de laços de espera, A/B em jogo antes. (3) A preempção acontece
+  na checagem periódica (`CpuCore`, a cada janela de instruções), não na hora como a interrupção do Vita; o
+  `sceKernelChangeThreadPriority` que baixa a própria prioridade também só cede na próxima checagem. (4) O round-robin
+  entre iguais com todos os núcleos ocupados (`ShouldYield` cede a uma prioridade igual) não foi conferido no threadmgr:
+  se o Vita não fatiar o tempo entre iguais, é divergência. (5) O tempo de guest por chamada HLE e por espera.
+  (3) e (4) fechados (01/12/2026, sched2, test/sched2; em "Corrigido, falta o usuário testar"). (1) fechado
+  (01/12/2026, sched3, test/sched3; em "Corrigido, falta o usuário testar"). A posição na fila de quem muda de
+  prioridade fechada (01/12/2026, sched4, test/sched4; em "Corrigido, falta o usuário testar"). Falta: (2) e (5).
 - [x] **Custos do HLE:** a classe de custo de cada função (código de usuário, entrada no kernel, espera) testada como
   contrato, sem depender do nome. Feito: `[Hle(Cost = HleCost...)]` por função e `HleModule.DefaultCost` por
   biblioteca, `CallbackWait = true` nas esperas com callbacks; `HleCostTests` confere as classes, o custo cobrado por
@@ -487,15 +438,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   tabelas (25/11/2026, adr4): tamanhos das entradas de exports/imports como o modulemgr 3.74, em "Corrigido, falta o
   usuário testar". Fechado (25/11/2026, adr4); o que ficou de fora é a opção futura do stub do 3.74 logo abaixo.
   Entradas de import antes do link (small4): em "Corrigido, falta o usuário testar".
-- [ ] [P3][M] (opção futura, decisão do lead: não agora) Import sem quem exporte com o stub do 3.74: no modulemgr 3.74
-  (decomp, só estudo) um NID que a biblioteca não exporta ("Library function entry not found ... (ignored)") ou de uma
-  biblioteca ainda não carregada fica com o stub "não ligado" `sub r12, pc, #8; mov pc, #0` (0xE24FC008, 0xE3A0F000):
-  a chamada salta para 0 e o processo cai (r12 = o stub); o stub original só é aceito se for 0xE24FC008, 0xE3E00000
-  (`mvn r0, #0`) ou `movw r12` (senão 0x8002D00A), e é religado quando a biblioteca carrega. Proposta: escrever esse
-  stub para um NID que nenhum módulo carregado exporta e que não está no `nids.txt` (o censo do 3.74), mantendo o
-  retorno 0 para NIDs do firmware que o HLE não implementa; teste com módulo sintético (cai em 0; NID do firmware sem
-  HLE devolve 0; biblioteca carregada depois religa). Risco que adiou: um NID real do 3.74 ausente do `nids.txt` faria
-  um jogo cair onde hoje recebe 0.
 - [x] [P3][M] **Save states:** ida e volta de cada módulo HLE e do escalonador com threads em espera. Feito
   (16/11/2026, rm1, test/savestate-waiting-thread): os módulos HLE já eram cobertos por
   `ModuleSnapshotTests.EveryModuleStateRoundTrips` (cada módulo salvo, carregado noutro emulador e salvo de novo, byte
@@ -518,7 +460,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Fluxo de cada correção: (1) teste unitário que vira teste de regressão; (2) a correção confirmada uma vez no jogo do
   relato; (3) o mesmo cenário reproduzido como um caso do `VitaSharp.TestGame`.
 - [x] (15/11/2026, pelo usuário: já é feito continuamente — regras.md, todo fix traz um teste que falha sem ele) [P3][G] **Cada cenário hoje verificado rodando um jogo vira um teste sintético** que simula o mesmo cenário sem o jogo:
-  os 67 roteiros de `tests/scenarios` (cerca de 44 jogos) e as verificações dos relatórios dos agentes, agrupados pelo
+  os 67 roteiros (cerca de 44 jogos) e as verificações dos relatórios dos agentes, agrupados pelo
   que verificam:
   - boot até o gameplay: ordem de carga de módulos, imports, inicialização do HLE que o jogo usa;
   - travas e impasses: os protocolos de sincronização de cada trava já vista (End Frame do Metal Gear, waits do
@@ -693,20 +635,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Desempenho (PC)
 
-- [ ] [P2][M] MXCSR do guest na entrada/saída do código x64 (branch perf/mxcsr1): o trampolim carrega o modo VFP
-  do guest uma vez, o epílogo e cada chamada ao host (`X64Emitter.CallHost`) voltam ao do host; 0 `ldmxcsr` por op VFP
-  (eram 2). Feito: testes `NativeJitTests.Mxcsr` (cada restauração tirada derruba 3 a 10 casos), afetados verdes, e a
-  bancada `CpuVfpLoopBenchmarks`: laço de 8 ops VFP −60% (122-136 → 43-53 us), laço com chamada −35%. Falta: o PERF
-  da thread principal do Killzone em gameplay antes × depois.
-- [ ] [P3][G] try/catch de Core (fora Hle/Kernel) e Renderer.Vulkan revalidados (branch perf/trycatch-core): 417 try, nenhum novo por draw/instrução (os quentes são os já medidos do trycatch2). Feito: leitura de registro, chaves KIRK, patches, zRIF sem exceção como fluxo (`HexText`, `TryFromBase64String`); números que estouravam (OverflowException) no registro, nos patches, no cache de bibliotecas do firmware, na leitura do /proc do relatório de threads e na entrada da captura F8 não derrubam mais a carga; buffer de host num device sem memória cached+coherent não lança e pega mais uma exceção a cada criação; catches que engoliam erro (dump de shader, cache SPIR-V, loader Vulkan, input.json, good-runs, hook de thread) e falhas do JIT/pré-compilação (antes só no stderr) agora dizem no log; `PERF exceptions` nomeia o nosso método que chamou a biblioteca que lançou (`X via Y`). Os catches vazios restantes (~45) são limpeza best-effort (apagar temporário, fallback de entry point) e ficam; nenhum try novo por draw/instrução na área. Falta: entrar na release com a suíte do lote.
-
-- [ ] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
-  Android). Feito (perf/trycatch-ui): censo dos 196 sites, nenhum em caminho por quadro e nenhuma exceção como fluxo
-  normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado vai para o log; um passo com
-  número fora da faixa não lança mais `OverflowException` para a leitura do pad do jogo), no launcher (`ShellOpen`:
-  abrir pasta/link que falha vai para o log) e no `BufferedPcmStream` (Pause/Resume do dispositivo de áudio que falha
-  vai para o log). Falta: `Runner` (título da janela) e `Sampler.HostThreadCpu` ainda têm `catch { }` — trocar por
-  `WarnOnce` quando houver como testar sem janela/processo real.
 - [x] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
   Android). Feito (perf/trycatch-ui): censo dos 196 sites com o motivo de cada um, nenhum em caminho por quadro e
   nenhuma exceção como fluxo normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado
@@ -932,39 +860,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   memória, constantes do PC): o backend IL não roda código nos jogos, então não há fps a ganhar. Fica o modo de dump
   (`VITASHARP_IL_DUMP`, docs/notes/il-jit.md) para quando o IL voltar a ser usado (`--cpu=il`, watchpoints).
 
-- [ ] [P2][G] Avaliar o .NET 11 para desempenho (pedido do usuário, 09/11/2026), desktop e Android: ler as notas
-  oficiais de desempenho do .NET 11 (blog "Performance Improvements in .NET" e release notes: JIT/RyuJIT ARM64 e x64,
-  NativeAOT, GC, SIMD/Vector, interop) e listar o que toca o emulador (JIT do guest em C#, renderer, HLE, áudio).
-  Depois medir de verdade, sem trocar a main: build numa branch com o SDK novo, desktop (Killzone, Uncharted, F1, Sonic
-  Mania: entradas HLE/ms de CPU por quadro) e Android NativeAOT no celular (protocolo do laboratório:
-  `build/android-perf-run.sh`, Killzone na escada, F1 corrida, fps de vazão real). Hoje: .NET 10.0.9, Android em
-  NativeAOT (experimental no 10; ver se fica estável/maduro na versão nova e se as três correções de build do NativeAOT
-  ainda são precisas). Só trocar se ganhar de forma estável nos dois
-  21/11/2026 (perf/net11, sobre release/20261117): `-p:VitaSharpDotnet=net11.0` troca o TFM de todos os projetos (o
-  padrão continua net10.0); SDK 11.0.100 GA fora do repo (`%LOCALAPPDATA%\VitaSharpTools\dotnet11`, o exe net11 roda
-  com `DOTNET_ROOT` apontando para ele). Desktop compila nos dois com 0 avisos. Medida no mesmo commit, sem janela,
-  pinado em 0xF0, ABBA, cada execução esperando CPU <= 40% (segunda série; a primeira, com a máquina carregada, deu o
-  mesmo empate com mais ruído): replay-gpu de 146 quadros (PCSE00053, CPU do processo) net10 9,1/7,3/7,3 s x net11
-  8,5/7,3/8,0 s; Uncharted boot 2400 quadros 15,2/15,4 x 15,7/15,4 ms de CPU por quadro; Killzone boot 2400 quadros
-  11,8/10,7 x 9,9/11,6 ms; alocação por quadro (KZ ~260 KB, UC ~400 KB), contagem de GCs e pausa iguais; pico de
-  memória do processo igual (+-3%: KZ ~920 MB, UC ~1000 MB, replay ~700 MB). Microbenchmarks (BenchmarkDotNet em
-  processo, `--inProcess`, CPUs 4-7, ordem 11 10 10 11, melhor das duas de cada; o 0.15.2 não reconhece o .NET 11 fora
-  do processo e o ClrMD do DisassemblyDiagnoser falha nele, então as medianas saem do log): CpuDispatch RunLoop il
-  86 x 87 µs, interp 230 x 222 µs, native 27,5 x 26,3 µs; CpuHleCharge 7,7 x 7,5 µs; Decode 151 x 164 ns; CompileIl
-  2,36 x 2,65 ms; CompileNativeX64 11,1 x 11,6 µs; LwMutex lock/unlock 98 x 120 ns, try-lock 75 x 93 ns; Mutex
-  88,6 x 88,6 ns; Sema 60,7 x 58,7 ns (net11 x net10; a variação entre execuções iguais chegou a 1,7x com a máquina
-  dividida). Para medir o .NET 11 fora do processo, o BenchmarkDotNet precisa subir para uma versão que conheça o
-  net11.0. Conclusão: no desktop o .NET 11 empata com o .NET 10 (as melhorias
-  do JIT 11 — devirtualização de métodos genéricos virtuais, mais eliminação de bounds check, escape analysis de
-  enumeradores, Monitor mais rápido — não aparecem no custo por quadro do emulador, que é dominado pelo código ARM
-  gerado e pelo renderer). Android: o .NET 11 tira o Mono (NETSDK1242), então `mono-jit` (padrão do Debug),
-  `mono-aot` e `mono-aot-llvm` deixam de existir; ele exige a API 37 (platforms android-37.x no SDK e no CI); o
-  NativeAOT continua experimental (XA1040), e o CoreCLR no Android ganha tiered/R2R/PGO, mas ainda não foi medido no
-  celular. Trocar o padrão exige: TFM, `setup-dotnet 11.0.x` nos jobs do CI (Windows/Linux/macOS/Android), o workload
-  e a API 37 no job Android, o Debug do Android em `coreclr`, as opções mono fora do csproj e da documentação,
-  e a validação no Killzone no celular (NativeAOT net10 x NativeAOT net11 x CoreCLR net11). Sem ganho no desktop, a
-  troca fica parada até a série no celular mostrar ganho do NativeAOT ou do CoreCLR 11 (a próxima entrega deste item);
-  o fim do suporte do .NET 10 (LTS, nov/2028) não força pressa.
 - [x] Resolução interna maior, no estilo do PCSX2 (pedido do usuário, 07/11/2026), no desktop: "Resolução interna" por
   jogo no painel do jogo do launcher (1x nativa padrão, 2x, 3x, 4x; `--res-scale=2|3|4`, `VITASHARP_RES_SCALE`),
   estendendo `VulkanRenderer.ResScale.cs` a fatores inteiros acima de 1. Acima do nativo, texturas de stencil e as
@@ -1071,17 +966,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     resolução do log); publish NativeAOT win-x64: os mesmos avisos antes e depois, todos de terceiros
     (IL3000/IL3002/IL2104 do Silk.NET, NU1903), 0 IL2026/IL3050; exe 197 KB menor (75.169.792 → 74.972.672 bytes).
     Linhas "Vulkan 1.x features missing" iguais no build de dev e no pacote AOT
-- [ ] [P3][M] Caminhos quentes sem custos escondidos (antes parte de "Reflexão o mínimo possível"): boxing,
-  `params object[]`, interpolação de string em logs desligados
-  (usar `[InterpolatedStringHandler]`/checar o nível antes), LINQ e lambdas que alocam por quadro, `ToString()` de
-  enums em logs; medir com o contador de alocações (`PERF allocated`) e zerar o que for por quadro
-  Andamento (30/11/2026, perf/reflect1; em "Corrigido, falta o usuário testar"): revalidada a reflexão do boot e do
-  caminho quente; a última de verdade era o `PluginFramework.s_nids` (GetMethods + atributos + LINQ no construtor
-  estático, que roda no 1º módulo carregado de todo boot), agora lido da tabela do `HleBinderGenerator`. LINQ por
-  quadro/por chamada HLE trocado por laço: `VitaSystem.BgmHolder` (cada saída de porta BGM copiava a lista de
-  processos), as buscas do `SharedFb.Registry` (Begin/End do shell e o `ComposesForeground` de cada flip do shell) e
-  o descarte de listas do `sceGxmEndCommandList`/`sceGxmDestroyDeferredContext`. Falta: boxing, `params`,
-  interpolação em logs desligados e `ToString()` de enum, que não entraram nesta revisão
 - [x] Instalação de `.pkg` + `work.bin` muito lenta no build Native AOT do desktop (relato do usuário, 31/10/2026).
   Medido com o WRC 4 (1,5 GB, 195 arquivos PFS): o AOT não tinha caminho lento próprio (CPU 2,7-3,8 s no AOT, 4,7 s
   no JIT); o tempo era E/S. O pacote era extraído ainda cifrado em PFS e cada arquivo era relido e regravado no
@@ -1092,213 +976,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   1,7-6,8 s (leitura ~3,1 GB/s, AES-CTR ~4 GB/s, PFS ~8,5 GB/s; a gravação, 240-1160 MB/s, é o limite). Arquivos
   instalados idênticos (SHA-256 dos 207 arquivos). VPK no mesmo pipeline; progresso com MB/s e tempo restante no
   launcher e no Android, no máximo a cada 100 ms
-- [ ] [P2][G] Engasgos de shader na primeira vez que se joga (plano escolhido): o custo é o driver montar cada pipeline
-  (~80 ms por pipeline na GTX 1650; traduzir os shaders do Vita custa no máximo ~116 ms por sessão), e na segunda
-  sessão o pré-aquecimento pela lista de pipelines já leva o Killzone de 62 para 16 quadros lentos. Frentes:
-  (1) opção do emulador "Carregar o cache de shaders antes de jogar", como o carregamento do cache no boot do RPCS3 e
-  do Ryujinx: antes de iniciar o jogo, com tela de progresso, montar o que as sessões anteriores gravaram (é o cache,
-  não uma pré-compilação: a 1ª sessão não tem nada gravado); (2) menos variantes de pipeline com estado
-  dinâmico (`VK_EXT_extended_dynamic_state` 2/3, como Ryujinx e yuzu), onde o driver tiver as extensões, mantendo o
-  caminho atual onde o suporte for parcial (Mali); (3) mais threads de compilação quando a CPU tiver folga (hoje 2
-  workers). Pular o desenho até o pipeline ficar pronto não entra como padrão (não é 1:1 com o console).
-  Andamento da frente (1) (feat/pre1, 18/11/2026; o usuário confirma): opção "Carregar o cache de shaders antes de
-  jogar" (global, ligada por padrão, e por jogo; `--load-shader-cache`, o nome antigo `--precompile-shaders` ainda
-  vale com aviso; a chave antiga do launcher.json é migrada; feat/uber1): antes do boot o jogo espera a reconstrução e o prewarm do que as
-  sessões anteriores gravaram (programs.pack, pipelines.list), com barra de progresso e "Cancelar" na barra de status do
-  launcher (`VulkanRenderer.ShaderCacheLoad.cs`, teste
-  `RendererPathsTests.ShaderCacheLoadBuildsTheRecordedPipelinesBeforeTheFirstFrame`).
-  Pré-compilar de verdade (traduzir antes do 1º uso os GXP achados nos arquivos do jogo) não basta e ficou de fora
-  (a varredura `GxpScanner` só serve à ferramenta `shadertest`): ela acha 2 dos 88
-  programas que o PCSE00269 usa e 10 dos 1.758 do Killzone (o resto está em arquivos comprimidos; 1,3 s e 4,0 s), e só
-  7-13% das variantes de shader gravadas (12.826 receitas de 67 títulos) dão para prever só pelo programa: os hints
-  são estado do draw (formatos de textura, formato dos atributos de vértice, cor da superfície). Falta: medir em
-  gameplay (Killzone, 2ª sessão, cache do driver frio e quente) os quadros lentos com/sem e o tempo da espera; Android
-  (opção e tela de progresso no app). Medido no replay do dump PCSA00029 (`replay-gpu --load-shader-cache=on`,
-  cache do driver quente, A/B 2x): espera de 130-249 ms para 20 pipelines e o mesmo 1 quadro >= 4 ms com e sem, porque
-  os 8 pipelines do passe de fetch (`InputPass`) não entram no pipelines.list e são montados no thread da GPU em toda
-  sessão. Feito (feat/pre2, 18/11/2026): os pipelines do passe de fetch e do anexo tile-word entram no pipelines.list
-  (bits livres do byte de flags do `PipelineRecipe`, sem trocar a versão: os registros antigos mantêm bytes e chaves)
-  e o prewarm/carregamento do cache os monta; teste `RendererPathsTests.SecondSessionBuildsNoFetchPassPipelineOnTheGpuThread`.
-  Replay do PCSA00029, 2ª sessão: pipelines no thread da GPU 8 → 0, quadros >= 4 ms de espera 1 → 0 (20 → 28
-  pipelines pré-aquecidos, 39-61 ms). Conferidas as outras famílias: clear, blit, resolve e cópias são comandos (sem
-  pipeline); não há compute de conversão de textura (o único compute é o do `VITASHARP_DEBUG_NAN`). Ficam fora da
-  lista os pipelines internos de shader fixo (carga de MSAA, unpack/pack de depth, ordem de memória, overlay do
-  shell): conjunto pequeno por formato/layout, montado na primeira vez no thread da GPU com GLSL próprio e sem entrar
-  na contagem "compiled on the GPU thread"; próximo passo, se aparecerem nos quadros lentos: contá-los e montá-los no
-  início da sessão
-  Frente (4), a 1ª sessão: compilar shaders ao carregar o programa (feat/uber1, 18/11/2026). Desenho, com os números
-  medidos (`docs/notes/pipeline-skip.md`): o engasgo da 1ª vez é o driver montando cada pipeline (60-90 ms na GTX
-  1650) e quase todo pipeline novo é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533).
-  Por isso tornar estado dinâmico (`VK_EXT_extended_dynamic_state3` para blend/máscara, `vertex_input_dynamic_state`
-  para o layout, como Ryujinx e yuzu) só tira as variantes de um par que já existe: 5-9% dos pipelines; fica para
-  depois, onde a extensão existir (Mali/Adreno sem ela: o caminho atual). O "ubershader" do Dolphin interpreta o
-  estado do TEV, que no GameCube é o próprio shader; no Vita o equivalente é o programa USSE, então um ubershader de
-  verdade seria um interpretador de USSE em SPIR-V (banco de registradores num array, decodificação e `switch` por
-  instrução, amostragem por formato em tempo de execução): semanas de trabalho, e custo de GPU alto (vários x por
-  pixel no desktop, inviável no Mali); fica como opção futura só se a alavanca abaixo não bastar. A alavanca grande
-  é o momento: o jogo cria os programas (`sceGxmShaderPatcherCreateVertexProgram`/`CreateFragmentProgram`)
-  normalmente na tela de carregamento, muito antes do 1º draw, e essas chamadas já fixam quase tudo: formatos e
-  streams dos atributos, formato do registrador de saída, MSAA, blend e o programa de vértice do par (6º argumento de
-  `CreateFragmentProgram`). O que falta é previsto: texturas pela classe (o tradutor só lê tipo e número de
-  componentes: U8x4, BC1-3, ETC1, PVRTC e P8 dão o mesmo shader; `ShaderHints.CanonicalKey`), a superfície da última
-  cena (antes da 1ª: U8U8U8U8 sem MSAA), triângulos preenchidos. Parte 1 (feita): opção "compilar shaders ao
-  carregar o programa" (`--compile-on-program-load`, `VITASHARP_COMPILE_ON_PROGRAM_LOAD`, ligada por padrão: só
-  usa os workers durante o carregamento, e um palpite errado só monta um módulo/pipeline que ninguém usa), que na
-  criação do programa traduz, compila e monta o pipeline do par nos workers (`VulkanRenderer.ProgramLoad.cs`); um draw
-  com formatos exatos diferentes do previsto mas com o mesmo shader usa o módulo previsto (e por isso o mesmo
-  pipeline). Teste `RendererPathsTests.FirstSessionCompilesAtProgramLoadAndTheGpuThreadWaitsForNothing` (1ª sessão:
-  0 shaders e 0 pipelines montados ou esperados no thread da GPU; sem a opção ele monta tudo) e
-  `CanonicalHintsTests` (formatos de mesma chave canônica traduzem igual, conferido no gerador para todos os
-  formatos). Medido no replay do dump PCSA00029 com caches frios (shader cache novo e cache do driver NVIDIA novo
-  por execução, `replay-gpu --async-shaders=on [--compile-on-program-load=on]`, 2x alternado, CPU dividida com
-  outros agentes): pipelines no thread da GPU 19 → 17 (643 ms → 292-326 ms; a 1ª execução sem a opção, 8.234 ms,
-  inclui o aquecimento), pior quadro 689 → 349-388 ms, quadros >= 4 ms de espera 1 → 1 (o 1º quadro do dump); 41
-  shaders e 33 pipelines montados na criação (23 usados), 2 draws servidos pela chave canônica; fps do replay
-  (rápido, inclui as compilações) 10,2 → 11,4 (a 1ª de cada: 2,5 e 24,0, ruído da máquina). Os 17 que sobram são
-  8 do passe de fetch e 9 de integer view: dependem da superfície em que o programa desenha (formato de 32/64 bits,
-  cena de uma amostra com blending programável), que a criação do programa não diz. Parte 2 (feita): as superfícies
-  que o jogo dá a conhecer (`sceGxmColorSurfaceInit`, os modos MSAA de `sceGxmCreateRenderTarget`, cada `BeginScene`
-  visto pelo prefetch; no replay, as cenas do dump) entram numa lista, e cada programa de fragmento que depende da
-  superfície (lê a cor: passe de fetch/input attachment; cor nativa ou saída inteira: integer view) é montado para
-  cada superfície conhecida, com essas variantes, nos workers; uma superfície nova monta as combinações com os
-  programas já criados antes dos seus draws. Replay frio do PCSA00029 (2x alternado, máquina dividida): pipelines no
-  thread da GPU 19 → 8 (440-457 ms → 15-28 ms numa máquina livre; 357 ms numa execução com a CPU cheia), pior
-  quadro 490-513 → 18-74 ms, quadros >= 50 ms 1 → 0 (0-1 com a CPU cheia), fps do replay 25,4/30,5 → 31,4/31,6.
-  Custo: 131 shaders e 189 pipelines montados na criação (173 prontos) para 19 usados, 2,2-3,4 s de workers na
-  "tela de carregamento" com o cache do driver frio. Os 8 que sobravam (feat/uber2, 19/11/2026, feito): eram do
-  passe de fetch numa superfície F16x4 e diferiam do previsto só no módulo do fragmento (texturas F16x4, S8x4, BC3,
-  PVRTII e U8, não a classe U8x4) e, em 2, na máscara 0 (log em modo debug: "pipeline built on the GPU thread ...
-  closest differs in [...]"); o prefetch de draw, que vê as texturas e a máscara exatas, montava só o pipeline simples
-  e a variante input-fetch de MSAA, nunca o do passe de fetch de uma cena de 1 amostra. Agora monta (teste
-  `RendererPathsTests.DrawPrefetchBuildsTheFetchPassOfEachDrawBeforeItRuns`). Replay frio do PCSA00029 (2x
-  alternado): pipelines no thread da GPU 8 → 0, quadros >= 4 ms 1 → 0, pior 20 → 0 ms. Outros dumps, replay frio
-  com a opção desligada → ligada: PCSE00053 50 → 1 (o que sobrava era 1 de integer view, 0,1-0,2 ms, sem quadro
-  >= 4 ms; feito em perf/uber3, 21/11/2026: era um draw de saída inteira, G-buffer numa superfície F32F32 pela view
-  R32G32Uint, com texturas de outra classe que a prevista na criação do programa, e o prefetch de draw, que vê as
-  texturas exatas, pulava todo pipeline de integer view; agora monta como o draw, `RawAttachmentFormat` da superfície
-  prevista, também ligando por biblioteca quando ela está ligada; teste
-  `RendererPathsTests.DrawPrefetchBuildsTheIntegerViewOfEachRawDrawBeforeItRuns`, U8x4/F16x4/F16x2/F32x2/F32, MSAA
-  4x, com e sem a criação do programa e com bibliotecas; replay frio, integer view no thread da GPU: PCSE00053 1 → 0
-  com a opção ligada e 37 → 0 desligada, PCSA00029 desligada 9 → 0, GTAVCECTY e PCSE01023 0 → 0; ficam fora, por
-  serem outra família, os pipelines internos de shader fixo e a variante `VITASHARP_FLOAT_BITS_JOIN`, desligada por
-  padrão), quadros >= 4 ms 1 → 0 (pior 2.862 → 0,2 ms); GTAVCECTY 1 → 0 (pior 200 → 0 ms); PCSE01023 0 → 0 (pior 38 →
-  0 ms). Teto (feito): um programa novo só é montado para as 8 superfícies usadas mais recentemente (cada BeginScene
-  renova a sua; `VulkanRendererOptions.ProgramLoadSurfaces`) e cada carregamento (termina depois de 30 presents sem
-  programa criado) enfileira no máximo 256 pipelines de combinações além da previsão principal
-  (`ProgramLoadBudget`); o que fica de fora é do prefetch de draw, como antes (teste
-  `RendererPathsTests.ProgramLoadBuildsOnlyRecentSurfacesWithinTheLoadBudget`). Nenhum dos 4 dumps chega ao teto
-  (2-8 superfícies, 3-211 pipelines). Memória (pico de memória privada, opção desligada → ligada): PCSA00029 966 →
-  1.009-1.011 MB (189 pipelines), PCSE00053 1.215 → 1.238-1.319 MB (211 pipelines; 1.241/1.259 MB repetido),
-  GTAVCECTY 670 → 676-680 MB, PCSE01023 587 → 596 MB. Sem dump do Killzone para medir o teto num jogo com ~670
-  shaders. Também feito: teste guarda `ShaderGeneratorVersionTests` (hash do GLSL e dos metadados de ~430 casos
-  sintéticos contra a `GeneratorVersion`: mudança de GLSL sem bump falha) e `replay-gpu` sem `--shader-cache` usa um
-  cache temporário, apagado no fim, com aviso no log (nunca o shadercache do usuário). Com a opção desligada
-  (perf/uber4, 21/11/2026, feito): os pipelines que sobravam na thread da GPU no replay frio (PCSE00053 8-13, PCSA00029
-  2-4, shell e PCSE01023 1) eram todos do 1º quadro do dump e estavam previstos certo pelo prefetch de draw (log em
-  modo debug: "pipeline jobs queued 88, running 0", depois "draw prefetch reached a pipeline the GPU thread built
-  itself"): os workers rodavam todos os shaders da fila antes de qualquer pipeline, e um quadro com 127 shaders novos
-  deixava os 40 pipelines atrás deles. Agora o pipeline mais antigo cujos shaders já não estão pendentes passa à frente
-  dos shaders de draws posteriores (ordem de submissão, como a thread da GPU precisa; teste
-  `RendererPathsTests.DrawPrefetchFinishesEachPipelineBeforeTheShadersOfLaterDraws`). Replay frio 2x alternado, opção
-  desligada, base → correção: PCSE00053 13/0 → 0/0, PCSA00029 4/2 → 0/0, shell 1/1 → 0/0, PCSE01023 1/0 → 0/0, o 2º
-  dump do PCSE00053 5/9 → 1/2 (e 1/0 em 2 execuções em modo debug: 1 pipeline de fetch pass previsto certo, 13 ms
-  atrasado, com os 2 workers ocupados e 17 jobs na fila: limite de vazão, alavanca da frente (3)), GTAVCECTY x2 e
-  PSVAS1178 0 → 0; opção ligada: 0 → 0 em todos; `--compare` dos 8 dumps nos dois modos pixel-idêntico. O engasgo do
-  1º quadro continua com a opção desligada (a thread da GPU passa a esperar os workers em vez de montar: 2,1-4,4 s no
-  PCSE00053 com a CPU da máquina a 83-96%), e é o que a opção ligada resolve. Próxima parte: Android: medir no
-  Killzone o tempo de carregamento a mais e a queda de pipelines no thread da GPU.
-  Estado dinâmico (frente 2; perf/stut1, 25/11/2026): contado, não implementado. Nos 10.973 pipelines gravados de 70
-  títulos (cópias dos `pipelines.list`), blend e máscara dinâmicos (`VK_EXT_extended_dynamic_state3`) tiram 6,7%,
-  vertex input dinâmico 2,8%, tudo junto 9,5%, mas quase tudo nos conjuntos 2D pequenos (GTAVCECTY 57 → 31); os 3D
-  que engasgam ficam com quase todos: PCSC00045 2.058 → 2.034 (1,2%), PCSE00333 809 → 794 (1,9%), PCSE00053 262 →
-  254 (3,1%), PCSA00017 0%. Com a compilação ao carregar o programa os replays frios já têm 0 pipelines na thread da
-  GPU e 0 quadros >= 4 ms, então não há quadro lento para tirar; só sobraria pouco trabalho a menos no carregamento.
-  Fica fora (tabela e motivo em `docs/notes/pipeline-skip.md`).
-  Workers pelo orçamento de CPU (frente 3; perf/uber5-uber6, 21/11/2026, feito): `ShaderWorkerBudget` deixa o
-  processo em no máximo 90% dos processadores lógicos, com 2 núcleos para a CPU emulada e a thread da GPU enquanto ela
-  trabalha (8 CPUs: 5 workers; fixado em 4: 2) e o orçamento inteiro quando ela espera um shader/pipeline, da 1ª
-  espera até o present daquele quadro, ou quando o jogo espera o carregamento do cache (8: 7; 4: 3). Android: 2 e 4
-  nos núcleos LITTLE (2 big + 6 LITTLE; antes 4 fixos). Referências: yuzu/Eden (todos os processadores menos 1,
-  prioridade baixa), Dolphin (núcleos - 3, 1-4), RPCS3 (tabela, 8 threads: 2), os três com um VkPipelineCache
-  compartilhado. Replay frio, opção desligada, base → orçamento (4 CPUs): 1º quadro PCSE00053 2.475-2.543 →
-  1.761-2.183 ms, 2º dump 2.431-2.828 → 1.770-2.057 ms; ligada: 0 → 0 em todos (números e escala em
-  `docs/notes/pipeline-skip.md`). Testes `RendererPathsTests.ShaderWorkersRunTheWholePoolFromAWaitUntilTheFrameIsPresented`
-  e `ShaderWorkerBudgetTests`. Falta: medir em 8 CPUs livres e no Android (Killzone).
-  Mais workers de folga (frente 3; perf/stut1, 25/11/2026, feito; juntado ao orçamento em fix/recover1, 25/11/2026):
-  a regra própria do stut1 (metade das CPUs em prioridade normal + folga abaixo do normal até 90% - 1, no máximo 8)
-  virou parte do `ShaderWorkerBudget`, para não haver duas regras de tamanho: os `Steady` workers rodam em prioridade
-  normal e os acima deles (`Spare`) são a folga, em prioridade abaixo do normal, e só rodam enquanto uma thread espera
-  os workers (8 CPUs: 5 + 2; 4: 2 + 1; 16: 8 + 4); `VITASHARP_SHADER_SPARE_WORKERS=N` (A/B) troca o número de folga
-  sobre o mesmo `Steady`. Referências: yuzu e forks `hardware_concurrency - 1` no desktop (forks Android: 3 núcleos
-  livres ou 2-8 escolhido), Ryujinx 8 threads de tradução e `min(ProcessorCount, 8)` compilações, Dolphin
-  `clamp(núcleos - 3, 1, 4)`; o pedido do draw atual já vai primeiro (a thread da GPU roda ela mesma o job que ainda
-  não começou). Teste `ShaderWorkerCountTests`. Medida do stut1 (antes da junção, com a folga rodando também fora
-  das esperas): replay frio do PCSE00053 (140 MB), fixado em 4 CPUs (2 workers lá; +1 equivale ao
-  4 → 6 de 8 CPUs), compilação ao carregar desligada, 2x alternado: esperas de pipeline 2.432/3.243 → 1.824/1.419 ms,
-  shaders esperados 21/12 → 4/5, pior quadro 2.326/3.550 → 1.788/2.120 ms (com 3 workers normais: o mesmo); com a
-  opção ligada (padrão) 0 quadros lentos nos dois e espera do carregamento 8,1 → 7,0-7,4 s (PCSE00333 0,93-1,03 →
-  0,86 s); 4 workers em 4 CPUs pioram (9,3 s). `--compare` dos 13 dumps contra a base: pixel-idênticos. Falta:
-  medir em gameplay no PC de 8 CPUs sem fixação (o efeito da prioridade baixa quando o jogo ocupa a CPU).
-  Pipelines internos (frente 5; perf/stut1, 25/11/2026, feito): agora contados (linha da sessão "built-in pipelines on
-  the GPU thread", uma linha de log por montagem) e somados à espera do quadro. Replay frio dos 13 dumps com a
-  compilação ao carregar ligada: 1 em 4 dumps, sempre o de carga de MSAA, 12-27 ms num quadro (GTAVCECTY x2, shell x2)
-  e era o único quadro lento deles (1 quadro >= 4 ms cada, 2 >= 16,7 ms); 0 nos outros 9; os de depth, ordem de
-  memória e overlay não apareceram. Uma cena multisample prevista (BeginScene do prefetch, superfície conhecida na
-  criação do programa) monta o pipeline de carga dela num worker, antes de qualquer outro job (`PrebuildMsaaLoad`,
-  `VulkanRenderer.MsaaNative.cs`; layout e shaders da carga criados sob lock). Nos 4 dumps: 1 → 0 montado na thread
-  da GPU, quadros >= 4 ms 1 → 0. Teste `RendererPathsTests.FirstMultisampledSceneFindsItsLoadPipelineBuiltByAWorker`
-  (2x e 4x, com e sem a criação do programa; sem a correção: (1, 0) em vez de (0, 1)). Ficam no 1º uso as variantes
-  tile-word e integer view da carga, que a previsão não vê.
-  Entrega movida para "Corrigido, falta o usuário testar" (uber2/uber3/uber4, 22/11/2026); o resto segue aberto aqui.
-  Junto aqui (triagem de 22/11/2026) o item das bibliotecas de pipeline, que já cai na frente (3): mais workers feito (acima).
-  [P2][G] Engasgos da primeira vez: montar os pipelines que faltam com `VK_EXT_graphics_pipeline_library` (ligação
-  rápida, sem otimizar, no thread da GPU) e trocar pelo otimizado em segundo plano; prever também as variantes
-  tile-word e de saída inteira. Pular o desenho foi analisado e descartado: quase nada do que trava pode ser pulado
-  sem risco (Killzone 0 de 91 engasgos, Tearaway 1 de 14), ver `docs/notes/pipeline-skip.md`
-  Tentado em 07/11/2026 (perf/desktop-res) e descartado: no Killzone com cache frio o thread da GPU passou a montar
-  mais pipelines (18,8-21,4 s contra 5,0-10,7 s; os mesmos ~90 quadros acima de 16,7 ms), porque no driver da NVIDIA
-  a biblioteca de shader custa quase um pipeline inteiro e o Killzone tem tantos shaders quanto pipelines. O limite é a
-  vazão de compilação (2 workers); ver `docs/notes/pipeline-skip.md`. Próximo passo, se voltar: mais workers ou
-  pipelines.list pré-gerado por jogo
-  Rodada de 08/11/2026 (perf/desktop-12; Injustice `inj_fight` novo cenário com luta no Treino, Killzone `kz_skin`,
-  FIFA 13; GTX 1650, 4 CPUs fixadas, caches frios = `--shader-cache` e cache do driver NVIDIA novos). Antes: Injustice
-  frio 61-83 desenhos travados (5,4-6,6 s) em 33-40 quadros, Killzone frio 375 desenhos (13,5 s), 95 quadros >= 16,7 ms.
-  Onde está o tempo: o driver da NVIDIA leva 60-90 ms por pipeline (83 ms medidos no replay, sozinho, sem disputa) e
-  quase cada pipeline é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533); o shaderc em
-  `zero` leva 2-12 ms por shader. O jogo pede o pipeline ~1 quadro depois do prefetch, então cada pipeline novo custa
-  quase os seus 60-90 ms. Medido e descartado: `--shaderc-opt=perf` (driver 83 -> 59 ms por pipeline, mas shaderc 12 ->
-  80 ms por shader: pior), sem `VkPipelineCache` (sem ganho; não serializa), 4 workers em 4 CPUs (mesmos engasgos, CPU
-  cheia), normalizar a chave do pipeline (estado de blend desligado, sem cor, layout de vértice: 2 duplicatas em 115,
-  3 em 552). Ubershader: não cabe (USSE arbitrário). Feito: shaderc e o tradutor aquecidos em segundo plano (o 1º shader
-  novo de uma sessão com cache quente: ~20 ms em vez de ~150-190 ms; 08aede3), prewarm também nos workers (cache do driver
-  frio: Killzone 21-22 s -> 11 s; 5ca2e0a) e o renderizador trocado (F1/F3/load state) passa a abrir os caches do jogo
-  (7d73f91). O que sobra no cache frio é o custo do driver por pipeline novo; só cai pulando desenho (descartado) ou
-  com menos SPIR-V por shader (gerar GLSL menor: o `-O` mostrou ~30% a menos no driver)
-  Segunda tentativa em 13/11/2026 (perf/desktop-26), no estilo do DXVK: quatro bibliotecas, ligadas sem LTO, inclusive
-  nos passes MSAA; o pipeline otimizado é compilado por último nos workers e trocado depois. Exige
-  `graphicsPipelineLibraryFastLinking`; fica desligada nos blobs de celular (`GpuQuirk.AvoidPipelineLibrary`) e nos
-  perfis mobile. Ficou no código desligada (`VITASHARP_PIPELINE_LIBRARY=1` liga), com o contador
-  `PipelineStats.CriticalPath` e o teste `RendererPipelineLibraryTests`. Medido no Killzone (GTX 1650, 4 CPUs):
-  no replay do dump F8, 488 compilações de estágio viram 346 bibliotecas (-29%), mas uma biblioteca custa ~metade de
-  um pipeline (pior quadro 31,3 -> 28,8 s; quadros idênticos). Em gameplay com os caches frios, piorou: 80 quadros
-  >= 16,7 ms contra 62 e 25,6 s parados contra 14,4 s, porque as bibliotecas tiram tempo dos 2 workers. O prewarm por
-  bibliotecas com o driver frio levou 51,5 s contra 19,7 s (removido). Já a segunda sessão com o prewarm normal cai
-  para 16 quadros (pior 116 ms). Próximo passo, se voltar: mais workers fora da fixação em 4 CPUs, ou medir a GPL em
-  AMD/Intel/Mesa, onde a biblioteca pode custar bem menos que o pipeline. Ver `docs/notes/pipeline-skip.md`
-  Pendente antes de ligar as bibliotecas: VUID-VkGraphicsPipelineCreateInfo-renderPass-09652 só com elas (replay do
-  dump do Killzone com `--validation`: 0 com `VITASHARP_PIPELINE_LIBRARY=0`). Ponto: shader de fragmento com
-  `last_frag_in` (input attachment 0, variantes fetch-input do `ShaderGenerator`) numa biblioteca de fragmento ou na
-  ligação com renderização dinâmica e `colorAttachmentCount` 0. Pôr os anexos de cor da chave na biblioteca e na
-  ligação não resolveu; a chamada exata ainda não foi identificada (quadros idênticos)
-  Medido de novo em 16/11/2026 com o replay que antecipa o prefetch um quadro (`replay-gpu --async-shaders=on
-  --speed=1`, caches do emulador e do driver frios, 4 CPUs, A/B alternado 2x): com as bibliotecas o Killzone não melhora
-  (quadros >= 50 ms 5/5 contra 5/6, >= 16,7 ms 5/5 contra 7/7, pior 3,6-3,7 s contra 3,5-3,9 s; 250 ligados em 3 ms, mas
-  os mesmos ~85 pipelines esperados nos workers). O que o GPU thread ainda monta sozinho em 5 dumps (linha da sessão,
-  por variante) não é tile-word nem visão inteira (0 em todos): Killzone 21 MSAA + 6 fetch, 13 deles no 1º quadro do dump,
-  com a fila dos workers cheia. O limite é a vazão: com `VITASHARP_SHADER_WORKERS=4` em vez dos 2 automáticos (4 CPUs)
-  o pior quadro cai de 3,7-4,5 s para 0,1-1,6 s no Killzone (esperas 75-87 -> 5-7) e de 1,4-3,0 s para 0,6-0,7 s no
-  PCSE00269. Próximo passo: medir em gameplay com o cache frio `--shader-workers=` acima do automático (metade das CPUs)
-  e, se ganhar lá, subir o padrão (o Dolphin usa todos os núcleos menos 3)
+- [ ] [P3][M] Engasgos da 1ª vez, o que sobrou do plano: (a) se a medida fria do Killzone (roteiro do item em
+  "Corrigido, falta o usuário testar") ainda mostrar "not reached by a worker" alto, medir Register → Create
+  (`[dbg] program register`, `dist.py`) e só então decidir traduzir no `sceGxmShaderPatcherRegisterProgram`;
+  (b) GPL (`VITASHARP_PIPELINE_LIBRARY=1`) junto da compilação ao carregar em AMD/Intel/Mesa, onde a biblioteca pode
+  custar menos que o pipeline (na NVIDIA: sem ganho, pipe1); (c) variante de formato de textura (base 05 §6 F4) só se
+  a contagem "another key predicted" passar a dominar.
 - [x] (16/11/2026, usuário: removido da lista; é regra de medição) [P3][P] Medidas de desempenho com a CPU saturada por outros trabalhos não valem: no Killzone (emulador quente, driver
   frio) o watchdog acusou a thread da GPU 11-31 s sem progresso, sem nada atribuído a shader/pipeline (pior 116 ms),
   e o áudio teve um buraco de 5,0 s. Repetido com a máquina livre (carga média 22%): nenhuma parada, buraco de 1,2 s.
@@ -1487,7 +1170,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (`KZV_Campaign_Intro.mp4`): "INCOMING TRANSMISSION", a leitura de digital esperando o toque e, depois do toque, o
   briefing com o sistema Vekta e os vídeos. O áudio do briefing não está no mp4 (só vídeo; vem dos .at9 do jogo).
   Teste: `MediaMiscHleTests.AvPlayerIsActiveFromInitUntilStopped` (falha sem a correção: 0 em vez de 1). Falta: os
-  cenários `tests/scenarios/kz*.txt` (as entradas até a dificuldade vão 600 quadros depois, com um botão na tela de
+  cenários `kz*.txt` (as entradas até a dificuldade vão 600 quadros depois, com um botão na tela de
   título, f750, e o toque na digital ~f3450; o briefing de ~4 min não pula com START, então os comandos de gameplay
   precisam do quadro em que a fase abre, a medir)
 - [x] Rodada 21 de desempenho (perf/desktop-21, 10/11/2026): **cópias de uniforms do worker da GPU**. Medido com a
@@ -1539,15 +1222,10 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `BuildTextureSet` e `UniformSet` compilam direto em FullOpts (têm stackalloc, então ficam sem PGO dinâmico); em `Draw`,
   os getters `FetchPassMerge` e `DepthFeedback` fazem um switch de string por chamada; nada disso aparece acima do ruído
   (candidatos baratos anotados em perf_knowledge)
-- [ ] [P3] try/catch em Hle/Kernel (294 sites revistos, branch perf/trycatch-hle): feitos `Rtc.TryCreateDate` (Rtc e Fios
-  sem exceção como fluxo), `nan("0x")` com TryParse, `Utf8.IsValid` na checagem UTF-8 do AppUtil, `TryFromBase64String`
-  no sceNpWebApiUtilityParseNpId, log da falha ao abrir o stream de áudio do host (antes `catch { }`, que escondia
-  também um NullReferenceException) e o parse do sceJson com um só try/finally na entrada em vez de um por valor
-  (o de cada valor não era necessário; medida 0%: 98,96 x 98,97 ms por parse de ~1000 valores). Falta: conferir no
-  firmware (SceProcessmgr) o que `sceKernelLibcMktime` faz com ponteiro de tm inválido e estreitar o `catch { }` dele;
-  um `TryAlloc` no `GuestMemory` para os 9 sites do HLE que tratam falta de memória guest por OutOfMemoryException
 
 ## Android
+
+- [ ] [P2][G] Avaliar o .NET 11 no Android (pedido do usuário, 09/11/2026; parte desktop fechada: empata, fica no .NET 10, ver "Corrigido, falta o usuário testar"). Medir no celular com o protocolo do laboratório (`build/android-perf-run.sh`, Killzone na escada, F1 corrida, fps de vazão real): NativeAOT net10 x NativeAOT net11 x CoreCLR net11 (tiered/R2R/PGO), e ver se o NativeAOT (experimental, XA1040) fica estável/maduro e se as três correções de build do NativeAOT ainda são precisas. Fatos de 21/11/2026: o .NET 11 tira o Mono (NETSDK1242), então `mono-jit` (padrão do Debug), `mono-aot` e `mono-aot-llvm` deixam de existir; exige a API 37 (platforms android-37.x no SDK e no CI). Trocar o padrão exige: TFM, `setup-dotnet 11.0.x` nos jobs do CI (Windows/Linux/macOS/Android), o workload e a API 37 no job Android, o Debug do Android em `coreclr`, as opções mono fora do csproj e da documentação, e a validação no Killzone no celular. Só trocar se ganhar de forma estável; o fim do suporte do .NET 10 (LTS, nov/2028) não força pressa.
 
 - [x] [P2][M] Chave do shader pack por opção que o shader usa (perf/spack1): o gerador registra as opções globais que
   cada tradução lê (`GeneratedShader.OptionsRead`, campos de `ShaderOptions`; `SplitUniformSlots` só em programas com
@@ -1571,7 +1249,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 - [x] App Android, tela da biblioteca: tirar a palavra "VitaSharp" em cima do título da biblioteca, o botão de instalar e o botão de Ajustes ao lado do texto da biblioteca. Feito (feat/andpar): o cabeçalho é só o título; instalar continua no botão flutuante e em Ajustes > Instalar jogo (`AndroidNarrowLayoutTests`). **Falta validar no aparelho.**
 - [ ] [P1][G] Dead Space (port Android, DEADSPACE) sem som no Android **e no PC** (headless: 2 saídas de áudio e para; celular: 19-112 saídas silenciosas e para). Mecanismo: a thread de saída do port (laço nanosleep de 11 ms) sinaliza o semáforo do mixer EA quando falta áudio e a contagem EA é 0; se a rodada do mixer (4 tarefas para as threads de trabalho, com sem_destroy que dorme 1 ms cada) passa de ~11 ms, o sinal chega com o mixer ocupado e o sem_post do pthread-embedded do port (sempre sinaliza o semáforo do kernel) deixa uma unidade velha: a espera seguinte acorda sem sinal, a contagem EA vai a -1 e a saída nunca mais sinaliza. Prova: probes em 0xA024BB04/BB60/BA40 do libEAMGameDeadSpace.so (contagem -1 antes da 1ª saída); com `--speed=0.4` o som segue (483 saídas, 0 silenciosas). 0x80028005 em sceKernelWaitSema/WaitThreadEndCB é WAIT_TIMEOUT normal (laço de 500 us do pthread-embedded). Feito: blocos em modo VFP short-vector (o mixer roda nele) agora são compilados no JIT nativo (expansão em escalares, x64 e ARM64), antes só o interpretador. Também feito: a expansão vetorial compila na 2ª execução e o caminho rápido de VFP no código vetorial compilado ignora LEN/STRIDE (ciclos interpretados da 1ª tarefa de um worker: 30K -> 7,5K). Não é regressão de um commit: o mesmo build às vezes toca e às vezes morre (bisseção 26/11: ecc4c0af 1608 e 342 saídas; 6697595e 1928 e 2; 15/11 tocava quase sempre). Medido por tarefa de um worker do mixer (35K instruções): 12-22 ms de relógio com 37-48M ciclos de CPU da própria thread (~1000-1350 ciclos do host por instrução, também depois de aquecido: ~720); 0 faltas do host, 0 invalidações de código, 4 trocas de modo do FPSCR, ~240 entradas no código nativo, 4 compilações vetoriais (0,9 ms); pré-compilar a região do .so (patch não aplicado) e desligar as guardas de data abort não mudam nada. Linha do tempo em tempo do guest (anel em memória, sem log; 26/11): na 1ª rodada o produtor despacha a 1ª tarefa a 1,1 ms e só a recebe de volta a 28,5 ms; as tarefas seguintes levam 0,4-5 ms; acordar depois de um SignalSema leva 37-63 us (p50); WaitSema(500 us) com tempo-limite dura 1,1 ms (p50, até 2 ms: a espera arredonda para ms inteiro e a granularidade do timer do Windows) e DelayThread(1000) dura ~1,5 ms, contra us no Vita; os workers ficam 10-17 ms sem nenhuma chamada HLE dentro da tarefa (código do guest; numa execução isso incluiu uma pausa de GC de 8961 us, em outra não houve GC e o trecho durou 15,1 ms do mesmo jeito). Feito: o relógio do guest não conta as pausas de GC do host (GuestClock.HostElapsed, VITASHARP_GC_PAUSE_CLOCK=0 volta a contar); sozinho não resolve (0/5). Achado (dsaudio2, 27/11, dump de áudio por execução): os "grãos todos zero" não são um defeito à parte. Nos builds que tocam, os primeiros ~3 s (~260 grãos) também são zeros (o jogo sobe o som em fade-in, RMS 3 -> 310 até os 22 s); com 2-250 saídas o dump só tem esse início. A causa única é a parada do mixer. Ela não vem de um commit: o 1f8c024e (15/11) e o e5c31b77 (21/11) tocaram 4/4 e 3/3; entre 16 e 20/11 o jogo não passa do "You need to install kubridge"; o 8be4a23d tocou (1862 saídas) e o 2c96df5b morreu com 2, e entre os dois só muda o csproj do Android; o mesmo build varia de 131 a 1967 saídas. O trabalho de fundo do emulador também não explica: sem pré-compilação ARM, com 1 worker de shader e sem warm do shaderc foram 5/5 com 2 saídas. Critério para um teste ou correção: duração da 1ª rodada do mixer em tempo do guest contra o período de 11 ms da saída, não a contagem de saídas. Corrigido (dsaudio2, 27/11, falta o usuário testar): o relógio do guest deixa de fora o tempo em que uma thread com core emulado fica atrás da própria CPU emulada (333 MHz), medido em tempo do guest (Util/GuestClock.Lag.cs, Cpu/CpuCore.LagLedger.cs). Fora do livro: tempo em HLE, fora do Run e as pausas de GC. Tolerância de 1 ms; orçamento de 100 ms que repõe 10% do tempo real; as esperas temporizadas consultam as threads com core antes de vencer; `VITASHARP_LAG_CLOCK=0` desliga. A linha "PERF lag clock" (resumo final, periódico, context.txt do F8) diz o tempo descontado e as threads que pediram. PC: Dead Space 5/5 com o mixer contínuo e som em 4 delas (ligado: ~1940 saídas, 39 fps; desligado: 2 saídas). Celular: 3/3 com som a partir da saída ~285. Killzone: 27,1 contra 27,6 fps, 150 ms descontados em 60 s. TestGame com carga: 231 ok/3 falhas contra 226/8 desligado. Falta: (1) uma execução no PC com o mixer contínuo e só zeros (a voz de música não começou: Vfp_Vmsr 7K contra 49K numa boa); (2) no celular a pthread principal esgota o orçamento (~2,1 s/min), o áudio sai a 89% (76,6 contra 86,1 grãos/s) com 37-39 underruns/min; (3) mixer_round_deadline do TestGame com carga fica em 11.024 us contra o período de 11.000 us (0 sinais ao mixer ocupado). Falta: o que a tarefa do worker faz nesses ~15 ms de código frio na thread (decodificar/montar blocos novos, ExecCount/HotAt, interpretação) e o arredondamento dos tempos-limite curtos para ms (Wait.UntilCore sliceMs); critério: 5/5 execuções headless com saídas contínuas. Medido (dslag1, 28/11, PC 0xF0, 28 s, palavra EA em 0x8260138C): o orçamento do relógio de atraso não é a alavanca nem houve regressão clara entre o c69c7f67 e a base 66de512a com a máquina quieta: base travou 1/4, orçamento por thread 2/5, sem orçamento (`VITASHARP_LAG_BUDGET=none`) 3/5 com 1,5-5,3 s deixados de fora; a taxa acompanha a carga do host (4/4 com builds de outros agentes). Com 1 núcleo (0x10) nem a base chega à música (0 quadros em 30 s). O Output da porta não volta cedo (intervalo em tempo de guest 11,07-18,6 ms, 0 abaixo de meio grão). Ficaram na branch fix/dslag1 (WIP): orçamento por thread com teto de 3 threads e chaves `VITASHARP_LAG_BUDGET`/`VITASHARP_LAG_REFILL`, o harness de tempo do host virtual (tests/VitaSharp.Tests/VirtualHostTime.cs), o cenário do port (DeadSpaceMixerProtocolTests, falha na base), o intervalo entre Outputs em tempo de guest no AUDIO summary e o caso `mixer_round_deadline_loader` no TestGame. Feito (dstime1, 28/11): no Windows o timer de alta resolução acorda ~0,52 ms depois de qualquer prazo curto (500 us pedidos, 1030 dormidos; 1000, 1540); os DelayThread agora acabam no prazo pela thread única de timers (Util/HostTimeoutTimer.cs, prazo preciso: acorda a latência medida antes e gira o resto; nada gira no celular), TestGame delay_late p50 550-700 -> 37 us. Os tempos-limite das esperas (WaitSema 500 us) já usavam o timer e ficam como estão (o sinal acorda na hora). Linux/Android já eram precisos: não explica a trava no celular. Bancada PC 28 s: 0xF0 antes 4/4 travou (2-223 saídas), depois 3/4 travou mais tarde (253-1293) e 1/4 tocou contínuo; 0x10 4/4 sem som antes e depois. Medido (gc3, 28/11, PC `--phone-profile` 0x10 com `VITASHARP_GAP_TRACE`, 3/3 travaram com 2-3 saídas; celular int2 igual): a 1ª tarefa de um worker do mixer roda quase toda no interpretador, 42.310 ciclos, 42.178 interpretados, 15.548 deles em modo short-vector, 0 em código vetorial compilado. A expansão vetorial só compila na 2ª execução, em segundo plano. Os blocos escalares não alcançam as 64 execuções e não estavam pré-compilados (a pré-compilação da sessão não cobriu esse código nem guarda as expansões vetoriais no code cache). No PC a mesma tarefa ainda paga 9-28 ms de JIT do host; no celular não há JIT. Com 1 núcleo do host o loader (pthread principal, 267 M ciclos) também preempta o mixer: um intervalo de 29 ms com 0,08 ms de CPU da thread entra inteiro como tempo de guest (lag 0). Próximo: gravar as expansões vetoriais (bloco + modo do FPSCR) no code cache e pré-compilá-las com o resto (prioridade Cached), e conferir por que os blocos escalares do mixer não vêm do cache; critério: ciclos interpretados da 1ª tarefa perto de 0 na linha GAPTRACE.
 - [ ] [P2][M] Dead Space (DEADSPACE, kubridge + fd_fix, headless no PC): o boot trava às vezes sem apresentar quadro ("Run finished: 0 frames in 26-39 s", "Startup: no frame presented"). Visto 2 vezes em ~40 execuções em 26/11, com e sem as mudanças da branch fix/dsaudio1 (uma vez com o patch de região de código, revertido; outra só com a instrumentação de debug). Num dos casos a thread 'pthread' do port estava em sceKernelLoadStartModule (libshacccg) e o 'main' esperando em sceKernelWaitThreadEndCB; uma thread do host com ~4 s de CPU. Na bisseção do áudio outras execuções saíram sozinhas no boot (sceKernelExitProcess(0) aos ~2 s, a00cd145/4443f228/7b7087d4), talvez a mesma família. Achado (dsboot1, 26/11, ~45 boots headless de 30-40 s): no PC não é trava, é boot lento com o host carregado. Sem carga o 1º quadro vem sempre aos 12,8-14,0 s; com builds/testes de outros agentes ao mesmo tempo (CPU 88%) ele foi para 18-36 s e 3 boots passaram dos 30 s sem quadro, todos andando depois (as threads seguintes nascem no fim). Nos 3 o grafo de espera era só `main -> end of pthread (Running in sceIoRead | sceKernelLoadStartModule)`, sem ciclo; a 'pthread' ficou até 9,8 s sem a thread do host rodar ("host late 9796 ms", prioridade BelowNormal) e as leituras do modelo de armazenamento inflaram: 1710 leituras com 18,3 s de espera contra 4,7 s de tempo de dispositivo (sem carga: 2491 leituras, 5,4 s), porque cada `IoTiming.Read` soma o atraso do host ao acordar à espera do dispositivo. Feito: grafo de espera (thread -> objeto -> dono/thread esperada, até o fim da cadeia, ciclo = DEADLOCK) no dump do watchdog, no relatório do F8 e no fim da execução, e o watchdog agora também despeja um boot sem nenhum quadro após 20 s (antes nada era registrado antes do 1º quadro). Feito também: o modelo de armazenamento (`IoTiming`) absorve o atraso do host ao acordar: o quanto a espera de uma leitura passou do fim do dispositivo (até 100 ms) é crédito da próxima leitura da thread, emitida esse tanto antes na linha do tempo do dispositivo (nunca antes do fim da anterior, nunca terminando antes do próprio tempo de dispositivo); o F8 (context.txt) e o fim da execução mostram por thread a espera contra o tempo de dispositivo das mesmas leituras. Falta: (1) confirmar no PC carregado que o 1º quadro do Dead Space fica perto dos 13 s; (2) a trava do Android (AudioTrack_play sem "got audio_port 1" em 5 min) não é esta: precisa de um dump com o grafo de espera do celular; (3) saída sozinha no boot (sceKernelExitProcess(0)): a única com log guardado era a reexecução de uma captura sem o .so do jogo ("could not load libEAMGameDeadSpace.so"); as da bisseção não têm log e não reapareceram nos ~45 boots normais.
-- [ ] [P3][P] PreciseSleep gira o fim de cada espera no desktop: `PreciseSleep.Until` dorme num timer de alta resolução até ~0,5 ms do prazo e gira o resto (`Thread.SpinWait`); vale para as esperas de vblank, as esperas temporizadas do guest, a latência de despertar e o `IoTiming.Read` (sceIoRead na velocidade do cartão, 7 MB/s). Medido no Dead Space (PC, 30 s): cada worker do mixer faz ~15K `sceKernelWaitSema(500 us)` a ~33K ciclos do host (~11 us de CPU) por chamada; no perfil (dotnet-trace) a thread principal passa ~6 s de 10 s em `IoTiming.Read`/`PreciseSleep` e as de DelayThread quase todo o tempo em `TryWindows`/`SpinWait`. No celular o giro já está desligado (`HostTuning.AvoidBusyWaits`, Android `GamePerformance`), então não é o custo de calor/clock de lá; no desktop é CPU queimada sem trabalho do guest. Próximo: medir a CPU por quadro com e sem o giro (fps e precisão das esperas) e decidir se o desktop dorme o fim também (timer de alta resolução já tem ~0,5 ms).
 - [x] Paridade de opções PC/Android: toda opção do launcher do desktop também no app Android, com o mesmo nome, padrão
   e efeito (`AndroidOptionParityTests`; regra no README, "Code style"). Feito: compilação rápida de shaders e
   compilar shaders em segundo plano em Ajustes (feat/android-shader-options); Ativar Plugins do Kernel já existe nos
@@ -1899,14 +1576,14 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   0 por padrão). Não era o JIT: a função real da thread rodada no sandbox ARM64 contra o interpretador (blocos,
   superblocos, succ, fault exits, guards, links) deu as 197 chamadas idênticas. Testes: `ServiceCallTests`, caso
   `service_call_start_race` no TestGame. O ponto (A) antigo (Toolkit::NP sai) não apareceu nas capturas de 28/11
-- [ ] Bibliotecas do firmware que são clientes SceIpmi de um serviço (decompilado 3.74): np_basic, np_manager,
-  np_message, np_party, np_ranking, np_signaling, np_tus, np_sns_facebook, liblocation, libSceScreenShot,
-  libScePhotoExport, libSceMusicExport, dbutil, libshellsvc. Conferir no decompilado quais exports chegam ao pedido
-  IPC e declarar os módulos HLE delas como `HleCost.ServiceCall` (hoje só o NpTrophy), com teste por biblioteca
 - [ ] Núcleos com identidade no `Scheduler`: hoje um pool global, e uma thread de prioridade maior iniciada com os 3
   núcleos ocupados toma o núcleo da primeira thread que passar por uma checagem (normalmente a que a iniciou). Estudar
   no threadmgr 3.74 (os0:kd/threadmgr.skprx) para qual núcleo vai uma thread iniciada (afinidade, fila por núcleo) e
   quem ela preempta, e seguir isso
+- [ ] Bibliotecas do firmware que são clientes SceIpmi de um serviço (decompilado 3.74): np_basic, np_manager,
+  np_message, np_party, np_ranking, np_signaling, np_tus, np_sns_facebook, liblocation, libSceScreenShot,
+  libScePhotoExport, libSceMusicExport, dbutil, libshellsvc. Conferir no decompilado quais exports chegam ao pedido
+  IPC e declarar os módulos HLE delas como `HleCost.ServiceCall` (hoje só o NpTrophy), com teste por biblioteca
 - [ ] JIT ARM64 com todas as otimizações desligadas (`VITASHARP_NATIVE_A64_NOOPT=all`) trava o Minecraft no boot
   (0 fps logo depois de criar 'Toolkit::NP'): alguma combinação das opções desligadas está errada; achar qual
   (desligar uma a uma) e cobrir com teste do backend no sandbox
@@ -2372,57 +2049,68 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `MouseStickTests`. Falta: a captura do cursor e o F4 na janela (pedir ao lead/usuário)
   Confirmado pelo usuário (06/11/2026): mouse como analógico com F4 e o Gravar tudo no F8 funcionando
 
+- [ ] [P2][G] Cartas VR/AR: Ambiente AR virtual para a câmera traseira. Opção "Ativar cartas VR", desligada por padrão
+  (global e por jogo, Desktop e Android com a mesma chave): ligada, a câmera traseira do Vita mostra uma mesa com
+  cartões vista de um Vita virtual cuja pose o jogador controla, e a mesma pose alimenta acelerômetro e giroscópio.
+  Sem a opção nada muda em nenhum jogo. As imagens das cartas vêm da pasta `ar-cards` da pasta de dados (`1.png` ...
+  `6.png`); nenhuma imagem de carta da Sony no repositório ou nos binários. Doc: `docs/ar-cards.md`.
+  - [x] Fatia 1 (01/12/2026, feat/arcards): núcleo no Core (`Host/ArCards`: `ArPose`, `ArScene`, `ArMarker`,
+    `ArRenderer` por raio/plano em software, `ArEnvironment` = `ICameraSource` da câmera traseira + `IMotionSource`,
+    `ArCardsOption`), opção global + por jogo no Desktop (Configurações > Emulação, página do jogo, `--ar-cards=on`),
+    chave igual no `AppPreferences`/`GameSettings` do Android, pasta `ar-cards` criada ao ligar + "Abrir pasta das
+    cartas", cartas 1-6 lidas por número (PNG/JPEG; a que falta usa o marcador genérico), recentralizar com B,
+    5 do teclado numérico e a tecla 5 (Digit5), F8: log `Camera: Back camera -> Ambiente AR virtual ...` e linha
+    `rear camera:` do `context.txt`. Testes: `ArCardsTests`. Custo medido: ~16 ms por quadro 640x480 numa CPU
+    carregada (só re-renderiza quando a pose muda, na thread própria da câmera).
+  - [x] Fatia 2 (01/12/2026, feat/arcards): controles do Vita virtual como no protótipo v3, só com a opção ligada
+    (`ArEnvironment.Controls.cs`, `ArCardsInput`): botão do meio + arrastar gira/inclina, Shift + meio anda, roda e
+    PageUp/PageDown aproximam, T/G/F/H inclinam, Shift+T/G/F/H andam, R/Y giram, B/5/Num5 recentralizam, M segurado
+    arrasta o cartão sob o mouse (raio da câmera traseira até a mesa); controle: R3 alterna o analógico direito (o jogo
+    o lê no centro enquanto move o Vita), L2+analógico anda, R2+analógico aproxima; giroscópio do controle gira o
+    Vita com "Usar giroscópio do controle" ligado. A pose segue o alvo suavemente (1 - e^(-9 dt) por passo). Atalhos
+    novos remapeáveis em Controles, grupo "Cartas VR (novo)" (`VitaControl.ArZoomIn/ArZoomOut/ArGrabCard/ArPadMove`).
+    Testes: `ArCardsControlsTests`.
+  - [x] Fatia 3 (01/12/2026, feat/arcards): painel "Ambiente AR virtual" sobre o jogo (overlay à direita da janela,
+    Tab abre/fecha, remapeável; o jogo segue rodando e o mouse no painel não chega ao jogo): vista de cima da mesa com
+    os cartões e o Vita, caixas 01-06 (na mesa/fora), Todos/Nenhum/Só o selecionado, arrastar cartões, girar 15°,
+    olhar o selecionado, distância, fundo escuro/sala. Modelo e toque no Core (`ArPanel`, `ArEnvironment.Table.cs`,
+    reaproveitável no Android), desenho no Desktop (`ArPanelOverlay`, `ArPanelHost`, `VulkanRenderer.SetSideOverlay`).
+    Também: com o analógico direito no Vita (R3), L2/R2 não vão para o jogo; o Shift direito só anda se não estiver
+    mapeado. Testes: `ArCardsPanelTests`.
+  - [x] Fatia 4a (01/12/2026, feat/arcards): fundo "Minha webcam atrás": a webcam da câmera traseira do host atrás da
+    mesa e dos cartões (a mesma stream que o jogo já abriu; aberta uma vez), cinza com aviso no painel e no log sem
+    webcam; escolhível no painel do Tab e em Configurações > Emulação > "Fundo das cartas VR" (`--ar-cards-background=`,
+    mesma chave no Android). Testes: `ArCardsWebcamTests`.
+  - [x] Fatia 4b (01/12/2026, feat/arcards): o PDF das cartas na pasta `ar-cards` (o primeiro *.pdf): as imagens JPEG
+    embutidas (`/DCTDecode`), na ordem do arquivo, viram as cartas 1-6, lidas pelo `JpegDecoder` do Core (sem
+    dependência nova); imagens soltas 1..6 têm prioridade. PDF vetorial ou com Flate/JPX: aviso no painel e no log
+    pedindo as imagens. `PdfCardImages`, testes `ArCardsPdfTests` (PDFs mínimos gerados no teste).
+  - [x] Painel translúcido (01/12/2026, feat/arcards): o overlay lateral é misturado sobre o jogo a 85% de opacidade
+    (`VulkanRenderer.SideOverlay.cs`: textura do tamanho da janela, atualizada só quando o painel muda, e um passo com
+    mistura de cores recortado no painel, com o pipeline do overlay do shell); painel fechado = nenhum passo e a textura
+    liberada. Teste: `SideOverlayBlendTests` (Vulkan por software).
+  - [x] Fatia 5, parte Desktop (01/12/2026, feat/arcards): ligar/desligar no jogo, na hora, pela primeira linha do
+    painel do Tab ("Ativar cartas VR neste jogo"; o Tab abre o painel também com a opção desligada). `ArCardsSwitch`
+    (Core) embrulha câmera e sensores do host: a stream da câmera traseira que o jogo já abriu troca de fonte
+    (`CameraFrameBuffer.Redirect`, números de quadro novos a cada troca) e volta byte a byte; desligada e sem ninguém
+    mexer, o jogo lê exatamente o mesmo e o ambiente nem é criado. A escolha fica salva por jogo no launcher.json
+    (`LauncherSettings.SaveGameArCards`; o launcher a relê quando o jogo termina). Testes: `ArCardsSwitchTests`.
+  - [ ] Fatia 5, parte Android (chat Android): a opção nos Ajustes e por jogo e o botão na tela que abre o mesmo
+    painel (`ArPanel` + `ArCardsSwitch` do Core).
+  - [x] Desempenho do renderizador (01/12/2026, feat/arcards): 14,3 → 2,5 ms por quadro 640x480 (Release, 4 faixas
+    de linhas em threads próprias; 6,3 ms num núcleo só): descarte rápido dos cartões longe do ponto, funções
+    pequenas embutidas, faixas sem alocação (`ArRenderer.Bands`). Imagem idêntica byte a byte ao renderizador
+    anterior (`ArRendererReference`, `ArRendererSpeedTests`, 11 cenas). Aceleração linear no acelerômetro ao
+    andar com o Vita (gravidade − aceleração, suavizada, ±7 G, como o protótipo): `ArCardsAccelerometerTests`.
+
 ## Firmware e sistema
 
 - [x] [P1][G] Chamadas internas do HLE a funções do firmware passando pelo hook da entrada. No Vita um hook de exportação corrige o código da função, então todo chamador passa por ele, inclusive o próprio módulo do firmware. Feito (test/hookval1, feat/hookgen1): o gerador `HleEntryCallGenerator` emite, para cada método `[Hle]` chamado como `XxxThroughEntry`, um wrapper no próprio módulo que, sem hook, lê três campos estáticos (`HleEntryCalls.AnyHook`: processos do host com hook de usuário e entradas corrigidas dos módulos de kernel do firmware de qualquer sistema emulado, recontadas só quando `BlockCache.CodeChanges` muda; com algum, o `TryCall` confere o processo e o sistema do próprio módulo) e chama o C# sem alocar; com hook, roda a entrada corrigida (kernel) ou o thunk do hook de usuário do processo na thread que chamou, com os argumentos em palavras AAPCS. O analisador VSHLE010 acusa chamada direta a função exportada no VitaSharp.Core. 1.567 chamadas internas migradas em 68 bibliotecas (Libc 369, Paf 179, SysmemKernel 117, SqliteVsh 100, MonoBridge 82, IoFileMgr 74, PigletGxm 65, SystemServicesVsh 60, VshBridge 41, GeneralImports 35, Devices 31, Fios2User 28, Xml 28, NetSyscalls 26, AppMgr 23, Fios2 22, Display 20, PluginFramework 15, ModulemgrKernel 12, ProcessmgrKernel 8, ThreadMgr 8, ThreadmgrKernel 6, NpDrm 9 e as demais); 215 ficam diretas com `#pragma` justificado (formas de syscall por trás dos wrappers de usuário e entradas de kernel que dividem o corpo C# da chamada de usuário). Testes: `HleEntryCallTests` (rotas de usuário e de kernel, AAPCS, 0 bytes sem hook, todo wrapper do core alcança um hook), `HleEntryCallLibraryTests` (um caminho interno por biblioteca: sysmem, threadmgr, modulemgr, processmgr, iofilemgr, sblacmgr/npdrm, threadmgr de usuário, appmgr, libc; falham sem a migração), benchmark `HleEntryCallBenchmarks`. Fica de fora: funções com string C#, float, contexto do HLE ou varargs (sem wrapper; a chamada do guest a elas já passa pelo hook) e hooks de import nos stubs de import dos módulos do firmware (`CallImport`, por módulo). Corrigido, falta o usuário testar: com um plugin de kernel que faz hook de uma função do firmware (ex.: fd_fix no ksceVopLookup, ou qualquer hook de IO/threadmgr), abrir um jogo e conferir que o plugin age também nas chamadas internas e que o jogo roda igual.
 - [x] Bateria de validação de ponta a ponta dos hooks (test/hookval1): matriz tipo de hook × caminho de execução (interpretador, IL, nativo do host, pré-compilado), processo criado depois, save state com e sem hook, fuzz determinístico da cadeia contra o modelo do framework; tabela em `docs/notes/plugins.md`. Corrigido, falta o usuário testar: com kubridge + fd_fix ligados, abrir um jogo que lê arquivos de um mount do guest e conferir que nada mudou.
-- [ ] [P2][G] Exceções da CPU chegando aos handlers do SceExcpmgr (kubridge kuKernelRegisterExceptionHandler e outros plugins): estudo de 16/11/2026 (kplug, decompilado os0__kd__excpmgr.skprx.c): no firmware o vetor de abort entra na cadeia em modo abort (lr_abt = PC+8, spsr_abt = CPSR), registro {next, reservado, código em +8} (o vetor entra em head+8; as duas primeiras palavras têm de ser 0; a cadeia termina no handler padrão do firmware); o handler do kubridge é assembly de modo abort (SRS/push, MRC p15 DFAR/DFSR, RFE). Falta na CPU emulada: modos de exceção (CPS/SRS/RFE hoje NOP; sem SPSR nem registros banqueados abt/und/svc; MRS/MSR SPSR; subs/movs pc,lr; ldm ^; MRC DFAR/DFSR/IFAR/IFSR). Plano: P1 modos na CpuState nos dois backends (0 custo sem exceção, medir fps); P2 handler de falha do host convertendo acesso a página não mapeada em data abort do guest (só no JIT nativo; hoje a página é commitada e o guest lê zeros — mudar só quando houver handler registrado); P3 caminho do usuário do kubridge (registro + retorno por RFE). Testes sintéticos no formato do firmware em cada parte.
-  Feito (exc1, feat/exc1): P1 modos de exceção na CPU (`Cpu/ExceptionModes.cs`, `A32.Privileged.cs`): R13/R14 banqueados por modo (e R8-R12 do FIQ), SPSR por modo, CPS/SRS/RFE (ARM e Thumb-2, CPS de 16 bits), MRS/MSR do SPSR e do byte de controle, SUBS PC, LR / MOVS PC, LR e LDM ^ com PC como retorno de exceção, LDM/STM ^ dos registros de usuário, MRC/MCR p15 DFSR/DFAR/IFSR/IFAR/ADFSR/AIFSR; nos três backends (o nativo chama o interpretador para as novas instruções; MRC/MCR das falhas inline). Em modo usuário cada codificação faz o que fazia antes. Entrega: instrução indefinida e prefetch abort (salto para endereço não mapeado) entram na cadeia do SceExcpmgr quando há handler registrado (`GuestThread.Exceptions.cs`), com pilhas de abort/undef por thread; a cadeia termina num handler padrão (UDF em memória do kernel) que devolve a falha ao relatório de sempre. Registro do SceExcpmgr como o FW 3.74 (checagens de ponteiro/palavras/tipo/prioridade < 8, ordem por prioridade). P3: o protocolo do kubridge (contexto salvo na pilha do usuário, RFE para o handler de usuário, retorno por UDF + RFE) coberto por teste sintético; o kubridge real roda o próprio código (LLE).
-  Feito P2 (exc2, feat/exc2): data abort de acesso a página que nenhum bloco mapeia, entregue à cadeia do SceExcpmgr
-  só quando há handler de DABT registrado (o kubridge registra no module_start; sem handler de usuário ele passa ao
-  próximo): modo abort, LR = instrução + 8, SPSR com o estado IT, DFAR = endereço, DFSR = falha de tradução (WnR na
-  escrita), registros como antes da instrução (writeback não aplicado). Abort que nenhum handler pega (cadeia chega ao
-  padrão) é deixado passar: a página lê zeros, como antes; também no meio de um bloco IT (retomado com o IT do CPSR).
-  Mecanismo: um byte por página (tabela abaixo da tabela de páginas sujas, mantida no map/free); interpretador e IL
-  checam no `Mem.*` atrás de `CpuState.AbortGuard`; JIT nativo x64 e ARM64: guard no IR compartilhado
-  (`IrOp.PageMapped` + desvio + saída com o estado do início da instrução) no 1º e no último acesso de cada instrução,
-  só no código traduzido com handler (por sistema, `BlockCache.DataAbortGuards`; ligar descarta o código). Sem handler o
-  código gerado é o mesmo (teste: nenhum guard no IR). `VITASHARP_DATA_ABORT_GUARDS=1/0` força para medir. Testes:
-  `DataAbortDeliveryTests`, `NativeJitTests.*RaisesPreciseDataAborts` (interp/IL/x64/ARM64 no sandbox).
-  Custo com handler (laços `s_perfBlocks`): ARM64 +9..20% nos laços com memória (memcpy LDM/STM +42%, NEON +40%), 0%
-  sem memória; x64 BenchmarkDotNet laço 2 acessos/6 instr +22%. Dead Space (kubridge, headless 60 s): fps igual (60,
-  limitado por vsync), thread mais pesada 1,58 -> 1,98 ms/quadro em código gerado (+25%), CPU do processo +3%.
-  Cobertura ampliada (excp1, feat/excp1, sobre a exc2): `NativeJitTests.*DataAbortsMatchTheInterpreter` compara IL, x64 e ARM64 com o
-  interpretador em 23 formas (palavra/dupla/meia/byte, LDM/STM cruzando para página não mapeada, PUSH/POP, LDREX,
-  VLDR/VLDM/VLD1, condicionais executadas e puladas, Thumb 16/32); `DataAbortDeliveryTests` ganhou handler que conserta
-  a base e reexecuta (SUBS PC, LR, #8), ordem por prioridade e abort em Thumb (LR = instrução + 8, SPSR com T).
-  Corrigido, falta o usuário testar: com "Ativar Plugins do Kernel" e o kubridge, abrir um port que usa
-  kuKernelRegisterExceptionHandler (ou um jogo com kubridge, ex. Dead Space) e conferir que roda igual (fps e tela).
-- [ ] [P2][G] Data aborts com custo zero também com o handler registrado (o kubridge liga os guards em todo jogo com
-  "Ativar Plugins do Kernel"): no lugar dos guards, falha do host em página protegida + tabela host-pc → instrução do
-  guest com a receita de onde está cada registro do guest naquele ponto (Dolphin: backpatch do acesso para o caminho
-  lento; dynarmic: fastmem com fallback recompilado; FEX/Box64: registros do guest em registros fixos do host, tabela de
-  RIP por instrução). Exige: páginas não mapeadas protegidas (Windows: reservadas; POSIX: mprotect PROT_NONE, que não
-  separa páginas de 4 KB em host de 16 KB), handler VEH/SIGSEGV encadeado (CoreCLR e Mono), receita por acesso nos dois
-  emitters (inclusive caches de registros NEON e flags lazy). Decisão do usuário pendente.
-  Feito P1 (excp1, feat/excp1): Windows x64 — páginas não mapeadas inacessíveis no host (privadas decommitadas;
-  compartilhadas PAGE_NOACCESS na view, também ao liberar), saída de data abort fora de linha por instrução e VEH na frente do
-  lazy-commit (`HostFaultAborts`); o caminho principal não tem instrução a mais. Custo com handler no
-  `CpuDataAbortGuardBenchmarks`: nativo 11,97 -> 11,87 us (0%; com guards 11,38 -> 15,48 us). `VITASHARP_DATA_ABORT_FAULTS=0`
-  volta aos guards. Testes: `NativeJitTests.DataAbortMatrix` (23 formas com guards e com falha do host, página
-  compartilhada liberada nos dois modos, leitura perdida do host).
-  Feito P3/P2 (excp1): Android/Linux ARM64 e Linux x64 com página de host de 4 KB — páginas não mapeadas PROT_NONE, handler
-  SIGSEGV em código de máquina (rt_sigaction, encadeado ao do runtime; `HostFaultSignals`), saídas fora de linha no emitter
-  ARM64. Ligado só com `VITASHARP_DATA_ABORT_FAULTS=1` até confirmar no aparelho; 16 KB (Apple, alguns Android) e macOS
-  ficam com guards. Testes no sandbox ARM64 (matriz + o próprio handler em frames montados) e o handler x64 por thunk.
-  Falta confirmar no aparelho: com `VITASHARP_DATA_ABORT_FAULTS=1` no env.txt, kubridge ligado, o jogo roda igual e o fps
-  volta ao de sem plugins (log: "host faults through a SIGSEGV handler"); depois, ligar por padrão.
-  Ligado por padrão no ARM64 com páginas de 4 KB (perf/dsperf1, 27/11; `VITASHARP_DATA_ABORT_FAULTS=0` volta aos guards):
-  a pthread do mixer do Dead Space gasta 66-91% da CPU em código gerado, a 7,0-9,0 ns por ciclo do guest com guards
-  (seis execuções no celular, ColdGuards incluído) e 5,1 ns com falha do host (uma execução, o jogo rodou igual). A linha
-  `data aborts:` do log e do context.txt do F8 diz o modo. Falta no aparelho: A/B 3x alternado `=0` x padrão no Dead
-  Space (código gerado da pthread do mixer em ms/quadro, saídas de áudio/s, underruns) e no Killzone (fps em gameplay,
-  sem plugins: não pode mudar); build Mono do Android também (o encadeamento ao handler do Mono não foi visto no aparelho).
+- [ ] [P2][G] Data aborts com custo zero com o handler registrado em hosts de páginas de 16 KB (Apple silicon, alguns
+  Android) e no macOS x64: hoje os guards ficam (uma página do host cobre quatro páginas do guest com mapeamentos
+  diferentes; macOS precisa do handler Mach/SIGBUS com o layout do ucontext do Darwin). O resto (Windows x64, Linux
+  x86-64 e ARM64 com 4 KB) está em "Corrigido, falta o usuário testar".
 - [x] [P3] GXM: aplicar no tradutor de shaders o remapeamento de coordenadas de textura de
   `sceGxmShaderPatcherCreateFragmentProgramForGles` (tabela de 10 bytes: TEXCOORDi do fragment lê o TEXCOORD[remap[i]]
   do vertex). Feito (16/11/2026, rm1, fix/gxm-texcoord-remap): a tabela fica empacotada no programa
@@ -2433,10 +2121,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   (versão 2: byte de flags no registro do fragment program). Prova: `TexcoordRemapRoutesTheVertexCoordinatesToTheFragmentLocations`,
   `GpuDumpTests.CommandsRoundTripThroughAFile` e `FragmentProgramForGlesChecksTheRemapAndSharesThePlainProgram` (save
   state) falham sem a correção; `TexcoordRemapVariantsHaveTheirOwnKeyAndLeaveOthersUnchanged` e a ida e volta das receitas.
-- [ ] [P3] NpMatching2: o Init do np_matching2 3.74 troca a porta de signaling para 0x2756 para alguns títulos: lê o
-  título do próprio processo (`sceAppMgrAppParamGetString`, parâmetro 12) e o compara (`strncmp`) com 5 literais do
-  módulo. Fica só com o módulo real (LLE) quando o Matching2 tiver signaling real: o HLE não guarda lista de títulos
-  (regras: nada de IDs fixos), e até lá a porta só aparece no NID_40585786.
 - [ ] [P3][G] Ambiente de plugins do próprio sistema, todos funcionando (pedido do usuário, 13/11/2026: "o hardware original do
   Vita já implementa isso"). O firmware tem o seu sistema de plugins (o loader de plugins do libpaf usado pelo SceShell
   e pelos apps do sistema): `vs0:vsh/common` (auth_plugin, auth_reset_plugin, dbrecovery_plugin, idu_update_plugin,
@@ -2541,6 +2225,164 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   pss_crypto_* do HLE da mono_bridge pede a chave a scePsmDrmGetRifKey (mesmas checagens, ativação e hooks), sem ler
   a licença por fora.
   Entrega movida para "Corrigido, falta o usuário testar" (PSM psm3/psm4, 22/11/2026); o resto segue aberto aqui.
+  [P1][G] PSM com licença FAKE.rif + NoPsmDrm não passa da ativação (teste com dois apps PSM de terceiros compilados
+  com o SDK 2.00 e assinados com sign_pss, 02/12/2026; o SnowPME abre a licença, decifra psse.list/app.exe e sobe o
+  Mono nos dois). Feito (fix/psmact, 02/12/2026): 1) scePsmDrmGetActInfo segue o syscall do SceNpDrm 3.74: as cinco
+  saídas (4, 4, 8, 8, 8 bytes; a 5ª na pilha do chamador), cada uma pode ser NULL, zeradas e passadas ao
+  kscePsmDrmGetActInfo pela entrada do export (o hook do plugin de licença preenche a 5ª, o fim da validade); 2) a
+  configuração do Vita (ux0:tai, senão ur0:tai) vence ur0:kernel_plugins/config.txt, que só é lido quando o Vita não
+  tem nenhuma (fica guardado e o log avisa); 3) o log/F8 diz o caminho e o elemento em que uma busca de caminho com
+  hook parou (0x80010002). Com isso a checagem de ativação passa (o hook devolve 0 e escreve a validade) e o runtime
+  para logo depois, nos dois apps, com o erro 0x808F0405 (MsgDialog "error code 0x808F0405"), antes de
+  scePsmDrmGetRifKey/RifInfo e de abrir app.exe; nenhum quadro do app (só o do diálogo do runtime). A fazer: achar o
+  que o runtime confere depois de scePsmDrmGetActInfo (os campos que o hook deixa zerados: palavras 0/1, conta,
+  início) e o que gera 0x808F0405.
+  Feito (fix/psmkdc, 02/12/2026): o 0x808F0405 é do psmkdc (vs0:sys/external/psmkdc.suprx, SceDrmPsmKdc
+  0xF562D06D/0xC16EDCD9/0xD342757C): "ativação vencida", fim da validade da ativação antes do relógio seguro.
+  Causa: scePsmDrmGetActInfo e scePsmDrmGetRifInfo têm QUATRO argumentos no syscall do SceNpDrm 3.74; o 4º aponta
+  para um bloco de 16 bytes com os ponteiros de início e fim da validade (a biblioteca empacota o 4º e o 5º ali; o
+  syscall copia o bloco antes de tudo e chama o kernel com cinco). O HLE lia cinco argumentos: zerava o bloco como
+  "início", o hook escrevia 0x7FFFFFFFFFFFFFFF no buffer de início e o fim ficava com lixo da pilha. Agora os dois
+  seguem o syscall (bloco copiado primeiro: NULL/ilegível = erro da cópia; saídas zeradas e copiadas de volta), e o
+  log/F8 tem uma linha por chamada com quem chamou (módulo+offset), resposta, conta, início, fim e o relógio seguro.
+  As 10 importações "sem quem exporte" do eboot não eram a causa: são do psmkdc e do libpsm, que carregam depois e
+  religam os stubs.
+  Com isso os dois apps passam as três checagens de ativação do psmkdc (sem 0x808F0405, sem MsgDialog) e param em
+  seguida: depois de 2x scePsmDrmGetRifName o runtime chama sceAppMgrLaunchAppByUri2("settings_dlg:recover_psm_license")
+  (licença não aceita) e fica em sceKernelDelayThread; ainda antes de scePsmDrmGetRifKey/RifInfo e de app.exe, sem
+  quadro do app. A fazer: qual função do psmkdc recusa a licença (caminho ux0:psm/<id>/RO/License/<nome da
+  scePsmDrmGetRifName> e o que ela confere).
+  Feito (fix/psmlic, 02/12/2026): o psmkdc pede scePsmDrmGetRifName(conta do chamador, que tem de ser a da ativação),
+  lê 0x400 bytes de `<RO>/License/<nome>` e, sem o arquivo, devolve 0x808F040D, que vira o recover_psm_license. O
+  nome do SceNpDrm 3.74 é o nome AES (flag 0, conta), igual ao nosso HLE; não existe nome especial para FAKE.rif. Quem
+  põe a licença lá no console é o NoPsmDrm: o hook dele em ksceKernelCreateProcess (tipo 0x1000000, caminho com
+  "PCSI00011" ou "runtime") monta ux0:psm/<1º argumento>/RO/License, lê /CONFIG/NP/account_id, pede
+  ksceNpDrmGetRifName(conta) e copia FAKE.rif para esse nome a cada abertura. O emulador passava o ID do runtime
+  (PCSI00011) como 1º argumento, e o plugin procurava a licença na pasta errada; agora a criação do processo de um
+  título PSM leva o ID do título PSM, como o appmgr faz para a bolha (teste
+  `KernelPluginBootOrderTests.APsmTitlesProcessIsCreatedWithThePsmTitlesId`). O log/F8 tem uma linha por
+  scePsmDrmGetRifName com quem chamou, a conta, o nome e o caminho que o runtime abre (presente ou MISSING, com os
+  arquivos que há na pasta). Com a correção o plugin passa a ler a pasta do título, mas os dois apps ainda param no
+  recover_psm_license: a unidade emulada não tem conta (/CONFIG/NP/account_id ausente = 0), e com conta 0
+  ksceNpDrmGetRifName devolve 0x8087000C no 3.74, então o plugin não tem nome para a cópia e o runtime abre
+  `79ca736d94b8c1765938daee39ce80ba.rif` (nome AES da conta 0), que não existe. Um Vita sem conta PSN com NoPsmDrm
+  recusaria do mesmo jeito. A fazer: confirmar pelo log do plugin (ksceIoDopen/ksceNpDrmGetRifName no hook) e, com
+  uma conta na unidade (o mesmo cenário de um Vita que já entrou na PSN), conferir que a cópia acontece e o app
+  chega a scePsmDrmGetRifKey/app.exe.
+  Feito (fix/psmacct, 02/12/2026): o log/F8 mostra as chamadas que um hook de plugin faz nas chamadas rastreadas
+  (`plugin hook N call M: ...; calls in the hook: ksceIoDopen("ux0:psm/<id>/RO/License", ...) = 0x101; ...`, com os
+  caminhos/nomes apontados pelos argumentos e as saídas em texto; o resumo `Plugin hooks` soma por função com o último
+  resultado; o original para o qual o hook segue não entra). Teste
+  `PluginHookCallLogTests.TheKernelCallsAHookMakesAreLoggedWithTheirPathsAndResults` (falha sem a correção). Com uma
+  conta sintética no registro da unidade (/CONFIG/NP/account_id), o hook de ksceKernelCreateProcess do NoPsmDrm abre
+  `ux0:psm/<id>/RO/License`, lê FAKE.RIF/FAKE.RIF_ANDROID e grava a licença com o nome AES da conta; o psmkdc acha a
+  licença (GetRifName/GetRifInfo = 0, sem recover_psm_license). Nenhuma divergência do emulador no caminho da conta
+  (GetRifName com conta não-zero dá o nome AES do 3.74). Jogos PSM precisam de uma conta configurada na unidade,
+  como no Vita (o NoPsmDrm só funciona num Vita ativado na PSN).
+  Onde cada app para agora: GravityNinja (NPNA99998) passa scePsmDrmGetRifKey, carrega app.exe e as DLLs
+  (EDATA), inicia o GLES (Piglet/Gxm) e a Main do app lança `FileNotFoundException` em
+  `Sce.PlayStation.Core.Audio.Bgm..ctor` (AudioManager.AddMusic): o pacote só tem `sounds/Effects/*.wav`, sem
+  música, então é provável que falhe igual num Vita (a confirmar qual arquivo o Bgm abre); nenhum quadro do app.
+  psmtetris (NPNA99999) para antes do app.exe: depois do ScePsmBootCheck o libpsm lê `am106:Application/app.info`
+  (0x220 bytes, lseek 0x50 e 0x170), sceAppUtilInit devolve 0x80100603, sceAppMgrAppParamSetString(0x65, NULL)
+  devolve 0x80800001 e o runtime desmonta e chama sceKernelCallAbortHandler(0x103), sem imprimir o app.info (o
+  GravityNinja imprime `app.info : memory : ...`). A fazer: a primeira divergência do psmtetris (o app.info dele
+  não tem os valores de memória/tela; conferir no libpsm o que leva ao 0x103 e se o Vita recusa igual) e o arquivo
+  que o Bgm do GravityNinja pede.
+  Feito (fix/psmutil, 02/12/2026): os dois apps param por defeito do pacote, não do emulador; o Vita recusaria igual.
+  psmtetris: o libpsm 2.01 monta o título do app a partir do `<name><localized_item locale value>` do app.info (o
+  item do idioma do sistema, senão o do default_locale) e o entrega com sceAppMgrAppParamSetString(101); o app.xml
+  do psmtetris não tem `<name>` (só project_name, version, default_locale, runtime_config, feature_list), então o
+  título vai NULL, o appmgr do 3.74 recusa (0x80801000) e o libpsm aborta (0x103). O sceAppUtilInit 0x80100603 é o
+  do firmware (segundo Init sem Shutdown num processo de SDK ≥ 1.50; o libpsm ignora o retorno), o
+  sceKernelCreateSema("scePssSemaphore", init 0, max 0) também falha no threadmgr do 3.74 (o libpsm cria o semáforo
+  com max = init = 0) e o sceIoGetstat("") é um caminho vazio do próprio libpsm. Corrigido aqui o que divergia do
+  appmgr: sceAppMgrAppParamSetString(param, valor) como o kernel do 3.74 (só o runtime PSM e só 100/101, senão
+  0x80800009; título NULL ou com 0x80+ caracteres e content ID fora do formato XXYYYY-AAAA00000_00-Z{16} dão
+  0x80801000; antes, NULL dava 0x80800001 e qualquer processo podia gravar). O log/F8 ganhou a linha `PSM:
+  sceAppMgrAppParamSetString(101 TITLE, NULL) refused (0x80801000), the runtime aborts the app; ux0:psm/<id>/RO/
+  Application/app.info: default_locale "en-US", no <name><localized_item locale value> in it ...`. Testes
+  `PsmHleTests.AppParamSetStringTakesThePsmTitleAndContentIdAsAppMgrChecksThem` e
+  `PsmHleTests.RefusedPsmTitleIsLoggedWithWhatTheAppInfoHas` (falham sem a correção). Para rodar o psmtetris: o
+  app.xml precisa de `<name><localized_item locale="en-US" value="..."/></name>` e ser recompilado/assinado.
+  GravityNinja: o Bgm abria `/Application/sounds/Music/levelMusic.mp3`, ausente do pacote antigo (o sign_pss no
+  Windows pulava o último arquivo de cada pasta). Com os pacotes reassinados (02/12, sign_pss corrigido, save do
+  jogo corrigido), conferido nos dois builds (sem e com esta correção, 60 s sem entrada): o GravityNinja chega à tela
+  de título (START) e fica nela a ~59 quadros/s, primeiro quadro 20 s depois do início do jogo; o psmtetris continua
+  parando no título NULL (o app.xml dele segue sem `<name>`; sem a correção o aborto 0x103 não deixava linha no log).
+  Feito (fix/psmplay, 02/12/2026): com o psmtetris reassinado (app.xml com `<name>`), ele carrega app.exe e chega ao
+  gameplay sem entrada (peças caindo e empilhando, ~60 quadros/s, primeiro quadro 15,7 s depois do início). No
+  GravityNinja o START leva da tela de título a "PICK A WORLD" (~60 quadros/s); X e toques de roteiro (`--input tap@...` no
+  mundo 0, sceTouchPeek lido ~1.500 vezes/s) não escolhem o mundo: a fazer, conferir o toque no simulador oficial e
+  a fase de toque (down/up) que o Sce.PlayStation.Core.Input recebe do sceTouchPeek. Diagnóstico do F8/watchdog: a thread 'PssExceptionHandlerThread' parada em sceKernelWaitExceptionForMono
+  (espera de serviço do threadmgr sobre a própria trava) aparecia como `end of` ela mesma `(DEADLOCK: cycle)`; agora o
+  grafo de espera e o veredito (HangCause) tratam a espera de uma thread na própria trava como espera de serviço, sem
+  thread dona e sem ciclo, e quem espera o fim dela continua apontando para ela. Teste
+  `WaitGraphTests.AServiceWaitOnTheThreadsOwnLockIsNotACycleWithItself` (falha sem a correção).
+  Feito (fix/psmtouch, 02/12/2026): o toque não tinha defeito; o roteiro tocava na hora errada. O GravityNinja lê a
+  escolha do mundo só por toque: `UISystem.Update(Touch.GetData(0))` a cada quadro e `Button.ButtonAction` (toque
+  que desce e sobe dentro do botão) nos 27 botões de "PICK A WORLD"; X não faz nada nessa tela (no título, X com
+  "play" selecionado e o toque no círculo START avançam). O runtime PSM (scePssThread) lê com `sceTouchPeek(0, d, 1)`
+  e recebe o toque inteiro: reportNum=1, o mesmo id e x 99 y 423 (0..1919 x 0..1087) enquanto o dedo fica, depois
+  reportNum=0. No roteiro antigo (`start@f200,tap@f400,tap@f700,tap@f1000,tap@f1300,cross@f1500`) todos os toques
+  caíam ainda no título; só o X do f1500 levava a "PICK A WORLD", sem toque depois. Com
+  `tap@f600:0.75:0.40,tap@f1000:0.052:0.39` (círculo START, depois o mundo 0) o mundo 0 é escolhido e o jogo começa
+  a carregar a fase (InitializeGame, leituras EDATA), mas o Mono do runtime aborta ~7 s depois: `* Assertion at
+  c:\source\mono-psm\mono\mini\mini-exceptions.c:458, condition 'generic_info' not met` e BKPT em
+  SceLibMonoBridge+0x2F1A (ScePsmMain), na pilha de exceção do Mono (SceLibMono+0xC8D5A...). Item novo abaixo. O
+  F8/log ganhou a linha `[touch] front peek(count=1) -> 1: vblank V t=T reportNum=N [id I x X y Y force F]` a cada
+  mudança do que uma leitura entrega (no máximo 400 por painel), com teste
+  `DisplayCtrlTouchTests.APeekAtATimeSeesDownHoldUpAndTheLogKeepsTheSequence` (falha sem a linha).
+  Falta: a asserção `generic_info` do Mono no carregamento da fase (próximo item); depois, o usuário tocar num mundo
+  e jogar.
+- [ ] [P1] PSM: GravityNinja (NPNA99998) aborta ao carregar a fase escolhida em "PICK A WORLD": o Mono do runtime
+  (PCSI00011) falha em `mini-exceptions.c:458, condition 'generic_info' not met` durante o desenrolar de uma exceção
+  gerenciada (BKPT em SceLibMonoBridge+0x2F1A, pilha SceLibMono+0xC8D5A, +0xC90C4, +0xCEC66, +0xD4B94), ~7 s depois
+  do toque, entre as leituras EDATA do InitializeGame. A fazer: qual exceção gerenciada é lançada (o mini lê o
+  contexto genérico do quadro: registro/slot de rgctx/vtable) e onde o emulador diverge (CPU, desenrolar, memória).
+  Roteiro: `--input=tap@f600:0.75:0.40,tap@f1000:0.052:0.39`.
+  Feito (fix/psmmono, 02/12/2026): exceções de CPU entregues ao runtime gerenciado como o threadmgr 3.74
+  (`FUN_81008a84`/`FUN_81028d80`, só estudo). Uma thread em `sceKernelWaitException(ForMono)(máscara 0x1|0x100|0x200,
+  info de até 0x18 bytes, timeout)` arma a entrega do processo (e as guardas de data abort, só nesse caso); um data
+  abort, prefetch abort ou BKPT de thread de usuário suspende a thread na instrução que faltou e entrega o registro
+  {+4 uid, +8 tipo, +0x10 endereço do data abort}; `sceKernelSetThreadContextForMono` aplica o CPSR e um pc Thumb.
+  Linha `[vm-exception] <tipo> of thread '<nome>' uid=... at pc ... address ...` por entrega. Testes
+  `VmExceptionDeliveryTests` (falham sem). No GravityNinja a asserção `generic_info` sumiu: o Mono agora mostra a
+  exceção de verdade, `Unhandled Exception: System.NullReferenceException at GravityDuck.AppMain.InitializeGame ()`
+  (leitura em 0 entregue, pc 0x852996B0), e o app para no quadro 1011. Ainda não entra na fase.
+  Aproximação: toda thread do processo conta como tendo os tipos na máscara (thread+0x17C no 3.74: quem liga não foi
+  achado); a fila não entra no save state.
+  Em andamento (fix/psmmono, 02/12/2026, WIP): o save do jogo. `AppMain.Initialize` imprime "COULD NOT ACCESS SAVE"
+  e sem save a lista de recordes fica nula (o NullReference). Trace de HLE (quadro 0, sem VMDomain/sync): o
+  `File.Copy("/Application/Documents/SaveData.xml", "/Documents/savedata.xml")` faz só sceIoGetstat pelo libpsm
+  (lr libpsm+0x74DF): origem `pss0:/top/Application/Documents/SaveData.xml` = 0, destino
+  `pss0:/top/Documents/savedata.xml` = 0x80010002 (+ sceIoDopen = 0x80010002), pasta `pss0:/top/Documents/` = 0, origem
+  de novo = 0 (com 3 sceRtcGetTime64_t por stat); depois **nenhuma** chamada de IO (nem sceIoOpen da origem, nem
+  O_CREAT do destino, nem mkdir) até o "COULD NOT ACCESS SAVE": a cópia desiste dentro do libpsm/Mono a partir do que
+  os stats devolvem. `am107:/Documents` foi criado no boot (sceIoMkdir = 0). Suspeitas a conferir no libpsm 2.01
+  (PCSI00011, só estudo): o que o CopyFile do io-layer checa no SceIoStat da origem (modo/atributo de um arquivo do
+  pss0 Application, que no Vita é montagem só leitura; tamanho do arquivo PSSE cifrado x decifrado; datas). O F8 já
+  tem as falhas de IO por caminho (io_failures.txt); aqui nenhuma chamada falhou, falta ver a exceção gerenciada que o
+  jogo engole.
+  psmtetris com a entrega de exceções: 60 fps no gameplay (2409 quadros em 60 s, nenhuma exceção entregue).
+  Em andamento (fix/psmcopy, 02/12/2026, WIP; libpsm 2.01 e libmono_bridge 2.01 descompilados só para estudo em
+  `%LOCALAPPDATA%\VitaSharpTools\fw374\decomp\PCSI00011__*.c`): o stat do libpsm (`FUN_810074b6`, o sceIoGetstat de
+  lr libpsm+0x74DF) copia o tamanho (+8) e converte as três datas com sceRtcGetTime64_t (falha = 0; datas zeradas são
+  preenchidas umas pelas outras); marca **diretório** quando `(st_mode & 0xF000) == 0x1000` e **só leitura** quando
+  `(st_mode & 0x180) != 0x180`. Os métodos por montagem (`pssfilesystem.cpp`; raiz em +0x34, bit 2 de +0x30 =
+  montagem gravável: sem ele o arquivo sai marcado só leitura) têm a cópia `FUN_81005080`: stat da origem; diretório
+  -> 0x80010021; arquivo -> `FUN_81007738` (sceIoOpen da origem só leitura, do destino 0x602/0x102 com 0x180, blocos
+  de 0x1000). No jogo esse sceIoOpen nunca acontece: quem desiste vem antes, no caminho do File.Copy entre montagens
+  (Application -> Documents) do mono_bridge/libpsm, ainda não identificado (as pilhas do `--bt` são por varredura e
+  não servem aqui). O nosso stat de `pss0:/top/Application/...` devolve 0x1FF (gravável); no Vita a Application é
+  montagem só leitura. A fazer: achar no libmono_bridge a exportação que o io-layer do Mono chama para CopyFile e o
+  que ela checa antes de abrir; F8: registrar a exceção gerenciada mesmo quando o jogo a captura (tipo + mensagem),
+  ainda não feito (precisa de um ponto genérico no throw do Mono).
+  Feito (fix/psmcopy, caixa 5): a montagem 106 (conteúdo do título PSM, `RO`) passa a ser só leitura no VFS: sceIoGetstat/GetstatByFd/Dread devolvem r-x (0x16D, sem 0x92) e escritas dão EROFS; a 107 (`RW`) segue rwx (`PsmMountStatTests`, falha sem). Tamanho: fica o do arquivo como está no disco; o runtime decifra o PSSE sozinho (libmono_bridge `FUN_81009982`: cabeçalho 0x680, blocos de 0x8000; no jogo o Bgm faz sceIoLseek32(fim) = tamanho cifrado e lê a partir de 0x680), e o ScePfsMgr 3.74 não conhece PSSE. Resultado no GravityNinja: mesmo trace (stats da origem = 0 e r-x, destino 0x80010002, pasta 0, nenhum sceIoOpen/mkdir) e "COULD NOT ACCESS SAVE": o modo não era a causa. Fica para o coordenador decidir se a cópia do save do jogo (código do jogo, não do emulador) vira leitura/gravação de texto.
+  Divergência anotada, não corrigida (ThreadMgr, área do fix/schedcore): sceKernelCreateSema com contagem inválida
+  devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do 3.74 devolve 0x8002000F (ILLEGAL_COUNT), e atributo fora de
+  0xA080 (0x8000 só com permissão) 0x8002000E e opt->size > 4 0x8002000B; os testes de ThreadMgr/KernelSyscallForms
+  fixam o 0x80020005.
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e
@@ -2641,12 +2483,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   vnode (+0x5C), a classe SceVfsFile como SceClass de guest (ksceGUIDReferObjectWithClass com ela) e o +0x28 do
   arquivo dummy (um dado estático do iofilemgr).
   Entrega movida para "Corrigido, falta o usuário testar" (kernel HLE completo, save state com plugins de kernel, vfsMount/pipes, Dead Space com kubridge, 22/11/2026); o resto segue aberto aqui.
-- [ ] [P3][G] Modelo do chip syscon para o SceSysconForDriver (311 exportações, 198 importadas pelos módulos de kernel do
-  FW 3.74). 117 delas montam um pacote (comando de 16 bits, tamanho, dados) e chamam ksceSysconCmdExec/CmdExecAsync; o
-  syscon.skprx decompilado está em `fw374\decomp\os0__kd__syscon.skprx.c` (só estudo). Fazer: um modelo C# do chip (os
-  comandos que os módulos usam e as respostas de um PCH-1000: versão do baryon, hardware info, bateria, RTC, alarmes,
-  estado de energia) atrás de ksceSysconCmdExec, as exportações em cima dele, os callbacks registrados disparando nos
-  eventos que o VitaSharp tem (bateria, alarme, botão de energia). Antes: fonte confiável para os valores de hardware.
+- [ ] [P3][G] Modelo do chip syscon: as respostas de um PCH-1000 aos ~175 comandos que o chip ainda responde pelo
+  padrão (um set guardado como registro e lido de volta pelo par, uma leitura sem registro dá zeros): 0x10, 0x13-0x15,
+  0x100 (controles), 0x380/0x390 (touch), 0x86/0x88 (log), 0x8CE (temperatura) e os outros que a linha `syscon:` do F8
+  lista em "default (not modeled)". Feitos: o chip atrás de ksceSysconCmdExec, as 311 exportações, os callbacks nos
+  eventos, o RTC/alarme e a linha do F8 (ver "Corrigido, falta o usuário testar"). Antes: fonte confiável para os
+  valores de hardware (decomp `fw374\decomp\os0__kd__syscon.skprx.c`, só estudo).
 - [x] (22/11/2026, feito: 9bf24ad5 "ScePervasiveForDriver complete", na main: DsiSetPixelClock, NID_243D0E78, NID_7E813FC5 e NID_E9D95643; `KernelPervasiveSecureTests`) [P3][G] ScePervasiveForDriver (lowio.skprx do FW 3.74, 156 exportações): feitas as páginas de reset, gate,
   base clock e misc em memória de kernel com o layout físico, os getters de página, o UartSetBaudrate e os getters de
   identificação do SoC (palavras da página misc ao ligar de um PCH-1000: revisão 0x80000042, CXD5315GG; as outras
@@ -2654,70 +2496,36 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   0x114; TrustZone, ver a regra do processador de segurança).
   Falta: kscePervasiveDsiSetPixelClock, NID_243D0E78 e NID_7E813FC5 (tabela de 20 pixel clocks do módulo e o estado
   por porta DSI) e NID_E9D95643 (troca do clock base pelo caminho de transição da tabela do módulo).
-- [ ] [P2][G] Kernel de software ainda em resposta padrão (FW 3.74, do lote kernN): feitos SceZlibForDriver
-  deflatePrime (encoder deflate próprio em nível de bit), ScePervasiveForDriver (palavras de identificação), ScePower
-  SoftReset/0x3951AF53 e SceSyscon SetPowerMode e entradas (reboot do sistema emulado: SystemPower.Rebooted, o host
-  boota de novo), SceIofilemgrForDriver vfsRmdev e NID_A39A9CA7 (vnodes de dispositivo de bloco dos mounts tipo 3 em
-  dev/tty/md) e a espera das chamadas de E/S pela mídia (em "Corrigido, falta o usuário testar"). Falta: quem zera
-  a palavra de presença e limpa o flag quando a mídia sai (o driver do cartão; não se emula a retirada);
-  SceCoredumpForDriver NID_A7D214A7 / NID_D064F6DC / NID_EF20949F (a validação, a fila de duas vagas e o arquivo
-  de core estão em "Corrigido, falta o usuário testar"; falta a suspensão do processo durante o dump e as notas da
-  Sony no .psp2dmp: PROCESS_INFO, THREAD_INFO, THREAD_REG_INFO, MODULE_INFO, MEM_BLK_INFO e as outras que o módulo
-  nomeia, cada uma com o formato dela. Estudo (25/11/2026, fix/small3): cada uma é uma nota ELF montada pelo
-  FUN_81011774 (namesz 0x10, descsz = tamanho - 0x1C, o tipo: SYSTEM_INFO 0x1001, PROCESS_INFO 0x1002, THREAD_INFO
-  0x1003, THREAD_REG_INFO 0x1004, MODULE_INFO 0x1005, LIBRARY_INFO 0x1006, MEM_BLK_INFO 0x1007, FILE_INFO 0x1009,
-  ..., KERNEL_INFO 0x3000; o nome em 16 bytes; o descritor começa pela versão: 1, 0x12, 0x11...), e os dados vêm das
-  estruturas de informação do kernel (PROCESS_INFO: 0x58 bytes do FUN_81001aa4, o nome do processo, 0x10 do
-  FUN_81001e00 e 8 do FUN_81001d44; THREAD_INFO: o número de threads e um registro por thread). Falta ler o layout de
-  cada uma; o FUN_81006ce8 do pedido só segura a referência do processo (0x0F5C84B7), a suspensão fica no thread de
-  dump); SceAppMgrForDriver 6 (1B6C2FED/C4924946 caminho de lançamento de debug atrás de
-  ksceSblACMgrIsDevelopmentMode; 1574E1A4 montagem por id 0x6A/0x6B/0xCD/600/900; 324DD34E, E8DB7942 e 504023C8
-  feitos em 23/11/2026, fix/quick3, em "Corrigido, falta o usuário testar");
-  dev/tty/md). Falta: SceIofilemgrForDriver NID_5B7E5AB8 (id -> caminho pela tabela de 0x20 entradas de 0x38 bytes
-  em 0x81022b30, marca a palavra +8 do bloco extra do mount e acorda o event flag dele: aviso de troca de mídia; achar
-  quem preenche a tabela) e NID_DD46CD63 (para cada objeto de arquivo da classe do módulo com +0x38 == mount, flags
-  +0x40 & máscara e +0x44 == 0, envia o aviso e marca +0x44: precisa desses campos no objeto de arquivo);
-  SceCoredumpForDriver NID_A7D214A7 / NID_D064F6DC / NID_EF20949F (validação do pedido e a fila do thread de dump,
-  escrever o .psp2dmp do processo); SceAppMgrForDriver: 324DD34E, E8DB7942 e 504023C8 feitos em 23/11/2026
-  (fix/quick3, em "Corrigido, falta o usuário testar"); C4924946 feito em 24/11/2026 (feat/alg4-g: num kit de
-  desenvolvimento o ProcessmgrKernel NID_5A57766C com os 6 argumentos e a configuração de depuração GXM do registro,
-  `AppMgr.GxmDebugging`, que o 324DD34E agora também passa; num retail 0x80020012). 1B6C2FED feito em 25/11/2026
-  (feat/kern9, em "Corrigido, falta o usuário testar": o pedido de lançamento por title id ao shell com a flag
-  0x20000 e o callback do módulo, que a segunda etapa notifica com o pid; a espera no semáforo com callbacks; junto,
-  o 99AA37C1, que só validava o nome, agora lança e recusa quem não é o processo do kernel). Falta um, [G]:
-  1574E1A4 (0x810232ec): feitas a checagem de permissão por id (0x6A/0x6B PSM ou sistema, 0xCD 456DA7AC, 600
-  4DB7F512, 0x6E-0x70/0x12E-0x130/500-505/900/901 pelo authority ID do chamador), 0x80800001 para os ids que não
-  montam, e o caminho do overlay (ksceFiosKernelOverlayResolveSync) nas pastas do id (900: ux0:/app/, ux0:/patch/,
-  gro0:/app/, grw0:/patch/; 901: ux0:/user/NN/savedata/, grw0:/savedata/, ux0:/data/savedata; senão 0x8080000C).
-  Falta a montagem em si: normaliza o caminho (FUN_81015a44, 0x124 bytes; o mesmo caminho já montado 0x80800003),
-  registro de 0x1D0 bytes numa lista do módulo, ponto de montagem "<prefixo do 0x81044c7c>" + 12 hex aleatórios
-  (SceSblSsMgrForDriver 4F9BFBE5) + "0:", 16 vagas de authority ID (a primeira livre recebe 0x2F00000000000001;
-  cheias 0x8080001E), kscePfsMount modo 10 (900) ou 9/7 (901, com a chave de FUN_81016ed4 e a keystone:
-  ksceSblPostSsMgrVerifyKeystone/WithPasscode com o passcode do 3º argumento), FUN_81016698 e FUN_8101807c, e
-  kscePfsApprove para 0x2800000000000001 e 0x2800000000007001; hoje devolve 0x80800007 (default);
-  SceCodecEngineWrapperForDriver 27 (3 feitos em 25/11/2026, feat/kern9: as operações da instância que rodam no
-  próprio módulo, 8CD35820 memória do decodificador, 9EB3D63E fim de stream e 16506603 callbacks de notificação; o
-  resto precisa do motor de codec: a abertura do decodificador, 2B74706E, e as decodificações são RPCs ao firmware
-  do motor (tabelas em 0x81017cd4/0x81017d34), as janelas e os buffers de bounce só existem com ele no boot, os 8 RPCs
-  e o contador de desempenho idem; emular o motor, ou o protocolo dos seus RPCs, é o trabalho que falta);
-  SceUlobjMgrForDriver: feito (feat/kernO, 21/11/2026, ver "Corrigido, falta o usuário testar"; a versão do
-  kern9, de 8 consultas, não foi trazida). SceCoredumpForDriver 3: as notas do .psp2dmp são cerca de
-  40 (SYSTEM_INFO 0x1001 .. TTY_INFO 0x102A, KERNEL_INFO 0x3000; os construtores estão entre 0x81011774 e as funções
-  das linhas de THREAD_REG_INFO/LIBRARY_INFO/GPU_ACT_INFO do descompilado), cada uma com a sua versão e layout.
-  Entrega movida para "Corrigido, falta o usuário testar" (reboot do sistema, kernN, 22/11/2026); o resto segue aberto aqui.
+- [ ] [P2][G] Kernel de software ainda em resposta padrão (FW 3.74, do lote kernN). Faltam 22 funções em resposta padrão,
+  todas do SceCodecEngineWrapperForDriver: os 8 RPCs ao firmware do motor de codec, o contador de desempenho e as 13
+  operações da instância, que rodam no processador de mídia (não emulado; os decodificadores fazem o trabalho em HLE).
+  A abertura do decodificador (2B74706E) e as decodificações são RPCs ao firmware do motor (tabelas em
+  0x81017cd4/0x81017d34); emular o motor, ou o protocolo dos seus RPCs, é o trabalho que falta. Falta também:
+  - Quem zera a palavra de presença e limpa o flag quando a mídia sai (o driver do cartão; não se emula a retirada).
+  - SceIofilemgrForDriver NID_5B7E5AB8 (id -> caminho pela tabela de 0x20 entradas de 0x38 bytes em 0x81022b30, marca
+    a palavra +8 do bloco extra do mount e acorda o event flag dele: aviso de troca de mídia; achar quem preenche a
+    tabela) e NID_DD46CD63 (para cada objeto de arquivo da classe do módulo com +0x38 == mount, flags +0x40 & máscara e
+    +0x44 == 0, envia o aviso e marca +0x44: precisa desses campos no objeto de arquivo).
+  - SceCoredumpForDriver: a suspensão do processo durante o dump (o FUN_81006ce8 do pedido já segura a referência do
+    processo, 0x0F5C84B7; a suspensão fica no thread de dump) e as notas do .psp2dmp além das nove já feitas:
+    STACK_INFO 0x101B, SEMAPHORE_INFO 0x100A .. ULT_WQPOOL_INFO 0x1026, SUMMARY_INFO 0x102E, SYSTEM_INFO2 0x102D,
+    EXTNL_PROC_INFO 0x101E, BUDGET_INFO 0x101F, APP_LIST_INFO 0x1020, GPU_ACT_INFO 0x2001, TTY_INFO 0x102A/TTY_INFO2
+    0x1031, EVENT_LOG_INFO 0x102C, SCREENSHOT_INFO 0x102B, cada uma com o layout do seu construtor no descompilado
+    (as notas são cerca de 40, SYSTEM_INFO 0x1001 .. TTY_INFO 0x102A e KERNEL_INFO 0x3000; cada uma é uma nota ELF
+    montada pelo FUN_81011774: namesz 0x10, descsz = tamanho - 0x1C, nome em 16 bytes, descritor começando pela versão).
+  - SceAppMgrForDriver 1574E1A4: a checagem de conta do param.sfo do save (0x81017c74), alcançada só quando o processador
+    seguro decifrar sealedkey/keystone.
+  O que já foi feito (SceCodecEngineWrapperForDriver 5: F9495589, C7C150AE, 03EA6C2A, 1C2BC9F7, D1F94D9D; SceCoredump
+  A7D214A7/D064F6DC/EF20949F; SceZlib deflatePrime; ScePervasive; ScePower SoftReset e SceSyscon SetPowerMode;
+  SceIofilemgr vfsRmdev e NID_A39A9CA7; SceUlobjMgr; SceAppMgr 324DD34E/E8DB7942/504023C8/C4924946/1B6C2FED/99AA37C1 e a
+  montagem do 1574E1A4) está em "Corrigido, falta o usuário testar".
 - [x] (22/11/2026, fix/quick1 529bd5a0: a montagem id 0xCA de ux0:pspemu fica registrada no AppMgr como no SceAppMgr 3.74; sceAppMgrUmount e o par do apputil desmontam; testes falham sem) [P3][G] sceAppMgrPspSaveDataRootMount (HLE) escreve `ux0:pspemu` como ponto de montagem sem registrar uma
   montagem no AppMgr, então um sceAppMgrUmount dele falha: conferir no appmgr 3.74 o que é montado (o SAVEDATA do
   emulador de PSP) e o ponto devolvido; o par do apputil.suprx NID_C3CB128B/NID_C0418B1C (montagem
   da raiz de saves do PSP com contagem de uso, dono 0xCA) já está feito (9c263ffe).
-- [ ] [P3][G] Temas do Vita (pedido do usuário, 10/11/2026): instalar e usar temas como no aparelho. (1) Instalação: `.pkg` de
-  tema da loja (content type de tema; o agente de PKG já detecta o tipo) com a licença, extraído para `ux0:theme/<id>`
-  com o `theme.xml` e as imagens/sons, e registrado como o firmware faz (banco do shell / app.db, lista de temas das
-  Configurações); também os temas personalizados que o Vita aceita. (2) Uso pelo shell de verdade: Configurações ->
-  Tema e fundo lista os temas instalados, aplicar troca a tela inicial, a tela de bloqueio, os ícones do sistema, o
-  fundo e a música de fundo, como no Vita (o shell.self/libpaf faz isso sozinho se o sistema embaixo responder certo:
-  arquivos em ux0:theme, registro `/CONFIG/THEME`, notificação ao shell). (3) Launcher: instalar tema pelo mesmo
-  diálogo de `.pkg` e mostrar o tipo. Validar com um tema oficial gratuito e um personalizado: aplicar, reiniciar o
-  shell e conferir que continua aplicado.
+- [ ] [P3][G] Temas do Vita (pedido do usuário, 10/11/2026). A instalação do `.pkg` de tema e o uso pelo shell real
+  estão em "Corrigido, falta o usuário testar" (feat/themes, 01/12/2026). Falta: (3) Launcher: mostrar o tipo "tema"
+  no diálogo de `.pkg`; temas personalizados (pasta com `theme.xml` sem licença, como o Vita com HENkaku aceita).
   (4) Baixar temas (pedido do usuário, 13/11/2026: "temas do shell do Vita, seja exportando o link dos oficiais ou
   temas que a comunidade cria que eu possa customizar o meu Vita"), no launcher e no Android: colar o link de um
   tema oficial (o `.pkg` da loja; instala com a licença real da conta do usuário, nunca gerada) ou escolher/colar
@@ -2831,61 +2639,27 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     - Com ele: (a) o InitEx do HLE carrega o pcbc.bin em CDRAM+0x600000 e o pcff (já decifrável pelo self2elf, é
       dado) em CDRAM+0x3000000; (b) emular esse núcleo MIPS (bare-metal, CDRAM, o bloco compartilhado dos
       pedidos/interrupções do SceCompat descrito acima) e o lado PSP (Allegrex) que o pcff traz. Os dois jogos de teste param nesse ponto (o de PSP chama antes também `sceCompatFrameBufferInit`).
-- [ ] [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
-  o caminho "esperar o `pcbc.bin` tirado do console" para quem não tem o arquivo). Código nosso, no repositório, que faz no
-  núcleo MIPS (Allegrex) o mesmo que o `os0:kd/pcbc.skprx` decifrado faz depois do `sceCompatInitEx`: monta a memória do
-  núcleo (CDRAM+0x600000 e o `pcff` em CDRAM+0x3000000), fala com o Vita pela mailbox e pelo bloco compartilhado do
-  SceCompat (contrato já mapeado no `docs/notes/psp-compat.md`), atende as interrupções e sobe o kernel do PSP que vem no
-  `pcff` (flash0 do PSP 6.61). Como uma BIOS aberta (PCSX-Redux OpenBIOS, HLE BIOS do mGBA): nada copiado do firmware,
-  só o contrato observado. Com o `pcbc.bin` do usuário presente, ele continua tendo preferência (o firmware original).
-  1. [x] Estudo (feat/pcbc0, 30/11/2026). O `pcbc` é o
-     `reboot.bin` do PSP 6.6x adaptado ao Vita (mesmo endereço `0x88600000`; Adrenaline `payloadex` acha nele
-     `sceBoot`, `sceKernelBootLoadFile`, `sceKernelCheckPspConfig`, o bootstart do sysmem e o salto ao loadcore). O
-     contrato: ler os parâmetros que o ScePspemu grava em `0x89FF0000` (janela + `0x1FF0000`: apitype `0x123`/`0x124`
-     PSP, `0x144` PSone; tipo de boot `+4`; caminhos em `+0x08`/`+0x48`/`+0x88`; PARAM.SFO em `+0xC8`, tamanho em
-     `+0x14C8`; o bloco de launch de `0xDC` bytes em `+0x14CC`; o TITLEID em `+0x1510`), achar e decifrar o
-     `pspbtcnf.bin` do `pcff`, escolher o modo pelo apitype, carregar `sysmem` e `loadcore`, montar o
-     `SceLoadCoreBootInfo` com a lista de módulos (buffers ainda cifrados: o loadcore decifra o resto), chamar o
-     bootstart do sysmem e saltar ao do loadcore. O aperto de mão 1-2-3, as campainhas e os pedidos kermit são do
-     kernel do `pcff` (módulos `kermit*`), não do boot [H: confirmar no primeiro boot real].
-     **Bloqueio:** todo módulo do kernel do `pcff` (71, incluindo `pspbtcnf.bin`, `sysmem`, `loadcore`, `memlmd_01g`
-     e os `kermit*`) usa a tag `~PSP` `0x4C94A1F0`; os de usuário (71) a `0x457B9AF0`; só `hvauth_r.prx` usa uma tag
-     pública (`0x457B90F0`). A chave da `0x4C94A1F0` está dentro do `pcbc` cifrado. Sem ela o boot aberto não abre nem
-     o `pspbtcnf.bin`. Proposta (decisão do lead/usuário, por ser uma chave do `pcbc`): a mesma política do
-     `keys/kirk.txt`, com a chave da tag fornecida pelo usuário num arquivo dele (nunca no repositório); sem o
-     arquivo, o F8 diz qual chave falta.
-  2. [G] Fatias de 40 min (cada uma com teste sintético, sem firmware; código em C# no host + um stub MIPS de poucas
-     instruções gerado em C#, sem toolchain de C enquanto o boot não precisar de código residente no núcleo):
-     - a. Leitor do `pcff` na memória do núcleo (tabela {nome, buffer, tamanho} em `0x8B000000`, cabeçalho `~PSP`:
-       tag, atributo, tamanhos); F8 `compat_core.txt` linha `pcff:` (arquivos, módulos por tag, qual tag não tem
-       chave). Teste: `pcff` sintético.
-     - b. Decifra de `~PSP` do kernel pelo `PspKirk` com a chave de tag do arquivo do usuário. Teste: módulo `~PSP`
-       montado no teste com uma tag e chaves de teste; sem chave, erro e linha do F8.
-     - c. `pspbtcnf.bin`: cabeçalho, modos, entradas {caminho, flags}; modo escolhido pelo apitype de `0x89FF0000`.
-       Teste: btcnf sintético, ordem e filtro por modo.
-     - d. Carregador dos PRX do boot (sysmem no endereço fixo `0x88000000`, loadcore relocado; relocações MIPS e as
-       do formato PRX). Teste: PRX sintético com cada tipo de relocação.
-     - e. `SceLoadCoreBootInfo` + lista de módulos + parâmetros do pspemu; stub em `0x88600000` que chama o host
-       (`syscall` oferecido ao `TrapHandler`), depois o bootstart do sysmem (`a0` = 4) e o `module_start` do
-       loadcore com o boot info. Teste: sysmem/loadcore sintéticos que gravam os argumentos recebidos.
-     - f. Ligação ao `sceCompatInitEx`/`sceCompatStart`: com `os0:kd/pcbc.bin` do usuário, ele (o firmware
-       original); sem ele, o boot aberto. Teste: `pcff` sintético inteiro cujo "loadcore" faz o aperto de mão →
-       `sceCompatWaitSpecialRequest(1)` = 0.
-     - g. Com o firmware e as chaves do usuário (local, fora do CI): o trace do primeiro boot real (MMIO
-       desconhecido, até onde o kernel sobe) alimenta a fase 3 do item do núcleo abaixo.
-  3. [G] Depois: os jogos de teste de PSP e PSone pelo pspemu do Vita até a primeira tela.
-  F8 (onde o boot aberto parou): `compat_core.txt`, linha `boot: open stage=<etapa> module=<arquivo> tag=<tag>
-  result=<motivo> handshake=<palavra de 0x8BD78000>`, e a mesma etapa no log (`SceCompat: open boot: ...`). Etapas
-  em ordem: `params`, `pcff`, `btcnf`, `decrypt`, `load`, `sysmem-start`, `loadcore-start`, `kernel` (entregue ao
-  kernel do `pcff`), `handshake-1`/`-3`. Com o `pcbc.bin` do usuário a linha diz `boot: pcbc.bin`.
-  Limites: o Adrenaline procura padrões do `pcbc` original em `0x88600000` e só roda com o `pcbc.bin`; nada do
-  `pcbc`/`pcff` decifrado nem chave entra no repositório; formatos públicos (uOFW `loadcore.h`, formato do btcnf)
-  e o Adrenaline (GPL-3) só como contrato.
-  Linguagem (usuário, 29/11/2026): o boot aberto pode ser escrito em C quando precisar rodar como código do guest no
-  núcleo MIPS (é firmware do console emulado, não código do emulador; a regra "só C#" vale para o host). Compilado com
-  um toolchain MIPS/Allegrex aberto (ex.: pspdev/psp-gcc) para Windows, Linux e macOS; o binário gerado entra no
-  repositório ao lado do fonte, com o script de build em par `.sh`/`.ps1` e os requisitos no README, para quem não tem
-  o toolchain. O que for mais simples no lado do host (HLE do núcleo) continua em C#.
+- [ ] [P1][G] Opção "Kernel do PSP": firmware do console × reimplementação própria (decisão do usuário, 01/12/2026).
+  Os módulos de kernel do PSP dentro do firmware do Vita (pcff, tag 0x4C94A1F0) só abrem com a chave que está no pcbc
+  do console. Duas fontes, escolhidas em Ajustes (padrão Automático: firmware se houver `pcbc.bin`/chave do usuário,
+  senão a reimplementação): (1) firmware do console — `pcbc.bin` ou a chave tirados do Vita do próprio usuário, num
+  arquivo dele (como `keys/kirk.txt`), nunca no repositório; guia de dump na doc e aviso no F8/tela quando faltar;
+  (2) reimplementação (HLE, no modelo do PPSSPP) dos módulos de kernel do PSP, sem nada da Sony do lado PSP — o lado
+  Vita (ScePspemu) continua sendo o do firmware. O pcbc aberto (fatias a-g) é o começo do caminho (2). O F8 diz qual
+  fonte está em uso e por quê. Ordem: (1) primeiro (rápido), depois (2) em fatias.
+  Feito (1) + a opção (feat/pspkernel1): `Compat/Psp/PspKernelSource.cs` resolve Automático/Firmware/Reimplementação
+  contra `keys/pcbc.bin` (depois `os0:kd/pcbc.bin`) e `keys/pspemu.txt` (`tag.4C94A1F0 = hex`, 16 ou 0x90 bytes) da
+  pasta de dados; o pcbc.bin é conferido (tamanho, palavras inteiras, não SELF/ELF/`~PSP`, não cifrado) e, na fonte
+  firmware, o InitEx o carrega em PSP 0x88600000 pelo SceSblFwLoader; firmware sem arquivo = erro (InitEx 0x80020004,
+  log de erro, aviso vermelho na página de configurações), sem cair na outra fonte; reimplementação ignora os arquivos
+  do usuário. Opção em Configurações > Avançado, `--psp-kernel=`, `VITASHARP_PSP_KERNEL`. F8 `compat_core.txt`:
+  `psp kernel: source= (setting=) reason=` (só nome do arquivo, tamanho e hash curto); com só a chave, o btcnf diz
+  `encrypted-key-present`. Guia de dump em `docs/notes/psp-compat.md` "PSP kernel". Testes `PspKernelSourceTests`.
+  Falta: a decifração com a chave (fatia b do pcbc aberto), a opção nos Ajustes do Android, o caminho (2).
+- [ ] [P0][G] **Kernel reimplementado do núcleo de compatibilidade (C#)** (decisão do usuário, 01/12/2026; substitui o "`pcbc` aberto" abaixo; no backlog, sem data). Os títulos rodam no Allegrex sob o `SceCompat` com um kernel nosso em C#, sem o kernel do firmware 6.61 do `pcff` e sem chave: as chamadas de sistema do código no Allegrex (syscall / imports por NID) caem em handlers C#, como o kernel do Vita já é feito. Projeto próprio na solução (ex.: `src/VitaSharp.Compat.Kernel`), nomes Compat/Allegrex. É o caminho "Reimplementação" da opção "Kernel do PSP"; a fonte firmware do console continua. Fatias (40 min cada, teste sintético com programa MIPS gerado no teste): despacho de syscall e carga de ELF/PRX sem cifra; memória e módulos; threads e sincronização; E/S de arquivos; interrupções e relógio; depois as bibliotecas (display, GE, áudio, controle, savedata, utilitários). F8 `compat_core.txt`: chamadas atendidas e as sem implementação (NID).
+- [x] (01/12/2026, substituído pelo kernel reimplementado acima; as fatias a/b ficam para a fonte firmware do console) [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
+  Feito a decifração (feat/pspkernel2, 01/12/2026; em "Corrigido, falta o usuário testar"): fatia b do pcbc aberto.
+  Falta: a opção nos Ajustes do Android, o caminho (2).
 - [ ] [P0][G] Núcleo de compatibilidade PSP (Allegrex) sob o `SceCompat`, para o ScePspemu real rodar PSP/PSone (prioridade do usuário: o trabalho inteiro de 24/11/2026, começando pela fase 1)
   (estudo e desenho: `docs/notes/psp-compat.md`). O núcleo é MIPS (Allegrex), não ARM: o `pcbc` (boot, PSP
   `0x88600000`) e o `pcff` (flash0 6.6x com os drivers `kermit_*`, PSP `0x8B000000`) rodam nele; o ScePspemu atende os
@@ -2986,49 +2760,17 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Manager, câmera/AR, apps de vídeo/música/browser) e abrir um item por recurso com o caminho (LLE do módulo real +
   HLE do que falta); os grupos que o plano do VitaSDK marcou como "não se aplica" (Mono do PSM, Piglet, ShaccCg)
   entram aqui como recursos a emular, não como ignorados
-- [ ] [P3][G] Modelo PS TV (VTE-1000), o que falta (`docs/notes/hardware-coverage.md`; a 1ª entrega está em
-  "Corrigido, falta o usuário testar"): o tipo de placa no hardware info, o `vs0` do target 2 do pacote (o software
-  de sistema do PS TV), os dispositivos "dummy" (câmera, toque, movimento), light bar, HDMI como monitor que aceita os
-  modos (AVConfig HDMI sem `0x803A0109`), USB host e Ethernet, e os controles do celular no Android. Também cobre os
-  outros modelos (PCH-2000: LCD e cartão interno de 1 GB; PCH-1100: modem 3G ausente = fiel).
+- [ ] [P3][G] Modelo PS TV (VTE-1000), o que falta (`docs/notes/hardware-coverage.md`; a 1ª e a 2ª entregas estão
+  em "Corrigido, falta o usuário testar"): o `vs0` do target 2 do pacote (o software de sistema do PS TV), os
+  dispositivos "dummy" (câmera, toque, movimento), a informação do monitor (EDID, `sceAVConfigHdmiGetMonitorInfo`
+  ainda `0x803A010A`) e o barramento CEC, light bar, USB host e Ethernet, e os controles do celular no Android. Também
+  cobre os outros modelos (PCH-2000: LCD e cartão interno de 1 GB; PCH-1100: modem 3G ausente = fiel).
 - [ ] [P3][G] Wi-Fi ad hoc entre instâncias do emulador, o que falta (`docs/notes/hardware-coverage.md`,
-  `docs/notes/online-features.md`; a 1ª parte está em "Corrigido, falta o usuário testar"): PTP pelo meio ad hoc
-  (hoje só PDP), o Matching sobre o PDP, o modo ad hoc do próprio Vita (`ADHOC_CONN` do diálogo, `sceNetCtlAdhoc*`,
-  sockets P2P do SceNetPs), o cabeçalho PDP do PSP no ar (conferir numa captura, para falar com um PSP/Vita de verdade),
-  o canal WLAN do ScePspemu; só depois servidores de ad hoc da comunidade.
-- [ ] [P3][G] Localização (GPS) pelo caminho do firmware (`docs/notes/hardware-coverage.md`; a fonte do host está em
-  "Corrigido, falta o usuário testar"): o liblocation.suprx real é cliente IPC do `location_provider` do shell, que
-  nos modelos 3G lê o `SceGps` (driver do modem); o VitaSharp emula um modelo Wi-Fi (sem receptor, o `ksceGps` fica
-  no estado 2 com driver e sem sessão), e o Near (NPXS10000) já usa o liblocation real contra o provedor do shell sem
-  posição. Achado (24/11/2026, fix/small2, só estudo do 3.74): o `liblocation_provider.suprx` do shell não importa o
-  `SceGps`; num modelo Wi-Fi ele tira a posição do serviço Skyhook (`https://api.skyhookwireless.com/wps2`,
-  protocolo XML "http://skyhookwireless.com/wps/2005") com a lista de redes Wi-Fi vistas
-  (`scePosNetCtlInetGetScanInfo`) pelo `SceHttp`. Esse serviço não existe mais; dar uma posição ao Near pelo caminho
-  do firmware é responder essa requisição com a posição do host (o `SceNetCtl` com redes vistas e uma resposta WPS):
-  decidir com o usuário antes. Usa: Near, Mapas.
-- [ ] [P3][M] Magnetômetro, o que falta (o feito está em "Corrigido, falta o usuário testar"): (1) o anel de
-  registros brutos do driver (`sceMotionDevRead`/`ReadForMagnCalib` copiam os registros do leitor, modo 0x10005 do
-  FUN_81004420; o formato do registro ainda não foi lido) e o `dataInfo`. Achado (25/11/2026, small4, estudo do
-  SceMotionDev 3.74): cada registro tem 0xF0 bytes copiados inteiros da fila do driver (até 64, a fila escolhida pelo
-  leitor entre 16); +0xA (4 bits baixos) e +0xB (quantas amostras) no cabeçalho, as amostras de 0x24 bytes a partir
-  de +0xC com o contador de tempo em +0x18 de cada uma (o driver desconta a volta do contador, 0xFFFF por unidade de
-  +0xA); +8 ganha o bit 0x40 quando o registro é de outro leitor. Falta ler o conteúdo de cada amostra (acelerômetro,
-  giroscópio e campo em unidades brutas do sensor). Mais (small4, timebox de 1 h sem fechar): a amostra i começa em
-  `registro + i*0x24` (tempo em +0x18, bandeiras em +0x1E, o bit 0x8 = campo válido, o campo em +0x32/+0x34/+0x36
-  como int16 << 2); o campo vem do magnetômetro no I2C 1, endereço 0x18, registro 0x11 (8 bytes, FUN_810003a4 e
-  vizinhas); acelerômetro e giroscópio chegam pelo syscon (`SceSysconForDriver_40FF3898`, pacotes de movimento):
-  falta ler esse caminho para saber as unidades brutas antes de montar a fila a partir da amostra do host.
-  Lido (small4, 2ª rodada, timebox de 1 h sem fechar): o pacote de movimento do syscon (FUN_81000610 -> FUN_810027e4)
-  tem [0] = 2, [1] = tamanho, [4] -> registro +9, [5] (4 bits baixos = intervalo) -> +0xA, [6..7] = contador da
-  primeira amostra, [8..11] = um nibble de bandeiras por amostra (até 6) e os dados a partir de +0xC, cada grupo de
-  3 x u16 presente conforme o nibble. Na amostra: +0x18 = intervalo x contador, +0x1C = contador, +0x1E = bandeiras
-  (bit 0: +0x20/+0x22/+0x24; bit 2: +0x2C/+0x2E/+0x30; bit 3: o campo +0x32..; bit 1 do nibble: formato largo, com
-  +0x26..+0x2A e +0x38/+0x3A). O driver_us lê o grupo do bit 0 pelo FUN_8100a52c (escalado pelo tempo, provável
-  giroscópio) e o do bit 2 pelo FUN_8100a478 (provável acelerômetro), os dois sem sinal e corrigidos pela calibração
-  de fábrica (`DAT_81015214`, `DAT_810152ac`). Montar a fila a partir da amostra do host exige inverter essa
-  calibração (ler de onde ela vem: a calibração gravada do aparelho) e confirmar qual grupo é qual: [G];
-  (2) o magnetômetro de um controle no PC (o SDL não
-  expõe um).
+  `docs/notes/online-features.md`; a 1ª parte (grupo e PDP) e a 2ª (PTP) estão em "Corrigido, falta o usuário
+  testar"): o Matching sobre o PDP, o modo ad hoc do próprio Vita (`ADHOC_CONN` do diálogo, `sceNetCtlAdhoc*`, sockets
+  P2P do SceNetPs), reenvio de dados PTP perdidos (hoje só o SYN é reenviado: um quadro de dados perdido na rede local
+  trava a conexão), o cabeçalho PDP/PTP do PSP no ar (conferir numa captura, para falar com um PSP/Vita de verdade), o
+  canal WLAN do ScePspemu; só depois servidores de ad hoc da comunidade.
 - [ ] [P3][G] Processador de mídia Venezia (núcleos MeP + IVC2) para código MeP que não é do firmware (plugin
   VVNZRunner e o homebrew sobre ele; `docs/notes/hardware-coverage.md`): o `vnzimg.skprx` sai do `self2elf` em claro,
   sem chave. Primeira entrega: interpretador do núcleo MeP-c5 numa thread de guest com programa sintético no teste
@@ -3048,10 +2790,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   podem ser copiadas é questão jurídica); (2) pedir aos detentores uma licença compatível. Com um deles decidido:
   decodificador (LSP → LPC, excitação adaptativa + MPE, filtro de síntese, pós-filtro se o Vita aplicar) testado com
   quadros sintéticos de saída calculável, depois o codificador (análise LPC, busca MPE) com ida e volta.
-- [ ] [P3][G] Cartão de memória e eMMC como dispositivos de bloco, o que falta (`docs/notes/hardware-coverage.md`; a
-  primeira entrega está em "Corrigido, falta o usuário testar"): os dispositivos do `sdstor` por cima do eMMC com
-  imagem (tabela de partições, caminhos `sdstor0:int-lp-...`), a imagem do cartão de memória no `SceMsif`, e a lista
-  dos chamadores reais que o log mostrar.
+  Feito (01/12/2026, codecs2): cada codec pedido pelo jogo aparece pelo nome no log e no F8 (`context.txt` `codec:`,
+  seção "Codecs" do `report.txt`, os que faltam primeiro; `Media/CodecUsage.cs`). Caminhos para os que faltam: o
+  codificador G.729 pode vir do bcg729 (GPLv3, compatível; ~4 mil linhas do codificador em ponto fixo, sem VAD/DTX
+  na primeira entrega), testado em ida e volta pelo decodificador do FFmpeg; o JPEG dividido passa um bloco de
+  controle de 0x60 bytes ao SceAvcodec, que o manda ao Venezia (RPC 0x1C2, ksceJpegCreateSplitDecoder 0x361238E2
+  grava o índice do decodificador em +0x5C e guarda +0x58); o formato do bloco sai do estudo do `libscejpegarm`.
 - [ ] [P3][G] Porta USB de dispositivo conectada a um host emulado (Content Manager com PC/PS3, armazenamento USB;
   `docs/notes/hardware-coverage.md`): primeira entrega: evento "cabo conectado", `SceUdcd` em `0x20`, a espera de
   estado retorna e um host roteirizado completa um pedido de controle.
@@ -3213,7 +2957,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   esperados. Primeiro caso: Música → Artistas mostra erro (log do usuário 18:55, `AVCH ... SQL Failed: DROP TRIGGER`,
   `IO: unmapped path ''`). Entregar checklist por app em `docs/notes/system-apps.md` e roteiros (.ps1/.sh) para rodar de
   novo como teste de regressão (branch fix/system-apps-4)
-  Estado (05/11/2026, fix/user-bugs-6): runner `build/sysapps-sweep.ps1/.sh` + `tests/nav/sysapps/{settings,music}.nav`;
+  Estado (05/11/2026, fix/user-bugs-6): `sysapps/{settings,music}.nav`;
   checklist em docs/notes/system-apps.md. Validados: configuração inicial, Configurações (todas as páginas menos
   Sistema/Formatar/Economia de energia e a segunda abertura: o roteiro precisa de ajuste), Música
   (Artistas/Álbuns/Conectar; o `SQL Failed: DROP TRIGGER` sai em todo início antes de qualquer banco ser aberto e não
@@ -3224,7 +2968,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   + câmera, Email, Calendário, Gerenciador de conteúdo, near, PS3 Remote Play). Câmera: o 3.74 não tem `vs0:app/NPXS10007`
   (nem no Vita3K); a câmera é o modo do app Fotos (NPXS10004, `photocam_plugin.rco`); a webcam do PC funciona
   (`camera-test 0`: Integrated Camera 640x480). Texto cortado no boot direto: não testado nesta rodada
-  Rodada fix/system-apps-5 (05/11/2026): roteiros para todos os apps que faltavam (`tests/nav/sysapps/*.nav`, um
+  Rodada fix/system-apps-5 (05/11/2026): roteiros para todos os apps que faltavam (`sysapps/*.nav`, um
   gerador só) e checklist em docs/notes/system-apps.md; 0 crash. Corrigidos: Amigos (ac4507b, safe memory), miniatura
   preta no LiveArea (44180e7), fechar pelo LiveArea levava 10 s (03cbb63). Validados: Mensagens, Party, PS4 Link,
   Controle dos pais, Vídeos, Fotos (câmera com `--camera=0` mostra a webcam), Email, Gerenciador de conteúdo, PS3 Remote
@@ -3516,6 +3260,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   devolve o que fn(evento, argumento) devolve, ou 0x80100963 com a flag baixa. Os três agora estão no `ShellUtil`,
   com a mesma tabela. Prova: `ShellSvcEventTests` (chama pelos NIDs, seja qual for o módulo) falha sem a correção
   (o disparo de evento inválido dava 0x80100962) e passa com ela; `PafShellUtilTests`/`HleBatch10*` sem mudança.
+- [ ] [P3][M] Projeto próprio para o núcleo de compatibilidade: `src/VitaSharp.Core/Compat` (Allegrex, dispositivos do lado do núcleo, GE; ~18,5 mil linhas) sai do VitaSharp.Core para `src/VitaSharp.Compat` (nomes Compat, nunca PSP), na solução, referenciado pelo Core; o kernel reimplementado do núcleo (item P0 acima) fica nele ou ao lado. Objetivo: mudança dentro do Compat recompila só ele (assembly de referência inalterado não reconstrói o Core) e fronteira clara. Mover sem mudar comportamento; suíte inteira verde; Android (NativeAOT) e os três sistemas compilando; README (estrutura do projeto) atualizado.
 - [ ] [P3][G] Refatoração, o que ficou para depois (11/11/2026, decisão do usuário: Hle, Desktop e Android outro dia). Em
   branches locais, não juntadas: estilo do Hle (`refactor/style-hle-3`, pronto, falta a suíte); nomes do Desktop
   (`refactor/naming-7`, WIP: falta build, format-check e IL incluindo `-p:Lockstep=true`); nomes do Android
@@ -3928,8 +3673,841 @@ adiante.
   Vita de verdade, é o critério de "funciona". O VitaSharp serve de ambiente de teste (roda o módulo e mostra o que ele
   importa/faz no log e no F8).
 
+- [ ] [M] **Conversor de ISO/BIN+CUE de PS1 para EBOOT.PBP** (ideia do usuário, 01/12/2026). No Vita de verdade um
+  jogo de PS1 só roda como PSone Classic (`EBOOT.PBP` em `ux0:pspemu/PSP/GAME/<ID>`); uma imagem própria precisa ser
+  convertida antes (hoje com ferramentas externas como PSX2PSP ou pop-fe) e roda pelo Adrenaline. A ideia é fazer essa
+  conversão dentro do VitaSharp (ou como ferramenta à parte): ler `.iso`/`.bin`+`.cue`/`.chd`, montar o PBP público
+  (`PARAM.SFO`, ícones, `DATA.PSP`, `PSISOIMG0000` com o disco em blocos comprimidos; `PSTITLEIMG` para multidisco) e
+  instalar no lugar do console. Formato documentado (psdevwiki, código do pop-fe/PSX2PSP só como contrato). Só faz
+  sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
+
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) **Chamadas IPC das bibliotecas clientes SceIpmi como `HleCost.ServiceCall`**
+  (feat/ipmicost). No decompilado 3.74, export a export (o export chega a uma chamada `SceIpmi_*` ou a um pedido
+  síncrono do cliente): np_basic 41/41, np_manager 83/91 (+ OAuth), np_party 13/13, np_ranking 32/32, np_signaling
+  3/18, np_tus 67/67, np_sns_facebook 61/61, liblocation 19/33, libSceScreenShot 8/9, libScePhotoExport 7/10,
+  libSceMusicExport 2/2, libshellsvc (SceShellUtil 4/40, SceShellSvc 1/10) viraram `Cost = HleCost.ServiceCall` no
+  `[Hle]` (383 declarações); os que respondem localmente seguem como entrada no kernel. np_message: nenhum dos 11
+  exports chega ao IPC (o pedido roda na thread da própria biblioteca), nada a marcar. dbutil: 31/214 exports chegam ao
+  IPC, mas nenhum deles existe em HLE (o HLE só tem 9 exports locais); entra quando forem implementados. A descrição da
+  thread (F8, GAPTRACE) conta as chamadas de serviço à parte (`service calls n` no time-split). Testes:
+  `HleCostTests.ServiceClientLibraries` (um export IPC e um local por biblioteca; os 12 IPC falham sem a marcação),
+  `GuestThreadTimeSplitTests.ServiceCallsAreWaitsCountedApart`. O que testar: jogos com NP/troféus/localização/
+  captura de tela (boot e menus online) continuam abrindo como antes.
+
+- (01/12/2026, falta testar) [P3][M] **Projeto próprio para o tradutor de shaders** (refactor/gxmshaderproj). O
+  tradutor (`Gxp`, `ShaderGenerator`, `UsseTranslator`, `UsseDecoder`, `UsseControlFlow`, `ShaderOptions`, as receitas,
+  `ShaderCorpusTable`) saiu de `src/VitaSharp.Core/Gxm/Shader` para o projeto `src/VitaSharp.Gxm.Shader` (nas duas
+  .sln), com os mesmos namespaces; Core, renderizador, Desktop, Android e testes o referenciam, sem referência
+  circular. Foram junto os tipos puros que ele usa (`GxmFormats`, `GxmColorSurface`, `GxmTexcoordRemap`,
+  `GxmVertexAttribute`/`GxmVertexStream`, `GxmBlendInfo` com `FromWord`); ficaram no Core o que lê memória do guest
+  ou arquivos (`GxmBlendInfoReader.Read`, o tamanho do programa no `GxmProgramInfo`, `GxpScanner`, `ShaderRecipeStore`
+  sobre o `BlobPack`). As variáveis de ambiente do tradutor tiram o valor de `ShaderEnvVars` (o `EnvVars` continua
+  listando todas). Versão do gerador igual (`ShaderGeneratorVersionTests`). Testar: nada visível; build e jogos iguais.
+- (01/12/2026, falta testar) [P2][G] **F8: "Transfers into surfaces"** (feat/f8transfers). O report.txt lista os
+  sceGxmTransferCopy/Fill/Downscale que escrevem na memória de uma superfície de cor, profundidade ou stencil de uma
+  cena: origem, destino, WxH, formato, qual superfície e o tamanho da cena, vezes e quadros, e o que a cena seguinte
+  fez (FORCE_LOAD = lê o que o transfer escreveu; sem FORCE_LOAD = descarta; cor = desenhada por cima). Vem das linhas
+  `surface-transfer:` do context.txt, então vale também sem GPU dump; o log diz cada linha nova uma vez
+  (`[gxm] transfer into a scene surface`). Tabelas fixas, sem alocação por quadro (`Gpu/SurfaceTransfers.cs`).
+  **O que testar:** F8 no Assassin's Creed III Liberation em gameplay: o report.txt deve ter a seção "Transfers into
+  surfaces" com a cópia 704x576 sobre a profundidade e "FORCE_LOAD (reads it)". Testes:
+  `GxmFlowTests.TransferIntoADepthSurfaceIsListedWithTheNextScenesLoad`, `SurfaceTransferBookkeepingDoesNotAllocate`.
+- (01/12/2026, falta testar) [P3][G] **Escalonador: quem muda de prioridade vai para o fim da fila** (test/sched4;
+  parte do item "Contratos do escalonador e do ritmo da CPU"). Pelo threadmgr do FW 3.74
+  (`fw374\decomp\os0__kd__threadmgr.skprx.c`, 0x81002b80, a mudança de prioridade/afinidade): uma thread **pronta**
+  sai da fila (0x81001964) e volta no **fim** da nova prioridade (0x810015a4), também quando a prioridade é a mesma; uma
+  thread **rodando** (inclusive a que muda a própria) não volta para a fila: fica no núcleo e só pede troca se uma pronta
+  tem agora prioridade estritamente maior (0x8100b930), então mudar para a mesma prioridade não é um "yield"; uma thread
+  rodando em outro núcleo recebe a mudança por pedido àquele núcleo (0x8100a2c8). O `Scheduler` mantinha o lugar da
+  thread na fila. Agora `Scheduler.PriorityChanged` a põe no fim; A/B `VITASHARP_SCHED_PRIORITY_TAIL=0` (lugar mantido).
+  F8: a linha da thread na fila mostra `line=N` (posição na fila de prontos, 1 = a próxima a ganhar um núcleo). Testes:
+  `SchedulerContractTests.AReadyThreadWhosePriorityChangesJoinsTheTailOfItsNewPriority`,
+  `AReadyThreadChangedToItsOwnPriorityGoesBehindItsEquals` (falham sem a correção) e
+  `ARunnerSettingItsOwnPriorityAgainKeepsItsCore` (contrato). **O que testar:** fps e áudio em gameplay (FIFA 13 na
+  arena, Dead Space, Uncharted) iguais ou melhores; se algum jogo travar ou engasgar onde não engasgava, repetir com
+  `VITASHARP_SCHED_PRIORITY_TAIL=0` e mandar o F8 das duas execuções.
+- (01/12/2026, falta testar) [P3][G] **Escalonador: núcleos com identidade e afinidade das threads** (test/sched3;
+  parte do item "Contratos do escalonador e do ritmo da CPU", pendência (1)). Pelo threadmgr do FW 3.74
+  (`fw374\decomp\os0__kd__threadmgr.skprx.c`): as threads de aplicação (prioridade interna 0x80-0xFB) ficam numa fila
+  de prontos global (0x810015a4 fim, 0x8100178c frente); o núcleo que escolhe a próxima (0x8100a720) pega a primeira da
+  maior prioridade cuja máscara tem aquele núcleo, e manda o SGI ao núcleo da máscara com a menor prioridade quando a
+  thread pulada a supera; uma thread que fica pronta é colocada antes num núcleo (0x81001a28): máscara da thread (0 =
+  padrão do processo, todos os núcleos da aplicação), entre esses o que roda a menor prioridade abaixo da dela (livre
+  conta como a menor), no empate o último núcleo em que ela rodou, senão rodízio; só esse núcleo é preemptado
+  (0x81001b3c, SGI 0x8100a1d4). O VitaSharp tratava os 3 núcleos como um pool: uma thread presa a um núcleo ocupado
+  rodava em outro, e uma prioridade maior fazia ceder qualquer thread que passasse pela checagem (não só a do núcleo
+  escolhido). Agora o `Scheduler` tem um dono por núcleo, `GuestThread.CoreIndex`/`LastCore`, a máscara
+  (`SCE_KERNEL_CPU_MASK_USER_0..2` ou a forma do kernel) escolhe os núcleos, só o núcleo onde o firmware põe a thread
+  é interrompido, e `sceKernelChangeThreadCpuAffinityMask` tira na hora uma thread de um núcleo que saiu da máscara.
+  A/B: `VITASHARP_SCHED_AFFINITY=0` ignora as máscaras. F8: a linha da thread mostra `cpu=N` (núcleo em que roda) ou
+  `last-cpu=N` (onde rodou por último). Testes: `SchedulerContractTests.APinnedThreadWaitsForItsCoreWhileAnotherIsFree`,
+  `AHigherPriorityThreadPreemptsOnlyARunnerInsideItsMask`, `AThreadMadeReadyPreemptsTheCoreItLastRanOnAmongEqualRunners`,
+  `ARunnerWhoseMaskLeavesItsCoreGivesItAwayAtOnce`, `AnAffinityMaskAllowsItsCores`,
+  `AWokenHigherPriorityThreadPreemptsOnlyTheLowestPriorityRunner` (falham sem a correção). **O que testar:** fps e
+  áudio em gameplay (FIFA 13 na arena, Dead Space, Uncharted) iguais ou melhores; jogos que prendem threads a núcleos
+  (máscara 0x10000/0x20000/0x40000 na linha `Created thread` do log) sem travar; se algum jogo travar ou engasgar onde
+  não engasgava, repetir com `VITASHARP_SCHED_AFFINITY=0` e mandar o F8 das duas execuções.
+- (01/12/2026, falta testar) [P3][G] **Escalonador: sem fatia de tempo entre prioridades iguais, preempção na hora**
+  (test/sched2; parte do item "Contratos do escalonador e do ritmo da CPU"). Pelo threadmgr do FW 3.74
+  (`fw374\decomp\os0__kd__threadmgr.skprx.c`): a escolha da próxima thread (0x8100a720) mantém a que roda se a melhor
+  pronta tem prioridade igual ou menor; tornar uma thread pronta (0x810016e4, handler do SGI 0x81009bdc) só pede troca
+  se ela é de prioridade maior que a que roda; nada num timer pede troca (a checagem na saída de interrupção,
+  0xBB56D42F, só olha esse pedido). Ou seja: entre iguais é FIFO sem quantum, e a preempção por uma prioridade maior é
+  imediata (SGI ao núcleo, 0x81009b1c). O VitaSharp dava a vez a uma igual a cada checagem (~0,25 ms de guest) com os 3
+  núcleos ocupados, e só via a de prioridade maior na checagem seguinte: corrigido. Uma prioridade maior entrando na
+  fila (acordada, criada, ou por sceKernelChangeThreadPriority, inclusive a thread que baixa a própria) interrompe na
+  hora a thread de menor prioridade em execução (sai do código do guest no próximo bloco). O núcleo do compat (o MIPS,
+  um núcleo à parte que aqui empresta um núcleo ARM) continua cedendo a iguais entre fatias. A/B:
+  `VITASHARP_SCHED_EQUAL_SLICE=1` volta a vez entre iguais. F8: a linha da thread mostra `preempted=N`. Testes:
+  `SchedulerContractTests.ARunningThreadYieldsOnlyToAHigherPriority`, `ARunningThreadKeepsItsCoreAgainstItsEquals`,
+  `AHigherPriorityInLineInterruptsTheLowestPriorityRunnerAtOnce`, `AChangedPriorityPreemptsTheRunnerItPassesAtOnce`
+  (falham sem a correção), `TheCompatCoreYieldingToItsEqualsGoesBehindThem`. Efeito esperado: menos trocas de
+  núcleo (menos troca de contexto do host) quando há mais threads iguais prontas que núcleos; uma thread de prioridade
+  maior acordada roda até ~0,25 ms de guest antes. **O que testar:** fps e áudio em gameplay (FIFA 13 na arena,
+  Dead Space, Uncharted) iguais ou melhores; se algum jogo travar ou engasgar onde não engasgava, repetir com
+  `VITASHARP_SCHED_EQUAL_SLICE=1` e mandar F8 das duas execuções.
+- (01/12/2026, falta testar) [P3][G] **Contratos do escalonador: preempção ao acordar e mínimo do
+  sceKernelDelayThread** (test/sched1; parte do item "Contratos do escalonador e do ritmo da CPU"). Pelo threadmgr do
+  FW 3.74 (`fw374\decomp\os0__kd__threadmgr.skprx.c`, a espera comum a todos os exports sceKernelDelayThread*): um
+  atraso de 1 a 199 us espera 200 us, e os exports *200 sobem o pedido abaixo de 201 us para 201 us. O HLE usava o
+  pedido como veio (DelayThread(1) dormia 30 us de guest, a latência de reescalonamento) e 200 us no *200: corrigido
+  (`ThreadMgr.ArmedDelayUs`). `SchedulerContractTests.ADelayWaitsAtLeastThreadmgrsMinimum` (9 casos, relógio de guest
+  parado, 6 falham sem a correção) e `AWokenHigherPriorityThreadEndsUpPreemptingTheLowestPriorityRunner` (uma thread
+  de prioridade maior acordada com os 3 núcleos ocupados toma um núcleo, e no fim quem fica sem núcleo é a de menor
+  prioridade, como o threadmgr preempta a thread de menor prioridade em execução). F8: a linha de cada thread diz
+  `core=held` ou `core=in-line` (no núcleo ou na fila por um). O que testar: jogos com laços de
+  sceKernelDelayThread curtos (menos de 200 us) no ritmo de antes ou mais perto do Vita; uma captura F8 mostra
+  `core=` nas threads.
+- (01/12/2026, falta testar) [P1][G] **Opção "Kernel do PSP": decifração dos módulos do kernel do PSP com a chave do
+  usuário** (feat/pspkernel2). Os módulos `~PSP` do pcff (tag 0x4C94A1F0) são decifrados como o memlmd faz com o
+  KIRK (`Compat/Psp/PspModuleDecrypter.cs`), com a chave de tag de `keys/pspemu.txt` e as chaves KIRK de
+  `keys/kirk.txt` (kirk1 e a kirk7 da seed da tag, achada pelo SHA-1 do cabeçalho); o InitEx decifra o
+  `/kd/pspbtcnf.bin` e lê o modo de boot. F8 `compat_core.txt`: `psp kernel decrypt: /kd/pspbtcnf.bin ok (kirk7 seed
+  0xNN, 0xN bytes)` ou `failed: <motivo> (<por quê>)`, nunca bytes de chave. **O que testar:** com o `keys/pspemu.txt`
+  (e o `keys/kirk.txt`) do seu Vita na pasta de dados, abrir um jogo de PSP e gravar o F8: o `compat_core.txt` deve
+  dizer `psp kernel decrypt: /kd/pspbtcnf.bin ok` e `boot: open stage=btcnf ... tag=0x4C94A1F0 result=ok mode=...`.
+  Se disser `failed`, mandar a linha (o motivo diz o que falta). Testes: `PspModuleDecrypterTests`,
+  `PspKernelSourceTests`.
+- (01/12/2026, falta testar) [P0][G] **Metal Gear Solid HD Collection (MGS3): tela preta depois de pular a cutscene
+  com X** (fix/mgs3skip, `Mp4CallbackReadTests`). Captura F8: a main presa dentro de um callback do jogo (um laço de
+  sceKernelDelayThread(33 ms) + lwmutex), sem quadros novos. Causa: o sceMp4OpenFile copiava o filme pelas callbacks
+  de arquivo do jogo em leituras de 256 KB; o leitor do MGS3 serve de um anel de 512 KB que mantém cheio até 256 KB
+  depois da última posição lida e só reabastece se ainda houver bytes à frente dela: a 2.ª leitura saía do que estava no
+  anel e a 3.ª não achava nada (laço infinito). Como o console faz (libscemp4 3.74, descompilado só para estudo): a
+  thread de leitura chama readOffset em blocos sequenciais de no máximo 0x10000 bytes. Agora a cópia lê em blocos de
+  64 KB (e apaga o temporário de um filme que não abre). F8: a thread dentro de uma chamada ao guest diz qual função
+  HLE chamou qual endereço (`guest-calls=[sceMp4OpenFile (lr ...) -> 0x...]`), também no motivo de "sem save state".
+  Testar: MGS3, começar o jogo e apertar X para pular a cutscene: o jogo segue em vez de ficar com a tela preta.
+
+- (01/12/2026, falta testar) [P3][M] **A linha `hang cause:` cobre também laço sem chamada ao kernel, espera que
+  ninguém sinaliza e a GPU esperando sync** (feat/hangcause2; item "O log e a captura F8 dizem a causa de uma trava de
+  cara" de Diagnóstico). Com threads rodando, o veredito `no guest wait holds it` agora (1) diz `L in a loop of guest
+  code with no kernel call for over 1000 ms` quando uma thread roda código do guest sem nenhuma chamada HLE há mais
+  de 1 s, com `, no HLE call for <lacuna>` (ms de host, sono de ritmo, ciclos de guest) na entrada dela, e (2) traz uma
+  linha por thread que espera sem prazo um objeto que nenhuma thread sinalizou (`'x' waits with no timeout for
+  eventflag f ..., never signalled by a thread [last op: ...]`) — antes só a thread que rodava aparecia. A linha da GPU
+  (`host: the GPU worker is executing ...`) diz o que o worker espera dentro do comando e há quanto tempo (`waiting N
+  ms for sync object 0x.. to leave the display (sceGxmBeginScene's fragment sync object: displays released R, the
+  scene needs T)` ou o scene gate), quantas esperas de sync esgotaram os 250 ms e a última, e quantas threads esperam o
+  progresso da GPU (sceGxmFinish, flip); o comando citado é aquele em que o worker está preso também durante o
+  callback e o scene gate (antes a linha dizia `executing nothing` justamente nessa espera). Como o console faz: no Vita a GPU segura a cena no fragment sync object até o
+  display soltar o buffer, e as esperas do guest são os objetos do SceThreadmgr (estado WAITING com tipo e id do
+  objeto); o VitaSharp já registrava isso no `WaitGraph`/`SyncHistory`, faltava o lado da GPU e o laço sem chamada.
+  Testes: `HangCauseTests` (deadlock, impasse e espera com prazo já existiam;
+  `AWaitNoThreadEverSignalsIsNamedWhileAnotherThreadRuns`, `AThreadLoopingWithoutAKernelCallIsNamed`,
+  `TheGpuWorkerWaitingForASyncObjectIsNamed`). O que testar: o diagnóstico só conta como confirmado numa trava real
+  de jogo — num jogo que trava (PC: `[watchdog] STALL` no last.log; F8: `threads_*.txt`, context.txt `hang:` e a
+  seção "Hang cause" do report.txt), conferir se a linha `hang cause:` aponta o tipo certo (laço sem chamada, espera
+  nunca sinalizada, ou a GPU esperando o sync object) e se bate com o que se vê.
+- (01/12/2026, falta testar) [P1][M] Assassin's Creed III Liberation (PCSE00053) em 2x: textura da parede piscando e
+  imagem embaçada (relatos de 23/11 e 01/12/2026). Corrigido o pisca (fix/ac3l2x2): no dump da captura F8 de 01/12 o
+  jogo faz, todo quadro, `sceGxmTransferCopy` de uma imagem 704x576 (um alvo que ele renderiza uma vez no load) por
+  cima da memória da profundidade 0x61100000; depois vêm o pré-passe de oclusão (sem FORCE_LOAD nem FORCE_STORE) e o
+  G-buffer, que carrega a superfície (FORCE_LOAD) e desenha LESS_EQUAL. No Vita a profundidade de uma cena sem store
+  fica no tile buffer, então o G-buffer carrega o que o transfer escreveu; o VitaSharp guardava uma imagem por
+  superfície e carregava a do pré-passe, cujos oclusores ficam no mesmo plano da parede (1-2 LSB de D24 de
+  diferença): faixa pontilhada/escura que trocava de lado a cada quadro. Era o mesmo a 1x; a 2x só aparecia mais. Esse
+  transfer era o dado que faltava às análises anteriores (ac3blur/ac3depth/ac3w/ac3l2: a carga estrita sem ele lia
+  memória nunca escrita, daí o "3D preto"). Correção genérica (`VulkanRenderer.DepthMemory.cs`): um transfer na
+  memória de uma superfície de profundidade faz a próxima cena com FORCE_LOAD carregar a memória do guest (S8D24/D16,
+  linear ou tiled, na escala interna por nearest; memória uniforme vira clear); uma cena com store antes descarta;
+  texturas de profundidade leem a memória até lá; A/B `VITASHARP_DEPTH_MEMORY_LOAD=0`. F8: o log diz `transfer writes
+  depth surface ...` e `... force-loaded from guest memory a transfer wrote ...`, e a linha PERF gpu conta as cargas.
+  Testes: `RendererDepthMemoryTests` (transfer + pré-passe sem store + carga, linear/tiled, 1x/2x, tile-based ou não;
+  memória não uniforme; vizinho: store depois do transfer). Medido no `rerun` da captura a 2x (o jogo rodando a cena
+  do relato a partir do save state): com a correção desligada 22 [flash] em 300 quadros; ligada 0 em 318 e 0 em 270.
+  Imagem embaçada: a cena 3D do jogo é 704x384 ampliada para 960x544 também no aparelho (vídeo de captura direta do
+  Vita, YouTube qwGa8WQxNW4 2:50-3:20, também macio); a 2x todas as passadas saem a 2x e o quadro 2x é mais nítido que
+  o nativo (nenhuma passada na escala 1x). O que borrava a parede além disso era a faixa do empate de profundidade
+  (listras e mancha escura), que sumiu. Dumps antigos (23/11 e 01/12) não trazem a memória copiada: no replay deles,
+  use `--env=VITASHARP_DEPTH_MEMORY_LOAD=0`. O que testar: AC III Liberation em 2x, missão "Pegue a galinha!" (Nova
+  Orleans), andar e girar a câmera junto às paredes de tijolo com venezianas verdes: a parede fica inteira, sem piscar
+  nem faixa escura/listrada; comparar a nitidez com o modo nativo (2x deve ficar mais nítido).
+- (01/12/2026, falta testar) [P1][G] **Achar erros sem jogar, frente 1: `shaders.tsv` na captura F8** (feat/nogame1).
+  O F8 grava `shaders.tsv`: cada programa GXP distinto que a sessão registrou (`GxmProgramInfo.DistinctPrograms`, por
+  conteúdo), traduzido de novo com dicas neutras e com o GLSL conferido pelo shaderc, no formato da tabela do
+  `shadercorpus` (título = title ID, hash, estágio, veredito, avisos; só hashes e vereditos, nunca o programa). O
+  `session.txt` ganha a linha `shaders:` (contagem por veredito, SPIR-V conferido, ms) e o `report.txt` a seção
+  "Shaders" (contagem e os programas que não são `ok`, do pior ao melhor, até 20 por veredito). O compilador da
+  conferência (`ShaderCompiler.ForChecks`) não entra nos contadores do PERF nem no monitor de espera de entrada.
+  Testes: `ShaderCaptureTableTests`. O que testar: num jogo, F8 ("Gravar tudo") por alguns segundos; na pasta da
+  captura conferir `shaders.tsv`, a linha `shaders:` do `session.txt` e a seção "Shaders" do `report.txt`; depois
+  `VitaSharp.Desktop --data=<pasta> shadercorpus` e `VitaSharp.Desktop shadercorpus compare <tabela do acervo>
+  <captura>/shaders.tsv` (lista o que piorou; os programas do acervo que a sessão não usou contam como "gone").
+
+- (01/12/2026, falta testar) [P2][G] Avaliar o .NET 11 para desempenho, parte desktop (pedido do usuário, 09/11/2026). Fechado: **o desktop fica no .NET 10** (padrão, CI e pacote); o .NET 11 empata, sem ganho que pague a troca. 21/11/2026 (perf/net11, sobre release/20261117): `-p:VitaSharpDotnet=net11.0` troca o TFM de todos os projetos (o padrão continua net10.0); SDK 11.0.100 GA fora do repo (`%LOCALAPPDATA%\VitaSharpTools\dotnet11`, o exe net11 roda com `DOTNET_ROOT` apontando para ele). Desktop compila nos dois com 0 avisos. Medida no mesmo commit, sem janela, pinado em 0xF0, ABBA, cada execução esperando CPU <= 40% (segunda série; a primeira, com a máquina carregada, deu o mesmo empate com mais ruído): replay-gpu de 146 quadros (PCSE00053, CPU do processo) net10 9,1/7,3/7,3 s x net11 8,5/7,3/8,0 s; Uncharted boot 2400 quadros 15,2/15,4 x 15,7/15,4 ms de CPU por quadro; Killzone boot 2400 quadros 11,8/10,7 x 9,9/11,6 ms; alocação por quadro (KZ ~260 KB, UC ~400 KB), contagem de GCs e pausa iguais; pico de memória do processo igual (+-3%: KZ ~920 MB, UC ~1000 MB, replay ~700 MB). Microbenchmarks (BenchmarkDotNet em processo, `--inProcess`, CPUs 4-7, ordem 11 10 10 11, melhor das duas de cada; o 0.15.2 não reconhece o .NET 11 fora do processo e o ClrMD do DisassemblyDiagnoser falha nele, então as medianas saem do log): CpuDispatch RunLoop il 86 x 87 µs, interp 230 x 222 µs, native 27,5 x 26,3 µs; CpuHleCharge 7,7 x 7,5 µs; Decode 151 x 164 ns; CompileIl 2,36 x 2,65 ms; CompileNativeX64 11,1 x 11,6 µs; LwMutex lock/unlock 98 x 120 ns, try-lock 75 x 93 ns; Mutex 88,6 x 88,6 ns; Sema 60,7 x 58,7 ns (net11 x net10; a variação entre execuções iguais chegou a 1,7x com a máquina dividida). Para medir o .NET 11 fora do processo, o BenchmarkDotNet precisa subir para uma versão que conheça o net11.0. Conclusão: as melhorias do JIT 11 (devirtualização de métodos genéricos virtuais, mais eliminação de bounds check, escape analysis de enumeradores, Monitor mais rápido) não aparecem no custo por quadro do emulador, que é dominado pelo código ARM gerado e pelo renderer. 01/12/2026: `perf/net11` existe e o commit do `-p:VitaSharpDotnet=net11.0` já está na release/20261129 (Directory.Build.props, docs/development.md); `dotnet build VitaSharp.sln -c Release -m:2 -p:UseSharedCompilation=false -p:VitaSharpDotnet=net11.0` com o SDK 11.0.100 de `%LOCALAPPDATA%\VitaSharpTools\dotnet11` compila a sln inteira em net11.0 com 0 avisos e 0 erros (3 min 36 s). Reavaliar quando: (1) o .NET 11 tiver servicing (11.0.x depois do GA) e o BenchmarkDotNet novo que reconheça o net11.0 fora do processo e com o DisassemblyDiagnoser funcionando (hoje só `--inProcess`, medianas do log); (2) o JIT do guest ou o renderer virarem o custo dominante de um jogo em gameplay; (3) o NativeAOT/CoreCLR do Android decidirem a troca (item da seção Android), pois TFM e CI mudam juntos. Sem mudar código do emulador. O que testar: nada, a menos que queira repetir: `DOTNET_ROOT=%LOCALAPPDATA%\VitaSharpTools\dotnet11` e `dotnet build VitaSharp.sln -c Release -p:VitaSharpDotnet=net11.0`.
+
+- (01/12/2026, falta testar) [P2][G] **SceCoredumpForDriver NID_A7D214A7 / NID_D064F6DC / NID_EF20949F: suspensão do
+  processo durante o dump e as notas da Sony no .psp2dmp** (feat/coredump, `CoredumpKernelTests`). Como o SceCoredump
+  3.74 faz (os0:bootimage, descompilado, só estudo): o caminho de crash suspende o processo
+  (ksceKernelSuspendProcess(pid, 0x11)) antes de pôr o pedido na fila e o retoma depois de gravar; cada nota é montada
+  pelo 0x81011774 (namesz 0x10, descsz = tamanho - 0x1C, tipo, nome em 16 bytes, versão no início do descritor). Agora
+  o pedido válido suspende o processo (se já estava suspenso, fica) e o .psp2dmp tem, na ordem do módulo, SYSTEM_INFO
+  0x1001 v4 (registro de 0x5C: versão 0x03740011, tipo de unidade), PROCESS_INFO 0x1002 v1 (0x58 + nome + 0x10 + 8),
+  THREAD_INFO 0x1003 v0x12 (contagem + 200 bytes por thread), THREAD_REG_INFO 0x1004 v0x11 (0x178 por thread: r0-r15,
+  cpsr, fpscr, d0-d31), MODULE_INFO 0x1005 v1 (0x50 + 0x14 por segmento + 0x10), LIBRARY_INFO 0x1006 v6 (0x24 + NIDs e
+  endereços), MEM_BLK_INFO 0x1007 v1 (0x48 por bloco), FILE_INFO 0x1009 v5 (0x48 + caminhos por arquivo aberto) e
+  KERNEL_INFO 0x3000 v8, além da nota de texto VITASHARP; o NID_EF20949F guarda o registro de 200 bytes da thread que
+  caiu num anel de 0xC0 vagas, e o THREAD_INFO usa esse registro (antes recusava com 0x80020008). O arquivo é legível
+  sem o jogo (`VshBridge.ReadCoreNotes`). O que testar: com `VITASHARP_COREDUMP_DIR` apontando para uma pasta, um
+  jogo que cai gera o psp2core-*.psp2dmp com as notas, e o jogo volta a rodar depois do dump quando não caiu.
+- (01/12/2026, falta testar) [P2][G] **SceAppMgrForDriver NID_1574E1A4: montagem PFS por id (900 aplicativo, 901 save)**
+  (feat/kernsw): como o SceAppMgr 3.74 (0x810232ec): caminho normalizado (0x81015a44, ".." recusado; o mesmo caminho
+  já montado 0x80800003), ponto "PD" + 10 hex do número aleatório do processador seguro + "d", kscePfsMount com o
+  authority ID 0x2F00000000000001 (900 modo 10 sem chave; 901 com a chave do sce_sys/sealedkey em modo 9 e, conforme
+  o keystone, de novo em modo 7), saída "<ponto>0:", leitura do sce_sys/keystone pela overlay, passcode fora de
+  host0:/ux0:data, aprovação para 0x2800000000000001 e 0x2800000000007001; falha desmonta e limpa a saída. Testes:
+  `AppMgrKernelTests.TheMountByIdMountsThroughPfsAndTheSealedKey` e `TheMountByIdNormalizesItsPath`. O que testar:
+  nada visível hoje (num Vita retail o pfsmgr recusa o modo 10 e o processador seguro não é emulado); conferir que
+  o shell e os apps do sistema abrem como antes.
+- (01/12/2026, falta testar) [P3][G] **Wi-Fi ad hoc entre instâncias do emulador, 2ª parte: PTP** (feat/adhoc2). No
+  FW 3.74 o `pspnet_adhoc` leva o PTP (fluxo com conexão) no mesmo socket de enlace de EtherType 0x88C8 do PDP; antes,
+  um connect nunca achava o outro lado (só tempo esgotado) e send/recv davam NOT_CONNECTED. Agora, sobre o meio ad hoc
+  (`Host/AdhocNetwork.cs`): o connect manda SYN à porta do par e o reenvia a cada rexmt_int até o tempo limite (o outro
+  lado pode começar a escutar depois), o listen guarda os pedidos até o backlog, o accept cria o socket conectado
+  (endereço e porta do par) e responde; os dados são um fluxo em ordem com janela do tamanho do buffer do par (o send
+  manda o que cabe e diz quanto em *len; sem espaço, WOULD_BLOCK ou espera), cada quadro é confirmado na chegada (o
+  flush espera isso) e cada leitura libera janela; o close manda FIN com o fim do fluxo (o par lê o que falta e depois
+  recebe DISCONNECTED). O sceNetAdhocPollSocket passou a dizer os eventos de verdade (SEND, RECV, CONNECT, ACCEPT,
+  FLUSH, DISCONNECT, ALERT) e espera um deles; o alerta de socket vale também para PTP; GetPtpStat mostra o que está em
+  trânsito. F8: linha `adhoc:` do `context.txt` (meio desligado ou porta UDP, multicast, estações por endereço,
+  estações ouvidas e no grupo, nome do grupo, quadros enviados/entregues; biblioteca e controle iniciados; sockets PDP
+  e PTP por estado e quadros de cada tipo; sem IP nem apelido). Testes: `AdhocLanTests` (duas instâncias no mesmo
+  processo por loopback: connect antes do listen, accept, fluxo nos dois sentidos com janela de 8 bytes, flush, poll,
+  estatística, linha do F8, close -> DISCONNECTED; sem meio, ninguém responde), falham sem a mudança. O que testar:
+  dois VitaSharp com "Ad hoc pela rede local" (ou dois no mesmo PC com `--adhoc-peer=127.0.0.1:<porta>`), um jogo com
+  multijogador ad hoc que conecta por PTP: um cria a sala, o outro entra, a partida começa e segue sem travar; F8 nos
+  dois mostra `adhoc: on` com 1 estação no grupo e os sockets PTP conectados.
+- (01/12/2026, falta testar) [P3][G] **Chip syscon: RTC e alarme no próprio chip, e o estado do chip no F8**
+  (feat/syscon, `KernelSysconChipTests`). Como o FW 3.74 faz (rtc.skprx e syscon.skprx decompilados, só estudo): o
+  SceRtc lê o contador do chip pelo comando 0x11 (meio segundo por unidade: a leitura vezes 500000 us), zera-o pelo
+  0x81 {0} ao acertar o relógio principal e grava o alarme pelo 0x82 {tempo, flag} (só o tempo antes do syscon
+  0x90907; {-1, 0} limpa), lido de volta pelo 0x12. Antes o chip guardava o 0x81/0x82 como registro e respondia 0 ao
+  0x11 e ao 0x12; agora o contador corre no tempo do guest, o alarme volta com a flag e ambos entram no save state.
+  O F8 (context.txt) ganhou a linha `syscon:` com a versão do baryon, status, bateria, contador RTC, alarme e os
+  comandos atendidos pelo modelo e pelo padrão (os que faltam modelar). Testar: numa captura F8 do Sistema, a linha
+  `syscon:` aparece no context.txt com comandos em "modeled" (0x11, 0x90, 0x800...) e a lista dos "default";
+  acertar data e hora no Sistema e conferir que o relógio segue certo depois de suspender e voltar.
+
+- (01/12/2026, falta testar) [P2][G] **Data aborts com custo zero também com o handler registrado** (o kubridge liga
+  os guards em todo jogo com "Ativar Plugins do Kernel"): no lugar dos guards, falha do host em página protegida + tabela
+  host-pc → instrução do guest (Dolphin: backpatch; dynarmic: fastmem com fallback; FEX/Box64: tabela de RIP por instrução).
+  Feito P1 (excp1, feat/excp1): Windows x64 — páginas não mapeadas inacessíveis no host (privadas decommitadas;
+  compartilhadas PAGE_NOACCESS na view, também ao liberar), saída de data abort fora de linha por instrução e VEH na frente do
+  lazy-commit (`HostFaultAborts`); o caminho principal não tem instrução a mais. Custo com handler no
+  `CpuDataAbortGuardBenchmarks`: nativo 11,97 -> 11,87 us (0%; com guards 11,38 -> 15,48 us). `VITASHARP_DATA_ABORT_FAULTS=0`
+  volta aos guards. Testes: `NativeJitTests.DataAbortMatrix` (23 formas com guards e com falha do host, página
+  compartilhada liberada nos dois modos, leitura perdida do host).
+  Feito P3/P2 (excp1): Android/Linux ARM64 e Linux x64 com página de host de 4 KB — páginas não mapeadas PROT_NONE, handler
+  SIGSEGV em código de máquina (rt_sigaction, encadeado ao do runtime; `HostFaultSignals`), saídas fora de linha no emitter
+  ARM64. Ligado só com `VITASHARP_DATA_ABORT_FAULTS=1` até confirmar no aparelho; 16 KB (Apple, alguns Android) e macOS
+  ficam com guards. Testes no sandbox ARM64 (matriz + o próprio handler em frames montados) e o handler x64 por thunk.
+  Falta confirmar no aparelho: com `VITASHARP_DATA_ABORT_FAULTS=1` no env.txt, kubridge ligado, o jogo roda igual e o fps
+  volta ao de sem plugins (log: "host faults through a SIGSEGV handler"); depois, ligar por padrão.
+  Ligado por padrão no ARM64 com páginas de 4 KB (perf/dsperf1, 27/11; `VITASHARP_DATA_ABORT_FAULTS=0` volta aos guards):
+  a pthread do mixer do Dead Space gasta 66-91% da CPU em código gerado, a 7,0-9,0 ns por ciclo do guest com guards
+  (seis execuções no celular, ColdGuards incluído) e 5,1 ns com falha do host (uma execução, o jogo rodou igual). A linha
+  `data aborts:` do log e do context.txt do F8 diz o modo. Falta no aparelho: A/B 3x alternado `=0` x padrão no Dead
+  Space (código gerado da pthread do mixer em ms/quadro, saídas de áudio/s, underruns) e no Killzone (fps em gameplay,
+  sem plugins: não pode mudar); build Mono do Android também (o encadeamento ao handler do Mono não foi visto no aparelho).
+  Feito (dabortfast, perf/dabortfast): ligado por padrão também no Linux x86-64 com páginas de 4 KB (o handler SIGSEGV
+  e as saídas fora de linha do emitter x64 já existiam atrás de `=1`). Confirmado num host Linux x86-64 (WSL): a matriz
+  de data aborts, a entrega ao SceExcpmgr e o registro de exceções (`CpuExceptionLedgerTests`, interp/IL/nativo) passam
+  pelo handler sem a variável; `HostFaultDefaultsTests` fixa a decisão por host. `VITASHARP_DATA_ABORT_FAULTS=0` volta
+  aos guards. O contador de entradas do handler (`HostFaultAborts.EnteredTotal`) agora soma também as do handler de
+  sinal (código de máquina, palavra no bloco de dados), e os testes da matriz/MXCSR provam no Linux que o abort veio pela
+  falha do host. Medida (`CpuDataAbortGuardBenchmarks`, WSL x86-64, --job short, núcleos 4-7, mediana): nativo sem
+  handler 10,89 us; com handler por falha do host 11,39 us; com guards (`=0`) 13,98 us (rodada ruidosa).
+  O que testar: no PC (Windows/Linux), um jogo com "Ativar Plugins do Kernel" ligado (kubridge) roda igual e com o
+  mesmo fps de sem plugins; a linha `data aborts:` do log/F8 diz "through host faults". No celular: o A/B acima.
+- (01/12/2026, falta testar) [P2][G] **Exceções da CPU chegando aos handlers do SceExcpmgr** (kubridge kuKernelRegisterExceptionHandler e outros plugins): estudo de 16/11/2026 (kplug, decompilado os0__kd__excpmgr.skprx.c): no firmware o vetor de abort entra na cadeia em modo abort (lr_abt = PC+8, spsr_abt = CPSR), registro {next, reservado, código em +8} (o vetor entra em head+8; as duas primeiras palavras têm de ser 0; a cadeia termina no handler padrão do firmware); o handler do kubridge é assembly de modo abort (SRS/push, MRC p15 DFAR/DFSR, RFE). Falta na CPU emulada: modos de exceção (CPS/SRS/RFE hoje NOP; sem SPSR nem registros banqueados abt/und/svc; MRS/MSR SPSR; subs/movs pc,lr; ldm ^; MRC DFAR/DFSR/IFAR/IFSR). Plano: P1 modos na CpuState nos dois backends (0 custo sem exceção, medir fps); P2 handler de falha do host convertendo acesso a página não mapeada em data abort do guest (só no JIT nativo; hoje a página é commitada e o guest lê zeros — mudar só quando houver handler registrado); P3 caminho do usuário do kubridge (registro + retorno por RFE). Testes sintéticos no formato do firmware em cada parte.
+  Feito (exc1, feat/exc1): P1 modos de exceção na CPU (`Cpu/ExceptionModes.cs`, `A32.Privileged.cs`): R13/R14 banqueados por modo (e R8-R12 do FIQ), SPSR por modo, CPS/SRS/RFE (ARM e Thumb-2, CPS de 16 bits), MRS/MSR do SPSR e do byte de controle, SUBS PC, LR / MOVS PC, LR e LDM ^ com PC como retorno de exceção, LDM/STM ^ dos registros de usuário, MRC/MCR p15 DFSR/DFAR/IFSR/IFAR/ADFSR/AIFSR; nos três backends (o nativo chama o interpretador para as novas instruções; MRC/MCR das falhas inline). Em modo usuário cada codificação faz o que fazia antes. Entrega: instrução indefinida e prefetch abort (salto para endereço não mapeado) entram na cadeia do SceExcpmgr quando há handler registrado (`GuestThread.Exceptions.cs`), com pilhas de abort/undef por thread; a cadeia termina num handler padrão (UDF em memória do kernel) que devolve a falha ao relatório de sempre. Registro do SceExcpmgr como o FW 3.74 (checagens de ponteiro/palavras/tipo/prioridade < 8, ordem por prioridade). P3: o protocolo do kubridge (contexto salvo na pilha do usuário, RFE para o handler de usuário, retorno por UDF + RFE) coberto por teste sintético; o kubridge real roda o próprio código (LLE).
+  Feito P2 (exc2, feat/exc2): data abort de acesso a página que nenhum bloco mapeia, entregue à cadeia do SceExcpmgr
+  só quando há handler de DABT registrado (o kubridge registra no module_start; sem handler de usuário ele passa ao
+  próximo): modo abort, LR = instrução + 8, SPSR com o estado IT, DFAR = endereço, DFSR = falha de tradução (WnR na
+  escrita), registros como antes da instrução (writeback não aplicado). Abort que nenhum handler pega (cadeia chega ao
+  padrão) é deixado passar: a página lê zeros, como antes; também no meio de um bloco IT (retomado com o IT do CPSR).
+  Mecanismo: um byte por página (tabela abaixo da tabela de páginas sujas, mantida no map/free); interpretador e IL
+  checam no `Mem.*` atrás de `CpuState.AbortGuard`; JIT nativo x64 e ARM64: guard no IR compartilhado
+  (`IrOp.PageMapped` + desvio + saída com o estado do início da instrução) no 1º e no último acesso de cada instrução,
+  só no código traduzido com handler (por sistema, `BlockCache.DataAbortGuards`; ligar descarta o código). Sem handler o
+  código gerado é o mesmo (teste: nenhum guard no IR). `VITASHARP_DATA_ABORT_GUARDS=1/0` força para medir. Testes:
+  `DataAbortDeliveryTests`, `NativeJitTests.*RaisesPreciseDataAborts` (interp/IL/x64/ARM64 no sandbox).
+  Custo com handler (laços `s_perfBlocks`): ARM64 +9..20% nos laços com memória (memcpy LDM/STM +42%, NEON +40%), 0%
+  sem memória; x64 BenchmarkDotNet laço 2 acessos/6 instr +22%. Dead Space (kubridge, headless 60 s): fps igual (60,
+  limitado por vsync), thread mais pesada 1,58 -> 1,98 ms/quadro em código gerado (+25%), CPU do processo +3%.
+  Cobertura ampliada (excp1, feat/excp1, sobre a exc2): `NativeJitTests.*DataAbortsMatchTheInterpreter` compara IL, x64 e ARM64 com o
+  interpretador em 23 formas (palavra/dupla/meia/byte, LDM/STM cruzando para página não mapeada, PUSH/POP, LDREX,
+  VLDR/VLDM/VLD1, condicionais executadas e puladas, Thumb 16/32); `DataAbortDeliveryTests` ganhou handler que conserta
+  a base e reexecuta (SUBS PC, LR, #8), ordem por prioridade e abort em Thumb (LR = instrução + 8, SPSR com T).
+  Feito (excpmgr, feat/excpmgr): registro no F8 e no log de cada exceção entregue a um handler do guest
+  (`Kernel/CpuExceptionLedger.cs`, um por sistema): tipo (instrução indefinida, prefetch abort, data abort), PC e
+  estado (ARM/Thumb), thread, endereço da falha (DFAR/IFAR), handler em que o vetor entrou (módulo+deslocamento) e o
+  resultado: o handler retornou (RFE, SUBS PC, LR, MOVS PC, LR, LDM ^ com PC ou o retorno do excpmgr NID_3E55B5C3) para
+  tal PC e modo, ou nenhum handler pegou (cadeia no handler padrão: falha relatada; data abort deixado passar, lendo
+  zeros). F8: no `context.txt` a linha `CPU exceptions delivered to guest handlers:` (contagem por tipo e resultado) e
+  as últimas 64 (`cpu-exception #N ...`); log: `[cpu-exception]` por entrega e por resultado (as 64 primeiras, depois
+  uma a cada 1024). Testes: `CpuExceptionLedgerTests` (indefinida e data abort pegas, nos backends interp/IL/nativo;
+  data abort deixado passar; indefinida relatada; ida e volta do protocolo do kubridge = 2 registros no contexto do F8).
+  O que testar: com "Ativar Plugins do Kernel" e o kubridge, abrir um port que usa kuKernelRegisterExceptionHandler (ou
+  um jogo com kubridge, ex. Dead Space) e conferir que roda igual (fps e tela); num F8, o `context.txt` tem a linha
+  `CPU exceptions delivered to guest handlers:` e, se houve exceção, as linhas `cpu-exception #N` com o resultado.
+- (01/12/2026, falta testar) [P3][G] **Cartão de memória e eMMC como dispositivos de bloco: o `sdstor0:` e a imagem
+  do cartão** (feat/blockdev2; `Host/SdstorDevices.cs`, `IoFileMgr.BlockDevices.cs`,
+  `SystemServicesVsh.MsifKernel.cs`). No 3.74 o `sdstor.skprx` registra o dispositivo `sdstor0:` (sistema de arquivos
+  `sdstor_dev_fs`) com nomes `<dispositivo>-<lp|pp>-<act|ina|ign>-<partição>` (int, ext, gcd, mcd, uma, usd, xmc;
+  unused, idstor, sloader, os, vsh, vshdata, vtrm, user, userext, gamero, gamerw, updater, sysdata, mediaid, pidata
+  na ordem dos códigos, e entire), e as partições vêm do bloco mestre SCE no setor 0 ("Sony Computer Entertainment
+  Inc.", 16 entradas de 17 bytes em 0x50, 0xAA55). Agora, com `VITASHARP_EMMC_IMAGE` (int) ou o novo
+  `VITASHARP_MEMCARD_IMAGE` (xmc/mcd), cada partição abre como um arquivo lido, gravado, posicionado, com
+  `sceIoPread/Pwrite`, cópia ativa (`act`), inativa (`ina`) ou qualquer (`ign`), e `entire` o dispositivo inteiro;
+  sem imagem ou sem a partição, ENOENT (como antes). O `ksceMsifRead/Write/EraseSector` usa a imagem do cartão
+  (antes falhavam sempre com 0x803D0000) e a capacidade do `ksceMsifGetMediaInfo` é a dela. O `context.txt` da
+  captura F8 lista os dispositivos de bloco (setores, MiB, partições com código, tipo, início e tamanho; nunca o
+  caminho). Testes: `SdstorBlockDeviceTests` (6 casos; os de abertura, cartão e F8 falham sem a mudança). Fica de
+  fora: cartão de jogo e armazenamento USB (sem imagem). Testar: com uma imagem crua do eMMC em
+  `VITASHARP_EMMC_IMAGE` (e/ou do cartão em `VITASHARP_MEMCARD_IMAGE`), ligar o Sistema do Vita, abrir um homebrew que
+  lê partições cruas (ex.: um dumper de os0/vs0) ou formatar o cartão pelos Ajustes, conferir que funciona, e mandar
+  o `last.log` com as linhas `[sectors]` (a lista dos chamadores reais) e a captura F8 (seção dos dispositivos de
+  bloco).
+- (01/12/2026, falta testar) [P3][G] **Temas do Vita: instalação e uso pelo shell real** (feat/themes). Como o FW 3.74
+  faz (shell.self + SceAppMgr): o `.pkg` de tema (content type 0x1F) fica em `ux0:theme/<content id>` com a licença em
+  `ux0:license/theme/<content id>.rif`; o shell guarda o tema aplicado em `/CONFIG/THEME/current_theme` (e o fundo em
+  `wallpaper`), lista `ux0:theme` sozinho na `tbl_theme` do app.db (livespace_db) e, para aplicar ou mostrar um tema,
+  chama `sceAppMgrThemeDataMount(content id, NULL, NULL, char mountPoint[16])` e lê o `theme.xml` pelo ponto de
+  montagem devolvido. O HLE lia o 2º argumento como o caminho (NULL: todo tema instalado falhava com 0x80802016) e não
+  devolvia ponto de montagem; agora monta a pasta do tema num ponto próprio por montagem (`theme0:`, `theme1:`...),
+  desmontado pelo `sceAppMgrUmount`. F8: a linha `theme:` do `context.txt` diz o tema aplicado, a pasta (caminho do
+  guest) e se o `theme.xml` e a licença estão onde o shell abre. Testes em `AppMgrHleTests` (pacote de tema sintético
+  instalado e montado; erros; linha do F8), os de montagem falham sem a mudança. O que testar: instalar um tema
+  gratuito da loja pelo diálogo de `.pkg`, abrir Configurações -> Tema e fundo, aplicar o tema (tela inicial, tela de
+  bloqueio, fundo, música), reiniciar o shell e conferir que continua aplicado; F8 mostra `theme: installed <id>`.
+- (01/12/2026, falta testar) [P3][M] **Localização pelo caminho do firmware: a varredura de redes Wi-Fi do provedor**
+  (fix/gpsscan). No FW 3.74 (decomp, só estudo) o `liblocation_provider.suprx` pede a varredura ao objeto de serviço
+  que o shell lhe passa no module_start (6ª palavra dos 0x18 bytes); esse objeto chama o libnetctl:
+  `NID_AB1462C5(4)` e `NID_6A56FC3A(ssids, 0, NULL)` (início), o evento IPCINT 4 (`SCAN_REQ_FINISHED`) no callback
+  que o provedor registrou com `NID_AC326DB7`, `NID_300E8877(4, &erro)`, `NID_A840C74C(bssids[16], 16)` (quantos
+  BSSIDs) e `NID_1A254169(bssid, info 0x60, NULL, NULL)` por rede (+0x08/+0x50 tick RTC da varredura, +0x10 BSSID,
+  +0x18 SSID, +0x3C tamanho, +0x40 segurança, +0x44 RSSI dBm, +0x48 RSSI %, +0x4C canal); o provedor só monta o
+  `LocationRQ` com os pontos de acesso dessa lista. Com uma fonte de localização o Wi-Fi emulado vê agora uma lista
+  sintética estável (3 redes, BSSIDs administrados localmente `02:56:53:00:00:0x`, nomes inventados; nunca as redes
+  do host), o callback recebe o evento 4 numa thread de callback do HLE e as consultas são respondidas localmente
+  (`Hle/Modules/NetCtl.WifiScan.cs`); sem fonte, tudo segue para o serviço do shell como antes. A forma de um SSID
+  (`NID_BB163832`) varre igual. O registro (`/registration`) continua com a resposta inferida da entrega anterior
+  (`RegistrationRS` vazio = registrado). F8: a linha `location:` do `session.txt` ganhou "Wi-Fi scan: N synthetic
+  networks (k scans)" (ou "none yet"), sem SSID/BSSID. Testes `NetCtlWifiScanTests` (3 falham sem a mudança: nenhum
+  evento, 0 BSSIDs) e `LocationFirmwarePathTests` (linha do F8). O que testar: com Localização ligada, abrir o Near
+  (NPXS10000) e ver se ele mostra a posição do host; no log, "Location: the firmware's Wi-Fi positioning request
+  answered" com o pedido trazendo pontos de acesso; uma captura F8 com "Wi-Fi scan: 3 synthetic networks".
+- (01/12/2026, falta testar) [P2][M] Falha intermitente 0xC0000005 na thread da GPU (`VulkanRenderer.UniformSet`,
+  durante a suíte) e dentro do coreclr (Dead Space) (fix/c0000005; item de "Bugs em aberto"). Causa achada no código:
+  os blocos de uniforms dos draws ficam em pedaços do `UniformArena` que são memória mapeada do Vulkan do renderer
+  (`IUniformHeap`); o `UniformArena.Detach` (fim do renderer: troca de backend no load de estado, resolução interna,
+  MSAA, LoadExec, `Dispose`) copiava o pedaço para memória gerenciada e o renderer liberava a memória logo depois,
+  sem esperar quem já tinha tomado o `Span` dela: a thread do guest escrevendo os uniforms de um draw
+  (`Gxm.SubmitDraw`), a cópia tardia de uniforms do worker da GPU e, na suíte (testes de Vulkan em paralelo e um
+  arena por processo), o worker de outro renderer copiando para o seu anel os uniforms de um pedaço do renderer que
+  terminava (`DrawUniformInfos`, logo antes do `UniformSet`). A escrita ia para memória liberada (AV no memmove do
+  coreclr) ou se perdia. Agora todo `Span` de pedaço é tomado e usado dentro de `UniformArena.Access()` (escopo por
+  thread, aninhável, uma troca atômica numa palavra da própria thread no escopo de fora) e o `Detach` marca o
+  pedido, espera todos os escopos abertos saírem e só então move os pedaços; um escopo que começa durante o
+  `Detach` espera ele terminar e já vê a memória gerenciada; `Detach` dentro de um escopo é recusado. Locais
+  cobertos: `Gxm.SubmitDraw`, a cópia tardia e o hash da checagem do `GpuQueue`, o draw do renderer e seus traces,
+  a gravação e a leitura do GPU dump e o `replay-gpu`. Os caminhos anteriores do mesmo tipo (worker sob o
+  `Dispose`, `FenceRetireWatcher`, fim da sessão, `Prefetch`) já estavam corrigidos (`GpuQueueDetachTests`,
+  `FenceRetireWatcherTests`, `GpuSessionEndTests`, `RendererPrefetchDisposeTests`); uma queda nova sai com
+  registradores, pilha e bloco pelo log de crash nativo, também no testhost (`TestHostCrashLog`). Testes:
+  `UniformArenaHeapTests` (o `Detach` espera a thread que escreve no pedaço e a escrita não se perde; escopo que
+  começa durante o `Detach` vê o pedaço movido; escopos aninhados e `Rent` dentro de um escopo não esperam o
+  `Detach`; `Detach` dentro de um escopo é recusado). Testar: carregar um save state, trocar a resolução interna e
+  sair de um jogo várias vezes no meio do gameplay (Dead Space): nenhum fechamento com 0xC0000005; no CI/suíte, a
+  queda intermitente não volta.
+- (01/12/2026, falta testar) [P3][G] **Localização pelo caminho do firmware: o serviço de posição Wi-Fi responde com a
+  fonte do host** (fix/gpsfw). Num Vita Wi-Fi o `liblocation_provider.suprx` do shell (FW 3.74, sem GPS) pergunta a
+  posição ao serviço Skyhook WPS (`https://api.skyhookwireless.com/wps2/location`, XML `LocationRQ`/`LocationRS`,
+  namespace `http://skyhookwireless.com/wps/2005`, versão 2.19) pelo SceHttp; o serviço não existe mais. Com uma fonte
+  de localização (`--location=`, "system", "Localização do celular") o SceHttp responde esse pedido sem rede com a
+  posição da fonte (`location` com `latitude`, `longitude`, `hpe` = precisão, `nap` = pontos de acesso do pedido); sem
+  posição (ou retida pela captura F8), o `error` do serviço; sem fonte, o pedido falha como antes
+  (`Hle/Modules/Http.Wps.cs`). F8: a linha `location:` do `session.txt` diz a fonte em uso, se a captura a retém e a
+  última resposta dada ao guest ("fix ok"/"no fix" e por qual caminho: SceLibLocation, callbacks, WPS do firmware),
+  nunca a posição. Testes `LocationFirmwarePathTests` (falham sem a mudança: o envio dá `0x80431063`). A varredura
+  de redes Wi-Fi do provedor está na entrega acima (fix/gpsscan). O que testar: com Localização
+  ligada, abrir o Near e ver se ele mostra a posição; no log, "Location: the firmware's Wi-Fi positioning request
+  answered"; uma captura F8 com a linha `location:`.
+- (01/12/2026, falta testar) [P2][G] **Engasgos de shader na primeira vez que se joga** (feat/pre1-pre2,
+  feat/uber1-uber6, perf/stut1, perf/pipe1, perf/pipe2, perf/shaderstutter): o que o plano tinha de fazer está feito
+  (detalhes abaixo): carregar o cache antes de jogar, compilar ao carregar o programa e para cada superfície
+  conhecida, prefetch de draw com fetch pass/integer view/carga MSAA, workers pelo orçamento de CPU, fila das
+  previsões com o programa mais novo primeiro e o desenho promovendo o shader que precisa (pipe2), alias do
+  shaders.pack corrigido (pipe2: 35 receitas "never stored" por sessão fria do Killzone). Por último
+  (perf/shaderstutter): o F8 (`renderer.txt`, "Pipelines so far", escrito no meio do jogo, antes de existir a linha de
+  sessão) e a linha `[shadercache] session` mostram os quadros travados por shader/pipeline (>= 4 / 16,7 / 50 ms e o
+  pior), shaders do cache × traduzidos, "queued shaders moved ahead by a draw" e, novo, o tempo do driver em cada
+  pipeline montado pelos workers ("pipelines built by the workers N (H driver cache hits < 2 ms; p50, p90, worst)"):
+  separa sessão fria (30-420 ms por pipeline na GTX 1650) de quente pela captura (`PipelineBuildTimes`; testes
+  `PipelineBuildTimesTests`, `RendererPathsTests.CaptureDescribesTheWorkersPipelineBuildsAndTheStalledFrames`).
+  O que testar: (1) primeira vez num jogo (cache de shaders do jogo apagado, ou um jogo nunca aberto), Killzone:
+  Mercenary até o início da 1ª fase e andando: menos engasgos que antes na cena de abertura e nos primeiros segundos
+  (antes, frio: 95 quadros >= 16,7 ms, 79 >= 50 ms, pior 12,5 s); (2) na mesma sessão, F8: em `renderer.txt` a linha
+  "Pipelines so far" com "frames stalled by shader/pipeline work", "moved ahead by a draw", "pipelines built by the
+  workers" (numa 1ª vez quase nenhum "driver cache hit"; na 2ª vez quase todos) e "not reached by a worker";
+  (3) segunda vez no mesmo jogo: 0-3 quadros lentos e, ao sair, a linha `[shadercache] session` com 0 "never stored"
+  na abertura seguinte. Medida A/B no PC (frio A1 × quente A2, mesmo cache, máquina calma): roteiro
+  `<scratchpad>\shaderstutter\go.sh` (espera não haver outro Killzone nem emulador, compila esta branch e roda
+  `kz.sh` com `kzm.nav`, caches do VitaSharp e do driver em pastas novas, janela de medida do `heavy.sh`); ler a linha
+  de sessão de cada `runs\A*\run.log` e `dist.py <run.log>` para criação do programa → 1º desenho.
+  Histórico do item (plano escolhido): o custo é o driver montar cada pipeline
+  (~80 ms por pipeline na GTX 1650; traduzir os shaders do Vita custa no máximo ~116 ms por sessão), e na segunda
+  sessão o pré-aquecimento pela lista de pipelines já leva o Killzone de 62 para 16 quadros lentos. Frentes:
+  (1) opção do emulador "Carregar o cache de shaders antes de jogar", como o carregamento do cache no boot do RPCS3 e
+  do Ryujinx: antes de iniciar o jogo, com tela de progresso, montar o que as sessões anteriores gravaram (é o cache,
+  não uma pré-compilação: a 1ª sessão não tem nada gravado); (2) menos variantes de pipeline com estado
+  dinâmico (`VK_EXT_extended_dynamic_state` 2/3, como Ryujinx e yuzu), onde o driver tiver as extensões, mantendo o
+  caminho atual onde o suporte for parcial (Mali); (3) mais threads de compilação quando a CPU tiver folga (hoje 2
+  workers). Pular o desenho até o pipeline ficar pronto não entra como padrão (não é 1:1 com o console).
+  Andamento da frente (1) (feat/pre1, 18/11/2026; o usuário confirma): opção "Carregar o cache de shaders antes de
+  jogar" (global, ligada por padrão, e por jogo; `--load-shader-cache`, o nome antigo `--precompile-shaders` ainda
+  vale com aviso; a chave antiga do launcher.json é migrada; feat/uber1): antes do boot o jogo espera a reconstrução e o prewarm do que as
+  sessões anteriores gravaram (programs.pack, pipelines.list), com barra de progresso e "Cancelar" na barra de status do
+  launcher (`VulkanRenderer.ShaderCacheLoad.cs`, teste
+  `RendererPathsTests.ShaderCacheLoadBuildsTheRecordedPipelinesBeforeTheFirstFrame`).
+  Pré-compilar de verdade (traduzir antes do 1º uso os GXP achados nos arquivos do jogo) não basta e ficou de fora
+  (a varredura `GxpScanner` só serve à ferramenta `shadertest`): ela acha 2 dos 88
+  programas que o PCSE00269 usa e 10 dos 1.758 do Killzone (o resto está em arquivos comprimidos; 1,3 s e 4,0 s), e só
+  7-13% das variantes de shader gravadas (12.826 receitas de 67 títulos) dão para prever só pelo programa: os hints
+  são estado do draw (formatos de textura, formato dos atributos de vértice, cor da superfície). Falta: medir em
+  gameplay (Killzone, 2ª sessão, cache do driver frio e quente) os quadros lentos com/sem e o tempo da espera; Android
+  (opção e tela de progresso no app). Medido no replay do dump PCSA00029 (`replay-gpu --load-shader-cache=on`,
+  cache do driver quente, A/B 2x): espera de 130-249 ms para 20 pipelines e o mesmo 1 quadro >= 4 ms com e sem, porque
+  os 8 pipelines do passe de fetch (`InputPass`) não entram no pipelines.list e são montados no thread da GPU em toda
+  sessão. Feito (feat/pre2, 18/11/2026): os pipelines do passe de fetch e do anexo tile-word entram no pipelines.list
+  (bits livres do byte de flags do `PipelineRecipe`, sem trocar a versão: os registros antigos mantêm bytes e chaves)
+  e o prewarm/carregamento do cache os monta; teste `RendererPathsTests.SecondSessionBuildsNoFetchPassPipelineOnTheGpuThread`.
+  Replay do PCSA00029, 2ª sessão: pipelines no thread da GPU 8 → 0, quadros >= 4 ms de espera 1 → 0 (20 → 28
+  pipelines pré-aquecidos, 39-61 ms). Conferidas as outras famílias: clear, blit, resolve e cópias são comandos (sem
+  pipeline); não há compute de conversão de textura (o único compute é o do `VITASHARP_DEBUG_NAN`). Ficam fora da
+  lista os pipelines internos de shader fixo (carga de MSAA, unpack/pack de depth, ordem de memória, overlay do
+  shell): conjunto pequeno por formato/layout, montado na primeira vez no thread da GPU com GLSL próprio e sem entrar
+  na contagem "compiled on the GPU thread"; próximo passo, se aparecerem nos quadros lentos: contá-los e montá-los no
+  início da sessão
+  Frente (4), a 1ª sessão: compilar shaders ao carregar o programa (feat/uber1, 18/11/2026). Desenho, com os números
+  medidos (`docs/notes/pipeline-skip.md`): o engasgo da 1ª vez é o driver montando cada pipeline (60-90 ms na GTX
+  1650) e quase todo pipeline novo é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533).
+  Por isso tornar estado dinâmico (`VK_EXT_extended_dynamic_state3` para blend/máscara, `vertex_input_dynamic_state`
+  para o layout, como Ryujinx e yuzu) só tira as variantes de um par que já existe: 5-9% dos pipelines; fica para
+  depois, onde a extensão existir (Mali/Adreno sem ela: o caminho atual). O "ubershader" do Dolphin interpreta o
+  estado do TEV, que no GameCube é o próprio shader; no Vita o equivalente é o programa USSE, então um ubershader de
+  verdade seria um interpretador de USSE em SPIR-V (banco de registradores num array, decodificação e `switch` por
+  instrução, amostragem por formato em tempo de execução): semanas de trabalho, e custo de GPU alto (vários x por
+  pixel no desktop, inviável no Mali); fica como opção futura só se a alavanca abaixo não bastar. A alavanca grande
+  é o momento: o jogo cria os programas (`sceGxmShaderPatcherCreateVertexProgram`/`CreateFragmentProgram`)
+  normalmente na tela de carregamento, muito antes do 1º draw, e essas chamadas já fixam quase tudo: formatos e
+  streams dos atributos, formato do registrador de saída, MSAA, blend e o programa de vértice do par (6º argumento de
+  `CreateFragmentProgram`). O que falta é previsto: texturas pela classe (o tradutor só lê tipo e número de
+  componentes: U8x4, BC1-3, ETC1, PVRTC e P8 dão o mesmo shader; `ShaderHints.CanonicalKey`), a superfície da última
+  cena (antes da 1ª: U8U8U8U8 sem MSAA), triângulos preenchidos. Parte 1 (feita): opção "compilar shaders ao
+  carregar o programa" (`--compile-on-program-load`, `VITASHARP_COMPILE_ON_PROGRAM_LOAD`, ligada por padrão: só
+  usa os workers durante o carregamento, e um palpite errado só monta um módulo/pipeline que ninguém usa), que na
+  criação do programa traduz, compila e monta o pipeline do par nos workers (`VulkanRenderer.ProgramLoad.cs`); um draw
+  com formatos exatos diferentes do previsto mas com o mesmo shader usa o módulo previsto (e por isso o mesmo
+  pipeline). Teste `RendererPathsTests.FirstSessionCompilesAtProgramLoadAndTheGpuThreadWaitsForNothing` (1ª sessão:
+  0 shaders e 0 pipelines montados ou esperados no thread da GPU; sem a opção ele monta tudo) e
+  `CanonicalHintsTests` (formatos de mesma chave canônica traduzem igual, conferido no gerador para todos os
+  formatos). Medido no replay do dump PCSA00029 com caches frios (shader cache novo e cache do driver NVIDIA novo
+  por execução, `replay-gpu --async-shaders=on [--compile-on-program-load=on]`, 2x alternado, CPU dividida com
+  outros agentes): pipelines no thread da GPU 19 → 17 (643 ms → 292-326 ms; a 1ª execução sem a opção, 8.234 ms,
+  inclui o aquecimento), pior quadro 689 → 349-388 ms, quadros >= 4 ms de espera 1 → 1 (o 1º quadro do dump); 41
+  shaders e 33 pipelines montados na criação (23 usados), 2 draws servidos pela chave canônica; fps do replay
+  (rápido, inclui as compilações) 10,2 → 11,4 (a 1ª de cada: 2,5 e 24,0, ruído da máquina). Os 17 que sobram são
+  8 do passe de fetch e 9 de integer view: dependem da superfície em que o programa desenha (formato de 32/64 bits,
+  cena de uma amostra com blending programável), que a criação do programa não diz. Parte 2 (feita): as superfícies
+  que o jogo dá a conhecer (`sceGxmColorSurfaceInit`, os modos MSAA de `sceGxmCreateRenderTarget`, cada `BeginScene`
+  visto pelo prefetch; no replay, as cenas do dump) entram numa lista, e cada programa de fragmento que depende da
+  superfície (lê a cor: passe de fetch/input attachment; cor nativa ou saída inteira: integer view) é montado para
+  cada superfície conhecida, com essas variantes, nos workers; uma superfície nova monta as combinações com os
+  programas já criados antes dos seus draws. Replay frio do PCSA00029 (2x alternado, máquina dividida): pipelines no
+  thread da GPU 19 → 8 (440-457 ms → 15-28 ms numa máquina livre; 357 ms numa execução com a CPU cheia), pior
+  quadro 490-513 → 18-74 ms, quadros >= 50 ms 1 → 0 (0-1 com a CPU cheia), fps do replay 25,4/30,5 → 31,4/31,6.
+  Custo: 131 shaders e 189 pipelines montados na criação (173 prontos) para 19 usados, 2,2-3,4 s de workers na
+  "tela de carregamento" com o cache do driver frio. Os 8 que sobravam (feat/uber2, 19/11/2026, feito): eram do
+  passe de fetch numa superfície F16x4 e diferiam do previsto só no módulo do fragmento (texturas F16x4, S8x4, BC3,
+  PVRTII e U8, não a classe U8x4) e, em 2, na máscara 0 (log em modo debug: "pipeline built on the GPU thread ...
+  closest differs in [...]"); o prefetch de draw, que vê as texturas e a máscara exatas, montava só o pipeline simples
+  e a variante input-fetch de MSAA, nunca o do passe de fetch de uma cena de 1 amostra. Agora monta (teste
+  `RendererPathsTests.DrawPrefetchBuildsTheFetchPassOfEachDrawBeforeItRuns`). Replay frio do PCSA00029 (2x
+  alternado): pipelines no thread da GPU 8 → 0, quadros >= 4 ms 1 → 0, pior 20 → 0 ms. Outros dumps, replay frio
+  com a opção desligada → ligada: PCSE00053 50 → 1 (o que sobrava era 1 de integer view, 0,1-0,2 ms, sem quadro
+  >= 4 ms; feito em perf/uber3, 21/11/2026: era um draw de saída inteira, G-buffer numa superfície F32F32 pela view
+  R32G32Uint, com texturas de outra classe que a prevista na criação do programa, e o prefetch de draw, que vê as
+  texturas exatas, pulava todo pipeline de integer view; agora monta como o draw, `RawAttachmentFormat` da superfície
+  prevista, também ligando por biblioteca quando ela está ligada; teste
+  `RendererPathsTests.DrawPrefetchBuildsTheIntegerViewOfEachRawDrawBeforeItRuns`, U8x4/F16x4/F16x2/F32x2/F32, MSAA
+  4x, com e sem a criação do programa e com bibliotecas; replay frio, integer view no thread da GPU: PCSE00053 1 → 0
+  com a opção ligada e 37 → 0 desligada, PCSA00029 desligada 9 → 0, GTAVCECTY e PCSE01023 0 → 0; ficam fora, por
+  serem outra família, os pipelines internos de shader fixo e a variante `VITASHARP_FLOAT_BITS_JOIN`, desligada por
+  padrão), quadros >= 4 ms 1 → 0 (pior 2.862 → 0,2 ms); GTAVCECTY 1 → 0 (pior 200 → 0 ms); PCSE01023 0 → 0 (pior 38 →
+  0 ms). Teto (feito): um programa novo só é montado para as 8 superfícies usadas mais recentemente (cada BeginScene
+  renova a sua; `VulkanRendererOptions.ProgramLoadSurfaces`) e cada carregamento (termina depois de 30 presents sem
+  programa criado) enfileira no máximo 256 pipelines de combinações além da previsão principal
+  (`ProgramLoadBudget`); o que fica de fora é do prefetch de draw, como antes (teste
+  `RendererPathsTests.ProgramLoadBuildsOnlyRecentSurfacesWithinTheLoadBudget`). Nenhum dos 4 dumps chega ao teto
+  (2-8 superfícies, 3-211 pipelines). Memória (pico de memória privada, opção desligada → ligada): PCSA00029 966 →
+  1.009-1.011 MB (189 pipelines), PCSE00053 1.215 → 1.238-1.319 MB (211 pipelines; 1.241/1.259 MB repetido),
+  GTAVCECTY 670 → 676-680 MB, PCSE01023 587 → 596 MB. Sem dump do Killzone para medir o teto num jogo com ~670
+  shaders. Também feito: teste guarda `ShaderGeneratorVersionTests` (hash do GLSL e dos metadados de ~430 casos
+  sintéticos contra a `GeneratorVersion`: mudança de GLSL sem bump falha) e `replay-gpu` sem `--shader-cache` usa um
+  cache temporário, apagado no fim, com aviso no log (nunca o shadercache do usuário). Com a opção desligada
+  (perf/uber4, 21/11/2026, feito): os pipelines que sobravam na thread da GPU no replay frio (PCSE00053 8-13, PCSA00029
+  2-4, shell e PCSE01023 1) eram todos do 1º quadro do dump e estavam previstos certo pelo prefetch de draw (log em
+  modo debug: "pipeline jobs queued 88, running 0", depois "draw prefetch reached a pipeline the GPU thread built
+  itself"): os workers rodavam todos os shaders da fila antes de qualquer pipeline, e um quadro com 127 shaders novos
+  deixava os 40 pipelines atrás deles. Agora o pipeline mais antigo cujos shaders já não estão pendentes passa à frente
+  dos shaders de draws posteriores (ordem de submissão, como a thread da GPU precisa; teste
+  `RendererPathsTests.DrawPrefetchFinishesEachPipelineBeforeTheShadersOfLaterDraws`). Replay frio 2x alternado, opção
+  desligada, base → correção: PCSE00053 13/0 → 0/0, PCSA00029 4/2 → 0/0, shell 1/1 → 0/0, PCSE01023 1/0 → 0/0, o 2º
+  dump do PCSE00053 5/9 → 1/2 (e 1/0 em 2 execuções em modo debug: 1 pipeline de fetch pass previsto certo, 13 ms
+  atrasado, com os 2 workers ocupados e 17 jobs na fila: limite de vazão, alavanca da frente (3)), GTAVCECTY x2 e
+  PSVAS1178 0 → 0; opção ligada: 0 → 0 em todos; `--compare` dos 8 dumps nos dois modos pixel-idêntico. O engasgo do
+  1º quadro continua com a opção desligada (a thread da GPU passa a esperar os workers em vez de montar: 2,1-4,4 s no
+  PCSE00053 com a CPU da máquina a 83-96%), e é o que a opção ligada resolve. Próxima parte: Android: medir no
+  Killzone o tempo de carregamento a mais e a queda de pipelines no thread da GPU.
+  Estado dinâmico (frente 2; perf/stut1, 25/11/2026): contado, não implementado. Nos 10.973 pipelines gravados de 70
+  títulos (cópias dos `pipelines.list`), blend e máscara dinâmicos (`VK_EXT_extended_dynamic_state3`) tiram 6,7%,
+  vertex input dinâmico 2,8%, tudo junto 9,5%, mas quase tudo nos conjuntos 2D pequenos (GTAVCECTY 57 → 31); os 3D
+  que engasgam ficam com quase todos: PCSC00045 2.058 → 2.034 (1,2%), PCSE00333 809 → 794 (1,9%), PCSE00053 262 →
+  254 (3,1%), PCSA00017 0%. Com a compilação ao carregar o programa os replays frios já têm 0 pipelines na thread da
+  GPU e 0 quadros >= 4 ms, então não há quadro lento para tirar; só sobraria pouco trabalho a menos no carregamento.
+  Fica fora (tabela e motivo em `docs/notes/pipeline-skip.md`).
+  Workers pelo orçamento de CPU (frente 3; perf/uber5-uber6, 21/11/2026, feito): `ShaderWorkerBudget` deixa o
+  processo em no máximo 90% dos processadores lógicos, com 2 núcleos para a CPU emulada e a thread da GPU enquanto ela
+  trabalha (8 CPUs: 5 workers; fixado em 4: 2) e o orçamento inteiro quando ela espera um shader/pipeline, da 1ª
+  espera até o present daquele quadro, ou quando o jogo espera o carregamento do cache (8: 7; 4: 3). Android: 2 e 4
+  nos núcleos LITTLE (2 big + 6 LITTLE; antes 4 fixos). Referências: yuzu/Eden (todos os processadores menos 1,
+  prioridade baixa), Dolphin (núcleos - 3, 1-4), RPCS3 (tabela, 8 threads: 2), os três com um VkPipelineCache
+  compartilhado. Replay frio, opção desligada, base → orçamento (4 CPUs): 1º quadro PCSE00053 2.475-2.543 →
+  1.761-2.183 ms, 2º dump 2.431-2.828 → 1.770-2.057 ms; ligada: 0 → 0 em todos (números e escala em
+  `docs/notes/pipeline-skip.md`). Testes `RendererPathsTests.ShaderWorkersRunTheWholePoolFromAWaitUntilTheFrameIsPresented`
+  e `ShaderWorkerBudgetTests`. Falta: medir em 8 CPUs livres e no Android (Killzone).
+  Mais workers de folga (frente 3; perf/stut1, 25/11/2026, feito; juntado ao orçamento em fix/recover1, 25/11/2026):
+  a regra própria do stut1 (metade das CPUs em prioridade normal + folga abaixo do normal até 90% - 1, no máximo 8)
+  virou parte do `ShaderWorkerBudget`, para não haver duas regras de tamanho: os `Steady` workers rodam em prioridade
+  normal e os acima deles (`Spare`) são a folga, em prioridade abaixo do normal, e só rodam enquanto uma thread espera
+  os workers (8 CPUs: 5 + 2; 4: 2 + 1; 16: 8 + 4); `VITASHARP_SHADER_SPARE_WORKERS=N` (A/B) troca o número de folga
+  sobre o mesmo `Steady`. Referências: yuzu e forks `hardware_concurrency - 1` no desktop (forks Android: 3 núcleos
+  livres ou 2-8 escolhido), Ryujinx 8 threads de tradução e `min(ProcessorCount, 8)` compilações, Dolphin
+  `clamp(núcleos - 3, 1, 4)`; o pedido do draw atual já vai primeiro (a thread da GPU roda ela mesma o job que ainda
+  não começou). Teste `ShaderWorkerCountTests`. Medida do stut1 (antes da junção, com a folga rodando também fora
+  das esperas): replay frio do PCSE00053 (140 MB), fixado em 4 CPUs (2 workers lá; +1 equivale ao
+  4 → 6 de 8 CPUs), compilação ao carregar desligada, 2x alternado: esperas de pipeline 2.432/3.243 → 1.824/1.419 ms,
+  shaders esperados 21/12 → 4/5, pior quadro 2.326/3.550 → 1.788/2.120 ms (com 3 workers normais: o mesmo); com a
+  opção ligada (padrão) 0 quadros lentos nos dois e espera do carregamento 8,1 → 7,0-7,4 s (PCSE00333 0,93-1,03 →
+  0,86 s); 4 workers em 4 CPUs pioram (9,3 s). `--compare` dos 13 dumps contra a base: pixel-idênticos. Falta:
+  medir em gameplay no PC de 8 CPUs sem fixação (o efeito da prioridade baixa quando o jogo ocupa a CPU).
+  Pipelines internos (frente 5; perf/stut1, 25/11/2026, feito): agora contados (linha da sessão "built-in pipelines on
+  the GPU thread", uma linha de log por montagem) e somados à espera do quadro. Replay frio dos 13 dumps com a
+  compilação ao carregar ligada: 1 em 4 dumps, sempre o de carga de MSAA, 12-27 ms num quadro (GTAVCECTY x2, shell x2)
+  e era o único quadro lento deles (1 quadro >= 4 ms cada, 2 >= 16,7 ms); 0 nos outros 9; os de depth, ordem de
+  memória e overlay não apareceram. Uma cena multisample prevista (BeginScene do prefetch, superfície conhecida na
+  criação do programa) monta o pipeline de carga dela num worker, antes de qualquer outro job (`PrebuildMsaaLoad`,
+  `VulkanRenderer.MsaaNative.cs`; layout e shaders da carga criados sob lock). Nos 4 dumps: 1 → 0 montado na thread
+  da GPU, quadros >= 4 ms 1 → 0. Teste `RendererPathsTests.FirstMultisampledSceneFindsItsLoadPipelineBuiltByAWorker`
+  (2x e 4x, com e sem a criação do programa; sem a correção: (1, 0) em vez de (0, 1)). Ficam no 1º uso as variantes
+  tile-word e integer view da carga, que a previsão não vê.
+  Entrega movida para "Corrigido, falta o usuário testar" (uber2/uber3/uber4, 22/11/2026); o resto segue aberto aqui.
+  Junto aqui (triagem de 22/11/2026) o item das bibliotecas de pipeline, que já cai na frente (3): mais workers feito (acima).
+  [P2][G] Engasgos da primeira vez: montar os pipelines que faltam com `VK_EXT_graphics_pipeline_library` (ligação
+  rápida, sem otimizar, no thread da GPU) e trocar pelo otimizado em segundo plano; prever também as variantes
+  tile-word e de saída inteira. Pular o desenho foi analisado e descartado: quase nada do que trava pode ser pulado
+  sem risco (Killzone 0 de 91 engasgos, Tearaway 1 de 14), ver `docs/notes/pipeline-skip.md`
+  Tentado em 07/11/2026 (perf/desktop-res) e descartado: no Killzone com cache frio o thread da GPU passou a montar
+  mais pipelines (18,8-21,4 s contra 5,0-10,7 s; os mesmos ~90 quadros acima de 16,7 ms), porque no driver da NVIDIA
+  a biblioteca de shader custa quase um pipeline inteiro e o Killzone tem tantos shaders quanto pipelines. O limite é a
+  vazão de compilação (2 workers); ver `docs/notes/pipeline-skip.md`. Próximo passo, se voltar: mais workers ou
+  pipelines.list pré-gerado por jogo
+  Rodada de 08/11/2026 (perf/desktop-12; Injustice `inj_fight` novo cenário com luta no Treino, Killzone `kz_skin`,
+  FIFA 13; GTX 1650, 4 CPUs fixadas, caches frios = `--shader-cache` e cache do driver NVIDIA novos). Antes: Injustice
+  frio 61-83 desenhos travados (5,4-6,6 s) em 33-40 quadros, Killzone frio 375 desenhos (13,5 s), 95 quadros >= 16,7 ms.
+  Onde está o tempo: o driver da NVIDIA leva 60-90 ms por pipeline (83 ms medidos no replay, sozinho, sem disputa) e
+  quase cada pipeline é um par de shaders novo (Injustice 115 pipelines / 105 pares, Killzone 552 / 533); o shaderc em
+  `zero` leva 2-12 ms por shader. O jogo pede o pipeline ~1 quadro depois do prefetch, então cada pipeline novo custa
+  quase os seus 60-90 ms. Medido e descartado: `--shaderc-opt=perf` (driver 83 -> 59 ms por pipeline, mas shaderc 12 ->
+  80 ms por shader: pior), sem `VkPipelineCache` (sem ganho; não serializa), 4 workers em 4 CPUs (mesmos engasgos, CPU
+  cheia), normalizar a chave do pipeline (estado de blend desligado, sem cor, layout de vértice: 2 duplicatas em 115,
+  3 em 552). Ubershader: não cabe (USSE arbitrário). Feito: shaderc e o tradutor aquecidos em segundo plano (o 1º shader
+  novo de uma sessão com cache quente: ~20 ms em vez de ~150-190 ms; 08aede3), prewarm também nos workers (cache do driver
+  frio: Killzone 21-22 s -> 11 s; 5ca2e0a) e o renderizador trocado (F1/F3/load state) passa a abrir os caches do jogo
+  (7d73f91). O que sobra no cache frio é o custo do driver por pipeline novo; só cai pulando desenho (descartado) ou
+  com menos SPIR-V por shader (gerar GLSL menor: o `-O` mostrou ~30% a menos no driver)
+  Segunda tentativa em 13/11/2026 (perf/desktop-26), no estilo do DXVK: quatro bibliotecas, ligadas sem LTO, inclusive
+  nos passes MSAA; o pipeline otimizado é compilado por último nos workers e trocado depois. Exige
+  `graphicsPipelineLibraryFastLinking`; fica desligada nos blobs de celular (`GpuQuirk.AvoidPipelineLibrary`) e nos
+  perfis mobile. Ficou no código desligada (`VITASHARP_PIPELINE_LIBRARY=1` liga), com o contador
+  `PipelineStats.CriticalPath` e o teste `RendererPipelineLibraryTests`. Medido no Killzone (GTX 1650, 4 CPUs):
+  no replay do dump F8, 488 compilações de estágio viram 346 bibliotecas (-29%), mas uma biblioteca custa ~metade de
+  um pipeline (pior quadro 31,3 -> 28,8 s; quadros idênticos). Em gameplay com os caches frios, piorou: 80 quadros
+  >= 16,7 ms contra 62 e 25,6 s parados contra 14,4 s, porque as bibliotecas tiram tempo dos 2 workers. O prewarm por
+  bibliotecas com o driver frio levou 51,5 s contra 19,7 s (removido). Já a segunda sessão com o prewarm normal cai
+  para 16 quadros (pior 116 ms). Próximo passo, se voltar: mais workers fora da fixação em 4 CPUs, ou medir a GPL em
+  AMD/Intel/Mesa, onde a biblioteca pode custar bem menos que o pipeline. Ver `docs/notes/pipeline-skip.md`
+  Pendente antes de ligar as bibliotecas: VUID-VkGraphicsPipelineCreateInfo-renderPass-09652 só com elas (replay do
+  dump do Killzone com `--validation`: 0 com `VITASHARP_PIPELINE_LIBRARY=0`). Ponto: shader de fragmento com
+  `last_frag_in` (input attachment 0, variantes fetch-input do `ShaderGenerator`) numa biblioteca de fragmento ou na
+  ligação com renderização dinâmica e `colorAttachmentCount` 0. Pôr os anexos de cor da chave na biblioteca e na
+  ligação não resolveu; a chamada exata ainda não foi identificada (quadros idênticos)
+  Medido de novo em 16/11/2026 com o replay que antecipa o prefetch um quadro (`replay-gpu --async-shaders=on
+  --speed=1`, caches do emulador e do driver frios, 4 CPUs, A/B alternado 2x): com as bibliotecas o Killzone não melhora
+  (quadros >= 50 ms 5/5 contra 5/6, >= 16,7 ms 5/5 contra 7/7, pior 3,6-3,7 s contra 3,5-3,9 s; 250 ligados em 3 ms, mas
+  os mesmos ~85 pipelines esperados nos workers). O que o GPU thread ainda monta sozinho em 5 dumps (linha da sessão,
+  por variante) não é tile-word nem visão inteira (0 em todos): Killzone 21 MSAA + 6 fetch, 13 deles no 1º quadro do dump,
+  com a fila dos workers cheia. O limite é a vazão: com `VITASHARP_SHADER_WORKERS=4` em vez dos 2 automáticos (4 CPUs)
+  o pior quadro cai de 3,7-4,5 s para 0,1-1,6 s no Killzone (esperas 75-87 -> 5-7) e de 1,4-3,0 s para 0,6-0,7 s no
+  PCSE00269. Próximo passo: medir em gameplay com o cache frio `--shader-workers=` acima do automático (metade das CPUs)
+  e, se ganhar lá, subir o padrão (o Dolphin usa todos os núcleos menos 3)
+- (01/12/2026, falta testar) [P2][M] **MXCSR do guest na entrada/saída do código x64** (perf/mxcsr1, merge f28d8ed4):
+  o trampolim carrega o modo VFP do guest (FTZ+DAZ, arredondamento ao mais próximo) uma vez, o epílogo e cada chamada
+  ao host (`X64Emitter.CallHost`: callouts, caminhos lentos VFP/NEON) voltam ao do host, e o filtro de falhas do
+  Windows dá ao handler gerenciado o modo padrão do CLR (0x1F80); 0 `ldmxcsr` por op VFP (eram 2), como o Dynarmic
+  (`SwitchMxcsrOnEntry`/`OnExit`) e o Ryujinx. Testes `NativeJitTests.Mxcsr` (cada restauração tirada derruba 3 a 10
+  casos; data abort no meio de código VFP sai com o modo do host), bancada `CpuVfpLoopBenchmarks`: laço de 8 ops VFP
+  −60% (122-136 → 43-53 us), laço com chamada −35%. Doc: `docs/notes/native-jit.md` (VFP fast paths). O que testar:
+  Killzone: Mercenary no PC em gameplay (andando com HUD e arma, com print): fps e a linha `PERF steady thread
+  killzone_vita` (ms/quadro) antes × depois, pelo roteiro A/B `<scratchpad>\mxcsrclose\kzab.sh` (mesmo código com e
+  sem o diff do merge, `kzm.nav`, `--audio`, janela de medida do `heavy.sh`), máquina calma; e que a física/áudio do
+  jogo não mudou (nenhum número de ponto flutuante do guest muda: os testes conferem bit a bit com o interpretador).
+- (01/12/2026, falta testar) [P3][M] Import sem quem exporte com o stub do 3.74 (fix/importstub). No modulemgr 3.74
+  (decomp, só estudo) um NID que nenhuma biblioteca carregada exporta ("Library function entry not found ...
+  (ignored)") fica com o stub "não ligado": só as duas primeiras palavras são escritas, `sub r12, pc, #8; mov pc, #0`
+  (0xE24FC008, 0xE3A0F000), a chamada salta para 0 com r12 = o stub, e o stub é ligado quando uma biblioteca que o
+  exporta carrega (e volta a "não ligado" quando ela sai). O VitaSharp dava a esses imports o stub de HLE que devolvia
+  0. Agora o linker escreve o stub "não ligado" para um NID que nenhum módulo carregado exporta, que não está no
+  `nids.txt` e que o HLE não implementa (os NIDs do firmware sem HLE continuam com o stub de HLE que devolve 0; o censo
+  do 3.74 em `docs/hle/data` não tem nenhum NID fora do `nids.txt`); o módulo que exporta depois religa o stub. Log e
+  F8: o aviso "import sem quem exporte: NID ..., biblioteca ..., stub ..." sai na ligação, a linha "UNLINKED import"
+  do resumo de HLE (`hle_errors.txt` da captura, relatório da sessão) diz que a chamada salta para 0, e o prefetch
+  abort do salto para 0 nomeia o stub, o NID e a biblioteca. Testes: `UnlinkedImportTests` (stub escrito, a falha
+  nomeia o import, o exportador carregado depois religa, NID do firmware sem HLE devolve 0), e os de
+  `KernelModuleLoaderTests`, `SaveStatePluginTests` e `ModuleLoadCodeInvalidationTests` que esperavam o stub de HLE.
+  O que testar: os jogos e homebrews de sempre continuam abrindo; um homebrew que importa de um plugin não instalado
+  cai (como no Vita) e o log/F8 dizem qual import ficou sem quem exporte; com o plugin instalado ele roda.
+- (01/12/2026, falta testar) [P3][P] `Log.WarnOnce`/`Log.InfoOnce` sem custo quando a chave já foi vista
+  (perf/logonce): os 39 chamadores de chave concatenada (`"prefixo" + x`: `Clib.Overflow`, `MediaPlayer` "avpix",
+  `FFmpegVideoDecoder` "viddec-pix", `Audiodec` "audiodec-noffmpeg", NIDs do NP/shell/troféus, Sas, Ngs, Jpeg, Vulkan,
+  JIT...) passaram a chave interpolada (`$"prefixo{x}"`, formatada pelo `OnceKeyHandler` num buffer por thread, a
+  mesma chave de antes); o `InfoOnce` ganhou as sobrecargas com handler (`InfoOnceMessageHandler`: com o nível info
+  desligado nada é formatado e a chave não é gasta, como o `InfoOnce(string, string)`), e `WarnOnce`/`InfoOnce` com
+  chave `string` e mensagem interpolada também só formatam a mensagem na primeira vez (vale para os ~200 chamadores de
+  chave fixa, sem mudar o código deles). A primeira chamada loga a mesma linha de antes. Testes em `AllocationTests`
+  (chamada repetida 0 B, primeira linha igual, nível info desligado, `Clib.Overflow` de verdade). O que testar: as
+  mensagens de aviso únicas continuam iguais no log e no F8 (ex.: `sceSysmoduleLoadModule: ... not found`), uma vez
+  por chave, e a linha `PERF allocated` não sobe num jogo que repete um desses avisos (truncamento do `__*_chk`,
+  formato de vídeo).
+- (01/12/2026, falta testar) [P3][P] **PreciseSleep: o desktop não gira mais o fim das leituras do cartão.** Desde
+  o ffdf1034 o `PreciseSleep.Until` gira só a latência medida do timer (não um meio milissegundo fixo), e desde o
+  687406da os delays e timeouts do guest no Windows esperam na thread única de timers; o que ainda girava sem o guest
+  ver era o `IoTiming.Read`: no Windows o timer acorda ~0,5 ms tarde, então toda espera de leitura com menos de ~0,6 ms
+  era girada inteira (Dead Space: ~6 s de 10 s da thread principal). Decisão: a espera de leitura só dorme
+  (`IoTiming.SpinsToDeadline = false`), porque o atraso já vira crédito da próxima leitura da thread e uma série de
+  leituras continua levando o tempo do dispositivo mais um atraso; vblank, delays, timeouts e a latência de syscall
+  continuam girando o atraso do timer (o fim delas o guest vê). O perfil celular não muda (a linha `Phone profile:`/F8
+  continua certa). Teste: `IoTimingHostLatenessTests.AReadSleepsPastTheTimersLatenessInsteadOfSpinning` (timer
+  simulado de tick de 0,5 ms: 0 us girados e a série no tempo do dispositivo + 1 tick; sem a correção girava 6.000 us).
+  O que testar: Dead Space no PC num trecho com carregamento (boot/streaming): o tempo de carga igual ao de antes e a
+  CPU do processo menor na linha `PERF steady` (thread principal).
+- (01/12/2026, falta testar) [P3][M] **Modo celular no PC: núcleos lentos.** Um núcleo do PC roda o código do guest
+  ~7x mais rápido que o A76 do celular (medido em 27/11), e um limite de CPU por cota só divide o tempo em fatias de
+  velocidade total e nenhuma. Agora `VITASHARP_PHONE_CORE_SLOWDOWN=k` (k > 1, até 20; só com o perfil celular) faz
+  cada trecho de código do guest levar k vezes o seu tempo de host no núcleo: a thread gira (k-1)x o tempo do trecho
+  no fim dele (chamada HLE, fim do `Run`) e na janela de ritmo dentro de um trecho longo (~0,25 ms de guest), antes do
+  ritmo de 333 MHz olhar (`Cpu/CpuCore.SlowCore.cs`). O trabalho de host das chamadas HLE e as esperas não são
+  esticados. A linha `Phone profile:` do log e a nota `phone-profile:` da captura F8 dizem
+  `cores 7x slower (each stretch of guest code spun 6x more, ...)` ou `cores at host speed`. Testes:
+  `PhoneProfileTests.SlowCoresSpinTheirGuestCodeButNotTheirHleWork` (relógio de host simulado; HLE que bloqueia 1 s
+  simulado por chamada não é esticado; k = 1 não gira) e `TheSlowCoresFactorIsReadAndReported`. O que testar: rodar um
+  jogo com `build/phone-profile.ps1` e `VITASHARP_PHONE_CORE_SLOWDOWN=7` e comparar o `PERF phases` (ms de CPU por
+  quadro das threads do guest) com o do celular (Killzone `killzone_vita` 21,5 ms/quadro no celular, 2,7 no PC sem o
+  fator) e a linha `Phone profile:` no log e no F8.
+- (01/12/2026, falta testar) [P3][P] **Testhost do Linux/macOS com o registro de crash nativo** (fix/testhostcrash;
+  o resto de "Crash no código gerado"): o testhost instala o `NativeCrashRecord` no Linux/macOS
+  (`tests/VitaSharp.Tests/TestHostCrashLog.cs`): o arquivo é mapeado em `<temp>/vitasharp-testhost-crash-<pid>` e
+  apagado na hora (o mapeamento continua sendo a página do handler; nada fica para trás), então um teste que derruba o
+  testhost em código nativo deixa a linha `FATAL native exception (crash record): signal 0x0B at pc ... generated code
+  +0x... guest block ... guest R15=... r0=...` na saída do `dotnet test`, em "Test host process crashed", onde antes
+  só havia a mensagem do runtime. Os testes da ordem dos handlers não trocam mais o bloco de dados global
+  (`DataForTests` saiu): `InstallLinux` recebe o bloco, e eles passam o seu, sem tocar no handler instalado do
+  testhost. Testes: `NativeCrashRecordTests.TheTestHostInstallsTheCrashRecordAndLeavesNoFile` e
+  `ATestHostThatCrashesInGeneratedCodePrintsTheFatalLine` (um `dotnet test` filho com
+  `VITASHARP_DEBUG_NATIVE_CRASH=testhost` cai no `TheTestHostCrashSelfTest` e a saída tem a linha). O que testar: no
+  Linux, no macOS ou no WSL, `VITASHARP_DEBUG_NATIVE_CRASH=testhost dotnet test tests/VitaSharp.Tests --filter
+  FullyQualifiedName=VitaSharp.Tests.NativeCrashRecordTests.TheTestHostCrashSelfTest` termina com "Test host process
+  crashed : FATAL native exception (crash record): signal 0x0B ..." e sem pasta `vitasharp-testhost-crash-*` no temp.
+- (01/12/2026, falta testar) [P3][P] Piglet (GLES2 sobre GXM): o caminho de cada draw sem alocação (perf/gxmdraw).
+  Achado por sondas com `GC.GetAllocatedBytesForCurrentThread()` em volta de cada passo do draw: 96 B da comparação
+  das duas faces do stencil (`PgStencilSide` era `struct` sem igualdade própria: o `Equals` punha as duas em caixa;
+  agora `record struct`); 72 B de um `PgTarget` novo por draw só para comparar com o da cena aberta (agora descrito
+  num alvo reusado, que vira o da cena quando uma cena nova começa); com um framebuffer object, 1.088 B da checagem de
+  completude (`FboStatus`, feita duas vezes por draw, com LINQ, lista e array; agora sem nada alocado, mesma ordem dos
+  erros); e ~1,3 KB do `DrawCommand` do `sceGxmDraw` só com a fila da GPU fria (os comandos voltam ao pool quando o
+  worker os executa; numa cena do tamanho das anteriores o draw não aloca). `CreateVertexProgram`/
+  `CreateFragmentProgram` repetidos, buffers de uniforms padrão e o `sceGxmDraw` com o pool cheio já davam 0. Fica por
+  cena, não por draw: os comandos `BeginScene`/`EndScene`/`Finish` enviados à GPU (~280 B por cena). Teste:
+  `PigletHotPathAllocationTests.TheGxmWorkOfADrawAllocatesNothing` (glDrawArrays, glDrawElements e line strip de
+  arrays do cliente, uniforms e blend mudando, no pbuffer e num framebuffer object com depth e stencil de duas faces,
+  800 draws cada; sem a correção 134.400 B no pbuffer, com ela 0 e 0). O que testar: um jogo ou app GLES2 (libScePiglet) desenha igual a
+  antes, e a linha `PERF allocated` do F8 cai
+- (01/12/2026, falta testar) [P3][M] **Modo celular no PC: as esperas acabam no prazo como o nanosleep do celular.**
+  O perfil celular (`--phone-profile`) desligava todo giro (`HostTuning.AvoidBusyWaits`, como no Android), mas no
+  Windows o timer de alta resolução acorda ~0,5 ms depois de um prazo curto, então um sceKernelDelayThread(1000) do
+  perfil durava 1,5 ms contra ~1 ms no celular (TestGame `delay_late_500us` p50 529 us no perfil contra 89 us no
+  celular). Agora o perfil mantém só o trecho que o desktop gira antes de um prazo (a latência medida do timer, na
+  thread de timers e no fim do `PreciseSleep.Until`: `HostTuning.PhoneTimerAccuracy`); o notificador de vblank
+  continua dormindo e o celular continua sem nenhum giro. `VITASHARP_PHONE_PRECISE_WAITS=0` volta a só dormir. A linha
+  `Phone profile:` do log e a nota `phone-profile:` da captura F8 dizem qual modo está ativo ("on time like the phone's
+  nanosleep" ou "as late as the host timer fires"). Teste: `PhoneProfileTests.TheProfilesWaitsEndOnTimeLikeThePhonesNanosleep`
+  (timer simulado que dispara 520 us atrasado: 1000 us com o perfil, 1520 sem o modo e no celular). O que testar: rodar
+  o TestGame com `build/phone-profile.ps1` no Windows e conferir `delay_late_500us` perto dos 89 us do celular (antes
+  529 us) e a linha `Phone profile: on: waits without spinning, on time like the phone's nanosleep` no log e no F8.
+- (01/12/2026, falta testar) [P3][M] Magnetômetro, a fila de registros do driver (fix/magrest;
+  `docs/notes/hardware-coverage.md`): no Vita o `sceMotionDevRead` (e o `sceMotionDevReadForMagnCalib` da
+  atualização de calibração, leitor 0x10005) copia da fila do SceMotionDev os registros de 0xF0 bytes que aquele
+  leitor ainda não leu (FW 3.74 FUN_81004420: até 64, com mais esperando ficam os mais novos; um leitor por processo);
+  cada amostra traz o contador, as bandeiras e as palavras brutas do giroscópio (+0x20), do acelerômetro (+0x2C) e do
+  campo (+0x32, bit 0x8), que o driver_us converte pela calibração de fábrica (FUN_8100a478/a52c/a5fc). O VitaSharp
+  devolvia 0 registros. Agora cada amostra do host vira um registro (um por amostra, contador e tempo crescentes, os
+  eixos do driver pela inversa do mapeamento do PCH-1000, escalas nominais da calibração: ±8 G, ±2000 °/s, 0,15 µT),
+  com o campo só com o magnetômetro ligado; parado, um registro do aparelho deitado por chamada; `*updated` opcional.
+  O `dataInfo` do `sceMotionGetSensorState` (+0x38) é o byte +8 do registro (o driver_us o copia), 0 sem
+  parada nem leitor alheio: o VitaSharp já o deixava 0.
+  F8: linha `motion:` no context.txt (fonte viva ou parada, magnetômetro, campo estável e valor, amostras, versão da
+  calibração, posição de cada leitor). O magnetômetro de um controle no PC não existe no SDL (só acelerômetro e
+  giroscópio); no PC o campo vem do `--input=heading@`. Testes: `MotionMagnetometerTests` (registros com o campo,
+  leitores independentes e os mais novos num buffer curto, parado, linha do F8) e `SystemKernelServicesTests`.
+  Testar: no Android, a calibração do magnetômetro do sistema (Configurações) ou um app de bússola vê o campo mudar ao
+  girar o celular; no PC, `--input=heading@0:90` e a captura F8 mostra `motion: ... magnetometer on, field stable`.
+
+- (01/12/2026, falta testar) [P3][M] Caminhos quentes sem custos escondidos (antes parte de "Reflexão o mínimo
+  possível"): boxing, `params`, interpolação em logs desligados, LINQ e lambdas por quadro, `ToString()` de enum em
+  logs. Em duas partes. perf/reflect1 (30/11): reflexão do boot (`PluginFramework.s_nids` lido da tabela do
+  `HleBinderGenerator`) e LINQ por quadro/chamada HLE (`VitaSystem.BgmHolder`, `SharedFb.Registry`, descarte de listas
+  do `sceGxmEndCommandList`/`sceGxmDestroyDeferredContext`). perf/hotpaths (01/12): o Piglet (libScePiglet, GLES2
+  sobre GXM) por chamada e por draw: `glUniform*` sem `params float[]/int[]` nem closure por chamada (valores num span
+  na pilha ou lidos direto da memória do guest), 104 → 0 B por chamada; estado de blend de cada draw sem LINQ nem
+  array novo, 40 → 0 B por draw com cor de blend não branca; o draw sem lista de índices nova por
+  `glDrawArrays`/`glDrawElements` (buffer por thread), sem enumerador em caixa sobre `IReadOnlyList`, sem lista de
+  texturas nem array de streams novos, clear sem arrays novos: −744 B por quadro de 4 draws (1.317.184 → 1.168.384 B
+  em 200 quadros; o resto vem do caminho GXM, item aberto em "Desempenho (PC)"). Revalidado: `Log.Trace`/`Log.Debug`
+  já usam handler de string interpolada (nada formatado nem em caixa com o nível desligado) e nenhum chamador
+  concatena; nenhum `params object[]` em caminho quente; as chaves concatenadas do `WarnOnce`/`InfoOnce` ficaram num
+  item aberto. Teste: `PigletHotPathAllocationTests` (sem a correção 83.200 B e 8.000 B; com ela 0). O que testar: um
+  jogo ou app GLES2 (libScePiglet) desenha igual a antes, e a linha `PERF allocated` cai
+- (01/12/2026, falta testar) [P2][M] **Testhost cresce até ~10 GB: emuladores descartados continuam alcançáveis.** Medido 29/11/2026
+  (release/20261129, suíte inteira, 8.411 testes, 536 s): working set 0,9 GB (1 min) → 4,4 GB (2,5 min) → 7,1 GB
+  (4 min) → 9,7 GB (8 min); é heap gerenciado retido (comitado do GC 8,3 GB; gen2 4,1 GB + LOH 3,9 GB depois de 42
+  GCs de gen2), não memória nativa. O gcdump (limite de 10 M objetos) mostra ~280 cópias de estruturas por sistema
+  emulado (`MotionSample[]`, `GeVertex[]`, `Dictionary<uint, Func<uint>>`, dicionários de `HleCost`): emuladores
+  inteiros retidos. Prova: um `HleHarness` criado e descartado (`using`), com 3 `GC.Collect`, deixa o `Emulator`
+  vivo (`WeakReference.IsAlive` = true). Suspeita principal: algo do sistema se registra no `GuestMemory` do
+  `GuestMemoryFixture` (compartilhado pela coleção "guest" inteira) ou num estático e não sai no `Emulator.Dispose`.
+  Falta: `dotnet-dump` do teste mínimo (criar/descartar um `HleHarness`) + `gcroot` do `Emulator` para achar a raiz,
+  corrigir a saída no `Dispose` (é bug de produto se a raiz for do Core: uma sessão nova do desktop vaza a anterior),
+  e o teste: N ciclos de `HleHarness` → o `Emulator` coletado. Com os shards (`build/test-shards`) o pico por
+  processo deve cair (não medido), mas o vazamento continua.
+  1ª raiz corrigida (fix/leak1 dd7895a5): o `gcroot` mostrou o estático `GuestThread.CallbackProcessor` (o
+  `ThreadMgr` do último processo criado). Agora o slot é por processo (`Kernel.CallbackProcessor`), e a linha
+  `previous sessions:` sai no log e no context.txt do F8. Com isso, 3 `HleHarness` seguidos são coletados. Falta:
+  a 2ª raiz suspeita é o estático `HleGuestCode.Placed` (chave `(AddressSpace, Id, owner)`, com owner = o
+  `HleRegistry` → `Emulator`; só sai no `Replace`). Ele cresce a cada emulador que pede um guest-code
+  (`GetHleGuestCode`) e nunca é limpo no `Dispose`. Correção: `HleGuestCode.Forget(owner)` no
+  `HleRegistry.DisposeModules`, com teste (`GetHleGuestCode` de um NID com guest code → `Dispose` → `Emulator`
+  coletado). Também falta medir a suíte antes/depois (pico do testhost e tempo, `HEAVY_EXCLUSIVE=1`) e procurar
+  outras raízes na suíte (dump no meio da suíte + `gcroot` de 2 ou 3 `Emulator`).
+  2ª, 3ª e 4ª raízes corrigidas (fix/leak2, 30/11/2026), cada uma com teste em `EmulatorLifetimeTests` que cria e
+  descarta 3 sessões e conta as vivas com `WeakReference` depois de `GC.Collect`: (2) `HleGuestCode.Placed`
+  (estático, chave com o `HleRegistry`): `HleGuestCode.Forget(owner)` no `HleRegistry.DisposeModules`
+  (`EndedSessionsThatPlacedGuestCodeAreCollected`, sem a correção Expected 0 / Actual 3;
+  `EndingASessionKeepsTheGuestCodeOfTheOthers`); (3) `RegMgrSystem` assinava o `Registry.Changed` (um `Registry` por
+  pasta de dados, vive o processo) com um callback do registro iniciado e nunca desassinava: agora `IDisposable`
+  (`EndedSessionsThatWatchedTheRegistryAreCollected`); (4) achada pelo `gcroot` (`HandleTable strong -> Object[] ->
+  CpuCore[] -> CpuCore -> GuestThread -> Emulator`): a tabela estática `CpuCore.s_lagLedgers` (4096 vagas, lida por
+  toda espera com prazo) recebia o núcleo de cada thread na construção e só o soltava no `Dispose` do núcleo, que só
+  a carga de estado chama; toda sessão que rodou uma thread do guest ficava presa, e depois de 4096 núcleos os de uma
+  sessão nova não entravam mais no livro (bug funcional do relógio de atraso no Android/testhost). Agora o núcleo
+  de uma thread do guest entra no livro quando a thread do host começa e sai quando ela termina
+  (`EndedSessionsWhoseThreadsRanAreCollected` e `AThreadsCoreIsInTheLagLedgerOnlyWhileItRuns`, sem a correção
+  Expected 0 / Actual 3 e Expected False / Actual True). 50x sob carga dos testes de vida com thread +
+  `GuestClockLagTests` + `WorkClockTests`: 50 rodadas, 0 falhas. Medido (30/11/2026, shard 0/4 = 2.528 testes, 217 s
+  nos dois casos): pico do working set do testhost **2.127 MB na release → 990 MB com as correções (−53%)**.
+  Falta: um `gcroot` no fim de um shard para achar as raízes que sobram (o "depois" ainda sobe até ~1 GB em 3,5 min) e
+  liberar o `CpuState` nativo (<1 KB por thread) das threads apagadas: hoje só a carga de estado chama
+  `CpuCore.Dispose`. Liberar no fim da thread do host é errado (a thread encerrada fica DORMANT e pode ser reiniciada;
+  `HleContext.Cpu`, as esperas e o save state ainda leem `Core.State`); o caminho é liberar quando o `CpuCore` for
+  coletado (finalizador com guarda contra liberar duas vezes) ou no `DeleteThread` depois que nada mais o lê, com
+  teste. A linha `previous sessions: N ended, M still held` conta as sessões presas mas não diz a raiz: para achá-la,
+  `dotnet-dump collect --type Heap` + `gcroot` de um `Emulator` (receita em docs/notes/debug-mode.md).
+- (01/12/2026, falta testar) [P3][M] Unwind do arena do JIT x64 para perfis de CPU e pilha de crash (branch perf/unwind1): uma
+  `RUNTIME_FUNCTION` do trampolim ao fim do arena com o prólogo do trampolim (8 push + `sub rsp,552`), registrada com
+  `RtlAddGrowableFunctionTable` (como o CoreCLR; modelo do Dynarmic), nada por bloco; `VITASHARP_NATIVE_UNWIND=0`
+  desliga. Linux/macOS: `VITASHARP_PERF_MAP=1` grava `/tmp/perf-<pid>.map` (gravado também ao sair do processo).
+  F8: linha `FATAL native exception call chain (innermost first)` no crash nativo do Windows, atravessando o arena.
+  Feito: `X64UnwindTests` (caminhada `RtlVirtualUnwind` de dentro de um bloco chega aos mesmos quadros do chamador do
+  trampolim; sem o registro falha), `NativeCrashLogTests` (a linha no crash de verdade, falha sem ela), 0 B em 1000
+  blocos; no WSL o mapa sai com as linhas dos blocos. Falta: pilha atravessando o arena no Linux (`perf --call-graph
+  dwarf` precisa de jitdump com unwinding info) e a pilha no PerfView em gameplay (ETW de kernel pede admin).
+- (01/12/2026, falta testar) [P3][G] try/catch de Core (fora Hle/Kernel) e Renderer.Vulkan revalidados (branch perf/trycatch-core): 417 try, nenhum novo por draw/instrução (os quentes são os já medidos do trycatch2). Feito: leitura de registro, chaves KIRK, patches, zRIF sem exceção como fluxo (`HexText`, `TryFromBase64String`); números que estouravam (OverflowException) no registro, nos patches, no cache de bibliotecas do firmware, na leitura do /proc do relatório de threads e na entrada da captura F8 não derrubam mais a carga; buffer de host num device sem memória cached+coherent não lança e pega mais uma exceção a cada criação; catches que engoliam erro (dump de shader, cache SPIR-V, loader Vulkan, input.json, good-runs, hook de thread) e falhas do JIT/pré-compilação (antes só no stderr) agora dizem no log; `PERF exceptions` nomeia o nosso método que chamou a biblioteca que lançou (`X via Y`). Os catches vazios restantes (~45) são limpeza best-effort (apagar temporário, fallback de entry point) e ficam; nenhum try novo por draw/instrução na área. Falta: entrar na release com a suíte do lote.
+- (01/12/2026, falta testar) [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
+  Android). Feito (perf/trycatch-ui): censo dos 196 sites, nenhum em caminho por quadro e nenhuma exceção como fluxo
+  normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado vai para o log; um passo com
+  número fora da faixa não lança mais `OverflowException` para a leitura do pad do jogo), no launcher (`ShellOpen`:
+  abrir pasta/link que falha vai para o log) e no `BufferedPcmStream` (Pause/Resume do dispositivo de áudio que falha
+  vai para o log). Falta: `Runner` (título da janela) e `Sampler.HostThreadCpu` ainda têm `catch { }` — trocar por
+  `WarnOnce` quando houver como testar sem janela/processo real.
+- (01/12/2026, falta testar) [P3] try/catch em Hle/Kernel (294 sites revistos, branch perf/trycatch-hle): feitos `Rtc.TryCreateDate` (Rtc e Fios
+  sem exceção como fluxo), `nan("0x")` com TryParse, `Utf8.IsValid` na checagem UTF-8 do AppUtil, `TryFromBase64String`
+  no sceNpWebApiUtilityParseNpId, log da falha ao abrir o stream de áudio do host (antes `catch { }`, que escondia
+  também um NullReferenceException) e o parse do sceJson com um só try/finally na entrada em vez de um por valor
+  (o de cada valor não era necessário; medida 0%: 98,96 x 98,97 ms por parse de ~1000 valores). Falta: conferir no
+  firmware (SceProcessmgr) o que `sceKernelLibcMktime` faz com ponteiro de tm inválido e estreitar o `catch { }` dele;
+  um `TryAlloc` no `GuestMemory` para os 9 sites do HLE que tratam falta de memória guest por OutOfMemoryException
+- [ ] (01/12/2026, falta testar) [P3][M] Crash no código gerado, o resto do registro (fix/crashrest; completa os
+  dois itens abaixo; referências: Box64 `src/libtools/signals.c`, KSCrash `ksmem_copySafely`): no Linux/Android/macOS
+  o handler copia os r0-r14 do guest junto com o R15 e a linha do registro ganha `guest r0=0x.. ... sp=0x.. lr=0x..`
+  (o mesmo texto do Windows, `NativeCrashRecord.FormatGuestRegisters`); no macOS ele relê os bytes do bloco por
+  `mach_vm_read_overwrite(mach_task_self(), ...)` (libSystem, chamada pelo handler como o `signal`), então a linha diz
+  `block clean|dirty` como no Linux; e todo crash fatal escreve do próprio handler uma linha no stderr (`write(2)`,
+  syscall no Linux/Android, a da libc no macOS): `FATAL native exception (crash record): signal 0x0B at pc 0x..
+  address 0x.. generated code +0x.. guest block 0x.. thread 0x.. guest R15=0x.. thumb=1 r0=0x.. ... lr=0x.. (hex; the
+  full record is in native-crash.bin)`, uma vez por falha, para o testhost (que não tem próximo início) dizer onde
+  caiu (o testhost ainda não instala o handler: item curto em Diagnóstico). Testes: `NativeJitTests.The{Arm64,X64}CrashHandlerRecordsGuestRegistersReadsMacGuestCodeAndWritesItsLine`
+  (handlers ARM64 no sandbox e x86-64 pelo thunk System V, com write e mach_vm_read_overwrite falsos: registros,
+  bloco limpo e sujo, a linha do stderr, nenhuma linha quando o runtime trata a falha) e
+  `NativeCrashRecordTests.ThePageReadsBackAsTheRecord` (registros na linha) e, no CI Linux/macOS, os testes de
+  processo filho `ASegfaultInGeneratedCode...`/`...GuestCodeChanged...` (linha do stderr, registros, clean/dirty
+  também no macOS). Testar: num crash do jogo no código gerado
+  no Linux/macOS/celular, a linha `FATAL previous session crashed` do próximo início traz `guest r0=... lr=...` (e no
+  macOS `block clean|dirty`); rodando pelo terminal, o stderr da sessão que caiu traz a linha `FATAL native exception
+  (crash record)`.
 - [ ] (30/11/2026, falta testar) [P3][M] Crash no código gerado diz se o bloco está "sujo" e cita as
   últimas linhas do log (feat/crashgen2): o decodificador guarda em cada bloco o tamanho e um hash de 16 bits dos bytes
   do guest que leu (`Block.GuestCode`, na 4ª palavra da tabela de grânulos); a linha `FATAL native exception ...` de um
@@ -4128,6 +4706,63 @@ adiante.
     ou arquivo no log. Uma tentativa só; próximo: `--trace-hle-only=sceIo+sceFios+sceKernelSignalCond` nesse boot para
     ver se a operação chegou ao sceIo e quem deveria acordar o escalonador do FIOS (pode ser o mesmo tipo de corrida
     da trava do MGS3).
+    Reproduzido em 02/12/2026 (headless com `--vulkan`, menu → direita → X → X "Start Game" no quadro ~390;
+    `LoadExec app0:MGS2.self` e trava no quadro 1004): outro retrato. As threads do FIOS NÃO estão paradas com
+    trabalho: o SceFiosIO fez `sceIoPread` de 64 KB até o fim e voltou a esperar no SceFiosSchedulerWakeup (nenhum sinal
+    de suspensão ou de wake perdido). Quem trava é a main: `Running in sceKernelLockLwMutex`, pc 0x811B57AC, since-hle 0,
+    8 milhões de Lock/UnlockLwMutex em ~20 s (um laço de espera ativa do jogo com lock/unlock), enquanto as outras 17
+    threads esperam e a SceGxmDisplayQueue fica "blocked in the host" (pc 0). Próximo: descobrir o que esse laço lê
+    (endereço do lwmutex e a palavra testada, `--watch` no pc 0x811B5798..0x811B57AC) e quem deveria escrevê-la.
+    Medido em 02/12/2026 (fix/mgs2loop, WIP): o F8 agora diz "busy loop" (main: 9 M chamadas HLE sem espera,
+    `sceKernelLockLwMutex(0x82172438) lr=0x811B5763` + `sceKernelUnlockLwMutex2(0x82172438) lr=0x811B5779`). O laço é
+    um alocador do jogo (0x811B574C: trava o lwmutex global, desiste se heap+0x3C != 0, senão percorre os blocos com
+    marcador 0xFF e tamanho em +4; devolve 0 sem bloco livre), chamado em volta até conseguir memória, de dentro do
+    callback readOffset do leitor de filmes (0x81599948: enche o anel até 0x40000 à frente chamando a função de
+    enchimento em arg+0x5C) — e o readOffset roda na main, dentro do `sceMp4OpenFile` (guest-calls). Causa: no
+    libscemp4 3.74 o OpenFile só chama o `open` do jogo na thread de quem chama e cria a thread "avPlayer
+    FileStreaming" (decomp 0x81006750..: sceKernelCreateThread + StartThread), e é ELA que chama size/readOffset em
+    blocos de 0x10000; o nosso HLE lê o arquivo inteiro na main antes de devolver, então quem libera os blocos do
+    alocador (provavelmente a própria main, no laço do jogo; não medido) nunca roda. Correção a fazer: OpenFile devolve depois do `open` e uma
+    thread guest "avPlayer FileStreaming" (Kernel.CreateThread + HostBody) faz as leituras; o demuxer precisa abrir
+    sobre um arquivo que cresce (AVIO próprio que espera os bytes com espera de guest) em vez de esperar o arquivo
+    inteiro. Teste: o modelo do leitor em Mp4CallbackReadTests com um alocador que só libera quando a thread de quem
+    chamou o OpenFile volta a rodar.
+    Feito em 5bc00711 (OpenFile só chama o `open`; a thread "avPlayer FileStreaming" lê). Medido em 02/12/2026
+    (fix/mp4unit, WIP): o "Movie Decode Event" não é o problema (ele é setado e a Movie Decode Thread acorda em
+    laço); quem trava é o `sceMp4StartFileStreaming` na thread 'avPlayer Demux': o FFmpeg, depois de ler o moov (no
+    começo, ~0x8921) e achar o mdat, pula para o átomo de 0x36 bytes depois do mdat (0xF98942, fim do arquivo) para
+    procurar fragmentos; com o streaming sequencial antigo isso esperava o arquivo inteiro e o readOffset do jogo
+    parava no alocador em 0xA00000 (lê 10 MB à frente do consumo). No fix/mp4unit o streaming segue o leitor do
+    libscemp4 3.74 (decomp 0x81005fd0/0x8100682a, só estudo): fila de no máximo 3 blocos de 0x10000 à frente do bloco
+    que o demuxer lê, leitura fora da fila descarta a fila e reposiciona a thread (seek), readOffset = 0 é "ainda não"
+    (nova chamada após 100 us), curto = fim; F8: a entrada da thread de streaming diz o estado do handle
+    (`next block, demuxer at, seeks; handle N: StartFileStreaming done/not called, units read video#0 457 ...`).
+    Com isso o StartFileStreaming volta e o filme começa (457 unidades), mas o readOffset do MGS2 volta a girar no
+    alocador depois do pulo ao fim e da volta (o leitor do jogo não espera esse pulo; o libscemp4 nunca o faz).
+    Corrigido em 5eb6ff43 (fix/mp4unit): o `Mp4Demuxer.Open(Stream)` lê o cabeçalho só para a frente, como o
+    libscemp4 (durante o `avformat_open_input` o callback de seek da AVIO recusa pulos para depois dos bytes já lidos;
+    o tamanho continua respondendo; um filme com o moov depois do mdat é reaberto com seeks livres). Teste
+    `VideoDecoderTests.AStreamedMovieHeaderIsReadFrontToBack` (falha sem: "read at 0x3CA26, past mdat"). No jogo
+    (headless, nav: wait 260, direita, X, wait 90, X): o MGS2 passa do logo e o filme de abertura toca (890 unidades
+    de vídeo no quadro 1405, 0 seeks, streaming 3 blocos à frente). Testar: MGS2 pelo menu da coleção → Start Game: o
+    filme "KONAMI ... PRESENTS / A HIDEO KOJIMA GAME" toca e o jogo segue.
+    Verificado em 02/12/2026 (fix/mp4unit 6f1e4902): sem `seekable = 0` (o callback de seek recusa o pulo, o
+    contexto da AVIO não muda de modo; o `StreamIo.Dispose` não solta a entrada na reabertura). Testes: o do
+    cabeçalho e o novo `Mp4CallbackReadTests.TimeConversionsUseTheLibraryUnits` falham sem as correções e passam;
+    Mp4*/AvPlayer*/HangCause*/SpooledMovie* 50x sob carga, 0 falhas. sceMp4TimeToPTS/PTSToTime corrigidos como o
+    libscemp4 3.74 (0x810003c2: tempo em 1/10000 s, t * 90000 / 10000; 0x810003b0: pts / 90000, segundos inteiros;
+    o HLE usava microssegundos). No jogo (headless): MGS2 passa do logo, o filme toca (885 unidades, 0 seeks, print
+    "A HIDEO KOJIMA GAME"); MGS3 chega ao PRESS START e o filme de abertura toca (sceMp4OpenFile/StartFileStreaming
+    = 0, 756 unidades, 0 seeks).
+    Pulo do MGS3 verificado em 02/12/2026 (fix/mgs3skip2): no MGS3 o botão que pula cena é o **START** (o X não pula;
+    no PS2 "the start button simply skips the scene", review do MGS3 em gamevortex; o HD mantém). No jogo (headless,
+    nav: título → START → New Game → primeira vez → Normal): START no filme sépia do Major Zero (avPlayer, quadro
+    5471) fecha o filme em 8 quadros (as threads avPlayer VideoDec/Demux/FileStreaming saem) e o jogo segue para o
+    salto HALO; START na cena em tempo real do paraquedas pula para o codec; X na mesma cena não pula (igual ao
+    console). Prints em `%USERPROFILE%\VitaSharpReports\mgs3-pulo`. F8/log: linhas `[mp4] open handle N: <caminho>`
+    e `[mp4] close handle N: <caminho>, before/after the end of stream; <unidades lidas>; <progresso do stream>`
+    (teste `Mp4CallbackReadTests.OpenAndCloseOfAMovieAreLogged`). Testar: MGS3, New Game, apertar START no filme e
+    nas cenas: cada um pula para a próxima.
   Entrega movida para "Corrigido, falta o usuário testar" (vidro do MGS3, mgs3g, 22/11/2026); o resto segue aberto aqui.
 - (29/11/2026, falta testar) [P3][M] Localização do próprio PC como fonte "system" (feat/gps-host1):
   `--location=system` (ou "system" no campo Localização) passa a responder ao SceLibLocation com o serviço de
@@ -4196,6 +4831,17 @@ adiante.
   falham sem o ajuste. O que testar: Killzone: Mercenary com `VITASHARP_INPUT_WAIT=1` (ou F8) parado no SECURITY SCAN:
   `[input-wait] WAITING FOR INPUT ... screen partly animated` ~20 s depois de a tela aparecer, sem alternar com
   LOADING; no vídeo do briefing e no combate do God of War II, ACTIVE.
+- (01/12/2026, falta testar) [P3] NpMatching2: porta de signaling 10070 (0x2756) no Init para os títulos que o próprio
+  módulo lista (fix/npm2port). Pelo np_matching2.suprx 3.74 (estudo): ao iniciar o signaling, o `sceNpMatching2Init` lê
+  o title ID do processo (`sceAppMgrAppParamGetString` 12) e, se ele é igual (`strncmp`, 9 caracteres) a um dos 5
+  literais de título do módulo, passa a porta para 0x2756, depois (e por cima) da 9307 da palavra de opção. A lista é
+  lida do `np_matching2.suprx` do firmware instalado (`FirmwareModuleData.TitleIds`), nunca guardada no HLE; sem o
+  firmware, nenhum título é listado. Log/F8: `np_matching2: Init, signaling port <porta> (<motivo>)`. Testes:
+  `GeneralHelpersTests.TitlesTheFirmwareModuleListsGetTheirOwnSignalingPortAtInit` (título listado com e sem a palavra
+  de opção, não listado, prefixo/sufixo de literal, sem o módulo; os casos listados falham sem a correção: 9305/9307) e
+  `OnlyWholeTitleIdStringsAreReadFromAModule`. O que testar: nada a ver na tela; num jogo da lista do módulo 3.74 (o
+  Killzone: Mercenary é um deles) com o firmware instalado, o log mostra `signaling port 10070 (title ... is listed in
+  the firmware module)` quando o jogo inicia o Matching2; nos outros, 9305.
 - (29/11/2026, falta testar) [P3][P] NpMatching2: porta de signaling 9307 no Init com o bit 0 da palavra de opção
   (fix/np2-port1). Pelo np_matching2.suprx 3.74 (estudo): o `sceNpMatching2Init` (NID 0xEBB1FE74), depois de criar o
   contexto e antes de iniciar a biblioteca, passa a porta de signaling para 0x245B (9307) quando o NID_28CF3F83 (apps
@@ -4541,6 +5187,20 @@ adiante.
   lê esses dados na CPU (Croixleur Sigma e Jak and Daxter só desenham com eles). Testar: Croixleur Sigma
   (PCSG00537) na seleção de personagem e nos diálogos, e Jak and Daxter Collection (PCSA00080) nas sombras do chão:
   tudo igual a antes, sem queda de fps (a linha "program stores" no resumo da sessão mostra quanto é devolvido).
+- [ ] (01/12/2026, falta testar) [P2][G] Gravar tudo: estados de vários processos sobem sem os programas, 4ª entrega
+  (fix/multiproc; fecha o item): o parentesco e o modo de lançamento de cada processo. O boot de um estado punha todo
+  processo além do primeiro como filho do primeiro, sem as flags de lançamento e com entrada no SceAppMgr: um processo
+  que um aplicativo abriu (o motor web do Browser, um serviço com a flag 0x200000) voltava filho do shell, e quando ele
+  terminava a tela ia para o shell e não para o aplicativo; o status que o shell lê (+0x74) perdia a flag de serviço; e
+  um processo criado pelo kernel (ksceKernelCreateProcess, sem entrada no SceAppMgr) era destruído por um aplicativo
+  novo do mesmo nome. A imagem de boot (versão 3) guarda o pid do pai, as flags de lançamento e se o processo tem
+  entrada; o boot cria cada processo debaixo do pai (estado antigo: debaixo do primeiro, como antes). Testes:
+  `SaveStateBootAllProcessesTests.TheShellGetsTheApplicationsEventsAndEachProcessKeepsItsParentAndLaunchFlags` (shell
+  declarado, aplicativo, filho do aplicativo na frente e processo sem entrada: o shell continua o shell, a tela certa
+  na frente, ao fim do filho a tela volta ao aplicativo e o shell recebe os eventos 3 e 4, o botão PS pede a LiveArea
+  do aplicativo). Testar: com o shell do Vita, abrir um jogo pela LiveArea (ou o Browser), gravar com F8, rodar o
+  rerun numa pasta sem o jogo: o jogo (ou o Browser) fica na frente; apertar o PS abre a LiveArea dele e voltar ao
+  jogo funciona; fechar o jogo pela LiveArea volta ao shell.
 - [ ] (30/11/2026, falta testar) [P2][G] Gravar tudo: estados de vários processos sobem sem os programas, 3ª entrega
   (feat/rec4): os pids do primeiro processo. O boot de um estado não conferia o pid do primeiro processo: um estado
   cujo primeiro processo tinha outro pid que o que o boot dá ao primeiro processo (um sistema que criou outros objetos
@@ -4625,7 +5285,7 @@ adiante.
   quem exporte: NID ..., biblioteca ...; no Vita 3.74 este stub saltaria para 0" e a lista entra no resumo de HLE que
   o `hle_errors.txt` da captura F8 e o relatório da sessão trazem ("UNLINKED import"). Testes:
   `UnlinkedImportTests`. Testar: num homebrew que importa de um plugin não instalado, o log e a captura F8 dizem qual
-  import ficou sem quem exporte.
+  import ficou sem quem exporte. Atualizado em 01/12/2026 (fix/importstub): o import agora fica com o stub "não ligado" do 3.74 em vez de devolver 0.
 
 - [ ] (24/11/2026, falta testar) [P3][M] Montagens somente leitura como o 3.74 (fix/adr4). O iofilemgr 3.74 guarda
   no ponto de montagem a marca de somente leitura (0x1000) e responde EROFS (0x8001001E) a abrir para escrita, criar,
@@ -4766,6 +5426,19 @@ adiante.
   conectados e um jogo com multijogador local (ou que vibra): cada controle move um jogador e a vibração chega.
   Falta (item "Modelo PS TV" em "Firmware e sistema"): o `vs0` do PS TV, HDMI, USB host, barra de luz, os
   dispositivos dummy, o tipo de placa na informação de hardware e os controles no Android.
+- [ ] (01/12/2026, falta testar) [P3][G] Modelo PS TV, 2ª entrega (feat/pstv2; `docs/notes/hardware-coverage.md`): no
+  3.74 o SceAVConfig testa o IsDolce em toda chamada HDMI e no volume master (depois da checagem do chamador e do
+  ponteiro NULL, `0x803A0102`), e o PS TV tem a placa 0x70 no hardware info. Feito: placa 0x70 no KBL, no
+  `ksceSysconGetHardwareInfo` e na ponte (`_vshSysconGetHardwareInfo`); no PS TV o HDMI é um monitor que aceita todo
+  modo da tabela (`ksceHdmiSetVideoMode`/`SetAudioMode` = 0), e o SceAVConfig guarda resolução (lista do módulo,
+  senão `0x803A0101`), faixa RGB 0..2, escala da saída (0,8..1,2 nos dois planos da cabeça 1; leitura pelo registro
+  `hdmi_out_scaling_ratio`, padrão 0,9), volume master 0..30 (gravado em `/CONFIG/SOUND/master_volume`),
+  escurecimento automático (timer de ociosidade 1 do ScePower) e repassa o CEC ao SceHdmi. Revalidação: no portátil
+  o `sceAVConfigSetDisplayColorSpaceMode` respondia `0x803A0109`, mas no 3.74 é o PS TV que recusa; agora ajusta o
+  espaço de cor do painel (e o do SceCompat). A captura F8 (`context.txt`) tem a linha `model:` com o modelo e o que
+  muda nele. Testes: `PsTvModelTests`. Testar: Configurações > Emulação > Modelo = PlayStation TV, no Sistema do Vita
+  abrir Configurações > Som e Exibição (resolução HDMI, faixa RGB, ajuste da área de exibição, volume): os ajustes
+  ficam e voltam depois de reiniciar; o F8 mostra "model: PS TV (VTE-1000)". Falta: ver o item "Modelo PS TV".
 
 - [ ] (29/11/2026, falta testar) [P3][M] Matriz NED do magnetômetro como o driver_us 3.74 (fix/magnet1;
   `docs/notes/hardware-coverage.md`): o driver monta a referência do mundo (FUN_8100b380, TRIAD) a cada leitura do
@@ -5691,6 +6364,19 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
+- [ ] [P1][M] **Metal Gear Solid HD Collection (PCSE00020): MGS3 às vezes para no logo "METAL GEAR SOLID HD COLLECTION"** (tela preta com o logo no canto, depois do Start Game) ou congela no quadro 428 (fix/mgs3logo, 02/12/2026). **Não é dos plugins nem de limite de descritores:** 4 boots headless (nav: wait 260, X, wait 120, X), 2 sem plugins e 2 só com o fd_fix: sem plugins 1 parou no logo até o quadro 2212 e 1 chegou ao "PRESS START BUTTON"; com o fd_fix 1 congelou no quadro 428 (`hang cause: probable impasse` entre 'SceFiosCallback' e 'SceFiosLibdeflt1', condvars SceFiosSchedulerWakeup / SceFiosLibdeflt1, `lw word +8 = 1, kernel queue 1`) e 1 chegou ao título. O fd_fix não mexe em quantidade de descritores: ele só impede que o sistema invalide os descritores de um app na suspensão/retomada (README do FdFix; aqui o hook dele no ksceVopLookup só continua para o original), e o iofilemgr 3.74 não tem erro EMFILE (0x80010018). O MGS HD é um jogo de loja que roda no Vita sem plugins. Causa: intermitente no FIOS (libfios2 LLE do app0): num boot que chegou ao título o dump mostra 'SceFiosCallback' 4,3 s em laço de código do guest sem chamada ao kernel (pc 0x83095204, `host late 2412 ms`) e depois as threads do FIOS paradas nos condvars até voltar sozinho; no que parou no logo os quadros continuam (sem STALL do watchdog, sem `hang cause`). Mesma família do item da trava do MGS2 (fix/mgsfios2). Falta: (1) o F8/watchdog acusar "quadros apresentados mas o jogo não anda" (tela estática + threads do FIOS paradas) para que essa variante também saia com `hang cause`; (2) achar o sinal do lwcond que se perde (ou o laço do SceFiosCallback) com um teste sintético do protocolo do libfios2. Hipótese do sinal perdido do lwcond descartada (fix/lwcondrace, 02/12/2026): no 3.74 o `sceKernelSignalLwCond` do SceLibKernel é só a chamada ao kernel (`_sceKernelSignalLwCond`); o nosso caminho rápido em código do guest só pula o kernel com a palavra +8 em 0, e o `CondVar.WaitCond` conta o waiter nessa palavra sob o lock do cond antes de soltar o lwmutex (quem sinaliza segurando o mutex sempre o vê); no dump a palavra bate com a fila (1/1) e todo sinal que chegou ao C# acordou o seu waiter. Hipótese do laço de espera ativa do 'SceFiosCallback' descartada (fix/fioscb, 02/12/2026): o pc 0x83095204 (libfios2+0x15204) é um qsort (troca byte a byte, comparador por ponteiro de função, 1,1 M sceClibMemcmp), trabalho determinístico de 357.440 K ciclos idêntico em todo boot, bom ou travado. Nos boots travados quem gira é o **main**, dentro do libfios2 (pc 0x830831F6/0x83093F80: validação do handle de uma operação, mais sceKernelGetProcessTime; 22-33 M chamadas contra ~0,7-1 M num boot bom) esperando uma operação do FIOS que não termina, com todas as threads do FIOS paradas nos condvars (`kernel queue 1`, sem trabalho). **É regressão das mudanças do escalonador de 01/12** (headless, nav wait 260/X/wait 120/X, sem plugins, mesmo build): release 4 de 6 travados (1 congelado no quadro 447 com `busy loop` do main, 3 no logo com os quadros seguindo), com as três A/B desligadas (`VITASHARP_SCHED_EQUAL_SLICE=1 VITASHARP_SCHED_AFFINITY=0 VITASHARP_SCHED_PRIORITY_TAIL=0`) 0 de 4, só `VITASHARP_SCHED_AFFINITY=0` 1 de 4 (no logo): a afinidade não explica tudo sozinha, falta separar `VITASHARP_SCHED_EQUAL_SLICE=1` e `VITASHARP_SCHED_PRIORITY_TAIL=0` (6 boots cada; amostras pequenas). Pista: com a afinidade o 'SceFiosCallback' (prio 66, só o núcleo 2) chegou a esperar 1315 ms por um núcleo com todos ocupados (rel4; sem a afinidade no máximo 8 ms): no threadmgr 3.74 uma thread pronta de prio 66 preempta na hora quem roda no núcleo dela com prioridade menor (0x81001a28/SGI). Falta: achar quem segura o núcleo 2 nessa espera (um HLE que bloqueia no host sem soltar o núcleo, ou a preempção por afinidade que não chega a quem roda código do guest) e corrigir com teste determinístico. F8 (fix/fioscb): o watchdog agora acusa também a trava com quadros (`[watchdog] STALL: frames presented but the game does not advance: 'main' ... has been in a busy loop for 5 s`, a 5/30/120 s, `Kernel/FramesWithoutProgress.cs`), com o mesmo dump e `hang cause`. Hipótese "o núcleo 2 preso por quem não é preemptado" descartada como causa (fix/schedcore, 02/12/2026): num boot travado (congelado no quadro 445, `main` em espera ativa, threads do FIOS paradas nos condvars) nenhuma thread esperou mais de 11 ms por um núcleo; a espera de 1315 ms do rel4 não é necessária para travar. Separação das três mudanças (headless, nav acima, sem plugins; travado = print do quadro 1600 no logo ou congelado): só `VITASHARP_SCHED_EQUAL_SLICE=1` 3 de 6 travados (no logo), só `VITASHARP_SCHED_PRIORITY_TAIL=0` 3 de 4 (2 no logo, 1 congelado no quadro 422; 1 parou no menu de escolha do jogo, X perdido pela nav), só `VITASHARP_SCHED_AFFINITY=0` 1 de 4 (fix/fioscb), as três desligadas 0 de 4: nenhuma sozinha explica; a afinidade é a que mais pesa (amostras pequenas). Falta: achar o que o `main` espera (pc 0x81017658 no MGS3.self, chamando sceKernelGetProcessTime/sceNpCheckCallback em laço) e qual thread deveria escrever; a pista é o protocolo do libfios2 com as threads de prio 66 presas ao núcleo 2. F8 (fix/schedcore): a linha `core-waits` agora diz, para a espera mais longa, quem roda em cada núcleo da máscara de quem espera (na entrada na fila e a cada 100 ms): núcleo, prioridade, código do guest ou o HLE, bloqueado no host, pacing e "preemption asked, not taken"; antes era a lista de quem sobrou no fim da espera ("behind []"). **O que o `main` espera (fix/fioswait, 02/12/2026, estudo do libfios2 do app0 e do MGS3.self decifrados):** o 'main' roda o agendador de tarefas cooperativas do próprio jogo (tabela de 256 tarefas de 0x58 bytes em 0x821C93E8, estado em +0, pronta em +0x54; 0x81017540-0x81017750) e uma tarefa consulta a cada volta uma operação do FIOS pelo `sceFiosOpIsDone` (libfios2+0x6512: procura o handle no pool de operações libfios2 .data+0x4BF0 por libfios2+0x13F7A/+0x31F6 e devolve a palavra **op+0x6C** ≠ 0; o embrulho do jogo em 0x81681394 apaga a operação quando ela termina). Quem escreve op+0x6C = 1: libfios2+0x1548A (conclusão com resultado 0, LDREX/STREX em +0x6C e depois +0x15372, que avisa quem espera), +0x15468 (conclusão com erro) e o caminho de falha de +0x154AE (o início da operação zera +0x68/+0x6C e chama +0xE2BA para pô-la no agendador do FIOS; 0xFFFF = sem vaga). Os chamadores de +0x1548A são as rotinas de E/S (ex.: +0x479E depois de +0x135C0, +0x50E8 quando o pedido não tem bytes a transferir). No boot travado nenhuma thread do FIOS tem trabalho: a operação não chegou a ser concluída nem está na fila de alguma delas (o último sinal do 'main' acordou o 'SceFiosIO', que voltou a esperar sem trabalho). As esperas do FIOS são `sceKernelWaitLwCondCB` sem prazo (+0x194AE, que troca o dono gravado no mutex do FIOS, +0x20, antes e depois da espera). Falta: (1) provar em execução onde a operação se perde (op+0x6C/+0x68 e a fila do agendador do FIOS no momento da trava; precisa de um F8 que despeje as palavras que a thread em espera ativa lê em laço, genérico, sem saber do FIOS); (2) a hipótese de sinal fora de ordem no lwcond/lwmutex não tem evidência no histórico dos condvars (cada sinal acordou o seu waiter, que achou a fila vazia). Módulos decifrados para estudo em `%LOCALAPPDATA%\VitaSharpTools\out\PCSE00020` (`self2elf` com a licença do app). **Hipótese do monitor exclusivo (fix/exmon, 02/12/2026): divergências achadas e corrigidas, mas não são a causa.** O nosso LDREX/STREX (`Arm.cs`, JIT x64/ARM64) já fazia falhar o STREX quando outro núcleo fez STREX no granule (geração por 8 bytes, também no ABA) ou um STORE comum de outro valor (comparação do valor); divergia do ARMv7 (ARM DDI 0406C A3.4) em dois pontos: um STREX para outro endereço não abria o monitor local (o STREX seguinte no endereço reservado sucedia) e a preempção da thread entre o LDREX e o STREX não limpava o monitor (o kernel faz CLREX na troca de contexto; o yuzu chama ClearExclusiveState na troca). Corrigidos os dois, com `ExclusiveMonitorContractTests` (falham sem a correção). Fica de propósito, como no dynarmic: um STORE comum que regrava o mesmo valor lido não falha o STREX. Com a correção o MGS3 continua travando: 3 de 6 boots (headless, sem plugins, nav wait 260/X/wait 120/X; classificados pelo print c.png: 2 no logo com os quadros seguindo, 1 congelado no quadro 422): não é o monitor. Nos dois boots presos no logo (até os quadros 1583 e 2433) o watchdog não acusou espera ativa (nenhuma linha STALL): provavelmente o 'main' não passa de 1 M chamadas sem soltar o núcleo com o escalonador novo (cada liberação do núcleo zera `CallsSinceLastBlock`); falta o critério de espera ativa contar através das liberações do núcleo para a amostra de leituras rodar nessa variante. F8: o watchdog de espera ativa agora amostra as leituras da thread em laço (`Cpu/LoopReads.cs`: 20.000 blocos no interpretador, contagem por endereço) e a linha STALL/`hang cause` diz `reads most: 0x..=0x.. xN` (as 8 palavras mais lidas com o valor no momento). No travamento congelado (quadro 422) o 'main' não gira: espera o condvar `SceFiosOpWait` (sceFiosOpWait) com todas as threads do FIOS paradas, a mesma operação perdida. **F8 da operação perdida (fix/fiosop, 02/12/2026, WIP):** o critério de espera ativa agora conta as chamadas através das preempções e fins de fatia (`Scheduler.Yield`); só uma espera de verdade (`Scheduler.Release`: bloqueio em objeto do kernel ou no host, fim, pausa; `GuestThread.WaitReleases`) zera `CallsSinceLastBlock` (teste `AThreadPollingUnderALockIsNamedABusyLoop`, falha sem a correção). A linha `reads most` traz também a memória em volta das palavras mais lidas (`; around 0x..: <de -0x70 a +0x10>`, `LoopReads.DescribeAround`): com op+0x6C no topo a janela mostra a operação inteira, inclusive op+0x0E (vaga no agendador do FIOS que o +0xE2BA devolveu; 0xFFFF = sem vaga) e op+0x68. Para decidir (a)/(b)/(c): op+0x0E = 0xFFFF com op+0x6C = 0 é impossível pelo código (+0x154AE grava +0x6C = 1 nesse caso), então op+0x0E válido + op+0x6C = 0 = entrou no agendador; falta ler a tabela de vagas (ponteiro em libfios2 .data+0x4510+0x38, vaga +0x18 = handle da op, +2 = estado, fila por +0xC3A0 a partir da cabeça .data+0x4A48) para separar (b) de (c). Rodada com o build novo: 0 de 4 boots travados (todos no título, c.png 81/112/71/92), então ainda sem a amostra num boot preso; próximo passo: mais boots até um travado no logo e ler a janela da linha `reads most`. **12 boots seguidos com o mesmo build (02/12/2026): 5 de 12 travados** (4 no logo com os quadros seguindo, c.png 2; 1 com tela preta, c.png 0), carga média da máquina 16-76% nos travados e 7-82% nos bons: a trava não depende da carga e não caiu com a correção do monitor exclusivo (os 0 de 4 anteriores foram acaso; A/B dispensado). Nos 5 travados o `main` faz 31-40 M chamadas HLE (contra 1,4 M num boot bom), mas também ~8.500-11.600 esperas de verdade (3-4 por quadro, como num boot bom): `CallsSinceLastBlock` volta a zero a cada quadro (~15 mil chamadas entre esperas), nunca chega a 1 M, e a amostra de leituras/`reads most` nunca roda (0 linhas STALL). Falta: um critério de "laço sem progresso" que sobreviva às esperas por quadro (ex.: taxa de chamadas HLE por quadro da thread muito acima da sua própria média, ou o mesmo par de chamadas do laço por segundos) para disparar a amostra; sem isso a variante do logo não dá o dado (a)/(b)/(c). **Gatilho do laço quente (fix/fiostrig, 02/12/2026):** o F8/watchdog agora acusa também o laço que espera a cada quadro (`Kernel/FramesWithoutProgress.cs`): por thread, chamadas HLE por quadro apresentado em janelas de ~1 s; janela quente = ≥5.000 chamadas por quadro e ≥10× a média da própria thread (média só das janelas quietas, abaixo de 5.000; com menos de 8 janelas quietas vale só o piso); janelas lentas (<10 quadros/s, carregamento) não contam nem entram na média. 5 s seguidos de janelas quentes → `[watchdog] STALL: ... has been in a hot loop for 5 s (N HLE calls per frame, Kx its average of M, W waits per frame, pc=..., calling ..., reads most ...; around ...)` e a mesma amostra `LoopReads` (o `hang cause` mostra `hot loop calling ... reads most`). Teste `FramesWithoutProgressTests.AHotLoopThatWaitsEveryFrameIsReportedAfterFiveSeconds` (falha sem a correção). Medido (16 boots, 2 travados; log temporário por janela em 12 deles): 'main' travado 13-19 mil chamadas por quadro com 3-6 esperas por quadro; bom 500-900 com picos isolados de 5-9 mil no título; as janelas de carregamento (13-17 mil a 1-12 quadros/s) inflavam a média e escondiam a trava (1ª versão perdeu um boot travado); o qsort do 'SceFiosCallback' (1,1 M por quadro a 1 quadro/s) disparou um falso positivo antes da regra das janelas lentas. Falso positivo conhecido: um boot bom que ficou ~60 s na tela de título do MGS3 teve o 'main' a 16-19 mil chamadas por quadro (sceKernelGetProcessTime + sceCtrlPeekBufferPositive, laço no próprio stack, pc 0x814D3964) e saiu com a linha STALL. Falta: (1) boots com a máquina livre até um travado no logo com a linha `hot loop` e ler op+0x0E/+0x68/+0x6C na janela `around` para decidir (a)/(b)/(c) (nenhum dos 7 boots com a regra final travou; o único travado com a 1ª versão amostrou o qsort do 'SceFiosCallback', não o 'main'). **Laço quente do logo = o mesmo laço do título (fix/fiostrig 83bbe22b, 02/12/2026):** num boot travado no logo (40 M chamadas, print preto) a linha `hot loop` saiu a 5 s, 30 s e 120 s com o 'main' a 19.100 chamadas por quadro, 5 esperas por quadro, chamando sceKernelGetProcessTime (lr 0x814D3A4F) e sceCtrlPeekBufferPositive (lr 0x811C78B9), as 8 palavras mais lidas todas no stack dele (0x8AB7E3A4-0x8AB7E3C0, 603-905 leituras cada): é a mesma espera de ritmo de quadro (pc 0x814D39xx) do falso positivo da tela de título. O laço quente é o 'main' ocioso girando o resto do quadro, tanto no título (espera o botão) quanto no logo (espera a operação do FIOS); a leitura de op+0x6C pelo sceFiosOpIsDone (libfios2+0x6512) acontece fora desse giro, poucas vezes por quadro, e nunca entra nas 8 mais lidas. Por isso nenhum critério tirado do giro (só o próprio stack, leitura do pad) separa o título da trava: um filtro "só lê o próprio stack" esconderia também a trava, e não entrou. Em vez dele, a amostra do laço quente dura `SampleMs` (vários quadros, não 20.000 blocos) e a linha STALL/`hang cause` diz `N% of its reads in its own stack` e `outside its stack: ` as 16 palavras mais lidas fora do stack da thread, com a janela de memória em volta (`LoopReads.Sample.Outside`; teste `FramesWithoutProgressTests.AHotLoopOnItsStackNamesTheWordsItReadsOutsideIt`, falha sem a mudança). Endereços de execução do libfios2 do app0 (código em 0x83080000, dados em 0x830B0000 = vaddr 0x81022000 do ELF decifrado): ponteiro da tabela de vagas em 0x830B2548 (lido 1.473 vezes pelo qsort do 'SceFiosCallback'), cabeça da fila do agendador em 0x830B2A48, pool de operações em 0x830B2BF0. Série de 12 boots com a máquina livre: 1 travado (com a linha `hot loop`, antes da lista de fora do stack) e 11 bons, nenhum STALL nos bons (vários pararam no título). Falta: um boot travado com o build 83bbe22b para ler na lista `outside its stack` a palavra op+0x6C (pool em 0x830B2BF0) e a janela com op+0x0E/+0x68, e decidir (a)/(b)/(c); se op+0x6C não aparecer entre as 16, despejar no F8 a tabela de vagas pelo ponteiro (segunda janela, seguindo 1 ponteiro de uma palavra lida). A taxa de trava caiu para ~1 em 12 nesta máquina.
+- [ ] [P1][M] **ModNation Racers: Road Trip (PCSA00001): pista escura / sombra errada no Test drive** (em andamento,
+  01/12/2026, fix/mnrshadow). Feito no branch: superfícies de cor de 1 componente gravam o componente do SWIZZLE1
+  (`U8_A`/`S8_A` = alfa, `U16_G`/`S16_G`/`F16_G` = verde; `Core/Gxm/GxmColorSurface.cs`, gerador v36, máscara/blend do
+  componente no vermelho do host; teste `RendererColorSurfaceComponentTests`, falha sem a correção). A máscara de
+  sombra do jogo é uma `U8_A` 128x128 (0x6431D080), mas no dump do relato ela sai 0 nos dois casos (limpa com cor 0 e
+  os casters escrevem 0): o replay antes/depois deu 207/207 quadros iguais, **não é a causa do relato**. Causa provável
+  em aberto: as ~490 superfícies `U8_R` 32x32/64x64 que a pista lê como textura L8 (`U8` swizzle `1RRR`, unidade 2 dos
+  fs `2DB0CFBDF048F7F3`/`23727AB48B3CF8C5`/`05BBAE8CE0E22F32`: mapas de luz por peça) estão todas 0 no renderer; foram
+  renderizadas no carregamento da pista, antes do dump (cenas ~338), e `--no-targets` dá a mesma imagem. Próximo:
+  captura F8 com o preroll cobrindo o carregamento do Test drive (ou `VITASHARP_GPU_DUMP` desde o boot do menu) para
+  ver o programa/formato que as gera e a primeira divergência; o que o Vita guarda nelas (vídeo do jogo real: asfalto
+  cinza com sombra do kart).
 - [x] [P2][M] SIGSEGV do testhost no Linux com o Mesa lavapipe 22.3.6 (Debian 12) em `RendererPathsTests` e
   `CaptureVerifyRenderTests` (29/11/2026, quick5): fechado como ambiente local. Com os símbolos do Mesa
   (`mesa-vulkan-drivers-dbgsym`) a pilha é `fill_sampler_stage` (lvp_execute.c:1116) <- `handle_set_stage` na thread
@@ -5700,130 +6386,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   onde não acontece; no WSL o Mesa foi atualizado para o 25 do bookworm-backports (`knowledge-desktop/11` §9). O
   quirk que escrevia a textura dummy nos bindings não usados não entrou (o patch ficou fora do repositório).
 - [x] [P1][M] Testes de hooks: interferência de memória compartilhada (23/11/2026, hookfix1/cifix17/hookmem1):
-- [ ] [P1][M] Assassin's Creed III Liberation (PCSE00053) em 2x: textura da parede piscando e imagem embaçada (relato do
-  usuário, 23/11/2026; captura `PCSE00053_20261123_134501_tudo`, build 793a9e96, resolução interna 2x por atalho no
-  quadro 1587, dump da GPU de 34 quadros): o relatório marca 20 [flash] alternando quadro sim, quadro não (presents
-  3632-3660) na célula 2,0 (parede no alto, ao centro), e a imagem inteira sai borrada. Verificar no replay a 1x e a 2x
-  se o pisca e o borrão só aparecem a 2x (ex.: uma passada da cena — TAA/reprojeção, desfoque, reamostragem de
-  profundidade ou de uma textura intermediária — ainda na escala 1x ou com amostragem errada ao escalar) e corrigir
-  genericamente com teste. Os painéis do HUD já saem translúcidos (correção do ac3hud confirmada nessa captura).
-  Andamento (ac3blur, 23/11/2026; não resolvido): o pisca **não é da escala**: o replay a 1x pisca igual (`replay-gpu`
-  do dump, quadros 3637/3639/3641... = os que vão para o framebuffer 0x60000000). Quadro do jogo: pré-passe só de
-  profundidade 960x800 (ds 0x61100000, sem FORCE_LOAD nem FORCE_STORE, com consultas de visibilidade), mapa de sombras
-  2048x512, G-buffer 0x6078C000 704x576 (FORCE_LOAD + FORCE_STORE, desenhos LESS_EQUAL), luz 0x60AA4000, cena 704x384,
-  bloom, composição em 960x544. No quadro que pisca, o desenho da parede no G-buffer (vs C700C860B216CB68, 2329
-  vértices) falha o teste de profundidade numa faixa pontilhada (z-fighting) contra a profundidade que o pré-passe
-  deixou; o pré-passe não desenha esse buffer de vértices. Prova: tratar a cena com FORCE_LOAD que vem de uma cena sem
-  FORCE_STORE como "sem carga" (experimento, não entregue) tira o pisca em todos os quadros. Descartado: precisão da
-  posição (`invariant`/`precise` em gl_Position mudam 0 pixels). Falta decidir pelo console: o que a cena com
-  FORCE_LOAD lê na memória quando a cena anterior da mesma superfície não tinha FORCE_STORE (o GXM só grava a
-  profundidade forçado; então o G-buffer leria o que o G-buffer do quadro anterior gravou, não o pré-passe). Próximo
-  passo: guardar por superfície o conteúdo "gravado" (só cenas com FORCE_STORE o atualizam) e carregar dele no
-  FORCE_LOAD, com teste sintético (pré-passe sem store + cena com load) e --compare nos outros dumps (Injustice,
-  MGS3, LBP dependem da carga de profundidade). O "borrão" não é bug de escala: a cena 3D já sai em 1408x768 a 2x
-  (nítida contra a 1x); o jogo renderiza a 704x384 e amplia para 960x544, por isso é macia mesmo a 2x.
-  Andamento (ac3depth, 23/11/2026; não resolvido): **carregar a profundidade do pré-passe está certo.** No libgxm
-  3.74, SetForceLoadMode/SetForceStoreMode só ligam os bits 1/2 da palavra 0 da superfície, que o sceGxmBeginScene
-  repassa ao hardware (o BeginSceneEx tira o load da superfície de carga e o store da de gravação; quando o anel de
-  fragmentos enche, o envio parcial interno liga o store e depois o load para continuar a cena; o sceGxmMidSceneFlush
-  só envia o trabalho de vértices e não mexe nesses bits). Implementada a semântica estrita (a carga só lê
-  o que uma cena com FORCE_STORE gravou), o replay sai com o 3D todo preto: o G-buffer não limpa e carregaria a
-  própria profundidade do quadro anterior. No aparelho o jogo funciona, então o pré-passe (limpa + oclusores com
-  escrita) chega à memória. Cenas do quadro: pré-passe 960x800 (ds 0x61100000, sem load/store; quad ALWAYS que limpa,
-  oclusores 724271F2/C34E297C/07DF9995 com LESS_EQUAL e escrita, caixas E8D0292C só com consulta), sombra 2048x512
-  (outro ds, store), G-buffer (load+store, LESS_EQUAL, sem bias, stencil LESS_EQUAL ref 0), luz e cena (load, sem
-  store; a luz lê a profundidade como textura), final no framebuffer (sem load/store). Quadro par x ímpar: mesmas
-  cenas, mesmos estados (ds, formato, viewport, clip, bias 0, funções), pré-passe idêntico; o G-buffer só muda a
-  ordem de alguns draws, e a câmera anda ~0,001. No ímpar a parede (C700C860B216CB68, 2329 vértices) falha numa
-  área grande com borda pontilhada em degradê (empate quase exato com a profundidade de um oclusor); no par passa
-  inteira. Descartados: precisão do formato (imagens D32F em vez de D24S8: pisca igual), bias (0/0). Hipótese a
-  testar ao vivo (o dump já traz os uniforms copiados, o replay não muda isso): os oclusores leem a matriz de
-  vub1, fatias de 80 bytes num buffer que alterna entre dois endereços por quadro, e o pré-passe do quadro N começa
-  e termina antes do flip do quadro N-1. Se o jogo grava essas matrizes depois do sceGxmEndScene do pré-passe, a
-  cópia no fim da cena pega dados de outro quadro e o oclusor fica deslocado em quadros alternados. Rodar o jogo no
-  ponto do relato com VITASHARP_UB_SCENE_END=audit (e o A/B =frame) e ver se o vs 724271F2CFC4A93C aparece com
-  buffers reescritos depois do fim da cena e se o pisca some com =frame.
-  Andamento (ac3w, 25/11/2026; não resolvido): o audit refutou os uniforms atrasados (0 reescritas depois do draw, do
-  fim da cena e do flip em 65630 draws) e =frame não muda nada. Reprodução sem jogar: `run PCSE00053 --load-state=<o
-  quick.vss do relato> --kernel-plugins=on --headless --vulkan --frames=300 --flicker-check --dump-frames=<saída>
-  --dump-every=1` (docs/notes/session-capture.md) dá 34 [flash] em 300 quadros (parede escura em quadros alternados);
-  o estado só carrega com a correção do `SaveStates.ProgramOf` (88a769dc). No dump antigo, lendo a profundidade no fim
-  de cada cena: todas as cenas do ds 0x61100000 usam a mesma imagem 960x800 (sem cópia entre tamanhos); na área da
-  parede, no quadro ruim a profundidade final do G-buffer é igual à do pré-passe em 99,98% dos pixels (a parede falhou
-  o LESS_EQUAL; albedo preto) e no bom a parede fica 1-100 unidades de 2^24 na frente em 52% e empata no resto. O
-  oclusor (vs 724271F2, vértices 0x8E58BD5C, 61 índices) e a parede (vs C700C860, 0x8E59EC14, 2329 índices) usam a
-  MVP bit a bit igual no mesmo quadro (fatia de vub1; nada atrasado), e a face do oclusor está exatamente no plano de
-  uma face da parede (x = 11916/32767*11 nos dois), mas com outros vértices e outra triangulação: a profundidade
-  interpolada dos dois difere por arredondamento (~1 passo de 2^-24 com sinal que muda com a câmera), por isso a
-  invariância de posição (Invariant/NoContraction) não resolve. Falta saber como o hardware do Vita (ISP do SGX543:
-  profundidade por equação de plano, precisão, regra de empate) faz essa parede passar sempre, e reproduzir isso de
-  forma genérica (comparar com o Vita3K no mesmo ponto; estudar a interpolação de profundidade do PowerVR).
-  As saídas silenciosas das execuções headless desse comando (com e sem `--dump-frames`) foram corrigidas à parte
-  (fix/ldcrash, 25/11/2026): eram corrupção do heap nativo (0xC0000374) quando a thread do load terminava, no callback
-  por thread do compilador do driver Intel (igc64), porque sem janela a troca do backend destruía e recriava a
-  instância Vulkan nessa thread; agora a troca mantém a instância e o dispositivo também sem janela, e um crash nativo
-  deixa uma linha `FATAL native exception` no log.
-  Medido depois (ac3w, 25/11/2026): o ds 0x61100000 é S8D24 (fmt 0x01266000, stride 704); a área ruim fica em
-  x 158-648, y 0-151, dentro do recorte 704x576 das duas passadas (sem aliasing de stride). Com os vértices e as MVPs
-  do dump, a profundidade do oclusor no modelo (float32, numpy) bate com a do pré-passe do renderer (99,9% a 2 passos
-  de 2^-24). Sem os oclusores, a parede fica de 0 a 2 passos atrás do pré-passe no quadro ruim e 1-2 passos na frente
-  no bom: um empate de 1-2 LSB do D24 que troca de lado com a câmera. A semântica estrita (o G-buffer carregaria o
-  próprio G-buffer anterior, sem o pré-passe) faria 77% da cena falhar: o pré-passe chega mesmo ao G-buffer no Vita.
-  Patente da Imagination (WO2001095257A1): o ISP guarda A,B,C por polígono (12 bytes) e avalia A·x+B·y+C em relação
-  ao tile, sem regra de desempate descrita; com isso faces coplanares de triangulação diferente não dão profundidade
-  igual garantida, então recalcular a profundidade pelo plano não basta. Falta a referência (Vita3K ou o aparelho no
-  mesmo ponto) para saber de que lado o Vita resolve esse empate (conversão float→D24 ao gravar/carregar a superfície,
-  precisão do ISP) antes de mudar o renderer.
-  Referência do aparelho (ac3w, 25/11/2026): vídeo de captura direta do Vita (YouTube qwGa8WQxNW4, "Handheld Players",
-  2:59-3:06, "Catch the chicken!"): a mesma parede (treliça, porta, venezianas verdes, tijolo) aparece inteira em todos
-  os quadros (0 flashes na região em 160 quadros únicos), então o Vita resolve o empate a favor da parede. Com a
-  profundidade lida em float (imagens D32F), a parede fica 0 a 2 ulps de float32 (= passos de 2^-24) atrás do pré-passe
-  nos quadros ruins e 1-2 na frente nos bons; simulando as regras de gravação da superfície S8D24 (arredondar, truncar
-  ou teto ao converter float→D24, com a parede em float ou quantizada) nenhuma deixa a parede inteira no quadro ruim
-  (no máximo 33% dos pixels passam, como hoje). Ou seja, não é a conversão ao gravar/carregar: o Vita calcula a
-  profundidade dessas faces coplanares de um jeito que dá o mesmo valor (ou a parede na frente) e o nosso caminho
-  (z/w por vértice e interpolação do driver) dá 1-2 ulps de diferença. Próximo passo possível: descobrir no USSE/ISP
-  como a profundidade sai do vértice (ex.: z e w do mesmo registro, divisão, precisão) a partir do código do shader e
-  de testes; sem isso, qualquer viés de profundidade seria chute.
-  Andamento (ac3w2, 26/11/2026; não resolvido): o código USSE dos dois shaders (`--trace-draws=3637` do dump de
-  23/11) calcula a posição igual: atributo UNTYPED (f10) desempacotado pelo próprio shader (VPCK S16 normalizado para
-  xyz, o w S16 cru = ±11 como escala), xyz·w e a MVP com VMAD (fma) z, y, x; z e w saem de cadeias separadas e a
-  profundidade é z/w ≈ 1 - 0,1/w (projeção de far infinito), então cada vértice tem ~1-2 passos de D24 de ruído de
-  arredondamento. A parede guarda 32 dos 45 vértices do plano com o sinal trocado (xyz e w negativos: -11916·-11),
-  o oclusor todos positivos; com a conversão simétrica x/32767 (a nossa e a do Vita3K) os dois dão o mesmo ponto.
-  Testado no replay a conversão do GLES2/SGX (2x+1)/65535, que não é simétrica (`ac3w2/snorm-experiment.patch` no
-  scratchpad): a parede passa a perder sempre (retângulo preto estável em 33/33 quadros, contra o pisca de 17 trocas
-  na base), ao contrário do vídeo do aparelho, então o Vita não converte assim; nenhuma conversão plausível
-  (x/32767, x/32768, (2x+1)/65535) deixa a parede sempre na frente. Medido também: a MVP da parede não tem jitter
-  (a câmera anda suave de quadro a quadro), então a troca par/ímpar não vem da projeção. O que falta para decidir
-  não é dado da captura (o dump e o `--trace-draws` já trazem vértices, MVP, código e estado): é o comportamento do
-  SGX543 em z/w e no ISP (precisão da divisão e da equação de plano, regra de empate), que só se mede no aparelho
-  (homebrew que desenha duas faces coplanares de triangulações diferentes com LESS_EQUAL e lê a profundidade).
-  Andamento (ac3l1, 27/11/2026; não resolvido): nada muda entre 1x e 2x nessa cena. Replay do dump de 23/11 a 1x e a
-  2x: o pisca cai nos mesmos quadros (célula 2,0: 17 e 15 trocas em 34 quadros, 3637/3639/3641.../3660 nos dois), e o
-  `--trace-draws=3637` a 2x mostra todas as cenas a 2x (pré-passe, sombra, G-buffer, luz, cena, final) e todas as
-  texturas lidas de alvos na escala deles (5 depth, 10 reinterpretações do G-buffer de 8 bytes por pixel como U8U8U8U8/S8S8S8S8, 3
-  regiões, 2 scene-start, 2 alvos diretos; 767 da memória), nenhuma pela cópia em tamanho do Vita. O borrão é o do
-  jogo (cena 704x384 ampliada para 960x544, também no aparelho). O F8 agora diz a resolução interna (context.txt
-  "gpu:" e report.txt "internal resolution:"), e o trace e o draw ring dizem a escala de cada cena e a origem e a
-  escala de cada textura ("*2x", "*2x>1x" quando a resolução interna se perde). Achado à parte: uma textura com mips
-  cujo nível 0 é um alvo (VulkanRenderer.RtMips.cs) lia o nível 0 pela cópia nativa acima de 1x (não é o caso do AC3L);
-  corrigido (rtmips1): acima de 1x a cadeia é montada na escala do alvo (nível 0 = o alvo ampliado, níveis da memória
-  ampliados por nearest), o trace não marca mais "*2x>1x" nesse caminho; teste RendererRtMipsTests.
-  Andamento (ac3l2, 29/11/2026; pausado sem código): como o console faz o FORCE_LOAD depois de uma cena sem
-  FORCE_STORE: o SDK do GXM, o libgxm 3.74 (estudo do ac3depth) e o Vita3K concordam na semântica estrita: a
-  profundidade vive no tile buffer e só vai à memória com FORCE_STORE (ou num envio parcial da cena); o Vita3K usa um
-  anexo transitório para a cena sem load nem store (`renderer/src/vulkan/context.cpp`, "we don't read nor write it to
-  memory, use the transient attachment"). O VitaSharp não segue isso: guarda uma imagem de profundidade por superfície
-  e a cena com FORCE_LOAD vê o que a última cena desenhou nela, gravando ou não (`VulkanRenderer.cs` ~1479-1498). A
-  contradição a resolver antes de codar: o ac3depth/ac3w mediram que a carga "do último store" (o G-buffer do quadro
-  anterior) quebra a cena (3D preto / 77% falha), e o experimento do ac3blur ("sem carga" = fundo limpo) é que tira o
-  pisca. As duas coisas só fecham se a memória da superfície de carga do G-buffer nunca recebe um store (fica com o
-  valor inicial, ~fundo): conferir no dump (`--trace-draws=3637`) se o G-buffer usa sceGxmBeginSceneEx com superfície
-  de gravação diferente da de carga (`LoadsFromOtherSurface`, endereço da textura de profundidade lida pela luz) e o
-  que há na memória de 0x61100000 no início do dump. Se sim, a correção genérica é "carga lê só o que um store gravou
-  naquele endereço; sem store anterior, o conteúdo da memória do guest", com teste sintético (A sem store escreve,
-  B com load lê o anterior; com store; Ex com load≠store; MSAA) e `--compare` nos dumps.
 - [ ] [P1][G] PSM em Unity não abre (relato do usuário, 22/11/2026; log de 19:33, NPOA00239): o título traz o próprio
   runtime (`ux0:psm/<título>/runtime/eboot.bin`, PCSI00010 "Unity Runtime for PlayStation Mobile", mais mono_prx e
   bridge_prx), que está cifrado com a chave do conteúdo, e o carregador o lê como SELF comum: `InvalidDataException: Not
@@ -6040,46 +6602,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   das versões anteriores vai uma vez para `ur0:kernel_plugins` (cada item que ainda não está lá; a pasta antiga vazia é
   apagada), e os `.skprx` continuam em `ur0:tai`. Testes: `KernelPluginOptionTests.TheFolderIsUr0KernelPlugins`,
   `TheFolderOfEarlierVersionsMovesIntoUr0`, `AnOldEntryNeverOverwritesTheNewFolder` (falham sem a mudança).
-- [ ] [P2][M] Falha intermitente 0xC0000005 (vista 2 vezes, 15/11/2026: uma em `VulkanRenderer.UniformSet`, na thread da
-  GPU, durante a suíte; uma dentro do coreclr no Dead Space). Não reproduziu (bugA2, timebox): 4 corridas das classes
-  Renderer/Vulkan/RetireWake/UniformSet (30 testes cada, SwiftShader, com a máquina carregada), 0 falhas. Pistas para
-  quem pegar: dentro do `UniformSet` o único código nativo é o `vkUpdateDescriptorSets` sobre um set recém-alocado,
-  com handles de buffer que vêm do `DescriptorBufferInfo` do draw. Um AV ali aponta para um buffer/set destruído
-  (o `Dispose` do renderer não para a thread que chama o `Draw`, e um teste que solta o renderer com a thread da
-  GPU ainda desenhando cairia assim) ou para um device compartilhado entre testes. Próximo passo: guardar o log do
-  testhost / `--blame-crash` (curto, apagando o dump) na próxima vez que acontecer e ver qual teste estava rodando.
-  Achado (23/11/2026, crash2): a suíte `Category!=Slow` caiu 2 vezes sem exceção gerenciada, com a máquina
-  sobrecarregada, perto do `PigletHleTests.Draw_TriangleAndTexturedQuad_ReadBack`. Causa confirmada de uma corrida
-  desse tipo: o `GpuQueue.Backend = null` não esperava o worker, que roda `Idle()` no renderer sempre que a fila
-  esvazia (submit, espera de fences); todos os testes de Vulkan fazem `WaitIdle(); Backend = null; renderer.Dispose()`
-  e destruíam o device sob o worker. Corrigido: o setter toma o `_backendLock` (a troca pelo `ReplaceOn` usa
-  `InstallBackend` sem tomar de novo); teste `GpuQueueDetachTests` (falha sem a correção). Falta: pegar um dump de uma
-  queda real para confirmar que era essa a pilha (o laço de Piglet/Renderer sob carga não reproduziu no timebox).
-  Para pegar a pilha (25/11/2026): o log de crash nativo (`Util/NativeCrashLog.cs`) cobre a corrupção de heap
-  (0xC0000374) e o AV em código nativo (0xC0000005, desde fix/endcrash1), só no front-end (o testhost não o instala).
-  Rodar a suíte sob `cdbX64 -o -G` com `sxd av` e `sxd -c2 "kn 60; !clrstack -f; q" av` (SOS do `dotnet-sos`), ou com
-  WER LocalDumps (precisa de administrador), e apagar o dump depois.
-  O `Prefetch` do `Submit` (fora do lock, na thread que envia) já era protegido pelo próprio renderer
-  (`_prefetchActive` + `StopShaderWorkers` no início do `Dispose`); faltava a barreira completa entre gravar o flag
-  e ler a contagem (no ARM64 a saída do lock é só release). Feito, contrato descrito no `IGpuBackend.Prefetch` e
-  coberto por `RendererPrefetchDisposeTests`.
-  Corrigido (24/11/2026, fix/small2): outro caminho nativo que sobrevivia ao `Dispose` era o watcher de fences
-  (`FenceRetireWatcher`, só com `VITASHARP_RETIRE_WAKE=1`/`measure`, ligado nos testes `RetireWake*`): o `Dispose`
-  fazia `Join(1000)` e destruía as fences, e o renderer o device logo depois, mesmo com a thread ainda dentro do
-  `vkWaitForFences` (uma thread sem CPU numa máquina sobrecarregada passa de 1 s). Agora o `Dispose` espera a thread
-  sair, sem prazo; ela confere o pedido de parada depois de cada espera (no máximo 50 ms). Teste:
-  `FenceRetireWatcherTests` (fences falsas com a espera presa; falha sem a correção). O resto continua: guardar o log
-  do testhost na próxima queda para ver a pilha.
-  Corrigido (25/11/2026, fix/endcrash1): mais um caminho do mesmo tipo, no fim da sessão. O `Emulator.Dispose` fazia
-  `Gpu.Dispose()` (para o worker com `Join(2000)`) e `Gpu.Backend?.Dispose()` sem o `_backendLock`: com SwiftShader numa
-  máquina carregada, um present ainda esperando a fence do quadro anterior passa de 2 s, e o `Dispose` do renderer
-  destruía os command pools debaixo dele (pilha no re-run do `SessionCaptureRerunTests`, 1 em 50: `Fatal error.
-  0xC0000005` em `Vk.ResetCommandPool` <- `BeginFrameIfNeeded` <- `Present` <- `GpuQueue.Run`, depois de "Run
-  finished"). Agora o fim usa `GpuQueue.Shutdown()`: para o worker, loga se ele ainda está num comando e descarta o
-  backend só com o lock (o worker fora dele), tirando-o da fila no mesmo passo; um worker que nunca sai (driver preso)
-  deixa o backend sem `Dispose` e uma linha de erro. Teste: `GpuSessionEndTests` (worker preso no Execute e no Idle;
-  falha sem a correção). O log de crash nativo passou a cobrir também o AV em código nativo (0xC0000005), com o
-  `VITASHARP_DEBUG_NATIVE_CRASH=access` e `NativeCrashLogTests`.
 - [x] Minecraft (PCSE00491) no Android fica mais lento com o tempo: duplicado (15/11/2026), junto no item "Minecraft
   (PCSE00491) fica lento jogando no celular" da seção Android. Nota que só estava aqui: no desktop o UC passou 18 s em
   sceAvcdecDeleteDecoder na tela de título com o main num PC só (f1567), a conferir
@@ -7179,7 +7701,7 @@ on-existing PPS 0 e nenhum quadro). Ainda aberto: depois da carga no meio do fil
 - [x] 99Vidas (PCSE00914): gravação do usuário no boot sem nenhum quadro (06/11/2026, release 99396f5,
   `captures\PCSE00914_20261106_221719_tudo`; AsyncReadManager do Unity rodando, quadro 0). A main tem o 1dfb147
   (sceNpManagerGetCachedParam, com o qual o jogo chega à abertura aqui): conferir com o build novo antes de investigar
-  Conferido (07/11/2026, agente C, main 176f5d6): 	ests/scenarios/99vidas_boot.txt chega ao tutorial com as lutas a
+  Conferido (07/11/2026, agente C, main 176f5d6): 99vidas_boot.txt chega ao tutorial com as lutas a
   60 fps (quadro 3988, bugsC3_data/tests/99vidas_boot/sheet_3.png): o boot sem quadros era do release antigo
   Confirmado pelo usuário (08/11/2026)
 - [x] Mudar o mapeamento de controle não vale com o jogo aberto (relato do usuário, 06/11/2026): o novo mapeamento só
@@ -7784,7 +8306,7 @@ on-existing PPS 0 e nenhum quadro). Ainda aberto: depois da carga no meio do fil
   Comparar com `VITASHARP_AT9_ERROR_SILENCE=0`, e tratar o silêncio só nas vozes que terminam (narração) ou suavizar
   as emendas do loop.
   Achados (05/11/2026, fix/bugs-audio-2, sem causa no emulador; o log citado não existe, a sessão é o `logs\last.log`):
-  três partidas de 10 min (`tests/nav/fifa13_match.nav`, `VITASHARP_NGS_TRACE=1` + `--audio-dump`), duas com o padrão
+  três partidas de 10 min (`fifa13_match.nav`, `VITASHARP_NGS_TRACE=1` + `--audio-dump`), duas com o padrão
   e uma com `VITASHARP_AT9_ERROR_SILENCE=0`. As vozes de torcida (anéis ATRAC9 de 6720 bytes, superframes de 40 bytes
   = 1 quadro de 256 amostras, mono) não têm buraco nem degrau: o fim de cada clipe já chega em silêncio antes dos 3-7
   superframes zerados (16-37 ms) e do kill+play do próximo clipe (0 quedas de >30 dB em 2,5 ms nos WAVs das vozes nem
@@ -8343,7 +8865,7 @@ on-existing PPS 0 e nenhum quadro). Ainda aberto: depois da carga no meio do fil
   esperando shader (80 ms) só na 1ª vez. Não passou do diálogo: a versão japonesa confirma com Círculo e o "はい" fica
   acima de "戻る" (selecionado); o Start do roteiro chega cedo ou tarde conforme o boot (roteiros `bugsC10_scn/akiba*.txt`;
   usar `--nav` esperando a tela). Falta o jogo em si
-  Agente C dia 12 (06/11/2026, fix/bugs-games-11): roteiro `tests/nav/akibas_beat_start.nav` (com
+  Agente C dia 12 (06/11/2026, fix/bugs-games-11): roteiro `akibas_beat_start.nav` (com
   `VITASHARP_DISPLAY_IMMEDIATE_PACE=1`; o `--nav` ganhou `lstick`/`rstick`): título, New Game, "はい", o filme de evento
   pulado (Start, "はい") e o primeiro calabouço: andar, virar, câmera, os ataques, o encontro com o primeiro inimigo
   ("Encounter"), a batalha com a 1ª caixa de tutorial e o passo "aproxime-se e afaste-se" (analógico à esquerda e à
@@ -8531,6 +9053,33 @@ on-existing PPS 0 e nenhum quadro). Ainda aberto: depois da carga no meio do fil
   storage image multisample para o MSAA nativo), uma mudança grande no renderizador para diferenças de ±1; não feita
   nesta rodada. Primeiro passo se for fazer: conferir na GTX 1650 e na Iris Xe se `fragmentShaderSampleInterlock` e
   `shaderStorageImageMultisample` existem (logar no início, como o `GPU missing`)
+  Em andamento (01/12/2026, feat/msaainterlock): detecção feita. `GpuFeature` ganhou `FragmentShaderPixelInterlock`,
+  `FragmentShaderSampleInterlock` (VK_EXT_fragment_shader_interlock), `ShaderStorageImageMultisample` e
+  `FragmentStoresAndAtomics` (aparecem em `GPU features`/`GPU missing`; os perfis Adreno e Mali tiram o interlock), e o
+  log de início e o F8 (bloco da GPU do report) dizem o caminho em uso: `GPU colour read in the draw: rasterization-order`
+  ou `undefined (...); interlock possible (1x and MSAA|1x only), not implemented yet|interlock not possible; missing: ...`
+  (`GpuCapabilities.ColourReadPathLine`, testes em `GpuQuirkTests`). O `vulkaninfo` deste PC: GTX 1650 e Iris Xe têm
+  pixel e sample interlock, `shaderStorageImageMultisample` e `fragmentStoresAndAtomics`, sem rasterization-order: o
+  caminho completo do Vita3K cabe nas duas, inclusive com MSAA. Falta: (a) habilitar a extensão e as features na
+  criação do device; (b) variante do gerador de shader (`ShaderGenerator`, onde hoje sai o `subpassLoad`) com
+  `SPV_EXT_fragment_shader_interlock`, `beginInvocationInterlockARB`/`end...` em volta de `imageLoad` + mistura +
+  `imageStore` da cor; (c) a superfície de cor com `STORAGE` e uma visão UNORM separada da sRGB (formato mutável),
+  no descritor do input attachment uma storage image, e o render pass/rendering desses draws sem a cor como
+  attachment (ou com a escrita da cor desligada); (d) teste no SwiftShader/lavapipe com triângulos sobrepostos no mesmo
+  draw lendo a cor anterior (pular com motivo se o ICD do CI não tiver a extensão) e `replay-gpu --compare`; (e) MSAA
+  nativo com sample interlock e storage image multisample.
+  Em andamento (01/12/2026, feat/msaainterlock2): feitos (a)-(c) para cenas de 1 amostra. Com pixel interlock e sem
+  rasterization-order, a extensão e a feature são ligadas na criação do device (`VITASHARP_FETCH_INTERLOCK=0` desliga);
+  o draw de blending programável numa superfície RGBA8 sem gamma, máscara cheia, renderiza inteiro (sem pedaços nem
+  cópia) num render pass só de depth/stencil, com a variante `ShaderHints.FetchInterlock` (storage image rgba8 no set 3
+  binding 6, programa inteiro dentro de begin/endInvocationInterlockARB, imageLoad/imageStore); render targets RGBA8
+  ganham STORAGE e a visão sRGB sai com o uso restrito. Pipelines gravados na pipelines.list e previstos no program
+  load/prefetch. F8/log: `GPU colour read in the draw: interlock (...)`; PERF: `pixel-interlock draws`
+  (docs/notes/msaa-real.md). Testes: `FetchInterlockTests` (GLSL, chave/receita, SPIR-V com a capability e as instruções
+  de interlock), `RendererInterlockTests` (pula com o motivo onde o device não tem interlock, como o SwiftShader; na GTX 1650 e na Iris Xe por
+  `VK_DRIVER_FILES` passam, com a camada de validação sem erro do caminho novo). Falta: (d) teste de pixels com um
+  programa que acumula a cor anterior (o programa de fetch dos testes só lê a cor e devolve a textura); superfícies sRGB
+  (visão UNORM + conversão no shader), outros formatos, cenas supersampled; (e) MSAA nativo com sample interlock.
 - [x] Sonic Mania: ~18 estalos por segundo na saída de música (44,1 kHz); pode ser do próprio conteúdo, não investigado (29/10/2026, main c12927d, `mania_boot.txt` com `--audio-dump`: 522 estalos em 34,5 s de som, 15,1/s, sem relação com a fase do grain de 1024; sem underruns)
   Não reproduz (05/11/2026, fix/bugs-audio, os mesmos `mania_boot` e `--audio-dump`): porta BGM 44,1 kHz grain 1024, 62 s (34 s com som), `audrep.py` 0 estalos e um detector de segunda diferença mais sensível 0,1/s; sem underruns. A conversão 44,1→48 kHz da saída é do OpenAL (fora do dump); falta o usuário ouvir no PC.
   Agente C dia 11 (06/11/2026, fix/bugs-games-10, `mania_boot` com `--audio-dump`, 62 s, 35,6 s com som): nas emendas
@@ -8579,7 +9128,7 @@ on-existing PPS 0 e nenhum quadro). Ainda aberto: depois da carga no meio do fil
   russo do Call of Duty não é defeito (04/11/2026): o PCSB00232 instalado é a edição `DECLASSIFIEDEU02` (russo e
   polonês; o `TITLE` padrão do param.sfo é "(рус)" e só há "(Polski)" como alternativa); o jogo lê o idioma 1 (inglês)
   pelo `sceAppUtilSystemParamGetInt` e, sem inglês nessa edição, fica no russo, como faria no Vita
-  Revalidado (10/11/2026, agente B, fix/bugs-b-3 sobre a main 2cfe1ec, headless, cenários de `tests/scenarios` com uma
+  Revalidado (10/11/2026, agente B, fix/bugs-b-3 sobre a main 2cfe1ec, headless, cenários com uma
   raiz de dados sem saves; folhas em `<scratchpad>\bB2\runs\rv_*\frames`; fps das janelas de 5 s do log):
   - Zero Time Dilemma: menu do título 57-60 fps (era 47-57) e 60 até a abertura, 30 nas cenas (a taxa do jogo): ok.
   - Call of Duty: logos e título a 30 fps estáveis; o russo continua sendo da edição (não é defeito): ok.

@@ -548,6 +548,48 @@ public sealed unsafe partial class ExecutableMemory : IDisposable
         }
     }
 
+    private void* _functionTable;       // the RUNTIME_FUNCTION the unwind table points to (it is not copied)
+    private void* _functionTableHandle; // RtlAddGrowableFunctionTable's handle
+
+    /// <summary>True once <see cref="RegisterX64Unwind"/> registered the arena's unwind data.</summary>
+    public bool UnwindRegistered => _functionTableHandle != null;
+
+    /// <summary>
+    /// Windows x64: registers unwind data for [<paramref name="functionStart"/>, end of the arena) with the given
+    /// UNWIND_INFO (<see cref="X64Unwind"/>), which is placed in the arena itself (the table's RVAs are relative to
+    /// the arena's execute view). One entry covers every block placed later: nothing is done per block. Returns false
+    /// (and registers nothing) on other hosts or when the system refuses the table.
+    /// </summary>
+    public bool RegisterX64Unwind(byte* functionStart, ReadOnlySpan<byte> unwindInfo)
+    {
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64 || _functionTableHandle != null)
+        {
+            return false;
+        }
+
+        byte* info = Place(unwindInfo); // 16-byte aligned: UNWIND_INFO needs 4
+        void* table = NativeMemory.AllocZeroed(X64Unwind.RuntimeFunctionSize);
+        X64Unwind.WriteRuntimeFunction(new Span<byte>(table, X64Unwind.RuntimeFunctionSize),
+            (uint)(functionStart - _exec), ReserveSize, (uint)(info - _exec));
+        void* handle;
+        int status = RtlAddGrowableFunctionTable(&handle, table, 1, 1, (nuint)_exec, (nuint)(_exec + ReserveSize));
+        if (status != 0)
+        {
+            NativeMemory.Free(table);
+            Util.Log.Warn($"Native backend: the code arena's unwind table was refused (NTSTATUS 0x{status:X8}); profilers stop at generated code");
+            return false;
+        }
+
+        _functionTable = table;
+        _functionTableHandle = handle;
+        return true;
+    }
+
+    [LibraryImport("ntdll.dll")]
+    private static partial int RtlAddGrowableFunctionTable(void** dynamicTable, void* functionTable, uint entryCount, uint maximumEntryCount, nuint rangeBase, nuint rangeEnd);
+    [LibraryImport("ntdll.dll")]
+    private static partial void RtlDeleteGrowableFunctionTable(void* dynamicTable);
+
     [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial nint CreateFileMappingW(nint file, void* attributes, uint protect, uint sizeHigh, uint sizeLow, char* name);
     [LibraryImport("kernel32.dll", SetLastError = true)]
@@ -680,6 +722,14 @@ public sealed unsafe partial class ExecutableMemory : IDisposable
 
         if (OperatingSystem.IsWindows())
         {
+            if (_functionTableHandle != null)
+            {
+                RtlDeleteGrowableFunctionTable(_functionTableHandle);
+                NativeMemory.Free(_functionTable);
+                _functionTableHandle = null;
+                _functionTable = null;
+            }
+
             UnmapViewOfFile(_exec);
             UnmapViewOfFile(_write);
             CloseHandle(_section);

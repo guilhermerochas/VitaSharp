@@ -1,4 +1,5 @@
 using Iced.Intel;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Cpu.Native;
@@ -44,9 +45,9 @@ public static unsafe partial class NativeCrashRecord
         X16 = 16, X17 = 17, X19 = 19, X20 = 20, X21 = 21, X22 = 22, X23 = 23, X24 = 24;
 
     private const uint SysGettidArm64 = 178, SysPrctlArm64 = 167, SysRtSigactionArm64 = 134, SysGetpidArm64 = 172,
-        SysProcessVmReadvArm64 = 270;
+        SysProcessVmReadvArm64 = 270, SysWriteArm64 = 64;
     private const int SysGettidX64 = 186, SysPrctlX64 = 157, SysRtSigactionX64 = 13, SysGetpidX64 = 39,
-        SysProcessVmReadvX64 = 310, PrGetName = 16;
+        SysProcessVmReadvX64 = 310, SysWriteX64 = 1, PrGetName = 16;
 
     /// <summary>No guest memory read back by the handler (the emitters' memBaseOffset).</summary>
     public const uint NoMemBase = uint.MaxValue;
@@ -64,7 +65,8 @@ public static unsafe partial class NativeCrashRecord
     {
         var a = new Arm64Assembler();
         int pending = a.NewLabel(), lookup = a.NewLabel(), entryLoop = a.NewLabel(), next = a.NewLabel(), chain = a.NewLabel();
-        int handled = a.NewLabel(), dfl = a.NewLabel(), leave = a.NewLabel();
+        int handled = a.NewLabel(), dfl = a.NewLabel(), leave = a.NewLabel(), writeLine = a.NewLabel(), hex = a.NewLabel();
+        int notFatal = a.NewLabel();
         a.Stp(FP, LR, SP, -64, PairMode.Pre);
         a.Stp(X19, X20, SP, 16);
         a.Stp(X21, X22, SP, 32);
@@ -103,6 +105,12 @@ public static unsafe partial class NativeCrashRecord
         a.Str(X10, X22, OffBlockOffset);
         a.Str(ZR, X22, OffGuestCode);
         a.Str(ZR, X22, OffGuestCodeRead);
+        a.Str(ZR, X22, OffLineWritten);
+        for (int i = 0; i < GuestRegisterCount; i++)
+        {
+            a.Str(ZR, X22, OffGuestRegisters + i * 4);
+        }
+
         if (linuxSyscalls)
         {
             a.MovImm(X8, SysGettidArm64);
@@ -136,6 +144,12 @@ public static unsafe partial class NativeCrashRecord
         a.Str(X10, X22, OffGuestR15);
         a.Ldr(X10, X11, (int)thumbOffset);
         a.Str(X10, X22, OffGuestThumb);
+        for (int i = 0; i < GuestRegisterCount; i++)
+        {
+            a.Ldr(X10, X11, (int)GuestR0Offset(r15Offset) + i * 4);
+            a.Str(X10, X22, OffGuestRegisters + i * 4);
+        }
+
         a.Bind(lookup);
         // the block: the granule's entry, else the one before (x16 = the entry, x17 = tries left)
         a.LdrX(X15, X23, DataTable);
@@ -157,7 +171,7 @@ public static unsafe partial class NativeCrashRecord
         a.Str(X10, X22, OffBlockOffset);
         a.Ldr(X13, X16, 12);
         a.Str(X13, X22, OffGuestCode);
-        if (linuxSyscalls && memBaseOffset != NoMemBase)
+        if (memBaseOffset != NoMemBase)
         {
             // x13 = its length, x11 = MemBase + the block's guest address
             a.Uxth(X13, X13);
@@ -172,6 +186,25 @@ public static unsafe partial class NativeCrashRecord
             a.Cbz(X11, chain, x: true);
             a.AndImm(X12, X12, 0xFFFFFFFE);
             a.Add(X11, X11, X12, x: true);
+            if (!linuxSyscalls)
+            {
+                // macOS: mach_vm_read_overwrite(mach_task_self(), address, size, the page's bytes, &read), which
+                // returns an error for a bad address instead of faulting (KSCrash's ksmem_copySafely)
+                a.LdrX(X10, X23, DataMachReadFn);
+                a.Cbz(X10, chain, x: true);
+                a.Ldr(X0, X23, DataMachTask);
+                a.Mov(X1, X11, x: true);
+                a.Mov(X2, X13, x: true);
+                a.AddImm(X3, X22, OffGuestBytes, x: true);
+                a.AddImm(X4, X22, OffIovLocal, x: true);
+                a.StrX(ZR, X22, OffIovLocal);
+                a.Blr(X10);
+                a.Cbnz(X0, chain);                  // kern_return_t: KERN_SUCCESS is 0
+                a.LdrX(X0, X22, OffIovLocal);
+                a.Str(X0, X22, OffGuestCodeRead);
+                a.B(chain);
+            }
+
             a.StrX(X11, X22, OffIovRemote);
             a.StrX(X13, X22, OffIovRemote + 8);
             a.AddImm(X10, X22, OffGuestBytes, x: true);
@@ -202,8 +235,14 @@ public static unsafe partial class NativeCrashRecord
         a.Bind(pending);
         a.MovImm(X10, StatePending);
         a.Str(X10, X22, OffState);
-        // the previous handler of the signal, called (not jumped to) so its outcome is seen
+        // the previous handler of the signal, called (not jumped to) so its outcome is seen; a fatal fault first
+        // writes its line to stderr (the runtime's handler may end the process without returning)
         a.Bind(chain);
+        a.Ldr(X10, X22, OffState);
+        a.CmpImm(X10, StateFatal);
+        a.BCond(Cond.NE, notFatal);
+        a.Bl(writeLine);
+        a.Bind(notFatal);
         a.Add(X9, X23, X19, Shift.Lsl, 5, x: true);
         a.LdrX(X10, X9, DataOld);
         a.CmpImm(X10, 1, x: true);
@@ -219,6 +258,7 @@ public static unsafe partial class NativeCrashRecord
         a.BCond(Cond.NE, handled);
         a.MovImm(X10, StateFatal);
         a.Str(X10, X22, OffState);
+        a.Bl(writeLine);
         a.B(leave);
         a.Bind(handled);
         a.Str(ZR, X22, OffState);
@@ -227,6 +267,7 @@ public static unsafe partial class NativeCrashRecord
         a.Bind(dfl);
         a.MovImm(X10, StateFatal);
         a.Str(X10, X22, OffState);
+        a.Bl(writeLine);
         if (linuxSyscalls)
         {
             a.Mov(X0, X19, x: true);
@@ -251,8 +292,134 @@ public static unsafe partial class NativeCrashRecord
         a.Ldp(X19, X20, SP, 16);
         a.Ldp(FP, LR, SP, 64, PairMode.Post);
         a.Ret();
+        EmitWriteLineArm64(a, writeLine, hex, linuxSyscalls);
         return a.Finish();
     }
+
+    /// <summary>
+    /// The ARM64 handler's stderr line (<see cref="s_lineFields"/>), once per fault: each field's digits written into
+    /// the template in the data block (x22 = the page, x23 = the data block), then write(2, ...): the kernel's on
+    /// Linux/Android, libc's on macOS (and the sandbox tests). Uses x0-x4, x8-x10 and the stack.
+    /// </summary>
+    private static void EmitWriteLineArm64(Arm64Assembler a, int writeLine, int hex, bool linuxSyscalls)
+    {
+        int done = a.NewLabel(), written = a.NewLabel(), loop = a.NewLabel();
+        a.Bind(writeLine);
+        a.Ldr(X10, X22, OffLineWritten);
+        a.Cbnz(X10, done);
+        a.MovImm(X10, 1);
+        a.Str(X10, X22, OffLineWritten);
+        a.Stp(FP, LR, SP, -16, PairMode.Pre);
+        a.AddImm(X4, X23, DataHexDigits, x: true);
+        foreach (LineField field in s_lineFields)
+        {
+            if (field.Digits > 8)
+            {
+                a.LdrX(X0, X22, field.Source);
+            }
+            else
+            {
+                a.Ldr(X0, X22, field.Source);
+            }
+
+            a.AddImm(X1, X23, (uint)(DataLine + field.Destination + field.Digits), x: true);
+            a.MovImm(X2, (uint)field.Digits);
+            a.Bl(hex);
+        }
+
+        a.MovImm(X0, 2);
+        a.AddImm(X1, X23, DataLine, x: true);
+        a.MovImm(X2, (uint)s_lineTemplateText.Length);
+        if (linuxSyscalls)
+        {
+            a.MovImm(X8, SysWriteArm64);
+            a.Emit(0xD4000001);                     // svc #0
+        }
+        else
+        {
+            a.LdrX(X10, X23, DataWriteFn);
+            a.Cbz(X10, written, x: true);
+            a.Blr(X10);
+        }
+
+        a.Bind(written);
+        a.Ldp(FP, LR, SP, 16, PairMode.Post);
+        a.Bind(done);
+        a.Ret();
+        // x0 = the value, x1 = the end of its digits, x2 = how many, x4 = "0123456789ABCDEF"
+        a.Bind(hex);
+        a.Bind(loop);
+        a.AndImm(X3, X0, 15, x: true);
+        a.LdStReg(LsKind.Ldrb, X3, X4, X3, xIndex: true);
+        a.SubImm(X1, X1, 1, x: true);
+        a.LdSt(LsKind.Strb, X3, X1, 0);
+        a.LsrImm(X0, X0, 4, x: true);
+        a.SubsImm(X2, X2, 1);
+        a.BCond(Cond.NE, loop);
+        a.Ret();
+    }
+
+    /// <summary>One value of the handler's stderr line: its label, the page offset it is read from, its hex digits
+    /// (the low ones of the value) and where they go in <see cref="s_lineTemplateText"/>.</summary>
+    internal readonly record struct LineField(string Label, int Source, int Digits, int Destination);
+
+    /// <summary>The stderr line with every value's digits at zero.</summary>
+    internal static readonly string s_lineTemplateText;
+
+    /// <summary>
+    /// The line the handler writes to stderr (fd 2, async-signal-safe) when a fault is fatal, so a process that has no
+    /// next start to read <see cref="FileName"/> (a test host) still says where it crashed: the signal, the pc, the
+    /// fault address, the arena offset, the guest block, the thread id, the guest R15/Thumb and r0-r14, in hex.
+    /// </summary>
+    internal static readonly LineField[] s_lineFields = BuildLineFields(out s_lineTemplateText);
+
+    private static LineField[] BuildLineFields(out string template)
+    {
+        var labels = new List<(string Label, int Source, int Digits)>
+        {
+            ("FATAL native exception (crash record): signal 0x", OffSignal, 2),
+            (" at pc 0x", OffPc, 16),
+            (" address 0x", OffAddress, 16),
+            (" generated code +0x", OffArenaOffset, 8),
+            (" guest block 0x", OffBlockKey, 8),
+            (" thread 0x", OffThreadId, 8),
+            (" guest R15=0x", OffGuestR15, 8),
+            (" thumb=", OffGuestThumb, 1),
+        };
+        for (int i = 0; i < GuestRegisterCount; i++)
+        {
+            string name = i switch
+            {
+                13 => "sp",
+                14 => "lr",
+                _ => "r" + i.ToString(CultureInfo.InvariantCulture),
+            };
+            labels.Add((" " + name + "=0x", OffGuestRegisters + i * 4, 8));
+        }
+
+        var sb = new System.Text.StringBuilder();
+        var fields = new LineField[labels.Count];
+        for (int i = 0; i < labels.Count; i++)
+        {
+            sb.Append(labels[i].Label);
+            fields[i] = new LineField(labels[i].Label, labels[i].Source, labels[i].Digits, sb.Length);
+            sb.Append('0', labels[i].Digits);
+        }
+
+        sb.Append(" (hex; the full record is in " + FileName + ")\n");
+        template = sb.ToString();
+        return fields;
+    }
+
+    /// <summary>The handler's data block: the hex digits and the stderr line's template.</summary>
+    internal static void WriteLineTemplate(byte* data)
+    {
+        System.Text.Encoding.ASCII.GetBytes("0123456789ABCDEF", new Span<byte>(data + DataHexDigits, 16));
+        System.Text.Encoding.ASCII.GetBytes(s_lineTemplateText, new Span<byte>(data + DataLine, DataLineMax));
+    }
+
+    /// <summary>The CpuState offset of R[0] (R[15]'s minus 15 words: the registers are one array).</summary>
+    private static uint GuestR0Offset(uint r15Offset) => r15Offset - 15 * 4;
 
     private const int X3 = 3, X4 = 4, X5 = 5;
 
@@ -265,6 +432,7 @@ public static unsafe partial class NativeCrashRecord
         var a = new Assembler(64);
         Label pending = a.CreateLabel(), lookup = a.CreateLabel(), entryLoop = a.CreateLabel(), next = a.CreateLabel();
         Label chain = a.CreateLabel(), handled = a.CreateLabel(), dfl = a.CreateLabel(), leave = a.CreateLabel();
+        Label writeLine = a.CreateLabel(), notFatal = a.CreateLabel();
         a.push(rbx);
         a.push(rbp);
         a.push(r12);
@@ -305,6 +473,12 @@ public static unsafe partial class NativeCrashRecord
         a.mov(__dword_ptr[r14 + OffBlockOffset], -1);
         a.mov(__dword_ptr[r14 + OffGuestCode], 0);
         a.mov(__dword_ptr[r14 + OffGuestCodeRead], 0);
+        a.mov(__dword_ptr[r14 + OffLineWritten], 0);
+        for (int i = 0; i < GuestRegisterCount; i++)
+        {
+            a.mov(__dword_ptr[r14 + OffGuestRegisters + i * 4], 0);
+        }
+
         if (linuxSyscalls)
         {
             a.mov(eax, SysGettidX64);
@@ -334,6 +508,12 @@ public static unsafe partial class NativeCrashRecord
         a.mov(__dword_ptr[r14 + OffGuestR15], ecx);
         a.mov(ecx, __dword_ptr[rdx + (int)thumbOffset]);
         a.mov(__dword_ptr[r14 + OffGuestThumb], ecx);
+        for (int i = 0; i < GuestRegisterCount; i++)
+        {
+            a.mov(ecx, __dword_ptr[rdx + (int)GuestR0Offset(r15Offset) + i * 4]);
+            a.mov(__dword_ptr[r14 + OffGuestRegisters + i * 4], ecx);
+        }
+
         a.Label(ref lookup);
         // the block: the granule's entry, else the one before (r9 = the entry, r10d = tries left)
         a.mov(r8, __qword_ptr[r15 + DataTable]);
@@ -359,7 +539,7 @@ public static unsafe partial class NativeCrashRecord
         a.mov(__dword_ptr[r14 + OffBlockOffset], ecx);
         a.mov(esi, __dword_ptr[r9 + 12]);
         a.mov(__dword_ptr[r14 + OffGuestCode], esi);
-        if (linuxSyscalls && memBaseOffset != NoMemBase)
+        if (memBaseOffset != NoMemBase)
         {
             // esi = its length, rdi = MemBase + the block's guest address
             a.movzx(esi, si);
@@ -377,6 +557,26 @@ public static unsafe partial class NativeCrashRecord
             a.jz(chain);
             a.and(edx, -2);
             a.add(rdi, rdx);
+            if (!linuxSyscalls)
+            {
+                // macOS: mach_vm_read_overwrite(mach_task_self(), address, size, the page's bytes, &read)
+                a.mov(rax, __qword_ptr[r15 + DataMachReadFn]);
+                a.test(rax, rax);
+                a.jz(chain);
+                a.mov(rdx, rsi);
+                a.mov(rsi, rdi);
+                a.mov(edi, __dword_ptr[r15 + DataMachTask]);
+                a.lea(rcx, __qword_ptr[r14 + OffGuestBytes]);
+                a.lea(r8, __qword_ptr[r14 + OffIovLocal]);
+                a.mov(__qword_ptr[r14 + OffIovLocal], 0);
+                a.call(rax);
+                a.test(eax, eax);                   // kern_return_t: KERN_SUCCESS is 0
+                a.jnz(chain);
+                a.mov(rax, __qword_ptr[r14 + OffIovLocal]);
+                a.mov(__dword_ptr[r14 + OffGuestCodeRead], eax);
+                a.jmp(chain);
+            }
+
             a.mov(__qword_ptr[r14 + OffIovRemote], rdi);
             a.mov(__qword_ptr[r14 + OffIovRemote + 8], rsi);
             a.lea(rdi, __qword_ptr[r14 + OffGuestBytes]);
@@ -407,8 +607,13 @@ public static unsafe partial class NativeCrashRecord
         a.jmp(entryLoop);
         a.Label(ref pending);
         a.mov(__dword_ptr[r14 + OffState], (int)StatePending);
-        // the previous handler of the signal, called (not jumped to) so its outcome is seen
+        // the previous handler of the signal, called (not jumped to) so its outcome is seen; a fatal fault first
+        // writes its line to stderr (the runtime's handler may end the process without returning)
         a.Label(ref chain);
+        a.cmp(__dword_ptr[r14 + OffState], (int)StateFatal);
+        a.jne(notFatal);
+        a.call(writeLine);
+        a.Label(ref notFatal);
         a.mov(eax, ebx);
         a.shl(eax, 5);
         a.mov(rax, __qword_ptr[r15 + rax + DataOld]);
@@ -423,6 +628,7 @@ public static unsafe partial class NativeCrashRecord
         a.cmp(rax, __qword_ptr[r14 + OffPc]);
         a.jne(handled);
         a.mov(__dword_ptr[r14 + OffState], (int)StateFatal);
+        a.call(writeLine);
         a.jmp(leave);
         a.Label(ref handled);
         a.mov(__dword_ptr[r14 + OffState], (int)StateEmpty);
@@ -430,6 +636,7 @@ public static unsafe partial class NativeCrashRecord
         // no handler before ours: the default action again; returning faults again and takes it
         a.Label(ref dfl);
         a.mov(__dword_ptr[r14 + OffState], (int)StateFatal);
+        a.call(writeLine);
         if (linuxSyscalls)
         {
             a.mov(edi, ebx);
@@ -458,9 +665,70 @@ public static unsafe partial class NativeCrashRecord
         a.pop(rbp);
         a.pop(rbx);
         a.ret();
+        EmitWriteLineX64(a, writeLine, linuxSyscalls);
         using var stream = new MemoryStream();
         a.Assemble(new StreamCodeWriter(stream), rip);
         return stream.ToArray();
+    }
+
+    /// <summary>The x86-64 handler's stderr line (<see cref="EmitWriteLineArm64"/>; r14 = the page, r15 = the data
+    /// block). Uses rax, rcx, rdx, rsi, rdi, r8-r11.</summary>
+    private static void EmitWriteLineX64(Assembler a, Label writeLine, bool linuxSyscalls)
+    {
+        Label done = a.CreateLabel(), hex = a.CreateLabel(), written = a.CreateLabel();
+        a.Label(ref writeLine);
+        a.cmp(__dword_ptr[r14 + OffLineWritten], 0);
+        a.jne(done);
+        a.mov(__dword_ptr[r14 + OffLineWritten], 1);
+        a.sub(rsp, 8);                              // 16-byte aligned for the call to write
+        a.lea(r11, __qword_ptr[r15 + DataHexDigits]);
+        foreach (LineField field in s_lineFields)
+        {
+            if (field.Digits > 8)
+            {
+                a.mov(rax, __qword_ptr[r14 + field.Source]);
+            }
+            else
+            {
+                a.mov(eax, __dword_ptr[r14 + field.Source]);
+            }
+
+            a.lea(rdi, __qword_ptr[r15 + DataLine + field.Destination + field.Digits]);
+            a.mov(ecx, field.Digits);
+            a.call(hex);
+        }
+
+        a.mov(edi, 2);
+        a.lea(rsi, __qword_ptr[r15 + DataLine]);
+        a.mov(edx, s_lineTemplateText.Length);
+        if (linuxSyscalls)
+        {
+            a.mov(eax, SysWriteX64);
+            a.syscall();
+        }
+        else
+        {
+            a.mov(rax, __qword_ptr[r15 + DataWriteFn]);
+            a.test(rax, rax);
+            a.jz(written);
+            a.call(rax);
+        }
+
+        a.Label(ref written);
+        a.add(rsp, 8);
+        a.Label(ref done);
+        a.ret();
+        // rax = the value, rdi = the end of its digits, ecx = how many, r11 = "0123456789ABCDEF"
+        a.Label(ref hex);
+        a.mov(edx, eax);
+        a.and(edx, 15);
+        a.movzx(edx, __byte_ptr[r11 + rdx]);
+        a.dec(rdi);
+        a.mov(__byte_ptr[rdi], dl);
+        a.shr(rax, 4);
+        a.dec(ecx);
+        a.jnz(hex);
+        a.ret();
     }
 
     /// <summary>Tests: the handler's data block with an arena and a block table (no handler installed, no record page).</summary>
@@ -470,6 +738,7 @@ public static unsafe partial class NativeCrashRecord
         *(ulong*)(data + DataArenaHi) = arenaHi;
         *(ulong*)(data + DataTable) = (ulong)table;
         *(ulong*)(data + DataOld + 11 * 32) = previousHandlerSignal11;
+        WriteLineTemplate(data);
     }
 
     /// <summary>Tests: the CpuState offsets the handler reads (R15, Thumb).</summary>
@@ -508,7 +777,7 @@ public static unsafe partial class NativeCrashRecord
     /// Developer self-test (<see cref="EnvVars.DebugNativeCrash"/>=jit, Linux/Android/macOS): a page of code standing in
     /// for the code arena, with one registered block (guest 0x81000100 thumb), is entered with a state whose R15 is
     /// 0x81000120 and loads from 0xDEA0 (SIGSEGV) on a thread named "crash self-test". The next start logs the record,
-    /// "block clean" (Linux/Android; macOS "block unknown") and the self-test's last log line; =jit-dirty rewrites a byte
+    /// "block clean", the guest r0-r14 and the self-test's last log line; =jit-dirty rewrites a byte
     /// of the block's guest code first (<see cref="SelfTestGuestCode"/>), and the record says "block dirty".
     /// </summary>
     public static void CrashForTest(string kind)

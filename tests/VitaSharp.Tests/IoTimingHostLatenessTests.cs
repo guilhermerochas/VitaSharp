@@ -18,12 +18,17 @@ public sealed class IoTimingHostLatenessTests : IDisposable
     // 7000 bytes at 7 MB/s = 1 ms, plus the 0.5 ms access latency
     private const long ReadBytes = 7000;
     private const long CostUs = 1500;
+    private const long WindowsTimerTickUs = 500;
 
     private readonly double _savedSpeed = IoTiming.BytesPerSecond;
     private readonly double _savedLatency = IoTiming.LatencySeconds;
     private readonly ControlledGuestClock _clock = ControlledGuestClock.Stop();
     private readonly List<long> _deadlines = [];
     private long _lateUs;
+    // a Windows host (high-resolution timer firing on a 0.5 ms tick): a wait that may spin ends on its deadline and spins
+    // the timer's lateness (up to PreciseSleep.MaxSpinMicroseconds), one that may not ends the tick late
+    private bool _coarseTimer;
+    private long _spunUs;
 
     public IoTimingHostLatenessTests()
     {
@@ -32,11 +37,21 @@ public sealed class IoTimingHostLatenessTests : IDisposable
         IoTiming.ResetDeviceTimeline();
         IoTiming.ResetThreadTimeline();
         // the host wait: guest time reaches the deadline, plus the host's lateness in waking the thread
-        IoTiming.WaitUntilForTest = deadline =>
+        IoTiming.WaitUntilForTest = (deadline, allowSpin) =>
         {
             _deadlines.Add(deadline);
-            long leftUs = GuestClock.ToMicroseconds(deadline - GuestClock.Ticks) + 1;
-            _clock.Advance(Math.Max(0, leftUs) + _lateUs);
+            long leftUs = Math.Max(0, GuestClock.ToMicroseconds(deadline - GuestClock.Ticks) + 1);
+            long lateUs = _lateUs;
+            if (_coarseTimer && allowSpin)
+            {
+                _spunUs += Math.Min(leftUs, PreciseSleep.MaxSpinMicroseconds);
+            }
+            else if (_coarseTimer)
+            {
+                lateUs += WindowsTimerTickUs;
+            }
+
+            _clock.Advance(leftUs + lateUs);
         };
     }
 
@@ -117,5 +132,17 @@ public sealed class IoTimingHostLatenessTests : IDisposable
         long elapsedUs = ReadSeries(80);
         long creditUs = (long)(IoTiming.MaxLateCreditSeconds * 1e6);
         Assert.InRange(elapsedUs, 80 * CostUs - creditUs, 80 * CostUs - creditUs + 80 * 3);
+    }
+
+    /// <summary>A read's wait never spins the host timer's lateness (Dead Space on Windows: every read wait under ~0.6 ms
+    /// was spun whole, the main thread ~6 s of 10 s): the lateness it sleeps past is credited to the next read, so a
+    /// series of reads on a timer that fires half a millisecond late still takes its device time plus one tick.</summary>
+    [Fact]
+    public void AReadSleepsPastTheTimersLatenessInsteadOfSpinning()
+    {
+        _coarseTimer = true;
+        long elapsedUs = ReadSeries(Reads);
+        Assert.Equal(0, _spunUs);
+        Assert.InRange(elapsedUs, Reads * CostUs, Reads * CostUs + WindowsTimerTickUs + Reads * 3);
     }
 }

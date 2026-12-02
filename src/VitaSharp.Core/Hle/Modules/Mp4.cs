@@ -14,7 +14,7 @@ namespace VitaSharp.Core.Hle.Modules;
 ///  - GetStreamInfo(h, index, info[0x158]): +0 type (0 video, 1 audio), +4 codec (video 1 = AVC; audio 2 = AAC),
 ///    video +8 width, +0xC height, +0x30 duration; audio +0x38 sample rate, +0x4C channels; +0x50 language[4]
 ///  - GetNextUnit(h, unit[0x38]): +0 data, +8 size, +0x10 pts, +0x18 dts, +0x28 sync, +0x2C stream, +0x30 type
-/// Timestamps are 90 kHz ticks; PTSToTime/TimeToPTS convert to microseconds.
+/// Timestamps are 90 kHz ticks; TimeToPTS takes 1/10000 s, PTSToTime returns whole seconds (pts / 90000).
 /// </summary>
 public sealed partial class Mp4 : HleModule
 {
@@ -36,74 +36,180 @@ public sealed partial class Mp4 : HleModule
         public DemuxedUnit? Last;
         public uint Buffer, BufferSize;
         public string TempPath = "";
+
+        /// <summary>The path the game opened (log and F8 lines of the movie's open and close).</summary>
+        public string GuestPath = "";
+
+        /// <summary>The movie's spool while the streaming thread reads it through the game's callbacks; the demuxer is
+        /// opened on it the first time the handle is used (<see cref="OpenDemuxer"/>).</summary>
+        public MovieStream? Streaming;
+
+        /// <summary>F8: StartFileStreaming returned, units the game read per stream, the end of stream reached.</summary>
+        public bool StreamingStarted;
+        public long[] Units = [];
+        public bool EndReached;
+
+        /// <summary>F8: "handle 1: StartFileStreaming done, units read video#0 12 audio#1 30".</summary>
+        public string Describe(int handle)
+        {
+            if (Demux == null)
+            {
+                return $"handle {handle}: demuxer not open yet";
+            }
+
+            var text = new System.Text.StringBuilder($"handle {handle}: StartFileStreaming {(StreamingStarted ? "done" : "not called yet")}, units read");
+            for (int i = 0; i < Units.Length && i < Demux.Streams.Count; i++)
+            {
+                text.Append($" {(Demux.Streams[i].Video ? "video" : "audio")}#{i}{(Enabled.Contains(i) ? "" : " (off)")} {Volatile.Read(ref Units[i])}");
+            }
+
+            if (EndReached)
+            {
+                text.Append(", end of stream returned");
+            }
+
+            return text.ToString();
+        }
     }
 
     readonly Dictionary<int, File> _files = new();
     int _nextHandle = 1;
 
-    File? Get(int h) { lock (_files) return _files.GetValueOrDefault(h); }
+    /// <summary>The open movie of handle <paramref name="h"/>, its demuxer opened (null when it is not a movie).</summary>
+    File? Get(int h)
+    {
+        File? f;
+        lock (_files)
+        {
+            f = _files.GetValueOrDefault(h);
+        }
+
+        if (f == null)
+        {
+            return null;
+        }
+
+        lock (f)
+        {
+            return f.Demux != null || OpenDemuxer(f) ? f : null;
+        }
+    }
+
+    /// <summary>
+    /// Opens the demuxer of a movie the streaming thread is still reading: libscemp4 parses the header from the bytes
+    /// that thread delivered (StartFileStreaming and the calls after it), it does not wait for the whole file. Reads
+    /// past the delivered bytes wait for them (<see cref="GrowingMovieStream"/>).
+    /// </summary>
+    bool OpenDemuxer(File f)
+    {
+        if (f.Streaming is not { } movie || f.Demux != null)
+        {
+            return f.Demux != null;
+        }
+
+        IMp4Demuxer? demux = Mp4Demuxers.Open(new GrowingMovieStream(movie), movie.TempPath, movie.WaitComplete);
+        if (demux == null)
+        {
+            Log.Warn($"sceMp4: the movie read through the game's callbacks is not one ({movie.Progress()})");
+            return false;
+        }
+
+        f.Demux = demux;
+        f.Units = new long[demux.Streams.Count];
+        for (int i = 0; i < demux.Streams.Count; i++)
+        {
+            f.Enabled.Add(i);
+        }
+
+        return true;
+    }
 
     [Hle]
     int sceMp4OpenFile(string path, uint fileCallbacks, uint memConfig, uint a3, uint a4, uint a5, uint type)
     {
         Log.Debug($"sceMp4OpenFile({path}, cb 0x{fileCallbacks:X8}, mem 0x{memConfig:X8}, {a3:X}, {a4:X}, {a5:X}, {type})");
         string? host = Emu.Vfs.Resolve(path);
-        string temp = "";
+        File f;
         if ((host == null || !System.IO.File.Exists(host)) && fileCallbacks != 0)
         {
-            host = ReadThroughCallbacks(fileCallbacks, path);
-            temp = host ?? "";
+            // the game's callbacks: only `open` runs here; the streaming thread reads the movie (Mp4.Streaming.cs)
+            if (StartStreaming(fileCallbacks, path) is not { } movie)
+            {
+                Log.Warn($"sceMp4OpenFile: cannot open {path} through the game's callbacks");
+                return 0;
+            }
+
+            f = new File { Streaming = movie, TempPath = movie.TempPath, HostPath = movie.TempPath };
         }
-        var demux = host != null ? Mp4Demuxers.Open(host) : null;
-        if (demux == null)
+        else
         {
-            Log.Warn($"sceMp4OpenFile: cannot open {path}");
-            return 0;
+            IMp4Demuxer? demux = host != null ? Mp4Demuxers.Open(host) : null;
+            if (demux == null)
+            {
+                Log.Warn($"sceMp4OpenFile: cannot open {path}");
+                return 0;
+            }
+
+            f = new File { Demux = demux, HostPath = host, Units = new long[demux.Streams.Count] };
+            for (int i = 0; i < demux.Streams.Count; i++)
+            {
+                f.Enabled.Add(i);
+            }
         }
-        var f = new File { Demux = demux, TempPath = temp, HostPath = host };
-        for (int i = 0; i < demux.Streams.Count; i++) f.Enabled.Add(i);
-        lock (_files) { _files[_nextHandle] = f; return _nextHandle++; }
+
+        lock (_files)
+        {
+            int handle = _nextHandle++;
+            f.GuestPath = path;
+            _files[handle] = f;
+            // F8/log: when the game opened a movie (a skip shows as its close, see sceMp4CloseFile)
+            Log.Info($"[mp4] open handle {handle}: {path}{(f.Streaming != null ? " (read through the game's callbacks)" : "")}");
+            if (f.Streaming?.Thread is { } thread)
+            {
+                // F8: the streaming thread's entry says where the game is in the API for this movie
+                MovieStream movie = f.Streaming;
+                thread.HostActivity = () => $"{movie.Progress()}; {f.Describe(handle)}";
+            }
+
+            return handle;
+        }
     }
 
-    /// <summary>Copies the movie through the game's file callbacks {arg, open, close, readOffset, size} into a temp file.</summary>
-    string? ReadThroughCallbacks(uint cb, string path)
-    {
-        if (GuestThread.Current is not { } t) return null;
-        uint arg = GuestMemory.R32(cb), open = GuestMemory.R32(cb + 4), close = GuestMemory.R32(cb + 8);
-        uint read = GuestMemory.R32(cb + 12), size = GuestMemory.R32(cb + 16);
-        if (open == 0 || read == 0 || size == 0) return null;
-        uint pathBuf = Emu.Memory.Alloc((uint)path.Length + 1, "mp4 path");
-        GuestMemory.WriteCString(pathBuf, path);
-        try
-        {
-            if ((int)t.CallGuest(open, arg, pathBuf) < 0) return null;
-            uint total = t.CallGuest(size, arg);
-            const uint Chunk = 256 * 1024;
-            uint buf = Emu.Memory.Alloc(Chunk, "mp4 read");
-            var tmp = TempMovies.NewPath("mp4", Guid.NewGuid().ToString("N"));
-            using (var fs = System.IO.File.Create(tmp))
-            {
-                for (uint off = 0; off < total; off += Chunk)
-                {
-                    uint n = Math.Min(Chunk, total - off);
-                    // readOffset(arg, buffer, uint64 offset, size)
-                    if ((int)t.CallGuest(read, arg, buf, off, 0, n) < 0) break;
-                    fs.Write(GuestMemory.Span(buf, (int)n));
-                }
-            }
-            Emu.Memory.Free(buf);
-            if (close != 0) t.CallGuest(close, arg);
-            return tmp;
-        }
-        finally { Emu.Memory.Free(pathBuf); }
-    }
+    /// <summary>
+    /// The size of each readOffset call: libscemp4 (FW 3.74, the streaming loop of its reader thread) reads the file
+    /// in sequential blocks of at most 0x10000 bytes, and game readers are written for that pattern. Metal Gear Solid
+    /// 3's reader serves reads from a 512 KB ring that it keeps filled up to 256 KB past the last offset read, and it
+    /// refills only while some bytes past that offset are buffered: reads of 256 KB ran past the filled part of the
+    /// ring, and the third one found nothing buffered, so its refill loop waited forever inside sceMp4OpenFile (a
+    /// black screen after skipping a cutscene with X).
+    /// </summary>
+    internal const uint CallbackReadBlock = 0x10000;
 
     [Hle]
     int sceMp4CloseFile(int h)
     {
         File? f;
-        lock (_files) if (!_files.Remove(h, out f)) return ERR_INVALID_HANDLE;
-        f.Demux.Dispose();
+        lock (_files)
+        {
+            if (!_files.Remove(h, out f))
+            {
+                return ERR_INVALID_HANDLE;
+            }
+        }
+
+        // F8/log: where the movie was when the game closed it (a skipped cutscene closes before the end of stream)
+        string state = f.Describe(h);
+        if (f.Streaming is { } movie)
+        {
+            // the streaming thread stops after the block it is reading, then the spool can go
+            movie.Cancel();
+            movie.WaitExited();
+            state += $"; {movie.Progress()}, streaming thread stopped";
+        }
+
+        Log.Info($"[mp4] close handle {h}: {f.GuestPath}, {(f.EndReached ? "after the end of stream" : "before the end of stream")}; {state}");
+
+        f.Demux?.Dispose();
         if (f.Buffer != 0) Emu.Memory.Free(f.Buffer);
         if (f.TempPath.Length > 0) try { System.IO.File.Delete(f.TempPath); } catch (IOException) { }
         return 0;
@@ -118,6 +224,7 @@ public sealed partial class Mp4 : HleModule
         // 0x8100ccee; its sceMp4TimeToPTS takes the same unit: time * 90000 / 10000). In 90 kHz ticks the camera's
         // player showed a 7 s clip as 1:09.
         duration.TrySet((ulong)f.Demux.Duration90k / 9);
+        f.StreamingStarted = true;
         return 0;
     }
 
@@ -202,8 +309,25 @@ public sealed partial class Mp4 : HleModule
         return 0;
     }
 
-    [Hle] ulong sceMp4PTSToTime(ulong pts) => pts * 100 / 9;   // 90 kHz -> µs
-    [Hle] ulong sceMp4TimeToPTS(ulong time) => time * 9 / 100;
+    /// <summary>
+    /// libscemp4 3.74 (0x810003b0, NID A7C09746): an unsigned 64-bit pts / 90000, nothing else (the result is whole
+    /// seconds, not the 1/10000 s of TimeToPTS; the firmware's own asymmetry, kept as is).
+    /// </summary>
+    [Hle]
+    ulong sceMp4PTSToTime(ulong pts)
+    {
+        return pts / 90000;
+    }
+
+    /// <summary>
+    /// libscemp4 3.74 (0x810003c2, NID 6B69F900): time in 1/10000 s (the unit of StartFileStreaming's duration) to
+    /// 90 kHz ticks, time * 90000 (64-bit, wrapping) / 10000 unsigned.
+    /// </summary>
+    [Hle]
+    ulong sceMp4TimeToPTS(ulong time)
+    {
+        return unchecked(time * 90000) / 10000;
+    }
 
     [Hle("sceMp4GetNextUnit")]
     [Hle("sceMp4GetNextUnit2Ref")]
@@ -213,9 +337,15 @@ public sealed partial class Mp4 : HleModule
         if (Get(h) is not { } f) return ERR_INVALID_HANDLE;
         var u = f.Demux.Next(s => f.Enabled.Contains(s));
         f.Last = u;
+        if (u != null && u.Stream < f.Units.Length)
+        {
+            Interlocked.Increment(ref f.Units[u.Stream]);
+        }
+
         if (u == null)
         {
             Log.Debug($"sceMp4: end of stream (handle {h})");
+            f.EndReached = true;
             return END_OF_STREAM;
         }
         if (f.BufferSize < u.Data.Length)

@@ -322,7 +322,7 @@ public sealed unsafe class VkCore : IDisposable
         // once per kind of message: handles stripped (they differ per frame and command buffer), the rest kept
         // (a synchronization hazard names the conflicting command after the first 120 characters)
         string kind = System.Text.RegularExpressions.Regex.Replace(msg, "0x[0-9a-fA-F]+", "#");
-        Log.WarnOnce("vk:" + kind[..Math.Min(kind.Length, 400)], $"[Vulkan] {msg}");
+        Log.WarnOnce($"vk:{kind.AsSpan(0, Math.Min(kind.Length, 400))}", $"[Vulkan] {msg}");
         return Vk.False;
     }
 
@@ -391,15 +391,36 @@ public sealed unsafe class VkCore : IDisposable
     }
 
     private const string RoaaExt = "VK_EXT_rasterization_order_attachment_access", RoaaArm = "VK_ARM_rasterization_order_attachment_access";
+    private const string InterlockExt = "VK_EXT_fragment_shader_interlock";
     private const string PushDescriptorExt = "VK_KHR_push_descriptor", CustomBorderColorExt = "VK_EXT_custom_border_color";
 
     /// <summary>VK_EXT/ARM_rasterization_order_attachment_access is enabled: framebuffer-fetch reads of the colour
     /// attachment are ordered against earlier fragments without per-draw barriers (Adreno, Mali).</summary>
     public bool RasterizationOrderColor;
 
+    /// <summary>VK_EXT_fragment_shader_interlock with fragmentShaderPixelInterlock is enabled (no rasterization-order
+    /// access, fragment stores available): one-sample programmable-blending draws read and write the colour as a
+    /// storage image inside a pixel-interlock critical section (VulkanRenderer.Interlock.cs).</summary>
+    public bool PixelInterlock;
+
+    /// <summary>VK_EXT_fragment_shader_interlock pixel/sample interlock (for the startup log, F8 and
+    /// <see cref="PixelInterlock"/>; see GpuCapabilities.ColourReadPathLine).</summary>
+    private (bool Pixel, bool Sample) QueryInterlock(HashSet<string> devExts)
+    {
+        if (!devExts.Contains(InterlockExt))
+        {
+            return (false, false);
+        }
+
+        var interlockFeatures = new PhysicalDeviceFragmentShaderInterlockFeaturesEXT { SType = StructureType.PhysicalDeviceFragmentShaderInterlockFeaturesExt };
+        var features2 = new PhysicalDeviceFeatures2 { SType = StructureType.PhysicalDeviceFeatures2, PNext = &interlockFeatures };
+        Vk.GetPhysicalDeviceFeatures2(Physical, &features2);
+        return (interlockFeatures.FragmentShaderPixelInterlock, interlockFeatures.FragmentShaderSampleInterlock);
+    }
+
     /// <summary>The driver's identity and what it supports, for <see cref="GpuQuirkTable.Select"/>.</summary>
     private GpuDeviceInfo DescribeDevice(in PhysicalDeviceFeatures physicalDeviceFeatures, in PhysicalDeviceVulkan11Features physicalDeviceVulkan11Features, in PhysicalDeviceVulkan12Features physicalDeviceVulkan12Features,
-        HashSet<string> exts, bool roaa, uint timestampBits, bool bcPatched, bool dynamicRendering, bool pipelineLibrary)
+        HashSet<string> exts, bool roaa, uint timestampBits, bool bcPatched, bool dynamicRendering, bool pipelineLibrary, (bool Pixel, bool Sample) interlock)
     {
         uint driverId = 0;
         string driverName = "", driverInfo = "";
@@ -446,6 +467,10 @@ public sealed unsafe class VkCore : IDisposable
         Set(Properties.ApiVersion >= Vk.Version13, GpuFeature.ExtendedDynamicState);
         Set(physicalDeviceFeatures.ShaderClipDistance, GpuFeature.ShaderClipDistance);
         Set(pipelineLibrary, GpuFeature.GraphicsPipelineLibrary);
+        Set(interlock.Pixel, GpuFeature.FragmentShaderPixelInterlock);
+        Set(interlock.Sample, GpuFeature.FragmentShaderSampleInterlock);
+        Set(physicalDeviceFeatures.ShaderStorageImageMultisample, GpuFeature.ShaderStorageImageMultisample);
+        Set(physicalDeviceFeatures.FragmentStoresAndAtomics, GpuFeature.FragmentStoresAndAtomics);
         PhysicalDeviceLimits physicalDeviceLimits = Properties.Limits;
         bool unified = true;
         for (int i = 0; i < MemoryProperties.MemoryTypeCount; i++)
@@ -583,7 +608,7 @@ public sealed unsafe class VkCore : IDisposable
             }
         }
         Caps = GpuQuirkTable.Select(DescribeDevice(supported2.Features, has11, has12, devExts, roaaName != null && hasRoaa.RasterizationOrderColorAttachmentAccess,
-            families[QueueFamily].TimestampValidBits, bcPatched, dynamicRendering, pipelineLibrary), profile, quirkOverrides);
+            families[QueueFamily].TimestampValidBits, bcPatched, dynamicRendering, pipelineLibrary, QueryInterlock(devExts)), profile, quirkOverrides);
         bool Has(GpuFeature gpuFeature) => Caps.Has(gpuFeature);
         // the sample counts every multisampling check reads: the profile's (e.g. Mali: no 2x)
         var counts = (SampleCountFlags)Caps.Limits.FramebufferSampleCounts;
@@ -612,6 +637,22 @@ public sealed unsafe class VkCore : IDisposable
             PNext = RasterizationOrderColor ? &fRoaa : null,
         };
         void* featureTail = MultisampledRenderToSingleSampled ? &fRtss : RasterizationOrderColor ? &fRoaa : null;
+        // programmable blending without rasterization-order access: the colour read and written as a storage image in
+        // a pixel-interlock critical section (VulkanRenderer.Interlock.cs; VITASHARP_FETCH_INTERLOCK=0 turns it off)
+        PixelInterlock = !RasterizationOrderColor && Has(GpuFeature.FragmentShaderPixelInterlock) && Has(GpuFeature.FragmentStoresAndAtomics)
+            && Environment.GetEnvironmentVariable(EnvVars.FetchInterlock)?.Trim() != "0";
+        var fInterlock = new PhysicalDeviceFragmentShaderInterlockFeaturesEXT
+        {
+            SType = StructureType.PhysicalDeviceFragmentShaderInterlockFeaturesExt,
+            FragmentShaderPixelInterlock = true,
+            PNext = featureTail,
+        };
+        if (PixelInterlock)
+        {
+            featureTail = &fInterlock;
+        }
+
+        Caps.PixelInterlockEnabled = PixelInterlock;
         // dynamic rendering only where the renderer uses it; a Vulkan 1.1 device (or the adreno-vk11 profile) gets no
         // 1.2/1.3 feature structs at all, and mirror-clamp-to-edge through its extension
         bool chain13 = Has(GpuFeature.DynamicRendering) && !Caps.Has(GpuQuirk.RenderPasses);
@@ -709,6 +750,11 @@ public sealed unsafe class VkCore : IDisposable
         if (RasterizationOrderColor)
         {
             exts.Add(roaaName!);
+        }
+
+        if (PixelInterlock)
+        {
+            exts.Add(InterlockExt);
         }
 
         if (mirrorExt)
@@ -912,6 +958,13 @@ public sealed unsafe class VkCore : IDisposable
     {
         Vk.GetPhysicalDeviceFormatProperties(Physical, f, out FormatProperties props);
         return (props.BufferFeatures & FormatFeatureFlags.VertexBufferBit) != 0;
+    }
+
+    /// <summary>The format has <paramref name="feature"/> with optimal tiling.</summary>
+    public bool SupportsOptimalFeature(Format f, FormatFeatureFlags feature)
+    {
+        Vk.GetPhysicalDeviceFormatProperties(Physical, f, out FormatProperties props);
+        return (props.OptimalTilingFeatures & feature) != 0;
     }
 
     public bool SupportsSampled(Format f)
@@ -1405,8 +1458,23 @@ public sealed unsafe class VkCore : IDisposable
     /// Any thread (a physical-device query).</summary>
     public HeapInfo[] Heaps()
     {
+        var heaps = new HeapInfo[MemoryProperties.MemoryHeapCount];
+        Heaps(heaps);
+        return heaps;
+    }
+
+    /// <summary>Vulkan's VK_MAX_MEMORY_HEAPS: a span this long holds every heap of any device.</summary>
+    public const int MaxMemoryHeaps = 16;
+
+    /// <summary>
+    /// <see cref="Heaps()"/> into <paramref name="heaps"/> (at least <see cref="MemoryHeapCount"/> long), allocating
+    /// nothing: <see cref="DevicePressure(out int)"/> runs every 4 presents, and the array it made there was the 64 bytes
+    /// per present frame of the GPU worker's PresentCommand site.
+    /// </summary>
+    /// <returns>The number of heaps written.</returns>
+    public int Heaps(Span<HeapInfo> heaps)
+    {
         int n = (int)MemoryProperties.MemoryHeapCount;
-        var heaps = new HeapInfo[n];
         var budget = new PhysicalDeviceMemoryBudgetPropertiesEXT { SType = StructureType.PhysicalDeviceMemoryBudgetPropertiesExt };
         var p2 = new PhysicalDeviceMemoryProperties2 { SType = StructureType.PhysicalDeviceMemoryProperties2, PNext = &budget };
         if (MemoryBudgetSupported)
@@ -1420,8 +1488,11 @@ public sealed unsafe class VkCore : IDisposable
             heaps[i] = new HeapInfo(i, memoryHeap.Size, (memoryHeap.Flags & MemoryHeapFlags.DeviceLocalBit) != 0,
                 MemoryBudgetSupported ? budget.HeapBudget[i] : 0, MemoryBudgetSupported ? budget.HeapUsage[i] : 0);
         }
-        return heaps;
+        return n;
     }
+
+    /// <summary>The device's memory heap count.</summary>
+    public int MemoryHeapCount => (int)MemoryProperties.MemoryHeapCount;
 
     /// <summary>
     /// How full device-local memory is, 0..1+: with the budget cap, the renderer's device-local bytes over the cap;
@@ -1440,7 +1511,8 @@ public sealed unsafe class VkCore : IDisposable
             return DeviceBytes / (double)BudgetCap;
         }
 
-        HeapInfo[] heaps = Heaps();
+        Span<HeapInfo> heaps = stackalloc HeapInfo[MaxMemoryHeaps];
+        heaps = heaps[..Heaps(heaps)];
         if (MemoryBudgetSupported)
         {
             return HeapPressure(heaps, DeviceHeapMask, out heapIndex);
@@ -1650,8 +1722,15 @@ public sealed unsafe class ImageMemoryPool : IDisposable
         public ulong Size;
         public uint Type;
         public ulong Used;
-        public readonly SortedList<ulong, ulong> Free = new(); // offset -> size
+        /// <summary>Offset -> size. Made with room for <see cref="FreeRangesReserved"/> ranges: it started empty and
+        /// doubled as images left holes, and a frame's retirement frees its released images here, so a loaded machine
+        /// (frames retiring later, more released images in flight) reached a new high-water mark in the middle of a run:
+        /// 176 or 272 bytes on the GPU worker inside a draw.</summary>
+        public readonly SortedList<ulong, ulong> Free = new(FreeRangesReserved);
     }
+
+    /// <summary>Free ranges a page holds without growing its free list (a hole per image released between live ones).</summary>
+    internal const int FreeRangesReserved = 256;
 
     private readonly List<Page> _pages = new();
     private long _pagesFreed;

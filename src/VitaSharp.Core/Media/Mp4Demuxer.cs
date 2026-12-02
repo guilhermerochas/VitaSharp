@@ -27,6 +27,23 @@ public static class Mp4Demuxers
     public static Func<string, IMp4Demuxer?>? Backend { get; set; }
 
     public static IMp4Demuxer? Open(string path) => Backend?.Invoke(path) ?? Mp4Demuxer.Open(path);
+
+    /// <summary>
+    /// Opens a movie that is still being written (SceMp4's "avPlayer FileStreaming" thread spools it from the game's
+    /// callbacks): FFmpeg reads <paramref name="input"/>, whose reads wait for the bytes they need, so the header is
+    /// parsed as soon as it arrives. A front-end <see cref="Backend"/> takes only paths: <paramref name="complete"/>
+    /// waits for the whole file first, then the backend opens <paramref name="path"/>.
+    /// </summary>
+    public static IMp4Demuxer? Open(Stream input, string path, Func<bool> complete)
+    {
+        if (Backend != null)
+        {
+            input.Dispose();
+            return complete() ? Backend(path) : null;
+        }
+
+        return Mp4Demuxer.Open(input);
+    }
 }
 
 /// <summary>Demuxes an MP4/MOV container with FFmpeg into access units (no decoding). H.264 is returned as an
@@ -37,13 +54,15 @@ public sealed unsafe class Mp4Demuxer : IMp4Demuxer
     private readonly AVPacket* _pkt;
     private readonly byte[][] _annexBHeaders;
     private readonly int[] _nalLengthSize;
+    private StreamIo? _io;
 
     public IReadOnlyList<DemuxedStream> Streams { get; }
     public long Duration90k { get; }
 
-    private Mp4Demuxer(AVFormatContext* fmt)
+    private Mp4Demuxer(AVFormatContext* fmt, StreamIo? io = null)
     {
         _formatContext = fmt;
+        _io = io;
         _pkt = ffmpeg.av_packet_alloc();
         int n = (int)fmt->nb_streams;
         var streams = new List<DemuxedStream>();
@@ -87,6 +106,158 @@ public sealed unsafe class Mp4Demuxer : IMp4Demuxer
             return null;
         }
         return new Mp4Demuxer(fmt);
+    }
+
+    /// <summary>
+    /// Opens a movie read through <paramref name="input"/> (a seekable stream; its reads may wait for the bytes), or null
+    /// when it is not one. The stream is the demuxer's from here on.
+    /// The header is parsed front to back first, as libscemp4 3.74 parses it (ftyp, moov, the start of mdat): FFmpeg's
+    /// mov reader, after moov and mdat, also jumps past mdat to look at the atoms after it (fragment indexes). Through a
+    /// game's file callbacks that is a read at the end of the file and a jump back, which the game's reader does not
+    /// expect (Metal Gear Solid 2's readOffset then spins in its allocator: the collection logo after "Start Game"). So
+    /// while the header is parsed, a seek past the bytes already read is refused (the size query still answers); a
+    /// movie whose moov comes after mdat is not found that way and is opened again with every seek allowed.
+    /// </summary>
+    public static Mp4Demuxer? Open(Stream input)
+    {
+        if (!FFmpegLoader.Available)
+        {
+            input.Dispose();
+            return null;
+        }
+
+        Mp4Demuxer? demuxer = Open(input, frontToBack: true);
+        if (demuxer == null && input.CanSeek)
+        {
+            input.Position = 0;
+            demuxer = Open(input, frontToBack: false);
+        }
+
+        if (demuxer == null)
+        {
+            input.Dispose();
+        }
+
+        return demuxer;
+    }
+
+    private static Mp4Demuxer? Open(Stream input, bool frontToBack)
+    {
+        var io = new StreamIo(input) { FrontToBack = frontToBack };
+        AVFormatContext* fmt = ffmpeg.avformat_alloc_context();
+        fmt->pb = io.Context;
+        fmt->flags |= ffmpeg.AVFMT_FLAG_CUSTOM_IO;
+        // on failure avformat_open_input frees the context, not the custom I/O
+        if (ffmpeg.avformat_open_input(&fmt, null, null, null) < 0)
+        {
+            io.Dispose(disposeInput: false);
+            return null;
+        }
+
+        io.FrontToBack = false;
+
+        if (ffmpeg.avformat_find_stream_info(fmt, null) < 0)
+        {
+            ffmpeg.avformat_close_input(&fmt);
+            io.Dispose(disposeInput: false);
+            return null;
+        }
+
+        return new Mp4Demuxer(fmt, io);
+    }
+
+    /// <summary>FFmpeg's custom I/O over a .NET stream (read and seek, the size through AVSEEK_SIZE).</summary>
+    private sealed class StreamIo : IDisposable
+    {
+        private const int BufferSize = 0x10000;
+        private readonly Stream _input;
+        private readonly avio_alloc_context_read_packet _read;
+        private readonly avio_alloc_context_seek _seek;
+        public AVIOContext* Context;
+
+        /// <summary>While the header is parsed: seeks past <see cref="_furthest"/> are refused.</summary>
+        public bool FrontToBack;
+
+        /// <summary>The end of the bytes read so far.</summary>
+        private long _furthest;
+
+        public StreamIo(Stream input)
+        {
+            _input = input;
+            _read = Read;
+            _seek = Seek;
+            byte* buffer = (byte*)ffmpeg.av_malloc(BufferSize);
+            Context = ffmpeg.avio_alloc_context(buffer, BufferSize, 0, null, _read, null, _seek);
+        }
+
+        private int Read(void* opaque, byte* buffer, int size)
+        {
+            try
+            {
+                int count = _input.Read(new Span<byte>(buffer, size));
+                _furthest = Math.Max(_furthest, _input.Position);
+                return count > 0 ? count : ffmpeg.AVERROR_EOF;
+            }
+            catch (IOException)
+            {
+                return ffmpeg.AVERROR_EOF;
+            }
+        }
+
+        private long Seek(void* opaque, long offset, int whence)
+        {
+            try
+            {
+                if ((whence & ffmpeg.AVSEEK_SIZE) != 0)
+                {
+                    return _input.Length;
+                }
+
+                SeekOrigin origin = (whence & ~ffmpeg.AVSEEK_FORCE) switch
+                {
+                    1 => SeekOrigin.Current,
+                    2 => SeekOrigin.End,
+                    _ => SeekOrigin.Begin,
+                };
+                if (FrontToBack)
+                {
+                    long target = origin switch
+                    {
+                        SeekOrigin.Current => _input.Position + offset,
+                        SeekOrigin.End => long.MaxValue,
+                        _ => offset,
+                    };
+                    if (target > _furthest)
+                    {
+                        return -1;
+                    }
+                }
+
+                return _input.Seek(offset, origin);
+            }
+            catch (IOException)
+            {
+                return -1;
+            }
+        }
+
+        public void Dispose() => Dispose(disposeInput: true);
+
+        public void Dispose(bool disposeInput)
+        {
+            AVIOContext* context = Context;
+            if (context != null)
+            {
+                ffmpeg.av_freep(&context->buffer);
+                ffmpeg.avio_context_free(&context);
+            }
+
+            Context = null;
+            if (disposeInput)
+            {
+                _input.Dispose();
+            }
+        }
     }
 
     private static long To90k(long ts, AVRational timeBase) => ts == ffmpeg.AV_NOPTS_VALUE ? 0 : ts * 90000L * timeBase.num / timeBase.den;
@@ -251,5 +422,7 @@ public sealed unsafe class Mp4Demuxer : IMp4Demuxer
         }
 
         _formatContext = null;
+        _io?.Dispose();
+        _io = null;
     }
 }

@@ -19,6 +19,12 @@ public sealed class LauncherSettings
     /// <summary>"Camera traseira" (--camera-back=): "" = the next webcam other than the front one, else the same one;
     /// otherwise as <see cref="CameraFront"/>.</summary>
     public string CameraBack { get; set; } = "";
+    /// <summary>"Ativar cartas VR" for every game without its own choice (<see cref="GameOptions.ArCards"/>): the rear
+    /// camera and the motion sensors come from the "Ambiente AR virtual" (--ar-cards=on,
+    /// <see cref="Core.Host.ArCards.ArCardsOption"/>). Off by default: nothing changes in any game.</summary>
+    public bool ArCards { get; set; } = Core.Host.ArCards.ArCardsOption.DefaultEnabled;
+    /// <summary>"Fundo das cartas VR": "" = all dark (the default), "room", "webcam" (--ar-cards-background=).</summary>
+    public string ArCardsBackground { get; set; } = "";
     /// <summary>"Microfone" (--microphone=): "" = the system's default capture device, "none" = off (silence), "tone" = a
     /// 440 Hz test tone, or a capture device name (<see cref="Core.Host.MicrophoneSpec"/>).</summary>
     public string Microphone { get; set; } = "";
@@ -88,6 +94,10 @@ public sealed class LauncherSettings
     /// <summary>The emulator option "Enable Kernel Plugins": the plugins of ur0:tai / ux0:tai config.txt load (off: the
     /// pure firmware, no plugin; --kernel-plugins).</summary>
     public bool KernelPlugins { get; set; }
+    /// <summary>The emulator option "PSP kernel": auto (the default: the console's firmware when the user's
+    /// keys/pcbc.bin or keys/pspemu.txt is there, else the reimplementation), firmware or reimplementation
+    /// (--psp-kernel=; Compat/Psp/PspKernelSource.cs).</summary>
+    public string PspKernel { get; set; } = "auto";
     /// <summary>RPCN server for Score/TUS ("host" or "host:port", --rpcn=); empty = the local PSN services. Used only
     /// with <see cref="RealInternet"/>.</summary>
     public string RpcnServer { get; set; } = "";
@@ -276,6 +286,43 @@ public sealed class LauncherSettings
         }
     }
 
+    /// <summary>The in-game switch of "Ativar cartas VR" changed: the game's own choice is written to launcher.json at
+    /// once (the launcher reads it back when the game ends, <see cref="ReloadGameArCards"/>).</summary>
+    public static void SaveGameArCards(string titleId, bool enabled)
+    {
+        try
+        {
+            LauncherSettings settings = Load();
+            if (!settings.Games.TryGetValue(titleId, out GameOptions? game))
+            {
+                settings.Games[titleId] = game = new GameOptions();
+            }
+
+            game.ArCards = enabled;
+            settings.Save();
+            Core.Util.Log.Info($"AR cards: saved as {titleId}'s own choice ({(enabled ? "on" : "off")})");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Core.Util.Log.Warn($"AR cards: the game's choice could not be saved: {e.Message}");
+        }
+    }
+
+    /// <summary>The launcher takes back the choice a game's in-game switch saved (<see cref="SaveGameArCards"/>), so its
+    /// own copy of the settings does not overwrite it.</summary>
+    public void ReloadGameArCards(string titleId)
+    {
+        if (Load().Games.TryGetValue(titleId, out GameOptions? saved) && saved.ArCards is bool choice)
+        {
+            if (!Games.TryGetValue(titleId, out GameOptions? game))
+            {
+                Games[titleId] = game = new GameOptions();
+            }
+
+            game.ArCards = choice;
+        }
+    }
+
     public void Save()
     {
         Directory.CreateDirectory(Program.DataRoot);
@@ -338,6 +385,16 @@ public sealed class LauncherSettings
             yield return $"--camera-back={CameraBack}";
         }
 
+        foreach (string arCards in Core.Host.ArCards.ArCardsOption.RunOptions(Core.Host.ArCards.ArCardsOption.Resolve(ArCards, game?.ArCards)))
+        {
+            yield return arCards;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ArCardsBackground))
+        {
+            yield return $"{Core.Host.ArCards.ArCardsOption.BackgroundOption}={ArCardsBackground.Trim()}";
+        }
+
         if (!string.IsNullOrWhiteSpace(Microphone))
         {
             yield return $"--microphone={Microphone}";
@@ -395,6 +452,8 @@ public sealed class LauncherSettings
         yield return PsnLocalServices ? "--psn-local=on" : "--psn-local=off";
         yield return RealInternet ? "--net=real" : "--net=off";
         yield return KernelPlugins ? "--kernel-plugins=on" : "--kernel-plugins=off";
+        VitaSharp.Core.Compat.Psp.PspKernelSetting pspKernel = VitaSharp.Core.Compat.Psp.PspKernelChoice.ParseSetting(PspKernel) ?? VitaSharp.Core.Compat.Psp.PspKernelSetting.Auto;
+        yield return "--psp-kernel=" + VitaSharp.Core.Compat.Psp.PspKernelChoice.SettingName(pspKernel);
         if (RealInternet && UsesRpcn)
         {
             yield return $"--rpcn={RpcnServer.Trim()}";
@@ -457,6 +516,10 @@ public sealed class GameOptions
     /// (<see cref="LauncherSettings.PrecompileCode"/>).</summary>
     public bool? PrecompileCode { get; set; }
 
+    /// <summary>"Ativar cartas VR": this game's own choice, null = the global default
+    /// (<see cref="LauncherSettings.ArCards"/>).</summary>
+    public bool? ArCards { get; set; }
+
     /// <summary>Fast loading choices: value (null = the global default, its state in the label) and label.</summary>
     public static (bool? Value, string Label)[] FastLoadings(bool global) =>
         [(null, Core.Localization.Loc.Format("MDefaultParen", Core.Localization.Loc.Get(global ? "MOn" : "MOff"))),
@@ -487,7 +550,7 @@ public sealed class GameOptions
     /// <summary>Every option at its default: the entry can be dropped.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsDefault => ResScale == null && FrameRate is not ("30" or "60" or "unlimited") && FastLoading == null
-        && SystemLanguage == null && LoadShaderCacheBeforePlaying == null && PrecompileCode == null;
+        && SystemLanguage == null && LoadShaderCacheBeforePlaying == null && PrecompileCode == null && ArCards == null;
 }
 
 /// <summary>Source-generated JSON metadata for the settings file (Native AOT has no reflection-based serializer).</summary>

@@ -190,6 +190,37 @@ public sealed class AdhocMediumShutdownTests
     }
 
     [Fact]
+    public void AReplySentFromTheFrameHandlerGoesToTheSendersAddress()
+    {
+        // the sender's address is learnt before its frame is raised: a reply from inside FrameReceived (and anything
+        // the consumer sends right after taking the frame) already goes back to it, not only to the group
+        var listening = new MacLikeLink(4000);
+        var own = new MacLikeLink(4001);
+        var medium = new UdpAdhocMedium(AdhocMedium.RandomMac(), "unit", listening, own, group: null);
+        byte[] peer = AdhocMedium.RandomMac();
+        var peerAddress = new IPEndPoint(IPAddress.Loopback, 5002);
+        using var answered = new ManualResetEventSlim();
+        bool replied = false;
+        int sentByReply = -1;
+        medium.FrameReceived += frame =>
+        {
+            replied = medium.Send(frame.Source, 0x88C8, [7]);
+            sentByReply = own.Sent.Count(sent => sent.Target.Equals(peerAddress));
+            answered.Set();
+        };
+        medium.Create(Ssid);
+
+        listening.Deliver(AdhocWire.Data(peer, medium.Mac, medium.Bssid, Ssid, 0x88C8, [1]), peerAddress);
+        Assert.True(answered.Wait(s_guard), "the frame was raised");
+        Assert.True(replied);
+        Assert.Equal(1, sentByReply);
+
+        WaitReceiving(listening, 2);
+        WaitReceiving(own);
+        DisposeWithin(medium);
+    }
+
+    [Fact]
     public void AFrameHeardBeforeTheDisposeIsDeliveredAndAnsweredToItsSender()
     {
         var listening = new MacLikeLink(4000);

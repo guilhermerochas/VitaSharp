@@ -42,7 +42,7 @@ public sealed partial class Videoenc : HleModule
     void CheckType(uint codecType)
     {
         if (codecType != TYPE_HW_AVCENC_GUESS)
-            Log.WarnOnce("videoenc-type" + codecType, $"sceVideoenc: codec type 0x{codecType:X} accepted (type values unconfirmed)");
+            Log.WarnOnce($"videoenc-type{codecType}", $"sceVideoenc: codec type 0x{codecType:X} accepted (type values unconfirmed)");
     }
 
     int InitLibrary(uint codecType)

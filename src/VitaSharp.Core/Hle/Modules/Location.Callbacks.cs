@@ -113,6 +113,7 @@ public sealed partial class Location : IServiceThreadOwner
                 foreach ((uint handle, uint callback, uint userdata, Host.LocationFix fix) in _due)
                 {
                     WriteLocation(info, fix);
+                    Emu.Host.LocationDeliveries.Record("the location callbacks", true);
                     self.CallGuest(callback, 0, handle, info, userdata);
                 }
 

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using VitaSharp.Core.Cpu;
 
 namespace VitaSharp.Core.Util;
 
@@ -10,9 +11,13 @@ namespace VitaSharp.Core.Util;
 /// "Reproducing the phone's timing on the PC"): the desktop runs with what the Android build turns on, so the phone's
 /// slow paths show up on the PC.
 /// <list type="bullet">
-/// <item>waits without spinning (<see cref="HostTuning.AvoidBusyWaits"/>, as GamePerformance sets on the phone);</item>
+/// <item>waits without spinning (<see cref="HostTuning.AvoidBusyWaits"/>, as GamePerformance sets on the phone), ending
+/// on time like the phone's nanosleep: only the host timer's lateness before a deadline is spun
+/// (<see cref="HostTuning.PhoneTimerAccuracy"/>, VITASHARP_PHONE_PRECISE_WAITS=0 turns it off);</item>
 /// <item>the Mali GPU profile (VITASHARP_GPU_PROFILE=mali: no BCn, the tile-based quirks, the phone's limits);</item>
 /// <item>the phone's guest clock, 333 MHz (VITASHARP_CPU_MHZ);</item>
+/// <item>optionally, slower cores (VITASHARP_PHONE_CORE_SLOWDOWN=k): each stretch of guest code takes k times its host
+/// time on its core (Cpu/CpuCore.SlowCore.cs), since a desktop core runs it several times faster than the phone's;</item>
 /// <item>two host cores (VITASHARP_PHONE_AFFINITY, a mask; default two cores of different physical pairs in the
 /// upper half), like the phone's two fast cores;</item>
 /// <item>the Android build's GC gen0 budget, 4 MB (DOTNET_GCgen0size: read when the runtime starts, so the desktop
@@ -80,8 +85,26 @@ public static class PhoneProfile
         }
 
         HostTuning.AvoidBusyWaits = true;
+        HostTuning.PhoneTimerAccuracy = getEnv(EnvVars.PhonePreciseWaits)?.Trim() != "0";
+        CpuCore.DefaultSlowdown = ParseSlowdown(getEnv(EnvVars.PhoneCoreSlowdown));
         Active = true;
     }
+
+    /// <summary>VITASHARP_PHONE_CORE_SLOWDOWN: a factor above 1 (decimal point, e.g. 2.5); unset, invalid or at most 1 =
+    /// 1 (off).</summary>
+    public static double ParseSlowdown(string? value)
+    {
+        if (double.TryParse(value?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double factor)
+            && factor > 1.0 && double.IsFinite(factor))
+        {
+            return Math.Min(factor, MaxSlowdown);
+        }
+
+        return 1.0;
+    }
+
+    /// <summary>The largest slowdown taken (a typo like 70 for 7.0 would make the profile unusable).</summary>
+    public const double MaxSlowdown = 20.0;
 
     /// <summary>The default two cores: on 4+ logical CPUs, CPUs n-4 and n-2 (upper half, different SMT pairs where
     /// siblings are adjacent); on fewer, the first two.</summary>
@@ -220,7 +243,13 @@ public static class PhoneProfile
             false => "data folder NOT case-sensitive (the phone's is; build/phone-profile makes one)",
             null => "data folder case sensitivity unknown",
         };
-        return $"on: waits without spinning, GPU profile {getEnv(EnvVars.GpuProfile)}, guest clock {getEnv(EnvVars.CpuMhz)} MHz, {cores}, "
+        string waits = HostTuning.PhoneTimerAccuracy
+            ? "waits without spinning, on time like the phone's nanosleep (only the host timer's lateness is spun)"
+            : "waits without spinning, as late as the host timer fires (VITASHARP_PHONE_PRECISE_WAITS=0)";
+        string slowdown = CpuCore.DefaultSlowdown > 1.0
+            ? FormattableString.Invariant($"cores {CpuCore.DefaultSlowdown:0.##}x slower (each stretch of guest code spun {CpuCore.DefaultSlowdown - 1.0:0.##}x more, VITASHARP_PHONE_CORE_SLOWDOWN)")
+            : "cores at host speed (VITASHARP_PHONE_CORE_SLOWDOWN unset)";
+        return $"on: {waits}, {slowdown}, GPU profile {getEnv(EnvVars.GpuProfile)}, guest clock {getEnv(EnvVars.CpuMhz)} MHz, {cores}, "
             + $"GC gen0 budget {getEnv(Gen0Variable) ?? "runtime default"}, {runtime}, {caseText}";
     }
 
@@ -232,5 +261,7 @@ public static class PhoneProfile
         AffinityNote = "";
         DataCaseSensitive = null;
         HostTuning.AvoidBusyWaits = false;
+        HostTuning.PhoneTimerAccuracy = false;
+        CpuCore.DefaultSlowdown = 1.0;
     }
 }

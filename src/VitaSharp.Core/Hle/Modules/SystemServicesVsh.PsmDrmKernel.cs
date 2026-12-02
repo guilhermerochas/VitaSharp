@@ -214,10 +214,12 @@ public sealed partial class SystemServicesVsh
         return check;
     }
 
-    /// <summary>kscePsmDrmGetActInfo (5 outputs): the PSM activation's fields: without activation data 0x808F0106; its
-    /// verification is the secure processor's.</summary>
+    /// <summary>kscePsmDrmGetActInfo (int *word0, int *word1, SceUInt64 *accountId, SceUInt64 *startTime,
+    /// SceUInt64 *expirationTime): the PSM activation's fields: without activation data 0x808F0106 (outputs untouched);
+    /// its verification is the secure processor's.</summary>
     [Hle("kscePsmDrmGetActInfo", Nid = 0xB09003A7, Library = "ScePsmDrmForDriver", Default = true)]
-    int kscePsmDrmGetActInfo(uint first) => PsmActivationExists() ? KERNEL_ERR_UNSUP : PSMDRM_ERR_NOT_ACTIVATED;
+    int kscePsmDrmGetActInfo(uint word0, uint word1, uint accountId, uint startTime, uint expirationTime) =>
+        PsmActivationExists() ? KERNEL_ERR_UNSUP : PSMDRM_ERR_NOT_ACTIVATED;
 
     /// <summary>kscePsmDrmReadActData (): loads the PSM activation: without it 0x808F0106; its verification is the
     /// secure processor's.</summary>

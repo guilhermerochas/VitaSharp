@@ -14,12 +14,70 @@ public interface ILocationSource : IDisposable
 {
     /// <summary>The latest position, or null while the source has none (no fix yet, permission refused).</summary>
     LocationFix? Current { get; }
+
+    /// <summary>What the source is, for the log and the "Gravar tudo" capture (never the position).</summary>
+    string Description => "the host system's location service";
+}
+
+/// <summary>
+/// What the emulated unit last told the guest about its position, for the "Gravar tudo" capture: the path that answered
+/// (SceLibLocation, the location callbacks, the firmware's Wi-Fi positioning) and whether it had a fix. Never the position
+/// itself: a capture may go to a public report.
+/// </summary>
+public sealed class LocationDeliveries
+{
+    private readonly object _lock = new();
+    private string? _lastPath;
+    private bool _lastHadFix;
+    private long _count;
+    private long _scans;
+    private int _scanNetworks;
+
+    /// <summary>Records one Wi-Fi scan answered with <paramref name="networks"/> synthetic networks.</summary>
+    public void RecordScan(int networks)
+    {
+        lock (_lock)
+        {
+            _scans++;
+            _scanNetworks = networks;
+        }
+    }
+
+    /// <summary>Records one answer given through <paramref name="path"/>.</summary>
+    public void Record(string path, bool hadFix)
+    {
+        lock (_lock)
+        {
+            _lastPath = path;
+            _lastHadFix = hadFix;
+            _count++;
+        }
+    }
+
+    /// <summary>The capture line: the source in use, whether a capture withholds it, and the last answer.</summary>
+    public string Describe(ILocationSource? source, bool withheld)
+    {
+        string sourceText = source == null ? "off (the application is not allowed)" : source.Description;
+        string withheldText = source != null && withheld ? ", withheld while the capture is armed (--capture-location keeps it)" : "";
+        lock (_lock)
+        {
+            string last = _lastPath == null
+                ? "none yet"
+                : $"{(_lastHadFix ? "fix ok" : "no fix")} via {_lastPath} ({_count} answers)";
+            string scan = _scans == 0
+                ? "none yet"
+                : $"{_scanNetworks} synthetic networks ({_scans} scans)";
+            return $"location: source {sourceText}{withheldText}; last delivered: {last}; Wi-Fi scan: {scan}";
+        }
+    }
 }
 
 /// <summary>A fixed position (scripted tests, and a player who wants one place everywhere).</summary>
 public sealed class FixedLocationSource(LocationFix fix) : ILocationSource
 {
     public LocationFix? Current => fix;
+
+    public string Description => "a fixed position (the setting)";
 
     public void Dispose()
     {

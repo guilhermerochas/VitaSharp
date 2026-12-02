@@ -80,7 +80,7 @@ public sealed partial class Location : HleModule
         locate > MaxLocationMethod ? ERR_INVALID_LOCATION_METHOD : heading > MaxHeadingMethod ? ERR_INVALID_HEADING_METHOD : 0;
 
     [Hle] int sceLocationInit() => 0;
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationTerm()
     {
         lock (_lock)
@@ -94,16 +94,16 @@ public sealed partial class Location : HleModule
         return 0;
     }
     [Hle] int sceLocationSetThreadParameter(uint threadParam) => 0;
-    [Hle] int sceLocationDenyApplication() => 0; // the application is denied without a source; with one, the user's setting allows it
+    [Hle(Cost = HleCost.ServiceCall)] int sceLocationDenyApplication() => 0; // the application is denied without a source; with one, the user's setting allows it
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationSetGpsEmulationFile(uint filename)
     {
         Log.Info($"sceLocationSetGpsEmulationFile({(filename != 0 ? GuestMemory.ReadCString(filename) : "NULL")}): ignored");
         return 0;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationOpen(Ptr<uint> handle, uint locateMethod, uint headingMethod)
     {
         if (handle.IsNull) return ERR_INVALID_ADDRESS;
@@ -118,7 +118,7 @@ public sealed partial class Location : HleModule
         return 0;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationClose(uint handle)
     {
         lock (_lock)
@@ -129,7 +129,7 @@ public sealed partial class Location : HleModule
         }
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationReopen(uint handle, uint locateMethod, uint headingMethod)
     {
         var h = Get(handle);
@@ -139,7 +139,7 @@ public sealed partial class Location : HleModule
         return 0;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationGetMethod(uint handle, Ptr<uint> locateMethod, Ptr<uint> headingMethod)
     {
         var h = Get(handle);
@@ -163,14 +163,14 @@ public sealed partial class Location : HleModule
         GuestMemory.Write(p + 0x28, Rtc.NowTick);
     }
 
-    [Hle] int sceLocationGetLocation(uint handle, uint locationInfo) => GetLocation(handle, locationInfo);
+    [Hle(Cost = HleCost.ServiceCall)] int sceLocationGetLocation(uint handle, uint locationInfo) => GetLocation(handle, locationInfo);
 
     /// <summary>sceLocationGetLocationWithTimeout(handle, timeout, locationInfo): FW 3.74's SceLibLocation takes the timeout
     /// (a 32-bit value) second and the output third, and passes them to the same request as sceLocationGetLocation, which
     /// uses a fixed timeout. The timeout is irrelevant here: the request fails at once. (Reading the second argument as
     /// the output wrote the 0x30-byte invalid location at the timeout's value, a low address, and left the caller's
     /// structure unwritten: Assassin's Creed III Liberation's geolocation thread passes 10.)</summary>
-    [Hle] int sceLocationGetLocationWithTimeout(uint handle, uint timeout, uint locationInfo) => GetLocation(handle, locationInfo);
+    [Hle(Cost = HleCost.ServiceCall)] int sceLocationGetLocationWithTimeout(uint handle, uint timeout, uint locationInfo) => GetLocation(handle, locationInfo);
 
     int GetLocation(uint handle, uint info)
     {
@@ -193,10 +193,12 @@ public sealed partial class Location : HleModule
         if (CurrentFix is not { } fix)
         {
             WriteInvalidLocation(info);
+            Emu?.Host.LocationDeliveries.Record("SceLibLocation", false);
             return INFO_UNDETERMINED_LOCATION;
         }
 
         WriteLocation(info, fix);
+        Emu?.Host.LocationDeliveries.Record("SceLibLocation", true);
         return 0;
     }
 
@@ -214,12 +216,12 @@ public sealed partial class Location : HleModule
         GuestMemory.Write(p + 0x28, Rtc.NowTick);
     }
 
-    [Hle] int sceLocationCancelGetLocation(uint handle) => Get(handle) == null ? ERR_INVALID_HANDLE : 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceLocationCancelGetLocation(uint handle) => Get(handle) == null ? ERR_INVALID_HANDLE : 0;
 
     /// <summary>(handle, uint distance, callback, userdata): with a source the callback is accepted (one per handle)
     /// and the "SceLocationCallback" thread reports the position through it until it is stopped
     /// (Location.Callbacks.cs). FW 3.74 checks the callback before the handle (SceLibLocation 0x12D1F0EA).</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationStartLocationCallback(uint handle, uint distance, uint callback, uint userdata)
     {
         if (callback == 0)
@@ -249,7 +251,7 @@ public sealed partial class Location : HleModule
         }
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationStopLocationCallback(uint handle)
     {
         if (Get(handle) == null)
@@ -269,7 +271,7 @@ public sealed partial class Location : HleModule
         }
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationGetHeading(uint handle, uint headingInfo)
     {
         if (Get(handle) == null) return ERR_INVALID_HANDLE;
@@ -286,7 +288,7 @@ public sealed partial class Location : HleModule
     /// takes the difference (degrees, 0 through 180) as a float, so it travels in s0 and the callback and userdata in
     /// r1 and r2. A null callback is refused before the handle is looked up. (Reading four core registers took the
     /// userdata as the callback.)</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationStartHeadingCallback(uint handle, float difference, uint callback, uint userdata)
     {
         if (callback == 0)
@@ -302,11 +304,11 @@ public sealed partial class Location : HleModule
         return ERR_DISABLE_APPLICATION;
     }
 
-    [Hle] int sceLocationStopHeadingCallback(uint handle) => Get(handle) == null ? ERR_INVALID_HANDLE : ERR_NOT_RUNNING_CALLBACK;
+    [Hle(Cost = HleCost.ServiceCall)] int sceLocationStopHeadingCallback(uint handle) => Get(handle) == null ? ERR_INVALID_HANDLE : ERR_NOT_RUNNING_CALLBACK;
 
     /// <summary>The permission dialog "runs" and closes at once: the user declined without a source, allowed with one
     /// (the emulator's location setting is the user's consent).</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationConfirm(uint handle)
     {
         var h = Get(handle);
@@ -345,11 +347,11 @@ public sealed partial class Location : HleModule
         return 0;
     }
 
-    [Hle] int sceLocationConfirmAbort(uint handle) => Get(handle) == null ? ERR_INVALID_HANDLE : 0;
+    [Hle(Cost = HleCost.ServiceCall)] int sceLocationConfirmAbort(uint handle) => Get(handle) == null ? ERR_INVALID_HANDLE : 0;
 
     /// <summary>SceLocationPermissionInfo (0x14): parental ALLOW, system setting ALLOW, application DENY (ALLOW with a
     /// source).</summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceLocationGetPermission(uint handle, uint info)
     {
         if (Get(handle) == null) return ERR_INVALID_HANDLE;

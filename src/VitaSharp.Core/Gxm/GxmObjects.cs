@@ -51,9 +51,45 @@ public sealed class GxmProgramInfo
 
     public static long ReusedCount => Interlocked.Read(ref s_reused);
 
+    /// <summary>Every distinct program (by content) the session registered, ordered by hash: the F8 capture's
+    /// shaders.tsv. Programs registered at several addresses appear once.</summary>
+    public static List<GxpProgram> DistinctPrograms()
+    {
+        var programs = new List<GxpProgram>(s_byContent.Count);
+        foreach (KeyValuePair<(ulong Hash, int Size), GxmProgramInfo> entry in s_byContent)
+        {
+            programs.Add(entry.Value.Program);
+        }
+
+        programs.Sort((a, b) => a.Hash != b.Hash ? a.Hash.CompareTo(b.Hash) : a.Data.Length.CompareTo(b.Data.Length));
+        return programs;
+    }
+
+    /// <summary>Registers a parsed program as if the guest had (tests: the capture's shaders.tsv without a GPU).</summary>
+    internal static void RegisterForTest(uint address, GxpProgram program)
+    {
+        (ulong Hash, int Size) key = (System.IO.Hashing.XxHash64.HashToUInt64(program.Data), program.Data.Length);
+        var info = new GxmProgramInfo { Address = address, Program = program, UniformSlots = [], UniformBytes = 0, TexturesUsed = 0 };
+        s_byContent[key] = info;
+        s_cache[address] = info;
+    }
+
     /// <summary>The program at <paramref name="address"/> if it was parsed already (a registered program), else null:
     /// nothing is read from guest memory.</summary>
     public static GxmProgramInfo? Parsed(uint address) => address != 0 && s_cache.TryGetValue(address, out GxmProgramInfo? info) ? info : null;
+
+    /// <summary>The size of the program at <paramref name="address"/> (its header's size field; 4 KB when that is not
+    /// plausible).</summary>
+    private static int GuestSize(uint address)
+    {
+        uint size = GuestMemory.R32(address + 8);
+        if (size == 0 || size > 16 * 1024 * 1024)
+        {
+            size = 0x1000;
+        }
+
+        return (int)size;
+    }
 
     public static GxmProgramInfo Get(uint address)
     {
@@ -65,7 +101,7 @@ public sealed class GxmProgramInfo
                 return info;
             }
         }
-        ReadOnlySpan<byte> code = GuestMemory.ReadSpan(address, GxpProgram.GuestSize(address));
+        ReadOnlySpan<byte> code = GuestMemory.ReadSpan(address, GuestSize(address));
         (ulong Hash, int Size) key = (System.IO.Hashing.XxHash64.HashToUInt64(code), code.Length);
         if (s_byContent.TryGetValue(key, out GxmProgramInfo? same) && code.SequenceEqual(same.Program.Data))
         {
@@ -87,9 +123,6 @@ public sealed class GxmProgramInfo
     }
 }
 
-public readonly record struct GxmVertexAttribute(ushort StreamIndex, ushort Offset, byte Format, byte ComponentCount, ushort RegIndex);
-public readonly record struct GxmVertexStream(ushort Stride, ushort IndexSource);
-
 public sealed class GxmVertexProgram
 {
     public required uint Handle;
@@ -101,7 +134,8 @@ public sealed class GxmVertexProgram
     public object? BackendData;
 }
 
-public readonly record struct GxmBlendInfo(byte ColorMask, byte ColorFunc, byte AlphaFunc, byte ColorSrc, byte ColorDst, byte AlphaSrc, byte AlphaDst)
+/// <summary>Reads a guest SceGxmBlendInfo (<see cref="GxmBlendInfo"/>, defined with the shader translator).</summary>
+public static class GxmBlendInfoReader
 {
     public static GxmBlendInfo? Read(uint addr)
     {
@@ -110,9 +144,7 @@ public readonly record struct GxmBlendInfo(byte ColorMask, byte ColorFunc, byte 
             return null;
         }
 
-        uint v = GuestMemory.R32(addr);
-        return new GxmBlendInfo((byte)(v & 0xFF), (byte)((v >> 8) & 0xF), (byte)((v >> 12) & 0xF), (byte)((v >> 16) & 0xF),
-            (byte)((v >> 20) & 0xF), (byte)((v >> 24) & 0xF), (byte)((v >> 28) & 0xF));
+        return GxmBlendInfo.FromWord(GuestMemory.R32(addr));
     }
 }
 
@@ -129,32 +161,6 @@ public sealed class GxmFragmentProgram
     public ulong TexcoordRemap;
     public int RefCount = 1;
     public object? BackendData;
-}
-
-/// <summary>
-/// The 10-entry texture coordinate remap of sceGxmShaderPatcherCreateFragmentProgramForGles packed in a ulong: entry i
-/// (the vertex TEXCOORD that fragment TEXCOORDi reads) is nibble i xor i, so the identity packs to 0 and every other
-/// table, including all zeros, to a non-zero value.
-/// </summary>
-public static class GxmTexcoordRemap
-{
-    /// <summary>Entries of the table (TEXCOORD0-9).</summary>
-    public const int Length = 10;
-
-    /// <summary>The packed table; every entry must be below <see cref="Length"/>.</summary>
-    public static ulong Pack(ReadOnlySpan<byte> table)
-    {
-        ulong packed = 0;
-        for (int i = 0; i < Length; i++)
-        {
-            packed |= (ulong)(table[i] ^ i) << (4 * i);
-        }
-
-        return packed;
-    }
-
-    /// <summary>The vertex texture coordinate fragment coordinate <paramref name="index"/> reads.</summary>
-    public static int Source(ulong packed, int index) => (int)((packed >> (4 * index)) & 0xF) ^ index;
 }
 
 public sealed class GxmSyncObject

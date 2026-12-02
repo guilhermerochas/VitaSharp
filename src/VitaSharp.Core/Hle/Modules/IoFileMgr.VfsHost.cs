@@ -541,6 +541,11 @@ public sealed partial class IoFileMgr
             {
                 int error = result < 0 ? result : VFS_ERR_NOENT;
                 bool present = HostPathExists(normalized[..position]);
+                // the log and the F8 capture name the path a hooked walk stopped at (a hook's own call log has only
+                // the vnode and SceVfsPath pointers); once per path, not per call
+                Util.Log.InfoOnce($"vop-walk:{normalized}",
+                    $"path walk of {normalized}: ksceVopLookup of \"{normalized[start..position]}\" answered 0x{(uint)error:X8}"
+                    + (present ? " (the file is there: the call fails with it)" : " (not there: the call answers by itself)"));
                 return error == VFS_ERR_NOENT && !present ? 0 : error;
             }
 

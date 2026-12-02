@@ -293,10 +293,42 @@ public static class Log
         }
     }
 
+    /// <summary><see cref="WarnOnce(string, string)"/> with an interpolated message: a key seen before costs no
+    /// allocation (the message is only formatted the first time).</summary>
+    public static void WarnOnce(string key, [System.Runtime.CompilerServices.InterpolatedStringHandlerArgument("key")] ref OnceMessageHandler onceMessageHandler)
+    {
+        if (onceMessageHandler._enabled)
+        {
+            Warn(onceMessageHandler.ToStringAndClear());
+        }
+    }
+
+    /// <summary><see cref="InfoOnce(string, string)"/> for interpolated keys: a key seen before (or info logging off)
+    /// costs no allocation and the message is only formatted the first time.</summary>
+    public static void InfoOnce(ref OnceKeyHandler key, [System.Runtime.CompilerServices.InterpolatedStringHandlerArgument("key")] ref InfoOnceMessageHandler infoOnceMessageHandler)
+    {
+        if (infoOnceMessageHandler._enabled)
+        {
+            Info(infoOnceMessageHandler.ToStringAndClear());
+        }
+    }
+
+    /// <summary><see cref="InfoOnce(string, string)"/> with an interpolated message, formatted only the first time.</summary>
+    public static void InfoOnce(string key, [System.Runtime.CompilerServices.InterpolatedStringHandlerArgument("key")] ref InfoOnceMessageHandler infoOnceMessageHandler)
+    {
+        if (infoOnceMessageHandler._enabled)
+        {
+            Info(infoOnceMessageHandler.ToStringAndClear());
+        }
+    }
+
     private static readonly ConcurrentDictionary<string, int>.AlternateLookup<ReadOnlySpan<char>> s_onceBySpan = s_once.GetAlternateLookup<ReadOnlySpan<char>>();
 
     /// <summary>True the first time <paramref name="key"/> is seen (shared with the string-keyed WarnOnce).</summary>
     internal static bool TryAddOnce(ReadOnlySpan<char> key) => !s_onceBySpan.ContainsKey(key) && s_onceBySpan.TryAdd(key, 0);
+
+    /// <summary>True the first time <paramref name="key"/> is seen.</summary>
+    internal static bool TryAddOnce(string key) => !s_once.ContainsKey(key) && s_once.TryAdd(key, 0);
 
     /// <summary>Debug-level message logged only the first time a given key is seen.</summary>
     public static void DebugOnce(string key, string m)

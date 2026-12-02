@@ -1,4 +1,6 @@
+using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
 
@@ -56,7 +58,33 @@ public sealed partial class SystemServicesVsh
         }
 
         GuestMemory.Fill(name, 0, 0x30);
-        return WriteRifName(name, 0, (ulong)accountHigh << 32 | accountLow);
+        ulong accountId = (ulong)accountHigh << 32 | accountLow;
+        int result = WriteRifName(name, 0, accountId);
+        string fileName = GuestMemory.ReadCString(name, 0x30);
+        Log.Info($"scePsmDrmGetRifName from {PsmDrmCaller()}: 0x{result:X8}; account 0x{accountId:X16}, name \"{fileName}\"; "
+            + PsmLicenseFileState(fileName));
+        return result;
+    }
+
+    /// <summary>For the PSM DRM log (and the F8 capture): which license file the runtime opens next (its title's
+    /// RO/License/&lt;name&gt;; psmkdc then reads 0x400 bytes, and a missing file is its 0x808F040D, the
+    /// settings_dlg:recover_psm_license prompt) and whether it is there, with the files that are.</summary>
+    string PsmLicenseFileState(string fileName)
+    {
+        string? titleId = Emu.Hle.Modules.OfType<AppMgr>().FirstOrDefault()?.PsmTitleId ?? Emu.PsmLaunchTitleId;
+        if (titleId == null)
+        {
+            return "no PSM title launched";
+        }
+
+        string guest = Io.FirmwareLayout.PsmTitles.Guest(titleId, Io.FirmwareLayout.PsmReadOnly, Io.FirmwareLayout.PsmLicense, fileName);
+        string folder = Io.FirmwareLayout.PsmTitles.Host(Emu.Options.FsRoot, titleId, Io.FirmwareLayout.PsmReadOnly, Io.FirmwareLayout.PsmLicense);
+        string[] present = Directory.Exists(folder) ? Directory.GetFiles(folder).Select(Path.GetFileName).OfType<string>().ToArray() : [];
+        bool found = fileName.Length > 0 && File.Exists(Path.Combine(folder, fileName));
+        string listing = present.Length > 0 ? string.Join(", ", present) : "none";
+        return found
+            ? $"the runtime opens {guest}: present"
+            : $"the runtime opens {guest}: MISSING (license not accepted: 0x808F040D, recover_psm_license; files there: {listing})";
     }
 
     /// <summary>(char name[0x30], const ScePsmDrmLicense *license): the name a PSM license is installed under. The
@@ -97,16 +125,97 @@ public sealed partial class SystemServicesVsh
     int PsmDrmRemoveActData(uint accountId) =>
         ThroughPsmDrmExport(0x4CD5375C, () => kscePsmDrmRemoveActDataThroughEntry(accountId), accountId);
 
-    /// <summary>(5 outputs): the PSM activation's fields, through kscePsmDrmGetActInfo.</summary>
+    /// <summary>
+    /// (int *word0, int *word1, SceUInt64 *accountId, ScePsmDrmTimes *times): the PSM activation's fields, as SceNpDrm
+    /// 3.74's syscall gets them. The fourth argument is a user pointer to the two time pointers
+    /// (SceUInt64 *startTime, SceUInt64 *expirationTime; the library's five-argument call packs its last two there,
+    /// as psmkdc 3.74 does): the syscall copies those 16 bytes in first (NULL or memory the caller cannot read: the
+    /// copy's error, nothing else done). Every output may be NULL; each non-NULL one gets a zeroed kernel copy
+    /// (4, 4, 8, 8, 8 bytes) that kscePsmDrmGetActInfo fills (its five arguments, the fifth on the stack) and that is
+    /// copied out whatever it answers. The export is called through its entry, so a kernel plugin hook on it fills the
+    /// outputs as on the console.
+    /// </summary>
     [Hle("scePsmDrmGetActInfo", Default = true)]
-    int PsmDrmGetActInfo(uint first, uint second, uint third, uint fourth)
+    int PsmDrmGetActInfo(uint word0, uint word1, uint accountId, uint times)
     {
-        if (first == 0)
+        if (!ReadPsmDrmTimes(times, out uint startTime, out uint expirationTime))
         {
-            return NPDRM_ERR_INVALID;
+            return KernelSpace.UserCopyFault;
         }
 
-        return ThroughPsmDrmExport(0xB09003A7, () => kscePsmDrmGetActInfoThroughEntry(first), first, second, third, fourth);
+        bool copiesOut = UserOutput(ref word0, 4) & UserOutput(ref word1, 4) & UserOutput(ref accountId, 8)
+            & UserOutput(ref startTime, 8) & UserOutput(ref expirationTime, 8);
+        int result = ThroughPsmDrmExport(0xB09003A7,
+            () => kscePsmDrmGetActInfoThroughEntry(word0, word1, accountId, startTime, expirationTime),
+            word0, word1, accountId, startTime, expirationTime);
+        Log.Info($"scePsmDrmGetActInfo from {PsmDrmCaller()}: 0x{result:X8}; account 0x{ReadOutput(accountId):X16}, "
+            + $"start 0x{ReadOutput(startTime):X16}, expiration 0x{ReadOutput(expirationTime):X16} "
+            + $"(secure clock now 0x{Rtc.NowTick:X16}: an expiration before it is the PSM runtime's 0x808F0405)");
+        return copiesOut ? result : KernelSpace.UserCopyFault;
+    }
+
+    /// <summary>The size of the time pointers block of the PSM DRM syscalls (ScePsmDrmTimes: startTime,
+    /// expirationTime and two unused words).</summary>
+    const uint PsmDrmTimesSize = 0x10;
+
+    /// <summary>The syscall's copy of the time pointers block: false when the caller cannot read it (NULL
+    /// included).</summary>
+    static bool ReadPsmDrmTimes(uint times, out uint startTime, out uint expirationTime)
+    {
+        startTime = 0;
+        expirationTime = 0;
+        if (times == 0 || !KernelSpace.IsUserRange(times, PsmDrmTimesSize))
+        {
+            return false;
+        }
+
+        startTime = GuestMemory.R32(times);
+        expirationTime = GuestMemory.R32(times + 4);
+        return true;
+    }
+
+    /// <summary>An output of a PSM DRM syscall: its kernel copy is zeroed; a non-NULL user pointer the caller cannot
+    /// write fails the copy-out (false; the kernel function then gets no buffer for it).</summary>
+    static bool UserOutput(ref uint output, uint size)
+    {
+        if (output == 0)
+        {
+            return true;
+        }
+
+        if (!KernelSpace.IsUserRange(output, size))
+        {
+            output = 0;
+            return false;
+        }
+
+        GuestMemory.Fill(output, 0, size);
+        return true;
+    }
+
+    static ulong ReadOutput(uint output) => output != 0 ? GuestMemory.Read<ulong>(output) : 0;
+
+    /// <summary>The caller of a PSM DRM syscall, as module+offset of its return address (for the call's log line).</summary>
+    unsafe string PsmDrmCaller()
+    {
+        if (Kernel.GuestThread.Current is not { } thread)
+        {
+            return "?";
+        }
+
+        uint returnAddress = thread.Core.State->R[14] & ~1u;
+        foreach (Loader.LoadedModule module in K.Modules.Values)
+        {
+            foreach (Loader.SegmentInfo segment in module.Segments.Values)
+            {
+                if (returnAddress - segment.Address < segment.Size)
+                {
+                    return $"{module.Name}+0x{returnAddress - segment.Address:X}";
+                }
+            }
+        }
+
+        return $"0x{returnAddress:X8}";
     }
 
     [Hle("_sceNpDrmCheckActData", Default = true)]
@@ -169,13 +278,37 @@ public sealed partial class SystemServicesVsh
         }
     }
 
-    /// <summary>(const ScePsmDrmLicense *license, char contentId[0x30], SceUInt64 *accountId, SceRtcTick *startTime,
-    /// SceRtcTick *expirationTime): the syscall passes its five arguments to kscePsmDrmGetRifInfo as they are
-    /// (SceNpDrm 3.74), through its export entry; the checks and the fields are the kernel function's.</summary>
+    /// <summary>
+    /// (const ScePsmDrmLicense *license, char contentId[0x30], SceUInt64 *accountId, ScePsmDrmTimes *times), as SceNpDrm
+    /// 3.74's syscall gets it: the fourth argument points to the two time pointers (SceRtcTick *startTime,
+    /// SceRtcTick *expirationTime), copied in first (16 bytes; unreadable: the copy's error); a non-NULL license is
+    /// copied in (0x400 bytes; unreadable: the copy's error). Every output gets a zeroed kernel copy that
+    /// kscePsmDrmGetRifInfo fills (its five arguments, through its export entry) and that is copied out whatever it
+    /// answers; the checks and the fields are the kernel function's.
+    /// </summary>
     [Hle("scePsmDrmGetRifInfo")]
-    int PsmDrmGetRifInfo(uint license, uint contentId, uint accountId, uint startTime, uint expirationTime) =>
-        ThroughPsmDrmExport(0x984F9017, () => kscePsmDrmGetRifInfoThroughEntry(license, contentId, accountId, startTime, expirationTime),
+    int PsmDrmGetRifInfo(uint license, uint contentId, uint accountId, uint times)
+    {
+        if (!ReadPsmDrmTimes(times, out uint startTime, out uint expirationTime))
+        {
+            return KernelSpace.UserCopyFault;
+        }
+
+        if (license != 0 && !KernelSpace.IsUserRange(license, Package.PsmLicense.Size))
+        {
+            return KernelSpace.UserCopyFault;
+        }
+
+        bool copiesOut = UserOutput(ref contentId, 0x30) & UserOutput(ref accountId, 8) & UserOutput(ref startTime, 8)
+            & UserOutput(ref expirationTime, 8);
+        int result = ThroughPsmDrmExport(0x984F9017,
+            () => kscePsmDrmGetRifInfoThroughEntry(license, contentId, accountId, startTime, expirationTime),
             license, contentId, accountId, startTime, expirationTime);
+        Log.Info($"scePsmDrmGetRifInfo from {PsmDrmCaller()}: 0x{result:X8}; account 0x{ReadOutput(accountId):X16}, "
+            + $"start 0x{ReadOutput(startTime):X16}, expiration 0x{ReadOutput(expirationTime):X16} "
+            + $"(secure clock now 0x{Rtc.NowTick:X16})");
+        return copiesOut ? result : KernelSpace.UserCopyFault;
+    }
 
     /// <summary>
     /// (const void *rif, SceSize size, int checkSign, void *outs[10]): the fields of a license file. The library call has

@@ -136,11 +136,11 @@ public static class IoTiming
             Scheduler.Blocked blocked = Kernel.Scheduler.Block();
             if (WaitUntilForTest is { } wait)
             {
-                wait(done);
+                wait(done, SpinsToDeadline);
             }
             else
             {
-                GuestClock.WaitUntil(done);
+                GuestClock.WaitUntil(done, SpinsToDeadline);
             }
 
             woke = GuestClock.Ticks;
@@ -161,9 +161,18 @@ public static class IoTiming
     /// <summary>The most host lateness one read hands to the thread's next read, in seconds.</summary>
     internal const double MaxLateCreditSeconds = 0.1;
 
-    /// <summary>Tests: replaces the host wait of a read (the deadline in guest clock ticks), to model a host that wakes
-    /// the thread late.</summary>
-    internal static Action<long>? WaitUntilForTest { get; set; }
+    /// <summary>
+    /// Whether a read's wait spins the host timer's lateness to end on the device's completion: no. The lateness is
+    /// credited to the thread's next read (above), so over a series of reads it does not add up and the guest sees the
+    /// device's time either way; spinning it only burned a host core per reading thread (on Windows, whose timer fires
+    /// about 0.5 ms late, every read wait shorter than ~0.6 ms was spun whole: Dead Space's main thread spent ~6 s of
+    /// 10 s there). The waits whose end the guest sees directly (vblank, delays, timeouts) keep the spin.
+    /// </summary>
+    internal const bool SpinsToDeadline = false;
+
+    /// <summary>Tests: replaces the host wait of a read (the deadline in guest clock ticks, and whether the wait may spin
+    /// to it), to model a host that wakes the thread late.</summary>
+    internal static Action<long, bool>? WaitUntilForTest { get; set; }
 
     /// <summary>Tests: forgets the calling thread's lateness credit and last completion.</summary>
     internal static void ResetThreadTimeline()

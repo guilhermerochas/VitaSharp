@@ -15,10 +15,14 @@ namespace VitaSharp.Core.Hle.Modules;
 // a host folder (never the user's data folder unless they name it) where the files go. Without it every checked
 // request is refused as on a retail unit (0x80020008).
 //
+// The process is suspended while it is dumped, as the module's crash path does (ksceKernelSuspendProcess(pid, 0x11)
+// before the request is queued, ksceKernelResumeProcess when the dump is written): its threads stop at their next safe
+// point, so the registers and memory are those of a stopped process; a process that was already suspended stays so.
+//
 // The file is an ELF core (ET_CORE, EM_ARM): one PT_LOAD per memory block of the process (its contents at the time of
-// the dump) and a PT_NOTE with one "VITASHARP" note (type 1, text: the process and its threads with their registers).
-// The firmware's own notes (PROCESS_INFO, THREAD_INFO, THREAD_REG_INFO, MODULE_INFO and the others the module names)
-// are not written yet.
+// the dump) and a PT_NOTE with the firmware's notes (SYSTEM_INFO, PROCESS_INFO, THREAD_INFO, THREAD_REG_INFO,
+// MODULE_INFO, LIBRARY_INFO, MEM_BLK_INFO, FILE_INFO, KERNEL_INFO: VshBridge.CoredumpNotes.cs), then one "VITASHARP"
+// note (type 1, text: the process and its threads with their registers) to read without tools.
 public sealed partial class VshBridge
 {
     /// <summary>SceCoredump: both request slots are taken (0x8001000C).</summary>
@@ -68,12 +72,23 @@ public sealed partial class VshBridge
 
         Emulator process = (pid == 0 ? null : Emu.Vita.ByPid(pid)) ?? Emu;
         ManualResetEventSlim? gate = CoredumpGate;
+        bool suspendedHere = SuspendForDump(process);
         Task write = Task.Run(() =>
         {
             try
             {
-                gate?.Wait();
-                WriteCoreFile(directory, id, process);
+                try
+                {
+                    gate?.Wait();
+                    WriteCoreFile(directory, id, process);
+                }
+                finally
+                {
+                    if (suspendedHere)
+                    {
+                        process.Resume();
+                    }
+                }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -94,6 +109,19 @@ public sealed partial class VshBridge
         }
 
         return 0;
+    }
+
+    /// <summary>Suspends the process for its dump (the kernel's process is never suspended); true when this dump
+    /// suspended it, so it resumes it when the file is written.</summary>
+    private static bool SuspendForDump(Emulator process)
+    {
+        if (process.IsKernelProcess || process.Suspended)
+        {
+            return false;
+        }
+
+        process.Suspend();
+        return true;
     }
 
     /// <summary>Tests: waits until the queued dumps are written.</summary>
@@ -118,10 +146,11 @@ public sealed partial class VshBridge
         string path = Path.Combine(directory, name);
         string temporary = path + ".tmp";
         List<GuestMemory.Block> blocks = Emu.Memory.Blocks().FindAll(b => b.Region != MemoryRegion.Kernel && (b.Space == null || ReferenceEquals(b.Space, process.Space)));
-        byte[] note = CoreNote(id, process);
+        List<byte[]> notes = FirmwareNotes(process, blocks);
+        notes.Add(TextNote(CoreText(id, process)));
         using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write))
         {
-            WriteCore(file, blocks, note, process.Space);
+            WriteCore(file, blocks, notes, process.Space);
         }
 
         File.Move(temporary, path, overwrite: true);
@@ -129,7 +158,7 @@ public sealed partial class VshBridge
     }
 
     /// <summary>The text of the VITASHARP note: the dump, the process and its threads with their registers.</summary>
-    private static unsafe byte[] CoreNote(int id, Emulator process)
+    private static unsafe byte[] CoreText(int id, Emulator process)
     {
         var text = new StringBuilder();
         text.AppendLine($"dump {id} of {process.Describe()} ({process.TitleId})");
@@ -148,14 +177,30 @@ public sealed partial class VshBridge
         return Encoding.UTF8.GetBytes(text.ToString());
     }
 
-    /// <summary>An ELF32 core: header, program headers (PT_NOTE, then one PT_LOAD per block), the note, the blocks.</summary>
-    internal static void WriteCore(Stream file, IReadOnlyList<GuestMemory.Block> blocks, byte[] noteText, AddressSpace? space)
+    /// <summary>The VITASHARP text note (type 1): its ELF note with the text padded to 4.</summary>
+    private static byte[] TextNote(byte[] noteText)
+    {
+        byte[] nameBytes = Encoding.ASCII.GetBytes("VITASHARP\0");
+        byte[] note = new byte[12 + Align4(nameBytes.Length) + Align4(noteText.Length)];
+        BitConverter.TryWriteBytes(note.AsSpan(0), nameBytes.Length);
+        BitConverter.TryWriteBytes(note.AsSpan(4), noteText.Length);
+        BitConverter.TryWriteBytes(note.AsSpan(8), 1);
+        nameBytes.CopyTo(note, 12);
+        noteText.CopyTo(note, 12 + Align4(nameBytes.Length));
+        return note;
+    }
+
+    /// <summary>An ELF32 core: header, program headers (PT_NOTE, then one PT_LOAD per block), the notes, the blocks.</summary>
+    internal static void WriteCore(Stream file, IReadOnlyList<GuestMemory.Block> blocks, IReadOnlyList<byte[]> notes, AddressSpace? space)
     {
         const int HeaderSize = 0x34, ProgramHeaderSize = 0x20;
-        const string NoteName = "VITASHARP";
         int phnum = 1 + blocks.Count;
-        byte[] nameBytes = Encoding.ASCII.GetBytes(NoteName + "\0");
-        int noteSize = 12 + Align4(nameBytes.Length) + Align4(noteText.Length);
+        int noteSize = 0;
+        foreach (byte[] note in notes)
+        {
+            noteSize += note.Length;
+        }
+
         uint offset = (uint)(HeaderSize + phnum * ProgramHeaderSize);
         using var writer = new BinaryWriter(file, Encoding.ASCII, leaveOpen: true);
         writer.Write([0x7F, (byte)'E', (byte)'L', (byte)'F', 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -193,13 +238,11 @@ public sealed partial class VshBridge
             dataOffset += block.Size;
         }
 
-        writer.Write((uint)nameBytes.Length);
-        writer.Write((uint)noteText.Length);
-        writer.Write(1u);
-        writer.Write(nameBytes);
-        writer.Write(new byte[Align4(nameBytes.Length) - nameBytes.Length]);
-        writer.Write(noteText);
-        writer.Write(new byte[Align4(noteText.Length) - noteText.Length]);
+        foreach (byte[] note in notes)
+        {
+            writer.Write(note);
+        }
+
         using (AddressSpace.Use(space))
         {
             foreach (GuestMemory.Block block in blocks)

@@ -99,7 +99,7 @@ public sealed partial class MediaExport : HleModule
         if (!string.IsNullOrEmpty(title)) Log.Debug($"{fn}: photo title '{title}'");
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int scePhotoExportFromData(uint data, uint size, uint param, uint workingMemory, uint cancelCb, uint user, uint outPath, uint outPathSize)
     {
         if (data == 0 || size == 0 || param == 0) return ERR_INVALID;
@@ -135,7 +135,7 @@ public sealed partial class MediaExport : HleModule
         return ImageExtension(head[..n]) != null ? 0 : ERR_INVALID;
     }
 
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int scePhotoExportFromFile(uint pathPtr, uint param, uint workingMemory, uint cancelCb, uint user, uint outPath, uint outPathSize)
     {
         if (pathPtr == 0 || param == 0) return ERR_INVALID;
@@ -180,7 +180,7 @@ public sealed partial class MediaExport : HleModule
     /// MusicExportParam (0x80) with a byte set 0x80105301; a missing file 0x80105302; 2 GiB or more, or not .mp3 .m4a
     /// .3gp .wav, 0x80105309. Then the file is copied into music0:.
     /// </summary>
-    [Hle]
+    [Hle(Cost = HleCost.ServiceCall)]
     int sceMusicExportFromFile(uint pathPtr, uint param, uint workingMemory, uint cancelCb, uint progress, uint user, uint outPath, int outPathSize)
     {
         int r = CheckMusicSource(pathPtr, param, outPath, outPathSize, out string path);
@@ -273,7 +273,7 @@ public sealed partial class MediaExport : HleModule
     /// and polls it, then copies the results back. Here each entry's file is copied into music0: as
     /// sceMusicExportFromFile does, its result entry gets the new path and the first word the file's result.
     /// </summary>
-    [Hle("NID_D1011570", Nid = 0xD1011570, Library = "SceMusicExport")]
+    [Hle("NID_D1011570", Nid = 0xD1011570, Library = "SceMusicExport", Cost = HleCost.ServiceCall)]
     int MusicExportBatch(uint entries, uint count, uint workingMemory, uint cancelCb, uint progress, uint user, int mode, uint results)
     {
         if (entries == 0 || count == 0 || count > MusicBatchMax || mode is < 0 or > 2)

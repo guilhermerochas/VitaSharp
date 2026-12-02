@@ -70,6 +70,7 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
 
     public void KeyChanged(string key, bool down)
     {
+        bool panelKey = false;
         lock (_lock)
         {
             if (down)
@@ -80,11 +81,25 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
             {
                 _keys.Remove(key);
             }
+            // "Ativar cartas VR": the tilt / twist / zoom / hold-card / re-centre keys (and the 5 of the number row) move
+            // the virtual Vita; nothing of this runs with the option off
+            ArCards?.SetKeys(_keys, VitaSharp.Core.Host.ArCards.ArCardsInput.Held(_keyboard, _keys) with { Panel = false });
+            if (ArSwitch != null)
+            {
+                bool held = InputMapper.Value(_keyboard, VitaControl.ArPanel, null, _keys) >= 0.5f;
+                panelKey = held && !_arPanelHeld;
+                _arPanelHeld = held;
+            }
             // tilt keys take effect (and a quick re-centre tap is seen) even between two SceMotion polls
             if (SourceMode is not (MotionSourceMode.Off or MotionSourceMode.Controller))
             {
                 UpdateVirtualControls();
             }
+        }
+
+        if (panelKey)
+        {
+            ArPanelKey?.Invoke();
         }
     }
 
@@ -148,6 +163,13 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
             ReloadIfChanged();
             var m = InputMapper.Map(_keyboard, null, _keys);
             _keySlew.Apply(ref m, System.Diagnostics.Stopwatch.GetTimestamp(), System.Diagnostics.Stopwatch.Frequency);
+            // "Ativar cartas VR": the controller moves the virtual Vita first; while R3 gives it the right stick, that
+            // stick and L2/R2 do not reach the game (nothing of this with the option off)
+            if (ArCards != null)
+            {
+                FeedArCards(ArCards);
+            }
+
             if (_pads != null)
             {
                 int k = 0;
@@ -158,12 +180,16 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
                         continue;
                     }
 
+                    VitaSharp.Core.Host.ArCards.ArCardsInput.HideVitaControlsFromGame(_scratch, ArCards);
                     m = InputMapper.Combine(m, InputMapper.Map(ProfileFor(info), _scratch, null), 100 * ++k);
                 }
             }
             else if (_fallback != null && _fallbackProfile != null)
             {
-                m = InputMapper.Combine(m, InputMapper.Map(_fallbackProfile, _fallback, null));
+                // a copy: the window's fallback state stays whole for the next read
+                _fallback.CopyTo(_scratch);
+                VitaSharp.Core.Host.ArCards.ArCardsInput.HideVitaControlsFromGame(_scratch, ArCards);
+                m = InputMapper.Combine(m, InputMapper.Map(_fallbackProfile, _scratch, null));
             }
 
             if (MouseIsStick)
@@ -171,9 +197,59 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
                 m = InputMapper.Combine(m, _mouse.Mapped(_mouseMode));
             }
 
+            VitaSharp.Core.Host.ArCards.ArCardsInput.KeepRightStickFromGame(ref m, ArCards);
+
             return m;
         }
     }
+
+    // "Ativar cartas VR": the controller's gyroscope samples already given to the virtual Vita
+    ulong _arMotionAfter;
+    ulong _arLastGyroUs;
+
+    /// <summary>"Ativar cartas VR": the first controller's right stick, triggers and R3, and its gyroscope (with "Usar
+    /// giroscopio do controle" on), move the virtual Vita. Called under _lock.</summary>
+    void FeedArCards(VitaSharp.Core.Host.ArCards.ArEnvironment environment)
+    {
+        if (_pads != null)
+        {
+            foreach (var info in _pads.Devices)
+            {
+                if (info.IsGamepad && _pads.TryGetState(info.InstanceId, _scratch))
+                {
+                    VitaSharp.Core.Host.ArCards.ArCardsInput.FeedPad(environment, ProfileFor(info), _scratch);
+                    break;
+                }
+            }
+
+            var pad = MotionPad();
+            if (pad != null)
+            {
+                var orientation = ProfileFor(pad).Profile.MotionOrientation;
+                int n = _pads.ReadMotion(pad.InstanceId, ref _arMotionAfter, _motionBuf);
+                for (int i = 0; i < n; i++)
+                {
+                    var sample = MotionAxes.FromGamepad(_motionBuf[i].TimestampUs, _motionBuf[i].Accel, _motionBuf[i].Gyro, orientation);
+                    if (_arLastGyroUs != 0 && sample.TimestampUs > _arLastGyroUs)
+                    {
+                        environment.AddGyro(sample.AngularVelocity, (sample.TimestampUs - _arLastGyroUs) / 1e6f);
+                    }
+
+                    _arLastGyroUs = sample.TimestampUs;
+                }
+            }
+        }
+        else if (_fallback != null && _fallbackProfile != null)
+        {
+            VitaSharp.Core.Host.ArCards.ArCardsInput.FeedPad(environment, _fallbackProfile, _fallback);
+        }
+    }
+
+    /// <summary>"Ativar cartas VR": the mouse wheel brings the virtual Vita closer (up) or farther (down).</summary>
+    public void Wheel(float notches) => ArCards?.Wheel(notches);
+
+    /// <summary>"Ativar cartas VR": the pointer over the game's screen (0..1), for holding a card with M.</summary>
+    public void PointerMoved(float x, float y) => ArCards?.PointerMoved(x, y);
 
     static readonly HashSet<string> s_noKeys = [];
 
@@ -306,6 +382,18 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
 
     // ------------------------------------------------------------------ motion (IMotionSource)
 
+    /// <summary>The in-game switch of "Ativar cartas VR" (null: no panel, e.g. scripted runs).</summary>
+    public VitaSharp.Core.Host.ArCards.ArCardsSwitch? ArSwitch { get; set; }
+
+    /// <summary>The "Ambiente AR virtual" while "Ativar cartas VR" is on (null = off): it gets the keys, the mouse and
+    /// the controller; off, nothing of the input goes to it.</summary>
+    public VitaSharp.Core.Host.ArCards.ArEnvironment? ArCards => ArSwitch?.Active;
+
+    /// <summary>The panel key (<see cref="VitaControl.ArPanel"/>, Tab) was pressed (with a switch installed, on or off).</summary>
+    public event Action? ArPanelKey;
+
+    bool _arPanelHeld;
+
     /// <summary>Tilt keys + mouse look, the motion source when no controller with sensors drives the Vita (or when
     /// the keyboard profile picks "Teclado e mouse").</summary>
     public VirtualMotion Virtual => _virtual;
@@ -380,6 +468,13 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
     /// <summary>The mouse moved by (dx, dy) pixels in the game window while the middle button was held.</summary>
     public void MouseLook(float dx, float dy)
     {
+        // "Ativar cartas VR": the middle button drag turns and tilts the virtual Vita (with Shift it walks)
+        if (ArCards is { } arCards)
+        {
+            arCards.MouseDrag(dx, dy, walk: false);
+            return;
+        }
+
         if (_mouseMode != MouseMode.Motion)
         {
             return;

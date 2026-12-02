@@ -1,0 +1,23 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Shader translator: Vita GXP/USSE programs to GLSL/SPIR-V input, with no emulator state (docs/development.md).
+       Used by VitaSharp.Core, the Vulkan renderer and the Desktop shadercorpus command; builds and tests on its own. -->
+  <PropertyGroup>
+    <TargetFramework>$(VitaSharpDotnet)</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>VitaSharp.Core.Gxm.Shader</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="VitaSharp.Tests" />
+    <InternalsVisibleTo Include="VitaSharp.Benchmarks" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.IO.Hashing" Version="10.0.13" />
+  </ItemGroup>
+
+</Project>

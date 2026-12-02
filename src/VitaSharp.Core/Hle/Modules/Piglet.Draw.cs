@@ -20,9 +20,32 @@ public sealed partial class Piglet
         /// texture's row order (row 0 = t 0).</summary>
         public bool FlipY;
         public bool Same(PgTarget o) => o.ColorAddr == ColorAddr && o.DepthSurface == DepthSurface && o.Width == Width && o.Height == Height;
+
+        /// <summary>Every field back to a new target's (a reused target describes a new surface or framebuffer).</summary>
+        public void Reset()
+        {
+            Surface = null;
+            Fbo = null;
+            ColorSurface = 0;
+            DepthSurface = 0;
+            ColorAddr = 0;
+            ColorStride = 0;
+            ColorFormat = 0;
+            Width = 0;
+            Height = 0;
+            FragmentSync = 0;
+            ColorBpp = 0;
+            HasDepth = false;
+            HasStencil = false;
+            FlipY = false;
+        }
     }
 
     PgTarget? _sceneTarget;
+
+    /// <summary>The target each draw describes to compare with the open scene's: reused while the scene goes on (a draw
+    /// allocates no target), it becomes the scene's own target when a new scene begins on it.</summary>
+    PgTarget _drawTarget = new();
     readonly Dictionary<(uint, uint), uint> _renderTargets = [];
     readonly HashSet<uint> _depthWritten = [];
     readonly Dictionary<PgFramebuffer, (uint Color, uint Depth)> _fboSurfaces = [];
@@ -41,28 +64,51 @@ public sealed partial class Piglet
         return _renderTargets[(w, h)] = rt;
     }
 
-    PgTarget DefaultTarget(PgSurface s) => new()
-    {
-        Surface = s, ColorSurface = s.ColorSurface, DepthSurface = s.DepthSurface, ColorAddr = s.ColorBuffer, ColorStride = s.Stride,
-        ColorFormat = s.Config.Is565 ? 0x30100000u : 0u, ColorBpp = s.Config.Is565 ? 2 : 4, Width = s.Width, Height = s.Height,
-        FragmentSync = s.Window ? s.SyncObjects[s.Back] : 0, HasDepth = s.Config.Depth > 0, HasStencil = s.Config.Stencil > 0, FlipY = true,
-    };
+    PgTarget DefaultTarget(PgSurface s) => DefaultTarget(s, new PgTarget());
 
-    /// <summary>The draw target of <paramref name="c"/>: its framebuffer object (when complete) or its draw surface.</summary>
-    PgTarget? CurrentTarget(PgContext c)
+    /// <summary>The target of a window or pbuffer surface, written into <paramref name="t"/>.</summary>
+    static PgTarget DefaultTarget(PgSurface s, PgTarget t)
     {
-        if (c.Framebuffer is { } f) return FboStatus(f) == Gl.FRAMEBUFFER_COMPLETE ? FboTarget(f) : null;
-        return c.Draw is { } s ? DefaultTarget(s) : null;
+        t.Reset();
+        t.Surface = s;
+        t.ColorSurface = s.ColorSurface;
+        t.DepthSurface = s.DepthSurface;
+        t.ColorAddr = s.ColorBuffer;
+        t.ColorStride = s.Stride;
+        t.ColorFormat = s.Config.Is565 ? 0x30100000u : 0u;
+        t.ColorBpp = s.Config.Is565 ? 2 : 4;
+        t.Width = s.Width;
+        t.Height = s.Height;
+        t.FragmentSync = s.Window ? s.SyncObjects[s.Back] : 0;
+        t.HasDepth = s.Config.Depth > 0;
+        t.HasStencil = s.Config.Stencil > 0;
+        t.FlipY = true;
+        return t;
     }
 
-    PgTarget FboTarget(PgFramebuffer f)
+    /// <summary>The draw target of <paramref name="c"/>: its framebuffer object (when complete) or its draw surface,
+    /// written into <paramref name="into"/>.</summary>
+    PgTarget? CurrentTarget(PgContext c, PgTarget into)
+    {
+        if (c.Framebuffer is { } f)
+        {
+            return FboStatus(f) == Gl.FRAMEBUFFER_COMPLETE ? FboTarget(f, into) : null;
+        }
+
+        return c.Draw is { } s ? DefaultTarget(s, into) : null;
+    }
+
+    PgTarget FboTarget(PgFramebuffer f) => FboTarget(f, new PgTarget());
+
+    PgTarget FboTarget(PgFramebuffer f, PgTarget t)
     {
         if (!_fboSurfaces.TryGetValue(f, out var surf))
         {
             surf = (Alloc(0x30, "fbo color surface"), Alloc(0x14, "fbo depth surface"));
             _fboSurfaces[f] = surf;
         }
-        var t = new PgTarget { Fbo = f, FlipY = false };
+        t.Reset();
+        t.Fbo = f;
         // colour
         if (f.Color.Texture is { } tex)
         {
@@ -130,12 +176,18 @@ public sealed partial class Piglet
     /// bound framebuffer object is incomplete or nothing can be drawn into.</summary>
     PgTarget? SceneFor(PgContext c)
     {
-        if (CurrentTarget(c) is not { } t)
+        if (CurrentTarget(c, _drawTarget) is not { } t)
         {
             if (c.Framebuffer != null) Err(c, Gl.INVALID_FRAMEBUFFER_OPERATION);
             return null;
         }
-        if (_sceneTarget == null || !_sceneTarget.Same(t)) BeginSceneOn(t);
+        if (_sceneTarget == null || !_sceneTarget.Same(t))
+        {
+            // the scene keeps this target: the next draws describe theirs in a new one
+            BeginSceneOn(t);
+            _drawTarget = new PgTarget();
+        }
+
         return _sceneTarget;
     }
 
@@ -175,8 +227,11 @@ public sealed partial class Piglet
         byte colorMask = (byte)((mask[3] ? 1 : 0) | (mask[0] ? 2 : 0) | (mask[1] ? 4 : 0) | (mask[2] ? 8 : 0));
         if (!blend && colorMask == 0xF) return 0;
         uint p = _scratch + ScratchSize - 16;
-        if (blend && c.BlendColor.Any(v => v != 1) && new[] { c.BlendSrcRgb, c.BlendDstRgb, c.BlendSrcAlpha, c.BlendDstAlpha }.Any(f => f is >= Gl.CONSTANT_COLOR and <= Gl.ONE_MINUS_CONSTANT_ALPHA))
+        if (blend && UsesNonWhiteBlendColor(c))
+        {
             Log.WarnOnce("piglet-blendcolor", "[piglet] constant blend factors: GXM has no blend colour (treated as white)");
+        }
+
         byte cf = blend ? GxmBlendFunc(c.BlendEqRgb) : (byte)0, af = blend ? GxmBlendFunc(c.BlendEqAlpha) : (byte)0;
         byte cs = blend ? GxmBlendFactor(c.BlendSrcRgb) : (byte)1, cd = blend ? GxmBlendFactor(c.BlendDstRgb) : (byte)0;
         byte asrc = blend ? GxmBlendFactor(c.BlendSrcAlpha) : (byte)1, ad = blend ? GxmBlendFactor(c.BlendDstAlpha) : (byte)0;
@@ -194,6 +249,38 @@ public sealed partial class Piglet
         GuestMemory.Write(p + 2, (byte)(cs | (cd << 4)));
         GuestMemory.Write(p + 3, (byte)(asrc | (ad << 4)));
         return p;
+    }
+
+    /// <summary>A blend colour other than white used by a constant blend factor (checked on every draw: no LINQ, no array).</summary>
+    static bool UsesNonWhiteBlendColor(PgContext c)
+    {
+        bool white = true;
+        foreach (float channel in c.BlendColor)
+        {
+            if (channel != 1)
+            {
+                white = false;
+            }
+        }
+
+        return !white && (IsConstantFactor(c.BlendSrcRgb) || IsConstantFactor(c.BlendDstRgb)
+            || IsConstantFactor(c.BlendSrcAlpha) || IsConstantFactor(c.BlendDstAlpha));
+    }
+
+    static bool IsConstantFactor(uint factor) => factor is >= Gl.CONSTANT_COLOR and <= Gl.ONE_MINUS_CONSTANT_ALPHA;
+
+    /// <summary>Any channel of a colour mask written.</summary>
+    static bool AnyChannel(bool[] mask)
+    {
+        foreach (bool channel in mask)
+        {
+            if (channel)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The window-space winding (GXM's frame, rows top-down) of GL's front faces.</summary>
@@ -283,7 +370,7 @@ public sealed partial class Piglet
         vp = 0;
         int n = p.Attribs.Count;
         uint attrs = _scratch, streams = _scratch + 0x100;
-        var data = new uint[n];
+        Span<uint> data = n <= MaxAttribs ? stackalloc uint[MaxAttribs] : new uint[n];
         for (int i = 0; i < n; i++)
         {
             var a = p.Attribs[i];
@@ -416,22 +503,66 @@ public sealed partial class Piglet
     };
 
     /// <summary>Line strips and loops as line lists (GXM draws lists only).</summary>
-    static List<uint>? Lines(uint mode, IReadOnlyList<uint> idx)
+    /// <remarks>Written into a buffer kept by the calling thread (the draw path allocates nothing per draw).</remarks>
+    static bool Lines(uint mode, ReadOnlySpan<uint> idx, out ReadOnlySpan<uint> lines)
     {
-        if (mode is not (Gl.LINE_STRIP or Gl.LINE_LOOP)) return null;
-        var o = new List<uint>(idx.Count * 2);
-        for (int i = 0; i + 1 < idx.Count; i++) { o.Add(idx[i]); o.Add(idx[i + 1]); }
-        if (mode == Gl.LINE_LOOP && idx.Count > 1) { o.Add(idx[^1]); o.Add(idx[0]); }
-        return o;
+        lines = default;
+        if (mode is not (Gl.LINE_STRIP or Gl.LINE_LOOP))
+        {
+            return false;
+        }
+
+        uint[] o = ThreadBuffer(ref t_lineIndices, idx.Length * 2 + 2);
+        int count = 0;
+        for (int i = 0; i + 1 < idx.Length; i++)
+        {
+            o[count++] = idx[i];
+            o[count++] = idx[i + 1];
+        }
+
+        if (mode == Gl.LINE_LOOP && idx.Length > 1)
+        {
+            o[count++] = idx[^1];
+            o[count++] = idx[0];
+        }
+
+        lines = o.AsSpan(0, count);
+        return true;
     }
 
-    DrawIndices WriteIndices(IReadOnlyList<uint> idx, uint instances)
+    /// <summary>Index buffers reused by each guest thread that draws (glDrawArrays ranges, glDrawElements conversions,
+    /// line lists), grown to the largest draw seen.</summary>
+    [ThreadStatic]
+    static uint[]? t_drawIndices, t_lineIndices;
+
+    /// <summary>The textures a draw reads, reused by the drawing thread.</summary>
+    [ThreadStatic]
+    static List<PgTexture>? t_usedTextures;
+
+    static uint[] ThreadBuffer(ref uint[]? buffer, int length)
+    {
+        if (buffer == null || buffer.Length < length)
+        {
+            buffer = new uint[Math.Max(length, Math.Max(64, (buffer?.Length ?? 0) * 2))];
+        }
+
+        return buffer;
+    }
+
+    static List<PgTexture> UsedTextures()
+    {
+        List<PgTexture> used = t_usedTextures ??= [];
+        used.Clear();
+        return used;
+    }
+
+    DrawIndices WriteIndices(ReadOnlySpan<uint> idx, uint instances)
     {
         uint min = uint.MaxValue, max = 0;
         foreach (uint v in idx) { if (v < min) min = v; if (v > max) max = v; }
-        if (idx.Count == 0) min = 0;
+        if (idx.Length == 0) min = 0;
         bool u32 = max >= 0xFFFF;
-        uint per = (uint)idx.Count, total = per * Math.Max(instances, 1);
+        uint per = (uint)idx.Length, total = per * Math.Max(instances, 1);
         uint addr = Transient(total * (u32 ? 4u : 2u) + 4, 4);
         var span = GuestMemory.Span(addr, (int)(total * (u32 ? 4u : 2u)));
         int o = 0;
@@ -445,24 +576,28 @@ public sealed partial class Piglet
     }
 
     /// <summary>The common draw path of glDrawArrays/glDrawElements (and their instanced forms).</summary>
-    void Draw(PgContext c, uint mode, IReadOnlyList<uint> indices, uint instances, (PgBuffer Buffer, uint Offset, bool U32)? direct = null)
+    void Draw(PgContext c, uint mode, ReadOnlySpan<uint> indices, uint instances, (PgBuffer Buffer, uint Offset, bool U32)? direct = null)
     {
         if (c.Program is not { Linked: true } p) { if (c.Program != null) Err(c, Gl.INVALID_OPERATION); return; }
-        if (indices.Count == 0 || instances == 0) return;
+        if (indices.Length == 0 || instances == 0) return;
         if (SceneFor(c) is not { } t) return;
         if (!ApplyRasterState(c, t, mode)) return;
-        var lines = Lines(mode, indices);
+        bool asLines = Lines(mode, indices, out ReadOnlySpan<uint> lines);
         DrawIndices ix;
-        if (direct is { } d && lines == null && instances <= 1)
+        if (direct is { } d && !asLines && instances <= 1)
         {
             uint min = uint.MaxValue, max = 0;
             foreach (uint v in indices) { if (v < min) min = v; if (v > max) max = v; }
-            ix = new DrawIndices(d.Buffer.Addr + d.Offset, (uint)indices.Count, d.U32, min, max);
+            ix = new DrawIndices(d.Buffer.Addr + d.Offset, (uint)indices.Length, d.U32, min, max);
         }
-        else ix = WriteIndices(lines ?? indices, instances);
+        else
+        {
+            ix = WriteIndices(asLines ? lines : indices, instances);
+        }
+
         if (!SetupVertexInput(c, p, ix, instances, out uint vp)) return;
         if (!SetupFragmentProgram(c, p, vp, c.ColorMask, c.Blend)) return;
-        var used = new List<PgTexture>();
+        List<PgTexture> used = UsedTextures();
         SetupUniformsAndTextures(c, p, used);
         uint prim = GxmPrimitive(mode), indexType = ix.U32 ? 0x01000000u : 0;
         int r = instances > 1
@@ -478,6 +613,9 @@ public sealed partial class Piglet
 
     // ------------------------------------------------------------------ clear
 
+    static readonly float[] s_clearQuad = [-1, -1, 1, -1, -1, 1, 1, 1];
+    static readonly bool[] s_noChannels = [false, false, false, false];
+
     PgProgram? _clearProgram;
     PgUniform? _clearColorU, _clearDepthU;
     bool _clearProgramFailed;
@@ -491,7 +629,7 @@ public sealed partial class Piglet
     {
         if ((mask & ~(Gl.COLOR_BUFFER_BIT | Gl.DEPTH_BUFFER_BIT | Gl.STENCIL_BUFFER_BIT)) != 0) { Err(c, Gl.INVALID_VALUE); return; }
         if (SceneFor(c) is not { } t) return;
-        bool color = (mask & Gl.COLOR_BUFFER_BIT) != 0 && c.ColorMask.Any(m => m);
+        bool color = (mask & Gl.COLOR_BUFFER_BIT) != 0 && AnyChannel(c.ColorMask);
         bool depth = (mask & Gl.DEPTH_BUFFER_BIT) != 0 && c.DepthMask && t.HasDepth;
         bool stencil = (mask & Gl.STENCIL_BUFFER_BIT) != 0 && t.HasStencil && (c.StencilFront.WriteMask & 0xFF) != 0;
         if (!color && !depth && !stencil) return;
@@ -512,8 +650,10 @@ public sealed partial class Piglet
         SetStencilSide(ctx, st, true);
         G.SetDepthBias(ctx, 0, 0);
         uint quad = Transient(32);
-        float[] pos = [-1, -1, 1, -1, -1, 1, 1, 1];
-        for (int i = 0; i < 8; i++) GuestMemory.Write(quad + (uint)i * 4, pos[i]);
+        for (int i = 0; i < 8; i++)
+        {
+            GuestMemory.Write(quad + (uint)i * 4, s_clearQuad[i]);
+        }
         uint attrs = _scratch, streams = _scratch + 0x100, outp = _scratch + 0x200;
         GuestMemory.Write(attrs, (ushort)0); GuestMemory.Write(attrs + 2, (ushort)0); GuestMemory.Write(attrs + 4, (byte)9);
         GuestMemory.Write(attrs + 5, (byte)2); GuestMemory.Write(attrs + 6, (ushort)p.Attribs[0].RegIndex);
@@ -522,11 +662,11 @@ public sealed partial class Piglet
         uint vp = GuestMemory.R32(outp);
         G.SetVertexProgram(ctx, vp);
         G.SetVertexStream(ctx, 0, quad);
-        bool[] cmask = color ? c.ColorMask : [false, false, false, false];
+        bool[] cmask = color ? c.ColorMask : s_noChannels;
         if (!SetupFragmentProgram(c, p, vp, cmask, false)) return;
         for (int i = 0; i < 4; i++) _clearColorU!.Values[i] = Math.Clamp(c.ClearColor[i], 0, 1);
         _clearDepthU!.Values[0] = Math.Clamp(c.ClearDepth, 0, 1) * 2 - 1;
-        SetupUniformsAndTextures(c, p, []);
+        SetupUniformsAndTextures(c, p, UsedTextures());
         uint idx = Transient(8, 4);
         for (uint i = 0; i < 4; i++) GuestMemory.Write(idx + i * 2, (ushort)i);
         G.Draw(ctx, 0x0C000000u, 0, idx, 4);

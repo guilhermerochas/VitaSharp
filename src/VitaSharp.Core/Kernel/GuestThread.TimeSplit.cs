@@ -63,6 +63,11 @@ public sealed partial class GuestThread
         /// <summary>HLE calls that wait or reschedule in the scheduler.</summary>
         public TimeSplitPart Waits;
 
+        /// <summary>Of <see cref="Waits"/>: the IPC requests to a system service (<see cref="HleCost.ServiceCall"/>: NP,
+        /// libshellsvc, liblocation, screenshot and media export), so a report tells a service's round trips from
+        /// the thread's own waits.</summary>
+        public long ServiceCalls;
+
         /// <summary>Times the thread gave its emulated core away.</summary>
         public long CoreReleases;
 
@@ -73,14 +78,15 @@ public sealed partial class GuestThread
                 Code = Code.Minus(earlier.Code),
                 Calls = Calls.Minus(earlier.Calls),
                 Waits = Waits.Minus(earlier.Waits),
+                ServiceCalls = ServiceCalls - earlier.ServiceCalls,
                 CoreReleases = CoreReleases - earlier.CoreReleases,
             };
         }
 
-        /// <summary>"code n h/g/lag ms, calls ..., waits ..., core releases n".</summary>
+        /// <summary>"code n h/g/lag ms, calls ..., waits ... (service calls n), core releases n".</summary>
         public readonly string Format()
         {
-            return $"code {Code.Format()}, calls {Calls.Format()}, waits {Waits.Format()} (n host/guest/lag ms), core releases {CoreReleases}";
+            return $"code {Code.Format()}, calls {Calls.Format()}, waits {Waits.Format()} (n host/guest/lag ms; service calls {ServiceCalls}), core releases {CoreReleases}";
         }
     }
 
@@ -129,12 +135,94 @@ public sealed partial class GuestThread
         if (function.CostClass is HleCost.SchedulerWait or HleCost.ServiceCall)
         {
             SplitAt(ref _timeSplit.Waits);
+            if (function.CostClass == HleCost.ServiceCall)
+            {
+                _timeSplit.ServiceCalls++;
+            }
+
+            _callsAtLastBlock = _timeSplit.Calls.Count;
         }
         else
         {
             SplitAt(ref _timeSplit.Calls);
+            int releases = WaitReleases;
+            if (releases != _releasesAtLastBlock)
+            {
+                // the call blocked (a contended lock, a host wait): the thread gave its core away to wait. A preemption
+                // or the end of a slice (Scheduler.Yield) does not count: the loop goes on when the core comes back
+                _releasesAtLastBlock = releases;
+                _callsAtLastBlock = _timeSplit.Calls.Count;
+            }
         }
     }
+
+    // ---- busy loop (HangCause): HLE calls since the thread last waited (a preemption does not end the loop) ----
+
+    private long _callsAtLastBlock;
+    private int _releasesAtLastBlock;
+    private HleFunction? _loopLastCall;
+    private uint _loopLastArg0;
+    private uint _loopLastLr;
+    private HleFunction? _loopOtherCall;
+    private uint _loopOtherArg0;
+    private uint _loopOtherLr;
+
+    /// <summary>HLE calls (not waits) the thread made since it last waited (a wait call, or a call that blocked and gave
+    /// its core away to wait): a thread that polls a word under a lock (lock, read, unlock, again) makes millions of them
+    /// while no other thread runs its part. Preemptions and slice ends (<see cref="Scheduler.Yield"/>) do not start the
+    /// count again: a poller preempted every 100,000 calls is still in its busy loop (racy read by the hang
+    /// report).</summary>
+    public long CallsSinceLastBlock => _timeSplit.Calls.Count - _callsAtLastBlock;
+
+    /// <summary>The guest words the thread read most in its current busy loop (<see cref="Cpu.LoopReads"/>), null until
+    /// a sample of this loop ended (set by <see cref="FramesWithoutProgress"/>).</summary>
+    public volatile Cpu.LoopReads.Word[]? LoopReadSample;
+
+    /// <summary>Of the reads in <see cref="LoopReadSample"/>'s sample, the percent that fell in this thread's own stack
+    /// (-1 before a sample ended or when it read nothing).</summary>
+    public volatile int LoopOwnReadPercent = -1;
+
+    /// <summary>The words outside its own stack the loop read most in that sample
+    /// (<see cref="Cpu.LoopReads.Sample.Outside"/>): what another thread should write, when most of the loop is a timed
+    /// wait on the stack.</summary>
+    public volatile Cpu.LoopReads.Word[]? LoopReadOutside;
+
+    /// <summary>At an HLE call's entry: the function, its first argument and the caller's lr, kept for the last call
+    /// and for the last call of another function (a busy loop's two calls, e.g. lock and unlock). Field writes only.</summary>
+    internal void NoteHleCallForLoop(HleFunction function, uint arg0, uint lr)
+    {
+        if (!ReferenceEquals(function, _loopLastCall))
+        {
+            _loopOtherCall = _loopLastCall;
+            _loopOtherArg0 = _loopLastArg0;
+            _loopOtherLr = _loopLastLr;
+        }
+
+        _loopLastCall = function;
+        _loopLastArg0 = arg0;
+        _loopLastLr = lr;
+    }
+
+    /// <summary>"sceA(0x..) lr=0x.. and sceB(0x..) lr=0x..": the busy loop's last calls (racy, for the hang report).</summary>
+    public string DescribeLoopCalls()
+    {
+        HleFunction? last = _loopLastCall;
+        if (last == null)
+        {
+            return "";
+        }
+
+        string text = $"{last.Name}(0x{_loopLastArg0:X8}) lr=0x{_loopLastLr:X8}";
+        if (_loopOtherCall is { } other)
+        {
+            text += $" and {other.Name}(0x{_loopOtherArg0:X8}) lr=0x{_loopOtherLr:X8}";
+        }
+
+        return text;
+    }
+
+    /// <summary>The first argument of the loop's last call (the polled object: a lightweight mutex's work area).</summary>
+    public uint LoopLastArg0 => _loopLastArg0;
 
     /// <summary>The split since this thread's previous GAPTRACE line (for the next one), and starts the next interval.</summary>
     private string TimeSplitSinceLastGapLine()

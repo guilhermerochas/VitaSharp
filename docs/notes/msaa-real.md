@@ -67,6 +67,32 @@ cuts); uc_walk identical to the 00:47 main run (non-downscale MSAA path unchange
 mania_boot metrics match earlier runs; Resistance with tap@f1900:0.28:0.24 reaches the in-game axe/door scene with
 normal colours (rbs_boot as committed no longer reaches gameplay because a save exists).
 
+## Pixel interlock for one-sample scenes (feat/msaainterlock2, 01/12/2026)
+
+On the Vita a fragment that reads the framebuffer colour sees what earlier primitives of the same draw wrote. An input
+attachment read gives no such order between overlapping fragments of one draw unless the device has
+`VK_EXT/ARM_rasterization_order_attachment_access` (Adreno, Mali); desktop NVIDIA and Intel do not, so the one-sample
+fetch pass (`VulkanRenderer.SingleFetch.cs`) draws small draws one primitive per piece with a barrier in between, and
+large draws read a copy taken before the draw (stale colour where primitives overlap).
+
+Where the device has `VK_EXT_fragment_shader_interlock` with `fragmentShaderPixelInterlock` and
+`fragmentStoresAndAtomics` (GTX 1650 and Iris Xe here), the renderer enables it at device creation and such a draw of a
+one-sample scene renders whole, as in Vita3K's high-accuracy path (`vulkan/renderer.cpp`): the shader variant
+(`ShaderHints.FetchInterlock`) declares the surface as an `rgba8` storage image (set 3 binding 6), runs the whole program
+inside `beginInvocationInterlockARB`/`endInvocationInterlockARB` (`pixel_interlock_ordered`: primitive order), loads the
+colour with `imageLoad` and stores the result with `imageStore`; the pipeline has no colour attachment and renders in a
+depth/stencil-only render pass (`VulkanRenderer.Interlock.cs`). RGBA8 render targets get `STORAGE` usage on such
+devices; views in formats without storage support (the sRGB twin) are created with the usage restricted
+(`VkImageViewUsageCreateInfo`).
+
+Covered: one-sample scenes at any internal resolution, R8G8B8A8 surfaces without surface gamma, full colour mask, colour
+in the host image's own channels. Everything else keeps the fetch pass. `VITASHARP_FETCH_INTERLOCK=0` turns the path
+off (A/B). The startup log and the F8 report say `GPU colour read in the draw: interlock (...)` when it is on; the PERF
+work line counts `pixel-interlock draws`.
+
+Not yet: sRGB surfaces (UNORM storage view, conversion in the shader), other surface formats, supersampled scenes, and
+MSAA scenes (sample interlock with a multisampled storage image, `shaderStorageImageMultisample`).
+
 ## Possible follow-ups
 
 - VK_KHR_dynamic_rendering_local_read would allow the same input-attachment fetch in 1x scenes (their copies are still

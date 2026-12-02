@@ -1121,8 +1121,39 @@ public sealed partial class Touch : HleModule
             int buffers = (int)Math.Min(count, Math.Min(_rings[port].Written, SampleRing.Size));
             WriteSamples(port, data, buffers);
             TouchDiagnostics.Peeked(port, buffers);
+            LogDelivered(port, "peek", count, buffers);
             return buffers;
         }
+    }
+
+    /// <summary>The newest sample a read handed over, into the touch log when it changed (<see
+    /// cref="TouchDiagnostics.DeliveryChanged"/>). Under the panel's lock.</summary>
+    void LogDelivered(int port, string call, uint asked, int returned)
+    {
+        SampleRing ring = _rings[port];
+        int slot = (int)((ring.Written - 1) % SampleRing.Size);
+        int reports = ring.Counts[slot];
+        ulong signature = TouchDiagnostics.Mix(TouchDiagnostics.HashSeed, (uint)reports);
+        for (int r = 0; r < reports; r++)
+        {
+            int at = slot * MaxReports + r;
+            signature = TouchDiagnostics.Mix(TouchDiagnostics.Mix(TouchDiagnostics.Mix(signature, ring.Ids[at]), ring.X[at]), ring.Y[at]);
+        }
+
+        if (!TouchDiagnostics.DeliveryChanged(port, signature))
+        {
+            return;
+        }
+
+        var text = new System.Text.StringBuilder();
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"[touch] {(port == 0 ? "front" : "back")} {call}(count={asked}) -> {returned}: vblank {VBlank.Count} t={ring.TimeStamps[slot]} reportNum={reports}");
+        for (int r = 0; r < reports; r++)
+        {
+            int at = slot * MaxReports + r;
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $" [id {ring.Ids[at]} x {ring.X[at]} y {ring.Y[at]} force {(_force[port] ? 128 : 0)}]");
+        }
+
+        Log.Info(text.ToString());
     }
 
     // front panel covers 1920x1088; the rear panel's active area is y 108..889 (see sceTouchGetPanelInfo)
@@ -1191,6 +1222,7 @@ public sealed partial class Touch : HleModule
             WriteSamples(port, data, buffers);
             ring.ReadUpTo = ring.Written;
             TouchDiagnostics.Peeked(port, buffers);
+            LogDelivered(port, "read", count, buffers);
             return buffers;
         }
     }

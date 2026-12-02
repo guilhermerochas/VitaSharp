@@ -18,6 +18,73 @@ Branch `feat/native-jit` (from main ff80a08). Not merged, not pushed.
 | Media instructions, VLD2-4/VST2-4, VSHL.reg.64, VMULL, VCLS, VQMOVN inline on both backends; cheaper compilation (branch perf/jit-complete) | done, see "perf/jit-complete" below |
 | ARM64 code quality: pinned block counters, compare + branch fusion, STP/LDP state flushes, SIMD register cache, lazy FPCR (branch perf/arm64-jit) | done in the sandbox, falta medir no aparelho; see "perf/arm64-jit" below |
 
+## Profiling generated code: unwind data and perf map (perf/unwind1, 2026-11-30)
+
+A CPU profiler that samples inside the code arena has to walk from the generated block up to the managed code that
+entered it; without unwind data the walk stops (or reads garbage) at the block and the samples show up with no caller.
+
+**How it works.** Every generated block runs inside the frame the entry trampoline builds (8 pushes + `sub rsp, 552`)
+and never moves rsp itself (callouts are `call`s into managed code, which unwinds its own frame). So one function
+entry from the trampoline to the end of the arena, carrying the trampoline's prologue, describes every instruction
+there, now and for every block placed later: nothing is done per block (the model of Dynarmic's
+`exception_handler_windows.cpp`; Ryujinx's `JitUnwindWindows.cs` builds UNWIND_INFO per function from a callback
+because its functions have their own frames, which ours do not).
+
+- **Windows x64 (on by default):** `X64Unwind` writes the UNWIND_INFO (version 1, `UWOP_ALLOC_LARGE` + 8
+  `UWOP_PUSH_NONVOL`, `SizeOfProlog` = the trampoline's prologue) into the arena and `ExecutableMemory.RegisterX64Unwind`
+  registers one RUNTIME_FUNCTION [trampoline, arena end) with `RtlAddGrowableFunctionTable`, the call CoreCLR uses for
+  its own JIT code (a growable table is read in place by the kernel's stack walker, so ETW stacks work; a
+  `RtlInstallFunctionTableCallback` table needs a user-mode callback that ETW cannot call). The fault filter placed
+  before the trampoline stays outside the range (a leaf). `VITASHARP_NATIVE_UNWIND=0` turns it off (A/B).
+  Covered: ETW/PerfView/WPR/Visual Studio CPU stacks, debuggers, WER dumps, exception dispatch, the crash log's
+  call chain (`RtlVirtualUnwind`). `RtlCaptureStackBackTrace` is not: it stops at the first frame of the runtime's JIT
+  code, arena or not.
+- **Linux, macOS (opt-in):** `VITASHARP_PERF_MAP=1` writes `/tmp/perf-<pid>.map` (perf's `jit-interface.txt` format,
+  one `address size vita_<guest pc>_arm|thumb` line per block and `vita_trampoline`), so perf names the samples in
+  the arena instead of `[unknown]`. The .NET runtime writes the same file with `DOTNET_PerfMapEnabled` (truncating it
+  at start-up, never appending): our lines then go to `/tmp/perf-<pid>-vitasharp.map`; append it to the runtime's
+  before `perf report` (perf reads the map when it reports). The map names frames but does not unwind them: rbp is a
+  guest register in generated code, so `--call-graph fp` loses the frames above a block, and `--call-graph dwarf` needs
+  CFI for the arena (a jitdump with `JIT_CODE_UNWINDING_INFO` records for `perf inject --jit`, or `__register_frame`
+  for gdb/libgcc: not done). macOS has no perf map consumer (Instruments does not read it; samples in the arena show
+  as addresses), and the arena is MAP_JIT memory with no unwind registration API besides `__register_frame` for libgcc
+  (Xcode's tools use frame pointers).
+- **Android/ARM64:** unchanged (`VITASHARP_NATIVE_MAP` + simpleperf, above). Windows on ARM64 would need its own
+  `.pdata`/`.xdata` (ARM64 unwind codes for the ARM64 trampoline): not done.
+
+**Cost.** One registration per arena at start-up; placing a block does nothing more (0 bytes allocated over 1,000
+placements, `X64UnwindTests.EveryBlockPlacedAfterTheRegistrationIsCoveredWithoutWorkOrAllocation`). The perf map writes
+one formatted line per block into a reused buffer (0 bytes per line), only when enabled.
+
+**Test.** `X64UnwindTests.AStackWalkInsideGeneratedCodeReachesTheTrampolinesCaller`: a generated block calls back into
+C#, which walks the stack from its own registers (`RtlCaptureContext`, then `RtlLookupFunctionEntry`/`RtlVirtualUnwind`
+through `NativeCrashLog.WalkCallChain`); the walk passes the block (return address in the arena) and continues with
+exactly the frames the caller had before entering the trampoline. Without the registration the arena frame is read
+as a leaf and the walk goes astray (the test fails).
+
+**Making a profile (Windows).** PerfView (`PerfView collect -ThreadTime` or the GUI's CPU Stacks, admin for kernel
+ETW) or WPR (`wpr -start CPU`, `wpr -stop out.etl`, open in WPA). Samples in generated code show as `?!?` frames in an
+unnamed module, now with the managed caller (`NativeRuntime.Run` ... `CpuCore` ...) above them. To name the blocks,
+also run with `VITASHARP_NATIVE_MAP=<file>` and match the addresses. `dotnet-trace` samples only managed frames (its
+CPU stacks skip native code) and is unchanged.
+
+**Making a profile (Linux).** `VITASHARP_PERF_MAP=1 DOTNET_PerfMapEnabled=1 perf record -g -p <pid> -- sleep 20`, then
+`cat /tmp/perf-<pid>-vitasharp.map >> /tmp/perf-<pid>.map` and `perf report`. Without `DOTNET_PerfMapEnabled` the
+managed frames are unnamed and the arena map is `/tmp/perf-<pid>.map` itself. The maps are flushed once a second and
+at process exit (`NativeCodeMap.FlushAll`), so a short run keeps its last blocks.
+
+**Crash records (F8).** The Windows crash log (`Util/NativeCrashLog.cs`, a vectored handler that names the arena
+offset and guest block of a fault) also writes `FATAL native exception call chain (innermost first): ...`, walked
+from the crashing thread's CONTEXT with `RtlLookupFunctionEntry`/`RtlVirtualUnwind` on a copy (the walk a debugger
+does; at most 48 frames, a frame without unwind data is a leaf). Each frame is `module+0x..`, the generated code and
+guest block in the arena, or the address (managed code). Through the arena it reaches the trampoline's managed caller
+(`NativeRuntime`/`CpuCore`), which the line could not show before the table. It is written last, after the recent log
+lines, because it reads the crashing thread's stack. Tests: the walk above,
+`X64UnwindTests.TheCrashLogCallChainLineNamesEveryFrame` and, end to end in a crashing process,
+`NativeCrashLogTests.AnAccessViolationInGeneratedCodeNamesTheGuestBlockAndTheGuestPc` (the line starts at the faulting
+instruction of the block). WER dumps and a debugger attached to a
+crashed process also show the full stack through the arena.
+
 ## Data aborts (feat/exc2, 2026-11-21)
 
 Guest accesses to pages no block maps raise a data abort (Cpu/DataAborts.cs) once a kernel module registered a data
@@ -69,7 +136,8 @@ The interpreter, the IL backend, callouts, the ARM64 backend and the other hosts
 ### Host faults on Linux and Android (ARM64, x86-64)
 
 The same design on Linux/Android ARM64 and Linux x86-64 hosts with 4 KB pages: on by default on ARM64 since 27/11
-(`VITASHARP_DATA_ABORT_FAULTS=0` keeps the guards), opt-in with `=1` on Linux x86-64 until a Linux host confirms it;
+and on Linux x86-64 since 01/12 (the data abort matrix, the excpmgr and exception ledger tests pass through the
+SIGSEGV handler on a Linux x86-64 host; `VITASHARP_DATA_ABORT_FAULTS=0` keeps the guards);
 16 KB host pages (Apple silicon, some Android kernels) and macOS keep the guards. Why the default changed (perf/dsperf1):
 Dead Space's mixer thread (an Android port, kubridge registers a handler at boot) spends 66-91% of its CPU in generated
 code at 7.0-9.0 ns per guest cycle with the guards (six phone runs, ColdGuards included) and 5.1 ns with host faults

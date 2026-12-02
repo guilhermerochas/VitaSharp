@@ -79,6 +79,12 @@ public sealed class ProgramAccess
 
     public bool IsPsmProgram => AuthorityId == PsmRuntimeAuthorityId || AuthorityId is >= PsmProgramsFirst and <= PsmProgramsLast;
 
+    /// <summary>ksceSblACMgrIsPSMRuntime: the PSM runtime (0x2800C0101CD2000B) or 0x210000101CD2000A.</summary>
+    public bool IsPsmRuntime => IsPsmRuntimeAuthority(AuthorityId);
+
+    /// <summary>Whether <paramref name="authorityId"/> is one <see cref="IsPsmRuntime"/> accepts.</summary>
+    public static bool IsPsmRuntimeAuthority(ulong authorityId) => authorityId is PsmRuntimeAuthorityId or 0x210000101CD2000AUL;
+
     /// <summary>The emulated console is a retail unit.</summary>
     public bool IsDevelopmentMode => false;
 

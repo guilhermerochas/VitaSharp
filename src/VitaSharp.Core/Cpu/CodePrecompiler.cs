@@ -459,7 +459,7 @@ public sealed class CodePrecompiler
             }
             catch (Exception e)
             {
-                Util.Log.WarnOnce("precompile-frontier-" + e.GetType().Name, $"[JIT] precompile frontier {executed.Block.Start:X8}: {e.GetType().Name} {e.Message}");
+                Util.Log.WarnOnce($"precompile-frontier-{e.GetType().Name}", $"[JIT] precompile frontier {executed.Block.Start:X8}: {e.GetType().Name} {e.Message}");
             }
             finally
             {
@@ -484,7 +484,7 @@ public sealed class CodePrecompiler
         }
         catch (Exception e)
         {
-            Util.Log.WarnOnce("precompile-" + e.GetType().Name, $"[JIT] precompile {target.Pc:X8}: {e.GetType().Name} {e.Message}");
+            Util.Log.WarnOnce($"precompile-{e.GetType().Name}", $"[JIT] precompile {target.Pc:X8}: {e.GetType().Name} {e.Message}");
         }
         finally
         {

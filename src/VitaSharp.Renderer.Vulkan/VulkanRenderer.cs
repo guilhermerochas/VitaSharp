@@ -838,6 +838,9 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         public bool SampledGamma;
         public ImageView SrgbView;    // attachment view for scenes with surface gamma
         public ImageView RawView;     // integer attachment view for raw-bit fragment outputs (see RawAttachmentView)
+        /// <summary>The image has STORAGE usage (RGBA8 surfaces with pixel interlock, VulkanRenderer.Interlock.cs):
+        /// views in formats without storage support are created with the usage restricted (<see cref="RtViewUsage"/>).</summary>
+        public bool Storage;
         public ImageMemoryPool.Allocation Mem;
         /// <summary>The formats the image can be viewed with (VITASHARP_RT_FORMAT_LIST); null = any of its size class.</summary>
         public Format[]? ViewFormats;
@@ -1035,11 +1038,15 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         return list.ToArray();
     }
 
-    private ImageView CreateView(Image image, Format format, ImageAspectFlags aspect, uint mips, uint layers, bool cube, ComponentMapping swizzle)
+    /// <param name="usage">nonzero: the view's usage (VkImageViewUsageCreateInfo), a subset of the image's</param>
+    private ImageView CreateView(Image image, Format format, ImageAspectFlags aspect, uint mips, uint layers, bool cube, ComponentMapping swizzle,
+        ImageUsageFlags usage = 0)
     {
+        var viewUsage = new ImageViewUsageCreateInfo { SType = StructureType.ImageViewUsageCreateInfo, Usage = usage };
         var vci = new ImageViewCreateInfo
         {
             SType = StructureType.ImageViewCreateInfo,
+            PNext = usage != 0 ? &viewUsage : null,
             Image = image,
             ViewType = cube ? ImageViewType.TypeCube : ImageViewType.Type2D,
             Format = format,
@@ -1122,11 +1129,13 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         float scale = TargetScale(colorSurfaceInfo.Width, colorSurfaceInfo.Height, format); // internal resolution (VulkanRenderer.ResScale.cs)
         // input attachment: programmable-blending draws of one-sample scenes read it in a render pass (VulkanRenderer.SingleFetch.cs)
         Format[]? views = RenderTargetViewFormats(format);
+        // storage: programmable-blending draws read and write it in a pixel-interlock critical section (VulkanRenderer.Interlock.cs)
+        bool storage = InterlockSurfaceFormat(format);
         (Image img, ImageView view, ImageMemoryPool.Allocation mem) = CreateImage(MemCat.RenderTarget, ScaleDim(colorSurfaceInfo.Width, scale), ScaleDim(colorSurfaceInfo.Height, scale), format,
-            ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.InputAttachmentBit,
+            RtUsage | (storage ? ImageUsageFlags.StorageBit : 0),
             ImageAspectFlags.ColorBit, mutable: views is not { Length: 1 }, viewFormats: views is { Length: > 1 } ? views : null,
             renderToSingleSampled: _core.MultisampledRenderToSingleSampled);
-        rt = new RenderTarget { ViewFormats = views, Address = colorSurfaceInfo.Data, Width = colorSurfaceInfo.Width, Height = colorSurfaceInfo.Height, ColorFormat = colorSurfaceInfo.ColorFormat, Stride = colorSurfaceInfo.StrideInPixels, Format = format, Image = img, View = view, Mem = mem, LastTouchedFrame = FrameCount, Scale = scale };
+        rt = new RenderTarget { ViewFormats = views, Address = colorSurfaceInfo.Data, Width = colorSurfaceInfo.Width, Height = colorSurfaceInfo.Height, ColorFormat = colorSurfaceInfo.ColorFormat, Stride = colorSurfaceInfo.StrideInPixels, Format = format, Image = img, View = view, Mem = mem, LastTouchedFrame = FrameCount, Scale = scale, Storage = storage };
         // start from the guest memory content (games often fill the surface with the CPU first)
         UploadSurfaceFromGuest(rt);
         // the replaced surfaces are released after the copy of their pixels is recorded: released first, an upload that
@@ -1425,7 +1434,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
         if (_rtGamma && _renderTarget!.SrgbView.Handle == 0)
         {
-            _renderTarget.SrgbView = CreateView(_renderTarget.Image, srgb, ImageAspectFlags.ColorBit, 1, 1, false, default);
+            _renderTarget.SrgbView = CreateView(_renderTarget.Image, srgb, ImageAspectFlags.ColorBit, 1, 1, false, default, RtViewUsage(_renderTarget, srgb));
         }
 
         if (beginSceneCommand.Color is { } cs)
@@ -1476,7 +1485,21 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         DepthSurfaceInfo? sceneDepth = beginSceneCommand.Depth;
         _depthClearValue = new ClearDepthStencilValue(Math.Clamp(sceneDepth?.BackgroundDepth ?? 1f, 0f, 1f), sceneDepth?.BackgroundStencil ?? 0);
         bool seedClearedInPass = false;
-        if (sceneDepth is { ForceLoad: true } loaded && (s_seedDepth || loaded.LoadsFromOtherSurface))
+        uint rowsInSamples = beginSceneCommand.Multisample != 0 ? beginSceneCommand.Height * 2 : beginSceneCommand.Height;
+        if (sceneDepth != null)
+        {
+            NoteDepthSurface(sceneDepth, rowsInSamples);
+        }
+        // memory a transfer wrote after the last store is what the load reads (VulkanRenderer.DepthMemory.cs)
+        bool loadedFromMemory = sceneDepth is { ForceLoad: true } fromMemory && DepthMemoryNewer(fromMemory.LoadDepthData)
+            && LoadDepthFromGuestMemory(_depth, fromMemory, beginSceneCommand.Multisample == 2 ? beginSceneCommand.Width * 2 : beginSceneCommand.Width, rowsInSamples);
+        if (sceneDepth is { ForceStore: true } stored)
+        {
+            // the scene's store overwrites what the transfer left there
+            _depthMemoryWritten.Remove(stored.DepthData);
+        }
+
+        if (!loadedFromMemory && sceneDepth is { ForceLoad: true } loaded && (s_seedDepth || loaded.LoadsFromOtherSurface))
         {
             seedClearedInPass = SeedLoadedDepth(_depth, loaded.LoadDepthData, loaded.LoadStencilData, texelsPerSampleX, texelsPerSampleY);
         }
@@ -1570,7 +1593,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
     /// <summary>"depth seeds: ..." for the PERF gpu line.</summary>
     private string DepthSeedReport() =>
-        $"depth seeds {_statSeedInPass} cleared in the pass, {_statSeedTransferClears} cleared by a transfer, {_statSeedCopied} copied, {_statSeedPacked} packed, {_statSeedResampled} resampled";
+        $"depth seeds {_statSeedInPass} cleared in the pass, {_statSeedTransferClears} cleared by a transfer, {_statSeedCopied} copied, {_statSeedPacked} packed, {_statSeedResampled} resampled; {DepthMemoryReport()}";
 
     /// <summary>
     /// Image texels per sample of the guest's depth surface for a one-sample depth image of a scene. The depth surface
@@ -1822,7 +1845,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
         if (rt.RawView.Handle == 0)
         {
-            rt.RawView = CreateView(rt.Image, format, ImageAspectFlags.ColorBit, 1, 1, false, default);
+            rt.RawView = CreateView(rt.Image, format, ImageAspectFlags.ColorBit, 1, 1, false, default, RtViewUsage(rt, format));
         }
 
         return rt.RawView;
@@ -2694,6 +2717,10 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
         var sb = new System.Text.StringBuilder();
         sb.Append($"rt 0x{rt.Address:X8} {rt.Width}x{rt.Height} fmt 0x{rt.ColorFormat:X8} {rt.Format} scene {rt.LastScene}:");
+        if (GxmColorSurface.StoredComponent(rt.ColorFormat) is var stored && stored != GxmColorSurface.Red)
+        {
+            sb.Append($" (stores the fragment {(stored == GxmColorSurface.Alpha ? "alpha" : "green")} in r)");
+        }
         for (int c = 0; c < 4; c++)
         {
             sb.Append($" {"rgba"[c]}[{min[c]:G4}..{max[c]:G4} mean {sum[c] / n:G4}]");
@@ -2845,6 +2872,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         DestroyUniformHeap();
         DestroyRangeCache();
         DestroyPersistentSets();
+        DestroySinglePasses();
         DestroyTexSetPool();
         DestroyMsaa();
         DestroyTileWord1();

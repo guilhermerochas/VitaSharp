@@ -149,14 +149,17 @@ public sealed unsafe partial class Audiodec : HleModule
                 GuestMemory.W32(info + 16, 0); // lostCount
                 esMax = CelpMaxEsSize;
                 pcmMax = (uint)(frame.Samples * 2);
-                Log.WarnOnce("audiodec-celp", "sceAudiodec: no CELP decoder yet: CELP frames decode to silence of their length");
+                Media.CodecUsage.Record("CELP decoder (SceAudiodec)", false, "no CELP synthesis: frames decode to silence of their length");
                 break;
             }
             default:
                 return ERR_INVALID_TYPE;
         }
-        if (d.Codec == null && d.At9 == null && d.Type != TYPE_CELP)
-            Log.WarnOnce("audiodec-noffmpeg" + d.Type, $"sceAudiodec: no {CodecName(d.Type)} decoder (FFmpeg is unavailable): frames decode to silence");
+        if (d.Type != TYPE_CELP)
+        {
+            bool available = d.Codec != null || d.At9 != null;
+            Media.CodecUsage.Record($"{CodecName(d.Type)} decoder (SceAudiodec)", available, available ? "" : "FFmpeg is unavailable: frames decode to silence");
+        }
         d.Pcm = new short[pcmMax / 2 + 4096];
         lock (_decoders)
         {

@@ -22,6 +22,11 @@ public static class CaptureContext
     /// moved), lines of context.txt (<see cref="CpuPlacementReport"/>); null: the front-end does not place threads.</summary>
     public static Func<IReadOnlyList<string>>? HostCpuPlacement { get; set; }
 
+    /// <summary>What the Vita's rear camera shows when it is not a webcam or a picture (the "Ambiente AR virtual" of
+    /// "Ativar cartas VR": background, cards on the table, the virtual Vita's pose), a line of context.txt; null: the
+    /// camera keeps its own setting.</summary>
+    public static Func<string>? RearCameraInfo { get; set; }
+
     /// <summary>One line: where the player is now.</summary>
     public static string Where(Emulator emu)
     {
@@ -87,6 +92,13 @@ public static class CaptureContext
 
     internal static string Name(Emulator emulator) => emulator.Title.Length > 0 ? $"{emulator.TitleId} '{emulator.Title}'" : emulator.TitleId.Length > 0 ? emulator.TitleId : $"process 0x{emulator.Pid:X}";
 
+    /// <summary>Prefix of context.txt's console model line.</summary>
+    internal const string ModelPrefix = "model: ";
+
+    /// <summary>context.txt's console model line: the model the unit is (handheld or PS TV, the option "Modelo") and
+    /// what changes on it (identity codes, controller ports, HDMI).</summary>
+    internal static string ModelLine(Emulator emu) => ModelPrefix + Hle.ConsoleIdentity.DescribeModel(emu.Options.Model);
+
     /// <summary>Prefix of context.txt's save state setup line.</summary>
     public const string StateSetupPrefix = "state setup: ";
 
@@ -116,8 +128,14 @@ public static class CaptureContext
         var sb = new StringBuilder();
         sb.AppendLine($"[{when}]");
         sb.AppendLine($"where: {Where(emu)}");
+        // the emulated console model and what differs on it (Hle/ConsoleIdentity.cs)
+        sb.AppendLine(ModelLine(emu));
         // waiting for the player, loading or busy (Input/InputWaitMonitor.cs): report.txt's "Screen state"
         sb.AppendLine($"screen: {Input.InputWaitMonitor.Describe()}");
+        if (RearCameraInfo is { } rearCamera)
+        {
+            sb.AppendLine("rear camera: " + rearCamera());
+        }
         // who holds whom (Kernel/HangCause.cs): report.txt's "Hang cause"
         foreach (string l in HangLines(emu))
         {
@@ -138,8 +156,15 @@ public static class CaptureContext
         sb.AppendLine(Storage.DataFolder.CaptureLine());
         // where the shader and code caches are (Android keeps them in the app's internal storage)
         sb.AppendLine(Storage.DataFolder.CacheLine());
+        // the block devices exposed (Host/SdstorDevices.cs): an image per device, its size and partitions, never its path
+        foreach (string l in Host.SdstorDevices.CaptureLines(emu.Host))
+        {
+            sb.AppendLine(l);
+        }
         // the Vita's time zone and summer time against the host's (a clock an hour off is read from here)
         sb.AppendLine(Firmware.SystemTimeZone.ClockLine(Hle.Modules.AppUtil.SystemRegistry(emu)));
+        // the home screen's applied theme and its folder, with its theme.xml and licence (guest paths only)
+        sb.AppendLine(Firmware.SystemTheme.CaptureLine(Hle.Modules.AppUtil.SystemRegistry(emu), emu.Options.FsRoot));
         // what the capture's save states were saved with (another computer loads them: rerun, --load-state)
         sb.AppendLine(StateSetupLine(emu));
         // the internal resolution (report.txt's "Where"): a picture problem may exist only at one scale
@@ -161,6 +186,15 @@ public static class CaptureContext
         {
             sb.AppendLine(l);
         }
+
+        // the motion sensors and the magnetometer (Hle/Modules/Motion.cs): live or at rest, field stability, driver readers
+        sb.AppendLine(Hle.Modules.Sensors.ContextLine(emu));
+
+        // the ad hoc medium and the game's ad hoc sockets (Hle/Modules/NetAdhoc.Lan.cs): instances heard, port, frames
+        sb.AppendLine(Hle.Modules.NetAdhoc.ContextLine(emu));
+
+        // the syscon chip model (Kernel/SysconChip.cs): its state and the commands answered by the model and by the default
+        sb.AppendLine(vitaSystem.Syscon.CaptureLine());
 
         // the CPU phase profile of every guest thread (report.txt's "CPU phases" compares the start and the stop)
         foreach (Kernel.GuestThread t in emu.Kernel.Threads.ToArray())
@@ -193,8 +227,27 @@ public static class CaptureContext
         // guards or host faults for data aborts: the guards cost generated code time on every thread
         sb.AppendLine(Cpu.Native.HostFaultAborts.ModeLine(emu.Vita.DataAbortHandlerRegistered));
 
+        // CPU exceptions delivered to guest exception handlers (SceExcpmgr chain): kind, pc, handler, outcome
+        foreach (string l in emu.Vita.CpuExceptions.Lines())
+        {
+            sb.AppendLine(l);
+        }
+
         // the plugin hooks and their counters (report.txt's "Plugin hooks" compares the start and the stop)
         foreach (string l in Hle.Modules.PluginFramework.HookContextLines(emu))
+        {
+            sb.AppendLine(l);
+        }
+
+        // the codecs the guest asked for, supported or missing (Media/CodecUsage.cs): report.txt's "Codecs"
+        foreach (string l in Media.CodecUsage.ContextLines())
+        {
+            sb.AppendLine(l);
+        }
+
+        // GXM transfers into a scene's colour/depth/stencil memory (Gpu/SurfaceTransfers.cs): report.txt's "Transfers
+        // into surfaces", also when the capture has no GPU dump
+        foreach (string l in Gpu.SurfaceTransfers.ContextLines())
         {
             sb.AppendLine(l);
         }

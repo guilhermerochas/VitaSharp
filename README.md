@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=7b7c98a9a2d46a5b3e10701c0ed433093a2dbbfb494df402e2875cb60b3271a3 -->
+<!-- pair: README.pt-BR.md sha256=bdee40cb8786b6d4f0edf0f15b1f4d44130efce2040362a9dee06b4a678d8368 -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -171,7 +171,7 @@ their probe is in the block's code; a module's percentage is over the items of t
 | --- | --- | --- | --- | --- |
 | System | Windows 10 or 11, x64 | x64 distribution (tested: Debian 12) | Apple silicon (arm64) | Android 8.0 or newer, arm64 |
 | GPU | Vulkan 1.3 driver (recent NVIDIA, AMD or Intel) | Vulkan 1.3 driver (Mesa or the vendor's) and the Vulkan loader | MoltenVK 1.3 or newer | Vulkan 1.1 or newer |
-| Extra software | none | `libvulkan1` (`sudo apt install libvulkan1 mesa-vulkan-drivers`) | `brew install molten-vk vulkan-loader ffmpeg` (or the LunarG Vulkan SDK + `brew install ffmpeg`) | none |
+| Extra software | none | `libvulkan1` (`sudo apt install libvulkan1 mesa-vulkan-drivers`) | `brew install molten-vk vulkan-loader ffmpeg@8` (or the LunarG Vulkan SDK + `brew install ffmpeg@8`) | none |
 | CPU | several cores | several cores | several cores | several cores |
 
 The firmware is optional for most games ([below](#firmware-and-system-fonts)). Building from source has its own
@@ -198,7 +198,7 @@ Every package is on the **Releases** page: numbered versions, and automatic `bui
 
 ### macOS
 
-1. Install Vulkan and FFmpeg: `brew install molten-vk vulkan-loader ffmpeg`.
+1. Install Vulkan and FFmpeg: `brew install molten-vk vulkan-loader ffmpeg@8`. FFmpeg must be the 8.x series (libavcodec.62), what FFmpeg.AutoGen 8.1 binds; on CI a missing FFmpeg fails the decoder tests instead of skipping them.
 2. Download `VitaSharp-<version>-osx-arm64.dmg` (or the `.app.zip`) and drag VitaSharp to Applications.
 3. The app is not signed: the first time, right-click it and choose **Open**.
 
@@ -288,6 +288,7 @@ bottom button is always Cross) and the gyroscope. Everything can be remapped in 
 | `F6` | Save state picker over the paused game: the quick slot and slots 1-9 with their picture, date, play time and version; save (overwriting asks, showing the old and the current picture), load (with the picture large), delete (`Del` / Triangle) |
 | `F8` | Starts / stops **Record everything** (see [Report a bug](#report-a-bug)) |
 | `Shift+F8` | While recording: marks the problem (a mark and a save state of that moment go into the recording) |
+| `Tab` | Opens / closes the **Ambiente AR virtual** panel over the game: turns **Enable VR cards** on or off for this game at once, and moves the cards ([VR cards](docs/ar-cards.md)) |
 | `F11` | Full screen |
 | `P` | Pauses / resumes the emulation |
 
@@ -306,9 +307,11 @@ the same options with the same names.
 | Model | Settings > Emulation | PS Vita handheld (default) or PlayStation TV |
 | Bluetooth keyboard and mouse | Settings > Emulation | Gives the PC keyboard and mouse to games and apps that read them (browser, chat) |
 | Ad hoc over the local network | Settings > Emulation | Local multiplayer with other VitaSharp instances on the same network |
+| Enable VR cards | Settings > Emulation; the game's page | Off by default (nothing changes). On, the back camera shows a virtual table with your AR cards, seen from a virtual Vita you move, and the motion sensors follow it; put the cards 1 to 6 as `1.png` ... `6.png` in the `ar-cards` folder of the [data folder](#where-your-data-lives); `B` or `5` re-centre ([VR cards](docs/ar-cards.md)) |
 | Microphone, Location | Settings > Audio | What the Vita's microphone hears; a fixed position for apps that ask where the Vita is |
 | Pre-recording | Settings > Advanced | Keeps the last seconds, so **Record everything** includes what happened before `F8` |
 | Enable Kernel Plugins | Settings > Advanced | Off by default (pure firmware); on, loads the plugins of your `config.txt` |
+| PSP kernel | Settings > Advanced | Automatic (default): your console's PSP kernel from your own `keys/pcbc.bin` when there, else VitaSharp's own; or only one of them ([PSP notes](docs/notes/psp-compat.md)) |
 
 Every option, with its command-line switch and the details: [user guide](docs/user-guide.md).
 
@@ -344,7 +347,7 @@ problem can analyse it, re-run it and check a fix without the game or your plugi
 | Android | `/sdcard/.vitasharp` (with "All files access"; otherwise `Android/data/io.github.vitasharp/files`) |
 
 Inside it: `fs/` is the Vita's storage (games in `fs/ux0/app`, saves in `fs/ux0/user/00/savedata`, firmware in
-`fs/os0`, `fs/vs0`...), plus `logs/`, `savestates/`, `captures/` (Record everything) and `shadercache/`. `--data=<folder>` or the `VITASHARP_DATA` variable use another folder. Updating VitaSharp never
+`fs/os0`, `fs/vs0`...), plus `logs/`, `savestates/`, `captures/` (Record everything), `shadercache/` and `ar-cards/` (your VR cards, `1.png` ... `6.png`). `--data=<folder>` or the `VITASHARP_DATA` variable use another folder. Updating VitaSharp never
 changes this folder. Before uninstalling the Android app without "All files access", copy `fs/ux0/user/00/savedata`
 out.
 
@@ -387,6 +390,11 @@ dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # quick 
 Before a push run `build/prepush-check.ps1` (Windows) / `build/prepush-check.sh` (Linux, macOS, Git Bash): on exactly
 what is committed it runs script parity, the scripts' `--help`, ShellCheck, the code style, a 0-warning build and the
 `Category!=Slow` suite; push only after "prepush-check: ok".
+
+The code is split into projects in `src/`: the emulator core (`VitaSharp.Core`), the shader translator
+(`VitaSharp.Gxm.Shader`, Vita shaders to SPIR-V, builds on its own), the Vulkan renderer, the Desktop app and the
+Android app (`VitaSharp.Mobile.Core` + `VitaSharp.Android`); the list is in
+[development.md](docs/development.md#build-and-test).
 
 Everything else for contributors is in [`docs/development.md`](docs/development.md): the command line, packages, the
 test requirements per system, the code style, the developer options and the release process. Also:

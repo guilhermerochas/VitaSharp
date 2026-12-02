@@ -16,7 +16,7 @@ public sealed partial class NearUtil : HleModule
 
     static int Unavailable(string name)
     {
-        Log.WarnOnce("near-" + name, $"{name}: Near service unavailable");
+        Log.WarnOnce($"near-{name}", $"{name}: Near service unavailable");
         return ERR_NOT_SUPPORTED;
     }
 

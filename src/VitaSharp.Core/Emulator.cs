@@ -72,6 +72,9 @@ public sealed class EmulatorOptions
     /// ur0:kernel_plugins (&lt;FsRoot&gt;/ur0/kernel_plugins), where the folder of earlier versions
     /// (&lt;DataRoot&gt;/kernel_plugins, next to <see cref="FsRoot"/>) moves once.</summary>
     public string? KernelPluginsDir { get; init; }
+    /// <summary>The emulator option "PSP kernel" (the Vita has no such setting): where the PSP compat core's kernel
+    /// comes from (Compat/Psp/PspKernelSource.cs). Null: VITASHARP_PSP_KERNEL, else auto.</summary>
+    public Compat.Psp.PspKernelSetting? PspKernel { get; init; }
     /// <summary>An existing guest address space to run in (there is one per process: unit tests that boot an
     /// emulator share the test fixture's). Null: the emulator creates it.</summary>
     public GuestMemory? Memory { get; init; }
@@ -213,6 +216,8 @@ public sealed partial class Emulator : IDisposable
         AppId = Vita.RegisterApp(this);
         Vfs = new Vfs(options.FsRoot);
         InitProcess();
+        // the syscon chip's RTC counter runs on the system's guest time (Kernel/SysconChip.cs)
+        Vita.Syscon.GuestClockUs = () => Kernel.ProcessTimeUs;
         EmulationPause.Changed += OnPauseChanged;
         if (SessionLifetime.EndedCount > 0)
         {
@@ -698,6 +703,9 @@ public sealed partial class Emulator : IDisposable
 
     /// <summary>The process is one a kernel caller made with ksceKernelCreateProcess, without an SceAppMgr entry.</summary>
     private bool _withoutAppMgrEntry;
+
+    /// <summary>The process has no SceAppMgr entry (<see cref="_withoutAppMgrEntry"/>): saved in its state boot image.</summary>
+    internal bool WithoutAppMgrEntry => _withoutAppMgrEntry;
 
     /// <summary>
     /// The module manager's error for an executable or module that could not be loaded: a missing file
@@ -1334,11 +1342,14 @@ public sealed partial class Emulator : IDisposable
         BootKernelPlugins();
         // a PSM title is started as the system starts it: its runtime with the title's folder as the launch parameter
         _launchParam = null;
+        _psmLaunchTitleId = null;
         if (Package.InstalledContent.IsPsmTitleFolder(Options.FsRoot, appPath))
         {
             (string ProgramDir, string Self, string Param) psm = Package.InstalledContent.PsmLaunch(Options.FsRoot, appPath)
                 ?? throw new FileNotFoundException("The PSM title needs the PSM Runtime Package, which is not installed");
-            Log.Info($"PSM title {Path.GetFileName(Path.TrimEndingDirectorySeparator(appPath))}: {psm.ProgramDir} ({psm.Self}) with \"{psm.Param}\"");
+            string psmTitleId = Path.GetFileName(Path.TrimEndingDirectorySeparator(appPath));
+            Log.Info($"PSM title {psmTitleId}: {psm.ProgramDir} ({psm.Self}) with \"{psm.Param}\"");
+            _psmLaunchTitleId = psmTitleId;
             appPath = psm.ProgramDir;
             self = psm.Self;
             _launchParam = psm.Param;
@@ -1581,6 +1592,28 @@ public sealed partial class Emulator : IDisposable
     /// stops: the process preloads, the sysmodules it loads and the libraries those import.</summary>
     public bool IsSystemProgram { get; internal set; }
 
+    /// <summary>The emulator option "PSP kernel" in effect (<see cref="EmulatorOptions.PspKernel"/>, else
+    /// VITASHARP_PSP_KERNEL, else auto); SceCompat's InitEx resolves it against the user's files.</summary>
+    public Compat.Psp.PspKernelSetting PspKernelSetting
+    {
+        get => _pspKernelSetting ??= Options.PspKernel
+            ?? Compat.Psp.PspKernelChoice.ParseSetting(Environment.GetEnvironmentVariable(EnvVars.PspKernel))
+            ?? Compat.Psp.PspKernelSetting.Auto;
+        internal set => _pspKernelSetting = value;
+    }
+
+    private Compat.Psp.PspKernelSetting? _pspKernelSetting;
+
+    /// <summary>The folder of the user's key files (keys/ next to the file system root, as keys/kirk.txt): the PSP
+    /// kernel's pcbc.bin and pspemu.txt. Tests point it at their own folder.</summary>
+    public string KeysFolder
+    {
+        get => _keysFolder ??= Compat.Psp.PspKernelChoice.KeysFolder(Options.FsRoot);
+        internal set => _keysFolder = value;
+    }
+
+    private string? _keysFolder;
+
     /// <summary>The process is the shell (vs0:vsh/shell/shell.self): its threads run on the Vita's 4th core, the one
     /// the system keeps for itself, instead of the three application cores (<see cref="Kernel.Scheduler"/>).</summary>
     public bool RunsOnSystemCore { get; internal set; }
@@ -1608,6 +1641,14 @@ public sealed partial class Emulator : IDisposable
     /// the bubble it opens, and the kernel knows the emulator's process by that title (a PSP title's ID, or that of
     /// the Vita application whose bubble the shell takes for a PSP one). Null: the application's own.</summary>
     public string? LaunchedTitleId { get; private set; }
+
+    /// <summary>The PSM title this launch runs (its ux0:psm folder's name) when the executable is the PSM runtime's;
+    /// null otherwise. appmgr creates the runtime's process with this title ID (ksceKernelCreateProcess's first
+    /// argument; a kernel plugin hooking the creation reads it to find the title's ux0:psm/&lt;id&gt;/RO/License).</summary>
+    private string? _psmLaunchTitleId;
+
+    /// <summary>The PSM title this launch runs, or null (<see cref="_psmLaunchTitleId"/>).</summary>
+    internal string? PsmLaunchTitleId => _psmLaunchTitleId;
 
     /// <summary>What SceSblACMgr answers about the main executable (system, non-game, PSM program).</summary>
     public ProgramAccess Access { get; internal set; } = ProgramAccess.None;
@@ -2419,17 +2460,24 @@ public sealed partial class Emulator : IDisposable
         return results;
     }
 
-    /// <summary>The plugin configuration's text: the emulator's plugin folder's config.txt, else ux0:tai/config.txt, or
-    /// ur0:tai/config.txt only when that does not exist (the plugin loader's order); null without one or when the plugin
-    /// loader would refuse it (<see cref="PluginConfig.IsValid"/>).</summary>
+    /// <summary>The plugin configuration's text, as the console's plugin loader picks it: ux0:tai/config.txt, else
+    /// ur0:tai/config.txt (the recovery one); the emulator's plugin folder's config.txt only when the Vita has neither
+    /// (a configuration of its own, or one an earlier version left there, never hides the Vita's: it stays untouched and
+    /// the log says it is not read). Null without one or when the plugin loader would refuse it
+    /// (<see cref="PluginConfig.IsValid"/>).</summary>
     private string? ReadPluginConfig()
     {
-        foreach (string path in PluginConfig.Paths.Prepend(PluginFolderConfig))
+        foreach (string path in PluginConfig.Paths.Append(PluginFolderConfig))
         {
             string? host = path == PluginFolderConfig ? path : Vfs.Resolve(path);
             if (host == null || !File.Exists(host))
             {
                 continue;
+            }
+
+            if (path != PluginFolderConfig && File.Exists(PluginFolderConfig))
+            {
+                Log.Info($"plugins: {path} is the configuration (the Vita's, read first); ur0:kernel_plugins/config.txt is kept as it is and not read");
             }
 
             string text = File.ReadAllText(host);
@@ -2798,6 +2846,15 @@ public sealed partial class Emulator : IDisposable
         Vita.Power.Dispose();
         Gpu.Shutdown(); // the worker first, then the backend once the worker left it
         Host.Dispose();
+        // what the system's processes still hold goes back (the kernel process's went above, an ended process's at its
+        // exit): the guest memory is one per host process and outlives the system when the host passed it in
+        // (EmulatorOptions.Memory), so the next system finds its user addresses free, as a rebooted Vita does
+        foreach (Emulator process in Vita.Processes)
+        {
+            Memory.FreeOwnedBy(process.Pid);
+            Memory.ReleaseSpace(process.Space);
+        }
+
         SessionLifetime.Ended(this); // (Util/SessionLifetime.cs) the F8 capture says when an ended one stays in memory
     }
 }

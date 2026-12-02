@@ -1,4 +1,5 @@
 using VitaSharp.Core.Capture;
+using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
@@ -181,6 +182,42 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
         });
     }
 
+    /// <summary>A lightweight cond's line shows its published waiter word (+8, what the guest fast path of a signal
+    /// reads) next to the kernel's queue, and names a difference: a word of 0 with a queued waiter turns every signal
+    /// into a no-op in guest code (the FIOS scheduler parked in SceFiosSchedulerWakeup with work queued).</summary>
+    [Fact]
+    public void ALightweightCondsLineShowsItsWaiterWordAgainstTheKernelQueue()
+    {
+        _h.OnGuest(main =>
+        {
+            uint mutexWork = _h.Alloc(32), condWork = _h.Alloc(32);
+            Assert.Equal(0, Call(Tm, "sceKernelCreateLwMutex", mutexWork, "hc-lw-mutex", 0u, 0, 0u));
+            Assert.Equal(0, Call(Tm, "sceKernelCreateLwCond", condWork, "hc-lw-cond", 0u, mutexWork, 0u));
+            GuestRun waiter = _h.Start(_ =>
+            {
+                Assert.Equal(0, Call(Tm, "sceKernelLockLwMutex", mutexWork, 1, new Ptr<uint>(0)));
+                Assert.Equal(0, Call(Tm, "sceKernelWaitLwCond", condWork, new Ptr<uint>(0)));
+                Assert.Equal(0, Call(Tm, "sceKernelUnlockLwMutex", mutexWork, 1));
+            }, "hc-lw-waiter");
+            UntilWaiting<CondVar>(waiter, "the lw cond wait");
+
+            List<string> lines = HangCause.Analyze([waiter.Thread]);
+            string condLine = Assert.Single(lines, l => l.StartsWith("condvar hc-lw-cond", StringComparison.Ordinal));
+            Assert.Contains(", lw word +8 = 1, kernel queue 1, never signalled", condLine, StringComparison.Ordinal);
+
+            GuestMemory.W32(condWork + CondVar.LwQueuedOffset, 0);
+            lines = HangCause.Analyze([waiter.Thread]);
+            condLine = Assert.Single(lines, l => l.StartsWith("condvar hc-lw-cond", StringComparison.Ordinal));
+            Assert.Contains(", lw word +8 = 0, kernel queue 1 (MISMATCH: ", condLine, StringComparison.Ordinal);
+
+            GuestMemory.W32(condWork + CondVar.LwQueuedOffset, 1);
+            Assert.Equal(0, Call(Tm, "sceKernelLockLwMutex", mutexWork, 1, new Ptr<uint>(0)));
+            Assert.Equal(0, Call(Tm, "sceKernelSignalLwCond", condWork));
+            Assert.Equal(0, Call(Tm, "sceKernelUnlockLwMutex", mutexWork, 1));
+            _h.Join(waiter);
+        });
+    }
+
     /// <summary>A thread that waits with a timeout is counted: it wakes by itself, so the line does not say "no
     /// timeout"; with a thread that runs, the verdict is no wait at all but the running thread; a thread in a delay is a
     /// sleeper with a deadline armed, not a busy thread.</summary>
@@ -199,7 +236,9 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
             Assert.Equal("every guest thread waits (1, 1 with a timeout: those wake by themselves and, with no progress, wait again)", waiting[0]);
             Assert.EndsWith($": waited by {N(timed.Thread)} (timeout {LimitUs} us)", waiting[1]);
 
-            List<string> running = HangCause.Analyze([main, timed.Thread]);
+            // nowMs 0: before every HLE return, so no thread counts as a loop without kernel calls (a stalled host thread
+            // must not change the verdict)
+            List<string> running = HangCause.Analyze([main, timed.Thread], 0);
             Assert.StartsWith($"no guest wait holds it: 1 of 2 threads run: {N(main)} (Running", running[0]);
 
             // a thread in sceKernelDelayThread stays Running but has a deadline armed: a sleeper, not a busy thread
@@ -284,5 +323,258 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
         {
             Directory.Delete(dir, true);
         }
+    }
+
+    /// <summary>One thread waits with no timeout for an event flag no thread ever set while another runs: the verdict
+    /// names the running thread and, below it, the wait nothing in the process will end (a loader waiting a flag that
+    /// is never set while the main thread draws a loading screen). Without the line only the running thread was named.</summary>
+    [Fact]
+    public void AWaitNoThreadEverSignalsIsNamedWhileAnotherThreadRuns()
+    {
+        _h.OnGuest(main =>
+        {
+            int flag = Call(Tm, "sceKernelCreateEventFlag", "hc-never-set", EventFlag.AttrMulti, 0u, 0u);
+            GuestRun waiter = _h.Start(_ => Assert.Equal(0, Call(Tm, "sceKernelWaitEventFlag", flag, 0x4u, EventFlag.WaitAnd, new Ptr<uint>(0), new Ptr<uint>(0))), "hc-loader");
+            UntilWaiting<EventFlag>(waiter, "the loader's flag wait");
+
+            List<string> lines = HangCause.Analyze([main, waiter.Thread], 0);
+            Assert.StartsWith($"no guest wait holds it: 1 of 2 threads run: {N(main)} (Running", lines[0]);
+            Assert.Equal(2, lines.Count);
+            Assert.StartsWith($"{N(waiter.Thread)} waits with no timeout for eventflag hc-never-set", lines[1]);
+            Assert.Contains(", never signalled by a thread [last op: ", lines[1], StringComparison.Ordinal);
+            Assert.EndsWith($"0x{waiter.Thread.Uid:X} waits 0x4 AND (pattern 0x0)]", lines[1]);
+
+            // once a thread set it, the wait is no longer one nobody signals
+            Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", flag, 0x1u));
+            Assert.Single(HangCause.Analyze([main, waiter.Thread], 0));
+
+            Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", flag, 0x4u));
+            _h.Join(waiter);
+        });
+    }
+
+    /// <summary>A thread that runs with no HLE call for longer than <see cref="HangCause.LoopWithoutCallMs"/> (a spin on
+    /// a variable no other thread writes): the verdict says a thread loops in guest code with no kernel call and that
+    /// thread's entry gives the gap (host time, pacing, guest cycles). The times are passed in, never read from the
+    /// clock: a gap of exactly the limit is still a thread that runs normally, one millisecond more is a loop.</summary>
+    [Fact]
+    public void AThreadLoopingWithoutAKernelCallIsNamed()
+    {
+        const long ReturnedAt = 10_000;
+        _h.OnGuest(main =>
+        {
+            using var release = new ManualResetEventSlim();
+            using var spinning = new ManualResetEventSlim();
+            GuestRun spinner = _h.Start(self =>
+            {
+                // the harness calls HLE functions directly, past the svc dispatch that stamps the return: stamp it as the
+                // dispatch does, at a host time the test chooses
+                Call(Tm, "sceKernelGetThreadId");
+                self.NoteHleReturn(ReturnedAt);
+                spinning.Set();
+                release.Wait();
+            }, "hc-spinner");
+            spinning.Wait();
+            try
+            {
+                Assert.Equal(ThreadStatus.Running, spinner.Thread.Status);
+
+                List<string> looping = HangCause.Analyze([spinner.Thread], ReturnedAt + HangCause.LoopWithoutCallMs + 1);
+                Assert.StartsWith($"no guest wait holds it: 1 of 1 threads run, 1 in a loop of guest code with no kernel call for over {HangCause.LoopWithoutCallMs} ms: {N(spinner.Thread)} (Running in guest code pc=0x", looping[0]);
+                Assert.Contains($", no HLE call for {HangCause.LoopWithoutCallMs + 1} ms (pacing ", looping[0], StringComparison.Ordinal);
+                Assert.Contains(" K guest cycles", looping[0], StringComparison.Ordinal);
+
+                List<string> normal = HangCause.Analyze([spinner.Thread], ReturnedAt + HangCause.LoopWithoutCallMs);
+                Assert.StartsWith($"no guest wait holds it: 1 of 1 threads run: {N(spinner.Thread)} (Running in guest code pc=0x", normal[0]);
+                Assert.DoesNotContain("no HLE call", normal[0], StringComparison.Ordinal);
+            }
+            finally
+            {
+                // a failed assertion must not leave the thread running into the next test
+                release.Set();
+                _h.Join(spinner);
+            }
+        });
+    }
+
+    /// <summary>A thread that polls a word under a lock (lock, read, unlock, again) makes HLE calls all the time, so the
+    /// "no kernel call" loop never names it (Metal Gear Solid 2's main: 16 million sceKernelLockLwMutex +
+    /// sceKernelUnlockLwMutex2 with every other thread waiting, reported only as "Running in sceKernelLockLwMutex").
+    /// Over <see cref="HangCause.BusyLoopCalls"/> calls with no wait and no core release, the verdict counts a busy loop
+    /// and the thread's entry gives the calls, the pc, both functions with their first argument and lr, and the word
+    /// that argument points at. Exactly the limit is not one; a wait or a blocked call starts the count again, a
+    /// preemption does not.</summary>
+    [Fact]
+    public void AThreadPollingUnderALockIsNamedABusyLoop()
+    {
+        const long PreemptEvery = 100_000;
+        var lockCall = new HleFunction { Nid = 0, Name = "sceTestLock", Library = "test", CostClass = HleCost.KernelEntry };
+        var unlockCall = new HleFunction { Nid = 1, Name = "sceTestUnlock", Library = "test", CostClass = HleCost.KernelEntry };
+        var waitCall = new HleFunction { Nid = 2, Name = "sceTestWait", Library = "test", CostClass = HleCost.SchedulerWait };
+        _h.OnGuest(main =>
+        {
+            uint lockWord = _h.Word(0x1234);
+            using var step = new SemaphoreSlim(0);
+            using var done = new SemaphoreSlim(0);
+            int phase = 0;
+
+            void Poll(GuestThread self, long calls)
+            {
+                for (long i = 0; i < calls; i++)
+                {
+                    self.SplitAtHleEntry();
+                    HleFunction call = (i & 1) == 0 ? lockCall : unlockCall;
+                    self.NoteHleCallForLoop(call, lockWord, (i & 1) == 0 ? 0x81000010u : 0x81000020u);
+                    self.SplitAtHleReturn(call);
+                }
+            }
+
+            GuestRun poller = _h.Start(self =>
+            {
+                while (true)
+                {
+                    step.Wait();
+                    switch (Volatile.Read(ref phase))
+                    {
+                        case 0:
+                            Poll(self, HangCause.BusyLoopCalls);
+                            break;
+                        case 1:
+                            Poll(self, 1);
+                            break;
+                        case 2:
+                            self.NoteHleCallForLoop(waitCall, 0, 0x81000030u);
+                            self.SplitAtHleReturn(waitCall);
+                            Poll(self, HangCause.BusyLoopCalls);
+                            break;
+                        case 3:
+                            // the lock blocked once: the thread gave its core away to wait
+                            Scheduler.Release(self);
+                            Scheduler.Acquire(self);
+                            Poll(self, HangCause.BusyLoopCalls);
+                            break;
+                        case 4:
+                            // preempted every 100,000 calls (what Scheduler.Yield does to the thread: its core taken
+                            // back, a preemption counted), never waiting after one wait: still one busy loop
+                            self.NoteHleCallForLoop(waitCall, 0, 0x81000030u);
+                            self.SplitAtHleReturn(waitCall);
+                            for (long done = 0; done <= HangCause.BusyLoopCalls; done += PreemptEvery)
+                            {
+                                self.CountCoreRelease();
+                                self.CountPreemption();
+                                Poll(self, PreemptEvery);
+                            }
+
+                            break;
+                        default:
+                            return;
+                    }
+
+                    done.Release();
+                }
+            }, "hc-poller");
+
+            void Run(int next)
+            {
+                Volatile.Write(ref phase, next);
+                step.Release();
+                done.Wait();
+            }
+
+            try
+            {
+                Run(0);
+                List<string> atLimit = HangCause.Analyze([poller.Thread], 0);
+                Assert.DoesNotContain("busy loop", atLimit[0], StringComparison.Ordinal);
+
+                Run(1);
+                List<string> busy = HangCause.Analyze([poller.Thread], 0);
+                Assert.StartsWith($"no guest wait holds it: 1 of 1 threads run, 1 in a busy loop (over {HangCause.BusyLoopCalls} HLE calls with no wait: polling a word another thread should write): {N(poller.Thread)} (", busy[0]);
+                Assert.Contains($", busy loop: {HangCause.BusyLoopCalls + 1} HLE calls with no wait, pc=0x", busy[0], StringComparison.Ordinal);
+                Assert.Contains($", calling sceTestLock(0x{lockWord:X8}) lr=0x81000010 and sceTestUnlock(0x{lockWord:X8}) lr=0x81000020", busy[0], StringComparison.Ordinal);
+                Assert.Contains($", word at 0x{lockWord:X8}: 0x00001234", busy[0], StringComparison.Ordinal);
+
+                // a wait starts the count again
+                Run(2);
+                Assert.DoesNotContain("busy loop", HangCause.Analyze([poller.Thread], 0)[0], StringComparison.Ordinal);
+
+                // so does a call that blocked (the core given away to wait)
+                Run(3);
+                Assert.DoesNotContain("busy loop", HangCause.Analyze([poller.Thread], 0)[0], StringComparison.Ordinal);
+
+                // a preemption is not a wait: the count goes on through it (Metal Gear Solid 3's main at the logo,
+                // preempted all the time by the scheduler of 01/12, never passed the limit and the sample never ran)
+                Run(4);
+                List<string> preempted = HangCause.Analyze([poller.Thread], 0);
+                Assert.Contains($", busy loop: {HangCause.BusyLoopCalls / PreemptEvery * PreemptEvery + PreemptEvery} HLE calls with no wait, pc=0x", preempted[0], StringComparison.Ordinal);
+            }
+            finally
+            {
+                Volatile.Write(ref phase, 5);
+                step.Release();
+                _h.Join(poller);
+            }
+        });
+    }
+
+    /// <summary>A wait the GPU worker makes inside a command (the fragment sync object of sceGxmBeginScene, held until
+    /// the display releases the buffer): the GPU line of the hang cause names what the worker waits for and since when,
+    /// and, after a wait that ran out of time, how many did and the last one. A guest thread waiting for the GPU's
+    /// progress is counted on the same line.</summary>
+    [Fact]
+    public void TheGpuWorkerWaitingForASyncObjectIsNamed()
+    {
+        Core.Gpu.GpuQueue gpu = _h.Emu.Gpu;
+        var subject = new TestWaitSubject();
+        object monitor = new();
+        bool released = false;
+        using var waiting = new ManualResetEventSlim();
+        long timeoutsBefore = gpu.WorkerWaitTimeouts;
+        gpu.Submit(new Core.Gpu.CallbackCommand
+        {
+            Action = () =>
+            {
+                waiting.Set();
+                gpu.WorkerWait(() => released, monitor, int.MaxValue, subject);
+            },
+        });
+        try
+        {
+            waiting.Wait();
+            Until(() => gpu.DescribeWorkerWait(System.Diagnostics.Stopwatch.GetTimestamp()).Length > 0, "the worker's sync wait");
+
+            string? line = HangCause.GpuLine(gpu, System.Diagnostics.Stopwatch.GetTimestamp());
+            Assert.NotNull(line);
+            Assert.StartsWith("host: the GPU worker is executing CallbackCommand waiting ", line);
+            Assert.Contains(" ms for sync object 0x12340000 to leave the display (test), ", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("ran out of time", line, StringComparison.Ordinal);
+            Assert.Contains(HangCause.Lines(_h.Emu), l => l.StartsWith("  host: the GPU worker is executing CallbackCommand waiting ", StringComparison.Ordinal));
+        }
+        finally
+        {
+            // a failed assertion must not leave the GPU worker held for the next test
+            lock (monitor)
+            {
+                released = true;
+                Monitor.PulseAll(monitor);
+            }
+
+            gpu.WaitIdle();
+        }
+
+        Assert.Equal("", gpu.DescribeWorkerWait(System.Diagnostics.Stopwatch.GetTimestamp()));
+
+        // a wait that runs out of time is counted with its subject
+        gpu.Submit(new Core.Gpu.CallbackCommand { Action = () => gpu.WorkerWait(static () => false, monitor, 0, subject) });
+        gpu.WaitIdle();
+        Assert.Equal(timeoutsBefore + 1, gpu.WorkerWaitTimeouts);
+        string? after = HangCause.GpuLine(gpu, System.Diagnostics.Stopwatch.GetTimestamp());
+        Assert.NotNull(after);
+        Assert.Contains($"; {timeoutsBefore + 1} of its sync waits ran out of time (last: sync object 0x12340000 to leave the display (test))", after, StringComparison.Ordinal);
+    }
+
+    private sealed class TestWaitSubject : Core.Gpu.GpuQueue.IWaitSubject
+    {
+        public string DescribeWait() => "sync object 0x12340000 to leave the display (test)";
     }
 }

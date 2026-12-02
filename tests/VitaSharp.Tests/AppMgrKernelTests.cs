@@ -107,6 +107,68 @@ public sealed class AppMgrKernelTests(GuestMemoryFixture fixture) : IDisposable
         }
     }
 
+    /// <summary>NID_1574E1A4's mount (SceAppMgr 3.74 0x810232ec): an application (900) is a PFS mount in mode 10 without
+    /// a key, which a retail unit's pfsmgr refuses (0x80010016); save data (901) first reads the folder's
+    /// sce_sys/sealedkey (missing: the open's error; short 0x80800043) and decrypts it with the secure processor (a bad
+    /// header its error, a good one what the processor answers). Every failure leaves no mount and the output cleared.
+    /// It answered 0x80800007 to all of them without trying.</summary>
+    [Fact]
+    public void TheMountByIdMountsThroughPfsAndTheSealedKey()
+    {
+        uint result = _harness.Alloc(0x10);
+        uint app = _harness.Str("ux0:/app/ABCD00001");
+        uint save = _harness.Str("ux0:/data/savedata/ABCD00001");
+        string saveFolder = _harness.Emu.Vfs.Resolve("ux0:/data/savedata/ABCD00001")!;
+        Directory.CreateDirectory(Path.Combine(saveFolder, "sce_sys"));
+        string sealedKey = Path.Combine(saveFolder, "sce_sys", "sealedkey");
+        uint block = (uint)Invoke(_harness.Module<ProcessmgrKernel>(), "ksceKernelGetProcessKernelBuf", _harness.Emu.Pid)!;
+        ulong authority = GuestMemory.Read<ulong>(block + 0xB8);
+        int Mount(uint id, uint path)
+        {
+            int answer = 0;
+            GuestMemory.Fill(result, 0xAA, 0x10);
+            _harness.OnGuest(_ => answer = Call(Manager, "ksceAppMgr_1574E1A4", id, path, 0u, result));
+            Assert.Equal(0UL, GuestMemory.Read<ulong>(result) | GuestMemory.Read<ulong>(result + 8));
+            return answer;
+        }
+
+        try
+        {
+            GuestMemory.Write(block + 0xB8, 0x2808000000000001UL);
+            Assert.Equal(unchecked((int)0x80010016), Mount(900, app));
+            Assert.Equal(unchecked((int)0x80010002), Mount(901, save));
+            File.WriteAllBytes(sealedKey, new byte[0x20]);
+            Assert.Equal(unchecked((int)0x80800043), Mount(901, save));
+            byte[] key = new byte[0x50];
+            File.WriteAllBytes(sealedKey, key);
+            Assert.Equal(unchecked((int)0x800F0024), Mount(901, save));
+            "pfsSKKey"u8.CopyTo(key);
+            key[8] = 2;
+            File.WriteAllBytes(sealedKey, key);
+            Assert.Equal(unchecked((int)0x80020004), Mount(901, save));
+            var pfsMounts = (Dictionary<string, string>)typeof(IoFileMgr).GetField("_pfsMounts", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(_harness.Module<IoFileMgr>())!;
+            Assert.DoesNotContain(pfsMounts.Keys, point => point.StartsWith("PD", StringComparison.Ordinal));
+        }
+        finally
+        {
+            GuestMemory.Write(block + 0xB8, authority);
+            Directory.Delete(saveFolder, true);
+        }
+    }
+
+    /// <summary>SceAppMgr 3.74's path normalization (0x81015a44) that NID_1574E1A4 compares mounts by: one slash for
+    /// repeated ones, a slash after the drive's ':', no trailing slash, host0: as given, ".." refused.</summary>
+    [Fact]
+    public void TheMountByIdNormalizesItsPath()
+    {
+        Assert.Equal("ux0:/app/ABCD00001", AppMgr.NormalizeMountPath("ux0:app//ABCD00001/"));
+        Assert.Equal("ux0:/app/ABCD00001", AppMgr.NormalizeMountPath("ux0://app/ABCD00001"));
+        Assert.Equal("host0:a//b/", AppMgr.NormalizeMountPath("host0:a//b/"));
+        Assert.Equal("ux0:/data/x.bin", AppMgr.NormalizeMountPath("ux0:/data/x.bin"));
+        Assert.Null(AppMgr.NormalizeMountPath("ux0:/app/../data"));
+        Assert.Null(AppMgr.NormalizeMountPath("ux0:/" + new string('a', 0x124)));
+    }
+
     [Fact]
     public void TheKernelSideChecksItsArguments()
     {

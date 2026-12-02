@@ -68,6 +68,39 @@ public sealed class GuestThreadTimeSplitTests(GuestMemoryFixture fixture) : IDis
         Assert.Contains($"code {2 * Rounds} ", split.Format(), StringComparison.Ordinal);
     }
 
+    /// <summary>A service call (an IPC request to a system service, <see cref="HleCost.ServiceCall"/>) is a wait and is
+    /// counted apart, so the thread description (F8 report, GAPTRACE) tells a service's round trips from the thread's
+    /// own waits.</summary>
+    [Fact]
+    public void ServiceCallsAreWaitsCountedApart()
+    {
+        var wait = new HleFunction { Nid = 1, Name = "sceTestWait", Library = "test", CostClass = HleCost.SchedulerWait };
+        var service = new HleFunction { Nid = 2, Name = "sceTestService", Library = "test", CostClass = HleCost.ServiceCall };
+        GuestThread.TimeSplit before = default;
+        GuestThread.TimeSplit after = default;
+        using var host = new VirtualHostTime(lagClock: false);
+        _harness.OnGuest(thread =>
+        {
+            thread.SplitAtHleEntry();
+            thread.SplitAtHleReturn(wait);
+            before = thread.TimeSplitSoFar;
+            thread.SplitAtHleEntry();
+            thread.SplitAtHleReturn(wait);
+            for (int i = 0; i < 3; i++)
+            {
+                thread.SplitAtHleEntry();
+                thread.SplitAtHleReturn(service);
+            }
+
+            after = thread.TimeSplitSoFar;
+        });
+
+        GuestThread.TimeSplit split = after.Minus(before);
+        Assert.Equal(4, split.Waits.Count);
+        Assert.Equal(3, split.ServiceCalls);
+        Assert.Contains("service calls 3", split.Format(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void TheLagClockShareOfAStretchIsCountedInIt()
     {

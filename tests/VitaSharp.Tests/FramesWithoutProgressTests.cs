@@ -1,0 +1,385 @@
+using VitaSharp.Core.Hle;
+using VitaSharp.Core.Kernel;
+using static VitaSharp.Tests.HleHarness;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// A hang that still presents frames (<see cref="FramesWithoutProgress"/>, the desktop watchdog's second STALL kind):
+/// Metal Gear Solid 3 stuck at the collection logo kept presenting 30 frames a second while main polled
+/// sceKernelGetProcessTime in its update loop (33 million calls) with every FIOS thread idle, and no dump was ever
+/// written. A thread in a busy loop is reported after <see cref="FramesWithoutProgress.StallMs"/> of the same loop, again
+/// at 30 s and 120 s, and a wait starts it over. The host time is passed in (no clock) and the calls are made in a forced
+/// order.
+/// </summary>
+[Collection("guest")]
+public sealed class FramesWithoutProgressTests(GuestMemoryFixture fixture) : IDisposable
+{
+    private readonly HleHarness _h = new(fixture, "frames-without-progress");
+
+    public void Dispose() => _h.Dispose();
+
+    [Fact]
+    public void ABusyLoopWhileFramesComeIsReportedAfterFiveSecondsAndAgainLater()
+    {
+        var timeCall = new HleFunction { Nid = 0, Name = "sceTestGetTime", Library = "test", CostClass = HleCost.UserLibrary };
+        var callbackCall = new HleFunction { Nid = 1, Name = "sceTestCheckCallback", Library = "test", CostClass = HleCost.KernelEntry };
+        var waitCall = new HleFunction { Nid = 2, Name = "sceTestWait", Library = "test", CostClass = HleCost.SchedulerWait };
+        _h.OnGuest(main =>
+        {
+            using var step = new SemaphoreSlim(0);
+            using var done = new SemaphoreSlim(0);
+            int phase = 0;
+
+            void Poll(GuestThread self, long calls)
+            {
+                for (long i = 0; i < calls; i++)
+                {
+                    self.SplitAtHleEntry();
+                    HleFunction call = (i & 1) == 0 ? timeCall : callbackCall;
+                    self.NoteHleCallForLoop(call, 0, (i & 1) == 0 ? 0x81000010u : 0x81000020u);
+                    self.SplitAtHleReturn(call);
+                }
+            }
+
+            GuestRun spinner = _h.Start(self =>
+            {
+                while (true)
+                {
+                    step.Wait();
+                    switch (Volatile.Read(ref phase))
+                    {
+                        case 0:
+                            Poll(self, HangCause.BusyLoopCalls);
+                            break;
+                        case 1:
+                            Poll(self, 1);
+                            break;
+                        case 2:
+                            self.NoteHleCallForLoop(waitCall, 0, 0x81000030u);
+                            self.SplitAtHleReturn(waitCall);
+                            break;
+                        case 3:
+                            Poll(self, HangCause.BusyLoopCalls + 1);
+                            break;
+                        default:
+                            return;
+                    }
+
+                    done.Release();
+                }
+            }, "fwp-spinner");
+
+            void Run(int next)
+            {
+                Volatile.Write(ref phase, next);
+                step.Release();
+                done.Wait();
+            }
+
+            try
+            {
+                var watch = new FramesWithoutProgress();
+                GuestThread[] threads = [main, spinner.Thread];
+
+                // exactly the busy-loop limit is no busy loop: nothing is tracked even long after
+                Run(0);
+                Assert.Null(watch.Check(threads, 100, 0));
+                Assert.Null(watch.Check(threads, 100, 60_000));
+
+                // one call more: the loop starts at this check and is reported once it has lasted StallMs
+                Run(1);
+                Assert.Null(watch.Check(threads, 100, 100_000));
+                Assert.Null(watch.Check(threads, 130, 100_000 + FramesWithoutProgress.StallMs - 1));
+                string? first = watch.Check(threads, 250, 100_000 + FramesWithoutProgress.StallMs);
+                Assert.NotNull(first);
+                Assert.StartsWith($"frames presented but the game does not advance: {WaitGraph.Named(spinner.Thread)} has been in a busy loop for 5 s ({HangCause.BusyLoopCalls + 1} HLE calls with no wait, pc=0x", first);
+                Assert.Contains("calling sceTestGetTime(0x00000000) lr=0x81000010 and sceTestCheckCallback(0x00000000) lr=0x81000020", first, StringComparison.Ordinal);
+                Assert.EndsWith("(frame 250)", first, StringComparison.Ordinal);
+
+                // once per threshold: nothing until 30 s, then 30 s, then 120 s, then never again
+                Assert.Null(watch.Check(threads, 300, 110_000));
+                Assert.Contains("for 30 s", watch.Check(threads, 400, 130_000), StringComparison.Ordinal);
+                Assert.Null(watch.Check(threads, 500, 200_000));
+                Assert.Contains("for 120 s", watch.Check(threads, 600, 220_000), StringComparison.Ordinal);
+                Assert.Null(watch.Check(threads, 700, 900_000));
+
+                // a wait ends the loop; a new loop is timed from the check that first sees it
+                Run(2);
+                Assert.Null(watch.Check(threads, 800, 1_000_000));
+                Run(3);
+                Assert.Null(watch.Check(threads, 900, 1_000_100));
+                Assert.Null(watch.Check(threads, 900, 1_000_100 + FramesWithoutProgress.StallMs - 1));
+                Assert.Contains("for 5 s", watch.Check(threads, 950, 1_000_100 + FramesWithoutProgress.StallMs), StringComparison.Ordinal);
+            }
+            finally
+            {
+                Volatile.Write(ref phase, 4);
+                step.Release();
+                _h.Join(spinner);
+            }
+        });
+    }
+
+    /// <summary>
+    /// The hot loop that still waits every frame (Metal Gear Solid 3 at the collection logo: main polls an FIOS
+    /// operation about 15,000 times between its 3-4 waits of each frame, so its count since the last wait never nears
+    /// <see cref="HangCause.BusyLoopCalls"/>). Frames and host time are simulated: each check closes a window of one
+    /// frame. A thread born in the loop (no established average) is reported by the floor alone after
+    /// <see cref="FramesWithoutProgress.StallMs"/>; a thread with an average is reported at
+    /// <see cref="FramesWithoutProgress.HotFactor"/> times it, not at 6 times; nothing under
+    /// <see cref="FramesWithoutProgress.HotCallsPerFrame"/> is hot; one quiet window starts the loop over; slow loading
+    /// windows (under <see cref="FramesWithoutProgress.MinFramesPerSecond"/>) are neither hot nor averaged.
+    /// </summary>
+    [Fact]
+    public void AHotLoopThatWaitsEveryFrameIsReportedAfterFiveSeconds()
+    {
+        var timeCall = new HleFunction { Nid = 0, Name = "sceTestGetTime", Library = "test", CostClass = HleCost.UserLibrary };
+        var waitCall = new HleFunction { Nid = 2, Name = "sceTestWait", Library = "test", CostClass = HleCost.SchedulerWait };
+        _h.OnGuest(main =>
+        {
+            using var step = new SemaphoreSlim(0);
+            using var done = new SemaphoreSlim(0);
+            long callsPerFrame = 0;
+            bool stop = false;
+
+            GuestRun spinner = _h.Start(self =>
+            {
+                while (true)
+                {
+                    step.Wait();
+                    if (Volatile.Read(ref stop))
+                    {
+                        return;
+                    }
+
+                    // one frame: the polling calls split by 3 waits, as main does between its waits for the display
+                    long calls = Volatile.Read(ref callsPerFrame);
+                    for (int wait = 0; wait < 3; wait++)
+                    {
+                        for (long i = 0; i < calls / 3; i++)
+                        {
+                            self.SplitAtHleEntry();
+                            self.NoteHleCallForLoop(timeCall, 0, 0x81000010u);
+                            self.SplitAtHleReturn(timeCall);
+                        }
+
+                        self.SplitAtHleEntry();
+                        self.NoteHleCallForLoop(waitCall, 0, 0x81000030u);
+                        self.SplitAtHleReturn(waitCall);
+                    }
+
+                    done.Release();
+                }
+            }, "fwp-hot");
+
+            long frame = 0;
+            long now = 0;
+
+            // one window of one frame: 50 host ms (20 frames a second) unless a slow window is asked for
+            string? Frame(FramesWithoutProgress watch, GuestThread[] threads, long calls, long ms = 50)
+            {
+                Volatile.Write(ref callsPerFrame, calls);
+                step.Release();
+                done.Wait();
+                frame++;
+                now += ms;
+                return watch.Check(threads, frame, now);
+            }
+
+            string? Run(FramesWithoutProgress watch, GuestThread[] threads, long calls, int windows)
+            {
+                string? line = null;
+                for (int i = 0; i < windows && line == null; i++)
+                {
+                    line = Frame(watch, threads, calls);
+                }
+
+                return line;
+            }
+
+            try
+            {
+                GuestThread[] threads = [main, spinner.Thread];
+
+                // born in the loop: 6,000 calls a frame from the first window, 3 waits a frame, never a busy loop
+                var watch = new FramesWithoutProgress();
+                Assert.Null(watch.Check(threads, frame, now));
+                long start = now;
+                string? line = Run(watch, threads, 6000, 1000);
+                Assert.NotNull(line);
+                Assert.Equal(start + FramesWithoutProgress.StallMs, now);
+                Assert.False(HangCause.IsBusyLoop(spinner.Thread));
+                Assert.StartsWith($"frames presented but the game does not advance: {WaitGraph.Named(spinner.Thread)} has been in a hot loop for 5 s (6000 HLE calls per frame, no established average, 3 waits per frame, pc=0x", line);
+                Assert.Contains("calling sceTestWait(0x00000000) lr=0x81000030 and sceTestGetTime(0x00000000) lr=0x81000010", line, StringComparison.Ordinal);
+
+                // with an average of 600 (8 quiet windows), 10 times it is hot; one quiet window starts the loop over
+                watch = new FramesWithoutProgress();
+                Assert.Null(watch.Check(threads, frame, now));
+                Assert.Null(Run(watch, threads, 600, 8));
+                Assert.Null(Run(watch, threads, 6000, 99));
+                Assert.Null(Frame(watch, threads, 600));
+                Assert.Null(Run(watch, threads, 6000, 99));
+                line = Frame(watch, threads, 6000);
+                Assert.NotNull(line);
+                Assert.Contains("hot loop for 5 s (6000 HLE calls per frame, 10x its average of 600, 3 waits per frame", line, StringComparison.Ordinal);
+
+                // 6 times an established average is no hot loop, and nor is anything under the floor
+                watch = new FramesWithoutProgress();
+                Assert.Null(watch.Check(threads, frame, now));
+                Assert.Null(Run(watch, threads, 1200, 8));
+                Assert.Null(Run(watch, threads, 7200, 150));
+                watch = new FramesWithoutProgress();
+                Assert.Null(watch.Check(threads, frame, now));
+                Assert.Null(Run(watch, threads, 4700, 150)); // under HotCallsPerFrame
+
+                // loading windows (13,000-17,000 calls a frame at a few frames a second) neither count as hot nor raise
+                // the average: after them a loop at 15,000 calls a frame is still reported
+                watch = new FramesWithoutProgress();
+                Assert.Null(watch.Check(threads, frame, now));
+                for (int i = 0; i < 10; i++)
+                {
+                    Assert.Null(Frame(watch, threads, 15000, ms: 1000));
+                }
+
+                Assert.Null(Run(watch, threads, 600, 8));
+                start = now;
+                line = Run(watch, threads, 15000, 1000);
+                Assert.NotNull(line);
+                Assert.Equal(start + FramesWithoutProgress.StallMs, now);
+                Assert.Contains("(15000 HLE calls per frame, 25x its average of 600", line, StringComparison.Ordinal);
+            }
+            finally
+            {
+                VitaSharp.Core.Cpu.LoopReads.Stop();
+                Volatile.Write(ref stop, true);
+                step.Release();
+                _h.Join(spinner);
+            }
+        });
+    }
+
+    /// <summary>
+    /// A hot loop that is mostly a frame pacing spin on its own stack (Metal Gear Solid 3 stuck at the logo: main calls
+    /// sceKernelGetProcessTime and sceCtrlPeekBufferPositive about 19,000 times a frame and its 8 most read words all
+    /// sit in its stack) still names what the code around the spin polls once a frame: the STALL line gives the share of
+    /// its reads in its own stack and the most read words outside it, with the memory around them (an FIOS operation's
+    /// done word and the operation before it). A loop that reads only its stack says so and has no outside list. The
+    /// sample's reads are fed directly (<see cref="VitaSharp.Core.Cpu.LoopReads"/>'s load hook); frames and host time
+    /// are simulated.
+    /// </summary>
+    [Fact]
+    public void AHotLoopOnItsStackNamesTheWordsItReadsOutsideIt()
+    {
+        var timeCall = new HleFunction { Nid = 0, Name = "sceTestGetTime", Library = "test", CostClass = HleCost.UserLibrary };
+        var waitCall = new HleFunction { Nid = 2, Name = "sceTestWait", Library = "test", CostClass = HleCost.SchedulerWait };
+        _h.OnGuest(main =>
+        {
+            using var step = new SemaphoreSlim(0);
+            using var done = new SemaphoreSlim(0);
+            bool stop = false;
+
+            GuestRun spinner = _h.Start(self =>
+            {
+                while (true)
+                {
+                    step.Wait();
+                    if (Volatile.Read(ref stop))
+                    {
+                        return;
+                    }
+
+                    // one frame: 6,000 calls split by 3 waits
+                    for (int wait = 0; wait < 3; wait++)
+                    {
+                        for (int i = 0; i < 2000; i++)
+                        {
+                            self.SplitAtHleEntry();
+                            self.NoteHleCallForLoop(timeCall, 0, 0x81000010u);
+                            self.SplitAtHleReturn(timeCall);
+                        }
+
+                        self.SplitAtHleEntry();
+                        self.NoteHleCallForLoop(waitCall, 0, 0x81000030u);
+                        self.SplitAtHleReturn(waitCall);
+                    }
+
+                    done.Release();
+                }
+            }, "fwp-self");
+
+            long frame = 0;
+            long now = 0;
+
+            // 100 windows of one frame at 20 frames a second, each with 10 loads of the spin in its stack and
+            // outsideReads loads of a word outside it; the first line returned, if any
+            string? Run(FramesWithoutProgress watch, GuestThread[] threads, int outsideReads)
+            {
+                uint stackWord = spinner.Thread.StackAddr + spinner.Thread.StackSize - 0x40;
+                uint outsideWord = spinner.Thread.StackAddr + spinner.Thread.StackSize + 0x6C; // just past the stack
+                for (int window = 0; window < 100; window++)
+                {
+                    step.Release();
+                    done.Wait();
+                    for (int i = 0; i < 10; i++)
+                    {
+                        Load(spinner.Thread, stackWord);
+                    }
+
+                    for (int i = 0; i < outsideReads; i++)
+                    {
+                        Load(spinner.Thread, outsideWord);
+                    }
+
+                    frame++;
+                    now += 50;
+                    if (watch.Check(threads, frame, now) is { } line)
+                    {
+                        return line;
+                    }
+                }
+
+                return null;
+            }
+
+            try
+            {
+                GuestThread[] threads = [main, spinner.Thread];
+
+                uint polled = spinner.Thread.StackAddr + spinner.Thread.StackSize + 0x6C;
+
+                // the spin with one outside read a frame: its stack words lead, the outside word is still named
+                var watch = new FramesWithoutProgress();
+                Assert.Null(watch.Check(threads, frame, now));
+                string? line = Run(watch, threads, 1);
+                Assert.NotNull(line);
+                Assert.Contains("hot loop for 5 s", line, StringComparison.Ordinal);
+                Assert.Contains($"reads most: 0x{spinner.Thread.StackAddr + spinner.Thread.StackSize - 0x40:X8}=", line, StringComparison.Ordinal);
+                Assert.Contains("; 90% of its reads in its own stack; outside its stack: 0x", line, StringComparison.Ordinal);
+                Assert.Contains($"outside its stack: 0x{polled:X8}=", line, StringComparison.Ordinal);
+                Assert.Contains($"; around 0x{polled:X8}: 0x{polled - VitaSharp.Core.Cpu.LoopReads.AroundBefore:X8}:", line, StringComparison.Ordinal);
+
+                // a spin that reads only its stack: reported, with no outside list
+                VitaSharp.Core.Cpu.LoopReads.Stop();
+                watch = new FramesWithoutProgress();
+                Assert.Null(watch.Check(threads, frame, now));
+                line = Run(watch, threads, 0);
+                Assert.NotNull(line);
+                Assert.Contains("; 100% of its reads in its own stack", line, StringComparison.Ordinal);
+                Assert.DoesNotContain("outside its stack", line, StringComparison.Ordinal);
+            }
+            finally
+            {
+                VitaSharp.Core.Cpu.LoopReads.Stop();
+                Volatile.Write(ref stop, true);
+                step.Release();
+                _h.Join(spinner);
+            }
+        });
+    }
+
+    private static unsafe void Load(GuestThread thread, uint address)
+    {
+        VitaSharp.Core.Cpu.LoopReads.Hit(thread.Core.State, address);
+    }
+}

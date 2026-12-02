@@ -11,17 +11,28 @@ namespace VitaSharp.Core.Hle.Modules;
 /// ScePspnetAdhoc on the ad hoc medium (<see cref="HostServices.Adhoc"/>, other emulator instances). FW 3.74's
 /// sceNetAdhocInit opens a raw link-layer socket of EtherType 0x88C8 ("SceNetPspAdhoc", SceNetPs type 9) and runs PDP
 /// and PTP over it in the library; a group is the IBSS whose SSID NID_F87F9518 makes (prefix, id type, ad hoc id,
-/// "_L_", group name), which the network check dialog's PSP ad hoc modes create or join. Here a PDP datagram is one
-/// frame of that EtherType: destination port, source port (big-endian), data. The PSP's own header on the air is not
-/// reproduced (to confirm against a capture; it matters only to talk with a real PSP or Vita).
+/// "_L_", group name), which the network check dialog's PSP ad hoc modes create or join. Here a frame of that EtherType
+/// is a kind (0 PDP, 1-5 PTP), the destination port and the source port (big-endian), then a PDP datagram's data or a
+/// PTP header and data. The PSP's own header on the air is not reproduced (to confirm against a capture; it matters
+/// only to talk with a real PSP or Vita).
 /// </summary>
 public sealed partial class NetAdhoc
 {
     /// <summary>The PSP ad hoc EtherType (pspnet_adhoc's raw socket).</summary>
     internal const ushort PspAdhocEtherType = 0x88C8;
 
-    /// <summary>The ports before a PDP datagram's data in its frame.</summary>
-    const int PdpHeaderSize = 4;
+    /// <summary>The kind and the ports at the start of every frame.</summary>
+    const int FrameHeaderSize = 5;
+
+    /// <summary>The header before a PDP datagram's data in its frame.</summary>
+    const int PdpHeaderSize = FrameHeaderSize;
+
+    /// <summary>The frame kind of a PDP datagram (the PTP kinds follow it).</summary>
+    const byte FramePdp = 0;
+
+    /// <summary>Frames sent and received on the medium (PDP datagrams, PTP frames), for the F8 capture.</summary>
+    [SnapshotIgnore]
+    internal long PdpFramesSent, PdpFramesReceived, PtpFramesSent, PtpFramesReceived;
 
     /// <summary>A datagram received on a PDP socket, waiting for sceNetAdhocPdpRecv.</summary>
     sealed record PdpDatagram(byte[] Source, ushort SourcePort, byte[] Data);
@@ -51,16 +62,28 @@ public sealed partial class NetAdhoc
     }
 
     /// <summary>A frame of the joined network: a PDP datagram goes to the socket bound to its port, when its buffer
-    /// has room (a datagram that does not fit is dropped, as a full socket buffer drops it).</summary>
+    /// has room (a datagram that does not fit is dropped, as a full socket buffer drops it); a PTP frame to its
+    /// connection or listener.</summary>
     void OnFrame(AdhocFrame frame)
     {
-        if (frame.EtherType != PspAdhocEtherType || frame.Payload.Length < PdpHeaderSize)
+        if (frame.EtherType != PspAdhocEtherType || frame.Payload.Length < FrameHeaderSize)
         {
             return;
         }
 
-        ushort port = BinaryPrimitives.ReadUInt16BigEndian(frame.Payload);
-        ushort sourcePort = BinaryPrimitives.ReadUInt16BigEndian(frame.Payload.AsSpan(2));
+        byte kind = frame.Payload[0];
+        ushort port = BinaryPrimitives.ReadUInt16BigEndian(frame.Payload.AsSpan(1));
+        ushort sourcePort = BinaryPrimitives.ReadUInt16BigEndian(frame.Payload.AsSpan(3));
+        if (kind != FramePdp)
+        {
+            lock (_lock)
+            {
+                OnPtpFrame(kind, frame.Source, port, sourcePort, frame.Payload.AsSpan(FrameHeaderSize));
+            }
+
+            return;
+        }
+
         byte[] data = frame.Payload.AsSpan(PdpHeaderSize).ToArray();
         lock (_lock)
         {
@@ -72,6 +95,7 @@ public sealed partial class NetAdhoc
 
             socket.Inbox.Enqueue(new PdpDatagram(frame.Source, sourcePort, data));
             socket.QueuedBytes += data.Length;
+            PdpFramesReceived++;
             Monitor.PulseAll(_lock);
         }
     }
@@ -79,17 +103,71 @@ public sealed partial class NetAdhoc
     /// <summary>Sends a PDP datagram on the joined network; false when there is no medium or no network.</summary>
     bool SendPdp(ReadOnlySpan<byte> destination, ushort port, ushort sourcePort, ReadOnlySpan<byte> data)
     {
+        return SendFrame(FramePdp, destination, port, sourcePort, data);
+    }
+
+    /// <summary>Sends a frame of <paramref name="kind"/> on the joined network; false when there is no medium or no
+    /// network.</summary>
+    bool SendFrame(byte kind, ReadOnlySpan<byte> destination, ushort port, ushort sourcePort, ReadOnlySpan<byte> data)
+    {
         AdhocMedium? medium = Medium;
         if (medium == null)
         {
             return false;
         }
 
-        byte[] payload = new byte[PdpHeaderSize + data.Length];
-        BinaryPrimitives.WriteUInt16BigEndian(payload, port);
-        BinaryPrimitives.WriteUInt16BigEndian(payload.AsSpan(2), sourcePort);
-        data.CopyTo(payload.AsSpan(PdpHeaderSize));
-        return medium.Send(destination, PspAdhocEtherType, payload);
+        byte[] payload = new byte[FrameHeaderSize + data.Length];
+        payload[0] = kind;
+        BinaryPrimitives.WriteUInt16BigEndian(payload.AsSpan(1), port);
+        BinaryPrimitives.WriteUInt16BigEndian(payload.AsSpan(3), sourcePort);
+        data.CopyTo(payload.AsSpan(FrameHeaderSize));
+        bool sent = medium.Send(destination, PspAdhocEtherType, payload);
+        if (sent)
+        {
+            if (kind == FramePdp)
+            {
+                Interlocked.Increment(ref PdpFramesSent);
+            }
+            else
+            {
+                Interlocked.Increment(ref PtpFramesSent);
+            }
+        }
+
+        return sent;
+    }
+
+    /// <summary>
+    /// The F8 capture's context.txt "adhoc:" line: off, or the medium (UDP port, stations heard, group, frames; no
+    /// address or nickname), whether the game initialised the library and its control part, and the PDP and PTP sockets
+    /// with the frames each kind sent and received.
+    /// </summary>
+    public static string ContextLine(Emulator emu)
+    {
+        NetAdhoc? adhoc = emu.Hle.Modules.OfType<NetAdhoc>().FirstOrDefault();
+        AdhocMedium? medium = emu.Host?.Adhoc;
+        string mediumText = medium == null ? "off (\"Ad hoc pela rede local\" / --adhoc-lan=on turns it on)" : "on, " + medium.Describe();
+        if (adhoc == null)
+        {
+            return "adhoc: " + mediumText;
+        }
+
+        return "adhoc: " + mediumText + "; " + adhoc.SocketsLine();
+    }
+
+    string SocketsLine()
+    {
+        lock (_lock)
+        {
+            int established = _ptp.Values.Count(s => s.State == PtpStateEstablished);
+            int listening = _ptp.Values.Count(s => s.State == PtpStateListen);
+            int connecting = _ptp.Values.Count(s => s.State == PtpStateSynSent);
+            int closedByPeer = _ptp.Values.Count(s => s.PeerClosed);
+            return $"library {(_inited ? "on" : "off")}, control {(_ctlInited ? "on" : "off")}, "
+                + $"PDP sockets {_pdp.Count} (datagrams sent {Interlocked.Read(ref PdpFramesSent)} received {PdpFramesReceived}), "
+                + $"PTP sockets {_ptp.Count} ({established} connected, {listening} listening, {connecting} connecting, "
+                + $"{closedByPeer} closed by the peer; frames sent {Interlocked.Read(ref PtpFramesSent)} received {PtpFramesReceived})";
+        }
     }
 
     /// <summary>The SSID of the group <paramref name="groupName"/> of the current ad hoc id (NID_F87F9518's), as the

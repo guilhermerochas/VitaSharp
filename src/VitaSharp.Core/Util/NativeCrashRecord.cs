@@ -46,6 +46,10 @@ public static unsafe partial class NativeCrashRecord
     internal const int OffGuestCode = 124, OffGuestCodeRead = 128, OffIovLocal = 192, OffIovRemote = 208,
         OffGuestBytes = 1024, GuestBytesMax = 2048;
 
+    /// <summary>The guest r0-r14 of the state (in the code arena, the state register valid: else zero), and whether
+    /// the handler already wrote its stderr line (<see cref="s_lineFields"/>).</summary>
+    internal const int OffGuestRegisters = 132, GuestRegisterCount = 15, OffLineWritten = 224;
+
     /// <summary>The log ring after the record page: [0] lines written (uint), then <see cref="RingSlots"/> slots of
     /// <see cref="RingSlotBytes"/> (a ushort length and the line's UTF-8, cut to fit) from <see cref="RingSlotsOffset"/>.</summary>
     internal const int RingSlots = 64, RingSlotBytes = 128, RingSlotsOffset = 64, RingBytes = 2 * PageBytes + 64;
@@ -62,7 +66,12 @@ public static unsafe partial class NativeCrashRecord
     // the handler's data block: the code arena, the block table, libc's signal (macOS), the previous actions
     // (Linux kernel sigaction layout: handler, flags, restorer, mask) by signal number, a zeroed SIG_DFL action
     internal const int DataArenaLo = 0, DataArenaHi = 8, DataTable = 16, DataSignalFn = 24, DataDefaultAction = 32,
-        DataOld = 64, DataSize = DataOld + 32 * 32;
+        DataOld = 64;
+
+    // macOS: libc's write and mach_vm_read_overwrite with the task port (mach_task_self()); all: the hex digits and
+    // the stderr line's template (LineTemplate), filled in place by the handler
+    internal const int DataWriteFn = DataOld + 32 * 32, DataMachReadFn = DataWriteFn + 8, DataMachTask = DataWriteFn + 16,
+        DataHexDigits = DataWriteFn + 32, DataLine = DataHexDigits + 16, DataLineMax = 1024, DataSize = DataLine + DataLineMax;
 
     /// <summary>The block table's granule: one 16-byte entry (start offset, size, guest pc | thumb) per 256 bytes.</summary>
     internal const int GranuleShift = 8;
@@ -194,7 +203,7 @@ public static unsafe partial class NativeCrashRecord
     public readonly record struct CrashRecord(uint State, int Signal, ulong Pc, ulong Address, ulong Reg1, ulong Reg2,
         bool InArena, ulong ArenaOffset, ulong StatePointer, uint GuestR15, uint GuestThumb, uint BlockKey,
         uint BlockOffset, uint ThreadId, string ThreadName, uint Arch, uint Os, uint Pid, long StartMs,
-        uint GuestCode = 0, uint GuestCodeNow = 0);
+        uint GuestCode = 0, uint GuestCodeNow = 0, uint[]? GuestRegisters = null);
 
     /// <summary>
     /// The previous session's last log lines from its record file (oldest first, at most <paramref name="max"/>): the
@@ -256,8 +265,40 @@ public static unsafe partial class NativeCrashRecord
             U64(page, OffReg1), U64(page, OffReg2), U32(page, OffInArena) != 0, U64(page, OffArenaOffset),
             U64(page, OffStatePointer), U32(page, OffGuestR15), U32(page, OffGuestThumb), U32(page, OffBlockKey),
             U32(page, OffBlockOffset), U32(page, OffThreadId), threadName, U32(page, OffArch), U32(page, OffOs),
-            U32(page, OffPid), (long)U64(page, OffStartMs), U32(page, OffGuestCode), GuestCodeReadBack(page));
+            U32(page, OffPid), (long)U64(page, OffStartMs), U32(page, OffGuestCode), GuestCodeReadBack(page),
+            GuestRegistersOf(page));
         return true;
+    }
+
+    /// <summary>The guest r0-r14 the handler copied from the state (null: a fault outside the arena or no valid state).</summary>
+    private static uint[]? GuestRegistersOf(ReadOnlySpan<byte> page)
+    {
+        ulong state = U64(page, OffStatePointer);
+        if (U32(page, OffInArena) == 0 || state == 0 || (state & 7) != 0)
+        {
+            return null;
+        }
+
+        uint[] registers = new uint[GuestRegisterCount];
+        for (int i = 0; i < GuestRegisterCount; i++)
+        {
+            registers[i] = U32(page, OffGuestRegisters + i * 4);
+        }
+
+        return registers;
+    }
+
+    /// <summary>", guest r0=0x.. ... r12=0x.. sp=0x.. lr=0x..": the guest r0-r14 of the state, in both crash lines.</summary>
+    public static string FormatGuestRegisters(ReadOnlySpan<uint> guest)
+    {
+        var sb = new System.Text.StringBuilder(", guest");
+        for (int i = 0; i < 13; i++)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $" r{i}=0x{guest[i]:X}");
+        }
+
+        sb.Append(CultureInfo.InvariantCulture, $" sp=0x{guest[13]:X8} lr=0x{guest[14]:X8}");
+        return sb.ToString();
     }
 
     /// <summary>The guest code word of the bytes the handler read back at the crash (0: none, or not all of them).</summary>
@@ -313,7 +354,13 @@ public static unsafe partial class NativeCrashRecord
         {
             string stateReg = record.Arch == ArchArm64 ? "x19" : "rbx";
             sb.Append(FormatGuestState(record.GuestR15, record.GuestThumb, stateReg, record.StatePointer));
-            // the guest code read back by the handler (Linux/Android); macOS reads none: clean or dirty is not known
+            if (record.GuestRegisters is { Length: GuestRegisterCount } guest)
+            {
+                sb.Append(FormatGuestRegisters(guest));
+            }
+
+            // the guest code read back by the handler (process_vm_readv on Linux/Android, mach_vm_read_overwrite on
+            // macOS); none read: clean or dirty is not known
             sb.Append(record.GuestCode != 0 && record.GuestCodeNow != 0 ? FormatBlockCode(record.GuestCode, record.GuestCodeNow) : BlockUnknown);
         }
 
@@ -567,7 +614,17 @@ public static unsafe partial class NativeCrashRecord
         {
             nint libSystem = NativeLibrary.Load("/usr/lib/libSystem.B.dylib");
             *(ulong*)(s_data + DataSignalFn) = (ulong)NativeLibrary.GetExport(libSystem, "signal");
+            *(ulong*)(s_data + DataWriteFn) = (ulong)NativeLibrary.GetExport(libSystem, "write");
+            // mach_task_self() is the global mach_task_self_ (the task's port name, fixed for the process)
+            if (NativeLibrary.TryGetExport(libSystem, "mach_vm_read_overwrite", out nint machRead)
+                && NativeLibrary.TryGetExport(libSystem, "mach_task_self_", out nint taskSelf))
+            {
+                *(uint*)(s_data + DataMachTask) = *(uint*)taskSelf;
+                *(ulong*)(s_data + DataMachReadFn) = (ulong)machRead;
+            }
         }
+
+        WriteLineTemplate(s_data);
 
         var layout = SignalFrameLayout.For(arch, mac);
         byte* code = PlaceCode(arch, rip => arch == Architecture.Arm64
@@ -582,7 +639,7 @@ public static unsafe partial class NativeCrashRecord
         int installed = 0;
         foreach (int signal in Signals)
         {
-            if (mac ? InstallMac(signal, code) : InstallLinux(signal, code, arch == Architecture.X64))
+            if (mac ? InstallMac(signal, code) : InstallLinux(signal, code, arch == Architecture.X64, s_data))
             {
                 installed++;
             }
@@ -608,14 +665,15 @@ public static unsafe partial class NativeCrashRecord
     /// Puts the handler in front of <paramref name="signal"/>'s current action and keeps that action in the data block
     /// (the one the handler chains to). SIGSEGV with the data aborts' handler already installed
     /// (<see cref="HostFaultSignals"/>): behind it instead, so a data abort it resumes never reaches the record (in front,
-    /// one resumed at the same pc, the page made read/write again, would stay a fatal crash). The tests call it with a table in place of the
-    /// kernel's actions.
+    /// one resumed at the same pc, the page made read/write again, would stay a fatal crash). The previous action goes
+    /// into <paramref name="data"/>, the handler's data block. The tests call it with a table in place of the kernel's
+    /// actions and a data block of their own, never the installed handler's (the test host has one: TestHostCrashLog).
     /// </summary>
-    internal static bool InstallLinux(int signal, byte* code, bool x64)
+    internal static bool InstallLinux(int signal, byte* code, bool x64, byte* data)
     {
         if (signal == KernelSignalActions.Sigsegv && HostFaultSignals.InsertBehind((ulong)code, out KernelSigaction behind))
         {
-            WritePrevious(signal, behind);
+            WritePrevious(data, signal, behind);
             return true;
         }
 
@@ -645,7 +703,7 @@ public static unsafe partial class NativeCrashRecord
             }
         }
 
-        WritePrevious(signal, old);
+        WritePrevious(data, signal, old);
         KernelSigaction action = new()
         {
             Handler = (ulong)code,
@@ -657,20 +715,13 @@ public static unsafe partial class NativeCrashRecord
     }
 
     /// <summary>The action the handler chains to for <paramref name="signal"/> (the handler address last).</summary>
-    private static void WritePrevious(int signal, in KernelSigaction previous)
+    private static void WritePrevious(byte* data, int signal, in KernelSigaction previous)
     {
-        byte* slot = s_data + DataOld + signal * 32;
+        byte* slot = data + DataOld + signal * 32;
         *(ulong*)(slot + 8) = previous.Flags;
         *(ulong*)(slot + 16) = previous.Restorer;
         *(ulong*)(slot + 24) = previous.Mask;
         Volatile.Write(ref *(ulong*)slot, previous.Handler);
-    }
-
-    /// <summary>Tests: the handler data block <see cref="InstallLinux"/> writes into (null: none).</summary>
-    internal static byte* DataForTests
-    {
-        get => s_data;
-        set => s_data = value;
     }
 
     private static bool InstallMac(int signal, byte* code)

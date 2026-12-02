@@ -133,7 +133,7 @@ public sealed unsafe class AndroidMediaPlayer : MediaPlayerBase
                 else if (audio < 0 && mime.StartsWith("audio/", StringComparison.Ordinal))
                     audio = i;
                 else if (mime.StartsWith("video/", StringComparison.Ordinal))
-                    Log.WarnOnce("avplayer-mime" + mime, $"AvPlayer: video codec {mime} is not supported (H.264 only)");
+                    Log.WarnOnce($"avplayer-mime{mime}", $"AvPlayer: video codec {mime} is not supported (H.264 only)");
             }
             var p = new AndroidMediaPlayer(ex, video, audio);
             if (!p.HasVideo && !p.HasAudio)

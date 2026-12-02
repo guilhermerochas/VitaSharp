@@ -121,16 +121,18 @@ public sealed partial class ThreadMgr : HleModule
         if (t == null) return SceError.UNKNOWN_THREAD_ID;
         if (priority == 0) priority = t.InitPriority;
         t.Priority = ResolvePriority(priority);
+        Scheduler.PriorityChanged(t); // threadmgr reschedules on the change: a runner now below a waiter gives way at once
         return 0;
     }
 
     [Hle(Cost = HleCost.SchedulerWait)]
-    int sceKernelChangeThreadCpuAffinityMask(int thid, int mask)
+    internal int sceKernelChangeThreadCpuAffinityMask(int thid, int mask)
     {
         var t = K.GetThread(thid);
         if (t == null) return SceError.UNKNOWN_THREAD_ID;
         int old = t.Affinity;
         t.Affinity = mask;
+        Scheduler.AffinityChanged(t); // a runner whose core left its mask moves at once
         return old;
     }
 
@@ -243,22 +245,51 @@ public sealed partial class ThreadMgr : HleModule
         return t.Uid;
     }
 
+    /// <summary>The shortest delay threadmgr arms (FW 3.74, os0:kd/threadmgr.skprx, the delay common to every
+    /// sceKernelDelayThread* export): a request of 1 to 199 us waits 200 us.</summary>
+    internal const uint MinimumDelayUs = 200;
+
+    /// <summary>The floor of the *200 exports (sceKernelDelayThread200, sceKernelDelayThreadCB200): threadmgr raises a
+    /// request under 201 us to 201 us before the common delay.</summary>
+    internal const uint Delay200FloorUs = 201;
+
+    /// <summary>The delay threadmgr arms for a request of <paramref name="usec"/>: 0 stays 0 (its own case), 1 to 199
+    /// become <see cref="MinimumDelayUs"/>.</summary>
+    internal static uint ArmedDelayUs(uint usec)
+    {
+        if (usec != 0 && usec < MinimumDelayUs)
+        {
+            return MinimumDelayUs;
+        }
+
+        return usec;
+    }
+
     [Hle("sceKernelDelayThread", Cost = HleCost.SchedulerWait)]
     [Hle("sceKernelDelayThreadCB", Cost = HleCost.SchedulerWait, CallbackWait = true)]
     internal int sceKernelDelayThread(uint usec)
     {
-        Kernel.Wait.Sleep(usec);
+        Kernel.Wait.Sleep(ArmedDelayUs(usec));
         return 0;
     }
 
-    [Hle(Cost = HleCost.SchedulerWait)] int sceKernelDelayThread200(uint usec) { Kernel.Wait.Sleep(Math.Max(usec, 200u)); return 0; }
+    [Hle(Cost = HleCost.SchedulerWait)]
+    int sceKernelDelayThread200(uint usec)
+    {
+        Kernel.Wait.Sleep(Math.Max(usec, Delay200FloorUs));
+        return 0;
+    }
 
-    /// <summary>DelayThreadCB with the 200 us minimum; runs the callbacks that arrive.</summary>
+    /// <summary>DelayThreadCB with the 201 us floor; runs the callbacks that arrive.</summary>
     [Hle(Cost = HleCost.SchedulerWait, CallbackWait = true)]
     int sceKernelDelayThreadCB200(uint usec)
     {
-        Kernel.Wait.Sleep(Math.Max(usec, 200u));
-        if (Self.PendingCallbacks > 0) ProcessCallbacks(Self);
+        Kernel.Wait.Sleep(Math.Max(usec, Delay200FloorUs));
+        if (Self.PendingCallbacks > 0)
+        {
+            ProcessCallbacks(Self);
+        }
+
         return 0;
     }
 

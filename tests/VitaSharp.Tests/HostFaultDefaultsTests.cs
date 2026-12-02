@@ -7,7 +7,8 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// Which hosts find data aborts through host faults instead of a guard per access
 /// (<see cref="HostFaultAborts.Arm64SignalHandlerUsed"/>): on Linux and Android ARM64 with 4 KB host pages it is the
-/// default, as fastmem is in Dynarmic and Box64; VITASHARP_DATA_ABORT_FAULTS=0 and 16 KB host pages keep the guards.
+/// default, as fastmem is in Dynarmic and Box64, and so it is on Linux x86-64 with 4 KB pages
+/// (<see cref="HostFaultAborts.X64SignalHandlerUsed"/>); VITASHARP_DATA_ABORT_FAULTS=0 and 16 KB host pages keep the guards.
 /// </summary>
 public sealed class HostFaultDefaultsTests
 {
@@ -43,6 +44,23 @@ public sealed class HostFaultDefaultsTests
     }
 
     [Fact]
+    public void ALinuxX64HostWith4KbPagesUsesHostFaultsByDefault()
+    {
+        Assert.True(HostFaultAborts.X64SignalHandlerUsed(true, Architecture.X64, 4096, null));
+        Assert.True(HostFaultAborts.X64SignalHandlerUsed(true, Architecture.X64, 4096, ""));
+        Assert.True(HostFaultAborts.X64SignalHandlerUsed(true, Architecture.X64, 4096, "1"));
+        Assert.False(HostFaultAborts.X64SignalHandlerUsed(true, Architecture.X64, 4096, "0"));
+    }
+
+    [Fact]
+    public void OtherHostsAreNotTheX64SignalHandlersPath()
+    {
+        Assert.False(HostFaultAborts.X64SignalHandlerUsed(false, Architecture.X64, 4096, null)); // Windows: the vectored handler; macOS: guards
+        Assert.False(HostFaultAborts.X64SignalHandlerUsed(true, Architecture.Arm64, 4096, null));
+        Assert.False(HostFaultAborts.X64SignalHandlerUsed(true, Architecture.X64, 16384, null));
+    }
+
+    [Fact]
     public void TheCaptureLineSaysWhichWayNativeCodeFindsDataAborts()
     {
         Assert.Equal("data aborts: a handler is registered; native code finds them through host faults (no check per access)",
@@ -61,6 +79,14 @@ public sealed class HostFaultDefaultsTests
         if (expected)
         {
             Assert.True(HostFaultAborts.Supported);
+        }
+
+        bool x64 = HostFaultAborts.X64SignalHandlerUsed(OperatingSystem.IsLinux(), RuntimeInformation.ProcessArchitecture,
+            Environment.SystemPageSize, Environment.GetEnvironmentVariable(VitaSharp.Core.Util.EnvVars.DataAbortFaults));
+        if (x64)
+        {
+            Assert.True(HostFaultAborts.Supported);
+            Assert.True(HostFaultAborts.X64FaultExits); // the x64 backend lays out fault exits, no guard per access
         }
     }
 }

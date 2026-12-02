@@ -67,6 +67,17 @@ public static class PkgFixture
         return Package(contentId, 0x15, sfo, all);
     }
 
+    /// <summary>A PS Vita theme package (content type 0x1F) with <paramref name="files"/> (theme.xml, its images and
+    /// sounds; a null content is a folder).</summary>
+    public static byte[] BuildTheme(string contentId, params (string Name, byte[]? Data)[] files)
+    {
+        string titleId = contentId.Substring(7, 9);
+        byte[] sfo = Sfo(("CONTENT_ID", contentId), ("TITLE", "Theme"), ("TITLE_ID", titleId));
+        var all = new List<(string Name, byte[]? Data)> { ("sce_sys", null), ("sce_sys/param.sfo", sfo) };
+        all.AddRange(files);
+        return Package(contentId, 0x1F, sfo, all);
+    }
+
     /// <summary>A PlayStation Mobile package (content type 0x18, no PARAM.SFO block, as pkg2zip reads one) with
     /// <paramref name="files"/> (item names as in the package: "content/Application/app.exe"...).</summary>
     public static byte[] BuildPsm(string contentId, params (string Name, byte[]? Data)[] files) =>

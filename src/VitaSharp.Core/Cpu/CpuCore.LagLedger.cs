@@ -155,6 +155,7 @@ public sealed unsafe partial class CpuCore
     /// <summary>The thread leaves guest code for host work (an HLE call, the end of <see cref="Run"/>).</summary>
     internal void EnterHostWork()
     {
+        PaySlowdown(stillInGuest: false); // the stretch of guest code ends: a slow core takes longer over it
         Volatile.Write(ref _lagHostWorkSince, GuestClock.HostNow());
     }
 
@@ -162,6 +163,7 @@ public sealed unsafe partial class CpuCore
     /// start, when the core was taken inside it) leaves the ledger's host time.</summary>
     internal void LeaveHostWork()
     {
+        ResumeSlowdown();
         long since = Volatile.Read(ref _lagHostWorkSince);
         if (since == 0)
         {

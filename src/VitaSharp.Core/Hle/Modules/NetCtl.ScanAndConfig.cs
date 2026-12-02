@@ -95,8 +95,14 @@ public sealed partial class Net
             }
         }
 
-        // the list of NID_6A56FC3A with this one entry: the same length check, nothing to scan
-        return GuestMemory.ReadCString(ssid, 0x22).Length >= 0x21 ? NETCTL_SSID_TOO_LONG : 0;
+        // the list of NID_6A56FC3A with this one entry: the same length check and the same scan
+        if (GuestMemory.ReadCString(ssid, 0x22).Length >= 0x21)
+        {
+            return NETCTL_SSID_TOO_LONG;
+        }
+
+        TryStartSyntheticScan();
+        return 0;
     }
 
     /// <summary>NID_15BEEEF5(void): stops the ad hoc authentication server NID_1172C5FC starts (its thread and

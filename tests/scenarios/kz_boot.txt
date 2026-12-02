@@ -1,4 +1,0 @@
-# Killzone Mercenary: boot to the connection dialog, turbo
-title=PCSC00045
-data=%USERPROFILE%\VitaSharp\.vitadata
-args=--turbo --frames=3000 --dump-every=150

@@ -1,3 +1,0 @@
-title=PCSC00045
-data=%USERPROFILE%\VitaSharp\.vitadata
-args=--frames=7800 --seconds=700 --dump-every=50 --no-inspect --input=tap@f700:0.5:0.5,tap@f1550:0.815:0.763,tap@f2450:0.25:0.37,tap@f3100:0.5:0.5,tap@f3500:0.5:0.5:f120,tap@f3800:0.5:0.5:f120,tap@f4100:0.5:0.5:f120,lstick@f7200:0:-1:f200,rstick@f7450:1:0:f20,lstick@f7550:0:-1:f250

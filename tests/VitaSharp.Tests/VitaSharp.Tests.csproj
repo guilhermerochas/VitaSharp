@@ -18,6 +18,14 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
 
+  <!-- the repository root, recorded for TestRepoRoot: tests that read repository files still find it when the suite is built with -o outside the repository -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>RepoRoot</_Parameter1>
+      <_Parameter2>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
@@ -39,6 +47,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\VitaSharp.Gxm.Shader\VitaSharp.Gxm.Shader.csproj" />
     <ProjectReference Include="..\..\src\VitaSharp.Core\VitaSharp.Core.csproj" />
     <!-- DeveloperGatingTests: the renderer of a normal build has none of the developer tooling -->
     <ProjectReference Include="..\..\src\VitaSharp.Renderer.Vulkan\VitaSharp.Renderer.Vulkan.csproj" />

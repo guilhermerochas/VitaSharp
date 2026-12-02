@@ -14,6 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\VitaSharp.Gxm.Shader\VitaSharp.Gxm.Shader.csproj" />
     <ProjectReference Include="..\VitaSharp.Core\VitaSharp.Core.csproj" />
     <!-- Bool32ReportGenerator: the Vulkan feature report without reflection (VulkanCapabilityReport) -->
     <ProjectReference Include="..\VitaSharp.Core.Generators\VitaSharp.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" UndefineProperties="RuntimeIdentifier;PublishAot;PublishTrimmed;SelfContained" />

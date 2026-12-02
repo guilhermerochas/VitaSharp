@@ -24,8 +24,8 @@ namespace VitaSharp.Core.Cpu.Native;
 /// </list>
 /// Hosts: Windows x64 (a vectored handler: native filter + managed <see cref="OnFault"/>, and the lazy commit handler);
 /// Linux and Android on ARM64 and Linux on x86-64, with 4 KB host pages (a SIGSEGV handler in machine code,
-/// <see cref="HostFaultSignals"/>): on by default on ARM64 (VITASHARP_DATA_ABORT_FAULTS=0 keeps the guards), opt-in
-/// with VITASHARP_DATA_ABORT_FAULTS=1 on Linux x86-64 until a Linux host confirms it.
+/// <see cref="HostFaultSignals"/>): on by default on both (VITASHARP_DATA_ABORT_FAULTS=0 keeps the
+/// guards).
 /// Elsewhere (16 KB host pages: Apple silicon, some Android kernels; macOS x64), and in the interpreter, the IL backend and callouts, the explicit
 /// guards stay.
 /// </summary>
@@ -51,9 +51,18 @@ public static unsafe partial class HostFaultAborts
         return linuxOrAndroid && architecture == Architecture.Arm64 && hostPageSize == (int)GuestMemory.PageSize && mode != "0";
     }
 
-    /// <summary>Linux on x86-64 with 4 KB pages: the signal handler (VITASHARP_DATA_ABORT_FAULTS=1).</summary>
-    private static bool LinuxX64 => OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64
-        && Environment.SystemPageSize == (int)GuestMemory.PageSize && s_mode == "1";
+    /// <summary>Linux on x86-64 with 4 KB pages: the signal handler (on unless VITASHARP_DATA_ABORT_FAULTS=0).</summary>
+    private static bool LinuxX64 => X64SignalHandlerUsed(OperatingSystem.IsLinux(), RuntimeInformation.ProcessArchitecture,
+        Environment.SystemPageSize, s_mode);
+
+    /// <summary>Whether a Linux host uses the signal handler on x86-64 instead of the guards: on by default with 4 KB
+    /// host pages, as on Windows x64 and Linux ARM64 (the same fault exits of the x64 emitter, entered from the SIGSEGV
+    /// handler; the data abort matrix passes through it on a Linux x86-64 host, 01/12/2026). VITASHARP_DATA_ABORT_FAULTS=0
+    /// keeps the guards; other page sizes always do.</summary>
+    internal static bool X64SignalHandlerUsed(bool linux, Architecture architecture, int hostPageSize, string? mode)
+    {
+        return linux && architecture == Architecture.X64 && hostPageSize == (int)GuestMemory.PageSize && mode != "0";
+    }
 
     /// <summary>Host faults replace the guards on this host (the guest windows are armed for them).</summary>
     public static bool Supported { get; } = WindowsX64 || LinuxArm64 || LinuxX64;
@@ -92,8 +101,12 @@ public static unsafe partial class HostFaultAborts
     private static ulong* s_sites;
     private static int s_siteCapacity, s_siteCount;
 
-    /// <summary>Data aborts entered through a host fault (statistics, tests).</summary>
+    /// <summary>Data aborts entered through the Windows vectored handler or <see cref="Classify"/> (statistics, tests).</summary>
     public static long Entered;
+
+    /// <summary>Data aborts entered through a host fault on any host: <see cref="Entered"/> plus the ones the Linux and
+    /// Android signal handler counts in its data block (<see cref="HostFaultSignals"/>, machine code).</summary>
+    public static long EnteredTotal => Interlocked.Read(ref Entered) + HostFaultSignals.Entered;
 
     [LibraryImport("kernel32.dll")]
     private static partial nint AddVectoredExceptionHandler(uint first, void* handler);

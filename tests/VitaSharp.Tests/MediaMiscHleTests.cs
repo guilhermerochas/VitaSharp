@@ -663,6 +663,60 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
         Assert.Equal(0, Call(g, "sceG729DecodeReset", ctx));
     }
 
+    /// <summary>Every codec the guest asks for is named in the log and the F8 context/report, missing or supported.</summary>
+    [Fact]
+    public void CodecUsageNamesEveryRequestedCodec()
+    {
+        var g = new G729();
+        uint ctx = fixture.Memory.Alloc(0x2000, "g729-usage"), io = ctx + 0x1000;
+        Assert.Equal(0, Call(g, "sceG729EncodeInit", ctx, 0u));
+        Assert.Equal(0, Call(g, "sceG729EncodeCore", ctx, io, io + 0x200));
+        Assert.Equal(0, Call(g, "sceG729DecodeInit", ctx));
+        Assert.Equal(0, Call(g, "sceG729DecodeCore", ctx, io + 0x200, io + 0x400));
+
+        var a = new Audioenc();
+        uint init = fixture.Memory.Alloc(8, "audioenc-usage");
+        GuestMemory.W32(init, 8);
+        GuestMemory.W32(init + 4, 1);
+        Assert.Equal(0, Call(a, "sceAudioencInitLibrary", Audioenc.TYPE_CELP, init));
+        Assert.Equal(0, Call(a, "sceAudioencCreateEncoder", NewEncCtrl(3850), Audioenc.TYPE_CELP));
+
+        var j = new Jpeg();
+        Assert.Equal(Jpeg.ERR_EXCEED_MAX_SPLIT_DECODER, Call(j, "sceJpegCreateSplitDecoder", 0u, 0u, 0u, 0u));
+
+        List<string> context = new(VitaSharp.Core.Media.CodecUsage.ContextLines());
+        Assert.Contains(context, l => l.StartsWith("codec: G.729 encoder (SceG729)	missing	", StringComparison.Ordinal));
+        Assert.Contains(context, l => l.StartsWith("codec: CELP encoder (SceAudioenc)	missing	", StringComparison.Ordinal));
+        Assert.Contains(context, l => l.StartsWith("codec: JPEG split decoder (SceJpeg)	missing	", StringComparison.Ordinal));
+        Assert.Contains(context, l => l.StartsWith("codec: G.729 decoder (SceG729)	", StringComparison.Ordinal));
+
+        List<string> report = VitaSharp.Core.Media.CodecUsage.ReportSection([], context);
+        Assert.StartsWith("Codecs: ", report[0]);
+        Assert.Contains(report, l => l.StartsWith("  MISSING G.729 encoder (SceG729) (", StringComparison.Ordinal) && l.Contains("zero 10-byte frames"));
+        Assert.Contains(report, l => l.StartsWith("  MISSING JPEG split decoder (SceJpeg) (", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void CodecReportPrefersTheStopAndListsMissingThenSupported()
+    {
+        string[] start = ["codec: ATRAC9 decoder (SceAudiodec)	supported	1	"];
+        string[] stop =
+        [
+            "codec: CELP decoder (SceAudiodec)	missing	7	no CELP synthesis",
+            "codec: ATRAC9 decoder (SceAudiodec)	supported	40	",
+            "other: line",
+        ];
+        List<string> report = VitaSharp.Core.Media.CodecUsage.ReportSection(start, stop);
+        Assert.Equal(
+        [
+            "Codecs: 2 requested, 1 missing in the emulator",
+            "  MISSING CELP decoder (SceAudiodec) (7 calls): no CELP synthesis",
+            "  supported ATRAC9 decoder (SceAudiodec) (40 calls)",
+        ], report);
+        Assert.Equal("Codecs: 1 requested, 0 missing in the emulator", VitaSharp.Core.Media.CodecUsage.ReportSection(start, [])[0]);
+        Assert.Empty(VitaSharp.Core.Media.CodecUsage.ReportSection([], []));
+    }
+
     // ------------------------------------------------------------------ SceVideoenc / SceLibMp4Recorder / SceHandwriting
 
     [Fact]
@@ -711,7 +765,7 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
     [Fact]
     public void AvcencEncodesCameraPicture()
     {
-        if (!VitaSharp.Core.Media.FFmpegLoader.Available)
+        if (!FFmpegRequirement.CanRun())
         {
             return;
         }

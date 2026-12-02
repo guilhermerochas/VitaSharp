@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=3a9a5373054f2aa82696087a87f7c8097eaa4d7b77626c91381411645debbbe8 -->
+<!-- pair: development.md sha256=b10cd53e7dae7469f7c8f51a69a9b10464d3d57097479f92bbd4c1ca855f6c49 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -14,8 +14,8 @@ Como compilar, testar e mudar o VitaSharp; de volta ao [README](../README.pt-BR.
 ## Compilar e testar
 
 Precisa do [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). O primeiro build baixa o FFmpeg (vídeos
-e MP3/AAC); as outras bibliotecas nativas vêm do NuGet. No macOS o FFmpeg vem do sistema (`brew install ffmpeg`), e
-o Vulkan do MoltenVK (`brew install molten-vk vulkan-loader`).
+e MP3/AAC); as outras bibliotecas nativas vêm do NuGet. No macOS o FFmpeg vem do sistema (`brew install ffmpeg@8`), e
+o Vulkan do MoltenVK (`brew install molten-vk vulkan-loader`). Precisa ser a série 8.x (libavcodec.62): a fórmula ffmpeg comum do Homebrew é 9.x (libavcodec.63), então usa-se a ffmpeg@8 (keg-only), achada em opt/ffmpeg@8/lib sob /opt/homebrew ou /usr/local (`VITASHARP_FFMPEG` aponta outra pasta); o job de macOS do CI instala, e os testes que decodificam com o FFmpeg falham (não são pulados) quando a variável `CI` está definida e ele falta (`FFmpegRequirement`); sem `CI` eles são pulados.
 
 O FFmpeg é baixado uma vez por usuário (`build/FFmpeg.proj`): o SHA-256 do arquivo é conferido e as cinco bibliotecas
 ficam num cache compartilhado, `%LOCALAPPDATA%\VitaSharp\cache\ffmpeg\<tag>\<rid>` no Windows e
@@ -38,14 +38,22 @@ dotnet build -c Release
 dotnet run --project src/VitaSharp.Desktop -c Release          # abre o launcher
 dotnet run --project src/VitaSharp.Desktop -c Release -- run <TITLEID>   # abre um jogo direto
 dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # testes rápidos (sem o fuzz da CPU)
+# (-o <pasta fora do repositório> funciona: o build grava a raiz do repo no assembly de teste; senão defina VITASHARP_REPO_ROOT)
 build/coverage.ps1                                              # relatório de cobertura dos testes (HTML + resumo; também .sh)
 build/test-shards.ps1                                           # a mesma suíte em 2 processos paralelos (também .sh; -Shards N)
 build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <saída>       # o jogo de teste sem janela: falha num FAIL (também .sh)
 build/testgame-compare.ps1 <results.txt> <gravação>           # uma rodada do jogo de teste contra a de um PS Vita de verdade (também .sh; -Record)
 ```
 
-A linha de comando tem também `install`, `install-firmware`, `boot-shell`, `test <cenário>` (cenários automáticos em
-[`tests/scenarios`](../tests/scenarios)), `replay-gpu`, `rerun`, `verify`, `imports`, `update` e outras:
+Projetos em `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memória; sem janela nem API gráfica), `VitaSharp.Gxm.Shader`
+(o tradutor de shaders: programas GXP/USSE do Vita para o GLSL compilado em SPIR-V, sem estado do emulador; usado pelo
+core, pelo renderizador Vulkan, pelo comando `shadercorpus` do Desktop e pelo Android, e compila sozinho com `dotnet
+build src/VitaSharp.Gxm.Shader`), `VitaSharp.Renderer.Vulkan`, `VitaSharp.Desktop`, `VitaSharp.Mobile.Core`,
+`VitaSharp.Android` e `VitaSharp.Core.Generators` (geradores de código). O projeto do tradutor não pode referenciar o
+core: o que os dois usam (`GxmFormats`, `GxmColorSurface`, as structs de vértice e de blend) fica no tradutor, e o que
+mexe com a memória do guest ou com arquivos (`GxmBlendInfoReader`, `GxpScanner`, `ShaderRecipeStore`) fica no core.
+
+A linha de comando tem também `install`, `install-firmware`, `boot-shell`, `test <cenário>` (cenários automáticos), `replay-gpu`, `rerun`, `verify`, `imports`, `update` e outras:
 `VitaSharp.Desktop --help`. Pacotes prontos (zip, instalador, tar.gz, AppImage, .app, .dmg; ReadyToRun ou Native AOT):
 `build/publish.ps1` / `build/publish.sh`.
 
@@ -153,7 +161,9 @@ Os scripts shell seguem o Google Shell Style Guide e precisam passar no ShellChe
 - Perfil: `dotnet-trace` / `dotnet-counters` (`dotnet tool install -g dotnet-trace`, todos os sistemas); no Windows
   também o PerfView e o WPR/WPA (Windows Performance Toolkit). Mais em
   [`docs/notes/developer-tools.md`](notes/developer-tools.md).
-- Toda variável de ambiente é declarada em `src/VitaSharp.Core/Util/EnvVars.cs`, com o que ela faz.
+- Toda variável de ambiente é declarada em `src/VitaSharp.Core/Util/EnvVars.cs`, com o que ela faz. As que o tradutor
+  de shaders lê tiram o valor de `src/VitaSharp.Gxm.Shader/ShaderEnvVars.cs` (esse projeto não pode referenciar o
+  core); o `EnvVars` continua listando todas.
 
 ## Requisitos dos testes
 
@@ -166,7 +176,7 @@ O que o `dotnet test tests/VitaSharp.Tests` precisa em cada sistema; um teste se
 | shaderc (testes do renderizador e de compilação de shaders; o renderizador também precisa dele) | vem do pacote Silk.NET.Shaderc.Native | vem do pacote (achado em `runtimes/linux-x64` também onde a busca do Silk.NET não acha, como no Ubuntu); quando essa cópia não carrega: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; carregado como `libshaderc.so.1`) | vem do pacote, senão o `brew install shaderc` do Homebrew |
 | Uma janela do desktop (testes do overlay do jogo) | sempre | uma tela X11 ou Wayland; sem tela: `xvfb-run dotnet test tests/VitaSharp.Tests` (`sudo apt install xvfb`) | pulados: o AppKit só cria janelas na thread principal, e os testes rodam em threads de trabalho |
 | OCR (`screen-text`, `ScreenTextTests`, o texto da tela no relatório do F8) | o Windows.Media.Ocr do sistema (Windows 10/11, pelo Windows PowerShell 5.1) com um idioma de OCR instalado (Configurações > Hora e idioma > Idioma; japonês para menus em japonês) | `sudo apt install tesseract-ocr` (`tesseract-ocr-jpn` para japonês) | `brew install tesseract` (`tesseract-lang` para japonês) |
-| FFmpeg (testes de decodificação de vídeo e áudio, os casos `video` do jogo de teste) | baixado pelo primeiro build | baixado pelo primeiro build | o do sistema: `brew install ffmpeg` |
+| FFmpeg (testes de decodificação de vídeo e áudio, os casos `video` do jogo de teste) | baixado pelo primeiro build | baixado pelo primeiro build | o do sistema: `brew install ffmpeg@8` |
 
 - Qualquer sistema: `VK_DRIVER_FILES` (ou `VK_ICD_FILENAMES`) com o manifesto ICD de um SwiftShader ou Mesa baixado é
   usado no lugar.

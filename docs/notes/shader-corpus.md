@@ -60,3 +60,27 @@ and the translator's warnings (sorted, `; `-joined) or the first line of the err
 `shadercorpus compare <old.tsv> <new.tsv>` matches programs by title and hash and prints `WORSE` lines (the verdict got
 worse, or it stayed `warning`/`unsupported-instruction` with a warning the old table did not have), `better` lines,
 and the counts of worse, better, new and gone programs. Exit code 2 when anything got worse, 0 otherwise.
+
+## The F8 capture's table (shaders.tsv)
+
+Every F8 capture ("Gravar tudo", desktop and Android) writes `shaders.tsv` in the same format: every distinct program
+the session registered (`GxmProgramInfo.DistinctPrograms`, one line per program content, whatever the addresses it
+was registered at), translated again with the same neutral hints and verdicts, under the title ID of the session
+(`NOTITLE` without one). Like the corpus it holds only hashes, verdicts and the translator's warnings, so it can go
+with a public report. So a capture compares directly with a corpus table of the same build or another:
+
+```
+VitaSharp.Desktop shadercorpus compare <corpus.tsv> <capture>/shaders.tsv
+```
+
+Programs of the corpus the session did not use are counted as `gone`; programs the session registered that the
+corpus does not have (built or decompressed at run time) as `new`.
+
+- The GLSL is checked by a shaderc compiler of the capture's own (`ShaderCompiler.ForChecks`: no disk cache, left out
+  of the PERF shaderc counters and of the input-wait monitor). A front-end without one writes the table with
+  `SPIR-V not checked` (no `invalid-spirv` verdict).
+- `session.txt` has the line `shaders: shaders.tsv N distinct programs (<count per verdict>), SPIR-V checked, <ms>`;
+  when the window closes while saving, the table holds what was evaluated so far and the line says `cut short`.
+- `report.txt` has a "Shaders" section: the count per verdict, then the programs that are not `ok`, the worst verdict
+  first, up to 20 per verdict (`ShaderCorpusTable.ReportListMax`).
+- The tests (`ShaderCaptureTableTests`) register synthetic programs and check the table, the comparison and the report.

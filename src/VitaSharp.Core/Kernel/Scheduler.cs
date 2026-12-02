@@ -1,8 +1,11 @@
+using VitaSharp.Core.Util;
+
 namespace VitaSharp.Core.Kernel;
 
 /// <summary>
 /// Models the Vita's CPU cores: at most <see cref="Cores"/> guest threads execute at any moment, chosen by priority
-/// (lower number = higher priority, strict: a runnable higher-priority thread preempts a lower one at its next check).
+/// (lower number = higher priority, strict: a runnable higher-priority thread preempts the lowest-priority runner at
+/// once, see <see cref="PreemptForWaiters"/>).
 /// Guest threads are host threads; a thread holds a "core" while it runs guest code or non-blocking HLE, and releases
 /// it while blocked in a kernel wait or sleep. Without this, every guest thread runs truly in parallel on the host,
 /// and games whose job systems rely on the real scheduling (3 cores, priorities) hit races that never occur on
@@ -24,6 +27,21 @@ namespace VitaSharp.Core.Kernel;
 /// core back with one host core).
 /// The freed core is the chosen thread's from the hand-over on (<see cref="GrantFreeCores"/>), so several cores freed at
 /// once go to several threads at once instead of one after the other as the host runs each.
+/// No time slicing among equal priorities: threadmgr picks another thread only when a strictly higher priority is ready
+/// (its pick keeps the running thread when the best ready priority is equal or lower, 0x8100a720), a thread made ready
+/// asks for a reschedule only when its priority is higher than the running one's (0x810016e4, the SGI handler
+/// 0x81009bdc), and nothing on a timer asks for one (the interrupt-exit check 0xBB56D42F only looks at that request), so
+/// a running thread keeps its core against its equals until it waits, exits or is preempted. The compat core (a separate
+/// hardware core here borrowing an emulated one) is the exception: it gives way to equals between its slices
+/// (<see cref="YieldToEquals"/>). <see cref="EnvVars.SchedEqualSlice"/>=1 brings back the old turn among equals (A/B).
+/// Cores have an identity and threads an affinity, as in threadmgr: application threads share one ready queue (the
+/// global queue for priorities 0x80-0xFB, 0x8100178c/0x810015a4), and a core picking its next thread takes the first
+/// one of the highest priority whose affinity mask has that core (0x8100a720; a mask of 0 is the process's default,
+/// every application core). A thread made ready is placed on a core first (0x81001a28): among the cores of its mask,
+/// the one running the lowest priority below its own (a free core is the lowest), on a tie the core it last ran on,
+/// else round-robin; that core is the one preempted, an SGI to it (0x81001b3c, 0x8100a1d4). A thread pinned to a busy
+/// core waits for that core even with another core free, and preempts only a runner inside its mask.
+/// <see cref="EnvVars.SchedAffinity"/>=0 ignores the masks (A/B).
 /// </summary>
 public static class Scheduler
 {
@@ -40,7 +58,14 @@ public static class Scheduler
         public readonly List<GuestThread> Waiting = new();
         /// <summary>The threads holding a core now (diagnostics: who a long wait for a core was behind).</summary>
         public readonly List<GuestThread> Holders = new();
+        /// <summary>The thread on each emulated core (null: free).</summary>
+        public readonly GuestThread?[] Owners = new GuestThread?[MaxCores];
+        /// <summary>threadmgr's round-robin among equally good cores (0x81001a28).</summary>
+        public int NextCore;
     }
+
+    /// <summary>Cores a pool tracks by identity; a larger <see cref="Cores"/> is clamped to it.</summary>
+    private const int MaxCores = 32;
 
     /// <summary>A wait for a core at least this long records who held the cores (<see cref="GuestThread.LongestCoreWaitHolders"/>).</summary>
     private const long LongCoreWaitMicroseconds = 1000;
@@ -55,8 +80,68 @@ public static class Scheduler
     /// net (every core hand-over wakes the chosen thread itself), so it is long.</summary>
     internal const int SafetyPollMilliseconds = 100;
 
+    /// <summary>A/B (<see cref="EnvVars.SchedEqualSlice"/>=1): a running thread also gives its core to an equal-priority one
+    /// at its periodic check when every core is busy (the turn among equals VitaSharp had before 01/12/2026).</summary>
+    public static bool EqualPrioritySlicing = Environment.GetEnvironmentVariable(EnvVars.SchedEqualSlice) == "1";
+
+    /// <summary>Statistics and tests: preemptions asked of a running thread the moment a higher priority got in line.</summary>
+    public static long PreemptRequests;
+
     private static Pool PoolOf(GuestThread t) => t.OnSystemCore ? s_sys : s_app;
-    private static int CoresOf(Pool pool) => pool == s_sys ? SystemCores : Cores;
+    private static int CoresOf(Pool pool) => Math.Min(pool == s_sys ? SystemCores : Cores, MaxCores);
+
+    /// <summary>A/B (<see cref="EnvVars.SchedAffinity"/>=0): ignore the threads' affinity masks (every thread may run on
+    /// every core of its pool).</summary>
+    public static bool CoreAffinity = Environment.GetEnvironmentVariable(EnvVars.SchedAffinity) != "0";
+
+    /// <summary>
+    /// The cores of a pool of <paramref name="cores"/> that a thread's affinity mask allows, one bit per core. The mask
+    /// is threadmgr's: SCE_KERNEL_CPU_MASK_USER_0..2 (0x10000 &lt;&lt; n) or the kernel form (1 &lt;&lt; n); 0, or a mask
+    /// with no core of the pool (the system core's bit on an application thread), is the process's default, every core.
+    /// </summary>
+    internal static int AllowedCores(int affinity, int cores)
+    {
+        int all = (int)((1L << cores) - 1);
+        if (!CoreAffinity)
+        {
+            return all;
+        }
+
+        int mask = (((affinity >> 16) & 0xF) | (affinity & 0xF)) & all;
+        return mask == 0 ? all : mask;
+    }
+
+    private static bool Allows(GuestThread t, int core, int cores)
+    {
+        return ((AllowedCores(t.Affinity, cores) >> core) & 1) != 0;
+    }
+
+    /// <summary>The core a thread is placed on among <paramref name="candidates"/> (equally good cores): the one it last
+    /// ran on, else the next in round-robin, as threadmgr does (0x81001a28).</summary>
+    private static int PlaceAmong(Pool pool, int cores, GuestThread t, int candidates, bool advance)
+    {
+        int last = t.LastCore;
+        if (last >= 0 && last < cores && ((candidates >> last) & 1) != 0)
+        {
+            return last;
+        }
+
+        for (int i = 0; i < cores; i++)
+        {
+            int core = (pool.NextCore + i) % cores;
+            if (((candidates >> core) & 1) != 0)
+            {
+                if (advance)
+                {
+                    pool.NextCore = (core + 1) % cores;
+                }
+
+                return core;
+            }
+        }
+
+        return -1;
+    }
 
     /// <summary>Blocks until the calling thread may run guest code.</summary>
     public static void Acquire(GuestThread t)
@@ -76,8 +161,8 @@ public static class Scheduler
         AcquireCore(t, pool, cores);
     }
 
-    /// <summary>Takes a core once one is free and <paramref name="t"/> is first in line (see <see cref="FirstInLine"/>);
-    /// <paramref name="t"/> may already be in the waiting list (<see cref="Yield"/> puts it back there itself). In line,
+    /// <summary>Takes a core once one is free and <paramref name="t"/> is the thread a free core goes to (see
+    /// <see cref="GrantFreeCores"/>); <paramref name="t"/> may already be in the waiting list (<see cref="Yield"/> puts it back there itself). In line,
     /// the thread sleeps on its own <see cref="GuestThread.CoreWake"/> until a hand-over picks it.</summary>
     private static void AcquireCore(GuestThread t, Pool pool, int cores)
     {
@@ -103,44 +188,38 @@ public static class Scheduler
                     return;
                 }
 
-                bool queued = pool.Waiting.Contains(t);
-                if (pool.Running < cores && FirstInLine(pool, t))
+                // in line at the tail of its priority (a preempted thread is already at the head), and every free core is
+                // placed: the thread takes one only if threadmgr would dispatch it there now
+                if (!pool.Waiting.Contains(t))
                 {
-                    if (queued)
-                    {
-                        pool.Waiting.Remove(t);
-                    }
+                    pool.Waiting.Add(t);
+                }
 
-                    pool.Running++;
-                    t.HasCore = true;
-                    if (waitStarted != 0)
-                    {
-                        NoteCoreWait(t, pool, waitStarted);
-                    }
-
-                    pool.Holders.Add(t);
-                    t.Core.LagReadyAt = WorkClock.Enabled ? t.WorkMark.ReadyAt(out _) : 0;
-                    t.Core.ResetThrottle();
-                    t.WorkMark.TookCore();
-                    GrantFreeCores(pool, cores); // any other free core goes to the next in line now
-                    return;
+                GrantFreeCores(pool, cores, t);
+                if (t.CoreGranted)
+                {
+                    continue;
                 }
 
                 if (waitStarted == 0)
                 {
                     waitStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                     t.CoreHandedAt = 0;
-                }
-
-                if (!queued)
-                {
-                    pool.Waiting.Add(t);
-                    t.WorkMark.InCoreLine = true; // every core taken: it would wait on the console too
+                    t.WorkMark.InCoreLine = true; // every core it may run on taken: it would wait on the console too
                     AcquireBlocked++;
+                    PreemptForWaiters(pool, cores);
+                    // who runs on the cores this thread may take as it gets in line, with the preemptions just asked
+                    // (F8 core-waits); noted again at each safety poll of a long wait
+                    t.NoteInLineHolders(pool.Owners, cores, AllowedCores(t.Affinity, cores));
                 }
                 else if (woken)
                 {
                     AcquireRewaits++; // woken without a core (a stale wake-up): back to sleep
+                }
+                else
+                {
+                    // a safety poll of a long wait: who runs on the cores this thread may take (F8 core-waits)
+                    t.NoteInLineHolders(pool.Owners, cores, AllowedCores(t.Affinity, cores));
                 }
             }
 
@@ -158,64 +237,84 @@ public static class Scheduler
     public static Action<GuestThread>? AfterCoreWake;
 
     /// <summary>
-    /// Every free core goes to the thread it is for (the first of the highest priority waiting), and that thread is
-    /// woken: the core is its own from then on (counted as running, out of the line), as threadmgr dispatches the head
-    /// of the ready queue onto each idle core. Before, a free core only woke its thread, which had to run and take it
-    /// itself, and the next free core went to the next thread only after that: with several cores free at once, each
-    /// waiter waited for the host to run the one before it (Dead Space's mixer workers, up to 11.6 ms ready with every
-    /// core free on two host cores). The caller holds the pool's lock.
+    /// Every free core goes to the thread it is for, and that thread is woken: the core is its own from then on (counted
+    /// as running, out of the line), as threadmgr dispatches the head of the ready queue onto each idle core. The
+    /// threads in line are served by priority, then arrival (a preempted thread is at the head of its priority), each
+    /// taking a free core its affinity mask allows (<see cref="PlaceAmong"/>); one pinned to busy cores is passed over
+    /// and the next one takes the free core, as a core's pick walks the queue for the first thread it may run
+    /// (0x8100a720). Before, a free core only woke its thread, which had to run and take it itself, and the next free
+    /// core went to the next thread only after that: with several cores free at once, each waiter waited for the host
+    /// to run the one before it (Dead Space's mixer workers, up to 11.6 ms ready with every core free on two host
+    /// cores). <paramref name="self"/> (the caller, in line itself) is not woken. The caller holds the pool's lock.
     /// </summary>
-    private static void GrantFreeCores(Pool pool, int cores)
+    private static void GrantFreeCores(Pool pool, int cores, GuestThread? self = null)
     {
         while (pool.Running < cores && pool.Waiting.Count > 0)
         {
-            int best = 0;
-            for (int i = 1; i < pool.Waiting.Count; i++)
+            int free = 0;
+            for (int core = 0; core < cores; core++)
             {
-                if (pool.Waiting[i].Priority < pool.Waiting[best].Priority)
+                if (pool.Owners[core] == null)
+                {
+                    free |= 1 << core;
+                }
+            }
+
+            int best = -1;
+            int bestCores = 0;
+            for (int i = 0; i < pool.Waiting.Count; i++)
+            {
+                GuestThread waiter = pool.Waiting[i];
+                if (best >= 0 && waiter.Priority >= pool.Waiting[best].Priority)
+                {
+                    continue;
+                }
+
+                int allowed = AllowedCores(waiter.Affinity, cores) & free;
+                if (allowed != 0)
                 {
                     best = i;
+                    bestCores = allowed;
                 }
+            }
+
+            if (best < 0)
+            {
+                return; // the free cores are outside every waiting thread's mask
             }
 
             GuestThread next = pool.Waiting[best];
             pool.Waiting.RemoveAt(best);
+            int placed = PlaceAmong(pool, cores, next, bestCores, advance: true);
+            pool.Owners[placed] = next;
+            next.CoreIndex = placed;
             pool.Running++;
             pool.Holders.Add(next);
             next.CoreGranted = true;
             next.CoreHandedAt = System.Diagnostics.Stopwatch.GetTimestamp();
             next.WorkMark.Granted();
-            if (next.CoreWake.CurrentCount == 0)
+            if (next != self && next.CoreWake.CurrentCount == 0)
             {
                 next.CoreWake.Release();
             }
         }
     }
 
-    /// <summary>
-    /// <paramref name="t"/> is the thread a free core goes to: no waiting thread has a higher priority, and none of its
-    /// own priority is ahead of it in the waiting list (a thread not in the list yet is behind all of them). Without
-    /// the second rule the equal-priority waiters took a freed core in whatever order the host woke them, and a thread
-    /// arriving just then could pass all of them.
-    /// </summary>
-    private static bool FirstInLine(Pool pool, GuestThread t)
+    /// <summary>Takes <paramref name="t"/> off its core (the caller holds the pool's lock).</summary>
+    private static void LeaveCore(Pool pool, GuestThread t)
     {
-        bool passedSelf = false;
-        foreach (GuestThread w in pool.Waiting)
+        int core = t.CoreIndex;
+        if (core >= 0 && core < MaxCores && pool.Owners[core] == t)
         {
-            if (w == t)
-            {
-                passedSelf = true;
-                continue;
-            }
-
-            if (w.Priority < t.Priority || (w.Priority == t.Priority && !passedSelf))
-            {
-                return false;
-            }
+            pool.Owners[core] = null;
+            t.LastCore = core;
         }
 
-        return true;
+        t.CoreIndex = -1;
+        pool.Running--;
+        pool.Holders.Remove(t);
+        t.HasCore = false;
+        t.CountCoreRelease();
     }
 
     public static void Release(GuestThread t)
@@ -233,38 +332,235 @@ public static class Scheduler
         Pool pool = PoolOf(t);
         lock (pool.L)
         {
-            pool.Running--;
-            pool.Holders.Remove(t);
-            t.HasCore = false;
-            t.CountCoreRelease();
+            LeaveCore(pool, t);
             GrantFreeCores(pool, CoresOf(pool));
         }
+
+        t.CountWaitRelease();
     }
 
-    /// <summary>Called periodically by a running thread: a higher-priority thread is waiting for its core.</summary>
+    /// <summary>Called by a running thread at its periodic check and when it is interrupted: a higher-priority thread is
+    /// waiting for its core (threadmgr preempts only for a strictly higher priority, see the class summary).</summary>
     public static bool ShouldYield(GuestThread t)
+    {
+        return ShouldYield(t, EqualPrioritySlicing);
+    }
+
+    private static bool ShouldYield(GuestThread t, bool toEquals)
     {
         Pool pool = PoolOf(t);
         int cores = CoresOf(pool);
-        if (cores <= 0 || pool.Waiting.Count == 0)
+        if (cores <= 0)
         {
             return false;
         }
 
+        if (pool.Waiting.Count == 0)
+        {
+            // nobody in line: only a mask that left the thread's core moves it
+            int core = t.CoreIndex;
+            return core >= 0 && core < cores && !Allows(t, core, cores);
+        }
+
         lock (pool.L)
         {
-            return HigherPriorityWaiting(pool, t.Priority) || (pool.Running >= cores && SamePriorityWaiting(pool, t.Priority));
+            return MustLeaveCore(pool, cores, t) || (toEquals && pool.Running >= cores && SamePriorityWaiting(pool, t.Priority, t.CoreIndex, cores));
+        }
+    }
+
+    /// <summary>The running thread's core is one threadmgr reschedules now: a thread in line is placed on it
+    /// (<see cref="PreemptedCores"/>), or the thread's own mask no longer allows it. The caller holds the pool's lock.</summary>
+    private static bool MustLeaveCore(Pool pool, int cores, GuestThread t)
+    {
+        int core = t.CoreIndex;
+        if (core < 0 || core >= cores)
+        {
+            return false;
+        }
+
+        return ((PreemptedCores(pool, cores) >> core) & 1) != 0 || !Allows(t, core, cores);
+    }
+
+    /// <summary>
+    /// The cores a thread in line preempts now, one bit per core: the threads in line are placed in order (priority, then
+    /// arrival), each on the core of its mask running the lowest priority below its own (<see cref="PlaceAmong"/> on a
+    /// tie), which then counts as running it, as threadmgr places a thread made ready (0x81001a28) and sends that core
+    /// the reschedule SGI when the thread outranks its runner (0x81001b3c). A free core in the mask means no preemption
+    /// (the thread takes it). The caller holds the pool's lock.
+    /// </summary>
+    private static int PreemptedCores(Pool pool, int cores)
+    {
+        int count = pool.Waiting.Count;
+        if (count == 0)
+        {
+            return 0;
+        }
+
+        Span<int> runningPriority = stackalloc int[MaxCores];
+        for (int core = 0; core < cores; core++)
+        {
+            GuestThread? owner = pool.Owners[core];
+            runningPriority[core] = owner == null ? int.MaxValue : owner.Priority;
+        }
+
+        Span<bool> placed = count <= 256 ? stackalloc bool[256] : new bool[count];
+        placed[..count].Clear();
+        int preempted = 0;
+        for (int round = 0; round < count; round++)
+        {
+            int best = -1;
+            for (int i = 0; i < count; i++)
+            {
+                if (!placed[i] && (best < 0 || pool.Waiting[i].Priority < pool.Waiting[best].Priority))
+                {
+                    best = i;
+                }
+            }
+
+            placed[best] = true;
+            GuestThread waiter = pool.Waiting[best];
+            int allowed = AllowedCores(waiter.Affinity, cores);
+            int lowest = waiter.Priority;
+            int candidates = 0;
+            for (int core = 0; core < cores; core++)
+            {
+                if (((allowed >> core) & 1) == 0 || runningPriority[core] <= waiter.Priority)
+                {
+                    continue;
+                }
+
+                if (runningPriority[core] > lowest)
+                {
+                    lowest = runningPriority[core];
+                    candidates = 0;
+                }
+
+                if (runningPriority[core] == lowest)
+                {
+                    candidates |= 1 << core;
+                }
+            }
+
+            if (candidates == 0)
+            {
+                continue; // no core of its mask runs a lower priority: it waits
+            }
+
+            int target = PlaceAmong(pool, cores, waiter, candidates, advance: false);
+            if (runningPriority[target] != int.MaxValue)
+            {
+                preempted |= 1 << target;
+            }
+
+            runningPriority[target] = waiter.Priority;
+        }
+
+        return preempted;
+    }
+
+    /// <summary>
+    /// A thread got in line (or a priority or a mask changed): the runner of every core it is placed on
+    /// (<see cref="PreemptedCores"/>) leaves its guest code at its next block boundary and gives its core away
+    /// (<see cref="Yield"/>), as threadmgr asks that core to reschedule at once (an SGI to it, 0x81009b1c; the handler
+    /// makes the thread ready and drops the core's next-thread choice when the new thread's priority is higher,
+    /// 0x81009bdc). Before, the runner only saw the waiter at its periodic check, up to ~0.25 ms of guest time later.
+    /// The caller holds the pool's lock.
+    /// </summary>
+    private static void PreemptForWaiters(Pool pool, int cores)
+    {
+        if (pool.Waiting.Count == 0)
+        {
+            return;
+        }
+
+        int preempted = PreemptedCores(pool, cores);
+        for (int core = 0; preempted != 0 && core < cores; core++)
+        {
+            if (((preempted >> core) & 1) != 0 && pool.Owners[core] is { } victim)
+            {
+                Interlocked.Increment(ref PreemptRequests);
+                victim.Core.InterruptRequested = true;
+            }
         }
     }
 
     /// <summary>
-    /// Gives the core away (if anyone of higher or equal priority wants it) and takes one again. Preempted by a
-    /// higher-priority thread, it goes back to the head of its priority, as threadmgr re-queues a preempted thread;
-    /// giving the core to an equal-priority thread (the cores are all busy) puts it at the tail, behind that thread.
+    /// A thread's priority changed (sceKernelChangeThreadPriority): a runner now below a waiting thread is preempted at
+    /// once, as threadmgr reschedules on the change instead of at a later check. A thread in line for a core leaves its
+    /// place and joins the tail of its new priority, also when the priority did not change: threadmgr takes a ready
+    /// thread off its queue (0x81001964) and puts it back at the end (0x810015a4) in the change (0x81002b80). A running
+    /// thread (the caller changing its own priority) is not re-queued: it keeps its core unless a ready thread now has a
+    /// strictly higher priority (the change asks for a reschedule only then, 0x8100b930), so changing to the same
+    /// priority is no yield.
+    /// </summary>
+    public static void PriorityChanged(GuestThread t)
+    {
+        Pool pool = PoolOf(t);
+        int cores = CoresOf(pool);
+        if (cores <= 0)
+        {
+            return;
+        }
+
+        lock (pool.L)
+        {
+            if (TailOnPriorityChange && pool.Waiting.Remove(t))
+            {
+                pool.Waiting.Add(t);
+            }
+
+            PreemptForWaiters(pool, cores);
+        }
+    }
+
+    /// <summary>A/B (<see cref="EnvVars.SchedPriorityTail"/>=0): a thread in line keeps its place when its priority
+    /// changes (VitaSharp before 01/12/2026).</summary>
+    public static bool TailOnPriorityChange = Environment.GetEnvironmentVariable(EnvVars.SchedPriorityTail) != "0";
+
+    /// <summary>A thread's affinity mask changed (sceKernelChangeThreadCpuAffinityMask): a runner whose core left its
+    /// mask leaves it at once, and a thread in line may now preempt a core of its new mask.</summary>
+    public static void AffinityChanged(GuestThread t)
+    {
+        Pool pool = PoolOf(t);
+        int cores = CoresOf(pool);
+        if (cores <= 0)
+        {
+            return;
+        }
+
+        lock (pool.L)
+        {
+            if (t.HasCore && t.CoreIndex >= 0 && !Allows(t, t.CoreIndex, cores))
+            {
+                t.Core.InterruptRequested = true;
+            }
+
+            PreemptForWaiters(pool, cores);
+        }
+    }
+
+    /// <summary>
+    /// Gives the core away if a higher-priority thread wants it, and takes one again. Preempted by a higher-priority
+    /// thread, it goes back to the head of its priority, as threadmgr re-queues a preempted thread.
     /// </summary>
     public static void Yield(GuestThread t)
     {
-        if (!t.HasCore || !ShouldYield(t))
+        Yield(t, EqualPrioritySlicing);
+    }
+
+    /// <summary>
+    /// <see cref="Yield"/> that also gives the core to an equal-priority thread when every core is busy, going to the
+    /// tail of its priority behind it. Only for the compat core's runner, which stands for a separate hardware core and
+    /// must not keep an emulated ARM core from the threads of its priority.
+    /// </summary>
+    public static void YieldToEquals(GuestThread t)
+    {
+        Yield(t, true);
+    }
+
+    private static void Yield(GuestThread t, bool toEquals)
+    {
+        if (!t.HasCore || !ShouldYield(t, toEquals))
         {
             return;
         }
@@ -278,22 +574,22 @@ public static class Scheduler
         int cores = CoresOf(pool);
         lock (pool.L)
         {
-            if (HigherPriorityWaiting(pool, t.Priority))
+            int core = t.CoreIndex;
+            if (core >= 0 && ((PreemptedCores(pool, cores) >> core) & 1) != 0)
             {
                 pool.Waiting.Insert(0, t);
+                t.CountPreemption();
             }
             else
             {
-                pool.Waiting.Add(t);
+                pool.Waiting.Add(t); // an equal took its turn, or its mask left this core
             }
 
             t.WorkMark.InCoreLine = true;
 
-            pool.Running--;
-            pool.Holders.Remove(t);
-            t.HasCore = false;
-            t.CountCoreRelease();
+            LeaveCore(pool, t);
             GrantFreeCores(pool, cores);
+            PreemptForWaiters(pool, cores); // the preempted thread may outrank another runner
         }
         Thread.Yield();
         AcquireCore(t, pool, cores);
@@ -321,24 +617,11 @@ public static class Scheduler
         t.RecordCoreWaitHolders(pool.Holders);
     }
 
-    private static bool HigherPriorityWaiting(Pool pool, int priority)
+    private static bool SamePriorityWaiting(Pool pool, int priority, int core, int cores)
     {
         foreach (GuestThread w in pool.Waiting)
         {
-            if (w.Priority < priority)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool SamePriorityWaiting(Pool pool, int priority)
-    {
-        foreach (GuestThread w in pool.Waiting)
-        {
-            if (w.Priority == priority)
+            if (w.Priority == priority && (core < 0 || Allows(w, core, cores)))
             {
                 return true;
             }
@@ -357,6 +640,36 @@ public static class Scheduler
         }
     }
 
+    /// <summary>
+    /// The thread's place in line for a core, 1 for the next one a free core goes to (0: not in line), in threadmgr's
+    /// ready-queue order: every thread of a higher priority first, then the ones of its priority that got in line
+    /// before it (F8 thread line, "line=N"). The affinity masks may still let a later thread take a core it cannot.
+    /// </summary>
+    internal static int PlaceInLine(GuestThread t)
+    {
+        Pool pool = PoolOf(t);
+        lock (pool.L)
+        {
+            int index = pool.Waiting.IndexOf(t);
+            if (index < 0)
+            {
+                return 0;
+            }
+
+            int ahead = 0;
+            for (int i = 0; i < pool.Waiting.Count; i++)
+            {
+                int priority = pool.Waiting[i].Priority;
+                if (priority < t.Priority || (priority == t.Priority && i < index))
+                {
+                    ahead++;
+                }
+            }
+
+            return ahead + 1;
+        }
+    }
+
     /// <summary>Forgets all core bookkeeping (process exec after every thread has exited).</summary>
     public static void Reset()
     {
@@ -365,9 +678,12 @@ public static class Scheduler
             lock (pool.L)
             {
                 pool.Running = 0;
+                pool.NextCore = 0;
+                Array.Clear(pool.Owners);
                 foreach (GuestThread holder in pool.Holders)
                 {
                     holder.CoreGranted = false;
+                    holder.CoreIndex = -1;
                 }
 
                 pool.Holders.Clear();

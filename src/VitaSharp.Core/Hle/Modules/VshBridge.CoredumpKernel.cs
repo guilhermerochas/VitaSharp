@@ -9,10 +9,11 @@ namespace VitaSharp.Core.Hle.Modules;
 // side. The CAF calls package a crash report (an archive whose header and segments are signed with HMAC and the
 // segments AES-encrypted): the same contexts the VSH bridge's calls use (the bridge copies the arguments and calls
 // these), with the sizes as arguments instead of the bridge's option blocks. The crash report is
-// ux0:data/crash_report.caf. The dump writer and its helpers (the process dump of a crash, the application manager's
-// dump requests, the crash dump module's ELF writer) need a crashed process's state: the emulator records crashes
-// in its own log and writes no core file, so a requested dump is refused as the module refuses it on a retail unit
-// without the QA flag to keep core files (0x80020008).
+// ux0:data/crash_report.caf. The application manager's dump requests (NID_A7D214A7 / NID_D064F6DC) go to the dump queue
+// (VshBridge.CoredumpQueue.cs: the process is suspended while its .psp2dmp is written with the firmware's notes,
+// VshBridge.CoredumpNotes.cs) when a core folder is set, else they are refused as on a retail unit without the QA
+// flag to keep core files (0x80020008); the crash path's thread records (NID_EF20949F) go to the ring THREAD_INFO
+// reads.
 public sealed partial class VshBridge
 {
     /// <summary>SceCoredump: an IV buffer that is not 16 bytes (0x80010016).</summary>
@@ -206,7 +207,7 @@ public sealed partial class VshBridge
     /// <summary>NID_A7D214A7(pid, arg, target, request): the application manager's dump of a process. The request is
     /// checked as FW 3.74 checks it (<see cref="CoredumpRequestError"/>); a valid one goes to the dump queue
     /// (VshBridge.CoredumpQueue.cs), or is refused as on a retail unit (0x80020008) when no core folder is set.</summary>
-    [Hle(Nid = 0xA7D214A7, Library = "SceCoredumpForDriver", Default = true)]
+    [Hle(Nid = 0xA7D214A7, Library = "SceCoredumpForDriver")]
     int ksceCoredump_A7D214A7(int pid, uint arg, uint target, uint request)
     {
         int error = CoredumpRequestError(target, request);
@@ -215,7 +216,7 @@ public sealed partial class VshBridge
 
     /// <summary>NID_D064F6DC(pid, arg, target, request): the same for a second dump kind (the same checks and
     /// queue).</summary>
-    [Hle(Nid = 0xD064F6DC, Library = "SceCoredumpForDriver", Default = true)]
+    [Hle(Nid = 0xD064F6DC, Library = "SceCoredumpForDriver")]
     int ksceCoredump_D064F6DC(int pid, uint arg, uint target, uint request)
     {
         int error = CoredumpRequestError(target, request);
@@ -250,11 +251,18 @@ public sealed partial class VshBridge
         return 0;
     }
 
-    /// <summary>NID_EF20949F(request): a dump request of the crash dump module: NULL 0x80010069; no core file is kept
-    /// (0x80020008).</summary>
-    [Hle(Nid = 0xEF20949F, Library = "SceCoredumpForDriver", Default = true)]
+    /// <summary>NID_EF20949F(info): the crash path hands in a crashed thread's info (+4 the thread uid, +8 the pid):
+    /// FW 3.74 (0x810132f0) keeps its 200-byte THREAD_INFO record in the next of 0xC0 slots (a ring), and the dump's
+    /// THREAD_INFO uses that record for the thread (0x810126a8). NULL 0x80010069, else 0.</summary>
+    [Hle(Nid = 0xEF20949F, Library = "SceCoredumpForDriver")]
     int ksceCoredump_EF20949F(uint request)
     {
-        return request == 0 ? COREDUMP_ERR_NULL_REQUEST : SceError.ILLEGAL_PERMISSION;
+        if (request == 0)
+        {
+            return COREDUMP_ERR_NULL_REQUEST;
+        }
+
+        RememberCrashThread(request);
+        return 0;
     }
 }

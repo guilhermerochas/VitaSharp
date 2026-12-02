@@ -52,7 +52,7 @@ public sealed class ShaderCorpusTests
     [Fact]
     public void PlainProgramIsOk()
     {
-        ShaderCorpusEntry e = ShaderCorpus.Evaluate("TEST00001", Program(s_position, false), s_compiles);
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false), s_compiles);
         Assert.Equal(ShaderVerdict.Ok, e.Verdict);
         Assert.Equal("vert", e.Stage);
         Assert.Equal("", e.Detail);
@@ -61,7 +61,7 @@ public sealed class ShaderCorpusTests
     [Fact]
     public void DegradedOperandIsATranslatorWarning()
     {
-        ShaderCorpusEntry e = ShaderCorpus.Evaluate("TEST00001", Program([IndexWrite], true), s_compiles);
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program([IndexWrite], true), s_compiles);
         Assert.Equal(ShaderVerdict.TranslatorWarning, e.Verdict);
         Assert.Equal("frag", e.Stage);
         Assert.Contains("write to index register", e.Detail);
@@ -76,7 +76,7 @@ public sealed class ShaderCorpusTests
         Assert.Contains(UnsupportedWarning, generated.Warnings);
         Assert.Empty(ShaderGenerator.Generate(Program([IndexWrite], true), new ShaderHints([], [], 0x00000000, false, 0)).UnsupportedInstructions);
 
-        ShaderCorpusEntry e = ShaderCorpus.Evaluate("TEST00001", Program([IllegalOpcode], true), s_compiles);
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true), s_compiles);
         Assert.Equal(ShaderVerdict.UnsupportedInstruction, e.Verdict);
         Assert.Contains(UnsupportedWarning, e.Detail);
     }
@@ -84,7 +84,7 @@ public sealed class ShaderCorpusTests
     [Fact]
     public void GlslThatDoesNotCompileIsInvalidSpirv()
     {
-        ShaderCorpusEntry e = ShaderCorpus.Evaluate("TEST00001", Program([IllegalOpcode], true),
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true),
             (_, _) => "ERROR: 0:12: 'x' : undeclared identifier\r\nERROR: 1 compilation errors.");
         // a program that does not compile is worse than one with a missing instruction: the renderer cannot draw it
         Assert.Equal(ShaderVerdict.InvalidSpirv, e.Verdict);
@@ -95,7 +95,7 @@ public sealed class ShaderCorpusTests
     public void TranslationThatThrowsIsAnException()
     {
         // the header claims 1000 instructions in a program with one: the translator refuses it
-        ShaderCorpusEntry e = ShaderCorpus.Evaluate("TEST00001", Program(s_position, false, 1000), s_compiles);
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false, 1000), s_compiles);
         Assert.Equal(ShaderVerdict.TranslateException, e.Verdict);
         Assert.StartsWith("InvalidDataException", e.Detail);
     }
@@ -104,7 +104,7 @@ public sealed class ShaderCorpusTests
     public void RealCompilerAcceptsTheTranslation()
     {
         using var compiler = new ShaderCompiler(null);
-        ShaderCorpusEntry e = ShaderCorpus.Evaluate("TEST00001", Program(s_position, false),
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program(s_position, false),
             (glsl, vertex) => compiler.Compile(glsl, vertex, out string? error) == null ? error ?? "no SPIR-V" : null);
         Assert.Equal(ShaderVerdict.Ok, e.Verdict);
     }
@@ -121,11 +121,11 @@ public sealed class ShaderCorpusTests
                 new("TEST00001", 0x0123456789ABCDEF, "vert", ShaderVerdict.Ok, ""),
                 new("TEST00002", 0xFEDCBA9876543210, "frag", ShaderVerdict.TranslatorWarning, "a; b"),
             ];
-            ShaderCorpus.Write(path, entries);
-            Assert.Equal(ShaderCorpus.Header, File.ReadAllLines(path)[0]);
-            Assert.Equal(entries, ShaderCorpus.Read(path));
+            ShaderCorpusTable.Write(path, entries);
+            Assert.Equal(ShaderCorpusTable.Header, File.ReadAllLines(path)[0]);
+            Assert.Equal(entries, ShaderCorpusTable.Read(path));
             File.WriteAllText(path, "not a table\n");
-            Assert.Throws<InvalidDataException>(() => ShaderCorpus.Read(path));
+            Assert.Throws<InvalidDataException>(() => ShaderCorpusTable.Read(path));
         }
         finally
         {
@@ -136,7 +136,7 @@ public sealed class ShaderCorpusTests
     [Fact]
     public void DetailWithTabsAndLineBreaksStaysInOneCell()
     {
-        ShaderCorpusEntry e = ShaderCorpus.Evaluate("TEST00001", Program([IllegalOpcode], true), (_, _) => "a\tb\rc");
+        ShaderCorpusEntry e = ShaderCorpusTable.Evaluate("TEST00001", Program([IllegalOpcode], true), (_, _) => "a\tb\rc");
         Assert.Equal("a b c", e.Detail);
     }
 
@@ -150,7 +150,7 @@ public sealed class ShaderCorpusTests
             new("TEST00002", 1, "vert", ShaderVerdict.Ok, ""),
             new("TEST00002", 3, "frag", ShaderVerdict.UnsupportedInstruction, "u"),
         ];
-        List<string> summary = ShaderCorpus.Summary(entries);
+        List<string> summary = ShaderCorpusTable.Summary(entries);
         Assert.Equal("title\tprograms\tok\twarning\tunsupported-instruction\tinvalid-spirv\ttranslate-exception", summary[0]);
         Assert.Equal("TEST00001\t2\t1\t0\t0\t1\t0", summary[1]);
         Assert.Equal("TEST00002\t2\t1\t0\t1\t0\t0", summary[2]);
@@ -179,7 +179,7 @@ public sealed class ShaderCorpusTests
             new("TEST00001", 6, "vert", ShaderVerdict.Ok, ""),                      // new
             new("TEST00002", 1, "vert", ShaderVerdict.Ok, ""),                      // same
         ];
-        ShaderCorpus.Comparison diff = ShaderCorpus.Compare(before, after);
+        ShaderCorpusTable.Comparison diff = ShaderCorpusTable.Compare(before, after);
         Assert.Equal([1UL, 2UL], diff.Worse.Select(w => w.After.Hash).ToArray());
         Assert.Equal(ShaderVerdict.Ok, diff.Worse[0].Before.Verdict);
         Assert.Equal([3UL], diff.Better.Select(b => b.After.Hash).ToArray());
@@ -194,7 +194,7 @@ public sealed class ShaderCorpusTests
     {
         ShaderCorpusEntry[] before = [new("TEST00001", 1, "vert", ShaderVerdict.Ok, ""), new("TEST00002", 1, "vert", ShaderVerdict.Ok, "")];
         ShaderCorpusEntry[] after = [new("TEST00001", 1, "vert", ShaderVerdict.Ok, ""), new("TEST00002", 1, "vert", ShaderVerdict.InvalidSpirv, "e")];
-        ShaderCorpus.Comparison diff = ShaderCorpus.Compare(before, after);
+        ShaderCorpusTable.Comparison diff = ShaderCorpusTable.Compare(before, after);
         Assert.Single(diff.Worse);
         Assert.Equal("TEST00002", diff.Worse[0].After.Title);
     }

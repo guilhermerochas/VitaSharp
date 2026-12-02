@@ -1,4 +1,4 @@
-<!-- pair: compatibility.md sha256=97289ce6dfc4d9be29841c940a0468eefce3b8167c41811112d21262dda4f3c3 -->
+<!-- pair: compatibility.md sha256=b94b296f18eb1a409de95414eaa5aed1cc0b7d5d0c2bc5e72a0eddcbe6035780 -->
 # Compatibilidade
 
 [English](compatibility.md) | **Português**
@@ -37,7 +37,7 @@ Jogos com que o VitaSharp foi testado; de volta ao [README](../README.pt-BR.md).
 
 ## Jogos testados
 
-O VitaSharp é testado com os jogos abaixo por cenários automáticos em [`tests/scenarios`](../tests/scenarios)
+O VitaSharp é testado com os jogos abaixo por cenários automáticos
 (veja [Compilar e testar](../README.pt-BR.md#compilar-e-testar)). A tabela mostra o que foi observado até agora; não é
 uma promessa, e o ponto mais distante a que um cenário chega não é o fim do jogo.
 

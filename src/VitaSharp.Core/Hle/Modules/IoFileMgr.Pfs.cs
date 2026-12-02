@@ -287,7 +287,7 @@ public sealed partial class IoFileMgr
     /// then Approve(mountPoint, authority ID).
     /// </summary>
     [Hle(Nid = 0xA772209C, Library = "ScePfsMgrForKernel")]
-    int kscePfsMount(uint source, uint mountPoint, uint authorityLow, uint authorityHigh, uint key, uint mode)
+    internal int kscePfsMount(uint source, uint mountPoint, uint authorityLow, uint authorityHigh, uint key, uint mode)
     {
         if (LaunchMountOfCaller() is { } launchMount)
         {
@@ -329,7 +329,7 @@ public sealed partial class IoFileMgr
 
     /// <summary>kscePfsUnmount(mountPoint): unknown 0x80010013; the mount point no longer served, its entry freed.</summary>
     [Hle(Nid = 0x680BC384, Library = "ScePfsMgrForKernel")]
-    int kscePfsUnmount(uint mountPoint)
+    internal int kscePfsUnmount(uint mountPoint)
     {
         if (PfsMountPoint(mountPoint) is not { } point)
         {
@@ -369,7 +369,7 @@ public sealed partial class IoFileMgr
     /// approved" flag cleared.
     /// </summary>
     [Hle(Nid = 0xD8D0FEE5, Library = "ScePfsMgrForKernel")]
-    int kscePfsApprove(uint mountPoint, uint padding, uint authorityLow, uint authorityHigh)
+    internal int kscePfsApprove(uint mountPoint, uint padding, uint authorityLow, uint authorityHigh)
     {
         if (PfsMountPoint(mountPoint) is not { } point)
         {

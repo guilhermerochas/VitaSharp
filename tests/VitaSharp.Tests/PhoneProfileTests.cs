@@ -1,3 +1,5 @@
+using VitaSharp.Core.Cpu;
+using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
 using VitaSharp.Desktop;
 using VitaSharp.Renderer.Vulkan;
@@ -97,6 +99,161 @@ public sealed class PhoneProfileTests(GuestMemoryFixture fixture) : IDisposable
         bool? sensitive = PhoneProfile.CheckCaseSensitive(folder);
         Assert.Equal(OperatingSystem.IsLinux(), sensitive);
         Assert.Empty(Directory.EnumerateFileSystemEntries(folder));
+    }
+
+    /// <summary>The profile's waits end on time like the phone's nanosleep (tens of microseconds late) although nothing
+    /// else spins: on a host timer that fires half a millisecond late (Windows' high-resolution timer), a 1 ms guest
+    /// delay ends after 1 ms, not 1.5 ms; VITASHARP_PHONE_PRECISE_WAITS=0 gives the plain sleep; the phone itself
+    /// (AvoidBusyWaits alone, as GamePerformance sets) never spins.</summary>
+    [Fact]
+    public void TheProfilesWaitsEndOnTimeLikeThePhonesNanosleep()
+    {
+        PhoneProfile.ResetForTests();
+        var env = new Dictionary<string, string>();
+        PhoneProfile.Apply(name => env.GetValueOrDefault(name), (name, value) => env[name] = value);
+        Assert.True(HostTuning.AvoidBusyWaits);
+        Assert.True(PreciseSleep.SpinAllowed(allowSpin: true));
+        Assert.False(PreciseSleep.SpinAllowed(allowSpin: false));
+        Assert.InRange(DelayMicroseconds(), 1000, 1000 + 21); // 500 us estimated at start, 520 us real
+        Assert.Contains("on time like the phone's nanosleep", PhoneProfile.Describe(name => env.GetValueOrDefault(name)));
+
+        PhoneProfile.ResetForTests();
+        env[EnvVars.PhonePreciseWaits] = "0";
+        PhoneProfile.Apply(name => env.GetValueOrDefault(name), (name, value) => env[name] = value);
+        Assert.False(PreciseSleep.SpinAllowed(allowSpin: true));
+        Assert.Equal(1520, DelayMicroseconds(), 0.5);
+        Assert.Contains("VITASHARP_PHONE_PRECISE_WAITS=0", PhoneProfile.Describe(name => env.GetValueOrDefault(name)));
+
+        PhoneProfile.ResetForTests();
+        HostTuning.AvoidBusyWaits = true;
+        Assert.False(HostTimeoutTimer.SpinAllowed());
+        Assert.Equal(1520, DelayMicroseconds(), 0.5);
+    }
+
+    /// <summary>A precise 1 ms deadline on the timer thread with the process's spin rule, on a simulated timer that
+    /// fires 520 us late; how long after its start it was pulsed (microseconds of the simulated clock).</summary>
+    private static double DelayMicroseconds()
+    {
+        var host = new HostTimerDeadlineTests.SimulatedHost { LateUs = [520] };
+        var queue = new HostTimeoutTimer.DeadlineQueue(host, HostTimerDeadlineTests.Us(500), HostTimeoutTimer.SpinAllowed);
+        return HostTimerDeadlineTests.OneWait(queue, host, 1000, precise: true);
+    }
+
+    /// <summary>The slow cores (VITASHARP_PHONE_CORE_SLOWDOWN=k): the thread spins (k-1) times the host time of each
+    /// stretch of guest code, measured on a simulated host clock; the host work of its HLE calls (here a blocking wait
+    /// of a simulated second each) is not stretched; k = 1 spins nothing.</summary>
+    [Fact]
+    public unsafe void SlowCoresSpinTheirGuestCodeButNotTheirHleWork()
+    {
+        const int Calls = 100;
+        const long ReadTicks = 100;
+        const long HleTicks = 1_000_000;
+        uint code = fixture.Memory.Alloc(0x20, "slow core loop");
+        GuestMemory.W32(code + 0, 0xEF000001); // loop: svc #1
+        GuestMemory.W32(code + 4, 0xE3500000); //       cmp r0, #0
+        GuestMemory.W32(code + 8, 0x0AFFFFFC); //       beq loop
+        GuestMemory.W32(code + 12, 0xEF000002); //      svc #2
+        string oldMode = Jit.Mode;
+        Assert.True(Jit.Select("interp"));
+        try
+        {
+            (long spun, int spins) = RunSlowLoop(code, Calls, 3.0, ReadTicks, HleTicks);
+            // each stretch of guest code is one clock step (100 ticks) between its start and its end: 200 spun each;
+            // with the HLE time stretched too it would be millions
+            Assert.True(spun >= 2 * ReadTicks * Calls, $"spun {spun} ticks over {Calls} stretches of guest code");
+            Assert.True(spun < HleTicks, $"spun {spun} ticks: the HLE work ({HleTicks} ticks a call) was stretched");
+            Assert.Equal(0, spun % (2 * ReadTicks));
+            Assert.True(spins >= Calls);
+
+            (long offSpun, int offSpins) = RunSlowLoop(code, Calls, 1.0, ReadTicks, HleTicks);
+            Assert.Equal(0, offSpun);
+            Assert.Equal(0, offSpins);
+        }
+        finally
+        {
+            Jit.Select(oldMode);
+        }
+    }
+
+    /// <summary>Runs the loop on a core with the given slowdown and a simulated host clock that steps
+    /// <paramref name="readTicks"/> a reading; the SVC handler takes <paramref name="hleTicks"/> of it, the spins their
+    /// own ticks. Returns what the core spun and how many spins.</summary>
+    private static unsafe (long Spun, int Spins) RunSlowLoop(uint code, int calls, double slowdown, long readTicks, long hleTicks)
+    {
+        long clock = 1;
+        int spins = 0;
+        using var core = new CpuCore(new BlockCache());
+        core.Slowdown = slowdown;
+        core.SlowdownClock = () =>
+        {
+            clock += readTicks;
+            return clock;
+        };
+        core.SlowdownSpin = ticks =>
+        {
+            clock += ticks;
+            spins++;
+        };
+        core.SvcHandler = new BlockingHandler(calls, () => clock += hleTicks);
+        CpuState* s = core.State;
+        s->R[0] = 0;
+        s->R[15] = code;
+        s->Thumb = 0;
+        Assert.Equal(ExitReason.Svc, core.Run());
+        Assert.Equal(2u, s->SvcImm);
+        return (core.SlowdownSpunTicks, spins);
+    }
+
+    /// <summary>SVC #1 is an HLE call that blocks (r0 = 1 after <paramref name="calls"/> calls); SVC #2 leaves.</summary>
+    private sealed unsafe class BlockingHandler(int calls, Action block) : CpuCore.ISvcHandler
+    {
+        private int _count;
+
+        public bool TryHandleSvc(CpuState* s)
+        {
+            if (s->SvcImm != 1)
+            {
+                return false;
+            }
+
+            block();
+            _count++;
+            s->R[0] = _count >= calls ? 1u : 0u;
+            return true;
+        }
+
+        public bool TryHandleSvcNative(CpuState* s) => TryHandleSvc(s);
+    }
+
+    /// <summary>VITASHARP_PHONE_CORE_SLOWDOWN: a factor above 1 is taken (at most 20), anything else is off; the
+    /// profile sets it for the cores created after it and the log line / F8 note says it.</summary>
+    [Fact]
+    public void TheSlowCoresFactorIsReadAndReported()
+    {
+        Assert.Equal(1.0, PhoneProfile.ParseSlowdown(null));
+        Assert.Equal(1.0, PhoneProfile.ParseSlowdown("0.5"));
+        Assert.Equal(1.0, PhoneProfile.ParseSlowdown("abc"));
+        Assert.Equal(7.0, PhoneProfile.ParseSlowdown(" 7 "));
+        Assert.Equal(2.5, PhoneProfile.ParseSlowdown("2.5"));
+        Assert.Equal(PhoneProfile.MaxSlowdown, PhoneProfile.ParseSlowdown("70"));
+
+        PhoneProfile.ResetForTests();
+        var env = new Dictionary<string, string> { [EnvVars.PhoneCoreSlowdown] = "7" };
+        PhoneProfile.Apply(name => env.GetValueOrDefault(name), (name, value) => env[name] = value);
+        try
+        {
+            Assert.Equal(7.0, CpuCore.DefaultSlowdown);
+            Assert.Contains("cores 7x slower (each stretch of guest code spun 6x more", PhoneProfile.Describe(name => env.GetValueOrDefault(name)));
+        }
+        finally
+        {
+            PhoneProfile.ResetForTests();
+        }
+
+        Assert.Equal(1.0, CpuCore.DefaultSlowdown);
+        env.Remove(EnvVars.PhoneCoreSlowdown);
+        PhoneProfile.Apply(name => env.GetValueOrDefault(name), (name, value) => env[name] = value);
+        Assert.Contains("cores at host speed", PhoneProfile.Describe(name => env.GetValueOrDefault(name)));
     }
 
     /// <summary>The log line and the F8 capture's notes say the profile was on and with what; off without it.</summary>

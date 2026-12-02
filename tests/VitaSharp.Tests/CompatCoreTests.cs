@@ -46,8 +46,8 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
     }
 
     /// <summary>The user's decrypted boot code (by default a magic word; or the test's MIPS boot) and a plain pcff
-    /// image (our own bytes).</summary>
-    private void PlaceBootImages(byte[]? bootCode = null)
+    /// image (our own bytes; by default a magic word without a file table).</summary>
+    private void PlaceBootImages(byte[]? bootCode = null, byte[]? pcffImage = null)
     {
         byte[] pcbc = bootCode ?? new byte[0x200];
         if (bootCode == null)
@@ -56,8 +56,12 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
         }
 
         File.WriteAllBytes(HostPath("os0:kd/pcbc.bin"), pcbc);
-        byte[] pcff = new byte[0x100];
-        BinaryPrimitives.WriteUInt32LittleEndian(pcff, PcffMagic);
+        byte[] pcff = pcffImage ?? new byte[0x100];
+        if (pcffImage == null)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(pcff, PcffMagic);
+        }
+
         File.WriteAllBytes(HostPath("vs0:app/NPXS10028/pcff.bin"), pcff);
     }
 
@@ -86,14 +90,20 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
         return core;
     }
 
-    /// <summary>The window taken, the images and the license placed, InitEx and SetRif done.</summary>
-    private uint Init(byte[]? bootCode = null)
+    /// <summary>The window taken, the images and the license placed, InitEx and SetRif done; with
+    /// <paramref name="apitype"/>, ScePspemu's boot parameters (PSP 0x89FF0000) written before InitEx.</summary>
+    private uint Init(byte[]? bootCode = null, byte[]? pcffImage = null, uint apitype = 0)
     {
         _harness.Emu.IsSystemProgram = true;
-        PlaceBootImages(bootCode);
+        PlaceBootImages(bootCode, pcffImage);
         PlaceLicense();
         uint bases = _harness.Alloc(8);
         Assert.Equal(0, Call(Compat, "sceCompatAllocCdramWithHole", bases));
+        if (apitype != 0)
+        {
+            GuestMemory.W32(GuestMemory.R32(bases) + 0x1FF0000, apitype);
+        }
+
         Assert.Equal(0, Call(Compat, "sceCompatSetRif", _harness.Str(ContentId)));
         Assert.Equal(0, Call(Compat, "sceCompatInitEx", 1));
         return GuestMemory.R32(bases);
@@ -265,6 +275,94 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
             Assert.Equal(GuestMemory.R32(window + 0x3FFF00), Compat.Bus.Read32(0x883FFF00));
             Assert.Null(Compat.Runner);
             Assert.Equal(0, Call(Compat, "sceCompatGetStatus"));
+        });
+    }
+
+    /// <summary>The open boot's first stage on InitEx: the pcff table read from the core's memory where SceSblFwLoader
+    /// put it (window + 0x3000000, PSP 0x8B000000), in the F8's compat_core.txt as the "pcff:" line, a line per file
+    /// with a problem and the "boot: open stage=pcff" line; an image without a table says so; before InitEx, "not
+    /// loaded". The package is synthetic (PcffPackageTests).</summary>
+    [Fact]
+    public void InitExReadsThePcffTableIntoTheCapture()
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            Assert.Contains(Compat.DiagnosticLines(), line => line == "boot: open stage=pcff module=- tag=- result=not-loaded (InitEx has not loaded it)");
+            byte[] pcff = PcffPackageTests.Package(
+                ("/kd/pspbtcnf.bin", PcffPackageTests.PspModule(0x4C94A1F0)),
+                ("/kd/odd.prx", PcffPackageTests.PspModule(0x0BADF00D)),
+                ("/font/ltn0.pgf", new byte[0x20]));
+            Init(pcffImage: pcff);
+
+            IReadOnlyList<string> lines = Compat.DiagnosticLines();
+            Assert.Contains($"pcff: 2 modules in 3 files (0x{pcff.Length:X} bytes), tags {{0x4C94A1F0 kernel x1, 0x0BADF00D unknown x1}}", lines);
+            Assert.Contains("pcff problem: entry 1 \"/kd/odd.prx\" unknown-tag: unknown tag 0x0BADF00D", lines);
+            Assert.Contains("boot: open stage=pcff module=/kd/odd.prx tag=0x0BADF00D result=unknown-tag (unknown tag 0x0BADF00D)", lines);
+        });
+    }
+
+    /// <summary>The btcnf stage on InitEx: the pcff's /kd/pspbtcnf.bin still in its ~PSP envelope (the Vita's case:
+    /// no key for its tag) gives "result=encrypted-no-key" with the tag; before InitEx, "no-pcff".</summary>
+    [Fact]
+    public void InitExSaysTheEncryptedBootConfigHasNoKey()
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            Assert.Contains("boot: open stage=btcnf module=- tag=- result=no-pcff (the pcff was not read)", Compat.DiagnosticLines());
+            byte[] pcff = PcffPackageTests.Package(("/kd/pspbtcnf.bin", PcffPackageTests.PspModule(0x4C94A1F0)));
+            Init(pcffImage: pcff, apitype: 0x123);
+
+            IReadOnlyList<string> lines = Compat.DiagnosticLines();
+            Assert.Contains("boot: open stage=btcnf module=/kd/pspbtcnf.bin tag=0x4C94A1F0 result=encrypted-no-key (/kd/pspbtcnf.bin is ~PSP tag 0x4C94A1F0 and no key decrypted it)", lines);
+            Assert.DoesNotContain(lines, line => line.StartsWith("btcnf: mode", StringComparison.Ordinal));
+        });
+    }
+
+    /// <summary>The btcnf stage on InitEx with a decrypted boot config (what slice b will hand over; here a plain
+    /// synthetic file in the pcff) and ScePspemu's apitype at PSP 0x89FF0000: the mode and its modules in the F8; a
+    /// pcff without the file: not-found.</summary>
+    [Theory]
+    [InlineData(0x123u, "btcnf: mode 0 (0x123): 3 modules [/kd/sysmem.prx, /kd/loadcore.prx, /kd/np9660.prx]")]
+    [InlineData(0x144u, "btcnf: mode 1 (0x144): 3 modules [/kd/sysmem.prx, /kd/loadcore.prx, /kd/pops_01g.prx]")]
+    public void InitExChoosesTheBootModeForTheApitype(uint apitype, string expected)
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            byte[] pcff = PcffPackageTests.Package(("/kd/pspbtcnf.bin", PspBootConfigTests.TwoModes()));
+            Init(pcffImage: pcff, apitype: apitype);
+
+            IReadOnlyList<string> lines = Compat.DiagnosticLines();
+            Assert.Contains(expected, lines);
+            Assert.Contains(lines, line => line.StartsWith("boot: open stage=btcnf module=/kd/pspbtcnf.bin tag=- result=ok mode=", StringComparison.Ordinal));
+        });
+    }
+
+    /// <summary>A pcff table without /kd/pspbtcnf.bin: the btcnf stage says not-found.</summary>
+    [Fact]
+    public void InitExWithoutABootConfigSaysNotFound()
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            Init(pcffImage: PcffPackageTests.Package(("/font/ltn0.pgf", new byte[0x20])), apitype: 0x123);
+            Assert.Contains("boot: open stage=btcnf module=- tag=- result=not-found (the pcff has no /kd/pspbtcnf.bin)", Compat.DiagnosticLines());
+        });
+    }
+
+    /// <summary>An InitEx with the default image (no table): the capture says there is no table.</summary>
+    [Fact]
+    public void InitExWithoutAPcffTableSaysSo()
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            Init();
+            IReadOnlyList<string> lines = Compat.DiagnosticLines();
+            Assert.Contains("pcff: not read: no file table at 0x8B000000 (first name pointer 0x46465350)", lines);
+            Assert.Contains(lines, line => line.StartsWith("boot: open stage=pcff module=- tag=- result=no-table", StringComparison.Ordinal));
         });
     }
 

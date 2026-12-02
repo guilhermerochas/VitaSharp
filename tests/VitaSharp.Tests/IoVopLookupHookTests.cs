@@ -145,6 +145,22 @@ public sealed class IoVopLookupHookTests(GuestMemoryFixture fixture) : IDisposab
         });
     }
 
+    /// <summary>The log (and so the F8 capture) names the path and the element a hooked walk stopped at with
+    /// 0x80010002: the hook's own call log has only the vnode and SceVfsPath pointers.</summary>
+    [Fact]
+    public void AWalkThatFindsNothingLogsThePath()
+    {
+        Files();
+        Hook(LoadFirmwareIofilemgr());
+        string folder = "none" + Guid.NewGuid().ToString("N")[..8];
+        string path = $"ux0:data/hfn/{folder}/a.txt";
+        List<string> lines = LogCapture.Lines(Core.Util.LogLevel.Info, () => _h.OnGuest(_ =>
+        {
+            Assert.Equal(NoEnt, Io.sceIoOpen(path, ORdOnly, 0));
+        }));
+        Assert.Contains(lines, l => l.Contains($"path walk of {path}: ksceVopLookup of \"{folder}\" answered 0x80010002", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void AnOpenThatCreatesStillCreatesAfterTheLastLookupFindsNothing()
     {

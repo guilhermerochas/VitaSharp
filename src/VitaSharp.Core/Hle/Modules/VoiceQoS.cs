@@ -27,7 +27,7 @@ public sealed partial class VoiceQoS : HleModule
 
     int Fail(string what)
     {
-        Log.WarnOnce("voiceqos-" + what, $"sceVoiceQoS: {what} (provisional error code 0x{ERR_GENERIC:X8})");
+        Log.WarnOnce($"voiceqos-{what}", $"sceVoiceQoS: {what} (provisional error code 0x{ERR_GENERIC:X8})");
         return ERR_GENERIC;
     }
 

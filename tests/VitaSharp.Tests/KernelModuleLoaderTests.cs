@@ -143,10 +143,10 @@ public sealed class KernelModuleLoaderTests(GuestMemoryFixture fixture) : IDispo
         LoadedModule um = _harness.Emu.LoadModule(Write("client.suprx", user.Build()));
         uint ubase = um.Segments[0].Address;
         _harness.OnGuest(t => Assert.Equal(42u, t.CallGuest(SceModuleBuilder.FunctionAddress(ubase, callSys))));
-        // the kernel library is not linked into user code: its stub stays an HLE stub
+        // the kernel library is not linked into user code: its stub stays unlinked (sub r12, pc, #8; mov pc, #0)
         List<uint> userStubs = _harness.Emu.Linker.BoundStubs(KernFn, KernLib, kernel: false);
         Assert.Single(userStubs);
-        Assert.Equal(0xEFu, GuestMemory.R32(userStubs[0]) >> 24);
+        Assert.Equal(Linker.UnlinkedStubWord0, GuestMemory.R32(userStubs[0]));
 
         SceModuleBuilder kclient = new SceModuleBuilder("KernelClient").Import("TestKern", KernLib, KernFn).Import("TestSys", SysLib, SysFn);
         int kCallKern = kclient.CallImport(0, 0), kCallSys = kclient.CallImport(1, 0);
@@ -167,12 +167,12 @@ public sealed class KernelModuleLoaderTests(GuestMemoryFixture fixture) : IDispo
         _harness.Emu.LoadModule(Write("kclient2.skprx", kclient2.Build()), kernel: true);
         List<uint> kernelStubs = HleHarness.KernelLinker(_harness.Emu).BoundStubs(0x44444444, 0x0E5E0001, kernel: true);
         Assert.Single(kernelStubs);
-        Assert.Equal(0xEFu, GuestMemory.R32(kernelStubs[0]) >> 24);
+        Assert.Equal(Linker.UnlinkedStubWord0, GuestMemory.R32(kernelStubs[0]));
 
-        // unloading the provider sends the user import back to the HLE
+        // unloading the provider leaves the user import unlinked again (no other module exports it)
         _harness.Emu.UnloadModule(Loaded(provider));
         List<uint> again = _harness.Emu.Linker.BoundStubs(SysFn, SysLib, kernel: false);
-        Assert.Equal(0xEFu, GuestMemory.R32(again[0]) >> 24);
+        Assert.Equal(Linker.UnlinkedStubWord0, GuestMemory.R32(again[0]));
     }
 
     /// <summary>A user module with no imports that only starts (the plugin loader loads such plugins into every process).</summary>

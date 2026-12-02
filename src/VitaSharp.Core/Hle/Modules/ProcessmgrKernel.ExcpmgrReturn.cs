@@ -58,6 +58,7 @@ public sealed partial class ProcessmgrKernel
         state->R[14] = GuestMemory.R32(frame + ExceptionFrameLr);
         uint pc = GuestMemory.R32(frame + ExceptionFramePc);
         state->R[15] = state->Thumb != 0 ? pc & ~1u : pc & ~3u;
+        ExceptionModes.ExceptionReturned(state, ExceptionModes.Abort);
         if (context.Thread != null)
         {
             context.Thread.ContextReplaced = true;

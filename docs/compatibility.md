@@ -1,4 +1,4 @@
-<!-- pair: compatibility.pt-BR.md sha256=80b457ef2610a02ce4181fab321fdb7ad7bd3f276188376bad8c472d5972b95c -->
+<!-- pair: compatibility.pt-BR.md sha256=f33cb47295c8013ca49fad453a7cef170b4eab206e9e0569bdacf7f2ab65c078 -->
 # Compatibility
 
 **English** | [Português](compatibility.pt-BR.md)
@@ -37,7 +37,7 @@ Games VitaSharp has been tested with, back to the [README](../README.md).
 
 ## Tested games
 
-VitaSharp is tested against the games below through automated scenarios in [`tests/scenarios`](../tests/scenarios)
+VitaSharp is tested against the games below through automated scenarios
 (see [Build and test](../README.md#build-and-test)). The table lists what has been observed so far; it is not a promise, and the furthest
 point a scenario reaches is not the end of the game.
 

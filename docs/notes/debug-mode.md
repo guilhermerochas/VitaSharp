@@ -49,7 +49,10 @@ the state's guest memory (MemBase): dirty is guest code rewritten without the bl
 code the JIT missed, Box64's "dirty" block); `block unknown (...)` when the block, the state's memory base or the bytes
 cannot be read. Then `FATAL last log lines before the crash (oldest first):` quotes the last 16 log lines (one
 per line, `  | <line>`), from a ring of the last 64 lines kept by the log (one reference stored per line, no
-allocation): what the process was doing, also when the log file lost its buffered Info lines. The test host
+allocation): what the process was doing, also when the log file lost its buffered Info lines. Last,
+`FATAL native exception call chain (innermost first): <pc> <- <return address> <- ...` walks the crashing thread's
+stack with the system unwinder (up to 48 frames: `module+0x..`, generated code with its guest block, or the address of
+managed code), through the JIT's code arena up to the managed caller (docs/notes/native-jit.md). The test host
 installs the same log (`tests/VitaSharp.Tests/TestHostCrashLog.cs`) and also writes the lines to the standard error,
 which `dotnet test` prints under "Test host process crashed". A fast fail (0xC0000409) is not logged: its exit code and the Application Error event tell
 it. Every orderly exit logs
@@ -63,17 +66,28 @@ to it: a managed null reference still becomes an exception, Android's crash repo
 when the log opens; Android: the game session) logs it as
 `FATAL previous session crashed: native exception SIGSEGV (segmentation fault) at 0x<pc> (generated code +0x<offset>,
 guest block 0x<address> thumb|arm +0x<offset in the block>) on thread <tid> '<name>': address 0x<fault address>,
-x16=0x.. x30=0x.., guest R15=0x<r15> thumb|arm (state x19=0x..), block clean|dirty (pid <pid>, <system>, started
+x16=0x.. x30=0x.., guest R15=0x<r15> thumb|arm (state x19=0x..), guest r0=0x.. ... r12=0x.. sp=0x.. lr=0x.., block
+clean|dirty (pid <pid>, <system>, started
 <UTC time>)`, then `FATAL previous session's last log lines (oldest first):` with its last 16 log lines, and
 keeps it for the F8 capture. `block clean|dirty` as on Windows: the handler copies the block's guest code word (length
 and hash at compile time, from the block table) and reads the block's guest bytes (MemBase of the state in x19/rbx
-plus the block's address) into the record by `process_vm_readv` of its own pid (a bad address is an error, not a
-second fault); the next start hashes them. `block unknown (guest code not compared)` when nothing could be read
-(macOS: the handler reads nothing back; the call it would need, `mach_vm_read_overwrite` on `mach_task_self()`, is
-what crash reporters such as KSCrash's `ksmem_copySafely` use, but it is a Mach message, not on the POSIX
-async-signal-safe list, and is not exercised here). The last lines come from a ring of 64 slots of 128 bytes after the
+plus the block's address) into the record by `process_vm_readv` of its own pid on Linux/Android, by
+`mach_vm_read_overwrite` on `mach_task_self()` on macOS (what KSCrash's `ksmem_copySafely` uses; a Mach call, not on
+the POSIX async-signal-safe list, but it takes no lock of the process): a bad address is an error, not a second fault;
+the next start hashes them. `block unknown (guest code not compared)` when nothing could be read. The guest r0-r14
+are copied from the state with R15 (the values the generated code last wrote back, as on Windows). A fatal fault
+also writes one line straight to stderr from the handler (`write(2)`, async-signal-safe; libc's on macOS), so a
+process with no next start (a test host) still says where it crashed:
+`FATAL native exception (crash record): signal 0x0B at pc 0x<16 hex> address 0x<16 hex> generated code +0x<offset>
+guest block 0x<key> thread 0x<tid> guest R15=0x<r15> thumb=<0|1> r0=0x.. ... sp=0x.. lr=0x.. (hex; the full record is
+in native-crash.bin)` (all values in hex, zero when unknown: `guest block 0xFFFFFFFF` is none). The last lines come from a ring of 64 slots of 128 bytes after the
 record page of `native-crash.bin` (each log line's UTF-8, cut to the slot, written under the log's lock with no
 allocation), which the kernel keeps with the file when the process dies: also the buffered Info lines the log file lost.
+The test host installs the record too (`tests/VitaSharp.Tests/TestHostCrashLog.cs`): it maps `native-crash.bin` in
+`<temp>/vitasharp-testhost-crash-<pid>` and unlinks it at once (nothing is left behind; the mapping stays the handler's
+page), so a test that ends the host in native code leaves that stderr line in the output of `dotnet test`, under
+"Test host process crashed". `VITASHARP_DEBUG_NATIVE_CRASH=testhost` makes `NativeCrashRecordTests.TheTestHostCrashSelfTest`
+end its host that way (the child run of `ATestHostThatCrashesInGeneratedCodePrintsTheFatalLine`).
 The record line goes to the F8 capture (context.txt `previous-session:`, report.txt "Previous session"). What it says:
 - the pc: `generated code +0x..` is a fault in the JIT's code arena (its block from a table of the arena's 256-byte
   granules; `guest block unknown` when two small blocks share the granule); `outside the generated code` is native
@@ -90,7 +104,7 @@ without a clean exit; its last native fault, which the runtime may have handled 
 Developer self-test: `VITASHARP_DEBUG_NATIVE_CRASH=heap` (or `=access`) crashes the front-end right after the log opens
 (Windows x64); `=jit` with a fault in a page standing in for the generated code (one block, guest 0x81000100 thumb,
 R15 0x81000120): on Windows x64 the FATAL line of that run names them (`block clean`, and the last log lines with the
-self-test's own last line), on Linux/Android/macOS the next start logs the record (`block clean` on Linux/Android, and the last lines); `=jit-dirty` rewrites a
+self-test's own last line), on Linux/Android/macOS the next start logs the record (`block clean`, the guest registers and the last lines; the crashing run also writes the stderr line); `=jit-dirty` rewrites a
 byte of the block's guest code before the crash, and the line says `block dirty`.
 A session that starts after another ended in the same host process (Android: leave the game, open another; the
 test host) logs `previous sessions: N ended in this process, none held` (INFO), or, as a WARN, `... K still held in
@@ -191,6 +205,10 @@ also keeps a compact record of every draw and scene of the last 128 presented fr
   `replay-gpu --trace-draws=N`) has the same source after each draw as `[tex] id=<draw> tN=<addr>:<fmt>:<w>x<h>
   src=<source>`, and `scale=` on its `[scene] begin` lines. The F8 report's "Where" says the session's internal
   resolution (context.txt `gpu: internal resolution ...` at the start and the stop).
+- context.txt `theme:` (Firmware/SystemTheme.cs): the home screen's applied theme (`/CONFIG/THEME/current_theme`):
+  `the default`, `built-in, folder vs0:...`, or `installed <content id>, folder ux0:theme/<content id>` with whether
+  its `theme.xml` and its licence (`ux0:license/theme/<content id>.rif`) are where the shell opens them. Guest paths
+  only, never the host's.
 - `index.txt`, one line per frame:
 
 ```
@@ -278,7 +296,11 @@ history of eventflag Frame Start 0x40010041: last ops: -40 ms [cycle 9012345] 0x
 last frames: ...
 ```
 
-and repeats it at 30 s and 120 s of the same stall. The `hang cause:` line (`Kernel/HangCause.cs`) is the verdict, per
+and repeats it at 30 s and 120 s of the same stall. A hang that still presents frames (a logo or loading screen that
+never ends while the display keeps flipping) gets the same dump headed `[watchdog] STALL: frames presented but the game
+does not advance: 'main' 0x.. has been in a busy loop for 5 s (N HLE calls with no wait, pc=0x.., calling sceA(0x..)
+lr=0x.. and sceB(0x..) lr=0x..) (frame F)`: a thread in a busy loop (below) for 5 s, again at 30 s and 120 s of the
+same loop (`Kernel/FramesWithoutProgress.cs`; a wait starts it over). The `hang cause:` line (`Kernel/HangCause.cs`) is the verdict, per
 process (the shell's other processes on indented lines, named), the first that holds of:
 - `DEADLOCK: each thread holds what the next one waits for: 'a' .. waits mutex 'm2' held by 'b' ..; 'b' .. waits mutex
   'm1' held by 'a' .. (back to 'a' ..)`: a cycle of owned objects (mutex owners, thread-end waits);
@@ -293,11 +315,25 @@ process (the shell's other processes on indented lines, named), the first that h
   real hang (no deadline anywhere) reads apart from threads that wait for a long timer;
 - `no guest wait holds it: K of N threads run: 'x' .. (Running in sceFoo)`, `(Running in guest code pc=0x...)`,
   `, blocked in the host`: the hang is not a guest wait (a loop in guest code, an HLE call or host call that does not
-  return);
-then `host: the GPU worker is executing <command>, N commands pending` when the GPU queue is not idle. The thread
+  return). A thread that runs guest code with no HLE call for more than 1 s (`HangCause.LoopWithoutCallMs`) is a loop
+  with no kernel call: the line becomes `K of N threads run, L in a loop of guest code with no kernel call for over
+  1000 ms:` and that thread's entry adds `, no HLE call for <gap>` (host ms, pacing sleep, guest cycles, host late).
+  A thread that made over 1 M HLE calls (`HangCause.BusyLoopCalls`) with no wait and no core release since it last
+  blocked is a busy loop (polling a word under a lock: lock, read, unlock, again): the line adds `, L in a busy loop
+  (...)` and the entry `, busy loop: N HLE calls with no wait, pc=0x.., calling sceA(0x<arg0>) lr=0x.. and
+  sceB(0x<arg0>) lr=0x.., word at 0x<arg0>: 0x..` (the loop's two calls and the first word of what they take).
+  Below it, one line per thread that waits with no timeout for an object no thread ever signalled (`'loader' .. waits
+  with no timeout for eventflag f ..., never signalled by a thread [last op: ...]`): a wait nothing in the process
+  ends, while other threads keep running (a loading screen that never ends);
+then `host: the GPU worker is executing <command>, N commands pending` when the GPU queue is not idle. When the worker
+waits inside a command, ` waiting N ms for <what>` follows the command: `sync object 0x.. to leave the display
+(sceGxmBeginScene's fragment sync object: displays released R, the scene needs T)` (the GPU holds a scene until the
+display flips away from its buffer) or `the guest to end the open scene of a held draw (scene gate)`; `; K of its sync
+waits ran out of time (last: ...)` counts the waits that hit their limit (250 ms); `; M threads wait for the GPU's
+progress (up to command S)` counts the threads blocked until the GPU finishes a command (`sceGxmFinish`, a flip). The thread
 lists of the F8 capture (`threads_start.txt`, `threads_stop.txt`), the Android session's `[session] STALL` (which
 also carries the thread list) and context.txt (`hang:` lines; report.txt section "Hang cause", with the last stall's
-verdict from the log) have the same lines. `executing` is the GPU command the worker is inside (stuck in the
+verdict from the log) have the same lines. `executing` is the GPU command the worker is inside, from its callback and a held draw's scene gate on (stuck in the
 backend when it stays the same), `(not returned)` marks the HLE call a thread is blocked in (debug mode only; the last 6 calls per thread here, 16 in
 a capture's state.txt). The `wait` lines are the wait graph (`Kernel/WaitGraph.cs`): each waiting thread, the object
 it waits on and the thread that holds it (mutex owner) or that it waits for (thread end), followed to the end of the
@@ -371,7 +407,16 @@ host time the thread was ready without an emulated core (`ready-no-core=X us (co
 the three application cores held, the rest from a core being handed to the thread to the host running it). The PERF
 cycles lines carry each thread's priority and affinity mask, its VFP short-vector blocks per frame (interpreted and
 compiled) and `ready without an emulated core since start`; a thread line of the F8 report adds `prio=`, `affinity=`,
-`core-waits=N (X ms, Y ms of them with every core taken, longest Z ms behind [the threads that held the cores])` and,
+`core=held` or `core=in-line` (the thread runs on an emulated core, or is ready and in line for one, at the capture),
+`cpu=N` (the emulated core it holds) or `last-cpu=N` (the core it last ran on; threadmgr places it there again on a tie),
+`line=N` (in line: its place in the ready queue, 1 = the next to get a core; priority first, then arrival; a thread whose
+priority changes goes to the tail of its new priority),
+`preempted=N` (times a higher-priority thread took its core while it ran; threadmgr has no time slice among equal
+priorities, so a thread only loses its core by waiting, exiting or this),
+`core-waits=N (X ms, Y ms of them with every core taken, longest Z ms behind [...])`, the list being the threads on
+the cores of the waiter's mask during its longest wait (seen as it got in line and at each 100 ms poll), each as
+`'name' 0xUID prio N cpu=C in <HLE call|guest code>` plus `(blocked in the host)`, `(pacing)` and
+`(preemption asked, not taken)` when they apply, and,
 in `longest-hle-gap=`, the interpreted cycles of the gap (of them in VFP short-vector mode).
 
 Where all of a thread's time went, also the stretches under the 300 us of a GAPTRACE line (`GuestThread.TimeSplit.cs`,
@@ -525,7 +570,7 @@ relative to it.
 Test switch: `VITASHARP_DEBUG_INJECT=<kind>@<present>[:<count>]` (kind = green, blue, magenta, black, white; count
 default 4) paints the replay copies of those presents (green/blue/magenta over the top half, black/white over the
 whole frame) before they are measured (`[anomaly] test injection (green) into present #N`), so both the detector and
-the saved `replay/` see it; the rendered frame is untouched. `tests/scenarios/kz_replay.txt` with
+the saved `replay/` see it; the rendered frame is untouched. `kz_replay.txt` with
 `VITASHARP_DEBUG_INJECT=green@3000:2` checks a 2-frame burst end to end (auto capture with the green frames in
 `replay/`) and the `--diag-at` path. The rules themselves are unit-tested (`FrameAnomalyDetectorTests`).
 

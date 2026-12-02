@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
 using Xunit;
+using static VitaSharp.Tests.HleHarness;
 
 namespace VitaSharp.Tests;
 
@@ -114,6 +116,58 @@ public sealed partial class PluginHookCallLogTests
             Assert.Contains(rig.Summary(), l => l.Contains("answered itself 1", StringComparison.Ordinal)
                 && l.EndsWith("first 1 calls traced: returned 0x0 x1, changed 0, answered itself 1, wrote outputs 1", StringComparison.Ordinal));
         }
+    }
+
+    [Fact]
+    public void TheKernelCallsAHookMakesAreLoggedWithTheirPathsAndResults()
+    {
+        // a hook that opens the path it is given with the kernel's ksceIoOpen and answers with its result (how a
+        // license plugin's hook looks for a file): the call's line and the summary list that kernel call, its path
+        // argument and its result, which the plain HLE call counts do not tie to the hook
+        const uint IofilemgrForDriver = 0x40FD29C7;
+        const uint KernelIoOpen = 0x75192972;
+        using var rig = new Rig(fixture, "interp");
+        (uint target, _) = rig.LoadTarget();
+        uint hookRef = rig.Harness.Word(0);
+        SceModuleBuilder hooks = new SceModuleBuilder("OpensFiles").Import("SceIofilemgrForDriver", IofilemgrForDriver, KernelIoOpen);
+        int opens = hooks.CallImport(0, 0);
+        uint code = rig.Load("opens.skprx", hooks).Segments[0].Address;
+        Assert.True(rig.HookExport(hookRef, TargetNid, SceModuleBuilder.FunctionAddress(code, opens)) > 0);
+        uint path = rig.Harness.Str("ux0:psm/ABCD12345/RO/License/missing.rif");
+        uint result = 0;
+        rig.Harness.OnGuest(t => result = t.CallGuest(target, path, 1));
+
+        Assert.True(result >= 0x80000000, $"the open of a missing file returned 0x{result:X8}");
+        string call = Assert.Single(rig.Sink.Starting("plugin hook 1 call "));
+        Assert.Contains($"; answered itself; returned 0x{result:X8} to the caller", call);
+        Assert.Contains($"; calls in the hook: ksceIoOpen(0x{path:X} \"ux0:psm/ABCD12345/RO/License/missing.rif\", 0x1, ", call);
+        Assert.Contains($") = 0x{result:X8}", call);
+        Assert.Contains(rig.Summary(), l => l.Contains("plugin hook 1 (", StringComparison.Ordinal)
+            && l.EndsWith($"; calls made in the hook: ksceIoOpen x1 (last 0x{result:X})", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheOriginalAHookContinuesToIsNotOneOfTheHooksOwnCalls()
+    {
+        // the HLE function a hook continues into is "the original", shown as such; it is not listed as a call the hook made
+        using var rig = new Rig(fixture, "interp");
+        SceModuleBuilder client = new SceModuleBuilder("HleClient").Import("SceThreadmgrForDriver", ThreadmgrForDriver, GetThreadId);
+        int callsImport = client.CallImport(0, 0);
+        uint clientCall = SceModuleBuilder.FunctionAddress(rig.Load("client.skprx", client).Segments[0].Address, callsImport);
+        uint hookRef = rig.Harness.Word(0);
+        var hooks = new SceModuleBuilder("HleHook");
+        int continuing = hooks.Arm(Continuing(hookRef));
+        uint hookFunction = hooks.AddressOf(rig.Load("hlehook.skprx", hooks).Segments[0].Address, continuing);
+        uint stubOut = rig.Harness.Word(0);
+        Assert.Equal(0, Call(rig.Framework, "ModuleGetImportFunc", KernelSpace.KernelPid, rig.Harness.Str("HleClient"), ThreadmgrForDriver, GetThreadId, stubOut));
+        int uid = Convert.ToInt32(Invoke(rig.Framework, "HookAbsolute", KernelSpace.KernelPid, hookRef, GuestMemory.R32(stubOut), hookFunction, ThreadmgrForDriver, GetThreadId));
+        Assert.True(uid > 0, $"hook returned 0x{uid:X8}");
+        rig.Harness.OnGuest(t => Assert.Equal((uint)t.Uid, t.CallGuest(clientCall)));
+
+        string call = Assert.Single(rig.Sink.Starting("plugin hook 1 call "));
+        Assert.Contains("; continued to the original, which returned", call);
+        Assert.DoesNotContain("calls in the hook", call);
+        Assert.DoesNotContain(rig.Summary(), l => l.Contains("calls made in the hook", StringComparison.Ordinal));
     }
 
     [Fact]

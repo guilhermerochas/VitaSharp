@@ -1035,6 +1035,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                 _lagInstructions += sinceCheck;
                 sinceCheck = 0;
                 _chargedSinceCheck = 0;
+                PaySlowdown(stillInGuest: true); // a long stretch of guest code: stretched before the pacing sees it
                 long throttleStart = Stamp(turnStart);
                 Throttle();
                 if (throttleStart != 0)
@@ -1089,6 +1090,9 @@ public sealed unsafe partial class CpuCore : IDisposable
             if (InterruptRequested)
             {
                 InterruptRequested = false;
+                // the thread may lose its core here: the Vita's kernel clears the exclusive monitor on every context
+                // switch (CLREX, ARM DDI 0406C A3.4.4), so a STREX after the thread resumes fails and its loop retries
+                s->ExclusiveValid = 0;
                 return ExitReason.Yield;
             }
         }

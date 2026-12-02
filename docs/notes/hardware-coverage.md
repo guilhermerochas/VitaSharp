@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.pt-BR.md sha256=e7889f5c0efeb7486609a4790dc34f7fa56f490ad192c1289543f88cf94e2b6e -->
+<!-- pair: hardware-coverage.pt-BR.md sha256=ecba08f2bdf3013f1bdf1d5111c21922115926cfb0c5d8c062b827e423ea7bbf -->
 # Hardware coverage (PS Vita SoC and console)
 
 *Português: [hardware-coverage.pt-BR.md](hardware-coverage.pt-BR.md).*
@@ -51,26 +51,26 @@ recorded, not to be emulated); **ok** covered.
 | VIP image units | `SceCodecEngineWrapper` ("SceVipDriverPu0/1") loads `vipimg.skprx` | not emulated; the camera and JPEG work is done by the HLE libraries | ok (high level); what it serves is to confirm |
 | DMA controllers, DMAC5 crypto DMA | `dmacmgr.skprx`, `ss_mgr` (DMAC5) | copies in HLE; DMAC5 AES/DES/HMAC with a key in memory implemented; key slots filled by the secure processor refuse | ok; key slots (c) |
 | Display: IFTU planes, DSI heads, OLED / LCD panel | `display.skprx`, `lowio` (IFTU, DSI), `oled.skprx`, `lcd.skprx` | SceDisplay HLE composes the planes; head 0 = OLED panel (DDB id 0); LCD answers "no panel" (PCH-1000) | ok (PCH-1000) |
-| HDMI transmitter + CEC (PS TV) | `hdmi.skprx`, DSI head 1, `SceAVConfig` HDMI | "no transmitter, no monitor"; AVConfig HDMI calls `0x803A0109` (not a PS TV) | **(b)**, part of the PS TV model |
+| HDMI transmitter + CEC (PS TV) | `hdmi.skprx`, DSI head 1, `SceAVConfig` HDMI | handheld: "no transmitter, no monitor", AVConfig HDMI calls `0x803A0109` after the NULL check; PS TV model: a monitor that accepts every video/audio mode of the table, resolution, RGB range, output scaling (head 1 planes), master volume, auto dimming | **(b)**: monitor information (EDID), CEC bus |
 | Cameras (front/back), MIPI CSI-2, ISP | `SceCamera`, `lowio` (CSI) | host webcam / still picture / grey per camera (`Host/Camera.cs`, `CameraSetup.cs`); sensor registers kept | ok |
 | Front touch screen, rear touchpad | `SceTouch` | host mouse/touch for both panels | ok |
 | Motion: accelerometer, gyroscope | `SceMotionDev`, `SceMotion` | host gyro/accelerometer (SDL controller, phone sensors) | ok |
-| Motion: magnetometer | `SceMotionDev`, `SceMotion` | host field (phone magnetometer on Android, scripted `heading@` on the PC): NED matrix and stable field while the magnetometer is on | done (was **(b)**); the stored calibration as 3.74; the raw sensor ring missing |
+| Motion: magnetometer | `SceMotionDev`, `SceMotion` | host field (phone magnetometer on Android, scripted `heading@` on the PC): NED matrix and stable field while the magnetometer is on | done (was **(b)**); the stored calibration as 3.74; the driver record ring |
 | GPS / location | `SceGps` (driver from the modem), `liblocation`, `location_provider` | off by default ("this application not allowed"); a fixed position (PC) or the phone's location (Android) when the setting gives one | **(b)** |
 | 3G modem (PCH-1100) | `SceBbmc`, USB modem | absent, as on the Wi-Fi model the unit is (`0x80330003`) | (c) (faithful to the model; the 3G service is gone) |
 | Wi-Fi infrastructure | `SceWlanBt`, `SceNetPs`, `wlanbt_robin_img_ax.skprx` | host sockets (`--net=real`), offline profile otherwise | ok |
-| Wi-Fi ad hoc | `SceNetPs` ad hoc, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | off by default; with `--adhoc-lan=on` PSP ad hoc groups and PDP between instances on the LAN | **(b)**, first part done |
+| Wi-Fi ad hoc | `SceNetPs` ad hoc, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | off by default; with `--adhoc-lan=on` PSP ad hoc groups, PDP and PTP between instances on the LAN | **(b)**, PDP and PTP done |
 | Bluetooth | `SceBt`, `SceHid` | nothing paired: no headset, keyboard or mouse (`NoHardware.KernelServices.cs`) | **(b)** (keyboard/mouse; controllers under PS TV) |
 | USB device port (multi connector) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cable always disconnected (`0x10`) | **(b)** (Content Manager, USB storage) |
 | USB host ports (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nothing attached | **(b)**, part of the PS TV model |
 | Game card slot | `sdif` host 1, `gcauthmgr` | card dump served at the file level (`gro0:`/`grw0:`); authentication refuses | ok; authentication (c) |
-| Memory card, internal eMMC | `msif.skprx`, `sdif` host 0, `sdstor.skprx` | partitions served at the file level; raw sector reads/writes fail (`0x803D0000`, `0x8032001A`), logged per caller; an image file can back the eMMC | **(b)** |
+| Memory card, internal eMMC | `msif.skprx`, `sdif` host 0, `sdstor.skprx` | partitions served at the file level; raw sector access logged per caller; image files can back the eMMC and the memory card (sectors and `sdstor0:` partitions); without them raw access fails (`0x803D0000`, `0x8032001A`) | **(b)** |
 | Syscon, power, battery, RTC, buttons | `syscon.skprx`, `ScePower`, `rtc.skprx` | HLE with battery, AC, events, idle timers, power button, alarms | ok |
 | Audio out, codec chip, headset jack | `SceAudio`, `SceCodec` (I2C 0x34), `SceHpremote` | host audio device; codec settings accepted; nothing in the jack | ok |
 | Microphone | `SceAudioin`, `SceCodec` | host capture (OpenAL Soft on the desktop, `AudioRecord` on Android) resampled to the port's rate at the guest's grain pace; silent without a device | done (was **(b)**) |
 | Controllers beyond the built-in pad, vibration, light bar | `SceCtrl`, `SceDs3`, `SceHid`, `SceBt` | only port 0 (the built-in pad); `sceCtrlSetActuator`/`SetLightBar` ignored; `sceCtrlIsMultiControllerSupported` = 0 | **(b)**, part of the PS TV model |
 | Interrupts, timers, GPIO, I2C, clock generator, pervasive registers | `intrmgr`, `systimer`, `lowio`, `SceClockgen` | HLE models; system timers raise interrupts in guest time; GPIO/I2C have no devices behind them | ok |
-| Console model (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, syscon hardware info, per-model `vs0` | fixed PCH-1000 CEX (`Hle/ConsoleIdentity.cs`) | **(b)** (PS TV; PCH-2000's internal card) |
+| Console model (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, syscon hardware info, per-model `vs0` | PCH-1000 CEX or the PS TV model (`ConsoleModel`; sub code 0x201, board 0x70 in the hardware info); the F8 capture's `model:` line | **(b)** (PS TV `vs0` and devices; PCH-2000's internal card) |
 
 ## The gaps, in detail
 
@@ -98,6 +98,9 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
   open MPEG-4 CELP implementation exists, the standard's tables come from the ISO/IEC 14496-5 reference software), and the CELP and G.729
   encoders produce zero frames; the split JPEG decoder is refused. Users: voice chat (`SceVoice`, Party), voice
   recording, games that record and play back the microphone.
+  Every codec the guest asks for is named once in the log (`codec: <name> requested (supported)` or `... but MISSING in
+  the emulator: <what it outputs>`) and in every F8 capture (`codec:` lines of `context.txt`, "Codecs" section of
+  `report.txt`, missing first; `Media/CodecUsage.cs`).
 - **Size:** MeP core interpreter [G]; IVC2 [G, unknown ISA]; running `vnzimg` to state 8 and serving RPCs [G]. CELP
   decoder from ISO/IEC 14496-3 [G].
 - **First testable delivery:** a MeP-c5 core interpreter (the base ISA is documented by Toshiba's MeP manuals) on a
@@ -115,9 +118,14 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
   the USB Ethernet adapter work.
 - **Today:** the model option (`--model=pstv`, `VITASHARP_MODEL`, Settings > Emulation > Model; `ConsoleModel`) makes
   the unit a PS TV: sub code bit 0x200 (IsDolce / IsGenuineDolce = 1), `sceCtrlIsMultiControllerSupported` = 1, ports
-  1-4 = the host's controllers one by one, `sceCtrlSetActuator` to the controller's motors (SDL rumble). Missing: the
-  PS TV `vs0`, the PS TV devices (camera/touch/motion dummies), HDMI ("a monitor that accepts every mode"), USB host,
-  light bar, the hardware info board kind, Android controllers.
+  1-4 = the host's controllers one by one, `sceCtrlSetActuator` to the controller's motors (SDL rumble), board kind
+  0x70 in the hardware info (KBL, `ksceSysconGetHardwareInfo`, the bridge), and HDMI as a monitor that accepts every
+  mode of the table (`ksceHdmiSetVideoMode`/`SetAudioMode` 0; SceAVConfig's resolution, RGB range, output scaling on
+  head 1, master volume in `/CONFIG/SOUND/master_volume`, auto dimming as ScePower idle timer 1). The handheld's
+  `sceAVConfigSetDisplayColorSpaceMode` sets the panel's colour space (it was answering the PS TV refusal). The F8
+  capture's context names the model and what changes on it. Missing: the PS TV `vs0`, the PS TV devices
+  (camera/touch/motion dummies), the monitor information (EDID) and the CEC bus, USB host and Ethernet, light bar,
+  Android controllers.
 - **Impact:** local multiplayer with several controllers (titles that check `sceCtrlIsMultiControllerSupported` and
   read ports 1-4; which titles is to confirm), rumble on host gamepads, the PS TV's own system software and its
   settings (HDMI resolution, controllers, Ethernet).
@@ -158,14 +166,19 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
   multicast group, TTL 1, and to `--adhoc-peer=` addresses; port 30860, which the firewall must let in; no server;
   each instance gets its own MAC). The dialog's PSP modes create/join the group's IBSS (JOIN waits for its beacon up
   to the timeout, else canceled), `sceNetAdhocctlGetPeerList`/`GetPeerInfo`/`GetAddrByName`/`GetNameByAddr`/
-  `GetParameter` follow the joined group, and PDP datagrams travel as frames of EtherType 0x88C8 (ports, then data;
-  the PSP's own on-air header is to confirm). Missing: PTP over the medium, Matching, the Vita's own ad hoc mode
-  (`ADHOC_CONN`, `sceNetCtlAdhoc*` and P2P sockets), PSP titles in ScePspemu, community ad hoc servers.
+  `GetParameter` follow the joined group, and PDP datagrams and PTP connections travel as frames of EtherType 0x88C8
+  (a kind, the ports, then the data or the PTP header; the PSP's own on-air header is to confirm). PTP: SYN resent
+  every rexmt_int until the timeout, the backlog, accept answering SYN-ACK, an in-order stream with the window of the
+  peer's buffer, acknowledgements on arrival (flush) and on read (window), FIN with the stream's end; the poll reports
+  the real events. The F8 capture's `context.txt` has an `adhoc:` line (medium, port, stations heard, group, frames,
+  sockets; no address or nickname). Missing: Matching, the Vita's own ad hoc mode (`ADHOC_CONN`, `sceNetCtlAdhoc*` and
+  P2P sockets), resending lost PTP data frames (only SYN is resent), PSP titles in ScePspemu, community ad hoc servers.
 - **Impact:** local multiplayer between two units (`docs/notes/online-features.md` lists Persona 4 Golden, Minecraft,
   Sakatsuku and Soul Sacrifice Delta among the users); later the PSP titles' ad hoc through ScePspemu's WLAN channel.
 - **Size:** [G]. **First delivery (done):** two emulator instances in one test (`AdhocLanTests`) over UDP loopback:
   one creates a group through the dialog, the other hears its beacon and joins, both list each other and a PDP
-  datagram goes both ways.
+  datagram goes both ways. **Second delivery (done):** PTP over the medium in the same test (connect before
+  listen, accept, the stream both ways with a small window, flush, poll, statistics, close).
 
 ### (b) GPS / location
 
@@ -174,7 +187,7 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
   that position (`Host/Location.cs`); the location callbacks report it from the "SceLocationCallback" thread as 3.74
   (`Hle/Modules/Location.Callbacks.cs`: the first position, then every `distance` metres). `--location=system` on the
   PC reads the system's location client in a child process (`Desktop/SystemLocation.cs`: Windows PowerShell's
-  GeoCoordinateWatcher, GeoClue 2's `where-am-i`, `CoreLocationCLI` on macOS). Missing: the heading callbacks (no compass in the service), the firmware path (liblocation LLE against the shell's provider, `SceGps` of a 3G model).
+  GeoCoordinateWatcher, GeoClue 2's `where-am-i`, `CoreLocationCLI` on macOS). The firmware path: the shell's `liblocation_provider` asks the Skyhook WPS service (`https://api.skyhookwireless.com/wps2/location`) through SceHttp, and SceHttp answers it from the same source (`Hle/Modules/Http.Wps.cs`); the F8 `session.txt` line `location:` names the source and the last answer (fix or not, never the position). The Wi-Fi scan the provider makes first (through the shell's service object and libnetctl) finds, with a source, a stable synthetic list of networks (locally administered BSSIDs, made-up names; `Hle/Modules/NetCtl.WifiScan.cs`), and the `location:` line counts it. Missing: the heading callbacks (no compass in the service), `SceGps` of a 3G model.
 - **Impact:** Near, Maps and the location features of apps and games.
 - **Size:** [M]: a host location interface (Windows Geolocation, GeoClue, Core Location, Android `LocationManager`)
   and a fixed position option. **First testable delivery:** a scripted position; with the application allowed,
@@ -189,8 +202,12 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
   acceleration (the driver uses that same vector, unnegated); with the magnetometer off it is the constant identity.
   The fused quaternion takes only the gyroscope and gravity in 3.74 (the field never enters it).
   The calibration the shell's updater stores is kept as 3.74 (`sceMotionDevUpdateMagnCalibData` /
-  `GetCurrentMagnCalibData`: 12 words and an update counter; the raw reads check their arguments as 3.74). Missing:
-  the driver's raw sensor ring (the records `sceMotionDevRead`/`ReadForMagnCalib` copy: none yet).
+  `GetCurrentMagnCalibData`: 12 words and an update counter; the raw reads check their arguments as 3.74). The driver's
+  record ring is there too (`MotionDevice.WriteDriverRecords`): `sceMotionDevRead` (one reader per process) and
+  `ReadForMagnCalib` (reader 0x10005) copy the 0xF0-byte records the reader has not read (FUN_81004420), one host
+  sample each, with the gyro (+0x20), accelerometer (+0x2C) and field (+0x32, while the magnetometer is on) words in
+  the driver's axes and nominal calibration scales; the F8 context.txt has a `motion:` line. A PC controller has no
+  magnetometer in SDL: on the PC the field comes from `--input=heading@`.
 - **Impact:** compass heading (Maps, Near, AR titles that use the north), `magFieldStability` and the NED matrix.
 - **Size:** [M]. **First testable delivery:** the host motion reading gets a magnetic field; a scripted field gives
   the heading and a stable `magFieldStability` in `sceMotionGetSensorState`/`GetState`.
@@ -226,7 +243,14 @@ Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece i
   access of the memory card and the eMMC is logged with its caller (`[sectors] ...`: the first of each caller and
   operation, all of them with `VITASHARP_TRACE_SECTORS=1`), and `VITASHARP_EMMC_IMAGE=<raw image>` backs the eMMC's
   sector commands with an image file (read and written; past its end 0x8032011F, the card's ADDRESS_OUT_OF_RANGE as
-  sdif reports it). Missing: the `sdstor` devices on top (partition table, `sdstor0:` paths), the memory card image.
+  sdif reports it). `VITASHARP_MEMCARD_IMAGE=<raw image>` does the same for the memory card (SceMsif's sector reads,
+  writes and erases; the capacity reported is the image's; past its end 0x803D0000). Over both images the `sdstor`
+  device `sdstor0:` serves the partitions of the SCE master block (sector 0: "Sony Computer Entertainment Inc.", 16
+  entries of 17 bytes at 0x50) by sdstor's names, `<int|xmc|mcd>-<lp|pp>-<act|ina|ign>-<os|vsh|user|userext|...|entire>`,
+  as files read, written and seeked with the normal I/O calls (`Host/SdstorDevices.cs`,
+  `IoFileMgr.BlockDevices.cs`); a name without an image or partition is ENOENT. The F8 capture's `context.txt` lists
+  each block device (image size, partitions; never its path). Missing: the real callers' list from users' logs, the
+  game card and USB storage devices (no image).
 - **Impact:** what the firmware does at the block level: formatting the memory card from Settings, the system update
   from Settings writing `os0`/`vs0`, homebrew that reads or writes raw partitions (the storage drivers of the scene).
 - **Size:** [G]. **First testable delivery:** a log of every sector access per caller (to list the real users), then

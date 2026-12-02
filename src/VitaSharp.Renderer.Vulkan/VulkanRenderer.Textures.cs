@@ -788,7 +788,7 @@ public sealed unsafe partial class VulkanRenderer
                         Log.WarnOnce("rt-immutable-gamma-tex", "[afbc] render target without an sRGB view sampled with gamma: read linear (measurement only)");
                     }
                 }
-                rt.SampledView = CreateView(rt.Image, viewFormat, ImageAspectFlags.ColorBit, 1, 1, false, viewSw);
+                rt.SampledView = CreateView(rt.Image, viewFormat, ImageAspectFlags.ColorBit, 1, 1, false, viewSw, RtViewUsage(rt, viewFormat));
                 rt.SampledSwizzle = componentMapping;
                 rt.SampledGamma = gamma;
             }
@@ -856,7 +856,7 @@ public sealed unsafe partial class VulkanRenderer
         // Metal Gear Solid HD's 1024x512 bloom atlas and its 360x224 scene share 0x60E0CA00: the scene's writeback
         // landing after the atlas was rendered made the next scene start from memory in some runs and from the atlas
         // in the others (frame 2749 of the 010709 capture differed between replays)
-        if (WritebackLandedSince(_recentWritebacks, start, end, rt.MemStamp))
+        if (WritebackLandedSince(_recentWritebacks.Entries, start, end, rt.MemStamp))
         {
             return false;
         }
@@ -1806,6 +1806,8 @@ public sealed unsafe partial class VulkanRenderer
                 t.ForceCheck = true;
             }
         }
+        // ... into a depth/stencil surface's memory: the next scene that force-loads it reads it (VulkanRenderer.DepthMemory.cs)
+        MarkDepthMemoryWritten(addr, size);
         // a CPU transfer into a render target's memory: reload it
         foreach (RenderTarget rt in _renderTargets.Values)
         {

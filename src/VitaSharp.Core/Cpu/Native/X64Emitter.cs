@@ -1304,6 +1304,7 @@ public sealed unsafe partial class X64Emitter
         a.xor(ecx, 1);                          // status: 0 ok, 1 failed
         a.jmp(done);
         Place(ref fail);
+        a.mov(State(s_offExValid), 0);          // any STREX opens the local monitor, also one to another address
         a.mov(ecx, 1u);
         Place(ref done);
         int d = Def(x.D, RCX);
@@ -2465,17 +2466,36 @@ public sealed unsafe partial class X64Emitter
     /// (its process's address space), then jumps to the block.</summary>
     public static byte[] EmitTrampoline(ulong rip, out int epilogueOffset)
     {
+        return EmitTrampoline(rip, out epilogueOffset, out _);
+    }
+
+    /// <summary><see cref="EmitTrampoline(ulong, out int)"/>, also giving the prologue's layout for the unwind data
+    /// (<see cref="X64Unwind"/>): every generated block runs in this frame.</summary>
+    public static byte[] EmitTrampoline(ulong rip, out int epilogueOffset, out X64Prologue prologue)
+    {
         var a = new Assembler(64);
         Label epi = a.CreateLabel();
         // 8 pushes keep rsp == 8 (mod 16); the frame (32 shadow + spill + 8) realigns it to 16 for callouts
         AssemblerRegister64[] saved = [rbx, rbp, rsi, rdi, r12, r13, r14, r15];
-        foreach (AssemblerRegister64 r in saved)
+        int[] savedNumbers = [RBX, RBP, RSI, RDI, R12, R13, R14, R15];
+        // the label after instruction i binds to instruction i + 1: the end offsets the unwind codes need
+        var afterPrologueStep = new Label[saved.Length + 1];
+        for (int i = 0; i < saved.Length; i++)
         {
-            a.push(r);
+            if (i > 0)
+            {
+                a.Label(ref afterPrologueStep[i - 1]);
+            }
+
+            afterPrologueStep[i] = a.CreateLabel();
+            a.push(saved[i]);
         }
 
+        a.Label(ref afterPrologueStep[saved.Length - 1]);
+        afterPrologueStep[saved.Length] = a.CreateLabel();
         int frame = ShadowSpace + 8 * SpillSlots + 8;
         a.sub(rsp, frame);
+        a.Label(ref afterPrologueStep[saved.Length]);
         if (Windows)
         {
             a.mov(rbx, rcx);
@@ -2519,6 +2539,19 @@ public sealed unsafe partial class X64Emitter
         using var ms = new MemoryStream();
         AssemblerResult res = a.Assemble(new StreamCodeWriter(ms), rip, BlockEncoderOptions.ReturnNewInstructionOffsets);
         epilogueOffset = (int)res.GetLabelRIP(epi) - (int)rip;
+        int[] pushEnds = new int[saved.Length];
+        for (int i = 0; i < saved.Length; i++)
+        {
+            pushEnds[i] = (int)(res.GetLabelRIP(afterPrologueStep[i]) - rip);
+        }
+
+        prologue = new X64Prologue
+        {
+            PushEnds = pushEnds,
+            PushRegisters = savedNumbers,
+            AllocEnd = (int)(res.GetLabelRIP(afterPrologueStep[saved.Length]) - rip),
+            FrameSize = frame,
+        };
         return ms.ToArray();
     }
 }

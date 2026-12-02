@@ -78,7 +78,7 @@ public static class NativeThread
         {
             // the host's placement hook (Android: timer slack, core pinning) failing must not stop the thread from
             // starting, but it is said once instead of being swallowed
-            Log.WarnOnce("thread-registered-" + role, $"thread placement for {name} ({role}) failed: {e.GetType().Name} {e.Message}");
+            Log.WarnOnce($"thread-registered-{role}", $"thread placement for {name} ({role}) failed: {e.GetType().Name} {e.Message}");
         }
     }
 

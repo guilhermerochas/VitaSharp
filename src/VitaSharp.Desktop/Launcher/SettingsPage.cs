@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using VitaSharp.Core.Compat.Psp;
 using VitaSharp.Core.Localization;
 using VitaSharp.Desktop.Input;
 using VitaSharp.Desktop.Launcher.Ui;
@@ -151,6 +152,9 @@ public sealed class SettingsPage : UserControl
         change();
         _save();
     }
+
+    /// <summary>"Pasta das cartas VR": where the player puts the pictures of the cards 1 to 6 (1.png ... 6.png).</summary>
+    static string ArCardFolder => VitaSharp.Core.Host.ArCards.ArCardsOption.CardFolder(Program.DataRoot);
 
     /// <summary>"Camera frontal" / "Camera traseira": default, none (grey), each webcam, a picture file.</summary>
     Control CameraRow(IReadOnlyList<string> webcams, bool back)
@@ -422,7 +426,36 @@ public sealed class SettingsPage : UserControl
             _k.Row("wifi", S.AdhocLan, S.AdhocLanDetail,
                 _k.Switch(_settings.AdhocLan, v => Set(() => _settings.AdhocLan = v))),
             CameraRow(webcams, back: false),
-            CameraRow(webcams, back: true)));
+            CameraRow(webcams, back: true),
+            _k.Row("camera", S.ArCards, S.ArCardsGlobalDetail, _k.Switch(_settings.ArCards, v => Set(() =>
+                {
+                    _settings.ArCards = v;
+                    if (v)
+                    {
+                        VitaSharp.Core.Host.ArCards.ArCardsOption.EnsureCardFolder(ArCardFolder);
+                    }
+                })),
+                tip: S.ArCardsTip),
+            _k.Row("camera", S.ArCardsBackground, S.ArCardsBackgroundDetail,
+                _k.Dropdown([S.ArCardsBackgroundDark, S.ArCardsBackgroundRoom, S.ArCardsBackgroundWebcam],
+                    _settings.ArCardsBackground switch
+                    {
+                        "room" => 1,
+                        "webcam" => 2,
+                        _ => 0,
+                    },
+                    i => Set(() => _settings.ArCardsBackground = i switch
+                    {
+                        1 => "room",
+                        2 => "webcam",
+                        _ => "",
+                    }), 300)),
+            _k.Row("image", S.ArCardsFolder, S.ArCardsFolderDetail(ArCardFolder),
+                _k.Secondary(S.ArCardsOpenFolder, null, () =>
+                {
+                    VitaSharp.Core.Host.ArCards.ArCardsOption.EnsureCardFolder(ArCardFolder);
+                    ShellOpen.Open(ArCardFolder, "the AR card folder");
+                }, 36))));
 
         // ---------------------------------------------------------- Rede e PSN
         s.Children.Add(Anchor(SectionNetwork, S.SectionNetwork));
@@ -469,9 +502,31 @@ public sealed class SettingsPage : UserControl
 
         // ---------------------------------------------------------- Avancado
         s.Children.Add(Anchor(SectionAdvanced, S.SectionAdvanced));
+        var pspKernelChoices = new[] { PspKernelSetting.Auto, PspKernelSetting.Firmware, PspKernelSetting.Reimplementation };
+        var pspKernelStatus = _k.Wrap("", 12.5).Also(t => t.Margin = new Thickness(16, 0, 16, 8));
+        var pspKernelError = _k.Wrap("", 12.5, static p => p.Danger).Also(t => t.Margin = new Thickness(16, 0, 16, 8));
+        void SyncPspKernel()
+        {
+            PspKernelChoice choice = PspKernelChoice.Resolve(PspKernelChoice.ParseSetting(_settings.PspKernel) ?? PspKernelSetting.Auto, Program.FsRoot);
+            string source = choice.Source == PspKernelSourceKind.Firmware ? S.PspKernelFirmware : S.PspKernelReimplementation;
+            pspKernelStatus.Text = S.PspKernelInUse(source, choice.Reason);
+            pspKernelError.Text = S.PspKernelMissing(choice.Reason);
+            pspKernelStatus.IsVisible = !choice.IsError;
+            pspKernelError.IsVisible = choice.IsError;
+        }
+
+        SyncPspKernel();
+        var pspKernel = _k.Dropdown([S.PspKernelAuto, S.PspKernelFirmware, S.PspKernelReimplementation],
+            Math.Max(0, Array.IndexOf(pspKernelChoices, PspKernelChoice.ParseSetting(_settings.PspKernel) ?? PspKernelSetting.Auto)),
+            i =>
+            {
+                Set(() => _settings.PspKernel = PspKernelChoice.SettingName(pspKernelChoices[i]));
+                SyncPspKernel();
+            }, 300);
         s.Children.Add(_k.Group(
             _k.Row("camera", S.PreRoll, S.PreRollDetail, _k.Switch(_settings.CapturePreRoll, v => Set(() => _settings.CapturePreRoll = v))),
             _k.Row("layers", S.KernelPlugins, S.KernelPluginsDetail, _k.Switch(_settings.KernelPlugins, v => Set(() => _settings.KernelPlugins = v))),
+            _k.VStack(0, _k.Row("cpu", S.PspKernel, S.PspKernelDetail, pspKernel), pspKernelStatus, pspKernelError),
             _k.Row("hdd", S.DataFolder, DataFolderDetail(), _k.HStack(8,
                 _k.Secondary(S.Open, null, () => ShellOpen.Open(Program.DataRoot, "the data folder"), 36),
                 _k.Secondary(S.DataFolderChangeButton, null, () => ChangeDataFolder?.Invoke(), 36)))));

@@ -20,7 +20,7 @@ public sealed class ShellView : Panel, IDisposable
     readonly ShellAudio _audio;
     LiveAreaView? _liveArea;
     SdlGamepads? _pads;
-    readonly DispatcherTimer _padTimer;
+    readonly FramePacedTimer _padTimer;
     readonly PadSnapshot _pad = new();
     readonly bool[] _prev = new bool[PadSnapshot.ButtonCount];
     int _repeatDir = -1;
@@ -46,8 +46,8 @@ public sealed class ShellView : Panel, IDisposable
         _home = new HomeScreenView(_visuals);
         _home.Opened += OpenLiveArea;
         Children.Add(_home);
-        _padTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-        _padTimer.Tick += (_, _) => PollPad();
+        // paced by the frames it draws, like the Controls page's live preview (see FramePacedTimer)
+        _padTimer = new FramePacedTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Background, PollPad);
     }
 
     /// <summary>Installed games followed by the firmware's system apps.</summary>

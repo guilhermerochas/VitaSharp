@@ -30,13 +30,15 @@ ux0:tai/algum_plugin.suprx
 
 Sem `config.txt`, ou com a opção desligada, nenhum plugin é carregado.
 
-A configuração fica na pasta do próprio emulador, `ur0:kernel_plugins/` ao lado de `ur0:tai` (no computador
+A configuração que vale é a do Vita, como o carregador de plugins do console a escolhe: `ux0:tai/config.txt`, senão
+`ur0:tai/config.txt` (a de recuperação), lida onde está: o emulador nunca a move nem a muda. Só quando o Vita não tem
+nenhuma das duas é lida a pasta do próprio emulador, `ur0:kernel_plugins/` ao lado de `ur0:tai` (no computador
 `fs/ur0/kernel_plugins/`; Windows, Linux, macOS e Android igual): `ur0:kernel_plugins/config.txt`, lido com as mesmas
 regras. As linhas dele são caminhos do Vita (`ur0:tai/kubridge.skprx`): os plugins ficam em `ur0:tai` / `ux0:tai`, onde
 os homebrews conferem os arquivos; uma linha sem dispositivo (`meu.skprx`) é um arquivo de `ur0:kernel_plugins/`
-(caminho relativo à configuração); um arquivo que não está lá é pulado com um aviso no log. Sem o
-`ur0:kernel_plugins/config.txt` é lida a configuração do Vita acima, onde ela está: o emulador nunca a move nem a muda
-(o carregador de plugins do console só a lê). Só o carregador do emulador lê a configuração. O que versões anteriores
+(caminho relativo à configuração); um arquivo que não está lá é pulado com um aviso no log. Um
+`ur0:kernel_plugins/config.txt` ao lado de uma configuração do Vita (por exemplo a cópia deixada por uma versão
+anterior) fica como está e não é lido; o log avisa. Só o carregador do emulador lê a configuração. O que versões anteriores
 moveram volta: um plugin que elas tinham movido para a pasta volta para o caminho do Vita que o `.bak` indica, e o
 `config.txt` do Vita que elas tinham movido para `ur0:kernel_plugins/` (com a cópia `config.txt.bak`) volta para
 `ur0:tai/config.txt`, ou para `ux0:tai/config.txt` quando mais linhas dele citam `ux0:`, se o Vita não tiver configuração
@@ -156,6 +158,11 @@ palavra própria e entrega ao hook a palavra de retorno da stub, que o devolve: 
 ficam como estavam, e uma chamada em andamento sobrevive a um save state. O resumo acrescenta, por hook, as chamadas que
 responderam sozinhas e, nas chamadas rastreadas, os valores devolvidos (os 5 mais comuns), quantos foram alterados e
 quantas escreveram numa saída. Depois das chamadas rastreadas, um hook custa só os contadores.
+As chamadas HLE que o próprio hook faz numa chamada rastreada (as funções de arquivo, registro e NpDrm do kernel que um
+plugin de licença usa) aparecem na linha da chamada, `calls in the hook: ksceIoOpen(0x... "ux0:...", 0x1, 0x0, 0x0) =
+0x...; ...` (um argumento que aponta para um texto legível o mostra, e um texto de saída que a chamada escreveu aparece
+como `r0 now "..."`; 24 por chamada, o resto contado), e o resumo soma `calls made in the hook:` por função, com o
+número e o último resultado. A original para a qual o hook segue não entra.
 
 Uma gravação (F8) também guarda os hooks: o context.txt lista cada hook com os contadores no início e no fim (uma linha
 `plugin hook:` separada por tabulações para cada um), o log.txt tem as linhas `called` e o report.txt tem a seção

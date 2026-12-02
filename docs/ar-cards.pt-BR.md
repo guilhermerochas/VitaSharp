@@ -1,0 +1,103 @@
+<!-- pair: ar-cards.md sha256=2b8c976aa7ab52fc0c0edb9e9e3292a9dc61f5d561ba63f76f7041282c35de1e -->
+# Cartas VR (Ambiente AR virtual)
+
+[English](ar-cards.md) | **Português**
+
+Alguns jogos do Vita usam a câmera traseira para olhar cartões AR impressos sobre uma mesa e desenhar coisas em cima
+deles. No PC ou no celular não há um Vita para apontar para a mesa, então o VitaSharp pode dar ao jogo uma **mesa
+virtual**: a câmera traseira do Vita mostra uma mesa com as suas cartas, vista de um Vita virtual que você move, e os
+sensores de movimento do Vita (acelerômetro e giroscópio) seguem esse mesmo Vita virtual, então a imagem e os sensores
+sempre concordam.
+
+## Desligada por padrão
+
+A opção se chama **Ativar cartas VR** e vem **desligada por padrão**, no Desktop e no Android, para todos os jogos e por
+jogo. Desligada, nada muda em nenhum jogo: as câmeras e os sensores de movimento continuam com as configurações deles,
+exatamente como antes. Ligue só nos jogos que usam cartas AR.
+
+| Onde | Desktop | Android |
+| --- | --- | --- |
+| Todos os jogos | **Configurações > Emulação > Ativar cartas VR** (junto da câmera traseira) | **Ajustes > Emulação > Ativar cartas VR** (chega na próxima atualização do app; a configuração já é a mesma e vem desligada) |
+| Um jogo | página do jogo > **Ativar cartas VR** (padrão / ligado / desligado); ou, jogando, `Tab` > **Ativar cartas VR neste jogo** (vale na hora e fica salvo como escolha do jogo) | configurações do jogo (chega na próxima atualização do app) |
+| Linha de comando | `--ar-cards=on` | - |
+
+No Android, com a opção ligada, um botão na tela liga o modo VR durante o jogo (chega com a atualização do app).
+
+## As suas cartas: a pasta das cartas
+
+Os jogos reconhecem **só as cartas deles**. O VitaSharp não as inclui: você fornece uma imagem de cada carta (um scan,
+uma foto ou uma imagem exportada das cartas que você imprimiu). Coloque-as na pasta **`ar-cards`** dentro da sua
+[pasta de dados](../README.pt-BR.md#onde-ficam-os-seus-dados), com o número da carta no nome: `1.png`, `2.png` ...
+`6.png` (`.jpg` e `.jpeg` também servem).
+
+| Sistema | Pasta das cartas |
+| --- | --- |
+| Windows | `%APPDATA%\VitaSharp\ar-cards` |
+| Linux | `~/.local/share/VitaSharp/ar-cards` |
+| macOS | `~/Library/Application Support/VitaSharp/ar-cards` |
+| Android | `/sdcard/.vitasharp/ar-cards` (sem "Acesso a todos os arquivos": `Android/data/io.github.vitasharp/files/ar-cards`) |
+
+A pasta é criada (vazia) quando você liga a opção; **Configurações > Emulação > Pasta das cartas VR > Abrir pasta das
+cartas** a abre. Carta sem imagem mostra um marcador genérico (`01` ... `06`, uma moldura preta com o número), que só
+existe para testes: os jogos não o reconhecem. Recorte cada imagem na face da carta, em pé (a borda de cima da carta no
+alto da imagem).
+
+Você também pode pôr na pasta o PDF das cartas que imprimiu (por exemplo `cartas.pdf`): o VitaSharp usa as imagens JPEG
+de dentro dele, na ordem em que estão no arquivo, como as cartas 1, 2, ... 6; uma imagem solta (`1.png`...) vale mais que
+o PDF para a carta dela. PDF com as cartas desenhadas em vetor, ou com imagens que não são JPEG (Flate, JPEG 2000), não
+dá carta nenhuma: o painel e o log avisam, e aí você salva cada carta como imagem.
+
+## Mover o Vita virtual
+
+Os controles só valem com a opção ligada; desligada, toda tecla, botão e o mouse fazem o que já faziam. Os novos
+(aproximar, afastar, segurar o cartão, analógico direito move o Vita) são remapeáveis em **Configurações > Controles**,
+no grupo **Cartas VR (novo)**; as teclas de inclinar, girar e recentralizar são as do grupo de movimento de lá.
+
+| Controle | O que faz |
+| --- | --- |
+| Botão do meio do mouse + arrastar | Gira (esquerda/direita) e inclina (cima/baixo) o Vita em volta do ponto para onde ele olha |
+| `Shift` + botão do meio + arrastar | Anda sobre a mesa |
+| Roda do mouse, `PageUp` / `PageDown` | Aproximar / afastar |
+| `T` / `G` / `F` / `H` (`8` `5` `4` `6` do teclado numérico) | Inclinar para frente / trás / esquerda / direita |
+| `Shift` + `T` / `G` / `F` / `H` | Andar para frente / trás / esquerda / direita sobre a mesa |
+| `R` / `Y` (`7` `9` do teclado numérico) | Girar para esquerda / direita |
+| `B`, `2` do teclado numérico ou a tecla `2` | Recentralizar: volta a "segurando o Vita sobre a mesa" |
+| `M` segurado com o mouse sobre um cartão | Arrasta esse cartão na mesa (solte o `M` para largar) |
+| `R3` do controle | Alterna o analógico direito entre o jogo e o Vita (enquanto ele move o Vita, o jogo o lê no centro) |
+| Analógico direito (depois do `R3`) | Gira e inclina; com `L2` segurado anda, com `R2` segurado aproxima / afasta |
+| Giroscópio do controle | Com **Usar giroscópio do controle** ligado (Configurações > Controles), girar o controle gira o Vita |
+
+O `Shift` é o da esquerda; o da direita só conta enquanto o seu mapeamento do teclado não o usa para nada (o
+mapeamento padrão faz dele o Select). Enquanto o `R3` deu o analógico direito ao Vita, o jogo não recebe esse analógico
+nem o `L2` / `R2` (que o mapeamento padrão do controle faz de L/R); outro `R3` os devolve ao jogo.
+
+## O painel Ambiente AR virtual
+
+O `Tab` (remapeável: **Configurações > Controles > Cartas VR (novo)**) abre e fecha um painel à direita da janela do
+jogo, com a opção ligada ou desligada; o jogo continua rodando atrás e aparece através do painel (85% opaco), e os
+cliques no painel nunca chegam ao jogo.
+
+| Parte do painel | O que faz |
+| --- | --- |
+| Ativar cartas VR neste jogo | Liga ou desliga a opção na hora, sem reiniciar o jogo: ligada, a câmera traseira mostra a mesa e os sensores de movimento seguem o Vita virtual; desligada, a câmera traseira e os sensores voltam às suas configurações. A escolha fica salva como a do jogo (a página do jogo a mostra) |
+| Vista de cima | A mesa, os cartões e o Vita (um ponto onde está a lente, uma linha até onde ele olha); o cartão selecionado tem contorno azul. Arraste um cartão para movê-lo (ele fica na mesa) |
+| `01` ... `06` | A caixa põe o cartão na mesa ou o tira; um clique no número seleciona o cartão |
+| Todos / Nenhum / Só o selecionado | Quais cartões ficam na mesa |
+| Girar 15° | Gira o cartão selecionado |
+| Olhar o selecionado | O Vita vai para cima do cartão selecionado |
+| Distância `-` / `+` | A distância do Vita até o ponto para onde ele olha (2 cm por clique) |
+| Fundo | Tudo escuro, uma sala simples ou **Webcam** ("Minha webcam atrás") atrás da mesa |
+
+## O fundo
+
+**Configurações > Emulação > Fundo das cartas VR** (ou `--ar-cards-background=dark|room|webcam`) escolhe o que fica
+atrás da mesa quando o jogo começa; o painel o troca durante o jogo. **Minha webcam atrás** mostra a imagem da sua webcam
+atrás da mesa e dos cartões (a webcam da **Câmera traseira** nas mesmas configurações; se o jogo já a usa, a mesma
+imagem, a webcam é aberta uma vez só). Sem webcam, ou antes de ela mandar uma imagem, o fundo fica cinza e o painel avisa
+("Sem webcam"); o log tem o mesmo aviso. O padrão é tudo escuro.
+
+## O que a captura diz
+
+O **Gravar tudo** (`F8`) registra de onde vem a imagem da câmera traseira: o log tem
+`Camera: Back camera -> Ambiente AR virtual ...` com o fundo, os cartões na mesa (e se cada um veio da sua pasta ou é
+um marcador genérico) e a pose do Vita virtual, e o `context.txt` tem o mesmo na linha `rear camera:`.

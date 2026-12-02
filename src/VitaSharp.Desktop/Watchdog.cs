@@ -24,6 +24,8 @@ public sealed class Watchdog : IDisposable
     long _lastFrames = -1, _lastCompleted = -1;
     DateTime _frameAt = DateTime.Now, _gpuAt = DateTime.Now;
     int _reportsThisStall;
+    // a hang that still presents frames: a game thread in a busy loop for seconds (Core.Kernel.FramesWithoutProgress)
+    readonly Core.Kernel.FramesWithoutProgress _framesWithoutProgress = new();
     // "it worked before" (Core.Util.GoodRuns): a session that stalled does not count as a good run
     readonly GoodRunTracker _goodRuns;
     // debug mode periodic lines
@@ -85,6 +87,12 @@ public sealed class Watchdog : IDisposable
                 _reportsThisStall++;
                 string what = gpuStall >= stall ? $"GPU worker made no progress for {gpuStall:F0} s ({submitted - completed} commands pending)" : $"no frame presented for {frameStall:F0} s";
                 Log.Warn($"[watchdog] STALL: {what} (frame {frames})\n{_goodRuns.NoteStall()}\n{DescribeState(_emu, _renderer())}");
+                Log.Flush();
+            }
+            else if (frameStall < StallSeconds && _framesWithoutProgress.Check(_emu.Kernel.Threads.ToArray(), frames, Environment.TickCount64) is { } loop)
+            {
+                // frames keep coming but a game thread spins for seconds (a static logo or loading screen): the same dump
+                Log.Warn($"[watchdog] STALL: {loop}\n{_goodRuns.NoteStall()}\n{DescribeState(_emu, _renderer())}");
                 Log.Flush();
             }
             // F9 turned debug mode on: the periodic audio lines count from now (AudioDiagnostics logged a snapshot)

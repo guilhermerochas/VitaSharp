@@ -51,6 +51,27 @@
   <data name="CameraBack" xml:space="preserve">
     <value>Câmera traseira</value>
   </data>
+  <data name="ArCards" xml:space="preserve">
+    <value>Ativar cartas VR</value>
+  </data>
+  <data name="ArCardsDetail" xml:space="preserve">
+    <value>A câmera traseira e os sensores de movimento deste jogo vêm de uma mesa virtual com cartões (Ambiente AR virtual), que você move com o mouse, o teclado ou o controle</value>
+  </data>
+  <data name="ArCardsGlobalDetail" xml:space="preserve">
+    <value>Para todo jogo sem escolha própria: a câmera traseira e os sensores de movimento vêm de uma mesa virtual com cartões (Ambiente AR virtual). Desligado por padrão</value>
+  </data>
+  <data name="ArCardsTip" xml:space="preserve">
+    <value>Para jogos de cartas AR. Desligado, nada muda. Ligado, a câmera traseira mostra uma mesa com cartões vista por um Vita virtual: B, 5 do teclado numérico ou a tecla 5 o recentralizam. As imagens das suas cartas ficam na pasta ar-cards da pasta de dados (1.png ... 6.png); os jogos só reconhecem as cartas deles</value>
+  </data>
+  <data name="ArCardsFolder" xml:space="preserve">
+    <value>Pasta das cartas VR</value>
+  </data>
+  <data name="ArCardsFolderDetail" xml:space="preserve">
+    <value>{0}: coloque aqui as cartas 1 a 6 como 1.png ... 6.png (ou .jpg), um scan ou foto de cada carta. Carta que falta mostra um marcador genérico, que os jogos não reconhecem</value>
+  </data>
+  <data name="ArCardsOpenFolder" xml:space="preserve">
+    <value>Abrir pasta das cartas</value>
+  </data>
   <data name="CameraBackDefault" xml:space="preserve">
     <value>Padrão (segunda webcam)</value>
   </data>
@@ -530,6 +551,84 @@
   </data>
   <data name="CsHeaderOptions" xml:space="preserve">
     <value>Opções</value>
+  </data>
+  <data name="CtlArZoomIn" xml:space="preserve">
+    <value>Cartas VR: aproximar</value>
+  </data>
+  <data name="CtlArZoomOut" xml:space="preserve">
+    <value>Cartas VR: afastar</value>
+  </data>
+  <data name="CtlArGrabCard" xml:space="preserve">
+    <value>Cartas VR: segurar o cartão sob o mouse</value>
+  </data>
+  <data name="CtlArPadMove" xml:space="preserve">
+    <value>Cartas VR: analógico direito move o Vita (alterna)</value>
+  </data>
+  <data name="CsHeaderArCards" xml:space="preserve">
+    <value>Cartas VR (novo) - só com Ativar cartas VR ligada</value>
+  </data>
+  <data name="CtlArPanel" xml:space="preserve">
+    <value>Cartas VR: abrir / fechar o painel do ambiente AR</value>
+  </data>
+  <data name="ArPanelTitle" xml:space="preserve">
+    <value>Ambiente AR virtual</value>
+  </data>
+  <data name="ArPanelAll" xml:space="preserve">
+    <value>Todos</value>
+  </data>
+  <data name="ArPanelNone" xml:space="preserve">
+    <value>Nenhum</value>
+  </data>
+  <data name="ArPanelOnlySelected" xml:space="preserve">
+    <value>Só o selecionado</value>
+  </data>
+  <data name="ArPanelRotate" xml:space="preserve">
+    <value>Girar 15°</value>
+  </data>
+  <data name="ArPanelLook" xml:space="preserve">
+    <value>Olhar o selecionado</value>
+  </data>
+  <data name="ArPanelDistance" xml:space="preserve">
+    <value>Distância</value>
+  </data>
+  <data name="ArPanelBackground" xml:space="preserve">
+    <value>Fundo</value>
+  </data>
+  <data name="ArPanelDark" xml:space="preserve">
+    <value>Tudo escuro</value>
+  </data>
+  <data name="ArPanelRoom" xml:space="preserve">
+    <value>Sala simples</value>
+  </data>
+  <data name="ArPanelHint" xml:space="preserve">
+    <value>{0} fecha · arraste um cartão na vista · caixas: na mesa</value>
+  </data>
+  <data name="ArPanelEnable" xml:space="preserve">
+    <value>Ativar cartas VR neste jogo</value>
+  </data>
+  <data name="ArPanelWebcam" xml:space="preserve">
+    <value>Webcam</value>
+  </data>
+  <data name="ArPanelNoWebcam" xml:space="preserve">
+    <value>Sem webcam: fundo cinza (escolha uma câmera traseira)</value>
+  </data>
+  <data name="ArCardsBackground" xml:space="preserve">
+    <value>Fundo das cartas VR</value>
+  </data>
+  <data name="ArCardsBackgroundDetail" xml:space="preserve">
+    <value>O que fica atrás da mesa das cartas VR: tudo escuro, uma sala simples ou a sua webcam (a da câmera traseira; cinza sem uma)</value>
+  </data>
+  <data name="ArCardsBackgroundDark" xml:space="preserve">
+    <value>Tudo escuro</value>
+  </data>
+  <data name="ArCardsBackgroundRoom" xml:space="preserve">
+    <value>Sala simples</value>
+  </data>
+  <data name="ArCardsBackgroundWebcam" xml:space="preserve">
+    <value>Minha webcam atrás</value>
+  </data>
+  <data name="ArPanelPdfNoCards" xml:space="preserve">
+    <value>O PDF não tem imagens JPEG das cartas: salve-as como 1.png ... 6.png</value>
   </data>
   <data name="CsHeaderTilt" xml:space="preserve">
     <value>Movimento (inclinar o Vita)</value>
@@ -2755,13 +2854,34 @@
     <value>Ativar Plugins do Kernel</value>
   </data>
   <data name="KernelPluginsDetail" xml:space="preserve">
-    <value>Opção do emulador (o Vita não tem): carrega os plugins da pasta ur0:kernel_plugins do emulador (config.txt; senão ur0:tai/config.txt), como um console com o ambiente homebrew instalado. Desligada: firmware puro, nenhum plugin</value>
+    <value>Opção do emulador (o Vita não tem): carrega os plugins do ux0:tai/config.txt do Vita, senão do ur0:tai/config.txt (senão do ur0:kernel_plugins/config.txt do emulador), como um console com o ambiente homebrew instalado. Desligada: firmware puro, nenhum plugin</value>
+  </data>
+  <data name="PspKernel" xml:space="preserve">
+    <value>Kernel do PSP</value>
+  </data>
+  <data name="PspKernelDetail" xml:space="preserve">
+    <value>Opção do emulador (o Vita não tem): de onde vem o kernel do núcleo de compatibilidade PSP. O firmware do console precisa de um arquivo tirado do seu próprio Vita na pasta keys da pasta de dados (pcbc.bin, ou a chave da tag do kernel em pspemu.txt; como tirar: docs/notes/psp-compat.pt-BR.md). Automático: o firmware se o arquivo existir, senão a reimplementação própria do VitaSharp (em construção)</value>
+  </data>
+  <data name="PspKernelAuto" xml:space="preserve">
+    <value>Automático</value>
+  </data>
+  <data name="PspKernelFirmware" xml:space="preserve">
+    <value>Firmware do console</value>
+  </data>
+  <data name="PspKernelReimplementation" xml:space="preserve">
+    <value>Reimplementação</value>
+  </data>
+  <data name="PspKernelInUse" xml:space="preserve">
+    <value>Em uso: {0} ({1})</value>
+  </data>
+  <data name="PspKernelMissing" xml:space="preserve">
+    <value>Firmware do console escolhido, mas o arquivo falta ou é inválido: {0}. Os títulos de PSP não iniciam até o arquivo estar na pasta keys ou outra opção ser escolhida</value>
   </data>
   <data name="MKernelPlugins" xml:space="preserve">
     <value>Ativar Plugins do Kernel</value>
   </data>
   <data name="MKernelPluginsDetail" xml:space="preserve">
-    <value>Carrega os plugins do ur0:kernel_plugins/config.txt no próximo jogo. Desligada: firmware puro</value>
+    <value>Carrega os plugins do config.txt de ux0:tai / ur0:tai no próximo jogo. Desligada: firmware puro</value>
   </data>
   <data name="MShareLog" xml:space="preserve">
     <value>Compartilhar log</value>

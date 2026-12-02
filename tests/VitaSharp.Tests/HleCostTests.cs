@@ -113,6 +113,37 @@ public sealed class HleCostTests : IDisposable
         Assert.Equal(HleCosts.Cycles(expected), function.Cost);
     }
 
+    /// <summary>The other firmware libraries that are SceIpmi clients of a system service (FW 3.74, studied decompiled):
+    /// an export whose code reaches the SceIpmi client (connect, request) blocks the caller until the server replies,
+    /// one that answers from the library's own state (a getter, a stored flag) stays a kernel entry. One export of each
+    /// kind per library; np_message's exports all answer locally (its IPC runs on the library's own thread).</summary>
+    [Theory]
+    [InlineData("sceNpBasicCheckIfPlayerIsBlocked", HleCost.ServiceCall)]
+    [InlineData("sceNpAuthCreateOAuthRequest", HleCost.ServiceCall)]
+    [InlineData("sceNpGetServiceState", HleCost.ServiceCall)]
+    [InlineData("sceNpCheckCallback", HleCost.KernelEntry)]
+    [InlineData("sceNpMessageAbort", HleCost.KernelEntry)]
+    [InlineData("sceNpPartyGetGameSessionReadyState", HleCost.ServiceCall)]
+    [InlineData("sceNpScoreCensorComment", HleCost.ServiceCall)]
+    [InlineData("sceNpSignalingGetPeerNetInfo", HleCost.ServiceCall)]
+    [InlineData("sceNpSignalingActivateConnection", HleCost.KernelEntry)]
+    [InlineData("sceNpTssGetData", HleCost.ServiceCall)]
+    [InlineData("sceNpSnsFacebookCreateRequest", HleCost.ServiceCall)]
+    [InlineData("sceLocationClose", HleCost.ServiceCall)]
+    [InlineData("sceLocationConfirmGetStatus", HleCost.KernelEntry)]
+    [InlineData("sceScreenShotCapture", HleCost.ServiceCall)]
+    [InlineData("sceScreenShotGetParam", HleCost.KernelEntry)]
+    [InlineData("scePhotoExportFromFile", HleCost.ServiceCall)]
+    [InlineData("scePhotoExportIsAvailableFromFile", HleCost.KernelEntry)]
+    [InlineData("sceMusicExportFromFile", HleCost.ServiceCall)]
+    [InlineData("sceShellSvcGetSvcObj", HleCost.KernelEntry)]
+    [InlineData("sceShellUtilLock", HleCost.KernelEntry)]
+    [InlineData("NID_8F2F143D", HleCost.ServiceCall)]
+    public void ServiceClientLibraries(string name, HleCost expected)
+    {
+        Assert.Equal(expected, Function(name).CostClass);
+    }
+
     /// <summary>A delay is a scheduler wait like the others: threadmgr (FW 3.74) computes the deadline, queues the
     /// thread on its timer list and switches it out, the same path as a wait with a timeout. Charging it a kernel entry
     /// alone (perf/desktop-24) would make it the only blocking syscall below the class, without a hardware

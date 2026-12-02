@@ -5,7 +5,7 @@
 #   build/publish.sh --aot linux-x64        Native AOT (see below)
 #   build/publish.sh --package linux-x64    also build the packages (see below)
 # Output: artifacts/publish/<rid>/ (override with OUT=<folder>). ReadyToRun builds can be published for any platform
-# from any host; FFmpeg is downloaded for the target platform (macOS uses the system FFmpeg: brew install ffmpeg).
+# from any host; FFmpeg is downloaded for the target platform (macOS uses the system FFmpeg: brew install ffmpeg@8).
 #
 # --aot compiles the whole app to native code ahead of time (faster start, less memory, no JIT at run time). Native
 # AOT cannot cross-compile between operating systems, so it is used only where the host can build it (Linux: the

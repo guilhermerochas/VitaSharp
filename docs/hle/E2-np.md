@@ -149,6 +149,13 @@ locais") volta ao comportamento da seção 0.0, em que tudo falha como servidor 
   Códigos 0x80550Cxx/0x80550Dxx com o byte baixo do PS3 (inferidos). Sem os serviços locais (`--psn-local=off`) o
   ContextStart é aceito (retorna 0) e o callback recebe START_OVER (0x6F01, causa CONTEXT_ERROR) com
   `SCE_HTTP_ERROR_NETWORK`, como num console que não alcança o servidor; o WRC 4 só espera esse callback.
+  Porta de signaling (np_matching2.suprx 3.74): 9305 de início e de novo no Term; o Init passa a 9307 quando a palavra
+  de opção do NID_28CF3F83 (apps do sistema) tem o bit 0 e, ao iniciar o signaling, a 10070 (0x2756) quando o title ID
+  do processo (`sceAppMgrAppParamGetString` 12) é um dos literais de título do próprio módulo (vence a 9307). A lista é
+  lida do `np_matching2.suprx` do firmware instalado (`Firmware/FirmwareModuleData.cs`: strings de 4 letras maiúsculas
+  + 5 dígitos terminadas em NUL no módulo decifrado); o HLE não guarda lista nenhuma, e sem o firmware nenhum título é
+  listado. O log tem a linha `np_matching2: Init, signaling port <porta> (<motivo>)`. A porta só é lida pelo
+  NID_40585786 enquanto não há signaling real.
 - **Auth** (`NpTicket.cs`): ticket local no formato 2.1 do PS3 (o que o RPCN emite), entregue no callback com o
   tamanho; GetTicketParam, GetEntitlementById/ByIdPrefix/IdList. O DLC instalado em `ux0:addcont/<TITLEID>` aparece
   como direito comprado (id = CONTENT_ID sem o prefixo do serviço).
@@ -485,7 +492,7 @@ RegisterHandler,GetMembers,GetMemberInfo,GetMemberVoiceInfo}`. Os `sceNpMessageD
   O Vita real guarda a região da conta localmente, então esse comportamento também é plausível.
 - **Estruturas:** `SceNpCountryCode` (4): `data[2]` + `term` + `padding` (o vita-headers declara `data[4]`).
 - **Implementação no VitaSharp:** `Np` (`Online.cs`), uma linha.
-- **Validação:** Invizimals (não há cenário ainda; criar `tests/scenarios/inv_boot.txt` com `title=PCSA00552`,
+- **Validação:** Invizimals (não há cenário ainda; criar `inv_boot.txt` com `title=PCSA00552`,
   `args=--seconds=60 --dump-every=60` ao implementar). O boot deve passar do menu inicial.
 
 ### Demais funções SceNpManager (P1)

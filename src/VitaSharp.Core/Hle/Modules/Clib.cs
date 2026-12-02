@@ -335,7 +335,7 @@ public sealed partial class Clib : HleModule
 
     // ------------------------------------------------------------------ fortified variants (__*_chk semantics)
 
-    static void Overflow(string fn) => Log.WarnOnce("chk-" + fn, $"{fn}: destination buffer too small (guest bug), truncating");
+    internal static void Overflow(string fn) => Log.WarnOnce($"chk-{fn}", $"{fn}: destination buffer too small (guest bug), truncating");
 
     [Hle]
     uint sceClibMemcpyChk(uint dst, uint src, uint len, uint dstSize)

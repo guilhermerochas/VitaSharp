@@ -13,7 +13,8 @@ public static class EnvVars
     /// violation in native code (0xC0000005) after a caught managed null reference, =jit with one in a page standing in for
     /// the generated code (the line names the guest block and R15, "block clean"), =jit-dirty the same after rewriting a
     /// byte of the block's guest code without invalidating it ("block dirty"); Linux/Android/macOS (Util/NativeCrashRecord.cs):
-    /// =jit ends it with a SIGSEGV in a page standing in for the generated code, whose record the next start logs.</summary>
+    /// =jit ends it with a SIGSEGV in a page standing in for the generated code, whose record the next start logs; =testhost
+    /// makes the test NativeCrashRecordTests.TheTestHostCrashSelfTest end its test host the same way (its stderr line).</summary>
     public const string DebugNativeCrash = "VITASHARP_DEBUG_NATIVE_CRASH";
 
     /// <summary>=0: BC/PVRTC textures are decoded to RGBA8 even on GPUs that sample ASTC (no ASTC transcoding).</summary>
@@ -142,6 +143,9 @@ public static class EnvVars
     /// load surface before) is cleared with a transfer before the scene and loaded by it, instead of the default clear
     /// in the scene's first render pass (A/B of VulkanRenderer.SeedClearsInPass).</summary>
     public const string DepthSeedClear = "VITASHARP_DEPTH_SEED_CLEAR";
+    /// <summary>=0: a scene that force-loads a depth/stencil surface a GPU transfer wrote keeps the surface's depth
+    /// image instead of loading the guest memory the transfer wrote (A/B of VulkanRenderer.LoadDepthFromGuestMemory).</summary>
+    public const string DepthMemoryLoad = "VITASHARP_DEPTH_MEMORY_LOAD";
     /// <summary>=1: FFmpeg video decoders hand pictures out as soon as decoded (decode order with B-frames) instead of in
     /// display order (A/B).</summary>
     public const string VideoLowDelay = "VITASHARP_VIDEO_LOW_DELAY";
@@ -169,6 +173,17 @@ public static class EnvVars
     public const string HostIsa = "VITASHARP_HOST_ISA";
     /// <summary>=0: no "always honour the timer resolution" opt-out on Windows 11 (A/B; Util/HostTimerResolution.cs).</summary>
     public const string TimerOptOut = "VITASHARP_TIMER_OPTOUT";
+    /// <summary>=1: a running guest thread gives its emulated core to an equal-priority thread at its periodic check when
+    /// every core is busy (a turn among equals threadmgr does not take; A/B only; Kernel/Scheduler.cs).</summary>
+    public const string SchedEqualSlice = "VITASHARP_SCHED_EQUAL_SLICE";
+    /// <summary>=0: the scheduler ignores the threads' CPU affinity masks and treats the emulated cores as one pool (any
+    /// thread on any free core, the lowest-priority runner preempted), as before 01/12/2026 (A/B only;
+    /// Kernel/Scheduler.cs).</summary>
+    public const string SchedAffinity = "VITASHARP_SCHED_AFFINITY";
+    /// <summary>=0: a thread waiting for a core keeps its place in line when sceKernelChangeThreadPriority changes its
+    /// priority, instead of joining the tail of its new priority as threadmgr does, as before 01/12/2026 (A/B only;
+    /// Kernel/Scheduler.cs).</summary>
+    public const string SchedPriorityTail = "VITASHARP_SCHED_PRIORITY_TAIL";
     public const string BtDraw = "VITASHARP_BT_DRAW";
     public const string Cpu = "VITASHARP_CPU";
     public const string CpuMhz = "VITASHARP_CPU_MHZ";
@@ -176,11 +191,11 @@ public static class EnvVars
     /// <summary>The text file with the PSP compat core's KIRK keys (Compat/Psp/KirkKeys.cs); default: keys/kirk.txt in the
     /// data folder. The keys are the user's and never in the repository (docs/notes/psp-compat.md, "KIRK").</summary>
     public const string KirkKeys = "VITASHARP_KIRK_KEYS";
-    public const string DebugFs = "VITASHARP_DEBUG_FS";
+    public const string DebugFs = Gxm.Shader.ShaderEnvVars.DebugFs;
     public const string DebugInject = "VITASHARP_DEBUG_INJECT";
     public const string DebugMode = "VITASHARP_DEBUG_MODE";
-    public const string DebugNan = "VITASHARP_DEBUG_NAN";
-    public const string DebugTex0 = "VITASHARP_DEBUG_TEX0";
+    public const string DebugNan = Gxm.Shader.ShaderEnvVars.DebugNan;
+    public const string DebugTex0 = Gxm.Shader.ShaderEnvVars.DebugTex0;
     public const string DyldRelaunched = "VITASHARP_DYLD_RELAUNCHED";
     public const string FetchSplit = "VITASHARP_FETCH_SPLIT";
     /// <summary>1/0: consecutive programmable-blending draws of a one-sample scene share one fetch pass (the default on
@@ -190,8 +205,12 @@ public static class EnvVars
     /// <summary>1/0: with rasterization-order attachment access, programmable-blending draws of any size render in the
     /// one-sample fetch pass instead of reading a copy of the surface (default on tile-based GPUs; VulkanRenderer.SingleFetch.cs).</summary>
     public const string FetchLarge = "VITASHARP_FETCH_LARGE";
+    /// <summary>=0: one-sample programmable-blending draws keep the input-attachment fetch pass (pieces and barriers)
+    /// on GPUs with VK_EXT_fragment_shader_interlock pixel interlock and no rasterization-order access, instead of
+    /// reading and writing the colour as a storage image in an interlock critical section (VulkanRenderer.Interlock.cs).</summary>
+    public const string FetchInterlock = "VITASHARP_FETCH_INTERLOCK";
     /// <summary>=1: generated shaders copy register-resident uniforms into SA with a loop, as generator v19 did (A/B runs).</summary>
-    public const string ShaderUniformLoop = "VITASHARP_SHADER_UNIFORM_LOOP";
+    public const string ShaderUniformLoop = Gxm.Shader.ShaderEnvVars.ShaderUniformLoop;
     /// <summary>1/0: other draws of the scene keep rendering in an open fetch pass instead of ending it (default on
     /// tile-based GPUs; VulkanRenderer.SingleFetch.cs).</summary>
     public const string FetchPassJoin = "VITASHARP_FETCH_PASS_JOIN";
@@ -210,8 +229,8 @@ public static class EnvVars
     public const string FirmwareDir = "VITASHARP_FIRMWARE_DIR";
     public const string Ffmpeg = "VITASHARP_FFMPEG";
     public const string FuzzIter = "VITASHARP_FUZZ_ITER";
-    public const string G16 = "VITASHARP_G16";
-    public const string GeneratorVersionSalt = "VITASHARP_GENERATOR_VERSION_SALT";
+    public const string G16 = Gxm.Shader.ShaderEnvVars.G16;
+    public const string GeneratorVersionSalt = Gxm.Shader.ShaderEnvVars.GeneratorVersionSalt;
     public const string GlfwPlatform = "VITASHARP_GLFW_PLATFORM";
     public const string GpuDumpAt = "VITASHARP_GPU_DUMP_AT";
     /// <summary>=1: undefined Vulkan contents get loud values (new render targets magenta, depth/stencil discarded at a
@@ -246,9 +265,14 @@ public static class EnvVars
     /// <summary>Default of --net=off|real (real internet for SceNet/SceHttp, off by default; see Hle/NetConfig.cs).</summary>
     public const string Net = "VITASHARP_NET";
     /// <summary>=1: the emulator option "Enable Kernel Plugins" (--kernel-plugins=on|off, the launcher's and the Android
-    /// app's switch win over it): the plugins of ur0:kernel_plugins/config.txt (else ur0:tai / ux0:tai config.txt) are loaded. Default off: the pure firmware,
+    /// app's switch win over it): the plugins of ux0:tai/config.txt, else ur0:tai/config.txt (else the emulator's ur0:kernel_plugins/config.txt) are loaded. Default off: the pure firmware,
     /// no plugin.</summary>
     public const string KernelPlugins = "VITASHARP_KERNEL_PLUGINS";
+    /// <summary>auto|firmware|reimplementation: the emulator option "PSP kernel" (--psp-kernel=, the launcher's choice
+    /// wins over it; Compat/Psp/PspKernelSource.cs): the console's firmware from the user's keys/pcbc.bin or
+    /// keys/pspemu.txt, or VitaSharp's own boot of the PSP kernel. Default auto: the firmware when the user's file is
+    /// there, else the reimplementation.</summary>
+    public const string PspKernel = "VITASHARP_PSP_KERNEL";
     /// <summary>The first calls of each plugin hook whose action the log shows (arguments, continuation, the original's
     /// and the hook's returns, writes to the memory the arguments point to): 8 by default, 0 for none, at most 256; after
     /// them a hook costs only its counters.</summary>
@@ -287,13 +311,21 @@ public static class EnvVars
     /// <summary>=file: the native backends write one line per generated block (host address, size, guest pc, code
     /// bytes) for attributing CPU-profiler samples in the code arena (Cpu/Native/NativeCodeMap).</summary>
     public const string NativeMap = "VITASHARP_NATIVE_MAP";
+    /// <summary>=1 (Linux, macOS): the native backends also write the perf map that perf and other Linux profilers read,
+    /// /tmp/perf-&lt;pid&gt;.map (one "address size name" line per block, named vita_&lt;guest pc&gt;_arm|thumb), or
+    /// /tmp/perf-&lt;pid&gt;-vitasharp.map when the .NET runtime writes its own (DOTNET_PerfMapEnabled): append that one to the
+    /// runtime's before perf report (docs/notes/native-jit.md, "Profiling generated code").</summary>
+    public const string PerfMap = "VITASHARP_PERF_MAP";
+    /// <summary>=0: the x64 code arena is not registered with the Windows unwinder (RtlAddGrowableFunctionTable, on by
+    /// default), so profilers, debuggers and stack captures stop at generated code (A/B of Cpu/Native/X64Unwind).</summary>
+    public const string NativeUnwind = "VITASHARP_NATIVE_UNWIND";
     /// <summary>Measurement of the data abort guards (Cpu/DataAborts.cs): =1 every process checks its guest accesses from
     /// the start, as when a kernel module registered a data abort handler (the guards' cost on any title); =0 they are
     /// never switched on, also when a handler is registered (unmapped accesses read zeros, as before).</summary>
     public const string DataAbortGuards = "VITASHARP_DATA_ABORT_GUARDS";
     /// <summary>=0: native code checks every guest access with a guard while data aborts are delivered, also where the
-    /// host's memory protection finds them at no cost by default (Windows x64; Linux and Android ARM64 with 4 KB host
-    /// pages, <see cref="Cpu.Native.HostFaultAborts"/>); =1 also uses host faults on Linux x86-64.</summary>
+    /// host's memory protection finds them at no cost by default (Windows x64; Linux x86-64 and Linux/Android ARM64
+    /// with 4 KB host pages, <see cref="Cpu.Native.HostFaultAborts"/>).</summary>
     public const string DataAbortFaults = "VITASHARP_DATA_ABORT_FAULTS";
     /// <summary>=off: ARM64 code leaves native code for every HLE call (SVC) instead of calling the HLE dispatch from it
     /// (Cpu/Native/ArmFrontend.HleCallouts).</summary>
@@ -487,7 +519,7 @@ public static class EnvVars
     public const string TscaleProcThread = "VITASHARP_TSCALE_PROC_THREAD";
     public const string TscaleVblank = "VITASHARP_TSCALE_VBLANK";
     public const string TscaleWait = "VITASHARP_TSCALE_WAIT";
-    public const string UbUnbounded = "VITASHARP_UB_UNBOUNDED";
+    public const string UbUnbounded = Gxm.Shader.ShaderEnvVars.UbUnbounded;
     /// <summary>=0 (A/B): the GPU worker does not re-read uniform buffers written after the draw call (default: re-read).</summary>
     public const string UbLate = "VITASHARP_UB_LATE";
     /// <summary>=0 (A/B): the late uniform copy happens when the GPU worker gets the draw, not after the guest ended the
@@ -543,6 +575,10 @@ public static class EnvVars
     /// <summary>Path of a raw image file (512-byte sectors) backing the internal eMMC at the block level (SceSdif host 0:
     /// the raw sector reads and writes of sdstor and homebrew). Unset = none. The file is read and written.</summary>
     public const string EmmcImage = "VITASHARP_EMMC_IMAGE";
+    /// <summary>Path of a raw image file (512-byte sectors) backing the memory card at the block level (SceMsif's
+    /// sector reads, writes and erases, and the "sdstor0:xmc-..."/"mcd-..." devices). Unset = none. The file is read
+    /// and written.</summary>
+    public const string MemoryCardImage = "VITASHARP_MEMCARD_IMAGE";
     /// <summary>1: log every raw sector access of the memory card and the eMMC (op, sectors, caller, result); without
     /// it only the first access of each caller and operation is logged.</summary>
     public const string TraceSectors = "VITASHARP_TRACE_SECTORS";
@@ -741,4 +777,13 @@ public static class EnvVars
     /// <summary>The phone profile's host cores: a mask, hex (0x30) or decimal; 0 = not pinned; default two cores of the
     /// upper half (CPUs n-4 and n-2).</summary>
     public const string PhoneAffinity = "VITASHARP_PHONE_AFFINITY";
+    /// <summary>The phone profile's waits: unset or 1 = they end on time like the phone's nanosleep (the host timer's
+    /// lateness is spun, HostTuning.PhoneTimerAccuracy); 0 = they only sleep, ending as late as the host timer fires
+    /// (Windows: about half a millisecond).</summary>
+    public const string PhonePreciseWaits = "VITASHARP_PHONE_PRECISE_WAITS";
+    /// <summary>The phone profile's slow cores: a factor k above 1 (e.g. 7) makes each stretch of guest code take k
+    /// times its host time on its core (the thread spins (k-1) times it, Cpu/CpuCore.SlowCore.cs); unset or at most 1 =
+    /// cores at host speed; at most 20. Measured 27/11: a desktop core (i5-11300H) runs a frame's guest code ~7x faster
+    /// than the phone's A76.</summary>
+    public const string PhoneCoreSlowdown = "VITASHARP_PHONE_CORE_SLOWDOWN";
 }

@@ -88,25 +88,25 @@ public static class DebugMode
     private static readonly ConcurrentDictionary<uint, string> s_unlinked = new();
 
     /// <summary>
-    /// A call of an import that no loaded module exports and FW 3.74 does not have (its NID is not in the firmware's
-    /// NID list): on a Vita 3.74 the module manager writes the "not linked" stub there (sub r12, pc, #8; mov pc, #0)
-    /// and the call jumps to address 0. VitaSharp keeps returning 0 (the NID list may miss a real function); the first
-    /// call of each NID is logged as a warning and listed in <see cref="HleSummary"/> (the F8 capture's
-    /// hle_errors.txt, the session report), so a report already names the cause. Returns whether it is the first.
+    /// An import that no loaded module exports and FW 3.74 does not have (its NID is neither in the firmware's NID list
+    /// nor implemented by the HLE) was linked: as the FW 3.74 module manager does, its stub at <paramref name="stub"/>
+    /// is left unlinked (sub r12, pc, #8; mov pc, #0), so a call jumps to address 0 with r12 = the stub, until a module
+    /// exporting the function loads. The first of each NID is logged as a warning and listed in <see cref="HleSummary"/>
+    /// (the F8 capture's hle_errors.txt, the session report), so a report names the cause. Returns whether it is the first.
     /// </summary>
-    public static bool UnlinkedImport(uint nid, string library, uint lr)
+    public static bool UnlinkedImport(uint nid, string library, uint stub)
     {
         if (!s_unlinked.TryAdd(nid, library))
         {
             return false;
         }
 
-        Log.Warn($"import sem quem exporte: NID 0x{nid:X8}, biblioteca {(string.IsNullOrEmpty(library) ? "?" : library)} (chamado de 0x{lr:X8}); "
-            + "no Vita 3.74 este stub saltaria para 0 (sub r12, pc, #8; mov pc, #0); o VitaSharp devolve 0");
+        Log.Warn($"import sem quem exporte: NID 0x{nid:X8}, biblioteca {(string.IsNullOrEmpty(library) ? "?" : library)} (stub 0x{stub:X8}); "
+            + "ligado como no Vita 3.74 ao stub \"nao ligado\" (sub r12, pc, #8; mov pc, #0): uma chamada salta para 0 ate um modulo que o exporte carregar");
         return true;
     }
 
-    /// <summary>The imports without an exporter called so far: NID and library.</summary>
+    /// <summary>The imports without an exporter linked so far: NID and library.</summary>
     public static IReadOnlyDictionary<uint, string> UnlinkedImports => s_unlinked;
 
     /// <summary>The n-th occurrence of something repetitive is logged when n is 1-3 or a power of ten.</summary>
@@ -150,7 +150,7 @@ public static class DebugMode
 
         foreach (KeyValuePair<uint, string> kv in s_unlinked.OrderBy(k => k.Key))
         {
-            yield return $"[dbg] UNLINKED import: NID 0x{kv.Key:X8}, library {(string.IsNullOrEmpty(kv.Value) ? "?" : kv.Value)}: no module exports it and FW 3.74 has no such function; on a Vita 3.74 its stub jumps to 0 (sub r12, pc, #8; mov pc, #0), VitaSharp returns 0";
+            yield return $"[dbg] UNLINKED import: NID 0x{kv.Key:X8}, library {(string.IsNullOrEmpty(kv.Value) ? "?" : kv.Value)}: no module exports it and FW 3.74 has no such function; its stub is left unlinked as on a Vita 3.74 (sub r12, pc, #8; mov pc, #0): a call jumps to 0 until a module exporting it loads";
         }
     }
 }

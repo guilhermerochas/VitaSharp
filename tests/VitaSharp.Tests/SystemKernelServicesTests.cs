@@ -125,7 +125,11 @@ public sealed class SystemKernelServicesTests(GuestMemoryFixture fixture) : IDis
         Assert.Equal(unchecked((int)0x80360001), Call(s, "sceMotionDevGetGyroBias", 0u));
         Assert.Equal(1, Call(s, "sceMotionDevIsReady"));
         Assert.Equal(unchecked((int)0x80360001), Call(s, "sceMotionDevRead", p, 0x41, p));
-        Assert.Equal(0, Call(s, "sceMotionDevRead", p, 16, p + 0x40));   // no raw ring: no record, nothing new
+        uint records = Alloc(0xF0 * 16);
+        Assert.Equal(unchecked((int)0x80360001), Call(s, "sceMotionDevRead", 0u, 16, p));
+        Assert.Equal(1, Call(s, "sceMotionDevRead", records, 16, p + 0x40));   // at rest: one record of the unit lying flat
+        Assert.Equal(1u, GuestMemory.R32(p + 0x40));                          // the driver is sampling
+        Assert.Equal(1, Call(s, "sceMotionDevRead", records, 16, 0u));         // *updated is optional
     }
 
     /// <summary>FW 3.74 SceMotionDev keeps the magnetometer calibration the shell's updater stores (12 words and a
@@ -136,7 +140,7 @@ public sealed class SystemKernelServicesTests(GuestMemoryFixture fixture) : IDis
     public void TheMagnetometerCalibrationIsKeptAsTheFirmwareDoes()
     {
         Sensors s = Module<Sensors>();
-        uint calib = Alloc(0x40), version = Alloc(4), current = Alloc(0x40), raw = Alloc(0x40 * 64);
+        uint calib = Alloc(0x40), version = Alloc(4), current = Alloc(0x40), raw = Alloc(0xF0 * 64);
         for (uint i = 0; i < 13; i++)
         {
             GuestMemory.W32(calib + i * 4, 0x100 + i);
@@ -162,6 +166,6 @@ public sealed class SystemKernelServicesTests(GuestMemoryFixture fixture) : IDis
         Assert.Equal(unchecked((int)0x80360001), Call(s, "sceMotionDevReadForMagnCalib", 0u, 16, 0));
         Assert.Equal(unchecked((int)0x80360001), Call(s, "sceMotionDevReadForMagnCalib", raw, 0x41, 0));
         Assert.Equal(unchecked((int)0x80360001), Call(s, "sceMotionDevReadForMagnCalib", raw, 0, 0));
-        Assert.Equal(0, Call(s, "sceMotionDevReadForMagnCalib", raw, 16, 0));
+        Assert.Equal(1, Call(s, "sceMotionDevReadForMagnCalib", raw, 16, 0));
     }
 }

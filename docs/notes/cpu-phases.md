@@ -94,9 +94,10 @@ needed; Linux always is; macOS only on a case-sensitive volume), runs with `VITA
 
 | Option | Phone profile | Android |
 |---|---|---|
-| waits | `HostTuning.AvoidBusyWaits` (sleep, never spin) | the same (GamePerformance) |
+| waits | `HostTuning.AvoidBusyWaits` (sleep, never spin), ending on time like the phone's nanosleep: only the host timer's measured lateness before a deadline is spun (`HostTuning.PhoneTimerAccuracy`; Windows' timer fires ~0.5 ms late, Linux's tens of microseconds; `VITASHARP_PHONE_PRECISE_WAITS=0` = sleep only) | the same, without any spin (Linux's nanosleep is accurate to tens of microseconds) |
 | GPU | `VITASHARP_GPU_PROFILE=mali` (no BCn: ASTC transcoding, tile-based quirks, Mali limits) | the real Mali-G57 |
 | guest clock | `VITASHARP_CPU_MHZ=333` | 333 MHz |
+| core speed | opt-in `VITASHARP_PHONE_CORE_SLOWDOWN=k` (k > 1, at most 20): each stretch of guest code takes k times its host time on its core, the thread spinning (k-1) times it (`Cpu/CpuCore.SlowCore.cs`; HLE work and waits are not stretched); unset = host speed. Measured 27/11: a desktop core runs a frame's guest code ~7x faster than the phone's A76, so `7` is the starting point | the A76's speed |
 | host cores | two (`VITASHARP_PHONE_AFFINITY`, default CPUs n-4 and n-2; `0` = not pinned) | two fast cores + six slow ones |
 | GC | `DOTNET_GCgen0size=0x400000` (the process starts itself again when it is missing: the GC reads it at start) | the same, built into the library |
 | runtime | Native AOT when run from the script (the log says "runtime with JIT" otherwise) | Native AOT |
@@ -105,7 +106,8 @@ A value already in the environment wins over the profile's. The log has one `Pho
 process really got (cores, gen0, runtime, whether the data folder is case-sensitive), and an F8 capture's notes have
 the same as `phone-profile:` (`off` without it).
 
-What it does not reproduce: the ARM64 backend's code (the PC runs the x64 backend), the phone's slower cores (a PC
-core runs the same guest code several times faster; the phone's six slow cores, where the helper threads go, do not
-exist either), Linux's timers and the phone's thermal clocks. A game's own folder linked into a test data folder
+What it does not reproduce: the ARM64 backend's code (the PC runs the x64 backend), the phone's slower cores beyond the
+factor above (it stretches guest code only; the host work of HLE calls and the GPU threads run at the PC's speed; the
+phone's six slow cores, where the helper threads go, do not exist either) and the phone's thermal clocks. Linux's timer accuracy is imitated (the waits row), not its cost: the
+spin before a deadline takes host CPU the phone does not spend. A game's own folder linked into a test data folder
 keeps the case sensitivity of the folder it points to.

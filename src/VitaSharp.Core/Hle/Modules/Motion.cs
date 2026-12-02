@@ -279,8 +279,8 @@ public sealed partial class Sensors : HleModule
     /// <summary>
     /// (void *records, int count, int): the raw sensor records the calibration reads, as FW 3.74 (SceMotionDev
     /// 0xCC4FDA6A, FUN_81004420 in mode 0x10005): a NULL buffer or a count outside 1..64 is 0x80360001, a program that
-    /// is no system program 0x80360002; then the records the driver's ring holds for the reader, how many. No raw
-    /// sensor ring is emulated, so none is there (0, nothing written).
+    /// is no system program 0x80360002; then the records the calibration reader (0x10005) has not read yet (0xF0 each,
+    /// with the magnetometer words while it is on), how many.
     /// </summary>
     [Hle]
     int sceMotionDevReadForMagnCalib(uint records, int count, int unused)
@@ -300,7 +300,49 @@ public sealed partial class Sensors : HleModule
             return ERR_DEV_NULL;
         }
 
-        return 0;
+        return ReadDriverRecords(records, count, MagnCalibReader);
+    }
+
+    /// <summary>
+    /// The F8 capture's context.txt "motion:" line: the host source (live or at rest), sampling, the magnetometer
+    /// switch, the field readings kept, whether the field is stable and its value (uT, the Vita's axes), the samples
+    /// taken, the magnetometer calibration version and how far each reader of the driver's records got.
+    /// </summary>
+    public static string ContextLine(Emulator emu)
+    {
+        Sensors? sensors = emu.Hle.Modules.OfType<Sensors>().FirstOrDefault();
+        if (sensors == null)
+        {
+            return "motion: no sensor module";
+        }
+
+        return sensors.ContextLine();
+    }
+
+    internal string ContextLine()
+    {
+        (bool live, int readings, bool stable, System.Numerics.Vector3 field, uint samples) = _device.Status();
+        var sb = new System.Text.StringBuilder();
+        sb.Append(System.Globalization.CultureInfo.InvariantCulture,
+            $"motion: source {(live ? "live" : "at rest")}, sampling {(_sampling ? "on" : "off")}, magnetometer {(_magnetometer ? "on" : "off")}, ");
+        sb.Append(System.Globalization.CultureInfo.InvariantCulture,
+            $"field {(stable ? "stable" : "unstable")} ({readings} readings, {field.X:F1} {field.Y:F1} {field.Z:F1} uT), ");
+        sb.Append(System.Globalization.CultureInfo.InvariantCulture,
+            $"samples {samples}, magnetometer calibration version {_magnCalibVersion}, driver readers");
+        lock (_driverReaders)
+        {
+            if (_driverReaders.Count == 0)
+            {
+                sb.Append(" none");
+            }
+
+            foreach (KeyValuePair<int, uint> reader in _driverReaders)
+            {
+                sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" 0x{reader.Key:X}@{reader.Value}");
+            }
+        }
+
+        return sb.ToString();
     }
 
     [Hle] int sceShutterSoundPlay(uint type) => 0;

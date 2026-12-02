@@ -51,6 +51,27 @@
   <data name="CameraBack" xml:space="preserve">
     <value>Back camera</value>
   </data>
+  <data name="ArCards" xml:space="preserve">
+    <value>Enable VR cards</value>
+  </data>
+  <data name="ArCardsDetail" xml:space="preserve">
+    <value>This game's rear camera and motion sensors come from a virtual table with cards (Ambiente AR virtual) that you move with the mouse, keyboard or controller</value>
+  </data>
+  <data name="ArCardsGlobalDetail" xml:space="preserve">
+    <value>For every game without its own choice: the rear camera and motion sensors come from a virtual table with cards (Ambiente AR virtual). Off by default</value>
+  </data>
+  <data name="ArCardsTip" xml:space="preserve">
+    <value>For AR card games. Off, nothing changes. On, the back camera shows a table with cards seen by a virtual Vita: B, keypad 5 or the 5 key re-centre it. Your own card pictures go in the data folder's ar-cards folder (1.png ... 6.png); games only recognise their own cards</value>
+  </data>
+  <data name="ArCardsFolder" xml:space="preserve">
+    <value>VR card folder</value>
+  </data>
+  <data name="ArCardsFolderDetail" xml:space="preserve">
+    <value>{0}: put the cards 1 to 6 here as 1.png ... 6.png (or .jpg), a scan or photo of each card. A missing card shows a generic marker, which games do not recognise</value>
+  </data>
+  <data name="ArCardsOpenFolder" xml:space="preserve">
+    <value>Open card folder</value>
+  </data>
   <data name="CameraBackDefault" xml:space="preserve">
     <value>Default (second webcam)</value>
   </data>
@@ -530,6 +551,84 @@
   </data>
   <data name="CsHeaderOptions" xml:space="preserve">
     <value>Options</value>
+  </data>
+  <data name="CtlArZoomIn" xml:space="preserve">
+    <value>VR cards: closer</value>
+  </data>
+  <data name="CtlArZoomOut" xml:space="preserve">
+    <value>VR cards: farther</value>
+  </data>
+  <data name="CtlArGrabCard" xml:space="preserve">
+    <value>VR cards: hold the card under the mouse</value>
+  </data>
+  <data name="CtlArPadMove" xml:space="preserve">
+    <value>VR cards: right stick moves the Vita (toggle)</value>
+  </data>
+  <data name="CsHeaderArCards" xml:space="preserve">
+    <value>VR cards (new) - only with Enable VR cards on</value>
+  </data>
+  <data name="CtlArPanel" xml:space="preserve">
+    <value>VR cards: open / close the AR environment panel</value>
+  </data>
+  <data name="ArPanelTitle" xml:space="preserve">
+    <value>Ambiente AR virtual</value>
+  </data>
+  <data name="ArPanelAll" xml:space="preserve">
+    <value>All</value>
+  </data>
+  <data name="ArPanelNone" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="ArPanelOnlySelected" xml:space="preserve">
+    <value>Only selected</value>
+  </data>
+  <data name="ArPanelRotate" xml:space="preserve">
+    <value>Turn 15°</value>
+  </data>
+  <data name="ArPanelLook" xml:space="preserve">
+    <value>Look at selected</value>
+  </data>
+  <data name="ArPanelDistance" xml:space="preserve">
+    <value>Distance</value>
+  </data>
+  <data name="ArPanelBackground" xml:space="preserve">
+    <value>Background</value>
+  </data>
+  <data name="ArPanelDark" xml:space="preserve">
+    <value>All dark</value>
+  </data>
+  <data name="ArPanelRoom" xml:space="preserve">
+    <value>Plain room</value>
+  </data>
+  <data name="ArPanelHint" xml:space="preserve">
+    <value>{0} closes · drag a card in the view · boxes: on the table</value>
+  </data>
+  <data name="ArPanelEnable" xml:space="preserve">
+    <value>Enable VR cards in this game</value>
+  </data>
+  <data name="ArPanelWebcam" xml:space="preserve">
+    <value>Webcam</value>
+  </data>
+  <data name="ArPanelNoWebcam" xml:space="preserve">
+    <value>No webcam: grey background (pick a back camera)</value>
+  </data>
+  <data name="ArCardsBackground" xml:space="preserve">
+    <value>VR cards background</value>
+  </data>
+  <data name="ArCardsBackgroundDetail" xml:space="preserve">
+    <value>What is behind the table of the VR cards: all dark, a plain room or your webcam (the back camera's webcam; grey without one)</value>
+  </data>
+  <data name="ArCardsBackgroundDark" xml:space="preserve">
+    <value>All dark</value>
+  </data>
+  <data name="ArCardsBackgroundRoom" xml:space="preserve">
+    <value>Plain room</value>
+  </data>
+  <data name="ArCardsBackgroundWebcam" xml:space="preserve">
+    <value>My webcam behind</value>
+  </data>
+  <data name="ArPanelPdfNoCards" xml:space="preserve">
+    <value>The PDF has no JPEG card images: save them as 1.png ... 6.png</value>
   </data>
   <data name="CsHeaderTilt" xml:space="preserve">
     <value>Motion (tilting the Vita)</value>
@@ -2755,13 +2854,34 @@
     <value>Enable Kernel Plugins</value>
   </data>
   <data name="KernelPluginsDetail" xml:space="preserve">
-    <value>An emulator option (the Vita has none): loads the plugins of the emulator's ur0:kernel_plugins folder (config.txt; else ur0:tai/config.txt), as a console with the homebrew environment set up. Off: the pure firmware, no plugin</value>
+    <value>An emulator option (the Vita has none): loads the plugins of the Vita's ux0:tai/config.txt, else ur0:tai/config.txt (else the emulator's ur0:kernel_plugins/config.txt), as a console with the homebrew environment set up. Off: the pure firmware, no plugin</value>
+  </data>
+  <data name="PspKernel" xml:space="preserve">
+    <value>PSP kernel</value>
+  </data>
+  <data name="PspKernelDetail" xml:space="preserve">
+    <value>An emulator option (the Vita has none): where the PSP compatibility core's kernel comes from. Your console's firmware needs a file from your own Vita in the data folder's keys folder (pcbc.bin, or the kernel tag key in pspemu.txt; how to dump them: docs/notes/psp-compat.md). Automatic: the firmware when the file is there, else VitaSharp's own reimplementation (in progress)</value>
+  </data>
+  <data name="PspKernelAuto" xml:space="preserve">
+    <value>Automatic</value>
+  </data>
+  <data name="PspKernelFirmware" xml:space="preserve">
+    <value>Console firmware</value>
+  </data>
+  <data name="PspKernelReimplementation" xml:space="preserve">
+    <value>Reimplementation</value>
+  </data>
+  <data name="PspKernelInUse" xml:space="preserve">
+    <value>In use: {0} ({1})</value>
+  </data>
+  <data name="PspKernelMissing" xml:space="preserve">
+    <value>Console firmware chosen, but its file is missing or invalid: {0}. PSP titles will not boot until the file is in the keys folder or another option is chosen</value>
   </data>
   <data name="MKernelPlugins" xml:space="preserve">
     <value>Enable Kernel Plugins</value>
   </data>
   <data name="MKernelPluginsDetail" xml:space="preserve">
-    <value>Loads the plugins of ur0:kernel_plugins/config.txt in the next game. Off: the pure firmware</value>
+    <value>Loads the plugins of ux0:tai / ur0:tai config.txt in the next game. Off: the pure firmware</value>
   </data>
   <data name="MShareLog" xml:space="preserve">
     <value>Share log</value>

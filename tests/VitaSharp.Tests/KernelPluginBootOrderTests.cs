@@ -296,6 +296,44 @@ public sealed class KernelPluginBootOrderTests : IDisposable
         Assert.True(called < _sink.IndexOf("Loaded module "), log);
     }
 
+    /// <summary>
+    /// A PSM title's process is created with the PSM title's ID, not its runtime's: appmgr launches the runtime for the
+    /// title's bubble and names the process by it, and a kernel plugin hooking the creation reads that first argument
+    /// to find the title's ux0:psm/&lt;id&gt;/RO/License (a license plugin copies the title's license there under the
+    /// name the runtime opens). The emulator passed the runtime's ID (PCSI00011), so the plugin looked in the wrong
+    /// folder and the runtime asked for settings_dlg:recover_psm_license (02/12/2026). The hook copies the title ID it
+    /// is given and continues; the launch then stops at app0's key as without the hook.
+    /// </summary>
+    [Fact]
+    public void APsmTitlesProcessIsCreatedWithThePsmTitlesId()
+    {
+        Boot();
+        uint hookRef = KernelWord();
+        uint seenTitle = KernelWord();
+        SceModuleBuilder hooks = new SceModuleBuilder("VsBootHook").Start(0);
+        uint[] copyTitle =
+        [
+            0xE300C000 | ((seenTitle & 0xF000) << 4) | (seenTitle & 0xFFF),         // movw ip, #lo(seenTitle)
+            0xE340C000 | ((seenTitle >> 12) & 0xF0000) | ((seenTitle >> 16) & 0xFFF), // movt ip, #hi(seenTitle)
+            0xE52D2004, // push {r2}
+            0xE5902000, // ldr r2, [r0]
+            0xE58C2000, // str r2, [ip]
+            0xE5902004, // ldr r2, [r0, #4]
+            0xE58C2004, // str r2, [ip, #4]
+            0xE5902008, // ldr r2, [r0, #8]
+            0xE58C2008, // str r2, [ip, #8]
+            0xE49D2004, // pop {r2}
+        ];
+        int copying = hooks.Arm([.. copyTitle, .. PluginHookContinuation(hookRef)]);
+        BootWithCreateProcessHook(hooks, copying, hookRef);
+
+        Assert.ThrowsAny<Exception>(() => _emu.LoadTitle(InstallPfsTitle()));
+
+        string log = string.Join("\n", _sink.Messages());
+        Assert.True(_sink.IndexOf("plugin hook 1 called: ksceKernelCreateProcess") >= 0, log);
+        Assert.Equal(PsmTitle, GuestMemory.ReadCString(seenTitle, 12));
+    }
+
     /// <summary>A hook on ksceKernelCreateProcess that answers an error itself (here "too many processes") fails the
     /// launch with that error, as appmgr's launch fails: no executable is loaded.</summary>
     [Fact]

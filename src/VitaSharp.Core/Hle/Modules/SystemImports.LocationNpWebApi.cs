@@ -144,7 +144,7 @@ public sealed partial class Location
     /// <summary>NID_C1CFEC92 (SceLibLocation)(void *request): the Near app's provider request. NULL 0x80101240; with no
     /// allocator set (no provider module) 0x8010124F; otherwise the request goes to the provider: there is no
     /// positioning provider, so it ends at once (a default).</summary>
-    [Hle("NID_C1CFEC92", Nid = 0xC1CFEC92, Library = "SceLibLocation", Default = true)]
+    [Hle("NID_C1CFEC92", Nid = 0xC1CFEC92, Library = "SceLibLocation", Default = true, Cost = HleCost.ServiceCall)]
     int LocationProviderRequest(uint request)
     {
         if (request == 0)

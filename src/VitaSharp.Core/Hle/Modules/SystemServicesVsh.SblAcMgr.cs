@@ -307,7 +307,7 @@ public sealed partial class SystemServicesVsh
     [Hle("ksceSblACMgrIsPSMRuntime2", Nid = 0x966B3738, Library = "SceSblACMgrForKernel", ReturnsValue = true)]
     [Hle("ksceSblACMgrIsPSMRuntime", Nid = 0x091F7247, Library = "SceSblACMgrForDriver", ReturnsValue = true)]
     int ksceSblACMgrIsPSMRuntime(int pid) =>
-        AcAuthority(pid, id => id is 0x210000101CD2000AUL or ProgramAccess.PsmRuntimeAuthorityId) ? 1 : 0;
+        AcAuthority(pid, ProgramAccess.IsPsmRuntimeAuthority) ? 1 : 0;
 
     /// <summary>(pid): 0x210000101CD2000A.</summary>
     [Hle("NID_06BE9F0F", Nid = 0x06BE9F0F, Library = "SceSblACMgrForKernel", ReturnsValue = true)]

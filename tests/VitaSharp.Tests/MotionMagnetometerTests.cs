@@ -229,4 +229,107 @@ public sealed class MotionMagnetometerTests(GuestMemoryFixture fixture) : IDispo
         Assert.False(MotionDevice.NedMatrix(new Vector3(0, 0, -1), new Vector3(0, 0, -40), m)); // field along gravity: no heading
         Assert.False(MotionDevice.NedMatrix(Vector3.Zero, new Vector3(0, 20, -40), m));
     }
+
+    // ---- the sensor driver's records (SceMotionDev 3.74, FUN_81004420): 0xF0 each, one per sample here; the sample at
+    // +0x18 has the counter, +0x1C the sequence, +0x1E the bits, the gyro (+0x20), accelerometer (+0x2C) and
+    // magnetometer (+0x32) words in the driver's axes. Decoded below the way driver_us 3.74 does for the PCH-1000
+    // (FUN_8100a478, FUN_8100a52c, FUN_8100a5fc) with the nominal calibration of MotionDevice.
+
+    private static Vector3 DriverAccel(uint record) => new(
+        -(GuestMemory.Read<ushort>(record + 0x2E) - 32768f) / MotionDevice.DriverAccelPerG,
+        (GuestMemory.Read<ushort>(record + 0x2C) - 32768f) / MotionDevice.DriverAccelPerG,
+        -(GuestMemory.Read<ushort>(record + 0x30) - 32768f) / MotionDevice.DriverAccelPerG);
+
+    private static Vector3 DriverField(uint record) => new(
+        -GuestMemory.Read<short>(record + 0x32) / MotionDevice.DriverFieldPerUt,
+        GuestMemory.Read<short>(record + 0x34) / MotionDevice.DriverFieldPerUt,
+        GuestMemory.Read<short>(record + 0x36) / MotionDevice.DriverFieldPerUt);
+
+    private static ushort DriverBits(uint record) => GuestMemory.Read<ushort>(record + 0x1E);
+
+    private static ushort DriverSequence(uint record) => GuestMemory.Read<ushort>(record + 0x1C);
+
+    [Fact]
+    public void TheDriverRecordsCarryEachSampleWithTheField()
+    {
+        (TestMotion source, _) = Start();
+        Assert.Equal(0, Call(Module, "sceMotionMagnetometerOn"));
+        Vector3 flat = MotionAxes.TiltGravity(0, 0);
+        source.Hold(flat, _ => MotionAxes.EarthField(90, 0, 0));
+        uint records = _harness.Alloc(MotionDevice.DriverRecordSize * 64);
+        uint updated = _harness.Alloc(4);
+        uint sensor = _harness.Alloc(MotionDevice.SensorStateSize);
+
+        Assert.Equal(12, Call(Module, "sceMotionDevRead", records, 64, updated));
+        Assert.Equal(1u, GuestMemory.R32(updated));
+        Assert.Equal(0, Call(Module, "sceMotionGetSensorState", sensor, 1));
+        var accel = new Vector3(GuestMemory.Read<float>(sensor), GuestMemory.Read<float>(sensor + 4), GuestMemory.Read<float>(sensor + 8));
+        ulong previousTime = 0;
+        for (uint i = 0; i < 12; i++)
+        {
+            uint record = records + i * MotionDevice.DriverRecordSize;
+            Assert.Equal((byte)1, GuestMemory.Read<byte>(record + 0xB));                     // one sample
+            Assert.Equal((byte)1, (byte)(GuestMemory.Read<byte>(record + 0xA) & 0xF));       // counter step
+            Assert.Equal(DriverSequence(records) + i, DriverSequence(record));
+            Assert.Equal((uint)DriverSequence(record), GuestMemory.R32(record + 0x18));      // step x sequence
+            Assert.True(GuestMemory.Read<ulong>(record) > previousTime, "the timestamps go forward");
+            previousTime = GuestMemory.Read<ulong>(record);
+            Assert.Equal(MotionDevice.DriverSampleGyro | MotionDevice.DriverSampleAccel | MotionDevice.DriverSampleField, DriverBits(record));
+            Assert.True(Vector3.Distance(MotionAxes.EarthField(90, 0, 0), DriverField(record)) < 0.2f, $"field {DriverField(record)}");
+            Assert.True(Vector3.Distance(accel, DriverAccel(record)) < 1e-3f, $"accel {DriverAccel(record)} against {accel}");
+            Assert.Equal((ushort)0x8000, GuestMemory.Read<ushort>(record + 0x20));          // still: no rotation
+        }
+
+        // nothing new: no record; then only the new ones
+        Assert.Equal(0, Call(Module, "sceMotionDevRead", records, 64, updated));
+        source.Hold(flat, _ => MotionAxes.EarthField(90, 0, 0), 3);
+        Assert.Equal(3, Call(Module, "sceMotionDevRead", records, 64, updated));
+    }
+
+    [Fact]
+    public void AShortBufferGetsTheNewestRecordsAndEachReaderHasItsOwnPlace()
+    {
+        (TestMotion source, _) = Start();
+        source.Hold(MotionAxes.TiltGravity(0, 0), _ => MotionAxes.EarthField(0, 0, 0));
+        uint records = _harness.Alloc(MotionDevice.DriverRecordSize * 64);
+        uint calib = _harness.Alloc(MotionDevice.DriverRecordSize * 64);
+        _harness.Emu.Access = VitaSharp.Core.Loader.Self.ProgramAccess.Of(0x2800000000000001UL, fromSystemSoftware: true, retailApplication: true);
+
+        Assert.Equal(4, Call(Module, "sceMotionDevRead", records, 4, 0u));
+        Assert.Equal(12, Call(Module, "sceMotionDevReadForMagnCalib", calib, 64, 0));   // the calibration reader still has all
+        Assert.Equal(DriverSequence(calib + 8 * MotionDevice.DriverRecordSize), DriverSequence(records));   // the newest 4
+        Assert.Equal(DriverSequence(calib + 11 * MotionDevice.DriverRecordSize), DriverSequence(records + 3 * MotionDevice.DriverRecordSize));
+        Assert.Equal(0, Call(Module, "sceMotionDevRead", records, 4, 0u));
+
+        // the magnetometer off: the samples carry no field words
+        Assert.Equal(MotionDevice.DriverSampleGyro | MotionDevice.DriverSampleAccel, DriverBits(calib));
+        Assert.Equal(0, GuestMemory.Read<short>(calib + 0x32));
+    }
+
+    [Fact]
+    public void AtRestTheDriverGivesARecordOfTheUnitLyingFlat()
+    {
+        uint records = _harness.Alloc(MotionDevice.DriverRecordSize * 2);
+        Assert.Equal(1, Call(Module, "sceMotionDevRead", records, 2, 0u));
+        AssertNear(new Vector3(0, 0, -1), DriverAccel(records));
+        Assert.Equal(MotionDevice.DriverSampleGyro | MotionDevice.DriverSampleAccel, DriverBits(records));
+        ushort first = DriverSequence(records);
+        Assert.Equal(1, Call(Module, "sceMotionDevRead", records, 2, 0u));
+        Assert.Equal(first + 1, DriverSequence(records));
+    }
+
+    [Fact]
+    public void TheCaptureContextLineShowsTheMagnetometer()
+    {
+        (TestMotion source, _) = Start();
+        Assert.Equal(0, Call(Module, "sceMotionMagnetometerOn"));
+        source.Hold(MotionAxes.TiltGravity(0, 0), _ => MotionAxes.EarthField(0, 0, 0));
+        uint records = _harness.Alloc(MotionDevice.DriverRecordSize * 64);
+        Assert.Equal(12, Call(Module, "sceMotionDevRead", records, 64, 0u));
+
+        string line = Sensors.ContextLine(_harness.Emu);
+        Assert.StartsWith("motion: source live, sampling on, magnetometer on, field stable (8 readings", line);
+        Assert.Contains("samples 12", line);
+        Assert.Contains("@12", line);
+    }
 }

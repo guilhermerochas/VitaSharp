@@ -19,5 +19,5 @@ PlayStation's site: launcher **Configurações > Geral > Firmware > Instalar fir
 - Windows 10 or 11 (x64), Linux (x64, glibc, X11 or Wayland) or macOS on Apple Silicon.
 - A GPU with a Vulkan 1.3 driver. Linux: the Vulkan loader (`sudo apt install libvulkan1 mesa-vulkan-drivers`).
   macOS: MoltenVK 1.3 or later (`brew install molten-vk vulkan-loader`, or the LunarG Vulkan SDK) and
-  `brew install ffmpeg` for videos and MP3/AAC audio.
+  `brew install ffmpeg@8` for videos and MP3/AAC audio.
 - A modern multi-core CPU.

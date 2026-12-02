@@ -21,7 +21,7 @@ public sealed partial class Shell : HleModule
     /// call answers 0x80412181.</summary>
     static int NetService(string nid)
     {
-        Log.InfoOnce("shell-" + nid, $"SceShell NID_{nid}: the shell's network service is not up (no LLE shell)");
+        Log.InfoOnce($"shell-{nid}", $"SceShell NID_{nid}: the shell's network service is not up (no LLE shell)");
         return SHELL_NOT_READY;
     }
 
@@ -135,7 +135,7 @@ public sealed partial class NpUtility
     /// </summary>
     static int UnknownRequest(string nid)
     {
-        Log.InfoOnce("nputil-" + nid, $"SceNpUtility NID_{nid}: no request of the utility's managers (none kept in HLE)");
+        Log.InfoOnce($"nputil-{nid}", $"SceNpUtility NID_{nid}: no request of the utility's managers (none kept in HLE)");
         return UTIL_REQUEST_NOT_FOUND;
     }
 

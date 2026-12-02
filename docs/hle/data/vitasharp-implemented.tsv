@@ -232,22 +232,22 @@
 0xECEC7F90	sceAppMgrSuspendUntilActivated	AppMgr	SceAppMgr	vh
 0x0813AFCA	SceAppMgrForDriver_0813AFCA	AppMgr	SceAppMgrForDriver	-
 0x0C5D65F1	SceAppMgrForDriver_0C5D65F1	AppMgrShell	SceAppMgrForDriver	-
-0x1574E1A4	SceAppMgrForDriver_1574E1A4	AppMgr	SceAppMgrForDriver	-	default
-0x1B6C2FED	SceAppMgrForDriver_1B6C2FED	AppMgrShell	SceAppMgrForDriver	-	default
+0x1574E1A4	SceAppMgrForDriver_1574E1A4	AppMgr	SceAppMgrForDriver	-
+0x1B6C2FED	SceAppMgrForDriver_1B6C2FED	AppMgrShell	SceAppMgrForDriver	-
 0x21BE167A	SceAppMgrForDriver_21BE167A	AppMgrShell	SceAppMgrForDriver	-
 0x29421DCD	SceAppMgrForDriver_29421DCD	AppMgrShell	SceAppMgrForDriver	-
 0x2FEACA9F	SceAppMgrForDriver_2FEACA9F	AppMgrShell	SceAppMgrForDriver	-
 0x30947DF4	SceAppMgrForDriver_30947DF4	AppMgr	SceAppMgrForDriver	-
-0x324DD34E	SceAppMgrForDriver_324DD34E	AppMgr	SceAppMgrForDriver	-	default
+0x324DD34E	SceAppMgrForDriver_324DD34E	AppMgr	SceAppMgrForDriver	-
 0x3B4F305B	SceAppMgrForDriver_3B4F305B	AppMgr	SceAppMgrForDriver	-
 0x4FA62A46	SceAppMgrForDriver_4FA62A46	AppMgrShell	SceAppMgrForDriver	-
-0x504023C8	SceAppMgrForDriver_504023C8	AppMgr	SceAppMgrForDriver	-	default
+0x504023C8	SceAppMgrForDriver_504023C8	AppMgr	SceAppMgrForDriver	-
 0x99AA37C1	SceAppMgrForDriver_99AA37C1	AppMgrShell	SceAppMgrForDriver	-
-0xC4924946	SceAppMgrForDriver_C4924946	AppMgrShell	SceAppMgrForDriver	-	default
+0xC4924946	SceAppMgrForDriver_C4924946	AppMgrShell	SceAppMgrForDriver	-
 0xDC13160A	SceAppMgrForDriver_DC13160A	AppMgrShell	SceAppMgrForDriver	-
 0xDCADB9FE	SceAppMgrForDriver_DCADB9FE	AppMgr	SceAppMgrForDriver	-
 0xDD5BEEE3	SceAppMgrForDriver_DD5BEEE3	AppMgr	SceAppMgrForDriver	-
-0xE8DB7942	SceAppMgrForDriver_E8DB7942	AppMgr	SceAppMgrForDriver	-	default
+0xE8DB7942	SceAppMgrForDriver_E8DB7942	AppMgr	SceAppMgrForDriver	-
 0xEBFE1BE2	SceAppMgrForDriver_EBFE1BE2	AppMgr	SceAppMgrForDriver	-
 0xEE6047CA	SceAppMgrForDriver_EE6047CA	AppMgrShell	SceAppMgrForDriver	-
 0xF3B1D42E	SceAppMgrForDriver_F3B1D42E	AppMgrShell	SceAppMgrForDriver	-
@@ -1030,12 +1030,12 @@
 0xACC959A0	sceBtDeleteRegisteredInfo	SystemServicesVsh	SceBt	vh	default
 0x376DE456	sceBtFreqAudio	SystemServicesVsh	SceBt	vh	default
 0x9D619F35	sceBtGetConfiguration	SystemServicesVsh	SceBt	vh	default
-0xD9B65CAA	sceBtGetConnectingInfo	SystemServicesVsh	SceBt	vh	default
+0xD9B65CAA	sceBtGetConnectingInfo	SystemServicesVsh	SceBt	vh
 0xBE01ACE7	sceBtGetDeviceId	SystemServicesVsh	SceBt	vh	default
 0x80977A26	sceBtGetDeviceName	SystemServicesVsh	SceBt	vh	default
 0xF7756C1F	sceBtGetInfoForTest	SystemServicesVsh	SceBt	vh	default
 0x4E159A08	sceBtGetLastError	SystemServicesVsh	SceBt	vh	default
-0xB6C9A094	sceBtGetRegisteredInfo	SystemServicesVsh	SceBt	vh	default
+0xB6C9A094	sceBtGetRegisteredInfo	SystemServicesVsh	SceBt	vh
 0x48A27F7E	sceBtGetStatusForTest	SystemServicesVsh	SceBt	vh	default
 0xB0CD46A4	sceBtHfpGetCurrentPhoneNumber	SystemServicesVsh	SceBt	vh
 0xD924787E	sceBtHfpRequest	SystemServicesVsh	SceBt	vh
@@ -1052,12 +1052,12 @@
 0xCBC4FF55	sceBtPairingOOB	SystemServicesVsh	SceBt	vh
 0xE4EA1E59	sceBtPushBip	SystemServicesVsh	SceBt	vh	default
 0xED78EEC3	sceBtPushOpp	SystemServicesVsh	SceBt	vh
-0x26BAC23D	sceBtReadEvent	SystemServicesVsh	SceBt	vh	default
+0x26BAC23D	sceBtReadEvent	SystemServicesVsh	SceBt	vh
 0x469DD0DA	sceBtRecvAudio	SystemServicesVsh	SceBt	vh	default
 0xCEF8F261	sceBtRecvBip	SystemServicesVsh	SceBt	vh	default
 0xA865A081	sceBtRecvOpp	SystemServicesVsh	SceBt	vh
 0x112A61AC	sceBtRecvSpp	SystemServicesVsh	SceBt	vh	default
-0xA23FB154	sceBtRegisterCallback	SystemServicesVsh	SceBt	vh	default
+0xA23FB154	sceBtRegisterCallback	SystemServicesVsh	SceBt	vh
 0xA4FD7F9A	sceBtReplyPinCode	SystemServicesVsh	SceBt	vh	default
 0xCAABAAC8	sceBtReplyUserConfirmation	SystemServicesVsh	SceBt	vh	default
 0xE30602A4	sceBtSendAudio	SystemServicesVsh	SceBt	vh	default
@@ -1075,7 +1075,7 @@
 0xA5CDDB17	sceBtStartInquiry	SystemServicesVsh	SceBt	vh	default
 0xE423D1CC	sceBtStopAudio	SystemServicesVsh	SceBt	vh	default
 0xF1C4D466	sceBtStopInquiry	SystemServicesVsh	SceBt	vh	default
-0x605EF71F	sceBtUnregisterCallback	SystemServicesVsh	SceBt	vh	default
+0x605EF71F	sceBtUnregisterCallback	SystemServicesVsh	SceBt	vh
 0x10D68FAE	SceBtForDriver_10D68FAE	SystemServicesVsh	SceBtForDriver	-	default
 0xC9C70056	ksceBtAvrcpReadVolume	KernelTwins	SceBtForDriver	-	default
 0xEC5F8519	ksceBtAvrcpSendButton	KernelTwins	SceBtForDriver	-	default
@@ -1248,16 +1248,16 @@
 0x8EFF2DAA	_sceCodecEngineResetNumRpcCalled	CodecEngine	SceCodecEngineWrapper	vh
 0xDE5EF6CC	_sceCodecEngineSetClockFrequency	CodecEngine	SceCodecEngineWrapper	vh
 0x771190E7	SceCodecEngineWrapperForDebugger_771190E7	SystemServicesVsh	SceCodecEngineWrapperForDebugger	-	default
-0x03EA6C2A	SceCodecEngineWrapperForDriver_03EA6C2A	CodecEngine	SceCodecEngineWrapperForDriver	-	default
+0x03EA6C2A	SceCodecEngineWrapperForDriver_03EA6C2A	CodecEngine	SceCodecEngineWrapperForDriver	-
 0x07C53B4E	SceCodecEngineWrapperForDriver_07C53B4E	CodecEngine	SceCodecEngineWrapperForDriver	-
 0x091B0231	SceCodecEngineWrapperForDriver_091B0231	CodecEngine	SceCodecEngineWrapperForDriver	-
 0x0D140628	SceCodecEngineWrapperForDriver_0D140628	CodecEngine	SceCodecEngineWrapperForDriver	-	default
 0x0D3BB164	SceCodecEngineWrapperForDriver_0D3BB164	CodecEngine	SceCodecEngineWrapperForDriver	-	default
 0x0E38B133	SceCodecEngineWrapperForDriver_0E38B133	CodecEngine	SceCodecEngineWrapperForDriver	-
 0x0F235F44	SceCodecEngineWrapperForDriver_0F235F44	CodecEngine	SceCodecEngineWrapperForDriver	-	default
-0x16506603	SceCodecEngineWrapperForDriver_16506603	CodecEngine	SceCodecEngineWrapperForDriver	-	default
+0x16506603	SceCodecEngineWrapperForDriver_16506603	CodecEngine	SceCodecEngineWrapperForDriver	-
 0x18197103	SceCodecEngineWrapperForDriver_18197103	CodecEngine	SceCodecEngineWrapperForDriver	-
-0x1C2BC9F7	SceCodecEngineWrapperForDriver_1C2BC9F7	CodecEngine	SceCodecEngineWrapperForDriver	-	default
+0x1C2BC9F7	SceCodecEngineWrapperForDriver_1C2BC9F7	CodecEngine	SceCodecEngineWrapperForDriver	-
 0x26FAF6EC	SceCodecEngineWrapperForDriver_26FAF6EC	CodecEngine	SceCodecEngineWrapperForDriver	-	default
 0x2B74706E	SceCodecEngineWrapperForDriver_2B74706E	CodecEngine	SceCodecEngineWrapperForDriver	-	default
 0x2B7CC150	SceCodecEngineWrapperForDriver_2B7CC150	CodecEngine	SceCodecEngineWrapperForDriver	-
@@ -1276,13 +1276,13 @@
 0x7492DE05	SceCodecEngineWrapperForDriver_7492DE05	CodecEngine	SceCodecEngineWrapperForDriver	-
 0x82E378BD	SceCodecEngineWrapperForDriver_82E378BD	CodecEngine	SceCodecEngineWrapperForDriver	-
 0x86861877	SceCodecEngineWrapperForDriver_86861877	CodecEngine	SceCodecEngineWrapperForDriver	-
-0x8CD35820	SceCodecEngineWrapperForDriver_8CD35820	CodecEngine	SceCodecEngineWrapperForDriver	-	default
+0x8CD35820	SceCodecEngineWrapperForDriver_8CD35820	CodecEngine	SceCodecEngineWrapperForDriver	-
 0x8DEF9631	SceCodecEngineWrapperForDriver_8DEF9631	CodecEngine	SceCodecEngineWrapperForDriver	-	default
 0x8FE370E6	SceCodecEngineWrapperForDriver_8FE370E6	CodecEngine	SceCodecEngineWrapperForDriver	-	default
 0x91535820	SceCodecEngineWrapperForDriver_91535820	CodecEngine	SceCodecEngineWrapperForDriver	-	default
 0x972F0D0F	SceCodecEngineWrapperForDriver_972F0D0F	CodecEngine	SceCodecEngineWrapperForDriver	-	default
 0x9D3B1425	SceCodecEngineWrapperForDriver_9D3B1425	CodecEngine	SceCodecEngineWrapperForDriver	-	default
-0x9EB3D63E	SceCodecEngineWrapperForDriver_9EB3D63E	CodecEngine	SceCodecEngineWrapperForDriver	-	default
+0x9EB3D63E	SceCodecEngineWrapperForDriver_9EB3D63E	CodecEngine	SceCodecEngineWrapperForDriver	-
 0xB280BA55	SceCodecEngineWrapperForDriver_B280BA55	CodecEngine	SceCodecEngineWrapperForDriver	-	default
 0xB420ABAC	SceCodecEngineWrapperForDriver_B420ABAC	CodecEngine	SceCodecEngineWrapperForDriver	-	default
 0xB48B02A3	SceCodecEngineWrapperForDriver_B48B02A3	CodecEngine	SceCodecEngineWrapperForDriver	-	default
@@ -1290,12 +1290,12 @@
 0xBB388700	SceCodecEngineWrapperForDriver_BB388700	CodecEngine	SceCodecEngineWrapperForDriver	-	default
 0xBCDCEA13	SceCodecEngineWrapperForDriver_BCDCEA13	CodecEngine	SceCodecEngineWrapperForDriver	-
 0xC5478DD5	SceCodecEngineWrapperForDriver_C5478DD5	CodecEngine	SceCodecEngineWrapperForDriver	-
-0xC7C150AE	SceCodecEngineWrapperForDriver_C7C150AE	CodecEngine	SceCodecEngineWrapperForDriver	-	default
+0xC7C150AE	SceCodecEngineWrapperForDriver_C7C150AE	CodecEngine	SceCodecEngineWrapperForDriver	-
 0xCB8703D8	SceCodecEngineWrapperForDriver_CB8703D8	CodecEngine	SceCodecEngineWrapperForDriver	-
-0xD1F94D9D	SceCodecEngineWrapperForDriver_D1F94D9D	CodecEngine	SceCodecEngineWrapperForDriver	-	default
+0xD1F94D9D	SceCodecEngineWrapperForDriver_D1F94D9D	CodecEngine	SceCodecEngineWrapperForDriver	-
 0xEA88ABE5	SceCodecEngineWrapperForDriver_EA88ABE5	CodecEngine	SceCodecEngineWrapperForDriver	-
 0xF3F71CEF	SceCodecEngineWrapperForDriver_F3F71CEF	CodecEngine	SceCodecEngineWrapperForDriver	-
-0xF9495589	SceCodecEngineWrapperForDriver_F9495589	CodecEngine	SceCodecEngineWrapperForDriver	-	default
+0xF9495589	SceCodecEngineWrapperForDriver_F9495589	CodecEngine	SceCodecEngineWrapperForDriver	-
 0xFAF590A6	SceCodecEngineWrapperForDriver_FAF590A6	CodecEngine	SceCodecEngineWrapperForDriver	-
 0xFBD4853E	SceCodecEngineWrapperForDriver_FBD4853E	CodecEngine	SceCodecEngineWrapperForDriver	-
 0xCF398D8A	ksceCodecGetMicrophoneDetectStatus	SystemServicesVsh	SceCodecForDriver	-	default
@@ -1485,7 +1485,7 @@
 0x99F13E04	sceCompatGetTitleList	Compat	SceCompat	vh
 0x0CDE9EC5	sceCompatGetUpdateState	Compat	SceCompat	vh
 0x94AAA245	sceCompatIdStorageLookup	Compat	SceCompat	vh
-0xE97C1B5F	sceCompatInitEx	Compat	SceCompat	vh	default
+0xE97C1B5F	sceCompatInitEx	Compat	SceCompat	vh
 0xD6AA36DD	sceCompatInterrupt	Compat	SceCompat	vh
 0x7DCFBCCE	sceCompatIsPocketStationTitle	Compat	SceCompat	vh	default
 0xBD177787	sceCompatLCDCSync	Compat	SceCompat	vh
@@ -1495,7 +1495,7 @@
 0xD8B69F23	sceCompatSetRif	Compat	SceCompat	vh
 0xDD30239E	sceCompatSetSuspendSema	Compat	SceCompat	vh
 0x8A44206F	sceCompatSetUpdateState	Compat	SceCompat	vh
-0x8CA1632D	sceCompatStart	Compat	SceCompat	vh	default
+0x8CA1632D	sceCompatStart	Compat	SceCompat	vh
 0xFCE2422F	sceCompatStop	Compat	SceCompat	vh
 0x324112CA	sceCompatSuspendResume	Compat	SceCompat	vh
 0xEF929397	sceCompatUninit	Compat	SceCompat	vh
@@ -2501,7 +2501,7 @@
 0xF13C63DD	ksceGrabCompatStop	SystemServicesVsh	SceGrabForDriver	-	default
 0xB22EE8BC	ksceGrabSetClientRequestMask	SystemServicesVsh	SceGrabForDriver	-	default
 0x1F292554	ksceGrabSetGpuClockSelectors	SystemServicesVsh	SceGrabForDriver	-	default
-0xE9C25A28	ksceGrabSetMemoryBankAddress	SystemServicesVsh	SceGrabForDriver	-	default
+0xE9C25A28	ksceGrabSetMemoryBankAddress	SystemServicesVsh	SceGrabForDriver	-
 0x5F36ABC4	ksceGrabWaitForSonyRegbusFlags	SystemServicesVsh	SceGrabForDriver	-	default
 0x188BBCC8	ksceGrabWriteIndexedRegister	SystemServicesVsh	SceGrabForDriver	-	default
 0x67FFAAFD	NID_67FFAAFD	FirmwareConstants	SceGriefReportDialog	-
@@ -2849,34 +2849,34 @@
 0xFA30ACFC	SceHdmiForDriver_FA30ACFC	SystemServicesVsh	SceHdmiForDriver	-
 0xFAB3A2E9	SceHdmiForDriver_FAB3A2E9	SystemServicesVsh	SceHdmiForDriver	-	default
 0xFF5546D8	SceHdmiForDriver_FF5546D8	SystemServicesVsh	SceHdmiForDriver	-	default
-0x160B334A	sceHidConsumerControlEnumerate	SystemServicesVsh	SceHid	vh
-0x55F64676	sceHidConsumerControlRead	SystemServicesVsh	SceHid	vh
-0xC54BDDB1	sceHidConsumerControlRegisterEnumHintCallback	SystemServicesVsh	SceHid	vh
-0x0D964502	sceHidConsumerControlRegisterReadHintCallback	SystemServicesVsh	SceHid	vh
-0x5D836BC5	sceHidConsumerControlUnregisterEnumHintCallback	SystemServicesVsh	SceHid	vh
-0xB9E89914	sceHidConsumerControlUnregisterReadHintCallback	SystemServicesVsh	SceHid	vh
+0x160B334A	sceHidConsumerControlEnumerate	Hid	SceHid	vh
+0x55F64676	sceHidConsumerControlRead	Hid	SceHid	vh
+0xC54BDDB1	sceHidConsumerControlRegisterEnumHintCallback	Hid	SceHid	vh
+0x0D964502	sceHidConsumerControlRegisterReadHintCallback	Hid	SceHid	vh
+0x5D836BC5	sceHidConsumerControlUnregisterEnumHintCallback	Hid	SceHid	vh
+0xB9E89914	sceHidConsumerControlUnregisterReadHintCallback	Hid	SceHid	vh
 0x983AF9E8	sceHidControllerEnumerate	Hid	SceHid	vh
 0x792C1505	sceHidControllerRead	Hid	SceHid	vh
 0x1E9B25E0	sceHidControllerRegisterEnumHintCallback	Hid	SceHid	vh
 0xBE5992CA	sceHidControllerRegisterReadHintCallback	Hid	SceHid	vh
 0x7E52ACF1	sceHidControllerUnregisterEnumHintCallback	Hid	SceHid	vh
 0x83B7B1D5	sceHidControllerUnregisterReadHintCallback	Hid	SceHid	vh
-0x67C01C34	sceHidKeyboardClear	SystemServicesVsh	SceHid	vh
+0x67C01C34	sceHidKeyboardClear	Hid	SceHid	vh
 0x34BDFACE	sceHidKeyboardEnumerate	Hid	SceHid	vh
-0xCDA9D24C	sceHidKeyboardGetIntercept	SystemServicesVsh	SceHid	vh
+0xCDA9D24C	sceHidKeyboardGetIntercept	Hid	SceHid	vh
 0x91F5D4BE	sceHidKeyboardPeek	Hid	SceHid	vh
 0x224A8AD8	sceHidKeyboardRead	Hid	SceHid	vh
-0x743A066F	sceHidKeyboardRegisterEnumHintCallback	SystemServicesVsh	SceHid	vh
-0x1C740A7A	sceHidKeyboardRegisterReadHintCallback	SystemServicesVsh	SceHid	vh
-0x5D727742	sceHidKeyboardSetIntercept	SystemServicesVsh	SceHid	vh
-0x8068D61E	sceHidKeyboardUnregisterEnumHintCallback	SystemServicesVsh	SceHid	vh
-0xF73C5FBA	sceHidKeyboardUnregisterReadHintCallback	SystemServicesVsh	SceHid	vh
+0x743A066F	sceHidKeyboardRegisterEnumHintCallback	Hid	SceHid	vh
+0x1C740A7A	sceHidKeyboardRegisterReadHintCallback	Hid	SceHid	vh
+0x5D727742	sceHidKeyboardSetIntercept	Hid	SceHid	vh
+0x8068D61E	sceHidKeyboardUnregisterEnumHintCallback	Hid	SceHid	vh
+0xF73C5FBA	sceHidKeyboardUnregisterReadHintCallback	Hid	SceHid	vh
 0x2A0D2F54	sceHidMouseEnumerate	Hid	SceHid	vh
 0xBDECBDC0	sceHidMouseRead	Hid	SceHid	vh
-0xC9E35B47	sceHidMouseRegisterEnumHintCallback	SystemServicesVsh	SceHid	vh
-0x90C5CB0A	sceHidMouseRegisterReadHintCallback	SystemServicesVsh	SceHid	vh
-0x3E005E5B	sceHidMouseUnregisterEnumHintCallback	SystemServicesVsh	SceHid	vh
-0xAC591B15	sceHidMouseUnregisterReadHintCallback	SystemServicesVsh	SceHid	vh
+0xC9E35B47	sceHidMouseRegisterEnumHintCallback	Hid	SceHid	vh
+0x90C5CB0A	sceHidMouseRegisterReadHintCallback	Hid	SceHid	vh
+0x3E005E5B	sceHidMouseUnregisterEnumHintCallback	Hid	SceHid	vh
+0xAC591B15	sceHidMouseUnregisterReadHintCallback	Hid	SceHid	vh
 0x0B7D27CF	SceHidForDriver_0B7D27CF	Hid	SceHidForDriver	-	default
 0xEB323EC6	SceHidForDriver_EB323EC6	Hid	SceHidForDriver	-
 0xA60E34F7	ksceHidConsumerControlEnumerate	KernelTwins	SceHidForDriver	-
@@ -3199,16 +3199,16 @@
 0x3675ECB9	SceIofilemgrForDriver_3675ECB9	IoFileMgr	SceIofilemgrForDriver	-
 0x39ABDB9E	SceIofilemgrForDriver_39ABDB9E	IoFileMgr	SceIofilemgrForDriver	-
 0x3A79FAC9	SceIofilemgrForDriver_3A79FAC9	IoFileMgr	SceIofilemgrForDriver	-
-0x5B7E5AB8	SceIofilemgrForDriver_5B7E5AB8	IoFileMgr	SceIofilemgrForDriver	-	default
+0x5B7E5AB8	SceIofilemgrForDriver_5B7E5AB8	IoFileMgr	SceIofilemgrForDriver	-
 0x6BEEDDB4	SceIofilemgrForDriver_6BEEDDB4	IoFileMgr	SceIofilemgrForDriver	-
 0x8F0DE34D	SceIofilemgrForDriver_8F0DE34D	IoFileMgr	SceIofilemgrForDriver	-
 0x9FCDCE62	SceIofilemgrForDriver_9FCDCE62	IoFileMgr	SceIofilemgrForDriver	-
-0xA39A9CA7	SceIofilemgrForDriver_A39A9CA7	IoFileMgr	SceIofilemgrForDriver	-	default
+0xA39A9CA7	SceIofilemgrForDriver_A39A9CA7	IoFileMgr	SceIofilemgrForDriver	-
 0xAC0E9AAA	SceIofilemgrForDriver_AC0E9AAA	IoFileMgr	SceIofilemgrForDriver	-
 0xB499287E	SceIofilemgrForDriver_B499287E	IoFileMgr	SceIofilemgrForDriver	-
 0xC722DF35	SceIofilemgrForDriver_C722DF35	IoFileMgr	SceIofilemgrForDriver	-
 0xCCE94599	SceIofilemgrForDriver_CCE94599	IoFileMgr	SceIofilemgrForDriver	-
-0xDD46CD63	SceIofilemgrForDriver_DD46CD63	IoFileMgr	SceIofilemgrForDriver	-	default
+0xDD46CD63	SceIofilemgrForDriver_DD46CD63	IoFileMgr	SceIofilemgrForDriver	-
 0xF4F8C59A	SceIofilemgrForDriver_F4F8C59A	IoFileMgr	SceIofilemgrForDriver	-
 0x6D59658D	ksceIoCancel	KernelTwins	SceIofilemgrForDriver	-
 0x7D42B8DC	ksceIoChstat	KernelTwins	SceIofilemgrForDriver	-
@@ -3314,32 +3314,32 @@
 0xCDF3EF52	kvfsAllocateFileDummy	IoFileMgr	SceIofilemgrForDriver	-
 0xA7020B0D	kvfsBuffCacheCtl	IoFileMgr	SceIofilemgrForDriver	-
 0xD6AB5E4B	kvfsBuffCacheFree	IoFileMgr	SceIofilemgrForDriver	-
-0xBCE4865B	kvfsChstat	IoFileMgr	SceIofilemgrForDriver	-	default
-0x7517FE29	kvfsChstatByFd	IoFileMgr	SceIofilemgrForDriver	-	default
-0x1AE14011	kvfsClose	IoFileMgr	SceIofilemgrForDriver	-	default
+0xBCE4865B	kvfsChstat	IoFileMgr	SceIofilemgrForDriver	-
+0x7517FE29	kvfsChstatByFd	IoFileMgr	SceIofilemgrForDriver	-
+0x1AE14011	kvfsClose	IoFileMgr	SceIofilemgrForDriver	-
 0xC85E33A2	kvfsFreeFile	IoFileMgr	SceIofilemgrForDriver	-
 0x21D57633	kvfsFreeVnode	IoFileMgr	SceIofilemgrForDriver	-
 0xB987450D	kvfsGetMntInfo	IoFileMgr	SceIofilemgrForDriver	-
 0xC20C621C	kvfsGetMntList	IoFileMgr	SceIofilemgrForDriver	-
 0xD60B5C63	kvfsGetNewVnode	IoFileMgr	SceIofilemgrForDriver	-
 0xAA253B68	kvfsGetVnodeName	IoFileMgr	SceIofilemgrForDriver	-
-0xC1DD4317	kvfsIoctl	IoFileMgr	SceIofilemgrForDriver	-	default
+0xC1DD4317	kvfsIoctl	IoFileMgr	SceIofilemgrForDriver	-
 0xC468B5EF	kvfsIsLockedMnt	IoFileMgr	SceIofilemgrForDriver	-
 0xC3AE93A2	kvfsIsOwnerVnode	IoFileMgr	SceIofilemgrForDriver	-
 0x6B3CA9F7	kvfsLockMnt	IoFileMgr	SceIofilemgrForDriver	-
 0xAA45010B	kvfsLockVnode	IoFileMgr	SceIofilemgrForDriver	-
 0xB62DE9A6	kvfsMount	IoFileMgr	SceIofilemgrForDriver	-
-0xFEEE44A9	kvfsMountForPFS	IoFileMgr	SceIofilemgrForDriver	-	default
-0x0E518FA9	kvfsOpen	IoFileMgr	SceIofilemgrForDriver	-	default
-0x0B54F9E0	kvfsPread	IoFileMgr	SceIofilemgrForDriver	-	default
-0xE5DEA6B7	kvfsPwrite	IoFileMgr	SceIofilemgrForDriver	-	default
-0x809892C1	kvfsRead	IoFileMgr	SceIofilemgrForDriver	-	default
-0x69A7E076	kvfsRmdev	IoFileMgr	SceIofilemgrForDriver	-	default
+0xFEEE44A9	kvfsMountForPFS	IoFileMgr	SceIofilemgrForDriver	-
+0x0E518FA9	kvfsOpen	IoFileMgr	SceIofilemgrForDriver	-
+0x0B54F9E0	kvfsPread	IoFileMgr	SceIofilemgrForDriver	-
+0xE5DEA6B7	kvfsPwrite	IoFileMgr	SceIofilemgrForDriver	-
+0x809892C1	kvfsRead	IoFileMgr	SceIofilemgrForDriver	-
+0x69A7E076	kvfsRmdev	IoFileMgr	SceIofilemgrForDriver	-
 0x9C7E7B76	kvfsUmount	IoFileMgr	SceIofilemgrForDriver	-
-0xD220539D	kvfsUmountForPFS	IoFileMgr	SceIofilemgrForDriver	-	default
+0xD220539D	kvfsUmountForPFS	IoFileMgr	SceIofilemgrForDriver	-
 0xDC2D8BCE	kvfsUnlockMnt	IoFileMgr	SceIofilemgrForDriver	-
 0x6048F245	kvfsUnlockVnode	IoFileMgr	SceIofilemgrForDriver	-
-0x8598ADC3	kvfsWrite	IoFileMgr	SceIofilemgrForDriver	-	default
+0x8598ADC3	kvfsWrite	IoFileMgr	SceIofilemgrForDriver	-
 0x4E255C31	_ZN4IPMI6Client6Config24estimateClientMemorySizeEv	ShellUtil	SceIpmi	-
 0x9DA48DB6	sceJpegArmCreateSplitDecoder	Jpeg	SceJpegArm	vh
 0xA4ABFCE3	sceJpegArmDecodeMJpeg	Jpeg	SceJpegArm	vh
@@ -6310,7 +6310,7 @@
 0x40351E1A	sceMp4Reset	Mp4	SceMp4	-
 0x30E49E4D	sceMp4StartFileStreaming	Mp4	SceMp4	-
 0x6B69F900	sceMp4TimeToPTS	Mp4	SceMp4	-
-0x0F86BEEA	SceMsifForDriver_0F86BEEA	SystemServicesVsh	SceMsifForDriver	-	default
+0x0F86BEEA	SceMsifForDriver_0F86BEEA	SystemServicesVsh	SceMsifForDriver	-
 0x4EA579EF	SceMsifForDriver_4EA579EF	SystemServicesVsh	SceMsifForDriver	-
 0x6EDE7DBA	SceMsifForDriver_6EDE7DBA	SystemServicesVsh	SceMsifForDriver	-
 0x718BDFDE	SceMsifForDriver_718BDFDE	SystemServicesVsh	SceMsifForDriver	-	default
@@ -6320,8 +6320,8 @@
 0x4B751CE6	ksceMsifEnableSlowMode	SystemServicesVsh	SceMsifForDriver	-
 0xD0307849	ksceMsifGetMsInfo	SystemServicesVsh	SceMsifForDriver	-
 0x491E25B5	ksceMsifGetSlowModeState	SystemServicesVsh	SceMsifForDriver	-
-0x58654AA3	ksceMsifReadSector	SystemServicesVsh	SceMsifForDriver	-	default
-0x329035EF	ksceMsifWriteSector	SystemServicesVsh	SceMsifForDriver	-	default
+0x58654AA3	ksceMsifReadSector	SystemServicesVsh	SceMsifForDriver	-
+0x329035EF	ksceMsifWriteSector	SystemServicesVsh	SceMsifForDriver	-
 0x8A307D8B	MtpBgObserver::Initialize	MtpClient	SceMtpClient	-
 0xF13F51AF	MtpBgObserver::MtpBgObserver	MtpClient	SceMtpClient	-
 0xA513AD28	MtpBgObserver::Register	MtpClient	SceMtpClient	-
@@ -9841,10 +9841,10 @@
 0x3D8A8712	ScePervasiveForDriver_3D8A8712	PervasiveKernel	ScePervasiveForDriver	-
 0x3E79D3D3	ScePervasiveForDriver_3E79D3D3	PervasiveKernel	ScePervasiveForDriver	-
 0x3F3E1AEA	ScePervasiveForDriver_3F3E1AEA	PervasiveKernel	ScePervasiveForDriver	-
-0x41C3C299	ScePervasiveForDriver_41C3C299	PervasiveKernel	ScePervasiveForDriver	-	default
+0x41C3C299	ScePervasiveForDriver_41C3C299	PervasiveKernel	ScePervasiveForDriver	-
 0x41F9E1C3	ScePervasiveForDriver_41F9E1C3	PervasiveKernel	ScePervasiveForDriver	-
 0x4235EB7D	ScePervasiveForDriver_4235EB7D	PervasiveKernel	ScePervasiveForDriver	-
-0x443E2A3F	ScePervasiveForDriver_443E2A3F	PervasiveKernel	ScePervasiveForDriver	-	default
+0x443E2A3F	ScePervasiveForDriver_443E2A3F	PervasiveKernel	ScePervasiveForDriver	-
 0x453BD2EC	ScePervasiveForDriver_453BD2EC	PervasiveKernel	ScePervasiveForDriver	-
 0x4712740D	ScePervasiveForDriver_4712740D	PervasiveKernel	ScePervasiveForDriver	-
 0x47708C03	ScePervasiveForDriver_47708C03	PervasiveKernel	ScePervasiveForDriver	-
@@ -9930,11 +9930,11 @@
 0xEEE340ED	ScePervasiveForDriver_EEE340ED	PervasiveKernel	ScePervasiveForDriver	-
 0xF1908D3C	ScePervasiveForDriver_F1908D3C	PervasiveKernel	ScePervasiveForDriver	-
 0xF345FB53	ScePervasiveForDriver_F345FB53	PervasiveKernel	ScePervasiveForDriver	-
-0xF58EF3A5	ScePervasiveForDriver_F58EF3A5	PervasiveKernel	ScePervasiveForDriver	-	default
+0xF58EF3A5	ScePervasiveForDriver_F58EF3A5	PervasiveKernel	ScePervasiveForDriver	-
 0xF861FEE4	ScePervasiveForDriver_F861FEE4	PervasiveKernel	ScePervasiveForDriver	-
 0xF9E7B023	ScePervasiveForDriver_F9E7B023	PervasiveKernel	ScePervasiveForDriver	-
 0xFB01A2DD	ScePervasiveForDriver_FB01A2DD	PervasiveKernel	ScePervasiveForDriver	-
-0xFB0EF8C7	ScePervasiveForDriver_FB0EF8C7	PervasiveKernel	ScePervasiveForDriver	-	default
+0xFB0EF8C7	ScePervasiveForDriver_FB0EF8C7	PervasiveKernel	ScePervasiveForDriver	-
 0xFBE5AA2F	ScePervasiveForDriver_FBE5AA2F	PervasiveKernel	ScePervasiveForDriver	-
 0xFDD445C3	ScePervasiveForDriver_FDD445C3	PervasiveKernel	ScePervasiveForDriver	-
 0xFF4B3CA6	ScePervasiveForDriver_FF4B3CA6	PervasiveKernel	ScePervasiveForDriver	-
@@ -9943,7 +9943,7 @@
 0xFFB43AC2	kscePervasiveDsiResetDisable	PervasiveKernel	ScePervasiveForDriver	-
 0xE3FC1C8D	kscePervasiveDsiResetEnable	PervasiveKernel	ScePervasiveForDriver	-
 0x91C80C41	kscePervasiveDsiSetPixelClock	PervasiveKernel	ScePervasiveForDriver	-
-0x714EEFB7	kscePervasiveGetSoCRevision	PervasiveKernel	ScePervasiveForDriver	-	default
+0x714EEFB7	kscePervasiveGetSoCRevision	PervasiveKernel	ScePervasiveForDriver	-
 0xEB176898	kscePervasiveGpioClockDisable	PervasiveKernel	ScePervasiveForDriver	-
 0x2F195C97	kscePervasiveGpioClockEnable	PervasiveKernel	ScePervasiveForDriver	-
 0x78C34032	kscePervasiveGpioResetDisable	PervasiveKernel	ScePervasiveForDriver	-
@@ -10091,7 +10091,7 @@
 0xDD3D4DAC	kscePowerBatteryPermitCharging	PowerKernel	ScePowerForDriver	-
 0xE4E3C316	kscePowerBatterySetUsbStatus	PowerKernel	ScePowerForDriver	-
 0xACC857A4	kscePowerBatteryStopUsbCharging	PowerKernel	ScePowerForDriver	-
-0x3951AF53	kscePowerEncodeUBattery	PowerKernel	ScePowerForDriver	-	default
+0x3951AF53	kscePowerEncodeUBattery	PowerKernel	ScePowerForDriver	-
 0x2E9000F7	kscePowerGetArmClockFrequencyProc	PowerKernel	ScePowerForDriver	-
 0x2777A517	kscePowerGetBusClockFrequencyProc	PowerKernel	ScePowerForDriver	-
 0x668F01D4	kscePowerGetCameraBusClockFrequency	PowerKernel	ScePowerForDriver	-
@@ -10111,7 +10111,7 @@
 0x08951418	kscePowerRequestHibernate	PowerKernel	ScePowerForDriver	-
 0x02DB1035	kscePowerRequestResume	PowerKernel	ScePowerForDriver	-
 0x8921A7A0	kscePowerRequestShutdown	PowerKernel	ScePowerForDriver	-
-0x2875994B	kscePowerRequestSoftReset	PowerKernel	ScePowerForDriver	-	default
+0x2875994B	kscePowerRequestSoftReset	PowerKernel	ScePowerForDriver	-
 0x86CB5218	kscePowerSetArmClockFrequencyProc	PowerKernel	ScePowerForDriver	-
 0x0C6973B8	kscePowerSetBatteryFakeStatus	PowerKernel	ScePowerForDriver	-
 0x20A33D58	kscePowerSetBusClockFrequencyProc	PowerKernel	ScePowerForDriver	-
@@ -10995,7 +10995,7 @@
 0x5BF4F924	sceSblDmac5EncDecKeyGen	SystemServicesVsh	SceSblDmac5Mgr	vh	default
 0x09EBC6EF	sceSblDmac5HashTransform	Security	SceSblDmac5Mgr	vh
 0xCCE57D33	sceSblDmac5HmacKeyGen	SystemServicesVsh	SceSblDmac5Mgr	vh	default
-0x91C73A54	ksceSblFwLoaderLoad	SystemServicesVsh	SceSblFwLoaderForDriver	-	default
+0x91C73A54	ksceSblFwLoaderLoad	SystemServicesVsh	SceSblFwLoaderForDriver	-
 0xA6278D27	ksceSblFwLoaderLock	SystemServicesVsh	SceSblFwLoaderForDriver	-
 0xBB59FC7A	ksceSblFwLoaderUnlock	SystemServicesVsh	SceSblFwLoaderForDriver	-
 0x5E56F845	_sceSblGcAuthMgrAdhocBB160Auth1	SystemServicesVsh	SceSblGcAuthMgr	vh	default
@@ -11320,10 +11320,10 @@
 0x29A71E7F	ksceSdifMemoryCardDisableSlowMode	SystemServicesVsh	SceSdifForDriver	-
 0xF37CF8E5	ksceSdifMemoryCardEnableSlowMode	SystemServicesVsh	SceSdifForDriver	-
 0x134E06C4	ksceSdifReadCmd56	SystemServicesVsh	SceSdifForDriver	-	default
-0x6F8D529B	ksceSdifReadSectorMmc	SystemServicesVsh	SceSdifForDriver	-	default
+0x6F8D529B	ksceSdifReadSectorMmc	SystemServicesVsh	SceSdifForDriver	-
 0xB9593652	ksceSdifReadSectorSd	SystemServicesVsh	SceSdifForDriver	-	default
 0xB0996641	ksceSdifWriteCmd56	SystemServicesVsh	SceSdifForDriver	-	default
-0x175543D2	ksceSdifWriteSectorMmc	SystemServicesVsh	SceSdifForDriver	-	default
+0x175543D2	ksceSdifWriteSectorMmc	SystemServicesVsh	SceSdifForDriver	-
 0xE0781171	ksceSdifWriteSectorSd	SystemServicesVsh	SceSdifForDriver	-	default
 0x45B246B7	NID_45B246B7	FirmwareConstants	SceSensMe	-
 0x90E815D2	NID_90E815D2	FirmwareConstants	SceSensMe	-
@@ -11899,7 +11899,7 @@
 0x129EA022	SceSysconForDriver_129EA022	SysconKernel	SceSysconForDriver	-
 0x142D5E82	SceSysconForDriver_142D5E82	SysconKernel	SceSysconForDriver	-
 0x14730196	SceSysconForDriver_14730196	SysconKernel	SceSysconForDriver	-
-0x14B99945	SceSysconForDriver_14B99945	SysconKernel	SceSysconForDriver	-	default
+0x14B99945	SceSysconForDriver_14B99945	SysconKernel	SceSysconForDriver	-
 0x154676F1	SceSysconForDriver_154676F1	SysconKernel	SceSysconForDriver	-
 0x1546A141	SceSysconForDriver_1546A141	SysconKernel	SceSysconForDriver	-
 0x16A466E7	SceSysconForDriver_16A466E7	SysconKernel	SceSysconForDriver	-
@@ -11948,7 +11948,7 @@
 0x3FDD29D6	SceSysconForDriver_3FDD29D6	SysconKernel	SceSysconForDriver	-
 0x41942B50	SceSysconForDriver_41942B50	SysconKernel	SceSysconForDriver	-
 0x423D0C58	SceSysconForDriver_423D0C58	SysconKernel	SceSysconForDriver	-
-0x4278E614	SceSysconForDriver_4278E614	SysconKernel	SceSysconForDriver	-	default
+0x4278E614	SceSysconForDriver_4278E614	SysconKernel	SceSysconForDriver	-
 0x4295D497	SceSysconForDriver_4295D497	SysconKernel	SceSysconForDriver	-
 0x42E599AC	SceSysconForDriver_42E599AC	SysconKernel	SceSysconForDriver	-
 0x451C1662	SceSysconForDriver_451C1662	SysconKernel	SceSysconForDriver	-
@@ -12178,7 +12178,7 @@
 0xF245CD6F	ksceSysconSetDebugHandlers	SysconKernel	SceSysconForDriver	-
 0x3F0DB7C0	ksceSysconSetLowBatteryCallback	SysconKernel	SceSysconForDriver	-
 0x8AAB6308	ksceSysconSetMultiCnPort	SysconKernel	SceSysconForDriver	-
-0x8A95D35C	ksceSysconSetPowerMode	SysconKernel	SceSysconForDriver	-	default
+0x8A95D35C	ksceSysconSetPowerMode	SysconKernel	SceSysconForDriver	-
 0x773B8126	ksceSysconSetThermalAlertCallback	SysconKernel	SceSysconForDriver	-
 0x8D7724C0	ksceSysconShowModeClear	SysconKernel	SceSysconForDriver	-
 0x6D65B70F	ksceSysconShowModeSet	SysconKernel	SceSysconForDriver	-
@@ -12216,7 +12216,7 @@
 0x64DBE472	SceSysmemForDriver_64DBE472	SysmemKernel	SceSysmemForDriver	-
 0x6C76AD89	SceSysmemForDriver_6C76AD89	SysmemKernel	SceSysmemForDriver	-
 0x856FA2E3	SceSysmemForDriver_856FA2E3	SysmemKernel	SceSysmemForDriver	-
-0x89475192	SceSysmemForDriver_89475192	SysmemKernel	SceSysmemForDriver	-	default
+0x89475192	SceSysmemForDriver_89475192	SysmemKernel	SceSysmemForDriver	-
 0x8C43B052	SceSysmemForDriver_8C43B052	SysmemKernel	SceSysmemForDriver	-
 0x987EE587	SceSysmemForDriver_987EE587	SysmemKernel	SceSysmemForDriver	-
 0xA7C0D1FC	SceSysmemForDriver_A7C0D1FC	SysmemKernel	SceSysmemForDriver	-
@@ -12331,7 +12331,7 @@
 0x05822B82	SceSysmemForKernel_05822B82	SysmemKernel	SceSysmemForKernel	-
 0x067F2550	SceSysmemForKernel_067F2550	SysmemKernel	SceSysmemForKernel	-
 0x08C05493	SceSysmemForKernel_08C05493	SysmemKernel	SceSysmemForKernel	-
-0x0B1B4ACA	SceSysmemForKernel_0B1B4ACA	SysmemKernel	SceSysmemForKernel	-	default
+0x0B1B4ACA	SceSysmemForKernel_0B1B4ACA	SysmemKernel	SceSysmemForKernel	-
 0x0B36F7F9	SceSysmemForKernel_0B36F7F9	SysmemKernel	SceSysmemForKernel	-
 0x0B5A3E93	SceSysmemForKernel_0B5A3E93	SysmemKernel	SceSysmemForKernel	-
 0x100B4029	SceSysmemForKernel_100B4029	SysmemKernel	SceSysmemForKernel	-
@@ -12370,11 +12370,11 @@
 0x4345C61F	SceSysmemForKernel_4345C61F	SysmemKernel	SceSysmemForKernel	-
 0x441E6BE9	SceSysmemForKernel_441E6BE9	SysmemKernel	SceSysmemForKernel	-
 0x455B0A4C	SceSysmemForKernel_455B0A4C	SysmemKernel	SceSysmemForKernel	-
-0x456ECB54	SceSysmemForKernel_456ECB54	SysmemKernel	SceSysmemForKernel	-	default
+0x456ECB54	SceSysmemForKernel_456ECB54	SysmemKernel	SceSysmemForKernel	-
 0x46DF8C8A	SceSysmemForKernel_46DF8C8A	SysmemKernel	SceSysmemForKernel	-
 0x47C55DCC	SceSysmemForKernel_47C55DCC	SysmemKernel	SceSysmemForKernel	-
 0x48D2E408	SceSysmemForKernel_48D2E408	SysmemKernel	SceSysmemForKernel	-
-0x4E6D8BC3	SceSysmemForKernel_4E6D8BC3	SysmemKernel	SceSysmemForKernel	-	default
+0x4E6D8BC3	SceSysmemForKernel_4E6D8BC3	SysmemKernel	SceSysmemForKernel	-
 0x4E74DA48	SceSysmemForKernel_4E74DA48	SysmemKernel	SceSysmemForKernel	-
 0x4E923101	SceSysmemForKernel_4E923101	SysmemKernel	SceSysmemForKernel	-
 0x4EEF69C7	SceSysmemForKernel_4EEF69C7	SysmemKernel	SceSysmemForKernel	-
@@ -12410,7 +12410,7 @@
 0x890D9160	SceSysmemForKernel_890D9160	SysmemKernel	SceSysmemForKernel	-
 0x89BEF058	SceSysmemForKernel_89BEF058	SysmemKernel	SceSysmemForKernel	-
 0x8F0B5536	SceSysmemForKernel_8F0B5536	SysmemKernel	SceSysmemForKernel	-
-0x8FD11E02	SceSysmemForKernel_8FD11E02	SysmemKernel	SceSysmemForKernel	-	default
+0x8FD11E02	SceSysmemForKernel_8FD11E02	SysmemKernel	SceSysmemForKernel	-
 0x93344755	SceSysmemForKernel_93344755	SysmemKernel	SceSysmemForKernel	-
 0x93D0A183	SceSysmemForKernel_93D0A183	SysmemKernel	SceSysmemForKernel	-
 0x96BD47D1	SceSysmemForKernel_96BD47D1	SysmemKernel	SceSysmemForKernel	-
@@ -12521,7 +12521,7 @@
 0x26AA237C	SceSysrootForDriver_26AA237C	SysmemKernel	SceSysrootForDriver	-
 0x273EAE53	SceSysrootForDriver_273EAE53	SysmemKernel	SceSysrootForDriver	-
 0x2816A813	SceSysrootForDriver_2816A813	SysmemKernel	SceSysrootForDriver	-
-0x2A5DBD38	SceSysrootForDriver_2A5DBD38	SysmemKernel	SceSysrootForDriver	-	default
+0x2A5DBD38	SceSysrootForDriver_2A5DBD38	SysmemKernel	SceSysrootForDriver	-
 0x2BE874EF	SceSysrootForDriver_2BE874EF	SysmemKernel	SceSysrootForDriver	-
 0x2C9E7797	SceSysrootForDriver_2C9E7797	SysmemKernel	SceSysrootForDriver	-
 0x34281746	SceSysrootForDriver_34281746	SysmemKernel	SceSysrootForDriver	-
@@ -12532,7 +12532,7 @@
 0x3B19B06B	SceSysrootForDriver_3B19B06B	SysmemKernel	SceSysrootForDriver	-
 0x400B9793	SceSysrootForDriver_400B9793	SysmemKernel	SceSysrootForDriver	-
 0x421EFC96	SceSysrootForDriver_421EFC96	SysmemKernel	SceSysrootForDriver	-
-0x44EA3197	SceSysrootForDriver_44EA3197	SysmemKernel	SceSysrootForDriver	-	default
+0x44EA3197	SceSysrootForDriver_44EA3197	SysmemKernel	SceSysrootForDriver	-
 0x47F19DD3	SceSysrootForDriver_47F19DD3	SysmemKernel	SceSysrootForDriver	-
 0x483EF108	SceSysrootForDriver_483EF108	SysmemKernel	SceSysrootForDriver	-
 0x49843C16	SceSysrootForDriver_49843C16	SysmemKernel	SceSysrootForDriver	-
@@ -12552,7 +12552,7 @@
 0x631141E2	SceSysrootForDriver_631141E2	SysmemKernel	SceSysrootForDriver	-
 0x65F3D598	SceSysrootForDriver_65F3D598	SysmemKernel	SceSysrootForDriver	-
 0x6655F48C	SceSysrootForDriver_6655F48C	SysmemKernel	SceSysrootForDriver	-
-0x6E0BC27C	SceSysrootForDriver_6E0BC27C	SysmemKernel	SceSysrootForDriver	-	default
+0x6E0BC27C	SceSysrootForDriver_6E0BC27C	SysmemKernel	SceSysrootForDriver	-
 0x709799BB	SceSysrootForDriver_709799BB	SysmemKernel	SceSysrootForDriver	-
 0x70A60BBA	SceSysrootForDriver_70A60BBA	SysmemKernel	SceSysrootForDriver	-
 0x70AD47A9	SceSysrootForDriver_70AD47A9	SysmemKernel	SceSysrootForDriver	-
@@ -12564,9 +12564,9 @@
 0x7C0BE393	SceSysrootForDriver_7C0BE393	SysmemKernel	SceSysrootForDriver	-
 0x7C2C10E2	SceSysrootForDriver_7C2C10E2	SysmemKernel	SceSysrootForDriver	-
 0x80FBC69D	SceSysrootForDriver_80FBC69D	SysmemKernel	SceSysrootForDriver	-
-0x8A760856	SceSysrootForDriver_8A760856	SysmemKernel	SceSysrootForDriver	-	default
-0x8B8F1D01	SceSysrootForDriver_8B8F1D01	SysmemKernel	SceSysrootForDriver	-	default
-0x8CD02748	SceSysrootForDriver_8CD02748	SysmemKernel	SceSysrootForDriver	-	default
+0x8A760856	SceSysrootForDriver_8A760856	SysmemKernel	SceSysrootForDriver	-
+0x8B8F1D01	SceSysrootForDriver_8B8F1D01	SysmemKernel	SceSysrootForDriver	-
+0x8CD02748	SceSysrootForDriver_8CD02748	SysmemKernel	SceSysrootForDriver	-
 0x9421B223	SceSysrootForDriver_9421B223	SysmemKernel	SceSysrootForDriver	-
 0x951C7943	SceSysrootForDriver_951C7943	SysmemKernel	SceSysrootForDriver	-
 0x97E2FB77	SceSysrootForDriver_97E2FB77	SysmemKernel	SceSysrootForDriver	-
@@ -12592,7 +12592,7 @@
 0xD2423D6B	SceSysrootForDriver_D2423D6B	SysmemKernel	SceSysrootForDriver	-
 0xD56A2F3E	SceSysrootForDriver_D56A2F3E	SysmemKernel	SceSysrootForDriver	-
 0xD75D4F37	SceSysrootForDriver_D75D4F37	SysmemKernel	SceSysrootForDriver	-
-0xD86BD6DC	SceSysrootForDriver_D86BD6DC	SysmemKernel	SceSysrootForDriver	-	default
+0xD86BD6DC	SceSysrootForDriver_D86BD6DC	SysmemKernel	SceSysrootForDriver	-
 0xDABD4A47	SceSysrootForDriver_DABD4A47	SysmemKernel	SceSysrootForDriver	-
 0xDC651D22	SceSysrootForDriver_DC651D22	SysmemKernel	SceSysrootForDriver	-
 0xE06C14FD	SceSysrootForDriver_E06C14FD	SysmemKernel	SceSysrootForDriver	-
@@ -13430,25 +13430,25 @@
 0x50F2F2AA	_sceUlobjMgrRegisterLibultProtocolRevision	DebugPerf	SceUlobjMgr	vh
 0x08769991	_sceUlobjMgrStartSupportingUserlevelObject	DebugPerf	SceUlobjMgr	vh
 0xEF09284B	_sceUlobjMgrStopSupportingUserlevelObject	DebugPerf	SceUlobjMgr	vh
-0x0C29AFEC	SceUlobjMgrForDriver_0C29AFEC	DebugPerf	SceUlobjMgrForDriver	-	default
+0x0C29AFEC	SceUlobjMgrForDriver_0C29AFEC	DebugPerf	SceUlobjMgrForDriver	-
 0x332F2E58	SceUlobjMgrForDriver_332F2E58	DebugPerf	SceUlobjMgrForDriver	-
-0x362C9488	SceUlobjMgrForDriver_362C9488	DebugPerf	SceUlobjMgrForDriver	-	default
-0x3685D4FB	SceUlobjMgrForDriver_3685D4FB	DebugPerf	SceUlobjMgrForDriver	-	default
-0x3D6E2EF3	SceUlobjMgrForDriver_3D6E2EF3	DebugPerf	SceUlobjMgrForDriver	-	default
-0x525A9BDB	SceUlobjMgrForDriver_525A9BDB	DebugPerf	SceUlobjMgrForDriver	-	default
-0x5D7A7925	SceUlobjMgrForDriver_5D7A7925	DebugPerf	SceUlobjMgrForDriver	-	default
-0x6BCB4568	SceUlobjMgrForDriver_6BCB4568	DebugPerf	SceUlobjMgrForDriver	-	default
-0x6D2C8928	SceUlobjMgrForDriver_6D2C8928	DebugPerf	SceUlobjMgrForDriver	-	default
+0x362C9488	SceUlobjMgrForDriver_362C9488	DebugPerf	SceUlobjMgrForDriver	-
+0x3685D4FB	SceUlobjMgrForDriver_3685D4FB	DebugPerf	SceUlobjMgrForDriver	-
+0x3D6E2EF3	SceUlobjMgrForDriver_3D6E2EF3	DebugPerf	SceUlobjMgrForDriver	-
+0x525A9BDB	SceUlobjMgrForDriver_525A9BDB	DebugPerf	SceUlobjMgrForDriver	-
+0x5D7A7925	SceUlobjMgrForDriver_5D7A7925	DebugPerf	SceUlobjMgrForDriver	-
+0x6BCB4568	SceUlobjMgrForDriver_6BCB4568	DebugPerf	SceUlobjMgrForDriver	-
+0x6D2C8928	SceUlobjMgrForDriver_6D2C8928	DebugPerf	SceUlobjMgrForDriver	-
 0x6F868221	SceUlobjMgrForDriver_6F868221	DebugPerf	SceUlobjMgrForDriver	-
-0x74B9199C	SceUlobjMgrForDriver_74B9199C	DebugPerf	SceUlobjMgrForDriver	-	default
-0x8E200387	SceUlobjMgrForDriver_8E200387	DebugPerf	SceUlobjMgrForDriver	-	default
+0x74B9199C	SceUlobjMgrForDriver_74B9199C	DebugPerf	SceUlobjMgrForDriver	-
+0x8E200387	SceUlobjMgrForDriver_8E200387	DebugPerf	SceUlobjMgrForDriver	-
 0xA48A5B3C	SceUlobjMgrForDriver_A48A5B3C	DebugPerf	SceUlobjMgrForDriver	-
 0xA90A564C	SceUlobjMgrForDriver_A90A564C	DebugPerf	SceUlobjMgrForDriver	-
-0xADAAA961	SceUlobjMgrForDriver_ADAAA961	DebugPerf	SceUlobjMgrForDriver	-	default
-0xB978DB70	SceUlobjMgrForDriver_B978DB70	DebugPerf	SceUlobjMgrForDriver	-	default
+0xADAAA961	SceUlobjMgrForDriver_ADAAA961	DebugPerf	SceUlobjMgrForDriver	-
+0xB978DB70	SceUlobjMgrForDriver_B978DB70	DebugPerf	SceUlobjMgrForDriver	-
 0xBB11EB2F	SceUlobjMgrForDriver_BB11EB2F	DebugPerf	SceUlobjMgrForDriver	-
-0xCDAD91AD	SceUlobjMgrForDriver_CDAD91AD	DebugPerf	SceUlobjMgrForDriver	-	default
-0xFFC8C811	SceUlobjMgrForDriver_FFC8C811	DebugPerf	SceUlobjMgrForDriver	-	default
+0xCDAD91AD	SceUlobjMgrForDriver_CDAD91AD	DebugPerf	SceUlobjMgrForDriver	-
+0xFFC8C811	SceUlobjMgrForDriver_FFC8C811	DebugPerf	SceUlobjMgrForDriver	-
 0xD76A156C	_sceUltConditionVariableCreate	Ult	SceUlt	vh
 0x0603FCC1	_sceUltConditionVariableOptParamInitialize	Ult	SceUlt	vh
 0x5AFEC7A1	_sceUltMutexCreate	Ult	SceUlt	vh
@@ -13906,7 +13906,7 @@
 0x9DFA6D33	_vshSblSsGetNvsData	VshBridge	SceVshBridge	vh
 0xC176D19F	_vshSblSsSetNvsData	VshBridge	SceVshBridge	vh
 0x07B43EFB	_vshSysconCtrlManualChargeMode	VshBridge	SceVshBridge	vh	default
-0x21000193	_vshSysconGetHardwareInfo	VshBridge	SceVshBridge	vh	default
+0x21000193	_vshSysconGetHardwareInfo	VshBridge	SceVshBridge	vh
 0xD7A3D69C	_vshSysconGetHardwareInfo2	VshBridge	SceVshBridge	vh	default
 0x3CCFAEF4	_vshSysconGetManualChargeMode	VshBridge	SceVshBridge	vh	default
 0x484DE68A	_vshSysconGetManufacturesStatus	VshBridge	SceVshBridge	vh	default
@@ -14249,9 +14249,9 @@
 0x00561385	SceZlibForDriver_00561385	SystemServicesVsh	SceZlibForDriver	-
 0x05F712FE	SceZlibForDriver_05F712FE	SystemServicesVsh	SceZlibForDriver	-
 0x0BDDF66A	SceZlibForDriver_0BDDF66A	SystemServicesVsh	SceZlibForDriver	-
-0x0FA805A3	SceZlibForDriver_0FA805A3	SystemServicesVsh	SceZlibForDriver	-	default
+0x0FA805A3	SceZlibForDriver_0FA805A3	SystemServicesVsh	SceZlibForDriver	-
 0x134E91EA	SceZlibForDriver_134E91EA	SystemServicesVsh	SceZlibForDriver	-
-0x1C344E27	SceZlibForDriver_1C344E27	SystemServicesVsh	SceZlibForDriver	-	default
+0x1C344E27	SceZlibForDriver_1C344E27	SystemServicesVsh	SceZlibForDriver	-
 0x1E135CC1	SceZlibForDriver_1E135CC1	SystemServicesVsh	SceZlibForDriver	-
 0x20A122F8	SceZlibForDriver_20A122F8	SystemServicesVsh	SceZlibForDriver	-
 0x211D25F5	SceZlibForDriver_211D25F5	SystemServicesVsh	SceZlibForDriver	-
@@ -14544,6 +14544,18 @@
 0xF28E9A36	module_get_export_func	PluginFramework	taihenModuleUtils	-
 0xF2AA3654	module_get_import_func	PluginFramework	taihenModuleUtils	-
 0x85FDDCB0	module_get_offset	PluginFramework	taihenModuleUtils	-
+0xD6D086E4	taiLoadKernelModule	PluginFramework	taihenUnsafe	-
+0x9890A8D3	taiLoadStartKernelModuleForUser	PluginFramework	taihenUnsafe	-
+0xE853ABCB	taiLoadStartModuleForPidForUser	PluginFramework	taihenUnsafe	-
+0x89BB6025	taiMemcpyKernelToUser	PluginFramework	taihenUnsafe	-
+0xF6B202EE	taiMemcpyUserToKernel	PluginFramework	taihenUnsafe	-
+0xA9EB128E	taiStartKernelModuleForUser	PluginFramework	taihenUnsafe	-
+0x1CB59A88	taiStopKernelModuleForUser	PluginFramework	taihenUnsafe	-
+0x2C9D2A25	taiStopModuleForPidForUser	PluginFramework	taihenUnsafe	-
+0x4C1DF0F8	taiStopUnloadKernelModuleForUser	PluginFramework	taihenUnsafe	-
+0x612A461A	taiStopUnloadModuleForPidForUser	PluginFramework	taihenUnsafe	-
+0x4C099402	taiUnloadKernelModule	PluginFramework	taihenUnsafe	-
+0xF4CA2439	taiUnloadModuleForPid	PluginFramework	taihenUnsafe	-
 0x94E1305D	Mp4_94E1305D	Mp4	-	-
 0xA870587F	Mp4_A870587F	Mp4	-	-
 0xC05DFF01	Mp4_C05DFF01	Mp4	-	-

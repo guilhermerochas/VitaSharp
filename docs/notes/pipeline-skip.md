@@ -118,7 +118,7 @@ missing or persistent-wrong content.
    `--shaderc-opt=zero` is already the default.
 
 ## Reproducing
-`VitaSharp.Desktop test tests/scenarios/<name>.txt --shader-cache=<fresh dir> [--data=<scratch root>]`, with
+`VitaSharp.Desktop test <scenario file> --shader-cache=<fresh dir> [--data=<scratch root>]`, with
 `__GL_SHADER_DISK_CACHE_PATH=<fresh dir>`. Read the `[shadercache] session` and `PERF stalls` lines in the
 scenario's log.txt.
 

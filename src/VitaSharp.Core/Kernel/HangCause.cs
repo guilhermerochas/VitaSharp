@@ -37,13 +37,34 @@ public static unsafe class HangCause
             AddProcess(lines, process.Kernel.Threads.ToArray(), process.Describe() + (process.Suspended ? " (suspended)" : ""));
         }
 
-        if (emu.Gpu.Executing != null || emu.Gpu.Pending > 0)
+        if (GpuLine(emu.Gpu, System.Diagnostics.Stopwatch.GetTimestamp()) is { } gpu)
         {
-            string executing = emu.Gpu.Executing?.GetType().Name ?? "nothing";
-            lines.Add($"  host: the GPU worker is executing {executing}, {emu.Gpu.Pending} commands pending (submitted {emu.Gpu.Submitted}, completed {emu.Gpu.Completed})");
+            lines.Add("  " + gpu);
         }
 
         return lines;
+    }
+
+    /// <summary>"host: the GPU worker is executing X waiting N ms for sync object 0x.. to leave the display (...), M
+    /// commands pending (...); K threads wait for the GPU's progress (up to command S)", or null when the GPU is idle
+    /// with nothing waited.</summary>
+    public static string? GpuLine(VitaSharp.Core.Gpu.GpuQueue gpu, long nowTimestamp)
+    {
+        string waiting = gpu.DescribeWorkerWait(nowTimestamp);
+        int progressWaiters = gpu.ProgressWaiters;
+        if (gpu.Executing == null && gpu.Pending <= 0 && waiting.Length == 0 && progressWaiters == 0)
+        {
+            return null;
+        }
+
+        string executing = gpu.Executing?.GetType().Name ?? "nothing";
+        string line = $"host: the GPU worker is executing {executing}{waiting}, {gpu.Pending} commands pending (submitted {gpu.Submitted}, completed {gpu.Completed})";
+        if (progressWaiters > 0)
+        {
+            line += $"; {progressWaiters} threads wait for the GPU's progress (up to command {gpu.MaxWaited})";
+        }
+
+        return line;
     }
 
     private static void AddProcess(List<string> lines, GuestThread[] threads, string? process)
@@ -63,7 +84,15 @@ public static unsafe class HangCause
     }
 
     /// <summary>The verdict for one process's threads: the first line, then its details.</summary>
-    public static List<string> Analyze(IReadOnlyList<GuestThread> threads)
+    public static List<string> Analyze(IReadOnlyList<GuestThread> threads) => Analyze(threads, Environment.TickCount64);
+
+    /// <summary>A thread that runs guest code this long (host ms) without an HLE call is named as a loop with no kernel
+    /// call: a game thread calls the kernel many times a second, a spin on a variable no other thread writes does not.</summary>
+    public const long LoopWithoutCallMs = 1000;
+
+    /// <summary><see cref="Analyze(IReadOnlyList{GuestThread})"/> at host time <paramref name="nowMs"/>
+    /// (Environment.TickCount64: the open gap since each running thread's last HLE call).</summary>
+    public static List<string> Analyze(IReadOnlyList<GuestThread> threads, long nowMs)
     {
         var live = new List<GuestThread>();
         foreach (GuestThread thread in threads)
@@ -112,7 +141,33 @@ public static unsafe class HangCause
 
         if (running.Count > 0)
         {
-            var sb = new StringBuilder($"no guest wait holds it: {running.Count} of {live.Count} threads run: ");
+            int looping = 0;
+            int busy = 0;
+            foreach (GuestThread thread in running)
+            {
+                if (LoopGap(thread, nowMs) != null)
+                {
+                    looping++;
+                }
+                else if (IsBusyLoop(thread))
+                {
+                    busy++;
+                }
+            }
+
+            string head = $"no guest wait holds it: {running.Count} of {live.Count} threads run";
+            if (looping > 0)
+            {
+                head += $", {looping} in a loop of guest code with no kernel call for over {LoopWithoutCallMs} ms";
+            }
+
+            if (busy > 0)
+            {
+                head += $", {busy} in a busy loop (over {BusyLoopCalls} HLE calls with no wait: polling a word another thread should write)";
+            }
+
+            head += ": ";
+            var sb = new StringBuilder(head);
             for (int i = 0; i < running.Count; i++)
             {
                 if (i > 0)
@@ -120,10 +175,12 @@ public static unsafe class HangCause
                     sb.Append(", ");
                 }
 
-                sb.Append(Running(running[i]));
+                sb.Append(Running(running[i], nowMs));
             }
 
-            return [sb.ToString()];
+            var details = new List<string> { sb.ToString() };
+            details.AddRange(NeverSignalled(live, threads));
+            return details;
         }
 
         string verdict;
@@ -143,7 +200,7 @@ public static unsafe class HangCause
         if (firstTimed?.CurrentWaitSync is { } timedSync && LastOp(timedSync) is { Length: > 0 } timedLastOp)
         {
             // the timed wait's object: what last happened there says whether the loop can ever be satisfied
-            verdict += $"; {WaitGraph.Hop(timedSync, threads).What}{timedLastOp}";
+            verdict += $"; {WaitGraph.Hop(timedSync, threads, firstTimed).What}{timedLastOp}";
         }
 
         var result = new List<string> { verdict };
@@ -193,7 +250,7 @@ public static unsafe class HangCause
             return ("", null, false);
         }
 
-        (string what, GuestThread? holder) = WaitGraph.Hop(sync, threads);
+        (string what, GuestThread? holder) = WaitGraph.Hop(sync, threads, thread);
         if (holder != null || !softEdges)
         {
             return (what, holder, true);
@@ -287,7 +344,8 @@ public static unsafe class HangCause
         var lines = new List<string>();
         foreach (object sync in order)
         {
-            (string what, GuestThread? holder) = WaitGraph.Hop(sync, threads);
+            List<GuestThread> syncWaiters = waiters[sync];
+            (string what, GuestThread? holder) = WaitGraph.Hop(sync, threads, syncWaiters.Count == 1 ? syncWaiters[0] : null);
             var sb = new StringBuilder(what);
             if (holder != null)
             {
@@ -320,13 +378,116 @@ public static unsafe class HangCause
         return lines;
     }
 
-    /// <summary>"'name' 0x.. (Running in sceX)", "(Ready in guest code pc=0x...)", "(... blocked in the host)".</summary>
-    private static string Running(GuestThread thread)
+    /// <summary>HLE calls with no wait and no core release after which a running thread is named a busy loop: a game
+    /// thread waits (vblank, a flag, I/O) many times a second, a thread polling a word under a lock (lock, read,
+    /// unlock, again: Metal Gear Solid 2's main inside a movie read callback) makes millions of calls and never
+    /// waits.</summary>
+    public const long BusyLoopCalls = 1_000_000;
+
+    internal static bool IsBusyLoop(GuestThread thread) => !thread.BlockedInHost && thread.CallsSinceLastBlock > BusyLoopCalls;
+
+    /// <summary>", busy loop: N HLE calls with no wait, pc=0x.., calling sceA(0x..) lr=0x.. and sceB(0x..) lr=0x..,
+    /// word at 0x..: 0x..": the loop's pc, its two calls and the first word of the object the last call took.</summary>
+    private static string BusyLoop(GuestThread thread)
+    {
+        string text = string.Create(CultureInfo.InvariantCulture, $", busy loop: {thread.CallsSinceLastBlock} HLE calls with no wait, pc=0x{thread.Core.State->R[15]:X8}");
+        string calls = thread.DescribeLoopCalls();
+        if (calls.Length > 0)
+        {
+            text += ", calling " + calls;
+        }
+
+        uint arg0 = thread.LoopLastArg0;
+        if (arg0 != 0 && Memory.GuestMemory.IsPageMapped(arg0))
+        {
+            text += $", word at 0x{arg0:X8}: 0x{Memory.GuestMemory.R32(arg0):X8}";
+        }
+
+        return text + LoopReadText(thread);
+    }
+
+    /// <summary>", reads most: 0x..=0x.. xN, ...": the words the busy loop read most in its sample
+    /// (<see cref="Cpu.LoopReads"/>) with their values now; empty before a sample ended.</summary>
+    internal static string LoopReadText(GuestThread thread)
+    {
+        if (thread.LoopReadSample is not { Length: > 0 } words)
+        {
+            return "";
+        }
+
+        Func<uint, uint?> read = address => Memory.GuestMemory.IsPageMapped(address) ? Memory.GuestMemory.R32(address) : null;
+        string text = ", reads most: " + Cpu.LoopReads.Describe(words, read) + Cpu.LoopReads.DescribeAround(words, read);
+        if (thread.LoopOwnReadPercent >= 0)
+        {
+            text += string.Create(CultureInfo.InvariantCulture, $"; {thread.LoopOwnReadPercent}% of its reads in its own stack");
+        }
+
+        if (thread.LoopReadOutside is { Length: > 0 } outside)
+        {
+            // a frame pacing spin on the stack hides what the code around it polls: the words outside the stack
+            text += "; outside its stack: " + Cpu.LoopReads.Describe(outside, read) + Cpu.LoopReads.DescribeAround(outside, read);
+        }
+
+        return text;
+    }
+
+    /// <summary>The gap since the thread's last HLE call when it runs guest code (not inside a call, not blocked in the
+    /// host) for more than <see cref="LoopWithoutCallMs"/>; otherwise null.</summary>
+    private static GuestThread.HleGap? LoopGap(GuestThread thread, long nowMs)
+    {
+        if (thread.BlockedInHost || thread.OpenHleGap(nowMs) is not { } gap || gap.Milliseconds <= LoopWithoutCallMs)
+        {
+            return null;
+        }
+
+        return gap;
+    }
+
+    /// <summary>The threads that wait with no timeout for an object without an owner that no thread ever signalled,
+    /// while others run: "'loader' 0x.. waits with no timeout for eventflag f ..., never signalled by a thread [last op:
+    /// ...]" (a wait nothing in the process is going to end).</summary>
+    private static List<string> NeverSignalled(List<GuestThread> live, IReadOnlyList<GuestThread> threads)
+    {
+        var lines = new List<string>();
+        foreach (GuestThread thread in live)
+        {
+            if (!WaitsForever(thread) || thread.CurrentWaitSync is not KernelObject kernelObject || kernelObject.Signaller != null)
+            {
+                continue;
+            }
+
+            (string what, GuestThread? holder) = WaitGraph.Hop(kernelObject, threads);
+            if (holder == null)
+            {
+                lines.Add($"{WaitGraph.Named(thread)} waits with no timeout for {what}{LastOp(kernelObject)}");
+            }
+        }
+
+        return lines;
+    }
+
+    /// <summary>"'name' 0x.. (Running in sceX)", "(Ready in guest code pc=0x...)", "(... blocked in the host)", "(Running
+    /// in guest code pc=0x..., no HLE call for 5000 ms (...))".</summary>
+    private static string Running(GuestThread thread, long nowMs)
     {
         string where = thread.ShortState();
         if (!where.Contains(" in ", StringComparison.Ordinal))
         {
             where += string.Create(CultureInfo.InvariantCulture, $" in guest code pc=0x{thread.Core.State->R[15]:X8}");
+            if (LoopGap(thread, nowMs) is { } gap)
+            {
+                where += $", no HLE call for {gap}";
+            }
+        }
+
+        if (IsBusyLoop(thread))
+        {
+            where += BusyLoop(thread);
+        }
+        else if (thread.LoopReadSample != null)
+        {
+            // a hot loop that waits every frame (FramesWithoutProgress): what it polls
+            where += ", hot loop calling " + thread.DescribeLoopCalls() + LoopReadText(thread);
         }
 
         if (thread.BlockedInHost)

@@ -10,8 +10,8 @@ using static VitaSharp.Tests.HleHarness;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// scePsmDrmGetRifInfo as SceNpDrm 3.74 answers it: the syscall passes its five arguments (license, content ID,
-/// account, start time, expiration time) to kscePsmDrmGetRifInfo, which checks the license as for its installation
+/// scePsmDrmGetRifInfo as SceNpDrm 3.74 answers it: the syscall (license, content ID, account, and a block with the
+/// start and expiration time pointers) calls kscePsmDrmGetRifInfo with the five, which checks the license as for its installation
 /// (signature, header, activation) and answers with that check. A license whose signature does not verify (0x808F0104,
 /// the form of the license plugins' licenses) gets nothing written; on any other answer a license with the "PSM-RIF"
 /// magic has its fields written, the times (ms since 1970, big-endian) as SceRtcTicks (v * 1000 + 0xDCBFFEFF2BC000,
@@ -33,7 +33,7 @@ public sealed class PsmRifInfoTests : IDisposable
     private static readonly RSA s_key = RSA.Create(2048);
 
     private readonly HleHarness _harness;
-    private readonly uint _license, _content, _account, _start, _end;
+    private readonly uint _license, _content, _account, _start, _end, _times;
 
     public PsmRifInfoTests(GuestMemoryFixture fixture)
     {
@@ -51,6 +51,9 @@ public sealed class PsmRifInfoTests : IDisposable
         _account = _harness.Alloc(8);
         _start = _harness.Alloc(8);
         _end = _harness.Alloc(8);
+        _times = _harness.Alloc(0x10);
+        GuestMemory.W32(_times, _start);
+        GuestMemory.W32(_times + 4, _end);
     }
 
     public void Dispose()
@@ -80,7 +83,7 @@ public sealed class PsmRifInfoTests : IDisposable
         return license;
     }
 
-    /// <summary>The user call with <paramref name="license"/> and all five outputs set to <see cref="Untouched"/>.</summary>
+    /// <summary>The kernel function with <paramref name="license"/> and all four outputs set to <see cref="Untouched"/>.</summary>
     private int GetRifInfo(byte[] license)
     {
         license.CopyTo(GuestMemory.Span(_license, PsmLicense.Size));
@@ -88,7 +91,33 @@ public sealed class PsmRifInfoTests : IDisposable
         GuestMemory.Fill(_account, Untouched, 8);
         GuestMemory.Fill(_start, Untouched, 8);
         GuestMemory.Fill(_end, Untouched, 8);
-        return Call(Services, "PsmDrmGetRifInfo", _license, _content, _account, _start, _end);
+        return Call(Services, "kscePsmDrmGetRifInfo", _license, _content, _account, _start, _end);
+    }
+
+    /// <summary>The user call (four arguments, the times through their block): the outputs get the syscall's zeroed
+    /// kernel copies whatever the kernel function writes, so a refused signature leaves zeros.</summary>
+    private int UserGetRifInfo(byte[] license)
+    {
+        license.CopyTo(GuestMemory.Span(_license, PsmLicense.Size));
+        GuestMemory.Fill(_content, Untouched, 0x30);
+        GuestMemory.Fill(_account, Untouched, 8);
+        GuestMemory.Fill(_start, Untouched, 8);
+        GuestMemory.Fill(_end, Untouched, 8);
+        return Call(Services, "PsmDrmGetRifInfo", _license, _content, _account, _times);
+    }
+
+    [Fact]
+    public void The_user_call_reads_its_times_through_the_block_and_copies_out_zeroed_outputs()
+    {
+        Assert.Equal(0, UserGetRifInfo(License(0)));
+        AssertFields(0, 1000 * 1000 + TickEpoch1970, 2000 * 1000 + TickEpoch1970);
+        Assert.Equal(_start, GuestMemory.R32(_times));
+        Assert.Equal(_end, GuestMemory.R32(_times + 4));
+        Assert.Equal(Signature, UserGetRifInfo(License(0, sign: false)));
+        Assert.Equal(new byte[0x30], GuestMemory.ReadSpan(_content, 0x30).ToArray());
+        Assert.Equal(0UL, GuestMemory.Read<ulong>(_account));
+        Assert.Equal(0UL, GuestMemory.Read<ulong>(_start));
+        Assert.Equal(0UL, GuestMemory.Read<ulong>(_end));
     }
 
     private void AssertNothingWritten()
@@ -180,8 +209,10 @@ public sealed class PsmRifInfoTests : IDisposable
     public void Null_outputs_are_skipped_and_a_null_license_refused()
     {
         License(0).CopyTo(GuestMemory.Span(_license, PsmLicense.Size));
-        Assert.Equal(0, Call(Services, "PsmDrmGetRifInfo", _license, 0u, 0u, 0u, 0u));
-        Assert.Equal(Invalid, Call(Services, "PsmDrmGetRifInfo", 0u, _content, _account, _start, _end));
+        uint noTimes = _harness.Alloc(0x10);
+        GuestMemory.Fill(noTimes, 0, 0x10);
+        Assert.Equal(0, Call(Services, "PsmDrmGetRifInfo", _license, 0u, 0u, noTimes));
+        Assert.Equal(Invalid, Call(Services, "PsmDrmGetRifInfo", 0u, _content, _account, _times));
         Assert.Equal(Invalid, Call(Services, "kscePsmDrmGetRifInfo", 0u, 0u, 0u, 0u, 0u));
     }
 }

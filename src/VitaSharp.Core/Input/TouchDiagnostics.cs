@@ -45,6 +45,33 @@ public static class TouchDiagnostics
         Interlocked.Add(ref s_buffers[port], buffers);
     }
 
+    /// <summary>Lines <see cref="Delivered"/> writes per panel at most (a long drag must not flood the log).</summary>
+    public const int MaxDeliveryLines = 400;
+
+    private static readonly ulong[] s_lastDelivered = [0, 0];
+    private static readonly int[] s_deliveryLines = new int[2];
+
+    /// <summary>Whether to log what a read (sceTouchPeek/Read) handed the guest: true when the newest buffer differs
+    /// from the one the previous logged read of the panel handed over (a press, a move, a release, a new report id) and
+    /// the panel's lines are under <see cref="MaxDeliveryLines"/>. The caller then logs the call, the buffers asked for
+    /// and returned, and the newest buffer's timestamp, reportNum and reports (id, panel x/y, force): the "Gravar tudo"
+    /// log shows the sequence the guest saw, frame by frame, without the game. <paramref name="signature"/> identifies
+    /// the newest buffer's contents (ids and positions, not the timestamp).</summary>
+    public static bool DeliveryChanged(int port, ulong signature)
+    {
+        lock (s_lastDelivered)
+        {
+            if (s_lastDelivered[port] == signature || s_deliveryLines[port] >= MaxDeliveryLines)
+            {
+                return false;
+            }
+
+            s_lastDelivered[port] = signature;
+            s_deliveryLines[port]++;
+            return true;
+        }
+    }
+
     /// <summary>The reads (sceTouchPeek/Read) of panel <paramref name="port"/> so far (0 front, 1 rear).</summary>
     public static long Reads(int port) => Interlocked.Read(ref s_reads[port]);
 
@@ -97,6 +124,12 @@ public static class TouchDiagnostics
         lock (s_hash)
         {
             s_hash[0] = s_hash[1] = HashSeed;
+        }
+
+        lock (s_lastDelivered)
+        {
+            Array.Clear(s_lastDelivered);
+            Array.Clear(s_deliveryLines);
         }
     }
 

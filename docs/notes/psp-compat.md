@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=e8ea6ca9de4e65b60c93918a4fcc523acf193555b68765be44af0aa23eb3edb6 -->
+<!-- pair: psp-compat.pt-BR.md sha256=4e9f3fb147d496259eb69c5afaf2e3cf0cc87d9826d7a8b092a72d623d1ecb5f -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -370,6 +370,99 @@ S, T and D prefixes are at rest. Anything else takes the full handler (`Allegrex
    and the most frequent kinds): the next instructions worth compiling. It also counts the vadd/vsub/vmul the SIMD
    check sent lane by lane and the regions entered with a VFPU prefix set (the interpreter takes their first
    instruction: compiling the prefixes is the next VFPU step when that count is high).
+
+### Open boot
+
+Our own boot of the PSP kernel for users without a `pcbc.bin` (roadmap item "`pcbc` aberto", slices a-g; the user's
+`pcbc.bin` keeps priority when present). On a Vita the decrypted `pcbc` is the PSP 6.6x "reboot" code at `0x88600000`
+(Jpcsp `reboot.java`: reboot base = kernel start + `0x600000`): it reads files from the pcff table by name
+(Adrenaline `payloadex`: `sceKernelBootLoadFile(BootFile{name, buffer, size})`), checks `pspbtcnf.bin`, loads sysmem and
+loadcore and jumps to their bootstart; the `~PSP` header is the PSP's PRX header (psdevwiki "PRX", uOFW, Jpcsp). These
+are used as the contract only; nothing is copied.
+
+- **Slice a (done): the pcff reader** (`Compat/Psp/PcffPackage.cs`). After SceSblFwLoader loads pcff, InitEx reads the
+  table at PSP `0x8B000000` (12-byte entries {name, data, size}, PSP pointers, ended by the first name that is not a
+  pointer into the package) and each `~PSP` header (attribute `+0x04`, decrypted size `+0x28`, file size `+0x2C`,
+  tag `+0xD0`; the name at `+0x0A` is zeroed in the pcff). Nothing is decrypted. Known tags (FW 3.74's pcff):
+  `0x4C94A1F0` kernel (every boot-config module and `pspbtcnf.bin` itself), `0x457B9AF0` user/vsh libraries,
+  `0x457B90F0` `hvauth_r.prx` (the only public one).
+- **F8 (`compat_core.txt`)**: `pcff: N modules in M files (size), tags {0x4C94A1F0 kernel xN, ...}`; one
+  `pcff problem: entry i "name" <kind>: <detail>` line per file with a problem (`truncated`: name or data past the
+  loaded package; `bad-header`: `~PSP` shorter than `0x150`, file size not the table's, decrypted size 0;
+  `unknown-tag`); `pcff: not read: <why>` without a table or when the loader failed; and
+  `boot: open stage=pcff module=<name|-> tag=<0x...|-> result=<ok|not-loaded|no-table|truncated|bad-header|unknown-tag>`.
+  The log has the same stage as `SceCompat: open boot: stage=pcff ...` plus the tag summary.
+- **Slice c (done): the boot config and the boot mode** (`Compat/Psp/PspBootConfig.cs`). `PspBootConfig.Parse`
+  takes the decrypted `/kd/pspbtcnf.bin` (slice b will feed it): a `0x40`-byte header (signature `0x0F803001`, devkit
+  `+0x04`, mode table `+0x10`/count `+0x14`, module table `+0x20`/count `+0x24`, name table `+0x30`..`+0x34`), `0x20`-byte
+  modes {u16 entries scanned, u16 first entry, run level, second word} and `0x20`-byte module entries {path offset,
+  u16 run level mask at `+0x08`, load mode `+0x0A`, signature check `+0x0B`, hash `+0x10`} (public layout: pspsdk/procfw
+  `pspbtcnf.h`, Adrenaline `BtcnfHeader`; run level bits VSH `0x01`, GAME `0x02`, UPDATER `0x04`, POPS `0x08`, APP
+  `0x20`, UMDEMU `0x40`, MLNAPP `0x80`, the "VGUPAEM" letters of the btcnf text form). `Select(apitype)` maps the
+  apitype ScePspemu writes at PSP `0x89FF0000` to its run level (pspsdk `pspinit.h` names: `0x123`/`0x124` UMD
+  emulation from the memory stick = a PSP game / an EBOOT.PBP → UMDEMU, `0x144` the memory stick PSone → POPS, plus
+  disc, updater, VSH and MLN apps), takes the mode whose run level word is that bit (that the mode word holds the bit
+  is our reading of the public layout until the first decrypted boot config confirms it) and returns the entries of
+  its range with that bit, in table order. InitEx and Start read the apitype and choose the mode; while the file is
+  still `~PSP` (no key) the stage says so.
+- **F8 (`compat_core.txt`)**: `boot: open stage=btcnf module=</kd/pspbtcnf.bin|-> tag=<0x...|-> result=<ok|no-pcff|
+  not-found|encrypted-no-key|bad-magic|truncated|unterminated-path|unknown-apitype|no-mode> (<detail>)` (ok adds
+  `mode= runlevel= apitype= modules=`) and, with a mode, `btcnf: mode <n> (0x<apitype>): N modules [first six, +k]`.
+  On a Vita today: `result=encrypted-no-key` with tag `0x4C94A1F0`. The log has the same lines as
+  `SceCompat: open boot (InitEx|Start): ...`.
+- **Slice b (done): the kernel modules' decryption** (`Compat/Psp/PspModuleDecrypter.cs`). On a console the `~PSP`
+  modules of the pcff are decrypted on the PSP side (the pcbc's loader, then memlmd) by the KIRK engine: the tag key
+  spread over nine blocks (the first byte of block i is i) is decrypted with the kirk7 key of the tag's seed
+  (command 7); the `0x150`-byte header is reordered, its `0x5C..0xBC` part decrypted with the same seed carries the
+  header's SHA-1 (command 11 over `0x14C` bytes) and, mixed with the scrambled tag key, the KIRK command 1 header's
+  wrapped keys and CMACs; command 1 then checks both CMACs and decrypts the data (the 6.xx scheme for 16-byte tag
+  keys, as PPSSPP's PrxDecrypter documents it; own C#). VitaSharp runs the same steps on the host with the user's
+  keys: the tag key of `keys/pspemu.txt` and the KIRK keys of `keys/kirk.txt` (`kirk1` and the tag's `kirk7.XX`; the
+  seed is the one of the user's kirk7 keys that passes the header's SHA-1, the check memlmd itself makes). InitEx
+  decrypts `/kd/pspbtcnf.bin` this way and parses it (slice c). Not done: the 0x90-byte tag keys of the older scheme
+  (`unsupported-key`), the ECDSA-signed variant.
+- **F8 (`compat_core.txt`)**: `psp kernel decrypt: /kd/pspbtcnf.bin ok (kirk7 seed 0xNN, 0xN bytes)`, or
+  `... failed: <too-short|not-module|bad-size|unsupported-key|no-kirk1|no-kirk7-key|header-check-failed|kirk-failed>
+  (<why>)`, or `not run (no user key of tag 0x4C94A1F0)`; never a key byte. With the key and a failed decryption the
+  btcnf line says `result=encrypted-key-present (... the decryption failed: <why>)`; decrypted, the btcnf line is
+  `result=ok` with the tag.
+
+### PSP kernel (emulator option)
+
+An emulator option (the Vita has none), **Settings > Advanced > PSP kernel**
+(`--psp-kernel=auto|firmware|reimplementation`, default `VITASHARP_PSP_KERNEL`, else `auto`), picks where the PSP
+kernel the compat core boots comes from (`Compat/Psp/PspKernelSource.cs`):
+
+| Setting | Uses |
+|---|---|
+| Automatic (default) | your console's firmware when a valid file of yours is there, else the reimplementation |
+| Console firmware | only your file; without it (or with an invalid one) the core is not taken, the settings page and the F8 say why, nothing falls back silently |
+| Reimplementation | VitaSharp's own boot of the PSP kernel (the open boot above, in progress: today it stops at `stage=btcnf result=encrypted-no-key`); your files are ignored |
+
+Your files go in the `keys` folder of the data folder (next to `fs`, the same folder as `keys/kirk.txt`; on Windows
+`%APPDATA%\VitaSharp\keys`). VitaSharp ships neither and never writes them to a capture:
+
+- `keys/pcbc.bin`: the decrypted boot code (PSP `0x88600000`, the `0x5CE0` bytes SceCompat loads at its window +
+  `0x600000`). `os0:kd/pcbc.bin` (where earlier versions read it) is still taken, after `keys/pcbc.bin`. Checked
+  before use: not empty, at most `0xA00000` bytes, whole 32-bit words, not a SELF/ELF/`~PSP` container, not
+  ciphertext (over 7.5 bits per byte: the skprx's inner layer, not the dump).
+- `keys/pspemu.txt`: the key of tag `0x4C94A1F0` (the PSP kernel modules in the pcff), one line
+  `tag.4C94A1F0 = <32 or 288 hex digits>`; `#` starts a comment. Decrypting with it also needs `keys/kirk.txt`
+  (`kirk1` and the tag's `kirk7.XX`, see "KIRK"); the F8 line `psp kernel decrypt:` says ok or what is missing.
+
+**How to get them from your own Vita.** Both come only from the console you own; VitaSharp does not search for,
+derive or ship any key. On a Vita running the homebrew environment, use a public kernel memory dump tool of the scene
+(any plugin or homebrew that copies kernel memory to the memory card) to copy, after the PSP emulator has started a
+PSP title (after `sceCompatInitEx`), the `0x5CE0` bytes at the PSP emulator's window + `0x600000` (the SceCompat
+window, PSP `0x88600000`) into `pcbc.bin`. Copy the file to the PC with VitaShell's USB or FTP mode and put it in
+`keys/`. A key you took from that image of your own console goes in `keys/pspemu.txt` as above.
+
+**F8 (`compat_core.txt`) and the log:** `psp kernel: source=<firmware|reimplementation|none>
+(setting=<auto|firmware|reimplementation>) reason=<...>`; the reason names the file (`keys/pcbc.bin`,
+`os0:kd/pcbc.bin`, `keys/pspemu.txt`, never a host path) with its size and the first 4 bytes of its SHA-256, or what
+is missing or invalid (`missing`, `empty`, `too-large`, `not-word-aligned`, `container`, `encrypted`, `no-tag-key`,
+`bad-key`). Before InitEx: `source=none ... reason=InitEx has not run`. The log has the same line as
+`SceCompat: psp kernel: ...` (an error when the firmware is asked for and missing).
 
 ### What needs keys and what does not
 

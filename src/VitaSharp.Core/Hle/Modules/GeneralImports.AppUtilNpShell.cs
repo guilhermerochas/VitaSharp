@@ -211,7 +211,7 @@ public sealed partial class TriggerUtil
             return TRIGGER_ERR_KIND;
         }
 
-        Log.InfoOnce("trigger-" + nid, $"SceTriggerUtil NID_{nid}: kind {kind} accepted (no automatic start is scheduled)");
+        Log.InfoOnce($"trigger-{nid}", $"SceTriggerUtil NID_{nid}: kind {kind} accepted (no automatic start is scheduled)");
         return 0;
     }
 
@@ -264,11 +264,11 @@ public sealed partial class NpSocial
             return BASIC_INVALID_ARGUMENT;
         }
 
-        Log.InfoOnce("npbasic-" + nid, $"SceNpBasic NID_{nid}: no friend data on the local NP service");
+        Log.InfoOnce($"npbasic-{nid}", $"SceNpBasic NID_{nid}: no friend data on the local NP service");
         return PsnAccount.Current.ServerError;
     }
 
-    [Hle("NID_999CC1E9", Nid = 0x999CC1E9, Library = "SceNpBasic")]
+    [Hle("NID_999CC1E9", Nid = 0x999CC1E9, Library = "SceNpBasic", Cost = HleCost.ServiceCall)]
     int NpBasicSystemInit(uint param)
     {
         if (_basicSystemInitialized)
@@ -281,25 +281,25 @@ public sealed partial class NpSocial
     }
 
     /// <summary>NID_0C9BAF57 / NID_B93ADCDA (npId, out): a friend's presence (request 0x9003A; NULL 0x80551D02).</summary>
-    [Hle("NID_0C9BAF57", Nid = 0x0C9BAF57, Library = "SceNpBasic", Default = true)]
+    [Hle("NID_0C9BAF57", Nid = 0x0C9BAF57, Library = "SceNpBasic", Default = true, Cost = HleCost.ServiceCall)]
     int NpBasicSystemFriendPresence(uint npId, uint output) => BasicSystemRequest("0C9BAF57", npId != 0 && output != 0);
 
-    [Hle("NID_B93ADCDA", Nid = 0xB93ADCDA, Library = "SceNpBasic", Default = true)]
+    [Hle("NID_B93ADCDA", Nid = 0xB93ADCDA, Library = "SceNpBasic", Default = true, Cost = HleCost.ServiceCall)]
     int NpBasicSystemFriendPresenceSummary(uint npId, uint output) => BasicSystemRequest("B93ADCDA", npId != 0 && output != 0);
 
     /// <summary>NID_375EABF2 (a, b, c): the own presence and its state (request 0x9003C; NULL 0x80551D02).</summary>
-    [Hle("NID_375EABF2", Nid = 0x375EABF2, Library = "SceNpBasic", Default = true)]
+    [Hle("NID_375EABF2", Nid = 0x375EABF2, Library = "SceNpBasic", Default = true, Cost = HleCost.ServiceCall)]
     int NpBasicSystemOwnPresence(uint a, uint b, uint c) => BasicSystemRequest("375EABF2", a != 0 && b != 0 && c != 0);
 
     /// <summary>NID_748925A4 (a, b, c): request 0x9003E with two blocks (NULL 0x80551D02).</summary>
-    [Hle("NID_748925A4", Nid = 0x748925A4, Library = "SceNpBasic", Default = true)]
+    [Hle("NID_748925A4", Nid = 0x748925A4, Library = "SceNpBasic", Default = true, Cost = HleCost.ServiceCall)]
     int NpBasicSystemRequest9003E(uint a, uint b, uint c) => BasicSystemRequest("748925A4", a != 0 && c != 0);
 
     /// <summary>NID_A1C1A8E2 (value) / NID_A6BFBBFF (): requests 0x9003B and 0x9002B.</summary>
-    [Hle("NID_A1C1A8E2", Nid = 0xA1C1A8E2, Library = "SceNpBasic", Default = true)]
+    [Hle("NID_A1C1A8E2", Nid = 0xA1C1A8E2, Library = "SceNpBasic", Default = true, Cost = HleCost.ServiceCall)]
     int NpBasicSystemRequest9003B(uint value) => BasicSystemRequest("A1C1A8E2");
 
-    [Hle("NID_A6BFBBFF", Nid = 0xA6BFBBFF, Library = "SceNpBasic", Default = true)]
+    [Hle("NID_A6BFBBFF", Nid = 0xA6BFBBFF, Library = "SceNpBasic", Default = true, Cost = HleCost.ServiceCall)]
     int NpBasicSystemRequest9002B() => BasicSystemRequest("A6BFBBFF");
 }
 
@@ -309,21 +309,21 @@ public sealed partial class NpManager
         NPM_CALLBACK_NOT_FOUND = unchecked((int)0x80550509), NPM_NOT_INITIALIZED = unchecked((int)0x80550002);
 
     /// <summary>NID_06EBD8B1 (): a request to the NP service once the library is up (0x80550002 before).</summary>
-    [Hle("NID_06EBD8B1", Nid = 0x06EBD8B1, Library = "SceNpManager", Default = true)]
+    [Hle("NID_06EBD8B1", Nid = 0x06EBD8B1, Library = "SceNpManager", Default = true, Cost = HleCost.ServiceCall)]
     int NpManagerServiceRequest() => NpManagerReady ? 0 : NPM_NOT_INITIALIZED;
 
     /// <summary>NID_2EA038D8 / NID_C80D8C3E (SceNpManager)(void *ticket, uint *size): the account's ticket (requests
     /// 0xB0017 / 0xB0019 with a 0x600-byte buffer; NULL 0x80550503). A licence ticket is the PSN server's, which
     /// cannot be reached: its error, never a ticket.</summary>
-    [Hle("NID_2EA038D8", Nid = 0x2EA038D8, Library = "SceNpManager", Default = true)]
+    [Hle("NID_2EA038D8", Nid = 0x2EA038D8, Library = "SceNpManager", Default = true, Cost = HleCost.ServiceCall)]
     int NpManagerReadTicket(uint ticket, uint size) => ticket == 0 || size == 0 ? NPM_INVALID : PsnAccount.Current.ServerError;
 
-    [Hle("NID_C80D8C3E", Nid = 0xC80D8C3E, Library = "SceNpManager", Default = true)]
+    [Hle("NID_C80D8C3E", Nid = 0xC80D8C3E, Library = "SceNpManager", Default = true, Cost = HleCost.ServiceCall)]
     int NpManagerReadTicket2(uint ticket, uint size) => ticket == 0 || size == 0 ? NPM_INVALID : PsnAccount.Current.ServerError;
 
     /// <summary>NID_8C6EACC4 (int id): unregisters a service callback of the library's four slots (unknown
     /// 0x80550509); none is registered through it here.</summary>
-    [Hle("NID_8C6EACC4", Nid = 0x8C6EACC4, Library = "SceNpManager", Default = true)]
+    [Hle("NID_8C6EACC4", Nid = 0x8C6EACC4, Library = "SceNpManager", Default = true, Cost = HleCost.ServiceCall)]
     int NpManagerUnregisterServiceCallback(int id) => NPM_CALLBACK_NOT_FOUND;
 
     /// <summary>NID_BA49FD24 (int *out): the library's service handle, set when its connection comes up; none here:
@@ -333,11 +333,11 @@ public sealed partial class NpManager
 
     /// <summary>NID_BBCD1B6D (a, b, ..., f) / NID_C7F6ADC4 (a, b, ..., l): the auth server's asynchronous requests
     /// 0xB003C / 0xB003A (NULL pointers 0x80550503, no auth client 0x80550502); the server cannot be reached.</summary>
-    [Hle("NID_BBCD1B6D", Nid = 0xBBCD1B6D, Library = "SceNpManager", Default = true)]
+    [Hle("NID_BBCD1B6D", Nid = 0xBBCD1B6D, Library = "SceNpManager", Default = true, Cost = HleCost.ServiceCall)]
     int NpManagerAuthRequestB003C(uint a, uint b, uint c, uint d, uint e, uint f) =>
         b == 0 || f == 0 ? NPM_INVALID : NPM_NO_CLIENT;
 
-    [Hle("NID_C7F6ADC4", Nid = 0xC7F6ADC4, Library = "SceNpManager", Default = true)]
+    [Hle("NID_C7F6ADC4", Nid = 0xC7F6ADC4, Library = "SceNpManager", Default = true, Cost = HleCost.ServiceCall)]
     int NpManagerAuthRequestB003A(uint a, uint b, uint c, uint d, uint e, uint f, uint g, uint h, uint i, uint j, uint k, uint l) =>
         b == 0 || d == 0 || g == 0 || h == 0 || k == 0 || l == 0 ? NPM_INVALID : NPM_NO_CLIENT;
 }

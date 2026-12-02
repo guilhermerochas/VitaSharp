@@ -439,8 +439,38 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>Guest memory the renderer's own writebacks wrote, with the dirty-page epoch they landed in (the latest
     /// <see cref="RecentWritebackCapacity"/>): <see cref="WritebackLandedSince"/>.</summary>
-    private readonly Queue<(uint Start, uint End, uint Epoch)> _recentWritebacks = new();
+    private readonly RecentWritebackRing _recentWritebacks = new(RecentWritebackCapacity);
     private const int RecentWritebackCapacity = 64;
+
+    /// <summary>
+    /// The latest writebacks that landed, oldest overwritten first, in an array sized once: adding and checking allocate
+    /// nothing. It was a <c>Queue</c> that grew as writebacks landed (to 32 and then 64 entries: 536 and 1048 bytes) on
+    /// the frame retirement, which runs inside whatever command the GPU worker executes when the GPU finished, a draw
+    /// when the GPU ran late (the draw allocation test failed in ~1 of 30 runs under load, 01/12/2026); checking it
+    /// through <c>IEnumerable</c> boxed the queue's enumerator on every texture check that asked.
+    /// </summary>
+    internal sealed class RecentWritebackRing(int capacity)
+    {
+        private readonly (uint Start, uint End, uint Epoch)[] _entries = new (uint Start, uint End, uint Epoch)[capacity];
+        private int _next;
+        private int _count;
+
+        public int Count => _count;
+
+        /// <summary>A writeback landed: replaces the oldest entry once the ring is full.</summary>
+        public void Add(uint start, uint end, uint epoch)
+        {
+            _entries[_next] = (start, end, epoch);
+            _next = _next + 1 == _entries.Length ? 0 : _next + 1;
+            if (_count < _entries.Length)
+            {
+                _count++;
+            }
+        }
+
+        /// <summary>The entries held, in no particular order (<see cref="WritebackLandedSince"/> asks for any match).</summary>
+        public ReadOnlySpan<(uint Start, uint End, uint Epoch)> Entries => _entries.AsSpan(0, _count);
+    }
 
     /// <summary>
     /// Whether a writeback of the renderer landed in [<paramref name="start"/>, <paramref name="end"/>) at or after the
@@ -449,7 +479,7 @@ public sealed unsafe partial class VulkanRenderer
     /// time that depends on the GPU: a target's memory "written since it was rendered" then meant the CPU wrote it in
     /// some runs and an older rendering's late writeback in others.
     /// </summary>
-    public static bool WritebackLandedSince(IEnumerable<(uint Start, uint End, uint Epoch)> writebacks, ulong start, ulong end, uint sinceStamp)
+    public static bool WritebackLandedSince(ReadOnlySpan<(uint Start, uint End, uint Epoch)> writebacks, ulong start, ulong end, uint sinceStamp)
     {
         foreach ((uint wbStart, uint wbEnd, uint epoch) in writebacks)
         {
@@ -472,12 +502,7 @@ public sealed unsafe partial class VulkanRenderer
 
         foreach (RtWriteback landed in f.Writebacks)
         {
-            if (_recentWritebacks.Count == RecentWritebackCapacity)
-            {
-                _recentWritebacks.Dequeue();
-            }
-
-            _recentWritebacks.Enqueue((landed.Address, landed.Address + landed.GuestStride * landed.Rows, DirtyPages.Epoch));
+            _recentWritebacks.Add(landed.Address, landed.Address + landed.GuestStride * landed.Rows, DirtyPages.Epoch);
         }
 
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();

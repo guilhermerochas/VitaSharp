@@ -55,6 +55,88 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
         }
     }
 
+    /// <summary>The memory pressure the renderer checks every 4 presents (to trim its caches) allocates nothing: it read the
+    /// heaps into a new array each time, the 64 bytes per frame of the GPU worker's PresentCommand site.</summary>
+    [SoftwareVulkanFact]
+    public void ReadingTheDevicePressureAllocatesNothing()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        var core = new VkCore(null, false);
+        try
+        {
+            core.DevicePressure(out _); // first call: JIT, out of the measured window
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 16; i++)
+            {
+                core.DevicePressure(out _);
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.True(allocated == 0, $"16 device pressure reads allocated {allocated} bytes");
+            Assert.Equal(core.Heaps().Length, core.MemoryHeapCount);
+        }
+        finally
+        {
+            core.Dispose();
+        }
+    }
+
+    /// <summary>A frame's retirement gives its released images back to the image pool, and a later image takes a hole:
+    /// neither allocates while a page has up to <see cref="ImageMemoryPool.FreeRangesReserved"/> free ranges. Each
+    /// page's free list started empty and doubled as images left holes, so a loaded machine, whose frames retire later
+    /// and hold more released images at once, reached a new high-water mark in the middle of a run: 176 or 272 bytes on
+    /// the GPU worker inside a draw (the frame retirement of BeginFrameIfNeeded), the CI's intermittent failure of the
+    /// steady-frame tests above.</summary>
+    [SoftwareVulkanFact]
+    public void ReleasingAndReusingPooledImageMemoryAllocatesNothing()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        var core = new VkCore(null, false);
+        var pool = new ImageMemoryPool(core);
+        try
+        {
+            var requirements = new Silk.NET.Vulkan.MemoryRequirements { Size = 64 << 10, Alignment = 256, MemoryTypeBits = uint.MaxValue };
+            // every other image freed: a hole each, plus the page's free tail, so the page holds the reserved number of ranges
+            const int Holes = ImageMemoryPool.FreeRangesReserved - 1;
+            var images = new ImageMemoryPool.Allocation[2 * Holes];
+            for (int i = 0; i < images.Length; i++)
+            {
+                images[i] = pool.Allocate(requirements, MemCat.Texture);
+            }
+
+            pool.Free(pool.Allocate(requirements, MemCat.Texture)); // first free: JIT, out of the measured window
+            Assert.Equal(1, pool.PageCount);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < images.Length; i += 2)
+            {
+                pool.Free(images[i]);
+            }
+
+            long freeing = GC.GetAllocatedBytesForCurrentThread() - before;
+            // the holes taken again (each split from the free range it lands in), then released once more
+            before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < images.Length; i += 2)
+            {
+                images[i] = pool.Allocate(requirements, MemCat.Texture);
+            }
+
+            for (int i = 0; i < images.Length; i += 2)
+            {
+                pool.Free(images[i]);
+            }
+
+            long reusing = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.True(freeing == 0, $"freeing {Holes} images into holes of one page allocated {freeing} bytes");
+            Assert.True(reusing == 0, $"taking {Holes} holes again and freeing them allocated {reusing} bytes");
+            Assert.Equal(1, pool.PageCount);
+        }
+        finally
+        {
+            pool.Dispose();
+            core.Dispose();
+        }
+    }
+
     /// <summary>Draws whose uniform blocks live in the uniform heap: the chunk's frame hold (one per chunk and frame,
     /// then a check per draw) allocates nothing. Its lambda captured the chunk, so C# made the closure at the method's
     /// entry: one per draw, held chunk or not.</summary>

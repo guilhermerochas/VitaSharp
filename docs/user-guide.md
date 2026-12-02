@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=12e17f40d4213981fbbd066d9c7aa0a7048c002a1d9efff05b00612e66cd28b2 -->
+<!-- pair: user-guide.pt-BR.md sha256=5f3586ba23d192ac721030951336eab06f9c5a3b83192a3a73a739d9ca2c5742 -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -42,7 +42,9 @@ saves, which a reinstall keeps); the game stays protected as sold and is opened 
 It also needs the **PSM Runtime Package** (`PCSI00011`, a normal PS Vita `.pkg` with its license). The library lists
 an installed PSM game with the name and icon from the game itself, and the **Vita System** home screen shows its bubble
 once the system has rebuilt its database (at its next start after the install, as on the console). Running PSM games
-is still in progress (see the [roadmap](roadmap.md)); a PSM game installed with an earlier version must be installed
+is still in progress (see the [roadmap](roadmap.md)). As on the console, a PSM game needs a PSN account on the unit (the
+system registry's `/CONFIG/NP/account_id`): the runtime names the game's license by that account, and a license plugin
+(like NoPsmDrm) only works on a unit that has one. A PSM game installed with an earlier version must be installed
 again.
 
 ## Firmware
@@ -64,8 +66,12 @@ firmware page show whether both font folders are there.
 
 **PSP compat core (in progress).** The PSP emulator of the firmware boots a MIPS core from `os0:kd/pcbc.skprx`, whose
 content only the console's secure processor decrypts. To run it, dump the decrypted boot code from your own console
-(the 0x5CE0 bytes SceCompat loads at its window + 0x600000) and place it at `os0:kd/pcbc.bin` in the data folder
-(`%APPDATA%\VitaSharp\fs\os0\kd\pcbc.bin` on Windows, the same `fs/os0/kd` under the data folder on Linux and macOS).
+(the 0x5CE0 bytes SceCompat loads at its window + 0x600000) and place it at `keys/pcbc.bin` in the data folder
+(`%APPDATA%\VitaSharp\keys\pcbc.bin` on Windows, the same `keys` folder next to `fs` on Linux and macOS; the older
+place `os0:kd/pcbc.bin` still works). The option **Settings > Advanced > PSP kernel**
+(`--psp-kernel=auto|firmware|reimplementation`) chooses between that file (your console's firmware) and VitaSharp's
+own reimplementation; Automatic, the default, takes the file when it is there. How to dump it and the F8 line:
+[PSP compatibility notes](notes/psp-compat.md), "PSP kernel".
 The core's KIRK crypto engine (which decrypts the PSP's `~PSP` modules) needs the KIRK keys, which are not in
 VitaSharp either: put them in `keys/kirk.txt` in the data folder (one `name = 32 hex digits` per line: `kirk1` and
 `kirk7.XX` for key seed XX; `VITASHARP_KIRK_KEYS` points at another file). Without them the log names the missing key.
@@ -176,6 +182,14 @@ with the Vita, for games and apps that read a keyboard or mouse (SceHid: the bro
 still work as the controller while it is on. The keyboard's media keys (play/pause, tracks, volume) also reach the
 Vita as its consumer controls, on Windows, Linux (X11), macOS and Android.
 
+## VR cards (AR card games)
+
+**Settings > Emulation > Enable VR cards** (or the game's page, or `--ar-cards=on`) is off by default and changes
+nothing while off. On, the Vita's back camera shows a virtual table with your AR cards, seen from a virtual Vita you
+move, and the motion sensors follow it. Put pictures of your cards 1 to 6 as `1.png` ... `6.png` in the `ar-cards`
+folder of the data folder (**Open card folder** opens it); `B`, keypad `5` or `5` re-centre. Details:
+[VR cards](ar-cards.md).
+
 ## Ad hoc (local multiplayer)
 
 **Settings > Emulation > Ad hoc over the local network** (or `--adhoc-lan=on`; Android: Settings) puts the Vita's ad
@@ -194,18 +208,17 @@ injections, function hooks), as a console with the homebrew environment set up.
 
 - **Turn it on:** launcher **Settings > Advanced**; Android **Settings > Debugging**; command line
   `--kernel-plugins=on|off`; environment `VITASHARP_KERNEL_PLUGINS=1` (the switches win over the variable).
-- **Folder:** `ur0:kernel_plugins/` (on the host `fs/ur0/kernel_plugins/`, same on Windows, Linux, macOS and Android),
-  next to `ur0:tai`, holds `config.txt`. Its lines are Vita paths, as on the Vita (`ur0:tai/kubridge.skprx`): the
-  plugins themselves stay in `fs/ur0/tai` (or `fs/ux0/tai`), where homebrew checks their files. A line without a device
-  (`my.skprx`) names a file you put in `ur0:kernel_plugins/`. Sections as on the Vita: `*KERNEL` for kernel plugins,
-  `*ALL` / `*TITLEID` for user plugins, `*main` is the home screen.
-- **Fallback:** without `ur0:kernel_plugins/config.txt`, the Vita's `fs/ux0/tai/config.txt` (else
-  `fs/ur0/tai/config.txt`) is read, as copied from a Vita.
-- **Automatic move:** the first time the option is on, the Vita's `config.txt` moves into `ur0:kernel_plugins/`
-  unchanged (a copy kept as `ur0:kernel_plugins/config.txt.bak`); the plugins, the framework's own file and the plugins'
-  data files stay in `ur0:tai`. The framework's own file is never loaded: the emulator provides its libraries. The
-  folder of earlier versions (`kernel_plugins/` next to `fs/` in the data folder) moves into `ur0:kernel_plugins/` the
-  same way, and the empty old folder is deleted.
+- **Configuration:** the Vita's, as on the Vita: `fs/ux0/tai/config.txt`, else `fs/ur0/tai/config.txt`, as copied
+  from a Vita, read where it is (never moved or changed). Its lines are Vita paths (`ur0:tai/kubridge.skprx`); the
+  plugins stay in `fs/ur0/tai` (or `fs/ux0/tai`), where homebrew checks their files. Sections as on the Vita: `*KERNEL`
+  for kernel plugins, `*ALL` / `*TITLEID` for user plugins, `*main` is the home screen. The framework's own file is
+  never loaded: the emulator provides its libraries.
+- **Fallback:** only when the Vita has no configuration, the emulator's folder `ur0:kernel_plugins/` (on the host
+  `fs/ur0/kernel_plugins/`, same on Windows, Linux, macOS and Android) is read: its `config.txt`, where a line without a
+  device (`my.skprx`) names a file you put in that folder. A `ur0:kernel_plugins/config.txt` next to a Vita
+  configuration (the copy earlier versions made) is kept and not read; the log says so. The folder of earlier versions
+  (`kernel_plugins/` next to `fs/` in the data folder) moves into `ur0:kernel_plugins/`, and the empty old folder is
+  deleted.
 - **Log:** one line per plugin, `kernel plugin <path>: loaded and started (<name>) (at system boot)`, `... not started:
   no module provides ...` or `... not loaded (...)`. The `*KERNEL` plugins load at the system's boot, before the title's
   launch, even when that launch then fails.

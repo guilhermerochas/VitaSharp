@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=a233ecae7ab4ebd18da42dee2b1e77ffed9d0ffbe98b7ceeb2fc7357d8d97955 -->
+<!-- pair: user-guide.md sha256=05519ca7c2335f0a0cd6a5ac424fc96b206fbce68d6960b34b27e0c130c2977d -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -44,8 +44,10 @@ outro jogo é recusada. Ele vai para onde o console põe, `ux0:psm/<TITLEID>` (`
 o runtime do PSM, com a sua licença. Também precisa do **PSM Runtime Package** (`PCSI00011`, um `.pkg` normal de PS
 Vita com a licença dele). A Biblioteca mostra um jogo de PSM instalado com o nome e o ícone do próprio jogo, e a tela
 inicial do **Sistema do Vita** mostra a bolha dele depois que o sistema reconstrói a sua base (na inicialização seguinte
-à instalação, como no console). Rodar jogos de PSM ainda está em andamento (veja o [roadmap](roadmap.md)); um jogo de
-PSM instalado por uma versão anterior precisa ser instalado de novo.
+à instalação, como no console). Rodar jogos de PSM ainda está em andamento (veja o [roadmap](roadmap.md)).
+Como no console, um jogo de PSM precisa de uma conta PSN na unidade (`/CONFIG/NP/account_id` no registro do sistema):
+o runtime dá à licença do jogo o nome dessa conta, e um plugin de licença (como o NoPsmDrm) só funciona numa
+unidade que tenha uma. Um jogo de PSM instalado por uma versão anterior precisa ser instalado de novo.
 
 ## Firmware
 
@@ -67,8 +69,11 @@ Android) não abre o Sistema do Vita antes de elas estarem instaladas e diz o qu
 **Núcleo de compatibilidade PSP (em andamento).** O emulador de PSP do firmware dá boot num núcleo MIPS a partir do
 `os0:kd/pcbc.skprx`, cujo conteúdo só o processador seguro do console decifra. Para rodá-lo, tire do seu próprio
 console o código de boot decifrado (os 0x5CE0 bytes que o SceCompat carrega na janela + 0x600000) e coloque em
-`os0:kd/pcbc.bin` na pasta de dados (`%APPDATA%\VitaSharp\fs\os0\kd\pcbc.bin` no Windows, o mesmo `fs/os0/kd` dentro
-da pasta de dados no Linux e no macOS). O motor criptográfico KIRK do núcleo (que decifra os módulos `~PSP` do PSP)
+`keys/pcbc.bin` na pasta de dados (`%APPDATA%\VitaSharp\keys\pcbc.bin` no Windows, a mesma pasta `keys` ao lado de
+`fs` no Linux e no macOS; o lugar antigo `os0:kd/pcbc.bin` continua valendo). A opção **Configurações > Avançado >
+Kernel do PSP** (`--psp-kernel=auto|firmware|reimplementation`) escolhe entre esse arquivo (o firmware do seu console)
+e a reimplementação própria do VitaSharp; o Automático, padrão, usa o arquivo quando ele existe. Como tirá-lo e a linha
+do F8: [notas de compatibilidade PSP](notes/psp-compat.pt-BR.md), "Kernel do PSP". O motor criptográfico KIRK do núcleo (que decifra os módulos `~PSP` do PSP)
 precisa das chaves do KIRK, que também não vêm no VitaSharp: coloque-as em `keys/kirk.txt` na pasta de dados (uma
 linha `nome = 32 dígitos hex` por chave: `kirk1` e `kirk7.XX` para a semente XX; `VITASHARP_KIRK_KEYS` aponta outro
 arquivo). Sem elas, o log diz qual chave falta. O VitaSharp não distribui nenhum dos dois. Situação e limites: as
@@ -180,6 +185,14 @@ PC com o Vita, para jogos e apps que leem teclado ou mouse (SceHid: o navegador,
 continuam valendo como controle com ele ligado. As teclas de mídia do teclado (reproduzir/pausar, faixas, volume)
 também chegam ao Vita como seus controles de consumidor, no Windows, Linux (X11), macOS e Android.
 
+## Cartas VR (jogos de cartas AR)
+
+**Configurações > Emulação > Ativar cartas VR** (ou a página do jogo, ou `--ar-cards=on`) vem desligada por padrão e,
+desligada, não muda nada. Ligada, a câmera traseira do Vita mostra uma mesa virtual com as suas cartas AR, vista de um
+Vita virtual que você move, e os sensores de movimento o seguem. Coloque imagens das suas cartas 1 a 6 como `1.png` ...
+`6.png` na pasta `ar-cards` da pasta de dados (**Abrir pasta das cartas** a abre); `B`, `2` do teclado numérico ou `2`
+recentralizam. Detalhes: [Cartas VR](ar-cards.pt-BR.md).
+
 ## Ad hoc (multijogador local)
 
 **Configurações > Emulação > Ad hoc pela rede local** (ou `--adhoc-lan=on`; Android: Ajustes) põe o Wi-Fi ad hoc do
@@ -198,18 +211,17 @@ busca de exports e imports, injeção de dados, hooks de função), como um cons
 
 - **Como ligar:** launcher **Configurações > Avançado**; Android **Configurações > Depuração**; linha de comando
   `--kernel-plugins=on|off`; ambiente `VITASHARP_KERNEL_PLUGINS=1` (as chaves valem sobre a variável).
-- **Pasta:** `ur0:kernel_plugins/` (no computador `fs/ur0/kernel_plugins/`, igual no Windows, Linux, macOS e Android),
-  ao lado de `ur0:tai`, guarda o `config.txt`. As linhas dele são caminhos do Vita, como no Vita
-  (`ur0:tai/kubridge.skprx`): os plugins ficam em `fs/ur0/tai` (ou `fs/ux0/tai`), onde os homebrews conferem os
-  arquivos. Uma linha sem dispositivo (`meu.skprx`) é um arquivo que você coloca em `ur0:kernel_plugins/`. Seções como
-  no Vita: `*KERNEL` para os plugins de kernel, `*ALL` / `*TITLEID` para os de usuário, `*main` é a tela inicial.
-- **Alternativa:** sem `ur0:kernel_plugins/config.txt`, é lido o `fs/ux0/tai/config.txt` do Vita (senão
-  `fs/ur0/tai/config.txt`), como copiado de um Vita.
-- **Mudança automática:** na primeira vez com a opção ligada, o `config.txt` do Vita vai para `ur0:kernel_plugins/`
-  sem mudanças (uma cópia fica como `ur0:kernel_plugins/config.txt.bak`); os plugins, o arquivo do próprio framework e
-  os arquivos de dados dos plugins ficam em `ur0:tai`. O arquivo do próprio framework nunca é carregado: o emulador
-  oferece as bibliotecas dele. A pasta das versões anteriores (`kernel_plugins/` ao lado de `fs/` na pasta de dados)
-  vai do mesmo jeito para `ur0:kernel_plugins/`, e a pasta antiga vazia é apagada.
+- **Configuração:** a do Vita, como no Vita: `fs/ux0/tai/config.txt`, senão `fs/ur0/tai/config.txt`, como copiado de
+  um Vita, lida onde está (nunca movida nem mudada). As linhas dele são caminhos do Vita (`ur0:tai/kubridge.skprx`); os
+  plugins ficam em `fs/ur0/tai` (ou `fs/ux0/tai`), onde os homebrews conferem os arquivos. Seções como no Vita:
+  `*KERNEL` para os plugins de kernel, `*ALL` / `*TITLEID` para os de usuário, `*main` é a tela inicial. O arquivo do
+  próprio framework nunca é carregado: o emulador oferece as bibliotecas dele.
+- **Alternativa:** só quando o Vita não tem configuração é lida a pasta do emulador `ur0:kernel_plugins/` (no
+  computador `fs/ur0/kernel_plugins/`, igual no Windows, Linux, macOS e Android): o `config.txt` dela, onde uma linha
+  sem dispositivo (`meu.skprx`) é um arquivo que você coloca nessa pasta. Um `ur0:kernel_plugins/config.txt` ao lado de
+  uma configuração do Vita (a cópia que versões anteriores faziam) fica guardado e não é lido; o log avisa. A pasta das
+  versões anteriores (`kernel_plugins/` ao lado de `fs/` na pasta de dados) vai para `ur0:kernel_plugins/`, e a pasta
+  antiga vazia é apagada.
 - **Log:** uma linha por plugin, `kernel plugin <caminho>: loaded and started (<nome>) (at system boot)`, `... not
   started: no module provides ...` ou `... not loaded (...)`. Os plugins de `*KERNEL` carregam no boot do sistema, antes
   do lançamento do título, mesmo quando esse lançamento falha.

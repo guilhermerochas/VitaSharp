@@ -348,6 +348,11 @@ public sealed partial class HleRegistry : IImportResolver
     /// <summary>The HLE has function <paramref name="nid"/>.</summary>
     public bool Implements(uint nid) => _impls.ContainsKey(nid);
 
+    /// <summary>An import of <paramref name="nid"/> nothing loaded exports gets an HLE stub: the HLE implements it, or
+    /// it is a function of the firmware (the NID table) the HLE answers with 0. Any other NID is a function FW 3.74 does
+    /// not have, whose stub the module manager leaves unlinked (<see cref="Loader.Linker.WriteUnlinkedStub"/>).</summary>
+    public bool ProvidesFunction(uint nid) => _impls.ContainsKey(nid) || NidDatabase.Lookup(nid) != null;
+
     /// <summary>The HLE has function <paramref name="nid"/> in a module that is not
     /// <see cref="HleModule.FirmwareFallbackOnly"/> (a function it serves, not only a fallback of the firmware's).</summary>
     public bool ServesFunction(uint nid) => _serviceNids.Contains(nid);

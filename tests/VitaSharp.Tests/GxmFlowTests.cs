@@ -1960,4 +1960,128 @@ public sealed class GxmFlowTests : IDisposable
         Assert.Null(VitaSharp.Core.SaveState.SaveStates.ModulesBusyForLoad(_harness.Emu));
         ((VitaSharp.Core.SaveState.ISnapshotState)Gxm).SaveState(new VitaSharp.Core.SaveState.SnapshotWriter());
     }
+
+    /// <summary>
+    /// F8 "Transfers into surfaces": a sceGxmTransferCopy over the memory of a depth surface a scene used, then a scene
+    /// that force-loads it (on the Vita it reads what the transfer wrote), is a context.txt row and a report.txt line
+    /// with the source, destination, size, format, the surface it hit and the next scene's verdict; a scene without
+    /// FORCE_LOAD discards it, a colour surface is drawn over, and a transfer into memory no scene uses is not listed.
+    /// </summary>
+    [Fact]
+    public void TransferIntoADepthSurfaceIsListedWithTheNextScenesLoad()
+    {
+        SurfaceTransfers.Clear();
+        Init();
+        const uint S8D24 = 0x01266000, Size = 64;
+        uint ctx = Context(), rt = RenderTarget((ushort)Size, (ushort)Size);
+        uint color = _harness.Alloc(0x40), colorData = _harness.Alloc(Size * Size * 4);
+        Assert.Equal(0, Call(Gxm, "sceGxmColorSurfaceInit", color, 0u, 0u, 0u, 0u, Size, Size, Size, colorData));
+        uint loading = _harness.Alloc(0x20), clearing = _harness.Alloc(0x20);
+        uint loadDepth = _harness.Alloc(Size * Size * 4), clearDepth = _harness.Alloc(Size * Size * 4);
+        Assert.Equal(0, Call(Gxm, "sceGxmDepthStencilSurfaceInit", loading, S8D24, 0u, Size, loadDepth, 0u));
+        Assert.Equal(0, Call(Gxm, "sceGxmDepthStencilSurfaceInit", clearing, S8D24, 0u, Size, clearDepth, 0u));
+        Invoke(Gxm, "sceGxmDepthStencilSurfaceSetForceLoadMode", loading, 2u);
+        uint image = _harness.Alloc(Size * Size * 4), texture = _harness.Alloc(Size * Size * 4);
+
+        // the first scenes make the surfaces known
+        Assert.Equal(0, Call(Gxm, "sceGxmBeginScene", ctx, 0u, rt, 0u, 0u, 0u, color, loading));
+        Assert.Equal(0, Call(Gxm, "sceGxmEndScene", ctx, 0u, 0u));
+        Assert.Equal(0, Call(Gxm, "sceGxmBeginScene", ctx, 0u, rt, 0u, 0u, 0u, color, clearing));
+        Assert.Equal(0, Call(Gxm, "sceGxmEndScene", ctx, 0u, 0u));
+        for (int frame = 0; frame < 2; frame++)
+        {
+            // a depth image copied over each depth surface, a fill into the colour and a copy into a plain texture
+            Assert.Equal(0, Call(Gxm, "sceGxmTransferCopy", Size, Size, 0u, 0u, 0u, 0x000C0000u, 0u, image, 0u, 0u, (int)(Size * 4),
+                0x000C0000u, 0x00400000u, loadDepth, 0u, 0u, (int)(Size * 4), 0u, 0u, 0u));
+            Assert.Equal(0, Call(Gxm, "sceGxmTransferCopy", Size, Size, 0u, 0u, 0u, 0x000C0000u, 0u, image, 0u, 0u, (int)(Size * 4),
+                0x000C0000u, 0u, clearDepth, 0u, 0u, (int)(Size * 4), 0u, 0u, 0u));
+            Assert.Equal(0, Call(Gxm, "sceGxmTransferFill", 0u, 0x000C0000u, colorData, 0u, 0u, Size, Size, (int)(Size * 4), 0u, 0u, 0u));
+            Assert.Equal(0, Call(Gxm, "sceGxmTransferCopy", Size, Size, 0u, 0u, 0u, 0x000C0000u, 0u, image, 0u, 0u, (int)(Size * 4),
+                0x000C0000u, 0u, texture, 0u, 0u, (int)(Size * 4), 0u, 0u, 0u));
+            Assert.Equal(0, Call(Gxm, "sceGxmBeginScene", ctx, 0u, rt, 0u, 0u, 0u, color, loading));
+            Assert.Equal(0, Call(Gxm, "sceGxmEndScene", ctx, 0u, 0u));
+            Assert.Equal(0, Call(Gxm, "sceGxmBeginScene", ctx, 0u, rt, 0u, 0u, 0u, color, clearing));
+            Assert.Equal(0, Call(Gxm, "sceGxmEndScene", ctx, 0u, 0u));
+        }
+
+        Finish();
+        List<string> context = SurfaceTransfers.ContextLines();
+        Assert.DoesNotContain(context, l => l.Contains($"0x{texture:X8}", StringComparison.Ordinal));
+        List<string> report = SurfaceTransfers.ReportSection([], context);
+        Assert.StartsWith("Transfers into surfaces", report[0], StringComparison.Ordinal);
+        Assert.Contains($"  copy 0x{image:X8} (linear) -> 0x{loadDepth:X8} (tiled), 64x64 format 0x000C0000, into the depth of a 64x64 scene: 2 times in ",
+            string.Join('\n', report), StringComparison.Ordinal);
+        string loaded = report.Single(l => l.Contains($"-> 0x{loadDepth:X8}", StringComparison.Ordinal));
+        Assert.EndsWith("next scene on it: FORCE_LOAD (reads it) 2", loaded, StringComparison.Ordinal);
+        string cleared = report.Single(l => l.Contains($"-> 0x{clearDepth:X8}", StringComparison.Ordinal));
+        Assert.EndsWith("next scene on it: discards it (background, no FORCE_LOAD) 2", cleared, StringComparison.Ordinal);
+        string filled = report.Single(l => l.Contains($"-> 0x{colorData:X8}", StringComparison.Ordinal));
+        Assert.Contains("fill -> ", filled, StringComparison.Ordinal);
+        Assert.Contains("into the colour of a 64x64 scene: 2 times in ", filled, StringComparison.Ordinal);
+        Assert.EndsWith("next scene on it: draws over the colour 2", filled, StringComparison.Ordinal);
+
+        // the recording's share: the stop's counts minus the start's
+        List<string> stop = new(context);
+        for (int i = 0; i < stop.Count; i++)
+        {
+            if (stop[i].Contains($"0x{loadDepth:X8}", StringComparison.Ordinal))
+            {
+                string[] f = stop[i].Split('\t');
+                f[9] = "5";
+                f[11] = "5";
+                stop[i] = string.Join('\t', f);
+            }
+        }
+
+        string delta = SurfaceTransfers.ReportSection(context, stop).Single(l => l.Contains($"-> 0x{loadDepth:X8}", StringComparison.Ordinal));
+        Assert.Contains(": 3 times in 0 frames; next scene on it: FORCE_LOAD (reads it) 3", delta, StringComparison.Ordinal);
+
+        // context.txt of an F8 capture carries the rows (also without a GPU dump)
+        string described = VitaSharp.Core.Capture.CaptureContext.Describe(_harness.Emu, "stop");
+        Assert.Contains($"{SurfaceTransfers.ContextPrefix}copy\t0x{image:X8}\tlinear\t0x{loadDepth:X8}\ttiled\t64x64\t0x000C0000\tdepth\t64x64\t", described, StringComparison.Ordinal);
+
+        // ... and the capture's report.txt shows the section from context.txt alone (a capture without a GPU dump)
+        string dir = Path.Combine(Path.GetTempPath(), "vitasharp-surftransfer-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var contextFile = new List<string> { "[start of the recording]" };
+            contextFile.Add("[stop of the recording]");
+            contextFile.AddRange(context);
+            File.WriteAllLines(Path.Combine(dir, "context.txt"), contextFile);
+            string analyzed = VitaSharp.Core.Capture.CaptureAnalyzer.Analyze(dir, quiet: true);
+            Assert.Contains("Transfers into surfaces (", analyzed, StringComparison.Ordinal);
+            Assert.Contains($"-> 0x{loadDepth:X8} (tiled), 64x64 format 0x000C0000, into the depth of a 64x64 scene: 2 times", analyzed, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    /// <summary>The transfer and scene bookkeeping allocates nothing once its rows exist (it runs per transfer and per
+    /// scene).</summary>
+    [Fact]
+    public void SurfaceTransferBookkeepingDoesNotAllocate()
+    {
+        SurfaceTransfers.Clear();
+        var scene = new BeginSceneCommand
+        {
+            Width = 64,
+            Height = 64,
+            Depth = new DepthSurfaceInfo(0x81000000, 0, 64, 0x01266000, 0, 1f, 0, true, false),
+        };
+        SurfaceTransfers.NoteScene(scene, 4);
+        SurfaceTransfers.NoteTransfer(SurfaceTransfers.Operation.Copy, 0x82000000, 0, 0x81000000, 0, 64 * 64 * 4, 64, 64, 0x000C0000, 1);
+        SurfaceTransfers.NoteScene(scene, 4);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int frame = 2; frame < 1000; frame++)
+        {
+            SurfaceTransfers.NoteTransfer(SurfaceTransfers.Operation.Copy, 0x82000000, 0, 0x81000000, 0, 64 * 64 * 4, 64, 64, 0x000C0000, frame);
+            SurfaceTransfers.NoteScene(scene, 4);
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Contains("\t999\t999\t999\t0\t0\t0\t0", SurfaceTransfers.ContextLines().Single(), StringComparison.Ordinal);
+    }
 }

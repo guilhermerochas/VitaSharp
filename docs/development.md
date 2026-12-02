@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=28d9a8d16cf14629f529b59aac82715ac1243541e4afb2d4a486d81aef8ec854 -->
+<!-- pair: development.pt-BR.md sha256=d8fd63c0a7fb21aa9d72281de244dc663e8f2c54c0574c6c15e36411f50ec375 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -14,7 +14,7 @@ How to build, test and change VitaSharp; back to the [README](../README.md). Pho
 
 Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). The first build downloads FFmpeg (videos
 and MP3/AAC); the other native libraries come from NuGet. On macOS FFmpeg comes from the system (`brew install
-ffmpeg`), and Vulkan from MoltenVK (`brew install molten-vk vulkan-loader`).
+ffmpeg@8`), and Vulkan from MoltenVK (`brew install molten-vk vulkan-loader`). It must be the 8.x series (libavcodec.62): Homebrew's plain ffmpeg formula is 9.x (libavcodec.63), so the keg-only ffmpeg@8 is used, found in opt/ffmpeg@8/lib under /opt/homebrew or /usr/local (`VITASHARP_FFMPEG` points elsewhere); the macOS CI job installs it, and the tests that decode with FFmpeg fail (not skip) when the `CI` variable is set and it is missing (`FFmpegRequirement`); without `CI` they skip.
 
 FFmpeg is downloaded once per user (`build/FFmpeg.proj`): the archive's SHA-256 is checked, and the five libraries
 are kept in a shared cache, `%LOCALAPPDATA%\VitaSharp\cache\ffmpeg\<tag>\<rid>` on Windows and
@@ -36,14 +36,22 @@ dotnet build -c Release
 dotnet run --project src/VitaSharp.Desktop -c Release          # opens the launcher
 dotnet run --project src/VitaSharp.Desktop -c Release -- run <TITLEID>   # opens a game directly
 dotnet test tests/VitaSharp.Tests -c Release --filter "Category!=Slow"  # quick tests (without the CPU fuzz)
+# (-o <folder outside the repository> works: the build records the repo root in the test assembly; else set VITASHARP_REPO_ROOT)
 build/coverage.ps1                                              # test coverage report (HTML + summary; also .sh)
 build/test-shards.ps1                                           # the same suite as 2 parallel processes (also .sh; -Shards N)
 build/testgame-run.ps1 <VitaSharp.Desktop> <vpk> <out>         # the test game headless: fails on a FAIL (also .sh)
 build/testgame-compare.ps1 <results.txt> <recording>          # a test game run against a real PS Vita's results (also .sh; -Record)
 ```
 
-The command line also has `install`, `install-firmware`, `boot-shell`, `test <scenario>` (automatic scenarios in
-[`tests/scenarios`](../tests/scenarios)), `replay-gpu`, `rerun`, `verify`, `imports`, `update` and more:
+Projects in `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memory; no window or graphics API), `VitaSharp.Gxm.Shader`
+(the shader translator: Vita GXP/USSE programs to the GLSL compiled to SPIR-V, with no emulator state; used by the
+core, the Vulkan renderer, the Desktop `shadercorpus` command and Android, and buildable on its own with `dotnet build
+src/VitaSharp.Gxm.Shader`), `VitaSharp.Renderer.Vulkan`, `VitaSharp.Desktop`, `VitaSharp.Mobile.Core`,
+`VitaSharp.Android` and `VitaSharp.Core.Generators` (source generators). The translator project cannot reference the
+core: what both use (`GxmFormats`, `GxmColorSurface`, the vertex and blend structs) lives in the translator, and what
+touches guest memory or files (`GxmBlendInfoReader`, `GxpScanner`, `ShaderRecipeStore`) stays in the core.
+
+The command line also has `install`, `install-firmware`, `boot-shell`, `test <scenario>` (automatic scenarios), `replay-gpu`, `rerun`, `verify`, `imports`, `update` and more:
 `VitaSharp.Desktop --help`. Ready packages (zip, installer, tar.gz, AppImage, .app, .dmg; ReadyToRun or Native AOT):
 `build/publish.ps1` / `build/publish.sh`.
 
@@ -144,7 +152,9 @@ Shell scripts follow the Google Shell Style Guide and must pass ShellCheck (CI j
   [user guide](user-guide.md#graphics-and-loading).
 - Profiling: `dotnet-trace` / `dotnet-counters` (`dotnet tool install -g dotnet-trace`, every OS); on Windows also
   PerfView and WPR/WPA (Windows Performance Toolkit). More in [`docs/notes/developer-tools.md`](notes/developer-tools.md).
-- Every environment variable is declared in `src/VitaSharp.Core/Util/EnvVars.cs`, with what it does.
+- Every environment variable is declared in `src/VitaSharp.Core/Util/EnvVars.cs`, with what it does. The ones the shader
+  translator reads take their value from `src/VitaSharp.Gxm.Shader/ShaderEnvVars.cs` (that project cannot reference the
+  core); `EnvVars` still lists them.
 
 ## Test requirements
 
@@ -157,7 +167,7 @@ What `dotnet test tests/VitaSharp.Tests` needs per system; a test whose requirem
 | shaderc (renderer and shader-compile tests; the renderer needs it too) | from the Silk.NET.Shaderc.Native package | from the package (found under `runtimes/linux-x64` also where Silk.NET's search misses it, as on Ubuntu); when that copy does not load: `sudo apt install libshaderc-dev` (Fedora, Arch: `shaderc`; loaded as `libshaderc.so.1`) | from the package, else Homebrew's `brew install shaderc` |
 | A desktop window (game overlay tests) | always | an X11 or Wayland display; headless: `xvfb-run dotnet test tests/VitaSharp.Tests` (`sudo apt install xvfb`) | skipped: AppKit creates windows only on the main thread, and the tests run on worker threads |
 | OCR (`screen-text`, `ScreenTextTests`, the F8 report's screen text) | the system's Windows.Media.Ocr (Windows 10/11, through Windows PowerShell 5.1) with an OCR language installed (Settings > Time & language > Language; Japanese for Japanese menus) | `sudo apt install tesseract-ocr` (`tesseract-ocr-jpn` for Japanese) | `brew install tesseract` (`tesseract-lang` for Japanese) |
-| FFmpeg (video and audio decode tests, the test game's `video` checks) | downloaded by the first build | downloaded by the first build | the system's: `brew install ffmpeg` |
+| FFmpeg (video and audio decode tests, the test game's `video` checks) | downloaded by the first build | downloaded by the first build | the system's: `brew install ffmpeg@8` |
 
 - Any system: `VK_DRIVER_FILES` (or `VK_ICD_FILENAMES`) set to the ICD manifest of a downloaded SwiftShader or Mesa
   build is used instead.

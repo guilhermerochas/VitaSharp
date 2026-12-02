@@ -1,6 +1,8 @@
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
+using VitaSharp.Core.Input;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 using static VitaSharp.Tests.HleHarness;
 
 namespace VitaSharp.Tests;
@@ -235,5 +237,73 @@ public sealed class DisplayCtrlTouchTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Equal(0, Call(t, "sceTouchSetSamplingState", 1, 1u));
         Assert.Equal(1, Call(t, "sceTouchPeek", 1, data, 1u));
         Assert.Equal(0u, GuestMemory.R32(data + 12)); // the scripted input has no rear touches
+    }
+
+    /// <summary>
+    /// The way the PSM runtime reads the panel (its scePssThread peeks one buffer at a time, many times a frame) sees a
+    /// tap as down, hold, up: one contact with the same report id and panel position while the finger stays down, then
+    /// reportNum 0. The "Gravar tudo" log keeps that sequence: one "[touch]" line each time what a read hands over
+    /// changes (reportNum, id, x/y, force), none for the reads in between, so a capture shows what the game received.
+    /// </summary>
+    [Fact]
+    public void APeekAtATimeSeesDownHoldUpAndTheLogKeepsTheSequence()
+    {
+        _harness.Emu.Host.Input = _input;
+        Touch t = _harness.Module<Touch>();
+        uint data = _harness.Alloc(0x90);
+        Assert.Equal(0, Call(t, "sceTouchSetSamplingState", 0, 1u));
+        var seen = new List<(uint Reports, byte Id, ushort X, ushort Y)>();
+        void Peek()
+        {
+            Assert.Equal(1, Call(t, "sceTouchPeek", 0, data, 1u));
+            uint reports = GuestMemory.R32(data + 12);
+            seen.Add(reports == 0 ? (0, 0, 0, 0) : (reports, GuestMemory.Read<byte>(data + 16), GuestMemory.Read<ushort>(data + 18), GuestMemory.Read<ushort>(data + 20)));
+        }
+
+        void PeekATap()
+        {
+            TouchDiagnostics.Reset();
+            seen.Clear();
+            _input.Front = [];
+            Peek();
+            _input.Front = [new TouchPoint(1, 0.052f, 0.39f)]; // a level button of a PSM game's UI (960x544: x 50, y 212)
+            for (int i = 0; i < 8; i++)
+            {
+                Peek();
+            }
+
+            _input.Front = [];
+            Peek();
+            Peek();
+        }
+
+        LogLevel level = Log.Level;
+        Log.Level = LogLevel.Info;
+        List<string> lines;
+        try
+        {
+            lines = LogCapture.Lines(LogLevel.Info, PeekATap);
+        }
+        finally
+        {
+            Log.Level = level;
+        }
+
+        // the guest: nothing, then the same contact held over every peek, then nothing
+        Assert.Equal(0u, seen[0].Reports);
+        Assert.Equal(1u, seen[1].Reports);
+        Assert.All(seen.Skip(1).Take(8), s => Assert.Equal(seen[1], s));
+        Assert.InRange(seen[1].Id, (byte)1, (byte)127);
+        Assert.Equal((ushort)99, seen[1].X); // 0.052 of 0..1919
+        Assert.Equal((ushort)423, seen[1].Y); // 0.39 of 0..1087
+        Assert.Equal(0u, seen[^2].Reports);
+        Assert.Equal(0u, seen[^1].Reports);
+
+        // the log: the three changes, in order, with what the guest got
+        List<string> touch = [.. lines.Where(l => l.Contains("[touch] front peek(count=1) -> 1:", StringComparison.Ordinal))];
+        Assert.Equal(3, touch.Count);
+        Assert.EndsWith("reportNum=0", touch[0], StringComparison.Ordinal);
+        Assert.EndsWith($"reportNum=1 [id {seen[1].Id} x 99 y 423 force 0]", touch[1], StringComparison.Ordinal);
+        Assert.EndsWith("reportNum=0", touch[2], StringComparison.Ordinal);
     }
 }

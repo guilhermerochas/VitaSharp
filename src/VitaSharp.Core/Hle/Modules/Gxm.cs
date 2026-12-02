@@ -922,13 +922,17 @@ public sealed partial class Gxm : HleModule
         }
 
         _sceneGate = NewSceneGate();
-        Gpu.Submit(new BeginSceneCommand
+        var begin = new BeginSceneCommand
         {
             Width = rt.Width, Height = rt.Height, Multisample = rt.MultisampleMode,
             Color = color,
             Depth = depth,
             YuvProfiles = new GxmYuvProfiles(c.YuvProfile[0], c.YuvProfile[1]),
-        });
+        };
+        // the transfers waiting on this scene's surfaces get their verdict (F8 "Transfers into surfaces")
+        uint colorBytes = color != null ? (ColorFormatTable(color.ColorFormat & 0xF1800000).BitsPerPixel + 7u) / 8u : 0u;
+        SurfaceTransfers.NoteScene(begin, colorBytes);
+        Gpu.Submit(begin);
         return 0;
     }
 
@@ -1230,7 +1234,7 @@ public sealed partial class Gxm : HleModule
     /// runs the wait and its delegates are made once and reused for later holds once the worker passed this one, so a
     /// held scene allocates nothing.
     /// </summary>
-    sealed class DisplayReleaseWait
+    sealed class DisplayReleaseWait : GpuQueue.IWaitSubject
     {
         readonly Gxm _gxm;
         readonly Func<bool> _released;
@@ -1248,6 +1252,9 @@ public sealed partial class Gxm : HleModule
 
         bool Released() => Sync.Released >= Target || !_gxm.Emu.Running;
 
+        /// <summary>Hang reports: the buffer the held scene renders into and how far the display got.</summary>
+        public string DescribeWait() => $"sync object 0x{Sync.Handle:X8} to leave the display (sceGxmBeginScene's fragment sync object: displays released {Interlocked.Read(ref Sync.Released)}, the scene needs {Target})";
+
         /// <summary>GPU worker: waits for the display to release the buffer, then passes the hold.</summary>
         void Run()
         {
@@ -1255,7 +1262,7 @@ public sealed partial class Gxm : HleModule
             long target = Target;
             // a flip takes a few vblanks; a buffer that never leaves the screen must not hang the GPU
             long w0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            bool ok = _gxm.Gpu.WorkerWait(_released, sync, 250);
+            bool ok = _gxm.Gpu.WorkerWait(_released, sync, 250, this);
             GpuQueue.CountDisplayHold(w0);
             if (TraceDisplaySync && ++_syncWaits % 30 == 1)
             {
@@ -2164,28 +2171,32 @@ public sealed partial class Gxm : HleModule
         cmd.State = state;
         // one zero-filled arena slice holds both stages' uniform blocks until the GPU worker executed the draw
         int vBytes = vp.Info.DataBytes, fBytes = fp.Info?.DataBytes ?? 0, vAligned = UniformArena.Align(vBytes);
-        if (vBytes + fBytes > 0)
+        // the chunk spans are heap memory a renderer frees when it ends: taken and used only inside the scope
+        using (UniformArena.Access())
         {
-            // the slice is zero (UniformArena); CopyUniforms writes the buffers' bytes and marks them
-            var chunk = cmd.UniformChunk = UniformArena.Rent(vAligned + fBytes, out int off, clear: false);
-            cmd.VertexUniformsOffset = off;
-            cmd.FragmentUniformsOffset = off + vAligned;
-            if (UbZeroFull) { chunk.Span.Slice(off, vAligned + fBytes).Clear(); chunk.MarkWritten(off, vAligned + fBytes); }
-            else if (UbZeroCheck) System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(chunk.Span.Slice(off, vAligned + fBytes)).Fill(PoisonWord);
+            if (vBytes + fBytes > 0)
+            {
+                // the slice is zero (UniformArena); CopyUniforms writes the buffers' bytes and marks them
+                var chunk = cmd.UniformChunk = UniformArena.Rent(vAligned + fBytes, out int off, clear: false);
+                cmd.VertexUniformsOffset = off;
+                cmd.FragmentUniformsOffset = off + vAligned;
+                if (UbZeroFull) { chunk.Span.Slice(off, vAligned + fBytes).Clear(); chunk.MarkWritten(off, vAligned + fBytes); }
+                else if (UbZeroCheck) System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(chunk.Span.Slice(off, vAligned + fBytes)).Fill(PoisonWord);
+            }
+            var uniforms = cmd.UniformChunk is { } uc ? uc.Span : default;
+            cmd.UniformsLate = UbLate && GpuQueue.LateUniformCopy != null;
+            cmd.Gate = cmd.UniformsLate && UbAtSceneEnd ? _sceneGate : null;
+            cmd.Scene = _sceneGate;
+            cmd.VertexUniformsLength = CopyUniforms(vp.Info, vUbs, uniforms.Slice(cmd.VertexUniformsOffset, vBytes), cmd.UniformChunk, cmd.VertexUniformsOffset, cmd, 0, cmd.UniformsLate);
+            cmd.FragmentUniformsLength = fp.Info != null ? CopyUniforms(fp.Info, fUbs, uniforms.Slice(cmd.FragmentUniformsOffset, fBytes), cmd.UniformChunk, cmd.FragmentUniformsOffset, cmd, 2, cmd.UniformsLate) : 0;
+            if (UbZeroCheck && !cmd.UniformsLate && cmd.UniformChunk != null)
+            {
+                CheckPoison(vp.Info, uniforms.Slice(cmd.VertexUniformsOffset, vBytes));
+                if (fp.Info != null) CheckPoison(fp.Info, uniforms.Slice(cmd.FragmentUniformsOffset, fBytes));
+            }
+            if (UbAudit) AuditDraw(vp, vUbs, cmd.VertexUniformsLength);
+            if (BtDrawIndexCount != 0 && indexCount == BtDrawIndexCount) LogDrawUniforms(vp, uniforms.Slice(cmd.VertexUniformsOffset, vBytes));
         }
-        var uniforms = cmd.UniformChunk is { } uc ? uc.Span : default;
-        cmd.UniformsLate = UbLate && GpuQueue.LateUniformCopy != null;
-        cmd.Gate = cmd.UniformsLate && UbAtSceneEnd ? _sceneGate : null;
-        cmd.Scene = _sceneGate;
-        cmd.VertexUniformsLength = CopyUniforms(vp.Info, vUbs, uniforms.Slice(cmd.VertexUniformsOffset, vBytes), cmd.UniformChunk, cmd.VertexUniformsOffset, cmd, 0, cmd.UniformsLate);
-        cmd.FragmentUniformsLength = fp.Info != null ? CopyUniforms(fp.Info, fUbs, uniforms.Slice(cmd.FragmentUniformsOffset, fBytes), cmd.UniformChunk, cmd.FragmentUniformsOffset, cmd, 2, cmd.UniformsLate) : 0;
-        if (UbZeroCheck && !cmd.UniformsLate && cmd.UniformChunk != null)
-        {
-            CheckPoison(vp.Info, uniforms.Slice(cmd.VertexUniformsOffset, vBytes));
-            if (fp.Info != null) CheckPoison(fp.Info, uniforms.Slice(cmd.FragmentUniformsOffset, fBytes));
-        }
-        if (UbAudit) AuditDraw(vp, vUbs, cmd.VertexUniformsLength);
-        if (BtDrawIndexCount != 0 && indexCount == BtDrawIndexCount) LogDrawUniforms(vp, uniforms.Slice(cmd.VertexUniformsOffset, vBytes));
         vUbs.AsSpan(0, Math.Min(vUbs.Length, 15)).CopyTo(cmd.VertexUniformAddrs);
         fUbs.AsSpan(0, Math.Min(fUbs.Length, 15)).CopyTo(cmd.FragmentUniformAddrs);
         cmd.PrimitiveType = (byte)(primType >> 26);
@@ -3128,7 +3139,7 @@ public sealed partial class Gxm : HleModule
     {
         if (!_patchers.TryGetValue(patcher, out var sp) || programId == 0 || outFp.Address == 0) return ERR_INVALID_POINTER;
         uint program = GuestMemory.R32(programId);
-        var blend = GxmBlendInfo.Read(blendInfo);
+        var blend = GxmBlendInfoReader.Read(blendInfo);
         ulong blendKey = blendInfo == 0 ? ulong.MaxValue : GuestMemory.R32(blendInfo);
         var key = (program, outputFormat, multisampleMode, blendKey, vertexProgram);
         GxmFragmentProgram? created = null;
@@ -3214,7 +3225,7 @@ public sealed partial class Gxm : HleModule
         GuestMemory.W32(handle + 4, program);
         _fragmentPrograms[handle] = new GxmFragmentProgram
         {
-            Handle = handle, Info = GxmProgramInfo.Get(program), Blend = GxmBlendInfo.Read(blendInfo), OutputFormat = outputFormat,
+            Handle = handle, Info = GxmProgramInfo.Get(program), Blend = GxmBlendInfoReader.Read(blendInfo), OutputFormat = outputFormat,
             MultisampleMode = multisampleMode, TexcoordRemap = remap,
         };
         _texcoordRemaps[handle] = remap;
@@ -3457,6 +3468,8 @@ public sealed partial class Gxm : HleModule
         MarkTransferred(syncObject);
         int bpp = TransferBpp(srcFormat);
         var notif = ReadNotification(notification);
+        SurfaceTransfers.NoteTransfer(SurfaceTransfers.Operation.Copy, srcAddr, srcType, dstAddr, dstType, (uint)Math.Abs(dstStride) * (dstY + height),
+            width, height, dstFormat, Display.FramesPresented);
         Gpu.Submit(new CallbackCommand
         {
             WriteAddress = dstAddr, WriteSize = (uint)Math.Abs(dstStride) * (dstY + height),
@@ -3494,6 +3507,8 @@ public sealed partial class Gxm : HleModule
         MarkTransferred(syncObject);
         int bpp = TransferBpp(dstFormat);
         var notif = ReadNotification(notification);
+        SurfaceTransfers.NoteTransfer(SurfaceTransfers.Operation.Fill, 0, 0, dstAddr, 0, (uint)Math.Abs(dstStride) * (dstY + height),
+            width, height, dstFormat, Display.FramesPresented);
         Gpu.Submit(new CallbackCommand
         {
             WriteAddress = dstAddr, WriteSize = (uint)Math.Abs(dstStride) * (dstY + height),
@@ -3529,6 +3544,8 @@ public sealed partial class Gxm : HleModule
         MarkTransferred(syncObject);
         int bpp = TransferBpp(srcFormat);
         var notif = ReadNotification(notification);
+        SurfaceTransfers.NoteTransfer(SurfaceTransfers.Operation.Downscale, srcAddr, 0, dstAddr, 0, (uint)Math.Abs(dstStride) * (dstY + srcHeight / 2),
+            srcWidth, srcHeight, dstFormat, Display.FramesPresented);
         Log.DebugOnce($"downscale-{srcAddr:X8}-{dstAddr:X8}", $"[gxm] TransferDownscale 0x{srcAddr:X8} ({srcX},{srcY} {srcWidth}x{srcHeight} stride {srcStride}) -> 0x{dstAddr:X8} ({dstX},{dstY} stride {dstStride}) fmt 0x{srcFormat:X8}");
         Gpu.Submit(new CallbackCommand
         {

@@ -32,18 +32,33 @@ internal static unsafe class Mem
     public static byte R8(CpuState* s, uint a)
     {
         DataAborts.Check(s, a, 1, false);
+        if (LoopReads.s_active)
+        {
+            LoopReads.Hit(s, a);
+        }
+
         return s->MemBase[a];
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ushort R16(CpuState* s, uint a)
     {
         DataAborts.Check(s, a, 2, false);
+        if (LoopReads.s_active)
+        {
+            LoopReads.Hit(s, a);
+        }
+
         return Unsafe.ReadUnaligned<ushort>(s->MemBase + a);
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint R32(CpuState* s, uint a)
     {
         DataAborts.Check(s, a, 4, false);
+        if (LoopReads.s_active)
+        {
+            LoopReads.Hit(s, a);
+        }
+
         if (WriteWatch.Enabled && a - WriteWatch.ReadLo + 3 < WriteWatch.ReadSpan + 3)
         {
             WriteWatch.ReadHit(a, 4);
@@ -55,6 +70,11 @@ internal static unsafe class Mem
     public static ulong R64(CpuState* s, uint a)
     {
         DataAborts.Check(s, a, 8, false);
+        if (LoopReads.s_active)
+        {
+            LoopReads.Hit(s, a);
+        }
+
         if (WriteWatch.Enabled && a - WriteWatch.ReadLo + 7 < WriteWatch.ReadSpan + 7)
         {
             WriteWatch.ReadHit(a, 8);
@@ -460,6 +480,11 @@ internal static unsafe class Arm
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ReserveExclusive(CpuState* s, uint addr)
     {
+        if (LoopReads.s_active)
+        {
+            LoopReads.Hit(s, addr); // LDREX reads through the pointer, not R32
+        }
+
         ref uint g = ref GenOf(addr);
         uint v;
         while (((v = Volatile.Read(ref g)) & 1) != 0)
@@ -482,12 +507,15 @@ internal static unsafe class Arm
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool BeginExclusiveStore(CpuState* s, uint addr)
     {
-        if (s->ExclusiveValid == 0 || s->ExclusiveAddr != addr)
+        // every STREX leaves the local monitor in Open Access, also one to another address than the LDREX's (ARM DDI
+        // 0406C A3.4.1): a later STREX to the reserved address fails
+        bool armed = s->ExclusiveValid != 0 && s->ExclusiveAddr == addr;
+        s->ExclusiveValid = 0;
+        if (!armed)
         {
             return false;
         }
 
-        s->ExclusiveValid = 0;
         uint snap = s->ExclusiveGen;
         return Interlocked.CompareExchange(ref GenOf(addr), snap + 1, snap) == snap;
     }

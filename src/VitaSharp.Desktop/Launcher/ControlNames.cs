@@ -51,6 +51,11 @@ static class ControlNames
         VitaControl.TwistLeft => T("CtlTwistLeft"),
         VitaControl.TwistRight => T("CtlTwistRight"),
         VitaControl.MotionRecenter => T("CtlRecenter"),
+        VitaControl.ArZoomIn => T("CtlArZoomIn"),
+        VitaControl.ArZoomOut => T("CtlArZoomOut"),
+        VitaControl.ArGrabCard => T("CtlArGrabCard"),
+        VitaControl.ArPadMove => T("CtlArPadMove"),
+        VitaControl.ArPanel => T("CtlArPanel"),
         VitaControl.PauseEmulation => T("CtlPauseEmulation"),
         _ => c.ToString(),
     };

@@ -1,0 +1,104 @@
+<!-- pair: ar-cards.pt-BR.md sha256=c6b0529f68ecede4d8375b3d3c91ab0b5d1bad298708472b4c828dd5a126b832 -->
+# VR cards (Ambiente AR virtual)
+
+**English** | [Português](ar-cards.pt-BR.md)
+
+Some Vita games use the rear camera to look at printed AR cards on a table and draw things on top of them. On a PC or
+a phone there is no Vita to point at a table, so VitaSharp can give the game a **virtual table** instead: the Vita's
+rear camera shows a table with your cards, seen from a virtual Vita that you move, and the Vita's motion sensors
+(accelerometer and gyroscope) follow that same virtual Vita, so the picture and the sensors always agree.
+
+## Off by default
+
+The option is called **Enable VR cards** (*Ativar cartas VR*) and it is **off by default**, on the desktop and on
+Android, globally and per game. While it is off nothing changes in any game: the cameras and the motion sensors keep
+their own settings, exactly as before. Turn it on only for the games that use AR cards.
+
+| Where | Desktop | Android |
+| --- | --- | --- |
+| Every game | **Settings > Emulation > Enable VR cards** (next to the back camera) | **Settings > Emulation > Enable VR cards** (coming with the app's next update; the setting is already shared and off) |
+| One game | the game's page > **Enable VR cards** (default / on / off); or, while playing, `Tab` > **Enable VR cards in this game** (applies at once, saved as the game's choice) | the game's settings (coming with the app's next update) |
+| Command line | `--ar-cards=on` | - |
+
+On Android, with the option on, an on-screen button turns the VR mode on while you play (coming with the app's
+update).
+
+## Your cards: the card folder
+
+Games recognise **only their own cards**. VitaSharp does not include them: you supply a picture of each card (a scan,
+a photo or an image you exported from the cards you printed). Put them in the **`ar-cards`** folder inside your
+[data folder](../README.md#where-your-data-lives), named by the card's number: `1.png`, `2.png` ... `6.png` (`.jpg` and
+`.jpeg` work too).
+
+| System | Card folder |
+| --- | --- |
+| Windows | `%APPDATA%\VitaSharp\ar-cards` |
+| Linux | `~/.local/share/VitaSharp/ar-cards` |
+| macOS | `~/Library/Application Support/VitaSharp/ar-cards` |
+| Android | `/sdcard/.vitasharp/ar-cards` (without "All files access": `Android/data/io.github.vitasharp/files/ar-cards`) |
+
+The folder is created (empty) when you turn the option on; **Settings > Emulation > VR card folder > Open card folder**
+opens it. A card without a picture shows a generic marker (`01` ... `06`, a black frame with the number), which is
+only there for tests: games do not recognise it. Crop each picture to the card's face, upright (the card's top edge at
+the top of the picture).
+
+You can also put the PDF of the cards you printed in the folder (for example `cards.pdf`): VitaSharp takes the
+JPEG images inside it, in the order they are in the file, as the cards 1, 2, ... 6; a loose picture (`1.png`...) wins
+over the PDF for its card. A PDF whose cards are drawn as vectors, or whose images are not JPEG (Flate, JPEG 2000), gives
+no card: the panel and the log say so, and then you save each card as an image.
+
+## Moving the virtual Vita
+
+The controls work only while the option is on; off, every key, button and the mouse do what they did before. The
+new ones (closer, farther, hold the card, right stick moves the Vita) are remappable in **Settings > Controls**, in the
+**VR cards (new)** group; the tilt, twist and re-centre keys are the ones of the motion group there.
+
+| Control | What it does |
+| --- | --- |
+| Middle mouse button + drag | Turns (left/right) and tilts (up/down) the Vita around the point it looks at |
+| `Shift` + middle button + drag | Walks over the table |
+| Mouse wheel, `PageUp` / `PageDown` | Closer / farther |
+| `T` / `G` / `F` / `H` (keypad `8` `5` `4` `6`) | Tilt forward / back / left / right |
+| `Shift` + `T` / `G` / `F` / `H` | Walk forward / back / left / right over the table |
+| `R` / `Y` (keypad `7` `9`) | Turn left / right |
+| `B`, keypad `2` or the `2` key | Re-centre: back to "holding the Vita over the table" |
+| `M` held with the mouse over a card | Drags that card on the table (release `M` to drop it) |
+| Controller `R3` | Switches the right stick between the game and the Vita (while it moves the Vita, the game reads it centred) |
+| Right stick (after `R3`) | Turns and tilts; with `L2` held it walks, with `R2` held it moves closer / farther |
+| Controller gyroscope | With **Use the controller's gyroscope** on (Settings > Controls), turning the controller turns the Vita |
+
+`Shift` is the left one; the right `Shift` counts too only while your keyboard mapping binds it to nothing (the default
+mapping makes it Select). While `R3` has given the right stick to the Vita, the game gets neither that stick nor
+`L2` / `R2` (which the default controller mapping makes L/R); `R3` again gives them back.
+
+## The Ambiente AR virtual panel
+
+`Tab` (remappable: **Settings > Controls > VR cards (new)**) opens and closes a panel on the right of the game window,
+with the option on or off; the game keeps running behind it and shows through the panel (85% opaque), and clicks on
+the panel never reach the game.
+
+| Part of the panel | What it does |
+| --- | --- |
+| Enable VR cards in this game | Turns the option on or off now, without restarting the game: on, the back camera shows the table and the motion sensors follow the virtual Vita; off, the back camera and the sensors are your own settings again. The choice is saved as the game's own (the game's page shows it) |
+| View from above | The table, its cards and the Vita (a dot where the lens is, a line to where it looks); the selected card has a blue outline. Drag a card to move it (it stays on the table) |
+| `01` ... `06` | The box puts the card on the table or takes it off; a click on the number selects the card |
+| All / None / Only selected | Which cards lie on the table |
+| Turn 15° | Turns the selected card |
+| Look at selected | The Vita moves over the selected card |
+| Distance `-` / `+` | The Vita's distance to the point it looks at (2 cm a click) |
+| Background | All dark, a plain room or **Webcam** ("My webcam behind") behind the table |
+
+## The background
+
+**Settings > Emulation > VR cards background** (or `--ar-cards-background=dark|room|webcam`) chooses what is behind the
+table when a game starts; the panel changes it while you play. **My webcam behind** shows your webcam's picture behind
+the table and the cards (the webcam of **Back camera** in the same settings; when the game already uses it, the same
+picture, the webcam is opened once). Without a webcam, or before it sends a picture, the background is grey and the
+panel says so ("No webcam"); the log has the same notice. Dark is the default.
+
+## What a capture says
+
+**Record everything** (`F8`) writes where the rear camera's picture comes from: the log has
+`Camera: Back camera -> Ambiente AR virtual ...` with the background, the cards on the table (and whether each came
+from your folder or is a generic marker) and the virtual Vita's pose, and `context.txt` has the same in its
+`rear camera:` line.

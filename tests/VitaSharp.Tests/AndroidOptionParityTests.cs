@@ -132,7 +132,7 @@ public sealed class AndroidOptionParityTests : IDisposable
         nameof(LauncherSettings.CpuBackend), nameof(LauncherSettings.CpuMhz), nameof(LauncherSettings.FastLoading), nameof(LauncherSettings.ResScale),
         nameof(LauncherSettings.FastShaderCompile), nameof(LauncherSettings.BackgroundShaderCompile),
         nameof(LauncherSettings.LoadShaderCacheBeforePlaying), nameof(LauncherSettings.PrecompileCode),
-        nameof(LauncherSettings.KernelPlugins), nameof(LauncherSettings.StartupView), nameof(LauncherSettings.TrophySound),
+        nameof(LauncherSettings.KernelPlugins), nameof(LauncherSettings.StartupView), nameof(LauncherSettings.TrophySound), nameof(LauncherSettings.ArCards), nameof(LauncherSettings.ArCardsBackground),
         nameof(LauncherSettings.Language),
     ];
 
@@ -175,13 +175,14 @@ public sealed class AndroidOptionParityTests : IDisposable
         [nameof(LauncherSettings.SkippedUpdate)] = "the launcher's updater",
         [nameof(LauncherSettings.AudioDevice)] = "an OpenAL output of a PC (the phone routes audio itself)",
         [nameof(LauncherSettings.Model)] = "the PlayStation TV model option; its Android side (controllers on the phone) is the roadmap's PS TV item",
+        [nameof(LauncherSettings.PspKernel)] = "the PSP kernel option (VITASHARP_PSP_KERNEL works on both); its Android settings entry is part of the roadmap's \"Kernel do PSP\" item",
     };
 
     /// <summary>Per-game options: the same property on <see cref="GameSettings"/> or desktop-only.</summary>
     private static readonly string[] s_sameOnAndroidPerGame =
     [
         nameof(GameOptions.ResScale), nameof(GameOptions.FrameRate), nameof(GameOptions.FastLoading),
-        nameof(GameOptions.LoadShaderCacheBeforePlaying), nameof(GameOptions.PrecompileCode), nameof(GameOptions.SystemLanguage),
+        nameof(GameOptions.LoadShaderCacheBeforePlaying), nameof(GameOptions.PrecompileCode), nameof(GameOptions.SystemLanguage), nameof(GameOptions.ArCards),
     ];
 
     private static readonly Dictionary<string, string> s_desktopOnlyPerGame = new()

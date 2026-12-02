@@ -36,7 +36,20 @@ public sealed unsafe class H264Encoder : IDisposable
         _pkt = ffmpeg.av_packet_alloc();
     }
 
+    /// <summary>The encoders SceAvcenc may use, in the order they are tried: Cisco's OpenH264 (in the LGPL FFmpeg build
+    /// the emulator ships), then FFmpeg's default H.264 encoder ("", libx264 in GPL builds such as Homebrew's). The
+    /// tests hold each of them to SceAvcenc's contract; other encoders FFmpeg may have (asynchronous hardware ones such
+    /// as h264_videotoolbox or h264_mf) are never picked by name.</summary>
+    internal static IReadOnlyList<string> EncoderCandidates { get; } = ["libopenh264", ""];
+
     public static H264Encoder? TryCreate(int width, int height, int fps, int bitRate, int gop)
+    {
+        return TryCreate(width, height, fps, bitRate, gop, EncoderCandidates);
+    }
+
+    /// <summary>The encoder from the first of the given FFmpeg encoder names that opens ("" = FFmpeg's default H.264
+    /// encoder). Tests name each of <see cref="EncoderCandidates"/> alone, to hold every one to SceAvcenc's contract.</summary>
+    internal static H264Encoder? TryCreate(int width, int height, int fps, int bitRate, int gop, IReadOnlyList<string> encoderNames)
     {
         if (width <= 0 || height <= 0 || (width & 1) != 0 || (height & 1) != 0 || !FFmpegLoader.Available)
         {
@@ -44,7 +57,7 @@ public sealed unsafe class H264Encoder : IDisposable
         }
 
         fps = Math.Clamp(fps, 1, 120);
-        foreach (string? name in new[] { "libopenh264", "" })
+        foreach (string name in encoderNames)
         {
             AVCodec* codec = name.Length > 0 ? ffmpeg.avcodec_find_encoder_by_name(name) : ffmpeg.avcodec_find_encoder(AVCodecID.AV_CODEC_ID_H264);
             if (codec == null)
@@ -65,6 +78,7 @@ public sealed unsafe class H264Encoder : IDisposable
             // global header: the parameter sets also come out in extradata, before the first picture (SceAvcenc gives
             // them to the caller when the encoder is set up, for the MP4's avcC)
             ctx->flags |= ffmpeg.AV_CODEC_FLAG_LOW_DELAY | ffmpeg.AV_CODEC_FLAG_GLOBAL_HEADER;
+            RequestZeroLatency(ctx);
             if (ffmpeg.avcodec_open2(ctx, codec, null) < 0)
             {
                 ffmpeg.avcodec_free_context(&ctx);
@@ -76,6 +90,26 @@ public sealed unsafe class H264Encoder : IDisposable
         }
         Log.WarnOnce("h264enc-none", "No H.264 encoder in FFmpeg: video recording produces no pictures");
         return null;
+    }
+
+    /// <summary>
+    /// SceAvcenc answers each sceAvcencEncode with that picture's access unit, so the encoder may hold no picture
+    /// back. AV_CODEC_FLAG_LOW_DELAY and max_b_frames = 0 are not enough for every FFmpeg encoder: libx264 (the
+    /// default H.264 encoder of GPL builds such as Homebrew's) keeps its preset's rate-control lookahead and MB-tree
+    /// (40 pictures at "medium") and gives nothing back until they fill. Its zero-latency tune turns them off (no
+    /// lookahead, no B-frames, no frame threads). The option is set through FFmpeg's option system on the encoder's
+    /// private options, so an encoder without it (OpenH264, which has no lookahead) just ignores it.
+    /// </summary>
+    private static void RequestZeroLatency(AVCodecContext* ctx)
+    {
+        if (ctx->priv_data == null)
+        {
+            return;
+        }
+
+        // the return value is ignored on purpose: an encoder without a "tune" option, or whose tunes have other
+        // names, keeps its defaults
+        _ = ffmpeg.av_opt_set(ctx->priv_data, "tune", "zerolatency", 0);
     }
 
     /// <summary>Encodes one picture (planes read through the given row pitches) and returns the access units the

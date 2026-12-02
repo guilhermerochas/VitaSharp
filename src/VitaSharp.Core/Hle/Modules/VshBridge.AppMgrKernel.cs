@@ -1,6 +1,7 @@
 using VitaSharp.Core.Io;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 
 namespace VitaSharp.Core.Hle.Modules;
 
@@ -362,11 +363,10 @@ public sealed partial class AppMgr
     /// 0x810232ec). The caller's right to the id first (<see cref="MountByIdAllowed"/>, 0x80800009); only ids 900 (an
     /// application) and 901 (save data) mount, any other id, or a NULL path or output, is 0x80800001. The path goes
     /// through the overlay (ksceFiosKernelOverlayResolveSync) and must be in the id's folders
-    /// (<see cref="MountByIdSource"/>), else 0x8080000C. The module then mounts it with kscePfsMount at a mount point of
-    /// its own and approves it for the shell; that mount is not emulated yet (0x80800007, a default: see the roadmap).
+    /// (<see cref="MountByIdSource"/>), else 0x8080000C. Then the mount itself (<see cref="MountById"/>).
     /// The names of the comparisons are the firmware's own folder prefixes, fixed by the module.
     /// </summary>
-    [Hle(Nid = 0x1574E1A4, Library = "SceAppMgrForDriver", Default = true)]
+    [Hle(Nid = 0x1574E1A4, Library = "SceAppMgrForDriver")]
     int ksceAppMgr_1574E1A4(uint id, uint path, uint passcode, uint result)
     {
         if (!MountByIdAllowed(id))
@@ -384,7 +384,376 @@ public sealed partial class AppMgr
             return unchecked((int)0x8080000C);
         }
 
-        return unchecked((int)0x80800007);
+        return MountById(id, path, passcode, result);
+    }
+
+    /// <summary>The mounts NID_1574E1A4 made (SceAppMgr 3.74's list at 0x8108374c, records of 0x1D0 bytes): mount
+    /// point to the caller's path as it was given.</summary>
+    [SnapshotMissing] // states of builds before it: none
+    readonly Dictionary<string, string> _mountsById = new(StringComparer.Ordinal);
+
+    /// <summary>The mount point prefix of SceAppMgr 3.74 (0x81044c7c, "PD"), fixed by the module.</summary>
+    const string MountByIdPrefix = "PD";
+
+    /// <summary>The program authority ID NID_1574E1A4 mounts with (the record's first slot): 0x2F00000000000001.</summary>
+    const uint MountByIdAuthorityLow = 1, MountByIdAuthorityHigh = 0x2F000000;
+
+    /// <summary>The authority IDs the mount is approved for afterwards: 0x2800000000000001 and
+    /// 0x2800000000007001.</summary>
+    const uint ApprovedAuthorityHigh = 0x28000000, ApprovedShellLow = 1, ApprovedSecondLow = 0x7001;
+
+    /// <summary>The PFS modes of the mount: 10 an application, 9 save data with its sealed key, 7 save data again
+    /// after the keystone check.</summary>
+    const uint PfsModeApplication = 10, PfsModeSaveData = 9, PfsModeSaveDataPlain = 7;
+
+    /// <summary>The sizes of the sealed key (sce_sys/sealedkey) and the keystone (sce_sys/keystone) the module reads.</summary>
+    const int SealedKeySize = 0x50, KeystoneSize = 0x60;
+
+    /// <summary>SceAppMgr 3.74's errors of the mount: a short sealed key (0x80800043), a short keystone (0x80800005), a
+    /// path already mounted (0x80800003), a keystone the passcode does not open (0x80800006).</summary>
+    const int MountShortSealedKey = unchecked((int)0x80800043), MountShortKeystone = unchecked((int)0x80800005);
+    const int MountAlreadyMounted = unchecked((int)0x80800003), MountBadPasscode = unchecked((int)0x80800006);
+
+    /// <summary>
+    /// The path normalization of SceAppMgr 3.74 (0x81015a44, 0x124 bytes): a host0: path stays as it is; repeated
+    /// slashes become one, a ':' is followed by one slash, a trailing slash goes; "..", or a path of 0x124 bytes or
+    /// more, is refused (null).
+    /// </summary>
+    internal static string? NormalizeMountPath(string path)
+    {
+        const int Limit = 0x124;
+        if (path.Length >= Limit)
+        {
+            return null;
+        }
+
+        if (path.StartsWith("host0:", StringComparison.Ordinal))
+        {
+            return path;
+        }
+
+        var normalized = new System.Text.StringBuilder(path.Length + 1);
+        int index = 0;
+        while (index < path.Length)
+        {
+            char character = path[index];
+            if (character == ':')
+            {
+                normalized.Append(':');
+                index++;
+                if (index >= path.Length || path[index] != '/')
+                {
+                    normalized.Append('/');
+                }
+
+                continue;
+            }
+
+            if (character == '/')
+            {
+                while (index < path.Length && path[index] == '/')
+                {
+                    index++;
+                }
+
+                if (index < path.Length)
+                {
+                    normalized.Append('/');
+                }
+
+                continue;
+            }
+
+            if (character == '.' && index + 1 < path.Length && path[index + 1] == '.')
+            {
+                return null;
+            }
+
+            normalized.Append(character);
+            index++;
+        }
+
+        return normalized.Length >= Limit ? null : normalized.ToString();
+    }
+
+    /// <summary>
+    /// NID_1574E1A4's mount (SceAppMgr 3.74 0x810232ec, after the checks). The output is cleared; the normalized path
+    /// (<see cref="NormalizeMountPath"/>, refused 0x80800001) must not be the path of a mount already made (0x80800003).
+    /// The mount point is "PD", ten hex digits of the secure processor's random number (SceSblSsMgrForDriver
+    /// 4F9BFBE5) and "d"; the record's program authority ID 0x2F00000000000001 is the one kscePfsMount mounts with:
+    /// id 900 in mode 10 without a key; id 901 with the key of the folder's sce_sys/sealedkey
+    /// (<see cref="SaveDataKey"/>) in mode 9, then, when the mount's sce_sys/keystone is empty or passes
+    /// ksceSblPostSsMgrVerifyKeystone (or ksceSblUtMgrHasFlag7 is set), unmounted and mounted again in mode 7. The
+    /// output is the mount point with "0:" (its device); the mount's keystone is read (<see cref="ReadKeystone"/>); a
+    /// path outside host0: and ux0:data needs the passcode (NULL 0x80800001), which
+    /// ksceSblPostSsMgrVerifyKeystoneWithPasscode checks against the keystone (0x80800006). A failure up to there
+    /// unmounts what was mounted and clears the output. Then the mount is approved for 0x2800000000000001 and
+    /// 0x2800000000007001 (already approved passes) and the record joins the list; a failed approval answers its
+    /// error and, as in the module, leaves the mount as it is.
+    /// Not here: the save data's param.sfo account check (0x81017c74) that follows the passcode for id 901; it is
+    /// reached only once the secure processor's sealed key decryption passes, which is not emulated.
+    /// </summary>
+    int MountById(uint id, uint path, uint passcode, uint result)
+    {
+        GuestMemory.Fill(result, 0, 16);
+        string given = GuestMemory.ReadCString(path, 0x123);
+        string? normalized = NormalizeMountPath(GuestMemory.ReadCString(path, 0x124));
+        if (normalized == null)
+        {
+            return unchecked((int)0x80800001);
+        }
+
+        lock (_mountsById)
+        {
+            if (_mountsById.ContainsValue(normalized))
+            {
+                return MountAlreadyMounted;
+            }
+        }
+
+        const uint ScratchSize = 0x30 + KeystoneSize + SealedKeySize + 0x124;
+        uint scratch;
+        using (ProcessScope.Enter(KernelSpace.KernelPid))
+        {
+            scratch = Mem.Alloc(ScratchSize, "kernel:SceAppMgrMountById", MemoryRegion.Kernel, 16);
+        }
+
+        var buffers = new MountByIdBuffers(scratch, scratch + 0x10, scratch + 0x20, scratch + 0x30, scratch + 0x30 + KeystoneSize,
+            scratch + 0x30 + KeystoneSize + SealedKeySize);
+        GuestMemory.Fill(scratch, 0, ScratchSize);
+        try
+        {
+            SystemServicesVsh services = Emu.Hle.Modules.OfType<SystemServicesVsh>().First();
+            IoFileMgr io = Emu.Hle.Modules.OfType<IoFileMgr>().First();
+            int answer = services.ksceSblRngPseudoRandomNumberThroughEntry(buffers.Random, 8);
+            if (answer < 0)
+            {
+                return answer;
+            }
+
+            string mountPoint = MountByIdPrefix + Convert.ToHexString(GuestMemory.ReadSpan(buffers.Random, 5)).ToLowerInvariant() + "d";
+            GuestMemory.WriteCString(buffers.Point, mountPoint, 0x10);
+            bool flag7 = services.ksceSblUtMgrHasFlagThroughEntry() != 0;
+            answer = MountByIdPfs(services, io, id, path, passcode, result, mountPoint, flag7, buffers);
+            if (answer < 0)
+            {
+                if (GuestMemory.Read<byte>(result) != 0)
+                {
+                    io.kscePfsUnmountThroughEntry(buffers.Point);
+                }
+
+                GuestMemory.Fill(result, 0, 16);
+                return answer;
+            }
+
+            answer = io.kscePfsApproveThroughEntry(buffers.Point, 0, ApprovedShellLow, ApprovedAuthorityHigh);
+            if (answer < 0)
+            {
+                return answer;
+            }
+
+            answer = io.kscePfsApproveThroughEntry(buffers.Point, 0, ApprovedSecondLow, ApprovedAuthorityHigh);
+            if (answer < 0 && answer != unchecked((int)0x80010011))
+            {
+                return answer;
+            }
+
+            lock (_mountsById)
+            {
+                _mountsById[mountPoint] = given;
+            }
+
+            return 0;
+        }
+        finally
+        {
+            Mem.Free(scratch);
+        }
+    }
+
+    /// <summary>The kernel buffers of one NID_1574E1A4 mount: the random number, the mount point, the key, the keystone,
+    /// the sealed key and a path.</summary>
+    readonly record struct MountByIdBuffers(uint Random, uint Point, uint Key, uint Keystone, uint SealedKey, uint Path);
+
+    /// <summary>NID_1574E1A4's PFS mount and keystone checks (see <see cref="MountById"/>): 0, or the error, with
+    /// <paramref name="result"/> naming the mount when one is still made.</summary>
+    int MountByIdPfs(SystemServicesVsh services, IoFileMgr io, uint id, uint path, uint passcode, uint result, string mountPoint, bool flag7, MountByIdBuffers buffers)
+    {
+        int answer;
+        if (id == 900)
+        {
+            answer = io.kscePfsMountThroughEntry(path, buffers.Point, MountByIdAuthorityLow, MountByIdAuthorityHigh, 0, PfsModeApplication);
+            if (answer < 0)
+            {
+                return answer;
+            }
+        }
+        else
+        {
+            answer = SaveDataKey(services, path, buffers);
+            if (answer < 0)
+            {
+                return answer;
+            }
+
+            uint keyArgument = GuestMemory.ReadSpan(buffers.Key, 0x10).IndexOfAnyExcept((byte)0) >= 0 ? buffers.Key : 0;
+            answer = io.kscePfsMountThroughEntry(path, buffers.Point, MountByIdAuthorityLow, MountByIdAuthorityHigh, keyArgument, PfsModeSaveData);
+            if (answer < 0)
+            {
+                return answer;
+            }
+
+            WriteMountByIdResult(result, mountPoint);
+            answer = ReadKeystone(result, buffers);
+            if (answer < 0)
+            {
+                return answer;
+            }
+
+            bool remount = true;
+            if (GuestMemory.ReadSpan(buffers.Keystone, KeystoneSize).IndexOfAnyExcept((byte)0) >= 0)
+            {
+                remount = services.ksceSblPostSsMgrVerifyKeystoneThroughEntry(buffers.Keystone, 0) == 0;
+            }
+
+            if (remount || flag7)
+            {
+                answer = io.kscePfsUnmountThroughEntry(buffers.Point);
+                if (answer < 0)
+                {
+                    return answer;
+                }
+
+                GuestMemory.Fill(result, 0, 16);
+                answer = io.kscePfsMountThroughEntry(path, buffers.Point, MountByIdAuthorityLow, MountByIdAuthorityHigh, keyArgument, PfsModeSaveDataPlain);
+                if (answer < 0)
+                {
+                    return answer;
+                }
+            }
+        }
+
+        WriteMountByIdResult(result, mountPoint);
+        answer = ReadKeystone(result, buffers);
+        if (answer < 0)
+        {
+            return answer;
+        }
+
+        if (!IsPasscodeFreeSource(GuestMemory.ReadCString(path, 0x124)))
+        {
+            if (passcode == 0)
+            {
+                return unchecked((int)0x80800001);
+            }
+
+            if (services.ksceSblPostSsMgrVerifyKeystoneWithPasscodeThroughEntry(buffers.Keystone, passcode) < 0)
+            {
+                return MountBadPasscode;
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>The sources SceAppMgr 3.74 mounts without a passcode and whose sealed key it does not use (0x8101807c):
+    /// host0: and ux0:data (with '/' or '\' after the drive). The prefixes are the module's own, fixed by it.</summary>
+    static bool IsPasscodeFreeSource(string source)
+    {
+        return source.StartsWith("host0:", StringComparison.Ordinal) || source.StartsWith("ux0:data", StringComparison.Ordinal)
+            || source.StartsWith("ux0:\\data", StringComparison.Ordinal) || source.StartsWith("ux0:/data", StringComparison.Ordinal);
+    }
+
+    /// <summary>The output of NID_1574E1A4: the mount point and "0:" (16 bytes).</summary>
+    static void WriteMountByIdResult(uint result, string mountPoint)
+    {
+        GuestMemory.Fill(result, 0, 16);
+        GuestMemory.WriteCString(result, mountPoint + "0:", 16);
+    }
+
+    /// <summary>
+    /// The save data's key (SceAppMgr 3.74 0x81016ed4): "&lt;path&gt;/sce_sys/sealedkey" opened with the kernel's
+    /// ksceIoOpen (0x10001) and its 0x50 bytes read (fewer 0x80800043, the open's error as it is), then
+    /// ksceSblPostSsMgrDecryptSealedkey into the key; under host0: and ux0:data the key is cleared (no key).
+    /// </summary>
+    int SaveDataKey(SystemServicesVsh services, uint path, MountByIdBuffers buffers)
+    {
+        string sealedKeyPath = GuestMemory.ReadCString(path, 0x124) + "/sce_sys/sealedkey";
+        int answer = ReadKernelFile(sealedKeyPath, 0x10001, 4, buffers.SealedKey, SealedKeySize, MountShortSealedKey);
+        if (answer < 0)
+        {
+            return answer;
+        }
+
+        answer = services.ksceSblPostSsMgrDecryptSealedkeyThroughEntry(buffers.SealedKey, buffers.Key);
+        if (answer < 0)
+        {
+            return answer;
+        }
+
+        if (IsPasscodeFreeSource(sealedKeyPath))
+        {
+            GuestMemory.Fill(buffers.Key, 0, 0x10);
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// The mount's keystone (SceAppMgr 3.74 0x81016698): "&lt;mount&gt;sce_sys/keystone" resolved through the FIOS
+    /// overlay for the calling process and its 0x60 bytes read with the kernel's ksceIoOpen (fewer 0x80800005; the
+    /// overlay's or the open's error as it is).
+    /// </summary>
+    int ReadKeystone(uint result, MountByIdBuffers buffers)
+    {
+        string keystonePath = GuestMemory.ReadCString(result, 16) + "sce_sys/keystone";
+        GuestMemory.Fill(buffers.Path, 0, 0x124);
+        uint request = buffers.Path;
+        GuestMemory.WriteCString(request, keystonePath, 0x40);
+        uint resolved;
+        using (ProcessScope.Enter(KernelSpace.KernelPid))
+        {
+            resolved = Mem.Alloc(0x124, "kernel:SceAppMgrKeystonePath", MemoryRegion.Kernel);
+        }
+
+        try
+        {
+            GuestMemory.Fill(resolved, 0, 0x124);
+            Fios2User fios = Emu.Hle.Modules.OfType<Fios2User>().First();
+            int answer = fios.ksceFiosKernelOverlayResolveSyncThroughEntry(ProcessScope.CurrentPid, 0, request, resolved, 0x124);
+            if (answer != 0)
+            {
+                return answer;
+            }
+
+            return ReadKernelFile(GuestMemory.ReadCString(resolved, 0x124), 1, 0, buffers.Keystone, KeystoneSize, MountShortKeystone);
+        }
+        finally
+        {
+            Mem.Free(resolved);
+        }
+    }
+
+    /// <summary>Reads <paramref name="size"/> bytes of <paramref name="path"/> with the kernel's ksceIoOpen (the
+    /// module's flags and mode), ksceIoRead and ksceIoClose into <paramref name="buffer"/>: 0, the open's error, or
+    /// <paramref name="shortRead"/> when fewer bytes come.</summary>
+    int ReadKernelFile(string path, int flags, int mode, uint buffer, int size, int shortRead)
+    {
+        IoFileMgr io = Emu.Hle.Modules.OfType<IoFileMgr>().First();
+        int fd = io.sceIoOpen(path, flags, mode);
+        if (fd < 0)
+        {
+            return fd;
+        }
+
+        int count = io.sceIoReadThroughEntry(fd, buffer, (uint)size);
+        io.sceIoCloseThroughEntry(fd);
+        if (count < 0)
+        {
+            return count;
+        }
+
+        return count == size ? 0 : shortRead;
     }
 
     /// <summary>
