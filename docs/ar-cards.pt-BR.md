@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=38b56a30e9f1ed8b7b9c5d460c4f60cebe09d73793dbfa33a1ba700429d488c7 -->
+<!-- pair: ar-cards.md sha256=2b8b6a8a7a8e77bbb401536122418e52a79b2ef6fce47ff77a9f69e1b9bce1c3 -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -44,12 +44,29 @@ alto da imagem). PDF ainda não é lido: exporte cada carta como imagem.
 
 ## Mover o Vita virtual
 
+Os controles só valem com a opção ligada; desligada, toda tecla, botão e o mouse fazem o que já faziam. Os novos
+(aproximar, afastar, segurar o cartão, analógico direito move o Vita) são remapeáveis em **Configurações > Controles**,
+no grupo **Cartas VR (novo)**; as teclas de inclinar, girar e recentralizar são as do grupo de movimento de lá.
+
 | Controle | O que faz |
 | --- | --- |
+| Botão do meio do mouse + arrastar | Gira (esquerda/direita) e inclina (cima/baixo) o Vita em volta do ponto para onde ele olha |
+| `Shift` + botão do meio + arrastar | Anda sobre a mesa |
+| Roda do mouse, `PageUp` / `PageDown` | Aproximar / afastar |
+| `T` / `G` / `F` / `H` (`8` `2` `4` `6` do teclado numérico) | Inclinar para frente / trás / esquerda / direita |
+| `Shift` + `T` / `G` / `F` / `H` | Andar para frente / trás / esquerda / direita sobre a mesa |
+| `R` / `Y` (`7` `9` do teclado numérico) | Girar para esquerda / direita |
 | `B`, `5` do teclado numérico ou a tecla `5` | Recentralizar: volta a "segurando o Vita sobre a mesa" |
+| `M` segurado com o mouse sobre um cartão | Arrasta esse cartão na mesa (solte o `M` para largar) |
+| `R3` do controle | Alterna o analógico direito entre o jogo e o Vita (enquanto ele move o Vita, o jogo o lê no centro) |
+| Analógico direito (depois do `R3`) | Gira e inclina; com `L2` segurado anda, com `R2` segurado aproxima / afasta |
+| Giroscópio do controle | Com **Usar giroscópio do controle** ligado (Configurações > Controles), girar o controle gira o Vita |
 
-Os outros controles (mouse, teclado, controle, a janela que mostra a mesa de fora, os fundos sala e webcam) chegam nas
-próximas atualizações desta funcionalidade; o plano está no roadmap.
+O `Shift` é o da esquerda: o `Shift` da direita também é o Select no mapeamento padrão do teclado. Os gatilhos fazem
+L/R no mapeamento padrão do controle, então o jogo também vê L/R enquanto `L2` / `R2` estão segurados.
+
+A janela que mostra a mesa de fora e os fundos sala e webcam chegam nas próximas atualizações desta funcionalidade; o
+plano está no roadmap.
 
 ## O que a captura diz
 

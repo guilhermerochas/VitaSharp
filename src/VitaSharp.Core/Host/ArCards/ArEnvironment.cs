@@ -11,7 +11,7 @@ namespace VitaSharp.Core.Host.ArCards;
 /// pose), so what the game sees through the camera and what it reads from the accelerometer always agree. The front
 /// camera keeps its own source. Platform neutral (desktop and Android share it); thread-safe.
 /// </summary>
-public sealed class ArEnvironment : ICameraSource, IMotionSource
+public sealed partial class ArEnvironment : ICameraSource, IMotionSource
 {
     /// <summary>Sample spacing of the sensors in microseconds (250 Hz, like <see cref="Input.VirtualMotion"/>).</summary>
     public const long StepUs = 4000;
@@ -27,9 +27,10 @@ public sealed class ArEnvironment : ICameraSource, IMotionSource
     private readonly ArScene _scene;
     private readonly ICameraSource? _front;
     private ArPose _pose = ArPose.OverTable;
+    // where the controls want the Vita: the pose follows it smoothly (ArEnvironment.Controls.cs)
+    private ArPose _goal = ArPose.OverTable;
     private readonly ArPose _home = ArPose.OverTable;
     private long _version;
-    private bool _recenterHeld;
     // sensors: the orientation of the last sample and its host time
     private long _lastUs = -1;
     private Quaternion _sampled;
@@ -59,7 +60,20 @@ public sealed class ArEnvironment : ICameraSource, IMotionSource
             lock (_lock)
             {
                 _pose = value.Clamped(_scene);
+                _goal = _pose;
                 Interlocked.Increment(ref _version);
+            }
+        }
+    }
+
+    /// <summary>Where the controls are taking the Vita; <see cref="Pose"/> follows it smoothly (<see cref="Tick"/>).</summary>
+    public ArPose Goal
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _goal;
             }
         }
     }
@@ -74,39 +88,44 @@ public sealed class ArEnvironment : ICameraSource, IMotionSource
         }
     }
 
-    /// <summary>Back to "Segurando sobre a mesa".</summary>
+    /// <summary>Back to "Segurando sobre a mesa" (the pose eases there; the yaw unwinds the shortest way).</summary>
     public void Recenter()
     {
         lock (_lock)
         {
-            _pose = _home.Clamped(_scene);
+            ArPose home = _home.Clamped(_scene);
+            _goal = home with { Yaw = _goal.Yaw + MathF.IEEERemainder(home.Yaw - _goal.Yaw, 2 * MathF.PI) };
+            _grabbed = null;
             Interlocked.Increment(ref _version);
         }
 
         Log.Info("AR cards: Vita re-centred (" + _home.Describe() + ")");
     }
 
-    /// <summary>The keyboard state in this mode: <paramref name="mappedRecenter"/> is the mapped "Recentralizar" (B,
-    /// keypad 5); the 5 of the number row (<see cref="RecenterKeys"/>) re-centres too. Acts on the rising edge.</summary>
-    public void SetKeys(IReadOnlySet<string> keys, bool mappedRecenter)
+    /// <summary>The keyboard and controller state in this mode: <paramref name="held"/> from the mapped controls (its
+    /// Recenter is the mapped "Recentralizar": B, keypad 5); the 5 of the number row (<see cref="RecenterKeys"/>)
+    /// re-centres too.</summary>
+    public void SetKeys(IReadOnlySet<string> keys, ArHeldControls held)
     {
-        bool recenter = mappedRecenter;
+        bool recenter = held.Recenter;
         foreach (string key in RecenterKeys)
         {
             recenter |= keys.Contains(key);
         }
 
-        bool rising;
+        SetHeld(held with { Recenter = recenter });
+    }
+
+    /// <summary>Only the re-centre controls (the mapped one and the 5 key); the other held controls stay.</summary>
+    public void SetKeys(IReadOnlySet<string> keys, bool mappedRecenter)
+    {
+        ArHeldControls held;
         lock (_lock)
         {
-            rising = recenter && !_recenterHeld;
-            _recenterHeld = recenter;
+            held = _held;
         }
 
-        if (rising)
-        {
-            Recenter();
-        }
+        SetKeys(keys, held with { Recenter = mappedRecenter });
     }
 
     /// <summary>Renders the current rear-camera picture into <paramref name="rgba"/>.</summary>
@@ -146,6 +165,11 @@ public sealed class ArEnvironment : ICameraSource, IMotionSource
 
         int w = width > 0 ? width : 640;
         int h = height > 0 ? height : 480;
+        lock (_lock)
+        {
+            _pictureAspect = w / (float)h;
+        }
+
         Log.Info($"Camera: Back camera -> {Describe()}, {w}x{h} at {fps} fps");
         return new Stream(this, w, h, fps);
     }
@@ -183,6 +207,7 @@ public sealed class ArEnvironment : ICameraSource, IMotionSource
         {
             while (!_stop.Wait(_intervalMs))
             {
+                _owner.Tick(NowUs());
                 RenderIfChanged();
             }
         }
@@ -213,7 +238,10 @@ public sealed class ArEnvironment : ICameraSource, IMotionSource
     /// <summary>Always on: in this mode the virtual Vita is the motion source.</summary>
     public bool HasSensors => true;
 
-    public int ReadSamples(Span<MotionSample> dest) => Generate(Stopwatch.GetTimestamp() * 1_000_000 / Stopwatch.Frequency, dest);
+    public int ReadSamples(Span<MotionSample> dest) => Generate(NowUs(), dest);
+
+    /// <summary>Host monotonic time in microseconds (the time base of <see cref="Tick"/> and <see cref="Generate"/>).</summary>
+    public static long NowUs() => (long)(Stopwatch.GetTimestamp() * (1_000_000.0 / Stopwatch.Frequency));
 
     /// <summary>
     /// The sensor samples from the previous call up to host time <paramref name="nowUs"/>, one every <see cref="StepUs"/>:
@@ -228,6 +256,7 @@ public sealed class ArEnvironment : ICameraSource, IMotionSource
             return 0;
         }
 
+        Tick(nowUs);
         lock (_lock)
         {
             Quaternion target = _pose.Orientation;

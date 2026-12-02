@@ -412,6 +412,8 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
             m.MouseDown += (_, b) => HidMouse?.Button(HidButton(b), true, VitaSharp.Core.Hle.Modules.Hid.NowUs);
             m.MouseUp += (_, b) => HidMouse?.Button(HidButton(b), false, VitaSharp.Core.Hle.Modules.Hid.NowUs);
             m.Scroll += (_, wheel) => HidMouse?.Move(0, 0, (int)MathF.Round(wheel.Y), VitaSharp.Core.Hle.Modules.Hid.NowUs);
+            // "Ativar cartas VR": the wheel brings the virtual Vita closer / farther (nothing with the option off)
+            m.Scroll += (_, wheel) => _hostInput.Wheel(wheel.Y);
             m.MouseMove += (_, pos) =>
             {
                 // the paired mouse moves by the pointer's travel (with the cursor captured, the raw deltas)
@@ -514,6 +516,13 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
                     _mouseLast = pos;
                     return;
                 }
+                if (ArCards != null)
+                {
+                    // "Ativar cartas VR": where the pointer is over the game's screen, for holding a card with M
+                    var (screenX, screenY) = ToGameScreen(pos);
+                    _hostInput.PointerMoved(screenX, screenY);
+                }
+
                 if (mouse.IsButtonPressed(MouseButton.Left) && !_mouseKeysDown.Contains(MouseButton.Left))
                 {
                     UpdateTouch(pos, true, false);
@@ -1050,6 +1059,15 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
         var size = _window.Size;
         float sx = size.X > 0 ? _fbW / (float)size.X : 1, sy = size.Y > 0 ? _fbH / (float)size.Y : 1;
         return ((int)(pos.X * sx), (int)(pos.Y * sy));
+    }
+
+    /// <summary>Window coordinates to the letterboxed 960x544 game image, 0..1 (may fall outside).</summary>
+    (float X, float Y) ToGameScreen(System.Numerics.Vector2 pos)
+    {
+        var size = _window.Size;
+        float scale = Math.Min(size.X / 960f, size.Y / 544f);
+        float ox = (size.X - 960 * scale) / 2, oy = (size.Y - 544 * scale) / 2;
+        return ((pos.X - ox) / (960 * scale), (pos.Y - oy) / (544 * scale));
     }
 
     void UpdateTouch(System.Numerics.Vector2 pos, bool down, bool back)
