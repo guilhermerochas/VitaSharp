@@ -111,6 +111,10 @@ test host) logs `previous sessions: N ended in this process, none held` (INFO), 
 memory after full collections (a leak: something process-wide keeps them)`: an ended emulator something process-wide
 still points at (a static, an event, a cache) two full GCs after its end (Util/SessionLifetime.cs). The F8 capture's
 context.txt has the same line. Each held session keeps its whole system (hundreds of MB).
+`PERF managed heap` (periodic PERF lines and context.txt, Util/ManagedHeapGrowth.cs): the generations after the
+last full GC (gen0, gen1, gen2, LOH, POH), committed and fragmented memory, and the heap left by the first, the
+largest and the last full GC with the growth per minute. `PERF allocated` gives the heap's size now, garbage included;
+a heap left by full GCs that keeps climbing is memory something holds (a leak), not garbage.
 The line counts the held sessions; it does not name what holds them. To find the root: `dotnet-dump collect -p <pid>
 --type Heap`, then `dotnet-dump analyze` with `dumpheap -stat -type VitaSharp.Core.Emulator` (the exact class's MT),
 `dumpheap -mt <MT> -short` and `gcroot <address>` of one of them (the static named next to the array may be a guess of

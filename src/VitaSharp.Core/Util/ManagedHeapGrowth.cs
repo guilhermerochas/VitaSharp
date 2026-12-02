@@ -1,0 +1,129 @@
+using System.Diagnostics;
+using System.Globalization;
+
+namespace VitaSharp.Core.Util;
+
+/// <summary>
+/// "PERF managed heap": what the managed heap keeps after full (generation 2) collections and how that grows. The
+/// PERF allocated line has only the heap's size now, which mixes garbage not yet collected with what is really held; a
+/// leak shows as the size left after each full collection climbing (the test host's leak, 29/11/2026: committed 8.3 GB,
+/// generation 2 4.1 GB and the large object heap 3.9 GB after 42 full collections, read from a dump because no line had
+/// it). The line gives the generations after the last full collection, the committed and fragmented memory, and the
+/// size after the first, the largest and the last full collection seen since <see cref="Start"/>, with the growth per
+/// minute. Costs one finalizer run per full collection (an object that re-registers itself, as the runtime's own
+/// Gen2GcCallback); nothing per frame.
+/// </summary>
+public static class ManagedHeapGrowth
+{
+    /// <summary>The heap left after one full collection.</summary>
+    internal readonly record struct Sample(long Index, long Timestamp, long LiveBytes);
+
+    private static readonly object s_lock = new();
+    private static Sample? s_first;
+    private static Sample? s_last;
+    private static Sample? s_largest;
+    private static int s_fullCollections;
+    private static int s_started;
+
+    /// <summary>Starts following the full collections (the first session of the process; later calls do nothing).</summary>
+    public static void Start()
+    {
+        if (Interlocked.Exchange(ref s_started, 1) == 0)
+        {
+            _ = new FullCollectionWatch();
+        }
+    }
+
+    /// <summary>The size the last full collection left, recorded once per collection (the finalizer, or a report).</summary>
+    private static void Record()
+    {
+        GCMemoryInfo info = GC.GetGCMemoryInfo(GCKind.Any);
+        if (info.Index == 0 || info.Generation != 2)
+        {
+            return;
+        }
+
+        var sample = new Sample(info.Index, Stopwatch.GetTimestamp(), info.HeapSizeBytes);
+        lock (s_lock)
+        {
+            if (s_last is { } last && last.Index >= sample.Index)
+            {
+                return;
+            }
+
+            s_first ??= sample;
+            s_last = sample;
+            s_fullCollections++;
+            if (s_largest is not { } largest || sample.LiveBytes > largest.LiveBytes)
+            {
+                s_largest = sample;
+            }
+        }
+    }
+
+    /// <summary>The line now (the log's periodic PERF lines and the F8 capture's context.txt).</summary>
+    public static string Line()
+    {
+        Record();
+        GCMemoryInfo full = GC.GetGCMemoryInfo(GCKind.FullBlocking);
+        GCMemoryInfo background = GC.GetGCMemoryInfo(GCKind.Background);
+        GCMemoryInfo lastFull = background.Index > full.Index ? background : full;
+        lock (s_lock)
+        {
+            return Format(lastFull.Index, Generations(lastFull), lastFull.TotalCommittedBytes, lastFull.FragmentedBytes, s_first, s_largest, s_last, s_fullCollections);
+        }
+    }
+
+    private static long[] Generations(GCMemoryInfo info)
+    {
+        ReadOnlySpan<GCGenerationInfo> generations = info.GenerationInfo;
+        long[] after = new long[5];
+        for (int i = 0; i < Math.Min(after.Length, generations.Length); i++)
+        {
+            after[i] = generations[i].SizeAfterBytes;
+        }
+
+        return after;
+    }
+
+    /// <summary>The line from its numbers (pure, unit-tested). <paramref name="generationsAfter"/>: gen0, gen1, gen2,
+    /// large and pinned object heaps after the last full collection (<paramref name="lastFullIndex"/>, 0 = none yet).</summary>
+    internal static string Format(long lastFullIndex, long[] generationsAfter, long committedBytes, long fragmentedBytes,
+        Sample? first, Sample? largest, Sample? last, int fullCollections)
+    {
+        CultureInfo inv = CultureInfo.InvariantCulture;
+        string now = lastFullIndex == 0
+            ? "no full GC yet"
+            : string.Format(inv, "after the last full GC (#{0}) gen0 {1:F0} gen1 {2:F0} gen2 {3:F0} LOH {4:F0} POH {5:F0} MB, committed {6:F0} MB, fragmented {7:F0} MB",
+                lastFullIndex, Mb(generationsAfter[0]), Mb(generationsAfter[1]), Mb(generationsAfter[2]), Mb(generationsAfter[3]), Mb(generationsAfter[4]),
+                Mb(committedBytes), Mb(fragmentedBytes));
+        if (first is not { } f || last is not { } l || largest is not { } top)
+        {
+            return $"PERF managed heap: {now}; heap left by full GCs: none seen yet";
+        }
+
+        double minutes = (l.Timestamp - f.Timestamp) / (double)Stopwatch.Frequency / 60.0;
+        string rate = minutes > 0 ? string.Format(inv, ", {0:+0;-0;0} MB/min", Mb(l.LiveBytes - f.LiveBytes) / minutes) : "";
+        return string.Format(inv,
+            "PERF managed heap: {0}; heap left by full GCs: first {1:F0} MB (#{2}), largest {3:F0} MB (#{4}), last {5:F0} MB (#{6}), {7} full GCs in {8:F1} min{9} (a heap that keeps climbing after full GCs is held, not garbage: see the previous sessions line)",
+            now, Mb(f.LiveBytes), f.Index, Mb(top.LiveBytes), top.Index, Mb(l.LiveBytes), l.Index, fullCollections, minutes, rate);
+    }
+
+    private static double Mb(long bytes) => bytes / 1048576.0;
+
+    /// <summary>An object no one keeps: its finalizer runs after the collection that found it dead, records it and
+    /// re-registers, so once it reached generation 2 it runs after each full collection.</summary>
+    private sealed class FullCollectionWatch
+    {
+        ~FullCollectionWatch()
+        {
+            if (Environment.HasShutdownStarted)
+            {
+                return;
+            }
+
+            Record();
+            GC.ReRegisterForFinalize(this);
+        }
+    }
+}
