@@ -16,16 +16,39 @@ namespace VitaSharp.Tests;
 /// The order is forced by the test, never by host timing: holder threads keep the application's cores busy until they
 /// are let go, each thread is seen in line for a core (<see cref="Scheduler.IsWaitingForCore"/>) before the next one
 /// starts, and the outcome is the order the threads got their core in.
+/// Since the Metal Gear Solid 3 logo hang the three threadmgr rules of 01/12/2026 (no turn among equals, affinity
+/// masks, priority change to the tail) are off by default and switched on by their keys: these tests switch them on
+/// (threadmgr's mode) and the tests named "ByDefault..." check the default mode, so both stay covered.
 /// </summary>
 [Collection("guest")]
-public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
+public sealed class SchedulerContractTests : IDisposable
 {
-    private readonly HleHarness _h = new(fx, "sched");
+    private readonly HleHarness _h;
     private readonly List<ManualResetEventSlim> _gates = [];
     private readonly ConcurrentQueue<string> _order = new();
+    private readonly bool _equalSlicing = Scheduler.EqualPrioritySlicing;
+    private readonly bool _affinity = Scheduler.CoreAffinity;
+    private readonly bool _tail = Scheduler.TailOnPriorityChange;
+
+    public SchedulerContractTests(GuestMemoryFixture fx)
+    {
+        SetMode(threadmgr: true);
+        _h = new HleHarness(fx, "sched");
+    }
+
+    /// <summary>threadmgr's rules (the keys at 0/1/1) or the default ones (no keys).</summary>
+    private static void SetMode(bool threadmgr)
+    {
+        Scheduler.EqualPrioritySlicing = !threadmgr;
+        Scheduler.CoreAffinity = threadmgr;
+        Scheduler.TailOnPriorityChange = threadmgr;
+    }
 
     public void Dispose()
     {
+        Scheduler.EqualPrioritySlicing = _equalSlicing;
+        Scheduler.CoreAffinity = _affinity;
+        Scheduler.TailOnPriorityChange = _tail;
         foreach (ManualResetEventSlim gate in _gates)
         {
             gate.Set();
@@ -247,6 +270,95 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
     /// FW 3.74 picks another thread only for a strictly higher ready priority, 0x8100a720, and no timer asks for a
     /// reschedule), and a lower-priority one never takes the core of a running thread.
     /// </summary>
+    /// <summary>
+    /// With no key set the scheduler runs the rules it had before 01/12/2026 (Metal Gear Solid 3 stuck at the logo in
+    /// about 5 of 12 boots with the new ones, 0 of 4 without): a turn among equals, no affinity masks, a priority change
+    /// keeps the place in line; each key switches its threadmgr rule on, and the F8 context line names all three.
+    /// </summary>
+    [Fact]
+    public void ByDefaultTheSchedulerRunsTheRulesFromBefore0112()
+    {
+        Assert.True(Scheduler.EqualSliceFrom(null));
+        Assert.False(Scheduler.EqualSliceFrom("0"));
+        Assert.False(Scheduler.AffinityFrom(null));
+        Assert.True(Scheduler.AffinityFrom("1"));
+        Assert.False(Scheduler.PriorityTailFrom(null));
+        Assert.True(Scheduler.PriorityTailFrom("1"));
+        SetMode(threadmgr: false);
+        Assert.Equal(
+            "scheduler: equal-priority turn on (VITASHARP_SCHED_EQUAL_SLICE), affinity masks off (VITASHARP_SCHED_AFFINITY), priority change to tail off (VITASHARP_SCHED_PRIORITY_TAIL)",
+            Scheduler.ModeLine());
+        SetMode(threadmgr: true);
+        Assert.Equal(
+            "scheduler: equal-priority turn off (VITASHARP_SCHED_EQUAL_SLICE), affinity masks on (VITASHARP_SCHED_AFFINITY), priority change to tail on (VITASHARP_SCHED_PRIORITY_TAIL)",
+            Scheduler.ModeLine());
+    }
+
+    /// <summary>Default mode: a running thread gives its core to an equal-priority thread in line at its check when
+    /// every core is busy (the turn among equals).</summary>
+    [Fact]
+    public void ByDefaultARunningThreadGivesItsCoreToAnEqual()
+    {
+        SetMode(threadmgr: false);
+        ManualResetEventSlim gate = Gate(), runnerGate = Gate();
+        List<GuestRun> holders = FillCores(gate, leaveFree: 1);
+        bool running = false;
+        GuestRun runner = _h.Start(_ =>
+        {
+            Volatile.Write(ref running, true);
+            runnerGate.Wait();
+        }, "runner", 120);
+        Until(() => Volatile.Read(ref running), "the runner to take the last core");
+        GuestThread r = runner.Thread;
+        GuestRun lower = Queued("p150", 150);
+        Assert.False(Scheduler.ShouldYield(r)); // a lower priority does not preempt
+        GuestRun equal = Queued("p120", 120);
+        Assert.True(Scheduler.ShouldYield(r)); // equal priority, every core busy: its turn
+        runnerGate.Set();
+        gate.Set();
+        JoinAll([runner, equal, lower]);
+        JoinAll(holders);
+    }
+
+    /// <summary>Default mode: the cores are one pool, so a thread pinned to a busy core runs on the free one at once.</summary>
+    [Fact]
+    public void ByDefaultAPinnedThreadTakesAnyFreeCore()
+    {
+        SetMode(threadmgr: false);
+        ManualResetEventSlim first = Gate(), rest = Gate();
+        GuestRun pinnedHolder = Holder(first, "holder-pinned-core");
+        GuestRun otherHolder = Holder(rest, "holder-other");
+        int pinnedCore = pinnedHolder.Thread.CoreIndex;
+        GuestRun pinned = _h.Start(_ => _order.Enqueue("pinned"), "pinned", 64, 0x10000 << pinnedCore);
+        _h.Join(pinned); // ran with its own core still held
+        Assert.Equal(["pinned"], _order);
+        first.Set();
+        rest.Set();
+        _h.Join(pinnedHolder);
+        _h.Join(otherHolder);
+    }
+
+    /// <summary>Default mode: a thread in line keeps its place when its priority changes, so the raised thread runs
+    /// before the two equals that got in line after it.</summary>
+    [Fact]
+    public void ByDefaultAReadyThreadKeepsItsPlaceWhenItsPriorityChanges()
+    {
+        SetMode(threadmgr: false);
+        ManualResetEventSlim rest = Gate(), first = Gate();
+        ThreadMgr threadMgr = _h.Module<ThreadMgr>();
+        GuestRun one = Holder(first, "holder-first");
+        List<GuestRun> others = [Holder(rest, "holder-a"), Holder(rest, "holder-b")];
+        GuestRun raised = Queued("raised", 130);
+        GuestRun[] equals = [Queued("a", 120), Queued("b", 120)];
+        Assert.Equal(0, threadMgr.sceKernelChangeThreadPriority(raised.Thread.Uid, 120));
+        first.Set();
+        JoinAll([raised, .. equals]);
+        Assert.Equal(["raised", "a", "b"], _order);
+        rest.Set();
+        _h.Join(one);
+        JoinAll(others);
+    }
+
     [Fact]
     public void ARunningThreadYieldsOnlyToAHigherPriority()
     {

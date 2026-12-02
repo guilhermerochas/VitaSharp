@@ -80,9 +80,31 @@ public static class Scheduler
     /// net (every core hand-over wakes the chosen thread itself), so it is long.</summary>
     internal const int SafetyPollMilliseconds = 100;
 
-    /// <summary>A/B (<see cref="EnvVars.SchedEqualSlice"/>=1): a running thread also gives its core to an equal-priority one
-    /// at its periodic check when every core is busy (the turn among equals VitaSharp had before 01/12/2026).</summary>
-    public static bool EqualPrioritySlicing = Environment.GetEnvironmentVariable(EnvVars.SchedEqualSlice) == "1";
+    /// <summary>A running thread also gives its core to an equal-priority one at its periodic check when every core is
+    /// busy (the turn among equals VitaSharp had before 01/12/2026). On by default again: the three scheduler changes
+    /// of 01/12/2026 left Metal Gear Solid 3 stuck at the collection logo in about 5 of 12 boots (0 of 4 with all three
+    /// off), so they stay off until the lost FIOS operation is found; <see cref="EnvVars.SchedEqualSlice"/>=0 gives
+    /// threadmgr's rule (no turn among equals).</summary>
+    public static bool EqualPrioritySlicing = EqualSliceFrom(Environment.GetEnvironmentVariable(EnvVars.SchedEqualSlice));
+
+    /// <summary><see cref="EqualPrioritySlicing"/> for a value of <see cref="EnvVars.SchedEqualSlice"/> (null: unset).</summary>
+    internal static bool EqualSliceFrom(string? value) => value != "0";
+
+    /// <summary><see cref="CoreAffinity"/> for a value of <see cref="EnvVars.SchedAffinity"/> (null: unset).</summary>
+    internal static bool AffinityFrom(string? value) => value == "1";
+
+    /// <summary><see cref="TailOnPriorityChange"/> for a value of <see cref="EnvVars.SchedPriorityTail"/> (null: unset).</summary>
+    internal static bool PriorityTailFrom(string? value) => value == "1";
+
+    /// <summary>"scheduler: equal-priority turn on (VITASHARP_SCHED_EQUAL_SLICE), affinity masks off
+    /// (VITASHARP_SCHED_AFFINITY), priority change to tail off (VITASHARP_SCHED_PRIORITY_TAIL)": the three switchable
+    /// rules as this run has them, for the F8 capture's context.txt.</summary>
+    public static string ModeLine()
+    {
+        return $"scheduler: equal-priority turn {OnOff(EqualPrioritySlicing)} ({EnvVars.SchedEqualSlice}), affinity masks {OnOff(CoreAffinity)} ({EnvVars.SchedAffinity}), priority change to tail {OnOff(TailOnPriorityChange)} ({EnvVars.SchedPriorityTail})";
+    }
+
+    private static string OnOff(bool on) => on ? "on" : "off";
 
     /// <summary>Statistics and tests: preemptions asked of a running thread the moment a higher priority got in line.</summary>
     public static long PreemptRequests;
@@ -90,9 +112,10 @@ public static class Scheduler
     private static Pool PoolOf(GuestThread t) => t.OnSystemCore ? s_sys : s_app;
     private static int CoresOf(Pool pool) => Math.Min(pool == s_sys ? SystemCores : Cores, MaxCores);
 
-    /// <summary>A/B (<see cref="EnvVars.SchedAffinity"/>=0): ignore the threads' affinity masks (every thread may run on
-    /// every core of its pool).</summary>
-    public static bool CoreAffinity = Environment.GetEnvironmentVariable(EnvVars.SchedAffinity) != "0";
+    /// <summary>Honour the threads' affinity masks (threadmgr's placement). Off by default since the Metal Gear Solid 3
+    /// logo hang (see <see cref="EqualPrioritySlicing"/>): every thread may run on every core of its pool;
+    /// <see cref="EnvVars.SchedAffinity"/>=1 turns the masks on.</summary>
+    public static bool CoreAffinity = AffinityFrom(Environment.GetEnvironmentVariable(EnvVars.SchedAffinity));
 
     /// <summary>
     /// The cores of a pool of <paramref name="cores"/> that a thread's affinity mask allows, one bit per core. The mask
@@ -513,9 +536,10 @@ public static class Scheduler
         }
     }
 
-    /// <summary>A/B (<see cref="EnvVars.SchedPriorityTail"/>=0): a thread in line keeps its place when its priority
-    /// changes (VitaSharp before 01/12/2026).</summary>
-    public static bool TailOnPriorityChange = Environment.GetEnvironmentVariable(EnvVars.SchedPriorityTail) != "0";
+    /// <summary>A thread in line joins the tail of its new priority when its priority changes (threadmgr). Off by default
+    /// since the Metal Gear Solid 3 logo hang (see <see cref="EqualPrioritySlicing"/>): it keeps its place, as before
+    /// 01/12/2026; <see cref="EnvVars.SchedPriorityTail"/>=1 turns it on.</summary>
+    public static bool TailOnPriorityChange = PriorityTailFrom(Environment.GetEnvironmentVariable(EnvVars.SchedPriorityTail));
 
     /// <summary>A thread's affinity mask changed (sceKernelChangeThreadCpuAffinityMask): a runner whose core left its
     /// mask leaves it at once, and a thread in line may now preempt a core of its new mask.</summary>

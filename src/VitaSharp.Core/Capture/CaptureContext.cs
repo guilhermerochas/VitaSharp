@@ -130,6 +130,7 @@ public static class CaptureContext
         sb.AppendLine($"where: {Where(emu)}");
         // the emulated console model and what differs on it (Hle/ConsoleIdentity.cs)
         sb.AppendLine(ModelLine(emu));
+        sb.AppendLine(Kernel.Scheduler.ModeLine());
         // waiting for the player, loading or busy (Input/InputWaitMonitor.cs): report.txt's "Screen state"
         sb.AppendLine($"screen: {Input.InputWaitMonitor.Describe()}");
         if (RearCameraInfo is { } rearCamera)
