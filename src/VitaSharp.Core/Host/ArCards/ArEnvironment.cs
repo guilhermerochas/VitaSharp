@@ -84,7 +84,85 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
         lock (_lock)
         {
             edit(_scene);
+            UpdateBackdropLocked();
             Interlocked.Increment(ref _version);
+        }
+    }
+
+    // "Minha webcam atras": the host's rear camera source, its stream while that background is chosen, its last frame
+    private ICameraSource? _backdropCamera;
+    private ICameraStream? _backdropStream;
+    private byte[] _backdropRgba = [];
+    private long _backdropSequence;
+    private bool _backdropWarned;
+
+    /// <summary>The host's webcam for the "Minha webcam atras" background (the rear camera's own source; null = none,
+    /// the background is grey).</summary>
+    public ICameraSource? BackdropCamera
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _backdropCamera;
+            }
+        }
+        set
+        {
+            lock (_lock)
+            {
+                _backdropStream?.Dispose();
+                _backdropStream = null;
+                _backdropCamera = value;
+                UpdateBackdropLocked();
+                Interlocked.Increment(ref _version);
+            }
+        }
+    }
+
+    /// <summary>The webcam background is chosen but no webcam picture arrives (none, or not started yet): it is grey.</summary>
+    public bool WebcamMissing
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _scene.Background == ArBackground.Webcam && (_backdropStream == null || _backdropStream.Frames.Sequence == 0);
+            }
+        }
+    }
+
+    /// <summary>Opens the webcam while its background is chosen and closes it otherwise.</summary>
+    private void UpdateBackdropLocked()
+    {
+        if (_scene.Background != ArBackground.Webcam)
+        {
+            if (_backdropStream != null)
+            {
+                _backdropStream.Dispose();
+                _backdropStream = null;
+                _backdropSequence = 0;
+            }
+
+            return;
+        }
+
+        if (_backdropStream == null && _backdropCamera != null)
+        {
+            try
+            {
+                _backdropStream = _backdropCamera.Open(CameraFacing.Back, 640, 480, 30);
+            }
+            catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                Log.Warn($"AR cards: the webcam for the background could not open: {e.Message}");
+            }
+        }
+
+        if (_backdropStream == null && !_backdropWarned)
+        {
+            _backdropWarned = true;
+            Log.Warn("AR cards: background \"Minha webcam atras\" without a webcam: grey background (pick a webcam as the back camera in Settings > Emulation)");
         }
     }
 
@@ -133,7 +211,14 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
     {
         lock (_lock)
         {
-            ArRenderer.Render(_scene, _pose, rgba, width, height);
+            int backdropWidth = 0;
+            int backdropHeight = 0;
+            if (_backdropStream != null && _backdropStream.Frames.CopyLatest(ref _backdropRgba, out backdropWidth, out backdropHeight, out long sequence))
+            {
+                _backdropSequence = sequence;
+            }
+
+            ArRenderer.Render(_scene, _pose, rgba, width, height, _backdropRgba, backdropWidth, backdropHeight);
         }
     }
 
@@ -142,7 +227,9 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
     {
         lock (_lock)
         {
-            return "Ambiente AR virtual (Ativar cartas VR): " + _scene.Describe() + "; Vita " + _pose.Describe();
+            string webcam = _scene.Background != ArBackground.Webcam ? ""
+                : _backdropStream == null ? " (no webcam: grey)" : " (webcam " + string.Join(", ", _backdropCamera?.DeviceNames ?? []) + ")";
+            return "Ambiente AR virtual (Ativar cartas VR): " + _scene.Describe() + webcam + "; Vita " + _pose.Describe();
         }
     }
 
@@ -176,6 +263,12 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
 
     public void Dispose()
     {
+        lock (_lock)
+        {
+            _backdropStream?.Dispose();
+            _backdropStream = null;
+        }
+
         _front?.Dispose();
     }
 

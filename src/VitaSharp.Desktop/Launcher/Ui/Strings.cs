@@ -464,6 +464,11 @@ public static class Strings
     public static string ArCardsFolder => T();
     public static string ArCardsFolderDetail(string path) => F(T(), path);
     public static string ArCardsOpenFolder => T();
+    public static string ArCardsBackground => T();
+    public static string ArCardsBackgroundDetail => T();
+    public static string ArCardsBackgroundDark => T();
+    public static string ArCardsBackgroundRoom => T();
+    public static string ArCardsBackgroundWebcam => T();
     public static string CameraPickPicture => T();
     public static string CameraPickTitle => T();
     public static string CameraPictureFileType => T();

@@ -23,6 +23,8 @@ public sealed class LauncherSettings
     /// camera and the motion sensors come from the "Ambiente AR virtual" (--ar-cards=on,
     /// <see cref="Core.Host.ArCards.ArCardsOption"/>). Off by default: nothing changes in any game.</summary>
     public bool ArCards { get; set; } = Core.Host.ArCards.ArCardsOption.DefaultEnabled;
+    /// <summary>"Fundo das cartas VR": "" = all dark (the default), "room", "webcam" (--ar-cards-background=).</summary>
+    public string ArCardsBackground { get; set; } = "";
     /// <summary>"Microfone" (--microphone=): "" = the system's default capture device, "none" = off (silence), "tone" = a
     /// 440 Hz test tone, or a capture device name (<see cref="Core.Host.MicrophoneSpec"/>).</summary>
     public string Microphone { get; set; } = "";
@@ -386,6 +388,11 @@ public sealed class LauncherSettings
         foreach (string arCards in Core.Host.ArCards.ArCardsOption.RunOptions(Core.Host.ArCards.ArCardsOption.Resolve(ArCards, game?.ArCards)))
         {
             yield return arCards;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ArCardsBackground))
+        {
+            yield return $"{Core.Host.ArCards.ArCardsOption.BackgroundOption}={ArCardsBackground.Trim()}";
         }
 
         if (!string.IsNullOrWhiteSpace(Microphone))

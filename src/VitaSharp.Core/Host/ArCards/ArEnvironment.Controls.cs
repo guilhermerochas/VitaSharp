@@ -219,6 +219,12 @@ public sealed partial class ArEnvironment
             ApplyHeldLocked(dt);
             ClampGoalLocked();
             MoveGrabLocked();
+            // a new webcam picture behind the table: the camera renders again
+            if (_backdropStream != null && _backdropStream.Frames.Sequence != _backdropSequence)
+            {
+                Interlocked.Increment(ref _version);
+            }
+
             ArPose before = _pose;
             float k = 1f - MathF.Exp(-dt * FollowRate);
             _pose = new ArPose(

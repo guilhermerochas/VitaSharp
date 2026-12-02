@@ -13,6 +13,26 @@ public static class ArCardsOption
     /// <summary>The run option: <c>--ar-cards=on</c>.</summary>
     public const string Option = "--ar-cards";
 
+    /// <summary>The background behind the table at start: <c>--ar-cards-background=dark|room|webcam</c> (the setting
+    /// "Fundo das cartas VR"; dark by default).</summary>
+    public const string BackgroundOption = "--ar-cards-background";
+
+    /// <summary>The setting's value of a background ("" = dark, the default).</summary>
+    public static string BackgroundValue(ArBackground background) => background switch
+    {
+        ArBackground.Room => "room",
+        ArBackground.Webcam => "webcam",
+        _ => "",
+    };
+
+    /// <summary>The background of a setting value or option ("room", "webcam"; anything else = dark).</summary>
+    public static ArBackground ParseBackground(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "room" => ArBackground.Room,
+        "webcam" => ArBackground.Webcam,
+        _ => ArBackground.Dark,
+    };
+
     /// <summary>Off unless the player turns it on.</summary>
     public const bool DefaultEnabled = false;
 
@@ -62,9 +82,9 @@ public static class ArCardsOption
 
     /// <summary>A new environment with the player's card pictures from <paramref name="cardFolder"/> (created, empty,
     /// so the player finds where they go), if any.</summary>
-    public static ArEnvironment CreateEnvironment(string? cardFolder, ICameraSource? front = null)
+    public static ArEnvironment CreateEnvironment(string? cardFolder, ICameraSource? front = null, ArBackground background = ArBackground.Dark)
     {
-        var scene = new ArScene();
+        var scene = new ArScene { Background = background };
         if (cardFolder != null)
         {
             EnsureCardFolder(cardFolder);
@@ -80,14 +100,14 @@ public static class ArCardsOption
     /// motion sources are wrapped by an <see cref="ArCardsSwitch"/>, on or off from <paramref name="enabled"/>. Off and
     /// never switched, the game reads exactly what it read without it.
     /// </summary>
-    public static ArCardsSwitch Install(HostServices host, bool enabled, string? cardFolder)
+    public static ArCardsSwitch Install(HostServices host, bool enabled, string? cardFolder, ArBackground background = ArBackground.Dark)
     {
         if (!enabled)
         {
             Capture.CaptureContext.RearCameraInfo = null;
         }
 
-        var cardsSwitch = new ArCardsSwitch(host.Camera, host.Motion, () => CreateEnvironment(cardFolder), enabled);
+        var cardsSwitch = new ArCardsSwitch(host.Camera, host.Motion, () => CreateEnvironment(cardFolder, null, background), enabled);
         host.Camera = cardsSwitch;
         host.Motion = cardsSwitch;
         if (enabled)
@@ -113,6 +133,7 @@ public static class ArCardsOption
 
         ICameraSource? front = host.Camera is FacingCameras facing ? facing[CameraFacing.Front] : host.Camera;
         ArEnvironment environment = CreateEnvironment(cardFolder, front);
+        environment.BackdropCamera = host.Camera is FacingCameras facingBack ? facingBack[CameraFacing.Back] : host.Camera;
         host.Camera = environment;
         host.Motion = environment;
         Capture.CaptureContext.RearCameraInfo = environment.Describe;

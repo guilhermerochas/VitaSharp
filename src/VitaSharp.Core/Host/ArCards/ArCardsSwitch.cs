@@ -26,6 +26,8 @@ public sealed class ArCardsSwitch : ICameraSource, IMotionSource
     private ArEnvironment? _environment;
     private bool _enabled;
     private long _switches;
+    // the host's rear camera stream of the last stream the game opened (the webcam background shares it)
+    private ICameraStream? _latestOwn;
 
     /// <param name="camera">The cameras of the settings (the front camera always, the rear one while off).</param>
     /// <param name="motion">The motion sensors of the settings (while off).</param>
@@ -63,9 +65,22 @@ public sealed class ArCardsSwitch : ICameraSource, IMotionSource
         {
             lock (_lock)
             {
-                return _environment ??= _create();
+                return EnvironmentLocked();
             }
         }
+    }
+
+    /// <summary>Makes the environment on first use; its "Minha webcam atras" background is the host's rear camera,
+    /// sharing the stream the game already opened (a webcam is opened once).</summary>
+    private ArEnvironment EnvironmentLocked()
+    {
+        if (_environment == null)
+        {
+            _environment = _create();
+            _environment.BackdropCamera = new SharedRearCamera(this);
+        }
+
+        return _environment;
     }
 
     /// <summary>The environment while the option is on, else null (what the controls drive).</summary>
@@ -94,8 +109,7 @@ public sealed class ArCardsSwitch : ICameraSource, IMotionSource
             _switches++;
             if (enabled)
             {
-                _environment ??= _create();
-                Capture.CaptureContext.RearCameraInfo = _environment.Describe;
+                Capture.CaptureContext.RearCameraInfo = EnvironmentLocked().Describe;
             }
             else
             {
@@ -127,6 +141,10 @@ public sealed class ArCardsSwitch : ICameraSource, IMotionSource
 
         // the host's rear camera opens as before; the environment's only when the option is (or gets) on
         ICameraStream? own = _camera?.Open(facing, width, height, fps);
+        if (own != null)
+        {
+            Volatile.Write(ref _latestOwn, own);
+        }
         var stream = new SwitchStream(this, own, width, height, fps);
         lock (_lock)
         {
@@ -165,6 +183,37 @@ public sealed class ArCardsSwitch : ICameraSource, IMotionSource
         return _motion?.ReadSamples(dest) ?? 0;
     }
 
+    /// <summary>The host's rear camera for the webcam background: the stream the game already holds from it when there
+    /// is one (not owned: closing the background leaves it open), else its own.</summary>
+    private sealed class SharedRearCamera(ArCardsSwitch owner) : ICameraSource
+    {
+        public IReadOnlyList<string> DeviceNames => owner._camera?.DeviceNames ?? [];
+
+        public ICameraStream? Open(CameraFacing facing, int width, int height, int fps)
+        {
+            // no lock of the switch here: the environment calls this under its own lock
+            if (Volatile.Read(ref owner._latestOwn) is { } own)
+            {
+                return new Borrowed(own.Frames);
+            }
+
+            return owner._camera?.Open(CameraFacing.Back, width, height, fps);
+        }
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Borrowed(CameraFrameBuffer frames) : ICameraStream
+        {
+            public CameraFrameBuffer Frames => frames;
+
+            public void Dispose()
+            {
+            }
+        }
+    }
+
     /// <summary>The rear camera stream the game holds: its buffer shows the host stream's frames (off) or the
     /// environment's (on).</summary>
     private sealed class SwitchStream : ICameraStream
@@ -185,6 +234,7 @@ public sealed class ArCardsSwitch : ICameraSource, IMotionSource
 
         public CameraFrameBuffer Frames { get; } = new();
 
+
         /// <summary>Called under the owner's lock.</summary>
         public void Apply(bool enabled, long sequenceBase)
         {
@@ -201,6 +251,7 @@ public sealed class ArCardsSwitch : ICameraSource, IMotionSource
 
         public void Dispose()
         {
+            Interlocked.CompareExchange(ref _owner._latestOwn, null, _own);
             _owner.Closed(this);
             _own?.Dispose();
             _environment?.Dispose();
