@@ -293,6 +293,10 @@ public sealed class KernelSysconChipTests(GuestMemoryFixture fixture) : IDisposa
     [Fact]
     public void TheCaptureLineShowsTheChipAndTheCommandsModeledAndNot()
     {
+        // the line carries the RTC count, which runs on guest time: with the clock following the host, a half-second
+        // boundary passed between the line read here and the capture's own read (the capture runs full collections, so
+        // it is slow on a shared runner) and the two lines differed (macOS CI, run 46778968969); the clock is the test's
+        using var clock = ControlledGuestClock.Stop();
         uint value = _harness.Alloc(4);
         Assert.Equal(0, Call(Syscon, "NID_D7BEFF8B", value));
         Assert.Equal(0, Call(Syscon, "NID_D7BEFF8B", value));
@@ -308,6 +312,24 @@ public sealed class KernelSysconChipTests(GuestMemoryFixture fixture) : IDisposa
 
         // the F8 capture's context carries it
         Assert.Contains(line, VitaSharp.Core.Capture.CaptureContext.Describe(_harness.Emu, "test"));
+    }
+
+    [Fact]
+    public void TheCaptureLineReadsTheRtcAtTheGuestTimeOfTheCapture()
+    {
+        using var clock = ControlledGuestClock.Stop();
+        Assert.Equal(0, Call(Syscon, "NID_9B6A6F64", 100u));
+        object chip = Chip;
+        string before = (string)chip.GetType().GetMethod("CaptureLine")!.Invoke(chip, null)!;
+        Assert.Contains("rtc 100 half-seconds", before);
+
+        // half a second of guest time later the count, and only the count, has moved; the capture shows the new one
+        clock.Advance(500_000);
+        string after = (string)chip.GetType().GetMethod("CaptureLine")!.Invoke(chip, null)!;
+        Assert.Equal(before.Replace("rtc 100 ", "rtc 101 ", StringComparison.Ordinal), after);
+        string context = VitaSharp.Core.Capture.CaptureContext.Describe(_harness.Emu, "test");
+        Assert.Contains(after, context);
+        Assert.DoesNotContain(before, context);
     }
 
     [Fact]
