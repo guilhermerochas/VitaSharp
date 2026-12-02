@@ -2854,7 +2854,7 @@
     <value>Enable Kernel Plugins</value>
   </data>
   <data name="KernelPluginsDetail" xml:space="preserve">
-    <value>An emulator option (the Vita has none): loads the plugins of the emulator's ur0:kernel_plugins folder (config.txt; else ur0:tai/config.txt), as a console with the homebrew environment set up. Off: the pure firmware, no plugin</value>
+    <value>An emulator option (the Vita has none): loads the plugins of the Vita's ux0:tai/config.txt, else ur0:tai/config.txt (else the emulator's ur0:kernel_plugins/config.txt), as a console with the homebrew environment set up. Off: the pure firmware, no plugin</value>
   </data>
   <data name="PspKernel" xml:space="preserve">
     <value>PSP kernel</value>
@@ -2881,7 +2881,7 @@
     <value>Enable Kernel Plugins</value>
   </data>
   <data name="MKernelPluginsDetail" xml:space="preserve">
-    <value>Loads the plugins of ur0:kernel_plugins/config.txt in the next game. Off: the pure firmware</value>
+    <value>Loads the plugins of ux0:tai / ur0:tai config.txt in the next game. Off: the pure firmware</value>
   </data>
   <data name="MShareLog" xml:space="preserve">
     <value>Share log</value>

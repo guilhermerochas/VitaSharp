@@ -265,7 +265,7 @@ public static class EnvVars
     /// <summary>Default of --net=off|real (real internet for SceNet/SceHttp, off by default; see Hle/NetConfig.cs).</summary>
     public const string Net = "VITASHARP_NET";
     /// <summary>=1: the emulator option "Enable Kernel Plugins" (--kernel-plugins=on|off, the launcher's and the Android
-    /// app's switch win over it): the plugins of ur0:kernel_plugins/config.txt (else ur0:tai / ux0:tai config.txt) are loaded. Default off: the pure firmware,
+    /// app's switch win over it): the plugins of ux0:tai/config.txt, else ur0:tai/config.txt (else the emulator's ur0:kernel_plugins/config.txt) are loaded. Default off: the pure firmware,
     /// no plugin.</summary>
     public const string KernelPlugins = "VITASHARP_KERNEL_PLUGINS";
     /// <summary>auto|firmware|reimplementation: the emulator option "PSP kernel" (--psp-kernel=, the launcher's choice

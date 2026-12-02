@@ -19,7 +19,8 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public sealed class PsmDrmKernelTests : IDisposable
 {
-    private const uint PsmDrmForDriver = 0x9F4924F2, GetRifKey = 0x8C8CFD01, GetRifInfo = 0x984F9017;
+    private const uint PsmDrmForDriver = 0x9F4924F2, GetRifKey = 0x8C8CFD01, GetRifInfo = 0x984F9017,
+        GetActInfo = 0xB09003A7;
     private const uint LdrPcMinus4 = 0xE51FF004;
     private const int Unsupported = unchecked((int)0x80020004), Invalid = unchecked((int)0x808F0101);
     private const int NotActivated = unchecked((int)0x808F0106), NotPsmRuntime = unchecked((int)0x80010058);
@@ -32,7 +33,7 @@ public sealed class PsmDrmKernelTests : IDisposable
         _harness = new HleHarness(fixture, "psmdrmk", kernelPlugins: true);
         SceModuleBuilder npdrm = new SceModuleBuilder("SceNpDrm").SegmentSizes(0x1000, 0x100);
         int body = npdrm.ReturnConstant(0);
-        npdrm.Export("ScePsmDrmForDriver", PsmDrmForDriver, 0x0001, (GetRifKey, body), (GetRifInfo, body));
+        npdrm.Export("ScePsmDrmForDriver", PsmDrmForDriver, 0x0001, (GetRifKey, body), (GetRifInfo, body), (GetActInfo, body));
         string kd = Path.Combine(_harness.Root, "os0", "kd");
         Directory.CreateDirectory(kd);
         File.WriteAllBytes(Path.Combine(kd, "npdrm.skprx"), npdrm.Build());
@@ -135,7 +136,7 @@ public sealed class PsmDrmKernelTests : IDisposable
         Assert.Equal(NotActivated, Call(Services, "kscePsmDrmGetRifKey", license, keys, 0u, times, 0u));
         Assert.Equal(new byte[PsmLicense.KeySetSize], GuestMemory.ReadSpan(keys, PsmLicense.KeySetSize).ToArray());
         Assert.Equal(Invalid, Call(Services, "kscePsmDrmGetRifInfo", 0u, 0u, 0u, 0u, 0u));
-        Assert.Equal(NotActivated, Call(Services, "kscePsmDrmGetActInfo", _harness.Alloc(8)));
+        Assert.Equal(NotActivated, Call(Services, "kscePsmDrmGetActInfo", _harness.Alloc(8), 0u, 0u, 0u, 0u));
         Assert.Equal(NotActivated, Call(Services, "kscePsmDrmReadActData"));
         Assert.Equal(Invalid, Call(Services, "kscePsmDrmWriteActData", 0u, 0u));
         Assert.Equal(Unsupported, Call(Services, "kscePsmDrmWriteActData", _harness.Alloc(0x400), 0u));
@@ -159,6 +160,36 @@ public sealed class PsmDrmKernelTests : IDisposable
         uint expiration = _harness.Alloc(8);
         Assert.Equal((int)expiration, UserCallOnGuest("PsmDrmGetRifKey", license, keys, 0u, times, expiration));
         Assert.Equal((int)expiration, UserCallOnGuest("PsmDrmGetRifInfo", license, 0u, 0u, times, expiration));
+    }
+
+    /// <summary>scePsmDrmGetActInfo passes its five outputs to the export as SceNpDrm 3.74's syscall does (the fifth
+    /// on the caller's stack): a license plugin's hook that fills the fifth (the activation's expiration time) writes
+    /// into the caller's buffer, and the call answers what the hook answers.</summary>
+    [Fact]
+    public void GetActInfo_passes_the_fifth_output_to_the_hooked_export()
+    {
+        // ldr r0, [sp] (the fifth argument); mov r1, #0x77; str r1, [r0]; mov r0, #0; bx lr
+        uint hook = LoadHookPlugin(b => b.Arm(LdrR0SpThenBxLr, 0xE3A01077, 0xE5801000, 0xE3A00000, BxLr));
+        WriteJump(_harness.Emu.FirmwareKernel.EntryOf(PsmDrmForDriver, GetActInfo), hook);
+        uint expiration = _harness.Word(0xFFFFFFFF);
+        Assert.Equal(0, UserCallOnGuest("PsmDrmGetActInfo", 0u, 0u, 0u, 0u, expiration));
+        Assert.Equal(0x77u, GuestMemory.R32(expiration));
+    }
+
+    /// <summary>Without a hook and without activation data: the outputs are NULL-tolerant and come back zeroed (the
+    /// syscall copies out its zeroed kernel buffers), the answer is the kernel's 0x808F0106.</summary>
+    [Fact]
+    public void GetActInfo_without_activation_zeroes_its_outputs()
+    {
+        uint word0 = _harness.Word(0xFFFFFFFF);
+        uint word1 = _harness.Word(0xFFFFFFFF);
+        uint times = _harness.Alloc(0x18);
+        GuestMemory.Fill(times, 0xEE, 0x18);
+        Assert.Equal(NotActivated, UserCallOnGuest("PsmDrmGetActInfo", word0, word1, times, times + 8, times + 16));
+        Assert.Equal(0u, GuestMemory.R32(word0));
+        Assert.Equal(0u, GuestMemory.R32(word1));
+        Assert.Equal(new byte[0x18], GuestMemory.ReadSpan(times, 0x18).ToArray());
+        Assert.Equal(NotActivated, UserCallOnGuest("PsmDrmGetActInfo", 0u, 0u, 0u, 0u, 0u));
     }
 
     /// <summary>The runtime's PSSE reader (pss_crypto_open) takes its content key from scePsmDrmGetRifKey, as on the

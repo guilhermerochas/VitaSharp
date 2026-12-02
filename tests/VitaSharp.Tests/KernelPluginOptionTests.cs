@@ -4,9 +4,9 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// The emulator option "Enable Kernel Plugins" (<see cref="EmulatorOptions.KernelPlugins"/>): off, the default, the pure
-/// firmware runs and nothing loads even with a plugin configuration; on, the emulator reads the configuration of its own
-/// plugin folder (ur0:kernel_plugins, next to ur0:tai; paths relative to it), else the Vita's
-/// (ux0:tai, else ur0:tai), read where it is and never moved, and loads and starts the *KERNEL modules it lists. What
+/// firmware runs and nothing loads even with a plugin configuration; on, the emulator reads the Vita's configuration
+/// (ux0:tai, else ur0:tai), read where it is and never moved, else the one of its own plugin folder (ur0:kernel_plugins,
+/// next to ur0:tai; paths relative to it), and loads and starts the *KERNEL modules it lists. What
 /// earlier versions moved (the Vita's configuration into the folder, a plugin into the folder, their folder next to fs)
 /// goes back. The plugins are synthetic kernel modules.
 /// </summary>
@@ -210,6 +210,31 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
         emu.LoadPluginsIfEnabled();
         Assert.Equal("*KERNEL\nur0:tai/probe.skprx\n", File.ReadAllText(Path.Combine(Tai, "config.txt")));
         Assert.Equal("*KERNEL\nur0:tai/old.skprx\n", File.ReadAllText(Path.Combine(Folder, "config.txt")));
+    }
+
+    /// <summary>The Vita's configuration is the one the plugin loader reads (ux0:tai, else ur0:tai): a configuration in
+    /// the emulator's folder (here the copy an earlier version left, the same as its .bak, without the plugin the Vita's
+    /// lists) does not hide it. The Vita's plugin loads, the folder's plugin does not, and the folder's files stay as
+    /// they are.</summary>
+    [Theory]
+    [InlineData("ur0")]
+    [InlineData("ux0")]
+    public void TheVitasConfigurationWinsOverTheFolders(string device)
+    {
+        string tai = Path.Combine(Fs, device, "tai");
+        Directory.CreateDirectory(tai);
+        File.WriteAllBytes(Path.Combine(tai, "probe.skprx"), Probe("PluginProbe"));
+        File.WriteAllText(Path.Combine(tai, "config.txt"), $"*KERNEL\n{device}:tai/probe.skprx\n");
+        Directory.CreateDirectory(Folder);
+        File.WriteAllBytes(Path.Combine(Folder, "old.skprx"), Probe("OldProbe"));
+        File.WriteAllText(Path.Combine(Folder, "config.txt"), "*KERNEL\nold.skprx\n");
+        File.WriteAllText(Path.Combine(Folder, "config.txt.bak"), "*KERNEL\nold.skprx\n");
+        using Emulator emu = NewEmulator(true);
+        Assert.Equal([$"{device}:tai/probe.skprx: loaded and started (PluginProbe)"], emu.LoadPluginsIfEnabled());
+        Assert.DoesNotContain(HleHarness.KernelModules(emu).Values, m => m.Name == "OldProbe");
+        Assert.Equal("*KERNEL\nold.skprx\n", File.ReadAllText(Path.Combine(Folder, "config.txt")));
+        Assert.Equal("*KERNEL\nold.skprx\n", File.ReadAllText(Path.Combine(Folder, "config.txt.bak")));
+        Assert.True(File.Exists(Path.Combine(Folder, "old.skprx")));
     }
 
     [Fact]
