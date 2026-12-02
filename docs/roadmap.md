@@ -2341,6 +2341,30 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   do toque, entre as leituras EDATA do InitializeGame. A fazer: qual exceção gerenciada é lançada (o mini lê o
   contexto genérico do quadro: registro/slot de rgctx/vtable) e onde o emulador diverge (CPU, desenrolar, memória).
   Roteiro: `--input=tap@f600:0.75:0.40,tap@f1000:0.052:0.39`.
+  Feito (fix/psmmono, 02/12/2026): exceções de CPU entregues ao runtime gerenciado como o threadmgr 3.74
+  (`FUN_81008a84`/`FUN_81028d80`, só estudo). Uma thread em `sceKernelWaitException(ForMono)(máscara 0x1|0x100|0x200,
+  info de até 0x18 bytes, timeout)` arma a entrega do processo (e as guardas de data abort, só nesse caso); um data
+  abort, prefetch abort ou BKPT de thread de usuário suspende a thread na instrução que faltou e entrega o registro
+  {+4 uid, +8 tipo, +0x10 endereço do data abort}; `sceKernelSetThreadContextForMono` aplica o CPSR e um pc Thumb.
+  Linha `[vm-exception] <tipo> of thread '<nome>' uid=... at pc ... address ...` por entrega. Testes
+  `VmExceptionDeliveryTests` (falham sem). No GravityNinja a asserção `generic_info` sumiu: o Mono agora mostra a
+  exceção de verdade, `Unhandled Exception: System.NullReferenceException at GravityDuck.AppMain.InitializeGame ()`
+  (leitura em 0 entregue, pc 0x852996B0), e o app para no quadro 1011. Ainda não entra na fase.
+  Aproximação: toda thread do processo conta como tendo os tipos na máscara (thread+0x17C no 3.74: quem liga não foi
+  achado); a fila não entra no save state.
+  Em andamento (fix/psmmono, 02/12/2026, WIP): o save do jogo. `AppMain.Initialize` imprime "COULD NOT ACCESS SAVE"
+  e sem save a lista de recordes fica nula (o NullReference). Trace de HLE (quadro 0, sem VMDomain/sync): o
+  `File.Copy("/Application/Documents/SaveData.xml", "/Documents/savedata.xml")` faz só sceIoGetstat pelo libpsm
+  (lr libpsm+0x74DF): origem `pss0:/top/Application/Documents/SaveData.xml` = 0, destino
+  `pss0:/top/Documents/savedata.xml` = 0x80010002 (+ sceIoDopen = 0x80010002), pasta `pss0:/top/Documents/` = 0, origem
+  de novo = 0 (com 3 sceRtcGetTime64_t por stat); depois **nenhuma** chamada de IO (nem sceIoOpen da origem, nem
+  O_CREAT do destino, nem mkdir) até o "COULD NOT ACCESS SAVE": a cópia desiste dentro do libpsm/Mono a partir do que
+  os stats devolvem. `am107:/Documents` foi criado no boot (sceIoMkdir = 0). Suspeitas a conferir no libpsm 2.01
+  (PCSI00011, só estudo): o que o CopyFile do io-layer checa no SceIoStat da origem (modo/atributo de um arquivo do
+  pss0 Application, que no Vita é montagem só leitura; tamanho do arquivo PSSE cifrado x decifrado; datas). O F8 já
+  tem as falhas de IO por caminho (io_failures.txt); aqui nenhuma chamada falhou, falta ver a exceção gerenciada que o
+  jogo engole.
+  psmtetris com a entrega de exceções: 60 fps no gameplay (2409 quadros em 60 s, nenhuma exceção entregue).
   Divergência anotada, não corrigida (ThreadMgr, área do fix/schedcore): sceKernelCreateSema com contagem inválida
   devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do 3.74 devolve 0x8002000F (ILLEGAL_COUNT), e atributo fora de
   0xA080 (0x8000 só com permissão) 0x8002000E e opt->size > 4 0x8002000B; os testes de ThreadMgr/KernelSyscallForms

@@ -174,7 +174,7 @@ public sealed class WaitGraphTests(GuestMemoryFixture fixture) : IDisposable
         _h.OnGuest(_ =>
         {
             VmThreads vm = _h.Module<VmThreads>();
-            GuestRun handler = _h.Start(_ => Call(vm, "sceKernelWaitExceptionForMono"), "wg-exception-handler");
+            GuestRun handler = _h.Start(_ => Call(vm, "sceKernelWaitExceptionForMono", VmThreads.KindDebug, 0u, new Ptr<uint>(0)), "wg-exception-handler");
             Until(() => handler.Thread.Status == ThreadStatus.Waiting && ReferenceEquals(handler.Thread.CurrentWaitSync, handler.Thread.WaitLock), "the exception wait");
 
             List<string> graph = Graph();

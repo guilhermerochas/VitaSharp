@@ -186,10 +186,62 @@ public sealed unsafe partial class GuestThread
         bool write = (s->AbortStatus & DataAborts.WriteNotRead) != 0;
         string message = $"Data abort: {(write ? "write to" : "read of")} unmapped address 0x{s->AbortAddr:X8} at 0x{s->SvcPc:X8}";
         // a delivered one is logged by the system's CpuExceptionLedger
-        if (!TryDeliverException(s, ExceptionDataAbort, s->SvcPc, message))
+        if (!TryDeliverException(s, ExceptionDataAbort, s->SvcPc, message) && !TryDeliverToRuntime(s, VmThreads.KindDataAbort, s->AbortAddr))
         {
             LetDataAbortThrough(s);
         }
+    }
+
+    private VmThreads? _vmThreads;
+
+    /// <summary>
+    /// The exception of a user-mode thread goes to its process's managed runtime (<see cref="VmThreads.Deliver"/>) when
+    /// a thread of the process waits for exceptions: the thread stops at the faulting instruction, suspended (it parks
+    /// at the top of the run loop) until the runtime resumes it, as the threadmgr suspends it. False otherwise.
+    /// </summary>
+    internal bool TryDeliverToRuntime(CpuState* s, uint kind, uint address)
+    {
+        if (s->Mode != ExceptionModes.User || _emu?.Hle is not { } hle)
+        {
+            return false;
+        }
+
+        if (_vmThreads == null)
+        {
+            foreach (Hle.HleModule module in hle.Modules)
+            {
+                if (module is VmThreads vm)
+                {
+                    _vmThreads = vm;
+                    break;
+                }
+            }
+        }
+
+        if (_vmThreads is not { ExceptionDeliveryArmed: true } runtime)
+        {
+            return false;
+        }
+
+        uint pc = s->SvcPc;
+        lock (_suspendLock)
+        {
+            SuspendCount++;
+        }
+
+        if (!runtime.Deliver(this, kind, address, pc))
+        {
+            lock (_suspendLock)
+            {
+                SuspendCount--;
+            }
+
+            return false;
+        }
+
+        s->R[15] = pc;
+        s->Exit = ExitReason.None;
+        return true;
     }
 
     /// <summary>
