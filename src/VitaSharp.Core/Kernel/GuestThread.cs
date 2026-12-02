@@ -1287,9 +1287,12 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         int coreIndex = CoreIndex;
         int lastCore = LastCore;
         string cpu = coreIndex >= 0 ? $" cpu={coreIndex}" : lastCore >= 0 ? $" last-cpu={lastCore}" : "";
+        // its place in the ready queue (1 = the next one dispatched): priority first, then arrival within the priority
+        int place = Scheduler.PlaceInLine(this);
+        string line = place > 0 ? $" line={place}" : "";
         int preemptions = Preemptions;
         string preempted = preemptions > 0 ? $" preempted={preemptions}" : "";
-        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{core}{cpu}{preempted}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{DescribeGuestCalls()}{coreWait}{bt}";
+        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{core}{cpu}{line}{preempted}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{DescribeGuestCalls()}{coreWait}{bt}";
     }
 
     /// <summary>
