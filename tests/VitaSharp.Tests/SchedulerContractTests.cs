@@ -112,7 +112,7 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
     }
 
     /// <summary>A thread that waited for a core accounts the wait (count and host time) and, the wait being long, who
-    /// held the other cores when it got one; the F8 thread description and the PERF cycles line show it. The wait's length
+    /// ran on the cores of its mask while it was in line (each with its core and what it ran); the F8 thread description and the PERF cycles line show it. The wait's length
     /// is forced by the test (the holders let go only after the waiter is seen in line and 2 ms have passed), not
     /// judged against a host-time limit.</summary>
     [Fact]
@@ -138,9 +138,11 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         // the 2 ms with every core held count as such; only the hand-over to the host running the waiter is latency
         Assert.True(waiter.Thread.CoreBusyWaitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 2);
         Assert.True(waiter.Thread.CoreBusyWaitTicks <= waiter.Thread.CoreWaitTicks);
-        Assert.DoesNotContain("'holder0'", waiter.Thread.LongestCoreWaitHolders);
+        // the threads on the cores it may run on when it got in line (the wait is behind them), each with its core
+        Assert.Contains("'holder0'", waiter.Thread.LongestCoreWaitHolders);
         Assert.Contains("'holder1'", waiter.Thread.LongestCoreWaitHolders);
         Assert.Contains("'holder2'", waiter.Thread.LongestCoreWaitHolders);
+        Assert.Contains(" cpu=", waiter.Thread.LongestCoreWaitHolders);
         Assert.Contains("core-waits=1", waiter.Thread.Describe());
     }
 
@@ -671,6 +673,43 @@ public sealed class SchedulerContractTests(GuestMemoryFixture fx) : IDisposable
         gate.Set();
         JoinAll(holders);
         _h.Join(waker);
+    }
+
+    /// <summary>
+    /// F8 core-waits: a thread pinned to one core that waits for it names the thread on that core, the core, what that
+    /// thread was running (guest code or the HLE call, blocked in the host, pacing) and whether a preemption was asked
+    /// of it and not taken yet, as seen when the waiter got in line. Before, the record was the holders left when the
+    /// wait ended, which for a wait behind a single core is nobody (MGS3: 'SceFiosCallback', prio 66 pinned to core 2,
+    /// waited 1315 ms "behind []"). The holder here never takes the preemption (a holder of the harness does not run
+    /// guest code), so the record shows it as asked and not taken; the wait's length is forced as above.
+    /// </summary>
+    [Fact]
+    public void ALongWaitForAPinnedCoreNamesItsRunnerAndWhatItRuns()
+    {
+        ManualResetEventSlim pinnedGate = Gate(), rest = Gate();
+        GuestRun lowOnPinnedCore = Holder(pinnedGate, "low-pinned-core", 160);
+        List<GuestRun> others = [Holder(rest, "other0", 160), Holder(rest, "other1", 160)];
+        int core = lowOnPinnedCore.Thread.CoreIndex;
+        GuestRun pinned = _h.Start(_ => _order.Enqueue("pinned"), "pinned", 66, 0x10000 << core);
+        Until(() => Scheduler.IsWaitingForCore(pinned.Thread), "the pinned thread in line for its core");
+        Assert.True(lowOnPinnedCore.Thread.Core.InterruptRequested); // the preemption it asked of its core's runner
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (waited.Elapsed < TimeSpan.FromMilliseconds(2))
+        {
+            Thread.Yield();
+        }
+
+        pinnedGate.Set();
+        _h.Join(pinned);
+        string holders = pinned.Thread.LongestCoreWaitHolders;
+        Assert.True(holders.Contains($"'low-pinned-core' 0x{lowOnPinnedCore.Thread.Uid:X} prio 160 cpu={core} ", StringComparison.Ordinal), holders);
+        Assert.True(holders.Contains("(preemption asked, not taken)", StringComparison.Ordinal), holders);
+        Assert.DoesNotContain("'other0'", holders); // outside its mask: not what it waited behind
+        Assert.DoesNotContain("'other1'", holders);
+        Assert.Contains("cpu=" + core, pinned.Thread.Describe());
+        rest.Set();
+        JoinAll(others);
+        _h.Join(lowOnPinnedCore);
     }
 
     /// <summary>

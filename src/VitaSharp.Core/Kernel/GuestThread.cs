@@ -108,6 +108,10 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
 
                     CoreWaitHolder holder = _coreWaitHolders[i];
                     text.Append($"'{holder.Name}' 0x{holder.Uid:X} prio {holder.Priority}");
+                    if (holder.Core >= 0)
+                    {
+                        text.Append($" cpu={holder.Core} {DescribeHolderActivity(holder)}");
+                    }
                 }
                 if (_coreWaitHoldersLeftOut > 0)
                 {
@@ -125,6 +129,66 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         public string Name;
         public int Uid;
         public int Priority;
+        /// <summary>The core it held (-1: recorded from the holder list, core unknown).</summary>
+        public int Core;
+        /// <summary>The HLE function it was inside (-1: guest code).</summary>
+        public int HleIndex;
+        public bool BlockedInHost;
+        public bool Pacing;
+        /// <summary>A preemption was asked of it and not yet taken (<see cref="Cpu.CpuCore.InterruptRequested"/>).</summary>
+        public bool PreemptPending;
+    }
+
+    private string DescribeHolderActivity(CoreWaitHolder holder)
+    {
+        string where = holder.HleIndex >= 0 ? $"in {_emu.Hle.GetFunction((uint)holder.HleIndex).Name}" : "in guest code";
+        string host = holder.BlockedInHost ? " (blocked in the host)" : "";
+        string pacing = holder.Pacing ? " (pacing)" : "";
+        string preempt = holder.PreemptPending ? " (preemption asked, not taken)" : "";
+        return where + host + pacing + preempt;
+    }
+
+    /// <summary>The holders of the cores this thread may run on, seen while it waited in line (the safety poll of a
+    /// long wait): <see cref="RecordCoreWaitHolders"/> keeps them for a new longest wait instead of the holders left at
+    /// its end (by then the core that kept it waiting has just been handed to it).</summary>
+    private readonly CoreWaitHolder[] _inLineHolders = new CoreWaitHolder[8];
+    private int _inLineHolderCount = -1;
+
+    /// <summary>Notes who runs on the cores of this thread's mask while it waits in line for one: the core, the
+    /// priority, guest code or the HLE call, blocked in the host, pacing, a preemption asked and not taken (F8
+    /// core-waits). The caller holds the scheduler pool's lock; no allocation.</summary>
+    internal void NoteInLineHolders(GuestThread?[] owners, int cores, int allowed)
+    {
+        lock (_coreWaitHolders)
+        {
+            int count = 0;
+            for (int core = 0; core < cores && count < _inLineHolders.Length; core++)
+            {
+                if (((allowed >> core) & 1) == 0 || owners[core] is not { } owner)
+                {
+                    continue;
+                }
+
+                _inLineHolders[count++] = owner.HolderRecord(core);
+            }
+
+            _inLineHolderCount = count;
+        }
+    }
+
+    private CoreWaitHolder HolderRecord(int core)
+    {
+        return new CoreWaitHolder
+        {
+            Name = Name,
+            Uid = Uid,
+            Priority = Priority,
+            Core = core,
+            HleIndex = (_hleSeq & 1) == 1 ? (int)Core.State->SvcImm : -1,
+            BlockedInHost = BlockedInHost,
+            Pacing = Core.InThrottle,
+            PreemptPending = Core.InterruptRequested,
+        };
     }
 
     /// <summary>The holders of <see cref="LongestCoreWaitHolders"/>: room for more cores than the Vita gives a process,
@@ -138,6 +202,14 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     {
         lock (_coreWaitHolders)
         {
+            if (_inLineHolderCount >= 0)
+            {
+                Array.Copy(_inLineHolders, _coreWaitHolders, _inLineHolderCount);
+                _coreWaitHolderCount = _inLineHolderCount;
+                _coreWaitHoldersLeftOut = 0;
+                return;
+            }
+
             int count = 0;
             int leftOut = 0;
             foreach (GuestThread holder in holders)
@@ -153,7 +225,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                     continue;
                 }
 
-                _coreWaitHolders[count++] = new CoreWaitHolder { Name = holder.Name, Uid = holder.Uid, Priority = holder.Priority };
+                _coreWaitHolders[count++] = new CoreWaitHolder { Name = holder.Name, Uid = holder.Uid, Priority = holder.Priority, Core = -1, HleIndex = -1 };
             }
 
             _coreWaitHolderCount = count;

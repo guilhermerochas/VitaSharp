@@ -413,7 +413,10 @@ compiled) and `ready without an emulated core since start`; a thread line of the
 priority changes goes to the tail of its new priority),
 `preempted=N` (times a higher-priority thread took its core while it ran; threadmgr has no time slice among equal
 priorities, so a thread only loses its core by waiting, exiting or this),
-`core-waits=N (X ms, Y ms of them with every core taken, longest Z ms behind [the threads that held the cores])` and,
+`core-waits=N (X ms, Y ms of them with every core taken, longest Z ms behind [...])`, the list being the threads on
+the cores of the waiter's mask during its longest wait (seen as it got in line and at each 100 ms poll), each as
+`'name' 0xUID prio N cpu=C in <HLE call|guest code>` plus `(blocked in the host)`, `(pacing)` and
+`(preemption asked, not taken)` when they apply, and,
 in `longest-hle-gap=`, the interpreted cycles of the gap (of them in VFP short-vector mode).
 
 Where all of a thread's time went, also the stretches under the 300 us of a GAPTRACE line (`GuestThread.TimeSplit.cs`,
