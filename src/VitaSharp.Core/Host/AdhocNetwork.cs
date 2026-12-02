@@ -220,13 +220,15 @@ public abstract class AdhocMedium : IDisposable
     /// that are not addressed).</summary>
     protected abstract void Transmit(byte[] datagram, ReadOnlySpan<byte> destination);
 
-    /// <summary>A datagram the medium received: beacons update the stations, frames of the joined network for this unit
-    /// are raised. Returns the sender's MAC (null for a foreign or malformed datagram, or the unit's own).</summary>
-    protected byte[]? Receive(ReadOnlySpan<byte> datagram)
+    /// <summary>A datagram the medium received from <paramref name="from"/>: beacons update the stations, frames of the
+    /// joined network for this unit are raised. The sender is <see cref="Heard"/> before any event is raised, so a frame
+    /// answered from <see cref="FrameReceived"/> goes back to its sender. A foreign or malformed datagram, or the unit's
+    /// own, is ignored.</summary>
+    protected void Receive(ReadOnlySpan<byte> datagram, IPEndPoint from)
     {
         if (!AdhocWire.TryParse(datagram, out AdhocWire.Parsed packet) || packet.Source.AsSpan().SequenceEqual(Mac))
         {
-            return null;
+            return;
         }
 
         bool changed = false;
@@ -259,6 +261,7 @@ public abstract class AdhocMedium : IDisposable
             changed &= _ssid == packet.Ssid;
         }
 
+        Heard(packet.Source, from);
         if (changed)
         {
             PeersChanged?.Invoke();
@@ -269,8 +272,12 @@ public abstract class AdhocMedium : IDisposable
             Interlocked.Increment(ref _framesReceived);
             FrameReceived?.Invoke(new AdhocFrame(packet.Source, packet.Destination, packet.EtherType, packet.Payload));
         }
+    }
 
-        return packet.Source;
+    /// <summary>The station <paramref name="source"/> was heard at <paramref name="from"/> (called before the events of
+    /// its datagram).</summary>
+    protected virtual void Heard(byte[] source, IPEndPoint from)
+    {
     }
 
     private void Enter(string ssid, byte[] bssid)
@@ -724,14 +731,17 @@ public sealed class UdpAdhocMedium : AdhocMedium
                 return;
             }
 
-            byte[]? source = Receive(buffer.AsSpan(0, datagram.Length));
-            if (source != null)
-            {
-                lock (_addressLock)
-                {
-                    _heardFrom[Convert.ToHexString(source)] = datagram.From;
-                }
-            }
+            Receive(buffer.AsSpan(0, datagram.Length), datagram.From);
+        }
+    }
+
+    /// <summary>Remembers where <paramref name="source"/> sends from, before its frame is raised: a reply sent from
+    /// <see cref="AdhocMedium.FrameReceived"/> must already go to that address.</summary>
+    protected override void Heard(byte[] source, IPEndPoint from)
+    {
+        lock (_addressLock)
+        {
+            _heardFrom[Convert.ToHexString(source)] = from;
         }
     }
 
