@@ -176,6 +176,8 @@ public static class CaptureContext
         }
         // earlier sessions of this host process still in memory (Util/SessionLifetime.cs): a leak grows every session
         sb.AppendLine(SessionLifetime.Line());
+        // what full GCs leave on the managed heap and how it grows (Util/ManagedHeapGrowth.cs): a leak climbs
+        sb.AppendLine(ManagedHeapGrowth.Line());
         Emulator fg = vitaSystem.Foreground ?? emu;
         foreach (Emulator p in vitaSystem.Processes)
         {

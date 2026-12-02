@@ -219,6 +219,7 @@ public sealed partial class Emulator : IDisposable
         // the syscon chip's RTC counter runs on the system's guest time (Kernel/SysconChip.cs)
         Vita.Syscon.GuestClockUs = () => Kernel.ProcessTimeUs;
         EmulationPause.Changed += OnPauseChanged;
+        ManagedHeapGrowth.Start(); // the PERF managed heap line: what full GCs leave, and how it grows
         if (SessionLifetime.EndedCount > 0)
         {
             // an earlier session of this host process that something process-wide still holds (Util/SessionLifetime.cs)
