@@ -1,0 +1,281 @@
+using System.Diagnostics;
+using System.Numerics;
+using VitaSharp.Core.Util;
+
+namespace VitaSharp.Core.Host.ArCards;
+
+/// <summary>
+/// The "Ambiente AR virtual" of the option "Ativar cartas VR" (<see cref="ArCardsOption"/>): a table with cards seen by a
+/// virtual Vita whose pose the player controls. It is the Vita's rear camera (<see cref="ICameraSource"/>: the picture
+/// rendered from the pose) and its motion sensors (<see cref="IMotionSource"/>: the gravity and rotation of the same
+/// pose), so what the game sees through the camera and what it reads from the accelerometer always agree. The front
+/// camera keeps its own source. Platform neutral (desktop and Android share it); thread-safe.
+/// </summary>
+public sealed class ArEnvironment : ICameraSource, IMotionSource
+{
+    /// <summary>Sample spacing of the sensors in microseconds (250 Hz, like <see cref="Input.VirtualMotion"/>).</summary>
+    public const long StepUs = 4000;
+    /// <summary>Fastest rotation the sensors report (rad/s): SceMotion's gyro clamp, 5 turns a second.</summary>
+    public const float MaxRate = 5 * 2 * MathF.PI;
+    private const long MaxCatchUpUs = 1_000_000;
+
+    /// <summary>Keys that re-centre in this mode besides the mapped "Recentralizar" (B, keypad 5): the 5 of the
+    /// number row (key name of KeyNames.cs).</summary>
+    public static readonly string[] RecenterKeys = ["Number5"];
+
+    private readonly object _lock = new();
+    private readonly ArScene _scene;
+    private readonly ICameraSource? _front;
+    private ArPose _pose = ArPose.OverTable;
+    private readonly ArPose _home = ArPose.OverTable;
+    private long _version;
+    private bool _recenterHeld;
+    // sensors: the orientation of the last sample and its host time
+    private long _lastUs = -1;
+    private Quaternion _sampled;
+
+    /// <param name="scene">The table and cards (null = the default layout with the generic markers).</param>
+    /// <param name="front">The Vita's front camera, which keeps its own setting (null = grey).</param>
+    public ArEnvironment(ArScene? scene = null, ICameraSource? front = null)
+    {
+        _scene = scene ?? new ArScene();
+        _front = front;
+    }
+
+    /// <summary>Bumped on every change of the pose or the scene: the camera renders only when it moved.</summary>
+    public long Version => Interlocked.Read(ref _version);
+
+    public ArPose Pose
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _pose;
+            }
+        }
+        set
+        {
+            lock (_lock)
+            {
+                _pose = value.Clamped(_scene);
+                Interlocked.Increment(ref _version);
+            }
+        }
+    }
+
+    /// <summary>Changes the scene (background, cards) under the environment's lock.</summary>
+    public void EditScene(Action<ArScene> edit)
+    {
+        lock (_lock)
+        {
+            edit(_scene);
+            Interlocked.Increment(ref _version);
+        }
+    }
+
+    /// <summary>Back to "Segurando sobre a mesa".</summary>
+    public void Recenter()
+    {
+        lock (_lock)
+        {
+            _pose = _home.Clamped(_scene);
+            Interlocked.Increment(ref _version);
+        }
+
+        Log.Info("AR cards: Vita re-centred (" + _home.Describe() + ")");
+    }
+
+    /// <summary>The keyboard state in this mode: <paramref name="mappedRecenter"/> is the mapped "Recentralizar" (B,
+    /// keypad 5); the 5 of the number row (<see cref="RecenterKeys"/>) re-centres too. Acts on the rising edge.</summary>
+    public void SetKeys(IReadOnlySet<string> keys, bool mappedRecenter)
+    {
+        bool recenter = mappedRecenter;
+        foreach (string key in RecenterKeys)
+        {
+            recenter |= keys.Contains(key);
+        }
+
+        bool rising;
+        lock (_lock)
+        {
+            rising = recenter && !_recenterHeld;
+            _recenterHeld = recenter;
+        }
+
+        if (rising)
+        {
+            Recenter();
+        }
+    }
+
+    /// <summary>Renders the current rear-camera picture into <paramref name="rgba"/>.</summary>
+    public void Render(Span<byte> rgba, int width, int height)
+    {
+        lock (_lock)
+        {
+            ArRenderer.Render(_scene, _pose, rgba, width, height);
+        }
+    }
+
+    /// <summary>What the rear camera shows, for the log and the F8 capture.</summary>
+    public string Describe()
+    {
+        lock (_lock)
+        {
+            return "Ambiente AR virtual (Ativar cartas VR): " + _scene.Describe() + "; Vita " + _pose.Describe();
+        }
+    }
+
+    // ------------------------------------------------------------------ ICameraSource
+
+    public IReadOnlyList<string> DeviceNames => ["Ambiente AR virtual"];
+
+    public ICameraStream? Open(CameraFacing facing, int width, int height, int fps)
+    {
+        if (facing == CameraFacing.Front)
+        {
+            if (_front == null)
+            {
+                Log.Info("Camera: Front camera set to none, grey frames");
+                return null;
+            }
+
+            return _front.Open(facing, width, height, fps);
+        }
+
+        int w = width > 0 ? width : 640;
+        int h = height > 0 ? height : 480;
+        Log.Info($"Camera: Back camera -> {Describe()}, {w}x{h} at {fps} fps");
+        return new Stream(this, w, h, fps);
+    }
+
+    public void Dispose()
+    {
+        _front?.Dispose();
+    }
+
+    /// <summary>Renders the picture on its own thread at the camera's rate, only when the pose or the scene changed.</summary>
+    private sealed class Stream : ICameraStream
+    {
+        private readonly ArEnvironment _owner;
+        private readonly int _width, _height, _intervalMs;
+        private readonly byte[] _rgba;
+        private readonly ManualResetEventSlim _stop = new();
+        private readonly Thread _thread;
+        private long _renderedVersion = -1;
+
+        public Stream(ArEnvironment owner, int width, int height, int fps)
+        {
+            _owner = owner;
+            _width = width;
+            _height = height;
+            _intervalMs = 1000 / Math.Clamp(fps, 1, 120);
+            _rgba = new byte[width * height * 4];
+            RenderIfChanged();
+            _thread = new Thread(Run) { IsBackground = true, Name = "AR camera" };
+            _thread.Start();
+        }
+
+        public CameraFrameBuffer Frames { get; } = new();
+
+        private void Run()
+        {
+            while (!_stop.Wait(_intervalMs))
+            {
+                RenderIfChanged();
+            }
+        }
+
+        private void RenderIfChanged()
+        {
+            long version = _owner.Version;
+            if (version == _renderedVersion)
+            {
+                return;
+            }
+
+            _owner.Render(_rgba, _width, _height);
+            Frames.Publish(_rgba, _width, _height);
+            _renderedVersion = version;
+        }
+
+        public void Dispose()
+        {
+            _stop.Set();
+            _thread.Join();
+            _stop.Dispose();
+        }
+    }
+
+    // ------------------------------------------------------------------ IMotionSource
+
+    /// <summary>Always on: in this mode the virtual Vita is the motion source.</summary>
+    public bool HasSensors => true;
+
+    public int ReadSamples(Span<MotionSample> dest) => Generate(Stopwatch.GetTimestamp() * 1_000_000 / Stopwatch.Frequency, dest);
+
+    /// <summary>
+    /// The sensor samples from the previous call up to host time <paramref name="nowUs"/>, one every <see cref="StepUs"/>:
+    /// the orientation turns from the last sampled one to the current pose over the stretch (so a jump of the pose is a
+    /// short, bounded rotation for the gyroscope), the accelerometer reads the gravity of each orientation. The first call
+    /// gives one sample of the current pose.
+    /// </summary>
+    public int Generate(long nowUs, Span<MotionSample> dest)
+    {
+        if (dest.Length == 0)
+        {
+            return 0;
+        }
+
+        lock (_lock)
+        {
+            Quaternion target = _pose.Orientation;
+            if (_lastUs < 0)
+            {
+                _lastUs = nowUs;
+                _sampled = target;
+                dest[0] = new MotionSample((ulong)nowUs, Input.VirtualMotion.Gravity(target), Vector3.Zero);
+                return 1;
+            }
+
+            long steps = (nowUs - _lastUs) / StepUs;
+            if (steps <= 0)
+            {
+                return 0;
+            }
+
+            if (steps > MaxCatchUpUs / StepUs)
+            {
+                _lastUs += (steps - MaxCatchUpUs / StepUs) * StepUs;
+                steps = MaxCatchUpUs / StepUs;
+            }
+
+            int n = (int)Math.Min(steps, dest.Length);
+            Quaternion start = _sampled;
+            for (int i = 0; i < n; i++)
+            {
+                var next = Quaternion.Normalize(Quaternion.Slerp(start, target, (i + 1) / (float)steps));
+                var delta = Quaternion.Normalize(Quaternion.Conjugate(_sampled) * next);
+                if (delta.W < 0)
+                {
+                    delta = Quaternion.Negate(delta);
+                }
+
+                var axis = new Vector3(delta.X, delta.Y, delta.Z);
+                float s = axis.Length();
+                Vector3 gyro = s > 1e-9f ? axis / s * (2 * MathF.Atan2(s, delta.W) / (StepUs / 1e6f)) : Vector3.Zero;
+                if (gyro.Length() > MaxRate)
+                {
+                    gyro = Vector3.Normalize(gyro) * MaxRate;
+                }
+
+                _lastUs += StepUs;
+                _sampled = next;
+                dest[i] = new MotionSample((ulong)_lastUs, Input.VirtualMotion.Gravity(next), gyro);
+            }
+
+            return n;
+        }
+    }
+}

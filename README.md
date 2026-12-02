@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=9bcddd834a227f719ae2290e6d868b313727b0abb828ee680596b8bdb57b98bb -->
+<!-- pair: README.pt-BR.md sha256=8156407d308a5ae6ae976eb1bb0325a2c72ef676b26247d3d68b0013899e530c -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -306,6 +306,7 @@ the same options with the same names.
 | Model | Settings > Emulation | PS Vita handheld (default) or PlayStation TV |
 | Bluetooth keyboard and mouse | Settings > Emulation | Gives the PC keyboard and mouse to games and apps that read them (browser, chat) |
 | Ad hoc over the local network | Settings > Emulation | Local multiplayer with other VitaSharp instances on the same network |
+| Enable VR cards | Settings > Emulation; the game's page | Off by default (nothing changes). On, the back camera shows a virtual table with your AR cards, seen from a virtual Vita you move, and the motion sensors follow it; put the cards 1 to 6 as `1.png` ... `6.png` in the `ar-cards` folder of the [data folder](#where-your-data-lives); `B` or `5` re-centre ([VR cards](docs/ar-cards.md)) |
 | Microphone, Location | Settings > Audio | What the Vita's microphone hears; a fixed position for apps that ask where the Vita is |
 | Pre-recording | Settings > Advanced | Keeps the last seconds, so **Record everything** includes what happened before `F8` |
 | Enable Kernel Plugins | Settings > Advanced | Off by default (pure firmware); on, loads the plugins of your `config.txt` |
@@ -345,7 +346,7 @@ problem can analyse it, re-run it and check a fix without the game or your plugi
 | Android | `/sdcard/.vitasharp` (with "All files access"; otherwise `Android/data/io.github.vitasharp/files`) |
 
 Inside it: `fs/` is the Vita's storage (games in `fs/ux0/app`, saves in `fs/ux0/user/00/savedata`, firmware in
-`fs/os0`, `fs/vs0`...), plus `logs/`, `savestates/`, `captures/` (Record everything) and `shadercache/`. `--data=<folder>` or the `VITASHARP_DATA` variable use another folder. Updating VitaSharp never
+`fs/os0`, `fs/vs0`...), plus `logs/`, `savestates/`, `captures/` (Record everything), `shadercache/` and `ar-cards/` (your VR cards, `1.png` ... `6.png`). `--data=<folder>` or the `VITASHARP_DATA` variable use another folder. Updating VitaSharp never
 changes this folder. Before uninstalling the Android app without "All files access", copy `fs/ux0/user/00/savedata`
 out.
 

@@ -51,6 +51,27 @@
   <data name="CameraBack" xml:space="preserve">
     <value>Back camera</value>
   </data>
+  <data name="ArCards" xml:space="preserve">
+    <value>Enable VR cards</value>
+  </data>
+  <data name="ArCardsDetail" xml:space="preserve">
+    <value>This game's rear camera and motion sensors come from a virtual table with cards (Ambiente AR virtual) that you move with the mouse, keyboard or controller</value>
+  </data>
+  <data name="ArCardsGlobalDetail" xml:space="preserve">
+    <value>For every game without its own choice: the rear camera and motion sensors come from a virtual table with cards (Ambiente AR virtual). Off by default</value>
+  </data>
+  <data name="ArCardsTip" xml:space="preserve">
+    <value>For AR card games. Off, nothing changes. On, the back camera shows a table with cards seen by a virtual Vita: B, keypad 5 or the 5 key re-centre it. Your own card pictures go in the data folder's ar-cards folder (1.png ... 6.png); games only recognise their own cards</value>
+  </data>
+  <data name="ArCardsFolder" xml:space="preserve">
+    <value>VR card folder</value>
+  </data>
+  <data name="ArCardsFolderDetail" xml:space="preserve">
+    <value>{0}: put the cards 1 to 6 here as 1.png ... 6.png (or .jpg), a scan or photo of each card. A missing card shows a generic marker, which games do not recognise</value>
+  </data>
+  <data name="ArCardsOpenFolder" xml:space="preserve">
+    <value>Open card folder</value>
+  </data>
   <data name="CameraBackDefault" xml:space="preserve">
     <value>Default (second webcam)</value>
   </data>

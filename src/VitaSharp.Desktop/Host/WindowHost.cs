@@ -1159,6 +1159,13 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
     /// <summary>Controller gyroscope/accelerometer for SceMotion.</summary>
     public IMotionSource Motion => _hostInput;
 
+    /// <summary>The "Ambiente AR virtual" of "Ativar cartas VR" (null = off): its keys (re-centre) come from this window.</summary>
+    public VitaSharp.Core.Host.ArCards.ArEnvironment? ArCards
+    {
+        get => _hostInput.ArCards;
+        set => _hostInput.ArCards = value;
+    }
+
     public IReadOnlyList<TouchPoint> GetTouches(bool back)
     {
         Span<TouchPoint> buf = stackalloc TouchPoint[16];

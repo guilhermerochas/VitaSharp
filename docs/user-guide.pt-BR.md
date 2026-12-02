@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=a9ae9e93e8d9778bb897495a05991f847f680701887ef86df34958ca500bb714 -->
+<!-- pair: user-guide.md sha256=02219c9131bb2a3b04d6d72545fc89b963723b45668d6c55017851d6c30edb23 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -182,6 +182,14 @@ a não ser com `--capture-location` (ou `VITASHARP_CAPTURE_LOCATION=1`).
 PC com o Vita, para jogos e apps que leem teclado ou mouse (SceHid: o navegador, chat). Desligado por padrão; as teclas
 continuam valendo como controle com ele ligado. As teclas de mídia do teclado (reproduzir/pausar, faixas, volume)
 também chegam ao Vita como seus controles de consumidor, no Windows, Linux (X11), macOS e Android.
+
+## Cartas VR (jogos de cartas AR)
+
+**Configurações > Emulação > Ativar cartas VR** (ou a página do jogo, ou `--ar-cards=on`) vem desligada por padrão e,
+desligada, não muda nada. Ligada, a câmera traseira do Vita mostra uma mesa virtual com as suas cartas AR, vista de um
+Vita virtual que você move, e os sensores de movimento o seguem. Coloque imagens das suas cartas 1 a 6 como `1.png` ...
+`6.png` na pasta `ar-cards` da pasta de dados (**Abrir pasta das cartas** a abre); `B`, `5` do teclado numérico ou `5`
+recentralizam. Detalhes: [Cartas VR](ar-cards.pt-BR.md).
 
 ## Ad hoc (multijogador local)
 

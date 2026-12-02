@@ -80,6 +80,8 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
             {
                 _keys.Remove(key);
             }
+            // "Ativar cartas VR": B / keypad 5 (the mapped re-centre) and the 5 of the number row re-centre the virtual Vita
+            ArCards?.SetKeys(_keys, InputMapper.Value(_keyboard, VitaControl.MotionRecenter, null, _keys) >= 0.5f);
             // tilt keys take effect (and a quick re-centre tap is seen) even between two SceMotion polls
             if (SourceMode is not (MotionSourceMode.Off or MotionSourceMode.Controller))
             {
@@ -305,6 +307,9 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
     public InputBinding? KeyboardHotkey(VitaControl c) => _keyboard[c].Length > 0 ? _keyboard[c][0] : null;
 
     // ------------------------------------------------------------------ motion (IMotionSource)
+
+    /// <summary>The "Ambiente AR virtual" of "Ativar cartas VR" (null = off), which gets the keyboard's re-centre keys.</summary>
+    public VitaSharp.Core.Host.ArCards.ArEnvironment? ArCards { get; set; }
 
     /// <summary>Tilt keys + mouse look, the motion source when no controller with sensors drives the Vita (or when
     /// the keyboard profile picks "Teclado e mouse").</summary>

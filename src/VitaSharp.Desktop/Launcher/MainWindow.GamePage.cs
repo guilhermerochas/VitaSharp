@@ -440,6 +440,7 @@ public sealed partial class MainWindow
         var fast = GameOptions.FastLoadings(_settings.FastLoading);
         var shaderCacheLoad = GameOptions.FastLoadings(_settings.LoadShaderCacheBeforePlaying); // (the same "default (on/off)", on, off choices)
         var codePrecompile = GameOptions.FastLoadings(_settings.PrecompileCode);
+        var arCards = GameOptions.FastLoadings(_settings.ArCards);
         var languages = GameOptions.SystemLanguages;
         s.Children.Add(_k.Group(
             _k.Row("monitor", S.InternalResolution, S.InternalResolutionDetail,
@@ -472,6 +473,13 @@ public sealed partial class MainWindow
                     Store();
                 }, 176),
                 tip: S.SystemLanguageTip),
+            _k.Row("camera", S.ArCards, S.ArCardsDetail,
+                _k.Dropdown(arCards.Select(c => c.Label).ToArray(), Math.Max(0, Array.FindIndex(arCards, c => c.Value == opts.ArCards)), i =>
+                {
+                    opts.ArCards = arCards[i].Value;
+                    Store();
+                }, 176),
+                tip: S.ArCardsTip),
             _k.Row("gamepad", S.Controls, S.ControlsDetail, open: () => { Navigate(PageSettings); _settingsPage?.ShowSection(SettingsPage.SectionControls); })));
         s.Children.Add(_k.Text(_runningGame?.TitleId == g.TitleId ? S.AppliesNextStart : S.AppliesOnStart, 12, color: static p => p.Muted).Also(t => t.Margin = new Thickness(6, 10, 0, 0)));
         return s;
