@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=ac5f6252e631adae6ab8bcbb67c4e136e9ed0a073523d0b86cc8658301cf4e39 -->
+<!-- pair: ar-cards.md sha256=d905b5dc039b9baf492c830911311db1711271b784c0159061fccfb291fd9938 -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -58,10 +58,10 @@ no grupo **Cartas VR (novo)**; as teclas de inclinar, girar e recentralizar são
 | Botão do meio do mouse + arrastar | Gira (esquerda/direita) e inclina (cima/baixo) o Vita em volta do ponto para onde ele olha |
 | `Shift` + botão do meio + arrastar | Anda sobre a mesa |
 | Roda do mouse, `PageUp` / `PageDown` | Aproximar / afastar |
-| `T` / `G` / `F` / `H` (`8` `2` `4` `6` do teclado numérico) | Inclinar para frente / trás / esquerda / direita |
+| `T` / `G` / `F` / `H` (`8` `5` `4` `6` do teclado numérico) | Inclinar para frente / trás / esquerda / direita |
 | `Shift` + `T` / `G` / `F` / `H` | Andar para frente / trás / esquerda / direita sobre a mesa |
 | `R` / `Y` (`7` `9` do teclado numérico) | Girar para esquerda / direita |
-| `B`, `5` do teclado numérico ou a tecla `5` | Recentralizar: volta a "segurando o Vita sobre a mesa" |
+| `B`, `2` do teclado numérico ou a tecla `2` | Recentralizar: volta a "segurando o Vita sobre a mesa" |
 | `M` segurado com o mouse sobre um cartão | Arrasta esse cartão na mesa (solte o `M` para largar) |
 | `R3` do controle | Alterna o analógico direito entre o jogo e o Vita (enquanto ele move o Vita, o jogo o lê no centro) |
 | Analógico direito (depois do `R3`) | Gira e inclina; com `L2` segurado anda, com `R2` segurado aproxima / afasta |

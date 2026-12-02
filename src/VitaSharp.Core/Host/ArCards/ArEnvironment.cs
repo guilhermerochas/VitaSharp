@@ -19,9 +19,13 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
     public const float MaxRate = 5 * 2 * MathF.PI;
     private const long MaxCatchUpUs = 1_000_000;
 
-    /// <summary>Keys that re-centre in this mode besides the mapped "Recentralizar" (B, keypad 5): the 5 of the
+    /// <summary>Keys that re-centre in this mode besides the mapped "Recentralizar" (B, keypad 2): the 2 of the
     /// number row (key name of KeyNames.cs).</summary>
-    public static readonly string[] RecenterKeys = ["Number5"];
+    public static readonly string[] RecenterKeys = ["Number2"];
+
+    /// <summary>Keys that tilt back in this mode besides the mapped "Inclinar para trás" (G, keypad 5): the 5 of the
+    /// number row.</summary>
+    public static readonly string[] TiltBackKeys = ["Number5"];
 
     private readonly object _lock = new();
     private readonly ArScene _scene;
@@ -202,8 +206,8 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
     }
 
     /// <summary>The keyboard and controller state in this mode: <paramref name="held"/> from the mapped controls (its
-    /// Recenter is the mapped "Recentralizar": B, keypad 5); the 5 of the number row (<see cref="RecenterKeys"/>)
-    /// re-centres too.</summary>
+    /// Recenter is the mapped "Recentralizar": B, keypad 2); the 2 of the number row (<see cref="RecenterKeys"/>)
+    /// re-centres too and the 5 of the number row (<see cref="TiltBackKeys"/>) tilts back.</summary>
     public void SetKeys(IReadOnlySet<string> keys, ArHeldControls held)
     {
         bool recenter = held.Recenter;
@@ -212,10 +216,19 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
             recenter |= keys.Contains(key);
         }
 
-        SetHeld(held with { Recenter = recenter });
+        float tiltBack = held.TiltBack;
+        foreach (string key in TiltBackKeys)
+        {
+            if (keys.Contains(key))
+            {
+                tiltBack = 1f;
+            }
+        }
+
+        SetHeld(held with { Recenter = recenter, TiltBack = tiltBack });
     }
 
-    /// <summary>Only the re-centre controls (the mapped one and the 5 key); the other held controls stay.</summary>
+    /// <summary>Only the re-centre controls (the mapped one and the 2 key); the other held controls stay.</summary>
     public void SetKeys(IReadOnlySet<string> keys, bool mappedRecenter)
     {
         ArHeldControls held;

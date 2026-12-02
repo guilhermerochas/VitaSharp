@@ -69,16 +69,16 @@ public static class DefaultMappings
     }
 
     /// <summary>
-    /// Default keys of the virtual motion: the numeric keypad (8/2/4/6 tilt forward/back/left/right, 7/9 twist,
-    /// 5 re-centres) and, for keyboards without one, the T/G/F/H cluster (R/Y twist, B re-centres), all free in the
+    /// Default keys of the virtual motion: the numeric keypad (8/5/4/6 tilt forward/back/left/right, 7/9 twist,
+    /// 2 re-centres) and, for keyboards without one, the T/G/F/H cluster (R/Y twist, B re-centres), all free in the
     /// historic mapping and away from the emulator's F8-F11 / Home keys.
     /// </summary>
     public static readonly (VitaControl Control, string[] Keys)[] MotionKeys =
     [
-        (VitaControl.TiltForward, ["Keypad8", "T"]), (VitaControl.TiltBack, ["Keypad2", "G"]),
+        (VitaControl.TiltForward, ["Keypad8", "T"]), (VitaControl.TiltBack, ["Keypad5", "G"]),
         (VitaControl.TiltLeft, ["Keypad4", "F"]), (VitaControl.TiltRight, ["Keypad6", "H"]),
         (VitaControl.TwistLeft, ["Keypad7", "R"]), (VitaControl.TwistRight, ["Keypad9", "Y"]),
-        (VitaControl.MotionRecenter, ["Keypad5", "B"]),
+        (VitaControl.MotionRecenter, ["Keypad2", "B"]),
         // "Ativar cartas VR" (only read while the option is on)
         (VitaControl.ArZoomIn, ["PageUp"]), (VitaControl.ArZoomOut, ["PageDown"]), (VitaControl.ArGrabCard, ["M"]),
         (VitaControl.ArPanel, ["F9"]),

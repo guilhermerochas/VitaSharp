@@ -15,7 +15,7 @@ public readonly record struct ArHeldControls(
 /// <list type="bullet">
 /// <item>middle button + drag turns (x) and tilts (y); with Shift it walks over the table (<see cref="MouseDrag"/>);</item>
 /// <item>the wheel and PageUp / PageDown bring the Vita closer / farther (<see cref="Wheel"/>, zoom keys);</item>
-/// <item>T/G/F/H tilt, Shift + T/G/F/H walk, R/Y twist, B / keypad 5 / 5 re-centre (<see cref="SetHeld"/>);</item>
+/// <item>T/G/F/H tilt, Shift + T/G/F/H walk, R/Y twist, B / keypad 2 / 2 re-centre, keypad 5 / 5 tilt back (<see cref="SetHeld"/>);</item>
 /// <item>M held with the pointer over a card drags that card on the table (<see cref="PointerMoved"/>, Grab);</item>
 /// <item>controller: R3 switches the right stick between the game and the Vita; with it on the Vita, the stick turns and
 /// tilts, L2 + stick walks, R2 + stick zooms (<see cref="SetPad"/>); its gyroscope turns the Vita (<see cref="AddGyro"/>).</item>
@@ -80,7 +80,7 @@ public sealed partial class ArEnvironment
     /// "Ambiente AR virtual" panel.</summary>
     public event Action? PanelToggled;
 
-    /// <summary>The held keys and buttons. Re-centre (here or the 5 key), Grab and Panel act on their rising edges.</summary>
+    /// <summary>The held keys and buttons. Re-centre (here or the 2 key), Grab and Panel act on their rising edges.</summary>
     public void SetHeld(ArHeldControls held)
     {
         bool recenter;

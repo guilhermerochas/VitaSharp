@@ -16,7 +16,7 @@ namespace VitaSharp.Core.Host.ArCards;
 /// </summary>
 public readonly record struct ArPose(float TargetX, float TargetY, float Yaw, float Elevation, float Distance, float Roll)
 {
-    /// <summary>"Segurando sobre a mesa": what re-centre (B, keypad 5, the 5 key) goes back to.</summary>
+    /// <summary>"Segurando sobre a mesa": what re-centre (B, keypad 2, the 2 key) goes back to.</summary>
     public static readonly ArPose OverTable = new(0f, 0.02f, 0f, 1.2f, 0.34f, 0f);
 
     /// <summary>"Em pe, olhando a mesa".</summary>
