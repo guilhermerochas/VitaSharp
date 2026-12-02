@@ -55,6 +55,32 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
         }
     }
 
+    /// <summary>The memory pressure the renderer checks every 4 presents (to trim its caches) allocates nothing: it read the
+    /// heaps into a new array each time, the 64 bytes per frame of the GPU worker's PresentCommand site.</summary>
+    [SoftwareVulkanFact]
+    public void ReadingTheDevicePressureAllocatesNothing()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        var core = new VkCore(null, false);
+        try
+        {
+            core.DevicePressure(out _); // first call: JIT, out of the measured window
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 16; i++)
+            {
+                core.DevicePressure(out _);
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.True(allocated == 0, $"16 device pressure reads allocated {allocated} bytes");
+            Assert.Equal(core.Heaps().Length, core.MemoryHeapCount);
+        }
+        finally
+        {
+            core.Dispose();
+        }
+    }
+
     /// <summary>Draws whose uniform blocks live in the uniform heap: the chunk's frame hold (one per chunk and frame,
     /// then a check per draw) allocates nothing. Its lambda captured the chunk, so C# made the closure at the method's
     /// entry: one per draw, held chunk or not.</summary>
