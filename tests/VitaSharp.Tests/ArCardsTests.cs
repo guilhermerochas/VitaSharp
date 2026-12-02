@@ -244,7 +244,15 @@ public sealed class ArCardsTests(ITestOutputHelper output) : IDisposable
         }
 
         Assert.InRange(turned, 30 * MathF.PI / 180 - 1e-3f, 30 * MathF.PI / 180 + 1e-3f); // raising the top edge is +x
-        AssertClose(new Vector3(0f, -0.5f, -MathF.Sqrt(3) / 2), samples[n - 1].Acceleration);
+        // the lens moved on its orbit (linear acceleration); held still afterwards, the accelerometer settles on gravity
+        long now = 1_000_000 + 25 * ArEnvironment.StepUs;
+        for (int round = 0; round < 4; round++)
+        {
+            now += 64 * ArEnvironment.StepUs;
+            n = environment.Generate(now, samples);
+        }
+
+        Assert.True(Vector3.Distance(new Vector3(0f, -0.5f, -MathF.Sqrt(3) / 2), samples[n - 1].Acceleration) < 1e-3f);
         Assert.True(environment.HasSensors);
     }
 
