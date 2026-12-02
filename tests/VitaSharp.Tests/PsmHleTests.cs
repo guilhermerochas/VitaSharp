@@ -127,6 +127,74 @@ public sealed class PsmHleTests : IDisposable
         Assert.Equal("game-1", AppMgr.PsmTitleId);
     }
 
+    private const int ERR_PARAM_VALUE = unchecked((int)0x80801000);
+    private const string ContentId = "UM0999-NPOA00239_00-0123456789ABCDEF";
+
+    private int SetAppParam(int param, uint value) => Call(AppMgr, "sceAppMgrAppParamSetString", param, value);
+
+    private string? GetAppParam(int param)
+    {
+        uint buf = _harness.Alloc(0x100);
+        int r = Call(_harness.Module<SystemMisc>(), "sceAppMgrAppParamGetString", 0, param, buf, 0x100u);
+        return r == 0 ? GuestMemory.ReadCString(buf, 0x100) : null;
+    }
+
+    [Fact]
+    public void AppParamSetStringTakesThePsmTitleAndContentIdAsAppMgrChecksThem()
+    {
+        // only a PSM runtime may set them, and only CONTENT_ID (100) and TITLE (101)
+        Assert.Equal(ERR_NOT_ALLOWED, SetAppParam(101, _harness.Str("Tetris")));
+        RunAsPsmRuntime();
+        Assert.Equal(ERR_NOT_ALLOWED, SetAppParam(102, _harness.Str("Tetris")));
+        Assert.Equal(ERR_NOT_ALLOWED, SetAppParam(9, _harness.Str("Tetris")));
+        // the title: not NULL, under 0x80 characters (the PSM runtime gives NULL when the app.info has no name)
+        Assert.Equal(ERR_PARAM_VALUE, SetAppParam(101, 0u));
+        Assert.Equal(ERR_PARAM_VALUE, SetAppParam(101, _harness.Str(new string('t', 0x80))));
+        Assert.Equal(0, SetAppParam(101, _harness.Str(new string('t', 0x7F))));
+        Assert.Equal(0, SetAppParam(101, _harness.Str("")));
+        Assert.Equal(0, SetAppParam(101, _harness.Str("Gravity Ninja")));
+        Assert.Equal("Gravity Ninja", GetAppParam(101));
+        // the content ID: XXYYYY-AAAA00000_00-ZZZZZZZZZZZZZZZZ, exactly
+        Assert.Equal(ERR_PARAM_VALUE, SetAppParam(100, 0u));
+        Assert.Equal(ERR_PARAM_VALUE, SetAppParam(100, _harness.Str("um0999-NPOA00239_00-0123456789ABCDEF")));
+        Assert.Equal(ERR_PARAM_VALUE, SetAppParam(100, _harness.Str("UM0999-NPOA0023X_00-0123456789ABCDEF")));
+        Assert.Equal(ERR_PARAM_VALUE, SetAppParam(100, _harness.Str("UM0999-NPOA00239-00-0123456789ABCDEF")));
+        Assert.Equal(ERR_PARAM_VALUE, SetAppParam(100, _harness.Str("UM0999-NPOA00239_00-0123456789abcdef")));
+        Assert.Equal(ERR_PARAM_VALUE, SetAppParam(100, _harness.Str(ContentId + "0")));
+        Assert.Equal(0, SetAppParam(100, _harness.Str(ContentId)));
+        Assert.Equal(ContentId, GetAppParam(100));
+        // the syscall copies up to 0x400 bytes: a longer string is the copy's error
+        Assert.Equal(ERR_TOO_LONG, SetAppParam(101, _harness.Str(new string('t', 0x400))));
+        Assert.Equal(ERR_TOO_LONG, Call(AppMgr, "_sceAppMgrAppParamSetString", 101, _harness.Str(new string('t', 0x400)), 0u));
+        Assert.Equal(ERR_PARAM_VALUE, Call(AppMgr, "_sceAppMgrAppParamSetString", 101, 0u, 0u));
+    }
+
+    [Fact]
+    public void RefusedPsmTitleIsLoggedWithWhatTheAppInfoHas()
+    {
+        RunAsPsmRuntime();
+        string appInfo = FirmwareLayout.PsmTitles.Host(_harness.Root, Title, FirmwareLayout.PsmReadOnly, FirmwareLayout.PsmAppInfo);
+        Directory.CreateDirectory(Path.GetDirectoryName(appInfo)!);
+        // the runtime reads app.info from the app's read-only mount (am106:) before it names the title
+        _harness.Emu.Vfs.Mount("am106", FirmwareLayout.PsmTitles.Host(_harness.Root, Title, FirmwareLayout.PsmReadOnly));
+        // an app.xml without <name>: the runtime finds no title and gives NULL
+        File.WriteAllBytes(appInfo, PsmAppInfoFixture.Build(new Dictionary<string, string>()));
+        List<string> lines = LogCapture.Warnings(() => Assert.Equal(ERR_PARAM_VALUE, SetAppParam(101, 0u)));
+        string line = Assert.Single(lines, l => l.Contains("sceAppMgrAppParamSetString", StringComparison.Ordinal));
+        Assert.Contains("101 TITLE, NULL", line, StringComparison.Ordinal);
+        Assert.Contains("0x80801000", line, StringComparison.Ordinal);
+        Assert.Contains("am106:Application/app.info: default_locale \"en-US\"", line, StringComparison.Ordinal);
+        Assert.Contains("no <name><localized_item", line, StringComparison.Ordinal);
+        // once the title is named, its app.info under ux0:psm; with a name the line says which one it has
+        Directory.CreateDirectory(Path.GetDirectoryName(PmDat)!);
+        Assert.Equal(0, Call(AppMgr, "sceAppMgrInitSafeMemoryById", _harness.Str(Title)));
+        File.WriteAllBytes(appInfo, PsmAppInfoFixture.Build(new Dictionary<string, string> { ["en-US"] = "Merum" }));
+        lines = LogCapture.Warnings(() => Assert.Equal(ERR_PARAM_VALUE, SetAppParam(101, _harness.Str(new string('t', 0x80)))));
+        line = Assert.Single(lines, l => l.Contains("sceAppMgrAppParamSetString", StringComparison.Ordinal));
+        Assert.Contains($"ux0:psm/{Title}/RO/Application/app.info", line, StringComparison.Ordinal);
+        Assert.Contains("name \"Merum\"", line, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void NidTheFirmwareDoesNotExportReturnsLikeTheUnresolvedStub()
     {

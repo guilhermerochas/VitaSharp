@@ -2289,6 +2289,32 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   GravityNinja imprime `app.info : memory : ...`). A fazer: a primeira divergência do psmtetris (o app.info dele
   não tem os valores de memória/tela; conferir no libpsm o que leva ao 0x103 e se o Vita recusa igual) e o arquivo
   que o Bgm do GravityNinja pede.
+  Feito (fix/psmutil, 02/12/2026): os dois apps param por defeito do pacote, não do emulador; o Vita recusaria igual.
+  psmtetris: o libpsm 2.01 monta o título do app a partir do `<name><localized_item locale value>` do app.info (o
+  item do idioma do sistema, senão o do default_locale) e o entrega com sceAppMgrAppParamSetString(101); o app.xml
+  do psmtetris não tem `<name>` (só project_name, version, default_locale, runtime_config, feature_list), então o
+  título vai NULL, o appmgr do 3.74 recusa (0x80801000) e o libpsm aborta (0x103). O sceAppUtilInit 0x80100603 é o
+  do firmware (segundo Init sem Shutdown num processo de SDK ≥ 1.50; o libpsm ignora o retorno), o
+  sceKernelCreateSema("scePssSemaphore", init 0, max 0) também falha no threadmgr do 3.74 (o libpsm cria o semáforo
+  com max = init = 0) e o sceIoGetstat("") é um caminho vazio do próprio libpsm. Corrigido aqui o que divergia do
+  appmgr: sceAppMgrAppParamSetString(param, valor) como o kernel do 3.74 (só o runtime PSM e só 100/101, senão
+  0x80800009; título NULL ou com 0x80+ caracteres e content ID fora do formato XXYYYY-AAAA00000_00-Z{16} dão
+  0x80801000; antes, NULL dava 0x80800001 e qualquer processo podia gravar). O log/F8 ganhou a linha `PSM:
+  sceAppMgrAppParamSetString(101 TITLE, NULL) refused (0x80801000), the runtime aborts the app; ux0:psm/<id>/RO/
+  Application/app.info: default_locale "en-US", no <name><localized_item locale value> in it ...`. Testes
+  `PsmHleTests.AppParamSetStringTakesThePsmTitleAndContentIdAsAppMgrChecksThem` e
+  `PsmHleTests.RefusedPsmTitleIsLoggedWithWhatTheAppInfoHas` (falham sem a correção). Para rodar o psmtetris: o
+  app.xml precisa de `<name><localized_item locale="en-US" value="..."/></name>` e ser recompilado/assinado.
+  GravityNinja: o Bgm abria `/Application/sounds/Music/levelMusic.mp3`, ausente do pacote antigo (o sign_pss no
+  Windows pulava o último arquivo de cada pasta). Com os pacotes reassinados (02/12, sign_pss corrigido, save do
+  jogo corrigido), conferido nos dois builds (sem e com esta correção, 60 s sem entrada): o GravityNinja chega à tela
+  de título (START) e fica nela a ~59 quadros/s, primeiro quadro 20 s depois do início do jogo; o psmtetris continua
+  parando no título NULL (o app.xml dele segue sem `<name>`; sem a correção o aborto 0x103 não deixava linha no log).
+  Falta (teste do usuário): tocar em START no GravityNinja e seguir até o gameplay.
+  Divergência anotada, não corrigida (ThreadMgr, área do fix/schedcore): sceKernelCreateSema com contagem inválida
+  devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do 3.74 devolve 0x8002000F (ILLEGAL_COUNT), e atributo fora de
+  0xA080 (0x8000 só com permissão) 0x8002000E e opt->size > 4 0x8002000B; os testes de ThreadMgr/KernelSyscallForms
+  fixam o 0x80020005.
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e
