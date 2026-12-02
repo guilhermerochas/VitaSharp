@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=d51e77f3e3676107f7971a9dbaf38e64f4708cbc722753278930cde3de47cc53 -->
+<!-- pair: README.md sha256=88f267d216ae19affbc7117c5eb210b8673b0f8d08a10a926f8068bdca14a463 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -288,7 +288,7 @@ giroscópio. Tudo pode ser remapeado em **Configurações > Controles**, por con
 | `F6` | Tela de estados por cima do jogo pausado: o slot rápido e os slots 1-9 com o print, a data, o tempo de jogo e a versão; salvar (substituir pergunta antes, mostrando o print antigo e o atual), carregar (com o print grande), apagar (`Del` / Triângulo) |
 | `F8` | Inicia / para o **Gravar tudo** (ver [Relatar um bug](#relatar-um-bug)) |
 | `Shift+F8` | Durante a gravação: marca o problema (uma marca e um estado salvo daquele momento vão na gravação) |
-| `F9` | Com **Ativar cartas VR** ligada: abre / fecha o painel **Ambiente AR virtual** sobre o jogo ([Cartas VR](docs/ar-cards.pt-BR.md)) |
+| `F9` | Abre / fecha o painel **Ambiente AR virtual** sobre o jogo: liga ou desliga **Ativar cartas VR** neste jogo na hora, e mexe nos cartões ([Cartas VR](docs/ar-cards.pt-BR.md)) |
 | `F11` | Tela cheia |
 | `P` | Pausa / retoma a emulação |
 

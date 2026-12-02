@@ -16,7 +16,7 @@ namespace VitaSharp.Tests;
 /// the cameras and sensors stay exactly as configured; on, the rear camera shows the virtual table seen from the virtual
 /// Vita's pose and the accelerometer reads the gravity of that same pose. Synthetic scenes only (generic markers).
 /// </summary>
-[Collection("ArCards")]
+[Collection("launcher")] // shares CaptureContext.RearCameraInfo with ArCardsSwitchTests
 public sealed class ArCardsTests(ITestOutputHelper output) : IDisposable
 {
     private const int Width = 640;

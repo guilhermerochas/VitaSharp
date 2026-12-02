@@ -60,6 +60,44 @@ public static class ArCardsOption
         }
     }
 
+    /// <summary>A new environment with the player's card pictures from <paramref name="cardFolder"/> (created, empty,
+    /// so the player finds where they go), if any.</summary>
+    public static ArEnvironment CreateEnvironment(string? cardFolder, ICameraSource? front = null)
+    {
+        var scene = new ArScene();
+        if (cardFolder != null)
+        {
+            EnsureCardFolder(cardFolder);
+            List<int> own = scene.LoadUserCards(cardFolder);
+            Log.Info("AR cards: " + DescribeCards(own, cardFolder) + " (put the cards 1 to 6 there as 1.png ... 6.png)");
+        }
+
+        return new ArEnvironment(scene, front);
+    }
+
+    /// <summary>
+    /// The option as a switch the player can flip while the game runs (the in-game panel): the host's camera and
+    /// motion sources are wrapped by an <see cref="ArCardsSwitch"/>, on or off from <paramref name="enabled"/>. Off and
+    /// never switched, the game reads exactly what it read without it.
+    /// </summary>
+    public static ArCardsSwitch Install(HostServices host, bool enabled, string? cardFolder)
+    {
+        if (!enabled)
+        {
+            Capture.CaptureContext.RearCameraInfo = null;
+        }
+
+        var cardsSwitch = new ArCardsSwitch(host.Camera, host.Motion, () => CreateEnvironment(cardFolder), enabled);
+        host.Camera = cardsSwitch;
+        host.Motion = cardsSwitch;
+        if (enabled)
+        {
+            Log.Info("AR cards: on (Ativar cartas VR) - " + cardsSwitch.Environment.Describe());
+        }
+
+        return cardsSwitch;
+    }
+
     /// <summary>
     /// Applies the option to the host services: off returns null and leaves <paramref name="host"/> exactly as it was;
     /// on, the rear camera and the motion sensors become a new <see cref="ArEnvironment"/> (the front camera keeps its
@@ -73,16 +111,8 @@ public static class ArCardsOption
             return null;
         }
 
-        var scene = new ArScene();
-        if (cardFolder != null)
-        {
-            EnsureCardFolder(cardFolder);
-            List<int> own = scene.LoadUserCards(cardFolder);
-            Log.Info("AR cards: " + DescribeCards(own, cardFolder) + " (put the cards 1 to 6 there as 1.png ... 6.png)");
-        }
-
         ICameraSource? front = host.Camera is FacingCameras facing ? facing[CameraFacing.Front] : host.Camera;
-        var environment = new ArEnvironment(scene, front);
+        ArEnvironment environment = CreateEnvironment(cardFolder, front);
         host.Camera = environment;
         host.Motion = environment;
         Capture.CaptureContext.RearCameraInfo = environment.Describe;

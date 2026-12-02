@@ -603,6 +603,9 @@
   <data name="ArPanelHint" xml:space="preserve">
     <value>{0} fecha · arraste um cartão na vista · caixas: na mesa</value>
   </data>
+  <data name="ArPanelEnable" xml:space="preserve">
+    <value>Ativar cartas VR neste jogo</value>
+  </data>
   <data name="CsHeaderTilt" xml:space="preserve">
     <value>Movimento (inclinar o Vita)</value>
   </data>

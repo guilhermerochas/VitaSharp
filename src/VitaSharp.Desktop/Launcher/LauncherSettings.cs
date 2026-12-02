@@ -284,6 +284,43 @@ public sealed class LauncherSettings
         }
     }
 
+    /// <summary>The in-game switch of "Ativar cartas VR" changed: the game's own choice is written to launcher.json at
+    /// once (the launcher reads it back when the game ends, <see cref="ReloadGameArCards"/>).</summary>
+    public static void SaveGameArCards(string titleId, bool enabled)
+    {
+        try
+        {
+            LauncherSettings settings = Load();
+            if (!settings.Games.TryGetValue(titleId, out GameOptions? game))
+            {
+                settings.Games[titleId] = game = new GameOptions();
+            }
+
+            game.ArCards = enabled;
+            settings.Save();
+            Core.Util.Log.Info($"AR cards: saved as {titleId}'s own choice ({(enabled ? "on" : "off")})");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Core.Util.Log.Warn($"AR cards: the game's choice could not be saved: {e.Message}");
+        }
+    }
+
+    /// <summary>The launcher takes back the choice a game's in-game switch saved (<see cref="SaveGameArCards"/>), so its
+    /// own copy of the settings does not overwrite it.</summary>
+    public void ReloadGameArCards(string titleId)
+    {
+        if (Load().Games.TryGetValue(titleId, out GameOptions? saved) && saved.ArCards is bool choice)
+        {
+            if (!Games.TryGetValue(titleId, out GameOptions? game))
+            {
+                Games[titleId] = game = new GameOptions();
+            }
+
+            game.ArCards = choice;
+        }
+    }
+
     public void Save()
     {
         Directory.CreateDirectory(Program.DataRoot);

@@ -11,7 +11,7 @@ public readonly record struct ArPanelRect(float X, float Y, float Width, float H
 /// <summary>What a spot of the panel does.</summary>
 public enum ArPanelItem
 {
-    None, TopView, CardCheck, CardChip, AllCards, NoCards, OnlySelected, Rotate, LookAtSelected, Closer, Farther,
+    None, Enable, TopView, CardCheck, CardChip, AllCards, NoCards, OnlySelected, Rotate, LookAtSelected, Closer, Farther,
     BackgroundDark, BackgroundRoom,
 }
 
@@ -26,28 +26,40 @@ public enum ArPanelItem
 public sealed class ArPanel
 {
     public const float Width = 360f;
-    public const float Height = 500f;
+    public const float Height = 540f;
+    /// <summary>Everything below the switch row ("Ativar cartas VR neste jogo") starts this far down.</summary>
+    public const float Top = 40f;
+
+    /// <summary>"Ativar cartas VR neste jogo": the switch that turns the option on and off while the game runs.</summary>
+    public static readonly ArPanelRect EnableRow = new(Margin, 36f, Width - 2 * Margin, 34f);
     public const float Margin = 12f;
 
     /// <summary>The table seen from above.</summary>
-    public static readonly ArPanelRect TopView = new(Margin, 40f, Width - 2 * Margin, 210f);
+    public static readonly ArPanelRect TopView = new(Margin, Top + 40f, Width - 2 * Margin, 210f);
 
     /// <summary>Distance step of "-" / "+" (metres).</summary>
     public const float DistanceStep = 0.02f;
 
     private readonly ArEnvironment _environment;
+    private readonly ArCardsSwitch? _switch;
     private int _dragging;
     private Vector2 _dragOffset;
 
-    public ArPanel(ArEnvironment environment)
+    /// <param name="cardsSwitch">The in-game switch of the option (null: the option is on for good, no switch row
+    /// acts).</param>
+    public ArPanel(ArEnvironment environment, ArCardsSwitch? cardsSwitch = null)
     {
         _environment = environment;
+        _switch = cardsSwitch;
     }
+
+    /// <summary>Whether the table's controls act: the option is on (or there is no switch).</summary>
+    public bool Active => _switch?.Enabled ?? true;
 
     public ArEnvironment Environment => _environment;
 
     /// <summary>The card chip of card <paramref name="number"/> (1-6); its first 22 units are the check box.</summary>
-    public static ArPanelRect Chip(int number) => new(Margin + (number - 1) * 56f, 262f, 52f, 30f);
+    public static ArPanelRect Chip(int number) => new(Margin + (number - 1) * 56f, Top + 262f, 52f, 30f);
 
     public static ArPanelRect CheckBox(int number)
     {
@@ -55,19 +67,24 @@ public sealed class ArPanel
         return chip with { Width = 22f };
     }
 
-    public static readonly ArPanelRect AllButton = new(Margin, 302f, 100f, 30f);
-    public static readonly ArPanelRect NoneButton = new(118f, 302f, 100f, 30f);
-    public static readonly ArPanelRect OnlySelectedButton = new(224f, 302f, Width - Margin - 224f, 30f);
-    public static readonly ArPanelRect RotateButton = new(Margin, 342f, 158f, 30f);
-    public static readonly ArPanelRect LookButton = new(176f, 342f, Width - Margin - 176f, 30f);
-    public static readonly ArPanelRect CloserButton = new(200f, 382f, 40f, 30f);
-    public static readonly ArPanelRect FartherButton = new(Width - Margin - 40f, 382f, 40f, 30f);
-    public static readonly ArPanelRect DarkButton = new(100f, 422f, 120f, 30f);
-    public static readonly ArPanelRect RoomButton = new(226f, 422f, Width - Margin - 226f, 30f);
+    public static readonly ArPanelRect AllButton = new(Margin, Top + 302f, 100f, 30f);
+    public static readonly ArPanelRect NoneButton = new(118f, Top + 302f, 100f, 30f);
+    public static readonly ArPanelRect OnlySelectedButton = new(224f, Top + 302f, Width - Margin - 224f, 30f);
+    public static readonly ArPanelRect RotateButton = new(Margin, Top + 342f, 158f, 30f);
+    public static readonly ArPanelRect LookButton = new(176f, Top + 342f, Width - Margin - 176f, 30f);
+    public static readonly ArPanelRect CloserButton = new(200f, Top + 382f, 40f, 30f);
+    public static readonly ArPanelRect FartherButton = new(Width - Margin - 40f, Top + 382f, 40f, 30f);
+    public static readonly ArPanelRect DarkButton = new(100f, Top + 422f, 120f, 30f);
+    public static readonly ArPanelRect RoomButton = new(226f, Top + 422f, Width - Margin - 226f, 30f);
 
     /// <summary>What is at panel point (x, y) and, for a card item, which card.</summary>
     public static (ArPanelItem Item, int Card) HitTest(float x, float y)
     {
+        if (EnableRow.Contains(x, y))
+        {
+            return (ArPanelItem.Enable, 0);
+        }
+
         if (TopView.Contains(x, y))
         {
             return (ArPanelItem.TopView, 0);
@@ -119,6 +136,18 @@ public sealed class ArPanel
     public bool PointerDown(float x, float y)
     {
         (ArPanelItem item, int card) = HitTest(x, y);
+        if (item == ArPanelItem.Enable)
+        {
+            _switch?.SetEnabled(!_switch.Enabled);
+            return true;
+        }
+
+        if (!Active)
+        {
+            // off: the table's controls are shown greyed and do nothing
+            return item != ArPanelItem.None;
+        }
+
         switch (item)
         {
             case ArPanelItem.TopView:

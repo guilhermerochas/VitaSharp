@@ -78,9 +78,46 @@ public sealed class CameraFrameBuffer
         }
     }
 
+    // a buffer that shows another one's frames (ArCardsSwitch: one stream, two sources), and the offset its sequence
+    // numbers get, new at every switch so a reader never mistakes the new source's frame for the old one's
+    private CameraFrameBuffer? _source;
+    private long _sourceBase;
+
+    /// <summary>
+    /// Makes this buffer show <paramref name="source"/>'s frames (null: its own again). <paramref name="sequenceBase"/>
+    /// is added to the source's frame numbers; 0 keeps them as they are (a reader sees exactly the source).
+    /// </summary>
+    public void Redirect(CameraFrameBuffer? source, long sequenceBase)
+    {
+        lock (_lock)
+        {
+            _source = source;
+            _sourceBase = sequenceBase;
+        }
+    }
+
     /// <summary>Copies the latest frame into <paramref name="dst"/> (resized as needed). Returns false if none yet.</summary>
     public bool CopyLatest(ref byte[] dst, out int width, out int height, out long sequence)
     {
+        CameraFrameBuffer? source;
+        long sequenceBase;
+        lock (_lock)
+        {
+            source = _source;
+            sequenceBase = _sourceBase;
+        }
+
+        if (source != null)
+        {
+            bool copied = source.CopyLatest(ref dst, out width, out height, out sequence);
+            if (copied)
+            {
+                sequence += sequenceBase;
+            }
+
+            return copied;
+        }
+
         lock (_lock)
         {
             width = _width;

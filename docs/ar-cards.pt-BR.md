@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=3f025adbb27c2d360a94e3af54b765ddf3023ae33c0711dc66bb5c44055ee984 -->
+<!-- pair: ar-cards.md sha256=5b571a2287b179a4c12d5dffbfd50df8a542957f85608ad82c5340b82312572c -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -18,7 +18,7 @@ exatamente como antes. Ligue só nos jogos que usam cartas AR.
 | Onde | Desktop | Android |
 | --- | --- | --- |
 | Todos os jogos | **Configurações > Emulação > Ativar cartas VR** (junto da câmera traseira) | **Ajustes > Emulação > Ativar cartas VR** (chega na próxima atualização do app; a configuração já é a mesma e vem desligada) |
-| Um jogo | página do jogo > **Ativar cartas VR** (padrão / ligado / desligado) | configurações do jogo (chega na próxima atualização do app) |
+| Um jogo | página do jogo > **Ativar cartas VR** (padrão / ligado / desligado); ou, jogando, `F9` > **Ativar cartas VR neste jogo** (vale na hora e fica salvo como escolha do jogo) | configurações do jogo (chega na próxima atualização do app) |
 | Linha de comando | `--ar-cards=on` | - |
 
 No Android, com a opção ligada, um botão na tela liga o modo VR durante o jogo (chega com a atualização do app).
@@ -69,10 +69,11 @@ nem o `L2` / `R2` (que o mapeamento padrão do controle faz de L/R); outro `R3` 
 ## O painel Ambiente AR virtual
 
 O `F9` (remapeável: **Configurações > Controles > Cartas VR (novo)**) abre e fecha um painel à direita da janela do
-jogo; o jogo continua rodando atrás, e os cliques no painel nunca chegam ao jogo.
+jogo, com a opção ligada ou desligada; o jogo continua rodando atrás, e os cliques no painel nunca chegam ao jogo.
 
 | Parte do painel | O que faz |
 | --- | --- |
+| Ativar cartas VR neste jogo | Liga ou desliga a opção na hora, sem reiniciar o jogo: ligada, a câmera traseira mostra a mesa e os sensores de movimento seguem o Vita virtual; desligada, a câmera traseira e os sensores voltam às suas configurações. A escolha fica salva como a do jogo (a página do jogo a mostra) |
 | Vista de cima | A mesa, os cartões e o Vita (um ponto onde está a lente, uma linha até onde ele olha); o cartão selecionado tem contorno azul. Arraste um cartão para movê-lo (ele fica na mesa) |
 | `01` ... `06` | A caixa põe o cartão na mesa ou o tira; um clique no número seleciona o cartão |
 | Todos / Nenhum / Só o selecionado | Quais cartões ficam na mesa |
