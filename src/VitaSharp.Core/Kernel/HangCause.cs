@@ -200,7 +200,7 @@ public static unsafe class HangCause
         if (firstTimed?.CurrentWaitSync is { } timedSync && LastOp(timedSync) is { Length: > 0 } timedLastOp)
         {
             // the timed wait's object: what last happened there says whether the loop can ever be satisfied
-            verdict += $"; {WaitGraph.Hop(timedSync, threads).What}{timedLastOp}";
+            verdict += $"; {WaitGraph.Hop(timedSync, threads, firstTimed).What}{timedLastOp}";
         }
 
         var result = new List<string> { verdict };
@@ -250,7 +250,7 @@ public static unsafe class HangCause
             return ("", null, false);
         }
 
-        (string what, GuestThread? holder) = WaitGraph.Hop(sync, threads);
+        (string what, GuestThread? holder) = WaitGraph.Hop(sync, threads, thread);
         if (holder != null || !softEdges)
         {
             return (what, holder, true);
@@ -344,7 +344,8 @@ public static unsafe class HangCause
         var lines = new List<string>();
         foreach (object sync in order)
         {
-            (string what, GuestThread? holder) = WaitGraph.Hop(sync, threads);
+            List<GuestThread> syncWaiters = waiters[sync];
+            (string what, GuestThread? holder) = WaitGraph.Hop(sync, threads, syncWaiters.Count == 1 ? syncWaiters[0] : null);
             var sb = new StringBuilder(what);
             if (holder != null)
             {
