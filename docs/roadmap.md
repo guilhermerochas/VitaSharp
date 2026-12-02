@@ -4654,6 +4654,35 @@ adiante.
     sobre um arquivo que cresce (AVIO próprio que espera os bytes com espera de guest) em vez de esperar o arquivo
     inteiro. Teste: o modelo do leitor em Mp4CallbackReadTests com um alocador que só libera quando a thread de quem
     chamou o OpenFile volta a rodar.
+    Feito em 5bc00711 (OpenFile só chama o `open`; a thread "avPlayer FileStreaming" lê). Medido em 02/12/2026
+    (fix/mp4unit, WIP): o "Movie Decode Event" não é o problema (ele é setado e a Movie Decode Thread acorda em
+    laço); quem trava é o `sceMp4StartFileStreaming` na thread 'avPlayer Demux': o FFmpeg, depois de ler o moov (no
+    começo, ~0x8921) e achar o mdat, pula para o átomo de 0x36 bytes depois do mdat (0xF98942, fim do arquivo) para
+    procurar fragmentos; com o streaming sequencial antigo isso esperava o arquivo inteiro e o readOffset do jogo
+    parava no alocador em 0xA00000 (lê 10 MB à frente do consumo). No fix/mp4unit o streaming segue o leitor do
+    libscemp4 3.74 (decomp 0x81005fd0/0x8100682a, só estudo): fila de no máximo 3 blocos de 0x10000 à frente do bloco
+    que o demuxer lê, leitura fora da fila descarta a fila e reposiciona a thread (seek), readOffset = 0 é "ainda não"
+    (nova chamada após 100 us), curto = fim; F8: a entrada da thread de streaming diz o estado do handle
+    (`next block, demuxer at, seeks; handle N: StartFileStreaming done/not called, units read video#0 457 ...`).
+    Com isso o StartFileStreaming volta e o filme começa (457 unidades), mas o readOffset do MGS2 volta a girar no
+    alocador depois do pulo ao fim e da volta (o leitor do jogo não espera esse pulo; o libscemp4 nunca o faz).
+    Corrigido em 5eb6ff43 (fix/mp4unit): o `Mp4Demuxer.Open(Stream)` lê o cabeçalho só para a frente, como o
+    libscemp4 (durante o `avformat_open_input` o callback de seek da AVIO recusa pulos para depois dos bytes já lidos;
+    o tamanho continua respondendo; um filme com o moov depois do mdat é reaberto com seeks livres). Teste
+    `VideoDecoderTests.AStreamedMovieHeaderIsReadFrontToBack` (falha sem: "read at 0x3CA26, past mdat"). No jogo
+    (headless, nav: wait 260, direita, X, wait 90, X): o MGS2 passa do logo e o filme de abertura toca (890 unidades
+    de vídeo no quadro 1405, 0 seeks, streaming 3 blocos à frente). Testar: MGS2 pelo menu da coleção → Start Game: o
+    filme "KONAMI ... PRESENTS / A HIDEO KOJIMA GAME" toca e o jogo segue.
+    Verificado em 02/12/2026 (fix/mp4unit 6f1e4902): sem `seekable = 0` (o callback de seek recusa o pulo, o
+    contexto da AVIO não muda de modo; o `StreamIo.Dispose` não solta a entrada na reabertura). Testes: o do
+    cabeçalho e o novo `Mp4CallbackReadTests.TimeConversionsUseTheLibraryUnits` falham sem as correções e passam;
+    Mp4*/AvPlayer*/HangCause*/SpooledMovie* 50x sob carga, 0 falhas. sceMp4TimeToPTS/PTSToTime corrigidos como o
+    libscemp4 3.74 (0x810003c2: tempo em 1/10000 s, t * 90000 / 10000; 0x810003b0: pts / 90000, segundos inteiros;
+    o HLE usava microssegundos). No jogo (headless): MGS2 passa do logo, o filme toca (885 unidades, 0 seeks, print
+    "A HIDEO KOJIMA GAME"); MGS3 chega ao PRESS START e o filme de abertura toca (sceMp4OpenFile/StartFileStreaming
+    = 0, 756 unidades, 0 seeks). Falta: confirmar que X pula a 1ª cutscene do MGS3 (no único boot que chegou ao
+    filme, um X durante "KONAMI presents" e 300 quadros depois o filme seguia; os boots seguintes perderam o Start
+    no título por tempo da navegação).
   Entrega movida para "Corrigido, falta o usuário testar" (vidro do MGS3, mgs3g, 22/11/2026); o resto segue aberto aqui.
 - (29/11/2026, falta testar) [P3][M] Localização do próprio PC como fonte "system" (feat/gps-host1):
   `--location=system` (ou "system" no campo Localização) passa a responder ao SceLibLocation com o serviço de

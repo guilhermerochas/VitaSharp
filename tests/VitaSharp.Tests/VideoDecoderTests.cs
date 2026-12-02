@@ -158,7 +158,7 @@ public sealed class VideoDecoderTests(ITestOutputHelper output)
     }
 
     /// <summary>Muxes the Annex B test stream into an MP4 file (no encoding: FFmpeg's mov muxer writes the avcC itself).</summary>
-    private static unsafe void WriteMp4(string path, List<(byte[] Au, byte[] Y, byte[] U, byte[] V)> stream)
+    private static unsafe void WriteMp4(string path, List<(byte[] Au, byte[] Y, byte[] U, byte[] V)> stream, bool moovFirst = false)
     {
         AVFormatContext* oc = null;
         Assert.True(ffmpeg.avformat_alloc_output_context2(&oc, null, "mp4", path) >= 0);
@@ -174,7 +174,14 @@ public sealed class VideoDecoderTests(ITestOutputHelper output)
         header.CopyTo(new Span<byte>(par->extradata, header.Length));
         par->extradata_size = header.Length;
         Assert.True(ffmpeg.avio_open(&oc->pb, path, ffmpeg.AVIO_FLAG_WRITE) >= 0);
-        Assert.True(ffmpeg.avformat_write_header(oc, null) >= 0);
+        AVDictionary* options = null;
+        if (moovFirst)
+        {
+            ffmpeg.av_dict_set(&options, "movflags", "faststart", 0);
+        }
+
+        Assert.True(ffmpeg.avformat_write_header(oc, &options) >= 0);
+        ffmpeg.av_dict_free(&options);
         AVPacket* pkt = ffmpeg.av_packet_alloc();
         for (int i = 0; i < stream.Count; i++)
         {
@@ -300,5 +307,72 @@ public sealed class VideoDecoderTests(ITestOutputHelper output)
         backend.Configure("auto"); // software unless hardware is asked for
         using IVideoDecoder a = backend.CreateH264(new VideoDecoderOptions(W, H))!;
         Assert.Equal("ffmpeg-sw", a.Name);
+    }
+
+    /// <summary>A stream that records every read position (SceMp4's spool of a movie served by the game's callbacks).</summary>
+    private sealed class ReadRecorder(byte[] data) : MemoryStream(data, false)
+    {
+        public readonly List<long> Reads = [];
+
+        // MemoryStream.Read(Span) of a derived class comes here through Stream.Read(Span)
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            Reads.Add(Position);
+            return base.Read(buffer, offset, count);
+        }
+    }
+
+    /// <summary>
+    /// SceMp4 parses a movie served by the game's callbacks the way libscemp4 3.74 does, front to back: with moov before
+    /// mdat nothing past the start of mdat is read before the samples. FFmpeg's mov reader, on a seekable stream, also
+    /// jumped past mdat to the atoms after it: through the game's callbacks a read at the end of the file and a jump
+    /// back that Metal Gear Solid 2's reader does not survive (the collection logo after "Start Game"). A movie with
+    /// moov after mdat still opens (reached by reading forward), and both give every unit.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AStreamedMovieHeaderIsReadFrontToBack(bool moovFirst)
+    {
+        if (!FFmpegRequirement.CanRun())
+        {
+            output.WriteLine("FFmpeg not available: skipped");
+            return;
+        }
+
+        // larger than FFmpeg's I/O buffer (64 KB), so the header parse cannot get the whole file in one read
+        List<(byte[] Au, byte[] Y, byte[] U, byte[] V)> s = Stream(40);
+        string path = Path.Combine(Path.GetTempPath(), $"vitasharp-mp4front-{Environment.ProcessId}-{moovFirst}.mp4");
+        try
+        {
+            WriteMp4(path, s, moovFirst);
+            // a trailing atom after the last one FFmpeg needs, as in Metal Gear Solid 2's movie
+            byte[] trailer = new byte[0x36];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(trailer, (uint)trailer.Length);
+            "free"u8.CopyTo(trailer.AsSpan(4));
+            byte[] file = [.. File.ReadAllBytes(path), .. trailer];
+            long trailerAt = file.Length - trailer.Length;
+            var input = new ReadRecorder(file);
+            using var demux = Mp4Demuxer.Open(input);
+            Assert.NotNull(demux);
+            int units = 0;
+            while (demux!.Next(_ => true) is { } unit)
+            {
+                Assert.Equal(0, unit.Stream);
+                units++;
+            }
+
+            Assert.Equal(s.Count, units);
+            if (moovFirst)
+            {
+                // neither the header nor the samples up to the end of the movie read the atom after mdat
+                long last = input.Reads.Max();
+                Assert.True(last < trailerAt, $"read at 0x{last:X}, past mdat (the trailing atom is at 0x{trailerAt:X})");
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 }

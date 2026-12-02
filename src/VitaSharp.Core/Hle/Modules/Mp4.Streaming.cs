@@ -28,14 +28,40 @@ public sealed partial class Mp4
     /// <summary>Size calls without a size before the stream gives up (about 1 s of guest time).</summary>
     const int SizeRetries = 11000;
 
-    /// <summary>The spool of one movie read through the game's callbacks: bytes written so far, the size once known,
-    /// the end (all read, a failed read, or a close). Readers wait for bytes through <see cref="WaitFor"/>.</summary>
+    /// <summary>The delay before calling readOffset again when it returned 0 bytes, "nothing yet" (libscemp4 3.74).</summary>
+    const uint EmptyReadRetryDelayUs = 100;
+
+    /// <summary>
+    /// Blocks the streaming thread keeps ahead of the demuxer: libscemp4 3.74 gives it a pool of 0x30000 bytes (three
+    /// blocks of <see cref="CallbackReadBlock"/>); a block goes back to the pool once the demuxer read past it, and the
+    /// thread waits for a free one. Metal Gear Solid 2's readOffset gets its buffers back only as the movie is
+    /// consumed: reading megabytes ahead of the demuxer left its allocator without memory (a spin inside readOffset).
+    /// </summary>
+    internal const int BlocksAhead = 3;
+
+    /// <summary>
+    /// The spool of one movie read through the game's callbacks, the way libscemp4 3.74's reader serves its demuxer: the
+    /// streaming thread reads sequential blocks from its next offset, at most <see cref="BlocksAhead"/> blocks past the
+    /// block the demuxer reads; a demuxer read outside the queued blocks (the header parser jumping to a "moov" atom at
+    /// the end of the file) moves the thread's next offset there (the library drops its queue and restarts the stream
+    /// at that offset). Blocks stay in the spool file once read. Readers wait through <see cref="WaitFor"/>.
+    /// </summary>
     internal sealed class MovieStream
     {
         readonly object _lock = new();
         readonly string _guestPath;
+        /// <summary>The blocks queued for the demuxer (the library's pool); a seek drops them.</summary>
+        readonly HashSet<long> _blocks = new();
+
+        /// <summary>Every block delivered once (the movie is complete when all were).</summary>
+        readonly HashSet<long> _delivered = new();
         long _written;
         long _total = -1;
+        long _next;
+        long _inFlight = -1;
+        long _reader = -1;
+        int _seeks;
+        bool _drain;
         bool _ended;
         bool _cancelled;
         bool _exited;
@@ -68,7 +94,7 @@ public sealed partial class Mp4
             {
                 lock (_lock)
                 {
-                    return _ended && _total >= 0 && _written >= _total;
+                    return CompleteLocked();
                 }
             }
         }
@@ -84,14 +110,39 @@ public sealed partial class Mp4
             }
         }
 
-        /// <summary>F8: "app0:movie/x.mp4 0x30000/0x123457 bytes" (and how it ended).</summary>
+        /// <summary>Times a demuxer read moved the streaming thread to another offset.</summary>
+        public int Seeks
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _seeks;
+                }
+            }
+        }
+
+        bool CompleteLocked() => _total >= 0 && _delivered.Count >= BlockCount(_total);
+
+        static long BlockCount(long total) => (total + CallbackReadBlock - 1) / CallbackReadBlock;
+
+        static long BlockStart(long offset) => offset - (offset % CallbackReadBlock);
+
+        bool Has(long offset) => _blocks.Contains(offset / CallbackReadBlock);
+
+        /// <summary>The first offset the streaming thread may not read yet: <see cref="BlocksAhead"/> blocks from the
+        /// demuxer's block (no limit while draining).</summary>
+        long WindowEnd() => _drain ? long.MaxValue : BlockStart(Math.Max(_reader, 0)) + (BlocksAhead * CallbackReadBlock);
+
+        /// <summary>F8: "app0:movie/x.mp4: 0x30000/0x123457 bytes" (how it ended, where the demuxer reads).</summary>
         public string Progress()
         {
             lock (_lock)
             {
                 string total = _total >= 0 ? $"0x{_total:X}" : "size not known yet";
-                string state = _ended ? (_total >= 0 && _written >= _total ? ", all read" : ", ended early") : "";
-                return $"SceMp4 streaming {_guestPath}: 0x{_written:X}/{total} bytes{state}";
+                string state = _ended ? (CompleteLocked() ? ", all read" : ", ended early") : "";
+                string reader = _reader >= 0 ? $", next block 0x{_next:X}, demuxer at 0x{_reader:X}, {_seeks} seeks" : "";
+                return $"SceMp4 streaming {_guestPath}: 0x{_written:X}/{total} bytes{state}{reader}";
             }
         }
 
@@ -104,11 +155,66 @@ public sealed partial class Mp4
             }
         }
 
-        public void Wrote(long count)
+        /// <summary>
+        /// The streaming thread's next block: waits (a guest wait) while it is <see cref="BlocksAhead"/> blocks past the
+        /// demuxer's block or past the end. False when the stream is cancelled or every block is read.
+        /// </summary>
+        public bool NextBlock(out long offset)
         {
             lock (_lock)
             {
+                while (true)
+                {
+                    while (_next < _total && (Has(_next) || _drain && _delivered.Contains(_next / CallbackReadBlock)))
+                    {
+                        _next += CallbackReadBlock;
+                    }
+
+                    if (_cancelled || _drain && CompleteLocked())
+                    {
+                        offset = 0;
+                        return false;
+                    }
+
+                    if (_drain && _next >= _total)
+                    {
+                        // draining: the blocks a seek skipped, from the start
+                        _next = 0;
+                        continue;
+                    }
+
+                    if (_next < _total && _next < WindowEnd())
+                    {
+                        offset = _next;
+                        _inFlight = _next;
+                        return true;
+                    }
+
+                    WaitOnceLocked();
+                }
+            }
+        }
+
+        /// <summary>The streaming thread wrote <paramref name="count"/> bytes of the block at <paramref name="offset"/>
+        /// to the spool; a short block is the end of the movie.</summary>
+        public void Delivered(long offset, long count)
+        {
+            lock (_lock)
+            {
+                _inFlight = -1;
+                _blocks.Add(offset / CallbackReadBlock);
+                _delivered.Add(offset / CallbackReadBlock);
                 _written += count;
+                if (count < CallbackReadBlock && offset + count < _total)
+                {
+                    _total = offset + count;
+                }
+
+                if (_next == offset)
+                {
+                    _next = offset + CallbackReadBlock;
+                }
+
                 Monitor.PulseAll(_lock);
             }
         }
@@ -118,6 +224,7 @@ public sealed partial class Mp4
             lock (_lock)
             {
                 _ended = true;
+                _inFlight = -1;
                 Monitor.PulseAll(_lock);
             }
         }
@@ -128,6 +235,7 @@ public sealed partial class Mp4
             {
                 _ended = true;
                 _exited = true;
+                _inFlight = -1;
                 Monitor.PulseAll(_lock);
             }
         }
@@ -175,32 +283,83 @@ public sealed partial class Mp4
             }
         }
 
-        /// <summary>Waits (a guest wait: the emulated core goes to the other threads) until the bytes up to
-        /// <paramref name="end"/> are written or the stream ended; returns the bytes written.</summary>
-        public long WaitFor(long end)
+        /// <summary>
+        /// The demuxer reads at <paramref name="position"/>: waits (a guest wait: the emulated core goes to the other
+        /// threads) until the block holding it is in the spool, moving the streaming thread there when that block is
+        /// neither being read nor the next one; returns the bytes readable there without waiting (0 at the end, or
+        /// when the stream ended without that block).
+        /// </summary>
+        public long WaitFor(long position)
         {
             lock (_lock)
             {
-                if (_written < end && !_ended)
+                if (_total < 0 && !_ended)
                 {
-                    WaitLocked(() => _written >= end || _ended, $"bytes up to 0x{end:X}");
+                    WaitLocked(() => _total >= 0 || _ended, "the size of the movie");
                 }
 
-                return _written;
+                if (_total < 0 || position >= _total)
+                {
+                    return 0;
+                }
+
+                long block = BlockStart(position);
+                _reader = position;
+
+                // the blocks the demuxer read past go back to the pool
+                _blocks.RemoveWhere(queued => queued < block / CallbackReadBlock);
+                if (_inFlight < 0 && (_next < block || _next >= _total))
+                {
+                    // the stream stopped elsewhere (the end of a seek): it goes on after the demuxer's block
+                    _next = block + CallbackReadBlock;
+                }
+
+                Monitor.PulseAll(_lock);
+                if (!Has(block))
+                {
+                    if (_inFlight != block && _next != block)
+                    {
+                        // outside the queue: the library drops it and restarts the stream at this block, reading
+                        // through the game's callbacks again
+                        _blocks.Clear();
+                        _next = block;
+                        _seeks++;
+                    }
+
+                    WaitLocked(() => Has(block) || _ended, $"bytes at 0x{position:X}");
+                    if (!Has(block))
+                    {
+                        return 0;
+                    }
+                }
+
+                return Math.Min(block + CallbackReadBlock, _total) - position;
             }
         }
 
-        /// <summary>Waits until every byte is read or the stream ended; true when complete.</summary>
+        /// <summary>Lets the streaming thread read every block without waiting for a reader, and waits until it did or
+        /// the stream ended; true when complete (a backend that takes only paths, tests).</summary>
         public bool WaitComplete()
         {
             lock (_lock)
             {
-                if (!_ended)
+                _drain = true;
+                Monitor.PulseAll(_lock);
+                if (!_ended && !CompleteLocked())
                 {
-                    WaitLocked(() => _ended, "the whole movie");
+                    WaitLocked(() => _ended || CompleteLocked(), "the whole movie");
                 }
 
-                return _total >= 0 && _written >= _total;
+                return CompleteLocked();
+            }
+        }
+
+        /// <summary>The streaming thread waits for the demuxer (lock held) once; the caller checks again.</summary>
+        void WaitOnceLocked()
+        {
+            using (Scheduler.Block())
+            {
+                Monitor.Wait(_lock);
             }
         }
 
@@ -261,7 +420,7 @@ public sealed partial class Mp4
                 return 0;
             }
 
-            long available = movie.WaitFor(_position + 1) - _position;
+            long available = movie.WaitFor(_position);
             if (available <= 0)
             {
                 return 0;
@@ -370,18 +529,32 @@ public sealed partial class Mp4
             buffer = Emu.Memory.Alloc(CallbackReadBlock, "mp4 read");
             using (FileStream output = new(movie.TempPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
             {
-                for (long offset = 0; offset < total && !movie.Cancelled; offset += CallbackReadBlock)
+                while (movie.NextBlock(out long offset))
                 {
                     uint count = (uint)Math.Min(CallbackReadBlock, total - offset);
-                    // readOffset(arg, buffer, uint64 offset, size)
-                    if ((int)self.CallGuest(read, arg, buffer, (uint)offset, (uint)(offset >> 32), count) < 0)
+                    // readOffset(arg, buffer, uint64 offset, size): 0 = nothing yet (the library calls it again after
+                    // 100 us), < 0 = an error that ends the stream, a short count = the end of the file
+                    int got = (int)self.CallGuest(read, arg, buffer, (uint)offset, (uint)(offset >> 32), count);
+                    while (got == 0 && !movie.Cancelled)
+                    {
+                        Kernel.Wait.Sleep(EmptyReadRetryDelayUs);
+                        got = (int)self.CallGuest(read, arg, buffer, (uint)offset, (uint)(offset >> 32), count);
+                    }
+
+                    if (got <= 0)
                     {
                         break;
                     }
 
-                    output.Write(GuestMemory.Span(buffer, (int)count));
+                    int length = (int)Math.Min((uint)got, count);
+                    output.Position = offset;
+                    output.Write(GuestMemory.Span(buffer, length));
                     output.Flush();
-                    movie.Wrote(count);
+                    movie.Delivered(offset, length);
+                    if (length < count)
+                    {
+                        break;
+                    }
                 }
             }
 
