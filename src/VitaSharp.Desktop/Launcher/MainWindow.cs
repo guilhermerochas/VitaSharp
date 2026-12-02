@@ -833,6 +833,8 @@ public sealed partial class MainWindow : Window
         if (_runningId != null)
         {
             _play = PlayHistory.Add(_runningId, _runStartUtc);
+            // "Ativar cartas VR" switched in game: keep the game's choice it saved
+            _settings.ReloadGameArCards(_runningId);
         }
 
         _running = null;

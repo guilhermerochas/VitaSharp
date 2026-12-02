@@ -1213,10 +1213,20 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
         ? Launcher.ControlNames.Describe(b, ControllerKind.Keyboard) : "";
 
     /// <summary>The "Ambiente AR virtual" of "Ativar cartas VR" (null = off): its keys (re-centre) come from this window.</summary>
-    public VitaSharp.Core.Host.ArCards.ArEnvironment? ArCards
+    public VitaSharp.Core.Host.ArCards.ArEnvironment? ArCards => _hostInput.ArCards;
+
+    /// <summary>The in-game switch of "Ativar cartas VR" (the panel's first row).</summary>
+    public VitaSharp.Core.Host.ArCards.ArCardsSwitch? ArSwitch
     {
-        get => _hostInput.ArCards;
-        set => _hostInput.ArCards = value;
+        get => _hostInput.ArSwitch;
+        set => _hostInput.ArSwitch = value;
+    }
+
+    /// <summary>The panel key (F9) was pressed.</summary>
+    public event Action? ArPanelKey
+    {
+        add => _hostInput.ArPanelKey += value;
+        remove => _hostInput.ArPanelKey -= value;
     }
 
     public IReadOnlyList<TouchPoint> GetTouches(bool back)

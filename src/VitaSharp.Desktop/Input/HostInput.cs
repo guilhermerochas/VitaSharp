@@ -70,6 +70,7 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
 
     public void KeyChanged(string key, bool down)
     {
+        bool panelKey = false;
         lock (_lock)
         {
             if (down)
@@ -82,12 +83,23 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
             }
             // "Ativar cartas VR": the tilt / twist / zoom / hold-card / re-centre keys (and the 5 of the number row) move
             // the virtual Vita; nothing of this runs with the option off
-            ArCards?.SetKeys(_keys, VitaSharp.Core.Host.ArCards.ArCardsInput.Held(_keyboard, _keys));
+            ArCards?.SetKeys(_keys, VitaSharp.Core.Host.ArCards.ArCardsInput.Held(_keyboard, _keys) with { Panel = false });
+            if (ArSwitch != null)
+            {
+                bool held = InputMapper.Value(_keyboard, VitaControl.ArPanel, null, _keys) >= 0.5f;
+                panelKey = held && !_arPanelHeld;
+                _arPanelHeld = held;
+            }
             // tilt keys take effect (and a quick re-centre tap is seen) even between two SceMotion polls
             if (SourceMode is not (MotionSourceMode.Off or MotionSourceMode.Controller))
             {
                 UpdateVirtualControls();
             }
+        }
+
+        if (panelKey)
+        {
+            ArPanelKey?.Invoke();
         }
     }
 
@@ -370,8 +382,17 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
 
     // ------------------------------------------------------------------ motion (IMotionSource)
 
-    /// <summary>The "Ambiente AR virtual" of "Ativar cartas VR" (null = off), which gets the keyboard's re-centre keys.</summary>
-    public VitaSharp.Core.Host.ArCards.ArEnvironment? ArCards { get; set; }
+    /// <summary>The in-game switch of "Ativar cartas VR" (null: no panel, e.g. scripted runs).</summary>
+    public VitaSharp.Core.Host.ArCards.ArCardsSwitch? ArSwitch { get; set; }
+
+    /// <summary>The "Ambiente AR virtual" while "Ativar cartas VR" is on (null = off): it gets the keys, the mouse and
+    /// the controller; off, nothing of the input goes to it.</summary>
+    public VitaSharp.Core.Host.ArCards.ArEnvironment? ArCards => ArSwitch?.Active;
+
+    /// <summary>The panel key (<see cref="VitaControl.ArPanel"/>, F9) was pressed (with a switch installed, on or off).</summary>
+    public event Action? ArPanelKey;
+
+    bool _arPanelHeld;
 
     /// <summary>Tilt keys + mouse look, the motion source when no controller with sensors drives the Vita (or when
     /// the keyboard profile picks "Teclado e mouse").</summary>

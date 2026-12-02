@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=35da5f7648a850ac2f11fccedb4200342e5570d1ee51fbebbe46ec761f7b55c7 -->
+<!-- pair: ar-cards.pt-BR.md sha256=f0a96ab664e1cc97524726e2a02724addbc3c23006d95afeabf5b4e5c75b6ae1 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -17,7 +17,7 @@ their own settings, exactly as before. Turn it on only for the games that use AR
 | Where | Desktop | Android |
 | --- | --- | --- |
 | Every game | **Settings > Emulation > Enable VR cards** (next to the back camera) | **Settings > Emulation > Enable VR cards** (coming with the app's next update; the setting is already shared and off) |
-| One game | the game's page > **Enable VR cards** (default / on / off) | the game's settings (coming with the app's next update) |
+| One game | the game's page > **Enable VR cards** (default / on / off); or, while playing, `F9` > **Enable VR cards in this game** (applies at once, saved as the game's choice) | the game's settings (coming with the app's next update) |
 | Command line | `--ar-cards=on` | - |
 
 On Android, with the option on, an on-screen button turns the VR mode on while you play (coming with the app's
@@ -68,11 +68,12 @@ mapping makes it Select). While `R3` has given the right stick to the Vita, the 
 
 ## The Ambiente AR virtual panel
 
-`F9` (remappable: **Settings > Controls > VR cards (new)**) opens and closes a panel on the right of the game window;
-the game keeps running behind it, and clicks on the panel never reach the game.
+`F9` (remappable: **Settings > Controls > VR cards (new)**) opens and closes a panel on the right of the game window,
+with the option on or off; the game keeps running behind it, and clicks on the panel never reach the game.
 
 | Part of the panel | What it does |
 | --- | --- |
+| Enable VR cards in this game | Turns the option on or off now, without restarting the game: on, the back camera shows the table and the motion sensors follow the virtual Vita; off, the back camera and the sensors are your own settings again. The choice is saved as the game's own (the game's page shows it) |
 | View from above | The table, its cards and the Vita (a dot where the lens is, a line to where it looks); the selected card has a blue outline. Drag a card to move it (it stays on the table) |
 | `01` ... `06` | The box puts the card on the table or takes it off; a click on the number selects the card |
 | All / None / Only selected | Which cards lie on the table |

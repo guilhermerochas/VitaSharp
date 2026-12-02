@@ -5,14 +5,17 @@ namespace VitaSharp.Desktop.Host;
 
 /// <summary>
 /// The "Ambiente AR virtual" panel of the game window: the panel key (F9 by default) opens and closes it on the right of
-/// the window, over the running game; while it is open it is redrawn (at most 15 times a second) whenever the table or
+/// the window, over the running game, also with "Ativar cartas VR" off (its first row is the switch that turns the option
+/// on and off for this game while it runs); while it is open it is redrawn (at most 15 times a second) whenever the table or
 /// the Vita moved, and the left button inside it acts on the panel (<see cref="ArPanel"/>), never on the game.
 /// </summary>
 public sealed class ArPanelHost : IDisposable
 {
     private const int RefreshMs = 66;
 
-    private readonly ArPanel _panel;
+    private readonly ArCardsSwitch _switch;
+    private ArPanel? _panelOrNull;
+    private bool _shownEnabled;
     private readonly Action<byte[]?, int, int> _show;
     private readonly Func<(int Width, int Height)> _framebuffer;
     private readonly Func<string> _keyLabel;
@@ -27,15 +30,17 @@ public sealed class ArPanelHost : IDisposable
     /// <param name="show">sets (or clears, null) the side overlay: BGRA bytes, width, height</param>
     /// <param name="framebuffer">the window's framebuffer size (the overlay's coordinate space)</param>
     /// <param name="keyLabel">the panel key's name for the hint ("F9")</param>
-    public ArPanelHost(ArEnvironment environment, Action<byte[]?, int, int> show, Func<(int Width, int Height)> framebuffer, Func<string> keyLabel)
+    public ArPanelHost(ArCardsSwitch cardsSwitch, Action<byte[]?, int, int> show, Func<(int Width, int Height)> framebuffer, Func<string> keyLabel)
     {
-        _panel = new ArPanel(environment);
+        _switch = cardsSwitch;
         _show = show;
         _framebuffer = framebuffer;
         _keyLabel = keyLabel;
         _timer = new Timer(_ => Refresh(force: false), null, Timeout.Infinite, Timeout.Infinite);
-        environment.PanelToggled += Toggle;
     }
+
+    /// <summary>The panel, made on the first opening (that is when the environment is first needed).</summary>
+    private ArPanel Panel => _panelOrNull ??= new ArPanel(_switch.Environment, _switch);
 
     public bool IsOpen
     {
@@ -54,7 +59,7 @@ public sealed class ArPanelHost : IDisposable
         {
             _open = !_open;
             _pressed = false;
-            _panel.PointerUp();
+            Panel.PointerUp();
             if (!_open)
             {
                 _timer.Change(Timeout.Infinite, Timeout.Infinite);
@@ -64,7 +69,7 @@ public sealed class ArPanelHost : IDisposable
             }
 
             _timer.Change(RefreshMs, RefreshMs);
-            Log.Info("AR cards: panel open (" + _panel.Environment.Describe() + ")");
+            Log.Info("AR cards: panel open (" + Panel.Environment.Describe() + ")");
         }
 
         Refresh(force: true);
@@ -80,21 +85,23 @@ public sealed class ArPanelHost : IDisposable
                 return;
             }
 
-            long version = _panel.Environment.Version;
+            long version = Panel.Environment.Version;
             (int _, int fbHeight) = _framebuffer();
             float scale = ArPanelOverlay.Scale(fbHeight);
-            if (!force && version == _shownVersion && scale == _scale)
+            bool enabled = _switch.Enabled;
+            if (!force && version == _shownVersion && scale == _scale && enabled == _shownEnabled)
             {
                 return;
             }
 
-            if (ArPanelOverlay.Render(_panel.Environment, scale, _keyLabel()) is { } image)
+            if (ArPanelOverlay.Render(Panel.Environment, scale, _keyLabel(), _switch) is { } image)
             {
                 _show(image.Bgra, image.Width, image.Height);
                 _width = image.Width;
                 _height = image.Height;
                 _scale = scale;
                 _shownVersion = version;
+                _shownEnabled = enabled;
             }
         }
     }
@@ -130,7 +137,7 @@ public sealed class ArPanelHost : IDisposable
 
             if (left)
             {
-                _panel.PointerDown(point.X, point.Y);
+                Panel.PointerDown(point.X, point.Y);
                 _pressed = true;
             }
         }
@@ -151,7 +158,7 @@ public sealed class ArPanelHost : IDisposable
 
             (int fbWidth, int fbHeight) = _framebuffer();
             (int ox, int oy) = VitaSharp.Renderer.Vulkan.VulkanRenderer.SideOverlayOrigin(_width, _height, fbWidth, fbHeight);
-            _panel.PointerMove((x - ox) / _scale, (y - oy) / _scale);
+            Panel.PointerMove((x - ox) / _scale, (y - oy) / _scale);
             return true;
         }
     }
@@ -167,14 +174,13 @@ public sealed class ArPanelHost : IDisposable
             }
 
             _pressed = false;
-            _panel.PointerUp();
+            Panel.PointerUp();
             return true;
         }
     }
 
     public void Dispose()
     {
-        _panel.Environment.PanelToggled -= Toggle;
         _timer.Dispose();
     }
 }

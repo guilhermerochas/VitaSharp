@@ -516,8 +516,9 @@ public static class Runner
         emu.Host.Camera = FlashCapCamera.CreateForVita(camFront, camBack);
         // "Ativar cartas VR" (--ar-cards=on, off by default): the rear camera and the motion sensors come from the
         // "Ambiente AR virtual"; off leaves the cameras and sensors above untouched
-        window.ArCards = VitaSharp.Core.Host.ArCards.ArCardsOption.Apply(emu.Host, OnOff(options, VitaSharp.Core.Host.ArCards.ArCardsOption.Option) == true,
-            Path.Combine(Program.DataRoot, VitaSharp.Core.Host.ArCards.ArCardsOption.CardFolderName));
+        // the panel's switch turns it on and off while the game runs (saved as the game's own choice)
+        window.ArSwitch = VitaSharp.Core.Host.ArCards.ArCardsOption.Install(emu.Host, OnOff(options, VitaSharp.Core.Host.ArCards.ArCardsOption.Option) == true,
+            VitaSharp.Core.Host.ArCards.ArCardsOption.CardFolder(Program.DataRoot));
         // SceAudioIn: --microphone= (capture device name or index, "none", or "tone[:HZ]"); unset = the default capture
         // device, except in hidden test windows (VITASHARP_HIDDEN_WINDOW=1), which stay off the PC's microphone
         emu.Host.Microphone = Environment.GetEnvironmentVariable(EnvVars.HiddenWindow) == "1" && Opt(options, "--microphone") == null
@@ -608,11 +609,23 @@ public static class Runner
                 return pcm;
             })
             : null;
-        // "Ativar cartas VR": the "Ambiente AR virtual" panel over the game (F9 opens / closes it)
-        using var arPanel = window.ArCards is { } arEnvironment
-            ? new ArPanelHost(arEnvironment, (bgra, w, h) => renderer?.SetSideOverlay(bgra, w, h), () => window.FramebufferSize, () => window.ArPanelKeyLabel)
+        // "Ativar cartas VR": the "Ambiente AR virtual" panel over the game (F9 opens / closes it, also with the option
+        // off: its first row turns the option on and off for this game, saved as the game's own choice)
+        using var arPanel = window.ArSwitch is { } arSwitch
+            ? new ArPanelHost(arSwitch, (bgra, w, h) => renderer?.SetSideOverlay(bgra, w, h), () => window.FramebufferSize, () => window.ArPanelKeyLabel)
             : null;
         window.ArPanel = arPanel;
+        if (arPanel != null)
+        {
+            window.ArPanelKey += arPanel.Toggle;
+            window.ArSwitch!.Changed += enabled =>
+            {
+                if (emu.TitleId is { Length: > 0 } arTitle)
+                {
+                    Launcher.LauncherSettings.SaveGameArCards(arTitle, enabled);
+                }
+            };
+        }
         using var trophyToast = new TrophyToast((bgra, w, h) => renderer?.SetOverlay(bgra, w, h), () => window.FramebufferSize.Height,
             trophySound != null ? () => audio!.PlayEffect(trophySound.Value) : null);
         // text entry for the IME dialog and SceIme: an overlay over the game typed with the physical keyboard

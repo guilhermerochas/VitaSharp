@@ -2079,8 +2079,14 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     mapeado. Testes: `ArCardsPanelTests`. O painel é opaco (o overlay é uma cópia sobre a imagem da janela).
   - [ ] Fatia 4: fundo "sala simples" na UI e "minha webcam atrás" (webcam como fundo da mesa); importar o PDF das
     cartas que o usuário imprimiu (sem dependência nova; senão só imagem).
-  - [ ] Fatia 5: menu do jogo (ligar/desligar por jogo durante a partida) e, no Android (chat Android), a opção nas
-    Ajustes, por jogo e o botão na tela que liga o modo VR.
+  - [x] Fatia 5, parte Desktop (01/12/2026, feat/arcards): ligar/desligar no jogo, na hora, pela primeira linha do
+    painel do F9 ("Ativar cartas VR neste jogo"; o F9 abre o painel também com a opção desligada). `ArCardsSwitch`
+    (Core) embrulha câmera e sensores do host: a stream da câmera traseira que o jogo já abriu troca de fonte
+    (`CameraFrameBuffer.Redirect`, números de quadro novos a cada troca) e volta byte a byte; desligada e sem ninguém
+    mexer, o jogo lê exatamente o mesmo e o ambiente nem é criado. A escolha fica salva por jogo no launcher.json
+    (`LauncherSettings.SaveGameArCards`; o launcher a relê quando o jogo termina). Testes: `ArCardsSwitchTests`.
+  - [ ] Fatia 5, parte Android (chat Android): a opção nos Ajustes e por jogo e o botão na tela que abre o mesmo
+    painel (`ArPanel` + `ArCardsSwitch` do Core).
   - [ ] Desempenho do renderizador: linhas em SIMD/`Vector<float>` e rejeição por caixa dos cartões (meta < 3 ms por
     quadro 640x480).
 

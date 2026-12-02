@@ -23,8 +23,10 @@ public static class ArPanelOverlay
     /// <summary>The panel's scale for a window <paramref name="windowHeight"/> pixels tall (1x at 544 lines).</summary>
     public static float Scale(int windowHeight) => Math.Clamp(windowHeight / 544f, 1f, 3f);
 
-    /// <summary>The panel as BGRA bytes (opaque) at <paramref name="scale"/>; null when Skia is missing.</summary>
-    public static (byte[] Bgra, int Width, int Height)? Render(ArEnvironment environment, float scale, string toggleKey)
+    /// <summary>The panel as BGRA bytes (opaque) at <paramref name="scale"/>; null when Skia is missing. With
+    /// <paramref name="cardsSwitch"/> the first row is the in-game switch "Ativar cartas VR neste jogo", and while it is
+    /// off the table's controls are greyed.</summary>
+    public static (byte[] Bgra, int Width, int Height)? Render(ArEnvironment environment, float scale, string toggleKey, ArCardsSwitch? cardsSwitch = null)
     {
         try
         {
@@ -64,6 +66,15 @@ public static class ArPanelOverlay
                 Button(canvas, font, ArPanel.DarkButton, Loc.Get("ArPanelDark"), snapshot.Background == ArBackground.Dark);
                 Button(canvas, font, ArPanel.RoomButton, Loc.Get("ArPanelRoom"), snapshot.Background == ArBackground.Room);
                 canvas.DrawText(Loc.Format("ArPanelHint", toggleKey), ArPanel.Margin, ArPanel.Height - 18, font, mutedPaint);
+                bool enabled = cardsSwitch?.Enabled ?? true;
+                if (!enabled)
+                {
+                    // off: the table's part is greyed (its controls do nothing until the switch is on)
+                    using var veil = new SKPaint { Color = s_background.WithAlpha(190) };
+                    canvas.DrawRect(new SKRect(0, ArPanel.TopView.Y - 4, ArPanel.Width, ArPanel.Height - 34), veil);
+                }
+
+                DrawSwitchRow(canvas, font, enabled, cardsSwitch != null);
             }
 
             return (bitmap.Bytes, width, height);
@@ -127,6 +138,23 @@ public static class ArPanelOverlay
         canvas.DrawCircle(at.X, at.Y, 5, vita);
         canvas.DrawCircle(target.X, target.Y, 2.5f, vita);
         canvas.Restore();
+    }
+
+    private static void DrawSwitchRow(SKCanvas canvas, SKFont font, bool enabled, bool interactive)
+    {
+        ArPanelRect row = ArPanel.EnableRow;
+        using var fill = new SKPaint { Color = s_surface, IsAntialias = true };
+        canvas.DrawRoundRect(new SKRoundRect(new SKRect(row.X, row.Y, row.X + row.Width, row.Y + row.Height), 10), fill);
+        using var textPaint = new SKPaint { Color = interactive ? s_text : s_muted, IsAntialias = true };
+        canvas.DrawText(Loc.Get("ArPanelEnable"), row.X + 10, row.Y + 22, font, textPaint);
+        // the switch: a pill, the knob on the right when on
+        float right = row.X + row.Width - 10;
+        var track = new SKRect(right - 40, row.Y + 7, right, row.Y + row.Height - 7);
+        using var trackPaint = new SKPaint { Color = enabled ? s_accent : s_muted.WithAlpha(120), IsAntialias = true };
+        canvas.DrawRoundRect(new SKRoundRect(track, track.Height / 2), trackPaint);
+        using var knob = new SKPaint { Color = SKColors.White, IsAntialias = true };
+        float knobX = enabled ? track.Right - track.Height / 2 : track.Left + track.Height / 2;
+        canvas.DrawCircle(knobX, track.MidY, track.Height / 2 - 3, knob);
     }
 
     private static void DrawChip(SKCanvas canvas, SKFont font, int number, bool onTable, bool selected)
