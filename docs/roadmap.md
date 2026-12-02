@@ -4680,9 +4680,16 @@ adiante.
     libscemp4 3.74 (0x810003c2: tempo em 1/10000 s, t * 90000 / 10000; 0x810003b0: pts / 90000, segundos inteiros;
     o HLE usava microssegundos). No jogo (headless): MGS2 passa do logo, o filme toca (885 unidades, 0 seeks, print
     "A HIDEO KOJIMA GAME"); MGS3 chega ao PRESS START e o filme de abertura toca (sceMp4OpenFile/StartFileStreaming
-    = 0, 756 unidades, 0 seeks). Falta: confirmar que X pula a 1ª cutscene do MGS3 (no único boot que chegou ao
-    filme, um X durante "KONAMI presents" e 300 quadros depois o filme seguia; os boots seguintes perderam o Start
-    no título por tempo da navegação).
+    = 0, 756 unidades, 0 seeks).
+    Pulo do MGS3 verificado em 02/12/2026 (fix/mgs3skip2): no MGS3 o botão que pula cena é o **START** (o X não pula;
+    no PS2 "the start button simply skips the scene", review do MGS3 em gamevortex; o HD mantém). No jogo (headless,
+    nav: título → START → New Game → primeira vez → Normal): START no filme sépia do Major Zero (avPlayer, quadro
+    5471) fecha o filme em 8 quadros (as threads avPlayer VideoDec/Demux/FileStreaming saem) e o jogo segue para o
+    salto HALO; START na cena em tempo real do paraquedas pula para o codec; X na mesma cena não pula (igual ao
+    console). Prints em `%USERPROFILE%\VitaSharpReports\mgs3-pulo`. F8/log: linhas `[mp4] open handle N: <caminho>`
+    e `[mp4] close handle N: <caminho>, before/after the end of stream; <unidades lidas>; <progresso do stream>`
+    (teste `Mp4CallbackReadTests.OpenAndCloseOfAMovieAreLogged`). Testar: MGS3, New Game, apertar START no filme e
+    nas cenas: cada um pula para a próxima.
   Entrega movida para "Corrigido, falta o usuário testar" (vidro do MGS3, mgs3g, 22/11/2026); o resto segue aberto aqui.
 - (29/11/2026, falta testar) [P3][M] Localização do próprio PC como fonte "system" (feat/gps-host1):
   `--location=system` (ou "system" no campo Localização) passa a responder ao SceLibLocation com o serviço de

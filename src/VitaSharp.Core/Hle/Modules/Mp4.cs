@@ -37,6 +37,9 @@ public sealed partial class Mp4 : HleModule
         public uint Buffer, BufferSize;
         public string TempPath = "";
 
+        /// <summary>The path the game opened (log and F8 lines of the movie's open and close).</summary>
+        public string GuestPath = "";
+
         /// <summary>The movie's spool while the streaming thread reads it through the game's callbacks; the demuxer is
         /// opened on it the first time the handle is used (<see cref="OpenDemuxer"/>).</summary>
         public MovieStream? Streaming;
@@ -157,7 +160,10 @@ public sealed partial class Mp4 : HleModule
         lock (_files)
         {
             int handle = _nextHandle++;
+            f.GuestPath = path;
             _files[handle] = f;
+            // F8/log: when the game opened a movie (a skip shows as its close, see sceMp4CloseFile)
+            Log.Info($"[mp4] open handle {handle}: {path}{(f.Streaming != null ? " (read through the game's callbacks)" : "")}");
             if (f.Streaming?.Thread is { } thread)
             {
                 // F8: the streaming thread's entry says where the game is in the API for this movie
@@ -191,12 +197,17 @@ public sealed partial class Mp4 : HleModule
             }
         }
 
+        // F8/log: where the movie was when the game closed it (a skipped cutscene closes before the end of stream)
+        string state = f.Describe(h);
         if (f.Streaming is { } movie)
         {
             // the streaming thread stops after the block it is reading, then the spool can go
             movie.Cancel();
             movie.WaitExited();
+            state += $"; {movie.Progress()}, streaming thread stopped";
         }
+
+        Log.Info($"[mp4] close handle {h}: {f.GuestPath}, {(f.EndReached ? "after the end of stream" : "before the end of stream")}; {state}");
 
         f.Demux?.Dispose();
         if (f.Buffer != 0) Emu.Memory.Free(f.Buffer);

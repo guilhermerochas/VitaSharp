@@ -311,6 +311,38 @@ public sealed class Mp4CallbackReadTests(GuestMemoryFixture fixture)
         Assert.Contains("activity=[SceMp4 streaming app0:movie/none.mp4: 0x10000/0x29000 bytes", described);
     }
 
+    /// <summary>F8/log: the movie's open and close are lines of their own, so a capture shows whether the game closed a
+    /// movie when the player skipped it (MGS3's opening, skipped with START) and where the stream was at that moment.
+    /// Without them only the names of the streaming threads appeared.</summary>
+    [Fact]
+    public void OpenAndCloseOfAMovieAreLogged()
+    {
+        using var harness = new Harness(fixture);
+        var reader = new RingReader(0x29000);
+        uint callbacks = harness.Callbacks(reader, _ => { });
+        uint openFile = harness.HleStub(0x05474AF0, "SceMp4");
+        uint closeFile = harness.HleStub(CloseFileNid, "SceMp4");
+        uint path = harness.Emu.Memory.Alloc(32, "mp4 path");
+        GuestMemory.WriteCString(path, "app0:movie/skip.mp4");
+        Mp4 mp4 = harness.Emu.Hle.Modules.OfType<Mp4>().Single();
+        int handle = 0;
+        List<string> lines = LogCapture.Lines(VitaSharp.Core.Util.LogLevel.Info, () =>
+        {
+            harness.Run(thread =>
+            {
+                handle = (int)thread.CallGuest(openFile, path, callbacks, 0, 0, 0, 0, 0);
+                Assert.True(handle > 0);
+                Assert.True(mp4.StreamingOf(handle)!.WaitComplete());
+                thread.CallGuest(closeFile, (uint)handle);
+            });
+        });
+        Assert.Contains(lines, line => line.Contains($"[mp4] open handle {handle}: app0:movie/skip.mp4 (read through the game's callbacks)"));
+        string close = Assert.Single(lines, line => line.Contains($"[mp4] close handle {handle}:"));
+        Assert.Contains("app0:movie/skip.mp4, before the end of stream", close);
+        Assert.Contains("0x29000/0x29000 bytes, all read", close);
+        Assert.Contains("streaming thread stopped", close);
+    }
+
     /// <summary>sceMp4CloseFile.</summary>
     private const uint CloseFileNid = 0x920623C8;
 
