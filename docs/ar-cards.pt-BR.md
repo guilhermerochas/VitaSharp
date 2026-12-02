@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=ac4c2f99b19efbe780494f9f5db93af2f36d3d83bef80ec360b5af45cbe05712 -->
+<!-- pair: ar-cards.md sha256=136bc41a1a9ca4f7b8fbf834e78531e902d227cc440b99ede9899fbd935dfdee -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -69,7 +69,8 @@ nem o `L2` / `R2` (que o mapeamento padrão do controle faz de L/R); outro `R3` 
 ## O painel Ambiente AR virtual
 
 O `F9` (remapeável: **Configurações > Controles > Cartas VR (novo)**) abre e fecha um painel à direita da janela do
-jogo, com a opção ligada ou desligada; o jogo continua rodando atrás, e os cliques no painel nunca chegam ao jogo.
+jogo, com a opção ligada ou desligada; o jogo continua rodando atrás e aparece através do painel (85% opaco), e os
+cliques no painel nunca chegam ao jogo.
 
 | Parte do painel | O que faz |
 | --- | --- |

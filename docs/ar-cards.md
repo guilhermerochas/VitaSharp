@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=063cb9702ace956bd894e60aa6e7444ddd9a36322934d3de649a753679897c38 -->
+<!-- pair: ar-cards.pt-BR.md sha256=52155f95dfd62ca1e7ce12cffd2d3fbb56b258f12c3b3b1eae865ecc54cad220 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -69,7 +69,8 @@ mapping makes it Select). While `R3` has given the right stick to the Vita, the 
 ## The Ambiente AR virtual panel
 
 `F9` (remappable: **Settings > Controls > VR cards (new)**) opens and closes a panel on the right of the game window,
-with the option on or off; the game keeps running behind it, and clicks on the panel never reach the game.
+with the option on or off; the game keeps running behind it and shows through the panel (85% opaque), and clicks on
+the panel never reach the game.
 
 | Part of the panel | What it does |
 | --- | --- |
