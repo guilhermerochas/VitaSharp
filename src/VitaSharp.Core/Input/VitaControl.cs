@@ -29,7 +29,7 @@ public enum VitaControl
     /// from the table, hold to drag the card under the pointer, and the controller button that gives the right stick to
     /// the virtual Vita (R3 by default). Only read while the option is on.</summary>
     ArZoomIn, ArZoomOut, ArGrabCard, ArPadMove,
-    /// <summary>"Ativar cartas VR": opens / closes the "Ambiente AR virtual" panel over the game (F9 by default).</summary>
+    /// <summary>"Ativar cartas VR": opens / closes the "Ambiente AR virtual" panel over the game (Tab by default).</summary>
     ArPanel,
     /// <summary>The POWER button on the top edge: a press puts the system in standby (and wakes it), a hold of 2 s
     /// opens the shell's power menu, held on the system turns off (<see cref="Kernel.SystemPower"/>).</summary>

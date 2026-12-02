@@ -81,7 +81,7 @@ public static class DefaultMappings
         (VitaControl.MotionRecenter, ["Keypad2", "B"]),
         // "Ativar cartas VR" (only read while the option is on)
         (VitaControl.ArZoomIn, ["PageUp"]), (VitaControl.ArZoomOut, ["PageDown"]), (VitaControl.ArGrabCard, ["M"]),
-        (VitaControl.ArPanel, ["F9"]),
+        (VitaControl.ArPanel, ["Tab"]),
     ];
 
     /// <summary>Binds the default motion keys to the motion controls that have no binding yet, skipping keys the

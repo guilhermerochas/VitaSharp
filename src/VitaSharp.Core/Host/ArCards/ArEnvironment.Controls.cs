@@ -76,7 +76,7 @@ public sealed partial class ArEnvironment
         }
     }
 
-    /// <summary>The panel key (<see cref="Input.VitaControl.ArPanel"/>, F9) was pressed: the host opens or closes the
+    /// <summary>The panel key (<see cref="Input.VitaControl.ArPanel"/>, Tab) was pressed: the host opens or closes the
     /// "Ambiente AR virtual" panel.</summary>
     public event Action? PanelToggled;
 

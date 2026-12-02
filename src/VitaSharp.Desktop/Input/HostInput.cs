@@ -389,7 +389,7 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
     /// the controller; off, nothing of the input goes to it.</summary>
     public VitaSharp.Core.Host.ArCards.ArEnvironment? ArCards => ArSwitch?.Active;
 
-    /// <summary>The panel key (<see cref="VitaControl.ArPanel"/>, F9) was pressed (with a switch installed, on or off).</summary>
+    /// <summary>The panel key (<see cref="VitaControl.ArPanel"/>, Tab) was pressed (with a switch installed, on or off).</summary>
     public event Action? ArPanelKey;
 
     bool _arPanelHeld;

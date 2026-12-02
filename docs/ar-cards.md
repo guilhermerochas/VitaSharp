@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=a785ac9d846f6061094f84416ec488d137e8962516aebd18ee60206732c11bfe -->
+<!-- pair: ar-cards.pt-BR.md sha256=c6b0529f68ecede4d8375b3d3c91ab0b5d1bad298708472b4c828dd5a126b832 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -17,7 +17,7 @@ their own settings, exactly as before. Turn it on only for the games that use AR
 | Where | Desktop | Android |
 | --- | --- | --- |
 | Every game | **Settings > Emulation > Enable VR cards** (next to the back camera) | **Settings > Emulation > Enable VR cards** (coming with the app's next update; the setting is already shared and off) |
-| One game | the game's page > **Enable VR cards** (default / on / off); or, while playing, `F9` > **Enable VR cards in this game** (applies at once, saved as the game's choice) | the game's settings (coming with the app's next update) |
+| One game | the game's page > **Enable VR cards** (default / on / off); or, while playing, `Tab` > **Enable VR cards in this game** (applies at once, saved as the game's choice) | the game's settings (coming with the app's next update) |
 | Command line | `--ar-cards=on` | - |
 
 On Android, with the option on, an on-screen button turns the VR mode on while you play (coming with the app's
@@ -73,7 +73,7 @@ mapping makes it Select). While `R3` has given the right stick to the Vita, the 
 
 ## The Ambiente AR virtual panel
 
-`F9` (remappable: **Settings > Controls > VR cards (new)**) opens and closes a panel on the right of the game window,
+`Tab` (remappable: **Settings > Controls > VR cards (new)**) opens and closes a panel on the right of the game window,
 with the option on or off; the game keeps running behind it and shows through the panel (85% opaque), and clicks on
 the panel never reach the game.
 

@@ -1208,7 +1208,7 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
     // mouse buttons pressed on the open panel: their moves and release are the panel's
     readonly HashSet<MouseButton> _panelMouse = new();
 
-    /// <summary>The keyboard name of the panel key ("F9"), for the panel's hint.</summary>
+    /// <summary>The keyboard name of the panel key ("Tab"), for the panel's hint.</summary>
     public string ArPanelKeyLabel => _hostInput.KeyboardHotkey(VitaControl.ArPanel) is { } b
         ? Launcher.ControlNames.Describe(b, ControllerKind.Keyboard) : "";
 
@@ -1222,7 +1222,7 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
         set => _hostInput.ArSwitch = value;
     }
 
-    /// <summary>The panel key (F9) was pressed.</summary>
+    /// <summary>The panel key (Tab by default) was pressed.</summary>
     public event Action? ArPanelKey
     {
         add => _hostInput.ArPanelKey += value;

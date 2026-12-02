@@ -9,7 +9,7 @@ namespace VitaSharp.Desktop.Host;
 /// <summary>
 /// The "Ambiente AR virtual" panel of "Ativar cartas VR" (<see cref="ArPanel"/>) drawn on the CPU like the trophy card
 /// (<see cref="TrophyToast"/>) and shown on the right of the game window through
-/// <see cref="VitaSharp.Renderer.Vulkan.VulkanRenderer.SetSideOverlay"/> while it is open (F9 by default). The game keeps
+/// <see cref="VitaSharp.Renderer.Vulkan.VulkanRenderer.SetSideOverlay"/> while it is open (Tab by default). The game keeps
 /// running behind it and shows through: the renderer blends the panel at
 /// <see cref="VitaSharp.Renderer.Vulkan.VulkanRenderer.SideOverlayOpacity"/> (the bytes here are opaque).
 /// </summary>

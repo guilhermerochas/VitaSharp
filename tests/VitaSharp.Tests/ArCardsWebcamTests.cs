@@ -135,7 +135,7 @@ public sealed class ArCardsWebcamTests
         environment.BackdropCamera = webcam;
         Assert.True(environment.WebcamMissing);
         Assert.Equal((ArRenderer.NoWebcamGrey, ArRenderer.NoWebcamGrey, ArRenderer.NoWebcamGrey), At(Render(environment), Width / 2, 5));
-        Assert.NotNull(ArPanelOverlay.Render(environment, 1f, "F9"));
+        Assert.NotNull(ArPanelOverlay.Render(environment, 1f, "Tab"));
     }
 
     [Fact]

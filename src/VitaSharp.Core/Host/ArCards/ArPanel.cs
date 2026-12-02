@@ -17,7 +17,7 @@ public enum ArPanelItem
 
 /// <summary>
 /// The "Ambiente AR virtual" panel drawn by the host over the game (desktop: an overlay on the right of the game window,
-/// opened with F9; Android: the same panel on the screen): the table seen from above with the Vita, the cards 01-06 with
+/// opened with Tab; Android: the same panel on the screen): the table seen from above with the Vita, the cards 01-06 with
 /// their "on the table" boxes, All / None / Only the selected, turn 15 degrees, look at the selected card, distance and
 /// background (approved prototype v3). The layout is in units of a <see cref="Width"/> x <see cref="Height"/> panel; the
 /// host scales it. <see cref="PointerDown"/> / <see cref="PointerMove"/> / <see cref="PointerUp"/> turn the pointer into

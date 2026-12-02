@@ -103,7 +103,7 @@ public sealed class ArCardsPdfTests : IDisposable
         // the panel shows the notice
         var environment = new ArEnvironment(scene);
         Assert.Equal(scene.PdfNotice, environment.CardNotice);
-        Assert.NotNull(ArPanelOverlay.Render(environment, 1f, "F9"));
+        Assert.NotNull(ArPanelOverlay.Render(environment, 1f, "Tab"));
     }
 
     [Fact]
