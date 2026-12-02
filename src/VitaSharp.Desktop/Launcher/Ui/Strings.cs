@@ -457,6 +457,13 @@ public static class Strings
     public static string CameraBack => T();
     public static string CameraBackDetail => T();
     public static string CameraBackDefault => T();
+    public static string ArCards => T();
+    public static string ArCardsDetail => T();
+    public static string ArCardsGlobalDetail => T();
+    public static string ArCardsTip => T();
+    public static string ArCardsFolder => T();
+    public static string ArCardsFolderDetail(string path) => F(T(), path);
+    public static string ArCardsOpenFolder => T();
     public static string CameraPickPicture => T();
     public static string CameraPickTitle => T();
     public static string CameraPictureFileType => T();

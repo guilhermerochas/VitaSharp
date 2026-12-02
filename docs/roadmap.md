@@ -2051,6 +2051,32 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `MouseStickTests`. Falta: a captura do cursor e o F4 na janela (pedir ao lead/usuário)
   Confirmado pelo usuário (06/11/2026): mouse como analógico com F4 e o Gravar tudo no F8 funcionando
 
+- [ ] [P2][G] Cartas VR/AR: Ambiente AR virtual para a câmera traseira. Opção "Ativar cartas VR", desligada por padrão
+  (global e por jogo, Desktop e Android com a mesma chave): ligada, a câmera traseira do Vita mostra uma mesa com
+  cartões vista de um Vita virtual cuja pose o jogador controla, e a mesma pose alimenta acelerômetro e giroscópio.
+  Sem a opção nada muda em nenhum jogo. As imagens das cartas vêm da pasta `ar-cards` da pasta de dados (`1.png` ...
+  `6.png`); nenhuma imagem de carta da Sony no repositório ou nos binários. Doc: `docs/ar-cards.md`.
+  - [x] Fatia 1 (01/12/2026, feat/arcards): núcleo no Core (`Host/ArCards`: `ArPose`, `ArScene`, `ArMarker`,
+    `ArRenderer` por raio/plano em software, `ArEnvironment` = `ICameraSource` da câmera traseira + `IMotionSource`,
+    `ArCardsOption`), opção global + por jogo no Desktop (Configurações > Emulação, página do jogo, `--ar-cards=on`),
+    chave igual no `AppPreferences`/`GameSettings` do Android, pasta `ar-cards` criada ao ligar + "Abrir pasta das
+    cartas", cartas 1-6 lidas por número (PNG/JPEG; a que falta usa o marcador genérico), recentralizar com B,
+    5 do teclado numérico e a tecla 5 (Digit5), F8: log `Camera: Back camera -> Ambiente AR virtual ...` e linha
+    `rear camera:` do `context.txt`. Testes: `ArCardsTests`. Custo medido: ~16 ms por quadro 640x480 numa CPU
+    carregada (só re-renderiza quando a pose muda, na thread própria da câmera).
+  - [ ] Fatia 2: controles do Vita virtual (botão do meio + arrastar gira/inclina, Shift + meio anda, roda e
+    PageUp/PageDown aproximam, T/G/F/H inclinam, Shift+T/G/F/H andam, R/Y giram, M segurado arrasta o cartão sob o
+    mouse; controle: R3 alterna o analógico direito, L2+analógico anda, R2+analógico aproxima; giroscópio do controle
+    movendo a pose), suavização da pose, aceleração linear no acelerômetro.
+  - [ ] Fatia 3: janela "Ambiente AR virtual" (mesa vista de fora, marcar quais cartões ficam na mesa, arrastar,
+    girar 15°, olhar para o cartão selecionado, distância).
+  - [ ] Fatia 4: fundo "sala simples" na UI e "minha webcam atrás" (webcam como fundo da mesa); importar o PDF das
+    cartas que o usuário imprimiu (sem dependência nova; senão só imagem).
+  - [ ] Fatia 5: menu do jogo (ligar/desligar por jogo durante a partida) e, no Android (chat Android), a opção nas
+    Ajustes, por jogo e o botão na tela que liga o modo VR.
+  - [ ] Desempenho do renderizador: linhas em SIMD/`Vector<float>` e rejeição por caixa dos cartões (meta < 3 ms por
+    quadro 640x480).
+
 ## Firmware e sistema
 
 - [x] [P1][G] Chamadas internas do HLE a funções do firmware passando pelo hook da entrada. No Vita um hook de exportação corrige o código da função, então todo chamador passa por ele, inclusive o próprio módulo do firmware. Feito (test/hookval1, feat/hookgen1): o gerador `HleEntryCallGenerator` emite, para cada método `[Hle]` chamado como `XxxThroughEntry`, um wrapper no próprio módulo que, sem hook, lê três campos estáticos (`HleEntryCalls.AnyHook`: processos do host com hook de usuário e entradas corrigidas dos módulos de kernel do firmware de qualquer sistema emulado, recontadas só quando `BlockCache.CodeChanges` muda; com algum, o `TryCall` confere o processo e o sistema do próprio módulo) e chama o C# sem alocar; com hook, roda a entrada corrigida (kernel) ou o thunk do hook de usuário do processo na thread que chamou, com os argumentos em palavras AAPCS. O analisador VSHLE010 acusa chamada direta a função exportada no VitaSharp.Core. 1.567 chamadas internas migradas em 68 bibliotecas (Libc 369, Paf 179, SysmemKernel 117, SqliteVsh 100, MonoBridge 82, IoFileMgr 74, PigletGxm 65, SystemServicesVsh 60, VshBridge 41, GeneralImports 35, Devices 31, Fios2User 28, Xml 28, NetSyscalls 26, AppMgr 23, Fios2 22, Display 20, PluginFramework 15, ModulemgrKernel 12, ProcessmgrKernel 8, ThreadMgr 8, ThreadmgrKernel 6, NpDrm 9 e as demais); 215 ficam diretas com `#pragma` justificado (formas de syscall por trás dos wrappers de usuário e entradas de kernel que dividem o corpo C# da chamada de usuário). Testes: `HleEntryCallTests` (rotas de usuário e de kernel, AAPCS, 0 bytes sem hook, todo wrapper do core alcança um hook), `HleEntryCallLibraryTests` (um caminho interno por biblioteca: sysmem, threadmgr, modulemgr, processmgr, iofilemgr, sblacmgr/npdrm, threadmgr de usuário, appmgr, libc; falham sem a migração), benchmark `HleEntryCallBenchmarks`. Fica de fora: funções com string C#, float, contexto do HLE ou varargs (sem wrapper; a chamada do guest a elas já passa pelo hook) e hooks de import nos stubs de import dos módulos do firmware (`CallImport`, por módulo). Corrigido, falta o usuário testar: com um plugin de kernel que faz hook de uma função do firmware (ex.: fd_fix no ksceVopLookup, ou qualquer hook de IO/threadmgr), abrir um jogo e conferir que o plugin age também nas chamadas internas e que o jogo roda igual.

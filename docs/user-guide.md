@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=af89e7bdd21bf19be3447dade7117b66ff1f328868e946d8067033ef3b7472ed -->
+<!-- pair: user-guide.pt-BR.md sha256=11062d20152a9fe2cc46b599c4640a5ec0cf0eefdaa9b456ddeae9121fa530d6 -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -179,6 +179,14 @@ Vita answers "position undetermined" while the capture is armed or recording, an
 with the Vita, for games and apps that read a keyboard or mouse (SceHid: the browser, chat). Off by default; the keys
 still work as the controller while it is on. The keyboard's media keys (play/pause, tracks, volume) also reach the
 Vita as its consumer controls, on Windows, Linux (X11), macOS and Android.
+
+## VR cards (AR card games)
+
+**Settings > Emulation > Enable VR cards** (or the game's page, or `--ar-cards=on`) is off by default and changes
+nothing while off. On, the Vita's back camera shows a virtual table with your AR cards, seen from a virtual Vita you
+move, and the motion sensors follow it. Put pictures of your cards 1 to 6 as `1.png` ... `6.png` in the `ar-cards`
+folder of the data folder (**Open card folder** opens it); `B`, keypad `5` or `5` re-centre. Details:
+[VR cards](ar-cards.md).
 
 ## Ad hoc (local multiplayer)
 

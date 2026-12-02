@@ -514,6 +514,10 @@ public static class Runner
         // index, "none" = grey, or a .png/.jpg picture); unset = front first webcam, back the next other webcam
         var (camFront, camBack) = CameraSpec.FromOptions(Opt(options, "--camera"), Opt(options, "--camera-front"), Opt(options, "--camera-back"));
         emu.Host.Camera = FlashCapCamera.CreateForVita(camFront, camBack);
+        // "Ativar cartas VR" (--ar-cards=on, off by default): the rear camera and the motion sensors come from the
+        // "Ambiente AR virtual"; off leaves the cameras and sensors above untouched
+        window.ArCards = VitaSharp.Core.Host.ArCards.ArCardsOption.Apply(emu.Host, OnOff(options, VitaSharp.Core.Host.ArCards.ArCardsOption.Option) == true,
+            Path.Combine(Program.DataRoot, VitaSharp.Core.Host.ArCards.ArCardsOption.CardFolderName));
         // SceAudioIn: --microphone= (capture device name or index, "none", or "tone[:HZ]"); unset = the default capture
         // device, except in hidden test windows (VITASHARP_HIDDEN_WINDOW=1), which stay off the PC's microphone
         emu.Host.Microphone = Environment.GetEnvironmentVariable(EnvVars.HiddenWindow) == "1" && Opt(options, "--microphone") == null

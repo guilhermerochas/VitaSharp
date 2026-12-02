@@ -51,6 +51,27 @@
   <data name="CameraBack" xml:space="preserve">
     <value>Câmera traseira</value>
   </data>
+  <data name="ArCards" xml:space="preserve">
+    <value>Ativar cartas VR</value>
+  </data>
+  <data name="ArCardsDetail" xml:space="preserve">
+    <value>A câmera traseira e os sensores de movimento deste jogo vêm de uma mesa virtual com cartões (Ambiente AR virtual), que você move com o mouse, o teclado ou o controle</value>
+  </data>
+  <data name="ArCardsGlobalDetail" xml:space="preserve">
+    <value>Para todo jogo sem escolha própria: a câmera traseira e os sensores de movimento vêm de uma mesa virtual com cartões (Ambiente AR virtual). Desligado por padrão</value>
+  </data>
+  <data name="ArCardsTip" xml:space="preserve">
+    <value>Para jogos de cartas AR. Desligado, nada muda. Ligado, a câmera traseira mostra uma mesa com cartões vista por um Vita virtual: B, 5 do teclado numérico ou a tecla 5 o recentralizam. As imagens das suas cartas ficam na pasta ar-cards da pasta de dados (1.png ... 6.png); os jogos só reconhecem as cartas deles</value>
+  </data>
+  <data name="ArCardsFolder" xml:space="preserve">
+    <value>Pasta das cartas VR</value>
+  </data>
+  <data name="ArCardsFolderDetail" xml:space="preserve">
+    <value>{0}: coloque aqui as cartas 1 a 6 como 1.png ... 6.png (ou .jpg), um scan ou foto de cada carta. Carta que falta mostra um marcador genérico, que os jogos não reconhecem</value>
+  </data>
+  <data name="ArCardsOpenFolder" xml:space="preserve">
+    <value>Abrir pasta das cartas</value>
+  </data>
   <data name="CameraBackDefault" xml:space="preserve">
     <value>Padrão (segunda webcam)</value>
   </data>

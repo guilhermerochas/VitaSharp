@@ -19,6 +19,10 @@ public sealed class LauncherSettings
     /// <summary>"Camera traseira" (--camera-back=): "" = the next webcam other than the front one, else the same one;
     /// otherwise as <see cref="CameraFront"/>.</summary>
     public string CameraBack { get; set; } = "";
+    /// <summary>"Ativar cartas VR" for every game without its own choice (<see cref="GameOptions.ArCards"/>): the rear
+    /// camera and the motion sensors come from the "Ambiente AR virtual" (--ar-cards=on,
+    /// <see cref="Core.Host.ArCards.ArCardsOption"/>). Off by default: nothing changes in any game.</summary>
+    public bool ArCards { get; set; } = Core.Host.ArCards.ArCardsOption.DefaultEnabled;
     /// <summary>"Microfone" (--microphone=): "" = the system's default capture device, "none" = off (silence), "tone" = a
     /// 440 Hz test tone, or a capture device name (<see cref="Core.Host.MicrophoneSpec"/>).</summary>
     public string Microphone { get; set; } = "";
@@ -342,6 +346,11 @@ public sealed class LauncherSettings
             yield return $"--camera-back={CameraBack}";
         }
 
+        foreach (string arCards in Core.Host.ArCards.ArCardsOption.RunOptions(Core.Host.ArCards.ArCardsOption.Resolve(ArCards, game?.ArCards)))
+        {
+            yield return arCards;
+        }
+
         if (!string.IsNullOrWhiteSpace(Microphone))
         {
             yield return $"--microphone={Microphone}";
@@ -463,6 +472,10 @@ public sealed class GameOptions
     /// (<see cref="LauncherSettings.PrecompileCode"/>).</summary>
     public bool? PrecompileCode { get; set; }
 
+    /// <summary>"Ativar cartas VR": this game's own choice, null = the global default
+    /// (<see cref="LauncherSettings.ArCards"/>).</summary>
+    public bool? ArCards { get; set; }
+
     /// <summary>Fast loading choices: value (null = the global default, its state in the label) and label.</summary>
     public static (bool? Value, string Label)[] FastLoadings(bool global) =>
         [(null, Core.Localization.Loc.Format("MDefaultParen", Core.Localization.Loc.Get(global ? "MOn" : "MOff"))),
@@ -493,7 +506,7 @@ public sealed class GameOptions
     /// <summary>Every option at its default: the entry can be dropped.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsDefault => ResScale == null && FrameRate is not ("30" or "60" or "unlimited") && FastLoading == null
-        && SystemLanguage == null && LoadShaderCacheBeforePlaying == null && PrecompileCode == null;
+        && SystemLanguage == null && LoadShaderCacheBeforePlaying == null && PrecompileCode == null && ArCards == null;
 }
 
 /// <summary>Source-generated JSON metadata for the settings file (Native AOT has no reflection-based serializer).</summary>

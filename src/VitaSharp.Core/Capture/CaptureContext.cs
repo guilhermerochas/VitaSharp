@@ -22,6 +22,11 @@ public static class CaptureContext
     /// moved), lines of context.txt (<see cref="CpuPlacementReport"/>); null: the front-end does not place threads.</summary>
     public static Func<IReadOnlyList<string>>? HostCpuPlacement { get; set; }
 
+    /// <summary>What the Vita's rear camera shows when it is not a webcam or a picture (the "Ambiente AR virtual" of
+    /// "Ativar cartas VR": background, cards on the table, the virtual Vita's pose), a line of context.txt; null: the
+    /// camera keeps its own setting.</summary>
+    public static Func<string>? RearCameraInfo { get; set; }
+
     /// <summary>One line: where the player is now.</summary>
     public static string Where(Emulator emu)
     {
@@ -127,6 +132,10 @@ public static class CaptureContext
         sb.AppendLine(ModelLine(emu));
         // waiting for the player, loading or busy (Input/InputWaitMonitor.cs): report.txt's "Screen state"
         sb.AppendLine($"screen: {Input.InputWaitMonitor.Describe()}");
+        if (RearCameraInfo is { } rearCamera)
+        {
+            sb.AppendLine("rear camera: " + rearCamera());
+        }
         // who holds whom (Kernel/HangCause.cs): report.txt's "Hang cause"
         foreach (string l in HangLines(emu))
         {

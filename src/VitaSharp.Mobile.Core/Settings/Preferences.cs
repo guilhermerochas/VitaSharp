@@ -92,6 +92,10 @@ public sealed class AppPreferences
     /// <summary>"Ad hoc pela rede local": the Vita's ad hoc Wi-Fi reaches other instances on the Wi-Fi network, as the
     /// desktop launcher's option of the same name (--adhoc-lan=on); off by default.</summary>
     public bool AdhocLan { get; set; }
+    /// <summary>"Ativar cartas VR" for every game without its own choice (<see cref="GameSettings.ArCards"/>): the rear
+    /// camera and the motion sensors come from the "Ambiente AR virtual" (--ar-cards=on,
+    /// VitaSharp.Core.Host.ArCards.ArCardsOption), as the desktop launcher's option; off by default.</summary>
+    public bool ArCards { get; set; } = VitaSharp.Core.Host.ArCards.ArCardsOption.DefaultEnabled;
     /// <summary>"Ao abrir o emulador": "library" (the default) or "system" (the shell boots when the app opens), the
     /// desktop launcher's option (<see cref="StartupViews"/>).</summary>
     public string StartupView { get; set; } = StartupViews.Library;
@@ -149,6 +153,8 @@ public sealed class GameSettings
     /// for games without it (null = the system's; per game only, as the desktop launcher's --system-language=,
     /// EmulatorOptions.SystemLanguage).</summary>
     public string? SystemLanguage { get; set; }
+    /// <summary>"Ativar cartas VR" of this game (null = <see cref="AppPreferences.ArCards"/>).</summary>
+    public bool? ArCards { get; set; }
 
     /// <summary>Total time played, in seconds.</summary>
     public long PlaySeconds { get; set; }
@@ -158,7 +164,7 @@ public sealed class GameSettings
 
     [JsonIgnore]
     public bool HasOverrides => CpuBackend != null || CpuMhz != null || GpuProfile != null || VSync != null || ShowFps != null || ResScale != null || Msaa != null || FastLoading != null || FrameRate != null
-        || SystemLanguage != null || LoadShaderCacheBeforePlaying != null || PrecompileCode != null;
+        || SystemLanguage != null || LoadShaderCacheBeforePlaying != null || PrecompileCode != null || ArCards != null;
 
     public static GameSettings Load(string path) => SettingsFile.Load(path, PrefsJson.Default.GameSettings) ?? new();
     public void Save(string path) => SettingsFile.Save(path, this, PrefsJson.Default.GameSettings);
@@ -181,7 +187,7 @@ public sealed class GameSettings
 }
 
 /// <summary>What a game runs with: the game's settings over the global ones, validated.</summary>
-public sealed record EffectiveSettings(string CpuBackend, int CpuMhz, string GpuProfile, bool VSync, bool ShowFps, string ResScale = "", string Msaa = "", bool FastLoading = false, string FrameRate = "", string SystemLanguage = "", bool LoadShaderCacheBeforePlaying = true, bool PrecompileCode = true)
+public sealed record EffectiveSettings(string CpuBackend, int CpuMhz, string GpuProfile, bool VSync, bool ShowFps, string ResScale = "", string Msaa = "", bool FastLoading = false, string FrameRate = "", string SystemLanguage = "", bool LoadShaderCacheBeforePlaying = true, bool PrecompileCode = true, bool ArCards = false)
 {
     public static EffectiveSettings Resolve(AppPreferences app, GameSettings? game)
     {
@@ -203,7 +209,8 @@ public sealed record EffectiveSettings(string CpuBackend, int CpuMhz, string Gpu
         string rate = SettingsChoices.FrameRates.Any(c => c.Value.Length > 0 && c.Value == game?.FrameRate) ? game!.FrameRate! : "";
         string language = SettingsChoices.SystemLanguages.Any(c => c.Value.Length > 0 && c.Value == game?.SystemLanguage) ? game!.SystemLanguage! : "";
         return new(cpu, mhz, gpu, game?.VSync ?? app.VSync, game?.ShowFps ?? app.ShowFps, res, msaa, game?.FastLoading ?? app.FastLoading, rate, language,
-            game?.LoadShaderCacheBeforePlaying ?? app.LoadShaderCacheBeforePlaying, game?.PrecompileCode ?? app.PrecompileCode);
+            game?.LoadShaderCacheBeforePlaying ?? app.LoadShaderCacheBeforePlaying, game?.PrecompileCode ?? app.PrecompileCode,
+            VitaSharp.Core.Host.ArCards.ArCardsOption.Resolve(app.ArCards, game?.ArCards));
     }
 
     /// <summary>The internal resolution a game runs at: its own valid choice (<paramref name="own"/>, "" = native),

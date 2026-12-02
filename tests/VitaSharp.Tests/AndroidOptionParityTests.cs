@@ -132,7 +132,7 @@ public sealed class AndroidOptionParityTests : IDisposable
         nameof(LauncherSettings.CpuBackend), nameof(LauncherSettings.CpuMhz), nameof(LauncherSettings.FastLoading), nameof(LauncherSettings.ResScale),
         nameof(LauncherSettings.FastShaderCompile), nameof(LauncherSettings.BackgroundShaderCompile),
         nameof(LauncherSettings.LoadShaderCacheBeforePlaying), nameof(LauncherSettings.PrecompileCode),
-        nameof(LauncherSettings.KernelPlugins), nameof(LauncherSettings.StartupView), nameof(LauncherSettings.TrophySound),
+        nameof(LauncherSettings.KernelPlugins), nameof(LauncherSettings.StartupView), nameof(LauncherSettings.TrophySound), nameof(LauncherSettings.ArCards),
         nameof(LauncherSettings.Language),
     ];
 
@@ -182,7 +182,7 @@ public sealed class AndroidOptionParityTests : IDisposable
     private static readonly string[] s_sameOnAndroidPerGame =
     [
         nameof(GameOptions.ResScale), nameof(GameOptions.FrameRate), nameof(GameOptions.FastLoading),
-        nameof(GameOptions.LoadShaderCacheBeforePlaying), nameof(GameOptions.PrecompileCode), nameof(GameOptions.SystemLanguage),
+        nameof(GameOptions.LoadShaderCacheBeforePlaying), nameof(GameOptions.PrecompileCode), nameof(GameOptions.SystemLanguage), nameof(GameOptions.ArCards),
     ];
 
     private static readonly Dictionary<string, string> s_desktopOnlyPerGame = new()

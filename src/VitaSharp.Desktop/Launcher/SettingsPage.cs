@@ -153,6 +153,9 @@ public sealed class SettingsPage : UserControl
         _save();
     }
 
+    /// <summary>"Pasta das cartas VR": where the player puts the pictures of the cards 1 to 6 (1.png ... 6.png).</summary>
+    static string ArCardFolder => VitaSharp.Core.Host.ArCards.ArCardsOption.CardFolder(Program.DataRoot);
+
     /// <summary>"Camera frontal" / "Camera traseira": default, none (grey), each webcam, a picture file.</summary>
     Control CameraRow(IReadOnlyList<string> webcams, bool back)
     {
@@ -423,7 +426,22 @@ public sealed class SettingsPage : UserControl
             _k.Row("wifi", S.AdhocLan, S.AdhocLanDetail,
                 _k.Switch(_settings.AdhocLan, v => Set(() => _settings.AdhocLan = v))),
             CameraRow(webcams, back: false),
-            CameraRow(webcams, back: true)));
+            CameraRow(webcams, back: true),
+            _k.Row("camera", S.ArCards, S.ArCardsGlobalDetail, _k.Switch(_settings.ArCards, v => Set(() =>
+                {
+                    _settings.ArCards = v;
+                    if (v)
+                    {
+                        VitaSharp.Core.Host.ArCards.ArCardsOption.EnsureCardFolder(ArCardFolder);
+                    }
+                })),
+                tip: S.ArCardsTip),
+            _k.Row("image", S.ArCardsFolder, S.ArCardsFolderDetail(ArCardFolder),
+                _k.Secondary(S.ArCardsOpenFolder, null, () =>
+                {
+                    VitaSharp.Core.Host.ArCards.ArCardsOption.EnsureCardFolder(ArCardFolder);
+                    ShellOpen.Open(ArCardFolder, "the AR card folder");
+                }, 36))));
 
         // ---------------------------------------------------------- Rede e PSN
         s.Children.Add(Anchor(SectionNetwork, S.SectionNetwork));
