@@ -1342,11 +1342,14 @@ public sealed partial class Emulator : IDisposable
         BootKernelPlugins();
         // a PSM title is started as the system starts it: its runtime with the title's folder as the launch parameter
         _launchParam = null;
+        _psmLaunchTitleId = null;
         if (Package.InstalledContent.IsPsmTitleFolder(Options.FsRoot, appPath))
         {
             (string ProgramDir, string Self, string Param) psm = Package.InstalledContent.PsmLaunch(Options.FsRoot, appPath)
                 ?? throw new FileNotFoundException("The PSM title needs the PSM Runtime Package, which is not installed");
-            Log.Info($"PSM title {Path.GetFileName(Path.TrimEndingDirectorySeparator(appPath))}: {psm.ProgramDir} ({psm.Self}) with \"{psm.Param}\"");
+            string psmTitleId = Path.GetFileName(Path.TrimEndingDirectorySeparator(appPath));
+            Log.Info($"PSM title {psmTitleId}: {psm.ProgramDir} ({psm.Self}) with \"{psm.Param}\"");
+            _psmLaunchTitleId = psmTitleId;
             appPath = psm.ProgramDir;
             self = psm.Self;
             _launchParam = psm.Param;
@@ -1638,6 +1641,14 @@ public sealed partial class Emulator : IDisposable
     /// the bubble it opens, and the kernel knows the emulator's process by that title (a PSP title's ID, or that of
     /// the Vita application whose bubble the shell takes for a PSP one). Null: the application's own.</summary>
     public string? LaunchedTitleId { get; private set; }
+
+    /// <summary>The PSM title this launch runs (its ux0:psm folder's name) when the executable is the PSM runtime's;
+    /// null otherwise. appmgr creates the runtime's process with this title ID (ksceKernelCreateProcess's first
+    /// argument; a kernel plugin hooking the creation reads it to find the title's ux0:psm/&lt;id&gt;/RO/License).</summary>
+    private string? _psmLaunchTitleId;
+
+    /// <summary>The PSM title this launch runs, or null (<see cref="_psmLaunchTitleId"/>).</summary>
+    internal string? PsmLaunchTitleId => _psmLaunchTitleId;
 
     /// <summary>What SceSblACMgr answers about the main executable (system, non-game, PSM program).</summary>
     public ProgramAccess Access { get; internal set; } = ProgramAccess.None;

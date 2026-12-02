@@ -97,7 +97,8 @@ public sealed partial class Emulator
         uint path = block + TitleIdSize;
         uint option = path + PathSize;
         GuestMemory.Fill(block, 0, TitleIdSize + PathSize + CreateProcessOptionSize);
-        GuestMemory.WriteCString(titleId, TitleId, (int)TitleIdSize - 1);
+        // the title the launch names for the process (a PSM title for its runtime, a PSP bubble's for the PSP emulator)
+        GuestMemory.WriteCString(titleId, LaunchedTitleId ?? _psmLaunchTitleId ?? TitleId, (int)TitleIdSize - 1);
         GuestMemory.WriteCString(path, executable, (int)PathSize - 1);
         GuestMemory.W32(option, CreateProcessOptionSize);
         int result = 0;
