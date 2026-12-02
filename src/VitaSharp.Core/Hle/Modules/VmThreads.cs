@@ -73,7 +73,22 @@ public sealed unsafe partial class VmThreads : HleModule
         if (t.SuspendCount == 0) return ERR_NOT_SUSPENDED;
         var s = t.Core.State;
         if (cpuInfo != 0)
-            for (int i = 0; i < 16; i++) s->R[i] = GuestMemory.R32(cpuInfo + 8 + (uint)i * 4);
+        {
+            for (int i = 0; i < 16; i++)
+            {
+                s->R[i] = GuestMemory.R32(cpuInfo + 8 + (uint)i * 4);
+            }
+
+            // the user-visible CPSR bits (flags, IT, T) as the context gives them; a pc with bit 0 set enters Thumb,
+            // the way a runtime redirects a faulting thread to its (Thumb) exception handler
+            s->Cpsr = GuestMemory.R32(cpuInfo + 4);
+            if ((s->R[15] & 1) != 0)
+            {
+                s->Thumb = 1;
+                s->R[15] &= ~1u;
+            }
+        }
+
         if (vfpInfo != 0)
         {
             s->Fpscr = GuestMemory.R32(vfpInfo + 4);
@@ -82,16 +97,4 @@ public sealed unsafe partial class VmThreads : HleModule
         return 0;
     }
 
-    [Hle("sceKernelWaitExceptionForMono", Cost = HleCost.SchedulerWait)]
-    [Hle("sceKernelWaitException", Cost = HleCost.SchedulerWait)]
-    [Hle("sceKernelWaitExceptionCB", Cost = HleCost.SchedulerWait, CallbackWait = true)]
-    [Hle("sceKernelWaitExceptionCBForMono", Cost = HleCost.SchedulerWait)] // libkernel.suprx 3.74: forwards to sceKernelWaitExceptionCB
-    [Hle("_sceKernelWaitException")]          // the SceThreadmgr syscalls behind them
-    [Hle("_sceKernelWaitExceptionCB", CallbackWait = true)]
-    int WaitException()
-    {
-        var self = GuestThread.Current!;
-        lock (self.WaitLock) Wait.Until(self.WaitLock, () => false, default, what: "exception (forever)");
-        return 0;
-    }
 }

@@ -649,6 +649,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 case ExitReason.Halt:
                     throw new GuestThreadExitException(0, false);
                 case ExitReason.Breakpoint:
+                    if (TryDeliverToRuntime(s, VitaSharp.Core.Hle.Modules.VmThreads.KindDebug, 0))
+                    {
+                        break;
+                    }
+
                     throw new GuestFaultException($"BKPT #{s->SvcImm} at 0x{s->SvcPc:X8}");
                 case ExitReason.DataAbort:
                     TakeDataAbort(s);
@@ -676,6 +681,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                     {
                         string prefetch = $"Prefetch abort: jump to unmapped address 0x{s->SvcPc:X8} (lr=0x{s->R[14]:X8}){UnlinkedImportCalled(s)}";
                         if (TryDeliverException(s, ExceptionPrefetchAbort, s->SvcPc, prefetch))
+                        {
+                            break;
+                        }
+
+                        if (TryDeliverToRuntime(s, VitaSharp.Core.Hle.Modules.VmThreads.KindPrefetchAbort, s->SvcPc))
                         {
                             break;
                         }
