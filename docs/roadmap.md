@@ -2225,6 +2225,20 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   pss_crypto_* do HLE da mono_bridge pede a chave a scePsmDrmGetRifKey (mesmas checagens, ativação e hooks), sem ler
   a licença por fora.
   Entrega movida para "Corrigido, falta o usuário testar" (PSM psm3/psm4, 22/11/2026); o resto segue aberto aqui.
+  [P1][G] PSM com licença FAKE.rif + NoPsmDrm não passa da ativação (teste com dois apps PSM de terceiros compilados
+  com o SDK 2.00 e assinados com sign_pss, 02/12/2026; o SnowPME abre a licença, decifra psse.list/app.exe e sobe o
+  Mono nos dois). A fazer:
+  1) scePsmDrmGetActInfo (NpDrm.PsmDrmPackage) recebe e repassa só 4 dos 5 argumentos: o 5º, na pilha do chamador,
+     chega ao kscePsmDrmGetActInfo (e ao hook do plugin) como 0xCCCCCCCC; o hook do NoPsmDrm escreve nele (data abort
+     em 0xCCCCCCCC lido como zeros) e a saída do 5º argumento do runtime nunca é preenchida. O runtime 2.01 segue para
+     o netcheck e mostra "Para iniciar este aplicativo, você deve ativar esse sistema" e aborta, antes de
+     scePsmDrmGetRifKey/abrir RO/License e app.exe. Passar os 5 argumentos como o syscall do SceNpDrm 3.74 (como já faz
+     scePsmDrmGetRifKey), com teste de um hook sintético que lê/escreve o 5º argumento.
+  2) Com a opção de plugins ligada, ur0:kernel_plugins/config.txt (cópia deixada por uma versão antiga, igual ao
+     .bak) vence ur0:tai/config.txt; a lista nova do ur0:tai (com nopsmdrm.skprx) fica sem efeito e o runtime para
+     antes, no pedido de "Ativação do sistema". O carregador de plugins do Vita lê ux0:tai/ur0:tai: rever a
+     precedência/migração para que a configuração do Vita valha.
+  3) F8/log: dizer qual arquivo um ksceVopLookup/abertura não achou (0x80010002) durante a checagem de boot do PSM.
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e
