@@ -2366,7 +2366,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   jogo engole.
   psmtetris com a entrega de exceções: 60 fps no gameplay (2409 quadros em 60 s, nenhuma exceção entregue).
   Em andamento (fix/psmcopy, 02/12/2026, WIP; libpsm 2.01 e libmono_bridge 2.01 descompilados só para estudo em
-  `%LOCALAPPDATA%\VitaSharpToolsw374\decomp\PCSI00011__*.c`): o stat do libpsm (`FUN_810074b6`, o sceIoGetstat de
+  `%LOCALAPPDATA%\VitaSharpTools\fw374\decomp\PCSI00011__*.c`): o stat do libpsm (`FUN_810074b6`, o sceIoGetstat de
   lr libpsm+0x74DF) copia o tamanho (+8) e converte as três datas com sceRtcGetTime64_t (falha = 0; datas zeradas são
   preenchidas umas pelas outras); marca **diretório** quando `(st_mode & 0xF000) == 0x1000` e **só leitura** quando
   `(st_mode & 0x180) != 0x180`. Os métodos por montagem (`pssfilesystem.cpp`; raiz em +0x34, bit 2 de +0x30 =
