@@ -429,6 +429,17 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
             };
             m.MouseDown += (mouse, b) =>
             {
+                // "Ativar cartas VR": a click on the open "Ambiente AR virtual" panel is the panel's, never the game's
+                if (!_mouseCaptured && ArPanel is { IsOpen: true } panel)
+                {
+                    var (px, py) = ToFramebuffer(mouse.Position);
+                    if (panel.MouseDown(px, py, b == MouseButton.Left))
+                    {
+                        _panelMouse.Add(b);
+                        return;
+                    }
+                }
+
                 // a dialog over the game takes the left clicks (its buttons) and nothing touches the game; a mouse button
                 // bound to a Vita button still presses it (the dialog reads the mapped controller)
                 if (TextCapture is { } capture && !_mouseCaptured)
@@ -482,6 +493,12 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
             };
             m.MouseUp += (mouse, b) =>
             {
+                if (_panelMouse.Remove(b))
+                {
+                    ArPanel?.MouseUp();
+                    return;
+                }
+
                 if (_mouseKeysDown.Remove(b))
                 {
                     if (MouseKey(b) is { } key)
@@ -516,6 +533,14 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
                     _mouseLast = pos;
                     return;
                 }
+                if (_panelMouse.Count > 0 && ArPanel is { } panelHost)
+                {
+                    // dragging a card in the panel: the game sees nothing
+                    var (px, py) = ToFramebuffer(pos);
+                    panelHost.MouseMove(px, py);
+                    return;
+                }
+
                 if (ArCards != null)
                 {
                     // "Ativar cartas VR": where the pointer is over the game's screen, for holding a card with M
@@ -1176,6 +1201,16 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
 
     /// <summary>Controller gyroscope/accelerometer for SceMotion.</summary>
     public IMotionSource Motion => _hostInput;
+
+    /// <summary>The "Ambiente AR virtual" panel over the game (null = "Ativar cartas VR" off).</summary>
+    public ArPanelHost? ArPanel { get; set; }
+
+    // mouse buttons pressed on the open panel: their moves and release are the panel's
+    readonly HashSet<MouseButton> _panelMouse = new();
+
+    /// <summary>The keyboard name of the panel key ("F9"), for the panel's hint.</summary>
+    public string ArPanelKeyLabel => _hostInput.KeyboardHotkey(VitaControl.ArPanel) is { } b
+        ? Launcher.ControlNames.Describe(b, ControllerKind.Keyboard) : "";
 
     /// <summary>The "Ambiente AR virtual" of "Ativar cartas VR" (null = off): its keys (re-centre) come from this window.</summary>
     public VitaSharp.Core.Host.ArCards.ArEnvironment? ArCards

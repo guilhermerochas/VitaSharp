@@ -2070,8 +2070,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     Vita com "Usar giroscópio do controle" ligado. A pose segue o alvo suavemente (1 - e^(-9 dt) por passo). Atalhos
     novos remapeáveis em Controles, grupo "Cartas VR (novo)" (`VitaControl.ArZoomIn/ArZoomOut/ArGrabCard/ArPadMove`).
     Testes: `ArCardsControlsTests`. Falta: aceleração linear no acelerômetro (andar com o Vita).
-  - [ ] Fatia 3: janela "Ambiente AR virtual" (mesa vista de fora, marcar quais cartões ficam na mesa, arrastar,
-    girar 15°, olhar para o cartão selecionado, distância).
+  - [x] Fatia 3 (01/12/2026, feat/arcards): painel "Ambiente AR virtual" sobre o jogo (overlay à direita da janela,
+    F9 abre/fecha, remapeável; o jogo segue rodando e o mouse no painel não chega ao jogo): vista de cima da mesa com
+    os cartões e o Vita, caixas 01-06 (na mesa/fora), Todos/Nenhum/Só o selecionado, arrastar cartões, girar 15°,
+    olhar o selecionado, distância, fundo escuro/sala. Modelo e toque no Core (`ArPanel`, `ArEnvironment.Table.cs`,
+    reaproveitável no Android), desenho no Desktop (`ArPanelOverlay`, `ArPanelHost`, `VulkanRenderer.SetSideOverlay`).
+    Também: com o analógico direito no Vita (R3), L2/R2 não vão para o jogo; o Shift direito só anda se não estiver
+    mapeado. Testes: `ArCardsPanelTests`. O painel é opaco (o overlay é uma cópia sobre a imagem da janela).
   - [ ] Fatia 4: fundo "sala simples" na UI e "minha webcam atrás" (webcam como fundo da mesa); importar o PDF das
     cartas que o usuário imprimiu (sem dependência nova; senão só imagem).
   - [ ] Fatia 5: menu do jogo (ligar/desligar por jogo durante a partida) e, no Android (chat Android), a opção nas

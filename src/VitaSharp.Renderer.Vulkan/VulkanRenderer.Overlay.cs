@@ -15,10 +15,11 @@ public sealed unsafe partial class VulkanRenderer
 {
     private sealed record OverlayImage(byte[] Bgra, int Width, int Height);
 
-    private OverlayImage? _overlay, _centerOverlay, _statusOverlay;
+    private OverlayImage? _overlay, _centerOverlay, _statusOverlay, _sideOverlay;
     private readonly (Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[] _overlayBufs = new (Buffer, DeviceMemory, nint, ulong)[s_framesInFlight];
     private readonly (Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[] _centerOverlayBufs = new (Buffer, DeviceMemory, nint, ulong)[s_framesInFlight];
     private readonly (Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[] _statusOverlayBufs = new (Buffer, DeviceMemory, nint, ulong)[s_framesInFlight];
+    private readonly (Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[] _sideOverlayBufs = new (Buffer, DeviceMemory, nint, ulong)[s_framesInFlight];
 
     private static OverlayImage? NewOverlay(byte[]? bgra, int width, int height) =>
         bgra == null || width <= 0 || height <= 0 || bgra.Length < width * height * 4 ? null : new OverlayImage(bgra, width, height);
@@ -34,6 +35,18 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>Like <see cref="SetOverlay"/>, in the top-left corner (a status badge: the paused emulation). While the
     /// emulation is paused the last frame is presented again with it (VulkanRenderer.Pause.cs). Any thread.</summary>
     public void SetStatusOverlay(byte[]? bgra, int width, int height) => Volatile.Write(ref _statusOverlay, NewOverlay(bgra, width, height));
+
+    /// <summary>Like <see cref="SetOverlay"/>, on the right edge, centred vertically (a panel over the game: the
+    /// "Ambiente AR virtual" of "Ativar cartas VR"); drawn under the corner overlay. Any thread.</summary>
+    public void SetSideOverlay(byte[]? bgra, int width, int height) => Volatile.Write(ref _sideOverlay, NewOverlay(bgra, width, height));
+
+    /// <summary>Where the side overlay of <paramref name="width"/> x <paramref name="height"/> is drawn in a window image
+    /// of <paramref name="swapWidth"/> x <paramref name="swapHeight"/>. The front end maps clicks on it with this.</summary>
+    public static (int X, int Y) SideOverlayOrigin(int width, int height, int swapWidth, int swapHeight)
+    {
+        int margin = (int)Math.Max(8, swapHeight / 40);
+        return (Math.Max(0, swapWidth - margin - width), Math.Max(0, (swapHeight - height) / 2));
+    }
 
     /// <summary>Where the centre overlay of <paramref name="width"/> pixels is drawn in a window image of
     /// <paramref name="swapWidth"/> x <paramref name="swapHeight"/>: centred horizontally, in the upper third (the Vita's
@@ -59,6 +72,12 @@ public sealed unsafe partial class VulkanRenderer
             (int cx, int cy) = CenterOverlayOrigin(c.Width, (int)_swapExtent.Width, (int)_swapExtent.Height);
             CopyOverlay(dst, c, _centerOverlayBufs, cx, cy);
         }
+        if (Volatile.Read(ref _sideOverlay) is { } side)
+        {
+            (int sx, int sy) = SideOverlayOrigin(side.Width, side.Height, (int)_swapExtent.Width, (int)_swapExtent.Height);
+            CopyOverlay(dst, side, _sideOverlayBufs, sx, sy);
+        }
+
         if (Volatile.Read(ref _overlay) is { } o)
         {
             int w = Math.Min(o.Width, (int)_swapExtent.Width - margin);
@@ -112,7 +131,7 @@ public sealed unsafe partial class VulkanRenderer
 
     private void DestroyOverlay()
     {
-        foreach ((Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[]? bufs in new[] { _overlayBufs, _centerOverlayBufs, _statusOverlayBufs })
+        foreach ((Buffer Buffer, DeviceMemory Memory, nint Mapped, ulong Size)[]? bufs in new[] { _overlayBufs, _centerOverlayBufs, _statusOverlayBufs, _sideOverlayBufs })
         {
             for (int i = 0; i < bufs.Length; i++)
             {

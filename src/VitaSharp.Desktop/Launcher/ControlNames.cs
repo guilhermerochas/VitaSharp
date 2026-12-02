@@ -55,6 +55,7 @@ static class ControlNames
         VitaControl.ArZoomOut => T("CtlArZoomOut"),
         VitaControl.ArGrabCard => T("CtlArGrabCard"),
         VitaControl.ArPadMove => T("CtlArPadMove"),
+        VitaControl.ArPanel => T("CtlArPanel"),
         VitaControl.PauseEmulation => T("CtlPauseEmulation"),
         _ => c.ToString(),
     };

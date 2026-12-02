@@ -9,25 +9,42 @@ namespace VitaSharp.Core.Host.ArCards;
 /// </summary>
 public static class ArCardsInput
 {
-    /// <summary>Key names of Shift (KeyNames.cs): Shift + tilt keys / middle drag walk over the table.</summary>
-    public static readonly string[] ShiftKeys = ["ShiftLeft", "ShiftRight"];
+    /// <summary>Key names of Shift (KeyNames.cs): Shift + tilt keys / middle drag walk over the table. The left one
+    /// always; the right one only while the keyboard profile binds it to nothing (the default profile makes it
+    /// Select).</summary>
+    public const string LeftShift = "ShiftLeft";
+    public const string RightShift = "ShiftRight";
+
+    /// <summary>Whether <paramref name="key"/> is bound to any control of <paramref name="keyboard"/>.</summary>
+    public static bool IsBound(CompiledProfile keyboard, string key)
+    {
+        foreach (VitaControl control in VitaControls.All)
+        {
+            foreach (ref readonly InputBinding binding in keyboard[control])
+            {
+                if (binding.Kind == BindingKind.Key && binding.Key == key)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>The held controls of the keyboard profile: tilt and twist keys (T/G/F/H, R/Y, the keypad), zoom
     /// (PageUp / PageDown), hold the card (M), re-centre (B, keypad 5), Shift.</summary>
     public static ArHeldControls Held(CompiledProfile keyboard, IReadOnlySet<string> keys)
     {
         float threshold = keyboard.Profile.ButtonThreshold is > 0 and <= 1 ? keyboard.Profile.ButtonThreshold : 0.5f;
-        bool shift = false;
-        foreach (string key in ShiftKeys)
-        {
-            shift |= keys.Contains(key);
-        }
+        bool shift = keys.Contains(LeftShift) || (keys.Contains(RightShift) && !IsBound(keyboard, RightShift));
 
         return new ArHeldControls(
             V(VitaControl.TiltForward), V(VitaControl.TiltBack), V(VitaControl.TiltLeft), V(VitaControl.TiltRight),
             V(VitaControl.TwistLeft), V(VitaControl.TwistRight),
             V(VitaControl.ArZoomIn) >= threshold, V(VitaControl.ArZoomOut) >= threshold,
-            shift, V(VitaControl.ArGrabCard) >= threshold, V(VitaControl.MotionRecenter) >= threshold);
+            shift, V(VitaControl.ArGrabCard) >= threshold, V(VitaControl.MotionRecenter) >= threshold,
+            V(VitaControl.ArPanel) >= threshold);
 
         float V(VitaControl control) => InputMapper.Value(keyboard, control, null, keys);
     }
@@ -44,6 +61,24 @@ public static class ArCardsInput
             : pad.IsGamepad && pad.Buttons[(int)PadButton.RightStick];
         return environment.SetPad(pad.Axes[(int)PadAxis.RightX], pad.Axes[(int)PadAxis.RightY],
             pad.Axes[(int)PadAxis.LeftTrigger], pad.Axes[(int)PadAxis.RightTrigger], toggle);
+    }
+
+    /// <summary>
+    /// While R3 has given the right stick to the virtual Vita, the controller's right stick and its triggers (L2/R2:
+    /// walk and zoom) belong to the Vita: they are cleared from <paramref name="pad"/> before the game's mapping reads it
+    /// (call after <see cref="FeedPad"/>). With no environment or the stick on the game the snapshot is left as it was.
+    /// </summary>
+    public static void HideVitaControlsFromGame(PadSnapshot pad, ArEnvironment? environment)
+    {
+        if (environment == null || !environment.PadMovesVita)
+        {
+            return;
+        }
+
+        pad.Axes[(int)PadAxis.RightX] = 0;
+        pad.Axes[(int)PadAxis.RightY] = 0;
+        pad.Axes[(int)PadAxis.LeftTrigger] = 0;
+        pad.Axes[(int)PadAxis.RightTrigger] = 0;
     }
 
     /// <summary>While R3 has given the right stick to the virtual Vita, the game reads it centred. With no environment

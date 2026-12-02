@@ -567,6 +567,42 @@
   <data name="CsHeaderArCards" xml:space="preserve">
     <value>Cartas VR (novo) - só com Ativar cartas VR ligada</value>
   </data>
+  <data name="CtlArPanel" xml:space="preserve">
+    <value>Cartas VR: abrir / fechar o painel do ambiente AR</value>
+  </data>
+  <data name="ArPanelTitle" xml:space="preserve">
+    <value>Ambiente AR virtual</value>
+  </data>
+  <data name="ArPanelAll" xml:space="preserve">
+    <value>Todos</value>
+  </data>
+  <data name="ArPanelNone" xml:space="preserve">
+    <value>Nenhum</value>
+  </data>
+  <data name="ArPanelOnlySelected" xml:space="preserve">
+    <value>Só o selecionado</value>
+  </data>
+  <data name="ArPanelRotate" xml:space="preserve">
+    <value>Girar 15°</value>
+  </data>
+  <data name="ArPanelLook" xml:space="preserve">
+    <value>Olhar o selecionado</value>
+  </data>
+  <data name="ArPanelDistance" xml:space="preserve">
+    <value>Distância</value>
+  </data>
+  <data name="ArPanelBackground" xml:space="preserve">
+    <value>Fundo</value>
+  </data>
+  <data name="ArPanelDark" xml:space="preserve">
+    <value>Tudo escuro</value>
+  </data>
+  <data name="ArPanelRoom" xml:space="preserve">
+    <value>Sala simples</value>
+  </data>
+  <data name="ArPanelHint" xml:space="preserve">
+    <value>{0} fecha · arraste um cartão na vista · caixas: na mesa</value>
+  </data>
   <data name="CsHeaderTilt" xml:space="preserve">
     <value>Movimento (inclinar o Vita)</value>
   </data>

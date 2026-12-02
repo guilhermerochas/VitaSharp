@@ -567,6 +567,42 @@
   <data name="CsHeaderArCards" xml:space="preserve">
     <value>VR cards (new) - only with Enable VR cards on</value>
   </data>
+  <data name="CtlArPanel" xml:space="preserve">
+    <value>VR cards: open / close the AR environment panel</value>
+  </data>
+  <data name="ArPanelTitle" xml:space="preserve">
+    <value>Ambiente AR virtual</value>
+  </data>
+  <data name="ArPanelAll" xml:space="preserve">
+    <value>All</value>
+  </data>
+  <data name="ArPanelNone" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="ArPanelOnlySelected" xml:space="preserve">
+    <value>Only selected</value>
+  </data>
+  <data name="ArPanelRotate" xml:space="preserve">
+    <value>Turn 15°</value>
+  </data>
+  <data name="ArPanelLook" xml:space="preserve">
+    <value>Look at selected</value>
+  </data>
+  <data name="ArPanelDistance" xml:space="preserve">
+    <value>Distance</value>
+  </data>
+  <data name="ArPanelBackground" xml:space="preserve">
+    <value>Background</value>
+  </data>
+  <data name="ArPanelDark" xml:space="preserve">
+    <value>All dark</value>
+  </data>
+  <data name="ArPanelRoom" xml:space="preserve">
+    <value>Plain room</value>
+  </data>
+  <data name="ArPanelHint" xml:space="preserve">
+    <value>{0} closes · drag a card in the view · boxes: on the table</value>
+  </data>
   <data name="CsHeaderTilt" xml:space="preserve">
     <value>Motion (tilting the Vita)</value>
   </data>

@@ -7,7 +7,7 @@ namespace VitaSharp.Core.Host.ArCards;
 public readonly record struct ArHeldControls(
     float TiltForward = 0, float TiltBack = 0, float TiltLeft = 0, float TiltRight = 0,
     float TwistLeft = 0, float TwistRight = 0, bool ZoomIn = false, bool ZoomOut = false,
-    bool Shift = false, bool Grab = false, bool Recenter = false);
+    bool Shift = false, bool Grab = false, bool Recenter = false, bool Panel = false);
 
 /// <summary>
 /// The controls of the "Ambiente AR virtual" (approved prototype v3), all acting on <see cref="Goal"/>, which the
@@ -76,13 +76,19 @@ public sealed partial class ArEnvironment
         }
     }
 
-    /// <summary>The held keys and buttons. Re-centre (here or the 5 key) and Grab act on their rising edges.</summary>
+    /// <summary>The panel key (<see cref="Input.VitaControl.ArPanel"/>, F9) was pressed: the host opens or closes the
+    /// "Ambiente AR virtual" panel.</summary>
+    public event Action? PanelToggled;
+
+    /// <summary>The held keys and buttons. Re-centre (here or the 5 key), Grab and Panel act on their rising edges.</summary>
     public void SetHeld(ArHeldControls held)
     {
         bool recenter;
+        bool panel;
         lock (_lock)
         {
             recenter = held.Recenter && !_held.Recenter;
+            panel = held.Panel && !_held.Panel;
             if (held.Grab && !_held.Grab)
             {
                 StartGrabLocked();
@@ -98,6 +104,11 @@ public sealed partial class ArEnvironment
         if (recenter)
         {
             Recenter();
+        }
+
+        if (panel)
+        {
+            PanelToggled?.Invoke();
         }
     }
 
@@ -178,7 +189,7 @@ public sealed partial class ArEnvironment
         var step = Quaternion.CreateFromAxisAngle(Vector3.Normalize(angularVelocity), angle);
         lock (_lock)
         {
-            Quaternion turned = Quaternion.Normalize(_goal.Orientation * step);
+            var turned = Quaternion.Normalize(_goal.Orientation * step);
             _goal = FromOrientation(_goal, turned);
             ClampGoalLocked();
         }
@@ -372,8 +383,8 @@ public sealed partial class ArEnvironment
     /// (ArPose.Orientation = Rz(yaw) * Rx(pi/2 - elevation) * Rz(roll)).</summary>
     public static ArPose FromOrientation(ArPose around, Quaternion orientation)
     {
-        Vector3 view = Vector3.Transform(-Vector3.UnitZ, orientation);
-        Vector3 right = Vector3.Transform(Vector3.UnitX, orientation);
+        var view = Vector3.Transform(-Vector3.UnitZ, orientation);
+        var right = Vector3.Transform(Vector3.UnitX, orientation);
         float tilt = MathF.Acos(Math.Clamp(-view.Z, -1f, 1f)); // pi/2 - elevation
         float yaw;
         float roll;
