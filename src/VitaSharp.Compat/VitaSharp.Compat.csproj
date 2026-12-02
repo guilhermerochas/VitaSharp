@@ -1,0 +1,33 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The compat core (docs/notes/psp-compat.md): the Allegrex, the core-side devices and the GE that SceCompat drives.
+       Referenced by VitaSharp.Core, which keeps the Vita side of the boundary (the HLE SceCompat module, the bus over
+       guest memory PspBus, the LCD DMA into the Vita framebuffer, the runner thread CompatCoreRunner); this project
+       sees only VitaSharp.Common. Namespaces stay VitaSharp.Core.Compat.* (save state layout keys unchanged). -->
+  <PropertyGroup>
+    <TargetFramework>$(VitaSharpDotnet)</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>VitaSharp.Core.Compat</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VitaSharp.Common\VitaSharp.Common.csproj" />
+    <!-- the save state generator ([GenerateSnapshot] types of this assembly register their layouts themselves) -->
+    <ProjectReference Include="..\VitaSharp.Core.Generators\VitaSharp.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" UndefineProperties="RuntimeIdentifier;PublishAot;PublishTrimmed;SelfContained" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- XxHash3 of the GE's texture and CLUT cache keys -->
+    <PackageReference Include="System.IO.Hashing" Version="10.0.13" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="VitaSharp.Core" />
+    <InternalsVisibleTo Include="VitaSharp.Tests" />
+    <InternalsVisibleTo Include="VitaSharp.Benchmarks" />
+  </ItemGroup>
+
+</Project>

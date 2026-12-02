@@ -6,7 +6,7 @@
     {
       "id": "cpu",
       "name": { "en": "Allegrex CPU", "pt": "CPU Allegrex" },
-      "code": ["src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.cs", "src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.Blocks.cs", "src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.Il.cs", "src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.Alu.cs", "src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.Branch.cs", "src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.Memory.cs", "src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.MultiplyDivide.cs", "src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.Extensions.cs", "src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.System.cs"],
+      "code": ["src/VitaSharp.Compat/Allegrex/AllegrexCore.cs", "src/VitaSharp.Compat/Allegrex/AllegrexCore.Blocks.cs", "src/VitaSharp.Compat/Allegrex/AllegrexCore.Il.cs", "src/VitaSharp.Compat/Allegrex/AllegrexCore.Alu.cs", "src/VitaSharp.Compat/Allegrex/AllegrexCore.Branch.cs", "src/VitaSharp.Compat/Allegrex/AllegrexCore.Memory.cs", "src/VitaSharp.Compat/Allegrex/AllegrexCore.MultiplyDivide.cs", "src/VitaSharp.Compat/Allegrex/AllegrexCore.Extensions.cs", "src/VitaSharp.Compat/Allegrex/AllegrexCore.System.cs"],
       "note": { "en": "the integer ISA with the Allegrex additions, COP0, exceptions, interrupts, cache instructions; block cache and IL tier", "pt": "o ISA inteiro com as adições do Allegrex, COP0, exceções, interrupções, instruções de cache; cache de blocos e camada IL" },
       "items": [
         {"id": "integer ALU with the overflow exception", "probe": "Overflow"},
@@ -25,7 +25,7 @@
     {
       "id": "fpu",
       "name": { "en": "FPU (COP1)", "pt": "FPU (COP1)" },
-      "code": ["src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.Fpu.cs"],
+      "code": ["src/VitaSharp.Compat/Allegrex/AllegrexCore.Fpu.cs"],
       "note": { "en": "exact results in software for the four rounding modes, IEEE causes, flags and enables, the Allegrex's NaN and flush-to-zero", "pt": "resultados exatos em software nos quatro modos de arredondamento, causas, flags e enables IEEE, o NaN e o flush-to-zero do Allegrex" },
       "items": [
         {"id": "arithmetic and sqrt, exact in every rounding mode", "probe": "sqrt"},
@@ -38,7 +38,7 @@
     {
       "id": "vfpu",
       "name": { "en": "VFPU (COP2)", "pt": "VFPU (COP2)" },
-      "code": ["src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.Vfpu.cs", "src/VitaSharp.Core/Compat/Allegrex/AllegrexVfpuMath.cs", "src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.VfpuVector.cs", "src/VitaSharp.Core/Compat/Allegrex/AllegrexCore.VfpuMatrix.cs"],
+      "code": ["src/VitaSharp.Compat/Allegrex/AllegrexCore.Vfpu.cs", "src/VitaSharp.Compat/Allegrex/AllegrexVfpuMath.cs", "src/VitaSharp.Compat/Allegrex/AllegrexCore.VfpuVector.cs", "src/VitaSharp.Compat/Allegrex/AllegrexCore.VfpuMatrix.cs"],
       "note": { "en": "every opcode, prefixes, register views; the transcendental functions match pspautotests bit for bit", "pt": "todos os opcodes, prefixos, visões de registradores; as transcendentais batem bit a bit com o pspautotests" },
       "items": [
         {"id": "register views and COP2 moves (mfv/mtv/mfvc/mtvc)", "probe": "mfvc"},
@@ -67,7 +67,7 @@
     {
       "id": "intc",
       "name": { "en": "Interrupt controller", "pt": "Controlador de interrupções" },
-      "code": ["src/VitaSharp.Core/Compat/Psp/PspInterruptController.cs"],
+      "code": ["src/VitaSharp.Compat/Psp/PspInterruptController.cs"],
       "note": { "en": "0xBC300000: 64 lines, masked/raw pending and enable, output on IP2", "pt": "0xBC300000: 64 linhas, pendentes mascaradas/brutas e enable, saída no IP2" },
       "items": [
         {"id": "low group 0x00/0x04/0x08 (lines 0..31)", "probe": "case 0x08:"},
@@ -80,7 +80,7 @@
     {
       "id": "timers",
       "name": { "en": "Timers and system time", "pt": "Timers e tempo do sistema" },
-      "code": ["src/VitaSharp.Core/Compat/Psp/PspHardwareTimers.cs", "src/VitaSharp.Core/Compat/Psp/PspSystemTime.cs"],
+      "code": ["src/VitaSharp.Compat/Psp/PspHardwareTimers.cs", "src/VitaSharp.Compat/Psp/PspSystemTime.cs"],
       "note": { "en": "the four timers at 0xBC500000 (interrupts 15-18), the 1 MHz count and alarm at 0xBC600000 (interrupt 19), on the core's own time", "pt": "os quatro timers em 0xBC500000 (interrupções 15-18), a contagem de 1 MHz e o alarme em 0xBC600000 (interrupção 19), no tempo do próprio núcleo" },
       "items": [
         {"id": "timer status and acknowledge (+0x00)", "probe": "ResetOverflow"},
@@ -96,7 +96,7 @@
     {
       "id": "dmac",
       "name": { "en": "DMA controllers", "pt": "Controladores de DMA" },
-      "code": ["src/VitaSharp.Core/Compat/Psp/PspDmac.cs"],
+      "code": ["src/VitaSharp.Compat/Psp/PspDmac.cs"],
       "note": { "en": "0xBC900000/0xBCA00000 (PL080): memory-to-memory items and lists; channels that wait for a peripheral (flow control) are not emulated", "pt": "0xBC900000/0xBCA00000 (PL080): itens e listas de memória para memória; canais que esperam um periférico (controle de fluxo) não são emulados" },
       "items": [
         {"id": "interrupt status (0x000)", "probe": "case 0x000:"},
@@ -115,7 +115,7 @@
     {
       "id": "ge",
       "name": { "en": "GE (graphics engine)", "pt": "GE (motor gráfico)" },
-      "code": ["src/VitaSharp.Core/Compat/Ge/GeEngine.cs", "src/VitaSharp.Core/Compat/Ge/GeEngine.Draw.cs", "src/VitaSharp.Renderer.Vulkan/GeVulkanRasterizer.cs", "src/VitaSharp.Core/Compat/Ge/GeEngine.Patches.cs", "src/VitaSharp.Core/Compat/Ge/GeTextureDecoder.cs", "src/VitaSharp.Core/Compat/Ge/GeVertexTransformer.cs", "src/VitaSharp.Core/Compat/Ge/GeCommand.cs"],
+      "code": ["src/VitaSharp.Compat/Ge/GeEngine.cs", "src/VitaSharp.Compat/Ge/GeEngine.Draw.cs", "src/VitaSharp.Renderer.Vulkan/GeVulkanRasterizer.cs", "src/VitaSharp.Compat/Ge/GeEngine.Patches.cs", "src/VitaSharp.Compat/Ge/GeTextureDecoder.cs", "src/VitaSharp.Compat/Ge/GeVertexTransformer.cs", "src/VitaSharp.Compat/Ge/GeCommand.cs"],
       "note": { "en": "0xBD400000/0xBD500000: display lists, command state, vertex decode, textures and CLUT, patches, rasterized on Vulkan", "pt": "0xBD400000/0xBD500000: listas de display, estado dos comandos, decodificação de vértices, texturas e CLUT, patches, rasterizados no Vulkan" },
       "items": [
         {"id": "list registers (EXEC, LIST, STALL, CALL return levels)", "probe": "RegisterStall"},
@@ -139,7 +139,7 @@
     {
       "id": "display",
       "name": { "en": "Display and LCD DMA", "pt": "Display e LCD DMA" },
-      "code": ["src/VitaSharp.Core/Compat/Psp/PspDisplayController.cs", "src/VitaSharp.Core/Compat/Psp/PspLcdc.cs", "src/VitaSharp.Core/Compat/CompatLcdDma.cs"],
+      "code": ["src/VitaSharp.Compat/Psp/PspDisplayController.cs", "src/VitaSharp.Compat/Psp/PspLcdc.cs", "src/VitaSharp.Core/Compat/CompatLcdDma.cs"],
       "note": { "en": "scan timing and vblank (interrupt 30) at 0xBE740000, the scan-out channel at 0xBC800100, the LCD DMA into ScePspemu's framebuffer (its source is inferred)", "pt": "temporização e vblank (interrupção 30) em 0xBE740000, o canal de scan-out em 0xBC800100, o LCD DMA para o framebuffer do ScePspemu (a origem é inferida)" },
       "items": [
         {"id": "scan line (+0x04)", "probe": "case 0x04:"},
@@ -156,7 +156,7 @@
     {
       "id": "sysreg",
       "name": { "en": "System control and clocks", "pt": "Controle do sistema e clocks" },
-      "code": ["src/VitaSharp.Core/Compat/Psp/PspSystemControl.cs"],
+      "code": ["src/VitaSharp.Compat/Psp/PspSystemControl.cs"],
       "note": { "en": "0xBC100000/0xBC200000: reset, clock and IO enables, PLL, bus ratios; the compat core's chip version and fuse id are unknown (read 0)", "pt": "0xBC100000/0xBC200000: reset, enables de clock e IO, PLL, razões do barramento; versão do chip e fuse id do núcleo de compatibilidade desconhecidos (leem 0)" },
       "items": [
         {"id": "RAM size (0x040)", "probe": "case RamSizeRegister:"},
@@ -172,7 +172,7 @@
     {
       "id": "kermit",
       "name": { "en": "Kermit (mailbox, shared SRAM)", "pt": "Kermit (mailbox, SRAM compartilhada)" },
-      "code": ["src/VitaSharp.Core/Compat/CompatMailbox.cs", "src/VitaSharp.Core/Compat/CompatSharedSram.cs", "src/VitaSharp.Core/Compat/Psp/PspDdrController.cs", "src/VitaSharp.Core/Hle/Modules/Compat.cs"],
+      "code": ["src/VitaSharp.Compat/CompatMailbox.cs", "src/VitaSharp.Compat/CompatSharedSram.cs", "src/VitaSharp.Compat/Psp/PspDdrController.cs", "src/VitaSharp.Core/Hle/Modules/Compat.cs"],
       "note": { "en": "requests, answers, virtual interrupts and the DDR flush as SceCompat 3.74 moves them; the doorbells' interrupt number on the core and pending/acknowledge registers are inferred until the boot trace", "pt": "pedidos, respostas, interrupções virtuais e o flush DDR como o SceCompat 3.74 os move; o número de interrupção das campainhas no núcleo e os registradores de pendente/confirmação são inferidos até o trace do boot" },
       "items": [
         {"id": "ARM-side doorbells (0xE5070000)", "probe": "ArmPhysicalBase"},
@@ -307,7 +307,7 @@
     {
       "id": "kirk",
       "name": { "en": "KIRK crypto engine", "pt": "Motor criptográfico KIRK" },
-      "code": ["src/VitaSharp.Core/Compat/Psp/PspKirk.cs", "src/VitaSharp.Core/Compat/Psp/KirkKeys.cs"],
+      "code": ["src/VitaSharp.Compat/Psp/PspKirk.cs", "src/VitaSharp.Compat/Psp/KirkKeys.cs"],
       "note": { "en": "0xBDE00000, interrupt 24: decrypts every ~PSP module (memlmd) and the DRM; the keys come from the user's file (keys/kirk.txt), never from the repository", "pt": "0xBDE00000, interrupção 24: decifra todo módulo ~PSP (memlmd) e o DRM; as chaves vêm do arquivo do usuário (keys/kirk.txt), nunca do repositório" },
       "items": [
         {"id": "registers, status and interrupt 24 (0x00..0x30)", "probe": "case EndRegister:"},

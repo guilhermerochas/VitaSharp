@@ -10,7 +10,7 @@ namespace VitaSharp.Core.Compat.Psp;
 /// kirk1 = 32 hex digits        the key that wraps the AES and CMAC keys of a command 1/10 header
 /// kirk7.XX = 32 hex digits     the key of key seed XX (two hex digits) for commands 4 and 7
 /// </code>
-/// Where it is read: <see cref="Util.EnvVars.KirkKeys"/> when set, else <c>keys/kirk.txt</c> in the data folder (the
+/// Where it is read: <see cref="CompatEnvVars.KirkKeys"/> when set, else <c>keys/kirk.txt</c> in the data folder (the
 /// folder above <c>fs</c>). A missing file is an empty store: the commands that need a key answer
 /// <see cref="PspKirk.ResultNotEnabled"/>.
 /// </summary>
@@ -36,10 +36,10 @@ public sealed class KirkKeys
     }
 
     /// <summary>The path the keys are read from in the keys folder <paramref name="keysFolder"/> (the emulator's
-    /// chosen keys folder), unless <see cref="Util.EnvVars.KirkKeys"/> names another file.</summary>
+    /// chosen keys folder), unless <see cref="CompatEnvVars.KirkKeys"/> names another file.</summary>
     public static string PathIn(string keysFolder)
     {
-        string? overridePath = Environment.GetEnvironmentVariable(Util.EnvVars.KirkKeys);
+        string? overridePath = Environment.GetEnvironmentVariable(CompatEnvVars.KirkKeys);
         return string.IsNullOrEmpty(overridePath) ? Path.Combine(keysFolder, FileName) : overridePath;
     }
 

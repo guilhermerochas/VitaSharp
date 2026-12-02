@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=d5a58d0464d08871d1603bf0eb217e7d4344cf7db9776f72591611535912cd9c -->
+<!-- pair: README.md sha256=6398640594374e95f9bdb7789784b678bdb86c7832ef8564871d6e3392fa8f97 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -391,7 +391,9 @@ Antes de um push rode `build/prepush-check.ps1` (Windows) / `build/prepush-check
 exatamente o que está commitado ele roda a paridade dos scripts, o `--help` dos scripts, o ShellCheck, o estilo do
 código, um build com 0 avisos e a suíte `Category!=Slow`; só suba depois de "prepush-check: ok".
 
-O código fica dividido em projetos em `src/`: o núcleo do emulador (`VitaSharp.Core`), o tradutor de shaders
+O código fica dividido em projetos em `src/`: o núcleo do emulador (`VitaSharp.Core`), o núcleo de compatibilidade que
+roda os títulos de PSP e PSone sob o SceCompat do Vita (`VitaSharp.Compat`: Allegrex, dispositivos dele, GE), a base que
+os dois usam (`VitaSharp.Common`: primitivas de save state), o tradutor de shaders
 (`VitaSharp.Gxm.Shader`, shaders do Vita para SPIR-V, compila sozinho), o renderizador Vulkan, o app Desktop e o app
 Android (`VitaSharp.Mobile.Core` + `VitaSharp.Android`); a lista está em
 [development.pt-BR.md](docs/development.pt-BR.md#compilar-e-testar).

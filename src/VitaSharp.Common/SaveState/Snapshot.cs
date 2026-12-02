@@ -174,8 +174,6 @@ public sealed class SnapshotWriter
 
     public void EndBlock(int at) => BinaryPrimitives.WriteInt32LittleEndian(_buf.AsSpan(at), _len - at - 4);
 
-    public void WriteKernelObject(Kernel.KernelObject? o) => Write(o?.Uid ?? 0);
-
     /// <summary>The [GenerateSnapshot] types written so far (their layouts go into the state), when collected.</summary>
     public HashSet<string>? UsedLayouts { get; set; }
 
@@ -186,6 +184,14 @@ public sealed class SnapshotWriter
     }
 }
 
+/// <summary>The kernel object table as a state load sees it (VitaSharp.Core's <c>ObjectTable</c>): UIDs resolved to the
+/// restored objects. Kernel objects are written and read by VitaSharp.Core's <c>SnapshotKernelObjects</c>.</summary>
+public interface ISnapshotObjects
+{
+    /// <summary>The object with UID <paramref name="uid"/> when it is a <typeparamref name="T"/>, else null.</summary>
+    T? Get<T>(int uid) where T : class;
+}
+
 /// <summary>Reader matching <see cref="SnapshotWriter"/>. Reading past the end throws <see cref="SnapshotException"/>.</summary>
 public sealed class SnapshotReader(byte[] data, int offset = 0, int length = -1)
 {
@@ -194,7 +200,7 @@ public sealed class SnapshotReader(byte[] data, int offset = 0, int length = -1)
     private readonly int _end = length < 0 ? data.Length : offset + length;
 
     /// <summary>Resolves kernel object UIDs while loading (the restored object table).</summary>
-    public Kernel.ObjectTable? Objects { get; init; }
+    public ISnapshotObjects? Objects { get; init; }
 
     /// <summary>The layouts the state was saved with (<see cref="SnapshotLayouts"/>); null: this build's.</summary>
     public IReadOnlyDictionary<string, SnapshotLayout>? Layouts { get; init; }
@@ -345,11 +351,5 @@ public sealed class SnapshotReader(byte[] data, int offset = 0, int length = -1)
         var r = new SnapshotReader(_buf, _pos, n) { Objects = Objects, Layouts = Layouts, Positional = Positional };
         _pos += n;
         return r;
-    }
-
-    public T? ReadKernelObject<T>() where T : Kernel.KernelObject
-    {
-        int uid = ReadInt32();
-        return uid == 0 ? null : Objects?.Get<T>(uid);
     }
 }

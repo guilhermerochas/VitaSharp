@@ -1,6 +1,5 @@
 using VitaSharp.Core.Compat.Allegrex;
 using VitaSharp.Core.SaveState;
-using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Compat.Psp;
 
@@ -279,7 +278,7 @@ public sealed partial class PspDmac : IPspMmioDevice, IPspTimedDevice
             if (!_peripheralLogged)
             {
                 _peripheralLogged = true;
-                Log.Warn($"PSP DMAC 0x{_base | 0xA0000000:X8}: channel {index} waits for a peripheral (flow control {flowControl}), not emulated");
+                CompatLog.Warn($"PSP DMAC 0x{_base | 0xA0000000:X8}: channel {index} waits for a peripheral (flow control {flowControl}), not emulated");
             }
 
             return;

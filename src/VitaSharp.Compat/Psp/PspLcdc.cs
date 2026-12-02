@@ -10,10 +10,10 @@ namespace VitaSharp.Core.Compat.Psp;
 /// <item><term>+0x08 / +0x0C</term><description>the width and the stride, in pixels.</description></item>
 /// <item><term>+0x10</term><description>bit 0 scan-out enabled (bit 1 kept, meaning unknown).</description></item>
 /// </list>
-/// On the Vita the compat LCD DMA (<see cref="CompatLcdDma"/>) copies from this picture at every vertical blank.
+/// On the Vita the compat LCD DMA (VitaSharp.Core's <c>CompatLcdDma</c>) copies from this picture at every vertical blank.
 /// Source: the PSP IPL SDK (<c>dmacplus.c</c>: the five registers and their use). That the Vita's compat LCD DMA takes
 /// its source from these registers is inferred (SceCompat programs only the destination side, see
-/// <see cref="CompatLcdDma"/>); the boot trace confirms it. The rest of the DMACplus block (0xBC800000) is not here.
+/// <c>CompatLcdDma</c>); the boot trace confirms it. The rest of the DMACplus block (0xBC800000) is not here.
 /// </summary>
 public sealed partial class PspLcdc : IPspMmioDevice
 {

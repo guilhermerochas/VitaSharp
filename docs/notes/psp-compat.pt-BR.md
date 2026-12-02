@@ -226,7 +226,7 @@ evento deles (o timer Count/Compare do COP0, IP7, é do próprio interpretador).
 Decisão (29/11/2026): o KIRK é hardware do núcleo de compatibilidade (o kernel do pcff traz o `memlmd`/`semaphore`
 do próprio PSP, que programam `0xBDE00000` direto; nenhum canal kermit nem comando do `compat_sm` leva trabalho do
 KIRK, e o `libpsardumper` do Adrenaline, do lado PSP, decifra o `661.PBP` pelo mesmo motor), então o VitaSharp emula o
-motor (`src/VitaSharp.Core/Compat/Psp/PspKirk.cs`, C# próprio; as chaves publicadas do PSP são informação pública,
+motor (`src/VitaSharp.Compat/Psp/PspKirk.cs`, C# próprio; as chaves publicadas do PSP são informação pública,
 nenhum código copiado). As chaves **não ficam no repositório**: como os segredos do hardware de um console, vêm de um
 arquivo de texto do usuário, `keys/kirk.txt` na pasta de dados (ou `VITASHARP_KIRK_KEYS`), com linhas
 `kirk1 = <32 hex>` e `kirk7.XX = <32 hex>` (semente `XX`). Sem o arquivo o motor funciona (SHA-1, aleatório, os

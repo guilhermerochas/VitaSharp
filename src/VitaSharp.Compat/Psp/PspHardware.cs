@@ -6,7 +6,7 @@ namespace VitaSharp.Core.Compat.Psp;
 /// <summary>
 /// The PSP-side hardware of the Vita's compat core: the register blocks the PSP kernel in pcff reaches on the
 /// Allegrex's bus, each an <see cref="IPspMmioDevice"/> of its region, the interrupt controller they drive, and the
-/// clock that moves the timed ones. <see cref="PspBus"/> sends every access outside RAM, the shared SRAM and the
+/// clock that moves the timed ones. The bus (VitaSharp.Core's <c>PspBus</c>) sends every access outside RAM, the shared SRAM and the
 /// mailbox here (<see cref="TryRead32"/>/<see cref="TryWrite32"/>).
 /// <para>
 /// Time: whoever runs the core calls <see cref="Advance"/> with the core's own time after each slice (its cycles at

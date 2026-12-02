@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=d8fd63c0a7fb21aa9d72281de244dc663e8f2c54c0574c6c15e36411f50ec375 -->
+<!-- pair: development.pt-BR.md sha256=b73be8289fe305fe06d19c45f4e604f95b80e3f1a8fed1b8277d962fb0959e77 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -50,6 +50,14 @@ src/VitaSharp.Gxm.Shader`), `VitaSharp.Renderer.Vulkan`, `VitaSharp.Desktop`, `V
 `VitaSharp.Android` and `VitaSharp.Core.Generators` (source generators). The translator project cannot reference the
 core: what both use (`GxmFormats`, `GxmColorSurface`, the vertex and blend structs) lives in the translator, and what
 touches guest memory or files (`GxmBlendInfoReader`, `GxpScanner`, `ShaderRecipeStore`) stays in the core.
+`VitaSharp.Compat` is the compat core that SceCompat drives (the Allegrex, the core-side devices, the GE; namespaces
+`VitaSharp.Core.Compat.*`): the core references it, it cannot reference the core, so a change inside it rebuilds only it
+(the core's reference assembly does not change). What touches the Vita side stays in the core under
+`src/VitaSharp.Core/Compat` (the bus over guest memory `PspBus`, the LCD DMA into the Vita framebuffer, the runner thread
+`CompatCoreRunner`, the kernel source `PspKernelSource`, `CompatBindings`, which hands the compat core the log and
+registers its save state layouts); its environment variables take their value from `CompatEnvVars`. `VitaSharp.Common`
+holds what both build on: the save state primitives (`SnapshotWriter`/`SnapshotReader`, `[GenerateSnapshot]`,
+`SnapshotLayouts` and the format 1 layout tables) and `HexText`.
 
 The command line also has `install`, `install-firmware`, `boot-shell`, `test <scenario>` (automatic scenarios), `replay-gpu`, `rerun`, `verify`, `imports`, `update` and more:
 `VitaSharp.Desktop --help`. Ready packages (zip, installer, tar.gz, AppImage, .app, .dmg; ReadyToRun or Native AOT):
