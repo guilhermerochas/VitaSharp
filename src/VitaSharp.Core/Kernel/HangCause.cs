@@ -472,6 +472,11 @@ public static unsafe class HangCause
         {
             where += BusyLoop(thread);
         }
+        else if (thread.LoopReadSample != null)
+        {
+            // a hot loop that waits every frame (FramesWithoutProgress): what it polls
+            where += ", hot loop calling " + thread.DescribeLoopCalls() + LoopReadText(thread);
+        }
 
         if (thread.BlockedInHost)
         {
