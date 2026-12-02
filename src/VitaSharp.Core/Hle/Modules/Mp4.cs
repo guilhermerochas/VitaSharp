@@ -36,45 +36,101 @@ public sealed partial class Mp4 : HleModule
         public DemuxedUnit? Last;
         public uint Buffer, BufferSize;
         public string TempPath = "";
+
+        /// <summary>The movie's spool while the streaming thread reads it through the game's callbacks; the demuxer is
+        /// opened on it the first time the handle is used (<see cref="OpenDemuxer"/>).</summary>
+        public MovieStream? Streaming;
     }
 
     readonly Dictionary<int, File> _files = new();
     int _nextHandle = 1;
 
-    File? Get(int h) { lock (_files) return _files.GetValueOrDefault(h); }
+    /// <summary>The open movie of handle <paramref name="h"/>, its demuxer opened (null when it is not a movie).</summary>
+    File? Get(int h)
+    {
+        File? f;
+        lock (_files)
+        {
+            f = _files.GetValueOrDefault(h);
+        }
+
+        if (f == null)
+        {
+            return null;
+        }
+
+        lock (f)
+        {
+            return f.Demux != null || OpenDemuxer(f) ? f : null;
+        }
+    }
+
+    /// <summary>
+    /// Opens the demuxer of a movie the streaming thread is still reading: libscemp4 parses the header from the bytes
+    /// that thread delivered (StartFileStreaming and the calls after it), it does not wait for the whole file. Reads
+    /// past the delivered bytes wait for them (<see cref="GrowingMovieStream"/>).
+    /// </summary>
+    bool OpenDemuxer(File f)
+    {
+        if (f.Streaming is not { } movie || f.Demux != null)
+        {
+            return f.Demux != null;
+        }
+
+        IMp4Demuxer? demux = Mp4Demuxers.Open(new GrowingMovieStream(movie), movie.TempPath, movie.WaitComplete);
+        if (demux == null)
+        {
+            Log.Warn($"sceMp4: the movie read through the game's callbacks is not one ({movie.Progress()})");
+            return false;
+        }
+
+        f.Demux = demux;
+        for (int i = 0; i < demux.Streams.Count; i++)
+        {
+            f.Enabled.Add(i);
+        }
+
+        return true;
+    }
 
     [Hle]
     int sceMp4OpenFile(string path, uint fileCallbacks, uint memConfig, uint a3, uint a4, uint a5, uint type)
     {
         Log.Debug($"sceMp4OpenFile({path}, cb 0x{fileCallbacks:X8}, mem 0x{memConfig:X8}, {a3:X}, {a4:X}, {a5:X}, {type})");
         string? host = Emu.Vfs.Resolve(path);
-        string temp = "";
+        File f;
         if ((host == null || !System.IO.File.Exists(host)) && fileCallbacks != 0)
         {
-            host = ReadThroughCallbacks(fileCallbacks, path);
-            temp = host ?? "";
-        }
-        var demux = host != null ? Mp4Demuxers.Open(host) : null;
-        if (demux == null)
-        {
-            Log.Warn($"sceMp4OpenFile: cannot open {path}");
-            if (temp.Length > 0)
+            // the game's callbacks: only `open` runs here; the streaming thread reads the movie (Mp4.Streaming.cs)
+            if (StartStreaming(fileCallbacks, path) is not { } movie)
             {
-                // the copy spooled through the callbacks is not a movie: it would stay in the temp folder
-                try
-                {
-                    System.IO.File.Delete(temp);
-                }
-                catch (IOException)
-                {
-                }
+                Log.Warn($"sceMp4OpenFile: cannot open {path} through the game's callbacks");
+                return 0;
             }
 
-            return 0;
+            f = new File { Streaming = movie, TempPath = movie.TempPath, HostPath = movie.TempPath };
         }
-        var f = new File { Demux = demux, TempPath = temp, HostPath = host };
-        for (int i = 0; i < demux.Streams.Count; i++) f.Enabled.Add(i);
-        lock (_files) { _files[_nextHandle] = f; return _nextHandle++; }
+        else
+        {
+            IMp4Demuxer? demux = host != null ? Mp4Demuxers.Open(host) : null;
+            if (demux == null)
+            {
+                Log.Warn($"sceMp4OpenFile: cannot open {path}");
+                return 0;
+            }
+
+            f = new File { Demux = demux, HostPath = host };
+            for (int i = 0; i < demux.Streams.Count; i++)
+            {
+                f.Enabled.Add(i);
+            }
+        }
+
+        lock (_files)
+        {
+            _files[_nextHandle] = f;
+            return _nextHandle++;
+        }
     }
 
     /// <summary>
@@ -87,72 +143,26 @@ public sealed partial class Mp4 : HleModule
     /// </summary>
     internal const uint CallbackReadBlock = 0x10000;
 
-    /// <summary>Copies the movie through the game's file callbacks {arg, open, close, readOffset, size} into a temp
-    /// file, in the library's sequential reads of <see cref="CallbackReadBlock"/> bytes.</summary>
-    internal string? ReadThroughCallbacks(uint cb, string path)
-    {
-        if (GuestThread.Current is not { } thread)
-        {
-            return null;
-        }
-
-        uint arg = GuestMemory.R32(cb);
-        uint open = GuestMemory.R32(cb + 4);
-        uint close = GuestMemory.R32(cb + 8);
-        uint read = GuestMemory.R32(cb + 12);
-        uint size = GuestMemory.R32(cb + 16);
-        if (open == 0 || read == 0 || size == 0)
-        {
-            return null;
-        }
-
-        uint pathBuf = Emu.Memory.Alloc((uint)path.Length + 1, "mp4 path");
-        GuestMemory.WriteCString(pathBuf, path);
-        try
-        {
-            if ((int)thread.CallGuest(open, arg, pathBuf) < 0)
-            {
-                return null;
-            }
-
-            uint total = thread.CallGuest(size, arg);
-            uint buffer = Emu.Memory.Alloc(CallbackReadBlock, "mp4 read");
-            string tempPath = TempMovies.NewPath("mp4", Guid.NewGuid().ToString("N"));
-            using (FileStream output = System.IO.File.Create(tempPath))
-            {
-                for (uint offset = 0; offset < total; offset += CallbackReadBlock)
-                {
-                    uint count = Math.Min(CallbackReadBlock, total - offset);
-                    // readOffset(arg, buffer, uint64 offset, size)
-                    if ((int)thread.CallGuest(read, arg, buffer, offset, 0, count) < 0)
-                    {
-                        break;
-                    }
-
-                    output.Write(GuestMemory.Span(buffer, (int)count));
-                }
-            }
-
-            Emu.Memory.Free(buffer);
-            if (close != 0)
-            {
-                thread.CallGuest(close, arg);
-            }
-
-            return tempPath;
-        }
-        finally
-        {
-            Emu.Memory.Free(pathBuf);
-        }
-    }
-
     [Hle]
     int sceMp4CloseFile(int h)
     {
         File? f;
-        lock (_files) if (!_files.Remove(h, out f)) return ERR_INVALID_HANDLE;
-        f.Demux.Dispose();
+        lock (_files)
+        {
+            if (!_files.Remove(h, out f))
+            {
+                return ERR_INVALID_HANDLE;
+            }
+        }
+
+        if (f.Streaming is { } movie)
+        {
+            // the streaming thread stops after the block it is reading, then the spool can go
+            movie.Cancel();
+            movie.WaitExited();
+        }
+
+        f.Demux?.Dispose();
         if (f.Buffer != 0) Emu.Memory.Free(f.Buffer);
         if (f.TempPath.Length > 0) try { System.IO.File.Delete(f.TempPath); } catch (IOException) { }
         return 0;

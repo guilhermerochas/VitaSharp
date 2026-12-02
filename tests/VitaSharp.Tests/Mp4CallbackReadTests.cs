@@ -276,32 +276,123 @@ public sealed class Mp4CallbackReadTests(GuestMemoryFixture fixture)
         }
     }
 
-    /// <summary>F8: a thread inside a game callback names the HLE function that called it and the address called (the
-    /// capture of the report only said "inside a guest callback"), in the thread list and in the save state's reason.</summary>
+    /// <summary>F8: the streaming thread inside the game's readOffset names the call it is in and the movie's progress
+    /// (bytes read of the size), and the thread that opened the movie is no longer inside a callback.</summary>
     [Fact]
-    public void AThreadInsideACallbackNamesTheHleCallAndTheCallback()
+    public void TheStreamingThreadNamesTheCallbackAndTheBytesRead()
     {
         using var harness = new Harness(fixture);
-        var reader = new RingReader(0x9000);
+        var reader = new RingReader(0x29000);
         string? described = null;
-        string? reason = null;
         uint callbacks = harness.Callbacks(reader, thread =>
         {
-            if (described == null)
+            if (described == null && reader.Reads.Count == 1)
             {
                 described = thread.Describe();
-                reason = thread.SafePointProblem(out _);
             }
         });
         uint readAddress = GuestMemory.R32(callbacks + 12);
         uint openFile = harness.HleStub(0x05474AF0, "SceMp4");
+        uint closeFile = harness.HleStub(CloseFileNid, "SceMp4");
         uint path = harness.Emu.Memory.Alloc(32, "mp4 path");
         GuestMemory.WriteCString(path, "app0:movie/none.mp4");
-        harness.Run(thread => thread.CallGuest(openFile, path, callbacks, 0, 0, 0, 0, 0));
+        Mp4 mp4 = harness.Emu.Hle.Modules.OfType<Mp4>().Single();
+        harness.Run(thread =>
+        {
+            int handle = (int)thread.CallGuest(openFile, path, callbacks, 0, 0, 0, 0, 0);
+            Assert.True(handle > 0);
+            Assert.True(mp4.StreamingOf(handle)!.WaitComplete());
+            thread.CallGuest(closeFile, (uint)handle);
+        });
         Assert.NotNull(described);
-        Assert.Contains($"sceMp4OpenFile (lr 0x", described);
+        Assert.StartsWith($"'{Mp4.StreamingThreadName}'", described);
+        Assert.Contains($"host code (lr 0x", described);
         Assert.Contains($"-> 0x{readAddress:X8}", described);
-        Assert.Contains("guest-calls=[host code", described);
-        Assert.Contains("sceMp4OpenFile", reason);
+        Assert.Contains("activity=[SceMp4 streaming app0:movie/none.mp4: 0x10000/0x29000 bytes]", described);
+    }
+
+    /// <summary>sceMp4CloseFile.</summary>
+    private const uint CloseFileNid = 0x920623C8;
+
+    /// <summary>
+    /// Metal Gear Solid 2's pattern: its readOffset retries the game's allocator until the thread that called
+    /// sceMp4OpenFile runs again and frees memory. libscemp4 calls only `open` on the caller's thread and reads on its
+    /// "avPlayer FileStreaming" thread, so OpenFile returns, the caller frees, and the reads go on. Reading on the
+    /// caller's thread, inside OpenFile, never ended (the model reports it instead of looping).
+    /// </summary>
+    [Fact]
+    public void OpenFileReturnsBeforeTheReadsAndTheReadsWaitForTheCaller()
+    {
+        using var harness = new Harness(fixture);
+        const uint Total = 0x2345F;
+        var reader = new RingReader(Total);
+        Mp4 mp4 = harness.Emu.Hle.Modules.OfType<Mp4>().Single();
+        GuestThread? caller = null;
+        bool callerFreed = false;
+        string? openThread = null;
+        var readThreads = new HashSet<string>();
+        var violations = new List<string>();
+        uint open = harness.Host("mp4cbtest:open", c =>
+        {
+            openThread = c.Thread.Name;
+            reader.Open();
+            c.Return(0);
+        });
+        uint read = harness.Host("mp4cbtest:read", c =>
+        {
+            lock (readThreads)
+            {
+                readThreads.Add(c.Thread.Name);
+            }
+
+            // the game's allocator: memory comes only once the caller of OpenFile has run again
+            while (!Volatile.Read(ref callerFreed))
+            {
+                if (ReferenceEquals(c.Thread, caller))
+                {
+                    violations.Add("readOffset ran on the caller's thread inside sceMp4OpenFile: its allocator never gets memory");
+                    c.Return(-1);
+                    return;
+                }
+
+                VitaSharp.Core.Kernel.Wait.Sleep(100);
+            }
+
+            c.Return(reader.Read(c.Gpr(1), (long)HleContext.ArgU64(c, 2), c.Gpr(4)));
+        });
+        uint size = harness.Host("mp4cbtest:size", c => c.Return(reader.Total));
+        uint callbacks = harness.Emu.Memory.Alloc(20, "mp4 callbacks");
+        GuestMemory.W32(callbacks + 4, open);
+        GuestMemory.W32(callbacks + 12, read);
+        GuestMemory.W32(callbacks + 16, size);
+        uint openFile = harness.HleStub(0x05474AF0, "SceMp4");
+        uint closeFile = harness.HleStub(CloseFileNid, "SceMp4");
+        uint path = harness.Emu.Memory.Alloc(32, "mp4 path");
+        GuestMemory.WriteCString(path, "app0:movie/test.mp4");
+        harness.Run(thread =>
+        {
+            caller = thread;
+            int handle = (int)thread.CallGuest(openFile, path, callbacks, 0, 0, 0, 0, 0);
+            Assert.True(handle > 0, $"sceMp4OpenFile = 0x{handle:X8}");
+            Volatile.Write(ref callerFreed, true);
+            Mp4.MovieStream movie = mp4.StreamingOf(handle)!;
+            Assert.True(movie.WaitComplete(), movie.Progress());
+            byte[] spooled = File.ReadAllBytes(movie.TempPath);
+            Assert.Equal((int)Total, spooled.Length);
+            for (int i = 0; i < spooled.Length; i++)
+            {
+                if (spooled[i] != Pattern(i))
+                {
+                    Assert.Fail($"byte 0x{i:X} of the spooled movie is 0x{spooled[i]:X2}, expected 0x{Pattern(i):X2}");
+                }
+            }
+
+            thread.CallGuest(closeFile, (uint)handle);
+            Assert.False(File.Exists(movie.TempPath));
+        });
+        Assert.Empty(violations);
+        Assert.Empty(reader.Violations);
+        Assert.Equal("mp4cb-test", openThread);
+        Assert.Equal([Mp4.StreamingThreadName], readThreads);
     }
 }

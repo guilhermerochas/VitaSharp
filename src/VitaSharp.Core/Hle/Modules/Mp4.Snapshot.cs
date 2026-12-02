@@ -71,7 +71,7 @@ public sealed partial class Mp4
     {
         lock (_files)
         {
-            foreach (var f in _files.Values) f.Demux.Dispose();
+            foreach (var f in _files.Values) f.Demux?.Dispose();
             _files.Clear();
             int n = r.ReadInt32();
             for (int i = 0; i < n; i++)
