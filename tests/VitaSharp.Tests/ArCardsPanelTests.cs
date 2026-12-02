@@ -155,9 +155,9 @@ public sealed class ArCardsPanelTests
         Assert.Equal(2, toggles);
 
         var keyboard = new CompiledProfile(DefaultMappings.Keyboard());
-        Assert.True(ArCardsInput.Held(keyboard, new HashSet<string> { "F9" }).Panel);
-        string f9 = InputBinding.OfKey("F9").ToString();
-        Assert.Equal(new[] { VitaControl.ArPanel }, VitaControls.All.Where(c => keyboard.Profile.Get(c).Any(b => b.ToString() == f9)).ToArray());
+        Assert.True(ArCardsInput.Held(keyboard, new HashSet<string> { "Tab" }).Panel);
+        string panelKey = InputBinding.OfKey("Tab").ToString();
+        Assert.Equal(new[] { VitaControl.ArPanel }, VitaControls.All.Where(c => keyboard.Profile.Get(c).Any(b => b.ToString() == panelKey)).ToArray());
     }
 
     // ------------------------------------------------------------------ the controller and Shift in the cards mode
@@ -210,11 +210,11 @@ public sealed class ArCardsPanelTests
     public void ThePanelDrawsTheBoxesAsTheyAreMarked()
     {
         var environment = new ArEnvironment();
-        (byte[] Bgra, int Width, int Height)? on = ArPanelOverlay.Render(environment, 1f, "F9");
+        (byte[] Bgra, int Width, int Height)? on = ArPanelOverlay.Render(environment, 1f, "Tab");
         Assert.NotNull(on);
         Assert.Equal(((int)ArPanel.Width, (int)ArPanel.Height), (on.Value.Width, on.Value.Height));
         environment.SetOnTable(3, false);
-        (byte[] Bgra, int Width, int Height)? off = ArPanelOverlay.Render(environment, 1f, "F9");
+        (byte[] Bgra, int Width, int Height)? off = ArPanelOverlay.Render(environment, 1f, "Tab");
 
         ArPanelRect box = ArPanel.CheckBox(3);
         int o = ((int)(box.Y + 15) * on.Value.Width + (int)(box.X + 12)) * 4;
@@ -226,6 +226,6 @@ public sealed class ArCardsPanelTests
         int w = ((int)wood.Y * on.Value.Width + (int)wood.X) * 4;
         Assert.True(on.Value.Bgra[w + 2] > on.Value.Bgra[w], "wood in the view from above");
         // 2x scale for a tall window
-        Assert.Equal((int)(ArPanel.Width * 2), ArPanelOverlay.Render(environment, 2f, "F9")!.Value.Width);
+        Assert.Equal((int)(ArPanel.Width * 2), ArPanelOverlay.Render(environment, 2f, "Tab")!.Value.Width);
     }
 }

@@ -4,7 +4,7 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Desktop.Host;
 
 /// <summary>
-/// The "Ambiente AR virtual" panel of the game window: the panel key (F9 by default) opens and closes it on the right of
+/// The "Ambiente AR virtual" panel of the game window: the panel key (Tab by default) opens and closes it on the right of
 /// the window, over the running game, also with "Ativar cartas VR" off (its first row is the switch that turns the option
 /// on and off for this game while it runs); while it is open it is redrawn (at most 15 times a second) whenever the table or
 /// the Vita moved, and the left button inside it acts on the panel (<see cref="ArPanel"/>), never on the game.
@@ -29,7 +29,7 @@ public sealed class ArPanelHost : IDisposable
 
     /// <param name="show">sets (or clears, null) the side overlay: BGRA bytes, width, height</param>
     /// <param name="framebuffer">the window's framebuffer size (the overlay's coordinate space)</param>
-    /// <param name="keyLabel">the panel key's name for the hint ("F9")</param>
+    /// <param name="keyLabel">the panel key's name for the hint ("Tab")</param>
     public ArPanelHost(ArCardsSwitch cardsSwitch, Action<byte[]?, int, int> show, Func<(int Width, int Height)> framebuffer, Func<string> keyLabel)
     {
         _switch = cardsSwitch;

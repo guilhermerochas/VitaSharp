@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=d905b5dc039b9baf492c830911311db1711271b784c0159061fccfb291fd9938 -->
+<!-- pair: ar-cards.md sha256=2b8c976aa7ab52fc0c0edb9e9e3292a9dc61f5d561ba63f76f7041282c35de1e -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -18,7 +18,7 @@ exatamente como antes. Ligue só nos jogos que usam cartas AR.
 | Onde | Desktop | Android |
 | --- | --- | --- |
 | Todos os jogos | **Configurações > Emulação > Ativar cartas VR** (junto da câmera traseira) | **Ajustes > Emulação > Ativar cartas VR** (chega na próxima atualização do app; a configuração já é a mesma e vem desligada) |
-| Um jogo | página do jogo > **Ativar cartas VR** (padrão / ligado / desligado); ou, jogando, `F9` > **Ativar cartas VR neste jogo** (vale na hora e fica salvo como escolha do jogo) | configurações do jogo (chega na próxima atualização do app) |
+| Um jogo | página do jogo > **Ativar cartas VR** (padrão / ligado / desligado); ou, jogando, `Tab` > **Ativar cartas VR neste jogo** (vale na hora e fica salvo como escolha do jogo) | configurações do jogo (chega na próxima atualização do app) |
 | Linha de comando | `--ar-cards=on` | - |
 
 No Android, com a opção ligada, um botão na tela liga o modo VR durante o jogo (chega com a atualização do app).
@@ -73,7 +73,7 @@ nem o `L2` / `R2` (que o mapeamento padrão do controle faz de L/R); outro `R3` 
 
 ## O painel Ambiente AR virtual
 
-O `F9` (remapeável: **Configurações > Controles > Cartas VR (novo)**) abre e fecha um painel à direita da janela do
+O `Tab` (remapeável: **Configurações > Controles > Cartas VR (novo)**) abre e fecha um painel à direita da janela do
 jogo, com a opção ligada ou desligada; o jogo continua rodando atrás e aparece através do painel (85% opaco), e os
 cliques no painel nunca chegam ao jogo.
 

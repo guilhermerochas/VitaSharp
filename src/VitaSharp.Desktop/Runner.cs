@@ -610,7 +610,7 @@ public static class Runner
                 return pcm;
             })
             : null;
-        // "Ativar cartas VR": the "Ambiente AR virtual" panel over the game (F9 opens / closes it, also with the option
+        // "Ativar cartas VR": the "Ambiente AR virtual" panel over the game (Tab opens / closes it, also with the option
         // off: its first row turns the option on and off for this game, saved as the game's own choice)
         using var arPanel = window.ArSwitch is { } arSwitch
             ? new ArPanelHost(arSwitch, (bgra, w, h) => renderer?.SetSideOverlay(bgra, w, h), () => window.FramebufferSize, () => window.ArPanelKeyLabel)

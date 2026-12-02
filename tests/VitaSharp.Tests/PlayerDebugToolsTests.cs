@@ -77,6 +77,23 @@ public sealed class PlayerDebugToolsTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Contains("BugMarked", events);
     }
 
+    /// <summary>The retired debugging keys (F9 debug mode, F10 diagnostic capture) and F8 are not handed out again as
+    /// default keys of a feature: a player who still has them in mind (older docs, habit) would open something else,
+    /// and the user docs could not list the key without naming a removed tool. Remapping them is the player's choice.</summary>
+    [Fact]
+    public void NoDefaultKeyboardBindingReusesADebuggingKey()
+    {
+        VitaSharp.Core.Input.ControllerProfile keyboard = VitaSharp.Core.Input.DefaultMappings.Keyboard();
+        string[] reserved = ["F8", "F9", "F10"];
+        foreach (string key in reserved)
+        {
+            string binding = VitaSharp.Core.Input.InputBinding.OfKey(key).ToString();
+            VitaSharp.Core.Input.VitaControl[] users = VitaSharp.Core.Input.VitaControls.All
+                .Where(c => keyboard.Get(c).Any(b => b.ToString() == binding)).ToArray();
+            Assert.True(users.Length == 0, $"{key} is a default key of {string.Join(", ", users)}");
+        }
+    }
+
     /// <summary>No debug mode switch in the launcher's settings or the Android app's (an old settings file that has
     /// one still loads), and the launcher never starts a game with --debug-mode.</summary>
     [Fact]

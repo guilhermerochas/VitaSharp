@@ -2071,7 +2071,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     novos remapeáveis em Controles, grupo "Cartas VR (novo)" (`VitaControl.ArZoomIn/ArZoomOut/ArGrabCard/ArPadMove`).
     Testes: `ArCardsControlsTests`.
   - [x] Fatia 3 (01/12/2026, feat/arcards): painel "Ambiente AR virtual" sobre o jogo (overlay à direita da janela,
-    F9 abre/fecha, remapeável; o jogo segue rodando e o mouse no painel não chega ao jogo): vista de cima da mesa com
+    Tab abre/fecha, remapeável; o jogo segue rodando e o mouse no painel não chega ao jogo): vista de cima da mesa com
     os cartões e o Vita, caixas 01-06 (na mesa/fora), Todos/Nenhum/Só o selecionado, arrastar cartões, girar 15°,
     olhar o selecionado, distância, fundo escuro/sala. Modelo e toque no Core (`ArPanel`, `ArEnvironment.Table.cs`,
     reaproveitável no Android), desenho no Desktop (`ArPanelOverlay`, `ArPanelHost`, `VulkanRenderer.SetSideOverlay`).
@@ -2079,7 +2079,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     mapeado. Testes: `ArCardsPanelTests`.
   - [x] Fatia 4a (01/12/2026, feat/arcards): fundo "Minha webcam atrás": a webcam da câmera traseira do host atrás da
     mesa e dos cartões (a mesma stream que o jogo já abriu; aberta uma vez), cinza com aviso no painel e no log sem
-    webcam; escolhível no painel do F9 e em Configurações > Emulação > "Fundo das cartas VR" (`--ar-cards-background=`,
+    webcam; escolhível no painel do Tab e em Configurações > Emulação > "Fundo das cartas VR" (`--ar-cards-background=`,
     mesma chave no Android). Testes: `ArCardsWebcamTests`.
   - [x] Fatia 4b (01/12/2026, feat/arcards): o PDF das cartas na pasta `ar-cards` (o primeiro *.pdf): as imagens JPEG
     embutidas (`/DCTDecode`), na ordem do arquivo, viram as cartas 1-6, lidas pelo `JpegDecoder` do Core (sem
@@ -2090,7 +2090,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     mistura de cores recortado no painel, com o pipeline do overlay do shell); painel fechado = nenhum passo e a textura
     liberada. Teste: `SideOverlayBlendTests` (Vulkan por software).
   - [x] Fatia 5, parte Desktop (01/12/2026, feat/arcards): ligar/desligar no jogo, na hora, pela primeira linha do
-    painel do F9 ("Ativar cartas VR neste jogo"; o F9 abre o painel também com a opção desligada). `ArCardsSwitch`
+    painel do Tab ("Ativar cartas VR neste jogo"; o Tab abre o painel também com a opção desligada). `ArCardsSwitch`
     (Core) embrulha câmera e sensores do host: a stream da câmera traseira que o jogo já abriu troca de fonte
     (`CameraFrameBuffer.Redirect`, números de quadro novos a cada troca) e volta byte a byte; desligada e sem ninguém
     mexer, o jogo lê exatamente o mesmo e o ambiente nem é criado. A escolha fica salva por jogo no launcher.json
