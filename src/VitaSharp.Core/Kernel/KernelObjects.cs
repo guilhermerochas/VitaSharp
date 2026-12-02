@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using VitaSharp.Core.SaveState;
 
 namespace VitaSharp.Core.Kernel;
 
@@ -318,7 +319,7 @@ public static class SceError
 }
 
 /// <summary>UID table shared by every kernel object kind (and by every process: <see cref="VitaSystem.Objects"/>).</summary>
-public sealed partial class ObjectTable
+public sealed partial class ObjectTable : ISnapshotObjects
 {
     private readonly ConcurrentDictionary<int, KernelObject> _objects = new();
     private int _next = 0x4001_0001;
@@ -343,6 +344,9 @@ public sealed partial class ObjectTable
     }
 
     public T? Get<T>(int uid) where T : KernelObject => _objects.TryGetValue(uid, out KernelObject? kernelObject) ? kernelObject as T : null;
+
+    T? ISnapshotObjects.Get<T>(int uid) where T : class => _objects.TryGetValue(uid, out KernelObject? kernelObject) ? kernelObject as T : null;
+
     public bool Remove(int uid) => _objects.TryRemove(uid, out _);
 
     /// <summary>Deletes a message pipe: its waiters wake with WAIT_DELETE. When handles opened by name are still open

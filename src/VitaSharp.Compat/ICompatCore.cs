@@ -4,7 +4,7 @@ using VitaSharp.Core.SaveState;
 namespace VitaSharp.Core.Compat;
 
 /// <summary>
-/// The compat core as SceCompat's side drives it (<see cref="CompatCoreRunner"/>): reset to the boot address, run in
+/// The compat core as SceCompat's side drives it (VitaSharp.Core's <c>CompatCoreRunner</c>): reset to the boot address, run in
 /// slices, the interrupt controller line held high or low, halted until an interrupt. <see cref="AllegrexCompatCore"/>
 /// is the Allegrex interpreter; tests give their own.
 /// </summary>

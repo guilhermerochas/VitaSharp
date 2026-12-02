@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=b10cd53e7dae7469f7c8f51a69a9b10464d3d57097479f92bbd4c1ca855f6c49 -->
+<!-- pair: development.md sha256=a0e4d4b2492ececd2b39cd660933baddf5c3ccd6e4764d9707fb44267f9a08cf -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -52,6 +52,14 @@ build src/VitaSharp.Gxm.Shader`), `VitaSharp.Renderer.Vulkan`, `VitaSharp.Deskto
 `VitaSharp.Android` e `VitaSharp.Core.Generators` (geradores de código). O projeto do tradutor não pode referenciar o
 core: o que os dois usam (`GxmFormats`, `GxmColorSurface`, as structs de vértice e de blend) fica no tradutor, e o que
 mexe com a memória do guest ou com arquivos (`GxmBlendInfoReader`, `GxpScanner`, `ShaderRecipeStore`) fica no core.
+`VitaSharp.Compat` é o núcleo de compatibilidade que o SceCompat comanda (o Allegrex, os dispositivos do lado do núcleo,
+o GE; namespaces `VitaSharp.Core.Compat.*`): o core referencia ele, ele não pode referenciar o core, então uma mudança
+dentro dele recompila só ele (o assembly de referência do core não muda). O que mexe com o lado do Vita fica no core em
+`src/VitaSharp.Core/Compat` (o barramento sobre a memória do guest `PspBus`, o DMA do LCD para o framebuffer do Vita, a
+thread do núcleo `CompatCoreRunner`, a fonte do kernel `PspKernelSource`, o `CompatBindings`, que entrega ao núcleo o
+log e registra os layouts de save state dele); as variáveis de ambiente dele tiram o valor de `CompatEnvVars`.
+`VitaSharp.Common` guarda o que os dois usam: as primitivas de save state (`SnapshotWriter`/`SnapshotReader`,
+`[GenerateSnapshot]`, `SnapshotLayouts` e as tabelas de layout do formato 1) e o `HexText`.
 
 A linha de comando tem também `install`, `install-firmware`, `boot-shell`, `test <cenário>` (cenários automáticos), `replay-gpu`, `rerun`, `verify`, `imports`, `update` e outras:
 `VitaSharp.Desktop --help`. Pacotes prontos (zip, instalador, tar.gz, AppImage, .app, .dmg; ReadyToRun ou Native AOT):

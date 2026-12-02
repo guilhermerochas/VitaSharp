@@ -14,6 +14,9 @@
   <ItemGroup>
     <!-- the shader translator (GXP/USSE to GLSL), its own project with no emulator state -->
     <ProjectReference Include="..\VitaSharp.Gxm.Shader\VitaSharp.Gxm.Shader.csproj" />
+    <!-- the compat core (Allegrex, core-side devices, GE) and the base both use (save state primitives, log) -->
+    <ProjectReference Include="..\VitaSharp.Compat\VitaSharp.Compat.csproj" />
+    <ProjectReference Include="..\VitaSharp.Common\VitaSharp.Common.csproj" />
     <!-- compile-time HLE binder (source generator, analyzer only) -->
     <ProjectReference Include="..\VitaSharp.Core.Generators\VitaSharp.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" UndefineProperties="RuntimeIdentifier;PublishAot;PublishTrimmed;SelfContained" />
   </ItemGroup>
@@ -21,8 +24,6 @@
   <ItemGroup>
     <!-- the NID database: a table made at compile time (NidTableGenerator), not a resource parsed at every start -->
     <AdditionalFiles Include="Hle\Data\nids.txt" />
-    <!-- layouts of the builds that saved format 1 states (SnapshotLayouts.Legacy) -->
-    <EmbeddedResource Include="SaveState\Legacy\*.txt" LogicalName="legacy-layouts/%(Filename).txt" />
     <InternalsVisibleTo Include="VitaSharp.Tests" />
     <InternalsVisibleTo Include="VitaSharp.Benchmarks" />
   </ItemGroup>

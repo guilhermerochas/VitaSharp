@@ -5,7 +5,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// Format 1 states (positional, before 13/11/2026) of the builds that saved the states on the test phone, loaded through
-/// the layout tables generated from each build's sources (src/VitaSharp.Core/SaveState/Legacy). Every field added since
+/// the layout tables generated from each build's sources (src/VitaSharp.Common/SaveState/Legacy). Every field added since
 /// declares the value the older build behaved as ([SnapshotMissing]), so each build's states are accepted, and a
 /// synthetic state of each build, written field by field from its table, loads into this build's types.
 /// </summary>
@@ -112,11 +112,10 @@ public sealed class SaveStateLegacyTests
     public void SyntheticStateOfTheBuildLoads(string schema, string build)
     {
         Dictionary<string, SnapshotLayout> layouts = SnapshotLayouts.Legacy(schema)!;
-        Assembly core = typeof(SnapshotLayouts).Assembly;
         int loaded = 0;
         foreach (SnapshotLayout old in layouts.Values)
         {
-            Type? type = core.GetType(ClrName(old.Key));
+            Type? type = FindType(ClrName(old.Key));
             if (type == null || type.IsAbstract || type.ContainsGenericParameters || old.HookSignature.Length > 0 || HasLoadHooks(type)
                 || type.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, Type.EmptyTypes) == null)
             {
@@ -151,15 +150,31 @@ public sealed class SaveStateLegacyTests
         return type.GetMethod("BeforeSnapshotLoad", Any) != null || type.GetMethod("AfterSnapshotLoad", Any) != null;
     }
 
+    /// <summary>The assemblies with [GenerateSnapshot] types: the core, the compat core and the save state base.</summary>
+    private static readonly Assembly[] s_stateAssemblies =
+        [typeof(Core.Emulator).Assembly, typeof(Core.Compat.Allegrex.AllegrexCore).Assembly, typeof(SnapshotLayouts).Assembly];
+
+    private static Type? FindType(string clrName)
+    {
+        foreach (Assembly assembly in s_stateAssemblies)
+        {
+            if (assembly.GetType(clrName) is { } type)
+            {
+                return type;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>"A.B.Outer.Inner" (a layout key) as the CLR's "A.B.Outer+Inner".</summary>
     private static string ClrName(string key)
     {
         string[] parts = key.Split('.');
-        Assembly core = typeof(SnapshotLayouts).Assembly;
         for (int split = parts.Length; split > 0; split--)
         {
             string outer = string.Join('.', parts[..split]);
-            if (core.GetType(outer) != null)
+            if (FindType(outer) != null)
             {
                 return split == parts.Length ? outer : outer + "+" + string.Join('+', parts[split..]);
             }

@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The base both the core and the compat core build on (docs/development.md): the save state primitives
+       (SnapshotWriter/Reader, ISnapshotState, the [GenerateSnapshot] attributes, SnapshotLayouts and the layouts of the
+       format 1 builds) and small helpers (HexText). No emulator state; namespaces stay VitaSharp.Core.* (save state
+       layout keys and every using are unchanged). -->
+  <PropertyGroup>
+    <TargetFramework>$(VitaSharpDotnet)</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>VitaSharp.Core</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- layouts of the builds that saved format 1 states (SnapshotLayouts.Legacy, read from this assembly) -->
+    <EmbeddedResource Include="SaveState\Legacy\*.txt" LogicalName="legacy-layouts/%(Filename).txt" />
+    <InternalsVisibleTo Include="VitaSharp.Core" />
+    <InternalsVisibleTo Include="VitaSharp.Compat" />
+    <InternalsVisibleTo Include="VitaSharp.Tests" />
+    <InternalsVisibleTo Include="VitaSharp.Benchmarks" />
+  </ItemGroup>
+
+</Project>

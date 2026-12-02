@@ -1,5 +1,3 @@
-using VitaSharp.Core.Util;
-
 namespace VitaSharp.Core.Compat.Ge;
 
 /// <summary>
@@ -705,7 +703,11 @@ public sealed partial class GeEngine
         bool swizzled = (Command(GeCommand.TextureMode) & 1) != 0;
         if (format > GeTextureDecoder.FormatDxt5)
         {
-            Log.WarnOnce("ge-texture-format", $"GE: texture format {format} does not exist");
+            if (CompatLog.FirstTime("ge-texture-format"))
+            {
+                CompatLog.Warn($"GE: texture format {format} does not exist");
+            }
+
             return false;
         }
 

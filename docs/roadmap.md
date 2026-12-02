@@ -3221,7 +3221,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   devolve o que fn(evento, argumento) devolve, ou 0x80100963 com a flag baixa. Os três agora estão no `ShellUtil`,
   com a mesma tabela. Prova: `ShellSvcEventTests` (chama pelos NIDs, seja qual for o módulo) falha sem a correção
   (o disparo de evento inválido dava 0x80100962) e passa com ela; `PafShellUtilTests`/`HleBatch10*` sem mudança.
-- [ ] [P3][M] Projeto próprio para o núcleo de compatibilidade: `src/VitaSharp.Core/Compat` (Allegrex, dispositivos do lado do núcleo, GE; ~18,5 mil linhas) sai do VitaSharp.Core para `src/VitaSharp.Compat` (nomes Compat, nunca PSP), na solução, referenciado pelo Core; o kernel reimplementado do núcleo (item P0 acima) fica nele ou ao lado. Objetivo: mudança dentro do Compat recompila só ele (assembly de referência inalterado não reconstrói o Core) e fronteira clara. Mover sem mudar comportamento; suíte inteira verde; Android (NativeAOT) e os três sistemas compilando; README (estrutura do projeto) atualizado.
 - [ ] [P3][G] Refatoração, o que ficou para depois (11/11/2026, decisão do usuário: Hle, Desktop e Android outro dia). Em
   branches locais, não juntadas: estilo do Hle (`refactor/style-hle-3`, pronto, falta a suíte); nomes do Desktop
   (`refactor/naming-7`, WIP: falta build, format-check e IL incluindo `-p:Lockstep=true`); nomes do Android
@@ -3643,6 +3642,21 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
+
+- (02/12/2026, falta testar) [P3][M] Projeto próprio para o núcleo de compatibilidade: `src/VitaSharp.Core/Compat` (Allegrex, dispositivos do lado do núcleo, GE; ~18,5 mil linhas) sai do VitaSharp.Core para `src/VitaSharp.Compat` (nomes Compat, nunca PSP), na solução, referenciado pelo Core; o kernel reimplementado do núcleo (item P0 acima) fica nele ou ao lado. Objetivo: mudança dentro do Compat recompila só ele (assembly de referência inalterado não reconstrói o Core) e fronteira clara. Mover sem mudar comportamento; suíte inteira verde; Android (NativeAOT) e os três sistemas compilando; README (estrutura do projeto) atualizado.
+  Feito (refactor/compatproj, 02/12/2026): `src/VitaSharp.Compat` (Allegrex, Ge, Psp, mailbox, SRAM compartilhada:
+  55 arquivos por `git mv` + 3 novos, ~17,6 mil linhas) na solução e no `VitaSharp.Android.sln`, referenciado pelo Core; o Compat
+  não vê o Core. Fica no Core, em `src/VitaSharp.Core/Compat`, o lado do Vita da fronteira: `PspBus` (barramento sobre
+  a memória do guest, que usa os acessores estáticos inline de `GuestMemory`), `CompatLcdDma`, `CompatCoreRunner`
+  (thread do kernel), `PspKernelSource` (arquivos na disposição do firmware) e `CompatBindings` (entrega ao Compat o
+  log, `CompatLog`, e roda o registro dos layouts de save state dele quando o Core carrega). `src/VitaSharp.Common`
+  (novo, pequeno) guarda o que os dois usam: as primitivas de save state (o gerador de snapshot exige
+  `SnapshotWriter`/`ISnapshotState` visíveis no Compat; objetos do kernel passam por `ISnapshotObjects` e pelas
+  extensões `SnapshotKernelObjects` do Core) e `HexText`. Namespaces iguais (`VitaSharp.Core.Compat.*`): as chaves
+  de layout dos save states não mudam. `VITASHARP_KIRK_KEYS` tira o valor de `CompatEnvVars` (como o `ShaderEnvVars`).
+  Tocar um arquivo do Compat: 57 s (recompilava o Core) → 21-36 s (só o Compat; a dll do Core não muda).
+  O que testar: abrir um jogo de PSP/PSone pelo shell como antes (mesmo ponto de parada de hoje) e um save state de
+  um título com o núcleo de compatibilidade ligado, se houver.
 
 - (02/12/2026, falta testar) [P1] PSM: GravityNinja (NPNA99998) aborta ao carregar a fase escolhida em "PICK A WORLD": o Mono do runtime
   (PCSI00011) falha em `mini-exceptions.c:458, condition 'generic_info' not met` durante o desenrolar de uma exceção

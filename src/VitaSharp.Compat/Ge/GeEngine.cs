@@ -1,5 +1,3 @@
-using VitaSharp.Core.Util;
-
 namespace VitaSharp.Core.Compat.Ge;
 
 /// <summary>
