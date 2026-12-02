@@ -128,6 +128,8 @@ public sealed unsafe class FramesWithoutProgress
             _sinceMs = hotRate?.HotSinceMs ?? nowMs;
             _reports = 0;
             busiest.LoopReadSample = null;
+            busiest.LoopOwnReadPercent = -1;
+            busiest.LoopReadOutside = null;
             _sampled = false;
         }
 
@@ -135,7 +137,14 @@ public sealed unsafe class FramesWithoutProgress
         {
             // what the loop polls: the words it reads most, for the STALL line and the F8 hang cause
             GuestThread sampled = busiest;
-            _sampled = Cpu.LoopReads.Start(sampled.Core.State, words => sampled.LoopReadSample = words);
+            // a hot loop waits a frame at a time: its sample runs for SampleMs (many frames), not a fixed block count
+            int blocks = hot ? int.MaxValue : Cpu.LoopReads.SampleBlocks;
+            _sampled = Cpu.LoopReads.Start(sampled.Core.State, sample =>
+            {
+                sampled.LoopOwnReadPercent = sample.OwnPercent;
+                sampled.LoopReadOutside = sample.Outside;
+                sampled.LoopReadSample = sample.Words;
+            }, blocks, sampled.StackAddr, sampled.StackSize);
             _sampleStartMs = nowMs;
         }
         else if (busiest.LoopReadSample == null && nowMs - _sampleStartMs >= SampleMs)

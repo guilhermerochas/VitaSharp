@@ -178,6 +178,15 @@ public sealed partial class GuestThread
     /// a sample of this loop ended (set by <see cref="FramesWithoutProgress"/>).</summary>
     public volatile Cpu.LoopReads.Word[]? LoopReadSample;
 
+    /// <summary>Of the reads in <see cref="LoopReadSample"/>'s sample, the percent that fell in this thread's own stack
+    /// (-1 before a sample ended or when it read nothing).</summary>
+    public volatile int LoopOwnReadPercent = -1;
+
+    /// <summary>The words outside its own stack the loop read most in that sample
+    /// (<see cref="Cpu.LoopReads.Sample.Outside"/>): what another thread should write, when most of the loop is a timed
+    /// wait on the stack.</summary>
+    public volatile Cpu.LoopReads.Word[]? LoopReadOutside;
+
     /// <summary>At an HLE call's entry: the function, its first argument and the caller's lr, kept for the last call
     /// and for the last call of another function (a busy loop's two calls, e.g. lock and unlock). Field writes only.</summary>
     internal void NoteHleCallForLoop(HleFunction function, uint arg0, uint lr)

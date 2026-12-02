@@ -258,4 +258,128 @@ public sealed class FramesWithoutProgressTests(GuestMemoryFixture fixture) : IDi
             }
         });
     }
+
+    /// <summary>
+    /// A hot loop that is mostly a frame pacing spin on its own stack (Metal Gear Solid 3 stuck at the logo: main calls
+    /// sceKernelGetProcessTime and sceCtrlPeekBufferPositive about 19,000 times a frame and its 8 most read words all
+    /// sit in its stack) still names what the code around the spin polls once a frame: the STALL line gives the share of
+    /// its reads in its own stack and the most read words outside it, with the memory around them (an FIOS operation's
+    /// done word and the operation before it). A loop that reads only its stack says so and has no outside list. The
+    /// sample's reads are fed directly (<see cref="VitaSharp.Core.Cpu.LoopReads"/>'s load hook); frames and host time
+    /// are simulated.
+    /// </summary>
+    [Fact]
+    public void AHotLoopOnItsStackNamesTheWordsItReadsOutsideIt()
+    {
+        var timeCall = new HleFunction { Nid = 0, Name = "sceTestGetTime", Library = "test", CostClass = HleCost.UserLibrary };
+        var waitCall = new HleFunction { Nid = 2, Name = "sceTestWait", Library = "test", CostClass = HleCost.SchedulerWait };
+        _h.OnGuest(main =>
+        {
+            using var step = new SemaphoreSlim(0);
+            using var done = new SemaphoreSlim(0);
+            bool stop = false;
+
+            GuestRun spinner = _h.Start(self =>
+            {
+                while (true)
+                {
+                    step.Wait();
+                    if (Volatile.Read(ref stop))
+                    {
+                        return;
+                    }
+
+                    // one frame: 6,000 calls split by 3 waits
+                    for (int wait = 0; wait < 3; wait++)
+                    {
+                        for (int i = 0; i < 2000; i++)
+                        {
+                            self.SplitAtHleEntry();
+                            self.NoteHleCallForLoop(timeCall, 0, 0x81000010u);
+                            self.SplitAtHleReturn(timeCall);
+                        }
+
+                        self.SplitAtHleEntry();
+                        self.NoteHleCallForLoop(waitCall, 0, 0x81000030u);
+                        self.SplitAtHleReturn(waitCall);
+                    }
+
+                    done.Release();
+                }
+            }, "fwp-self");
+
+            long frame = 0;
+            long now = 0;
+
+            // 100 windows of one frame at 20 frames a second, each with 10 loads of the spin in its stack and
+            // outsideReads loads of a word outside it; the first line returned, if any
+            string? Run(FramesWithoutProgress watch, GuestThread[] threads, int outsideReads)
+            {
+                uint stackWord = spinner.Thread.StackAddr + spinner.Thread.StackSize - 0x40;
+                uint outsideWord = spinner.Thread.StackAddr + spinner.Thread.StackSize + 0x6C; // just past the stack
+                for (int window = 0; window < 100; window++)
+                {
+                    step.Release();
+                    done.Wait();
+                    for (int i = 0; i < 10; i++)
+                    {
+                        Load(spinner.Thread, stackWord);
+                    }
+
+                    for (int i = 0; i < outsideReads; i++)
+                    {
+                        Load(spinner.Thread, outsideWord);
+                    }
+
+                    frame++;
+                    now += 50;
+                    if (watch.Check(threads, frame, now) is { } line)
+                    {
+                        return line;
+                    }
+                }
+
+                return null;
+            }
+
+            try
+            {
+                GuestThread[] threads = [main, spinner.Thread];
+
+                uint polled = spinner.Thread.StackAddr + spinner.Thread.StackSize + 0x6C;
+
+                // the spin with one outside read a frame: its stack words lead, the outside word is still named
+                var watch = new FramesWithoutProgress();
+                Assert.Null(watch.Check(threads, frame, now));
+                string? line = Run(watch, threads, 1);
+                Assert.NotNull(line);
+                Assert.Contains("hot loop for 5 s", line, StringComparison.Ordinal);
+                Assert.Contains($"reads most: 0x{spinner.Thread.StackAddr + spinner.Thread.StackSize - 0x40:X8}=", line, StringComparison.Ordinal);
+                Assert.Contains("; 90% of its reads in its own stack; outside its stack: 0x", line, StringComparison.Ordinal);
+                Assert.Contains($"outside its stack: 0x{polled:X8}=", line, StringComparison.Ordinal);
+                Assert.Contains($"; around 0x{polled:X8}: 0x{polled - VitaSharp.Core.Cpu.LoopReads.AroundBefore:X8}:", line, StringComparison.Ordinal);
+
+                // a spin that reads only its stack: reported, with no outside list
+                VitaSharp.Core.Cpu.LoopReads.Stop();
+                watch = new FramesWithoutProgress();
+                Assert.Null(watch.Check(threads, frame, now));
+                line = Run(watch, threads, 0);
+                Assert.NotNull(line);
+                Assert.Contains("; 100% of its reads in its own stack", line, StringComparison.Ordinal);
+                Assert.DoesNotContain("outside its stack", line, StringComparison.Ordinal);
+            }
+            finally
+            {
+                VitaSharp.Core.Cpu.LoopReads.Stop();
+                Volatile.Write(ref stop, true);
+                step.Release();
+                _h.Join(spinner);
+            }
+        });
+    }
+
+    private static unsafe void Load(GuestThread thread, uint address)
+    {
+        VitaSharp.Core.Cpu.LoopReads.Hit(thread.Core.State, address);
+    }
 }

@@ -19,8 +19,17 @@ public static unsafe class LoopReads
     /// <summary>Addresses kept from a sample, most read first.</summary>
     public const int Top = 8;
 
+    /// <summary>Addresses outside the thread's own range kept from a sample (<see cref="Sample.Outside"/>): more than
+    /// <see cref="Top"/>, as the code around a timed wait reads each of its words only a few times a frame.</summary>
+    public const int OutsideTop = 16;
+
     /// <summary>One read address of a sample and how many times the loop read it.</summary>
     public readonly record struct Word(uint Address, int Count);
+
+    /// <summary>A sample's result: the most read words, the most read words outside the thread's own range (its
+    /// stack; empty when no range was given) and the percent of all reads inside that range (-1 when nothing was
+    /// read).</summary>
+    public readonly record struct Sample(Word[] Words, Word[] Outside, int OwnPercent);
 
     /// <summary>A sample runs: the interpreter's loads call <see cref="Hit"/>.</summary>
     internal static volatile bool s_active;
@@ -29,12 +38,26 @@ public static unsafe class LoopReads
     private static readonly Dictionary<uint, int> s_counts = [];
     private static nint s_target;
     private static int s_blocksLeft;
-    private static Action<Word[]>? s_done;
+    private static Action<Sample>? s_done;
+    private static uint s_ownStart;
+    private static uint s_ownSize;
+    private static long s_reads;
+    private static long s_ownReads;
 
     /// <summary>Starts a sample of the thread whose state is <paramref name="target"/>; <paramref name="done"/> gets the
     /// most read words when it ends (on the target's host thread, or in <see cref="Stop"/>). False when a sample or
     /// another block hook (lockstep) already runs.</summary>
     public static bool Start(CpuState* target, Action<Word[]> done, int blocks = SampleBlocks)
+    {
+        return Start(target, sample => done(sample.Words), blocks, 0, 0);
+    }
+
+    /// <summary>As <see cref="Start(CpuState*, Action{Word[]}, int)"/>, and also counts how many of the loop's reads
+    /// fall in the thread's own range [<paramref name="ownStart"/>, +<paramref name="ownSize"/>) (its stack):
+    /// <paramref name="done"/> gets that share and the most read words outside the range: a loop that spends its
+    /// time in a timed wait on its own stack (a frame pacing spin polling the clock and the pad) still shows the
+    /// words the code around the wait polls, read a few times a frame.</summary>
+    public static bool Start(CpuState* target, Action<Sample> done, int blocks, uint ownStart, uint ownSize)
     {
         lock (s_gate)
         {
@@ -47,6 +70,10 @@ public static unsafe class LoopReads
             s_target = (nint)target;
             s_blocksLeft = blocks;
             s_done = done;
+            s_ownStart = ownStart;
+            s_ownSize = ownSize;
+            s_reads = 0;
+            s_ownReads = 0;
             s_active = true;
             CpuCore.BlockHook = Hook;
             return true;
@@ -89,14 +116,21 @@ public static unsafe class LoopReads
             if (s_active)
             {
                 s_counts[address] = s_counts.GetValueOrDefault(address) + 1;
+                s_reads++;
+                if (address - s_ownStart < s_ownSize)
+                {
+                    s_ownReads++;
+                }
             }
         }
     }
 
     private static void Finish()
     {
-        Action<Word[]>? done;
+        Action<Sample>? done;
         Word[] words;
+        Word[] outside;
+        int ownPercent;
         lock (s_gate)
         {
             if (!s_active)
@@ -118,13 +152,31 @@ public static unsafe class LoopReads
 
             all.Sort((x, y) => x.Count != y.Count ? y.Count.CompareTo(x.Count) : x.Address.CompareTo(y.Address));
             words = all.Count > Top ? all.GetRange(0, Top).ToArray() : all.ToArray();
+            var others = new List<Word>();
+            if (s_ownSize != 0)
+            {
+                foreach (Word word in all)
+                {
+                    if (word.Address - s_ownStart >= s_ownSize)
+                    {
+                        others.Add(word);
+                        if (others.Count == OutsideTop)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            outside = others.ToArray();
+            ownPercent = s_reads == 0 ? -1 : (int)(s_ownReads * 100 / s_reads);
             done = s_done;
             s_done = null;
             s_target = 0;
             s_counts.Clear();
         }
 
-        done?.Invoke(words);
+        done?.Invoke(new Sample(words, outside, ownPercent));
     }
 
     /// <summary>"0x81020010=0x00000000 x312, 0x8102006C=0x00000001 x156": each word with its value now (read with

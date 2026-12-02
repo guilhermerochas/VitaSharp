@@ -416,7 +416,19 @@ public static unsafe class HangCause
         }
 
         Func<uint, uint?> read = address => Memory.GuestMemory.IsPageMapped(address) ? Memory.GuestMemory.R32(address) : null;
-        return ", reads most: " + Cpu.LoopReads.Describe(words, read) + Cpu.LoopReads.DescribeAround(words, read);
+        string text = ", reads most: " + Cpu.LoopReads.Describe(words, read) + Cpu.LoopReads.DescribeAround(words, read);
+        if (thread.LoopOwnReadPercent >= 0)
+        {
+            text += string.Create(CultureInfo.InvariantCulture, $"; {thread.LoopOwnReadPercent}% of its reads in its own stack");
+        }
+
+        if (thread.LoopReadOutside is { Length: > 0 } outside)
+        {
+            // a frame pacing spin on the stack hides what the code around it polls: the words outside the stack
+            text += "; outside its stack: " + Cpu.LoopReads.Describe(outside, read) + Cpu.LoopReads.DescribeAround(outside, read);
+        }
+
+        return text;
     }
 
     /// <summary>The gap since the thread's last HLE call when it runs guest code (not inside a call, not blocked in the
