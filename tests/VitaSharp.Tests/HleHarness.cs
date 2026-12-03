@@ -15,6 +15,7 @@ public sealed class HleHarness : IDisposable
     private readonly GuestMemoryFixture _fixture;
     private readonly string _tag;
     private readonly List<GuestThread> _threads = [];
+    private readonly GuestMemoryScope _memoryScope;
     public string Root { get; }
     public Emulator Emu { get; }
 
@@ -22,6 +23,7 @@ public sealed class HleHarness : IDisposable
     {
         _fixture = fixture;
         _tag = tag;
+        _memoryScope = new GuestMemoryScope(fixture.Memory);
         Root = Path.Combine(Path.GetTempPath(), $"vitasharp-{tag}-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Root);
         Emu = new Emulator(new EmulatorOptions { FsRoot = Root, Memory = fixture.Memory, EnableJit = cpuBackend != "interp", CpuBackend = cpuBackend, KernelPlugins = kernelPlugins, KernelPluginsDir = Path.Combine(Root, "kernel_plugins"), Model = model });
@@ -54,6 +56,7 @@ public sealed class HleHarness : IDisposable
             t.WaitForExit(5000);
         }
         Emu.Dispose();
+        _memoryScope.End(Emu);
         try
         {
             Directory.Delete(Root, true);

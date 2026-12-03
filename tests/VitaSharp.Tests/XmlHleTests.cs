@@ -524,6 +524,7 @@ internal sealed unsafe class XmlHarness : IDisposable
 {
     private const uint ArenaSize = 0x40_0000, GameSize = 0x4_0000;
     private readonly Emulator _emu;
+    private readonly GuestMemoryScope _memoryScope;
     private readonly string _root;
     private readonly uint _arena, _gameBase, _stubs;
     private readonly Dictionary<string, uint> _hleStubs = [];
@@ -540,6 +541,7 @@ internal sealed unsafe class XmlHarness : IDisposable
             Directory.CreateDirectory(Path.Combine(_root, "vs0", "sys", "external"));
             File.Copy(firmwareModule, Path.Combine(_root, "vs0", "sys", "external", "libSceXml.suprx"));
         }
+        _memoryScope = new GuestMemoryScope(fx.Memory);
         _emu = new Emulator(new EmulatorOptions { FsRoot = _root, Memory = fx.Memory, EnableJit = false, CpuBackend = "interp" });
         if (firmwareModule != null)
         {
@@ -688,6 +690,7 @@ internal sealed unsafe class XmlHarness : IDisposable
     public void Dispose()
     {
         _emu.Dispose();
+        _memoryScope.End(_emu);
         try
         {
             Directory.Delete(_root, true);

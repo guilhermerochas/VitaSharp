@@ -11,8 +11,7 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public sealed unsafe class AddressSpaceTests(GuestMemoryFixture fixture)
 {
-    // a user range high enough that nothing else in the test process uses it
-    private const uint Fixed = 0xD000_0000, FixedSize = 0x20000;
+    private const uint FixedSize = 0x20000;
     private const uint Code = 0x0090_0000;
 
     /// <summary>A second space; the tests pass trivially on hosts that cannot map shared memory twice (one space).</summary>
@@ -45,52 +44,53 @@ public sealed unsafe class AddressSpaceTests(GuestMemoryFixture fixture)
             return;
         }
 
+        uint start = fixture.FreeUserRange(FixedSize); // other tests may hold any fixed address
         AddressSpace a = fixture.Memory.Primary;
         try
         {
-            Assert.Equal(Fixed, fixture.Memory.TryAllocAt(Fixed, FixedSize, "a"));
-            GuestMemory.Write(Fixed, 0xAAAA_AAAAu);
+            Assert.Equal(start, fixture.Memory.TryAllocAt(start, FixedSize, "a"));
+            GuestMemory.Write(start, 0xAAAA_AAAAu);
             using (AddressSpace.Use(b))
             {
                 // taken in the first space: only a fixed (non-exclusive) request gets it, in this space
-                Assert.Equal(0u, fixture.Memory.TryAllocAt(Fixed, FixedSize, "b exclusive"));
-                Assert.Equal(Fixed, fixture.Memory.TryAllocAt(Fixed, FixedSize, "b", exclusive: false));
-                Assert.Equal(0u, GuestMemory.Read<uint>(Fixed)); // fresh memory, not the other space's
-                GuestMemory.Write(Fixed, 0xBBBB_BBBBu);
-                Assert.Equal("b", fixture.Memory.FindBlock(Fixed)!.Name);
+                Assert.Equal(0u, fixture.Memory.TryAllocAt(start, FixedSize, "b exclusive"));
+                Assert.Equal(start, fixture.Memory.TryAllocAt(start, FixedSize, "b", exclusive: false));
+                Assert.Equal(0u, GuestMemory.Read<uint>(start)); // fresh memory, not the other space's
+                GuestMemory.Write(start, 0xBBBB_BBBBu);
+                Assert.Equal("b", fixture.Memory.FindBlock(start)!.Name);
                 // a relocatable allocation never lands on addresses another space uses
                 uint r = fixture.Memory.Alloc(0x1000, "b reloc");
-                Assert.True(r < Fixed || r >= Fixed + FixedSize);
+                Assert.True(r < start || r >= start + FixedSize);
                 fixture.Memory.Free(r);
             }
-            Assert.Equal(0xAAAA_AAAAu, GuestMemory.Read<uint>(Fixed));
-            Assert.Equal("a", fixture.Memory.FindBlock(Fixed)!.Name);
+            Assert.Equal(0xAAAA_AAAAu, GuestMemory.Read<uint>(start));
+            Assert.Equal("a", fixture.Memory.FindBlock(start)!.Name);
             using (AddressSpace.Use(b))
             {
-                Assert.Equal(0xBBBB_BBBBu, GuestMemory.Read<uint>(Fixed));
+                Assert.Equal(0xBBBB_BBBBu, GuestMemory.Read<uint>(start));
             }
 
             // the range becomes free for everyone only when both spaces released it
-            fixture.Memory.Free(Fixed);
-            Assert.Equal(0u, fixture.Memory.TryAllocAt(Fixed, FixedSize, "a again"));
+            fixture.Memory.Free(start);
+            Assert.Equal(0u, fixture.Memory.TryAllocAt(start, FixedSize, "a again"));
             using (AddressSpace.Use(b))
             {
-                fixture.Memory.Free(Fixed);
+                fixture.Memory.Free(start);
             }
 
-            Assert.Equal(Fixed, fixture.Memory.TryAllocAt(Fixed, FixedSize, "a again"));
-            fixture.Memory.Free(Fixed);
+            Assert.Equal(start, fixture.Memory.TryAllocAt(start, FixedSize, "a again"));
+            fixture.Memory.Free(start);
         }
         finally
         {
             using (AddressSpace.Use(b))
             {
-                fixture.Memory.Free(Fixed);
+                fixture.Memory.Free(start);
             }
 
             using (AddressSpace.Use(a))
             {
-                fixture.Memory.Free(Fixed);
+                fixture.Memory.Free(start);
             }
 
             fixture.Memory.ReleaseSpace(b);

@@ -4,6 +4,7 @@ using VitaSharp.Core.Capture;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
+using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
 using Xunit;
 
@@ -348,5 +349,60 @@ public sealed class EmulatorLifetimeTests(GuestMemoryFixture fixture)
             app?.Stop();
             shell.Stop();
         }
+    }
+
+    /// <summary>A test system gives back what it allocated (the notification region sceGxmInitialize makes for the test's
+    /// own thread, the test's buffers, its threads' stacks) and leaves the memory other tests already held. 500 MB of
+    /// leftovers had reached the fixed addresses of later tests.</summary>
+    [Fact]
+    public void AnEndedHarnessGivesBackTheGuestMemoryItUsed()
+    {
+        uint shared = fixture.Memory.Alloc(0x1000, "held by another test");
+        GuestMemory.W32(shared, 0x1234_5678);
+        List<GuestMemory.Block> before = fixture.Memory.Blocks();
+        long committed = fixture.Memory.CommittedBytes;
+        try
+        {
+            var harness = new HleHarness(fixture, "lifetime-memory");
+            uint parameters = harness.Alloc(0x14);
+            GuestMemory.W32(parameters + 4, 2); // displayQueueMaxPendingCount
+            GuestMemory.W32(parameters + 12, 4); // display callback data size
+            GuestMemory.W32(parameters + 16, 0x20_0000); // parameter buffer size
+            Assert.Equal(0, HleHarness.Call(harness.Module<Gxm>(), "sceGxmInitialize", parameters));
+            harness.OnGuest(_ =>
+            {
+            });
+            Assert.True(fixture.Memory.CommittedBytes >= committed + (1 << 20));
+            harness.Dispose();
+
+            Assert.Equal([], fixture.Memory.Blocks().Except(before).Select(block => $"{block.Name} (0x{block.Size:X}, owner 0x{block.Owner:X})"));
+            Assert.Equal(committed, fixture.Memory.CommittedBytes);
+            Assert.Equal(0x1234_5678u, GuestMemory.R32(shared));
+        }
+        finally
+        {
+            fixture.Memory.Free(shared);
+        }
+    }
+
+    /// <summary>Two systems at once (an ad hoc match): the one that ends first leaves the other's memory alone.</summary>
+    [Fact]
+    public void AHarnessThatEndsFirstLeavesTheOthersMemory()
+    {
+        long committed = fixture.Memory.CommittedBytes;
+        using (var staying = new HleHarness(fixture, "lifetime-staying"))
+        {
+            uint kept;
+            using (var ending = new HleHarness(fixture, "lifetime-first"))
+            {
+                kept = staying.Word(0x1234_5678);
+                ending.Alloc(0x1000);
+            }
+
+            Assert.NotNull(fixture.Memory.FindBlock(kept));
+            Assert.Equal(0x1234_5678u, GuestMemory.R32(kept));
+        }
+
+        Assert.Equal(committed, fixture.Memory.CommittedBytes);
     }
 }

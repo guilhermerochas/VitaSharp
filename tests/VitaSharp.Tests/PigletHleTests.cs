@@ -740,6 +740,7 @@ internal sealed class PigletHarness : IDisposable
 {
     private readonly string _root;
     private readonly Emulator _emu;
+    private readonly GuestMemoryScope _memoryScope;
     public readonly Piglet Piglet;
     private uint _bump;
     private readonly uint _arena;
@@ -750,6 +751,7 @@ internal sealed class PigletHarness : IDisposable
     {
         _root = Path.Combine(Path.GetTempPath(), "vitasharp-piglet-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_root);
+        _memoryScope = new GuestMemoryScope(fx.Memory);
         _emu = new Emulator(new EmulatorOptions { FsRoot = _root, Memory = fx.Memory, EnableJit = false, CpuBackend = "interp" });
         if (compiler && PigletCompiler.Path is { } shacccg)
         {
@@ -926,6 +928,7 @@ internal sealed class PigletHarness : IDisposable
         }
         _emu.Dispose();
         backend?.Dispose();
+        _memoryScope.End(_emu);
         try
         {
             Directory.Delete(_root, true);
