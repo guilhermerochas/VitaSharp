@@ -275,6 +275,8 @@ public sealed unsafe partial class NativeJitTests
         finally
         {
             CpuState.Free(s);
+            low.Clear(); // no block maps these pages: what stays there is what the next test reads
+            top.Clear();
         }
     }
 }

@@ -23,7 +23,7 @@ public sealed class AbortChainProcessExceptionTests(GuestMemoryFixture fixture) 
 
     public static TheoryData<string> Backends => new() { "interp", "il", "native" };
 
-    public unsafe void Dispose() => GuestMemory.MappedTable(GuestMemory.Base)[0] = 0; // the next run sees page 0 unmapped again
+    public void Dispose() => ResetUnmappedPage(NullField); // the next run sees page 0 unmapped again
 
     private static uint Code(HleHarness harness, params uint[] words)
     {
@@ -150,9 +150,20 @@ public sealed class AbortChainProcessExceptionTests(GuestMemoryFixture fixture) 
         Assert.Equal(VmThreads.KindPrefetchAbort, GuestMemory.R32(info + 8));
     }
 
-    [Fact]
-    public void ADataAbortNobodyTakesReadsZerosAndTheCaptureSaysWhyEachStepPassed()
+    /// <summary><paramref name="writtenBefore"/>: another test of the process wrote page 0 earlier (the JIT's wrap test
+    /// left A0 A1 A2... there).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ADataAbortNobodyTakesReadsZerosAndTheCaptureSaysWhyEachStepPassed(bool writtenBefore)
     {
+        ResetUnmappedPage(NullField);
+        if (writtenBefore)
+        {
+            GuestMemory.W32(NullField, 0xABAA_A9A8);
+            ResetUnmappedPage(NullField);
+        }
+
         using var harness = new HleHarness(fixture, "abch");
         Register(harness, GuestThread.ExceptionDataAbort, RefusingHandler(harness));
         uint user = NullRead(harness);

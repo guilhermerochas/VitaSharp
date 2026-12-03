@@ -27,6 +27,18 @@ public sealed class HleHarness : IDisposable
         Emu = new Emulator(new EmulatorOptions { FsRoot = Root, Memory = fixture.Memory, EnableJit = cpuBackend != "interp", CpuBackend = cpuBackend, KernelPlugins = kernelPlugins, KernelPluginsDir = Path.Combine(Root, "kernel_plugins"), Model = model });
     }
 
+    /// <summary>
+    /// The page of <paramref name="address"/> as no test ever used it: unmapped and holding zeros. Guest memory is one per
+    /// process and host writes to unmapped pages stay there (the JIT tests write page 0), so a test that expects an
+    /// unmapped page to read zeros calls this first.
+    /// </summary>
+    public static unsafe void ResetUnmappedPage(uint address)
+    {
+        GuestMemory.TolerateFault(GuestMemory.Base, address); // accessible to the host, also where host faults find the aborts
+        GuestMemory.Span(address & ~(GuestMemory.PageSize - 1), (int)GuestMemory.PageSize).Clear();
+        GuestMemory.MappedTable(GuestMemory.Base)[address >> 12] = 0;
+    }
+
     /// <summary>The kernel modules of <paramref name="emu"/>'s system: the kernel process's (every kernel module lives
     /// there once), or the emulator's own before the first kernel module loads.</summary>
     public static System.Collections.Concurrent.ConcurrentDictionary<int, Core.Loader.LoadedModule> KernelModules(Emulator emu) => (emu.Vita.KernelProcess ?? emu).Kernel.Modules;
