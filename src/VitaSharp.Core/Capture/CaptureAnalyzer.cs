@@ -204,6 +204,11 @@ public static class CaptureAnalyzer
         {
             sb.AppendLine(l);
         }
+        // the colour targets the GPU dump starts with that hold one value (rendered before the recording, VulkanRenderer.GpuDump.cs)
+        foreach (string l in DumpTargetContentLines(dir))
+        {
+            sb.AppendLine(l);
+        }
 
         // a title the system could not start during the session (the shell's launch, a LoadExec): which step of the
         // launch stopped it and why, before the player wonders why it closed or never opened
@@ -1236,6 +1241,42 @@ public static class CaptureAnalyzer
         if (lines.Count > 0)
         {
             lines.Insert(0, $"Launch failures ({lines.Count}{(lines.Count == MaxLaunchFailureLines ? " or more" : "")}, log.txt: a title the system could not start, the step that stopped it and why):");
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// The renderer's summary of the colour targets the GPU dump starts with (VulkanRenderer.GpuDump.cs
+    /// TargetContentLines, the last one in log.txt): surfaces rendered before the recording and holding a single value,
+    /// with who rendered them last. A texture read from such a surface is blank in the whole dump.
+    /// </summary>
+    internal static List<string> DumpTargetContentLines(string dir)
+    {
+        var lines = new List<string>();
+        string log = Path.Combine(dir, "log.txt");
+        if (!File.Exists(log))
+        {
+            return lines;
+        }
+
+        const string Head = "[gpudump] target content at ";
+        const string Group = "[gpudump]   ";
+        foreach (string l in File.ReadLines(log))
+        {
+            int head = l.IndexOf(Head, StringComparison.Ordinal);
+            if (head >= 0)
+            {
+                lines.Clear();
+                lines.Add("  dump start, render targets: " + l[(head + Head.Length)..]);
+                continue;
+            }
+
+            int group = l.IndexOf(Group, StringComparison.Ordinal);
+            if (group >= 0 && lines.Count > 0)
+            {
+                lines.Add("    " + l[(group + Group.Length)..]);
+            }
         }
 
         return lines;

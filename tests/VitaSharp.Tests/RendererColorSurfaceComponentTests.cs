@@ -117,6 +117,111 @@ public sealed class RendererColorSurfaceComponentTests(GuestMemoryFixture fx)
         Assert.True(differ == 0, $"{what}: {differ} of {expected.Length} pixels differ (first expected {expected[0]}, stored {actual[0]})");
     }
 
+    private const uint TextureU8Luminance = 0x00005000, TextureU8Alpha = 0x00006000; // SCE_GXM_TEXTURE_FORMAT_U8_1RRR, U8_R000
+
+    /// <summary>
+    /// A one-component surface sampled as a one-component texture: the texture swizzle applies to the stored
+    /// component (vita-headers gxm.h, SCE_GXM_TEXTURE_SWIZZLE1_1RRR = luminance, R000 = alpha only), as it does to the
+    /// same bytes in memory. ModNation Racers: Road Trip samples its per-piece light maps (U8_R) as U8_1RRR and its
+    /// shadow mask (U8_A) as U8_R000; read as (R,0,0,1), the maps lost green and blue and the mask gave alpha 1
+    /// everywhere: the whole track was dark. Returns the RGBA8 surface each sampling draw rendered.
+    /// </summary>
+    private Dictionary<(uint Surface, uint Texture), byte[]> SampleSurfaces(string tag, (uint Surface, uint Texture)[] cases, out Dictionary<uint, byte[]> stored)
+    {
+        stored = new Dictionary<uint, byte[]>();
+        using IDisposable driver = SoftwareVulkan.Use();
+        var sampled = new Dictionary<(uint, uint), byte[]>();
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false });
+        using (HleHarness harness = new(fx, tag))
+        {
+            try
+            {
+                harness.Emu.Gpu.Backend = renderer;
+                var workload = new RendererTextureTests.Workload(harness);
+                try
+                {
+                    Gxm gxm = harness.Module<Gxm>();
+                    uint textureA = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
+                    foreach ((uint surfaceFormat, uint textureFormat) in cases)
+                    {
+                        workload.Color = Surface(harness, gxm, surfaceFormat, out uint data);
+                        workload.RunWith(workload.Fp, textureA);
+                        harness.Emu.Gpu.WaitIdle();
+                        stored[surfaceFormat] = GuestMemory.ReadSpan(data, W * H).ToArray();
+                        uint texture = harness.Alloc(16);
+                        Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", texture, data, textureFormat, (uint)W, (uint)H, 1u));
+                        sampled[(surfaceFormat, textureFormat)] = Draw(harness, gxm, workload, U8U8U8U8, 4, workload.Fp, texture);
+                    }
+                }
+                finally
+                {
+                    workload.Terminate();
+                }
+            }
+            finally
+            {
+                harness.Emu.Gpu.WaitIdle();
+                harness.Emu.Gpu.Backend = null;
+                renderer.Dispose();
+            }
+        }
+        return sampled;
+    }
+
+    [SoftwareVulkanFact]
+    public void AOneComponentSurfaceSampledAsATextureGetsTheTextureSwizzle()
+    {
+        Dictionary<(uint, uint), byte[]> sampled = SampleSurfaces("vkswz1-sample", [(U8R, TextureU8Luminance), (U8A, TextureU8Alpha)], out _);
+        byte[] zero = new byte[W * H], opaque = Enumerable.Repeat((byte)0xFF, W * H).ToArray();
+        byte[] luminance = sampled[(U8R, TextureU8Luminance)];
+        byte[] stored = Channel(luminance, 0);
+        // the texture's red varies, so a constant read (a lost component) shows
+        Assert.True(stored.Distinct().Count() > 8, $"the U8_R surface sampled as 1RRR is constant ({stored[0]})");
+        // U8_1RRR over the red a U8_R surface stores: (R, R, R, 1); read as (R, 0, 0, 1) green and blue were 0
+        Near(stored, Channel(luminance, 1), 0, "1RRR green");
+        Near(stored, Channel(luminance, 2), 0, "1RRR blue");
+        Near(opaque, Channel(luminance, 3), 0, "1RRR alpha");
+        byte[] alphaOnly = sampled[(U8A, TextureU8Alpha)];
+        byte[] storedAlpha = Channel(alphaOnly, 3);
+        // U8_R000 over the alpha a U8_A surface stores: (0, 0, 0, A); read as (A, 0, 0, 1) the alpha was 1 everywhere
+        Assert.True(storedAlpha.Distinct().Count() > 8, $"the U8_A surface sampled as R000 has a constant alpha ({storedAlpha[0]})");
+        Near(zero, Channel(alphaOnly, 0), 0, "R000 red");
+        Near(zero, Channel(alphaOnly, 1), 0, "R000 green");
+        Near(zero, Channel(alphaOnly, 2), 0, "R000 blue");
+    }
+
+    /// <summary>The swizzle a one-component surface's image is read with, for each one-component texture swizzle
+    /// (the same mapping <see cref="Formats.TextureSwizzle"/> gives memory), and none for a texture of more components.</summary>
+    [Theory]
+    [InlineData(0x00000000u, "R001")]
+    [InlineData(0x00002000u, "R111")]
+    [InlineData(0x00003000u, "RRRR")]
+    [InlineData(0x00004000u, "RRR0")]
+    [InlineData(0x00005000u, "RRR1")]
+    [InlineData(0x00006000u, "000R")]
+    [InlineData(0x00007000u, "111R")]
+    public void AOneChannelTargetIsReadWithTheTextureSwizzle(uint textureFormat, string expected)
+    {
+        Silk.NET.Vulkan.ComponentMapping mapping = VulkanRenderer.RtSwizzle(Silk.NET.Vulkan.Format.R8Unorm, U8R, textureFormat);
+        Assert.Equal(expected, Name(mapping));
+        Silk.NET.Vulkan.ComponentMapping alphaSurface = VulkanRenderer.RtSwizzle(Silk.NET.Vulkan.Format.R8Unorm, U8A, textureFormat);
+        Assert.Equal(expected, Name(alphaSurface));
+    }
+
+    private static string Name(Silk.NET.Vulkan.ComponentMapping mapping)
+    {
+        static char One(Silk.NET.Vulkan.ComponentSwizzle swizzle, char identity) => swizzle switch
+        {
+            Silk.NET.Vulkan.ComponentSwizzle.Identity => identity,
+            Silk.NET.Vulkan.ComponentSwizzle.R => 'R',
+            Silk.NET.Vulkan.ComponentSwizzle.Zero => '0',
+            Silk.NET.Vulkan.ComponentSwizzle.One => '1',
+            _ => '?',
+        };
+
+        return $"{One(mapping.R, 'R')}{One(mapping.G, '0')}{One(mapping.B, '0')}{One(mapping.A, '1')}";
+    }
+
     [SoftwareVulkanFact]
     public void AOneComponentSurfaceStoresTheComponentItsSwizzleNames()
     {

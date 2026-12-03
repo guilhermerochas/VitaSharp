@@ -86,6 +86,11 @@ the guest submitted them), and the guest memory the backend actually read.
   EndScene (notification addresses), MidSceneFlush, Finish, Signal, Callback (only its written range: GPU transfers
   run on the CPU, their result reaches the dump through later reads), Present (display frame plus host time,
   guest frame and renderer present number), and the points where the queue ran empty (Idle).
+- **Render targets at the start:** the pixels of every colour target (ExportDumpState). The log then says how many
+  of them hold a single value, grouped by size, format and value, with the present of the last scene on them, the
+  draws recorded into them and the last fragment program (`[gpudump] target content at present N`; the F8
+  report.txt repeats it as "dump start, render targets"): a surface rendered while loading and blank here was blank
+  when the game rendered it, not lost by the dump.
 - **Programs:** the GXP bytes of each program and the patched vertex/fragment program parameters, once per dump.
 - **Guest memory:** `GuestMemory.ReadSpan` calls the recorder while a recording runs (one flag check otherwise) and
   only reads made on the GPU worker count. The recorder keeps a shadow copy of every page the backend has read. The

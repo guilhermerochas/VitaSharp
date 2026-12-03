@@ -30,6 +30,7 @@ public sealed unsafe partial class VulkanRenderer
         _core.WaitIdle();
         var targets = _renderTargets.Values.OrderBy(t => t.LastScene).ThenBy(t => t.LastUsedFrame).ToList();
         var w = new DumpBuffer(1 << 20);
+        var contents = new List<TargetContent>(targets.Count);
         w.U32(DumpStateVersion);
         w.U32((uint)targets.Count);
         var pci = new CommandPoolCreateInfo { SType = StructureType.CommandPoolCreateInfo, QueueFamilyIndex = _core.QueueFamily };
@@ -65,7 +66,10 @@ public sealed unsafe partial class VulkanRenderer
                     var si = new SubmitInfo { SType = StructureType.SubmitInfo, CommandBufferCount = 1, PCommandBuffers = &cmd };
                     _vk.QueueSubmit(_core.Queue, 1, in si, default).Ok("vkQueueSubmit (dump export)");
                     _vk.QueueWaitIdle(_core.Queue);
-                    w.Bytes(new ReadOnlySpan<byte>((void*)ptr, (int)bytes));
+                    var pixels = new ReadOnlySpan<byte>((void*)ptr, (int)bytes);
+                    w.Bytes(pixels);
+                    bool uniform = UniformPixels(pixels, (int)bpp, out ulong value);
+                    contents.Add(new TargetContent(rt.Address, rt.Width, rt.Height, rt.ColorFormat, rt.LastScenePresent, rt.Draws, rt.LastFragmentProgram, uniform, value));
                 }
                 finally
                 {
@@ -83,7 +87,110 @@ public sealed unsafe partial class VulkanRenderer
             _vk.DestroyCommandPool(_dev, pool, null);
         }
         Log.Info($"[gpudump] exported {targets.Count} render targets ({w.Length / 1048576.0:F1} MB{(_resScale != 1f ? $", at the resolution scale {_resScale:0.##}" : "")})");
+        foreach (string line in TargetContentLines(contents, _presentCount))
+        {
+            Log.Info(line);
+        }
         return w.Span.ToArray();
+    }
+
+    /// <summary>A render target carried at the dump start: who rendered it last and whether its pixels hold one value.</summary>
+    internal readonly record struct TargetContent(uint Address, uint Width, uint Height, uint ColorFormat, long LastScenePresent, long Draws,
+        ulong LastFragmentProgram, bool Uniform, ulong Value);
+
+    /// <summary>Whether every <paramref name="bpp"/>-byte pixel of <paramref name="pixels"/> equals the first one
+    /// (<paramref name="value"/>: its bytes, little-endian, up to 8).</summary>
+    internal static bool UniformPixels(ReadOnlySpan<byte> pixels, int bpp, out ulong value)
+    {
+        value = 0;
+        if (bpp <= 0 || pixels.Length < bpp)
+        {
+            return true;
+        }
+
+        ReadOnlySpan<byte> first = pixels[..bpp];
+        for (int i = Math.Min(bpp, 8) - 1; i >= 0; i--)
+        {
+            value = value << 8 | first[i];
+        }
+
+        for (int o = bpp; o + bpp <= pixels.Length; o += bpp)
+        {
+            if (!pixels.Slice(o, bpp).SequenceEqual(first))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The F8 capture's summary of the colour targets a GPU dump starts with: how many hold a single value, grouped by
+    /// size, format and value, with the present of the last scene on them, the draws recorded into them and the last
+    /// fragment program. A surface the game renders once (while loading) and samples for the whole dump is only seen
+    /// here: "draws 0" = scenes began on it but nothing was drawn by the renderer, draws > 0 with one value = the draws
+    /// left it blank (ModNation Racers: Road Trip's track maps, 01/12/2026).
+    /// </summary>
+    internal static List<string> TargetContentLines(IReadOnlyList<TargetContent> targets, long presentNow)
+    {
+        var lines = new List<string>();
+        int uniform = 0;
+        var groups = new Dictionary<(uint W, uint H, uint Format, ulong Value), List<TargetContent>>();
+        foreach (TargetContent target in targets)
+        {
+            if (!target.Uniform)
+            {
+                continue;
+            }
+
+            uniform++;
+            (uint, uint, uint, ulong) key = (target.Width, target.Height, target.ColorFormat, target.Value);
+            if (!groups.TryGetValue(key, out List<TargetContent>? list))
+            {
+                list = new List<TargetContent>();
+                groups[key] = list;
+            }
+            list.Add(target);
+        }
+
+        lines.Add(FormattableString.Invariant($"[gpudump] target content at present {presentNow}: {targets.Count} colour targets, {uniform} hold a single value, {targets.Count - uniform} vary"));
+        const int MaxGroups = 16;
+        var ordered = new List<KeyValuePair<(uint W, uint H, uint Format, ulong Value), List<TargetContent>>>(groups);
+        ordered.Sort((a, b) => a.Value.Count != b.Value.Count ? b.Value.Count.CompareTo(a.Value.Count) : (b.Key.W * b.Key.H).CompareTo(a.Key.W * a.Key.H));
+        for (int i = 0; i < ordered.Count && i < MaxGroups; i++)
+        {
+            ((uint width, uint height, uint format, ulong value), List<TargetContent> list) = (ordered[i].Key, ordered[i].Value);
+            long firstPresent = long.MaxValue, lastPresent = long.MinValue, draws = 0, neverDrawn = 0;
+            ulong lastProgram = 0;
+            long lastProgramPresent = long.MinValue;
+            foreach (TargetContent target in list)
+            {
+                firstPresent = Math.Min(firstPresent, target.LastScenePresent);
+                lastPresent = Math.Max(lastPresent, target.LastScenePresent);
+                draws += target.Draws;
+                if (target.Draws == 0)
+                {
+                    neverDrawn++;
+                }
+                else if (target.LastScenePresent >= lastProgramPresent)
+                {
+                    lastProgram = target.LastFragmentProgram;
+                    lastProgramPresent = target.LastScenePresent;
+                }
+            }
+
+            string present = firstPresent == lastPresent ? $"present {lastPresent}" : $"presents {firstPresent}-{lastPresent}";
+            string program = lastProgram != 0 ? $", last fragment program {lastProgram:X16}" : "";
+            lines.Add(FormattableString.Invariant($"[gpudump]   {list.Count} x {width}x{height} fmt 0x{format:X8} all 0x{value:X}: first at 0x{list[0].Address:X8}, last scene at {present}, {draws} draws ({neverDrawn} never drawn into){program}"));
+        }
+
+        if (ordered.Count > MaxGroups)
+        {
+            lines.Add(FormattableString.Invariant($"[gpudump]   ... {ordered.Count - MaxGroups} more groups"));
+        }
+
+        return lines;
     }
 
     /// <summary>Recreates the recorded render targets with their contents (replay, before the first command).</summary>

@@ -1807,6 +1807,8 @@ public sealed unsafe partial class VulkanRenderer
             _renderTarget.Dirty = true;
             _renderTarget.Version++;
             _renderTarget.LastUsedFrame = FrameCount;
+            _renderTarget.Draws++;
+            _renderTarget.LastFragmentProgram = d.FragmentProgram.Info.Program.Hash;
             NoteWritebackRegion(in drawState);
             NoteDrawn();
             LogDraw(_renderTarget);
