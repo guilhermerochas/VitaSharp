@@ -282,6 +282,7 @@ public sealed partial class IoFileMgr : HleModule
         lock (f)
         {
             f.Stream.Write(GuestMemory.ReadSpan(buf, (int)size));
+            BootPhases.FileWritten(f.VitaPath, size);
             return (int)size;
         }
     }
@@ -409,6 +410,7 @@ int fd, long offset, int whence)
 
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
         RandomAccess.Write(f.Stream.SafeFileHandle, GuestMemory.ReadSpan(buf, (int)size), offset);
+        BootPhases.FileWritten(f.VitaPath, size);
         return (int)size;
     }
 

@@ -8,7 +8,8 @@ namespace VitaSharp.Core.Util;
 /// <summary>
 /// Where the time from the launch to the first frame went, by kind of work (the "PERF boot phases" log line and the F8
 /// capture's log): the guest threads' generated code and HLE calls, the ARM code compiled on the guest threads and in
-/// the background, the file reads (bytes, host ms and the storage model's wait, and the largest files), the shaders and
+/// the background, the file reads (bytes, host ms and the storage model's wait, and the largest files), the files the
+/// title wrote (a first boot that fills the title's own caches costs guest cycles the next ones do not), the shaders and
 /// pipelines, the guest's waits on the GPU and the garbage collections. The boot steps themselves (firmware, game,
 /// shader cache, code precompilation, the game's own start) are the "Startup split" line of <see cref="StartupMeter"/>;
 /// this line splits the same span by what the host did. Counters run all the time; only the per-file table is kept
@@ -30,6 +31,7 @@ public static class BootPhases
     }
 
     private static readonly ConcurrentDictionary<string, FileTally> s_files = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, long> s_written = new(StringComparer.Ordinal);
     private static readonly long[] s_ledgerAtBegin = new long[(int)FrameLedger.Cat.Count];
     private static long s_deviceTicksAtBegin;
     private static long s_beginTicks;
@@ -58,6 +60,7 @@ public static class BootPhases
         s_beginTicks = Stopwatch.GetTimestamp();
         s_processCpuAtBegin = ProcessCpu();
         s_files.Clear();
+        s_written.Clear();
         s_lastLine = null;
         Volatile.Write(ref s_described, 0);
         s_recording = true;
@@ -76,6 +79,17 @@ public static class BootPhases
         Interlocked.Add(ref tally.Bytes, bytes);
         Interlocked.Add(ref tally.Ticks, ticks);
         Interlocked.Increment(ref tally.Reads);
+    }
+
+    /// <summary>A guest write of <paramref name="bytes"/> to a file.</summary>
+    public static void FileWritten(string path, long bytes)
+    {
+        if (!s_recording || bytes <= 0)
+        {
+            return;
+        }
+
+        s_written.AddOrUpdate(path, static (_, added) => added, static (_, total, added) => total + added, bytes);
     }
 
     /// <summary>What the guest threads of the process that presented did up to its first frame.</summary>
@@ -107,7 +121,7 @@ public static class BootPhases
         long deviceTicks = Interlocked.Read(ref IoTiming.DeviceTicks) - s_deviceTicksAtBegin;
         double processCpuSeconds = (ProcessCpu() - s_processCpuAtBegin).TotalSeconds;
         string line = Format(Stopwatch.GetTimestamp() - s_beginTicks, ledger, files, deviceTicks, threads.ToList(), charges.ToList(),
-            processCpuSeconds, Cpu.CpuCore.InstructionsPerSecond, Stopwatch.Frequency);
+            processCpuSeconds, Cpu.CpuCore.InstructionsPerSecond, Stopwatch.Frequency, s_written.ToArray());
         s_lastLine = line;
         return line;
     }
@@ -115,7 +129,7 @@ public static class BootPhases
     /// <summary>The line from its numbers (pure: the unit tests format known counters).</summary>
     public static string Format(long elapsedTicks, long[] ledger, IReadOnlyList<(string Path, long Bytes, long Ticks, long Reads)> files,
         long deviceTicks, IReadOnlyList<GuestThreadTime> threads, IReadOnlyList<HleCharge> charges, double processCpuSeconds,
-        long clockHz, long frequency)
+        long clockHz, long frequency, IReadOnlyList<KeyValuePair<string, long>>? written = null)
     {
         CultureInfo inv = CultureInfo.InvariantCulture;
         double s = 1.0 / frequency;
@@ -173,6 +187,7 @@ public static class BootPhases
             sep = ", ";
         }
 
+        AppendWritten(sb, written ?? [], inv);
         long shaders = ledger[(int)FrameLedger.Cat.ShaderTranslate] + ledger[(int)FrameLedger.Cat.ShaderCompile] + ledger[(int)FrameLedger.Cat.ShaderPackLoad];
         sb.Append(inv, $"; shaders on the GPU thread {shaders * s:F2} s, pipelines {ledger[(int)FrameLedger.Cat.PipelineCreate] * s:F2} s, GPU thread waiting for a shader {ledger[(int)FrameLedger.Cat.ShaderWait] * s:F2} s, background shaders {ledger[(int)FrameLedger.Cat.BgShader] * s:F2} s and pipelines {ledger[(int)FrameLedger.Cat.BgPipeline] * s:F2} s");
         sb.Append(inv, $"; guest waits on the GPU {ledger[(int)FrameLedger.Cat.GuestGpuWait] * s:F2} s; texture uploads {ledger[(int)FrameLedger.Cat.TextureUpload] * s:F2} s");
@@ -186,6 +201,18 @@ public static class BootPhases
         foreach (HleCharge c in charges.Where(x => x.ChargedCycles > 0).OrderByDescending(x => x.ChargedCycles).Take(FunctionsListed))
         {
             sb.Append(inv, $"{sep}{c.Name} {c.Calls} calls {c.ChargedCycles / 1e6:F0} M ({c.ChargedCycles / hz:F2} s)");
+            sep = ", ";
+        }
+    }
+
+    /// <summary>The files the title wrote before its first frame: what a first boot leaves for the next ones.</summary>
+    private static void AppendWritten(StringBuilder sb, IReadOnlyList<KeyValuePair<string, long>> written, CultureInfo inv)
+    {
+        sb.Append(inv, $"; files written {written.Count} ({written.Sum(x => x.Value) / 1024.0:F1} KB)");
+        string sep = ", largest ";
+        foreach (KeyValuePair<string, long> file in written.OrderByDescending(x => x.Value).Take(FilesListed))
+        {
+            sb.Append(inv, $"{sep}{file.Key} {file.Value / 1024.0:F1} KB");
             sep = ", ";
         }
     }
