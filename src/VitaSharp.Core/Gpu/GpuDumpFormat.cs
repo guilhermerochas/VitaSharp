@@ -764,18 +764,12 @@ public sealed class GpuDumpCodec
         }
     }
 
-    /// <summary>A stage's uniform data as dumps hold it: the whole layout, the split slots' bytes put back in place, and
-    /// zeros where the program cannot read (<see cref="GxmProgramInfo.ReadableSlotBytes"/>). Assassin's Creed III
-    /// Liberation binds 16 KB slots of which many programs read 64 bytes, and what the guest left in the rest differs
-    /// from draw to draw: it was half of the uniform bytes a dump stored (348 MB of 34 frames, 176 MB without).</summary>
-    /// <remarks>The result is either <paramref name="data"/> or a buffer reused by the next call (each stage's block is
-    /// written before the next stage's is built).</remarks>
+    /// <summary>A stage's uniform data as dumps hold it: the whole layout, the split slots' bytes put back in place.</summary>
+    /// <remarks>The result of a split layout is in a buffer reused by the next call (each stage's block is written
+    /// before the next stage's is built).</remarks>
     private ReadOnlySpan<byte> RecordedUniforms(DrawCommand d, GxmProgramInfo info, ReadOnlySpan<byte> data, int stage)
     {
-        bool split = info.HasSplit;
-        // data of another length than the layout's is not described by it: recorded as it is
-        int[]? readable = split || data.Length == info.UniformBytes ? info.ReadableSlotBytes : null;
-        if (!split && readable == null)
+        if (!info.HasSplit)
         {
             return data;
         }
@@ -787,22 +781,16 @@ public sealed class GpuDumpCodec
 
         Span<byte> full = _recordedScratch.AsSpan(0, info.UniformBytes);
         full.Clear();
-        List<UniformBufferSlot> slots = info.UniformSlots;
-        for (int i = 0; i < slots.Count; i++)
+        foreach (UniformBufferSlot uniformBufferSlot in info.UniformSlots)
         {
-            UniformBufferSlot slot = slots[i];
-            ReadOnlySpan<byte> bytes = default;
-            if (slot.IsSplit)
+            if (uniformBufferSlot.IsSplit)
             {
-                bytes = d.SplitSpan(stage + slot.Split);
+                d.SplitSpan(stage + uniformBufferSlot.Split).CopyTo(full[uniformBufferSlot.ByteOffset..]);
             }
-            else if (slot.DataOffset < data.Length)
+            else if (uniformBufferSlot.DataOffset < data.Length)
             {
-                bytes = data[slot.DataOffset..];
+                data.Slice(uniformBufferSlot.DataOffset, Math.Min(uniformBufferSlot.ByteSize, data.Length - uniformBufferSlot.DataOffset)).CopyTo(full[uniformBufferSlot.ByteOffset..]);
             }
-
-            int length = Math.Min(readable != null ? readable[i] : slot.ByteSize, bytes.Length);
-            bytes[..length].CopyTo(full[slot.ByteOffset..]);
         }
         return full;
     }

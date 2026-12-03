@@ -65,7 +65,6 @@ public abstract class KernelObject
     /// <summary>Wakes the threads waiting on this object (the caller holds its lock) and records who woke them.</summary>
     protected void WakeWaiters()
     {
-        GuestThread.Current?.ChargeSchedulerWork(); // a signal that wakes a waiter goes through the scheduler
         RecordSignal();
         Monitor.PulseAll(this);
     }

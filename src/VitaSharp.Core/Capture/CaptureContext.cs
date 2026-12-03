@@ -148,13 +148,6 @@ public static class CaptureContext
         {
             sb.AppendLine("boot: " + split);
         }
-
-        // the same span by kind of work: the recording starts long after the line was logged, so it is kept here
-        if (Util.BootPhases.LastLine is { } bootPhases)
-        {
-            sb.AppendLine(bootPhases);
-        }
-
         if (HostInputInfo?.Invoke() is { } hostInput)
         {
             sb.AppendLine("input: " + hostInput);

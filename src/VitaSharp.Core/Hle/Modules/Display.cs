@@ -294,41 +294,9 @@ public sealed partial class Display : HleModule
         PresentTimes[FramesPresented & (PresentTimes.Length - 1)] = now;
         VitaSharp.Core.Util.FrameLedger.OnPresent(FramesPresented);
         VitaSharp.Core.Util.StartupMeter.OnPresent();
-        if (BootPhases.Recording)
-        {
-            LogBootPhases();
-        }
-
         VitaSharp.Core.Util.GcWindow.OnPresent();
         FramesPresented++;
         Presented?.Invoke();
-    }
-
-    /// <summary>The first frame of the session: the PERF boot phases line, with this process's guest threads.</summary>
-    private void LogBootPhases()
-    {
-        var threads = new List<BootPhases.GuestThreadTime>();
-        foreach (GuestThread t in Emu.Kernel.Threads.ToArray())
-        {
-            Cpu.CpuCore core = t.Core;
-            long hle = Volatile.Read(ref core.NativeHleTicks);
-            threads.Add(new BootPhases.GuestThreadTime(t.Name, Volatile.Read(ref core.NativeTicks) - hle, hle, Volatile.Read(ref core.HostJitTicks),
-                Volatile.Read(ref core.BlockCycles), Volatile.Read(ref core.ChargedCycles)));
-        }
-
-        var charges = new List<BootPhases.HleCharge>();
-        foreach (Hle.HleFunction f in Emu.Hle.Functions)
-        {
-            if (f.CallCount > 0)
-            {
-                charges.Add(new BootPhases.HleCharge(f.Name, f.CallCount, f.ChargedCycles));
-            }
-        }
-
-        if (BootPhases.TakeLine(threads, charges) is { } line)
-        {
-            Log.Info(line);
-        }
     }
 
     /// <summary>The process has set a framebuffer (it is showing frames).</summary>
@@ -1008,7 +976,46 @@ public sealed partial class Touch : HleModule
         /// <summary>The vblank sampled last (-1: none yet, nothing to sample backwards from).</summary>
         public long LastVblank = -1;
         public ulong LastTimeStamp;
+        /// <summary>Per sample: the contacts that began in it and the ones that ended in it (the host's presses and
+        /// releases this process sampled), and whether a read handed it over (<see cref="SampleFate"/>).</summary>
+        public readonly int[] Presses = new int[Size];
+        public readonly int[] Releases = new int[Size];
+        public readonly SampleFate[] Fates = new SampleFate[Size];
+        /// <summary>What happened to this process's presses and releases (the "Gravar tudo" log).</summary>
+        public TouchAccounting Accounting;
     }
+
+    /// <summary>Whether a read handed a sample over yet.</summary>
+    enum SampleFate : byte
+    {
+        Pending,
+        Handed,
+        Lost,
+    }
+
+    /// <summary>One process's touch delivery on one panel: the presses and releases its samples took from the host,
+    /// the ones a read (Peek/Read) handed over, the ones never handed over (the sample was overwritten unread: the
+    /// process did not read for 64 vblanks, or peeked fewer buffers than the samples since its previous peek; or a
+    /// Read skipped it because nBufs was smaller than the unread samples, as the driver moves the cursor to the newest),
+    /// and the nBufs of the last Peek and Read, asked and returned.</summary>
+    internal struct TouchAccounting
+    {
+        public long HostPresses;
+        public long HostReleases;
+        public long DeliveredPresses;
+        public long DeliveredReleases;
+        public long LostPresses;
+        public long LostReleases;
+        public long Overwritten;
+        public long SkippedByReadCount;
+        public uint PeekAsked;
+        public int PeekReturned;
+        public uint ReadAsked;
+        public int ReadReturned;
+    }
+
+    /// <summary>This process's touch delivery on panel <paramref name="port"/> (tests, the log).</summary>
+    internal TouchAccounting Accounting(int port) => _rings[port].Accounting;
 
     /// <summary>Reports per sample (SCE_TOUCH_MAX_REPORT).</summary>
     const int MaxReports = 8;
@@ -1131,7 +1138,15 @@ public sealed partial class Touch : HleModule
         touches = touches[..Math.Min(touches.Length, port == 0 ? MappedInput.MaxFrontContacts : MappedInput.MaxBackContacts)];
         SampleRing ring = _rings[port];
         int slot = (int)(ring.Written % SampleRing.Size);
+        if (ring.Written >= SampleRing.Size && ring.Fates[slot] == SampleFate.Pending)
+        {
+            // the driver writes over the oldest sample (SceTouch 3.74 moves the read cursor past it): never handed over
+            Lose(port, slot, "overwritten unread");
+            ring.Accounting.Overwritten++;
+        }
+
         int presses = 0;
+        int releases = 0;
         ulong hash = TouchDiagnostics.Mix(TouchDiagnostics.HashSeed, (uint)touches.Length);
         lock (_ids)
         {
@@ -1162,6 +1177,7 @@ public sealed partial class Touch : HleModule
                 map.Remove(gone[i]);
             }
 
+            releases = goneCount;
             if (overflow)
             {
                 foreach (int hostId in map.Keys.ToList())
@@ -1169,6 +1185,7 @@ public sealed partial class Touch : HleModule
                     if (!Contains(touches, hostId))
                     {
                         map.Remove(hostId);
+                        releases++;
                     }
                 }
             }
@@ -1192,6 +1209,11 @@ public sealed partial class Touch : HleModule
         }
 
         ring.Counts[slot] = touches.Length;
+        ring.Presses[slot] = presses;
+        ring.Releases[slot] = releases;
+        ring.Fates[slot] = SampleFate.Pending;
+        ring.Accounting.HostPresses += presses;
+        ring.Accounting.HostReleases += releases;
         ring.TimeStamps[slot] = stamp;
         ring.LastTimeStamp = stamp;
         ring.Written++;
@@ -1221,6 +1243,13 @@ public sealed partial class Touch : HleModule
         for (int b = 0; b < buffers; b++)
         {
             int slot = (int)((ring.Written - buffers + b) % SampleRing.Size);
+            if (ring.Fates[slot] == SampleFate.Pending)
+            {
+                ring.Fates[slot] = SampleFate.Handed;
+                ring.Accounting.DeliveredPresses += ring.Presses[slot];
+                ring.Accounting.DeliveredReleases += ring.Releases[slot];
+            }
+
             uint buffer = data + (uint)b * 0x90;
             GuestMemory.Write(buffer, ring.TimeStamps[slot]);
             GuestMemory.W32(buffer + 12, (uint)ring.Counts[slot]);
@@ -1269,6 +1298,8 @@ public sealed partial class Touch : HleModule
             SamplesTakenForTest?.Invoke(port);
             int buffers = (int)Math.Min(count, Math.Min(_rings[port].Written, SampleRing.Size));
             WriteSamples(port, data, buffers);
+            _rings[port].Accounting.PeekAsked = count;
+            _rings[port].Accounting.PeekReturned = buffers;
             TouchDiagnostics.Peeked(port, buffers);
             LogDelivered(port, "peek", count, buffers);
             return buffers;
@@ -1303,7 +1334,57 @@ public sealed partial class Touch : HleModule
         }
 
         Log.Info(text.ToString());
+        LogRoute(port);
     }
+
+    /// <summary>A sample no read handed over and none will: its presses and releases count as lost, and the "Gravar
+    /// tudo" log gets a line (under <see cref="MaxRouteLines"/> per process). Under the panel's lock.</summary>
+    void Lose(int port, int slot, string why)
+    {
+        SampleRing ring = _rings[port];
+        ring.Fates[slot] = SampleFate.Lost;
+        int presses = ring.Presses[slot];
+        int releases = ring.Releases[slot];
+        ring.Accounting.LostPresses += presses;
+        ring.Accounting.LostReleases += releases;
+        if (presses + releases == 0)
+        {
+            return;
+        }
+
+        if (_routeLines < MaxRouteLines)
+        {
+            _routeLines++;
+            Log.Info(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"[touch] lost {Emu.Describe()}{(Emu.IsShell ? " shell" : "")}: {(port == 0 ? "front" : "back")} sample t={ring.TimeStamps[slot]} with {presses} press(es) and {releases} release(s) never handed over ({why})"));
+        }
+
+        LogRoute(port);
+    }
+
+    /// <summary>The "Gravar tudo" log of where this process's touches went, in the pattern of the <c>[ctrl] route</c>
+    /// line: the presses and releases its samples took from the host, the ones its reads handed over and the ones lost
+    /// (overwritten unread, skipped by a Read with a smaller nBufs), and the nBufs of its last Peek and Read, asked and
+    /// returned. Written when what a read hands over changes and at every loss, under <see cref="MaxRouteLines"/> lines
+    /// per process.</summary>
+    void LogRoute(int port)
+    {
+        if (_routeLines >= MaxRouteLines)
+        {
+            return;
+        }
+
+        _routeLines++;
+        TouchAccounting a = _rings[port].Accounting;
+        Log.Info(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"[touch] route {Emu.Describe()}{(Emu.IsShell ? " shell" : "")}: {(port == 0 ? "front" : "back")} host presses {a.HostPresses} releases {a.HostReleases} -> delivered presses {a.DeliveredPresses} releases {a.DeliveredReleases}, lost presses {a.LostPresses} releases {a.LostReleases} (samples overwritten unread {a.Overwritten}, skipped by read nBufs {a.SkippedByReadCount}), peek nBufs {a.PeekAsked} -> {a.PeekReturned}, read nBufs {a.ReadAsked} -> {a.ReadReturned}, {(Emu.IsForeground ? "in front" : "background")}, shell claims {(Emu.Vita.TouchClaimedByShell(port) ? "yes" : "no")}"));
+    }
+
+    /// <summary>Lines <see cref="LogRoute"/> and <see cref="Lose"/> write per process at most.</summary>
+    internal const int MaxRouteLines = 400;
+
+    [VitaSharp.Core.SaveState.SnapshotIgnore] // diagnostics only
+    int _routeLines;
 
     // front panel covers 1920x1088; the rear panel's active area is y 108..889 (see sceTouchGetPanelInfo)
     static int PanelX(float x) => (int)Math.Clamp(x * 1919, 0, 1919);
@@ -1366,8 +1447,24 @@ public sealed partial class Touch : HleModule
             }
 
             SamplesTakenForTest?.Invoke(port);
-            long unread = Math.Min(ring.Written - ring.ReadUpTo, SampleRing.Size);
+            // at most 63 unread: when the driver's write index catches the process's cursor it moves the cursor past
+            // the oldest sample (SceTouch 3.74, 64 entries)
+            long unread = Math.Min(ring.Written - ring.ReadUpTo, SampleRing.Size - 1);
             int buffers = (int)Math.Max(1, Math.Min(count, unread));
+            ring.Accounting.ReadAsked = count;
+            ring.Accounting.ReadReturned = buffers;
+            // SceTouch 3.74 copies the newest min(nBufs, unread) and moves the cursor to the newest: the older unread
+            // samples are skipped for good
+            for (long skipped = ring.Written - unread; skipped < ring.Written - buffers; skipped++)
+            {
+                int slot = (int)(skipped % SampleRing.Size);
+                if (ring.Fates[slot] == SampleFate.Pending)
+                {
+                    Lose(port, slot, "skipped by sceTouchRead nBufs");
+                    ring.Accounting.SkippedByReadCount++;
+                }
+            }
+
             WriteSamples(port, data, buffers);
             ring.ReadUpTo = ring.Written;
             TouchDiagnostics.Peeked(port, buffers);

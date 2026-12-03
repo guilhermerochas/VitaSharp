@@ -903,51 +903,6 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     internal IHleCallRecorder? HleCallRecorder { get; set; }
     private static readonly System.Runtime.CompilerServices.StrongBox<long> s_guestCodeAlloc = Util.AllocLedger.Site("guest code (CPU backend)");
 
-    /// <summary>The part of the running call's cost (<see cref="HleCost.ObjectWait"/>) still to be charged: it is charged
-    /// when the call goes through the scheduler (<see cref="ChargeSchedulerWork"/>), and dropped when it returns without
-    /// doing so.</summary>
-    private long _deferredSchedulerCycles;
-
-    /// <summary>
-    /// The cycles an HLE call charges on entry: its class's, but for a call on a semaphore or event flag
-    /// (<see cref="HleCost.ObjectWait"/>) a kernel entry, and the rest only if it goes through the scheduler: it blocks
-    /// the thread or makes another one ready (<see cref="ChargeSchedulerWork"/>). Charged a full scheduler pass each, the
-    /// PSM runtime's Mono, which takes and gives a semaphore around its runtime calls (~210,000 uncontended pairs to its
-    /// first frame), paced 15 s of its 22 s boot on them.
-    /// </summary>
-    private long ChargeAtEntry(HleFunction hleFunction)
-    {
-        long cost = hleFunction.Cost;
-        long entry = HleCosts.Cycles(HleCost.KernelEntry);
-        if (hleFunction.CostClass == HleCost.ObjectWait && s_deferSchedulerCost)
-        {
-            _deferredSchedulerCycles = cost - entry;
-            return entry;
-        }
-
-        _deferredSchedulerCycles = 0;
-        return cost;
-    }
-
-    /// <summary>VITASHARP_SCHEDULER_COST=always (A/B): a call on a semaphore or event flag pays the whole class whether it
-    /// went through the scheduler or not (the model before the PSM boot measurement).</summary>
-    private static readonly bool s_deferSchedulerCost = Environment.GetEnvironmentVariable(Util.EnvVars.SchedulerCost) != "always";
-
-    /// <summary>
-    /// The current HLE call goes through the scheduler: it blocks this thread (<see cref="Scheduler.Release"/>, a
-    /// yield) or wakes a waiter (<see cref="KernelObject"/>'s wake-up). Charges the rest of its scheduler cost now,
-    /// once, before the thread's emulated position is settled for the block. Called on the thread itself only.
-    /// </summary>
-    internal void ChargeSchedulerWork()
-    {
-        long cycles = _deferredSchedulerCycles;
-        if (cycles > 0)
-        {
-            _deferredSchedulerCycles = 0;
-            Core.ChargeInstructions(cycles);
-        }
-    }
-
     private void DispatchHle(CpuState* s)
     {
         long alloc0 = GC.GetAllocatedBytesForCurrentThread();
@@ -970,8 +925,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         NoteHleCallForLoop(hleFunction, s->R[0], s->R[14]);
         hleFunction.CallCount++;
         long charged0 = Core.ChargedCycles;
-        long outerDeferred = _deferredSchedulerCycles; // the wait this call runs in a callback of
-        Core.ChargeInstructions(ChargeAtEntry(hleFunction));
+        Core.ChargeInstructions(hleFunction.Cost);
         // tracing checks live in a separate method: a lambda capturing f here would allocate a closure on every HLE call
         bool trace = (_emu.TraceHle || _emu.TraceHleOnly != null || _emu.TraceHleFrames != null) && TraceHleCall(hleFunction, s);
         if (_emu.BacktraceHle != null && hleFunction.Name == _emu.BacktraceHle)
@@ -1052,7 +1006,6 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 Wait.ServiceCall(); // the caller waits for the server's reply in the kernel (Hle.HleCost.ServiceCall)
             }
 
-            _deferredSchedulerCycles = outerDeferred; // what this call left uncharged is dropped: it was a kernel entry
             hleFunction.ChargedCycles += Core.ChargedCycles - charged0;
             hleFunction.AllocatedBytes += GC.GetAllocatedBytesForCurrentThread() - alloc0;
             if (dbg)

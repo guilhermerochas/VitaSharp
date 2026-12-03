@@ -76,7 +76,6 @@ public abstract partial class EventObject
     {
         uint before = CorePattern;
         ulong beforeData = CoreUserData;
-        bool woke = false;
         CorePattern |= bits;
         CoreUserData = userData;
         for (LinkedListNode<CoreWaiter>? node = _coreWaiters.First; node != null;)
@@ -109,15 +108,9 @@ public abstract partial class EventObject
                 }
 
                 _coreWaiters.Remove(node);
-                woke = true;
             }
 
             node = next;
-        }
-
-        if (woke)
-        {
-            GuestThread.Current?.ChargeSchedulerWork(); // the set made a waiter ready: it went through the scheduler
         }
 
         if (pulse)

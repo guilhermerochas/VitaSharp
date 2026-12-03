@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
 using VitaSharp.Core.Host;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Input;
 
@@ -39,7 +41,12 @@ public sealed class TouchSampler
     // host pointer id -> contact id, for the fingers down now
     private readonly int[] _hostIds = new int[MaxContacts];
     private readonly int[] _ids = new int[MaxContacts];
+    private readonly long[] _pressUs = new long[MaxContacts];
     private int _liveCount;
+    private int _contactLines;
+
+    /// <summary>Lines about how long each contact lasted a sampler writes at most.</summary>
+    internal const int MaxContactLines = 200;
     private int _nextId = 1;
 
     /// <summary>A sampler on the host's monotonic clock (<see cref="StopwatchMicroseconds"/>), or on
@@ -73,17 +80,21 @@ public sealed class TouchSampler
 
             Span<int> hostIds = stackalloc int[MaxContacts];
             Span<int> ids = stackalloc int[MaxContacts];
+            Span<long> presses = stackalloc long[MaxContacts];
+            LogEndedContacts(fingers, time);
             int n = Math.Min(fingers.Length, MaxContacts);
             int slot = (_newest + 1) % Capacity;
             for (int i = 0; i < n; i++)
             {
                 int hostId = fingers[i].Id;
                 int id = 0;
+                long press = time;
                 for (int k = 0; k < _liveCount; k++)
                 {
                     if (_hostIds[k] == hostId)
                     {
                         id = _ids[k];
+                        press = _pressUs[k];
                         break;
                     }
                 }
@@ -96,17 +107,43 @@ public sealed class TouchSampler
 
                 hostIds[i] = hostId;
                 ids[i] = id;
+                presses[i] = press;
                 _contacts[slot * MaxContacts + i] = new TouchPoint(id, fingers[i].X, fingers[i].Y);
             }
 
             hostIds[..n].CopyTo(_hostIds);
             ids[..n].CopyTo(_ids);
+            presses[..n].CopyTo(_pressUs);
             _liveCount = n;
             _timeUs[slot] = time;
             _count[slot] = n;
             _newest = slot;
             _filled = Math.Min(_filled + 1, Capacity);
             Changes++;
+        }
+    }
+
+    /// <summary>
+    /// The "Gravar tudo" log of how long the fingers that lift now were down on the host. The driver takes one sample
+    /// per vblank and keeps only what is down in it (SceTouch 3.74), so a contact shorter than a vblank may be in none:
+    /// no process's <c>[touch] route</c> line counts it, and this line tells it from a contact the driver lost. Under
+    /// the lock.
+    /// </summary>
+    private void LogEndedContacts(ReadOnlySpan<TouchPoint> fingers, long time)
+    {
+        for (int k = 0; k < _liveCount; k++)
+        {
+            bool down = false;
+            foreach (TouchPoint finger in fingers)
+            {
+                down |= finger.Id == _hostIds[k];
+            }
+
+            if (!down && _contactLines < MaxContactLines)
+            {
+                _contactLines++;
+                Log.Info(string.Create(CultureInfo.InvariantCulture, $"[touch] host contact {_ids[k]} lasted {(time - _pressUs[k]) / 1000.0:F1} ms"));
+            }
         }
     }
 
