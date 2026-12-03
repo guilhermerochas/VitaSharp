@@ -358,27 +358,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   dorme), então vai aos de trás; a chamada sai de todas as filas, roda os callbacks e refaz a primeira passada só nos
   eventos ainda sem resultado, entrando no fim das filas, com o mesmo prazo; callbacks notificados antes da espera
   rodam antes da primeira passada. Era bug (os callbacks rodavam com a chamada ainda nas filas), corrigido.
-- [ ] [P3][G] **Contratos do escalonador e do ritmo da CPU:** quem roda primeiro por prioridade e afinidade, quanto tempo de
-  guest passa por chamada HLE e por espera, o que acorda quem; uma mudança de desempenho que altere a ordem entre
-  threads quebra um teste.
-  Em andamento (16/11/2026, sched1, test/sched-contracts-1; junto em 18/11/2026, feat/pend1): ordem de prontos do
-  threadmgr 3.74 no `Scheduler` (o núcleo livre vai ao primeiro da maior prioridade, por chegada dentro da prioridade;
-  quem é preemptado por uma prioridade maior volta à frente da sua, quem cede a um igual vai para trás) e
-  `SchedulerContractTests` (6 casos, ordem forçada por portões e `Scheduler.IsWaitingForCore`). Feito em parte
-  (01/12/2026, sched1, test/sched1; em "Corrigido, falta o usuário testar"): preempção ao acordar uma prioridade maior e
-  o mínimo do sceKernelDelayThread. Falta: (1) **afinidade**: o `Scheduler` ignora `GuestThread.Affinity` (um pool só de
-  3 núcleos); no Vita duas threads presas ao mesmo núcleo (0x10000) nunca rodam juntas e o threadmgr preempta só nos
-  núcleos da máscara; precisa de um núcleo por vaga no pool, grande. (2) **sceKernelDelayThread(0)**: o threadmgr 3.74
-  devolve 0x80020005 sem esperar quando a versão de SDK do processo é maior que 0x020FFFFF (no processo do kernel
-  sempre) e só arma uma espera de 0 us para SDKs antigos; o HLE faz `Thread.Yield` do host e devolve 0, e o `sched_yield`
-  do Mono (MonoBridge) depende disso: muda o comportamento de laços de espera, A/B em jogo antes. (3) A preempção acontece
-  na checagem periódica (`CpuCore`, a cada janela de instruções), não na hora como a interrupção do Vita; o
-  `sceKernelChangeThreadPriority` que baixa a própria prioridade também só cede na próxima checagem. (4) O round-robin
-  entre iguais com todos os núcleos ocupados (`ShouldYield` cede a uma prioridade igual) não foi conferido no threadmgr:
-  se o Vita não fatiar o tempo entre iguais, é divergência. (5) O tempo de guest por chamada HLE e por espera.
-  (3) e (4) fechados (01/12/2026, sched2, test/sched2; em "Corrigido, falta o usuário testar"). (1) fechado
-  (01/12/2026, sched3, test/sched3; em "Corrigido, falta o usuário testar"). A posição na fila de quem muda de
-  prioridade fechada (01/12/2026, sched4, test/sched4; em "Corrigido, falta o usuário testar"). Falta: (2) e (5).
 - [x] **Custos do HLE:** a classe de custo de cada função (código de usuário, entrada no kernel, espera) testada como
   contrato, sem depender do nome. Feito: `[Hle(Cost = HleCost...)]` por função e `HleModule.DefaultCost` por
   biblioteca, `CallbackWait = true` nas esperas com callbacks; `HleCostTests` confere as classes, o custo cobrado por
@@ -3678,6 +3657,19 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (03/12/2026, falta testar) [P3][G] **Contratos do escalonador e do ritmo da CPU** (item inteiro; as partes de ordem,
+  preempção, afinidade e fila estão nas entradas de 01/12/2026 abaixo). Últimas duas:
+  (2) **sceKernelDelayThread(0)**. A função comum aos exports sceKernelDelayThread* do threadmgr 3.74 (0x810047b0) devolve
+  INVALID_ARGUMENT, sem esperar e sem trocar de thread, para o processo do kernel e para programas de SDK maior que
+  0x020FFFFF; SDK mais antigo (ou sem versão) recebe 0. O HLE devolvia 0 a todos. Os exports *200 sobem o pedido antes e
+  nunca chegam ali com 0. O `sched_yield` da bridge do runtime PSM 2.01 (0x8100741c) é só "devolve 0", e o `MonoBridge`
+  agora faz o mesmo. A thread que recebe o erro continua no núcleo dela, como já continuava; uma de prioridade maior a
+  interrompe. A/B: `VITASHARP_DELAY_ZERO=yield`. F8: a linha da thread mostra `refused-delays=N`.
+  (5) **Tempo de guest por chamada e por espera**: `HleCostTests` fixa o que o modelo cobra por mutex, lwmutex, cond,
+  lwcond, msgpipe e delay, e o prazo de cada espera com tempo-limite, com o relógio do guest parado.
+  O que testar: jogos de SDK 2.10 ou mais novo (Killzone, FIFA 13, Dead Space) em gameplay, com fps e áudio iguais; um app
+  PSM (Nebula Sentinel, GravityNinja) abrindo normalmente. Se um jogo travar onde não travava, repetir com
+  `VITASHARP_DELAY_ZERO=yield` e mandar o F8 das duas execuções.
 - (03/12/2026, falta testar) [P2] **PSM: boot lento (19-25 s do início do jogo ao primeiro quadro).** 15 s eram cobrança
   de ~211 mil pares `sceKernelWaitSema`/`SignalSema` sem disputa do Mono, 12.000 ciclos por chamada a 333 MHz. No
   threadmgr 3.74 (só estudo) a espera de semáforo ou event flag já satisfeita, o poll, o clear e o sinal sem ninguém na

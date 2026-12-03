@@ -189,6 +189,10 @@ public static class EnvVars
     /// blocks nor wakes a thread; default: a kernel entry, plus the rest only when it goes through the scheduler
     /// (Kernel/GuestThread.cs ChargeAtEntry).</summary>
     public const string SchedulerCost = "VITASHARP_SCHEDULER_COST";
+    /// <summary>=yield (A/B): sceKernelDelayThread(0) returns 0 for every program, as before 03/12/2026; default: as
+    /// threadmgr 3.74, INVALID_ARGUMENT for a program built with an SDK newer than 0x020FFFFF and for
+    /// kernel threads (Hle/Modules/ThreadMgr.cs).</summary>
+    public const string DelayZero = "VITASHARP_DELAY_ZERO";
     public const string BtDraw = "VITASHARP_BT_DRAW";
     public const string Cpu = "VITASHARP_CPU";
     public const string CpuMhz = "VITASHARP_CPU_MHZ";

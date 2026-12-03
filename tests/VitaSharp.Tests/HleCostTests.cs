@@ -77,6 +77,16 @@ public sealed class HleCostTests : IDisposable
     [InlineData("sceKernelWaitSemaCB", HleCost.ObjectWait)]
     [InlineData("sceKernelSignalSema", HleCost.ObjectWait)]
     [InlineData("sceKernelWaitEventFlag", HleCost.ObjectWait)]
+    [InlineData("sceKernelSetEventFlag", HleCost.ObjectWait)]
+    [InlineData("sceKernelPollSema", HleCost.ObjectWait)]
+    [InlineData("sceKernelWaitCond", HleCost.SchedulerWait)]
+    [InlineData("sceKernelSignalCond", HleCost.SchedulerWait)]
+    [InlineData("sceKernelWaitLwCond", HleCost.SchedulerWait)]
+    [InlineData("sceKernelSignalLwCond", HleCost.SchedulerWait)]
+    [InlineData("sceKernelSendMsgPipe", HleCost.SchedulerWait)]
+    [InlineData("sceKernelReceiveMsgPipe", HleCost.SchedulerWait)]
+    [InlineData("sceKernelTrySendMsgPipe", HleCost.KernelEntry)]
+    [InlineData("sceKernelWaitThreadEnd", HleCost.SchedulerWait)]
     // IPC requests to a system service (the firmware library is a SceIpmi client): the caller waits for the reply
     [InlineData("sceNpTrophyGetTrophyInfo", HleCost.ServiceCall)]
     [InlineData("sceNpTrophyCreateContext", HleCost.ServiceCall)]
@@ -521,5 +531,172 @@ public sealed class HleCostTests : IDisposable
         Assert.Equal(callbackFirst ? 1 : 0, callbackRuns);
         long callbackCharged = callbackRuns * hle.GetFunction(callbackIndex).Cost;
         Assert.Equal(HleCosts.Cycles(HleCost.SchedulerWait) + callbackCharged, waiterCharged);
+    }
+
+    /// <summary>Creates the objects of the waits below, all of them unavailable to a caller that is not the holder: the
+    /// semaphore and the flag empty, the mutexes held by the calling thread, the pipe with nothing in it.</summary>
+    private (int Sema, int Flag, int Mutex, uint LwMutex, int Pipe) CreateUnavailableObjects(Core.Hle.Modules.ThreadMgr threadMgr)
+    {
+        uint lwMutex = _harness.Alloc(32);
+        int sema = HleHarness.Call(threadMgr, "sceKernelCreateSema", "sema", 0u, 0, 1, 0u);
+        int flag = HleHarness.Call(threadMgr, "sceKernelCreateEventFlag", "flag", 0u, 0u, 0u);
+        int mutex = HleHarness.Call(threadMgr, "sceKernelCreateMutex", "mutex", 0u, 1, 0u);
+        Assert.Equal(0, HleHarness.Call(threadMgr, "sceKernelCreateLwMutex", lwMutex, "lwmutex", 0u, 1, 0u));
+        int pipe = HleHarness.Call(threadMgr, "sceKernelCreateMsgPipe", "pipe", 0x40u, 0u, 0x1000u, 0u);
+        Assert.True(sema > 0 && flag > 0 && mutex > 0 && pipe > 0);
+        return (sema, flag, mutex, lwMutex, pipe);
+    }
+
+    /// <summary>More than the guest time a wait may start ahead of the clock by (the call's own charge, and the pacing lead
+    /// a delay adds, up to 5 ms): the clock moved by the wait's length and this is past its deadline.</summary>
+    private const long LeadUs = 20_000;
+
+    /// <summary>
+    /// A wait that runs out of time, for each kind of object: its deadline is the timeout it was given, on guest time,
+    /// the time left is 0, and the thread is charged its class (a wait on a mutex the kernel entry, on a lightweight one
+    /// the user call, the others the whole scheduler pass). The guest clock only moves when the test moves it.
+    /// </summary>
+    [Theory]
+    [InlineData("sceKernelWaitSema", 12_000)]
+    [InlineData("sceKernelWaitEventFlag", 12_000)]
+    [InlineData("sceKernelLockMutex", 2_000)]
+    [InlineData("sceKernelLockLwMutex", 50)]
+    [InlineData("sceKernelWaitCond", 12_000)]
+    [InlineData("sceKernelWaitLwCond", 12_000)]
+    [InlineData("sceKernelReceiveMsgPipe", 12_000)]
+    public void AWaitThatTimesOutTakesItsTimeoutAndChargesItsClass(string name, long cycles)
+    {
+        const uint TimeoutUs = 5_000;
+        Core.Hle.Modules.ThreadMgr threadMgr = _harness.Module<Core.Hle.Modules.ThreadMgr>();
+        uint wait = Stub(name);
+        uint timeout = _harness.Word(TimeoutUs);
+        uint buffer = _harness.Alloc(16);
+        uint lwCond = _harness.Alloc(32);
+        using var release = new ManualResetEventSlim();
+        using var created = new ManualResetEventSlim();
+        (int Sema, int Flag, int Mutex, uint LwMutex, int Pipe) objects = default;
+        HleHarness.GuestRun holder = _harness.Start(_ =>
+        {
+            objects = CreateUnavailableObjects(threadMgr);
+            created.Set();
+            release.Wait();
+        }, "holder");
+        HleHarness.Until(() => created.IsSet || holder.Failure != null, "the objects");
+        Assert.Null(holder.Failure);
+        using var clock = ControlledGuestClock.Stop();
+        uint result = 0;
+        long charged = -1;
+        HleHarness.GuestRun waiter = _harness.Start(t =>
+        {
+            uint[] arguments = [];
+            switch (name)
+            {
+                case "sceKernelWaitSema":
+                    arguments = [(uint)objects.Sema, 1, timeout];
+                    break;
+                case "sceKernelWaitEventFlag":
+                    arguments = [(uint)objects.Flag, 1, 1, 0, timeout];
+                    break;
+                case "sceKernelLockMutex":
+                    arguments = [(uint)objects.Mutex, 1, timeout];
+                    break;
+                case "sceKernelLockLwMutex":
+                    arguments = [objects.LwMutex, 1, timeout];
+                    break;
+                case "sceKernelWaitCond":
+                    int own = HleHarness.Call(threadMgr, "sceKernelCreateMutex", "own", 0u, 1, 0u);
+                    arguments = [(uint)HleHarness.Call(threadMgr, "sceKernelCreateCond", "cond", 0u, own, 0u), timeout];
+                    break;
+                case "sceKernelWaitLwCond":
+                    uint ownLight = _harness.Alloc(32);
+                    Assert.Equal(0, HleHarness.Call(threadMgr, "sceKernelCreateLwMutex", ownLight, "own", 0u, 1, 0u));
+                    Assert.Equal(0, HleHarness.Call(threadMgr, "sceKernelCreateLwCond", lwCond, "cond", 0u, ownLight, 0u));
+                    arguments = [lwCond, timeout];
+                    break;
+                case "sceKernelReceiveMsgPipe":
+                    arguments = [(uint)objects.Pipe, buffer, 4, 0, 0, timeout];
+                    break;
+            }
+
+            long before = t.Core.ChargedCycles;
+            result = t.CallGuest(wait, arguments);
+            charged = t.Core.ChargedCycles - before;
+        }, "waiter");
+        HleHarness.Until(() => waiter.Thread.WaitLimitUs >= 0 || waiter.Failure != null, "the wait to be armed");
+        Assert.Null(waiter.Failure);
+        Assert.Equal(TimeoutUs, waiter.Thread.WaitLimitUs);
+        clock.Advance(TimeoutUs + LeadUs);
+        _harness.Join(waiter);
+        release.Set();
+        _harness.Join(holder);
+        Assert.Equal(unchecked((uint)SceError.WAIT_TIMEOUT), result);
+        Assert.Equal(0u, Core.Memory.GuestMemory.R32(timeout));
+        Assert.Equal(cycles, charged);
+    }
+
+    /// <summary>
+    /// Calls that find the object free, or signal nobody: a mutex pays a kernel entry per call, a lightweight one a user
+    /// call; a cond signal and a message pipe transfer the whole scheduler pass, their Try variants a kernel entry.
+    /// </summary>
+    [Fact]
+    public void CallsWithoutContentionChargeTheirClass()
+    {
+        Core.Hle.Modules.ThreadMgr threadMgr = _harness.Module<Core.Hle.Modules.ThreadMgr>();
+        string[] names =
+        [
+            "sceKernelLockMutex", "sceKernelUnlockMutex", "sceKernelLockLwMutex", "sceKernelUnlockLwMutex",
+            "sceKernelSignalCond", "sceKernelSignalLwCond", "sceKernelSendMsgPipe", "sceKernelReceiveMsgPipe",
+            "sceKernelTrySendMsgPipe", "sceKernelTryReceiveMsgPipe",
+        ];
+        uint[] stubs = [.. names.Select(Stub)];
+        var charged = new Dictionary<string, long>();
+        _harness.OnGuest(t =>
+        {
+            uint lwMutex = _harness.Alloc(32);
+            uint lwCond = _harness.Alloc(32);
+            uint buffer = _harness.Alloc(16);
+            uint mutex = (uint)HleHarness.Call(threadMgr, "sceKernelCreateMutex", "mutex", 0u, 0, 0u);
+            uint cond = (uint)HleHarness.Call(threadMgr, "sceKernelCreateCond", "cond", 0u, (int)mutex, 0u);
+            uint pipe = (uint)HleHarness.Call(threadMgr, "sceKernelCreateMsgPipe", "pipe", 0x40u, 0u, 0x1000u, 0u);
+            Assert.Equal(0, HleHarness.Call(threadMgr, "sceKernelCreateLwMutex", lwMutex, "lwmutex", 0u, 0, 0u));
+            Assert.Equal(0, HleHarness.Call(threadMgr, "sceKernelCreateLwCond", lwCond, "lwcond", 0u, lwMutex, 0u));
+            uint[][] arguments =
+            [
+                [mutex, 1, 0], [mutex, 1], [lwMutex, 1, 0], [lwMutex, 1],
+                [cond], [lwCond], [pipe, buffer, 4, 0, 0, 0], [pipe, buffer, 4, 0, 0, 0],
+                [pipe, buffer, 4, 0, 0], [pipe, buffer, 4, 0, 0],
+            ];
+            for (int i = 0; i < names.Length; i++)
+            {
+                long before = t.Core.ChargedCycles;
+                Assert.Equal(0u, t.CallGuest(stubs[i], arguments[i]));
+                charged[names[i]] = t.Core.ChargedCycles - before;
+            }
+        });
+        Assert.Equal([2_000, 2_000, 50, 50, 12_000, 12_000, 12_000, 12_000, 2_000, 2_000], names.Select(n => charged[n]));
+    }
+
+    /// <summary>A delay charges one scheduler pass whatever its length: the time asleep is not CPU time.</summary>
+    [Theory]
+    [InlineData("sceKernelDelayThread", 200)]
+    [InlineData("sceKernelDelayThread", 50_000)]
+    [InlineData("sceKernelDelayThreadCB", 50_000)]
+    public void ADelayChargesTheSameWhateverItsLength(string name, int delayUs)
+    {
+        uint delay = Stub(name);
+        using var clock = ControlledGuestClock.Stop();
+        long charged = -1;
+        HleHarness.GuestRun sleeper = _harness.Start(t =>
+        {
+            long before = t.Core.ChargedCycles;
+            Assert.Equal(0u, t.CallGuest(delay, (uint)delayUs));
+            charged = t.Core.ChargedCycles - before;
+        }, "sleeper");
+        HleHarness.Until(() => sleeper.Thread.WaitLimitUs >= 0 || sleeper.Failure != null, "the delay to be armed");
+        Assert.Null(sleeper.Failure);
+        Assert.Equal(delayUs, sleeper.Thread.WaitLimitUs);
+        clock.Advance(delayUs + LeadUs);
+        _harness.Join(sleeper);
+        Assert.Equal(12_000, charged);
     }
 }

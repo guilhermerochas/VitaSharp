@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
+using VitaSharp.Core.Memory;
 using static VitaSharp.Tests.HleHarness;
 
 namespace VitaSharp.Tests;
@@ -971,5 +972,101 @@ public sealed class SchedulerContractTests : IDisposable
         clock.Advance(armedUs + 1);
         _h.Join(sleeper);
         Assert.Equal(armedUs, armed);
+    }
+
+    /// <summary>Gives the test process a SceProcessParam with this SDK version (+0xC).</summary>
+    private void SetSdkVersion(uint sdkVersion)
+    {
+        uint processParam = _h.Alloc(0x34);
+        GuestMemory.W32(processParam, 0x34);
+        GuestMemory.W32(processParam + 4, 0x32505350); // "PSP2"
+        GuestMemory.W32(processParam + 8, 6);
+        GuestMemory.W32(processParam + 0xC, sdkVersion);
+        typeof(VitaSharp.Core.Loader.Linker).GetProperty("ProcessParam")!.SetValue(_h.Emu.Linker, processParam);
+    }
+
+    /// <summary>
+    /// A delay of 0 us (threadmgr 3.74, the delay common to every sceKernelDelayThread* export): INVALID_ARGUMENT for a
+    /// process built with an SDK newer than 0x020FFFFF and for the kernel process, with no wait and the core kept;
+    /// served (0) for an older SDK and for a process without an SDK version. The F8 thread line counts the refused ones.
+    /// </summary>
+    [Theory]
+    [InlineData("sceKernelDelayThread", 0x03570011u, false, true)]
+    [InlineData("sceKernelDelayThread", 0x02100000u, false, true)]
+    [InlineData("sceKernelDelayThreadCB", 0x02100000u, false, true)]
+    [InlineData("sceKernelDelayThread", 0x020FFFFFu, false, false)]
+    [InlineData("sceKernelDelayThreadCB", 0x01800000u, false, false)]
+    [InlineData("sceKernelDelayThread", 0u, false, false)]
+    [InlineData("sceKernelDelayThread", 0x01800000u, true, true)]
+    public void AZeroDelayIsRefusedForNewSdksAndTheKernel(string function, uint sdkVersion, bool kernelThread, bool refused)
+    {
+        SetSdkVersion(sdkVersion);
+        ThreadMgr threadMgr = _h.Module<ThreadMgr>();
+        int result = 1;
+        int released = -1;
+        string described = "";
+        _h.OnGuest(th =>
+        {
+            th.KernelMode = kernelThread;
+            int before = th.WaitReleases;
+            result = Call(threadMgr, function, 0u);
+            released = th.WaitReleases - before;
+            described = th.Describe();
+            th.KernelMode = false;
+        });
+        Assert.Equal(refused ? SceError.INVALID_ARGUMENT : 0, result);
+        Assert.Equal(0, released);
+        Assert.Equal(refused, described.Contains(" refused-delays=1", StringComparison.Ordinal));
+    }
+
+    /// <summary>The A/B key serves a 0 us delay for every program again.</summary>
+    [Fact]
+    public void TheDelayZeroKeyServesAZeroDelay()
+    {
+        SetSdkVersion(0x03570011);
+        ThreadMgr threadMgr = _h.Module<ThreadMgr>();
+        bool before = ThreadMgr.ZeroDelayYields;
+        ThreadMgr.ZeroDelayYields = true;
+        try
+        {
+            _h.OnGuest(_ => Assert.Equal(0, Call(threadMgr, "sceKernelDelayThread", 0u)));
+        }
+        finally
+        {
+            ThreadMgr.ZeroDelayYields = before;
+        }
+    }
+
+    /// <summary>
+    /// A program that polls with sceKernelDelayThread(0) and gets the error at once spins on its core: on the console a
+    /// higher-priority thread preempts it there, and that is what lets the loop end when every core is taken.
+    /// </summary>
+    [Fact]
+    public void ALoopOfRefusedDelaysIsPreemptedByAHigherPriority()
+    {
+        SetSdkVersion(0x03570011);
+        ManualResetEventSlim gate = Gate();
+        List<GuestRun> holders = FillCores(gate, leaveFree: 1);
+        ThreadMgr threadMgr = _h.Module<ThreadMgr>();
+        bool polling = false;
+        bool flag = false;
+        GuestRun poller = _h.Start(th =>
+        {
+            while (!Volatile.Read(ref flag))
+            {
+                Assert.Equal(SceError.INVALID_ARGUMENT, Call(threadMgr, "sceKernelDelayThread", 0u));
+                Volatile.Write(ref polling, true);
+                if (Scheduler.ShouldYield(th)) // the check the CPU core makes between blocks of guest code
+                {
+                    Scheduler.Yield(th);
+                }
+            }
+        }, "poller", 160);
+        Until(() => Volatile.Read(ref polling), "the poller to spin");
+        GuestRun setter = _h.Start(_ => Volatile.Write(ref flag, true), "setter", 100);
+        _h.Join(setter);
+        _h.Join(poller);
+        gate.Set();
+        JoinAll(holders);
     }
 }
