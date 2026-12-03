@@ -10,7 +10,7 @@ namespace VitaSharp.Core.Gpu;
 /// Ordered queue of GPU work executed on a dedicated worker thread. Without a backend (headless runs) the
 /// commands are simply retired, so notifications and sync points still advance and games keep running.
 /// </summary>
-public sealed class GpuQueue : IDisposable
+public sealed partial class GpuQueue : IDisposable
 {
     // ConcurrentQueue + SemaphoreSlim instead of BlockingCollection: a timed TryTake allocates a cancellation source per
     // poll, and the worker polls thousands of times per second
@@ -352,6 +352,8 @@ public sealed class GpuQueue : IDisposable
         public readonly Queue<GpuCommand> Commands = new();
         /// <summary>When the draw at the head started waiting.</summary>
         public long Since;
+        /// <summary>When the lane was made (PERF scenes per process: the time the process's draws were held).</summary>
+        public long Created;
     }
 
     /// <summary>Worker only: the lanes of processes with held commands.</summary>
@@ -367,8 +369,9 @@ public sealed class GpuQueue : IDisposable
     private bool WaitedFor(int pid, long sequence) =>
         _maxWaitedByPid.TryGetValue(pid, out long w) && w >= sequence || _maxWaitedByPid.TryGetValue(0, out long h) && h >= sequence;
 
-    private static void EndGateEarly(SceneGate gate)
+    private static void EndGateEarly(SceneGate gate, int pid, bool timedOut)
     {
+        CountEarlyGate(pid, timedOut);
         gate.End();
         if (Interlocked.Increment(ref SceneGateReleases) == 1)
         {
@@ -393,7 +396,7 @@ public sealed class GpuQueue : IDisposable
                         break;
                     }
 
-                    EndGateEarly(g);
+                    EndGateEarly(g, pid, !WaitedFor(pid, gpuCommand.Sequence));
                 }
                 lane.Commands.Dequeue();
                 ExecuteOne(gpuCommand);
@@ -401,6 +404,7 @@ public sealed class GpuQueue : IDisposable
             }
             if (lane.Commands.Count == 0)
             {
+                CountHeldLane(pid, now - lane.Created);
                 _drained.Add(pid);
             }
         }
@@ -534,6 +538,10 @@ public sealed class GpuQueue : IDisposable
         }
         long seq = SharedByProcesses ? SubmitArbitrated(cmd) : Enqueue(cmd);
         TrackSceneThread(cmd);
+        if (cmd is BeginSceneCommand or EndSceneCommand)
+        {
+            CountSubmittedScene(cmd, cmd.Pid != 0 ? cmd.Pid : Kernel.ProcessScope.CurrentPid);
+        }
         return seq;
     }
 
@@ -811,7 +819,9 @@ public sealed class GpuQueue : IDisposable
 
     public static void CountGuestWait(GuestWait site, long t0)
     {
-        Interlocked.Add(ref s_guestWaitTicks[(int)site], System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+        long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+        CountProcessGpuWait(Kernel.ProcessScope.CurrentPid, ticks);
+        Interlocked.Add(ref s_guestWaitTicks[(int)site], ticks);
         Interlocked.Increment(ref s_guestWaitCount[(int)site]);
     }
 
@@ -996,7 +1006,8 @@ public sealed class GpuQueue : IDisposable
                 {
                     if (lane == null)
                     {
-                        _held[cmd.Pid] = lane = new HeldLane { Since = System.Diagnostics.Stopwatch.GetTimestamp() };
+                        long heldSince = System.Diagnostics.Stopwatch.GetTimestamp();
+                        _held[cmd.Pid] = lane = new HeldLane { Since = heldSince, Created = heldSince };
                     }
 
                     lane.Commands.Enqueue(cmd);
@@ -1006,7 +1017,7 @@ public sealed class GpuQueue : IDisposable
             }
             if (HoldsScenes && cmd is DrawCommand { Gate: { Ended: false } waited })
             {
-                EndGateEarly(waited); // its process waits for it
+                EndGateEarly(waited, cmd.Pid, timedOut: false); // its process waits for it
             }
 
             ExecuteOne(cmd);
@@ -1023,6 +1034,7 @@ public sealed class GpuQueue : IDisposable
         }
 
         TrackExecutedScene(cmd);
+        CountExecutedScene(cmd);
         // set before the command's callback and its scene gate run: a hang report names the command the worker is held
         // in (a sync object wait inside a callback, a held draw), not "nothing"
         _executing = cmd;

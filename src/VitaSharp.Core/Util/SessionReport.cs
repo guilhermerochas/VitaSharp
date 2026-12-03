@@ -355,6 +355,12 @@ public static class SessionReport
         }
 
         yield return VitaSharp.Core.Gpu.GpuQueue.GuestWaitReport(VitaSharp.Core.Hle.Modules.Display.FramesPresented);
+        // each process's scenes on the shared GPU: how long they stay open, held draws, waits (Gpu/GpuQueue.SceneTimes.cs)
+        if (VitaSharp.Core.Gpu.GpuQueue.SceneTimesReport(emu, VitaSharp.Core.Hle.Modules.Display.FramesPresented) is { } sceneTimes)
+        {
+            yield return sceneTimes;
+        }
+
         long hwPics = VitaSharp.Core.Media.FFmpegVideoDecoder.HardwarePictures, swPics = VitaSharp.Core.Media.FFmpegVideoDecoder.SoftwarePictures;
         if (hwPics + swPics > 0)
         {

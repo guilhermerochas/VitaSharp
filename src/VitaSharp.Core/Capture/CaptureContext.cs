@@ -226,6 +226,13 @@ public static class CaptureContext
         sb.AppendLine(VitaSharp.Core.Kernel.WorkClock.Line());
         // the GPU time and the machine's load: at the stop, over the recording (other programs loading the machine)
         sb.AppendLine(s_captureWindow.Line(Hle.Modules.Display.FramesPresented) ?? "PERF window: from here (the stop's line covers the recording)");
+        // each process's scenes on the shared GPU (Gpu/GpuQueue.SceneTimes.cs): a process slow next to another one (the
+        // shell's keyboard over an application) shows whether its scenes stay open, wait on the worker or wait for the GPU
+        if (Gpu.GpuQueue.SceneTimesReport(emu, Hle.Modules.Display.FramesPresented) is { } sceneTimes)
+        {
+            sb.AppendLine(sceneTimes);
+        }
+
 
         // guards or host faults for data aborts: the guards cost generated code time on every thread
         sb.AppendLine(Cpu.Native.HostFaultAborts.ModeLine(emu.Vita.DataAbortHandlerRegistered));

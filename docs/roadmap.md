@@ -2833,7 +2833,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Confirmado pelo usuário (08/11/2026)
 - [ ] [P3][G] Sistema do Vita de verdade (ver docs/notes/system-apps.md): o shell já mostra os jogos, roda vários processos e faz a
   configuração inicial; falta o app de Troféus/Configurações desenharem (composição da tela compartilhada), o botão PS
-  no PC, o texto cortado no boot direto, o travamento do teclado na tela (IME) e as funções restantes (sensor de
+  no PC, o texto cortado no boot direto, o círculo que não fecha o teclado na tela (IME) e as funções restantes (sensor de
   movimento, sockets do sistema)
   Achados (05/11/2026, fix/user-bugs-6): a configuração inicial completa nos três caminhos ("Não tenho conta",
   "Tenho conta" + "Definir depois" = configuração de uso experimental da PSN, "Usar" = tela de Sign-In; prints em
@@ -2870,6 +2870,18 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   aberta e quem espera quem (gate, arbitragem, cerca da display queue) em vez de trace HLE (o trace deixa tudo lento
   demais para medir); depois escolher entre gravar as cenas de processos diferentes em render passes separados (sem
   arbitragem) ou liberar o gate quando outro processo espera a cena.
+  Estado (02/12/2026, fix/ime1fps): o ~1 fps descrito acima é de 05/11 e não vale mais: desde a rodada fix/system-apps-8
+  (06/11, 6df044e5, padrão) cada processo tem a sua cena aberta no renderizador e no worker (como no Vita, um contexto
+  GXM por processo e a GPU intercala as cenas; o teclado é o plano do shell composto por cima do app) e o teclado foi
+  medido a 60 fps. Feito o próximo passo de diagnóstico: a linha `PERF scenes per process` (relatório periódico, resumo
+  final e context.txt do F8; `Gpu/GpuQueue.SceneTimes.cs`) dá, por processo, as cenas por quadro, o tempo de cada cena
+  aberta pelo guest (BeginScene a EndScene submetidos) e no worker (executados), o tempo dos desenhos segurados até o fim
+  da própria cena (quantas vezes, quantas soltas pelo tempo-limite de 250 ms do gate e quantas por uma espera do guest) e
+  as esperas das threads do processo pela GPU. `GpuSceneTimesTests` fixa o contrato: um processo com a cena aberta não
+  segura as cenas do outro (tempo-limite do gate desligado no teste) e a soltura pelo tempo-limite conta para o processo
+  dono. Falta: (1) confirmar no Sign-In da configuração inicial com essa linha (se o IME voltar a ficar lento, ela diz se
+  é a cena do shell aberta, desenhos soltos pelo tempo-limite ou espera de GPU); (2) o círculo não fecha o teclado;
+  (3) um toque curto às vezes se perde.
 - [x] Apps do sistema rodados sozinhos (`run NPXS...`, como o launcher abre um app do sistema) caem (10/11/2026, agente
   B, fix/bugs-b-4; logs das rodadas sem cabeça do lote HLE 11 em `<scratchpad>\hle11_out\x1_*`): NPXS10015/10004/10002
   (prefetch abort na `ScePafJobDefault`), NPXS10014 -> NPXS10018 (`SceSignup`), NPXS10009 (`SceMBJobFast`) e o NPXS10026
