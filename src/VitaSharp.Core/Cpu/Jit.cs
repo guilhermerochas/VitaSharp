@@ -338,13 +338,18 @@ public static unsafe class Jit
 
     private static long s_uses;
 
+    /// <summary>The next number of the process-wide order of first use (<see cref="Block.FirstUse"/>,
+    /// <see cref="Block.FirstRan"/>): the code cache records the blocks in this order.</summary>
+    public static long NextUse() => Interlocked.Increment(ref s_uses);
+
     /// <summary>The guest reached a block translated ahead (<see cref="AheadPending"/>): its code is published (the
-    /// dispatcher runs it, exits link to it) and the order of first use recorded (<see cref="Block.FirstUse"/>).</summary>
-    public static void ActivateAhead(Block b)
+    /// dispatcher runs it, exits link to it) and the order of first use recorded (<see cref="Block.FirstUse"/>).
+    /// Returns whether this call published it.</summary>
+    public static bool ActivateAhead(Block b)
     {
         if (b.Invalidated || Interlocked.CompareExchange(ref b.JitState, 2, AheadPending) != AheadPending)
         {
-            return;
+            return false;
         }
 
         if (b.Speculative)
@@ -356,6 +361,7 @@ public static unsafe class Jit
         b.NativeEntry = b.Code!.NativeEntry;
         Native.NativeRuntime.Instance.Publish(b);
         b.Owner?.FirstUse?.Invoke(b);
+        return true;
     }
 
     /// <summary>Offers the block to the backend at its tier; on rejection it moves to the next tier.</summary>
