@@ -6807,9 +6807,16 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   58,3 MB; a 30 fps, com 2 compressores, 2 rodadas na mesma máquina carregada: espera do GPU worker 6,5 e 2,1 -> 1,6 e
   0,5 ms/quadro. O `GpuDumpCompressBenchmarks` (q2) não confirma menos CPU de compressão: 181 -> 250 ms por chunk de
   32 MB, ~93 -> ~90 ms por quadro gravado (o que sobra comprime pior). Um 3º compressor não deu ganho consistente (não entrou). O relatório do F8 passa a somar essa espera ao
-  custo do gravador. Falta: o gravador em si ainda custa ~7,9 ms/quadro no GPU worker (era ~9,0), acima dos 4 ms do
-  aviso; e medir no jogo. Próximo: baixar esse custo (hash, comparação e cópia de cada bloco de 16 KB), por exemplo
-  tratando só os bytes legíveis.
+  custo do gravador. Fora do jogo, com os registros desse dump, o gravador em si custa ~7,9 ms/quadro no GPU worker
+  (era ~9,0), acima dos 4 ms do aviso.
+  Medido no jogo (perf/ac3copy, 03/12/2026; sem janela, "Pegue a galinha!", gravando os quadros 600-1200, máquina
+  carregada): a release grava a ~25 fps (30 sem gravar) com o gravador a 9,3-9,5 ms/quadro no GPU worker mais 5,4-6,1
+  ms esperando a compressão (77 ms de CPU por quadro em 2 threads). Os slots de 16 KB são copiados pelo GPU worker, não
+  pela thread do jogo: 10,4 MB/quadro. Tentado e não entregue (branch local perf/ac3copy-wip): copiar só os bytes que o
+  programa lê (10,4 -> 4,5 MB/quadro, sem mudar o fps com ou sem gravação) e o gravador tratar só esses bytes (9,3 ->
+  8,3 ms/quadro, numa rodada em que o working set passou de 2,5 para 3,1 GB, sem explicação). Para chegar a 4 ms falta
+  baixar os bytes crus (~8,4 MB/quadro: 3,7 de memória do guest e 4,3 de uniforms)
+  e a espera da compressão.
   (2) feito (fix/io1, 22/11/2026), ver "Corrigido, falta o usuário testar".
 - [x] (18/11/2026, usuário: corrigido; reabre se aparecer de novo) [P1][M] PSVitaAlive (PSVAS1178, homebrew vita2d), bug gráfico no teclado de busca (usuário, 17/11/2026; captura
   `captures/PSVAS1178_20261117_215911_tudo`, 41 achados [flash]): em quadros isolados faltam as teclas e parte do
