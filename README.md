@@ -403,7 +403,9 @@ test requirements per system, the code style, the developer options and the rele
 [developer tools](docs/notes/developer-tools.md), the [Android app build](docs/android/README.md#building), the system
 function specifications in [`docs/hle`](docs/hle/README.md) and the [roadmap](docs/roadmap.md). To see the phone's
 slow paths on the PC, `build/phone-profile.ps1` / `.sh` runs the Native AOT build with the phone profile
-([cpu-phases.md](docs/notes/cpu-phases.md#reproducing-the-phones-timing-on-the-pc-the-phone-profile)).
+([cpu-phases.md](docs/notes/cpu-phases.md#reproducing-the-phones-timing-on-the-pc-the-phone-profile)). To bisect
+without compiling, `build/keep-build.sh` / `.ps1` keeps the desktop executable of each main merge by commit outside
+the repository ([kept-builds.md](docs/notes/kept-builds.md)).
 
 ## License and credits
 
