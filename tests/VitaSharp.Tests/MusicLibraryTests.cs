@@ -23,7 +23,7 @@ public sealed class MusicLibraryTests : IDisposable
     {
         string path = Path.Combine(_fs, "ux0", "music", relative);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllBytes(path, [1, 2, 3]);
+        File.WriteAllBytes(path, [1, 2, (byte)relative.Length]); // no two songs alike
     }
 
     private void CreateDatabase(params string[] songs)

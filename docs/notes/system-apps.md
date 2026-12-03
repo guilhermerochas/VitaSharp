@@ -82,9 +82,22 @@ by the Content Manager's import and by the database recovery (`vs0:vsh/common/db
 The recovery makes the database again: favourites, play counts and playlists are lost (measured with a seeded database:
 the songs come back with 0 and the playlist is gone), while `app.db` (icons, pages, a folder) stays the same. So
 `Package/MusicLibrary.cs` leaves the marked-database request only from the launcher's confirmed "Rebuild list" (Vita
-system page), never by itself. At its next start the shell shows its "database is corrupted and will be rebuilt" notice.
+system page, shown only for a database that cannot be read), never by itself. At its next start the shell shows its "database is corrupted and will be rebuilt" notice.
 The F8 `music library:` line says what the app does not list. Playing is the shell's
 `SceShellMusicCore` on the BGM port (44100 Hz for a 44100 Hz song) and goes on when the app is left for its LiveArea.
+
+**Adding songs without the recovery** (`Package/MusicImport.cs`, the launcher's "Add to Music", `boot-shell
+--import-music`). A guest thread of the shell calls the firmware's `sceMusicExportFromFile`, which sends the file in
+blocks to `SceAvMediaSrv` (NPXS10036, started by the shell for `avmedia_service:`). The service stores its own copy
+(`ux0:music/<nn>/`) and adds the row; the user's file is only read, so the song takes its size twice. Measured once on
+3.74 with a seeded database: one row more, with title, artist and duration; favourites, play counts and the playlist
+the same. Before each song the database is copied to `AVContent.db.before-import`; a recovery request that was not there
+before is taken back and the copy restored. While the first-time setup is in front the shell cancels the request
+(0x80105305) and the import stops. The import waits for the shell's boot services to end first: in a run where it asked
+for its service while the daily checker (NPXS10079) still ran, the shell started that one 16 times, each launch
+destroying the one before, its `SceShellSvc` server then refused new clients (0x80020581) and the Music app crashed at
+its start. With the wait (one run) the song is listed and plays. Why the shell repeats it is open (roadmap). F8: the
+`music import:` lines.
 
 ## Processes
 
@@ -203,7 +216,7 @@ Checked so far (scratch root, firmware 3.74):
 |---|---|---|
 | NPXS10009 Music | open from the home screen | menu (Connect to Device, Artists, Albums, Songs, Genres, Shuffle Play) |
 | | Artists / Albums with an empty library | "There are no songs" + Start [Content Manager] (correct) |
-| | files copied by hand into ux0:music after the database exists | listed after "Rebuild list" in the launcher (see "Songs copied into ux0:music") |
+| | files copied by hand into ux0:music after the database exists | listed and played after "Add to Music" in the launcher (see "Songs copied into ux0:music") |
 | | Start [Content Manager] | **bug, open**: the whole system stops presenting (watchdog STALL). Music calls `sceAppMgrLaunchAppByName(0x20000, NPXS10026)`; it was always started as a background process. WIP 2d36b4e launches non-background applications (param.sfo LAREA_TYPE != 3) as foreground processes of the shell: the shell gets its created/launched events but does not activate it and the system still stalls (shell, Music and Content Manager main threads Running) |
 
 ### Sweep checklist (fix/user-bugs-6, 05/11/2026, firmware 3.74, scratch root after the initial setup "No, I don't")

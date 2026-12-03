@@ -360,6 +360,8 @@ public static class Strings
     public static string MusicLibraryDetail(int count) => F(T(), count);
     public static string MusicLibraryRequested => T();
     public static string MusicLibraryRebuild => T();
+    public static string MusicLibraryAdd => T();
+    public static string MusicLibraryBroken => T();
     public static string MusicLibraryConfirm => T();
     public static string RecreatedHomeTitle => T();
     public static string RecreatedHome => T();

@@ -1861,8 +1861,9 @@ public sealed partial class Emulator : IDisposable
     /// firmware version is an IPC client of a service in the shell, which does the real work. ScePhotoExport
     /// (libScePhotoExport.suprx) asks the system's SceAvMediaSrv (NPXS10036, started for "avmedia_service:") to store
     /// the picture in photo0: and register it in the system's photo database, which the HLE (a copy into
-    /// photo0:/TITLEID) does not; the camera calls internal functions of it (16B1028E...) the HLE never had.</summary>
-    public static readonly HashSet<string> FirmwareServiceClients = new(StringComparer.Ordinal) { "ScePhotoExport" };
+    /// photo0:/TITLEID) does not; the camera calls internal functions of it (16B1028E...) the HLE never had. SceMusicExport
+    /// is the same for songs (<see cref="Package.MusicImport"/>).</summary>
+    public static readonly HashSet<string> FirmwareServiceClients = new(StringComparer.Ordinal) { "ScePhotoExport", "SceMusicExport" };
 
     /// <summary>The HLE stands in for <paramref name="library"/> when a system program's dependencies are resolved
     /// (libraries the HLE only has as a firmware fallback, <see cref="Hle.HleModule.FirmwareFallbackOnly"/>, do not).</summary>

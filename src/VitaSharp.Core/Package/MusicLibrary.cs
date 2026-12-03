@@ -60,6 +60,7 @@ public static class MusicLibrary
         }
 
         var unlisted = new List<(string Guest, long Size)>();
+        var listed = new List<FileInfo>();
         string root = FirmwareLayout.Music.Host(fsRoot);
         if (!Directory.Exists(root))
         {
@@ -71,13 +72,42 @@ public static class MusicLibrary
             string relative = Path.GetRelativePath(root, file.FullName).Replace('\\', '/');
             // the rows spell it "ux0:/music/<file>"
             string guest = $"{FirmwareLayout.Music.Device}:/{FirmwareLayout.Music.Folder}/{relative}";
-            if (!relative.StartsWith(WorkFolder + "/", StringComparison.OrdinalIgnoreCase) && !registered.Contains(guest))
+            if (registered.Contains(guest))
+            {
+                listed.Add(file);
+            }
+            else if (!relative.StartsWith(WorkFolder + "/", StringComparison.OrdinalIgnoreCase))
             {
                 unlisted.Add((guest, file.Length));
             }
         }
 
+        // the import (MusicImport) registers the firmware's own copy of a song: the user's file is not missing then
+        unlisted.RemoveAll(song => listed.Any(file => file.Length == song.Size
+            && SameContent(file.FullName, Path.Combine(root, song.Guest[(FirmwareLayout.Music.Device.Length + FirmwareLayout.Music.Folder.Length + 3)..]))));
         return unlisted;
+    }
+
+    /// <summary>Two files of the same size start and end with the same bytes (enough for encoded sound).</summary>
+    private static bool SameContent(string first, string second)
+    {
+        const int Window = 0x10000;
+        using FileStream a = new(first, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using FileStream b = new(second, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        byte[] left = new byte[Window];
+        byte[] right = new byte[Window];
+        foreach (long offset in (ReadOnlySpan<long>)[0, Math.Max(0, a.Length - Window)])
+        {
+            a.Position = offset;
+            b.Position = offset;
+            int length = a.ReadAtLeast(left, Window, throwOnEndOfStream: false);
+            if (b.ReadAtLeast(right, Window, throwOnEndOfStream: false) != length || !left.AsSpan(0, length).SequenceEqual(right.AsSpan(0, length)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>The F8 capture's line: what of ux0:music the Music application can list.</summary>
@@ -99,7 +129,15 @@ public static class MusicLibrary
         }
     }
 
-    private static string DatabasePath(string fsRoot) => FirmwareLayout.MusicDatabase.Host(fsRoot, DatabaseName);
+    internal static string RecoveryRequestPath(string fsRoot) => FirmwareLayout.ShellDatabase.Host(fsRoot, RecoveryRequest);
+
+    /// <summary>The songs the database has (-1: it cannot be read).</summary>
+    internal static int RowCount(string fsRoot) => RegisteredPaths(fsRoot)?.Count ?? -1;
+
+    /// <summary>The database is there and cannot be read: only making it again helps.</summary>
+    public static bool IsBroken(string fsRoot) => File.Exists(DatabasePath(fsRoot)) && RegisteredPaths(fsRoot) == null;
+
+    internal static string DatabasePath(string fsRoot) => FirmwareLayout.MusicDatabase.Host(fsRoot, DatabaseName);
 
     /// <summary>Asks the shell to make the music database again from the files at its next start, as the shell itself
     /// does (the bits already in the request stay). The user's favourites, play counts and playlists are lost.</summary>
@@ -109,7 +147,7 @@ public static class MusicLibrary
         BinaryPrimitives.WriteUInt32LittleEndian(word, RebuildFromFiles);
         File.WriteAllBytes(DatabasePath(fsRoot) + RecoverySuffix, word.ToArray());
 
-        string requestPath = FirmwareLayout.ShellDatabase.Host(fsRoot, RecoveryRequest);
+        string requestPath = RecoveryRequestPath(fsRoot);
         Directory.CreateDirectory(Path.GetDirectoryName(requestPath)!);
         byte[] current = File.Exists(requestPath) ? File.ReadAllBytes(requestPath) : [];
         uint bits = current.Length >= word.Length ? BinaryPrimitives.ReadUInt32LittleEndian(current) : 0;
@@ -141,12 +179,13 @@ public static class MusicLibrary
             {
                 // the memory card's file system ignores case
                 var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                while (raw.sqlite3_step(statement) == raw.SQLITE_ROW)
+                int step;
+                while ((step = raw.sqlite3_step(statement)) == raw.SQLITE_ROW)
                 {
                     paths.Add(raw.sqlite3_column_text(statement, 0).utf8_to_string());
                 }
 
-                return paths;
+                return step == raw.SQLITE_DONE ? paths : null;
             }
         }
     }

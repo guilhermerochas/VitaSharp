@@ -83,19 +83,34 @@ public sealed partial class MainWindow
         return new ScrollViewer { Content = page, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
 
-    /// <summary>Songs copied into ux0:music: the firmware lists them only after it makes its music database again, which
-    /// loses what the user did in the Music app, so the user asks for it here and is told first.</summary>
+    /// <summary>Songs copied into ux0:music: the firmware adds them to its music database when the user asks here. Making
+    /// the database again loses what the user did in the Music app: offered only for one that cannot be read.</summary>
     private Control MusicLibraryRow()
     {
         bool requested = VitaSharp.Core.Package.MusicLibrary.IsRequested(Program.FsRoot);
+        bool broken = VitaSharp.Core.Package.MusicLibrary.IsBroken(Program.FsRoot);
         int unlisted = VitaSharp.Core.Package.MusicLibrary.UnlistedCount(Program.FsRoot);
-        string detail = requested ? S.MusicLibraryRequested : S.MusicLibraryDetail(unlisted);
-        if (requested || unlisted == 0)
+        string detail = requested ? S.MusicLibraryRequested : broken ? S.MusicLibraryBroken : S.MusicLibraryDetail(unlisted);
+        if (requested || (unlisted == 0 && !broken))
         {
             return _k.Row("volume", S.MusicLibrary(VitaSharp.Core.Io.FirmwareLayout.Music.Guest()), detail, _k.Badge(S.OkBadge, static p => p.Ok));
         }
 
-        return _k.Row("volume", S.MusicLibrary(VitaSharp.Core.Io.FirmwareLayout.Music.Guest()), detail, _k.Secondary(S.MusicLibraryRebuild, "refresh", () => _ = RebuildMusicLibrary(), 40));
+        return _k.Row("volume", S.MusicLibrary(VitaSharp.Core.Io.FirmwareLayout.Music.Guest()), detail, broken
+            ? _k.Secondary(S.MusicLibraryRebuild, "refresh", () => _ = RebuildMusicLibrary(), 40)
+            : _k.Secondary(S.MusicLibraryAdd, "plus", AddMusic, 40));
+    }
+
+    /// <summary>The Vita system starts and its own service adds the songs.</summary>
+    private void AddMusic()
+    {
+        if (_running != null)
+        {
+            SetStatus(S.AlreadyRunning(_runningTitle ?? ""));
+            return;
+        }
+
+        LaunchSystem(ask: true, VitaSharp.Core.Package.MusicImport.Option);
     }
 
     private async Task RebuildMusicLibrary()
