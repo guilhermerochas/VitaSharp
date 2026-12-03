@@ -51,9 +51,9 @@ public sealed partial class RegMgrSystem : IDisposable
 
     /// <summary>The syscalls' own checks, in their order: a system program, then the callback UID turned into the
     /// kernel's (an unknown UID fails there). Null when the call may go on.</summary>
-    private int? CheckCaller(int callback)
+    private int? CheckCaller(int callback, [System.Runtime.CompilerServices.CallerMemberName] string function = "")
     {
-        if (!Emu.Access.IsSystemProgram)
+        if (RefusesCaller(function))
         {
             return ErrNotSystemProgram;
         }

@@ -13,6 +13,11 @@ public sealed partial class RegMgrSystem
     [Hle("sceRegMgrSrvCnvRegionInt")]
     int sceRegMgrSrvCnvRegionInt(uint region)
     {
+        if (RefusesCaller(nameof(sceRegMgrSrvCnvRegionInt)))
+        {
+            return ErrNotSystemProgram;
+        }
+
         const int Invalid = unchecked((int)0x800D0004);
         if (region == 0)
         {
@@ -45,6 +50,11 @@ public sealed partial class RegMgrSystem
     [Hle("sceRegMgrGetInitVals")]
     int sceRegMgrGetInitVals(uint category, uint keys, int count)
     {
+        if (RefusesCaller(nameof(sceRegMgrGetInitVals), category))
+        {
+            return ErrNotSystemProgram;
+        }
+
         const int Invalid = unchecked((int)0x800D0004), BadSize = unchecked((int)0x800D001C), NotFound = unchecked((int)0x800D0017);
         string? c = Str(category);
         if (c == null || keys == 0 || count < 1)

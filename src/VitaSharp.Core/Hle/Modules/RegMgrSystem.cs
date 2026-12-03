@@ -99,20 +99,73 @@ public sealed partial class RegMgrSystem : HleModule
 
     // ------------------------------------------------------------------ SceRegMgr
 
-    [Hle] int sceRegMgrGetKeyInt(uint category, uint name, Ptr<int> value) => GetInt(Str(category), Str(name), value, nameof(sceRegMgrGetKeyInt));
-    [Hle] int sceRegMgrGetKeyStr(uint category, uint name, uint buf, int size) => GetBytes(Str(category), Str(name), buf, size, true, nameof(sceRegMgrGetKeyStr));
-    [Hle] int sceRegMgrGetKeyBin(uint category, uint name, uint buf, int size) => GetBytes(Str(category), Str(name), buf, size, false, nameof(sceRegMgrGetKeyBin));
+    [Hle]
+    int sceRegMgrGetKeyInt(uint category, uint name, Ptr<int> value)
+    {
+        if (RefusesCaller(nameof(sceRegMgrGetKeyInt), category, name))
+        {
+            return ErrNotSystemProgram;
+        }
+
+        return GetInt(Str(category), Str(name), value, nameof(sceRegMgrGetKeyInt));
+    }
+
+    [Hle]
+    int sceRegMgrGetKeyStr(uint category, uint name, uint buf, int size)
+    {
+        if (RefusesCaller(nameof(sceRegMgrGetKeyStr), category, name))
+        {
+            return ErrNotSystemProgram;
+        }
+
+        return GetBytes(Str(category), Str(name), buf, size, true, nameof(sceRegMgrGetKeyStr));
+    }
+
+    [Hle]
+    int sceRegMgrGetKeyBin(uint category, uint name, uint buf, int size)
+    {
+        if (RefusesCaller(nameof(sceRegMgrGetKeyBin), category, name))
+        {
+            return ErrNotSystemProgram;
+        }
+
+        return GetBytes(Str(category), Str(name), buf, size, false, nameof(sceRegMgrGetKeyBin));
+    }
 
     [Hle]
     int sceRegMgrSetKeyInt(uint category, uint name, int value)
     {
+        if (RefusesCaller(nameof(sceRegMgrSetKeyInt), category, name))
+        {
+            return ErrNotSystemProgram;
+        }
+
         string? c = Str(category), n = Str(name);
         if (c == null || n == null) return ERR_INVALID;
         return Reg.SetInt(c, n, value) ? 0 : Unknown(nameof(sceRegMgrSetKeyInt), c, n);
     }
 
-    [Hle] int sceRegMgrSetKeyStr(uint category, uint name, uint buf, int size) => SetBytes(Str(category), Str(name), buf, size, nameof(sceRegMgrSetKeyStr));
-    [Hle] int sceRegMgrSetKeyBin(uint category, uint name, uint buf, int size) => SetBytes(Str(category), Str(name), buf, size, nameof(sceRegMgrSetKeyBin));
+    [Hle]
+    int sceRegMgrSetKeyStr(uint category, uint name, uint buf, int size)
+    {
+        if (RefusesCaller(nameof(sceRegMgrSetKeyStr), category, name))
+        {
+            return ErrNotSystemProgram;
+        }
+
+        return SetBytes(Str(category), Str(name), buf, size, nameof(sceRegMgrSetKeyStr));
+    }
+
+    [Hle]
+    int sceRegMgrSetKeyBin(uint category, uint name, uint buf, int size)
+    {
+        if (RefusesCaller(nameof(sceRegMgrSetKeyBin), category, name))
+        {
+            return ErrNotSystemProgram;
+        }
+
+        return SetBytes(Str(category), Str(name), buf, size, nameof(sceRegMgrSetKeyBin));
+    }
 
     /// <summary>The size every entry of a key list states at +0 (FW 3.74 SceRegistryMgr: anything else is 0x800D001C).</summary>
     const int KeyEntrySize = 0x10;
@@ -161,6 +214,11 @@ public sealed partial class RegMgrSystem : HleModule
     [Hle]
     int sceRegMgrGetKeys(uint category, uint keys, int count)
     {
+        if (RefusesCaller(nameof(sceRegMgrGetKeys), category))
+        {
+            return ErrNotSystemProgram;
+        }
+
         string? c = Str(category);
         int check = CheckKeyList(c, keys, count);
         if (check < 0)
@@ -201,6 +259,11 @@ public sealed partial class RegMgrSystem : HleModule
     [Hle]
     int sceRegMgrSetKeys(uint category, uint keys, int count)
     {
+        if (RefusesCaller(nameof(sceRegMgrSetKeys), category))
+        {
+            return ErrNotSystemProgram;
+        }
+
         string? c = Str(category);
         int check = CheckKeyList(c, keys, count);
         if (check < 0)
@@ -236,6 +299,11 @@ public sealed partial class RegMgrSystem : HleModule
     [Hle]
     int sceRegMgrGetKeysInfo(uint category, uint keys, int count)
     {
+        if (RefusesCaller(nameof(sceRegMgrGetKeysInfo), category))
+        {
+            return ErrNotSystemProgram;
+        }
+
         string? c = Str(category);
         if (c == null || keys == 0) return ERR_INVALID;
         for (int i = 0; i < count; i++)
@@ -255,8 +323,27 @@ public sealed partial class RegMgrSystem : HleModule
     /// (positional layouts) still read field by field.</summary>
     readonly HashSet<(int Cb, string Category)> _callbacks = new();
 
-    [Hle] int sceRegMgrRegisterDrvErrCallback(int callback) => 0;
-    [Hle] int sceRegMgrUnregisterDrvErrCallback(int callback) => 0;
+    [Hle]
+    int sceRegMgrRegisterDrvErrCallback(int callback)
+    {
+        if (RefusesCaller(nameof(sceRegMgrRegisterDrvErrCallback)))
+        {
+            return ErrNotSystemProgram;
+        }
+
+        return 0;
+    }
+
+    [Hle]
+    int sceRegMgrUnregisterDrvErrCallback(int callback)
+    {
+        if (RefusesCaller(nameof(sceRegMgrUnregisterDrvErrCallback)))
+        {
+            return ErrNotSystemProgram;
+        }
+
+        return 0;
+    }
 
     // ------------------------------------------------------------------ SceRegMgrForSDK (by system parameter id)
 
@@ -329,7 +416,15 @@ public sealed partial class RegMgrSystem : HleModule
     /// GetRegionStr. It used to write 1 through r0 and return 0: the Browser's r0 was a string object of its own, so
     /// it was corrupted, and the region lookup failed; the Browser then freed a bad pointer and asserted.</summary>
     [Hle]
-    int sceRegMgrSrvGetRegion() => 2;
+    int sceRegMgrSrvGetRegion()
+    {
+        if (RefusesCaller(nameof(sceRegMgrSrvGetRegion)))
+        {
+            return ErrNotSystemProgram;
+        }
+
+        return 2;
+    }
 
     /// <summary>(int region): the product code (SceSblAimgr pscode +2: 0x103 J1, 0x104 US ... 0x10D CN) of a region-table
     /// index, returned directly, as SceRegistryMgr (FW 3.74): 0 is the unit's own code (a North American unit: 0x104,
@@ -338,7 +433,7 @@ public sealed partial class RegMgrSystem : HleModule
     [Hle]
     int sceRegMgrSrvCnvRegionPsCode(int region)
     {
-        if (!Emu.Access.IsSystemProgram)
+        if (RefusesCaller(nameof(sceRegMgrSrvCnvRegionPsCode)))
         {
             return ErrNotSystemProgram;
         }

@@ -241,6 +241,7 @@ public sealed class SmallSystemLibrariesTests(GuestMemoryFixture fixture) : IDis
     public void RegMgrRegionNamesAndInitValChecks()
     {
         RegMgrSystem r = Module<RegMgrSystem>();
+        Emu().Access = new VitaSharp.Core.Loader.Self.ProgramAccess(0x2800000000000025UL, null, privileged: true); // the calls answer only system programs
         uint name = Alloc(4);
         GuestMemory.WriteCString(name, "UC2");
         Assert.Equal(2, I(r, "sceRegMgrSrvCnvRegionInt", name));

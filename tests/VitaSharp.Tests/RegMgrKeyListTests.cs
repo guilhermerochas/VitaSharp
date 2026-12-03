@@ -26,6 +26,8 @@ public sealed class RegMgrKeyListTests(GuestMemoryFixture fixture) : IDisposable
 
     private Registry DefineHostKeys()
     {
+        // libmtp runs in the shell: SceRegMgr answers only system programs
+        _harness.Emu.Access = new VitaSharp.Core.Loader.Self.ProgramAccess(0x2800000000000025UL, null, privileged: true);
         var registry = Registry.For(_harness.Root);
         registry.Define(Category + "host_id", Registry.KeyType.Bin, 16);
         registry.Define(Category + "host_name", Registry.KeyType.Str, 0x81);
