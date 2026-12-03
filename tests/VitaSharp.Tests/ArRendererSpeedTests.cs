@@ -94,6 +94,30 @@ public sealed class ArRendererSpeedTests(ITestOutputHelper output)
         Assert.True(first == expected.Length, $"{name}: first difference at pixel {first / 4} ({first / 4 % width}, {first / 4 / width})");
     }
 
+    /// <summary>The calling thread's band is the empty background above the table and the others have the table and the
+    /// cards: it ends first and has to block until they do, which the small frame before did not need.</summary>
+    [Fact]
+    public void AFrameThatWaitsForTheOtherBandsAllocatesNothing()
+    {
+        const int TallHeight = 1920;
+        var scene = new ArScene();
+        var level = new ArPose(0f, 0f, 0.3f, ArPose.MinElevation, 0.5f, 0f);
+        byte[] rgba = new byte[Width * TallHeight * 4];
+        int bands = ArRenderer.Bands;
+        ArRenderer.Bands = 4;
+        try
+        {
+            ArRenderer.Render(scene, level, rgba, 16, 192);
+            long before = ThreadAllocations.Start();
+            ArRenderer.Render(scene, level, rgba, Width, TallHeight);
+            Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+        finally
+        {
+            ArRenderer.Bands = bands;
+        }
+    }
+
     [Fact]
     public void AFrameAllocatesNothingAndItsTimeIsReported()
     {
