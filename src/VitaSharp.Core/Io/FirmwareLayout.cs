@@ -45,6 +45,9 @@ public enum ContentKind
     /// <summary>Themes of the home screen.</summary>
     Theme,
 
+    /// <summary>Custom themes of the home screen (theme.xml, images, sounds; no PFS and no licence).</summary>
+    CustomTheme,
+
     /// <summary>The root of the licences (its own folders per kind).</summary>
     LicenseRoot,
 
@@ -145,6 +148,9 @@ public static class FirmwareLayout
     public static readonly FirmwareFolder AddCont = new(ContentKind.AddCont, "ux0", "addcont");
     public static readonly FirmwareFolder GameCardAddCont = new(ContentKind.GameCardAddCont, "grw0", "addcont");
     public static readonly FirmwareFolder Themes = new(ContentKind.Theme, "ux0", "theme");
+    /// <summary>Where themes made by the community live: the shell reads a theme outside <see cref="Themes"/> straight
+    /// from its folder (FW 3.74 shell.self), with no mount and no licence.</summary>
+    public static readonly FirmwareFolder CustomThemes = new(ContentKind.CustomTheme, "ux0", "customtheme");
     public static readonly FirmwareFolder Licenses = new(ContentKind.LicenseRoot, "ux0", "license");
     public static readonly FirmwareFolder ApplicationLicenses = new(ContentKind.ApplicationLicense, "ux0", "license/app");
     public static readonly FirmwareFolder AddContLicenses = new(ContentKind.AddContLicense, "ux0", "license/addcont");
@@ -168,7 +174,7 @@ public static class FirmwareLayout
     public static readonly IReadOnlyList<FirmwareFolder> All =
     [
         Applications, SystemApplications, GameCardApplications, PspEmulator, PspGames, PspSaveData, PspLicenses, PspThemes,
-        PsmTitles, Patches, GameCardPatches, AddCont, GameCardAddCont, Themes, Licenses, ApplicationLicenses,
+        PsmTitles, Patches, GameCardPatches, AddCont, GameCardAddCont, Themes, CustomThemes, Licenses, ApplicationLicenses,
         AddContLicenses, ThemeLicenses, ApplicationMetadata, SystemMetadata, SaveData, SystemSaveData, Music, Video,
         Picture, ShellDatabase, ApplicationCache, KernelModules, UserModules,
     ];

@@ -1415,6 +1415,8 @@ public sealed partial class Emulator : IDisposable
         if (RunsOnSystemCore)
         {
             Package.AppMeta.Sync(Path.Combine(Options.FsRoot, "ux0"), Log.Info);
+            // custom themes installed before the shell's database existed (or copied by hand) are registered now
+            Package.CustomTheme.Sync(Options.FsRoot, Log.Info);
         }
 
         Log.Info($"Loading {TitleId} \"{Title}\" from {AppPath}");

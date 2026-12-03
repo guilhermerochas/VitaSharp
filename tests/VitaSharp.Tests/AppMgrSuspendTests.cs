@@ -2,6 +2,8 @@ using System.Reflection;
 using VitaSharp.Core;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Loader.Self;
+using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 using Xunit;
 using static VitaSharp.Tests.HleHarness;
 
@@ -88,6 +90,31 @@ public sealed class AppMgrSuspendTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(0, Call(_harness.Module<AppMgrShell>(), "sceAppMgrActivateApp", _harness.Emu.AppId));
         Assert.False(_harness.Emu.Suspended);
         Assert.True(_harness.Emu.IsForeground);
+    }
+
+    /// <summary>The shell asks who it is (-2) and who is in front (-4) before it takes a sceShellUtilLock: with no answer
+    /// it refused every first lock, and Settings could not apply a theme (C2-8805-1 = 0x80101807).</summary>
+    [Fact]
+    public void ProcessIdOfThePseudoApplicationIds()
+    {
+        AppMgrShell shell = _harness.Module<AppMgrShell>();
+        Emulator other = OtherProcess();
+        _harness.Emu.Vita.SetForeground(other);
+        Assert.Equal(_harness.Emu.Pid, Call(shell, "sceAppMgrGetProcessIdByAppIdForShell", -2));
+        Assert.Equal(other.Pid, Call(shell, "sceAppMgrGetProcessIdByAppIdForShell", -4));
+        _harness.Emu.Vita.SetForeground(_harness.Emu);
+        Assert.Equal(_harness.Emu.Pid, Call(shell, "sceAppMgrGetProcessIdByAppIdForShell", -4));
+        Assert.Equal(unchecked((int)0x80802012), Call(shell, "sceAppMgrGetProcessIdByAppIdForShell", -1));
+    }
+
+    /// <summary>The screen shows only the short code of an error: the log (and the F8 capture) names the error itself.</summary>
+    [Fact]
+    public void TheErrorBehindAShownCodeIsLogged()
+    {
+        uint buffer = _harness.Alloc(0x10);
+        List<string> lines = LogCapture.Lines(LogLevel.Info,
+            () => Call(_harness.Module<SystemServicesVsh>(), "sceErrorGetExternalString", buffer, unchecked((int)0x80101807)));
+        Assert.Contains(lines, line => line.Contains(GuestMemory.ReadCString(buffer, 0x10) + " = 0x80101807", StringComparison.Ordinal));
     }
 
     [Fact]

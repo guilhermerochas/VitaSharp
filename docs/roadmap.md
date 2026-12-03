@@ -2415,8 +2415,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   emulador de PSP) e o ponto devolvido; o par do apputil.suprx NID_C3CB128B/NID_C0418B1C (montagem
   da raiz de saves do PSP com contagem de uso, dono 0xCA) já está feito (9c263ffe).
 - [ ] [P3][G] Temas do Vita (pedido do usuário, 10/11/2026). A instalação do `.pkg` de tema e o uso pelo shell real
-  estão em "Corrigido, falta o usuário testar" (feat/themes, 01/12/2026). Falta: (3) Launcher: mostrar o tipo "tema"
-  no diálogo de `.pkg`; temas personalizados (pasta com `theme.xml` sem licença, como o Vita com HENkaku aceita).
+  e os temas personalizados (3) estão em "Corrigido, falta o usuário testar". Falta:
   (4) Baixar temas (pedido do usuário, 13/11/2026: "temas do shell do Vita, seja exportando o link dos oficiais ou
   temas que a comunidade cria que eu possa customizar o meu Vita"), no launcher e no Android: colar o link de um
   tema oficial (o `.pkg` da loja; instala com a licença real da conta do usuário, nunca gerada) ou escolher/colar
@@ -3631,6 +3630,14 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (03/12/2026, falta testar) [P3][G] **Temas personalizados do Vita** (feat/themes3; parte (3) do item "Temas do Vita"). O launcher
+  instala uma pasta com `theme.xml` em `ux0:customtheme/<nome>`, e o shell real a lista e aplica. Aplicar dava C2-8805-1
+  (0x80101807): as Configurações travam o botão PS antes, e o shell recusava a trava porque
+  `sceAppMgrGetProcessIdByAppIdForShell` não respondia aos pseudo-ids -2 (quem chama) e -4 (o aplicativo em frente).
+  F8: `installed theme:`, `theme:` e `system error C2-... = 0x...` (o erro por trás do código mostrado na tela).
+  Aplicado no FW 3.74 com um tema sintético: tela de início e 1ª página com as imagens do tema. Imagens em PNG de 256 cores;
+  com PNG RGB o tema fica selecionado, mas os fundos não aparecem (não conferido se o Vita faz o mesmo).
+  O que testar: Instalar a pasta de um tema, abrir o Sistema do Vita, Configurações > Tema e fundo > Tema > o tema > Selecionar.
 - (03/12/2026, falta testar) [P3][G] **Contratos do escalonador e do ritmo da CPU** (item inteiro; as partes de ordem,
   preempção, afinidade e fila estão nas entradas de 01/12/2026 abaixo). Últimas duas:
   (2) **sceKernelDelayThread(0)**. A função comum aos exports sceKernelDelayThread* do threadmgr 3.74 (0x810047b0) devolve

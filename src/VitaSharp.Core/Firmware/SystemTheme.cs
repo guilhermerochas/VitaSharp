@@ -38,6 +38,13 @@ public static class SystemTheme
             return "theme: the default (" + CurrentThemeKey + " empty)";
         }
 
+        if (current.StartsWith(Io.FirmwareLayout.CustomThemes.Guest() + "/", StringComparison.Ordinal))
+        {
+            string name = current[(Io.FirmwareLayout.CustomThemes.Guest().Length + 1)..].TrimEnd('/');
+            bool hasXml = File.Exists(Io.FirmwareLayout.CustomThemes.Host(fsRoot, name, "theme.xml"));
+            return $"theme: custom {name}, folder {current}, theme.xml {(hasXml ? "present" : "MISSING")}";
+        }
+
         string installedPrefix = Io.FirmwareLayout.Themes.Guest() + "/";
         if (!current.StartsWith(installedPrefix, StringComparison.Ordinal))
         {
@@ -49,5 +56,31 @@ public static class SystemTheme
         bool licence = File.Exists(Io.FirmwareLayout.ThemeLicenses.Host(fsRoot, contentId + ".rif"));
         return $"theme: installed {contentId}, folder {current}, theme.xml {(xml ? "present" : "MISSING")}, "
             + $"licence {Io.FirmwareLayout.ThemeLicenses.Guest(contentId + ".rif")} {(licence ? "present" : "MISSING")}";
+    }
+
+    /// <summary>The F8 capture's list of the installed themes: id, official or custom, folder (a guest path), whether
+    /// theme.xml is there and whether the shell's database has it (the Settings list comes from that table).</summary>
+    public static IEnumerable<string> InstalledLines(string fsRoot)
+    {
+        HashSet<string>? registered = Package.CustomTheme.RegisteredIds(fsRoot);
+        var lines = new List<string>();
+        foreach ((Io.FirmwareFolder folder, string kind) in new[] { (Io.FirmwareLayout.Themes, "official"), (Io.FirmwareLayout.CustomThemes, "custom") })
+        {
+            string host = folder.Host(fsRoot);
+            if (!Directory.Exists(host))
+            {
+                continue;
+            }
+
+            foreach (string directory in Directory.GetDirectories(host).Order(StringComparer.Ordinal))
+            {
+                string id = Path.GetFileName(directory);
+                string xml = File.Exists(Path.Combine(directory, "theme.xml")) ? "present" : "MISSING";
+                string inDatabase = registered == null ? "no database yet" : registered.Contains(folder.Guest(id)) ? "yes" : "NO";
+                lines.Add($"installed theme: {id}, {kind}, folder {folder.Guest(id)}, theme.xml {xml}, in the shell's list: {inDatabase}");
+            }
+        }
+
+        return lines.Count > 0 ? lines : ["installed themes: none"];
     }
 }

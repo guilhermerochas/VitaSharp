@@ -105,6 +105,9 @@
   <data name="CameraPictureFileType" xml:space="preserve">
     <value>Pictures (PNG, JPEG)</value>
   </data>
+  <data name="InstalledTheme" xml:space="preserve">
+    <value>Theme {0} installed. Apply it in the Vita System: Settings, Theme &amp; Background.</value>
+  </data>
   <data name="MCameras" xml:space="preserve">
     <value>Cameras</value>
   </data>
@@ -137,6 +140,27 @@
   </data>
   <data name="Captures" xml:space="preserve">
     <value>Captures</value>
+  </data>
+  <data name="ReplaceTheme" xml:space="preserve">
+    <value>The theme {0} is installed already. Replace it?</value>
+  </data>
+  <data name="ThemeHasLink" xml:space="preserve">
+    <value>The theme was refused: {0} is a link to another place.</value>
+  </data>
+  <data name="ThemeIsOfficial" xml:space="preserve">
+    <value>This is an official theme: install its .pkg with its license.</value>
+  </data>
+  <data name="ThemePathOutside" xml:space="preserve">
+    <value>The theme was refused: its theme.xml points outside the theme's folder ({0}).</value>
+  </data>
+  <data name="ThemeXmlInvalid" xml:space="preserve">
+    <value>The theme.xml is not valid: {0}</value>
+  </data>
+  <data name="ThemeXmlMissing" xml:space="preserve">
+    <value>The folder has no theme.xml: it is not a PS Vita theme.</value>
+  </data>
+  <data name="ThemeXmlNotATheme" xml:space="preserve">
+    <value>it does not describe a PS Vita theme</value>
   </data>
   <data name="VerifyRecorded" xml:space="preserve">
     <value>recording: {0} findings ({1})</value>
@@ -1414,7 +1438,7 @@
     <value>No save states. In game: F5 saves the quick state, F7 loads it; F6 picks the slot and Shift+F5 / Shift+F7 save and load in it.</value>
   </data>
   <data name="NotAGameFolder" xml:space="preserve">
-    <value>That folder is not a game: it has no eboot.bin.</value>
+    <value>That folder is neither a game (it has no eboot.bin) nor a theme (it has no theme.xml).</value>
   </data>
   <data name="NothingInstalled" xml:space="preserve">
     <value>Nothing installed from {0} (it was installed already).</value>

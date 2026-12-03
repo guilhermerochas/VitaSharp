@@ -105,6 +105,9 @@
   <data name="CameraPictureFileType" xml:space="preserve">
     <value>Imagens (PNG, JPEG)</value>
   </data>
+  <data name="InstalledTheme" xml:space="preserve">
+    <value>Tema {0} instalado. Aplique no Sistema do Vita: Configurações, Tema e fundo.</value>
+  </data>
   <data name="MCameras" xml:space="preserve">
     <value>Câmeras</value>
   </data>
@@ -137,6 +140,27 @@
   </data>
   <data name="Captures" xml:space="preserve">
     <value>Capturas</value>
+  </data>
+  <data name="ReplaceTheme" xml:space="preserve">
+    <value>O tema {0} já está instalado. Trocar?</value>
+  </data>
+  <data name="ThemeHasLink" xml:space="preserve">
+    <value>O tema foi recusado: {0} é um atalho para outro lugar.</value>
+  </data>
+  <data name="ThemeIsOfficial" xml:space="preserve">
+    <value>Este é um tema oficial: instale o .pkg dele com a licença.</value>
+  </data>
+  <data name="ThemePathOutside" xml:space="preserve">
+    <value>O tema foi recusado: o theme.xml aponta para fora da pasta do tema ({0}).</value>
+  </data>
+  <data name="ThemeXmlInvalid" xml:space="preserve">
+    <value>O theme.xml não é válido: {0}</value>
+  </data>
+  <data name="ThemeXmlMissing" xml:space="preserve">
+    <value>A pasta não tem theme.xml: não é um tema de PS Vita.</value>
+  </data>
+  <data name="ThemeXmlNotATheme" xml:space="preserve">
+    <value>ele não descreve um tema de PS Vita</value>
   </data>
   <data name="VerifyRecorded" xml:space="preserve">
     <value>gravação: {0} achados ({1})</value>
@@ -1414,7 +1438,7 @@
     <value>Nenhum estado salvo. No jogo: F5 salva o rápido, F7 carrega; F6 escolhe o slot e Shift+F5 / Shift+F7 salvam e carregam nele.</value>
   </data>
   <data name="NotAGameFolder" xml:space="preserve">
-    <value>Essa pasta não é um jogo: não tem eboot.bin.</value>
+    <value>Essa pasta não é um jogo (não tem eboot.bin) nem um tema (não tem theme.xml).</value>
   </data>
   <data name="NothingInstalled" xml:space="preserve">
     <value>Nada instalado de {0} (já estava instalado).</value>
