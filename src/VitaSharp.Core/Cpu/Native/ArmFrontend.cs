@@ -346,7 +346,7 @@ public sealed unsafe partial class ArmFrontend
             Op.A32_Bfx => Bfx(in d, Bits(d.Raw, 15, 12), Reg(d.Raw & 0xF), Bit(d.Raw, 22) != 0, (int)Bits(d.Raw, 11, 7), (int)Bits(d.Raw, 20, 16)),
             Op.A32_Bfi => Bfi(in d, Bits(d.Raw, 15, 12), d.Raw & 0xF, (int)Bits(d.Raw, 11, 7), (int)Bits(d.Raw, 20, 16)),
             Op.A32_Clz => A32Clz(in d),
-            Op.A32_Bx => Bx(Reg(d.Raw & 0xF)),
+            Op.A32_Bx => Bx(Rg(d.Raw & 0xF, in d)),
             Op.A32_BlxReg => A32BlxReg(in d),
             Op.A32_B => DirectBranch(d.Address + 8 + (SignExtend(d.Raw & 0xFFFFFF, 24) << 2)),
             Op.A32_Bl => A32Bl(in d),

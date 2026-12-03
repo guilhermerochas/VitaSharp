@@ -799,7 +799,7 @@ internal static unsafe partial class A32
         => state->R[Bits(ins, 15, 12)] = (uint)BitOperations.LeadingZeroCount(state->R[ins & 0xF]);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void Bx(CpuState* state, uint ins, uint pc) => BxWritePc(state, state->R[ins & 0xF]);
+    public static void Bx(CpuState* state, uint ins, uint pc) => BxWritePc(state, Rg(state, ins & 0xF, pc));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void BlxReg(CpuState* state, uint ins, uint pc)

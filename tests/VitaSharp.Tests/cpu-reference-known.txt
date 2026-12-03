@@ -1,0 +1,204 @@
+# Forms NativeJitTests.EveryFormMatchesTheReference does not compare, or finds different from the reference Cortex-A9, by cause.
+# "x12": the number of forms, so a new one fails the test. A line leaves this file when its item of docs/roadmap.md is done.
+
+# Encodings the decoder takes that are undefined on the Cortex-A9 (reserved sizes and opcodes, privileged or wait forms in user mode).
+not compared, undefined on the Cortex-A9: Arm A32_Barrier x1
+not compared, undefined on the Cortex-A9: Arm A32_LdStExtra x8
+not compared, undefined on the Cortex-A9: Arm A32_Mrs x1
+not compared, undefined on the Cortex-A9: Arm A32_MsrImm x16
+not compared, undefined on the Cortex-A9: Arm A32_MsrReg x16
+not compared, undefined on the Cortex-A9: Arm A32_Multiply x2
+not compared, undefined on the Cortex-A9: Arm A32_SignedMultiplyMedia x52
+not compared, undefined on the Cortex-A9: Arm A32_Yield x1
+not compared, undefined on the Cortex-A9: Arm Neon_Imm x2
+not compared, undefined on the Cortex-A9: Arm Neon_LoadStore x58
+not compared, undefined on the Cortex-A9: Arm Neon_Misc x341
+not compared, undefined on the Cortex-A9: Arm Neon_Scalar x52
+not compared, undefined on the Cortex-A9: Arm Neon_Shift x438
+not compared, undefined on the Cortex-A9: Arm Neon_ThreeDiff x14
+not compared, undefined on the Cortex-A9: Arm Neon_ThreeSame x187
+not compared, undefined on the Cortex-A9: Arm Neon_VdupScalar x4
+not compared, undefined on the Cortex-A9: Arm Vfp_Arith x10
+not compared, undefined on the Cortex-A9: Arm Vfp_LdmStm x9
+not compared, undefined on the Cortex-A9: Arm Vfp_MovCoreScalar x2
+not compared, undefined on the Cortex-A9: Arm Vfp_MovScalarCore x6
+not compared, undefined on the Cortex-A9: Arm Vfp_Other x17
+not compared, undefined on the Cortex-A9: Arm Vfp_VdupCore x2
+not compared, undefined on the Cortex-A9: Arm Vfp_Vmrs x15
+not compared, undefined on the Cortex-A9: Arm Vfp_Vmsr x15
+not compared, undefined on the Cortex-A9: Thumb16 T16_Rev x1
+not compared, undefined on the Cortex-A9: Thumb16InIt T16_BCond x14
+not compared, undefined on the Cortex-A9: Thumb16InIt T16_Rev x1
+not compared, undefined on the Cortex-A9: Thumb32 Neon_Imm x2
+not compared, undefined on the Cortex-A9: Thumb32 Neon_LoadStore x58
+not compared, undefined on the Cortex-A9: Thumb32 Neon_Misc x341
+not compared, undefined on the Cortex-A9: Thumb32 Neon_Scalar x52
+not compared, undefined on the Cortex-A9: Thumb32 Neon_Shift x438
+not compared, undefined on the Cortex-A9: Thumb32 Neon_ThreeDiff x11
+not compared, undefined on the Cortex-A9: Thumb32 Neon_ThreeSame x187
+not compared, undefined on the Cortex-A9: Thumb32 Neon_VdupScalar x4
+not compared, undefined on the Cortex-A9: Thumb32 T32_Barrier x1
+not compared, undefined on the Cortex-A9: Thumb32 T32_BxjOrSubsPcLr x2
+not compared, undefined on the Cortex-A9: Thumb32 T32_DPModImm x12
+not compared, undefined on the Cortex-A9: Thumb32 T32_DPPlainImm x22
+not compared, undefined on the Cortex-A9: Thumb32 T32_DPShiftReg x46
+not compared, undefined on the Cortex-A9: Thumb32 T32_Extend x2
+not compared, undefined on the Cortex-A9: Thumb32 T32_LdSt x39
+not compared, undefined on the Cortex-A9: Thumb32 T32_LongMul x115
+not compared, undefined on the Cortex-A9: Thumb32 T32_Misc x6
+not compared, undefined on the Cortex-A9: Thumb32 T32_Mrs x1
+not compared, undefined on the Cortex-A9: Thumb32 T32_Msr x16
+not compared, undefined on the Cortex-A9: Thumb32 T32_Mul x15
+not compared, undefined on the Cortex-A9: Thumb32 T32_Parallel x28
+not compared, undefined on the Cortex-A9: Thumb32 T32_Yield x1
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_Arith x10
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_LdmStm x12
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_Mov64 x1
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_MovCoreScalar x2
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_MovScalarCore x6
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_Other x15
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_VdupCore x2
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_Vmrs x15
+not compared, undefined on the Cortex-A9: Thumb32 Vfp_Vmsr x15
+
+# UNPREDICTABLE in user mode, or needing a sequence (LDREX/STREX, SWP): ExclusiveMonitorContractTests and ExceptionModeTests.
+not compared, unpredictable: Arm A32_DPExceptionReturn x48
+not compared, unpredictable: Arm A32_Exclusive x8
+not compared, unpredictable: Arm A32_LdmStmUser x16
+not compared, unpredictable: Arm A32_Rfe x8
+not compared, unpredictable: Arm A32_Srs x8
+not compared, unpredictable: Arm A32_Swp x2
+not compared, unpredictable: Arm Neon_ThreeDiff x9
+not compared, unpredictable: Thumb32 Neon_ThreeDiff x18
+not compared, unpredictable: Thumb32 T32_ExclusiveOther x30
+not compared, unpredictable: Thumb32 T32_ExclusiveWord x2
+not compared, unpredictable: Thumb32 T32_Rfe x4
+not compared, unpredictable: Thumb32 T32_Srs x4
+not compared, unpredictable: Thumb32 T32_Tbb x2
+
+# FPSCR rounding modes other than nearest: the VFP arithmetic always rounds to nearest.
+Arm Vfp_Arith 00000000 [toward -inf]
+Arm Vfp_Arith 00000000 [toward 0]
+Arm Vfp_Arith 00000040 [toward +inf]
+Arm Vfp_Arith 00000100 [toward +inf]
+Arm Vfp_Arith 00000100 [toward -inf]
+Arm Vfp_Arith 00000140 [toward +inf]
+Arm Vfp_Arith 00000140 [toward -inf]
+Arm Vfp_Arith 00000140 [toward 0]
+Arm Vfp_Arith 00100000 [toward -inf]
+Arm Vfp_Arith 00100000 [toward 0]
+Arm Vfp_Arith 00100040 [toward +inf]
+Arm Vfp_Arith 00100040 [toward 0]
+Arm Vfp_Arith 00100140 [toward +inf]
+Arm Vfp_Arith 00100140 [toward 0]
+Arm Vfp_Arith 00200040 [toward -inf]
+Arm Vfp_Arith 00200100 [toward +inf]
+Arm Vfp_Arith 00200100 [toward -inf]
+Arm Vfp_Arith 00200100 [toward 0]
+Arm Vfp_Arith 00200140 [toward -inf]
+Arm Vfp_Arith 00300040 [toward +inf]
+Arm Vfp_Arith 00300040 [toward -inf]
+Arm Vfp_Arith 00300100 [toward -inf]
+Arm Vfp_Arith 00300100 [toward 0]
+Arm Vfp_Arith 00300140 [toward +inf]
+Arm Vfp_Arith 00300140 [toward -inf]
+Arm Vfp_Arith 00300140 [toward 0]
+Arm Vfp_Arith 00800000 [toward +inf]
+Arm Vfp_Arith 00800100 [toward 0]
+Arm Vfp_Other 00010180 [toward 0]
+Arm Vfp_Other 00030000 [toward +inf]
+Arm Vfp_Other 00030000 [toward -inf]
+Arm Vfp_Other 00030080 [toward +inf]
+Arm Vfp_Other 00030080 [toward -inf]
+Arm Vfp_Other 00030080 [toward 0]
+Arm Vfp_Other 00070180 [toward +inf]
+Arm Vfp_Other 00070180 [toward -inf]
+Arm Vfp_Other 00070180 [toward 0]
+Arm Vfp_Other 00080000 [toward +inf]
+Arm Vfp_Other 00080000 [toward -inf]
+Arm Vfp_Other 00080000 [toward 0]
+Arm Vfp_Other 00080080 [toward +inf]
+Arm Vfp_Other 000A0080 [toward +inf]
+Arm Vfp_Other 000A0080 [toward -inf]
+Arm Vfp_Other 000B0080 [toward +inf]
+Arm Vfp_Other 000B0080 [toward -inf]
+Arm Vfp_Other 000B0080 [toward 0]
+Thumb32 Vfp_Arith 00000000 [toward +inf]
+Thumb32 Vfp_Arith 00000000 [toward 0]
+Thumb32 Vfp_Arith 00000040 [toward +inf]
+Thumb32 Vfp_Arith 00000040 [toward 0]
+Thumb32 Vfp_Arith 00000100 [toward +inf]
+Thumb32 Vfp_Arith 00000100 [toward -inf]
+Thumb32 Vfp_Arith 00000100 [toward 0]
+Thumb32 Vfp_Arith 00000140 [toward +inf]
+Thumb32 Vfp_Arith 00000140 [toward -inf]
+Thumb32 Vfp_Arith 00000140 [toward 0]
+Thumb32 Vfp_Arith 00100040 [toward -inf]
+Thumb32 Vfp_Arith 00100100 [toward +inf]
+Thumb32 Vfp_Arith 00100100 [toward -inf]
+Thumb32 Vfp_Arith 00100140 [toward +inf]
+Thumb32 Vfp_Arith 00100140 [toward -inf]
+Thumb32 Vfp_Arith 00200040 [toward -inf]
+Thumb32 Vfp_Arith 00200040 [toward 0]
+Thumb32 Vfp_Arith 00200100 [toward +inf]
+Thumb32 Vfp_Arith 00200100 [toward -inf]
+Thumb32 Vfp_Arith 00200100 [toward 0]
+Thumb32 Vfp_Arith 00200140 [toward +inf]
+Thumb32 Vfp_Arith 00200140 [toward -inf]
+Thumb32 Vfp_Arith 00300000 [toward +inf]
+Thumb32 Vfp_Arith 00300000 [toward 0]
+Thumb32 Vfp_Arith 00300040 [toward 0]
+Thumb32 Vfp_Arith 00300100 [toward +inf]
+Thumb32 Vfp_Arith 00300100 [toward -inf]
+Thumb32 Vfp_Arith 00300140 [toward +inf]
+Thumb32 Vfp_Arith 00300140 [toward 0]
+Thumb32 Vfp_Arith 00800100 [toward -inf]
+Thumb32 Vfp_Arith 00800100 [toward 0]
+Thumb32 Vfp_Other 00010080 [toward -inf]
+Thumb32 Vfp_Other 00010080 [toward 0]
+Thumb32 Vfp_Other 00010180 [toward +inf]
+Thumb32 Vfp_Other 00010180 [toward -inf]
+Thumb32 Vfp_Other 00010180 [toward 0]
+Thumb32 Vfp_Other 00030000 [toward +inf]
+Thumb32 Vfp_Other 00030000 [toward 0]
+Thumb32 Vfp_Other 00030080 [toward +inf]
+Thumb32 Vfp_Other 00030080 [toward -inf]
+Thumb32 Vfp_Other 00030080 [toward 0]
+Thumb32 Vfp_Other 00070180 [toward +inf]
+Thumb32 Vfp_Other 00070180 [toward -inf]
+Thumb32 Vfp_Other 00070180 [toward 0]
+Thumb32 Vfp_Other 00080000 [toward +inf]
+Thumb32 Vfp_Other 00080000 [toward -inf]
+Thumb32 Vfp_Other 00080080 [toward +inf]
+Thumb32 Vfp_Other 00080080 [toward -inf]
+Thumb32 Vfp_Other 00080080 [toward 0]
+Thumb32 Vfp_Other 000A0080 [toward +inf]
+Thumb32 Vfp_Other 000A0080 [toward -inf]
+Thumb32 Vfp_Other 000B0080 [toward +inf]
+Thumb32 Vfp_Other 000B0080 [toward -inf]
+Thumb32 Vfp_Other 000B0080 [toward 0]
+
+# Default NaN off: the sign of a NaN result follows the host, and the backends do not always agree.
+Arm Vfp_Arith 00000040 [ieee]
+Arm Vfp_Arith 00100000 [ieee]
+Arm Vfp_Other 00010080 [ieee]
+Arm Vfp_Other 00010180 [ieee]
+Thumb32 Vfp_Arith 00100000 [ieee] il
+Thumb32 Vfp_Arith 00100040 [ieee]
+Thumb32 Vfp_Other 00010180 [ieee]
+
+# VMSR keeps FPSCR bits that read as zero on the Cortex-A9 (trap enables).
+Arm Vfp_Vmsr 00010000 [ieee]
+Arm Vfp_Vmsr 00010000 [toward +inf]
+Arm Vfp_Vmsr 00010000 [toward -inf]
+Arm Vfp_Vmsr 00010000 [toward 0]
+Arm Vfp_Vmsr 00010000 [vita]
+Thumb32 Vfp_Vmsr 00010000 [ieee]
+Thumb32 Vfp_Vmsr 00010000 [toward +inf]
+Thumb32 Vfp_Vmsr 00010000 [toward -inf]
+Thumb32 Vfp_Vmsr 00010000 [toward 0]
+Thumb32 Vfp_Vmsr 00010000 [vita]
+
+# The reference stops after the instruction a failed IT skips, not after the IT (a limit of the test, not a defect).
+Thumb16 Thumb_It 00000000 [vita]
+Thumb16InIt Thumb_It 00000000 [vita]
