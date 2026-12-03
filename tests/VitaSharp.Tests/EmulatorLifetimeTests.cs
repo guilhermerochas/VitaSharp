@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using VitaSharp.Core;
+using VitaSharp.Core.Capture;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
@@ -75,6 +76,33 @@ public sealed class EmulatorLifetimeTests(GuestMemoryFixture fixture)
         harness.OnGuest(_ =>
         {
         });
+        harness.Dispose();
+        return weak;
+    }
+
+    /// <summary>A guest thread of <paramref name="harness"/>'s session makes an HLE call while an F8 recording collects
+    /// them, through the same entry the dispatcher uses (<see cref="GuestThread"/>): the trace keeps a buffer for the
+    /// thread, and the call holds the session's function (its implementation is bound to the session's module).</summary>
+    private static void RecordACall(HleHarness harness, string threadName)
+    {
+        uint nid = NidDatabase.LookupName("sceKernelLockLwMutex").First(entry => entry.Library == "SceLibKernel").Nid;
+        HleFunction function = harness.Emu.Hle.GetFunction(harness.Emu.Hle.GetHleFunctionIndex(nid, 0, "SceLibKernel"));
+        Assert.NotNull(function.Invoke);
+        GuestThread thread = harness.Emu.Kernel.CreateThread(threadName, 0, 0x10000100, 0x10000, 0, 0x70000);
+        HleCallTrace.ThreadBuffer? buffer = null;
+        int slot = HleCallTrace.Enter(thread, ref buffer, function, 1, 2, 3, 4, 0x81000001);
+        Assert.True(slot >= 0);
+        HleCallTrace.Returned(buffer!, slot, 0);
+    }
+
+    /// <summary>A session that ended after an F8 recording traced its HLE calls (the trace stays until the next
+    /// recording begins).</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private WeakReference CreateHarnessRecordingCalls(int index)
+    {
+        var harness = new HleHarness(fixture, "lifetime-call-trace");
+        var weak = new WeakReference(harness.Emu);
+        RecordACall(harness, "traced-" + index);
         harness.Dispose();
         return weak;
     }
@@ -176,6 +204,62 @@ public sealed class EmulatorLifetimeTests(GuestMemoryFixture fixture)
         }
         CollectEverything();
         Assert.Equal(0, CountAlive(sessions));
+    }
+
+    /// <summary>Sessions that ended after an F8 recording traced their calls: the trace, kept until the next recording,
+    /// lets go of their threads and functions at the end, so none of them stays; the calls stay readable (thread and
+    /// function names) for a capture still to be written.</summary>
+    [Fact]
+    public void EndedSessionsAfterACallTraceAreCollected()
+    {
+        var sessions = new List<WeakReference>();
+        HleCallTrace.Begin();
+        try
+        {
+            for (int i = 0; i < Sessions; i++)
+            {
+                sessions.Add(CreateHarnessRecordingCalls(i));
+            }
+
+            HleCallTrace.End();
+            CollectEverything();
+            Assert.Equal(0, CountAlive(sessions));
+            List<(string Thread, HleCallTrace.Call Call)> calls = HleCallTrace.Snapshot();
+            for (int i = 0; i < Sessions; i++)
+            {
+                Assert.Contains(calls, c => c.Thread == "traced-" + i && c.Call.Function.Name == "sceKernelLockLwMutex" && c.Call.Function.Library == "SceLibKernel" && c.Call.Returned);
+            }
+        }
+        finally
+        {
+            HleCallTrace.End();
+            HleCallTrace.Begin(); // drops this test's calls
+            HleCallTrace.End();
+        }
+    }
+
+    /// <summary>The line of ended sessions names the call trace as what holds a session while it points at the
+    /// session's threads, and stops naming it once the session ended.</summary>
+    [Fact]
+    public void TheHeldSessionsLineNamesTheCallTrace()
+    {
+        HleCallTrace.Begin();
+        try
+        {
+            var harness = new HleHarness(fixture, "lifetime-call-trace-named");
+            Emulator session = harness.Emu;
+            RecordACall(harness, "traced-named");
+            HleCallTrace.End();
+            Assert.Contains("HLE call trace", SessionLifetime.HeldBy([session]));
+            harness.Dispose();
+            Assert.DoesNotContain("HLE call trace", SessionLifetime.HeldBy([session]));
+        }
+        finally
+        {
+            HleCallTrace.End();
+            HleCallTrace.Begin();
+            HleCallTrace.End();
+        }
     }
 
     /// <summary>A guest thread's core is in the lag ledger only while its host thread runs: not when created, yes while

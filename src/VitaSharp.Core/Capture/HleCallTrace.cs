@@ -35,10 +35,14 @@ public static class HleCallTrace
         public bool Returned;
     }
 
-    /// <summary>A thread's calls of the recording.</summary>
+    /// <summary>A thread's calls of the recording. <see cref="Thread"/> and the calls' <see cref="Call.Function"/>
+    /// point into the thread's session; when the session ends <see cref="ForgetSession"/> lets go of both (the name
+    /// and the functions' names stay), so a buffer kept until the next recording does not keep an ended session.</summary>
     public sealed class ThreadBuffer(GuestThread thread, int generation)
     {
-        public readonly GuestThread Thread = thread;
+        /// <summary>The thread, null once its session ended.</summary>
+        public GuestThread? Thread = thread;
+        public readonly string Name = thread.Name;
         public readonly int Generation = generation;
         /// <summary>The chunks, made as the thread needs them (a fixed table: the stop reads it while a late call may
         /// still add one).</summary>
@@ -113,7 +117,7 @@ public static class HleCallTrace
                 int count = 0;
                 foreach (ThreadBuffer buffer in s_buffers)
                 {
-                    if (ReferenceEquals(buffer.Thread, thread))
+                    if (buffer.Thread != null && ReferenceEquals(buffer.Thread, thread))
                     {
                         count = Volatile.Read(ref buffer.Count);
                     }
@@ -169,6 +173,77 @@ public static class HleCallTrace
         return index;
     }
 
+    /// <summary>
+    /// The system <paramref name="session"/> ended (its threads stopped): the buffers of its threads let go of them
+    /// and of its HLE functions, whose implementations are bound to its modules. The calls stay readable for a capture
+    /// still to be written (thread name, function name, library and whether it returns a value stay on a detached copy
+    /// of each function). Runs once per session end, so the per-call path stores the function as before and costs
+    /// nothing more.
+    /// </summary>
+    public static void ForgetSession(VitaSystem session)
+    {
+        lock (s_lock)
+        {
+            Dictionary<HleFunction, HleFunction>? detached = null;
+            foreach (ThreadBuffer buffer in s_buffers)
+            {
+                if (buffer.Thread?.Process?.Vita != session)
+                {
+                    continue;
+                }
+
+                buffer.Thread = null;
+                detached ??= new Dictionary<HleFunction, HleFunction>(ReferenceEqualityComparer.Instance);
+                int count = Volatile.Read(ref buffer.Count);
+                for (int i = 0; i < count; i++)
+                {
+                    if (buffer.Chunks[i / ChunkSize] is not { } chunk)
+                    {
+                        continue;
+                    }
+
+                    ref Call call = ref chunk[i % ChunkSize];
+                    if (call.Function is not { } function)
+                    {
+                        continue;
+                    }
+
+                    if (!detached.TryGetValue(function, out HleFunction? copy))
+                    {
+                        copy = new HleFunction
+                        {
+                            Nid = function.Nid,
+                            Name = function.Name,
+                            Library = function.Library,
+                            ReturnsValue = function.ReturnsValue,
+                        };
+                        detached.Add(function, copy);
+                    }
+
+                    call.Function = copy;
+                }
+            }
+        }
+    }
+
+    /// <summary>The trace still points at a thread of <paramref name="session"/>'s system (the F8 line of ended
+    /// sessions names it as what holds one, <see cref="SessionLifetime"/>).</summary>
+    public static bool Holds(Emulator session)
+    {
+        lock (s_lock)
+        {
+            foreach (ThreadBuffer buffer in s_buffers)
+            {
+                if (buffer.Thread?.Process?.Vita == session.Vita)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>The call at <paramref name="slot"/> returned <paramref name="ret"/> (r0).</summary>
     public static void Returned(ThreadBuffer buffer, int slot, uint ret)
     {
@@ -190,7 +265,7 @@ public static class HleCallTrace
                 {
                     if (buffer.Chunks[i / ChunkSize] is { } chunk)
                     {
-                        all.Add((buffer.Thread.Name, chunk[i % ChunkSize]));
+                        all.Add((buffer.Name, chunk[i % ChunkSize]));
                     }
                 }
             }
