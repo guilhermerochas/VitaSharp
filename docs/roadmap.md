@@ -3679,7 +3679,21 @@ adiante.
   valor só, por tamanho/formato, com a cena e o programa que os desenharam por último (`[gpudump] target content`,
   `CaptureDumpTargetContentTests`). Replay do dump do relato (F8 de 01/12 01:51): asfalto cinza com a sombra do kart
   (antes preto). Testar: ModNation Racers, Track Studio → Test drive: asfalto cinza, sombra do kart no chão.
-  Fora do escopo: a mesma leitura para superfícies de 2 componentes (`U8U8`, SWIZZLE2).
+  Superfícies de 2 componentes: ver o item seguinte (fix/swizzle2).
+- (03/12/2026, falta testar) [P2][P] **Superfície de cor de 2 componentes lida como textura de 2 componentes e
+  `targets.txt` dos alvos de 1-2 bytes.** Causa: a imagem de host de 2 canais (`R8G8`, `R16G16`, `R16G16F`...) de uma
+  superfície `*_GR` (`U8U8`, `S8S8`, `U16U16`, `S16S16`, `F16F16`, `F32F32`; gxm.h SWIZZLE2_GR = vermelho primeiro na
+  memória) era lida com a identidade, (R,G,0,1), qualquer que fosse a swizzle da textura. Feito (fix/swizzle2): o
+  `RtSwizzle` aplica `Formats.TextureSwizzle` (gxm.h SWIZZLE2: GR, 00GR, GRRR, RGGG, GRGR, 00RG), como a mesma
+  memória, também nas regiões, cadeias de mips e cópias adiadas. F8: o `targets.txt` mostra o valor dos alvos de 2
+  componentes e de R8S/R16S/R16F/RGBA4/A1R5G5B5 (antes pretos, médias 0; os R16G16 eram lidos como bytes RGBA8).
+  Testes: `RendererColorSurfaceComponentTests` (`ATwoComponentSurfaceSampledAsATextureGetsTheTextureSwizzle`, U8U8/
+  U16U16/F16F16 x 6 swizzles contra o texel lido e contra a cópia em memória; `ATwoChannelTargetIsReadWithTheTextureSwizzle`;
+  `TheCaptureShowsTheValueOfTwoComponentAndSixteenBitTargets`; falham sem a correção). Testar: jogos que amostram
+  alvos de 2 componentes (normais/velocidade em `U8U8`/`F16F16`) e uma captura F8 com alvos desses formatos.
+  Não coberto: superfícies `_RG`, `_RA`, `_AR` (o shader grava (r,g) lógicos na imagem e o writeback copia na ordem
+  da imagem; `_RA`/`_AR` guardam o alfa, que a imagem R8G8 não tem): exige o shader gravar na ordem da memória e a
+  máscara/blend por canal, como o `GxmColorSurface.HostBlend` do 1 componente.
 - (02/12/2026, falta testar) [P3][P] **Valor lido de uma superfície de 1 canal e médias do `targets.txt`.**
   Conferido (fix/r8value): a textura lida de uma superfície `U8_R`/`U8_A` vê exatamente os bytes que a superfície
   grava (imagem `R8Unorm`, sem sRGB/gamma); a diferença 75 x 199 do teste era outro texel (coordenada = posição de
