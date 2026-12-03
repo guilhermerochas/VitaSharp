@@ -252,7 +252,8 @@ public sealed partial class Display : HleModule
         // layers over it (SceSharedFb), so the shell's frames stay on screen.
         // The shell showing a frame of its own while an application in front shows its own frames is the shell's overlay
         // plane (its on-screen keyboard, notifications): blended over that application's frames (VitaSystem.ShellOverlay).
-        if (!Emu.IsForeground && !(Emu.IsShell && SharedFb.ComposesForeground(Emu)))
+        // An application the power save mode suspended flips nothing to blend over: the shell's screen lock is the picture.
+        if (!Emu.IsForeground && !(Emu.IsShell && (Emu.Vita.Power.ApplicationHeld || SharedFb.ComposesForeground(Emu))))
         {
             if (Emu.IsShell)
             {
@@ -263,12 +264,13 @@ public sealed partial class Display : HleModule
         }
 
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool lit = Emu.Vita.Power.DisplayOn; // off: the program flips on, the panel is dark
         var present = new PresentCommand
         {
             // no framebuffer (_base 0): the renderer shows a black screen
-            Frame = _base == 0 ? default : new DisplayFrame(_base, _pitch, _width, _height, (DisplayPixelFormat)_format),
-            Placement = CurrentPlacement,
-            Overlay = Emu.IsShell ? null : Emu.Vita.ShellOverlay(_lastSetVcount),
+            Frame = _base == 0 || !lit ? default : new DisplayFrame(_base, _pitch, _width, _height, (DisplayPixelFormat)_format),
+            Placement = lit ? CurrentPlacement : null,
+            Overlay = Emu.IsShell || !lit ? null : Emu.Vita.ShellOverlay(_lastSetVcount),
             Flip = FramesPresented,
             VBlank = _lastSetVcount,
             GuestUs = GuestClock.Microseconds,
@@ -345,10 +347,11 @@ public sealed partial class Display : HleModule
             return;
         }
 
+        bool lit = Emu.Vita.Power.DisplayOn;
         Emu.Gpu.Submit(new PresentCommand
         {
-            Frame = new DisplayFrame(_base, _pitch, _width, _height, (DisplayPixelFormat)_format),
-            Placement = CurrentPlacement,
+            Frame = lit ? new DisplayFrame(_base, _pitch, _width, _height, (DisplayPixelFormat)_format) : default,
+            Placement = lit ? CurrentPlacement : null,
         });
     }
 
@@ -553,6 +556,10 @@ public sealed partial class Ctrl : HleModule
     /// <summary>The kernel side of the controller driver (its emulation slots), looked up once.</summary>
     SystemServicesVsh KernelServices => _kernelServices ??= Emu.Hle.Modules.OfType<SystemServicesVsh>().First();
 
+    /// <summary>The buttons nobody reads while the display is off (ScePower 0x8100644C): all but PS, POWER and the
+    /// volume.</summary>
+    private const VitaButtons DisplayOffMask = (VitaButtons)0x0400FFFF;
+
     /// <summary>The buttons and sticks this process sees: the host's for the foreground process, nothing for a process in
     /// the background. The PS button is a system button: a press seen by the shell's reads (whatever process is in
     /// front) is handed to the system (<see cref="Kernel.VitaSystem.OnPsButton"/>); applications never see it.</summary>
@@ -573,6 +580,11 @@ public sealed partial class Ctrl : HleModule
         {
             s = Emu.Host.Input?.GetController(port) ?? ControllerState.Neutral;
         }
+        if (!Emu.Vita.Power.DisplayOn)
+        {
+            s.Buttons &= ~DisplayOffMask;
+        }
+
         bool ps = (s.Buttons & VitaButtons.PsButton) != 0;
         ControllerState delivered;
         if (Emu.IsShell)
@@ -1079,7 +1091,8 @@ public sealed partial class Touch : HleModule
         SampleRing ring = _rings[port];
         ulong now = Emu.Kernel.ProcessTimeUs;
         long vblankNow = VBlank.Count;
-        IInputBackend? input = touched ? Emu.Host.Input : null;
+        // nobody is touched while the display is off (ScePower 0x8100644C stops both panels)
+        IInputBackend? input = touched && Emu.Vita.Power.DisplayOn ? Emu.Host.Input : null;
         // the number of this read (IGuestReadInput): the samples taken before it are kept with it by a recording
         long read = input != null ? Ctrl.NextRead(ref _touchReads, port) : -1;
         int replayed = input is IGuestTouchSamples replay ? replay.SampleCount(port == 1, read) : -1;

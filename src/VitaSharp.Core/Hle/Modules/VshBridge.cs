@@ -182,7 +182,25 @@ public sealed partial class VshBridge : HleModule
     [Hle] int sceSblPmMgrGetCurrentMode(Ptr<int> mode) { mode.TrySet(0); return 0; }
 
     // ---- power, RTC, display, LEDs: modes and callbacks without an emulated counterpart
-    [Hle] int vshPowerSetPowerSwMode(int mode, int time) => 0;
+    /// <summary>(int mode): what a short POWER press does (2 standby, 4 the display off: the shell's), bits 0..2 only,
+    /// else 0x802B0000; only system programs (<see cref="Kernel.SystemPower"/>).</summary>
+    [Hle]
+    int vshPowerSetPowerSwMode(uint mode)
+    {
+        if (!Vsh)
+        {
+            return VSH_ERR_PERM;
+        }
+
+        if ((mode & ~7u) != 0)
+        {
+            return SystemMisc.POWER_ERROR_INVALID_VALUE;
+        }
+
+        Emu.Vita.PowerState.PowerSwMode = mode;
+        return 0;
+    }
+
     /// <summary>Why the unit woke up: 0, a cold boot.</summary>
     [Hle] int vshPowerGetWakeupFactor() => 0;
     [Hle] int _vshRtcSetAlarmTick(uint tick, int enable) => 0;

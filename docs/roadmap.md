@@ -2662,8 +2662,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   a listagem e a reprodução (imagem e som) de um MP4 H.264/AAC e de um com legenda. Por onde começar: copiar um
   MP4 de teste para `ux0:video`, indexar como o firmware faz (reconstrução do banco) e rodar o app no roteiro de
   navegação; o que falhar vira HLE genérico.
-- [ ] [P3][M] Música (NPXS10009; `docs/notes/hardware-coverage.md`, `docs/notes/system-apps.md`), o que falta: a tela
-  apagada com a música tocando e incluir uma faixa sem refazer o banco. Feito: uma faixa MP3 ou M4A/AAC copiada para
+- [ ] [P3][M] Música (NPXS10009; `docs/notes/hardware-coverage.md`, `docs/notes/system-apps.md`), o que falta:
+  incluir uma faixa sem refazer o banco. Feito: uma faixa MP3 ou M4A/AAC copiada para
   `ux0:music` entra no app pelo launcher (Sistema do Vita > Música > "Recriar lista"), que deixa o pedido de recuperação
   do próprio shell (`Package/MusicLibrary.cs`); ela é listada, toca, avança e continua na LiveArea com o app em segundo
   plano (porta BGM medida: 440 Hz e depois 880 Hz). O pedido só sai com a confirmação do usuário: a recuperação refaz o
@@ -2671,10 +2671,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `app.db` (ícones, páginas e pastas da tela inicial) ficou igual. Para testar: copie um MP3 para `fs/ux0/music`, clique
   em "Recriar lista", abra o sistema do Vita, espere sumir o aviso de banco corrompido (texto do firmware) e abra
   Música > Músicas. Falta a importação de uma faixa sem refazer o banco: o `SceMusicPromote` do NPXS10036 (Content
-  Manager e `libSceMusicExport`), ainda não estudado. Falta: o botão POWER com o shell rodando não apaga a tela nem
-  suspende. O shell responde ao POWER com `sceAppMgrSetPowerSaveMode(1, 1)`, que o HLE só aceita (`AppMgrShell.cs`),
-  e `scePowerRequestDisplayOff`/`On` também não fazem nada. Por onde começar: o modo de economia do SceAppMgr 3.74
-  (0x81009A78) e a tela apagada do ScePower (0x8100644C: com a tela apagada, o aperto de POWER ou PS só a acende).
+  Manager e `libSceMusicExport`), ainda não estudado. Feito também: a tela apagada
+  com a música tocando. O shell escolhe o que o POWER faz (`vshPowerSetPowerSwMode(4)`, que o HLE ignorava); o kernel
+  apaga a tela e avisa o shell, que responde com `sceAppMgrSetPowerSaveMode(1, 1)` (o app em primeiro plano suspende;
+  volta quando o bloqueio da tela é desfeito). O próximo POWER ou PS só acende. Para testar: no sistema do Vita, toque
+  uma música, aperte POWER (a tela apaga e o som continua), aperte POWER ou PS (acende no bloqueio) e desbloqueie.
+  Falta: apagar e suspender sozinho por inatividade (os temporizadores do ScePower, `PowerKernel.Idle.cs`, não são
+  ligados à tela).
 - [ ] [P3][G] Loja PlayStation Store (NPXS10002 e `SceNpCommerce2`; `docs/notes/hardware-coverage.md`,
   `docs/notes/online-features.md`). Hoje o app abre e mostra "NW-2288-0" (sem rede), e a Commerce2 dos jogos falha
   como servidor fora do ar. A loja real saiu do ar para o Vita em partes; o que falta é o que o firmware faz com uma

@@ -130,7 +130,7 @@ public sealed partial class VitaSystem
 
     /// <summary>What ScePower keeps for the system (clocks, modes, brightness, idle timers), for every process and
     /// the kernel (<see cref="ScePowerState"/>).</summary>
-    public ScePowerState PowerState { get; } = new();
+    public ScePowerState PowerState => Power.Modes;
 
     /// <summary>SceRtc's clocks, time zone and alarms, for every process and the kernel (<see cref="RtcClocks"/>).
     /// </summary>

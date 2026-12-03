@@ -8,9 +8,12 @@ namespace VitaSharp.Core.Kernel;
 /// The system's power side: the POWER button (<see cref="PowerButtonTracker"/>), the power callbacks
 /// (<see cref="PowerCallbacks"/>), standby (the console's suspend: scePowerRequestSuspend) and power off
 /// (scePowerRequestStandby, or POWER held until the kernel turns the system off).
-/// <para>On the console the kernel only notifies: the shell reacts to POWER_PRESS by suspending and to POWER_HOLD with
-/// its power menu. With the real shell running (a system program registered) that is left to it. Without a shell (a
-/// game launched directly) the system's part is done here: a press suspends, and nothing shows a power menu.</para>
+/// <para>What a short POWER press does is the power switch mode's (ScePower 0x81001C4C, <see cref="PressMode"/>): the
+/// kernel starts at "suspend", which is what a game launched directly gets; the shell sets "display off" once it runs
+/// (vshPowerSetPowerSwMode(4)) and reacts to the display going off by asking for the power save mode
+/// (sceAppMgrSetPowerSaveMode). A hold is only notified: the power menu is the shell's.</para>
+/// <para>Display off (ScePower 0x8100644C): the panel is dark and the buttons and the touch panels read nothing, the
+/// system runs on (music plays), and the next POWER or PS press only turns it on.</para>
 /// <para>Standby stops the emulation (<see cref="EmulationPause"/>; the guest clock stops) until POWER is pressed
 /// again. The state carries SYSTEM_SUSPEND while suspended; on the way back the processes are told SYSTEM_RESUMING
 /// (a state bit) and then SYSTEM_RESUME (an event), which applications get with their mask.</para>
@@ -25,12 +28,39 @@ public sealed class SystemPower : IDisposable
     private volatile bool _stop;
     private Func<IInputBackend?>? _input;
     private bool _wasPowerDown;
+    private bool _wasPsDown;
+
+    /// <summary>The bits of the power switch mode a short POWER press looks at.</summary>
+    private const uint SuspendOnPress = 2;
+    private const uint DisplayOffOnPress = 4;
+
+    /// <summary>What ScePower keeps for the system (the power switch mode among it).</summary>
+    public ScePowerState Modes { get; } = new();
 
     public PowerCallbacks Callbacks { get; } = new();
     public PowerButtonTracker Button { get; } = new();
 
     /// <summary>The system is in standby.</summary>
     public bool Suspended { get; private set; }
+
+    /// <summary>The panel is lit. Off: a dark screen, no buttons and no touch for anyone; the programs go on.</summary>
+    public bool DisplayOn { get; private set; } = true;
+
+    /// <summary>Who turned the display on or off last ("boot" before anyone did).</summary>
+    public string DisplaySetBy { get; private set; } = "boot";
+
+    /// <summary>The shell's power save mode (sceAppMgrSetPowerSaveMode) and who set it last.</summary>
+    public string PowerSaveMode { get; private set; } = "off (never set)";
+
+    /// <summary>The power save mode holds the application in front suspended.</summary>
+    public bool ApplicationHeld { get; private set; }
+
+    /// <summary>The line of a capture (F8): the display, the power save mode and who asked for each.</summary>
+    public string CaptureLine() =>
+        $"power: display {(DisplayOn ? "on" : "off")} (by {DisplaySetBy}); power save mode {PowerSaveMode}; POWER press: {PressMode()}";
+
+    /// <summary>Raised after the display went on (true) or off (false).</summary>
+    public event Action<bool>? DisplayChanged;
 
     /// <summary>Raised after the system goes to standby (true) or comes back from it (false).</summary>
     public event Action<bool>? StandbyChanged;
@@ -100,8 +130,11 @@ public sealed class SystemPower : IDisposable
     public void OnButtons(VitaButtons buttons, long nowUs)
     {
         bool powerDown = (buttons & VitaButtons.PowerButton) != 0;
+        bool psDown = (buttons & VitaButtons.PsButton) != 0;
         bool pressed = powerDown && !_wasPowerDown;
+        bool psPressed = psDown && !_wasPsDown;
         _wasPowerDown = powerDown;
+        _wasPsDown = psDown;
         if (Suspended)
         {
             // the power button wakes the system (syscon); that press is not one of its own
@@ -114,15 +147,21 @@ public sealed class SystemPower : IDisposable
             return;
         }
 
-        uint events = Button.Update(buttons, nowUs, out bool powerOff);
-        if (events != 0)
+        if (!DisplayOn && (pressed || psPressed))
         {
-            Log.Info($"[power] button event 0x{events:X8} -> {Callbacks.Listeners(events)}");
-            Callbacks.Post(0, 0, events);
-            if (!Callbacks.HasSystemRegistrant)
-            {
-                ReactWithoutShell(events);
-            }
+            Button.WakeDisplay(buttons, nowUs);
+            SetDisplay(true, psPressed ? "the PS button" : "the POWER button");
+            return;
+        }
+
+        uint events = Button.Update(buttons, nowUs, out bool powerOff);
+        if (events == PowerEvents.ButtonPowerPress)
+        {
+            PowerPressed();
+        }
+        else if (events != 0)
+        {
+            Notify(events);
         }
 
         if (powerOff)
@@ -132,17 +171,72 @@ public sealed class SystemPower : IDisposable
         }
     }
 
-    /// <summary>What the shell would do with a button event, when no shell runs.</summary>
-    private void ReactWithoutShell(uint events)
+    private void Notify(uint events)
     {
-        if ((events & PowerEvents.ButtonPowerPress) != 0)
+        Log.Info($"[power] button event 0x{events:X8} -> {Callbacks.Listeners(events)}");
+        Callbacks.Post(0, 0, events);
+    }
+
+    /// <summary>A short POWER press, as the power switch mode says.</summary>
+    private void PowerPressed()
+    {
+        uint mode = Modes.PowerSwMode | Modes.PowerSwMode2;
+        if ((mode & DisplayOffOnPress) != 0)
         {
-            Suspend();
+            // the firmware's button thread notifies both before any callback runs: the shell sees one notification
+            // with the display off and the press in it (it tells a press from an idle timeout by that)
+            SetDisplay(false, "the POWER button", PowerEvents.ButtonPowerPress);
         }
-        else if ((events & PowerEvents.ButtonPowerHold) != 0)
+        else
         {
-            Log.Info("[power] POWER held: the power menu is the shell's (none runs); held on, the system turns off");
+            Notify(PowerEvents.ButtonPowerPress);
+            if ((mode & SuspendOnPress) != 0)
+            {
+                Suspend();
+            }
         }
+    }
+
+    private string PressMode()
+    {
+        uint mode = Modes.PowerSwMode | Modes.PowerSwMode2;
+        return (mode & DisplayOffOnPress) != 0 ? "turns the display off" : (mode & SuspendOnPress) != 0 ? "standby" : "only notified";
+    }
+
+    /// <summary>Turns the panel on or off (scePowerRequestDisplayOn/Off, the POWER button), with the notification of it
+    /// and <paramref name="events"/>. Asked for what it already is: nothing.</summary>
+    public void SetDisplay(bool on, string askedBy, uint events = 0)
+    {
+        lock (_lock)
+        {
+            if (DisplayOn == on)
+            {
+                return;
+            }
+
+            DisplayOn = on;
+            DisplaySetBy = askedBy;
+        }
+
+        Log.Info($"[power] display {(on ? "on" : "off")} (by {askedBy})");
+        if (on)
+        {
+            Callbacks.Post(PowerEvents.AppSuspend, 0, PowerEvents.AppResuming | events);
+        }
+        else
+        {
+            Callbacks.Post(PowerEvents.AppResuming, PowerEvents.AppSuspend, events);
+        }
+
+        DisplayChanged?.Invoke(on);
+    }
+
+    /// <summary>Notes the shell's power save mode, for the log and the captures.</summary>
+    public void NotePowerSaveMode(bool enabled, bool suspendsApplication, string askedBy)
+    {
+        ApplicationHeld = enabled && suspendsApplication;
+        PowerSaveMode = $"{(enabled ? "on" : "off")}{(enabled && suspendsApplication ? ", the application in front suspended" : "")} (by {askedBy})";
+        Log.Info($"[power] power save mode {PowerSaveMode}");
     }
 
     /// <summary>Standby (scePowerRequestSuspend, a POWER press): the emulation stops until POWER is pressed again.</summary>

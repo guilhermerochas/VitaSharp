@@ -1051,8 +1051,24 @@ public sealed partial class SystemMisc : HleModule
         return result;
     }
 
-    [Hle] int scePowerRequestDisplayOn() => 0;
-    [Hle] int scePowerRequestDisplayOff() => 0;
+    /// <summary>The display on (the kernel and system programs; anyone else gets 0 and nothing happens: ScePower
+    /// 0x810026B4).</summary>
+    [Hle]
+    int scePowerRequestDisplayOn() => RequestDisplay(true);
+
+    /// <summary>The display off, as <see cref="scePowerRequestDisplayOn"/> (0x81002670).</summary>
+    [Hle]
+    int scePowerRequestDisplayOff() => RequestDisplay(false);
+
+    private int RequestDisplay(bool on)
+    {
+        if (Emu.Access.IsSystemProgram || GuestThread.Current is { KernelMode: true })
+        {
+            Emu.Vita.Power.SetDisplay(on, Emu.Describe());
+        }
+
+        return 0;
+    }
 
     internal const int POWER_ERROR_INVALID_VALUE = unchecked((int)0x802B0000);
 

@@ -12,6 +12,8 @@ namespace VitaSharp.Core.Hle.Modules;
 /// </summary>
 public sealed partial class AppMgrShell : HleModule
 {
+    private const int ErrorNotTheShell = unchecked((int)0x8080201C);
+
     const int ERR_NOT_FOUND = unchecked((int)0x80802012), ERR_NULL = unchecked((int)0x80802016),
         ERR_NO_EVENT = unchecked((int)0x80802013), ERR_NAME = unchecked((int)0x8080201C);
 
@@ -232,8 +234,33 @@ public sealed partial class AppMgrShell : HleModule
     /// <summary>The shell restores its own BGM settings after an application gave the port back.</summary>
     [Hle] int sceAppMgrRestoreBgmSettingForShell() => 0;
 
-    /// <summary>(int enable, int keepScreen): the shell's power-save (dimming) mode; the emulated unit has no panel to dim.</summary>
-    [Hle] int sceAppMgrSetPowerSaveMode(int enable, int keepScreen) => 0;
+    /// <summary>(int enable, int suspendApplication): the shell's power save mode, set when the display goes off (FW 3.74
+    /// appmgr 0x81009A78; only the shell, else 0x8080201C). On with the second argument set (the POWER button, not the
+    /// idle timeout), the application in front is suspended (0x8100AC48); off, it runs again. It stays the one in front,
+    /// and the shell, with the music it plays, goes on.</summary>
+    [Hle]
+    int sceAppMgrSetPowerSaveMode(int enable, int suspendApplication)
+    {
+        if (!Emu.IsShell)
+        {
+            return ErrorNotTheShell;
+        }
+
+        Emu.Vita.Power.NotePowerSaveMode(enable != 0, suspendApplication != 0, Emu.Describe());
+        if (Emu.Vita.Foreground is { IsShell: false } application)
+        {
+            if (enable != 0 && suspendApplication != 0)
+            {
+                application.Suspend();
+            }
+            else
+            {
+                application.Resume();
+            }
+        }
+
+        return 0;
+    }
 
     /// <summary>(const char *name): ends an application by title id; NULL ends the calling application. The first-boot
     /// setup (initialsetup.self, NPXS10062) ends itself this way once the user finishes it: the shell then gets its

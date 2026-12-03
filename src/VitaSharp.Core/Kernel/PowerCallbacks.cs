@@ -10,7 +10,13 @@ public static class PowerEvents
     public const uint SystemResuming = 0x00020000;
     public const uint SystemResume = 0x00040000;
     public const uint AppResume = 0x00200000;
+
+    /// <summary>A state bit while the display is off (<see cref="SystemPower.DisplayOn"/>).</summary>
     public const uint AppSuspend = 0x00400000;
+
+    /// <summary>The display came back on (an event).</summary>
+    public const uint AppResuming = 0x00800000;
+
     public const uint ButtonPsStartPress = 0x04000000;
     public const uint ButtonPsPowerPress = 0x08000000;
     public const uint ButtonPsHold = 0x10000000;
@@ -59,26 +65,6 @@ public sealed class PowerCallbacks
     /// <summary>The state bits every notification carries: the battery is in and, as the syscon chip starts (a retail
     /// unit without its cable, <see cref="SysconChip.AcAdapter"/>), no AC adapter.</summary>
     public uint State { get; private set; } = PowerEvents.BatteryOnline;
-
-    /// <summary>A system program (the shell) listens: the buttons' system reactions (standby, power menu) are its.</summary>
-    public bool HasSystemRegistrant
-    {
-        get
-        {
-            lock (_lock)
-            {
-                foreach (Registrant registrant in _registrants)
-                {
-                    if (registrant.Mask == PowerEvents.SystemMask && registrant.Process.Running)
-                    {
-                        return true;
-                    }
-                }
-
-                return false;
-            }
-        }
-    }
 
     /// <summary><paramref name="process"/> listens to the system's buttons (a registered callback, system mask).</summary>
     public bool HearsButtons(Emulator process)

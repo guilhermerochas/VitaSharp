@@ -214,6 +214,8 @@ public sealed partial class Emulator : IDisposable
         Host = new Host.HostServices();
         Gpu = new Gpu.GpuQueue();
         Vita = new VitaSystem();
+        // the display went off or on: what is in front is shown again, dark or lit, even if it flips no more frames
+        Vita.Power.DisplayChanged += _ => Vita.Foreground?.OnForeground();
         Pid = Vita.Register(this);
         AppId = Vita.RegisterApp(this);
         Vfs = new Vfs(options.FsRoot);
