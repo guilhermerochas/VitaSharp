@@ -47,6 +47,10 @@ public sealed class SemaphoreWaitAllocationTests(GuestMemoryFixture fixture) : I
             GuestRun waiter = _h.Start(_ =>
             {
                 failures += sema.WaitSema(1, default) == SceError.OK ? 0 : 1; // warm-up: the first request
+
+                // a background collection that ends after it gave this thread its allocation context counts the unused
+                // rest of it as allocated (up to 8 KB): a full collection waits for it and leaves no context
+                GC.Collect();
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < Rounds; i++)
                 {
