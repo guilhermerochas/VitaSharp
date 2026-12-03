@@ -1474,6 +1474,115 @@ public sealed class GxmFlowTests : IDisposable
         Assert.Equal(0x300u, GuestMemory.R32(ds + 16));
     }
 
+    /// <summary>The seven SceGxmDepthStencilFormat values libgxm 3.74 accepts (DF32, S8, DF32_S8, DF32M, DF32M_S8,
+    /// S8D24, D16).</summary>
+    private static readonly uint[] s_depthStencilFormats = [0x00044000u, 0x00022000u, 0x00066000u, 0x000CC000u, 0x000EE000u, 0x01266000u, 0x02444000u];
+
+    /// <summary>Calls sceGxmDepthStencilSurfaceInit on a surface filled with 0xAA bytes and checks that a refusal
+    /// leaves it untouched (libgxm writes nothing before every check passed).</summary>
+    private int InitDepthStencil(uint format, uint surfaceType, uint depthData, uint stencilData)
+    {
+        uint ds = _harness.Alloc(0x20);
+        GuestMemory.Fill(ds, 0xAA, 0x14);
+        int result = Call(Gxm, "sceGxmDepthStencilSurfaceInit", ds, format, surfaceType, 64u, depthData, stencilData);
+        if (result != 0)
+        {
+            for (uint offset = 0; offset < 0x14; offset += 4)
+            {
+                Assert.Equal(0xAAAAAAAAu, GuestMemory.R32(ds + offset));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// sceGxmDepthStencilSurfaceInit (libgxm 3.74, NID 0xCA9D41D1): a format outside the seven SceGxmDepthStencilFormat
+    /// values is 0x805B0003 (the HLE wrote any value into the control word).
+    /// </summary>
+    [Fact]
+    public void DepthStencilSurfaceInitRefusesAnUnknownFormat()
+    {
+        foreach (uint format in new[] { 0u, 0x00011000u, 0x01844000u, 0x00044001u, 0x00088000u, 0x01266000u | 0x08000000u })
+        {
+            Assert.True(INVALID_VALUE == InitDepthStencil(format, 0u, 0x81000000u, 0x81100000u), $"format 0x{format:X8}");
+        }
+    }
+
+    /// <summary>
+    /// Depth or stencil data not 16-byte aligned: 0x805B0005, checked before the surface type and the missing data.
+    /// </summary>
+    [Fact]
+    public void DepthStencilSurfaceInitRefusesUnalignedData()
+    {
+        Assert.Equal(INVALID_ALIGNMENT, InitDepthStencil(0x00044000u, 0u, 0x81000008u, 0u));
+        Assert.Equal(INVALID_ALIGNMENT, InitDepthStencil(0x01266000u, 0x00011000u, 0x81000000u, 0x81100004u));
+        Assert.Equal(INVALID_ALIGNMENT, InitDepthStencil(0x00022000u, 0u, 0u, 0x81100001u));
+        Assert.Equal(INVALID_ALIGNMENT, InitDepthStencil(0x00044000u, 0x00001000u, 0x81000008u, 0u)); // before the type
+        Assert.Equal(0, InitDepthStencil(0x00044000u, 0u, 0x81000010u, 0u));
+    }
+
+    /// <summary>
+    /// Depth data is required except for S8 (0x22000); stencil data for S8, DF32_S8 (0x66000) and DF32M_S8
+    /// (0xEE000): 0x805B0003 without it. The other formats take no stencil data.
+    /// </summary>
+    [Fact]
+    public void DepthStencilSurfaceInitRequiresTheDataOfTheFormat()
+    {
+        foreach (uint format in s_depthStencilFormats)
+        {
+            bool needsDepth = format != 0x00022000u;
+            bool needsStencil = format is 0x00022000u or 0x00066000u or 0x000EE000u;
+            Assert.True((needsDepth ? INVALID_VALUE : 0) == InitDepthStencil(format, 0u, 0u, 0x81100000u), $"format 0x{format:X8} without depth");
+            Assert.True((needsStencil ? INVALID_VALUE : 0) == InitDepthStencil(format, 0u, 0x81000000u, 0u), $"format 0x{format:X8} without stencil");
+            Assert.True(INVALID_VALUE == InitDepthStencil(format, 0u, 0u, 0u), $"format 0x{format:X8} without data");
+        }
+    }
+
+    /// <summary>
+    /// The surface type is linear (0) or tiled (0x11000): any other value is 0x805B0003 for a program built with an SDK
+    /// from 2.50 on, and taken (its 0x11000 bits kept) before that (bit 13 of libgxm's compatibility word, set for
+    /// sceKernelGetMainModuleSdkVersion below 0x02500000).
+    /// </summary>
+    [Fact]
+    public void DepthStencilSurfaceInitTakesOtherSurfaceTypesOnlyFromOldSdks()
+    {
+        Assert.Equal(INVALID_VALUE, InitDepthStencil(0x00044000u, 0x00001000u, 0x81000000u, 0u)); // system software 3.74
+        SetMainModuleSdkVersion(0x02500000);
+        Assert.Equal(INVALID_VALUE, InitDepthStencil(0x00044000u, 0x00001000u, 0x81000000u, 0u));
+        Assert.Equal(INVALID_VALUE, InitDepthStencil(0x00044000u, 0x00010000u, 0x81000000u, 0u));
+        Assert.Equal(INVALID_VALUE, InitDepthStencil(0x00044000u, 0xFFFFFFFFu, 0x81000000u, 0u));
+        Assert.Equal(0, InitDepthStencil(0x00044000u, 0x00011000u, 0x81000000u, 0u));
+        SetMainModuleSdkVersion(0x024FFFFF);
+        uint ds = _harness.Alloc(0x20);
+        Assert.Equal(0, Call(Gxm, "sceGxmDepthStencilSurfaceInit", ds, 0x00044000u, 0x00001000u, 64u, 0x81000000u, 0u));
+        Assert.Equal(0x00001000u, GuestMemory.R32(ds) & 0x00011000u);
+        // the other checks still apply to an old program
+        Assert.Equal(INVALID_VALUE, InitDepthStencil(0x00044000u, 0x00001000u, 0u, 0u));
+        Assert.Equal(INVALID_VALUE, InitDepthStencil(0x01844000u, 0u, 0x81000000u, 0u));
+    }
+
+    /// <summary>
+    /// Every format with the data it needs, linear and tiled, is accepted and described.
+    /// </summary>
+    [Fact]
+    public void DepthStencilSurfaceInitAcceptsEveryFirmwareFormat()
+    {
+        foreach (uint format in s_depthStencilFormats)
+        {
+            foreach (uint surfaceType in new[] { 0u, 0x00011000u })
+            {
+                uint depthData = format == 0x00022000u ? 0u : 0x81000000u;
+                Assert.True(InitDepthStencil(format, surfaceType, depthData, 0x81100000u) == 0, $"format 0x{format:X8} type 0x{surfaceType:X}");
+                uint ds = _harness.Alloc(0x20);
+                Assert.Equal(0, Call(Gxm, "sceGxmDepthStencilSurfaceInit", ds, format, surfaceType, 96u, depthData, 0x81100000u));
+                Assert.Equal(format, (uint)Invoke(Gxm, "sceGxmDepthStencilSurfaceGetFormat", ds)!);
+                Assert.Equal(surfaceType, GuestMemory.R32(ds) & 0x00011000u);
+                Assert.True((bool)Invoke(Gxm, "sceGxmDepthStencilSurfaceIsEnabled", ds)!);
+            }
+        }
+    }
+
     /// <summary>
     /// sceGxmTextureGetMipmapCount (libgxm 3.74): 0 for a linear strided texture, else (raw field + 1) &amp; 0xF, so a
     /// texture made with mip count 0 (raw 0xF) reads back 0, not 1; the Unsafe variant skips the type check.

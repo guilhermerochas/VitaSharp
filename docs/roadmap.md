@@ -3643,6 +3643,17 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (02/12/2026, falta testar) [P3][P] `sceGxmDepthStencilSurfaceInit` valida como o libgxm 3.74 (NID 0xCA9D41D1).
+  Feito (fix/gxmdsval, 02/12/2026): formato fora dos sete do firmware (DF32, S8, DF32_S8, DF32M, DF32M_S8, S8D24, D16)
+  ou stride 0/não múltiplo de 32 → 0x805B0003; dados de profundidade ou stencil não alinhados a 16 → 0x805B0005; tipo
+  de superfície fora de linear/tiled → 0x805B0003 só para programas com SDK ≥ 2.50 (bit 13 da palavra de
+  compatibilidade do libgxm); profundidade obrigatória exceto S8 e stencil obrigatório para S8/DF32_S8/DF32M_S8 →
+  0x805B0003; nada é escrito na recusa. O FBO do Piglet só com STENCIL_INDEX8 passava o buffer como profundidade
+  (recusado pelo libgxm): agora vai como stencil; falha do Init aparece no log (`[piglet] sceGxmDepthStencilSurfaceInit
+  ... failed`). Testes: `GxmFlowTests.DepthStencilSurfaceInit*`, `PigletHleTests.Gl_StencilOnlyFramebufferGetsAnS8SurfaceWithStencilData`.
+  O que testar: nada novo para o jogador; um jogo que chama com argumentos inválidos agora recebe o erro do Vita (sai
+  no F8, tabela de chamadas HLE com erro).
+
 - (02/12/2026, falta testar) [P3][P] PSM: `[Error] sceKernelAllocMemBlock(ScePsmImagePng, 0xC20D060, 0x80691000) out of
   memory` depois do `Image.Decode` + `Image.Resize/Crop` de um PNG (Nebula Sentinel, NPNA99997, emblem.png 868 bytes).
   Feito (fix/psmpng, 02/12/2026): a origem é o próprio libpsm (FW 3.74, PCSI00011), não um valor do HLE nem o

@@ -360,6 +360,49 @@ public sealed class PigletHleTests(GuestMemoryFixture fx, ITestOutputHelper outp
         });
     }
 
+    /// <summary>
+    /// A framebuffer with a stencil-only renderbuffer (STENCIL_INDEX8) becomes a GXM S8 depth/stencil surface. libgxm
+    /// 3.74 takes an S8 surface's buffer as its stencil data and refuses one without stencil data (0x805B0003, nothing
+    /// written): Piglet used to pass the buffer as depth data, so the surface stayed unwritten.
+    /// </summary>
+    [Fact]
+    public void Gl_StencilOnlyFramebufferGetsAnS8SurfaceWithStencilData()
+    {
+        using var h = new PigletHarness(fx, false);
+        uint depthSurface = 0;
+        h.Run(() =>
+        {
+            h.MakeCurrentPbuffer(16, 16);
+            uint n = h.Mem(16);
+            h.Call("glGenFramebuffers", 1, n);
+            uint fbo = GuestMemory.R32(n);
+            h.Call("glGenRenderbuffers", 2, n);
+            uint rbColor = GuestMemory.R32(n);
+            uint rbStencil = GuestMemory.R32(n + 4);
+            h.Call("glBindFramebuffer", GL_FRAMEBUFFER, fbo);
+            h.Call("glBindRenderbuffer", GL_RENDERBUFFER, rbColor);
+            h.Call("glRenderbufferStorage", GL_RENDERBUFFER, GL_RGBA4, 32, 32);
+            h.Call("glFramebufferRenderbuffer", GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rbColor);
+            h.Call("glBindRenderbuffer", GL_RENDERBUFFER, rbStencil);
+            h.Call("glRenderbufferStorage", GL_RENDERBUFFER, GL_STENCIL_INDEX8, 32, 32);
+            h.Call("glFramebufferRenderbuffer", GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, rbStencil);
+            Assert.Equal(GL_FRAMEBUFFER_COMPLETE, h.U("glCheckFramebufferStatus", GL_FRAMEBUFFER));
+            h.Call("glClear", GL_COLOR_BUFFER_BIT | 0x400u /* GL_STENCIL_BUFFER_BIT */);
+            Assert.Equal(GL_NO_ERROR, h.U("glGetError"));
+            FieldInfo surfaces = typeof(Piglet).GetField("_fboSurfaces", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            foreach (object? entry in (System.Collections.IEnumerable)surfaces.GetValue(h.Piglet)!)
+            {
+                object value = entry!.GetType().GetProperty("Value")!.GetValue(entry)!;
+                depthSurface = (uint)value.GetType().GetField("Item2")!.GetValue(value)!;
+            }
+        });
+        Assert.NotEqual(0u, depthSurface);
+        uint controlWord = GuestMemory.R32(depthSurface);
+        Assert.True((controlWord & 0x07EEE000u) == 0x00022000u, $"control word 0x{controlWord:X8}: want the S8 format");
+        Assert.Equal(0u, GuestMemory.R32(depthSurface + 4));    // no depth data
+        Assert.NotEqual(0u, GuestMemory.R32(depthSurface + 8)); // the renderbuffer as stencil data
+    }
+
     [Fact]
     public void Gl_ShaderAndProgramObjectErrors()
     {

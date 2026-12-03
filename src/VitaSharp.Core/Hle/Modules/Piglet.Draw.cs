@@ -140,7 +140,16 @@ public sealed partial class Piglet
                 Gl.STENCIL_INDEX8 when depthRb == null => 0x00022000u,     // S8
                 _ => 0x01266000u,                                          // S8D24
             };
-            G.DepthStencilSurfaceInit(surf.Depth, fmt, 0x00011000, (main.Width + 31) & ~31u, main.Addr, 0);
+            // S8 has no depth: libgxm takes its buffer as the stencil data and refuses it as depth (0x805B0003)
+            bool stencilOnly = fmt == 0x00022000u;
+            uint depthData = stencilOnly ? 0 : main.Addr;
+            uint stencilData = stencilOnly ? main.Addr : 0;
+            int result = G.DepthStencilSurfaceInit(surf.Depth, fmt, 0x00011000, (main.Width + 31) & ~31u, depthData, stencilData);
+            if (result != 0)
+            {
+                Log.WarnOnce($"piglet-ds-{fmt:X}", $"[piglet] sceGxmDepthStencilSurfaceInit(format 0x{fmt:X8}, {main.Width}x{main.Height}) failed: 0x{result:X8}");
+            }
+
             t.DepthSurface = surf.Depth;
             t.HasDepth = depthRb != null;
             t.HasStencil = stencilRb != null || main.IsStencil;

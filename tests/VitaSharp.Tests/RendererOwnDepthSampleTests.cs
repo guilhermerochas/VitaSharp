@@ -21,7 +21,7 @@ public sealed class RendererOwnDepthSampleTests(GuestMemoryFixture fx)
 {
     private const int W = 64, H = 64;
     private const uint DepthAlways = 0x01C00000;   // SCE_GXM_DEPTH_FUNC_ALWAYS
-    private const uint DepthS8D24 = 0x01844000;    // SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24
+    private const uint DepthS8D24 = 0x01266000;    // SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24
 
     /// <summary>
     /// Scene 1 writes depth z1 and stores it. Scene 2 loads it, draws z2 over the whole surface (or not), then samples
