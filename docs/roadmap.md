@@ -3789,7 +3789,14 @@ adiante.
   `VmExceptionDeliveryTests` (ordem adversa forçada com barreira: o handler retoma antes de a thread estacionar; desvio
   ARM e desvio Thumb com o bit T; falha sem a correção). Nebula Sentinel 10/10 até `env.nullref ok` e depois até as
   ondas do jogo (~58 fps).
-  O que testar: Nebula Sentinel algumas vezes até o fim do auto-teste (passa por `env.nullref ok` e segue no jogo).
+  Com um plugin de kernel que registra tratador de data abort (fix/abortchain, 03/12/2026): a exceção que o tratador
+  passava adiante não chegava às exceções do processo, a leitura por ponteiro nulo dava 0 e o `env.nullref` falhava.
+  Como o threadmgr 3.74 (tratadores próprios na cadeia do excpmgr, prioridade 4, depois dos plugins): tratador do plugin
+  → exceções do processo → padrão, para data abort e prefetch abort; a que o tratador aceita não chega ao processo. F8/log:
+  `[cpu-exception] #N` diz, por data abort, o tratador de kernel que entrou (ou `none registered`), quem recebeu nas
+  exceções do processo (ou por que não) e onde parou. Testes `AbortChainProcessExceptionTests`.
+  O que testar: Nebula Sentinel algumas vezes até o fim do auto-teste (passa por `env.nullref ok` e segue no jogo), com e
+  sem o plugin de kernel na configuração.
 
 - (02/12/2026, falta testar) [P3][P] PSM: `[Error] sceKernelAllocMemBlock(ScePsmImagePng, 0xC20D060, 0x80691000) out of
   memory` depois do `Image.Decode` + `Image.Resize/Crop` de um PNG (Nebula Sentinel, NPNA99997, emblem.png 868 bytes).
