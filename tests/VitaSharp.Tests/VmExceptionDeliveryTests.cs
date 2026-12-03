@@ -23,10 +23,10 @@ public sealed class VmExceptionDeliveryTests(GuestMemoryFixture fixture) : IDisp
 
     private readonly HleHarness _harness = new(fixture, "vmexc");
 
-    public unsafe void Dispose()
+    public void Dispose()
     {
         _harness.Dispose();
-        GuestMemory.MappedTable(GuestMemory.Base)[0] = 0; // the next run sees page 0 unmapped again
+        ResetUnmappedPage(NullField); // the next run sees page 0 unmapped again
     }
 
     private VmThreads Vm => _harness.Module<VmThreads>();
@@ -281,6 +281,7 @@ public sealed class VmExceptionDeliveryTests(GuestMemoryFixture fixture) : IDisp
     [Fact]
     public void WithoutAWaiterANullFieldReadsZerosAsBefore()
     {
+        ResetUnmappedPage(NullField);
         uint user = UserCode(LoadField, NullField);
         _harness.OnGuest(thread =>
         {

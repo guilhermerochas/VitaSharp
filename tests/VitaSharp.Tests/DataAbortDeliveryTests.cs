@@ -22,12 +22,12 @@ public sealed class DataAbortDeliveryTests(GuestMemoryFixture fixture) : IDispos
 
     private readonly HleHarness _harness = new(fixture, "dabt");
 
-    public unsafe void Dispose()
+    public void Dispose()
     {
         _harness.Dispose();
         foreach (uint page in new[] { Unmapped, UnmappedThrough, UnmappedIt, UnmappedRetry })
         {
-            GuestMemory.MappedTable(GuestMemory.Base)[page >> 12] = 0; // the next run sees the pages unmapped again
+            ResetUnmappedPage(page); // the next run sees the pages unmapped again
         }
     }
 
@@ -87,6 +87,7 @@ public sealed class DataAbortDeliveryTests(GuestMemoryFixture fixture) : IDispos
     [Fact]
     public void WithoutADataAbortHandlerAnUnmappedLoadReadsZerosAsBefore()
     {
+        ResetUnmappedPage(Unmapped);
         uint user = UserCode(LoadWriteback, Unmapped);
         _harness.OnGuest(thread => Assert.Equal(0u, thread.CallGuest(user)));
         Assert.False(_harness.Emu.Code.DataAbortGuards);
@@ -125,6 +126,7 @@ public sealed class DataAbortDeliveryTests(GuestMemoryFixture fixture) : IDispos
     [Fact]
     public void AHandlerOfAnotherKindDoesNotArmDataAborts()
     {
+        ResetUnmappedPage(Unmapped);
         Assert.Equal(0, Call(Procmgr, "sceKernelRegisterExceptionHandler", GuestThread.ExceptionUndefined, 0u, PassingHandler()));
         Assert.False(_harness.Emu.Code.DataAbortGuards);
         uint user = UserCode(LoadWriteback, Unmapped);
@@ -136,6 +138,7 @@ public sealed class DataAbortDeliveryTests(GuestMemoryFixture fixture) : IDispos
     [Fact]
     public void ADataAbortNoHandlerTakesIsLetThroughAndReadsZeros()
     {
+        ResetUnmappedPage(UnmappedThrough);
         Assert.Equal(0, Call(Procmgr, "sceKernelRegisterExceptionHandler", GuestThread.ExceptionDataAbort, 0u, PassingHandler()));
         uint user = UserCode(LoadWriteback, UnmappedThrough);
         _harness.OnGuest(thread =>

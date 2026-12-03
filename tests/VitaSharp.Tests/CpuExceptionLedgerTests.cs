@@ -99,6 +99,7 @@ public sealed class CpuExceptionLedgerTests(GuestMemoryFixture fixture)
     [Fact]
     public void ADataAbortNoHandlerTakesIsRecordedAsLetThrough()
     {
+        ResetUnmappedPage(UnmappedThrough);
         using var harness = new HleHarness(fixture, "excl");
         ProcessmgrKernel procmgr = harness.Module<ProcessmgrKernel>();
         Assert.Equal(0, Call(procmgr, "sceKernelRegisterExceptionHandler", GuestThread.ExceptionDataAbort, 0u, PassingHandler(harness)));
@@ -113,10 +114,7 @@ public sealed class CpuExceptionLedgerTests(GuestMemoryFixture fixture)
         }
         finally
         {
-            unsafe
-            {
-                GuestMemory.MappedTable(GuestMemory.Base)[UnmappedThrough >> 12] = 0;
-            }
+            ResetUnmappedPage(UnmappedThrough);
         }
 
         CpuExceptionLedger.Record record = Single(harness);
