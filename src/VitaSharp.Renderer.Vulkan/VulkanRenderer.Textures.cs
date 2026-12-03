@@ -1341,6 +1341,15 @@ public sealed unsafe partial class VulkanRenderer
         {
             return Formats.TextureSwizzle(texFormat);
         }
+        // a two-component surface with the default SWIZZLE2_GR (vita-headers gxm.h: names from the most significant
+        // component, so red is the first component in memory and green the second) lives in a two-channel host image
+        // holding red then green, the R and G a two-component texture format reads: its SWIZZLE2 (00GR, GRRR, RGGG,
+        // GRGR, 00RG) applies to the image as it does to memory. Read with the identity, (R,G,0,1) whatever the swizzle.
+        if (TwoChannelHostFormat(hostFormat) && (colorFormat & GxmColorSurface.SwizzleMask) == 0
+            && GxmFormats.TextureComponentCount(texFormat & ~GxmFormats.TextureSwizzleMask) == 2)
+        {
+            return Formats.TextureSwizzle(texFormat);
+        }
 
         bool is8888 = hostFormat is Format.R8G8B8A8Unorm or Format.B8G8R8A8Unorm && (colorFormat & 0xF1800000) == 0;
         if (!is8888 || GxmFormats.BaseOf(texFormat) != TexBase.U8U8U8U8)
@@ -1358,6 +1367,11 @@ public sealed unsafe partial class VulkanRenderer
     private static bool OneChannelHostFormat(Format format) => format is Format.R8Unorm or Format.R8SNorm or Format.R8Uint or Format.R8Sint
         or Format.R16Unorm or Format.R16SNorm or Format.R16Uint or Format.R16Sint or Format.R16Sfloat
         or Format.R32Uint or Format.R32Sint or Format.R32Sfloat;
+
+    /// <summary>Host formats with red and green only: what two-component colour surfaces render into.</summary>
+    private static bool TwoChannelHostFormat(Format format) => format is Format.R8G8Unorm or Format.R8G8SNorm or Format.R8G8Uint or Format.R8G8Sint
+        or Format.R16G16Unorm or Format.R16G16SNorm or Format.R16G16Uint or Format.R16G16Sint or Format.R16G16Sfloat
+        or Format.R32G32Uint or Format.R32G32Sint or Format.R32G32Sfloat;
 
     private sealed class RtRegion
     {

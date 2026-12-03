@@ -2555,7 +2555,9 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
         foreach (RenderTarget? rt in all)
         {
-            bool half = rt.Format == Format.R16G16B16A16Sfloat;
+            // two-component, signed, half-float and 4/5-bit targets are decoded to F16x4 below and shown as such
+            bool decoded = DecodedToHalf(rt.Format);
+            bool half = rt.Format == Format.R16G16B16A16Sfloat || decoded;
             bool raw64 = rt.Format == Format.R32G32Sfloat; // dumped as its first 32-bit word per pixel (packed data)
             (Buffer buf, DeviceMemory mem, nint ptr) = _core.CreateHostBuffer(rt.ImgW * rt.ImgH * (half || raw64 ? 8u : 4u), BufferUsageFlags.TransferDstBit, MemCat.Readback);
             var ai = new CommandBufferAllocateInfo { SType = StructureType.CommandBufferAllocateInfo, CommandPool = pool, Level = CommandBufferLevel.Primary, CommandBufferCount = 1 };
@@ -2593,12 +2595,16 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             {
                 ExpandToRgba8(new Span<byte>((void*)ptr, (int)(rt.ImgW * rt.ImgH * 4)), (int)(rt.ImgW * rt.ImgH), rgb565);
             }
+            else if (decoded)
+            {
+                DecodeToHalf(new Span<byte>((void*)ptr, (int)(rt.ImgW * rt.ImgH * 8)), (int)(rt.ImgW * rt.ImgH), rt.Format);
+            }
             else if (!(half || raw64 || Formats.ColorBytesPerPixel(rt.ColorFormat) == 4 || rt.Format is Format.R8G8B8A8Unorm or Format.B8G8R8A8Unorm))
             {
                 new Span<byte>((void*)ptr, (int)(rt.ImgW * rt.ImgH * 4)).Clear(); // not read back: dumped black, not as stale memory
             }
 
-            stats.AppendLine(TargetStats(rt, ptr));
+            stats.AppendLine(TargetStats(rt, ptr, half));
             byte[] px;
             if (half)
             {
@@ -2732,10 +2738,98 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
     }
 
-    private string TargetStats(RenderTarget rt, nint ptr)
+    /// <summary>Host target formats whose value <see cref="DecodeToHalf"/> reads for the F8 targets.txt and PNGs: before,
+    /// they were not read back and showed black (R16F, R8G8, RGBA4, A1R5G5B5) or were read as RGBA8 bytes (R16G16).</summary>
+    internal static bool DecodedToHalf(Format format) => format is Format.R8SNorm or Format.R16SNorm or Format.R16Sfloat
+        or Format.R8G8Unorm or Format.R8G8SNorm or Format.R16G16Unorm or Format.R16G16SNorm or Format.R16G16Sfloat
+        or Format.R4G4B4A4UnormPack16 or Format.A1R5G5B5UnormPack16;
+
+    /// <summary>
+    /// Decodes <paramref name="count"/> pixels of a <see cref="DecodedToHalf"/> <paramref name="format"/>, packed at the
+    /// start of <paramref name="buffer"/>, to F16x4 in place (from the last pixel back: a source pixel is never
+    /// overwritten before it is read). One-channel images show grey (the value in r, g and b), two-channel ones
+    /// (r, g, 0, 1), as a texture view of them reads; signed values keep their sign.
+    /// </summary>
+    internal static void DecodeToHalf(Span<byte> buffer, int count, Format format)
+    {
+        Span<float> value = stackalloc float[4];
+        for (int i = count - 1; i >= 0; i--)
+        {
+            value.Clear();
+            value[3] = 1f;
+            switch (format)
+            {
+                case Format.R8SNorm:
+                    value[0] = Snorm8(buffer[i]);
+                    value[1] = value[0];
+                    value[2] = value[0];
+                    break;
+                case Format.R16SNorm:
+                    value[0] = Snorm16(BitConverter.ToInt16(buffer[(i * 2)..]));
+                    value[1] = value[0];
+                    value[2] = value[0];
+                    break;
+                case Format.R16Sfloat:
+                    value[0] = (float)BitConverter.ToHalf(buffer[(i * 2)..]);
+                    value[1] = value[0];
+                    value[2] = value[0];
+                    break;
+                case Format.R8G8Unorm:
+                    value[0] = buffer[i * 2] / 255f;
+                    value[1] = buffer[i * 2 + 1] / 255f;
+                    break;
+                case Format.R8G8SNorm:
+                    value[0] = Snorm8(buffer[i * 2]);
+                    value[1] = Snorm8(buffer[i * 2 + 1]);
+                    break;
+                case Format.R16G16Unorm:
+                    value[0] = BitConverter.ToUInt16(buffer[(i * 4)..]) / 65535f;
+                    value[1] = BitConverter.ToUInt16(buffer[(i * 4 + 2)..]) / 65535f;
+                    break;
+                case Format.R16G16SNorm:
+                    value[0] = Snorm16(BitConverter.ToInt16(buffer[(i * 4)..]));
+                    value[1] = Snorm16(BitConverter.ToInt16(buffer[(i * 4 + 2)..]));
+                    break;
+                case Format.R16G16Sfloat:
+                    value[0] = (float)BitConverter.ToHalf(buffer[(i * 4)..]);
+                    value[1] = (float)BitConverter.ToHalf(buffer[(i * 4 + 2)..]);
+                    break;
+                case Format.R4G4B4A4UnormPack16:
+                {
+                    // R in bits 12-15, then G, B and A
+                    int packed = BitConverter.ToUInt16(buffer[(i * 2)..]);
+                    value[0] = (packed >> 12) / 15f;
+                    value[1] = ((packed >> 8) & 15) / 15f;
+                    value[2] = ((packed >> 4) & 15) / 15f;
+                    value[3] = (packed & 15) / 15f;
+                    break;
+                }
+                case Format.A1R5G5B5UnormPack16:
+                {
+                    // A in bit 15, then 5-bit R, G and B
+                    int packed = BitConverter.ToUInt16(buffer[(i * 2)..]);
+                    value[0] = ((packed >> 10) & 31) / 31f;
+                    value[1] = ((packed >> 5) & 31) / 31f;
+                    value[2] = (packed & 31) / 31f;
+                    value[3] = packed >> 15;
+                    break;
+                }
+            }
+
+            for (int c = 0; c < 4; c++)
+            {
+                BitConverter.TryWriteBytes(buffer[((i * 4 + c) * 2)..], (Half)value[c]);
+            }
+        }
+
+        static float Snorm8(byte raw) => Math.Max(-1f, (sbyte)raw / 127f);
+
+        static float Snorm16(short raw) => Math.Max(-1f, raw / 32767f);
+    }
+
+    private string TargetStats(RenderTarget rt, nint ptr, bool half)
     {
         int n = (int)(rt.ImgW * rt.ImgH);
-        bool half = rt.Format == Format.R16G16B16A16Sfloat;
         Span<float> min = stackalloc float[4], max = stackalloc float[4];
         Span<double> sum = stackalloc double[4];
         sum.Clear(); // stackalloc is not zeroed under SkipLocalsInit: the means were garbage (1.9E-316)

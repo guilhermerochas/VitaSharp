@@ -303,6 +303,242 @@ public sealed class RendererColorSurfaceComponentTests(GuestMemoryFixture fx)
         return double.Parse(line[mean..end], System.Globalization.CultureInfo.CurrentCulture);
     }
 
+    private const uint U8U8GR = 0xB0800000, U16U16GR = 0x50800000, F16F16GR = 0x00800000; // SCE_GXM_COLOR_FORMAT_*_GR
+    private const uint TextureU8U8 = 0x07000000, TextureU16U16 = 0x0F000000, TextureF16F16 = 0x11000000;
+
+    /// <summary>Component <paramref name="component"/> (0 the first in memory, 1 the second) of each pixel of a stored
+    /// two-component surface, as the 0..255 a U8U8U8U8 draw stores when it samples it.</summary>
+    private static byte[] StoredComponentBytes(byte[] stored, uint surfaceFormat, int component) => Enumerable.Range(0, W * H).Select(i => surfaceFormat switch
+    {
+        U8U8GR => stored[i * 2 + component],
+        U16U16GR => (byte)Math.Round(BitConverter.ToUInt16(stored, i * 4 + component * 2) / 257.0),
+        _ => (byte)Math.Round(Math.Clamp((float)BitConverter.ToHalf(stored, i * 4 + component * 2), 0f, 1f) * 255f),
+    }).ToArray();
+
+    /// <summary>
+    /// A two-component surface sampled as a two-component texture reads the texture swizzle (vita-headers gxm.h
+    /// SCE_GXM_TEXTURE_SWIZZLE2_*: GR (R,G; a two-component fetch), 00GR (R,G,0,0), GRRR (R,R,R,G), RGGG (G,G,G,R), GRGR (R,G,R,G), 00RG
+    /// (G,R,0,0)) over the components the surface stored (SCE_GXM_COLOR_SWIZZLE2_GR: red first in memory, then green),
+    /// as the same bytes in memory do. The host image was read with the identity, (R,G,0,1), whatever the swizzle.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void ATwoComponentSurfaceSampledAsATextureGetsTheTextureSwizzle()
+    {
+        // each swizzle: the source of r, g, b, a (0 the first stored component, 1 the second, -1 zero, -2 one, -3 not
+        // fetched: GR is a two-component fetch, the program's b and a are not the texture's; GxmFormats)
+        (uint Swizzle, int[] Sources)[] swizzles =
+        [
+            (0x0000, [0, 1, -3, -3]),
+            (0x1000, [0, 1, -1, -1]),
+            (0x2000, [0, 0, 0, 1]),
+            (0x3000, [1, 1, 1, 0]),
+            (0x4000, [0, 1, 0, 1]),
+            (0x5000, [1, 0, -1, -1]),
+        ];
+        (uint Surface, uint Texture, int Bytes)[] formats = [(U8U8GR, TextureU8U8, 2), (U16U16GR, TextureU16U16, 4), (F16F16GR, TextureF16F16, 4)];
+        using IDisposable driver = SoftwareVulkan.Use();
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false });
+        var failures = new List<string>();
+        using (HleHarness harness = new(fx, "vkswz2-sample"))
+        {
+            try
+            {
+                harness.Emu.Gpu.Backend = renderer;
+                var workload = new RendererTextureTests.Workload(harness);
+                try
+                {
+                    Gxm gxm = harness.Module<Gxm>();
+                    uint textureA = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
+                    foreach ((uint surfaceFormat, uint textureBase, int bytes) in formats)
+                    {
+                        workload.Color = Surface(harness, gxm, surfaceFormat, out uint data);
+                        workload.RunWith(workload.Fp, textureA);
+                        harness.Emu.Gpu.WaitIdle();
+                        byte[] stored = GuestMemory.ReadSpan(data, W * H * bytes).ToArray();
+                        byte[][] components = [TexelsReadByTheDraw(StoredComponentBytes(stored, surfaceFormat, 0)), TexelsReadByTheDraw(StoredComponentBytes(stored, surfaceFormat, 1))];
+                        // the texture's red and green vary and differ, so a lost or swapped component shows
+                        Assert.True(components[0].Distinct().Count() > 8 && components[1].Distinct().Count() > 8, $"surface 0x{surfaceFormat:X8} stored constant components");
+                        Assert.True(components[0].Zip(components[1]).Count(p => Math.Abs(p.First - p.Second) > 8) > W * H / 4, $"surface 0x{surfaceFormat:X8}: red and green are alike");
+                        uint copy = harness.Alloc((uint)(W * H * bytes));
+                        stored.CopyTo(GuestMemory.Span(copy, W * H * bytes));
+                        foreach ((uint swizzle, int[] sources) in swizzles)
+                        {
+                            uint texture = harness.Alloc(16);
+                            Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", texture, data, textureBase | swizzle, (uint)W, (uint)H, 1u));
+                            byte[] sampled = Draw(harness, gxm, workload, U8U8U8U8, 4, workload.Fp, texture);
+                            // the same bytes copied where no surface ever rendered: that texture reads them from memory
+                            uint copyTexture = harness.Alloc(16);
+                            Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", copyTexture, copy, textureBase | swizzle, (uint)W, (uint)H, 1u));
+                            byte[] fromMemory = Draw(harness, gxm, workload, U8U8U8U8, 4, workload.Fp, copyTexture);
+                            for (int c = 0; c < 4; c++)
+                            {
+                                if (sources[c] == -3)
+                                {
+                                    continue;
+                                }
+
+                                byte[] expected = sources[c] switch
+                                {
+                                    -1 => new byte[W * H],
+                                    -2 => Enumerable.Repeat((byte)0xFF, W * H).ToArray(),
+                                    var source => components[source],
+                                };
+                                string what = $"surface 0x{surfaceFormat:X8} sampled as 0x{textureBase | swizzle:X8}, {"rgba"[c]}";
+                                Collect(failures, expected, Channel(sampled, c), 1, what);
+                                Collect(failures, Channel(fromMemory, c), Channel(sampled, c), 1, what + " against its bytes in memory");
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    workload.Terminate();
+                }
+            }
+            finally
+            {
+                harness.Emu.Gpu.WaitIdle();
+                harness.Emu.Gpu.Backend = null;
+                renderer.Dispose();
+            }
+        }
+
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    private static void Collect(List<string> failures, byte[] expected, byte[] actual, int tolerance, string what)
+    {
+        int differ = Enumerable.Range(0, expected.Length).Count(i => Math.Abs(expected[i] - actual[i]) > tolerance);
+        if (differ != 0)
+        {
+            failures.Add($"{what}: {differ} of {expected.Length} pixels differ (first expected {expected[0]}, read {actual[0]})");
+        }
+    }
+
+    /// <summary>The swizzle a two-component GR surface's image is read with: each SWIZZLE2 of a two-component texture,
+    /// the mapping <see cref="Formats.TextureSwizzle"/> gives memory.</summary>
+    [Theory]
+    [InlineData(0x00000000u, "RG01")]
+    [InlineData(0x00001000u, "RG00")]
+    [InlineData(0x00002000u, "RRRG")]
+    [InlineData(0x00003000u, "GGGR")]
+    [InlineData(0x00004000u, "RGRG")]
+    [InlineData(0x00005000u, "GR00")]
+    public void ATwoChannelTargetIsReadWithTheTextureSwizzle(uint swizzle, string expected)
+    {
+        Assert.Equal(expected, Name(VulkanRenderer.RtSwizzle(Silk.NET.Vulkan.Format.R8G8Unorm, U8U8GR, TextureU8U8 | swizzle)));
+        Assert.Equal(expected, Name(VulkanRenderer.RtSwizzle(Silk.NET.Vulkan.Format.R16G16Unorm, U16U16GR, TextureU16U16 | swizzle)));
+        Assert.Equal(expected, Name(VulkanRenderer.RtSwizzle(Silk.NET.Vulkan.Format.R16G16Sfloat, F16F16GR, TextureF16F16 | swizzle)));
+    }
+
+    private const uint U4U4U4U4 = 0x50000000, U1U5U5U5 = 0x40000000, F16RTarget = 0xF0000000; // *_ABGR, F16_R
+
+    /// <summary>
+    /// The F8 capture's targets.txt shows the value of two-component targets and of the other 1-2 byte targets: the
+    /// R16F, R8G8, RGBA4 and A1R5G5B5 images were not read back (dumped black, means 0) and the R16G16 ones were read
+    /// as RGBA8 bytes. Each line's means are checked against the bytes the surface stored.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void TheCaptureShowsTheValueOfTwoComponentAndSixteenBitTargets()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false });
+        using (HleHarness harness = new(fx, "vkswz2-capture"))
+        {
+            try
+            {
+                harness.Emu.Gpu.Backend = renderer;
+                var workload = new RendererTextureTests.Workload(harness);
+                try
+                {
+                    Gxm gxm = harness.Module<Gxm>();
+                    uint textureA = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
+                    byte[] u8u8 = Draw(harness, gxm, workload, U8U8GR, 2, workload.Fp, textureA);
+                    byte[] f16f16 = Draw(harness, gxm, workload, F16F16GR, 4, workload.Fp, textureA);
+                    byte[] u16u16 = Draw(harness, gxm, workload, U16U16GR, 4, workload.Fp, textureA);
+                    byte[] f16 = Draw(harness, gxm, workload, F16RTarget, 2, workload.Fp, textureA);
+                    byte[] rgba4 = Draw(harness, gxm, workload, U4U4U4U4, 2, workload.Fp, textureA);
+                    byte[] a1rgb5 = Draw(harness, gxm, workload, U1U5U5U5, 2, workload.Fp, textureA);
+                    string capture = Path.Combine(harness.Root, "capture");
+                    DiagnosticCaptureResult? result = null;
+                    using var done = new ManualResetEventSlim();
+                    Assert.True(renderer.RequestDiagnosticCapture(capture, res =>
+                    {
+                        result = res;
+                        done.Set();
+                    }));
+                    // the capture arms at one present and dumps the targets at the next
+                    Draw(harness, gxm, workload, U8U8U8U8, 4, workload.Fp, textureA);
+                    Draw(harness, gxm, workload, U8U8U8U8, 4, workload.Fp, textureA);
+                    Draw(harness, gxm, workload, U8U8U8U8, 4, workload.Fp, textureA);
+                    Assert.True(done.Wait(60_000), "the capture did not complete");
+                    Assert.Null(result!.Error);
+                    string[] lines = File.ReadAllLines(Path.Combine(capture, "targets", "targets.txt"));
+                    var failures = new List<string>();
+                    // two components: r and g are the first and second stored components, b 0
+                    string line = Assert.Single(lines, l => l.Contains($"fmt 0x{U8U8GR:X8}"));
+                    CheckMean(failures, line, 'r', Mean(StoredComponentBytes(u8u8, U8U8GR, 0)) / 255);
+                    CheckMean(failures, line, 'g', Mean(StoredComponentBytes(u8u8, U8U8GR, 1)) / 255);
+                    CheckMean(failures, line, 'b', 0);
+                    line = Assert.Single(lines, l => l.Contains($"fmt 0x{F16F16GR:X8}"));
+                    CheckMean(failures, line, 'r', Enumerable.Range(0, W * H).Average(i => (double)BitConverter.ToHalf(f16f16, i * 4)));
+                    CheckMean(failures, line, 'g', Enumerable.Range(0, W * H).Average(i => (double)BitConverter.ToHalf(f16f16, i * 4 + 2)));
+                    line = Assert.Single(lines, l => l.Contains($"fmt 0x{U16U16GR:X8}"));
+                    CheckMean(failures, line, 'r', Enumerable.Range(0, W * H).Average(i => BitConverter.ToUInt16(u16u16, i * 4) / 65535.0));
+                    CheckMean(failures, line, 'g', Enumerable.Range(0, W * H).Average(i => BitConverter.ToUInt16(u16u16, i * 4 + 2) / 65535.0));
+                    line = Assert.Single(lines, l => l.Contains($"fmt 0x{F16RTarget:X8}"));
+                    CheckMean(failures, line, 'r', Enumerable.Range(0, W * H).Average(i => (double)BitConverter.ToHalf(f16, i * 2)));
+                    // packed 4- and 5-bit targets: the guest packs the fields in its own order, so the set of channel
+                    // means is compared (each field's mean in memory against one shown channel)
+                    line = Assert.Single(lines, l => l.Contains($"fmt 0x{U4U4U4U4:X8}"));
+                    CheckMeanSet(failures, line, Fields(rgba4, [(0, 4), (4, 4), (8, 4), (12, 4)]));
+                    line = Assert.Single(lines, l => l.Contains($"fmt 0x{U1U5U5U5:X8}"));
+                    CheckMeanSet(failures, line, Fields(a1rgb5, [(0, 5), (5, 5), (10, 5), (15, 1)]));
+                    Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+                }
+                finally
+                {
+                    workload.Terminate();
+                }
+            }
+            finally
+            {
+                harness.Emu.Gpu.WaitIdle();
+                harness.Emu.Gpu.Backend = null;
+                renderer.Dispose();
+            }
+        }
+    }
+
+    /// <summary>The mean (0..1) of each (shift, width) bit field of the 16-bit pixels in <paramref name="data"/>.</summary>
+    private static double[] Fields(byte[] data, (int Shift, int Width)[] fields) => fields
+        .Select(f => Enumerable.Range(0, W * H).Average(i => ((BitConverter.ToUInt16(data, i * 2) >> f.Shift) & ((1 << f.Width) - 1)) / (double)((1 << f.Width) - 1)))
+        .ToArray();
+
+    private static void CheckMean(List<string> failures, string line, char channel, double expected)
+    {
+        double shown = MeanOf(line, channel);
+        if (Math.Abs(shown - expected) > 0.01)
+        {
+            failures.Add($"{channel} mean {shown:G4}, stored {expected:G4}: {line}");
+        }
+    }
+
+    private static void CheckMeanSet(List<string> failures, string line, double[] expected)
+    {
+        double[] shown = "rgba".Select(c => MeanOf(line, c)).ToArray();
+        double[] sortedExpected = expected.Order().ToArray();
+        double[] sortedShown = shown.Order().ToArray();
+        for (int i = 0; i < 4; i++)
+        {
+            if (Math.Abs(sortedShown[i] - sortedExpected[i]) > 0.01)
+            {
+                failures.Add($"means {string.Join(", ", shown.Select(v => v.ToString("G4")))}, stored fields {string.Join(", ", expected.Select(v => v.ToString("G4")))}: {line}");
+                return;
+            }
+        }
+    }
+
     /// <summary>The swizzle a one-component surface's image is read with, for each one-component texture swizzle
     /// (the same mapping <see cref="Formats.TextureSwizzle"/> gives memory), and none for a texture of more components.</summary>
     [Theory]
@@ -327,6 +563,7 @@ public sealed class RendererColorSurfaceComponentTests(GuestMemoryFixture fx)
         {
             Silk.NET.Vulkan.ComponentSwizzle.Identity => identity,
             Silk.NET.Vulkan.ComponentSwizzle.R => 'R',
+            Silk.NET.Vulkan.ComponentSwizzle.G => 'G',
             Silk.NET.Vulkan.ComponentSwizzle.Zero => '0',
             Silk.NET.Vulkan.ComponentSwizzle.One => '1',
             _ => '?',
