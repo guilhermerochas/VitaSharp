@@ -69,6 +69,10 @@ public sealed unsafe class CodeCacheTests(GuestMemoryFixture fixture) : IDisposa
     private static HashSet<uint> Compiled(BlockCache cache) =>
         cache.Blocks.Where(b => b.JitState == 2 && !b.Ahead && !b.Invalidated).Select(b => b.Start).ToHashSet();
 
+    /// <summary>Blocks the program ran, compiled or only interpreted (what the code cache records).</summary>
+    private static HashSet<uint> Ran(BlockCache cache) =>
+        cache.Blocks.Where(b => !b.Invalidated && (b.JitState == 2 || b.FirstRan != 0)).Select(b => b.Start).ToHashSet();
+
     /// <summary>Blocks that have compiled code, run or not (precompiled ones wait unpublished until first reached).</summary>
     private static HashSet<uint> Translated(BlockCache cache) =>
         cache.Blocks.Where(b => b.JitState is 2 or Jit.AheadPending && !b.Invalidated).Select(b => b.Start).ToHashSet();
@@ -341,7 +345,7 @@ public sealed unsafe class CodeCacheTests(GuestMemoryFixture fixture) : IDisposa
                 Assert.True(Jit.WaitIdle(TimeSpan.FromSeconds(60)));
             }
 
-            var recorded = Compiled(cache1).Select(start => start - first).ToHashSet();
+            var recorded = Ran(cache1).Select(start => start - first).ToHashSet();
             Assert.Empty(Translated(cache1).Except(Compiled(cache1)));
             Assert.NotEmpty(recorded);
             codeCache1.Save();
@@ -1117,7 +1121,7 @@ public sealed unsafe class CodeCacheTests(GuestMemoryFixture fixture) : IDisposa
                 Assert.True(Jit.WaitIdle(TimeSpan.FromSeconds(60)));
             }
 
-            var ran = Compiled(cache1).Select(start => start - first).ToHashSet();
+            var ran = Ran(cache1).Select(start => start - first).ToHashSet();
             Assert.NotEmpty(ran);
             codeCache1.Save();
             Assert.True(File.Exists(CodeCacheFile.PathFor(_directory, region1.ImageHash)));
@@ -1249,6 +1253,79 @@ public sealed unsafe class CodeCacheTests(GuestMemoryFixture fixture) : IDisposa
 
             Assert.DoesNotContain(cache3.Blocks, b => b.Ahead && b.AheadPriority == (byte)CodePrecompiler.Priority.Cached);
             codeCache3.Stop();
+        });
+    }
+
+    /// <summary>
+    /// Code that runs a few times per task never reaches the JIT's threshold (<see cref="Jit.MinExecutions"/>): Dead
+    /// Space's mixer workers run their blocks a handful of times per job, in a library so_loader copied and relocated
+    /// into a memory block. Such a block was recorded only once compiled, so it ran interpreted again in every session:
+    /// the worker's first job had 42k cycles, 42k interpreted, none from the code cache. A block that ran, interpreted
+    /// or not, is recorded, and the next session (the same bytes placed at another address) translates it before it
+    /// runs: its first run is compiled code from the record, and the GAPTRACE/F8 counters say so.
+    /// </summary>
+    [Fact]
+    public void CodeThatRanOnlyInterpretedInACodeRegionIsPrecompiledNextSession()
+    {
+        if (!NativeHost)
+        {
+            return;
+        }
+
+        uint first = fixture.Memory.Alloc(0x1000, "codecache cold heap 1");
+        uint second = fixture.Memory.Alloc(0x1000, "codecache cold heap 2");
+        foreach (uint block in new[] { first, second })
+        {
+            GuestMemory.Span(block, 0x1000).Clear();
+            GuestMemory.W32(block + 0x00, 0xE3A00005); // mov r0, #5
+            GuestMemory.W32(block + 0x04, 0xEA00000D); // b +0x40
+            GuestMemory.W32(block + 0x40, 0xE2800001); // add r0, r0, #1
+            GuestMemory.W32(block + 0x44, 0xEF000002); // svc #2
+            GuestMemory.W32(block + 0x80, 0xEF000002); // stub: svc #2 (the first code to run there in the next session)
+        }
+
+        WithNative(() =>
+        {
+            // session 1: each block runs once, interpreted (below the JIT's threshold), never compiled
+            var cache1 = new BlockCache();
+            var codeCache1 = new CodeCache(_directory, cache1);
+            codeCache1.PrecompilePending(null, CancellationToken.None, wait: false);
+            using (var core1 = new CpuCore(cache1))
+            {
+                Assert.Equal(6u, Run(core1, first));
+                Assert.True(codeCache1.WaitHeapRegions(TimeSpan.FromSeconds(60)));
+                Assert.All(codeCache1.Runs, run => Assert.True(run.WaitFinished(TimeSpan.FromSeconds(60))));
+                Assert.True(Jit.WaitIdle(TimeSpan.FromSeconds(60)));
+                Assert.Equal(0, core1.CachedBlocksActivated);
+            }
+
+            Assert.DoesNotContain(cache1.Blocks, b => b.JitState == 2 && b.Start - first < 0x1000);
+            codeCache1.Save();
+            codeCache1.Stop();
+
+            // session 2: the same bytes at another address; the stub finds the region and its record
+            var cache2 = new BlockCache();
+            var codeCache2 = new CodeCache(_directory, cache2);
+            codeCache2.PrecompilePending(null, CancellationToken.None, wait: false);
+            using (var core2 = new CpuCore(cache2))
+            {
+                Run(core2, second + 0x80);
+                Assert.True(codeCache2.WaitHeapRegions(TimeSpan.FromSeconds(60)));
+                Assert.All(codeCache2.Runs, run => Assert.True(run.WaitFinished(TimeSpan.FromSeconds(60))));
+                foreach (uint offset in new uint[] { 0x00, 0x40 })
+                {
+                    Assert.True(cache2.TryGet(second + offset, false, out Block? block) && block!.Ahead
+                        && block.AheadPriority == (byte)CodePrecompiler.Priority.Cached, $"+0x{offset:X} was not precompiled from the record");
+                }
+
+                long interpreted = core2.InterpCycles;
+                Assert.Equal(6u, Run(core2, second));
+                Assert.Equal(interpreted, core2.InterpCycles); // its first run: no cycle interpreted
+                Assert.Equal(2, core2.CachedBlocksActivated);
+                Assert.Contains("blocks-from-code-cache=2", core2.DescribeInterpretedReasons());
+            }
+
+            codeCache2.Stop();
         });
     }
 

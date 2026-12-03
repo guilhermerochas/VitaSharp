@@ -101,7 +101,7 @@ public sealed unsafe partial class CpuCore : IDisposable
         b = _cache.Get(pc, thumb);
         if (b.JitState == Jit.AheadPending)
         {
-            Jit.ActivateAhead(b);
+            CountAheadActivation(b, Jit.ActivateAhead(b));
         }
 
         _fast[slot] = b;
@@ -626,6 +626,30 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// </summary>
     public long InterpColdCycles, InterpOutsideCycles, InterpQueuedCycles;
 
+    /// <summary>Blocks translated ahead that this thread was the first to run: from the code cache's records (an earlier
+    /// session ran them, <see cref="CodePrecompiler.Priority.Cached"/>) and from the analysis or the frontier. The
+    /// GAPTRACE lines and the F8 thread descriptions show them next to the interpreted cycles: a first job that
+    /// interprets with no blocks from the records ran code the cache did not have.</summary>
+    public long CachedBlocksActivated, AheadBlocksActivated;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void CountAheadActivation(Block b, bool published)
+    {
+        if (!published)
+        {
+            return;
+        }
+
+        if (b.AheadPriority == (byte)CodePrecompiler.Priority.Cached)
+        {
+            CachedBlocksActivated++;
+        }
+        else
+        {
+            AheadBlocksActivated++;
+        }
+    }
+
     private long _flushedNative, _flushedIl, _flushedInterp;
 
     /// <summary>Counts an interpreted ordinary block's cycles by its reason (<see cref="InterpColdCycles"/>).</summary>
@@ -652,7 +676,7 @@ public sealed unsafe partial class CpuCore : IDisposable
 
     /// <summary>"cold/outside/queued/vector-pending" interpreted cycles (F8 thread descriptions, GAPTRACE).</summary>
     public string DescribeInterpretedReasons() =>
-        $"interpreted-why=[below-threshold {InterpColdCycles}, outside-code-cache {InterpOutsideCycles}, queued {InterpQueuedCycles}, vector-pending {VectorInterpCycles}]";
+        $"interpreted-why=[below-threshold {InterpColdCycles}, outside-code-cache {InterpOutsideCycles}, queued {InterpQueuedCycles}, vector-pending {VectorInterpCycles}] blocks-from-code-cache={CachedBlocksActivated} other-ahead={AheadBlocksActivated}";
 
     /// <summary>Process-wide totals of <see cref="NativeCycles"/>, <see cref="IlCycles"/> and
     /// <see cref="InterpCycles"/> (all guest threads, also the ones that ended): [native, il, interp].</summary>
@@ -1038,7 +1062,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                     }
                     else if (b.JitState == Jit.AheadPending)
                     {
-                        Jit.ActivateAhead(b); // translated in the background after this core last looked it up
+                        CountAheadActivation(b, Jit.ActivateAhead(b)); // translated in the background after this core last looked it up
                     }
 
                     CountInterpretedReason(b);

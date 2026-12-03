@@ -95,6 +95,10 @@ public sealed unsafe class Block
     /// <summary>When the block's compiled code was first used (a process-wide sequence number; 0: not yet): the code
     /// cache keeps the blocks in this order, so the next boot translates what the game needs first, first.</summary>
     public long FirstUse;
+    /// <summary>When the interpreter first ran the block (the same sequence as <see cref="FirstUse"/>; 0: it never ran
+    /// interpreted): the code cache records a block that ran, compiled or not, so the next session translates it before
+    /// it runs (a block that runs a few times per task never gets hot: Dead Space's mixer workers).</summary>
+    public long FirstRan;
     /// <summary>VFP short-vector mode (FPSCR LEN/STRIDE bits) the block was expanded for (<see cref="BlockBuilder.ForVectorMode"/>),
     /// 0 for an ordinary block. Such a block only runs while the FPSCR is in that mode, one block per native entry.</summary>
     public uint VectorFpscr;

@@ -410,6 +410,10 @@ Dead Space's mixer worker spent 12-14 ms of its first job in the JIT (17 methods
 runtime pauses and collections, the lag clock's share, the JIT time, the process page faults and the native exits that
 found no code. A range covers threads whose uid changes between runs (the 3rd to 5th `pthread`).
 
+Each line also splits the stretch's cycles into `interpreted=` and `compiled=` and counts the blocks translated ahead
+that the thread was the first to run: `blocks-from-code-cache=` (recorded by an earlier session) and `other-ahead=`
+(the analysis or the frontier); the thread's first job with interpreted cycles and no blocks from the code cache ran
+code the cache did not have (`interpreted-why=` says why). The F8 thread descriptions carry the same totals.
 The same lines also give the cycles run in VFP short-vector mode (`vector-interpreted=`, `vector-compiled=`) and the
 host time the thread was ready without an emulated core (`ready-no-core=X us (cores-taken=Y us)`: Y with every one of
 the three application cores held, the rest from a core being handed to the thread to the host running it). The PERF

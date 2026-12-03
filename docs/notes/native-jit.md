@@ -204,6 +204,16 @@ in the next stretch in the base and with `VITASHARP_CODECACHE_HEAP=0` (6/6). The
 translating the region on 2 host cores); warm 13.7-18.3 vs base 12.7-13.5, measured while another bench loaded the
 machine. Repeat on a quiet machine and on the phone before merging. The pthread's generated code was 1.90-2.54 ms/frame
 vs 1.55-2.02 (base), also noisy.
+Blocks that ran only interpreted (fix/dscache, 2026-12-03): the records took only compiled blocks (JitState 2). A block
+that runs a few times per job never reaches `Jit.MinExecutions` and, outside the modules (no frontier there since the
+heap regions lost theirs), nothing translated it, so it was never recorded and ran interpreted in every session (Dead
+Space's mixer workers). Now the interpreter's first run stamps `Block.FirstRan` (the same sequence as `FirstUse`) and
+`Collect` records every block that ran, compiled or not (not the invalidated ones nor those no backend takes), in the
+order of first run. The references keep everything they translated (Ryujinx PPTC translates at the first call and
+stores every function; Box64's dynacache stores the dynablocks per mapped file and offset). The region's key was not
+the problem: so_loader places the relocated text at the same address in every session (the same hash in 6 sessions).
+GAPTRACE: `compiled=`, `blocks-from-code-cache=`, `other-ahead=` (`CpuCore.CachedBlocksActivated`, `AheadBlocksActivated`).
+Test: `CodeThatRanOnlyInterpretedInACodeRegionIsPrecompiledNextSession`.
 Tests: `CodeInMemoryTheGuestFillsIsRecordedByItsBytesAndPrecompiledNextSession`, `InterpretedCyclesSayWhetherTheCodeWasOutsideTheCodeCache`
 (CodeCacheTests), `RecordedShortVectorExpansionsRunCompiledAtTheirFirstExecutionInTheNextSession` (every LEN/STRIDE mode
 against the vector interpreter, plus another mode at its first run), `ShortVectorEntriesKeepTheirModeInTheCacheFile`.

@@ -240,9 +240,15 @@ public sealed class CodeCache
         }
     }
 
-    /// <summary>The interpreter ran a block for the first time: the runs widen their frontier around it too.</summary>
+    /// <summary>The interpreter ran a block for the first time: its order of first use is taken (it is recorded even if
+    /// it never gets hot, <see cref="Block.FirstRan"/>) and the runs widen their frontier around it too.</summary>
     private void OnFirstRun(Block block)
     {
+        if (block.FirstRan == 0)
+        {
+            block.FirstRan = Jit.NextUse();
+        }
+
         CheckCovered(block);
         foreach (CodePrecompiler run in Volatile.Read(ref _active))
         {
@@ -764,6 +770,10 @@ public sealed class CodeCache
         }
     }
 
+    /// <summary>When <paramref name="block"/> first ran: interpreted (<see cref="Block.FirstRan"/>) or, never
+    /// interpreted, as compiled code (<see cref="Block.FirstUse"/>; the same sequence).</summary>
+    private static long FirstRanOrUsed(Block block) => block.FirstRan != 0 ? block.FirstRan : block.FirstUse;
+
     /// <summary>Adds the blocks the process ran so far to the records, in the order they first ran (before the
     /// translation cache is cleared, and before every save).</summary>
     public void Collect()
@@ -788,9 +798,14 @@ public sealed class CodeCache
         var vectors = new List<Block>();
         foreach (Block block in _code.Blocks)
         {
-            // compiled and run: a block compiled while running got hot; a precompiled one is published (state 2) only
-            // once the guest reaches it
-            if (block.JitState == 2 && !block.Invalidated)
+            // it ran: compiled (a block compiled while running got hot; a precompiled one is published, state 2, only
+            // once the guest reaches it), or only interpreted (FirstRan). A block that runs a few times per task never
+            // reaches the JIT's threshold, and without a frontier around it (code outside the modules) nothing else
+            // translates it: recorded only when compiled, it ran interpreted in every session (Dead Space's mixer
+            // workers: their first job 42k cycles, 26k of them in such scalar blocks). The references translate at the
+            // first run and keep everything translated (Ryujinx PPTC, Box64's dynacache); here the next session
+            // translates what ran before it runs. A block no backend takes (state 3) stays out.
+            if (!block.Invalidated && (block.JitState == 2 || (block.FirstRan != 0 && block.JitState != 3)))
             {
                 ran.Add(block);
             }
@@ -802,7 +817,7 @@ public sealed class CodeCache
             }
         }
 
-        ran.Sort(static (a, b) => a.FirstUse.CompareTo(b.FirstUse));
+        ran.Sort(static (a, b) => FirstRanOrUsed(a).CompareTo(FirstRanOrUsed(b)));
         ran.AddRange(vectors);
         foreach (Block block in ran)
         {
