@@ -3653,6 +3653,22 @@ adiante.
   ... failed`). Testes: `GxmFlowTests.DepthStencilSurfaceInit*`, `PigletHleTests.Gl_StencilOnlyFramebufferGetsAnS8SurfaceWithStencilData`.
   O que testar: nada novo para o jogador; um jogo que chama com argumentos inválidos agora recebe o erro do Vita (sai
   no F8, tabela de chamadas HLE com erro).
+- (02/12/2026, falta testar) [P2][P] PSM: trava intermitente depois de um NullReferenceException real (Nebula
+  Sentinel, NPNA99997, auto-teste `env.nullref`; 1 de 2 execuções): um 2º data abort em pc 0x8530C000 endereço 0x984B,
+  um BKPT do Mono em SceLibMono e 0 quadros até o fim.
+  Feito (fix/psmexc2, 02/12/2026): corrida na entrega de exceções ao runtime. A thread que faltou entregava o registro
+  (acordando o 'PssExceptionHandlerThread') e só depois gravava o pc da falha no próprio contexto; quando o handler do
+  Mono lia o contexto, aplicava o desvio (pc de uma função Thumb do SceLibMono, CPSR.T ligado, sp-0x10) e retomava a
+  thread antes disso (2-3 ms, possível com a CPU carregada), o pc voltava a ser o da falha (código ARM do JIT) com o T
+  do contexto novo: código ARM executado como Thumb, 2º abort e a asserção do Mono. Como o threadmgr 3.74: o contexto
+  da thread fica final antes de o registro ir para a fila; nada mais é escrito depois. F8/log: linhas
+  `[vm-exception] context read|set for '<thread>' ... pc (ARM|Thumb, code ...) cpsr r0-r3 sp lr`,
+  `'<thread>' resumed by '<handler>' N ms after ... goes on at pc ...`, o código no pc e a fila (pendentes, à espera)
+  em cada entrega, e aviso de 2ª exceção de uma thread antes de a 1ª ser retomada. Testes
+  `VmExceptionDeliveryTests` (ordem adversa forçada com barreira: o handler retoma antes de a thread estacionar; desvio
+  ARM e desvio Thumb com o bit T; falha sem a correção). Nebula Sentinel 10/10 até `env.nullref ok` e depois até as
+  ondas do jogo (~58 fps).
+  O que testar: Nebula Sentinel algumas vezes até o fim do auto-teste (passa por `env.nullref ok` e segue no jogo).
 
 - (02/12/2026, falta testar) [P3][P] PSM: `[Error] sceKernelAllocMemBlock(ScePsmImagePng, 0xC20D060, 0x80691000) out of
   memory` depois do `Image.Decode` + `Image.Resize/Crop` de um PNG (Nebula Sentinel, NPNA99997, emblem.png 868 bytes).
