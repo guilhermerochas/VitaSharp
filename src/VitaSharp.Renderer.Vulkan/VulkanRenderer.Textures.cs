@@ -1351,6 +1351,12 @@ public sealed unsafe partial class VulkanRenderer
             return Formats.TextureSwizzle(texFormat);
         }
 
+        // a U4U4U4U4 surface holds logical components: seen in memory order first, then in the texture's own order
+        if (Formats.IsFourBitSurface(colorFormat) && GxmFormats.BaseOf(texFormat) == TexBase.U4U4U4U4)
+        {
+            return Formats.Compose(Formats.FourBitMemoryOrder(colorFormat), Formats.TextureSwizzle(texFormat));
+        }
+
         bool is8888 = hostFormat is Format.R8G8B8A8Unorm or Format.B8G8R8A8Unorm && (colorFormat & 0xF1800000) == 0;
         if (!is8888 || GxmFormats.BaseOf(texFormat) != TexBase.U8U8U8U8)
         {

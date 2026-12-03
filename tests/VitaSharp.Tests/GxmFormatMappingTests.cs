@@ -153,7 +153,6 @@ public sealed class GxmFormatMappingTests
             (0x10000000, Format.R8G8B8A8Unorm, 3), // U8U8U8
             (0x30000000, Format.R5G6B5UnormPack16, 2), // U5U6U5
             (0x40000000, Format.A1R5G5B5UnormPack16, 2), // U1U5U5U5
-            (0x50000000, Format.R4G4B4A4UnormPack16, 2), // U4U4U4U4
             (0xF0000000, Format.R16Sfloat, 2), // F16
             (0x00800000, Format.R16G16Sfloat, 4), // F16F16
             (0x10800000, Format.R32Sfloat, 4), // F32
@@ -181,6 +180,17 @@ public sealed class GxmFormatMappingTests
                 Assert.Equal(f, Formats.ColorFormat(format));
                 Assert.Equal(bytes, Formats.ColorBytesPerPixel(format));
             }
+        }
+
+        // U4U4U4U4: the host format with the same field order, ABGR, ARGB, RGBA and BGRA from the top bits down (gxm.h)
+        Format[] fourBit = [Format.A4B4G4R4UnormPack16, Format.A4R4G4B4UnormPack16, Format.R4G4B4A4UnormPack16, Format.B4G4R4A4UnormPack16];
+        for (uint s = 0; s < 4; s++)
+        {
+            Assert.Equal(fourBit[s], Formats.ColorFormat(0x50000000 | s << 20));
+            Assert.Equal(2, Formats.ColorBytesPerPixel(0x50000000 | s << 20));
+            Assert.Equal(s, Formats.FourBitOrder(fourBit[s]));
+            // a texture of the surface's own order reads back what the program wrote
+            Same(M(R, G, B, A), VulkanRenderer.RtSwizzle(fourBit[s], 0x50000000 | s << 20, (uint)TexBase.U4U4U4U4 | s << 12), $"U4U4U4U4 order {s}");
         }
 
         // U8U3U3U2 and S5S5U6 are 16-bit surfaces

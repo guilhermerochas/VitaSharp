@@ -3686,6 +3686,10 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (03/12/2026, falta testar) [P3][P] **Ordem dos campos de um alvo U4U4U4U4 nas GPUs que desenham nele:** as quatro ordens
+  saíam como RGBA (provado na Iris Xe); agora cada uma usa o formato Vulkan de mesma ordem, ou RGBA8 convertido se a GPU não
+  o tem. Também: o alvo começa com o que a CPU gravou e é lido como textura em qualquer ordem. Nenhum jogo conhecido. Teste:
+  `AFourBitSurfaceKeepsTheFieldOrderOfItsFormat`.
 - (03/12/2026, falta testar) [P2][P] **Alvo de cor U4U4U4U4 na memória do jogo (NVIDIA):** a GPU não desenha nesse formato,
   a imagem vira RGBA8 e nada a gravava de volta; agora é convertida. Nenhum jogo conhecido. Teste: `AFourBitSurfaceIsStoredInGuestMemory`.
 - (01/12/2026, falta testar) [P2][G] **Cartas VR/AR no PC**: Ambiente AR virtual para a câmera traseira. Opção "Ativar cartas VR", desligada por padrão
@@ -6792,8 +6796,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
 - [ ] [P2][P] **Fila de display com `displayQueueMaxPendingCount` 1 aceita 2 quadros:** a libgxm 3.74 espera o callback
   do primeiro voltar. Correção em fix/displayqueue; antes de entrar, medir o fps num jogo que pede 1 (Jak and Daxter
   Collection). Teste pulado até lá: `OnePendingEntryIsQueuedAndTheCallbacksKeepTheirOrder`.
-- [ ] [P3][P] **Ordem dos campos de um alvo U4U4U4U4 nas GPUs que desenham nele:** pelo código, vermelho fica nos bits
-  altos, e o formato ABGR do console o põe nos baixos. Não verificado numa dessas GPUs.
 - [x] [P2][M] SIGSEGV do testhost no Linux com o Mesa lavapipe 22.3.6 (Debian 12) em `RendererPathsTests` e
   `CaptureVerifyRenderTests` (29/11/2026, quick5): fechado como ambiente local. Com os símbolos do Mesa
   (`mesa-vulkan-drivers-dbgsym`) a pilha é `fill_sampler_stage` (lvp_execute.c:1116) <- `handle_set_stage` na thread

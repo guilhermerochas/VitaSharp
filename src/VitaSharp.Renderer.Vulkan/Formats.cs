@@ -249,7 +249,13 @@ public static class Formats
         0x31000000 => Format.E5B9G9R9UfloatPack32,
         0x10000000 => Format.R8G8B8A8Unorm,
         0x40000000 => Format.A1R5G5B5UnormPack16,
-        0x50000000 => Format.R4G4B4A4UnormPack16,
+        0x50000000 => ((colorFormat >> 20) & 3) switch
+        {
+            0 => Format.A4B4G4R4UnormPack16,
+            1 => Format.A4R4G4B4UnormPack16,
+            2 => Format.R4G4B4A4UnormPack16,
+            _ => Format.B4G4R4A4UnormPack16,
+        },
         0x60800000 => Format.A2B10G10R10UnormPack32, // U2U10U10U10_ABGR = A2B10G10R10 (gxm.h), the memory order
         0x41000000 => Format.R16G16B16A16Sfloat,
         _ => Format.R8G8B8A8Unorm,
@@ -274,6 +280,41 @@ public static class Formats
         2 => M(A, B, G, R),
         3 => M(A, R, G, B),
         _ => s_identity,
+    };
+
+    /// <summary>A U4U4U4U4 colour surface.</summary>
+    public static bool IsFourBitSurface(uint colorFormat) => (colorFormat & 0xF1800000) == 0x50000000;
+
+    /// <summary>The bit each 4-bit component starts at in a U4U4U4U4 pixel of component order 0 ABGR, 1 ARGB, 2 RGBA or
+    /// 3 BGRA (gxm.h names the fields from the top bits down: ABGR has alpha in bits 12-15 and red in bits 0-3).</summary>
+    public static (int Red, int Green, int Blue, int Alpha) FourBitShifts(uint order) => order switch
+    {
+        0 => (0, 4, 8, 12),
+        1 => (8, 4, 0, 12),
+        2 => (12, 8, 4, 0),
+        _ => (4, 8, 12, 0),
+    };
+
+    /// <summary>The component order (<see cref="FourBitShifts"/>) of a 4-bit host format, or null for any other format.</summary>
+    public static uint? FourBitOrder(Format format) => format switch
+    {
+        Format.A4B4G4R4UnormPack16 => 0,
+        Format.A4R4G4B4UnormPack16 => 1,
+        Format.R4G4B4A4UnormPack16 => 2,
+        Format.B4G4R4A4UnormPack16 => 3,
+        _ => null,
+    };
+
+    /// <summary>
+    /// The view mapping that shows a U4U4U4U4 surface image (logical components, whatever its host format) as a
+    /// U4U4U4U4 texture's upload does, the top field in red, for <see cref="TextureSwizzle"/> to be applied on top.
+    /// </summary>
+    public static ComponentMapping FourBitMemoryOrder(uint colorFormat) => ((colorFormat >> 20) & 3) switch
+    {
+        0 => M(A, B, G, R),
+        1 => M(A, R, G, B),
+        2 => M(R, G, B, A),
+        _ => M(B, G, R, A),
     };
 
     /// <summary>The view mapping that applies <paramref name="outer"/> to the image as seen through <paramref name="inner"/>.</summary>
