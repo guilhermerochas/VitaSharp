@@ -245,7 +245,11 @@ public sealed unsafe class VkCore : IDisposable
             ci.PNext = &settings;
         }
 
+        // the driver (ICD) and layers this loads stay mapped until the process ends: a driver thread still running
+        // after the last vkDestroyInstance unloads them would fault in unmapped code (NativeModulePin)
+        HashSet<nint> modulesBefore = NativeModulePin.Snapshot();
         Vk.CreateInstance(in ci, null, out Instance).Ok("vkCreateInstance");
+        NativeModulePin.PinLoadedSince(modulesBefore);
         SilkMarshal.Free((nint)layerName);
         SilkMarshal.Free((nint)syncName);
         SilkMarshal.Free((nint)limitName);
