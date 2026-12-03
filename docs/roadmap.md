@@ -3618,6 +3618,20 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (02/12/2026, falta testar) [P2][M] **PSM: stencil perdido num FrameBuffer com Depth24Stencil8 quando o scissor
+  muda** (Nebula Sentinel, NPNA99997: `graphics.stencil FAIL left (0,0,0,1)`): **comportamento do Vita**, o emulador
+  não muda. O runtime do PSM (libpsm, decompilado só para estudo) faz o scissor com `sceGxmColorSurfaceSetClip` e
+  reabre a cena (`sceGxmBeginScene` com flags 0 e a MESMA superfície de profundidade do FrameBuffer); a superfície do
+  FrameBuffer só recebe `sceGxmDepthStencilSurfaceSetForceStoreMode` (a da tela recebe também o force load). O libgxm
+  3.74 (`sceGxmBeginScene`) copia a palavra 0 da superfície tal como está; o único lugar onde ele liga o force load
+  sozinho é a continuação da MESMA cena depois de um envio parcial por anel cheio (grava e recarrega para não perder a
+  profundidade no meio da cena), nunca entre cenas. Então no Vita real cada cena sem force load começa do fundo
+  (stencil 0), como no VitaSharp e no Vita3K; o simulador do PSM (OpenGL no PC) não divide a cena e por isso passava.
+  O auto-teste do jogo de teste (fora do git) agora escreve o stencil sem mudar o scissor e testa o scissor à parte
+  (`graphics.scissor`). O F8 já diz, por superfície, o formato e se carrega/grava (`[gpu] depth/stencil surface format ...`).
+  O que testar: Nebula Sentinel, auto-teste de gráficos: `graphics.stencil`, `graphics.scissor` e `graphics.colormask`
+  OK (com o build novo do jogo de teste).
+
 - (02/12/2026, falta testar) [P3][P] Testes intermitentes da suíte: `KernelPluginBootOrderTests.AKernelHookOnTheLaunchsLicenceReadIsCalledAndTheErrorStaysTheSame`
   (idioma trocado entre o `expected` e o `UserMessage`), `DesktopCliTests`/`RunnerProcessTests` ("output still open
   30 s" sob carga) e `ListDeleteKeepsPositionTests.UninstallingAGameKeepsTheLibraryScrolledWithTheNextGameFocused`
@@ -6468,18 +6482,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
-- [ ] [P2][M] **PSM: stencil perdido num FrameBuffer com Depth24Stencil8 quando o scissor muda** (Nebula Sentinel,
-  NPNA99997: `graphics.stencil FAIL left (0,0,0,1) right (0,0,0,1)`, também `graphics.scissor`/`graphics.colormask`;
-  no simulador do PSM `left (0,0,255,255)`). Achado (fix/psmgfx, 02/12/2026): não é stencil, scissor nem colormask
-  do emulador. O Piglet do runtime (dentro do libpsm, não o nosso HLE: o mesmo padrão em GL pelo `Piglet` HLE passa)
-  faz o scissor com `sceGxmColorSurfaceSetClip`, então cada mudança de scissor é uma cena nova; a superfície do FBO é
-  `DF32M_S8` (0x000EE000) só com force store (`w0` 0x001FF00D), sem force load. Pelo GXM (libgxm 3.74: bit 1 = force
-  load, Vita3K igual) cada cena sem force load começa do fundo (stencil 0): a escrita do stencil na cena com o clip de
-  32 colunas some na cena seguinte, e o azul com EQUAL 1 não passa. O emulador segue o GXM; o Piglet só liga o force
-  load na superfície da tela (libpsm decompilado, só estudo: a da tela chama SetForceStoreMode e SetForceLoadMode, a do FBO só SetForceStoreMode). A fazer: saber o que o Vita
-  real faz nesse caso (o teste falha também num Vita? vídeo/relato de um jogo PSM com stencil + scissor num FBO);
-  só mudar se o hardware carregar o stencil sem force load. O F8 agora diz, por tipo de superfície, o formato e se
-  carrega/grava (`[gpu] depth/stencil surface format ...`).
 - [ ] [P1][M] **ModNation Racers: Road Trip (PCSA00001): pista escura / sombra errada no Test drive** (em andamento,
   01/12/2026, fix/mnrshadow). Feito no branch: superfícies de cor de 1 componente gravam o componente do SWIZZLE1
   (`U8_A`/`S8_A` = alfa, `U16_G`/`S16_G`/`F16_G` = verde; `Core/Gxm/GxmColorSurface.cs`, gerador v36, máscara/blend do
