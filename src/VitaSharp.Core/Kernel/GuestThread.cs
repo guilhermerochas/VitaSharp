@@ -904,6 +904,53 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     internal IHleCallRecorder? HleCallRecorder { get; set; }
     private static readonly System.Runtime.CompilerServices.StrongBox<long> s_guestCodeAlloc = Util.AllocLedger.Site("guest code (CPU backend)");
 
+    /// <summary>The part of a scheduler call's cost (<see cref="VitaSharp.Core.Hle.HleCost.SchedulerWait"/>) still to be charged: it is
+    /// charged when the call goes through the scheduler (<see cref="ChargeSchedulerWork"/>), and dropped when it
+    /// returns without doing so.</summary>
+    private long _deferredSchedulerCycles;
+
+    /// <summary>
+    /// The cycles an HLE call charges on entry. A function declared a scheduler call (a wait, a signal that may wake a
+    /// thread) pays a kernel entry up front and the rest of its class only if the call really goes through the
+    /// scheduler: it blocks the thread or makes another thread ready (<see cref="ChargeSchedulerWork"/>). On the Vita
+    /// (threadmgr 3.74) a wait whose condition already holds (a semaphore with units left, a flag already set) and a
+    /// signal nobody waits for take the object's lock, update it and return from the kernel, the path of any other
+    /// syscall: charged a full scheduler pass, the PSM runtime's Mono, which takes and gives a semaphore around its
+    /// runtime calls (~210,000 uncontended pairs to its first frame), paced 15 s of its 22 s boot on them.
+    /// </summary>
+    private long ChargeAtEntry(HleFunction hleFunction)
+    {
+        long cost = hleFunction.Cost;
+        long entry = VitaSharp.Core.Hle.HleCosts.Cycles(VitaSharp.Core.Hle.HleCost.KernelEntry);
+        if (hleFunction.CostClass == VitaSharp.Core.Hle.HleCost.SchedulerWait && cost > entry && s_deferSchedulerCost)
+        {
+            _deferredSchedulerCycles = cost - entry;
+            return entry;
+        }
+
+        _deferredSchedulerCycles = 0;
+        return cost;
+    }
+
+    /// <summary>VITASHARP_SCHEDULER_COST=always (A/B): every call of a scheduler-class function pays the whole class,
+    /// whether it went through the scheduler or not (the model before the PSM boot measurement).</summary>
+    private static readonly bool s_deferSchedulerCost = Environment.GetEnvironmentVariable(Util.EnvVars.SchedulerCost) != "always";
+
+    /// <summary>
+    /// The current HLE call goes through the scheduler: it blocks this thread (<see cref="Scheduler.Release"/>, a
+    /// yield) or wakes a waiter (<see cref="KernelObject"/>'s wake-up). Charges the rest of its scheduler cost now,
+    /// once, before the thread's emulated position is settled for the block. Called on the thread itself only.
+    /// </summary>
+    internal void ChargeSchedulerWork()
+    {
+        long cycles = _deferredSchedulerCycles;
+        if (cycles > 0)
+        {
+            _deferredSchedulerCycles = 0;
+            Core.ChargeInstructions(cycles);
+        }
+    }
+
     private void DispatchHle(CpuState* s)
     {
         long alloc0 = GC.GetAllocatedBytesForCurrentThread();
@@ -926,7 +973,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         NoteHleCallForLoop(hleFunction, s->R[0], s->R[14]);
         hleFunction.CallCount++;
         long charged0 = Core.ChargedCycles;
-        Core.ChargeInstructions(hleFunction.Cost);
+        Core.ChargeInstructions(ChargeAtEntry(hleFunction));
         // tracing checks live in a separate method: a lambda capturing f here would allocate a closure on every HLE call
         bool trace = (_emu.TraceHle || _emu.TraceHleOnly != null || _emu.TraceHleFrames != null) && TraceHleCall(hleFunction, s);
         if (_emu.BacktraceHle != null && hleFunction.Name == _emu.BacktraceHle)
@@ -1007,6 +1054,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 Wait.ServiceCall(); // the caller waits for the server's reply in the kernel (Hle.HleCost.ServiceCall)
             }
 
+            _deferredSchedulerCycles = 0; // the call neither waited nor woke a thread: a kernel entry was its cost
             hleFunction.ChargedCycles += Core.ChargedCycles - charged0;
             hleFunction.AllocatedBytes += GC.GetAllocatedBytesForCurrentThread() - alloc0;
             if (dbg)

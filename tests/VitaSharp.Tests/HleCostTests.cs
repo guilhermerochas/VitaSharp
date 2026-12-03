@@ -404,4 +404,102 @@ public sealed class HleCostTests : IDisposable
         });
         Assert.Equal(runs ? 1 : 0, callbackRuns);
     }
+
+    /// <summary>An import stub for <paramref name="name"/> (the call goes through the dispatcher, which charges it).</summary>
+    private uint Stub(string name)
+    {
+        HleRegistry hle = _harness.Emu.Hle;
+        NidInfo info = NidDatabase.LookupName(name).First(n => hle.Implements(n.Nid));
+        uint stub = _harness.Alloc(16);
+        Linker.WriteHleStub(stub, hle.GetHleFunctionIndex(info.Nid, 0, info.Library), info.Nid);
+        return stub;
+    }
+
+    /// <summary>
+    /// A wait whose condition already holds and a signal nobody waits for are a kernel entry, not a pass through the
+    /// scheduler (threadmgr 3.74: the object's lock, the count or pattern, return). The PSM runtime's Mono takes and gives
+    /// a semaphore around its runtime calls: ~210,000 uncontended pairs to its first frame, each charged a whole
+    /// scheduler pass (12,000 cycles) before, paced 15 s of the 22 s boot of a PSM title at 333 MHz.
+    /// </summary>
+    [Fact]
+    public void AnUncontendedSemaphoreWaitAndSignalChargeAKernelEntryEach()
+    {
+        uint wait = Stub("sceKernelWaitSema");
+        uint signal = Stub("sceKernelSignalSema");
+        Core.Hle.Modules.ThreadMgr threadMgr = _harness.Module<Core.Hle.Modules.ThreadMgr>();
+        long charged = -1;
+        _harness.OnGuest(t =>
+        {
+            int uid = HleHarness.Call(threadMgr, "sceKernelCreateSema", "lock", 0u, 1, 1, 0u);
+            Assert.True(uid > 0);
+            long before = t.Core.ChargedCycles;
+            Assert.Equal(0u, t.CallGuest(wait, (uint)uid, 1, 0));
+            Assert.Equal(0u, t.CallGuest(signal, (uint)uid, 1));
+            charged = t.Core.ChargedCycles - before;
+        });
+        Assert.Equal(2 * HleCosts.Cycles(HleCost.KernelEntry), charged);
+    }
+
+    /// <summary>The same for an event flag: setting bits nobody waits for, and a wait whose bits are already set.</summary>
+    [Fact]
+    public void AnEventFlagSetWithNoWaiterAndASatisfiedWaitChargeAKernelEntryEach()
+    {
+        uint set = Stub("sceKernelSetEventFlag");
+        uint wait = Stub("sceKernelWaitEventFlag");
+        Core.Hle.Modules.ThreadMgr threadMgr = _harness.Module<Core.Hle.Modules.ThreadMgr>();
+        long charged = -1;
+        _harness.OnGuest(t =>
+        {
+            int uid = HleHarness.Call(threadMgr, "sceKernelCreateEventFlag", "flag", 0u, 0u, 0u);
+            Assert.True(uid > 0);
+            long before = t.Core.ChargedCycles;
+            Assert.Equal(0u, t.CallGuest(set, (uint)uid, 1));
+            Assert.Equal(0u, t.CallGuest(wait, (uint)uid, 1, 1, 0, 0)); // OR wait on a bit already set
+            charged = t.Core.ChargedCycles - before;
+        });
+        Assert.Equal(2 * HleCosts.Cycles(HleCost.KernelEntry), charged);
+    }
+
+    /// <summary>
+    /// The neighbouring contract: a wait that blocks and the signal that wakes it do go through the scheduler and pay
+    /// the whole class, charged before the waiter's emulated position is settled for the block (the order is forced:
+    /// the signal is sent once the waiter is queued on the semaphore).
+    /// </summary>
+    [Fact]
+    public void ABlockingWaitAndTheSignalThatWakesItPayTheWholeClass()
+    {
+        uint wait = Stub("sceKernelWaitSema");
+        uint signal = Stub("sceKernelSignalSema");
+        Core.Hle.Modules.ThreadMgr threadMgr = _harness.Module<Core.Hle.Modules.ThreadMgr>();
+        int uid = 0;
+        _harness.OnGuest(_ =>
+        {
+            uid = HleHarness.Call(threadMgr, "sceKernelCreateSema", "event", 0u, 0, 1, 0u);
+        });
+        Assert.True(uid > 0);
+        long waiterCharged = -1;
+        HleHarness.GuestRun waiter = _harness.Start(t =>
+        {
+            long before = t.Core.ChargedCycles;
+            Assert.Equal(0u, t.CallGuest(wait, (uint)uid, 1, 0));
+            waiterCharged = t.Core.ChargedCycles - before;
+        }, "waiter");
+        long signallerCharged = -1;
+        _harness.OnGuest(t =>
+        {
+            uint info = _harness.Alloc(0x3C);
+            HleHarness.Until(() =>
+            {
+                Core.Memory.GuestMemory.W32(info, 0x3C);
+                Assert.Equal(0, HleHarness.Call(threadMgr, "sceKernelGetSemaInfo", uid, info));
+                return Core.Memory.GuestMemory.R32(info + 0x38) == 1; // numWaitThreads
+            }, "the waiter queued on the semaphore");
+            long before = t.Core.ChargedCycles;
+            Assert.Equal(0u, t.CallGuest(signal, (uint)uid, 1));
+            signallerCharged = t.Core.ChargedCycles - before;
+        }, "signaller");
+        _harness.Join(waiter);
+        Assert.Equal(HleCosts.Cycles(HleCost.SchedulerWait), signallerCharged);
+        Assert.Equal(HleCosts.Cycles(HleCost.SchedulerWait), waiterCharged);
+    }
 }
