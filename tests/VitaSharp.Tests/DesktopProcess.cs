@@ -61,8 +61,10 @@ public static class DesktopProcess
 
     /// <summary>The longest the output of a process that ended (or was killed) is still waited for. A process it started
     /// that outlives it keeps the pipes open: an unbounded wait for their end hung the whole test run (macOS CI, the
-    /// blame collector's 20 min inactivity abort) instead of failing the one test with the output it had.</summary>
-    internal static readonly TimeSpan s_outputDrainLimit = TimeSpan.FromSeconds(30);
+    /// blame collector's 20 min inactivity abort) instead of failing the one test with the output it had. The wait is for
+    /// the end of the output itself (its pipes closed); the limit only guards against that hang, far above the time a
+    /// loaded machine takes to report the end of an output that did close (30 s was not enough under load).</summary>
+    internal static readonly TimeSpan s_outputDrainLimit = TimeSpan.FromMinutes(5);
 
     /// <summary>Reads the output of the started <paramref name="process"/> (redirected stdout and stderr) until it ends
     /// and its output reached its end. Fails the test, with the end of the output, when the process does not end in
@@ -73,37 +75,11 @@ public static class DesktopProcess
         var output = new System.Text.StringBuilder();
         using var outputEnded = new ManualResetEventSlim();
         using var errorEnded = new ManualResetEventSlim();
-        process.OutputDataReceived += (_, e) =>
-        {
-            if (e.Data == null)
-            {
-                outputEnded.Set();
-                return;
-            }
-
-            lock (output)
-            {
-                output.AppendLine(e.Data);
-            }
-        };
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data == null)
-            {
-                errorEnded.Set();
-                return;
-            }
-
-            if (withStandardError)
-            {
-                lock (output)
-                {
-                    output.AppendLine(e.Data);
-                }
-            }
-        };
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
+        // each stream is read on a thread of its own, not by the thread pool's callbacks (BeginOutputReadLine): with the
+        // pool busy with the tests running beside (a full run under load), the callback that reports the end of the
+        // output can come late, and a process that had ended and closed its output failed its test
+        StartReader(process.StandardOutput, output, keep: true, outputEnded);
+        StartReader(process.StandardError, output, withStandardError, errorEnded);
         // a finite WaitForExit does not wait for the redirected streams; the waits for their end below are bounded too
         if (!process.WaitForExit(timeoutMs))
         {
@@ -129,6 +105,51 @@ public static class DesktopProcess
         {
             return new Result(process.ExitCode, output.ToString());
         }
+    }
+
+    /// <summary>Reads <paramref name="reader"/> to its end on a thread of its own, appending its lines to
+    /// <paramref name="output"/> when <paramref name="keep"/>, and sets <paramref name="ended"/> once the stream
+    /// closed (or the process object was disposed under it).</summary>
+    private static void StartReader(StreamReader reader, System.Text.StringBuilder output, bool keep, ManualResetEventSlim ended)
+    {
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                string? line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    if (keep)
+                    {
+                        lock (output)
+                        {
+                            output.AppendLine(line);
+                        }
+                    }
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                try
+                {
+                    ended.Set();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "DesktopProcess output",
+        };
+        thread.Start();
     }
 
     private static string Tail(System.Text.StringBuilder sb)

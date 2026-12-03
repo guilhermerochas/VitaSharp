@@ -3643,6 +3643,18 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (02/12/2026, falta testar) [P3][P] Testes intermitentes da suíte: `KernelPluginBootOrderTests.AKernelHookOnTheLaunchsLicenceReadIsCalledAndTheErrorStaysTheSame`
+  (idioma trocado entre o `expected` e o `UserMessage`), `DesktopCliTests`/`RunnerProcessTests` ("output still open
+  30 s" sob carga) e `ListDeleteKeepsPositionTests.UninstallingAGameKeepsTheLibraryScrolledWithTheNextGameFocused`
+  (espera de ~25 s no `RunToEnd`).
+  Feito (fix/locrace, 02/12/2026): o construtor do `MainWindow` aplica o idioma das settings (`Loc.SetLanguage`,
+  estado do processo) e a coleção "launcher" rodava ao lado das outras; agora ela é `DisableParallelization`
+  (`LauncherCollection.cs`), como a "language", e `LanguageCollectionTests` cobra que todo teste que troca o idioma
+  (`Loc.SetLanguage`, `LanguageScope`, `MainWindow`) está numa coleção que não roda em paralelo. `DesktopProcess.Collect`
+  lê a saída em threads próprias (não nos callbacks do thread pool) e espera o fechamento real do pipe, com 5 min só
+  como guarda de trava; `RunToEnd` espera a tarefa terminar (guarda de 5 min).
+  O que testar: nada para o jogador (só a suíte de testes).
+
 - (02/12/2026, falta testar) [P3][P] `sceGxmDepthStencilSurfaceInit` valida como o libgxm 3.74 (NID 0xCA9D41D1).
   Feito (fix/gxmdsval, 02/12/2026): formato fora dos sete do firmware (DF32, S8, DF32_S8, DF32M, DF32M_S8, S8D24, D16)
   ou stride 0/não múltiplo de 32 → 0x805B0003; dados de profundidade ou stencil não alinhados a 16 → 0x805B0005; tipo

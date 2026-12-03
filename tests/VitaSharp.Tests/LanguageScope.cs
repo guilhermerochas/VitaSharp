@@ -6,7 +6,7 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// The interface language for one test: <see cref="Loc"/> is process-wide, so a test that switches it puts back, when
 /// disposed, the language and the <see cref="EnvVars.Language"/> it found (null = only keep them). Test classes that read
-/// texts in a fixed language run in the "language" collection, which never runs beside other tests.
+/// texts in a fixed language run in a collection that never runs beside other tests ("language", "launcher").
 /// </summary>
 internal sealed class LanguageScope : IDisposable
 {
