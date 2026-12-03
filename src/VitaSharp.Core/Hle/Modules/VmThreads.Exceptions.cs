@@ -31,6 +31,18 @@ public sealed unsafe partial class VmThreads
     private readonly List<GuestThread> _exceptionWaiters = [];
     [SnapshotMissing] // states of builds before it: delivery was never armed
     private volatile bool _exceptionDeliveryArmed;
+    [SnapshotIgnore] // diagnostics only: the delivered exceptions whose thread the runtime has not resumed yet
+    private readonly Dictionary<int, InFlightException> _inFlight = [];
+
+    /// <summary>A delivered exception until the runtime resumes its thread (diagnostics: a second exception of the
+    /// thread meanwhile, the context the runtime applied).</summary>
+    private sealed class InFlightException(VmException exception)
+    {
+        public VmException Exception { get; } = exception;
+        public long DeliveredAt { get; } = System.Diagnostics.Stopwatch.GetTimestamp();
+        public bool Taken { get; set; }
+        public bool ContextSet { get; set; }
+    }
 
     /// <summary>A delivered exception: the thread, its kind, the fault address (data abort) and the faulting pc.</summary>
     public readonly record struct VmException(int ThreadUid, uint Kind, uint Address, uint Pc);
@@ -138,6 +150,10 @@ public sealed unsafe partial class VmThreads
                 {
                     taken = _pendingExceptions[i];
                     _pendingExceptions.RemoveAt(i);
+                    if (_inFlight.TryGetValue(taken.ThreadUid, out InFlightException? inFlight))
+                    {
+                        inFlight.Taken = true;
+                    }
                     return true;
                 }
             }
@@ -172,6 +188,9 @@ public sealed unsafe partial class VmThreads
     internal bool Deliver(GuestThread thread, uint kind, uint address, uint pc)
     {
         GuestThread[] waiters;
+        int pendingCount;
+        InFlightException? previous;
+        VmException exception = new(thread.Uid, kind, address, pc);
         lock (_exceptionLock)
         {
             if (!_exceptionDeliveryArmed || _exceptionWaiters.Contains(thread))
@@ -179,17 +198,19 @@ public sealed unsafe partial class VmThreads
                 return false;
             }
 
-            _pendingExceptions.Add(new VmException(thread.Uid, kind, address, pc));
+            _pendingExceptions.Add(exception);
+            pendingCount = _pendingExceptions.Count;
             waiters = [.. _exceptionWaiters];
+            _inFlight.TryGetValue(thread.Uid, out previous);
+            _inFlight[thread.Uid] = new InFlightException(exception);
         }
 
-        string what = kind switch
+        if (previous != null)
         {
-            KindDataAbort => "data abort",
-            KindPrefetchAbort => "prefetch abort",
-            _ => "debug event (BKPT)",
-        };
-        Log.Info($"[vm-exception] {what} of thread '{thread.Name}' uid=0x{thread.Uid:X} at pc 0x{pc:X8} address 0x{address:X8} (kind 0x{kind:X}): thread suspended, delivered to {(waiters.Length == 0 ? "the queue (no waiter now)" : $"'{waiters[0].Name}'")}");
+            Log.Warn($"[vm-exception] second exception of thread '{thread.Name}' uid=0x{thread.Uid:X} while the first ({KindName(previous.Exception.Kind)} at pc 0x{previous.Exception.Pc:X8}, delivered {ElapsedMs(previous.DeliveredAt)} ms ago) is not resumed yet: taken by the waiter {(previous.Taken ? "yes" : "no")}, context set {(previous.ContextSet ? "yes" : "no")}");
+        }
+
+        Log.Info($"[vm-exception] {KindName(kind)} of thread '{thread.Name}' uid=0x{thread.Uid:X} at pc 0x{pc:X8} ({CodeAt(pc, thread.Core.State->Thumb != 0)}) address 0x{address:X8} (kind 0x{kind:X}): thread suspended, delivered to {(waiters.Length == 0 ? "the queue (no waiter now)" : $"'{waiters[0].Name}'")}; queue {pendingCount} pending, {waiters.Length} waiting");
         foreach (GuestThread waiter in waiters)
         {
             lock (waiter.WaitLock)
@@ -199,6 +220,69 @@ public sealed unsafe partial class VmThreads
         }
 
         return true;
+    }
+
+    private static string KindName(uint kind) => kind switch
+    {
+        KindDataAbort => "data abort",
+        KindPrefetchAbort => "prefetch abort",
+        _ => "debug event (BKPT)",
+    };
+
+    private static long ElapsedMs(long since) => (long)System.Diagnostics.Stopwatch.GetElapsedTime(since).TotalMilliseconds;
+
+    /// <summary>The instruction set and the first code words at <paramref name="pc"/> (the log tells ARM code run as
+    /// Thumb, or a stale translation, from the bytes the thread was meant to run).</summary>
+    private static string CodeAt(uint pc, bool thumb)
+    {
+        string set = thumb ? "Thumb" : "ARM";
+        if (!GuestMemory.IsMapped(pc) || !GuestMemory.IsMapped(pc + 7))
+        {
+            return $"{set}, code unmapped";
+        }
+
+        return $"{set}, code {GuestMemory.R32(pc):X8} {GuestMemory.R32(pc + 4):X8}";
+    }
+
+    /// <summary>
+    /// The runtime read (<paramref name="set"/> false) or wrote the context of a thread whose delivered exception is
+    /// not resumed yet: one log line with the pc, the instruction set, the CPSR, r0-r3, sp, lr and the code at the pc.
+    /// Nothing for the other context accesses (a garbage collector's).
+    /// </summary>
+    internal void NoteContextAccess(GuestThread thread, bool set)
+    {
+        InFlightException? inFlight;
+        lock (_exceptionLock)
+        {
+            if (!_inFlight.TryGetValue(thread.Uid, out inFlight))
+            {
+                return;
+            }
+
+            if (set)
+            {
+                inFlight.ContextSet = true;
+            }
+        }
+
+        Cpu.CpuState* s = thread.Core.State;
+        Log.Info($"[vm-exception] context {(set ? "set" : "read")} for '{thread.Name}' uid=0x{thread.Uid:X} by '{GuestThread.Current?.Name}' ({KindName(inFlight.Exception.Kind)} at pc 0x{inFlight.Exception.Pc:X8}, {ElapsedMs(inFlight.DeliveredAt)} ms after it): pc 0x{s->R[15]:X8} ({CodeAt(s->R[15], s->Thumb != 0)}) cpsr 0x{s->Cpsr:X8} r0 0x{s->R[0]:X8} r1 0x{s->R[1]:X8} r2 0x{s->R[2]:X8} r3 0x{s->R[3]:X8} sp 0x{s->R[13]:X8} lr 0x{s->R[14]:X8}");
+    }
+
+    /// <summary>The runtime resumed a thread: its delivered exception (if any) is done; logged with where it goes on.</summary>
+    internal void NoteResumed(GuestThread thread)
+    {
+        InFlightException? inFlight;
+        lock (_exceptionLock)
+        {
+            if (!_inFlight.Remove(thread.Uid, out inFlight))
+            {
+                return;
+            }
+        }
+
+        Cpu.CpuState* s = thread.Core.State;
+        Log.Info($"[vm-exception] '{thread.Name}' uid=0x{thread.Uid:X} resumed by '{GuestThread.Current?.Name}' {ElapsedMs(inFlight.DeliveredAt)} ms after its {KindName(inFlight.Exception.Kind)} at pc 0x{inFlight.Exception.Pc:X8}: goes on at pc 0x{s->R[15]:X8} ({(s->Thumb != 0 ? "Thumb" : "ARM")}){(inFlight.ContextSet ? "" : ", context not set")}");
     }
 
     /// <summary>Tests and diagnostics: the records no waiter has taken yet.</summary>

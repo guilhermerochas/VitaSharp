@@ -223,7 +223,14 @@ public sealed unsafe partial class GuestThread
             return false;
         }
 
+        // the thread's context is final before the waiter can see the record: the waiter reads it, writes its own and
+        // may resume the thread before this host thread gets past Deliver, and nothing here may overwrite that (the
+        // threadmgr suspends the thread, then queues the record and wakes the waiter)
         uint pc = s->SvcPc;
+        uint savedPc = s->R[15];
+        ExitReason savedExit = s->Exit;
+        s->R[15] = pc;
+        s->Exit = ExitReason.None;
         lock (_suspendLock)
         {
             SuspendCount++;
@@ -236,13 +243,18 @@ public sealed unsafe partial class GuestThread
                 SuspendCount--;
             }
 
+            s->R[15] = savedPc;
+            s->Exit = savedExit;
             return false;
         }
 
-        s->R[15] = pc;
-        s->Exit = ExitReason.None;
+        DeliveredToRuntime?.Invoke(this);
         return true;
     }
+
+    /// <summary>Tests: runs on the faulting thread right after its exception went to the runtime's waiter, before it
+    /// parks (an adverse order is forced from here: the waiter sets the context and resumes the thread first).</summary>
+    internal static Action<GuestThread>? DeliveredToRuntime { get; set; }
 
     /// <summary>
     /// A data abort no handler took: the page of the faulting address is let through (<see cref="GuestMemory.TolerateFault"/>)
