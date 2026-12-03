@@ -3664,7 +3664,7 @@
     <value>Sem licença</value>
   </data>
   <data name="TitleKeyNotOpened" xml:space="preserve">
-    <value>Os arquivos de {0} estão cifrados e o sistema não consegue obter a chave deles pela licença instalada (erro {1}): o console verifica a licença e a ativação, e decifra a chave, no processador de segurança, que o emulador não tem.</value>
+    <value>Os arquivos de {0} estão cifrados e o sistema não consegue obter a chave deles pela licença instalada (erro {1}): o console verifica a licença e a ativação, e decifra a chave, no processador de segurança, que o emulador não tem. Uma licença cuja chave um plugin de kernel fornece abre o título como num Vita com esse plugin: o plugin no config.txt dos plugins de kernel e "Ativar Plugins do Kernel" ligado.</value>
   </data>
   <data name="TitleLoadFailed" xml:space="preserve">
     <value>Não foi possível iniciar {0}: {1}. Os detalhes estão no log ({2}).</value>

@@ -205,6 +205,13 @@ public static class CaptureAnalyzer
             sb.AppendLine(l);
         }
 
+        // a title the system could not start during the session (the shell's launch, a LoadExec): which step of the
+        // launch stopped it and why, before the player wonders why it closed or never opened
+        foreach (string l in LaunchFailureLines(dir))
+        {
+            sb.AppendLine(l);
+        }
+
         // where the player is, what the screen showed, what they did just before
         sb.AppendLine();
         foreach (string l in ContextLines(dir, input, startNs, stats, sheet))
@@ -1149,6 +1156,78 @@ public static class CaptureAnalyzer
                 lines.Add(l);
             }
         }
+        return lines;
+    }
+
+    /// <summary>The log's markers of a launch that failed: the launch's own step (Emulator.Launch: "the launch stopped
+    /// at app0's mount, step N of 4 (...)", with the image, the licence and its kind, and the error), the shell's
+    /// launch that got the loader's error (SystemSoftware), and the loader's refusal of an executable that is no SELF
+    /// (SelfDecryptor.NotSelfMessage: its first bytes).</summary>
+    private static readonly string[] s_launchFailureMarkers =
+    [
+        " the launch stopped at ",
+        "): the executable could not be loaded: ",
+        "Not a SELF/ELF file",
+    ];
+
+    /// <summary>The most launch failure lines the report lists (the first ones of the session).</summary>
+    private const int MaxLaunchFailureLines = 10;
+
+    /// <summary>
+    /// "Launch failures": the lines of log.txt where the system could not start a title (which step of the launch
+    /// stopped, which image and licence, and the error; or the executable that is no SELF and what it starts with), the
+    /// first <see cref="MaxLaunchFailureLines"/> of the session without repeats. Empty when every launch worked.
+    /// </summary>
+    internal static List<string> LaunchFailureLines(string dir)
+    {
+        var lines = new List<string>();
+        string log = Path.Combine(dir, "log.txt");
+        if (!File.Exists(log))
+        {
+            return lines;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string l in File.ReadLines(log))
+        {
+            bool marked = false;
+            foreach (string marker in s_launchFailureMarkers)
+            {
+                if (l.Contains(marker, StringComparison.Ordinal))
+                {
+                    marked = true;
+                    break;
+                }
+            }
+
+            if (!marked)
+            {
+                continue;
+            }
+
+            // the timestamp, level and thread differ between repeats of the same failure; the text after them does not
+            string body = l.Trim();
+            while (body.StartsWith('[') && body.IndexOf("] ", StringComparison.Ordinal) is var close and > 0)
+            {
+                body = body[(close + 2)..].TrimStart();
+            }
+
+            if (seen.Add(body))
+            {
+                lines.Add("  " + l.Trim());
+            }
+
+            if (lines.Count == MaxLaunchFailureLines)
+            {
+                break;
+            }
+        }
+
+        if (lines.Count > 0)
+        {
+            lines.Insert(0, $"Launch failures ({lines.Count}{(lines.Count == MaxLaunchFailureLines ? " or more" : "")}, log.txt: a title the system could not start, the step that stopped it and why):");
+        }
+
         return lines;
     }
 

@@ -6485,25 +6485,26 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   onde não acontece; no WSL o Mesa foi atualizado para o 25 do bookworm-backports (`knowledge-desktop/11` §9). O
   quirk que escrevia a textura dummy nos bindings não usados não entrou (o patch ficou fora do repositório).
 - [x] [P1][M] Testes de hooks: interferência de memória compartilhada (23/11/2026, hookfix1/cifix17/hookmem1):
-- [ ] [P1][G] PSM em Unity não abre (relato do usuário, 22/11/2026; log de 19:33, NPOA00239): o título traz o próprio
-  runtime (`ux0:psm/<título>/runtime/eboot.bin`, PCSI00010 "Unity Runtime for PlayStation Mobile", mais mono_prx e
-  bridge_prx), que está cifrado com a chave do conteúdo, e o carregador o lê como SELF comum: `InvalidDataException: Not
-  a SELF/ELF file` em `SelfDecryptor.ToElf` (Emulator.LoadTitle). Estudar como o Vita abre esse runtime (quem decifra,
-  com que chave: a da licença pelo PsmDrm, o mesmo caminho do NoPsmDrm) e fazer igual, sem atalho de DRM.
-  Em andamento (feat/psmu1): o runtime é uma imagem PFS do app0 (`runtime/sce_pfs`); o carregador agora monta o app0
-  PFS pelo caminho do firmware (licença em ux0:license/app/<título> → checagens do SceNpDrm → chave pelo processador
-  seguro → PFS conferido pelos ICVs do unicv.db, `PfsApp0View`/`LicenseTitleKey`). A licença do runtime é "free"
-  (kind 0xD), cuja chave só sai do SceSblAuthMgr DecBindData: sem processador seguro o lançamento para com 0x80020004
-  e mensagem clara. Falta: o título abrir de fato, o que depende de decidir como a chave chega sem processador seguro.
-  Feito (fix/psm1b, 27/11/2026): a chave do lançamento passa pelo SceNpDrm como no appmgr 3.74 (ksceNpDrmGetRifInfo
-  com checagem de assinatura e depois ksceNpDrmGetRifVitaKey, pelas entradas quando um plugin de kernel as hookou), então
-  um plugin de licenças carregado no boot dá a chave como num Vita; o log diz o tipo da licença (ex.: "free licence").
-  Testes: `KernelPluginBootOrderTests` (TheLaunchTakesTheTitleKeyThroughHookedNpDrmEntries e vizinhos). O NoPsmDrm só
-  trata licenças PSM (scePsmDrmGetRifKey), não a do runtime Unity; num Vita a licença free (genuína, a 6488b73b...rif)
-  é decifrada pelo processador seguro, e o guia do NoPsmDrm pede também o NoNpDrm para títulos Unity. Para testar: pôr
-  `nonpdrm.skprx` (e o `nopsmdrm.skprx`) no `*KERNEL` do `kernel_plugins/config.txt`, ligar "Ativar Plugins do Kernel"
-  e usar em ux0:license/app/NPOA00239 a licença falsa que o NoNpDrm gera num Vita real (ux0:nonpdrm/license/app/
-  NPOA00239/6488b73b...rif, chave em claro); com a licença genuína o lançamento continua em 0x80020004 (sem F00D).
+- [ ] [P1][G] PSM em Unity não abre (NPOA00239; o runtime próprio do título, PCSI00010 "Unity Runtime for PlayStation
+  Mobile", em `ux0:psm/<título>/runtime`). Como o 3.74 faz (SceAppMgr/SceNpDrm decompilados, só estudo): o runtime é uma
+  imagem PFS do app0; o appmgr lê a licença em ux0:license/app/<título> (a do runtime é "free": versão 0xFFFF, flags
+  0x000D, sem conta, content ID IP9100-PCSI00010_00-UNITYRUNTIME0000), chama ksceNpDrmGetRifInfo e
+  ksceNpDrmGetRifVitaKey, e para a licença free o SceNpDrm tira a chave com ksceSblAuthMgrDecBindData (processador
+  seguro, F00D) sobre o campo +0x50; depois kscePfsMount com a chave. Feito: montagem do app0 PFS pelo caminho do
+  firmware (feat/psmu1, `PfsApp0View`/`LicenseTitleKey`), a chave pelas entradas do SceNpDrm quando um plugin de kernel
+  as hookou (fix/psm1b, `KernelPluginBootOrderTests`), e (fix/psmunity, 02/12/2026) o diagnóstico: o relatório do F8 tem
+  a seção "Launch failures" (passo do lançamento que parou, imagem, licença e tipo, erro), o "Not a SELF/ELF file" diz
+  os primeiros bytes e o tamanho do arquivo, e a mensagem do 0x80020004 diz o que abre o título (licença cuja chave um
+  plugin de kernel fornece, com "Ativar Plugins do Kernel"); testes `LaunchFailureReportTests`. Estado com os dados do
+  usuário (02/12/2026, plugins ligados, só o nopsmdrm no ur0:tai/config.txt): primeira linha de erro "PCSI00010: the
+  launch stopped at app0's mount, step 3 of 4 (title key ...): ... (flags 0x000D, free licence, without an account; its
+  key is the secure processor's) is not available (0x80020004)". Falta (decisão do lead/usuário, não é código a
+  escrever sem ela): a chave da licença free só sai do F00D (DecBindData), que o emulador não tem; o NoPsmDrm não trata
+  essa licença. Caminhos fiéis ao firmware: (a) licença no formato do NoNpDrm (gerada num Vita com o plugin, ou o
+  zRIF dessa licença free instalado em ux0:license/app/<título>) com o `nonpdrm.skprx` no `*KERNEL` do config.txt e a
+  opção de plugins ligada; o caminho pelas entradas hookadas já está pronto e testado de forma sintética; (b) emular o
+  DecBindData do processador seguro, o que exige chave do F00D que o firmware não traz (fora do escopo: atalho de DRM).
+  Depois da chave: o runtime Unity (mono_prx/bridge_prx) nunca rodou no VitaSharp; o próximo passo é ver onde ele para.
 - [ ] [P1][G] Adrenaline (PSPEMUCFW) fecha logo ao abrir (relato do usuário, 21/11/2026; log `20261121_233018_PSPEMUCFW.log`):
   feito (adr1 565d5f71): a biblioteca `taihenUnsafe` do framework de plugins (taiLoadStartKernelModuleForUser e as
   outras chamadas de carga/descarga de módulo e de cópia user/kernel), e o ksceSblACMgrIsShell do ForDriver pelo bit 1
