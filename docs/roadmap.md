@@ -3631,6 +3631,19 @@ adiante.
   `CaptureDumpTargetContentTests`). Replay do dump do relato (F8 de 01/12 01:51): asfalto cinza com a sombra do kart
   (antes preto). Testar: ModNation Racers, Track Studio → Test drive: asfalto cinza, sombra do kart no chão.
   Fora do escopo: a mesma leitura para superfícies de 2 componentes (`U8U8`, SWIZZLE2).
+- (02/12/2026, falta testar) [P2][M] **PSM: stencil perdido num FrameBuffer com Depth24Stencil8 quando o scissor
+  muda** (Nebula Sentinel, NPNA99997: `graphics.stencil FAIL left (0,0,0,1)`): **comportamento do Vita**, o emulador
+  não muda. O runtime do PSM (libpsm, decompilado só para estudo) faz o scissor com `sceGxmColorSurfaceSetClip` e
+  reabre a cena (`sceGxmBeginScene` com flags 0 e a MESMA superfície de profundidade do FrameBuffer); a superfície do
+  FrameBuffer só recebe `sceGxmDepthStencilSurfaceSetForceStoreMode` (a da tela recebe também o force load). O libgxm
+  3.74 (`sceGxmBeginScene`) copia a palavra 0 da superfície tal como está; o único lugar onde ele liga o force load
+  sozinho é a continuação da MESMA cena depois de um envio parcial por anel cheio (grava e recarrega para não perder a
+  profundidade no meio da cena), nunca entre cenas. Então no Vita real cada cena sem force load começa do fundo
+  (stencil 0), como no VitaSharp e no Vita3K; o simulador do PSM (OpenGL no PC) não divide a cena e por isso passava.
+  O auto-teste do jogo de teste (fora do git) agora escreve o stencil sem mudar o scissor e testa o scissor à parte
+  (`graphics.scissor`). O F8 já diz, por superfície, o formato e se carrega/grava (`[gpu] depth/stencil surface format ...`).
+  O que testar: Nebula Sentinel, auto-teste de gráficos: `graphics.stencil`, `graphics.scissor` e `graphics.colormask`
+  OK (com o build novo do jogo de teste).
 
 - (02/12/2026, falta testar) [P3][P] Testes intermitentes da suíte: `KernelPluginBootOrderTests.AKernelHookOnTheLaunchsLicenceReadIsCalledAndTheErrorStaysTheSame`
   (idioma trocado entre o `expected` e o `UserMessage`), `DesktopCliTests`/`RunnerProcessTests` ("output still open
@@ -6494,6 +6507,18 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   real faz nesse caso (o teste falha também num Vita? vídeo/relato de um jogo PSM com stencil + scissor num FBO);
   só mudar se o hardware carregar o stencil sem force load. O F8 agora diz, por tipo de superfície, o formato e se
   carrega/grava (`[gpu] depth/stencil surface format ...`).
+- [ ] [P1][M] **ModNation Racers: Road Trip (PCSA00001): pista escura / sombra errada no Test drive** (em andamento,
+  01/12/2026, fix/mnrshadow). Feito no branch: superfícies de cor de 1 componente gravam o componente do SWIZZLE1
+  (`U8_A`/`S8_A` = alfa, `U16_G`/`S16_G`/`F16_G` = verde; `Core/Gxm/GxmColorSurface.cs`, gerador v36, máscara/blend do
+  componente no vermelho do host; teste `RendererColorSurfaceComponentTests`, falha sem a correção). A máscara de
+  sombra do jogo é uma `U8_A` 128x128 (0x6431D080), mas no dump do relato ela sai 0 nos dois casos (limpa com cor 0 e
+  os casters escrevem 0): o replay antes/depois deu 207/207 quadros iguais, **não é a causa do relato**. Causa provável
+  em aberto: as ~490 superfícies `U8_R` 32x32/64x64 que a pista lê como textura L8 (`U8` swizzle `1RRR`, unidade 2 dos
+  fs `2DB0CFBDF048F7F3`/`23727AB48B3CF8C5`/`05BBAE8CE0E22F32`: mapas de luz por peça) estão todas 0 no renderer; foram
+  renderizadas no carregamento da pista, antes do dump (cenas ~338), e `--no-targets` dá a mesma imagem. Próximo:
+  captura F8 com o preroll cobrindo o carregamento do Test drive (ou `VITASHARP_GPU_DUMP` desde o boot do menu) para
+  ver o programa/formato que as gera e a primeira divergência; o que o Vita guarda nelas (vídeo do jogo real: asfalto
+  cinza com sombra do kart).
 - [x] [P2][M] SIGSEGV do testhost no Linux com o Mesa lavapipe 22.3.6 (Debian 12) em `RendererPathsTests` e
   `CaptureVerifyRenderTests` (29/11/2026, quick5): fechado como ambiente local. Com os símbolos do Mesa
   (`mesa-vulkan-drivers-dbgsym`) a pilha é `fill_sampler_stage` (lvp_execute.c:1116) <- `handle_set_stage` na thread
