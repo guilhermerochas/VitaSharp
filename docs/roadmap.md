@@ -3631,6 +3631,16 @@ adiante.
   `CaptureDumpTargetContentTests`). Replay do dump do relato (F8 de 01/12 01:51): asfalto cinza com a sombra do kart
   (antes preto). Testar: ModNation Racers, Track Studio → Test drive: asfalto cinza, sombra do kart no chão.
   Fora do escopo: a mesma leitura para superfícies de 2 componentes (`U8U8`, SWIZZLE2).
+- (02/12/2026, falta testar) [P3][P] **Valor lido de uma superfície de 1 canal e médias do `targets.txt`.**
+  Conferido (fix/r8value): a textura lida de uma superfície `U8_R`/`U8_A` vê exatamente os bytes que a superfície
+  grava (imagem `R8Unorm`, sem sRGB/gamma); a diferença 75 x 199 do teste era outro texel (coordenada = posição de
+  clip, clamp). `AOneComponentSurfaceSampledAsATextureGetsTheTextureSwizzle` agora confere o valor de cada pixel e o
+  compara com a mesma amostragem sobre uma cópia dos bytes em memória (falha com uma view sRGB). Corrigido: o
+  `targets.txt` do F8 e do `--trace-draws` imprimia as médias com lixo (soma num `stackalloc` não zerado) e não lia os
+  alvos `R8`/`RGB565` (PNG preto); agora lê e mostra o valor e o formato do host (teste
+  `TheCaptureShowsTheValueOfOneChannelAndRgb565Targets`, falha sem a correção); o log do alvo de 1 componente diz o formato da imagem do host. Testar:
+  numa captura F8 de um jogo com alvos de 1 canal (ModNation Racers), `targets/targets.txt` mostra médias normais
+  (0..1) e os PNG desses alvos não são pretos.
 - (02/12/2026, falta testar) [P2][M] **PSM: stencil perdido num FrameBuffer com Depth24Stencil8 quando o scissor
   muda** (Nebula Sentinel, NPNA99997: `graphics.stencil FAIL left (0,0,0,1)`): **comportamento do Vita**, o emulador
   não muda. O runtime do PSM (libpsm, decompilado só para estudo) faz o scissor com `sceGxmColorSurfaceSetClip` e

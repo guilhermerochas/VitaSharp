@@ -103,6 +103,26 @@ public sealed class RendererColorSurfaceComponentTests(GuestMemoryFixture fx)
     /// <summary>Component <paramref name="component"/> (0 red .. 3 alpha) of every pixel of the reference surface.</summary>
     private static byte[] Channel(byte[] rgba, int component) => Enumerable.Range(0, W * H).Select(i => rgba[i * 4 + component]).ToArray();
 
+    private static double Mean(byte[] values) => values.Average(v => (double)v);
+
+    /// <summary>The stored byte each pixel of a sampling draw reads: the workload's texture coordinate is the clip
+    /// position, clamped, over a 64x64 texture whose rows run opposite to the clip y.</summary>
+    private static byte[] TexelsReadByTheDraw(byte[] stored)
+    {
+        byte[] read = new byte[W * H];
+        for (int y = 0; y < H; y++)
+        {
+            for (int x = 0; x < W; x++)
+            {
+                int column = Math.Clamp(2 * x - (W - 1), 0, W - 1);
+                int row = Math.Clamp(H - 1 - 2 * y, 0, H - 1);
+                read[y * W + x] = stored[row * W + column];
+            }
+        }
+
+        return read;
+    }
+
     private static void Near(byte[] expected, byte[] actual, int tolerance, string what)
     {
         int differ = 0;
@@ -126,8 +146,9 @@ public sealed class RendererColorSurfaceComponentTests(GuestMemoryFixture fx)
     /// shadow mask (U8_A) as U8_R000; read as (R,0,0,1), the maps lost green and blue and the mask gave alpha 1
     /// everywhere: the whole track was dark. Returns the RGBA8 surface each sampling draw rendered.
     /// </summary>
-    private Dictionary<(uint Surface, uint Texture), byte[]> SampleSurfaces(string tag, (uint Surface, uint Texture)[] cases, out Dictionary<uint, byte[]> stored)
+    private Dictionary<(uint Surface, uint Texture), byte[]> SampleSurfaces(string tag, (uint Surface, uint Texture)[] cases, out Dictionary<(uint Surface, uint Texture), byte[]> fromMemory, out Dictionary<uint, byte[]> stored)
     {
+        fromMemory = new Dictionary<(uint Surface, uint Texture), byte[]>();
         stored = new Dictionary<uint, byte[]>();
         using IDisposable driver = SoftwareVulkan.Use();
         var sampled = new Dictionary<(uint, uint), byte[]>();
@@ -151,6 +172,12 @@ public sealed class RendererColorSurfaceComponentTests(GuestMemoryFixture fx)
                         uint texture = harness.Alloc(16);
                         Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", texture, data, textureFormat, (uint)W, (uint)H, 1u));
                         sampled[(surfaceFormat, textureFormat)] = Draw(harness, gxm, workload, U8U8U8U8, 4, workload.Fp, texture);
+                        // the same bytes copied where no surface ever rendered: that texture reads them from memory
+                        uint copy = harness.Alloc(W * H);
+                        GuestMemory.ReadSpan(data, W * H).CopyTo(GuestMemory.Span(copy, W * H));
+                        uint copyTexture = harness.Alloc(16);
+                        Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", copyTexture, copy, textureFormat, (uint)W, (uint)H, 1u));
+                        fromMemory[(surfaceFormat, textureFormat)] = Draw(harness, gxm, workload, U8U8U8U8, 4, workload.Fp, copyTexture);
                     }
                 }
                 finally
@@ -171,7 +198,16 @@ public sealed class RendererColorSurfaceComponentTests(GuestMemoryFixture fx)
     [SoftwareVulkanFact]
     public void AOneComponentSurfaceSampledAsATextureGetsTheTextureSwizzle()
     {
-        Dictionary<(uint, uint), byte[]> sampled = SampleSurfaces("vkswz1-sample", [(U8R, TextureU8Luminance), (U8A, TextureU8Alpha)], out _);
+        Dictionary<(uint, uint), byte[]> sampled = SampleSurfaces("vkswz1-sample", [(U8R, TextureU8Luminance), (U8A, TextureU8Alpha)], out Dictionary<(uint, uint), byte[]> fromMemory, out Dictionary<uint, byte[]> storedBytes);
+        // the value, not only the shape: on the Vita the texture is the bytes the surface stored. Pixel (x, y) of a
+        // sampling draw is NOT texel (x, y): the texture coordinate is the clip position (-1..1, clamped), so it reads
+        // texel (clamp(2x - 63), clamp(63 - 2y)) exactly (the 75 read where the byte below is 199 is another texel).
+        // A conversion of the surface's image (sRGB/gamma, scale, wrong component) changes these values.
+        Near(TexelsReadByTheDraw(storedBytes[U8R]), Channel(sampled[(U8R, TextureU8Luminance)], 0), 1, "U8_R surface sampled as 1RRR against its stored bytes");
+        Near(TexelsReadByTheDraw(storedBytes[U8A]), Channel(sampled[(U8A, TextureU8Alpha)], 3), 1, "U8_A surface sampled as R000 against its stored bytes");
+        // and what a copy of the same bytes in memory (never a surface) samples as
+        Near(fromMemory[(U8R, TextureU8Luminance)], sampled[(U8R, TextureU8Luminance)], 1, "U8_R surface sampled as 1RRR against its bytes in memory");
+        Near(fromMemory[(U8A, TextureU8Alpha)], sampled[(U8A, TextureU8Alpha)], 1, "U8_A surface sampled as R000 against its bytes in memory");
         byte[] zero = new byte[W * H], opaque = Enumerable.Repeat((byte)0xFF, W * H).ToArray();
         byte[] luminance = sampled[(U8R, TextureU8Luminance)];
         byte[] stored = Channel(luminance, 0);
@@ -188,6 +224,83 @@ public sealed class RendererColorSurfaceComponentTests(GuestMemoryFixture fx)
         Near(zero, Channel(alphaOnly, 0), 0, "R000 red");
         Near(zero, Channel(alphaOnly, 1), 0, "R000 green");
         Near(zero, Channel(alphaOnly, 2), 0, "R000 blue");
+    }
+
+    private const uint U5U6U5 = 0x30000000; // SCE_GXM_COLOR_FORMAT_U5U6U5_BGR
+
+    /// <summary>
+    /// The F8 capture's (and --trace-draws') targets.txt shows a one-channel target's host format and the value its
+    /// image holds, like any other target: the R8 and R5G6B5 images were not read back (dumped black) and every mean
+    /// was summed onto an unzeroed stackalloc (SkipLocalsInit), printed as garbage such as 1.9E-316.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void TheCaptureShowsTheValueOfOneChannelAndRgb565Targets()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false });
+        using (HleHarness harness = new(fx, "vkswz1-capture"))
+        {
+            try
+            {
+                harness.Emu.Gpu.Backend = renderer;
+                var workload = new RendererTextureTests.Workload(harness);
+                try
+                {
+                    Gxm gxm = harness.Module<Gxm>();
+                    uint textureA = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
+                    byte[] red = Draw(harness, gxm, workload, U8R, 1, workload.Fp, textureA);
+                    byte[] rgb565 = Draw(harness, gxm, workload, U5U6U5, 2, workload.Fp, textureA);
+                    string capture = Path.Combine(harness.Root, "capture");
+                    DiagnosticCaptureResult? result = null;
+                    using var done = new ManualResetEventSlim();
+                    Assert.True(renderer.RequestDiagnosticCapture(capture, res =>
+                    {
+                        result = res;
+                        done.Set();
+                    }));
+                    // the capture arms at one present and dumps the targets at the next
+                    Draw(harness, gxm, workload, U8U8U8U8, 4, workload.Fp, textureA);
+                    Draw(harness, gxm, workload, U8U8U8U8, 4, workload.Fp, textureA);
+                    Draw(harness, gxm, workload, U8U8U8U8, 4, workload.Fp, textureA);
+                    Assert.True(done.Wait(60_000), "the capture did not complete");
+                    Assert.Null(result!.Error);
+                    string[] lines = File.ReadAllLines(Path.Combine(capture, "targets", "targets.txt"));
+                    string redLine = Assert.Single(lines, l => l.Contains($"fmt 0x{U8R:X8}"));
+                    Assert.Contains("R8Unorm", redLine);
+                    Assert.InRange(MeanOf(redLine, 'r') * 255 - Mean(red), -1.0, 1.0);
+                    string rgbLine = Assert.Single(lines, l => l.Contains($"fmt 0x{U5U6U5:X8}"));
+                    Assert.Contains("R5G6B5UnormPack16", rgbLine);
+                    // the host image holds red in bits 11-15 and blue in bits 0-4 of each 16-bit pixel
+                    ushort[] pixels = Enumerable.Range(0, W * H).Select(i => (ushort)(rgb565[i * 2] | rgb565[i * 2 + 1] << 8)).ToArray();
+                    double[] fives = [pixels.Average(v => (v >> 11) * 255 / 31), pixels.Average(v => (v & 31) * 255 / 31)];
+                    double[] shown = [MeanOf(rgbLine, 'r') * 255, MeanOf(rgbLine, 'b') * 255];
+                    Array.Sort(fives);
+                    Array.Sort(shown);
+                    Assert.InRange(shown[0] - fives[0], -1.0, 1.0);
+                    Assert.InRange(shown[1] - fives[1], -1.0, 1.0);
+                }
+                finally
+                {
+                    workload.Terminate();
+                }
+            }
+            finally
+            {
+                harness.Emu.Gpu.WaitIdle();
+                harness.Emu.Gpu.Backend = null;
+                renderer.Dispose();
+            }
+        }
+    }
+
+    /// <summary>The mean of channel <paramref name="channel"/> on a targets.txt line (" r[min..max mean M]").</summary>
+    private static double MeanOf(string line, char channel)
+    {
+        int start = line.IndexOf($" {channel}[", StringComparison.Ordinal);
+        Assert.True(start >= 0, line);
+        int mean = line.IndexOf("mean ", start, StringComparison.Ordinal) + 5;
+        int end = line.IndexOf(']', mean);
+        return double.Parse(line[mean..end], System.Globalization.CultureInfo.CurrentCulture);
     }
 
     /// <summary>The swizzle a one-component surface's image is read with, for each one-component texture swizzle

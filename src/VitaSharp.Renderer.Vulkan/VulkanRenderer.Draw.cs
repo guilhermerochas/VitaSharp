@@ -1458,7 +1458,7 @@ public sealed unsafe partial class VulkanRenderer
             (mask, blend) = GxmColorSurface.HostBlend(stored, mask, blend);
             if (_storedComponentLogged.Add(_renderTarget.Address))
             {
-                Log.Info($"[gpu] render target 0x{_renderTarget.Address:X8} {_renderTarget.Width}x{_renderTarget.Height} fmt 0x{_renderTarget.ColorFormat:X8}: one-component surface storing the fragment {(stored == GxmColorSurface.Alpha ? "alpha" : "green")}, written to the host image's red channel with that component's mask bit and blend");
+                Log.Info($"[gpu] render target 0x{_renderTarget.Address:X8} {_renderTarget.Width}x{_renderTarget.Height} fmt 0x{_renderTarget.ColorFormat:X8}: one-component surface storing the fragment {(stored == GxmColorSurface.Alpha ? "alpha" : "green")}, written to the red channel of the host image ({_renderTarget.Format}) with that component's mask bit and blend");
             }
         }
         var key = new PipelineKey(vs.Module.Handle, fs.Module.Handle, vs.LayoutHash, attachFormat, hasColor,
