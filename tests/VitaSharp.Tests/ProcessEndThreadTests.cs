@@ -82,7 +82,8 @@ public sealed class ProcessEndThreadTests : IDisposable
     }
 
     /// <summary>Holds the first end of a process at its log line (inside <see cref="Emulator.Terminate"/>, after it
-    /// claimed the end) until the test lets it go; every other line goes to the sink that was there.</summary>
+    /// claimed the end) until the test lets it go; every other line goes to the sink that was there. The end's line is
+    /// "Process &lt;process&gt; &lt;why&gt;; &lt;status&gt;; asked by &lt;requester&gt;" (Kernel/ProcessEndLedger.cs).</summary>
     private sealed class HoldFirstEnd(ILogSink? next, int holdThreadId, string holdSuffix) : ILogSink
     {
         public readonly ManualResetEventSlim Reached = new();
@@ -90,7 +91,7 @@ public sealed class ProcessEndThreadTests : IDisposable
 
         public void Write(LogLevel level, string thread, string message)
         {
-            if (Environment.CurrentManagedThreadId == holdThreadId && message.EndsWith(holdSuffix, StringComparison.Ordinal))
+            if (Environment.CurrentManagedThreadId == holdThreadId && message.Contains(holdSuffix + "; ", StringComparison.Ordinal))
             {
                 Reached.Set();
                 Release.Wait(TimeSpan.FromMinutes(2)); // a bound against a hang only: the test releases it
@@ -155,6 +156,32 @@ public sealed class ProcessEndThreadTests : IDisposable
         Until(() => app.Vita.ByPid(app.Pid) == null, "the process's release");
         Assert.True(allExitedAtRelease, "the memory went back while a thread of the process still ran");
         Assert.Empty(fatal);
+    }
+
+    /// <summary>A module in the shell's process ends another title's application by name (the Adrenaline bubble's vsh
+    /// plugin ends PSPEMUCFW and relaunches it as the PSP emulator): the record names the ended process, the call, the
+    /// shell's thread and the module that called, not only "ended by shell".</summary>
+    [Fact]
+    public unsafe void AnApplicationEndedFromAModuleOfTheShellNamesThatModule()
+    {
+        Emulator app = Launch("VSTS00003");
+        _shell.Kernel.Modules[0x7FFF_0102] = new Core.Loader.LoadedModule
+        {
+            Name = "ShellPlugin",
+            Segments = { [0] = new Core.Loader.SegmentInfo(0x81F0_0000, 0, 0x1000) },
+        };
+
+        _harness.OnGuest(thread =>
+        {
+            thread.Core.State->R[14] = 0x81F0_0201;
+            Assert.Equal(0, Call(_harness.Module<AppMgrShell>(), "sceAppMgrDestroyAppByName", _harness.Str("VSTS00003")));
+        }, "shell-plugin-thread");
+
+        Until(() => app.Vita.ByPid(app.Pid) == null, "the process's release");
+        string line = Assert.Single(_shell.Vita.ProcessEnds.Lines(), l => l.Contains("VSTS00003", StringComparison.Ordinal));
+        Assert.Contains($"VSTS00003 (pid 0x{app.Pid:X}) ended by {_shell.Describe()} (sceAppMgrDestroyAppByName); killed (no status)", line);
+        Assert.Contains($"asked by thread 'shell-plugin-thread' 0x", line);
+        Assert.Contains($"of {_shell.Describe()}, called from ShellPlugin+0x200", line);
     }
 
     /// <summary>Applications ended or destroyed right after their launch (their start task may come after the end):
