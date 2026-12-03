@@ -173,7 +173,10 @@ public static class ArRenderer
     {
         private static readonly object s_lock = new();
         private static readonly List<AutoResetEvent> s_go = new();
-        private static readonly CountdownEvent s_done = new(1);
+        /// <summary>Held to change or wait for <see cref="s_pending"/>. A CountdownEvent makes its lock object at the first
+        /// wait that really blocks, in whichever frame that is; this one exists from the start.</summary>
+        private static readonly object s_doneLock = new();
+        private static int s_pending;
         private static Job s_job;
         private static int s_bands;
 
@@ -198,7 +201,7 @@ public static class ArRenderer
 
                 s_job = job;
                 s_bands = bands;
-                s_done.Reset(bands - 1);
+                Volatile.Write(ref s_pending, bands - 1);
                 for (int i = 0; i < bands - 1; i++)
                 {
                     s_go[i].Set();
@@ -206,12 +209,30 @@ public static class ArRenderer
 
                 (int first, int end) = Band(0, bands, job.Height);
                 RenderRows(in s_job, first, end);
-                s_done.Wait();
+                WaitForTheOtherBands();
                 return true;
             }
             finally
             {
                 Monitor.Exit(s_lock);
+            }
+        }
+
+        /// <summary>The bands are the same height, so the others usually end within a short spin; after it the thread blocks.</summary>
+        private static void WaitForTheOtherBands()
+        {
+            var spinner = new SpinWait();
+            while (Volatile.Read(ref s_pending) != 0 && !spinner.NextSpinWillYield)
+            {
+                spinner.SpinOnce();
+            }
+
+            lock (s_doneLock)
+            {
+                while (s_pending != 0)
+                {
+                    Monitor.Wait(s_doneLock);
+                }
             }
         }
 
@@ -224,7 +245,13 @@ public static class ArRenderer
                 go.WaitOne();
                 (int first, int end) = Band(index, s_bands, s_job.Height);
                 RenderRows(in s_job, first, end);
-                s_done.Signal();
+                lock (s_doneLock)
+                {
+                    if (--s_pending == 0)
+                    {
+                        Monitor.Pulse(s_doneLock);
+                    }
+                }
             }
         }
     }
