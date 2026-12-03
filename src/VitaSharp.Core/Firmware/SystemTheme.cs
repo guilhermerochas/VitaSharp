@@ -42,7 +42,8 @@ public static class SystemTheme
         {
             string name = current[(Io.FirmwareLayout.CustomThemes.Guest().Length + 1)..].TrimEnd('/');
             bool hasXml = File.Exists(Io.FirmwareLayout.CustomThemes.Host(fsRoot, name, "theme.xml"));
-            return $"theme: custom {name}, folder {current}, theme.xml {(hasXml ? "present" : "MISSING")}";
+            return $"theme: custom {name}, folder {current}, theme.xml {(hasXml ? "present" : "MISSING")}"
+                + Package.ThemeOrigin.Describe(Io.FirmwareLayout.CustomThemes.Host(fsRoot, name));
         }
 
         string installedPrefix = Io.FirmwareLayout.Themes.Guest() + "/";
@@ -53,9 +54,10 @@ public static class SystemTheme
 
         string contentId = current[installedPrefix.Length..].TrimEnd('/');
         bool xml = File.Exists(Io.FirmwareLayout.Themes.Host(fsRoot, contentId, "theme.xml"));
-        bool licence = File.Exists(Io.FirmwareLayout.ThemeLicenses.Host(fsRoot, contentId + ".rif"));
+        bool licence = Io.FirmwareLayout.ThemeLicenseFiles(fsRoot, contentId).Any();
         return $"theme: installed {contentId}, folder {current}, theme.xml {(xml ? "present" : "MISSING")}, "
-            + $"licence {Io.FirmwareLayout.ThemeLicenses.Guest(contentId + ".rif")} {(licence ? "present" : "MISSING")}";
+            + $"licence {Io.FirmwareLayout.ThemeLicenses.Guest(contentId)} {(licence ? "present" : "MISSING")}"
+            + Package.ThemeOrigin.Describe(Io.FirmwareLayout.Themes.Host(fsRoot, contentId));
     }
 
     /// <summary>The F8 capture's list of the installed themes: id, official or custom, folder (a guest path), whether
@@ -77,7 +79,7 @@ public static class SystemTheme
                 string id = Path.GetFileName(directory);
                 string xml = File.Exists(Path.Combine(directory, "theme.xml")) ? "present" : "MISSING";
                 string inDatabase = registered == null ? "no database yet" : registered.Contains(folder.Guest(id)) ? "yes" : "NO";
-                lines.Add($"installed theme: {id}, {kind}, folder {folder.Guest(id)}, theme.xml {xml}, in the shell's list: {inDatabase}");
+                lines.Add($"installed theme: {id}, {kind}, folder {folder.Guest(id)}, theme.xml {xml}, in the shell's list: {inDatabase}{Package.ThemeOrigin.Describe(directory)}");
             }
         }
 

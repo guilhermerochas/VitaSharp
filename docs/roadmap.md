@@ -2414,15 +2414,14 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   montagem no AppMgr, então um sceAppMgrUmount dele falha: conferir no appmgr 3.74 o que é montado (o SAVEDATA do
   emulador de PSP) e o ponto devolvido; o par do apputil.suprx NID_C3CB128B/NID_C0418B1C (montagem
   da raiz de saves do PSP com contagem de uso, dono 0xCA) já está feito (9c263ffe).
-- [ ] [P3][G] Temas do Vita (pedido do usuário, 10/11/2026). A instalação do `.pkg` de tema e o uso pelo shell real
-  e os temas personalizados (3) estão em "Corrigido, falta o usuário testar". Falta:
-  (4) Baixar temas (pedido do usuário, 13/11/2026: "temas do shell do Vita, seja exportando o link dos oficiais ou
-  temas que a comunidade cria que eu possa customizar o meu Vita"), no launcher e no Android: colar o link de um
-  tema oficial (o `.pkg` da loja; instala com a licença real da conta do usuário, nunca gerada) ou escolher/colar
-  um tema personalizado da comunidade (formato que o Vita aceita: `theme.xml` + imagens/sons), baixar, instalar em
-  `ux0:theme` pelo mesmo caminho do item (1) e aplicar pelo shell real. Antes: estudar como o firmware instala e
-  registra cada tipo (oficial pela loja/promoter, personalizado), de onde a comunidade distribui os temas e o formato
-  exato; o download passa pela fonte única de caminhos (`FirmwareLayout`). Teste com um tema sintético de cada tipo.
+- [ ] [P3][M] Temas do Vita no PC. A instalação (pasta, `.pkg` e link) e o uso pelo shell real estão em "Corrigido, falta o
+  usuário testar". Falta: (a) as imagens do tema em PNG RGB não aparecem no shell e as de 256 cores sim. Ainda não se
+  sabe se o Vita recusa RGB (então avisar na instalação) ou se é defeito nosso: um guia da comunidade pede 256 cores em todas
+  as imagens, mas o leitor de PNG da libpaf 3.74 (`FUN_8103ae46`) aceita RGB e nenhuma recusa foi achada no caminho do fundo do
+  tema; falta seguir a carga do fundo (`DataCacheManager`) no shell real com um PNG RGB; (b) `sceAppMgrThemeDataMount` só
+  aceita no firmware os programas 0x2800000000000001 e 0x2800000000000010, e o HLE não confere quem chama.
+- [ ] [P3][M] Temas do Vita no Android: baixar por link. No PC está pronto (em "Corrigido, falta o usuário testar"); o
+  código é do Core (`ThemeLink`) e falta a tela do app que pede o link, a licença do tema oficial e a confirmação.
 - [ ] [P3][G] Jogos de PSP pelo emulador de PSP do próprio Vita (pedido do usuário, 10/11/2026: "eu quero que ele emule tudo o
   que seja possível do psvita"). O Vita roda PSP com o `pspemu` do firmware (código ARM que traduz o MIPS do PSP) e os
   serviços de compatibilidade (`SceCompat`, `ScePsp2Compat`: tela, áudio, arquivos, controles, memória compartilhada).
@@ -3630,6 +3629,17 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (03/12/2026, falta testar) [P3][G] **Temas do Vita por link, no PC, e tema oficial como no firmware** (feat/themes4;
+  parte (4) do item "Temas do Vita"). O botão "Tema por link" baixa e instala um tema oficial (`.pkg`, com a licença da
+  conta do usuário) ou personalizado (`.zip` com `theme.xml`). Só http/https, até 256 MB; recusa arquivo fora da pasta,
+  link dentro do zip e o que não for tema.
+  Pelo FW 3.74 (SceAppMgr, shell.self): o tema oficial fica em `ux0:theme/<título>-<rótulo>` (26 caracteres), com a
+  licença na pasta `ux0:license/theme/<o mesmo nome>/`. Os instalados antes mudam sozinhos quando o Sistema do Vita abre.
+  `sceAppMgrThemeDataMount` exige o `param.sfo` e a licença, e o tema oficial entra na `tbl_theme`.
+  F8: `theme:` e `installed theme:` dizem de onde o tema veio (pasta, pkg ou link, sem o endereço).
+  Coberto por testes com dados sintéticos; o tema oficial ainda não foi visto na lista do shell real.
+  O que testar: Instalar > Tema por link, com um `.zip` de tema e com um `.pkg` de tema e a licença; abrir o Sistema do
+  Vita, Configurações > Tema e fundo > Tema: os dois na lista; Selecionar aplica.
 - (03/12/2026, falta testar) [P3][G] **Temas personalizados do Vita** (feat/themes3; parte (3) do item "Temas do Vita"). O launcher
   instala uma pasta com `theme.xml` em `ux0:customtheme/<nome>`, e o shell real a lista e aplica. Aplicar dava C2-8805-1
   (0x80101807): as Configurações travam o botão PS antes, e o shell recusava a trava porque

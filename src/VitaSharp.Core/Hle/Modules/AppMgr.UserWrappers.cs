@@ -764,14 +764,17 @@ public sealed partial class AppMgr
     /// <summary>(const char *contentId, const char *themePath, const char *rifPath, char mountPoint[16]): mounts an
     /// installed theme and writes the mount point the theme's files are opened through. FW 3.74 shell.self: applying
     /// or showing a theme of ux0:theme calls it with the folder's name (the content ID) and NULL path and licence
-    /// (the firmware then uses ux0:theme/&lt;content id&gt; and ux0:license/theme/&lt;content id&gt;.rif), reads
-    /// theme.xml and the images through the returned "xxx:" and gives it back with sceAppMgrUmount; the Settings'
-    /// preview passes a path and a licence. driver_us forwards the four arguments to the syscall unchanged. The
-    /// emulator installs themes decrypted, so the folder is mounted as it is: a missing folder 0x80801002.</summary>
-    [Hle] int sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint) => ThemeDataMount(contentId, themePath, mountPoint);
-    [Hle] int _sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint) => ThemeDataMount(contentId, themePath, mountPoint);
+    /// (the firmware then uses ux0:theme/&lt;id&gt; and the licence in ux0:license/theme/&lt;id&gt;/), reads theme.xml
+    /// and the images through the returned "xxx:" and gives it back with sceAppMgrUmount; the Settings' preview passes a
+    /// path and a licence. driver_us forwards the four arguments to the syscall unchanged. SceAppMgr 3.74 mounts nothing
+    /// when the id has another form or a path comes without its licence (0x80800001), sce_sys/param.sfo cannot be read
+    /// (0x80010002) or is not of an additional content with a title ID (0x80800034), or the licence is missing
+    /// (0x80800004). As for a game, a folder that is still a PFS image is opened with the key SceNpDrm gives for the
+    /// licence (<see cref="Emulator.OpenGameDataImage"/>); one the installer decrypted is mounted as it is.</summary>
+    [Hle] int sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint) => ThemeDataMount(contentId, themePath, rifPath, mountPoint);
+    [Hle] int _sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint) => ThemeDataMount(contentId, themePath, rifPath, mountPoint);
 
-    int ThemeDataMount(uint contentId, uint themePath, uint mountPoint)
+    int ThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint)
     {
         if (contentId == 0 || mountPoint == 0)
         {
@@ -780,18 +783,80 @@ public sealed partial class AppMgr
 
         string? id = KString(contentId, 0x124);
         string? path = themePath == 0 ? null : KString(themePath, 0x124);
-        if (id == null || (themePath != 0 && path == null))
+        string? rif = rifPath == 0 ? null : KString(rifPath, 0x124);
+        if (id == null || (themePath != 0 && path == null) || (rifPath != 0 && rif == null))
         {
             return ERR_TOO_LONG;
+        }
+
+        if (!Io.FirmwareLayout.IsThemeId(id) || (path != null && rif == null))
+        {
+            return ERR_THEME_PARAM;
         }
 
         string folder = path ?? Io.FirmwareLayout.Themes.Guest(id);
         if (Emu.Vfs.Resolve(folder) is not { } host || !Directory.Exists(host))
         {
-            return ERR_MOUNT_NOT_FOUND;
+            return Kernel.SceError.IO_ENOENT; // the stat of its param.sfo
         }
 
-        return MountUnique("theme0", host, mountPoint);
+        int description = ThemeDescriptionError(host);
+        if (description != 0)
+        {
+            Log.Warn($"[theme] {folder} was not mounted: its sce_sys/param.sfo is missing or is not a theme's (0x{description:X8})");
+            return description;
+        }
+
+        string? licence = rif != null ? Emu.Vfs.Resolve(rif) : Io.FirmwareLayout.ThemeLicenseFiles(Emu.Options.FsRoot, id).FirstOrDefault();
+        if (licence == null || !File.Exists(licence))
+        {
+            Log.Warn($"[theme] {folder} was not mounted: no licence in {Io.FirmwareLayout.ThemeLicenses.Guest(id)} (0x{Package.TitleLicense.NoLicenseError:X8})");
+            return Package.TitleLicense.NoLicenseError;
+        }
+
+        string? view = null;
+        if (Package.Pfs.PfsApp0View.IsImage(host))
+        {
+            int error = Emu.OpenGameDataImage(folder, host, licence, out view);
+            if (error != 0)
+            {
+                return error;
+            }
+        }
+
+        int mounted = MountUnique("theme0", host, mountPoint);
+        if (mounted == 0 && view != null)
+        {
+            Emu.Vfs.AddPfsView(GuestMemory.ReadCString(mountPoint, 16).TrimEnd(':'), view);
+        }
+
+        return mounted;
+    }
+
+    /// <summary>SceAppMgr's bad argument and its answer to a param.sfo that is not the kind it mounts.</summary>
+    const int ERR_THEME_PARAM = unchecked((int)0x80800001), ERR_THEME_SFO = unchecked((int)0x80800034);
+
+    /// <summary>The category of a theme's param.sfo ("additional content").</summary>
+    const string ThemeCategory = "ac";
+
+    /// <summary>SceAppMgr's check of a theme's sce_sys/param.sfo: 0, or the error the mount gives.</summary>
+    static int ThemeDescriptionError(string host)
+    {
+        string file = Io.Vfs.ResolveCaseInsensitive(host, "sce_sys/param.sfo");
+        if (!File.Exists(file))
+        {
+            return Kernel.SceError.IO_ENOENT;
+        }
+
+        try
+        {
+            Package.Sfo sfo = Package.Sfo.Load(file);
+            return sfo.Category == ThemeCategory && sfo.TitleId.Length >= 9 ? 0 : ERR_THEME_SFO;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+        {
+            return ERR_THEME_SFO;
+        }
     }
 
     /// <summary>(const char *titleId, const SceAppMgrAcidDirParam *param 0x10, const char *path 0x124): binds a

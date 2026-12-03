@@ -381,4 +381,24 @@ public static class FirmwareLayout
         string dir = ApplicationLicenses.OnDevice(deviceRoot, titleId);
         return Directory.Exists(dir) ? Directory.GetFiles(dir, "*.rif").Order(StringComparer.Ordinal) : [];
     }
+
+    /// <summary>The name an official theme is installed under (ux0:theme/&lt;id&gt;, ux0:license/theme/&lt;id&gt;/): the
+    /// title ID and the label of its content ID "XXYYYY-TITLEID00_00-LABEL", as "TITLEID00-LABEL". SceAppMgr 3.74 mounts
+    /// no theme with another form of name.</summary>
+    public static string ThemeId(string contentId) => $"{contentId[7..16]}-{contentId[20..36]}";
+
+    /// <summary>Whether <paramref name="id"/> has the form SceAppMgr 3.74 accepts for a theme: four capital letters, five
+    /// digits, '-' and sixteen capital letters or digits.</summary>
+    public static bool IsThemeId(string id) => id.Length == 26 && id[9] == '-' && id.AsSpan(0, 4).IndexOfAnyExceptInRange('A', 'Z') < 0
+        && id.AsSpan(4, 5).IndexOfAnyExceptInRange('0', '9') < 0 && !id.AsSpan(10).ContainsAnyExcept(s_themeLabel);
+
+    private static readonly System.Buffers.SearchValues<char> s_themeLabel = System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+
+    /// <summary>The licences of an installed theme (ux0:license/theme/&lt;id&gt;/*.rif), looked up as an application's
+    /// (<see cref="ApplicationLicenseFiles"/>); empty when it has none.</summary>
+    public static IEnumerable<string> ThemeLicenseFiles(string fsRoot, string themeId)
+    {
+        string dir = ThemeLicenses.Host(fsRoot, themeId);
+        return Directory.Exists(dir) ? Directory.GetFiles(dir, "*.rif").Order(StringComparer.Ordinal) : [];
+    }
 }
