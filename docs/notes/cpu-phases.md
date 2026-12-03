@@ -73,6 +73,31 @@ block in the loop body, no interpreter callouts), nothing is compiled on the gue
 native code (dispatcher turns only at the pacing checks), a VFP vector-mode loop interprets nothing once warm. Short
 wait timeouts are covered by `PreciseTimeoutTests`.
 
+## What the hot blocks cost in the phone's backend
+
+The PC runs the x64 backend, so its times say nothing about the ARM64 code. This command compiles the hot blocks of an
+F8 capture with the ARM64 backend, on any host (Windows, Linux, macOS), and counts the instructions each one takes:
+
+```
+dotnet run -c Release --project tools/VitaSharp.PerfTools -- arm64-blocks <capture folder or zip> [--top 30]
+```
+
+One row per block, the most expensive first (executions × ARM64 instructions): the instructions per execution and per
+guest cycle, and their kind: `guestmem` (guest loads and stores), `state` (guest registers and flags kept in memory,
+spills), `bookkeeping` (the cycle budget, the dirty-page marks), `branch`, `vfp/neon`, `other`. `callouts` are calls to
+the interpreter or to HLE, whose own cost is not in the count. The capture is only read.
+
+- **Why instructions and not ns:** on an x64 host the tests' ARM64 sandbox is an emulator (Unicorn), so its times measure
+  the emulator. The instruction count is the same on every host; what it leaves out is the phone's caches and pipeline.
+  Times come only from an ARM64 host: the `native` phase (ns per guest cycle) of a capture recorded on the phone.
+- **What is counted:** the path from the block's entry to its linked exit, with every guard passing and conditional
+  guest instructions executed (a wait for another core's exclusive store is not). `Arm64BlockCostAgreesWithTheExecutedInstructions` compares it with the instructions the
+  sandbox executes. Each block is compiled alone; the phone can join up to four into one (superblocks), which saves some.
+- **Which blocks are hot:** `hot_blocks.tsv` of the capture (`Cpu/HotBlockSamples.cs`): while it records, each thread
+  counts 32 consecutive blocks after one pacing check in four. The code comes from `state_start.vss`. A capture made
+  before this file existed only says which blocks HLE calls returned to (`hle_calls.tsv`): the table has those, says so,
+  and does not show the hot loops.
+
 ## Reproducing the phone's timing on the PC (the phone profile)
 
 The phone runs ahead-of-time compiled .NET (no JIT at run time) on slower cores, with waits that never spin, the Mali
@@ -106,7 +131,7 @@ A value already in the environment wins over the profile's. The log has one `Pho
 process really got (cores, gen0, runtime, whether the data folder is case-sensitive), and an F8 capture's notes have
 the same as `phone-profile:` (`off` without it).
 
-What it does not reproduce: the ARM64 backend's code (the PC runs the x64 backend), the phone's slower cores beyond the
+What it does not reproduce: the ARM64 backend's code (the PC runs the x64 backend; its cost is in the section above), the phone's slower cores beyond the
 factor above (it stretches guest code only; the host work of HLE calls and the GPU threads run at the PC's speed; the
 phone's six slow cores, where the helper threads go, do not exist either) and the phone's thermal clocks. Linux's timer accuracy is imitated (the waits row), not its cost: the
 spin before a deadline takes host CPU the phone does not spend. A game's own folder linked into a test data folder

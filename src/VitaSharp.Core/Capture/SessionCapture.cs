@@ -1174,6 +1174,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         _recordingBegun.Set();
         WriteText(dir, "threads_start.txt", _options.Threads);
         WriteText(dir, "context.txt", () => SafeDescribe("start of the recording"));
+        Cpu.HotBlockSamples.Begin();
 
         if (_options.StartState && !TryStartState(r, 3000, out string? notSafe))
         {
@@ -1361,6 +1362,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         r.StopTime = DateTime.Now;
         long cpuMs = (long)Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds - r.ProcessCpuMs0;
         Log.Info($"[capture] stopping ({reason}) at guest frame {r.StopFlip}");
+        Cpu.HotBlockSamples.Enabled = false;
         _options.Status?.Invoke(Localization.Loc.Get("CaptureSaving"));
         // the GPU dump ends at the game's next present when one comes soon; it never waits on the guest for long (a
         // hung game presents nothing): after 2 s the worker completes the file from the commands it already received
@@ -1467,6 +1469,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         });
         Step(r, AudioInputRecorder.Folder + "/", () => r.AudioInputsSummary = r.AudioInputs?.Write(dir, r.PreRoll?.StartNs ?? r.StartNs));
         Step(r, Hle.Modules.Compat.DiagnosticsFileName, () => File.WriteAllLines(Path.Combine(dir, Hle.Modules.Compat.DiagnosticsFileName), _emu.Hle.Modules.OfType<Hle.Modules.Compat>().FirstOrDefault()?.DiagnosticLines() ?? ["(no SceCompat in this process)"]));
+        Step(r, Cpu.HotBlockSamples.FileName, () => File.WriteAllLines(Path.Combine(dir, Cpu.HotBlockSamples.FileName), Cpu.HotBlockSamples.Lines(_emu.Kernel.Threads.ToArray().Select(t => (t.Name, t.Core.HotBlocks)))));
         Step(r, "io_failures.txt", () => File.WriteAllLines(Path.Combine(dir, "io_failures.txt"), IoFailureLines(_emu.Hle.Modules.OfType<Hle.Modules.IoFileMgr>().FirstOrDefault())));
         Step(r, ShadersFile, () => r.ShadersSummary = WriteShaders(Path.Combine(dir, ShadersFile), _emu.TitleId, _options.CompileShader, _hurry.Token));
         Step(r, "hle_errors.txt", () => File.WriteAllLines(Path.Combine(dir, "hle_errors.txt"), DebugMode.HleSummary().DefaultIfEmpty("(no HLE error returns or unimplemented calls recorded)").Concat(callSummary)));
@@ -1702,6 +1705,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         sb.AppendLine("  io_failures.txt       every failed open/dopen/getstat/chstat/remove/mkdir/rmdir/rename since the boot (guest path, error, count), then the latest 64 of those calls with their results (successful ones too: the last IO before a guest gave up)");
         sb.AppendLine("  files/                what the game read from its own mounts (app0, savedata0, addcont0...): files.tsv, blobs.bin");
         sb.AppendLine($"  {HleCallTrace.FileName}         every HLE call of the recording: thread, function, r0-r3, result, return address");
+        sb.AppendLine($"  {Cpu.HotBlockSamples.FileName}        the guest code blocks each thread ran most (sampled; vitasharp-perf arm64-blocks)");
         sb.AppendLine("  context.txt           where the player is (screen, application in front, processes) and the audio ports with");
         sb.AppendLine("                        their owners, at the start and the stop; frames.png: a contact sheet of the recording");
         sb.AppendLine("  input_before.tsv      the last button and touch changes before the recording started");
