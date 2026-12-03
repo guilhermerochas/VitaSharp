@@ -2662,12 +2662,19 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   a listagem e a reprodução (imagem e som) de um MP4 H.264/AAC e de um com legenda. Por onde começar: copiar um
   MP4 de teste para `ux0:video`, indexar como o firmware faz (reconstrução do banco) e rodar o app no roteiro de
   navegação; o que falhar vira HLE genérico.
-- [ ] [P3][M] Música (NPXS10009; `docs/notes/hardware-coverage.md`). Hoje o app abre, mostra o menu e "There are no
-  songs"; arquivos copiados à mão em `ux0:music` não aparecem (o Vita só indexa na reconstrução do banco ou na
-  importação pelo Content Manager, `docs/notes/system-apps.md`), e não há prova de reprodução. Módulos: o app,
-  `SceShellMusicCore` (porta BGM, já tocando a música da tela inicial) e `libSceMusicExport`. Falta: importar uma
-  faixa (pelo Content Manager ou pela reconstrução do banco), listá-la e tocá-la, com o app em segundo plano e a
-  tela apagada. Por onde começar: uma faixa MP3/AAC de teste e a reconstrução do banco, medindo o áudio na porta BGM.
+- [ ] [P3][M] Música (NPXS10009; `docs/notes/hardware-coverage.md`, `docs/notes/system-apps.md`), o que falta: a tela
+  apagada com a música tocando e incluir uma faixa sem refazer o banco. Feito: uma faixa MP3 ou M4A/AAC copiada para
+  `ux0:music` entra no app pelo launcher (Sistema do Vita > Música > "Recriar lista"), que deixa o pedido de recuperação
+  do próprio shell (`Package/MusicLibrary.cs`); ela é listada, toca, avança e continua na LiveArea com o app em segundo
+  plano (porta BGM medida: 440 Hz e depois 880 Hz). O pedido só sai com a confirmação do usuário: a recuperação refaz o
+  banco de música e perde favoritas, contagens de reprodução e listas (medido com um banco sintético antes e depois); o
+  `app.db` (ícones, páginas e pastas da tela inicial) ficou igual. Para testar: copie um MP3 para `fs/ux0/music`, clique
+  em "Recriar lista", abra o sistema do Vita, espere sumir o aviso de banco corrompido (texto do firmware) e abra
+  Música > Músicas. Falta a importação de uma faixa sem refazer o banco: o `SceMusicPromote` do NPXS10036 (Content
+  Manager e `libSceMusicExport`), ainda não estudado. Falta: o botão POWER com o shell rodando não apaga a tela nem
+  suspende. O shell responde ao POWER com `sceAppMgrSetPowerSaveMode(1, 1)`, que o HLE só aceita (`AppMgrShell.cs`),
+  e `scePowerRequestDisplayOff`/`On` também não fazem nada. Por onde começar: o modo de economia do SceAppMgr 3.74
+  (0x81009A78) e a tela apagada do ScePower (0x8100644C: com a tela apagada, o aperto de POWER ou PS só a acende).
 - [ ] [P3][G] Loja PlayStation Store (NPXS10002 e `SceNpCommerce2`; `docs/notes/hardware-coverage.md`,
   `docs/notes/online-features.md`). Hoje o app abre e mostra "NW-2288-0" (sem rede), e a Commerce2 dos jogos falha
   como servidor fora do ar. A loja real saiu do ar para o Vita em partes; o que falta é o que o firmware faz com uma

@@ -3868,4 +3868,22 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="MDataFolderNotAPath" xml:space="preserve">
     <value>The picked folder is not on the device storage or an SD card (a cloud folder?): pick a folder in the phone's storage.</value>
   </data>
+  <data name="MusicLibraryTitle" xml:space="preserve">
+    <value>Music</value>
+  </data>
+  <data name="MusicLibrary" xml:space="preserve">
+    <value>Songs copied to {0}</value>
+  </data>
+  <data name="MusicLibraryDetail" xml:space="preserve">
+    <value>Files the Music app does not list: {0}</value>
+  </data>
+  <data name="MusicLibraryRequested" xml:space="preserve">
+    <value>The Vita system rebuilds the music list the next time it starts.</value>
+  </data>
+  <data name="MusicLibraryRebuild" xml:space="preserve">
+    <value>Rebuild list</value>
+  </data>
+  <data name="MusicLibraryConfirm" xml:space="preserve">
+    <value>The Vita system will rebuild the Music app's list from the files. Favorites, play counts and playlists in the Music app will be lost. The home screen and the song files are not changed. The Vita will say the database is corrupted: that is its normal notice for this.</value>
+  </data>
 </root>

@@ -3868,4 +3868,22 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="MDataFolderNotAPath" xml:space="preserve">
     <value>A pasta escolhida não está no armazenamento do aparelho nem num cartão SD (pasta de nuvem?): escolha uma pasta do armazenamento do celular.</value>
   </data>
+  <data name="MusicLibraryTitle" xml:space="preserve">
+    <value>Música</value>
+  </data>
+  <data name="MusicLibrary" xml:space="preserve">
+    <value>Músicas copiadas para {0}</value>
+  </data>
+  <data name="MusicLibraryDetail" xml:space="preserve">
+    <value>Arquivos que o app Música não lista: {0}</value>
+  </data>
+  <data name="MusicLibraryRequested" xml:space="preserve">
+    <value>O sistema do Vita recria a lista de músicas na próxima vez que abrir.</value>
+  </data>
+  <data name="MusicLibraryRebuild" xml:space="preserve">
+    <value>Recriar lista</value>
+  </data>
+  <data name="MusicLibraryConfirm" xml:space="preserve">
+    <value>O sistema do Vita vai recriar a lista do app Música a partir dos arquivos. Favoritas, contagens de reprodução e listas do app Música serão perdidas. A tela inicial e os arquivos de música não mudam. O Vita vai avisar que o banco de dados está corrompido: é o aviso normal dele para isso.</value>
+  </data>
 </root>

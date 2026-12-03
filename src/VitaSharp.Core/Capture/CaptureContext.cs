@@ -196,6 +196,7 @@ public static class CaptureContext
             string state = ReferenceEquals(p, fg) ? "in front" : p.Suspended ? "suspended (in the background)" : "running in the background";
             sb.AppendLine($"process: {Kind(p)} {Name(p)} pid 0x{p.Pid:X}: {state}");
         }
+        sb.AppendLine(Package.MusicLibrary.Describe(emu.Options.FsRoot));
         foreach (string l in AudioLines(emu))
         {
             sb.AppendLine(l);
