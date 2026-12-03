@@ -915,12 +915,20 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   1,7-6,8 s (leitura ~3,1 GB/s, AES-CTR ~4 GB/s, PFS ~8,5 GB/s; a gravação, 240-1160 MB/s, é o limite). Arquivos
   instalados idênticos (SHA-256 dos 207 arquivos). VPK no mesmo pipeline; progresso com MB/s e tempo restante no
   launcher e no Android, no máximo a cada 100 ms
-- [ ] [P3][M] Engasgos da 1ª vez, o que sobrou do plano: (a) se a medida fria do Killzone (roteiro do item em
-  "Corrigido, falta o usuário testar") ainda mostrar "not reached by a worker" alto, medir Register → Create
-  (`[dbg] program register`, `dist.py`) e só então decidir traduzir no `sceGxmShaderPatcherRegisterProgram`;
-  (b) GPL (`VITASHARP_PIPELINE_LIBRARY=1`) junto da compilação ao carregar em AMD/Intel/Mesa, onde a biblioteca pode
-  custar menos que o pipeline (na NVIDIA: sem ganho, pipe1); (c) variante de formato de textura (base 05 §6 F4) só se
-  a contagem "another key predicted" passar a dominar.
+- [ ] [P3][M] Engasgos da 1ª vez, o que sobrou do plano. Medido em 03/12/2026 (9d0e4930, GTX 1650, Killzone: Mercenary
+  até andar na 1ª fase, caches do emulador e do driver vazios, 2 execuções). **A máquina não estava livre** (67-74% da
+  CPU na carga da fase da 2ª, 15-18% deste processo): os tempos são indicativos, não a medida final.
+  Quadros travados >= 50 ms por shader/pipeline: 57 e 57, pior 4,6 e 4,1 s (o 1º quadro da fase); quase todos na
+  abertura da fase; ao começar a andar, 6 e 5 intervalos > 50 ms (pior 655 e 763 ms), nenhum depois. Da espera da
+  thread da GPU (14,9 e 14,4 s), 80-91% é pipeline e 9-20% é shader.
+  (a) Traduzir no `sceGxmShaderPatcherRegisterProgram`: "not reached by a worker" 40 e 38 (antes 151 de 180). Há tempo
+  (Register → Create p50 74-96 s), mas o ganho direto estimado é só a parte de shader e o jogo registra 3308 programas
+  para criar ~650, sem os hints de tradução: a indicação é não fazer. Falta confirmar os números com a máquina livre;
+  (b) GPL (`VITASHARP_PIPELINE_LIBRARY=1`) junto da compilação ao carregar em AMD/Intel/Mesa: **não medido**, falta
+  uma placa dessas (mesma execução fria com a variável em 0 e 1, comparando a linha `[shadercache] session`); na NVIDIA,
+  sem ganho (pipe1);
+  (c) variante de formato de textura (base 05 §6 F4): "another key predicted" 25 de 65 e 16 de 54 pipelines montados na
+  thread da GPU, 7 e 8 só pelo módulo de fragmento. Não domina: não fazer por ora.
 - [x] (16/11/2026, usuário: removido da lista; é regra de medição) [P3][P] Medidas de desempenho com a CPU saturada por outros trabalhos não valem: no Killzone (emulador quente, driver
   frio) o watchdog acusou a thread da GPU 11-31 s sem progresso, sem nada atribuído a shader/pipeline (pior 116 ms),
   e o áudio teve um buraco de 5,0 s. Repetido com a máquina livre (carga média 22%): nenhuma parada, buraco de 1,2 s.
