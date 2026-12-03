@@ -681,7 +681,7 @@ public sealed partial class Emulator : IDisposable
 
         foreach (Emulator other in Vita.Processes)
         {
-            if (ReferenceEquals(other, this) || other.IsShell || other.IsKernelProcess || other.Parent == null || !other.Running || other._withoutAppMgrEntry)
+            if (ReferenceEquals(other, this) || !other.IsRunningApplication)
             {
                 continue;
             }
@@ -691,11 +691,22 @@ public sealed partial class Emulator : IDisposable
                 continue;
             }
 
+            Vita.AppRequests.Replaced(name, Describe());
             other._nameCleared = true;
             other._destroyReason = ReplacedDestroyReason;
             other.Terminate($"destroyed: {Describe()} is the application {name} now");
         }
     }
+
+    /// <summary>Destroys the application with the reason SceAppMgr gives the shell (events 3 and 4, +8).</summary>
+    internal void Destroy(int reason, string why)
+    {
+        _destroyReason = reason;
+        Terminate(why);
+    }
+
+    /// <summary>The process runs an application SceAppMgr has an entry of, and is not being destroyed.</summary>
+    internal bool IsRunningApplication => !IsShell && !IsKernelProcess && Parent != null && Running && !_withoutAppMgrEntry;
 
     /// <summary>The destroy reason the FW 3.74 kernel appmgr gives an application another process of its name replaces
     /// (0x81002504 → 0x810014F4 with 4).</summary>
@@ -1053,6 +1064,7 @@ public sealed partial class Emulator : IDisposable
         }
 
         Log.Info("Process " + Vita.ProcessEnds.Record(Describe(), why, _exiting ? _exitStatus : null, ProcessEndLedger.DescribeRequester(GuestThread.Current)));
+        Vita.AppRequests.Ended(LaunchedTitleId ?? TitleId, $"{Describe()} {why}");
         // an application destroyed (not exiting by itself): SceAppMgr tells the shell at once, event 3
         if (!_exiting && Vita.Shell is { } shellProcess && shellProcess != this && !_background && _announced)
         {
@@ -1116,7 +1128,9 @@ public sealed partial class Emulator : IDisposable
         // start it again on every end
         if (Vita.Shell is { } shell && shell != this && !_background && _announced)
         {
-            Vita.PostAppEnded(Pid, AppId, _endedInFront ? 2 : 4, AppName);
+            // a destroyed application: +8 is the destroy reason, the one event 3 gave (0x81013FE4)
+            int state = _exiting ? (_endedInFront ? 2 : 4) : _destroyReason;
+            Vita.PostAppEnded(Pid, AppId, state, AppName);
         }
 
         Vita.Unregister(this);
@@ -1125,6 +1139,7 @@ public sealed partial class Emulator : IDisposable
         Gpu.ReleaseScene(Pid, Space, Memory.SharedBlocksOwnedBy(Pid));
         // the kernel modules stay: they are the kernel process's, which outlives every process
         int objects = Vita.Objects.RemoveOwnedBy(Pid);
+        Vita.NotifyProcessTermination(Pid);
 
         // the GPU finishes the process's commands before its memory goes (bounded: a stuck GPU must not keep the space)
         if (!Task.Run(Gpu.WaitIdle).Wait(5000))

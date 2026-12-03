@@ -451,6 +451,11 @@ or in the kernel process; `the host (no guest thread)` when the host ended it). 
 opens is read here: which module ended it and with what code (the Adrenaline bubble: `PSPEMUCFW ... ended by shell
 ... (sceAppMgrDestroyAppByName)`, asked from `AdrenalineVsh+0x..` inside the shell).
 
+The same section ends with "Application requests" (context.txt `app-request:`, `Kernel/AppLaunchLedger.cs`): per
+application asked for by name or URI, how many times and by whom last, how many processes started, how many requests went
+to the process already running, how many processes a newer one replaced (and which), and how the last one ended. A service
+the shell asks for again and again shows here. The log line of each request has its number.
+
 ## Waiting for input / loading / busy (`[input-wait]`)
 
 `Input/InputWaitMonitor.cs` (detector: `Input/InputWaitDetector.cs`) tells from the run itself whether the game in

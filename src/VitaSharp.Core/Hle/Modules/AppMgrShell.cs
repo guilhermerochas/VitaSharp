@@ -425,13 +425,23 @@ public sealed partial class AppMgrShell : HleModule
         }
         // a request by URI names no application: the shell passes its path
         if (dir.Length == 0) return ERR_NOT_FOUND;
-        // the same service asked for again while it runs (the camera retries "avmedia_service:" every second until its
-        // server answers): the running one serves it
-        if ((flags & ServiceLaunchFlag) != 0 && Emu.Vita.Processes.FirstOrDefault(p => string.Equals(p.TitleId, Path.GetFileName(Path.TrimEndingDirectorySeparator(dir)), StringComparison.OrdinalIgnoreCase)) is { } running)
+        // a request by URI names no title: the application is the one whose executable the shell chose
+        string name = pl.TitleId.Length > 0 ? pl.TitleId : Path.GetFileName(Path.TrimEndingDirectorySeparator(dir));
+        if (pl.TitleId.Length == 0)
         {
-            Log.Info($"sceAppMgrLaunchAppByName2ndStage(0x{appId:X}, flags 0x{flags:X}): {running.Describe()} already runs");
-            return 0;
+            Emu.Vita.AppRequests.Asked(name, "a URI request");
         }
+
+        if (Emu.Vita.RunningApplication(name) is { } running)
+        {
+            if ((pl.Flags & RestartLaunchFlag) == 0)
+            {
+                return GiveLaunchToRunning(running, name, pl, launchParam);
+            }
+
+            running.Destroy(RestartDestroyReason, $"ended to start again ({name} asked for with flags 0x{pl.Flags:X})");
+        }
+
         Emulator app;
         try
         {
@@ -445,6 +455,7 @@ public sealed partial class AppMgrShell : HleModule
             return e.Error;
         }
 
+        Emu.Vita.AppRequests.Started(name);
         app.LaunchFlags = flags; // before its code runs (the process loads on a task)
         if (pl.Param != null) app.Hle.Modules.OfType<AppMgr>().First().LaunchParam = pl.Param;
         // SceAppMgr 3.74 (0x81002794's tail): once the process is created, the entry's callback gets its ID
@@ -456,6 +467,44 @@ public sealed partial class AppMgrShell : HleModule
         Log.Info($"sceAppMgrLaunchAppByName2ndStage(0x{appId:X}, flags 0x{flags:X}): {pl.TitleId} as {app.Describe()}");
         if (launchParam != 0 && GuestMemory.R32(launchParam) >= 0x2C && GuestMemory.R32(launchParam + 0x28) is var status and not 0)
             WriteStatus(app, status);
+        return 0;
+    }
+
+    /// <summary>A launch flag: an application of the name that runs is destroyed first (reason 1) and the title starts
+    /// again (FW 3.74 kernel appmgr 0x8100BF4C).</summary>
+    private const int RestartLaunchFlag = 0x400000, RestartDestroyReason = 1;
+
+    /// <summary>
+    /// The title asked for already runs: FW 3.74 kernel appmgr makes no second process (0x8100E9BC → 0x81011C24). The
+    /// launch parameter goes to the running application with the "param" event, the request's entry is dropped, its
+    /// callback gets the running process's ID and the caller the running application's status, with +0x2C set. VitaSharp
+    /// started a second process that destroyed the first: the shell asks for its daily checker again when an application
+    /// without a name ends, so each replacement asked for the next one.
+    /// </summary>
+    private int GiveLaunchToRunning(Emulator running, string name, Kernel.PendingLaunch request, uint launchParam)
+    {
+        Emu.Vita.AppRequests.Reused(name);
+        Log.Info($"sceAppMgrLaunchAppByName2ndStage(0x{request.App.Uid:X}): {name} already runs as {running.Describe()}, which gets the parameter \"{request.Param}\"");
+        if (!string.IsNullOrEmpty(request.Param))
+        {
+            AppMgr target = running.Hle.Modules.OfType<AppMgr>().First();
+            target.LaunchParam = request.Param;
+            target.PostEvent(AppMgr.EventParamNotify);
+        }
+
+        if (request.Callback > 0)
+        {
+            Emu.Kernel.Objects.Get<Kernel.Callback>(request.Callback)?.Notify(running.Pid);
+        }
+
+        if (launchParam != 0 && GuestMemory.R32(launchParam) >= 0x2C && GuestMemory.R32(launchParam + 0x28) is var status and not 0)
+        {
+            WriteStatus(running, status);
+            GuestMemory.W32(status + 0x2C, 1);
+        }
+
+        // the launch finished, as for a new process: the shell activates the application its page waits for
+        Emu.Vita.PostShellEvent(Kernel.ShellEvents.AppLaunched, running.AppId);
         return 0;
     }
 

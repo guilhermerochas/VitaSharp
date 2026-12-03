@@ -1,3 +1,4 @@
+using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
 
@@ -58,10 +59,59 @@ public sealed partial class SystemServicesVsh : HleModule
     /// time stamp).</summary>
     [Hle] uint ksceKernelGetSystemTimeLow() => (uint)K.ProcessTimeUs;
 
-    /// <summary>(SceUID callback): called when another process ends (libshellsvc's IPC server cleans up its clients).
-    /// The IPC objects of an ended process are released by VitaSharp itself.</summary>
-    [Hle] int sceKernelRegisterProcessTerminationCallback(int callback) => 0;
-    [Hle] int sceKernelUnregisterProcessTerminationCallback(int callback) => 0;
+    private const int ErrorUnknownProcess = unchecked((int)0x80029001), ErrorNotRegistered = unchecked((int)0x80029005);
+
+    /// <summary>(SceUID pid, SceUID callback): the callback is notified with the process's ID when it is destroyed (FW 3.74
+    /// processmgr 0x81000D44, 0x81000F3C). An IPC server registers one per client session and closes the session from
+    /// it: without it the sessions of clients that were destroyed stayed, until the server refused new ones.</summary>
+    [Hle]
+    int sceKernelRegisterProcessTerminationCallback(int pid, int callback)
+    {
+        int error = FindTerminationCallback(pid, callback, out Callback? target);
+        if (error < 0)
+        {
+            return error;
+        }
+
+        target!.WatchTermination(pid);
+        // the process went between the look-up and the registration: its end has already told its callbacks
+        if (pid != KernelSpace.KernelPid && Emu.Vita.ByPid(pid) == null && target.UnwatchTermination(pid))
+        {
+            return ErrorUnknownProcess;
+        }
+
+        return 0;
+    }
+
+    /// <summary>(SceUID pid, SceUID callback): takes one registration out; none: 0x80029005.</summary>
+    [Hle]
+    int sceKernelUnregisterProcessTerminationCallback(int pid, int callback)
+    {
+        int error = FindTerminationCallback(pid, callback, out Callback? target);
+        if (error < 0)
+        {
+            return error;
+        }
+
+        return target!.UnwatchTermination(pid) ? 0 : ErrorNotRegistered;
+    }
+
+    private int FindTerminationCallback(int pid, int callback, out Callback? target)
+    {
+        target = null;
+        if (pid == 0 || callback == 0)
+        {
+            return SceError.INVALID_ARGUMENT;
+        }
+
+        if (pid != KernelSpace.KernelPid && Emu.Vita.ByPid(pid) == null)
+        {
+            return ErrorUnknownProcess;
+        }
+
+        target = K.Objects.Get<Callback>(callback);
+        return target == null ? SceError.UNKNOWN_CALLBACK_ID : 0;
+    }
 
     // ------------------------------------------------------------------ devices nothing is attached to
 

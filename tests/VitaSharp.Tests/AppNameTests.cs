@@ -123,6 +123,7 @@ public sealed class AppNameTests : IDisposable
     public void ANewProcessOfANameDestroysTheOlderOneBeforeItIsAnnounced()
     {
         Emulator first = LaunchByPath("VSTS00002", BubbleTitle);
+        _shell.Vita.SetForeground(first);
         DrainEvents();
 
         Emulator second = LaunchByPath("VSTS00003", BubbleTitle);
@@ -143,6 +144,8 @@ public sealed class AppNameTests : IDisposable
         WaitReleased(first);
         (int Type, int[] Words, string Name) ended = Events().Single(e => e.Type == ShellEvents.AppEnded && e.Words[0] == first.Pid);
         Assert.Equal("", ended.Name);
+        Assert.Equal(Emulator.ReplacedDestroyReason, ended.Words[1]); // the same destroy reason as event 3 (0x81013FE4)
+        Assert.Equal(first.AppId, ended.Words[4]);
         Assert.True(second.Running);
     }
 
@@ -231,6 +234,106 @@ public sealed class AppNameTests : IDisposable
         _apps.Add(app);
         Assert.Equal(appId, app.AppId);
         Assert.True(app.Running);
+    }
+
+    /// <summary>One request of the shell for an application by name, answered by its handler with the second stage.</summary>
+    private int AskAndStart(string name, string param, uint launchParam = 0)
+    {
+        DrainEvents();
+        Assert.Equal(0, Call(_harness.Module<AppMgrShell>(), "sceAppMgrLaunchAppByName", 0x20000, _harness.Str(name), _harness.Str(param)));
+        int appId = Events().Single(e => e.Type == ShellEvents.LaunchRequest).Words[0];
+        return Call(_harness.Module<AppMgrShell>(), "sceAppMgrLaunchAppByName2ndStage", appId, 0u, 0x400000, 0, launchParam);
+    }
+
+    /// <summary>The kernel starts no second process of a name that runs (FW 3.74 appmgr 0x81011C24): the running one gets
+    /// the parameter and the "param" event, and the caller its status with +0x2C set. Nothing ends, so the shell gets no
+    /// end event: one without a name made the 3.74 shell ask for its daily checker again, without end.</summary>
+    [Fact]
+    public void ASecondRequestForARunningNameGoesToTheRunningProcess()
+    {
+        SyntheticTitle.Install(_harness.Root, "VSTS00004");
+        Assert.Equal(0, AskAndStart("VSTS00004", "first"));
+        Emulator app = _shell.Vita.ByAppName("VSTS00004")!;
+        _apps.Add(app);
+        int processes = _shell.Vita.Processes.Count;
+        AppMgr appMgr = app.Hle.Modules.OfType<AppMgr>().Single();
+        uint status = _harness.Alloc(0x80);
+        uint launchParam = _harness.Alloc(0x80);
+        GuestMemory.W32(launchParam, 0x80);
+        GuestMemory.W32(launchParam + 0x28, status);
+
+        Assert.Equal(0, AskAndStart("VSTS00004", "second", launchParam));
+
+        Assert.Equal(processes, _shell.Vita.Processes.Count);
+        Assert.True(app.Running);
+        Assert.Same(app, _shell.Vita.ByAppName("VSTS00004"));
+        Assert.Equal("second", appMgr.LaunchParam);
+        Assert.Equal((uint)app.AppId, GuestMemory.R32(status + 0x30));
+        Assert.Equal(1u, GuestMemory.R32(status + 0x2C));
+        Assert.DoesNotContain(Events(), e => e.Type is ShellEvents.AppTerminating or ShellEvents.AppEnded or ShellEvents.AppCreated);
+
+        string line = _shell.Vita.AppRequests.Lines().Single(l => l.Contains("VSTS00004", StringComparison.Ordinal));
+        Assert.Contains("asked 2 times", line);
+        Assert.Contains("1 started, 1 given to the running process, 0 replaced", line);
+        Assert.Contains("last end: none", line);
+    }
+
+    /// <summary>A title whose process is gone starts again, and the capture says how the last one ended.</summary>
+    [Fact]
+    public void ARequestAfterTheProcessEndedStartsANewOne()
+    {
+        SyntheticTitle.Install(_harness.Root, "VSTS00004");
+        Assert.Equal(0, AskAndStart("VSTS00004", "first"));
+        Emulator first = _shell.Vita.ByAppName("VSTS00004")!;
+        first.Terminate("ended by the test");
+        WaitReleased(first);
+
+        Assert.Equal(0, AskAndStart("VSTS00004", "second"));
+
+        Emulator second = _shell.Vita.ByAppName("VSTS00004")!;
+        _apps.Add(second);
+        Assert.NotSame(first, second);
+        string line = _shell.Vita.AppRequests.Lines().Single(l => l.Contains("VSTS00004", StringComparison.Ordinal));
+        Assert.Contains("2 started, 0 given to the running process", line);
+        Assert.Contains("ended by the test", line);
+        Assert.Equal("  " + line[AppLaunchLedger.Prefix.Length..], VitaSharp.Core.Capture.CaptureAnalyzer.ProcessEndsSection([line])[1]);
+    }
+
+    /// <summary>An IPC server closes a client's session from the callback it registers for the client's end (FW 3.74
+    /// processmgr 0x81000D44 / 0x81000F3C). The registration did nothing, so the sessions of destroyed clients stayed
+    /// until the server refused new ones (0x80020581).</summary>
+    [Fact]
+    public void ADestroyedClientNotifiesTheCallbackItsServerRegistered()
+    {
+        Emulator client = LaunchByPath("VSTS00002", "VSTS00002");
+        Emulator other = LaunchByPath("VSTS00003", "VSTS00003");
+        SystemServicesVsh services = _harness.Module<SystemServicesVsh>();
+        _harness.OnGuest(thread =>
+        {
+            Callback ended = NewCallback(thread);
+            Callback unregistered = NewCallback(thread);
+            Callback untouched = NewCallback(thread);
+            Assert.Equal(0, Call(services, "sceKernelRegisterProcessTerminationCallback", client.Pid, ended.Uid));
+            Assert.Equal(0, Call(services, "sceKernelRegisterProcessTerminationCallback", client.Pid, unregistered.Uid));
+            Assert.Equal(0, Call(services, "sceKernelUnregisterProcessTerminationCallback", client.Pid, unregistered.Uid));
+            Assert.Equal(unchecked((int)0x80029005), Call(services, "sceKernelUnregisterProcessTerminationCallback", client.Pid, unregistered.Uid));
+            Assert.Equal(0, Call(services, "sceKernelRegisterProcessTerminationCallback", other.Pid, untouched.Uid));
+
+            client.Terminate("ended by the test");
+            Until(() => Volatile.Read(ref ended.NotifyCount) == 1, "the termination callback's notification");
+
+            Assert.Equal(client.Pid, ended.NotifyArg);
+            Assert.Equal(0, unregistered.NotifyCount);
+            Assert.Equal(0, untouched.NotifyCount);
+            Assert.Equal(unchecked((int)0x80029001), Call(services, "sceKernelRegisterProcessTerminationCallback", client.Pid, ended.Uid));
+        });
+    }
+
+    private Callback NewCallback(GuestThread owner)
+    {
+        Callback callback = new() { Name = "end", Owner = owner };
+        _shell.Kernel.Objects.Register(callback);
+        return callback;
     }
 
     /// <summary>Code in the shell asking for a title a process already runs is a request to the shell (event 6), as the

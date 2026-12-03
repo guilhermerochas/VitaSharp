@@ -96,7 +96,10 @@ before is taken back and the copy restored. While the first-time setup is in fro
 (0x80105305) and the import stops. The import waits for the shell's boot services to end first: in a run where it asked
 for its service while the daily checker (NPXS10079) still ran, the shell started that one 16 times, each launch
 destroying the one before, its `SceShellSvc` server then refused new clients (0x80020581) and the Music app crashed at
-its start. With the wait (one run) the song is listed and plays. Why the shell repeats it is open (roadmap). F8: the
+its start. With the wait (one run) the song is listed and plays. Two causes were found: a
+request for a running name started a second process that destroyed the first (the kernel gives the request to the running
+one), and an IPC server was never told that a client was destroyed, so its sessions stayed. Both follow the firmware now.
+One run with overlapping requests and no wait: they went to the running checker, and Music listed and played the song. F8: the
 `music import:` lines.
 
 ## Processes
