@@ -434,6 +434,17 @@ many times the thread gave its core away. Every GAPTRACE line ends with `since-l
 the thread's previous GAPTRACE line: summed over a window it covers every stretch, the short ones too (Dead Space's
 first mixer round on the phone: ~11.5 ms of guest time, most of it in stretches no GAPTRACE line showed).
 
+## Process ends (always on)
+
+Every process end is one log line and one context.txt line (`process-end:`; report.txt section "Process ends",
+`Kernel/ProcessEndLedger.cs`, the last 32 ends): the process, how it ended (`exited (0x..)` with its status, or the
+call that ended it: `ended itself (sceAppMgrDestroyAppByName)`, `ended by <process> (sceAppMgrDestroyAppByName)`, the
+shell's destroy, `ksceAppMgrKillProcess`; a kill says `killed (no status)`) and who asked: `asked by thread '<name>'
+0x<uid> of <process>, called from <module>+0x<offset>` (the return address of the call, found in the thread's process
+or in the kernel process; `the host (no guest thread)` when the host ended it). A title that closes as soon as it
+opens is read here: which module ended it and with what code (the Adrenaline bubble: `PSPEMUCFW ... ended by shell
+... (sceAppMgrDestroyAppByName)`, asked from `AdrenalineVsh+0x..` inside the shell).
+
 ## Waiting for input / loading / busy (`[input-wait]`)
 
 `Input/InputWaitMonitor.cs` (detector: `Input/InputWaitDetector.cs`) tells from the run itself whether the game in

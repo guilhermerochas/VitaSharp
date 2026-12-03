@@ -382,6 +382,16 @@ public static class CaptureAnalyzer
             }
         }
 
+        List<string> endLines = ProcessEndsSection(ctxStop);
+        if (endLines.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in endLines)
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         List<string> hangLines = HangCauseSection(dir, ctxStop);
         if (hangLines.Count > 0)
         {
@@ -1463,6 +1473,31 @@ public static class CaptureAnalyzer
         if (lines.Count > 0)
         {
             lines.Insert(0, "Previous session (native crash record, read at this start):");
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// "Process ends": every process that ended before the stop of the recording (context.txt "process-end:",
+    /// Kernel/ProcessEndLedger.cs): how it ended (its own exit with its status, or ended by which call), and who asked:
+    /// the guest thread, its process and the module+offset of the calling code. A title that closes as soon as it opens
+    /// is read here.
+    /// </summary>
+    internal static List<string> ProcessEndsSection(List<string> ctxStop)
+    {
+        var lines = new List<string>();
+        foreach (string l in ctxStop)
+        {
+            if (l.StartsWith(Kernel.ProcessEndLedger.Prefix, StringComparison.Ordinal))
+            {
+                lines.Add("  " + l[Kernel.ProcessEndLedger.Prefix.Length..]);
+            }
+        }
+
+        if (lines.Count > 0)
+        {
+            lines.Insert(0, "Process ends (who ended each process, from which module, with which code):");
         }
 
         return lines;

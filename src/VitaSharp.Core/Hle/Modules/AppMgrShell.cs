@@ -245,7 +245,7 @@ public sealed partial class AppMgrShell : HleModule
             p = Emu.Vita.ByAppName(tid);
         }
         if (p == null) return ERR_NAME;
-        p.Terminate(p == Emu ? "ended itself (sceAppMgrDestroyAppByName)" : $"ended by {Emu.Describe()}");
+        p.Terminate(p == Emu ? "ended itself (sceAppMgrDestroyAppByName)" : $"ended by {Emu.Describe()} (sceAppMgrDestroyAppByName)");
         return 0;
     }
 

@@ -480,7 +480,8 @@ public sealed partial class Emulator : IDisposable
         }
 
         LastProcessExitStatus = status;
-        Log.Info($"Process {why}: it was the last process, the session ends");
+        string ended = Vita.ProcessEnds.Record(Describe(), why, processEvent == ProcessEvents.Exit ? status : null, ProcessEndLedger.DescribeRequester(GuestThread.Current));
+        Log.Info($"Process {ended}: it was the last process, the session ends");
         TellProcessEnd(processEvent);
         Stop();
         ProcessExited?.Invoke(status);
@@ -1047,7 +1048,7 @@ public sealed partial class Emulator : IDisposable
             return;
         }
 
-        Log.Info($"Process {Describe()} {why}");
+        Log.Info("Process " + Vita.ProcessEnds.Record(Describe(), why, _exiting ? _exitStatus : null, ProcessEndLedger.DescribeRequester(GuestThread.Current)));
         // an application destroyed (not exiting by itself): SceAppMgr tells the shell at once, event 3
         if (!_exiting && Vita.Shell is { } shellProcess && shellProcess != this && !_background && _announced)
         {

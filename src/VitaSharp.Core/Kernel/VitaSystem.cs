@@ -369,6 +369,9 @@ public sealed partial class VitaSystem
     /// <summary>The CPU exceptions delivered to guest exception handlers and their outcomes (F8 capture, log).</summary>
     public CpuExceptionLedger CpuExceptions { get; } = new();
 
+    /// <summary>Why each process ended and who asked for it (F8 capture "process-end:", log).</summary>
+    public ProcessEndLedger ProcessEnds { get; } = new();
+
     internal bool DataAbortHandlerRegistered { get; set; } = Environment.GetEnvironmentVariable(EnvVars.DataAbortGuards) == "1";
 
     /// <summary><see cref="EnvVars.DataAbortGuards"/>=0 (measurement): the guards are never switched on.</summary>

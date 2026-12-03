@@ -230,6 +230,12 @@ public static class CaptureContext
         // guards or host faults for data aborts: the guards cost generated code time on every thread
         sb.AppendLine(Cpu.Native.HostFaultAborts.ModeLine(emu.Vita.DataAbortHandlerRegistered));
 
+        // why each process ended and who asked (Kernel/ProcessEndLedger.cs): report.txt's "Process ends"
+        foreach (string l in emu.Vita.ProcessEnds.Lines())
+        {
+            sb.AppendLine(l);
+        }
+
         // CPU exceptions delivered to guest exception handlers (SceExcpmgr chain): kind, pc, handler, outcome
         foreach (string l in emu.Vita.CpuExceptions.Lines())
         {

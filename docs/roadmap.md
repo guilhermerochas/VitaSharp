@@ -6522,6 +6522,26 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   DecBindData do processador seguro, o que exige chave do F00D que o firmware não traz (fora do escopo: atalho de DRM).
   Depois da chave: o runtime Unity (mono_prx/bridge_prx) nunca rodou no VitaSharp; o próximo passo é ver onde ele para.
 - [ ] [P1][G] Adrenaline (PSPEMUCFW) fecha logo ao abrir (relato do usuário, 21/11/2026; log `20261121_233018_PSPEMUCFW.log`):
+- [ ] [P1][G] PSM em Unity não abre (relato do usuário, 22/11/2026; log de 19:33, NPOA00239): o título traz o próprio
+  runtime (`ux0:psm/<título>/runtime/eboot.bin`, PCSI00010 "Unity Runtime for PlayStation Mobile", mais mono_prx e
+  bridge_prx), que está cifrado com a chave do conteúdo, e o carregador o lê como SELF comum: `InvalidDataException: Not
+  a SELF/ELF file` em `SelfDecryptor.ToElf` (Emulator.LoadTitle). Estudar como o Vita abre esse runtime (quem decifra,
+  com que chave: a da licença pelo PsmDrm, o mesmo caminho do NoPsmDrm) e fazer igual, sem atalho de DRM.
+  Em andamento (feat/psmu1): o runtime é uma imagem PFS do app0 (`runtime/sce_pfs`); o carregador agora monta o app0
+  PFS pelo caminho do firmware (licença em ux0:license/app/<título> → checagens do SceNpDrm → chave pelo processador
+  seguro → PFS conferido pelos ICVs do unicv.db, `PfsApp0View`/`LicenseTitleKey`). A licença do runtime é "free"
+  (kind 0xD), cuja chave só sai do SceSblAuthMgr DecBindData: sem processador seguro o lançamento para com 0x80020004
+  e mensagem clara. Falta: o título abrir de fato, o que depende de decidir como a chave chega sem processador seguro.
+  Feito (fix/psm1b, 27/11/2026): a chave do lançamento passa pelo SceNpDrm como no appmgr 3.74 (ksceNpDrmGetRifInfo
+  com checagem de assinatura e depois ksceNpDrmGetRifVitaKey, pelas entradas quando um plugin de kernel as hookou), então
+  um plugin de licenças carregado no boot dá a chave como num Vita; o log diz o tipo da licença (ex.: "free licence").
+  Testes: `KernelPluginBootOrderTests` (TheLaunchTakesTheTitleKeyThroughHookedNpDrmEntries e vizinhos). O NoPsmDrm só
+  trata licenças PSM (scePsmDrmGetRifKey), não a do runtime Unity; num Vita a licença free (genuína, a 6488b73b...rif)
+  é decifrada pelo processador seguro, e o guia do NoPsmDrm pede também o NoNpDrm para títulos Unity. Para testar: pôr
+  `nonpdrm.skprx` (e o `nopsmdrm.skprx`) no `*KERNEL` do `kernel_plugins/config.txt`, ligar "Ativar Plugins do Kernel"
+  e usar em ux0:license/app/NPOA00239 a licença falsa que o NoNpDrm gera num Vita real (ux0:nonpdrm/license/app/
+  NPOA00239/6488b73b...rif, chave em claro); com a licença genuína o lançamento continua em 0x80020004 (sem F00D).
+- [ ] [P1][G] Adrenaline (PSPEMUCFW) fecha logo ao abrir (hoje: abre e para no diálogo de erro do núcleo Compat; relato do usuário, 21/11/2026; log `20261121_233018_PSPEMUCFW.log`):
   feito (adr1 565d5f71): a biblioteca `taihenUnsafe` do framework de plugins (taiLoadStartKernelModuleForUser e as
   outras chamadas de carga/descarga de módulo e de cópia user/kernel), e o ksceSblACMgrIsShell do ForDriver pelo bit 1
   de capability. Rodando sem janela (opção de plugins ligada, sem plugins na configuração, sem o shell), o eboot agora
@@ -6593,6 +6613,29 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   data abort o acesso solto do guest passa, com eles é data abort (no Windows as partes livres são vistas de uma
   seção SEC_RESERVE do tamanho da janela, nunca um placeholder vazio que derrubava o processo com AccessViolation;
   teste `AStrayAccessToTheAliasWindowOrAnUnmappedBlockIsOrdinaryUnmappedMemory`).
+  Conferido (adr5, 02/12/2026, release/20261129 8ae6b8c6, sem janela, `boot-shell --kernel-plugins=on
+  --launch-app=PSPEMUCFW --launch-repeat=1`, Adrenaline 8.0.2): o app não fecha mais. O `AdrenalineVsh` (no processo do
+  shell) encerra o PSPEMUCFW por sceAppMgrDestroyAppByName e lança `vs0:app/NPXS10028/eboot.bin`; o
+  `adrenaline_user` instala os hooks 28-44 no ScePspemu; o ScePspemuMain chega ao sceCompatInitEx(1), que para com
+  "psp kernel: source=reimplementation (setting=auto) reason=no user pcbc.bin ... or key tag.4C94A1F0" e "SceSblFwLoader
+  did not load os0:kd/pcbc.skprx (0x80020004): the PSP core is not taken"; o ScePspemu abre o diálogo de erro do
+  Compat (libcdlg_compat) e fica nele a 30 fps até o fim (60 s). Primeira linha de erro: a do InitEx. O bloqueio é o
+  item "Kernel reimplementado do núcleo de compatibilidade (C#)" (P0, backlog) ou o `pcbc.bin`/chave do usuário (opção
+  "Kernel do PSP"). Notado no caminho: o InitEx ainda escreve "open boot ... not written yet (slices e-f)" (texto do
+  plano antigo) e "stage=pcff module=/kd/amctrl.prx result=bad-header (~PSP header file size 0xEE0 differs from the
+  table's 0xF00)": parece que a tabela do pcff guarda o tamanho arredondado (0xEE0 → 0xF00) [hipótese]; conferir no
+  kernel reimplementado antes de recusar o módulo.
+  Feito (fix/adr5): o F8 diz por que cada processo terminou e quem pediu. `Kernel/ProcessEndLedger.cs` guarda, para
+  cada fim (exit com o status; kill por sceAppMgrDestroyAppByName, destroy do shell, kill do kernel, sem status), a
+  thread do guest que fez a chamada, o processo dela e o módulo+offset do código que chamou (endereço de retorno, LR,
+  procurado no processo e no processo do kernel); a linha vai ao log ("Process ... ; asked by thread '...' of ...,
+  called from AdrenalineVsh+0x...") e ao context.txt (`process-end:`), e o report.txt ganha a seção "Process ends".
+  Antes o log dizia só "ended by shell (pid ...)", sem o módulo (o AdrenalineVsh) nem a chamada. Testes:
+  `ProcessEndLedgerTests`, `ProcessExitTests.TheLogAndTheCaptureSayWhoEndedTheProcessFromWhichModuleWithWhichCode`,
+  `ProcessExitTests.AKillByNameIsRecordedWithTheCallAndNoStatus`,
+  `ProcessEndThreadTests.AnApplicationEndedFromAModuleOfTheShellNamesThatModule`. Testar: abrir o Adrenaline pelo
+  Sistema do Vita, "Gravar tudo" no diálogo de erro: o report.txt tem "Process ends" com o PSPEMUCFW "ended by shell
+  ... (sceAppMgrDestroyAppByName)" pedido por uma thread do shell "called from AdrenalineVsh+0x...".
 - [ ] [P2][M] (precisa do usuário/aparelho) Assassin's Creed III Liberation (PCSE00053), ritmo: ~26 fps na mediana (21-27) contra os 30 do jogo nas
   capturas de 21/11/2026, e um engasgo de 132 ms por leitura de arquivo (fileIo 134 ms; quadro 302 do dump da
   `_232150_tudo`). Achado (perf/ac3pace): fora das gravações o jogo fica em 30 fps (linhas `FPS frame` da sessão) e

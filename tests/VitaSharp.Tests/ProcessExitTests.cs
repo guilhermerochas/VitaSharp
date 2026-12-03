@@ -159,6 +159,65 @@ public sealed class ProcessExitTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(("app0:eboot.bin", appDir), (emu.ExecRequest?.Path, emu.ExecRequest?.AppDir));
     }
 
+    /// <summary>A module the test calls from: the requester line names it with the offset of the return address.</summary>
+    private const uint CallerCode = 0x81F0_0000;
+
+    private void AddCallerModule(Emulator emu) => emu.Kernel.Modules[0x7FFF_0101] = new Core.Loader.LoadedModule
+    {
+        Name = "TestCaller",
+        Segments = { [0] = new Core.Loader.SegmentInfo(CallerCode, 0, 0x1000) },
+    };
+
+    /// <summary>Runs <paramref name="body"/> on a guest thread whose return address (LR) is TestCaller+<paramref name="offset"/>
+    /// (Thumb), as when that module's code made the call.</summary>
+    private unsafe void FromCaller(uint offset, Action body)
+    {
+        _harness.OnGuest(thread =>
+        {
+            thread.Core.State->R[14] = CallerCode + offset + 1;
+            body();
+        }, "caller-thread");
+    }
+
+    [Fact]
+    public void TheLogAndTheCaptureSayWhoEndedTheProcessFromWhichModuleWithWhichCode()
+    {
+        // a title that closes as soon as it opens (Adrenaline, 21/11/2026): the F8 capture says who asked for the end,
+        // from which module and with which code, without the game
+        Emulator emu = _harness.Emu;
+        emu.TitleId = "TEST00007";
+        emu.Running = true;
+        AddCallerModule(emu);
+
+        FromCaller(0x122, () => Assert.Throws<GuestThreadExitException>(() => HleHarness.Invoke(_harness.Module<ProcessMgr>(), "sceKernelExitProcess", [3])));
+
+        string line = Assert.Single(emu.Vita.ProcessEnds.Lines());
+        Assert.StartsWith(ProcessEndLedger.Prefix + "TEST00007 (pid 0x", line);
+        Assert.Contains("exited (0x3); status 0x00000003", line);
+        Assert.Contains("asked by thread 'caller-thread' 0x", line);
+        Assert.Contains("called from TestCaller+0x122", line);
+        // context.txt carries the line, report.txt's section reads it back
+        Assert.Contains(line, Core.Capture.CaptureContext.Describe(emu, "stop"));
+        List<string> section = Core.Capture.CaptureAnalyzer.ProcessEndsSection(["where: x", line]);
+        Assert.Equal(2, section.Count);
+        Assert.Equal("  " + line[ProcessEndLedger.Prefix.Length..], section[1]);
+    }
+
+    [Fact]
+    public void AKillByNameIsRecordedWithTheCallAndNoStatus()
+    {
+        // sceAppMgrDestroyAppByName on itself: a kill has no exit status, the line names the call and the caller
+        Emulator emu = _harness.Emu;
+        emu.Running = true;
+        AddCallerModule(emu);
+
+        FromCaller(0x40, () => Assert.Equal(0, HleHarness.Call(_harness.Module<AppMgrShell>(), "sceAppMgrDestroyAppByName", 0u)));
+
+        string line = Assert.Single(emu.Vita.ProcessEnds.Lines());
+        Assert.Contains("ended itself (sceAppMgrDestroyAppByName); killed (no status); asked by thread 'caller-thread'", line);
+        Assert.Contains("called from TestCaller+0x40", line);
+    }
+
     [Fact]
     public void StoppingTheEmulatorIsNotAProcessExit()
     {
