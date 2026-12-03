@@ -24,7 +24,7 @@ public sealed class AllocationTests
             Log.Debug($"value {Evaluate()}");
             Log.Trace($"value {Evaluate()}");
             Assert.Equal(0, s_evaluations);
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             for (int i = 0; i < 100; i++)
             {
                 Log.Debug($"value {i} {i * 2.5}");
@@ -54,7 +54,7 @@ public sealed class AllocationTests
         Log.WarnOnce($"alloc-test-{tag}-{0x1234:X8}", $"again {Evaluate()}");
         Assert.Equal(1, s_evaluations);
         // a seen key costs no allocation
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int i = 0; i < 100; i++)
         {
             Log.WarnOnce($"alloc-test-{tag}-{0x1234:X8}", $"again {i}");
@@ -73,7 +73,7 @@ public sealed class AllocationTests
         List<string> lines = LogCapture.Lines(LogLevel.Info, () =>
         {
             Log.InfoOnce($"alloc-info-{tag}-{nid}", $"SceTest NID_{nid}: first {tag}");
-            before = GC.GetAllocatedBytesForCurrentThread();
+            before = ThreadAllocations.Start();
             for (int i = 0; i < 100; i++)
             {
                 Log.InfoOnce($"alloc-info-{tag}-{nid}", $"SceTest NID_{nid}: again {i}");
@@ -100,7 +100,7 @@ public sealed class AllocationTests
             // warm up (the first call of each path loads its handler types)
             Log.InfoOnce($"alloc-info-off-{tag}-{0}", $"off {Evaluate()}");
             Log.InfoOnce("alloc-info-off-const", $"off {Evaluate()}");
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             for (int i = 0; i < 100; i++)
             {
                 Log.InfoOnce($"alloc-info-off-{tag}-{i & 3}", $"off {Evaluate()}");
@@ -131,7 +131,7 @@ public sealed class AllocationTests
         {
             Log.WarnOnce(warnKey, $"{warnKey}: first {Evaluate()}");
             Log.InfoOnce(infoKey, $"{infoKey}: first {Evaluate()}");
-            before = GC.GetAllocatedBytesForCurrentThread();
+            before = ThreadAllocations.Start();
             for (int i = 0; i < 100; i++)
             {
                 Log.WarnOnce(warnKey, $"{warnKey}: again {Evaluate()}");
@@ -156,7 +156,7 @@ public sealed class AllocationTests
         List<string> warnings = LogCapture.Warnings(() =>
         {
             VitaSharp.Core.Hle.Modules.Clib.Overflow(fn);
-            before = GC.GetAllocatedBytesForCurrentThread();
+            before = ThreadAllocations.Start();
             for (int i = 0; i < 100; i++)
             {
                 VitaSharp.Core.Hle.Modules.Clib.Overflow(fn);

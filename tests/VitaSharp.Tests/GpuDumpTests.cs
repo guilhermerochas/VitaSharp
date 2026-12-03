@@ -766,7 +766,7 @@ public sealed class GpuDumpTests(GuestMemoryFixture fixture) : IDisposable
 
         byte[]? output = null;
         GpuDumpCodec.EncodeChunk(GpuDumpFormat.ChunkRecords, raw, 2, ref output); // the first chunk sizes the output buffer
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         byte[] chunk = GpuDumpCodec.EncodeChunk(GpuDumpFormat.ChunkRecords, raw, 2, ref output);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.True(allocated < chunk.Length + 4096, $"{allocated} bytes allocated for a chunk of {chunk.Length} bytes ({raw.Length} raw)");
@@ -809,7 +809,7 @@ public sealed class GpuDumpTests(GuestMemoryFixture fixture) : IDisposable
 
         WriteDraws(UniformWindow); // fills the window (2 blocks per draw)
         body.Clear();
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         WriteDraws(1000);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.True(allocated < 4096, $"{allocated} bytes allocated for 1000 draws (2000 uniform blocks, {1000 * (4096 + 256)} bytes of them)");

@@ -135,7 +135,7 @@ public sealed class NativeCrashLogTests : IDisposable
         }
 
         string?[] lines = new string?[Log.RecentLineCount];
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         int count = Log.CopyRecentLines(lines);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);

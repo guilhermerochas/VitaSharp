@@ -36,7 +36,7 @@ public sealed class GuestThreadTimeSplitTests(GuestMemoryFixture fixture) : IDis
             thread.SplitAtHleEntry(); // the first entry only starts the split
             thread.SplitAtHleReturn(call);
             before = thread.TimeSplitSoFar;
-            long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            long allocatedBefore = ThreadAllocations.Start();
             for (int i = 0; i < Rounds; i++)
             {
                 host.Advance(30 * VirtualHostTime.Us); // guest code: far under a GAPTRACE line's 300 µs

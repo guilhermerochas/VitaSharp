@@ -52,7 +52,7 @@ public sealed class WritebackOverlapTests
         var ring = new VulkanRenderer.RecentWritebackRing(Capacity);
         ring.Add(0x60000000, 0x60001000, 1); // first call: JIT, out of the measured window
         Assert.True(VulkanRenderer.WritebackLandedSince(ring.Entries, 0x60000000, 0x60001000, 1));
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         bool landed = false;
         for (uint i = 1; i < Capacity * 3; i++)
         {

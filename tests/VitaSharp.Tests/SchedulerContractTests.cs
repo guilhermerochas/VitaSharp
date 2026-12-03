@@ -189,7 +189,7 @@ public sealed class SchedulerContractTests : IDisposable
             Scheduler.Release(self);
             releasedAgain.Set();
             again.Wait();
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             Scheduler.Acquire(self);
             allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         }, "waiter", 160);

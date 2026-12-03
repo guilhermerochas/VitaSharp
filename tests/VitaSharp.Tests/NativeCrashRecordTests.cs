@@ -115,7 +115,7 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
             }
 
             NativeCrashRecord.AppendRingLine(ring, lines[0]);
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             for (int i = 1; i < lines.Length; i++)
             {
                 NativeCrashRecord.AppendRingLine(ring, lines[i]);

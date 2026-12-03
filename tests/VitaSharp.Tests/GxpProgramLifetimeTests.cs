@@ -91,7 +91,7 @@ public sealed class GxpProgramLifetimeTests(GuestMemoryFixture fixture)
         bytes.CopyTo(GuestMemory.Span(second, bytes.Length));
         var parsed = GxmProgramInfo.Get(first);
         long parses = GxmProgramInfo.ParsedCount;
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         var again = GxmProgramInfo.Get(second);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Same(parsed.Program, again.Program);

@@ -43,7 +43,7 @@ public sealed class NativeCodeMapTests
         byte[] code = new byte[400];
         new Random(1).NextBytes(code);
         writer.Add(code, 0x7F000000, 0x81000000, thumb: true); // grows nothing: the first line fits the buffer
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int i = 0; i < 1000; i++)
         {
             writer.Add(code, 0x7F000000 + (ulong)i * 64, 0x81000000 + (uint)i * 4, thumb: (i & 1) != 0);

@@ -128,7 +128,7 @@ public sealed class TranscodeDiskCachePreloadTests : IDisposable
         byte[] destination = new byte[4096];
         Assert.True(cache.TryCopyPreloaded(0x77, 0x3, destination));
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         bool hit = cache.TryCopyPreloaded(0x77, 0x3, destination);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 

@@ -304,7 +304,7 @@ public sealed class MicrophoneTests(GuestMemoryFixture fixture) : IDisposable
             feed.Fill(grain, muted: false);
         }
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int k = 0; k < 100; k++)
         {
             captured++;

@@ -105,7 +105,7 @@ public sealed class ArRendererSpeedTests(ITestOutputHelper output)
             ArRendererReference.Render(scene, ArPose.OverTable, rgba, Width, Height);
         }
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         ArRenderer.Render(scene, ArPose.OverTable, rgba, Width, Height);
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 

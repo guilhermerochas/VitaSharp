@@ -69,7 +69,7 @@ public sealed class PigletHotPathAllocationTests(GuestMemoryFixture fx)
             uniform1f(-1, 1f); // location -1 is ignored
             Assert.Equal(GlNoError, context.Error);
 
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             for (int i = 0; i < Calls; i++)
             {
                 uniform2f(0, i, 1);
@@ -102,7 +102,7 @@ public sealed class PigletHotPathAllocationTests(GuestMemoryFixture fx)
             context.BlendDstAlpha = 0x8002; // CONSTANT_COLOR
             blendInfo(context, context.ColorMask, true);
 
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             for (int i = 0; i < Calls; i++)
             {
                 context.BlendDstAlpha = (i & 1) == 0 ? 0x8002u : 0u;
@@ -202,7 +202,7 @@ public sealed class PigletHotPathAllocationTests(GuestMemoryFixture fx)
                 finish();
                 Draws(0);
                 PrimeUniformArena();
-                long before = GC.GetAllocatedBytesForCurrentThread();
+                long before = ThreadAllocations.Start();
                 for (int i = 0; i < Calls; i++)
                 {
                     Draws(i);
