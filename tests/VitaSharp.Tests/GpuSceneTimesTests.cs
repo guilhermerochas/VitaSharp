@@ -102,11 +102,14 @@ public sealed class GpuSceneTimesTests(GuestMemoryFixture fixture)
         // the overlay's scene stayed open on the worker for the whole of the application's scenes
         Assert.True(Interlocked.Read(ref overlay.WorkerOpenTicks) >= Interlocked.Read(ref app.WorkerOpenTicks));
 
+        GpuQueue.CountDisplayPending(AppPid, 2, 1);
+        GpuQueue.CountDisplayPending(AppPid, 1, 1);
         string line = GpuQueue.SceneTimesReport(AppScenes, pid => pid == OverlayPid ? "SHELL" : pid == AppPid ? "APP" : null)!;
         Assert.StartsWith(GpuQueue.SceneTimesPrefix, line);
         Assert.Contains($"pid 0x{OverlayPid:X} SHELL: 1 scenes", line);
         Assert.Contains($"pid 0x{AppPid:X} APP: {AppScenes} scenes (1.00/frame)", line);
         Assert.Contains("(1 times, 0 released by the gate timeout, 0 by a guest wait)", line);
+        Assert.Contains("at most 2 pending of 1;", line);
     }
 
     /// <summary>The worker's own fallback releasing a held draw is told apart from the guest's wait: a process whose

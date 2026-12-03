@@ -162,6 +162,7 @@ public sealed partial class Gxm : HleModule
 
                 lock (_displayLock)
                 {
+                    GpuQueue.CountDisplayPending(ProcessScope.CurrentPid, _displayPending, _displayMaxInFlight);
                     _displayPending--;
                     Monitor.PulseAll(_displayLock);
                 }
