@@ -185,7 +185,7 @@ public sealed partial class GpuQueue : IDisposable
     /// scene is open in the executed stream and no process's commands are held back.</summary>
     private void ReplaceAtSceneBoundary()
     {
-        if (_executedOpenScenes.Count > 0 || _held.Count > 0)
+        if (_executedOpenScenes.Count > 0 || HeldInsideScene())
         {
             return;
         }
@@ -366,6 +366,70 @@ public sealed partial class GpuQueue : IDisposable
     private long _processed;
     private readonly List<int> _drained = new();
 
+    /// <summary>The longest a scene waits for the display to release the buffer it renders into (host milliseconds): a
+    /// flip takes a few vblanks, and a buffer that never leaves the screen must not hang the GPU. Tests raise it so only
+    /// the display's release lets the scene run.</summary>
+    public int DisplayHoldTimeoutMs { get; set; } = 250;
+
+    /// <summary>Worker: a lane holds commands from inside a scene. A lane whose next command waits for the display
+    /// (<see cref="CallbackCommand.Ready"/>) stands between two scenes of its process, like work still in the queue.</summary>
+    private bool HeldInsideScene()
+    {
+        foreach (HeldLane lane in _held.Values)
+        {
+            if (!lane.Commands.TryPeek(out GpuCommand? head) || head is not CallbackCommand { Ready: not null })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Worker: runs the flips process <paramref name="pid"/> submitted while its next scene waits for the display
+    /// (<see cref="SubmitFlip"/>): the flip that releases the buffer sits behind that scene in the process's lane.</summary>
+    private void RunFlipsOf(int pid)
+    {
+        if (_flips.IsEmpty)
+        {
+            return;
+        }
+
+        foreach (PresentCommand flip in _flips)
+        {
+            if (flip.Pid == pid)
+            {
+                ExecuteOne(flip); // nothing when it already ran
+            }
+        }
+    }
+
+    /// <summary>Worker: <paramref name="wait"/> is the next command of process <paramref name="pid"/>'s lane. True when the
+    /// process's commands go on: the display released the buffer, or the time limit passed.</summary>
+    private bool DisplayWaitOver(int pid, HeldLane lane, CallbackCommand wait, Func<bool> isReady)
+    {
+        bool ready = isReady();
+        RunFlipsOf(pid); // after the check: the display thread submits a flip before it releases the buffer
+        double waitedMs = System.Diagnostics.Stopwatch.GetElapsedTime(lane.Since).TotalMilliseconds;
+        if (!ready && !_stopping && waitedMs <= DisplayHoldTimeoutMs)
+        {
+            return false;
+        }
+
+        wait.ReadyExpired = !ready;
+        CountDisplayHeld(pid, System.Diagnostics.Stopwatch.GetTimestamp() - lane.Since);
+        return true;
+    }
+
+    /// <summary>The display released a buffer: a worker asleep with commands held for it looks at them now.</summary>
+    public void DisplayReleased()
+    {
+        if (!_heldHead.IsEmpty && Interlocked.CompareExchange(ref _workerSleeping, 0, 1) == 1)
+        {
+            _available.Release();
+        }
+    }
+
     private bool WaitedFor(int pid, long sequence) =>
         _maxWaitedByPid.TryGetValue(pid, out long w) && w >= sequence || _maxWaitedByPid.TryGetValue(0, out long h) && h >= sequence;
 
@@ -398,9 +462,15 @@ public sealed partial class GpuQueue : IDisposable
 
                     EndGateEarly(g, pid, !WaitedFor(pid, gpuCommand.Sequence));
                 }
+
+                if (gpuCommand is CallbackCommand { Ready: { } isReady } wait && !DisplayWaitOver(pid, lane, wait, isReady))
+                {
+                    break;
+                }
+
                 lane.Commands.Dequeue();
                 ExecuteOne(gpuCommand);
-                lane.Since = now;
+                lane.Since = System.Diagnostics.Stopwatch.GetTimestamp();
             }
             if (lane.Commands.Count == 0)
             {
@@ -1002,7 +1072,10 @@ public sealed partial class GpuQueue : IDisposable
                     ReleaseHeld(); // a scene that ended before this command was queued comes first
                 }
 
-                if (_held.TryGetValue(cmd.Pid, out HeldLane? lane) || cmd is DrawCommand { Gate.Ended: false } && !WaitedFor(cmd.Pid, cmd.Sequence))
+                // (nor does a scene waiting for the display to release its buffer hold back another process: with the
+                // shell's keyboard over an application each one's frame waited for the other's flip, 30 fps for both)
+                if (_held.TryGetValue(cmd.Pid, out HeldLane? lane) || cmd is DrawCommand { Gate.Ended: false } && !WaitedFor(cmd.Pid, cmd.Sequence)
+                    || cmd is CallbackCommand { Ready: { } isReady } && !isReady())
                 {
                     if (lane == null)
                     {

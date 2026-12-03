@@ -2836,7 +2836,10 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   no driver. O SceTouch 3.74 guarda uma amostra por pacote do Syscon e só o que está nela, sem reter um toque já solto:
   um toque mais curto que uma amostra também pode faltar no Vita, e o VitaSharp segue isso (o que o próprio painel retém
   não dá para ver no módulo). Provado (03/12): 50x da `AndroidTouchPathTests` e o limite de 63, que falha sem a correção.
-  Teclado no Sign-In (03/12/2026): 30 fps com ele aberto, 54-60 sem ele, medido com 36% de CPU; causa não investigada.
+  Teclado no Sign-In (fix/ime30, 03/12/2026, falta o usuário testar): 30 fps com ele aberto, 60 sem ele. A libpaf 3.74
+  pede 1 vblank por quadro, sem intervalo fixo de 2: era erro nosso. Uma cena que esperava o flip do próprio processo parava
+  a GPU também para o outro, e o app e o shell andavam alternados. Agora só o processo da cena espera: 59,6-59,9 fps com o
+  teclado aberto, sem janela (`DisplayHoldInterleavingTests`). Testar: abrir o teclado no Sign-In e ver o fps.
   Fim da configuração inicial (03/12/2026): tela branca depois do último OK; o filme-guia de `pd0:` é recusado por estar
   cifrado (PFS). Corrigido (fix/setupmovie): a montagem sem chave devolve o erro do firmware e a
   configuração termina na tela inicial; o Portal de boas-vindas (ícone cifrado) fica fora dela.
