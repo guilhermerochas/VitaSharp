@@ -169,6 +169,60 @@ public sealed class NativeCrashLogTests : IDisposable
             NativeCrashLog.FormatLine(0xC0000005, 0x7FF6_0000_2010, null, 0, 7, null, generated, state));
     }
 
+    /// <summary>The module lookup of the crash line works while another thread holds the loader lock (a thread crashing
+    /// in a DLL's detach or thread-exit callback at process exit owns it): it names the image and its base without the
+    /// loader (02/12/2026: the TestGame's Native AOT exit crash logged only the bare address).</summary>
+    [WindowsX64Fact]
+    public unsafe void TheModuleIsFoundWhileTheLoaderLockIsHeld()
+    {
+        nint kernel32 = NativeLibrary.Load("kernel32.dll");
+        ulong export = (ulong)NativeLibrary.GetExport(kernel32, "SetEvent");
+        (string? module, ulong moduleBase) = NativeCrashLog.ModuleOf(export);
+        Assert.Equal((ulong)kernel32, moduleBase);
+        Assert.EndsWith("kernel32.dll", module, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal((null, 0UL), NativeCrashLog.ModuleOf(0x1000));
+
+        using var locked = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var lookedUp = new ManualResetEventSlim();
+        (string? Module, ulong Base) underLock = (null, 0);
+        int lockStatus = -1;
+        int unlockStatus = -1;
+        // both threads start before the lock is taken (a thread start needs the loader lock itself)
+        var lookup = new Thread(() =>
+        {
+            locked.Wait();
+            underLock = NativeCrashLog.ModuleOf(export + 1);
+            lookedUp.Set();
+        });
+        var holder = new Thread(() =>
+        {
+            lockStatus = LdrLockLoaderLock(0, out _, out nuint cookie);
+            locked.Set();
+            release.Wait();
+            unlockStatus = LdrUnlockLoaderLock(0, cookie);
+        });
+        lookup.Start();
+        holder.Start();
+        // a lookup through the loader blocks until the lock is released: it must end while the holder still has it
+        // (the 60 s bound only ends a blocked lookup; a lookup that does not block takes microseconds)
+        bool endedUnderLock = lookedUp.Wait(60_000);
+        release.Set();
+        holder.Join();
+        lookup.Join();
+        Assert.Equal(0, lockStatus);
+        Assert.Equal(0, unlockStatus);
+        Assert.True(endedUnderLock, "the module lookup waited for the loader lock");
+        Assert.Equal(moduleBase, underLock.Base);
+        Assert.Equal(module, underLock.Module);
+    }
+
+    [DllImport("ntdll.dll")]
+    private static extern int LdrLockLoaderLock(uint flags, out uint disposition, out nuint cookie);
+
+    [DllImport("ntdll.dll")]
+    private static extern int LdrUnlockLoaderLock(uint flags, nuint cookie);
+
     [Fact]
     public void TheLineNamesTheCodeTheModuleAndTheThread()
     {

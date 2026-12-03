@@ -503,18 +503,77 @@ public static unsafe partial class NativeCrashLog
         _ => "native exception",
     };
 
-    private static (string? Module, ulong Base) ModuleOf(ulong address)
+    /// <summary>
+    /// The image mapped at <paramref name="address"/> and its base, without the loader: VirtualQuery gives the
+    /// allocation of a MEM_IMAGE region (an image is one allocation, so its base is the module base) and
+    /// K32GetMappedFileNameW the file behind it (a "\Device\HarddiskVolumeN\..." path; the log keeps the file name).
+    /// GetModuleHandleExW/GetModuleFileNameW take the loader's locks, which a thread crashing at exit (a DLL's
+    /// DLL_PROCESS_DETACH or a thread-exit callback, the loader lock held) owns: the reporter then blocked and the log
+    /// had only the bare address (02/12/2026, the TestGame ending with 0xC0000005 in a native DLL after "Run finished").
+    /// (null, 0) when no image is mapped there (unloaded code, a JIT arena, the runtime's own code heap).
+    /// </summary>
+    internal static (string? Module, ulong Base) ModuleOf(ulong address)
     {
-        const uint FromAddress = 0x4;
-        const uint UnchangedRefCount = 0x2;
-        if (!GetModuleHandleExW(FromAddress | UnchangedRefCount, (void*)address, out nint module) || module == 0)
+        const uint MemImage = 0x1000000;
+        MemoryBasicInformation info;
+        if (VirtualQuery((void*)address, &info, (nuint)sizeof(MemoryBasicInformation)) == 0 || info.Type != MemImage || info.AllocationBase == 0)
+        {
+            return UnloadedModuleOf(address);
+        }
+
+        char* name = stackalloc char[520];
+        uint length = K32GetMappedFileNameW(-1, (void*)info.AllocationBase, name, 520);
+        return (length > 0 ? new string(name, 0, (int)length) : null, info.AllocationBase);
+    }
+
+    /// <summary>
+    /// A pc in a module that was unloaded (code still running after FreeLibrary: a driver thread after the Vulkan loader
+    /// freed the driver): "name.dll (unloaded)" and its old base, from ntdll's unload event trace (the last 64 unloads,
+    /// the list Windows Error Reporting reads for its "_unloaded" module names; a plain array, no lock).
+    /// </summary>
+    private static (string? Module, ulong Base) UnloadedModuleOf(ulong address)
+    {
+        uint* elementSize;
+        uint* elementCount;
+        void** trace;
+        RtlGetUnloadEventTraceEx(&elementSize, &elementCount, &trace);
+        if (elementSize == null || elementCount == null || trace == null || *trace == null)
         {
             return (null, 0);
         }
 
-        char* name = stackalloc char[520];
-        uint length = GetModuleFileNameW(module, name, 520);
-        return (length > 0 ? new string(name, 0, (int)length) : null, (ulong)module);
+        // RTL_UNLOAD_EVENT_TRACE: BaseAddress, SizeOfImage, Sequence, TimeDateStamp, CheckSum, ImageName[32 WCHAR]
+        const int ImageNameOffset = 28;
+        const int ImageNameChars = 32;
+        byte* entries = (byte*)*trace;
+        for (uint i = 0; i < *elementCount; i++)
+        {
+            byte* entry = entries + (i * *elementSize);
+            ulong moduleBase = *(ulong*)entry;
+            ulong size = *(ulong*)(entry + 8);
+            if (moduleBase != 0 && address >= moduleBase && address - moduleBase < size)
+            {
+                var name = new ReadOnlySpan<char>(entry + ImageNameOffset, ImageNameChars);
+                int end = name.IndexOf('\0');
+                return (new string(end >= 0 ? name[..end] : name) + " (unloaded)", moduleBase);
+            }
+        }
+
+        return (null, 0);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryBasicInformation
+    {
+        public ulong BaseAddress;
+        public ulong AllocationBase;
+        public uint AllocationProtect;
+        public uint PartitionId;
+        public ulong RegionSize;
+        public uint State;
+        public uint Protect;
+        public uint Type;
+        public uint Alignment;
     }
 
     private static string? ThreadName(uint threadId)
@@ -690,11 +749,13 @@ public static unsafe partial class NativeCrashLog
     private static partial nint AddVectoredExceptionHandler(uint first, void* handler);
 
     [LibraryImport("kernel32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GetModuleHandleExW(uint flags, void* address, out nint module);
+    private static partial nuint VirtualQuery(void* address, MemoryBasicInformation* buffer, nuint length);
+
+    [LibraryImport("ntdll.dll")]
+    private static partial void RtlGetUnloadEventTraceEx(uint** elementSize, uint** elementCount, void*** eventTrace);
 
     [LibraryImport("kernel32.dll")]
-    private static partial uint GetModuleFileNameW(nint module, char* name, uint size);
+    private static partial uint K32GetMappedFileNameW(nint process, void* address, char* name, uint size);
 
     [LibraryImport("kernel32.dll")]
     private static partial nint OpenThread(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint threadId);

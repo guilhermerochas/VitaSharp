@@ -20,8 +20,22 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
     (`delay_late_500us` p50 529 us contra 89 us no celular): o TestGame tem 7 FAIL contra 2 do celular (o mutex de
     duas threads estoura os 5 s). O modo de espera do perfil que imita o nanosleep do Linux está em "Corrigido, falta o
     usuário testar";
-  - o TestGame no perfil (Native AOT) termina com 0xC0000005 numa DLL nativa depois de "Run finished" (Dead Space e
+  - [x] o TestGame no perfil (Native AOT) termina com 0xC0000005 numa DLL nativa depois de "Run finished" (Dead Space e
     Killzone saem com 0): achar o módulo (endereço 0x7FF9BC2BF6D2 no log) e corrigir o encerramento.
+    Feito (02/12/2026, fix/aotexit): o evento Application Error do Windows (27/11 14:25:56) dá o módulo
+    `nvoglv64.dll_unloaded` +0xE4F6D2 (= 0x7FF9BC2BF6D2 − base 0x7FF9BB470000): uma thread do driver Vulkan da NVIDIA
+    rodando o código do driver depois que o loader do Vulkan o descarregou no último vkDestroyInstance. Correção:
+    `NativeModulePin` (Windows) fixa na memória os módulos que o vkCreateInstance carrega (driver/camadas), então o
+    FreeLibrary do loader não os desmapeia e essas threads acabam com o processo. O log do crash nativo agora acha o
+    módulo sem o loader (VirtualQuery + K32GetMappedFileNameW: o GetModuleHandleExW/GetModuleFileNameW esperam a
+    trava do loader, que uma thread que crasha no encerramento segura) e nomeia módulo descarregado como
+    "nome.dll (unloaded)+0x..." pela lista de descarregados do ntdll. Testes: `NativeModulePinTests`,
+    `NativeCrashLogTests.TheModuleIsFoundWhileTheLoaderLockIsHeld`. Não reproduziu em 1 execução de 150 s
+    (02/12, exit 0: depende de quando a thread do driver acorda). Receita, se voltar: `build/phone-profile.sh --data
+    <pasta> -- run tests/VitaSharp.TestGame/build/VitaSharpTest.vpk --reinstall --vulkan --seconds=150
+    --dialogs=auto`; o módulo sai na linha `FATAL native exception detail` do log ou, sem ela, no evento 1000 do log
+    Application (`Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000}`, propriedades 3 = módulo, 7 =
+    offset), sem precisar de cdb.
 
 - [ ] [P3][G] **O log e a captura F8 dizem a causa de uma trava de cara:**
   - [x] **Histórico de cada objeto de sincronização** (event flag, mutex, cond, msgpipe, semáforo, rwlock, simple event,
