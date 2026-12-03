@@ -826,7 +826,7 @@ went: each boot step's seconds up to the next (`firmware`, `audio`, `gpu`, `game
 the game's own start from the ready step to the first frame, and the GC collections and pause meanwhile. A LoadExec
 (the next executable) starts the split over, so its own precompilation is in it. The `PERF boot phases` line next to it
 (also in `context.txt`) splits the same time by kind of work: the emulated CPU's cycles (guest code and what HLE calls
-charged, by function), ARM compilation, file reads, shaders and waits on the GPU.
+charged, by function), ARM compilation, file reads, the files the title wrote (its own caches), shaders and waits on the GPU.
 
 ```
 adb logcat -s VitaSharp VitaSharp-Guest

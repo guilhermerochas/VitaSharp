@@ -1,4 +1,6 @@
 using VitaSharp.Core.Capture;
+using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
@@ -34,7 +36,12 @@ public sealed class BootPhasesTests
             new("sceKernelDelayThread", 23_107, 277_284_000),
             new("sceKernelGetThreadId", 5, 100),
         ];
-        return BootPhases.Format(27_380_000, ledger, files, 1_250_000, threads, charges, 37.3, 333_000_000, Frequency);
+        KeyValuePair<string, long>[] written =
+        [
+            new("savedata0:shadercache/7A57.vpx", 1_603),
+            new("savedata0:shadercache/7A57.fpx", 3_859),
+        ];
+        return BootPhases.Format(27_380_000, ledger, files, 1_250_000, threads, charges, 37.3, 333_000_000, Frequency, written);
     }
 
     [Fact]
@@ -53,6 +60,8 @@ public sealed class BootPhasesTests
         // the files: bytes, reads, host time and the storage model's wait, the largest first
         Assert.Contains("file reads 3.5 MB in 67 reads, 2 files, host 3 ms, storage model wait 1.25 s", line);
         Assert.Contains("largest app0:/dll/mscorlib.dll 2.56 MB 48 reads 2 ms, app0:/dll/System.dll 0.98 MB 19 reads 1 ms", line);
+        // what a first boot leaves for the next ones (the title's own caches), the largest first
+        Assert.Contains("; files written 2 (5.3 KB), largest savedata0:shadercache/7A57.fpx 3.8 KB, savedata0:shadercache/7A57.vpx 1.6 KB; shaders on", line);
         Assert.Contains("guest waits on the GPU 0.04 s", line);
     }
 
@@ -69,6 +78,44 @@ public sealed class BootPhasesTests
 [Collection("guest")]
 public sealed class BootPhasesCaptureTests(GuestMemoryFixture fixture)
 {
+    [Fact]
+    public void TheFilesTheTitleWritesBeforeItsFirstFrameAreInTheLine()
+    {
+        using var harness = new HleHarness(fixture, "bootwrites");
+        IoFileMgr io = harness.Module<IoFileMgr>();
+        BootPhases.Begin();
+        harness.OnGuest(_ =>
+        {
+            int fd = io.sceIoOpen("ux0:data/cache.bin", 0x602, 0x1FF); // SCE_O_WRONLY | CREAT | TRUNC
+            Assert.True(fd > 0, $"0x{fd:X8}");
+            Assert.Equal(5, io.sceIoWrite(fd, harness.Str("abcde"), 5));
+            Assert.Equal(5, io.sceIoPwrite(fd, harness.Str("fghij"), 5, 5));
+            Assert.Equal(0, io.sceIoClose(fd));
+        });
+        string? line = BootPhases.TakeLine([], []);
+        Assert.NotNull(line);
+        Assert.Contains("files written 1 (0.0 KB), largest ux0:data/cache.bin", line);
+    }
+
+    [Fact]
+    public void TheSaveDataFilesWrittenThroughAppUtilAreInTheLineToo()
+    {
+        using var harness = new HleHarness(fixture, "bootsaves");
+        string save = Path.Combine(harness.Root, "savedata");
+        Directory.CreateDirectory(save);
+        harness.Emu.Vfs.Mount("savedata0", save);
+        uint file = harness.Alloc(64); // SceAppUtilSaveDataFile: path, buffer, size
+        GuestMemory.Fill(file, 0, 64);
+        GuestMemory.W32(file, harness.Str("shadercache/7A57.vpx"));
+        GuestMemory.W32(file + 4, harness.Alloc(2048));
+        GuestMemory.W32(file + 8, 2048);
+        BootPhases.Begin();
+        harness.Module<AppUtil>().SaveFiles(file, 1);
+        string? line = BootPhases.TakeLine([], []);
+        Assert.NotNull(line);
+        Assert.Contains("files written 1 (2.0 KB), largest shadercache/7A57.vpx 2.0 KB", line);
+    }
+
     [Fact]
     public void TheCapturesContextCarriesTheSessionsLine()
     {

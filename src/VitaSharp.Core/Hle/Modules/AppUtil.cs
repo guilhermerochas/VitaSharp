@@ -484,7 +484,8 @@ public sealed partial class AppUtil : HleModule
         for (uint i = 0; i < fileNum; i++)
         {
             uint f = files + i * 64;
-            string path = SavePath(GuestMemory.ReadCString(GuestMemory.R32(f)));
+            string guestPath = GuestMemory.ReadCString(GuestMemory.R32(f));
+            string path = SavePath(guestPath);
             uint buf = GuestMemory.R32(f + 4), size = GuestMemory.R32(f + 8);
             long offset = GuestMemory.Read<long>(f + 16);
             int mode = (int)GuestMemory.R32(f + 24);
@@ -497,6 +498,7 @@ public sealed partial class AppUtil : HleModule
                 {
                     fs.Seek(offset, SeekOrigin.Begin);
                     fs.Write(GuestMemory.Span(buf, (int)size));
+                    BootPhases.FileWritten(guestPath, size);
                 }
                 if (mode == 1) fs.SetLength(offset + size);
             }
