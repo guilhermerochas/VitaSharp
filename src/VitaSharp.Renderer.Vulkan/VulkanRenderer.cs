@@ -853,6 +853,12 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         public readonly (long V, int X0, int Y0, int X1, int Y1)[] DrawLog = new (long, int, int, int, int)[32];
         public int DrawLogNext;
         public long LastScene;        // serial of the last scene that rendered into it
+        /// <summary>Present count when a scene last began on the surface, the draws recorded into it in all and the
+        /// fragment program of the last one: the GPU dump's target summary (<see cref="TargetContentSummary"/>) says who
+        /// rendered a surface that holds a single value, without the frames that rendered it.</summary>
+        public long LastScenePresent = -1;
+        public long Draws;
+        public ulong LastFragmentProgram;
         public long LastUsedFrame;
         /// <summary>Dirty-page stamp from which on a write into the surface's memory is newer than its last scene
         /// (see <see cref="OverwrittenSinceRendered"/>); 0 = never rendered.</summary>
@@ -1471,6 +1477,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         if (_renderTarget != null)
         {
             _renderTarget.LastScene = _sceneSerial;
+            _renderTarget.LastScenePresent = _presentCount;
             // writes found by the sweeps after the next one: the sweep window this scene falls into may still hold
             // stores made before it (a CPU fill of the surface before rendering into it)
             _renderTarget.MemStamp = DirtyPages.Epoch + 2;

@@ -1330,8 +1330,18 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary><see cref="RtSwizzle(RenderTarget, uint)"/> for pixels that came from a surface of host format
     /// <paramref name="hostFormat"/> and guest colour format <paramref name="colorFormat"/>.</summary>
-    private static ComponentMapping RtSwizzle(Format hostFormat, uint colorFormat, uint texFormat)
+    internal static ComponentMapping RtSwizzle(Format hostFormat, uint colorFormat, uint texFormat)
     {
+        // a one-component surface lives in a one-channel host image that holds the stored component in red
+        // (GxmColorSurface: U8_R red, U8_A alpha, *_G green), which is the R a one-component texture format reads: its
+        // swizzle (1RRR luminance, R000 alpha, ...) applies to the image as it does to memory. Read with the identity,
+        // (R,0,0,1): ModNation Racers: Road Trip's per-piece light maps (U8_R sampled as 1RRR) lost green and blue and
+        // its shadow mask (U8_A sampled as R000) gave alpha 1 everywhere, a fully shadowed, dark track.
+        if (OneChannelHostFormat(hostFormat) && GxmFormats.TextureComponentCount(texFormat & ~GxmFormats.TextureSwizzleMask) == 1)
+        {
+            return Formats.TextureSwizzle(texFormat);
+        }
+
         bool is8888 = hostFormat is Format.R8G8B8A8Unorm or Format.B8G8R8A8Unorm && (colorFormat & 0xF1800000) == 0;
         if (!is8888 || GxmFormats.BaseOf(texFormat) != TexBase.U8U8U8U8)
         {
@@ -1343,6 +1353,11 @@ public sealed unsafe partial class VulkanRenderer
         ComponentMapping tex = Formats.TextureSwizzle(texFormat);
         return Formats.LogicalOrderSwizzle(colorFormat) != 0 ? Formats.Compose(Formats.SurfaceMemoryOrder(colorFormat), tex) : tex;
     }
+
+    /// <summary>Host formats with a single (red) channel: what one-component colour surfaces render into.</summary>
+    private static bool OneChannelHostFormat(Format format) => format is Format.R8Unorm or Format.R8SNorm or Format.R8Uint or Format.R8Sint
+        or Format.R16Unorm or Format.R16SNorm or Format.R16Uint or Format.R16Sint or Format.R16Sfloat
+        or Format.R32Uint or Format.R32Sint or Format.R32Sfloat;
 
     private sealed class RtRegion
     {
