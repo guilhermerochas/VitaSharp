@@ -46,6 +46,8 @@ public sealed partial class MainWindow
             _k.Row("vita", "shell.self", S.ShellDetail, ShellInstalled ? _k.Badge(S.OkBadge, static p => p.Ok) : _k.Badge(S.MissingBadge, static p => p.Warn)),
             _k.Row("volume", "pd0", S.Pd0Detail, pd0 ? _k.Badge(S.InstalledBadge, static p => p.Ok) : _k.Badge(S.MissingBadge, static p => p.Warn)),
             _k.Row("layers", S.SystemFonts, fonts ? S.FontsInstalled : S.FontsMissing, fonts ? _k.Badge(S.InstalledBadge, static p => p.Ok) : _k.Badge(S.MissingBadge, static p => p.Warn))));
+        left.Children.Add(_k.GroupTitle(S.MusicLibraryTitle));
+        left.Children.Add(_k.Group(MusicLibraryRow()));
         left.Children.Add(_k.GroupTitle(S.HleModulesTitle));
         left.Children.Add(_k.Group(
             _k.Row("box", S.HleModules, S.HleModulesDetail, _k.Field(_settings.HleModules, t => { _settings.HleModules = t.Trim(); SaveSettings(); }, 240, S.HleModulesWatermark))));
@@ -79,6 +81,32 @@ public sealed partial class MainWindow
         // side by side when there is room, one column below the other in a narrow window
         page.Children.Add(Kit.Columns(left, right, 900));
         return new ScrollViewer { Content = page, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    }
+
+    /// <summary>Songs copied into ux0:music: the firmware lists them only after it makes its music database again, which
+    /// loses what the user did in the Music app, so the user asks for it here and is told first.</summary>
+    private Control MusicLibraryRow()
+    {
+        bool requested = VitaSharp.Core.Package.MusicLibrary.IsRequested(Program.FsRoot);
+        int unlisted = VitaSharp.Core.Package.MusicLibrary.UnlistedCount(Program.FsRoot);
+        string detail = requested ? S.MusicLibraryRequested : S.MusicLibraryDetail(unlisted);
+        if (requested || unlisted == 0)
+        {
+            return _k.Row("volume", S.MusicLibrary(VitaSharp.Core.Io.FirmwareLayout.Music.Guest()), detail, _k.Badge(S.OkBadge, static p => p.Ok));
+        }
+
+        return _k.Row("volume", S.MusicLibrary(VitaSharp.Core.Io.FirmwareLayout.Music.Guest()), detail, _k.Secondary(S.MusicLibraryRebuild, "refresh", () => _ = RebuildMusicLibrary(), 40));
+    }
+
+    private async Task RebuildMusicLibrary()
+    {
+        if (!await Confirm(S.MusicLibraryConfirm, S.MusicLibraryRebuild, danger: true))
+        {
+            return;
+        }
+
+        VitaSharp.Core.Package.MusicLibrary.Request(Program.FsRoot);
+        Navigate(PageSystem);
     }
 
     Control SettingsPageHost()

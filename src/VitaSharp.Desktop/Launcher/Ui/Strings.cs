@@ -355,6 +355,12 @@ public static class Strings
     public static string HleModules => T();
     public static string HleModulesDetail => T();
     public static string HleModulesWatermark => T();
+    public static string MusicLibraryTitle => T();
+    public static string MusicLibrary(string folder) => F(T(), folder);
+    public static string MusicLibraryDetail(int count) => F(T(), count);
+    public static string MusicLibraryRequested => T();
+    public static string MusicLibraryRebuild => T();
+    public static string MusicLibraryConfirm => T();
     public static string RecreatedHomeTitle => T();
     public static string RecreatedHome => T();
     public static string RecreatedHomeDetail => T();

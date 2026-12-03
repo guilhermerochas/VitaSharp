@@ -72,6 +72,20 @@ or copied in by hand (and drops the entries of titles that are gone). When the s
 removed: the shell then treats the card as one it has not seen and rebuilds its database itself ("Updating
 database"). No row is ever written into app.db by VitaSharp.
 
+## Songs copied into ux0:music
+
+The Music app (NPXS10009) lists `ux0:mms/music/AVContent.db` (`tbl_Music`); it never scans the folder. Rows are written
+by the Content Manager's import and by the database recovery (`vs0:vsh/common/dbrecovery_plugin.suprx`, which loads
+`mms/meta_gen.suprx` and the promoters, `Mp3Promoter`/`AACPromoter`). The shell runs the recovery at its start when
+`ur0:shell/db/dbr.db-err` exists (`0xCAFE0000` plus bits: 1 = everything, what Safe Mode's "Rebuild Database" asks with
+`0xCAFE0211`; 0x200 = only the databases marked by a `<database>-corrupt` file, `0xFEE10001` = read the files again).
+The recovery makes the database again: favourites, play counts and playlists are lost (measured with a seeded database:
+the songs come back with 0 and the playlist is gone), while `app.db` (icons, pages, a folder) stays the same. So
+`Package/MusicLibrary.cs` leaves the marked-database request only from the launcher's confirmed "Rebuild list" (Vita
+system page), never by itself. At its next start the shell shows its "database is corrupted and will be rebuilt" notice.
+The F8 `music library:` line says what the app does not list. Playing is the shell's
+`SceShellMusicCore` on the BGM port (44100 Hz for a 44100 Hz song) and goes on when the app is left for its LiveArea.
+
 ## Processes
 
 Each process is its own `Emulator` (kernel state, HLE modules, linker, mounts, code cache) and all share one
@@ -189,7 +203,7 @@ Checked so far (scratch root, firmware 3.74):
 |---|---|---|
 | NPXS10009 Music | open from the home screen | menu (Connect to Device, Artists, Albums, Songs, Genres, Shuffle Play) |
 | | Artists / Albums with an empty library | "There are no songs" + Start [Content Manager] (correct) |
-| | files copied by hand into ux0:music after the database exists | not listed (a Vita indexes them only on a database rebuild) |
+| | files copied by hand into ux0:music after the database exists | listed after "Rebuild list" in the launcher (see "Songs copied into ux0:music") |
 | | Start [Content Manager] | **bug, open**: the whole system stops presenting (watchdog STALL). Music calls `sceAppMgrLaunchAppByName(0x20000, NPXS10026)`; it was always started as a background process. WIP 2d36b4e launches non-background applications (param.sfo LAREA_TYPE != 3) as foreground processes of the shell: the shell gets its created/launched events but does not activate it and the system still stalls (shell, Music and Content Manager main threads Running) |
 
 ### Sweep checklist (fix/user-bugs-6, 05/11/2026, firmware 3.74, scratch root after the initial setup "No, I don't")

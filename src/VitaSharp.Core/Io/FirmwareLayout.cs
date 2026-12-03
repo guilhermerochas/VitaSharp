@@ -76,6 +76,9 @@ public enum ContentKind
     /// <summary>Music.</summary>
     Music,
 
+    /// <summary>The database of the Music application (which songs of the music folder it lists).</summary>
+    MusicDatabase,
+
     /// <summary>Videos.</summary>
     Video,
 
@@ -160,6 +163,7 @@ public static class FirmwareLayout
     public static readonly FirmwareFolder SaveData = new(ContentKind.SaveData, "ux0", "user/00/savedata");
     public static readonly FirmwareFolder SystemSaveData = new(ContentKind.SystemSaveData, "ur0", "user/00/savedata");
     public static readonly FirmwareFolder Music = new(ContentKind.Music, "ux0", "music");
+    public static readonly FirmwareFolder MusicDatabase = new(ContentKind.MusicDatabase, "ux0", "mms/music");
     public static readonly FirmwareFolder Video = new(ContentKind.Video, "ux0", "video");
     public static readonly FirmwareFolder Picture = new(ContentKind.Picture, "ux0", "picture");
     public static readonly FirmwareFolder ShellDatabase = new(ContentKind.ShellDatabase, "ur0", "shell/db");
@@ -175,7 +179,7 @@ public static class FirmwareLayout
     [
         Applications, SystemApplications, GameCardApplications, PspEmulator, PspGames, PspSaveData, PspLicenses, PspThemes,
         PsmTitles, Patches, GameCardPatches, AddCont, GameCardAddCont, Themes, CustomThemes, Licenses, ApplicationLicenses,
-        AddContLicenses, ThemeLicenses, ApplicationMetadata, SystemMetadata, SaveData, SystemSaveData, Music, Video,
+        AddContLicenses, ThemeLicenses, ApplicationMetadata, SystemMetadata, SaveData, SystemSaveData, Music, MusicDatabase, Video,
         Picture, ShellDatabase, ApplicationCache, KernelModules, UserModules,
     ];
 

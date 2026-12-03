@@ -83,7 +83,7 @@ public sealed partial class AppMgr : HleModule
     [Hle]
     int sceAppMgrMmsMount(int id, uint mountPoint)
     {
-        string? rel = id switch { 400 => "ux0/mms/photo", 401 => "ux0/mms/music", 402 => "ux0/mms/video", _ => null };
+        string? rel = id switch { 400 => "ux0/mms/photo", 401 => Io.FirmwareLayout.MusicDatabase.Relative(), 402 => "ux0/mms/video", _ => null };
         if (rel == null) return ERR_PARAM;
         Directory.CreateDirectory(Path.Combine(Emu.Options.FsRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
         return MountAlias($"mms{id}", rel, mountPoint);
