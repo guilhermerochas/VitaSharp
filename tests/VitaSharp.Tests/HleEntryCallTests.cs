@@ -48,7 +48,7 @@ public sealed class HleEntryCallTests(GuestMemoryFixture fixture) : IDisposable
         _h.OnGuest(_ =>
         {
             Assert.Equal(7 + 3, probe.ProbeWordsThroughEntry(7, 3, true, 0x1_0000_0000));
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             int sum = 0;
             for (int i = 0; i < 1000; i++)
             {

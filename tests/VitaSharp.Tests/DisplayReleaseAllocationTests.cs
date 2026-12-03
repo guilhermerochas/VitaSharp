@@ -39,7 +39,7 @@ public sealed class DisplayReleaseAllocationTests(GuestMemoryFixture fixture)
             syncObject.Queued++;
         }
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         DisplayHold? submitted = gxm.WaitForDisplayRelease(sync);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.NotNull(submitted);
@@ -83,7 +83,7 @@ public sealed class DisplayReleaseAllocationTests(GuestMemoryFixture fixture)
         using var h = new HleHarness(fixture, "display-release-alloc");
         (Gxm gxm, uint sync, _) = Setup(h);
         gxm.WaitForDisplayRelease(sync); // nothing queued: no hold
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int i = 0; i < MeasuredScenes; i++)
         {
             Assert.Null(gxm.WaitForDisplayRelease(sync));

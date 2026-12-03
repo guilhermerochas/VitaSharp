@@ -370,7 +370,7 @@ public sealed class SyncHistoryTests(GuestMemoryFixture fixture) : IDisposable
             int failures = 0;
             for (int round = 0; round < 2; round++)
             {
-                long before = GC.GetAllocatedBytesForCurrentThread();
+                long before = ThreadAllocations.Start();
                 for (int i = 0; i < 1000; i++)
                 {
                     flagObject.Set(0x1);

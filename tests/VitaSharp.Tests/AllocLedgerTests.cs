@@ -20,7 +20,7 @@ public sealed class AllocLedgerTests
     public void ASiteKeepsWhatItsThreadAllocates()
     {
         System.Runtime.CompilerServices.StrongBox<long> site = AllocLedger.Site("test site " + Guid.NewGuid());
-        long a0 = GC.GetAllocatedBytesForCurrentThread();
+        long a0 = ThreadAllocations.Start();
         GC.KeepAlive(new byte[10_000]);
         AllocLedger.Add(site, GC.GetAllocatedBytesForCurrentThread() - a0);
 
@@ -45,7 +45,7 @@ public sealed class AllocLedgerTests
     public void TheGcWindowSampleOfAFrameAllocatesNothing()
     {
         GcWindow.OnPresent();
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int i = 0; i < 1000; i++)
         {
             GcWindow.OnPresent();

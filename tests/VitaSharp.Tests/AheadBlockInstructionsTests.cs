@@ -65,7 +65,7 @@ public sealed unsafe class AheadBlockInstructionsTests(GuestMemoryFixture fixtur
         block.JitState = Jit.AheadPending;
         block.ReleaseInstructions();
         int total = 0;
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int i = 0; i < 1000; i++)
         {
             total += block.InstLength;

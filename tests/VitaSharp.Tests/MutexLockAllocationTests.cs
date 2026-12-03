@@ -57,7 +57,7 @@ public sealed class MutexLockAllocationTests(GuestMemoryFixture fixture) : IDisp
                 {
                     if (i == 1)
                     {
-                        before = GC.GetAllocatedBytesForCurrentThread(); // round 0 is the warm-up: the first request
+                        before = ThreadAllocations.Start(); // round 0 is the warm-up: the first request
                     }
 
                     UntilAtLeast(ref relocked, i);

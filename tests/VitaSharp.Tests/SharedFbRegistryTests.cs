@@ -55,7 +55,7 @@ public sealed class SharedFbRegistryTests
         Assert.NotNull(registry.ByIndex(1));
         Assert.NotNull(registry.WithClient(9, compositorOnly: true, creatorPid: 5));
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int i = 0; i < 1000; i++)
         {
             registry.ByUid(uid);

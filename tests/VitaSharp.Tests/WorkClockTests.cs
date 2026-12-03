@@ -134,7 +134,7 @@ public sealed class WorkClockTests : IDisposable
         _other.Ready();
         long deadline = DeadlineAfter(5);
         WorkClock.HoldsBack(deadline, _self);
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int i = 0; i < 1000; i++)
         {
             WorkClock.HoldsBack(deadline, _self);

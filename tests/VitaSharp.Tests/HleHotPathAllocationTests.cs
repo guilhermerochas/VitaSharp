@@ -82,7 +82,7 @@ public sealed unsafe class HleHotPathAllocationTests(GuestMemoryFixture fixture)
             Assert.Equal(0u, Find(program, empty));
             Assert.Equal(0u, Find(0, color));
 
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             for (int i = 0; i < Calls; i++)
             {
                 Find(program, (i & 1) == 0 ? color : scale);
@@ -140,7 +140,7 @@ public sealed unsafe class HleHotPathAllocationTests(GuestMemoryFixture fixture)
                 // a created thread that never ran is dormant: the wait returns its exit status at once
                 Assert.Equal(0, Wait());
                 Assert.Equal(0u, GuestMemory.R32(stat));
-                long before = GC.GetAllocatedBytesForCurrentThread();
+                long before = ThreadAllocations.Start();
                 for (int i = 0; i < Calls; i++)
                 {
                     Wait();

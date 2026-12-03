@@ -65,7 +65,7 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
         try
         {
             core.DevicePressure(out _); // first call: JIT, out of the measured window
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             for (int i = 0; i < 16; i++)
             {
                 core.DevicePressure(out _);
@@ -106,7 +106,7 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
 
             pool.Free(pool.Allocate(requirements, MemCat.Texture)); // first free: JIT, out of the measured window
             Assert.Equal(1, pool.PageCount);
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             for (int i = 0; i < images.Length; i += 2)
             {
                 pool.Free(images[i]);
@@ -261,7 +261,7 @@ public sealed class RendererDrawAllocationTests(GuestMemoryFixture fx)
                 renderer.AddVolatileRangeForTests(0x81000000u + (uint)i * 0x10000, 0x4000, -1000);
             }
 
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             renderer.EvictRanges(force: true);
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(Ranges / 2, renderer.CachedRangeCount);

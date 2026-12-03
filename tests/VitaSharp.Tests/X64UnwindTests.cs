@@ -233,7 +233,7 @@ public sealed unsafe class X64UnwindTests
         byte[] blockBytes = new byte[64];
         blockBytes.AsSpan().Fill(0xCC);
         code.Place(blockBytes); // warm the placement path
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         byte* last = null;
         for (int i = 0; i < 1000; i++)
         {
@@ -266,7 +266,7 @@ public sealed unsafe class X64UnwindTests
         Assert.Equal("7f1234567000 1a0 vita_81000040_thumb\n7f1234567200 40 vita_81000100_arm\n7f1234560000 12c vita_trampoline\n", text);
 
         writer.Add(0x1000, 16, 0x8100_0000, thumb: false);
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int i = 0; i < 1000; i++)
         {
             writer.Add(0x1000 + (ulong)i * 16, 16, 0x8100_0000 + (uint)i * 4, thumb: (i & 1) != 0);

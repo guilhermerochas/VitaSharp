@@ -253,7 +253,7 @@ public class AutoCaptureTests(ITestOutputHelper output)
 
         const int Frames = 20000;
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int i = 0; i < Frames; i++)
         {
             rules.OnFrame(now += FrameSeconds, AutoCaptureRules.IsBlack(gameplay, 480, 272), ScreenActivity.Active);

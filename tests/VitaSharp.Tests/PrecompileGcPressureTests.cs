@@ -54,7 +54,7 @@ public sealed class PrecompileGcPressureTests(GuestMemoryFixture fixture)
         pointersOf(0x10, targets);
         Assert.Empty(targets);
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         uint sum = 0;
         for (uint i = 0; i < 4096; i++)
         {
@@ -99,7 +99,7 @@ public sealed class PrecompileGcPressureTests(GuestMemoryFixture fixture)
             }
         }
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int round = 0; round < 64; round++)
         {
             builder.Reset(0x81000000, false);
@@ -136,7 +136,7 @@ public sealed class PrecompileGcPressureTests(GuestMemoryFixture fixture)
         int[] callerSaved = [0, 1, 2, 3];
         int[] calleeSaved = [4, 5];
         Assert.NotNull(LinearScan.Allocate(builder.Block, callerSaved, calleeSaved, 8, 6, verify: false, reuse: true));
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int i = 0; i < 256; i++)
         {
             Assert.NotNull(LinearScan.Allocate(builder.Block, callerSaved, calleeSaved, 8, 6, verify: false, reuse: true));

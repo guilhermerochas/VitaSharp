@@ -2269,7 +2269,7 @@ public sealed class GxmFlowTests : IDisposable
         SurfaceTransfers.NoteScene(scene, 4);
         SurfaceTransfers.NoteTransfer(SurfaceTransfers.Operation.Copy, 0x82000000, 0, 0x81000000, 0, 64 * 64 * 4, 64, 64, 0x000C0000, 1);
         SurfaceTransfers.NoteScene(scene, 4);
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int frame = 2; frame < 1000; frame++)
         {
             SurfaceTransfers.NoteTransfer(SurfaceTransfers.Operation.Copy, 0x82000000, 0, 0x81000000, 0, 64 * 64 * 4, 64, 64, 0x000C0000, frame);

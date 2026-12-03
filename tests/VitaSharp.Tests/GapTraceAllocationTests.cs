@@ -40,7 +40,7 @@ public sealed class GapTraceAllocationTests(GuestMemoryFixture fixture) : IDispo
 
         Assert.Equal(6042, HostCosts.ReadProcStatFaults(handle)); // every read is a new one, from offset 0
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         long sum = 0;
         for (int i = 0; i < Calls; i++)
         {
@@ -76,7 +76,7 @@ public sealed class GapTraceAllocationTests(GuestMemoryFixture fixture) : IDispo
             pageFaults = HostCosts.ProcessPageFaults(); // opens the stat file once (Linux, Android)
             thread.GapTraceEntry(function.Name);
             thread.GapTraceReturn(function);
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            long before = ThreadAllocations.Start();
             for (int i = 0; i < Calls; i++)
             {
                 thread.GapTraceEntry(function.Name);

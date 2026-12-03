@@ -186,7 +186,7 @@ public sealed class ArCardsTests(ITestOutputHelper output) : IDisposable
         var environment = new ArEnvironment();
         byte[] rgba = new byte[Width * Height * 4];
         environment.Render(rgba, Width, Height);
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         environment.Render(rgba, Width, Height);
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 

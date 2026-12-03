@@ -63,7 +63,7 @@ public sealed class ShellLaunchRequestTests(GuestMemoryFixture fixture) : IDispo
     {
         Emulator emu = Emu();
         Assert.False(emu.Vita.BgmMuted(emu));
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = ThreadAllocations.Start();
         for (int i = 0; i < 1000; i++)
         {
             emu.Vita.BgmMuted(emu);
