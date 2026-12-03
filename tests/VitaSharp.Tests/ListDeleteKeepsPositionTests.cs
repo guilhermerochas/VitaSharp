@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Threading;
+using System.Diagnostics;
 using VitaSharp.Core.Util;
 using VitaSharp.Desktop;
 using VitaSharp.Desktop.Launcher;
@@ -16,6 +17,9 @@ namespace VitaSharp.Tests;
 [Collection("launcher")]
 public sealed class ListDeleteKeepsPositionTests : IDisposable
 {
+    /// <summary>The longest a launcher action is run before the test fails as hung.</summary>
+    private static readonly TimeSpan s_hangGuard = TimeSpan.FromMinutes(5);
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-listdel-" + Guid.NewGuid().ToString("N"));
     private readonly string? _savedData = Environment.GetEnvironmentVariable(EnvVars.Data);
 
@@ -62,14 +66,18 @@ public sealed class ListDeleteKeepsPositionTests : IDisposable
         try
         {
             Task task = action();
-            // a guard against a hang only: the result is checked after the task has finished
-            for (int i = 0; i < 4000 && !task.IsCompleted; i++)
+            // runs the UI thread's jobs until the task has finished (its continuations come back to this thread); the
+            // limit is a guard against a hang only, far above what a loaded machine takes (4000 rounds of 5 ms, about
+            // 25 s, were not enough under load): the result is checked after the task has finished
+            WaitHandle finished = ((IAsyncResult)task).AsyncWaitHandle;
+            var guard = Stopwatch.StartNew();
+            while (!task.IsCompleted && guard.Elapsed < s_hangGuard)
             {
                 Dispatcher.UIThread.RunJobs();
-                Thread.Sleep(5);
+                finished.WaitOne(5);
             }
 
-            Assert.True(task.IsCompleted, "the launcher action did not finish");
+            Assert.True(task.IsCompleted, $"the launcher action did not finish in {s_hangGuard.TotalMinutes:0} min");
             task.GetAwaiter().GetResult();
             Pump();
         }
