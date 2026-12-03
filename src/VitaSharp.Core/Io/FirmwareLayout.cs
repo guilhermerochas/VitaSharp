@@ -112,7 +112,10 @@ public sealed record FirmwareFolder(ContentKind Kind, string Device, string Fold
     }
 
     /// <summary>The host path under the emulated file system's root (the folder holding ux0, vs0...).</summary>
-    public string Host(string fsRoot, params string[] parts) => OnDevice(Path.Combine(fsRoot, Device), parts);
+    public string Host(string fsRoot, params string[] parts) => OnDevice(DeviceRoot(fsRoot), parts);
+
+    /// <summary>The host folder of this folder's device under the emulated file system's root.</summary>
+    public string DeviceRoot(string fsRoot) => Path.Combine(fsRoot, Device);
 
     /// <summary>The host path under the host folder of this folder's device (the ux0 folder for an ux0 folder).</summary>
     public string OnDevice(string deviceRoot, params string[] parts) =>
@@ -361,7 +364,15 @@ public static class FirmwareLayout
     /// </summary>
     public static IEnumerable<string> ApplicationLicenseFiles(string fsRoot, string titleId)
     {
-        string dir = ApplicationLicenses.Host(fsRoot, titleId);
+        return ApplicationLicenseFilesOnDevice(ApplicationLicenses.DeviceRoot(fsRoot), titleId);
+    }
+
+    /// <summary>The licences of the application <paramref name="titleId"/> on the device in <paramref name="deviceRoot"/>
+    /// (license/app/&lt;id&gt;/*.rif): appmgr looks on the application's own device (pd0: for the factory's
+    /// applications).</summary>
+    public static IEnumerable<string> ApplicationLicenseFilesOnDevice(string deviceRoot, string titleId)
+    {
+        string dir = ApplicationLicenses.OnDevice(deviceRoot, titleId);
         return Directory.Exists(dir) ? Directory.GetFiles(dir, "*.rif").Order(StringComparer.Ordinal) : [];
     }
 }

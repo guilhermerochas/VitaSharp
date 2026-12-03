@@ -1,8 +1,11 @@
 using System.Buffers.Binary;
 using System.Text;
 using VitaSharp.Core;
+using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Memory;
 using VitaSharp.Core.Package;
 using VitaSharp.Core.Package.Pfs;
+using static VitaSharp.Tests.HleHarness;
 
 namespace VitaSharp.Tests;
 
@@ -168,6 +171,78 @@ public sealed class PfsApp0MountTests : IDisposable
         _harness.Emu.SecureProcessorRifKey = TestSecureProcessor;
 
         Assert.Equal(TitleLicense.NoLicenseError, Assert.Throws<TitleLicenseMissingException>(() => _harness.Emu.LoadTitle(title)).Error);
+    }
+
+    /// <summary>The initial setup mounts Welcome Park (a PFS image in pd0:, its licence in pd0:license/app) with no rif
+    /// named and reads its guide movie. Mounted as it was, the player was given the encrypted file and the setup stayed
+    /// on a white screen: only a mount that fails takes the setup to its own error path.</summary>
+    [Fact]
+    public void AGameDataPfsImageWithoutItsKeyFailsTheMountWithTheLaunchsError()
+    {
+        InstallFactoryApplication(s_testKey);
+
+        Assert.Equal(unchecked((int)0x80020004), MountGameData(FactoryApplication, 0, out string device));
+        Assert.Equal("", device);
+        Assert.Null(_harness.Emu.Vfs.Resolve("gd1:module/data.bin"));
+    }
+
+    [Fact]
+    public void AGameDataPfsImageIsReadWithTheKeyOfItsLicence()
+    {
+        InstallFactoryApplication(s_testKey);
+        _harness.Emu.SecureProcessorRifKey = TestSecureProcessor;
+
+        Assert.Equal(0, MountGameData(FactoryApplication, 0, out string device));
+        Assert.Equal(s_moduleData, File.ReadAllBytes(_harness.Emu.Vfs.Resolve(device + "module/data.bin")!));
+        Assert.Equal(SyntheticTitle.ParamSfo(AppId), File.ReadAllBytes(_harness.Emu.Vfs.Resolve(device + "sce_sys/param.sfo")!));
+        Assert.Single(_harness.Emu.Vfs.DirectoryEntries(device + "module")!);
+        Assert.Equal(0, Call(_harness.Module<AppMgr>(), "sceAppMgrUmount", _harness.Str(device)));
+        Assert.Null(_harness.Emu.Vfs.Resolve(device + "module/data.bin"));
+    }
+
+    [Fact]
+    public void AGameDataPfsImageWithoutLicenceOrWithAnotherKeyFailsTheMount()
+    {
+        string licence = InstallFactoryApplication(Encoding.ASCII.GetBytes("another-title-ky"));
+        _harness.Emu.SecureProcessorRifKey = TestSecureProcessor;
+
+        Assert.Equal(LicenseTitleKey.BadLicense, MountGameData(FactoryApplication, 0, out _));
+        Assert.Equal(LicenseTitleKey.BadLicense, MountGameData(FactoryApplication, _harness.Str($"pd0:license/app/{AppId}/{Path.GetFileName(licence)}"), out _));
+
+        File.Delete(licence);
+        Assert.Equal(TitleLicense.NoLicenseError, MountGameData(FactoryApplication, 0, out _));
+    }
+
+    [Fact]
+    public void AGameDataFolderThatIsNotAPfsImageMountsWithoutALicence()
+    {
+        Directory.CreateDirectory(Path.Combine(_harness.Root, "pd0", "app", AppId, "module"));
+        File.WriteAllBytes(Path.Combine(_harness.Root, "pd0", "app", AppId, "module", "data.bin"), s_moduleData);
+
+        Assert.Equal(0, MountGameData(FactoryApplication, 0, out string device));
+        Assert.Equal(s_moduleData, File.ReadAllBytes(_harness.Emu.Vfs.Resolve(device + "module/data.bin")!));
+    }
+
+    private const string FactoryApplication = "pd0:/app/" + AppId;
+
+    /// <summary>An application in pd0: as a PFS image made with <paramref name="imageKey"/>, and its licence (the path
+    /// returned) on the same device.</summary>
+    private string InstallFactoryApplication(byte[] imageKey)
+    {
+        PfsImageBuilder.Write(Path.Combine(_harness.Root, "pd0", "app", AppId), imageKey, RuntimeFiles(AppId));
+        string licences = Path.Combine(_harness.Root, "pd0", "license", "app", AppId);
+        Directory.CreateDirectory(licences);
+        string licence = Path.Combine(licences, "6488b73b912a753a492e2714e9b38bc7.rif");
+        File.WriteAllBytes(licence, License());
+        return licence;
+    }
+
+    private int MountGameData(string application, uint rif, out string device)
+    {
+        uint mountPoint = _harness.Alloc(16);
+        int result = Call(_harness.Module<AppMgr>(), "sceAppMgrGameDataMount", _harness.Str(application), 0u, rif, mountPoint);
+        device = GuestMemory.ReadCString(mountPoint, 16);
+        return result;
     }
 
     [Fact]
