@@ -2885,10 +2885,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   37 de 40 letras. As 3 perdidas são os 3 toques de 5,5, 5,8 e 6,7 ms; todos os de 15,3 ms ou mais chegaram, 0 perdidos
   no driver. O SceTouch 3.74 guarda uma amostra por pacote do Syscon e só o que está nela, sem reter um toque já solto:
   um toque mais curto que uma amostra também pode faltar no Vita, e o VitaSharp segue isso (o que o próprio painel retém
-  não dá para ver no módulo). Falta: o 50x da `AndroidTouchPathTests` completo e a prova do limite de 63 sem a correção.
+  não dá para ver no módulo). Provado (03/12): 50x da `AndroidTouchPathTests` e o limite de 63, que falha sem a correção.
   Teclado no Sign-In (03/12/2026): 30 fps com ele aberto, 54-60 sem ele, medido com 36% de CPU; causa não investigada.
   Fim da configuração inicial (03/12/2026): tela branca depois do último OK; o filme-guia de `pd0:` é recusado por estar
-  cifrado (PFS). Trabalho parado em fix/setupmovie, não compilado. Se a chave só existe pelo F00D, vale o erro do firmware.
+  cifrado (PFS). Corrigido (fix/setupmovie): a montagem sem chave devolve o erro do firmware e a
+  configuração termina na tela inicial; o Portal de boas-vindas (ícone cifrado) fica fora dela.
   Círculo do IME (fix/imecircle, 03/12/2026): no FW 3.74 o driver SceCtrl entrega ao shell (ACMgr IsSceShell, dado +0x14
   do processo) sempre os botões crus, e é o app que esconde os próprios: o cliente de IME da libpaf chama
   `sceCtrlSetButtonIntercept(1)` ao abrir a sessão do teclado e `(0)` ao fechar; a troca pedida com botão apertado só vale
