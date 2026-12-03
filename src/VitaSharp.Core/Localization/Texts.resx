@@ -150,6 +150,48 @@
   <data name="ThemeIsOfficial" xml:space="preserve">
     <value>This is an official theme: install its .pkg with its license.</value>
   </data>
+  <data name="ChooseThemeLink" xml:space="preserve">
+    <value>Theme by link</value>
+  </data>
+  <data name="ThemeLinkTitle" xml:space="preserve">
+    <value>Install a theme from a link</value>
+  </data>
+  <data name="ThemeLinkText" xml:space="preserve">
+    <value>Paste the link of an official theme (.pkg, with your license) or of a custom theme (.zip with theme.xml). VitaSharp downloads only this link.</value>
+  </data>
+  <data name="ThemeLinkDownloading" xml:space="preserve">
+    <value>Downloading</value>
+  </data>
+  <data name="ThemeLinkInvalid" xml:space="preserve">
+    <value>This is not an http or https link.</value>
+  </data>
+  <data name="ThemeLinkStatus" xml:space="preserve">
+    <value>The site did not give the file (HTTP {0}).</value>
+  </data>
+  <data name="ThemeLinkNetwork" xml:space="preserve">
+    <value>The download failed: {0}</value>
+  </data>
+  <data name="ThemeLinkTooLarge" xml:space="preserve">
+    <value>The theme was refused: it is larger than the {0} MB limit.</value>
+  </data>
+  <data name="ThemeLinkManyFiles" xml:space="preserve">
+    <value>The theme was refused: its zip has more than {0} files.</value>
+  </data>
+  <data name="ThemeLinkUnknown" xml:space="preserve">
+    <value>The link is not a theme: it gave neither a .pkg nor a .zip (it may be a web page).</value>
+  </data>
+  <data name="ThemeLinkNoTheme" xml:space="preserve">
+    <value>The zip has no theme.xml: it is not a PS Vita theme.</value>
+  </data>
+  <data name="ThemeLinkPath" xml:space="preserve">
+    <value>The theme was refused: its zip has a file outside the theme's folder ({0}).</value>
+  </data>
+  <data name="ThemeLinkOtherPackage" xml:space="preserve">
+    <value>This .pkg is not a theme: install it with the "PKG with license" button.</value>
+  </data>
+  <data name="ThemeLinkNoLicense" xml:space="preserve">
+    <value>The theme was not installed: an official theme needs its license, from your account.</value>
+  </data>
   <data name="ThemePathOutside" xml:space="preserve">
     <value>The theme was refused: its theme.xml points outside the theme's folder ({0}).</value>
   </data>

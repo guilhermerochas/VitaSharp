@@ -72,7 +72,7 @@ public static class PkgFixture
     public static byte[] BuildTheme(string contentId, params (string Name, byte[]? Data)[] files)
     {
         string titleId = contentId.Substring(7, 9);
-        byte[] sfo = Sfo(("CONTENT_ID", contentId), ("TITLE", "Theme"), ("TITLE_ID", titleId));
+        byte[] sfo = Sfo(("CATEGORY", "ac"), ("CONTENT_ID", contentId), ("TITLE", "Theme"), ("TITLE_ID", titleId));
         var all = new List<(string Name, byte[]? Data)> { ("sce_sys", null), ("sce_sys/param.sfo", sfo) };
         all.AddRange(files);
         return Package(contentId, 0x1F, sfo, all);

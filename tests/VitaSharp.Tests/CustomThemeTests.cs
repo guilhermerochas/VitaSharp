@@ -49,9 +49,9 @@ public sealed class CustomThemeTests : IDisposable
         return folder;
     }
 
-    private void MakeShellDatabase()
+    internal static void MakeShellDatabase(string fsRoot)
     {
-        string path = FirmwareLayout.ShellDatabase.Host(FsRoot, FirmwareLayout.ShellAppDatabase);
+        string path = FirmwareLayout.ShellDatabase.Host(fsRoot, FirmwareLayout.ShellAppDatabase);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string languages = string.Concat(Enumerable.Range(0, 26).Select(i => $",title{i} BLOB,provider{i} BLOB"));
         Batteries_V2.Init();
@@ -124,7 +124,7 @@ public sealed class CustomThemeTests : IDisposable
     {
         CustomTheme.Install(MakeTheme(), FsRoot);
         Assert.Equal(0, CustomTheme.Sync(FsRoot)); // the shell never ran: no database to write
-        MakeShellDatabase();
+        MakeShellDatabase(FsRoot);
         Assert.Equal(1, CustomTheme.Sync(FsRoot));
         Assert.Equal(0, CustomTheme.Sync(FsRoot));
         Assert.Equal(["ux0:customtheme/My_Theme"], CustomTheme.RegisteredIds(FsRoot)!);
@@ -140,17 +140,17 @@ public sealed class CustomThemeTests : IDisposable
         Assert.Equal(["installed themes: none"], SystemTheme.InstalledLines(FsRoot));
         CustomTheme.Install(MakeTheme(), FsRoot);
         Directory.CreateDirectory(FirmwareLayout.Themes.Host(FsRoot, "EP0001-TEST"));
-        MakeShellDatabase();
+        MakeShellDatabase(FsRoot);
         CustomTheme.Sync(FsRoot);
         Assert.Equal(
             ["installed theme: EP0001-TEST, official, folder ux0:theme/EP0001-TEST, theme.xml MISSING, in the shell's list: NO",
-             "installed theme: My_Theme, custom, folder ux0:customtheme/My_Theme, theme.xml present, in the shell's list: yes"],
+             "installed theme: My_Theme, custom, folder ux0:customtheme/My_Theme, theme.xml present, in the shell's list: yes, from folder"],
             SystemTheme.InstalledLines(FsRoot));
 
         var registry = Registry.Open(FsRoot);
         registry.Define(SystemTheme.CurrentThemeKey, Registry.KeyType.Str, 0x100);
         Assert.True(registry.Set("/CONFIG/THEME/", "current_theme", "ux0:customtheme/My_Theme\0"u8));
-        Assert.Equal("theme: custom My_Theme, folder ux0:customtheme/My_Theme, theme.xml present", SystemTheme.CaptureLine(registry, FsRoot));
+        Assert.Equal("theme: custom My_Theme, folder ux0:customtheme/My_Theme, theme.xml present, from folder", SystemTheme.CaptureLine(registry, FsRoot));
     }
 
     [Theory]

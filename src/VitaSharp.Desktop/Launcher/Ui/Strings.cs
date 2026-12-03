@@ -266,6 +266,10 @@ public static class Strings
     public static string ChooseVpk => T();
     public static string ChoosePkg => T();
     public static string ChooseFolder => T();
+    public static string ChooseThemeLink => T();
+    public static string ThemeLinkTitle => T();
+    public static string ThemeLinkText => T();
+    public static string ThemeLinkDownloading => T();
     public static string Queue => T();
     public static string ClearFinished => T();
     public static string QueueEmpty => T();

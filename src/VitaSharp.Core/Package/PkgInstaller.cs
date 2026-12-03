@@ -165,15 +165,15 @@ public static class PkgInstaller
             PkgContentType.App => Io.FirmwareLayout.Applications.OnDevice(ux0Root, titleId),
             PkgContentType.Patch => Io.FirmwareLayout.Patches.OnDevice(ux0Root, titleId),
             PkgContentType.Dlc => Io.FirmwareLayout.AddCont.OnDevice(ux0Root, titleId, pkg.ContentId[20..]),
-            _ => Io.FirmwareLayout.Themes.OnDevice(ux0Root, pkg.ContentId),
+            _ => Io.FirmwareLayout.Themes.OnDevice(ux0Root, Io.FirmwareLayout.ThemeId(pkg.ContentId)),
         };
         // the licence goes where the firmware keeps it (the promoter: ux0:license/app/<title id>, addcont/<title
-        // id>/<content folder>, theme)
+        // id>/<content folder>, theme/<theme id>)
         string licDir = type switch
         {
             PkgContentType.App or PkgContentType.Patch => Io.FirmwareLayout.ApplicationLicenses.OnDevice(ux0Root, titleId),
             PkgContentType.Dlc => Io.FirmwareLayout.AddContLicenses.OnDevice(ux0Root, titleId, pkg.ContentId[20..]),
-            _ => Io.FirmwareLayout.ThemeLicenses.OnDevice(ux0Root),
+            _ => Io.FirmwareLayout.ThemeLicenses.OnDevice(ux0Root, Io.FirmwareLayout.ThemeId(pkg.ContentId)),
         };
 
         Thread thread = Thread.CurrentThread;
@@ -208,12 +208,17 @@ public static class PkgInstaller
         }
 
         Directory.CreateDirectory(licDir);
-        File.WriteAllBytes(Path.Combine(licDir, pkg.ContentId + ".rif"), license);
+        // a theme's has the name the firmware asks SceNpDrm for, the only one it opens
+        File.WriteAllBytes(Path.Combine(licDir, type == PkgContentType.Theme ? AccountRifName : pkg.ContentId + ".rif"), license);
         Directory.CreateDirectory(Path.Combine(dest, "sce_sys", "package"));
         File.WriteAllBytes(Path.Combine(dest, "sce_sys", "package", "work.bin"), license);
         if (type is PkgContentType.App or PkgContentType.Patch)
         {
             AppMeta.Installed(ux0Root, titleId, log);
+        }
+        else if (type == PkgContentType.Theme)
+        {
+            ThemeOrigin.Write(dest, ThemeOrigin.Package);
         }
 
         return new InstalledTitle(titleId, sfo.Title, dest, type) { Kind = kind };

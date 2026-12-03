@@ -12,7 +12,7 @@ namespace VitaSharp.Core.Package;
 /// lives in ux0:customtheme/&lt;name&gt; and has a row in the shell's tbl_theme (ur0:shell/db/app.db) whose id is that
 /// folder. FW 3.74 shell.self mounts (and wants the licence of) the themes of ux0:theme only; any other folder it reads
 /// directly. Official themes are never installed here: they come from their .pkg with the account's licence
-/// (<see cref="PkgInstaller"/>).
+/// (<see cref="PkgInstaller"/>); they share the description (theme.xml) and the row in tbl_theme.
 /// </summary>
 public sealed record CustomTheme(string Title, string Provider, int ContentVersion, string? PackageImage, string? HomePreview, string? StartPreview)
 {
@@ -50,6 +50,12 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
             RejectLinks(entry);
         }
 
+        return Describe(directory);
+    }
+
+    /// <summary>What theme.xml says of the theme in <paramref name="directory"/>, custom or official.</summary>
+    private static CustomTheme Describe(string directory)
+    {
         XElement root;
         try
         {
@@ -90,18 +96,24 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
     public static string Destination(string source, string fsRoot)
     {
         string folder = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(source)));
+        return FirmwareLayout.CustomThemes.Host(fsRoot, SafeName(folder));
+    }
+
+    /// <summary><paramref name="folder"/> in characters every host and the firmware accept.</summary>
+    public static string SafeName(string folder)
+    {
         var name = new StringBuilder();
         foreach (char c in folder.Length > 64 ? folder[..64] : folder)
         {
             name.Append(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '_');
         }
 
-        return FirmwareLayout.CustomThemes.Host(fsRoot, name.Length > 0 ? name.ToString() : "theme");
+        return name.Length > 0 ? name.ToString() : "theme";
     }
 
     /// <summary>Copies the theme in <paramref name="source"/> to ux0:customtheme, over an older copy of it. The shell lists
     /// it from its next start (<see cref="Sync"/>).</summary>
-    public static CustomTheme Install(string source, string fsRoot, CancellationToken cancellationToken = default)
+    public static CustomTheme Install(string source, string fsRoot, CancellationToken cancellationToken = default, string origin = ThemeOrigin.Folder)
     {
         CustomTheme theme = Read(source);
         string destination = Destination(source, fsRoot);
@@ -116,6 +128,7 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
         {
             DeleteFolder(staging);
             Copy(new DirectoryInfo(source), staging, cancellationToken);
+            ThemeOrigin.Write(staging, origin);
             DeleteFolder(destination);
             Directory.Move(staging, destination);
         }
@@ -128,40 +141,54 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
     }
 
     /// <summary>
-    /// Brings tbl_theme in line with ux0:customtheme, as the Vita's theme homebrews do: a row for each theme that has none,
-    /// and no row for a folder that is gone. Called when the shell starts, before it opens the database (two writers at
-    /// once would damage it). Before the shell's first run there is no database: the next start registers.
+    /// Brings tbl_theme in line with ux0:customtheme, as the Vita's theme homebrews do, and with the official themes of
+    /// ux0:theme, whose row FW 3.74 shell.self writes when it installs one: a row for each theme that has none, and no row
+    /// for a folder that is gone. Called when the shell starts, before it opens the database (two writers at once would
+    /// damage it). Before the shell's first run there is no database: the next start registers.
     /// </summary>
     public static int Sync(string fsRoot, Action<string>? log = null)
     {
+        OfficialThemeMigration.Run(fsRoot, log);
         if (RegisteredIds(fsRoot) is not { } registered)
         {
             return 0;
         }
 
-        string themes = FirmwareLayout.CustomThemes.Host(fsRoot);
         var missing = new List<(string Id, CustomTheme Theme, long Size)>();
-        foreach (string directory in Directory.Exists(themes) ? Directory.GetDirectories(themes) : [])
+        var gone = new List<string>();
+        foreach (FirmwareFolder themes in new[] { FirmwareLayout.Themes, FirmwareLayout.CustomThemes })
         {
-            string id = FirmwareLayout.CustomThemes.Guest(Path.GetFileName(directory));
-            if (registered.Contains(id) || Path.GetFileName(directory) == Staging)
+            string root = themes.Host(fsRoot);
+            foreach (string directory in Directory.Exists(root) ? Directory.GetDirectories(root) : [])
             {
-                continue;
+                string name = Path.GetFileName(directory);
+                string id = themes.Guest(name);
+                if (registered.Contains(id) || name == Staging)
+                {
+                    continue;
+                }
+
+                if (themes == FirmwareLayout.Themes && !FirmwareLayout.ThemeLicenseFiles(fsRoot, name).Any())
+                {
+                    log?.Invoke($"theme: {id} skipped (no licence in {FirmwareLayout.ThemeLicenses.Guest(name)})");
+                    continue;
+                }
+
+                try
+                {
+                    CustomTheme theme = themes == FirmwareLayout.Themes ? Describe(directory) : Read(directory);
+                    missing.Add((id, theme, new DirectoryInfo(directory).EnumerateFiles("*", AllEntries(recurse: true)).Sum(file => file.Length)));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    log?.Invoke($"theme: {id} skipped ({e.GetType().Name})");
+                }
             }
 
-            try
-            {
-                missing.Add((id, Read(directory), new DirectoryInfo(directory).EnumerateFiles("*", AllEntries(recurse: true)).Sum(file => file.Length)));
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
-            {
-                log?.Invoke($"custom theme: {id} skipped ({e.GetType().Name})");
-            }
+            string prefix = themes.Guest() + "/";
+            gone.AddRange(registered.Where(id => id.StartsWith(prefix, StringComparison.Ordinal) && !Directory.Exists(themes.Host(fsRoot, id[prefix.Length..].TrimEnd('/')))));
         }
 
-        string prefix = FirmwareLayout.CustomThemes.Guest() + "/";
-        var gone = registered.Where(id => id.StartsWith(prefix, StringComparison.Ordinal)
-            && !Directory.Exists(FirmwareLayout.CustomThemes.Host(fsRoot, id[prefix.Length..].TrimEnd('/')))).ToList();
         if (missing.Count + gone.Count == 0)
         {
             return 0;
@@ -185,7 +212,7 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
             foreach ((string id, CustomTheme theme, long size) in missing)
             {
                 changed += Insert(database, id, theme, size, log);
-                log?.Invoke($"custom theme: {id} registered");
+                log?.Invoke($"theme: {id} registered");
             }
 
             return changed;

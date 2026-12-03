@@ -180,10 +180,11 @@ public sealed partial class MainWindow
             _k.IconChip("download", 52).Also(c => c.HorizontalAlignment = HorizontalAlignment.Center),
             _k.Text(S.DropHere, 15, FontWeight.SemiBold).Also(t => t.HorizontalAlignment = HorizontalAlignment.Center),
             _k.Text(S.DropHint, 12.5, color: static p => p.Muted).Also(t => t.HorizontalAlignment = HorizontalAlignment.Center),
-            _k.HStack(10,
+            _k.Flow(10,
                 _k.Primary(S.ChooseVpk, "folder", () => _ = InstallVpk(), 42, 0),
                 _k.Secondary(S.ChoosePkg, "key", () => _ = InstallPkg(), 42),
-                _k.Secondary(S.ChooseFolder, null, () => _ = AddFolder(), 42)).Also(b => { b.HorizontalAlignment = HorizontalAlignment.Center; b.Margin = new Thickness(0, 6, 0, 0); }));
+                _k.Secondary(S.ChooseFolder, null, () => _ = AddFolder(), 42),
+                _k.Secondary(S.ChooseThemeLink, null, () => _ = InstallThemeLink(), 42)).Also(b => { b.HorizontalAlignment = HorizontalAlignment.Center; b.Margin = new Thickness(0, 6, 0, 0); }));
         page.Children.Add(_k.Dashed(drop, 230));
 
         var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 26, 0, 12) };
@@ -302,6 +303,39 @@ public sealed partial class MainWindow
         if (dir != null)
         {
             await EnqueueFolder(dir);
+        }
+    }
+
+    /// <summary>Asks for a theme's link and queues its download and install.</summary>
+    async Task InstallThemeLink()
+    {
+        Uri? link = null;
+        Window? dlg = null;
+        var address = new TextBox { Watermark = "https://", AcceptsReturn = false, CornerRadius = new CornerRadius(12) };
+        var error = _k.Wrap("", 12.5, static p => p.Danger).Also(t => t.IsVisible = false);
+        void Submit()
+        {
+            try
+            {
+                link = ThemeLink.Parse(address.Text);
+                dlg?.Close();
+            }
+            catch (InvalidDataException e)
+            {
+                error.Text = e.Message;
+                error.IsVisible = true;
+            }
+        }
+
+        var buttons = _k.HStack(8, _k.Secondary(S.Cancel, null, () => dlg?.Close(), 40), _k.Primary(S.Install, null, Submit, 40, 100));
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        var panel = _k.VStack(12, _k.Heading(S.ThemeLinkTitle, 18), _k.Wrap(S.ThemeLinkText, 13.5, static p => p.TextSoft), address, error, buttons);
+        panel.Margin = new Thickness(24);
+        dlg = Dialog(panel, 500);
+        await dlg.ShowDialog(this);
+        if (link != null)
+        {
+            EnqueueThemeLink(link);
         }
     }
 
@@ -535,6 +569,26 @@ public sealed partial class MainWindow
             },
         });
     }
+
+    /// <summary>A theme's link: downloaded to a temporary folder and installed as a .pkg or a theme's folder is.</summary>
+    internal void EnqueueThemeLink(Uri link) => Enqueue(new InstallJob
+    {
+        Name = ThemeLink.Name(link),
+        Work = async (job, ct) =>
+        {
+            job.Detail = S.ThemeLinkDownloading;
+            var questions = new ThemeLinkQuestions
+            {
+                License = (_, info) => Dispatcher.UIThread.InvokeAsync(() => AskPkgLicense(info.ContentId + ".pkg", info)),
+                Replace = title => Dispatcher.UIThread.InvokeAsync(() => Confirm(S.ReplaceTheme(title))),
+            };
+            using HttpClient http = ThemeLink.CreateClient();
+            string installed = await Task.Run(() => ThemeLink.InstallAsync(http, link, Program.FsRoot, questions,
+                msg => Dispatcher.UIThread.Post(() => AppendLog(msg)), p => Report(job, p), ct), ct);
+            job.Detail = S.InstalledTheme(installed);
+            return null;
+        },
+    });
 
     /// <summary>An application just installed that is encrypted and has no license: the warning goes to the job and
     /// the log at once (the installation stays; the library marks the game until its license is installed).</summary>

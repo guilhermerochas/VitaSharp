@@ -128,13 +128,13 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
 
     // the fake licence of ZrifTests (content ID EP0001-PCSE00000_00-0000000000000001), as PkgInstallTests
     private const string ThemeZrif = "KO5ifR1dg/Fh7nENQDbVAGy/ASowxOc/AUEhYRFRMXEJSSlpGVk5+dEYH9wAAJu/CQk=";
-    private const string ThemeContentId = "EP0001-PCSE00000_00-0000000000000001";
+    private const string ThemeContentId = "EP0001-PCSE00000_00-0000000000000001", ThemeId = "PCSE00000-0000000000000001";
 
     private static readonly byte[] s_themeXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><theme format-ver=\"01.00\"/>"u8.ToArray();
 
     /// <summary>A theme .pkg (content type 0x1F) installs as the firmware keeps it: the files in
-    /// ux0:theme/&lt;content id&gt;, the licence in ux0:license/theme/&lt;content id&gt;.rif (the folders FW 3.74
-    /// shell.self lists and checks).</summary>
+    /// ux0:theme/&lt;id&gt;, the licence in ux0:license/theme/&lt;id&gt;/ with the name SceNpDrm gives (the folders FW 3.74
+    /// shell.self lists and SceAppMgr checks).</summary>
     private string InstallTheme()
     {
         string pkg = Path.Combine(_root, "theme.pkg");
@@ -154,12 +154,12 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
     public void ThemeDataMountMountsAnInstalledThemeByItsContentId()
     {
         string installed = InstallTheme();
-        Assert.Equal(Path.Combine(_root, "ux0", "theme", ThemeContentId), installed);
+        Assert.Equal(Path.Combine(_root, "ux0", "theme", ThemeId), installed);
         Assert.Equal(s_themeXml, File.ReadAllBytes(Path.Combine(installed, "theme.xml")));
-        Assert.True(File.Exists(Path.Combine(_root, "ux0", "license", "theme", ThemeContentId + ".rif")));
+        Assert.True(File.Exists(Path.Combine(_root, "ux0", "license", "theme", ThemeId, Core.Package.PkgInstaller.AccountRifName)));
 
         (AppMgr mgr, Emulator emu) = Make();
-        uint mp = Alloc(16), id = Str(ThemeContentId);
+        uint mp = Alloc(16), id = Str(ThemeId);
         Assert.Equal(0, Call<int>(mgr, "sceAppMgrThemeDataMount", id, 0u, 0u, mp));
         string dev = GuestMemory.ReadCString(mp, 16);
         Assert.EndsWith(":", dev);
@@ -168,8 +168,8 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
 
         // the preview of another folder at the same time (path given, licence given) gets its own mount point
         uint preview = Alloc(16);
-        Assert.Equal(0, Call<int>(mgr, "_sceAppMgrThemeDataMount", id, Str("ux0:theme/" + ThemeContentId),
-            Str("ux0:license/theme/" + ThemeContentId + ".rif"), preview));
+        Assert.Equal(0, Call<int>(mgr, "_sceAppMgrThemeDataMount", id, Str("ux0:theme/" + ThemeId),
+            Str($"ux0:license/theme/{ThemeId}/{Core.Package.PkgInstaller.AccountRifName}"), preview));
         string previewDev = GuestMemory.ReadCString(preview, 16);
         Assert.NotEqual(dev, previewDev);
         Assert.Equal(Path.Combine(installed, "theme.xml"), emu.Vfs.Resolve(previewDev + "theme.xml"));
@@ -182,18 +182,65 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
     }
 
     /// <summary>The errors of sceAppMgrThemeDataMount: no content ID or no mount point 0x80802016, a theme that is not
-    /// installed 0x80801002, and nothing is mounted for them.</summary>
+    /// installed 0x80010002 (its param.sfo's), an id of another form or a path without a licence 0x80800001, and nothing is
+    /// mounted for them.</summary>
     [Fact]
     public void ThemeDataMountRejectsMissingThemesAndPointers()
     {
         (AppMgr mgr, Emulator emu) = Make();
-        uint mp = Alloc(16), id = Str(ThemeContentId);
+        uint mp = Alloc(16), id = Str(ThemeId), rif = Str("ux0:license/theme/NOPE.rif");
         Assert.Equal(ERR_NULL_POINTER, Call<int>(mgr, "sceAppMgrThemeDataMount", 0u, 0u, 0u, mp));
         Assert.Equal(ERR_NULL_POINTER, Call<int>(mgr, "sceAppMgrThemeDataMount", id, 0u, 0u, 0u));
-        Assert.Equal(unchecked((int)0x80801002), Call<int>(mgr, "sceAppMgrThemeDataMount", id, 0u, 0u, mp));
-        Assert.Equal(unchecked((int)0x80801002), Call<int>(mgr, "sceAppMgrThemeDataMount", id, Str("ux0:theme/NOPE"), 0u, mp));
+        Assert.Equal(unchecked((int)0x80010002), Call<int>(mgr, "sceAppMgrThemeDataMount", id, 0u, 0u, mp));
+        Assert.Equal(unchecked((int)0x80010002), Call<int>(mgr, "sceAppMgrThemeDataMount", id, Str("ux0:theme/NOPE"), rif, mp));
+        Assert.Equal(unchecked((int)0x80800001), Call<int>(mgr, "sceAppMgrThemeDataMount", id, Str("ux0:theme/NOPE"), 0u, mp));
+        Assert.Equal(unchecked((int)0x80800001), Call<int>(mgr, "sceAppMgrThemeDataMount", Str(ThemeContentId), 0u, 0u, mp));
         Assert.Equal("", GuestMemory.ReadCString(mp, 16));
         Assert.False(emu.Vfs.IsMounted("theme0"));
+    }
+
+    /// <summary>SceAppMgr 3.74 mounts a theme only with a readable sce_sys/param.sfo of an additional content (0x80010002,
+    /// 0x80800034) and its licence in ux0:license/theme/&lt;id&gt;/ (0x80800004).</summary>
+    [Fact]
+    public void ThemeDataMountWantsTheParamSfoAndTheLicence()
+    {
+        string installed = InstallTheme();
+        (AppMgr mgr, Emulator emu) = Make();
+        uint mp = Alloc(16), id = Str(ThemeId);
+        int Mount() => Call<int>(mgr, "sceAppMgrThemeDataMount", id, 0u, 0u, mp);
+
+        string licence = Path.Combine(_root, "ux0", "license", "theme", ThemeId, Core.Package.PkgInstaller.AccountRifName);
+        File.Move(licence, licence + ".away");
+        Assert.Equal(unchecked((int)0x80800004), Mount());
+        File.Move(licence + ".away", licence);
+
+        string sfo = Path.Combine(installed, "sce_sys", "param.sfo");
+        byte[] original = File.ReadAllBytes(sfo);
+        File.WriteAllBytes(sfo, PkgFixture.Sfo(("CATEGORY", "gd"), ("TITLE_ID", "PCSE00000")));
+        Assert.Equal(unchecked((int)0x80800034), Mount());
+        File.Delete(sfo);
+        Assert.Equal(unchecked((int)0x80010002), Mount());
+        Assert.Equal("", GuestMemory.ReadCString(mp, 16));
+        Assert.False(emu.Vfs.IsMounted("theme0"));
+
+        File.WriteAllBytes(sfo, original);
+        Assert.Equal(0, Mount());
+    }
+
+    /// <summary>A theme an earlier version installed under its whole content ID moves to the firmware's names and mounts.</summary>
+    [Fact]
+    public void AThemeInstalledUnderItsContentIdMovesToTheFirmwaresNames()
+    {
+        string installed = InstallTheme();
+        string themes = Path.Combine(_root, "ux0", "theme"), licences = Path.Combine(_root, "ux0", "license", "theme");
+        Directory.Move(installed, Path.Combine(themes, ThemeContentId));
+        File.Move(Path.Combine(licences, ThemeId, Core.Package.PkgInstaller.AccountRifName), Path.Combine(licences, ThemeContentId + ".rif"));
+        Directory.Delete(Path.Combine(licences, ThemeId));
+
+        Assert.Equal(1, Core.Package.OfficialThemeMigration.Run(_root));
+        Assert.Equal(0, Core.Package.OfficialThemeMigration.Run(_root));
+        (AppMgr mgr, Emulator _) = Make();
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrThemeDataMount", Str(ThemeId), 0u, 0u, Alloc(16)));
     }
 
     /// <summary>The F8 capture names the applied theme (/CONFIG/THEME/current_theme) and its folder, with whether its
@@ -207,15 +254,15 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal("theme: unknown (no system registry)", Core.Firmware.SystemTheme.CaptureLine(null, _root));
         Assert.Contains("the default", Core.Firmware.SystemTheme.CaptureLine(registry, _root));
 
-        string folder = "ux0:theme/" + ThemeContentId;
+        string folder = "ux0:theme/" + ThemeId;
         Assert.True(registry.Set("/CONFIG/THEME/", "current_theme", System.Text.Encoding.UTF8.GetBytes(folder + "\0")));
         string missing = Core.Firmware.SystemTheme.CaptureLine(registry, _root);
-        Assert.Contains($"installed {ThemeContentId}, folder {folder}, theme.xml MISSING", missing);
-        Assert.Contains("ux0:license/theme/" + ThemeContentId + ".rif MISSING", missing);
+        Assert.Contains($"installed {ThemeId}, folder {folder}, theme.xml MISSING", missing);
+        Assert.Contains("ux0:license/theme/" + ThemeId + " MISSING", missing);
 
         InstallTheme();
         string line = Core.Firmware.SystemTheme.CaptureLine(registry, _root);
-        Assert.Equal($"theme: installed {ThemeContentId}, folder {folder}, theme.xml present, licence ux0:license/theme/{ThemeContentId}.rif present", line);
+        Assert.Equal($"theme: installed {ThemeId}, folder {folder}, theme.xml present, licence ux0:license/theme/{ThemeId} present, from pkg", line);
         Assert.DoesNotContain(_root, line);
 
         Assert.True(registry.Set("/CONFIG/THEME/", "current_theme", "vs0:data/internal/theme/theme_01"u8));

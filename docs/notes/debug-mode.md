@@ -214,8 +214,8 @@ also keeps a compact record of every draw and scene of the last 128 presented fr
   src=<source>`, and `scale=` on its `[scene] begin` lines. The F8 report's "Where" says the session's internal
   resolution (context.txt `gpu: internal resolution ...` at the start and the stop).
 - context.txt `theme:` (Firmware/SystemTheme.cs): the home screen's applied theme (`/CONFIG/THEME/current_theme`):
-  `the default`, `built-in, folder vs0:...`, or `installed <content id>, folder ux0:theme/<content id>` with whether
-  its `theme.xml` and its licence (`ux0:license/theme/<content id>.rif`) are where the shell opens them. Guest paths
+  `the default`, `built-in, folder vs0:...`, or `installed <id>, folder ux0:theme/<id>` with whether
+  its `theme.xml` and its licence (`ux0:license/theme/<id>/`) are where the shell opens them. Guest paths
   only, never the host's.
 - `index.txt`, one line per frame:
 

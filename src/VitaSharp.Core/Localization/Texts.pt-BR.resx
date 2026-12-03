@@ -150,6 +150,48 @@
   <data name="ThemeIsOfficial" xml:space="preserve">
     <value>Este é um tema oficial: instale o .pkg dele com a licença.</value>
   </data>
+  <data name="ChooseThemeLink" xml:space="preserve">
+    <value>Tema por link</value>
+  </data>
+  <data name="ThemeLinkTitle" xml:space="preserve">
+    <value>Instalar um tema por link</value>
+  </data>
+  <data name="ThemeLinkText" xml:space="preserve">
+    <value>Cole o link de um tema oficial (.pkg, com a sua licença) ou de um tema personalizado (.zip com theme.xml). O VitaSharp só baixa esse link.</value>
+  </data>
+  <data name="ThemeLinkDownloading" xml:space="preserve">
+    <value>Baixando</value>
+  </data>
+  <data name="ThemeLinkInvalid" xml:space="preserve">
+    <value>Isto não é um link http ou https.</value>
+  </data>
+  <data name="ThemeLinkStatus" xml:space="preserve">
+    <value>O site não entregou o arquivo (HTTP {0}).</value>
+  </data>
+  <data name="ThemeLinkNetwork" xml:space="preserve">
+    <value>O download falhou: {0}</value>
+  </data>
+  <data name="ThemeLinkTooLarge" xml:space="preserve">
+    <value>O tema foi recusado: passa do limite de {0} MB.</value>
+  </data>
+  <data name="ThemeLinkManyFiles" xml:space="preserve">
+    <value>O tema foi recusado: o zip tem mais de {0} arquivos.</value>
+  </data>
+  <data name="ThemeLinkUnknown" xml:space="preserve">
+    <value>O link não é de um tema: não veio um .pkg nem um .zip (pode ser uma página do site).</value>
+  </data>
+  <data name="ThemeLinkNoTheme" xml:space="preserve">
+    <value>O zip não tem theme.xml: não é um tema do PS Vita.</value>
+  </data>
+  <data name="ThemeLinkPath" xml:space="preserve">
+    <value>O tema foi recusado: o zip tem um arquivo fora da pasta do tema ({0}).</value>
+  </data>
+  <data name="ThemeLinkOtherPackage" xml:space="preserve">
+    <value>Este .pkg não é um tema: instale pelo botão "PKG com licença".</value>
+  </data>
+  <data name="ThemeLinkNoLicense" xml:space="preserve">
+    <value>O tema não foi instalado: um tema oficial precisa da licença dele, da sua conta.</value>
+  </data>
   <data name="ThemePathOutside" xml:space="preserve">
     <value>O tema foi recusado: o theme.xml aponta para fora da pasta do tema ({0}).</value>
   </data>
