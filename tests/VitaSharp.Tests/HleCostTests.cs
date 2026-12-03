@@ -73,10 +73,10 @@ public sealed class HleCostTests : IDisposable
     [InlineData("sceDisplayWaitVblankStart", HleCost.SchedulerWait)]
     [InlineData("sceDisplayWaitVblankStartMultiCB", HleCost.SchedulerWait)]
     [InlineData("sceDisplayWaitSetFrameBuf", HleCost.SchedulerWait)]
-    [InlineData("sceKernelWaitSema", HleCost.SchedulerWait)]
-    [InlineData("sceKernelWaitSemaCB", HleCost.SchedulerWait)]
-    [InlineData("sceKernelSignalSema", HleCost.SchedulerWait)]
-    [InlineData("sceKernelWaitEventFlag", HleCost.SchedulerWait)]
+    [InlineData("sceKernelWaitSema", HleCost.ObjectWait)]
+    [InlineData("sceKernelWaitSemaCB", HleCost.ObjectWait)]
+    [InlineData("sceKernelSignalSema", HleCost.ObjectWait)]
+    [InlineData("sceKernelWaitEventFlag", HleCost.ObjectWait)]
     // IPC requests to a system service (the firmware library is a SceIpmi client): the caller waits for the reply
     [InlineData("sceNpTrophyGetTrophyInfo", HleCost.ServiceCall)]
     [InlineData("sceNpTrophyCreateContext", HleCost.ServiceCall)]
@@ -155,7 +155,7 @@ public sealed class HleCostTests : IDisposable
     [InlineData("sceKernelDelayThreadCB200")]
     public void DelaysAreSchedulerWaits(string name)
     {
-        Assert.Equal(Function("sceKernelWaitSema").CostClass, Function(name).CostClass);
+        Assert.Equal(HleCost.SchedulerWait, Function(name).CostClass);
     }
 
     /// <summary>The callback-processing waits are declared (<see cref="HleAttribute.CallbackWait"/>), including the
@@ -463,12 +463,24 @@ public sealed class HleCostTests : IDisposable
     /// <summary>
     /// The neighbouring contract: a wait that blocks and the signal that wakes it do go through the scheduler and pay
     /// the whole class, charged before the waiter's emulated position is settled for the block (the order is forced:
-    /// the signal is sent once the waiter is queued on the semaphore).
+    /// the signal is sent once the waiter is queued on the semaphore). A callback the wait runs first (the CB variant)
+    /// makes its own calls and does not change what the wait owes.
     /// </summary>
-    [Fact]
-    public void ABlockingWaitAndTheSignalThatWakesItPayTheWholeClass()
+    [Theory]
+    [InlineData("sceKernelWaitSema", false)]
+    [InlineData("sceKernelWaitSemaCB", true)]
+    public void ABlockingWaitAndTheSignalThatWakesItPayTheWholeClass(string waitName, bool callbackFirst)
     {
-        uint wait = Stub("sceKernelWaitSema");
+        uint wait = Stub(waitName);
+        HleRegistry hle = _harness.Emu.Hle;
+        int callbackRuns = 0;
+        uint callbackIndex = hle.RegisterHostFunction("test callback", c =>
+        {
+            callbackRuns++;
+            c.Return(0);
+        });
+        uint callback = _harness.Alloc(16);
+        Linker.WriteHleStub(callback, callbackIndex, 0);
         uint signal = Stub("sceKernelSignalSema");
         Core.Hle.Modules.ThreadMgr threadMgr = _harness.Module<Core.Hle.Modules.ThreadMgr>();
         int uid = 0;
@@ -480,6 +492,12 @@ public sealed class HleCostTests : IDisposable
         long waiterCharged = -1;
         HleHarness.GuestRun waiter = _harness.Start(t =>
         {
+            if (callbackFirst)
+            {
+                int callbackUid = HleHarness.Call(threadMgr, "sceKernelCreateCallback", "cb", 0u, callback, 0u);
+                Assert.Equal(0, HleHarness.Call(threadMgr, "sceKernelNotifyCallback", callbackUid, 1));
+            }
+
             long before = t.Core.ChargedCycles;
             Assert.Equal(0u, t.CallGuest(wait, (uint)uid, 1, 0));
             waiterCharged = t.Core.ChargedCycles - before;
@@ -500,6 +518,8 @@ public sealed class HleCostTests : IDisposable
         }, "signaller");
         _harness.Join(waiter);
         Assert.Equal(HleCosts.Cycles(HleCost.SchedulerWait), signallerCharged);
-        Assert.Equal(HleCosts.Cycles(HleCost.SchedulerWait), waiterCharged);
+        Assert.Equal(callbackFirst ? 1 : 0, callbackRuns);
+        long callbackCharged = callbackRuns * hle.GetFunction(callbackIndex).Cost;
+        Assert.Equal(HleCosts.Cycles(HleCost.SchedulerWait) + callbackCharged, waiterCharged);
     }
 }

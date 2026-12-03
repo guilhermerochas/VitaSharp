@@ -37,6 +37,12 @@ public static class BootPhases
     private static volatile bool s_recording;
     private static int s_described;
 
+    private static volatile string? s_lastLine;
+
+    /// <summary>The session's line once its first frame was presented, null before: the F8 capture writes it in
+    /// context.txt (Capture/CaptureContext.cs).</summary>
+    public static string? LastLine => s_lastLine;
+
     /// <summary>True from <see cref="Begin"/> to the first frame: the file reads are tallied per file.</summary>
     public static bool Recording => s_recording;
 
@@ -52,6 +58,7 @@ public static class BootPhases
         s_beginTicks = Stopwatch.GetTimestamp();
         s_processCpuAtBegin = ProcessCpu();
         s_files.Clear();
+        s_lastLine = null;
         Volatile.Write(ref s_described, 0);
         s_recording = true;
     }
@@ -99,8 +106,10 @@ public static class BootPhases
         var files = s_files.Select(kv => (kv.Key, kv.Value.Bytes, kv.Value.Ticks, kv.Value.Reads)).ToList();
         long deviceTicks = Interlocked.Read(ref IoTiming.DeviceTicks) - s_deviceTicksAtBegin;
         double processCpuSeconds = (ProcessCpu() - s_processCpuAtBegin).TotalSeconds;
-        return Format(Stopwatch.GetTimestamp() - s_beginTicks, ledger, files, deviceTicks, threads.ToList(), charges.ToList(),
+        string line = Format(Stopwatch.GetTimestamp() - s_beginTicks, ledger, files, deviceTicks, threads.ToList(), charges.ToList(),
             processCpuSeconds, Cpu.CpuCore.InstructionsPerSecond, Stopwatch.Frequency);
+        s_lastLine = line;
+        return line;
     }
 
     /// <summary>The line from its numbers (pure: the unit tests format known counters).</summary>

@@ -904,25 +904,23 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     internal IHleCallRecorder? HleCallRecorder { get; set; }
     private static readonly System.Runtime.CompilerServices.StrongBox<long> s_guestCodeAlloc = Util.AllocLedger.Site("guest code (CPU backend)");
 
-    /// <summary>The part of a scheduler call's cost (<see cref="VitaSharp.Core.Hle.HleCost.SchedulerWait"/>) still to be charged: it is
-    /// charged when the call goes through the scheduler (<see cref="ChargeSchedulerWork"/>), and dropped when it
-    /// returns without doing so.</summary>
+    /// <summary>The part of the running call's cost (<see cref="HleCost.ObjectWait"/>) still to be charged: it is charged
+    /// when the call goes through the scheduler (<see cref="ChargeSchedulerWork"/>), and dropped when it returns without
+    /// doing so.</summary>
     private long _deferredSchedulerCycles;
 
     /// <summary>
-    /// The cycles an HLE call charges on entry. A function declared a scheduler call (a wait, a signal that may wake a
-    /// thread) pays a kernel entry up front and the rest of its class only if the call really goes through the
-    /// scheduler: it blocks the thread or makes another thread ready (<see cref="ChargeSchedulerWork"/>). On the Vita
-    /// (threadmgr 3.74) a wait whose condition already holds (a semaphore with units left, a flag already set) and a
-    /// signal nobody waits for take the object's lock, update it and return from the kernel, the path of any other
-    /// syscall: charged a full scheduler pass, the PSM runtime's Mono, which takes and gives a semaphore around its
-    /// runtime calls (~210,000 uncontended pairs to its first frame), paced 15 s of its 22 s boot on them.
+    /// The cycles an HLE call charges on entry: its class's, but for a call on a semaphore or event flag
+    /// (<see cref="HleCost.ObjectWait"/>) a kernel entry, and the rest only if it goes through the scheduler: it blocks
+    /// the thread or makes another one ready (<see cref="ChargeSchedulerWork"/>). Charged a full scheduler pass each, the
+    /// PSM runtime's Mono, which takes and gives a semaphore around its runtime calls (~210,000 uncontended pairs to its
+    /// first frame), paced 15 s of its 22 s boot on them.
     /// </summary>
     private long ChargeAtEntry(HleFunction hleFunction)
     {
         long cost = hleFunction.Cost;
-        long entry = VitaSharp.Core.Hle.HleCosts.Cycles(VitaSharp.Core.Hle.HleCost.KernelEntry);
-        if (hleFunction.CostClass == VitaSharp.Core.Hle.HleCost.SchedulerWait && cost > entry && s_deferSchedulerCost)
+        long entry = HleCosts.Cycles(HleCost.KernelEntry);
+        if (hleFunction.CostClass == HleCost.ObjectWait && s_deferSchedulerCost)
         {
             _deferredSchedulerCycles = cost - entry;
             return entry;
@@ -932,8 +930,8 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         return cost;
     }
 
-    /// <summary>VITASHARP_SCHEDULER_COST=always (A/B): every call of a scheduler-class function pays the whole class,
-    /// whether it went through the scheduler or not (the model before the PSM boot measurement).</summary>
+    /// <summary>VITASHARP_SCHEDULER_COST=always (A/B): a call on a semaphore or event flag pays the whole class whether it
+    /// went through the scheduler or not (the model before the PSM boot measurement).</summary>
     private static readonly bool s_deferSchedulerCost = Environment.GetEnvironmentVariable(Util.EnvVars.SchedulerCost) != "always";
 
     /// <summary>
@@ -973,6 +971,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         NoteHleCallForLoop(hleFunction, s->R[0], s->R[14]);
         hleFunction.CallCount++;
         long charged0 = Core.ChargedCycles;
+        long outerDeferred = _deferredSchedulerCycles; // the wait this call runs in a callback of
         Core.ChargeInstructions(ChargeAtEntry(hleFunction));
         // tracing checks live in a separate method: a lambda capturing f here would allocate a closure on every HLE call
         bool trace = (_emu.TraceHle || _emu.TraceHleOnly != null || _emu.TraceHleFrames != null) && TraceHleCall(hleFunction, s);
@@ -1054,7 +1053,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 Wait.ServiceCall(); // the caller waits for the server's reply in the kernel (Hle.HleCost.ServiceCall)
             }
 
-            _deferredSchedulerCycles = 0; // the call neither waited nor woke a thread: a kernel entry was its cost
+            _deferredSchedulerCycles = outerDeferred; // what this call left uncharged is dropped: it was a kernel entry
             hleFunction.ChargedCycles += Core.ChargedCycles - charged0;
             hleFunction.AllocatedBytes += GC.GetAllocatedBytesForCurrentThread() - alloc0;
             if (dbg)

@@ -132,7 +132,7 @@ public sealed partial class GuestThread
     /// <summary>At an HLE call's return: the call ends, as a wait or a call by its declared cost.</summary>
     internal void SplitAtHleReturn(HleFunction function)
     {
-        if (function.CostClass is HleCost.SchedulerWait or HleCost.ServiceCall)
+        if (function.CostClass is HleCost.SchedulerWait or HleCost.ObjectWait or HleCost.ServiceCall)
         {
             SplitAt(ref _timeSplit.Waits);
             if (function.CostClass == HleCost.ServiceCall)

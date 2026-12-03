@@ -1,3 +1,4 @@
+using VitaSharp.Core.Capture;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
@@ -60,5 +61,23 @@ public sealed class BootPhasesTests
     {
         string line = BootPhases.Format(1_000_000, new long[(int)FrameLedger.Cat.Count], [], 0, [], [], 1, 0, Frequency);
         Assert.Contains("emulated CPU (unpaced) 0.00 G cycles of guest code (0.00 s)", line);
+    }
+}
+
+/// <summary>The line in the F8 capture: a recording starts long after the first frame, so its context.txt carries the
+/// line the log had.</summary>
+[Collection("guest")]
+public sealed class BootPhasesCaptureTests(GuestMemoryFixture fixture)
+{
+    [Fact]
+    public void TheCapturesContextCarriesTheSessionsLine()
+    {
+        using var harness = new HleHarness(fixture, "bootphases");
+        BootPhases.Begin();
+        Assert.DoesNotContain("PERF boot phases", CaptureContext.Describe(harness.Emu, "start"));
+        string? line = BootPhases.TakeLine([], []);
+        Assert.NotNull(line);
+        Assert.Contains(line, CaptureContext.Describe(harness.Emu, "start"));
+        Assert.Null(BootPhases.TakeLine([], [])); // one line per session
     }
 }

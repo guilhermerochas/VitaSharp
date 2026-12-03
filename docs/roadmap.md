@@ -624,7 +624,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Desempenho (PC)
 
-- [ ] [P2][M] **PSM: boot de 19-25 s** (título de teste NPNA99997, simulador oficial no PC 0,8 s). Medido (perf/psmboot, 03/12, headless): "the game's own start to the first frame" 22-25 s; nova linha `PERF boot phases` no 1º quadro (log/F8): CPU emulado a 333 MHz = 1,26 G ciclos de código do guest (3,8 s) + **5,88 G ciclos cobrados por chamadas HLE (17,7 s)**, quase todos `sceKernelSignalSema` + `sceKernelWaitSema` (211.724 pares sem disputa, 12.000 ciclos cada = 15,3 s); host: código gerado 5,2 s, compilação ARM 0,7 s, leitura 8,4 MB (10 ms de host + 1,25 s do modelo de armazenamento), shaders ~0. A/B: sem pacing 9,75 s; 444 MHz 20,1 s. Correção escrita (WIP, sem teste rodado): função de classe SchedulerWait cobra uma entrada de kernel (2.000) e o resto só quando bloqueia (Scheduler.Release/Yield) ou acorda alguém (WakeWaiters/CoreSet), como o threadmgr faz; A/B `VITASHARP_SCHEDULER_COST=always`. Falta: build + `HleCostTests`/`BootPhasesTests` (provar falha sem a correção), medir o boot depois (esperado ~-12 s), build 0 avisos/format, e o custo das chamadas VFP F64 do Mono (FPSCR IEEE → callout do interpretador em todo VFP, ~130 M callouts no ScePsmMain).
+- [ ] [P3][M] PSM: custo das chamadas VFP F64 do Mono no boot (o que sobrou do boot lento, em "Corrigido, falta o usuário
+  testar"): o FPSCR IEEE do Mono manda as operações VFP ao interpretador (~130 M callouts no `ScePsmMain`, contagem de
+  uma execução anterior). Com o modelo novo, o boot do NPNA99997 tem 3,6 s de código do guest e 4,1 s cobrados por HLE.
 - [x] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
   Android). Feito (perf/trycatch-ui): censo dos 196 sites com o motivo de cada um, nenhum em caminho por quadro e
   nenhuma exceção como fluxo normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado
@@ -3648,6 +3650,21 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
+
+- (03/12/2026, falta testar) [P2] **PSM: boot lento (19-25 s do início do jogo ao primeiro quadro).** 15 s eram cobrança
+  de ~211 mil pares `sceKernelWaitSema`/`SignalSema` sem disputa do Mono, 12.000 ciclos por chamada a 333 MHz. No
+  threadmgr 3.74 (só estudo) a espera de semáforo ou event flag já satisfeita, o poll, o clear e o sinal sem ninguém na
+  fila só pegam a trava do objeto, mudam a contagem e retornam; o escalonador entra quando a thread bloqueia ou quando o
+  sinal acorda alguém. Nova classe `HleCost.ObjectWait` (só semáforo e event flag): 2.000 ciclos na entrada, os outros
+  10.000 só nesses casos; E/S, delays, áudio e display ficam como estavam. Os 2.000 são o valor do modelo para uma entrada
+  no kernel, não medida de hardware. Medido no NPNA99997, headless, mesma janela de medida, uma execução de cada: início do
+  jogo ao 1º quadro 21,5 -> 10,6 s (desde a abertura do emulador 24,9 -> 13,6 s). A/B: `VITASHARP_SCHEDULER_COST=always`.
+  Nova linha `PERF boot phases` no log do 1º quadro e no `context.txt` do F8. Testes `HleCostTests` (2 falham com o
+  modelo antigo), `BootPhasesTests`.
+  O que testar: abrir um app PSM (GravityNinja) e ver se o primeiro quadro chega bem antes do que chegava. Como a
+  mudança vale para todos os jogos e altera o ritmo do guest: Killzone (gameplay: física e fps), Dead Space (som na fase,
+  sem cortes), Silent Hill: Book of Memories (logos até o quarto inicial, sem fechar) e Wipeout 2048 (corrida a 30 fps).
+  Se um deles piorar, comparar com a variável acima.
 
 - (03/12/2026, falta testar) [P3] **ThreadMgr: códigos de erro dos creates de semáforo, mutex, event flag e cond como
   no threadmgr 3.74.** sceKernelCreateSema devolvia 0x80020005 (INVALID_ARGUMENT) para contagem inválida; agora segue

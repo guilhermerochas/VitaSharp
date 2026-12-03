@@ -66,6 +66,11 @@ public enum HleCost
     /// <summary>A syscall that waits in, or reschedules through, the thread manager: a wait, a signal that may wake a
     /// thread, blocking I/O and device reads (12,000 cycles, ~40 us at 300 MIPS: syscall plus scheduler).</summary>
     SchedulerWait,
+    /// <summary>A wait, poll, set or signal on a threadmgr semaphore or event flag. The firmware (threadmgr 3.74) takes
+    /// the object's lock, tests and updates its count or pattern and returns; it enters the scheduler only to block the
+    /// caller or after making a waiter ready. Charged a <see cref="KernelEntry"/> on entry and the rest of
+    /// <see cref="SchedulerWait"/> only in that case (<see cref="Kernel.GuestThread.ChargeSchedulerWork"/>).</summary>
+    ObjectWait,
     /// <summary>A request to a system service over IPC (the firmware library is a SceIpmi client: np_trophy and the
     /// other NP libraries, libshellsvc, liblocation...): the caller sends the request and blocks in a kernel wait until
     /// the server replies, so it gives its core away and comes back through the scheduler
@@ -83,7 +88,7 @@ public static class HleCosts
         HleCost.UserInline => 20,
         HleCost.UserCall => 50,
         HleCost.UserLibrary => 200,
-        HleCost.SchedulerWait or HleCost.ServiceCall => 12_000,
+        HleCost.SchedulerWait or HleCost.ObjectWait or HleCost.ServiceCall => 12_000,
         _ => 2_000,
     };
 }
