@@ -1255,7 +1255,7 @@ public sealed partial class Emulator : IDisposable
         internal set => Volatile.Write(ref _interceptsButtons, value);
     }
 
-    bool _interceptsButtons;
+    private bool _interceptsButtons;
 
     /// <summary>The shell's executable in vs0:vsh/shell.</summary>
     public const string ShellSelf = "shell.self";
