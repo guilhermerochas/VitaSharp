@@ -3643,6 +3643,21 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (02/12/2026, falta testar) [P3][P] PSM: `[Error] sceKernelAllocMemBlock(ScePsmImagePng, 0xC20D060, 0x80691000) out of
+  memory` depois do `Image.Decode` + `Image.Resize/Crop` de um PNG (Nebula Sentinel, NPNA99997, emblem.png 868 bytes).
+  Feito (fix/psmpng, 02/12/2026): a origem é o próprio libpsm (FW 3.74, PCSI00011), não um valor do HLE nem o
+  orçamento de memória: o pedido é de 0x80691000 bytes (~2 GiB; o tipo é 0x0C20D060, USER_RW). O analisador do
+  cabeçalho PNG do libpsm (SceLibPsm+0x8D908) devolve o erro 0x80690001 e o decodificador (SceLibPsm+0x3E04C) usa o
+  resultado como tamanho sem checar (`(r + 0xFFF) & ~0xFFF`), primeiro no heap ScePsmResourceHeap ("couldn't allocate
+  memory -2140602367 bytes") e depois no sysmem. O erro vem porque o `Decode` libera os dados codificados do stream
+  (destrutor em SceLibPsm+0x42236, chamado de +0xB8F88) e o `Resize` decodifica de novo pelo mesmo stream: o buffer
+  já foi reaproveitado pelo heap do libpsm (o próprio buffer de saída de 0x10000 do Resize). Todo o caminho é código do
+  guest (heap e alocador do libpsm), então o Vita faz o mesmo pedido e o sysmem dele também o recusa; o libpsm trata a
+  falha e o Resize/Crop saem certos (`[psmtest] imaging.resize ok`). Mudança: a linha de erro (log e F8) agora diz o
+  tamanho em bytes, marca tamanho ≥ 2 GiB como int negativo/código de erro usado como tamanho, e diz quem pediu
+  (módulo+offset do LR, `HleModule.CallerDescription`). Teste: `PsmRuntimeTests.AnImpossibleBlockRequestLogsItsSizeAndCaller`.
+  O que testar: nada para o jogador (a linha continua, agora com `from SceLibPsm+0x3E0E4` e o tamanho explicado).
+
 - (02/12/2026, falta testar) [P3][M] Projeto próprio para o núcleo de compatibilidade: `src/VitaSharp.Core/Compat` (Allegrex, dispositivos do lado do núcleo, GE; ~18,5 mil linhas) sai do VitaSharp.Core para `src/VitaSharp.Compat` (nomes Compat, nunca PSP), na solução, referenciado pelo Core; o kernel reimplementado do núcleo (item P0 acima) fica nele ou ao lado. Objetivo: mudança dentro do Compat recompila só ele (assembly de referência inalterado não reconstrói o Core) e fronteira clara. Mover sem mudar comportamento; suíte inteira verde; Android (NativeAOT) e os três sistemas compilando; README (estrutura do projeto) atualizado.
   Feito (refactor/compatproj, 02/12/2026): `src/VitaSharp.Compat` (Allegrex, Ge, Psp, mailbox, SRAM compartilhada:
   55 arquivos por `git mv` + 3 novos, ~17,6 mil linhas) na solução e no `VitaSharp.Android.sln`, referenciado pelo Core; o Compat
