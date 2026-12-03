@@ -184,10 +184,7 @@ public sealed partial class Emulator
             throw new TitleKeyException(TitleId, error);
         }
 
-        string fsRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Options.FsRoot));
-        string dataRoot = Path.GetDirectoryName(fsRoot) ?? fsRoot;
-        byte[] folderHash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(AppPath.ToUpperInvariant()));
-        string view = Path.Combine(dataRoot, "cache", "pfs", $"{TitleId}-{Convert.ToHexString(folderHash, 0, 8)}");
+        string view = PfsViewFolder(AppPath, TitleId);
         Package.Pfs.PfsKeyMismatchException? mismatch = null;
         int mounted = MountApp0ThroughPfsMgr(key, () =>
         {
@@ -215,6 +212,63 @@ public sealed partial class Emulator
         }
 
         Klicensee = key;
+    }
+
+    /// <summary>Where the decrypted view of the PFS image in <paramref name="appPath"/> is kept: with the emulator's
+    /// caches, next to the file system.</summary>
+    private string PfsViewFolder(string appPath, string name)
+    {
+        string fsRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Options.FsRoot));
+        string dataRoot = Path.GetDirectoryName(fsRoot) ?? fsRoot;
+        byte[] folderHash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(appPath.ToUpperInvariant()));
+        return Path.Combine(dataRoot, "cache", "pfs", $"{name}-{Convert.ToHexString(folderHash, 0, 8)}");
+    }
+
+    /// <summary>
+    /// The decrypted view of another application's PFS image (sceAppMgrGameDataMount of <paramref name="guestPath"/>),
+    /// opened with its licence as app0's is (<see cref="OpenApp0Image"/>): the same licence read, key query and checks.
+    /// 0 and the view's folder, or the firmware's error; the log names the step that stopped the mount.
+    /// </summary>
+    internal int OpenGameDataImage(string guestPath, string appPath, string? licenseFile, out string? view)
+    {
+        view = null;
+        if (licenseFile == null)
+        {
+            return GameDataMountFailure(0, TitleLicense.NoLicenseError, guestPath, "it has no licence");
+        }
+
+        int read = ReadLicence(licenseFile, out byte[] license);
+        if (read < 0)
+        {
+            int readError = read == SceError.IO_ENOENT ? TitleLicense.NoLicenseError : LicenceReadError;
+            return GameDataMountFailure(1, readError, guestPath, $"the licence {LogPath(licenseFile)} could not be read (0x{read:X8})");
+        }
+
+        string? activationFile = Vfs.Resolve("tm0:npdrm/act.dat");
+        byte[] activation = activationFile != null && File.Exists(activationFile) ? File.ReadAllBytes(activationFile) : [];
+        int error = TitleKeyThroughNpDrm(license, activation, out byte[]? key);
+        if (error != 0 || key == null)
+        {
+            return GameDataMountFailure(2, error != 0 ? error : LicenseTitleKey.BadLicense, guestPath,
+                $"the title key of its licence {LogPath(licenseFile)} ({LicenceSummary(license)}) is not available");
+        }
+
+        try
+        {
+            view = Package.Pfs.PfsApp0View.Open(appPath, key, PfsViewFolder(appPath, Path.GetFileName(appPath)), Log.Info);
+            return 0;
+        }
+        catch (Package.Pfs.PfsKeyMismatchException e)
+        {
+            return GameDataMountFailure(3, LicenseTitleKey.BadLicense, guestPath, e.Message);
+        }
+    }
+
+    /// <summary>Logs the step that stopped a game data mount and gives its error back.</summary>
+    private int GameDataMountFailure(int step, int error, string guestPath, string detail)
+    {
+        Log.Warn($"[gamedata] {TitleId}: {guestPath} is a PFS image and was not mounted, step {step + 1} of {s_app0MountSteps.Length} ({s_app0MountSteps[step]}): {detail} (0x{error:X8})");
+        return error;
     }
 
     /// <summary>ScePfsMgrForKernel's library NID and its kscePfsMount (fixed by the firmware's export table).</summary>

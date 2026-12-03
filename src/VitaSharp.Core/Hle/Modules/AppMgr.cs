@@ -283,7 +283,9 @@ public sealed partial class AppMgr : HleModule
 
     /// <summary>psp2/appmgr.h: <c>int (const char *app_path, const char *patch_path, const char *rif_path, char
     /// *mount_point)</c>. Installed applications are stored decrypted, so the app directory is mounted as is (a patch
-    /// directory is not overlaid; the rif is not checked).</summary>
+    /// directory is not overlaid). A directory that is still a PFS image (Welcome Park in pd0:, whose guide movie the
+    /// initial setup plays) is opened with its licence's title key as appmgr 3.74 does: the rif given, or the one the
+    /// device keeps for the application when none is; a failure fails the mount.</summary>
     [Hle]
     int sceAppMgrGameDataMount(uint appPath, uint patchPath, uint rifPath, uint mountPoint)
     {
@@ -293,12 +295,44 @@ public sealed partial class AppMgr : HleModule
         if (host == null || !Directory.Exists(host)) return ERR_NOT_FOUND;
         if (patchPath != 0 && GuestMemory.ReadCString(patchPath, 0x400) is { Length: > 0 } patch)
             Log.Info($"sceAppMgrGameDataMount: patch {patch} not overlaid");
+        string? view = null;
+        if (Package.Pfs.PfsApp0View.IsImage(host))
+        {
+            string rif = rifPath != 0 ? GuestMemory.ReadCString(rifPath, 0x400) : "";
+            string? licence = rif.Length != 0 ? Emu.Vfs.Resolve(rif) : GameDataLicence(app, host);
+            int error = Emu.OpenGameDataImage(app, host, licence, out view);
+            if (error != 0)
+            {
+                return error;
+            }
+        }
+
         string dev = $"gd{Interlocked.Increment(ref _gameDataMounts)}";
         Emu.Vfs.Mount(dev, host);
+        if (view != null)
+        {
+            Emu.Vfs.AddPfsView(dev, view);
+        }
+
+        Log.Info($"[gamedata] {Emu.TitleId}: {app} mounted as {dev}: ({(view != null ? "PFS image, decrypted" : "plain folder")})");
         lock (_mounts) _mounts.Add(dev);
         GuestMemory.Fill(mountPoint, 0, 16);
         GuestMemory.WriteCString(mountPoint, dev + ":", 16);
         return 0;
+    }
+
+    /// <summary>The licence appmgr uses when the game data mount names none: the one in license/app/&lt;the param.sfo's
+    /// title&gt; of the application's own device; null when there is none.</summary>
+    private string? GameDataLicence(string app, string host)
+    {
+        string sfo = Io.Vfs.ResolveCaseInsensitive(host, "sce_sys/param.sfo");
+        string? device = Emu.Vfs.Resolve(app[..(app.IndexOf(':') + 1)]);
+        if (device == null || !File.Exists(sfo))
+        {
+            return null;
+        }
+
+        return Io.FirmwareLayout.ApplicationLicenseFilesOnDevice(device, Package.Sfo.Load(sfo).TitleId).FirstOrDefault();
     }
 
     /// <summary>Syscall form: the 16-byte mount point goes to <c>SceAppMgrGameDataMountOpt.mount_point</c> (+0).</summary>

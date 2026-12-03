@@ -1258,7 +1258,7 @@ erros da regra comum acima (0x80100620, ou 0x80100600 com `eventParam == NULL`),
 
 #### sceAppMgrGameDataMount
 - [x] **Prioridade:** P1 · **Biblioteca:** SceAppMgrUser · **NID:** 0x4993876C
-- **Status (p1):** feito (`AppMgr.cs`), protótipo do header. Monta a pasta do app (já descriptografada) num alias `gdN:`; o patch não é sobreposto (só logado) e o rif não é checado. Syscall `_sceAppMgrGameDataMount` escreve em `opt->mount_point` (`SceAppMgrGameDataMountOpt` 0x18).
+- **Status (p1):** feito (`AppMgr.cs`), protótipo do header. Monta a pasta do app (já descriptografada) num alias `gdN:`; o patch não é sobreposto (só logado). Uma pasta que ainda é imagem PFS é montada com a licença do app, como no lançamento (sem rif indicado, a de `license/app/<TITLE_ID>` no mesmo dispositivo); sem licença ou sem a chave, devolve o erro do firmware e não monta. Syscall `_sceAppMgrGameDataMount` escreve em `opt->mount_point` (`SceAppMgrGameDataMountOpt` 0x18).
 - **Protótipo:** `int sceAppMgrGameDataMount(const char *appPath, const char *patchPath, const char *rifPath, char *mountPoint);` (`psp2/appmgr.h`)
 - **Comportamento:** monta (descriptografa PFS) um app instalado + patch e devolve `"gpXXXXXXXXXXXd:"`. Usado por
   homebrew/loaders para ler outro jogo.

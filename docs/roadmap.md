@@ -3073,6 +3073,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Deste item seguem abertos o botão PS no PC (precisa da janela) e o texto cortado no boot direto (não reproduzido nas
   rodadas 9 e 11); nas execuções desta rodada (câmera, Fotos, configuração inicial, teclado) nenhuma função HLE
   faltou.
+  Tela branca no fim da configuração inicial (fix/setupmovie, 03/12/2026): o setup monta `pd0:/app/NPXS10007` para tocar
+  o filme-guia. A pasta é uma imagem PFS e a montagem a entregava cifrada; o avPlayer recusava o filme e o setup só trata
+  o evento "pronto", então esperava para sempre. Agora `sceAppMgrGameDataMount` usa a licença do app como o lançamento e,
+  sem a chave (só o processador seguro a tem), devolve 0x80020004; o setup pula o filme e termina na tela inicial. O
+  log/F8 diz o passo que parou a montagem (`[gamedata]`). Testes em `PfsApp0MountTests`.
+  Efeito conhecido: o Portal de boas-vindas não entra no app.db refeito (a recuperação monta a mesma pasta e recebe o
+  erro). Antes ele aparecia como uma bolha branca, sem imagem: o `icon0.png` também está cifrado na imagem, só o
+  `param.sfo` está em claro. Outros apps do sistema ainda em PFS e sem a chave ficam fora da tela inicial do mesmo jeito.
+  Falta: botão PS pelo roteiro. No app de Troféus o 1º aperto abre a LiveArea; o 2º, na LiveArea, não vai à tela inicial
+  (2 de 2 execuções, 3 s e 16 s depois do 1º; `[ctrl] route`: o shell em primeiro plano recebeu 0x10000).
 - [x] Câmera (modo câmera do Fotos, NPXS10004), relato do usuário 06/11/2026 (`captures/shell_20261106_020757_tudo` e
   `_020903_tudo`). **Foto (não resolvido, código não commitado)**: o libScePhotoExport do firmware é um cliente IPC do
   serviço SceAvMediaSrv, que é o app NPXS10036 (AvMediaService) iniciado pelo shell quando alguém pede a URI

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace VitaSharp.Core.Io;
 
 /// <summary>
@@ -9,6 +11,7 @@ public sealed class Vfs
     private readonly Dictionary<string, string> _mounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _app0Overlays = new();
     private readonly HashSet<string> _readOnlyMounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _pfsViews = new(StringComparer.OrdinalIgnoreCase);
 
     public string FsRoot { get; }
 
@@ -193,7 +196,11 @@ public sealed class Vfs
     public const string SaveDataSystemFolder = "sce_sys";
 
     /// <summary>Removes a device mapping (the host directory is kept). Returns false if it was not mounted.</summary>
-    public bool Unmount(string device) => _mounts.Remove(device.TrimEnd(':'));
+    public bool Unmount(string device)
+    {
+        _pfsViews.TryRemove(device.TrimEnd(':'), out _);
+        return _mounts.Remove(device.TrimEnd(':'));
+    }
 
     public bool IsMounted(string device) => _mounts.ContainsKey(device.TrimEnd(':'));
 
@@ -203,6 +210,10 @@ public sealed class Vfs
     /// <summary>A read-only layer searched after every other overlay and before app0's own folder: the decrypted view
     /// of the application's PFS image (<see cref="Package.Pfs.PfsApp0View"/>), which an update still overrides.</summary>
     public void AddApp0BaseLayer(string hostPath) => _app0Overlays.Add(hostPath);
+
+    /// <summary>The device's folder is a PFS image: its encrypted files are read from their decrypted view
+    /// (<see cref="Package.Pfs.PfsApp0View"/>).</summary>
+    public void AddPfsView(string device, string hostPath) => _pfsViews[device.TrimEnd(':')] = hostPath;
 
     public void ClearApp0Overlays() => _app0Overlays.Clear();
 
@@ -314,6 +325,11 @@ public sealed class Vfs
             return null;
         }
 
+        if (!forWrite && _pfsViews.TryGetValue(dev, out string? view) && ResolveCaseInsensitive(view, rel) is { } decrypted && File.Exists(decrypted))
+        {
+            return decrypted;
+        }
+
         return ResolveCaseInsensitive(root, rel);
     }
 
@@ -356,8 +372,9 @@ public sealed class Vfs
     {
         (string? dev, string? rel) = Split(vitaPath);
         rel = Normalize(rel);
-        bool layered = dev.Equals("app0", StringComparison.OrdinalIgnoreCase) && _app0Overlays.Count > 0;
-        if (!layered)
+        bool app0 = dev.Equals("app0", StringComparison.OrdinalIgnoreCase);
+        List<string> overlays = app0 ? _app0Overlays : _pfsViews.TryGetValue(dev, out string? view) ? [view] : [];
+        if (overlays.Count == 0)
         {
             return Resolve(vitaPath) is { } host && Directory.Exists(host) ? Directory.GetFileSystemEntries(host) : null;
         }
@@ -365,7 +382,7 @@ public sealed class Vfs
         var entries = new List<string>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool found = false;
-        foreach (string overlay in _app0Overlays)
+        foreach (string overlay in overlays)
         {
             found |= AddDirectoryLayer(ResolveCaseInsensitive(overlay, rel), entries, names);
         }
