@@ -2667,30 +2667,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   que já registra fotos em `ux0:mms`) e a decodificação (`SceVideodec`, `SceAvPlayer` já em HLE). Falta: conferir
   a listagem e a reprodução (imagem e som) de um MP4 H.264/AAC e de um com legenda. Por onde começar: copiar um
   MP4 de teste para `ux0:video`, indexar como o firmware faz (reconstrução do banco) e rodar o app no roteiro de
-  navegação; o que falhar vira HLE genérico.
-- [ ] [P3][M] Música (NPXS10009; `docs/notes/hardware-coverage.md`, `docs/notes/system-apps.md`), o que falta: apagar a
-  tela por inatividade (fim deste item) e o vídeo (abaixo). Feito: incluir uma faixa sem refazer o
-  banco. O launcher (Sistema do Vita > Música > "Incluir no app Música") abre o sistema do Vita, e o serviço do próprio
-  firmware guarda uma cópia de cada faixa nova de `ux0:music` e a registra (`Package/MusicImport.cs`). Medido no 3.74 com
-  banco semeado: a faixa entra, aparece em Música > Músicas e toca; favoritas, contagens e lista ficam iguais. "Recriar
-  lista" só aparece quando o banco não pode ser lido. Para testar: copie um MP3 para `fs/ux0/music`, clique em "Incluir no
-  app Música", espere uns 10 s na tela inicial e abra Música > Músicas.
-  Feito no emulador: o NPXS10079 (verificador diário) pedido com o anterior ainda rodando. O kernel do 3.74 não abre um
-  segundo processo do mesmo nome: entrega o parâmetro ao que já roda. O VitaSharp abria outro, que destruía o primeiro, e
-  o fim sem nome fazia o shell pedir de novo (16 vezes numa execução). Também feito: o servidor IPC é avisado quando um
-  cliente é destruído e fecha a sessão dele (`sceKernelRegisterProcessTerminationCallback` não fazia nada; o
-  `SceShellSvc` só tem 16 sessões). O F8 mostra quantas vezes cada app foi pedido ("Application requests").
-  Conferido no shell real, com pedidos sobrepostos e a importação sem a espera: os pedidos foram ao processo que já
-  rodava, e o Música abriu, listou e tocou a faixa.
-  Falta: ver se a espera da importação pode sair; `sceAppMgrLaunchAppByPath4` ainda substitui o processo do mesmo nome.
-  Falta também o vídeo (`sceVideoExportFromFile`, com cópia, porque o firmware move o arquivo).
-  Feito também: a tela apagada
-  com a música tocando. O shell escolhe o que o POWER faz (`vshPowerSetPowerSwMode(4)`, que o HLE ignorava); o kernel
-  apaga a tela e avisa o shell, que responde com `sceAppMgrSetPowerSaveMode(1, 1)` (o app em primeiro plano suspende;
-  volta quando o bloqueio da tela é desfeito). O próximo POWER ou PS só acende. Para testar: no sistema do Vita, toque
-  uma música, aperte POWER (a tela apaga e o som continua), aperte POWER ou PS (acende no bloqueio) e desbloqueie.
-  Falta: apagar e suspender sozinho por inatividade (os temporizadores do ScePower, `PowerKernel.Idle.cs`, não são
-  ligados à tela).
+  navegação; o que falhar vira HLE genérico. Incluir um vídeo sem refazer o banco: `sceVideoExportFromFile`, com uma cópia,
+  porque o firmware move o arquivo.
 - [ ] [P3][G] Loja PlayStation Store (NPXS10002 e `SceNpCommerce2`; `docs/notes/hardware-coverage.md`,
   `docs/notes/online-features.md`). Hoje o app abre e mostra "NW-2288-0" (sem rede), e a Commerce2 dos jogos falha
   como servidor fora do ar. A loja real saiu do ar para o Vita em partes; o que falta é o que o firmware faz com uma
@@ -2832,6 +2810,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   configuração inicial; falta o app de Troféus/Configurações desenharem (composição da tela compartilhada), o botão PS
   no PC, o texto cortado no boot direto, o círculo que não fecha o teclado na tela (IME) e as funções restantes (sensor de
   movimento, sockets do sistema)
+  Da Música: ver se a espera da importação de faixas pode sair; `sceAppMgrLaunchAppByPath4` ainda substitui o processo do
+  mesmo nome.
   Achados (05/11/2026, fix/user-bugs-6): a configuração inicial completa nos três caminhos ("Não tenho conta",
   "Tenho conta" + "Definir depois" = configuração de uso experimental da PSN, "Usar" = tela de Sign-In; prints em
   `fw_out/setup_*` da pasta de trabalho local); o "Definir depois" travava em "Aguarde" (pedido de sistema do SceNpManager, 4fbab47)
@@ -3690,6 +3670,16 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (03/12/2026, falta testar) [P3][M] **Música (NPXS10009) e a tela apagada:** no sistema do Vita, sem atividade, a tela
+  apaga no tempo escolhido em Configurações e o sistema suspende 15 s depois, como no 3.74 (ScePower e SceAVConfig; a escolha
+  é `/CONFIG/POWER_SAVING/suspend_interval`). Botão, analógico, toque e `sceKernelPowerTick` recomeçam a contagem; a música
+  impede só a suspensão. Uma instalação (`sceKernelPowerLock`) também: a tela apaga e o sistema suspende quando ela termina,
+  a não ser que o jogador já tenha acendido a tela. Um jogo aberto sem o shell nunca apaga. O F8 diz quanto falta e quem recomeçou a contagem (linha
+  `power:`). Já feito antes: incluir uma faixa sem refazer o banco ("Incluir no app Música") e o POWER que apaga a tela com a
+  música tocando. Testes: `DisplayOffTests`. Para testar, no sistema do Vita: (1) em Configurações, escolha 1 minuto para a
+  suspensão automática e não toque em nada: a tela apaga em 1 min e suspende 15 s depois; POWER volta. (2) Toque uma música e
+  espere: a tela apaga e o som continua. (3) Toque um vídeo por mais de 1 min: a tela fica acesa. (4) Copie um MP3 para
+  `fs/ux0/music`, clique em "Incluir no app Música" e abra Música > Músicas.
 - (03/12/2026, falta testar) [P3][P] **Ordem dos campos de um alvo U4U4U4U4 nas GPUs que desenham nele:** as quatro ordens
   saíam como RGBA (provado na Iris Xe); agora cada uma usa o formato Vulkan de mesma ordem, ou RGBA8 convertido se a GPU não
   o tem. Também: o alvo começa com o que a CPU gravou e é lido como textura em qualquer ordem. Nenhum jogo conhecido. Teste:

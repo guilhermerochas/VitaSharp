@@ -6,8 +6,8 @@ namespace VitaSharp.Core.Kernel;
 
 /// <summary>
 /// The system's power side: the POWER button (<see cref="PowerButtonTracker"/>), the power callbacks
-/// (<see cref="PowerCallbacks"/>), standby (the console's suspend: scePowerRequestSuspend) and power off
-/// (scePowerRequestStandby, or POWER held until the kernel turns the system off).
+/// (<see cref="PowerCallbacks"/>), the idle timers (SystemPower.Idle.cs), standby (the console's suspend:
+/// scePowerRequestSuspend) and power off (scePowerRequestStandby, or POWER held until the kernel turns the system off).
 /// <para>What a short POWER press does is the power switch mode's (ScePower 0x81001C4C, <see cref="PressMode"/>): the
 /// kernel starts at "suspend", which is what a game launched directly gets; the shell sets "display off" once it runs
 /// (vshPowerSetPowerSwMode(4)) and reacts to the display going off by asking for the power save mode
@@ -18,7 +18,7 @@ namespace VitaSharp.Core.Kernel;
 /// again. The state carries SYSTEM_SUSPEND while suspended; on the way back the processes are told SYSTEM_RESUMING
 /// (a state bit) and then SYSTEM_RESUME (an event), which applications get with their mask.</para>
 /// </summary>
-public sealed class SystemPower : IDisposable
+public sealed partial class SystemPower : IDisposable
 {
     private const int PollMs = 10;
     private const string StandbyReason = "standby";
@@ -57,7 +57,7 @@ public sealed class SystemPower : IDisposable
 
     /// <summary>The line of a capture (F8): the display, the power save mode and who asked for each.</summary>
     public string CaptureLine() =>
-        $"power: display {(DisplayOn ? "on" : "off")} (by {DisplaySetBy}); power save mode {PowerSaveMode}; POWER press: {PressMode()}";
+        $"power: display {(DisplayOn ? "on" : "off")} (by {DisplaySetBy}); power save mode {PowerSaveMode}; POWER press: {PressMode()}; {IdleLine()}{LockLine()}";
 
     /// <summary>Raised after the display went on (true) or off (false).</summary>
     public event Action<bool>? DisplayChanged;
@@ -115,7 +115,10 @@ public sealed class SystemPower : IDisposable
                 {
                     long nowUs = Stopwatch.GetTimestamp() * 1_000_000 / frequency;
                     OnButtons(input.GetController(0).Buttons, nowUs);
+                    OnInput(input);
                 }
+
+                CheckIdle();
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
@@ -216,12 +219,14 @@ public sealed class SystemPower : IDisposable
 
             DisplayOn = on;
             DisplaySetBy = askedBy;
+            _standbyWaits &= !on; // the player is back
         }
 
         Log.Info($"[power] display {(on ? "on" : "off")} (by {askedBy})");
         if (on)
         {
             Callbacks.Post(PowerEvents.AppSuspend, 0, PowerEvents.AppResuming | events);
+            Tick(0, askedBy, systemOnly: true);
         }
         else
         {
@@ -239,12 +244,13 @@ public sealed class SystemPower : IDisposable
         Log.Info($"[power] power save mode {PowerSaveMode}");
     }
 
-    /// <summary>Standby (scePowerRequestSuspend, a POWER press): the emulation stops until POWER is pressed again.</summary>
+    /// <summary>Standby (scePowerRequestSuspend, a POWER press, inactivity): the emulation stops until POWER is pressed
+    /// again. While a program holds a power lock, it waits for the release.</summary>
     public void Suspend()
     {
         lock (_lock)
         {
-            if (Suspended)
+            if (Suspended || WaitsForLocks())
             {
                 return;
             }
@@ -272,6 +278,8 @@ public sealed class SystemPower : IDisposable
         Log.Info("[power] resume from standby");
         EmulationPause.Resume(StandbyReason);
         Callbacks.Post(PowerEvents.SystemSuspend, PowerEvents.SystemResuming, 0);
+        SetDisplay(true, "the end of standby"); // it may have been off before (0x8100181C)
+        Tick(0, "the end of standby", systemOnly: true);
         Callbacks.Post(PowerEvents.SystemResuming, 0, PowerEvents.SystemResume);
         StandbyChanged?.Invoke(false);
     }

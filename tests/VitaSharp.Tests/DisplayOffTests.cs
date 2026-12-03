@@ -25,10 +25,12 @@ public sealed class DisplayOffTests(GuestMemoryFixture fixture) : IDisposable
     private sealed class HeldInput : IInputBackend
     {
         public VitaButtons Buttons;
+        public byte LeftX = 128;
+        public TouchPoint[] Touches = [];
 
-        public ControllerState GetController(int port) => new() { Buttons = Buttons, Lx = 128, Ly = 128, Rx = 128, Ry = 128 };
+        public ControllerState GetController(int port) => new() { Buttons = Buttons, Lx = LeftX, Ly = 128, Rx = 128, Ry = 128 };
 
-        public IReadOnlyList<TouchPoint> GetTouches(bool back) => [];
+        public IReadOnlyList<TouchPoint> GetTouches(bool back) => back ? [] : Touches;
     }
 
     private sealed class Screen : IGpuBackend
@@ -191,6 +193,196 @@ public sealed class DisplayOffTests(GuestMemoryFixture fixture) : IDisposable
         Shell.IsShell = false;
         Assert.Equal(unchecked((int)0x8080201C), SetPowerSave(1, 1));
         Assert.False(_application.Suspended);
+    }
+
+    private const int AutoSuspend = 60;
+
+    /// <summary>Guest time passes and the system's button thread looks at the player's input and the idle timers.</summary>
+    private void Wait(ControlledGuestClock clock, long seconds)
+    {
+        clock.Advance(seconds * Second);
+        Power.OnInput(_input);
+        Power.CheckIdle();
+    }
+
+    private void SetIdle(int seconds) =>
+        Assert.Equal(0, Call(_harness.Module<VshBridge>(), "sceAVConfigSetAutoSuspend", seconds));
+
+    [Fact]
+    public void InactivityTurnsTheDisplayOffAndThenGoesToStandby()
+    {
+        using var clock = ControlledGuestClock.Stop();
+        Callback callback = StartShell();
+        SetIdle(AutoSuspend);
+        Assert.Contains("idle: display off in 60 s of 60 s", Power.CaptureLine());
+        Wait(clock, AutoSuspend - 1);
+        Assert.True(Power.DisplayOn);
+
+        // the display alone, without a press: what the shell tells an idle timeout by
+        Wait(clock, 1);
+        Assert.False(Power.DisplayOn);
+        Assert.Equal(PowerEvents.AppSuspend, (uint)callback.NotifyArg & ~PowerEvents.BatteryOnline);
+        Assert.False(Power.Suspended);
+        Assert.Contains("display off (by inactivity)", Power.CaptureLine());
+
+        // the buttons are dead now: only POWER and PS bring the display back
+        Wait(clock, 14);
+        Assert.False(Power.Suspended);
+        Wait(clock, 1);
+        Assert.True(Power.Suspended);
+
+        Press(callback, VitaButtons.PowerButton);
+        Assert.False(Power.Suspended);
+        Assert.True(Power.DisplayOn);
+        using var resumed = ControlledGuestClock.Stop(); // the emulation runs again, its clock too
+        Wait(resumed, AutoSuspend - 1);
+        Assert.True(Power.DisplayOn);
+    }
+
+    [Theory]
+    [InlineData(0u, true, true)]
+    [InlineData(5u, true, true)] // the Videos application, while one plays
+    [InlineData(4u, true, false)]
+    [InlineData(1u, false, true)] // music: the display goes off and the system runs on
+    [InlineData(2u, false, false)]
+    public void AProgramsTicksKeepWhatTheyName(uint type, bool display, bool running)
+    {
+        using var clock = ControlledGuestClock.Stop();
+        StartShell();
+        SetIdle(AutoSuspend);
+        for (int i = 0; i < 10; i++)
+        {
+            Wait(clock, AutoSuspend / 2);
+            Assert.Equal(0, Call(_harness.Module<ProcessMgr>(), "sceKernelPowerTick", type));
+        }
+
+        Assert.Equal(display, Power.DisplayOn);
+        Assert.Equal(running, !Power.Suspended);
+    }
+
+    /// <summary>Who lets the standby go: the program, its end, or (never) the player back at the screen.</summary>
+    [Theory]
+    [InlineData("unlock", true)]
+    [InlineData("end", true)]
+    [InlineData("player", false)]
+    public void APowerLockHoldsTheStandbyAndNotTheDisplay(string release, bool suspends)
+    {
+        using var clock = ControlledGuestClock.Stop();
+        Callback callback = StartShell();
+        SetIdle(AutoSuspend);
+        ProcessMgr installer = _application!.Hle.Modules.OfType<ProcessMgr>().Single();
+        Assert.Equal(0, Call(installer, "sceKernelPowerLock", 0u));
+        Assert.Equal(0, Call(installer, "sceKernelPowerLock", 0u));
+        Wait(clock, AutoSuspend);
+        Assert.False(Power.DisplayOn);
+        Wait(clock, 15);
+        Wait(clock, 100 * AutoSuspend);
+        Assert.False(Power.Suspended);
+        Assert.Contains("standby waits for the power locks of", Power.CaptureLine());
+
+        // one of the two: still held
+        Assert.Equal(0, Call(installer, "sceKernelPowerUnlock", 0u));
+        Wait(clock, 1);
+        Assert.False(Power.Suspended);
+
+        if (release == "end")
+        {
+            _application.Terminate("the test");
+        }
+        else
+        {
+            if (release == "player")
+            {
+                Press(callback, VitaButtons.PowerButton);
+            }
+
+            Assert.Equal(0, Call(installer, "sceKernelPowerUnlock", 0u));
+        }
+
+        // asked for while it was locked: at once, without another wait
+        Wait(clock, 0);
+        Assert.Equal(suspends, Power.Suspended);
+    }
+
+    [Fact]
+    public void AKernelPowerLockHoldsTheStandbyToo()
+    {
+        StartShell();
+        SystemServicesVsh services = _harness.Module<SystemServicesVsh>();
+        Assert.Equal(0, Call(services, "SuspendPowerLock", 0u));
+        Assert.Equal(0, Call(_harness.Module<SystemMisc>(), "scePowerRequestSuspend"));
+        Power.CheckIdle();
+        Assert.False(Power.Suspended);
+        Assert.Equal(0, Call(services, "SuspendPowerUnlock", 0u));
+        Power.CheckIdle();
+        Assert.True(Power.Suspended);
+    }
+
+    [Theory]
+    [InlineData(VitaButtons.Cross, 128, false, true)]
+    [InlineData(VitaButtons.None, 255, false, true)]
+    [InlineData(VitaButtons.None, 128, true, true)]
+    [InlineData(VitaButtons.None, 135, false, false)] // a controller at rest
+    public void ThePlayersInputIsActivity(VitaButtons buttons, byte leftX, bool touch, bool active)
+    {
+        using var clock = ControlledGuestClock.Stop();
+        StartShell();
+        SetIdle(AutoSuspend);
+        _input.Buttons = buttons;
+        _input.LeftX = leftX;
+        _input.Touches = touch ? [new TouchPoint(0, 0.5f, 0.5f)] : [];
+        for (int i = 0; i < 3; i++)
+        {
+            Wait(clock, AutoSuspend / 2);
+        }
+
+        Assert.Equal(active, Power.DisplayOn);
+    }
+
+    [Fact]
+    public void WithoutTheShellNothingGoesOffHoweverLongTheGameIsLeftAlone()
+    {
+        using var clock = ControlledGuestClock.Stop();
+        StartShell(mode: 2); // the kernel's own, what a game started directly has
+        SetIdle(AutoSuspend);
+        Wait(clock, 100 * AutoSuspend);
+        Assert.True(Power.DisplayOn);
+        Assert.False(Power.Suspended);
+
+        // none of that time counts once the shell takes over
+        Assert.Equal(0, Call(_harness.Module<VshBridge>(), "vshPowerSetPowerSwMode", 4u));
+        Wait(clock, AutoSuspend - 1);
+        Assert.True(Power.DisplayOn);
+        Wait(clock, 1);
+        Assert.False(Power.DisplayOn);
+    }
+
+    [Theory]
+    [InlineData(300, 300)]
+    [InlineData(0, 0)]
+    public void TheShellStartsFromTheUsersChoiceInSettings(int chosen, int displayOff)
+    {
+        using var clock = ControlledGuestClock.Stop();
+        StartShell();
+        VshBridge vsh = _harness.Module<VshBridge>();
+        var registry = VitaSharp.Core.Firmware.Registry.For(Shell.Options.FsRoot);
+        registry.Define("/CONFIG/POWER_SAVING/suspend_interval", VitaSharp.Core.Firmware.Registry.KeyType.Int, 4);
+        Assert.True(registry.SetInt("/CONFIG/POWER_SAVING", "suspend_interval", chosen));
+        Assert.Equal(0, Call(vsh, "sceAVConfigSetAutoSuspend2", 600));
+        Assert.Equal(0, Call(vsh, "sceAVConfigClearAutoSuspend2"));
+        if (displayOff == 0)
+        {
+            Wait(clock, 100_000);
+            Assert.True(Power.DisplayOn);
+            return;
+        }
+
+        Wait(clock, displayOff - 1);
+        Assert.True(Power.DisplayOn);
+        Wait(clock, 1);
+        Assert.False(Power.DisplayOn);
+        Shell.IsSystemProgram = false;
+        Assert.Equal(unchecked((int)0x80010058), Call(vsh, "sceAVConfigClearAutoSuspend2"));
     }
 
     [Fact]

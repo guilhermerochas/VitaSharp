@@ -1581,7 +1581,7 @@ public sealed partial class Touch : HleModule
         return 0;
     }
 
-    [Hle] int sceTouchEnableIdleTimerCancelSetting(int port, int enable) => 0; // no idle timer
+    [Hle] int sceTouchEnableIdleTimerCancelSetting(int port, int enable) => 0; // a touch on the PC always counts as activity
 
     // system-only queries: a game process lacks the privilege (SCE_TOUCH_ERROR_PRIV_REQUIRED, psp2/touch.h)
     const int ERR_PRIV_REQUIRED = unchecked((int)0x80350002);

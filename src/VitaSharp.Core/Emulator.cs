@@ -1083,6 +1083,7 @@ public sealed partial class Emulator : IDisposable
         }
 
         Kernel.StopAllThreads();
+        Vita.Power.SetLocks(this, 0); // ScePower 0x810025A4: a process that ends releases its power locks
         ForgetPluginPatches();
         foreach (Emulator c in _children.ToArray())
         {

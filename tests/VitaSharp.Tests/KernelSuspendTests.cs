@@ -67,7 +67,7 @@ public sealed class KernelSuspendTests(GuestMemoryFixture fixture) : IDisposable
     [Fact]
     public void WithoutATableTheEntriesAnswerAsTheModule()
     {
-        Assert.Equal(0, Call(Services, "SuspendOp0C"));
+        Assert.Equal(0, Call(Services, "SuspendOp0C", 0u));
         Assert.Equal(0, Call(Services, "SuspendOp34"));
         Assert.Equal(0, Call(Services, "SuspendNotify", 1u, 2u));
         Assert.Equal(unchecked((int)0x80020004), Call(Services, "SuspendOp14"));

@@ -102,9 +102,34 @@ public sealed partial class ProcessMgr : HleModule
         return 0;
     }
 
-    [Hle] int sceKernelPowerTick(int type) => 0;
-    [Hle] int sceKernelPowerLock(int type) => 0;
-    [Hle] int sceKernelPowerUnlock(int type) => 0;
+    /// <summary>The program asks for the idle timers in <paramref name="type"/> to start over (1 the standby, 4 the display
+    /// off, 6 with the dimming, 0 all): kscePowerTick.</summary>
+    [Hle]
+    int sceKernelPowerTick(uint type)
+    {
+        if (Emu.Vita.Power.Tick(type, Emu.TitleId))
+        {
+            Emu.Hle.Modules.OfType<PowerKernel>().First().ArmIdleCheck();
+        }
+
+        return 0;
+    }
+
+    /// <summary>The system does not go to standby until the program's locks are released (processmgr 0x810069FC: always
+    /// 0; ScePower takes type 0 only). The display still goes off.</summary>
+    [Hle]
+    int sceKernelPowerLock(uint type)
+    {
+        Emu.Hle.Modules.OfType<SystemServicesVsh>().First().ProcessPowerLock(type, 1);
+        return 0;
+    }
+
+    [Hle]
+    int sceKernelPowerUnlock(uint type)
+    {
+        Emu.Hle.Modules.OfType<SystemServicesVsh>().First().ProcessPowerLock(type, -1);
+        return 0;
+    }
 
     [Hle] uint sceKernelLibcClock() => (uint)K.ProcessTimeUs;
 

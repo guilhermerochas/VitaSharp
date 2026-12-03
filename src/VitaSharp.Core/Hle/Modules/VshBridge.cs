@@ -227,8 +227,6 @@ public sealed partial class VshBridge : HleModule
     // ---- audio/video configuration (SceAVConfig)
     [Hle] int sceAVConfigDisplayOn() => 0;
     [Hle] int sceAVConfigRegisterCallback(int cb) => 0;
-    [Hle] int sceAVConfigSetAutoSuspend2(int a) => 0;
-    [Hle] int sceAVConfigClearAutoSuspend2(int a) => 0;
     /// <summary>(int *enable, ...): the volume buttons work.</summary>
     [Hle] int sceAVConfigGetVolCtrlEnable(Ptr<int> enable, Ptr<int> unk) { enable.TrySet(1); unk.TrySet(0); return 0; }
     /// <summary>(int *volume): the system volume, 0..30: the last sceAVConfigSetSystemVol, else the registry's
