@@ -6800,6 +6800,9 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
 - [ ] [P2][P] **Fila de display com `displayQueueMaxPendingCount` 1 aceita 2 quadros:** a libgxm 3.74 espera o callback
   do primeiro voltar. Correção em fix/displayqueue; antes de entrar, medir o fps num jogo que pede 1 (Jak and Daxter
   Collection). Teste pulado até lá: `OnePendingEntryIsQueuedAndTheCallbacksKeepTheirOrder`.
+  Medido em 03/12/2026 (Jak 1, Geyser Rock): 19,9 fps contra 16,1-18,9, mas com a correção 3 de 6 execuções não chegaram
+  ao fim (2 quedas da `F3DPlaybackThread` por ponteiro nulo, 1 travamento com 0 fps) e sem ela 0 de 4. Não entrou.
+  Próximo passo: achar por que a ordem entre `GOAL`, `main` e `F3DPlaybackThread` quebra com a espera.
 - [x] [P2][M] SIGSEGV do testhost no Linux com o Mesa lavapipe 22.3.6 (Debian 12) em `RendererPathsTests` e
   `CaptureVerifyRenderTests` (29/11/2026, quick5): fechado como ambiente local. Com os símbolos do Mesa
   (`mesa-vulkan-drivers-dbgsym`) a pilha é `fill_sampler_stage` (lvp_execute.c:1116) <- `handle_set_stage` na thread
