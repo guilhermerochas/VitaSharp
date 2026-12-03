@@ -72,9 +72,20 @@ public sealed partial class SysMem : HleModule
         }
         catch (OutOfMemoryException)
         {
-            Log.Error($"sceKernelAllocMemBlock({name}, 0x{type:X}, 0x{size:X}) out of memory");
+            Log.Error(AllocFailureLine(name, type, size, CallerDescription()));
             return SceError.NO_MEMORY;
         }
+    }
+
+    /// <summary>The error line of a block the memory could not hold (log and F8 capture): the name, the type, the size
+    /// asked for (hex and bytes; one of 2 GiB or more is a negative number or an error code the caller used as a size,
+    /// as libpsm's PNG decoder does with its parser's error) and the caller (module+offset of the return address).</summary>
+    internal static string AllocFailureLine(string name, uint type, uint size, string caller)
+    {
+        string suspicious = size >= 0x80000000u
+            ? $" (2 GiB or more: as an int {(int)size}, a negative number or an error code used as a size by the caller)"
+            : "";
+        return $"sceKernelAllocMemBlock(\"{name}\", type 0x{type:X8}, size 0x{size:X} = {size} bytes{suspicious}) from {caller}: out of memory";
     }
 
     /// <summary>The granule of sceKernelAllocUnmapMemBlock's size (1 MiB).</summary>

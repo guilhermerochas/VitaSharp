@@ -46,6 +46,32 @@ public sealed class PsmRuntimeTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(freeBefore, GuestMemory.R32(info + 4));
     }
 
+    /// <summary>libpsm's PNG decoder rounds its header parser's result up to pages and asks sysmem for that block
+    /// without checking for an error (FW 3.74 libpsm, "ScePsmImagePng"): a parser error 0x80690001 becomes a 2 GiB
+    /// request that sysmem refuses. The error line names the size in bytes, flags a size that is an int below zero,
+    /// and says who asked (F8 log), so a capture tells such a request apart from a process out of memory.</summary>
+    [Fact]
+    public void AnImpossibleBlockRequestLogsItsSizeAndCaller()
+    {
+        using ProcessScope.Scope scope = ProcessScope.Enter(_harness.Emu);
+        SysMem sysmem = _harness.Module<SysMem>();
+        int result = 0;
+        List<string> errors = LogCapture.Lines(VitaSharp.Core.Util.LogLevel.Error,
+            () => result = Call(sysmem, "sceKernelAllocMemBlock", "ScePsmImagePng", SysMem.TypeUserRw, 0x80691000u, 0u));
+
+        Assert.True(result < 0, $"0x{result:X8}");
+        string line = Assert.Single(errors, l => l.Contains("ScePsmImagePng"));
+        Assert.Contains("size 0x80691000 = 2154369024 bytes", line);
+        Assert.Contains("as an int -2140598272", line);
+        Assert.Contains(" from ", line);
+        Assert.Contains("out of memory", line);
+
+        // an ordinary size is not flagged, and the caller is the module+offset of the return address
+        string ordinary = SysMem.AllocFailureLine("ScePsmImagePng", SysMem.TypeUserRw, 0x10000, "SceLibPsm+0x3E0E4");
+        Assert.DoesNotContain("as an int", ordinary);
+        Assert.Contains("size 0x10000 = 65536 bytes) from SceLibPsm+0x3E0E4", ordinary);
+    }
+
     private const int NotPermitted = unchecked((int)0xC05A1000);
     private const ulong GameAuthorityId = 0x210000101CC404D8UL;
 

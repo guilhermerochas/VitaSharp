@@ -110,6 +110,30 @@ public abstract class HleModule
     /// Clib) declare their class here.</summary>
     public virtual HleCost DefaultCost => HleCost.KernelEntry;
 
+    /// <summary>For error and diagnostic log lines (and so the F8 capture): where the calling guest thread's call came
+    /// from, as "module+0xOFFSET" of the module segment holding the return address (LR), or the bare address outside
+    /// every module; "?" off a guest thread.</summary>
+    protected unsafe string CallerDescription()
+    {
+        if (GuestThread.Current is not { } thread)
+        {
+            return "?";
+        }
+
+        uint returnAddress = thread.Core.State->R[14] & ~1u;
+        foreach (Loader.LoadedModule module in K.Modules.Values)
+        {
+            foreach (Loader.SegmentInfo segment in module.Segments.Values)
+            {
+                if (returnAddress - segment.Address < segment.Size)
+                {
+                    return $"{module.Name}+0x{returnAddress - segment.Address:X}";
+                }
+            }
+        }
+
+        return $"0x{returnAddress:X8}";
+    }
 }
 
 /// <summary>Per-thread view used by HLE functions: argument access and the calling guest thread.</summary>

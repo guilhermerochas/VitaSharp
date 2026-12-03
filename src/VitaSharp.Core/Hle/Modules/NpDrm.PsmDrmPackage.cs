@@ -196,27 +196,7 @@ public sealed partial class SystemServicesVsh
     static ulong ReadOutput(uint output) => output != 0 ? GuestMemory.Read<ulong>(output) : 0;
 
     /// <summary>The caller of a PSM DRM syscall, as module+offset of its return address (for the call's log line).</summary>
-    unsafe string PsmDrmCaller()
-    {
-        if (Kernel.GuestThread.Current is not { } thread)
-        {
-            return "?";
-        }
-
-        uint returnAddress = thread.Core.State->R[14] & ~1u;
-        foreach (Loader.LoadedModule module in K.Modules.Values)
-        {
-            foreach (Loader.SegmentInfo segment in module.Segments.Values)
-            {
-                if (returnAddress - segment.Address < segment.Size)
-                {
-                    return $"{module.Name}+0x{returnAddress - segment.Address:X}";
-                }
-            }
-        }
-
-        return $"0x{returnAddress:X8}";
-    }
+    string PsmDrmCaller() => CallerDescription();
 
     [Hle("_sceNpDrmCheckActData", Default = true)]
     [Hle("_sceNpDrmCheckDrmReset", Default = true)]
