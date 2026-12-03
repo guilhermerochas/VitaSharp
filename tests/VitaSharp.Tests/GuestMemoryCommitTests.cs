@@ -87,7 +87,33 @@ public sealed unsafe partial class GuestMemoryCommitTests(GuestMemoryFixture fix
     [InlineData(0x4C00_0000u)]
     public void ANewSharedBlockTakesNoHostMemoryUntilTouched(uint region)
     {
-        const uint UsedOffset = 8u << 20, UsedSize = 8u << 20;
+        MeasureANewSharedBlock(region, earlierUse: false);
+    }
+
+    /// <summary>
+    /// The block the residency test measures is chosen for what still reads zero after its own earlier 8 MB block: a
+    /// block whose untouched half lay partly in that range (earlier tests in the process used the rest) was taken and
+    /// then failed with "only 13436 KB of the block read zero" (02/12/2026, full suite under load). Here the first
+    /// candidate is made exactly such a block, with stray accesses outside that range (12 of its 32 MB).
+    /// </summary>
+    [Fact]
+    public void TheSharedBlockMeasureSkipsABlockItsOwnEarlierUseWouldFill()
+    {
+        MeasureANewSharedBlock(0x6400_0000u, earlierUse: true);
+    }
+
+    private const uint SharedUsedOffset = 8u << 20, SharedUsedSize = 8u << 20;
+
+    private void MeasureANewSharedBlock(uint region, bool earlierUse)
+    {
+        const uint UsedOffset = SharedUsedOffset, UsedSize = SharedUsedSize;
+        if (earlierUse && MostlyUntouchedBlock(region) is { } first)
+        {
+            // stray accesses (they still land in free shared memory) before and after the range the test uses itself
+            StrayWrites(first, UsedOffset);
+            StrayWrites(first + UsedOffset + UsedSize, 4u << 20);
+        }
+
         uint? untouched = MostlyUntouchedBlock(region);
         if (untouched is not { } addr)
         {
@@ -140,8 +166,9 @@ public sealed unsafe partial class GuestMemoryCommitTests(GuestMemoryFixture fix
         }
     }
 
-    /// <summary>The first free 32 MB block (null when none is left) from <paramref name="region"/> on whose pages at least half were never used
-    /// in this test process: other tests share the one guest memory, and a Windows section page they used stays
+    /// <summary>The first free 32 MB block (null when none is left) from <paramref name="region"/> on whose pages at least
+    /// half were never used in this test process, not counting the range the test itself uses before measuring (those
+    /// pages hold data once it ran): other tests share the one guest memory, and a Windows section page they used stays
     /// committed, so a fixed address can be wholly used before this test runs.</summary>
     private uint? MostlyUntouchedBlock(uint region)
     {
@@ -159,7 +186,18 @@ public sealed unsafe partial class GuestMemoryCommitTests(GuestMemoryFixture fix
                 return addr;
             }
 
-            int untouched = mayHoldData.Count(used => !used);
+            int pageSize = Environment.SystemPageSize;
+            int usedFirst = (int)(SharedUsedOffset / (uint)pageSize);
+            int usedEnd = (int)((SharedUsedOffset + SharedUsedSize) / (uint)pageSize);
+            int untouched = 0;
+            for (int page = 0; page < mayHoldData.Length; page++)
+            {
+                if (!mayHoldData[page] && (page < usedFirst || page >= usedEnd))
+                {
+                    untouched++;
+                }
+            }
+
             bool free = !fixture.Memory.Blocks().Any(block => block.Address < addr + BlockSize && addr < block.Address + block.Size);
             if (free && untouched * 2 >= mayHoldData.Length)
             {
@@ -168,6 +206,14 @@ public sealed unsafe partial class GuestMemoryCommitTests(GuestMemoryFixture fix
         }
 
         return null;
+    }
+
+    private static void StrayWrites(uint addr, uint size)
+    {
+        for (uint offset = 0; offset < size; offset += GuestMemory.PageSize)
+        {
+            GuestMemory.Write(addr + offset, 0xDEAD_BEEFu);
+        }
     }
 
     private void AllocWriteAndFree(uint addr, uint size)
