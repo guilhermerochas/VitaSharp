@@ -46,6 +46,18 @@ public sealed partial class ThreadmgrKernel : IServiceThreadOwner
 
     internal int WorkTasksRun => Volatile.Read(ref _workTasksRun);
 
+    /// <summary>Test seam: called by the worker right after a task that ran left the object table (on the worker
+    /// thread, holding no lock), so a test can make a wait for that task arrive at exactly that point. Null in normal
+    /// runs.</summary>
+    internal Action<int>? WorkTaskLeftTableForTest
+    {
+        get => _workTaskLeftTableForTest;
+        set => _workTaskLeftTableForTest = value;
+    }
+
+    [SnapshotIgnore]
+    Action<int>? _workTaskLeftTableForTest;
+
     /// <summary>ksceKernelEnqueueWorkQueue(SceUID queue, const char *name, function, argument): queues the call and
     /// answers the work task's UID; the global work queue is the only one.</summary>
     [Hle(Nid = 0xE50E1185, Library = "SceThreadmgrForDriver")]
@@ -187,9 +199,9 @@ public sealed partial class ThreadmgrKernel : IServiceThreadOwner
             }
             finally
             {
-                K.Objects.Remove(task.Uid);
-                Interlocked.Increment(ref _workTasksRun);
                 WorkTaskFinished(task.Uid);
+                Interlocked.Increment(ref _workTasksRun);
+                WorkTaskLeftTableForTest?.Invoke(task.Uid);
             }
         }
     }
