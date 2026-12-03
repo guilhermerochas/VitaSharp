@@ -3403,7 +3403,21 @@ public sealed partial class Gxm : HleModule
     [Hle(ReturnsValue = true, Cost = HleCost.UserCall)] uint sceGxmTextureGetType(uint tex) => GuestMemory.R32(tex + 4) & 0xE0000000;
     [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetWidth(uint tex) => GxmTextureDesc.Read(tex).Width;
     [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetHeight(uint tex) => GxmTextureDesc.Read(tex).Height;
-    [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetMipmapCount(uint tex) => GxmTextureDesc.Read(tex).MipCount;
+    /// <summary>
+    /// libgxm 3.74: 0 for a linear strided texture (those bits hold the stride), else (raw field + 1) &amp; 0xF, so the
+    /// "no mip chain" field 0xF of a texture made with mip count 0 reads back as 0. Not <see cref="GxmTextureDesc.MipCount"/>,
+    /// which is the level count the renderer uploads (at least 1).
+    /// </summary>
+    [Hle(Cost = HleCost.UserCall)]
+    uint sceGxmTextureGetMipmapCount(uint tex)
+    {
+        if ((GuestMemory.R32(tex + 4) & 0xE0000000) == GxmTextureDesc.TypeLinearStrided)
+        {
+            return 0;
+        }
+
+        return (((GuestMemory.R32(tex) >> 17) & 0xF) + 1) & 0xF;
+    }
     [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetStride(uint tex) => IsStrided(tex) ? GxmTextureDesc.Read(tex).StrideBytes : 0;
     [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetMagFilter(uint tex) => (GuestMemory.R32(tex) >> 12) & 3;
     [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetMinFilter(uint tex) => IsStrided(tex) ? 0 : (GuestMemory.R32(tex) >> 10) & 3;

@@ -1475,6 +1475,28 @@ public sealed class GxmFlowTests : IDisposable
     }
 
     /// <summary>
+    /// sceGxmTextureGetMipmapCount (libgxm 3.74): 0 for a linear strided texture, else (raw field + 1) &amp; 0xF, so a
+    /// texture made with mip count 0 (raw 0xF) reads back 0, not 1; the Unsafe variant skips the type check.
+    /// </summary>
+    [Fact]
+    public void TextureGetMipmapCountFollowsTheFirmware()
+    {
+        uint t = _harness.Alloc(16);
+        (uint MipCount, uint Expected)[] cases = [(0u, 0u), (1u, 1u), (2u, 2u), (13u, 13u)];
+        foreach ((uint mipCount, uint expected) in cases)
+        {
+            Assert.Equal(0, Call(Gxm, "sceGxmTextureInitSwizzled", t, 0x81000000u, 0x0C000000u, 128u, 128u, mipCount));
+            Assert.True(expected == (uint)Invoke(Gxm, "sceGxmTextureGetMipmapCount", t)!, $"mip count {mipCount}: got {(uint)Invoke(Gxm, "sceGxmTextureGetMipmapCount", t)!}");
+            Assert.Equal(expected, (uint)Invoke(Gxm, "sceGxmTextureGetMipmapCountUnsafe", t)!);
+        }
+
+        // linear strided: the mip bits belong to the stride, the safe getter answers 0
+        Assert.Equal(0, Call(Gxm, "sceGxmTextureInitLinearStrided", t, 0x81000000u, 0x0C000000u, 16u, 16u, 64u));
+        Assert.Equal(0u, (uint)Invoke(Gxm, "sceGxmTextureGetMipmapCount", t)!);
+        Assert.Equal((((GuestMemory.R32(t) >> 17) & 0xF) + 1) & 0xF, (uint)Invoke(Gxm, "sceGxmTextureGetMipmapCountUnsafe", t)!);
+    }
+
+    /// <summary>
     /// The mip count field of every sceGxmTextureInit* (libgxm 3.74: word 0 bits 17-20 = (mipCount - 1) &amp; 0xF): a
     /// mip count of 0 is the raw 0xF ("no mip chain"), not a single level (raw 0). The layout follows it: a 128x128
     /// RGBA8 cube made with mip count 0 (PlayStation Mobile's TextureCube without mipmaps, through its GL layer) has
