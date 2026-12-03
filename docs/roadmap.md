@@ -2324,9 +2324,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `DisplayCtrlTouchTests.APeekAtATimeSeesDownHoldUpAndTheLogKeepsTheSequence` (falha sem a linha).
   (A asserção `generic_info` foi resolvida em fix/psmmono; o GravityNinja entra na fase, ver "Corrigido".)
   Falta: o usuário tocar num mundo e jogar o GravityNinja.
-- [ ] [P3] ThreadMgr: sceKernelCreateSema com contagem inválida devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do
-  3.74 devolve 0x8002000F (ILLEGAL_COUNT), atributo fora de 0xA080 dá 0x8002000E e opt->size > 4 dá 0x8002000B (os
-  testes de ThreadMgr/KernelSyscallForms fixam o 0x80020005). Anotado na entrega psmcopy.
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e
@@ -3637,6 +3634,21 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
+
+- (03/12/2026, falta testar) [P3] **ThreadMgr: códigos de erro dos creates de semáforo, mutex, event flag e cond como
+  no threadmgr 3.74.** sceKernelCreateSema devolvia 0x80020005 (INVALID_ARGUMENT) para contagem inválida; agora segue
+  a ordem do firmware (os0:kd/threadmgr.skprx, só estudo): atributo fora de 0xA080 = 0x8002000E (ILLEGAL_ATTR), depois
+  max < 1, init < 0 ou init > max = 0x8002000F (ILLEGAL_COUNT), depois opt->size > 4 = 0x8002000B (ILLEGAL_SIZE). O
+  libpsm cria "scePssSemaphore" com init 0, max 0: agora recebe 0x8002000F como no console. A exportação 1.6x
+  (sceKernelCreateSema_16XX, syscall 0xBD06F27C) tem ordem própria: atributo, opt, contagens, e aceita max 0 com
+  init 0. CreateMutex: atributo fora de 0xA086, opt->size > 8, teto (0x4) sem opt = 0x80020005, init < 0 ou > 1 sem
+  RECURSIVE = ILLEGAL_COUNT. CreateEventFlag: atributo fora de 0xB080, opt->size > 4. CreateCond: atributo fora de
+  0xA080, opt->size > 4, depois o mutex. F8: o resumo `HLE-ERR summary` (hle_errors.txt e report) agora traz os
+  argumentos r0-r3 e o lr da primeira chamada que devolveu cada código. Testes `ThreadMgrCreateChecksTests` (falham
+  sem) e `KernelSyscallFormsTests.CreateSemaSyscallTakesMaxCountFromOpt` (ajustado para ILLEGAL_COUNT).
+  Fica de fora: o nome NULL (0x80020006) não é distinguível de "" no marshalling de string do HLE.
+  O que testar: abrir um app PSM (ex.: GravityNinja) com F8 ligado e ver no `hle_errors.txt` a linha
+  `sceKernelCreateSema = 0x8002000F ... first call (r0-r3) (..., 0x0, 0x0, 0x0)`; o app deve se comportar como antes.
 
 - (02/12/2026, falta testar) [P3] **PSM: o `File.Copy("/Application/...", "/Documents/...")` desiste sem IO.** Não é
   divergência do emulador: é o libpsm 2.01 do runtime (PCSI00011, LLE). A cópia/movimento do pssfilesystem resolve só
