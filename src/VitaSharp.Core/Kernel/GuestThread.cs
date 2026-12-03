@@ -269,6 +269,17 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         Interlocked.Increment(ref _preemptions);
     }
 
+    /// <summary>The thread's sceKernelDelayThread(0) calls threadmgr refused (F8 " refused-delays=N"): a high count is a
+    /// loop that polls without waiting.</summary>
+    internal int RefusedDelays => Volatile.Read(ref _refusedDelays);
+
+    private int _refusedDelays;
+
+    internal void CountRefusedDelay()
+    {
+        Interlocked.Increment(ref _refusedDelays);
+    }
+
     /// <summary>The thread runs on the system software's core, not the application cores (see <see cref="Scheduler"/>).</summary>
     public bool OnSystemCore { get; }
     /// <summary>Blocked inside host-side HLE work (audio device, GPU queue, display queue): not waiting for a core.</summary>
@@ -1460,7 +1471,9 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         string line = place > 0 ? $" line={place}" : "";
         int preemptions = Preemptions;
         string preempted = preemptions > 0 ? $" preempted={preemptions}" : "";
-        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{core}{cpu}{line}{preempted}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{DescribeGuestCalls()}{DescribeHostActivity()}{coreWait}{bt}";
+        int refusedDelays = RefusedDelays;
+        string refused = refusedDelays > 0 ? $" refused-delays={refusedDelays}" : "";
+        return $"'{Name}' uid=0x{Uid:X} prio={Priority} affinity=0x{Affinity:X} {Status}{core}{cpu}{line}{preempted}{refused}{hle}{host} wait=[{WaitingOn}] pc=0x{s->R[15]:X8} lr=0x{s->R[14]:X8} sp=0x{s->R[13]:X8}{DescribeHleGaps()}{DescribeTimeSplit()}{DescribeCallbacks()}{DescribeGuestCalls()}{DescribeHostActivity()}{coreWait}{bt}";
     }
 
     /// <summary>The host activity of the thread (<see cref="HostActivity"/>): " activity=[...]"; empty without one.</summary>

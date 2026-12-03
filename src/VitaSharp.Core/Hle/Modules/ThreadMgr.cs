@@ -269,9 +269,31 @@ public sealed partial class ThreadMgr : HleModule
     [Hle("sceKernelDelayThreadCB", Cost = HleCost.SchedulerWait, CallbackWait = true)]
     internal int sceKernelDelayThread(uint usec)
     {
+        if (usec == 0 && !ZeroDelayYields && RefusesZeroDelay(Self))
+        {
+            Self.CountRefusedDelay();
+            Thread.Yield(); // the host's other threads only: the thread keeps its emulated core, as on the console
+            return SceError.INVALID_ARGUMENT;
+        }
+
         Kernel.Wait.Sleep(ArmedDelayUs(usec));
         return 0;
     }
+
+    /// <summary>The last SDK version whose programs may delay for 0 us.</summary>
+    internal const uint LastSdkWithZeroDelay = 0x020FFFFF;
+
+    /// <summary>VITASHARP_DELAY_ZERO=yield (A/B): a delay of 0 us succeeds for every program, as before 03/12/2026.</summary>
+    internal static bool ZeroDelayYields { get; set; } = Environment.GetEnvironmentVariable(EnvVars.DelayZero) == "yield";
+
+    /// <summary>
+    /// threadmgr 3.74 (0x810047b0, the delay common to every sceKernelDelayThread* export): a delay of 0 us is
+    /// INVALID_ARGUMENT, with no wait and no reschedule, for the kernel process and for a process built with an SDK
+    /// newer than <see cref="LastSdkWithZeroDelay"/>. An older one, or one with no SDK version, is served. The *200
+    /// exports raise the request first, so they never get here with 0.
+    /// </summary>
+    private static bool RefusesZeroDelay(GuestThread thread)
+        => thread.KernelMode || ProcessSdkVersion(thread.Process.Linker.ProcessParam) > LastSdkWithZeroDelay;
 
     [Hle(Cost = HleCost.SchedulerWait)]
     int sceKernelDelayThread200(uint usec)
@@ -1147,9 +1169,11 @@ public sealed partial class ThreadMgr : HleModule
     }
 
     /// <summary>The SDK version the main module was built with (SceProcessParam +0xC), 0 when unknown.</summary>
-    uint MainModuleSdkVersion()
+    uint MainModuleSdkVersion() => ProcessSdkVersion(Emu.Linker.ProcessParam);
+
+    /// <summary>The SDK version in a process's SceProcessParam (+0xC), 0 without one.</summary>
+    private static uint ProcessSdkVersion(uint processParam)
     {
-        uint processParam = Emu.Linker.ProcessParam;
         if (processParam == 0 || GuestMemory.R32(processParam + 4) != 0x32505350)
         {
             return 0;

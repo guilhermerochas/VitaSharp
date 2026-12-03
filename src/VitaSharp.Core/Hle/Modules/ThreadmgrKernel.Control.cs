@@ -493,8 +493,8 @@ public sealed partial class ThreadmgrKernel
     [Hle(Nid = 0xCBADD6B3, Library = "SceThreadmgrForKernel")]
     void NID_CBADD6B3(HleContext context) => RunExport(context, 0xF08DE149);
 
-    /// <summary>NID_E9A99C50(usec, int *left): delays the caller (at least 200 us; 0 for a kernel thread is
-    /// SCE_KERNEL_ERROR_INVALID_ARGUMENT) and writes what was left of the time when it ended early (0 here).</summary>
+    /// <summary>NID_E9A99C50(usec, int *left): delays the caller (at least 200 us; 0 is refused as in
+    /// sceKernelDelayThread) and writes what was left of the time when it ended early (0 here).</summary>
     [Hle(Nid = 0xE9A99C50, Library = "SceThreadmgrForDriver", Cost = HleCost.SchedulerWait)]
     void NID_E9A99C50(HleContext context) => DelayWithLeft(context, 0x4B675D05);
 
@@ -504,7 +504,7 @@ public sealed partial class ThreadmgrKernel
 
     unsafe void DelayWithLeft(HleContext context, uint nid)
     {
-        if (GuestThread.Current is not { } current)
+        if (GuestThread.Current == null)
         {
             context.Return(IllegalContext);
             return;
@@ -512,12 +512,6 @@ public sealed partial class ThreadmgrKernel
 
         uint usec = context.Gpr(0);
         uint left = context.Gpr(1);
-        if (usec == 0 && current.KernelMode)
-        {
-            context.Return(SceError.INVALID_ARGUMENT);
-            return;
-        }
-
         if (usec - 1 < 199)
         {
             context.Cpu->R[0] = 200;
