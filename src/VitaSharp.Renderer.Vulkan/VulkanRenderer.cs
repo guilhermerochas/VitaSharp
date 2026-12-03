@@ -2565,7 +2565,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             var region = new BufferImageCopy { ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1), ImageExtent = new Extent3D(rt.ImgW, rt.ImgH, 1) };
             // single-channel 16-bit targets (shadow maps, depth packed into U16 colour) are dumped as grey, 8 bits of 16
             bool r16 = rt.Format == Format.R16Unorm;
-            if (half || raw64 || Formats.ColorBytesPerPixel(rt.ColorFormat) == 4 || rt.Format is Format.R8G8B8A8Unorm or Format.B8G8R8A8Unorm || r16)
+            // one-channel 8-bit targets (U8_R light maps, U8_A masks: the stored component is in r) as grey and RGB565
+            // targets as RGB, expanded to RGBA8 below; before, both were dumped black with garbage means
+            bool r8 = rt.Format == Format.R8Unorm;
+            bool rgb565 = rt.Format == Format.R5G6B5UnormPack16;
+            if (half || raw64 || Formats.ColorBytesPerPixel(rt.ColorFormat) == 4 || rt.Format is Format.R8G8B8A8Unorm or Format.B8G8R8A8Unorm || r16 || r8 || rgb565)
             {
                 _vk.CmdCopyImageToBuffer(cmd, rt.Image, ImageLayout.General, buf, 1, in region);
             }
@@ -2584,6 +2588,10 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                     dst[i * 4] = dst[i * 4 + 1] = dst[i * 4 + 2] = g;
                     dst[i * 4 + 3] = 255;
                 }
+            }
+            else if (r8 || rgb565)
+            {
+                ExpandToRgba8(new Span<byte>((void*)ptr, (int)(rt.ImgW * rt.ImgH * 4)), (int)(rt.ImgW * rt.ImgH), rgb565);
             }
             else if (!(half || raw64 || Formats.ColorBytesPerPixel(rt.ColorFormat) == 4 || rt.Format is Format.R8G8B8A8Unorm or Format.B8G8R8A8Unorm))
             {
@@ -2692,12 +2700,45 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
     /// <summary>Numeric summary of a target (per-channel min/max/mean, NaN/Inf count) and, for surfaces the CPU reads
     /// back, the mean of the guest copy so the writeback can be verified against the GPU image.</summary>
+    /// <summary>
+    /// Expands <paramref name="count"/> packed R8 (grey) or R5G6B5 pixels at the start of <paramref name="buffer"/> to
+    /// RGBA8 in place, from the last pixel back so no source pixel is overwritten before it is read.
+    /// </summary>
+    internal static void ExpandToRgba8(Span<byte> buffer, int count, bool rgb565)
+    {
+        for (int i = count - 1; i >= 0; i--)
+        {
+            byte red;
+            byte green;
+            byte blue;
+            if (rgb565)
+            {
+                int packed = buffer[i * 2] | buffer[i * 2 + 1] << 8;
+                red = (byte)((packed >> 11) * 255 / 31);
+                green = (byte)(((packed >> 5) & 63) * 255 / 63);
+                blue = (byte)((packed & 31) * 255 / 31);
+            }
+            else
+            {
+                red = buffer[i];
+                green = red;
+                blue = red;
+            }
+
+            buffer[i * 4] = red;
+            buffer[i * 4 + 1] = green;
+            buffer[i * 4 + 2] = blue;
+            buffer[i * 4 + 3] = 255;
+        }
+    }
+
     private string TargetStats(RenderTarget rt, nint ptr)
     {
         int n = (int)(rt.ImgW * rt.ImgH);
         bool half = rt.Format == Format.R16G16B16A16Sfloat;
         Span<float> min = stackalloc float[4], max = stackalloc float[4];
         Span<double> sum = stackalloc double[4];
+        sum.Clear(); // stackalloc is not zeroed under SkipLocalsInit: the means were garbage (1.9E-316)
         min.Fill(float.MaxValue);
         max.Fill(float.MinValue);
         int bad = 0;
