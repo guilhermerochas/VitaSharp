@@ -276,7 +276,11 @@ public sealed partial class Piglet
         surf.DepthData = Alloc(w * h * 4, "depth buffer", MemoryRegion.User, 4096);
         surf.DepthSurface = Alloc(0x14, "depth surface");
         uint fmt = surf.Config.Stencil > 0 ? 0x01266000u /* S8D24 */ : 0x02444000u /* D16 */;
-        G.DepthStencilSurfaceInit(surf.DepthSurface, fmt, 0x00011000 /* tiled */, w, surf.DepthData, 0);
+        int result = G.DepthStencilSurfaceInit(surf.DepthSurface, fmt, 0x00011000 /* tiled */, w, surf.DepthData, 0);
+        if (result != 0)
+        {
+            Log.WarnOnce($"piglet-egl-ds-{fmt:X}", $"[piglet] sceGxmDepthStencilSurfaceInit(format 0x{fmt:X8}, {w}x{h}) failed: 0x{result:X8}");
+        }
     }
 
     [Hle]

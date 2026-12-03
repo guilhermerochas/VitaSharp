@@ -681,11 +681,62 @@ public sealed partial class Gxm : HleModule
         }
     }
 
+    /// <summary>The SceGxmDepthStencilFormat values libgxm 3.74 accepts: DF32 0x44000, S8 0x22000, DF32_S8 0x66000,
+    /// DF32M 0xCC000, DF32M_S8 0xEE000, S8D24 0x1266000 and D16 0x2444000.</summary>
+    static bool IsDepthStencilFormat(uint format)
+    {
+        return format is 0x00044000 or 0x00022000 or 0x00066000 or 0x000CC000 or 0x000EE000 or 0x01266000 or 0x02444000;
+    }
+
+    /// <summary>SCE_GXM_DEPTH_STENCIL_FORMAT_S8: the only format without depth data.</summary>
+    const uint DepthStencilFormatS8 = 0x00022000;
+
+    /// <summary>The formats whose stencil data libgxm 3.74 requires: the separate-stencil ones (S8, DF32_S8,
+    /// DF32M_S8).</summary>
+    static bool DepthStencilFormatNeedsStencil(uint format)
+    {
+        return format is 0x00066000 or 0x00022000 or 0x000EE000;
+    }
+
+    /// <summary>libgxm 3.74 (NID 0xCA9D41D1): NULL surface 0x805B0004; a format outside the seven it knows, or a stride
+    /// of 0 or not a multiple of 32, 0x805B0003; depth or stencil data not 16-byte aligned 0x805B0005; then 0x805B0003
+    /// for a surface type other than linear (0) or tiled (0x11000) (allowed for programs of an SDK before 2.50, bit 13
+    /// of libgxm's compatibility word, <see cref="LenientSdk"/>), missing depth data (except S8), or missing stencil
+    /// data for S8 / DF32_S8 / DF32M_S8. Nothing is written when it fails.</summary>
     [Hle]
     int sceGxmDepthStencilSurfaceInit(uint surface, uint format, uint surfaceType, uint strideInSamples, uint depthData, uint stencilData)
     {
-        if (surface == 0) return ERR_INVALID_POINTER;
-        if (strideInSamples == 0 || (strideInSamples % 32) != 0) return ERR_INVALID_VALUE;
+        if (surface == 0)
+        {
+            return ERR_INVALID_POINTER;
+        }
+
+        if (!IsDepthStencilFormat(format) || strideInSamples == 0 || (strideInSamples % 32) != 0)
+        {
+            return ERR_INVALID_VALUE;
+        }
+
+        if (((depthData | stencilData) & 0xF) != 0)
+        {
+            return ERR_INVALID_ALIGNMENT;
+        }
+
+        bool knownType = surfaceType == 0 || surfaceType == 0x00011000;
+        if (!knownType && !LenientSdk)
+        {
+            return ERR_INVALID_VALUE;
+        }
+
+        if (depthData == 0 && format != DepthStencilFormatS8)
+        {
+            return ERR_INVALID_VALUE;
+        }
+
+        if (stencilData == 0 && DepthStencilFormatNeedsStencil(format))
+        {
+            return ERR_INVALID_VALUE;
+        }
+
         uint taf = ((surfaceType >> 12) & 0x11) | 0x100 | ((format >> 12) & 0x7EEE);
         // libgxm 3.74: type | 0x100000 | format | stride field; bit 0 stays clear (Vita3K's struct sets an "unk1" there)
         uint w0 = (((strideInSamples >> 5) - 1) & 0xFF) << 3 | (taf << 12);
