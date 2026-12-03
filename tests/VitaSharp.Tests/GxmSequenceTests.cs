@@ -348,6 +348,9 @@ public sealed class GxmSequenceTests(GuestMemoryFixture fx, ITestOutputHelper ou
         ushort[] pixel = new ushort[1];
         VulkanRenderer.Rgba8ToU4([0x00, 0x44, 0x88, 0xFF], pixel, swizzle);
         Assert.Equal(expected, pixel[0]);
+        byte[] components = new byte[4];
+        VulkanRenderer.U4ToRgba8(pixel, components, swizzle);
+        Assert.Equal([0x00, 0x44, 0x88, 0xFF], components);
     }
 
     /// <summary>A scene into a U4U4U4U4 surface reaches guest memory, also on a GPU that cannot render that format (NVIDIA:
@@ -367,6 +370,83 @@ public sealed class GxmSequenceTests(GuestMemoryFixture fx, ITestOutputHelper ou
             uint pixel = GuestMemory.Read<ushort>(data + (Size + 1) * 2);
             int[] fields = [.. new[] { 0, 4, 8, 12 }.Select(shift => (int)(pixel >> shift & 0xF)).Order()];
             Assert.Equal([0x0, 0x4, 0x8, 0xF], fields);
+        });
+    }
+
+    /// <summary>Where gxm.h puts red, green, blue and alpha in a 16-bit U4U4U4U4 pixel of each order (ABGR, ARGB, RGBA,
+    /// BGRA): the name lists the fields from the top bits down, for surfaces and textures alike.</summary>
+    private static readonly (int Red, int Green, int Blue, int Alpha)[] s_fourBitFields = [(0, 4, 8, 12), (8, 4, 0, 12), (12, 8, 4, 0), (4, 8, 12, 0)];
+
+    /// <summary>
+    /// A U4U4U4U4 surface of each component order, on GPUs that render some of those orders themselves (Intel: ARGB, RGBA and
+    /// BGRA) and on those that render none (NVIDIA): the stored pixel has the fields where gxm.h names them, pixels the
+    /// scene does not draw keep what the CPU stored, and a texture over the surface reads its fields in the texture's order.
+    /// </summary>
+    [MachineVulkanFact]
+    public void AFourBitSurfaceKeepsTheFieldOrderOfItsFormat()
+    {
+        const ushort Filled = 0x1234;
+        WithWorkload("gxmseq-u4order", 0, 0, (harness, gxm, workload) =>
+        {
+            var failures = new List<string>();
+            uint drawn = Solid(harness, gxm, 0xFF884400u);
+            uint corner = harness.Alloc(48);
+            float[] cornerPositions = [-1, -1, 0.5f, 1, 0, -1, 0.5f, 1, -1, 0, 0.5f, 1]; // the bottom left eighth
+            for (int i = 0; i < cornerPositions.Length; i++)
+            {
+                GuestMemory.Write(corner + (uint)i * 4, cornerPositions[i]);
+            }
+
+            for (uint order = 0; order < 4; order++)
+            {
+                (int red, int green, int blue, int alpha) = s_fourBitFields[order];
+                int expected = 0x0 << red | 0x4 << green | 0x8 << blue | 0xF << alpha;
+                uint color = harness.Alloc(0x40), data = harness.Alloc(Size * Size * 2);
+                for (uint i = 0; i < Size * Size; i++)
+                {
+                    GuestMemory.Write(data + i * 2, Filled);
+                }
+
+                Assert.Equal(0, Call(gxm, "sceGxmColorSurfaceInit", color, 0x50000000u | order << 20, 0u, 0u, 0u, Size, Size, Size, data));
+                BeginScene(gxm, workload, workload.Rt, color, 0);
+                Draw(gxm, workload, corner, drawn);
+                Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+                Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+                int stored = GuestMemory.Read<ushort>(data + ((Size - 4) * Size + 3) * 2), kept = GuestMemory.Read<ushort>(data + (4 * Size + 60) * 2);
+                if (stored != expected)
+                {
+                    failures.Add($"surface order {order}: drawn pixel 0x{stored:X4}, gxm.h gives 0x{expected:X4}");
+                }
+
+                if (kept != Filled)
+                {
+                    failures.Add($"surface order {order}: pixel outside the draw 0x{kept:X4}, the CPU stored 0x{Filled:X4}");
+                }
+
+                // orders 4-7 are 0-3 with the alpha field ignored (X4U4U4U4_1BGR ...)
+                for (uint textureOrder = 0; textureOrder < 8; textureOrder++)
+                {
+                    uint texture = harness.Alloc(16);
+                    Assert.Equal(0, Call(gxm, "sceGxmTextureInitLinear", texture, data, (uint)TexBase.U4U4U4U4 | textureOrder << 12, Size, Size, 1u));
+                    BeginScene(gxm, workload, workload.Rt, color, 0);
+                    Draw(gxm, workload, workload.Verts, drawn);
+                    Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+                    BeginScene(gxm, workload, workload.Rt, workload.Color, 0);
+                    Draw(gxm, workload, workload.Verts, texture);
+                    Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+                    Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+                    (int readRed, int readGreen, int readBlue, int readAlpha) = s_fourBitFields[textureOrder & 3];
+                    uint Field(int shift) => (uint)(expected >> shift & 0xF) * 0x11;
+                    uint read = Field(readRed) | Field(readGreen) << 8 | Field(readBlue) << 16 | (textureOrder < 4 ? Field(readAlpha) : 0xFF) << 24;
+                    uint shown = Pixel(workload.Data, 32, 32);
+                    if (!Near(read, shown, 2))
+                    {
+                        failures.Add($"surface order {order} as texture order {textureOrder}: 0x{shown:X8}, the fields give 0x{read:X8}");
+                    }
+                }
+            }
+
+            Assert.True(failures.Count == 0, string.Join("\n", failures));
         });
     }
 }

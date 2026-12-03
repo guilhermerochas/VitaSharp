@@ -1081,7 +1081,10 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     /// back to memory (the title screen's background stayed black). Draws with blending into a target that cannot blend
     /// render unblended (<see cref="BlendSupported"/>).
     /// </summary>
-    private Format RenderableFormat(Format f) => BlendSupported(f) || _core.SupportsUnblendedColorAttachment(f) ? f : Format.R8G8B8A8Unorm;
+    private Format RenderableFormat(Format f) =>
+        // A4R4G4B4 and A4B4G4R4 are core formats from Vulkan 1.3 on
+        (f is not (Format.A4R4G4B4UnormPack16 or Format.A4B4G4R4UnormPack16) || _core.Properties.ApiVersion >= Vk.Version13)
+        && (BlendSupported(f) || _core.SupportsUnblendedColorAttachment(f)) ? f : Format.R8G8B8A8Unorm;
 
     private readonly Dictionary<Format, bool> _blendOk = new();
 
@@ -1296,7 +1299,9 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         // tiles load it on the Vita. Before, only 32-bit surfaces were loaded and the rest started black.
         bool raw = bpp != 4 && bpp > 0 && HostBytesPerPixel(rt.Format) == bpp
             && WritebackConversion(rt.ColorFormat, rt.Format, bpp, bpp) == WritebackConvert.None;
-        if ((bpp == 4 || raw) && rt.Address != 0)
+        // U4U4U4U4 on a GPU that cannot render the surface's field order: the image is RGBA8 (as the writeback converts)
+        bool widened = rt.Format == Format.R8G8B8A8Unorm && Formats.IsFourBitSurface(rt.ColorFormat);
+        if ((bpp == 4 || raw || widened) && rt.Address != 0)
         {
             uint rowBytes = rt.Stride * (uint)bpp;
             ReadOnlySpan<byte> mem = GuestMemory.ReadSpan(rt.Address, (int)(rowBytes * rt.Height));
@@ -1308,6 +1313,13 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 reordered = System.Buffers.ArrayPool<byte>.Shared.Rent(mem.Length);
                 MemoryToLogicalOrder(mem, reordered.AsSpan(0, mem.Length), logical == 2);
                 mem = reordered.AsSpan(0, mem.Length);
+            }
+            else if (widened)
+            {
+                reordered = System.Buffers.ArrayPool<byte>.Shared.Rent(mem.Length * 2);
+                Span<byte> rgba8 = reordered.AsSpan(0, mem.Length * 2);
+                U4ToRgba8(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(mem), rgba8, (rt.ColorFormat >> 20) & 3);
+                mem = rgba8;
             }
             (Buffer buf, ulong off) = UploadSpan(mem, 16);
             if (reordered != null)
@@ -2742,7 +2754,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     /// they were not read back and showed black (R16F, R8G8, RGBA4, A1R5G5B5) or were read as RGBA8 bytes (R16G16).</summary>
     internal static bool DecodedToHalf(Format format) => format is Format.R8SNorm or Format.R16SNorm or Format.R16Sfloat
         or Format.R8G8Unorm or Format.R8G8SNorm or Format.R16G16Unorm or Format.R16G16SNorm or Format.R16G16Sfloat
-        or Format.R4G4B4A4UnormPack16 or Format.A1R5G5B5UnormPack16;
+        or Format.R4G4B4A4UnormPack16 or Format.B4G4R4A4UnormPack16 or Format.A4R4G4B4UnormPack16 or Format.A4B4G4R4UnormPack16
+        or Format.A1R5G5B5UnormPack16;
 
     /// <summary>
     /// Decodes <paramref name="count"/> pixels of a <see cref="DecodedToHalf"/> <paramref name="format"/>, packed at the
@@ -2794,14 +2807,14 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                     value[0] = (float)BitConverter.ToHalf(buffer[(i * 4)..]);
                     value[1] = (float)BitConverter.ToHalf(buffer[(i * 4 + 2)..]);
                     break;
-                case Format.R4G4B4A4UnormPack16:
+                case Format.R4G4B4A4UnormPack16 or Format.B4G4R4A4UnormPack16 or Format.A4R4G4B4UnormPack16 or Format.A4B4G4R4UnormPack16:
                 {
-                    // R in bits 12-15, then G, B and A
                     int packed = BitConverter.ToUInt16(buffer[(i * 2)..]);
-                    value[0] = (packed >> 12) / 15f;
-                    value[1] = ((packed >> 8) & 15) / 15f;
-                    value[2] = ((packed >> 4) & 15) / 15f;
-                    value[3] = (packed & 15) / 15f;
+                    (int red, int green, int blue, int alpha) = Formats.FourBitShifts(Formats.FourBitOrder(format)!.Value);
+                    value[0] = ((packed >> red) & 15) / 15f;
+                    value[1] = ((packed >> green) & 15) / 15f;
+                    value[2] = ((packed >> blue) & 15) / 15f;
+                    value[3] = ((packed >> alpha) & 15) / 15f;
                     break;
                 }
                 case Format.A1R5G5B5UnormPack16:

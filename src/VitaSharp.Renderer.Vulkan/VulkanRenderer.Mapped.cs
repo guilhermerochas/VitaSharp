@@ -843,7 +843,8 @@ public sealed unsafe partial class VulkanRenderer
     {
         Format.R8Unorm or Format.R8SNorm => 1,
         Format.R8G8Unorm or Format.R8G8SNorm or Format.R16Unorm or Format.R16SNorm or Format.R16Sfloat
-            or Format.R5G6B5UnormPack16 or Format.A1R5G5B5UnormPack16 or Format.R4G4B4A4UnormPack16 => 2,
+            or Format.R5G6B5UnormPack16 or Format.A1R5G5B5UnormPack16 or Format.R4G4B4A4UnormPack16
+            or Format.B4G4R4A4UnormPack16 or Format.A4R4G4B4UnormPack16 or Format.A4B4G4R4UnormPack16 => 2,
         Format.R16G16B16A16Sfloat or Format.R32G32Sfloat => 8,
         _ => 4,
     };

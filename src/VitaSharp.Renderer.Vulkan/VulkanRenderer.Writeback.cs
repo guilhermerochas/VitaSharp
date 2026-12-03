@@ -70,7 +70,7 @@ public sealed unsafe partial class VulkanRenderer
         {
             0x41000000 when hostFormat == Format.R16G16B16A16Sfloat => WritebackConvert.Half4ToU2F10F10F10,
             0x10000000 when hostFormat == Format.R8G8B8A8Unorm => WritebackConvert.Rgba8ToRgb8,
-            // U4U4U4U4 on a GPU that cannot render R4G4B4A4 (NVIDIA): the image is RGBA8
+            // U4U4U4U4 on a GPU that cannot render its field order (NVIDIA: none; Intel: ABGR): the image is RGBA8
             0x50000000 when hostFormat == Format.R8G8B8A8Unorm => WritebackConvert.Rgba8ToU4,
             _ => null,
         };
@@ -420,22 +420,29 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
-    /// <summary>R,G,B,A bytes to the 16-bit pixels of a U4U4U4U4 surface (gxm.h names the fields from the top bits down:
-    /// U4U4U4U4_ABGR has alpha in bits 12-15 and red in bits 0-3).</summary>
+    /// <summary>R,G,B,A bytes to the 16-bit pixels of a U4U4U4U4 surface (<see cref="Formats.FourBitShifts"/>).</summary>
     internal static void Rgba8ToU4(ReadOnlySpan<byte> src, Span<ushort> dst, uint swizzle)
     {
-        (int red, int green, int blue, int alpha) = swizzle switch
-        {
-            0 => (0, 4, 8, 12),
-            1 => (8, 4, 0, 12),
-            2 => (12, 8, 4, 0),
-            _ => (4, 8, 12, 0),
-        };
+        (int red, int green, int blue, int alpha) = Formats.FourBitShifts(swizzle);
         for (int i = 0; i < dst.Length; i++)
         {
             int r = (src[i * 4] * 15 + 127) / 255, g = (src[i * 4 + 1] * 15 + 127) / 255;
             int b = (src[i * 4 + 2] * 15 + 127) / 255, a = (src[i * 4 + 3] * 15 + 127) / 255;
             dst[i] = (ushort)(r << red | g << green | b << blue | a << alpha);
+        }
+    }
+
+    /// <summary>The inverse of <see cref="Rgba8ToU4"/>: the pixels a U4U4U4U4 surface starts with, as R,G,B,A bytes.</summary>
+    internal static void U4ToRgba8(ReadOnlySpan<ushort> src, Span<byte> dst, uint swizzle)
+    {
+        (int red, int green, int blue, int alpha) = Formats.FourBitShifts(swizzle);
+        for (int i = 0; i < src.Length; i++)
+        {
+            int pixel = src[i];
+            dst[i * 4] = (byte)(((pixel >> red) & 15) * 17);
+            dst[i * 4 + 1] = (byte)(((pixel >> green) & 15) * 17);
+            dst[i * 4 + 2] = (byte)(((pixel >> blue) & 15) * 17);
+            dst[i * 4 + 3] = (byte)(((pixel >> alpha) & 15) * 17);
         }
     }
 
