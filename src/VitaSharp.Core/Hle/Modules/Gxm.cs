@@ -687,7 +687,8 @@ public sealed partial class Gxm : HleModule
         if (surface == 0) return ERR_INVALID_POINTER;
         if (strideInSamples == 0 || (strideInSamples % 32) != 0) return ERR_INVALID_VALUE;
         uint taf = ((surfaceType >> 12) & 0x11) | 0x100 | ((format >> 12) & 0x7EEE);
-        uint w0 = 1u | (((strideInSamples >> 5) - 1) & 0xFF) << 3 | (taf << 12);
+        // libgxm 3.74: type | 0x100000 | format | stride field; bit 0 stays clear (Vita3K's struct sets an "unk1" there)
+        uint w0 = (((strideInSamples >> 5) - 1) & 0xFF) << 3 | (taf << 12);
         GuestMemory.W32(surface, w0);
         GuestMemory.W32(surface + 4, depthData);
         GuestMemory.W32(surface + 8, stencilData);
@@ -3402,7 +3403,21 @@ public sealed partial class Gxm : HleModule
     [Hle(ReturnsValue = true, Cost = HleCost.UserCall)] uint sceGxmTextureGetType(uint tex) => GuestMemory.R32(tex + 4) & 0xE0000000;
     [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetWidth(uint tex) => GxmTextureDesc.Read(tex).Width;
     [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetHeight(uint tex) => GxmTextureDesc.Read(tex).Height;
-    [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetMipmapCount(uint tex) => GxmTextureDesc.Read(tex).MipCount;
+    /// <summary>
+    /// libgxm 3.74: 0 for a linear strided texture (those bits hold the stride), else (raw field + 1) &amp; 0xF, so the
+    /// "no mip chain" field 0xF of a texture made with mip count 0 reads back as 0. Not <see cref="GxmTextureDesc.MipCount"/>,
+    /// which is the level count the renderer uploads (at least 1).
+    /// </summary>
+    [Hle(Cost = HleCost.UserCall)]
+    uint sceGxmTextureGetMipmapCount(uint tex)
+    {
+        if ((GuestMemory.R32(tex + 4) & 0xE0000000) == GxmTextureDesc.TypeLinearStrided)
+        {
+            return 0;
+        }
+
+        return (((GuestMemory.R32(tex) >> 17) & 0xF) + 1) & 0xF;
+    }
     [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetStride(uint tex) => IsStrided(tex) ? GxmTextureDesc.Read(tex).StrideBytes : 0;
     [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetMagFilter(uint tex) => (GuestMemory.R32(tex) >> 12) & 3;
     [Hle(Cost = HleCost.UserCall)] uint sceGxmTextureGetMinFilter(uint tex) => IsStrided(tex) ? 0 : (GuestMemory.R32(tex) >> 10) & 3;
