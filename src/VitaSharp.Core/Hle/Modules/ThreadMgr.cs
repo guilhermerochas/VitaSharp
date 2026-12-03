@@ -479,16 +479,68 @@ public sealed partial class ThreadMgr : HleModule
 
     // ------------------------------------------------------------------ semaphores
 
-    // firmware 1.6x export used by launch-era titles: same arguments
-    [Hle("sceKernelCreateSema_16XX")]
-    int sceKernelCreateSema_16XX(string name, uint attr, int initVal, int maxVal, uint opt) => sceKernelCreateSema(name, attr, initVal, maxVal, opt);
+    /// <summary>The attribute bits threadmgr 3.74 accepts on a semaphore, cond or kernel mutex (0x2000 priority order,
+    /// 0x80, 0x8000); anything else is ILLEGAL_ATTR. (Its create checks drop 0x8000 for some callers, chosen by a DACR
+    /// bit; the wider mask is kept so no caller the console accepts is refused.)</summary>
+    internal const uint SyncObjectAttrMask = 0xA080;
 
+    /// <summary>A sync object's opt struct, when given, has its size first: threadmgr 3.74 refuses one larger than the
+    /// struct it knows (4 bytes; 8 for a mutex) with ILLEGAL_SIZE.</summary>
+    static bool OptTooLarge(uint opt, uint knownSize) => opt != 0 && GuestMemory.R32(opt) > knownSize;
+
+    /// <summary>The firmware 1.6x export (SceLibKernel 0x297AA2AE, syscall 0xBD06F27C, threadmgr 3.74 0x810121f8):
+    /// the attribute, then opt->size, then the counts; unlike the current export a maximum of 0 is accepted with an
+    /// initial count of 0 (only a negative count or init &gt; max is ILLEGAL_COUNT).</summary>
+    [Hle("sceKernelCreateSema_16XX")]
+    internal int sceKernelCreateSema_16XX(string name, uint attr, int initVal, int maxVal, uint opt)
+    {
+        if ((attr & ~SyncObjectAttrMask) != 0)
+        {
+            return SceError.ILLEGAL_ATTR;
+        }
+
+        if (OptTooLarge(opt, 4))
+        {
+            return SceError.ILLEGAL_SIZE;
+        }
+
+        if ((initVal | maxVal) < 0 || initVal > maxVal)
+        {
+            return SceError.ILLEGAL_COUNT;
+        }
+
+        return RegisterSema(name, attr, initVal, maxVal);
+    }
+
+    /// <summary>sceKernelCreateSema (SceLibKernel 0x1BD67366 → syscall 0x0D76458E; kernel export 0x30E93C31): threadmgr
+    /// 3.74 checks the attribute (ILLEGAL_ATTR), then the counts (max &lt; 1, init &lt; 0 or init &gt; max:
+    /// ILLEGAL_COUNT), then opt->size &gt; 4 (ILLEGAL_SIZE). The libpsm's "scePssSemaphore" (init 0, max 0) is refused
+    /// with ILLEGAL_COUNT there too.</summary>
     [Hle]
     internal int sceKernelCreateSema(string name, uint attr, int initVal, int maxVal, uint opt)
     {
-        if (initVal < 0 || maxVal <= 0 || initVal > maxVal) return SceError.INVALID_ARGUMENT;
-        var s = new Semaphore { Name = name, Attr = attr, InitCount = initVal, Count = initVal, MaxCount = maxVal };
-        return K.Objects.Register(s);
+        if ((attr & ~SyncObjectAttrMask) != 0)
+        {
+            return SceError.ILLEGAL_ATTR;
+        }
+
+        if (maxVal < 1 || initVal < 0 || initVal > maxVal)
+        {
+            return SceError.ILLEGAL_COUNT;
+        }
+
+        if (OptTooLarge(opt, 4))
+        {
+            return SceError.ILLEGAL_SIZE;
+        }
+
+        return RegisterSema(name, attr, initVal, maxVal);
+    }
+
+    int RegisterSema(string name, uint attr, int initVal, int maxVal)
+    {
+        var semaphore = new Semaphore { Name = name, Attr = attr, InitCount = initVal, Count = initVal, MaxCount = maxVal };
+        return K.Objects.Register(semaphore);
     }
 
     [Hle]
@@ -548,9 +600,24 @@ public sealed partial class ThreadMgr : HleModule
 
     // ------------------------------------------------------------------ event flags
 
+    /// <summary>threadmgr 3.74 (SceThreadmgrForDriver 0x4336BAA4, behind the _sceKernelCreateEventFlag syscall): an
+    /// attribute outside 0xB080 (0x1000 several waiters, 0x2000 priority order, 0x80, 0x8000) is ILLEGAL_ATTR, then
+    /// opt->size &gt; 4 is ILLEGAL_SIZE.</summary>
     [Hle]
     internal int sceKernelCreateEventFlag(string name, uint attr, uint initPattern, uint opt)
-        => K.Objects.Register(new EventFlag { Name = name, Attr = attr, InitPattern = initPattern, Pattern = initPattern });
+    {
+        if ((attr & ~0xB080u) != 0)
+        {
+            return SceError.ILLEGAL_ATTR;
+        }
+
+        if (OptTooLarge(opt, 4))
+        {
+            return SceError.ILLEGAL_SIZE;
+        }
+
+        return K.Objects.Register(new EventFlag { Name = name, Attr = attr, InitPattern = initPattern, Pattern = initPattern });
+    }
 
     [Hle]
     internal int sceKernelDeleteEventFlag(int uid)
@@ -614,10 +681,34 @@ public sealed partial class ThreadMgr : HleModule
 
     // ------------------------------------------------------------------ mutexes
 
+    /// <summary>threadmgr 3.74 (SceThreadmgrForDriver 0xFBAA026E, behind the _sceKernelCreateMutex syscall), in order:
+    /// an attribute outside 0xA086 (0x2 recursive, 0x4 ceiling, 0x2000, 0x80, 0x8000) is ILLEGAL_ATTR; opt->size &gt; 8
+    /// ILLEGAL_SIZE; the ceiling attribute without opt INVALID_ARGUMENT; a negative initial count, or one above 1
+    /// without the recursive attribute, ILLEGAL_COUNT.</summary>
     [Hle]
     [Hle("ksceKernelCreateMutex")]
-    int sceKernelCreateMutex(string name, uint attr, int initCount, uint opt)
+    internal int sceKernelCreateMutex(string name, uint attr, int initCount, uint opt)
     {
+        if ((attr & ~(SyncObjectAttrMask | 0x6u)) != 0)
+        {
+            return SceError.ILLEGAL_ATTR;
+        }
+
+        if (OptTooLarge(opt, 8))
+        {
+            return SceError.ILLEGAL_SIZE;
+        }
+
+        if ((attr & 0x4) != 0 && opt == 0)
+        {
+            return SceError.INVALID_ARGUMENT;
+        }
+
+        if (initCount < 0 || (initCount > 1 && (attr & 0x2) == 0))
+        {
+            return SceError.ILLEGAL_COUNT;
+        }
+
         var m = new Mutex { Name = name, Attr = attr, InitCount = initCount };
         int uid = K.Objects.Register(m);
         m.InitOwner(Self, initCount);
@@ -763,9 +854,21 @@ public sealed partial class ThreadMgr : HleModule
 
     // ------------------------------------------------------------------ condition variables
 
+    /// <summary>threadmgr 3.74 (SceThreadmgrForDriver 0xDB6CD34A, behind the _sceKernelCreateCond syscall): the
+    /// attribute (outside 0xA080: ILLEGAL_ATTR), then opt->size &gt; 4 (ILLEGAL_SIZE), then the mutex.</summary>
     [Hle]
-    int sceKernelCreateCond(string name, uint attr, int mutexId, uint opt)
+    internal int sceKernelCreateCond(string name, uint attr, int mutexId, uint opt)
     {
+        if ((attr & ~SyncObjectAttrMask) != 0)
+        {
+            return SceError.ILLEGAL_ATTR;
+        }
+
+        if (OptTooLarge(opt, 4))
+        {
+            return SceError.ILLEGAL_SIZE;
+        }
+
         var m = Obj<Mutex>(mutexId);
         if (m == null) return SceError.UNKNOWN_MUTEX_ID;
         return K.Objects.Register(new CondVar { Name = name, Attr = attr, Mutex = m });

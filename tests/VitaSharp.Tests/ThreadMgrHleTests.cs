@@ -445,10 +445,11 @@ public sealed class ThreadMgrHleTests(GuestMemoryFixture fx) : IDisposable
     {
         _h.OnGuest(_ =>
         {
-            Assert.Equal(SceError.INVALID_ARGUMENT, Call(Tm, "sceKernelCreateSema", "bad", 0u, 3, 2, 0u));
-            Assert.Equal(SceError.INVALID_ARGUMENT, Call(Tm, "sceKernelCreateSema", "bad", 0u, -1, 2, 0u));
-            Assert.Equal(SceError.INVALID_ARGUMENT, Call(Tm, "sceKernelCreateSema", "bad", 0u, 0, 0, 0u));
-            int s = Call(Tm, "sceKernelCreateSema", "sema", 0x1u, 1, 3, 0u);
+            // threadmgr 3.74 (0x81011f90): invalid counts are ILLEGAL_COUNT, not INVALID_ARGUMENT
+            Assert.Equal(SceError.ILLEGAL_COUNT, Call(Tm, "sceKernelCreateSema", "bad", 0u, 3, 2, 0u));
+            Assert.Equal(SceError.ILLEGAL_COUNT, Call(Tm, "sceKernelCreateSema", "bad", 0u, -1, 2, 0u));
+            Assert.Equal(SceError.ILLEGAL_COUNT, Call(Tm, "sceKernelCreateSema", "bad", 0u, 0, 0, 0u));
+            int s = Call(Tm, "sceKernelCreateSema", "sema", 0x2000u, 1, 3, 0u);
             Assert.Equal(2, Call(Tm, "sceKernelGetThreadmgrUIDClass", s));
             Assert.Equal(0, Call(Tm, "sceKernelSignalSema", s, 2));
             Assert.Equal(SceError.SEMA_OVF, Call(Tm, "sceKernelSignalSema", s, 1));
@@ -465,7 +466,7 @@ public sealed class ThreadMgrHleTests(GuestMemoryFixture fx) : IDisposable
             uint info = Info(0x3C);
             Assert.Equal(0, Call(Tm, "sceKernelGetSemaInfo", s, info));
             Assert.Equal("sema", GuestMemory.ReadCString(info + 8, 32));
-            Assert.Equal(0x1u, GuestMemory.R32(info + 0x28));
+            Assert.Equal(0x2000u, GuestMemory.R32(info + 0x28)); // TH_PRIO (0x1 is ILLEGAL_ATTR in threadmgr 3.74)
             Assert.Equal(1u, GuestMemory.R32(info + 0x2C));
             Assert.Equal(2u, GuestMemory.R32(info + 0x30));
             Assert.Equal(3u, GuestMemory.R32(info + 0x34));

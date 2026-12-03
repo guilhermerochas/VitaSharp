@@ -44,9 +44,12 @@ public sealed partial class ThreadMgr
 
     // ---- semaphores: (name, attr, initCount, opt {maxCount, option})
     [Hle("_sceKernelCreateSema")]
-    [Hle("_sceKernelCreateSema_16XX")]
     int _sceKernelCreateSema(string name, uint attr, int initVal, uint opt)
         => opt == 0 ? SceError.ILLEGAL_ADDR : sceKernelCreateSema(name, attr, initVal, (int)OptWord(opt, 0), OptWord(opt, 1));
+    /// <summary>The 1.6x syscall (0xBD06F27C): the same packing, the 1.6x checks.</summary>
+    [Hle("_sceKernelCreateSema_16XX")]
+    int _sceKernelCreateSema_16XX(string name, uint attr, int initVal, uint opt)
+        => opt == 0 ? SceError.ILLEGAL_ADDR : sceKernelCreateSema_16XX(name, attr, initVal, (int)OptWord(opt, 0), OptWord(opt, 1));
     [Hle("_sceKernelWaitSema")]
     [Hle("_sceKernelWaitSemaCB", CallbackWait = true)]
     int _sceKernelWaitSema(int uid, int need, Ptr<uint> timeout) => sceKernelWaitSema(uid, need, timeout);

@@ -50,7 +50,8 @@ public sealed class KernelSyscallFormsTests(GuestMemoryFixture fixture)
         Assert.Equal(5, s.MaxCount);
         Assert.Equal(SceError.ILLEGAL_ADDR, Call(tm, "_sceKernelCreateSema", "s", 0u, 2, 0u));
         GuestMemory.W32(opt, 1);
-        Assert.Equal(SceError.INVALID_ARGUMENT, Call(tm, "_sceKernelCreateSema", "s", 0u, 2, opt)); // init > max
+        // init > max: ILLEGAL_COUNT in threadmgr 3.74 (0x81011f90, behind syscall 0x0D76458E), not INVALID_ARGUMENT
+        Assert.Equal(SceError.ILLEGAL_COUNT, Call(tm, "_sceKernelCreateSema", "s", 0u, 2, opt));
     }
 
     [Fact]

@@ -31,7 +31,7 @@ public sealed class KernelSnapshotTests(GuestMemoryFixture fixture) : IDisposabl
         GuestRun run = _saved.Start(_ =>
         {
             ids["thread"] = Call(tm, "sceKernelCreateThread", "dormant", 0x81000001u, 0x10000100, 0x4000, 0u, 0, 0u);
-            ids["sema"] = Call(tm, "sceKernelCreateSema", "sema", 0x1u, 2, 5, 0u);
+            ids["sema"] = Call(tm, "sceKernelCreateSema", "sema", 0x2000u, 2, 5, 0u);
             Call(tm, "sceKernelSignalSema", ids["sema"], 1);
             ids["evf"] = Call(tm, "sceKernelCreateEventFlag", "evf", EventFlag.AttrMulti, 0x5u, 0u);
             Call(tm, "sceKernelSetEventFlag", ids["evf"], 0x30u);
