@@ -92,6 +92,15 @@ public static class SelfDecryptor
         return appinfoOff + 8 <= file.Length ? U64LE(file, (int)appinfoOff) : 0;
     }
 
+    /// <summary>The loader's refusal of a file that is neither a SELF nor an ELF, with what it starts with and its size, so
+    /// a log or capture tells an encrypted file (a PFS image's, whose bytes look random) from an empty or cut one. It
+    /// starts with "Not a SELF/ELF file" (<see cref="Emulator.ModuleLoadError"/>).</summary>
+    public static string NotSelfMessage(ReadOnlySpan<byte> file)
+    {
+        string head = file.Length == 0 ? "the file is empty" : $"its first bytes are {Convert.ToHexString(file[..Math.Min(8, file.Length)])} ({file.Length} bytes)";
+        return $"Not a SELF/ELF file: {head}; a SELF starts with 53434500 (\"SCE\\0\"), an ELF with 7F454C46";
+    }
+
     /// <summary>Returns a plain ELF. Input may already be an ELF.</summary>
     public static byte[] ToElf(byte[] file, byte[]? klicensee)
     {
@@ -102,7 +111,7 @@ public static class SelfDecryptor
 
         if (!IsSelf(file))
         {
-            throw new InvalidDataException("Not a SELF/ELF file");
+            throw new InvalidDataException(NotSelfMessage(file));
         }
 
         ReadOnlySpan<byte> f = file;
