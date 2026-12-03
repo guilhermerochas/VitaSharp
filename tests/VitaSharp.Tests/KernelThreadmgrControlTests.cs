@@ -104,6 +104,52 @@ public sealed class KernelThreadmgrControlTests(GuestMemoryFixture fixture) : ID
         });
     }
 
+    /// <summary>A wait for a work task that arrives right after the worker took the task that ran out of the object
+    /// table answers 0, as FW 3.74 threadmgr does for a task that ran (0x80028302 is only for a UID that never was a
+    /// work task): the worker removes the task and marks it finished in one step under the waits' lock. Before, the two
+    /// were apart (the removal outside the lock), and a wait landing between them answered 0x80028302 (seen 1 in 50 runs
+    /// under load). The seam holds the worker at that point and the wait is made there, with no host clock.</summary>
+    [Fact]
+    public void AWaitArrivingRightAfterTheTaskLeftTheTableAnswersThatItRan()
+    {
+        uint task = AddOne();
+        using var left = new ManualResetEventSlim();
+        using var waited = new ManualResetEventSlim();
+        int leftUid = 0;
+        Threadmgr.WorkTaskLeftTableForTest = uid =>
+        {
+            Volatile.Write(ref leftUid, uid);
+            left.Set();
+            using (Scheduler.Block())
+            {
+                Until(() => waited.IsSet, "the wait made while the worker is held");
+            }
+        };
+        try
+        {
+            _harness.OnGuest(_ =>
+            {
+                int uid = Call(Threadmgr, "ksceKernelEnqueueWorkQueue", 0x10023, "kctl-gap", task, 5u);
+                Assert.True(uid > 0);
+                using (Scheduler.Block())
+                {
+                    Until(() => left.IsSet, "the worker to take the task out of the table");
+                }
+
+                Assert.Equal(uid, Volatile.Read(ref leftUid));
+                int result = Call(Threadmgr, "NID_12FC0FAB", uid, new Ptr<uint>(0));
+                waited.Set();
+                Assert.Equal(0, result);
+                Assert.Equal(0, Call(Threadmgr, "NID_154F2C2A", 0x10023, new Ptr<uint>(0)));
+            });
+        }
+        finally
+        {
+            waited.Set();
+            Threadmgr.WorkTaskLeftTableForTest = null;
+        }
+    }
+
     [Fact]
     public void ACallOnACoreAndOnANewStackRunTheFunction()
     {

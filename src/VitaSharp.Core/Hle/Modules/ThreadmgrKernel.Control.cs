@@ -358,11 +358,15 @@ public sealed partial class ThreadmgrKernel
         return false;
     }
 
-    /// <summary>The worker ran <paramref name="uid"/>: a wait for it (or for the queue) returns.</summary>
+    /// <summary>The worker ran <paramref name="uid"/>: the task leaves the object table and is marked finished in one
+    /// step under the waits' lock, so a wait for it (or for the queue) returns 0; a wait arriving between the two would
+    /// find neither the task nor its end and answer SCE_KERNEL_ERROR_UNKNOWN_WORK_TASK_ID, which FW 3.74 threadmgr
+    /// gives only for a UID that never was a work task.</summary>
     void WorkTaskFinished(int uid)
     {
         lock (_workTasks)
         {
+            K.Objects.Remove(uid);
             _finishedWorkTasks.Add(uid);
             Monitor.PulseAll(_workTasks);
         }

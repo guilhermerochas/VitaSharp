@@ -99,18 +99,31 @@ public sealed class HangCauseTests(GuestMemoryFixture fixture) : IDisposable
             int frameDone = Call(Tm, "sceKernelCreateEventFlag", "hc-frame-done", 0u, 0u, 0u);
             int frameStart = Call(Tm, "sceKernelCreateEventFlag", "hc-frame-start", 0u, 0u, 0u);
             using var mainSet = new ManualResetEventSlim();
+            using var doneSet = new ManualResetEventSlim();
             // 'end frame' sets frame-done bit 0x1 (it is that flag's last signaller), then waits frame-start bit 0x2
+            // after the game's set of it
             GuestRun endFrame = _h.Start(_ =>
             {
                 Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", frameDone, 0x1u));
-                mainSet.Wait();
+                doneSet.Set();
+                using (Scheduler.Block())
+                {
+                    mainSet.Wait();
+                }
+
                 Call(Tm, "sceKernelWaitEventFlag", frameStart, 0x2u, EventFlag.WaitAnd, new Ptr<uint>(0), new Ptr<uint>(oneTimed ? _h.Word(LimitUs) : 0));
             }, "hc-end-frame");
-            // 'game' sets frame-start bit 0x1 (its last signaller), then waits frame-done bit 0x2
+            // 'game' sets frame-start bit 0x1 (its last signaller), then waits frame-done bit 0x2 after end frame's set
+            // of it: each flag's last operation is then its waiter's own wait, whatever thread the host runs first
             GuestRun game = _h.Start(_ =>
             {
                 Assert.Equal(0, Call(Tm, "sceKernelSetEventFlag", frameStart, 0x1u));
                 mainSet.Set();
+                using (Scheduler.Block())
+                {
+                    doneSet.Wait();
+                }
+
                 Call(Tm, "sceKernelWaitEventFlag", frameDone, 0x2u, EventFlag.WaitAnd, new Ptr<uint>(0), new Ptr<uint>(0));
             }, "hc-game");
             UntilWaiting<EventFlag>(endFrame, "end frame's flag wait");
