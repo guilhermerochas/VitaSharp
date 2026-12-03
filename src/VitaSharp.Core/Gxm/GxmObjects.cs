@@ -18,6 +18,23 @@ public sealed class GxmProgramInfo
     public int DataBytes => !ShaderGenerator.SplitUniformSlots ? UniformBytes : _dataBytes >= 0 ? _dataBytes : _dataBytes = ShaderGenerator.DataBytes(UniformSlots);
     /// <summary>The program has slots read from split bindings.</summary>
     public bool HasSplit => ShaderGenerator.SplitUniformSlots && UniformSlots.Exists(s => s.Split >= 0);
+    private int[]? _readableSlotBytes;
+    private bool _readableSlotBytesKnown;
+    /// <summary>The bytes the program can read of each slot of <see cref="UniformSlots"/>, null when it can read them
+    /// all (<see cref="ShaderGenerator.ReadableSlotBytes"/>; found on first use, by the GPU dump recorder).</summary>
+    public int[]? ReadableSlotBytes
+    {
+        get
+        {
+            if (!_readableSlotBytesKnown)
+            {
+                _readableSlotBytes = ShaderGenerator.ReadableSlotBytes(Program, UniformSlots);
+                _readableSlotBytesKnown = true;
+            }
+
+            return _readableSlotBytes;
+        }
+    }
     public required uint TexturesUsed;
     /// <summary>Texture units the program samples as cube maps (samplerCube parameters).</summary>
     public uint CubeSamplers;

@@ -6745,8 +6745,18 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   dump de 23/11) e 58% das palavras de 8 bytes mudam até contra o melhor dos 64 blocos anteriores do mesmo programa
   (66% contra o anterior, 73% contra o mesmo draw do quadro anterior; 18,5% de palavras zero). Delta contra o mesmo
   draw do quadro anterior foi medido e descartado: 332 -> 315 MB de uniforms (-5%, -3% dos registros), pago com duas
-  comparações por bloco no GPU worker. Próximo: gravar só os bytes de cada slot que o shader pode ler (ou que o guest
-  escreveu para o draw), ou mais um compressor quando a CPU deixar.
+  comparações por bloco no GPU worker.
+  Feito (perf/dumprec, 03/12/2026): o dump grava só os bytes de uniforms que o programa pode ler. Muitos programas do
+  jogo não têm leitura de memória e só leem as palavras pré-carregadas em registradores (`g_WorldViewProj[4]`: 64 bytes
+  do slot de 16 KB); o resto vai como zeros (`ShaderGenerator.ReadableSlotBytes`; programa com qualquer leitura de
+  memória continua inteiro). O formato não muda e os dumps antigos abrem; replay do dump de 23/11 com 34 de 34 quadros
+  idênticos. Medido sem o jogo, com os registros desse dump: registros crus 557 -> 393 MB (34 quadros), arquivo 60,3 ->
+  58,3 MB; a 30 fps, com 2 compressores, 2 rodadas na mesma máquina carregada: espera do GPU worker 6,5 e 2,1 -> 1,6 e
+  0,5 ms/quadro. O `GpuDumpCompressBenchmarks` (q2) não confirma menos CPU de compressão: 181 -> 250 ms por chunk de
+  32 MB, ~93 -> ~90 ms por quadro gravado (o que sobra comprime pior). Um 3º compressor não deu ganho consistente (não entrou). O relatório do F8 passa a somar essa espera ao
+  custo do gravador. Falta: o gravador em si ainda custa ~7,9 ms/quadro no GPU worker (era ~9,0), acima dos 4 ms do
+  aviso; e medir no jogo. Próximo: baixar esse custo (hash, comparação e cópia de cada bloco de 16 KB), por exemplo
+  tratando só os bytes legíveis.
   (2) feito (fix/io1, 22/11/2026), ver "Corrigido, falta o usuário testar".
 - [x] (18/11/2026, usuário: corrigido; reabre se aparecer de novo) [P1][M] PSVitaAlive (PSVAS1178, homebrew vita2d), bug gráfico no teclado de busca (usuário, 17/11/2026; captura
   `captures/PSVAS1178_20261117_215911_tudo`, 41 achados [flash]): em quadros isolados faltam as teclas e parte do

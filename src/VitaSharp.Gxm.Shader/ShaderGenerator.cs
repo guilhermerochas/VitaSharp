@@ -694,6 +694,63 @@ float packC10(vec3 c) {
 
     public static (List<UniformBufferSlot> Slots, int Bytes) UniformLayout(GxpProgram program) => UniformLayout(ProgramInput.From(program));
 
+    /// <summary>
+    /// The bytes the program can read of each of its uniform slots (parallel to <paramref name="slots"/>), or null when
+    /// it can read all of them. A program without a memory load instruction (VLDST) reads only the words the hardware
+    /// preloads into its secondary attributes (<see cref="UniformBufferDesc.RegBlockSize"/>); the rest of a slot sized
+    /// for out-of-range array indices (<see cref="UniformBufferDesc.EndsWithArray"/>) is unreachable. With any load, the
+    /// address may be computed at run time, so every slot counts as read whole. A mapped slot's header is kept.
+    /// </summary>
+    public static int[]? ReadableSlotBytes(GxpProgram program, List<UniformBufferSlot> slots)
+    {
+        if (slots.Count == 0 || LoadsMemory(program, program.SecondaryProgramStart, program.SecondaryInstrCount)
+            || LoadsMemory(program, program.PrimaryProgramStart, (int)program.PrimaryInstrCount))
+        {
+            return null;
+        }
+
+        int[] readable = new int[slots.Count];
+        ProgramInput input = ProgramInput.From(program);
+        for (int i = 0; i < slots.Count; i++)
+        {
+            UniformBufferSlot slot = slots[i];
+            if (slot.Mapped)
+            {
+                readable[i] = slot.ByteSize;
+                continue;
+            }
+
+            foreach (UniformBufferDesc uniformBufferDesc in input.UniformBuffers)
+            {
+                if (uniformBufferDesc.Index == slot.GuestIndex)
+                {
+                    long preloaded = Math.Min((long)uniformBufferDesc.RegBlockSize * 4, slot.ByteSize);
+                    readable[i] = Math.Max(readable[i], (int)preloaded);
+                }
+            }
+        }
+
+        return readable;
+    }
+
+    private static bool LoadsMemory(GxpProgram program, int start, int count)
+    {
+        if (count < 0 || start < 0 || (long)start + (long)count * 8 > program.Data.Length)
+        {
+            return true; // not a real program (ReadCode): nothing is known of what it reads
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            if (UsseDecoder.Decode(program.ReadInstruction(start, i)).Op == UsseOp.VLDST)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Bytes of the per-draw uniform data of a stage with these slots, without the split slots when
     /// <see cref="SplitUniformSlots"/> (else the whole layout).</summary>
     public static int DataBytes(List<UniformBufferSlot> slots)
