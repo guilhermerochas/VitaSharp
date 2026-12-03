@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
@@ -218,6 +219,7 @@ public sealed partial class IoFileMgr : HleModule
         // the hitch ledger counts the host read only: the device model's wait below (IoTiming) blocks this thread off
         // its core, as a read on the Vita does, and the other threads go on; counted, a streaming thread's modelled
         // reads were the "cause" of every frame and hid the real stall (a 98 ms shader stall shown as fileIo 134 ms)
+        long readStart = Stopwatch.GetTimestamp();
         using (FrameLedger.Time(FrameLedger.Cat.FileIo))
         {
             lock (f)
@@ -229,6 +231,11 @@ public sealed partial class IoFileMgr : HleModule
                 Interlocked.Add(ref BytesRead, n);
             }
         }
+        if (BootPhases.Recording)
+        {
+            BootPhases.FileRead(f.VitaPath, n, Stopwatch.GetTimestamp() - readStart);
+        }
+
         if (Input.InputWaitMonitor.Active)
         {
             Input.InputWaitMonitor.FileRead(n);
@@ -370,6 +377,7 @@ int fd, long offset, int whence)
         if (!_files.TryGetValue(fd, out var f) || f.Stream == null) return SceError.IO_EBADF;
         int n;
         // the host read only, as in sceIoRead: the device model's wait is not a hitch of the frame
+        long readStart = Stopwatch.GetTimestamp();
         using (FrameLedger.Time(FrameLedger.Cat.FileIo))
         {
             n = ReadFully(new HandleRead(f.Stream.SafeFileHandle), GuestMemory.Span(buf, (int)size), offset, f.VitaPath);
@@ -377,6 +385,11 @@ int fd, long offset, int whence)
             DirtyPages.MarkRange(buf, (uint)Math.Max(n, 0)); // again after the data landed: a long read can span a dirty-page sweep
             Interlocked.Add(ref BytesRead, n);
         }
+        if (BootPhases.Recording)
+        {
+            BootPhases.FileRead(f.VitaPath, n, Stopwatch.GetTimestamp() - readStart);
+        }
+
         if (Input.InputWaitMonitor.Active)
         {
             Input.InputWaitMonitor.FileRead(n);

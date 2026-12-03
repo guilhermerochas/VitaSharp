@@ -50,6 +50,20 @@ public sealed class CaptureDumpCostTests : IDisposable
         Assert.Equal("  dump recorder: 2.0 ms/frame on the GPU worker", note);
     }
 
+    /// <summary>The GPU worker's waits for the compressors slow the game as the recorder's own time does: both count.</summary>
+    [Fact]
+    public void TheWaitForTheCompressionIsPartOfTheCost()
+    {
+        GpuDumpHeader summary = Summary(100, 200);
+        summary["recorder-wait-ms"] = "930.0";
+        string? note = CaptureAnalyzer.DumpCostNote(summary, 33.3);
+        Assert.NotNull(note);
+        Assert.StartsWith("  dump recorder: 2.0 ms/frame on the GPU worker + 9.3 waiting for the compression (34% of the median interval)", note);
+
+        summary["recorder-wait-ms"] = "10.0";
+        Assert.Equal("  dump recorder: 2.0 ms/frame on the GPU worker + 0.1 waiting for the compression", CaptureAnalyzer.DumpCostNote(summary, 33.3));
+    }
+
     [Theory]
     [InlineData(null, "100.0")]
     [InlineData("0", "100.0")]

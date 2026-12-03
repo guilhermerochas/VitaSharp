@@ -2323,6 +2323,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `DisplayCtrlTouchTests.APeekAtATimeSeesDownHoldUpAndTheLogKeepsTheSequence` (falha sem a linha).
   (A asserção `generic_info` foi resolvida em fix/psmmono; o GravityNinja entra na fase, ver "Corrigido".)
   Falta: o usuário tocar num mundo e jogar o GravityNinja.
+  Pendência (boot lento, vinda do item P3 que a perf/psmboot abriu): PSM: custo das chamadas VFP F64 do Mono no boot (o que sobrou do boot lento, em "Corrigido, falta o usuário testar"): o FPSCR IEEE do Mono manda as operações VFP ao interpretador (~130 M callouts no `ScePsmMain`, contagem de uma execução anterior). Com o modelo novo, o boot do NPNA99997 tem 3,6 s de código do guest e 4,1 s cobrados por HLE.
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e
@@ -3676,6 +3677,21 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
+
+- (03/12/2026, falta testar) [P2] **PSM: boot lento (19-25 s do início do jogo ao primeiro quadro).** 15 s eram cobrança
+  de ~211 mil pares `sceKernelWaitSema`/`SignalSema` sem disputa do Mono, 12.000 ciclos por chamada a 333 MHz. No
+  threadmgr 3.74 (só estudo) a espera de semáforo ou event flag já satisfeita, o poll, o clear e o sinal sem ninguém na
+  fila só pegam a trava do objeto, mudam a contagem e retornam; o escalonador entra quando a thread bloqueia ou quando o
+  sinal acorda alguém. Nova classe `HleCost.ObjectWait` (só semáforo e event flag): 2.000 ciclos na entrada, os outros
+  10.000 só nesses casos; E/S, delays, áudio e display ficam como estavam. Os 2.000 são o valor do modelo para uma entrada
+  no kernel, não medida de hardware. Medido no NPNA99997, headless, mesma janela de medida, uma execução de cada: início do
+  jogo ao 1º quadro 21,5 -> 10,6 s (desde a abertura do emulador 24,9 -> 13,6 s). A/B: `VITASHARP_SCHEDULER_COST=always`.
+  Nova linha `PERF boot phases` no log do 1º quadro e no `context.txt` do F8. Testes `HleCostTests` (2 falham com o
+  modelo antigo), `BootPhasesTests`.
+  O que testar: abrir um app PSM (GravityNinja) e ver se o primeiro quadro chega bem antes do que chegava. Como a
+  mudança vale para todos os jogos e altera o ritmo do guest: Killzone (gameplay: física e fps), Dead Space (som na fase,
+  sem cortes), Silent Hill: Book of Memories (logos até o quarto inicial, sem fechar) e Wipeout 2048 (corrida a 30 fps).
+  Se um deles piorar, comparar com a variável acima.
 
 - (03/12/2026, falta testar) [P3] **ThreadMgr: códigos de erro dos creates de semáforo, mutex, event flag e cond como
   no threadmgr 3.74.** sceKernelCreateSema devolvia 0x80020005 (INVALID_ARGUMENT) para contagem inválida; agora segue
@@ -6774,8 +6790,18 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   dump de 23/11) e 58% das palavras de 8 bytes mudam até contra o melhor dos 64 blocos anteriores do mesmo programa
   (66% contra o anterior, 73% contra o mesmo draw do quadro anterior; 18,5% de palavras zero). Delta contra o mesmo
   draw do quadro anterior foi medido e descartado: 332 -> 315 MB de uniforms (-5%, -3% dos registros), pago com duas
-  comparações por bloco no GPU worker. Próximo: gravar só os bytes de cada slot que o shader pode ler (ou que o guest
-  escreveu para o draw), ou mais um compressor quando a CPU deixar.
+  comparações por bloco no GPU worker.
+  Feito (perf/dumprec, 03/12/2026): o dump grava só os bytes de uniforms que o programa pode ler. Muitos programas do
+  jogo não têm leitura de memória e só leem as palavras pré-carregadas em registradores (`g_WorldViewProj[4]`: 64 bytes
+  do slot de 16 KB); o resto vai como zeros (`ShaderGenerator.ReadableSlotBytes`; programa com qualquer leitura de
+  memória continua inteiro). O formato não muda e os dumps antigos abrem; replay do dump de 23/11 com 34 de 34 quadros
+  idênticos. Medido sem o jogo, com os registros desse dump: registros crus 557 -> 393 MB (34 quadros), arquivo 60,3 ->
+  58,3 MB; a 30 fps, com 2 compressores, 2 rodadas na mesma máquina carregada: espera do GPU worker 6,5 e 2,1 -> 1,6 e
+  0,5 ms/quadro. O `GpuDumpCompressBenchmarks` (q2) não confirma menos CPU de compressão: 181 -> 250 ms por chunk de
+  32 MB, ~93 -> ~90 ms por quadro gravado (o que sobra comprime pior). Um 3º compressor não deu ganho consistente (não entrou). O relatório do F8 passa a somar essa espera ao
+  custo do gravador. Falta: o gravador em si ainda custa ~7,9 ms/quadro no GPU worker (era ~9,0), acima dos 4 ms do
+  aviso; e medir no jogo. Próximo: baixar esse custo (hash, comparação e cópia de cada bloco de 16 KB), por exemplo
+  tratando só os bytes legíveis.
   (2) feito (fix/io1, 22/11/2026), ver "Corrigido, falta o usuário testar".
 - [x] (18/11/2026, usuário: corrigido; reabre se aparecer de novo) [P1][M] PSVitaAlive (PSVAS1178, homebrew vita2d), bug gráfico no teclado de busca (usuário, 17/11/2026; captura
   `captures/PSVAS1178_20261117_215911_tudo`, 41 achados [flash]): em quadros isolados faltam as teclas e parte do

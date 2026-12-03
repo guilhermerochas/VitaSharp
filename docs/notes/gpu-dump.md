@@ -128,6 +128,8 @@ version 4 it ends with the sceGxmSetYuvProfile values of CSC0 and CSC1, u8 each;
 sceGxmCreateContext defaults, BT.601 and BT.709 standard), 0x11 Draw, 0x12 EndScene, 0x13 Finish, 0x14 MidSceneFlush, 0x15 Present, 0x16 Signal,
 0x17 Callback, 0x20 Idle. Draw uniform blocks are stored inline, as a reference to an identical block among the last
 4096, or as a delta (changed 8-byte-word runs) against the previous block of the same program and stage.
+The bytes a program cannot read are stored as zeros (`ShaderGenerator.ReadableSlotBytes`: a program without a memory
+load reads only the words preloaded into its registers); the format is the same, so older dumps and readers are not affected.
 A dump cut short (crash) is readable up to its last complete chunk; the reader skips unknown chunk types. Chunks
 are compressed with Brotli quality 3 on up to 4 background threads (quality 5 compressed at ~30 MB/s and stalled
 the GPU worker). Code: `src/VitaSharp.Core/Gpu/GpuDumpFormat.cs` (codec), `GpuDumpRecorder.cs`, `GpuDumpReader.cs`,

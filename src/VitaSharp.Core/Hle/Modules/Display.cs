@@ -294,9 +294,41 @@ public sealed partial class Display : HleModule
         PresentTimes[FramesPresented & (PresentTimes.Length - 1)] = now;
         VitaSharp.Core.Util.FrameLedger.OnPresent(FramesPresented);
         VitaSharp.Core.Util.StartupMeter.OnPresent();
+        if (BootPhases.Recording)
+        {
+            LogBootPhases();
+        }
+
         VitaSharp.Core.Util.GcWindow.OnPresent();
         FramesPresented++;
         Presented?.Invoke();
+    }
+
+    /// <summary>The first frame of the session: the PERF boot phases line, with this process's guest threads.</summary>
+    private void LogBootPhases()
+    {
+        var threads = new List<BootPhases.GuestThreadTime>();
+        foreach (GuestThread t in Emu.Kernel.Threads.ToArray())
+        {
+            Cpu.CpuCore core = t.Core;
+            long hle = Volatile.Read(ref core.NativeHleTicks);
+            threads.Add(new BootPhases.GuestThreadTime(t.Name, Volatile.Read(ref core.NativeTicks) - hle, hle, Volatile.Read(ref core.HostJitTicks),
+                Volatile.Read(ref core.BlockCycles), Volatile.Read(ref core.ChargedCycles)));
+        }
+
+        var charges = new List<BootPhases.HleCharge>();
+        foreach (Hle.HleFunction f in Emu.Hle.Functions)
+        {
+            if (f.CallCount > 0)
+            {
+                charges.Add(new BootPhases.HleCharge(f.Name, f.CallCount, f.ChargedCycles));
+            }
+        }
+
+        if (BootPhases.TakeLine(threads, charges) is { } line)
+        {
+            Log.Info(line);
+        }
     }
 
     /// <summary>The process has set a framebuffer (it is showing frames).</summary>

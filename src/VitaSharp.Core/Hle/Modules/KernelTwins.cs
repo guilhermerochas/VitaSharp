@@ -1561,7 +1561,7 @@ public sealed partial class KernelTwins : HleModule
     void ksceKernelWaitEventFlag(HleContext context) => Forward(context, 0x83C0E2AF);
 
     /// <summary>ksceKernelWaitEventFlagCB (SceThreadmgrForDriver 0x8A35F714): sceKernelWaitEventFlagCB.</summary>
-    [Hle(Cost = HleCost.SchedulerWait, CallbackWait = true)]
+    [Hle(Cost = HleCost.ObjectWait, CallbackWait = true)]
     void ksceKernelWaitEventFlagCB(HleContext context) => Forward(context, 0xE737B1DF);
 
     /// <summary>ksceKernelWaitSema (SceThreadmgrForDriver 0x3C8B55A9): sceKernelWaitSema.</summary>
