@@ -355,6 +355,26 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   gameplay fica para quando o usuário testar (as funções afetadas são as não implementadas, raras no caminho quente).
 - [ ] [P3][G] **CPU ARM:** cada instrução e cada modo comparado com uma referência (resultado, flags, exceções), nos três
   backends (native, IL, interpretador).
+  Parcial (03/12/2026, test/cpuref): `NativeJitTests.EveryFormMatchesTheReference` tira as formas do próprio decodificador
+  (7175, por operação e bits de modo) e compara cada uma com um Cortex-A9 (Unicorn) nos três backends: 4254 comparadas.
+  As 2921 restantes estão contadas por causa em `tests/VitaSharp.Tests/cpu-reference-known.txt`; uma forma nova sem
+  comparação, ou diferente da referência, falha o teste. Corrigido: `BX PC` em ARM saltava para PC+4 em vez de PC+8.
+  Divergências conhecidas (instruções em ARM; a lista por forma está no mesmo arquivo):
+  - [ ] [P1][M] Pode afetar um jogo: o VFP arredonda sempre ao mais próximo, mesmo com outro FPSCR.RMode (VADD, VSUB,
+    VMUL, VNMUL, VDIV, VMLA, VMLS, VNMLA, VNMLS, VSQRT, VCVT, VCVTB/VCVTT). O último bit difere depois de um VMSR que
+    mude o modo; não verificado se algum jogo faz isso. Caso: `EveryFormMatchesTheReferenceInEveryFpMode`, EE71AAA2
+    com RMode = 01.
+  - [ ] [P1][M] Pode afetar um jogo: as flags cumulativas do FPSCR (IOC, DZC, OFC, UFC, IXC, IDC) não são gravadas pelas
+    operações VFP e NEON; um jogo que as leia com VMRS (`fetestexcept`) vê zero. Caso: EE40FA0C (VMLA) deixa UFC na
+    referência; o teste ainda exclui esses bits (`CumulativeFlags`).
+  - [ ] [P3][P] Com DN = 0, o sinal de um NaN de resultado segue o host, e o IL nem sempre concorda com o interpretador.
+    Caso: EEB1FAC8 (VSQRT de negativo) dá FFC00000 em vez de 7FC00000.
+  - [ ] [P3][P] VMSR guarda bits do FPSCR que no Cortex-A9 leem zero (12:8, 15 e outros). Caso: EEE14A10.
+  - [ ] [P3][M] O decodificador aceita codificações indefinidas no Cortex-A9 (tamanhos reservados do NEON, VFMA, SDIV) e
+    as executa em vez de dar a exceção de instrução indefinida. Caso: as linhas "undefined on the Cortex-A9".
+
+  Falta comparar: os modos privilegiados (SRS, RFE, retornos de exceção, LDM/STM com ^); LDREX/STREX, SWP e TBB/TBH; as
+  condições (cond diferente de AL e blocos IT que falham); os data aborts; e o backend ARM64.
 - [ ] [P3][G] **GXM e tradução de shaders:** sequências sintéticas de comandos (cenas, sync objects, fila de display, MSAA,
   formatos de textura) com a imagem e a ordem de execução esperadas.
 - [x] [P3][P] **GXM: `sceGxmSetYuvProfile` e `sceGxmSetVisibilityBuffer` iguais à libgxm 3.74.** Feito (16/11/2026,
