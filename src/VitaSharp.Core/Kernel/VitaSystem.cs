@@ -746,15 +746,19 @@ public sealed partial class VitaSystem
 
         return false;
     }
-    /// <summary>True when the shell's overlay takes the buttons from the application in front (its on-screen keyboard).</summary>
+    /// <summary>True when the shell's overlay takes the buttons from the application in front (its on-screen keyboard).
+    /// In FW 3.74 the controller driver always hands the shell (ACMgr IsSceShell) the raw buttons, and the application
+    /// hides its own: libpaf's IME client calls sceCtrlSetButtonIntercept(1) when it opens the keyboard session and 0
+    /// when the session closes (<see cref="Emulator.InterceptsButtons"/>). The touch-region and impose checks cover the
+    /// shell's screens over applications that do not intercept.</summary>
     public bool ButtonsClaimedByShell()
     {
-        if (Foreground is not { IsShell: false })
+        if (Foreground is not { IsShell: false } front)
         {
             return false;
         }
 
-        if (ShellImposesSystemUi)
+        if (front.InterceptsButtons || ShellImposesSystemUi)
         {
             return true;
         }
