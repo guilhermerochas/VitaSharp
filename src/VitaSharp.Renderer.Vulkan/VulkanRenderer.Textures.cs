@@ -982,6 +982,12 @@ public sealed unsafe partial class VulkanRenderer
         {
             FaceStride = 0
         } : ComputeLayout(gxmTextureDesc, info, w, h, mips, faces);
+        if (cube && !asCube)
+        {
+            // the F8 log's cube layout (one line per kind of cube): what a face-swap or black-face report needs
+            Log.InfoOnce($"texcube{gxmTextureDesc.TextureType:X}-{w}x{h}-{gxmTextureDesc.Format:X}-{gxmTextureDesc.MipCountRaw}", $"[gpu] cube texture 0x{addr:X8} {w}x{h} fmt 0x{gxmTextureDesc.Format:X8} type 0x{gxmTextureDesc.TextureType:X8}: raw mip count 0x{gxmTextureDesc.MipCountRaw:X} ({mips} levels), faces {layout.FaceStride} bytes apart, {layout.TotalBytes} bytes in all");
+        }
+
         if (asCube)
         {
             Log.WarnOnce($"tex2dcube{addr:X8}", $"[gpu] 2D texture 0x{addr:X8} {w}x{h} fmt 0x{gxmTextureDesc.Format:X8} is sampled as a cube map: its image is used for all six faces");

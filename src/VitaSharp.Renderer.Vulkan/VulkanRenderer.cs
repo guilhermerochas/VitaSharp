@@ -1489,6 +1489,9 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         if (sceneDepth != null)
         {
             NoteDepthSurface(sceneDepth, rowsInSamples);
+            // the F8 log's depth/stencil surface kinds (one line each): whether a scene starts from the background or
+            // from memory is what a lost-stencil or lost-depth report turns on
+            Log.InfoOnce($"scenedepth{sceneDepth.Format:X}-{sceneDepth.ForceLoad}-{sceneDepth.ForceStore}", $"[gpu] depth/stencil surface format 0x{sceneDepth.Format:X8} (depth 0x{sceneDepth.DepthData:X8}, stencil 0x{sceneDepth.StencilData:X8}): force load {sceneDepth.ForceLoad} (off: each scene starts from background depth {sceneDepth.BackgroundDepth} and stencil {sceneDepth.BackgroundStencil}), force store {sceneDepth.ForceStore}");
         }
         // memory a transfer wrote after the last store is what the load reads (VulkanRenderer.DepthMemory.cs)
         bool loadedFromMemory = sceneDepth is { ForceLoad: true } fromMemory && DepthMemoryNewer(fromMemory.LoadDepthData)

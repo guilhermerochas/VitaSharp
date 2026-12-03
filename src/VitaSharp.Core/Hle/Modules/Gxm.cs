@@ -3295,7 +3295,7 @@ public sealed partial class Gxm : HleModule
 
     static void InitTexture(uint tex, uint data, uint format, uint width, uint height, uint mipCount, uint type)
     {
-        uint mip = Math.Min(15u, mipCount - 1) & 0xF;
+        uint mip = (mipCount - 1) & 0xF;
         uint w0 = (2u << 3) | (2u << 6) | (mip << 17) | (31u << 21) | (((format >> 31) & 1) << 31); // clamp/clamp, lod bias 31
         uint w1;
         if (type is TexSwizzled or TexCube)
@@ -3316,7 +3316,10 @@ public sealed partial class Gxm : HleModule
         if (tex == 0) return ERR_INVALID_POINTER;
         if (width > 4096 || height > 4096 || mipCount > 13) return ERR_INVALID_VALUE;
         if (pow2 && (width == 0 || height == 0 || !BitOperations.IsPow2(width) || !BitOperations.IsPow2(height))) return ERR_INVALID_ALIGNMENT;
-        InitTexture(tex, data, format, width, height, Math.Max(mipCount, 1), type);
+        // libgxm 3.74 stores (mipCount - 1) & 0xF: a mip count of 0 is the raw 0xF ("no mip chain"), whose levels
+        // and cube faces are packed without the mip chain the hardware reserves for a raw count of 0..12
+        // (TextureLayout.CubeFaceStride)
+        InitTexture(tex, data, format, width, height, mipCount, type);
         return 0;
     }
 

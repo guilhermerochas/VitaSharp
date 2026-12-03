@@ -1444,6 +1444,40 @@ public sealed class GxmFlowTests : IDisposable
         Assert.Equal(0, Call(Gxm, "sceGxmTextureSetMipmapCount", t, 4u)); // ignored
     }
 
+    /// <summary>
+    /// The mip count field of every sceGxmTextureInit* (libgxm 3.74: word 0 bits 17-20 = (mipCount - 1) &amp; 0xF): a
+    /// mip count of 0 is the raw 0xF ("no mip chain"), not a single level (raw 0). The layout follows it: a 128x128
+    /// RGBA8 cube made with mip count 0 (PlayStation Mobile's TextureCube without mipmaps, through its GL layer) has
+    /// its faces packed 64 KB apart; read as raw 0, each face reserved its 64x64..1x1 chain and 2 KB alignment, so
+    /// faces 3-5 sampled the next face's texels and -Z read past the cube (black).
+    /// </summary>
+    [Fact]
+    public void TextureInitMipCountZeroIsTheNoMipChainField()
+    {
+        uint t = _harness.Alloc(16);
+        foreach (string fn in new[] { "sceGxmTextureInitSwizzled", "sceGxmTextureInitSwizzledArbitrary", "sceGxmTextureInitLinear", "sceGxmTextureInitTiled", "sceGxmTextureInitCube", "sceGxmTextureInitCubeArbitrary" })
+        {
+            (uint MipCount, uint Raw)[] cases = [(0u, 0xFu), (1u, 0u), (2u, 1u), (13u, 12u)];
+            foreach ((uint mipCount, uint raw) in cases)
+            {
+                Assert.Equal(0, Call(Gxm, fn, t, 0x81000000u, 0x0C000000u, 128u, 128u, mipCount));
+                Assert.True(raw == ((GuestMemory.R32(t) >> 17) & 0xF), $"{fn} mipCount {mipCount}: raw 0x{(GuestMemory.R32(t) >> 17) & 0xF:X} want 0x{raw:X}");
+                Assert.Equal((raw + 1) & 0xF, (uint)Invoke(Gxm, "sceGxmTextureGetMipmapCountUnsafe", t)!);
+            }
+        }
+
+        // the PlayStation Mobile skybox cube: 128x128 U8U8U8U8, mip count 0
+        Assert.Equal(0, Call(Gxm, "sceGxmTextureInitCube", t, 0x81000000u, 0x0C000000u, 128u, 128u, 0u));
+        var desc = GxmTextureDesc.Read(t);
+        Assert.Equal(1u, desc.MipCount);
+        uint faceStride = TextureLayout.CubeFaceStride(desc.MipCountRaw, desc.MipCount, desc.Width, desc.Height, 32, false, 1, 1, 4, 128 * 128 * 4);
+        Assert.Equal(128u * 128 * 4, faceStride);
+        // a single level (mip count 1) keeps the reserved chain (FIFA 13's reflection cubes): 65536 + 21844 -> 88064
+        Assert.Equal(0, Call(Gxm, "sceGxmTextureInitCube", t, 0x81000000u, 0x0C000000u, 128u, 128u, 1u));
+        desc = GxmTextureDesc.Read(t);
+        Assert.Equal(88064u, TextureLayout.CubeFaceStride(desc.MipCountRaw, desc.MipCount, desc.Width, desc.Height, 32, false, 1, 1, 4, 128 * 128 * 4));
+    }
+
     [Fact]
     public void TransfersRunInGpuOrder()
     {
