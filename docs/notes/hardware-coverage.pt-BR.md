@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.md sha256=3ba5dea8e4694c662cac93d48d58ea7109494acc727bb04329c5cb4c5f4f040a -->
+<!-- pair: hardware-coverage.md sha256=c57931095ebdcc88add6937994ebd9d1c817e0473ab1d79adf5bd7789dc5bda0 -->
 # Cobertura do hardware (SoC e console do PS Vita)
 
 *English: [hardware-coverage.md](hardware-coverage.md).*
@@ -62,7 +62,7 @@ registrado, não é para emular); **ok** coberto.
 | Modem 3G (PCH-1100) | `SceBbmc`, modem USB | ausente, como no modelo Wi-Fi que a unidade é (`0x80330003`) | (c) (fiel ao modelo; o serviço 3G acabou) |
 | Wi-Fi infraestrutura | `SceWlanBt`, `SceNetPs`, `wlanbt_robin_img_ax.skprx` | sockets do host (`--net=real`); perfil offline senão | ok |
 | Wi-Fi ad hoc | ad hoc do `SceNetPs`, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | desligado por padrão; com `--adhoc-lan=on` grupos ad hoc do PSP e PDP entre instâncias na rede local | **(b)**, 1ª parte feita |
-| Bluetooth | `SceBt`, `SceHid` | nada pareado: sem fone, teclado ou mouse (`NoHardware.KernelServices.cs`) | **(b)** (teclado/mouse; controles no item PS TV) |
+| Bluetooth | `SceBt`, `SceHid` | teclado e mouse: os do host, como dispositivos pareados (`--bt-keyboard-mouse=on`); sem fone, sem controles (`NoHardware.KernelServices.cs`) | **(b)** (fone; controles no item PS TV); teclado/mouse feitos |
 | Porta USB de dispositivo (conector multiuso) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cabo sempre desconectado (`0x10`) | **(b)** (Content Manager, armazenamento USB) |
 | Portas USB de host (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nada conectado | **(b)**, parte do modelo PS TV |
 | Slot do cartucho | `sdif` host 1, `gcauthmgr` | dump do cartucho servido por arquivos (`gro0:`/`grw0:`); a autenticação recusa | ok; autenticação (c) |
@@ -73,6 +73,49 @@ registrado, não é para emular); **ok** coberto.
 | Controles além do embutido, vibração, light bar | `SceCtrl`, `SceDs3`, `SceHid`, `SceBt` | só a porta 0 (o controle embutido); `sceCtrlSetActuator`/`SetLightBar` ignorados; `sceCtrlIsMultiControllerSupported` = 0 | **(b)**, parte do modelo PS TV |
 | Interrupções, timers, GPIO, I2C, gerador de clock, registradores pervasive | `intrmgr`, `systimer`, `lowio`, `SceClockgen` | modelos em HLE; os timers do sistema geram interrupções em tempo de guest; GPIO/I2C sem dispositivos atrás | ok |
 | Modelo do console (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, hardware info do syscon, `vs0` por modelo | PCH-1000 CEX ou o modelo PS TV (`ConsoleModel`; sub code 0x201, placa 0x70 no hardware info); a linha `model:` da captura F8 | **(b)** (`vs0` e dispositivos do PS TV; cartão interno do PCH-2000) |
+
+## Recursos do aparelho e do software do sistema (levantamento de 2026-12-03)
+
+A tabela acima é o hardware. Esta é o que a pessoa faz com o console (a diretriz do roadmap "emular tudo o que for
+possível do Vita", 10/11/2026): os núcleos de compatibilidade, os apps do sistema e os grupos do VitaSDK que o plano
+tinha marcado "não se aplica" (Mono do PSM, Piglet, ShaccCg: não são ignorados, os três rodam). Fontes: esta nota,
+`system-apps.md`, `online-features.md`, o roadmap e o código onde a nota era antiga (a linha de Bluetooth acima estava
+velha: teclado e mouse estão feitos). 23 recursos: **9 funcionam**, **4 já tinham item no roadmap**, **10
+não tinham e ganharam item próprio** na seção "Firmware e sistema" do roadmap, logo depois de "Emular tudo o que for
+possível do Vita". "Funciona" quer dizer que o app ou a biblioteca do próprio firmware roda e mostra o que deve; o
+que precisa de servidor de verdade ou de um segundo aparelho está dito na coluna da prova. Os 4 blocos de hardware com
+item (ad hoc, Venezia, codecs CELP, porta USB de dispositivo) ficam na tabela de hardware acima.
+
+| Recurso | Estado | Prova |
+|---|---|---|
+| Títulos de PSP e PSone (núcleo Allegrex) | já tem item | roadmap "Núcleo de compatibilidade PSP" (P0), "Kernel do PSP", "Jogos de PSP pelo emulador de PSP do próprio Vita"; `psp-compat.md` |
+| Runtime e instalador do PlayStation Mobile | já tem item | roadmap "PlayStation Mobile" (P1): roda dois apps PSM de terceiros até a fase; licença e o resto seguem abertos ali; `docs/hle/H-psm.md` |
+| Mono do PSM (`libmono`, `libmono_bridge`) | já funciona | LLE dos módulos do próprio runtime; o GravityNinja entra na fase depois da correção do `generic_info` (roadmap, item do PSM e "Corrigido"); `PsmHleTests` |
+| Piglet (GLES2 + EGL sobre o GXM) | já funciona | HLE `Hle/Modules/Piglet*.cs`; testes `PigletHleTests`, `PigletHotPathAllocationTests` |
+| ShaccCg (`libshacccg`, o compilador de shaders) | já funciona | não é do firmware: o módulo da Sony roda sem mudança (LLE); `docs/hle/user-exports.md` (as 11 `sceShaccCg*` rodam do módulo), testes do compilador do Piglet em `docs/development.md` |
+| Remote Play do PS4 (NPXS10013 "PS4 Link") | item novo | abre a escolha (Remote Play / Second Screen); a `libSceTeleportClient` é só HLE de argumentos (`SystemFallback.TeleportSulphaPromoter.cs`) |
+| Remote Play do PS3 (NPXS10012) | item novo | abre e desenha o guia de registro e o campo do número (`system-apps.md`); sem conexão |
+| Modelo PS TV (VTE-1000) | já tem item | roadmap "Modelo PS TV (VTE-1000), o que falta"; seção acima |
+| Near (NPXS10000, `libSceNearUtil`) | item novo | o app abre até as páginas de introdução (fix/system-apps-7); `Hle/Modules/Near.cs` responde "serviço indisponível" |
+| Party (NPXS10001, `SceNpParty`, voz) | item novo | o app abre até "Sign up for PSN"; `sceNpPartyGetState` = sem party (`docs/hle/E2-np.md`) |
+| Content Manager: lado do cartão de memória (NPXS10026) | já funciona | menu e "Manage Content on Memory Card" rodam do app do firmware (`system-apps.md`; roadmap "Validar a fundo TODOS os apps do sistema", [x]) |
+| Content Manager por USB (PC, PS3) | já tem item | roadmap "Porta USB de dispositivo conectada a um host emulado" |
+| Content Manager por Wi-Fi (PC) | item novo | o `libmtp` também é o dispositivo MTP que o PC alcança por Wi-Fi (cabeçalho de `Hle/Modules/Mtp.cs`); sem host: `MtpHttp.cs` falha como servidor inalcançável |
+| Câmera: frontal/traseira, foto e vídeo (app Fotos) | já funciona | webcam do host; foto salva em `ux0:picture/CAMERA` e vídeo MP4 gravado, os dois abrem em Fotos (roadmap, entrada da câmera em "Corrigido"); `CameraUdcdHleTests` |
+| Cartas AR (ambiente AR virtual) | já funciona | PC pronto (`docs/ar-cards.md`, roadmap "Cartas VR/AR no PC", aguardando o teste do usuário); a parte do Android tem o item "Cartas VR/AR no Android" |
+| App Vídeos (NPXS10010) | item novo | desenha o menu (`system-apps.md`); nenhuma varredura nem teste toca um arquivo |
+| App Música (NPXS10009) | item novo | menu e biblioteca vazia funcionam; arquivos copiados à mão não aparecem; sem prova de reprodução (`system-apps.md`) |
+| Navegador (NPXS10003, processo WebKit NPXS10083) | já funciona | inicia o próprio processo do motor web, favoritos e o erro "Cannot display the page" sem rede (fix/system-apps-7); HTTPS com rede está em "Corrigido, falta testar" (`sslca1`) |
+| PlayStation Store (NPXS10002, `SceNpCommerce2`) | item novo | o app abre até NW-2288-0 (sem rede); a Commerce2 dos jogos falha como servidor fora do ar (`online-features.md`) |
+| Amigos (NPXS10006, amigos do `sceNpBasic`) | item novo | o app abre até "You must sign in"; nos jogos a lista de amigos é só o usuário (`online-features.md`) |
+| Mensagens (NPXS10014, `SceNpMessage`) | item novo | o app abre até "Sign up for PSN"; as mensagens dos jogos falham como servidor fora do ar (`online-features.md`) |
+| Email (NPXS10072) | já funciona | cria o banco e mostra Email Accounts / Add Email Account (fix/system-apps-3); conta real pela rede não conferida |
+| Calendário (NPXS10091, NPXS10092) | já funciona | abre, mostra NW-2288-0 sem rede, sem cair na tela de bloqueio (fix/system-apps-6); com rede não conferido |
+
+Não conferido neste levantamento (nenhum jogo, emulador ou rede foi rodado): o comportamento dos apps veio das notas e
+do roadmap, não foi rodado de novo; a reprodução de Vídeos e Música, Email e Calendário com rede de verdade, a
+página HTTPS do Navegador e os nomes dos módulos por trás do Remote Play do PS3 (os imports não foram listados) são as
+perguntas abertas de onde os itens novos partem.
 
 ## As lacunas em detalhe
 
