@@ -160,8 +160,6 @@ public sealed partial class Emulator : IDisposable
     {
         // a session starts: how long its first frame and its first minute take (StartupMeter), from the user's click
         StartupMeter.Current.Begin(EmulationPause.ActiveHostTicks);
-        // ... and where that time went by kind of work (the PERF boot phases line at the first frame)
-        BootPhases.Begin();
         // the PERF exceptions line counts every managed throw of the process (an exception as control flow on a hot path)
         FirstChanceExceptions.Install();
         // the "waiting for input" lines name the title in front of this emulator's system

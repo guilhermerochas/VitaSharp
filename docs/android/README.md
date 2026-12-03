@@ -824,9 +824,7 @@ so a pause does not count as a slow frame.
 At the first frame a `Startup split:` line (also the F8 capture's `context.txt` line `boot:`) says where the time to it
 went: each boot step's seconds up to the next (`firmware`, `audio`, `gpu`, `game`, `shader-cache`, `code-precompile`),
 the game's own start from the ready step to the first frame, and the GC collections and pause meanwhile. A LoadExec
-(the next executable) starts the split over, so its own precompilation is in it. The `PERF boot phases` line next to it
-(also in `context.txt`) splits the same time by kind of work: the emulated CPU's cycles (guest code and what HLE calls
-charged, by function), ARM compilation, file reads, shaders and waits on the GPU.
+(the next executable) starts the split over, so its own precompilation is in it.
 
 ```
 adb logcat -s VitaSharp VitaSharp-Guest

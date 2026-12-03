@@ -3,6 +3,7 @@ using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Input;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 using VitaSharp.Mobile.Core.Input;
 using static VitaSharp.Tests.HleHarness;
 
@@ -131,6 +132,42 @@ public sealed class AndroidTouchPathTests : IDisposable
         Assert.Empty(_down);
     }
 
+    /// <summary>SceTouch 3.74 keeps, per vblank, only the contacts down in that sample: a tap of 20 ms is in one at every
+    /// phase of the sampling. One of 2 ms between two vblanks is in none, as on the Vita, and the log says how long it
+    /// lasted, so it is not taken for a tap the driver lost.</summary>
+    [Fact]
+    public void ATapLongerThanAVblankIsDeliveredAtEveryPhaseAndTheLogTellsAShorterOne()
+    {
+        int missed = 0;
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () =>
+        {
+            for (int phase = 0; phase < 34; phase++)
+            {
+                _events.Clear();
+                Frame();
+                Wait(17 + phase);
+                Down(0, 0.5f, 0.5f);
+                Wait(20);
+                Up();
+                Wait(100);
+                Frame();
+                Assert.True(Kinds().Where(k => k != "move").SequenceEqual(["press", "release"]), $"phase {phase}: {string.Join(", ", _events)}");
+
+                _events.Clear();
+                Wait(17 + phase);
+                Down(0, 0.5f, 0.5f);
+                Wait(2);
+                Up();
+                Wait(100);
+                Frame();
+                missed += _events.Count == 0 ? 1 : 0;
+            }
+        });
+        Assert.InRange(missed, 1, 34);
+        Assert.Equal(34, lines.Count(l => l.Contains("[touch] host contact ", StringComparison.Ordinal) && l.Contains("lasted 2.0 ms", StringComparison.Ordinal)));
+        Assert.Equal(34, lines.Count(l => l.Contains("lasted 20.0 ms", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void TwoQuickTapsWithTheSamePointerIdAreTwoContacts()
     {
@@ -201,6 +238,157 @@ public sealed class AndroidTouchPathTests : IDisposable
         Assert.Equal(1, Call(_touch, "sceTouchPeek", 0, _data, 1u));
         Assert.Equal(1u, GuestMemory.R32(_data + 12));
         Assert.True(GuestMemory.Read<ulong>(_data) > previous);
+    }
+
+    /// <summary>The samples a read handed over, oldest first: (timestamp, reportNum).</summary>
+    private (ulong Stamp, uint Reports)[] Samples(int buffers)
+    {
+        var samples = new (ulong, uint)[buffers];
+        for (int b = 0; b < buffers; b++)
+        {
+            uint buffer = _data + (uint)(b * BufferSize);
+            samples[b] = (GuestMemory.Read<ulong>(buffer), GuestMemory.R32(buffer + 12));
+        }
+
+        return samples;
+    }
+
+    /// <summary>
+    /// SceTouch 3.74 samples each panel at every vblank into a 64-sample ring per process; sceTouchRead copies the
+    /// newest min(nBufs, unread) samples, oldest first, and moves the process's cursor to the newest: a tap that went
+    /// down and up between two reads of a busy process reaches it as a sample with the contact and a later one
+    /// without, and the "Gravar tudo" log counts it as delivered.
+    /// </summary>
+    [Fact]
+    public void AReadOfEightHandsOverATapThatWentDownAndUpBetweenTwoReads()
+    {
+        int returned = 0;
+        (ulong Stamp, uint Reports)[] samples = [];
+        _harness.OnGuest(_ =>
+        {
+            Assert.Equal(1, Call(_touch, "sceTouchRead", 0, _data, 8u));
+            Wait(20);
+            Down(0, 0.5f, 0.5f);
+            Wait(40);
+            Up();
+            Wait(40);
+            returned = Call(_touch, "sceTouchRead", 0, _data, 8u);
+            samples = Samples(returned);
+        });
+        Assert.InRange(returned, 2, 8);
+        Assert.Contains(samples, s => s.Reports == 1);
+        int pressedAt = Array.FindIndex(samples, s => s.Reports == 1);
+        Assert.Contains(samples.Skip(pressedAt), s => s.Reports == 0); // the release, after the press
+        Assert.Equal(samples.Select(s => s.Stamp).Order(), samples.Select(s => s.Stamp)); // oldest first
+        Assert.Equal(samples.Length, samples.Select(s => s.Stamp).Distinct().Count());
+        Touch.TouchAccounting a = _touch.Accounting(0);
+        Assert.Equal((1L, 1L, 1L, 1L, 0L, 0L), (a.HostPresses, a.HostReleases, a.DeliveredPresses, a.DeliveredReleases, a.LostPresses, a.LostReleases));
+        Assert.Equal((8u, returned), (a.ReadAsked, a.ReadReturned));
+    }
+
+    /// <summary>A Read with a smaller nBufs than the unread samples gets the newest ones and the driver's cursor moves
+    /// past the rest (SceTouch 3.74): a tap in the skipped samples never reaches the process, and the log says so.</summary>
+    [Fact]
+    public void AReadOfFewerBuffersThanUnreadSkipsTheOlderSamplesAndCountsTheTapLost()
+    {
+        int returned = 0, after = 0;
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () => _harness.OnGuest(_ =>
+        {
+            Call(_touch, "sceTouchRead", 0, _data, 8u);
+            Wait(5);
+            Down(0, 0.5f, 0.5f);
+            Wait(40);
+            Up();
+            Wait(80);
+            returned = Call(_touch, "sceTouchRead", 0, _data, 2u);
+            Wait(20);
+            after = Call(_touch, "sceTouchRead", 0, _data, 8u);
+        }));
+        Assert.Equal(2, returned);
+        Assert.InRange(after, 1, 3); // only the vblanks of the 20 ms since and the read: the skipped ones are gone
+        Touch.TouchAccounting a = _touch.Accounting(0);
+        Assert.Equal((1L, 1L, 0L, 0L, 1L, 1L), (a.HostPresses, a.HostReleases, a.DeliveredPresses, a.DeliveredReleases, a.LostPresses, a.LostReleases));
+        Assert.True(a.SkippedByReadCount >= 3, $"skipped {a.SkippedByReadCount}");
+        Assert.Contains(lines, l => l.Contains("[touch] lost ", StringComparison.Ordinal) && l.Contains("skipped by sceTouchRead nBufs", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("[touch] route ", StringComparison.Ordinal) && l.Contains("lost presses 1 releases 1", StringComparison.Ordinal) && l.Contains("read nBufs 2 -> 2", StringComparison.Ordinal));
+    }
+
+    /// <summary>sceTouchPeek hands over the newest nBufs samples and moves no cursor: a process that peeks one buffer
+    /// per slow frame sees only the newest sample, so a tap between its frames is never handed over; it counts as lost
+    /// once the driver writes over its samples (64 vblanks later). A peek of 16 per frame (libpaf) gets it.</summary>
+    [Fact]
+    public void APeekOfOneMissesATapBetweenFramesAndTheLogCountsItLostWhenOverwritten()
+    {
+        Assert.Equal(1, Call(_touch, "sceTouchPeek", 0, _data, 1u));
+        Wait(20);
+        Down(0, 0.5f, 0.5f);
+        Wait(40);
+        Up();
+        Wait(40);
+        Assert.Equal(1, Call(_touch, "sceTouchPeek", 0, _data, 1u));
+        Assert.Equal(0u, GuestMemory.R32(_data + 12)); // the newest: no contact
+        Assert.Equal(0L, _touch.Accounting(0).DeliveredPresses);
+        Assert.Equal(0L, _touch.Accounting(0).LostPresses); // still in the ring: a bigger peek could get it
+        for (int frame = 0; frame < 12; frame++)
+        {
+            Wait(100);
+            Call(_touch, "sceTouchPeek", 0, _data, 1u);
+        }
+
+        Touch.TouchAccounting a = _touch.Accounting(0);
+        Assert.Equal((1L, 1L, 0L, 0L), (a.LostPresses, a.LostReleases, a.DeliveredPresses, a.DeliveredReleases));
+        Assert.True(a.Overwritten > 0);
+        Assert.Equal((1u, 1), (a.PeekAsked, a.PeekReturned));
+    }
+
+    /// <summary>The ring keeps 64 samples (SceTouch 3.74: 64 entries of 0xD0 bytes, the writer moves the cursor past
+    /// the oldest when it catches up): a process that does not read for two seconds gets at most 63 unread samples,
+    /// the newest, oldest first, and Read never hands over more than nBufs (1..64).</summary>
+    [Fact]
+    public void AfterTwoSecondsWithoutAReadTheRingHoldsTheNewestSamples()
+    {
+        int returned = 0;
+        (ulong Stamp, uint Reports)[] samples = [];
+        _harness.OnGuest(_ =>
+        {
+            Call(_touch, "sceTouchRead", 0, _data, 8u);
+            Wait(2000);
+            Down(0, 0.5f, 0.5f);
+            Wait(40);
+            returned = Call(_touch, "sceTouchRead", 0, _data, 64u);
+            samples = Samples(returned);
+        });
+        Assert.Equal(63, returned); // never more than 63 unread, even with nBufs 64
+        Assert.Equal(samples.Select(s => s.Stamp).Order(), samples.Select(s => s.Stamp));
+        Assert.Equal(1u, samples[^1].Reports); // the newest has the finger
+        Assert.Equal(0u, samples[0].Reports);
+        Assert.Equal(-0x7FCAFFFF, Call(_touch, "sceTouchPeek", 0, _data, 65u)); // SCE_TOUCH_ERROR_INVALID_ARG
+    }
+
+    /// <summary>Each process has its own ring and cursor (SceTouch 3.74 keeps them in the process's local storage and
+    /// the sampler writes every registered process's ring): one process reading does not take the samples of another,
+    /// so both get the tap.</summary>
+    [Fact]
+    public void TwoProcessesReadingEachGetTheTap()
+    {
+        var other = new Touch { Emu = _harness.Emu };
+        int mine = 0, theirs = 0;
+        _harness.OnGuest(_ =>
+        {
+            Assert.Equal(0, Call(other, "sceTouchSetSamplingState", 0, 1u));
+            Call(_touch, "sceTouchRead", 0, _data, 16u);
+            Call(other, "sceTouchRead", 0, _data, 16u);
+            Wait(20);
+            Down(0, 0.5f, 0.5f);
+            Wait(40);
+            Up();
+            Wait(40);
+            mine = Call(_touch, "sceTouchRead", 0, _data, 16u);
+            theirs = Call(other, "sceTouchRead", 0, _data, 16u);
+        });
+        Assert.True(mine >= 2 && theirs >= 2, $"{mine} {theirs}");
+        Assert.Equal((1L, 1L), (_touch.Accounting(0).DeliveredPresses, _touch.Accounting(0).DeliveredReleases));
+        Assert.Equal((1L, 1L), (other.Accounting(0).DeliveredPresses, other.Accounting(0).DeliveredReleases));
     }
 
     [Fact]

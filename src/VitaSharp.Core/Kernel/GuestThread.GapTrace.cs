@@ -133,7 +133,7 @@ public sealed partial class GuestThread
         }
 
         GapProbe now = TakeGapProbe();
-        bool wait = function.CostClass is HleCost.SchedulerWait or HleCost.ObjectWait;
+        bool wait = function.CostClass == HleCost.SchedulerWait;
         if (!wait && _gapAtEntry.Ticks != 0 && (now.Ticks - _gapAtEntry.Ticks) * s_microsecondsPerTick >= GapTraceCallMicroseconds)
         {
             LogGap("hle", function.Name, _gapAtEntry, now);

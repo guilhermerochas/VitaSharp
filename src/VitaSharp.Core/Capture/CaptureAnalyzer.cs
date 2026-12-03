@@ -995,13 +995,6 @@ public static class CaptureAnalyzer
 
         double perFrame = workerMs / frames;
         string line = FormattableString.Invariant($"  dump recorder: {perFrame:F1} ms/frame on the GPU worker");
-        // dumps recorded before the summary had the waits only have the recorder's own time
-        if (double.TryParse(summary["recorder-wait-ms"], NumberStyles.Float, CultureInfo.InvariantCulture, out double waitMs))
-        {
-            line += FormattableString.Invariant($" + {waitMs / frames:F1} waiting for the compression");
-            perFrame += waitMs / frames;
-        }
-
         if (perFrame < DumpCostWarnMs)
         {
             return line;

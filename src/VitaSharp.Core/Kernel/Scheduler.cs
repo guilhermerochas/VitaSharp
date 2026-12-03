@@ -349,7 +349,6 @@ public static class Scheduler
 
         if (t == GuestThread.Current)
         {
-            t.ChargeSchedulerWork(); // the HLE call that blocks or yields here went through the scheduler
             t.Core.SettleThrottle(t.Core.PendingInstructions);
             t.Core.PendingInstructions = 0;
         }
@@ -592,7 +591,6 @@ public static class Scheduler
 
         if (t == GuestThread.Current)
         {
-            t.ChargeSchedulerWork(); // the HLE call that blocks or yields here went through the scheduler
             t.Core.SettleThrottle(t.Core.PendingInstructions);
             t.Core.PendingInstructions = 0;
         }

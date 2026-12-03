@@ -2323,7 +2323,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `DisplayCtrlTouchTests.APeekAtATimeSeesDownHoldUpAndTheLogKeepsTheSequence` (falha sem a linha).
   (A asserção `generic_info` foi resolvida em fix/psmmono; o GravityNinja entra na fase, ver "Corrigido".)
   Falta: o usuário tocar num mundo e jogar o GravityNinja.
-  Pendência (boot lento, vinda do item P3 que a perf/psmboot abriu): PSM: custo das chamadas VFP F64 do Mono no boot (o que sobrou do boot lento, em "Corrigido, falta o usuário testar"): o FPSCR IEEE do Mono manda as operações VFP ao interpretador (~130 M callouts no `ScePsmMain`, contagem de uma execução anterior). Com o modelo novo, o boot do NPNA99997 tem 3,6 s de código do guest e 4,1 s cobrados por HLE.
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e
@@ -2872,7 +2871,24 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   segura as cenas do outro (tempo-limite do gate desligado no teste) e a soltura pelo tempo-limite conta para o processo
   dono. Falta: (1) confirmar no Sign-In da configuração inicial com essa linha (se o IME voltar a ficar lento, ela diz se
   é a cena do shell aberta, desenhos soltos pelo tempo-limite ou espera de GPU); (2) o círculo não fecha o teclado
-  (em andamento, fix/imecircle, correção feita, ainda não confirmada no Sign-In); (3) um toque curto às vezes se perde.
+  (feito: confirmado no Sign-In em 03/12/2026); (3) um toque curto às vezes se perde (medido, ver abaixo).
+  Toque curto (fix/touchbuf, 03/12/2026): o SceTouch 3.74 guarda, por processo e por painel, um anel de 64 amostras
+  (uma por vblank, timeStamp do processo); sceTouchRead devolve as min(nBufs, não lidas) mais novas, da mais velha para
+  a mais nova, e leva o cursor do processo à mais nova (as não lidas mais velhas se perdem); com o anel cheio o escritor
+  empurra o cursor (no máximo 63 não lidas); sceTouchPeek copia as nBufs mais novas sem mexer no cursor. O HLE já fazia
+  isso (anel por processo, amostras de cada vblank desde a leitura anterior tiradas do histórico do host): a hipótese
+  "Read devolve só o estado atual" não vale. Divergência corrigida: o Read devolvia até 64 não lidas e o firmware no
+  máximo 63. Novo no F8: por processo e painel, a linha `[touch] route <proc>: front
+  host presses/releases -> delivered, lost (overwritten unread, skipped by read nBufs), peek nBufs a -> b, read nBufs
+  a -> b`, uma linha `[touch] lost` a cada toque nunca entregue e `[touch] host contact N lasted X ms` (a duração no
+  host). Medido no Sign-In da configuração inicial (shell real, sem janela, "vita" 10 vezes com toques de 1 a 4 quadros):
+  37 de 40 letras. As 3 perdidas são os 3 toques de 5,5, 5,8 e 6,7 ms; todos os de 15,3 ms ou mais chegaram, 0 perdidos
+  no driver. O SceTouch 3.74 guarda uma amostra por pacote do Syscon e só o que está nela, sem reter um toque já solto:
+  um toque mais curto que uma amostra também pode faltar no Vita, e o VitaSharp segue isso (o que o próprio painel retém
+  não dá para ver no módulo). Falta: o 50x da `AndroidTouchPathTests` completo e a prova do limite de 63 sem a correção.
+  Teclado no Sign-In (03/12/2026): 30 fps com ele aberto, 54-60 sem ele, medido com 36% de CPU; causa não investigada.
+  Fim da configuração inicial (03/12/2026): tela branca depois do último OK; o filme-guia de `pd0:` é recusado por estar
+  cifrado (PFS). Trabalho parado em fix/setupmovie, não compilado. Se a chave só existe pelo F00D, vale o erro do firmware.
   Círculo do IME (fix/imecircle, 03/12/2026): no FW 3.74 o driver SceCtrl entrega ao shell (ACMgr IsSceShell, dado +0x14
   do processo) sempre os botões crus, e é o app que esconde os próprios: o cliente de IME da libpaf chama
   `sceCtrlSetButtonIntercept(1)` ao abrir a sessão do teclado e `(0)` ao fechar; a troca pedida com botão apertado só vale
@@ -2883,7 +2899,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `Emulator.InterceptsButtons`), o app da frente interceptando dá os botões ao shell (`VitaSystem.ButtonsClaimedByShell`),
   e o log/F8 tem `[ctrl] route <processo>: host -> delivered, in front/background, shell claims, intercept` a cada
   aperto/soltura e `[ctrl] ...: sceCtrlSetButtonIntercept(n)` (o `(0)` do app = a sessão do teclado fechou).
-  `CtrlButtonInterceptTests`. Falta: confirmar no Sign-In (boot-shell); se o Círculo chegar ao shell (linha `[ctrl]
+  `CtrlButtonInterceptTests`. Confirmado no Sign-In (boot-shell, 03/12/2026): o 1º Círculo fecha o teclado e mantém o
+  texto, o 2º volta a página. Se voltar a falhar e o Círculo chegar ao shell (linha `[ctrl]
   route ... shell`) e o teclado não fechar, a próxima hipótese é o mapeamento confirmar/cancelar da libpaf
   (tabela de teclas 0x81301094: Círculo 0x2000 -> tecla paf 0x10, Cruz 0x4000 -> 0x20; o "enter" vem de
   /CONFIG/SYSTEM/button_assign).
@@ -3648,21 +3665,6 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
-
-- (03/12/2026, falta testar) [P2] **PSM: boot lento (19-25 s do início do jogo ao primeiro quadro).** 15 s eram cobrança
-  de ~211 mil pares `sceKernelWaitSema`/`SignalSema` sem disputa do Mono, 12.000 ciclos por chamada a 333 MHz. No
-  threadmgr 3.74 (só estudo) a espera de semáforo ou event flag já satisfeita, o poll, o clear e o sinal sem ninguém na
-  fila só pegam a trava do objeto, mudam a contagem e retornam; o escalonador entra quando a thread bloqueia ou quando o
-  sinal acorda alguém. Nova classe `HleCost.ObjectWait` (só semáforo e event flag): 2.000 ciclos na entrada, os outros
-  10.000 só nesses casos; E/S, delays, áudio e display ficam como estavam. Os 2.000 são o valor do modelo para uma entrada
-  no kernel, não medida de hardware. Medido no NPNA99997, headless, mesma janela de medida, uma execução de cada: início do
-  jogo ao 1º quadro 21,5 -> 10,6 s (desde a abertura do emulador 24,9 -> 13,6 s). A/B: `VITASHARP_SCHEDULER_COST=always`.
-  Nova linha `PERF boot phases` no log do 1º quadro e no `context.txt` do F8. Testes `HleCostTests` (2 falham com o
-  modelo antigo), `BootPhasesTests`.
-  O que testar: abrir um app PSM (GravityNinja) e ver se o primeiro quadro chega bem antes do que chegava. Como a
-  mudança vale para todos os jogos e altera o ritmo do guest: Killzone (gameplay: física e fps), Dead Space (som na fase,
-  sem cortes), Silent Hill: Book of Memories (logos até o quarto inicial, sem fechar) e Wipeout 2048 (corrida a 30 fps).
-  Se um deles piorar, comparar com a variável acima.
 
 - (03/12/2026, falta testar) [P3] **ThreadMgr: códigos de erro dos creates de semáforo, mutex, event flag e cond como
   no threadmgr 3.74.** sceKernelCreateSema devolvia 0x80020005 (INVALID_ARGUMENT) para contagem inválida; agora segue
@@ -6761,18 +6763,8 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   dump de 23/11) e 58% das palavras de 8 bytes mudam até contra o melhor dos 64 blocos anteriores do mesmo programa
   (66% contra o anterior, 73% contra o mesmo draw do quadro anterior; 18,5% de palavras zero). Delta contra o mesmo
   draw do quadro anterior foi medido e descartado: 332 -> 315 MB de uniforms (-5%, -3% dos registros), pago com duas
-  comparações por bloco no GPU worker.
-  Feito (perf/dumprec, 03/12/2026): o dump grava só os bytes de uniforms que o programa pode ler. Muitos programas do
-  jogo não têm leitura de memória e só leem as palavras pré-carregadas em registradores (`g_WorldViewProj[4]`: 64 bytes
-  do slot de 16 KB); o resto vai como zeros (`ShaderGenerator.ReadableSlotBytes`; programa com qualquer leitura de
-  memória continua inteiro). O formato não muda e os dumps antigos abrem; replay do dump de 23/11 com 34 de 34 quadros
-  idênticos. Medido sem o jogo, com os registros desse dump: registros crus 557 -> 393 MB (34 quadros), arquivo 60,3 ->
-  58,3 MB; a 30 fps, com 2 compressores, 2 rodadas na mesma máquina carregada: espera do GPU worker 6,5 e 2,1 -> 1,6 e
-  0,5 ms/quadro. O `GpuDumpCompressBenchmarks` (q2) não confirma menos CPU de compressão: 181 -> 250 ms por chunk de
-  32 MB, ~93 -> ~90 ms por quadro gravado (o que sobra comprime pior). Um 3º compressor não deu ganho consistente (não entrou). O relatório do F8 passa a somar essa espera ao
-  custo do gravador. Falta: o gravador em si ainda custa ~7,9 ms/quadro no GPU worker (era ~9,0), acima dos 4 ms do
-  aviso; e medir no jogo. Próximo: baixar esse custo (hash, comparação e cópia de cada bloco de 16 KB), por exemplo
-  tratando só os bytes legíveis.
+  comparações por bloco no GPU worker. Próximo: gravar só os bytes de cada slot que o shader pode ler (ou que o guest
+  escreveu para o draw), ou mais um compressor quando a CPU deixar.
   (2) feito (fix/io1, 22/11/2026), ver "Corrigido, falta o usuário testar".
 - [x] (18/11/2026, usuário: corrigido; reabre se aparecer de novo) [P1][M] PSVitaAlive (PSVAS1178, homebrew vita2d), bug gráfico no teclado de busca (usuário, 17/11/2026; captura
   `captures/PSVAS1178_20261117_215911_tudo`, 41 achados [flash]): em quadros isolados faltam as teclas e parte do

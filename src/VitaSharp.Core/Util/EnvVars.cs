@@ -185,10 +185,6 @@ public static class EnvVars
     /// changes it, as threadmgr does (default: it keeps its place in line, as before 01/12/2026;
     /// Kernel/Scheduler.cs).</summary>
     public const string SchedPriorityTail = "VITASHARP_SCHED_PRIORITY_TAIL";
-    /// <summary>=always (A/B): a call on a semaphore or event flag pays the whole scheduler class even when it neither
-    /// blocks nor wakes a thread; default: a kernel entry, plus the rest only when it goes through the scheduler
-    /// (Kernel/GuestThread.cs ChargeAtEntry).</summary>
-    public const string SchedulerCost = "VITASHARP_SCHEDULER_COST";
     public const string BtDraw = "VITASHARP_BT_DRAW";
     public const string Cpu = "VITASHARP_CPU";
     public const string CpuMhz = "VITASHARP_CPU_MHZ";

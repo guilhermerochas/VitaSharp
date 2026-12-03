@@ -555,10 +555,10 @@ public sealed partial class ThreadMgr : HleModule
 
     [Hle] int sceKernelOpenSema(uint name) => KernelInfo.OpenByName<Semaphore>(K.Objects, name);
     [Hle] int sceKernelCloseSema(int uid) => KernelInfo.CloseHandle<Semaphore>(K.Objects, uid, SceError.UNKNOWN_SEMA_ID);
-    [Hle(Cost = HleCost.ObjectWait)] internal int sceKernelSignalSema(int uid, int signal) => Obj<Semaphore>(uid)?.Signal(signal) ?? SceError.UNKNOWN_SEMA_ID;
+    [Hle(Cost = HleCost.SchedulerWait)] internal int sceKernelSignalSema(int uid, int signal) => Obj<Semaphore>(uid)?.Signal(signal) ?? SceError.UNKNOWN_SEMA_ID;
 
-    [Hle("sceKernelWaitSema", Cost = HleCost.ObjectWait)]
-    [Hle("sceKernelWaitSemaCB", Cost = HleCost.ObjectWait, CallbackWait = true)]
+    [Hle("sceKernelWaitSema", Cost = HleCost.SchedulerWait)]
+    [Hle("sceKernelWaitSemaCB", Cost = HleCost.SchedulerWait, CallbackWait = true)]
     internal int sceKernelWaitSema(int uid, int need, Ptr<uint> timeout)
     {
         if (need <= 0)
@@ -569,7 +569,7 @@ public sealed partial class ThreadMgr : HleModule
         return Obj<Semaphore>(uid)?.WaitSema(need, timeout) ?? SceError.UNKNOWN_SEMA_ID;
     }
 
-    [Hle(Cost = HleCost.ObjectWait)]
+    [Hle(Cost = HleCost.SchedulerWait)]
     int sceKernelPollSema(int uid, int need)
     {
         if (need <= 0)
@@ -631,11 +631,11 @@ public sealed partial class ThreadMgr : HleModule
 
     [Hle] int sceKernelOpenEventFlag(uint name) => KernelInfo.OpenByName<EventFlag>(K.Objects, name);
     [Hle] int sceKernelCloseEventFlag(int uid) => KernelInfo.CloseHandle<EventFlag>(K.Objects, uid, SceError.UNKNOWN_EVF_ID);
-    [Hle(Cost = HleCost.ObjectWait)] internal int sceKernelSetEventFlag(int uid, uint bits) { var e = Obj<EventFlag>(uid); if (e == null) return SceError.UNKNOWN_EVF_ID; e.Set(bits); return 0; }
-    [Hle(Cost = HleCost.ObjectWait)] internal int sceKernelClearEventFlag(int uid, uint bits) { var e = Obj<EventFlag>(uid); if (e == null) return SceError.UNKNOWN_EVF_ID; e.Clear(bits); return 0; }
+    [Hle(Cost = HleCost.SchedulerWait)] internal int sceKernelSetEventFlag(int uid, uint bits) { var e = Obj<EventFlag>(uid); if (e == null) return SceError.UNKNOWN_EVF_ID; e.Set(bits); return 0; }
+    [Hle(Cost = HleCost.SchedulerWait)] internal int sceKernelClearEventFlag(int uid, uint bits) { var e = Obj<EventFlag>(uid); if (e == null) return SceError.UNKNOWN_EVF_ID; e.Clear(bits); return 0; }
 
-    [Hle("sceKernelWaitEventFlag", Cost = HleCost.ObjectWait)]
-    [Hle("sceKernelWaitEventFlagCB", Cost = HleCost.ObjectWait, CallbackWait = true)]
+    [Hle("sceKernelWaitEventFlag", Cost = HleCost.SchedulerWait)]
+    [Hle("sceKernelWaitEventFlagCB", Cost = HleCost.SchedulerWait, CallbackWait = true)]
     internal int sceKernelWaitEventFlag(int uid, uint bits, uint mode, Ptr<uint> outBits, Ptr<uint> timeout)
     {
         // the mode and the bits are checked before the UID (FW 3.74 threadmgr)
@@ -648,7 +648,7 @@ public sealed partial class ThreadMgr : HleModule
         return Obj<EventFlag>(uid)?.WaitFlag(bits, mode, outBits, timeout) ?? SceError.UNKNOWN_EVF_ID;
     }
 
-    [Hle(Cost = HleCost.ObjectWait)]
+    [Hle(Cost = HleCost.SchedulerWait)]
     int sceKernelPollEventFlag(int uid, uint bits, uint mode, Ptr<uint> outBits)
     {
         // the bits and the mode are checked before the UID (FW 3.74 threadmgr)
