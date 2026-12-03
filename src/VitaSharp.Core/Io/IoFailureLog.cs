@@ -29,9 +29,30 @@ public sealed class IoFailureLog
     /// <summary>All failed calls, counted ones included.</summary>
     public long Total => Interlocked.Read(ref _total);
 
-    /// <summary>Records <paramref name="result"/> when it is an error (negative) and returns it unchanged.</summary>
+    /// <summary>How many of the latest path calls (successful or not) <see cref="RecentLines"/> keeps.</summary>
+    public const int RecentCapacity = 64;
+
+    private readonly struct RecentCall
+    {
+        public required string Function { get; init; }
+        public required string Path { get; init; }
+        public required int Result { get; init; }
+        public required long Frame { get; init; }
+        public required string Thread { get; init; }
+        public required long Order { get; init; }
+    }
+
+    private readonly RecentCall[] _recent = new RecentCall[RecentCapacity];
+    private readonly Lock _recentLock = new();
+    private long _recentCount;
+
+    /// <summary>
+    /// Records the call among the latest <see cref="RecentCapacity"/> ones, and in the failure list when
+    /// <paramref name="result"/> is an error (negative); returns it unchanged.
+    /// </summary>
     public int Note(string function, string path, int result)
     {
+        NoteRecent(function, path, result);
         if (result >= 0)
         {
             return result;
@@ -63,6 +84,50 @@ public sealed class IoFailureLog
         }
 
         return result;
+    }
+
+    // No allocation: the strings are the caller's (the guest path it already read, the thread's name).
+    private void NoteRecent(string function, string path, int result)
+    {
+        RecentCall call = new()
+        {
+            Function = function,
+            Path = path,
+            Result = result,
+            Frame = Hle.Modules.Display.FramesPresented,
+            Thread = Kernel.GuestThread.Current?.Name ?? "(host)",
+            Order = 0,
+        };
+        lock (_recentLock)
+        {
+            long order = _recentCount++;
+            _recent[order % RecentCapacity] = call with { Order = order };
+        }
+    }
+
+    /// <summary>
+    /// The latest path calls, successful ones included, oldest first: when a guest gives up after a run of calls that
+    /// all succeeded (a copy that never opens its source), the last call and what it returned name the point where
+    /// guest code took over. Appended to io_failures.txt by the F8 capture.
+    /// </summary>
+    public IEnumerable<string> RecentLines()
+    {
+        RecentCall[] calls;
+        long count;
+        lock (_recentLock)
+        {
+            count = _recentCount;
+            calls = (RecentCall[])_recent.Clone();
+        }
+
+        int kept = (int)Math.Min(count, RecentCapacity);
+        yield return $"# latest IoFileMgr path calls, successful ones included (the last {kept} of {count}, oldest first; newest = the last one before the capture)";
+        yield return "# order\tfunction\tresult\tframe\tthread\tguestPath";
+        for (long order = count - kept; order < count; order++)
+        {
+            RecentCall call = calls[order % RecentCapacity];
+            yield return $"{call.Order}\t{call.Function}\t0x{(uint)call.Result:X8}\t{call.Frame}\t{call.Thread}\t{call.Path}";
+        }
     }
 
     /// <summary>The io_failures.txt lines: a header, then one line per distinct failure in the order they first happened.</summary>
