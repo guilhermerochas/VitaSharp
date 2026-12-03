@@ -3618,6 +3618,16 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (02/12/2026, falta testar) [P3][P] Teste intermitente `GuestMemoryCommitTests.ANewSharedBlockTakesNoHostMemoryUntilTouched`
+  (0x4C000000 e 0x6C000000: "only 13436 KB of the block read zero before it was allocated" na suíte sob carga).
+  Feito (fix/memcommit, 02/12/2026): erro do teste, não do código. A escolha do bloco medido exigia metade das páginas
+  sem uso **antes** do bloco de 8 MB que o próprio teste usa e libera; quando a metade livre caía em parte nesse
+  intervalo (outros testes do processo usaram o resto), a medida ficava abaixo de 16 MB. Agora a escolha conta só as
+  páginas sem uso fora desse intervalo; `TheSharedBlockMeasureSkipsABlockItsOwnEarlierUseWouldFill` força esse bloco
+  (escritas soltas em 12 de 32 MB fora do intervalo) e falha sem a correção. O contrato do Vita (bloco novo lê zero,
+  inclusive onde houve um bloco antes) já estava certo e segue coberto (`*AllocatedAgainReadsZero`, intervalo usado).
+  O que testar: nada para o jogador (só a suíte de testes).
+
 - (02/12/2026, falta testar) [P3][P] Testes intermitentes da suíte: `KernelPluginBootOrderTests.AKernelHookOnTheLaunchsLicenceReadIsCalledAndTheErrorStaysTheSame`
   (idioma trocado entre o `expected` e o `UserMessage`), `DesktopCliTests`/`RunnerProcessTests` ("output still open
   30 s" sob carga) e `ListDeleteKeepsPositionTests.UninstallingAGameKeepsTheLibraryScrolledWithTheNextGameFocused`
