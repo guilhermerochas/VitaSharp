@@ -885,13 +885,14 @@ public sealed partial class VitaSystem
     }
 
     /// <summary>
-    /// The PS button was pressed (seen by the shell's controller reads). With an application in front, SceAppMgr asks
-    /// the shell to bring up that application's LiveArea: shell event 0x10 {application id}; the shell answers with
-    /// sceAppMgrDeactivateApp, which suspends the application and gives the shell the screen. In the FW 3.74 kernel
-    /// appmgr (bootimage), event 0x10 is posted only by the function behind SceAppMgrForDriver 0x29421DCD / 0xF3B1D42E,
-    /// which other kernel code calls for the application in front: it marks the application as being suspended
-    /// (state 3) and queues the event with the application id; the shell's handler for 0x10 opens that application's
-    /// LiveArea.
+    /// The PS button was pressed with an application in front (seen by the shell's controller reads): noted for the
+    /// capture. The button itself reaches the shell as ScePower's PS_PRESS event (<see cref="PowerButtonTracker"/>),
+    /// on the LiveArea and the home screen as over an application, and the shell decides what it does (FW 3.74
+    /// shell.self 0x8127B5AE).
+    /// <para>Shell event 0x10 {application id} is an application leaving for its LiveArea
+    /// (sceAppMgrExitToLiveboardForGameApp). It stands in for PS_PRESS only when the shell has no power callback: one
+    /// that has not started its power manager yet, or that came from a save state of a build that did not keep the
+    /// callbacks.</para>
     /// </summary>
     public void OnPsButton()
     {
@@ -901,8 +902,14 @@ public sealed partial class VitaSystem
             return;
         }
 
-        Log.Info($"PS button: {fg.Describe()} goes to its LiveArea");
+        bool hears = Power.Callbacks.HearsButtons(Shell);
+        Log.Info($"PS button: {fg.Describe()} goes to its LiveArea ({(hears ? "the shell's power callback" : "shell event 0x10: the shell has no power callback")})");
         NoteShellLiveArea(fg.TitleId, fg.Title);
+        if (hears)
+        {
+            return;
+        }
+
         PostShellEvent(ShellEvents.ShowLiveArea, fg.AppId);
     }
 

@@ -580,6 +580,20 @@ public sealed partial class VshBridge
         Emu.Vita.Power.Button.StandbyPushTimeUs = (uint)time;
         return 0;
     }
+    /// <summary>(int time): how long PS must stay down to be a hold (microseconds; 1 000 000 at boot), as
+    /// <see cref="vshPowerSetStandbyButtonPushTime"/>.</summary>
+    [Hle]
+    int vshPowerSetPsButtonPushTime(int time)
+    {
+        if (!Vsh)
+        {
+            return VSH_ERR_PERM;
+        }
+
+        Emu.Vita.PowerState.PsButtonPushTimeUs = (uint)time;
+        Emu.Vita.Power.Button.PsPushTimeUs = (uint)time;
+        return 0;
+    }
     /// <summary>(const SceBatteryFakeStatus *status, const opt *8: size &lt;= 0x10): a debug battery override; only a
     /// QA unit honours it, the bridge still checks the sizes.</summary>
     [Hle]

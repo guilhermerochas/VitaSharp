@@ -70,7 +70,7 @@ public sealed record OnScreenControl(VitaControl Control, string Label, float X,
 /// </para>
 /// <para>
 /// The PS button is a normal input (<see cref="VitaButtons.PsButton"/>): when the firmware's shell runs, the press
-/// reaches the shell through the kernel (Display's control read calls VitaSystem.OnPsButton) and the shell shows the
+/// reaches the shell as a power event (Kernel.PowerButtonTracker) and the shell shows the
 /// running game's LiveArea, as on the console. When a game runs on its own there is no shell to go back to, so
 /// <see cref="PsPressed"/> lets the front-end open its pause menu instead.
 /// </para>

@@ -3033,8 +3033,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Efeito conhecido: o Portal de boas-vindas não entra no app.db refeito (a recuperação monta a mesma pasta e recebe o
   erro). Antes ele aparecia como uma bolha branca, sem imagem: o `icon0.png` também está cifrado na imagem, só o
   `param.sfo` está em claro. Outros apps do sistema ainda em PFS e sem a chave ficam fora da tela inicial do mesmo jeito.
-  Falta: botão PS pelo roteiro. No app de Troféus o 1º aperto abre a LiveArea; o 2º, na LiveArea, não vai à tela inicial
-  (2 de 2 execuções, 3 s e 16 s depois do 1º; `[ctrl] route`: o shell em primeiro plano recebeu 0x10000).
+  Botão PS na LiveArea (fix/psbutton, 03/12/2026): o 2º aperto, com o shell em primeiro plano, não fazia nada.
+  No 3.74 o botão chega ao shell como evento de energia do ScePower (PS_PRESS ao soltar, PS_HOLD com 1 s, PS+START,
+  PS+POWER), nos dois casos; o VitaSharp só mandava o evento 0x10 do AppMgr, e só com um aplicativo na frente. Agora os
+  eventos do ScePower saem do mesmo rastreador do POWER. Na tela: 1º aperto LiveArea, 2º índice de páginas (Início |
+  Troféus), 3º de volta à LiveArea, como no código do shell 3.74. Testes em `PsButtonTests`.
 - [x] Câmera (modo câmera do Fotos, NPXS10004), relato do usuário 06/11/2026 (`captures/shell_20261106_020757_tudo` e
   `_020903_tudo`). **Foto (não resolvido, código não commitado)**: o libScePhotoExport do firmware é um cliente IPC do
   serviço SceAvMediaSrv, que é o app NPXS10036 (AvMediaService) iniciado pelo shell quando alguém pede a URI

@@ -80,6 +80,43 @@ public sealed class PowerCallbacks
         }
     }
 
+    /// <summary><paramref name="process"/> listens to the system's buttons (a registered callback, system mask).</summary>
+    public bool HearsButtons(Emulator process)
+    {
+        lock (_lock)
+        {
+            return _registrants.Exists(r => ReferenceEquals(r.Process, process) && r.Mask == PowerEvents.SystemMask);
+        }
+    }
+
+    /// <summary>Who an event reaches, for the log: "shell SceShellPower, ...", "nobody" when no mask lets it in.</summary>
+    public string Listeners(uint events)
+    {
+        lock (_lock)
+        {
+            IEnumerable<string> names = _registrants
+                .Where(r => (r.Mask & events) != 0 && r.Process.Running)
+                .Select(r => $"{r.Process.TitleId} {r.Process.Kernel.Objects.Get<Callback>(r.CallbackUid)?.Name}");
+            string text = string.Join(", ", names);
+            return text.Length == 0 ? "nobody" : text;
+        }
+    }
+
+    /// <summary>A loaded state's registrations of <paramref name="process"/>: registered again without a notification
+    /// (their callbacks' pending notifications are in the state).</summary>
+    public void Restore(Emulator process, IReadOnlyList<int> callbackUids)
+    {
+        uint mask = process.Access.IsSystemProgram ? PowerEvents.SystemMask : PowerEvents.NonSystemMask;
+        lock (_lock)
+        {
+            _registrants.RemoveAll(r => ReferenceEquals(r.Process, process));
+            foreach (int uid in callbackUids)
+            {
+                _registrants.Add(new Registrant { Process = process, CallbackUid = uid, Mask = mask });
+            }
+        }
+    }
+
     public int Register(Emulator process, int callbackUid)
     {
         if (process.Kernel.Objects.Get<Callback>(callbackUid) is not { } callback)
