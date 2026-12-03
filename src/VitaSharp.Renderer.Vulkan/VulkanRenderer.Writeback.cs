@@ -23,7 +23,7 @@ public sealed unsafe partial class VulkanRenderer
     /// <see cref="Formats.LogicalOrderSwizzle"/>), stored in guest byte order (RGBA: A,B,G,R; BGRA: A,R,G,B).</summary>
     private enum WritebackConvert : byte
     {
-        None, SwapRb, Half4ToU2F10F10F10, Rgba8ToRgb8, ReverseBytes, LogicalToBgra
+        None, SwapRb, Half4ToU2F10F10F10, Rgba8ToRgb8, ReverseBytes, LogicalToBgra, Rgba8ToU4
     }
 
     private sealed class RtWriteback
@@ -36,6 +36,8 @@ public sealed unsafe partial class VulkanRenderer
         public bool Coherent = true;
         public uint Address, Width, Rows, HostStride, GuestStride, GuestBpp;
         public WritebackConvert Convert;
+        /// <summary><see cref="WritebackConvert.Rgba8ToU4"/>: the surface's component order (0 ABGR, 1 ARGB, 2 RGBA, 3 BGRA).</summary>
+        public uint Swizzle;
         /// <summary>Program stores (VulkanRenderer.StoreWriteback.cs): the dirty-page stamp of the store.</summary>
         public uint Stamp;
         /// <summary>The address space of the process whose scene rendered the target (the frame retires later, maybe
@@ -68,6 +70,8 @@ public sealed unsafe partial class VulkanRenderer
         {
             0x41000000 when hostFormat == Format.R16G16B16A16Sfloat => WritebackConvert.Half4ToU2F10F10F10,
             0x10000000 when hostFormat == Format.R8G8B8A8Unorm => WritebackConvert.Rgba8ToRgb8,
+            // U4U4U4U4 on a GPU that cannot render R4G4B4A4 (NVIDIA): the image is RGBA8
+            0x50000000 when hostFormat == Format.R8G8B8A8Unorm => WritebackConvert.Rgba8ToU4,
             _ => null,
         };
     }
@@ -376,6 +380,7 @@ public sealed unsafe partial class VulkanRenderer
         rtWriteback.HostStride = w * (uint)hostBpp;
         rtWriteback.GuestBpp = (uint)guestBpp;
         rtWriteback.Convert = conv;
+        rtWriteback.Swizzle = (rt.ColorFormat >> 20) & 3;
         rtWriteback.Space = AddressSpace.Current;
         var region = new BufferImageCopy
         {
@@ -412,6 +417,25 @@ public sealed unsafe partial class VulkanRenderer
                 dst[i + 2] = g;
                 dst[i + 3] = b;
             }
+        }
+    }
+
+    /// <summary>R,G,B,A bytes to the 16-bit pixels of a U4U4U4U4 surface (gxm.h names the fields from the top bits down:
+    /// U4U4U4U4_ABGR has alpha in bits 12-15 and red in bits 0-3).</summary>
+    internal static void Rgba8ToU4(ReadOnlySpan<byte> src, Span<ushort> dst, uint swizzle)
+    {
+        (int red, int green, int blue, int alpha) = swizzle switch
+        {
+            0 => (0, 4, 8, 12),
+            1 => (8, 4, 0, 12),
+            2 => (12, 8, 4, 0),
+            _ => (4, 8, 12, 0),
+        };
+        for (int i = 0; i < dst.Length; i++)
+        {
+            int r = (src[i * 4] * 15 + 127) / 255, g = (src[i * 4 + 1] * 15 + 127) / 255;
+            int b = (src[i * 4 + 2] * 15 + 127) / 255, a = (src[i * 4 + 3] * 15 + 127) / 255;
+            dst[i] = (ushort)(r << red | g << green | b << blue | a << alpha);
         }
     }
 
@@ -555,6 +579,12 @@ public sealed unsafe partial class VulkanRenderer
                             uint r = lut[h[i * 4]] & 0x3FFu, g = lut[h[i * 4 + 1]] & 0x3FFu, b = lut[h[i * 4 + 2]] & 0x3FFu, a2 = (uint)lut[h[i * 4 + 3]] >> 10;
                             d[i] = r | (g << 10) | (b << 20) | (a2 << 30);
                         }
+                        break;
+                    }
+                    case WritebackConvert.Rgba8ToU4:
+                    {
+                        Span<byte> dst = GuestMemory.Span(rtWriteback.Address + y * rtWriteback.GuestStride, (int)rtWriteback.Width * 2);
+                        Rgba8ToU4(row, System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(dst), rtWriteback.Swizzle);
                         break;
                     }
                     case WritebackConvert.Rgba8ToRgb8:

@@ -375,8 +375,14 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
   Falta comparar: os modos privilegiados (SRS, RFE, retornos de exceção, LDM/STM com ^); LDREX/STREX, SWP e TBB/TBH; as
   condições (cond diferente de AL e blocos IT que falham); os data aborts; e o backend ARM64.
-- [ ] [P3][G] **GXM e tradução de shaders:** sequências sintéticas de comandos (cenas, sync objects, fila de display, MSAA,
-  formatos de textura) com a imagem e a ordem de execução esperadas.
+- [x] [P3][G] **GXM e tradução de shaders:** sequências sintéticas de comandos (cenas, sync objects, fila de display, MSAA,
+  formatos de textura) com a imagem e a ordem de execução esperadas. Feito (03/12/2026, test/gxmsequences). Novos em
+  `GxmSequenceTests` (GPU da máquina; pulam sem Vulkan): notificações de duas cenas com sync objects, a segunda lendo a
+  primeira; resolve de 4x com 1/4 e 1/2 na borda; UBC1-5, PVRT, YUV420 e YUV422. `GxmDisplayQueueTests`: ordem dos
+  callbacks e limite de pendentes. O resto já existia (`RendererRenderToTextureTests`, `RendererTransferTests`,
+  `GxmFlowTests`, `GpuTextureFormatTableTests`). Sem teste de pixels: PVRTII, SBC4/SBC5, ETC1 (só na CPU e no TestGame)
+  e U32/S32/U32U32. Bugs achados: alvo U4U4U4U4 (corrigido) e a
+  fila de display (em "Bugs em aberto").
 - [x] [P3][P] **GXM: `sceGxmSetYuvProfile` e `sceGxmSetVisibilityBuffer` iguais à libgxm 3.74.** Feito (16/11/2026,
   rm3, fix/gxm-yuv-visibility-checks): pelo módulo `libgxm_es4.suprx` 3.74 (estudo), o `sceGxmCreateContext` grava os
   perfis CSC0 = BT.601 estúdio e CSC1 = BT.709 estúdio (o HLE tinha [0, 2]); os dois setters recusam contexto deferred
@@ -3680,6 +3686,8 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (03/12/2026, falta testar) [P2][P] **Alvo de cor U4U4U4U4 na memória do jogo (NVIDIA):** a GPU não desenha nesse formato,
+  a imagem vira RGBA8 e nada a gravava de volta; agora é convertida. Nenhum jogo conhecido. Teste: `AFourBitSurfaceIsStoredInGuestMemory`.
 - (01/12/2026, falta testar) [P2][G] **Cartas VR/AR no PC**: Ambiente AR virtual para a câmera traseira. Opção "Ativar cartas VR", desligada por padrão
   (global e por jogo, Desktop e Android com a mesma chave): ligada, a câmera traseira do Vita mostra uma mesa com
   cartões vista de um Vita virtual cuja pose o jogador controla, e a mesma pose alimenta acelerômetro e giroscópio.
@@ -6781,6 +6789,11 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
+- [ ] [P2][P] **Fila de display com `displayQueueMaxPendingCount` 1 aceita 2 quadros:** a libgxm 3.74 espera o callback
+  do primeiro voltar. Correção em fix/displayqueue; antes de entrar, medir o fps num jogo que pede 1 (Jak and Daxter
+  Collection). Teste pulado até lá: `OnePendingEntryIsQueuedAndTheCallbacksKeepTheirOrder`.
+- [ ] [P3][P] **Ordem dos campos de um alvo U4U4U4U4 nas GPUs que desenham nele:** pelo código, vermelho fica nos bits
+  altos, e o formato ABGR do console o põe nos baixos. Não verificado numa dessas GPUs.
 - [x] [P2][M] SIGSEGV do testhost no Linux com o Mesa lavapipe 22.3.6 (Debian 12) em `RendererPathsTests` e
   `CaptureVerifyRenderTests` (29/11/2026, quick5): fechado como ambiente local. Com os símbolos do Mesa
   (`mesa-vulkan-drivers-dbgsym`) a pilha é `fill_sampler_stage` (lvp_execute.c:1116) <- `handle_set_stage` na thread
