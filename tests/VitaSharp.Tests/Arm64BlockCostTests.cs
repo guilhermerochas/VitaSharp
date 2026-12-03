@@ -79,11 +79,38 @@ public sealed unsafe class Arm64BlockCostTests(GuestMemoryFixture fixture)
     }
 
     /// <summary>A capture folder with hot_blocks.tsv and the state that holds the code; then the same without the
-    /// samples (an older build): the blocks HLE calls return to.</summary>
-    [Fact]
-    public void ACaptureGivesTheTableOfItsBlocks()
+    /// samples (an older build): the blocks HLE calls return to. The guest memory is the process's, and the tests before
+    /// this one leave blocks in it, so the state's block goes to a page that is free now, wherever that is.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ACaptureGivesTheTableOfItsBlocks(bool usedBefore)
     {
-        const uint Address = 0x9F00_0000;
+        const uint OftenUsed = 0x9F00_0000; // where the blocks of a long run of the suite reach
+        uint left = usedBefore ? fixture.Memory.TryAllocAt(OftenUsed, GuestMemory.PageSize, "left by another test") : 0;
+        try
+        {
+            CheckCaptureTable(FreePage());
+        }
+        finally
+        {
+            if (left != 0)
+            {
+                fixture.Memory.Free(left);
+            }
+        }
+    }
+
+    /// <summary>The address of a page no block uses (the "guest" collection is serial: it stays free).</summary>
+    private uint FreePage()
+    {
+        uint address = fixture.Memory.Alloc(GuestMemory.PageSize, "free page");
+        fixture.Memory.Free(address);
+        return address;
+    }
+
+    private void CheckCaptureTable(uint address)
+    {
         byte[] code = new byte[GuestMemory.PageSize];
         s_copyWord.SelectMany(BitConverter.GetBytes).ToArray().CopyTo(code, 0);
         string folder = Directory.CreateTempSubdirectory("vitasharp-blockcost-").FullName;
@@ -93,31 +120,31 @@ public sealed unsafe class Arm64BlockCostTests(GuestMemoryFixture fixture)
             using (var writer = new SaveStateWriter(file, new SaveStateHeader { FormatVersion = SaveStateFile.FormatVersion, TitleId = "TEST00001" }))
             {
                 var table = new SnapshotWriter();
-                GuestMemory.WriteBlockTable(table, [new GuestMemory.Block(Address, GuestMemory.PageSize, "module", MemoryRegion.User, 0)]);
+                GuestMemory.WriteBlockTable(table, [new GuestMemory.Block(address, GuestMemory.PageSize, "module", MemoryRegion.User, 0)]);
                 writer.Section("memory.blocks", table);
-                writer.Section($"mem:{Address:X8}", [1, .. code]); // the bitmap of non-zero pages, then the pages
+                writer.Section($"mem:{address:X8}", [1, .. code]); // the bitmap of non-zero pages, then the pages
             }
 
-            File.WriteAllLines(Path.Combine(folder, HotBlockSamples.FileName), ["# thread\taddress\tmode\texecutions", $"render\t0x{Address:X8}\tA\t250"]);
+            File.WriteAllLines(Path.Combine(folder, HotBlockSamples.FileName), ["# thread\taddress\tmode\texecutions", $"render\t0x{address:X8}\tA\t250"]);
             string report = CaptureBlockCosts.Report(folder, fixture.Memory, 10);
-            Assert.Contains($"{Address:X8} A  render", report, StringComparison.Ordinal);
+            Assert.Contains($"{address:X8} A  render", report, StringComparison.Ordinal);
             Assert.Contains("1 blocks measured", report, StringComparison.Ordinal);
-            fixture.Memory.Free(Address);
+            fixture.Memory.Free(address);
 
             File.Delete(Path.Combine(folder, HotBlockSamples.FileName));
             File.WriteAllLines(Path.Combine(folder, HleCallTrace.FileName),
             [
                 "# guestUs\tthread\tfunction\tlibrary\tr0\tr1\tr2\tr3\tresult\tlr",
-                $"1\tmain\tf\tl\t0x0\t0x0\t0x0\t0x0\t0x00000000\t0x{Address:X8}",
-                $"2\tmain\tf\tl\t0x0\t0x0\t0x0\t0x0\t-\t0x{Address:X8}",
+                $"1\tmain\tf\tl\t0x0\t0x0\t0x0\t0x0\t0x00000000\t0x{address:X8}",
+                $"2\tmain\tf\tl\t0x0\t0x0\t0x0\t0x0\t-\t0x{address:X8}",
             ]);
             report = CaptureBlockCosts.Report(folder, fixture.Memory, 10);
             Assert.Contains("The hot loops are NOT here", report, StringComparison.Ordinal);
-            Assert.Contains($"{Address:X8} A  main ", report, StringComparison.Ordinal);
+            Assert.Contains($"{address:X8} A  main ", report, StringComparison.Ordinal);
         }
         finally
         {
-            fixture.Memory.Free(Address);
+            fixture.Memory.Free(address);
             Directory.Delete(folder, true);
         }
     }
