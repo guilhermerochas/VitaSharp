@@ -1172,6 +1172,10 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Android
 
+- [ ] [P2][M] Cartas VR/AR no Android (no PC está pronto, ver "Corrigido, falta o usuário testar"): a opção nos
+  Ajustes e por jogo e o botão na tela que abre o mesmo painel (`ArPanel` + `ArCardsSwitch` do Core).
+- [ ] [P3][M] Temas do Vita no Android: baixar por link. No PC está pronto (em "Corrigido, falta o usuário testar"); o
+  código é do Core (`ThemeLink`) e falta a tela do app que pede o link, a licença do tema oficial e a confirmação.
 - [ ] [P2][G] Avaliar o .NET 11 no Android (pedido do usuário, 09/11/2026; parte desktop fechada: empata, fica no .NET 10, ver "Corrigido, falta o usuário testar"). Medir no celular com o protocolo do laboratório (`build/android-perf-run.sh`, Killzone na escada, F1 corrida, fps de vazão real): NativeAOT net10 x NativeAOT net11 x CoreCLR net11 (tiered/R2R/PGO), e ver se o NativeAOT (experimental, XA1040) fica estável/maduro e se as três correções de build do NativeAOT ainda são precisas. Fatos de 21/11/2026: o .NET 11 tira o Mono (NETSDK1242), então `mono-jit` (padrão do Debug), `mono-aot` e `mono-aot-llvm` deixam de existir; exige a API 37 (platforms android-37.x no SDK e no CI). Trocar o padrão exige: TFM, `setup-dotnet 11.0.x` nos jobs do CI (Windows/Linux/macOS/Android), o workload e a API 37 no job Android, o Debug do Android em `coreclr`, as opções mono fora do csproj e da documentação, e a validação no Killzone no celular. Só trocar se ganhar de forma estável; o fim do suporte do .NET 10 (LTS, nov/2028) não força pressa.
 
 - [x] [P2][M] Chave do shader pack por opção que o shader usa (perf/spack1): o gerador registra as opções globais que
@@ -1995,59 +1999,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `MouseStickTests`. Falta: a captura do cursor e o F4 na janela (pedir ao lead/usuário)
   Confirmado pelo usuário (06/11/2026): mouse como analógico com F4 e o Gravar tudo no F8 funcionando
 
-- [ ] [P2][G] Cartas VR/AR: Ambiente AR virtual para a câmera traseira. Opção "Ativar cartas VR", desligada por padrão
-  (global e por jogo, Desktop e Android com a mesma chave): ligada, a câmera traseira do Vita mostra uma mesa com
-  cartões vista de um Vita virtual cuja pose o jogador controla, e a mesma pose alimenta acelerômetro e giroscópio.
-  Sem a opção nada muda em nenhum jogo. As imagens das cartas vêm da pasta `ar-cards` da pasta de dados (`1.png` ...
-  `6.png`); nenhuma imagem de carta da Sony no repositório ou nos binários. Doc: `docs/ar-cards.md`.
-  - [x] Fatia 1 (01/12/2026, feat/arcards): núcleo no Core (`Host/ArCards`: `ArPose`, `ArScene`, `ArMarker`,
-    `ArRenderer` por raio/plano em software, `ArEnvironment` = `ICameraSource` da câmera traseira + `IMotionSource`,
-    `ArCardsOption`), opção global + por jogo no Desktop (Configurações > Emulação, página do jogo, `--ar-cards=on`),
-    chave igual no `AppPreferences`/`GameSettings` do Android, pasta `ar-cards` criada ao ligar + "Abrir pasta das
-    cartas", cartas 1-6 lidas por número (PNG/JPEG; a que falta usa o marcador genérico), recentralizar com B,
-    5 do teclado numérico e a tecla 5 (Digit5), F8: log `Camera: Back camera -> Ambiente AR virtual ...` e linha
-    `rear camera:` do `context.txt`. Testes: `ArCardsTests`. Custo medido: ~16 ms por quadro 640x480 numa CPU
-    carregada (só re-renderiza quando a pose muda, na thread própria da câmera).
-  - [x] Fatia 2 (01/12/2026, feat/arcards): controles do Vita virtual como no protótipo v3, só com a opção ligada
-    (`ArEnvironment.Controls.cs`, `ArCardsInput`): botão do meio + arrastar gira/inclina, Shift + meio anda, roda e
-    PageUp/PageDown aproximam, T/G/F/H inclinam, Shift+T/G/F/H andam, R/Y giram, B/5/Num5 recentralizam, M segurado
-    arrasta o cartão sob o mouse (raio da câmera traseira até a mesa); controle: R3 alterna o analógico direito (o jogo
-    o lê no centro enquanto move o Vita), L2+analógico anda, R2+analógico aproxima; giroscópio do controle gira o
-    Vita com "Usar giroscópio do controle" ligado. A pose segue o alvo suavemente (1 - e^(-9 dt) por passo). Atalhos
-    novos remapeáveis em Controles, grupo "Cartas VR (novo)" (`VitaControl.ArZoomIn/ArZoomOut/ArGrabCard/ArPadMove`).
-    Testes: `ArCardsControlsTests`.
-  - [x] Fatia 3 (01/12/2026, feat/arcards): painel "Ambiente AR virtual" sobre o jogo (overlay à direita da janela,
-    Tab abre/fecha, remapeável; o jogo segue rodando e o mouse no painel não chega ao jogo): vista de cima da mesa com
-    os cartões e o Vita, caixas 01-06 (na mesa/fora), Todos/Nenhum/Só o selecionado, arrastar cartões, girar 15°,
-    olhar o selecionado, distância, fundo escuro/sala. Modelo e toque no Core (`ArPanel`, `ArEnvironment.Table.cs`,
-    reaproveitável no Android), desenho no Desktop (`ArPanelOverlay`, `ArPanelHost`, `VulkanRenderer.SetSideOverlay`).
-    Também: com o analógico direito no Vita (R3), L2/R2 não vão para o jogo; o Shift direito só anda se não estiver
-    mapeado. Testes: `ArCardsPanelTests`.
-  - [x] Fatia 4a (01/12/2026, feat/arcards): fundo "Minha webcam atrás": a webcam da câmera traseira do host atrás da
-    mesa e dos cartões (a mesma stream que o jogo já abriu; aberta uma vez), cinza com aviso no painel e no log sem
-    webcam; escolhível no painel do Tab e em Configurações > Emulação > "Fundo das cartas VR" (`--ar-cards-background=`,
-    mesma chave no Android). Testes: `ArCardsWebcamTests`.
-  - [x] Fatia 4b (01/12/2026, feat/arcards): o PDF das cartas na pasta `ar-cards` (o primeiro *.pdf): as imagens JPEG
-    embutidas (`/DCTDecode`), na ordem do arquivo, viram as cartas 1-6, lidas pelo `JpegDecoder` do Core (sem
-    dependência nova); imagens soltas 1..6 têm prioridade. PDF vetorial ou com Flate/JPX: aviso no painel e no log
-    pedindo as imagens. `PdfCardImages`, testes `ArCardsPdfTests` (PDFs mínimos gerados no teste).
-  - [x] Painel translúcido (01/12/2026, feat/arcards): o overlay lateral é misturado sobre o jogo a 85% de opacidade
-    (`VulkanRenderer.SideOverlay.cs`: textura do tamanho da janela, atualizada só quando o painel muda, e um passo com
-    mistura de cores recortado no painel, com o pipeline do overlay do shell); painel fechado = nenhum passo e a textura
-    liberada. Teste: `SideOverlayBlendTests` (Vulkan por software).
-  - [x] Fatia 5, parte Desktop (01/12/2026, feat/arcards): ligar/desligar no jogo, na hora, pela primeira linha do
-    painel do Tab ("Ativar cartas VR neste jogo"; o Tab abre o painel também com a opção desligada). `ArCardsSwitch`
-    (Core) embrulha câmera e sensores do host: a stream da câmera traseira que o jogo já abriu troca de fonte
-    (`CameraFrameBuffer.Redirect`, números de quadro novos a cada troca) e volta byte a byte; desligada e sem ninguém
-    mexer, o jogo lê exatamente o mesmo e o ambiente nem é criado. A escolha fica salva por jogo no launcher.json
-    (`LauncherSettings.SaveGameArCards`; o launcher a relê quando o jogo termina). Testes: `ArCardsSwitchTests`.
-  - [ ] Fatia 5, parte Android (chat Android): a opção nos Ajustes e por jogo e o botão na tela que abre o mesmo
-    painel (`ArPanel` + `ArCardsSwitch` do Core).
-  - [x] Desempenho do renderizador (01/12/2026, feat/arcards): 14,3 → 2,5 ms por quadro 640x480 (Release, 4 faixas
-    de linhas em threads próprias; 6,3 ms num núcleo só): descarte rápido dos cartões longe do ponto, funções
-    pequenas embutidas, faixas sem alocação (`ArRenderer.Bands`). Imagem idêntica byte a byte ao renderizador
-    anterior (`ArRendererReference`, `ArRendererSpeedTests`, 11 cenas). Aceleração linear no acelerômetro ao
-    andar com o Vita (gravidade − aceleração, suavizada, ±7 G, como o protótipo): `ArCardsAccelerometerTests`.
 
 ## Firmware e sistema
 
@@ -2422,8 +2373,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   montagem no AppMgr, então um sceAppMgrUmount dele falha: conferir no appmgr 3.74 o que é montado (o SAVEDATA do
   emulador de PSP) e o ponto devolvido; o par do apputil.suprx NID_C3CB128B/NID_C0418B1C (montagem
   da raiz de saves do PSP com contagem de uso, dono 0xCA) já está feito (9c263ffe).
-- [ ] [P3][M] Temas do Vita no Android: baixar por link. No PC está pronto (em "Corrigido, falta o usuário testar"); o
-  código é do Core (`ThemeLink`) e falta a tela do app que pede o link, a licença do tema oficial e a confirmação.
 - [ ] [P3][G] Jogos de PSP pelo emulador de PSP do próprio Vita (pedido do usuário, 10/11/2026: "eu quero que ele emule tudo o
   que seja possível do psvita"). O Vita roda PSP com o `pspemu` do firmware (código ARM que traduz o MIPS do PSP) e os
   serviços de compatibilidade (`SceCompat`, `ScePsp2Compat`: tela, áudio, arquivos, controles, memória compartilhada).
@@ -3634,6 +3583,58 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (01/12/2026, falta testar) [P2][G] **Cartas VR/AR no PC**: Ambiente AR virtual para a câmera traseira. Opção "Ativar cartas VR", desligada por padrão
+  (global e por jogo, Desktop e Android com a mesma chave): ligada, a câmera traseira do Vita mostra uma mesa com
+  cartões vista de um Vita virtual cuja pose o jogador controla, e a mesma pose alimenta acelerômetro e giroscópio.
+  Sem a opção nada muda em nenhum jogo. As imagens das cartas vêm da pasta `ar-cards` da pasta de dados (`1.png` ...
+  `6.png`); nenhuma imagem de carta da Sony no repositório ou nos binários. Doc: `docs/ar-cards.md`.
+  - [x] Fatia 1 (01/12/2026, feat/arcards): núcleo no Core (`Host/ArCards`: `ArPose`, `ArScene`, `ArMarker`,
+    `ArRenderer` por raio/plano em software, `ArEnvironment` = `ICameraSource` da câmera traseira + `IMotionSource`,
+    `ArCardsOption`), opção global + por jogo no Desktop (Configurações > Emulação, página do jogo, `--ar-cards=on`),
+    chave igual no `AppPreferences`/`GameSettings` do Android, pasta `ar-cards` criada ao ligar + "Abrir pasta das
+    cartas", cartas 1-6 lidas por número (PNG/JPEG; a que falta usa o marcador genérico), recentralizar com B,
+    5 do teclado numérico e a tecla 5 (Digit5), F8: log `Camera: Back camera -> Ambiente AR virtual ...` e linha
+    `rear camera:` do `context.txt`. Testes: `ArCardsTests`. Custo medido: ~16 ms por quadro 640x480 numa CPU
+    carregada (só re-renderiza quando a pose muda, na thread própria da câmera).
+  - [x] Fatia 2 (01/12/2026, feat/arcards): controles do Vita virtual como no protótipo v3, só com a opção ligada
+    (`ArEnvironment.Controls.cs`, `ArCardsInput`): botão do meio + arrastar gira/inclina, Shift + meio anda, roda e
+    PageUp/PageDown aproximam, T/G/F/H inclinam, Shift+T/G/F/H andam, R/Y giram, B/5/Num5 recentralizam, M segurado
+    arrasta o cartão sob o mouse (raio da câmera traseira até a mesa); controle: R3 alterna o analógico direito (o jogo
+    o lê no centro enquanto move o Vita), L2+analógico anda, R2+analógico aproxima; giroscópio do controle gira o
+    Vita com "Usar giroscópio do controle" ligado. A pose segue o alvo suavemente (1 - e^(-9 dt) por passo). Atalhos
+    novos remapeáveis em Controles, grupo "Cartas VR (novo)" (`VitaControl.ArZoomIn/ArZoomOut/ArGrabCard/ArPadMove`).
+    Testes: `ArCardsControlsTests`.
+  - [x] Fatia 3 (01/12/2026, feat/arcards): painel "Ambiente AR virtual" sobre o jogo (overlay à direita da janela,
+    Tab abre/fecha, remapeável; o jogo segue rodando e o mouse no painel não chega ao jogo): vista de cima da mesa com
+    os cartões e o Vita, caixas 01-06 (na mesa/fora), Todos/Nenhum/Só o selecionado, arrastar cartões, girar 15°,
+    olhar o selecionado, distância, fundo escuro/sala. Modelo e toque no Core (`ArPanel`, `ArEnvironment.Table.cs`,
+    reaproveitável no Android), desenho no Desktop (`ArPanelOverlay`, `ArPanelHost`, `VulkanRenderer.SetSideOverlay`).
+    Também: com o analógico direito no Vita (R3), L2/R2 não vão para o jogo; o Shift direito só anda se não estiver
+    mapeado. Testes: `ArCardsPanelTests`.
+  - [x] Fatia 4a (01/12/2026, feat/arcards): fundo "Minha webcam atrás": a webcam da câmera traseira do host atrás da
+    mesa e dos cartões (a mesma stream que o jogo já abriu; aberta uma vez), cinza com aviso no painel e no log sem
+    webcam; escolhível no painel do Tab e em Configurações > Emulação > "Fundo das cartas VR" (`--ar-cards-background=`,
+    mesma chave no Android). Testes: `ArCardsWebcamTests`.
+  - [x] Fatia 4b (01/12/2026, feat/arcards): o PDF das cartas na pasta `ar-cards` (o primeiro *.pdf): as imagens JPEG
+    embutidas (`/DCTDecode`), na ordem do arquivo, viram as cartas 1-6, lidas pelo `JpegDecoder` do Core (sem
+    dependência nova); imagens soltas 1..6 têm prioridade. PDF vetorial ou com Flate/JPX: aviso no painel e no log
+    pedindo as imagens. `PdfCardImages`, testes `ArCardsPdfTests` (PDFs mínimos gerados no teste).
+  - [x] Painel translúcido (01/12/2026, feat/arcards): o overlay lateral é misturado sobre o jogo a 85% de opacidade
+    (`VulkanRenderer.SideOverlay.cs`: textura do tamanho da janela, atualizada só quando o painel muda, e um passo com
+    mistura de cores recortado no painel, com o pipeline do overlay do shell); painel fechado = nenhum passo e a textura
+    liberada. Teste: `SideOverlayBlendTests` (Vulkan por software).
+  - [x] Fatia 5, parte Desktop (01/12/2026, feat/arcards): ligar/desligar no jogo, na hora, pela primeira linha do
+    painel do Tab ("Ativar cartas VR neste jogo"; o Tab abre o painel também com a opção desligada). `ArCardsSwitch`
+    (Core) embrulha câmera e sensores do host: a stream da câmera traseira que o jogo já abriu troca de fonte
+    (`CameraFrameBuffer.Redirect`, números de quadro novos a cada troca) e volta byte a byte; desligada e sem ninguém
+    mexer, o jogo lê exatamente o mesmo e o ambiente nem é criado. A escolha fica salva por jogo no launcher.json
+    (`LauncherSettings.SaveGameArCards`; o launcher a relê quando o jogo termina). Testes: `ArCardsSwitchTests`.
+  - [x] Desempenho do renderizador (01/12/2026, feat/arcards): 14,3 → 2,5 ms por quadro 640x480 (Release, 4 faixas
+    de linhas em threads próprias; 6,3 ms num núcleo só): descarte rápido dos cartões longe do ponto, funções
+    pequenas embutidas, faixas sem alocação (`ArRenderer.Bands`). Imagem idêntica byte a byte ao renderizador
+    anterior (`ArRendererReference`, `ArRendererSpeedTests`, 11 cenas). Aceleração linear no acelerômetro ao
+    andar com o Vita (gravidade − aceleração, suavizada, ±7 G, como o protótipo): `ArCardsAccelerometerTests`.
+  - Testar: abrir um jogo com realidade aumentada, apertar Tab, ligar "Ativar cartas VR neste jogo" e mover o Vita virtual com o mouse.
 - (03/12/2026, falta testar) [P2][P] **Registro do sistema: quem pode chamar, fuso gravado errado e chaves do MTP**
   (fix/regaccess).
   - `SceRegMgr` e `SceRegMgrService` recusam com 0x80010058 quem não é programa do sistema, antes de olhar os
