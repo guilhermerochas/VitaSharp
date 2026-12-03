@@ -83,7 +83,19 @@ public static class DebugMode
     /// <summary>Guest frame number for log lines (frames presented by the display).</summary>
     public static long Frame => Hle.Modules.Display.FramesPresented;
 
-    private static readonly ConcurrentDictionary<(string, uint), int> s_hleErrors = new();
+    private static readonly ConcurrentDictionary<(string, uint), HleErrorRecord> s_hleErrors = new();
+
+    /// <summary>One (function, code) pair of <see cref="HleError"/>: how many times it was returned and the arguments
+    /// of the first call (r0-r3 and lr), so the F8 capture's summary shows what the call was asked.</summary>
+    private sealed class HleErrorRecord(uint a0, uint a1, uint a2, uint a3, uint lr)
+    {
+        public int Count;
+        public readonly uint A0 = a0;
+        public readonly uint A1 = a1;
+        public readonly uint A2 = a2;
+        public readonly uint A3 = a3;
+        public readonly uint Lr = lr;
+    }
     private static readonly ConcurrentDictionary<string, int> s_unimplemented = new();
     private static readonly ConcurrentDictionary<uint, string> s_unlinked = new();
 
@@ -119,7 +131,8 @@ public static class DebugMode
     /// </summary>
     public static void HleError(string thread, string function, uint ret, uint a0, uint a1, uint a2, uint a3, uint lr)
     {
-        int n = s_hleErrors.AddOrUpdate((function, ret), 1, (_, c) => c + 1);
+        HleErrorRecord record = s_hleErrors.GetOrAdd((function, ret), static (_, args) => new HleErrorRecord(args.a0, args.a1, args.a2, args.a3, args.lr), (a0, a1, a2, a3, lr));
+        int n = Interlocked.Increment(ref record.Count);
         if (ShouldLog(n))
         {
             Log.Info($"[dbg] f{Frame} HLE-ERR [{thread}] {function}(0x{a0:X}, 0x{a1:X}, 0x{a2:X}, 0x{a3:X}) = 0x{ret:X8} lr=0x{lr:X8}{(n > 1 ? $" (#{n})" : "")}");
@@ -135,12 +148,20 @@ public static class DebugMode
         }
     }
 
+    /// <summary>The summary line of one (function, code) pair, or null when it was never returned.</summary>
+    internal static string? HleErrorSummaryLine(string function, uint ret)
+        => s_hleErrors.TryGetValue((function, ret), out HleErrorRecord? record) ? HleErrorSummaryLine(function, ret, record) : null;
+
+    private static string HleErrorSummaryLine(string function, uint ret, HleErrorRecord first)
+        => $"[dbg] HLE-ERR summary: {function} = 0x{ret:X8} x{first.Count}; first call (r0-r3) "
+            + $"(0x{first.A0:X}, 0x{first.A1:X}, 0x{first.A2:X}, 0x{first.A3:X}) lr=0x{first.Lr:X8}";
+
     /// <summary>Summary lines: HLE error returns and unimplemented calls by count.</summary>
     public static IEnumerable<string> HleSummary()
     {
-        foreach (KeyValuePair<(string, uint), int> kv in s_hleErrors.OrderByDescending(k => k.Value).Take(40))
+        foreach (KeyValuePair<(string, uint), HleErrorRecord> kv in s_hleErrors.OrderByDescending(k => k.Value.Count).Take(40))
         {
-            yield return $"[dbg] HLE-ERR summary: {kv.Key.Item1} = 0x{kv.Key.Item2:X8} x{kv.Value}";
+            yield return HleErrorSummaryLine(kv.Key.Item1, kv.Key.Item2, kv.Value);
         }
 
         foreach (KeyValuePair<string, int> kv in s_unimplemented.OrderByDescending(k => k.Value).Take(40))

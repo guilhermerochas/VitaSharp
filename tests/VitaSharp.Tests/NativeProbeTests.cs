@@ -49,6 +49,12 @@ public sealed class NativeProbeTests
                     continue;
                 }
 
+                // unloading is what this one tests (Windows only, a system DLL without exit handlers of ours)
+                if (Path.GetFileName(file) == nameof(NativeModulePinTests) + ".cs")
+                {
+                    continue;
+                }
+
                 int line = 0;
                 foreach (string text in File.ReadLines(file))
                 {
