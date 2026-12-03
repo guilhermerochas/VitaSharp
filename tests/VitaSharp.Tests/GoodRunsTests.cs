@@ -75,4 +75,40 @@ public sealed class GoodRunsTests : IDisposable
         GoodRuns.Record(_root, "PCSE00020", "1.2.0", new DateTime(2026, 11, 24, 10, 0, 0, DateTimeKind.Utc));
         Assert.Equal("1.2.0", GoodRuns.Load(_root)["PCSE00020"].Version);
     }
+
+    [Fact]
+    public void AStalledSessionNamesTheKeptBuildOfTheVersionThatLastRanTheTitle()
+    {
+        // build/keep-build keeps each main merge's executable in <store>/<full commit hash>/ with a build.txt; the
+        // version carries the commit after the '+' (short or full)
+        string store = Path.Combine(_root, "kept");
+        string kept = Path.Combine(store, "ebec3997aa00bb11cc22dd33ee44ff5566778899");
+        Directory.CreateDirectory(kept);
+        File.WriteAllText(Path.Combine(kept, "build.txt"), "commit=ebec3997aa00bb11cc22dd33ee44ff5566778899\n");
+        Directory.CreateDirectory(Path.Combine(store, "0123456789abcdef0123456789abcdef01234567")); // unfinished: no build.txt
+        GoodRuns.Record(_root, "PCSE00020", "1.1.0+ebec3997", new DateTime(2026, 11, 20, 18, 30, 0, DateTimeKind.Utc));
+        GoodRuns.Record(_root, "PCSB00245", "1.1.0+0123456", new DateTime(2026, 11, 20, 18, 30, 0, DateTimeKind.Utc));
+        GoodRuns.Record(_root, "PCSA00001", "1.1.0", new DateTime(2026, 11, 20, 18, 30, 0, DateTimeKind.Utc));
+
+        Assert.Equal($"PCSE00020 ran without a stall on version 1.1.0+ebec3997, 2026-11-20 18:30 UTC (this one is 1.2.0+bbbbbbb); its build is kept in {kept}",
+            GoodRuns.Describe(_root, "PCSE00020", "1.2.0+bbbbbbb", store));
+        // the same version: nothing to bisect
+        Assert.DoesNotContain("kept", GoodRuns.Describe(_root, "PCSE00020", "1.1.0+ebec3997", store));
+        // a folder without build.txt is a keep that did not finish
+        Assert.DoesNotContain("kept", GoodRuns.Describe(_root, "PCSB00245", "1.2.0+bbbbbbb", store));
+        // no commit in the version, a missing store
+        Assert.DoesNotContain("kept", GoodRuns.Describe(_root, "PCSA00001", "1.2.0+bbbbbbb", store));
+        Assert.DoesNotContain("kept", GoodRuns.Describe(_root, "PCSE00020", "1.2.0+bbbbbbb", Path.Combine(_root, "none")));
+    }
+
+    [Theory]
+    [InlineData("1.0.0+EBEC3997AA00", "ebec3997aa00")]
+    [InlineData("1.0.0+ebec3997", "ebec3997")]
+    [InlineData("1.0.0+ebec39", null)]
+    [InlineData("1.0.0+not-a-hash", null)]
+    [InlineData("1.0.0", null)]
+    public void TheCommitOfAVersionIsTheHashAfterThePlus(string version, string? commit)
+    {
+        Assert.Equal(commit, KeptBuilds.CommitOf(version));
+    }
 }

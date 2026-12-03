@@ -55,8 +55,9 @@ public static class GoodRuns
     }
 
     /// <summary>The line a stalled session logs: the version that last ran the title without a stall, or that none
-    /// is known.</summary>
-    public static string Describe(string dataRoot, string titleId, string version)
+    /// is known; with <paramref name="keptBuilds"/> (a <see cref="KeptBuilds"/> store), also the folder of that
+    /// version's kept executable when it is another version and its build is kept there.</summary>
+    public static string Describe(string dataRoot, string titleId, string version, string? keptBuilds = null)
     {
         if (!Load(dataRoot).TryGetValue(titleId, out GoodRun? run))
         {
@@ -64,7 +65,13 @@ public static class GoodRuns
         }
 
         string same = run.Version == version ? " (this version)" : $" (this one is {version})";
-        return $"{titleId} ran without a stall on version {run.Version}, {run.Utc:yyyy-MM-dd HH:mm} UTC{same}";
+        string line = $"{titleId} ran without a stall on version {run.Version}, {run.Utc:yyyy-MM-dd HH:mm} UTC{same}";
+        if (keptBuilds is not null && run.Version != version && KeptBuilds.Find(keptBuilds, run.Version) is { } kept)
+        {
+            line += $"; its build is kept in {kept}";
+        }
+
+        return line;
     }
 }
 
@@ -106,7 +113,7 @@ public sealed class GoodRunTracker(string dataRoot, Func<string?> titleId, strin
     public string NoteStall()
     {
         _stalled = true;
-        return titleId() is { Length: > 0 } title ? "good run: " + GoodRuns.Describe(dataRoot, title, version) : "good run: no title";
+        return titleId() is { Length: > 0 } title ? "good run: " + GoodRuns.Describe(dataRoot, title, version, KeptBuilds.Root()) : "good run: no title";
     }
 
     /// <summary>For a front end without a watchdog: called about once a second with the frames presented; the STALL

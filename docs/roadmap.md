@@ -23,31 +23,6 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
   - o TestGame no perfil (Native AOT) termina com 0xC0000005 numa DLL nativa depois de "Run finished" (Dead Space e
     Killzone saem com 0): achar o módulo (endereço 0x7FF9BC2BF6D2 no log) e corrigir o encerramento.
 
-- [ ] [P3][G] **O log e a captura F8 dizem a causa de uma trava de cara:**
-  - [x] **Histórico de cada objeto de sincronização** (event flag, mutex, cond, msgpipe, semáforo, rwlock, simple event,
-    timer): um anel barato com as últimas operações (Set/Clear/Wait/Signal, thread, padrão de bits, ciclo de guest e
-    tempo), despejado no STALL do watchdog e na F8 para os objetos que alguém está esperando; a linha `hang cause:` cita
-    a última operação do objeto de cada passo do impasse e da espera com prazo.
-    Feito (30/11/2026, feat/synchist1; em "Corrigido, falta o usuário testar"): `Kernel/SyncHistory.cs`, ~3 ns por
-    operação.
-  - [x] **Detector de impasse:** quando todas as threads de um ciclo esperam objetos que só elas mesmas sinalizariam, o
-    log diz isso numa linha, em vez de só a lista de threads.
-    Feito (29/11/2026, feat/hangcause1; em "Corrigido, falta o usuário testar"): `Kernel/HangCause.cs`. Falta: o
-    "quem sinalizaria" vem do último sinalizador do objeto; com o histórico por objeto (item acima) dá para dizer
-    também os bits apagados por quem ("End Frame Event bits 0x2, apagados pela main em ...").
-  - [x] **Tempo sem CPU por thread:** no STALL e no report, a maior lacuna de host entre duas chamadas HLE seguidas de cada
-    thread, separando o sono do ritmo da CPU (pacing) da preempção do host.
-    Feito (24/11/2026, feat/alg4-g; em "Corrigido, falta o usuário testar"): `GuestThread.HleGaps.cs`.
-  - [x] **"Antes funcionava":** o VitaSharp guarda, por título, a última versão que chegou ao gameplay sem travar (junto
-    do `playtime.json`); o log de uma sessão que trava diz "PCSE00020 rodou sem travar na versão ebec3997" — é o
-    ponto de partida de uma bisseção sem perguntar ao usuário.
-    Feito (24/11/2026, feat/alg4-g; em "Corrigido, falta o usuário testar"): `Core.Util.GoodRuns`, no PC e no Android.
-  - [x] **Os outros tipos de trava numa linha:** espera que ninguém sinaliza com outras threads rodando, laço sem
-    chamada ao kernel e a GPU esperando um objeto de sync.
-    Feito (01/12/2026, feat/hangcause2; em "Corrigido, falta o usuário testar"): `Kernel/HangCause.cs`,
-    `Gpu/GpuQueue.cs` (`WorkerWait`/`DescribeWorkerWait`).
-  - **Executáveis guardados por merge na main**, para que uma bisseção só precise bootar, sem compilar.
-
 - [x] Gravar tudo (F8) diz o contexto no próprio report.txt (pedido do usuário, 10/11/2026; agente snd1,
   fix/shell-audio): seção "Where" com onde o jogador está no começo e cada mudança durante a gravação (app/jogo na
   frente com título; no shell: tela de bloqueio, tela inicial ou a página de LiveArea de qual título, pela abertura
@@ -3655,6 +3630,19 @@ adiante.
   como guarda de trava; `RunToEnd` espera a tarefa terminar (guarda de 5 min).
   O que testar: nada para o jogador (só a suíte de testes).
 
+- (02/12/2026, falta testar) [P3][G] O log e a captura F8 dizem a causa de uma trava de cara: último sub-item,
+  **executáveis guardados por merge na main** (fix/keepbuild); os outros (histórico de sync, detector de impasse, tempo
+  sem CPU, "antes funcionava", outros tipos de trava) já estão nesta seção. Feito: `build/keep-build.sh`/`.ps1`
+  publicam o Desktop (Release, self-contained, arquivo único, runtime do host ou `--rid`) em
+  `<pasta>/<hash completo do commit>/` com `build.txt` (commit, rid, hora UTC, assunto), fora do repositório, e guardam
+  os últimos 20 (`--keep`); pasta: `--store`, `VITASHARP_KEPT_BUILDS` ou `VitaSharp/kept-builds` nos dados locais do
+  usuário (Windows `%LOCALAPPDATA%`, Linux `~/.local/share`, macOS `~/Library/Application Support`). Recusa árvore com
+  mudanças, pula commit já guardado, publish que falha não deixa nada. A linha `good run:` do STALL (log e F8) termina
+  com `; its build is kept in <pasta>` quando a versão que rodou sem travar é outra e o build dela está guardado
+  (`Core.Util.KeptBuilds`). Doc: `docs/notes/kept-builds.md`. Testes: `KeepBuildScriptTests` (os dois scripts: guardar,
+  já guardado, poda, falha, árvore suja, pasta pela variável) e `GoodRunsTests` (a linha cita o build guardado).
+  O que testar: na main, `build/keep-build.ps1` (ou `.sh`) guarda o executável em
+  `%LOCALAPPDATA%\VitaSharp\kept-builds\<hash>` e esse executável abre um jogo; rodar de novo diz "already kept".
 - (02/12/2026, falta testar) [P3][P] `sceGxmDepthStencilSurfaceInit` valida como o libgxm 3.74 (NID 0xCA9D41D1).
   Feito (fix/gxmdsval, 02/12/2026): formato fora dos sete do firmware (DF32, S8, DF32_S8, DF32M, DF32M_S8, S8D24, D16)
   ou stride 0/não múltiplo de 32 → 0x805B0003; dados de profundidade ou stencil não alinhados a 16 → 0x805B0005; tipo
