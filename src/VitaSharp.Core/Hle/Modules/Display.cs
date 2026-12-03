@@ -577,9 +577,12 @@ public sealed partial class Ctrl : HleModule
         ControllerState delivered;
         if (Emu.IsShell)
         {
-            // the kernel takes the press (SceAppMgrForDriver 0x29421DCD/0xF3B1D42E in FW 3.74: the application in front
-            // goes to its suspend state and the shell gets event 0x10 {application id})
-            if (ps && !_psDown) Emu.Vita.OnPsButton();
+            // the press itself reaches the shell as a power event (Kernel.PowerButtonTracker)
+            if (ps && !_psDown)
+            {
+                Emu.Vita.OnPsButton();
+            }
+
             _psDown = ps;
             delivered = Emu.IsForeground || Emu.Vita.ButtonsClaimedByShell() ? s : ControllerState.Neutral;
         }

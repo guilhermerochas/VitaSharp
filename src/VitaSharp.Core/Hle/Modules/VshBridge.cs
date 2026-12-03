@@ -183,7 +183,6 @@ public sealed partial class VshBridge : HleModule
 
     // ---- power, RTC, display, LEDs: modes and callbacks without an emulated counterpart
     [Hle] int vshPowerSetPowerSwMode(int mode, int time) => 0;
-    [Hle] int vshPowerSetPsButtonPushTime(int time) => 0;
     /// <summary>Why the unit woke up: 0, a cold boot.</summary>
     [Hle] int vshPowerGetWakeupFactor() => 0;
     [Hle] int _vshRtcSetAlarmTick(uint tick, int enable) => 0;

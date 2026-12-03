@@ -1028,10 +1028,29 @@ public sealed partial class SystemMisc : HleModule
     int scePowerGetGpuXbarClockFrequency() => PowerState.GpuXbarClock;
     /// <summary>The power callbacks of the system (<see cref="Kernel.PowerCallbacks"/>, as ScePower 3.74).</summary>
     [Hle]
-    int scePowerRegisterCallback(int cb) => Emu.Vita.Power.Callbacks.Register(Emu, cb);
+    int scePowerRegisterCallback(int cb)
+    {
+        int result = Emu.Vita.Power.Callbacks.Register(Emu, cb);
+        if (result == 0)
+        {
+            _powerCallbacks.Add(cb);
+        }
+
+        return result;
+    }
 
     [Hle]
-    int scePowerUnregisterCallback(int cb) => Emu.Vita.Power.Callbacks.Unregister(Emu, cb);
+    int scePowerUnregisterCallback(int cb)
+    {
+        int result = Emu.Vita.Power.Callbacks.Unregister(Emu, cb);
+        if (result == 0)
+        {
+            _powerCallbacks.Remove(cb);
+        }
+
+        return result;
+    }
+
     [Hle] int scePowerRequestDisplayOn() => 0;
     [Hle] int scePowerRequestDisplayOff() => 0;
 

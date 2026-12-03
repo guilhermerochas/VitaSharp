@@ -3,14 +3,18 @@ using VitaSharp.Core.Host;
 namespace VitaSharp.Core.Kernel;
 
 /// <summary>
-/// The POWER button decisions of ScePower's button thread (FW 3.74 os0:kd/bootimage.skprx), on the buttons word and a
+/// The POWER and PS button decisions of ScePower's button thread (FW 3.74 os0:kd/bootimage.skprx), on the buttons word and a
 /// clock in microseconds:
 /// <list type="bullet">
 /// <item>released before the standby push time (2 s by default, vshPowerSetStandbyButtonPushTime): POWER_PRESS (the
 /// shell puts the system in standby);</item>
 /// <item>still held at the push time: POWER_HOLD (the shell's power menu); still held at 4 s after the press (when the
 /// push time is shorter than 4 s; else 4 s after the hold): the kernel turns the system off;</item>
-/// <item>PS held as well while POWER is down: PS+POWER (0x08000000), and nothing else until both are released.</item>
+/// <item>PS held as well while POWER is down: PS+POWER (0x08000000), and nothing else until both are released;</item>
+/// <item>PS alone: PS_PRESS (0x20000000) when it is released before its push time (1 s, vshPowerSetPsButtonPushTime),
+/// PS_HOLD (0x10000000) when it is still down then, PS_START_PRESS (0x04000000) with START down. The shell's power
+/// callback (shell.self 0x8123607E) does what the PS button does on the console from them: the LiveArea of the
+/// application in front, the index of open pages from a LiveArea or the home screen, the quick menu on a hold.</item>
 /// </list>
 /// The firmware waits on the controller driver's button events; here every sample of the buttons is one call to
 /// <see cref="Update"/>, so a test drives it with its own clock.
@@ -25,8 +29,11 @@ public sealed class PowerButtonTracker
         Idle,
         Pressed,
         Held,
+        PsPressed,
         WaitRelease,
     }
+
+    public const long DefaultPsPushTimeUs = 1_000_000;
 
     private Phase _phase;
     private long _pressedAtUs;
@@ -34,6 +41,9 @@ public sealed class PowerButtonTracker
 
     /// <summary>How long POWER must stay down to be a hold, in microseconds.</summary>
     public long StandbyPushTimeUs { get; set; } = DefaultStandbyPushTimeUs;
+
+    /// <summary>How long PS must stay down to be a hold, in microseconds.</summary>
+    public long PsPushTimeUs { get; set; } = DefaultPsPushTimeUs;
 
     /// <summary>The press that woke the system from standby is not a press of its own: nothing until it is released.</summary>
     public void IgnoreUntilReleased() => _phase = Phase.WaitRelease;
@@ -48,15 +58,16 @@ public sealed class PowerButtonTracker
         switch (_phase)
         {
             case Phase.Idle:
+                if (ps)
+                {
+                    _phase = Phase.PsPressed;
+                    _pressedAtUs = nowUs;
+                    return PsCombination(power, buttons);
+                }
+
                 if (!power)
                 {
                     return 0;
-                }
-
-                if (ps)
-                {
-                    _phase = Phase.WaitRelease;
-                    return PowerEvents.ButtonPsPowerPress;
                 }
 
                 _phase = Phase.Pressed;
@@ -84,6 +95,21 @@ public sealed class PowerButtonTracker
                 long more = StandbyPushTimeUs < PowerOffAfterPressUs ? PowerOffAfterPressUs - StandbyPushTimeUs : PowerOffAfterPressUs;
                 _powerOffAtUs = _pressedAtUs + StandbyPushTimeUs + more;
                 return PowerEvents.ButtonPowerHold;
+            case Phase.PsPressed:
+                if (!ps)
+                {
+                    _phase = Phase.Idle;
+                    return PowerEvents.ButtonPsPress;
+                }
+
+                uint combination = PsCombination(power, buttons);
+                if (combination == 0 && nowUs - _pressedAtUs >= PsPushTimeUs)
+                {
+                    _phase = Phase.WaitRelease;
+                    return PowerEvents.ButtonPsHold;
+                }
+
+                return combination;
             case Phase.Held:
                 if (!power)
                 {
@@ -106,5 +132,24 @@ public sealed class PowerButtonTracker
 
                 return 0;
         }
+    }
+
+    /// <summary>PS is down: the event of PS with POWER or START (nothing else comes until PS and POWER are released),
+    /// 0 for PS alone.</summary>
+    private uint PsCombination(bool power, VitaButtons buttons)
+    {
+        if (power)
+        {
+            _phase = Phase.WaitRelease;
+            return PowerEvents.ButtonPsPowerPress;
+        }
+
+        if ((buttons & VitaButtons.Start) != 0)
+        {
+            _phase = Phase.WaitRelease;
+            return PowerEvents.ButtonPsStartPress;
+        }
+
+        return 0;
     }
 }

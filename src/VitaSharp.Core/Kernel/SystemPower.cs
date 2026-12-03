@@ -117,7 +117,7 @@ public sealed class SystemPower : IDisposable
         uint events = Button.Update(buttons, nowUs, out bool powerOff);
         if (events != 0)
         {
-            Log.Info($"[power] button event 0x{events:X8}");
+            Log.Info($"[power] button event 0x{events:X8} -> {Callbacks.Listeners(events)}");
             Callbacks.Post(0, 0, events);
             if (!Callbacks.HasSystemRegistrant)
             {

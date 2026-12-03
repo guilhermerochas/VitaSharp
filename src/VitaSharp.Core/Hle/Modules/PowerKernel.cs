@@ -125,6 +125,7 @@ public sealed partial class PowerKernel : HleModule
     int kscePowerSetPsButtonPushTime(uint time)
     {
         State.PsButtonPushTimeUs = time;
+        Emu.Vita.Power.Button.PsPushTimeUs = time;
         return 0;
     }
 
