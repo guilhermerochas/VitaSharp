@@ -13,17 +13,20 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public sealed unsafe partial class GuestMemoryCommitTests(GuestMemoryFixture fixture)
 {
-    // user and CDRAM ranges high enough that nothing else in the test process uses them
-    private const uint UserBlock = 0xD800_0000, CdramBlock = 0x6F00_0000;
+    // a CDRAM range high enough that nothing else in the test process uses it
+    private const uint CdramBlock = 0x6F00_0000;
     private const uint BlockSize = 32u << 20;
+
+    // user memory other tests use too: a range that is free when the test starts (xUnit makes one instance per test)
+    private readonly uint _userBlock = fixture.FreeUserRange(BlockSize);
 
     [Fact]
     public void ANewUserBlockTakesNoHostMemoryUntilTouched()
     {
-        Assert.Equal(UserBlock, fixture.Memory.TryAllocAt(UserBlock, BlockSize, "untouched heap"));
+        Assert.Equal(_userBlock, fixture.Memory.TryAllocAt(_userBlock, BlockSize, "untouched heap"));
         try
         {
-            byte* host = fixture.Memory.Primary.Base + UserBlock;
+            byte* host = fixture.Memory.Primary.Base + _userBlock;
             long resident = ResidentBytes(host, BlockSize);
             if (resident < 0)
             {
@@ -32,19 +35,19 @@ public sealed unsafe partial class GuestMemoryCommitTests(GuestMemoryFixture fix
 
             // the old clear by hand made all 32 MB resident; a few pages may be in for other reasons
             Assert.True(resident < BlockSize / 8, $"{resident >> 10} KB of a new {BlockSize >> 20} MB block are resident before the guest touched it");
-            Assert.Equal(0u, GuestMemory.Read<uint>(UserBlock));
-            Assert.Equal(0u, GuestMemory.Read<uint>(UserBlock + BlockSize - 4));
+            Assert.Equal(0u, GuestMemory.Read<uint>(_userBlock));
+            Assert.Equal(0u, GuestMemory.Read<uint>(_userBlock + BlockSize - 4));
         }
         finally
         {
-            fixture.Memory.Free(UserBlock);
+            fixture.Memory.Free(_userBlock);
         }
     }
 
     [Fact]
     public void AUserRangeAllocatedAgainReadsZero()
     {
-        AllocWriteFreeAndAllocAgain(UserBlock, 3u << 20);
+        AllocWriteFreeAndAllocAgain(_userBlock, 3u << 20);
     }
 
     /// <summary>CDRAM is shared memory mapped in every address space: a freed block there is only discarded, so the
@@ -60,17 +63,18 @@ public sealed unsafe partial class GuestMemoryCommitTests(GuestMemoryFixture fix
     [Fact]
     public void ANewBlockBesideALiveOneLeavesTheNeighbourIntact()
     {
-        const uint Neighbour = UserBlock, NeighbourSize = 0x5000;
-        Assert.Equal(Neighbour, fixture.Memory.TryAllocAt(Neighbour, NeighbourSize, "live neighbour"));
+        const uint NeighbourSize = 0x5000;
+        uint neighbour = _userBlock;
+        Assert.Equal(neighbour, fixture.Memory.TryAllocAt(neighbour, NeighbourSize, "live neighbour"));
         try
         {
-            GuestMemory.Write(Neighbour + NeighbourSize - 4, 0xCAFE_F00Du);
-            AllocWriteFreeAndAllocAgain(Neighbour + NeighbourSize, 0x3000);
-            Assert.Equal(0xCAFE_F00Du, GuestMemory.Read<uint>(Neighbour + NeighbourSize - 4));
+            GuestMemory.Write(neighbour + NeighbourSize - 4, 0xCAFE_F00Du);
+            AllocWriteFreeAndAllocAgain(neighbour + NeighbourSize, 0x3000);
+            Assert.Equal(0xCAFE_F00Du, GuestMemory.Read<uint>(neighbour + NeighbourSize - 4));
         }
         finally
         {
-            fixture.Memory.Free(Neighbour);
+            fixture.Memory.Free(neighbour);
         }
     }
 
@@ -322,46 +326,46 @@ public sealed unsafe partial class GuestMemoryCommitTests(GuestMemoryFixture fix
     [InlineData(true)]
     public void RestoringAStateLeavesItsZeroPagesUntouched(bool blockWasLive)
     {
-        Assert.Equal(UserBlock, fixture.Memory.TryAllocAt(UserBlock, BlockSize, "restored heap"));
+        Assert.Equal(_userBlock, fixture.Memory.TryAllocAt(_userBlock, BlockSize, "restored heap"));
         try
         {
-            GuestMemory.Write(UserBlock + 3 * GuestMemory.PageSize + 8, 0x1234_5678u);
-            GuestMemory.Write(UserBlock + 5 * GuestMemory.PageSize, 0xE7FD_DEFEu);
-            GuestMemory.Write(UserBlock + 5 * GuestMemory.PageSize + 4, 0xE7FD_DEFEu);
-            GuestMemory.Block block = fixture.Memory.FindBlock(UserBlock)!;
+            GuestMemory.Write(_userBlock + 3 * GuestMemory.PageSize + 8, 0x1234_5678u);
+            GuestMemory.Write(_userBlock + 5 * GuestMemory.PageSize, 0xE7FD_DEFEu);
+            GuestMemory.Write(_userBlock + 5 * GuestMemory.PageSize + 4, 0xE7FD_DEFEu);
+            GuestMemory.Block block = fixture.Memory.FindBlock(_userBlock)!;
             byte[] data = fixture.Memory.CopyContents(block, out bool wordPages);
             if (blockWasLive)
             {
-                GuestMemory.Fill(UserBlock, 0xEE, BlockSize);
+                GuestMemory.Fill(_userBlock, 0xEE, BlockSize);
             }
             else
             {
-                fixture.Memory.Free(UserBlock);
-                Assert.Equal(UserBlock, fixture.Memory.TryAllocAt(UserBlock, BlockSize, "restored heap"));
-                block = fixture.Memory.FindBlock(UserBlock)!;
+                fixture.Memory.Free(_userBlock);
+                Assert.Equal(_userBlock, fixture.Memory.TryAllocAt(_userBlock, BlockSize, "restored heap"));
+                block = fixture.Memory.FindBlock(_userBlock)!;
             }
 
             fixture.Memory.RestoreContents(block, data, wordPages);
-            byte* host = fixture.Memory.Primary.Base + UserBlock;
+            byte* host = fixture.Memory.Primary.Base + _userBlock;
             long resident = ResidentBytes(host, BlockSize);
             if (resident >= 0)
             {
                 Assert.True(resident < BlockSize / 8, $"{resident >> 10} KB of a restored {BlockSize >> 20} MB block with two non-zero pages are resident");
             }
 
-            Assert.Equal(0x1234_5678u, GuestMemory.Read<uint>(UserBlock + 3 * GuestMemory.PageSize + 8));
-            Assert.Equal(0xE7FD_DEFEu, GuestMemory.Read<uint>(UserBlock + 5 * GuestMemory.PageSize + 4));
-            Assert.Equal(0u, GuestMemory.Read<uint>(UserBlock + 5 * GuestMemory.PageSize + 8));
+            Assert.Equal(0x1234_5678u, GuestMemory.Read<uint>(_userBlock + 3 * GuestMemory.PageSize + 8));
+            Assert.Equal(0xE7FD_DEFEu, GuestMemory.Read<uint>(_userBlock + 5 * GuestMemory.PageSize + 4));
+            Assert.Equal(0u, GuestMemory.Read<uint>(_userBlock + 5 * GuestMemory.PageSize + 8));
             for (uint offset = 0; offset < BlockSize; offset += 0x1_0000)
             {
-                Assert.Equal(0u, GuestMemory.Read<uint>(UserBlock + offset));
+                Assert.Equal(0u, GuestMemory.Read<uint>(_userBlock + offset));
             }
 
-            Assert.Equal(0u, GuestMemory.Read<uint>(UserBlock + BlockSize - 4));
+            Assert.Equal(0u, GuestMemory.Read<uint>(_userBlock + BlockSize - 4));
         }
         finally
         {
-            fixture.Memory.Free(UserBlock);
+            fixture.Memory.Free(_userBlock);
         }
     }
 

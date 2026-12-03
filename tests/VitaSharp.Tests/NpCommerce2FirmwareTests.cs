@@ -103,6 +103,7 @@ internal sealed class C2Harness : IDisposable
     private const uint LibNid = 0x40120DC3, InitNid = 0xC73F209A;
     private const uint Fill = 0xCDCDCDCD, RecSize = 0x110;
     private readonly Emulator _emu;
+    private readonly GuestMemoryScope _memoryScope;
     private readonly string _root;
     private readonly NpCommerce2 _hle;
     private readonly uint _arena;
@@ -146,6 +147,7 @@ internal sealed class C2Harness : IDisposable
             Directory.CreateDirectory(Path.Combine(_root, "vs0", "sys", "external"));
             File.Copy(firmwareModule, Path.Combine(_root, "vs0", "sys", "external", "np_commerce2.suprx"));
         }
+        _memoryScope = new GuestMemoryScope(fx.Memory);
         _emu = new Emulator(new EmulatorOptions { FsRoot = _root, Memory = fx.Memory, EnableJit = false, CpuBackend = "interp" });
         _hle = _emu.Hle.Modules.OfType<NpCommerce2>().Single();
         _arena = _emu.Memory.Alloc(ArenaSize, "c2 test arena");
@@ -495,6 +497,7 @@ internal sealed class C2Harness : IDisposable
             _thread.WaitForExit(10_000);
         }
         _emu.Dispose();
+        _memoryScope.End(_emu);
         try
         {
             Directory.Delete(_root, true);

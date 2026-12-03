@@ -993,6 +993,7 @@ internal sealed unsafe class JsonHarness : IDisposable
 {
     private const uint ArenaSize = 0x80_0000, GameSize = 0x4_0000;
     private readonly Emulator _emu;
+    private readonly GuestMemoryScope _memoryScope;
     private readonly bool _jitEnabled;
     private readonly string _jitMode;
     private readonly string _root;
@@ -1033,6 +1034,7 @@ internal sealed unsafe class JsonHarness : IDisposable
             Directory.CreateDirectory(Path.Combine(_root, "vs0", "sys", "external"));
             File.Copy(firmwareModule, Path.Combine(_root, "vs0", "sys", "external", "libSceJson.suprx"));
         }
+        _memoryScope = new GuestMemoryScope(fixture.Memory);
         _emu = new Emulator(new EmulatorOptions { FsRoot = _root, Memory = fixture.Memory, EnableJit = false, CpuBackend = "interp" });
         _emu.Fatal += (_, e) => _fatal ??= e;
         _hle = _emu.Hle.Modules.OfType<Json>().Single();
@@ -1333,6 +1335,7 @@ internal sealed unsafe class JsonHarness : IDisposable
     public void Dispose()
     {
         _emu.Dispose();
+        _memoryScope.End(_emu);
         Jit.Enabled = _jitEnabled;
         Jit.Select(_jitMode);
         try

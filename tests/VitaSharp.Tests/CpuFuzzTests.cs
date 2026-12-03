@@ -15,6 +15,16 @@ public sealed class GuestMemoryFixture : IDisposable
 {
     public GuestMemory Memory { get; } = new();
     public BlockCache Cache { get; } = new();
+
+    /// <summary>The address of <paramref name="size"/> bytes of user memory no block uses (the "guest" collection is
+    /// serial: they stay free until the test takes them).</summary>
+    public uint FreeUserRange(uint size)
+    {
+        uint address = Memory.Alloc(size, "free range");
+        Memory.Free(address);
+        return address;
+    }
+
     public void Dispose()
     {
     }
