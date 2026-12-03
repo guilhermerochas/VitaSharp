@@ -687,7 +687,8 @@ public sealed partial class Gxm : HleModule
         if (surface == 0) return ERR_INVALID_POINTER;
         if (strideInSamples == 0 || (strideInSamples % 32) != 0) return ERR_INVALID_VALUE;
         uint taf = ((surfaceType >> 12) & 0x11) | 0x100 | ((format >> 12) & 0x7EEE);
-        uint w0 = 1u | (((strideInSamples >> 5) - 1) & 0xFF) << 3 | (taf << 12);
+        // libgxm 3.74: type | 0x100000 | format | stride field; bit 0 stays clear (Vita3K's struct sets an "unk1" there)
+        uint w0 = (((strideInSamples >> 5) - 1) & 0xFF) << 3 | (taf << 12);
         GuestMemory.W32(surface, w0);
         GuestMemory.W32(surface + 4, depthData);
         GuestMemory.W32(surface + 8, stencilData);
