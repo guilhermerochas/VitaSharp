@@ -74,6 +74,32 @@ código (nenhum bloco do corpo do laço interpretado, nenhuma chamada ao interpr
 guest, as trocas de bloco ficam no código nativo (voltas do despachante só nas checagens de ritmo), um laço em modo
 vetorial VFP não interpreta nada depois de aquecido. Tempos-limite curtos estão no `PreciseTimeoutTests`.
 
+## Quanto os blocos quentes custam no backend do celular
+
+O PC roda o backend x64, então os tempos dele não dizem nada do código ARM64. Este comando compila os blocos quentes de
+uma captura F8 com o backend ARM64, em qualquer host (Windows, Linux, macOS), e conta as instruções de cada um:
+
+```
+dotnet run -c Release --project tools/VitaSharp.PerfTools -- arm64-blocks <pasta ou zip da captura> [--top 30]
+```
+
+Uma linha por bloco, do mais caro para o mais barato (execuções × instruções ARM64): as instruções por execução e por
+ciclo do guest, e de que tipo: `guestmem` (leituras e escritas do guest), `state` (registradores e flags do guest
+guardados na memória, spills), `bookkeeping` (o orçamento de ciclos, as marcas de página suja), `branch`, `vfp/neon`,
+`other`. `callouts` são chamadas ao interpretador ou a HLE, cujo custo próprio não entra na conta. A captura só é lida.
+
+- **Por que instruções e não ns:** num host x64 o sandbox ARM64 dos testes é um emulador (Unicorn), e o tempo dele mede
+  o emulador. A contagem de instruções é a mesma em todo host; o que ela não mostra são os caches e o pipeline do
+  celular. Tempo só vem de um host ARM64: a fase `native` (ns por ciclo do guest) de uma captura gravada no celular.
+- **O que é contado:** o caminho da entrada do bloco até a saída ligada, com todas as guardas passando e as instruções
+  condicionais do guest executadas (a espera pelo store exclusivo de outro núcleo não). `Arm64BlockCostAgreesWithTheExecutedInstructions` compara com as instruções que o
+  sandbox executa. Cada bloco é compilado sozinho; o celular pode juntar até quatro num só (superblocos), o que economiza
+  um pouco.
+- **Quais blocos são quentes:** o `hot_blocks.tsv` da captura (`Cpu/HotBlockSamples.cs`): enquanto ela grava, cada thread
+  conta 32 blocos seguidos depois de uma checagem de ritmo em cada quatro. O código vem do `state_start.vss`. Uma captura
+  de antes desse arquivo só diz para quais blocos as chamadas HLE voltaram (`hle_calls.tsv`): a tabela tem esses, avisa, e
+  não mostra os laços quentes.
+
 ## Reproduzir o tempo do celular no PC (o perfil celular)
 
 O celular roda .NET compilado antes (sem JIT em tempo de execução) em núcleos mais lentos, com esperas que nunca giram,
@@ -106,7 +132,7 @@ Um valor que já está no ambiente vence o do perfil. O log tem uma linha `Phone
 de verdade (núcleos, gen0, runtime, se a pasta de dados é sensível a maiúsculas), e as notas de uma captura F8 têm o
 mesmo como `phone-profile:` (`off` sem ele).
 
-O que isso não reproduz: o código do backend ARM64 (o PC roda o backend x64), os núcleos mais lentos do celular (um
+O que isso não reproduz: o código do backend ARM64 (o PC roda o backend x64; o custo dele está na seção acima), os núcleos mais lentos do celular (um
 núcleo do PC roda o mesmo código do guest várias vezes mais rápido; os seis núcleos lentos, onde vão as threads
 auxiliares, também não existem), os timers do Linux e os clocks térmicos do celular. A pasta de um jogo ligada (junction)
 numa pasta de dados de teste mantém a sensibilidade a maiúsculas da pasta para onde aponta.

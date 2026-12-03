@@ -46,6 +46,9 @@ public sealed unsafe partial class CpuCore : IDisposable
     public long InstructionsExecuted;
     /// <summary>Where this thread's host time goes, by dispatcher phase (always on, sampled; see <see cref="PhaseProfile"/>).</summary>
     public PhaseProfile Phases { get; } = new();
+
+    /// <summary>The blocks this thread runs, sampled while an F8 capture records (<see cref="HotBlockSamples"/>).</summary>
+    public HotBlockSamples HotBlocks { get; } = new();
     private int _phaseCountdown;
 
     /// <summary>The core whose <see cref="Run"/> is on this host thread now (null outside a run): the block decoder and
@@ -806,8 +809,11 @@ public sealed unsafe partial class CpuCore : IDisposable
         bool profile = PhaseProfile.Enabled;
         int sampleEvery = PhaseProfile.SampleEvery;
         PhaseProfile phases = Phases;
+        HotBlockSamples? hotBlocks = HotBlockSamples.Enabled ? HotBlocks : null;
         while (!StopRequested)
         {
+            // a burst runs one block per turn, so every block of it passes here
+            bool countingBlocks = hotBlocks != null && hotBlocks.Turn(s->R[15], s->Thumb != 0);
             Block? b = null;
             nint entry = 0;
             // phase profile: every turn counts its guest cycles; one in sampleEvery is timed (turnStart != 0)
@@ -928,7 +934,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                 // pacing window is full, an interrupt/stop is flagged or an exit cannot be linked: the same per-block
                 // bookkeeping as the loop below, done by the generated code.
                 s->CycleAcc = sinceCheck;
-                s->CheckWindow = Probes != null ? 0 : checkWindow;
+                s->CheckWindow = Probes != null || countingBlocks ? 0 : checkWindow;
                 s->LinkBreak = _interrupt || _stop ? 1u : 0u;
                 s->NBlocks = 0;
                 s->NInstr = 0;
@@ -1112,6 +1118,7 @@ public sealed unsafe partial class CpuCore : IDisposable
                     phases.CheckWindow(Jit.Enabled && Jit.Chain.Length > 0);
                 }
 
+                hotBlocks?.PacingCheck();
                 if (ShouldYield != null && ShouldYield())
                 {
                     InterruptRequested = true;

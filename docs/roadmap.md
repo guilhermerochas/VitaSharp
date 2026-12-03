@@ -8,35 +8,6 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
 
 ## Diagnóstico
 
-- [ ] [P3][M] **Modo celular no PC, o que falta** (o perfil de fases, os testes de orçamento e o perfil celular do
-  desktop, `--phone-profile` / `VITASHARP_PHONE_PROFILE=1` com `build/phone-profile.ps1`/`.sh`, estão em "Corrigido,
-  falta o usuário testar", assim como os núcleos lentos `VITASHARP_PHONE_CORE_SLOWDOWN`; docs/notes/cpu-phases.md diz
-  o que ele liga e o que não reproduz):
-  - o código do backend ARM64 no PC: medir no sandbox ARM64 dos testes (`Arm64Runner`) os blocos quentes de uma
-    captura (ns por ciclo do guest), já que o x64 não mostra o custo do código ARM64;
-  - medido em 27/11 (Windows, i5-11300H, núcleos 0x50): o custo de CPU por quadro fica ~7x menor que no celular (Killzone
-    `killzone_vita` 2,7 ms/quadro contra 21,5; GPU worker 4,6 contra 31,2), então o perfil mostra os mesmos caminhos
-    lentos, mas não o fps do celular. No Windows, as esperas sem giro acordam na granularidade de ~0,5 ms do timer
-    (`delay_late_500us` p50 529 us contra 89 us no celular): o TestGame tem 7 FAIL contra 2 do celular (o mutex de
-    duas threads estoura os 5 s). O modo de espera do perfil que imita o nanosleep do Linux está em "Corrigido, falta o
-    usuário testar";
-  - [x] o TestGame no perfil (Native AOT) termina com 0xC0000005 numa DLL nativa depois de "Run finished" (Dead Space e
-    Killzone saem com 0): achar o módulo (endereço 0x7FF9BC2BF6D2 no log) e corrigir o encerramento.
-    Feito (02/12/2026, fix/aotexit): o evento Application Error do Windows (27/11 14:25:56) dá o módulo
-    `nvoglv64.dll_unloaded` +0xE4F6D2 (= 0x7FF9BC2BF6D2 − base 0x7FF9BB470000): uma thread do driver Vulkan da NVIDIA
-    rodando o código do driver depois que o loader do Vulkan o descarregou no último vkDestroyInstance. Correção:
-    `NativeModulePin` (Windows) fixa na memória os módulos que o vkCreateInstance carrega (driver/camadas), então o
-    FreeLibrary do loader não os desmapeia e essas threads acabam com o processo. O log do crash nativo só tinha o
-    endereço porque o módulo já estava descarregado: agora nomeia módulo descarregado como "nome.dll (unloaded)+0x..."
-    pela lista de descarregados do ntdll e acha o módulo carregado sem passar pelo loader (VirtualQuery +
-    K32GetMappedFileNameW, sem risco de esperar a trava do loader que uma thread que crasha na saída segura). Testes: `NativeModulePinTests`,
-    `NativeCrashLogTests.TheModuleIsFoundWhileTheLoaderLockIsHeld`. Não reproduziu em 1 execução de 150 s
-    (02/12, exit 0: depende de quando a thread do driver acorda). Receita, se voltar: `build/phone-profile.sh --data
-    <pasta> -- run tests/VitaSharp.TestGame/build/VitaSharpTest.vpk --reinstall --vulkan --seconds=150
-    --dialogs=auto`; o módulo sai na linha `FATAL native exception detail` do log ou, sem ela, no evento 1000 do log
-    Application (`Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000}`, propriedades 3 = módulo, 7 =
-    offset), sem precisar de cdb.
-
 - [x] Gravar tudo (F8) diz o contexto no próprio report.txt (pedido do usuário, 10/11/2026; agente snd1,
   fix/shell-audio): seção "Where" com onde o jogador está no começo e cada mudança durante a gravação (app/jogo na
   frente com título; no shell: tela de bloqueio, tela inicial ou a página de LiveArea de qual título, pela abertura
@@ -3648,6 +3619,41 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
+
+- (03/12/2026, falta testar) [P3][M] **Modo celular no PC: o custo do código ARM64 dos blocos quentes.**
+  `vitasharp-perf arm64-blocks <captura F8>` compila os blocos quentes da captura com o backend ARM64 e mostra, do mais
+  caro para o mais barato, as instruções ARM64 por execução e por ciclo do guest e de que tipo são (memória do guest,
+  estado, contadores, saltos, VFP/NEON). São instruções e não ns porque no PC x64 o sandbox ARM64 é um emulador: o tempo
+  dele não diz nada do celular; ns só da fase `native` de uma captura gravada no celular. A captura F8 agora tem o
+  `hot_blocks.tsv` (blocos quentes por thread, por amostragem); nas de antes a tabela só tem os blocos para onde as
+  chamadas HLE voltam, e avisa. Testes `Arm64BlockCostTests`, `Arm64BlockCostAgreesWithTheExecutedInstructions`.
+  Medido (03/12, Killzone, 1ª missão andando, F8 de 22,9 s): 3,91 instruções ARM64 por ciclo do guest nos 500 blocos mais
+  executados. Os 8 mais caros são código NEON/VFP da `killzone_vita` (87 a 192 instruções do guest por bloco): 30 a 47%
+  das instruções são acessos ao estado do guest em memória e 25 a 41% são VFP/NEON.
+  O que testar: gravar um F8 em gameplay com este build e rodar `dotnet run -c Release --project
+  tools/VitaSharp.PerfTools -- arm64-blocks <pasta ou zip da captura>` (docs/notes/cpu-phases.md). Já feito no mesmo item:
+  - medido em 27/11 (Windows, i5-11300H, núcleos 0x50): o custo de CPU por quadro fica ~7x menor que no celular (Killzone
+    `killzone_vita` 2,7 ms/quadro contra 21,5; GPU worker 4,6 contra 31,2), então o perfil mostra os mesmos caminhos
+    lentos, mas não o fps do celular. No Windows, as esperas sem giro acordam na granularidade de ~0,5 ms do timer
+    (`delay_late_500us` p50 529 us contra 89 us no celular): o TestGame tem 7 FAIL contra 2 do celular (o mutex de
+    duas threads estoura os 5 s). O modo de espera do perfil que imita o nanosleep do Linux está em "Corrigido, falta o
+    usuário testar";
+  - [x] o TestGame no perfil (Native AOT) termina com 0xC0000005 numa DLL nativa depois de "Run finished" (Dead Space e
+    Killzone saem com 0): achar o módulo (endereço 0x7FF9BC2BF6D2 no log) e corrigir o encerramento.
+    Feito (02/12/2026, fix/aotexit): o evento Application Error do Windows (27/11 14:25:56) dá o módulo
+    `nvoglv64.dll_unloaded` +0xE4F6D2 (= 0x7FF9BC2BF6D2 − base 0x7FF9BB470000): uma thread do driver Vulkan da NVIDIA
+    rodando o código do driver depois que o loader do Vulkan o descarregou no último vkDestroyInstance. Correção:
+    `NativeModulePin` (Windows) fixa na memória os módulos que o vkCreateInstance carrega (driver/camadas), então o
+    FreeLibrary do loader não os desmapeia e essas threads acabam com o processo. O log do crash nativo só tinha o
+    endereço porque o módulo já estava descarregado: agora nomeia módulo descarregado como "nome.dll (unloaded)+0x..."
+    pela lista de descarregados do ntdll e acha o módulo carregado sem passar pelo loader (VirtualQuery +
+    K32GetMappedFileNameW, sem risco de esperar a trava do loader que uma thread que crasha na saída segura). Testes: `NativeModulePinTests`,
+    `NativeCrashLogTests.TheModuleIsFoundWhileTheLoaderLockIsHeld`. Não reproduziu em 1 execução de 150 s
+    (02/12, exit 0: depende de quando a thread do driver acorda). Receita, se voltar: `build/phone-profile.sh --data
+    <pasta> -- run tests/VitaSharp.TestGame/build/VitaSharpTest.vpk --reinstall --vulkan --seconds=150
+    --dialogs=auto`; o módulo sai na linha `FATAL native exception detail` do log ou, sem ela, no evento 1000 do log
+    Application (`Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000}`, propriedades 3 = módulo, 7 =
+    offset), sem precisar de cdb.
 
 - (03/12/2026, falta testar) [P2] **PSM: boot lento (19-25 s do início do jogo ao primeiro quadro).** 15 s eram cobrança
   de ~211 mil pares `sceKernelWaitSema`/`SignalSema` sem disputa do Mono, 12.000 ciclos por chamada a 333 MHz. No

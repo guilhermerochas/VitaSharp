@@ -59,34 +59,7 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
     public CompiledBlock? Compile(Block b, Arm64Emitter.Runtime stubs, bool hleCallouts = false, Func<uint, bool, Block?>? successors = null)
     {
         long t0 = Stopwatch.GetTimestamp();
-        ArmFrontend armFrontend = t_frontend ??= new ArmFrontend(Arm64Emitter.SupportsVec, tinyCheck: false, reuseIr: true);
-        armFrontend.HleCallouts = hleCallouts;
-        armFrontend.DeferRegions = (Arm64Emitter.Opts & Arm64Emitter.A64Opt.DeferRegions) != 0;
-        armFrontend.DynamicExitOperands = true;
-        armFrontend.HostFaultExits = HostFaultAborts.Arm64FaultExits; // data aborts through host faults where supported
-        List<uint> deps = t_deps ??= new();
-        deps.Clear();
-        bool cross = successors != null && !NativeVerifier.Enabled && CpuCore.Probes == null; // analyses beyond the block
-        List<Block>? chain = cross && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.Superblocks) != 0 ? BuildChain(b, successors!, deps) : null;
-        IrBlock ir = armFrontend.Translate(b, chain);
-        long t1 = Stopwatch.GetTimestamp();
-        if (cross && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.Successors) != 0)
-        {
-            DropDeadStores(b, ir, armFrontend, successors!, coldPc: stubs.PinnedCounters && stubs.PatchLinks && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.ExitStubs) != 0, deps);
-        }
-
-        b.SetDependencies(deps.Count > 0 ? deps.ToArray() : null);
-        if ((Arm64Emitter.Opts & Arm64Emitter.A64Opt.MergeFences) != 0)
-        {
-            IrPasses.MergeFences(ir);
-        }
-
-        IrPasses.DeadCode(ir);
-        if (NativeX64Compiler.ValidateIr)
-        {
-            IrPasses.Validate(ir);
-        }
-
+        IrBlock ir = Lower(b, stubs, hleCallouts, successors, out long t1);
         long t2 = Stopwatch.GetTimestamp();
         NativeRuntime rt = NativeRuntime.Instance;
         int exits = 0;
@@ -181,6 +154,41 @@ public sealed unsafe class NativeArm64Compiler : IBlockCompiler
         }
 
         return new CompiledBlock(this, (nint)code, new NativeCodeInfo(size, exits, unlogged, Arm64: true));
+    }
+
+    /// <summary>The block's optimised IR, as <see cref="Arm64Emitter"/> takes it (also what <see cref="Arm64BlockCost"/>
+    /// measures). <paramref name="translated"/>: when the frontend was done (compile-phase statistics).</summary>
+    internal static IrBlock Lower(Block b, Arm64Emitter.Runtime stubs, bool hleCallouts, Func<uint, bool, Block?>? successors, out long translated)
+    {
+        ArmFrontend armFrontend = t_frontend ??= new ArmFrontend(Arm64Emitter.SupportsVec, tinyCheck: false, reuseIr: true);
+        armFrontend.HleCallouts = hleCallouts;
+        armFrontend.DeferRegions = (Arm64Emitter.Opts & Arm64Emitter.A64Opt.DeferRegions) != 0;
+        armFrontend.DynamicExitOperands = true;
+        armFrontend.HostFaultExits = HostFaultAborts.Arm64FaultExits; // data aborts through host faults where supported
+        List<uint> deps = t_deps ??= new();
+        deps.Clear();
+        bool cross = successors != null && !NativeVerifier.Enabled && CpuCore.Probes == null; // analyses beyond the block
+        List<Block>? chain = cross && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.Superblocks) != 0 ? BuildChain(b, successors!, deps) : null;
+        IrBlock ir = armFrontend.Translate(b, chain);
+        translated = Stopwatch.GetTimestamp();
+        if (cross && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.Successors) != 0)
+        {
+            DropDeadStores(b, ir, armFrontend, successors!, coldPc: stubs.PinnedCounters && stubs.PatchLinks && (Arm64Emitter.Opts & Arm64Emitter.A64Opt.ExitStubs) != 0, deps);
+        }
+
+        b.SetDependencies(deps.Count > 0 ? deps.ToArray() : null);
+        if ((Arm64Emitter.Opts & Arm64Emitter.A64Opt.MergeFences) != 0)
+        {
+            IrPasses.MergeFences(ir);
+        }
+
+        IrPasses.DeadCode(ir);
+        if (NativeX64Compiler.ValidateIr)
+        {
+            IrPasses.Validate(ir);
+        }
+
+        return ir;
     }
 
     [SuppressMessage("Style", "IDE1006", Justification = "[ThreadStatic]: t_camelCase; .editorconfig cannot select the attribute")]
