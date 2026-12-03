@@ -118,6 +118,13 @@ public sealed class CallbackCommand : GpuCommand
     public uint ReadAddress, ReadSize;
     /// <summary>Set by the backend when it runs the action later itself (<see cref="IGpuBackend.DeferCallback"/>).</summary>
     public bool Deferred;
+    /// <summary>The action waits until this holds (a scene's sync object). With several processes on the GPU the worker
+    /// puts the process's commands aside until then instead of waiting inside the action (<see cref="GpuQueue"/>, held
+    /// lanes). Null: the action waits for nothing.</summary>
+    public Func<bool>? Ready;
+    /// <summary>GPU worker: the process's commands were put aside for <see cref="Ready"/> and the time limit passed; the
+    /// action waits no longer.</summary>
+    public bool ReadyExpired;
     /// <summary>What the action does when it is a GXM transfer the GPU can also do (a plain copy or a 2x2 downscale of
     /// linear pixels): a backend that runs the action late can produce the result on the GPU in command order, so draws
     /// recorded before the action ran read the right data.</summary>

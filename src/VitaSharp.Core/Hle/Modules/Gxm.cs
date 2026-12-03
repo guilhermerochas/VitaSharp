@@ -121,7 +121,13 @@ public sealed partial class Gxm : HleModule
             }
             var (data, done, oldSync, oldDisplays) = entry;
             // the hardware calls back once the frame's rendering completed and its results are in memory
-            using (Scheduler.Block()) done.Wait(() => Emu.Running);
+            long rendering = System.Diagnostics.Stopwatch.GetTimestamp();
+            using (Scheduler.Block())
+            {
+                done.Wait(() => Emu.Running);
+            }
+
+            GpuQueue.CountDisplayEntry(ProcessScope.CurrentPid, System.Diagnostics.Stopwatch.GetTimestamp() - rendering);
             if (!Emu.Running && Emu.MainModule != null && K.MainThread?.Status == ThreadStatus.Dormant) break;
             try
             {
@@ -139,7 +145,21 @@ public sealed partial class Gxm : HleModule
                 Display.OnDisplayQueue = false;
                 Emu.Memory.Free(data);
                 // the flip is done: the old buffer is off screen, and scenes waiting to render into it may run
-                if (oldSync != null) lock (oldSync) { if (oldSync.Released < oldDisplays) oldSync.Released = oldDisplays; Monitor.PulseAll(oldSync); }
+                if (oldSync != null)
+                {
+                    lock (oldSync)
+                    {
+                        if (oldSync.Released < oldDisplays)
+                        {
+                            oldSync.Released = oldDisplays;
+                        }
+
+                        Monitor.PulseAll(oldSync);
+                    }
+
+                    Gpu.DisplayReleased();
+                }
+
                 lock (_displayLock)
                 {
                     _displayPending--;
@@ -1299,10 +1319,10 @@ public sealed partial class Gxm : HleModule
         {
             _gxm = gxm;
             _released = Released;
-            Command = new CallbackCommand { Action = Run };
+            Command = new CallbackCommand { Action = Run, Ready = _released };
         }
 
-        bool Released() => Sync.Released >= Target || !_gxm.Emu.Running;
+        bool Released() => Interlocked.Read(ref Sync.Released) >= Target || !_gxm.Emu.Running;
 
         /// <summary>Hang reports: the buffer the held scene renders into and how far the display got.</summary>
         public string DescribeWait() => $"sync object 0x{Sync.Handle:X8} to leave the display (sceGxmBeginScene's fragment sync object: displays released {Interlocked.Read(ref Sync.Released)}, the scene needs {Target})";
@@ -1314,7 +1334,10 @@ public sealed partial class Gxm : HleModule
             long target = Target;
             // a flip takes a few vblanks; a buffer that never leaves the screen must not hang the GPU
             long w0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            bool ok = _gxm.Gpu.WorkerWait(_released, sync, 250, this);
+            // (the worker already waited that long with the process's commands put aside: CallbackCommand.ReadyExpired)
+            int timeoutMs = Command.ReadyExpired ? 0 : _gxm.Gpu.DisplayHoldTimeoutMs;
+            Command.ReadyExpired = false;
+            bool ok = _gxm.Gpu.WorkerWait(_released, sync, timeoutMs, this);
             GpuQueue.CountDisplayHold(w0);
             if (TraceDisplaySync && ++_syncWaits % 30 == 1)
             {
@@ -1324,7 +1347,7 @@ public sealed partial class Gxm : HleModule
             if (!ok)
             {
                 Interlocked.Increment(ref SyncTimeouts);
-                Log.WarnOnce("gxm-sync-timeout", $"sceGxmBeginScene: sync object 0x{sync.Handle:X8} still displayed after 250 ms (display {sync.Released}/{target}); rendering anyway");
+                Log.WarnOnce("gxm-sync-timeout", $"sceGxmBeginScene: sync object 0x{sync.Handle:X8} still displayed after {_gxm.Gpu.DisplayHoldTimeoutMs} ms (display {sync.Released}/{target}); rendering anyway");
             }
 
             Hold.Release(); // the last access: from here on the guest may reuse this wait

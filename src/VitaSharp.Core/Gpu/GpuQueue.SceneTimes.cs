@@ -30,6 +30,10 @@ public sealed partial class GpuQueue
         public long HeldLanes;
         public long GateTimeouts;
         public long GateWaitedReleases;
+        public long DisplayHeldTicks;
+        public long DisplayHolds;
+        public long DisplayEntries;
+        public long DisplayEntryWaitTicks;
         public long GpuWaitTicks;
         public long GpuWaits;
     }
@@ -112,6 +116,29 @@ public sealed partial class GpuQueue
         Interlocked.Add(ref times.HeldTicks, ticks);
     }
 
+    /// <summary>GPU worker: a process's next scene waited <paramref name="ticks"/> for the display to release its buffer,
+    /// with the other processes' commands running.</summary>
+    private static void CountDisplayHeld(int pid, long ticks)
+    {
+        ProcessSceneTimes times = SceneTimesOf(pid);
+        Interlocked.Increment(ref times.DisplayHolds);
+        Interlocked.Add(ref times.DisplayHeldTicks, ticks);
+    }
+
+    /// <summary>The display queue of process <paramref name="pid"/> took an entry and waited <paramref name="ticks"/> for
+    /// its frame to finish rendering: the process's frame pace, and whether the GPU delays its flips.</summary>
+    public static void CountDisplayEntry(int pid, long ticks)
+    {
+        if (pid == 0)
+        {
+            return;
+        }
+
+        ProcessSceneTimes times = SceneTimesOf(pid);
+        Interlocked.Increment(ref times.DisplayEntries);
+        Interlocked.Add(ref times.DisplayEntryWaitTicks, ticks);
+    }
+
     /// <summary>GPU worker: a held draw ran before its scene ended (<paramref name="timedOut"/>: the gate timeout,
     /// else a guest of its process waited for it).</summary>
     private static void CountEarlyGate(int pid, bool timedOut)
@@ -147,7 +174,8 @@ public sealed partial class GpuQueue
     /// The PERF scenes per process line: for every process that opened a scene, its scenes (per presented frame), how
     /// long they stayed open by the guest (BeginScene to EndScene submitted) and on the GPU worker (executed), the time
     /// its draws were held for their scene's end (ms per frame) with the gate timeouts and guest waits that released
-    /// them early, and its threads' waits for the GPU. Null when no process opened a scene.
+    /// them early, its display queue's entries (the process's own frame pace) and how long each waited for its frame to
+    /// render, the time its scenes waited for the display to release their buffer, and its threads' waits for the GPU. Null when no process opened a scene.
     /// <paramref name="processName"/> names a process id (null: the id alone).
     /// </summary>
     public static string? SceneTimesReport(long frames, Func<int, string?>? processName = null)
@@ -181,6 +209,8 @@ public sealed partial class GpuQueue
             line.Append(CultureInfo.InvariantCulture, $", open by the guest avg {Interlocked.Read(ref times.GuestOpenTicks) * tickMs / Math.Max(1, scenes):F2} max {Interlocked.Read(ref times.GuestOpenMaxTicks) * tickMs:F1}");
             line.Append(CultureInfo.InvariantCulture, $", on the worker avg {Interlocked.Read(ref times.WorkerOpenTicks) * tickMs / Math.Max(1, workerScenes):F2} max {Interlocked.Read(ref times.WorkerOpenMaxTicks) * tickMs:F1}");
             line.Append(CultureInfo.InvariantCulture, $"; draws held {Interlocked.Read(ref times.HeldTicks) * tickMs / frames:F2} ms/frame ({Interlocked.Read(ref times.HeldLanes)} times, {Interlocked.Read(ref times.GateTimeouts)} released by the gate timeout, {Interlocked.Read(ref times.GateWaitedReleases)} by a guest wait)");
+            long displayEntries = Interlocked.Read(ref times.DisplayEntries);
+            line.Append(CultureInfo.InvariantCulture, $"; display queue {displayEntries} entries ({displayEntries / (double)frames:F2}/frame), {Interlocked.Read(ref times.DisplayEntryWaitTicks) * tickMs / Math.Max(1, displayEntries):F2} ms each for the frame to render; scenes waited for the display {Interlocked.Read(ref times.DisplayHeldTicks) * tickMs / frames:F2} ms/frame ({Interlocked.Read(ref times.DisplayHolds)})");
             line.Append(CultureInfo.InvariantCulture, $"; GPU waits {Interlocked.Read(ref times.GpuWaitTicks) * tickMs / frames:F2} ms/frame ({gpuWaits});");
         }
 
