@@ -72,7 +72,7 @@ public sealed partial class ThreadmgrKernel
     void NID_54566860(HleContext context) => RunExport(context, UserLockWriteRWLockCB);
 
     /// <summary>NID_F55E4D86(uid, count, timeout): waits on a semaphore, running callbacks while it waits.</summary>
-    [Hle(Nid = 0xF55E4D86, Library = "SceThreadmgrForDriver", Cost = HleCost.SchedulerWait, CallbackWait = true, CallbackTwinOf = 0x3C8B55A9)]
+    [Hle(Nid = 0xF55E4D86, Library = "SceThreadmgrForDriver", Cost = HleCost.ObjectWait, CallbackWait = true, CallbackTwinOf = 0x3C8B55A9)]
     void NID_F55E4D86(HleContext context) => RunExport(context, UserWaitSemaCB);
 
     /// <summary>NID_EFD7439D(uid, count, timeout): waits on a semaphore.</summary>

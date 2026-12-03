@@ -2323,6 +2323,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `DisplayCtrlTouchTests.APeekAtATimeSeesDownHoldUpAndTheLogKeepsTheSequence` (falha sem a linha).
   (A asserção `generic_info` foi resolvida em fix/psmmono; o GravityNinja entra na fase, ver "Corrigido".)
   Falta: o usuário tocar num mundo e jogar o GravityNinja.
+  Pendência (boot lento, vinda do item P3 que a perf/psmboot abriu): PSM: custo das chamadas VFP F64 do Mono no boot (o que sobrou do boot lento, em "Corrigido, falta o usuário testar"): o FPSCR IEEE do Mono manda as operações VFP ao interpretador (~130 M callouts no `ScePsmMain`, contagem de uma execução anterior). Com o modelo novo, o boot do NPNA99997 tem 3,6 s de código do guest e 4,1 s cobrados por HLE.
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e
@@ -3647,6 +3648,21 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
+
+- (03/12/2026, falta testar) [P2] **PSM: boot lento (19-25 s do início do jogo ao primeiro quadro).** 15 s eram cobrança
+  de ~211 mil pares `sceKernelWaitSema`/`SignalSema` sem disputa do Mono, 12.000 ciclos por chamada a 333 MHz. No
+  threadmgr 3.74 (só estudo) a espera de semáforo ou event flag já satisfeita, o poll, o clear e o sinal sem ninguém na
+  fila só pegam a trava do objeto, mudam a contagem e retornam; o escalonador entra quando a thread bloqueia ou quando o
+  sinal acorda alguém. Nova classe `HleCost.ObjectWait` (só semáforo e event flag): 2.000 ciclos na entrada, os outros
+  10.000 só nesses casos; E/S, delays, áudio e display ficam como estavam. Os 2.000 são o valor do modelo para uma entrada
+  no kernel, não medida de hardware. Medido no NPNA99997, headless, mesma janela de medida, uma execução de cada: início do
+  jogo ao 1º quadro 21,5 -> 10,6 s (desde a abertura do emulador 24,9 -> 13,6 s). A/B: `VITASHARP_SCHEDULER_COST=always`.
+  Nova linha `PERF boot phases` no log do 1º quadro e no `context.txt` do F8. Testes `HleCostTests` (2 falham com o
+  modelo antigo), `BootPhasesTests`.
+  O que testar: abrir um app PSM (GravityNinja) e ver se o primeiro quadro chega bem antes do que chegava. Como a
+  mudança vale para todos os jogos e altera o ritmo do guest: Killzone (gameplay: física e fps), Dead Space (som na fase,
+  sem cortes), Silent Hill: Book of Memories (logos até o quarto inicial, sem fechar) e Wipeout 2048 (corrida a 30 fps).
+  Se um deles piorar, comparar com a variável acima.
 
 - (03/12/2026, falta testar) [P3] **ThreadMgr: códigos de erro dos creates de semáforo, mutex, event flag e cond como
   no threadmgr 3.74.** sceKernelCreateSema devolvia 0x80020005 (INVALID_ARGUMENT) para contagem inválida; agora segue
