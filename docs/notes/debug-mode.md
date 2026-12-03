@@ -32,7 +32,9 @@ as `UNHANDLED EXCEPTION ...` / `Unobserved task exception` and flushed. A Vulkan
 On Windows x64 native heap corruption (0xC0000374, e.g. a driver freeing a bad block) logs
 `FATAL native exception 0xC0000374 (native heap corruption) at <address> on thread <id>: the process ends with exit
 code 0xC0000374` and a `FATAL native exception detail:` line with the module and the thread name
-(`Util/NativeCrashLog.cs`); the process then ends through Windows Error Reporting with that exit code (Git Bash shows
+(`Util/NativeCrashLog.cs`; a pc in a module that was already unloaded, such as a driver thread still running after
+the Vulkan loader freed the driver, reads `name.dll (unloaded)+0x<offset>`, the module Windows Error Reporting calls
+`name.dll_unloaded`); the process then ends through Windows Error Reporting with that exit code (Git Bash shows
 exit codes mangled, e.g. 127 or 139: read them from PowerShell, `$p.ExitCode`, or from the Application Error event).
 An access violation in native code (0xC0000005, e.g. a Vulkan call on a destroyed object) logs the same two lines,
 `FATAL native exception 0xC0000005 (access violation) at <address> ...: unless the native code handles it, the process

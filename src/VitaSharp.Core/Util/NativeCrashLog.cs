@@ -507,10 +507,11 @@ public static unsafe partial class NativeCrashLog
     /// The image mapped at <paramref name="address"/> and its base, without the loader: VirtualQuery gives the
     /// allocation of a MEM_IMAGE region (an image is one allocation, so its base is the module base) and
     /// K32GetMappedFileNameW the file behind it (a "\Device\HarddiskVolumeN\..." path; the log keeps the file name).
-    /// GetModuleHandleExW/GetModuleFileNameW take the loader's locks, which a thread crashing at exit (a DLL's
-    /// DLL_PROCESS_DETACH or a thread-exit callback, the loader lock held) owns: the reporter then blocked and the log
-    /// had only the bare address (02/12/2026, the TestGame ending with 0xC0000005 in a native DLL after "Run finished").
-    /// (null, 0) when no image is mapped there (unloaded code, a JIT arena, the runtime's own code heap).
+    /// Neither call goes through the loader, so the lookup cannot wait for a loader lock that the crashing thread holds
+    /// (a DLL's DLL_PROCESS_DETACH or a thread-exit callback at process exit). An address in a module that was already
+    /// unloaded is named from ntdll's unload list (<see cref="UnloadedModuleOf"/>): the line used to have only the bare
+    /// address there (02/12/2026, the TestGame ending with 0xC0000005 in "nvoglv64.dll_unloaded" after "Run finished").
+    /// (null, 0) when no image is or was mapped there (a JIT arena, the runtime's own code heap).
     /// </summary>
     internal static (string? Module, ulong Base) ModuleOf(ulong address)
     {

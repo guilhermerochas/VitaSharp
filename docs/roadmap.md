@@ -26,10 +26,10 @@ tela errada), `[P2]` lentidão que o jogador sente, `[P3]` o resto (ferramentas,
     `nvoglv64.dll_unloaded` +0xE4F6D2 (= 0x7FF9BC2BF6D2 − base 0x7FF9BB470000): uma thread do driver Vulkan da NVIDIA
     rodando o código do driver depois que o loader do Vulkan o descarregou no último vkDestroyInstance. Correção:
     `NativeModulePin` (Windows) fixa na memória os módulos que o vkCreateInstance carrega (driver/camadas), então o
-    FreeLibrary do loader não os desmapeia e essas threads acabam com o processo. O log do crash nativo agora acha o
-    módulo sem o loader (VirtualQuery + K32GetMappedFileNameW: o GetModuleHandleExW/GetModuleFileNameW esperam a
-    trava do loader, que uma thread que crasha no encerramento segura) e nomeia módulo descarregado como
-    "nome.dll (unloaded)+0x..." pela lista de descarregados do ntdll. Testes: `NativeModulePinTests`,
+    FreeLibrary do loader não os desmapeia e essas threads acabam com o processo. O log do crash nativo só tinha o
+    endereço porque o módulo já estava descarregado: agora nomeia módulo descarregado como "nome.dll (unloaded)+0x..."
+    pela lista de descarregados do ntdll e acha o módulo carregado sem passar pelo loader (VirtualQuery +
+    K32GetMappedFileNameW, sem risco de esperar a trava do loader que uma thread que crasha na saída segura). Testes: `NativeModulePinTests`,
     `NativeCrashLogTests.TheModuleIsFoundWhileTheLoaderLockIsHeld`. Não reproduziu em 1 execução de 150 s
     (02/12, exit 0: depende de quando a thread do driver acorda). Receita, se voltar: `build/phone-profile.sh --data
     <pasta> -- run tests/VitaSharp.TestGame/build/VitaSharpTest.vpk --reinstall --vulkan --seconds=150

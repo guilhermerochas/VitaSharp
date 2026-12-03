@@ -171,7 +171,8 @@ public sealed class NativeCrashLogTests : IDisposable
 
     /// <summary>The module lookup of the crash line works while another thread holds the loader lock (a thread crashing
     /// in a DLL's detach or thread-exit callback at process exit owns it): it names the image and its base without the
-    /// loader (02/12/2026: the TestGame's Native AOT exit crash logged only the bare address).</summary>
+    /// loader. A contract test: GetModuleHandleExW/GetModuleFileNameW also pass it on Windows 11 24H2, the lookup is
+    /// kept off the loader so no Windows version can block it.</summary>
     [WindowsX64Fact]
     public unsafe void TheModuleIsFoundWhileTheLoaderLockIsHeld()
     {
