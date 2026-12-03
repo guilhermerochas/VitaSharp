@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.pt-BR.md sha256=ecba08f2bdf3013f1bdf1d5111c21922115926cfb0c5d8c062b827e423ea7bbf -->
+<!-- pair: hardware-coverage.pt-BR.md sha256=5cc3fb673e7c8d7416199ec35bba153051e8b5d89a260e2feb841aec76075b41 -->
 # Hardware coverage (PS Vita SoC and console)
 
 *Português: [hardware-coverage.pt-BR.md](hardware-coverage.pt-BR.md).*
@@ -60,7 +60,7 @@ recorded, not to be emulated); **ok** covered.
 | 3G modem (PCH-1100) | `SceBbmc`, USB modem | absent, as on the Wi-Fi model the unit is (`0x80330003`) | (c) (faithful to the model; the 3G service is gone) |
 | Wi-Fi infrastructure | `SceWlanBt`, `SceNetPs`, `wlanbt_robin_img_ax.skprx` | host sockets (`--net=real`), offline profile otherwise | ok |
 | Wi-Fi ad hoc | `SceNetPs` ad hoc, `pspnet_adhoc`, `sceNetAdhocctl*`, Matching | off by default; with `--adhoc-lan=on` PSP ad hoc groups, PDP and PTP between instances on the LAN | **(b)**, PDP and PTP done |
-| Bluetooth | `SceBt`, `SceHid` | nothing paired: no headset, keyboard or mouse (`NoHardware.KernelServices.cs`) | **(b)** (keyboard/mouse; controllers under PS TV) |
+| Bluetooth | `SceBt`, `SceHid` | keyboard and mouse: the host's, as paired devices (`--bt-keyboard-mouse=on`); no headset, no controllers (`NoHardware.KernelServices.cs`) | **(b)** (headset; controllers under PS TV); keyboard/mouse done |
 | USB device port (multi connector) | `SceUdcd`, `usbstor*`, `SceUsbMtp`, `usbpspcm`, `usbdev_serial` | cable always disconnected (`0x10`) | **(b)** (Content Manager, USB storage) |
 | USB host ports (PS TV) | `SceUsbd`, `SceUsbMass`, `SceUsbAudio`, `SceUsbEtherRtl/Smsc`, `SceUsbServ` | nothing attached | **(b)**, part of the PS TV model |
 | Game card slot | `sdif` host 1, `gcauthmgr` | card dump served at the file level (`gro0:`/`grw0:`); authentication refuses | ok; authentication (c) |
@@ -71,6 +71,49 @@ recorded, not to be emulated); **ok** covered.
 | Controllers beyond the built-in pad, vibration, light bar | `SceCtrl`, `SceDs3`, `SceHid`, `SceBt` | only port 0 (the built-in pad); `sceCtrlSetActuator`/`SetLightBar` ignored; `sceCtrlIsMultiControllerSupported` = 0 | **(b)**, part of the PS TV model |
 | Interrupts, timers, GPIO, I2C, clock generator, pervasive registers | `intrmgr`, `systimer`, `lowio`, `SceClockgen` | HLE models; system timers raise interrupts in guest time; GPIO/I2C have no devices behind them | ok |
 | Console model (PCH-1000 / PCH-1100 / PCH-2000 / VTE-1000 PS TV) | SceSblAIMgr, syscon hardware info, per-model `vs0` | PCH-1000 CEX or the PS TV model (`ConsoleModel`; sub code 0x201, board 0x70 in the hardware info); the F8 capture's `model:` line | **(b)** (PS TV `vs0` and devices; PCH-2000's internal card) |
+
+## Device features and system software (survey of 2026-12-03)
+
+The table above is the hardware. This one is what a person does with the console (the roadmap directive "emulate
+everything possible of the Vita", 10/11/2026): the compatibility cores, the system apps and the SDK groups the VitaSDK
+plan had marked "not applicable" (PSM Mono, Piglet, ShaccCg: they are not ignored, all three run). Sources: this note,
+`system-apps.md`, `online-features.md`, the roadmap, and the code where a note was old (the Bluetooth row above was
+stale: the keyboard and mouse are done). 23 features: **9 work**, **4 already had a roadmap item**, **10 had
+none and now have their own item** in the section "Firmware e sistema" of the roadmap, right after "Emular tudo o que
+for possível do Vita". "Works" means the firmware's own app or library runs and shows what it should; what needs a
+real server or a second device is said in the proof column. The 4 hardware blocks with items (ad hoc, Venezia, CELP
+codecs, USB device port) stay in the hardware table above.
+
+| Feature | State | Proof |
+|---|---|---|
+| PSP and PSone titles (Allegrex core) | has an item | roadmap "Núcleo de compatibilidade PSP" (P0), "Kernel do PSP", "Jogos de PSP pelo emulador de PSP do próprio Vita"; `psp-compat.md` |
+| PlayStation Mobile runtime and installer | has an item | roadmap "PlayStation Mobile" (P1): runs two third-party PSM apps up to their own level; licence and the rest are open there; `docs/hle/H-psm.md` |
+| PSM Mono (`libmono`, `libmono_bridge`) | works | LLE of the runtime's own modules; GravityNinja enters its level after the `generic_info` fix (roadmap, PSM item and "Corrigido"); `PsmHleTests` |
+| Piglet (GLES2 + EGL over GXM) | works | HLE `Hle/Modules/Piglet*.cs`; tests `PigletHleTests`, `PigletHotPathAllocationTests` |
+| ShaccCg (`libshacccg`, the shader compiler) | works | not firmware: Sony's own module runs unchanged (LLE); `docs/hle/user-exports.md` (the 11 `sceShaccCg*` run from the module), the Piglet compiler tests in `docs/development.md` |
+| PS4 Remote Play (NPXS10013 "PS4 Link") | new item | opens its chooser (Remote Play / Second Screen); `libSceTeleportClient` is argument-checking HLE only (`SystemFallback.TeleportSulphaPromoter.cs`) |
+| PS3 Remote Play (NPXS10012) | new item | opens, draws the registration guide and number field (`system-apps.md`); no connection |
+| PS TV model (VTE-1000) | has an item | roadmap "Modelo PS TV (VTE-1000), o que falta"; section above |
+| Near (NPXS10000, `libSceNearUtil`) | new item | app opens to the intro pages (fix/system-apps-7); `Hle/Modules/Near.cs` answers "service unavailable" |
+| Party (NPXS10001, `SceNpParty`, voice) | new item | app opens to "Sign up for PSN"; `sceNpPartyGetState` = no party (`docs/hle/E2-np.md`) |
+| Content Manager: memory card side (NPXS10026) | works | menu and "Manage Content on Memory Card" run from the firmware app (`system-apps.md`; roadmap "Validar a fundo TODOS os apps do sistema", [x]) |
+| Content Manager over USB (PC, PS3) | has an item | roadmap "Porta USB de dispositivo conectada a um host emulado" |
+| Content Manager over Wi-Fi (PC) | new item | `libmtp` is also the MTP device the PC reaches over Wi-Fi (`Hle/Modules/Mtp.cs` header); no host: `MtpHttp.cs` fails like an unreachable server |
+| Camera: front/back, photo and video (Photos app) | works | host webcam; photo saved to `ux0:picture/CAMERA` and video MP4 recorded, both open in Photos (roadmap, "Corrigido" camera entry); `CameraUdcdHleTests` |
+| AR cards (virtual AR environment) | works | PC done (`docs/ar-cards.md`, roadmap "Cartas VR/AR no PC", waiting for the user's test); the Android half has its item "Cartas VR/AR no Android" |
+| Videos app (NPXS10010) | new item | draws its menu (`system-apps.md`); no sweep or test plays a file |
+| Music app (NPXS10009) | new item | menu and empty library work; hand-copied files are not listed; no playback proof (`system-apps.md`) |
+| Browser (NPXS10003, WebKit process NPXS10083) | works | starts its own web engine process, bookmarks and the "Cannot display the page" offline error (fix/system-apps-7); HTTPS with network is in "Corrigido, falta testar" (`sslca1`) |
+| PlayStation Store (NPXS10002, `SceNpCommerce2`) | new item | app opens to NW-2288-0 (no network); the games' Commerce2 fails like a server that is down (`online-features.md`) |
+| Friends (NPXS10006, `sceNpBasic` friends) | new item | app opens to "You must sign in"; in games the friend list is only the user (`online-features.md`) |
+| Messages (NPXS10014, `SceNpMessage`) | new item | app opens to "Sign up for PSN"; games' messages fail like a server that is down (`online-features.md`) |
+| Email (NPXS10072) | works | creates its database and shows Email Accounts / Add Email Account (fix/system-apps-3); a real account over the network was not checked |
+| Calendar (NPXS10091, NPXS10092) | works | starts, shows NW-2288-0 without network, no lock-screen fall (fix/system-apps-6); with network not checked |
+
+Not checked in this survey (no game, emulator or network was run): the apps' behaviour was taken from the notes and
+the roadmap, not run again; Videos and Music playback, Email and Calendar with a real network, the Browser's HTTPS page
+and the module names behind Remote Play of the PS3 (its imports were not listed) are the open questions the new items
+start from.
 
 ## The gaps, in detail
 

@@ -2595,11 +2595,75 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   VitaSharp o `ksceNpDrmGetRifPspKey` devolve `0x80020004` depois das checagens (a chave do título é do processador
   seguro), então num console retail o Start real sempre falha com `0x8001000D` (com a linha "SceCompat: Start: the
   title's license ... does not pass" no log) e o ScePspemu real não passa daí. Decisão do usuário/lead.
-- [ ] [P3][G] Emular tudo o que for possível do Vita (diretriz do usuário, 10/11/2026): além dos jogos e do sistema, listar
-  os recursos do aparelho ainda não emulados (ex.: PSP, PS Mobile/PSM, Remote Play/PS TV, Near, Party, Content
-  Manager, câmera/AR, apps de vídeo/música/browser) e abrir um item por recurso com o caminho (LLE do módulo real +
-  HLE do que falta); os grupos que o plano do VitaSDK marcou como "não se aplica" (Mono do PSM, Piglet, ShaccCg)
-  entram aqui como recursos a emular, não como ignorados
+- [x] [P3][G] Emular tudo o que for possível do Vita (diretriz do usuário, 10/11/2026), levantamento feito (03/12/2026,
+  docs/vitafeatures): a tabela "Recursos do aparelho e do software do sistema" de `docs/notes/hardware-coverage.md`
+  lista 23 recursos (PSP, PSM com Mono/Piglet/ShaccCg, Remote Play, PS TV, Near, Party, Content Manager, câmera/AR,
+  Vídeos, Música, Navegador, Loja, Amigos, Mensagens, Email, Calendário) com o estado e a prova de cada um: 9 já
+  funcionam, 4 já tinham item (PSP, PSM, PS TV, Content Manager por USB) e 10 não tinham, e ganharam item próprio
+  logo abaixo (Remote Play do PS4 e do PS3, Near, Party, Content Manager por Wi-Fi, Vídeos, Música, Loja, Amigos,
+  Mensagens). Mono do PSM, Piglet e ShaccCg não são "não se aplica": rodam (Mono e ShaccCg em LLE do runtime, Piglet em
+  HLE) e o que falta deles está no item do PSM. Os blocos de hardware seguem na tabela de hardware do mesmo arquivo,
+  cada um com seu item.
+- [ ] [P3][G] Remote Play do PS4 (NPXS10013 "PS4 Link"; `docs/notes/hardware-coverage.md`). Hoje o app abre e pergunta
+  "Remote Play / Second Screen" (`docs/notes/system-apps.md`), o "psnreg:" abre o Sign Up, e a `libSceTeleportClient`
+  é só HLE de argumentos (`SystemFallback.TeleportSulphaPromoter.cs`: Initialize valida e devolve 0). Módulos: o app
+  NPXS10013 e a `libSceTeleportClient` do firmware (descoberta do PS4). Falta: descoberta na LAN, registro (PIN) e a
+  sessão (vídeo H.264 pelo SceVideodec e a entrada do controle). Por onde começar: `VitaSharp.Desktop imports
+  NPXS10013` para listar o que o app chama da Teleport e da rede, e um PS4 de mentira no teste (nossos bytes) que
+  responde à descoberta; estudo do protocolo só por documentação pública, sem copiar código.
+- [ ] [P3][G] Remote Play do PS3 (NPXS10012; `docs/notes/hardware-coverage.md`). Hoje o app abre e mostra o guia de
+  registro (primeira página, número de registro, voltar). Falta: o registro e a conexão com o PS3 (rede local e
+  pela internet) e o fluxo de vídeo/controle. Módulo: o app NPXS10012 (as bibliotecas de rede e de sessão que ele
+  importa não foram listadas). Por onde começar: `imports NPXS10012` para listar as bibliotecas e o que o HLE ainda
+  não serve, e um PS3 de mentira no teste que atende o registro.
+- [ ] [P3][M] Near (NPXS10000 e `libSceNearUtil`; `docs/notes/hardware-coverage.md`). Hoje o app abre, mostra as
+  páginas de introdução e "Sign up for PSN" (`docs/notes/system-apps.md`, fix/system-apps-7), e o `NearUtil` do HLE
+  responde "serviço indisponível" (`Hle/Modules/Near.cs`: Initialize falha depois das checagens, o resto "não
+  inicializado"). Falta: o serviço (presenças e presentes de vizinhos pela posição e pela PSN; a localização já tem
+  fonte, ver "GPS / location") e o servidor IPC do app que o `sceNearInitialize` espera. Por onde começar: ler no
+  `libSceNearUtil` 3.74 o que o Initialize pede ao app (sceAppMgrLaunchAppByUri e o IPC) e fazer o app do firmware
+  responder; sem servidor Near o resto segue "indisponível", como num console sem rede.
+- [ ] [P3][G] Party (NPXS10001, `SceNpParty`/`SceNpPartyGameUtil`, voz; `docs/notes/hardware-coverage.md`,
+  `docs/notes/online-features.md`). Hoje o app abre e mostra "Sign up for PSN"/"You must sign in" (sem conta) e o
+  `sceNpPartyGetState` do HLE diz "fora de party" (`docs/hle/E2-np.md`, 0x80553402). Falta: a sala de party
+  (membros, entrada e saída, eventos) sobre o servidor de salas local/RPCN e a voz entre membros (`SceVoice`; a voz
+  usa o CELP, que tem item próprio e hoje só devolve silêncio). Por onde começar: a party de um só membro (criar,
+  listar a si, sair) no HLE e no app, com teste das chamadas e dos eventos; a voz depois.
+- [ ] [P3][M] Content Manager por Wi-Fi (NPXS10026 e `libmtp`/`SceMtp`; `docs/notes/hardware-coverage.md`). O item da
+  porta USB cobre o cabo; o `libmtp` do 3.74 também é o dispositivo MTP que o PC fala por Wi-Fi (Content Manager
+  Assistant, "Copiar conteúdo" > PC pela rede), com as mesmas operações de importação e exportação. Hoje não há host
+  nenhum (`Hle/Modules/MtpHttp.cs`: tudo falha como servidor inalcançável) e o app só mostra o cartão de memória.
+  Falta: o dispositivo MTP aceitando uma conexão TCP do host e a descoberta dele. Por onde começar: um host MTP
+  roteirizado no teste (nossos bytes) que abre sessão e lista os objetos, sobre `--net=real` ou o socket local.
+- [ ] [P3][M] Vídeos (NPXS10010; `docs/notes/hardware-coverage.md`). Hoje o app abre e
+  desenha "Connect to Device / All / Rented / Folders" (`docs/notes/system-apps.md`), mas nenhuma varredura nem teste
+  prova que ele lista e toca um arquivo de `ux0:video`. Módulos: o app, o serviço de mídia do shell (NPXS10036,
+  que já registra fotos em `ux0:mms`) e a decodificação (`SceVideodec`, `SceAvPlayer` já em HLE). Falta: conferir
+  a listagem e a reprodução (imagem e som) de um MP4 H.264/AAC e de um com legenda. Por onde começar: copiar um
+  MP4 de teste para `ux0:video`, indexar como o firmware faz (reconstrução do banco) e rodar o app no roteiro de
+  navegação; o que falhar vira HLE genérico.
+- [ ] [P3][M] Música (NPXS10009; `docs/notes/hardware-coverage.md`). Hoje o app abre, mostra o menu e "There are no
+  songs"; arquivos copiados à mão em `ux0:music` não aparecem (o Vita só indexa na reconstrução do banco ou na
+  importação pelo Content Manager, `docs/notes/system-apps.md`), e não há prova de reprodução. Módulos: o app,
+  `SceShellMusicCore` (porta BGM, já tocando a música da tela inicial) e `libSceMusicExport`. Falta: importar uma
+  faixa (pelo Content Manager ou pela reconstrução do banco), listá-la e tocá-la, com o app em segundo plano e a
+  tela apagada. Por onde começar: uma faixa MP3/AAC de teste e a reconstrução do banco, medindo o áudio na porta BGM.
+- [ ] [P3][G] Loja PlayStation Store (NPXS10002 e `SceNpCommerce2`; `docs/notes/hardware-coverage.md`,
+  `docs/notes/online-features.md`). Hoje o app abre e mostra "NW-2288-0" (sem rede), e a Commerce2 dos jogos falha
+  como servidor fora do ar. A loja real saiu do ar para o Vita em partes; o que falta é o que o firmware faz com uma
+  loja que responde: lista, detalhe e carrinho vazios, sem compra. Por onde começar: um servidor de loja local
+  (vazio) no mesmo molde do `--psn-local` para a Commerce2 dos jogos (protótipo e eventos a confirmar no módulo) e
+  depois as páginas do app.
+- [ ] [P3][G] Amigos (NPXS10006 e `sceNpBasic*` de amigos; `docs/notes/hardware-coverage.md`,
+  `docs/notes/online-features.md`). Hoje o app abre ("You must sign in to PlayStation Network") e, nos jogos, a lista
+  de amigos é só o usuário. Falta: lista de amigos, presença, pedidos e bloqueio num serviço local/RPCN (o item de
+  RPCN além do Score/TUS está em "O que falta" de `online-features.md`, sem item no roadmap). Por onde começar: a
+  lista de amigos local (um amigo de teste) no `sceNpBasicGetFriendListEntry*` e no app, com teste de chamadas.
+- [ ] [P3][G] Mensagens (NPXS10014 e `SceNpMessage`/`sceNpMessageDialog*`; `docs/notes/hardware-coverage.md`,
+  `docs/notes/online-features.md`). Hoje o app abre ("Sign up for PlayStation Network") e o Sign Up abre
+  (NPXS10018); os jogos que mandam mensagens falham como servidor fora do ar. Falta: caixa de entrada e saída, envio
+  e recibo entre contas locais e as mensagens de jogo (convites). Por onde começar: o armazenamento local de
+  mensagens com um remetente de teste e `sceNpBasicGetGameDataMessage`/`sceNpMessage*` lendo dele.
 - [ ] [P3][G] Modelo PS TV (VTE-1000), o que falta (`docs/notes/hardware-coverage.md`; a 1ª e a 2ª entregas estão
   em "Corrigido, falta o usuário testar"): o `vs0` do target 2 do pacote (o software de sistema do PS TV), os
   dispositivos "dummy" (câmera, toque, movimento), a informação do monitor (EDID, `sceAVConfigHdmiGetMonitorInfo`
