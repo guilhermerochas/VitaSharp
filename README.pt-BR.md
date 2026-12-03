@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=6398640594374e95f9bdb7789784b678bdb86c7832ef8564871d6e3392fa8f97 -->
+<!-- pair: README.md sha256=6df6d90507a2e174a6b5d07ca5d7eb17ce99fb48eb3131b4c2c6fc3384f4e255 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -404,6 +404,8 @@ Também: [ferramentas de desenvolvimento](docs/notes/developer-tools.md), o [bui
 as especificações das funções do sistema em [`docs/hle`](docs/hle/README.md) e o [roadmap](docs/roadmap.md).
 Para ver no PC os caminhos lentos do celular, `build/phone-profile.ps1` / `.sh` roda o build Native AOT com o perfil
 celular ([cpu-phases.pt-BR.md](docs/notes/cpu-phases.pt-BR.md#reproduzir-o-tempo-do-celular-no-pc-o-perfil-celular)).
+Para achar por bisseção, sem compilar, o merge que causou um problema, `build/keep-build.sh` / `.ps1` guarda fora do
+repositório o executável do desktop de cada merge na main, por commit ([kept-builds.md](docs/notes/kept-builds.md)).
 
 ## Licença e créditos
 
