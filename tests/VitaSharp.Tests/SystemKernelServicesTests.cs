@@ -96,6 +96,7 @@ public sealed class SystemKernelServicesTests(GuestMemoryFixture fixture) : IDis
     public void SystemServicesAnswerLikeTheirKernelModules()
     {
         SystemServicesVsh sys = Module<SystemServicesVsh>();
+        Emu().Access = new VitaSharp.Core.Loader.Self.ProgramAccess(0x2800000000000025UL, null, privileged: true); // SceRegMgrService answers only system programs
         uint p = Alloc(0x40);
         Assert.Equal(0, Call(sys, "sceSblUsSetUpdateMode", 3));
         Assert.Equal(0, Call(sys, "sceSblUsGetUpdateMode", p));

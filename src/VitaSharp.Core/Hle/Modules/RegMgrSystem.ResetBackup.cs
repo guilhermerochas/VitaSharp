@@ -77,7 +77,7 @@ public sealed partial class RegMgrSystem
     [Hle("sceRegMgrResetRegistryLv", Nid = 0x2B5F3E20, Library = "SceRegMgr")]
     int sceRegMgrResetRegistryLv(uint category, int level)
     {
-        if (!Emu.Access.IsSystemProgram)
+        if (RefusesCaller(nameof(sceRegMgrResetRegistryLv), category))
         {
             return ErrNotSystemProgram;
         }
@@ -114,7 +114,7 @@ public sealed partial class RegMgrSystem
     [Hle("sceRegMgrDbBackup", Nid = 0xB68B5422, Library = "SceRegMgr")]
     int sceRegMgrDbBackup(uint pathPointer, int level)
     {
-        if (!Emu.Access.IsSystemProgram)
+        if (RefusesCaller(nameof(sceRegMgrDbBackup)))
         {
             return ErrNotSystemProgram;
         }
@@ -166,7 +166,7 @@ public sealed partial class RegMgrSystem
     [Hle("sceRegMgrDbRestore", Nid = 0xA87D2562, Library = "SceRegMgr")]
     int sceRegMgrDbRestore(uint pathPointer)
     {
-        if (!Emu.Access.IsSystemProgram)
+        if (RefusesCaller(nameof(sceRegMgrDbRestore)))
         {
             return ErrNotSystemProgram;
         }

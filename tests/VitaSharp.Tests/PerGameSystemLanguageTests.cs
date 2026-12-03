@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using VitaSharp.Core;
 using VitaSharp.Core.Firmware;
 using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Loader.Self;
 using VitaSharp.Core.Memory;
 using VitaSharp.Desktop;
 using VitaSharp.Desktop.Launcher;
@@ -12,8 +13,9 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// The emulator option "Idioma do sistema" of a game (EmulatorOptions.SystemLanguage): the application reads that
-/// SceSystemParamLang through every way a game reads the system language (SceAppUtil, SceRegMgrForGame, SceRegMgr and
-/// the SceNp/trophy paths that share <see cref="AppUtil.ProcessSystemParamInt"/>), while the system software and every
+/// SceSystemParamLang through every way a game reads the system language (SceAppUtil, SceRegMgrForGame, SceRegMgrForSDK
+/// and the SceNp/trophy paths that share <see cref="AppUtil.ProcessSystemParamInt"/>; SceRegMgr by category and name
+/// refuses a game, and answers homebrew of the system class), while the system software and every
 /// other system parameter keep what the system registry says. Both launchers offer the same choices (<see cref="ChoiceListLanguageTests"/>).
 /// </summary>
 [Collection("guest")]
@@ -23,6 +25,9 @@ public sealed class PerGameSystemLanguageTests(GuestMemoryFixture fixture) : IDi
     private const int BrazilianPortuguese = 17;
     private const uint LanguageKey = 0x00037502;
     private const uint ButtonAssignKey = 0x00229142;
+    private const int NotSystemProgram = unchecked((int)0x80010058);
+    private const ulong GameAuthorityId = 0x2100001000000001UL;
+    private const ulong UnsafeHomebrewAuthorityId = 0x2F00000000000001UL;
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"vs_syslang_{Guid.NewGuid():N}");
 
@@ -45,7 +50,7 @@ public sealed class PerGameSystemLanguageTests(GuestMemoryFixture fixture) : IDi
 
     /// <summary>A process with only its options (a real one would reserve a second guest address space), over a system
     /// whose registry says Brazilian Portuguese.</summary>
-    private Emulator Process(int? systemLanguage, bool systemSoftware = false)
+    private Emulator Process(int? systemLanguage, bool systemSoftware = false, bool homebrew = false)
     {
         Directory.CreateDirectory(_root);
         var registry = Registry.For(_root);
@@ -56,17 +61,14 @@ public sealed class PerGameSystemLanguageTests(GuestMemoryFixture fixture) : IDi
         var emu = (Emulator)RuntimeHelpers.GetUninitializedObject(typeof(Emulator));
         SetBacking(emu, "Options", new EmulatorOptions { FsRoot = _root, SystemLanguage = systemLanguage });
         emu.IsSystemProgram = systemSoftware;
+        emu.Access = ProgramAccess.Of(homebrew ? UnsafeHomebrewAuthorityId : GameAuthorityId, systemSoftware, retailApplication: !systemSoftware && !homebrew);
         return emu;
     }
 
-    /// <summary>What each way of reading the language answers in <paramref name="emu"/>'s process.</summary>
-    private (int AppUtil, int RegMgrForGame, int RegMgrKey, int RegMgrKeys, int Shared) ReadLanguage(Emulator emu)
+    /// <summary>What each way a game has to read the language answers in <paramref name="emu"/>'s process.</summary>
+    private (int AppUtil, int RegMgrForGame, int RegMgrForSdk, int Shared) ReadLanguage(Emulator emu)
     {
         uint buf = fixture.Memory.Alloc(0x40, "syslang");
-        uint category = fixture.Memory.Alloc(0x20, "syslang-category");
-        uint name = fixture.Memory.Alloc(0x20, "syslang-name");
-        GuestMemory.WriteCString(category, "/CONFIG/SYSTEM");
-        GuestMemory.WriteCString(name, "language");
 
         var appUtil = new AppUtil { Emu = emu };
         Assert.Equal(0, Call(appUtil, "sceAppUtilSystemParamGetInt", 1u, new Ptr<int>(buf)));
@@ -77,25 +79,42 @@ public sealed class PerGameSystemLanguageTests(GuestMemoryFixture fixture) : IDi
         int fromRegMgrForGame = (int)GuestMemory.R32(buf);
 
         var regMgrSystem = new RegMgrSystem { Emu = emu };
-        Assert.Equal(0, Call(regMgrSystem, "sceRegMgrGetKeyInt", category, name, new Ptr<int>(buf)));
-        int fromRegMgrKey = (int)GuestMemory.R32(buf);
+        Assert.Equal(0, Call(regMgrSystem, "sceRegMgrUtilityGetInt", LanguageKey, new Ptr<int>(buf)));
+        int fromRegMgrForSdk = (int)GuestMemory.R32(buf);
+
+        return (fromAppUtil, fromRegMgrForGame, fromRegMgrForSdk, AppUtil.ProcessSystemParamInt(1, emu));
+    }
+
+    /// <summary>The language through SceRegMgr (by category and name), one key and as a key list: the calls' results and
+    /// what they read.</summary>
+    private (int KeyResult, int Key, int KeysResult, int Keys) ReadLanguageByName(Emulator emu)
+    {
+        uint buf = fixture.Memory.Alloc(0x40, "syslang-name");
+        uint category = fixture.Memory.Alloc(0x20, "syslang-category");
+        uint name = fixture.Memory.Alloc(0x20, "syslang-key");
+        GuestMemory.WriteCString(category, "/CONFIG/SYSTEM");
+        GuestMemory.WriteCString(name, "language");
+
+        var regMgrSystem = new RegMgrSystem { Emu = emu };
+        GuestMemory.W32(buf, 0xFFFFFFFF);
+        int keyResult = Call(regMgrSystem, "sceRegMgrGetKeyInt", category, name, new Ptr<int>(buf));
+        int fromKey = (int)GuestMemory.R32(buf);
 
         // SceRegMgrKeysInfo { 0x10, name, u16 type, u16 size, value } read in one call
         GuestMemory.W32(buf + 0, 0x10);
         GuestMemory.W32(buf + 4, name);
         GuestMemory.W32(buf + 8, 0);
         GuestMemory.W32(buf + 12, 0xFFFFFFFF);
-        Assert.Equal(0, Call(regMgrSystem, "sceRegMgrGetKeys", category, buf, 1));
-        int fromRegMgrKeys = (int)GuestMemory.R32(buf + 12);
-
-        return (fromAppUtil, fromRegMgrForGame, fromRegMgrKey, fromRegMgrKeys, AppUtil.ProcessSystemParamInt(1, emu));
+        int keysResult = Call(regMgrSystem, "sceRegMgrGetKeys", category, buf, 1);
+        return (keyResult, fromKey, keysResult, (int)GuestMemory.R32(buf + 12));
     }
 
     [Fact]
     public void AGameWithItsOwnSystemLanguageReadsItEverywhere()
     {
         Emulator game = Process(Japanese);
-        Assert.Equal((Japanese, Japanese, Japanese, Japanese, Japanese), ReadLanguage(game));
+        Assert.Equal((Japanese, Japanese, Japanese, Japanese), ReadLanguage(game));
+        Assert.Equal((NotSystemProgram, -1, NotSystemProgram, -1), ReadLanguageByName(game));
         // only the language changes: the other system parameters still come from the system registry
         Assert.Equal(0, AppUtil.ProcessSystemParamInt(2, game));
         uint buf = fixture.Memory.Alloc(0x10, "syslang-button");
@@ -106,15 +125,24 @@ public sealed class PerGameSystemLanguageTests(GuestMemoryFixture fixture) : IDi
     [Fact]
     public void WithoutTheOptionTheGameReadsTheSystemLanguage()
     {
-        Assert.Equal((BrazilianPortuguese, BrazilianPortuguese, BrazilianPortuguese, BrazilianPortuguese, BrazilianPortuguese),
+        Assert.Equal((BrazilianPortuguese, BrazilianPortuguese, BrazilianPortuguese, BrazilianPortuguese),
             ReadLanguage(Process(null)));
     }
 
     [Fact]
     public void TheSystemSoftwareKeepsTheSystemLanguage()
     {
-        Assert.Equal((BrazilianPortuguese, BrazilianPortuguese, BrazilianPortuguese, BrazilianPortuguese, BrazilianPortuguese),
+        Assert.Equal((BrazilianPortuguese, BrazilianPortuguese, BrazilianPortuguese, BrazilianPortuguese),
             ReadLanguage(Process(Japanese, systemSoftware: true)));
+        Assert.Equal((0, BrazilianPortuguese, 0, BrazilianPortuguese), ReadLanguageByName(Process(Japanese, systemSoftware: true)));
+    }
+
+    [Fact]
+    public void HomebrewOfTheSystemClassReadsItsLanguageByNameToo()
+    {
+        Emulator homebrew = Process(Japanese, homebrew: true);
+        Assert.Equal((Japanese, Japanese, Japanese, Japanese), ReadLanguage(homebrew));
+        Assert.Equal((0, Japanese, 0, Japanese), ReadLanguageByName(homebrew));
     }
 
     [Theory]

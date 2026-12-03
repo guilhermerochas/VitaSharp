@@ -6,10 +6,6 @@ public sealed partial class RegMgrSystem
     /// header is stamped with the same number), for a file system without the template.</summary>
     internal const int Fw374RegistryVersion = 0x00357004;
 
-    /// <summary>The syscall's answer to a caller that is not a system program (SceRegistryMgr checks
-    /// ksceSblACMgrIsSystemProgram first).</summary>
-    const int ErrNotSystemProgram = unchecked((int)0x80010058);
-
     /// <summary>
     /// sceRegMgrGetRegVersion(void): the registry's version, returned directly. SceRegistryMgr (FW 3.74) answers only
     /// system programs (others: 0x80010058) and returns the value of the registry's first key, /REGISTRY/category_version
@@ -18,7 +14,7 @@ public sealed partial class RegMgrSystem
     [Hle(ReturnsValue = true)]
     int sceRegMgrGetRegVersion()
     {
-        if (!Emu.Access.IsSystemProgram)
+        if (RefusesCaller(nameof(sceRegMgrGetRegVersion)))
         {
             return ErrNotSystemProgram;
         }

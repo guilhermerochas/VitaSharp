@@ -283,6 +283,11 @@ public sealed partial class SystemServicesVsh
     [Hle]
     int sceRegMgrSrvCnvRegionStr(int index, uint buf, int size)
     {
+        if (Emu.Hle.Modules.OfType<RegMgrSystem>().First().RefusesCaller(nameof(sceRegMgrSrvCnvRegionStr)))
+        {
+            return RegMgrSystem.ErrNotSystemProgram;
+        }
+
         if (buf == 0 || size <= 3)
         {
             return REGMGR_ERR_INVALID;

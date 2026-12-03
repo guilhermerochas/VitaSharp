@@ -191,6 +191,11 @@ public sealed partial class SystemServicesVsh : HleModule
     [Hle]
     int sceRegMgrSrvGetRegionStr(uint buf, int size)
     {
+        if (Emu.Hle.Modules.OfType<RegMgrSystem>().First().RefusesCaller(nameof(sceRegMgrSrvGetRegionStr)))
+        {
+            return RegMgrSystem.ErrNotSystemProgram;
+        }
+
         if (buf == 0 || size <= 3) return unchecked((int)0x800D0004);
         GuestMemory.WriteCString(buf, "UC2", size);
         return 2;

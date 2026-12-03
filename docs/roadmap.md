@@ -3632,6 +3632,22 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (03/12/2026, falta testar) [P2][P] **Registro do sistema: quem pode chamar, fuso gravado errado e chaves do MTP**
+  (fix/regaccess).
+  - `SceRegMgr` e `SceRegMgrService` recusam com 0x80010058 quem não é programa do sistema, antes de olhar os
+    argumentos e sem nenhuma chave liberada, como o SceRegistryMgr 3.74; antes só as de callback, versão, reset e
+    backup recusavam. Continuam atendidos: o shell, os apps do sistema, o homebrew com autoridade de sistema e os
+    módulos do kernel. Jogos leem o idioma e o resto por `sceAppUtilSystemParamGetInt` e pelas chamadas por id, que não
+    têm essa conferência. Cada recusa aparece uma vez por chave no log e no F8, com o código e quem chamou
+    (`RegMgrAccessTests`, `PerGameSystemLanguageTests`).
+  - `/CONFIG/DATE/time_zone = 0` (Samoa Americana) gravado pela configuração inicial antes de 06/11: sem migração. O
+    registro guarda só o valor, então o 0 errado é igual ao de quem escolheu esse fuso. Corrigir em Configurações >
+    Data e hora > Fuso horário.
+  - `/CONFIG/MTP/NET*/`: o libmtp regrava essas chaves ao conectar um computador. O log mostra só o nome da chave, e
+    o registro não entra no F8 (`RegMgrAccessTests`).
+  O que testar: (1) Sistema do Vita > Configurações > Data e hora > Fuso horário: se estiver em Samoa Americana
+  (UTC-11), escolher o seu, e a hora da tela de bloqueio fica certa; (2) Configurações abre e muda o idioma e o botão
+  de confirmar como antes; (3) um jogo com "Idioma do sistema" próprio continua nesse idioma.
 - (03/12/2026, falta testar) [P3][G] **Temas do Vita por link, no PC, e tema oficial como no firmware** (feat/themes4;
   parte (4) do item "Temas do Vita"). O botão "Tema por link" baixa e instala um tema oficial (`.pkg`, com a licença da
   conta do usuário) ou personalizado (`.zip` com `theme.xml`). Só http/https, até 256 MB; recusa arquivo fora da pasta,
@@ -5258,13 +5274,6 @@ adiante.
   O que testar: Configurações > Modo avião (marcar e desmarcar: some o "Aguarde..." em 1-2 s, sem erro); a bolha e
   a LiveArea de um jogo instalado continuam aparecendo depois de instalar/atualizar; no celular, a hora da tela de
   bloqueio igual à do Android (se ainda estiver 1 h adiantada, desmarcar o horário de verão em Data e hora).
-- [ ] [P2][P] Achados da mesma revisão, a decidir: (1) o registro do usuário tem `/CONFIG/DATE/time_zone = 0`
-  (Samoa Americana, UTC-11: a tela de bloqueio mostra 17:02 do dia anterior quando são 01:02 em Brasília), gravado
-  pela configuração inicial antes da correção de 06/11 (9c960e73); um sistema novo já nasce com o fuso do host. O
-  usuário corrige em Configurações > Data e hora > Fuso horário; decidir se vale uma migração. (2) As chaves
-  /CONFIG/MTP/NET*/ do registro do usuário guardam endereços (bug do item acima); o libmtp as regrava sozinho ao
-  conectar um host. (3) As chamadas SceRegMgr (sceRegMgrGetKeyInt...) não recusam um jogo (o 3.74 devolve
-  0x80010058 fora de programas do sistema); `PerGameSystemLanguageTests` lê o idioma por elas num processo de jogo.
 
 - [ ] (25/11/2026, falta testar) [P2][G] SceUlobjMgrForDriver lê os objetos da libult na memória do processo como o
   SceUlobjMgr 3.74 (feat/kernO, trazido em fix/recover1). Duas implementações da mesma biblioteca existiam
