@@ -258,7 +258,7 @@ parte faz): [guia do usuário](docs/user-guide.pt-BR.md#firmware).
    | VPK ou zip | o arquivo |
    | PKG | o `.pkg` e a licença: um arquivo `work.bin` / `.rif` ou o texto zRIF colado |
    | Pasta descriptografada | a pasta do jogo |
-   | Tema personalizado (uma pasta com `theme.xml`) | a pasta do tema, ou o link do `.zip` dele em **Tema por link**; depois aplique no Sistema do Vita: **Configurações > Tema e fundo > Tema** |
+   | Tema personalizado (uma pasta com `theme.xml`) | a pasta do tema, ou o link do `.zip` dele em **Tema por link**; depois aplique no Sistema do Vita: **Configurações > Tema e fundo > Tema** (os fundos têm de ser PNG de 256 cores) |
    | Tema oficial (`.pkg`) | o `.pkg` ou o link dele em **Tema por link**, e a licença da sua conta; depois aplique do mesmo jeito |
 
 4. Selecione o jogo e aperte **Jogar**. A primeira abertura de um jogo é mais lenta: os shaders e o código dele são

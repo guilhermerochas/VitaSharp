@@ -54,6 +54,16 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
         return (new AppMgr { Emu = emu }, emu);
     }
 
+    /// <summary>The programs SceAppMgr 3.74 lets mount a theme: shell.self and the Settings (NPXS10015).</summary>
+    private const ulong ShellAuthorityId = 0x2800000000000001UL, SettingsAuthorityId = 0x2800000000000010UL;
+
+    private (AppMgr mgr, Emulator emu) MakeAs(ulong authorityId)
+    {
+        (AppMgr mgr, Emulator emu) = Make();
+        emu.Access = new ProgramAccess(authorityId, null, true);
+        return (mgr, emu);
+    }
+
     private const int ERR_PARAM = unchecked((int)0x80802002), ERR_NOT_FOUND = unchecked((int)0x80802012),
         ERR_NULL_POINTER = unchecked((int)0x80802016), ERR_NULL = unchecked((int)0x80800001);
 
@@ -158,7 +168,7 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(s_themeXml, File.ReadAllBytes(Path.Combine(installed, "theme.xml")));
         Assert.True(File.Exists(Path.Combine(_root, "ux0", "license", "theme", ThemeId, Core.Package.PkgInstaller.AccountRifName)));
 
-        (AppMgr mgr, Emulator emu) = Make();
+        (AppMgr mgr, Emulator emu) = MakeAs(ShellAuthorityId);
         uint mp = Alloc(16), id = Str(ThemeId);
         Assert.Equal(0, Call<int>(mgr, "sceAppMgrThemeDataMount", id, 0u, 0u, mp));
         string dev = GuestMemory.ReadCString(mp, 16);
@@ -181,16 +191,16 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(0, Call<int>(mgr, "sceAppMgrUmount", preview));
     }
 
-    /// <summary>The errors of sceAppMgrThemeDataMount: no content ID or no mount point 0x80802016, a theme that is not
+    /// <summary>The errors of sceAppMgrThemeDataMount: no content ID or no mount point 0x80800001, a theme that is not
     /// installed 0x80010002 (its param.sfo's), an id of another form or a path without a licence 0x80800001, and nothing is
     /// mounted for them.</summary>
     [Fact]
     public void ThemeDataMountRejectsMissingThemesAndPointers()
     {
-        (AppMgr mgr, Emulator emu) = Make();
+        (AppMgr mgr, Emulator emu) = MakeAs(ShellAuthorityId);
         uint mp = Alloc(16), id = Str(ThemeId), rif = Str("ux0:license/theme/NOPE.rif");
-        Assert.Equal(ERR_NULL_POINTER, Call<int>(mgr, "sceAppMgrThemeDataMount", 0u, 0u, 0u, mp));
-        Assert.Equal(ERR_NULL_POINTER, Call<int>(mgr, "sceAppMgrThemeDataMount", id, 0u, 0u, 0u));
+        Assert.Equal(unchecked((int)0x80800001), Call<int>(mgr, "sceAppMgrThemeDataMount", 0u, 0u, 0u, mp));
+        Assert.Equal(unchecked((int)0x80800001), Call<int>(mgr, "sceAppMgrThemeDataMount", id, 0u, 0u, 0u));
         Assert.Equal(unchecked((int)0x80010002), Call<int>(mgr, "sceAppMgrThemeDataMount", id, 0u, 0u, mp));
         Assert.Equal(unchecked((int)0x80010002), Call<int>(mgr, "sceAppMgrThemeDataMount", id, Str("ux0:theme/NOPE"), rif, mp));
         Assert.Equal(unchecked((int)0x80800001), Call<int>(mgr, "sceAppMgrThemeDataMount", id, Str("ux0:theme/NOPE"), 0u, mp));
@@ -205,7 +215,7 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
     public void ThemeDataMountWantsTheParamSfoAndTheLicence()
     {
         string installed = InstallTheme();
-        (AppMgr mgr, Emulator emu) = Make();
+        (AppMgr mgr, Emulator emu) = MakeAs(ShellAuthorityId);
         uint mp = Alloc(16), id = Str(ThemeId);
         int Mount() => Call<int>(mgr, "sceAppMgrThemeDataMount", id, 0u, 0u, mp);
 
@@ -227,6 +237,30 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(0, Mount());
     }
 
+    /// <summary>SceAppMgr 3.74 mounts a theme only for the shell and the Settings; any other program, the system's own
+    /// included, gets 0x80800009 and no mount, whatever its arguments are.</summary>
+    [Theory]
+    [InlineData(ShellAuthorityId, 0)]
+    [InlineData(SettingsAuthorityId, 0)]
+    [InlineData(0x2800000000000025UL, unchecked((int)0x80800009))]
+    [InlineData(0x2800000000000013UL, unchecked((int)0x80800009))]
+    [InlineData(0x210000101CC404D8UL, unchecked((int)0x80800009))]
+    [InlineData(0x2F00000000000001UL, unchecked((int)0x80800009))]
+    [InlineData(0UL, unchecked((int)0x80800009))]
+    public void OnlyTheShellAndTheSettingsMountAnInstalledTheme(ulong authorityId, int expected)
+    {
+        InstallTheme();
+        (AppMgr mgr, Emulator emu) = MakeAs(authorityId);
+        uint mp = Alloc(16);
+        Assert.Equal(expected, Call<int>(mgr, "sceAppMgrThemeDataMount", Str(ThemeId), 0u, 0u, mp));
+        Assert.Equal(expected == 0, emu.Vfs.IsMounted("theme0"));
+        Assert.Equal(expected == 0 ? 0 : expected, Call<int>(mgr, "_sceAppMgrThemeDataMount", Str(ThemeId), 0u, 0u, Alloc(16)));
+        if (expected != 0)
+        {
+            Assert.Equal(expected, Call<int>(mgr, "sceAppMgrThemeDataMount", 0u, 0u, 0u, 0u));
+        }
+    }
+
     /// <summary>A theme an earlier version installed under its whole content ID moves to the firmware's names and mounts.</summary>
     [Fact]
     public void AThemeInstalledUnderItsContentIdMovesToTheFirmwaresNames()
@@ -239,7 +273,7 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
 
         Assert.Equal(1, Core.Package.OfficialThemeMigration.Run(_root));
         Assert.Equal(0, Core.Package.OfficialThemeMigration.Run(_root));
-        (AppMgr mgr, Emulator _) = Make();
+        (AppMgr mgr, Emulator _) = MakeAs(ShellAuthorityId);
         Assert.Equal(0, Call<int>(mgr, "sceAppMgrThemeDataMount", Str(ThemeId), 0u, 0u, Alloc(16)));
     }
 

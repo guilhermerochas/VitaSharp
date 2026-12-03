@@ -22,9 +22,11 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
     /// <summary>The type the firmware's livespace_db gives every row of tbl_theme.</summary>
     private const int DatabaseType = 100;
 
-    /// <summary>How the name of every element that holds a file ends (m_imageFilePath, m_bgmFilePath...): fixed by the
-    /// firmware's theme format.</summary>
+    /// <summary>How the name of every element that holds a file ends, in any case (m_imageFilePath, m_bgmFilePath, the start
+    /// screen's m_filePath...): fixed by the firmware's theme format.</summary>
     private const string FileElementSuffix = "FilePath";
+
+    internal static bool NamesAFile(XElement element) => element.Name.LocalName.EndsWith(FileElementSuffix, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The copy in progress, next to the installed themes; never listed.</summary>
     private const string Staging = ".installing";
@@ -75,7 +77,7 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
 
         foreach (XElement element in root.Descendants())
         {
-            if (element.Name.LocalName.EndsWith(FileElementSuffix, StringComparison.Ordinal) && !StaysInside(element.Value.Trim()))
+            if (NamesAFile(element) && !StaysInside(element.Value.Trim()))
             {
                 throw new InvalidDataException(Loc.Format("ThemePathOutside", element.Value.Trim()));
             }
@@ -325,7 +327,7 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
     }
 
     /// <summary>A path of theme.xml stays in the theme's folder: relative, no device, no "..".</summary>
-    private static bool StaysInside(string path) =>
+    internal static bool StaysInside(string path) =>
         !path.StartsWith('/') && !path.StartsWith('\\') && !path.Contains(':') && !path.Split('/', '\\').Contains("..");
 
     private static string? Text(XElement? element) => element?.Value.Trim() is { Length: > 0 } text ? text : null;

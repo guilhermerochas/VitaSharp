@@ -2422,12 +2422,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   montagem no AppMgr, então um sceAppMgrUmount dele falha: conferir no appmgr 3.74 o que é montado (o SAVEDATA do
   emulador de PSP) e o ponto devolvido; o par do apputil.suprx NID_C3CB128B/NID_C0418B1C (montagem
   da raiz de saves do PSP com contagem de uso, dono 0xCA) já está feito (9c263ffe).
-- [ ] [P3][M] Temas do Vita no PC. A instalação (pasta, `.pkg` e link) e o uso pelo shell real estão em "Corrigido, falta o
-  usuário testar". Falta: (a) as imagens do tema em PNG RGB não aparecem no shell e as de 256 cores sim. Ainda não se
-  sabe se o Vita recusa RGB (então avisar na instalação) ou se é defeito nosso: um guia da comunidade pede 256 cores em todas
-  as imagens, mas o leitor de PNG da libpaf 3.74 (`FUN_8103ae46`) aceita RGB e nenhuma recusa foi achada no caminho do fundo do
-  tema; falta seguir a carga do fundo (`DataCacheManager`) no shell real com um PNG RGB; (b) `sceAppMgrThemeDataMount` só
-  aceita no firmware os programas 0x2800000000000001 e 0x2800000000000010, e o HLE não confere quem chama.
 - [ ] [P3][M] Temas do Vita no Android: baixar por link. No PC está pronto (em "Corrigido, falta o usuário testar"); o
   código é do Core (`ThemeLink`) e falta a tela do app que pede o link, a licença do tema oficial e a confirmação.
 - [ ] [P3][G] Jogos de PSP pelo emulador de PSP do próprio Vita (pedido do usuário, 10/11/2026: "eu quero que ele emule tudo o
@@ -3656,6 +3650,16 @@ adiante.
   O que testar: (1) Sistema do Vita > Configurações > Data e hora > Fuso horário: se estiver em Samoa Americana
   (UTC-11), escolher o seu, e a hora da tela de bloqueio fica certa; (2) Configurações abre e muda o idioma e o botão
   de confirmar como antes; (3) um jogo com "Idioma do sistema" próprio continua nesse idioma.
+- (03/12/2026, falta testar) [P3][M] **Temas do Vita no PC: imagens fora de 256 cores e quem pode montar um tema** (fix/themes5;
+  fecha o item "Temas do Vita no PC").
+  (a) O fundo em PNG RGB não aparece porque o próprio firmware recusa: o shell carrega os fundos das páginas e da tela de início
+  na memória de superfícies do `applauncher_plugin`, de 768 KB (0xC0000). Um fundo de 960x512 em 256 cores cabe; em RGB pede 1,9 MB, e a
+  carga termina com 0x80AF2200 (o fundo padrão fica). As prévias da lista, em RGB, aparecem. A instalação do launcher (pasta e
+  link) agora avisa quais fundos não são de 256 cores, sem recusar o tema, e a linha do tema do F8 mostra o formato de cada imagem.
+  (b) `sceAppMgrThemeDataMount` só monta para o shell e as Configurações; qualquer outro programa recebe 0x80800009.
+  O que testar: Instalar a pasta de um tema com fundos em RGB (o aviso aparece e o tema é instalado) e de um com 256 cores (sem
+  aviso, os fundos aparecem). Com um tema oficial e a licença dele, Configurações > Tema e fundo > Tema > o tema > Selecionar: a montagem
+  do tema pelo shell real não foi exercitada aqui (falta um tema oficial).
 - (03/12/2026, falta testar) [P3][G] **Temas do Vita por link, no PC, e tema oficial como no firmware** (feat/themes4;
   parte (4) do item "Temas do Vita"). O botão "Tema por link" baixa e instala um tema oficial (`.pkg`, com a licença da
   conta do usuário) ou personalizado (`.zip` com `theme.xml`). Só http/https, até 256 MB; recusa arquivo fora da pasta,
@@ -3673,7 +3677,7 @@ adiante.
   `sceAppMgrGetProcessIdByAppIdForShell` não respondia aos pseudo-ids -2 (quem chama) e -4 (o aplicativo em frente).
   F8: `installed theme:`, `theme:` e `system error C2-... = 0x...` (o erro por trás do código mostrado na tela).
   Aplicado no FW 3.74 com um tema sintético: tela de início e 1ª página com as imagens do tema. Imagens em PNG de 256 cores;
-  com PNG RGB o tema fica selecionado, mas os fundos não aparecem (não conferido se o Vita faz o mesmo).
+  com PNG RGB o tema fica selecionado, mas os fundos não aparecem (o Vita também recusa; ver a entrada de fix/themes5).
   O que testar: Instalar a pasta de um tema, abrir o Sistema do Vita, Configurações > Tema e fundo > Tema > o tema > Selecionar.
 - (03/12/2026, falta testar) [P3][G] **Contratos do escalonador e do ritmo da CPU** (item inteiro; as partes de ordem,
   preempção, afinidade e fila estão nas entradas de 01/12/2026 abaixo). Últimas duas:

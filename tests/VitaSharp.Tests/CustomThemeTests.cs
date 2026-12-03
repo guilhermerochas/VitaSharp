@@ -102,6 +102,16 @@ public sealed class CustomThemeTests : IDisposable
     [InlineData("ux0:data/secret.png")]
     public void PathsOutsideTheThemeAreRefused(string image) => Assert.Contains(image, Refusal(MakeTheme(image)));
 
+    /// <summary>The start screen's element is m_filePath, not ...FilePath: it is checked too.</summary>
+    [Fact]
+    public void AStartScreenOutsideTheThemeIsRefused()
+    {
+        string theme = MakeTheme();
+        string xml = Path.Combine(theme, "theme.xml");
+        File.WriteAllText(xml, File.ReadAllText(xml).Replace("</theme>", "<StartScreenProperty><m_filePath>../secret.png</m_filePath></StartScreenProperty></theme>", StringComparison.Ordinal));
+        Assert.Contains("../secret.png", Refusal(theme));
+    }
+
     [Theory]
     [InlineData("sce_pfs")]
     [InlineData("sce_sys/package")]
@@ -150,7 +160,55 @@ public sealed class CustomThemeTests : IDisposable
         var registry = Registry.Open(FsRoot);
         registry.Define(SystemTheme.CurrentThemeKey, Registry.KeyType.Str, 0x100);
         Assert.True(registry.Set("/CONFIG/THEME/", "current_theme", "ux0:customtheme/My_Theme\0"u8));
-        Assert.Equal("theme: custom My_Theme, folder ux0:customtheme/My_Theme, theme.xml present, from folder", SystemTheme.CaptureLine(registry, FsRoot));
+        Assert.Equal("theme: custom My_Theme, folder ux0:customtheme/My_Theme, theme.xml present, from folder, images home/page1.png 16x8 RGBA", SystemTheme.CaptureLine(registry, FsRoot));
+    }
+
+    /// <summary>The F8 capture says how each image of the applied theme is stored: what tells a 256-colour image from an RGB one.</summary>
+    [Theory]
+    [InlineData(8, 2, "RGB", false)]
+    [InlineData(8, 3, "256 colours", true)]
+    [InlineData(4, 3, "16 colours", true)]
+    [InlineData(8, 6, "RGBA", false)]
+    public void TheCaptureSaysHowTheImagesOfAThemeAreStored(byte depth, byte colorType, string kind, bool indexed)
+    {
+        string folder = MakeTheme(name: "Kinds");
+        byte[] header = [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R',
+            0, 0, 3, 0xC0, 0, 0, 2, 0, depth, colorType];
+        File.WriteAllBytes(Path.Combine(folder, "home", "page1.png"), header);
+        ThemeImage image = Assert.Single(ThemeImage.Read(folder));
+        Assert.Equal("home/page1.png 960x512 " + kind, image.ToString());
+        Assert.Equal(indexed, image.IsIndexed);
+        Assert.Equal(", images home/page1.png 960x512 " + kind, ThemeImage.Describe(folder));
+
+        File.WriteAllBytes(Path.Combine(folder, "home", "page1.png"), header[..20]);
+        Assert.Equal("", ThemeImage.Describe(folder));
+    }
+
+    /// <summary>FW 3.74's shell shows a background of 256 colours and refuses the same one in RGB (0x80AF2200): installing warns,
+    /// and installs. The previews are shown in any format, so they are not in the warning.</summary>
+    [Theory]
+    [InlineData(2, "back.png, start.png")]
+    [InlineData(6, "back.png, start.png")]
+    [InlineData(3, null)]
+    public void InstallingWarnsAboutBackgroundsThatAreNotIn256Colors(byte colorType, string? named)
+    {
+        string folder = MakeTheme(name: "Backgrounds");
+        File.WriteAllText(Path.Combine(folder, "theme.xml"), """
+            <theme format-ver="01.00" package="0">
+              <HomeProperty><m_bgParam><BackgroundParam><m_imageFilePath>back.png</m_imageFilePath><m_thumbnailFilePath>small.png</m_thumbnailFilePath></BackgroundParam></m_bgParam></HomeProperty>
+              <StartScreenProperty><m_filePath>start.png</m_filePath></StartScreenProperty>
+              <InfomationProperty><m_homePreviewFilePath>preview.png</m_homePreviewFilePath></InfomationProperty>
+            </theme>
+            """);
+        foreach ((string file, byte type) in new[] { ("back.png", colorType), ("start.png", colorType), ("small.png", (byte)2), ("preview.png", (byte)2) })
+        {
+            File.WriteAllBytes(Path.Combine(folder, file), [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13,
+                (byte)'I', (byte)'H', (byte)'D', (byte)'R', 0, 0, 3, 0xC0, 0, 0, 2, 0, 8, type]);
+        }
+
+        CustomTheme.Install(folder, FsRoot);
+        string? warning = ThemeImage.InstallWarning(CustomTheme.Destination(folder, FsRoot));
+        Assert.Equal(named == null ? null : Loc.Format("ThemeImagesNeed256Colors", named), warning);
     }
 
     [Theory]

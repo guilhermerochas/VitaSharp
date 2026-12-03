@@ -43,7 +43,8 @@ public static class SystemTheme
             string name = current[(Io.FirmwareLayout.CustomThemes.Guest().Length + 1)..].TrimEnd('/');
             bool hasXml = File.Exists(Io.FirmwareLayout.CustomThemes.Host(fsRoot, name, "theme.xml"));
             return $"theme: custom {name}, folder {current}, theme.xml {(hasXml ? "present" : "MISSING")}"
-                + Package.ThemeOrigin.Describe(Io.FirmwareLayout.CustomThemes.Host(fsRoot, name));
+                + Package.ThemeOrigin.Describe(Io.FirmwareLayout.CustomThemes.Host(fsRoot, name))
+                + Package.ThemeImage.Describe(Io.FirmwareLayout.CustomThemes.Host(fsRoot, name));
         }
 
         string installedPrefix = Io.FirmwareLayout.Themes.Guest() + "/";
@@ -57,7 +58,8 @@ public static class SystemTheme
         bool licence = Io.FirmwareLayout.ThemeLicenseFiles(fsRoot, contentId).Any();
         return $"theme: installed {contentId}, folder {current}, theme.xml {(xml ? "present" : "MISSING")}, "
             + $"licence {Io.FirmwareLayout.ThemeLicenses.Guest(contentId)} {(licence ? "present" : "MISSING")}"
-            + Package.ThemeOrigin.Describe(Io.FirmwareLayout.Themes.Host(fsRoot, contentId));
+            + Package.ThemeOrigin.Describe(Io.FirmwareLayout.Themes.Host(fsRoot, contentId))
+            + Package.ThemeImage.Describe(Io.FirmwareLayout.Themes.Host(fsRoot, contentId));
     }
 
     /// <summary>The F8 capture's list of the installed themes: id, official or custom, folder (a guest path), whether

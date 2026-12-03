@@ -147,6 +147,9 @@
   <data name="ThemeHasLink" xml:space="preserve">
     <value>O tema foi recusado: {0} é um atalho para outro lugar.</value>
   </data>
+  <data name="ThemeImagesNeed256Colors" xml:space="preserve">
+    <value>O tema foi instalado, mas o Sistema do Vita não vai mostrar estas imagens: {0}. Os fundos da tela principal e da tela inicial têm de ser PNG de 256 cores.</value>
+  </data>
   <data name="ThemeIsOfficial" xml:space="preserve">
     <value>Este é um tema oficial: instale o .pkg dele com a licença.</value>
   </data>
