@@ -194,7 +194,7 @@ public static class BootPhases
     {
         try
         {
-            using Process self = Process.GetCurrentProcess();
+            using var self = Process.GetCurrentProcess();
             return self.TotalProcessorTime;
         }
         catch (PlatformNotSupportedException)

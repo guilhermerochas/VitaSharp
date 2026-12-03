@@ -624,9 +624,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Desempenho (PC)
 
-- [ ] [P3][M] PSM: custo das chamadas VFP F64 do Mono no boot (o que sobrou do boot lento, em "Corrigido, falta o usuário
-  testar"): o FPSCR IEEE do Mono manda as operações VFP ao interpretador (~130 M callouts no `ScePsmMain`, contagem de
-  uma execução anterior). Com o modelo novo, o boot do NPNA99997 tem 3,6 s de código do guest e 4,1 s cobrados por HLE.
 - [x] [P3] try/catch/finally fora do Core e do Renderer (Desktop, Mobile.Core; censo do Android no handoff do
   Android). Feito (perf/trycatch-ui): censo dos 196 sites com o motivo de cada um, nenhum em caminho por quadro e
   nenhuma exceção como fluxo normal; catch que engolia erro sem log corrigido em `ScriptedPad` (arquivo vivo recusado
@@ -2326,6 +2323,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `DisplayCtrlTouchTests.APeekAtATimeSeesDownHoldUpAndTheLogKeepsTheSequence` (falha sem a linha).
   (A asserção `generic_info` foi resolvida em fix/psmmono; o GravityNinja entra na fase, ver "Corrigido".)
   Falta: o usuário tocar num mundo e jogar o GravityNinja.
+  Pendência (boot lento, vinda do item P3 que a perf/psmboot abriu): PSM: custo das chamadas VFP F64 do Mono no boot (o que sobrou do boot lento, em "Corrigido, falta o usuário testar"): o FPSCR IEEE do Mono manda as operações VFP ao interpretador (~130 M callouts no `ScePsmMain`, contagem de uma execução anterior). Com o modelo novo, o boot do NPNA99997 tem 3,6 s de código do guest e 4,1 s cobrados por HLE.
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e
