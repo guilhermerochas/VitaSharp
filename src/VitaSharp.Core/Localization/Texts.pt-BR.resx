@@ -3883,6 +3883,12 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="MusicLibraryRebuild" xml:space="preserve">
     <value>Recriar lista</value>
   </data>
+  <data name="MusicLibraryAdd" xml:space="preserve">
+    <value>Incluir no app Música</value>
+  </data>
+  <data name="MusicLibraryBroken" xml:space="preserve">
+    <value>Não foi possível ler a lista do app Música.</value>
+  </data>
   <data name="MusicLibraryConfirm" xml:space="preserve">
     <value>O sistema do Vita vai recriar a lista do app Música a partir dos arquivos. Favoritas, contagens de reprodução e listas do app Música serão perdidas. A tela inicial e os arquivos de música não mudam. O Vita vai avisar que o banco de dados está corrompido: é o aviso normal dele para isso.</value>
   </data>

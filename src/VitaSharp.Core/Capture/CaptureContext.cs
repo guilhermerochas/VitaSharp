@@ -198,6 +198,11 @@ public static class CaptureContext
         }
         sb.AppendLine(vitaSystem.Power.CaptureLine()); // a black picture with the programs running: the display is off
         sb.AppendLine(Package.MusicLibrary.Describe(emu.Options.FsRoot));
+        foreach (string line in Package.MusicImport.Report())
+        {
+            sb.AppendLine(line);
+        }
+
         foreach (string l in AudioLines(emu))
         {
             sb.AppendLine(l);

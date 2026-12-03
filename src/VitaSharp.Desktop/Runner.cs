@@ -934,6 +934,7 @@ public static class Runner
             window.ShowWhenReady();
             VitaSharp.Core.Boot.BootProgress.Report(VitaSharp.Core.Boot.BootStep.Ready);
             StartShellLaunch(emu, options);
+            StartMusicImport(emu, options);
             // --start-paused: the threads stop right after the start (debugging: attach, set up captures, then P)
             if (options.Contains("--start-paused"))
             {
@@ -1296,18 +1297,8 @@ public static class Runner
         int repeat = string.IsNullOrEmpty(app) || !int.TryParse(Opt(options, "--launch-repeat"), out int lr) || lr < 0 ? 0 : lr;
         var t = new Thread(() =>
         {
-            // the shell handles requests once its home screen is built (VitaSystem.ShellUp), a moment after that
             static long Frames() => VitaSharp.Core.Hle.Modules.Display.FramesPresented;
-            while (emu.Running && !emu.Vita.WaitShellUp(50) && Frames() < ShellUpFallbackFrames)
-            {
-            }
-            long ready = Frames() + ShellLaunchDelayFrames;
-            while (emu.Running && Frames() < Math.Max(ready, after))
-            {
-                Thread.Sleep(50);
-            }
-
-            if (!emu.Running || emu.Vita.Shell is not { } shell)
+            if (WaitShellReady(emu, after) is not { } shell)
             {
                 return;
             }
@@ -1350,6 +1341,48 @@ public static class Runner
             Name = "shell launch"
         };
         t.Start();
+    }
+
+    /// <summary>--import-music (with boot-shell; the launcher's "Add to the Music app"): once the shell is up, the songs of
+    /// ux0:music the Music app does not list are added by the firmware (<see cref="VitaSharp.Core.Package.MusicImport"/>).</summary>
+    static void StartMusicImport(Emulator emu, string[] options)
+    {
+        if (!options.Contains(VitaSharp.Core.Package.MusicImport.Option))
+        {
+            return;
+        }
+
+        var thread = new Thread(() =>
+        {
+            if (WaitShellReady(emu, 0) is { } shell && VitaSharp.Core.Package.MusicImport.WaitBootServices(() => emu.Running,
+                    () => emu.Vita.Processes.Any(p => !p.IsShell && !p.IsKernelProcess), Thread.Sleep))
+            {
+                VitaSharp.Core.Package.MusicImport.Start(shell);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "music import"
+        };
+        thread.Start();
+    }
+
+    /// <summary>Waits until the shell takes requests (its home screen is built, and a moment more), at least
+    /// <paramref name="after"/> frames in; null when the emulator stops first.</summary>
+    static Emulator? WaitShellReady(Emulator emu, long after)
+    {
+        static long Frames() => VitaSharp.Core.Hle.Modules.Display.FramesPresented;
+        while (emu.Running && !emu.Vita.WaitShellUp(50) && Frames() < ShellUpFallbackFrames)
+        {
+        }
+
+        long ready = Frames() + ShellLaunchDelayFrames;
+        while (emu.Running && Frames() < Math.Max(ready, after))
+        {
+            Thread.Sleep(50);
+        }
+
+        return emu.Running ? emu.Vita.Shell : null;
     }
 
     /// <summary>Waits until a process of title <paramref name="titleId"/> (its application's or the title the kernel
@@ -1696,6 +1729,7 @@ public static class Runner
 
         VitaSharp.Core.Boot.BootProgress.Report(VitaSharp.Core.Boot.BootStep.Ready);
         StartShellLaunch(emu, options);
+        StartMusicImport(emu, options);
         if (options.Contains("--start-paused"))
         {
             EmulationPause.Pause("--start-paused");

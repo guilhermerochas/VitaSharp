@@ -2662,16 +2662,19 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   a listagem e a reprodução (imagem e som) de um MP4 H.264/AAC e de um com legenda. Por onde começar: copiar um
   MP4 de teste para `ux0:video`, indexar como o firmware faz (reconstrução do banco) e rodar o app no roteiro de
   navegação; o que falhar vira HLE genérico.
-- [ ] [P3][M] Música (NPXS10009; `docs/notes/hardware-coverage.md`, `docs/notes/system-apps.md`), o que falta:
-  incluir uma faixa sem refazer o banco. Feito: uma faixa MP3 ou M4A/AAC copiada para
-  `ux0:music` entra no app pelo launcher (Sistema do Vita > Música > "Recriar lista"), que deixa o pedido de recuperação
-  do próprio shell (`Package/MusicLibrary.cs`); ela é listada, toca, avança e continua na LiveArea com o app em segundo
-  plano (porta BGM medida: 440 Hz e depois 880 Hz). O pedido só sai com a confirmação do usuário: a recuperação refaz o
-  banco de música e perde favoritas, contagens de reprodução e listas (medido com um banco sintético antes e depois); o
-  `app.db` (ícones, páginas e pastas da tela inicial) ficou igual. Para testar: copie um MP3 para `fs/ux0/music`, clique
-  em "Recriar lista", abra o sistema do Vita, espere sumir o aviso de banco corrompido (texto do firmware) e abra
-  Música > Músicas. Falta a importação de uma faixa sem refazer o banco: o `SceMusicPromote` do NPXS10036 (Content
-  Manager e `libSceMusicExport`), ainda não estudado. Feito também: a tela apagada
+- [ ] [P3][M] Música (NPXS10009; `docs/notes/hardware-coverage.md`, `docs/notes/system-apps.md`), o que falta: apagar a
+  tela por inatividade (fim deste item) e a causa do NPXS10079 repetido (abaixo). Feito: incluir uma faixa sem refazer o
+  banco. O launcher (Sistema do Vita > Música > "Incluir no app Música") abre o sistema do Vita, e o serviço do próprio
+  firmware guarda uma cópia de cada faixa nova de `ux0:music` e a registra (`Package/MusicImport.cs`). Medido no 3.74 com
+  banco semeado: a faixa entra, aparece em Música > Músicas e toca; favoritas, contagens e lista ficam iguais. "Recriar
+  lista" só aparece quando o banco não pode ser lido. Para testar: copie um MP3 para `fs/ux0/music`, clique em "Incluir no
+  app Música", espere uns 10 s na tela inicial e abra Música > Músicas.
+  Falta: quando o shell pede o NPXS10079 (verificador diário) com o anterior ainda rodando, o substituído avisa o fim sem
+  nome e o shell o reabre, de novo e de novo (16 vezes numa execução); o `SceShellSvc` passa a recusar clientes e o app
+  Música fecha ao abrir. A importação agora espera esses serviços acabarem, o que evita o caso dela; a causa no emulador
+  segue aberta. Por onde começar: quem chama 0x81449B60 no shell depois do evento 4 e as sessões do libipmi de um cliente
+  destruído. Falta também o vídeo (`sceVideoExportFromFile`, com cópia, porque o firmware move o arquivo).
+  Feito também: a tela apagada
   com a música tocando. O shell escolhe o que o POWER faz (`vshPowerSetPowerSwMode(4)`, que o HLE ignorava); o kernel
   apaga a tela e avisa o shell, que responde com `sceAppMgrSetPowerSaveMode(1, 1)` (o app em primeiro plano suspende;
   volta quando o bloqueio da tela é desfeito). O próximo POWER ou PS só acende. Para testar: no sistema do Vita, toque

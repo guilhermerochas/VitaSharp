@@ -591,7 +591,7 @@ public sealed partial class MainWindow : Window
     /// <summary><paramref name="ask"/>: without the system fonts, the warning with "Install font package" and "Open
     /// anyway" comes first; the start-up launch (no dialog in front of the shell) says it in the status line instead.
     /// The shell boots either way unless the font package is chosen: the emulator blocks nothing.</summary>
-    async void LaunchSystem(bool ask)
+    async void LaunchSystem(bool ask, params string[] options)
     {
         if (!ShellInstalled)
         {
@@ -612,7 +612,7 @@ public sealed partial class MainWindow : Window
                 return;
             }
         }
-        StartEmulator(S.VitaSystem, "shell", ["boot-shell"], null);
+        StartEmulator(S.VitaSystem, "shell", ["boot-shell", .. options], null);
     }
 
     bool _stopAsked;
