@@ -6441,12 +6441,6 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
-- [ ] [P3][P] **`HleCallTrace` segura as threads da última gravação:** a lista estática `s_buffers` (um `ThreadBuffer` por
-  thread do guest que fez chamada HLE durante a gravação da captura) só é limpa no `Begin` da próxima; cada buffer
-  aponta para a `GuestThread` e com ela para o `Emulator` inteiro (gcroot no fim do shard 0/4, 02/12/2026:
-  `HandleTable -> List<HleCallTrace+ThreadBuffer> -> ThreadBuffer -> GuestThread -> Emulator`). Uma sessão encerrada
-  depois de uma captura F8 fica na memória até a próxima captura. Correção: soltar os buffers das threads de uma
-  sessão no fim dela (ou guardar só o nome da thread no buffer), com teste em `EmulatorLifetimeTests`.
 - [ ] [P2][M] **PSM: stencil perdido num FrameBuffer com Depth24Stencil8 quando o scissor muda** (Nebula Sentinel,
   NPNA99997: `graphics.stencil FAIL left (0,0,0,1) right (0,0,0,1)`, também `graphics.scissor`/`graphics.colormask`;
   no simulador do PSM `left (0,0,255,255)`). Achado (fix/psmgfx, 02/12/2026): não é stencil, scissor nem colormask
