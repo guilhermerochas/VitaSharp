@@ -1467,7 +1467,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         });
         Step(r, AudioInputRecorder.Folder + "/", () => r.AudioInputsSummary = r.AudioInputs?.Write(dir, r.PreRoll?.StartNs ?? r.StartNs));
         Step(r, Hle.Modules.Compat.DiagnosticsFileName, () => File.WriteAllLines(Path.Combine(dir, Hle.Modules.Compat.DiagnosticsFileName), _emu.Hle.Modules.OfType<Hle.Modules.Compat>().FirstOrDefault()?.DiagnosticLines() ?? ["(no SceCompat in this process)"]));
-        Step(r, "io_failures.txt", () => File.WriteAllLines(Path.Combine(dir, "io_failures.txt"), _emu.Hle.Modules.OfType<Hle.Modules.IoFileMgr>().FirstOrDefault()?.Failures.Lines() ?? ["(no IoFileMgr)"]));
+        Step(r, "io_failures.txt", () => File.WriteAllLines(Path.Combine(dir, "io_failures.txt"), IoFailureLines(_emu.Hle.Modules.OfType<Hle.Modules.IoFileMgr>().FirstOrDefault())));
         Step(r, ShadersFile, () => r.ShadersSummary = WriteShaders(Path.Combine(dir, ShadersFile), _emu.TitleId, _options.CompileShader, _hurry.Token));
         Step(r, "hle_errors.txt", () => File.WriteAllLines(Path.Combine(dir, "hle_errors.txt"), DebugMode.HleSummary().DefaultIfEmpty("(no HLE error returns or unimplemented calls recorded)").Concat(callSummary)));
         if (wavs.Count > 0)
@@ -1536,6 +1536,21 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
 
     /// <summary>The capture's table of the session's shader programs (<see cref="ShaderCorpusTable"/>).</summary>
     public const string ShadersFile = "shaders.tsv";
+
+    /// <summary>
+    /// The io_failures.txt lines: the failed path calls since the boot, then the latest path calls with their results
+    /// (<see cref="Io.IoFailureLog.RecentLines"/>), so a guest that gives up after calls that all succeeded shows its
+    /// last IO and what it returned.
+    /// </summary>
+    internal static IEnumerable<string> IoFailureLines(Hle.Modules.IoFileMgr? io)
+    {
+        if (io == null)
+        {
+            return ["(no IoFileMgr)"];
+        }
+
+        return io.Failures.Lines().Append("").Concat(io.Failures.RecentLines());
+    }
 
     /// <summary>
     /// Writes <paramref name="path"/>: every distinct program the session registered
@@ -1684,7 +1699,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         sb.AppendLine($"  gpu{GpuDumpFormat.Extension}              GPU dump from the start (replay-gpu)");
         sb.AppendLine("  audio/, audio_mix.wav guest audio ports and NGS voices as WAVs (files.txt: start times), and their mix");
         sb.AppendLine("  threads_*.txt         guest threads at the start and stop; hle_errors.txt; log.txt");
-        sb.AppendLine("  io_failures.txt       every failed open/dopen/getstat/chstat/remove/mkdir/rmdir/rename since the boot (guest path, error, count)");
+        sb.AppendLine("  io_failures.txt       every failed open/dopen/getstat/chstat/remove/mkdir/rmdir/rename since the boot (guest path, error, count), then the latest 64 of those calls with their results (successful ones too: the last IO before a guest gave up)");
         sb.AppendLine("  files/                what the game read from its own mounts (app0, savedata0, addcont0...): files.tsv, blobs.bin");
         sb.AppendLine($"  {HleCallTrace.FileName}         every HLE call of the recording: thread, function, r0-r3, result, return address");
         sb.AppendLine("  context.txt           where the player is (screen, application in front, processes) and the audio ports with");

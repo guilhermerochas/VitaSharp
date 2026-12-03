@@ -2310,15 +2310,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `DisplayCtrlTouchTests.APeekAtATimeSeesDownHoldUpAndTheLogKeepsTheSequence` (falha sem a linha).
   (A asserção `generic_info` foi resolvida em fix/psmmono; o GravityNinja entra na fase, ver "Corrigido".)
   Falta: o usuário tocar num mundo e jogar o GravityNinja.
-- [ ] [P3] PSM: o `File.Copy("/Application/Documents/SaveData.xml", "/Documents/savedata.xml")` do Mono do runtime
-  (PCSI00011) desiste sem nenhuma chamada de IO depois dos 4 sceIoGetstat (origem 0 e r-x, destino 0x80010002, pasta 0),
-  o que deixa "COULD NOT ACCESS SAVE" no GravityNinja original (com o jogo do usuário, a cópia foi trocada por
-  ReadAllBytes/WriteAllBytes e entra na fase). A fazer: achar no libmono_bridge/libpsm 2.01 (só estudo, decompilados em
-  `%LOCALAPPDATA%\VitaSharpToolsw374\decomp\PCSI00011__*.c`) a exportação que o io-layer do Mono chama para CopyFile
-  entre montagens e o que ela checa antes de abrir; F8: registrar a exceção gerenciada mesmo quando o jogo a captura
-  (tipo + mensagem). Anotado na entrega psmcopy: divergência do ThreadMgr, sceKernelCreateSema com contagem inválida
-  devolve 0x80020005 e o 3.74 devolve 0x8002000F (ILLEGAL_COUNT); atributo fora de 0xA080 dá 0x8002000E e opt->size > 4
-  dá 0x8002000B (os testes de ThreadMgr/KernelSyscallForms fixam o 0x80020005).
+- [ ] [P3] ThreadMgr: sceKernelCreateSema com contagem inválida devolve 0x80020005 (INVALID_ARGUMENT); o threadmgr do
+  3.74 devolve 0x8002000F (ILLEGAL_COUNT), atributo fora de 0xA080 dá 0x8002000E e opt->size > 4 dá 0x8002000B (os
+  testes de ThreadMgr/KernelSyscallForms fixam o 0x80020005). Anotado na entrega psmcopy.
 - [ ] [P3][G] Plugins de usuário: hooks e injeção completos (pedido do usuário, 11/11/2026). Hoje os plugins `.suprx` do
   arquivo de configuração de plugins carregam no processo, e parte dos hooks/injeções já existe (ver Dead Space e
   libshacccg); completar todas as formas de hook (export/import/offset, cadeia de hooks com continuação, liberação) e
@@ -3617,6 +3611,21 @@ adiante.
   sentido depois que o PS1 rodar pelo pspemu (núcleo Allegrex + pcbc) e o Adrenaline passar da tela inicial.
 
 ## Corrigido, falta o usuário testar
+
+- (02/12/2026, falta testar) [P3] **PSM: o `File.Copy("/Application/...", "/Documents/...")` desiste sem IO.** Não é
+  divergência do emulador: é o libpsm 2.01 do runtime (PCSI00011, LLE). A cópia/movimento do pssfilesystem resolve só
+  a montagem da ORIGEM (prefixo mais longo: `/Application`), faz o stat da origem, põe o destino na mesma montagem e só
+  chama a cópia da montagem (sceIoOpen origem/destino em blocos de 0x1000) se ela não for só leitura; `IsReadOnly` é
+  `(flags & 2) == 0`, sem IO, e o runtime monta `/Application` com flags 1 (`/Documents` e `/Temp` com 3). A única
+  candidata é pulada e a cópia devolve 0x80010015 sem outra chamada de IO, como no Vita: copiar de/para a Application
+  não funciona no console; o jogo precisa ler e gravar (ReadAllBytes/WriteAllBytes, stream). Detalhes em
+  `.claude/knowledge-desktop/13-bugs-de-jogos.md` (B3). F8 (fix/psmcopy2): `io_failures.txt` termina com as últimas 64
+  chamadas de caminho do IoFileMgr **com o resultado, também as que deram certo** (ordem, função, resultado, quadro,
+  thread, caminho do guest); a última linha diz onde o código do guest assumiu. `sceIoRename` bem-sucedido também
+  entra. Testes `IoFailureLogTests.TheCaptureNamesTheLastPathCallAndItsResultEvenWhenItSucceeded`,
+  `TheLatestCallsKeepTheNewestOnesInOrderAndRenameIsRecordedWhenItSucceeds` (falham sem).
+  O que testar: num jogo qualquer, F8 e abrir `io_failures.txt`: depois da lista de falhas vem
+  `# latest IoFileMgr path calls ...` com as últimas chamadas e os resultados (0x00000000 nas que deram certo).
 
 - (02/12/2026, falta testar) [P1][M] **ModNation Racers: Road Trip (PCSA00001): pista escura / sombra errada no Test
   drive.** Causa: uma superfície de cor de 1 componente (`U8_R`, `U8_A`; imagem do host de 1 canal com o componente

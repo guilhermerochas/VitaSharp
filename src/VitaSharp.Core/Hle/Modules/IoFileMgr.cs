@@ -554,7 +554,7 @@ int fd, long offset, int whence)
     internal int sceIoRename(string oldPath, string newPath)
     {
         int result = sceIoRenameCore(oldPath, newPath);
-        return result < 0 ? Failures.Note("sceIoRename", oldPath + " -> " + newPath, result) : result;
+        return Failures.Note("sceIoRename", oldPath + " -> " + newPath, result);
     }
 
     private int sceIoRenameCore(string oldPath, string newPath)

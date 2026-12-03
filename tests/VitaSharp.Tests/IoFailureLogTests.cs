@@ -68,6 +68,67 @@ public sealed class IoFailureLogTests : IDisposable
         Assert.DoesNotContain(lines, l => l.Contains(_h.Root, StringComparison.OrdinalIgnoreCase)); // guest paths only
     }
 
+    /// <summary>
+    /// The PSM runtime's File.Copy from the read-only Application mount stats the source, the destination (missing),
+    /// the destination folder and the source again, then gives up inside the runtime without another IO call. Only the
+    /// destination failed, so the failure list alone does not show where it stopped: the latest calls do, with the
+    /// last one (the source stat, 0) named, in the capture's io_failures.txt.
+    /// </summary>
+    [Fact]
+    public void TheCaptureNamesTheLastPathCallAndItsResultEvenWhenItSucceeded()
+    {
+        uint stat = _h.Alloc(0x58);
+        int[] results = new int[5];
+        _h.OnGuest(_ =>
+        {
+            results[0] = Io.sceIoGetstat("ux0:data/game/present.bin", stat);
+            results[1] = Io.sceIoGetstat("ux0:data/game/copy.bin", stat);
+            results[2] = Io.sceIoDopen("ux0:data/game/copy.bin");
+            results[3] = Io.sceIoGetstat("ux0:data/game/", stat);
+            results[4] = Io.sceIoGetstat("ux0:data/game/present.bin", stat);
+        });
+
+        Assert.Equal([0, SceError.IO_ENOENT, results[2], 0, 0], results);
+        Assert.True(results[2] < 0);
+
+        string[] lines = VitaSharp.Core.Capture.SessionCapture.IoFailureLines(Io).ToArray();
+        int recentHeader = Array.FindIndex(lines, l => l.StartsWith("# latest IoFileMgr path calls", StringComparison.Ordinal));
+        Assert.True(recentHeader > 0, string.Join('\n', lines));
+        Assert.Contains("the last 5 of 5", lines[recentHeader], StringComparison.Ordinal);
+        string[] recent = lines.Skip(recentHeader + 2).ToArray();
+        Assert.Equal(5, recent.Length);
+        Assert.Equal(["sceIoGetstat", "0x80010002"], recent[1].Split('\t')[1..3]);
+        Assert.Equal("sceIoDopen", recent[2].Split('\t')[1]);
+        string[] last = recent[^1].Split('\t');
+        Assert.Equal(["4", "sceIoGetstat", "0x00000000"], last[..3]);
+        Assert.Equal("ux0:data/game/present.bin", last[^1]);
+        Assert.DoesNotContain(lines, l => l.Contains(_h.Root, StringComparison.OrdinalIgnoreCase)); // guest paths only
+    }
+
+    [Fact]
+    public void TheLatestCallsKeepTheNewestOnesInOrderAndRenameIsRecordedWhenItSucceeds()
+    {
+        var log = new IoFailureLog();
+        for (int i = 0; i < IoFailureLog.RecentCapacity + 3; i++)
+        {
+            Assert.Equal(i, log.Note("sceIoOpen", $"ux0:data/f{i}", i));
+        }
+
+        Assert.Equal(0, log.Note("sceIoRename", "ux0:data/a -> ux0:data/b", 0));
+        string[] recent = log.RecentLines().Skip(2).ToArray();
+        Assert.Equal(IoFailureLog.RecentCapacity, recent.Length);
+        Assert.Equal("4\tsceIoOpen\t0x00000004", string.Join('\t', recent[0].Split('\t')[..3]));
+        Assert.Equal("67\tsceIoRename\t0x00000000", string.Join('\t', recent[^1].Split('\t')[..3]));
+        Assert.Equal(0, log.Total); // successes are not failures
+
+        int renamed = -1;
+        _h.OnGuest(_ => renamed = Io.sceIoRename("ux0:data/game/present.bin", "ux0:data/game/moved.bin"));
+        Assert.Equal(0, renamed);
+        string[] last = Io.Failures.RecentLines().Last().Split('\t');
+        Assert.Equal(["sceIoRename", "0x00000000"], last[1..3]);
+        Assert.Equal("ux0:data/game/present.bin -> ux0:data/game/moved.bin", last[^1]);
+    }
+
     [Fact]
     public void DistinctEntriesAreBoundedAndTheRestCounted()
     {
