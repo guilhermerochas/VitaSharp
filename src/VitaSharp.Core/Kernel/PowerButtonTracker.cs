@@ -39,6 +39,9 @@ public sealed class PowerButtonTracker
     private long _pressedAtUs;
     private long _powerOffAtUs;
 
+    /// <summary>The press that is down turned the display on: its release is not a press.</summary>
+    private bool _wakingPress;
+
     /// <summary>How long POWER must stay down to be a hold, in microseconds.</summary>
     public long StandbyPushTimeUs { get; set; } = DefaultStandbyPushTimeUs;
 
@@ -47,6 +50,15 @@ public sealed class PowerButtonTracker
 
     /// <summary>The press that woke the system from standby is not a press of its own: nothing until it is released.</summary>
     public void IgnoreUntilReleased() => _phase = Phase.WaitRelease;
+
+    /// <summary>A press of POWER or PS found the display off and turned it on: released early it is no press; held on,
+    /// it is a hold (ScePower 0x81001C4C).</summary>
+    public void WakeDisplay(VitaButtons buttons, long nowUs)
+    {
+        _phase = (buttons & VitaButtons.PsButton) != 0 ? Phase.PsPressed : Phase.Pressed;
+        _pressedAtUs = nowUs;
+        _wakingPress = true;
+    }
 
     /// <summary>One sample of the buttons at <paramref name="nowUs"/>: the power callback events it produces (0 when
     /// none), and whether the kernel turns the system off now.</summary>
@@ -58,6 +70,7 @@ public sealed class PowerButtonTracker
         switch (_phase)
         {
             case Phase.Idle:
+                _wakingPress = false;
                 if (ps)
                 {
                     _phase = Phase.PsPressed;
@@ -83,7 +96,7 @@ public sealed class PowerButtonTracker
                 if (!power)
                 {
                     _phase = Phase.Idle;
-                    return PowerEvents.ButtonPowerPress;
+                    return _wakingPress ? 0 : PowerEvents.ButtonPowerPress;
                 }
 
                 if (nowUs - _pressedAtUs < StandbyPushTimeUs)
@@ -99,7 +112,7 @@ public sealed class PowerButtonTracker
                 if (!ps)
                 {
                     _phase = Phase.Idle;
-                    return PowerEvents.ButtonPsPress;
+                    return _wakingPress ? 0 : PowerEvents.ButtonPsPress;
                 }
 
                 uint combination = PsCombination(power, buttons);

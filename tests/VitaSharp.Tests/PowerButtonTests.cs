@@ -229,6 +229,7 @@ public sealed class PowerButtonTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(0, Call(_harness.Module<SystemMisc>(), "scePowerRegisterCallback", shell));
         Callback callback = CallbackObject(shell);
         Consume(callback);
+        _harness.Emu.Vita.PowerState.PowerSwMode = 0; // presses are only notified (the mode a system starts with suspends)
 
         system.OnButtons(VitaButtons.PowerButton, 0);
         system.OnButtons(VitaButtons.None, Second / 5);

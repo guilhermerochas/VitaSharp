@@ -95,7 +95,7 @@ public sealed class AppMgrShellHleTests(GuestMemoryFixture fixture) : IDisposabl
         Assert.Equal(0x90u, GuestMemory.R32(bgm + 4));
         Assert.Equal((uint)Emu.AppId, GuestMemory.R32(bgm + 0xC));
         Assert.Equal(0, Call(AppMgrShell, "sceAppMgrRestoreBgmSettingForShell"));
-        Assert.Equal(0, Call(AppMgrShell, "sceAppMgrSetPowerSaveMode", 1, 0));
+        Assert.Equal(unchecked((int)0x8080201C), Call(AppMgrShell, "sceAppMgrSetPowerSaveMode", 1, 0)); // the shell only
         Assert.Equal(0, Call(AppMgrShell, "sceAppMgrSetDisplayMergeConf", 0, 0));
         Assert.Equal(0, Call(AppMgrShell, "sceAppMgrRestoreDisplaySettingForShell"));
         Assert.Equal(0, Call(AppMgrShell, "sceAppMgrSetShellScreenOrientation", 0, 0));

@@ -215,9 +215,9 @@ public sealed partial class PowerKernel : HleModule
         return 0;
     }
 
-    /// <summary>NID_394DE492(): the display is set up (the module's flag, 1 once it started).</summary>
+    /// <summary>NID_394DE492(): the display is on (<see cref="Kernel.SystemPower.DisplayOn"/>).</summary>
     [Hle(Nid = 0x394DE492, Library = "ScePowerForDriver")]
-    int NID_394DE492() => 1;
+    int NID_394DE492() => Emu.Vita.Power.DisplayOn ? 1 : 0;
 
     // ------------------------------------------------------------------ requests
 
