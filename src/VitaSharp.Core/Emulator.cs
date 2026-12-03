@@ -2835,6 +2835,9 @@ public sealed partial class Emulator : IDisposable
         }
 
         Vita.EndKernelProcess();
+        // the last recording's HLE call trace stays until the next one begins: it lets go of this system's threads
+        // and functions (Capture/HleCallTrace.cs), or it would keep the ended session in memory until then
+        Capture.HleCallTrace.ForgetSession(Vita);
 
         if (_jitBefore is { } jit)
         {

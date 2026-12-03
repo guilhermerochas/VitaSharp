@@ -18,6 +18,13 @@ public static class SessionLifetime
     private static readonly List<(WeakReference<Emulator> Session, int FullCollectionsAtEnd)> s_ended = [];
     private static int s_endedCount;
 
+    /// <summary>The process-wide places known to have held an ended session, each able to say whether it still points
+    /// at one: the line names them, so a capture says what holds a session without a heap dump.</summary>
+    private static readonly (string Name, Func<Emulator, bool> Holds)[] s_knownHolders =
+    [
+        ("the HLE call trace of the last F8 recording", Capture.HleCallTrace.Holds),
+    ];
+
     /// <summary>The sessions that ended in this process.</summary>
     public static int EndedCount
     {
@@ -64,8 +71,28 @@ public static class SessionLifetime
     /// <summary>The line of the log and of context.txt: sessions ended in this process and those still held.</summary>
     public static string Line()
     {
-        int held = Held().Count;
-        string verdict = held == 0 ? "none held" : $"{held} still held in memory after full collections (a leak: something process-wide keeps them)";
+        List<Emulator> held = Held();
+        string verdict = held.Count == 0 ? "none held" : $"{held.Count} still held in memory after full collections (a leak: something process-wide keeps them; {HeldBy(held)})";
         return $"previous sessions: {EndedCount} ended in this process, {verdict}";
+    }
+
+    /// <summary>Which of <see cref="s_knownHolders"/> still point at the <paramref name="held"/> sessions, or that none
+    /// does (the root then needs a heap dump: dotnet-dump gcroot).</summary>
+    public static string HeldBy(List<Emulator> held)
+    {
+        var names = new List<string>();
+        foreach ((string name, Func<Emulator, bool> holds) in s_knownHolders)
+        {
+            foreach (Emulator session in held)
+            {
+                if (holds(session))
+                {
+                    names.Add(name);
+                    break;
+                }
+            }
+        }
+
+        return names.Count > 0 ? "held by " + string.Join(", ", names) : "none of the known holders: find the root with dotnet-dump gcroot";
     }
 }

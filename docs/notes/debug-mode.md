@@ -115,7 +115,9 @@ context.txt has the same line. Each held session keeps its whole system (hundred
 last full GC (gen0, gen1, gen2, LOH, POH), committed and fragmented memory, and the heap left by the first, the
 largest and the last full GC with the growth per minute. `PERF allocated` gives the heap's size now, garbage included;
 a heap left by full GCs that keeps climbing is memory something holds (a leak), not garbage.
-The line counts the held sessions; it does not name what holds them. To find the root: `dotnet-dump collect -p <pid>
+The line ends with what holds them among the known process-wide holders (`held by the HLE call trace of the last F8
+recording`; `SessionLifetime.s_knownHolders`), or `none of the known holders: find the root with dotnet-dump
+gcroot`. To find such a root: `dotnet-dump collect -p <pid>
 --type Heap`, then `dotnet-dump analyze` with `dumpheap -stat -type VitaSharp.Core.Emulator` (the exact class's MT),
 `dumpheap -mt <MT> -short` and `gcroot <address>` of one of them (the static named next to the array may be a guess of
 the tool: look for the static of that array's element type).
