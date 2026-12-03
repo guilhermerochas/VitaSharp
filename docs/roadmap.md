@@ -2880,8 +2880,22 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   as esperas das threads do processo pela GPU. `GpuSceneTimesTests` fixa o contrato: um processo com a cena aberta não
   segura as cenas do outro (tempo-limite do gate desligado no teste) e a soltura pelo tempo-limite conta para o processo
   dono. Falta: (1) confirmar no Sign-In da configuração inicial com essa linha (se o IME voltar a ficar lento, ela diz se
-  é a cena do shell aberta, desenhos soltos pelo tempo-limite ou espera de GPU); (2) o círculo não fecha o teclado;
-  (3) um toque curto às vezes se perde.
+  é a cena do shell aberta, desenhos soltos pelo tempo-limite ou espera de GPU); (2) o círculo não fecha o teclado
+  (em andamento, fix/imecircle, correção feita, ainda não confirmada no Sign-In); (3) um toque curto às vezes se perde.
+  Círculo do IME (fix/imecircle, 03/12/2026): no FW 3.74 o driver SceCtrl entrega ao shell (ACMgr IsSceShell, dado +0x14
+  do processo) sempre os botões crus, e é o app que esconde os próprios: o cliente de IME da libpaf chama
+  `sceCtrlSetButtonIntercept(1)` ao abrir a sessão do teclado e `(0)` ao fechar; a troca pedida com botão apertado só vale
+  quando todos os botões soltam (o botão que abriu/fechou o teclado nunca chega ao app); o app interceptado lê só
+  SCE_CTRL_INTERCEPTED (0x10000) e os sticks. O VitaSharp tinha o par Set/GetButtonIntercept vazio e dava os botões ao
+  shell só com uma região de toque do shell cobrindo o painel inteiro ativa: sem ela o Círculo não chegava ao
+  ime_plugin. Agora o intercept é por processo com a troca adiada (`Ctrl.sceCtrlSetButtonIntercept`,
+  `Emulator.InterceptsButtons`), o app da frente interceptando dá os botões ao shell (`VitaSystem.ButtonsClaimedByShell`),
+  e o log/F8 tem `[ctrl] route <processo>: host -> delivered, in front/background, shell claims, intercept` a cada
+  aperto/soltura e `[ctrl] ...: sceCtrlSetButtonIntercept(n)` (o `(0)` do app = a sessão do teclado fechou).
+  `CtrlButtonInterceptTests`. Falta: confirmar no Sign-In (boot-shell); se o Círculo chegar ao shell (linha `[ctrl]
+  route ... shell`) e o teclado não fechar, a próxima hipótese é o mapeamento confirmar/cancelar da libpaf
+  (tabela de teclas 0x81301094: Círculo 0x2000 -> tecla paf 0x10, Cruz 0x4000 -> 0x20; o "enter" vem de
+  /CONFIG/SYSTEM/button_assign).
 - [x] Apps do sistema rodados sozinhos (`run NPXS...`, como o launcher abre um app do sistema) caem (10/11/2026, agente
   B, fix/bugs-b-4; logs das rodadas sem cabeça do lote HLE 11 em `<scratchpad>\hle11_out\x1_*`): NPXS10015/10004/10002
   (prefetch abort na `ScePafJobDefault`), NPXS10014 -> NPXS10018 (`SceSignup`), NPXS10009 (`SceMBJobFast`) e o NPXS10026

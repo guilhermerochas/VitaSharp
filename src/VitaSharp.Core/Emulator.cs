@@ -1245,6 +1245,18 @@ public sealed partial class Emulator : IDisposable
     /// <summary>This process is the one on screen (or the only one): its frames are shown and it gets the input.</summary>
     public bool IsForeground => Vita.IsForeground(this);
 
+    /// <summary>This process intercepts its own buttons (sceCtrlSetButtonIntercept(1), or a change of it still waiting
+    /// for the buttons to be released): set by its <see cref="Hle.Modules.Ctrl"/> module. While the application in front
+    /// intercepts them the shell's overlay (the on-screen keyboard of the system IME) takes them
+    /// (<see cref="Kernel.VitaSystem.ButtonsClaimedByShell"/>).</summary>
+    public bool InterceptsButtons
+    {
+        get => Volatile.Read(ref _interceptsButtons);
+        internal set => Volatile.Write(ref _interceptsButtons, value);
+    }
+
+    bool _interceptsButtons;
+
     /// <summary>The shell's executable in vs0:vsh/shell.</summary>
     public const string ShellSelf = "shell.self";
 

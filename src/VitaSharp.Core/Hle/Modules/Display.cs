@@ -542,18 +542,93 @@ public sealed partial class Ctrl : HleModule
             s = Emu.Host.Input?.GetController(port) ?? ControllerState.Neutral;
         }
         bool ps = (s.Buttons & VitaButtons.PsButton) != 0;
+        ControllerState delivered;
         if (Emu.IsShell)
         {
             // the kernel takes the press (SceAppMgrForDriver 0x29421DCD/0xF3B1D42E in FW 3.74: the application in front
             // goes to its suspend state and the shell gets event 0x10 {application id})
             if (ps && !_psDown) Emu.Vita.OnPsButton();
             _psDown = ps;
-            return Emu.IsForeground || Emu.Vita.ButtonsClaimedByShell() ? s : ControllerState.Neutral;
+            delivered = Emu.IsForeground || Emu.Vita.ButtonsClaimedByShell() ? s : ControllerState.Neutral;
         }
-        if (!Emu.IsForeground || Emu.Vita.ButtonsClaimedByShell()) return ControllerState.Neutral;
-        s.Buttons &= ~(VitaButtons.PsButton | VitaButtons.PowerButton); // system buttons: applications never see them
-        return s;
+        else
+        {
+            delivered = ApplicationState(s);
+        }
+
+        LogRoute(port, s.Buttons, delivered.Buttons);
+        return delivered;
     }
+
+    /// <summary>What the application process reads of the host state <paramref name="host"/>. As the FW 3.74 driver
+    /// (SceCtrl FUN_81003ef8 and the sampler): a process in the background reads nothing; one that intercepts its
+    /// buttons (sceCtrlSetButtonIntercept(1)) reads only SCE_CTRL_INTERCEPTED (0x10000) and its sticks; a change of the
+    /// intercept asked while buttons are down waits until every button is released (the button that opened or closed
+    /// the system keyboard never reaches the application); until then an interception being turned on still shows the
+    /// buttons, with the INTERCEPTED bit.</summary>
+    ControllerState ApplicationState(ControllerState host)
+    {
+        if (!Emu.IsForeground)
+        {
+            return ControllerState.Neutral;
+        }
+
+        host.Buttons &= ~(VitaButtons.PsButton | VitaButtons.PowerButton); // system buttons: applications never see them
+        if (_interceptChangePending && host.Buttons == 0)
+        {
+            _interceptOn = _interceptPendingValue;
+            _interceptChangePending = false;
+            Log.Info($"[ctrl] {Emu.Describe()}: button intercept {(_interceptOn ? "on" : "off")} (applied after the buttons were released)");
+        }
+
+        Emu.InterceptsButtons = _interceptOn || _interceptChangePending;
+        if (_interceptOn)
+        {
+            host.Buttons = VitaButtons.Intercepted;
+            return host;
+        }
+
+        if (_interceptChangePending)
+        {
+            host.Buttons |= VitaButtons.Intercepted;
+            return host;
+        }
+
+        return Emu.Vita.ButtonsClaimedByShell() ? ControllerState.Neutral : host;
+    }
+
+    /// <summary>The "Gravar tudo" log of where the buttons go: one line per change of the host buttons this process reads
+    /// (a press or a release), with what the process got, whether it is in front, whether the shell's overlay claims the
+    /// buttons and this process's intercept. Under <see cref="MaxRouteLines"/> lines per process.</summary>
+    void LogRoute(int port, VitaButtons host, VitaButtons delivered)
+    {
+        if (port != 0 || host == _lastRoutedHost || _routeLines >= MaxRouteLines)
+        {
+            return;
+        }
+
+        _lastRoutedHost = host;
+        _routeLines++;
+        Log.Info(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"[ctrl] route {Emu.Describe()}{(Emu.IsShell ? " shell" : "")}: host 0x{(uint)host:X} -> delivered 0x{(uint)delivered:X}, {(Emu.IsForeground ? "in front" : "background")}, shell claims {(Emu.Vita.ButtonsClaimedByShell() ? "yes" : "no")}, intercept {(_interceptOn ? "on" : "off")}{(_interceptChangePending ? (_interceptPendingValue ? " (on pending release)" : " (off pending release)") : "")}"));
+    }
+
+    /// <summary>Lines <see cref="LogRoute"/> writes per process at most.</summary>
+    internal const int MaxRouteLines = 400;
+
+    [VitaSharp.Core.SaveState.SnapshotIgnore] // diagnostics only
+    VitaButtons _lastRoutedHost;
+    [VitaSharp.Core.SaveState.SnapshotIgnore] // diagnostics only
+    int _routeLines;
+
+    /// <summary>sceCtrlSetButtonIntercept's state of this process (SceCtrl 3.74 per-process data +0x2C applied, +0x2D
+    /// and +0x28 the change waiting for the release).</summary>
+    [VitaSharp.Core.SaveState.SnapshotMissing] // states of builds before it: no interception
+    bool _interceptOn;
+    [VitaSharp.Core.SaveState.SnapshotMissing] // states of builds before it: no interception
+    bool _interceptChangePending;
+    [VitaSharp.Core.SaveState.SnapshotMissing] // states of builds before it: no interception
+    bool _interceptPendingValue;
 
     /// <summary>Which sceCtrl buffer API family is reading: <c>Ext</c> = the *Ext / *2 functions (report the system
     /// bits above 0xFFFF), <c>V2</c> = the "2" functions (sceCtrl*Buffer*2, *Ext2).</summary>
@@ -667,8 +742,50 @@ public sealed partial class Ctrl : HleModule
     [Hle] int sceCtrlGetAnalogStickCheckMode(Ptr<int> mode) { if (mode.IsNull) return ERR_INVALID_ARG; mode.Value = _stickCheckMode; return 0; }
     [Hle] int sceCtrlSetAnalogStickCheckTarget(int target) { _stickCheckTarget = target; return 0; }
     [Hle] int sceCtrlGetAnalogStickCheckTarget(Ptr<int> target) { if (target.IsNull) return ERR_INVALID_ARG; target.Value = _stickCheckTarget; return 0; }
-    [Hle] int sceCtrlSetButtonIntercept(uint v) => 0;
-    [Hle] int sceCtrlGetButtonIntercept(Ptr<uint> v) { v.TrySet(0); return 0; }
+    /// <summary>sceCtrlSetButtonIntercept(intercept 0/1), SceCtrl 3.74 (0x433D71F4 into SceCtrlForDriver 0x06AA5E1A):
+    /// 2 and up are 0x80340001. The same value as the applied one drops a waiting change; the process the driver samples
+    /// for (the one in front) gets the change once every button is released, any other process at once. libpaf's IME
+    /// client turns it on when it opens the system keyboard and off when the keyboard session closes.</summary>
+    [Hle]
+    int sceCtrlSetButtonIntercept(uint intercept)
+    {
+        if (intercept >= 2)
+        {
+            return ERR_INVALID_ARG;
+        }
+
+        bool on = intercept == 1;
+        if (on == _interceptOn)
+        {
+            _interceptChangePending = false;
+        }
+        else if (Emu.IsForeground)
+        {
+            _interceptPendingValue = on;
+            _interceptChangePending = true;
+        }
+        else
+        {
+            _interceptOn = on;
+        }
+
+        Emu.InterceptsButtons = _interceptOn || _interceptChangePending;
+        Log.Info($"[ctrl] {Emu.Describe()}: sceCtrlSetButtonIntercept({intercept}) -> intercept {(_interceptOn ? "on" : "off")}{(_interceptChangePending ? " (change waits for the buttons to be released)" : "")}");
+        return 0;
+    }
+
+    /// <summary>sceCtrlGetButtonIntercept(uint *intercept): 1 while the applied interception is on; NULL is 0x80340001.</summary>
+    [Hle]
+    int sceCtrlGetButtonIntercept(Ptr<uint> intercept)
+    {
+        if (intercept.IsNull)
+        {
+            return ERR_INVALID_ARG;
+        }
+
+        intercept.Value = _interceptOn ? 1u : 0u;
+        return 0;
+    }
 
     const int ERR_INVALID_ARG = unchecked((int)0x80340001);
 
