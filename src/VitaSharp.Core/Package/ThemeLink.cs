@@ -12,6 +12,9 @@ public sealed class ThemeLinkQuestions
 
     /// <summary>Whether to replace the installed theme with this title.</summary>
     public required Func<string, Task<bool>> Replace { get; init; }
+
+    /// <summary>Told what the Vita System will not show of the theme just installed.</summary>
+    public Action<string>? Warn { get; init; }
 }
 
 /// <summary>
@@ -78,6 +81,11 @@ public static class ThemeLink
             }
 
             CustomTheme.Install(folder, fsRoot, cancellationToken, ThemeOrigin.LinkedArchive);
+            if (ThemeImage.InstallWarning(folder) is { } warning)
+            {
+                questions.Warn?.Invoke(warning);
+            }
+
             return theme.Title;
         }
         finally

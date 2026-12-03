@@ -565,6 +565,7 @@ public sealed partial class MainWindow
                 job.Detail = S.Copying;
                 await Task.Run(() => CustomTheme.Install(dir, Program.FsRoot, ct), ct);
                 job.Detail = S.InstalledTheme(theme.Title);
+                Warn(job, ThemeImage.InstallWarning(dir));
                 return null;
             },
         });
@@ -577,24 +578,32 @@ public sealed partial class MainWindow
         Work = async (job, ct) =>
         {
             job.Detail = S.ThemeLinkDownloading;
+            string? warning = null;
             var questions = new ThemeLinkQuestions
             {
                 License = (_, info) => Dispatcher.UIThread.InvokeAsync(() => AskPkgLicense(info.ContentId + ".pkg", info)),
                 Replace = title => Dispatcher.UIThread.InvokeAsync(() => Confirm(S.ReplaceTheme(title))),
+                Warn = text => warning = text,
             };
             using HttpClient http = ThemeLink.CreateClient();
             string installed = await Task.Run(() => ThemeLink.InstallAsync(http, link, Program.FsRoot, questions,
                 msg => Dispatcher.UIThread.Post(() => AppendLog(msg)), p => Report(job, p), ct), ct);
             job.Detail = S.InstalledTheme(installed);
+            Warn(job, warning);
             return null;
         },
     });
 
     /// <summary>An application just installed that is encrypted and has no license: the warning goes to the job and
     /// the log at once (the installation stays; the library marks the game until its license is installed).</summary>
-    void WarnIfLicenseMissing(InstallJob job, string appDir, string titleId)
+    void WarnIfLicenseMissing(InstallJob job, string appDir, string titleId) =>
+        Warn(job, VitaSharp.Core.Package.TitleLicense.InstallWarning(Program.FsRoot, appDir, titleId));
+
+    /// <summary>A warning about what was just installed, null for none: next to the job's result, in the log and in the
+    /// status line.</summary>
+    void Warn(InstallJob job, string? warning)
     {
-        if (VitaSharp.Core.Package.TitleLicense.InstallWarning(Program.FsRoot, appDir, titleId) is not { } warning)
+        if (warning == null)
         {
             return;
         }

@@ -767,21 +767,17 @@ public sealed partial class AppMgr
     /// (the firmware then uses ux0:theme/&lt;id&gt; and the licence in ux0:license/theme/&lt;id&gt;/), reads theme.xml
     /// and the images through the returned "xxx:" and gives it back with sceAppMgrUmount; the Settings' preview passes a
     /// path and a licence. driver_us forwards the four arguments to the syscall unchanged. SceAppMgr 3.74 mounts nothing
-    /// when the id has another form or a path comes without its licence (0x80800001), sce_sys/param.sfo cannot be read
+    /// when the id or the mount point is missing, the id has another form or a path comes without its licence (0x80800001), sce_sys/param.sfo cannot be read
     /// (0x80010002) or is not of an additional content with a title ID (0x80800034), or the licence is missing
     /// (0x80800004). As for a game, a folder that is still a PFS image is opened with the key SceNpDrm gives for the
-    /// licence (<see cref="Emulator.OpenGameDataImage"/>); one the installer decrypted is mounted as it is.</summary>
+    /// licence (<see cref="Emulator.OpenGameDataImage"/>); one the installer decrypted is mounted as it is. Only the shell
+    /// and the Settings may mount a theme; any other program gets 0x80800009.</summary>
     [Hle] int sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint) => ThemeDataMount(contentId, themePath, rifPath, mountPoint);
     [Hle] int _sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint) => ThemeDataMount(contentId, themePath, rifPath, mountPoint);
 
     int ThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint)
     {
-        if (contentId == 0 || mountPoint == 0)
-        {
-            return ERR_NULL_POINTER;
-        }
-
-        string? id = KString(contentId, 0x124);
+        string? id = contentId == 0 ? "" : KString(contentId, 0x124);
         string? path = themePath == 0 ? null : KString(themePath, 0x124);
         string? rif = rifPath == 0 ? null : KString(rifPath, 0x124);
         if (id == null || (themePath != 0 && path == null) || (rifPath != 0 && rif == null))
@@ -789,7 +785,12 @@ public sealed partial class AppMgr
             return ERR_TOO_LONG;
         }
 
-        if (!Io.FirmwareLayout.IsThemeId(id) || (path != null && rif == null))
+        if (Emu.Access.AuthorityId is not (ShellAuthorityId or SettingsAuthorityId))
+        {
+            return ERR_NOT_ALLOWED;
+        }
+
+        if (mountPoint == 0 || !Io.FirmwareLayout.IsThemeId(id) || (path != null && rif == null))
         {
             return ERR_THEME_PARAM;
         }
@@ -835,6 +836,9 @@ public sealed partial class AppMgr
 
     /// <summary>SceAppMgr's bad argument and its answer to a param.sfo that is not the kind it mounts.</summary>
     const int ERR_THEME_PARAM = unchecked((int)0x80800001), ERR_THEME_SFO = unchecked((int)0x80800034);
+
+    /// <summary>The two programs SceAppMgr lets mount a theme: shell.self and the Settings (NPXS10015).</summary>
+    const ulong ShellAuthorityId = 0x2800000000000001UL, SettingsAuthorityId = 0x2800000000000010UL;
 
     /// <summary>The category of a theme's param.sfo ("additional content").</summary>
     const string ThemeCategory = "ac";
