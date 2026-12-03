@@ -261,6 +261,13 @@ public static class CaptureContext
             sb.AppendLine(l);
         }
 
+        // the applications asked for by name and what became of each (Kernel/AppLaunchLedger.cs): report.txt's
+        // "Application requests"
+        foreach (string l in emu.Vita.AppRequests.Lines())
+        {
+            sb.AppendLine(l);
+        }
+
         // CPU exceptions delivered to guest exception handlers (SceExcpmgr chain): kind, pc, handler, outcome
         foreach (string l in emu.Vita.CpuExceptions.Lines())
         {

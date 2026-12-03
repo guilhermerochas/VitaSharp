@@ -4376,6 +4376,36 @@ public sealed partial class Callback : KernelObject
     /// <summary>Runs of it in progress.</summary>
     public int Running;
 
+    /// <summary>The processes whose end notifies it (sceKernelRegisterProcessTerminationCallback), one entry per
+    /// registration. processmgr keeps the list on the watched process; here it goes away with the callback.</summary>
+    private readonly List<int> _terminationWatches = [];
+
+    internal void WatchTermination(int pid)
+    {
+        lock (_terminationWatches)
+        {
+            _terminationWatches.Add(pid);
+        }
+    }
+
+    /// <summary>Takes one registration out; false: there is none.</summary>
+    internal bool UnwatchTermination(int pid)
+    {
+        lock (_terminationWatches)
+        {
+            return _terminationWatches.Remove(pid);
+        }
+    }
+
+    /// <summary>Takes every registration for a process out and returns how many there were.</summary>
+    internal int TakeTerminationWatches(int pid)
+    {
+        lock (_terminationWatches)
+        {
+            return _terminationWatches.RemoveAll(watched => watched == pid);
+        }
+    }
+
     /// <summary>sceKernelNotifyCallback (threadmgr 3.74, 0x8100c820): adds one to the count, keeps the last argument,
     /// marks the owner as having callbacks to run and, when it sleeps in a CB wait, takes it off that wait (the wait
     /// ends with the kernel's internal NOTIFY_CALLBACK, runs the callbacks and waits again from the start).</summary>

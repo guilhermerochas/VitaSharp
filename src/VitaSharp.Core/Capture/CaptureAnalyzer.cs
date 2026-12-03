@@ -1548,6 +1548,20 @@ public static class CaptureAnalyzer
             lines.Insert(0, "Process ends (who ended each process, from which module, with which code):");
         }
 
+        int requests = lines.Count;
+        foreach (string l in ctxStop)
+        {
+            if (l.StartsWith(Kernel.AppLaunchLedger.Prefix, StringComparison.Ordinal))
+            {
+                lines.Add("  " + l[Kernel.AppLaunchLedger.Prefix.Length..]);
+            }
+        }
+
+        if (lines.Count > requests)
+        {
+            lines.Insert(requests, "Application requests (how many times each was asked for, what replaced it, how it ended):");
+        }
+
         return lines;
     }
 

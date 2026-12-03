@@ -372,6 +372,9 @@ public sealed partial class VitaSystem
     /// <summary>Why each process ended and who asked for it (F8 capture "process-end:", log).</summary>
     public ProcessEndLedger ProcessEnds { get; } = new();
 
+    /// <summary>The applications asked for by name or URI and what became of them (F8 capture "app-request:", log).</summary>
+    public AppLaunchLedger AppRequests { get; } = new();
+
     internal bool DataAbortHandlerRegistered { get; set; } = Environment.GetEnvironmentVariable(EnvVars.DataAbortGuards) == "1";
 
     /// <summary><see cref="EnvVars.DataAbortGuards"/>=0 (measurement): the guards are never switched on.</summary>
@@ -472,6 +475,25 @@ public sealed partial class VitaSystem
     public Emulator? ByAppName(string name) =>
         Processes.FirstOrDefault(p => string.Equals(p.AppName, name, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>The running application of a name as SceAppMgr looks it up for a launch (FW 3.74 kernel appmgr 0x8100397C
+    /// and 0x81011C24): one that has an entry and is not being destroyed.</summary>
+    public Emulator? RunningApplication(string name) =>
+        name.Length == 0 ? null : Processes.FirstOrDefault(p => p.IsRunningApplication && string.Equals(p.AppName, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>processmgr 3.74 (0x81000F3C): as a process is destroyed, every callback registered for its end is
+    /// notified with its ID.</summary>
+    internal void NotifyProcessTermination(int pid)
+    {
+        foreach (Callback callback in Objects.All<Callback>())
+        {
+            int registrations = callback.TakeTerminationWatches(pid);
+            for (int i = 0; i < registrations; i++)
+            {
+                callback.Notify(pid);
+            }
+        }
+    }
+
     private readonly Dictionary<int, PendingLaunch> _pendingLaunches = new();
 
     /// <summary>Reserves the application id of a launch another application asked for (<see cref="PendingLaunch"/>).</summary>
@@ -509,7 +531,8 @@ public sealed partial class VitaSystem
     public PendingLaunch RequestLaunchByName(Emulator caller, string titleId, string dir, int flags, string? param)
     {
         PendingLaunch pendingLaunch = AddPendingLaunch(caller, titleId, dir, flags, param);
-        Log.Info($"Launch of {titleId} (0x{flags:X}) asked by {caller.Describe()}: application id 0x{pendingLaunch.App.Uid:X} waits for the shell");
+        int asked = AppRequests.Asked(titleId, caller.Describe());
+        Log.Info($"Launch of {titleId} (0x{flags:X}, \"{param}\") asked by {caller.Describe()}, request {asked} for it: application id 0x{pendingLaunch.App.Uid:X} waits for the shell");
         PostShellEvent(ShellEvents.LaunchRequest, pendingLaunch.App.Uid, pendingLaunch.App.Uid);
         return pendingLaunch;
     }

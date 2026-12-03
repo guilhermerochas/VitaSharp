@@ -519,6 +519,15 @@ public sealed partial class Callback
         w.Write(NotifyId);
         // added 19/11/2026; states of builds before it load as not deleted (they freed a callback at once)
         w.Write(Deleted);
+        // added 03/12/2026: the processes whose end notifies it; older states load with none
+        lock (_terminationWatches)
+        {
+            w.Write(_terminationWatches.Count);
+            foreach (int pid in _terminationWatches)
+            {
+                w.Write(pid);
+            }
+        }
     }
     internal void Load(SnapshotReader r)
     {
@@ -530,6 +539,11 @@ public sealed partial class Callback
         NotifyArg = r.ReadInt32();
         NotifyId = r.ReadInt32();
         Deleted = !r.AtEnd && r.ReadBool();
+        int watches = r.AtEnd ? 0 : r.ReadInt32();
+        for (int i = 0; i < watches; i++)
+        {
+            WatchTermination(r.ReadInt32());
+        }
     }
 
     /// <summary>Finds the owner and takes the callback's place in its list (creation order: the UIDs').</summary>

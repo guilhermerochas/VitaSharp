@@ -2669,17 +2669,21 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   MP4 de teste para `ux0:video`, indexar como o firmware faz (reconstrução do banco) e rodar o app no roteiro de
   navegação; o que falhar vira HLE genérico.
 - [ ] [P3][M] Música (NPXS10009; `docs/notes/hardware-coverage.md`, `docs/notes/system-apps.md`), o que falta: apagar a
-  tela por inatividade (fim deste item) e a causa do NPXS10079 repetido (abaixo). Feito: incluir uma faixa sem refazer o
+  tela por inatividade (fim deste item) e o vídeo (abaixo). Feito: incluir uma faixa sem refazer o
   banco. O launcher (Sistema do Vita > Música > "Incluir no app Música") abre o sistema do Vita, e o serviço do próprio
   firmware guarda uma cópia de cada faixa nova de `ux0:music` e a registra (`Package/MusicImport.cs`). Medido no 3.74 com
   banco semeado: a faixa entra, aparece em Música > Músicas e toca; favoritas, contagens e lista ficam iguais. "Recriar
   lista" só aparece quando o banco não pode ser lido. Para testar: copie um MP3 para `fs/ux0/music`, clique em "Incluir no
   app Música", espere uns 10 s na tela inicial e abra Música > Músicas.
-  Falta: quando o shell pede o NPXS10079 (verificador diário) com o anterior ainda rodando, o substituído avisa o fim sem
-  nome e o shell o reabre, de novo e de novo (16 vezes numa execução); o `SceShellSvc` passa a recusar clientes e o app
-  Música fecha ao abrir. A importação agora espera esses serviços acabarem, o que evita o caso dela; a causa no emulador
-  segue aberta. Por onde começar: quem chama 0x81449B60 no shell depois do evento 4 e as sessões do libipmi de um cliente
-  destruído. Falta também o vídeo (`sceVideoExportFromFile`, com cópia, porque o firmware move o arquivo).
+  Feito no emulador: o NPXS10079 (verificador diário) pedido com o anterior ainda rodando. O kernel do 3.74 não abre um
+  segundo processo do mesmo nome: entrega o parâmetro ao que já roda. O VitaSharp abria outro, que destruía o primeiro, e
+  o fim sem nome fazia o shell pedir de novo (16 vezes numa execução). Também feito: o servidor IPC é avisado quando um
+  cliente é destruído e fecha a sessão dele (`sceKernelRegisterProcessTerminationCallback` não fazia nada; o
+  `SceShellSvc` só tem 16 sessões). O F8 mostra quantas vezes cada app foi pedido ("Application requests").
+  Conferido no shell real, com pedidos sobrepostos e a importação sem a espera: os pedidos foram ao processo que já
+  rodava, e o Música abriu, listou e tocou a faixa.
+  Falta: ver se a espera da importação pode sair; `sceAppMgrLaunchAppByPath4` ainda substitui o processo do mesmo nome.
+  Falta também o vídeo (`sceVideoExportFromFile`, com cópia, porque o firmware move o arquivo).
   Feito também: a tela apagada
   com a música tocando. O shell escolhe o que o POWER faz (`vshPowerSetPowerSwMode(4)`, que o HLE ignorava); o kernel
   apaga a tela e avisa o shell, que responde com `sceAppMgrSetPowerSaveMode(1, 1)` (o app em primeiro plano suspende;
