@@ -31,7 +31,11 @@ public sealed partial class SystemServicesVsh : HleModule
             _errorsLoaded = true;
             _errors = Emu.Vfs.Resolve(Io.FirmwareLayout.KernelModules.Guest("error_table.bin")) is { } p && File.Exists(p) ? ErrorTable.Parse(File.ReadAllBytes(p)) : null;
         }
-        GuestMemory.WriteCString(buf, ErrorTable.Format(_errors, (uint)error), 0x10);
+
+        // the screen shows only the short code; the capture needs the error it stands for
+        string code = ErrorTable.Format(_errors, (uint)error);
+        Log.Info($"system error {code} = 0x{(uint)error:X8}");
+        GuestMemory.WriteCString(buf, code, 0x10);
         return 0;
     }
 

@@ -397,6 +397,12 @@ public sealed partial class MainWindow
             var t = await Task.Run(() => PkgInstaller.Install(pkg, lic, Program.Ux0,
                 msg => Dispatcher.UIThread.Post(() => AppendLog(msg)), p => Report(job, p), ct), ct);
             AppendLog($"Installed {t.TitleId} \"{t.Title}\"");
+            if (t.Kind == PkgKind.VitaTheme)
+            {
+                job.Detail = S.InstalledTheme(t.Title); // not an application: the Vita System applies it
+                return t.TitleId;
+            }
+
             job.Detail = S.Installed(t.Title);
             WarnIfLicenseMissing(job, t.Path, t.TitleId);
             return t.TitleId;
@@ -450,8 +456,14 @@ public sealed partial class MainWindow
         return true;
     }
 
-    async Task EnqueueFolder(string dir)
+    internal async Task EnqueueFolder(string dir)
     {
+        if (CustomTheme.IsThemeFolder(dir))
+        {
+            await EnqueueTheme(dir);
+            return;
+        }
+
         var entry = GameLibrary.Read(dir);
         if (entry == null)
         {
@@ -487,6 +499,39 @@ public sealed partial class MainWindow
                 job.Detail = S.Added(entry.Title);
                 WarnIfLicenseMissing(job, dest, entry.TitleId);
                 return entry.TitleId;
+            },
+        });
+    }
+
+    /// <summary>A custom theme's folder (theme.xml, images, sounds): copied to where the Vita System reads it.</summary>
+    async Task EnqueueTheme(string dir)
+    {
+        CustomTheme theme;
+        try
+        {
+            theme = CustomTheme.Read(dir);
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            SetStatus(e.Message);
+            AppendLog(e.Message);
+            return;
+        }
+
+        if (Directory.Exists(CustomTheme.Destination(dir, Program.FsRoot)) && !await Confirm(S.ReplaceTheme(theme.Title)))
+        {
+            return;
+        }
+
+        Enqueue(new InstallJob
+        {
+            Name = theme.Title,
+            Work = async (job, ct) =>
+            {
+                job.Detail = S.Copying;
+                await Task.Run(() => CustomTheme.Install(dir, Program.FsRoot, ct), ct);
+                job.Detail = S.InstalledTheme(theme.Title);
+                return null;
             },
         });
     }

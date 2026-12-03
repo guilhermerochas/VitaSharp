@@ -1,0 +1,165 @@
+using SQLitePCL;
+using VitaSharp.Core.Capture;
+using VitaSharp.Core.Firmware;
+using VitaSharp.Core.Io;
+using VitaSharp.Core.Localization;
+using VitaSharp.Core.Package;
+using VitaSharp.Desktop.Launcher.Ui;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// Community themes (a folder with theme.xml, images and sounds, no PFS and no licence): installed in ux0:customtheme,
+/// registered in the shell's tbl_theme when the shell starts, refused with a clear message when they are not a theme or
+/// point outside their folder. The theme is made here.
+/// </summary>
+[Collection("language")]
+public sealed class CustomThemeTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("vitasharp-theme-").FullName;
+    private readonly string _language = Loc.Culture.Name;
+
+    public CustomThemeTests() => Loc.SetLanguage(Loc.English);
+
+    private string FsRoot => Path.Combine(_root, "fs");
+
+    public void Dispose()
+    {
+        Loc.SetLanguage(_language);
+        Directory.Delete(_root, true);
+    }
+
+    private string MakeTheme(string image = "home\\page1.png", string name = "My Theme")
+    {
+        string folder = Path.Combine(_root, name);
+        Directory.CreateDirectory(Path.Combine(folder, "home"));
+        CapturePng.Write(Path.Combine(folder, "home", "page1.png"), new byte[16 * 8 * 4], 16, 8);
+        File.WriteAllText(Path.Combine(folder, "theme.xml"), $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <theme format-ver="01.00" package="0">
+              <HomeProperty><m_bgParam><BackgroundParam><m_imageFilePath>{image}</m_imageFilePath></BackgroundParam></m_bgParam></HomeProperty>
+              <InfomationProperty>
+                <m_contentVer>01.20</m_contentVer>
+                <m_title><m_default>Blue</m_default></m_title>
+                <m_provider><m_default>Tests</m_default></m_provider>
+                <m_homePreviewFilePath>home\page1.png</m_homePreviewFilePath>
+              </InfomationProperty>
+            </theme>
+            """);
+        return folder;
+    }
+
+    private void MakeShellDatabase()
+    {
+        string path = FirmwareLayout.ShellDatabase.Host(FsRoot, FirmwareLayout.ShellAppDatabase);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string languages = string.Concat(Enumerable.Range(0, 26).Select(i => $",title{i} BLOB,provider{i} BLOB"));
+        Batteries_V2.Init();
+        Assert.Equal(raw.SQLITE_OK, raw.sqlite3_open(path, out sqlite3 database));
+        using (database)
+        {
+            Assert.Equal(raw.SQLITE_OK, raw.sqlite3_exec(database, "CREATE TABLE tbl_theme(id TEXT PRIMARY KEY NOT NULL,packageImageFilePath TEXT,homePreviewFilePath TEXT,"
+                + "startPreviewFilePath TEXT,contentVer INTEGER,lastModifiedTime TEXT,size INTEGER,type INTEGER,titleDefault BLOB,providerDefault BLOB" + languages + ")"));
+        }
+    }
+
+    [Fact]
+    public void InstallsWhereTheShellReadsItWithoutMountOrLicence()
+    {
+        string source = MakeTheme();
+        Assert.Equal("Blue", CustomTheme.Install(source, FsRoot).Title);
+
+        // the shell opens ux0:customtheme/<name> like any file, with no theme mount
+        var vfs = new Vfs(FsRoot);
+        string? xml = vfs.Resolve("ux0:customtheme/My_Theme/theme.xml");
+        Assert.Equal(File.ReadAllBytes(Path.Combine(source, "theme.xml")), File.ReadAllBytes(xml!));
+        Assert.True(File.Exists(vfs.Resolve("ux0:customtheme/My_Theme/home/page1.png")));
+        Assert.False(Directory.Exists(FirmwareLayout.Themes.Host(FsRoot)));
+        Assert.False(Directory.Exists(FirmwareLayout.ThemeLicenses.Host(FsRoot)));
+
+        // again, over itself and from the installed folder: one copy, nothing left behind
+        CustomTheme.Install(source, FsRoot);
+        CustomTheme.Install(CustomTheme.Destination(source, FsRoot), FsRoot);
+        Assert.Single(Directory.GetFileSystemEntries(FirmwareLayout.CustomThemes.Host(FsRoot)));
+    }
+
+    [Fact]
+    public void AFolderWithoutAValidThemeXmlIsRefusedWithAClearMessage()
+    {
+        string folder = MakeTheme();
+        File.Delete(Path.Combine(folder, "theme.xml"));
+        Assert.Contains("no theme.xml", Refusal(folder));
+        File.WriteAllText(Path.Combine(folder, "theme.xml"), "<theme><broken></theme>");
+        Assert.Contains("not valid", Refusal(folder));
+        File.WriteAllText(Path.Combine(folder, "theme.xml"), "<package/>");
+        Assert.Contains("does not describe", Refusal(folder));
+    }
+
+    [Theory]
+    [InlineData("..\\secret.png")]
+    [InlineData("home/../../secret.png")]
+    [InlineData("/etc/secret.png")]
+    [InlineData("ux0:data/secret.png")]
+    public void PathsOutsideTheThemeAreRefused(string image) => Assert.Contains(image, Refusal(MakeTheme(image)));
+
+    [Theory]
+    [InlineData("sce_pfs")]
+    [InlineData("sce_sys/package")]
+    public void AnOfficialThemeIsSentToItsPackageAndLicence(string folder)
+    {
+        string theme = MakeTheme();
+        Directory.CreateDirectory(Path.Combine(theme, folder));
+        Assert.Contains("license", Refusal(theme));
+    }
+
+    private string Refusal(string folder)
+    {
+        string message = Assert.Throws<InvalidDataException>(() => CustomTheme.Install(folder, FsRoot)).Message;
+        Assert.False(Directory.Exists(FirmwareLayout.CustomThemes.Host(FsRoot)), "nothing is installed");
+        return message;
+    }
+
+    [Fact]
+    public void TheShellsStartRegistersNewThemesAndForgetsRemovedOnes()
+    {
+        CustomTheme.Install(MakeTheme(), FsRoot);
+        Assert.Equal(0, CustomTheme.Sync(FsRoot)); // the shell never ran: no database to write
+        MakeShellDatabase();
+        Assert.Equal(1, CustomTheme.Sync(FsRoot));
+        Assert.Equal(0, CustomTheme.Sync(FsRoot));
+        Assert.Equal(["ux0:customtheme/My_Theme"], CustomTheme.RegisteredIds(FsRoot)!);
+
+        Directory.Delete(FirmwareLayout.CustomThemes.Host(FsRoot, "My_Theme"), true);
+        Assert.Equal(1, CustomTheme.Sync(FsRoot));
+        Assert.Empty(CustomTheme.RegisteredIds(FsRoot)!);
+    }
+
+    [Fact]
+    public void TheCaptureListsInstalledThemesAndTheActiveOne()
+    {
+        Assert.Equal(["installed themes: none"], SystemTheme.InstalledLines(FsRoot));
+        CustomTheme.Install(MakeTheme(), FsRoot);
+        Directory.CreateDirectory(FirmwareLayout.Themes.Host(FsRoot, "EP0001-TEST"));
+        MakeShellDatabase();
+        CustomTheme.Sync(FsRoot);
+        Assert.Equal(
+            ["installed theme: EP0001-TEST, official, folder ux0:theme/EP0001-TEST, theme.xml MISSING, in the shell's list: NO",
+             "installed theme: My_Theme, custom, folder ux0:customtheme/My_Theme, theme.xml present, in the shell's list: yes"],
+            SystemTheme.InstalledLines(FsRoot));
+
+        var registry = Registry.Open(FsRoot);
+        registry.Define(SystemTheme.CurrentThemeKey, Registry.KeyType.Str, 0x100);
+        Assert.True(registry.Set("/CONFIG/THEME/", "current_theme", "ux0:customtheme/My_Theme\0"u8));
+        Assert.Equal("theme: custom My_Theme, folder ux0:customtheme/My_Theme, theme.xml present", SystemTheme.CaptureLine(registry, FsRoot));
+    }
+
+    [Theory]
+    [InlineData("en", "PS Vita theme")]
+    [InlineData("pt-BR", "Tema de PS Vita")]
+    public void TheLicenceDialogSaysThePackageIsATheme(string language, string kind)
+    {
+        Loc.SetLanguage(language);
+        Assert.Contains(kind, Strings.PkgNeedsLicense(new PkgInfo(PkgKind.VitaTheme, "EP0001-TEST", "PCSE00000", "Blue")), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Blue", Strings.InstalledTheme("Blue"));
+    }
+}

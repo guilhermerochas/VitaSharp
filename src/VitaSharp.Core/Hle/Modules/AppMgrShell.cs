@@ -97,9 +97,8 @@ public sealed partial class AppMgrShell : HleModule
             GuestMemory.W32(status + 0x44, (uint)appId);
             return 0;
         }
-        // the kernel's pseudo ids (as in GetAppIdByAppId): -2 the caller's own application, -4 the one in front. The
-        // Browser passes its own id to its web engine this way ("Parent_app_id:" was -1)
-        return Status(appId switch { -2 => Emu, -4 => Emu.Vita.Foreground, _ => Emu.Vita.ByAppId(appId) }, status);
+        // the Browser passes its own id to its web engine with a pseudo id ("Parent_app_id:" was -1)
+        return Status(Application(appId), status);
     }
 
     /// <summary>(SceUID pid, SceAppMgrAppStatus *status).</summary>
@@ -107,9 +106,23 @@ public sealed partial class AppMgrShell : HleModule
     [Hle("_sceAppMgrGetStatusById")]
     int sceAppMgrGetStatusById(int pid, uint status) => Status(Emu.Vita.ByPid(pid), status);
 
-    /// <summary>The process of an application, by its application id.</summary>
+    /// <summary>
+    /// The application an id stands for. Ids >= 0 are themselves while that application exists; the kernel's pseudo ids
+    /// (FW 3.74 appmgr 0x81002BD8): -2 the caller's own application, -4 the application in front (entry state 2).
+    /// </summary>
+    Emulator? Application(int appId) => appId switch
+    {
+        -2 => Emu,
+        -4 => Emu.Vita.Foreground,
+        >= 0 => Emu.Vita.ByAppId(appId),
+        _ => null,
+    };
+
+    /// <summary>(SceUID appId): the process of an application, pseudo ids included. The shell takes the first
+    /// sceShellUtilLock only from itself (-2) or from the application in front (-4) and answers 0x80101807 to any other:
+    /// Settings locks the PS button before it applies a theme.</summary>
     [Hle]
-    int sceAppMgrGetProcessIdByAppIdForShell(int appId) => Emu.Vita.ByAppId(appId)?.Pid ?? ERR_NOT_FOUND;
+    int sceAppMgrGetProcessIdByAppIdForShell(int appId) => Application(appId)?.Pid ?? ERR_NOT_FOUND;
 
     /// <summary>(const char *name): the shell announces itself ("NPXS19999"); SceAppMgr's shell events go to it.</summary>
     [Hle]
@@ -180,22 +193,13 @@ public sealed partial class AppMgrShell : HleModule
     /// <summary>(int state): kept in the state block (+0x14) for libpaf's next sceAppMgrGetAppMgrState.</summary>
     [Hle] int sceAppMgrSetSystemImposeState2(int state) { SetAppMgrState(0x14, state); return 0; }
 
-    /// <summary>(int appId): the application id an id stands for. Ids >= 0 are themselves while that application
-    /// exists; the kernel's pseudo ids (appmgr 0x81002BD8): -2 the caller's own application, -4 the application in the
-    /// foreground (entry state 2). The shell's music player asks for -4 and -2. -1 when there is none; only the shell may
-    /// ask (0x8080201F).</summary>
+    /// <summary>(int appId): the application id an id stands for (<see cref="Application"/>). The shell's music player
+    /// asks for -4 and -2. -1 when there is none; only the shell may ask (0x8080201F).</summary>
     [Hle]
     int sceAppMgrGetAppIdByAppId(int appId)
     {
         if (!Emu.IsShell) return ERR_NOT_SHELL;
-        Emulator? p = appId switch
-        {
-            -2 => Emu,
-            -4 => Emu.Vita.Foreground,
-            >= 0 => Emu.Vita.ByAppId(appId),
-            _ => null,
-        };
-        return p?.AppId ?? -1;
+        return Application(appId)?.AppId ?? -1;
     }
 
     /// <summary>(SceAppMgrBgmState *state, 0x20 bytes; FW 3.74 appmgr 0x81007844, from the kernel's BGM routing):
