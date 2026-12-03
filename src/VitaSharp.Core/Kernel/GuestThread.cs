@@ -662,7 +662,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 case ExitReason.Halt:
                     throw new GuestThreadExitException(0, false);
                 case ExitReason.Breakpoint:
-                    if (TryDeliverToRuntime(s, VitaSharp.Core.Hle.Modules.VmThreads.KindDebug, 0))
+                    if (TryDeliverToRuntime(s, VitaSharp.Core.Hle.Modules.VmThreads.KindDebug, 0, out _))
                     {
                         break;
                     }
@@ -675,9 +675,8 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 {
                     if (ReachedDefaultExceptionHandler(s, out string unhandled, out uint unhandledKind))
                     {
-                        if (unhandledKind == ExceptionDataAbort)
+                        if (TakeUnhandledException(s, unhandledKind))
                         {
-                            LetDataAbortThrough(s);
                             break;
                         }
 
@@ -698,7 +697,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                             break;
                         }
 
-                        if (TryDeliverToRuntime(s, VitaSharp.Core.Hle.Modules.VmThreads.KindPrefetchAbort, s->SvcPc))
+                        if (TryDeliverToRuntime(s, VitaSharp.Core.Hle.Modules.VmThreads.KindPrefetchAbort, s->SvcPc, out _))
                         {
                             break;
                         }

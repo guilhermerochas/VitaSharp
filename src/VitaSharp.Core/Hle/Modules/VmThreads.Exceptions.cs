@@ -24,6 +24,9 @@ public sealed unsafe partial class VmThreads
     private const uint AllKinds = KindDataAbort | KindPrefetchAbort | KindDebug;
     private const uint MaxInfoSize = 0x18;
 
+    /// <summary>The answer of <see cref="Deliver"/> for a process none of whose threads ever waited for its exceptions.</summary>
+    internal const string NoWaiter = "not delivered (no thread of the process waits for them)";
+
     private readonly object _exceptionLock = new();
     [SnapshotMissing] // states of builds before it: no exception was ever queued
     private readonly List<VmException> _pendingExceptions = [];
@@ -184,8 +187,9 @@ public sealed unsafe partial class VmThreads
     /// <summary>
     /// The CPU exception of <paramref name="thread"/> (already suspended by the caller) goes to the queue and wakes the
     /// waiters. False when no thread of the process waits for exceptions, or the thread is the waiter itself.
+    /// <paramref name="answer"/> says who got it, or why nobody did.
     /// </summary>
-    internal bool Deliver(GuestThread thread, uint kind, uint address, uint pc)
+    internal bool Deliver(GuestThread thread, uint kind, uint address, uint pc, out string answer)
     {
         GuestThread[] waiters;
         int pendingCount;
@@ -195,6 +199,7 @@ public sealed unsafe partial class VmThreads
         {
             if (!_exceptionDeliveryArmed || _exceptionWaiters.Contains(thread))
             {
+                answer = _exceptionDeliveryArmed ? "not delivered (the thread is the one that waits for them)" : NoWaiter;
                 return false;
             }
 
@@ -205,12 +210,13 @@ public sealed unsafe partial class VmThreads
             _inFlight[thread.Uid] = new InFlightException(exception);
         }
 
+        answer = $"delivered to {(waiters.Length == 0 ? "the queue (no waiter now)" : $"'{waiters[0].Name}'")}";
         if (previous != null)
         {
             Log.Warn($"[vm-exception] second exception of thread '{thread.Name}' uid=0x{thread.Uid:X} while the first ({KindName(previous.Exception.Kind)} at pc 0x{previous.Exception.Pc:X8}, delivered {ElapsedMs(previous.DeliveredAt)} ms ago) is not resumed yet: taken by the waiter {(previous.Taken ? "yes" : "no")}, context set {(previous.ContextSet ? "yes" : "no")}");
         }
 
-        Log.Info($"[vm-exception] {KindName(kind)} of thread '{thread.Name}' uid=0x{thread.Uid:X} at pc 0x{pc:X8} ({CodeAt(pc, thread.Core.State->Thumb != 0)}) address 0x{address:X8} (kind 0x{kind:X}): thread suspended, delivered to {(waiters.Length == 0 ? "the queue (no waiter now)" : $"'{waiters[0].Name}'")}; queue {pendingCount} pending, {waiters.Length} waiting");
+        Log.Info($"[vm-exception] {KindName(kind)} of thread '{thread.Name}' uid=0x{thread.Uid:X} at pc 0x{pc:X8} ({CodeAt(pc, thread.Core.State->Thumb != 0)}) address 0x{address:X8} (kind 0x{kind:X}): thread suspended, {answer}; queue {pendingCount} pending, {waiters.Length} waiting");
         foreach (GuestThread waiter in waiters)
         {
             lock (waiter.WaitLock)

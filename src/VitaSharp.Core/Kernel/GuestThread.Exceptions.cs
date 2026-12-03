@@ -8,8 +8,9 @@ namespace VitaSharp.Core.Kernel;
 /// <summary>
 /// CPU exceptions delivered to the kernel's exception handlers. On the Vita an undefined instruction, a prefetch abort
 /// or a data abort enters the exception vector in undefined or abort mode, and the SceExcpmgr vector runs the chain of
-/// handlers kernel modules registered for that kind (<see cref="ProcessmgrKernel.ExceptionVector"/>); the last one is
-/// the firmware's default handler, which ends the process. VitaSharp does the same when a handler is registered: the
+/// handlers kernel modules registered for that kind (<see cref="ProcessmgrKernel.ExceptionVector"/>) in priority order.
+/// The thread manager's own handlers come after the plugins' (priority 4: an abort of a user thread goes to the process's
+/// exceptions, <see cref="TryDeliverToRuntime"/>; priority 6 ends the process when it did not). VitaSharp does the same when a handler is registered: the
 /// thread enters the exception mode (<see cref="ExceptionModes.EnterException"/>) and runs the chain; a handler that
 /// takes the exception returns to user code itself (RFE, SUBS PC, LR), and one that reaches the default handler gets
 /// the fault reported as before. With no handler registered nothing changes.
@@ -167,18 +168,61 @@ public sealed unsafe partial class GuestThread
 
         ExceptionModes.WriteCpsr(s, ExceptionModes.ReadSpsr(s));
         s->R[15] = _deliveredFaultPc;
+        s->SvcPc = _deliveredFaultPc;
         message = $"{_deliveredFault} (no exception handler took it)";
         _deliveredFault = null;
-        CpuExceptionLedger.Outcome outcome = kind == ExceptionDataAbort ? CpuExceptionLedger.Outcome.LetThrough : CpuExceptionLedger.Outcome.Reported;
-        _emu?.Vita.CpuExceptions.Resolve(_deliveredSequence, outcome, _deliveredFaultPc, s->Mode);
-        _deliveredSequence = 0;
         return true;
+    }
+
+    /// <summary>
+    /// Every kernel handler passed the exception on (the interrupted state is back in place): an abort goes to the
+    /// process's exceptions next, as the thread manager's handler does after the plugins' (threadmgr 3.74: registered
+    /// for the data and prefetch aborts with priority 4; an undefined instruction never goes to the process). One the
+    /// process does not take is let through (data abort). False: the caller reports the fault.
+    /// </summary>
+    private bool TakeUnhandledException(CpuState* s, uint kind)
+    {
+        long sequence = _deliveredSequence;
+        _deliveredSequence = 0;
+        string? answer = null;
+        if (kind == ExceptionDataAbort)
+        {
+            // the fault that entered the chain: an abort inside a handler replaced AbortAddr, not the DFAR
+            s->AbortAddr = s->Dfar;
+            TakeByProcessOrLetThrough(s, sequence);
+            return true;
+        }
+
+        uint faultPc = s->SvcPc;
+        if (kind == ExceptionPrefetchAbort && TryDeliverToRuntime(s, VmThreads.KindPrefetchAbort, faultPc, out answer))
+        {
+            _emu?.Vita.CpuExceptions.Resolve(sequence, CpuExceptionLedger.Outcome.ToProcess, faultPc, ExceptionModes.User, answer);
+            return true;
+        }
+
+        _emu?.Vita.CpuExceptions.Resolve(sequence, CpuExceptionLedger.Outcome.Reported, faultPc, s->Mode, answer);
+        return false;
+    }
+
+    /// <summary>A data abort no kernel handler took: the process's exceptions get it, else its page is let through.</summary>
+    private void TakeByProcessOrLetThrough(CpuState* s, long sequence)
+    {
+        uint faultPc = s->SvcPc;
+        if (TryDeliverToRuntime(s, VmThreads.KindDataAbort, s->AbortAddr, out string answer))
+        {
+            // the runtime may have set the thread's context already: nothing here reads or writes it
+            _emu?.Vita.CpuExceptions.Resolve(sequence, CpuExceptionLedger.Outcome.ToProcess, faultPc, ExceptionModes.User, answer);
+            return;
+        }
+
+        _emu?.Vita.CpuExceptions.Resolve(sequence, CpuExceptionLedger.Outcome.LetThrough, faultPc, s->Mode, answer);
+        LetDataAbortThrough(s);
     }
 
     /// <summary>
     /// A guest access hit a page no block maps while a data abort handler is registered (<see cref="ExitReason.DataAbort"/>,
     /// <see cref="DataAborts"/>): the access enters the kernel's data abort chain (abort mode, LR = the instruction + 8,
-    /// DFSR/DFAR). One taken in a handler (an exception mode), or by no handler, is let through.
+    /// DFSR/DFAR). One no handler takes goes to the process's exceptions, and one they do not take is let through.
     /// </summary>
     private void TakeDataAbort(CpuState* s)
     {
@@ -186,10 +230,15 @@ public sealed unsafe partial class GuestThread
         bool write = (s->AbortStatus & DataAborts.WriteNotRead) != 0;
         string message = $"Data abort: {(write ? "write to" : "read of")} unmapped address 0x{s->AbortAddr:X8} at 0x{s->SvcPc:X8}";
         // a delivered one is logged by the system's CpuExceptionLedger
-        if (!TryDeliverException(s, ExceptionDataAbort, s->SvcPc, message) && !TryDeliverToRuntime(s, VmThreads.KindDataAbort, s->AbortAddr))
+        if (TryDeliverException(s, ExceptionDataAbort, s->SvcPc, message))
         {
-            LetDataAbortThrough(s);
+            return;
         }
+
+        bool inHandler = s->Mode is ExceptionModes.Abort or ExceptionModes.Undefined;
+        string reason = inHandler ? "none (the fault is inside an exception handler)" : "none registered";
+        long sequence = _emu?.Vita.CpuExceptions.Deliver(ExceptionDataAbort, Name, s->SvcPc, s->AbortAddr, s->Thumb != 0, 0, reason) ?? 0;
+        TakeByProcessOrLetThrough(s, sequence);
     }
 
     private VmThreads? _vmThreads;
@@ -198,11 +247,14 @@ public sealed unsafe partial class GuestThread
     /// The exception of a user-mode thread goes to its process's managed runtime (<see cref="VmThreads.Deliver"/>) when
     /// a thread of the process waits for exceptions: the thread stops at the faulting instruction, suspended (it parks
     /// at the top of the run loop) until the runtime resumes it, as the threadmgr suspends it. False otherwise.
+    /// <paramref name="answer"/> says who got it, or why nobody did.
     /// </summary>
-    internal bool TryDeliverToRuntime(CpuState* s, uint kind, uint address)
+    internal bool TryDeliverToRuntime(CpuState* s, uint kind, uint address, out string answer)
     {
+        answer = VmThreads.NoWaiter;
         if (s->Mode != ExceptionModes.User || _emu?.Hle is not { } hle)
         {
+            answer = "not delivered (the fault is in kernel code)";
             return false;
         }
 
@@ -236,7 +288,7 @@ public sealed unsafe partial class GuestThread
             SuspendCount++;
         }
 
-        if (!runtime.Deliver(this, kind, address, pc))
+        if (!runtime.Deliver(this, kind, address, pc, out answer))
         {
             lock (_suspendLock)
             {
