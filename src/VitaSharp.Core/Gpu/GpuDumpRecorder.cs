@@ -617,6 +617,8 @@ public sealed unsafe class GpuDumpRecorder
         summary["raw-bytes"] = _result.RawBytes.ToString();
         summary["seconds"] = _result.Seconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
         summary["recorder-worker-ms"] = _result.WorkerMs.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+        // the worker's waits for the compressors are not in the worker's time above
+        summary["recorder-wait-ms"] = _result.WriterWaitMs.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
         byte[] text = System.Text.Encoding.UTF8.GetBytes(summary.Text);
         _out.Add(Compress(GpuDumpFormat.ChunkEnd, text, text.Length, recycle: false));
         _out.CompleteAdding();
