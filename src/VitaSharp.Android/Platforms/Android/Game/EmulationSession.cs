@@ -227,6 +227,7 @@ public sealed partial class EmulationSession : IDisposable
             PreRollStateMaxBytes = 128L << 20,
             // the image an incremental state keeps (the non-zero guest memory) does not fit a phone's budget
             IncrementalStates = false,
+            KernelNotes = false,
             EncoderQueueFrames = 48,
             DumpMaxFrames = 1800,
             StopHint = Loc.Get("MStopHint"),

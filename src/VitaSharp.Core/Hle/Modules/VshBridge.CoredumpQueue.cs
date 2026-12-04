@@ -144,13 +144,16 @@ public sealed partial class VshBridge
     /// <summary>The core file's name, as the module formats it (psp2core-%010u-0x%010x-%s.psp2dmp).</summary>
     internal static string CoreFileName(uint id, uint pid, string titleId) => $"psp2core-{id:D10}-0x{pid:x10}-{titleId}.psp2dmp";
 
+    private List<GuestMemory.Block> UserBlocks(Emulator process) =>
+        Emu.Memory.Blocks().FindAll(b => b.Region != MemoryRegion.Kernel && (b.Space == null || ReferenceEquals(b.Space, process.Space)));
+
     private void WriteCoreFile(string directory, int id, Emulator process, CoredumpRequest request)
     {
         Directory.CreateDirectory(directory);
         string name = CoreFileName((uint)id, (uint)process.Pid, process.TitleId.Length > 0 ? process.TitleId : "unknown");
         string path = Path.Combine(directory, name);
         string temporary = path + ".tmp";
-        List<GuestMemory.Block> blocks = Emu.Memory.Blocks().FindAll(b => b.Region != MemoryRegion.Kernel && (b.Space == null || ReferenceEquals(b.Space, process.Space)));
+        List<GuestMemory.Block> blocks = UserBlocks(process);
         CoredumpMemory memory = DumpedMemory(process, blocks, request.Mask);
         List<byte[]> notes = FirmwareNotes(process, blocks, request, memory);
         notes.Add(TextNote(CoreText(id, process)));

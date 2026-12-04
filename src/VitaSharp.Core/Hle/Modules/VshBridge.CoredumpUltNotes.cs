@@ -27,7 +27,7 @@ public sealed partial class VshBridge
         }
     }
 
-    private static byte[] UltInfo(DebugPerf objects, Emulator process, int count)
+    private static byte[] UltInfo(DebugPerf objects, Emulator process, int count, List<int>? runtimes = null)
     {
         using var body = new MemoryStream();
         using var writer = new BinaryWriter(body);
@@ -45,6 +45,8 @@ public sealed partial class VshBridge
                     BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(0x30), threads);
                 }
 
+                writer.Flush();
+                runtimes?.Add((int)body.Position);
                 writer.Write(record);
                 foreach (uint thread in UlobjList(process, threads, (list, max) => objects.ksceUlobjMgr_3D6E2EF3ThroughEntry(process.Pid, runtime, list, max, 0)))
                 {

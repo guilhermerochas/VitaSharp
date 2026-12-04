@@ -83,7 +83,9 @@ public sealed partial class VshBridge
         }
     }
 
-    private static byte[] SyncNoteBody(ThreadmgrKernel threadmgr, SyncNote note, Emulator process, List<(KernelObject Object, byte[] Info)> objects)
+    /// <summary>The note's bytes after its version word; <paramref name="records"/> gets where each object's record starts.</summary>
+    private static byte[] SyncNoteBody(ThreadmgrKernel threadmgr, SyncNote note, Emulator process, List<(KernelObject Object, byte[] Info)> objects,
+        List<int>? records = null)
     {
         using var body = new MemoryStream();
         using var writer = new BinaryWriter(body);
@@ -97,6 +99,8 @@ public sealed partial class VshBridge
             }
 
             byte[] record = SyncRecord(threadmgr, note, process, item, info, waiters);
+            writer.Flush();
+            records?.Add((int)body.Position);
             writer.Write(record, 0, note.HeadSize);
             WriteWaiters(writer, threadmgr.WaitingThreads(item), Math.Min(waiters, MaxDumpedWaiters), note.WaiterSize);
             writer.Write(record, note.HeadSize, note.RecordSize - note.HeadSize);
@@ -141,8 +145,7 @@ public sealed partial class VshBridge
         {
             // the UID in the work area of its lightweight mutex, as the process's memory has it
             uint mutexWork = BinaryPrimitives.ReadUInt32LittleEndian(info.AsSpan(0x30));
-            uint word = mutexWork + Mutex.LwUidOffset;
-            BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(0x30), GuestMemory.IsMapped(word) ? GuestMemory.R32(word) : 0);
+            GuestMemory.TryReadMapped(mutexWork + Mutex.LwUidOffset, record.AsSpan(0x30, 4));
         }
 
         return record;

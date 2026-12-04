@@ -81,6 +81,9 @@ public sealed class SessionCaptureOptions
     /// with VITASHARP_CAPTURE_FILES_MB / --capture-files-mb=MB keeps the bytes up to it, and the report says the capture
     /// holds data of the game.</summary>
     public long MaxFileBytes;
+    /// <summary>Writes the notes of a core dump of the open game as text (kernel_notes_start.txt / kernel_notes_stop.txt).
+    /// Off on Android.</summary>
+    public bool KernelNotes = true;
     /// <summary>Keeps the bytes read from the title's save data too (by default only their hashes: a save is the
     /// player's); VITASHARP_CAPTURE_SAVEDATA=1 / --capture-savedata.</summary>
     public bool KeepSaveData;
@@ -1173,6 +1176,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         // recording was scheduled for goes on from here
         _recordingBegun.Set();
         WriteText(dir, "threads_start.txt", _options.Threads);
+        WriteKernelNotes(dir, "start");
         WriteText(dir, "context.txt", () => SafeDescribe("start of the recording"));
         Cpu.HotBlockSamples.Begin();
 
@@ -1386,6 +1390,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         }
 
         Step(r, "threads_stop.txt", () => WriteText(r.Dir, "threads_stop.txt", _options.Threads));
+        WriteKernelNotes(r.Dir, "stop");
         var closed = new ManualResetEventSlim();
         BlockingCollection<Work>? encoderQueue = _queue;
         lock (_lock)
@@ -1702,6 +1707,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         sb.AppendLine($"  gpu{GpuDumpFormat.Extension}              GPU dump from the start (replay-gpu)");
         sb.AppendLine("  audio/, audio_mix.wav guest audio ports and NGS voices as WAVs (files.txt: start times), and their mix");
         sb.AppendLine("  threads_*.txt         guest threads at the start and stop; hle_errors.txt; log.txt");
+        sb.AppendLine("  kernel_notes_*.txt    the notes of a core dump of the open game: threads, what they wait on, modules, files (desktop)");
         sb.AppendLine("  io_failures.txt       every failed open/dopen/getstat/chstat/remove/mkdir/rmdir/rename since the boot (guest path, error, count), then the latest 64 of those calls with their results (successful ones too: the last IO before a guest gave up)");
         sb.AppendLine("  files/                what the game read from its own mounts (app0, savedata0, addcont0...): files.tsv, blobs.bin");
         sb.AppendLine($"  {HleCallTrace.FileName}         every HLE call of the recording: thread, function, r0-r3, result, return address");
@@ -1807,6 +1813,38 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
             sb.AppendLine($"(thread list changed while reading: {e.Message})");
         }
         return sb.ToString();
+    }
+
+    private void WriteKernelNotes(string dir, string moment)
+    {
+        if (_options.KernelNotes)
+        {
+            WriteText(dir, $"kernel_notes_{moment}.txt", () => DescribeKernelNotes(_emu, _privacy));
+        }
+    }
+
+    /// <summary>The notes a core dump of the open game has (threads, synchronization objects, fibers, modules, memory blocks,
+    /// files), as text and without its memory; the game goes on meanwhile.</summary>
+    internal static string DescribeKernelNotes(Emulator emu, CapturePrivacy privacy)
+    {
+        Emulator? game = OpenGame(emu);
+        Hle.Modules.VshBridge? bridge = game?.Hle.Modules.OfType<Hle.Modules.VshBridge>().FirstOrDefault();
+        if (game == null || bridge == null)
+        {
+            return "(no game open)" + Environment.NewLine;
+        }
+
+        return $"notes of a core dump of {CaptureContext.Name(game)}, read while it runs (no memory of the game)" + Environment.NewLine
+               + bridge.LiveNotes(game, privacy.RedactField);
+    }
+
+    /// <summary>The application in front, or the game behind the shell; null when only the shell runs.</summary>
+    private static Emulator? OpenGame(Emulator emu)
+    {
+        Emulator front = emu.Vita.Foreground ?? emu;
+        return front.IsShell
+            ? emu.Vita.Processes.FirstOrDefault(p => !p.IsShell && !p.IsKernelProcess && p.IsGameProgram && !p.IsSystemProgram)
+            : front;
     }
 
     private void WriteText(string dir, string name, Func<string>? text)

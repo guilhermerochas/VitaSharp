@@ -176,6 +176,17 @@ public sealed unsafe partial class Fiber
         return address;
     }
 
+    /// <summary>Every fiber's name and state, for the notes of the F8 capture: read from here and not from the objects in the
+    /// game's memory, which only a dump of a suspended process may bring up to date.</summary>
+    internal List<(string Name, string State)> FibersForCapture()
+    {
+        lock (_fibers)
+        {
+            return _fibers.Values.Select(fiber => (fiber.Name, string.Create(CultureInfo.InvariantCulture,
+                $"address=0x{fiber.Address:X} {fiber.Status} entry=0x{fiber.Entry:X} context=0x{fiber.ContextAddr:X} context-size=0x{fiber.ContextSize:X}"))).ToList();
+        }
+    }
+
     /// <summary>The F8 capture's lines: the fiber each thread runs and how many wait for their turn. Empty without
     /// fibers.</summary>
     internal static List<string> CaptureLines(Emulator process)

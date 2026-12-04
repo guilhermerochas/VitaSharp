@@ -2382,10 +2382,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   A abertura do decodificador (2B74706E) e as decodificações são RPCs ao firmware do motor (tabelas em
   0x81017cd4/0x81017d34); emular o motor, ou o protocolo dos seus RPCs, é o trabalho que falta. Falta também:
   - Quem zera a palavra de presença e limpa o flag quando a mídia sai (o driver do cartão; não se emula a retirada).
-  - SceIofilemgrForDriver NID_5B7E5AB8 (id -> caminho pela tabela de 0x20 entradas de 0x38 bytes em 0x81022b30, marca
-    a palavra +8 do bloco extra do mount e acorda o event flag dele: aviso de troca de mídia; achar quem preenche a
-    tabela) e NID_DD46CD63 (para cada objeto de arquivo da classe do módulo com +0x38 == mount, flags +0x40 & máscara e
-    +0x44 == 0, envia o aviso e marca +0x44: precisa desses campos no objeto de arquivo).
   - SceCoredumpForDriver: notas do .psp2dmp que faltam (a suspensão do processo durante o dump está feita). Da tabela do
     módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 48 estão
     feitas. As outras 2:
@@ -2395,8 +2391,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
       (0x81000468; a chave sai do SceSblSsMgrForDriver 934DB6B5) e ler as linhas "nome: valor".
     - GPU_INFO 0x2000 v5: o despejo dos registradores da GPU (SceGpuEs4ForDriver F001AE90 dá o tamanho e 14ECCFCD o conteúdo),
       só no dump de causa 1, uma GPU travada. A GPU emulada nunca trava (tamanho 0) e a nota não existe. Nada a fazer.
-    - F8: a captura não inclui as notas. Falta tirá-las sem suspender o jogo (o dump suspende o processo, com os eventos de
-      troca de aplicativo) e passar os textos delas pelo filtro de dados pessoais, que só trata arquivos de texto.
   - SceAppMgrForDriver 1574E1A4: a checagem de conta do param.sfo do save (0x81017c74), alcançada só quando o processador
     seguro decifrar sealedkey/keystone.
   O que já foi feito (SceCodecEngineWrapperForDriver 5: F9495589, C7C150AE, 03EA6C2A, 1C2BC9F7, D1F94D9D; SceCoredump
@@ -5664,6 +5658,11 @@ adiante.
   ainda não. Teste: `CoredumpKernelTests.DumpRequestsTakeTheTwoSlotsAndWriteTheCoreFile` (falha sem a mudança; 50x,
   0 falhas). Testar: com `VITASHARP_COREDUMP_DIR=<pasta>`, um jogo que trava faz o sistema pedir o dump e o
   `psp2core-*.psp2dmp` aparece na pasta.
+- [ ] (04/12/2026, falta testar) [P2][M] F8 no PC: a captura leva as notas de um core dump do jogo aberto, em texto
+  (`kernel_notes_start.txt` e `kernel_notes_stop.txt`: threads e registradores, semáforos, mutexes, eventos e quem espera neles,
+  fibras, libult, módulos, blocos de memória, arquivos abertos), lidas com o jogo rodando, sem a memória dele e sem dados
+  pessoais (feat/f8notes, `VshBridge.CoredumpText.cs`). Teste: `CaptureKernelNotesTests`. Testar: gravar com F8 num jogo;
+  ele não para e os dois arquivos estão na pasta da captura.
 - [ ] (25/11/2026, falta testar) [P2][G] Eventos de erro de E/S e aviso de troca de mídia do iofilemgr 3.74
   (fix/small3, `IoFileMgr.ErrorEvents.cs`). O módulo monta na partida uma tabela de 32 pontos de montagem (id, o
   caminho interno do sistema de arquivos e o dispositivo: 0x800 "/ux/exfat" ux0:, 0x200 os0:, ...).

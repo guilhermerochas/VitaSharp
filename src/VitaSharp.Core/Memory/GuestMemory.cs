@@ -1247,6 +1247,36 @@ public sealed unsafe partial class GuestMemory : IDisposable
         return (Volatile.Read(ref bits[addr >> 18]) & (1UL << (int)((addr >> 12) & 63))) != 0;
     }
 
+    /// <summary>Copies guest memory of the calling thread's space; false when a page of it is not mapped. The pages cannot be
+    /// freed meanwhile, so a reader needs no guest thread to stand still.</summary>
+    public static bool TryReadMapped(uint addr, Span<byte> destination)
+    {
+        if (destination.IsEmpty)
+        {
+            return true;
+        }
+
+        if (Instance is not { } memory)
+        {
+            return false;
+        }
+
+        lock (memory._lock)
+        {
+            ulong end = (ulong)addr + (uint)destination.Length;
+            for (ulong page = addr & ~(ulong)(PageSize - 1); page < end; page += PageSize)
+            {
+                if (page > uint.MaxValue || !IsMapped((uint)page))
+                {
+                    return false;
+                }
+            }
+
+            new ReadOnlySpan<byte>(Base + addr, destination.Length).CopyTo(destination);
+            return true;
+        }
+    }
+
     public static uint AlignUp(uint v, uint a) => (v + a - 1) & ~(a - 1);
 
     public void Dispose()
