@@ -48,7 +48,8 @@ internal sealed unsafe class PointerCursor
     public bool IsOn { get; set; } = CoreOptions.Get(CoreOptions.Pointer) != "off";
 
     /// <summary>Follows the frontend's pointer: once per retro_run, after the touches (<see cref="RetroTouch"/>).</summary>
-    public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
+    /// <param name="isStick">The mouse moves a stick: a pointer would run over the picture while the player aims.</param>
+    public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, bool isStick)
     {
         bool wasHeld = _isHeld;
         _isHeld = input(0, RetroDeviceApi.DevicePointer, 0, RetroDeviceApi.PointerPressed) != 0;
@@ -61,7 +62,7 @@ internal sealed unsafe class PointerCursor
         }
 
         _at = at;
-        _framesLeft = at != before || _isHeld ? FramesAtRest : Math.Max(_framesLeft - 1, 0);
+        _framesLeft = isStick ? 0 : at != before || _isHeld ? FramesAtRest : Math.Max(_framesLeft - 1, 0);
         _place = RetroTouch.Point(input, 0);
         if (_isHeld && !wasHeld && _touches < LoggedTouches)
         {

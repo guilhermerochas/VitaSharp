@@ -85,6 +85,39 @@ public sealed unsafe partial class LibretroDevicesTests
         Assert.Contains("vitasharp_pointer=Mouse pointer over the picture in full screen; on|off", s_declared);
     }
 
+    /// <summary>A mouse that is a stick aims: the pointer is there only for a dialog, whose buttons the mouse presses.</summary>
+    [Theory]
+    [InlineData("right")]
+    [InlineData("left")]
+    public void AMouseThatIsAStickHasNoPointer(string stick)
+    {
+        Option(MouseStickOption, stick);
+        HostServices host = LoadInFullScreen();
+        MoveMouse(0x1000, 0x1000);
+        Call("retro_run");
+        MoveMouse(0x2000, 0x1000);
+        Call("retro_run");
+        Assert.Equal((-1, -1), Tip());
+
+        int? answer = null;
+        host.MessageDialog!.Open(new MessageDialogRequest("?", [new("OK", 1)]), chosen => answer = chosen);
+        MoveMouse(-0x7FFF, -0x7FFF); // the corner, which the dialog leaves to the game's picture
+        Call("retro_run");
+        Assert.Equal(0u, s_screen[0] & 0xFFFFFF); // its edge
+        Press(PadB);
+        Assert.NotNull(answer);
+        MoveMouse(0x1000, 0x1000);
+        Call("retro_run");
+        Assert.Equal((-1, -1), Tip());
+
+        Option(MouseStickOption, "off");
+        s_optionsChanged = true;
+        Call("retro_run");
+        MoveMouse(0x2000, 0x1000);
+        Call("retro_run");
+        Assert.NotEqual((-1, -1), Tip());
+    }
+
     /// <summary>RetroArch's dinput driver gives no mouse button to a player whose mouse index is not 0.</summary>
     [Fact]
     public void TheRightButtonIsTheRearPanelAlsoWhenTheFrontendKeepsIt()

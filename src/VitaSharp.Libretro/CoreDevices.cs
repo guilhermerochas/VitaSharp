@@ -121,7 +121,7 @@ internal sealed unsafe class CoreDevices
 
             _arControls.ReadMouse(wheel, _mouseMode != MouseMode.Motion, input);
             Pad.Read(input, ReadMouseStick(input), _keyboard, _arControls, _dialogs); // the pointer last (RetroTouch)
-            Cursor.Read(input);
+            Cursor.Read(input, _mouseMode != MouseMode.Motion && !_dialogs.HasPad);
         }
 
         _motion?.Update();

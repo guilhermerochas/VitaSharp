@@ -343,7 +343,8 @@ desktop, a controller's sensors win for as long as they are there, and until a k
 
 The mouse's movement also goes to the stick, so the pointer still touches with the left button, which the desktop, with its
 cursor captured, does not do. RetroArch keeps counting the movement at the edge of the screen (`winraw_input.c`); F11 keeps the
-cursor inside its window. While a dialog is open the stick is at rest: the mouse presses the dialog's buttons.
+cursor inside its window. While a dialog is open the stick is at rest: the mouse presses the dialog's buttons. The pointer of full
+screen (Input, above) is drawn only then.
 
 ### Dialogs
 
