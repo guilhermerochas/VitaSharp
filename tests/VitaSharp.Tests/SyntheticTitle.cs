@@ -322,6 +322,31 @@ public static partial class SyntheticTitle
         public void Label(string name) => _labels[name] = _words.Count;
         public void Emit(uint word) => _words.Add(_ => word);
 
+        /// <summary>The address of the next instruction.</summary>
+        public uint Here => origin + (uint)_words.Count * 4;
+
+        /// <summary>Calls <paramref name="target"/>: the fifth argument on goes on the stack; r0-r3 last, r12 is the scratch
+        /// register.</summary>
+        public void Call(uint target, params Argument[] arguments)
+        {
+            for (int i = arguments.Length - 1; i >= 0; i--)
+            {
+                int register = i < 4 ? i : 12;
+                LdrLiteral(register, arguments[i].Value);
+                if (arguments[i].Loaded)
+                {
+                    Emit(0xE5900000 | (uint)register << 16 | (uint)register << 12); // ldr register, [register]
+                }
+
+                if (i >= 4)
+                {
+                    Emit(0xE58DC000 | (uint)(i - 4) * 4);                           // str r12, [sp, #n]
+                }
+            }
+
+            Bl(target);
+        }
+
         public void Bl(uint target) => _words.Add(pc => 0xEB000000 | ((target - (pc + 8)) >> 2 & 0xFFFFFF));
 
         public void Branch(string label, uint cond) =>

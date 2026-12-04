@@ -152,6 +152,10 @@ public static partial class SaveStates
     /// them, the capture of the state with the game paused (the PERF line of the Gravar tudo pre-roll; tests).</summary>
     public static (double HeldMs, double CaptureMs) LastStop { get; private set; }
 
+    /// <summary>Of the save being taken: how long the wait for the safe point had the GPU waiting for the display
+    /// (<see cref="Gpu.GpuQueue.WaitsForDisplay"/>).</summary>
+    private static TimeSpan s_displayWait;
+
     /// <summary>One save or load at a time: the Gravar tudo pre-roll saves every 30 s on its own thread, and one that ran
     /// during a load (Tearaway in debug mode) resumed the emulation the load had paused, so the load failed half done
     /// ("the guest clock is restored only while the emulation is paused") and the pre-roll state was taken from
@@ -162,6 +166,7 @@ public static partial class SaveStates
     {
         CheckSystem(emu);
         CheckModules(emu);
+        s_displayWait = TimeSpan.Zero;
         var sw = Stopwatch.StartNew();
         bool wasPaused = EmulationPause.IsPaused;
         string? tmp = path != null ? path + ".tmp" : null;
@@ -211,6 +216,7 @@ public static partial class SaveStates
                         {
                             long pausedMs = sw.ElapsedMilliseconds;
                             LastStop = (sw.Elapsed.TotalMilliseconds, Stopwatch.GetElapsedTime(captureStart).TotalMilliseconds);
+                            string stopped = FormattableString.Invariant($"{pausedMs} ms with the game stopped: {LastStop.HeldMs - LastStop.CaptureMs:F0} ms until the safe point, {s_displayWait.TotalMilliseconds:F0} of them with the GPU waiting for the display, and {LastStop.CaptureMs:F0} ms copying");
                             pages?.Commit(incremental!);
                             // a recording's HLE trace notes where every thread was (a re-run from this state is compared from there)
                             VitaSharp.Core.Capture.HleCallTrace.MarkState(kinds.Select(k => (k.Key, k.Value == GuestThread.SafeKind.Reissue)));
@@ -239,7 +245,7 @@ public static partial class SaveStates
                                     }
                                 }
 
-                                Log.Info($"Save state: in memory in {sw.ElapsedMilliseconds} ms ({pausedMs} ms with the game stopped; {(output.CanSeek ? (output.Position - start) / 1024 : 0)} KB, {kinds.Count} threads)");
+                                Log.Info($"Save state: in memory in {sw.ElapsedMilliseconds} ms ({stopped}; {(output.CanSeek ? (output.Position - start) / 1024 : 0)} KB, {kinds.Count} threads)");
                                 return header;
                             }
 
@@ -254,7 +260,7 @@ public static partial class SaveStates
                             }
 
                             File.Move(tmp!, path!, overwrite: true);
-                            Log.Info($"Save state: {path} written in {sw.ElapsedMilliseconds} ms ({pausedMs} ms with the game stopped; {new FileInfo(path!).Length / 1024} KB, {kinds.Count} threads)");
+                            Log.Info($"Save state: {path} written in {sw.ElapsedMilliseconds} ms ({stopped}; {new FileInfo(path!).Length / 1024} KB, {kinds.Count} threads)");
                             return header;
                         }
                     }
@@ -309,7 +315,7 @@ public static partial class SaveStates
             {
                 for (int i = 0; i < 400 && OpenScene(emu) != null; i++)
                 {
-                    GuestClock.SleepPastLimit(1);
+                    SleepForSave(emu, 1);
                 }
 
                 held.AddRange(Hold(emu));
@@ -331,7 +337,7 @@ public static partial class SaveStates
             }
 
             held.Clear();
-            GuestClock.SleepPastLimit(5);
+            SleepForSave(emu, 5);
         }
         return why ?? "timed out";
     }
@@ -438,7 +444,19 @@ public static partial class SaveStates
                 return why;
             }
 
-            GuestClock.SleepPastLimit(1);
+            SleepForSave(emu, 1);
+        }
+    }
+
+    /// <summary>A sleep of the wait for the safe point.</summary>
+    private static void SleepForSave(Emulator emu, int milliseconds)
+    {
+        bool display = emu.Gpu.WaitsForDisplay;
+        long start = Stopwatch.GetTimestamp();
+        GuestClock.SleepPastLimit(milliseconds);
+        if (display)
+        {
+            s_displayWait += Stopwatch.GetElapsedTime(start);
         }
     }
 

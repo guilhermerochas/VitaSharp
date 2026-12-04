@@ -115,6 +115,15 @@ before 13/11/2026) is refused. Tests: `SaveStateLayoutTests`.
 3. The whole state is copied to memory (~0.1-0.2 s with the game stopped), the game resumes, the file is compressed
    and written in the background. A per-thread HLE sequence number checks that no thread woke while it was taken.
 
+The log line of a save (and so the F8 capture's log) splits the stop: `N ms with the game stopped: A ms until the safe
+point, B of them with the GPU waiting for the display, and C ms copying`. With the GXM display queue A is a few vblanks: the
+queue's entries are shown, each at its vblank, and the GPU holds the next scene until the display left its buffer
+(`Gxm.WaitForDisplayRelease`); the order of rendering and showing stays. Under a front-end that gives the guest's time
+(libretro) those vblanks only come while the save lets the clock pass its limit, which it does for as long as each of its
+sleeps really takes (`GuestClock.SleepPastLimit`): counted as the 1 ms asked for, a vblank took 270 ms on a host whose
+`Sleep(1)` lasts 15.6 ms, and the GPU gave up waiting for the display after 250 ms. Tests:
+`LibretroCoreTests.ASaveWaitsForTheDisplayToReleaseAHeldScene`, `GuestClockRestoreTests.TheClockGoesOnForAsLongAsASaveSleeps`.
+
 ## Load
 
 The file is decompressed while the game still runs. Then the threads are held, the service threads idle, the

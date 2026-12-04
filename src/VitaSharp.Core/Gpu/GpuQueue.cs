@@ -449,6 +449,7 @@ public sealed partial class GpuQueue : IDisposable
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         int timeoutMs = SceneGateTimeoutMs;
         long timeout = timeoutMs == Timeout.Infinite ? long.MaxValue : timeoutMs * System.Diagnostics.Stopwatch.Frequency / 1000;
+        bool waitsForDisplay = false;
         foreach ((int pid, HeldLane? lane) in _held)
         {
             while (lane.Commands.TryPeek(out GpuCommand? gpuCommand))
@@ -465,6 +466,7 @@ public sealed partial class GpuQueue : IDisposable
 
                 if (gpuCommand is CallbackCommand { Ready: { } isReady } wait && !DisplayWaitOver(pid, lane, wait, isReady))
                 {
+                    waitsForDisplay = true;
                     break;
                 }
 
@@ -478,6 +480,8 @@ public sealed partial class GpuQueue : IDisposable
                 _drained.Add(pid);
             }
         }
+
+        _laneWaitsForDisplay = waitsForDisplay;
         foreach (int pid in _drained)
         {
             _held.Remove(pid);
@@ -951,6 +955,12 @@ public sealed partial class GpuQueue : IDisposable
 
     /// <summary>The highest command sequence a thread waited for (<see cref="WaitFor"/>).</summary>
     public long MaxWaited => Interlocked.Read(ref _maxWaited);
+
+    /// <summary>A scene of any process waits for the display to leave the buffer it renders into: the worker itself does,
+    /// or the process's commands are put aside (the times of a save state).</summary>
+    public bool WaitsForDisplay => Volatile.Read(ref _workerWaitSubject) is IWaitSubject || _laneWaitsForDisplay;
+
+    private volatile bool _laneWaitsForDisplay;
 
     private void BeginWorkerWait(object subject, long since)
     {

@@ -3589,6 +3589,10 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [x] Fatia 5: salvar e carregar estado pelo menu do frontend (`retro_serialize`, `retro_unserialize`). Sem rewind,
     runahead e netplay, e o `.info` diz isso. Falta o usuário testar no RetroArch, com uma DLL e um `.info` novos: salvar,
     jogar mais um pouco, carregar; fechar o jogo, abrir de novo e carregar.
+  - [x] Salvar e carregar estado no core parava o jogo por ~0,85 s: o relógio do guest andava 1 ms por espera de 15,6 ms do
+    host, e cada vblank levava ~270 ms. Testes: `LibretroCoreTests.ASaveWaitsForTheDisplayToReleaseAHeldScene` e
+    `GuestClockRestoreTests.TheClockGoesOnForAsLongAsASaveSleeps`. Falta o usuário testar no RetroArch, com uma DLL nova:
+    salvar num jogo com a imagem em movimento (docs/notes/save-states.md, "Safe point").
   - [x] Fatia 6 (paridade de serviços com o desktop): toque na frente e atrás, movimento, vibração, câmeras com cartões AR,
     microfone, texto digitado no jogo, local, ad hoc, teclado e mouse; um teste falha quando o desktop dá ao jogo um
     serviço que o core não dá. Falta o usuário testar no RetroArch, com uma DLL nova: toque com o mouse, um jogo que usa a

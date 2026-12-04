@@ -61,6 +61,9 @@ internal sealed partial class GameSession : IDisposable
         }
     }
 
+    /// <summary>The emulated console (tests).</summary>
+    internal Emulator Emulator => _emulator;
+
     /// <summary>The player's devices: pad, touch, sensors, microphone, cameras...</summary>
     public CoreDevices Devices => _devices;
 
