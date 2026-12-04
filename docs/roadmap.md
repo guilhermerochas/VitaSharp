@@ -3528,14 +3528,19 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   cobertura; (3) Desktop e Android: tirar a lógica da UI para classes testáveis e incluir os projetos na medição;
   (4) sem portão no CI (usuário, 03/12/2026): o CI só mostra os números. Os testes têm que checar comportamento do Vita real (firmware, documentação), não só passar
   pelas linhas.
-- [ ] [P3][G] Core libretro do VitaSharp (pedido do usuário, 08/11/2026; fazer depois do Android em velocidade nativa, porque
-  depende do mesmo trabalho de runtime): projeto novo `VitaSharp.Libretro` que expõe a API C do libretro (`retro_init`,
-  `retro_load_game`, `retro_run`, `retro_serialize`...) via NativeAOT (`[UnmanagedCallersOnly]`, DLL no Windows e `.so`
-  no Linux/Android). Vídeo pela interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN: o renderizador
-  desenha nas imagens que o frontend dá), entrada pelo RetroPad + ponteiro (toque), áudio pelo `audio_sample_batch`,
-  estados salvos do VitaSharp no `retro_serialize` (rewind), firmware na pasta `system` do frontend. Sincronizar o
-  emulador multi-thread com o `retro_run` por quadro sem perder desempenho. Validar no RetroArch (Windows, Linux e
-  Android)
+- [ ] [P1][G] Core libretro do VitaSharp (em andamento desde 03/12/2026): projeto `src/VitaSharp.Libretro`, uma biblioteca
+  NativeAOT com a API C do libretro. Desenho, estado e fatias: `docs/notes/libretro.md`.
+  - [x] Fatia 1: as 25 funções da API, biblioteca nativa, homebrew que desenha o framebuffer pela CPU, RetroPad e
+    analógicos, log no frontend, firmware na pasta `system`.
+  - [ ] Fatia 2: jogos com GXM (renderizador Vulkan sem janela, com o quadro lido de volta).
+  - [ ] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
+    `audio_sample_batch`.
+  - [ ] Fatia 4: VPK, pasta `save` do frontend, opções do core, mensagens de erro.
+  - [ ] Fatia 5: estados salvos no `retro_serialize` (rewind).
+  - [ ] Fatia 6: toque (ponteiro), movimento e teclado.
+  - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).
+  - [ ] Fatia 8: pacotes com o arquivo `.info`, Android, captura F8 com o nome do frontend; validar no RetroArch
+    (Windows, Linux e Android).
 - [x] Sugestão de layout novo para o launcher do desktop (pedido do usuário, 07/11/2026), como foi feito para o app
   Android: proposta de um visual moderno e próprio do VitaSharp (o usuário citou o Ryujinx só como exemplo de visual
   moderno, não como modelo a copiar): biblioteca de jogos com capas grandes, busca e filtros, página do jogo com

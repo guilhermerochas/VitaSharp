@@ -47,7 +47,8 @@ Projects in `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memory; no window or gra
 (the shader translator: Vita GXP/USSE programs to the GLSL compiled to SPIR-V, with no emulator state; used by the
 core, the Vulkan renderer, the Desktop `shadercorpus` command and Android, and buildable on its own with `dotnet build
 src/VitaSharp.Gxm.Shader`), `VitaSharp.Renderer.Vulkan`, `VitaSharp.Desktop`, `VitaSharp.Mobile.Core`,
-`VitaSharp.Android` and `VitaSharp.Core.Generators` (source generators). The translator project cannot reference the
+`VitaSharp.Android`, `VitaSharp.Libretro` (the libretro core: [build and design](notes/libretro.md)) and
+`VitaSharp.Core.Generators` (source generators). The translator project cannot reference the
 core: what both use (`GxmFormats`, `GxmColorSurface`, the vertex and blend structs) lives in the translator, and what
 touches guest memory or files (`GxmBlendInfoReader`, `GxpScanner`, `ShaderRecipeStore`) stays in the core.
 `VitaSharp.Compat` is the compat core that SceCompat drives (the Allegrex, the core-side devices, the GE; namespaces

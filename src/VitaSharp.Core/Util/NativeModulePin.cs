@@ -53,6 +53,30 @@ public static unsafe partial class NativeModulePin
         return pinned;
     }
 
+    /// <summary>Keeps the library that holds <paramref name="address"/> loaded until the process ends: a Native AOT library
+    /// (VitaSharp as a libretro core) has runtime threads of its own and cannot be unloaded, but its host may close it.
+    /// Linux: nothing to do here (the library is linked with -z nodelete). No-op for an address in no library.</summary>
+    public static void PinModuleOf(void* address)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            const uint FromAddress = 0x4;
+            const uint Pin = 0x1;
+            GetModuleHandleExW(FromAddress | Pin, address, out _);
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            // Dl_info: the library's path and base, the nearest symbol's name and address
+            nint* info = stackalloc nint[4];
+            if (DlAddr(address, info) != 0 && info[0] != 0)
+            {
+                const int Lazy = 0x1;
+                const int NoDelete = 0x80;
+                DlOpen(info[0], Lazy | NoDelete);
+            }
+        }
+    }
+
     private static nint[] LoadedModules()
     {
         nint process = -1;
@@ -81,6 +105,12 @@ public static unsafe partial class NativeModulePin
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool K32EnumProcessModules(nint process, nint* modules, uint size, uint* needed);
+
+    [LibraryImport("libSystem.dylib", EntryPoint = "dladdr")]
+    private static partial int DlAddr(void* address, nint* info);
+
+    [LibraryImport("libSystem.dylib", EntryPoint = "dlopen")]
+    private static partial nint DlOpen(nint path, int mode);
 
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

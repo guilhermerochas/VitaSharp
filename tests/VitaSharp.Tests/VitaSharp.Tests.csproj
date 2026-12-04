@@ -54,6 +54,8 @@
 
     <!-- the platform-neutral models of the Android app (no Android workload needed) -->
     <ProjectReference Include="..\..\src\VitaSharp.Mobile.Core\VitaSharp.Mobile.Core.csproj" />
+    <!-- the libretro core, driven through its exported functions as a frontend does -->
+    <ProjectReference Include="..\..\src\VitaSharp.Libretro\VitaSharp.Libretro.csproj" />
     <!-- the desktop front-end's logic outside the UI (launcher settings, library scan, key names), measured with the rest -->
     <ProjectReference Include="..\..\src\VitaSharp.Desktop\VitaSharp.Desktop.csproj" />
     <!-- the HLE binder generator also binds the probe module of HleBinderTests -->
