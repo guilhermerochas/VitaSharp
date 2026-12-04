@@ -161,7 +161,8 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
         Bridge.CoredumpGate = gate;
         uint request = _harness.Alloc(0x40);
         uint target = _harness.Alloc(0x10);
-        GuestMemory.W32(request, 4);
+        GuestMemory.W32(request, 8);
+        GuestMemory.W32(request + 4, VshBridge.DumpMaskBlocks);
 
         Assert.Equal(0, Call(Bridge, "ksceCoredump_A7D214A7", 0, 0u, target, request));
         Assert.Equal(0, Call(Bridge, "ksceCoredump_D064F6DC", 0, 0u, target, request));
@@ -194,7 +195,8 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
         Bridge.CoredumpDirectory = folder;
         uint request = _harness.Alloc(0x40);
         uint target = _harness.Alloc(0x10);
-        GuestMemory.W32(request, 4);
+        GuestMemory.W32(request, 8);
+        GuestMemory.W32(request + 4, VshBridge.DumpMaskBlocks);
         Assert.Equal(0, Call(Bridge, "ksceCoredump_A7D214A7", 0, 0u, target, request));
         Bridge.WaitForCoredumps();
         return File.ReadAllBytes(Assert.Single(Directory.GetFiles(folder, "psp2core-*.psp2dmp")));
