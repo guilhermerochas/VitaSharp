@@ -20,10 +20,12 @@ public sealed class GuestClockHostPauseTests : IDisposable
     {
         GuestClock.HostTimestampForTest = () => Volatile.Read(ref _timestamp);
         GuestClock.HostPauseForTest = () => Volatile.Read(ref _pause);
+        GuestClock.ResetLagForTest(); // a game run before this one may have left the reading the clock stands at, far past this one's
     }
 
     public void Dispose()
     {
+        GuestClock.ResetLagForTest();
         GuestClock.HostTimestampForTest = null;
         GuestClock.HostPauseForTest = null;
     }
