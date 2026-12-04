@@ -79,10 +79,10 @@ internal static unsafe class RetroExports
         *info = RetroCore.AvInfo;
     }
 
-    /// <summary>The Vita has its own pad in port 0 whatever the frontend plugs there.</summary>
     [UnmanagedCallersOnly(EntryPoint = "retro_set_controller_port_device", CallConvs = [typeof(CallConvCdecl)])]
     public static void SetControllerPortDevice(uint port, uint device)
     {
+        RetroPorts.Plug(port, device);
     }
 
     [UnmanagedCallersOnly(EntryPoint = "retro_reset", CallConvs = [typeof(CallConvCdecl)])]

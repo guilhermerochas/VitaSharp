@@ -4,10 +4,11 @@ using VitaSharp.Core.Input;
 namespace VitaSharp.Libretro;
 
 /// <summary>
-/// The frontend's pad of port 0 and its pointer as the Vita's controls. Its state is read once per retro_run, on the frontend's thread;
+/// The frontend's pads and its pointer as the Vita's controls. Their state is read once per retro_run, on the frontend's thread;
 /// the guest's threads read the copy. The face buttons go by position (RetroPad B is the lower one: Cross).
 /// </summary>
-internal sealed unsafe class RetroPad : IInputBackend, ITouchHistory
+/// <param name="isPsTv">The console is a PS TV: a controller in each of the four ports, with L3 and R3. A handheld has port 0's.</param>
+internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiControllerInput, ITouchHistory
 {
     private static readonly (RetroPadButton Retro, VitaButtons Vita)[] s_buttons =
     [
@@ -23,35 +24,67 @@ internal sealed unsafe class RetroPad : IInputBackend, ITouchHistory
         (RetroPadButton.R, VitaButtons.RTrigger),
         (RetroPadButton.Select, VitaButtons.Select),
         (RetroPadButton.Start, VitaButtons.Start),
+        (RetroPadButton.L3, VitaButtons.L3),
+        (RetroPadButton.R3, VitaButtons.R3),
     ];
 
     private readonly object _lock = new();
     private readonly RetroTouch _touch = new();
+
+    /// <summary>Each port's controller; null where there is none.</summary>
+    private readonly ControllerState?[] _pads = new ControllerState?[RetroPorts.Count];
+
+    /// <summary>The same as just read, on the frontend's thread.</summary>
+    private readonly ControllerState?[] _read = new ControllerState?[RetroPorts.Count];
+
+    /// <summary>All of them together: the console's own controls.</summary>
     private ControllerState _state = ControllerState.Neutral;
 
-    /// <summary>Takes the state from the frontend (retro_input_state_t); an open dialog has the pad first.</summary>
+    /// <summary>Up to the last port with a controller.</summary>
+    public int ControllerCount
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return Math.Max(Array.FindLastIndex(_pads, static pad => pad != null) + 1, 1);
+            }
+        }
+    }
+
+    /// <summary>Takes the state from the frontend (retro_input_state_t); an open dialog has the pads first.</summary>
     public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, RetroKeyboard keyboard, ArControls arControls, SystemDialogs dialogs)
     {
-        var state = new ControllerState
+        ControllerState first = ReadPort(input, 0);
+        first = arControls.Filter(first, Held(RetroPadButton.L2), Held(RetroPadButton.R2), Held(RetroPadButton.L3), Held(RetroPadButton.R3));
+        _read[0] = first;
+        var all = new MappedInput { State = first };
+        for (int port = 1; isPsTv && port < RetroPorts.Count; port++)
         {
-            Lx = Stick(input, RetroApi.AnalogLeft, RetroApi.AnalogX),
-            Ly = Stick(input, RetroApi.AnalogLeft, RetroApi.AnalogY),
-            Rx = Stick(input, RetroApi.AnalogRight, RetroApi.AnalogX),
-            Ry = Stick(input, RetroApi.AnalogRight, RetroApi.AnalogY),
-        };
-        foreach ((RetroPadButton retro, VitaButtons vita) in s_buttons)
-        {
-            if (input(0, RetroApi.DeviceJoypad, 0, (uint)retro) != 0)
+            ControllerState pad = ReadPort(input, (uint)port);
+            bool isOn = RetroPorts.IsOn(port, pad.Buttons != VitaButtons.None);
+            _read[port] = isOn ? pad : null;
+            if (isOn)
             {
-                state.Buttons |= vita;
+                all = InputMapper.Combine(all, new MappedInput { State = pad });
             }
         }
 
-        state = arControls.Filter(state, Held(RetroPadButton.L2), Held(RetroPadButton.R2), Held(RetroPadButton.L3), Held(RetroPadButton.R3));
-        state = dialogs.Filter(state, keyboard.IsTyping);
+        bool dialogHasPads = dialogs.HasPad;
+        ControllerState state = dialogs.Filter(all.State, keyboard.IsTyping);
         lock (_lock)
         {
             _state = state;
+            for (int port = 0; port < _read.Length; port++)
+            {
+                ControllerState? pad = _read[port];
+                if (pad is { } held)
+                {
+                    pad = dialogHasPads ? ControllerState.Neutral : held with { Buttons = held.Buttons & state.Buttons };
+                }
+
+                _pads[port] = pad;
+            }
         }
 
         _touch.Read(input, dialogs);
@@ -67,6 +100,22 @@ internal sealed unsafe class RetroPad : IInputBackend, ITouchHistory
         }
     }
 
+    public bool IsConnected(int index)
+    {
+        lock (_lock)
+        {
+            return index == 0 || _pads[index] != null;
+        }
+    }
+
+    public ControllerState GetPad(int index)
+    {
+        lock (_lock)
+        {
+            return _pads[index] ?? ControllerState.Neutral;
+        }
+    }
+
     public IReadOnlyList<TouchPoint> GetTouches(bool back)
     {
         var touches = new TouchPoint[TouchSampler.MaxContacts];
@@ -77,9 +126,34 @@ internal sealed unsafe class RetroPad : IInputBackend, ITouchHistory
 
     public int TouchesAgo(bool back, long ageUs, long guestRead, Span<TouchPoint> dest) => _touch.Panel(back).At(ageUs, dest);
 
-    /// <summary>-32768..32767 (0 at rest) to the Vita's 0..255 (128 at rest).</summary>
-    private static byte Stick(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, uint stick, uint axis)
+    private ControllerState ReadPort(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, uint port)
     {
-        return (byte)((input(0, RetroApi.DeviceAnalog, stick, axis) + 32768) >> 8);
+        var state = new ControllerState
+        {
+            Lx = Stick(input, port, RetroApi.AnalogLeft, RetroApi.AnalogX),
+            Ly = Stick(input, port, RetroApi.AnalogLeft, RetroApi.AnalogY),
+            Rx = Stick(input, port, RetroApi.AnalogRight, RetroApi.AnalogX),
+            Ry = Stick(input, port, RetroApi.AnalogRight, RetroApi.AnalogY),
+        };
+        foreach ((RetroPadButton retro, VitaButtons vita) in s_buttons)
+        {
+            if (input(port, RetroApi.DeviceJoypad, 0, (uint)retro) != 0)
+            {
+                state.Buttons |= vita;
+            }
+        }
+
+        if (!isPsTv)
+        {
+            state.Buttons &= ~(VitaButtons.L3 | VitaButtons.R3); // the handheld has none
+        }
+
+        return state;
+    }
+
+    /// <summary>-32768..32767 (0 at rest) to the Vita's 0..255 (128 at rest).</summary>
+    private static byte Stick(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, uint port, uint stick, uint axis)
+    {
+        return (byte)((input(port, RetroApi.DeviceAnalog, stick, axis) + 32768) >> 8);
     }
 }

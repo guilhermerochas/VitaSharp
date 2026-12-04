@@ -52,6 +52,10 @@ public interface IMultiControllerInput
     /// <summary>How many controllers the host has now (at least 1: the keyboard is the first player), at most 4.</summary>
     int ControllerCount { get; }
 
+    /// <summary>Controller <paramref name="index"/> (0-3) is there. A host whose controllers keep their ports may have an
+    /// empty one before <see cref="ControllerCount"/>.</summary>
+    bool IsConnected(int index) => index < ControllerCount;
+
     /// <summary>The state of controller <paramref name="index"/> (0-based); neutral when it is not connected.</summary>
     ControllerState GetPad(int index);
 }

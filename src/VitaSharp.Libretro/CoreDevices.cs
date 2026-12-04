@@ -1,4 +1,5 @@
 using VitaSharp.Core;
+using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Host.ArCards;
@@ -33,8 +34,10 @@ internal sealed unsafe class CoreDevices
     /// <param name="host">The services of the game's emulator, before it starts.</param>
     /// <param name="dataRoot">The data folder (it has the AR cards' pictures).</param>
     /// <param name="dialogs">The system's dialogs: the player's devices are theirs while one is open.</param>
-    public CoreDevices(HostServices host, string dataRoot, SystemDialogs dialogs)
+    /// <param name="console">What the console is.</param>
+    public CoreDevices(HostServices host, string dataRoot, SystemDialogs dialogs, ConsoleModel console)
     {
+        Pad = new RetroPad(console == ConsoleModel.PsTv);
         Services = host;
         _dialogs = dialogs;
         host.MessageDialog = dialogs;
@@ -77,7 +80,7 @@ internal sealed unsafe class CoreDevices
             host.Adhoc = StartAdhoc();
         }
 
-        Log.Info($"libretro: devices: motion {Source(_motion)}, vibration {Source(_rumble)}, "
+        Log.Info($"libretro: devices: console {console}, motion {Source(_motion)}, vibration {Source(_rumble)}, "
             + $"microphone {microphoneSource}, "
             + $"cameras {CameraSpec.Parse(CoreOptions.Get(CoreOptions.CameraFront)).Kind}/{CameraSpec.Parse(CoreOptions.Get(CoreOptions.CameraBack)).Kind}, "
             + $"AR cards {(_arCards.Enabled ? "on" : "off")}, location {location.Kind}, ad hoc {(host.Adhoc != null ? "on" : "off")}, "
@@ -87,7 +90,7 @@ internal sealed unsafe class CoreDevices
     /// <summary>The services of the game's emulator.</summary>
     public HostServices Services { get; }
 
-    public RetroPad Pad { get; } = new();
+    public RetroPad Pad { get; }
 
     /// <summary>The frontend's devices go to the guest: once per retro_run, on the frontend's thread.</summary>
     public void Update(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)

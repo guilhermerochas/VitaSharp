@@ -896,8 +896,8 @@ public sealed partial class Ctrl : HleModule
     /// <summary>The unit is a PS TV (<see cref="ConsoleModel.PsTv"/>): ports 1-4 are the host's controllers.</summary>
     bool PsTv => Emu.Options.Model == ConsoleModel.PsTv;
 
-    /// <summary>How many host controllers a PS TV has on ports 1-4.</summary>
-    int PsTvControllers => Emu.Host.Input is Host.IMultiControllerInput multi ? Math.Clamp(multi.ControllerCount, 0, 4) : 1;
+    /// <summary>Whether a PS TV has a host controller on <paramref name="port"/> (1-4).</summary>
+    bool PsTvHasController(int port) => Emu.Host.Input is Host.IMultiControllerInput multi ? multi.IsConnected(port - 1) : port == 1;
 
     /// <summary>
     /// (int port, const SceCtrlActuator *state {small, large, reserved[6]}): the controller's vibration. FW 3.74 SceCtrl
@@ -935,10 +935,9 @@ public sealed partial class Ctrl : HleModule
         {
             // a PS TV: port 0 is the virtual port, ports 1-4 the controllers connected (a DualShock 3 each)
             GuestMemory.Write(info, PortVirtual);
-            int connected = PsTvControllers;
             for (int port = 1; port <= 4; port++)
             {
-                GuestMemory.Write(info + (uint)port, port <= connected ? PortDualShock3 : PortUnpaired);
+                GuestMemory.Write(info + (uint)port, PsTvHasController(port) ? PortDualShock3 : PortUnpaired);
             }
 
             return 0;

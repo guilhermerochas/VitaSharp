@@ -108,7 +108,7 @@ own is used. The shader cache always stays in `<system directory>/VitaSharp/shad
 | `PictureQueue.cs` | XRGB8888 pictures from the GPU worker to the frontend's thread |
 | `vitasharp_libretro.info` | what RetroArch shows about the core |
 | `CoreDevices.cs`, `CoreOptions.cs`, `RetroTouch.cs`, `RetroMotion.cs`, `RetroRumble.cs`, `RetroMicrophone.cs`, `RetroKeyboard.cs` | the other devices (Devices, below) |
-| `RetroPad.cs`, `RetroLog.cs` | the frontend's pad as `IInputBackend`, the log in the frontend's log |
+| `RetroPad.cs`, `RetroPorts.cs`, `RetroLog.cs` | the frontend's pads as `IInputBackend`, its controller ports, the log in the frontend's log |
 
 ### From the Runner's loop to retro_run
 
@@ -265,8 +265,18 @@ that leaves a silence between two grains, but no sample is lost or repeated.
 
 ### Input
 
-RetroPad port 0 (face buttons by position, D-pad, L and R, Select, Start) and both sticks. Missing: the PS button and the
-other controllers of a PS TV.
+RetroPad port 0 (face buttons by position, D-pad, L and R, Select, Start) and both sticks.
+
+With the core option "Console" in `pstv` the console is a PS TV, as with the desktop's "Modelo": the frontend's ports 1 to 4 are
+the game's ports 1 to 4, with L3, R3 and vibration, and the game's port 0 has all of them together. The default is the handheld,
+which has only the first controller.
+
+- libretro does not say whether a controller is there. RetroArch plugs a RetroPad in every port (its newest code can also
+  wait for the first press), so a controller is the console's from its first button on (`RetroPorts.cs`), as a real one
+  is turned on with a button. The first is always there.
+- It goes when the frontend sets the port's device to "None". One that is only switched off stays on the console, at rest.
+- Ports do not move: with the second controller out, the third is still on port 3 (`IMultiControllerInput.IsConnected`).
+- An open dialog is answered with any of them, and the game gets none meanwhile.
 
 ### Devices
 
@@ -283,8 +293,7 @@ pending ones it lists.
 | Microphone | works | microphone interface, on while the game's port is open. Where the frontend gives none: the computer's, if the core option says `computer` (below) |
 | Text typed in a game (SceIme) | works | keys over the bottom of the game's picture (Dialogs, below): pad, pointer or keyboard |
 | Location, ad hoc, paired keyboard and mouse | works | core options, off by default as on the desktop |
-| PS button, the other controllers of a PS TV, the mouse as a stick | missing | |
-| Choice of the webcam or microphone by name | missing: the default one or none | |
+| The mouse as a stick | missing | |
 | Message dialog, text dialog | works | a panel over the game's picture (Dialogs, below), answered with the pad, the pointer or the keyboard |
 | Sound | works | mixed in the core (Sound, above) |
 

@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.md sha256=328433591c5a3e2b7945234dda46d354f52aa86e3b53ca7c9d305755632eca5e -->
+<!-- pair: libretro-install.md sha256=09b8248d490a571e94618a26ed7c6e24d3b191d0c7fea7c888f7c9f81e4faf08 -->
 # Jogos de PS Vita no RetroArch
 
 *[English](libretro-install.md)*
@@ -44,6 +44,12 @@ Muitos jogos abrem sem ele. Com ele, os jogos usam as bibliotecas e as fontes do
 A primeira abertura de um jogo é mais lenta. Os jogos da lista têm o próprio ícone como imagem. A coleção do RetroArch tem a
 capa de pouquíssimos jogos de PS Vita; quando tiver a do seu, **Baixar miniaturas**, no jogo, traz a capa. Uma imagem que
 você mesmo pôs fica.
+
+### Mais de um controle
+
+Alguns jogos aceitam até quatro jogadores num PS TV. Com o jogo aberto, vá em **Menu rápido > Opções do núcleo**, mude **Console**
+para **pstv**, feche o jogo e abra de novo. Cada jogador entra apertando um botão. Um jogador sai quando o **Tipo de dispositivo**
+daquela porta fica em **Nenhum** (**Menu rápido > Controles**).
 
 ## Você já tem o VitaSharp?
 

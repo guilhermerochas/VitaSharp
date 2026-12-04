@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.pt-BR.md sha256=9f121b75d1854af471111670e062980f4e0c7e218ad6c94cd059ac7489f302f8 -->
+<!-- pair: libretro-install.pt-BR.md sha256=e2550caa1583f54a9fd578cf7139cb086cc7880aed81a5a9f9ee841d50a11e43 -->
 # PS Vita games in RetroArch
 
 *[Português](libretro-install.pt-BR.md)*
@@ -45,6 +45,12 @@ Many games start without it. With it the games use the console's own libraries a
 The first start of a game is slower. The games of the list have their own icon as the picture. RetroArch's collection has
 box art of very few PS Vita games; when it has yours, **Download Thumbnails** on the game gets it. A picture you put there
 yourself stays.
+
+### More than one controller
+
+Some games take up to four players on a PS TV. With the game open, go to **Quick Menu > Core Options**, set **Console** to
+**pstv**, close the game and open it again. Each player joins by pressing a button. A player leaves when **Device Type** of that
+port is set to **None** (**Quick Menu > Controls**).
 
 ## You already have VitaSharp?
 
