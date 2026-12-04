@@ -19,6 +19,10 @@ public static class ShadercLoader
     /// <summary>The library that the last successful <see cref="Load()"/> used ("" = Silk.NET's default search).</summary>
     public static string LoadedFrom { get; private set; } = "";
 
+    /// <summary>A folder that may hold the bundled copy, tried after Silk.NET's search: a library in another program (the
+    /// libretro core) has its native libraries next to itself, not next to the program. Null: none.</summary>
+    public static string? LibraryFolder { get; set; }
+
     /// <summary>Loads shaderc; throws the default search's error when no candidate loads either.</summary>
     public static Shaderc Load()
     {
@@ -70,10 +74,16 @@ public static class ShadercLoader
     public static string BundledFileName =>
         OperatingSystem.IsWindows() ? "shaderc_shared.dll" : OperatingSystem.IsMacOS() ? "libshaderc_shared.dylib" : "libshaderc_shared.so";
 
-    /// <summary>What <see cref="Load()"/> tries after Silk.NET's search, in order: the bundled copy under the portable
-    /// RID (linux-x64, osx-arm64...), then the system's own library names and folders.</summary>
+    /// <summary>What <see cref="Load()"/> tries after Silk.NET's search, in order: the bundled copy in
+    /// <see cref="LibraryFolder"/>, the one under the portable RID (linux-x64, osx-arm64...), then the system's own library
+    /// names and folders.</summary>
     public static IEnumerable<string> Candidates()
     {
+        if (LibraryFolder is { } folder)
+        {
+            yield return Path.Combine(folder, BundledFileName);
+        }
+
         yield return Path.Combine(AppContext.BaseDirectory, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", BundledFileName);
         if (OperatingSystem.IsLinux())
         {

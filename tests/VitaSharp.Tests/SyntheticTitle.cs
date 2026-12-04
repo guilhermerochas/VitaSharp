@@ -13,7 +13,7 @@ namespace VitaSharp.Tests;
 /// waits for the next vblank. The front-end's runner boots it like a game, so its frame loop, the scripted input and
 /// the frame dumps can be checked on pixels.
 /// </summary>
-public static class SyntheticTitle
+public static partial class SyntheticTitle
 {
     public const uint Base = 0x8100_0000;
     public const int Width = 480, Height = 272;
@@ -277,7 +277,13 @@ public static class SyntheticTitle
 
         code.CopyTo(seg, (int)codeOff);
 
-        // ELF header + one PT_LOAD (the framebuffers are the zero-filled rest of the segment)
+        return WriteElf(seg, Fb2Off + Width * Height * 4);
+    }
+
+    /// <summary>ELF header + one PT_LOAD of <paramref name="memorySize"/> bytes at <see cref="Base"/>, its module_info at
+    /// its start (what the file does not have, the framebuffers, is zero-filled).</summary>
+    private static byte[] WriteElf(byte[] seg, uint memorySize)
+    {
         const int ProgramHeaderOffset = 0x34, DataOffset = 0x100;
         byte[] elf = new byte[DataOffset + seg.Length];
         Span<byte> e = elf.AsSpan();
@@ -288,7 +294,7 @@ public static class SyntheticTitle
         BinaryPrimitives.WriteUInt16LittleEndian(e[16..], 0xFE00);  // ET_SCE_EXEC
         BinaryPrimitives.WriteUInt16LittleEndian(e[18..], 40);      // ARM
         BinaryPrimitives.WriteUInt32LittleEndian(e[20..], 1);
-        BinaryPrimitives.WriteUInt32LittleEndian(e[24..], InfoOff); // segment 0, module_info offset
+        BinaryPrimitives.WriteUInt32LittleEndian(e[24..], 0); // segment 0, module_info offset
         BinaryPrimitives.WriteUInt32LittleEndian(e[28..], ProgramHeaderOffset);
         BinaryPrimitives.WriteUInt16LittleEndian(e[40..], 0x34);
         BinaryPrimitives.WriteUInt16LittleEndian(e[42..], 32);
@@ -299,7 +305,7 @@ public static class SyntheticTitle
         BinaryPrimitives.WriteUInt32LittleEndian(ph[8..], Base);
         BinaryPrimitives.WriteUInt32LittleEndian(ph[12..], Base);
         BinaryPrimitives.WriteUInt32LittleEndian(ph[16..], (uint)seg.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(ph[20..], Fb2Off + Width * Height * 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(ph[20..], memorySize);
         BinaryPrimitives.WriteUInt32LittleEndian(ph[24..], 5);                    // R+X, as a module's text (its import stubs must be there)
         BinaryPrimitives.WriteUInt32LittleEndian(ph[28..], 0x1000);
         seg.CopyTo(elf, DataOffset);

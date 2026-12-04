@@ -82,6 +82,9 @@ public sealed class VulkanRendererOptions
     /// fit 480x272 on the GPU (the debug-mode replay ring's copy), with its present/flip timing, once its frame
     /// retired. Read at every present, so it can be set and cleared while the game runs. Null (the default): off.</summary>
     public volatile VitaSharp.Core.Capture.IPresentTap? PresentTap;
+    /// <summary>Every presented frame at the guest's size, read back when it retires, for a host that shows the pictures
+    /// itself (VulkanRenderer.FrameOutput.cs; the libretro core). Null (the default): nothing is read back.</summary>
+    public PresentedPictureHandler? PictureOutput;
     /// <summary>Tooling (--nav shot): the next presented frame is also written full size to this PNG path; the
     /// renderer clears it when it takes the request.</summary>
     public string? ShotPath;
@@ -194,6 +197,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         public bool SplashCheck;
         /// <summary>Debug mode: replay ring slot this frame copies the presented image into, -1 = none (VulkanRenderer.Replay.cs).</summary>
         public int ReplaySlot = -1;
+        /// <summary>The presented picture this frame copies out (VulkanRenderer.FrameOutput.cs).</summary>
+        public PictureCopy? Picture;
         /// <summary>Debug mode / VITASHARP_DEBUG_NAN: NaN/Inf scan results and draw hits of this frame (VulkanRenderer.NanCheck.cs).</summary>
         public NanFrame? Nan;
         /// <summary>Render targets copied out this frame, written into guest memory once the frame completes.</summary>
@@ -539,6 +544,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         if (f.Readback is { } rb)
         {
             WriteDump(f, rb);
+        }
+
+        if (f.Picture is { Pending: true } picture)
+        {
+            CompletePictureOutput(picture);
         }
 
         if (f.ReplaySlot >= 0)
@@ -2267,6 +2277,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             }
             F.SplashCheck = true;
         }
+        if (_options.PictureOutput != null)
+        {
+            RecordPictureOutput(src, frame);
+        }
+
         if (DebugMode.Enabled || _options.PresentTap != null || VitaSharp.Core.Input.InputWaitMonitor.Active)
         {
             DebugPresent(src, frame);
@@ -2988,6 +3003,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
         DestroyWritebacks();
         DestroyReplay();
+        DestroyPictureOutput();
         DestroyNan();
         foreach (Frame f in _frames)
         {

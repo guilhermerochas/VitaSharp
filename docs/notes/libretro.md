@@ -2,8 +2,8 @@
 
 `src/VitaSharp.Libretro` builds VitaSharp as a shared library with the C functions of
 [`libretro.h`](https://github.com/libretro/libretro-common/blob/master/include/libretro.h) (API version 1), for
-RetroArch and the other libretro frontends. It is at its first slice: homebrew that draws its framebuffer with the CPU
-runs; games that render with GXM load and run, but their picture needs the next slice.
+RetroArch and the other libretro frontends. It shows what games draw with GXM and with the CPU; there is no sound yet,
+and no save states (see Slices).
 
 ## Build
 
@@ -19,8 +19,20 @@ linker step fails. The result is `vitasharp_libretro.dll`, `.so` or `.dylib`. Th
 instead, which `tests/VitaSharp.Tests/LibretroCoreTests.cs` drives through the exported functions' pointers with the
 callbacks of a fake frontend.
 
-In the frontend, load the `eboot.bin` of an application's folder. The emulated Vita's partitions are in
-`<system directory>/VitaSharp/fs` (`vs0`, `os0`, `ux0`, ...): the firmware is installed there.
+## Install and use
+
+1. `vitasharp_libretro` (`.dll`, `.so`, `.dylib`) and the shaderc library of the same publish folder (`shaderc_shared.dll`,
+   `libshaderc_shared.so` or `.dylib`) go into the frontend's cores folder, side by side: the core looks for shaderc next
+   to itself (`RETRO_ENVIRONMENT_GET_LIBRETRO_PATH`). `vitasharp_libretro.info` goes into RetroArch's `info` folder.
+2. A Vulkan driver is needed for the games' picture. Without one the core logs it and only CPU framebuffers are shown.
+3. The content to load is the `eboot.bin` of a game's folder (`.../ux0/app/<title ID>/eboot.bin`).
+
+The data folder (the Vita's partitions with the firmware, games, licences, updates and saves, in `fs`) is
+`<system directory>/VitaSharp`. To use an installed VitaSharp's folder instead, with nothing copied, write its full path as
+the only line of `<system directory>/VitaSharp/data-root.txt` (the desktop's file for the same choice:
+`Core/Storage/DataFolder.cs`; no variables such as `%APPDATA%`). The games then save into that folder too, so do not run
+the same game in the desktop app at the same time. A folder that is missing or cannot be written is logged and the core's
+own is used. The shader cache always stays in `<system directory>/VitaSharp/shadercache`.
 
 ## How it works
 
@@ -30,7 +42,9 @@ In the frontend, load the `eboot.bin` of an application's folder. The emulated V
 | `RetroExports.cs` | the 25 exported functions: only C types in, C types out |
 | `RetroCore.cs` | the frontend's callbacks and the loaded game; no exception leaves it |
 | `GameSession.cs` | the `Emulator` of one game, and one frame of it |
-| `SoftwareDisplay.cs`, `PictureQueue.cs` | `IGpuBackend` for CPU framebuffers, XRGB8888 pictures to the frontend's thread |
+| `SoftwareDisplay.cs` | `IGpuBackend` for CPU framebuffers, when there is no Vulkan device |
+| `PictureQueue.cs` | XRGB8888 pictures from the GPU worker to the frontend's thread |
+| `vitasharp_libretro.info` | what RetroArch shows about the core |
 | `RetroPad.cs`, `RetroLog.cs` | the frontend's pad as `IInputBackend`, the log in the frontend's log |
 
 ### From the Runner's loop to retro_run
@@ -64,12 +78,17 @@ A frontend opens the library, loads a game, unloads it and may close the library
 
 ### Video
 
-Now: `SoftwareDisplay` copies the framebuffer the guest set into an XRGB8888 picture (at most 960x544), and shows it
-again when the CPU changes it without a flip (`DisplayScanout`). It renders no GXM scene.
+The Vulkan renderer runs without a window (as in `--headless`) and gives every presented frame back
+(`VulkanRendererOptions.PictureOutput`, `VulkanRenderer.FrameOutput.cs`): the GPU converts the surface to B8G8R8A8, which is
+XRGB8888 in memory, and copies it into cached host memory; the picture reaches the frontend when its command buffer retires,
+so the GPU worker never waits for it. The F8 capture's `PresentTap` was not enough: it is scaled down to 480x272. The size is
+the guest framebuffer's (at most 960x544; what is past it is cut off), also with another internal resolution. The cost of the
+copy was not measured in a game.
 
-Next: the Vulkan renderer without a window (as in `--headless`), whose presented frames come back to the CPU as they do
-for the F8 capture (`VulkanRendererOptions.PresentTap`). Games then have their picture with no change to the renderer's
-device code, at the price of one read-back per frame. After it, `RETRO_HW_CONTEXT_VULKAN`: the renderer uses the
+Without a Vulkan device `SoftwareDisplay` copies the framebuffer the guest set into the same pictures, and shows it again
+when the CPU changes it without a flip (`DisplayScanout`). It renders no GXM scene.
+
+Next: `RETRO_HW_CONTEXT_VULKAN`: the renderer uses the
 frontend's `VkDevice` and hands its image over (`retro_hw_render_interface_vulkan.set_image`); `VkCore` has to accept an
 instance, device and queue it did not create, and take the frontend's queue lock (`lock_queue`) around its submits.
 
@@ -106,11 +125,11 @@ them, so a report from RetroArch is not read as one from the desktop.
 ## Slices
 
 1. Done: the API, the Native AOT library, CPU framebuffers, pad, log.
-2. GXM games: the headless Vulkan renderer with its frames read back; the shader cache in the save directory; the native
-   libraries the renderer needs (shaderc) next to the core.
+2. Done: GXM games, with the headless Vulkan renderer and its frames read back; the data folder of an installed VitaSharp;
+   the `.info` file. Not yet checked in a frontend with the Native AOT library (shaderc next to the core).
 3. One vblank of guest time per `retro_run` (menu pause, fast-forward), and sound with it.
 4. Content: `.vpk` files, the save directory, core options, messages for a missing firmware or licence.
 5. Save states.
 6. Touch, motion, text entry.
 7. `RETRO_HW_CONTEXT_VULKAN`.
-8. Packages: the core and its `.info` file in the release builds, Android (`arm64`), the F8 capture.
+8. Packages: the core, shaderc and the `.info` file in the release builds, Android (`arm64`), the F8 capture.

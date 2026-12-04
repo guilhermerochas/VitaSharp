@@ -110,7 +110,7 @@ public sealed unsafe partial class VulkanRenderer
     {
         foreach (Frame f in _frames)
         {
-            if (f.Submitted && !f.Retired && HasPendingResults(f))
+            if (f.Submitted && !f.Retired && (HasPendingResults(f) || f.Picture is { Pending: true }))
             {
                 return true;
             }

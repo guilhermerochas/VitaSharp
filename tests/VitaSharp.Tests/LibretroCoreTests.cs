@@ -4,6 +4,8 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Gpu;
+using VitaSharp.Core.Storage;
+using VitaSharp.Core.Util;
 using VitaSharp.Libretro;
 
 namespace VitaSharp.Tests;
@@ -37,11 +39,12 @@ public sealed unsafe class LibretroCoreTests : IDisposable
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-libretro-" + Guid.NewGuid().ToString("N"));
     private readonly nint _systemDirectory;
+    private readonly IDisposable _noVulkan = new NoVulkan();
 
     public LibretroCoreTests(GuestMemoryFixture fixture)
     {
         // the title's segment is fixed at the start of user memory: blocks other tests of the shared memory left there
-        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + 0x0010_0000; address += 0x1000)
+        for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + SyntheticTitle.GxmMemorySize; address += 0x1000)
         {
             if (fixture.Memory.FindBlock(address) is { } leftover)
             {
@@ -69,6 +72,7 @@ public sealed unsafe class LibretroCoreTests : IDisposable
     {
         Call("retro_deinit");
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_environment"))(0);
+        _noVulkan.Dispose();
         Marshal.FreeCoTaskMem(_systemDirectory);
         try
         {
@@ -212,6 +216,108 @@ public sealed unsafe class LibretroCoreTests : IDisposable
         Assert.DoesNotContain("shutdown", s_calls);
     }
 
+    /// <summary>A program that draws with GXM has its picture in the frontend, also after retro_reset and as the second
+    /// game of the process.</summary>
+    [SoftwareVulkanFact]
+    public void AProgramThatDrawsWithGxmHasItsPicture()
+    {
+        _noVulkan.Dispose();
+        using IDisposable driver = SoftwareVulkan.Use();
+        string eboot = Path.Combine(SyntheticTitle.InstallGxm(Path.Combine(_root, "VitaSharp", "fs")), "eboot.bin");
+        for (int game = 0; game < 2; game++)
+        {
+            Call("retro_init");
+            Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+            RunUntil(SyntheticTitle.Idle, SyntheticTitle.Pressed); // the upper half, the lower half
+            Assert.Equal(((uint)SyntheticTitle.Width, (uint)SyntheticTitle.Height), (s_picture.Width, s_picture.Height));
+            Assert.Equal((nuint)SyntheticTitle.Width * 4, s_picture.Pitch);
+
+            s_picture = default;
+            Call("retro_reset");
+            RunUntil(SyntheticTitle.Idle, SyntheticTitle.Pressed);
+            Call("retro_unload_game");
+            Call("retro_deinit");
+            s_picture = default;
+        }
+
+        Assert.DoesNotContain("shutdown", s_calls);
+        Assert.DoesNotContain(s_log, line => line.Contains("no Vulkan renderer", StringComparison.Ordinal));
+    }
+
+    /// <summary>The Vulkan renderer also shows what the CPU draws, with the same colours as without it.</summary>
+    [SoftwareVulkanFact]
+    public void AProgramThatDrawsWithTheCpuHasTheSamePictureWithVulkan()
+    {
+        _noVulkan.Dispose();
+        using IDisposable driver = SoftwareVulkan.Use();
+        string eboot = InstallTitle();
+        Call("retro_init");
+        Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+        RunUntil(SyntheticTitle.Idle);
+        Assert.Equal(((uint)SyntheticTitle.Width, (uint)SyntheticTitle.Height), (s_picture.Width, s_picture.Height));
+        s_heldButton = 0;
+        RunUntil(SyntheticTitle.Pressed);
+        Assert.DoesNotContain(s_log, line => line.Contains("no Vulkan renderer", StringComparison.Ordinal));
+    }
+
+    /// <summary>Without a Vulkan driver a game that draws with GXM still loads, runs and ends: the frontend gets frames
+    /// and the log says why they are black.</summary>
+    [Fact]
+    public void WithoutVulkanAProgramThatDrawsWithGxmRunsWithoutAPicture()
+    {
+        string eboot = Path.Combine(SyntheticTitle.InstallGxm(Path.Combine(_root, "VitaSharp", "fs")), "eboot.bin");
+        Call("retro_init");
+        Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+        for (int frame = 0; frame < 10; frame++)
+        {
+            Call("retro_run");
+        }
+
+        Assert.Contains(s_log, line => line.Contains("no Vulkan renderer", StringComparison.Ordinal));
+        Assert.Equal(10, s_calls.Count(call => call == "video"));
+        Assert.DoesNotContain("shutdown", s_calls);
+    }
+
+    /// <summary>data-root.txt in the core's folder names the data folder to use (the one of an installed VitaSharp): the
+    /// game's save data folder is there. Without it nothing outside the system directory is touched.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheDataFolderIsTheCoresOwnUnlessTheUserNamesAnother(bool named)
+    {
+        string own = Path.Combine(_root, "VitaSharp"), other = Path.Combine(_root, "installed");
+        string eboot = Path.Combine(SyntheticTitle.Install(Path.Combine(other, "fs")), "eboot.bin");
+        string[] before = Directory.GetFileSystemEntries(other, "*", SearchOption.AllDirectories);
+        if (named)
+        {
+            Directory.CreateDirectory(own);
+            File.WriteAllText(Path.Combine(own, DataFolder.PointerFileName), other);
+        }
+
+        Call("retro_init");
+        Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+        RunUntil(SyntheticTitle.Idle);
+        Call("retro_unload_game");
+
+        Assert.Equal(!named, Directory.Exists(Path.Combine(own, "fs")));
+        if (!named)
+        {
+            Assert.Equal(before.Order(), Directory.GetFileSystemEntries(other, "*", SearchOption.AllDirectories).Order());
+        }
+    }
+
+    /// <summary>The file RetroArch reads about the core says what the core itself says.</summary>
+    [Fact]
+    public void TheInfoFileMatchesTheCore()
+    {
+        string[] info = File.ReadAllLines(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Libretro", "vitasharp_libretro.info"));
+        RetroSystemInfo core;
+        ((delegate* unmanaged[Cdecl]<RetroSystemInfo*, void>)Function("retro_get_system_info"))(&core);
+        Assert.Contains($"corename = \"{Marshal.PtrToStringUTF8((nint)core.LibraryName)}\"", info);
+        Assert.Contains($"supported_extensions = \"{Marshal.PtrToStringUTF8((nint)core.ValidExtensions)}\"", info);
+        Assert.Contains("needs_fullpath = \"true\"", info);
+    }
+
     [Theory]
     [InlineData(DisplayPixelFormat.A8B8G8R8, 0xFF2040C0u, 0xC04020u)]
     [InlineData(DisplayPixelFormat.A2B10G10R10, 0xC0000000u | (0x20u << 22) | (0x40u << 12) | (0xC0u << 2), 0xC04020u)]
@@ -240,15 +346,22 @@ public sealed unsafe class LibretroCoreTests : IDisposable
     /// that takes depends on the host, and is not checked; the time limit only ends a run that will never get there.</summary>
     private static void RunUntil((byte R, byte G, byte B) colour)
     {
-        uint expected = ((uint)colour.R << 16) | ((uint)colour.G << 8) | colour.B;
+        RunUntil(colour, colour);
+    }
+
+    /// <inheritdoc cref="RunUntil(ValueTuple{byte, byte, byte})"/>
+    private static void RunUntil((byte R, byte G, byte B) first, (byte R, byte G, byte B) last)
+    {
         var hang = Stopwatch.StartNew();
         do
         {
             Call("retro_run");
             Assert.True(hang.Elapsed < TimeSpan.FromMinutes(3), $"last picture: {s_picture}\n{string.Join('\n', s_log)}");
         }
-        while (s_picture.FirstPixel != expected || s_picture.LastPixel != expected);
+        while (s_picture.FirstPixel != Xrgb(first) || s_picture.LastPixel != Xrgb(last));
     }
+
+    private static uint Xrgb((byte R, byte G, byte B) colour) => ((uint)colour.R << 16) | ((uint)colour.G << 8) | colour.B;
 
     private static bool LoadGame(string? path)
     {
@@ -286,6 +399,27 @@ public sealed unsafe class LibretroCoreTests : IDisposable
         return exports;
     }
 
+    /// <summary>No Vulkan driver is found while it lives: these tests never use the GPU of the computer.</summary>
+    private sealed class NoVulkan : IDisposable
+    {
+        private readonly string? _library = System.Environment.GetEnvironmentVariable(EnvVars.VulkanLib);
+        private bool _ended;
+
+        public NoVulkan()
+        {
+            System.Environment.SetEnvironmentVariable(EnvVars.VulkanLib, "no-vulkan-in-this-test");
+        }
+
+        public void Dispose()
+        {
+            if (!_ended)
+            {
+                _ended = true;
+                System.Environment.SetEnvironmentVariable(EnvVars.VulkanLib, _library);
+            }
+        }
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static byte Environment(uint command, void* data)
     {
@@ -319,7 +453,7 @@ public sealed unsafe class LibretroCoreTests : IDisposable
     {
         s_calls.Add("video");
         uint* pixels = (uint*)data;
-        s_picture = (width, height, pitch, pixels[0], pixels[width * height - 1]);
+        s_picture = (width, height, pitch, pixels[0] & 0xFFFFFF, pixels[width * height - 1] & 0xFFFFFF); // the X byte has no meaning
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

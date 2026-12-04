@@ -49,6 +49,20 @@ internal sealed class PictureQueue
         }
     }
 
+    /// <summary>GPU worker: a whole XRGB8888 picture, its rows back to back; what is past the screen's size is cut
+    /// off.</summary>
+    public void Publish(ReadOnlySpan<uint> pixels, int width, int height)
+    {
+        Picture picture = Drawing;
+        Span<uint> shown = picture.Resize((uint)width, (uint)height);
+        for (int y = 0; y < picture.Height; y++)
+        {
+            pixels.Slice(y * width, picture.Width).CopyTo(shown[(y * picture.Width)..]);
+        }
+
+        Publish();
+    }
+
     /// <summary>Frontend's thread: the newest picture (the last one again when there is no new one); it stays as it is
     /// until the next call.</summary>
     public Picture Latest()

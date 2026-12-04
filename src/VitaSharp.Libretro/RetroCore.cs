@@ -1,7 +1,9 @@
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.SaveState;
+using VitaSharp.Core.Storage;
 using VitaSharp.Core.Util;
+using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Libretro;
 
@@ -60,6 +62,8 @@ internal static unsafe class RetroCore
         delegate* unmanaged[Cdecl]<void> ownCode = &RetroExports.Init;
         NativeModulePin.PinModuleOf(ownCode);
         RetroLog.Install(Environment);
+        // the native libraries of the core are next to it, not next to the frontend
+        ShadercLoader.LibraryFolder = Path.GetDirectoryName(EnvironmentPath(RetroApi.EnvironmentGetLibretroPath));
     }
 
     public static void Deinit()
@@ -78,7 +82,7 @@ internal static unsafe class RetroCore
             return false;
         }
 
-        if (SystemDirectory() is not { } systemDirectory)
+        if (EnvironmentPath(RetroApi.EnvironmentGetSystemDirectory) is not { } systemDirectory)
         {
             Log.Error("libretro: the frontend has no system directory");
             return false;
@@ -93,7 +97,8 @@ internal static unsafe class RetroCore
 
         try
         {
-            s_session = new GameSession(Path.Combine(systemDirectory, "VitaSharp", "fs"), path);
+            string ownFolder = Path.Combine(systemDirectory, "VitaSharp");
+            s_session = new GameSession(Path.Combine(DataRoot(ownFolder), "fs"), Path.Combine(ownFolder, "shadercache"), path);
             s_gamePath = path;
             s_shutdownAsked = false;
             return true;
@@ -179,15 +184,29 @@ internal static unsafe class RetroCore
         }
     }
 
-    /// <summary>The frontend's folder for firmware files, or null when it has none.</summary>
-    private static string? SystemDirectory()
+    /// <summary>The data folder (firmware, games, licences, saves): the core's own one, or the one named by the
+    /// data-root.txt the user put in it, as the desktop's data folder is chosen.</summary>
+    private static string DataRoot(string ownFolder)
     {
-        byte* directory = null;
-        if (Environment == null || Environment(RetroApi.EnvironmentGetSystemDirectory, &directory) == 0 || directory == null)
+        DataFolderResolution data = DataFolder.Resolve(new DataFolderInputs(null, null,
+            Path.Combine(ownFolder, DataFolder.PointerFileName), ownFolder));
+        if (data.Warning.Length > 0)
+        {
+            Log.Warn($"libretro: {data.Warning}");
+        }
+
+        return data.Root;
+    }
+
+    /// <summary>The path the frontend answers to <paramref name="command"/>, or null when it has none.</summary>
+    private static string? EnvironmentPath(uint command)
+    {
+        byte* path = null;
+        if (Environment == null || Environment(command, &path) == 0 || path == null)
         {
             return null;
         }
 
-        return Marshal.PtrToStringUTF8((nint)directory);
+        return Marshal.PtrToStringUTF8((nint)path);
     }
 }

@@ -1,7 +1,9 @@
 using VitaSharp.Core;
+using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
+using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Libretro;
 
@@ -9,21 +11,28 @@ namespace VitaSharp.Libretro;
 internal sealed class GameSession : IDisposable
 {
     private readonly Emulator _emulator;
+    private readonly VulkanRendererOptions _rendererOptions;
     private long _vblank;
     private volatile bool _ended;
 
     /// <summary>Boots the executable <paramref name="path"/>; throws when it does not load.</summary>
     /// <param name="fsRoot">The folder with the Vita's partitions (the installed firmware, ux0, ...).</param>
+    /// <param name="shaderCache">The folder of the shader cache.</param>
     /// <param name="path">The executable, inside its application's folder.</param>
-    public GameSession(string fsRoot, string path)
+    public GameSession(string fsRoot, string shaderCache, string path)
     {
         Directory.CreateDirectory(fsRoot);
         // the guest memory is one per host process and stays after a game: the next one runs in it
         _emulator = new Emulator(new EmulatorOptions { FsRoot = fsRoot, Memory = GuestMemory.Instance });
+        _rendererOptions = new VulkanRendererOptions
+        {
+            ShaderCacheDir = shaderCache,
+            PictureOutput = Pictures.Publish,
+        };
         try
         {
             _emulator.Host.Input = Pad;
-            _emulator.Gpu.Backend = new SoftwareDisplay(Pictures);
+            _emulator.Gpu.Backend = NewDisplay();
             _emulator.Fatal += (thread, failure) =>
             {
                 Log.Error($"libretro: the game crashed in thread '{thread.Name}': {failure.Message}");
@@ -38,7 +47,7 @@ internal sealed class GameSession : IDisposable
         }
         catch
         {
-            _emulator.Dispose();
+            Dispose();
             throw;
         }
     }
@@ -61,7 +70,7 @@ internal sealed class GameSession : IDisposable
 
         if (_emulator.ExecRequest != null)
         {
-            _emulator.PerformExec(() => new SoftwareDisplay(Pictures));
+            _emulator.PerformExec(NewDisplay);
         }
 
         _vblank = VBlank.WaitFor(_vblank + 1);
@@ -70,5 +79,22 @@ internal sealed class GameSession : IDisposable
     public void Dispose()
     {
         _emulator.Dispose();
+        _rendererOptions.ReleaseKeptDevice();
+    }
+
+    /// <summary>The Vulkan renderer without a window; where there is no Vulkan device it can use, the framebuffers the CPU
+    /// draws are still shown.</summary>
+    private IGpuBackend NewDisplay()
+    {
+        try
+        {
+            _rendererOptions.FirstPresent = Display.FramesPresented;
+            return new VulkanRenderer(_rendererOptions);
+        }
+        catch (Exception failure)
+        {
+            Log.Warn($"libretro: no Vulkan renderer, so games that draw with the GPU have no picture: {failure.Message}");
+            return new SoftwareDisplay(Pictures);
+        }
     }
 }

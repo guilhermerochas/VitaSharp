@@ -22,6 +22,7 @@ internal static class RetroApi
     public const uint EnvironmentShutdown = 7;
     public const uint EnvironmentGetSystemDirectory = 9;
     public const uint EnvironmentSetPixelFormat = 10;
+    public const uint EnvironmentGetLibretroPath = 19;
     public const uint EnvironmentGetLogInterface = 27;
 
     // RETRO_DEVICE_*
