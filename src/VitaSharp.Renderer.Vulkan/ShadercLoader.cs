@@ -1,13 +1,14 @@
 using Silk.NET.Core.Contexts;
 using Silk.NET.Shaderc;
 using System.Runtime.InteropServices;
+using VitaSharp.Core.Capture;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Renderer.Vulkan;
 
 /// <summary>
-/// Finds shaderc, the GLSL to SPIR-V compiler: Silk.NET's own search first (the copy next to the program, the
-/// system library path; on Android the APK's libshaderc_shared.so), then the paths that search misses. Silk.NET looks
+/// Finds shaderc, the GLSL to SPIR-V compiler: VitaSharp's own copy first, then Silk.NET's search (the system library path;
+/// on Android the APK's libshaderc_shared.so), then the names that search misses. Silk.NET looks
 /// for the Silk.NET.Shaderc.Native copy in runtimes/&lt;RID&gt;/native by the distribution's RID ("ubuntu.26.04-x64")
 /// and only falls back to linux-x64 for the distributions it knows, which do not include Ubuntu, so on Ubuntu a
 /// portable build (tests, `dotnet run`) never found its own copy. The Linux distributions' package also names the
@@ -16,11 +17,15 @@ namespace VitaSharp.Renderer.Vulkan;
 /// </summary>
 public static class ShadercLoader
 {
-    /// <summary>The library that the last successful <see cref="Load()"/> used ("" = Silk.NET's default search).</summary>
+    /// <summary><see cref="LoadedFrom"/> when Silk.NET's search found the library: it does not say where.</summary>
+    public const string SystemSearch = "the system's library search";
+
+    /// <summary>The library that the last successful <see cref="Load()"/> used, or <see cref="SystemSearch"/> (before the
+    /// first one: "").</summary>
     public static string LoadedFrom { get; private set; } = "";
 
-    /// <summary>A folder that may hold the bundled copy, tried after Silk.NET's search: a library in another program (the
-    /// libretro core) has its native libraries next to itself, not next to the program. Null: none.</summary>
+    /// <summary>A folder that may hold the bundled copy, tried first: a library in another program (the libretro core) has
+    /// its native libraries next to itself, and the program may have a shaderc of its own. Null: none.</summary>
     public static string? LibraryFolder { get; set; }
 
     /// <summary>Loads shaderc; throws the default search's error when no candidate loads either.</summary>
@@ -33,51 +38,80 @@ public static class ShadercLoader
     /// fail, as it does on Ubuntu).</summary>
     public static Shaderc Load(Func<Shaderc> defaultSearch)
     {
-        Exception first;
+        return Load(defaultSearch, Open);
+    }
+
+    /// <summary><see cref="Load(Func{Shaderc})"/> with <paramref name="open"/> in place of the system's loader: the library
+    /// of a path or name, 0 when there is none.</summary>
+    internal static Shaderc Load(Func<Shaderc> defaultSearch, Func<string, nint> open)
+    {
+        if (LoadFirst(BundledCopies(), open) is { } bundled)
+        {
+            return bundled;
+        }
+
         try
         {
             Shaderc api = defaultSearch();
-            LoadedFrom = "";
+            Report(SystemSearch);
             return api;
         }
         catch (Exception e) when (e is FileNotFoundException or DllNotFoundException or BadImageFormatException)
         {
-            first = e;
-        }
+            if (LoadFirst(SystemLibraries(), open) is { } system)
+            {
+                return system;
+            }
 
-        foreach (string candidate in Candidates())
+            throw;
+        }
+    }
+
+    private static Shaderc? LoadFirst(IEnumerable<string> candidates, Func<string, nint> open)
+    {
+        foreach (string candidate in candidates)
         {
-            if (Path.IsPathRooted(candidate) && !File.Exists(candidate))
+            nint handle = open(candidate);
+            if (handle != 0)
             {
-                continue;
+                Report(candidate);
+                return new Shaderc(new LamdaNativeContext(name => NativeLibrary.TryGetExport(handle, name, out nint address) ? address : 0));
             }
-
-            if (!NativeLibrary.TryLoad(candidate, out nint handle))
-            {
-                continue;
-            }
-
-            if (!NativeLibrary.TryGetExport(handle, "shaderc_compiler_initialize", out _))
-            {
-                continue;
-            }
-
-            LoadedFrom = candidate;
-            Log.Info($"shaderc: {candidate}");
-            return new Shaderc(new LamdaNativeContext(name => NativeLibrary.TryGetExport(handle, name, out nint address) ? address : 0));
         }
 
-        throw first;
+        return null;
+    }
+
+    private static nint Open(string candidate)
+    {
+        return (!Path.IsPathRooted(candidate) || File.Exists(candidate))
+            && NativeLibrary.TryLoad(candidate, out nint handle)
+            && NativeLibrary.TryGetExport(handle, "shaderc_compiler_initialize", out _) ? handle : 0;
+    }
+
+    /// <summary>One log line when the library is another one than the last time, without the user's name.</summary>
+    private static void Report(string source)
+    {
+        if (LoadedFrom != source)
+        {
+            LoadedFrom = source;
+            Log.Info($"shaderc: {CapturePrivacy.ForThisComputer(null).Redact(source)}");
+        }
     }
 
     /// <summary>The bundled copy's file name on this system.</summary>
     public static string BundledFileName =>
         OperatingSystem.IsWindows() ? "shaderc_shared.dll" : OperatingSystem.IsMacOS() ? "libshaderc_shared.dylib" : "libshaderc_shared.so";
 
-    /// <summary>What <see cref="Load()"/> tries after Silk.NET's search, in order: the bundled copy in
-    /// <see cref="LibraryFolder"/>, the one under the portable RID (linux-x64, osx-arm64...), then the system's own library
-    /// names and folders.</summary>
+    /// <summary>What <see cref="Load()"/> tries besides Silk.NET's search, in order.</summary>
     public static IEnumerable<string> Candidates()
+    {
+        return BundledCopies().Concat(SystemLibraries());
+    }
+
+    /// <summary>VitaSharp's own copy, tried before Silk.NET's search: in <see cref="LibraryFolder"/>, under the portable RID
+    /// (linux-x64, osx-arm64...), next to the program.</summary>
+    private static IEnumerable<string> BundledCopies()
     {
         if (LibraryFolder is { } folder)
         {
@@ -85,6 +119,12 @@ public static class ShadercLoader
         }
 
         yield return Path.Combine(AppContext.BaseDirectory, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", BundledFileName);
+        yield return Path.Combine(AppContext.BaseDirectory, BundledFileName);
+    }
+
+    /// <summary>The system's own library names and folders, tried after Silk.NET's search.</summary>
+    private static IEnumerable<string> SystemLibraries()
+    {
         if (OperatingSystem.IsLinux())
         {
             yield return "libshaderc.so.1";

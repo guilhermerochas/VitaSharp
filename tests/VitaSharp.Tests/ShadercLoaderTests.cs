@@ -1,16 +1,27 @@
+using Silk.NET.Core.Contexts;
 using Silk.NET.Shaderc;
 using System.Runtime.InteropServices;
 using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
+/// <summary>Where shaderc was found is one value for the process, and other tests load it too.</summary>
+[CollectionDefinition("shaderc loader", DisableParallelization = true)]
+public sealed class ShadercLoaderCollection;
+
 /// <summary>
 /// <see cref="ShadercLoader"/>: shaderc loads even when Silk.NET's own search misses it. On the Ubuntu CI runner that
 /// search looked for the bundled copy under runtimes/ubuntu.26.04-x64 (no fallback to linux-x64 for Ubuntu) and for
 /// libshaderc_shared.so (the distribution names it libshaderc.so.1), so every renderer test was skipped there.
 /// </summary>
+[Collection("shaderc loader")]
 public sealed class ShadercLoaderTests
 {
+    public ShadercLoaderTests()
+    {
+        ShadercLoader.LibraryFolder = null; // the libretro core's tests set it
+    }
+
     private static Shaderc DefaultSearchMisses() =>
         throw new FileNotFoundException("Could not load from any of the possible library names!");
 
@@ -32,6 +43,43 @@ public sealed class ShadercLoaderTests
             Compiler* compiler = api.CompilerInitialize();
             Assert.True(compiler != null);
         }
+    }
+
+    /// <summary>The program (a libretro frontend, or the Vulkan SDK on the PATH) may have another shaderc, which the default
+    /// search finds: VitaSharp's own copy comes first.</summary>
+    [Fact]
+    public void TheOwnCopyComesBeforeTheDefaultSearch()
+    {
+        const string Folder = "core's folder";
+        string? before = ShadercLoader.LibraryFolder;
+        var opened = new List<string>();
+        try
+        {
+            ShadercLoader.LibraryFolder = Folder;
+            ShadercLoader.Load(() => throw new InvalidOperationException("the default search was asked"), path =>
+            {
+                opened.Add(path);
+                return 1; // a library nothing is called in
+            });
+
+            Assert.Equal([Path.Combine(Folder, ShadercLoader.BundledFileName)], opened);
+            Assert.Equal(opened[0], ShadercLoader.LoadedFrom);
+        }
+        finally
+        {
+            ShadercLoader.LibraryFolder = before;
+        }
+    }
+
+    /// <summary>Without a copy of its own (Android: the library is in the APK), the default search is the one, and where the
+    /// library came from is not empty.</summary>
+    [Fact]
+    public void TheDefaultSearchIsUsedWithoutAnOwnCopy()
+    {
+        using var found = new Shaderc(new LamdaNativeContext(static _ => 0));
+
+        Assert.Same(found, ShadercLoader.Load(() => found, static _ => 0));
+        Assert.Equal(ShadercLoader.SystemSearch, ShadercLoader.LoadedFrom);
     }
 
     [Fact]

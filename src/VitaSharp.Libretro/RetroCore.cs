@@ -85,6 +85,7 @@ internal static unsafe partial class RetroCore
         ShadercLoader.LibraryFolder = ownFolder;
         FFmpegLoader.LibraryFolder = ownFolder;
         CoreLibraries.LookIn(ownFolder);
+        CoreLibraries.LogOrigins();
     }
 
     public static void Deinit()
