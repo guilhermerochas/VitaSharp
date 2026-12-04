@@ -12,7 +12,7 @@ namespace VitaSharp.Tests;
 /// </summary>
 public sealed class PdbPathTests
 {
-    private static readonly char[] Separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
+    private static readonly char[] s_separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
 
     [Theory]
     [InlineData("src/VitaSharp.Core/VitaSharp.Core.csproj", "Release", true)]
@@ -31,7 +31,7 @@ public sealed class PdbPathTests
         {
             Assert.EndsWith("=/_/", pathMap, StringComparison.Ordinal);
             string folder = pathMap[..^"=/_/".Length];
-            Assert.Equal(Path.GetFullPath(root).TrimEnd(Separators), Path.GetFullPath(folder).TrimEnd(Separators));
+            Assert.Equal(Path.GetFullPath(root).TrimEnd(s_separators), Path.GetFullPath(folder).TrimEnd(s_separators));
         }
         else
         {
@@ -47,7 +47,7 @@ public sealed class PdbPathTests
             return; // a Debug build keeps the real paths, for the debugger
         }
 
-        string root = Path.GetFullPath(TestRepoRoot.Get()).TrimEnd(Separators);
+        string root = Path.GetFullPath(TestRepoRoot.Get()).TrimEnd(s_separators);
         byte[] ascii = Encoding.ASCII.GetBytes(root);
         byte[] utf16 = Encoding.Unicode.GetBytes(root);
         var found = new List<string>();
