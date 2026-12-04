@@ -36,6 +36,7 @@ namespace VitaSharp.Core.Hle.Modules;
 //   FILE_INFO 0x1009 v5: the file count, then per open file (0x81003e48) a 0x48-byte record (+4 the fd, +8 the
 //     position, +0x10 the size), then the path and the mount path, each with its length and padded to 4.
 //   KERNEL_INFO 0x3000 v8: 8 bytes (0, the text length), then the kernel's text.
+// STACK_INFO and the notes of the synchronization objects are in VshBridge.CoredumpSyncNotes.cs.
 public sealed partial class VshBridge
 {
     internal const uint NoteSystemInfo = 0x1001, NoteProcessInfo = 0x1002, NoteThreadInfo = 0x1003,
@@ -106,22 +107,26 @@ public sealed partial class VshBridge
         return note;
     }
 
-    /// <summary>The firmware's notes of a process's dump, in the module's order.</summary>
+    /// <summary>The firmware's notes of a process's dump, in the order of the module's table (0x81015044).</summary>
     internal List<byte[]> FirmwareNotes(Emulator process, IReadOnlyList<GuestMemory.Block> blocks)
     {
         List<GuestThread> threads = process.Kernel.Threads.OrderBy(t => t.Uid).ToList();
-        return
-        [
-            CoreNote("SYSTEM_INFO", NoteSystemInfo, 4, SystemInfo()),
-            CoreNote("PROCESS_INFO", NoteProcessInfo, 1, ProcessInfo(process)),
-            CoreNote("THREAD_INFO", NoteThreadInfo, 0x12, ThreadInfo(process, threads)),
-            CoreNote("THREAD_REG_INFO", NoteThreadRegInfo, 0x11, ThreadRegInfo(threads)),
-            CoreNote("MODULE_INFO", NoteModuleInfo, 1, ModuleInfo(process)),
-            CoreNote("LIBRARY_INFO", NoteLibraryInfo, 6, LibraryInfo(process)),
-            CoreNote("MEM_BLK_INFO", NoteMemBlockInfo, 1, MemBlockInfo(blocks)),
-            CoreNote("FILE_INFO", NoteFileInfo, 5, FileInfo(process)),
-            CoreNote("KERNEL_INFO", NoteKernelInfo, 8, KernelInfo(process, threads.Count)),
-        ];
+        List<byte[]> notes = [CoreNote("THREAD_INFO", NoteThreadInfo, 0x12, ThreadInfo(process, threads))];
+        AddSyncNotes(notes, process);
+        notes.Add(CoreNote("THREAD_REG_INFO", NoteThreadRegInfo, 0x11, ThreadRegInfo(threads)));
+        notes.Add(CoreNote("PROCESS_INFO", NoteProcessInfo, 1, ProcessInfo(process)));
+        notes.Add(CoreNote("SYSTEM_INFO", NoteSystemInfo, 4, SystemInfo()));
+        if (threads.Count > 0)
+        {
+            notes.Add(CoreNote("STACK_INFO", NoteStackInfo, 4, StackInfo(process, threads)));
+        }
+
+        notes.Add(CoreNote("MODULE_INFO", NoteModuleInfo, 1, ModuleInfo(process)));
+        notes.Add(CoreNote("LIBRARY_INFO", NoteLibraryInfo, 6, LibraryInfo(process)));
+        notes.Add(CoreNote("MEM_BLK_INFO", NoteMemBlockInfo, 1, MemBlockInfo(blocks)));
+        notes.Add(CoreNote("FILE_INFO", NoteFileInfo, 5, FileInfo(process)));
+        notes.Add(CoreNote("KERNEL_INFO", NoteKernelInfo, 8, KernelInfo(process, threads.Count)));
+        return notes;
     }
 
     private byte[] SystemInfo()

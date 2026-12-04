@@ -129,6 +129,8 @@ public sealed class KernelThreadInfo128Tests(GuestMemoryFixture fixture) : IDisp
         Assert.Equal(1, Call(Threadmgr, "NID_B5C782A3", sema, list, 0x40u, count));
         Assert.Equal(1u, GuestMemory.R32(count));
         Assert.Equal((uint)waiter.Thread.Uid, GuestMemory.R32(list));
+        Assert.Equal((uint)waiter.Thread.Pid, GuestMemory.R32(list + 4));
+        Assert.Equal((uint)waiter.Thread.Uid, GuestMemory.R32(list + 8)); // its UID in its process
         Assert.Equal(1, Call(Threadmgr, "NID_54E1AF04", waiter.Thread.Pid, sema));
         uint info = Info();
         Assert.Equal(0, Call(Threadmgr, "NID_555CA6BB", waiter.Thread.Uid, 0u, info));

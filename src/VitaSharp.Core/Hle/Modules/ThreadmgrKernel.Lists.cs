@@ -176,13 +176,9 @@ public sealed partial class ThreadmgrKernel
         }
     }
 
-    int ListObjects(ObjectClass cls, Emulator? process, uint buffer, uint size, uint count)
+    /// <summary>The class's objects by UID: every one, or those <paramref name="process"/> holds.</summary>
+    List<KernelObject> MembersOf(ObjectClass cls, Emulator? process)
     {
-        if (size >= cls.Stride && buffer == 0)
-        {
-            return SceError.INVALID_ARGUMENT;
-        }
-
         List<KernelObject> members = new();
         foreach (KernelObject o in K.Objects.All<KernelObject>())
         {
@@ -192,12 +188,95 @@ public sealed partial class ThreadmgrKernel
             }
         }
 
+        members.Sort(static (a, b) => a.Uid.CompareTo(b.Uid));
+        return members;
+    }
+
+    /// <summary>The classes whose objects SceCoredump writes to a core file.</summary>
+    internal enum DumpedClass
+    {
+        Semaphore,
+        EventFlag,
+        Mutex,
+        LwMutex,
+        MsgPipe,
+        Callback,
+        Timer,
+        RwLock,
+        Cond,
+        LwCond,
+        SimpleEvent,
+    }
+
+    /// <summary>The objects of a class <paramref name="process"/> holds, each with its info structure (the ones whose
+    /// info can be read), as SceCoredump asks for them. Call it in the process's address space.</summary>
+    internal List<(KernelObject Object, byte[] Info)> DumpObjects(DumpedClass dumped, Emulator process)
+    {
+        ObjectClass cls = dumped switch
+        {
+            DumpedClass.Semaphore => SemaphoreClass,
+            DumpedClass.EventFlag => EventFlagClass,
+            DumpedClass.Mutex => MutexClass,
+            DumpedClass.LwMutex => LwMutexClass,
+            DumpedClass.MsgPipe => MsgPipeClass,
+            DumpedClass.Callback => CallbackClass,
+            DumpedClass.Timer => TimerClass,
+            DumpedClass.RwLock => RwLockClass,
+            DumpedClass.Cond => CondClass,
+            DumpedClass.LwCond => LwCondClass,
+            _ => SimpleEventClass,
+        };
+        List<(KernelObject, byte[])> objects = new();
+        foreach (KernelObject o in MembersOf(cls, process))
+        {
+            byte[] info = new byte[cls.Stride];
+            if (ReadInfo(cls, o.Uid, info))
+            {
+                objects.Add((o, info));
+            }
+        }
+
+        return objects;
+    }
+
+    /// <summary>The event info (0x40) of an object of the event class, zeros when it has none.</summary>
+    internal byte[] DumpEventInfo(int uid)
+    {
+        byte[] info = new byte[EventClass.Stride];
+        ReadInfo(EventClass, uid, info);
+        return info;
+    }
+
+    bool ReadInfo(ObjectClass cls, int uid, Span<byte> info)
+    {
+        lock (_infoScratchLock)
+        {
+            uint scratch = InfoScratch();
+            GuestMemory.Fill(scratch, 0, cls.Stride);
+            GuestMemory.W32(scratch, cls.Stride);
+            if (cls.Info(uid, scratch) != 0)
+            {
+                return false;
+            }
+
+            GuestMemory.ReadSpan(scratch, info.Length).CopyTo(info);
+            return true;
+        }
+    }
+
+    int ListObjects(ObjectClass cls, Emulator? process, uint buffer, uint size, uint count)
+    {
+        if (size >= cls.Stride && buffer == 0)
+        {
+            return SceError.INVALID_ARGUMENT;
+        }
+
+        List<KernelObject> members = MembersOf(cls, process);
         if (members.Count == 0)
         {
             return 0;
         }
 
-        members.Sort(static (a, b) => a.Uid.CompareTo(b.Uid));
         int counted = 0;
         int copied = 0;
         for (int i = 0; i < members.Count; i++)

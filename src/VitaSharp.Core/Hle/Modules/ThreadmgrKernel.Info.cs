@@ -29,7 +29,10 @@ public sealed partial class ThreadmgrKernel
         return UserThreadId(thread);
     }
 
-    static int UserThreadId(GuestThread thread) => thread.KernelMode ? -1 : thread.Uid;
+    /// <summary>The user UID of a thread by its UID, 0 for a kernel thread or none (SceCoredump's form of it).</summary>
+    internal int UserThreadIdOrZero(int thid) => K.Objects.Get<GuestThread>(thid) is { } thread ? Math.Max(0, UserThreadId(thread)) : 0;
+
+    internal static int UserThreadId(GuestThread thread) => thread.KernelMode ? -1 : thread.Uid;
 
     /// <summary>
     /// ksceKernelGetLwMutexInfo(SceUID lwmutexid, SceKernelLwMutexInfo *info): the info of a lightweight mutex by its

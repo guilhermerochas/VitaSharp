@@ -310,8 +310,24 @@ public sealed partial class ThreadmgrKernel
         return threads.Count;
     }
 
+    /// <summary>The threads waiting on an object, the highest priority first.</summary>
+    internal List<GuestThread> WaitingThreads(KernelObject waitable)
+    {
+        List<GuestThread> waiting = new();
+        foreach (GuestThread thread in K.Objects.All<GuestThread>())
+        {
+            if (thread.Status == ThreadStatus.Waiting && ReferenceEquals(thread.CurrentWaitSync, waitable))
+            {
+                waiting.Add(thread);
+            }
+        }
+
+        waiting.Sort(static (a, b) => b.Priority != a.Priority ? a.Priority.CompareTo(b.Priority) : a.Uid.CompareTo(b.Uid));
+        return waiting;
+    }
+
     /// <summary>NID_B5C782A3(uid, buf, size, count): the threads waiting on a waitable object, 16 bytes each (thread
-    /// UID, process ID, current priority, 0); a buffer of an entry or more at null is
+    /// UID, process ID, user UID (the thread object's +0xC0), 0); a buffer of an entry or more at null is
     /// SCE_KERNEL_ERROR_INVALID_ARGUMENT, a UID that is not a waitable object SCE_KERNEL_ERROR_UNKNOWN_UID. Answers the
     /// number of waiting threads, *count the entries copied.</summary>
     [Hle(Nid = 0xB5C782A3, Library = "SceThreadmgrForDriver")]
@@ -327,16 +343,7 @@ public sealed partial class ThreadmgrKernel
             return SceError.UNKNOWN_UID;
         }
 
-        List<GuestThread> waiting = new();
-        foreach (GuestThread thread in K.Objects.All<GuestThread>())
-        {
-            if (thread.Status == ThreadStatus.Waiting && ReferenceEquals(thread.CurrentWaitSync, waitable))
-            {
-                waiting.Add(thread);
-            }
-        }
-
-        waiting.Sort(static (a, b) => b.Priority != a.Priority ? a.Priority.CompareTo(b.Priority) : a.Uid.CompareTo(b.Uid));
+        List<GuestThread> waiting = WaitingThreads(waitable);
         uint copied = 0;
         foreach (GuestThread thread in waiting)
         {
@@ -348,7 +355,7 @@ public sealed partial class ThreadmgrKernel
             uint entry = buffer + copied * 0x10;
             GuestMemory.W32(entry, (uint)thread.Uid);
             GuestMemory.W32(entry + 4, (uint)thread.Pid);
-            GuestMemory.W32(entry + 8, (uint)thread.Priority);
+            GuestMemory.W32(entry + 8, (uint)UserThreadId(thread));
             GuestMemory.W32(entry + 12, 0);
             copied++;
         }
