@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The compat core's kernel reimplemented in C# (docs/notes/psp-compat.md "Reimplemented kernel"): the titles' modules
+       run on the Allegrex of VitaSharp.Compat and their system calls come here by library and NID. Sees only
+       VitaSharp.Compat; VitaSharp.Core (the HLE SceCompat module) references it. -->
+  <PropertyGroup>
+    <TargetFramework>$(VitaSharpDotnet)</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>VitaSharp.Core.Compat.Kernel</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VitaSharp.Compat\VitaSharp.Compat.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="VitaSharp.Core" />
+    <InternalsVisibleTo Include="VitaSharp.Tests" />
+  </ItemGroup>
+
+</Project>

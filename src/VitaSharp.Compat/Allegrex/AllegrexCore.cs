@@ -113,10 +113,22 @@ public sealed partial class AllegrexCore
         }
     }
 
+    /// <summary>True between a branch and its delay slot: the pending target is not part of <see cref="Pc"/>, so a
+    /// thread's context cannot be taken here.</summary>
+    public bool BranchPending => _nextIsDelaySlot;
+
+    /// <summary>Goes on at <paramref name="pc"/> as a return from the kernel does (eret): no pending branch, the LL bit
+    /// clear.</summary>
+    public void ReturnTo(uint pc)
+    {
+        _linkBit = false;
+        Pc = pc;
+    }
+
     /// <summary>True after halt or wait, until an interrupt line unmasked in Status.IM is raised.</summary>
     public bool Halted => _halted;
 
-    /// <summary>True after <see cref="Stop"/>: <see cref="Run"/> does nothing until <see cref="Reset"/>.</summary>
+    /// <summary>True after <see cref="Stop"/>: <see cref="Run"/> does nothing until <see cref="Reset"/> or <see cref="Resume"/>.</summary>
     public bool Stopped => _stopped;
 
     /// <summary>The instructions executed since the last reset.</summary>
@@ -190,6 +202,12 @@ public sealed partial class AllegrexCore
     {
         _stopped = true;
         _endBlock = true;
+    }
+
+    /// <summary>Ends a <see cref="Stop"/> without a reset: the next <see cref="Run"/> goes on where the core was.</summary>
+    public void Resume()
+    {
+        _stopped = false;
     }
 
     /// <summary>Drives Cause.IP[<paramref name="line"/>] high (2..7: hardware lines; 0 and 1 set the software bits).</summary>

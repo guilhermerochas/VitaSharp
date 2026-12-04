@@ -21,6 +21,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VitaSharp.Common", "src\Vit
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VitaSharp.Compat", "src\VitaSharp.Compat\VitaSharp.Compat.csproj", "{C82D82EF-3A22-4807-B547-38DCCFD4D57A}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VitaSharp.Compat.Kernel", "src\VitaSharp.Compat.Kernel\VitaSharp.Compat.Kernel.csproj", "{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -127,6 +129,18 @@ Global
 		{C82D82EF-3A22-4807-B547-38DCCFD4D57A}.Release|x64.Build.0 = Release|Any CPU
 		{C82D82EF-3A22-4807-B547-38DCCFD4D57A}.Release|x86.ActiveCfg = Release|Any CPU
 		{C82D82EF-3A22-4807-B547-38DCCFD4D57A}.Release|x86.Build.0 = Release|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Debug|x64.Build.0 = Debug|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Debug|x86.Build.0 = Debug|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Release|x64.ActiveCfg = Release|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Release|x64.Build.0 = Release|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Release|x86.ActiveCfg = Release|Any CPU
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -140,5 +154,6 @@ Global
 		{F176BC43-BD1A-4609-BF29-59B677F5BFBA} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{8EB42AEC-4FCB-4016-94DF-9F6AAF19B277} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{C82D82EF-3A22-4807-B547-38DCCFD4D57A} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{0F5E8A6D-3B71-4D92-A4C8-71D6E09B52FA} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal
