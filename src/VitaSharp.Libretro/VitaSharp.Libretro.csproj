@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    VitaSharp as a libretro core: a shared library with the C functions of libretro.h (docs/notes/libretro.md). Plain
+    builds make a managed library, which tests/VitaSharp.Tests drives through the exported functions' pointers; the core a
+    frontend loads is the Native AOT build, made on the operating system it is for:
+      dotnet publish src/VitaSharp.Libretro -c Release -r <rid> -p:VitaSharpAot=true -o <folder>
+  -->
+  <PropertyGroup>
+    <TargetFramework>$(VitaSharpDotnet)</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>VitaSharp.Libretro</RootNamespace>
+    <!-- frontends find the cores by this name: vitasharp_libretro.dll, .so or .dylib -->
+    <AssemblyName>vitasharp_libretro</AssemblyName>
+    <RuntimeIdentifiers>win-x64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
+    <IsAotCompatible>true</IsAotCompatible>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(VitaSharpAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <SelfContained>true</SelfContained>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <!-- as the desktop package (VitaSharp.Desktop.csproj): generated code runs without Intel CET -->
+    <CETCompat>false</CETCompat>
+  </PropertyGroup>
+
+  <!-- a frontend closes the core between games, and the .NET runtime in it cannot be unloaded (LibraryPin.cs) -->
+  <ItemGroup Condition="'$(VitaSharpAot)' == 'true' and $(RuntimeIdentifier.StartsWith('linux'))">
+    <LinkerArg Include="-Wl,-z,nodelete" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VitaSharp.Core\VitaSharp.Core.csproj" />
+    <InternalsVisibleTo Include="VitaSharp.Tests" />
+  </ItemGroup>
+
+</Project>
