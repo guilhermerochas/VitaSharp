@@ -1,3 +1,4 @@
+<!-- pair: libretro-install.pt-BR.md sha256=9f121b75d1854af471111670e062980f4e0c7e218ad6c94cd059ac7489f302f8 -->
 # PS Vita games in RetroArch
 
 *[Português](libretro-install.pt-BR.md)*

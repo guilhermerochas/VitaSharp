@@ -1,3 +1,4 @@
+<!-- pair: libretro-install.md sha256=328433591c5a3e2b7945234dda46d354f52aa86e3b53ca7c9d305755632eca5e -->
 # Jogos de PS Vita no RetroArch
 
 *[English](libretro-install.md)*
