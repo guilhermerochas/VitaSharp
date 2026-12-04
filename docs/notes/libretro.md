@@ -337,9 +337,19 @@ while one is open the picture is always 960x544.
 
 ### Saves
 
-The game's saves are in `<system directory>/VitaSharp/fs/ux0/user/00/savedata`. They belong in
-`RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`; that takes a separate host folder for the save data partition path in
-`FirmwareLayout`.
+The games' save data is in `<save directory>/VitaSharp/savedata/<title ID>` (`RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`,
+`SaveFolder.cs`). The guest still sees `ux0:user/00/savedata` (`Core/Io/SaveDataFolders.cs`, used by `Vfs`). Only save data is
+there; PSP saves and what a game writes elsewhere on the memory card stay in `<system directory>/VitaSharp/fs`.
+
+- A save only the old folder has (`<system directory>/VitaSharp/fs/ux0/user/00/savedata`) is copied when its game opens, and
+  stays there. The copy gets the title's name when it is complete. If it fails, the game uses the old save, and the next start
+  tries again. When both folders have a save, the frontend's is used. To start a game over by deleting files, delete both.
+- With `data-root.txt` the saves stay in the shared data folder.
+- They also stay in the old folder when the frontend has no save directory, when it cannot be written, or when it is inside
+  an installed game ("write saves to content directory" with an `eboot.bin`), which a new installation would replace.
+- RetroArch's "sort saves by core name" does not move them: a save directory already called `VitaSharp` is used as it is.
+
+The log says which folder it is, in the line `libretro: save data:`, without the user's name.
 
 ## Slices
 
@@ -350,7 +360,7 @@ The game's saves are in `<system directory>/VitaSharp/fs/ux0/user/00/savedata`. 
 3. Done: one vblank of guest time per `retro_run` (menu pause, fast-forward), sound, and `e_sqlite3` found next to the core.
    Checked as a Native AOT library in a minimal frontend on Windows (a commercial game: its movies, sound, touch and the
    pause). Not yet in RetroArch itself.
-4. Done: packages, firmware, licences, the list and messages (Content). Not checked in RetroArch. Missing: the save directory.
+4. Done: packages, firmware, licences, the list, messages (Content) and the save directory (Saves). Not checked in RetroArch.
 5. Done: save and load from the frontend's menu. Not checked in RetroArch, nor with a commercial game in the core.
 6. Done: touch, motion, vibration, cameras, microphone, typed text, location, ad hoc, keyboard and mouse. Not checked in
    RetroArch, nor the webcam in the Native AOT library.
