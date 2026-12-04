@@ -28,11 +28,10 @@
   <!--
     Debug tool, off by default: `dotnet build -p:Lockstep=true` adds Lockstep.cs, which runs real game code on Unicorn
     next to our interpreter and logs every instruction whose results differ (VITASHARP_LOCKSTEP=STARTPC:BLOCKS:FROMFRAME).
-    Unicorn exits its generated code with longjmp, which the CET shadow stack of .NET apphosts rejects: CET is off then.
+    Unicorn exits its generated code with longjmp, which needs CET off (below).
   -->
   <PropertyGroup Condition="'$(Lockstep)' == 'true'">
     <DefineConstants>$(DefineConstants);LOCKSTEP</DefineConstants>
-    <CETCompat>false</CETCompat>
   </PropertyGroup>
   <ItemGroup Condition="'$(Lockstep)' == 'true'">
     <PackageReference Include="UnicornEngine.Unicorn" Version="2.1.0" />
@@ -41,11 +40,27 @@
     <Compile Remove="Lockstep.cs" />
   </ItemGroup>
 
+  <!-- The SDK does not remake an existing apphost when CETCompat changes, so an incremental build kept the old one: the
+       stamp is written only when the value changes, and an apphost older than it is deleted before the SDK's target -->
+  <Target Name="WriteCetCompatStamp" BeforeTargets="DeleteOutdatedAppHost" Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <WriteLinesToFile File="$(IntermediateOutputPath)apphost.cetcompat.txt" Lines="CETCompat=$(CETCompat)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)apphost.cetcompat.txt" />
+    </ItemGroup>
+  </Target>
+  <Target Name="DeleteOutdatedAppHost" BeforeTargets="_CreateAppHost" Condition="$([MSBuild]::IsOSPlatform('Windows'))"
+          Inputs="$(IntermediateOutputPath)apphost.cetcompat.txt" Outputs="$(IntermediateOutputPath)apphost.exe">
+    <Delete Files="$(IntermediateOutputPath)apphost.exe" />
+  </Target>
+
   <!-- FFmpeg (LGPL) for SceAvPlayer movies and SceAudiodec MP3/AAC: downloaded per platform at build time -->
   <Import Project="..\..\build\FFmpeg.targets" />
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <!-- Windows x64: no Intel CET. With it Windows ended game sessions with 0xC0000409 (FAST_FAIL_SET_CONTEXT_DENIED), which
+         no handler sees. Covers the apphost, the single-file host and the Native AOT linker; no effect on Linux and macOS -->
+    <CETCompat>false</CETCompat>
     <TargetFramework>$(VitaSharpDotnet)</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

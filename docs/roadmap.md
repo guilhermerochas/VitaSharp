@@ -3672,6 +3672,11 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (03/12/2026, falta testar) [P1][P] **O VitaSharp fechava sozinho no meio do jogo, sem nada no log (Windows):** o Windows
+  encerrava o processo com 0xC0000409 (SET_CONTEXT_DENIED), uma proteção (Intel CET) que o executável pedia. O executável
+  não a pede mais, e um build por cima de um antigo também a tira. Visto no Metal Gear Solid HD (PCSE00020) e no ModNation
+  Racers (PCSA00001). Teste: `HostProcessMitigationsTests`. Para testar: compilar, jogar os dois por alguns minutos e ver
+  que não fecham sozinhos.
 - (03/12/2026, falta testar) [P3][M] **Música (NPXS10009) e a tela apagada:** no sistema do Vita, sem atividade, a tela
   apaga no tempo escolhido em Configurações e o sistema suspende 15 s depois, como no 3.74 (ScePower e SceAVConfig; a escolha
   é `/CONFIG/POWER_SAVING/suspend_interval`). Botão, analógico, toque e `sceKernelPowerTick` recomeçam a contagem; a música
