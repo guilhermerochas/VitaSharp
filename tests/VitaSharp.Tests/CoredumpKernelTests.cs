@@ -202,8 +202,9 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
 
     /// <summary>
     /// FW 3.74 SceCoredump writes its notes into the .psp2dmp (the note header 0x81011774: namesz 0x10, descsz = size -
-    /// 0x1C, the type, the name, the version word first in the descriptor), in the module's order: SYSTEM_INFO 0x1001
-    /// v4, PROCESS_INFO 0x1002 v1, THREAD_INFO 0x1003 v0x12, THREAD_REG_INFO 0x1004 v0x11, MODULE_INFO 0x1005 v1,
+    /// 0x1C, the type, the name, the version word first in the descriptor), in the order of the module's table:
+    /// THREAD_INFO 0x1003 v0x12, the synchronization objects (CoredumpSyncNotesTests), THREAD_REG_INFO 0x1004 v0x11,
+    /// PROCESS_INFO 0x1002 v1, SYSTEM_INFO 0x1001 v4, STACK_INFO 0x101B v4, MODULE_INFO 0x1005 v1,
     /// LIBRARY_INFO 0x1006 v6, MEM_BLK_INFO 0x1007 v1, FILE_INFO 0x1009 v5, KERNEL_INFO 0x3000 v8. Read back from the
     /// file: each record carries the process's data (pid, a thread's 200-byte record and its 0x178-byte registers, the
     /// memory blocks, an open file). Before, the file had only the VITASHARP text note.
@@ -224,8 +225,8 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
         List<(string Name, uint Type, byte[] Descriptor)> notes = VshBridge.ReadCoreNotes(core);
         (string Name, uint Type, uint Version)[] expected =
         [
-            ("SYSTEM_INFO", 0x1001u, 4u), ("PROCESS_INFO", 0x1002u, 1u), ("THREAD_INFO", 0x1003u, 0x12u),
-            ("THREAD_REG_INFO", 0x1004u, 0x11u), ("MODULE_INFO", 0x1005u, 1u), ("LIBRARY_INFO", 0x1006u, 6u),
+            ("THREAD_INFO", 0x1003u, 0x12u), ("THREAD_REG_INFO", 0x1004u, 0x11u), ("PROCESS_INFO", 0x1002u, 1u),
+            ("SYSTEM_INFO", 0x1001u, 4u), ("STACK_INFO", 0x101Bu, 4u), ("MODULE_INFO", 0x1005u, 1u), ("LIBRARY_INFO", 0x1006u, 6u),
             ("MEM_BLK_INFO", 0x1007u, 1u), ("FILE_INFO", 0x1009u, 5u), ("KERNEL_INFO", 0x3000u, 8u),
         ];
         Assert.Equal(expected.Length + 1, notes.Count); // and the VITASHARP text note last
@@ -238,14 +239,14 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
 
         Assert.Equal("VITASHARP", notes[^1].Name);
 
-        byte[] system = notes[0].Descriptor;
+        byte[] system = notes[3].Descriptor;
         Assert.Equal(4 + 0x5C, system.Length);
         Assert.Equal(0x03740011u, BitConverter.ToUInt32(system, 4 + 4));
 
-        byte[] process = notes[1].Descriptor;
+        byte[] process = notes[2].Descriptor;
         Assert.Equal(_harness.Emu.Pid, BitConverter.ToInt32(process, 4 + 4));
 
-        byte[] threads = notes[2].Descriptor;
+        byte[] threads = notes[0].Descriptor;
         int count = BitConverter.ToInt32(threads, 4);
         Assert.Equal(4 + 4 + (count * 200), threads.Length);
         int index = Enumerable.Range(0, count).Single(i => BitConverter.ToInt32(threads, 8 + (i * 200) + 4) == thread.Uid);
@@ -255,7 +256,7 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
         Assert.Equal(0x81000000u, BitConverter.ToUInt32(threads, record + 0x30));
         Assert.Equal(0x81000010u, BitConverter.ToUInt32(threads, record + 0x9C));
 
-        byte[] registers = notes[3].Descriptor;
+        byte[] registers = notes[1].Descriptor;
         Assert.Equal(count, BitConverter.ToInt32(registers, 4));
         int registerRecord = 8 + (index * 0x178);
         Assert.Equal(0x178u, BitConverter.ToUInt32(registers, registerRecord));
@@ -264,20 +265,20 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
         Assert.Equal(0x81000010u, BitConverter.ToUInt32(registers, registerRecord + 8 + (15 * 4)));
         Assert.Equal(0x0123456789ABCDEFul, BitConverter.ToUInt64(registers, registerRecord + 0x54 + (31 * 8)));
 
-        byte[] blocks = notes[6].Descriptor;
+        byte[] blocks = notes[7].Descriptor;
         int loads = BitConverter.ToUInt16(core, 0x2C) - 1;
         Assert.Equal(loads, BitConverter.ToInt32(blocks, 4));
         Assert.Equal(4 + 4 + (loads * 0x48), blocks.Length);
         uint firstLoadAddress = BitConverter.ToUInt32(core, 0x34 + 0x20 + 8);
         Assert.Equal(firstLoadAddress, BitConverter.ToUInt32(blocks, 8 + 0x2C));
 
-        byte[] files = notes[7].Descriptor;
+        byte[] files = notes[8].Descriptor;
         Assert.True(BitConverter.ToInt32(files, 4) >= 1);
         Assert.Equal(fd, BitConverter.ToInt32(files, 8 + 4));
         int pathLength = BitConverter.ToInt32(files, 8 + 0x48);
         Assert.Equal("ux0:data/coredump-open.bin", System.Text.Encoding.UTF8.GetString(files, 8 + 0x48 + 4, pathLength - 1));
 
-        byte[] kernel = notes[8].Descriptor;
+        byte[] kernel = notes[9].Descriptor;
         int textLength = BitConverter.ToInt32(kernel, 4 + 4);
         Assert.True(textLength > 0);
         Assert.True(kernel.Length >= 4 + 8 + textLength);
