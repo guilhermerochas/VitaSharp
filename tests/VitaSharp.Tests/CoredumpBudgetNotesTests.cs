@@ -161,7 +161,7 @@ public sealed class CoredumpBudgetNotesTests(GuestMemoryFixture fixture) : IDisp
         MakeSystemProgram();
         uint[] types = Notes().Select(n => n.Type).ToArray();
         int first = Array.IndexOf(types, 0x101Eu);
-        Assert.Equal([0x101Eu, 0x101Fu, 0x1020u, 0x1021u, 0x102Au], types[first..(first + 5)]);
+        Assert.Equal([0x101Eu, 0x101Fu, 0x1020u, 0x1021u, 0x102Fu, 0x102Au], types[first..(first + 6)]);
 
         Invoke(_harness.Emu.KernelHost.Hle.Modules.OfType<SysmemKernel>().Single(), "SetSysrootWord", 0x3ECu, 0u);
         Assert.DoesNotContain(Notes(), n => n.Type == 0x1020);

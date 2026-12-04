@@ -107,14 +107,19 @@ public sealed partial class VshBridge
     }
 
     /// <summary>The firmware's notes of a process's dump, in the order of the module's table (0x81015044).</summary>
-    internal List<byte[]> FirmwareNotes(Emulator process, IReadOnlyList<GuestMemory.Block> blocks, bool runHandler)
+    internal List<byte[]> FirmwareNotes(Emulator process, IReadOnlyList<GuestMemory.Block> blocks, CoredumpRequest request)
     {
         List<GuestThread> threads = process.Kernel.Threads.OrderBy(t => t.Uid).ToList();
-        List<byte[]> notes = [CoreNote("THREAD_INFO", NoteThreadInfo, 0x12, ThreadInfo(process, threads))];
+        List<byte[]> notes =
+        [
+            CoreNote("COREFILE_INFO", NoteCoreFileInfo, 1, CoreFileInfo(process)),
+            CoreNote("THREAD_INFO", NoteThreadInfo, 0x12, ThreadInfo(process, threads)),
+        ];
         AddSyncNotes(notes, process);
         notes.Add(CoreNote("THREAD_REG_INFO", NoteThreadRegInfo, 0x11, ThreadRegInfo(threads)));
         notes.Add(CoreNote("PROCESS_INFO", NoteProcessInfo, 1, ProcessInfo(process)));
         notes.Add(CoreNote("SYSTEM_INFO", NoteSystemInfo, 4, SystemInfo()));
+        AddConsoleNotes(notes, process, request);
         if (threads.Count > 0)
         {
             notes.Add(CoreNote("STACK_INFO", NoteStackInfo, 4, StackInfo(threads)));
@@ -125,8 +130,9 @@ public sealed partial class VshBridge
         AddMetaDataNote(notes, process);
         notes.Add(CoreNote("MEM_BLK_INFO", NoteMemBlockInfo, 1, MemBlockInfo(blocks)));
         notes.Add(CoreNote("FILE_INFO", NoteFileInfo, 5, FileInfo(process)));
+        AddFiberNote(notes, process);
         AddUltNotes(notes, process);
-        AddSystemNotes(notes, process, runHandler);
+        AddSystemNotes(notes, process, request.RunHandler);
         notes.Add(CoreNote("KERNEL_INFO", NoteKernelInfo, 8, KernelInfo(process, threads.Count)));
         return notes;
     }

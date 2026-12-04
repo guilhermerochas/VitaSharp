@@ -141,6 +141,4 @@ public sealed partial class DebugPerf : HleModule
     [Hle] int _sceUlobjMgrRegisterLibultProtocolRevision(uint revision) => UlobjRegisterRevision(revision);
     [Hle] int _sceUlobjMgrStartSupportingUserlevelObject(uint count, uint revision, uint result) => UlobjStart(count, revision, result);
     [Hle] int _sceUlobjMgrStopSupportingUserlevelObject() => UlobjStop();
-    [Hle] int SceUlobjDbg_D7F0F610() => 0;
-    [Hle] int SceUlobjDbg_F9C0F5DA() => 0;
 }
