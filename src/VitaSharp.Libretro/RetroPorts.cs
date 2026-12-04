@@ -83,6 +83,7 @@ internal static unsafe class RetroPorts
             Button(RetroPadButton.R, "R"),
             Button(RetroPadButton.L3, "L3 (PS TV)"),
             Button(RetroPadButton.R3, "R3 (PS TV)"),
+            Button(RetroPadButton.L2, "L2 (PS TV)"),
             Button(RetroPadButton.Select, "Select"),
             Button(RetroPadButton.Start, "Start"),
             (RetroApi.DeviceAnalog, RetroApi.AnalogLeft, RetroApi.AnalogX, "Left stick X"),
@@ -90,8 +91,8 @@ internal static unsafe class RetroPorts
             (RetroApi.DeviceAnalog, RetroApi.AnalogRight, RetroApi.AnalogX, "Right stick X"),
             (RetroApi.DeviceAnalog, RetroApi.AnalogRight, RetroApi.AnalogY, "Right stick Y"),
         ];
-        // the first controller's, and the end of the list
-        var descriptors = (RetroInputDescriptor*)NativeMemory.AllocZeroed((nuint)(controls.Length * Count + 2), (nuint)sizeof(RetroInputDescriptor));
+        // R2, and the end of the list
+        var descriptors = (RetroInputDescriptor*)NativeMemory.AllocZeroed((nuint)((controls.Length + 1) * Count + 1), (nuint)sizeof(RetroInputDescriptor));
         RetroInputDescriptor* next = descriptors;
         foreach ((uint device, uint index, uint id, string name) in controls)
         {
@@ -102,12 +103,19 @@ internal static unsafe class RetroPorts
             }
         }
 
-        *next = new RetroInputDescriptor
+        byte* r2 = Text("R2 (PS TV)");
+        byte* firstR2 = Text("R2 (PS TV), touch the rear panel (hold)");
+        for (uint port = 0; port < Count; port++)
         {
-            Device = RetroApi.DeviceJoypad,
-            Id = (uint)RetroPadButton.R2,
-            Description = Text("Touch the rear panel (hold)"),
-        };
+            *next++ = new RetroInputDescriptor
+            {
+                Port = port,
+                Device = RetroApi.DeviceJoypad,
+                Id = (uint)RetroPadButton.R2,
+                Description = port == 0 ? firstR2 : r2,
+            };
+        }
+
         return descriptors;
     }
 

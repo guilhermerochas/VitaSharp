@@ -14,6 +14,9 @@ internal sealed unsafe class RetroTouch
     private readonly TouchSampler _back = new();
     private int _frontCount, _backCount;
 
+    /// <summary>R2 has the fingers on the rear panel, so it is not the game's.</summary>
+    public bool HasR2 { get; private set; }
+
     /// <summary>The recent contacts of a panel.</summary>
     public TouchSampler Panel(bool back) => back ? _back : _front;
 
@@ -35,6 +38,7 @@ internal sealed unsafe class RetroTouch
             count++;
         }
 
+        HasR2 = rear && count > 0;
         if (count == 0 && rightButton
             && input(0, RetroDeviceApi.DevicePointer, 0, RetroDeviceApi.PointerIsOffscreen) == 0)
         {

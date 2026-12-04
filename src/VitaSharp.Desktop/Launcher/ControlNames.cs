@@ -34,6 +34,8 @@ static class ControlNames
         VitaControl.Power => T("CtlPowerButton"),
         VitaControl.L3 => "L3 (PS TV)",
         VitaControl.R3 => "R3 (PS TV)",
+        VitaControl.L2 => "L2 (PS TV)",
+        VitaControl.R2 => "R2 (PS TV)",
         VitaControl.LStickUp => Stick(true, ArrowUp),
         VitaControl.LStickDown => Stick(true, ArrowDown),
         VitaControl.LStickLeft => Stick(true, ArrowLeft),

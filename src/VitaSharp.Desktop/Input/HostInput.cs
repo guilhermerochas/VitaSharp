@@ -286,6 +286,7 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
                 IReadOnlyList<PadInfo> devices = _pads.Devices;
                 if (index < devices.Count && _pads.TryGetState(devices[index].InstanceId, _scratch))
                 {
+                    VitaSharp.Core.Host.ArCards.ArCardsInput.HideVitaControlsFromGame(_scratch, ArCards);
                     m = index == 0
                         ? InputMapper.Combine(m, InputMapper.Map(ProfileFor(devices[index]), _scratch, null), 100)
                         : InputMapper.Map(ProfileFor(devices[index]), _scratch, null);
@@ -293,7 +294,9 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
             }
             else if (index == 0 && _fallback != null && _fallbackProfile != null)
             {
-                m = InputMapper.Combine(m, InputMapper.Map(_fallbackProfile, _fallback, null));
+                _fallback.CopyTo(_scratch);
+                VitaSharp.Core.Host.ArCards.ArCardsInput.HideVitaControlsFromGame(_scratch, ArCards);
+                m = InputMapper.Combine(m, InputMapper.Map(_fallbackProfile, _scratch, null));
             }
 
             return m.State;

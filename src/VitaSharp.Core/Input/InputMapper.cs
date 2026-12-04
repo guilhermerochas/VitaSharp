@@ -329,7 +329,7 @@ public static class InputMapper
         }
 
         VitaButtons buttons = 0;
-        for (int i = 0; i <= (int)VitaControl.R3; i++)
+        for (int i = 0; i <= (int)VitaControl.R2; i++)
         {
             var c = (VitaControl)i;
             if (Value(compiledProfile, c, pad, keys, usedRear, usedBoth) >= threshold)
@@ -343,6 +343,8 @@ public static class InputMapper
         }
 
         r.State.Buttons = buttons;
+        r.State.L2Pressure = (byte)(Value(compiledProfile, VitaControl.L2, pad, keys, usedRear, usedBoth) * 255);
+        r.State.R2Pressure = (byte)(Value(compiledProfile, VitaControl.R2, pad, keys, usedRear, usedBoth) * 255);
 
         (r.Lx, r.Ly) = StickMath.Apply(
             Value(compiledProfile, VitaControl.LStickRight, pad, keys) - Value(compiledProfile, VitaControl.LStickLeft, pad, keys),
@@ -395,6 +397,8 @@ public static class InputMapper
         r.State.Ly = Further(a.State.Ly, b.State.Ly);
         r.State.Rx = Further(a.State.Rx, b.State.Rx);
         r.State.Ry = Further(a.State.Ry, b.State.Ry);
+        r.State.L2Pressure = Math.Max(a.State.L2Pressure, b.State.L2Pressure);
+        r.State.R2Pressure = Math.Max(a.State.R2Pressure, b.State.R2Pressure);
         if (Math.Abs(b.Lx) > Math.Abs(r.Lx))
         {
             r.Lx = b.Lx;

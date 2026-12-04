@@ -11,12 +11,16 @@ public enum VitaButtons : uint
     Intercepted = 0x10000, PsButton = 0x10000, HeadphoneConnected = 0x80000,
     // SCE_CTRL_VOLUP / VOLDOWN / POWER (vita-headers psp2common/ctrl.h; ScePower's button thread tests 0x40000000)
     VolumeUp = 0x100000, VolumeDown = 0x200000, PowerButton = 0x40000000,
+    /// <summary>A PS TV controller's L2 and R2, between the host and SceCtrl only: a game has them as 0x100 and 0x200, which
+    /// are the handheld's L and R here (<see cref="Hle.Modules.Ctrl.MapButtons"/>).</summary>
+    L2 = 0x10000000, R2 = 0x20000000,
 }
 
 public struct ControllerState
 {
     public VitaButtons Buttons;
     public byte Lx, Ly, Rx, Ry; // 0..255, 128 = centre
+    public byte L2Pressure, R2Pressure; // 0..255, a PS TV's controllers only
     public static ControllerState Neutral => new() { Lx = 128, Ly = 128, Rx = 128, Ry = 128 };
 }
 
@@ -77,6 +81,9 @@ public interface IControllerVibration
 public interface IGuestReadInput
 {
     ControllerState GetController(int port, long guestRead);
+
+    /// <summary>The same for a PS TV's port: controller <paramref name="index"/> (0-3) is on port <paramref name="index"/> + 1.</summary>
+    ControllerState GetPad(int index, long guestRead) => GetController(index + 1, guestRead);
 
     int GetTouches(bool back, Span<TouchPoint> dest, long guestRead);
 }

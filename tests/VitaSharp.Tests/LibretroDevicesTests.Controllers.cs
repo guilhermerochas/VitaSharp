@@ -70,6 +70,47 @@ public sealed unsafe partial class LibretroDevicesTests
         Assert.Equal(["rumble 2 0 65535", "rumble 2 1 4112"], s_calls);
     }
 
+    /// <summary>L2 and R2 are a PS TV's, with how far they are where the frontend says it. Fingers on the rear panel have R2.</summary>
+    [Fact]
+    public void ThePsTvsControllersHaveL2AndR2()
+    {
+        LoadWithPads("pstv");
+        Hold(0, RetroPadButton.L2);
+        Hold(0, RetroPadButton.R2);
+        s_input[(RetroApi.DeviceAnalog, RetroApi.AnalogButton, (uint)RetroPadButton.L2)] = 0x4000;
+        Hold(1, RetroPadButton.R2); // joins with it
+        Call("retro_run");
+        Assert.Equal((L2 | R2, 128, 255), Triggers(1));
+        Assert.Equal((R2, 0, 255), Triggers(2));
+        Assert.Equal((L2 | R2, 0, 0), Triggers(0));
+
+        s_input[(RetroDeviceApi.DevicePointer, 0, RetroDeviceApi.PointerPressed)] = 1;
+        Call("retro_run");
+        Assert.Equal((L2, 128, 0), Triggers(1));
+        Assert.Equal((R2, 0, 255), Triggers(2));
+        Assert.Single(RetroCore.Emulator!.Host.Input!.GetTouches(true));
+    }
+
+    [Fact]
+    public void TheHandheldHasNoL2AndR2()
+    {
+        LoadWithPads(null);
+        Hold(0, RetroPadButton.L2);
+        Hold(0, RetroPadButton.R2);
+        Hold(0, RetroPadButton.L);
+        Call("retro_run");
+        Assert.Equal((VitaButtons.L1, 0, 0), Triggers(0));
+    }
+
+    /// <summary>The bits of L2 and R2 in the "2" functions.</summary>
+    private const VitaButtons L2 = (VitaButtons)0x100, R2 = (VitaButtons)0x200;
+
+    private static (VitaButtons Buttons, int L2, int R2) Triggers(int port)
+    {
+        byte[] data = Ask(32, buffer => Assert.Equal(1, HleHarness.Call(Controls(), "sceCtrlPeekBufferPositive2", port, buffer, 1u)));
+        return ((VitaButtons)BitConverter.ToUInt32(data, 8), data[20], data[21]);
+    }
+
     [Fact]
     public void AnEmptyPortStaysEmptyBetweenTwoControllers()
     {
@@ -153,6 +194,8 @@ public sealed unsafe partial class LibretroDevicesTests
         {
             Assert.Equal("Cross", s_buttonNames[(port, RetroApi.DeviceJoypad, 0, (uint)RetroPadButton.B)]);
             Assert.Equal("L3 (PS TV)", s_buttonNames[(port, RetroApi.DeviceJoypad, 0, (uint)RetroPadButton.L3)]);
+            Assert.Equal("L2 (PS TV)", s_buttonNames[(port, RetroApi.DeviceJoypad, 0, (uint)RetroPadButton.L2)]);
+            Assert.StartsWith("R2 (PS TV)", s_buttonNames[(port, RetroApi.DeviceJoypad, 0, (uint)RetroPadButton.R2)]);
             Assert.Equal("Right stick Y", s_buttonNames[(port, RetroApi.DeviceAnalog, RetroApi.AnalogRight, RetroApi.AnalogY)]);
         }
 

@@ -558,7 +558,7 @@ public sealed partial class Ctrl : HleModule
 
     /// <summary>The buttons nobody reads while the display is off (ScePower 0x8100644C): all but PS, POWER and the
     /// volume.</summary>
-    private const VitaButtons DisplayOffMask = (VitaButtons)0x0400FFFF;
+    private const VitaButtons DisplayOffMask = (VitaButtons)0x0400FFFF | VitaButtons.L2 | VitaButtons.R2;
 
     /// <summary>The buttons and sticks this process sees: the host's for the foreground process, nothing for a process in
     /// the background. The PS button is a system button: a press seen by the shell's reads (whatever process is in
@@ -570,7 +570,8 @@ public sealed partial class Ctrl : HleModule
         if (PsTv && port >= 1 && Emu.Host.Input is Host.IMultiControllerInput multi)
         {
             // a PS TV: the guest's port n (1-4) is the host's n-th controller; one not connected is neutral
-            s = port <= Math.Clamp(multi.ControllerCount, 0, 4) ? multi.GetPad(port - 1) : ControllerState.Neutral;
+            s = port > Math.Clamp(multi.ControllerCount, 0, 4) ? ControllerState.Neutral
+                : multi is IGuestReadInput numbered ? numbered.GetPad(port - 1, read) : multi.GetPad(port - 1);
         }
         else if (Emu.Host.Input is IGuestReadInput ordered)
         {
@@ -580,6 +581,12 @@ public sealed partial class Ctrl : HleModule
         {
             s = Emu.Host.Input?.GetController(port) ?? ControllerState.Neutral;
         }
+
+        if (!PsTv)
+        {
+            s.Buttons &= ~(VitaButtons.L2 | VitaButtons.R2);
+        }
+
         if (!Emu.Vita.Power.DisplayOn)
         {
             s.Buttons &= ~DisplayOffMask;
@@ -689,13 +696,18 @@ public sealed partial class Ctrl : HleModule
     /// ones: per vita-headers they "bind L/R trigger value to L1/R1 instead of LTRIGGER/RTRIGGER", so the shoulders are
     /// SCE_CTRL_L1/R1 (0x400/0x800), 0x100/0x200 are the DualShock L2/R2 and L3/R3 exist (Vita3K ctrl.cpp, is_v2
     /// bindings). PS2 ports (God of War Collection) read L/R only as L1/R1 through sceCtrlReadBufferPositive2.
+    /// SceCtrl 3.74 does the same: its original functions keep 0xFFFFF0F9 of the driver's word and move 0x400/0x800 to
+    /// 0x100/0x200, so L2 and R2 exist in the "2" functions only.
     /// </summary>
     internal static uint MapButtons(uint host, Api api)
     {
         const uint Shoulders = (uint)(VitaButtons.LTrigger | VitaButtons.RTrigger);
         if ((api & Api.Ext) == 0) host &= 0xFFFF; // standard buttons only
+        const uint Triggers = (uint)(VitaButtons.L2 | VitaButtons.R2);
+        uint triggers = (host & Triggers) >> 20; // L2 -> 0x100, R2 -> 0x200
+        host &= ~Triggers;
         if ((api & Api.V2) == 0) return host & ~(uint)(VitaButtons.L3 | VitaButtons.R3 | VitaButtons.L1 | VitaButtons.R1);
-        return (host & ~Shoulders) | ((host & Shoulders) << 2); // LTRIGGER 0x100 -> L1 0x400, RTRIGGER 0x200 -> R1 0x800
+        return (host & ~Shoulders) | ((host & Shoulders) << 2) | triggers; // LTRIGGER 0x100 -> L1 0x400, RTRIGGER 0x200 -> R1 0x800
     }
 
     void WriteData(uint dst, uint count, bool negative, int port, Api api)
@@ -704,7 +716,15 @@ public sealed partial class Ctrl : HleModule
         for (uint i = 0; i < Math.Max(count, 1); i++)
         {
             uint p = dst + i * 32;
-            GuestMemory.Fill(p, 0, 32); // pressure bytes (+16..+27) stay 0, as in Vita3K
+            GuestMemory.Fill(p, 0, 32);
+            if (PsTv && port != 0 && (api & Api.V2) != 0)
+            {
+                // the pressure bytes (+16..+27): SceDs3 3.74 fills L2's and R2's and zeroes the others, and SceCtrl hands them to
+                // the "2" functions only. Port 0 takes port 1's buttons and sticks, not its pressures.
+                GuestMemory.Write(p + 20, s.L2Pressure);
+                GuestMemory.Write(p + 21, s.R2Pressure);
+            }
+
             // the extra samples repeat the state one vblank apart (Vita3K's ctrl_get)
             ulong now = Emu.Kernel.ProcessTimeUs, back = i * 16667UL;
             GuestMemory.Write(p, now > back ? now - back : 0UL);

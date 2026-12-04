@@ -268,7 +268,7 @@ that leaves a silence between two grains, but no sample is lost or repeated.
 RetroPad port 0 (face buttons by position, D-pad, L and R, Select, Start) and both sticks.
 
 With the core option "Console" in `pstv` the console is a PS TV, as with the desktop's "Modelo": the frontend's ports 1 to 4 are
-the game's ports 1 to 4, with L3, R3 and vibration, and the game's port 0 has all of them together. The default is the handheld,
+the game's ports 1 to 4, with L2, R2, L3, R3 and vibration, and the game's port 0 has all of them together. The default is the handheld,
 which has only the first controller.
 
 - libretro does not say whether a controller is there. RetroArch plugs a RetroPad in every port (its newest code can also
@@ -277,6 +277,8 @@ which has only the first controller.
 - It goes when the frontend sets the port's device to "None". One that is only switched off stays on the console, at rest.
 - Ports do not move: with the second controller out, the third is still on port 3 (`IMultiControllerInput.IsConnected`).
 - An open dialog is answered with any of them, and the game gets none meanwhile.
+- L2 and R2 come with how far they are (`RETRO_DEVICE_INDEX_ANALOG_BUTTON`; all the way on a pad that does not say). The game
+  does not get R2 while it has the fingers on the rear panel, nor either while the pad moves the AR cards' Vita.
 
 ### Devices
 

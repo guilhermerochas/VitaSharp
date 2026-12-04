@@ -36,6 +36,7 @@ internal static class RetroApi
     // RETRO_DEVICE_INDEX_ANALOG_* and RETRO_DEVICE_ID_ANALOG_*
     public const uint AnalogLeft = 0;
     public const uint AnalogRight = 1;
+    public const uint AnalogButton = 2; // its ids are the RetroPad's buttons
     public const uint AnalogX = 0;
     public const uint AnalogY = 1;
 }

@@ -198,6 +198,34 @@ public class InputMappingTests
         Assert.Equal(VitaButtons.LTrigger, Map(p, pad).State.Buttons);
     }
 
+    /// <summary>L2 and R2 of a PS TV are only there once bound: the triggers are L and R for who changed nothing.</summary>
+    [Fact]
+    public void ThePsTvTriggersAreBoundByThePlayer()
+    {
+        ControllerProfile p = DefaultMappings.Gamepad("g", "n", ControllerKind.PlayStation);
+        PadSnapshot pad = Gamepad();
+        pad.Axes[(int)PadAxis.LeftTrigger] = 1f;
+        Assert.Equal((VitaButtons.LTrigger, (byte)0), Left(p, pad));
+
+        DefaultMappings.SetTriggersAsShoulders(p, false);
+        p.Set(VitaControl.L2, InputBinding.Of(PadAxis.LeftTrigger));
+        Assert.Equal((VitaButtons.L2, (byte)255), Left(p, pad));
+        pad.Axes[(int)PadAxis.LeftTrigger] = 0.2f; // short of a press, but the game has how far it is
+        Assert.Equal((VitaButtons.None, (byte)51), Left(p, pad));
+
+        // a pad without analog triggers: any button, all the way
+        p.Set(VitaControl.L2, InputBinding.Of(PadButton.LeftShoulder));
+        p.Set(VitaControl.L, null);
+        pad.Buttons[(int)PadButton.LeftShoulder] = true;
+        Assert.Equal((VitaButtons.L2, (byte)255), Left(p, pad));
+
+        static (VitaButtons, byte) Left(ControllerProfile profile, PadSnapshot pad)
+        {
+            ControllerState state = Map(profile, pad).State;
+            return (state.Buttons, state.L2Pressure);
+        }
+    }
+
     [Fact]
     public void DefaultKeyboardMatchesTheHistoricFixedMapping()
     {
