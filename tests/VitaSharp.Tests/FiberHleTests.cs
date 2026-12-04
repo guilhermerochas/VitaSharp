@@ -73,8 +73,8 @@ public sealed unsafe class FiberHleTests(GuestMemoryFixture fixture)
         var f = new Fiber { Emu = emu };
         uint a = Alloc(128), b = Alloc(128), name = Alloc(32), ctxA = Alloc(0x1000);
         GuestMemory.WriteCString(name, "fib");
-        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", a, name, EntryA, 0x11u, ctxA, 0x1000u));
-        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", b, name, EntryB, 0x22u, 0u, 0u)); // no context area
+        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", a, name, EntryA, 0x11u, ctxA, 0x1000u, 0u, 0u));
+        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", b, name, EntryB, 0x22u, 0u, 0u, 0u, 0u)); // no context area
 
         CpuState* s = EnterFakeThread(emu);
         try
@@ -129,9 +129,9 @@ public sealed unsafe class FiberHleTests(GuestMemoryFixture fixture)
         var f = new Fiber { Emu = emu };
         uint a = Alloc(128), b = Alloc(128), c = Alloc(128), name = Alloc(32), ctxA = Alloc(0x1000), ctxB = Alloc(0x800);
         GuestMemory.WriteCString(name, "fib");
-        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", a, name, EntryA, 0x11u, ctxA, 0x1000u));
-        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", b, name, EntryB, 0x22u, 0u, 0u));
-        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", c, name, EntryB, 0x33u, 0u, 0u));
+        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", a, name, EntryA, 0x11u, ctxA, 0x1000u, 0u, 0u));
+        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", b, name, EntryB, 0x22u, 0u, 0u, 0u, 0u));
+        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", c, name, EntryB, 0x33u, 0u, 0u, 0u, 0u));
         const int ERR_ALIGNMENT = unchecked((int)0x80590002), ERR_RANGE = unchecked((int)0x80590003),
             ERR_INVALID = unchecked((int)0x80590004), ERR_PERMISSION = unchecked((int)0x80590005), ERR_STATE = unchecked((int)0x80590006);
 
@@ -185,7 +185,7 @@ public sealed unsafe class FiberHleTests(GuestMemoryFixture fixture)
         uint fiber = Alloc(128);
         uint name = Alloc(32);
         GuestMemory.WriteCString(name, "margin");
-        Assert.Equal(0, Call(fibers, "_sceFiberInitializeImpl", fiber, name, EntryA, 0u, context, size));
+        Assert.Equal(0, Call(fibers, "_sceFiberInitializeImpl", fiber, name, EntryA, 0u, context, size, 0u, 0u));
         return fiber;
     }
 
@@ -269,6 +269,140 @@ public sealed unsafe class FiberHleTests(GuestMemoryFixture fixture)
         Assert.Equal(0x3F8u, Margin(fibers, fiber));
     }
 
+    private static uint ObjectFlags(uint fiber) => GuestMemory.R32(fiber + 0x40);
+
+    private static uint TableIndex(uint fiber) => GuestMemory.R32(fiber + 0x44) ^ 0xA5694C5A;
+
+    private int InitializeWithFlags(Fiber fibers, uint fiber, uint context, uint option, uint flags)
+    {
+        uint name = Alloc(32);
+        GuestMemory.WriteCString(name, "fib");
+        return Call(fibers, "_sceFiberInitializeWithInternalOptionImpl", fiber, name, EntryA, 0u, context, context == 0 ? 0u : 0x200u, option, flags, 0u);
+    }
+
+    /// <summary>libfiber 3.74 (0x81000236): the flags stay in the object; 1 keeps the fiber out of the process's table, 2 only
+    /// turns its performance markers off, 0x10 is the size check. The others do nothing.</summary>
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    [InlineData(4u)]
+    [InlineData(0x10u)]
+    [InlineData(0x13u)]
+    public void TheInternalFlagsOfAFiber(uint flags)
+    {
+        using var harness = new HleHarness(fixture, "fiberflags");
+        Fiber fibers = harness.Module<Fiber>();
+        uint context = harness.Alloc(0x200);
+        uint fiber = harness.Alloc(0x80);
+        Assert.Equal(0, InitializeWithFlags(fibers, fiber, context, 0, flags));
+        Assert.Equal(flags, ObjectFlags(fiber));
+        Assert.Equal((flags & 1) == 0, TableIndex(fiber) < 0x3FFC);
+        Assert.Equal((flags & 0x10) != 0 ? 0x1F8u : NoMargin, Margin(fibers, fiber));
+        Assert.Equal(0, Call(fibers, "sceFiberFinalize", fiber));
+
+        // the object is reused: nothing of the last flags stays
+        Assert.Equal(0, InitializeWithFlags(fibers, fiber, context, 0, 0));
+        Assert.Equal(0u, ObjectFlags(fiber));
+        Assert.Equal(NoMargin, Margin(fibers, fiber));
+    }
+
+    /// <summary>The size check turned on for the process is added to the fiber's own flags.</summary>
+    [Fact]
+    public void TheProcessSizeCheckJoinsTheFlags()
+    {
+        var fibers = new Fiber { Emu = NewEmulator() };
+        Assert.Equal(0, Call(fibers, "sceFiberStartContextSizeCheck", 0u));
+        uint fiber = Alloc(128);
+        Assert.Equal(0, InitializeWithFlags(fibers, fiber, 0, 0, 2));
+        Assert.Equal(0x12u, ObjectFlags(fiber));
+    }
+
+    /// <summary>The option may be NULL; otherwise it is 8-aligned and sceFiberOptParamInitialize made it.</summary>
+    [Fact]
+    public void TheOptionIsOneTheLibraryMade()
+    {
+        var fibers = new Fiber { Emu = NewEmulator() };
+        uint option = Alloc(136);
+        uint fiber = Alloc(128);
+        Assert.Equal(0, InitializeWithFlags(fibers, fiber, 0, 0, 0));
+        Assert.Equal(ErrInvalid, InitializeWithFlags(fibers, fiber, 0, option, 0));
+        Assert.Equal(ErrAlignment, InitializeWithFlags(fibers, fiber, 0, option + 4, 0));
+        Assert.Equal(ErrAlignment, Call(fibers, "sceFiberOptParamInitialize", option + 4));
+        GuestMemory.Fill(option, 0x77, 136);
+        Assert.Equal(0, Call(fibers, "sceFiberOptParamInitialize", option));
+        Assert.Equal((0u, 0x77777777u), (GuestMemory.R32(option + 0x7C), GuestMemory.R32(option + 0x80)));
+        Assert.Equal(0, InitializeWithFlags(fibers, fiber, 0, option, 0));
+    }
+
+    /// <summary>libfiber looks at the first word of the area at every switch out, with or without the size check. The game
+    /// goes on here: the capture says which fiber it was.</summary>
+    [Theory]
+    [InlineData("sceFiberSwitch", true)]
+    [InlineData("sceFiberSwitch", false)]
+    [InlineData("sceFiberReturnToThread", true)]
+    [InlineData("sceFiberReturnToThread", false)]
+    public void AnOverflowedStackIsReportedAtTheSwitchOut(string call, bool overflow)
+    {
+        using var harness = new HleHarness(fixture, "fiberflags");
+        Fiber fibers = harness.Module<Fiber>();
+        uint context = harness.Alloc(0x200), other = harness.Alloc(0x200);
+        uint first = harness.Alloc(0x80), second = harness.Alloc(0x80);
+        Assert.Equal(0, InitializeWithFlags(fibers, first, context, 0, 0));
+        Assert.Equal(0, InitializeWithFlags(fibers, second, other, 0, 0));
+        CpuState* s = EnterFakeThread(harness.Emu);
+        try
+        {
+            s->R[14] = ThreadLr;
+            s->R[13] = ThreadSp;
+            Call(fibers, "sceFiberRun", first, 0u, 0u);
+            GuestMemory.W32(context, overflow ? 1u : 0xEEEEEEEEu);
+            CallFrom(s, 0x8200_0200, context + 0x100);
+            object[] arguments = call == "sceFiberSwitch" ? [second, 0u, 0u] : [0u, 0u];
+            Assert.Equal(0, Call(fibers, call, arguments));
+            Assert.Equal(call == "sceFiberSwitch" ? EntryA & ~1u : ThreadLr & ~1u, s->R[15]); // the switch happens all the same
+        }
+        finally
+        {
+            LeaveFakeThread();
+            CpuState.Free(s);
+        }
+
+        Assert.Equal(overflow ? 1 : 0, OverflowLines(harness));
+        if (call == "sceFiberReturnToThread")
+        {
+            // a new fiber in the same object and area starts clean
+            Assert.Equal(0, Call(fibers, "sceFiberFinalize", first));
+            Assert.Equal(0, InitializeWithFlags(fibers, first, context, 0, 0));
+            Assert.Equal(0, OverflowLines(harness));
+        }
+    }
+
+    private static int OverflowLines(HleHarness harness) =>
+        Fiber.CaptureLines(harness.Emu).Count(line => line.Contains("overflowed", StringComparison.Ordinal));
+
+    /// <summary>libfiber 3.74 (0x81000f24): outside a fiber it answers 0, with NULL.</summary>
+    [Fact]
+    public void AThreadOutsideAFiberHasNoSelf()
+    {
+        Emulator emu = NewEmulator();
+        var fibers = new Fiber { Emu = emu };
+        uint self = Alloc(8);
+        GuestMemory.W32(self, 0x77);
+        CpuState* s = EnterFakeThread(emu);
+        try
+        {
+            Assert.Equal(0, Call(fibers, "sceFiberGetSelf", new Ptr<uint>(self)));
+        }
+        finally
+        {
+            LeaveFakeThread();
+            CpuState.Free(s);
+        }
+
+        Assert.Equal(0u, GuestMemory.R32(self));
+    }
+
     [Fact]
     public void EntryReturnResumesTheThreadWithErrState()
     {
@@ -276,7 +410,7 @@ public sealed unsafe class FiberHleTests(GuestMemoryFixture fixture)
         var f = new Fiber { Emu = emu };
         uint a = Alloc(128), name = Alloc(32), ctxA = Alloc(0x1000), argOnReturn = Alloc(4);
         GuestMemory.WriteCString(name, "fib");
-        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", a, name, EntryA, 0x11u, ctxA, 0x1000u));
+        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", a, name, EntryA, 0x11u, ctxA, 0x1000u, 0u, 0u));
         CpuState* s = EnterFakeThread(emu);
         try
         {
@@ -321,8 +455,8 @@ public sealed unsafe class FiberHleTests(GuestMemoryFixture fixture)
         var f = new Fiber { Emu = emu };
         uint a = Alloc(128), b = Alloc(128), name = Alloc(32), ctxA = Alloc(0x1000);
         GuestMemory.WriteCString(name, "fib");
-        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", a, name, EntryA, 0x11u, ctxA, 0x1000u));
-        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", b, name, EntryB, 0x22u, 0u, 0u));
+        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", a, name, EntryA, 0x11u, ctxA, 0x1000u, 0u, 0u));
+        Assert.Equal(0, Call(f, "_sceFiberInitializeImpl", b, name, EntryB, 0x22u, 0u, 0u, 0u, 0u));
         CpuState* s = EnterFakeThread(emu);
         try
         {

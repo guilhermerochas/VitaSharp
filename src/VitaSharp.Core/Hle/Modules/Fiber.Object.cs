@@ -19,7 +19,8 @@ public sealed unsafe partial class Fiber
 
     const uint ObjectIdle = 0x5A5A5A5A, ObjectRunning = 0x5AA55AA5, ObjectFinalized = 0xA5A5A5A5;
     const uint EntryKey = 0x963C5AA5, ArgumentKey = 0xA5369C5A, IndexKey = 0xA5694C5A;
-    const uint ObjectSize = 0x80, SavedRegistersSize = 0x70, SavedRegistersBelowStack = 0x98, FlagSizeCheck = 0x10;
+    const uint ObjectSize = 0x80, SavedRegistersSize = 0x70, SavedRegistersBelowStack = 0x98;
+    const uint FlagNotInTable = 1, FlagSizeCheck = 0x10;
     const int MaxCaptureLines = 32;
 
     /// <summary>The process's table of user-level objects (found at the first fiber).</summary>
@@ -41,12 +42,16 @@ public sealed unsafe partial class Fiber
     }
 
     /// <summary>A new fiber's object, in the process's table (an index above it when the table is full).</summary>
-    void CreateObject(FiberObj fiber)
+    void CreateObject(FiberObj fiber, uint flags)
     {
         uint index = DebugPerf.UlobjNoIndex;
-        Objects?.AddUserObject(fiber.Address, 0, out index);
+        if ((flags & FlagNotInTable) == 0)
+        {
+            Objects?.AddUserObject(fiber.Address, 0, out index);
+        }
+
         GuestMemory.Fill(fiber.Address, 0, ObjectSize);
-        GuestMemory.W32(fiber.Address + 0x40, _sizeCheck ? FlagSizeCheck : 0);
+        GuestMemory.W32(fiber.Address + 0x40, _sizeCheck ? flags | FlagSizeCheck : flags);
         GuestMemory.W32(fiber.Address + 0x44, index ^ IndexKey);
         WriteObject(fiber, ObjectIdle, 0, 0);
     }
@@ -196,6 +201,15 @@ public sealed unsafe partial class Fiber
             {
                 int suspended = module._fibers.Values.Count(f => f.Status == Status.Suspended);
                 lines.Add(string.Create(CultureInfo.InvariantCulture, $"{CapturePrefix}{module._fibers.Count} fibers, {suspended} switched out"));
+            }
+
+            foreach (FiberObj fiber in module._fibers.Values)
+            {
+                if (fiber.StackOverflowed && lines.Count < MaxCaptureLines)
+                {
+                    lines.Add(string.Create(CultureInfo.InvariantCulture,
+                        $"{CapturePrefix}the stack of '{fiber.Name}' at 0x{fiber.ContextAddr:X8} ({fiber.ContextSize} bytes) overflowed"));
+                }
             }
         }
 
