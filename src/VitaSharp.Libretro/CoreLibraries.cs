@@ -5,8 +5,8 @@ using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Libretro;
 
-/// <summary>The core's native libraries. SQLite is inside the core when it was built so (build/Sqlite.targets). The others
-/// are next to the core: .NET looks for them next to the program, which is the frontend.
+/// <summary>The core's native libraries. SQLite and shaderc are inside the core when it was built so (build/Sqlite.targets,
+/// build/Shaderc.targets). The others are next to the core: .NET looks for them next to the program, which is the frontend.
 /// (shaderc has its own search: <see cref="ShadercLoader.LibraryFolder"/>.)</summary>
 internal static class CoreLibraries
 {
@@ -33,6 +33,12 @@ internal static class CoreLibraries
         }
     }
 
+    /// <summary>shaderc is looked for in the core's own library first, <paramref name="core"/> (0: unknown).</summary>
+    public static void LookInside(nint core)
+    {
+        ShadercLoader.Inside = core == 0 ? null : name => NativeLibrary.TryGetExport(core, name, out nint address) ? address : 0;
+    }
+
     /// <summary>The library <paramref name="name"/> in the folder; 0 when it is not there, which lets .NET's own search
     /// go on.</summary>
     internal static nint Load(string name)
@@ -45,8 +51,18 @@ internal static class CoreLibraries
     public static void LogOrigins()
     {
         Log.Info(Describe("SQLite", SqliteVersion, static () => SqliteInside ? "inside the core" : s_sqliteNextToCore ? "next to the core" : "the system"));
-        Log.Info(Describe("shaderc", ShadercVersion, static () => Path.GetDirectoryName(ShadercLoader.LoadedFrom) is { Length: > 0 } folder && folder == s_folder
-            ? "next to the core" : "the system"));
+        Log.Info(Describe("shaderc", ShadercVersion, static () => ShadercOrigin(ShadercLoader.LoadedFrom)));
+    }
+
+    /// <summary>Where the shaderc of <see cref="ShadercLoader.LoadedFrom"/> is.</summary>
+    internal static string ShadercOrigin(string loadedFrom)
+    {
+        if (loadedFrom == ShadercLoader.InsideVitaSharp)
+        {
+            return "inside the core";
+        }
+
+        return Path.GetDirectoryName(loadedFrom) is { Length: > 0 } folder && folder == s_folder ? "next to the core" : "the system";
     }
 
     /// <summary>The line of a library. <paramref name="version"/> loads it: only then <paramref name="origin"/> knows.</summary>

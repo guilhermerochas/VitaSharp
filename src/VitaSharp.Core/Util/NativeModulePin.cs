@@ -55,16 +55,18 @@ public static unsafe partial class NativeModulePin
 
     /// <summary>Keeps the library that holds <paramref name="address"/> loaded until the process ends: a Native AOT library
     /// (VitaSharp as a libretro core) has runtime threads of its own and cannot be unloaded, but its host may close it.
-    /// Linux: nothing to do here (the library is linked with -z nodelete). No-op for an address in no library.</summary>
-    public static void PinModuleOf(void* address)
+    /// Linux: nothing to do here (the library is linked with -z nodelete). No-op for an address in no library.
+    /// Returns the library's handle on Windows; 0 for no library and on the other systems.</summary>
+    public static nint PinModuleOf(void* address)
     {
         if (OperatingSystem.IsWindows())
         {
             const uint FromAddress = 0x4;
             const uint Pin = 0x1;
-            GetModuleHandleExW(FromAddress | Pin, address, out _);
+            return GetModuleHandleExW(FromAddress | Pin, address, out nint module) ? module : 0;
         }
-        else if (OperatingSystem.IsMacOS())
+
+        if (OperatingSystem.IsMacOS())
         {
             // Dl_info: the library's path and base, the nearest symbol's name and address
             nint* info = stackalloc nint[4];
@@ -75,6 +77,8 @@ public static unsafe partial class NativeModulePin
                 DlOpen(info[0], Lazy | NoDelete);
             }
         }
+
+        return 0;
     }
 
     private static nint[] LoadedModules()
