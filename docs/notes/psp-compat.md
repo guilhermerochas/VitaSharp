@@ -506,10 +506,17 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   break/continue, software jumps and calls, the pause and synchronizing signals, the GE's state in the title's memory
   (`CompatGraphicsContext`, our own layout but for the three addresses). As pspautotests' `gpu/ge` and `gpu/signals` recorded.
   A title says its kit with `sceKernelSetCompiledSdkVersion*`: older ones get other answers.
+- **Sound** (`CompatKernel.Sound`, `AudioLibrary`): `sceAudio`'s output. Eight channels (stereo or mono, a volume per side)
+  are mixed into blocks of 64 frames at 44100 Hz; one more channel (`Output2`, `SRC`) has its own rate and goes whole, with
+  its volume. ScePspemu's audio server plays both: channel 5, slot 1, command `0x3DF` (block address) and `0x3E4` (address,
+  frames, volume with `0x8000` as 1, rate); its virtual interrupts 1 and 2 ask for the next one, so a call that waits goes at
+  the pace of the Vita's output. Its first interrupt comes at once: a title is one block or buffer further ahead than on a
+  PSP. Without ScePspemu the kernel's time is the clock. Answers as pspautotests' `audio/sceaudio`, `output2` and `blocking`
+  recorded.
 - **ScePspemu** (`CompatKernel.Host`): stays the firmware's. `sceCompatInitEx` makes the kernel over the window,
   `sceCompatStart` gives it to `CompatCoreRunner` in place of the bare core, and the kernel does what the Allegrex side does
-  towards the ARM side: the handshake word, the requests through the shared SRAM and the answers' doorbells (files today;
-  audio, ME and power with their slices). A thread whose call needs a request waits while the others run. After the
+  towards the ARM side: the handshake word, the requests through the shared SRAM and the answers' doorbells (files and
+  sound today; ME and power with their slices). A thread whose call needs a request waits while the others run. After the
   handshake the kernel reads the program ScePspemu named at PSP `0x89FF0008` and starts it. Only with "PSP kernel" set to
   "Reimplementation": on Automatic `sceCompatInitEx` keeps answering `0x80020004`.
 - **Files** (`FileLibrary`, `CompatKernel.Files`): `IoFileMgrForUser` open, close, read, write, seek, remove, rename,
@@ -536,7 +543,8 @@ Slices (40 minutes each, each with synthetic modules):
    homebrew draws a rectangle and a triangle and shows them. Left (7b): a list of more than 4 million commands in one go,
    the texture and CLUT address signals (`0x20`-`0x38`), the CLUT in a saved state, the GE's plain calls across a break, and
    the time the GE's work takes.
-8. Audio.
+8. Done: sound (`CompatKernelTests.Sound`, `PspKernelSourceTests.ATitlesToneReachesTheSoundOutput`): a homebrew's tone
+   reaches the Vita's sound output. Left (8b): the microphone, `sceAudioOneshotOutput` and `sceVaudio`.
 9. Utilities, savedata, power, clock.
 10. Games: encrypted modules with the user's own keys (`PspModuleDecrypter`), then the libraries each game asks for, from
     the F8's list.
@@ -553,7 +561,10 @@ went idle (`idle threads:`), the last file refused and why (`last file refused:`
 title <path>, requests N, answers N, last error <call and code|none>`, one line per request without an answer (`pending
 request <call> <path>: thread <name>, since T us of T us`) and per open file (`open file <id>: <path>, flags 0x...`), with
 the title's own paths. The picture and the pad: `framebuffer 0x..., format F, stride N, next 0x..., format F, stride N` and
-`controller: <never read|buttons 0x..., sticks x,y x,y, sampled at T us of T us>` (the last one the title read). The GE:
+`controller: <never read|buttons 0x..., sticks x,y x,y, sampled at T us of T us>` (the last one the title read). The sound:
+`sound: mixer <running|stopped>, blocks N since T us of T us`, one line per channel in use (`sound channel N:
+<reserved|released>, <stereo|mono>, N frames, volume 0x... 0x..., left N, waiting <thread|none>`) and `sound channel SRC:
+stereo, N frames at N Hz, buffers N, waiting <thread|none>`. The GE:
 `GE <running|stalled|stopped> at 0x..., queue <ids|none>` and one line per list whose id is still its own (`display list
 <id>: <Queued|Running|Paused|Completed>, at 0x..., stall 0x..., functions <set|none>`). The interrupts: `interrupts <enabled|suspended>,
 running <handler|none>, pending <handlers|none>`, `last vblank: number N, at T us of T us`, one line per registered handler
@@ -569,7 +580,7 @@ kernel the compat core boots comes from (`Compat/Psp/PspKernelSource.cs`):
 |---|---|
 | Automatic (default) | your console's firmware when a valid file of yours is there, else the reimplementation |
 | Console firmware | only your file; without it (or with an invalid one) the core is not taken, the settings page and the F8 say why, nothing falls back silently |
-| Reimplementation | VitaSharp's own kernel in C# (the reimplemented kernel above, in progress: unencrypted programs run on it, with the picture they draw by the CPU or the GE and the controller); your files are ignored |
+| Reimplementation | VitaSharp's own kernel in C# (the reimplemented kernel above, in progress: unencrypted programs run on it, with the picture they draw by the CPU or the GE, sound and the controller); your files are ignored |
 
 Your files go in the `keys` folder of the data folder (next to `fs`, the same folder as `keys/kirk.txt`; on Windows
 `%APPDATA%\VitaSharp\keys`). VitaSharp ships neither and never writes them to a capture:

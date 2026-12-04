@@ -90,6 +90,7 @@ public sealed partial class CompatKernel
         TimeLibrary.Register(_linker);
         DisplayLibrary.Register(_linker);
         ControllerLibrary.Register(_linker);
+        AudioLibrary.Register(_linker);
         if (_hardware.Ge != null)
         {
             GraphicsLibrary.Register(_linker);
@@ -193,6 +194,7 @@ public sealed partial class CompatKernel
 
         AddPictureLine(lines);
         AddPadLine(lines);
+        AddSoundLines(lines);
         AddModuleLines(lines);
         return lines;
     }

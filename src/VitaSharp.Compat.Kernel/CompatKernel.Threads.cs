@@ -290,7 +290,7 @@ public sealed partial class CompatKernel
     private int CyclesToNextEvent()
     {
         long next = Math.Min(NextToWake()?.Wait.WakeTimeUs ?? long.MaxValue, NextTimerUs());
-        next = Math.Min(Math.Min(next, _nextPadSampleUs), MicrosecondsUp(_hardware.NextEventNs));
+        next = Math.Min(Math.Min(next, _nextPadSampleUs), Math.Min(NextSoundUs, MicrosecondsUp(_hardware.NextEventNs)));
         if (!_interruptsSuspended && _runningInterrupt == null)
         {
             next = Math.Min(next, _graphicsDueUs ?? long.MaxValue);
@@ -370,7 +370,7 @@ public sealed partial class CompatKernel
             }
 
             long? wake = NextWakeUs();
-            if (wake == null && (_hostCalls.Count != 0 || _hostState == CompatHostState.Ready))
+            if (wake == null && (_hostCalls.Count != 0 || _hostState == CompatHostState.Ready || HostPlaysSound))
             {
                 // the answer's doorbell goes on from here
                 _core.Stop();

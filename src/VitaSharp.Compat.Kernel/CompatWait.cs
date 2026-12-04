@@ -32,6 +32,9 @@ public enum CompatWaitKind
     /// <summary>The end of every display list.</summary>
     Drawing,
 
+    /// <summary>The end of the buffer sound channel <see cref="CompatWait.Uid"/> plays.</summary>
+    Sound,
+
     /// <summary>ScePspemu's answer to request <see cref="CompatWait.Uid"/>.</summary>
     Host,
 }
@@ -47,19 +50,19 @@ public sealed class CompatWait
     /// <summary>The order in which threads began to wait.</summary>
     public long Order { get; set; }
 
-    /// <summary>The count, bits or bytes the thread wants.</summary>
+    /// <summary>The count, bits or bytes the thread wants; a sound's left volume.</summary>
     public uint Value { get; set; }
 
     /// <summary>The number of the vertical blank waited for.</summary>
     public long VblankTarget { get; set; }
 
-    /// <summary>How it wants an event flag's bits or a message pipe's bytes.</summary>
+    /// <summary>How it wants an event flag's bits or a message pipe's bytes; a sound's right volume.</summary>
     public uint Mode { get; set; }
 
     /// <summary>Where what it gets goes; 0: nowhere.</summary>
     public uint ResultAddress { get; set; }
 
-    /// <summary>Where a message pipe's next byte comes from or goes to.</summary>
+    /// <summary>Where a message pipe's next byte comes from or goes to; a sound's next buffer.</summary>
     public uint BufferAddress { get; set; }
 
     /// <summary>The bytes a message pipe already moved for the call.</summary>
