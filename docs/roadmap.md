@@ -2379,10 +2379,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   A abertura do decodificador (2B74706E) e as decodificações são RPCs ao firmware do motor (tabelas em
   0x81017cd4/0x81017d34); emular o motor, ou o protocolo dos seus RPCs, é o trabalho que falta. Falta também:
   - Quem zera a palavra de presença e limpa o flag quando a mídia sai (o driver do cartão; não se emula a retirada).
-  - SceIofilemgrForDriver NID_5B7E5AB8 (id -> caminho pela tabela de 0x20 entradas de 0x38 bytes em 0x81022b30, marca
-    a palavra +8 do bloco extra do mount e acorda o event flag dele: aviso de troca de mídia; achar quem preenche a
-    tabela) e NID_DD46CD63 (para cada objeto de arquivo da classe do módulo com +0x38 == mount, flags +0x40 & máscara e
-    +0x44 == 0, envia o aviso e marca +0x44: precisa desses campos no objeto de arquivo).
   - SceCoredumpForDriver: notas do .psp2dmp que faltam (a suspensão do processo durante o dump está feita). Da tabela do
     módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 48 estão
     feitas. As outras 2:
