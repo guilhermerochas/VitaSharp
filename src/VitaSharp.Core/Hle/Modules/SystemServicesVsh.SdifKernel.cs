@@ -96,6 +96,13 @@ public sealed partial class SystemServicesVsh
         return device;
     }
 
+    /// <summary>The core dump's 16 bytes of the game card (its device context's +0x10); null with no card.</summary>
+    internal byte[]? CoredumpGameCard()
+    {
+        uint device = SdifInitializedDevice(1);
+        return device == 0 ? null : GuestMemory.ReadSpan(device + 0x10, 0x10).ToArray();
+    }
+
     /// <summary>ksceSdifGetSdContextGlobal(index): the host context (NULL above 2).</summary>
     [Hle(Nid = 0xDC8F52F8, Library = "SceSdifForDriver", ReturnsValue = true)]
     uint ksceSdifGetSdContextGlobal(uint index)

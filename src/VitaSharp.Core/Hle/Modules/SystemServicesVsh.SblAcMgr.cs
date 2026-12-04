@@ -148,7 +148,7 @@ public sealed partial class SystemServicesVsh
     /// <summary>ksceSblACMgrIsRootProgram (pid): capability bit 0.</summary>
     [Hle("ksceSblACMgrIsRootProgram2", Nid = 0x31C23B66, Library = "SceSblACMgrForKernel", ReturnsValue = true)]
     [Hle("ksceSblACMgrIsRootProgram", Nid = 0x0948F41C, Library = "SceSblACMgrForDriver", ReturnsValue = true)]
-    int ksceSblACMgrIsRootProgram(int pid) => AcCapability(pid, 0) ? 1 : 0;
+    internal int ksceSblACMgrIsRootProgram(int pid) => AcCapability(pid, 0) ? 1 : 0;
 
     /// <summary>ksceSblACMgrIsSystemProgram2 (pid): capability bit 1 (SceSblACMgrForDriver's twin is in
     /// <see cref="ProcessmgrKernel"/>).</summary>

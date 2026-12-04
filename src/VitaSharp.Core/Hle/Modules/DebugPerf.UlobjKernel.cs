@@ -105,6 +105,24 @@ public sealed partial class DebugPerf
 
     int UlobjStart(uint count, uint revision, uint result)
     {
+        int error = UlobjCreateTable(count, revision);
+        if (error != 0)
+        {
+            return error;
+        }
+
+        if (!KernelSpace.IsUserRange(result, 4))
+        {
+            UlobjStop();
+            return KernelSpace.UserCopyFault & unchecked((int)0xBFFFFFFF);
+        }
+
+        GuestMemory.W32(result, _ulobjTable);
+        return 0;
+    }
+
+    int UlobjCreateTable(uint count, uint revision)
+    {
         if (revision > UlobjMaxRevision)
         {
             return ULOBJ_ERR_REVISION;
@@ -133,13 +151,6 @@ public sealed partial class DebugPerf
 
         GuestMemory.Fill(table, 0, size);
         UlobjInitTable(table, count);
-        if (!KernelSpace.IsUserRange(result, 4))
-        {
-            Emu.Memory.Free(table);
-            return KernelSpace.UserCopyFault & unchecked((int)0xBFFFFFFF);
-        }
-
-        GuestMemory.W32(result, table);
         _ulobjStarted = true;
         _ulobjRevision = revision;
         _ulobjTableSize = count;
@@ -1258,7 +1269,7 @@ public sealed partial class DebugPerf
     /// +8..+0x7C, +4 0x5AA55AA5 or 0x5A5A5A5A with +0x38 an extension of 0x70 bytes; the name XOR-keyed at +0x18):
     /// NULL info, a bad magic or checksum 0x80020005.</summary>
     [Hle(Nid = 0x8E200387, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_8E200387(int pid, uint obj, uint info)
+    internal int ksceUlobjMgr_8E200387(int pid, uint obj, uint info)
     {
         if (info == 0)
         {

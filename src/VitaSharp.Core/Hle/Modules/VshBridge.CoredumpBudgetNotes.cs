@@ -34,6 +34,7 @@ public sealed partial class VshBridge
         }
 
         notes.Add(CoreNote("DEVICE_INFO", NoteDeviceInfo, 6, DeviceInfo(state)));
+        notes.Add(CoreNote("SYS_DEVICE_INFO", NoteSystemDeviceInfo, 0x11, SystemDeviceInfo()));
     }
 
     private byte[] BudgetInfo()

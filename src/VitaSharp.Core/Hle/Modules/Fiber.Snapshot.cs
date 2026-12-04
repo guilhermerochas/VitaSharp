@@ -6,7 +6,7 @@ namespace VitaSharp.Core.Hle.Modules;
 
 /// <summary>Save states: every fiber with its saved register context, and per thread the fiber it runs and the
 /// context it returns to.</summary>
-[GenerateSnapshot, SnapshotIgnoreFields("_fibers", "_threads", "_freeFibers", "_names", "_entryReturn")]
+[GenerateSnapshot, SnapshotIgnoreFields("_fibers", "_threads", "_freeFibers", "_names", "_entryReturn", "_objects")]
 public sealed unsafe partial class Fiber
 {
     static void WriteCtx(SnapshotWriter w, CpuState c) => GuestThread.WriteCpu(w, &c, false);

@@ -2384,18 +2384,27 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     tabela) e NID_DD46CD63 (para cada objeto de arquivo da classe do módulo com +0x38 == mount, flags +0x40 & máscara e
     +0x44 == 0, envia o aviso e marca +0x44: precisa desses campos no objeto de arquivo).
   - SceCoredumpForDriver: notas do .psp2dmp que faltam (a suspensão do processo durante o dump está feita). Da tabela do
-    módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 40 estão
-    feitas. Faltam 2 com o construtor já no descompilado:
+    módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 45 estão
+    feitas. As outras 5:
     - SYSTEM_INFO2 0x102D (dump com a máscara 0xF, a padrão): um arquivo CAF com as telas do processo e do shell, cada uma
       num segmento comprimido e cifrado (0x8101136c; layout na base de conhecimento). Passo: montar o CAF com as funções
       ksceCoredumpCaf* e preencher até o tamanho de 0x8100f61c.
-    - FIBER_INFO 0x1017: os registros vêm do SceUlobjMgrForDriver 8E200387, que lê o contexto que a libfiber grava no objeto
-      do jogo. A libfiber em HLE guarda o contexto no host. Passo: a SceFiber gravar o objeto no layout da libfiber 3.74.
+    - BUILD_VER_INFO 0x101D v6 (só de programa do sistema): a nota sai com os 0x200 bytes zerados, como o módulo a grava quando
+      não lê vs0:vsh/etc/index.dat. Formato: +4 sys-revision, +8 vsh-revision, +0xC security-revision, +0x10, +0x50 e +0x90 os
+      caminhos dos repositórios, +0xD0 sdk-internal-build-number e +0xD4 vsh-build-number. Passo: decifrar o index.dat
+      (0x81000468; a chave sai do SceSblSsMgrForDriver 934DB6B5) e ler as linhas "nome: valor".
+    - GPU_INFO 0x2000 v5: o despejo dos registradores da GPU (SceGpuEs4ForDriver F001AE90 dá o tamanho e 14ECCFCD o conteúdo),
+      só no dump de causa 1, uma GPU travada. A GPU emulada nunca trava (tamanho 0) e a nota não existe. Nada a fazer.
+    - 0x4002 e 0x4003: não são notas, são os segmentos PT_LOAD da memória (8100e3c8 os escolhe, 8100f8b8 grava os cabeçalhos e
+      81009690 os dados). A 0x4002 leva a máscara 0xF do pedido (bit 0 as pilhas das threads, bit 1 os segmentos dos módulos) e a
+      0x4003 a 0x1EF0 (os blocos de memória). O .psp2dmp já leva a memória toda. Passo: o arquivo levar só o que a máscara pede,
+      e a SUMMARY_INFO dar o tamanho das duas.
+    - SceFiberGetInfo: a margem da pilha (+0x30) é -1 sem a checagem ligada, e a área é preenchida com 0xEE (hoje 0xCC). Passo:
+      seguir a libfiber 3.74 (0x810010aa) no MeasureMargin e nas duas funções que preenchem a área.
     - DEVICE_INFO 0x1021 (feita): as portas de voz e o microfone saem -1. Passo: o SceAppMgr em HLE guardar o dono do chat
       (0x81005d00) e o AppMgrShell.SystemState usá-lo em +0x4C, +0x50 e +0xF0.
     - F8: a captura não inclui as notas. Falta tirá-las sem suspender o jogo (o dump suspende o processo, com os eventos de
       troca de aplicativo) e passar os textos delas pelo filtro de dados pessoais, que só trata arquivos de texto.
-    Há mais 8 tipos na tabela cujo formato não foi lido: 0x1000, 0x101A, 0x101C, 0x101D, 0x102F, 0x2000, 0x4002 e 0x4003.
     Na MESG_PIPE_INFO e na TIMER_INFO, os 12 bytes do evento (padrão e dado do usuário) saem zerados: o
     SceThreadmgrForDriver CBA7FAAA ainda não lê o padrão de canos e timers.
   - SceAppMgrForDriver 1574E1A4: a checagem de conta do param.sfo do save (0x81017c74), alcançada só quando o processador
@@ -3740,6 +3749,11 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P2][G] **As fibers e os dados do aplicativo e do aparelho no .psp2dmp** (feat/coredump7,
+  `CoredumpFileNotesTests`): FIBER_INFO, COREFILE_INFO e APP_INFO em todo dump, HW_INFO e SYS_DEVICE_INFO no de um programa do
+  sistema. A SceFiber grava o objeto no layout da libfiber 3.74 e o põe na tabela do SceUlobjMgr, e a libult do jogo também passa
+  a registrar os seus objetos nela. O context.txt do F8 diz a fiber que cada thread roda. O que testar: F8 num jogo que usa
+  fibers ou libult (Ninja Gaiden Sigma 2 Plus), linhas "fiber:" e "ult:".
 - (04/12/2026, falta testar) [P2][G] **Orçamento de memória, lista de aplicativos e dispositivos no .psp2dmp** (feat/coredump6,
   `CoredumpBudgetNotesTests`):
   o dump de um programa do sistema tem BUDGET_INFO, APP_LIST_INFO e DEVICE_INFO. O SceProcessmgr tem os três orçamentos do

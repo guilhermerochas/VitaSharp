@@ -154,6 +154,12 @@ public static class CaptureContext
             {
                 sb.AppendLine(l);
             }
+
+            // the fiber each thread runs (Hle/Modules/Fiber.Object.cs): its registers are that fiber's, not the thread's own
+            foreach (string l in Hle.Modules.Fiber.CaptureLines(program))
+            {
+                sb.AppendLine(l);
+            }
         }
 
         // where the time to the first frame went (Util/StartupMeter.cs): boot steps, the game's own start, GC

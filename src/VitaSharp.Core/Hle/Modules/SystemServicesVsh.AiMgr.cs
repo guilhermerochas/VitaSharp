@@ -20,14 +20,14 @@ public sealed partial class SystemServicesVsh
 
     /// <summary>ksceSblAimgrGetProductCode (0x14345161)(): the product code.</summary>
     [Hle(Nid = 0x14345161, Library = "SceSblAIMgrForDriver")]
-    int ksceSblAimgrGetProductCode()
+    internal int ksceSblAimgrGetProductCode()
     {
         return ConsoleIdentity.ProductCode;
     }
 
     /// <summary>ksceSblAimgrGetProductSubCode (0xB33CEC8F)(): the product sub code.</summary>
     [Hle(Nid = 0xB33CEC8F, Library = "SceSblAIMgrForDriver")]
-    int ksceSblAimgrGetProductSubCode()
+    internal int ksceSblAimgrGetProductSubCode()
     {
         return SubCode;
     }

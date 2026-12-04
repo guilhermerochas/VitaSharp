@@ -7,7 +7,7 @@ namespace VitaSharp.Core.Hle.Modules;
 /// <summary>
 /// SceFiber: user-mode cooperative fibers. A fiber is a saved register context that a thread switches into with
 /// sceFiberRun and out of with sceFiberSwitch / sceFiberReturnToThread. The guest SceFiber object (128 bytes,
-/// 8-aligned) only carries identity here; the contexts live host-side, keyed by the object's address.
+/// 8-aligned) is libfiber's (Fiber.Object.cs); the contexts live host-side, keyed by the object's address.
 /// </summary>
 public sealed unsafe partial class Fiber : HleModule
 {
@@ -191,9 +191,7 @@ public sealed unsafe partial class Fiber : HleModule
         f.ArgOnRunPtr = 0; f.Context = default;
         f.Name = FiberName(name);
         f.Status = Status.Init;
-        GuestMemory.Fill(fiber, 0, 128);
-        GuestMemory.W32(fiber, entry);
-        GuestMemory.WriteCString(fiber + 16, f.Name, 32);
+        CreateObject(f);
         lock (_fibers) _fibers[fiber] = f;
         return OK;
     }
@@ -217,6 +215,7 @@ public sealed unsafe partial class Fiber : HleModule
             if (!_fibers.TryGetValue(fiber, out var f)) return ERR_INVALID;
             if (f.Status == Status.Running) return ERR_STATE;
             _fibers.Remove(fiber);
+            DeleteObject(fiber);
             if (_freeFibers.Count < 256) _freeFibers.Push(f);
         }
         return OK;
@@ -336,7 +335,8 @@ public sealed unsafe partial class Fiber : HleModule
             var cur = Self(GuestThread.Current!).Current;
             if (cur == null) return ERR_PERMISSION;
             cur.Name = GuestMemory.ReadCString(name, 31);
-            GuestMemory.WriteCString(cur.Address + 16, cur.Name, 32);
+            WriteObjectName(cur.Address, cur.Name);
+            WriteChecksum(cur.Address);
         }
         return OK;
     }

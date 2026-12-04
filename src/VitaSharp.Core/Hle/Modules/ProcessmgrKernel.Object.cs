@@ -259,6 +259,13 @@ public sealed partial class ProcessmgrKernel
         return 0;
     }
 
+    /// <summary>The process's +0x148 word as the core dump reads it (NID_D141C076); 0 without the process.</summary>
+    internal uint DumpWord148(int pid)
+    {
+        uint block = ProcessObject(pid);
+        return block == 0 ? 0 : GuestMemory.R32(block + 0x148);
+    }
+
     /// <summary>NID_D141C076(pid, uint *out): *out = +0x148 (pid 0: the caller's process); 0.</summary>
     [Hle(Nid = 0xD141C076, Library = "SceProcessmgrForDriver")]
     int NID_D141C076(int pid, uint output)

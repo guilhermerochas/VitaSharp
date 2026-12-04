@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.SaveState;
 
@@ -67,14 +68,20 @@ public sealed partial class SystemServicesVsh
             return MSIF_ERR_INVALID_ARGUMENT;
         }
 
-        ulong bytes = MsifCardBytes();
-        GuestMemory.Fill(info, 0, MsifMediaInfoSize);
-        GuestMemory.W32(info, MsifCardKind);
-        GuestMemory.Write(info + 8, bytes);
-        GuestMemory.Write(info + 0x10, bytes);
-        GuestMemory.W32(info + 0x18, MsifSectorSize);
-        GuestMemory.W32(info + 0x20, MsifBlockSize);
+        MsifMediaInfo().CopyTo(GuestMemory.Span(info, (int)MsifMediaInfoSize));
         return 0;
+    }
+
+    internal byte[] MsifMediaInfo()
+    {
+        ulong bytes = MsifCardBytes();
+        byte[] info = new byte[MsifMediaInfoSize];
+        BinaryPrimitives.WriteUInt32LittleEndian(info, MsifCardKind);
+        BinaryPrimitives.WriteUInt64LittleEndian(info.AsSpan(8), bytes);
+        BinaryPrimitives.WriteUInt64LittleEndian(info.AsSpan(0x10), bytes);
+        BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(0x18), MsifSectorSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(0x20), MsifBlockSize);
+        return info;
     }
 
     /// <summary>The checks of a sector transfer: a NULL buffer or no sectors 0x803D0001, an unaligned buffer
