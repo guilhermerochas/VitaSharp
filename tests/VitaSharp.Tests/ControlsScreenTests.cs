@@ -43,6 +43,26 @@ public sealed class ControlsScreenTests : IDisposable
         return data;
     }
 
+    /// <summary>The game window's input: L2 from the saved mapping, for a PS TV's port and for port 0.</summary>
+    [Fact]
+    public void TheGameWindowsInputHasL2AsThePlayerBoundIt()
+    {
+        string data = PrepareData();
+        var store = InputProfileStore.Load(HostInput.ConfigPath(data));
+        ControllerProfile keyboard = DefaultMappings.Keyboard();
+        keyboard.Set(VitaControl.L2, InputBinding.OfKey("F20"));
+        store.Put(keyboard);
+        store.Save();
+
+        using var input = new HostInput(data, controllers: false);
+        input.KeyChanged("F20", true);
+        Assert.Equal((Core.Host.VitaButtons.L2, 255), Pressed(input.GetPad(0)));
+        Assert.Equal((Core.Host.VitaButtons.L2, 255), Pressed(input.Poll().State));
+        Assert.Equal((Core.Host.VitaButtons.None, 0), Pressed(input.GetPad(1)));
+
+        static (Core.Host.VitaButtons, int) Pressed(Core.Host.ControllerState state) => (state.Buttons, state.L2Pressure);
+    }
+
     [Fact]
     public void TheSaveButtonWritesTheMappingAndTheNoteFollowsTheChanges()
     {

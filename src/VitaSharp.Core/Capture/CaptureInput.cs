@@ -55,7 +55,7 @@ public static class CaptureMarks
 /// guest reads (buttons, sticks, touches) and every motion sample it receives goes to the capture. The values pass
 /// through unchanged; the check is a compare per poll.
 /// </summary>
-public sealed class InputRecorder(IInputBackend? inner, IMotionSource? innerMotion, Action<InputEvent> sink) : IInputBackend, IMotionSource, IGuestReadInput, ITouchHistory, IGuestTouchSamples
+public sealed class InputRecorder(IInputBackend? inner, IMotionSource? innerMotion, Action<InputEvent> sink) : IInputBackend, IMultiControllerInput, IMotionSource, IGuestReadInput, ITouchHistory, IGuestTouchSamples
 {
     /// <summary>The kind of the lines that keep the driver's samples between two reads (<see cref="TouchesAgo"/>):
     /// "front|back id:x:y ... read=N", the read they came before. A re-run hands them over in order.</summary>
@@ -121,6 +121,23 @@ public sealed class InputRecorder(IInputBackend? inner, IMotionSource? innerMoti
     private readonly TouchPoint[][] _lastTouch = [new TouchPoint[8], new TouchPoint[8]];
     private readonly int[] _lastTouchCount = new int[2];
 
+    /// <summary>The host's controllers one by one, which are a PS TV's ports, go through too.</summary>
+    public int ControllerCount => Inner is IMultiControllerInput controllers ? controllers.ControllerCount : 1;
+
+    public bool IsConnected(int index) => Inner is IMultiControllerInput controllers ? controllers.IsConnected(index) : index == 0;
+
+    /// <summary>Not the guest's read (the system looks whether a player moved), so it is not recorded.</summary>
+    public ControllerState GetPad(int index)
+    {
+        return Inner is IMultiControllerInput controllers ? controllers.GetPad(index) : Inner?.GetController(index + 1) ?? ControllerState.Neutral;
+    }
+
+    /// <summary>Recorded as the pad of the PS TV's port, <paramref name="index"/> + 1.</summary>
+    public ControllerState GetPad(int index, long guestRead)
+    {
+        return Record(index + 1, guestRead, Inner is IGuestReadInput ordered ? ordered.GetPad(index, guestRead) : GetPad(index));
+    }
+
     public ControllerState GetController(int port)
     {
         ControllerState controllerState = Inner?.GetController(port) ?? ControllerState.Neutral;
@@ -136,7 +153,7 @@ public sealed class InputRecorder(IInputBackend? inner, IMotionSource? innerMoti
                 }
 
                 ref ControllerState l = ref _last[port];
-                if (!_seen[port] || l.Buttons != controllerState.Buttons || l.Lx != controllerState.Lx || l.Ly != controllerState.Ly || l.Rx != controllerState.Rx || l.Ry != controllerState.Ry)
+                if (!_seen[port] || !Same(l, controllerState))
                 {
                     _seen[port] = true;
                     l = controllerState;
@@ -153,13 +170,17 @@ public sealed class InputRecorder(IInputBackend? inner, IMotionSource? innerMoti
     public ControllerState GetController(int port, long guestRead)
     {
         // a re-run's own recording wraps the playback: the read number goes on to it
-        ControllerState controllerState = Inner is IGuestReadInput ordered ? ordered.GetController(port, guestRead) : Inner?.GetController(port) ?? ControllerState.Neutral;
+        return Record(port, guestRead, Inner is IGuestReadInput ordered ? ordered.GetController(port, guestRead) : Inner?.GetController(port) ?? ControllerState.Neutral);
+    }
+
+    private ControllerState Record(int port, long guestRead, ControllerState controllerState)
+    {
         if ((uint)port < _guestLast.Length)
         {
             lock (_last)
             {
                 ref ControllerState l = ref _guestLast[port];
-                if (!_guestSeen[port] || l.Buttons != controllerState.Buttons || l.Lx != controllerState.Lx || l.Ly != controllerState.Ly || l.Rx != controllerState.Rx || l.Ry != controllerState.Ry)
+                if (!_guestSeen[port] || !Same(l, controllerState))
                 {
                     _guestSeen[port] = true;
                     l = controllerState;
@@ -219,7 +240,18 @@ public sealed class InputRecorder(IInputBackend? inner, IMotionSource? innerMoti
         return sb.ToString();
     }
 
-    public static string FormatPad(int port, ControllerState controllerState) => $"{port} {(uint)controllerState.Buttons:X8} {controllerState.Lx} {controllerState.Ly} {controllerState.Rx} {controllerState.Ry}";
+    /// <summary>"port buttons lx ly rx ry", and the pressures of L2 and R2 while they have any.</summary>
+    public static string FormatPad(int port, ControllerState controllerState)
+    {
+        string pad = $"{port} {(uint)controllerState.Buttons:X8} {controllerState.Lx} {controllerState.Ly} {controllerState.Rx} {controllerState.Ry}";
+        return controllerState.L2Pressure == 0 && controllerState.R2Pressure == 0 ? pad : $"{pad} {controllerState.L2Pressure} {controllerState.R2Pressure}";
+    }
+
+    private static bool Same(in ControllerState a, in ControllerState b)
+    {
+        return a.Buttons == b.Buttons && a.Lx == b.Lx && a.Ly == b.Ly && a.Rx == b.Rx && a.Ry == b.Ry
+            && a.L2Pressure == b.L2Pressure && a.R2Pressure == b.R2Pressure;
+    }
 
     public IReadOnlyList<TouchPoint> GetTouches(bool back)
     {
@@ -293,7 +325,7 @@ public sealed class InputRecorder(IInputBackend? inner, IMotionSource? innerMoti
 /// loaded) the guest sees each change at the same guest time it saw it while recording. Before that, the pad is idle.
 /// The emulation itself is not deterministic (host thread timing), so a re-run is close, not identical.
 /// </summary>
-public sealed class InputPlayback : IInputBackend, IMotionSource, IRandomHook, IGuestReadInput, IGuestTouchSamples
+public sealed class InputPlayback : IInputBackend, IMultiControllerInput, IMotionSource, IRandomHook, IGuestReadInput, IGuestTouchSamples
 {
     // the driver's samples between two reads (InputRecorder.TouchSampleKind), by the read they came before
     private readonly Dictionary<long, List<TouchPoint[]>>[] _samplesByRead = [new(), new()];
@@ -335,6 +367,12 @@ public sealed class InputPlayback : IInputBackend, IMotionSource, IRandomHook, I
                             Rx = byte.Parse(p[4]),
                             Ry = byte.Parse(p[5]),
                         };
+                        if (p.Length >= 8 && byte.TryParse(p[6], out byte l2) && byte.TryParse(p[7], out byte r2))
+                        {
+                            state.L2Pressure = l2;
+                            state.R2Pressure = r2;
+                        }
+
                         if (GuestRead(p) is { } read)
                         {
                             _padByRead[port].Add((read, state));
@@ -474,6 +512,23 @@ public sealed class InputPlayback : IInputBackend, IMotionSource, IRandomHook, I
         Active = true;
         Log.Info($"[capture] re-run: input playback from guest time {fromUs / 1e6:F3} s ({Events} events, last at {LastUs / 1e6:F3} s, {_random.Count} random results)");
     }
+
+    /// <summary>A PS TV's controllers: up to the last port the recording has.</summary>
+    public int ControllerCount
+    {
+        get
+        {
+            int port = _pad.Length - 1;
+            while (port > 1 && _pad[port].Count == 0 && _padByRead[port].Count == 0)
+            {
+                port--;
+            }
+
+            return port;
+        }
+    }
+
+    public ControllerState GetPad(int index) => GetController(index + 1);
 
     private static int Find<T>(List<(long Us, T V)> list, long us)
     {

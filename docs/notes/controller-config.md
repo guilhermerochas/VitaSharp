@@ -22,6 +22,8 @@ drawn controller layout, automatic recognition and automatic default mapping.
 - No input.json -> exactly the historic mapping (unit tests `DefaultKeyboardMatchesTheHistoricFixedMapping`,
   `DefaultGamepadMatchesTheHistoricFixedMapping`).
 - Default gamepad mapping is positional: South (A / Cross / Nintendo B) = Cross. Swap option exchanges Cross/Circle.
+- L2 and R2 of a PS TV's controllers (`VitaControl.L2`/`R2`) have no binding by default: the triggers are L and R. To use them,
+  turn that option off and bind the rows "L2 (PS TV)" and "R2 (PS TV)". The handheld ignores them.
 - Triggers also press L/R by default (option). Touch pad -> front; L2 held -> rear; R2 held -> both.
 - input.json is only written when the user edits something and presses Salvar.
 - `test` scenarios / `--input=` replace the window input entirely (ScriptedInput), so they are unaffected.

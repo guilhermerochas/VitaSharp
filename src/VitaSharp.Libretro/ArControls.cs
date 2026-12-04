@@ -74,6 +74,8 @@ internal sealed unsafe class ArControls(ArCardsSwitch cards, SystemDialogs dialo
         if (environment.SetPad((pad.Rx - 128) / 127f, (pad.Ry - 128) / 127f, l2 ? 1 : 0, r2 ? 1 : 0, r3))
         {
             pad.Rx = pad.Ry = 128;
+            pad.Buttons &= ~(VitaButtons.L2 | VitaButtons.R2);
+            pad.L2Pressure = pad.R2Pressure = 0;
         }
 
         return pad;

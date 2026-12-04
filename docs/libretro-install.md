@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.pt-BR.md sha256=9138d5edff14d0200af96c3059894ddff98b80bd6adf0c9efcb6c08c5e154bf7 -->
+<!-- pair: libretro-install.pt-BR.md sha256=340a577ae64a2b38708b7277c141004117e1be7a2f009daad5e3acc76c29cc19 -->
 # PS Vita games in RetroArch
 
 *[Português](libretro-install.pt-BR.md)*
@@ -51,6 +51,8 @@ yourself stays.
 Some games take up to four players on a PS TV. With the game open, go to **Quick Menu > Core Options**, set **Console** to
 **pstv**, close the game and open it again. Each player joins by pressing a button. A player leaves when **Device Type** of that
 port is set to **None** (**Quick Menu > Controls**).
+
+With **pstv**, L2, R2, L3 and R3 are the game's too. They do nothing in a game that has no use for them.
 
 ## You already have VitaSharp?
 

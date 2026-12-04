@@ -7,7 +7,7 @@ namespace VitaSharp.Libretro;
 /// The frontend's pads and its pointer as the Vita's controls. Their state is read once per retro_run, on the frontend's thread;
 /// the guest's threads read the copy. The face buttons go by position (RetroPad B is the lower one: Cross).
 /// </summary>
-/// <param name="isPsTv">The console is a PS TV: a controller in each of the four ports, with L3 and R3. A handheld has port 0's.</param>
+/// <param name="isPsTv">The console is a PS TV: a controller in each of the four ports, with L2, R2, L3 and R3. A handheld has port 0's.</param>
 internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiControllerInput, ITouchHistory
 {
     private static readonly (RetroPadButton Retro, VitaButtons Vita)[] s_buttons =
@@ -26,6 +26,8 @@ internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiContro
         (RetroPadButton.Start, VitaButtons.Start),
         (RetroPadButton.L3, VitaButtons.L3),
         (RetroPadButton.R3, VitaButtons.R3),
+        (RetroPadButton.L2, VitaButtons.L2),
+        (RetroPadButton.R2, VitaButtons.R2),
     ];
 
     private readonly object _lock = new();
@@ -57,14 +59,24 @@ internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiContro
     {
         ControllerState first = ReadPort(input, 0);
         first = arControls.Filter(first, Held(RetroPadButton.L2), Held(RetroPadButton.R2), Held(RetroPadButton.L3), Held(RetroPadButton.R3));
-        _read[0] = first;
-        var all = new MappedInput { State = first };
         for (int port = 1; isPsTv && port < RetroPorts.Count; port++)
         {
             ControllerState pad = ReadPort(input, (uint)port);
-            bool isOn = RetroPorts.IsOn(port, pad.Buttons != VitaButtons.None);
-            _read[port] = isOn ? pad : null;
-            if (isOn)
+            _read[port] = RetroPorts.IsOn(port, pad.Buttons != VitaButtons.None) ? pad : null;
+        }
+
+        _touch.Read(input, dialogs);
+        if (_touch.HasR2)
+        {
+            first.Buttons &= ~VitaButtons.R2;
+            first.R2Pressure = 0;
+        }
+
+        _read[0] = first;
+        var all = new MappedInput { State = first };
+        foreach (ControllerState? other in _read.AsSpan(1))
+        {
+            if (other is { } pad)
             {
                 all = InputMapper.Combine(all, new MappedInput { State = pad });
             }
@@ -86,8 +98,6 @@ internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiContro
                 _pads[port] = pad;
             }
         }
-
-        _touch.Read(input, dialogs);
 
         bool Held(RetroPadButton button) => input(0, RetroApi.DeviceJoypad, 0, (uint)button) != 0;
     }
@@ -145,10 +155,21 @@ internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiContro
 
         if (!isPsTv)
         {
-            state.Buttons &= ~(VitaButtons.L3 | VitaButtons.R3); // the handheld has none
+            state.Buttons &= ~(VitaButtons.L2 | VitaButtons.R2 | VitaButtons.L3 | VitaButtons.R3); // the handheld has none
+            return state;
         }
 
+        state.L2Pressure = Pressure(input, port, RetroPadButton.L2, state.Buttons.HasFlag(VitaButtons.L2));
+        state.R2Pressure = Pressure(input, port, RetroPadButton.R2, state.Buttons.HasFlag(VitaButtons.R2));
+
         return state;
+    }
+
+    /// <summary>0..32767 to 0..255. A frontend answers 0 for a trigger that is only a button: pressed is all the way.</summary>
+    private static byte Pressure(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, uint port, RetroPadButton trigger, bool pressed)
+    {
+        short travel = input(port, RetroApi.DeviceAnalog, RetroApi.AnalogButton, (uint)trigger);
+        return travel > 0 ? (byte)(travel >> 7) : pressed ? byte.MaxValue : (byte)0;
     }
 
     /// <summary>-32768..32767 (0 at rest) to the Vita's 0..255 (128 at rest).</summary>

@@ -13,6 +13,8 @@ public enum VitaControl
     L, R, Start, Select, PS,
     /// <summary>Stick clicks: only the PS TV has them (DualShock 3/4 on the TV), handheld games ignore them.</summary>
     L3, R3,
+    /// <summary>The triggers of a PS TV's DualShock 3/4; the handheld has none.</summary>
+    L2, R2,
     LStickUp, LStickDown, LStickLeft, LStickRight,
     RStickUp, RStickDown, RStickLeft, RStickRight,
     /// <summary>Holds a finger on the front touch screen at the profile's touch point.</summary>
@@ -65,6 +67,8 @@ public static class VitaControls
         VitaControl.Power => VitaButtons.PowerButton,
         VitaControl.L3 => VitaButtons.L3,
         VitaControl.R3 => VitaButtons.R3,
+        VitaControl.L2 => VitaButtons.L2,
+        VitaControl.R2 => VitaButtons.R2,
         _ => VitaButtons.None,
     };
 
@@ -98,6 +102,8 @@ public static class VitaControls
         VitaControl.PS => "PS button",
         VitaControl.L3 => "L3 (PS TV)",
         VitaControl.R3 => "R3 (PS TV)",
+        VitaControl.L2 => "L2 (PS TV)",
+        VitaControl.R2 => "R2 (PS TV)",
         VitaControl.LStickUp => "Left stick up",
         VitaControl.LStickDown => "Left stick down",
         VitaControl.LStickLeft => "Left stick left",

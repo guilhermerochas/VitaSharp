@@ -1,3 +1,4 @@
+using VitaSharp.Core.Capture;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
@@ -86,6 +87,115 @@ public sealed class PsTvModelTests(GuestMemoryFixture fixture)
             Assert.Equal((uint)VitaButtons.Cross, Buttons(harness, 1));
             Assert.Equal((uint)VitaButtons.Circle, Buttons(harness, 2));
             Assert.Equal(0u, Buttons(harness, 3)); // nobody on port 3
+        }
+    }
+
+    /// <summary>The controller's word and its 12 pressure bytes, as each family of functions gives them.</summary>
+    private static (uint Buttons, byte[] Pressures) Sample(HleHarness harness, string function, int port)
+    {
+        uint data = harness.Alloc(32);
+        GuestMemory.Fill(data, 0xAA, 32);
+        Assert.Equal(1, Call(harness.Module<Ctrl>(), function, port, data, 1u));
+        return (GuestMemory.R32(data + 8), GuestMemory.Span(data + 16, 12).ToArray());
+    }
+
+    private const uint LTrigger = 0x100, RTrigger = 0x200, L1 = 0x400, R1 = 0x800;
+
+    /// <summary>The host's L (a controller's L1) with L2 halfway and R2 to the end.</summary>
+    private static readonly ControllerState s_triggers = ControllerState.Neutral with
+    {
+        Buttons = VitaButtons.LTrigger | VitaButtons.L2 | VitaButtons.R2,
+        L2Pressure = 130,
+        R2Pressure = 255,
+    };
+
+    /// <summary>SceCtrl 3.74: L2 and R2 are 0x100 and 0x200 of the "2" functions, with their pressures at +20 and +21. The
+    /// original functions have neither: there the two bits are L1 and R1.</summary>
+    [Fact]
+    public void APsTvsTriggersAreInTheTwoFunctionsOnly()
+    {
+        (HleHarness harness, TestPads pads) = Make(ConsoleModel.PsTv, 4);
+        using (harness)
+        {
+            pads.Pads[0] = s_triggers;
+            pads.Pads[3] = ControllerState.Neutral with { Buttons = VitaButtons.R2, R2Pressure = 255 };
+            byte[] none = new byte[12];
+            foreach (string function in new[] { "sceCtrlPeekBufferPositive2", "sceCtrlPeekBufferPositiveExt2", "sceCtrlReadBufferPositive2", "sceCtrlReadBufferPositiveExt2" })
+            {
+                (uint buttons, byte[] pressures) = Sample(harness, function, 1);
+                Assert.Equal((function, L1 | LTrigger | RTrigger), (function, buttons));
+                Assert.Equal(new byte[] { 0, 0, 0, 0, 130, 255, 0, 0, 0, 0, 0, 0 }, pressures);
+            }
+
+            foreach (string function in new[] { "sceCtrlPeekBufferPositive", "sceCtrlPeekBufferPositiveExt", "sceCtrlReadBufferPositive", "sceCtrlReadBufferPositiveExt" })
+            {
+                (uint buttons, byte[] pressures) = Sample(harness, function, 1);
+                Assert.Equal((function, LTrigger), (function, buttons));
+                Assert.Equal(none, pressures);
+            }
+
+            (uint negative, byte[] negativePressures) = Sample(harness, "sceCtrlPeekBufferNegative2", 1);
+            Assert.Equal(~(L1 | LTrigger | RTrigger), negative);
+            Assert.Equal(new byte[] { 130, 255 }, negativePressures[4..6]);
+
+            Assert.Equal(0u, Sample(harness, "sceCtrlPeekBufferPositive2", 2).Buttons);
+            Assert.Equal(RTrigger, Sample(harness, "sceCtrlPeekBufferPositive2", 4).Buttons);
+            // port 0 has the buttons, not the pressures
+            (uint first, byte[] firstPressures) = Sample(harness, "sceCtrlPeekBufferPositive2", 0);
+            Assert.Equal(L1 | LTrigger | RTrigger, first);
+            Assert.Equal(none, firstPressures);
+        }
+    }
+
+    [Fact]
+    public void AHandheldHasNoL2AndR2()
+    {
+        (HleHarness harness, TestPads pads) = Make(ConsoleModel.Handheld, 1);
+        using (harness)
+        {
+            pads.Pads[0] = s_triggers;
+            Assert.Equal((L1, 0), Two("sceCtrlPeekBufferPositive2"));
+            Assert.Equal((L1, 0), Two("sceCtrlPeekBufferPositiveExt2"));
+            Assert.Equal((LTrigger, 0), Two("sceCtrlPeekBufferPositive"));
+            Assert.Equal((LTrigger, 0), Two("sceCtrlPeekBufferPositiveExt"));
+        }
+
+        (uint, int) Two(string function)
+        {
+            (uint buttons, byte[] pressures) = Sample(harness, function, 0);
+            return (buttons, pressures.Sum(static pressure => pressure));
+        }
+    }
+
+    /// <summary>The desktop always keeps the last input for a capture (F8), around the host's controllers.</summary>
+    [Fact]
+    public void ThePortsStayApartWithTheCapturesRecorder()
+    {
+        (HleHarness harness, TestPads pads) = Make(ConsoleModel.PsTv, 2);
+        using (harness)
+        {
+            var events = new List<InputEvent>();
+            harness.Emu.Host.Input = new InputRecorder(pads, null, events.Add);
+            pads.Pads[0] = s_triggers;
+            pads.Pads[1].Buttons = VitaButtons.Circle;
+            uint info = harness.Alloc(16);
+            Assert.Equal(0, Call(harness.Module<Ctrl>(), "sceCtrlGetControllerPortInfo", info));
+            Assert.Equal(new byte[] { Virtual, DualShock3, DualShock3, Unpaired, Unpaired }, GuestMemory.Span(info, 5).ToArray());
+            Assert.Equal(L1 | LTrigger | RTrigger, Sample(harness, "sceCtrlPeekBufferPositive2", 1).Buttons);
+            Assert.Equal((uint)VitaButtons.Circle, Sample(harness, "sceCtrlPeekBufferPositive2", 2).Buttons);
+            Assert.Equal(["1", "2"], events.Select(static e => e.Data.Split(' ')[0]));
+
+            var playback = new InputPlayback(events);
+            playback.Activate(0);
+            harness.Emu.Host.Input = new InputRecorder(playback, null, static _ => { }); // a re-run records too
+            Assert.Equal((L1 | LTrigger | RTrigger, (byte)130), Replayed(1));
+            Assert.Equal(((uint)VitaButtons.Circle, (byte)0), Replayed(2));
+        }
+
+        (uint, byte) Replayed(int port)
+        {
+            (uint buttons, byte[] pressures) = Sample(harness, "sceCtrlPeekBufferPositive2", port);
+            return (buttons, pressures[4]);
         }
     }
 

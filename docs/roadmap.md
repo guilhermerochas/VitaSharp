@@ -6021,6 +6021,13 @@ adiante.
   conectados e um jogo com multijogador local (ou que vibra): cada controle move um jogador e a vibração chega.
   Falta (item "Modelo PS TV" em "Firmware e sistema"): o `vs0` do PS TV, HDMI, USB host, barra de luz, os
   dispositivos dummy, o tipo de placa na informação de hardware e os controles no Android.
+- [ ] (04/12/2026, falta testar) L2 e R2 do DualShock num jogo de PS TV (desktop e core libretro): no 3.74 só as funções "2" do
+  sceCtrl os têm (0x100 e 0x200, com a pressão nos bytes +20 e +21; os outros bytes de pressão são 0). Antes nada produzia os
+  dois bits. No desktop os gatilhos continuam sendo L e R; no Vita portátil nada muda. Também corrigido: no desktop, o gravador
+  do F8, sempre instalado, juntava os controles do PS TV na mesma porta. Testes: `PsTvModelTests`, `InputMappingTests`,
+  `ControlsScreenTests`, `LibretroDevicesTests.Controllers.cs`. Testar: Modelo = PlayStation TV; em Controles, desmarcar
+  "Gatilhos analógicos também acionam L / R", ligar as linhas "L2 (PS TV)" e "R2 (PS TV)" aos gatilhos e salvar; abrir um
+  jogo que use L2 e R2. No core: opção "Console" em `pstv`.
 - [ ] (01/12/2026, falta testar) [P3][G] Modelo PS TV, 2ª entrega (feat/pstv2; `docs/notes/hardware-coverage.md`): no
   3.74 o SceAVConfig testa o IsDolce em toda chamada HDMI e no volume master (depois da checagem do chamador e do
   ponteiro NULL, `0x803A0102`), e o PS TV tem a placa 0x70 no hardware info. Feito: placa 0x70 no KBL, no
