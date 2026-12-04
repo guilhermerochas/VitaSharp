@@ -479,6 +479,12 @@ aberto (cabeçalhos, códigos de erro) e do `Core/HLE` e `Core/ELF` do PPSSPP, e
   nos dois consoles) e os analógicos (x e y do esquerdo, x e y do direito, um byte cada), depois o horário de novo como
   marca. O kernel tira uma amostra por vblank, depois dos tratadores do título, ou no ciclo do título (5555 a 20000 us), e
   guarda 64. Um read dá as ainda não lidas ou espera a próxima; um peek nunca espera. Controle gravado pela metade não vale.
+- **Listas do GE** (`CompatKernel.Graphics`, `GraphicsLibrary`): `sceGe_user` nos registradores do GE emulado. O GE para em
+  cada SIGNAL e FINISH com a interrupção 25, que o kernel atende 10 us depois (o trabalho do GE em si não leva tempo): roda a
+  função do título e então o GE segue com a lista, ou a próxima começa. Até 64 listas; esperas, endereço de stall,
+  break/continue, saltos e chamadas por software, sinais de pausa e de sincronia, estado do GE na memória do título. Como
+  `gpu/ge` e `gpu/signals` dos pspautotests gravaram. O título diz o kit com `sceKernelSetCompiledSdkVersion*`: os antigos
+  recebem outras respostas.
 - **ScePspemu** (`CompatKernel.Host`): continua o do firmware. O `sceCompatInitEx` cria o kernel sobre a janela, o
   `sceCompatStart` o entrega ao `CompatCoreRunner` no lugar do núcleo puro, e o kernel faz o que o lado do Allegrex faz para
   o lado ARM: a palavra do handshake, os pedidos pela SRAM compartilhada e as campainhas das respostas (hoje arquivos;
@@ -506,7 +512,10 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
 6. Feita: a imagem do título na tela do Vita e o controle (`CompatKernelTests.Controller`, `PspKernelSourceTests.Screen`):
    um homebrew que desenha pela CPU mostra a imagem e recebe entrada. Falta (6b): `sceDisplayGetFramePerSec`,
    `sceDisplayIsVsync`, o tiro rápido e as chamadas de dois analógicos do `sceCtrl`.
-7. Listas do GE no GE emulado.
+7. Feito: listas do GE no GE emulado (`CompatKernelTests.Graphics`, `PspKernelSourceTests.ATitleDrawsWithTheGe`): um homebrew
+   desenha um retângulo e um triângulo e os mostra. Falta (7b): lista com mais de 4 milhões de comandos de uma vez, sinais de
+   endereço de textura e CLUT (`0x20`-`0x38`), o CLUT no estado salvo, as chamadas simples do GE num break e o tempo do
+   trabalho do GE.
 8. Áudio.
 9. Utilitários, savedata, energia, relógio.
 10. Jogos: módulos cifrados com as chaves do próprio usuário (`PspModuleDecrypter`), depois as bibliotecas que cada jogo
@@ -524,8 +533,9 @@ exporte (`no exporter: variable <biblioteca> NID 0x... (module <nome>), places N
 resposta (`pending request <chamada> <caminho>: thread <nome>, since T us of T us`) e por arquivo aberto (`open file <id>:
 <caminho>, flags 0x...`), com os caminhos do próprio título. A imagem e o controle: `framebuffer 0x..., format F, stride N,
 next 0x..., format F, stride N` e `controller: <never read|buttons 0x..., sticks x,y x,y, sampled at T us of T us>` (o
-último que o título leu). As interrupções: `interrupts
-<enabled|suspended>, running <tratador|none>, pending <tratadores|none>`, `last vblank: number N, at T us of T us`, uma linha
+último que o título leu). O GE: `GE <running|stalled|stopped> at 0x..., queue <ids|none>` e uma linha por lista cujo id ainda
+é dela (`display list <id>: <Queued|Running|Paused|Completed>, at 0x..., stall 0x..., functions <conjunto|none>`). As
+interrupções: `interrupts <enabled|suspended>, running <tratador|none>, pending <tratadores|none>`, `last vblank: number N, at T us of T us`, uma linha
 por tratador registrado (`interrupt <n>/<sub>: handler 0x..., enabled, calls N`) e por alarme ou timer (`due T us`).
 
 ### Kernel do PSP (opção do emulador)
@@ -538,7 +548,7 @@ kernel do PSP que o núcleo de compatibilidade inicia (`Compat/Psp/PspKernelSour
 |---|---|
 | Automático (padrão) | o firmware do seu console quando um arquivo seu válido existe, senão a reimplementação |
 | Firmware do console | só o seu arquivo; sem ele (ou com um inválido) o núcleo não é tomado, a página de configurações e o F8 dizem por quê, nada cai calado na outra fonte |
-| Reimplementação | o kernel próprio do VitaSharp em C# (o kernel reimplementado acima, em construção: programas sem cifra já rodam nele, com imagem desenhada pela CPU e controle); seus arquivos são ignorados |
+| Reimplementação | o kernel próprio do VitaSharp em C# (o kernel reimplementado acima, em construção: programas sem cifra já rodam nele, com imagem desenhada pela CPU ou pelo GE e controle); seus arquivos são ignorados |
 
 Seus arquivos ficam na pasta `keys` da pasta de dados (ao lado de `fs`, a mesma pasta do `keys/kirk.txt`; no Windows
 `%APPDATA%\VitaSharp\keys`). O VitaSharp não distribui nenhum deles e nunca os grava numa captura:

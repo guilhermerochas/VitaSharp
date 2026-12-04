@@ -89,6 +89,11 @@ public sealed partial class CompatKernel
         TimeLibrary.Register(_linker);
         DisplayLibrary.Register(_linker);
         ControllerLibrary.Register(_linker);
+        if (_hardware.Ge != null)
+        {
+            GraphicsLibrary.Register(_linker);
+        }
+
         FileLibrary.Register(_linker);
         SystemLibrary.Register(_linker);
         core.TrapHandler = OnTrap;

@@ -493,6 +493,12 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   consoles) and the sticks (left x, left y, right x, right y, a byte each), then the time again as the mark. The kernel
   takes a sample at each vertical blank, after the title's handlers, or at the title's cycle (5555 to 20000 us), and keeps
   64. A read gives the ones not read yet or waits for the next; a peek never waits. A half-written pad is not taken.
+- **Display lists** (`CompatKernel.Graphics`, `GraphicsLibrary`): `sceGe_user` on the emulated GE's registers. The GE stops
+  at every SIGNAL and FINISH with interrupt 25, which takes the kernel 10 us later (the GE's own work takes no time): it runs
+  the title's function, then the GE goes on with the list, or the next one starts. Up to 64 lists; waits, the stall address,
+  break/continue, software jumps and calls, the pause and synchronizing signals, the GE's state in the title's memory
+  (`CompatGraphicsContext`, our own layout but for the three addresses). As pspautotests' `gpu/ge` and `gpu/signals` recorded.
+  A title says its kit with `sceKernelSetCompiledSdkVersion*`: older ones get other answers.
 - **ScePspemu** (`CompatKernel.Host`): stays the firmware's. `sceCompatInitEx` makes the kernel over the window,
   `sceCompatStart` gives it to `CompatCoreRunner` in place of the bare core, and the kernel does what the Allegrex side does
   towards the ARM side: the handshake word, the requests through the shared SRAM and the answers' doorbells (files today;
@@ -519,7 +525,10 @@ Slices (40 minutes each, each with synthetic modules):
 6. Done: the title's picture on the Vita's screen and the controller (`CompatKernelTests.Controller`,
    `PspKernelSourceTests.Screen`): a homebrew that draws with the CPU shows its picture and takes input. Left (6b):
    `sceDisplayGetFramePerSec`, `sceDisplayIsVsync`, the rapid fire and the two-stick calls of `sceCtrl`.
-7. GE lists on the emulated GE.
+7. Done: display lists on the emulated GE (`CompatKernelTests.Graphics`, `PspKernelSourceTests.ATitleDrawsWithTheGe`): a
+   homebrew draws a rectangle and a triangle and shows them. Left (7b): a list of more than 4 million commands in one go,
+   the texture and CLUT address signals (`0x20`-`0x38`), the CLUT in a saved state, the GE's plain calls across a break, and
+   the time the GE's work takes.
 8. Audio.
 9. Utilities, savedata, power, clock.
 10. Games: encrypted modules with the user's own keys (`PspModuleDecrypter`), then the libraries each game asks for, from
@@ -536,7 +545,9 @@ went idle (`idle threads:`), the last file refused and why (`last file refused:`
 title <path>, requests N, answers N, last error <call and code|none>`, one line per request without an answer (`pending
 request <call> <path>: thread <name>, since T us of T us`) and per open file (`open file <id>: <path>, flags 0x...`), with
 the title's own paths. The picture and the pad: `framebuffer 0x..., format F, stride N, next 0x..., format F, stride N` and
-`controller: <never read|buttons 0x..., sticks x,y x,y, sampled at T us of T us>` (the last one the title read). The interrupts: `interrupts <enabled|suspended>,
+`controller: <never read|buttons 0x..., sticks x,y x,y, sampled at T us of T us>` (the last one the title read). The GE:
+`GE <running|stalled|stopped> at 0x..., queue <ids|none>` and one line per list whose id is still its own (`display list
+<id>: <Queued|Running|Paused|Completed>, at 0x..., stall 0x..., functions <set|none>`). The interrupts: `interrupts <enabled|suspended>,
 running <handler|none>, pending <handlers|none>`, `last vblank: number N, at T us of T us`, one line per registered handler
 (`interrupt <n>/<sub>: handler 0x..., enabled, calls N`) and per alarm or timer (`due T us`).
 
@@ -550,7 +561,7 @@ kernel the compat core boots comes from (`Compat/Psp/PspKernelSource.cs`):
 |---|---|
 | Automatic (default) | your console's firmware when a valid file of yours is there, else the reimplementation |
 | Console firmware | only your file; without it (or with an invalid one) the core is not taken, the settings page and the F8 say why, nothing falls back silently |
-| Reimplementation | VitaSharp's own kernel in C# (the reimplemented kernel above, in progress: unencrypted programs run on it, with the picture they draw by the CPU and the controller); your files are ignored |
+| Reimplementation | VitaSharp's own kernel in C# (the reimplemented kernel above, in progress: unencrypted programs run on it, with the picture they draw by the CPU or the GE and the controller); your files are ignored |
 
 Your files go in the `keys` folder of the data folder (next to `fs`, the same folder as `keys/kirk.txt`; on Windows
 `%APPDATA%\VitaSharp\keys`). VitaSharp ships neither and never writes them to a capture:

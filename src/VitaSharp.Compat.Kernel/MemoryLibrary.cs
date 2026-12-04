@@ -15,6 +15,9 @@ internal static class MemoryLibrary
     private const uint TypeLowAligned = 3;
     private const uint TypeHighAligned = 4;
 
+    /// <summary>The development kits with a call of their own to say which one it was.</summary>
+    private static readonly string[] s_sdkVersions = ["", "370", "380_390", "395", "401_402", "500_505", "507", "600_602", "603_605", "606"];
+
     public static void Register(CompatLinker linker)
     {
         linker.AddHandler(Name, "sceKernelAllocPartitionMemory", AllocPartitionMemory);
@@ -22,6 +25,11 @@ internal static class MemoryLibrary
         linker.AddHandler(Name, "sceKernelGetBlockHeadAddr", GetBlockHeadAddress);
         linker.AddHandler(Name, "sceKernelMaxFreeMemSize", kernel => kernel.UserPartition.LargestFreeBytes);
         linker.AddHandler(Name, "sceKernelTotalFreeMemSize", kernel => kernel.UserPartition.FreeBytes);
+        linker.AddHandler(Name, "sceKernelGetCompiledSdkVersion", kernel => kernel.CompiledSdkVersion);
+        foreach (string versions in s_sdkVersions)
+        {
+            linker.AddHandler(Name, "sceKernelSetCompiledSdkVersion" + versions, SetCompiledSdkVersion);
+        }
     }
 
     /// <summary>What a pool in a partition answers when the title may not have memory there.</summary>
@@ -33,6 +41,13 @@ internal static class MemoryLibrary
             0 or > UserPartitionMirrorId => CompatKernelError.IllegalArgument,
             _ => CompatKernelError.IllegalPermission,
         };
+    }
+
+    /// <summary>(version): what the title was built with.</summary>
+    private static uint SetCompiledSdkVersion(CompatKernel kernel)
+    {
+        kernel.CompiledSdkVersion = kernel.Argument(0);
+        return CompatKernelError.Ok;
     }
 
     /// <summary>(partition, name, type, size, address or alignment)</summary>

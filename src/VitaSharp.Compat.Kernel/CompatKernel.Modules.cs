@@ -204,6 +204,7 @@ public sealed partial class CompatKernel
         AddHostLines(lines);
         AddObjectLines(lines);
         AddInterruptLines(lines);
+        AddGraphicsLines(lines);
         if (_idleThreads != null)
         {
             lines.Add("compat kernel: idle threads: " + _idleThreads);

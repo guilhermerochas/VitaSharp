@@ -12,6 +12,11 @@ public sealed class CompatRamBus : IAllegrexBus
 
     private readonly byte[] _ram = new byte[0x2000000];
 
+    public Span<byte> Span(uint address, int length)
+    {
+        return _ram.AsSpan((int)(address - Base), length);
+    }
+
     public byte Read8(uint address)
     {
         return _ram[address - Base];
