@@ -3896,7 +3896,7 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
     <value>The Vita system will rebuild the Music app's list from the files. Favorites, play counts and playlists in the Music app will be lost. The home screen and the song files are not changed. The Vita will say the database is corrupted: that is its normal notice for this.</value>
   </data>
   <data name="LibretroNotKnown" xml:space="preserve">
-    <value>The settings of the frontend in {0} cannot be read. Also give its cores folder and its system folder.</value>
+    <value>The settings of the frontend in {0} cannot be read.</value>
   </data>
   <data name="LibretroNoSystemFolder" xml:space="preserve">
     <value>Your frontend has no system folder. Choose one in its settings (System/BIOS), close it and try again.</value>
@@ -3907,26 +3907,11 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="LibretroPlaylistFormat" xml:space="preserve">
     <value>The list "{0}" is in a format this program cannot change, and it was left as it is. In your frontend's playlist settings, turn off the old format and the compression, open that list once and try again.</value>
   </data>
-  <data name="LibretroCoreMissing" xml:space="preserve">
-    <value>The VitaSharp core is not in that folder. It needs these files together: {0} and {1}.</value>
-  </data>
-  <data name="LibretroCoreInUse" xml:space="preserve">
-    <value>Your frontend is using the core. Close it and try again. ({0})</value>
-  </data>
-  <data name="LibretroFirmwareInstalled" xml:space="preserve">
-    <value>Firmware {0} installed.</value>
-  </data>
   <data name="LibretroInstalled" xml:space="preserve">
     <value>{0} installed.</value>
   </data>
-  <data name="LibretroInstalledNotListed" xml:space="preserve">
-    <value>{0} installed. The VitaSharp core does not open this kind of title, so it is not in the list.</value>
-  </data>
   <data name="LibretroLicenseNeeded" xml:space="preserve">
     <value>{0} needs its license: your work.bin or .rif file, or its zRIF.</value>
-  </data>
-  <data name="LibretroGameInstalled" xml:space="preserve">
-    <value>{0} is in the list "{1}" of your frontend.</value>
   </data>
   <data name="CoreInstalling" xml:space="preserve">
     <value>Installing {0}: {1}%</value>
@@ -3959,43 +3944,40 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
     <value>VitaSharp for libretro</value>
   </data>
   <data name="LibretroSubtitle" xml:space="preserve">
-    <value>Install the core and your games, then open your frontend.</value>
+    <value>Unpacks your games, ready to open in your libretro frontend.</value>
   </data>
-  <data name="LibretroNotFound" xml:space="preserve">
-    <value>Not found. Choose its folder.</value>
+  <data name="LibretroGamesFolderNone" xml:space="preserve">
+    <value>Choose where to install the games</value>
+  </data>
+  <data name="LibretroDeleteOriginal" xml:space="preserve">
+    <value>Delete the original file after installing</value>
+  </data>
+  <data name="LibretroDeleteOriginalDetail" xml:space="preserve">
+    <value>Only the .pkg, .vpk or .zip, and only once the game is complete</value>
+  </data>
+  <data name="LibretroNotDeleted" xml:space="preserve">
+    <value>The original file was not deleted: {0}</value>
+  </data>
+  <data name="LibretroNoLicense" xml:space="preserve">
+    <value>This is not a license. Choose a work.bin, .rif or zRIF.</value>
+  </data>
+  <data name="LibretroOtherLicense" xml:space="preserve">
+    <value>This license is for another game ({0}). Choose the one for {1}.</value>
+  </data>
+  <data name="LibretroOpenFolder" xml:space="preserve">
+    <value>Open the game's folder</value>
   </data>
   <data name="LibretroChoose" xml:space="preserve">
     <value>Choose folder</value>
-  </data>
-  <data name="LibretroCoreTitle" xml:space="preserve">
-    <value>VitaSharp core</value>
-  </data>
-  <data name="LibretroCoreInstalled" xml:space="preserve">
-    <value>Installed</value>
-  </data>
-  <data name="LibretroCoreNot" xml:space="preserve">
-    <value>Not installed yet</value>
-  </data>
-  <data name="LibretroInstall" xml:space="preserve">
-    <value>Install</value>
-  </data>
-  <data name="LibretroInstallAgain" xml:space="preserve">
-    <value>Install again</value>
-  </data>
-  <data name="LibretroFirmwareNone" xml:space="preserve">
-    <value>Optional: the official PSVUPDAT.PUP</value>
   </data>
   <data name="LibretroGames" xml:space="preserve">
     <value>Games</value>
   </data>
   <data name="LibretroGamesDetail" xml:space="preserve">
-    <value>Your .pkg with its license, or a .vpk or .zip</value>
+    <value>One or more .pkg, .vpk or .zip files</value>
   </data>
   <data name="LibretroInstallGame" xml:space="preserve">
-    <value>Install a game</value>
-  </data>
-  <data name="LibretroCoreFirst" xml:space="preserve">
-    <value>Install the core first.</value>
+    <value>Install games</value>
   </data>
   <data name="LibretroWorking" xml:space="preserve">
     <value>Installing {0}</value>
@@ -4007,36 +3989,15 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
     <value>Details for a bug report: {0}</value>
   </data>
   <data name="RetroArchList" xml:space="preserve">
-    <value>RetroArch game list</value>
+    <value>Game list of your libretro frontend</value>
   </data>
   <data name="RetroArchListDetail" xml:space="preserve">
-    <value>When you install or remove a game here, RetroArch's PS Vita list follows by itself</value>
-  </data>
-  <data name="LibretroInstalledVitaSharp" xml:space="preserve">
-    <value>Installed VitaSharp</value>
-  </data>
-  <data name="LibretroInstalledVitaSharpNone" xml:space="preserve">
-    <value>Optional: play the games you have in the VitaSharp app</value>
-  </data>
-  <data name="LibretroNotVitaSharp" xml:space="preserve">
-    <value>There are no VitaSharp games in {0}. Choose its data folder (in the VitaSharp app: Settings &gt; Advanced &gt; Data folder).</value>
+    <value>When you install or remove a game here, the frontend's PS Vita list follows by itself</value>
   </data>
   <data name="LibretroGameFile" xml:space="preserve">
     <value>{0} is installed. In your frontend, choose the VitaSharp core and open this file: {2}, in the folder {1}</value>
   </data>
   <data name="LibretroGamesFolder" xml:space="preserve">
-    <value>Your games are in {0}. In your frontend, choose the VitaSharp core and open the eboot.bin file of the game's folder.</value>
-  </data>
-  <data name="LibretroCores" xml:space="preserve">
-    <value>Cores folder</value>
-  </data>
-  <data name="LibretroCoresDetail" xml:space="preserve">
-    <value>Where your frontend keeps its cores</value>
-  </data>
-  <data name="LibretroSystem" xml:space="preserve">
-    <value>System folder</value>
-  </data>
-  <data name="LibretroSystemDetail" xml:space="preserve">
-    <value>Where your frontend keeps system files (BIOS)</value>
+    <value>Games folder</value>
   </data>
 </root>

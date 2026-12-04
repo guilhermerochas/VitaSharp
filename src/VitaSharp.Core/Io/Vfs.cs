@@ -239,13 +239,14 @@ public sealed class Vfs
     /// </summary>
     public Package.Sfo? OverlayApp0Patch(string appHostPath, string titleId)
     {
-        if (FirmwareLayout.HostToGuest(FsRoot, appHostPath) is not { } appGuest
+        string root = FirmwareLayout.CardRootOf(FsRoot, appHostPath);
+        if (FirmwareLayout.HostToGuest(root, appHostPath) is not { } appGuest
             || FirmwareLayout.PatchFolderOf(appGuest, titleId) is not { } patchGuest)
         {
             return null;
         }
 
-        string patch = FirmwareLayout.GuestToHost(FsRoot, patchGuest);
+        string patch = FirmwareLayout.GuestToHost(root, patchGuest);
         if (!Directory.Exists(patch))
         {
             return null;

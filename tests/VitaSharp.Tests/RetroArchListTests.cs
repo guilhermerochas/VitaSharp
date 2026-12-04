@@ -11,7 +11,6 @@ using VitaSharp.Core.Util;
 using VitaSharp.Desktop;
 using VitaSharp.Desktop.Launcher;
 using VitaSharp.Desktop.Launcher.Ui;
-using VitaSharp.LibretroSetup;
 
 namespace VitaSharp.Tests;
 
@@ -267,41 +266,6 @@ public sealed class RetroArchListTests : IDisposable
         Assert.Equal(folders[..3], found[..3]);
         Assert.Equal(new[] { folders[3], folders[4], folders[6], Path.Combine(_root, "R") }.Order(), found[3..].Order());
         Assert.Empty(new RetroArchSearch().All());
-    }
-
-    /// <summary>The installer's window, with a RetroArch that had games of its own: it then plays those of VitaSharp's data
-    /// folder, and the launcher finds it.</summary>
-    [Fact]
-    public void TheInstallerLinksAnInstalledVitaSharp()
-    {
-        InstallBefore("PCSB00001", "A game");
-        File.Delete(Path.Combine(RetroArch, "system", "VitaSharp", "data-root.txt"));
-        var search = new RetroArchSearch { ChosenFile = Path.Combine(_root, "settings", "retroarch-folder.txt") };
-        LauncherApp.SetupHeadless();
-        SynchronizationContext.SetSynchronizationContext(new AvaloniaSynchronizationContext());
-        var window = new SetupWindow(null, null, search, new FrontendMemory(null));
-        try
-        {
-            window.Show();
-            window.UseFrontend(RetroArch);
-            window.UseInstalledVitaSharp(Path.Combine(_root, "RetroArch"));
-            Finish(() => window.Work.IsCompleted);
-            Assert.Contains("There are no VitaSharp games in", window.Message, StringComparison.Ordinal);
-            Assert.Equal(2, Items().Count);
-
-            window.UseInstalledVitaSharp(_root); // a portable one: the data is beside the program
-            Finish(() => window.Work.IsCompleted);
-            Assert.Contains(Data, window.Message, StringComparison.Ordinal);
-            Assert.Equal(["Other", "Gone", "A game"], Labels());
-            Assert.Contains(Texts(window), text => text == Data);
-            Assert.Empty(LayoutAudit.Check(window));
-        }
-        finally
-        {
-            window.Close();
-        }
-
-        Assert.True(RetroArchListKeeper.Update(search, Data, true));
     }
 
     private static byte[] Png(SKColor colour)

@@ -2,9 +2,10 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using System.Text.Json.Nodes;
+using System.Text;
 using System.Xml.Linq;
 using VitaSharp.Core.Localization;
+using VitaSharp.Core.Package;
 using VitaSharp.Core.RetroArch;
 using VitaSharp.Desktop.Launcher;
 using VitaSharp.LibretroSetup;
@@ -12,15 +13,14 @@ using VitaSharp.LibretroSetup;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// The program that installs the core and games into a libretro frontend, on made-up folders: the ones retroarch.cfg
-/// names, a frontend without settings or lists, the playlist with what the person already has in it, interrupted installations, and the window.
+/// The program that unpacks games for a libretro frontend, on made-up folders: where the games go, the licence question, which
+/// originals are deleted, and the window. That the core opens those games is in <see cref="LibretroCoreTests"/>.
 /// </summary>
 [Collection("launcher")]
 public sealed class LibretroSetupTests : IDisposable
 {
-    private const string PackageTitle = "Pkg: Test?";
-    private static readonly byte[] s_icon = [0x89, 0x50, 0x4E, 0x47, 1], s_picture = [0x89, 0x50, 0x4E, 0x47, 2];
-    private readonly string _root = Directory.CreateTempSubdirectory("vitasharp-frontend-").FullName;
+    private const string PackageTitle = "Pkg: Test?", OtherId = "EP0001-PCSE00001_00-0000000000000001";
+    private readonly string _root = Directory.CreateTempSubdirectory("vitasharp-games-").FullName;
     private readonly LanguageScope _language = new();
 
     public LibretroSetupTests()
@@ -28,9 +28,9 @@ public sealed class LibretroSetupTests : IDisposable
         Loc.SetLanguage(Loc.English);
     }
 
-    private string RetroArch => Path.Combine(_root, "RetroArch");
+    private string Games => Path.Combine(_root, "games");
 
-    private string Playlist => Path.Combine(RetroArch, "playlists", "Sony - PlayStation Vita.lpl");
+    private string Eboot => Path.Combine(Games, "ux0", "app", "PCSE00000", "eboot.bin");
 
     public void Dispose()
     {
@@ -39,410 +39,174 @@ public sealed class LibretroSetupTests : IDisposable
     }
 
     [Fact]
-    public void TheFoldersAreTheOnesRetroArchUses()
+    public void ThePersonIsToldWhichFileToOpen()
     {
-        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        string elsewhere = Path.Combine(_root, "else where");
-        Configure(
-            "# a comment = \"x\"",
-            @"libretro_directory = "":\my cores""",
-            "libretro_info_path = \":/info/\"",
-            "system_directory = \"~/vita system\"",
-            $"playlist_directory = \"{elsewhere}\"",
-            "playlist_directory = \"the first one counts\"",
-            "thumbnails_directory = \"default\"",
-            "content_database_path = \":/names\"");
-        var folders = RetroArchFolders.Read(RetroArch);
-
-        Assert.Equal(new RetroArchFolders(RetroArch, Path.Combine(RetroArch, "my cores"), Path.Combine(RetroArch, "info"),
-            Path.Combine(home, "vita system"), elsewhere, null, Path.Combine(RetroArch, "names")), folders);
-        Assert.Equal(folders, RetroArchFolders.Read(Path.Combine(RetroArch, "retroarch.cfg")));
+        var installer = new GameInstaller(Games);
+        string said = installer.Install(Package(), PkgInstallTests.Zrif);
+        Assert.True(File.Exists(Eboot));
+        Assert.Equal(Path.GetDirectoryName(Eboot), installer.GameFolder);
+        Assert.Equal(Loc.Format("LibretroGameFile", PackageTitle, installer.GameFolder!, "eboot.bin"), said);
     }
 
+    /// <summary>The package is deleted when the person asked for it, and nothing else in its folder.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void WhatIsNotConfiguredHasRetroArchsDefaults(bool opened)
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void OnlyTheOriginalIsDeletedAndOnlyWhenAsked(bool archive, bool delete)
     {
-        if (opened)
+        string package = archive ? Archive("game.vpk") : Package();
+        string license = Path.Combine(_root, "work.bin"), other = Path.Combine(_root, "game.txt");
+        File.WriteAllBytes(license, Zrif.Decode(PkgInstallTests.Zrif));
+        File.WriteAllText(other, "mine");
+        new GameInstaller(Games).Install(package, archive ? null : license, delete);
+        Assert.Equal(!delete, File.Exists(package));
+        Assert.True(File.Exists(license));
+        Assert.True(File.Exists(other));
+    }
+
+    /// <summary>The original stays when the installation fails or is cancelled, and when there is no eboot.bin to prove it.</summary>
+    [Theory]
+    [InlineData("broken")]
+    [InlineData("cancelled")]
+    [InlineData("another game's licence")]
+    [InlineData("no licence")]
+    [InlineData("add-on")]
+    public void AnIncompleteInstallationKeepsTheOriginal(string what)
+    {
+        string package = what switch
         {
-            Configure("video_driver = \"vulkan\"");
+            "broken" => Path.Combine(_root, "broken.vpk"),
+            "add-on" => AddOn(),
+            "another game's licence" => Package(OtherId),
+            _ => Package(),
+        };
+        if (what == "broken")
+        {
+            File.WriteAllText(package, "no archive");
+        }
+
+        using var stop = new CancellationTokenSource();
+        void Install()
+        {
+            new GameInstaller(Games).Install(package, what is "no licence" or "broken" or "add-on" ? null : PkgInstallTests.Zrif, true,
+                StopWhenAsked, stop.Token);
+        }
+
+        void StopWhenAsked(SetupProgress progress)
+        {
+            if (what == "cancelled")
+            {
+                stop.Cancel();
+            }
+        }
+
+        if (what == "add-on")
+        {
+            Install();
         }
         else
         {
-            // never opened: no retroarch.cfg yet
-            Directory.CreateDirectory(RetroArch);
-            File.WriteAllText(Path.Combine(RetroArch, OperatingSystem.IsWindows() ? "retroarch.exe" : "retroarch"), "");
+            Assert.ThrowsAny<Exception>(Install);
+            Assert.False(File.Exists(Eboot));
         }
 
-        string cores = Path.Combine(RetroArch, "cores");
-        Assert.Equal(new RetroArchFolders(RetroArch, cores, OperatingSystem.IsLinux() ? cores : Path.Combine(RetroArch, "info"),
-            Path.Combine(RetroArch, "system"), Path.Combine(RetroArch, "playlists"), Path.Combine(RetroArch, "thumbnails"),
-            Path.Combine(RetroArch, "database", "rdb")), RetroArchFolders.Read(RetroArch));
+        Assert.True(File.Exists(package));
     }
 
-    [Theory]
-    [InlineData("system_directory = \"default\"", "LibretroNoSystemFolder")]
-    [InlineData("system_directory = \"\"", "LibretroNoSystemFolder")]
-    [InlineData("systemfiles_in_content_dir = \"true\"", "LibretroSystemFilesInContent")]
-    public void AFolderRetroArchDoesNotHaveIsSaid(string setting, string message)
+    /// <summary>Every form the person may have it in; one of another game is said.</summary>
+    [Fact]
+    public void ALicenceIsReadFromAFileOrText()
     {
-        Configure(setting);
-        Assert.Equal(Loc.Get(message), Assert.Throws<SetupException>(() => RetroArchFolders.Read(RetroArch)).Message);
+        PkgInfo package = GameInstaller.Inspect(Package())!;
+        byte[] license = Zrif.Decode(PkgInstallTests.Zrif);
+        string binary = Path.Combine(_root, "work.bin"), text = Path.Combine(_root, "zrif.txt"), wrong = Path.Combine(_root, "wrong.rif");
+        File.WriteAllBytes(binary, license);
+        File.WriteAllText(text, PkgInstallTests.Zrif + "\r\n");
+        File.WriteAllText(wrong, "not a licence");
+        foreach (string given in new[] { binary, text, PkgInstallTests.Zrif, " " + PkgInstallTests.Zrif + "\n" })
+        {
+            Assert.Equal(license, GameInstaller.ReadLicense(given, package));
+        }
+
+        Assert.Equal(Loc.Get("LibretroNoLicense"), Assert.Throws<SetupException>(() => GameInstaller.ReadLicense(wrong, package)).Message);
+        Assert.Equal(Loc.Format("LibretroOtherLicense", PkgInstallTests.ContentId, PackageTitle),
+            Assert.Throws<SetupException>(() => GameInstaller.ReadLicense(binary, GameInstaller.Inspect(Package(OtherId))!)).Message);
     }
 
     [Fact]
-    public void AnotherFolderIsNotTakenForRetroArch()
+    public void TheLogHasTheErrorAndNoLicence()
     {
-        Assert.Contains(_root, Assert.Throws<SetupException>(() => RetroArchFolders.Read(_root)).Message);
-    }
-
-    [Fact]
-    public void TheCoreGoesWhereRetroArchReadsIt()
-    {
-        FrontendSetup setup = Setup();
-        string from = CoreFolder();
-        Assert.False(setup.HasCore);
-        setup.InstallCore(from);
-        setup.InstallCore(from); // an update
-
-        Assert.True(setup.HasCore);
-        Assert.Equal(new[] { RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite }.Order(),
-            Names(setup.Folders.Cores).Where(name => !name.EndsWith(".info", StringComparison.Ordinal)).Order());
-        Assert.Contains("vitasharp_libretro.info", Names(setup.Folders.Info!));
-        Assert.Equal(["avcodec"], Names(Path.Combine(setup.Folders.Cores, "ffmpeg")));
-
-        File.Delete(Path.Combine(from, RetroArchGames.Libraries.Core));
-        Assert.Throws<SetupException>(() => setup.InstallCore(from));
-    }
-
-    /// <summary>shaderc and SQLite are inside the core: the folder comes without their files. Over an older core, the files it
-    /// had in the frontend stay as they are.</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ACoreWithItsLibrariesInsideIsInstalledAlone(bool overAnOlderCore)
-    {
-        FrontendSetup setup = Setup();
-        string from = CoreFolder();
-        string[] libraries = [RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite];
-        if (overAnOlderCore)
-        {
-            foreach (string library in libraries)
-            {
-                File.WriteAllText(Path.Combine(from, library), "old");
-            }
-
-            setup.InstallCore(from);
-        }
-
-        foreach (string library in libraries)
-        {
-            File.Delete(Path.Combine(from, library));
-        }
-
-        File.WriteAllText(Path.Combine(from, RetroArchGames.Libraries.Core), "new");
-        Assert.True(FrontendSetup.IsCoreFolder(from));
-        setup.InstallCore(from);
-
-        Assert.Equal("new", File.ReadAllText(Path.Combine(setup.Folders.Cores, RetroArchGames.Libraries.Core)));
-        Assert.Contains("vitasharp_libretro.info", Names(setup.Folders.Info!));
-        Assert.Equal(["avcodec"], Names(Path.Combine(setup.Folders.Cores, "ffmpeg")));
-        foreach (string library in libraries)
-        {
-            string installed = Path.Combine(setup.Folders.Cores, library);
-            Assert.Equal(overAnOlderCore ? "old" : null, File.Exists(installed) ? File.ReadAllText(installed) : null);
-        }
-    }
-
-    [Fact]
-    public void AGameIsInTheListWithItsNameCoreAndThumbnail()
-    {
-        FrontendSetup setup = Setup();
-        setup.InstallCore(CoreFolder());
-        setup.InstallGame(Package(), PkgInstallTests.Zrif);
-
-        JsonObject game = Assert.Single(Games());
-        Assert.Equal(Path.Combine(RetroArch, "system", "VitaSharp", "fs", "ux0", "app", "PCSE00000", "eboot.bin"), (string?)game["path"]);
-        Assert.Equal(PackageTitle, (string?)game["label"]);
-        Assert.Equal(Path.Combine(RetroArch, "cores", RetroArchGames.Libraries.Core), (string?)game["core_path"]);
-        Assert.Equal("Sony - PlayStation Vita (VitaSharp)", (string?)game["core_name"]);
-        Assert.Equal("Sony - PlayStation Vita.lpl", (string?)game["db_name"]);
-        Assert.Equal(s_icon, File.ReadAllBytes(Thumbnail("Named_Boxarts", "Pkg_ Test_.png")));
-        Assert.Equal(s_picture, File.ReadAllBytes(Thumbnail("Named_Snaps", "Pkg_ Test_.png")));
-
-        // a picture the person chose stays
-        File.WriteAllText(Thumbnail("Named_Boxarts", "Pkg_ Test_.png"), "mine");
-        setup.InstallGame(Package(), PkgInstallTests.Zrif);
-        Assert.Equal("mine", File.ReadAllText(Thumbnail("Named_Boxarts", "Pkg_ Test_.png")));
-    }
-
-    /// <summary>The games of an installed VitaSharp, named by data-root.txt, are listed with the core; the console's own
-    /// applications are not, and two versions of one game have different names.</summary>
-    [Fact]
-    public void TheGamesOfAnInstalledVitaSharpAreListed()
-    {
-        string installed = Path.Combine(_root, "VitaSharp"), own = Path.Combine(RetroArch, "system", "VitaSharp");
-        foreach ((string id, string title, string category) in new[]
-                 {
-                     ("PCSE00001", "Some Game\u2122 : The\u00AE  End", "gd"), ("PCSB00001", "Some Game: The End", "gd"), ("NPXS10000", "Settings", "gda"),
-                 })
-        {
-            string folder = Path.Combine(installed, "fs", "ux0", "app", id);
-            Directory.CreateDirectory(Path.Combine(folder, "sce_sys"));
-            File.WriteAllBytes(Path.Combine(folder, "eboot.bin"), new byte[64]);
-            File.WriteAllBytes(Path.Combine(folder, "sce_sys", "icon0.png"), s_icon);
-            DesktopLogicTests.WriteSfo(Path.Combine(folder, "sce_sys", "param.sfo"), ("CATEGORY", category), ("TITLE", title), ("TITLE_ID", id));
-        }
-
-        Directory.CreateDirectory(own);
-        File.WriteAllText(Path.Combine(own, "data-root.txt"), installed);
-        FrontendSetup setup = Setup();
-        setup.InstallCore(CoreFolder());
-        setup.InstallCore(CoreFolder());
-
-        Assert.Equal(2, Games().Count);
-        Assert.Contains(Games(), game => (string?)game["label"] == "Some Game: The End");
-        Assert.Contains(Games(), game => ((string?)game["label"])!.StartsWith("Some Game: The End (PCS", StringComparison.Ordinal));
-        Assert.All(Games(), game => Assert.StartsWith(installed, (string?)game["path"], StringComparison.Ordinal));
-        Assert.Equal(2, Directory.GetFiles(Path.GetDirectoryName(Thumbnail("Named_Boxarts", "x"))!).Length);
-        Assert.False(Directory.Exists(Path.Combine(own, "fs")));
-    }
-
-    /// <summary>A game has the name of RetroArch's own database, by its title ID: the package of the same content or a card's
-    /// dump, never the theme that has the game's ID. A database that cannot be read changes nothing.</summary>
-    [Theory]
-    [InlineData(PkgInstallTests.ContentId + "_bg_1_ab.pkg", "Pkg Test (Europe)")]
-    [InlineData("Pkg Test (Europe).psv", "Pkg Test (Europe)")]
-    [InlineData("EP0001-PCSE00000_00-ATHEME0000000000_bg_1_ab.pkg", PackageTitle)]
-    [InlineData(null, PackageTitle)]
-    public void AGameHasTheNameOfRetroArchsDatabase(string? file, string name)
-    {
-        FrontendSetup setup = Setup();
-        Directory.CreateDirectory(setup.Folders.Database!);
-        byte[] items =
-        [
-            .. Map(("name", Text("Other (USA)")), ("size", [0xCE, 1, 2, 3, 4]), ("crc", [0xC4, 4, 1, 2, 3, 4]), ("serial", Binary("PCSE-00001"))),
-            .. Map(("name", Text("Pkg Test (Europe)")), ("rom_name", Text(file ?? "")), ("serial", Binary("PCSE-00000")), ("serial", Binary("PCSE-00000"))),
-        ];
-        if (file == null)
-        {
-            items[0] = 0xC1; // no such type
-        }
-
-        File.WriteAllBytes(Path.Combine(setup.Folders.Database!, "Sony - PlayStation Vita.rdb"),
-            [.. "RARCHDB\0"u8, 0, 0, 0, 0, 0, 0, (byte)((16 + items.Length) >> 8), (byte)(16 + items.Length), .. items, 0xC0, .. Map(("count", [2]))]);
-        setup.InstallGame(Package(), PkgInstallTests.Zrif);
-
-        Assert.Equal(name, (string?)Assert.Single(Games())["label"]);
-        Assert.True(File.Exists(Thumbnail("Named_Boxarts", RetroArchPictures.ThumbnailName(name))));
-
-        static byte[] Text(string text)
-        {
-            return [0xD9, (byte)text.Length, .. System.Text.Encoding.UTF8.GetBytes(text)];
-        }
-
-        static byte[] Binary(string text)
-        {
-            return [0xC4, (byte)text.Length, .. System.Text.Encoding.UTF8.GetBytes(text)];
-        }
-
-        static byte[] Map(params (string Key, byte[] Value)[] fields)
-        {
-            return [(byte)(0x80 + fields.Length), .. fields.SelectMany(field => (byte[])[.. Text(field.Key), .. field.Value])];
-        }
-    }
-
-    [Fact]
-    public void WhatThePersonHasInTheListStays()
-    {
-        FrontendSetup setup = Setup();
-        Directory.CreateDirectory(Path.GetDirectoryName(Playlist)!);
-        File.WriteAllText(Playlist, """
-            {
-              "version": "1.5",
-              "default_core_path": "/another/core",
-              "sort_mode": 2,
-              "items": [
-                { "path": "/games/other.vpk", "label": "Outro \"jogo\"", "core_path": "DETECT", "runtime_hours": 3 },
-                { "path": ":/system/VitaSharp/fs/ux0/app/PCSE00000/eboot.bin", "label": "My name", "core_path": "DETECT", "core_name": "DETECT", "entry_slot": 4 }
-              ]
-            }
-            """);
-        JsonNode before = JsonNode.Parse(File.ReadAllText(Playlist))!;
-        setup.InstallGame(Package(), PkgInstallTests.Zrif);
-        setup.InstallGame(Package(), PkgInstallTests.Zrif);
-
-        JsonNode after = JsonNode.Parse(File.ReadAllText(Playlist))!;
-        Assert.Equal("My name", (string?)after["items"]![1]!["label"]);
-        Assert.EndsWith(RetroArchGames.Libraries.Core, (string?)after["items"]![1]!["core_path"], StringComparison.Ordinal);
-        Assert.True(File.Exists(Thumbnail("Named_Boxarts", "My name.png")));
-        // nothing else changed
-        after["items"]![1]!["core_path"] = "DETECT";
-        after["items"]![1]!["core_name"] = "DETECT";
-        Assert.True(JsonNode.DeepEquals(before, after), after.ToJsonString());
-    }
-
-    [Fact]
-    public void AListInAnotherFormatIsLeftAlone()
-    {
-        FrontendSetup setup = Setup();
-        Directory.CreateDirectory(Path.GetDirectoryName(Playlist)!);
-        File.WriteAllText(Playlist, "/games/a.bin\nA\nDETECT\nDETECT\nDETECT\nx.lpl\n");
-        Assert.Throws<SetupException>(() => setup.InstallGame(Package(), PkgInstallTests.Zrif));
-        Assert.StartsWith("/games/a.bin", File.ReadAllText(Playlist), StringComparison.Ordinal);
-    }
-
-    /// <summary>An interrupted installation never leaves half a game in the list: not a new one, and not one that was
-    /// there (a .pkg replaces its files, so it leaves the list; a .vpk is only moved in when complete, so it stays).</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AnInterruptedGameIsNotInTheList(bool archive)
-    {
-        FrontendSetup setup = Setup();
-        string package = archive ? Path.Combine(_root, "game.vpk") : Package();
-        if (archive)
-        {
-            SyntheticTitle.WriteVpk(package);
-        }
-
-        Interrupt();
-        Assert.False(File.Exists(Playlist));
-
-        setup.InstallGame(package, archive ? null : PkgInstallTests.Zrif);
-        Assert.Single(Games());
-        Interrupt();
-        Assert.Equal(archive ? 1 : 0, Games().Count);
-        Assert.All(Games(), game => Assert.True(File.Exists((string?)game["path"])));
-
-        void Interrupt()
-        {
-            using var stop = new CancellationTokenSource();
-            Assert.ThrowsAny<OperationCanceledException>(() =>
-                setup.InstallGame(package, archive ? null : PkgInstallTests.Zrif, _ => stop.Cancel(), stop.Token));
-        }
-    }
-
-    [Fact]
-    public void APackageWithoutItsLicenseIsAskedForIt()
-    {
-        FrontendSetup setup = Setup();
-        Assert.True(FrontendSetup.NeedsLicense(Package(), out _));
-        Assert.Contains(PackageTitle, Assert.Throws<SetupException>(() => setup.InstallGame(Package())).Message, StringComparison.Ordinal);
-        Assert.False(File.Exists(Playlist));
-    }
-
-    [Fact]
-    public void TheFirmwareGoesToTheFolderTheCoreReads()
-    {
-        FrontendSetup setup = Setup();
-        Assert.Null(setup.Firmware);
-        string pup = Path.Combine(_root, "PSVUPDAT.PUP");
-        File.WriteAllBytes(pup, FirmwareFontsBootTests.SystemUpdatePup());
-        setup.InstallFirmware(pup);
-        Assert.NotNull(setup.Firmware);
-        Assert.True(Directory.Exists(Path.Combine(RetroArch, "system", "VitaSharp", "fs", "vs0")));
-    }
-
-    [Fact]
-    public void TheLogHasTheErrorAndNothingPersonal()
-    {
-        FrontendSetup setup = Setup();
-        string license = Path.Combine(_root, Environment.UserName, "not there");
-        Assert.ThrowsAny<IOException>(() => setup.InstallGame(Package(), license));
-        string log = File.ReadAllText(setup.LogFile);
-        Assert.Contains(nameof(FileNotFoundException), log, StringComparison.Ordinal);
-        Assert.DoesNotContain("not there", log, StringComparison.Ordinal);
-
-        var other = new SetupLog(Path.Combine(_root, "other.log"));
-        other.Write(Path.Combine(_root, Environment.UserName, "file"));
-        Assert.Contains("<user>", File.ReadAllText(other.File), StringComparison.Ordinal);
-        Assert.DoesNotContain(Path.DirectorySeparatorChar + Environment.UserName + Path.DirectorySeparatorChar, File.ReadAllText(other.File), StringComparison.Ordinal);
+        var installer = new GameInstaller(Games);
+        Assert.ThrowsAny<Exception>(() => installer.Install(Package(OtherId), PkgInstallTests.Zrif));
+        string log = File.ReadAllText(installer.LogFile);
+        Assert.Contains("another game", log, StringComparison.Ordinal);
+        Assert.DoesNotContain(PkgInstallTests.Zrif, log, StringComparison.Ordinal);
     }
 
     [Fact]
     public void TheCommandLineInstallsToo()
     {
-        Configure();
-        Assert.Equal(0, Program.Command(["core"], RetroArchFolders.Read(RetroArch), CoreFolder(), null));
-        Assert.Equal(0, Program.Command(["game", Package()], RetroArchFolders.Read(RetroArch), null, PkgInstallTests.Zrif));
-        Assert.Single(Games());
-        Assert.Equal(2, Program.Command(["games"], null, null, null));
+        string package = Package();
+        Assert.Equal(1, Program.Command(["game", package], null, PkgInstallTests.Zrif, true));
+        Assert.Equal(0, Program.Command(["game", package], Games, PkgInstallTests.Zrif, true));
+        Assert.True(File.Exists(Eboot));
+        Assert.False(File.Exists(package));
+        Assert.Equal(2, Program.Command(["core"], Games, null, false));
     }
 
-    /// <summary>The window, drawn without a screen: the core and a game installed from it, and nothing cut off at its
-    /// smallest size, in both languages.</summary>
+    /// <summary>The window, drawn without a screen: every .pkg is asked for its licence before anything is installed, also with one
+    /// next to it; another game's is asked for again, and a cancelled question leaves that package out.</summary>
     [Theory]
     [InlineData("en")]
     [InlineData("pt-BR")]
-    public void TheWindowInstallsTheCoreAndAGame(string language)
+    public void TheWindowAsksForEachLicenceFirst(string language)
     {
-        Configure();
+        var memory = new GamesFolder(Path.Combine(_root, "settings", "folder.txt"));
+        Directory.CreateDirectory(Games);
+        File.WriteAllBytes(Path.Combine(_root, "work.bin"), Zrif.Decode(PkgInstallTests.Zrif));
+        string mine = Package(), other = Package(OtherId), archive = Archive("second.vpk"), broken = Path.Combine(_root, "broken.zip");
+        File.WriteAllText(broken, "no archive");
         LauncherApp.SetupHeadless();
         Loc.SetLanguage(language);
         // what the app's own thread has: an installation comes back to the window's thread
         SynchronizationContext? before = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new AvaloniaSynchronizationContext());
-        var window = new SetupWindow(RetroArch, CoreFolder(), new RetroArchSearch(), new FrontendMemory(null));
+        var window = new SetupWindow(memory);
+        var questions = new List<string>();
+        window.LicenseQuestion = (question, text, submit) =>
+        {
+            Assert.False(Directory.Exists(Path.Combine(Games, "ux0"))); // nothing is installed yet
+            text.Text = PkgInstallTests.Zrif;
+            submit();
+            string[] said = Texts(question);
+            questions.Add(string.Join(' ', said));
+            if (question.IsVisible)
+            {
+                question.Close(); // another game's: it is still asked for
+            }
+        };
         try
         {
             window.Show();
-            Wait(window);
-            window.InstallCore();
-            Wait(window);
-            window.InstallGame(Package(), PkgInstallTests.Zrif);
-            Wait(window);
-            Assert.Equal(Loc.Format("LibretroGameInstalled", PackageTitle, "Sony - PlayStation Vita"), window.Message.Split("  ")[0]);
-            Assert.Single(Games());
+            Draw();
+            Assert.Contains(Loc.Get("LibretroGamesFolderNone"), Texts(window));
+            window.UseFolder(Games);
+            Run(window.AskAndInstall([other, archive, mine, broken]));
+            Assert.Equal(2, questions.Count);
+            Assert.Contains(Loc.Format("LibretroOtherLicense", PkgInstallTests.ContentId, PackageTitle), questions[0], StringComparison.Ordinal);
+            Assert.Contains(PackageTitle, questions[1], StringComparison.Ordinal);
+            Assert.True(File.Exists(Eboot));
+            Assert.Equal(["PCSE00000", "VSTS00001"], Directory.GetDirectories(Path.Combine(Games, "ux0", "app")).Select(Path.GetFileName).Order());
+            Assert.Contains("broken.zip: ", window.Message, StringComparison.Ordinal);
+            Assert.Contains(Loc.Get("LibretroOpenFolder"), Texts(window));
+            Assert.True(File.Exists(mine) && File.Exists(archive)); // deleting them is off
             Assert.Empty(LayoutAudit.Check(window));
             window.Width = window.MinWidth;
-            Wait(window);
+            Draw();
             Assert.Empty(LayoutAudit.Check(window));
-        }
-        finally
-        {
-            window.Close();
-            SynchronizationContext.SetSynchronizationContext(before);
-        }
-    }
-
-    /// <summary>A frontend of which nothing is known, from its folder to the game: the person gives two folders, and the
-    /// program says which file to open. Nothing on the window, in the help or in the log names one frontend.</summary>
-    [Theory]
-    [InlineData("en")]
-    [InlineData("pt-BR")]
-    public void AFrontendWithoutSettingsOrLists(string language)
-    {
-        string frontend = Folder("frontend"), cores = Folder("my cores"), system = Folder("my system");
-        var memory = new FrontendMemory(Path.Combine(_root, "settings", FrontendMemory.FileName));
-        LauncherApp.SetupHeadless();
-        Loc.SetLanguage(language);
-        SynchronizationContext? before = SynchronizationContext.Current;
-        SynchronizationContext.SetSynchronizationContext(new AvaloniaSynchronizationContext());
-        var window = new SetupWindow(null, CoreFolder(), new RetroArchSearch(), memory);
-        try
-        {
-            window.Show();
-            Audit(window);
-            window.UseFrontend(frontend);
-            Audit(window);
-            Assert.Equal(Loc.Format("LibretroNotKnown", frontend), window.Message);
-            window.UseFolders(cores, null);
-            window.UseFolders(null, system);
-            window.InstallCore();
-            Audit(window);
-            Assert.Contains(RetroArchGames.Libraries.Core, Names(cores));
-            window.InstallGame(Package(), PkgInstallTests.Zrif);
-            Audit(window);
-            string game = Path.Combine(system, "VitaSharp", "fs", "ux0", "app", "PCSE00000");
-            Assert.True(File.Exists(Path.Combine(game, "eboot.bin")));
-            Assert.Contains("eboot.bin", window.Message, StringComparison.Ordinal);
-            Assert.Contains(game, window.Message, StringComparison.Ordinal);
-            Assert.Empty(Names(frontend)); // no list, pictures or .info file
-            Assert.Equal((frontend, cores, system), memory.Load());
-            string log = File.ReadAllText(Path.Combine(system, "VitaSharp", FrontendSetup.LogFileName));
-            Assert.DoesNotContain("retroarch", log, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(Texts(window), text => text.Contains("retroarch", StringComparison.OrdinalIgnoreCase));
         }
         finally
         {
@@ -450,39 +214,43 @@ public sealed class LibretroSetupTests : IDisposable
             SynchronizationContext.SetSynchronizationContext(before);
         }
 
-        string Folder(string name) => Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
-
-        static void Audit(SetupWindow window)
-        {
-            Wait(window);
-            Assert.Empty(LayoutAudit.Check(window));
-            string[] texts = [window.Title!, .. window.GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text ?? "")];
-            Assert.True(texts.Length > 10);
-            Assert.DoesNotContain(texts, text => text.Contains("retroarch", StringComparison.OrdinalIgnoreCase));
-        }
+        Assert.Equal(Games, memory.Load());
+        Directory.Move(Games, Games + " moved");
+        Assert.Null(memory.Load());
     }
 
-    /// <summary>The program is for every libretro frontend: none of its texts names one, shown above or not.</summary>
+    /// <summary>The program is for every libretro frontend: none of its texts, or of the launcher's about its list, names one.</summary>
     [Theory]
     [InlineData("Texts.resx")]
     [InlineData("Texts.pt-BR.resx")]
     public void NoTextNamesOneFrontend(string file)
     {
         var texts = XDocument.Load(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Core", "Localization", file)).Root!.Elements("data")
-            .Where(text => ((string)text.Attribute("name")!).StartsWith("Libretro", StringComparison.Ordinal)).Select(text => text.Value).ToList();
-        Assert.True(texts.Count > 30);
+            .Where(text => ((string)text.Attribute("name")!).StartsWith("Libretro", StringComparison.Ordinal)
+                || ((string)text.Attribute("name")!).StartsWith("RetroArch", StringComparison.Ordinal)).Select(text => text.Value).ToList();
+        Assert.True(texts.Count > 20);
         Assert.DoesNotContain([.. texts, Program.Usage], text => text.Contains("retroarch", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static void Wait(SetupWindow window)
+    private static string[] Texts(Window window)
     {
-        while (!window.Work.IsCompleted)
+        return window.GetVisualDescendants().OfType<TextBlock>().Where(text => text.IsEffectivelyVisible).Select(text => text.Text ?? "").ToArray();
+    }
+
+    private static void Run(Task work)
+    {
+        while (!work.IsCompleted)
         {
             Dispatcher.UIThread.RunJobs();
             Thread.Yield();
         }
 
-        window.Work.GetAwaiter().GetResult();
+        work.GetAwaiter().GetResult();
+        Draw();
+    }
+
+    private static void Draw()
+    {
         for (int i = 0; i < 4; i++)
         {
             Dispatcher.UIThread.RunJobs();
@@ -490,52 +258,27 @@ public sealed class LibretroSetupTests : IDisposable
         }
     }
 
-    private void Configure(params string[] lines)
+    private string Package(string contentId = PkgInstallTests.ContentId)
     {
-        Directory.CreateDirectory(RetroArch);
-        File.WriteAllLines(Path.Combine(RetroArch, "retroarch.cfg"), lines);
-    }
-
-    private FrontendSetup Setup()
-    {
-        Configure();
-        return new FrontendSetup(RetroArchFolders.Read(RetroArch));
-    }
-
-    /// <summary>What a publish of the core leaves in its folder, with empty libraries.</summary>
-    private string CoreFolder()
-    {
-        string folder = Path.Combine(_root, "core");
-        Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, RetroArchGames.Libraries.Core), "");
-        File.WriteAllText(Path.Combine(folder, RetroArchGames.Libraries.Shaderc), "");
-        File.WriteAllText(Path.Combine(folder, RetroArchGames.Libraries.Sqlite), "");
-        Directory.CreateDirectory(Path.Combine(folder, "ffmpeg"));
-        File.WriteAllText(Path.Combine(folder, "ffmpeg", "avcodec"), "");
-        File.Copy(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Libretro", "vitasharp_libretro.info"),
-            Path.Combine(folder, "vitasharp_libretro.info"), overwrite: true);
-        return folder;
-    }
-
-    private string Package()
-    {
-        string package = Path.Combine(_root, "game.pkg");
-        File.WriteAllBytes(package, PkgFixture.Build(PkgInstallTests.ContentId, PackageTitle, ("eboot.bin", new byte[1000]), ("sce_sys/icon0.png", s_icon), ("sce_sys/pic0.png", s_picture)));
+        string package = Path.Combine(_root, contentId + ".pkg");
+        File.WriteAllBytes(package, PkgFixture.Build(contentId, PackageTitle, ("eboot.bin", new byte[1000])));
         return package;
     }
 
-    private string Thumbnail(string kind, string name)
+    private string Archive(string name)
     {
-        return Path.Combine(RetroArch, "thumbnails", "Sony - PlayStation Vita", kind, name);
+        string archive = Path.Combine(_root, name);
+        SyntheticTitle.WriteVpk(archive);
+        return archive;
     }
 
-    private List<JsonObject> Games()
+    /// <summary>An add-on in an archive: it has no program.</summary>
+    private string AddOn()
     {
-        return JsonNode.Parse(File.ReadAllText(Playlist))!["items"]!.AsArray().OfType<JsonObject>().ToList();
-    }
-
-    private static IEnumerable<string> Names(string folder)
-    {
-        return Directory.GetFiles(folder).Select(file => Path.GetFileName(file));
+        string archive = Path.Combine(_root, "add-on.vpk"), sfo = Path.Combine(_root, "param.sfo");
+        DesktopLogicTests.WriteSfo(sfo, ("CATEGORY", "ac"), ("CONTENT_ID", "EP0001-PCSE00000_00-ADDON00000000001"), ("TITLE", "Add-on"), ("TITLE_ID", "PCSE00000"));
+        using System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.Open(archive, System.IO.Compression.ZipArchiveMode.Create, Encoding.UTF8);
+        System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(zip, sfo, "sce_sys/param.sfo");
+        return archive;
     }
 }

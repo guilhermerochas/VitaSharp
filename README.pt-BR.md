@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=8ed9c4e72c9c24bc8bd86ab6da71876369464cd4abf64ba888c512925ae394bc -->
+<!-- pair: README.md sha256=01f6943a2347b59b659e6c5a7c6676ac3bab1b73290a8b4ec0d6072f58133651 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -214,10 +214,15 @@ mantém os seus dados. Um APK que você mesmo compila, ou de um fork, é assinad
 desinstalar o app antigo antes. Detalhes do app, das telas e de como compilá-lo: [guia do Android](docs/user-guide.pt-BR.md#android)
 e [`docs/android/README.md`](docs/android/README.md).
 
-### RetroArch
+### Frontends de libretro
 
-Joga só no RetroArch? O [guia do RetroArch](docs/libretro-install.pt-BR.md) instala o core e os seus jogos nele, sem mais nada do
-VitaSharp. Joga nos dois? A lista do RetroArch acompanha os jogos que você instala no VitaSharp.
+O VitaSharp também é um core para frontends de libretro. No RetroArch, por exemplo:
+
+1. Copie o `vitasharp_libretro` e os arquivos ao lado dele para a pasta `cores`, o arquivo `.info` para `info` e o `PSVUPDAT.PUP` (opcional) para `system`.
+2. Descompacte os seus jogos com o **VitaSharp para libretro**: escolha uma pasta e depois os arquivos `.pkg` (com a licença), `.vpk` ou `.zip`.
+3. Carregue o core VitaSharp e abra o `eboot.bin` do jogo.
+
+Detalhes: [guia do libretro](docs/libretro-install.pt-BR.md).
 
 ### Atualizações
 

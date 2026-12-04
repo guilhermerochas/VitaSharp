@@ -3896,7 +3896,7 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
     <value>O sistema do Vita vai recriar a lista do app Música a partir dos arquivos. Favoritas, contagens de reprodução e listas do app Música serão perdidas. A tela inicial e os arquivos de música não mudam. O Vita vai avisar que o banco de dados está corrompido: é o aviso normal dele para isso.</value>
   </data>
   <data name="LibretroNotKnown" xml:space="preserve">
-    <value>Não dá para ler a configuração do frontend em {0}. Indique também a pasta dos cores e a pasta do sistema dele.</value>
+    <value>Não dá para ler a configuração do frontend em {0}.</value>
   </data>
   <data name="LibretroNoSystemFolder" xml:space="preserve">
     <value>O seu frontend está sem a pasta de sistema. Escolha uma nas configurações dele (Sistema/BIOS), feche-o e tente de novo.</value>
@@ -3907,26 +3907,11 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="LibretroPlaylistFormat" xml:space="preserve">
     <value>A lista "{0}" está num formato que este programa não altera, e ficou como estava. Nas configurações de listas do seu frontend, desligue o formato antigo e a compactação, abra essa lista uma vez e tente de novo.</value>
   </data>
-  <data name="LibretroCoreMissing" xml:space="preserve">
-    <value>O core do VitaSharp não está nessa pasta. São estes arquivos juntos: {0} e {1}.</value>
-  </data>
-  <data name="LibretroCoreInUse" xml:space="preserve">
-    <value>O seu frontend está usando o core. Feche-o e tente de novo. ({0})</value>
-  </data>
-  <data name="LibretroFirmwareInstalled" xml:space="preserve">
-    <value>Firmware {0} instalado.</value>
-  </data>
   <data name="LibretroInstalled" xml:space="preserve">
     <value>{0} instalado.</value>
   </data>
-  <data name="LibretroInstalledNotListed" xml:space="preserve">
-    <value>{0} instalado. O core do VitaSharp não abre este tipo de título, por isso ele não está na lista.</value>
-  </data>
   <data name="LibretroLicenseNeeded" xml:space="preserve">
     <value>{0} precisa da licença: o seu arquivo work.bin ou .rif, ou o zRIF.</value>
-  </data>
-  <data name="LibretroGameInstalled" xml:space="preserve">
-    <value>{0} está na lista "{1}" do seu frontend.</value>
   </data>
   <data name="CoreInstalling" xml:space="preserve">
     <value>Instalando {0}: {1}%</value>
@@ -3959,43 +3944,40 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
     <value>VitaSharp para libretro</value>
   </data>
   <data name="LibretroSubtitle" xml:space="preserve">
-    <value>Instale o core e os seus jogos, depois abra o seu frontend.</value>
+    <value>Descompacta os seus jogos, prontos para abrir no seu frontend de libretro.</value>
   </data>
-  <data name="LibretroNotFound" xml:space="preserve">
-    <value>Não encontrado. Escolha a pasta dele.</value>
+  <data name="LibretroGamesFolderNone" xml:space="preserve">
+    <value>Escolha onde instalar os jogos</value>
+  </data>
+  <data name="LibretroDeleteOriginal" xml:space="preserve">
+    <value>Excluir o arquivo original depois de instalar</value>
+  </data>
+  <data name="LibretroDeleteOriginalDetail" xml:space="preserve">
+    <value>Só o .pkg, .vpk ou .zip, e só com o jogo completo</value>
+  </data>
+  <data name="LibretroNotDeleted" xml:space="preserve">
+    <value>O arquivo original não foi excluído: {0}</value>
+  </data>
+  <data name="LibretroNoLicense" xml:space="preserve">
+    <value>Isto não é uma licença. Escolha um work.bin, .rif ou zRIF.</value>
+  </data>
+  <data name="LibretroOtherLicense" xml:space="preserve">
+    <value>Esta licença é de outro jogo ({0}). Escolha a de {1}.</value>
+  </data>
+  <data name="LibretroOpenFolder" xml:space="preserve">
+    <value>Abrir a pasta do jogo</value>
   </data>
   <data name="LibretroChoose" xml:space="preserve">
     <value>Escolher pasta</value>
-  </data>
-  <data name="LibretroCoreTitle" xml:space="preserve">
-    <value>Core do VitaSharp</value>
-  </data>
-  <data name="LibretroCoreInstalled" xml:space="preserve">
-    <value>Instalado</value>
-  </data>
-  <data name="LibretroCoreNot" xml:space="preserve">
-    <value>Ainda não instalado</value>
-  </data>
-  <data name="LibretroInstall" xml:space="preserve">
-    <value>Instalar</value>
-  </data>
-  <data name="LibretroInstallAgain" xml:space="preserve">
-    <value>Instalar de novo</value>
-  </data>
-  <data name="LibretroFirmwareNone" xml:space="preserve">
-    <value>Opcional: o PSVUPDAT.PUP oficial</value>
   </data>
   <data name="LibretroGames" xml:space="preserve">
     <value>Jogos</value>
   </data>
   <data name="LibretroGamesDetail" xml:space="preserve">
-    <value>O seu .pkg com a licença, ou um .vpk ou .zip</value>
+    <value>Um ou mais arquivos .pkg, .vpk ou .zip</value>
   </data>
   <data name="LibretroInstallGame" xml:space="preserve">
-    <value>Instalar jogo</value>
-  </data>
-  <data name="LibretroCoreFirst" xml:space="preserve">
-    <value>Instale o core primeiro.</value>
+    <value>Instalar jogos</value>
   </data>
   <data name="LibretroWorking" xml:space="preserve">
     <value>Instalando {0}</value>
@@ -4007,36 +3989,15 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
     <value>Detalhes para relatar o erro: {0}</value>
   </data>
   <data name="RetroArchList" xml:space="preserve">
-    <value>Lista de jogos do RetroArch</value>
+    <value>Lista de jogos do frontend de libretro</value>
   </data>
   <data name="RetroArchListDetail" xml:space="preserve">
-    <value>Ao instalar ou remover um jogo aqui, a lista de PS Vita do RetroArch se atualiza sozinha</value>
-  </data>
-  <data name="LibretroInstalledVitaSharp" xml:space="preserve">
-    <value>VitaSharp instalado</value>
-  </data>
-  <data name="LibretroInstalledVitaSharpNone" xml:space="preserve">
-    <value>Opcional: jogue os jogos que você tem no aplicativo VitaSharp</value>
-  </data>
-  <data name="LibretroNotVitaSharp" xml:space="preserve">
-    <value>Não há jogos do VitaSharp em {0}. Escolha a pasta de dados dele (no aplicativo: Configurações &gt; Avançado &gt; Pasta de dados).</value>
+    <value>Ao instalar ou remover um jogo aqui, a lista de PS Vita do frontend se atualiza sozinha</value>
   </data>
   <data name="LibretroGameFile" xml:space="preserve">
     <value>{0} está instalado. No seu frontend, escolha o core VitaSharp e abra este arquivo: {2}, na pasta {1}</value>
   </data>
   <data name="LibretroGamesFolder" xml:space="preserve">
-    <value>Os seus jogos estão em {0}. No seu frontend, escolha o core VitaSharp e abra o arquivo eboot.bin da pasta do jogo.</value>
-  </data>
-  <data name="LibretroCores" xml:space="preserve">
-    <value>Pasta dos cores</value>
-  </data>
-  <data name="LibretroCoresDetail" xml:space="preserve">
-    <value>Onde o seu frontend guarda os cores</value>
-  </data>
-  <data name="LibretroSystem" xml:space="preserve">
-    <value>Pasta do sistema</value>
-  </data>
-  <data name="LibretroSystemDetail" xml:space="preserve">
-    <value>Onde o seu frontend guarda os arquivos de sistema (BIOS)</value>
+    <value>Pasta dos jogos</value>
   </data>
 </root>

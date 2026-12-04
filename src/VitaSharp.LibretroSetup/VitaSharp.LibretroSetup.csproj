@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Installs the libretro core, the firmware and games into a libretro frontend, for people who use only that
+    Unpacks games for a libretro frontend, which cannot do that, for people who use only that
     (docs/notes/libretro.md). Without arguments it opens a window with the launcher's look; with them it is a command line.
   -->
   <PropertyGroup>

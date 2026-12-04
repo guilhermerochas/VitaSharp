@@ -8,12 +8,13 @@ using VitaSharp.Core;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
+using VitaSharp.Core.Io;
 using VitaSharp.Core.Media;
+using VitaSharp.Core.Package;
 using VitaSharp.Core.RetroArch;
 using VitaSharp.Core.Storage;
 using VitaSharp.Core.Util;
 using VitaSharp.Libretro;
-using VitaSharp.LibretroSetup;
 using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
@@ -532,14 +533,16 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
             typeof(SQLitePCL.SQLite3Provider_e_sqlite3).Assembly, (_, _, _) => 0));
     }
 
-    /// <summary>A game installed for RetroArch opens in the core from the path in RetroArch's playlist.</summary>
+    /// <summary>A game in RetroArch's playlist opens in the core from its path there.</summary>
     [Fact]
-    public void AGameInstalledForRetroArchOpensFromItsPlaylist()
+    public void AGameOpensFromRetroArchsPlaylist()
     {
         string archive = Path.Combine(_root, "game.vpk");
         SyntheticTitle.WriteVpk(archive);
         File.WriteAllText(Path.Combine(_root, "retroarch.cfg"), $"system_directory = \"{_root}\"");
-        new FrontendSetup(RetroArchFolders.Read(_root)).InstallGame(archive);
+        string fsRoot = Path.Combine(_root, "VitaSharp", "fs");
+        string game = VpkInstaller.Install(archive, Path.Combine(fsRoot, "ux0"), new VpkInstallOptions())[0].InstallPath;
+        new RetroArchGames(RetroArchFolders.Read(_root), fsRoot).Add(InstalledContent.Read(fsRoot, FirmwareLayout.Applications, game)!);
         string playlist = File.ReadAllText(Path.Combine(_root, "playlists", "Sony - PlayStation Vita.lpl"));
 
         Call("retro_init");

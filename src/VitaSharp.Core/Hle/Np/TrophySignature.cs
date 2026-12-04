@@ -61,7 +61,7 @@ internal static class TrophySignature
         {
             string work = Path.Combine(appDir, "sce_sys", "package", "work.bin");
             if (File.Exists(work)) return PkgInstaller.ReadKlicensee(work);
-            if (Io.FirmwareLayout.ApplicationLicenseFiles(fsRoot, Path.GetFileName(appDir.TrimEnd('/', '\\'))).FirstOrDefault() is { } rif)
+            if (Io.FirmwareLayout.ApplicationLicenseFiles(fsRoot, Path.GetFileName(appDir.TrimEnd('/', '\\')), appDir).FirstOrDefault() is { } rif)
                 return PkgInstaller.ReadKlicensee(rif);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { }

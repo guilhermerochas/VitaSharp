@@ -84,7 +84,7 @@ public sealed partial class AppUtil
             if (!(b is >= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' or >= (byte)'0' and <= (byte)'9' or (byte)'-' or (byte)'_')) return ERR_PARAMETER;
         if (_forceAddcont != null) return ERR_ALREADY_MOUNTED;
         string title = System.Text.Encoding.ASCII.GetString(t[..9]), content = System.Text.Encoding.ASCII.GetString(a[..len]);
-        string dir = Io.FirmwareLayout.AddCont.Host(Emu.Options.FsRoot, title, content);
+        string dir = Io.FirmwareLayout.AddCont.OfApplication(Emu.Options.FsRoot, Emu.AppPath, title, content);
         if (!Directory.Exists(dir)) return ERR_ADDCONT_NOT_FOUND;
         Emu.Vfs.Mount("addcont1", dir);
         _forceAddcont = dir;

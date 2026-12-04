@@ -123,6 +123,14 @@ public sealed record FirmwareFolder(ContentKind Kind, string Device, string Fold
     /// <summary>The host folder of this folder's device under the emulated file system's root.</summary>
     public string DeviceRoot(string fsRoot) => Path.Combine(fsRoot, Device);
 
+    /// <summary>This folder of the application in <paramref name="appDir"/>: on its own memory card when that has it
+    /// (<see cref="FirmwareLayout.CardRootOf"/>), else in <paramref name="fsRoot"/>.</summary>
+    public string OfApplication(string fsRoot, string appDir, params string[] parts)
+    {
+        string own = Host(FirmwareLayout.CardRootOf(fsRoot, appDir), parts);
+        return Directory.Exists(own) ? own : Host(fsRoot, parts);
+    }
+
     /// <summary>The host path under the host folder of this folder's device (the ux0 folder for an ux0 folder). A part
     /// that would leave the folder (a title ID of "../..") throws <see cref="InvalidDataException"/>.</summary>
     public string OnDevice(string deviceRoot, params string[] parts)
@@ -359,7 +367,12 @@ public static class FirmwareLayout
     /// </summary>
     public static string? HostToGuest(string fsRoot, string host)
     {
-        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fsRoot)) + Path.DirectorySeparatorChar;
+        string root = Path.GetFullPath(fsRoot);
+        if (!Path.EndsInDirectorySeparator(root))
+        {
+            root += Path.DirectorySeparatorChar; // a drive's root has it
+        }
+
         string full = Path.GetFullPath(host);
         if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
         {
@@ -368,6 +381,25 @@ public static class FirmwareLayout
 
         string[] parts = full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
         return parts.Length == 0 ? null : parts[0] + ":" + string.Join('/', parts.Skip(1));
+    }
+
+    /// <summary>
+    /// The root with the memory card of the application in <paramref name="appDir"/>: its licences, update and add-ons are on its
+    /// own device. An application outside <paramref name="fsRoot"/>, in a folder as a card has it ("&lt;root&gt;/ux0/app/&lt;id&gt;"),
+    /// has that root; any other has <paramref name="fsRoot"/>.
+    /// </summary>
+    public static string CardRootOf(string fsRoot, string appDir)
+    {
+        if (appDir.Length == 0)
+        {
+            return fsRoot;
+        }
+
+        string? applications = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(appDir)));
+        string? device = Path.GetDirectoryName(applications);
+        return HostToGuest(fsRoot, appDir) == null && Path.GetDirectoryName(device) is { } root
+            && Applications.Folder.Equals(Path.GetFileName(applications), StringComparison.OrdinalIgnoreCase)
+            && Applications.Device.Equals(Path.GetFileName(device), StringComparison.OrdinalIgnoreCase) ? root : fsRoot;
     }
 
     /// <summary>The param.sfo files that describe a title, in the order the shell's metadata is found: an installed
@@ -384,11 +416,12 @@ public static class FirmwareLayout
 
     /// <summary>
     /// The licences of an installed application (ux0:license/app/&lt;id&gt;/*.rif), as the firmware keeps them; empty
-    /// when it has none.
+    /// when it has none. With its folder, also those of a memory card outside <paramref name="fsRoot"/>.
     /// </summary>
-    public static IEnumerable<string> ApplicationLicenseFiles(string fsRoot, string titleId)
+    public static IEnumerable<string> ApplicationLicenseFiles(string fsRoot, string titleId, string appDir = "")
     {
-        return ApplicationLicenseFilesOnDevice(ApplicationLicenses.DeviceRoot(fsRoot), titleId);
+        string dir = ApplicationLicenses.OfApplication(fsRoot, appDir, titleId);
+        return Directory.Exists(dir) ? Directory.GetFiles(dir, "*.rif").Order(StringComparer.Ordinal) : [];
     }
 
     /// <summary>The licences of the application <paramref name="titleId"/> on the device in <paramref name="deviceRoot"/>

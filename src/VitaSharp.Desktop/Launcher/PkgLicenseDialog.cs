@@ -9,12 +9,19 @@ using S = VitaSharp.Desktop.Launcher.Ui.Strings;
 
 namespace VitaSharp.Desktop.Launcher;
 
-/// <summary>Asks for the license of a package (the launcher and the RetroArch installer).</summary>
+/// <summary>Asks for the license of a package (the launcher and the installer for libretro).</summary>
 static class PkgLicenseDialog
 {
     /// <summary>The license of a package: a work.bin/.rif file chosen with the picker, or a zRIF pasted in the text
     /// field (the text NoNpDrm and pkg2zip lists give). Returns the file path or the zRIF text; null when cancelled.</summary>
-    public static async Task<string?> Ask(Window owner, Kit kit, string pkg, PkgInfo? info, Action<Window, TextBox, Action>? opened = null)
+    /// <param name="owner">The window behind it.</param>
+    /// <param name="kit">The window's controls.</param>
+    /// <param name="pkg">The package's file.</param>
+    /// <param name="info">What the package is.</param>
+    /// <param name="opened">Called when the question opens (tests answer it).</param>
+    /// <param name="problem">What is wrong with an answer, which is then asked for again; null takes every answer.</param>
+    public static async Task<string?> Ask(Window owner, Kit kit, string pkg, PkgInfo? info, Action<Window, TextBox, Action>? opened = null,
+                                          Func<string, string?>? problem = null)
     {
         string? result = null;
         Window? dlg = null;
@@ -24,6 +31,17 @@ static class PkgLicenseDialog
         {
             error.Text = message;
             error.IsVisible = true;
+        }
+        void Answer(string license)
+        {
+            if (problem?.Invoke(license) is { } message)
+            {
+                Fail(message);
+                return;
+            }
+
+            result = license;
+            dlg?.Close();
         }
         void Submit()
         {
@@ -47,8 +65,7 @@ static class PkgLicenseDialog
                 Fail(S.ZrifUnreadable(e.Message));
                 return;
             }
-            result = text;
-            dlg?.Close();
+            Answer(text);
         }
         var install = kit.Primary(S.Install, null, Submit, 40, 100);
         var file = kit.Secondary(S.ChooseLicenseFile, "key", async () =>
@@ -56,12 +73,13 @@ static class PkgLicenseDialog
             var lics = await dlg!.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
                 Title = S.PickLicenseTitle,
-                FileTypeFilter = [new FilePickerFileType(S.LicenseFileType) { Patterns = ["*.bin", "*.rif"] }, FilePickerFileTypes.All],
+                FileTypeFilter = [new FilePickerFileType(S.LicenseFileType) { Patterns = problem == null ? ["*.bin", "*.rif"] : ["*.bin", "*.rif", "*.txt", "*.zrif"] }, FilePickerFileTypes.All],
+                // the licence is often next to its package
+                SuggestedStartLocation = problem == null ? null : await dlg.StorageProvider.TryGetFolderFromPathAsync(Path.GetDirectoryName(Path.GetFullPath(pkg))!),
             });
             if (lics.FirstOrDefault()?.TryGetLocalPath() is { } path)
             {
-                result = path;
-                dlg.Close();
+                Answer(path);
             }
         }, 40);
         var cancel = kit.Secondary(S.Cancel, null, () => dlg?.Close(), 40);

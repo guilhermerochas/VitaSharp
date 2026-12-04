@@ -1428,7 +1428,7 @@ public sealed partial class Emulator : IDisposable
         }
 
         Vfs.MountOwnSaveData(TitleId);
-        Vfs.Mount("addcont0", Io.FirmwareLayout.AddCont.Host(Options.FsRoot, TitleId));
+        Vfs.Mount("addcont0", Io.FirmwareLayout.AddCont.OfApplication(Options.FsRoot, AppPath, TitleId));
 
         // appmgr creates the process (ksceKernelCreateProcess) before it mounts app0 for it; the creation loads the
         // executable's SELF header, so the process has its authority ID from then on

@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=8c5e397c6e3661324c45cb67b0903afc693df717f42fbe0641cd610e10de64c6 -->
+<!-- pair: README.pt-BR.md sha256=70e9155b093d7b7fc6b0fc60b3a3095171ed9362770b39414d767f6d60664446 -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -214,10 +214,15 @@ data. An APK you build yourself, or from a fork, is signed with another key: And
 app first. Details on the app, its screens and building it: [Android guide](docs/user-guide.md#android) and
 [`docs/android/README.md`](docs/android/README.md).
 
-### RetroArch
+### Libretro frontends
 
-Playing only in RetroArch? The [RetroArch guide](docs/libretro-install.md) installs the core and your games into it, with nothing
-else from VitaSharp. Playing in both? RetroArch's list follows the games you install in VitaSharp.
+VitaSharp is also a core for libretro frontends. In RetroArch, for example:
+
+1. Copy `vitasharp_libretro` and the files next to it to the folder `cores`, its `.info` file to `info`, and `PSVUPDAT.PUP` (optional) to `system`.
+2. Unpack your games with **VitaSharp for libretro**: choose a folder, then the `.pkg` (with its license), `.vpk` or `.zip` files.
+3. Load the VitaSharp core and open the game's `eboot.bin`.
+
+Details: [libretro guide](docs/libretro-install.md).
 
 ### Updates
 

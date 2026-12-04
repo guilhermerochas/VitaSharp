@@ -194,7 +194,7 @@ public sealed partial class AppUtil : HleModule
     {
         try
         {
-            string? rif = Io.FirmwareLayout.ApplicationLicenseFiles(Emu.Options.FsRoot, Emu.TitleId).FirstOrDefault();
+            string? rif = Io.FirmwareLayout.ApplicationLicenseFiles(Emu.Options.FsRoot, Emu.TitleId, Emu.AppPath).FirstOrDefault();
             if (rif != null)
             {
                 var data = File.ReadAllBytes(rif);
