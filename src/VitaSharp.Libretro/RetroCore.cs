@@ -20,12 +20,17 @@ internal static unsafe class RetroCore
     private static readonly byte* s_name = (byte*)Marshal.StringToCoTaskMemUTF8("VitaSharp");
     private static readonly byte* s_version = (byte*)Marshal.StringToCoTaskMemUTF8(SaveStateFile.EmulatorVersion);
 
-    /// <summary>The executables inside an application's folder (eboot.bin and the other SELFs).</summary>
-    private static readonly byte* s_extensions = (byte*)Marshal.StringToCoTaskMemUTF8("bin|self");
+    /// <summary>Packages, and the executables inside an application's folder (eboot.bin and the other SELFs).</summary>
+    private static readonly byte* s_extensions = (byte*)Marshal.StringToCoTaskMemUTF8("vpk|zip|pkg|bin|self");
 
     /// <summary>The guest's speed while the frontend fast-forwards without a limit of its own, times the Vita's.</summary>
     private const double UnlimitedSpeed = 4;
 
+    /// <summary>A frame while there is no game yet.</summary>
+    private static readonly short[] s_silence = new short[800 * 2];
+    private static readonly Picture s_black = new();
+
+    private static GameOpening? s_opening;
     private static GameSession? s_session;
     private static string? s_gamePath;
     private static bool s_shutdownAsked;
@@ -87,7 +92,8 @@ internal static unsafe class RetroCore
         RetroLog.Remove();
     }
 
-    /// <summary>Boots the executable at <paramref name="path"/> (inside its application's folder).</summary>
+    /// <summary>Opens <paramref name="path"/>: an executable inside its application's folder, or a package. What has to be
+    /// installed first is, during the next frames.</summary>
     public static bool LoadGame(string? path)
     {
         UnloadGame();
@@ -113,9 +119,30 @@ internal static unsafe class RetroCore
         try
         {
             string ownFolder = Path.Combine(systemDirectory, "VitaSharp");
-            s_session = new GameSession(Path.Combine(DataRoot(ownFolder), "fs"), Path.Combine(ownFolder, "shadercache"), path);
-            s_gamePath = path;
+            s_opening = new GameOpening(path, systemDirectory, ownFolder, Path.Combine(DataRoot(ownFolder), "fs"));
             s_shutdownAsked = false;
+            bool opened = !s_opening.Start() || StartGame(s_opening);
+            s_gamePath = opened ? path : null;
+            return opened;
+        }
+        catch (Exception failure)
+        {
+            s_opening = null;
+            Log.Error($"libretro: the game was not opened: {failure.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Everything is installed: boots the game.</summary>
+    private static bool StartGame(GameOpening opening)
+    {
+        s_opening = null;
+        opening.Dispose();
+        opening.WarnOfMissingFirmware();
+        GameList.Update(opening.SystemDirectory, opening.FsRoot);
+        try
+        {
+            s_session = new GameSession(opening.FsRoot, Path.Combine(opening.SystemDirectory, "VitaSharp", "shadercache"), opening.Executable!);
             return true;
         }
         catch (Exception failure)
@@ -127,6 +154,8 @@ internal static unsafe class RetroCore
 
     public static void UnloadGame()
     {
+        s_opening?.Dispose();
+        s_opening = null;
         GameSession? session = s_session;
         s_session = null;
         s_gamePath = null;
@@ -143,7 +172,7 @@ internal static unsafe class RetroCore
     /// <summary>The same executable again from its start.</summary>
     public static void Reset()
     {
-        if (s_gamePath is { } path && !LoadGame(path))
+        if (s_opening == null && s_gamePath is { } path && !LoadGame(path))
         {
             AskShutdown();
         }
@@ -156,6 +185,12 @@ internal static unsafe class RetroCore
         if (InputPoll != null)
         {
             InputPoll();
+        }
+
+        if (s_opening is { } opening)
+        {
+            Wait(opening);
+            return;
         }
 
         if (s_session is not { } session)
@@ -174,15 +209,30 @@ internal static unsafe class RetroCore
             AskShutdown();
         }
 
-        Picture picture = session.Pictures.Latest();
-        if (VideoRefresh != null)
-        {
-            VideoRefresh(picture.Pixels, (uint)picture.Width, (uint)picture.Height, (nuint)picture.Width * sizeof(uint));
-        }
-
+        Show(session.Pictures.Latest());
         if (session.Ended)
         {
             AskShutdown();
+        }
+    }
+
+    /// <summary>One frame of an installation; the last one starts the game.</summary>
+    private static void Wait(GameOpening opening)
+    {
+        bool ready = opening.Update();
+        SendSound(s_silence);
+        Show(s_black);
+        if (opening.Failed || (ready && !StartGame(opening)))
+        {
+            AskShutdown();
+        }
+    }
+
+    private static void Show(Picture picture)
+    {
+        if (VideoRefresh != null)
+        {
+            VideoRefresh(picture.Pixels, (uint)picture.Width, (uint)picture.Height, (nuint)picture.Width * sizeof(uint));
         }
     }
 
@@ -248,7 +298,7 @@ internal static unsafe class RetroCore
     }
 
     /// <summary>The path the frontend answers to <paramref name="command"/>, or null when it has none.</summary>
-    private static string? EnvironmentPath(uint command)
+    internal static string? EnvironmentPath(uint command)
     {
         byte* path = null;
         if (Environment == null || Environment(command, &path) == 0 || path == null)

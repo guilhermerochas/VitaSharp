@@ -3571,7 +3571,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [x] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
     `audio_sample_batch`. Falta o usuário testar no RetroArch, com uma DLL nova: o som do jogo, o jogo parado com o menu
     aberto e o avanço rápido.
-  - [ ] Fatia 4: VPK, pasta `save` do frontend, opções do core, mensagens de erro.
+  - [ ] Fatia 4: pasta `save` do frontend (pacotes, opções e mensagens feitos).
   - [ ] Fatia 5: estados salvos no `retro_serialize` (rewind).
   - [x] Fatia 6 (paridade de serviços com o desktop): toque na frente e atrás, movimento, vibração, câmeras com cartões AR,
     microfone, texto digitado no jogo, local, ad hoc, teclado e mouse; um teste falha quando o desktop dá ao jogo um
@@ -3581,9 +3581,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [ ] Fatia 6c: controles do Vita virtual dos cartões AR.
   - [ ] Fatia 6d: microfone quando o frontend não tem um (OpenAL Soft ao lado do core).
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).
-  - [ ] [P1] Usar como um core de PS1 (pedido do usuário, 04/12/2026): instalar o core, pôr os jogos e jogar, com nome e
-    ícone na lista, sem configurar quase nada. O core abre `.vpk` e `.pkg` (com a licença da pessoa) direto e os instala
-    sozinho, usa o firmware que estiver na pasta `system` e mantém a lista e as imagens do frontend.
+  - [x] [P1] Usar como um core de PS1: o core abre `.vpk`, `.zip` e `.pkg` (com a licença da pessoa ao lado) direto e os
+    instala sozinho na primeira vez, instala o firmware que estiver na pasta `system` e mantém a lista "Sony - PlayStation
+    Vita" com nome e imagem (docs/notes/libretro.md, "Content"). Falta o usuário testar no RetroArch, com uma DLL nova: abrir
+    um `.vpk` e um `.pkg` pelo menu, fechar, e abrir de novo pela lista.
+  - [ ] [P2] Instalar o core pelo menu do RetroArch (Core Downloader): o que falta está em docs/notes/libretro.md, "The
+    frontend's core downloader". Pedir ao libretro é decisão do usuário.
   - [ ] [P2] Depois: seção de como instalar e usar o core, como adicionar os jogos etc. (pedido do usuário, 04/12/2026), para quem
     só vai usar o libretro e não quer instalar o VitaSharp.
   - [ ] Fatia 8: pacotes com o instalador, o core, o shaderc e o arquivo `.info`, Android, captura F8 com o nome do frontend; validar no RetroArch

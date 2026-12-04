@@ -54,6 +54,9 @@ public sealed class VpkLicenseException(string message) : Exception(message);
 /// </summary>
 public static class VpkInstaller
 {
+    /// <summary>The folder in ux0 where contents are extracted before they are moved into place.</summary>
+    public const string TemporaryFolder = ".vpk-tmp";
+
     private const string SfoSuffix = "sce_sys/param.sfo";
 
     /// <summary>Lists the contents of an archive and where they would be installed, without extracting anything.</summary>
@@ -240,7 +243,7 @@ public static class VpkInstaller
     {
         foreach ((VpkContentInfo? info, bool replace) in plan)
         {
-            string tmpRoot = Path.Combine(ux0Root, ".vpk-tmp");
+            string tmpRoot = Path.Combine(ux0Root, TemporaryFolder);
             string tmp = Path.Combine(tmpRoot, Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tmp);
             try

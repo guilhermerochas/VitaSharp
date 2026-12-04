@@ -45,10 +45,20 @@ internal sealed class RetroArchPlaylist
     /// <summary>The names in the list.</summary>
     public IEnumerable<string> Names => _items.OfType<JsonObject>().Select(static item => Text(item, "label"));
 
-    /// <summary>Puts the game in the list, or only its missing core when it is there. Returns its name in the list.</summary>
-    public string Add(string eboot, string titleId, Func<string> name, string corePath, Func<string> coreName)
+    /// <summary>Puts the game in the list, or only its missing core when it is there. Returns its name in the list. A game
+    /// the core installed is in it by its <paramref name="package"/> while that file exists, as when RetroArch scans the
+    /// folder, so it is there once.</summary>
+    public string Add(string eboot, string? package, string titleId, Func<string> name, string corePath, Func<string> coreName)
     {
-        JsonObject? game = Find(eboot);
+        (string path, string? other) = File.Exists(package) ? (package, eboot) : (eboot, package);
+        JsonObject? game = Find(path);
+        if (game == null && other != null && Find(other) is { } installed)
+        {
+            game = installed;
+            game["path"] = path;
+            _changed = true;
+        }
+
         if (game == null)
         {
             string title = name();
@@ -63,7 +73,7 @@ internal sealed class RetroArchPlaylist
 
             game = new JsonObject
             {
-                ["path"] = eboot,
+                ["path"] = path,
                 ["label"] = title,
                 ["core_path"] = corePath,
                 ["core_name"] = coreName(),
@@ -116,10 +126,10 @@ internal sealed class RetroArchPlaylist
         _changed = false;
     }
 
-    private JsonObject? Find(string eboot)
+    private JsonObject? Find(string path)
     {
         StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return _items.OfType<JsonObject>().FirstOrDefault(item => eboot.Equals(PathOf(item), comparison));
+        return _items.OfType<JsonObject>().FirstOrDefault(item => path.Equals(PathOf(item), comparison));
     }
 
     private string? PathOf(JsonObject item)

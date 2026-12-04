@@ -22,7 +22,7 @@ namespace VitaSharp.Tests;
 /// pointers, with the callbacks of a fake frontend. No frontend, firmware or game is needed.
 /// </summary>
 [Collection("guest")]
-public sealed unsafe class LibretroCoreTests : IDisposable
+public sealed unsafe partial class LibretroCoreTests : IDisposable
 {
     /// <summary>Every RETRO_API function of libretro.h: a frontend refuses a core that misses one.</summary>
     private static readonly string[] s_functions =
@@ -76,6 +76,8 @@ public sealed unsafe class LibretroCoreTests : IDisposable
         s_sound.Clear();
         s_calls.Clear();
         s_log.Clear();
+        s_messages.Clear();
+        s_takesExtendedMessages = true;
         // the order of the API: the environment first, the other callbacks, then retro_init
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_environment"))((nint)(delegate* unmanaged[Cdecl]<uint, void*, byte>)&Environment);
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_video_refresh"))((nint)(delegate* unmanaged[Cdecl]<void*, uint, uint, nuint, void>)&VideoRefresh);
@@ -118,7 +120,7 @@ public sealed unsafe class LibretroCoreTests : IDisposable
         ((delegate* unmanaged[Cdecl]<RetroSystemInfo*, void>)Function("retro_get_system_info"))(&info);
         Assert.Equal("VitaSharp", Marshal.PtrToStringUTF8((nint)info.LibraryName));
         Assert.False(string.IsNullOrEmpty(Marshal.PtrToStringUTF8((nint)info.LibraryVersion)));
-        Assert.Equal("bin|self", Marshal.PtrToStringUTF8((nint)info.ValidExtensions));
+        Assert.Equal("vpk|zip|pkg|bin|self", Marshal.PtrToStringUTF8((nint)info.ValidExtensions));
         Assert.Equal(1, info.NeedFullPath);
 
         RetroSystemAvInfo avInfo;
@@ -680,8 +682,11 @@ public sealed unsafe class LibretroCoreTests : IDisposable
             case RetroApi.EnvironmentGetLogInterface:
                 *(nint*)data = (nint)(delegate* unmanaged[Cdecl]<int, byte*, void>)&Print;
                 return 1;
+            case GameList.EnvironmentGetPlaylistDirectory:
+                *(nint*)data = s_playlistDirectory;
+                return s_playlistDirectory == 0 ? (byte)0 : (byte)1;
             default:
-                return 0;
+                return AddMessage(command, data);
         }
     }
 

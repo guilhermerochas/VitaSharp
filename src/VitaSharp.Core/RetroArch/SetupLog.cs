@@ -39,16 +39,22 @@ public sealed class SetupLog(string file)
             line.Replace(secret, "<licence>");
         }
 
-        string user = Environment.UserName;
-        foreach (char separator in "/\\")
-        {
-            line.Replace($"{separator}{user}{separator}", $"{separator}<user>{separator}");
-        }
-
+        string written = WithoutUser(line.ToString());
         lock (_lock)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(File)!);
-            System.IO.File.AppendAllText(File, line.AppendLine().ToString());
+            System.IO.File.AppendAllText(File, written + Environment.NewLine);
         }
+    }
+
+    /// <summary>A text with the user's name taken out of its paths.</summary>
+    public static string WithoutUser(string text)
+    {
+        foreach (char separator in "/\\")
+        {
+            text = text.Replace($"{separator}{Environment.UserName}{separator}", $"{separator}<user>{separator}", StringComparison.Ordinal);
+        }
+
+        return text;
     }
 }

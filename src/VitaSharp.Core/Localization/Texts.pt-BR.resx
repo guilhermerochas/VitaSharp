@@ -3928,6 +3928,24 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="RaGameInstalled" xml:space="preserve">
     <value>{0} está no RetroArch, na lista "{1}".</value>
   </data>
+  <data name="CoreInstalling" xml:space="preserve">
+    <value>Instalando {0}: {1}%</value>
+  </data>
+  <data name="CoreInstallFailed" xml:space="preserve">
+    <value>{0} não foi instalado: {1}</value>
+  </data>
+  <data name="CoreNoFirmware" xml:space="preserve">
+    <value>O firmware do PS Vita não está instalado, e alguns jogos não abrem sem ele. Coloque o {0} na pasta system.</value>
+  </data>
+  <data name="CoreLicenseMissing" xml:space="preserve">
+    <value>{0} precisa da licença. Ao lado do .pkg, coloque o seu work.bin, ou um arquivo .rif ou de texto (zRIF) chamado {1}.</value>
+  </data>
+  <data name="CoreOtherKind" xml:space="preserve">
+    <value>{0} não abre aqui: o arquivo é um pacote de {1}, e este core abre jogos de PS Vita.</value>
+  </data>
+  <data name="CoreGameMissing" xml:space="preserve">
+    <value>{0} foi instalado, mas o jogo dele ({1}) não. Abra primeiro o arquivo do jogo.</value>
+  </data>
   <data name="RaTitle" xml:space="preserve">
     <value>VitaSharp para o RetroArch</value>
   </data>
