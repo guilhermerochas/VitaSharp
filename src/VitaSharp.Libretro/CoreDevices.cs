@@ -3,6 +3,7 @@ using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Host.ArCards;
+using VitaSharp.Core.Input;
 using VitaSharp.Core.Util;
 using VitaSharp.HostDevices;
 
@@ -43,11 +44,13 @@ internal sealed unsafe class CoreDevices
         host.MessageDialog = dialogs;
         host.ImeDialog = dialogs;
         host.Input = Pad;
-        host.Motion = _motion = RetroMotion.TryCreate();
+        _motion = RetroMotion.TryCreate();
+        var tilt = new VirtualMotion();
+        host.Motion = new CoreMotion(_motion, tilt);
         host.Vibration = _rumble = RetroRumble.TryCreate();
         host.Camera = FlashCapCamera.CreateForVita(CoreOptions.Get(CoreOptions.CameraFront), CoreOptions.Get(CoreOptions.CameraBack));
         _arCards = ArCardsOption.Install(host, CoreOptions.IsOn(CoreOptions.ArCards), ArCardsOption.CardFolder(dataRoot));
-        _arControls = new ArControls(_arCards, dialogs);
+        _arControls = new ArControls(_arCards, tilt, dialogs);
         string microphoneChoice = CoreOptions.Get(CoreOptions.Microphone);
         bool mayUseComputers = microphoneChoice == CoreOptions.ComputerMicrophone;
         MicrophoneSpec microphone = mayUseComputers ? MicrophoneSpec.Default : MicrophoneSpec.Parse(microphoneChoice);
@@ -111,7 +114,7 @@ internal sealed unsafe class CoreDevices
                 ReadMouse(_mouse, wheel, input);
             }
 
-            _arControls.ReadMouse(wheel, input);
+            _arControls.ReadMouse(wheel, false, input);
             Pad.Read(input, _keyboard, _arControls, _dialogs); // the pointer last (RetroTouch)
         }
 

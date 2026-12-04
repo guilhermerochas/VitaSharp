@@ -11,13 +11,20 @@ namespace VitaSharp.Libretro;
 /// with the pad its right stick after R3 (L2 walks, R2 goes closer and farther), until R3 gives it back to the game. L3 or Tab
 /// opens and closes the panel. The Vita has none of these buttons, so the game loses none. The mouse's middle button and wheel,
 /// and the frontend's gyroscope, move it too, and M holds the card under the pointer.
+/// Without the cards the keypad and the middle button tilt the Vita itself (<see cref="CoreMotion"/>).
 /// </summary>
-internal sealed unsafe class ArControls(ArCardsSwitch cards, SystemDialogs dialogs)
+internal sealed unsafe class ArControls(ArCardsSwitch cards, VirtualMotion tilt, SystemDialogs dialogs)
 {
+    // USB HID usages
+    private const byte Keypad1 = 0x59, Keypad9 = 0x61;
+
     private static readonly CompiledProfile s_keyboard = new(DefaultMappings.Keyboard());
 
     private readonly Lock _lock = new();
     private readonly HashSet<string> _keys = [];
+
+    /// <summary>The held keys that tilt the Vita: only the keypad's, because the letters of the desktop are hotkeys of RetroArch.</summary>
+    private readonly HashSet<string> _tiltKeys = [];
     private bool _tabHeld;
     private bool _l3Held;
 
@@ -40,6 +47,12 @@ internal sealed unsafe class ArControls(ArCardsSwitch cards, SystemDialogs dialo
             if (!(down ? _keys.Add(name) : _keys.Remove(name)))
             {
                 return; // the frontend repeats a held key
+            }
+
+            if (usage is >= Keypad1 and <= Keypad9)
+            {
+                _ = down ? _tiltKeys.Add(name) : _tiltKeys.Remove(name);
+                tilt.SetControls(s_keyboard, null, _tiltKeys);
             }
 
             ArHeldControls held = ArCardsInput.Held(s_keyboard, _keys);
@@ -83,15 +96,19 @@ internal sealed unsafe class ArControls(ArCardsSwitch cards, SystemDialogs dialo
 
     /// <summary>The pointer, the middle button and the wheel: once per retro_run, before the touches (<see cref="RetroTouch"/>).
     /// What is over a dialog is the dialog's.</summary>
-    public void ReadMouse(int wheel, delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
+    /// <param name="wheel">The wheel's notches.</param>
+    /// <param name="isStick">The mouse is a stick of the game: it does not tilt the Vita.</param>
+    /// <param name="input">The frontend's retro_input_state_t.</param>
+    public void ReadMouse(int wheel, bool isStick, delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
     {
-        if (cards.Active is not { } environment)
+        ArEnvironment? environment = cards.Active;
+        bool middle = input(0, RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseMiddle) != 0;
+        if (environment == null && (isStick || !middle))
         {
             _drag = null;
             return;
         }
 
-        bool middle = input(0, RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseMiddle) != 0;
         TouchPoint pointer = RetroTouch.Point(input, 0);
         if (input(0, RetroDeviceApi.DevicePointer, 0, RetroDeviceApi.PointerIsOffscreen) != 0 || dialogs.IsOver(pointer))
         {
@@ -99,16 +116,24 @@ internal sealed unsafe class ArControls(ArCardsSwitch cards, SystemDialogs dialo
             return;
         }
 
-        environment.PointerMoved(pointer.X, pointer.Y);
+        environment?.PointerMoved(pointer.X, pointer.Y);
         if (wheel != 0)
         {
-            environment.Wheel(wheel);
+            environment?.Wheel(wheel);
         }
 
         var at = new Vector2(pointer.X * DialogCanvas.Width, pointer.Y * DialogCanvas.Height);
         if (middle && _drag is { } before && before != at)
         {
-            environment.MouseDrag(at.X - before.X, at.Y - before.Y, walk: false);
+            Vector2 moved = at - before;
+            if (environment != null)
+            {
+                environment.MouseDrag(moved.X, moved.Y, walk: false);
+            }
+            else
+            {
+                tilt.AddMouse(moved.X, moved.Y);
+            }
         }
 
         _drag = middle ? at : null;
