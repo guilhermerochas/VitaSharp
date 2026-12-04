@@ -125,6 +125,8 @@ public sealed class CallbackCommand : GpuCommand
     /// <summary>GPU worker: the process's commands were put aside for <see cref="Ready"/> and the time limit passed; the
     /// action waits no longer.</summary>
     public bool ReadyExpired;
+    /// <summary>How long the process's commands were put aside, when <see cref="ReadyExpired"/>.</summary>
+    internal HoldTime ReadyWaited { get; set; }
     /// <summary>What the action does when it is a GXM transfer the GPU can also do (a plain copy or a 2x2 downscale of
     /// linear pixels): a backend that runs the action late can produce the result on the GPU in command order, so draws
     /// recorded before the action ran read the right data.</summary>

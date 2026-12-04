@@ -99,6 +99,10 @@ public sealed unsafe class GpuDumpRecorder
     private bool _cmdPending, _ranSinceIdle;
     private volatile bool _stopRequested, _stopNow;
     private int _state; // 0 armed, 1 recording, 2 finished
+
+    /// <summary>A thread waits for the GPU worker to finish the recording (<see cref="StopNow"/>).</summary>
+    internal bool Stopping => _stopNow && Volatile.Read(ref _state) == 1;
+
     /// <summary>The queue recorded: <see cref="GpuDumpOptions.Queue"/>, or the first to present after the recorder was
     /// armed. The recorder is one per process and every queue calls its hooks: the commands of another queue running at
     /// the same time (another emulator in the process, as the test suite runs them in parallel) are not this dump's, and

@@ -191,10 +191,13 @@ public sealed unsafe partial class LibretroCoreTests
     /// <summary>What the GPU worker runs, in its order: the scenes that render into the buffer on the screen.</summary>
     private sealed class SceneOrder(IGpuBackend display) : IGpuBackend
     {
-        private int _scenes;
+        private int _scenes, _looks;
         private uint _shown;
 
         public int Scenes => Volatile.Read(ref _scenes);
+
+        /// <summary>Times the worker had nothing to run, or looked whether a held scene may.</summary>
+        public int Looks => Volatile.Read(ref _looks);
 
         public System.Collections.Concurrent.ConcurrentQueue<uint> IntoTheScreen { get; } = new();
 
@@ -219,7 +222,11 @@ public sealed unsafe partial class LibretroCoreTests
             display.Execute(command);
         }
 
-        public void Idle() => display.Idle();
+        public void Idle()
+        {
+            display.Idle();
+            Interlocked.Increment(ref _looks);
+        }
 
         public void Dispose() => display.Dispose();
     }

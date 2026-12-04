@@ -3603,6 +3603,10 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     host, e cada vblank levava ~270 ms. Testes: `LibretroCoreTests.ASaveWaitsForTheDisplayToReleaseAHeldScene` e
     `GuestClockRestoreTests.TheClockGoesOnForAsLongAsASaveSleeps`. Falta o usuário testar no RetroArch, com uma DLL nova:
     salvar num jogo com a imagem em movimento (docs/notes/save-states.md, "Safe point").
+  - [x] Com o menu do frontend aberto por mais de 250 ms, a GPU desenhava a cena seguinte no buffer que ainda estava na tela. O
+    prazo agora só conta o tempo em que o jogo anda, também na pausa do desktop e do Android. Testes: `LibretroCoreTests.Menu.cs` e
+    `DisplayHoldInterleavingTests`. Falta o usuário testar no RetroArch, com uma DLL nova: abrir o menu no meio do jogo, fechar e
+    ver se a imagem continua sem piscar.
   - [x] Fatia 6 (paridade de serviços com o desktop): toque na frente e atrás, movimento, vibração, câmeras com cartões AR,
     microfone, texto digitado no jogo, local, ad hoc, teclado e mouse; um teste falha quando o desktop dá ao jogo um
     serviço que o core não dá. Falta o usuário testar no RetroArch, com uma DLL nova: toque com o mouse, um jogo que usa a
