@@ -126,7 +126,9 @@ them, so a report from RetroArch is not read as one from the desktop.
 
 1. Done: the API, the Native AOT library, CPU framebuffers, pad, log.
 2. Done: GXM games, with the headless Vulkan renderer and its frames read back; the data folder of an installed VitaSharp;
-   the `.info` file. Not yet checked in a frontend with the Native AOT library (shaderc next to the core).
+   the `.info` file. Checked on Windows with the Native AOT library in a minimal frontend (a commercial game's picture,
+   shaderc loaded from next to the core, a second load in the same process). Not yet in RetroArch itself. `e_sqlite3` next to
+   the core is not found: only SceSqliteVsh in HLE needs it (with the firmware installed, the firmware's module runs).
 3. One vblank of guest time per `retro_run` (menu pause, fast-forward), and sound with it.
 4. Content: `.vpk` files, the save directory, core options, messages for a missing firmware or licence.
 5. Save states.
