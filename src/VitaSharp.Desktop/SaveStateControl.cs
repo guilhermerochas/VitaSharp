@@ -157,7 +157,7 @@ sealed class SaveStateControl(Emulator emu, VulkanRendererOptions ro, Func<IGpuB
                 return null;
             }
 
-            using var full = SkiaSharp.SKBitmap.Decode(bytes);
+            using SkiaSharp.SKBitmap? full = HostGuard.DecodePicture(bytes, "state-thumb-shot", "Save state: the screenshot for its picture could not be decoded");
             if (full == null)
             {
                 return null;
