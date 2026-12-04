@@ -99,15 +99,21 @@ internal sealed unsafe class CoreDevices
 
         if (input != null)
         {
+            // for the paired mouse and the AR cards; with neither, the frontend is not asked
+            int wheel = _mouse != null || _arCards.Active != null
+                ? input(0, RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseWheelUp) - input(0, RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseWheelDown)
+                : 0;
             if (_mouse != null)
             {
-                ReadMouse(_mouse, input);
+                ReadMouse(_mouse, wheel, input);
             }
 
+            _arControls.ReadMouse(wheel, input);
             Pad.Read(input, _keyboard, _arControls, _dialogs); // the pointer last (RetroTouch)
         }
 
         _motion?.Update();
+        _arControls.ReadMotion(_motion);
         _rumble?.Update();
         _microphone?.Update();
         if (CoreOptions.Changed())
@@ -139,10 +145,9 @@ internal sealed unsafe class CoreDevices
         return (source, source != null ? "from the computer (OpenAL)" : "silence (the frontend has none, and this computer's OpenAL cannot capture)");
     }
 
-    private static void ReadMouse(HidMouse mouse, delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
+    private static void ReadMouse(HidMouse mouse, int wheel, delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
     {
         ulong now = Hid.NowUs;
-        int wheel = Get(RetroDeviceApi.MouseWheelUp) - Get(RetroDeviceApi.MouseWheelDown);
         mouse.Move(Get(RetroDeviceApi.MouseX), Get(RetroDeviceApi.MouseY), wheel, now);
         mouse.Button(0, Get(RetroDeviceApi.MouseLeft) != 0, now);
         mouse.Button(1, Get(RetroDeviceApi.MouseRight) != 0, now);
