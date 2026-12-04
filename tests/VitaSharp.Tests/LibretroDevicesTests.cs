@@ -40,6 +40,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-libretro-devices-" + Guid.NewGuid().ToString("N"));
     private readonly string? _vulkan = System.Environment.GetEnvironmentVariable(EnvVars.VulkanLib);
     private readonly Func<AdhocMedium?> _startAdhoc = CoreDevices.StartAdhoc;
+    private readonly Func<Func<string, nint>?> _loadOpenAl = CoreDevices.LoadOpenAl;
 
     public LibretroDevicesTests(GuestMemoryFixture fixture)
     {
@@ -64,6 +65,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         s_hasGyroscope = true;
         s_optionsChanged = false;
         s_key = null;
+        CoreDevices.LoadOpenAl = static () => throw new InvalidOperationException("the computer's microphone is not for tests");
         Set("retro_set_environment", (nint)(delegate* unmanaged[Cdecl]<uint, void*, byte>)&Environment);
         Set("retro_set_input_state", (nint)(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short>)&InputState);
         Set("retro_set_video_refresh", 0);
@@ -78,6 +80,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         Set("retro_set_environment", 0);
         Set("retro_set_input_state", 0);
         CoreDevices.StartAdhoc = _startAdhoc;
+        CoreDevices.LoadOpenAl = _loadOpenAl;
         System.Environment.SetEnvironmentVariable(EnvVars.VulkanLib, _vulkan);
         Marshal.FreeCoTaskMem(s_systemDirectory);
         foreach (nint value in s_options.Values)

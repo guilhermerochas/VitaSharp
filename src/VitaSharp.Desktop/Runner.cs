@@ -26,7 +26,7 @@ public static class Runner
     /// <summary>The Vita microphone for a --microphone= value ("" or null = the default capture device, "none", "tone[:HZ]",
     /// a device name or index): OpenAL Soft's capture, null for "none".</summary>
     internal static IMicrophoneSource? CreateMicrophone(string? value) =>
-        MicrophoneSpec.Parse(value).CreateSource(spec => OpenAlMicrophone.TryCreate(spec));
+        MicrophoneSpec.Parse(value).CreateSource(spec => DesktopMicrophone.TryCreate(spec));
 
     /// <summary>The SceLibLocation source of --location=: off, a fixed position, or "system", the PC's own location
     /// service (<see cref="SystemLocation"/>). The position itself is never logged.</summary>

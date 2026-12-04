@@ -17,11 +17,15 @@ internal static unsafe class CoreOptions
     /// <summary>The value that picks the host's default device.</summary>
     private const string Default = "default";
 
+    /// <summary>The computer's microphone, for a frontend that gives none. It is a choice, because RetroArch answers in the same
+    /// way when the player turned the microphone off there.</summary>
+    public const string ComputerMicrophone = "computer";
+
     // the frontend may keep the pointers: these live as long as the library
     private static readonly RetroVariable* s_variables = Build(
         (CameraFront, "Front camera (next start); default|none"),
         (CameraBack, "Rear camera (next start); default|none"),
-        (Microphone, "Microphone (next start); default|none|tone"),
+        (Microphone, "Microphone (next start); default|computer|none|tone"),
         (ArCards, "AR cards in front of the rear camera; off|on"),
         (Location, "Location (next start); none|system"),
         (Adhoc, "Ad hoc mode over the local network (next start); off|on"),
