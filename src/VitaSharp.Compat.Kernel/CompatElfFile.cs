@@ -3,11 +3,12 @@ using System.Buffers.Binary;
 namespace VitaSharp.Core.Compat.Kernel;
 
 /// <summary>A program header the loader uses.</summary>
-public readonly record struct CompatElfSegment(uint Type, uint FileOffset, uint VirtualAddress, uint PhysicalAddress, uint FileSize, uint MemorySize);
+public readonly record struct CompatElfSegment(uint Type, uint FileOffset, uint VirtualAddress, uint PhysicalAddress, uint FileSize, uint MemorySize, uint Flags)
+{
+    private const uint FlagExecutable = 1;
 
-/// <summary>One relocation: where (an offset in segment <see cref="OffsetSegment"/>), what kind, and the segment whose
-/// load address is added.</summary>
-public readonly record struct CompatRelocation(uint Offset, int Type, int OffsetSegment, int AddressSegment);
+    public bool Executable => (Flags & FlagExecutable) != 0;
+}
 
 /// <summary>Why a file is not a module the compat kernel loads.</summary>
 public enum CompatElfProblem
@@ -23,13 +24,13 @@ public enum CompatElfProblem
     /// <summary>A header, segment or table runs past the file.</summary>
     Truncated,
 
-    /// <summary>The packed relocations (type B), which are not read yet.</summary>
-    PackedRelocations,
+    /// <summary>The relocations cannot be read, or one names a place outside the module.</summary>
+    BadRelocations,
 }
 
 /// <summary>
 /// The unencrypted ELF/PRX of an Allegrex module, read without touching memory: its segments and its relocations
-/// (sections of type 0x700000A0, or the program headers of that type when there are no sections).
+/// (sections of type 0x700000A0; without sections, the program headers of that type and the packed ones, 0x700000A1).
 /// </summary>
 public sealed class CompatElfFile
 {
@@ -111,7 +112,7 @@ public sealed class CompatElfFile
         for (int i = 0; i < count; i++)
         {
             ReadOnlySpan<byte> header = file.Slice((int)table + (i * SegmentHeaderSize), SegmentHeaderSize);
-            CompatElfSegment segment = new(U32(header, 0), U32(header, 4), U32(header, 8), U32(header, 12), U32(header, 16), U32(header, 20));
+            CompatElfSegment segment = new(U32(header, 0), U32(header, 4), U32(header, 8), U32(header, 12), U32(header, 16), U32(header, 20), U32(header, 24));
             if (!Fits(file, segment.FileOffset, segment.FileSize) || (segment.Type == SegmentLoad && segment.FileSize > segment.MemorySize))
             {
                 return false;
@@ -128,16 +129,16 @@ public sealed class CompatElfFile
         int sections = U16(file, 0x30);
         if (sections == 0)
         {
-            foreach (CompatElfSegment segment in segments)
+            for (int i = 0; i < segments.Count; i++)
             {
-                if (segment.Type == PackedRelocationType)
+                ReadOnlySpan<byte> data = file.Slice((int)segments[i].FileOffset, (int)segments[i].FileSize);
+                if (segments[i].Type == RelocationType)
                 {
-                    return CompatElfProblem.PackedRelocations;
+                    ReadRelocationTable(data, relocations);
                 }
-
-                if (segment.Type == RelocationType)
+                else if (segments[i].Type == PackedRelocationType && !new CompatPackedRelocations(data, i).Read(relocations))
                 {
-                    ReadRelocationTable(file.Slice((int)segment.FileOffset, (int)segment.FileSize), relocations);
+                    return CompatElfProblem.BadRelocations;
                 }
             }
 
@@ -153,13 +154,7 @@ public sealed class CompatElfFile
         for (int i = 0; i < sections; i++)
         {
             ReadOnlySpan<byte> header = file.Slice((int)table + (i * SectionHeaderSize), SectionHeaderSize);
-            uint type = U32(header, 4);
-            if (type == PackedRelocationType)
-            {
-                return CompatElfProblem.PackedRelocations;
-            }
-
-            if (type != RelocationType)
+            if (U32(header, 4) != RelocationType)
             {
                 continue;
             }
@@ -179,7 +174,7 @@ public sealed class CompatElfFile
     {
         for (int at = 0; at + RelocationSize <= table.Length; at += RelocationSize)
         {
-            relocations.Add(new CompatRelocation(U32(table, at), table[at + 4] & 0x0F, table[at + 5], table[at + 6]));
+            relocations.Add(new CompatRelocation(U32(table, at), (CompatRelocationType)(table[at + 4] & 0x0F), table[at + 5], table[at + 6]));
         }
     }
 

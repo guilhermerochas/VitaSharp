@@ -171,9 +171,7 @@ internal static class ThreadLibrary
 
         if (thread.Status != CompatThreadStatus.Dormant)
         {
-            uint timeout = kernel.Argument(1);
-            bool timed = (timeout & 3) == 0 && CompatKernelMemory.IsUser(timeout, 4);
-            kernel.Wait(CompatWaitKind.ThreadEnd, thread.Uid, timed ? kernel.Memory.Read32(timeout) : null, timed ? timeout : 0);
+            kernel.WaitFor(CompatWaitKind.ThreadEnd, thread.Uid, kernel.Argument(1));
         }
 
         return thread.ExitStatus;

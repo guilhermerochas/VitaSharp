@@ -115,6 +115,48 @@ public sealed class CompatKernelMemory(AllegrexCore core)
         return text.ToString();
     }
 
+    /// <summary>Writes a word the title may not want: an address that is not an aligned user one is left alone.</summary>
+    public void TryWrite32(uint address, uint value)
+    {
+        if ((address & 3) == 0 && IsUser(address, 4))
+        {
+            Write32(address, value);
+        }
+    }
+
+    /// <summary>Writes a kernel object's status: its size (the title's; 0: nothing is written), the name's 32 bytes, then
+    /// <paramref name="values"/>.</summary>
+    public uint WriteStatus(uint address, string name, ReadOnlySpan<uint> values)
+    {
+        const int NameLength = 32;
+        uint valuesAddress = address + 4 + NameLength;
+        uint size = 4 + NameLength + ((uint)values.Length * 4);
+        if ((address & 3) != 0 || !IsUser(address, size))
+        {
+            return CompatKernelError.IllegalAddress;
+        }
+
+        if (Read32(address) != 0)
+        {
+            Write32(address, size);
+            WriteText(address + 4, name, NameLength);
+            for (int i = 0; i < values.Length; i++)
+            {
+                Write32(valuesAddress + ((uint)i * 4), values[i]);
+            }
+        }
+
+        return CompatKernelError.Ok;
+    }
+
+    /// <summary>Writes a text in a field of <paramref name="length"/> bytes, the rest zeroed.</summary>
+    public void WriteText(uint address, string text, int length)
+    {
+        byte[] field = new byte[length];
+        Encoding.ASCII.GetBytes(text.AsSpan(0, Math.Min(text.Length, length)), field);
+        Write(address, field);
+    }
+
     /// <summary>The core's decoded blocks of [address, address + length) are dropped: the kernel wrote code there.</summary>
     public void CodeWritten(uint address, uint length)
     {

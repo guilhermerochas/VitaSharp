@@ -40,7 +40,8 @@ public sealed class CompatFunction(string library, uint nid, string? name, Compa
 /// Joins the modules' import stubs to what answers them, by library and NID. A stub is two instructions the module
 /// leaves for the kernel: a function another module exports gets a jump to it, everything else <c>jr $ra; syscall
 /// code</c>, where the code is the function's place in this table. A stub whose library only comes with a later module
-/// is patched when that module loads. The table only grows; the F8 reads it from another thread.
+/// is patched when that module loads, and waits again when it unloads. Variables go from module to module the same way: their
+/// addresses are put in the user's code and data. The table only grows; the F8 reads it from another thread.
 /// </summary>
 public sealed class CompatLinker(CompatKernelMemory memory)
 {
@@ -54,8 +55,13 @@ public sealed class CompatLinker(CompatKernelMemory memory)
     private readonly object _lock = new();
     private readonly List<CompatFunction> _functions = [];
     private readonly Dictionary<(string Library, uint Nid), uint> _codes = [];
-    private readonly Dictionary<(string Library, uint Nid), uint> _exports = [];
-    private readonly Dictionary<(string Library, uint Nid), List<uint>> _unlinkedStubs = [];
+    private readonly Dictionary<(string Library, uint Nid), Symbol> _exports = [];
+    private readonly Dictionary<(string Library, uint Nid), Symbol> _exportedVariables = [];
+    private readonly Dictionary<(string Library, uint Nid), List<Symbol>> _stubs = [];
+    private readonly List<CompatVariableImport> _variables = [];
+
+    /// <summary>An address of a module: an export or a stub.</summary>
+    private readonly record struct Symbol(int ModuleUid, uint Address);
 
     /// <summary>The NID of a function name: the first four bytes of its SHA-1.</summary>
     public static uint NidOf(string name)
@@ -72,7 +78,13 @@ public sealed class CompatLinker(CompatKernelMemory memory)
     /// <summary>Adds one of the kernel's own functions; returns its syscall code.</summary>
     public uint AddHandler(string library, string name, CompatSyscallHandler handler)
     {
-        return Add(new CompatFunction(library, NidOf(name), name, handler));
+        return AddHandler(library, NidOf(name), name, handler);
+    }
+
+    /// <summary>Adds a function whose NID is not its name's.</summary>
+    public uint AddHandler(string library, uint nid, string name, CompatSyscallHandler handler)
+    {
+        return Add(new CompatFunction(library, nid, name, handler));
     }
 
     /// <summary>The function of a syscall code; null when no stub was given that code.</summary>
@@ -94,6 +106,15 @@ public sealed class CompatLinker(CompatKernelMemory memory)
         }
     }
 
+    /// <summary>The variables the modules use that no loaded module exports.</summary>
+    public IReadOnlyList<CompatVariableImport> UnlinkedVariables()
+    {
+        lock (_lock)
+        {
+            return _variables.FindAll(variable => !_exportedVariables.ContainsKey((variable.Library, variable.Nid)));
+        }
+    }
+
     /// <summary>How many functions have a handler.</summary>
     public int HandlerCount
     {
@@ -106,8 +127,8 @@ public sealed class CompatLinker(CompatKernelMemory memory)
         }
     }
 
-    /// <summary>Links an import stub of <paramref name="module"/>.</summary>
-    public void LinkImport(string module, string library, uint nid, uint stub)
+    /// <summary>Links an import stub of a module.</summary>
+    public void LinkImport(int moduleUid, string module, string library, uint nid, uint stub)
     {
         (string, uint) key = (library, nid);
         if (!_codes.TryGetValue(key, out uint code))
@@ -120,38 +141,109 @@ public sealed class CompatLinker(CompatKernelMemory memory)
         function.Importer ??= module;
         if (function.Handler == null)
         {
-            if (_exports.TryGetValue(key, out uint target))
-            {
-                WriteJump(stub, target);
-                return;
-            }
-
-            if (!_unlinkedStubs.TryGetValue(key, out List<uint>? stubs))
+            if (!_stubs.TryGetValue(key, out List<Symbol>? stubs))
             {
                 stubs = [];
-                _unlinkedStubs[key] = stubs;
+                _stubs[key] = stubs;
             }
 
-            stubs.Add(stub);
+            stubs.Add(new Symbol(moduleUid, stub));
+            if (_exports.TryGetValue(key, out Symbol target))
+            {
+                WriteJump(stub, target.Address);
+                return;
+            }
         }
 
         WriteStub(stub, InstructionJrRa, SyscallInstruction(code));
     }
 
-    /// <summary>A module exports a function: the stubs that waited for it now jump there.</summary>
-    public void AddExport(string library, uint nid, uint address)
+    /// <summary>A module exports a function: the stubs that waited for it now jump there. The first module to export a
+    /// function keeps it.</summary>
+    public void AddExport(int moduleUid, string library, uint nid, uint address)
     {
         (string, uint) key = (library, nid);
         lock (_lock)
         {
-            _exports[key] = address;
+            if (!_exports.TryAdd(key, new Symbol(moduleUid, address)))
+            {
+                return;
+            }
         }
 
-        if (_unlinkedStubs.Remove(key, out List<uint>? stubs))
+        foreach (Symbol stub in _stubs.GetValueOrDefault(key) ?? [])
         {
-            foreach (uint stub in stubs)
+            WriteJump(stub.Address, address);
+        }
+    }
+
+    /// <summary>A module uses another's variable: linked now, or when a module exports it.</summary>
+    public void LinkVariable(CompatVariableImport variable)
+    {
+        bool exported;
+        Symbol target;
+        lock (_lock)
+        {
+            _variables.Add(variable);
+            exported = _exportedVariables.TryGetValue((variable.Library, variable.Nid), out target);
+        }
+
+        if (exported)
+        {
+            variable.Link(memory, target.Address);
+        }
+    }
+
+    /// <summary>A module exports a variable: the modules that use it get its address.</summary>
+    public void AddVariableExport(int moduleUid, string library, uint nid, uint address)
+    {
+        lock (_lock)
+        {
+            if (!_exportedVariables.TryAdd((library, nid), new Symbol(moduleUid, address)))
             {
-                WriteJump(stub, address);
+                return;
+            }
+        }
+
+        foreach (CompatVariableImport variable in _variables)
+        {
+            if (variable.Library == library && variable.Nid == nid)
+            {
+                variable.Link(memory, address);
+            }
+        }
+    }
+
+    /// <summary>A module goes away: nothing of it is linked any more, and who used its exports waits for another.</summary>
+    public void RemoveModule(int moduleUid)
+    {
+        List<(string Library, uint Nid)> functions = [.. _exports.Where(export => export.Value.ModuleUid == moduleUid).Select(export => export.Key)];
+        List<(string Library, uint Nid)> variables = [.. _exportedVariables.Where(export => export.Value.ModuleUid == moduleUid).Select(export => export.Key)];
+        lock (_lock)
+        {
+            functions.ForEach(key => _exports.Remove(key));
+            variables.ForEach(key => _exportedVariables.Remove(key));
+            _variables.RemoveAll(variable => variable.ModuleUid == moduleUid);
+        }
+
+        foreach (List<Symbol> stubs in _stubs.Values)
+        {
+            stubs.RemoveAll(stub => stub.ModuleUid == moduleUid);
+        }
+
+        foreach ((string, uint) key in functions)
+        {
+            foreach (Symbol stub in _stubs.GetValueOrDefault(key) ?? [])
+            {
+                WriteStub(stub.Address, InstructionJrRa, SyscallInstruction(_codes[key]));
+            }
+        }
+
+        foreach (CompatVariableImport variable in _variables)
+        {
+            if (variables.Contains((variable.Library, variable.Nid)))
+            {
+                variable.Unlink(memory);
             }
         }
     }

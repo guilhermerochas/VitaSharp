@@ -9,7 +9,7 @@ namespace VitaSharp.Tests;
 /// The compat core's kernel in C# (docs/notes/psp-compat.md "Reimplemented kernel"): modules built here in memory run on
 /// the Allegrex and call it. One test per contract: load, relocation, imports by NID, system calls, threads, unknown NID.
 /// </summary>
-public sealed class CompatKernelTests
+public sealed partial class CompatKernelTests
 {
     private const string Threads = "ThreadManForUser";
     private const string MemoryCalls = "SysMemUserForUser";
@@ -304,7 +304,7 @@ public sealed class CompatKernelTests
         Assert.Contains(warnings, line => line.Contains("no handler: module unknown called TestMissing NID 0x12345678", StringComparison.Ordinal));
         IReadOnlyList<string> lines = rig._kernel.DiagnosticLines();
         Assert.StartsWith("compat kernel: reimplemented (C#), state Exited, modules unknown at 0x08804000", lines[0], StringComparison.Ordinal);
-        Assert.Equal("compat kernel: no handler: TestMissing NID 0x12345678 (module unknown), calls 2", Assert.Single(lines.Skip(1)));
+        Assert.Equal("compat kernel: no handler: TestMissing NID 0x12345678 (module unknown), calls 2", Assert.Single(lines, line => line.Contains("no handler: ", StringComparison.Ordinal)));
     }
 
     /// <summary>An exception of the title's code stops it with the reason and the place.</summary>

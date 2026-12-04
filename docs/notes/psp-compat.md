@@ -437,6 +437,17 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
 - **Modules** (`CompatElfFile`, `CompatModuleLoader`): an unencrypted ELF or PRX; a PRX goes to the lowest free address of
   the user partition (`0x08800000..0x0A000000`, the first `0x4000` bytes are the console's usersystemlib) and its
   relocations (types 16, 32, 26, HI16, LO16) are applied. `~PSP`/`~SCE` answer `0x80020148`.
+- **Program files** (`CompatProgramFile`, `CompatPackedRelocations`): the module itself or an `EBOOT.PBP` (its `DATA.PSP`
+  part); packed relocations (type B, program header `0x700000A1`). A cut file or a bad relocation answers `0x8002012D`
+  and takes no memory.
+- **Variables** (`CompatVariableImport`): the address of another module's variable goes into the user's code and data,
+  whichever of the two loads first. Without an exporter the places keep what the file has.
+- **Title's modules** (`ModuleLibrary`, `CompatKernel.Modules`): load (path or buffer), start, stop, unload, self unload
+  and the questions about modules. `module_start`/`module_stop` run on their own thread, made with the module's thread
+  parameters; their result decides what becomes of the module. Paths go through `CompatKernel.ReadFile`, which finds
+  nothing until slice 5. Text and data sizes come from the segments, not the sections.
+- **Synchronization** (`SemaphoreLibrary`, `EventFlagLibrary`): semaphores and event flags. The "CB" waits are plain waits
+  until there are callbacks.
 - **Imports and exports** (`CompatLinker`): by library and NID (the first four bytes of the name's SHA-1). An import stub
   becomes a jump to the function another module exports, else `jr $ra; syscall code`, the code being the function's
   place in the table. A library that comes with a later module patches the stubs that waited for it.
@@ -461,9 +472,10 @@ Slices (40 minutes each, each with synthetic modules):
 1. Done: module load, relocation, linking, system calls, threads (create, start, exit, delete, delay, sleep, wake-up,
    wait for the end), memory blocks, standard output, exit (`CompatKernelTests`). Nothing is started by ScePspemu yet:
    `sceCompatInitEx` makes the kernel and still answers `0x80020004`.
-2. Program files: the `EBOOT.PBP` container, packed relocations (type B), variable imports, the module's thread
-   parameters, `ModuleMgrForUser`.
-3. Semaphores, event flags, mutexes, message boxes, pools; callbacks.
+2. Done: program files: the `EBOOT.PBP` container, packed relocations (type B), variable imports, the module's thread
+   parameters, `ModuleMgrForUser` (`CompatKernelTests.Modules`). Left for slice 5: `sceKernelLoadModuleByID` (files).
+3. In progress: semaphores and event flags done (`CompatKernelTests.Synchronization`); left: mutexes, message boxes,
+   pools, callbacks.
 4. Interrupts and time: vblank, timers, alarms; the core's halt; the kernel under `CompatCoreRunner` and its save state.
 5. ScePspemu: handshake, request rings; the title's files through it (`IoFileMgrForUser`).
 6. Display and controller: a homebrew shows its picture and takes input.
@@ -475,7 +487,10 @@ Slices (40 minutes each, each with synthetic modules):
 
 **F8 (`compat_core.txt`)**, only with this kernel in use: `compat kernel: reimplemented (C#), state <Stopped|Running|Idle|
 Exited|Failed>, modules <name at address>, functions with a handler N, without N`, and one line per imported function
-nothing answers: `compat kernel: no handler: <library> NID 0x... (module <name>), calls N`.
+nothing answers: `compat kernel: no handler: <library> NID 0x... (module <name>), calls N`. Then one line per module
+(`module <name>: file <Module|Pbp>, <status>, size, relocations, start, stop`), what each thread waited for when the title
+went idle (`idle threads:`), the last file refused and why (`last file refused:`), and each variable without an exporter
+(`no exporter: variable <library> NID 0x... (module <name>), places N`).
 
 ### PSP kernel (emulator option)
 

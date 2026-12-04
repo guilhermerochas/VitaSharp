@@ -26,6 +26,10 @@ public sealed partial class CompatKernel
     private CompatThread? _current;
     private long _lastReadyOrder;
     private long _firstReadyOrder;
+    private long _lastWaitOrder;
+
+    /// <summary>What each thread waited for when the kernel had none left to run (the F8 reads it from another thread).</summary>
+    private string? _idleThreads;
 
     /// <summary>The thread on the core.</summary>
     internal CompatThread? Current => _current;
@@ -63,7 +67,7 @@ public sealed partial class CompatKernel
         int uid = NewUid();
 
         // $gp is the one of the module the thread starts in
-        uint globalPointer = Array.Find(_modules, module => module.Contains(entry))?.GlobalPointer ?? _core.Gpr[28];
+        uint globalPointer = FindModuleAt(entry)?.GlobalPointer ?? _core.Gpr[28];
         _threads[uid] = new CompatThread(uid, name, entry, priority, stack, wholeStack, attributes, globalPointer);
         return (uint)uid;
     }
@@ -115,6 +119,7 @@ public sealed partial class CompatKernel
         thread.Status = CompatThreadStatus.Waiting;
         thread.WaitKind = kind;
         thread.WaitUid = uid;
+        thread.WaitOrder = ++_lastWaitOrder;
         thread.WakeTimeUs = TimeUs + microseconds;
         thread.TimeoutAddress = timeoutAddress;
         if (microseconds != null)
@@ -141,9 +146,16 @@ public sealed partial class CompatKernel
     /// dormant, and whoever waits for its end goes on.</summary>
     internal void EndCurrentThread(uint status)
     {
+        EndThread(_current!, status);
+    }
+
+    /// <summary>Ends a thread; one that ran a module's start or stop function goes away, and its module with it or not.</summary>
+    private void EndThread(CompatThread ended, uint status)
+    {
         uint exitStatus = CompatKernelError.IsError(status) ? CompatKernelError.IllegalArgument : status;
-        CompatThread ended = _current!;
         ended.Status = CompatThreadStatus.Dormant;
+        ended.WaitKind = CompatWaitKind.None;
+        ended.WakeTimeUs = null;
         ended.ExitStatus = exitStatus;
         foreach (CompatThread thread in _threads.Values)
         {
@@ -152,13 +164,22 @@ public sealed partial class CompatKernel
                 Wake(thread, exitStatus);
             }
         }
+
+        if (ended.ModuleCall is { } call)
+        {
+            ended.ModuleCall = null;
+            DeleteThread(ended);
+            EndModuleCall(call, exitStatus);
+        }
     }
 
     /// <summary>Forgets a dormant thread and gives its stack back.</summary>
     internal void DeleteThread(CompatThread thread)
     {
-        _threads.Remove(thread.Uid);
-        UserPartition.Free(thread.StackAddress);
+        if (_threads.Remove(thread.Uid))
+        {
+            UserPartition.Free(thread.StackAddress);
+        }
     }
 
     /// <summary>The function of a thread returned: its result is the exit status.</summary>
@@ -168,12 +189,25 @@ public sealed partial class CompatKernel
         return 0;
     }
 
+    /// <summary>The most a start or stop function's arguments take of its stack.</summary>
+    internal static uint LargestModuleArguments(CompatThreadParameters parameters)
+    {
+        return (parameters.StackSize != 0 ? parameters.StackSize : RootThreadStackSize) / 2;
+    }
+
     private void MakeReady(CompatThread thread)
     {
         thread.Status = CompatThreadStatus.Ready;
         thread.WaitKind = CompatWaitKind.None;
         thread.WakeTimeUs = null;
         thread.ReadyOrder = ++_lastReadyOrder;
+    }
+
+    private static string DescribeWait(CompatThread thread)
+    {
+        return thread.Status == CompatThreadStatus.Waiting
+            ? string.Create(CultureInfo.InvariantCulture, $"{thread.Name} {thread.WaitKind} {thread.WaitUid}")
+            : $"{thread.Name} {thread.Status}";
     }
 
     private CompatThread? BestReadyThread()
@@ -223,7 +257,9 @@ public sealed partial class CompatKernel
         long now = TimeUs;
         while (NextToWake() is { } thread && thread.WakeTimeUs <= now)
         {
-            Wake(thread, thread.WaitKind == CompatWaitKind.Delay ? CompatKernelError.Ok : CompatKernelError.WaitTimeout);
+            CompatWaitKind kind = thread.WaitKind;
+            Wake(thread, kind == CompatWaitKind.Delay ? CompatKernelError.Ok : CompatKernelError.WaitTimeout);
+            WaitTimedOut(thread, kind);
         }
     }
 
@@ -256,6 +292,7 @@ public sealed partial class CompatKernel
             CompatThread? waiting = NextToWake();
             if (waiting == null)
             {
+                _idleThreads = string.Join(", ", _threads.Values.Select(DescribeWait));
                 StopWith(CompatKernelState.Idle);
                 return;
             }
