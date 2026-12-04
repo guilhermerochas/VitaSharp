@@ -4,7 +4,13 @@ namespace VitaSharp.Core.Compat.Kernel;
 public static class CompatKernelError
 {
     public const uint Ok = 0;
+    public const uint BadArgument = 0x80000004;
+    public const uint Already = 0x80000020;
+    public const uint Busy = 0x80000021;
+    public const uint OutOfMemory = 0x80000022;
     public const uint PrivilegeRequired = 0x80000023;
+    public const uint InvalidId = 0x80000100;
+    public const uint InvalidIndex = 0x80000102;
     public const uint InvalidPointer = 0x80000103;
     public const uint InvalidSize = 0x80000104;
     public const uint InvalidMode = 0x80000107;

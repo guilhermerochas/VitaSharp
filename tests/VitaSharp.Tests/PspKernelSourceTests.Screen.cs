@@ -1,3 +1,4 @@
+using VitaSharp.Core.Compat.Ge;
 using VitaSharp.Core.Compat.Kernel;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
@@ -97,6 +98,105 @@ public sealed partial class PspKernelSourceTests
             StartTitle(program.Build(), block);
 
             WaitForPicture(address, (x, y) => format == 3 ? (uint)((y * stride) + x) : Colour((ushort)((y * stride) + x), format));
+
+            Assert.Equal(0, Call(Compat, "sceCompatStop"));
+        });
+    }
+
+    /// <summary>A rasterizer that fills each triangle with its first vertex's colour, in memory.</summary>
+    private sealed class FlatRasterizer : IGeRasterizer
+    {
+        private static bool Inside(float x, float y, GeVertex from, GeVertex to, float area)
+        {
+            return (((to.X - from.X) * (y - from.Y)) - ((to.Y - from.Y) * (x - from.X))) * area >= 0;
+        }
+
+        public void Draw(GeTopology topology, ReadOnlySpan<GeVertex> vertices, GeRenderState state, GeSurface color, GeSurface? depth, IGeMemory memory)
+        {
+            for (int i = 0; i + 2 < vertices.Length; i += 3)
+            {
+                GeVertex a = vertices[i];
+                GeVertex b = vertices[i + 1];
+                GeVertex c = vertices[i + 2];
+                float area = ((b.X - a.X) * (c.Y - a.Y)) - ((b.Y - a.Y) * (c.X - a.X));
+                for (int pixel = 0; area != 0 && pixel < Width * Height; pixel++)
+                {
+                    (float x, float y) = ((pixel % Width) + 0.5f, (pixel / Width) + 0.5f);
+                    if (Inside(x, y, a, b, area) && Inside(x, y, b, c, area) && Inside(x, y, c, a, area))
+                    {
+                        memory.Write32(color.Address + (uint)((((pixel / Width) * color.Stride) + (pixel % Width)) * 4), a.Color);
+                    }
+                }
+            }
+        }
+
+        public void Flush(IGeMemory memory)
+        {
+        }
+
+        public bool Holds(uint address, int length)
+        {
+            return false;
+        }
+
+        public void Invalidate(uint address, int length)
+        {
+        }
+    }
+
+    private static byte[] Corner(uint colour, int x, int y)
+    {
+        return [.. BitConverter.GetBytes(colour), .. BitConverter.GetBytes((short)x), .. BitConverter.GetBytes((short)y), 0, 0, 0, 0];
+    }
+
+    /// <summary>A title gives the GE a list with a background, a rectangle and a triangle, waits for it and shows it.</summary>
+    [Fact]
+    public void ATitleDrawsWithTheGe()
+    {
+        const uint Background = 0xFF402010;
+        const uint Rectangle = 0xFF00FF00;
+        const uint Sprites = 6;
+        const uint Triangles = 3;
+        const string Graphics = "sceGe_user";
+        (int block, uint address) = AllocateScreen();
+        CompatPrxBuilder program = new("drawing");
+        program.Address(A0, "list").Set(A1, 0).Set(A2, 0xFFFFFFFF).Set(A3, 0).Call(Graphics, "sceGeListEnQueue").Set(A0, 0).Call(Graphics, "sceGeDrawSync");
+        program.Set(A0, 0x44000000).Set(A1, 512).Set(A2, 3).Set(A3, 1).Call(Display, "sceDisplaySetFrameBuf").Call("ThreadManForUser", "sceKernelSleepThread");
+        uint vertices = 0x08804000 + program.Size;
+        program.Data("vertices", [
+            .. Corner(Background, 0, 0), .. Corner(Background, Width, Height), .. Corner(Rectangle, 320, 40), .. Corner(Rectangle, 420, 90),
+            .. Corner(White, 100, 50), .. Corner(White, 300, 50), .. Corner(White, 100, 250),
+        ]);
+        uint[] list =
+        [
+            ((uint)GeCommand.Base << 24) | 0x080000,
+            (uint)GeCommand.FrameBufferPointer << 24,
+            ((uint)GeCommand.FrameBufferWidth << 24) | 0x040000 | 512,
+            ((uint)GeCommand.FrameBufferPixelFormat << 24) | 3,
+            (uint)GeCommand.Scissor1 << 24,
+            ((uint)GeCommand.Scissor2 << 24) | (Width - 1) | ((Height - 1) << 10),
+            ((uint)GeCommand.VertexType << 24) | (1u << 23) | (7u << 2) | (2u << 7),
+            ((uint)GeCommand.VertexAddress << 24) | (vertices & 0xFFFFFF),
+            ((uint)GeCommand.Primitive << 24) | (Sprites << 16) | 4,
+            ((uint)GeCommand.Primitive << 24) | (Triangles << 16) | 3,
+            (uint)GeCommand.Finish << 24,
+            (uint)GeCommand.End << 24,
+        ];
+        program.Data("list", [.. list.SelectMany(BitConverter.GetBytes)]);
+        _harness.OnGuest(_ =>
+        {
+            Compat.Hardware.Ge!.RasterizerFactory = () => new FlatRasterizer();
+            StartTitle(program.Build(), block);
+
+            WaitForPicture(address, (x, y) =>
+            {
+                if (x is >= 320 and < 420 && y is >= 40 and < 90)
+                {
+                    return Rectangle;
+                }
+
+                return x >= 100 && y >= 50 && x + y <= 349 ? White : Background;
+            });
 
             Assert.Equal(0, Call(Compat, "sceCompatStop"));
         });

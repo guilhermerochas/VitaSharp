@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text;
 using VitaSharp.Core.Compat;
 using VitaSharp.Core.Compat.Allegrex;
+using VitaSharp.Core.Compat.Ge;
 
 namespace VitaSharp.Tests;
 
@@ -10,7 +11,7 @@ namespace VitaSharp.Tests;
 /// mailbox: the protocol's own layout (docs/notes/psp-compat.md), files in memory, the console's error codes. It serves a
 /// request as its doorbell rings, or when the test says so (<see cref="Answers"/>).
 /// </summary>
-public sealed class CompatTestHost : IAllegrexBus
+public sealed class CompatTestHost : IAllegrexBus, IGeMemory
 {
     private const uint HandshakeWord = 0x0BD78000;
     private const uint TitlePath = 0x09FF0008;
@@ -102,6 +103,11 @@ public sealed class CompatTestHost : IAllegrexBus
         }
 
         _taken.Clear();
+    }
+
+    public Span<byte> Span(uint physical, int length)
+    {
+        return _ram.Span(physical, length);
     }
 
     public byte Read8(uint address)

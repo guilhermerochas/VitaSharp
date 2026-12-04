@@ -251,7 +251,14 @@ public sealed partial class GeEngine : IDisposable
 
     private uint MatrixRegister(uint offset)
     {
-        (float[] matrix, uint start) = offset switch
+        (float[] matrix, uint start) = MatrixOf(offset);
+        return BitConverter.SingleToUInt32Bits(matrix[(offset - start) / 4]) >> 8;
+    }
+
+    /// <summary>The matrix a register is in, and its first register.</summary>
+    private (float[] Matrix, uint Start) MatrixOf(uint offset)
+    {
+        return offset switch
         {
             < RegisterWorld => (_bones, (uint)RegisterBones),
             < RegisterView => (_world, (uint)RegisterWorld),
@@ -259,7 +266,6 @@ public sealed partial class GeEngine : IDisposable
             < RegisterTexGen => (_projection, (uint)RegisterProjection),
             _ => (_texGen, (uint)RegisterTexGen),
         };
-        return BitConverter.SingleToUInt32Bits(matrix[(offset - start) / 4]) >> 8;
     }
 
     private void WriteRegister(uint offset, uint value)
@@ -338,6 +344,13 @@ public sealed partial class GeEngine : IDisposable
                     break;
                 case RegisterEdramEnabledSize:
                     _edramEnabledSize = value;
+                    break;
+                case >= RegisterCommands and < RegisterBones:
+                    _commands[(offset - RegisterCommands) / 4] = value;
+                    break;
+                case >= RegisterBones and < RegisterMatricesEnd:
+                    (float[] matrix, uint first) = MatrixOf(offset);
+                    matrix[(offset - first) / 4] = BitConverter.UInt32BitsToSingle(value << 8);
                     break;
             }
         }

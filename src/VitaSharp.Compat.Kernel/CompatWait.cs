@@ -26,6 +26,12 @@ public enum CompatWaitKind
     /// <summary>The next sample of the pad, which goes to <see cref="CompatWait.ResultAddress"/>.</summary>
     Controller,
 
+    /// <summary>The end of display list <see cref="CompatWait.Uid"/>.</summary>
+    DisplayList,
+
+    /// <summary>The end of every display list.</summary>
+    Drawing,
+
     /// <summary>ScePspemu's answer to request <see cref="CompatWait.Uid"/>.</summary>
     Host,
 }
