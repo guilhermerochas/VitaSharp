@@ -30,7 +30,12 @@ internal sealed partial class GameSession : IDisposable
     {
         Directory.CreateDirectory(fsRoot);
         // the guest memory is one per host process and stays after a game: the next one runs in it
-        _emulator = new Emulator(new EmulatorOptions { FsRoot = fsRoot, Memory = GuestMemory.Instance });
+        _emulator = new Emulator(new EmulatorOptions
+        {
+            FsRoot = fsRoot,
+            SaveData = SaveFolder.Open(fsRoot, Path.GetDirectoryName(shaderCache)!),
+            Memory = GuestMemory.Instance,
+        });
         _rendererOptions = new VulkanRendererOptions
         {
             ShaderCacheDir = shaderCache,

@@ -3589,7 +3589,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [x] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
     `audio_sample_batch`. Falta o usuário testar no RetroArch, com uma DLL nova: o som do jogo, o jogo parado com o menu
     aberto e o avanço rápido.
-  - [ ] Fatia 4: pasta `save` do frontend (pacotes, opções e mensagens feitos).
+  - [x] Fatia 4: os saves dos jogos ficam na pasta de saves do frontend (`VitaSharp/savedata`); um save antigo é copiado quando
+    o jogo abre, sem apagar o original. Testes: `LibretroCoreTests.Saves.cs`. Falta o usuário testar no RetroArch, com uma DLL
+    nova: abrir um jogo que já tem save, salvar e ver a pasta `saves/VitaSharp/savedata`.
   - [x] Fatia 5: salvar e carregar estado pelo menu do frontend (`retro_serialize`, `retro_unserialize`). Sem rewind,
     runahead e netplay, e o `.info` diz isso. Falta o usuário testar no RetroArch, com uma DLL e um `.info` novos: salvar,
     jogar mais um pouco, carregar; fechar o jogo, abrir de novo e carregar.
