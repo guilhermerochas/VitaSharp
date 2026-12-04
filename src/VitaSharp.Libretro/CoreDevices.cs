@@ -31,6 +31,8 @@ internal sealed unsafe class CoreDevices
     private readonly ArControls _arControls;
     private readonly HidMouse? _mouse;
     private readonly SystemDialogs _dialogs;
+    private readonly MouseStick _mouseStick = new();
+    private MouseMode _mouseMode = ChosenMouseMode();
 
     /// <param name="host">The services of the game's emulator, before it starts.</param>
     /// <param name="dataRoot">The data folder (it has the AR cards' pictures).</param>
@@ -114,8 +116,8 @@ internal sealed unsafe class CoreDevices
                 ReadMouse(_mouse, wheel, input);
             }
 
-            _arControls.ReadMouse(wheel, false, input);
-            Pad.Read(input, _keyboard, _arControls, _dialogs); // the pointer last (RetroTouch)
+            _arControls.ReadMouse(wheel, _mouseMode != MouseMode.Motion, input);
+            Pad.Read(input, ReadMouseStick(input), _keyboard, _arControls, _dialogs); // the pointer last (RetroTouch)
         }
 
         _motion?.Update();
@@ -125,6 +127,8 @@ internal sealed unsafe class CoreDevices
         if (CoreOptions.Changed())
         {
             _arCards.SetEnabled(CoreOptions.IsOn(CoreOptions.ArCards));
+            _mouseMode = ChosenMouseMode();
+            _mouseStick.Reset();
         }
     }
 
@@ -135,6 +139,31 @@ internal sealed unsafe class CoreDevices
         _rumble?.Stop();
         _microphone?.Dispose();
         _keyboard.Remove();
+    }
+
+    /// <summary>The option: the desktop's modes, where <see cref="MouseMode.Motion"/> is the default one.</summary>
+    private static MouseMode ChosenMouseMode() => CoreOptions.Get(CoreOptions.MouseStick) switch
+    {
+        "right" => MouseMode.RightStick,
+        "left" => MouseMode.LeftStick,
+        _ => MouseMode.Motion,
+    };
+
+    /// <summary>The stick the mouse moves; with the option off it is at rest and the frontend is not asked.</summary>
+    private MappedInput ReadMouseStick(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
+    {
+        if (_mouseMode != MouseMode.Motion)
+        {
+            _mouseStick.Add(input(0, RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseX), input(0, RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseY));
+            if (_dialogs.HasPad)
+            {
+                _mouseStick.Reset(); // the mouse presses the dialog's buttons
+            }
+        }
+
+        MappedInput stick = _mouseStick.Mapped(_mouseMode);
+        ArCardsInput.KeepRightStickFromGame(ref stick, _arCards.Active);
+        return stick;
     }
 
     private static string Source(object? device) => device != null ? "from the frontend" : "none (the frontend has none)";
