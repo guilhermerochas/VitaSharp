@@ -50,6 +50,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     public int InitPriority { get; }
     public int Priority { get; set; }
     public uint Attr { get; }
+
+    /// <summary>The thread runs while its process is suspended: the process's core dump handler, which SceCoredump runs
+    /// during the dump (processmgr creates it with the attribute bit 23).</summary>
+    internal bool RunsWhileSuspended { get; set; }
+
     public int Affinity { get; set; }
     /// <summary>The thread currently holds one of the emulated CPU cores (see <see cref="Scheduler"/>).</summary>
     public bool HasCore;
@@ -1278,7 +1283,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
 
     /// <summary>The thread's process is suspended (an application sent to the background by the shell), and the thread
     /// may stop here: not while its process has a GPU scene open, which the other processes would wait for.</summary>
-    private bool ProcessSuspended => _emu.Suspended && !_emu.Gpu.HasOpenScene(_emu.Pid);
+    private bool ProcessSuspended => _emu.Suspended && !RunsWhileSuspended && !_emu.Gpu.HasOpenScene(_emu.Pid);
 
     /// <summary>The emulation is paused (<see cref="EmulationPause"/>) and the thread may stop here: every thread but the
     /// one that has a GPU scene open, which goes on until it ends the scene so the GPU completes the frame.</summary>

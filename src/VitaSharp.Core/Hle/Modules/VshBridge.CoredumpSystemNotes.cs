@@ -13,6 +13,10 @@ namespace VitaSharp.Core.Hle.Modules;
 //   EXTNL_PROC_INFO 0x101E v6: the process count, then per process (0x8100fed0) a 0x5C-byte record (the same with one
 //     more word at +8), the path and the fingerprint; 0x114 zeros. The kernel's process is in it only when the dumped
 //     process is a system program.
+//   USER_INFO 0x1022 v6: 0, the bytes written, then the 0x4000 bytes the process's core dump handler wrote
+//     (sceCoredumpWriteUserData), only of a process that registered one. It is the program's own diagnostic data: the
+//     module adds nothing of the console's account.
+//   TTY_INFO 0x102A v8: 0, 0x1000, then the process's TTY text (zeros on a retail unit: SysmemKernel.ProcessTty).
 //   SCREENSHOT_INFO 0x102B v8: 0, the framebuffer's memory block, width, height, pixel format, then 4 bytes per pixel
 //     without the pitch's rest. A picture larger than 960x544 is left out.
 //   EVENT_LOG_INFO 0x102C v9: 0, the record count (16 bits), 0, then 0x800 bytes of the event log.
@@ -22,10 +26,10 @@ namespace VitaSharp.Core.Hle.Modules;
 //     and the bytes written so far (0 for a note the dump does not have, and for the summary itself).
 public sealed partial class VshBridge
 {
-    internal const uint NoteExternalProcessInfo = 0x101E, NoteScreenshotInfo = 0x102B, NoteEventLogInfo = 0x102C,
+    internal const uint NoteUserInfo = 0x1022, NoteTtyInfo = 0x102A, NoteExternalProcessInfo = 0x101E, NoteScreenshotInfo = 0x102B, NoteEventLogInfo = 0x102C,
         NoteGpuActivityInfo = 0x2001, NoteTtyInfo2 = 0x1031, NoteSummaryInfo = 0x102E;
 
-    const int ProcessRecordSize = 0x58, ExternalProcessReserve = 0x114, EventLogDumpSize = 0x800, TtyDumpSize = 0x1000,
+    const int ProcessRecordSize = 0x58, ExternalProcessReserve = 0x114, EventLogDumpSize = 0x800, UserDataSize = 0x4000, TtyDumpSize = 0x1000,
         GpuActivityMaxSize = 0x1000, ScreenshotMaxWidth = 960, ScreenshotMaxHeight = 544;
 
     /// <summary>The module's table of notes (0x81015044): the types in the order of the file.</summary>
@@ -40,9 +44,15 @@ public sealed partial class VshBridge
     private ProcessmgrKernel Processmgr => Emu.Hle.Modules.OfType<ProcessmgrKernel>().First();
 
     /// <summary>The notes of the system's data, in the order of the module's table.</summary>
-    private void AddSystemNotes(List<byte[]> notes, Emulator process)
+    private void AddSystemNotes(List<byte[]> notes, Emulator process, bool runHandler)
     {
         notes.Add(CoreNote("EXTNL_PROC_INFO", NoteExternalProcessInfo, 6, ExternalProcessInfo(process)));
+        if (runHandler && UserInfo(process) is { } user)
+        {
+            notes.Add(CoreNote("USER_INFO", NoteUserInfo, 6, user));
+        }
+
+        notes.Add(CoreNote("TTY_INFO", NoteTtyInfo, 8, TtyInfo(process)));
         if (ScreenshotInfo(process) is { } screenshot)
         {
             notes.Add(CoreNote("SCREENSHOT_INFO", NoteScreenshotInfo, 8, screenshot));
@@ -52,6 +62,35 @@ public sealed partial class VshBridge
         notes.Add(CoreNote("GPU_ACT_INFO", NoteGpuActivityInfo, 8, GpuActivityInfo()));
         notes.Add(CoreNote("TTY_INFO2", NoteTtyInfo2, 0x13, TtyInfo2()));
         notes.Add(CoreNote("SUMMARY_INFO", NoteSummaryInfo, 0x11, SummaryInfo(notes)));
+    }
+
+    /// <summary>What the process's core dump handler writes while it runs; null without a handler.</summary>
+    private static byte[]? UserInfo(Emulator process)
+    {
+        // the process's own modules: its process object is the one its registration wrote
+        ProcessmgrKernel processmgr = process.Hle.Modules.OfType<ProcessmgrKernel>().First();
+        if (processmgr.NID_A1CF74FAThroughEntry(process.Pid) != 1)
+        {
+            return null;
+        }
+
+        SystemSoftware software = process.Hle.Modules.OfType<SystemSoftware>().First();
+        software.BeginCoredumpUserData(UserDataSize);
+        processmgr.RunCoredumpHandler(process);
+        byte[] data = software.EndCoredumpUserData(out int written);
+        byte[] body = new byte[8 + UserDataSize];
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(4), written);
+        data.CopyTo(body, 8);
+        return body;
+    }
+
+    private byte[] TtyInfo(Emulator process)
+    {
+        byte[] body = new byte[8 + TtyDumpSize];
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(4), TtyDumpSize);
+        SysmemKernel sysmem = (Emu.Vita.KernelProcess ?? Emu).Hle.Modules.OfType<SysmemKernel>().First();
+        sysmem.ProcessTty(process.Pid, TtyDumpSize).CopyTo(body, 8);
+        return body;
     }
 
     private byte[] ProcessInfo(Emulator process)

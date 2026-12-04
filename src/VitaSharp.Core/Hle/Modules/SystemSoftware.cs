@@ -1,3 +1,4 @@
+using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
 
@@ -30,30 +31,114 @@ public sealed partial class SystemSoftware : HleModule
     /// <summary>Ends the process's common dialog session (the lease the dialog framework took): none is held here.</summary>
     [Hle] int sceKernelCDialogSessionClose() => 0;
 
-    /// <summary>(handler): the process's core dump handler, run by SceCoredump when the process crashes (SceCoredump
-    /// FW 3.74: NULL 0x800A0000; a second registration 0x800A0002). A crash here is reported by the emulator instead.</summary>
+    const int CoredumpInvalid = unchecked((int)0x800A0000), CoredumpAlreadyRegistered = unchecked((int)0x800A0002),
+        CoredumpNotDumping = unchecked((int)0x800A0003);
+
+    ProcessmgrKernel Processmgr => Emu.Hle.Modules.OfType<ProcessmgrKernel>().First();
+
+    /// <summary>(handler, stack size, common): the process's core dump handler, which SceCoredump runs while it dumps the
+    /// process (FW 3.74 0x81006abc): processmgr keeps it. NULL 0x800A0000; a second registration 0x800A0002; another
+    /// error of processmgr's (a stack under 0x1000 bytes) 0x800A0000.</summary>
     [Hle]
-    int sceCoredumpRegisterCoredumpHandler(uint handler)
+    int sceCoredumpRegisterCoredumpHandler(uint handler, uint stackSize, uint common)
     {
-        if (handler == 0) return unchecked((int)0x800A0000);
-        if (_coredumpHandler != 0) return unchecked((int)0x800A0002);
-        _coredumpHandler = handler;
-        return 0;
+        if (handler == 0)
+        {
+            return CoredumpInvalid;
+        }
+
+        int result = Processmgr.NID_21A6F0ECThroughEntry(handler, stackSize, common);
+        if (result == 0)
+        {
+            _coredumpHandler = handler;
+            return 0;
+        }
+
+        return result == CoredumpAlreadyRegistered ? CoredumpAlreadyRegistered : CoredumpInvalid;
     }
+
+    /// <summary>The handler the process registered (in save states; processmgr's process object has the one that runs).</summary>
     uint _coredumpHandler;
 
-    [Hle] int sceCoredumpUnregisterCoredumpHandler() { _coredumpHandler = 0; return 0; }
+    /// <summary>Unregisters it: processmgr's result (none registered: 0x800A0001).</summary>
+    [Hle]
+    int sceCoredumpUnregisterCoredumpHandler()
+    {
+        int result = Processmgr.NID_33B3D026ThroughEntry();
+        if (result == 0)
+        {
+            _coredumpHandler = 0;
+        }
 
-    /// <summary>(const void *data, SceSize size): user data the next core dump of the process carries (SceCoredumpNounlink;
-    /// a game calls it with its own crash context). The latest block is kept here; a crash is reported by the emulator,
-    /// which has no core dump file to put it in.</summary>
+        return result;
+    }
+
+    /// <summary>(const void *data, SceSize size): called by the core dump handler: appends to the dump's USER_INFO as much
+    /// as fits (FW 3.74 SceCoredumpNounlink 0x8101254c) and returns how many bytes. Outside a dump 0x800A0003; data the
+    /// process cannot read 0x800A0000.</summary>
     [Hle]
     int sceCoredumpWriteUserData(uint data, uint size)
     {
-        _coredumpUserData = data == 0 || size == 0 ? [] : GuestMemory.ReadSpan(data, (int)Math.Min(size, 0x10000u)).ToArray();
-        return 0;
+        lock (_coredumpUserLock)
+        {
+            if (!_coredumpRunning)
+            {
+                return CoredumpNotDumping;
+            }
+
+            int length = (int)Math.Min(size, (uint)(_coredumpUserData.Length - _coredumpUserWritten));
+            if (length > 0 && (!KernelSpace.IsUserRange(data, (uint)length) || !GuestMemory.IsMapped(data) || !GuestMemory.IsMapped(data + (uint)length - 1)))
+            {
+                return CoredumpInvalid;
+            }
+
+            if (length > 0)
+            {
+                GuestMemory.ReadSpan(data, length).CopyTo(_coredumpUserData.AsSpan(_coredumpUserWritten));
+            }
+
+            _coredumpUserWritten += length;
+            return length;
+        }
     }
+
+    /// <summary>The buffer of the dump being written; empty outside a dump.</summary>
     byte[] _coredumpUserData = [];
+
+    /// <summary>A dump is taking the handler's data (a state of an older build may hold data without one).</summary>
+    [SaveState.SnapshotIgnore]
+    bool _coredumpRunning;
+
+    [SaveState.SnapshotIgnore]
+    int _coredumpUserWritten;
+
+    [SaveState.SnapshotIgnore]
+    readonly object _coredumpUserLock = new();
+
+    /// <summary>The dump's buffer for the handler's data, of <paramref name="size"/> bytes.</summary>
+    internal void BeginCoredumpUserData(int size)
+    {
+        lock (_coredumpUserLock)
+        {
+            _coredumpRunning = true;
+            _coredumpUserData = new byte[size];
+            _coredumpUserWritten = 0;
+        }
+    }
+
+    /// <summary>Takes the buffer back: the handler's data from here on is refused.</summary>
+    internal byte[] EndCoredumpUserData(out int written)
+    {
+        lock (_coredumpUserLock)
+        {
+            byte[] data = _coredumpUserData;
+            written = _coredumpUserWritten;
+            _coredumpRunning = false;
+            _coredumpUserData = [];
+            _coredumpUserWritten = 0;
+            return data;
+        }
+    }
 
     // ------------------------------------------------------------------ SceSblSsUpdateMgr
 

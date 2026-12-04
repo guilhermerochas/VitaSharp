@@ -2384,16 +2384,19 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     tabela) e NID_DD46CD63 (para cada objeto de arquivo da classe do módulo com +0x38 == mount, flags +0x40 & máscara e
     +0x44 == 0, envia o aviso e marca +0x44: precisa desses campos no objeto de arquivo).
   - SceCoredumpForDriver: notas do .psp2dmp que faltam (a suspensão do processo durante o dump está feita). Da tabela do
-    módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 26 estão
-    feitas. Faltam 16 com o construtor já no descompilado:
-    - dados da biblioteca do processo: META_DATA_INFO 0x1019, FIBER_INFO 0x1017, ULT_INFO 0x1018, ULT_SEMA_INFO 0x1023,
-      ULT_MUTEX_INFO 0x1024, ULT_Q_POOL_INFO 0x1025, ULT_WQPOOL_INFO 0x1026, ULT_QUEUE_INFO 0x1027, ULT_RWLOCK_INFO 0x1028 e
-      ULT_COND_INFO 0x1029;
-    - dados do sistema que o emulador ainda não tem: USER_INFO 0x1022 (o módulo roda o handler de coredump do processo
-      durante o dump, com o processo suspenso), TTY_INFO 0x102A (o anel de texto do SceTty2uart, sysroot +0x388),
-      SYSTEM_INFO2 0x102D (só com a causa 0xF; achar quem grava os dados) e, só no dump de um programa do sistema,
-      BUDGET_INFO 0x101F (as partições do budget), APP_LIST_INFO 0x1020 e DEVICE_INFO 0x1021 (as funções do SceAppMgr em
-      sysroot +0x3E8 e +0x3EC).
+    módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 29 estão
+    feitas. Faltam 13 com o construtor já no descompilado:
+    - SYSTEM_INFO2 0x102D (dump com a máscara 0xF, a padrão): um arquivo CAF com as telas do processo e do shell, cada uma
+      num segmento comprimido e cifrado (0x8101136c; layout na base de conhecimento). Passo: montar o CAF com as funções
+      ksceCoredumpCaf* e preencher até o tamanho de 0x8100f61c.
+    - FIBER_INFO 0x1017: os registros vêm do SceUlobjMgrForDriver 8E200387, que lê o contexto que a libfiber grava no objeto
+      do jogo. A libfiber em HLE guarda o contexto no host. Passo: a SceFiber gravar o objeto no layout da libfiber 3.74.
+    - ULT_SEMA_INFO 0x1023, ULT_MUTEX_INFO 0x1024, ULT_Q_POOL_INFO 0x1025, ULT_WQPOOL_INFO 0x1026, ULT_QUEUE_INFO 0x1027,
+      ULT_RWLOCK_INFO 0x1028 e ULT_COND_INFO 0x1029: as consultas do SceUlobjMgr já existem; falta o registro de cada uma
+      (0x8100536c a 0x8100577c), como na ULT_INFO.
+    - META_DATA_INFO 0x1019 (0x810093b8; a lista vem de 0x81004e04).
+    - só no dump de um programa do sistema: BUDGET_INFO 0x101F (as partições do budget), APP_LIST_INFO 0x1020 e DEVICE_INFO
+      0x1021 (as funções do SceAppMgr em sysroot +0x3E8 e +0x3EC).
     - F8: a captura não inclui as notas. Falta tirá-las sem suspender o jogo (o dump suspende o processo, com os eventos de
       troca de aplicativo) e passar os textos delas pelo filtro de dados pessoais, que só trata arquivos de texto.
     Há mais 8 tipos na tabela cujo formato não foi lido: 0x1000, 0x101A, 0x101C, 0x101D, 0x102F, 0x2000, 0x4002 e 0x4003.
@@ -3707,6 +3710,11 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P2][G] **Mais três notas no .psp2dmp** (feat/coredump4, `CoredumpSystemNotesTests`):
+  USER_INFO (o que o handler de coredump do próprio jogo grava; o handler roda com o processo suspenso, e
+  sceCoredumpRegisterCoredumpHandler, UnregisterCoredumpHandler e WriteUserData respondem como no 3.74), TTY_INFO (zeros num
+  aparelho comum, onde o SceTty2uart não fica residente) e ULT_INFO (os runtimes e as threads da libult do jogo). O que
+  testar: nada visível no jogo; só quem grava dumps (`VITASHARP_COREDUMP_DIR`) vê as notas.
 - (04/12/2026, falta testar) [P2][G] **Mais seis notas no .psp2dmp** (feat/coredump3, `CoredumpSystemNotesTests`): os
   processos do sistema (EXTNL_PROC_INFO), a imagem que o jogo mostrava (SCREENSHOT_INFO), o log de eventos do kernel, a
   atividade da GPU, o texto do kernel (TTY_INFO2) e o resumo das notas, no formato e na ordem do SceCoredump 3.74.

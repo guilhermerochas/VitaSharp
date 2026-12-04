@@ -690,7 +690,7 @@ public sealed partial class DebugPerf
     /// <summary>NID_525A9BDB(pid, runtime, info): a ulthread runtime's information (its 0x34 bytes: the name words,
     /// +0x20, the ulthread array's size +0x2C and its live entries): NULL info 0x80020005.</summary>
     [Hle(Nid = 0x525A9BDB, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_525A9BDB(int pid, uint obj, uint info)
+    internal int ksceUlobjMgr_525A9BDB(int pid, uint obj, uint info)
     {
         if (info == 0)
         {
@@ -729,7 +729,7 @@ public sealed partial class DebugPerf
     /// <summary>NID_FFC8C811(pid, ulthread, id, info): a ulthread's information (its 0xB8 bytes, the state +0xA0 as
     /// the debugger's state): NULL info 0x80020005.</summary>
     [Hle(Nid = 0xFFC8C811, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_FFC8C811(int pid, uint obj, uint id, uint info)
+    internal int ksceUlobjMgr_FFC8C811(int pid, uint obj, uint id, uint info)
     {
         if (info == 0)
         {
@@ -1234,7 +1234,7 @@ public sealed partial class DebugPerf
     /// <summary>NID_3D6E2EF3(pid, runtime, list, max, skip): a ulthread runtime's live ulthreads after the first
     /// <paramref name="skip"/> (at most max to the list; NULL list: counted): their count.</summary>
     [Hle(Nid = 0x3D6E2EF3, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_3D6E2EF3(int pid, uint obj, uint list, uint max, uint skip)
+    internal int ksceUlobjMgr_3D6E2EF3(int pid, uint obj, uint list, uint max, uint skip)
     {
         Emulator? process = KernelSpace.ProcessOf(Emu, pid);
         Span<byte> runtime = stackalloc byte[UlobjRuntimeSize];
@@ -1361,7 +1361,7 @@ public sealed partial class DebugPerf
     /// runtimes' entries, 3 the runtimes, 0x11..0x17 the synchronisation objects of kind 1..7; another kind
     /// 0x80020005, no record 0. Returns the count.</summary>
     [Hle(Nid = 0xBB11EB2F, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_BB11EB2F(int pid, uint list, uint max, uint skip, uint kind)
+    internal int ksceUlobjMgr_BB11EB2F(int pid, uint list, uint max, uint skip, uint kind)
     {
         bool known = kind is 1 or 2 or 3 || kind - 0x11 < 7;
         if (!known)

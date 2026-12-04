@@ -211,7 +211,7 @@ public sealed partial class VshBridge
     int ksceCoredump_A7D214A7(int pid, uint arg, uint target, uint request)
     {
         int error = CoredumpRequestError(target, request);
-        return error != 0 ? error : QueueCoredump(pid);
+        return error != 0 ? error : QueueCoredump(pid, request);
     }
 
     /// <summary>NID_D064F6DC(pid, arg, target, request): the same for a second dump kind (the same checks and
@@ -220,7 +220,7 @@ public sealed partial class VshBridge
     int ksceCoredump_D064F6DC(int pid, uint arg, uint target, uint request)
     {
         int error = CoredumpRequestError(target, request);
-        return error != 0 ? error : QueueCoredump(pid);
+        return error != 0 ? error : QueueCoredump(pid, request);
     }
 
     /// <summary>NID_13EF8516(handler): the crash dump module opens its dump session (the system's "NPXS19998"

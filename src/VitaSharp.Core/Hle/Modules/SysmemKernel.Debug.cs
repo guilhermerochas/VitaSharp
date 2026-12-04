@@ -384,6 +384,28 @@ public sealed partial class SysmemKernel
         return size;
     }
 
+    /// <summary>A process's TTY text for its core dump (NID_591BB490, the handler at sysroot +0x388): SceTty2uart keeps
+    /// it, which stays resident only with the DIP switch 0xD3. A retail unit has no handler, so the text is zeros.</summary>
+    internal byte[] ProcessTty(int pid, int size)
+    {
+        byte[] text = new byte[size];
+        uint handler = SysrootWord(0x388);
+        if (handler == 0)
+        {
+            return text;
+        }
+
+        uint buffer = KernelAlloc((uint)size, "kernel:coredump-tty");
+        GuestMemory.Fill(buffer, 0, (uint)size);
+        if (Emu.RunOnKernelThread(Emu.KernelHost, "SceCoredumpHandler", thread => thread.CallGuest(handler, (uint)pid, buffer, (uint)size), "the TTY handler"))
+        {
+            GuestMemory.ReadSpan(buffer, size).CopyTo(text);
+            Mem.Free(buffer);
+        }
+
+        return text;
+    }
+
     /// <summary>Copies the TTY ring from the write position (at most its 4 KB).</summary>
     internal void CopyTty(Span<byte> destination)
     {

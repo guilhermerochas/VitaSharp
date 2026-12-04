@@ -22,7 +22,8 @@ namespace VitaSharp.Core.Hle.Modules;
 // The file is an ELF core (ET_CORE, EM_ARM): one PT_LOAD per memory block of the process (its contents at the time of
 // the dump) and a PT_NOTE with the firmware's notes (SYSTEM_INFO, PROCESS_INFO, THREAD_INFO, THREAD_REG_INFO,
 // MODULE_INFO, LIBRARY_INFO, MEM_BLK_INFO, FILE_INFO, KERNEL_INFO: VshBridge.CoredumpNotes.cs; STACK_INFO and the
-// synchronization objects: VshBridge.CoredumpSyncNotes.cs; the system: VshBridge.CoredumpSystemNotes.cs), then one "VITASHARP"
+// synchronization objects: VshBridge.CoredumpSyncNotes.cs; the system: VshBridge.CoredumpSystemNotes.cs;
+// libult's threads: VshBridge.CoredumpUltNotes.cs), then one "VITASHARP"
 // note (type 1, text: the process and its threads with their registers) to read without tools.
 public sealed partial class VshBridge
 {
@@ -51,7 +52,7 @@ public sealed partial class VshBridge
     internal ManualResetEventSlim? CoredumpGate;
 
     /// <summary>A checked request: refused without a core folder, else queued in a free slot (or 0x8001000C).</summary>
-    private int QueueCoredump(int pid)
+    private int QueueCoredump(int pid, uint request)
     {
         if (CoredumpDirectory is not { } directory)
         {
@@ -72,6 +73,8 @@ public sealed partial class VshBridge
         }
 
         Emulator process = (pid == 0 ? null : Emu.Vita.ByPid(pid)) ?? Emu;
+        // word 10 of a full request: -1 and -2 leave the process's handler out (0x8100e878)
+        bool runHandler = GuestMemory.R32(request) < 0x34 || GuestMemory.R32(request + 0x28) < 0xFFFFFFFE;
         ManualResetEventSlim? gate = CoredumpGate;
         bool suspendedHere = SuspendForDump(process);
         Task write = Task.Run(() =>
@@ -81,7 +84,7 @@ public sealed partial class VshBridge
                 try
                 {
                     gate?.Wait();
-                    WriteCoreFile(directory, id, process);
+                    WriteCoreFile(directory, id, process, runHandler);
                 }
                 finally
                 {
@@ -140,14 +143,14 @@ public sealed partial class VshBridge
     /// <summary>The core file's name, as the module formats it (psp2core-%010u-0x%010x-%s.psp2dmp).</summary>
     internal static string CoreFileName(uint id, uint pid, string titleId) => $"psp2core-{id:D10}-0x{pid:x10}-{titleId}.psp2dmp";
 
-    private void WriteCoreFile(string directory, int id, Emulator process)
+    private void WriteCoreFile(string directory, int id, Emulator process, bool runHandler)
     {
         Directory.CreateDirectory(directory);
         string name = CoreFileName((uint)id, (uint)process.Pid, process.TitleId.Length > 0 ? process.TitleId : "unknown");
         string path = Path.Combine(directory, name);
         string temporary = path + ".tmp";
         List<GuestMemory.Block> blocks = Emu.Memory.Blocks().FindAll(b => b.Region != MemoryRegion.Kernel && (b.Space == null || ReferenceEquals(b.Space, process.Space)));
-        List<byte[]> notes = FirmwareNotes(process, blocks);
+        List<byte[]> notes = FirmwareNotes(process, blocks, runHandler);
         notes.Add(TextNote(CoreText(id, process)));
         using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write))
         {
