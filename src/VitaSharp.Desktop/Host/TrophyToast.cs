@@ -111,7 +111,7 @@ public sealed class TrophyToast : IDisposable
             }
 
             float pad = 10 * scale, icon = h - 2 * pad, x = 5 * scale + pad;
-            using (var iconBmp = e.Icon is { Length: > 0 } png ? SKBitmap.Decode(png) : null)
+            using (SKBitmap? iconBmp = HostGuard.DecodePicture(e.Icon, $"trophy-toast-icon:{e.CommId}:{e.Trophy.Id}", $"Trophy notification: the icon of trophy {e.Trophy.Id} of {e.CommId} could not be decoded"))
             {
                 var dst = new SKRect(x, pad, x + icon, pad + icon);
                 if (iconBmp != null)

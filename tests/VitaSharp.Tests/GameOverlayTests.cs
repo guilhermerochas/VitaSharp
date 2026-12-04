@@ -3,6 +3,7 @@ using System.Reflection;
 using VitaSharp.Core.Hle.Np;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Input;
+using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Util;
 using VitaSharp.Desktop.Host;
 
@@ -337,6 +338,27 @@ public sealed class GameOverlayTests : IDisposable
         other.Open(new MessageDialogRequest("busy", [new MessageDialogButton("OK", 0)]), _ => { });
         Assert.False(overlay.Open(1));
         other.Close();
+    }
+
+    /// <summary>Pictures that do not decode (a state or a trophy set cut half way) leave the slot and the card without
+    /// one: the picker opens and the card is drawn as without an icon.</summary>
+    [WindowFact]
+    public void UnreadablePicturesLeaveTheSlotAndTheTrophyCardWithoutOne()
+    {
+        byte[] cut = [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+        string path = Path.Combine(_root, "slot0.vss");
+        using (FileStream file = File.Create(path))
+        {
+            SaveStateFile.WriteHeader(file, new SaveStateHeader { FormatVersion = SaveStateFile.FormatVersion, TitleId = "PCSB30002", Thumbnail = cut });
+        }
+
+        var overlay = new SaveStateOverlay(_window, Show, slot => slot == 0 ? path : Path.Combine(_root, "none"), _ => null, () => _pad);
+        Assert.True(overlay.Open(0));
+        overlay.OnKey(Key.Escape);
+
+        var trophy = new TrophyInfo(1, TrophyGrade.Gold, false, -1, -1, "Name", "Detail");
+        Assert.Equal(TrophyToast.Render(new TrophyUnlockedEvent("", "", trophy, null), 1f).Bgra,
+            TrophyToast.Render(new TrophyUnlockedEvent("", "", trophy, cut), 1f).Bgra);
     }
 
     [WindowFact]

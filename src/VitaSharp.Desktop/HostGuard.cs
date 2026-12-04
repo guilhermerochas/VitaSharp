@@ -1,3 +1,4 @@
+using SkiaSharp;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Desktop;
@@ -28,5 +29,19 @@ internal static class HostGuard
             Log.WarnOnce(onceKey, $"{what}: {e.GetType().Name}: {e.Message}");
             return false;
         }
+    }
+
+    /// <summary>The picture in <paramref name="encoded"/> (PNG, JPEG), or null when there is none or it cannot be decoded,
+    /// reported once per <paramref name="onceKey"/>: SKBitmap.Decode throws for bytes that are no picture and gives null for
+    /// a damaged one.</summary>
+    public static SKBitmap? DecodePicture(byte[]? encoded, string onceKey, string what)
+    {
+        SKBitmap? picture = null;
+        if (encoded is { Length: > 0 })
+        {
+            Run(onceKey, what, () => picture = SKBitmap.Decode(encoded));
+        }
+
+        return picture;
     }
 }

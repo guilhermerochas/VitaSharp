@@ -8,6 +8,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using System.Runtime.CompilerServices;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Desktop.Launcher.Ui;
 
@@ -371,6 +372,8 @@ public sealed class Kit
     // decoded images by path, scaled down to the size they are shown at (icon0 128 px, pic0 960x544)
     static readonly Dictionary<(string, int), Bitmap?> Images = new();
 
+    /// <summary>The picture at <paramref name="path"/>; null when there is none or it cannot be decoded (logged once per
+    /// file), which every page draws as a game without that picture.</summary>
     public static Bitmap? LoadImage(string? path, int decodeWidth = 0)
     {
         if (path == null)
@@ -394,10 +397,25 @@ public sealed class Kit
                     b = decodeWidth > 0 ? Bitmap.DecodeToWidth(s, decodeWidth) : new Bitmap(s);
                 }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { }
+            catch (Exception e)
+            {
+                // Avalonia does not document what its decoders throw: a file cut half way is a NullReferenceException.
+                // Only the type is logged: the message of a file error has the whole path.
+                Log.WarnOnce("launcher-image:" + path, $"Launcher: the picture {NameInDataFolder(path)} cannot be read ({e.GetType().Name}); shown without it");
+            }
+
             Images[(path, decodeWidth)] = b;
             return b;
         }
+    }
+
+    /// <summary>A file's path inside the data folder ("fs/ux0/app/&lt;title ID&gt;/sce_sys/icon0.png"), for the log; only its
+    /// name when it is somewhere else (the rest of the path may name the person).</summary>
+    private static string NameInDataFolder(string path)
+    {
+        string relative = System.IO.Path.GetRelativePath(Program.DataRoot, path);
+        bool inside = !System.IO.Path.IsPathRooted(relative) && !relative.StartsWith("..", StringComparison.Ordinal);
+        return inside ? relative.Replace('\\', '/') : System.IO.Path.GetFileName(path);
     }
 
     /// <summary>Decoded images in the cache and their pixel memory (4 bytes per pixel), for the memory report.</summary>

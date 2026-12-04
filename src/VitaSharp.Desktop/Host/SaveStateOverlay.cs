@@ -144,7 +144,7 @@ public sealed class SaveStateOverlay : ITextCapture
             try
             {
                 var h = SaveStateFile.ReadHeader(path);
-                SKBitmap? thumb = h.Thumbnail.Length > 0 ? SKBitmap.Decode(h.Thumbnail) : null;
+                SKBitmap? thumb = HostGuard.DecodePicture(h.Thumbnail, "state-overlay-thumb:" + path, $"Save state picker: the picture of {h.TitleId} slot {i} could not be decoded");
                 list[i] = new SlotInfo(true, h.CreatedUtc.ToLocalTime(), thumb, _titleCheck(path), h.GuestSeconds, SaveStateFile.ShortVersion(h.EmulatorVersion));
             }
             catch (Exception e) when (e is IOException or SnapshotException or UnauthorizedAccessException)
