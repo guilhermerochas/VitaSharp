@@ -132,7 +132,7 @@ public sealed partial class VshBridge
         notes.Add(CoreNote("FILE_INFO", NoteFileInfo, 5, FileInfo(process)));
         AddFiberNote(notes, process);
         AddUltNotes(notes, process);
-        AddSystemNotes(notes, process, request.RunHandler, memory);
+        AddSystemNotes(notes, process, request, memory);
         notes.Add(CoreNote("KERNEL_INFO", NoteKernelInfo, 8, KernelInfo(process, threads.Count)));
         return notes;
     }

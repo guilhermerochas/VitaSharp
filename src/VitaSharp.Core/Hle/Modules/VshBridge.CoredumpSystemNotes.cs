@@ -44,11 +44,11 @@ public sealed partial class VshBridge
     private ProcessmgrKernel Processmgr => Emu.Hle.Modules.OfType<ProcessmgrKernel>().First();
 
     /// <summary>The notes of the system's data, in the order of the module's table.</summary>
-    private void AddSystemNotes(List<byte[]> notes, Emulator process, bool runHandler, CoredumpMemory memory)
+    private void AddSystemNotes(List<byte[]> notes, Emulator process, CoredumpRequest request, CoredumpMemory memory)
     {
         notes.Add(CoreNote("EXTNL_PROC_INFO", NoteExternalProcessInfo, 6, ExternalProcessInfo(process)));
         AddSystemProgramNotes(notes, process);
-        if (runHandler && UserInfo(process) is { } user)
+        if (request.RunHandler && UserInfo(process) is { } user)
         {
             notes.Add(CoreNote("USER_INFO", NoteUserInfo, 6, user));
         }
@@ -61,6 +61,11 @@ public sealed partial class VshBridge
         }
 
         notes.Add(CoreNote("EVENT_LOG_INFO", NoteEventLogInfo, 9, EventLogInfo()));
+        if (request.Mask == DumpMaskStacks)
+        {
+            notes.Add(CoreNote("SYSTEM_INFO2", NoteSystemInfo2, 0x10, SystemInfo2(process)));
+        }
+
         notes.Add(CoreNote("GPU_ACT_INFO", NoteGpuActivityInfo, 8, GpuActivityInfo()));
         notes.Add(CoreNote("TTY_INFO2", NoteTtyInfo2, 0x13, TtyInfo2()));
         notes.Add(CoreNote("SUMMARY_INFO", NoteSummaryInfo, 0x11, SummaryInfo(notes, memory)));
@@ -197,27 +202,8 @@ public sealed partial class VshBridge
             return null;
         }
 
-        int row = (int)frame.Width * 4;
-        byte[] body = new byte[0x14 + row * (int)frame.Height];
-        // +4 the framebuffer's memory block: VitaSharp's display keeps none
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8), frame.Width);
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0xC), frame.Height);
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x10), (uint)frame.Format);
-        using (AddressSpace.Use(process.Space))
-        {
-            for (int y = 0; y < (int)frame.Height; y++)
-            {
-                uint source = frame.Address + (uint)y * frame.Pitch * 4;
-                if (!GuestMemory.IsMapped(source) || !GuestMemory.IsMapped(source + (uint)row - 1))
-                {
-                    return null;
-                }
-
-                GuestMemory.ReadSpan(source, row).CopyTo(body.AsSpan(0x14 + y * row));
-            }
-        }
-
-        return body;
+        byte[] picture = ProcessPicture(process, out bool complete);
+        return complete ? picture : null;
     }
 
     private byte[] EventLogInfo()
