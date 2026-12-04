@@ -55,10 +55,17 @@ internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiContro
     }
 
     /// <summary>Takes the state from the frontend (retro_input_state_t); an open dialog has the pads first.</summary>
-    public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, RetroKeyboard keyboard, ArControls arControls, SystemDialogs dialogs)
+    /// <param name="input">The frontend's function.</param>
+    /// <param name="mouse">The stick the mouse moves, which is the first player's.</param>
+    /// <param name="keyboard">The frontend's keyboard.</param>
+    /// <param name="arControls">The controls of the AR cards.</param>
+    /// <param name="dialogs">The system's dialogs.</param>
+    public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, in MappedInput mouse, RetroKeyboard keyboard,
+        ArControls arControls, SystemDialogs dialogs)
     {
         ControllerState first = ReadPort(input, 0);
         first = arControls.Filter(first, Held(RetroPadButton.L2), Held(RetroPadButton.R2), Held(RetroPadButton.L3), Held(RetroPadButton.R3));
+        first = InputMapper.Combine(new MappedInput { State = first }, mouse).State;
         for (int port = 1; isPsTv && port < RetroPorts.Count; port++)
         {
             ControllerState pad = ReadPort(input, (uint)port);
