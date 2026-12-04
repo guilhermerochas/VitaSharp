@@ -3573,6 +3573,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [ ] Fatia 5: estados salvos no `retro_serialize` (rewind).
   - [ ] Fatia 6: toque (ponteiro), movimento e teclado.
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).
+  - [ ] [P1] Usar como um core de PS1 (pedido do usuário, 04/12/2026): instalar o core, pôr os jogos e jogar, com nome e
+    ícone na lista, sem configurar quase nada. O core abre `.vpk` e `.pkg` (com a licença da pessoa) direto e os instala
+    sozinho, usa o firmware que estiver na pasta `system` e mantém a lista e as imagens do frontend.
+  - [ ] [P2] Depois: seção de como instalar e usar o core, como adicionar os jogos etc. (pedido do usuário, 04/12/2026), para quem
+    só vai usar o libretro e não quer instalar o VitaSharp.
   - [ ] Fatia 8: pacotes com o instalador, o core, o shaderc e o arquivo `.info`, Android, captura F8 com o nome do frontend; validar no RetroArch
     (Windows, Linux e Android).
 - [x] Sugestão de layout novo para o launcher do desktop (pedido do usuário, 07/11/2026), como foi feito para o app
