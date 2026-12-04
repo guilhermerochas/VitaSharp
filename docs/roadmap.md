@@ -2555,6 +2555,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   callbacks pela interrupção 25, break/continue e estado salvo (testes `CompatKernelTests.Graphics` e
   `PspKernelSourceTests.ATitleDrawsWithTheGe`: um homebrew sintético desenha um retângulo e um triângulo e a imagem chega à
   tela); F8 com as listas na fila e o estado delas.
+  8ª fatia feita (04/12/2026, feat/compatkernel8): a saída do `sceAudio` (8 canais misturados, `Output2`/`SRC`, volumes, mono e
+  estéreo, bloqueio no ritmo da saída do Vita) pelo servidor de áudio do ScePspemu (testes `CompatKernelTests.Sound` e
+  `PspKernelSourceTests.ATitlesToneReachesTheSoundOutput`: um homebrew sintético toca um tom e ele chega à saída de som); F8
+  com os canais, o formato e quem espera neles. Falta (8b): microfone, `sceAudioOneshotOutput` e `sceVaudio`.
+  Falta (4b): o estado salvo com este kernel rodando, com os canais de som.
   Licença: o `sceCompatStart` real exige a licença do título, e por isso o ScePspemu ainda não chega ao kernel num console
   retail (`0x8001000D`). Como um Vita de verdade a satisfaz:
   - comprado ou baixado da PS Store (PSP, minis, NEOGEO, PC Engine, PSone Classic, demo grátis): a loja emite o rif do

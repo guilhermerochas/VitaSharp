@@ -178,6 +178,7 @@ public sealed partial class CompatKernel
         }
 
         CheckPadCycle();
+        CheckSoundClock();
         QueueDueTimers();
         WakeDueThreads();
         while (TakeHostEvents())
@@ -250,7 +251,7 @@ public sealed partial class CompatKernel
     /// <summary>The next moment at which a title whose threads all wait can go on; null: never by itself.</summary>
     private long? NextWakeUs()
     {
-        long next = Math.Min(Math.Min(NextToWake()?.Wait.WakeTimeUs ?? long.MaxValue, NextTimerUs()), _graphicsDueUs ?? long.MaxValue);
+        long next = Math.Min(Math.Min(NextToWake()?.Wait.WakeTimeUs ?? long.MaxValue, NextTimerUs()), Math.Min(_graphicsDueUs ?? long.MaxValue, NextSoundUs));
         if (next != long.MaxValue || PictureWaits || _threads.Values.Any(WaitsForTheHardware) || _subInterrupts.Values.Any(WantsVblank))
         {
             // no vertical blank or pad sample is jumped over

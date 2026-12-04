@@ -19,6 +19,7 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
     private const uint MailboxBase = CompatMailbox.PspPhysicalBase;
     private const int CommandLine = 4;
     private const int AnswerLine = 7;
+    private const int SoundSlot = 1;
     private const long NotFound = unchecked((int)0x80010002);
     private const long InvalidArgument = unchecked((int)0x80010016);
 
@@ -33,6 +34,7 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
     private uint _padsWritten;
     private uint _lastId = 0x40;
     private bool _answerBlockFree = true;
+    private bool _soundAnswerFree = true;
 
     public CompatTestHost()
     {
@@ -49,6 +51,12 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
 
     /// <summary>The commands served.</summary>
     public List<uint> Commands { get; } = [];
+
+    /// <summary>The audio server's blocks: 64 frames, left and right.</summary>
+    public List<short[]> SoundBlocks { get; } = [];
+
+    /// <summary>The buffers that came with a volume and a rate.</summary>
+    public List<(short[] Samples, uint Volume, uint Rate)> SoundBuffers { get; } = [];
 
     /// <summary>The files the title left open.</summary>
     public int OpenCount => _open.Count + _openDirectories.Count;
@@ -203,6 +211,18 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
             return;
         }
 
+        if (line == AnswerLine + SoundSlot)
+        {
+            _soundAnswerFree = true;
+            return;
+        }
+
+        if (line == CommandLine + SoundSlot)
+        {
+            ServeSound();
+            return;
+        }
+
         Assert.Equal(CommandLine, line);
         Assert.Equal(3u << 16, _sram.Read32(CompatSharedSram.CommandEntries));
         uint request = _sram.Read32(CompatSharedSram.CommandEntries + 4) & AllegrexCore.PhysicalMask;
@@ -215,6 +235,38 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
         else
         {
             _taken.Enqueue(request);
+        }
+    }
+
+    /// <summary>The audio server takes the samples; its interrupts are the test's.</summary>
+    private void ServeSound()
+    {
+        Assert.True(_soundAnswerFree);
+        Assert.Equal(5u << 16, _sram.Read32(CompatSharedSram.CommandEntries + (SoundSlot * 8)));
+        uint request = _sram.Read32(CompatSharedSram.CommandEntries + (SoundSlot * 8) + 4) & AllegrexCore.PhysicalMask;
+        uint address = _ram.Read32(request + 0x10) & AllegrexCore.PhysicalMask;
+        bool isBlock = _ram.Read32(request) == 0x3DF;
+        short[] samples = new short[isBlock ? 128 : _ram.Read32(request + 0x18) * 2];
+        for (int i = 0; i < samples.Length; i++)
+        {
+            samples[i] = (short)_ram.Read16(address + (uint)(i * 2));
+        }
+
+        if (isBlock)
+        {
+            SoundBlocks.Add(samples);
+        }
+        else
+        {
+            Assert.Equal(0x3E4u, _ram.Read32(request));
+            SoundBuffers.Add((samples, _ram.Read32(request + 0x20), _ram.Read32(request + 0x28)));
+        }
+
+        _soundAnswerFree = false;
+        foreach (int line in new[] { CommandLine, AnswerLine })
+        {
+            _mailbox.ArmAcknowledge(line + SoundSlot);
+            _mailbox.ArmRing(line + SoundSlot);
         }
     }
 

@@ -4,6 +4,7 @@ namespace VitaSharp.Core.Compat.Kernel;
 public static class CompatKernelError
 {
     public const uint Ok = 0;
+    public const uint NotImplemented = 0x80000003;
     public const uint BadArgument = 0x80000004;
     public const uint NotSupported = 0x80000004;
     public const uint Already = 0x80000020;
@@ -92,6 +93,17 @@ public static class CompatKernelError
     public const uint InvalidSeek = 0x80020324;
     public const uint NoCurrentDirectory = 0x8002032C;
     public const uint NameTooLong = 0x8002032D;
+    public const uint SoundNotInitialized = 0x80260001;
+    public const uint SoundBusy = 0x80260002;
+    public const uint SoundInvalidChannel = 0x80260003;
+    public const uint SoundPrivilegeRequired = 0x80260004;
+    public const uint SoundNoChannel = 0x80260005;
+    public const uint SoundInvalidSize = 0x80260006;
+    public const uint SoundInvalidFormat = 0x80260007;
+    public const uint SoundNotReserved = 0x80260008;
+    public const uint SoundInvalidRate = 0x8026000A;
+    public const uint SoundInvalidVolume = 0x8026000B;
+    public const uint SoundSourceBusy = 0x80268002;
 
     /// <summary>An error code is a negative number in the caller's register.</summary>
     public static bool IsError(uint result)

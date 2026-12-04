@@ -283,15 +283,6 @@ public sealed partial class CompatKernel
 
         // all of them: one left pending would hold the line and hide the next one
         Memory.Write32(CompatMailbox.PspPhysicalBase + CompatMailbox.PspAcknowledgeRegister, bells);
-        for (int line = 1; line < VirtualBells; line++)
-        {
-            if ((bells & (1u << (VirtualBell + line))) != 0)
-            {
-                // taken; no function of the kernel's wants one yet
-                Memory.Write32(VirtualInterruptSlots + ((uint)line * 8), 0);
-            }
-        }
-
         if ((bells & CommandBell) != 0)
         {
             _commandSlotFull = false;
@@ -301,6 +292,28 @@ public sealed partial class CompatKernel
         if ((bells & AnswerBell) != 0)
         {
             TakeAnswer();
+        }
+
+        if ((bells & (CommandBell << SoundSlot)) != 0)
+        {
+            _soundSlotFull = false;
+            SendSound();
+        }
+
+        if ((bells & (AnswerBell << SoundSlot)) != 0)
+        {
+            // it says nothing new: the block is free for the next answer
+            RingHost(AnswerBell << SoundSlot);
+        }
+
+        for (int line = 1; line < VirtualBells; line++)
+        {
+            if ((bells & (1u << (VirtualBell + line))) != 0)
+            {
+                // taken: ScePspemu may ring it again
+                Memory.Write32(VirtualInterruptSlots + ((uint)line * 8), 0);
+                TakeSoundInterrupt(line);
+            }
         }
 
         return true;

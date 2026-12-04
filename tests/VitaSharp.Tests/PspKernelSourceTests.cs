@@ -218,7 +218,7 @@ public sealed partial class PspKernelSourceTests(GuestMemoryFixture fixture) : I
     }
 
     /// <summary>InitEx, the core released, the handshake and the title's file served, as ScePspemu does.</summary>
-    private void StartTitle(byte[] file, int block = 0)
+    private uint StartTitle(byte[] file, int block = 0)
     {
         (int result, uint window) = InitEx(PspKernelSetting.Reimplementation);
         Assert.Equal(0, result);
@@ -255,6 +255,7 @@ public sealed partial class PspKernelSourceTests(GuestMemoryFixture fixture) : I
             Assert.Equal(0, Call(Compat, "sceCompatReturnValueEx", 0u, info, answer));
         }
         while (command != 0xC6B);
+        return window;
     }
 
     /// <summary>The whole way of a title on the reimplemented kernel: InitEx takes the core, the boot handshake, then the
