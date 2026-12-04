@@ -8,7 +8,7 @@ namespace VitaSharp.Core.RetroArch;
 /// (the folder of the program) or "~" (the person's folder); a setting that is not there has the default of the operating
 /// system, and "default" or nothing means no folder at all.
 /// </summary>
-public sealed record RetroArchFolders(string Root, string Cores, string Info, string System, string Playlists, string? Thumbnails,
+public sealed record RetroArchFolders(string Root, string Cores, string? Info, string System, string? Playlists, string? Thumbnails,
                                       string? Database)
 {
     private const string ConfigName = "retroarch.cfg";
@@ -36,29 +36,35 @@ public sealed record RetroArchFolders(string Root, string Cores, string Info, st
         }
 
         string config = ConfigOf(root) ?? Path.Combine(root, ConfigName);
-        if (!File.Exists(config) && !IsProgramFolder(root))
+        if (!IsAt(root))
         {
-            throw new SetupException(Loc.Format("RaNotRetroArch", path));
+            throw new SetupException(Loc.Format("LibretroNotKnown", path));
         }
 
         Dictionary<string, string> settings = File.Exists(config) ? ReadSettings(File.ReadAllText(config)) : [];
         string documents = DocumentsOf(root);
         string cores = Folder(settings, "libretro_directory", root, Path.Combine(root, "cores")) ?? Path.Combine(root, "cores");
         string system = Folder(settings, "system_directory", root, Path.Combine(documents, "system"))
-            ?? throw new SetupException(Loc.Get("RaNoSystemFolder"));
+            ?? throw new SetupException(Loc.Get("LibretroNoSystemFolder"));
         if (settings.GetValueOrDefault("systemfiles_in_content_dir") == "true")
         {
-            throw new SetupException(Loc.Get("RaSystemFilesInContent"));
+            throw new SetupException(Loc.Get("LibretroSystemFilesInContent"));
         }
 
         return new RetroArchFolders(root, cores,
             // without one RetroArch reads the .info files next to the cores
             Folder(settings, "libretro_info_path", root, OperatingSystem.IsLinux() ? cores : Path.Combine(root, "info")) ?? cores,
             system,
-            Folder(settings, "playlist_directory", root, Path.Combine(documents, "playlists"))
-                ?? throw new SetupException(Loc.Get("RaNoPlaylistFolder")),
+            Folder(settings, "playlist_directory", root, Path.Combine(documents, "playlists")),
             Folder(settings, "thumbnails_directory", root, Path.Combine(root, "thumbnails")),
             Folder(settings, "content_database_path", root, Path.Combine(root, "database", "rdb")));
+    }
+
+    /// <summary>Whether <see cref="Read"/> knows the folders of what is at <paramref name="path"/>.</summary>
+    public static bool IsAt(string path)
+    {
+        string folder = File.Exists(path) ? Path.GetDirectoryName(Path.GetFullPath(path))! : path;
+        return ConfigOf(folder) != null || IsProgramFolder(folder);
     }
 
     /// <summary>The settings of a retroarch.cfg: one <c>name = "value"</c> per line; the first of a repeated name counts.</summary>

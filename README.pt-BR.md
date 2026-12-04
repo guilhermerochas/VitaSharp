@@ -216,7 +216,7 @@ e [`docs/android/README.md`](docs/android/README.md).
 
 ### RetroArch
 
-Joga só no RetroArch? O [guia do RetroArch](docs/retroarch.pt-BR.md) instala o core e os seus jogos nele, sem mais nada do
+Joga só no RetroArch? O [guia do RetroArch](docs/libretro-install.pt-BR.md) instala o core e os seus jogos nele, sem mais nada do
 VitaSharp. Joga nos dois? A lista do RetroArch acompanha os jogos que você instala no VitaSharp.
 
 ### Atualizações

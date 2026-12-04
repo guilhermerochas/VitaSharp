@@ -42,7 +42,7 @@ internal static class GameList
             try
             {
                 var folders = RetroArchFolders.Read(candidate);
-                if (DataFolder.IsSameOrInside(folders.Playlists, playlists) && DataFolder.IsSameOrInside(playlists, folders.Playlists))
+                if (folders.Playlists is { } lists && DataFolder.IsSameOrInside(lists, playlists) && DataFolder.IsSameOrInside(playlists, lists))
                 {
                     return folders with { Cores = cores, System = systemDirectory };
                 }

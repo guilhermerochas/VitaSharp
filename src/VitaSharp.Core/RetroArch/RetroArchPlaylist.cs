@@ -24,10 +24,11 @@ internal sealed class RetroArchPlaylist
     private readonly JsonArray _items;
     private bool _changed;
 
+    /// <param name="folders">Those of a frontend that has playlists.</param>
     public RetroArchPlaylist(RetroArchFolders folders)
     {
         _root = folders.Root;
-        _file = Path.Combine(folders.Playlists, SystemName + ".lpl");
+        _file = Path.Combine(folders.Playlists!, SystemName + ".lpl");
         _content = File.Exists(_file) ? Parse(File.ReadAllText(_file)) : new JsonObject { ["version"] = "1.5" };
         if (_content["items"] is JsonArray items)
         {
@@ -156,6 +157,6 @@ internal sealed class RetroArchPlaylist
         }
 
         // the old line format or a compressed list: RetroArch writes it again as JSON with these two settings off
-        throw new SetupException(Loc.Format("RaPlaylistFormat", SystemName));
+        throw new SetupException(Loc.Format("LibretroPlaylistFormat", SystemName));
     }
 }

@@ -11,31 +11,38 @@ using VitaSharp.Core.RetroArch;
 using VitaSharp.Desktop.Launcher;
 using VitaSharp.Desktop.Launcher.Ui;
 
-namespace VitaSharp.RetroArch;
+namespace VitaSharp.LibretroSetup;
 
-/// <summary>The whole program on one small page: where RetroArch is, the core, the firmware, the games. One installation at
+/// <summary>The whole program on one small page: where the frontend is, the core, the firmware, the games. One installation at
 /// a time; files can also be dropped on it.</summary>
 internal sealed class SetupWindow : Window
 {
     private readonly Kit _kit = new();
     private readonly RetroArchSearch _search;
+    private readonly FrontendMemory _memory;
     private readonly TextBlock _message;
     private readonly Border _bar = new() { IsVisible = false };
     private readonly Button _cancel;
-    private RetroArchSetup? _setup;
+    private FrontendSetup? _setup;
+
+    /// <summary>The frontend's folder, and the two the person gives when its settings cannot be read.</summary>
+    private string? _frontend, _cores, _system;
+
     private string? _core;
     private CancellationTokenSource? _running;
     private double _shownProgress;
 
-    public SetupWindow(string? retroArch, string? core, RetroArchSearch search)
+    /// <param name="frontend">Null: the one used last, or the first that is found.</param>
+    public SetupWindow(string? frontend, string? core, RetroArchSearch search, FrontendMemory memory)
     {
         _search = search;
+        _memory = memory;
         _core = core;
         _message = _kit.Wrap("", 13.5, static palette => palette.TextSoft);
         _cancel = _kit.Secondary(Strings.Cancel, null, () => _running?.Cancel(), 36);
         _cancel.IsVisible = false;
         _cancel.HorizontalAlignment = HorizontalAlignment.Left;
-        Title = Loc.Get("RaTitle");
+        Title = Loc.Get("LibretroTitle");
         Width = 640;
         MinWidth = 460;
         Height = 520;
@@ -46,9 +53,18 @@ internal sealed class SetupWindow : Window
         AddHandler(DragDrop.DropEvent, OnDrop);
         Closing += (_, _) => _running?.Cancel();
         LauncherApp.ApplyTheme("");
-        if (retroArch != null)
+        if (frontend == null && memory.Load() is { } kept)
         {
-            Open(retroArch);
+            (_frontend, _cores, _system) = kept;
+        }
+        else
+        {
+            _frontend = frontend ?? search.All().FirstOrDefault();
+        }
+
+        if (_frontend != null)
+        {
+            Open();
         }
 
         Build();
@@ -63,10 +79,10 @@ internal sealed class SetupWindow : Window
     {
         if (_core is { } core)
         {
-            Start(Loc.Get("RaCoreTitle"), (setup, _, _) =>
+            Start(Loc.Get("LibretroCoreTitle"), (setup, _, _) =>
             {
                 setup.InstallCore(core);
-                return $"{Loc.Get("RaCoreTitle")}: {Loc.Get("RaCoreInstalled")}";
+                return $"{Loc.Get("LibretroCoreTitle")}: {Loc.Get("LibretroCoreInstalled")}";
             });
         }
     }
@@ -76,10 +92,12 @@ internal sealed class SetupWindow : Window
         Start(Path.GetFileName(package), (setup, progress, token) => setup.InstallGame(package, license, progress, token));
     }
 
-    /// <summary>Opens the RetroArch the person chose, which the launcher then finds too.</summary>
-    internal void UseRetroArch(string folder)
+    /// <summary>Opens the frontend the person chose, which the launcher then finds too when it knows it.</summary>
+    internal void UseFrontend(string folder)
     {
-        Open(folder);
+        (_frontend, _cores, _system) = (folder, null, null);
+        _memory.Forget();
+        Open();
         if (_setup is { } setup)
         {
             _search.Remember(setup.Folders.Root);
@@ -88,20 +106,35 @@ internal sealed class SetupWindow : Window
         Build();
     }
 
+    /// <summary>The folders of a frontend whose settings cannot be read, one at a time.</summary>
+    internal void UseFolders(string? cores, string? system)
+    {
+        _cores = cores ?? _cores;
+        _system = system ?? _system;
+        Open();
+        if (_setup != null)
+        {
+            _memory.Save(_frontend!, _cores!, _system!);
+        }
+
+        Build();
+    }
+
     /// <summary>Plays the games of an installed VitaSharp.</summary>
     internal void UseInstalledVitaSharp(string folder)
     {
-        Start(Loc.Get("RaInstalledVitaSharp"), (setup, _, _) =>
+        Start(Loc.Get("LibretroInstalledVitaSharp"), (setup, _, _) =>
         {
-            RetroArchSetup.UseInstalledVitaSharp(setup.Folders, folder);
-            var linked = new RetroArchSetup(setup.Folders);
+            FrontendSetup.UseInstalledVitaSharp(setup.Folders, folder);
+            var linked = new FrontendSetup(setup.Folders);
             if (linked.HasCore)
             {
                 linked.ListInstalledGames();
             }
 
             _setup = linked; // the window reads it again when this ends
-            return $"{Loc.Get("RaInstalledVitaSharp")}: {linked.InstalledVitaSharp}";
+            return linked.GamesFolder is { } games ? Loc.Format("LibretroGamesFolder", games)
+                : $"{Loc.Get("LibretroInstalledVitaSharp")}: {linked.InstalledVitaSharp}";
         });
     }
 
@@ -110,36 +143,58 @@ internal sealed class SetupWindow : Window
         bool ready = _setup != null && _running == null;
         bool hasCore = _setup is { HasCore: true };
         string? firmware = _setup?.Firmware;
-        Control rows = _kit.Group(
-            _kit.Row("folder", "RetroArch", _setup?.Folders.Root ?? Loc.Get("RaNotFound"),
-                _kit.Secondary(Loc.Get("RaChoose"), null, () => _ = ChooseRetroArch(), 38, enabled: _running == null)),
-            _kit.Row("cpu", Loc.Get("RaCoreTitle"), Loc.Get(hasCore ? "RaCoreInstalled" : "RaCoreNot"),
-                hasCore ? _kit.Secondary(Loc.Get("RaInstallAgain"), null, () => _ = ChooseCore(), 38, enabled: ready)
-                    : _kit.Primary(Loc.Get("RaInstall"), null, () => _ = ChooseCore(), 38, 0, ready)),
-            _kit.Row("vita", "Firmware", firmware ?? Loc.Get("RaFirmwareNone"),
-                _kit.Secondary(Loc.Get("RaInstall"), null, () => _ = ChooseFirmware(), 38, enabled: ready)),
-            _kit.Row("hdd", Loc.Get("RaInstalledVitaSharp"), _setup?.InstalledVitaSharp ?? Loc.Get("RaInstalledVitaSharpNone"),
-                _kit.Secondary(Loc.Get("RaChoose"), null, () => _ = ChooseInstalledVitaSharp(), 38, enabled: ready)),
-            _kit.Row("gamepad", Loc.Get("RaGames"), hasCore ? Loc.Get("RaGamesDetail") : Loc.Get("RaCoreFirst"),
-                _kit.Primary(Loc.Get("RaInstallGame"), null, () => _ = ChooseGame(), 38, 0, ready && hasCore)));
+        bool known = _frontend == null || RetroArchFolders.IsAt(_frontend);
+        Control[] folders = known ? [] :
+        [
+            _kit.Row("folder", Loc.Get("LibretroCores"), _cores ?? Loc.Get("LibretroCoresDetail"),
+                _kit.Secondary(Loc.Get("LibretroChoose"), null, () => _ = Choose(folder => UseFolders(folder, null)), 38, enabled: _running == null)),
+            _kit.Row("folder", Loc.Get("LibretroSystem"), _system ?? Loc.Get("LibretroSystemDetail"),
+                _kit.Secondary(Loc.Get("LibretroChoose"), null, () => _ = Choose(folder => UseFolders(null, folder)), 38, enabled: _running == null)),
+        ];
+        Control rows = _kit.Group([
+            _kit.Row("folder", "Frontend", _frontend ?? Loc.Get("LibretroNotFound"),
+                _kit.Secondary(Loc.Get("LibretroChoose"), null, () => _ = Choose(UseFrontend), 38, enabled: _running == null)),
+            .. folders,
+            _kit.Row("cpu", Loc.Get("LibretroCoreTitle"), Loc.Get(hasCore ? "LibretroCoreInstalled" : "LibretroCoreNot"),
+                hasCore ? _kit.Secondary(Loc.Get("LibretroInstallAgain"), null, () => _ = ChooseCore(), 38, enabled: ready)
+                    : _kit.Primary(Loc.Get("LibretroInstall"), null, () => _ = ChooseCore(), 38, 0, ready)),
+            _kit.Row("vita", "Firmware", firmware ?? Loc.Get("LibretroFirmwareNone"),
+                _kit.Secondary(Loc.Get("LibretroInstall"), null, () => _ = ChooseFirmware(), 38, enabled: ready)),
+            _kit.Row("hdd", Loc.Get("LibretroInstalledVitaSharp"), _setup?.InstalledVitaSharp ?? Loc.Get("LibretroInstalledVitaSharpNone"),
+                _kit.Secondary(Loc.Get("LibretroChoose"), null, () => _ = Choose(UseInstalledVitaSharp), 38, enabled: ready)),
+            _kit.Row("gamepad", Loc.Get("LibretroGames"), hasCore ? Loc.Get("LibretroGamesDetail") : Loc.Get("LibretroCoreFirst"),
+                _kit.Primary(Loc.Get("LibretroInstallGame"), null, () => _ = ChooseGame(), 38, 0, ready && hasCore)),
+        ]);
         // the same controls go on in the new page
         ((Panel?)_message.Parent)?.Children.Clear();
-        StackPanel page = _kit.VStack(16, _kit.VStack(4, _kit.Heading(Loc.Get("RaTitle"), 24), _kit.Wrap(Loc.Get("RaSubtitle"), 13.5)),
+        StackPanel page = _kit.VStack(16, _kit.VStack(4, _kit.Heading(Loc.Get("LibretroTitle"), 24), _kit.Wrap(Loc.Get("LibretroSubtitle"), 13.5)),
             rows, _bar, _message, _cancel);
         page.Margin = new Thickness(24);
         Content = new ScrollViewer { Content = page };
     }
 
-    private void Open(string path)
+    private void Open()
     {
+        _setup = null;
+        Say("");
         try
         {
-            _setup = new RetroArchSetup(RetroArchFolders.Read(path));
-            Say("");
+            if (RetroArchFolders.IsAt(_frontend!))
+            {
+                _setup = new FrontendSetup(RetroArchFolders.Read(_frontend!));
+                _frontend = _setup.Folders.Root;
+            }
+            else if (_cores != null && _system != null)
+            {
+                _setup = new FrontendSetup(FrontendSetup.Named(_frontend!, _cores, _system));
+            }
+            else
+            {
+                Say(Loc.Format("LibretroNotKnown", _frontend!));
+            }
         }
         catch (Exception e) when (e is SetupException or IOException or UnauthorizedAccessException)
         {
-            _setup = null;
             Say(e.Message, failed: true);
         }
     }
@@ -150,7 +205,7 @@ internal sealed class SetupWindow : Window
         _message.Foreground = failed ? Kit.B(static palette => palette.Danger) : Kit.B(static palette => palette.TextSoft);
     }
 
-    private void Start(string name, Func<RetroArchSetup, Action<SetupProgress>, CancellationToken, string> work)
+    private void Start(string name, Func<FrontendSetup, Action<SetupProgress>, CancellationToken, string> work)
     {
         if (_setup is { } setup && _running == null)
         {
@@ -158,13 +213,13 @@ internal sealed class SetupWindow : Window
         }
     }
 
-    private async Task Install(RetroArchSetup setup, string name, Func<RetroArchSetup, Action<SetupProgress>, CancellationToken, string> work)
+    private async Task Install(FrontendSetup setup, string name, Func<FrontendSetup, Action<SetupProgress>, CancellationToken, string> work)
     {
         using var running = new CancellationTokenSource();
         _running = running;
         _shownProgress = -1;
         _cancel.IsVisible = true;
-        Say(Loc.Format("RaWorking", name));
+        Say(Loc.Format("LibretroWorking", name));
         Build();
         try
         {
@@ -177,7 +232,7 @@ internal sealed class SetupWindow : Window
         }
         catch (Exception e)
         {
-            Say($"{Loc.Format("RaFailed", e.Message)}\n{Loc.Format("RaLogAt", setup.LogFile)}", failed: true);
+            Say($"{Loc.Format("LibretroFailed", e.Message)}\n{Loc.Format("LibretroLogAt", setup.LogFile)}", failed: true);
         }
 
         _running = null;
@@ -197,24 +252,16 @@ internal sealed class SetupWindow : Window
                 _shownProgress = progress.Fraction;
                 _bar.IsVisible = true;
                 _bar.Child = _kit.Bar(progress.Fraction, 6);
-                Say($"{Loc.Format("RaWorking", name)}  {progress.Detail}");
+                Say($"{Loc.Format("LibretroWorking", name)}  {progress.Detail}");
             });
         }
     }
 
-    private async Task ChooseRetroArch()
+    private async Task Choose(Action<string> use)
     {
         if (await PickFolder() is { } folder)
         {
-            UseRetroArch(folder);
-        }
-    }
-
-    private async Task ChooseInstalledVitaSharp()
-    {
-        if (await PickFolder() is { } folder)
-        {
-            UseInstalledVitaSharp(folder);
+            use(folder);
         }
     }
 
@@ -222,7 +269,7 @@ internal sealed class SetupWindow : Window
     {
         _core ??= await PickFolder();
         InstallCore();
-        if (_core != null && !RetroArchSetup.IsCoreFolder(_core))
+        if (_core != null && !FrontendSetup.IsCoreFolder(_core))
         {
             _core = null; // the next try asks again
         }
@@ -238,7 +285,7 @@ internal sealed class SetupWindow : Window
 
     private async Task ChooseGame()
     {
-        if (await PickFile(Loc.Get("RaGames"), "*.pkg", "*.vpk", "*.zip") is { } package)
+        if (await PickFile(Loc.Get("LibretroGames"), "*.pkg", "*.vpk", "*.zip") is { } package)
         {
             await AskAndInstall(package);
         }
@@ -254,7 +301,7 @@ internal sealed class SetupWindow : Window
         string? license = null;
         try
         {
-            if (RetroArchSetup.NeedsLicense(package, out PkgInfo? info))
+            if (FrontendSetup.NeedsLicense(package, out PkgInfo? info))
             {
                 license = await PkgLicenseDialog.Ask(this, _kit, package, info);
                 if (license == null)
@@ -265,7 +312,7 @@ internal sealed class SetupWindow : Window
         }
         catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException)
         {
-            Say(Loc.Format("RaFailed", e.Message), failed: true);
+            Say(Loc.Format("LibretroFailed", e.Message), failed: true);
             return;
         }
 
@@ -292,7 +339,7 @@ internal sealed class SetupWindow : Window
 
     private async Task<string?> PickFolder()
     {
-        IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = Loc.Get("RaChoose") });
+        IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = Loc.Get("LibretroChoose") });
         return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
     }
 

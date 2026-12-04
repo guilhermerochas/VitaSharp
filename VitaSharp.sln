@@ -35,7 +35,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VitaSharp.Libretro", "src\V
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VitaSharp.HostDevices", "src\VitaSharp.HostDevices\VitaSharp.HostDevices.csproj", "{5B0C2F1E-7A64-4E0B-9C3D-61D2A8F0E47A}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VitaSharp.RetroArch", "src\VitaSharp.RetroArch\VitaSharp.RetroArch.csproj", "{6E0B9D52-3C1F-4F0A-9B57-2D64C1A7E8F3}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VitaSharp.LibretroSetup", "src\VitaSharp.LibretroSetup\VitaSharp.LibretroSetup.csproj", "{6E0B9D52-3C1F-4F0A-9B57-2D64C1A7E8F3}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

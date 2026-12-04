@@ -1,9 +1,9 @@
 # PS Vita games in RetroArch
 
-*[Português](retroarch.pt-BR.md)*
+*[Português](libretro-install.pt-BR.md)*
 
-For people who play only in RetroArch. You do not need the VitaSharp app: the program **VitaSharp for RetroArch**
-(`VitaSharp.RetroArch`) puts the core, your firmware and your games in place, and the games show up in RetroArch with their
+For people who play only in RetroArch. You do not need the VitaSharp app: the program **VitaSharp for libretro**
+(`VitaSharp.LibretroSetup`) puts the core, your firmware and your games in place, and the games show up in RetroArch with their
 pictures.
 
 > [!NOTE]
@@ -18,7 +18,7 @@ pictures.
 
 ## 1. Install the core
 
-1. Open **VitaSharp for RetroArch**. The first line shows the RetroArch it found. If it is the wrong one or none, click
+1. Open **VitaSharp for libretro**. The first line shows the RetroArch it found. If it is the wrong one or none, click
    **Choose folder** and pick the folder that has the file `retroarch.cfg`.
 2. On the line **VitaSharp core**, click **Install**. If it asks for a folder, pick the one where the core's files are.
 
@@ -49,7 +49,7 @@ yourself stays.
 
 RetroArch can use the same games, firmware and saves, with nothing copied:
 
-1. In **VitaSharp for RetroArch**, install the core.
+1. In **VitaSharp for libretro**, install the core.
 2. On the line **Installed VitaSharp**, click **Choose folder** and pick VitaSharp's data folder (in the VitaSharp app:
    **Settings > Advanced > Data folder**). All your games go into the list.
 
@@ -77,5 +77,5 @@ With `data-root.txt`, they are in VitaSharp's own data folder.
 - **RetroArch has no system folder:** in RetroArch, **Settings > Directory > System/BIOS**.
 - **The list is in a format this program cannot change:** in RetroArch, **Settings > Playlists**, turn off **Save Playlists
   Using Old Format** and **Compress Playlists**.
-- **Anything else:** [report it](../README.md#report-a-bug) with the file `retroarch-setup.log`, which is in RetroArch's
+- **Anything else:** [report it](../README.md#report-a-bug) with the file `libretro-setup.log`, which is in RetroArch's
   `system` folder, inside `VitaSharp`. It has neither your user name nor your licenses.

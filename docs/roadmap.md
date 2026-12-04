@@ -3562,9 +3562,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     o `eboot.bin` de um jogo e ver a imagem (docs/notes/libretro.md, "Install and use").
   - [x] [P2][P] O core procura o `e_sqlite3` na própria pasta (`CoreLibraries`), com teste. Falta conferir na biblioteca
     NativeAOT.
-  - [x] Instalador para quem só tem o RetroArch (`src/VitaSharp.RetroArch`, janela e linha de comando): core, firmware,
-    jogos, lista "Sony - PlayStation Vita" com imagens. Guia: `docs/retroarch.md`. Falta o usuário testar no RetroArch dele:
-    instalar um jogo e abri-lo pela lista.
+  - [x] Instalador para quem só tem um frontend de libretro (`src/VitaSharp.LibretroSetup`, janela e linha de comando): core, firmware,
+    jogos, lista "Sony - PlayStation Vita" com imagens. Guia: `docs/libretro-install.md`.
+    Um frontend sem configuração legível ou sem listas também serve. Falta o usuário testar no dele: instalar um jogo e abri-lo pela lista.
   - [x] A lista do RetroArch acompanha os jogos instalados e removidos no VitaSharp (opção em Configurações > Avançado), e o
     instalador tem o botão para escolher a pasta de um VitaSharp já instalado. Falta o usuário testar: instalar e remover
     um jogo no VitaSharp e ver a lista no RetroArch.
@@ -3588,7 +3588,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [ ] [P2] Instalar o core pelo menu do RetroArch (Core Downloader): o que falta está em docs/notes/libretro.md, "The
     frontend's core downloader". Pedir ao libretro é decisão do usuário.
   - [ ] [P2] Depois: seção de como instalar e usar o core, como adicionar os jogos etc. (pedido do usuário, 04/12/2026), para quem
-    só vai usar o libretro e não quer instalar o VitaSharp.
+    só vai usar o libretro e não quer instalar o VitaSharp. O guia atual (`docs/libretro-install.md`) ainda fala só do RetroArch.
   - [ ] Fatia 8: pacotes com o instalador, o core, o shaderc e o arquivo `.info`, Android, captura F8 com o nome do frontend; validar no RetroArch
     (Windows, Linux e Android).
 - [x] Sugestão de layout novo para o launcher do desktop (pedido do usuário, 07/11/2026), como foi feito para o app

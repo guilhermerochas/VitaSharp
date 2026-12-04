@@ -5,28 +5,30 @@ using VitaSharp.Core.Package;
 using VitaSharp.Core.RetroArch;
 using VitaSharp.Core.Storage;
 
-namespace VitaSharp.RetroArch;
+namespace VitaSharp.LibretroSetup;
 
 /// <summary>How far an installation is (0 to 1) and what it says about it.</summary>
 public readonly record struct SetupProgress(double Fraction, string Detail);
 
 /// <summary>
-/// Installs the core, the firmware and games into one RetroArch. The games and the firmware go through VitaSharp's own
-/// installers, into the data folder the core reads; a game enters RetroArch's playlist only when its files are complete.
+/// Installs the core, the firmware and games into one libretro frontend. The games and the firmware go through VitaSharp's own
+/// installers, into the data folder the core reads; a game enters the frontend's list, if it has one, only when its files are complete.
 /// </summary>
-public sealed class RetroArchSetup
+public sealed class FrontendSetup
 {
     /// <summary>The folder next to the core with FFmpeg, which plays the games' movies.</summary>
     private const string MovieFolder = "ffmpeg";
+
+    internal const string LogFileName = "libretro-setup.log";
 
     private readonly SetupLog _log;
     private readonly string _fsRoot;
     private readonly RetroArchGames _games;
 
-    public RetroArchSetup(RetroArchFolders folders)
+    public FrontendSetup(RetroArchFolders folders)
     {
         Folders = folders;
-        _log = new SetupLog(Path.Combine(folders.Data, SetupLog.FileName));
+        _log = new SetupLog(Path.Combine(folders.Data, LogFileName));
         DataFolderResolution data = RetroArchGames.DataOf(folders);
         InstalledVitaSharp = data.Kind == DataFolderKind.Custom ? data.Root : null;
         _fsRoot = Path.Combine(data.Root, "fs");
@@ -40,11 +42,17 @@ public sealed class RetroArchSetup
 
     public RetroArchFolders Folders { get; }
 
+    /// <summary>A frontend of which only the cores and system folders are known: no .info file, list or pictures.</summary>
+    public static RetroArchFolders Named(string root, string cores, string system)
+    {
+        return new RetroArchFolders(root, Path.GetFullPath(cores), null, Path.GetFullPath(system), null, null, null);
+    }
+
     public string LogFile => _log.File;
 
     public bool HasCore => _games.HasCore;
 
-    /// <summary>The data folder of an installed VitaSharp whose games RetroArch plays; null when it has its own.</summary>
+    /// <summary>The data folder of an installed VitaSharp whose games the frontend plays; null when it has its own.</summary>
     public string? InstalledVitaSharp { get; }
 
     /// <summary>The installed firmware's version; null when there is none.</summary>
@@ -62,18 +70,25 @@ public sealed class RetroArchSetup
         return new[] { RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite, RetroArchGames.CoreInfoFile }.All(name => File.Exists(Path.Combine(folder, name)));
     }
 
-    /// <summary>Copies the core, its libraries and the .info file to where RetroArch reads them, and lists the games already there.</summary>
+    /// <summary>Where the games are, for a frontend without a list to put them in; null when it has one.</summary>
+    public string? GamesFolder => Folders.Playlists == null ? Path.GetFullPath(FirmwareLayout.Applications.Host(_fsRoot)) : null;
+
+    /// <summary>Copies the core, its libraries and the .info file to where the frontend reads them, and lists the games already there.</summary>
     public void InstallCore(string from)
     {
         Run("core", () =>
         {
             if (!IsCoreFolder(from))
             {
-                throw new SetupException(Loc.Format("RaCoreMissing", RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite, RetroArchGames.CoreInfoFile));
+                throw new SetupException(Loc.Format("LibretroCoreMissing", RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite, RetroArchGames.CoreInfoFile));
             }
 
-            // the core last: RetroArch never sees one without its files
-            Copy(from, RetroArchGames.CoreInfoFile, Folders.Info);
+            // the core last: the frontend never sees one without its files
+            if (Folders.Info != null)
+            {
+                Copy(from, RetroArchGames.CoreInfoFile, Folders.Info);
+            }
+
             Copy(from, RetroArchGames.Libraries.Shaderc, Folders.Cores);
             Copy(from, RetroArchGames.Libraries.Sqlite, Folders.Cores);
             string movies = Path.Combine(from, MovieFolder);
@@ -98,7 +113,7 @@ public sealed class RetroArchSetup
         {
             Directory.CreateDirectory(_fsRoot);
             FirmwareInfo info = FirmwareInstaller.Install(pup, _fsRoot, new FirmwareReport(progress), cancellationToken);
-            string done = Loc.Format("RaFirmwareInstalled", info.Display);
+            string done = Loc.Format("LibretroFirmwareInstalled", info.Display);
             return info.FontPackage ? done : $"{done} {Loc.Get("FwFontsNeeded")}";
         });
     }
@@ -111,7 +126,7 @@ public sealed class RetroArchSetup
     }
 
     /// <summary>Installs a .pkg with the person's licence (a work.bin or .rif file, or a zRIF text), or a .vpk or .zip, and
-    /// puts the game in RetroArch's playlist. Returns what to tell the person.</summary>
+    /// puts the game in the frontend's list. Returns what to tell the person.</summary>
     public string InstallGame(string package, string? license = null, Action<SetupProgress>? progress = null,
                               CancellationToken cancellationToken = default)
     {
@@ -141,7 +156,7 @@ public sealed class RetroArchSetup
         }, cancellationToken);
         return string.Join("  ", results.Select(result => result.Content.Kind == VpkContentKind.App
             ? ListGame(result.InstallPath, result.TitleId)
-            : Loc.Format("RaInstalled", result.Content.Title)));
+            : Loc.Format("LibretroInstalled", result.Content.Title)));
     }
 
     private string InstallPackage(string package, string? license, Action<SetupProgress>? progress, CancellationToken cancellationToken)
@@ -155,12 +170,12 @@ public sealed class RetroArchSetup
         {
             // PSP and PSone titles: the core opens only PS Vita programs, so they are not in the playlist
             InstalledTitle other = PkgInstaller.InstallWithoutLicense(package, Ux0, null, _log.Write, Show, cancellationToken);
-            return Loc.Format("RaInstalledNotListed", other.Title);
+            return Loc.Format("LibretroInstalledNotListed", other.Title);
         }
 
         if (string.IsNullOrWhiteSpace(license))
         {
-            throw new SetupException(Loc.Format("RaLicenseNeeded", info!.Title));
+            throw new SetupException(Loc.Format("LibretroLicenseNeeded", info!.Title));
         }
 
         InstalledTitle title;
@@ -171,36 +186,44 @@ public sealed class RetroArchSetup
         catch
         {
             // the installer removes what it wrote; a game that was there before must not stay in the list without its files
-            _games.RemoveMissing();
+            if (Folders.Playlists != null)
+            {
+                _games.RemoveMissing();
+            }
+
             throw;
         }
 
         return title.Type == PkgContentType.App && File.Exists(Path.Combine(title.Path, "eboot.bin"))
             ? ListGame(title.Path, title.TitleId)
-            : Loc.Format("RaInstalled", title.Title);
+            : Loc.Format("LibretroInstalled", title.Title);
     }
 
-    /// <summary>Makes RetroArch use the games, firmware and saves of an installed VitaSharp: <paramref name="folder"/> is
+    /// <summary>Makes the frontend use the games, firmware and saves of an installed VitaSharp: <paramref name="folder"/> is
     /// its data folder or, for a portable one, the program's. Counts for what is opened from now on.</summary>
     public static void UseInstalledVitaSharp(RetroArchFolders folders, string folder)
     {
         string data = new[] { folder, Path.Combine(folder, DataFolder.PortableFolderName) }
             .FirstOrDefault(static candidate => Directory.Exists(Path.Combine(candidate, "fs")))
-            ?? throw new SetupException(Loc.Format("RaNotVitaSharp", folder));
+            ?? throw new SetupException(Loc.Format("LibretroNotVitaSharp", folder));
         DataFolder.WritePointer(folders.DataPointer, data);
     }
 
-    /// <summary>Puts the games already in the data folder in the playlist (those of an installed VitaSharp, with data-root.txt).</summary>
+    /// <summary>Puts the games already in the data folder in the frontend's list, if it has one (those of an installed VitaSharp, with data-root.txt).</summary>
     public void ListInstalledGames()
     {
-        Run("list", () => $"{_games.Update().Games} games");
+        if (Folders.Playlists != null)
+        {
+            Run("list", () => $"{_games.Update().Games} games");
+        }
     }
 
     private string ListGame(string folder, string titleId)
     {
         LibraryTitle game = InstalledContent.Read(_fsRoot, FirmwareLayout.Applications, folder)
             ?? throw new InvalidDataException($"{titleId}: no eboot.bin");
-        string done = Loc.Format("RaGameInstalled", _games.Add(game), RetroArchGames.ListName);
+        string done = Folders.Playlists != null ? Loc.Format("LibretroGameInstalled", _games.Add(game), RetroArchGames.ListName)
+            : Loc.Format("LibretroGameFile", game.Title, game.Dir, "eboot.bin");
         return TitleLicense.InstallWarning(_fsRoot, folder, titleId) is { } warning ? $"{done} {warning}" : done;
     }
 
@@ -217,7 +240,7 @@ public sealed class RetroArchSetup
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             File.Delete(written);
-            throw new SetupException(Loc.Format("RaCoreInUse", e.Message));
+            throw new SetupException(Loc.Format("LibretroCoreInUse", e.Message));
         }
     }
 
@@ -232,7 +255,8 @@ public sealed class RetroArchSetup
         }
         catch (Exception e)
         {
-            _log.Write($"{what}: {e}");
+            // a SetupException says it all; what else fails needs the place
+            _log.Write($"{what}: {(e is SetupException ? e.Message : e)}");
             throw;
         }
     }

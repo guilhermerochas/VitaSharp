@@ -11,7 +11,7 @@ using VitaSharp.Core.Util;
 using VitaSharp.Desktop;
 using VitaSharp.Desktop.Launcher;
 using VitaSharp.Desktop.Launcher.Ui;
-using VitaSharp.RetroArch;
+using VitaSharp.LibretroSetup;
 
 namespace VitaSharp.Tests;
 
@@ -279,11 +279,11 @@ public sealed class RetroArchListTests : IDisposable
         var search = new RetroArchSearch { ChosenFile = Path.Combine(_root, "settings", "retroarch-folder.txt") };
         LauncherApp.SetupHeadless();
         SynchronizationContext.SetSynchronizationContext(new AvaloniaSynchronizationContext());
-        var window = new SetupWindow(null, null, search);
+        var window = new SetupWindow(null, null, search, new FrontendMemory(null));
         try
         {
             window.Show();
-            window.UseRetroArch(RetroArch);
+            window.UseFrontend(RetroArch);
             window.UseInstalledVitaSharp(Path.Combine(_root, "RetroArch"));
             Finish(() => window.Work.IsCompleted);
             Assert.Contains("There are no VitaSharp games in", window.Message, StringComparison.Ordinal);

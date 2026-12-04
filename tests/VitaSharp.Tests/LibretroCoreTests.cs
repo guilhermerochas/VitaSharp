@@ -13,7 +13,7 @@ using VitaSharp.Core.RetroArch;
 using VitaSharp.Core.Storage;
 using VitaSharp.Core.Util;
 using VitaSharp.Libretro;
-using VitaSharp.RetroArch;
+using VitaSharp.LibretroSetup;
 
 namespace VitaSharp.Tests;
 
@@ -532,7 +532,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         string archive = Path.Combine(_root, "game.vpk");
         SyntheticTitle.WriteVpk(archive);
         File.WriteAllText(Path.Combine(_root, "retroarch.cfg"), $"system_directory = \"{_root}\"");
-        new RetroArchSetup(RetroArchFolders.Read(_root)).InstallGame(archive);
+        new FrontendSetup(RetroArchFolders.Read(_root)).InstallGame(archive);
         string playlist = File.ReadAllText(Path.Combine(_root, "playlists", "Sony - PlayStation Vita.lpl"));
 
         Call("retro_init");

@@ -1,9 +1,9 @@
 # Jogos de PS Vita no RetroArch
 
-*[English](retroarch.md)*
+*[English](libretro-install.md)*
 
-Para quem joga só no RetroArch. Você não precisa do aplicativo VitaSharp: o programa **VitaSharp para o RetroArch**
-(`VitaSharp.RetroArch`) põe o core, o seu firmware e os seus jogos no lugar, e os jogos aparecem no RetroArch já com imagem.
+Para quem joga só no RetroArch. Você não precisa do aplicativo VitaSharp: o programa **VitaSharp para libretro**
+(`VitaSharp.LibretroSetup`) põe o core, o seu firmware e os seus jogos no lugar, e os jogos aparecem no RetroArch já com imagem.
 
 > [!NOTE]
 > Este programa ainda não tem um download pronto: por enquanto é preciso [compilá-lo do código (em inglês)](notes/libretro.md#the-installer).
@@ -17,7 +17,7 @@ Para quem joga só no RetroArch. Você não precisa do aplicativo VitaSharp: o p
 
 ## 1. Instale o core
 
-1. Abra o **VitaSharp para o RetroArch**. A primeira linha mostra o RetroArch encontrado. Se for o errado ou nenhum, clique em
+1. Abra o **VitaSharp para libretro**. A primeira linha mostra o RetroArch encontrado. Se for o errado ou nenhum, clique em
    **Escolher pasta** e escolha a pasta que tem o arquivo `retroarch.cfg`.
 2. Na linha **Core do VitaSharp**, clique em **Instalar**. Se ele pedir uma pasta, escolha a que tem os arquivos do core.
 
@@ -48,7 +48,7 @@ você mesmo pôs fica.
 
 O RetroArch pode usar os mesmos jogos, firmware e saves, sem copiar nada:
 
-1. No **VitaSharp para o RetroArch**, instale o core.
+1. No **VitaSharp para libretro**, instale o core.
 2. Na linha **VitaSharp instalado**, clique em **Escolher pasta** e escolha a pasta de dados do VitaSharp (no aplicativo:
    **Configurações > Avançado > Pasta de dados**). Todos os seus jogos entram na lista.
 
@@ -76,5 +76,5 @@ Com o `data-root.txt`, eles ficam na pasta de dados do próprio VitaSharp.
 - **O RetroArch está sem a pasta de sistema:** no RetroArch, **Configurações > Diretório > Sistema/BIOS**.
 - **A lista está num formato que este programa não altera:** no RetroArch, **Configurações > Listas de reprodução**, desligue
   **Salvar listas usando o formato antigo** e **Compactar listas de reprodução**.
-- **Qualquer outra coisa:** [relate](../README.pt-BR.md#relatar-um-bug) com o arquivo `retroarch-setup.log`, que fica na pasta
+- **Qualquer outra coisa:** [relate](../README.pt-BR.md#relatar-um-bug) com o arquivo `libretro-setup.log`, que fica na pasta
   `system` do RetroArch, dentro de `VitaSharp`. Ele não tem o seu nome de usuário nem as suas licenças.

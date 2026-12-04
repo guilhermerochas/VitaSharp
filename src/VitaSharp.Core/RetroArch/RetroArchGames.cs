@@ -52,7 +52,7 @@ public sealed class RetroArchGames
     public static RetroArchGames? Linked(RetroArchFolders folders, string dataRoot)
     {
         var games = new RetroArchGames(folders, Path.Combine(Path.GetFullPath(dataRoot), "fs"));
-        return games.HasCore && DataFolder.ReadPointer(folders.DataPointer, out _) is { } named
+        return folders.Playlists != null && games.HasCore && DataFolder.ReadPointer(folders.DataPointer, out _) is { } named
             && DataFolder.IsSameOrInside(named, dataRoot) && DataFolder.IsSameOrInside(dataRoot, named) ? games : null;
     }
 
@@ -124,7 +124,7 @@ public sealed class RetroArchGames
 
     private string CoreDisplayName()
     {
-        string info = Path.Combine(_folders.Info, CoreInfoFile);
+        string info = Path.Combine(_folders.Info ?? "", CoreInfoFile);
         return File.Exists(info) ? RetroArchFolders.ReadSettings(File.ReadAllText(info)).GetValueOrDefault("display_name", "VitaSharp") : "VitaSharp";
     }
 }

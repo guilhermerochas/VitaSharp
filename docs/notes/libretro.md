@@ -21,11 +21,11 @@ callbacks of a fake frontend.
 
 ## The installer
 
-`src/VitaSharp.RetroArch` does what "Install and use" below says, for people who have only RetroArch: a window
-([guide](../retroarch.md)) and a command line (`--help`).
+`src/VitaSharp.LibretroSetup` does what "Install and use" below says, for people who have only a libretro frontend: a window
+([guide](../libretro-install.md)) and a command line (`--help`).
 
 ```
-dotnet publish src/VitaSharp.RetroArch -c Release -r <rid> --self-contained -p:PublishSingleFile=true -o <folder>
+dotnet publish src/VitaSharp.LibretroSetup -c Release -r <rid> --self-contained -p:PublishSingleFile=true -o <folder>
 ```
 
 It looks for the core next to itself: publish the core into `<folder>/core`, or give `--core=<folder>`.
@@ -38,12 +38,12 @@ It looks for the core next to itself: publish the core into `<folder>/core`, or 
 | `Core/RetroArch/RetroArchListKeeper.cs`, `Desktop/RetroArchLists.cs` | the launcher keeps the list up to date |
 | `Core/RetroArch/RetroArchPlaylist.cs` | the playlist "Sony - PlayStation Vita"; what the person has in it stays |
 | `Core/RetroArch/RetroArchDatabase.cs` | a game's name in RetroArch's own database (`.rdb`), by title ID |
-| `RetroArchSetup.cs` | the core, firmware (`FirmwareInstaller`) and games (`PkgInstaller`, `VpkInstaller`) |
+| `FrontendSetup.cs` | the core, firmware (`FirmwareInstaller`) and games (`PkgInstaller`, `VpkInstaller`) |
 | `SetupWindow.cs`, `Program.cs` | the window (the launcher's `Kit` and licence question), the command line |
 
 A game enters the playlist only when its files are complete. Its thumbnails are its own `icon0.png` and `pic0.png`: RetroArch's
 collection had box art of 9 PS Vita games on 04/12/2026, and RetroArch downloads one by itself only when the file is missing.
-`retroarch-setup.log`, next to the data folder, is what a person sends about a failure.
+`libretro-setup.log`, next to the data folder, is what a person sends about a failure.
 
 The desktop launcher updates the list in the background each time it reads its library (it opened, a game was installed,
 removed or closed), and `install` does at its end. It only changes a RetroArch that has the core and whose `data-root.txt`
