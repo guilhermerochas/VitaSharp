@@ -122,6 +122,12 @@ public sealed partial class CompatKernel
     internal void Wait(CompatWaitKind kind, int uid, long? microseconds, bool callbacks = false, uint timeoutAddress = 0)
     {
         CompatThread thread = _current!;
+        _refusedWait = WaitError;
+        if (_refusedWait != CompatKernelError.Ok)
+        {
+            return;
+        }
+
         thread.Status = CompatThreadStatus.Waiting;
         thread.Wait.Kind = kind;
         thread.Wait.Uid = uid;
@@ -153,6 +159,12 @@ public sealed partial class CompatKernel
     /// dormant, and whoever waits for its end goes on.</summary>
     internal void EndCurrentThread(uint status)
     {
+        if (InInterrupt)
+        {
+            _refusedWait = CompatKernelError.IllegalContext;
+            return;
+        }
+
         EndThread(_current!, status);
     }
 
@@ -237,6 +249,16 @@ public sealed partial class CompatKernel
     /// priority.</summary>
     private CompatThread? BestReadyThread()
     {
+        if (_interruptContext.Status == CompatThreadStatus.Ready)
+        {
+            return _interruptContext;
+        }
+
+        if (_dispatchSuspendedBy is { Status: CompatThreadStatus.Ready })
+        {
+            return _dispatchSuspendedBy;
+        }
+
         CompatThread? best = null;
         foreach (CompatThread thread in _threads.Values)
         {
@@ -264,15 +286,12 @@ public sealed partial class CompatKernel
         return next;
     }
 
-    private int CyclesToNextWake()
+    /// <summary>The cycles the core may run before a wait, a timer or the hardware needs the kernel.</summary>
+    private int CyclesToNextEvent()
     {
-        CompatThread? next = NextToWake();
-        if (next == null)
-        {
-            return int.MaxValue;
-        }
-
-        long cycles = ((next.Wait.WakeTimeUs!.Value - _skippedUs) * _clockMhz) - _core.ExecutedInstructions;
+        long next = Math.Min(NextToWake()?.Wait.WakeTimeUs ?? long.MaxValue, NextTimerUs());
+        next = Math.Min(next, MicrosecondsUp(_hardware.NextEventNs));
+        long cycles = ((next - _skippedUs) * _clockMhz) - _core.ExecutedInstructions;
         return (int)Math.Clamp(cycles, 1, int.MaxValue);
     }
 
@@ -289,15 +308,24 @@ public sealed partial class CompatKernel
         }
     }
 
-    /// <summary>Gives the core to the thread that should have it. With every thread waiting, time jumps to the first
-    /// wake-up; without one the kernel is idle.</summary>
+    /// <summary>Gives the core to the interrupt handler or thread that should have it. With every thread waiting, time
+    /// jumps to the next event that can end a wait, or the core halts until it; without one the kernel is idle.</summary>
     private void Dispatch()
     {
         CompatThread? running = _current;
+        if (running is { Status: not CompatThreadStatus.Running } && running != _interruptContext)
+        {
+            // a thread that ended while it held the others back does so no more
+            _interruptsSuspended = false;
+            _dispatchSuspendedBy = null;
+        }
+
+        TakeInterrupt();
         CompatThread? next = BestReadyThread();
         if (running is { Status: CompatThreadStatus.Running })
         {
-            if (next == null || next.Priority >= running.Priority)
+            bool heldBack = _interruptsSuspended || (_dispatchSuspendedBy == running && next != _interruptContext);
+            if (next == null || next.Priority >= running.Priority || heldBack)
             {
                 return;
             }
@@ -310,7 +338,7 @@ public sealed partial class CompatKernel
         else
         {
             running?.SaveContext(_core);
-            if (running != null && CanRunCallback(running))
+            if (running != null && next != _interruptContext && CanRunCallback(running))
             {
                 next = running;
             }
@@ -319,16 +347,22 @@ public sealed partial class CompatKernel
         _current = null;
         while (next == null)
         {
-            CompatThread? waiting = NextToWake();
-            if (waiting == null)
+            long? wake = NextWakeUs();
+            if (wake == null)
             {
                 _idleThreads = string.Join(", ", _threads.Values.Select(DescribeWait));
                 StopWith(CompatKernelState.Idle);
                 return;
             }
 
-            _skippedUs += Math.Max(0, waiting.Wait.WakeTimeUs!.Value - TimeUs);
-            WakeDueThreads();
+            if (HaltsWhenWaiting && wake > TimeUs)
+            {
+                _core.Stop();
+                return;
+            }
+
+            SkipTo(wake.Value);
+            TakeInterrupt();
             next = BestReadyThread();
         }
 
@@ -340,5 +374,6 @@ public sealed partial class CompatKernel
         next.Status = CompatThreadStatus.Running;
         next.LoadContext(_core);
         _current = next;
+        WakeCore();
     }
 }

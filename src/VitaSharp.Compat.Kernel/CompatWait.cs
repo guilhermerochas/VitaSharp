@@ -19,6 +19,9 @@ public enum CompatWaitKind
 
     /// <summary>What object <see cref="CompatWait.Uid"/> gives.</summary>
     Object,
+
+    /// <summary>The vertical blank <see cref="CompatWait.VblankTarget"/>.</summary>
+    Vblank,
 }
 
 /// <summary>One wait of a thread. A callback that runs meanwhile has its own; this one goes on after it.</summary>
@@ -34,6 +37,9 @@ public sealed class CompatWait
 
     /// <summary>The count, bits or bytes the thread wants.</summary>
     public uint Value { get; set; }
+
+    /// <summary>The number of the vertical blank waited for.</summary>
+    public long VblankTarget { get; set; }
 
     /// <summary>How it wants an event flag's bits.</summary>
     public uint Mode { get; set; }

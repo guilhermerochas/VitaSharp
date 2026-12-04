@@ -124,6 +124,12 @@ public sealed partial class CompatKernel
     /// <summary>The same, and it waits for what is not there.</summary>
     internal uint TakeOrWait(CompatWaitObject wanted, uint value, uint resultAddress, uint timeoutAddress, bool callbacks, bool inOrder = false)
     {
+        if (WaitError != CompatKernelError.Ok)
+        {
+            // not even when what it wants is there
+            return WaitError;
+        }
+
         if (!TryTake(wanted, value, resultAddress, inOrder: inOrder, callbacks: callbacks))
         {
             WaitFor(CompatWaitKind.Object, wanted.Uid, timeoutAddress, callbacks);

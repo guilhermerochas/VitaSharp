@@ -48,6 +48,40 @@ public sealed class CompatKernelMemory(AllegrexCore core)
         _bus.Write32(address & AllegrexCore.PhysicalMask, value);
     }
 
+    public ulong Read64(uint address)
+    {
+        return Read32(address) | ((ulong)Read32(address + 4) << 32);
+    }
+
+    public void Write64(uint address, ulong value)
+    {
+        Write32(address, (uint)value);
+        Write32(address + 4, (uint)(value >> 32));
+    }
+
+    /// <summary>Writes a status without a name: its size, then the fields the title's size has room for.</summary>
+    public uint WriteFields(uint address, ReadOnlySpan<uint> fields)
+    {
+        uint size = 4 + ((uint)fields.Length * 4);
+        if ((address & 3) != 0 || !IsUser(address, size))
+        {
+            return CompatKernelError.IllegalAddress;
+        }
+
+        uint room = Read32(address);
+        if (room != 0)
+        {
+            Write32(address, size);
+        }
+
+        for (int i = 0; i < fields.Length && 4 + (i * 4) < room; i++)
+        {
+            Write32(address + 4 + ((uint)i * 4), fields[i]);
+        }
+
+        return CompatKernelError.Ok;
+    }
+
     /// <summary>A word at any address (a relocated pointer need not be aligned).</summary>
     public uint ReadUnaligned32(uint address)
     {

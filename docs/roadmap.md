@@ -2545,8 +2545,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   3ª fatia feita (04/12/2026, feat/compatkernel3): semáforos, event flags, mutexes, mutexes leves, caixas de mensagens,
   pools fixos e variáveis, e callbacks, que rodam dentro das esperas "CB" (testes `CompatKernelTests.Synchronization`,
   `.Pools` e `.Callbacks`); F8 com os objetos e os callbacks pendentes.
-  Falta, nesta ordem: (3b) message pipes; (4) interrupções, tempo, o kernel sob o `CompatCoreRunner` e save state; (5) handshake e pedidos do
-  ScePspemu, arquivos do título; (6) tela e controle (primeiro homebrew visível); (7) GE; (8) áudio; (9) utilitários,
+  4ª fatia feita (04/12/2026, feat/compatkernel4): interrupções, vblank, alarmes, timers virtuais, tempo do sistema, halt do
+  núcleo, o kernel sob o `CompatCoreRunner` e as chamadas de framebuffer do `sceDisplay` (testes
+  `CompatKernelTests.Interrupts`); F8 com tratadores, pendentes e último vblank.
+  Falta, nesta ordem: (3b) message pipes; (4b) save state do kernel; (5) handshake e pedidos do ScePspemu, arquivos do
+  título; (6) imagem na tela do Vita e controle (primeiro homebrew visível); (7) GE; (8) áudio; (9) utilitários,
   savedata, energia, relógio; (10) jogos (módulos cifrados com as chaves do usuário, bibliotecas pela lista do F8).
 - [x] (01/12/2026, substituído pelo kernel reimplementado acima; as fatias a/b ficam para a fonte firmware do console) [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
   Feito a decifração (feat/pspkernel2, 01/12/2026; em "Corrigido, falta o usuário testar"): fatia b do pcbc aberto.
