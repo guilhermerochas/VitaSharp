@@ -3785,6 +3785,9 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P3][P] **Core libretro: a 1ª leitura de um jogo não espera pelas do jogo fechado antes** (fix/secondgame,
+  `AGamesFirstReadDoesNotWaitForTheGameBefore`): o cartão fica livre quando o jogo termina. O que testar: no RetroArch, fechar um jogo
+  durante um carregamento e abrir outro; o segundo começa no tempo normal.
 - (04/12/2026, falta testar) [P3][P] **Quem está com as portas de voz e o microfone** (feat/kernelnotes9, `AppMgrVoiceOwnerTests`,
   `CoredumpBudgetNotesTests`): o SceAppMgr em HLE escolhe entre o aplicativo em primeiro plano e o chat do sistema
   (sceAppMgrDeclareSystemChatApp), pela prioridade do chat, como no 3.74. A nota DEVICE_INFO do .psp2dmp e o F8 (linha "audio:

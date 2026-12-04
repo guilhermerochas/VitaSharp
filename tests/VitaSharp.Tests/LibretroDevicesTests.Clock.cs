@@ -22,6 +22,38 @@ public sealed unsafe partial class LibretroDevicesTests
         Assert.True(owed == 0 && leftOut >= 300, $"{owed} ticks of the first game not given back, {leftOut} ms left out in the second");
     }
 
+    /// <summary>A game closed while the storage had ten minutes of its requests to serve: the next game's first read takes its
+    /// own time (0.5 ms and 7000 bytes at 7 MB/s), not the closed game's.</summary>
+    [Fact]
+    public void AGamesFirstReadDoesNotWaitForTheGameBefore()
+    {
+        double speed = IoTiming.BytesPerSecond;
+        IoTiming.BytesPerSecond = IoTiming.VitaBytesPerSecond;
+        try
+        {
+            Load();
+            DeviceSeconds(600 * (long)IoTiming.VitaBytesPerSecond);
+            Call("retro_unload_game");
+
+            Load();
+            Assert.InRange(DeviceSeconds(7000), 0, 60); // the game's own reads may be in front of this one
+        }
+        finally
+        {
+            IoTiming.BytesPerSecond = speed;
+            IoTiming.ResetDeviceTimeline();
+        }
+    }
+
+    /// <summary>The guest seconds an asynchronous read made now takes.</summary>
+    private static double DeviceSeconds(long bytes)
+    {
+        long start = GuestClock.Ticks;
+        IoTiming.BeginDeferred(start);
+        IoTiming.Read(bytes);
+        return (IoTiming.EndDeferred() - start) / (double)Stopwatch.Frequency;
+    }
+
     /// <summary>Four threads late by 10 s.</summary>
     private static void LeaveOut()
     {
