@@ -498,6 +498,10 @@ public sealed partial class GpuEs4
         return 0;
     }
 
+    /// <summary>The GPU's part of a core dump: the lockup count and the last commands the GPU ran (none recorded: zeros
+    /// of the register dump's size).</summary>
+    internal (int Lockups, byte[] Commands) CoreDumpActivity() => (NID_18C90B42ThroughEntry(), new byte[NID_395F7689ThroughEntry()]);
+
     /// <summary>NID_990338F6(info, ?, ?): the GPU's clock information for the core dump; the caller must be the system
     /// (kernel code is); NULL 3; 0 with the buffer's first word the clock register (no SoC: 0).</summary>
     [Hle(Nid = 0x990338F6, Library = "SceGpuEs4ForDriver")]

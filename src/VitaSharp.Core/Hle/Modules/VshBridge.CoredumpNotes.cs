@@ -14,10 +14,7 @@ namespace VitaSharp.Core.Hle.Modules;
 //   SYSTEM_INFO 0x1001 v4: a 0x5C-byte record (0x810017bc): +4 and +0xC the system software version (0x03740011),
 //     +0x14 16 bytes of console id (zero on a unit that is not a tool/QA unit), +0x24 the unit kind (0 retail, 1 tool,
 //     2 development kit, 3 testing kit), +0x28 the DIP switches word, +0x2C flags, +0x30 whether QA flags are set.
-//   PROCESS_INFO 0x1002 v1: a 0x58-byte record (0x81001aa4: +4 pid, +8 flags (bit 0 always, bit 1 a system process
-//     kind, ...), +0xC 16 bytes of title id, +0x1C 16 bytes of the main module's name, +0x30/+0x34 words of the
-//     process info, +0x38 the main module, +0x3C the parent pid (-1 for the kernel's process)), then the process name
-//     padded to 4, the main module's 16-byte fingerprint (0x81001e00) and an 8-byte budget word (0x81001d44).
+//   PROCESS_INFO 0x1002 v1: VshBridge.CoredumpSystemNotes.cs, with the notes of the system's data.
 //   THREAD_INFO 0x1003 v0x12: the thread count, then a 200-byte record per thread (0x8100205c): +0 its size, +4 the
 //     thread uid, +8 its name, +0x28 attributes, +0x2C status, +0x30 entry, +0x34 stack, +0x38 stack size, +0x3C
 //     initial and +0x40 current priority, +0x44 affinity, +0x74 the module's state code, +0x9C the pc. A thread whose
@@ -118,13 +115,14 @@ public sealed partial class VshBridge
         notes.Add(CoreNote("SYSTEM_INFO", NoteSystemInfo, 4, SystemInfo()));
         if (threads.Count > 0)
         {
-            notes.Add(CoreNote("STACK_INFO", NoteStackInfo, 4, StackInfo(process, threads)));
+            notes.Add(CoreNote("STACK_INFO", NoteStackInfo, 4, StackInfo(threads)));
         }
 
         notes.Add(CoreNote("MODULE_INFO", NoteModuleInfo, 1, ModuleInfo(process)));
         notes.Add(CoreNote("LIBRARY_INFO", NoteLibraryInfo, 6, LibraryInfo(process)));
         notes.Add(CoreNote("MEM_BLK_INFO", NoteMemBlockInfo, 1, MemBlockInfo(blocks)));
         notes.Add(CoreNote("FILE_INFO", NoteFileInfo, 5, FileInfo(process)));
+        AddSystemNotes(notes, process);
         notes.Add(CoreNote("KERNEL_INFO", NoteKernelInfo, 8, KernelInfo(process, threads.Count)));
         return notes;
     }
@@ -136,29 +134,6 @@ public sealed partial class VshBridge
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..], SystemMisc.SystemSwVersion);
         BinaryPrimitives.WriteUInt32LittleEndian(span[0xC..], SystemMisc.SystemSwVersion);
         // +0x24 the unit kind: 0, a retail unit (the emulated console is one)
-        return body;
-    }
-
-    private static byte[] ProcessInfo(Emulator process)
-    {
-        string name = process.TitleId.Length > 0 ? process.TitleId : "unknown";
-        byte[] nameBytes = Encoding.ASCII.GetBytes(name + "\0");
-        byte[] body = new byte[0x58 + Align4(nameBytes.Length) + 0x10 + 8];
-        Span<byte> span = body;
-        BinaryPrimitives.WriteInt32LittleEndian(span[4..], process.Pid);
-        BinaryPrimitives.WriteUInt32LittleEndian(span[8..], process.IsSystemProgram ? 3u : 1u);
-        Encoding.ASCII.GetBytes(Truncate(process.TitleId, 15), span.Slice(0xC, 0x10));
-        BinaryPrimitives.WriteInt32LittleEndian(span[0x3C..], process.IsKernelProcess ? -1 : KernelSpace.KernelPid);
-        nameBytes.CopyTo(span[0x58..]);
-        int fingerprint = 0x58 + Align4(nameBytes.Length);
-        if (process.Kernel.Modules.Values.Where(m => !m.IsKernel).OrderBy(m => m.Uid).FirstOrDefault() is { } main)
-        {
-            BinaryPrimitives.WriteInt32LittleEndian(span[0x38..], main.Uid);
-            Encoding.ASCII.GetBytes(Truncate(main.Name, 15), span.Slice(0x1C, 0x10));
-            BinaryPrimitives.WriteUInt64LittleEndian(span[fingerprint..], main.ImageHash);
-        }
-
-        BinaryPrimitives.WriteUInt64LittleEndian(span[(fingerprint + 0x10)..], 0xFF); // the budget word without one
         return body;
     }
 

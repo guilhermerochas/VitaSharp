@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.SaveState;
@@ -13,8 +14,9 @@ namespace VitaSharp.Core.Hle.Modules;
 /// <para>
 /// The structure, in words: [0] the size 0x128, [1] UID, [2] process ID (object +0x60), [3..10] the name, [0xB]
 /// +0xCC, [0xC] attr (+0xD0), [0xD] the status (the user form for the ForDriver calls, the whole +0xC4 word for the
-/// ForKernel ones), [0xE] entry (+0x108), [0xF]/[0x10] the kernel stack and its size (+0xF8/+0xFC), [0x13]/[0x14]
-/// the user stack and its size (+0x9C/+0xA0), [0x1E]/[0x1F] the initial and current priority (+0xD4/+0xE0),
+/// ForKernel ones), [0xE] entry (+0x108), [0xF]/[0x10] the user stack and its size (+0xF8/+0xFC), [0x11]/[0x12] the
+/// most of it that was ever used (only when the level has bit 0) and what is used now (both 0 for a kernel thread),
+/// [0x13]/[0x14] the kernel stack and its size (+0x9C/+0xA0), [0x1E]/[0x1F] the initial and current priority (+0xD4/+0xE0),
 /// [0x20]/[0x21] the initial and current CPU affinity (+0xE4/+0xE8), [0x23]/[0x24] the current and last CPU
 /// (+0xEC/+0xF0), [0x25] the wait type of a waiting thread (bit 31 when it waits with callbacks, +0x68), [0x26] the
 /// UID it waits on (+0x138), [0x27..0x28] the run clocks (+0x1B8), [0x29] the exit status (+0xC8), [0x2A] the debug
@@ -117,8 +119,9 @@ public sealed partial class ThreadmgrKernel
     }
 
     /// <summary>Fills the 0x128-byte info of <paramref name="thread"/> at <paramref name="info"/>.</summary>
-    void FillThreadInfo(GuestThread thread, uint kind, uint info)
+    void FillThreadInfo(GuestThread thread, uint kind, uint level, uint info)
     {
+        (uint peak, uint used) = UserStackUse(thread, (level & 1) != 0);
         uint block = ThreadObject(thread);
         GuestMemory.Fill(info, 0, ThreadInfoSize);
         GuestMemory.W32(info, ThreadInfoSize);
@@ -131,6 +134,8 @@ public sealed partial class ThreadmgrKernel
         GuestMemory.W32(info + 0x38, thread.Entry);
         GuestMemory.W32(info + 0x3C, thread.StackAddr);
         GuestMemory.W32(info + 0x40, thread.StackSize);
+        GuestMemory.W32(info + 0x44, peak);
+        GuestMemory.W32(info + 0x48, used);
         GuestMemory.W32(info + 0x4C, thread.StackAddr);
         GuestMemory.W32(info + 0x50, thread.StackSize);
         GuestMemory.W32(info + 0x78, (uint)thread.InitPriority);
@@ -156,10 +161,48 @@ public sealed partial class ThreadmgrKernel
         GuestMemory.W32(info + 0x100, block + ThreadControlBlock);
     }
 
+    /// <summary>What VitaSharp fills a new stack with (0xFF on the console).</summary>
+    const uint StackFillWord = 0xCCCCCCCC;
+
+    /// <summary>The thread attribute that leaves the stack unfilled: its peak use is not measured.</summary>
+    const uint ThreadAttrNoFillStack = 0x10000000;
+
+    /// <summary>The use of a thread's user stack (0x810179bc): the most it ever was, above the lowest word that no longer
+    /// has the fill (the lowest word of all is not looked at), and now, from its stack pointer. A kernel thread has no
+    /// user stack, and a stack pointer outside the stack counts as no use.</summary>
+    internal unsafe (uint Peak, uint Used) UserStackUse(GuestThread thread, bool measurePeak)
+    {
+        if (thread.KernelMode)
+        {
+            return (0, 0);
+        }
+
+        uint top = thread.StackAddr + thread.StackSize;
+        uint stackPointer = thread.Core.State->R[13];
+        uint used = stackPointer > top || stackPointer <= thread.StackAddr ? 0 : top - stackPointer;
+        if (!measurePeak || (thread.Attr & ThreadAttrNoFillStack) != 0)
+        {
+            return (0, used);
+        }
+
+        using (AddressSpace.Use(KernelSpace.ProcessOf(Emu, thread.Pid)?.Space))
+        {
+            if (thread.StackSize <= 4 || !GuestMemory.IsMapped(thread.StackAddr))
+            {
+                return (0, used);
+            }
+
+            int size = (int)thread.StackSize - 4;
+            ReadOnlySpan<uint> words = MemoryMarshal.Cast<byte, uint>(GuestMemory.ReadSpan(thread.StackAddr + 4, size));
+            int untouched = words.IndexOfAnyExcept(StackFillWord);
+            return (untouched < 0 ? 0 : (uint)(size - untouched * 4), used);
+        }
+    }
+
     /// <summary>The info call by UID (0x81018008 and the debugger's 0x81018070): UID 0 is the current thread (none:
     /// 0x80027101), a size above 0x128 SCE_KERNEL_ERROR_ILLEGAL_SIZE, no such thread SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID;
     /// the caller's size is copied.</summary>
-    int ThreadInfoOf(int uid, uint kind, uint info)
+    int ThreadInfoOf(int uid, uint kind, uint level, uint info)
     {
         if (uid == 0)
         {
@@ -190,7 +233,7 @@ public sealed partial class ThreadmgrKernel
         lock (_infoScratchLock)
         {
             uint scratch = InfoScratch();
-            FillThreadInfo(thread, kind, scratch);
+            FillThreadInfo(thread, kind, level, scratch);
             GuestMemory.Copy(info, scratch, Math.Min(size, ThreadInfoSize));
         }
 
@@ -199,51 +242,51 @@ public sealed partial class ThreadmgrKernel
 
     /// <summary>SceThreadmgrForDriver 555CA6BB(uid, level, info): the thread's info, the user status.</summary>
     [Hle(Nid = 0x555CA6BB, Library = "SceThreadmgrForDriver")]
-    int NID_555CA6BB(int uid, uint level, uint info) => ThreadInfoOf(uid, ThreadInfoUser, info);
+    int NID_555CA6BB(int uid, uint level, uint info) => ThreadInfoOf(uid, ThreadInfoUser, level, info);
 
     /// <summary>NID_C976719E(uid, level, info): the same with the whole status word (SceThreadmgrForKernel).</summary>
     [Hle(Nid = 0xC976719E, Library = "SceThreadmgrForKernel")]
-    int NID_C976719E(int uid, uint level, uint info) => ThreadInfoOf(uid, ThreadInfoKernel, info);
+    int NID_C976719E(int uid, uint level, uint info) => ThreadInfoOf(uid, ThreadInfoKernel, level, info);
 
     /// <summary>ksceKernelGetThreadInfoForDebugger(uid, level, info): the info as the debugger reads it (the wait
     /// objects as UIDs).</summary>
     [Hle(Nid = 0xDD8D9429, Library = "SceThreadmgrForDriver")]
-    int ksceKernelGetThreadInfoForDebugger(int uid, uint level, uint info) => ThreadInfoOf(uid, ThreadInfoUser, info);
+    int ksceKernelGetThreadInfoForDebugger(int uid, uint level, uint info) => ThreadInfoOf(uid, ThreadInfoUser, level, info);
 
     /// <summary>NID_BFF892B4(uid, level, info): the debugger's info with the whole status word.</summary>
     [Hle(Nid = 0xBFF892B4, Library = "SceThreadmgrForKernel")]
-    int NID_BFF892B4(int uid, uint level, uint info) => ThreadInfoOf(uid, ThreadInfoKernel, info);
+    int NID_BFF892B4(int uid, uint level, uint info) => ThreadInfoOf(uid, ThreadInfoKernel, level, info);
 
-    ObjectClass ThreadClass(uint kind) => new(ThreadInfoSize, static o => o is GuestThread, (uid, info) => ThreadInfoFill(uid, kind, info));
+    ObjectClass ThreadClass(uint kind, uint level) => new(ThreadInfoSize, static o => o is GuestThread, (uid, info) => ThreadInfoFill(uid, kind, level, info));
 
-    int ThreadInfoFill(int uid, uint kind, uint info)
+    int ThreadInfoFill(int uid, uint kind, uint level, uint info)
     {
         if (K.Objects.Get<GuestThread>(uid) is not { } thread)
         {
             return SceError.UNKNOWN_THREAD_ID;
         }
 
-        FillThreadInfo(thread, kind, info);
+        FillThreadInfo(thread, kind, level, info);
         return 0;
     }
 
     /// <summary>NID_D7455187(level, buf, size, count): every thread's info (0x128 each).</summary>
     [Hle(Nid = 0xD7455187, Library = "SceThreadmgrForDriver")]
-    int NID_D7455187(uint level, uint buffer, uint size, uint count) => ListAll(ThreadClass(ThreadInfoUser), buffer, size, count);
+    int NID_D7455187(uint level, uint buffer, uint size, uint count) => ListAll(ThreadClass(ThreadInfoUser, level), buffer, size, count);
 
     /// <summary>NID_B011EA69(level, buf, size, count): the same with the whole status word.</summary>
     [Hle(Nid = 0xB011EA69, Library = "SceThreadmgrForKernel")]
-    int NID_B011EA69(uint level, uint buffer, uint size, uint count) => ListAll(ThreadClass(ThreadInfoKernel), buffer, size, count);
+    int NID_B011EA69(uint level, uint buffer, uint size, uint count) => ListAll(ThreadClass(ThreadInfoKernel, level), buffer, size, count);
 
     /// <summary>NID_F2C9DC97(pid, level, buf, size, count): the infos of a process's threads.</summary>
     [Hle(Nid = 0xF2C9DC97, Library = "SceThreadmgrForDriver")]
-    int NID_F2C9DC97(int pid, uint level, uint buffer, uint size, uint count) => ThreadsOfProcess(pid, ThreadInfoUser, buffer, size, count);
+    int NID_F2C9DC97(int pid, uint level, uint buffer, uint size, uint count) => ThreadsOfProcess(pid, ThreadInfoUser, level, buffer, size, count);
 
     /// <summary>NID_6351A13A(pid, level, buf, size, count): the same with the whole status word.</summary>
     [Hle(Nid = 0x6351A13A, Library = "SceThreadmgrForKernel")]
-    int NID_6351A13A(int pid, uint level, uint buffer, uint size, uint count) => ThreadsOfProcess(pid, ThreadInfoKernel, buffer, size, count);
+    int NID_6351A13A(int pid, uint level, uint buffer, uint size, uint count) => ThreadsOfProcess(pid, ThreadInfoKernel, level, buffer, size, count);
 
-    int ThreadsOfProcess(int pid, uint kind, uint buffer, uint size, uint count)
+    int ThreadsOfProcess(int pid, uint kind, uint level, uint buffer, uint size, uint count)
     {
         if (size >= ThreadInfoSize && buffer == 0)
         {
@@ -255,7 +298,7 @@ public sealed partial class ThreadmgrKernel
             return SceError.INVALID_PID;
         }
 
-        ObjectClass cls = new(ThreadInfoSize, o => o is GuestThread t && t.Pid == pid, (uid, info) => ThreadInfoFill(uid, kind, info));
+        ObjectClass cls = new(ThreadInfoSize, o => o is GuestThread t && t.Pid == pid, (uid, info) => ThreadInfoFill(uid, kind, level, info));
         return ListObjects(cls, null, buffer, size, count);
     }
 

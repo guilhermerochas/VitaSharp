@@ -73,6 +73,22 @@ public sealed partial class ProcessmgrKernel
         });
     }
 
+    /// <summary>The process's SceKernelProcessInfo (a core dump's); null without such a process.</summary>
+    internal byte[]? DumpInfo(int pid)
+    {
+        uint info = KernelAlloc(ProcessInfoSize, "kernel:coredump-info");
+        try
+        {
+            GuestMemory.Fill(info, 0, ProcessInfoSize);
+            GuestMemory.W32(info, ProcessInfoSize);
+            return ksceKernelGetProcessInfoThroughEntry(pid, info) == 0 ? GuestMemory.ReadSpan(info, (int)ProcessInfoSize).ToArray() : null;
+        }
+        finally
+        {
+            Mem.Free(info);
+        }
+    }
+
     /// <summary>NID_BA0A06A4(level, buffer, size, int *count, mode): the process list.</summary>
     [Hle(Nid = 0xBA0A06A4, Library = "SceProcessmgrForDriver")]
     int NID_BA0A06A4(int level, uint buffer, uint size, uint count, int mode) => ProcessList(level, buffer, size, count, mode);
