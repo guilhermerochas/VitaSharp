@@ -27,17 +27,20 @@ public sealed partial class VshBridge
     const uint UlobjFibers = 1;
 
     /// <summary>What a dump request says besides the process (the words of a full request, 0x34 bytes).</summary>
-    internal sealed record CoredumpRequest(bool RunHandler, byte[] TitleId, byte[] Title, int Version)
+    internal sealed record CoredumpRequest(uint Mask, bool RunHandler, byte[] TitleId, byte[] Title, int Version)
     {
-        internal static CoredumpRequest Read(uint request)
+        internal static CoredumpRequest Read(uint request, uint defaultMask)
         {
-            if (GuestMemory.R32(request) < FullRequestSize)
+            uint size = GuestMemory.R32(request);
+            uint mask = size < 8 ? DumpMaskStacks : GuestMemory.R32(request + 4);
+            mask = mask == 0 ? defaultMask : mask;
+            if (size < FullRequestSize)
             {
-                return new CoredumpRequest(true, [], [], 0);
+                return new CoredumpRequest(mask, true, [], [], 0);
             }
 
             // word 10: -1 and -2 leave the process's handler out (0x8100e878)
-            return new CoredumpRequest(GuestMemory.R32(request + 0x28) < 0xFFFFFFFE, Text(request + 0x14, RequestTitleIdMax),
+            return new CoredumpRequest(mask, GuestMemory.R32(request + 0x28) < 0xFFFFFFFE, Text(request + 0x14, RequestTitleIdMax),
                 Text(request + 0x1C, RequestTitleMax), (int)GuestMemory.R32(request + 0x24));
         }
 

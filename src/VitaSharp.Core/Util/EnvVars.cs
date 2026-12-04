@@ -598,7 +598,8 @@ public static class EnvVars
     /// it only the first access of each caller and operation is logged.</summary>
     public const string TraceSectors = "VITASHARP_TRACE_SECTORS";
     /// <summary>A host folder where SceCoredump's process dumps are written (psp2core-*.psp2dmp, ELF cores), as a
-    /// unit with the QA flag keeps them. Unset (the default) = none kept: the requests are refused as on a retail unit.</summary>
+    /// unit with the QA flag keeps them. A file has the memory the request's mask asks for (by default the threads' stacks; all
+    /// of it with /CONFIG/COREDUMP/dump_level 1 in the registry). Unset (the default) = none kept: the requests are refused as on a retail unit.</summary>
     public const string CoredumpDir = "VITASHARP_COREDUMP_DIR";
 
     /// <summary>Android: =off turns off both the pinning of the hot threads (guest main thread, GPU worker) to the

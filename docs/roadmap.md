@@ -2384,21 +2384,14 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     tabela) e NID_DD46CD63 (para cada objeto de arquivo da classe do módulo com +0x38 == mount, flags +0x40 & máscara e
     +0x44 == 0, envia o aviso e marca +0x44: precisa desses campos no objeto de arquivo).
   - SceCoredumpForDriver: notas do .psp2dmp que faltam (a suspensão do processo durante o dump está feita). Da tabela do
-    módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 45 estão
-    feitas. As outras 5:
-    - SYSTEM_INFO2 0x102D (dump com a máscara 0xF, a padrão): um arquivo CAF com as telas do processo e do shell, cada uma
-      num segmento comprimido e cifrado (0x8101136c; layout na base de conhecimento). Passo: montar o CAF com as funções
-      ksceCoredumpCaf* e preencher até o tamanho de 0x8100f61c.
+    módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 48 estão
+    feitas. As outras 2:
     - BUILD_VER_INFO 0x101D v6 (só de programa do sistema): a nota sai com os 0x200 bytes zerados, como o módulo a grava quando
       não lê vs0:vsh/etc/index.dat. Formato: +4 sys-revision, +8 vsh-revision, +0xC security-revision, +0x10, +0x50 e +0x90 os
       caminhos dos repositórios, +0xD0 sdk-internal-build-number e +0xD4 vsh-build-number. Passo: decifrar o index.dat
       (0x81000468; a chave sai do SceSblSsMgrForDriver 934DB6B5) e ler as linhas "nome: valor".
     - GPU_INFO 0x2000 v5: o despejo dos registradores da GPU (SceGpuEs4ForDriver F001AE90 dá o tamanho e 14ECCFCD o conteúdo),
       só no dump de causa 1, uma GPU travada. A GPU emulada nunca trava (tamanho 0) e a nota não existe. Nada a fazer.
-    - 0x4002 e 0x4003: não são notas, são os segmentos PT_LOAD da memória (8100e3c8 os escolhe, 8100f8b8 grava os cabeçalhos e
-      81009690 os dados). A 0x4002 leva a máscara 0xF do pedido (bit 0 as pilhas das threads, bit 1 os segmentos dos módulos) e a
-      0x4003 a 0x1EF0 (os blocos de memória). O .psp2dmp já leva a memória toda. Passo: o arquivo levar só o que a máscara pede,
-      e a SUMMARY_INFO dar o tamanho das duas.
     - SceFiberGetInfo: a margem da pilha (+0x30) é -1 sem a checagem ligada, e a área é preenchida com 0xEE (hoje 0xCC). Passo:
       seguir a libfiber 3.74 (0x810010aa) no MeasureMargin e nas duas funções que preenchem a área.
     - DEVICE_INFO 0x1021 (feita): as portas de voz e o microfone saem -1. Passo: o SceAppMgr em HLE guardar o dono do chat
@@ -3775,6 +3768,13 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P2][M] **O .psp2dmp leva só a memória que o pedido pede, e a nota SYSTEM_INFO2** (feat/coredump8,
+  `CoredumpMemoryTests`, `CoredumpPictureNoteTests`, `SdifKernelTests`): com a máscara 0x1EF0 (ou sem máscara e com
+  /CONFIG/COREDUMP/dump_level em 1) vão todos os blocos de memória; com qualquer outra, as pilhas das threads, as tabelas de
+  exceção dos módulos e a memória para onde a thread que caiu aponta. A SYSTEM_INFO2 (máscara 0xF, a padrão) é um arquivo CAF
+  com as telas do processo e do shell. As funções do SceSdif que dão o dispositivo de um leitor (6A71987F, B9EA5B1E e 6A8235FC)
+  passam a usar o índice: o cartão de jogo é um dispositivo MMC no leitor 1. O que testar: nada visível no jogo; com
+  `VITASHARP_COREDUMP_DIR` definida, o arquivo de um aplicativo que cai fica bem menor.
 - (04/12/2026, falta testar) [P2][G] **O teclado que o próprio jogo abre (SceIme) segue o cursor e o texto do jogo** (fix/imecaret,
   `ImeKeyboardTests`), no desktop, no core libretro e no Android: a letra entra onde o jogo pôs o cursor, o que o filtro do jogo
   recusa ou muda sai também do teclado, e as setas movem o cursor do jogo. O resto segue a libime 3.74: o filtro recebe só o que

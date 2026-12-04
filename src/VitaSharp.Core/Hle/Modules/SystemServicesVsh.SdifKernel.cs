@@ -5,21 +5,23 @@ namespace VitaSharp.Core.Hle.Modules;
 
 // SceSdifForDriver (os0:kd/sdif.skprx 3.74, read in the module, study only): the SD host controllers at the block
 // level. Three hosts: 0 the internal eMMC (an MMC device: os0, vs0, ur0 and the other system partitions), 1 the game
-// card slot (an SD device), 2 the WLAN/Bluetooth chip (SDIO). Each host has a global context (0x24C0 bytes: +0x2410
-// the device type, 1 MMC, 2 SD, 3 SDIO; +0x2414 its device context once initialized) and the device context the
+// card slot (a game card is an MMC device too: SceSblGcAuthMgr initializes it as one), 2 the WLAN/Bluetooth chip (SDIO).
+// Each host has a global context (0x24C0 bytes: +0x2410 the type of its device, 0 none, 1 MMC, 2 SD, 3 SDIO; +0x2414 its
+// device context once initialized) and the device context the
 // callers pass (+0 the host context, +8 the block length, +0x10 the card's CID). The emulated unit serves the eMMC's
 // partitions and the game card at the file level (os0:, vs0:, ur0:, gro0:/grw0: when a card dump is in the slot) and
 // has no SDIO chip below its WLAN and Bluetooth: the eMMC and the WLAN chip are initialized as after boot, the game
 // card is inserted only while its dump is served; every command on the bus (sector reads and writes, CMD56, block
 // length, the SDIO commands) reaches no device and ends as the module ends a command the controller aborted
 // (0x8032001A), after the module's argument checks (0x8032000E). Host indexes above 2 are 0x80320001 (0x80320013 for
-// the insert states). An image file can back the eMMC's sector commands (SystemServicesVsh.SectorAccess.cs).
+// the insert states and the initializations). An image file can back the eMMC's sector commands (SystemServicesVsh.SectorAccess.cs).
 public sealed partial class SystemServicesVsh
 {
     const int SDIF_ERR_HOST = unchecked((int)0x80320001);
     const int SDIF_ERR_INVALID = unchecked((int)0x8032000E);
     const int SDIF_ERR_UNSUPPORTED = unchecked((int)0x8032000F);
     const int SDIF_ERR_NO_CONTEXT = unchecked((int)0x80320013);
+    const int SDIF_ERR_DEVICE_TYPE = unchecked((int)0x80320017);
     const int SDIF_ERR_ABORTED = unchecked((int)0x8032001A);
 
     const uint SdifHosts = 3;
@@ -27,8 +29,10 @@ public sealed partial class SystemServicesVsh
     const uint SdifDeviceContextSize = 0x40;
     const uint SdifBlockLength = 0x200;
 
-    /// <summary>The device types of the hosts (MMC, SD, SDIO).</summary>
-    static readonly uint[] s_sdifDeviceTypes = [1, 2, 3];
+    const uint SdifMmc = 1, SdifSd = 2, SdifSdio = 3;
+
+    /// <summary>The types of the hosts' devices: the eMMC, a game card, the WLAN chip.</summary>
+    static readonly uint[] s_sdifDeviceTypes = [SdifMmc, SdifMmc, SdifSdio];
 
     /// <summary>The three host contexts and three device contexts in kernel memory (0 until first asked for).</summary>
     [SnapshotMissing] // states of builds before it: allocated again on first use
@@ -53,7 +57,6 @@ public sealed partial class SystemServicesVsh
         {
             uint host = block + index * SdifHostContextSize;
             uint device = block + SdifHosts * SdifHostContextSize + index * SdifDeviceContextSize;
-            GuestMemory.W32(host + 0x2410, s_sdifDeviceTypes[index]);
             GuestMemory.W32(host + 0x2420, index);
             GuestMemory.W32(device, host);
             GuestMemory.Write(device + 8, (ushort)SdifBlockLength);
@@ -81,25 +84,34 @@ public sealed partial class SystemServicesVsh
     }
 
     /// <summary>The device context of host <paramref name="index"/> when its device is initialized, else 0; publishes
-    /// it in the host context (+0x2414) as the module does.</summary>
+    /// it in the host context (+0x2410 its type, +0x2414) as the module does.</summary>
     uint SdifInitializedDevice(uint index)
     {
         uint host = SdifHost(index);
         if (!SdifCardPresent(index))
         {
+            GuestMemory.W32(host + 0x2410, 0);
             GuestMemory.W32(host + 0x2414, 0);
             return 0;
         }
 
         uint device = SdifDevice(index);
+        GuestMemory.W32(host + 0x2410, s_sdifDeviceTypes[index]);
         GuestMemory.W32(host + 0x2414, device);
         return device;
+    }
+
+    /// <summary>The device context of host <paramref name="index"/> when its device is of <paramref name="type"/>, else 0
+    /// (0x81005ca0, 0x81006b58, 0x810090f4).</summary>
+    uint SdifDeviceOfType(uint index, uint type)
+    {
+        return index < SdifHosts && s_sdifDeviceTypes[index] == type ? SdifInitializedDevice(index) : 0;
     }
 
     /// <summary>The core dump's 16 bytes of the game card (its device context's +0x10); null with no card.</summary>
     internal byte[]? CoredumpGameCard()
     {
-        uint device = SdifInitializedDevice(1);
+        uint device = ksceSdifGetSdContextPartValidateMmcThroughEntry(1);
         return device == 0 ? null : GuestMemory.ReadSpan(device + 0x10, 0x10).ToArray();
     }
 
@@ -107,28 +119,36 @@ public sealed partial class SystemServicesVsh
     [Hle(Nid = 0xDC8F52F8, Library = "SceSdifForDriver", ReturnsValue = true)]
     uint ksceSdifGetSdContextGlobal(uint index)
     {
-        return index < SdifHosts ? SdifHost(index) : 0;
+        if (index >= SdifHosts)
+        {
+            return 0;
+        }
+
+        SdifInitializedDevice(index);
+        return SdifHost(index);
     }
 
-    /// <summary>ksceSdifGetSdContextPartValidateMmc(): the eMMC's device context.</summary>
+    /// <summary>ksceSdifGetSdContextPartValidateMmc(index): the host's device context when it is an MMC device (the eMMC,
+    /// a game card in the slot), else NULL.</summary>
     [Hle(Nid = 0x6A71987F, Library = "SceSdifForDriver", ReturnsValue = true)]
-    uint ksceSdifGetSdContextPartValidateMmc()
+    uint ksceSdifGetSdContextPartValidateMmc(uint index)
     {
-        return SdifInitializedDevice(0);
+        return SdifDeviceOfType(index, SdifMmc);
     }
 
-    /// <summary>ksceSdifGetSdContextPartValidateSd(): the game card's device context, NULL with no card.</summary>
+    /// <summary>ksceSdifGetSdContextPartValidateSd(index): the host's device context when it is an SD device, else NULL.</summary>
     [Hle(Nid = 0xB9EA5B1E, Library = "SceSdifForDriver", ReturnsValue = true)]
-    uint ksceSdifGetSdContextPartValidateSd()
+    uint ksceSdifGetSdContextPartValidateSd(uint index)
     {
-        return SdifInitializedDevice(1);
+        return SdifDeviceOfType(index, SdifSd);
     }
 
-    /// <summary>ksceSdifGetSdContextPartValidateSdio(): the WLAN chip's device context.</summary>
+    /// <summary>ksceSdifGetSdContextPartValidateSdio(index): the host's device context when it is an SDIO device (the WLAN
+    /// chip), else NULL.</summary>
     [Hle(Nid = 0x6A8235FC, Library = "SceSdifForDriver", ReturnsValue = true)]
-    uint ksceSdifGetSdContextPartValidateSdio()
+    uint ksceSdifGetSdContextPartValidateSdio(uint index)
     {
-        return SdifInitializedDevice(2);
+        return SdifDeviceOfType(index, SdifSdio);
     }
 
     /// <summary>The insert state of host <paramref name="index"/>: 1 with a card, 0 without; above 2 0x80320013.</summary>
@@ -157,8 +177,9 @@ public sealed partial class SystemServicesVsh
     }
 
     /// <summary>Initializes the device of host <paramref name="index"/> if it is of <paramref name="type"/>: *context
-    /// zeroed, then the device context; no card (or another kind) is the aborted command.</summary>
-    int SdifInitialize(uint index, uint context, uint type)
+    /// zeroed, then the device context; no host 0x80320013, no card <paramref name="noCard"/>, another kind of device
+    /// 0x80320017.</summary>
+    int SdifInitialize(uint index, uint context, uint type, int noCard)
     {
         if (context != 0)
         {
@@ -167,18 +188,18 @@ public sealed partial class SystemServicesVsh
 
         if (index >= SdifHosts)
         {
-            return SDIF_ERR_HOST;
-        }
-
-        if (s_sdifDeviceTypes[index] != type)
-        {
-            return SDIF_ERR_ABORTED;
+            return SDIF_ERR_NO_CONTEXT;
         }
 
         uint device = SdifInitializedDevice(index);
         if (device == 0)
         {
-            return SDIF_ERR_ABORTED;
+            return noCard;
+        }
+
+        if (s_sdifDeviceTypes[index] != type)
+        {
+            return SDIF_ERR_DEVICE_TYPE;
         }
 
         if (context != 0)
@@ -189,22 +210,23 @@ public sealed partial class SystemServicesVsh
         return 0;
     }
 
-    /// <summary>ksceSdifInitializeMmcDevice(index, context out): the eMMC (host 0).</summary>
+    /// <summary>ksceSdifInitializeMmcDevice(index, context out): the eMMC or the game card (0x81005c50: the WLAN's host has
+    /// no MMC device context, 0x80320013).</summary>
     [Hle(Nid = 0x22C82E79, Library = "SceSdifForDriver")]
     int ksceSdifInitializeMmcDevice(uint index, uint context)
     {
-        return SdifInitialize(index, context, 1);
+        return SdifInitialize(index == 2 ? SdifHosts : index, context, SdifMmc, SDIF_ERR_NO_CONTEXT);
     }
 
-    /// <summary>ksceSdifInitializeSdDevice(index, context out): the game card (host 1), with a card in the slot.</summary>
+    /// <summary>ksceSdifInitializeSdDevice(index, context out): an SD device (0x81005d08); no host of the console has one.</summary>
     [Hle(Nid = 0xC1271539, Library = "SceSdifForDriver")]
     int ksceSdifInitializeSdDevice(uint index, uint context)
     {
-        return SdifInitialize(index, context, 2);
+        return SdifInitialize(index, context, SdifSd, SDIF_ERR_ABORTED);
     }
 
-    /// <summary>NID_35BA9DF8(index, flags): SceSdstor's re-initialization of a card: above 2 0x80320001; no card the
-    /// aborted command; 0.</summary>
+    /// <summary>NID_35BA9DF8(index, flags): the speed change of an SD card (0x81006b74): above 2 0x80320001; no device
+    /// 0x80320013; another kind of device 0x80320017.</summary>
     [Hle(Nid = 0x35BA9DF8, Library = "SceSdifForDriver")]
     int ksceSdif_35BA9DF8(uint index, uint flags)
     {
@@ -213,7 +235,12 @@ public sealed partial class SystemServicesVsh
             return SDIF_ERR_HOST;
         }
 
-        return SdifInitializedDevice(index) != 0 ? 0 : SDIF_ERR_ABORTED;
+        if (SdifInitializedDevice(index) == 0)
+        {
+            return SDIF_ERR_NO_CONTEXT;
+        }
+
+        return s_sdifDeviceTypes[index] == SdifSd ? 0 : SDIF_ERR_DEVICE_TYPE;
     }
 
     /// <summary>ksceSdifGetCID(context, cid): NULLs 0x8032000E; the 16 bytes at +0x10 of the device context.</summary>

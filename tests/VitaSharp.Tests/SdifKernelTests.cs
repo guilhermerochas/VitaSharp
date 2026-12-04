@@ -15,6 +15,7 @@ namespace VitaSharp.Tests;
 public sealed class SdifKernelTests(GuestMemoryFixture fixture) : IDisposable
 {
     private const int Host = unchecked((int)0x80320001), Invalid = unchecked((int)0x8032000E);
+    private const int OtherDevice = unchecked((int)0x80320017);
     private const int Aborted = unchecked((int)0x8032001A), NoContext = unchecked((int)0x80320013);
 
     private readonly HleHarness _harness = new(fixture, "sdifk");
@@ -43,14 +44,13 @@ public sealed class SdifKernelTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(0x24C0u, sd - mmc);
         Assert.Equal(0u, Pointer("ksceSdifGetSdContextGlobal", 3u));
         Assert.Equal(1u, GuestMemory.R32(mmc + 0x2410));
-        Assert.Equal(2u, GuestMemory.R32(sd + 0x2410));
         Assert.Equal(3u, GuestMemory.R32(sdio + 0x2410));
-        uint mmcDevice = Pointer("ksceSdifGetSdContextPartValidateMmc");
+        uint mmcDevice = Pointer("ksceSdifGetSdContextPartValidateMmc", 0u);
         Assert.NotEqual(0u, mmcDevice);
         Assert.Equal(mmc, GuestMemory.R32(mmcDevice));
         Assert.Equal(mmcDevice, GuestMemory.R32(mmc + 0x2414));
         Assert.Equal(0x200, GuestMemory.Read<ushort>(mmcDevice + 8));
-        Assert.NotEqual(0u, Pointer("ksceSdifGetSdContextPartValidateSdio"));
+        Assert.NotEqual(0u, Pointer("ksceSdifGetSdContextPartValidateSdio", 2u));
         uint info = _harness.Alloc(0x10);
         Assert.Equal(0, Call(Services, "ksceSdif_3DF7E207", 0u, info));
         Assert.Equal(mmcDevice, GuestMemory.R32(info));
@@ -71,24 +71,75 @@ public sealed class SdifKernelTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(0, Call(Services, "ksceSdifGetCardInsertState1", 1u));
         Assert.Equal(1, Call(Services, "ksceSdifGetCardInsertState2", 0u));
         Assert.Equal(NoContext, Call(Services, "ksceSdifGetCardInsertState1", 3u));
-        Assert.Equal(0u, Pointer("ksceSdifGetSdContextPartValidateSd"));
+        Assert.Equal(0u, Pointer("ksceSdifGetSdContextPartValidateMmc", 1u));
+        Assert.Equal(0u, GuestMemory.R32(Pointer("ksceSdifGetSdContextGlobal", 1u) + 0x2410));
         Assert.Equal(Aborted, Call(Services, "ksceSdifInitializeSdDevice", 1u, context));
+        Assert.Equal(NoContext, Call(Services, "ksceSdifInitializeMmcDevice", 1u, context));
+        Assert.Equal(NoContext, Call(Services, "ksceSdif_35BA9DF8", 1u, 0u));
         Assert.Equal(0u, GuestMemory.R32(context));
 
         _harness.Emu.Vfs.Mount("gro0", Path.Combine(_harness.Root, "gro0"));
         Assert.Equal(1, Call(Services, "ksceSdifGetCardInsertState1", 1u));
-        Assert.Equal(0, Call(Services, "ksceSdifInitializeSdDevice", 1u, context));
-        Assert.Equal(Pointer("ksceSdifGetSdContextPartValidateSd"), GuestMemory.R32(context));
-        Assert.Equal(Aborted, Call(Services, "ksceSdifInitializeSdDevice", 0u, context));
+        Assert.Equal(0, Call(Services, "ksceSdifInitializeMmcDevice", 1u, context)); // a game card is an MMC device
+        Assert.Equal(Pointer("ksceSdifGetSdContextPartValidateMmc", 1u), GuestMemory.R32(context));
+        Assert.Equal(OtherDevice, Call(Services, "ksceSdifInitializeSdDevice", 1u, context));
+        Assert.Equal(OtherDevice, Call(Services, "ksceSdifInitializeSdDevice", 0u, context));
+        Assert.Equal(OtherDevice, Call(Services, "ksceSdif_35BA9DF8", 1u, 0u));
         Assert.Equal(0, Call(Services, "ksceSdifInitializeMmcDevice", 0u, context));
-        Assert.Equal(Host, Call(Services, "ksceSdifInitializeMmcDevice", 5u, context));
+        Assert.Equal(NoContext, Call(Services, "ksceSdifInitializeMmcDevice", 2u, context));
+        Assert.Equal(NoContext, Call(Services, "ksceSdifInitializeMmcDevice", 5u, context));
         _harness.Emu.Vfs.Unmount("gro0");
+    }
+
+    /// <summary>
+    /// Each getter takes the host's index and answers only for a device of its type (0x81005ca0, 0x81006b58, 0x810090f4):
+    /// SceCoredump and SceSblGcAuthMgr ask for the MMC device of host 1, the game card. Before, the index was ignored and
+    /// the MMC getter always answered the eMMC.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheDeviceGettersTakeTheHost(bool gameCard)
+    {
+        if (_harness.Emu.Vfs.IsMounted("gro0"))
+        {
+            _harness.Emu.Vfs.Unmount("gro0");
+        }
+
+        if (gameCard)
+        {
+            _harness.Emu.Vfs.Mount("gro0", Path.Combine(_harness.Root, "gro0"));
+        }
+
+        (string Getter, bool[] Answers)[] getters =
+        [
+            ("ksceSdifGetSdContextPartValidateMmc", [true, gameCard, false, false]),
+            ("ksceSdifGetSdContextPartValidateSd", [false, false, false, false]),
+            ("ksceSdifGetSdContextPartValidateSdio", [false, false, true, false]),
+        ];
+        foreach ((string getter, bool[] answers) in getters)
+        {
+            for (uint index = 0; index < answers.Length; index++)
+            {
+                uint device = Pointer(getter, index);
+                Assert.Equal(answers[index], device != 0);
+                if (device != 0)
+                {
+                    Assert.Equal(Pointer("ksceSdifGetSdContextGlobal", index), GuestMemory.R32(device));
+                }
+            }
+        }
+
+        if (gameCard)
+        {
+            _harness.Emu.Vfs.Unmount("gro0");
+        }
     }
 
     [Fact]
     public void BusCommandsAreAbortedAfterTheirChecks()
     {
-        uint device = Pointer("ksceSdifGetSdContextPartValidateMmc");
+        uint device = Pointer("ksceSdifGetSdContextPartValidateMmc", 0u);
         uint buffer = _harness.Alloc(0x400);
         Assert.Equal(Invalid, Call(Services, "ksceSdifReadSectorMmc", 0u, 0u, buffer, 1u));
         Assert.Equal(Invalid, Call(Services, "ksceSdifReadSectorMmc", device, 0u, 0u, 1u));
@@ -138,7 +189,7 @@ public sealed class SdifKernelTests(GuestMemoryFixture fixture) : IDisposable
 
         File.WriteAllBytes(path, contents);
         _harness.Emu.Host.EmmcImage = VitaSharp.Core.Host.BlockImage.Open(path);
-        uint device = Pointer("ksceSdifGetSdContextPartValidateMmc");
+        uint device = Pointer("ksceSdifGetSdContextPartValidateMmc", 0u);
         uint buffer = _harness.Alloc(0x400);
         int before = Services.SectorAccesses;
 
