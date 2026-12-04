@@ -77,7 +77,7 @@ public sealed class CaptureKernelNotesTests(GuestMemoryFixture fixture) : IDispo
         Until(() => waiter.Thread.Status == ThreadStatus.Waiting, "the thread waits");
         uint fiber = _harness.Alloc(0x80);
         uint name = _harness.Str("worker fiber");
-        Assert.Equal(0, Call(_harness.Module<Fiber>(), "_sceFiberInitializeImpl", fiber, name, 0x82000001u, 0u, _harness.Alloc(0x1000), 0x1000u));
+        Assert.Equal(0, Call(_harness.Module<Fiber>(), "_sceFiberInitializeImpl", fiber, name, 0x82000001u, 0u, _harness.Alloc(0x1000), 0x1000u, 0u, 0u));
 
         string[] files = Record();
 
