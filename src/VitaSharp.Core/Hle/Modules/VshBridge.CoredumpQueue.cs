@@ -22,7 +22,7 @@ namespace VitaSharp.Core.Hle.Modules;
 // The file is an ELF core (ET_CORE, EM_ARM): one PT_LOAD per memory block of the process (its contents at the time of
 // the dump) and a PT_NOTE with the firmware's notes (SYSTEM_INFO, PROCESS_INFO, THREAD_INFO, THREAD_REG_INFO,
 // MODULE_INFO, LIBRARY_INFO, MEM_BLK_INFO, FILE_INFO, KERNEL_INFO: VshBridge.CoredumpNotes.cs; STACK_INFO and the
-// synchronization objects: VshBridge.CoredumpSyncNotes.cs), then one "VITASHARP"
+// synchronization objects: VshBridge.CoredumpSyncNotes.cs; the system: VshBridge.CoredumpSystemNotes.cs), then one "VITASHARP"
 // note (type 1, text: the process and its threads with their registers) to read without tools.
 public sealed partial class VshBridge
 {

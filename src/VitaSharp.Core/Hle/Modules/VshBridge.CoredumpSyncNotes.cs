@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Runtime.InteropServices;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
 using Mutex = VitaSharp.Core.Kernel.Mutex;
@@ -19,12 +18,6 @@ public sealed partial class VshBridge
         NoteRwLockInfo = 0x1014, NoteCondVarInfo = 0x1015, NoteLwCondVarInfo = 0x1016, NoteSimpleEventInfo = 0x1030;
 
     const int StackRecordSize = 0x10, MaxDumpedWaiters = 0x140, SyncNoteReserve = 0x28;
-
-    /// <summary>The thread attribute that leaves the stack unfilled: its peak use is not measured.</summary>
-    const uint ThreadAttrNoFillStack = 0x10000000;
-
-    /// <summary>What VitaSharp fills a new stack with (0xFF on the console).</summary>
-    const uint StackFillWord = 0xCCCCCCCC;
 
     /// <summary>A run of bytes of the info structure (<paramref name="From"/>) and where the record has it.</summary>
     private readonly record struct NoteField(int From, int To, int Size = 4);
@@ -172,42 +165,20 @@ public sealed partial class VshBridge
 
     /// <summary>STACK_INFO: the thread count, then 0x10 bytes per thread (0x8100229c): +4 the UID, +8 the most its user
     /// stack was ever used, +0xC what it uses now. A kernel thread has no user stack (0).</summary>
-    private static byte[] StackInfo(Emulator process, List<GuestThread> threads)
+    private byte[] StackInfo(List<GuestThread> threads)
     {
         byte[] body = new byte[4 + threads.Count * StackRecordSize];
         BinaryPrimitives.WriteInt32LittleEndian(body, threads.Count);
-        using (AddressSpace.Use(process.Space))
+        ThreadmgrKernel threadmgr = Emu.Hle.Modules.OfType<ThreadmgrKernel>().First();
+        for (int i = 0; i < threads.Count; i++)
         {
-            for (int i = 0; i < threads.Count; i++)
-            {
-                Span<byte> record = body.AsSpan(4 + i * StackRecordSize, StackRecordSize);
-                BinaryPrimitives.WriteInt32LittleEndian(record[4..], threads[i].Uid);
-                BinaryPrimitives.WriteUInt32LittleEndian(record[8..], StackPeak(threads[i]));
-                BinaryPrimitives.WriteUInt32LittleEndian(record[0xC..], StackInUse(threads[i]));
-            }
+            (uint peak, uint used) = threadmgr.UserStackUse(threads[i], measurePeak: true);
+            Span<byte> record = body.AsSpan(4 + i * StackRecordSize, StackRecordSize);
+            BinaryPrimitives.WriteInt32LittleEndian(record[4..], threads[i].Uid);
+            BinaryPrimitives.WriteUInt32LittleEndian(record[8..], peak);
+            BinaryPrimitives.WriteUInt32LittleEndian(record[0xC..], used);
         }
 
         return body;
-    }
-
-    /// <summary>The stack above the lowest word that no longer has the fill (the lowest word of all is not looked at).</summary>
-    private static uint StackPeak(GuestThread thread)
-    {
-        if (thread.KernelMode || (thread.Attr & ThreadAttrNoFillStack) != 0 || !GuestMemory.IsMapped(thread.StackAddr))
-        {
-            return 0;
-        }
-
-        int size = (int)thread.StackSize - 4;
-        ReadOnlySpan<uint> words = MemoryMarshal.Cast<byte, uint>(GuestMemory.ReadSpan(thread.StackAddr + 4, size));
-        int untouched = words.IndexOfAnyExcept(StackFillWord);
-        return untouched < 0 ? 0 : (uint)(size - untouched * 4);
-    }
-
-    private static unsafe uint StackInUse(GuestThread thread)
-    {
-        uint top = thread.StackAddr + thread.StackSize;
-        uint sp = thread.Core.State->R[13];
-        return thread.KernelMode || sp > top || sp <= thread.StackAddr ? 0 : top - sp;
     }
 }

@@ -104,27 +104,32 @@ public sealed partial class SystemServicesVsh
             return EVENTLOG_ERR_INVALID;
         }
 
-        uint left = size;
-        uint at = buffer;
-        int copied = 0;
-        for (int record = 0; record < EventLogRecords; record++)
-        {
-            ReadOnlySpan<byte> entry = _eventLog.AsSpan(record * EventLogRecordSize, EventLogRecordSize);
-            uint recordSize = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(entry);
-            if (recordSize - EventLogHeadSize <= EventLogMaxData && recordSize <= left)
-            {
-                entry[..(int)recordSize].CopyTo(GuestMemory.Span(at, (int)recordSize));
-                at += recordSize;
-                left -= recordSize;
-                copied++;
-            }
-        }
-
+        int written = CopyEventLog(GuestMemory.Span(buffer, (int)size), out int copied);
         if (count != 0)
         {
             GuestMemory.W32(count, (uint)copied);
         }
 
-        return (int)(size - left);
+        return written;
+    }
+
+    /// <summary>Copies the records written that fit; the bytes and the records copied.</summary>
+    internal int CopyEventLog(Span<byte> destination, out int copied)
+    {
+        int at = 0;
+        copied = 0;
+        for (int record = 0; record < EventLogRecords; record++)
+        {
+            ReadOnlySpan<byte> entry = _eventLog.AsSpan(record * EventLogRecordSize, EventLogRecordSize);
+            uint recordSize = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(entry);
+            if (recordSize - EventLogHeadSize <= EventLogMaxData && recordSize <= (uint)(destination.Length - at))
+            {
+                entry[..(int)recordSize].CopyTo(destination[at..]);
+                at += (int)recordSize;
+                copied++;
+            }
+        }
+
+        return at;
     }
 }

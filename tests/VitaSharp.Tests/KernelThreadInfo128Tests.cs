@@ -63,6 +63,26 @@ public sealed class KernelThreadInfo128Tests(GuestMemoryFixture fixture) : IDisp
         Assert.Equal(tcb, GuestMemory.R32(info + 0x100));
     }
 
+    /// <summary>The user stack's use (+0x44 its peak, only with bit 0 of the level; +0x48 now): FW 3.74 0x810179bc. Before,
+    /// both were 0.</summary>
+    [Fact]
+    public unsafe void TheInfoHasTheUseOfTheUserStack()
+    {
+        GuestThread thread = Idle();
+        uint top = thread.StackAddr + thread.StackSize;
+        GuestMemory.W32(top - 0x1000, 0x12345678);
+        thread.Core.State->R[13] = top - 0x80;
+        uint info = Info();
+        Assert.Equal(0, Call(Threadmgr, "ksceKernelGetThreadInfoForDebugger", thread.Uid, 1u, info));
+        Assert.Equal((thread.StackAddr, thread.StackSize), (GuestMemory.R32(info + 0x3C), GuestMemory.R32(info + 0x40)));
+        Assert.Equal((0x1000u, 0x80u), (GuestMemory.R32(info + 0x44), GuestMemory.R32(info + 0x48)));
+        Assert.Equal(0, Call(Threadmgr, "NID_555CA6BB", thread.Uid, 0u, info));
+        Assert.Equal((0u, 0x80u), (GuestMemory.R32(info + 0x44), GuestMemory.R32(info + 0x48)));
+        thread.Core.State->R[13] = thread.StackAddr; // outside the stack
+        Assert.Equal(0, Call(Threadmgr, "NID_555CA6BB", thread.Uid, 1u, info));
+        Assert.Equal((0x1000u, 0u), (GuestMemory.R32(info + 0x44), GuestMemory.R32(info + 0x48)));
+    }
+
     [Fact]
     public void TheInfoCallsCheckTheirArguments()
     {

@@ -2384,14 +2384,18 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     tabela) e NID_DD46CD63 (para cada objeto de arquivo da classe do módulo com +0x38 == mount, flags +0x40 & máscara e
     +0x44 == 0, envia o aviso e marca +0x44: precisa desses campos no objeto de arquivo).
   - SceCoredumpForDriver: notas do .psp2dmp que faltam (a suspensão do processo durante o dump está feita). Da tabela do
-    módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 20 estão
-    feitas. Faltam 22 com o construtor já no descompilado:
+    módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 26 estão
+    feitas. Faltam 16 com o construtor já no descompilado:
     - dados da biblioteca do processo: META_DATA_INFO 0x1019, FIBER_INFO 0x1017, ULT_INFO 0x1018, ULT_SEMA_INFO 0x1023,
       ULT_MUTEX_INFO 0x1024, ULT_Q_POOL_INFO 0x1025, ULT_WQPOOL_INFO 0x1026, ULT_QUEUE_INFO 0x1027, ULT_RWLOCK_INFO 0x1028 e
       ULT_COND_INFO 0x1029;
-    - dados do sistema: EXTNL_PROC_INFO 0x101E, BUDGET_INFO 0x101F, APP_LIST_INFO 0x1020, DEVICE_INFO 0x1021, USER_INFO
-      0x1022, SCREENSHOT_INFO 0x102B, EVENT_LOG_INFO 0x102C, SYSTEM_INFO2 0x102D, SUMMARY_INFO 0x102E, TTY_INFO 0x102A,
-      TTY_INFO2 0x1031 e GPU_ACT_INFO 0x2001.
+    - dados do sistema que o emulador ainda não tem: USER_INFO 0x1022 (o módulo roda o handler de coredump do processo
+      durante o dump, com o processo suspenso), TTY_INFO 0x102A (o anel de texto do SceTty2uart, sysroot +0x388),
+      SYSTEM_INFO2 0x102D (só com a causa 0xF; achar quem grava os dados) e, só no dump de um programa do sistema,
+      BUDGET_INFO 0x101F (as partições do budget), APP_LIST_INFO 0x1020 e DEVICE_INFO 0x1021 (as funções do SceAppMgr em
+      sysroot +0x3E8 e +0x3EC).
+    - F8: a captura não inclui as notas. Falta tirá-las sem suspender o jogo (o dump suspende o processo, com os eventos de
+      troca de aplicativo) e passar os textos delas pelo filtro de dados pessoais, que só trata arquivos de texto.
     Há mais 8 tipos na tabela cujo formato não foi lido: 0x1000, 0x101A, 0x101C, 0x101D, 0x102F, 0x2000, 0x4002 e 0x4003.
     Na MESG_PIPE_INFO e na TIMER_INFO, os 12 bytes do evento (padrão e dado do usuário) saem zerados: o
     SceThreadmgrForDriver CBA7FAAA ainda não lê o padrão de canos e timers.
@@ -3696,6 +3700,12 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P2][G] **Mais seis notas no .psp2dmp** (feat/coredump3, `CoredumpSystemNotesTests`): os
+  processos do sistema (EXTNL_PROC_INFO), a imagem que o jogo mostrava (SCREENSHOT_INFO), o log de eventos do kernel, a
+  atividade da GPU, o texto do kernel (TTY_INFO2) e o resumo das notas, no formato e na ordem do SceCoredump 3.74.
+  Corrigido junto: a PROCESS_INFO dava o título no lugar do caminho do módulo principal e a UID no lugar do fingerprint
+  dele, e a informação de thread do kernel (0x128) deixava zerados o pico e o uso da pilha do usuário. O que testar: com
+  `VITASHARP_COREDUMP_DIR` apontando para uma pasta, um jogo que cai gera o psp2core-*.psp2dmp com essas notas.
 - (04/12/2026, falta testar) [P2][G] **Doze notas novas no .psp2dmp** (feat/coredump2, `CoredumpSyncNotesTests`): o arquivo
   de core de um jogo que cai agora traz o uso da pilha de cada thread (STACK_INFO) e os semáforos, event flags, mutexes,
   variáveis de condição, canos de mensagem, callbacks, timers, rwlocks e eventos simples do processo, com as threads que

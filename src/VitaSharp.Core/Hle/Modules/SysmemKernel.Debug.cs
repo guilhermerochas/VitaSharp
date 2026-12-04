@@ -380,16 +380,18 @@ public sealed partial class SysmemKernel
             size = TtySize;
         }
 
+        CopyTty(GuestMemory.Span(buffer, (int)size));
+        return size;
+    }
+
+    /// <summary>Copies the TTY ring from the write position (at most its 4 KB).</summary>
+    internal void CopyTty(Span<byte> destination)
+    {
         lock (_tty)
         {
-            int first = Math.Min((int)size, TtySize - _ttyWrite);
-            _tty.AsSpan(_ttyWrite, first).CopyTo(GuestMemory.Span(buffer, first));
-            if (first < (int)size)
-            {
-                _tty.AsSpan(0, (int)size - first).CopyTo(GuestMemory.Span(buffer + (uint)first, (int)size - first));
-            }
+            int first = Math.Min(destination.Length, TtySize - _ttyWrite);
+            _tty.AsSpan(_ttyWrite, first).CopyTo(destination);
+            _tty.AsSpan(0, destination.Length - first).CopyTo(destination[first..]);
         }
-
-        return size;
     }
 }

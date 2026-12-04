@@ -396,7 +396,7 @@ public sealed partial class SystemServicesVsh
     /// unless its attribute bit 0x10 forbids it (no attribute bit is set: 1).</summary>
     [Hle("NID_49509A83", Nid = 0x49509A83, Library = "SceSblACMgrForKernel", ReturnsValue = true)]
     [Hle("NID_4CBD6156", Nid = 0x4CBD6156, Library = "SceSblACMgrForDriver", ReturnsValue = true)]
-    int SblAcMgrIsCoredumpAllowed(int pid)
+    internal int SblAcMgrIsCoredumpAllowed(int pid)
     {
         if (!AcAuth(pid, out _))
         {

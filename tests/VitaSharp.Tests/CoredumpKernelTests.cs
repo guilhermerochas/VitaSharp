@@ -205,9 +205,10 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
     /// 0x1C, the type, the name, the version word first in the descriptor), in the order of the module's table:
     /// THREAD_INFO 0x1003 v0x12, the synchronization objects (CoredumpSyncNotesTests), THREAD_REG_INFO 0x1004 v0x11,
     /// PROCESS_INFO 0x1002 v1, SYSTEM_INFO 0x1001 v4, STACK_INFO 0x101B v4, MODULE_INFO 0x1005 v1,
-    /// LIBRARY_INFO 0x1006 v6, MEM_BLK_INFO 0x1007 v1, FILE_INFO 0x1009 v5, KERNEL_INFO 0x3000 v8. Read back from the
-    /// file: each record carries the process's data (pid, a thread's 200-byte record and its 0x178-byte registers, the
-    /// memory blocks, an open file). Before, the file had only the VITASHARP text note.
+    /// LIBRARY_INFO 0x1006 v6, MEM_BLK_INFO 0x1007 v1, FILE_INFO 0x1009 v5, the system's data (CoredumpSystemNotesTests)
+    /// and KERNEL_INFO 0x3000 v8. Read back from the file: each record carries the process's data (pid, a thread's 200-byte
+    /// record and its 0x178-byte registers, the memory blocks, an open file). Before, the file had only the VITASHARP text
+    /// note.
     /// </summary>
     [Fact]
     public unsafe void TheCoreFileCarriesTheFirmwareNotes()
@@ -227,7 +228,9 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
         [
             ("THREAD_INFO", 0x1003u, 0x12u), ("THREAD_REG_INFO", 0x1004u, 0x11u), ("PROCESS_INFO", 0x1002u, 1u),
             ("SYSTEM_INFO", 0x1001u, 4u), ("STACK_INFO", 0x101Bu, 4u), ("MODULE_INFO", 0x1005u, 1u), ("LIBRARY_INFO", 0x1006u, 6u),
-            ("MEM_BLK_INFO", 0x1007u, 1u), ("FILE_INFO", 0x1009u, 5u), ("KERNEL_INFO", 0x3000u, 8u),
+            ("MEM_BLK_INFO", 0x1007u, 1u), ("FILE_INFO", 0x1009u, 5u),
+            ("EXTNL_PROC_INFO", 0x101Eu, 6u), ("EVENT_LOG_INFO", 0x102Cu, 9u), ("GPU_ACT_INFO", 0x2001u, 8u),
+            ("TTY_INFO2", 0x1031u, 0x13u), ("SUMMARY_INFO", 0x102Eu, 0x11u), ("KERNEL_INFO", 0x3000u, 8u),
         ];
         Assert.Equal(expected.Length + 1, notes.Count); // and the VITASHARP text note last
         for (int i = 0; i < expected.Length; i++)
@@ -278,7 +281,7 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
         int pathLength = BitConverter.ToInt32(files, 8 + 0x48);
         Assert.Equal("ux0:data/coredump-open.bin", System.Text.Encoding.UTF8.GetString(files, 8 + 0x48 + 4, pathLength - 1));
 
-        byte[] kernel = notes[9].Descriptor;
+        byte[] kernel = notes[14].Descriptor;
         int textLength = BitConverter.ToInt32(kernel, 4 + 4);
         Assert.True(textLength > 0);
         Assert.True(kernel.Length >= 4 + 8 + textLength);
