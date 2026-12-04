@@ -63,7 +63,7 @@ internal sealed unsafe class RetroTouch
     }
 
     /// <summary>-0x7fff..0x7fff across the picture to 0..1.</summary>
-    private static TouchPoint Point(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, uint index)
+    public static TouchPoint Point(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, uint index)
     {
         float x = input(0, RetroDeviceApi.DevicePointer, index, RetroDeviceApi.PointerX);
         float y = input(0, RetroDeviceApi.DevicePointer, index, RetroDeviceApi.PointerY);

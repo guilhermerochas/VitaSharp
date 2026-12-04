@@ -41,6 +41,34 @@ internal static class CoreLibraries
         return s_folder is { } folder && NativeLibrary.TryLoad(Path.Combine(folder, file), out nint library) ? library : 0;
     }
 
+    /// <summary>OpenAL, which is not delivered with the core: next to it, or the system's. Gives the address of a function by its
+    /// name (0: none); null when there is no OpenAL.</summary>
+    public static Func<string, nint>? OpenAl()
+    {
+        nint library = Load(OperatingSystem.IsWindows() ? "soft_oal" : "openal");
+        foreach (string name in OpenAlNames())
+        {
+            if (library != 0 || NativeLibrary.TryLoad(name, out library))
+            {
+                break;
+            }
+        }
+
+        return library == 0 ? null : name => NativeLibrary.TryGetExport(library, name, out nint function) ? function : 0;
+    }
+
+    private static string[] OpenAlNames()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return ["soft_oal.dll", "OpenAL32.dll"];
+        }
+
+        return OperatingSystem.IsMacOS()
+            ? ["/opt/homebrew/opt/openal-soft/lib/libopenal.dylib", "/usr/local/opt/openal-soft/lib/libopenal.dylib", "/System/Library/Frameworks/OpenAL.framework/OpenAL"]
+            : ["libopenal.so.1"];
+    }
+
     /// <summary>One log line for each library: its version and where it came from.</summary>
     public static void LogOrigins()
     {

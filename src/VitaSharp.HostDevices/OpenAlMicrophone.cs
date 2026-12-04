@@ -1,13 +1,12 @@
-using Silk.NET.OpenAL;
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Util;
 
-namespace VitaSharp.Desktop.Host;
+namespace VitaSharp.HostDevices;
 
 /// <summary>
-/// The Vita microphone from a host capture device through OpenAL Soft's capture API (the library the emulator already
-/// ships for its output: WASAPI on Windows, PipeWire/PulseAudio/ALSA on Linux, Core Audio on macOS). The device opens
+/// The Vita microphone from a host capture device through OpenAL Soft's capture API (WASAPI on Windows,
+/// PipeWire/PulseAudio/ALSA on Linux, Core Audio on macOS). The front-end finds the library. The device opens
 /// when the guest opens its microphone port, at the port's rate (OpenAL Soft converts from the device's own), 16-bit
 /// mono, with a quarter of a second of buffer; the guest's reads take what was captured (never blocking: the port's
 /// pace is the guest clock's). A failed open (no device, macOS microphone permission refused) leaves the port silent.
@@ -18,48 +17,45 @@ public sealed unsafe class OpenAlMicrophone : IMicrophoneSource
     const int AL_FORMAT_MONO16 = 0x1101;
 
     readonly MicrophoneSpec _spec;
-    readonly delegate* unmanaged[Cdecl]<Device*, int, byte*> _getString;
-    readonly delegate* unmanaged[Cdecl]<byte*, uint, int, int, Device*> _open;
-    readonly delegate* unmanaged[Cdecl]<Device*, byte> _close;
-    readonly delegate* unmanaged[Cdecl]<Device*, void> _start;
-    readonly delegate* unmanaged[Cdecl]<Device*, void> _stop;
-    readonly delegate* unmanaged[Cdecl]<Device*, void*, int, void> _samples;
-    readonly delegate* unmanaged[Cdecl]<Device*, int, int, int*, void> _getInteger;
+    readonly Lock _streamsLock = new();
+    readonly List<CaptureStream> _streams = [];
+    bool _disposed;
+    readonly delegate* unmanaged[Cdecl]<void*, int, byte*> _getString;
+    readonly delegate* unmanaged[Cdecl]<byte*, uint, int, int, void*> _open;
+    readonly delegate* unmanaged[Cdecl]<void*, byte> _close;
+    readonly delegate* unmanaged[Cdecl]<void*, void> _start;
+    readonly delegate* unmanaged[Cdecl]<void*, void> _stop;
+    readonly delegate* unmanaged[Cdecl]<void*, void*, int, void> _samples;
+    readonly delegate* unmanaged[Cdecl]<void*, int, int, int*, void> _getInteger;
 
-    OpenAlMicrophone(MicrophoneSpec spec, ALContext alc)
+    OpenAlMicrophone(MicrophoneSpec spec, Func<string, nint> function)
     {
         _spec = spec;
-        _getString = (delegate* unmanaged[Cdecl]<Device*, int, byte*>)alc.Context.GetProcAddress("alcGetString");
-        _open = (delegate* unmanaged[Cdecl]<byte*, uint, int, int, Device*>)alc.Context.GetProcAddress("alcCaptureOpenDevice");
-        _close = (delegate* unmanaged[Cdecl]<Device*, byte>)alc.Context.GetProcAddress("alcCaptureCloseDevice");
-        _start = (delegate* unmanaged[Cdecl]<Device*, void>)alc.Context.GetProcAddress("alcCaptureStart");
-        _stop = (delegate* unmanaged[Cdecl]<Device*, void>)alc.Context.GetProcAddress("alcCaptureStop");
-        _samples = (delegate* unmanaged[Cdecl]<Device*, void*, int, void>)alc.Context.GetProcAddress("alcCaptureSamples");
-        _getInteger = (delegate* unmanaged[Cdecl]<Device*, int, int, int*, void>)alc.Context.GetProcAddress("alcGetIntegerv");
+        _getString = (delegate* unmanaged[Cdecl]<void*, int, byte*>)function("alcGetString");
+        _open = (delegate* unmanaged[Cdecl]<byte*, uint, int, int, void*>)function("alcCaptureOpenDevice");
+        _close = (delegate* unmanaged[Cdecl]<void*, byte>)function("alcCaptureCloseDevice");
+        _start = (delegate* unmanaged[Cdecl]<void*, void>)function("alcCaptureStart");
+        _stop = (delegate* unmanaged[Cdecl]<void*, void>)function("alcCaptureStop");
+        _samples = (delegate* unmanaged[Cdecl]<void*, void*, int, void>)function("alcCaptureSamples");
+        _getInteger = (delegate* unmanaged[Cdecl]<void*, int, int, int*, void>)function("alcGetIntegerv");
     }
 
     bool Usable => _getString != null && _open != null && _close != null && _start != null && _stop != null && _samples != null && _getInteger != null;
 
-    /// <summary>The microphone for a setting: null when OpenAL Soft or its capture API is missing (the port stays silent).
-    /// The device itself is only opened when a guest opens its port.</summary>
-    public static OpenAlMicrophone? TryCreate(MicrophoneSpec spec)
+    /// <summary>The microphone for a setting: null when OpenAL has no capture API (the port stays silent). The device itself
+    /// is only opened when a guest opens its port.</summary>
+    /// <param name="spec">The setting.</param>
+    /// <param name="function">The address of an OpenAL function by its name; 0: OpenAL does not have it.</param>
+    public static OpenAlMicrophone? TryCreate(MicrophoneSpec spec, Func<string, nint> function)
     {
-        try
+        var microphone = new OpenAlMicrophone(spec, function);
+        if (!microphone.Usable)
         {
-            var microphone = new OpenAlMicrophone(spec, ALContext.GetApi(true));
-            if (!microphone.Usable)
-            {
-                Log.Warn("Microphone: this OpenAL has no capture API; the Vita microphone is silent");
-                return null;
-            }
-
-            return microphone;
-        }
-        catch (Exception e)
-        {
-            Log.Warn($"Microphone: OpenAL unavailable ({e.Message}); the Vita microphone is silent");
+            Log.Warn("Microphone: this OpenAL has no capture API; the Vita microphone is silent");
             return null;
         }
+
+        return microphone;
     }
 
     public IReadOnlyList<string> DeviceNames => ListDevices(out _);
@@ -101,7 +97,7 @@ public sealed unsafe class OpenAlMicrophone : IMicrophoneSource
         // the port's rate first (OpenAL Soft converts); then the rates every device has (the core resamples)
         foreach (int rate in new[] { sampleRate, 48000, 44100 }.Distinct())
         {
-            Device* device = OpenDevice(name, rate);
+            void* device = OpenDevice(name, rate);
             if (device == null)
             {
                 continue;
@@ -111,15 +107,26 @@ public sealed unsafe class OpenAlMicrophone : IMicrophoneSource
             // the device name stays out of the description (it can carry a person's name: "X's headset"); logs and
             // capture reports only say which entry of the list it is
             string description = $"host capture device {(shownIndex >= 0 ? $"#{shownIndex}" : "default")} of {names.Count} at {rate} Hz";
-            Log.Info($"Microphone: OpenAL capture open, {description}");
-            return new CaptureStream(this, device, rate, description);
+            var stream = new CaptureStream(this, device, rate, description);
+            lock (_streamsLock)
+            {
+                if (!_disposed)
+                {
+                    _streams.Add(stream);
+                    Log.Info($"Microphone: OpenAL capture open, {description}");
+                    return stream;
+                }
+            }
+
+            stream.Dispose(); // the game ended meanwhile
+            return null;
         }
 
         Log.Warn($"Microphone: no capture device could be opened ({names.Count} listed; on macOS check the microphone permission); the Vita microphone is silent");
         return null;
     }
 
-    Device* OpenDevice(string? name, int rate)
+    void* OpenDevice(string? name, int rate)
     {
         int bufferSamples = Math.Max(rate / 4, 1024);
         if (name == null)
@@ -134,17 +141,37 @@ public sealed unsafe class OpenAlMicrophone : IMicrophoneSource
         }
     }
 
+    /// <summary>The game ended: a capture it left open ends too.</summary>
     public void Dispose()
     {
+        CaptureStream[] open;
+        lock (_streamsLock)
+        {
+            _disposed = true;
+            open = [.. _streams];
+        }
+
+        foreach (CaptureStream stream in open)
+        {
+            stream.Dispose();
+        }
+    }
+
+    void Closed(CaptureStream stream)
+    {
+        lock (_streamsLock)
+        {
+            _streams.Remove(stream);
+        }
     }
 
     sealed class CaptureStream : IMicrophoneStream
     {
         readonly OpenAlMicrophone _owner;
         readonly object _lock = new();
-        Device* _device;
+        void* _device;
 
-        public CaptureStream(OpenAlMicrophone owner, Device* device, int rate, string description)
+        public CaptureStream(OpenAlMicrophone owner, void* device, int rate, string description)
         {
             _owner = owner;
             _device = device;
@@ -212,6 +239,7 @@ public sealed unsafe class OpenAlMicrophone : IMicrophoneSource
                 _device = null;
             }
 
+            _owner.Closed(this);
             Log.Info("Microphone: OpenAL capture closed");
         }
     }

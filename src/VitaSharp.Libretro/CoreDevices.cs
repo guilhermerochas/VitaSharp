@@ -18,6 +18,9 @@ internal sealed unsafe class CoreDevices
     /// <summary>The ad hoc Wi-Fi of the option (tests give one that stays off the network).</summary>
     internal static Func<AdhocMedium?> StartAdhoc { get; set; } = static () => UdpAdhocMedium.Start(null);
 
+    /// <summary>The computer's OpenAL (tests give one with a made-up microphone).</summary>
+    internal static Func<Func<string, nint>?> LoadOpenAl { get; set; } = CoreLibraries.OpenAl;
+
     private readonly RetroMotion? _motion;
     private readonly RetroRumble? _rumble;
     private readonly RetroMicrophone? _microphone;
@@ -42,9 +45,23 @@ internal sealed unsafe class CoreDevices
         host.Camera = FlashCapCamera.CreateForVita(CoreOptions.Get(CoreOptions.CameraFront), CoreOptions.Get(CoreOptions.CameraBack));
         _arCards = ArCardsOption.Install(host, CoreOptions.IsOn(CoreOptions.ArCards), ArCardsOption.CardFolder(dataRoot));
         _arControls = new ArControls(_arCards, dialogs);
-        MicrophoneSpec microphone = MicrophoneSpec.Parse(CoreOptions.Get(CoreOptions.Microphone));
+        string microphoneChoice = CoreOptions.Get(CoreOptions.Microphone);
+        bool mayUseComputers = microphoneChoice == CoreOptions.ComputerMicrophone;
+        MicrophoneSpec microphone = mayUseComputers ? MicrophoneSpec.Default : MicrophoneSpec.Parse(microphoneChoice);
         _microphone = microphone.Kind == MicrophoneSpecKind.Default ? RetroMicrophone.TryCreate() : null;
+        string microphoneSource = microphone.Kind switch
+        {
+            MicrophoneSpecKind.None => "off (option)",
+            MicrophoneSpecKind.Tone => "a test tone",
+            _ when _microphone != null => "from the frontend",
+            _ => $"silence (the frontend has none), unless the option is \"{CoreOptions.ComputerMicrophone}\"",
+        };
         host.Microphone = microphone.CreateSource(_ => _microphone);
+        if (mayUseComputers && _microphone == null)
+        {
+            (host.Microphone, microphoneSource) = ComputersMicrophone();
+        }
+
         LocationSpec location = LocationSpec.Parse(CoreOptions.Get(CoreOptions.Location));
         host.Location = location.CreateSource(static () => new LocationWhenAsked(SystemLocation.TryCreate));
         if (CoreOptions.IsOn(CoreOptions.KeyboardMouse))
@@ -61,7 +78,7 @@ internal sealed unsafe class CoreDevices
         }
 
         Log.Info($"libretro: devices: motion {Source(_motion)}, vibration {Source(_rumble)}, "
-            + $"microphone {(_microphone != null ? "from the frontend" : host.Microphone != null ? "a test tone" : microphone.Kind == MicrophoneSpecKind.None ? "off (option)" : "silence (the frontend has none)")}, "
+            + $"microphone {microphoneSource}, "
             + $"cameras {CameraSpec.Parse(CoreOptions.Get(CoreOptions.CameraFront)).Kind}/{CameraSpec.Parse(CoreOptions.Get(CoreOptions.CameraBack)).Kind}, "
             + $"AR cards {(_arCards.Enabled ? "on" : "off")}, location {location.Kind}, ad hoc {(host.Adhoc != null ? "on" : "off")}, "
             + $"paired keyboard and mouse {(_mouse != null ? "on" : "off")}");
@@ -82,15 +99,21 @@ internal sealed unsafe class CoreDevices
 
         if (input != null)
         {
+            // for the paired mouse and the AR cards; with neither, the frontend is not asked
+            int wheel = _mouse != null || _arCards.Active != null
+                ? input(0, RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseWheelUp) - input(0, RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseWheelDown)
+                : 0;
             if (_mouse != null)
             {
-                ReadMouse(_mouse, input);
+                ReadMouse(_mouse, wheel, input);
             }
 
+            _arControls.ReadMouse(wheel, input);
             Pad.Read(input, _keyboard, _arControls, _dialogs); // the pointer last (RetroTouch)
         }
 
         _motion?.Update();
+        _arControls.ReadMotion(_motion);
         _rumble?.Update();
         _microphone?.Update();
         if (CoreOptions.Changed())
@@ -110,10 +133,21 @@ internal sealed unsafe class CoreDevices
 
     private static string Source(object? device) => device != null ? "from the frontend" : "none (the frontend has none)";
 
-    private static void ReadMouse(HidMouse mouse, delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
+    /// <summary>The computer's own microphone, and what the log says of it.</summary>
+    private static (IMicrophoneSource? Source, string Description) ComputersMicrophone()
+    {
+        if (LoadOpenAl() is not { } function)
+        {
+            return (null, "silence (the frontend has none, and this computer has no OpenAL)");
+        }
+
+        OpenAlMicrophone? source = OpenAlMicrophone.TryCreate(MicrophoneSpec.Default, function);
+        return (source, source != null ? "from the computer (OpenAL)" : "silence (the frontend has none, and this computer's OpenAL cannot capture)");
+    }
+
+    private static void ReadMouse(HidMouse mouse, int wheel, delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
     {
         ulong now = Hid.NowUs;
-        int wheel = Get(RetroDeviceApi.MouseWheelUp) - Get(RetroDeviceApi.MouseWheelDown);
         mouse.Move(Get(RetroDeviceApi.MouseX), Get(RetroDeviceApi.MouseY), wheel, now);
         mouse.Button(0, Get(RetroDeviceApi.MouseLeft) != 0, now);
         mouse.Button(1, Get(RetroDeviceApi.MouseRight) != 0, now);

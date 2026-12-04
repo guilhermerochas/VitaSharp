@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using VitaSharp.Core.Host;
 using VitaSharp.Desktop.Host;
+using VitaSharp.HostDevices;
 
 namespace VitaSharp.Desktop;
 
@@ -15,7 +16,7 @@ public static class MicrophoneTest
         string? setting = Runner.Opt(args, "--microphone");
         double seconds = Runner.Opt(args, "--seconds") is { } text
             && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : 5;
-        OpenAlMicrophone? openAl = OpenAlMicrophone.TryCreate(MicrophoneSpec.Default);
+        OpenAlMicrophone? openAl = DesktopMicrophone.TryCreate(MicrophoneSpec.Default);
         if (openAl != null)
         {
             List<string> names = openAl.ListDevices(out string? defaultName);

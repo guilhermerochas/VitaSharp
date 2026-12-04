@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The PC's own devices as the Vita's, for every front-end on a PC (the desktop app and the libretro core): the webcam
-       and the system's location service. -->
+  <!-- The PC's own devices as the Vita's, for every front-end on a PC (the desktop app and the libretro core): the webcam,
+       the microphone and the system's location service. -->
   <PropertyGroup>
     <TargetFramework>$(VitaSharpDotnet)</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

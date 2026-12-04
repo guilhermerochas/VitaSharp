@@ -171,6 +171,15 @@ internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : 
         return areDialogs;
     }
 
+    /// <summary>The point of the picture belongs to an open dialog.</summary>
+    public bool IsOver(TouchPoint point)
+    {
+        lock (_lock)
+        {
+            return Top?.Area.Contains((int)(point.X * DialogCanvas.Width), (int)(point.Y * DialogCanvas.Height)) ?? false;
+        }
+    }
+
     /// <summary>A key went down; true when it is not the game's.</summary>
     public bool TakesKey(uint key, uint character, bool shift)
     {

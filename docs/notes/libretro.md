@@ -265,17 +265,24 @@ pending ones it lists.
 | Service | State | From |
 |---|---|---|
 | Touch, front and rear | works | `RETRO_DEVICE_POINTER`, several fingers. Rear panel: RetroPad R2 held, or the right mouse button (as the desktop) |
-| Motion | works where the frontend has sensors | sensor interface, turned on when the game first reads motion |
+| Motion | works where the frontend has sensors. Missing: the desktop's tilt keys and mouse, for a frontend without them | sensor interface, turned on when the game first reads motion, or for the AR cards |
 | Vibration (PS TV) | works | rumble interface |
 | Cameras, AR cards | works | the PC's webcam (`VitaSharp.HostDevices`, shared with the desktop), opened by the game. The AR cards have the desktop's controls and panel (AR cards, below) |
-| Microphone | works where the frontend has one | microphone interface, on while the game's port is open |
+| Microphone | works | microphone interface, on while the game's port is open. Where the frontend gives none: the computer's, if the core option says `computer` (below) |
 | Text typed in a game (SceIme) | works | keys over the bottom of the game's picture (Dialogs, below): pad, pointer or keyboard |
 | Location, ad hoc, paired keyboard and mouse | works | core options, off by default as on the desktop |
+| PS button, the other controllers of a PS TV, the mouse as a stick | missing | |
+| Choice of the webcam or microphone by name | missing: the default one or none | |
 | Message dialog, text dialog | works | a panel over the game's picture (Dialogs, below), answered with the pad, the pointer or the keyboard |
 | Sound | works | mixed in the core (Sound, above) |
 
 The choices are in the frontend's core options. The core's log has one line, `libretro: devices:`, with the source of each
 service, and one when a microphone or the sensors open or do not; never a device's name. The F8 capture will use them.
+
+The computer's microphone (`OpenAlMicrophone`, shared with the desktop) is a choice of the player and not the default:
+RetroArch answers "no microphone" (`runloop.c`, `RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE`) also when the player turned it off
+in its settings, and the core cannot tell the two apart. The core does not carry OpenAL: it takes `soft_oal.dll` (`libopenal`)
+next to it, or the system's. Without one the microphone is silent and the log says why.
 
 A Native AOT build finds webcams through Media Foundation on Windows, as the desktop's does (no DirectShow). After the menu
 no key is held (`CoreDevices.Update`): the frontend does not tell the core what was released in it. A frontend
@@ -312,7 +319,9 @@ while one is open the picture is always 960x544.
 - L3 or Tab opens and closes the desktop's panel on the right of the picture (`ArBox.cs`), pressed with the pad, a finger or the
   mouse. While it is open the game gets no buttons, only the touches beside it. The log has `libretro: dialog:` when it opens and
   closes.
-- Missing: the mouse's middle button and wheel, and holding a card with M (the panel drags cards).
+- Mouse: the middle button held turns the Vita (Shift: walks), the wheel goes closer and farther, and M holds the card under the
+  pointer. A paired mouse of the game still gets its buttons and wheel.
+- The frontend's gyroscope turns the Vita, where it has one.
 
 ### Saves
 
@@ -342,7 +351,7 @@ them, so a report from RetroArch is not read as one from the desktop.
    - 6b. Done: message and text dialogs (Dialogs, above). Not checked in RetroArch. The keyboard games open themselves
      (SceIme) has them too.
    - 6c. Done: the AR cards' controls and panel (AR cards, above). Not checked in RetroArch.
-   - 6d. A microphone where the frontend has none: move `OpenAlMicrophone` to `VitaSharp.HostDevices`, and OpenAL Soft next
-     to the core.
+   - 6d. Done: the computer's microphone where the frontend gives none (Devices, above). Not checked in RetroArch, nor in the
+     Native AOT library.
 7. `RETRO_HW_CONTEXT_VULKAN`.
 8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`), the F8 capture.

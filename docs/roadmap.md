@@ -3617,7 +3617,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     ou um teclado. Falta o usuário testar no RetroArch, com uma DLL nova: digitar num jogo que mostra o texto na própria tela.
   - [x] Fatia 6c: o Vita virtual dos cartões AR se move com o teclado e com o controle (R3), e L3 ou Tab abre o painel do desktop.
     Falta o usuário testar no RetroArch, com uma DLL nova e a opção dos cartões AR ligada: mover o Vita num jogo com cartões.
-  - [ ] Fatia 6d: microfone quando o frontend não tem um (OpenAL Soft ao lado do core).
+    O botão do meio e a roda do mouse, o M (segura o cartão) e o giroscópio do controle também funcionam.
+  - [x] Fatia 6d: microfone do computador quando o frontend não dá um, com a opção do core "Microphone" em `computer` (usa o OpenAL da
+    máquina). Falta o usuário testar no RetroArch, com uma DLL nova: driver de microfone `null`, a opção ligada e um jogo que usa o microfone.
+    - Entrada que o desktop tem e o core ainda não: inclinar o Vita com teclas e mouse quando o frontend não tem sensores, botão PS,
+      os outros controles do PS TV, mouse como analógico, e escolher a câmera ou o microfone pelo nome.
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).
   - [x] [P1] Usar como um core de PS1: o core abre `.vpk`, `.zip` e `.pkg` (com a licença da pessoa ao lado) direto e os
     instala sozinho na primeira vez, instala o firmware que estiver na pasta `system` e mantém a lista "Sony - PlayStation

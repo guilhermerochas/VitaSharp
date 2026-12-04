@@ -370,7 +370,7 @@ public sealed class SettingsPage : UserControl
         // ---------------------------------------------------------- Audio
         s.Children.Add(Anchor(SectionAudio, S.SectionAudio));
         var (audioValues, audioLabels) = AudioOutputChoices(VitaSharp.Desktop.Host.OpenAlAudio.ListOutputs().Outputs, _settings.AudioDevice);
-        var (microphoneValues, microphoneLabels) = MicrophoneChoices(VitaSharp.Desktop.Host.OpenAlMicrophone.TryCreate(VitaSharp.Core.Host.MicrophoneSpec.Default)?.DeviceNames ?? [], _settings.Microphone);
+        var (microphoneValues, microphoneLabels) = MicrophoneChoices(VitaSharp.Desktop.Host.DesktopMicrophone.TryCreate(VitaSharp.Core.Host.MicrophoneSpec.Default)?.DeviceNames ?? [], _settings.Microphone);
         s.Children.Add(_k.Group(
             _k.Row("volume", S.AudioOutput, S.AudioOutputDetail, _k.Dropdown(audioLabels,
                 Math.Max(0, audioValues.FindIndex(v => v.Equals(_settings.AudioDevice, StringComparison.OrdinalIgnoreCase))),
