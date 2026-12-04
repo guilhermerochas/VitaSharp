@@ -30,4 +30,7 @@
     <LinkerArg Include="/PDBALTPATH:%25_PDB%25" />
   </ItemGroup>
 
+  <!-- security patch of the Native AOT packs (NU1903), build/PatchedDotnet.targets -->
+  <Import Project="build/PatchedDotnet.targets" />
+
 </Project>

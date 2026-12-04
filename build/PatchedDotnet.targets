@@ -1,0 +1,24 @@
+<Project>
+
+  <!--
+    Security patch of the .NET 10 packs the Native AOT build downloads from nuget.org (GHSA-p3jp-9v83-76w9, CVE-2026-111497:
+    out-of-bounds write in the Brotli decoder of the .NET libraries; fixed in 10.0.14). The SDK names the packs it was
+    released with (10.0.301 = 10.0.9), and restore warns NU1903 for Microsoft.DotNet.ILCompiler, whose runtime
+    (runtime.<rid>.Microsoft.DotNet.ILCompiler, Microsoft.NETCore.App.Runtime.NativeAOT.<rid>) is what a Native AOT program
+    carries: the core for libretro and the desktop package. Without installing a new SDK, this raises the version of those
+    packs; the runtime pack of the self-contained build, the NativeAOT runtime pack and the compiler stay on the same version.
+    Only while the SDK's own version is lower: a newer SDK that already brings this version or a later one is left alone, and
+    so is every other target framework. The Android app (net10.0-android) keeps what its SDK says; its own chat decides.
+    Imported by Directory.Build.targets, after the SDK's bundled versions file has defined the items.
+  -->
+  <PropertyGroup>
+    <VitaSharpPatchedDotnetVersion>10.0.15</VitaSharpPatchedDotnetVersion>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(VitaSharpDotnet)' == 'net10.0' and !$(TargetFramework.Contains('android')) and $([MSBuild]::VersionLessThan('$(BundledNETCoreAppPackageVersion)', '$(VitaSharpPatchedDotnetVersion)')) and $([MSBuild]::VersionGreaterThanOrEquals('$(BundledNETCoreAppPackageVersion)', '10.0.0'))">
+    <KnownILCompilerPack Update="@(KnownILCompilerPack->WithMetadataValue('TargetFramework', 'net10.0'))" ILCompilerPackVersion="$(VitaSharpPatchedDotnetVersion)" />
+    <KnownRuntimePack Update="@(KnownRuntimePack->WithMetadataValue('TargetFramework', 'net10.0')->WithMetadataValue('RuntimePackLabels', 'NativeAOT'))" LatestRuntimeFrameworkVersion="$(VitaSharpPatchedDotnetVersion)" />
+    <KnownFrameworkReference Update="@(KnownFrameworkReference->WithMetadataValue('Identity', 'Microsoft.NETCore.App')->WithMetadataValue('TargetFramework', 'net10.0'))" LatestRuntimeFrameworkVersion="$(VitaSharpPatchedDotnetVersion)" />
+  </ItemGroup>
+
+</Project>
