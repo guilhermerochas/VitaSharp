@@ -9,6 +9,12 @@ internal static class DisplayLibrary
     private const string Name = "sceDisplay";
     private const uint Height = 272;
     private const uint Lines = (uint)PspDisplayController.LinesPerFrame;
+
+    /// <summary>The lines the vertical blank takes, and the ones of the synchronizing signal in it (about 600 and 730 us after
+    /// its start on a PSP).</summary>
+    private const uint VblankLines = 13;
+    private const uint FirstVsyncLine = 10;
+    private const float FramesPerSecond = PspDisplayController.PixelClockMhz * 1_000_000f / (PspDisplayController.PixelsPerLine * PspDisplayController.LinesPerFrame);
     private const uint AtOnce = 0;
     private const uint AtNextFrame = 1;
     private const uint FormatCount = 4;
@@ -26,6 +32,8 @@ internal static class DisplayLibrary
         linker.AddHandler(Name, "sceDisplayWaitVblankStartMultiCB", kernel => WaitSeveral(kernel, callbacks: true));
         linker.AddHandler(Name, "sceDisplayGetVcount", GetVcount);
         linker.AddHandler(Name, "sceDisplayIsVblank", kernel => IsVblank(kernel) ? 1u : 0u);
+        linker.AddHandler(Name, "sceDisplayIsVsync", kernel => GetHcount(kernel) is >= FirstVsyncLine and < VblankLines ? 1u : 0u);
+        linker.AddHandler(Name, "sceDisplayGetFramePerSec", kernel => kernel.FloatResult(FramesPerSecond));
         linker.AddHandler(Name, "sceDisplayGetCurrentHcount", GetHcount);
         linker.AddHandler(Name, "sceDisplayGetAccumulatedHcount", kernel => GetHcount(kernel) + ((uint)kernel.Vblanks * Lines));
         linker.AddHandler(Name, "sceDisplayIsForeground", kernel => kernel.ShownFrameBuffer.Address != 0 ? 1u : 0u);
@@ -68,7 +76,7 @@ internal static class DisplayLibrary
 
     private static bool IsVblank(CompatKernel kernel)
     {
-        return GetLine(kernel) >= PspDisplayController.VblankLine;
+        return GetHcount(kernel) < VblankLines;
     }
 
     /// <summary>(mode, width, height): waits for the vertical blank, where it may.</summary>

@@ -113,6 +113,15 @@ public sealed class CompatKernelMemory(AllegrexCore core)
         }
     }
 
+    /// <summary>Copies inside the memory, from the first byte on.</summary>
+    public void Copy(uint source, uint destination, uint length)
+    {
+        for (uint i = 0; i < length; i++)
+        {
+            _bus.Write8((destination + i) & AllegrexCore.PhysicalMask, Read8(source + i));
+        }
+    }
+
     public void Fill(uint address, byte value, uint length)
     {
         uint word = value * 0x01010101u;

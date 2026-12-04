@@ -53,11 +53,17 @@ public sealed class CompatWait
     /// <summary>The number of the vertical blank waited for.</summary>
     public long VblankTarget { get; set; }
 
-    /// <summary>How it wants an event flag's bits.</summary>
+    /// <summary>How it wants an event flag's bits or a message pipe's bytes.</summary>
     public uint Mode { get; set; }
 
     /// <summary>Where what it gets goes; 0: nowhere.</summary>
     public uint ResultAddress { get; set; }
+
+    /// <summary>Where a message pipe's next byte comes from or goes to.</summary>
+    public uint BufferAddress { get; set; }
+
+    /// <summary>The bytes a message pipe already moved for the call.</summary>
+    public uint MovedBytes { get; set; }
 
     /// <summary>The kernel time at which the wait ends by itself; null: only by its event.</summary>
     public long? WakeTimeUs { get; set; }

@@ -167,6 +167,99 @@ public sealed partial class CompatKernelTests
         Assert.Equal([0u, 0u, 2u, 1u, CompatKernelError.IllegalContext], RunPad(program, 5));
     }
 
+    /// <summary>The calls that name a port: the console's own controls with both sticks in samples of 48 bytes; nothing is on
+    /// the other ports and only a peek may ask for them.</summary>
+    [Theory]
+    [InlineData("sceCtrlReadBufferPositive2", false)]
+    [InlineData("sceCtrlReadBufferNegative2", true)]
+    [InlineData("sceCtrlPeekBufferPositive2", false)]
+    [InlineData("sceCtrlPeekBufferNegative2", true)]
+    public void ATitleReadsBothSticks(string function, bool negative)
+    {
+        _host.Pads.Enqueue((Cross | Right, 0x40302010));
+        _host.Pads.Enqueue((Right, 0x11223344));
+        CompatPrxBuilder program = PadProgram();
+        CallLibrary(program, Controller, "sceCtrlSetSamplingMode", 1);
+        CallLibrary(program, Controller, "sceCtrlReadBufferPositive", "pad", 1);
+        CallLibrary(program, Display, "sceDisplayWaitVblankStartMulti", 2);
+        Keep(CallLibrary(program, Controller, function, 0, "pad", 2));
+        KeepWord(KeepWord(KeepWord(KeepWord(program, "pad", 4), "pad", 8), "pad", 52), "pad", 56);
+        KeepWord(KeepWord(program, "pad", 12), "pad", 44);
+        Keep(CallLibrary(program, Controller, function, 1, "pad", 1));
+        Keep(CallLibrary(program, Controller, function, 3, "pad", 1));
+        Keep(CallLibrary(program, Controller, function, 0, "pad", 65));
+        Keep(CallLibrary(program, Controller, function, 0, 0x88000000, 1));
+
+        uint invert = negative ? uint.MaxValue : 0;
+        Assert.Equal(
+            [2u, (Cross | Right) ^ invert, 0x40302010u, Right ^ invert, 0x11223344u, 0u, 0u, 0x80000004u, 0x800001FEu, 0x80000104u, 0x80000023u],
+            RunPad(program, 11));
+    }
+
+    /// <summary>Rapid fire: while the trigger is held the target goes down and up by the samples asked for; another button of
+    /// the mask, or a cleared slot, ends it.</summary>
+    [Theory]
+    [InlineData(2u, 1u, 2u, Cross, 0x0110010u)]
+    [InlineData(0u, 1u, 1u, Cross, 0x0100000u)]
+    [InlineData(1u, 0u, 1u, Cross, 0x0101000u)]
+    [InlineData(1u, 1u, 1u, Cross | Right, 0x0000000u)]
+    [InlineData(1u, 1u, 1u, 0u, 0x0000000u)]
+    public void RapidFirePressesTheTarget(uint delay, uint pressed, uint pause, uint held, uint expected)
+    {
+        const uint Target = 0x8000;
+        for (int i = 0; i < 7; i++)
+        {
+            _host.Pads.Enqueue((held, CompatPadSample.CentredSticks));
+        }
+
+        CompatPrxBuilder program = PadProgram();
+        Keep(CallLibrary(program, Controller, "sceCtrlSetRapidFire", 16, Cross, Cross, Target, 1, 1, 1));
+        Keep(CallLibrary(program, Controller, "sceCtrlSetRapidFire", 0, Cross, Cross, Target, 0, 0, 0));
+        Keep(CallLibrary(program, Controller, "sceCtrlSetRapidFire", 0, Cross, Cross, Target, 64, 0, 0));
+        Keep(CallLibrary(program, Controller, "sceCtrlSetRapidFire", 0, Cross, Cross, 0x20000, 1, 1, 1));
+        Keep(CallLibrary(program, Controller, "sceCtrlClearRapidFire", 16));
+        Keep(CallLibrary(program, Controller, "sceCtrlSetRapidFire", 15, Cross | Right, Cross, Target, delay, pressed, pause));
+        CallLibrary(program, Display, "sceDisplayWaitVblankStartMulti", 7);
+        CallLibrary(program, Controller, "sceCtrlReadBufferPositive", "pad", 7);
+        for (int i = 0; i < 7; i++)
+        {
+            KeepWord(program, "pad", (i * 16) + 4);
+        }
+
+        Keep(CallLibrary(program, Controller, "sceCtrlClearRapidFire", 15));
+
+        uint[] results = RunPad(program, 14);
+
+        Assert.Equal([0x80000102u, 0x800001FEu, 0x800001FEu, 0x80000023u, 0x80000102u, 0u], results[..6]);
+        Assert.Equal($"{expected:X7}", string.Concat(results[6..13].Select(buttons => (buttons & Target) != 0 ? '1' : '0')));
+        Assert.All(results[6..13], buttons => Assert.Equal(held, buttons & ~Target));
+        Assert.Equal(0u, results[13]);
+    }
+
+    /// <summary>display/isstate and display/display: the synchronizing signal is at the end of the vertical blank, which takes
+    /// about 730 us, and there are 59.94 frames in a second.</summary>
+    [Fact]
+    public void TheVsyncIsInsideTheVblank()
+    {
+        CompatPrxBuilder program = PadProgram();
+        program.Call(Display, "sceDisplayWaitVblankStart");
+        foreach (uint delay in new[] { 0u, 630u, 130u })
+        {
+            if (delay != 0)
+            {
+                CallLibrary(program, Threads, "sceKernelDelayThread", delay);
+            }
+
+            Keep(program.Call(Display, "sceDisplayIsVsync"));
+            Keep(program.Call(Display, "sceDisplayIsVblank"));
+        }
+
+        program.Call(Display, "sceDisplayGetFramePerSec").Address(T0, "pad").Code(IType(0x39, 0, T0, 0));
+        KeepWord(program, "pad", 0);
+
+        Assert.Equal([0u, 1u, 1u, 1u, 0u, 0u, BitConverter.SingleToUInt32Bits(59.94006f)], RunPad(program, 7));
+    }
+
     /// <summary>ctrl/idle: -1..128 is kept, anything else refused; the kernel's memory is refused.</summary>
     [Fact]
     public void TheIdleThresholdsAnswerAsAPsp()

@@ -42,6 +42,10 @@ public sealed partial class CompatKernelTests
     [InlineData("Fpl", "sceKernelAllocateFpl", "A")]
     [InlineData("Vpl", "sceKernelAllocateVplCB", "cA")]
     [InlineData("Vpl", "sceKernelAllocateVpl", "A")]
+    [InlineData("MsgPipe", "sceKernelReceiveMsgPipeCB", "cA")]
+    [InlineData("MsgPipe", "sceKernelReceiveMsgPipe", "A")]
+    [InlineData("MsgPipe", "sceKernelSendMsgPipeCB", "cA")]
+    [InlineData("MsgPipe", "sceKernelSendMsgPipe", "A")]
     public void ACallbackRunsInsideAWait(string type, string wait, string expected)
     {
         (object[] create, object[] arguments) = type switch
@@ -51,6 +55,7 @@ public sealed partial class CompatKernelTests
             "Mutex" => ([0, 1, 0], [1, 0]),
             "Mbx" => ([0, 0], ["out", 0]),
             "Fpl" => ([2, 0, 16, 1, 0], ["out", 0]),
+            "MsgPipe" => ([2, 0, 0, 0], ["out", 1, 0, 0, 0]),
             _ => ([2, 0, 0x100, 0], new object[] { 0xD8, "out", 0 }),
         };
         CompatPrxBuilder program = WithObject("sceKernelCreate" + type, create);

@@ -17,8 +17,23 @@ internal abstract class CompatWaitObject(string name, uint attributes)
     /// <summary>What the F8 calls it.</summary>
     public abstract string TypeName { get; }
 
+    /// <summary>What it holds, for the F8.</summary>
+    public virtual string Contents => string.Empty;
+
     /// <summary>The thread the object belongs to while it does; 0: none.</summary>
     public virtual int Owner => 0;
+
+    /// <summary>Its place in the queue goes by its priority, not by when it came.</summary>
+    public virtual bool IsServedByPriority(CompatThread thread)
+    {
+        return (Attributes & AttributeByPriority) != 0;
+    }
+
+    /// <summary>A waiting thread, for the F8.</summary>
+    public virtual string DescribeWaiter(CompatThread thread)
+    {
+        return thread.Name;
+    }
 
     /// <summary>Gives the thread what its wait asks for; false when it is not there.</summary>
     public abstract bool TryGive(CompatKernel kernel, CompatThread thread);
@@ -122,7 +137,7 @@ public sealed partial class CompatKernel
     }
 
     /// <summary>The same, and it waits for what is not there.</summary>
-    internal uint TakeOrWait(CompatWaitObject wanted, uint value, uint resultAddress, uint timeoutAddress, bool callbacks, bool inOrder = false)
+    internal uint TakeOrWait(CompatWaitObject wanted, uint value, uint resultAddress, uint timeoutAddress, bool callbacks, bool inOrder = false, uint mode = 0)
     {
         if (WaitError != CompatKernelError.Ok)
         {
@@ -130,7 +145,7 @@ public sealed partial class CompatKernel
             return WaitError;
         }
 
-        if (!TryTake(wanted, value, resultAddress, inOrder: inOrder, callbacks: callbacks))
+        if (!TryTake(wanted, value, resultAddress, mode, inOrder, callbacks: callbacks))
         {
             WaitFor(CompatWaitKind.Object, wanted.Uid, timeoutAddress, callbacks);
         }
@@ -152,13 +167,12 @@ public sealed partial class CompatKernel
     }
 
     /// <summary>The threads that wait for an object, in the order they are served.</summary>
-    private List<CompatThread> Waiters(CompatWaitObject waited)
+    internal List<CompatThread> Waiters(CompatWaitObject waited)
     {
-        bool byPriority = (waited.Attributes & CompatWaitObject.AttributeByPriority) != 0;
         return
         [
             .. _threads.Values.Where(thread => IsWaitingFor(thread, waited))
-                .OrderBy(thread => byPriority ? thread.Priority : 0).ThenBy(thread => thread.Wait.Order),
+                .OrderBy(thread => waited.IsServedByPriority(thread) ? thread.Priority : 0).ThenBy(thread => thread.Wait.Order),
         ];
     }
 
@@ -180,8 +194,8 @@ public sealed partial class CompatKernel
             foreach (CompatWaitObject described in _objects.Values)
             {
                 string owner = _threads.TryGetValue(described.Owner, out CompatThread? thread) ? thread.Name : "none";
-                string waiting = string.Join(", ", _threads.Values.Where(waiter => IsWaitingFor(waiter, described)).Select(waiter => waiter.Name));
-                lines.Add(string.Create(invariant, $"compat kernel: object {described.Uid} {described.TypeName} {described.Name}: owner {owner}, waiting {(waiting.Length == 0 ? "none" : waiting)}"));
+                string waiting = string.Join(", ", _threads.Values.Where(waiter => IsWaitingFor(waiter, described)).Select(described.DescribeWaiter));
+                lines.Add(string.Create(invariant, $"compat kernel: object {described.Uid} {described.TypeName} {described.Name}: owner {owner}{described.Contents}, waiting {(waiting.Length == 0 ? "none" : waiting)}"));
             }
 
             foreach (CompatCallback callback in _threads.Values.SelectMany(thread => thread.Callbacks).Where(callback => callback.NotifyCount != 0))

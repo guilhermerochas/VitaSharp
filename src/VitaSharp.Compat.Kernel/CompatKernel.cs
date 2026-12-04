@@ -82,6 +82,7 @@ public sealed partial class CompatKernel
         EventFlagLibrary.Register(_linker);
         MutexLibrary.Register(_linker);
         MessageBoxLibrary.Register(_linker);
+        MessagePipeLibrary.Register(_linker);
         FixedPoolLibrary.Register(_linker);
         VariablePoolLibrary.Register(_linker);
         CallbackLibrary.Register(_linker);
@@ -206,6 +207,13 @@ public sealed partial class CompatKernel
     internal ulong WideArgument(int index)
     {
         return Argument(index) | ((ulong)Argument(index + 1) << 32);
+    }
+
+    /// <summary>A floating point result goes to $f0; $v0 stays.</summary>
+    internal uint FloatResult(float result)
+    {
+        _core.Fpr[0] = BitConverter.SingleToUInt32Bits(result);
+        return _core.Gpr[2];
     }
 
     /// <summary>A 64-bit result: the high half goes to $v1, the low one is the call's answer.</summary>
