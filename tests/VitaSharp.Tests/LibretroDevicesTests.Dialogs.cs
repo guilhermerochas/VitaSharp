@@ -242,10 +242,11 @@ public sealed unsafe partial class LibretroDevicesTests
         s_key(0, key, 0, 0);
     }
 
-    /// <summary>A place inside the first area of this colour, at least 6 pixels wide and high; (0, 0): there is none.</summary>
-    private static (int X, int Y) Find(uint colour)
+    /// <summary>A place inside the first area of this colour, at least 6 pixels wide and high, from a row of the screen on;
+    /// (0, 0): there is none.</summary>
+    private static (int X, int Y) Find(uint colour, int fromRow = 0)
     {
-        for (int at = 0; at + 5 * s_width + 5 < s_screen.Length; at++)
+        for (int at = fromRow * s_width; at + 5 * s_width + 5 < s_screen.Length; at++)
         {
             if (s_screen[at] == colour && s_screen[at + 5] == colour && s_screen[at + 5 * s_width] == colour && s_screen[at + 5 * s_width + 5] == colour)
             {

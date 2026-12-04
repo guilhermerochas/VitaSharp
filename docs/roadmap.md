@@ -3581,7 +3581,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [x] Fatia 6b: as caixas de mensagem (botões, lista, progresso, as do save) e a de digitar texto aparecem na imagem do jogo
     e são respondidas com o controle, o toque ou o teclado. Falta o usuário testar no RetroArch, com uma DLL nova: responder
     Sim/Não num jogo que pergunta ao salvar, digitar um nome só com o controle, e abrir o menu com uma caixa aberta.
-  - [ ] [P2] Teclado na tela do core também no teclado que o próprio jogo abre (SceIme); hoje ele precisa de um teclado de verdade.
+  - [x] [P2] O teclado que o próprio jogo abre (SceIme) aparece na parte de baixo da imagem e se digita com o controle, o toque
+    ou um teclado. Falta o usuário testar no RetroArch, com uma DLL nova: digitar num jogo que mostra o texto na própria tela.
   - [ ] Fatia 6c: controles do Vita virtual dos cartões AR.
   - [ ] Fatia 6d: microfone quando o frontend não tem um (OpenAL Soft ao lado do core).
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).

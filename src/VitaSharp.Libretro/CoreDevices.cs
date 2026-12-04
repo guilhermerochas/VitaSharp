@@ -51,7 +51,8 @@ internal sealed unsafe class CoreDevices
             host.HidMouse = _mouse = new HidMouse();
         }
 
-        host.TextInput = _keyboard = new RetroKeyboard(host.HidKeyboard, dialogs);
+        host.TextInput = dialogs;
+        _keyboard = new RetroKeyboard(host.HidKeyboard, dialogs);
         if (CoreOptions.IsOn(CoreOptions.Adhoc))
         {
             host.Adhoc = StartAdhoc();

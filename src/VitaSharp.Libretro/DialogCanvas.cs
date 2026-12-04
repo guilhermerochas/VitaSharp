@@ -4,11 +4,13 @@ using VitaSharp.Core.Hle.Font;
 
 namespace VitaSharp.Libretro;
 
-/// <summary>A dialog's panel in XRGB8888, in the middle of the Vita's screen. It is drawn again only when the dialog
+/// <summary>A dialog's panel in XRGB8888, over the Vita's screen. It is drawn again only when the dialog
 /// changes, and copied over every picture meanwhile.</summary>
 internal sealed class DialogCanvas(DialogFont font)
 {
     public const int Width = Picture.MaxWidth, Height = Picture.MaxHeight;
+
+    public static readonly Rectangle Screen = new(0, 0, Width, Height);
 
     /// <summary>The colours of the desktop's dialogs.</summary>
     public const uint Background = 0x1B1F27, Accent = 0x3D8BFD, Field = 0x2A303B, White = 0xFFFFFF, Muted = 0x9AA3B2;
@@ -16,11 +18,17 @@ internal sealed class DialogCanvas(DialogFont font)
     private readonly uint[] _pixels = new uint[Width * Height];
     private Rectangle _panel;
 
-    /// <summary>A new panel of this size, empty; returns its place on the screen.</summary>
+    /// <summary>A new panel of this size in the middle, empty; returns its place on the screen.</summary>
     public Rectangle Start(int width, int height)
     {
         height = Math.Min(height, Height);
-        _panel = new Rectangle((Width - width) / 2, (Height - height) / 2, width, height);
+        return Start(new Rectangle((Width - width) / 2, (Height - height) / 2, width, height));
+    }
+
+    /// <summary>A new panel there, empty; returns its place.</summary>
+    public Rectangle Start(Rectangle panel)
+    {
+        _panel = panel;
         Fill(_panel, Background);
         Fill(_panel with { Height = 4 }, Accent);
         return _panel;

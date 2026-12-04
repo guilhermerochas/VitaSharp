@@ -255,7 +255,7 @@ pending ones it lists.
 | Vibration (PS TV) | works | rumble interface |
 | Cameras, AR cards | works | the PC's webcam (`VitaSharp.HostDevices`, shared with the desktop), opened by the game. The panel that moves the virtual Vita of the AR cards is missing (6c) |
 | Microphone | works where the frontend has one | microphone interface, on while the game's port is open |
-| Text typed in a game (SceIme) | works | keyboard callback; with a pad, Cross or Start is Enter and Circle closes |
+| Text typed in a game (SceIme) | works | keys over the bottom of the game's picture (Dialogs, below): pad, pointer or keyboard |
 | Location, ad hoc, paired keyboard and mouse | works | core options, off by default as on the desktop |
 | Message dialog, text dialog | works | a panel over the game's picture (Dialogs, below), answered with the pad, the pointer or the keyboard |
 | Sound | works | mixed in the core (Sound, above) |
@@ -279,10 +279,13 @@ while one is open the picture is always 960x544.
 - Text: keys on the screen for the pad, a finger or the mouse. Square deletes, Triangle is the space, L and R move the caret,
   Select changes the keys, Start confirms. A real keyboard types directly; in RetroArch, Game Focus (Scroll Lock) keeps its
   hotkeys from taking the letters. Japanese, Chinese and Korean are typed only with a real keyboard.
+- The keyboard a game opens on its own screen (SceIme, `GameKeyboard.cs`) has the same keys without the text, which the game
+  shows itself, in the 960x272 at the bottom that the game is told. Start is Enter and Circle closes; the game decides when the
+  keyboard goes. Touches above the keys are the game's. A message over it is answered first.
 - The letters come from the Vita's own fonts (`sa0:data/font/pvf`), or from Inter, which is inside the core.
 - The desktop's panels are drawn with Skia, a native library the core does not carry, so the drawing is not shared; the text
   being edited (`TextEntry`) and the requests are.
-- A state is not saved while a dialog is open; loading one closes the dialog.
+- A state is not saved while a dialog is open; loading one closes the dialog. The keyboard of a game (SceIme) is in the state.
 - The log has `libretro: dialog:` with the kind of dialog and the answer; a typed text is in no log.
 
 ### Saves
@@ -310,8 +313,8 @@ them, so a report from RetroArch is not read as one from the desktop.
 5. Done: save and load from the frontend's menu. Not checked in RetroArch, nor with a commercial game in the core.
 6. Done: touch, motion, vibration, cameras, microphone, typed text, location, ad hoc, keyboard and mouse. Not checked in
    RetroArch, nor the webcam in the Native AOT library.
-   - 6b. Done: message and text dialogs (Dialogs, above). Not checked in RetroArch. The keys on the screen are not yet in the
-     keyboard games open themselves (SceIme), which needs a real keyboard.
+   - 6b. Done: message and text dialogs (Dialogs, above). Not checked in RetroArch. The keyboard games open themselves
+     (SceIme) has them too.
    - 6c. AR cards: the controls of the virtual Vita (`ArEnvironment.SetKeys` from the keyboard callback and the pad).
    - 6d. A microphone where the frontend has none: move `OpenAlMicrophone` to `VitaSharp.HostDevices`, and OpenAL Soft next
      to the core.

@@ -29,8 +29,7 @@ internal sealed unsafe class RetroPad : IInputBackend, ITouchHistory
     private readonly RetroTouch _touch = new();
     private ControllerState _state = ControllerState.Neutral;
 
-    /// <summary>Takes the state from the frontend (retro_input_state_t); an open dialog has the pad first, then
-    /// <paramref name="keyboard"/>.</summary>
+    /// <summary>Takes the state from the frontend (retro_input_state_t); an open dialog has the pad first.</summary>
     public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, RetroKeyboard keyboard, SystemDialogs dialogs)
     {
         var state = new ControllerState
@@ -48,7 +47,7 @@ internal sealed unsafe class RetroPad : IInputBackend, ITouchHistory
             }
         }
 
-        state = keyboard.Filter(dialogs.Filter(state, keyboard.IsTyping));
+        state = dialogs.Filter(state, keyboard.IsTyping);
         lock (_lock)
         {
             _state = state;
