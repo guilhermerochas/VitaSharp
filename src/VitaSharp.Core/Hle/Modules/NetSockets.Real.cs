@@ -230,8 +230,10 @@ public sealed partial class Net
         {
             int w = Block(() => so.Closed || so.AbortGen != gen || (send ? so.AbortSendSticky : so.AbortRecvSticky) || ready(),
                 timeoutUs == 0 ? null : timeoutUs, what);
-            if (so.Closed) return NetErr(EBADF);
+            // the abort first: SceNetPs takes an aborted thread off the socket's wait, so a close right after it no longer
+            // reaches that thread (3.74 0x8100C8E8); libmtp relies on the EINTR
             if (so.AbortGen != gen || (send ? so.AbortSendSticky : so.AbortRecvSticky)) return NetErr(EINTR);
+            if (so.Closed) return NetErr(EBADF);
             if (w == SceError.WAIT_TIMEOUT) return NetErr(EAGAIN);
             return w == SceError.OK ? 0 : NetErr(EINTR);
         }

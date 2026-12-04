@@ -69,6 +69,9 @@ public sealed partial class Net
     uint _dns0, _dns1;
     int _blockedWaits;
 
+    /// <summary>The lock every wait sleeps on, for the tests that order what a blocked thread sees.</summary>
+    internal object WaitGate => _netLock;
+
     /// <summary>Threads blocked in a recv, epoll or dump wait. A non-preserving abort only interrupts the waits already
     /// in progress (vita-headers SCE_NET_*_ABORT_FLAG_*_PRESERVATION), so callers that abort another thread's wait -
     /// tests, debug tooling - need to know when it really started.</summary>
@@ -282,8 +285,8 @@ public sealed partial class Net
         if (so.Nbio || (flags & MSG_DONTWAIT) != 0) return NetErr(EAGAIN);
         int gen = so.AbortGen;
         int w = Block(() => so.Closed || so.AbortGen != gen, so.RcvTimeoUs == 0 ? null : so.RcvTimeoUs, "net recv");
+        if (so.AbortGen != gen) return NetErr(EINTR); // before the close: see WaitSocket
         if (so.Closed) return NetErr(EBADF);
-        if (so.AbortGen != gen) return NetErr(EINTR);
         return NetErr(w == SceError.WAIT_TIMEOUT ? EAGAIN : EINTR);
     }
 
