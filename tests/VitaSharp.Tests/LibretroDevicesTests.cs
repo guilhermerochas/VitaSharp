@@ -65,6 +65,8 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         s_hasGyroscope = true;
         s_optionsChanged = false;
         s_key = null;
+        HostPointer.IsShown = static () => true; // whatever is on this computer's screen
+        HostPointer.IsHeld = static _ => false;
         CoreDevices.LoadOpenAl = static () => throw new InvalidOperationException("the computer's microphone is not for tests");
         Set("retro_set_environment", (nint)(delegate* unmanaged[Cdecl]<uint, void*, byte>)&Environment);
         Set("retro_set_input_state", (nint)(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short>)&InputState);
@@ -81,6 +83,9 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         Set("retro_set_input_state", 0);
         CoreDevices.StartAdhoc = _startAdhoc;
         CoreDevices.LoadOpenAl = _loadOpenAl;
+        HostPointer.IsShown = _isShown;
+        HostPointer.IsHeld = _isHeld;
+        HostPointer.Place = _place;
         System.Environment.SetEnvironmentVariable(EnvVars.VulkanLib, _vulkan);
         Marshal.FreeCoTaskMem(s_systemDirectory);
         foreach (nint value in s_options.Values)

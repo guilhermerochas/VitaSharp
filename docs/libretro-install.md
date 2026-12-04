@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.pt-BR.md sha256=340a577ae64a2b38708b7277c141004117e1be7a2f009daad5e3acc76c29cc19 -->
+<!-- pair: libretro-install.pt-BR.md sha256=72866c996c20b6768eba33892c73cd46d59393ea07e69650f8cd8dce8e3353a7 -->
 # PS Vita games in RetroArch
 
 *[Português](libretro-install.pt-BR.md)*
@@ -46,6 +46,15 @@ The first start of a game is slower. The games of the list have their own icon a
 box art of very few PS Vita games; when it has yours, **Download Thumbnails** on the game gets it. A picture you put there
 yourself stays.
 
+### Touch with the mouse
+
+Click where you would touch. In full screen RetroArch hides the mouse pointer, so the game's picture shows one while you move the
+mouse (to turn it off: **Quick Menu > Core Options > Mouse pointer over the picture in full screen**). The right mouse button
+touches the rear panel.
+
+Some games have menus that take only touch, as on the console. In the main menu of Uncharted: Golden Abyss, drag the item to the middle
+and click it there.
+
 ### More than one controller
 
 Some games take up to four players on a PS TV. With the game open, go to **Quick Menu > Core Options**, set **Console** to
@@ -87,5 +96,8 @@ earlier version are copied there when you open the game. With `data-root.txt`, t
 - **RetroArch has no system folder:** in RetroArch, **Settings > Directory > System/BIOS**.
 - **The list is in a format this program cannot change:** in RetroArch, **Settings > Playlists**, turn off **Save Playlists
   Using Old Format** and **Compress Playlists**.
-- **Anything else:** [report it](../README.md#report-a-bug) with the file `libretro-setup.log`, which is in RetroArch's
-  `system` folder, inside `VitaSharp`. It has neither your user name nor your licenses.
+- **A button or a click does nothing in the game:** press it a few times and look in `vitasharp.log` (RetroArch's `system` folder,
+  inside `VitaSharp`) for the lines with `libretro: input:`. If the button is there, RetroArch passed it on, and the game may have no use for it.
+- **Anything else:** [report it](../README.md#report-a-bug) with the files `vitasharp.log` and
+  `libretro-setup.log`, which are in RetroArch's `system` folder, inside `VitaSharp`. They have neither your user name nor your
+  licenses.

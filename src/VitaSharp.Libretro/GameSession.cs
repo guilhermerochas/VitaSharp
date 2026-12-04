@@ -82,8 +82,8 @@ internal sealed partial class GameSession : IDisposable
 
     public PictureQueue Pictures { get; } = new();
 
-    /// <summary>The newest picture, with the system's dialog over it when one is open.</summary>
-    public Picture LatestPicture() => _dialogs.Over(Pictures.Latest());
+    /// <summary>The newest picture, with the system's dialog over it when one is open, and the mouse's pointer.</summary>
+    public Picture LatestPicture() => _devices.Cursor.Over(_dialogs.Over(Pictures.Latest()));
 
     /// <summary>The game is over: it exited, crashed, or the system turned off.</summary>
     public bool Ended => _ended;

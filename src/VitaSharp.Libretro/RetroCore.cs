@@ -81,6 +81,8 @@ internal static unsafe partial class RetroCore
         delegate* unmanaged[Cdecl]<void> ownCode = &RetroExports.Init;
         CoreLibraries.LookInside(NativeModulePin.PinModuleOf(ownCode));
         RetroLog.Install(Environment);
+        string? systemDirectory = EnvironmentPath(RetroApi.EnvironmentGetSystemDirectory);
+        CoreLogFile.Open(systemDirectory == null ? null : Path.Combine(systemDirectory, "VitaSharp"));
         Log.Info($"libretro: VitaSharp {SaveStateFile.EmulatorVersion}");
         CoreOptions.Declare();
         RetroPorts.Declare();
@@ -97,6 +99,7 @@ internal static unsafe partial class RetroCore
         UnloadGame();
         RetroPorts.Forget();
         RetroLog.Remove();
+        CoreLogFile.Close();
     }
 
     /// <summary>Opens <paramref name="path"/>: an executable inside its application's folder, or a package. What has to be
@@ -152,6 +155,7 @@ internal static unsafe partial class RetroCore
     {
         s_opening = null;
         opening.Dispose();
+        RetroInput.Forget();
         opening.WarnOfMissingFirmware();
         GameList.Update(opening.SystemDirectory, opening.FsRoot, Path.GetDirectoryName(opening.GameFile)!);
         try
@@ -228,7 +232,7 @@ internal static unsafe partial class RetroCore
 
         try
         {
-            session.Devices.Update(InputState);
+            session.Devices.Update(RetroInput.Over(InputState));
             SendSound(session.RunFrame(Speed()));
         }
         catch (Exception failure)

@@ -103,9 +103,9 @@ internal sealed unsafe class RetroKeyboard
         {
             if (down)
             {
-                if (key != 0)
+                if (key != 0 && _held.Add(key))
                 {
-                    _held.Add(key);
+                    RetroInput.KeyPressed();
                 }
             }
             else

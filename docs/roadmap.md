@@ -3630,6 +3630,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
       uma DLL nova: a opção ligada, um jogo de PS TV para dois jogadores, e apertar um botão no segundo controle para ele entrar.
     - [ ] Entrada que o desktop tem e o core ainda não: inclinar o Vita com teclas e mouse quando o frontend não tem sensores, e o
       mouse como analógico.
+  - [x] [P1] Mouse em tela cheia no RetroArch: ele esconde o ponteiro do Windows, e o clique não acertava. O core agora desenha o ponteiro na
+    imagem, no lugar em que o toque chega ao jogo (opção do core para desligar). Testes: `LibretroDevicesTests.Pointer.cs`. Falta o
+    usuário testar no RetroArch, com uma DLL nova: em tela cheia, arrastar um item do menu do Uncharted até o meio e clicar nele (esse menu
+    só aceita toque, também no console).
+  - [x] O core grava o próprio log em `system/VitaSharp/vitasharp.log`, com os primeiros apertos de cada botão.
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).
   - [x] [P1] Usar como um core de PS1: o core abre `.vpk`, `.zip` e `.pkg` (com a licença da pessoa ao lado) direto e os
     instala sozinho na primeira vez, instala o firmware que estiver na pasta `system` e mantém a lista "Sony - PlayStation
