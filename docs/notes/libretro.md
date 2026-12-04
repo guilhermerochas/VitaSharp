@@ -201,7 +201,7 @@ elsewhere never reaches the guest. N calls are N vblanks. Within a period the cl
 
 After 250 ms without a call (the frontend's menu) the guest's threads are stopped too (`EmulationPause`), so the menu costs no
 CPU. A scene the GPU holds until the display leaves its buffer waits for as long as the menu is open: its time limit counts only
-the time the game lives (`HoldTime`). Loading a game and `sceKernelLoadExec` run without a limit, because they wait for the modules' start functions; the limit
+the time the game lives (`HoldTime`). So does the limit of a draw held for its scene's end. Loading a game and `sceKernelLoadExec` run without a limit, because they wait for the modules' start functions; the limit
 starts right before the program's main thread (`Emulator.MainThreadStarting`), so none of its time or sound is lost.
 
 While a game is open the core asks Windows for the 1 ms timer, with the desktop's `HostTimerResolution`, and gives it back when

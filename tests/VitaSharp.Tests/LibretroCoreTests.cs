@@ -14,6 +14,7 @@ using VitaSharp.Core.Storage;
 using VitaSharp.Core.Util;
 using VitaSharp.Libretro;
 using VitaSharp.LibretroSetup;
+using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
@@ -50,10 +51,13 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-libretro-" + Guid.NewGuid().ToString("N"));
     private readonly nint _systemDirectory;
+    private readonly GuestMemoryFixture _fixture;
+    private readonly string? _shadercFolder = ShadercLoader.LibraryFolder;
     private readonly IDisposable _noVulkan = new NoVulkan();
 
     public LibretroCoreTests(GuestMemoryFixture fixture)
     {
+        _fixture = fixture;
         // the title's segment is fixed at the start of user memory: blocks other tests of the shared memory left there
         for (uint address = SyntheticTitle.Base; address < SyntheticTitle.Base + SyntheticTitle.GxmMemorySize; address += 0x1000)
         {
@@ -90,6 +94,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     {
         Call("retro_deinit");
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_environment"))(0);
+        ShadercLoader.LibraryFolder = _shadercFolder;
         _noVulkan.Dispose();
         Marshal.FreeCoTaskMem(_systemDirectory);
         try

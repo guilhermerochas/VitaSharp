@@ -4,9 +4,10 @@ using VitaSharp.Core.Util;
 namespace VitaSharp.Core.Gpu;
 
 /// <summary>
-/// How long a scene has waited for the display to leave its buffer, in time the game lived through. The display releases
-/// the buffer at one of the game's vblanks, so the time the host has the game stopped (a pause, a save state, a libretro
-/// frontend's menu) does not count: no vblank comes in it.
+/// How long a scene has waited for the display to leave its buffer, or a draw for its scene's end, in time the game lived
+/// through. The display releases the buffer at one of the game's vblanks, and a game may end a scene only after a wait for
+/// guest time, so the time the host has the game stopped (a pause, a save state, a libretro frontend's menu) does not
+/// count: neither comes in it.
 /// </summary>
 internal struct HoldTime
 {
