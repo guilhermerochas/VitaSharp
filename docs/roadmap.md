@@ -2384,19 +2384,15 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     tabela) e NID_DD46CD63 (para cada objeto de arquivo da classe do módulo com +0x38 == mount, flags +0x40 & máscara e
     +0x44 == 0, envia o aviso e marca +0x44: precisa desses campos no objeto de arquivo).
   - SceCoredumpForDriver: notas do .psp2dmp que faltam (a suspensão do processo durante o dump está feita). Da tabela do
-    módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 37 estão
-    feitas. Faltam 5 com o construtor já no descompilado:
+    módulo (0x81015044, 50 entradas, na ordem do arquivo; cada entrada tem a função de tamanho e a de gravação), 40 estão
+    feitas. Faltam 2 com o construtor já no descompilado:
     - SYSTEM_INFO2 0x102D (dump com a máscara 0xF, a padrão): um arquivo CAF com as telas do processo e do shell, cada uma
       num segmento comprimido e cifrado (0x8101136c; layout na base de conhecimento). Passo: montar o CAF com as funções
       ksceCoredumpCaf* e preencher até o tamanho de 0x8100f61c.
     - FIBER_INFO 0x1017: os registros vêm do SceUlobjMgrForDriver 8E200387, que lê o contexto que a libfiber grava no objeto
       do jogo. A libfiber em HLE guarda o contexto no host. Passo: a SceFiber gravar o objeto no layout da libfiber 3.74.
-    - só no dump de um programa do sistema: BUDGET_INFO 0x101F (0x81010058; registro 0x81005dc8). Passo: o
-      SceProcessmgrForKernel CF9EC344 dar a contagem das partições em +0x28 (hoje dá o endereço do budget) e cada partição
-      (0xD0 bytes) a partir de +0x50.
-    - só no dump de um programa do sistema: APP_LIST_INFO 0x1020 (0x81010194) e DEVICE_INFO 0x1021 (0x8100999c). Passo: o
-      SceAppMgr em HLE registrar as funções de sysroot +0x3E8 (um aplicativo) e +0x3EC (o estado geral e os pids), que hoje
-      respondem 0x80010086.
+    - DEVICE_INFO 0x1021 (feita): as portas de voz e o microfone saem -1. Passo: o SceAppMgr em HLE guardar o dono do chat
+      (0x81005d00) e o AppMgrShell.SystemState usá-lo em +0x4C, +0x50 e +0xF0.
     - F8: a captura não inclui as notas. Falta tirá-las sem suspender o jogo (o dump suspende o processo, com os eventos de
       troca de aplicativo) e passar os textos delas pelo filtro de dados pessoais, que só trata arquivos de texto.
     Há mais 8 tipos na tabela cujo formato não foi lido: 0x1000, 0x101A, 0x101C, 0x101D, 0x102F, 0x2000, 0x4002 e 0x4003.
@@ -3738,6 +3734,11 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P2][G] **Orçamento de memória, lista de aplicativos e dispositivos no .psp2dmp** (feat/coredump6,
+  `CoredumpBudgetNotesTests`):
+  o dump de um programa do sistema tem BUDGET_INFO, APP_LIST_INFO e DEVICE_INFO. O SceProcessmgr tem os três orçamentos do
+  firmware com as suas partições físicas e o uso de cada uma, e o SceAppMgr responde pelo sysroot (+0x3E8 e +0x3EC). O
+  context.txt do F8 diz quanto cada processo ocupa de cada partição. O que testar: F8 com um jogo aberto, linhas "process memory:".
 - (04/12/2026, falta testar) [P2][G] **Mais oito notas no .psp2dmp e as esperas da libult no F8** (feat/coredump5,
   `CoredumpUltNotesTests` e `CoredumpSystemNotesTests`): os semáforos, mutexes, variáveis de condição, rwlocks, filas e
   pools da libult do jogo, com quem espera em cada um (ULT_SEMA/MUTEX/COND/RWLOCK/QUEUE/Q_POOL/WQPOOL_INFO), e os metadados

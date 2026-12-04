@@ -47,6 +47,7 @@ public sealed partial class VshBridge
     private void AddSystemNotes(List<byte[]> notes, Emulator process, bool runHandler)
     {
         notes.Add(CoreNote("EXTNL_PROC_INFO", NoteExternalProcessInfo, 6, ExternalProcessInfo(process)));
+        AddSystemProgramNotes(notes, process);
         if (runHandler && UserInfo(process) is { } user)
         {
             notes.Add(CoreNote("USER_INFO", NoteUserInfo, 6, user));

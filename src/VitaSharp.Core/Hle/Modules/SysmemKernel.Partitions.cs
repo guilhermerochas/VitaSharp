@@ -212,6 +212,26 @@ public sealed partial class SysmemKernel
         });
     }
 
+    /// <summary>A partition processmgr makes when it starts, over a fixed physical range.</summary>
+    internal uint BootPhyMemPart(string name, uint flags, uint address, uint size)
+    {
+        using (ProcessScope.Enter(KernelSpace.KernelPid))
+        {
+            return SysmemRecord(name, () => MakePhyMemPart(name, flags, address, size));
+        }
+    }
+
+    /// <summary>A partition of <paramref name="size"/> bytes of main memory, or of CDRAM for a fixed one; 0 for size 0 or
+    /// when there is not that much.</summary>
+    internal uint NewPhyMemPart(string name, uint flags, uint size)
+    {
+        uint address = AllocPhysical((flags & PhyMemPartKindMask) == PhyMemPartFixed ? 0x20001u : 0x10001u, size, 0x1000);
+        using (ProcessScope.Enter(KernelSpace.KernelPid))
+        {
+            return address == 0 ? 0 : MakePhyMemPart(name, flags, address, size);
+        }
+    }
+
     /// <summary>Lays out a physical partition (with one chunk when <paramref name="size"/> is not 0) and gives it a
     /// UID: the record.</summary>
     uint MakePhyMemPart(string name, uint flags, uint chunkAddress, uint size)
@@ -265,12 +285,12 @@ public sealed partial class SysmemKernel
 
     /// <summary>NID_0164D817(): ScePhyMemPartKD, the kernel's physical partition.</summary>
     [Hle(Nid = 0x0164D817, Library = "SceSysmemForKernel", ReturnsValue = true)]
-    uint NID_0164D817() => KernelPhyMemPart();
+    internal uint NID_0164D817() => KernelPhyMemPart();
 
     /// <summary>NID_0B1B4ACA(): ScePhyMemPartTool, the physical partition of a development kit's extra memory: the
     /// word sysmem's boot takes from its context (+0x14); a retail console's boot sets none: 0.</summary>
     [Hle(Nid = 0x0B1B4ACA, Library = "SceSysmemForKernel", ReturnsValue = true)]
-    uint NID_0B1B4ACA() => GuestMemory.R32(SysmemContext() + SysmemContextToolPartition);
+    internal uint NID_0B1B4ACA() => GuestMemory.R32(SysmemContext() + SysmemContextToolPartition);
 
     /// <summary>NID_BC36755F(): the bytes NID_36FDA794 added to the partition processmgr registered (0 after
     /// NID_9B7E673F empties it).</summary>
@@ -377,7 +397,7 @@ public sealed partial class SysmemKernel
 
     /// <summary>NID_5B434019(part, size): NID_36FDA794 with main memory.</summary>
     [Hle(Nid = 0x5B434019, Library = "SceSysmemForKernel")]
-    int NID_5B434019(uint record, uint size) => NID_36FDA794ThroughEntry(record, 0, size);
+    internal int NID_5B434019(uint record, uint size) => NID_36FDA794ThroughEntry(record, 0, size);
 
     /// <summary>Drops one reference of the partition (+0x80): true while others remain.</summary>
     static bool PhyMemPartStillReferenced(uint record) => Interlocked.Decrement(ref GuestMemory.Ref<int>(record + 0x80)) >= 1;
@@ -431,7 +451,7 @@ public sealed partial class SysmemKernel
     /// <summary>NID_9B7E673F(part): drops a reference; the last one gives back every chunk but the first (the
     /// processmgr's partition counter back to 0); NULL 0x80020005, not valid 0x8002430B; 0.</summary>
     [Hle(Nid = 0x9B7E673F, Library = "SceSysmemForKernel")]
-    int NID_9B7E673F(uint record)
+    internal int NID_9B7E673F(uint record)
     {
         if (record == 0)
         {
@@ -464,7 +484,7 @@ public sealed partial class SysmemKernel
     /// <summary>NID_B9B69700(part, info): +0 the lowest chunk address (0xFFFFFFFF for none), +4 the chunks' bytes, +8
     /// the bytes it holds, +0xC the free-list length; NULL 0x80020005, not valid 0x8002430B.</summary>
     [Hle(Nid = 0xB9B69700, Library = "SceSysmemForKernel")]
-    int NID_B9B69700(uint record, uint info)
+    internal int NID_B9B69700(uint record, uint info)
     {
         if (info == 0)
         {
@@ -527,7 +547,7 @@ public sealed partial class SysmemKernel
     /// <summary>NID_73E03A38(part, info): the partition's information; NULL 0x80020005, another size
     /// 0x80020009.</summary>
     [Hle(Nid = 0x73E03A38, Library = "SceSysmemForKernel")]
-    int NID_73E03A38(uint record, uint info)
+    internal int NID_73E03A38(uint record, uint info)
     {
         if (info == 0)
         {

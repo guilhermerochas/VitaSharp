@@ -215,6 +215,9 @@ public static class CaptureContext
         {
             string state = ReferenceEquals(p, fg) ? "in front" : p.Suspended ? "suspended (in the background)" : "running in the background";
             sb.AppendLine($"process: {Kind(p)} {Name(p)} pid 0x{p.Pid:X}: {state}");
+            // what it takes of its budget's partitions: an allocation that fails shows which one ran out
+            Hle.Modules.SysMem.MemoryUse use = Hle.Modules.SysMem.MemoryInUse(p);
+            sb.AppendLine($"process memory: pid 0x{p.Pid:X}: main {use.Main >> 10} KB, common dialog {use.Dialog >> 10} KB, contiguous {use.Contiguous >> 10} KB, CDRAM {use.Cdram >> 10} KB");
         }
         sb.AppendLine(vitaSystem.Power.CaptureLine()); // a black picture with the programs running: the display is off
         sb.AppendLine(Package.MusicLibrary.Describe(emu.Options.FsRoot));
