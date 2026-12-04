@@ -46,7 +46,6 @@ public sealed partial class CompatKernel
     private readonly CompatModuleLoader _loader;
     private readonly uint _threadReturnCode;
     private readonly Dictionary<int, uint> _memoryBlocks = [];
-    private CompatModule[] _modules = [];
     private int _lastUid;
     private long _skippedUs;
     private bool _booted;
@@ -67,6 +66,9 @@ public sealed partial class CompatKernel
         _threadReturnCode = _linker.AddHandler("", "threadReturn", ThreadReturned);
         ThreadLibrary.Register(_linker);
         MemoryLibrary.Register(_linker);
+        ModuleLibrary.Register(_linker);
+        SemaphoreLibrary.Register(_linker);
+        EventFlagLibrary.Register(_linker);
         SystemLibrary.Register(_linker);
         core.TrapHandler = OnTrap;
     }
@@ -83,57 +85,11 @@ public sealed partial class CompatKernel
     /// <summary>Where the title's standard output and error go.</summary>
     public Stream StandardOutput { get; set; } = Stream.Null;
 
-    /// <summary>The loaded modules, oldest first.</summary>
-    public IReadOnlyList<CompatModule> Modules => _modules;
-
     /// <summary>The kernel's time in microseconds.</summary>
     public long TimeUs => (_core.ExecutedInstructions / _clockMhz) + _skippedUs;
 
     /// <summary>The functions the modules import that nothing answers.</summary>
     public IReadOnlyList<CompatFunction> UnhandledFunctions => _linker.Unhandled();
-
-    /// <summary>Loads an unencrypted module (ELF or PRX): its id, or the console's error.</summary>
-    public uint LoadModule(ReadOnlySpan<byte> file)
-    {
-        Boot();
-        int uid = NewUid();
-        uint result = _loader.Load(file, uid, out CompatModule? module);
-        if (module == null)
-        {
-            return result;
-        }
-
-        _modules = [.. _modules, module];
-        return (uint)uid;
-    }
-
-    /// <summary>Starts a loaded module on its own thread, with <paramref name="arguments"/> (the console gives the
-    /// module's path) on its stack; the thread's id, or the error.</summary>
-    public uint StartModule(uint uid, ReadOnlySpan<byte> arguments)
-    {
-        if (State is CompatKernelState.Exited or CompatKernelState.Failed)
-        {
-            // the title is over: the next one gets its own kernel
-            return CompatKernelError.Error;
-        }
-
-        CompatModule? module = Array.Find(_modules, candidate => candidate.Uid == (int)uid);
-        if (module == null)
-        {
-            return CompatKernelError.UnknownModule;
-        }
-
-        uint thread = CreateThread("root", module.Entry, RootThreadPriority, RootThreadStackSize, 0);
-        if (CompatKernelError.IsError(thread))
-        {
-            return thread;
-        }
-
-        State = CompatKernelState.Running;
-        Start(_threads[(int)thread], arguments);
-        Dispatch();
-        return thread;
-    }
 
     /// <summary>Runs the title's threads for up to <paramref name="cycles"/> cycles; fewer when nothing can run.</summary>
     public int Run(int cycles)
@@ -184,6 +140,7 @@ public sealed partial class CompatKernel
             lines.Add(string.Create(invariant, $"compat kernel: no handler: {function.Library} NID 0x{function.Nid:X8} (module {function.Importer}), calls {function.Calls}"));
         }
 
+        AddModuleLines(lines);
         return lines;
     }
 
@@ -283,7 +240,7 @@ public sealed partial class CompatKernel
     {
         if (function.CountCall() == 1)
         {
-            string? module = Array.Find(_modules, candidate => candidate.Contains(instructionAddress))?.Name ?? function.Importer;
+            string? module = FindModuleAt(instructionAddress)?.Name ?? function.Importer;
             CompatLog.Warn(string.Create(CultureInfo.InvariantCulture, $"compat kernel: no handler: module {module} called {function.Library} NID 0x{function.Nid:X8}"));
         }
 

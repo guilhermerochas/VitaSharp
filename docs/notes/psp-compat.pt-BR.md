@@ -437,6 +437,17 @@ aberto (cabeçalhos, códigos de erro) e do `Core/HLE` e `Core/ELF` do PPSSPP, e
 - **Módulos** (`CompatElfFile`, `CompatModuleLoader`): um ELF ou PRX sem cifra; o PRX vai para o menor endereço livre da
   partição do usuário (`0x08800000..0x0A000000`, os primeiros `0x4000` bytes são do usersystemlib do console) e as
   relocações (tipos 16, 32, 26, HI16, LO16) são aplicadas. `~PSP`/`~SCE` respondem `0x80020148`.
+- **Arquivos de programa** (`CompatProgramFile`, `CompatPackedRelocations`): o próprio módulo ou um `EBOOT.PBP` (a parte
+  `DATA.PSP`); relocações compactadas (tipo B, cabeçalho de programa `0x700000A1`). Arquivo cortado ou relocação inválida
+  responde `0x8002012D` e não ocupa memória.
+- **Variáveis** (`CompatVariableImport`): o endereço da variável de outro módulo entra no código e nos dados de quem a
+  usa, seja qual for o primeiro a carregar. Sem quem exporte, os lugares ficam como no arquivo.
+- **Módulos do título** (`ModuleLibrary`, `CompatKernel.Modules`): carregar (caminho ou buffer), iniciar, parar,
+  descarregar, descarregar a si mesmo e as consultas. `module_start`/`module_stop` rodam em thread própria, criada com os
+  parâmetros de thread do módulo; o resultado decide o que acontece com ele. Os caminhos passam pelo
+  `CompatKernel.ReadFile`, que não acha nada até a fatia 5. Os tamanhos de texto e dados vêm dos segmentos, não das seções.
+- **Sincronização** (`SemaphoreLibrary`, `EventFlagLibrary`): semáforos e event flags. As esperas "CB" são esperas comuns
+  até existirem callbacks.
 - **Imports e exports** (`CompatLinker`): por biblioteca e NID (os quatro primeiros bytes do SHA-1 do nome). Um stub de
   import vira um salto para a função que outro módulo exporta, senão `jr $ra; syscall código`, em que o código é o lugar
   da função na tabela. Uma biblioteca que chega com um módulo posterior corrige os stubs que a esperavam.
@@ -461,9 +472,11 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
 1. Feita: carga de módulo, relocação, ligação, chamadas de sistema, threads (criar, iniciar, encerrar, apagar, esperar um
    tempo, dormir, acordar, esperar o fim), blocos de memória, saída padrão, sair (`CompatKernelTests`). O ScePspemu ainda
    não inicia nada: o `sceCompatInitEx` cria o kernel e continua respondendo `0x80020004`.
-2. Arquivos de programa: o contêiner `EBOOT.PBP`, relocações compactadas (tipo B), imports de variáveis, os parâmetros de
-   thread do módulo, `ModuleMgrForUser`.
-3. Semáforos, event flags, mutexes, caixas de mensagens, pools; callbacks.
+2. Feita: arquivos de programa: o contêiner `EBOOT.PBP`, relocações compactadas (tipo B), imports de variáveis, os
+   parâmetros de thread do módulo, `ModuleMgrForUser` (`CompatKernelTests.Modules`). Fica para a fatia 5:
+   `sceKernelLoadModuleByID` (arquivos).
+3. Em andamento: semáforos e event flags feitos (`CompatKernelTests.Synchronization`); faltam mutexes, caixas de
+   mensagens, pools e callbacks.
 4. Interrupções e tempo: vblank, timers, alarmes; o halt do núcleo; o kernel sob o `CompatCoreRunner` e o save state dele.
 5. ScePspemu: handshake, anéis de pedidos; os arquivos do título por ele (`IoFileMgrForUser`).
 6. Tela e controle: um homebrew mostra a imagem e recebe entrada.
@@ -475,7 +488,10 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
 
 **F8 (`compat_core.txt`)**, só com este kernel em uso: `compat kernel: reimplemented (C#), state <Stopped|Running|Idle|
 Exited|Failed>, modules <nome at endereço>, functions with a handler N, without N`, e uma linha por função importada que
-nada atende: `compat kernel: no handler: <biblioteca> NID 0x... (module <nome>), calls N`.
+nada atende: `compat kernel: no handler: <biblioteca> NID 0x... (module <nome>), calls N`. Depois, uma linha por módulo
+(`module <nome>: file <Module|Pbp>, <estado>, tamanho, relocações, start, stop`), o que cada thread esperava quando o
+título ficou parado (`idle threads:`), o último arquivo recusado e o motivo (`last file refused:`) e cada variável sem quem
+exporte (`no exporter: variable <biblioteca> NID 0x... (module <nome>), places N`).
 
 ### Kernel do PSP (opção do emulador)
 

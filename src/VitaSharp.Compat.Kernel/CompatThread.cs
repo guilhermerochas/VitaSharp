@@ -25,6 +25,15 @@ public enum CompatWaitKind
 
     /// <summary>sceKernelWaitThreadEnd: the end of thread <see cref="CompatThread.WaitUid"/>.</summary>
     ThreadEnd,
+
+    /// <summary>The start or stop function of module <see cref="CompatThread.WaitUid"/>.</summary>
+    Module,
+
+    /// <summary>The count of semaphore <see cref="CompatThread.WaitUid"/>.</summary>
+    Semaphore,
+
+    /// <summary>The bits of event flag <see cref="CompatThread.WaitUid"/>.</summary>
+    EventFlag,
 }
 
 /// <summary>One thread of the compat kernel: what it was created with, its scheduling state and, while it does not run,
@@ -66,8 +75,20 @@ public sealed class CompatThread(int uid, string name, uint entry, int priority,
 
     public CompatWaitKind WaitKind { get; set; }
 
-    /// <summary>The thread waited for (<see cref="CompatWaitKind.ThreadEnd"/>).</summary>
+    /// <summary>The object waited for.</summary>
     public int WaitUid { get; set; }
+
+    /// <summary>The order in which threads began to wait.</summary>
+    public long WaitOrder { get; set; }
+
+    /// <summary>The semaphore's count or the event flag's bits the thread wants.</summary>
+    public uint WaitValue { get; set; }
+
+    /// <summary>How it wants an event flag's bits.</summary>
+    public uint WaitMode { get; set; }
+
+    /// <summary>Where an event flag's bits go as the wait ends; 0: nowhere.</summary>
+    public uint WaitResultAddress { get; set; }
 
     /// <summary>The kernel time at which the wait ends by itself; null: only by its event.</summary>
     public long? WakeTimeUs { get; set; }
@@ -80,6 +101,9 @@ public sealed class CompatThread(int uid, string name, uint entry, int priority,
 
     /// <summary>The order among the ready threads of one priority (lower runs first).</summary>
     public long ReadyOrder { get; set; }
+
+    /// <summary>The module start or stop the thread runs; null for the title's own threads.</summary>
+    internal CompatModuleCall? ModuleCall { get; set; }
 
     public uint ExitStatus { get; set; } = CompatKernelError.Dormant;
 
