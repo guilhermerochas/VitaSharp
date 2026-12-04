@@ -19,6 +19,7 @@ public sealed class RetroArchGames
     private readonly string _fsRoot;
     private readonly Lazy<RetroArchDatabase> _database;
     private readonly Lazy<InstalledPackages> _packages;
+    private readonly Lazy<ListedPackages> _listed;
 
     public RetroArchGames(RetroArchFolders folders, string fsRoot)
     {
@@ -26,6 +27,7 @@ public sealed class RetroArchGames
         _fsRoot = fsRoot;
         _database = new Lazy<RetroArchDatabase>(() => new RetroArchDatabase(folders.Database));
         _packages = new Lazy<InstalledPackages>(() => new InstalledPackages(folders.Data));
+        _listed = new Lazy<ListedPackages>(() => new ListedPackages(folders.Data));
     }
 
     /// <summary>The core's library, shaderc's and SQLite's, as this operating system names them.</summary>
@@ -57,8 +59,9 @@ public sealed class RetroArchGames
     }
 
     /// <summary>Puts the installed games in the list and takes out the ones that are gone, with the pictures VitaSharp gave
-    /// them. Everything else in the list stays, and a list that is right is not written.</summary>
-    public GameListUpdate Update()
+    /// them. Everything else in the list stays, and a list that is right is not written. The games in
+    /// <paramref name="packages"/> that are not installed are in it too.</summary>
+    public GameListUpdate Update(PackageFolder? packages = null)
     {
         // "gd": the applications people start; the console's own have other categories
         var games = InstalledContent.Scan(_fsRoot)
@@ -72,8 +75,17 @@ public sealed class RetroArchGames
             List(playlist, pictures, game);
         }
 
+        int added = playlist.Count - before;
+        removed += _listed.Value.TakeMissing().Count(playlist.Remove);
+        if (packages != null)
+        {
+            before = playlist.Count;
+            List(playlist, pictures, packages, games.Select(static game => game.TitleId).ToHashSet());
+            added += playlist.Count - before;
+        }
+
         Save(playlist, pictures);
-        return new GameListUpdate(games.Count, playlist.Count - before, removed);
+        return new GameListUpdate(games.Count, added, removed);
     }
 
     /// <summary>Puts one game in the list; returns its name there.</summary>
@@ -103,9 +115,10 @@ public sealed class RetroArchGames
         return string.Join(' ', spaced.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Replace(" :", ":").Replace(" ,", ",");
     }
 
-    private static void Save(RetroArchPlaylist playlist, RetroArchPictures pictures)
+    private void Save(RetroArchPlaylist playlist, RetroArchPictures pictures)
     {
         playlist.Save();
+        _listed.Value.Save();
         pictures.KeepOnly(playlist.Names);
         pictures.Save();
     }
@@ -114,12 +127,64 @@ public sealed class RetroArchGames
     /// box art of nine PS Vita games (12/2026).</summary>
     private string List(RetroArchPlaylist playlist, RetroArchPictures pictures, LibraryTitle game)
     {
-        string? package = _packages.Value.PackageOf(InstalledPackages.Key(_fsRoot, game.Dir));
+        string? package = _packages.Value.PackageOf(InstalledPackages.Key(_fsRoot, game.Dir))
+            ?? _listed.Value.FilesOf(game.TitleId).FirstOrDefault(playlist.Contains);
+        bool own = File.Exists(package) && !playlist.Contains(package);
         string name = playlist.Add(Path.GetFullPath(Path.Combine(game.Dir, "eboot.bin")), package, game.TitleId,
             () => _database.Value.NameOf(game.TitleId, game.ContentId) ?? PlainName(game.Title), CorePath, CoreDisplayName);
+        if (own)
+        {
+            _listed.Value.Set(package!, game.TitleId, true);
+        }
+
         pictures.Add(game.IconPath, "Named_Boxarts", name);
         pictures.Add(Path.Combine(game.Dir, "sce_sys", "pic0.png"), "Named_Snaps", name);
         return name;
+    }
+
+    /// <summary>Puts the games that are only in a package in the list, each once, with the icon in the package.</summary>
+    private void List(RetroArchPlaylist playlist, RetroArchPictures pictures, PackageFolder packages, HashSet<string> installed)
+    {
+        ListedPackages listed = _listed.Value;
+        int read = 0;
+        foreach (string file in packages.Files)
+        {
+            string? known = listed.TitleOf(file);
+            bool there = playlist.Contains(file);
+            if (known == null ? read == PackageFolder.NewFiles : IsDone(known))
+            {
+                continue;
+            }
+
+            read += known == null ? 1 : 0;
+            PackagedGame? game;
+            try
+            {
+                game = packages.Read(file);
+            }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+            {
+                continue; // in use: the next update reads it
+            }
+
+            if (game == null || IsDone(game.TitleId))
+            {
+                listed.Set(file, game?.TitleId ?? "", false);
+                continue;
+            }
+
+            string name = playlist.Add(Path.Combine(Applications, game.TitleId, "eboot.bin"), file, game.TitleId,
+                () => _database.Value.NameOf(game.TitleId, game.ContentId) ?? PlainName(game.Title), CorePath, CoreDisplayName);
+            pictures.Add(game.Icon, "Named_Boxarts", name);
+            listed.Set(file, game.TitleId, !there);
+
+            // no game, or one that is in the list by another file or with its picture
+            bool IsDone(string titleId)
+            {
+                return titleId.Length == 0 || installed.Contains(titleId)
+                    || (there ? !pictures.Misses("Named_Boxarts", playlist.NameOf(file)) : listed.FilesOf(titleId).Any(playlist.Contains));
+            }
+        }
     }
 
     private string CoreDisplayName()

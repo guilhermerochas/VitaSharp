@@ -130,14 +130,19 @@ Before each game starts, `GameList` updates "Sony - PlayStation Vita" with `Retr
 `retroarch.cfg` when that is next to the lists or the cores, else it is `thumbnails` next to the lists, if there. A game is
 listed by its package while that file exists, which is the path RetroArch's own scan would give it.
 
+The other packages in the opened game's folder are listed too, not installed, with the name and icon inside them
+(`PackagedGame.cs`; the icon of a `.pkg` from the store needs its licence next to it). `listed-packages.txt`, beside
+`installed-packages.txt`, has what each file is, so a file is read once (200 new ones per game start), and which ones the core
+put in the list: only those leave it when the file is gone.
+
 #### RetroArch's scan
 
 Read in RetroArch's master on 04/12/2026 (`tasks/task_database.c`, `core_info.c`), not run. "Scan Directory" takes the files
 with an extension of any installed core, and looks each one up in the databases. A database is only used for the extensions
 of the cores whose `.info` names it in `database`; that line was missing in ours. A `.pkg` or `.vpk` is looked up by the CRC
 of the whole file, so a file in the database "Sony - PlayStation Vita" is listed with its name and any other file (homebrew,
-most dumps) is not. "Manual Scan" lists every file with the core's extensions. Neither gives a picture: the core adds it when
-the game is first opened.
+most dumps) is not. "Manual Scan" lists every file with the core's extensions. Neither gives a picture: the core adds it when a
+game of the same folder is opened.
 
 #### The frontend's core downloader
 

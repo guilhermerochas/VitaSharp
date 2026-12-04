@@ -139,7 +139,7 @@ internal static unsafe class RetroCore
         s_opening = null;
         opening.Dispose();
         opening.WarnOfMissingFirmware();
-        GameList.Update(opening.SystemDirectory, opening.FsRoot);
+        GameList.Update(opening.SystemDirectory, opening.FsRoot, Path.GetDirectoryName(opening.GameFile)!);
         try
         {
             s_session = new GameSession(opening.FsRoot, Path.Combine(opening.SystemDirectory, "VitaSharp", "shadercache"), opening.Executable!);

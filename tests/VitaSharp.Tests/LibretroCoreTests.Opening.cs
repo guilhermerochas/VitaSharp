@@ -224,10 +224,10 @@ public sealed unsafe partial class LibretroCoreTests
         return JsonNode.Parse(File.ReadAllText(Playlist))!["items"]!.AsArray();
     }
 
-    private string Package(string name)
+    private string Package(string name, string titleId = TitleId)
     {
         string package = Path.Combine(_root, name);
-        SyntheticTitle.WriteVpk(package, TitleId);
+        SyntheticTitle.WriteVpk(package, titleId);
         using ZipArchive archive = ZipFile.Open(package, ZipArchiveMode.Update);
         using Stream icon = archive.CreateEntry("sce_sys/icon0.png").Open();
         icon.Write(s_icon);

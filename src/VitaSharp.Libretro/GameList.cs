@@ -11,7 +11,10 @@ internal static class GameList
     /// <summary>RETRO_ENVIRONMENT_GET_PLAYLIST_DIRECTORY.</summary>
     public const uint EnvironmentGetPlaylistDirectory = 79;
 
-    public static void Update(string systemDirectory, string fsRoot)
+    /// <param name="systemDirectory">The frontend's system folder.</param>
+    /// <param name="fsRoot">The folder with the Vita's partitions.</param>
+    /// <param name="folders">Folders whose packages are listed too, without being installed.</param>
+    public static void Update(string systemDirectory, string fsRoot, params string[] folders)
     {
         string? playlists = RetroCore.EnvironmentPath(EnvironmentGetPlaylistDirectory);
         string? cores = Path.GetDirectoryName(RetroCore.EnvironmentPath(RetroApi.EnvironmentGetLibretroPath));
@@ -22,7 +25,8 @@ internal static class GameList
 
         try
         {
-            GameListUpdate update = new RetroArchGames(Folders(playlists, cores, systemDirectory), fsRoot).Update();
+            GameListUpdate update = new RetroArchGames(Folders(playlists, cores, systemDirectory), fsRoot)
+                .Update(PackageFolder.In(folders, static (package, contentId) => PackageLicense.Find(package, contentId)?.License));
             Log.Info($"libretro: game list: {update.Games} games, {update.Added} added, {update.Removed} removed");
         }
         catch (Exception failure)

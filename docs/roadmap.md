@@ -3585,6 +3585,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     instala sozinho na primeira vez, instala o firmware que estiver na pasta `system` e mantém a lista "Sony - PlayStation
     Vita" com nome e imagem (docs/notes/libretro.md, "Content"). Falta o usuário testar no RetroArch, com uma DLL nova: abrir
     um `.vpk` e um `.pkg` pelo menu, fechar, e abrir de novo pela lista.
+  - [x] [P1] Ao abrir um jogo, o core põe na lista também os outros pacotes da mesma pasta, com nome e ícone, sem instalar.
+    Falta o usuário testar no RetroArch, com uma DLL nova: abrir um `.vpk` de uma pasta com vários e ver a lista "Sony -
+    PlayStation Vita".
   - [ ] [P2] Instalar o core pelo menu do RetroArch (Core Downloader): o que falta está em docs/notes/libretro.md, "The
     frontend's core downloader". Pedir ao libretro é decisão do usuário.
   - [ ] [P2] Depois: seção de como instalar e usar o core, como adicionar os jogos etc. (pedido do usuário, 04/12/2026), para quem
