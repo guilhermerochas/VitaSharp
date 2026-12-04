@@ -430,6 +430,11 @@ public static class CaptureContext
             : $"audio: BGM routed to {Name(holder)}{(holder.IsShell ? " (the shell's music player, SceShellMusicCore: the home screen / LiveArea music)" : "")}" +
               (prio == Kernel.VitaSystem.BgmNoPriority ? ", as the process in front (no BGM priority set)" : $", BGM priority 0x{prio:X}") +
               string.Concat(vitaSystem.Processes.Where(p => p.BgmPriority > 0).Select(p => $"; {Name(p)} priority 0x{p.BgmPriority:X}{(p.Suspended ? " (suspended: not counted)" : "")}")));
+        if (vitaSystem.VoiceOwner != -1 || vitaSystem.SystemChatPid != -1)
+        {
+            lines.Add(FormattableString.Invariant($"audio: voice ports and microphone: pid 0x{vitaSystem.VoiceOwner:X}, system's chat pid 0x{vitaSystem.SystemChatPid:X}"));
+        }
+
         foreach (string s in AudioDiagnostics.StreamDescriptions())
         {
             lines.Add("audio: decoder/stream " + s);

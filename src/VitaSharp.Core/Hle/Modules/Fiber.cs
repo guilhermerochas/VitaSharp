@@ -182,7 +182,7 @@ public sealed unsafe partial class Fiber : HleModule
     int Initialize(uint fiber, uint name, uint entry, uint argOnInitialize, uint addrContext, uint sizeContext)
     {
         if (fiber == 0 || entry == 0 || name == 0) return ERR_NULL;
-        if ((fiber & 7) != 0) return ERR_ALIGNMENT;
+        if ((fiber & 7) != 0 || (addrContext & 7) != 0) return ERR_ALIGNMENT;
         if (sizeContext != 0 && sizeContext < ContextMinimumSize) return ERR_RANGE;
         if ((addrContext == 0) != (sizeContext == 0) || (sizeContext & 7) != 0) return ERR_INVALID;
         FiberObj f;
@@ -192,6 +192,11 @@ public sealed unsafe partial class Fiber : HleModule
         f.Name = FiberName(name);
         f.Status = Status.Init;
         CreateObject(f);
+        if (addrContext != 0)
+        {
+            FillContext(f);
+        }
+
         lock (_fibers) _fibers[fiber] = f;
         return OK;
     }
@@ -298,33 +303,96 @@ public sealed unsafe partial class Fiber : HleModule
     int sceFiberGetInfo(uint fiber, uint info)
     {
         if (fiber == 0 || info == 0) return ERR_NULL;
+        if (((fiber | info) & 7) != 0)
+        {
+            return ERR_ALIGNMENT;
+        }
+
         lock (_fibers)
         {
             if (!_fibers.TryGetValue(fiber, out var f)) return ERR_INVALID;
-            // entry, argOnInitialize, addrContext, sizeContext, name[32], sizeContextMargin
-            GuestMemory.Fill(info, 0, 128);
+            // entry, argOnInitialize, addrContext, sizeContext, name[32], sizeContextMargin: the rest is left alone
             GuestMemory.W32(info, f.Entry);
             GuestMemory.W32(info + 4, f.ArgOnInitialize);
             GuestMemory.W32(info + 8, f.ContextAddr);
             GuestMemory.W32(info + 12, f.ContextSize);
+            GuestMemory.Fill(info + 16, 0, 32);
             GuestMemory.WriteCString(info + 16, f.Name, 32);
-            GuestMemory.W32(info + 48, f.ContextSize == 0 ? 0 : MeasureMargin(f));
+            GuestMemory.W32(info + 48, MeasureMargin(f));
         }
         return OK;
     }
 
-    /// <summary>Bytes of the context area never touched (initialised to 0xCC by sceFiberStartContextSizeCheck semantics).</summary>
+    /// <summary>
+    /// What the fiber never used of its context area, as libfiber 3.74 counts it (0x810010aa): -1 for a fiber made without
+    /// the size check or without an area; else the bytes after the first 8 that still have the fill, 8 at a time, and 0 when
+    /// the area's first word was overwritten.
+    /// </summary>
     static uint MeasureMargin(FiberObj f)
     {
-        var span = GuestMemory.Span(f.ContextAddr, (int)f.ContextSize);
-        uint n = 0;
-        while (n < span.Length && span[(int)n] == 0xCC) n++;
-        return n;
+        if (f.ContextAddr == 0 || !HasObject(f.Address) || (GuestMemory.R32(f.Address + 0x40) & FlagSizeCheck) == 0)
+        {
+            return uint.MaxValue;
+        }
+
+        if (GuestMemory.R32(f.ContextAddr) != ContextFill)
+        {
+            return 0;
+        }
+
+        ReadOnlySpan<byte> unused = GuestMemory.Span(f.ContextAddr, (int)f.ContextSize)[8..];
+        int used = unused.IndexOfAnyExcept(ContextFillByte);
+        return (uint)(used < 0 ? unused.Length : used & ~7);
     }
 
+    /// <summary>A fiber's new context area: all of it has the fill with the size check, else only its first word (libfiber
+    /// looks at it on every switch out, to find a stack that overflowed).</summary>
+    static void FillContext(FiberObj f)
+    {
+        if ((GuestMemory.R32(f.Address + 0x40) & FlagSizeCheck) != 0)
+        {
+            GuestMemory.Fill(f.ContextAddr, ContextFillByte, f.ContextSize);
+        }
+        else
+        {
+            GuestMemory.W32(f.ContextAddr, ContextFill);
+        }
+    }
+
+    const byte ContextFillByte = 0xEE;
+    const uint ContextFill = 0xEEEEEEEE;
+
+    /// <summary>The fibers made from now on have the size check.</summary>
     bool _sizeCheck;
-    [Hle] int sceFiberStartContextSizeCheck(uint flags) { _sizeCheck = true; return OK; }
-    [Hle] int sceFiberStopContextSizeCheck() { _sizeCheck = false; return OK; }
+
+    [Hle]
+    int sceFiberStartContextSizeCheck(uint flags)
+    {
+        if (flags != 0)
+        {
+            return ERR_INVALID;
+        }
+
+        if (_sizeCheck)
+        {
+            return ERR_STATE;
+        }
+
+        _sizeCheck = true;
+        return OK;
+    }
+
+    [Hle]
+    int sceFiberStopContextSizeCheck()
+    {
+        if (!_sizeCheck)
+        {
+            return ERR_STATE;
+        }
+
+        _sizeCheck = false;
+        return OK;
+    }
 
     [Hle]
     int sceFiberRenameSelf(uint name)
@@ -366,7 +434,7 @@ public sealed unsafe partial class Fiber : HleModule
         f.ContextAddr = addrContext;
         f.ContextSize = sizeContext;
         f.Status = Status.Init;
-        if (_sizeCheck) GuestMemory.Fill(addrContext, 0xCC, sizeContext);
+        FillContext(f);
         return OK;
     }
 

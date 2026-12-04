@@ -108,7 +108,7 @@ own is used. The shader cache always stays in `<system directory>/VitaSharp/shad
 | `PictureQueue.cs` | XRGB8888 pictures from the GPU worker to the frontend's thread |
 | `vitasharp_libretro.info` | what RetroArch shows about the core |
 | `CoreDevices.cs`, `CoreOptions.cs`, `RetroTouch.cs`, `RetroMotion.cs`, `RetroRumble.cs`, `RetroMicrophone.cs`, `RetroKeyboard.cs` | the other devices (Devices, below) |
-| `RetroPad.cs`, `RetroLog.cs` | the frontend's pad as `IInputBackend`, the log in the frontend's log |
+| `RetroPad.cs`, `RetroPorts.cs`, `RetroLog.cs` | the frontend's pads as `IInputBackend`, its controller ports, the log in the frontend's log |
 
 ### From the Runner's loop to retro_run
 
@@ -265,8 +265,18 @@ that leaves a silence between two grains, but no sample is lost or repeated.
 
 ### Input
 
-RetroPad port 0 (face buttons by position, D-pad, L and R, Select, Start) and both sticks. Missing: the PS button and the
-other controllers of a PS TV.
+RetroPad port 0 (face buttons by position, D-pad, L and R, Select, Start) and both sticks.
+
+With the core option "Console" in `pstv` the console is a PS TV, as with the desktop's "Modelo": the frontend's ports 1 to 4 are
+the game's ports 1 to 4, with L3, R3 and vibration, and the game's port 0 has all of them together. The default is the handheld,
+which has only the first controller.
+
+- libretro does not say whether a controller is there. RetroArch plugs a RetroPad in every port (its newest code can also
+  wait for the first press), so a controller is the console's from its first button on (`RetroPorts.cs`), as a real one
+  is turned on with a button. The first is always there.
+- It goes when the frontend sets the port's device to "None". One that is only switched off stays on the console, at rest.
+- Ports do not move: with the second controller out, the third is still on port 3 (`IMultiControllerInput.IsConnected`).
+- An open dialog is answered with any of them, and the game gets none meanwhile.
 
 ### Devices
 
@@ -283,8 +293,7 @@ pending ones it lists.
 | Microphone | works | microphone interface, on while the game's port is open. Where the frontend gives none: the computer's, if the core option says `computer` (below) |
 | Text typed in a game (SceIme) | works | keys over the bottom of the game's picture (Dialogs, below): pad, pointer or keyboard |
 | Location, ad hoc, paired keyboard and mouse | works | core options, off by default as on the desktop |
-| PS button, the other controllers of a PS TV, the mouse as a stick | missing | |
-| Choice of the webcam or microphone by name | missing: the default one or none | |
+| The mouse as a stick | missing | |
 | Message dialog, text dialog | works | a panel over the game's picture (Dialogs, below), answered with the pad, the pointer or the keyboard |
 | Sound | works | mixed in the core (Sound, above) |
 
@@ -337,9 +346,19 @@ while one is open the picture is always 960x544.
 
 ### Saves
 
-The game's saves are in `<system directory>/VitaSharp/fs/ux0/user/00/savedata`. They belong in
-`RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`; that takes a separate host folder for the save data partition path in
-`FirmwareLayout`.
+The games' save data is in `<save directory>/VitaSharp/savedata/<title ID>` (`RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`,
+`SaveFolder.cs`). The guest still sees `ux0:user/00/savedata` (`Core/Io/SaveDataFolders.cs`, used by `Vfs`). Only save data is
+there; PSP saves and what a game writes elsewhere on the memory card stay in `<system directory>/VitaSharp/fs`.
+
+- A save only the old folder has (`<system directory>/VitaSharp/fs/ux0/user/00/savedata`) is copied when its game opens, and
+  stays there. The copy gets the title's name when it is complete. If it fails, the game uses the old save, and the next start
+  tries again. When both folders have a save, the frontend's is used. To start a game over by deleting files, delete both.
+- With `data-root.txt` the saves stay in the shared data folder.
+- They also stay in the old folder when the frontend has no save directory, when it cannot be written, or when it is inside
+  an installed game ("write saves to content directory" with an `eboot.bin`), which a new installation would replace.
+- RetroArch's "sort saves by core name" does not move them: a save directory already called `VitaSharp` is used as it is.
+
+The log says which folder it is, in the line `libretro: save data:`, without the user's name.
 
 ## Slices
 
@@ -350,7 +369,7 @@ The game's saves are in `<system directory>/VitaSharp/fs/ux0/user/00/savedata`. 
 3. Done: one vblank of guest time per `retro_run` (menu pause, fast-forward), sound, and `e_sqlite3` found next to the core.
    Checked as a Native AOT library in a minimal frontend on Windows (a commercial game: its movies, sound, touch and the
    pause). Not yet in RetroArch itself.
-4. Done: packages, firmware, licences, the list and messages (Content). Not checked in RetroArch. Missing: the save directory.
+4. Done: packages, firmware, licences, the list, messages (Content) and the save directory (Saves). Not checked in RetroArch.
 5. Done: save and load from the frontend's menu. Not checked in RetroArch, nor with a commercial game in the core.
 6. Done: touch, motion, vibration, cameras, microphone, typed text, location, ad hoc, keyboard and mouse. Not checked in
    RetroArch, nor the webcam in the Native AOT library.

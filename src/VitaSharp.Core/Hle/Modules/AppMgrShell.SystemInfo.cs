@@ -87,6 +87,8 @@ public sealed partial class AppMgrShell
         words[0x40 / 4] = alone;
         words[0x44 / 4] = alone == None ? frontPid : alone == shell ? None : alone;
         words[0x48 / 4] = alone == None ? emulator.Vita.BgmHolder(out _)?.Pid ?? None : alone;
+        words[0x4C / 4] = emulator.Vita.VoiceOwner;
+        words[0x50 / 4] = emulator.Vita.VoiceOwner;
         words[0x54 / 4] = frontPid;
         words[0x58 / 4] = front == null ? shell : frontPid;
         words[0x60 / 4] = shell;
@@ -103,6 +105,7 @@ public sealed partial class AppMgrShell
 
         words[0xE8 / 4] = frontPid;
         words[0xEC / 4] = shell;
+        words[0xF0 / 4] = emulator.Vita.SystemChatPid;
         words[0xF4 / 4] = frontId;
         byte[] state = new byte[SystemStateSize];
         Buffer.BlockCopy(words, 0, state, 0, SystemStateSize);

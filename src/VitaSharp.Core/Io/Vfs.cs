@@ -13,11 +13,16 @@ public sealed class Vfs
     private readonly HashSet<string> _readOnlyMounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _pfsViews = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly SaveDataFolders? _saveData;
+
     public string FsRoot { get; }
 
-    public Vfs(string fsRoot)
+    /// <param name="fsRoot">The folder with the devices.</param>
+    /// <param name="saveData">Where the titles' save data is, when not on the memory card's folder.</param>
+    public Vfs(string fsRoot, SaveDataFolders? saveData = null)
     {
         FsRoot = fsRoot;
+        _saveData = saveData;
         // vd0 is the system data partition (FW 3.74: the registry, and vd0:network/ifstat.bin, the interface statistics
         // the shell's SceNetCtl keeps)
         foreach (string? dev in new[] { "ux0", "ur0", "uma0", "imc0", "tm0", "vs0", "os0", "sa0", "vd0", "pd0", "ud0", "host0", "sd0" })
@@ -192,6 +197,15 @@ public sealed class Vfs
         _saveDataDevices.Add(device.TrimEnd(':'));
     }
 
+    /// <summary>The host folder with the save data of <paramref name="titleId"/>, which may not exist.</summary>
+    public string SaveDataFolder(string titleId) => _saveData?.Of(titleId) ?? FirmwareLayout.SaveData.Host(FsRoot, titleId);
+
+    /// <summary>Mounts the save data of the process's title, <paramref name="titleId"/>, as savedata0.</summary>
+    public void MountOwnSaveData(string titleId)
+    {
+        MountSaveData("savedata0", _saveData?.Open(titleId) ?? FirmwareLayout.SaveData.Host(FsRoot, titleId));
+    }
+
     /// <summary>The system folder of every save data (a fixed name of the firmware's layout).</summary>
     public const string SaveDataSystemFolder = "sce_sys";
 
@@ -344,7 +358,7 @@ public sealed class Vfs
             return decrypted;
         }
 
-        return ResolveCaseInsensitive(root, rel);
+        return _saveData?.Resolve(dev, rel) ?? ResolveCaseInsensitive(root, rel);
     }
 
     /// <summary>Whether a host path that came from a save state (maybe another person's) is in a folder the program's
@@ -409,6 +423,11 @@ public sealed class Vfs
         if (!SafePath.IsInside(rel))
         {
             return null;
+        }
+
+        if (_saveData?.Entries(dev, rel) is { } saves)
+        {
+            return saves;
         }
 
         bool app0 = dev.Equals("app0", StringComparison.OrdinalIgnoreCase);

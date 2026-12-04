@@ -162,9 +162,20 @@ public sealed partial class Audio
             _inPort = new InPort { Type = type, Grain = grain, Freq = freq, RouteReports = 2 };
         }
 
+        UpdateMicrophonePort();
         OpenMicFeed(grain, freq);
         CallInPortCallback(InKernel._inOpenCallback, InOwnerPid);
         return InPortId;
+    }
+
+    /// <summary>As <see cref="UpdateVoicePort"/>, for the microphone.</summary>
+    void UpdateMicrophonePort()
+    {
+        if (Emu != null)
+        {
+            Emu.HasMicrophonePort = HasInPort();
+            Emu.Vita.RouteVoice();
+        }
     }
 
     InPort? InGet(int port)
@@ -188,6 +199,7 @@ public sealed partial class Audio
             _inPort = null;
         }
 
+        UpdateMicrophonePort();
         CloseMicFeed();
         CallInPortCallback(InKernel._inReleaseCallback, InOwnerPid);
         return 0;

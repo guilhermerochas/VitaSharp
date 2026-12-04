@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.pt-BR.md sha256=9f121b75d1854af471111670e062980f4e0c7e218ad6c94cd059ac7489f302f8 -->
+<!-- pair: libretro-install.pt-BR.md sha256=9138d5edff14d0200af96c3059894ddff98b80bd6adf0c9efcb6c08c5e154bf7 -->
 # PS Vita games in RetroArch
 
 *[Português](libretro-install.pt-BR.md)*
@@ -46,6 +46,12 @@ The first start of a game is slower. The games of the list have their own icon a
 box art of very few PS Vita games; when it has yours, **Download Thumbnails** on the game gets it. A picture you put there
 yourself stays.
 
+### More than one controller
+
+Some games take up to four players on a PS TV. With the game open, go to **Quick Menu > Core Options**, set **Console** to
+**pstv**, close the game and open it again. Each player joins by pressing a button. A player leaves when **Device Type** of that
+port is set to **None** (**Quick Menu > Controls**).
+
 ## You already have VitaSharp?
 
 RetroArch can use the same games, firmware and saves, with nothing copied:
@@ -61,13 +67,14 @@ Do not run the same game in both at the same time.
 
 ## Where your saves are
 
-In RetroArch's `system` folder: `VitaSharp/fs/ux0/user/00/savedata`, one folder per game. Copy that folder to keep a backup.
-With `data-root.txt`, they are in VitaSharp's own data folder.
+In RetroArch's `saves` folder: `VitaSharp/savedata`, one folder per game. Copy that folder to keep a backup. Saves made with an
+earlier version are copied there when you open the game. With `data-root.txt`, they are in VitaSharp's own data folder.
 
 ## What does not work yet
 
-- RetroArch's save states and rewind. Use the saves of the game itself.
-- Text and message boxes of the system: they are answered at once, with the automatic choice.
+- RetroArch's rewind, run-ahead and netplay: each save state stops the game for longer than a frame, so RetroArch does
+  not offer them with this core. Save states (**Save State** and **Load State**) work, except while a text or message
+  box of the game is open.
 - Motion, on most computers: RetroArch on Windows gives it only with some controllers.
 - PSP, PSone and PlayStation Mobile titles.
 

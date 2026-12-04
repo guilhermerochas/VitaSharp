@@ -105,6 +105,18 @@ internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : 
         Close<DialogBox>();
     }
 
+    /// <summary>A dialog is open: the player's pads are its.</summary>
+    public bool HasPad
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return Top != null;
+            }
+        }
+    }
+
     /// <summary>The pad as the game gets it.</summary>
     /// <param name="typing">A key is held: the frontend's keyboard is also its pad, and the key has done its part.</param>
     public ControllerState Filter(ControllerState pad, bool typing)

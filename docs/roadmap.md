@@ -2392,14 +2392,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
       (0x81000468; a chave sai do SceSblSsMgrForDriver 934DB6B5) e ler as linhas "nome: valor".
     - GPU_INFO 0x2000 v5: o despejo dos registradores da GPU (SceGpuEs4ForDriver F001AE90 dá o tamanho e 14ECCFCD o conteúdo),
       só no dump de causa 1, uma GPU travada. A GPU emulada nunca trava (tamanho 0) e a nota não existe. Nada a fazer.
-    - SceFiberGetInfo: a margem da pilha (+0x30) é -1 sem a checagem ligada, e a área é preenchida com 0xEE (hoje 0xCC). Passo:
-      seguir a libfiber 3.74 (0x810010aa) no MeasureMargin e nas duas funções que preenchem a área.
-    - DEVICE_INFO 0x1021 (feita): as portas de voz e o microfone saem -1. Passo: o SceAppMgr em HLE guardar o dono do chat
-      (0x81005d00) e o AppMgrShell.SystemState usá-lo em +0x4C, +0x50 e +0xF0.
     - F8: a captura não inclui as notas. Falta tirá-las sem suspender o jogo (o dump suspende o processo, com os eventos de
       troca de aplicativo) e passar os textos delas pelo filtro de dados pessoais, que só trata arquivos de texto.
-    Na MESG_PIPE_INFO e na TIMER_INFO, os 12 bytes do evento (padrão e dado do usuário) saem zerados: o
-    SceThreadmgrForDriver CBA7FAAA ainda não lê o padrão de canos e timers.
   - SceAppMgrForDriver 1574E1A4: a checagem de conta do param.sfo do save (0x81017c74), alcançada só quando o processador
     seguro decifrar sealedkey/keystone.
   O que já foi feito (SceCodecEngineWrapperForDriver 5: F9495589, C7C150AE, 03EA6C2A, 1C2BC9F7, D1F94D9D; SceCoredump
@@ -3594,7 +3588,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [x] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
     `audio_sample_batch`. Falta o usuário testar no RetroArch, com uma DLL nova: o som do jogo, o jogo parado com o menu
     aberto e o avanço rápido.
-  - [ ] Fatia 4: pasta `save` do frontend (pacotes, opções e mensagens feitos).
+  - [x] Fatia 4: os saves dos jogos ficam na pasta de saves do frontend (`VitaSharp/savedata`); um save antigo é copiado quando
+    o jogo abre, sem apagar o original. Testes: `LibretroCoreTests.Saves.cs`. Falta o usuário testar no RetroArch, com uma DLL
+    nova: abrir um jogo que já tem save, salvar e ver a pasta `saves/VitaSharp/savedata`.
   - [x] Fatia 5: salvar e carregar estado pelo menu do frontend (`retro_serialize`, `retro_unserialize`). Sem rewind,
     runahead e netplay, e o `.info` diz isso. Falta o usuário testar no RetroArch, com uma DLL e um `.info` novos: salvar,
     jogar mais um pouco, carregar; fechar o jogo, abrir de novo e carregar.
@@ -3626,8 +3622,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     O botão do meio e a roda do mouse, o M (segura o cartão) e o giroscópio do controle também funcionam.
   - [x] Fatia 6d: microfone do computador quando o frontend não dá um, com a opção do core "Microphone" em `computer` (usa o OpenAL da
     máquina). Falta o usuário testar no RetroArch, com uma DLL nova: driver de microfone `null`, a opção ligada e um jogo que usa o microfone.
-    - Entrada que o desktop tem e o core ainda não: inclinar o Vita com teclas e mouse quando o frontend não tem sensores, botão PS,
-      os outros controles do PS TV, mouse como analógico, e escolher a câmera ou o microfone pelo nome.
+    - [x] Os controles 2 a 4 do frontend são os do PS TV, com a opção do core "Console" em `pstv` (o padrão é o Vita portátil): botões,
+      analógicos, L3/R3 e vibração de cada um. Testes: `LibretroDevicesTests.Controllers.cs`. Falta o usuário testar no RetroArch, com
+      uma DLL nova: a opção ligada, um jogo de PS TV para dois jogadores, e apertar um botão no segundo controle para ele entrar.
+    - [ ] Entrada que o desktop tem e o core ainda não: inclinar o Vita com teclas e mouse quando o frontend não tem sensores, e o
+      mouse como analógico.
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).
   - [x] [P1] Usar como um core de PS1: o core abre `.vpk`, `.zip` e `.pkg` (com a licença da pessoa ao lado) direto e os
     instala sozinho na primeira vez, instala o firmware que estiver na pasta `system` e mantém a lista "Sony - PlayStation
@@ -3781,6 +3780,17 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P3][P] **Quem está com as portas de voz e o microfone** (feat/kernelnotes9, `AppMgrVoiceOwnerTests`,
+  `CoredumpBudgetNotesTests`): o SceAppMgr em HLE escolhe entre o aplicativo em primeiro plano e o chat do sistema
+  (sceAppMgrDeclareSystemChatApp), pela prioridade do chat, como no 3.74. A nota DEVICE_INFO do .psp2dmp e o F8 (linha "audio:
+  voice ports and microphone") o mostram. O som e o microfone do jogo não mudam. O que testar: nada visível no jogo.
+- (04/12/2026, falta testar) [P3][P] **O padrão e o dado do usuário dos eventos de canos e timers** (feat/kernelnotes9,
+  `KernelThreadmgrListsTests`, `CoredumpSyncNotesTests`): o SceThreadmgrForDriver CBA7FAAA os lê, e as notas MESG_PIPE_INFO e
+  TIMER_INFO do .psp2dmp os levam. O que testar: nada visível no jogo.
+- (04/12/2026, falta testar) [P3][P] **A margem da pilha de uma fiber (SceFiberGetInfo)** (feat/kernelnotes9, `FiberHleTests`): é -1
+  na fiber criada sem a checagem de pilha; com ela, conta os bytes que a fiber nunca usou, depois dos primeiros 8. A área é
+  preenchida com 0xEE ao criar a fiber e ao dar uma área a ela; sem a checagem, só a primeira palavra, como na libfiber 3.74.
+  O que testar: nada visível; um jogo que usa fibers (Ninja Gaiden Sigma 2 Plus) segue igual.
 - (04/12/2026, falta testar) [P2][M] **O .psp2dmp leva só a memória que o pedido pede, e a nota SYSTEM_INFO2** (feat/coredump8,
   `CoredumpMemoryTests`, `CoredumpPictureNoteTests`, `SdifKernelTests`): com a máscara 0x1EF0 (ou sem máscara e com
   /CONFIG/COREDUMP/dump_level em 1) vão todos os blocos de memória; com qualquer outra, as pilhas das threads, as tabelas de

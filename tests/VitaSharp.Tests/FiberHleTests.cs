@@ -176,6 +176,99 @@ public sealed unsafe class FiberHleTests(GuestMemoryFixture fixture)
         }
     }
 
+    private const int ErrAlignment = unchecked((int)0x80590002), ErrInvalid = unchecked((int)0x80590004), ErrState = unchecked((int)0x80590006);
+
+    private const uint NoMargin = 0xFFFFFFFF;
+
+    private uint NewFiber(Fiber fibers, uint context, uint size)
+    {
+        uint fiber = Alloc(128);
+        uint name = Alloc(32);
+        GuestMemory.WriteCString(name, "margin");
+        Assert.Equal(0, Call(fibers, "_sceFiberInitializeImpl", fiber, name, EntryA, 0u, context, size));
+        return fiber;
+    }
+
+    private uint Margin(Fiber fibers, uint fiber)
+    {
+        uint info = Alloc(128);
+        GuestMemory.Fill(info, 0x77, 128);
+        Assert.Equal(0, Call(fibers, "sceFiberGetInfo", fiber, info));
+        Assert.Equal(0x77777777u, GuestMemory.R32(info + 0x34)); // libfiber writes up to the margin
+        return GuestMemory.R32(info + 0x30);
+    }
+
+    /// <summary>libfiber 3.74 (0x81000236): without the size check only the area's first word is written.</summary>
+    [Fact]
+    public void AFiberWithoutTheSizeCheckHasNoMargin()
+    {
+        var fibers = new Fiber { Emu = NewEmulator() };
+        uint context = Alloc(0x200);
+        GuestMemory.Fill(context, 0x33, 0x200);
+        uint fiber = NewFiber(fibers, context, 0x200);
+        Assert.Equal((0xEEEEEEEEu, 0x33333333u), (GuestMemory.R32(context), GuestMemory.R32(context + 4)));
+        Assert.Equal(NoMargin, Margin(fibers, fiber));
+        Assert.Equal(0, Call(fibers, "sceFiberStartContextSizeCheck", 0u)); // only the fibers made from now on
+        Assert.Equal(NoMargin, Margin(fibers, fiber));
+        Assert.Equal(NoMargin, Margin(fibers, NewFiber(fibers, 0, 0)));
+        Assert.Equal(ErrAlignment, Call(fibers, "sceFiberGetInfo", fiber, Alloc(128) + 4));
+    }
+
+    /// <summary>The smallest area: the margin starts after the first 8 bytes and counts 8 at a time.</summary>
+    [Fact]
+    public void TheMarginIsWhatTheFiberNeverUsed()
+    {
+        var fibers = new Fiber { Emu = NewEmulator() };
+        Assert.Equal(0, Call(fibers, "sceFiberStartContextSizeCheck", 0u));
+        uint context = Alloc(0x208);
+        GuestMemory.Fill(context, 0x33, 0x208);
+        uint fiber = NewFiber(fibers, context, 0x200);
+        Assert.Equal((0xEEEEEEEEu, 0x33333333u), (GuestMemory.R32(context + 0x1FC), GuestMemory.R32(context + 0x200)));
+        Assert.Equal(0, Call(fibers, "sceFiberStopContextSizeCheck")); // the fiber keeps it
+        Assert.Equal(0x1F8u, Margin(fibers, fiber));
+        GuestMemory.W32(context + 0x1EC, 1);
+        Assert.Equal(0x1E0u, Margin(fibers, fiber));
+        GuestMemory.W32(context + 8, 1); // almost full
+        Assert.Equal(0u, Margin(fibers, fiber));
+        GuestMemory.Fill(context, 0xEE, 0x200);
+        GuestMemory.W32(context, 1); // overflowed
+        Assert.Equal(0u, Margin(fibers, fiber));
+    }
+
+    [Fact]
+    public void TheSizeCheckIsTurnedOnAndOffOnce()
+    {
+        var fibers = new Fiber { Emu = NewEmulator() };
+        Assert.Equal(ErrState, Call(fibers, "sceFiberStopContextSizeCheck"));
+        Assert.Equal(ErrInvalid, Call(fibers, "sceFiberStartContextSizeCheck", 1u));
+        Assert.Equal(0, Call(fibers, "sceFiberStartContextSizeCheck", 0u));
+        Assert.Equal(ErrState, Call(fibers, "sceFiberStartContextSizeCheck", 0u));
+        Assert.Equal(0, Call(fibers, "sceFiberStopContextSizeCheck"));
+    }
+
+    [Fact]
+    public void AnAttachedAreaHasAMarginToo()
+    {
+        Emulator emu = NewEmulator();
+        var fibers = new Fiber { Emu = emu };
+        Assert.Equal(0, Call(fibers, "sceFiberStartContextSizeCheck", 0u));
+        uint fiber = NewFiber(fibers, 0, 0);
+        Assert.Equal(0, Call(fibers, "sceFiberStopContextSizeCheck"));
+        uint context = Alloc(0x400);
+        CpuState* s = EnterFakeThread(emu);
+        try
+        {
+            Assert.Equal(0, Call(fibers, "AttachContext", fiber, context, 0x400u, false, false));
+        }
+        finally
+        {
+            LeaveFakeThread();
+            CpuState.Free(s);
+        }
+
+        Assert.Equal(0x3F8u, Margin(fibers, fiber));
+    }
+
     [Fact]
     public void EntryReturnResumesTheThreadWithErrState()
     {

@@ -17,6 +17,8 @@ public sealed class EmulatorOptions
 {
     /// <summary>Root of the virtual Vita filesystem (contains ux0/, ur0/, ...).</summary>
     public required string FsRoot { get; init; }
+    /// <summary>Where the titles' save data is; null: in <see cref="FsRoot"/>, with the rest of the memory card.</summary>
+    public Io.SaveDataFolders? SaveData { get; init; }
     /// <summary>The console model the unit is (<see cref="Hle.ConsoleModel"/>): its identity (SceSblAIMgr), the
     /// controllers on ports 1-4 and their vibration on a PS TV. The handheld by default.</summary>
     public Hle.ConsoleModel Model { get; init; }
@@ -218,7 +220,7 @@ public sealed partial class Emulator : IDisposable
         Vita.Power.DisplayChanged += _ => Vita.Foreground?.OnForeground();
         Pid = Vita.Register(this);
         AppId = Vita.RegisterApp(this);
-        Vfs = new Vfs(options.FsRoot);
+        Vfs = new Vfs(options.FsRoot, options.SaveData);
         InitProcess();
         // the syscon chip's RTC counter runs on the system's guest time (Kernel/SysconChip.cs)
         Vita.Syscon.GuestClockUs = () => Kernel.ProcessTimeUs;
@@ -277,7 +279,7 @@ public sealed partial class Emulator : IDisposable
             AppId = reservedApp != null ? Vita.ClaimApp(reservedApp, this) : Vita.RegisterApp(this);
         }
 
-        Vfs = new Vfs(Options.FsRoot);
+        Vfs = new Vfs(Options.FsRoot, Options.SaveData);
         InitProcess();
     }
 
@@ -305,7 +307,7 @@ public sealed partial class Emulator : IDisposable
         BacktraceHle = root.BacktraceHle;
         Pid = KernelSpace.KernelPid;
         Vita.RegisterKernelProcess(this);
-        Vfs = new Vfs(Options.FsRoot);
+        Vfs = new Vfs(Options.FsRoot, Options.SaveData);
         Running = true;
         InitProcess();
         Log.Info("Kernel process created: the kernel modules of every process live in it");
@@ -1172,6 +1174,12 @@ public sealed partial class Emulator : IDisposable
     /// <summary>The process is suspended: its threads stop at their next safe point (see <see cref="GuestThread"/>).</summary>
     public volatile bool Suspended;
 
+    /// <summary>The process is suspended only while its core dump is written: for SceAppMgr it still runs.</summary>
+    public volatile bool SuspendedForDump;
+
+    /// <summary>The process has a voice output port / its microphone port open (<see cref="Kernel.VitaSystem.RouteVoice"/>).</summary>
+    public volatile bool HasVoicePort, HasMicrophonePort;
+
     /// <summary>This process's BGM priority in the kernel's BGM routing (0 = none; <see cref="Kernel.VitaSystem.BgmHolder"/>).</summary>
     public volatile int BgmPriority;
 
@@ -1228,6 +1236,7 @@ public sealed partial class Emulator : IDisposable
 
         TellProcessState(ProcessEvents.Stop, ProcessEvents.StopDone);
         TellApplicationSwitch(ProcessEvents.SwitchOut, ProcessEvents.StateSuspended);
+        Vita.RouteVoice();
         Log.Info($"Process {Describe()} suspended");
     }
 
@@ -1248,6 +1257,7 @@ public sealed partial class Emulator : IDisposable
 
         TellProcessState(ProcessEvents.Start, ProcessEvents.StartDone);
         TellApplicationSwitch(ProcessEvents.SwitchIn, ProcessEvents.StateRunning);
+        Vita.RouteVoice();
 
         Log.Info($"Process {Describe()} resumed");
     }
@@ -1417,8 +1427,7 @@ public sealed partial class Emulator : IDisposable
             Title = ParamSfo.Title;
         }
 
-        string saveDir = Io.FirmwareLayout.SaveData.Host(Options.FsRoot, TitleId);
-        Vfs.MountSaveData("savedata0", saveDir);
+        Vfs.MountOwnSaveData(TitleId);
         Vfs.Mount("addcont0", Io.FirmwareLayout.AddCont.Host(Options.FsRoot, TitleId));
 
         // appmgr creates the process (ksceKernelCreateProcess) before it mounts app0 for it; the creation loads the
