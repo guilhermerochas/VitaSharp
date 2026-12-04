@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
 
@@ -28,6 +29,40 @@ public sealed class DesktopCliTests : IDisposable
     {
         DesktopProcess.Result r = DesktopProcess.Run(_root, args, softwareVulkan: false);
         return r;
+    }
+
+    /// <summary>What the game process left in its native crash record (Linux and macOS), for a failure's message: a
+    /// crash after its last log line is otherwise only an exit code, and this folder is deleted with the test.</summary>
+    private string GameCrashRecord()
+    {
+        string path = Path.Combine(_root, "logs", NativeCrashRecord.FileName);
+        if (!File.Exists(path))
+        {
+            return "\nno native crash record file";
+        }
+
+        return NativeCrashRecord.TryParse(File.ReadAllBytes(path), out NativeCrashRecord.CrashRecord record)
+            ? "\ncrash record of the game: " + NativeCrashRecord.PreviousSessionLine(record)
+            : "\nthe game's crash record is empty (no SIGSEGV, SIGBUS or SIGILL)";
+    }
+
+    /// <summary>A child that crashes ends without writing a dump even when the test run asks for dumps the way
+    /// <c>dotnet test --blame-crash</c> does (the COMPlus_ variables, inherited by every child).</summary>
+    [Fact]
+    public void AChildThatCrashesWritesNoDumpUnderBlameCrash()
+    {
+        string dump = Path.Combine(_root, "child.dmp");
+        var env = new Dictionary<string, string>
+        {
+            [EnvVars.DebugNativeCrash] = "jit",
+            ["COMPlus_DbgEnableMiniDump"] = "1",
+            ["COMPlus_DbgMiniDumpType"] = "1",
+            ["COMPlus_DbgMiniDumpName"] = dump,
+        };
+        DesktopProcess.Result r = DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1"], env: env, softwareVulkan: false);
+        Assert.NotEqual(0, r.ExitCode);
+        Assert.Contains("ending the process with", r.Output);
+        Assert.False(File.Exists(dump), "the crashed child wrote a dump: " + Tail(r.Output));
     }
 
     private static string Tail(string s) => s.Length > 4000 ? s[^4000..] : s;
@@ -236,7 +271,7 @@ public sealed class DesktopCliTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "launcher.json"), "{ \"CheckUpdates\": false }");
         string shots = Path.Combine(_root, "shots");
         DesktopProcess.Result r = DesktopProcess.Run(_root, ["ui-render", shots, "--theme=dark", "--size=960x600", "--launch=VSTS00001", "--seconds=3"], timeoutMs: 240_000, softwareVulkan: false);
-        Assert.True(r.ExitCode == 0, Tail(r.Output));
+        Assert.True(r.ExitCode == 0, Tail(r.Output) + GameCrashRecord());
         Assert.Contains("PASS", r.Output);
         Match m = Regex.Match(r.Output, @"launch VSTS00001: exit 0, play time (\d+) -> (\d+) s");
         Assert.True(m.Success, Tail(r.Output));
