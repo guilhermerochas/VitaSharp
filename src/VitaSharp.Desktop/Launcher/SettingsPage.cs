@@ -410,7 +410,7 @@ public sealed class SettingsPage : UserControl
             ("il", S.CpuIl),
             ("interp", S.CpuInterp),
         }.Where(c => c.Value is "" or "interp" || VitaSharp.Core.Cpu.Jit.All.Any(b => b.Name == c.Value && b.IsSupported)).ToArray();
-        var webcams = VitaSharp.Desktop.Host.FlashCapCamera.ListDevices().Select(d => d.Name).ToList();
+        var webcams = VitaSharp.HostDevices.FlashCapCamera.ListDevices().Select(d => d.Name).ToList();
         s.Children.Add(_k.Group(
             _k.Row("cpu", S.Cpu, S.CpuDetail, _k.Dropdown(cpuChoices.Select(c => c.Label).ToArray(),
                 Math.Max(0, Array.FindIndex(cpuChoices, c => c.Value.Equals(_settings.CpuBackend, StringComparison.OrdinalIgnoreCase))),

@@ -65,10 +65,9 @@ With `data-root.txt`, they are in VitaSharp's own data folder.
 
 ## What does not work yet
 
-- Sound.
-- RetroArch's save states, rewind and fast-forward. Use the saves of the game itself.
-- Pausing: the game goes on while RetroArch's menu is open.
-- The touch screens, motion and typing text: games that need them stop there.
+- RetroArch's save states and rewind. Use the saves of the game itself.
+- Text and message boxes of the system: they are answered at once, with the automatic choice.
+- Motion, on most computers: RetroArch on Windows gives it only with some controllers.
 - PSP, PSone and PlayStation Mobile titles.
 
 ## Something went wrong?

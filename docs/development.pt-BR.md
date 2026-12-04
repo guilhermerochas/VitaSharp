@@ -48,7 +48,7 @@ build/testgame-compare.ps1 <results.txt> <gravação>           # uma rodada do 
 Projetos em `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memória; sem janela nem API gráfica), `VitaSharp.Gxm.Shader`
 (o tradutor de shaders: programas GXP/USSE do Vita para o GLSL compilado em SPIR-V, sem estado do emulador; usado pelo
 core, pelo renderizador Vulkan, pelo comando `shadercorpus` do Desktop e pelo Android, e compila sozinho com `dotnet
-build src/VitaSharp.Gxm.Shader`), `VitaSharp.Renderer.Vulkan`, `VitaSharp.Desktop`, `VitaSharp.Mobile.Core`,
+build src/VitaSharp.Gxm.Shader`), `VitaSharp.Renderer.Vulkan`, `VitaSharp.HostDevices`, `VitaSharp.Desktop`, `VitaSharp.Mobile.Core`,
 `VitaSharp.Android`, `VitaSharp.Libretro` (o core libretro: [build e desenho, em inglês](notes/libretro.md)),
 `VitaSharp.RetroArch` (instala o core e os jogos no RetroArch) e
 `VitaSharp.Core.Generators` (geradores de código). O projeto do tradutor não pode referenciar o

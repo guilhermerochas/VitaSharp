@@ -12,7 +12,9 @@ internal sealed class GameSession : IDisposable
 {
     private readonly Emulator _emulator;
     private readonly VulkanRendererOptions _rendererOptions;
-    private long _vblank;
+    private readonly SoundOutput _sound = new();
+    private readonly FramePace _pace = new();
+    private readonly CoreDevices _devices;
     private volatile bool _ended;
 
     /// <summary>Boots the executable <paramref name="path"/>; throws when it does not load.</summary>
@@ -29,9 +31,10 @@ internal sealed class GameSession : IDisposable
             ShaderCacheDir = shaderCache,
             PictureOutput = Pictures.Publish,
         };
+        _devices = new CoreDevices(_emulator.Host, Path.GetDirectoryName(Path.GetFullPath(fsRoot))!);
         try
         {
-            _emulator.Host.Input = Pad;
+            _emulator.Host.Audio = _sound;
             _emulator.Gpu.Backend = NewDisplay();
             _emulator.Fatal += (thread, failure) =>
             {
@@ -40,10 +43,14 @@ internal sealed class GameSession : IDisposable
             };
             _emulator.ProcessExited += _ => _ended = true;
             _emulator.Vita.Power.PoweredOff += () => _ended = true;
+            _emulator.MainThreadStarting += () =>
+            {
+                _pace.Start();
+                _sound.StartAt(_pace.PeriodStart);
+            };
             string executable = Path.GetFullPath(path);
             _emulator.LoadTitle(Path.GetDirectoryName(executable)!, Path.GetFileName(executable));
             _emulator.Start();
-            _vblank = VBlank.Count;
         }
         catch
         {
@@ -52,32 +59,41 @@ internal sealed class GameSession : IDisposable
         }
     }
 
-    public RetroPad Pad { get; } = new();
+    /// <summary>The player's devices: pad, touch, sensors, microphone, cameras...</summary>
+    public CoreDevices Devices => _devices;
 
     public PictureQueue Pictures { get; } = new();
 
     /// <summary>The game is over: it exited, crashed, or the system turned off.</summary>
     public bool Ended => _ended;
 
-    /// <summary>Lets the guest live until the vblank after the last call's (returns at once when it already
-    /// passed).</summary>
-    public void RunFrame()
+    /// <summary>Gives the guest one more vblank period of its time, and returns the sound of the one it was given last
+    /// (interleaved stereo, valid until the next call).</summary>
+    /// <param name="speed">How fast the guest may live it (1 = the Vita's speed).</param>
+    public ReadOnlySpan<short> RunFrame(double speed)
     {
         if (_ended)
         {
-            return;
+            return default;
         }
+
+        long end = _pace.EndPeriod();
+        ReadOnlySpan<short> sound = _sound.TakeUntil(end);
 
         if (_emulator.ExecRequest != null)
         {
+            GuestClock.RunFreely(); // the old threads end and the new modules start, which may wait for the clock
             _emulator.PerformExec(NewDisplay);
         }
 
-        _vblank = VBlank.WaitFor(_vblank + 1);
+        _pace.NextPeriod(speed);
+        return sound;
     }
 
     public void Dispose()
     {
+        _pace.Dispose(); // the guest's threads end by themselves only while their clock goes on
+        _devices.TurnOff();
         _emulator.Dispose();
         _rendererOptions.ReleaseKeptDevice();
     }

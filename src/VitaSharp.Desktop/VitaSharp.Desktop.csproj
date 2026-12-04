@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\VitaSharp.Gxm.Shader\VitaSharp.Gxm.Shader.csproj" />
     <ProjectReference Include="..\VitaSharp.Core\VitaSharp.Core.csproj" />
+    <ProjectReference Include="..\VitaSharp.HostDevices\VitaSharp.HostDevices.csproj" />
     <ProjectReference Include="..\VitaSharp.Renderer.Vulkan\VitaSharp.Renderer.Vulkan.csproj" />
     <!-- tests/VitaSharp.Tests: the front-end logic outside the UI (scripted input, launcher settings) -->
     <InternalsVisibleTo Include="VitaSharp.Tests" />
@@ -16,7 +17,6 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.0" />
     <!-- ui-prototype: renders launcher screens to PNGs without a window (Launcher/Prototype) -->
     <PackageReference Include="Avalonia.Headless" Version="11.3.0" />
-    <PackageReference Include="FlashCap" Version="1.12.0" />
     <!-- transitive dependency of Avalonia 11.3.0 with a known vulnerability (GHSA-xrw6-gwf8-vvr9): pin the patched release -->
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
     <PackageReference Include="Silk.NET.Input" Version="2.23.0" />

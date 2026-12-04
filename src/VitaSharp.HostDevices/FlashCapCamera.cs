@@ -5,7 +5,7 @@ using VitaSharp.Core.Host;
 using VitaSharp.Core.Media;
 using VitaSharp.Core.Util;
 
-namespace VitaSharp.Desktop.Host;
+namespace VitaSharp.HostDevices;
 
 /// <summary>
 /// Host webcam for SceCamera through FlashCap (DirectShow / Media Foundation on Windows, V4L2 on Linux,
@@ -156,7 +156,7 @@ public sealed class FlashCapCamera : ICameraSource
     /// </summary>
     [FeatureSwitchDefinition("VitaSharp.Camera.DirectShow")]
     [FeatureGuard(typeof(RequiresUnreferencedCodeAttribute))]
-    [UnconditionalSuppressMessage("Trimming", "IL4000", Justification = "Feature switch: substituted with false by the trimmer/ILC in trimmed and AOT builds (see VitaSharp.Desktop.csproj).")]
+    [UnconditionalSuppressMessage("Trimming", "IL4000", Justification = "Feature switch: substituted with false by the trimmer/ILC in trimmed and AOT builds (see VitaSharp.Desktop.csproj and VitaSharp.Libretro.csproj).")]
     static bool DirectShowEnabled => !AppContext.TryGetSwitch("VitaSharp.Camera.DirectShow", out bool on) || on;
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
@@ -175,18 +175,18 @@ public sealed class FlashCapCamera : ICameraSource
         var sel = _selection[(int)facing & 1];
         if (desc == null)
         {
-            Log.Info(sel == null ? "Camera: no capture device found" : $"Camera: capture device '{sel}' not found");
+            Log.Info(sel == null ? "Camera: no capture device found" : "Camera: the capture device of the setting was not found");
             return null;
         }
         var ch = Choose(desc, width, height, fps);
         if (ch == null)
         {
-            Log.Warn($"Camera: '{desc.Name}' has no supported uncompressed format");
+            Log.Warn($"Camera: webcam {i + 1} has no supported uncompressed format");
             return null;
         }
         var mode = (desc.Name, desc.DeviceType, ch.Width, ch.Height, ch.PixelFormat, (double)ch.FramesPerSecond);
-        var stream = _shared.Acquire(mode, after => new Capture(desc, ch, after), out bool reused);
-        Log.Info($"Camera: {facing} camera -> '{desc.Name}' ({desc.DeviceType}) {ch}{(reused ? " (capture already running, reused)" : "")}");
+        var stream = _shared.Acquire(mode, after => new Capture(desc, ch, $"webcam {i + 1}", after), out bool reused);
+        Log.Info($"Camera: {facing} camera -> webcam {i + 1} of {devs.Count} ({desc.DeviceType}) {ch}{(reused ? " (capture already running, reused)" : "")}");
         return stream;
     }
 
@@ -251,6 +251,8 @@ public sealed class FlashCapCamera : ICameraSource
         readonly SemaphoreSlim _retry = new(0, 1);
         readonly object _lock = new();
         readonly CaptureDeviceDescriptor _desc;
+        // its place in the device list: a device name can say whose it is, and the log goes into captures
+        readonly string _label;
         readonly VideoCharacteristics _ch;
         readonly CameraHostFormat _format;
         readonly int _w, _h, _expected;
@@ -262,9 +264,10 @@ public sealed class FlashCapCamera : ICameraSource
 
         public CameraFrameBuffer Frames => _frames;
 
-        public Capture(CaptureDeviceDescriptor desc, VideoCharacteristics ch, Task after)
+        public Capture(CaptureDeviceDescriptor desc, VideoCharacteristics ch, string label, Task after)
         {
             _desc = desc;
+            _label = label;
             _ch = ch;
             _format = Map(ch.PixelFormat)!.Value;
             _w = ch.Width;
@@ -300,7 +303,7 @@ public sealed class FlashCapCamera : ICameraSource
                     await dev.StartAsync(ct);
                     if (attempt > 1)
                     {
-                        Log.Info($"Camera: '{_desc.Name}' started on attempt {attempt}");
+                        Log.Info($"Camera: {_label} started on attempt {attempt}");
                     }
 
                     return;
@@ -313,11 +316,11 @@ public sealed class FlashCapCamera : ICameraSource
                 {
                     if (attempt == 1)
                     {
-                        Log.Warn($"Camera: could not start '{_desc.Name}': {e.Message} (grey frames, retrying)");
+                        Log.Warn($"Camera: could not start {_label}: {e.Message} (grey frames, retrying)");
                     }
                     else if (attempt % 10 == 0)
                     {
-                        Log.Warn($"Camera: '{_desc.Name}' still failing after {attempt} attempts: {e.Message}");
+                        Log.Warn($"Camera: {_label} still failing after {attempt} attempts: {e.Message}");
                     }
 
                     await CloseDeviceAsync(); // release whatever the failed start opened before trying again

@@ -16,6 +16,9 @@ public readonly record struct SetupProgress(double Fraction, string Detail);
 /// </summary>
 public sealed class RetroArchSetup
 {
+    /// <summary>The folder next to the core with FFmpeg, which plays the games' movies.</summary>
+    private const string MovieFolder = "ffmpeg";
+
     private readonly SetupLog _log;
     private readonly string _fsRoot;
     private readonly RetroArchGames _games;
@@ -56,22 +59,32 @@ public sealed class RetroArchSetup
 
     public static bool IsCoreFolder(string folder)
     {
-        return new[] { RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.CoreInfoFile }.All(name => File.Exists(Path.Combine(folder, name)));
+        return new[] { RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite, RetroArchGames.CoreInfoFile }.All(name => File.Exists(Path.Combine(folder, name)));
     }
 
-    /// <summary>Copies the core, shaderc and the .info file to where RetroArch reads them, and lists the games already there.</summary>
+    /// <summary>Copies the core, its libraries and the .info file to where RetroArch reads them, and lists the games already there.</summary>
     public void InstallCore(string from)
     {
         Run("core", () =>
         {
             if (!IsCoreFolder(from))
             {
-                throw new SetupException(Loc.Format("RaCoreMissing", RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.CoreInfoFile));
+                throw new SetupException(Loc.Format("RaCoreMissing", RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite, RetroArchGames.CoreInfoFile));
             }
 
             // the core last: RetroArch never sees one without its files
             Copy(from, RetroArchGames.CoreInfoFile, Folders.Info);
             Copy(from, RetroArchGames.Libraries.Shaderc, Folders.Cores);
+            Copy(from, RetroArchGames.Libraries.Sqlite, Folders.Cores);
+            string movies = Path.Combine(from, MovieFolder);
+            if (Directory.Exists(movies)) // macOS has none: the system's FFmpeg is used
+            {
+                foreach (string file in Directory.GetFiles(movies))
+                {
+                    Copy(movies, Path.GetFileName(file), Path.Combine(Folders.Cores, MovieFolder));
+                }
+            }
+
             Copy(from, RetroArchGames.Libraries.Core, Folders.Cores);
             return true;
         });

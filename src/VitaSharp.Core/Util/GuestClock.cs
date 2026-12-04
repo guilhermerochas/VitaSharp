@@ -19,10 +19,32 @@ public static partial class GuestClock
     /// <summary>Skip frame pacing (vblank and audio-without-device waits).</summary>
     public static bool Turbo { get; set; }
 
-    /// <summary>Guest time runs this many times faster than real time (tests; 1 = normal).</summary>
-    public static double Speed { get; set; } = 1.0;
+    /// <summary>Guest time runs this many times faster than real time (tests, a libretro frontend's fast-forward;
+    /// 1 = normal). It may change while the guest runs: the clock goes on from its reading.</summary>
+    public static double Speed
+    {
+        get => Volatile.Read(ref s_speed).Speed;
+        set
+        {
+            SpeedChange old = s_speed;
+            if (value != old.Speed)
+            {
+                long host = HostElapsed();
+                Volatile.Write(ref s_speed, new SpeedChange(host, old.RealAt(host), value));
+            }
+        }
+    }
 
-    private static long RealElapsed => Speed == 1.0 ? HostElapsed() : (long)(HostElapsed() * Speed);
+    /// <summary>The speed since the host time <paramref name="Host"/>, when the clock had lived
+    /// <paramref name="Real"/> ticks: one object, so a reader never mixes two speeds.</summary>
+    private sealed record SpeedChange(long Host, long Real, double Speed)
+    {
+        public long RealAt(long host) => Real + (Speed == 1.0 ? host - Host : (long)((host - Host) * Speed));
+    }
+
+    private static SpeedChange s_speed = new(0, 0, 1.0);
+
+    private static long RealElapsed => Volatile.Read(ref s_speed).RealAt(HostElapsed());
 
     /// <summary>
     /// Host time since the start that the emulated machine lived through: real time minus the host's stop-the-world
@@ -206,6 +228,17 @@ public static partial class GuestClock
                 AdvanceTo(deadline);
                 return;
             }
+
+            if (now >= Volatile.Read(ref s_limit))
+            {
+                if (!WaitAtLimit())
+                {
+                    return;
+                }
+
+                continue;
+            }
+
             PreciseSleep.Until(Stopwatch.GetTimestamp() + (long)((deadline - now) / Speed), allowSpin);
             if (Frozen)
             {

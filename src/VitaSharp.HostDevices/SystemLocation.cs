@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Util;
 
-namespace VitaSharp.Desktop;
+namespace VitaSharp.HostDevices;
 
 /// <summary>
 /// The PC's own location service as the SceLibLocation source (--location=system, the launcher's "system" location option), read from
@@ -19,7 +19,7 @@ namespace VitaSharp.Desktop;
 /// </list>
 /// Without the client the setting logs what is missing and location stays off. The position itself is never logged.
 /// </summary>
-internal static class SystemLocation
+public static class SystemLocation
 {
     /// <summary>GeoClue's demo client, where the distributions install it.</summary>
     internal static readonly string[] GeoClueClients =
@@ -100,7 +100,7 @@ internal static class SystemLocation
     }
 
     /// <summary>The source for --location=system, or null (logged) when the host has no client.</summary>
-    internal static ILocationSource? TryCreate()
+    public static ILocationSource? TryCreate()
     {
         OSPlatform os = OperatingSystem.IsWindows() ? OSPlatform.Windows : OperatingSystem.IsMacOS() ? OSPlatform.OSX : OSPlatform.Linux;
         ProcessStartInfo? info = ClientFor(os, File.Exists, FindOnPath, out string missing);

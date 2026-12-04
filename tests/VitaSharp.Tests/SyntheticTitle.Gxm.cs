@@ -56,21 +56,18 @@ public static partial class SyntheticTitle
 
     private static Argument At(uint address) => new(address, true);
 
-    /// <summary>The executable that draws with GXM.</summary>
-    private static byte[] GxmElf()
+    /// <summary>Writes the module_info of a program whose code starts at <paramref name="codeOff"/> (ARM) and its import
+    /// tables behind it: one entry, name, NID, stub address and stub per function. Returns the stubs' addresses.</summary>
+    private static Dictionary<string, uint> ModuleInfo(byte[] seg, Dictionary<string, (string Library, uint LibraryNid, uint Nid)> functions, uint codeOff)
     {
-        // module_info and the import tables, the code, the data; the framebuffers and the context's rings are past the file
-        const uint ImportsOff = 0x60, CodeOff = 0x1000, DataOff = 0x2000, DataEnd = 0x4000;
-        const uint Surfaces = 0x1_0000, SurfaceSize = 0x8_0000, Rings = Surfaces + 2 * SurfaceSize;
-        byte[] seg = new byte[DataEnd];
+        const uint ImportsOff = 0x60;
         void W32(uint off, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(seg.AsSpan((int)off), v);
         void W16(uint off, ushort v) => BinaryPrimitives.WriteUInt16LittleEndian(seg.AsSpan((int)off), v);
 
-        // one import entry, name, NID, stub address and stub per function
-        uint count = (uint)s_gxmImports.Count, names = ImportsOff + count * 0x34, tables = names + count * 16, stubs = tables + count * 8;
+        uint count = (uint)functions.Count, names = ImportsOff + count * 0x34, tables = names + count * 16, stubs = tables + count * 8;
         var stubOf = new Dictionary<string, uint>();
         uint index = 0;
-        foreach ((string function, (string library, uint libraryNid, uint nid)) in s_gxmImports)
+        foreach ((string function, (string library, uint libraryNid, uint nid)) in functions)
         {
             uint entry = ImportsOff + index * 0x34, name = names + index * 16, table = tables + index * 8, stub = stubs + index * 16;
             Encoding.ASCII.GetBytes(library).CopyTo(seg, (int)name);
@@ -87,12 +84,30 @@ public static partial class SyntheticTitle
             index++;
         }
 
+        if (stubs + count * 16 > codeOff)
+        {
+            throw new InvalidOperationException("import tables overlap");
+        }
+
         Encoding.ASCII.GetBytes("VitaSharpSynthetic").CopyTo(seg, 4);
         W16(2, 0x0101);
         W32(0x2C, ImportsOff);
         W32(0x30, ImportsOff + count * 0x34);
-        W32(0x44, CodeOff); // module_start (ARM)
+        W32(0x44, codeOff); // module_start
         W32(0x48, 0xFFFFFFFF);
+        return stubOf;
+    }
+
+    /// <summary>The executable that draws with GXM.</summary>
+    private static byte[] GxmElf()
+    {
+        // module_info and the import tables, the code, the data; the framebuffers and the context's rings are past the file
+        const uint CodeOff = 0x1000, DataOff = 0x2000, DataEnd = 0x4000;
+        const uint Surfaces = 0x1_0000, SurfaceSize = 0x8_0000, Rings = Surfaces + 2 * SurfaceSize;
+        byte[] seg = new byte[DataEnd];
+        void W32(uint off, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(seg.AsSpan((int)off), v);
+
+        Dictionary<string, uint> stubOf = ModuleInfo(seg, s_gxmImports, CodeOff);
 
         // the data, one block after another; the addresses are the guest's
         uint next = DataOff;
@@ -152,7 +167,7 @@ public static partial class SyntheticTitle
         uint[] surface = [Data(0x40), Data(0x40)];
         uint[] pixels = [Base + Surfaces, Base + Surfaces + SurfaceSize];
         uint[] frameBuffer = [Words(0x18, pixels[0], Width, 0, Width, Height), Words(0x18, pixels[1], Width, 0, Width, Height)];
-        if (next > DataEnd || stubs + count * 16 > CodeOff)
+        if (next > DataEnd)
         {
             throw new InvalidOperationException("data too long");
         }

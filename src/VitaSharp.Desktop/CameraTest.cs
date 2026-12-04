@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Media;
 using VitaSharp.Desktop.Host;
+using VitaSharp.HostDevices;
 using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Desktop;

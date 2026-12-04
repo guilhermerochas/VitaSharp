@@ -14,6 +14,11 @@ public static class FFmpegLoader
     private static readonly object s_lock = new();
     private static bool? s_available;
 
+    /// <summary>Where the "ffmpeg" folder is when it is not next to the executable: a library in another program (the
+    /// libretro core) has its native libraries next to itself, and that program may have another FFmpeg. Set it before the
+    /// first use.</summary>
+    public static string? LibraryFolder { get; set; }
+
     public static bool Available
     {
         get
@@ -27,8 +32,8 @@ public static class FFmpegLoader
 
     private static bool Init()
     {
-        IReadOnlyList<string> candidates = SearchFolders(Environment.GetEnvironmentVariable(EnvVars.Ffmpeg), AppContext.BaseDirectory,
-            OperatingSystem.IsMacOS());
+        IReadOnlyList<string> candidates = SearchFolders(Environment.GetEnvironmentVariable(EnvVars.Ffmpeg),
+            LibraryFolder ?? AppContext.BaseDirectory, OperatingSystem.IsMacOS());
         // "avcodec-62.dll" on Windows, "libavcodec.so.62" on Linux, "libavcodec.62.dylib" on macOS
         foreach (string? dir in candidates.Where(d => d.Length > 0 && HasAvcodec(d)))
         {

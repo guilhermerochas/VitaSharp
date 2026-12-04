@@ -3558,20 +3558,26 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     de um VitaSharp já instalado (`data-root.txt`) e `vitasharp_libretro.info`. A biblioteca NativeAOT mostrou a imagem de
     um jogo comercial num frontend mínimo (Windows, 04/12/2026). Falta o usuário testar no RetroArch: abrir
     o `eboot.bin` de um jogo e ver a imagem (docs/notes/libretro.md, "Install and use").
-  - [ ] [P2][P] O core NativeAOT não acha o `e_sqlite3` ao lado dele (`DllNotFoundException` em `SqliteVsh.Init`): só afeta
-    quem usa o SceSqliteVsh em HLE (com o firmware instalado roda o módulo dele). Procurar na pasta do core, como o
-    `ShadercLoader.LibraryFolder`, com teste.
+  - [x] [P2][P] O core procura o `e_sqlite3` na própria pasta (`CoreLibraries`), com teste. Falta conferir na biblioteca
+    NativeAOT.
   - [x] Instalador para quem só tem o RetroArch (`src/VitaSharp.RetroArch`, janela e linha de comando): core, firmware,
     jogos, lista "Sony - PlayStation Vita" com imagens. Guia: `docs/retroarch.md`. Falta o usuário testar no RetroArch dele:
     instalar um jogo e abri-lo pela lista.
   - [x] A lista do RetroArch acompanha os jogos instalados e removidos no VitaSharp (opção em Configurações > Avançado), e o
     instalador tem o botão para escolher a pasta de um VitaSharp já instalado. Falta o usuário testar: instalar e remover
     um jogo no VitaSharp e ver a lista no RetroArch.
-  - [ ] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
-    `audio_sample_batch`.
+  - [x] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
+    `audio_sample_batch`. Falta o usuário testar no RetroArch, com uma DLL nova: o som do jogo, o jogo parado com o menu
+    aberto e o avanço rápido.
   - [ ] Fatia 4: VPK, pasta `save` do frontend, opções do core, mensagens de erro.
   - [ ] Fatia 5: estados salvos no `retro_serialize` (rewind).
-  - [ ] Fatia 6: toque (ponteiro), movimento e teclado.
+  - [x] Fatia 6 (paridade de serviços com o desktop): toque na frente e atrás, movimento, vibração, câmeras com cartões AR,
+    microfone, texto digitado no jogo, local, ad hoc, teclado e mouse; um teste falha quando o desktop dá ao jogo um
+    serviço que o core não dá. Falta o usuário testar no RetroArch, com uma DLL nova: toque com o mouse, um jogo que usa a
+    câmera e um que usa o microfone.
+  - [ ] Fatia 6b: diálogos de mensagem e de texto desenhados na imagem (hoje respondidos na hora, sem prender o jogo).
+  - [ ] Fatia 6c: controles do Vita virtual dos cartões AR.
+  - [ ] Fatia 6d: microfone quando o frontend não tem um (OpenAL Soft ao lado do core).
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).
   - [ ] [P1] Usar como um core de PS1 (pedido do usuário, 04/12/2026): instalar o core, pôr os jogos e jogar, com nome e
     ícone na lista, sem configurar quase nada. O core abre `.vpk` e `.pkg` (com a licença da pessoa) direto e os instala

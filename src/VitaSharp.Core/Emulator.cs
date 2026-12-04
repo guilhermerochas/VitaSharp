@@ -407,6 +407,10 @@ public sealed partial class Emulator : IDisposable
     public (string Path, string[] Args, string? AppDir)? ExecRequest { get; private set; }
     public event Action? ExecRequested;
 
+    /// <summary>The program's modules have started and its main thread is about to (also after a LoadExec): a front-end
+    /// that decides when guest time passes takes the clock over here (<see cref="Util.GuestClock.RunUntil"/>).</summary>
+    public event Action? MainThreadStarting;
+
     /// <summary>
     /// The programs waiting to come back when the running one exits, most recent last: the shell launching an
     /// application suspends itself here, in the one-process-at-a-time model (VITASHARP_SINGLE_PROCESS=1, or an
@@ -2737,6 +2741,8 @@ public sealed partial class Emulator : IDisposable
             appMgr.LaunchParam ??= _launchParam ?? "";
             appMgr.PostEvent(VitaSharp.Core.Hle.Modules.AppMgr.EventParamNotify);
         }
+
+        MainThreadStarting?.Invoke();
         if (args is { Length: > 0 })
         {
             // argv as the kernel passes it: the strings back to back, NUL terminated
