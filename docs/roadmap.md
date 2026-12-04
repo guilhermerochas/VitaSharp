@@ -3589,11 +3589,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     `build/build-shaderc`), conferidos na biblioteca NativeAOT num frontend mínimo; o instalador aceita o core sem o `e_sqlite3` e o
     `shaderc_shared` ao lado. Falta: FFmpeg dentro do core e Linux.
     Falta o usuário testar: instalar o core novo por cima do antigo e abrir um jogo.
-  - [x] Instalador para quem só tem um frontend de libretro (`src/VitaSharp.LibretroSetup`, janela e linha de comando): core, firmware,
-    jogos, lista "Sony - PlayStation Vita" com imagens. Guia: `docs/libretro-install.md`.
-    Um frontend sem configuração legível ou sem listas também serve. Falta o usuário testar no dele: instalar um jogo e abri-lo pela lista.
-  - [x] A lista do RetroArch acompanha os jogos instalados e removidos no VitaSharp (opção em Configurações > Avançado), e o
-    instalador tem o botão para escolher a pasta de um VitaSharp já instalado. Falta o usuário testar: instalar e remover
+  - [x] Instalador para quem só tem um frontend de libretro (`src/VitaSharp.LibretroSetup`, janela e linha de comando): descompacta
+    os jogos numa pasta escolhida e, se a pessoa pedir, exclui o pacote original. O core abre o `eboot.bin` dali com a licença, a atualização e
+    os conteúdos adicionais. Testes: `LibretroSetupTests` e `LibretroCoreTests.Folder.cs`. Falta o usuário testar, com uma DLL nova do core:
+    instalar um `.pkg` e abrir o `eboot.bin` no frontend dele.
+  - [x] A lista do RetroArch acompanha os jogos instalados e removidos no VitaSharp (opção em Configurações > Avançado), quando o
+    `data-root.txt` indica a pasta de dados dele (`docs/libretro-install.md`). Falta o usuário testar: instalar e remover
     um jogo no VitaSharp e ver a lista no RetroArch.
   - [x] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
     `audio_sample_batch`. Falta o usuário testar no RetroArch, com uma DLL nova: o som do jogo, o jogo parado com o menu
@@ -3657,8 +3658,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     VitaSharp, Iniciar núcleo.
   - [ ] [P2] Instalar o core pelo menu do RetroArch (Core Downloader): o que falta está em docs/notes/libretro.md, "The
     frontend's core downloader". Pedir ao libretro é decisão do usuário.
-  - [ ] [P2] Depois: seção de como instalar e usar o core, como adicionar os jogos etc. (pedido do usuário, 04/12/2026), para quem
-    só vai usar o libretro e não quer instalar o VitaSharp. O guia atual (`docs/libretro-install.md`) ainda fala só do RetroArch.
+  - [x] Guia curto para qualquer frontend de libretro, sem o VitaSharp, com o RetroArch como exemplo: `docs/libretro-install.md`.
   - [ ] Fatia 8: pacotes com o instalador, o core, o shaderc e o arquivo `.info`, Android (sem captura F8 no core: decisão do usuário, 04/12/2026); validar no RetroArch
     (Windows, Linux e Android).
 - [x] Sugestão de layout novo para o launcher do desktop (pedido do usuário, 07/11/2026), como foi feito para o app

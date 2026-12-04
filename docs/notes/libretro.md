@@ -37,16 +37,17 @@ At its start the core logs each library's version and where it came from: `libre
 
 ## The installer
 
-`src/VitaSharp.LibretroSetup` does what "Install and use" below says, for people who have only a libretro frontend: a window
-([guide](../libretro-install.md)) and a command line (`--help`).
+`src/VitaSharp.LibretroSetup` unpacks games into a folder the person chooses, which a frontend cannot do: a window
+([guide](../libretro-install.md)) and a command line (`--help`). The core is copied by hand.
 
 ```
 dotnet publish src/VitaSharp.LibretroSetup -c Release -r <rid> --self-contained -p:PublishSingleFile=true -o <folder>
 ```
 
-It looks for the core next to itself: publish the core into `<folder>/core`, or give `--core=<folder>`. That folder needs the
-core and its `.info` file. `shaderc_shared` and `e_sqlite3` are copied when they are there: a core without them inside
-needs them. Files an older core left in the frontend stay.
+The games are there as on the memory card: `ux0/app/<title ID>/eboot.bin`, with `ux0/patch`, `ux0/addcont` and `ux0/license` beside it. The core
+opens that `eboot.bin` with the licence, update and add-ons of the same card (`FirmwareLayout.CardRootOf`). The firmware and the saves stay
+where the core has them. Each `.pkg` is always asked for its licence, as most have the same name. A package is only deleted when
+the person asked for it and the installed `eboot.bin` is there; `libretro-setup.log`, in the games folder, has what failed.
 
 | File | What |
 |---|---|
@@ -56,12 +57,11 @@ needs them. Files an older core left in the frontend stay.
 | `Core/RetroArch/RetroArchListKeeper.cs`, `Desktop/RetroArchLists.cs` | the launcher keeps the list up to date |
 | `Core/RetroArch/RetroArchPlaylist.cs` | the playlist "Sony - PlayStation Vita"; what the person has in it stays |
 | `Core/RetroArch/RetroArchDatabase.cs` | a game's name in RetroArch's own database (`.rdb`), by title ID |
-| `FrontendSetup.cs` | the core, firmware (`FirmwareInstaller`) and games (`PkgInstaller`, `VpkInstaller`) |
+| `LibretroSetup/GameInstaller.cs` | the games (`PkgInstaller`, `VpkInstaller`), their licences, and deleting the original |
 | `SetupWindow.cs`, `Program.cs` | the window (the launcher's `Kit` and licence question), the command line |
 
 A game enters the playlist only when its files are complete. Its thumbnails are its own `icon0.png` and `pic0.png`: RetroArch's
 collection had box art of 9 PS Vita games on 04/12/2026, and RetroArch downloads one by itself only when the file is missing.
-`libretro-setup.log`, next to the data folder, is what a person sends about a failure.
 
 The desktop launcher updates the list in the background each time it reads its library (it opened, a game was installed,
 removed or closed), and `install` does at its end. It only changes a RetroArch that has the core and whose `data-root.txt`

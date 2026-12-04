@@ -1,50 +1,45 @@
-<!-- pair: libretro-install.pt-BR.md sha256=62db96e6c4d44a9b672541bd6d572750932d66bff2c5b19fba1d571706bc7e7e -->
-# PS Vita games in RetroArch
+<!-- pair: libretro-install.pt-BR.md sha256=0101c816d31f07c7218fe0f1dddc0270afcb1c126359b0599e5f64c1915821a6 -->
+# PS Vita games in your libretro frontend
 
 *[Português](libretro-install.pt-BR.md)*
 
-For people who play only in RetroArch. You do not need the VitaSharp app: the program **VitaSharp for libretro**
-(`VitaSharp.LibretroSetup`) puts the core, your firmware and your games in place, and the games show up in RetroArch with their
-pictures.
+For people who play in a libretro frontend. You do not need the VitaSharp app. The steps use RetroArch as the example; in another frontend,
+the files go to its folders for the same things.
 
 > [!NOTE]
-> There is no ready download of this program yet: for now it has to be [built from the source](notes/libretro.md#the-installer).
-> It includes no games, firmware or Sony code. Use games and licenses of your own.
+> There is no ready download yet: for now the core and the installer have to be [built from the source](notes/libretro.md#the-installer).
+> They include no games, firmware or Sony code. Use games and licenses of your own.
 
-## What you need
+## 1. Copy the core
 
-- RetroArch on Windows, Linux or macOS, opened at least once. **Close RetroArch** before you install something.
-- A graphics card with Vulkan.
-- Your games: a `.pkg` with its license (a `work.bin` or `.rif` file, or the zRIF text), or a `.vpk` or `.zip`.
+Close RetroArch and copy to its folder (**Settings > Directory** shows where each one is):
 
-## 1. Install the core
+| What | Where |
+|---|---|
+| `vitasharp_libretro.dll` (`.so` on Linux, `.dylib` on macOS) and everything else next to it | `cores` |
+| `vitasharp_libretro.info` | `info` |
+| `PSVUPDAT.PUP` and `PSP2UPDAT.PUP`, the official firmware and fonts ([where to get both](../README.md#firmware-and-system-fonts)) | `system` |
 
-1. Open **VitaSharp for libretro**. The first line shows the RetroArch it found. If it is the wrong one or none, click
-   **Choose folder** and pick the folder that has the file `retroarch.cfg`.
-2. On the line **VitaSharp core**, click **Install**. If it asks for a folder, pick the one where the core's files are.
+The firmware is optional and many games start without it. It is installed the first time you open a game.
 
-## 2. Install the firmware (optional, recommended)
+## 2. Install your games
 
-Many games start without it. With it the games use the console's own libraries and fonts.
+A PS Vita game has to be unpacked with its license before it opens. The program **VitaSharp for libretro** (`VitaSharp.LibretroSetup`) does
+that:
 
-1. Download the system software from the PlayStation website. The file is `PSVUPDAT.PUP`.
-2. On the line **Firmware**, click **Install** and pick it. Do the same with the font package, which is another
-   `PSVUPDAT.PUP` ([where to get both](../README.md#firmware-and-system-fonts)).
+1. Choose the **Games folder**: where the games go. It is remembered.
+2. Click **Install games** and pick one or more `.pkg`, `.vpk` or `.zip` files, or drag them onto the window.
+3. For each `.pkg` you are asked for its license: choose your `work.bin` or `.rif`, or paste the zRIF.
 
-## 3. Install your games
+**Delete the original file after installing** deletes the package once the game is complete, and no other file. Install updates and add-ons in the
+same way, into the same folder.
 
-1. On the line **Games**, click **Install a game** and pick the file. You can also drag it onto the window.
-2. A `.pkg` asks for its license: pick your `work.bin` or `.rif`, or paste the zRIF.
-3. Wait for the message that the game is in RetroArch. If you cancel, the game does not go into the list.
+## 3. Play
 
-## 4. Play
+1. In RetroArch: **Load Core**, then **Sony - PlayStation Vita (VitaSharp)**.
+2. **Load Content**, then the game's `eboot.bin`. The installer says where it is, and **Open the game's folder** takes you there.
 
-1. Open RetroArch and go to **Playlists**, then **Sony - PlayStation Vita**.
-2. Choose the game and then **Run**.
-
-The first start of a game is slower. The games of the list have their own icon as the picture. RetroArch's collection has
-box art of very few PS Vita games; when it has yours, **Download Thumbnails** on the game gets it. A picture you put there
-yourself stays.
+The first start of a game is slower.
 
 ### Touch with the mouse
 
@@ -76,14 +71,10 @@ the cursor inside the window. The left button still touches the screen.
 
 ## You already have VitaSharp?
 
-RetroArch can use the same games, firmware and saves, with nothing copied:
-
-1. In **VitaSharp for libretro**, install the core.
-2. On the line **Installed VitaSharp**, click **Choose folder** and pick VitaSharp's data folder (in the VitaSharp app:
-   **Settings > Advanced > Data folder**). All your games go into the list.
-
-From then on there is nothing to run: when you install or remove a game in the VitaSharp app, RetroArch's list follows. To
-turn that off: **Settings > Advanced > RetroArch game list**, in the VitaSharp app.
+Open the `eboot.bin` of a game installed in the VitaSharp app. To use its firmware and saves too, make a text file named `data-root.txt` in
+the folder `VitaSharp` of RetroArch's `system` folder. Its only line is VitaSharp's data folder (in the VitaSharp app: **Settings > Advanced >
+Data folder**). RetroArch's list then follows the games you install or remove in the app. To turn that off: **Settings > Advanced > Game list of
+your libretro frontend**.
 
 Do not run the same game in both at the same time.
 
@@ -101,13 +92,8 @@ earlier version are copied there when you open the game. With `data-root.txt`, t
 
 ## Something went wrong?
 
-- **The game is not in the list:** close RetroArch and open it again. If you install games in the VitaSharp app, open the app
-  once too.
-- **RetroArch has no system folder:** in RetroArch, **Settings > Directory > System/BIOS**.
-- **The list is in a format this program cannot change:** in RetroArch, **Settings > Playlists**, turn off **Save Playlists
-  Using Old Format** and **Compress Playlists**.
+- **The installer failed:** the file `libretro-setup.log`, in your games folder, has the details.
 - **A button or a click does nothing in the game:** press it a few times and look in `vitasharp.log` (RetroArch's `system` folder,
   inside `VitaSharp`) for the lines with `libretro: input:`. If the button is there, RetroArch passed it on, and the game may have no use for it.
-- **Anything else:** [report it](../README.md#report-a-bug) with the files `vitasharp.log` and
-  `libretro-setup.log`, which are in RetroArch's `system` folder, inside `VitaSharp`. They have neither your user name nor your
-  licenses.
+- **Anything else:** [report it](../README.md#report-a-bug) with the file `vitasharp.log`, which is in
+  RetroArch's `system` folder, inside `VitaSharp`, and `libretro-setup.log`. They have neither your user name nor your licenses.

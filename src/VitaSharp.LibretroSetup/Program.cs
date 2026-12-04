@@ -1,5 +1,4 @@
 using VitaSharp.Core.Localization;
-using VitaSharp.Core.RetroArch;
 using VitaSharp.Desktop;
 using VitaSharp.Desktop.Launcher;
 
@@ -8,42 +7,28 @@ namespace VitaSharp.LibretroSetup;
 internal static class Program
 {
     internal const string Usage = """
-        VitaSharp.LibretroSetup                          open the window
-        VitaSharp.LibretroSetup core                     install the VitaSharp core
-        VitaSharp.LibretroSetup firmware <PSVUPDAT.PUP>  install the firmware
-        VitaSharp.LibretroSetup game <.pkg|.vpk|.zip>    install a game, and put it in the frontend's list if it has one
-          --frontend=<folder>        the libretro frontend's folder (looked for in the usual places without it)
-          --cores-folder=<folder>    its cores folder and
-          --system-folder=<folder>   its system folder: both, for a command, when its settings cannot be read
-          --core=<folder>            where the core to install is (next to this program without it)
-          --license=<file|zRIF>      the licence of a .pkg
+        VitaSharp.LibretroSetup                        open the window
+        VitaSharp.LibretroSetup game <.pkg|.vpk|.zip>  unpack a game, ready to open in a libretro frontend
+          --folder=<folder>                            the folder of the games (the one used last without it)
+          --license=<file|zRIF>                        the licence of a .pkg
+          --delete-original                            delete the .pkg, .vpk or .zip once the game is installed
         """;
+
+    private const string FolderFileName = "libretro-games-folder.txt";
 
     [STAThread]
     public static int Main(string[] args)
     {
-        string? frontend = Option(args, "--frontend");
-        string? cores = Option(args, "--cores-folder"), system = Option(args, "--system-folder");
-        string? core = Option(args, "--core");
         string[] words = args.Where(static argument => !argument.StartsWith("--", StringComparison.Ordinal)).ToArray();
-        RetroArchSearch search = RetroArchLists.OfThisComputer();
-        var memory = new FrontendMemory(search.ChosenFile is { } chosen ? Path.Combine(Path.GetDirectoryName(chosen)!, FrontendMemory.FileName) : null);
-        core ??= FrontendSetup.FindCore();
+        var memory = new GamesFolder(Path.Combine(Path.GetDirectoryName(DataPaths.PointerPath())!, FolderFileName));
         if (words.Length == 0 && !args.Contains("--help"))
         {
-            return LauncherApp.RunWindow(() => new SetupWindow(frontend, core, search, memory));
+            return LauncherApp.RunWindow(() => new SetupWindow(memory));
         }
 
         try
         {
-            if (cores == null && system == null && frontend == null && memory.Load() is { } kept)
-            {
-                (frontend, cores, system) = kept;
-            }
-
-            RetroArchFolders? folders = cores != null && system != null ? FrontendSetup.Named(frontend ?? cores, cores, system)
-                : (frontend ?? search.All().FirstOrDefault()) is { } found ? RetroArchFolders.Read(found) : null;
-            return Command(words, folders, core, Option(args, "--license"));
+            return Command(words, Option(args, "--folder") ?? memory.Load(), Option(args, "--license"), args.Contains("--delete-original"));
         }
         catch (Exception e)
         {
@@ -52,28 +37,21 @@ internal static class Program
         }
     }
 
-    internal static int Command(string[] words, RetroArchFolders? folders, string? core, string? license)
+    internal static int Command(string[] words, string? folder, string? license, bool deleteOriginal)
     {
-        if (words is not (["core"] or ["firmware" or "game", _]))
+        if (words is not ["game", var package])
         {
             Console.WriteLine(Usage);
             return 2;
         }
 
-        var setup = new FrontendSetup(folders ?? throw new SetupException(Loc.Get("LibretroNotFound")));
-        switch (words[0])
+        if (folder == null)
         {
-            case "core":
-                setup.InstallCore(core ?? AppContext.BaseDirectory);
-                break;
-            case "firmware":
-                Console.WriteLine(setup.InstallFirmware(words[1]));
-                break;
-            default:
-                Console.WriteLine(setup.InstallGame(words[1], license));
-                break;
+            Console.Error.WriteLine(Loc.Get("LibretroGamesFolderNone"));
+            return 1;
         }
 
+        Console.WriteLine(new GameInstaller(folder).Install(package, license, deleteOriginal));
         return 0;
     }
 
