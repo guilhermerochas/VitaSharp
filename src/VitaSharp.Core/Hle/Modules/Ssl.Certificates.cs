@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
 
@@ -69,14 +71,49 @@ public sealed partial class Ssl
             return _caCerts;
         }
 
-        string? host = Emu?.Vfs.Resolve(CaListPath);
-        if (host == null || !File.Exists(host))
+        _caCerts = ReadCaList(Emu);
+        return _caCerts;
+    }
+
+    static byte[][]? ReadCaList(Emulator? emulator)
+    {
+        string? host = emulator?.Vfs.Resolve(CaListPath);
+        return host == null || !File.Exists(host) ? null : ParseCaList(File.ReadAllBytes(host));
+    }
+
+    /// <summary>The category libssl 3.74 does not look for a server's root in (SceSslInternal 3746501F, firmware above 3.70).</summary>
+    const int CaCategoryNotForServers = 12;
+
+    /// <summary>Adds to <paramref name="roots"/> the installed firmware's roots that libhttp accepts a server by: those of its
+    /// table (<see cref="CaCategories"/>), but for one category. None without the firmware; a damaged one is left out.</summary>
+    internal static void AddServerRoots(Emulator emulator, X509Certificate2Collection roots)
+    {
+        byte[][] certificates;
+        try
         {
-            return null;
+            certificates = ReadCaList(emulator) ?? [];
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"SceSsl: the system's certificate authorities could not be read: {failure.Message}");
+            return;
         }
 
-        _caCerts = ParseCaList(File.ReadAllBytes(host));
-        return _caCerts;
+        for (int i = 0; i < Math.Min(certificates.Length, CaCategories.Length); i++)
+        {
+            if (CaCategories[i] == CaCategoryNotForServers)
+            {
+                continue;
+            }
+
+            try
+            {
+                roots.Add(X509CertificateLoader.LoadCertificate(certificates[i]));
+            }
+            catch (CryptographicException)
+            {
+            }
+        }
     }
 
     /// <summary>Bytes one certificate takes in the caller's buffer: its text and a NUL, padded to 4, then the 8-byte node.</summary>

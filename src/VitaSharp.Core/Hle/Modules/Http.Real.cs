@@ -33,8 +33,8 @@ public sealed partial class Http
     const uint SSL_ERR_INTERNAL = 0x01, SSL_ERR_INVALID_CERT = 0x02, SSL_ERR_CN_CHECK = 0x04, SSL_ERR_NOT_AFTER = 0x08,
         SSL_ERR_NOT_BEFORE = 0x10, SSL_ERR_UNKNOWN_CA = 0x20;
 
-    const uint SslServerVerify = 0x01, SslCnCheck = 0x04, SslNotAfter = 0x08, SslNotBefore = 0x10, SslKnownCa = 0x20;
-    const uint SslDefaultFlags = SslServerVerify | SslCnCheck | SslNotAfter | SslNotBefore | SslKnownCa;
+    const uint SslServerVerify = 0x01, SslCnCheck = 0x04, SslNotAfter = 0x08, SslNotBefore = 0x10, SslKnownCa = 0x20, SslSystemRoots = 0x40;
+    const uint SslDefaultFlags = SslServerVerify | SslCnCheck | SslNotAfter | SslNotBefore | SslKnownCa | SslSystemRoots;
 
     /// <summary>SCE_HTTP_NB_EVENT_* (PS4 values; the Vita library shares them).</summary>
     const uint NB_EVENT_IN = 0x1, NB_EVENT_SOCK_ERR = 0x8, NB_EVENT_RESOLVER_ERR = 0x20000;
@@ -81,8 +81,8 @@ public sealed partial class Http
     static readonly HttpRequestOptionsKey<(Http Owner, Exchange Ex, uint Flags)> SslKey = new("vitasharp.ssl");
 
     /// <summary>HTTPS server checks following the SCE_HTTPS_FLAG_* of the request: without SERVER_VERIFY anything is
-    /// accepted; otherwise the host's trust store, or the CA certificates the game loaded with sceHttpsLoadCert, must
-    /// validate the chain, with the CN and validity checks the flags keep.</summary>
+    /// accepted; otherwise the host's trust store, the installed firmware's roots, or the CA certificates the game loaded
+    /// with sceHttpsLoadCert, must validate the chain, with the CN and validity checks the flags keep.</summary>
     static bool ValidateCertificate(HttpRequestMessage req, X509Certificate2? cert, X509Chain? chain, SslPolicyErrors errors)
     {
         if (!req.Options.TryGetValue(SslKey, out var ctx)) return errors == SslPolicyErrors.None;
@@ -91,7 +91,7 @@ public sealed partial class Http
         uint detail = 0;
         if ((errors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0 && (flags & SslCnCheck) != 0) detail |= SSL_ERR_CN_CHECK;
         if ((errors & SslPolicyErrors.RemoteCertificateNotAvailable) != 0) detail |= SSL_ERR_INVALID_CERT;
-        if ((errors & SslPolicyErrors.RemoteCertificateChainErrors) != 0 && cert != null)
+        if ((errors & SslPolicyErrors.RemoteCertificateChainErrors) != 0 && cert != null && !FirmwareRootValidates(ctx.Owner.Emu, cert, chain, flags))
         {
             // retry the chain against the game's own CA certificates, ignoring the checks the flags turned off
             using var custom = new X509Chain();
@@ -120,6 +120,49 @@ public sealed partial class Http
         lock (ctx.Owner._lock) { ctx.Ex.SslError = HTTPS_ERROR_CERT; ctx.Ex.SslDetail = detail; }
         Log.Warn($"SceHttp: TLS certificate of {req.RequestUri?.Host} rejected (SCE_HTTPS_ERROR_SSL detail 0x{detail:X})");
         return false;
+    }
+
+    /// <summary>What may be wrong with the host's chain for the firmware's roots to be tried: an unknown root, and the dates,
+    /// which are checked again.</summary>
+    const X509ChainStatusFlags UnknownRootStatus = X509ChainStatusFlags.UntrustedRoot | X509ChainStatusFlags.PartialChain | X509ChainStatusFlags.NotTimeValid;
+
+    /// <summary>Whether a root of the installed firmware (<see cref="Ssl.AddServerRoots"/>) validates the server's chain, which
+    /// the host found nothing wrong with but the root. It is the host's check with other roots: the same certificates,
+    /// purpose, revocation and dates.</summary>
+    static bool FirmwareRootValidates(Emulator emulator, X509Certificate2 certificate, X509Chain? hostChain, uint flags)
+    {
+        if ((flags & SslSystemRoots) == 0 || hostChain == null)
+        {
+            return false;
+        }
+
+        foreach (X509ChainStatus status in hostChain.ChainStatus)
+        {
+            if ((status.Status & ~UnknownRootStatus) != 0)
+            {
+                return false;
+            }
+        }
+
+        using var chain = new X509Chain();
+        chain.ChainPolicy = hostChain.ChainPolicy.Clone();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.DisableCertificateDownloads = true; // as on the Vita, the server sends what is between
+        if ((flags & (SslNotAfter | SslNotBefore)) != (SslNotAfter | SslNotBefore))
+        {
+            chain.ChainPolicy.VerificationFlags |= X509VerificationFlags.IgnoreNotTimeValid; // the game turned them off
+        }
+
+        X509Certificate2Collection roots = chain.ChainPolicy.CustomTrustStore;
+        roots.Clear();
+        Ssl.AddServerRoots(emulator, roots);
+        bool valid = roots.Count > 0 && chain.Build(certificate);
+        foreach (X509Certificate2 root in roots)
+        {
+            root.Dispose();
+        }
+
+        return valid;
     }
 
     /// <summary>Headers added to the template, then the connection, then the request (later ones win for overwrites).</summary>

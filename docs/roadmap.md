@@ -2029,9 +2029,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
 
 ## Firmware e sistema
 
-- [ ] [P3][M] **Certificados do HTTPS com internet real pelas raízes do console:** a libhttp 3.74 procura a raiz pelo nome do emissor no
-  `CA_LIST.cer` (a categoria 12 fica de fora) e, por padrão, não confere as datas (flags 0x65). O SceHttp usa as raízes do PC e confere as
-  datas. Usar as do console recusa servidores com raiz nova (Let's Encrypt), como no Vita.
+- [x] [P3][M] **Certificados do HTTPS com internet real pelas raízes do console:** o SceHttp aceita também as raízes do `CA_LIST.cer` do
+  firmware instalado (menos a categoria 12, como a libssl 3.74), e todas as outras checagens continuam: nome, assinatura, datas, uso e
+  revogação. Testes: `HttpsSystemRootsTests`. Corrigido, falta o usuário testar: com a internet real ligada, um jogo que falhava por
+  certificado desconhecido conecta. Duas diferenças do console ficam de propósito:
+  - O Vita não confere as datas por padrão (flags 0x65); aqui são conferidas, também a da própria raiz. Deixar de conferir enfraquece a
+    segurança das conexões do usuário.
+  - O Vita recusa servidores com raiz nova (Let's Encrypt); aqui valem também as raízes do PC. Recusar derruba conexões que funcionam.
 - [x] [P1][G] Chamadas internas do HLE a funções do firmware passando pelo hook da entrada. No Vita um hook de exportação corrige o código da função, então todo chamador passa por ele, inclusive o próprio módulo do firmware. Feito (test/hookval1, feat/hookgen1): o gerador `HleEntryCallGenerator` emite, para cada método `[Hle]` chamado como `XxxThroughEntry`, um wrapper no próprio módulo que, sem hook, lê três campos estáticos (`HleEntryCalls.AnyHook`: processos do host com hook de usuário e entradas corrigidas dos módulos de kernel do firmware de qualquer sistema emulado, recontadas só quando `BlockCache.CodeChanges` muda; com algum, o `TryCall` confere o processo e o sistema do próprio módulo) e chama o C# sem alocar; com hook, roda a entrada corrigida (kernel) ou o thunk do hook de usuário do processo na thread que chamou, com os argumentos em palavras AAPCS. O analisador VSHLE010 acusa chamada direta a função exportada no VitaSharp.Core. 1.567 chamadas internas migradas em 68 bibliotecas (Libc 369, Paf 179, SysmemKernel 117, SqliteVsh 100, MonoBridge 82, IoFileMgr 74, PigletGxm 65, SystemServicesVsh 60, VshBridge 41, GeneralImports 35, Devices 31, Fios2User 28, Xml 28, NetSyscalls 26, AppMgr 23, Fios2 22, Display 20, PluginFramework 15, ModulemgrKernel 12, ProcessmgrKernel 8, ThreadMgr 8, ThreadmgrKernel 6, NpDrm 9 e as demais); 215 ficam diretas com `#pragma` justificado (formas de syscall por trás dos wrappers de usuário e entradas de kernel que dividem o corpo C# da chamada de usuário). Testes: `HleEntryCallTests` (rotas de usuário e de kernel, AAPCS, 0 bytes sem hook, todo wrapper do core alcança um hook), `HleEntryCallLibraryTests` (um caminho interno por biblioteca: sysmem, threadmgr, modulemgr, processmgr, iofilemgr, sblacmgr/npdrm, threadmgr de usuário, appmgr, libc; falham sem a migração), benchmark `HleEntryCallBenchmarks`. Fica de fora: funções com string C#, float, contexto do HLE ou varargs (sem wrapper; a chamada do guest a elas já passa pelo hook) e hooks de import nos stubs de import dos módulos do firmware (`CallImport`, por módulo). Corrigido, falta o usuário testar: com um plugin de kernel que faz hook de uma função do firmware (ex.: fd_fix no ksceVopLookup, ou qualquer hook de IO/threadmgr), abrir um jogo e conferir que o plugin age também nas chamadas internas e que o jogo roda igual.
 - [x] Bateria de validação de ponta a ponta dos hooks (test/hookval1): matriz tipo de hook × caminho de execução (interpretador, IL, nativo do host, pré-compilado), processo criado depois, save state com e sem hook, fuzz determinístico da cadeia contra o modelo do framework; tabela em `docs/notes/plugins.md`. Corrigido, falta o usuário testar: com kubridge + fd_fix ligados, abrir um jogo que lê arquivos de um mount do guest e conferir que nada mudou.
 - [ ] [P2][G] Data aborts com custo zero com o handler registrado em hosts de páginas de 16 KB (Apple silicon, alguns
@@ -3785,6 +3789,9 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P3][M] **HTTPS com internet real: raízes do firmware do Vita** (fix/secondgame, `HttpsSystemRootsTests`): o
+  SceHttp aceita também os servidores com raiz no `CA_LIST.cer` do firmware instalado. O que testar: com a internet real ligada, um jogo
+  que falhava por certificado desconhecido conecta. O que fica diferente do console está em "Firmware e sistema".
 - (04/12/2026, falta testar) [P3][P] **Core libretro: a 1ª leitura de um jogo não espera pelas do jogo fechado antes** (fix/secondgame,
   `AGamesFirstReadDoesNotWaitForTheGameBefore`): o cartão fica livre quando o jogo termina. O que testar: no RetroArch, fechar um jogo
   durante um carregamento e abrir outro; o segundo começa no tempo normal.
