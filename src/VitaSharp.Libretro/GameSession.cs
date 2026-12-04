@@ -102,6 +102,7 @@ internal sealed partial class GameSession : IDisposable
         _devices.TurnOff();
         _emulator.Dispose();
         _dialogs.Dispose();
+        GuestClock.EndGameLag();
         _rendererOptions.ReleaseKeptDevice();
     }
 
