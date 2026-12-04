@@ -24,12 +24,16 @@ public sealed class RendererInterlockTests(GuestMemoryFixture fx)
         return (bool)core.GetType().GetField("PixelInterlock")!.GetValue(core)!;
     }
 
+    /// <summary>Masks rasterization-order access, which the renderer prefers to interlock: a device with both (Mesa's
+    /// lavapipe) then takes the interlock path, as a device with interlock alone does (NVIDIA and Intel desktop).</summary>
+    private const string NoRasterizationOrder = "-" + nameof(GpuFeature.RasterizationOrderColor);
+
     /// <summary>Runs the overlapping programmable-blending draw and returns (interlock draws, fetch-pass draws, device
     /// interlock, the startup colour-read line).</summary>
-    private (long Interlock, long FetchPass, bool Device, string Line) RunOverlappingFetchDraw()
+    private (long Interlock, long FetchPass, bool Device, string Line) RunOverlappingFetchDraw(string? gpuQuirks = null)
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        var renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, CompileOnProgramLoad = false });
+        var renderer = new VulkanRenderer(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, CompileOnProgramLoad = false, GpuQuirks = gpuQuirks });
         using var h = new HleHarness(fx, "interlock");
         try
         {
@@ -55,7 +59,7 @@ public sealed class RendererInterlockTests(GuestMemoryFixture fx)
     [SoftwareVulkanInterlockFact]
     public void OverlappingPrimitivesOfOneDrawRenderThroughPixelInterlock()
     {
-        (long interlock, long fetchPass, bool device, string line) = RunOverlappingFetchDraw();
+        (long interlock, long fetchPass, bool device, string line) = RunOverlappingFetchDraw(NoRasterizationOrder);
 
         Assert.True(device);
         Assert.True(interlock > 0, $"{interlock} interlock draws, {fetchPass} fetch-pass draws");
