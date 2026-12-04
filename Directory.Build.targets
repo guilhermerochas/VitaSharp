@@ -14,6 +14,17 @@
     <WarningsAsErrors>$(WarningsAsErrors);IL2026;IL2046;IL2050;IL2055;IL2057;IL2058;IL2059;IL2060;IL2062;IL2065;IL2067;IL2068;IL2069;IL2070;IL2072;IL2073;IL2075;IL2077;IL2080;IL2087;IL2088;IL2089;IL2090;IL2091;IL2092;IL2093;IL2094;IL2095;IL2111;IL3000;IL3001;IL3002;IL3050;IL3051</WarningsAsErrors>
   </PropertyGroup>
 
+  <!--
+    The Release build of the ordinary .NET libraries and programs names its .pdb (and each source file inside it) without the
+    folder the repository is in, which has the builder's user name: Roslyn's PathMap writes /_/ in its place. Stack-trace
+    lines keep file and line number, and the Debug build keeps the real paths for the debugger. Not in the test projects: their
+    tests find the source files through CallerFilePath and the build writes the repository root into the test assembly
+    (PdbPathTests). The Native AOT linker has its own setting, below.
+  -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(IsTestProject)' != 'true'">
+    <PathMap>$([MSBuild]::EnsureTrailingSlash('$(MSBuildThisFileDirectory)'))=/_/</PathMap>
+  </PropertyGroup>
+
   <!-- a Native AOT file names its .pdb without the folder it was built in, which has the builder's user name -->
   <ItemGroup Condition="'$(PublishAot)' == 'true' and $(RuntimeIdentifier.StartsWith('win'))">
     <LinkerArg Include="/PDBALTPATH:%25_PDB%25" />
