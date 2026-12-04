@@ -90,6 +90,7 @@ public sealed partial class VshBridge
                     if (suspendedHere)
                     {
                         process.Resume();
+                        process.SuspendedForDump = false;
                     }
                 }
             }
@@ -123,6 +124,7 @@ public sealed partial class VshBridge
             return false;
         }
 
+        process.SuspendedForDump = true;
         process.Suspend();
         return true;
     }

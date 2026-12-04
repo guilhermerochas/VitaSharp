@@ -44,5 +44,12 @@ public sealed partial class Audio
                 _ports[id] = p;
             }
         }
+
+        // only the ports: the voice's owner is in the state (VitaSystem.AppMgrSnapshot)
+        if (Emu != null)
+        {
+            Emu.HasVoicePort = _ports.Values.Any(p => p.Type == VoicePortType);
+            Emu.HasMicrophonePort = HasInPort();
+        }
     }
 }

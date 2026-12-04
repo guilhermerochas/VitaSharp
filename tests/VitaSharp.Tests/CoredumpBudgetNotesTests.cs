@@ -151,6 +151,25 @@ public sealed class CoredumpBudgetNotesTests(GuestMemoryFixture fixture) : IDisp
         Assert.Equal(shell, Body(Notes(), "DEVICE_INFO", 0x1021));
     }
 
+    /// <summary>The application that talks has the voice ports and the microphone, also while it is suspended for its
+    /// dump; the system's chat is the process that declared itself.</summary>
+    [Fact]
+    public void DeviceInfoHasTheChat()
+    {
+        MakeSystemProgram();
+        int pid = _harness.Emu.Pid;
+        _harness.Emu.Vita.SetForeground(_harness.Emu);
+        Assert.Equal(0, Call(_harness.Module<AppMgr>(), "sceAppMgrDeclareSystemChatApp"));
+        int port = Call(_harness.Module<Audio>(), "sceAudioInOpenPort", 0, 256, 16000, 0);
+        Assert.True(port > 0);
+        byte[] body = Body(Notes(), "DEVICE_INFO", 0x1021);
+        Assert.Equal((pid, pid, pid), (BitConverter.ToInt32(body, 0x10), BitConverter.ToInt32(body, 0x14), BitConverter.ToInt32(body, 0x40)));
+        Assert.Contains($"audio: voice ports and microphone: pid 0x{pid:X}, system's chat pid 0x{pid:X}", CaptureContext.Describe(_harness.Emu, "stop of the recording"));
+        Assert.Equal(0, Call(_harness.Module<Audio>(), "sceAudioInReleasePort", port));
+        body = Body(Notes(), "DEVICE_INFO", 0x1021);
+        Assert.Equal((-1, -1, pid), (BitConverter.ToInt32(body, 0x10), BitConverter.ToInt32(body, 0x14), BitConverter.ToInt32(body, 0x40)));
+    }
+
     [Fact]
     public void AnApplicationsDumpHasNoneOfThem() => Assert.DoesNotContain(Notes(), n => n.Type is 0x101F or 0x1020 or 0x1021);
 

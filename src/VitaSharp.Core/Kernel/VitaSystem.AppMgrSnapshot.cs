@@ -58,6 +58,9 @@ public sealed partial class VitaSystem
                 writer.Write(launch.Callback);
             }
         }
+
+        writer.Write(SystemChatPid);
+        writer.Write(VoiceOwner);
     }
 
     /// <summary>The application ids of the launches pending in a saved appmgr section: their application records have
@@ -96,6 +99,12 @@ public sealed partial class VitaSystem
         BtrmOwner = saved.BtrmOwner;
         BgmProxyApp = saved.BgmProxyApp;
         BgmProxyBy = saved.BgmProxyBy;
+        lock (_lock)
+        {
+            SystemChatPid = saved.SystemChatPid;
+            VoiceOwner = saved.VoiceOwner;
+        }
+
         lock (_shellEvents)
         {
             _shellEvents.Clear();
@@ -142,7 +151,7 @@ public sealed partial class VitaSystem
     private sealed record SavedLaunch(int AppId, string TitleId, string Dir, int Flags, string? Param, int Callback);
 
     private sealed record SavedAppMgr(bool ShellUp, int SoundOutExclusiveOwner, int BtrmOwner, int BgmProxyApp, int BgmProxyBy,
-        List<byte[]> ShellEvents, List<byte[]> Notifications, List<SavedLaunch> Launches);
+        List<byte[]> ShellEvents, List<byte[]> Notifications, List<SavedLaunch> Launches, int SystemChatPid, int VoiceOwner);
 
     private static SavedAppMgr ReadAppMgr(byte[] section)
     {
@@ -185,6 +194,9 @@ public sealed partial class VitaSystem
             launches.Add(new SavedLaunch(appId, titleId, dir, flags, param, callback));
         }
 
-        return new SavedAppMgr(shellUp, soundOut, btrm, bgmProxyApp, bgmProxyBy, shellEvents, notifications, launches);
+        // a state of a build before them: no chat
+        int systemChatPid = reader.AtEnd ? -1 : reader.ReadInt32();
+        int voiceOwner = reader.AtEnd ? -1 : reader.ReadInt32();
+        return new SavedAppMgr(shellUp, soundOut, btrm, bgmProxyApp, bgmProxyBy, shellEvents, notifications, launches, systemChatPid, voiceOwner);
     }
 }
