@@ -3,6 +3,7 @@
 #   build\publish.ps1 -Rid win-x64,linux-x64  only these
 #   build\publish.ps1 -Aot -Rid win-x64       Native AOT (see below)
 #   build\publish.ps1 -Package -Rid win-x64   also build the Windows packages (see below)
+#   build\publish.ps1 -Libretro -Rid win-x64  the libretro core and its installer instead of the app (see below)
 # Output: artifacts\publish\<rid>\ (override with -Out). ReadyToRun builds can be published for any platform from any
 # host; FFmpeg is downloaded for the target platform (macOS uses the system FFmpeg: brew install ffmpeg@8).
 #
@@ -20,11 +21,17 @@
 # .github/workflows/release.yml) also becomes the app's version (-p:Version, shown as "VitaSharp 1.2.3+<commit>" in
 # the log); dev and ci-<n> builds keep the default 1.0.0. -SkipPublish packages an existing publish output without
 # rebuilding.
+#
+# -Libretro adds one system's files to <out>\vitasharp-libretro\, for people who play only in a libretro frontend: the
+# core, to copy by hand (folder core), and the games' installer. The names say the system, so the files of all of them
+# fit in one folder, which build\libretro-zip.ps1 packs. The core is Native AOT: only the host's own platform. Same needs
+# as -Aot. Linux and macOS: build/publish.sh --libretro on those systems.
 param(
     [string[]]$Rid = @('win-x64', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64'),
     [string]$Out = (Join-Path $PSScriptRoot '..\artifacts\publish'),
     [switch]$Aot,
     [switch]$Package,
+    [switch]$Libretro,
     [string]$Version = 'dev',
     [switch]$SkipPublish
 )
@@ -87,7 +94,29 @@ function New-WindowsPackage([string]$r, [string]$src) {
     Remove-Item -Recurse -Force (Join-Path $pkgDir 'stage')
 }
 
-if ($Aot -and -not ($IsLinux -or $IsMacOS)) {
+function Publish-Libretro([string]$r, [string]$dest) {
+    if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+    $core = Join-Path $root 'src\VitaSharp.Libretro\VitaSharp.Libretro.csproj'
+    dotnet publish $core -c Release -r $r -p:VitaSharpAot=true @versionProps -o (Join-Path $dest 'core')
+    if ($LASTEXITCODE -ne 0) { throw "publish of the $r libretro core failed" }
+    $setup = Join-Path $root 'src\VitaSharp.LibretroSetup\VitaSharp.LibretroSetup.csproj'
+    dotnet publish $setup -c Release -r $r --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=embedded @versionProps -o (Join-Path $dest 'setup')
+    if ($LASTEXITCODE -ne 0) { throw "publish of the $r libretro installer failed" }
+}
+
+function Copy-LibretroFiles([string]$src, [string]$dir) {
+    $core = Join-Path $dir 'core'
+    New-Item -ItemType Directory -Force $core | Out-Null
+    foreach ($f in 'vitasharp_libretro.dll', 'vitasharp_libretro.info') { Copy-Item (Join-Path $src "core\$f") $core -Force }
+    foreach ($f in 'shaderc_shared.dll', 'e_sqlite3.dll', 'ffmpeg') {
+        $file = Join-Path $src "core\$f"
+        if (Test-Path $file) { Copy-Item -Recurse -Force $file $core }
+    }
+    Copy-Item (Join-Path $src 'setup\VitaSharp.LibretroSetup.exe') (Join-Path $dir 'VitaSharp-Instalador-Windows.exe') -Force
+    Write-Host "   $dir"
+}
+
+if (($Aot -or $Libretro) -and -not ($IsLinux -or $IsMacOS)) {
     # the ILCompiler finds link.exe through vcvarsall.bat, which runs vswhere.exe by name: make sure it is on PATH
     $installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer'
     if (Test-Path (Join-Path $installer 'vswhere.exe')) { $env:PATH = "$installer;$env:PATH" }
@@ -96,6 +125,15 @@ if ($Aot -and -not ($IsLinux -or $IsMacOS)) {
 try {
     foreach ($r in $Rid) {
         $dest = Join-Path $Out $r
+        if ($Libretro) {
+            if ($r -notlike 'win-*') { Write-Warning "$r`: the Linux and macOS libretro files are made by build/publish.sh --libretro on that system, skipped"; continue }
+            if (-not (Test-AotHost $r)) { Write-Warning "$r`: the libretro core has to be built on that system, skipped"; continue }
+            Write-Host "== $r libretro core and installer"
+            if (-not $SkipPublish) { Publish-Libretro $r "$dest-libretro" }
+            Copy-LibretroFiles "$dest-libretro" (Join-Path $Out 'vitasharp-libretro')
+            continue
+        }
+
         if ($SkipPublish) {
             if (-not (Test-Path (Join-Path $dest '*'))) { throw "-SkipPublish: nothing published in $dest" }
         }

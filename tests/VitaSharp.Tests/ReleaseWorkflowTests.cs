@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
@@ -106,9 +107,14 @@ public sealed class ReleaseWorkflowTests : IDisposable
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir, file), "package");
         }
-        string scriptPath = Path.Combine(_work, "collect.sh");
-        File.WriteAllText(scriptPath, "set -euo pipefail\n" + script);
-        var psi = new ProcessStartInfo(bash, ["collect.sh"])
+        return Run(bash, script);
+    }
+
+    private (int Code, string Output) Run(string bash, string script, params string[] arguments)
+    {
+        Directory.CreateDirectory(_work);
+        File.WriteAllText(Path.Combine(_work, "step.sh"), "set -euo pipefail\n" + script);
+        var psi = new ProcessStartInfo(bash, ["step.sh", .. arguments])
         {
             WorkingDirectory = _work,
             RedirectStandardOutput = true,
@@ -139,6 +145,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
         // build/build-android-apk.sh names the APK VitaSharp-<VERSION>-android-arm64.apk
         string android = literal.Single(a => a.Contains("android", StringComparison.Ordinal));
         files.Add((android, "VitaSharp-ci-7-android-arm64.apk"));
+        files.Add((literal.Single(a => a.Contains("libretro", StringComparison.Ordinal)), "vitasharp-libretro.zip"));
         return files;
     }
 
@@ -151,6 +158,15 @@ public sealed class ReleaseWorkflowTests : IDisposable
             {
                 Skip = "no bash: install Git for Windows (its bin/bash.exe), or bash on Linux/macOS";
             }
+        }
+    }
+
+    /// <summary>As <see cref="BashFactAttribute"/>, with data.</summary>
+    public sealed class BashTheoryAttribute : TheoryAttribute
+    {
+        public BashTheoryAttribute()
+        {
+            Skip = new BashFactAttribute().Skip;
         }
     }
 
@@ -172,20 +188,102 @@ public sealed class ReleaseWorkflowTests : IDisposable
         string[] collected = Directory.GetFiles(Path.Combine(_work, "release")).Select(Path.GetFileName).Order().ToArray()!;
         Assert.Contains("VitaSharp-1.2.3-android-arm64.apk", collected);
         Assert.Contains("VitaSharp-1.2.3-win-x64-setup.exe", collected);
-        Assert.Equal(7, collected.Length);
+        Assert.Contains("vitasharp-libretro.zip", collected);
+        Assert.Equal(8, collected.Length);
     }
 
+    /// <summary>build/libretro-zip packs the systems that were built, warns about the others, and keeps the Linux and macOS programs executable.</summary>
     [BashFact]
-    public void AReleaseWithoutTheApkFails()
+    public void TheLibretroZipHasEverySystemThatWasBuilt()
+    {
+        string files = Path.Combine(_work, "files");
+        Directory.CreateDirectory(Path.Combine(files, "core", "ffmpeg"));
+        string[] names = ["VitaSharp-Instalador-Windows.exe", "VitaSharp-Instalador-Linux", "core/vitasharp_libretro.dll", "core/vitasharp_libretro.so", "core/vitasharp_libretro.info", "core/ffmpeg/libavcodec.so.62"];
+        foreach (string name in names)
+        {
+            File.WriteAllText(Path.Combine(files, name), name);
+        }
+
+        string zip = Path.Combine(_work, "release", "vitasharp-libretro.zip");
+        string script = Path.Combine(Root(), "build", "libretro-zip.sh").Replace('\\', '/');
+        (int code, string output) = Run(Bash()!, "bash \"$@\"\n", script, files.Replace('\\', '/'), zip.Replace('\\', '/'));
+        Assert.True(code == 0, output);
+        Assert.Contains("vitasharp-libretro.zip has no macOS", output);
+        Assert.DoesNotContain("has no Linux", output);
+        using (ZipArchive archive = ZipFile.OpenRead(zip))
+        {
+            var modes = archive.Entries.Where(e => e.Name.Length > 0).ToDictionary(e => e.FullName, e => (e.ExternalAttributes >> 16) & 0x1FF);
+            Assert.Equal([.. names.Concat(["LICENSE", "LEIA-ME-README.txt"]).Select(n => "vitasharp-libretro/" + n).Order()], modes.Keys.Order());
+            Assert.Equal(Convert.ToInt32("755", 8), modes["vitasharp-libretro/VitaSharp-Instalador-Linux"]);
+            Assert.Equal(Convert.ToInt32("644", 8), modes["vitasharp-libretro/core/vitasharp_libretro.so"]);
+        }
+
+        (code, output) = Run(Bash()!, ReleaseStep("Check that no firmware is included"));
+        Assert.True(code == 0, output);
+
+        // what unzip gives: only entries made by Unix have those permissions
+        (code, output) = Run(Bash()!, "unzip -Z release/vitasharp-libretro.zip");
+        Assert.True(code == 0, output);
+        Assert.Matches(@"-rwxr-xr-x\s+\S+ unx .*VitaSharp-Instalador-Linux", output);
+    }
+
+    private static string ReleaseStep(string name)
+    {
+        return StepScript(Path.Combine(Root(), ".github", "workflows", "release.yml"), name);
+    }
+
+    private void WriteZip(string package, string entry, string text)
+    {
+        Directory.CreateDirectory(Path.Combine(_work, "release"));
+        using ZipArchive archive = ZipFile.Open(Path.Combine(_work, "release", package), ZipArchiveMode.Create);
+        using var writer = new StreamWriter(archive.CreateEntry(entry).Open());
+        writer.Write(text);
+    }
+
+    /// <summary>The libretro zip has only the files of build/libretro-zip; no package has firmware, keys or licences.</summary>
+    [BashTheory]
+    [InlineData("vitasharp-libretro.zip", "vitasharp-libretro/core/libshaderc_shared.dylib", true)]
+    [InlineData("vitasharp-libretro.zip", "vitasharp-libretro/core/vitasharp_libretro.so.dbg", false)]
+    [InlineData("vitasharp-libretro.zip", "vitasharp-libretro/retroarch.cfg", false)]
+    [InlineData("VitaSharp-1.2.3-win-x64.zip", "VitaSharp/anything", true)]
+    [InlineData("VitaSharp-1.2.3-win-x64.zip", "VitaSharp/work.bin", false)]
+    [InlineData("VitaSharp-1.2.3-win-x64.zip", "VitaSharp/os0/kd/a", false)]
+    public void APackageWithFilesThatDoNotBelongInItIsNotPublished(string package, string entry, bool published)
+    {
+        WriteZip(package, entry, "");
+        (int code, string output) = Run(Bash()!, ReleaseStep("Check that no firmware is included"));
+        Assert.True(published == (code == 0), output);
+    }
+
+    /// <summary>The files of a system that name a person's folder leave the libretro zip; the runners' own folders are not personal.</summary>
+    [BashTheory]
+    [InlineData("core/vitasharp_libretro.dll", @"C:\Users\{0}\a", "someone", "*.dll")]
+    [InlineData("core/ffmpeg/libavcodec.so.62", "/home/{0}/a", "someone", "*.so.*")]
+    [InlineData("core/vitasharp_libretro.dll", @"C:\Users\{0}\a", "runneradmin", null)]
+    [InlineData("core/vitasharp_libretro.so", "/home/{0}/a", "runner", null)]
+    public void FilesThatNameAPersonalFolderLeaveTheLibretroZip(string entry, string path, string user, string? removed)
+    {
+        WriteZip("vitasharp-libretro.zip", "vitasharp-libretro/" + entry, "\0" + string.Format(path, user) + "\0");
+        // Git for Windows has no zip: what it would be asked to remove is enough
+        (int code, string output) = Run(Bash()!, "zip() { echo \"removed: $*\"; }\n" + ReleaseStep("Check that no personal folder is included"));
+        Assert.True(code == 0, output);
+        Assert.Equal(removed != null, output.Contains("removed: ", StringComparison.Ordinal));
+        Assert.Contains(removed ?? "", output);
+    }
+
+    [BashTheory]
+    [InlineData("VitaSharp-ci-7-android-arm64.apk", "VitaSharp-1.2.3-android-arm64.apk")]
+    [InlineData("vitasharp-libretro.zip", "vitasharp-libretro.zip")]
+    public void AReleaseWithoutTheApkOrTheLibretroZipFails(string missing, string named)
     {
         string? bash = Bash();
         string root = Root();
         (List<string> literal, List<string> rids) = UploadedPackages(Path.Combine(root, ".github", "workflows", "ci.yml"));
         string script = StepScript(Path.Combine(root, ".github", "workflows", "release.yml"), "Collect the packages");
         List<(string, string)> files = CiPackages(literal, rids);
-        files.RemoveAll(f => f.Item2.EndsWith(".apk", StringComparison.Ordinal));
+        files.RemoveAll(f => f.Item2 == missing);
         (int code, string output) = Collect(bash!, script, files);
         Assert.NotEqual(0, code);
-        Assert.Contains("missing package VitaSharp-1.2.3-android-arm64.apk", output);
+        Assert.Contains("missing package " + named, output);
     }
 }

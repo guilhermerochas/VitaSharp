@@ -44,6 +44,9 @@ At its start the core logs each library's version and where it came from: `libre
 dotnet publish src/VitaSharp.LibretroSetup -c Release -r <rid> --self-contained -p:PublishSingleFile=true -o <folder>
 ```
 
+`build/publish.sh --libretro` and `build/publish.ps1 -Libretro` publish both for the system they run on, and `build/libretro-zip`
+packs the systems there are into the `vitasharp-libretro.zip` of the Releases page. The CI does it on each system's own runner.
+
 The games are there as on the memory card: `ux0/app/<title ID>/eboot.bin`, with `ux0/patch`, `ux0/addcont` and `ux0/license` beside it. The core
 opens that `eboot.bin` with the licence, update and add-ons of the same card (`FirmwareLayout.CardRootOf`). The firmware and the saves stay
 where the core has them. Each `.pkg` is always asked for its licence, as most have the same name. A package is only deleted when

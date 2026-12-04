@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=70e9155b093d7b7fc6b0fc60b3a3095171ed9362770b39414d767f6d60664446 -->
+<!-- pair: README.pt-BR.md sha256=5cd05c5cc272f4d438ea15fb534341c493c21a5ea785cd32e6001a8ccc2d46bb -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -218,9 +218,10 @@ app first. Details on the app, its screens and building it: [Android guide](docs
 
 VitaSharp is also a core for libretro frontends. In RetroArch, for example:
 
-1. Copy `vitasharp_libretro` and the files next to it to the folder `cores`, its `.info` file to `info`, and `PSVUPDAT.PUP` (optional) to `system`.
-2. Unpack your games with **VitaSharp for libretro**: choose a folder, then the `.pkg` (with its license), `.vpk` or `.zip` files.
-3. Load the VitaSharp core and open the game's `eboot.bin`.
+1. Download `vitasharp-libretro.zip` (one file for Windows, Linux and macOS) from the Releases page and unpack it.
+2. Copy the core of your system to the folder `cores`, its `.info` file to `info`, and `PSVUPDAT.PUP` (optional) to `system`.
+3. Install your games with the `VitaSharp-Instalador` of your system: choose a folder, then the `.pkg` (with its license), `.vpk` or `.zip` files.
+4. Load the VitaSharp core and open the game's `eboot.bin`.
 
 Details: [libretro guide](docs/libretro-install.md).
 

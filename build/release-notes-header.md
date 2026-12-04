@@ -3,6 +3,8 @@ VitaSharp is an experimental PlayStation Vita emulator. Every package is self-co
 **Which file?** Windows: `-setup.exe` (installer) or `.zip`. Linux: `.AppImage` or `.tar.gz`. macOS: `.dmg` or
 `.app.zip` (Apple Silicon). All of them are Native AOT builds (fast start, small, no `il` CPU backend); other
 platforms and ReadyToRun builds can be made from the source with `build/publish.sh` / `build/publish.ps1`.
+Only for a libretro frontend (RetroArch and others): `vitasharp-libretro.zip` has the core and the games' installer of every
+system, without the app.
 `SHA256SUMS.txt` lists the checksums (`sha256sum -c SHA256SUMS.txt --ignore-missing`).
 
 **Firmware is not included.** Games run without it. For the system fonts, the few libraries VitaSharp does not

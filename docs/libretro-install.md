@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.pt-BR.md sha256=0101c816d31f07c7218fe0f1dddc0270afcb1c126359b0599e5f64c1915821a6 -->
+<!-- pair: libretro-install.pt-BR.md sha256=ddc312acea8ccbf5ba2ac34f9f4fdb95fd104ecfb282e31439a9c67a7cec29bc -->
 # PS Vita games in your libretro frontend
 
 *[Português](libretro-install.pt-BR.md)*
@@ -7,7 +7,7 @@ For people who play in a libretro frontend. You do not need the VitaSharp app. T
 the files go to its folders for the same things.
 
 > [!NOTE]
-> There is no ready download yet: for now the core and the installer have to be [built from the source](notes/libretro.md#the-installer).
+> Download `vitasharp-libretro.zip` from the [Releases page](https://github.com/guilhermerochas/VitaSharp/releases): the core and the installer are in it.
 > They include no games, firmware or Sony code. Use games and licenses of your own.
 
 ## 1. Copy the core
@@ -16,7 +16,7 @@ Close RetroArch and copy to its folder (**Settings > Directory** shows where eac
 
 | What | Where |
 |---|---|
-| `vitasharp_libretro.dll` (`.so` on Linux, `.dylib` on macOS) and everything else next to it | `cores` |
+| From the zip's folder `core`, the `.dll` (Windows), `.so` (Linux) or `.dylib` (macOS) files, and the folder `ffmpeg` (Windows and Linux) | `cores` |
 | `vitasharp_libretro.info` | `info` |
 | `PSVUPDAT.PUP` and `PSP2UPDAT.PUP`, the official firmware and fonts ([where to get both](../README.md#firmware-and-system-fonts)) | `system` |
 
