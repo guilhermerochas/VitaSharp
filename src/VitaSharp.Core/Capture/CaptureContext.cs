@@ -268,6 +268,12 @@ public static class CaptureContext
             sb.AppendLine(l);
         }
 
+        // the Near service: what the program asked, who answers and the code returned (Hle/Modules/Near.Client.cs)
+        if (emu.Hle.Modules.OfType<Hle.Modules.NearUtil>().FirstOrDefault()?.CaptureLine() is { } near)
+        {
+            sb.AppendLine(near);
+        }
+
         // CPU exceptions delivered to guest exception handlers (SceExcpmgr chain): kind, pc, handler, outcome
         foreach (string l in emu.Vita.CpuExceptions.Lines())
         {

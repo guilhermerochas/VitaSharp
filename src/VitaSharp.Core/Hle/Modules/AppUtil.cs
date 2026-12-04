@@ -56,7 +56,7 @@ public sealed partial class AppUtil : HleModule
     bool _initialized;
 
     /// <summary>SDK version the main module was built with (SceProcessParam +0xC, as sceKernelGetMainModuleSdkVersion).</summary>
-    uint MainModuleSdkVersion()
+    internal uint MainModuleSdkVersion()
     {
         uint pp = Emu.Linker.ProcessParam;
         if (pp == 0 || GuestMemory.R32(pp + 4) != 0x32505350 /* "PSP2" */ || GuestMemory.R32(pp + 8) == 0) return 0;
