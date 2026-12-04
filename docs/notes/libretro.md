@@ -19,6 +19,29 @@ linker step fails. The result is `vitasharp_libretro.dll`, `.so` or `.dylib`. Th
 instead, which `tests/VitaSharp.Tests/LibretroCoreTests.cs` drives through the exported functions' pointers with the
 callbacks of a fake frontend.
 
+## The installer
+
+`src/VitaSharp.RetroArch` does what "Install and use" below says, for people who have only RetroArch: a window
+([guide](../retroarch.md)) and a command line (`--help`).
+
+```
+dotnet publish src/VitaSharp.RetroArch -c Release -o <folder>
+```
+
+It looks for the core next to itself: publish the core into `<folder>/core`, or give `--core=<folder>`.
+
+| File | What |
+|---|---|
+| `RetroArchFolders.cs` | RetroArch's folders from `retroarch.cfg` |
+| `RetroArchPlaylist.cs` | the playlist "Sony - PlayStation Vita"; what the person has in it stays |
+| `RetroArchDatabase.cs` | a game's name in RetroArch's own database (`.rdb`), by title ID |
+| `RetroArchSetup.cs` | the core, firmware (`FirmwareInstaller`) and games (`PkgInstaller`, `VpkInstaller`), thumbnails |
+| `SetupWindow.cs`, `Program.cs` | the window (the launcher's `Kit` and licence question), the command line |
+
+A game enters the playlist only when its files are complete. Its thumbnails are its own `icon0.png` and `pic0.png`: RetroArch's
+collection had box art of 9 PS Vita games on 04/12/2026, and RetroArch downloads one by itself only when the file is missing.
+`retroarch-setup.log`, next to the data folder, is what a person sends about a failure.
+
 ## Install and use
 
 1. `vitasharp_libretro` (`.dll`, `.so`, `.dylib`) and the shaderc library of the same publish folder (`shaderc_shared.dll`,
@@ -134,4 +157,4 @@ them, so a report from RetroArch is not read as one from the desktop.
 5. Save states.
 6. Touch, motion, text entry.
 7. `RETRO_HW_CONTEXT_VULKAN`.
-8. Packages: the core, shaderc and the `.info` file in the release builds, Android (`arm64`), the F8 capture.
+8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`), the F8 capture.

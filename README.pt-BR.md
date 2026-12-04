@@ -214,6 +214,11 @@ mantém os seus dados. Um APK que você mesmo compila, ou de um fork, é assinad
 desinstalar o app antigo antes. Detalhes do app, das telas e de como compilá-lo: [guia do Android](docs/user-guide.pt-BR.md#android)
 e [`docs/android/README.md`](docs/android/README.md).
 
+### RetroArch
+
+Joga só no RetroArch? O [guia do RetroArch](docs/retroarch.pt-BR.md) instala o core e os seus jogos nele, sem mais nada do
+VitaSharp.
+
 ### Atualizações
 
 Os pacotes do desktop procuram uma versão nova ao abrir (**Configurações > Geral > Atualizações**: liga/desliga, canal,

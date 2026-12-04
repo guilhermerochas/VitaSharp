@@ -1,0 +1,79 @@
+# Jogos de PS Vita no RetroArch
+
+*[English](retroarch.md)*
+
+Para quem joga só no RetroArch. Você não precisa do aplicativo VitaSharp: o programa **VitaSharp para o RetroArch**
+(`VitaSharp.RetroArch`) põe o core, o seu firmware e os seus jogos no lugar, e os jogos aparecem no RetroArch já com imagem.
+
+> [!NOTE]
+> Este programa ainda não tem um download pronto: por enquanto é preciso [compilá-lo do código (em inglês)](notes/libretro.md#the-installer).
+> Ele não inclui jogos, firmware nem código da Sony. Use os seus próprios jogos e licenças.
+
+## Do que você precisa
+
+- O RetroArch no Windows, Linux ou macOS, aberto pelo menos uma vez. **Feche o RetroArch** antes de instalar alguma coisa.
+- Uma placa de vídeo com Vulkan.
+- Os seus jogos: um `.pkg` com a licença (um arquivo `work.bin` ou `.rif`, ou o texto zRIF), ou um `.vpk` ou `.zip`.
+
+## 1. Instale o core
+
+1. Abra o **VitaSharp para o RetroArch**. A primeira linha mostra o RetroArch encontrado. Se for o errado ou nenhum, clique em
+   **Escolher pasta** e escolha a pasta que tem o arquivo `retroarch.cfg`.
+2. Na linha **Core do VitaSharp**, clique em **Instalar**. Se ele pedir uma pasta, escolha a que tem os arquivos do core.
+
+## 2. Instale o firmware (opcional, recomendado)
+
+Muitos jogos abrem sem ele. Com ele, os jogos usam as bibliotecas e as fontes do próprio console.
+
+1. Baixe o software do sistema no site da PlayStation. O arquivo é o `PSVUPDAT.PUP`.
+2. Na linha **Firmware**, clique em **Instalar** e escolha o arquivo. Faça o mesmo com o pacote de fontes, que é outro
+   `PSVUPDAT.PUP` ([onde baixar os dois](../README.pt-BR.md#firmware-e-fontes-do-sistema)).
+
+## 3. Instale os seus jogos
+
+1. Na linha **Jogos**, clique em **Instalar jogo** e escolha o arquivo. Também dá para arrastá-lo para a janela.
+2. Um `.pkg` pede a licença: escolha o seu `work.bin` ou `.rif`, ou cole o zRIF.
+3. Espere a mensagem de que o jogo está no RetroArch. Se você cancelar, o jogo não entra na lista.
+
+## 4. Jogue
+
+1. Abra o RetroArch e vá em **Listas de reprodução**, depois **Sony - PlayStation Vita**.
+2. Escolha o jogo e depois **Executar**.
+
+A primeira abertura de um jogo é mais lenta. Os jogos da lista têm o próprio ícone como imagem. A coleção do RetroArch tem a
+capa de pouquíssimos jogos de PS Vita; quando tiver a do seu, **Baixar miniaturas**, no jogo, traz a capa. Uma imagem que
+você mesmo pôs fica.
+
+## Você já tem o VitaSharp?
+
+O RetroArch pode usar os mesmos jogos, firmware e saves, sem copiar nada:
+
+1. Na pasta `system` do RetroArch, crie uma pasta chamada `VitaSharp` e, nela, um arquivo de texto chamado `data-root.txt`.
+2. Escreva nele só o caminho completo da pasta de dados do VitaSharp (no aplicativo: **Configurações > Avançado > Pasta de
+   dados**).
+3. No **VitaSharp para o RetroArch**, clique em **Instalar** (ou **Instalar de novo**) na linha **Core do VitaSharp**: todos
+   os seus jogos entram na lista.
+
+Não rode o mesmo jogo nos dois ao mesmo tempo.
+
+## Onde ficam os seus saves
+
+Na pasta `system` do RetroArch: `VitaSharp/fs/ux0/user/00/savedata`, uma pasta por jogo. Copie essa pasta para ter um backup.
+Com o `data-root.txt`, eles ficam na pasta de dados do próprio VitaSharp.
+
+## O que ainda não funciona
+
+- Som.
+- Estados salvos, voltar no tempo e avanço rápido do RetroArch. Use os saves do próprio jogo.
+- Pausar: o jogo continua enquanto o menu do RetroArch está aberto.
+- As telas de toque, o movimento e digitar texto: os jogos que precisam deles param ali.
+- Títulos de PSP, PSone e PlayStation Mobile.
+
+## Deu errado?
+
+- **O jogo não está na lista:** feche o RetroArch e abra de novo.
+- **O RetroArch está sem a pasta de sistema:** no RetroArch, **Configurações > Diretório > Sistema/BIOS**.
+- **A lista está num formato que este programa não altera:** no RetroArch, **Configurações > Listas de reprodução**, desligue
+  **Salvar listas usando o formato antigo** e **Compactar listas de reprodução**.
+- **Qualquer outra coisa:** [relate](../README.pt-BR.md#relatar-um-bug) com o arquivo `retroarch-setup.log`, que fica na pasta
+  `system` do RetroArch, dentro de `VitaSharp`. Ele não tem o seu nome de usuário nem as suas licenças.

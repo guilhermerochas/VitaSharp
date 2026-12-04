@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Installs the libretro core, the firmware and games into a RetroArch, for people who use only that
+    (docs/notes/libretro.md). Without arguments it opens a window with the launcher's look; with them it is a command line.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>$(VitaSharpDotnet)</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>VitaSharp.RetroArch</RootNamespace>
+    <RuntimeIdentifiers>win-x64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
+    <CETCompat>false</CETCompat>
+    <ApplicationIcon>..\VitaSharp.Desktop\Assets\VitaSharp.ico</ApplicationIcon>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VitaSharp.Core\VitaSharp.Core.csproj" />
+    <!-- the launcher's window kit and its licence question -->
+    <ProjectReference Include="..\VitaSharp.Desktop\VitaSharp.Desktop.csproj" />
+    <InternalsVisibleTo Include="VitaSharp.Tests" />
+  </ItemGroup>
+
+</Project>

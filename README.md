@@ -214,6 +214,11 @@ data. An APK you build yourself, or from a fork, is signed with another key: And
 app first. Details on the app, its screens and building it: [Android guide](docs/user-guide.md#android) and
 [`docs/android/README.md`](docs/android/README.md).
 
+### RetroArch
+
+Playing only in RetroArch? The [RetroArch guide](docs/retroarch.md) installs the core and your games into it, with nothing
+else from VitaSharp.
+
 ### Updates
 
 The desktop packages look for a new version when they open (**Settings > General > Updates**: on/off, channel,

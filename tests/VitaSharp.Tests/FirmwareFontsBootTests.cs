@@ -21,7 +21,7 @@ public class FirmwareFontsBootTests
     }
 
     /// <summary>A system update as Sony ships it: os0 and vs0 (with the shell), no sa0.</summary>
-    private static byte[] SystemUpdatePup() => FirmwareTests.BuildPup(
+    internal static byte[] SystemUpdatePup() => FirmwareTests.BuildPup(
         (0x100, "3.74\n"u8.ToArray()),
         (0x303, FirmwareTests.BuildSpkg(SpkgType.Os0, FirmwareTests.BuildFat12(new()
         {

@@ -6,6 +6,8 @@
     <ProjectReference Include="..\VitaSharp.Renderer.Vulkan\VitaSharp.Renderer.Vulkan.csproj" />
     <!-- tests/VitaSharp.Tests: the front-end logic outside the UI (scripted input, launcher settings) -->
     <InternalsVisibleTo Include="VitaSharp.Tests" />
+    <!-- the window kit and the licence question -->
+    <InternalsVisibleTo Include="VitaSharp.RetroArch" />
   </ItemGroup>
 
   <ItemGroup>

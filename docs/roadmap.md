@@ -3556,13 +3556,18 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [ ] [P2][P] O core NativeAOT não acha o `e_sqlite3` ao lado dele (`DllNotFoundException` em `SqliteVsh.Init`): só afeta
     quem usa o SceSqliteVsh em HLE (com o firmware instalado roda o módulo dele). Procurar na pasta do core, como o
     `ShadercLoader.LibraryFolder`, com teste.
+  - [x] Instalador para quem só tem o RetroArch (`src/VitaSharp.RetroArch`, janela e linha de comando): core, firmware,
+    jogos, lista "Sony - PlayStation Vita" com imagens. Guia: `docs/retroarch.md`. Falta o usuário testar no RetroArch dele:
+    instalar um jogo e abri-lo pela lista.
+  - [ ] [P2][P] Instalador do RetroArch: escolher na janela a pasta de um VitaSharp já instalado (hoje é escrever o
+    `data-root.txt` à mão).
   - [ ] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
     `audio_sample_batch`.
   - [ ] Fatia 4: VPK, pasta `save` do frontend, opções do core, mensagens de erro.
   - [ ] Fatia 5: estados salvos no `retro_serialize` (rewind).
   - [ ] Fatia 6: toque (ponteiro), movimento e teclado.
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).
-  - [ ] Fatia 8: pacotes com o core, o shaderc e o arquivo `.info`, Android, captura F8 com o nome do frontend; validar no RetroArch
+  - [ ] Fatia 8: pacotes com o instalador, o core, o shaderc e o arquivo `.info`, Android, captura F8 com o nome do frontend; validar no RetroArch
     (Windows, Linux e Android).
 - [x] Sugestão de layout novo para o launcher do desktop (pedido do usuário, 07/11/2026), como foi feito para o app
   Android: proposta de um visual moderno e próprio do VitaSharp (o usuário citou o Ryujinx só como exemplo de visual
