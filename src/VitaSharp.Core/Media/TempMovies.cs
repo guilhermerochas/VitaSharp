@@ -39,6 +39,24 @@ public static class TempMovies
             && path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>Deletes a spooled movie when its player closes it. The path may come from a save state, so nothing else is
+    /// ever deleted.</summary>
+    public static void Delete(string path)
+    {
+        if (!IsSpool(path))
+        {
+            return;
+        }
+
+        try
+        {
+            File.Delete(path);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
     /// <summary>The bytes a save state keeps for <paramref name="path"/>: the spooled movie's content, or null for a
     /// movie that is a file of the game (reopened from its path on load).</summary>
     public static byte[]? ReadForState(string? path)

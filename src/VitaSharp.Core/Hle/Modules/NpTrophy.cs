@@ -103,7 +103,7 @@ public sealed partial class NpTrophy : HleModule
 
     TrophySet? Load(string commId)
     {
-        var trp = Emu.Vfs.Resolve($"app0:sce_sys/trophy/{commId}/TROPHY.TRP");
+        var trp = Io.SafePath.IsName(commId) ? Emu.Vfs.Resolve($"app0:sce_sys/trophy/{commId}/TROPHY.TRP") : null;
         if (trp == null || !File.Exists(trp))
         {
             Log.Warn($"Trophy: {commId}/TROPHY.TRP not found");

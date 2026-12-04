@@ -186,8 +186,7 @@ public sealed class LiveAreaTemplate
             return null;
         }
 
-        string p = Io.Vfs.ResolveCaseInsensitive(ContentsDir, file.Replace('\\', '/'));
-        return File.Exists(p) ? p : null;
+        return Io.Vfs.ResolveUnder(ContentsDir, file) is { } p && File.Exists(p) ? p : null;
     }
 
     private static LiveAreaItem ParseItem(XElement li)

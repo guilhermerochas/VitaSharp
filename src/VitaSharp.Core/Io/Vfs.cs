@@ -278,6 +278,13 @@ public sealed class Vfs
     /// <summary>Normalizes "." and ".." segments.</summary>
     private static string Normalize(string rel)
     {
+        // almost every path is already normal: nothing to rebuild
+        if (rel.Length == 0 || (rel[0] is not ('/' or '.') && rel[^1] != '/' && !rel.Contains("//", StringComparison.Ordinal)
+            && !rel.Contains("/.", StringComparison.Ordinal)))
+        {
+            return rel;
+        }
+
         var parts = new List<string>();
         foreach (string p in rel.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -300,10 +307,17 @@ public sealed class Vfs
         return string.Join('/', parts);
     }
 
+    /// <summary>The host path of a guest path, or null when no device serves it or it names nothing that can be inside
+    /// the device's folder (<see cref="SafePath.IsInside"/>): no such file, for the guest.</summary>
     public string? Resolve(string vitaPath, bool forWrite = false)
     {
         (string? dev, string? rel) = Split(vitaPath);
         rel = Normalize(rel);
+        if (!SafePath.IsInside(rel))
+        {
+            return null;
+        }
+
         if (_replayLayers.Count > 0 && _replayLayers.TryGetValue(dev, out string? layer) && ResolveReplayLayer(dev, layer, rel, forWrite) is { } replayed)
         {
             return replayed;
@@ -331,6 +345,26 @@ public sealed class Vfs
         }
 
         return ResolveCaseInsensitive(root, rel);
+    }
+
+    /// <summary>Whether a host path that came from a save state (maybe another person's) is in a folder the program's
+    /// devices serve: the data folder, or the application's own folder when it was opened from elsewhere.</summary>
+    public bool Serves(string hostPath)
+    {
+        if (hostPath.Length == 0 || hostPath.Contains('\0'))
+        {
+            return false;
+        }
+
+        string full = Path.GetFullPath(hostPath);
+        return IsUnder(FsRoot, full) || _mounts.Values.Any(root => IsUnder(root, full)) || _app0Overlays.Exists(root => IsUnder(root, full))
+            || _pfsViews.Values.Any(root => IsUnder(root, full)) || _replayLayers.Values.Any(root => IsUnder(root, full));
+    }
+
+    private static bool IsUnder(string root, string fullPath)
+    {
+        string folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
+        return fullPath.StartsWith(folder, s_caseSensitiveHost ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>The layer's entry for a read; for a write, the layer's file goes to the device's own folder first (copy
@@ -372,6 +406,11 @@ public sealed class Vfs
     {
         (string? dev, string? rel) = Split(vitaPath);
         rel = Normalize(rel);
+        if (!SafePath.IsInside(rel))
+        {
+            return null;
+        }
+
         bool app0 = dev.Equals("app0", StringComparison.OrdinalIgnoreCase);
         List<string> overlays = app0 ? _app0Overlays : _pfsViews.TryGetValue(dev, out string? view) ? [view] : [];
         if (overlays.Count == 0)
@@ -415,6 +454,14 @@ public sealed class Vfs
         return true;
     }
 
+    /// <summary>The host path of <paramref name="rel"/>, text of the guest (a game's LiveArea, a theme), under
+    /// <paramref name="root"/>; null when it would leave that folder.</summary>
+    public static string? ResolveUnder(string root, string rel)
+    {
+        string normalized = NormalizeRelative(rel);
+        return SafePath.IsInside(normalized) ? ResolveCaseInsensitive(root, normalized) : null;
+    }
+
     /// <summary>
     /// Resolves <paramref name="rel"/> ("dir/sub/file", '/'-separated) under <paramref name="root"/> the way the
     /// Vita's case-insensitive file systems would: on case-sensitive hosts (Linux, Android, case-sensitive APFS) every
@@ -425,7 +472,8 @@ public sealed class Vfs
     public static string ResolveCaseInsensitive(string root, string rel)
     {
         rel = rel.Replace('\\', '/');
-        string direct = Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar));
+        // Join, not Combine: the name never replaces the root
+        string direct = Path.Join(root, rel.Replace('/', Path.DirectorySeparatorChar));
         if (!s_caseSensitiveHost || rel.Length == 0 || File.Exists(direct) || Directory.Exists(direct))
         {
             return direct;
@@ -446,7 +494,7 @@ public sealed class Vfs
         }
         for (; i < parts.Length; i++)
         {
-            cur = Path.Combine(cur, parts[i]);
+            cur = Path.Join(cur, parts[i]);
         }
 
         return cur;
@@ -460,7 +508,7 @@ public sealed class Vfs
 
     private static string? FindEntry(string dir, string name)
     {
-        string exact = Path.Combine(dir, name);
+        string exact = Path.Join(dir, name);
         if (File.Exists(exact) || Directory.Exists(exact))
         {
             return exact;

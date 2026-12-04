@@ -6788,6 +6788,11 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
+- [x] [P1][M] **Um programa do Vita alcançava arquivos fora da pasta de dados** (03/12/2026): no Windows, um caminho com uma
+  unidade depois de `ux0:` abria o disco do PC; um título `../..` nas montagens do SceAppMgr e do SceAppUtil, a assinatura de
+  troféus, o LiveArea, os temas e o pkg também saíam da pasta, e um save state podia abrir ou apagar um arquivo do PC como
+  filme. A regra fica em `SafePath` (só texto, sem disco): para o Vita, o que sai é arquivo inexistente. Um link posto pelo
+  usuário dentro da pasta de dados continua sendo seguido. Testes: `GuestPathEscapeTests`, `SpooledMovieStateTests`.
 - [ ] [P2][M] **Iris Xe: a arma do Killzone: Mercenary (PCSC00045) não é desenhada**, só o vidro da mira, com a configuração padrão
   (03/12/2026, 2 de 2 execuções; na GTX 1650 aparece). Com `VITASHARP_PIPELINE_LIBRARY=1` (desligada por padrão) o driver
   Intel também cai no 1º quadro (igvk64.dll, `CmdDrawIndexed`), 2 de 2. Por onde começar: o mesmo quadro nas duas GPUs e

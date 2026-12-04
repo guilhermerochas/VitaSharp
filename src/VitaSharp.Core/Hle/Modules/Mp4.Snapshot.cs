@@ -84,7 +84,7 @@ public sealed partial class Mp4
                 int c = r.ReadInt32();
                 for (int k = 0; k < c; k++) enabled.Add(r.ReadInt32());
                 DemuxedUnit? last = r.ReadBool() ? new DemuxedUnit(r.ReadInt32(), r.ReadBytes() ?? [], r.ReadInt64(), r.ReadInt64(), r.ReadBool()) : null;
-                var demux = host != null && System.IO.File.Exists(host) ? Mp4Demuxers.Open(host) : null;
+                var demux = host != null && AvPlayer.MayOpen(Emu.Vfs, host) && System.IO.File.Exists(host) ? Mp4Demuxers.Open(host) : null;
                 if (demux == null) throw new SnapshotException($"the movie {host} of the saved session cannot be opened");
                 bool resumed = last != null && SeekPast(demux, last, enabled);
                 var f = new File { Demux = demux, TempPath = temp, HostPath = host, Buffer = buf, BufferSize = size, Last = last };

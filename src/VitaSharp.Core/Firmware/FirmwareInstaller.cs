@@ -470,7 +470,8 @@ public static class FirmwareInstaller
                     foreach (FsImageEntry fsImageEntry in l.Entries)
                     {
                         ct.ThrowIfCancellationRequested();
-                        string host = Path.Combine(dest, fsImageEntry.Path.Replace('/', Path.DirectorySeparatorChar));
+                        Io.SafePath.Require(fsImageEntry.Path);
+                        string host = Path.Join(dest, fsImageEntry.Path.Replace('/', Path.DirectorySeparatorChar));
                         if (fsImageEntry.IsDirectory)
                         {
                             Directory.CreateDirectory(host);

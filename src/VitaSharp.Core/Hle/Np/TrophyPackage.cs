@@ -313,6 +313,11 @@ public static class TrophyUnlocks
 
     public static void SaveSignature(string fsRoot, string commId, byte[] sign)
     {
+        if (!Io.SafePath.IsName(commId))
+        {
+            return;
+        }
+
         string path = SignaturePathFor(fsRoot, commId);
         try
         {
@@ -325,6 +330,11 @@ public static class TrophyUnlocks
 
     public static byte[]? LoadSignature(string fsRoot, string commId)
     {
+        if (!Io.SafePath.IsName(commId))
+        {
+            return null;
+        }
+
         try
         {
             string path = SignaturePathFor(fsRoot, commId);

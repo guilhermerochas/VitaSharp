@@ -72,9 +72,11 @@ public sealed partial class AvPlayer
         }
 
         string relative = normalized[(fs + 4)..];
-        string candidate = Path.Combine(fsRoot, relative.Replace('/', Path.DirectorySeparatorChar));
-        return File.Exists(candidate) ? candidate : savedPath;
+        return Io.Vfs.ResolveUnder(fsRoot, relative) is { } candidate && File.Exists(candidate) ? candidate : savedPath;
     }
+
+    /// <summary>A movie a state names may be opened: one of the program's files, or a spooled one.</summary>
+    internal static bool MayOpen(Io.Vfs vfs, string path) => vfs.Serves(path) || TempMovies.IsSpool(path);
 
     void BeforeSnapshotLoad()
     {
@@ -92,6 +94,12 @@ public sealed partial class AvPlayer
                 if (p.RestoreRunning) p.Clock.Start();
                 if (p.RestoreUs < 0) continue;
                 p.SourcePath = HostPathOnThisDevice(p.SourcePath, Emu.Vfs.FsRoot);
+                if (!MayOpen(Emu.Vfs, p.SourcePath))
+                {
+                    Log.Warn($"Load state: AvPlayer does not open {Path.GetFileName(p.SourcePath)}, it is not one of the program's files");
+                    continue;
+                }
+
                 p.Media = MediaPlayers.Open(p.SourcePath);
                 if (p.Media == null) { Log.Warn($"Load state: AvPlayer cannot reopen {p.SourcePath}"); continue; }
                 p.Media.Loop = p.Looping;

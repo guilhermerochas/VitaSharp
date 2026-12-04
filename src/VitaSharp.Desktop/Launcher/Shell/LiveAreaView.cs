@@ -145,8 +145,7 @@ public sealed class LiveAreaView : ShellCanvas
 
     string? Io(string rel)
     {
-        var p = VitaSharp.Core.Io.Vfs.ResolveCaseInsensitive(_app.Path, rel);
-        return File.Exists(p) ? p : null;
+        return VitaSharp.Core.Io.Vfs.ResolveUnder(_app.Path, rel) is { } p && File.Exists(p) ? p : null;
     }
 
     static Rect R(LaRect r) => new(r.X, r.Y, r.W, r.H);

@@ -197,7 +197,7 @@ public sealed partial class AvPlayer : HleModule
         {
             var src = p.Sources.Dequeue();
             p.SourcePath = src;
-            p.Media = MediaPlayers.Open(src);
+            p.Media = MayOpen(Emu.Vfs, src) ? MediaPlayers.Open(src) : null; // the queue may come from a save state
             if (p.Media == null) Log.Warn($"AvPlayer: could not decode {src}");
         }
         // nothing left that plays: the player is at its end (sceAvPlayerIsActive answers 0)
@@ -567,7 +567,7 @@ public sealed partial class AvPlayer : HleModule
         foreach (var b in p.AudioBuffers) FreeGuest(p, b, false);
         foreach (var f in p.TempFiles)
         {
-            try { File.Delete(f); } catch (IOException) { }
+            TempMovies.Delete(f);
         }
         return 0;
     }

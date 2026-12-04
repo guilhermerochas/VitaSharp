@@ -211,7 +211,7 @@ public sealed partial class Mp4 : HleModule
 
         f.Demux?.Dispose();
         if (f.Buffer != 0) Emu.Memory.Free(f.Buffer);
-        if (f.TempPath.Length > 0) try { System.IO.File.Delete(f.TempPath); } catch (IOException) { }
+        TempMovies.Delete(f.TempPath);
         return 0;
     }
 
