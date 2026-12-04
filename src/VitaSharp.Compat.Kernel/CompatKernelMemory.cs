@@ -13,6 +13,9 @@ public sealed class CompatKernelMemory(AllegrexCore core)
 
     public const uint UserEnd = 0x0A000000;
 
+    /// <summary>The bytes of a kernel object's name, its end included.</summary>
+    private const int NameLength = 32;
+
     private readonly IAllegrexBus _bus = core.Bus;
 
     /// <summary>The uncached mirror of the user memory.</summary>
@@ -115,6 +118,12 @@ public sealed class CompatKernelMemory(AllegrexCore core)
         return text.ToString();
     }
 
+    /// <summary>A kernel object's name; null when the address is not user memory.</summary>
+    public string? ReadName(uint address)
+    {
+        return ReadText(address, NameLength - 1);
+    }
+
     /// <summary>Writes a word the title may not want: an address that is not an aligned user one is left alone.</summary>
     public void TryWrite32(uint address, uint value)
     {
@@ -128,7 +137,6 @@ public sealed class CompatKernelMemory(AllegrexCore core)
     /// <paramref name="values"/>.</summary>
     public uint WriteStatus(uint address, string name, ReadOnlySpan<uint> values)
     {
-        const int NameLength = 32;
         uint valuesAddress = address + 4 + NameLength;
         uint size = 4 + NameLength + ((uint)values.Length * 4);
         if ((address & 3) != 0 || !IsUser(address, size))

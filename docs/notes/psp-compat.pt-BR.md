@@ -446,8 +446,9 @@ aberto (cabeçalhos, códigos de erro) e do `Core/HLE` e `Core/ELF` do PPSSPP, e
   descarregar, descarregar a si mesmo e as consultas. `module_start`/`module_stop` rodam em thread própria, criada com os
   parâmetros de thread do módulo; o resultado decide o que acontece com ele. Os caminhos passam pelo
   `CompatKernel.ReadFile`, que não acha nada até a fatia 5. Os tamanhos de texto e dados vêm dos segmentos, não das seções.
-- **Sincronização** (`SemaphoreLibrary`, `EventFlagLibrary`): semáforos e event flags. As esperas "CB" são esperas comuns
-  até existirem callbacks.
+- **Sincronização** (`CompatKernel.Synchronization`, um só jeito de esperar, vencer o tempo, cancelar e apagar para todos
+  os objetos): semáforos, event flags, mutexes (a thread que termina devolve os dela), mutexes leves (estado na área de
+  trabalho do título), caixas de mensagens (as mensagens ficam na memória do título), pools fixos e variáveis.
 - **Imports e exports** (`CompatLinker`): por biblioteca e NID (os quatro primeiros bytes do SHA-1 do nome). Um stub de
   import vira um salto para a função que outro módulo exporta, senão `jr $ra; syscall código`, em que o código é o lugar
   da função na tabela. Uma biblioteca que chega com um módulo posterior corrige os stubs que a esperavam.
@@ -458,8 +459,11 @@ aberto (cabeçalhos, códigos de erro) e do `Core/HLE` e `Core/ELF` do PPSSPP, e
   melhor ficar pronta. O tempo é o do núcleo (instruções no clock dele mais o tempo pulado com todas esperando), nunca o
   do host. Os registradores de uma thread são guardados entre duas instruções, nunca dentro de um desvio.
 - **Memória**: blocos de 256 bytes na partição do usuário; as pilhas das threads, a partir do topo.
-- **Callbacks** (fatia 3): um callback notificado com a thread dele numa espera "CB" roda nessa thread: o kernel põe os
-  argumentos no contexto dela com um endereço de retorno que é uma chamada de sistema, e a espera continua depois.
+- **Callbacks** (`CompatKernel.Callbacks`): um callback notificado com a thread dele numa espera "CB" roda nessa thread
+  quando nenhuma melhor quer o núcleo: o kernel põe os argumentos (notificações, o último argumento, o do próprio callback)
+  no contexto dela com um endereço de retorno que é uma chamada de sistema, e a espera continua depois, no fim da fila,
+  contando o que o callback fez e com o tempo dele dentro do timeout. Um callback que espera com callbacks deixa outros
+  rodarem, um nível abaixo; resultado diferente de 0 apaga o callback.
 - **Interrupções** (fatia 4): o hardware do lado do PSP levanta a linha do núcleo como hoje; o kernel a atende entre duas
   instruções e roda o tratador do título (vblank, GE) do mesmo jeito, na pilha de interrupção. Com todas as threads
   esperando, o núcleo para até o próximo evento do hardware, no lugar do salto de tempo da fatia 1.
@@ -475,8 +479,8 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
 2. Feita: arquivos de programa: o contêiner `EBOOT.PBP`, relocações compactadas (tipo B), imports de variáveis, os
    parâmetros de thread do módulo, `ModuleMgrForUser` (`CompatKernelTests.Modules`). Fica para a fatia 5:
    `sceKernelLoadModuleByID` (arquivos).
-3. Em andamento: semáforos e event flags feitos (`CompatKernelTests.Synchronization`); faltam mutexes, caixas de
-   mensagens, pools e callbacks.
+3. Feita: semáforos, event flags, mutexes, mutexes leves, caixas de mensagens, pools e callbacks
+   (`CompatKernelTests.Synchronization`, `.Pools`, `.Callbacks`). Faltam os message pipes.
 4. Interrupções e tempo: vblank, timers, alarmes; o halt do núcleo; o kernel sob o `CompatCoreRunner` e o save state dele.
 5. ScePspemu: handshake, anéis de pedidos; os arquivos do título por ele (`IoFileMgrForUser`).
 6. Tela e controle: um homebrew mostra a imagem e recebe entrada.
@@ -489,7 +493,9 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
 **F8 (`compat_core.txt`)**, só com este kernel em uso: `compat kernel: reimplemented (C#), state <Stopped|Running|Idle|
 Exited|Failed>, modules <nome at endereço>, functions with a handler N, without N`, e uma linha por função importada que
 nada atende: `compat kernel: no handler: <biblioteca> NID 0x... (module <nome>), calls N`. Depois, uma linha por módulo
-(`module <nome>: file <Module|Pbp>, <estado>, tamanho, relocações, start, stop`), o que cada thread esperava quando o
+(`module <nome>: file <Module|Pbp>, <estado>, tamanho, relocações, start, stop`), uma por objeto de sincronização
+(`object <id> <tipo> <nome>: owner <thread|none>, waiting <threads|none>`), uma por callback notificado que ainda não rodou
+(`pending callback <id> <nome>: thread <nome>, notified N, argument 0x...`), o que cada thread esperava quando o
 título ficou parado (`idle threads:`), o último arquivo recusado e o motivo (`last file refused:`) e cada variável sem quem
 exporte (`no exporter: variable <biblioteca> NID 0x... (module <nome>), places N`).
 

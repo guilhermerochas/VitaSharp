@@ -169,7 +169,7 @@ public sealed partial class CompatKernel
             UnloadModule(module);
         }
 
-        if (call.Caller.Status != CompatThreadStatus.Waiting || call.Caller.WaitKind != CompatWaitKind.Module || call.Caller.WaitUid != module.Uid)
+        if (call.Caller.Status != CompatThreadStatus.Waiting || call.Caller.Wait.Kind != CompatWaitKind.Module || call.Caller.Wait.Uid != module.Uid)
         {
             return;
         }
@@ -199,6 +199,7 @@ public sealed partial class CompatKernel
             lines.Add(string.Create(invariant, $"compat kernel: module {module.Name}: file {module.File}, {module.Status}, 0x{module.Size:X} bytes, relocations {module.RelocationCount}, start 0x{module.Entry:X8}, stop 0x{module.StopEntry:X8}"));
         }
 
+        AddObjectLines(lines);
         if (_idleThreads != null)
         {
             lines.Add("compat kernel: idle threads: " + _idleThreads);

@@ -4,8 +4,11 @@ namespace VitaSharp.Core.Compat.Kernel;
 public static class CompatKernelError
 {
     public const uint Ok = 0;
+    public const uint AccessError = 0x8000020D;
     public const uint FileNotFound = 0x80010002;
     public const uint Error = 0x80020001;
+    public const uint IllegalContext = 0x80020064;
+    public const uint IllegalPermission = 0x800200D1;
     public const uint IllegalArgument = 0x800200D2;
     public const uint IllegalAddress = 0x800200D3;
     public const uint IllegalMemoryBlockType = 0x800200D8;
@@ -31,6 +34,10 @@ public static class CompatKernelError
     public const uint UnknownThreadId = 0x80020198;
     public const uint UnknownSemaphoreId = 0x80020199;
     public const uint UnknownEventFlagId = 0x8002019A;
+    public const uint UnknownMessageBoxId = 0x8002019B;
+    public const uint UnknownVariablePoolId = 0x8002019C;
+    public const uint UnknownFixedPoolId = 0x8002019D;
+    public const uint UnknownCallbackId = 0x800201A1;
     public const uint Dormant = 0x800201A2;
     public const uint NotDormant = 0x800201A4;
     public const uint WaitTimeout = 0x800201A8;
@@ -40,8 +47,19 @@ public static class CompatKernelError
     public const uint EventFlagCondition = 0x800201AF;
     public const uint EventFlagMultipleWait = 0x800201B0;
     public const uint EventFlagIllegalPattern = 0x800201B1;
+    public const uint NoMessage = 0x800201B2;
     public const uint WaitDeleted = 0x800201B5;
+    public const uint IllegalMemoryBlock = 0x800201B6;
+    public const uint IllegalMemorySize = 0x800201B7;
     public const uint IllegalCount = 0x800201BD;
+    public const uint UnknownMutexId = 0x800201C3;
+    public const uint MutexLocked = 0x800201C4;
+    public const uint MutexNotLocked = 0x800201C5;
+    public const uint MutexLockOverflow = 0x800201C6;
+    public const uint MutexUnlockUnderflow = 0x800201C7;
+    public const uint MutexAlreadyLocked = 0x800201C8;
+    public const uint DuplicateMessage = 0x800201C9;
+    public const uint UnknownLightMutexId = 0x800201CA;
     public const uint BadFileDescriptor = 0x80020323;
 
     /// <summary>An error code is a negative number in the caller's register.</summary>

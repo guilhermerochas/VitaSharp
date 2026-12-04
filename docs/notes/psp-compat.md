@@ -446,8 +446,9 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   and the questions about modules. `module_start`/`module_stop` run on their own thread, made with the module's thread
   parameters; their result decides what becomes of the module. Paths go through `CompatKernel.ReadFile`, which finds
   nothing until slice 5. Text and data sizes come from the segments, not the sections.
-- **Synchronization** (`SemaphoreLibrary`, `EventFlagLibrary`): semaphores and event flags. The "CB" waits are plain waits
-  until there are callbacks.
+- **Synchronization** (`CompatKernel.Synchronization`, one way to wait, time out, cancel and delete for every object):
+  semaphores, event flags, mutexes (a thread that ends gives its own back), light mutexes (state in the title's work area),
+  message boxes (the messages stay in the title's memory), fixed and variable pools.
 - **Imports and exports** (`CompatLinker`): by library and NID (the first four bytes of the name's SHA-1). An import stub
   becomes a jump to the function another module exports, else `jr $ra; syscall code`, the code being the function's
   place in the table. A library that comes with a later module patches the stubs that waited for it.
@@ -458,8 +459,11 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   better one is ready. Time is the core's (instructions at its clock plus the time skipped with every thread waiting),
   never the host's. A thread's registers are taken between two instructions, never inside a branch.
 - **Memory**: blocks of 256 bytes in the user partition; thread stacks from its top.
-- **Callbacks** (slice 3): a callback notified while its thread is in a "CB" wait runs on that thread: the kernel puts its
-  arguments on the thread's context with a return address that is a system call, and the wait goes on after it.
+- **Callbacks** (`CompatKernel.Callbacks`): a callback notified while its thread is in a "CB" wait runs on that thread when
+  no better one wants the core: the kernel puts its arguments (notifications, the last argument, the callback's own) on the
+  thread's context with a return address that is a system call, and the wait goes on after it, at the end of the queue,
+  with what the callback did counted and its time part of the timeout. A callback that waits with callbacks lets others
+  run, one level deep; a result that is not 0 deletes the callback.
 - **Interrupts** (slice 4): the PSP-side hardware raises the core's line as today; the kernel takes it between two
   instructions and runs the title's sub-interrupt handler (vblank, GE) the same way, on the interrupt stack. With every
   thread waiting the core halts until the next hardware event, instead of the time skip of slice 1.
@@ -474,8 +478,8 @@ Slices (40 minutes each, each with synthetic modules):
    `sceCompatInitEx` makes the kernel and still answers `0x80020004`.
 2. Done: program files: the `EBOOT.PBP` container, packed relocations (type B), variable imports, the module's thread
    parameters, `ModuleMgrForUser` (`CompatKernelTests.Modules`). Left for slice 5: `sceKernelLoadModuleByID` (files).
-3. In progress: semaphores and event flags done (`CompatKernelTests.Synchronization`); left: mutexes, message boxes,
-   pools, callbacks.
+3. Done: semaphores, event flags, mutexes, light mutexes, message boxes, pools and callbacks
+   (`CompatKernelTests.Synchronization`, `.Pools`, `.Callbacks`). Left: message pipes.
 4. Interrupts and time: vblank, timers, alarms; the core's halt; the kernel under `CompatCoreRunner` and its save state.
 5. ScePspemu: handshake, request rings; the title's files through it (`IoFileMgrForUser`).
 6. Display and controller: a homebrew shows its picture and takes input.
@@ -488,7 +492,9 @@ Slices (40 minutes each, each with synthetic modules):
 **F8 (`compat_core.txt`)**, only with this kernel in use: `compat kernel: reimplemented (C#), state <Stopped|Running|Idle|
 Exited|Failed>, modules <name at address>, functions with a handler N, without N`, and one line per imported function
 nothing answers: `compat kernel: no handler: <library> NID 0x... (module <name>), calls N`. Then one line per module
-(`module <name>: file <Module|Pbp>, <status>, size, relocations, start, stop`), what each thread waited for when the title
+(`module <name>: file <Module|Pbp>, <status>, size, relocations, start, stop`), one per synchronization object
+(`object <id> <type> <name>: owner <thread|none>, waiting <threads|none>`), one per notified callback still to run
+(`pending callback <id> <name>: thread <name>, notified N, argument 0x...`), what each thread waited for when the title
 went idle (`idle threads:`), the last file refused and why (`last file refused:`), and each variable without an exporter
 (`no exporter: variable <library> NID 0x... (module <name>), places N`).
 

@@ -12,30 +12,6 @@ public enum CompatThreadStatus
     Waiting,
 }
 
-/// <summary>What a waiting thread waits for.</summary>
-public enum CompatWaitKind
-{
-    None,
-
-    /// <summary>sceKernelDelayThread: its wake time.</summary>
-    Delay,
-
-    /// <summary>sceKernelSleepThread: sceKernelWakeupThread.</summary>
-    Sleep,
-
-    /// <summary>sceKernelWaitThreadEnd: the end of thread <see cref="CompatThread.WaitUid"/>.</summary>
-    ThreadEnd,
-
-    /// <summary>The start or stop function of module <see cref="CompatThread.WaitUid"/>.</summary>
-    Module,
-
-    /// <summary>The count of semaphore <see cref="CompatThread.WaitUid"/>.</summary>
-    Semaphore,
-
-    /// <summary>The bits of event flag <see cref="CompatThread.WaitUid"/>.</summary>
-    EventFlag,
-}
-
 /// <summary>One thread of the compat kernel: what it was created with, its scheduling state and, while it does not run,
 /// its registers.</summary>
 public sealed class CompatThread(int uid, string name, uint entry, int priority, uint stackAddress, uint stackSize, uint attributes, uint globalPointer)
@@ -54,7 +30,6 @@ public sealed class CompatThread(int uid, string name, uint entry, int priority,
     private readonly uint[]? _vfpuControl = (attributes & AttributeVfpu) != 0 ? new uint[AllegrexCore.VfpuControlCount] : null;
     private uint _hi;
     private uint _lo;
-    private uint _pc;
     private uint _fcr31;
 
     public int Uid => uid;
@@ -73,28 +48,17 @@ public sealed class CompatThread(int uid, string name, uint entry, int priority,
 
     public CompatThreadStatus Status { get; set; }
 
-    public CompatWaitKind WaitKind { get; set; }
+    /// <summary>What the thread waits for, while it does.</summary>
+    public CompatWait Wait { get; set; } = new();
 
-    /// <summary>The object waited for.</summary>
-    public int WaitUid { get; set; }
+    /// <summary>The callbacks the thread made, oldest first; never changed in place (the F8 reads them).</summary>
+    internal CompatCallback[] Callbacks { get; set; } = [];
 
-    /// <summary>The order in which threads began to wait.</summary>
-    public long WaitOrder { get; set; }
+    /// <summary>The first callback to run; null when none was notified.</summary>
+    internal CompatCallback? NotifiedCallback => Array.Find(Callbacks, callback => callback.NotifyCount != 0);
 
-    /// <summary>The semaphore's count or the event flag's bits the thread wants.</summary>
-    public uint WaitValue { get; set; }
-
-    /// <summary>How it wants an event flag's bits.</summary>
-    public uint WaitMode { get; set; }
-
-    /// <summary>Where an event flag's bits go as the wait ends; 0: nowhere.</summary>
-    public uint WaitResultAddress { get; set; }
-
-    /// <summary>The kernel time at which the wait ends by itself; null: only by its event.</summary>
-    public long? WakeTimeUs { get; set; }
-
-    /// <summary>Where the time left of a wait with a timeout is written; 0: nowhere.</summary>
-    public uint TimeoutAddress { get; set; }
+    /// <summary>The callbacks the thread is in, the innermost on top.</summary>
+    internal Stack<CompatCallbackFrame> Frames { get; } = [];
 
     /// <summary>The wake-ups that came while the thread was not asleep.</summary>
     public int WakeupCount { get; set; }
@@ -110,15 +74,20 @@ public sealed class CompatThread(int uid, string name, uint entry, int priority,
     /// <summary>The saved general registers (current only while the thread does not run).</summary>
     public uint[] Gpr => _gpr;
 
+    /// <summary>Where the thread goes on.</summary>
+    internal uint Pc { get; set; }
+
     /// <summary>The registers of a fresh start at the entry point.</summary>
     public void ResetContext(uint stackPointer, uint k0, uint returnAddress)
     {
+        Wait = new CompatWait();
+        Frames.Clear();
         Array.Clear(_gpr);
         Array.Clear(_fpr);
         _hi = 0;
         _lo = 0;
         _fcr31 = 0;
-        _pc = entry;
+        Pc = entry;
         _gpr[26] = k0;
         _gpr[28] = globalPointer;
         _gpr[29] = stackPointer;
@@ -140,7 +109,7 @@ public sealed class CompatThread(int uid, string name, uint entry, int priority,
         core.Fpr.CopyTo(_fpr, 0);
         _hi = core.Hi;
         _lo = core.Lo;
-        _pc = core.Pc;
+        Pc = core.Pc;
         _fcr31 = core.Fcr31;
         if (_vfpu == null || _vfpuControl == null)
         {
@@ -179,6 +148,6 @@ public sealed class CompatThread(int uid, string name, uint entry, int priority,
             }
         }
 
-        core.ReturnTo(_pc);
+        core.ReturnTo(Pc);
     }
 }
