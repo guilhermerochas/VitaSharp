@@ -85,8 +85,8 @@ public static class Log
     /// <summary>How many of the last lines <see cref="CopyRecentLines"/> can return (a power of two).</summary>
     public const int RecentLineCount = 64;
 
-    /// <summary>Linux/Android/macOS: the log ring in the crash record file (<see cref="NativeCrashRecord"/>, mapped
-    /// MAP_SHARED, so the kernel keeps the last lines when the process dies); null: none.</summary>
+    /// <summary>The log ring in the crash record file (<see cref="NativeCrashRecord"/>, mapped shared, so the system
+    /// keeps the last lines when the process dies); null: none.</summary>
     internal static unsafe byte* NativeRing { get; set; }
 
     private static readonly string?[] s_recent = new string?[RecentLineCount];
@@ -146,7 +146,7 @@ public static class Log
             Volatile.Write(ref s_recentWritten, written + 1);
             if (NativeRing != null)
             {
-                NativeCrashRecord.AppendRingLine(NativeRing, line);
+                NativeCrashRecord.AppendRingLine(NativeRing, NativeCrashRecord.WithoutPersonalNames(line));
             }
 
             if (ConsoleEnabled)

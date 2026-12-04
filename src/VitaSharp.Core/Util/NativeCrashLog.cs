@@ -658,12 +658,29 @@ public static unsafe partial class NativeCrashLog
             thread.Start();
             thread.Join();
         }
+        else if (kind == "fastfail")
+        {
+            NativeCrashRecord.PrepareDeathForTest();
+            FastFail();
+        }
         else if (kind is "jit" or "jit-dirty")
         {
             CrashInGeneratedCode(dirty: kind == "jit-dirty");
         }
 
         Log.Warn($"{EnvVars.DebugNativeCrash}={kind}: the process did not crash");
+    }
+
+    /// <summary>=fastfail: ends the process as Windows does for a refused address change (0xC0000409, parameter 0x30).</summary>
+    private static void FastFail()
+    {
+        ReadOnlySpan<byte> code = [0xB9, 0x30, 0, 0, 0, 0xCD, 0x29]; // mov ecx, FAST_FAIL_SET_CONTEXT_DENIED; int 29h
+        byte* page = (byte*)VirtualAlloc(null, 4096, MemCommit | MemReserve, PageReadWrite);
+        code.CopyTo(new Span<byte>(page, code.Length));
+        if (VirtualProtect(page, 4096, PageExecuteRead, out _))
+        {
+            ((delegate* unmanaged<void>)page)();
+        }
     }
 
     /// <summary>

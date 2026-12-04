@@ -263,6 +263,67 @@ public sealed unsafe partial class NativeJitTests
         frontend.HostFaultExits = true;
         return frontend;
     }
+
+    /// <summary>
+    /// A data abort entered through a host fault is in the ledger with its address, guest pc and thread, and before the
+    /// thread took it, as not gone on (Windows, where the system can end the process at the address change). A guard's
+    /// abort and a block without one leave it as it is: nothing is written on the path with no fault.
+    /// </summary>
+    [NativeFact]
+    public void AHostFaultIsInTheLedgerAndAGuardsAbortIsNot()
+    {
+        if (!HostFaultAborts.Supported)
+        {
+            return; // no address change on this host
+        }
+
+        EnsureGuestPages();
+        byte* memory = stackalloc byte[HostFaultLedger.Bytes];
+        new Span<byte>(memory, HostFaultLedger.Bytes).Clear();
+        CpuState* s = CpuState.Allocate();
+        Block faulting = AbortMatrixBlock(thumb: false, "E2811001,E5902000,EAFFFFFE"); // add r1, r1, #1; ldr r2, [r0]
+        nint faultingEntry = NativeX64Compiler.Instance.Compile(faulting)!.NativeEntry;
+        Assert.True(faulting.Owner!.HostFaultAborts);
+        byte* before = HostFaultLedger.Use(memory);
+        try
+        {
+            AbortMatrixState(s, thumb: false, DataBase, DataBase + 0x100);
+            s->AbortFault = 0;
+            RunNative(s, faultingEntry);
+            HostFaultLedger.Taken(s);
+            Assert.Equal(0, *(long*)memory); // a mapped address: no fault
+
+            AbortMatrixState(s, thumb: false, AbortTestAddress, DataBase + 0x100);
+            CpuState.SetThread(s, "ledger test", 77);
+            RunNative(s, faultingEntry);
+            Assert.Equal(ExitReason.DataAbort, s->Exit);
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.Contains($"0x{AbortTestAddress:X8}, thread 'ledger test' (host thread 77) (the block's pc: the thread had NOT gone on yet)", HostFaultLedger.Lines()[1]);
+            }
+
+            HostFaultLedger.Taken(s);
+            string[] expected =
+            [
+                "data aborts through host faults (the thread resumed at another address): 1; the last ones, oldest first:",
+                $"  #1 guest pc 0x{CodeBase + 4:X8}, read of 0x{AbortTestAddress:X8}, thread 'ledger test' (host thread 77)",
+            ];
+            Assert.Equal(expected, HostFaultLedger.Lines());
+
+            Block guarded = AbortMatrixBlock(thumb: false, "E5901000,EAFFFFFE", guards: true);
+            AbortMatrixState(s, thumb: false, AbortTestAddress, DataBase + 0x100);
+            RunNative(s, NativeX64Compiler.Instance.Compile(guarded)!.NativeEntry);
+            Assert.Equal(ExitReason.DataAbort, s->Exit);
+            HostFaultLedger.Taken(s);
+            Assert.Equal(1, *(long*)memory);
+        }
+        finally
+        {
+            HostFaultLedger.Use(before);
+            CpuState.Free(s);
+        }
+    }
+
     /// <summary>
     /// A freed page of a shared region (kernel memory here; CDRAM is the same) aborts like a private one, with the guards
     /// and with host faults: its view cannot be decommitted, so it is made inaccessible when freed. A stray host access

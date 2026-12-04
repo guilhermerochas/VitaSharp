@@ -1,0 +1,198 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using VitaSharp.Core.Util;
+
+namespace VitaSharp.Core.Cpu.Native;
+
+/// <summary>
+/// The address changes of the host fault handler (<see cref="HostFaultAborts"/>): each data abort it takes resumes the
+/// thread at another host address, which the system can refuse by ending the process with no handler run (Windows with
+/// CET, 0xC0000409). The count of the session and its last <see cref="EntryCount"/> changes are kept in the crash record
+/// file (<see cref="NativeCrashRecord"/>), which outlives the process: the next start says how many there were and
+/// whether the last one never went on.
+/// <list type="bullet">
+/// <item><see cref="Enter(CpuState*, ulong, uint, uint)"/> runs inside the exception (Windows): it only writes to this
+/// memory, reserved before the handler exists. No allocation, no lock, no log.</item>
+/// <item><see cref="Taken"/> runs once the thread left the generated code through the abort's exit: it completes the
+/// entry (the exact guest pc) and logs the 1st, 10th, 100th... change.</item>
+/// </list>
+/// Linux and Android: the signal handler is machine code and only marks the state (<see cref="CpuState.AbortFault"/>);
+/// <see cref="Taken"/> writes the whole entry. Hosts without host faults (macOS) have no address change to count.
+/// </summary>
+public static unsafe class HostFaultLedger
+{
+    /// <summary>How many of the last changes are kept.</summary>
+    public const int EntryCount = 16;
+
+    /// <summary>The bytes the ledger takes: the count (a long), then the entries.</summary>
+    public const int Bytes = EntriesOffset + EntryCount * EntryBytes;
+
+    /// <summary>The value of <see cref="CpuState.AbortFault"/> for a change the ledger has no entry of yet (the signal
+    /// handler's).</summary>
+    internal const uint NotEntered = uint.MaxValue;
+
+    private const int EntriesOffset = 64, EntryBytes = 64;
+
+    // an entry: its number (from 1; written last, 0 while it is written), the address, the fault status, the guest pc,
+    // whether the thread went on, the host thread's id, the thread's name (UTF-8, zero padded)
+    private const int OffNumber = 0, OffAddress = 4, OffStatus = 8, OffPc = 12, OffWentOn = 16, OffThreadId = 20,
+        OffName = 32;
+
+    // no initializer: a static constructor would run inside the exception
+    private static byte* s_memory;
+
+    /// <summary>The ledger goes to <paramref name="memory"/> (<see cref="Bytes"/> zeroed bytes: the mapped record file's,
+    /// or a test's); returns the one used until now.</summary>
+    internal static byte* Use(byte* memory)
+    {
+        byte* before = s_memory;
+        s_memory = memory;
+        return before;
+    }
+
+    /// <summary>Reserves the memory when no record file is open and runs the handler's code once (its compilation must
+    /// not happen inside an exception). Called before the fault handler is installed.</summary>
+    internal static void Prepare()
+    {
+        if (s_memory == null)
+        {
+            s_memory = (byte*)NativeMemory.AllocZeroed(Bytes);
+        }
+
+        byte* scratch = stackalloc byte[Bytes];
+        new Span<byte>(scratch, Bytes).Clear();
+        CpuState state = default;
+        Enter(scratch, &state, hostPc: 0, address: 0, status: 0);
+    }
+
+    /// <summary>The fault handler is about to resume the thread of <paramref name="state"/> at another address.</summary>
+    internal static void Enter(CpuState* state, ulong hostPc, uint address, uint status)
+    {
+        Enter(s_memory, state, hostPc, address, status);
+    }
+
+    internal static void Enter(byte* memory, CpuState* state, ulong hostPc, uint address, uint status)
+    {
+        // the block's address: the instruction's is only known once its exit stored the guest pc
+        bool known = NativeCrashRecord.Locate(hostPc, out _, out uint blockKey, out _, out _) && blockKey != uint.MaxValue;
+        state->AbortFault = Write(memory, state, known ? blockKey & ~1u : 0, address, status, wentOn: false);
+    }
+
+    private static uint Write(byte* memory, CpuState* state, uint pc, uint address, uint status, bool wentOn)
+    {
+        uint number = (uint)Interlocked.Increment(ref *(long*)memory);
+        byte* entry = EntryOf(memory, number);
+        Volatile.Write(ref *(uint*)(entry + OffNumber), 0);
+        *(uint*)(entry + OffAddress) = address;
+        *(uint*)(entry + OffStatus) = status;
+        *(uint*)(entry + OffPc) = pc;
+        *(uint*)(entry + OffWentOn) = wentOn ? 1u : 0u;
+        *(uint*)(entry + OffThreadId) = state->HostThreadId;
+        for (int i = 0; i < CpuState.ThreadNameBytes / 8; i++)
+        {
+            ((ulong*)(entry + OffName))[i] = state->ThreadName[i];
+        }
+
+        Volatile.Write(ref *(uint*)(entry + OffNumber), number);
+        return number;
+    }
+
+    private static byte* EntryOf(byte* memory, uint number)
+    {
+        return memory + EntriesOffset + (int)((number - 1) % EntryCount) * EntryBytes;
+    }
+
+    /// <summary>The thread of <paramref name="state"/> reached its data abort (<see cref="ExitReason.DataAbort"/>): when a
+    /// host fault brought it here, its entry is completed and the 1st, 10th, 100th... of the session is logged.</summary>
+    internal static void Taken(CpuState* state)
+    {
+        uint number = state->AbortFault;
+        if (number == 0)
+        {
+            return; // a guard's or the interpreter's: no address change
+        }
+
+        state->AbortFault = 0;
+        if (number == NotEntered)
+        {
+            number = Write(s_memory, state, state->SvcPc, state->AbortAddr, state->AbortStatus, wentOn: true);
+        }
+        else
+        {
+            byte* entry = EntryOf(s_memory, number);
+            if (Volatile.Read(ref *(uint*)(entry + OffNumber)) == number)
+            {
+                *(uint*)(entry + OffPc) = state->SvcPc;
+                *(uint*)(entry + OffWentOn) = 1;
+            }
+        }
+
+        if (IsMilestone(number))
+        {
+            string last = Describe(state->SvcPc, state->AbortAddr, state->AbortStatus, NameOf(new ReadOnlySpan<byte>(state->ThreadName, CpuState.ThreadNameBytes)), state->HostThreadId);
+            Log.Info($"Data aborts through host faults: {number} in this session; this one: {last}");
+        }
+    }
+
+    /// <summary>1, 10, 100, ...</summary>
+    internal static bool IsMilestone(uint number)
+    {
+        while (number >= 10 && number % 10 == 0)
+        {
+            number /= 10;
+        }
+
+        return number == 1;
+    }
+
+    /// <summary>This session's count and last changes (the F8 capture's context.txt).</summary>
+    public static List<string> Lines()
+    {
+        return Lines(s_memory == null ? default : new ReadOnlySpan<byte>(s_memory, Bytes));
+    }
+
+    /// <summary>A ledger as text: the count, then its last changes, oldest first.</summary>
+    internal static List<string> Lines(ReadOnlySpan<byte> ledger)
+    {
+        const string Title = "data aborts through host faults (the thread resumed at another address)";
+        long total = ledger.IsEmpty ? 0 : MemoryMarshal.Read<long>(ledger);
+        if (total <= 0)
+        {
+            return [Title + ": none"];
+        }
+
+        List<string> lines = [string.Create(CultureInfo.InvariantCulture, $"{Title}: {total}; the last ones, oldest first:")];
+        for (long number = Math.Max(1, total - EntryCount + 1); number <= total; number++)
+        {
+            ReadOnlySpan<byte> entry = ledger.Slice(EntriesOffset + (int)((number - 1) % EntryCount) * EntryBytes, EntryBytes);
+            if (U32(entry, OffNumber) != (uint)number)
+            {
+                continue; // being written
+            }
+
+            string what = Describe(U32(entry, OffPc), U32(entry, OffAddress), U32(entry, OffStatus), NameOf(entry.Slice(OffName, CpuState.ThreadNameBytes)), U32(entry, OffThreadId));
+            string end = U32(entry, OffWentOn) != 0 ? "" : " (the block's pc: the thread had NOT gone on yet)";
+            lines.Add(string.Create(CultureInfo.InvariantCulture, $"  #{number} {what}{end}"));
+        }
+
+        return lines;
+    }
+
+    private static string Describe(uint pc, uint address, uint status, string thread, uint threadId)
+    {
+        string access = (status & DataAborts.WriteNotRead) != 0 ? "write to" : "read of";
+        return string.Create(CultureInfo.InvariantCulture, $"guest pc 0x{pc:X8}, {access} 0x{address:X8}, thread '{thread}' (host thread {threadId})");
+    }
+
+    private static string NameOf(ReadOnlySpan<byte> name)
+    {
+        int end = name.IndexOf((byte)0);
+        return Encoding.UTF8.GetString(end >= 0 ? name[..end] : name);
+    }
+
+    private static uint U32(ReadOnlySpan<byte> entry, int offset)
+    {
+        return MemoryMarshal.Read<uint>(entry[offset..]);
+    }
+}

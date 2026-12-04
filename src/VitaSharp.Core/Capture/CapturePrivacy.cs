@@ -23,6 +23,7 @@ public sealed partial class CapturePrivacy
     private static readonly string[] s_accountOptions = ["--psn-id=", "--rpcn-user=", "--rpcn-token="];
 
     private readonly (string Text, string Placeholder)[] _paths;
+    private readonly string[] _names;
     private readonly (Regex Pattern, string Placeholder)[] _words;
 
     /// <param name="dataRoot">The data folder (&lt;data&gt;).</param>
@@ -35,6 +36,7 @@ public sealed partial class CapturePrivacy
         var paths = new List<(string, string)>();
         AddPath(paths, dataRoot, DataPlaceholder);
         AddPath(paths, homeFolder, UserPlaceholder);
+        _names = [.. new[] { userName, computerName }.OfType<string>().Select(name => name.Trim()).Where(name => name.Length >= 3)];
         // the longest first: the data folder usually sits inside the home folder
         paths.Sort((a, b) => b.Item1.Length.CompareTo(a.Item1.Length));
         _paths = paths.ToArray();
@@ -113,6 +115,29 @@ public sealed partial class CapturePrivacy
         }
 
         words.Add((new Regex($@"(?<![A-Za-z0-9_]){Regex.Escape(word.Trim())}(?![A-Za-z0-9_])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), placeholder));
+    }
+
+    /// <summary>The text names one of the folders, the user or the computer (a quick check with no allocation, for a text
+    /// that rarely does: <see cref="Redact"/> costs far more).</summary>
+    public bool NamesThisComputer(string text)
+    {
+        foreach ((string path, _) in _paths)
+        {
+            if (text.Contains(path, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        foreach (string name in _names)
+        {
+            if (text.Contains(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The text with every personal item replaced by its placeholder.</summary>

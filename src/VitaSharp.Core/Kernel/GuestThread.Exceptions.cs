@@ -227,6 +227,7 @@ public sealed unsafe partial class GuestThread
     private void TakeDataAbort(CpuState* s)
     {
         s->Exit = ExitReason.None;
+        Cpu.Native.HostFaultLedger.Taken(s);
         bool write = (s->AbortStatus & DataAborts.WriteNotRead) != 0;
         string message = $"Data abort: {(write ? "write to" : "read of")} unmapped address 0x{s->AbortAddr:X8} at 0x{s->SvcPc:X8}";
         // a delivered one is logged by the system's CpuExceptionLedger

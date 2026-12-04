@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Capture;
+using VitaSharp.Core.Cpu;
+using VitaSharp.Core.Cpu.Native;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
@@ -253,11 +255,145 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
     {
         string line = NativeCrashRecord.PreviousSessionLine(InArena())!;
         List<string> section = CaptureAnalyzer.PreviousSessionSection(["where: x", CaptureContext.PreviousSessionPrefix + line, "screen: y"]);
-        Assert.Equal(["Previous session (native crash record, read at this start):", "  " + line], section);
+        Assert.Equal(["Previous session (its record, read at this start):", "  " + line], section);
         Assert.Empty(CaptureAnalyzer.PreviousSessionSection(["where: x"]));
     }
 
-    /// <summary>Windows: nothing (its log is <see cref="NativeCrashLog"/>, written by the crashing process).</summary>
+    /// <summary>
+    /// The front-end ends with no handler run (Windows: a fast fail, 0xC0000409, as when the system refuses a thread's new
+    /// address; elsewhere SIGKILL): the next start says that session had no "Process exit", with its last log lines (no
+    /// user folder in them) and its host fault data aborts, the last of which never went on. The start after that, whose
+    /// previous session exited in order, has nothing to say.
+    /// </summary>
+    [Fact]
+    public void ASessionThatDiesWithNoHandlerRunIsReportedByTheNextStart()
+    {
+        string log = Path.Combine(_root, "dead.log");
+        var env = new Dictionary<string, string> { [EnvVars.DebugNativeCrash] = "fastfail" };
+        DesktopProcess.Result dead = DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1", $"--log={log}"], env: env, softwareVulkan: false);
+        Assert.NotEqual(0, dead.ExitCode);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(unchecked((int)0xC0000409), dead.ExitCode);
+        }
+
+        Assert.DoesNotContain("Process exit at", File.ReadAllText(log));
+        Assert.Contains("Data aborts through host faults: 1 in this session; this one: guest pc 0x81000104, read of 0x0000DEA0, thread 'crash self-test'", dead.Output);
+
+        string nextLog = Path.Combine(_root, "next.log");
+        DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1", $"--log={nextLog}"], softwareVulkan: false);
+        string next = File.ReadAllText(nextLog);
+        Assert.Contains("previous session ended without \"Process exit\" and without a crash record", next);
+        Assert.Contains("previous session's last log lines (oldest first):", next);
+        Assert.Matches(@"  \| .*=fastfail: the last line before the end, in <", next);
+        Assert.Contains("previous session's data aborts through host faults (the thread resumed at another address): 2; the last ones, oldest first:", next);
+        Assert.Matches(@"#1 guest pc 0x81000104, read of 0x0000DEA0, thread 'crash self-test' \(host thread \d+\)\r?\n", next);
+        Assert.Matches(@"#2 guest pc 0x00000000, write to 0x0000DEA4, thread 'crash self-test' \(host thread \d+\) \(the block's pc: the thread had NOT gone on yet\)", next);
+
+        string thirdLog = Path.Combine(_root, "third.log");
+        DesktopProcess.Run(_root, ["run", _root, "--headless", "--frames=1", $"--log={thirdLog}"], softwareVulkan: false);
+        Assert.DoesNotContain("previous session", File.ReadAllText(thirdLog));
+    }
+
+    /// <summary>A second emulator on the same folder takes a record of its own: the first one still runs, it did not die.</summary>
+    [Fact]
+    public void ARunningSessionsRecordIsNotTaken()
+    {
+        using FileStream first = NativeCrashRecord.TakeFile(_root)!;
+        first.Write(RunningRecord());
+        first.Flush();
+        using FileStream second = NativeCrashRecord.TakeFile(_root)!;
+        Assert.Equal(Path.Combine(_root, NativeCrashRecord.FileName), first.Name);
+        Assert.Equal(Path.Combine(_root, "native-crash-2.bin"), second.Name);
+        Assert.Equal(0, second.Length);
+    }
+
+    private static byte[] RunningRecord()
+    {
+        byte[] file = new byte[NativeCrashRecord.FileBytes];
+        BitConverter.GetBytes(NativeCrashRecord.RecordMagic).CopyTo(file, NativeCrashRecord.OffMagic);
+        BitConverter.GetBytes(NativeCrashRecord.RecordVersion).CopyTo(file, NativeCrashRecord.OffVersion);
+        BitConverter.GetBytes(1u).CopyTo(file, NativeCrashRecord.OffRunning);
+        return file;
+    }
+
+    /// <summary>The report of a file: running = died, anything else (an orderly exit, an older version's file, a file cut
+    /// short) = nothing to say.</summary>
+    [Fact]
+    public void OnlyARecordLeftRunningIsADeadSession()
+    {
+        byte[] file = RunningRecord();
+        List<string> lines = NativeCrashRecord.PreviousSessionReport(file, out bool fatal);
+        Assert.False(fatal);
+        Assert.StartsWith("previous session ended without \"Process exit\"", lines[0]);
+        Assert.Equal("previous session's data aborts through host faults (the thread resumed at another address): none", lines[^1]);
+        Assert.Equal(1 + lines.Count, CaptureAnalyzer.PreviousSessionSection(lines.ConvertAll(line => CaptureContext.PreviousSessionPrefix + line)).Count);
+
+        Assert.Empty(NativeCrashRecord.PreviousSessionReport(file[..100], out _));
+        Assert.Empty(NativeCrashRecord.PreviousSessionReport([], out _));
+        file[NativeCrashRecord.OffRunning] = 0;
+        Assert.Empty(NativeCrashRecord.PreviousSessionReport(file, out _));
+    }
+
+    /// <summary>
+    /// The ledger under many threads: every change is counted, the last 16 are kept, and the handler's part allocates
+    /// nothing. The F8 report carries its lines.
+    /// </summary>
+    [Fact]
+    public void TheHostFaultLedgerCountsEveryThreadAndAllocatesNothing()
+    {
+        const int Threads = 8, PerThread = 2000;
+        byte* memory = (byte*)NativeMemory.AllocZeroed(HostFaultLedger.Bytes);
+        long[] allocated = new long[Threads];
+        try
+        {
+            using var start = new Barrier(Threads);
+            var threads = new Thread[Threads];
+            for (int t = 0; t < Threads; t++)
+            {
+                int index = t;
+                threads[t] = new Thread(() =>
+                {
+                    CpuState* state = CpuState.Allocate();
+                    CpuState.SetThread(state, $"thread {index}", (uint)index);
+                    HostFaultLedger.Enter(memory, state, 0, 0, 0);
+                    start.SignalAndWait();
+                    long before = ThreadAllocations.Start();
+                    for (int i = 1; i < PerThread; i++)
+                    {
+                        HostFaultLedger.Enter(memory, state, 0, (uint)i, 0);
+                    }
+
+                    allocated[index] = GC.GetAllocatedBytesForCurrentThread() - before;
+                    CpuState.Free(state);
+                });
+                threads[t].Start();
+            }
+
+            foreach (Thread thread in threads)
+            {
+                thread.Join();
+            }
+
+            Assert.All(allocated, bytes => Assert.Equal(0, bytes));
+            List<string> lines = HostFaultLedger.Lines(new ReadOnlySpan<byte>(memory, HostFaultLedger.Bytes));
+            Assert.Contains($": {Threads * PerThread}; the last ones", lines[0]);
+            Assert.Equal(1 + HostFaultLedger.EntryCount, lines.Count);
+            Assert.Equal(1 + lines.Count, CaptureAnalyzer.HostFaultSection(lines.ConvertAll(line => CaptureContext.HostFaultPrefix + line)).Count);
+        }
+        finally
+        {
+            NativeMemory.Free(memory);
+        }
+    }
+
+    [Fact]
+    public void TheLedgerLogsTheFirstTheTenthTheHundredth()
+    {
+        Assert.Equal([1u, 10u, 100u, 1000u], Enumerable.Range(1, 2000).Select(n => (uint)n).Where(HostFaultLedger.IsMilestone));
+    }
+
+    /// <summary>Windows: no signal handler (its crash log is <see cref="NativeCrashLog"/>, written by the crashing process).</summary>
     [Fact]
     public void WindowsKeepsTheNativeCrashLog()
     {
@@ -266,9 +402,7 @@ public sealed unsafe class NativeCrashRecordTests : IDisposable
             return;
         }
 
-        Assert.Null(NativeCrashRecord.Open(_root));
         Assert.False(NativeCrashRecord.Installed);
-        Assert.False(File.Exists(Path.Combine(_root, NativeCrashRecord.FileName)));
     }
 
     /// <summary>

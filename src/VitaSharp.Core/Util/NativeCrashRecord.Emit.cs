@@ -774,6 +774,24 @@ public static unsafe partial class NativeCrashRecord
     }
 
     /// <summary>
+    /// =fastfail: the process ends with no handler run (Windows: a fast fail, 0xC0000409; elsewhere SIGKILL), with two host
+    /// fault data aborts in the ledger: one whose thread went on and one whose thread never did.
+    /// </summary>
+    internal static void PrepareDeathForTest()
+    {
+        HostFaultLedger.Prepare();
+        CpuState* state = CpuState.Allocate();
+        CpuState.SetThread(state, "crash self-test", (uint)NativeThread.CurrentId());
+        HostFaultLedger.Enter(state, hostPc: 0, address: 0xDEA0, status: DataAborts.TranslationFault);
+        state->SvcPc = SelfTestBlock + 4;
+        state->AbortAddr = 0xDEA0;
+        state->AbortStatus = DataAborts.TranslationFault;
+        HostFaultLedger.Taken(state);
+        HostFaultLedger.Enter(state, hostPc: 0, address: 0xDEA4, status: DataAborts.TranslationFault | DataAborts.WriteNotRead);
+        Log.Info($"{EnvVars.DebugNativeCrash}=fastfail: the last line before the end, in {Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}");
+    }
+
+    /// <summary>
     /// Developer self-test (<see cref="EnvVars.DebugNativeCrash"/>=jit, Linux/Android/macOS): a page of code standing in
     /// for the code arena, with one registered block (guest 0x81000100 thumb), is entered with a state whose R15 is
     /// 0x81000120 and loads from 0xDEA0 (SIGSEGV) on a thread named "crash self-test". The next start logs the record,
@@ -782,6 +800,13 @@ public static unsafe partial class NativeCrashRecord
     /// </summary>
     public static void CrashForTest(string kind)
     {
+        if (kind == "fastfail")
+        {
+            PrepareDeathForTest();
+            System.Diagnostics.Process.GetCurrentProcess().Kill();
+            return;
+        }
+
         if (kind is not ("jit" or "jit-dirty") || !Installed)
         {
             return;

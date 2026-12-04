@@ -555,6 +555,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         using ProcessScope.PidScope kernelScope = ProcessScope.Enter(KernelMode ? KernelSpace.KernelPid : 0);
         Util.NativeThread.Register(Name, Util.NativeThread.Role.Guest);
         HostTid = Util.NativeThread.CurrentId();
+        CpuState.SetThread(Core.State, Name, (uint)HostTid);
         Util.HostThreads.Apply(Util.HostThreads.Role.Guest);
         int status = 0;
         bool delete = false;

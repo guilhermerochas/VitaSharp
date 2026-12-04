@@ -387,6 +387,16 @@ public static class CaptureAnalyzer
             }
         }
 
+        List<string> faultLines = HostFaultSection(ctxStop);
+        if (faultLines.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in faultLines)
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         List<string> endLines = ProcessEndsSection(ctxStop);
         if (endLines.Count > 0)
         {
@@ -1502,10 +1512,32 @@ public static class CaptureAnalyzer
         return lines;
     }
 
+    /// <summary>"Host faults": the data aborts whose thread was resumed at another address, up to the stop of the
+    /// recording (context.txt "host-faults:", Cpu/Native/HostFaultLedger.cs).</summary>
+    internal static List<string> HostFaultSection(List<string> ctxStop)
+    {
+        var lines = new List<string>();
+        foreach (string l in ctxStop)
+        {
+            if (l.StartsWith(CaptureContext.HostFaultPrefix, StringComparison.Ordinal))
+            {
+                lines.Add("  " + l[CaptureContext.HostFaultPrefix.Length..]);
+            }
+        }
+
+        if (lines.Count > 0)
+        {
+            lines.Insert(0, "Host faults (this session, up to the stop):");
+        }
+
+        return lines;
+    }
+
     /// <summary>
-    /// "Previous session": the native crash (SIGSEGV/SIGILL/SIGBUS) that ended the session before this one, as its
-    /// record was read at this start (context.txt "previous-session:", Util/NativeCrashRecord.cs): the signal, the
-    /// host pc and its guest block, the fault address, the registers, the guest R15.
+    /// "Previous session": how the session before this one ended when it did not exit in order, as its record was read
+    /// at this start (context.txt "previous-session:", Util/NativeCrashRecord.cs): a native crash with the signal, the
+    /// host pc and its guest block, the fault address, the registers and the guest R15 (Linux, Android, macOS), or an end
+    /// no handler saw; then its last log lines and its host fault data aborts.
     /// </summary>
     internal static List<string> PreviousSessionSection(List<string> context)
     {
@@ -1520,7 +1552,7 @@ public static class CaptureAnalyzer
 
         if (lines.Count > 0)
         {
-            lines.Insert(0, "Previous session (native crash record, read at this start):");
+            lines.Insert(0, "Previous session (its record, read at this start):");
         }
 
         return lines;

@@ -292,6 +292,8 @@ public static unsafe partial class HostFaultSignals
         a.Cbnz(X15, esrLoop, x: true);
         a.Bind(esrDone);
         a.Str(X12, X11, (int)abortStatusOffset);
+        a.MovImm(X13, HostFaultLedger.NotEntered);
+        a.Str(X13, X11, StateLayout.Of(nameof(CpuState.AbortFault)));
         a.LdrX(X16, X9, EnteredCount);          // statistics: two threads faulting at once may count one
         a.AddImm(X16, X16, 1, x: true);
         a.StrX(X16, X9, EnteredCount);
@@ -398,6 +400,7 @@ public static unsafe partial class HostFaultSignals
         a.shl(r11d, 10);                          // -> WnR (bit 11)
         a.or(r11d, (int)DataAborts.TranslationFault);
         a.mov(__dword_ptr[r15 + (int)abortStatusOffset], r11d);
+        a.mov(__dword_ptr[r15 + StateLayout.Of(nameof(CpuState.AbortFault))], unchecked((int)HostFaultLedger.NotEntered));
         a.@lock.inc(__qword_ptr[r9 + EnteredCount]);
         a.mov(__qword_ptr[rdx + GregRip], r13);  // resume at the exit
         a.jmp(leave);

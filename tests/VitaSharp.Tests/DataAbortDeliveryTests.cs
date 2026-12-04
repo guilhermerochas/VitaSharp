@@ -1,3 +1,4 @@
+using VitaSharp.Core.Cpu.Native;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
@@ -110,6 +111,37 @@ public sealed class DataAbortDeliveryTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal(user + 8 + 8, GuestMemory.R32(record + 8));        // LR: the instruction + 8
         Assert.Equal(0x10u, GuestMemory.R32(record + 12) & 0x3F);       // SPSR: user mode, ARM
         Assert.Equal(Unmapped, GuestMemory.R32(record + 16));           // the base register was not written back
+    }
+
+    /// <summary>
+    /// An abort a host fault raised (marked as the fault handlers mark it; the harness interprets) reaches the ledger from
+    /// the thread that takes it, with its name, its guest pc and the address, once.
+    /// </summary>
+    [Fact]
+    public unsafe void TheThreadThatTakesAHostFaultsAbortIsInTheLedger()
+    {
+        Assert.Equal(0, Call(Procmgr, "sceKernelRegisterExceptionHandler", GuestThread.ExceptionDataAbort, 0u, RecordingHandler(_harness.Alloc(32))));
+        uint user = UserCode(LoadWriteback, Unmapped);
+        byte* memory = stackalloc byte[HostFaultLedger.Bytes];
+        new Span<byte>(memory, HostFaultLedger.Bytes).Clear();
+        byte* before = HostFaultLedger.Use(memory);
+        try
+        {
+            _harness.OnGuest(thread =>
+            {
+                thread.Core.State->AbortFault = HostFaultLedger.NotEntered;
+                Assert.Equal(0x55u, thread.CallGuest(user));
+                thread.Core.State->AbortFault = 0;           // CallGuest gave the state of before the call back
+                Assert.Equal(0x55u, thread.CallGuest(user)); // the interpreter's own abort: no host fault
+            }, "abort-taker");
+            List<string> lines = HostFaultLedger.Lines();
+            Assert.Equal(2, lines.Count);
+            Assert.StartsWith($"  #1 guest pc 0x{user + 8:X8}, read of 0x{Unmapped + 4:X8}, thread 'abort-taker' (host thread ", lines[1]);
+        }
+        finally
+        {
+            HostFaultLedger.Use(before);
+        }
     }
 
     [Fact]
