@@ -2534,6 +2534,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   3ª fatia feita (04/12/2026, feat/compatkernel3): semáforos, event flags, mutexes, mutexes leves, caixas de mensagens,
   pools fixos e variáveis, e callbacks, que rodam dentro das esperas "CB" (testes `CompatKernelTests.Synchronization`,
   `.Pools` e `.Callbacks`); F8 com os objetos e os callbacks pendentes.
+  Fatia 3b feita (04/12/2026, feat/compatkernel3b): message pipes, com e sem buffer (testes `CompatKernelTests.Pipes`); F8
+  com os bytes em cada um e quem espera para enviar ou receber.
   4ª fatia feita (04/12/2026, feat/compatkernel4): interrupções, vblank, alarmes, timers virtuais, tempo do sistema, halt do
   núcleo, o kernel sob o `CompatCoreRunner` e as chamadas de framebuffer do `sceDisplay` (testes
   `CompatKernelTests.Interrupts`); F8 com tratadores, pendentes e último vblank.
@@ -2554,7 +2556,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     processador seguro tira do rif a chave do título e a resposta é 0;
   - UMD, ISO/CSO e homebrew sem assinatura: não têm rif; um Vita sem modificação não os inicia;
   - kit de desenvolvimento (DEX): a falha da licença não impede o início.
-  Falta, nesta ordem: (3b) message pipes; (4b) save state do kernel; (5b) chamadas de arquivo assíncronas, `sceIoChstat`,
+  Falta, nesta ordem: (4b) save state do kernel; (5b) chamadas de arquivo assíncronas, `sceIoChstat`,
   `sceIoDevctl`, `sceIoIoctl` e `flash0:`; (6b) `sceDisplayGetFramePerSec`, `sceDisplayIsVsync`, tiro rápido e dois analógicos do `sceCtrl`; (7b) do GE: lista com mais
   de 4 milhões de comandos de uma vez, sinais de textura/CLUT (`0x20`-`0x38`), CLUT no estado salvo, chamadas simples num break, tempo do GE; (8) áudio; (9) utilitários,
   savedata, energia, relógio; (10) jogos (módulos cifrados com as chaves do usuário, bibliotecas pela lista do F8).

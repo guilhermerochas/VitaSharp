@@ -462,7 +462,11 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   file (`sceKernelLoadModuleByID`: the rest of it). Text and data sizes come from the segments, not the sections.
 - **Synchronization** (`CompatKernel.Synchronization`, one way to wait, time out, cancel and delete for every object):
   semaphores, event flags, mutexes (a thread that ends gives its own back), light mutexes (state in the title's work area),
-  message boxes (the messages stay in the title's memory), fixed and variable pools.
+  message boxes (the messages stay in the title's memory), fixed and variable pools, message pipes.
+- **Message pipes** (`MessagePipeLibrary`): bytes in the order they were sent, through a buffer in the user partition or,
+  with size 0, straight from sender to receiver. A "full" receive takes what is there and waits for the rest, which it keeps
+  when its wait ends early; a "full" send goes into the buffer whole or waits, and nobody goes past a sender that waits. As
+  pspautotests' `threads/msgpipe` recorded. Ours where nothing was recorded: a `Try` call that fails moves no byte.
 - **Imports and exports** (`CompatLinker`): by library and NID (the first four bytes of the name's SHA-1). An import stub
   becomes a jump to the function another module exports, else `jr $ra; syscall code`, the code being the function's
   place in the table. A library that comes with a later module patches the stubs that waited for it.
@@ -515,8 +519,8 @@ Slices (40 minutes each, each with synthetic modules):
    wait for the end), memory blocks, standard output, exit (`CompatKernelTests`). ScePspemu's title came with slice 5.
 2. Done: program files: the `EBOOT.PBP` container, packed relocations (type B), variable imports, the module's thread
    parameters, `ModuleMgrForUser` (`CompatKernelTests.Modules`).
-3. Done: semaphores, event flags, mutexes, light mutexes, message boxes, pools and callbacks
-   (`CompatKernelTests.Synchronization`, `.Pools`, `.Callbacks`). Left: message pipes.
+3. Done: semaphores, event flags, mutexes, light mutexes, message boxes, message pipes, pools and callbacks
+   (`CompatKernelTests.Synchronization`, `.Pools`, `.Pipes`, `.Callbacks`).
 4. Done: interrupts, vertical blank, alarms, virtual timers, system time, the core's halt, the kernel under
    `CompatCoreRunner` (`CompatKernelTests.Interrupts`). Left (4b): its save state; a state cannot be saved with it running.
 5. Done: ScePspemu: handshake, requests and answers, the title it names, files (`IoFileMgrForUser`) and
@@ -538,7 +542,8 @@ Slices (40 minutes each, each with synthetic modules):
 Exited|Failed>, modules <name at address>, functions with a handler N, without N`, and one line per imported function
 nothing answers: `compat kernel: no handler: <library> NID 0x... (module <name>), calls N`. Then one line per module
 (`module <name>: file <Module|Pbp>, <status>, size, relocations, start, stop`), one per synchronization object
-(`object <id> <type> <name>: owner <thread|none>, waiting <threads|none>`), one per notified callback still to run
+(`object <id> <type> <name>: owner <thread|none>, waiting <threads|none>`; a message pipe also says `holds N of N bytes`
+and how many more each waiting thread sends or receives), one per notified callback still to run
 (`pending callback <id> <name>: thread <name>, notified N, argument 0x...`), what each thread waited for when the title
 went idle (`idle threads:`), the last file refused and why (`last file refused:`), and each variable without an exporter
 (`no exporter: variable <library> NID 0x... (module <name>), places N`). ScePspemu: `ScePspemu: handshake <Ready|Running>,

@@ -82,6 +82,7 @@ public sealed partial class CompatKernel
         EventFlagLibrary.Register(_linker);
         MutexLibrary.Register(_linker);
         MessageBoxLibrary.Register(_linker);
+        MessagePipeLibrary.Register(_linker);
         FixedPoolLibrary.Register(_linker);
         VariablePoolLibrary.Register(_linker);
         CallbackLibrary.Register(_linker);

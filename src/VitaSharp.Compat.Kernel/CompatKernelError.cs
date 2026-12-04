@@ -54,6 +54,7 @@ public static class CompatKernelError
     public const uint UnknownMessageBoxId = 0x8002019B;
     public const uint UnknownVariablePoolId = 0x8002019C;
     public const uint UnknownFixedPoolId = 0x8002019D;
+    public const uint UnknownMessagePipeId = 0x8002019E;
     public const uint UnknownAlarmId = 0x8002019F;
     public const uint UnknownCallbackId = 0x800201A1;
     public const uint Dormant = 0x800201A2;
@@ -67,9 +68,12 @@ public static class CompatKernelError
     public const uint EventFlagMultipleWait = 0x800201B0;
     public const uint EventFlagIllegalPattern = 0x800201B1;
     public const uint NoMessage = 0x800201B2;
+    public const uint MessagePipeFull = 0x800201B3;
+    public const uint MessagePipeEmpty = 0x800201B4;
     public const uint WaitDeleted = 0x800201B5;
     public const uint IllegalMemoryBlock = 0x800201B6;
     public const uint IllegalMemorySize = 0x800201B7;
+    public const uint IllegalSize = 0x800201BC;
     public const uint IllegalCount = 0x800201BD;
     public const uint UnknownTimerId = 0x800201BE;
     public const uint IllegalTimerId = 0x800201BF;
