@@ -8,6 +8,7 @@ internal static class DisplayLibrary
 {
     private const string Name = "sceDisplay";
     private const uint Height = 272;
+    private const uint Lines = (uint)PspDisplayController.LinesPerFrame;
     private const uint AtOnce = 0;
     private const uint AtNextFrame = 1;
     private const uint FormatCount = 4;
@@ -25,7 +26,9 @@ internal static class DisplayLibrary
         linker.AddHandler(Name, "sceDisplayWaitVblankStartMultiCB", kernel => WaitSeveral(kernel, callbacks: true));
         linker.AddHandler(Name, "sceDisplayGetVcount", GetVcount);
         linker.AddHandler(Name, "sceDisplayIsVblank", kernel => IsVblank(kernel) ? 1u : 0u);
-        linker.AddHandler(Name, "sceDisplayGetCurrentHcount", GetLine);
+        linker.AddHandler(Name, "sceDisplayGetCurrentHcount", GetHcount);
+        linker.AddHandler(Name, "sceDisplayGetAccumulatedHcount", kernel => GetHcount(kernel) + ((uint)kernel.Vblanks * Lines));
+        linker.AddHandler(Name, "sceDisplayIsForeground", kernel => kernel.ShownFrameBuffer.Address != 0 ? 1u : 0u);
         linker.AddHandler(Name, "sceDisplaySetMode", SetMode);
         linker.AddHandler(Name, "sceDisplayGetMode", GetMode);
         linker.AddHandler(Name, "sceDisplaySetFrameBuf", SetFrameBuffer);
@@ -48,6 +51,12 @@ internal static class DisplayLibrary
     {
         kernel.CatchUp();
         return (uint)kernel.Vblanks;
+    }
+
+    /// <summary>The lines since the vertical blank started.</summary>
+    private static uint GetHcount(CompatKernel kernel)
+    {
+        return (GetLine(kernel) + Lines - (uint)PspDisplayController.VblankLine) % Lines;
     }
 
     /// <summary>The line being scanned.</summary>

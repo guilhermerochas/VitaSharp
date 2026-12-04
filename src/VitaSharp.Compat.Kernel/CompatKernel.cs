@@ -88,6 +88,7 @@ public sealed partial class CompatKernel
         InterruptLibrary.Register(_linker);
         TimeLibrary.Register(_linker);
         DisplayLibrary.Register(_linker);
+        ControllerLibrary.Register(_linker);
         FileLibrary.Register(_linker);
         SystemLibrary.Register(_linker);
         core.TrapHandler = OnTrap;
@@ -184,6 +185,8 @@ public sealed partial class CompatKernel
             lines.Add(string.Create(invariant, $"compat kernel: no handler: {function.Library} NID 0x{function.Nid:X8} (module {function.Importer}), calls {function.Calls}"));
         }
 
+        AddPictureLine(lines);
+        AddPadLine(lines);
         AddModuleLines(lines);
         return lines;
     }

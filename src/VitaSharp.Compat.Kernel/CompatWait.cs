@@ -23,6 +23,9 @@ public enum CompatWaitKind
     /// <summary>The vertical blank <see cref="CompatWait.VblankTarget"/>.</summary>
     Vblank,
 
+    /// <summary>The next sample of the pad, which goes to <see cref="CompatWait.ResultAddress"/>.</summary>
+    Controller,
+
     /// <summary>ScePspemu's answer to request <see cref="CompatWait.Uid"/>.</summary>
     Host,
 }

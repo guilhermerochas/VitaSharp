@@ -2556,8 +2556,18 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   5ª fatia feita (04/12/2026, feat/compatkernel5): handshake, pedidos e respostas do ScePspemu, o título que ele indica é
   lido e iniciado, arquivos e diretórios de `ms0:` e `sceKernelLoadModuleByID` (testes `CompatKernelTests.Files`); F8 com o
   handshake, os pedidos pendentes e os arquivos abertos. Vale com "Kernel do PSP" em "Reimplementação".
+  6ª fatia feita (04/12/2026, feat/compatkernel6): a imagem do título na tela do Vita (todos os formatos e strides, troca no
+  vblank) e o `sceCtrl` com o controle do ScePspemu (testes `CompatKernelTests.Controller` e `PspKernelSourceTests.Screen`:
+  um homebrew sintético desenha pela CPU e reage aos botões e ao analógico); F8 com o framebuffer e o último controle lido.
+  Licença: o `sceCompatStart` real exige a licença do título, e por isso o ScePspemu ainda não chega ao kernel num console
+  retail (`0x8001000D`). Como um Vita de verdade a satisfaz:
+  - comprado ou baixado da PS Store (PSP, minis, NEOGEO, PC Engine, PSone Classic, demo grátis): a loja emite o rif do
+    content id para a conta, em `ux0:pspemu/PSP/LICENSE`; com o console ativado nessa conta (`tm0:npdrm/act.dat`), o
+    processador seguro tira do rif a chave do título e a resposta é 0;
+  - UMD, ISO/CSO e homebrew sem assinatura: não têm rif; um Vita sem modificação não os inicia;
+  - kit de desenvolvimento (DEX): a falha da licença não impede o início.
   Falta, nesta ordem: (3b) message pipes; (4b) save state do kernel; (5b) chamadas de arquivo assíncronas, `sceIoChstat`,
-  `sceIoDevctl`, `sceIoIoctl` e `flash0:`; (6) imagem na tela do Vita e controle (primeiro homebrew visível); (7) GE; (8) áudio; (9) utilitários,
+  `sceIoDevctl`, `sceIoIoctl` e `flash0:`; (6b) `sceDisplayGetFramePerSec`, `sceDisplayIsVsync`, tiro rápido e dois analógicos do `sceCtrl`; (7) GE; (8) áudio; (9) utilitários,
   savedata, energia, relógio; (10) jogos (módulos cifrados com as chaves do usuário, bibliotecas pela lista do F8).
 - [x] (01/12/2026, substituído pelo kernel reimplementado acima; as fatias a/b ficam para a fonte firmware do console) [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
   Feito a decifração (feat/pspkernel2, 01/12/2026; em "Corrigido, falta o usuário testar"): fatia b do pcbc aberto.
