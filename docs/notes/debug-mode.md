@@ -57,7 +57,8 @@ stack with the system unwinder (up to 48 frames: `module+0x..`, generated code w
 managed code), through the JIT's code arena up to the managed caller (docs/notes/native-jit.md). The test host
 installs the same log (`tests/VitaSharp.Tests/TestHostCrashLog.cs`) and also writes the lines to the standard error,
 which `dotnet test` prints under "Test host process crashed". A fast fail (0xC0000409) is not logged: its exit code and the Application Error event tell
-it. Every orderly exit logs
+it. The log's `Host process CET:` line (also in the F8 `context.txt`) says whether Windows applies the shadow stack and
+SetContextIpValidation, which end a process that way. Every orderly exit logs
 `Process exit at guest frame N`; a log without it and without a FATAL line ended in such a crash or from outside (a
 kill).
 

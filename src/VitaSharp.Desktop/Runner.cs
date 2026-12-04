@@ -288,6 +288,11 @@ public static class Runner
 
         InstallCrashLogging();
         Log.Info(HostTimerResolution.Line());
+        if (HostProcessMitigations.Line() is { } mitigations)
+        {
+            Log.Info(mitigations);
+        }
+
         // --ime-text=<text>: every IME dialog / SceIme keyboard is answered with this text and Enter, without any UI
         // (automated runs; "\n" in the value is a line break for multiline dialogs)
         if (Opt(options, "--ime-text") is { } imeText)
