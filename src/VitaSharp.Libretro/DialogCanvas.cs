@@ -1,0 +1,164 @@
+using System.Drawing;
+using System.Text;
+using VitaSharp.Core.Hle.Font;
+
+namespace VitaSharp.Libretro;
+
+/// <summary>A dialog's panel in XRGB8888, in the middle of the Vita's screen. It is drawn again only when the dialog
+/// changes, and copied over every picture meanwhile.</summary>
+internal sealed class DialogCanvas(DialogFont font)
+{
+    public const int Width = Picture.MaxWidth, Height = Picture.MaxHeight;
+
+    /// <summary>The colours of the desktop's dialogs.</summary>
+    public const uint Background = 0x1B1F27, Accent = 0x3D8BFD, Field = 0x2A303B, White = 0xFFFFFF, Muted = 0x9AA3B2;
+
+    private readonly uint[] _pixels = new uint[Width * Height];
+    private Rectangle _panel;
+
+    /// <summary>A new panel of this size, empty; returns its place on the screen.</summary>
+    public Rectangle Start(int width, int height)
+    {
+        height = Math.Min(height, Height);
+        _panel = new Rectangle((Width - width) / 2, (Height - height) / 2, width, height);
+        Fill(_panel, Background);
+        Fill(_panel with { Height = 4 }, Accent);
+        return _panel;
+    }
+
+    public void Fill(Rectangle area, uint colour)
+    {
+        area.Intersect(_panel);
+        for (int y = area.Top; y < area.Bottom; y++)
+        {
+            _pixels.AsSpan(y * Width + area.X, area.Width).Fill(colour);
+        }
+    }
+
+    /// <summary>Writes <paramref name="text"/> from <paramref name="x"/> on, the part inside <paramref name="clip"/>.</summary>
+    public void Text(string text, float x, float baseline, float size, uint colour, Rectangle clip)
+    {
+        clip.Intersect(_panel);
+        foreach (Rune letter in text.EnumerateRunes())
+        {
+            if (font.Glyph(letter, size) is { } glyph)
+            {
+                Draw(glyph, (int)MathF.Round(x) + glyph.Left, (int)baseline - glyph.Top, colour, clip);
+                x += glyph.HoriAdvance / 64f;
+            }
+        }
+    }
+
+    public float Measure(string text, float size)
+    {
+        float width = 0;
+        foreach (Rune letter in text.EnumerateRunes())
+        {
+            width += (font.Glyph(letter, size)?.HoriAdvance ?? 0) / 64f;
+        }
+
+        return width;
+    }
+
+    /// <summary>The text, cut to <paramref name="width"/>.</summary>
+    public string Fit(string text, float size, float width)
+    {
+        if (Measure(text, size) <= width)
+        {
+            return text;
+        }
+
+        while (text.Length > 1 && Measure(text + "…", size) > width)
+        {
+            text = text[..^1];
+        }
+
+        return text + "…";
+    }
+
+    /// <summary>The text in lines of <paramref name="width"/>, its own line breaks kept; a word wider than a line (Japanese
+    /// and Chinese have no spaces) breaks between its characters.</summary>
+    public List<string> Wrap(string text, float size, float width)
+    {
+        var lines = new List<string>();
+        foreach (string paragraph in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            string line = "";
+            foreach (string word in paragraph.Split(' '))
+            {
+                string longer = line.Length == 0 ? word : $"{line} {word}";
+                if (Measure(longer, size) <= width)
+                {
+                    line = longer;
+                    continue;
+                }
+
+                if (line.Length > 0)
+                {
+                    lines.Add(line);
+                }
+
+                line = "";
+                foreach (Rune letter in word.EnumerateRunes())
+                {
+                    if (line.Length > 0 && Measure(line + letter, size) > width)
+                    {
+                        lines.Add(line);
+                        line = "";
+                    }
+
+                    line += letter;
+                }
+            }
+
+            lines.Add(line);
+        }
+
+        return lines;
+    }
+
+    /// <summary>The game's picture at the size of the screen, with the panel over it.</summary>
+    public void Compose(ReadOnlySpan<uint> game, int width, int height, Span<uint> screen)
+    {
+        for (int y = 0; y < Height; y++)
+        {
+            ReadOnlySpan<uint> from = game.Slice(y * height / Height * width, width);
+            Span<uint> row = screen.Slice(y * Width, Width);
+            if (width == Width)
+            {
+                from.CopyTo(row);
+            }
+            else
+            {
+                for (int x = 0; x < row.Length; x++)
+                {
+                    row[x] = from[x * width / Width];
+                }
+            }
+
+            if (y >= _panel.Top && y < _panel.Bottom)
+            {
+                _pixels.AsSpan(y * Width + _panel.X, _panel.Width).CopyTo(row[_panel.X..]);
+            }
+        }
+    }
+
+    private void Draw(PvfGlyph glyph, int left, int top, uint colour, Rectangle clip)
+    {
+        for (int y = Math.Max(top, clip.Top); y < Math.Min(top + glyph.BitmapHeight, clip.Bottom); y++)
+        {
+            for (int x = Math.Max(left, clip.Left); x < Math.Min(left + glyph.BitmapWidth, clip.Right); x++)
+            {
+                uint coverage = glyph.Bitmap[(y - top) * glyph.BitmapWidth + x - left];
+                ref uint pixel = ref _pixels[y * Width + x];
+                pixel = Blend(pixel, colour, coverage, 16) | Blend(pixel, colour, coverage, 8) | Blend(pixel, colour, coverage, 0);
+            }
+        }
+    }
+
+    private static uint Blend(uint under, uint over, uint coverage, int shift)
+    {
+        uint from = (under >> shift) & 0xFF, to = (over >> shift) & 0xFF;
+        return (from * (255 - coverage) + to * coverage) / 255 << shift;
+    }
+}

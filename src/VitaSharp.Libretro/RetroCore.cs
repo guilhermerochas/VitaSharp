@@ -231,7 +231,7 @@ internal static unsafe partial class RetroCore
             AskShutdown();
         }
 
-        Show(session.Pictures.Latest());
+        Show(session.LatestPicture());
         if (session.Ended)
         {
             AskShutdown();

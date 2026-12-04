@@ -150,6 +150,8 @@ public interface ITextInputBackend
 public sealed record ImeDialogRequest(string Title, string InitialText, int MaxLength, int Type, bool Multiline, int TextBoxMode)
 {
     public bool Password => TextBoxMode is 1 or 2;
+    /// <summary>As <see cref="MessageDialogRequest.CircleConfirms"/>.</summary>
+    public bool CircleConfirms { get; init; }
 }
 
 /// <summary>

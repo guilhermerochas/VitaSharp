@@ -1,0 +1,49 @@
+using System.Drawing;
+using VitaSharp.Core.Host;
+using VitaSharp.Core.Localization;
+
+namespace VitaSharp.Libretro;
+
+/// <summary>One open dialog. An input that answers it returns the call that tells the game, and the dialog is over.</summary>
+internal abstract class DialogBox(bool circleConfirms)
+{
+    protected const int Margin = 24;
+
+    /// <summary>For the log: what the dialog is, without its text.</summary>
+    public abstract string Description { get; }
+
+    /// <summary>The console's enter button.</summary>
+    protected VitaButtons Enter { get; } = circleConfirms ? VitaButtons.Circle : VitaButtons.Cross;
+
+    /// <summary>The other one of the two.</summary>
+    protected VitaButtons Cancel { get; } = circleConfirms ? VitaButtons.Cross : VitaButtons.Circle;
+
+    protected string EnterHelp => $"{Symbol(Enter)} {Loc.Get("DlgOk")}";
+
+    protected string CancelHelp => $"{Symbol(Cancel)} {Loc.Get("DlgCancel")}";
+
+    public abstract Action? Press(VitaButtons pressed);
+
+    /// <param name="x">Where on the screen, in the dialogs' pixels (<see cref="DialogCanvas"/>).</param>
+    /// <param name="y">As <paramref name="x"/>.</param>
+    public abstract Action? Touch(int x, int y);
+
+    /// <param name="key">The key, of enum retro_key.</param>
+    /// <param name="character">What it types, or 0.</param>
+    /// <param name="shift">Shift is held.</param>
+    public abstract Action? Key(uint key, uint character, bool shift);
+
+    public abstract void Draw(DialogCanvas canvas);
+
+    /// <summary>A button or key of the dialog.</summary>
+    protected static void DrawButton(DialogCanvas canvas, Rectangle area, string label, bool selected, bool enabled = true)
+    {
+        canvas.Fill(area, selected ? DialogCanvas.Accent : DialogCanvas.Field);
+        float size = canvas.Measure(label, 20) <= area.Width - 8 ? 20 : 15;
+        string shown = canvas.Fit(label, size, area.Width - 8);
+        canvas.Text(shown, area.X + (area.Width - canvas.Measure(shown, size)) / 2, area.Y + area.Height / 2 + 7, size,
+            enabled ? DialogCanvas.White : DialogCanvas.Muted, area);
+    }
+
+    private static string Symbol(VitaButtons button) => button == VitaButtons.Cross ? "×" : "○";
+}

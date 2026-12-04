@@ -13,15 +13,21 @@ namespace VitaSharp.Libretro;
 internal sealed unsafe class RetroKeyboard : ITextInputBackend
 {
     // enum retro_key
+    public const uint KeyTab = 9;
+    public const uint KeyReturn = 13;
+    public const uint KeyEscape = 27;
+    public const uint KeyKeypadEnter = 271;
+    public const uint KeyUp = 273;
+    public const uint KeyDown = 274;
+    public const uint KeyRight = 275;
+    public const uint KeyLeft = 276;
     private const uint KeyBackspace = 8;
-    private const uint KeyReturn = 13;
-    private const uint KeyEscape = 27;
     private const uint KeyDelete = 127;
-    private const uint KeyKeypadEnter = 271;
-    private const uint KeyRight = 275;
-    private const uint KeyLeft = 276;
     private const uint KeyHome = 278;
     private const uint KeyEnd = 279;
+
+    /// <summary>RETROKMOD_SHIFT.</summary>
+    private const ushort ModifierShift = 1;
 
     /// <summary>The keyboard of the running game (the callback is a C function: no instance).</summary>
     private static RetroKeyboard? s_current;
@@ -29,21 +35,35 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
     private readonly Lock _lock = new();
     private readonly HashSet<uint> _held = [];
     private readonly HidKeyboard? _paired;
+    private readonly SystemDialogs _dialogs;
     private TextEntry? _text;
     private Action<string, int>? _changed;
     private Action? _enter;
     private Action? _close;
     private VitaButtons _ignored;
 
-    public RetroKeyboard(HidKeyboard? paired)
+    public RetroKeyboard(HidKeyboard? paired, SystemDialogs dialogs)
     {
         _paired = paired;
+        _dialogs = dialogs;
         s_current = this;
         if (RetroCore.Environment != null)
         {
             // struct retro_keyboard_callback: one function pointer
             delegate* unmanaged[Cdecl]<byte, uint, uint, ushort, void> callback = &KeyEvent;
             RetroCore.Environment(RetroDeviceApi.EnvironmentSetKeyboardCallback, &callback);
+        }
+    }
+
+    /// <summary>A key is held.</summary>
+    public bool IsTyping
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _held.Count > 0;
+            }
         }
     }
 
@@ -132,12 +152,17 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void KeyEvent(byte down, uint key, uint character, ushort modifiers)
     {
-        s_current?.Key(down != 0, key, character);
+        s_current?.Key(down != 0, key, character, (modifiers & ModifierShift) != 0);
     }
 
-    private void Key(bool down, uint key, uint character)
+    private void Key(bool down, uint key, uint character, bool shift)
     {
-        _paired?.Key(HidUsage(key), down, Hid.NowUs);
+        bool isDialogs = down && _dialogs.TakesKey(key, character, shift);
+        if (!isDialogs)
+        {
+            _paired?.Key(HidUsage(key), down, Hid.NowUs);
+        }
+
         Action? action = null;
         lock (_lock)
         {
@@ -153,7 +178,7 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
                 _held.Remove(key);
             }
 
-            if (down && _text is { } text)
+            if (down && !isDialogs && _text is { } text)
             {
                 action = Type(text, key, character);
             }
@@ -165,8 +190,7 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
     /// <summary>The key's effect on the text; what the game is told of it.</summary>
     private Action? Type(TextEntry text, uint key, uint character)
     {
-        bool isEnter = key is KeyReturn or KeyKeypadEnter;
-        if (isEnter && !text.Multiline)
+        if (key is KeyReturn or KeyKeypadEnter && !text.Multiline)
         {
             return _enter;
         }
@@ -176,18 +200,7 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
             return _close;
         }
 
-        bool changed = key switch
-        {
-            KeyBackspace => text.Backspace(),
-            KeyDelete => text.Delete(),
-            KeyLeft => text.Move(-1),
-            KeyRight => text.Move(1),
-            KeyHome => text.MoveTo(0),
-            KeyEnd => text.MoveTo(text.Text.Length),
-            _ when isEnter => text.Insert("\n"),
-            _ => System.Text.Rune.TryCreate(character, out System.Text.Rune rune) && character >= ' ' && text.Insert(rune.ToString()),
-        };
-        if (!changed || _changed is not { } tell)
+        if (!Edit(text, key, character) || _changed is not { } tell)
         {
             return null;
         }
@@ -195,6 +208,19 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
         (string now, int caret) = (text.Text, text.Caret);
         return () => tell(now, caret);
     }
+
+    /// <summary>The key's effect on the text; whether there was one.</summary>
+    internal static bool Edit(TextEntry text, uint key, uint character) => key switch
+    {
+        KeyBackspace => text.Backspace(),
+        KeyDelete => text.Delete(),
+        KeyLeft => text.Move(-1),
+        KeyRight => text.Move(1),
+        KeyHome => text.MoveTo(0),
+        KeyEnd => text.MoveTo(text.Text.Length),
+        KeyReturn or KeyKeypadEnter => text.Insert("\n"),
+        _ => System.Text.Rune.TryCreate(character, out System.Text.Rune rune) && character >= ' ' && text.Insert(rune.ToString()),
+    };
 
     /// <summary>The USB HID usage of an enum retro_key (0 = none).</summary>
     internal static byte HidUsage(uint key) => key switch
@@ -205,7 +231,7 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
         KeyReturn => 0x28,
         KeyEscape => 0x29,
         KeyBackspace => 0x2A,
-        9 => 0x2B, // RETROK_TAB
+        KeyTab => 0x2B,
         ' ' => 0x2C,
         '-' => 0x2D,
         '=' => 0x2E,
@@ -231,8 +257,8 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
         281 => 0x4E, // RETROK_PAGEDOWN
         KeyRight => 0x4F,
         KeyLeft => 0x50,
-        274 => 0x51, // RETROK_DOWN
-        273 => 0x52, // RETROK_UP
+        KeyDown => 0x51,
+        KeyUp => 0x52,
         300 => 0x53, // RETROK_NUMLOCK
         >= 267 and <= 271 => (byte)(0x54 + key - 267), // RETROK_KP_DIVIDE, MULTIPLY, MINUS, PLUS, ENTER
         >= 257 and <= 265 => (byte)(0x59 + key - 257), // RETROK_KP1..KP9

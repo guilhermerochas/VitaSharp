@@ -193,14 +193,17 @@ public sealed partial class CommonDialog : HleModule
     static MessageDialogButton OkButton => new(Loc.Get("DlgOk"), 1);
     static MessageDialogButton[] YesNoButtons => [new(Loc.Get("DlgYes"), 1), new(Loc.Get("DlgNo"), 2, IsCancel: true)];
 
+    /// <summary>The dialogs' enter button is Circle: the game's sceCommonDialogSetConfigParam, else the system setting.</summary>
+    private bool CircleConfirms => ConfigEnterButton != 0xFFFFFFFF
+        ? ConfigEnterButton == 0
+        : AppUtil.SystemParamInt(2, AppUtil.SystemRegistry(Emu)) == 0;
+
     /// <summary>Shows <paramref name="request"/> on the host UI; <paramref name="answer"/> gets the chosen button's
     /// index on any thread, inside <see cref="CommonDialogState.Lock"/>, while the session is still current.</summary>
     void ShowUi(IMessageDialogBackend ui, MessageDialogRequest request, Action<int> answer)
     {
         int session;
-        // the enter button of the dialog: the game's sceCommonDialogSetConfigParam, else the system setting
-        bool circle = ConfigEnterButton != 0xFFFFFFFF ? ConfigEnterButton == 0 : AppUtil.SystemParamInt(2, AppUtil.SystemRegistry(Emu)) == 0;
-        request = request with { CircleConfirms = circle };
+        request = request with { CircleConfirms = CircleConfirms };
         lock (State.Lock) { session = ++_uiSession; _ui = ui; }
         ui.Open(request, index =>
         {
@@ -685,8 +688,8 @@ public sealed partial class CommonDialog : HleModule
         }
         if (backend != null)
         {
-            Log.Info($"ImeDialog \"{title}\": waiting for the host keyboard (type {type}, max {maxLen}, initial \"{initial}\")");
-            backend.Open(new ImeDialogRequest(title, initial, (int)maxLen, (int)type, (option & ImeOptionMultiline) != 0, (int)textBoxMode),
+            Log.Info($"ImeDialog \"{title}\": waiting for the host keyboard (type {type}, max {maxLen}, {initial.Length} characters)"); // never what was typed
+            backend.Open(new ImeDialogRequest(title, initial, (int)maxLen, (int)type, (option & ImeOptionMultiline) != 0, (int)textBoxMode) { CircleConfirms = CircleConfirms },
                 text => ImeAnswer(session, text));
             return 0;
         }
@@ -716,7 +719,7 @@ public sealed partial class CommonDialog : HleModule
             _imeButton = ImeButtonEnter;
             State.Finish(ResultOk);
             _imeBackend = null;
-            Log.Info($"ImeDialog \"{_imeTitle}\": entered \"{s}\"");
+            Log.Info($"ImeDialog \"{_imeTitle}\": entered {s.Length} characters");
         }
     }
 

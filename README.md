@@ -441,4 +441,4 @@ Third-party components:
 | [libadrenotools](https://github.com/bylaws/libadrenotools) | custom GPU drivers on Android | BSD-2-Clause |
 | [FlashCap](https://github.com/kekyo/FlashCap), [StbTrueTypeSharp](https://github.com/StbSharp/StbTrueTypeSharp) | the PC's cameras, the system font rasterizer | see each project |
 | [Unicorn](https://www.unicorn-engine.org/) | reference ARM CPU for the tests and the lockstep comparison | GPL-2.0 |
-| [Inter](https://rsms.me/inter/), [Sora](https://fonts.google.com/specimen/Sora) | the Android app's fonts | SIL OFL 1.1 |
+| [Inter](https://rsms.me/inter/), [Sora](https://fonts.google.com/specimen/Sora) | the fonts of the Android app; Inter is also the libretro core's | SIL OFL 1.1 |

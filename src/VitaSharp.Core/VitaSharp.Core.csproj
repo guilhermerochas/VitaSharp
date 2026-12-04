@@ -27,6 +27,7 @@
     <AdditionalFiles Include="Hle\Data\nids.txt" />
     <InternalsVisibleTo Include="VitaSharp.Tests" />
     <InternalsVisibleTo Include="VitaSharp.Benchmarks" />
+    <InternalsVisibleTo Include="vitasharp_libretro" />
   </ItemGroup>
 
   <ItemGroup>

@@ -3578,7 +3578,10 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     microfone, texto digitado no jogo, local, ad hoc, teclado e mouse; um teste falha quando o desktop dá ao jogo um
     serviço que o core não dá. Falta o usuário testar no RetroArch, com uma DLL nova: toque com o mouse, um jogo que usa a
     câmera e um que usa o microfone.
-  - [ ] Fatia 6b: diálogos de mensagem e de texto desenhados na imagem (hoje respondidos na hora, sem prender o jogo).
+  - [x] Fatia 6b: as caixas de mensagem (botões, lista, progresso, as do save) e a de digitar texto aparecem na imagem do jogo
+    e são respondidas com o controle, o toque ou o teclado. Falta o usuário testar no RetroArch, com uma DLL nova: responder
+    Sim/Não num jogo que pergunta ao salvar, digitar um nome só com o controle, e abrir o menu com uma caixa aberta.
+  - [ ] [P2] Teclado na tela do core também no teclado que o próprio jogo abre (SceIme); hoje ele precisa de um teclado de verdade.
   - [ ] Fatia 6c: controles do Vita virtual dos cartões AR.
   - [ ] Fatia 6d: microfone quando o frontend não tem um (OpenAL Soft ao lado do core).
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).

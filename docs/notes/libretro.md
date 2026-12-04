@@ -257,7 +257,7 @@ pending ones it lists.
 | Microphone | works where the frontend has one | microphone interface, on while the game's port is open |
 | Text typed in a game (SceIme) | works | keyboard callback; with a pad, Cross or Start is Enter and Circle closes |
 | Location, ad hoc, paired keyboard and mouse | works | core options, off by default as on the desktop |
-| Message dialog, text dialog | pending (6b) | the core answers at once (the automatic choice, "Player" for an empty name): no game waits |
+| Message dialog, text dialog | works | a panel over the game's picture (Dialogs, below), answered with the pad, the pointer or the keyboard |
 | Sound | works | mixed in the core (Sound, above) |
 
 The choices are in the frontend's core options. The core's log has one line, `libretro: devices:`, with the source of each
@@ -266,6 +266,24 @@ service, and one when a microphone or the sensors open or do not; never a device
 A Native AOT build finds webcams through Media Foundation on Windows, as the desktop's does (no DirectShow). After the menu
 no key is held (`CoreDevices.Update`): the frontend does not tell the core what was released in it. A frontend
 that lies idle in its menu keeps an open microphone or camera open until the game closes it.
+
+### Dialogs
+
+`SystemDialogs.cs` shows the system's messages (buttons, lists, progress, the save data dialog's) and its text entry. The game
+runs on behind them and polls the answer as on the console, so `retro_run` never waits for the player: the frontend's menu, a
+pause and closing the game work with one open. Meanwhile the game gets no buttons, touches or keys, and the button that
+answered reaches it only when it is pressed again. The panel is drawn when the dialog changes and copied over each picture;
+while one is open the picture is always 960x544.
+
+- The enter button (Cross or Circle) is the game's choice, or the Vita's setting.
+- Text: keys on the screen for the pad, a finger or the mouse. Square deletes, Triangle is the space, L and R move the caret,
+  Select changes the keys, Start confirms. A real keyboard types directly; in RetroArch, Game Focus (Scroll Lock) keeps its
+  hotkeys from taking the letters. Japanese, Chinese and Korean are typed only with a real keyboard.
+- The letters come from the Vita's own fonts (`sa0:data/font/pvf`), or from Inter, which is inside the core.
+- The desktop's panels are drawn with Skia, a native library the core does not carry, so the drawing is not shared; the text
+  being edited (`TextEntry`) and the requests are.
+- A state is not saved while a dialog is open; loading one closes the dialog.
+- The log has `libretro: dialog:` with the kind of dialog and the answer; a typed text is in no log.
 
 ### Saves
 
@@ -292,9 +310,8 @@ them, so a report from RetroArch is not read as one from the desktop.
 5. Done: save and load from the frontend's menu. Not checked in RetroArch, nor with a commercial game in the core.
 6. Done: touch, motion, vibration, cameras, microphone, typed text, location, ad hoc, keyboard and mouse. Not checked in
    RetroArch, nor the webcam in the Native AOT library.
-   - 6b. Message and text dialogs: `IMessageDialogBackend` and `IImeDialogBackend` in the core that draw a panel over the
-     picture in `RetroCore.Run`, with the system font through `Core/Hle/Font` (StbTrueType), and take the pad as
-     `RetroKeyboard.Filter` does. Then remove both from `s_pending` in `LibretroDevicesTests`.
+   - 6b. Done: message and text dialogs (Dialogs, above). Not checked in RetroArch. The keys on the screen are not yet in the
+     keyboard games open themselves (SceIme), which needs a real keyboard.
    - 6c. AR cards: the controls of the virtual Vita (`ArEnvironment.SetKeys` from the keyboard callback and the pad).
    - 6d. A microphone where the frontend has none: move `OpenAlMicrophone` to `VitaSharp.HostDevices`, and OpenAL Soft next
      to the core.
