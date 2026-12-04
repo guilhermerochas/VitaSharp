@@ -1,6 +1,7 @@
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
 
@@ -27,6 +28,8 @@ public sealed unsafe partial class Fiber : HleModule
         public string Name = "";
         public Status Status;
         public CpuState Context;
+        /// <summary>A switch out found the context area's first word overwritten (reported once).</summary>
+        public bool StackOverflowed;
     }
 
     sealed class ThreadFibers
@@ -179,19 +182,32 @@ public sealed unsafe partial class Fiber : HleModule
         }
     }
 
-    int Initialize(uint fiber, uint name, uint entry, uint argOnInitialize, uint addrContext, uint sizeContext)
+    /// <summary>libfiber 3.74's checks and work (0x81000236). <paramref name="flags"/> (the object's +0x40): 1 leaves the fiber
+    /// out of the process's table of objects, 2 turns its performance markers off (there are none here), 0x10 is the size
+    /// check; the others do nothing.</summary>
+    int Initialize(uint fiber, uint name, uint entry, uint argOnInitialize, uint addrContext, uint sizeContext, uint option, uint flags)
     {
         if (fiber == 0 || entry == 0 || name == 0) return ERR_NULL;
-        if ((fiber & 7) != 0 || (addrContext & 7) != 0) return ERR_ALIGNMENT;
+        if ((fiber & 7) != 0 || (addrContext & 7) != 0 || (option & 7) != 0)
+        {
+            return ERR_ALIGNMENT;
+        }
+
         if (sizeContext != 0 && sizeContext < ContextMinimumSize) return ERR_RANGE;
         if ((addrContext == 0) != (sizeContext == 0) || (sizeContext & 7) != 0) return ERR_INVALID;
+        if (option != 0 && GuestMemory.R32(option) != OptionMagic)
+        {
+            return ERR_INVALID;
+        }
+
         FiberObj f;
         lock (_fibers) f = _freeFibers.Count > 0 ? _freeFibers.Pop() : new FiberObj(); // job systems create fibers continuously
         f.Address = fiber; f.Entry = entry; f.ArgOnInitialize = argOnInitialize; f.ContextAddr = addrContext; f.ContextSize = sizeContext;
         f.ArgOnRunPtr = 0; f.Context = default;
         f.Name = FiberName(name);
         f.Status = Status.Init;
-        CreateObject(f);
+        f.StackOverflowed = false;
+        CreateObject(f, flags);
         if (addrContext != 0)
         {
             FillContext(f);
@@ -202,14 +218,34 @@ public sealed unsafe partial class Fiber : HleModule
     }
 
     [Hle("_sceFiberInitializeImpl", Cost = HleCost.KernelEntry)]
-    int _sceFiberInitializeImpl(uint fiber, uint name, uint entry, uint argOnInitialize, uint addrContext, uint sizeContext) =>
-        Initialize(fiber, name, entry, argOnInitialize, addrContext, sizeContext);
+    int _sceFiberInitializeImpl(uint fiber, uint name, uint entry, uint argOnInitialize, uint addrContext, uint sizeContext, uint option,
+        uint version) => Initialize(fiber, name, entry, argOnInitialize, addrContext, sizeContext, option, 0);
 
     [Hle("_sceFiberInitializeWithInternalOptionImpl", Cost = HleCost.KernelEntry)]
-    int _sceFiberInitializeWithInternalOptionImpl(uint fiber, uint name, uint entry, uint argOnInitialize, uint addrContext, uint sizeContext) =>
-        Initialize(fiber, name, entry, argOnInitialize, addrContext, sizeContext);
+    int _sceFiberInitializeWithInternalOptionImpl(uint fiber, uint name, uint entry, uint argOnInitialize, uint addrContext, uint sizeContext,
+        uint option, uint flags, uint version) =>
+        Initialize(fiber, name, entry, argOnInitialize, addrContext, sizeContext, option, flags);
 
-    [Hle] int sceFiberOptParamInitialize(uint param) { if (param == 0) return ERR_NULL; GuestMemory.Fill(param, 0, 128); return OK; }
+    /// <summary>The first word of an option sceFiberOptParamInitialize made.</summary>
+    const uint OptionMagic = 0xBB40E64D;
+
+    [Hle]
+    int sceFiberOptParamInitialize(uint param)
+    {
+        if (param == 0)
+        {
+            return ERR_NULL;
+        }
+
+        if ((param & 7) != 0)
+        {
+            return ERR_ALIGNMENT;
+        }
+
+        GuestMemory.Fill(param, 0, 128);
+        GuestMemory.W32(param, OptionMagic);
+        return OK;
+    }
 
     [Hle]
     int sceFiberFinalize(uint fiber)
@@ -259,6 +295,7 @@ public sealed unsafe partial class Fiber : HleModule
             var cur = tf.Current;
             if (cur == null) return ERR_PERMISSION;
             if (f.Status == Status.Running) return ERR_STATE;
+            CheckStack(cur);
             cur.Context = ResumeContext(s, OK);
             cur.ArgOnRunPtr = argOnRun;
             cur.Status = Status.Suspended;
@@ -278,6 +315,7 @@ public sealed unsafe partial class Fiber : HleModule
             var tf = Self(t);
             var cur = tf.Current;
             if (cur == null) return ERR_PERMISSION;
+            CheckStack(cur);
             cur.Context = ResumeContext(s, OK);
             cur.ArgOnRunPtr = argOnRun;
             cur.Status = Status.Suspended;
@@ -287,16 +325,17 @@ public sealed unsafe partial class Fiber : HleModule
         }
     }
 
+    /// <summary>The fiber the thread runs: NULL outside one, which is no error (libfiber 3.74, 0x81000f24).</summary>
     [Hle]
     int sceFiberGetSelf(Ptr<uint> fiber)
     {
         if (fiber.Address == 0) return ERR_NULL;
         lock (_fibers)
         {
-            var cur = Self(GuestThread.Current!).Current;
-            fiber.Value = cur?.Address ?? 0;
-            return cur != null ? OK : ERR_PERMISSION;
+            fiber.Value = Self(GuestThread.Current!).Current?.Address ?? 0;
         }
+
+        return OK;
     }
 
     [Hle]
@@ -356,6 +395,26 @@ public sealed unsafe partial class Fiber : HleModule
         else
         {
             GuestMemory.W32(f.ContextAddr, ContextFill);
+        }
+    }
+
+    /// <summary>
+    /// libfiber 3.74 looks at the first word of the context area at every switch out, always, and ends the program when it
+    /// changed ("fiber's context area is corrupted"). Here it is only reported: the fibers of a save state made before the
+    /// area was filled have any value there.
+    /// </summary>
+    static void CheckStack(FiberObj fiber)
+    {
+        if (fiber.ContextAddr == 0 || fiber.StackOverflowed)
+        {
+            return;
+        }
+
+        uint first = GuestMemory.R32(fiber.ContextAddr);
+        if (first != ContextFill)
+        {
+            fiber.StackOverflowed = true;
+            Log.Warn($"SceFiber: the stack of '{fiber.Name}' (0x{fiber.ContextAddr:X8}, {fiber.ContextSize} bytes) overflowed: its first word is 0x{first:X8} (a console ends the program here; normal after loading an old save state)");
         }
     }
 
@@ -434,6 +493,7 @@ public sealed unsafe partial class Fiber : HleModule
         f.ContextAddr = addrContext;
         f.ContextSize = sizeContext;
         f.Status = Status.Init;
+        f.StackOverflowed = false;
         FillContext(f);
         return OK;
     }

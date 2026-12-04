@@ -73,7 +73,7 @@ public sealed class CoredumpFileNotesTests(GuestMemoryFixture fixture) : IDispos
     private uint NewFiber(string name, uint entry, uint context, uint size)
     {
         uint fiber = _harness.Alloc(0x80);
-        Assert.Equal(0, Call(Fibers, "_sceFiberInitializeImpl", fiber, String(name), entry, 0x11u, context, size));
+        Assert.Equal(0, Call(Fibers, "_sceFiberInitializeImpl", fiber, String(name), entry, 0x11u, context, size, 0u, 0u));
         return fiber;
     }
 
