@@ -173,26 +173,7 @@ public static partial class SyntheticTitle
         }
 
         var a = new ArmCode(Base + CodeOff);
-        void Call(string function, params Argument[] arguments)
-        {
-            // the fifth argument on goes on the stack; r0-r3 last, r12 is the scratch register
-            for (int i = arguments.Length - 1; i >= 0; i--)
-            {
-                int register = i < 4 ? i : 12;
-                a.LdrLiteral(register, arguments[i].Value);
-                if (arguments[i].Loaded)
-                {
-                    a.Emit(0xE5900000 | (uint)register << 16 | (uint)register << 12); // ldr register, [register]
-                }
-
-                if (i >= 4)
-                {
-                    a.Emit(0xE58DC000 | (uint)(i - 4) * 4);                           // str r12, [sp, #n]
-                }
-            }
-
-            a.Bl(stubOf[function]);
-        }
+        void Call(string function, params Argument[] arguments) => a.Call(stubOf[function], arguments);
 
         a.Emit(0xE24DD020); // sub sp, sp, #32
         Call("sceGxmInitialize", initializeParams);

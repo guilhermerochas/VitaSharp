@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using VitaSharp.Core;
+using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.SaveState;
@@ -101,6 +102,126 @@ public sealed unsafe partial class LibretroCoreTests
         {
             SaveStates.Restored -= OnRestored;
         }
+    }
+
+    /// <summary>The GPU holds the next scene until the display left its buffer, which takes a vblank the frontend has not
+    /// given, and a save waits for both. The guest's time goes on while it does, however long the host sleeps: the display
+    /// releases the buffer (its time limit is off here), and no scene renders into the buffer on screen.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ASaveWaitsForTheDisplayToReleaseAHeldScene(bool secondThread)
+    {
+        string eboot = Path.Combine(SyntheticTitle.InstallScenes(Path.Combine(_root, "VitaSharp", "fs"), secondThread: secondThread), "eboot.bin");
+        using var state = new StateBuffer(StateSize());
+        var restored = new List<(uint Frame, long Microseconds, ulong Memory)>();
+        void OnRestored(Emulator emulator)
+        {
+            restored.Add((GuestMemory.R32(SyntheticTitle.FrameNumber), GuestClock.Microseconds, MemoryHash()));
+        }
+
+        SaveStates.Restored += OnRestored;
+        try
+        {
+            Call("retro_init");
+            Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+            GpuQueue gpu = VitaSharp.Libretro.RetroCore.Emulator!.Gpu;
+            gpu.DisplayHoldTimeoutMs = int.MaxValue;
+            RunUntilFrame(10);
+            for (int round = 0; round < 3; round++)
+            {
+                var order = new SceneOrder(gpu.Backend!);
+                gpu.Backend = order;
+                RunUntilFrame(GuestMemory.R32(SyntheticTitle.FrameNumber) + 10);
+                Assert.True(SpinWait.SpinUntil(() => GuestClock.AtLimit && gpu.WaitsForDisplay, TimeSpan.FromMinutes(1)), gpu.DescribeWorkerWait(Stopwatch.GetTimestamp()));
+                bool stuck = false;
+                GuestClock.HostSleepForTest = milliseconds =>
+                {
+                    // a host that sleeps until the held scene could run
+                    int begun = order.Scenes;
+                    stuck |= !SpinWait.SpinUntil(() => !gpu.WaitsForDisplay || order.Scenes != begun, TimeSpan.FromSeconds(stuck ? 0 : 20));
+                    Thread.Sleep(milliseconds);
+                };
+                bool saved = state.Save();
+                Assert.False(stuck, "the guest's time stood still while the save slept, so the display never released the buffer");
+                Assert.True(saved, string.Join('\n', s_log));
+                GuestClock.HostSleepForTest = null;
+                Assert.Empty(order.IntoTheScreen);
+                Assert.Contains(s_log, line => line.Contains("until the safe point", StringComparison.Ordinal));
+
+                restored.Clear();
+                for (int load = 0; load < 2; load++)
+                {
+                    RunUntilFrame(GuestMemory.R32(SyntheticTitle.FrameNumber) + 10);
+                    Assert.True(state.Load(), string.Join('\n', s_log));
+                    Call("retro_run");
+                    Call("retro_run");
+                    Assert.Contains(s_picture.FirstPixel & 0xFFFFFF, new uint[] { 0xFF1000, 0xFF2000 });
+                }
+
+                Assert.Equal(restored[0], restored[1]);
+            }
+        }
+        finally
+        {
+            GuestClock.HostSleepForTest = null;
+            SaveStates.Restored -= OnRestored;
+        }
+    }
+
+    /// <summary>A game with one buffer renders into the screen: no flip ever releases it, and only the time limit lets its
+    /// scenes run. It is saved and loaded all the same.</summary>
+    [Fact]
+    public void AGameWithOneBufferIsSavedAndLoaded()
+    {
+        string eboot = Path.Combine(SyntheticTitle.InstallScenes(Path.Combine(_root, "VitaSharp", "fs"), buffers: 1), "eboot.bin");
+        using var state = new StateBuffer(StateSize());
+        Call("retro_init");
+        Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+        VitaSharp.Libretro.RetroCore.Emulator!.Gpu.DisplayHoldTimeoutMs = 1;
+        RunUntilFrame(10);
+        Assert.True(state.Save(), string.Join('\n', s_log));
+        uint saved = GuestMemory.R32(SyntheticTitle.FrameNumber);
+        RunUntilFrame(saved + 20);
+        Assert.True(state.Load(), string.Join('\n', s_log));
+        Assert.InRange(GuestMemory.R32(SyntheticTitle.FrameNumber), 10u, saved + 19);
+        RunUntilFrame(saved + 20);
+    }
+
+    /// <summary>What the GPU worker runs, in its order: the scenes that render into the buffer on the screen.</summary>
+    private sealed class SceneOrder(IGpuBackend display) : IGpuBackend
+    {
+        private int _scenes;
+        private uint _shown;
+
+        public int Scenes => Volatile.Read(ref _scenes);
+
+        public System.Collections.Concurrent.ConcurrentQueue<uint> IntoTheScreen { get; } = new();
+
+        public int IdleWakeMs => display.IdleWakeMs;
+
+        public void Execute(GpuCommand command)
+        {
+            if (command is PresentCommand present)
+            {
+                _shown = present.Frame.Address;
+            }
+            else if (command is BeginSceneCommand { Color: { } colour })
+            {
+                if (colour.Data == _shown)
+                {
+                    IntoTheScreen.Enqueue(colour.Data);
+                }
+
+                Interlocked.Increment(ref _scenes);
+            }
+
+            display.Execute(command);
+        }
+
+        public void Idle() => display.Idle();
+
+        public void Dispose() => display.Dispose();
     }
 
     /// <summary>The frontend's menu, where the player saves and loads, has the threads stopped.</summary>

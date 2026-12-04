@@ -194,7 +194,7 @@ refused; RetroArch compresses its files, so the zeros cost no disk.
 The call comes between two `retro_run`, when the guest's clock stands at its limit, and a game that uses the GXM display
 queue then nearly always has a thread inside a callback that waits for the next vblank: no safe point. Giving a period and
 trying again does not help, because the next callback waits for the next vblank. So the wait for the safe point itself
-moves the limit for as long as it lasts (`GuestClock.SleepPastLimit`), with the threads held, and `FramePace.CatchUp` goes
+lifts the limit while it sleeps (`GuestClock.SleepPastLimit`; by the time the sleep really takes, not the 1 ms asked for), with the threads held, and `FramePace.CatchUp` goes
 on from there. A load moves the limit to the saved time with the clock (`GuestClock.RestoreMicroseconds`).
 
 `savestate_features = "basic"` in the `.info` file makes RetroArch refuse rewind, run-ahead and netplay: each state stops
