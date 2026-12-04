@@ -239,10 +239,10 @@ public sealed class GameOverlayTests : IDisposable
         int enters = 0, closes = 0;
         overlay.Begin("hi", 10, 0, false, (t, c) => edits.Add((t, c)), () => enters++, () => closes++);
         overlay.OnChar('!');
-        overlay.OnKey(Key.Left);  // a caret move alone is not reported
+        overlay.OnKey(Key.Left);  // the game shows the caret
         overlay.OnKey(Key.Enter); // the game is told, the entry stays open
         overlay.OnKey(Key.Escape);
-        Assert.Equal([("hi!", 3)], edits);
+        Assert.Equal([("hi!", 3), ("hi!", 2)], edits);
         Assert.Equal((1, 1), (enters, closes));
         Assert.Same(overlay, _window.TextCapture);
         overlay.SetText("other", 2);

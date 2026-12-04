@@ -136,10 +136,11 @@ public interface IAudioBackend : IDisposable
 public interface ITextInputBackend
 {
     /// <summary>Shows the host keyboard with <paramref name="initial"/> text. <paramref name="onTextChanged"/> receives
-    /// the full new text and caret index; <paramref name="onEnter"/>/<paramref name="onClose"/> the Enter/Close keys.</summary>
+    /// the full new text and caret index, also when only the caret moved; <paramref name="onEnter"/>/<paramref name="onClose"/> the Enter/Close keys.</summary>
     void Begin(string initial, int maxLength, int type, bool multiline,
                Action<string, int> onTextChanged, Action onEnter, Action onClose);
-    /// <summary>The game replaced the text (sceImeSetText).</summary>
+    /// <summary>The game replaced the text (sceImeSetText), moved the caret (sceImeSetCaret) or did not take an edit as it was
+    /// typed: the keyboard goes on from this text. Not reported back.</summary>
     void SetText(string text, int caret);
     void End();
 }

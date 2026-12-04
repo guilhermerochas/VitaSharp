@@ -37,7 +37,7 @@ public sealed unsafe partial class LibretroDevicesTests
         RunUntilShown(SyntheticTitle.Answer(Close, "qq"));
     }
 
-    /// <summary>The keyboard is where the game is told it is (960x272 at the bottom): above it the game shows its text, and the
+    /// <summary>The keyboard is where the game is told it is (960x247 at the bottom): above it the game shows its text, and the
     /// fingers there are the game's.</summary>
     [Fact]
     public void TheRestOfTheScreenIsTheGames()
@@ -55,6 +55,33 @@ public sealed unsafe partial class LibretroDevicesTests
         Assert.Empty(host.Input.GetTouches(false));
         HoldFinger(480, KeyboardTop / 2); // it slides off the keys
         Assert.Empty(host.Input.GetTouches(false));
+    }
+
+    /// <summary>The game puts the caret before its first letter: the next one goes there.</summary>
+    [Fact]
+    public void TheGameMovesTheCaretOfItsKeyboard()
+    {
+        LoadKeyboard();
+        Type('c', 'c');
+        Type('q', 'q');
+        Press(PadStart);
+        RunUntilShown(SyntheticTitle.Answer(Enter, "qc"));
+    }
+
+    /// <summary>The game refuses the letter x: what is typed and deleted after it is the same in both.</summary>
+    [Fact]
+    public void ALetterTheGameRefusesIsNotInItsKeyboard()
+    {
+        LoadKeyboard();
+        foreach (char letter in "xqxexw")
+        {
+            Type(letter, letter);
+        }
+
+        Press((uint)RetroPadButton.L); // the caret goes before the w
+        Press(PadY); // Square deletes the e
+        Press(PadStart);
+        RunUntilShown(SyntheticTitle.Answer(Enter, "qw"));
     }
 
     /// <summary>A message over the keyboard is answered first, and the keyboard is still there after it.</summary>

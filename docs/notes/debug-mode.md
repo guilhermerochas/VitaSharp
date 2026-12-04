@@ -518,8 +518,8 @@ A change is logged once it holds for a quarter of the window. To calibrate the t
 `VITASHARP_INPUT_WAIT_TRACE=<file>` appends every frame the detector is fed to a binary file (present, guest frame,
 guest µs, picture hash, the 8 counters and the 32x18 grid: 672 bytes per frame, no pixels; `Input/InputWaitTrace.cs`),
 which `InputWaitTrace.Read` + `InputWaitDetector.FeedGrid` replay offline. The F8 capture writes the state at its start and stop
-in `context.txt` (`screen:`) and `report.txt` has a "Screen state" section (the state at the stop and the last 8
-`[input-wait]` changes of the log), followed by "Screen text (last frame)": the text the OCR reads on the last
+in `context.txt` (`screen:`) and `report.txt` has a "Screen state" section (the state at the stop, whether the keyboard a game
+opens itself is open, with its caret and the length of its text (`game keyboard:`), and the last 8 `[input-wait]` changes of the log), followed by "Screen text (last frame)": the text the OCR reads on the last
 recorded frame, each line with its box and centre (`Capture/ScreenText.cs`; the same as
 `VitaSharp.Desktop screen-text <capture folder>`). The OCR is Windows.Media.Ocr on Windows and the `tesseract` command
 on Linux/macOS (docs/development.md "Test requirements"); without one the section says `(no OCR: ...)`. What to do on

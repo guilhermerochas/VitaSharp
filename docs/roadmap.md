@@ -3751,6 +3751,12 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P2][G] **O teclado que o próprio jogo abre (SceIme) segue o cursor e o texto do jogo** (fix/imecaret,
+  `ImeKeyboardTests`), no desktop, no core libretro e no Android: a letra entra onde o jogo pôs o cursor, o que o filtro do jogo
+  recusa ou muda sai também do teclado, e as setas movem o cursor do jogo. O resto segue a libime 3.74: o filtro recebe só o que
+  foi digitado, o texto inicial chega num evento logo depois do OPEN, e o teclado ocupa 247 linhas da tela (eram 272). O F8 diz se
+  ele está aberto, o cursor e o tamanho do texto. O que testar: num jogo que mostra o texto na própria tela, digitar, voltar com a
+  seta, inserir e apagar no meio.
 - (04/12/2026, falta testar) [P2][G] **As fibers e os dados do aplicativo e do aparelho no .psp2dmp** (feat/coredump7,
   `CoredumpFileNotesTests`): FIBER_INFO, COREFILE_INFO e APP_INFO em todo dump, HW_INFO e SYS_DEVICE_INFO no de um programa do
   sistema. A SceFiber grava o objeto no layout da libfiber 3.74 e o põe na tabela do SceUlobjMgr, e a libult do jogo também passa

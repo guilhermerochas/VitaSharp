@@ -214,7 +214,7 @@ public sealed class SaveStateModulesInUseTests(GuestMemoryFixture fixture)
                 text = Encoding.Unicode.GetString(GuestMemory.Span(s, n * 2));
             }
 
-            events.Add((id, GuestMemory.R32(e + 4), text));
+            events.Add((id, GuestMemory.R32(e + 12), text));
             return 0;
         };
         return events;
@@ -233,8 +233,8 @@ public sealed class SaveStateModulesInUseTests(GuestMemoryFixture fixture)
         (uint param, uint buffer) = ImeParam("ab");
         Assert.Equal(0, Call(ime, "sceImeOpen", param));
         Assert.Equal(0, Call(ime, "sceImeUpdate"));
-        Assert.Single(seen);
-        ime.HostTextChanged("abcd", 3);
+        Assert.Equal(2, seen.Count); // OPEN and the text it opened with
+        ime.HostTextChanged("abc", 3);
         ime.HostEnter();
 
         var loaded = new Ime();
@@ -243,9 +243,9 @@ public sealed class SaveStateModulesInUseTests(GuestMemoryFixture fixture)
         Assert.True(loaded.IsOpen);
         Assert.Equal(0, Call(ime, "sceImeUpdate"));
         Assert.Equal(0, Call(loaded, "sceImeUpdate"));
-        Assert.Equal(seen.Skip(1).ToList(), seenLoaded);
-        Assert.Equal(new List<(uint Id, uint Caret, string Text)> { (Ime.EVENT_UPDATE_TEXT, 3u, "abcd"), (Ime.EVENT_PRESS_ENTER, 0u, "") }, seenLoaded);
-        Assert.Equal("abcd", loaded.Text);
+        Assert.Equal(seen.Skip(2).ToList(), seenLoaded);
+        Assert.Equal(new List<(uint Id, uint Caret, string Text)> { (Ime.EVENT_UPDATE_TEXT, 3u, "abc"), (Ime.EVENT_PRESS_ENTER, 0u, "") }, seenLoaded);
+        Assert.Equal("abc", loaded.Text);
         Assert.Equal(3, loaded.Caret);
         Assert.Equal(0, Call(loaded, "sceImeClose"));
         Assert.Equal(Ime.ERR_NOT_OPENED, Call(loaded, "sceImeUpdate"));

@@ -281,7 +281,7 @@ while one is open the picture is always 960x544.
   Select changes the keys, Start confirms. A real keyboard types directly; in RetroArch, Game Focus (Scroll Lock) keeps its
   hotkeys from taking the letters. Japanese, Chinese and Korean are typed only with a real keyboard.
 - The keyboard a game opens on its own screen (SceIme, `GameKeyboard.cs`) has the same keys without the text, which the game
-  shows itself, in the 960x272 at the bottom that the game is told. Start is Enter and Circle closes; the game decides when the
+  shows itself, in the 960x247 at the bottom that the game is told. Start is Enter and Circle closes; the game decides when the
   keyboard goes. Touches above the keys are the game's. A message over it is answered first.
 - The letters come from the Vita's own fonts (`sa0:data/font/pvf`), or from Inter, which is inside the core.
 - The desktop's panels are drawn with Skia, a native library the core does not carry, so the drawing is not shared; the text

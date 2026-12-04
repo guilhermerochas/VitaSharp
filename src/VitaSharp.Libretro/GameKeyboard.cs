@@ -24,7 +24,7 @@ internal sealed class GameKeyboard(TextEntry text, bool circleConfirms, Action<s
 
     public override bool StaysOpen => true;
 
-    /// <summary>The game replaced the text.</summary>
+    /// <summary>The game has another text or caret.</summary>
     public void Set(string text, int caret)
     {
         Text.Set(text, caret);
@@ -32,7 +32,7 @@ internal sealed class GameKeyboard(TextEntry text, bool circleConfirms, Action<s
 
     public override void Draw(DialogCanvas canvas)
     {
-        DrawKeys(canvas, canvas.Start(s_area), (DialogCanvas.Width - Inner) / 2, s_area.Y + 8, Inner);
+        DrawKeys(canvas, canvas.Start(s_area), (DialogCanvas.Width - Inner) / 2, s_area.Y + 6, Inner);
     }
 
     protected override Action Edited()
