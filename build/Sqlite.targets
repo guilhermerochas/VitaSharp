@@ -1,0 +1,25 @@
+<Project>
+  <!--
+    SQLite inside the Native AOT libretro core: the static library that build/build-sqlite.ps1 makes, linked into it. .NET
+    calls it directly (DirectPInvoke), so e_sqlite3 next to the core is not used. Without the library the core is built as
+    before and needs e_sqlite3 next to it.
+  -->
+  <PropertyGroup>
+    <SqliteVersion>3.50.4</SqliteVersion>
+    <SqliteLibrary>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'third_party', 'sqlite', '$(SqliteVersion)', '$(RuntimeIdentifier)', 'e_sqlite3.lib'))</SqliteLibrary>
+    <SqliteInside Condition="'$(RuntimeIdentifier)' == 'win-x64' and Exists('$(SqliteLibrary)')">true</SqliteInside>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(SqliteInside)' == 'true'">
+    <DirectPInvoke Include="e_sqlite3" />
+    <NativeLibrary Include="$(SqliteLibrary)" />
+    <!-- CoreLibraries.SqliteInside -->
+    <RuntimeHostConfigurationOption Include="VitaSharp.Libretro.SqliteInside" Value="true" Trim="true" />
+  </ItemGroup>
+
+  <Target Name="VitaSharpSqliteMessage" BeforeTargets="PrepareForPublish" Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <Message Importance="high" Condition="'$(SqliteInside)' == 'true'" Text="SQLite $(SqliteVersion) is inside the core" />
+    <Message Importance="high" Condition="'$(SqliteInside)' != 'true'"
+             Text="SQLite was not built (build/build-sqlite.ps1): the core needs e_sqlite3 next to it" />
+  </Target>
+</Project>

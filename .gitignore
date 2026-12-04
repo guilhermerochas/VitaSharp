@@ -490,6 +490,9 @@ third_party/ffmpeg/.download/
 # libshaderc_shared.so for Android, built from the NDK (build/build-android-shaderc.ps1)
 third_party/android-shaderc/
 
+# SQLite's static library for the libretro core (build/build-sqlite.ps1)
+third_party/sqlite/
+
 # libadrenotools for Android: sources and arm64 build (build/build-android-adrenotools.ps1 or .sh)
 third_party/android-adrenotools/
 
