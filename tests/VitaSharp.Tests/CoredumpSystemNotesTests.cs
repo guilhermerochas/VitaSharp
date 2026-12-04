@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Text;
 using VitaSharp.Core;
 using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Loader;
 using VitaSharp.Core.Memory;
 using Xunit;
@@ -80,6 +82,55 @@ public sealed class CoredumpSystemNotesTests(GuestMemoryFixture fixture) : IDisp
         {
             main.SetValue(_harness.Emu, null);
         }
+    }
+
+    /// <summary>The metadata segment (program header 0x6FFFFF00) of each module, padded to 4; a module without one has
+    /// only its uid and a size of 0, as the module manager's answer 0x8002D01C.</summary>
+    [Fact]
+    public void MetaDataInfo()
+    {
+        Assert.DoesNotContain(Notes(), n => n.Type == 0x1019); // no module
+        Directory.Delete(Path.Combine(_harness.Root, "cores-system"), true);
+        LoadedModule with = Load([1, 2, 3, 4, 5]);
+        var without = new LoadedModule { Name = "plain" };
+        without.Uid = _harness.Emu.Kernel.Objects.Register(new ModuleObject(without));
+        _harness.Emu.Kernel.Modules[without.Uid] = without;
+
+        List<(string Name, uint Type, byte[] Descriptor)> notes = Notes();
+        byte[] body = Body(notes, "META_DATA_INFO", 0x1019, 2);
+        Assert.Equal(4 + 8 + 8 + 8 + 0x400, body.Length);
+        Assert.Equal((2u, (uint)with.Uid, 5u), (Word(body, 0), Word(body, 4), Word(body, 8)));
+        Assert.Equal([1, 2, 3, 4, 5, 0, 0, 0], body[12..20]);
+        Assert.Equal(((uint)without.Uid, 0u), (Word(body, 20), Word(body, 24)));
+        int index = notes.FindIndex(n => n.Type == 0x1019);
+        Assert.Equal((0x1006u, 0x1007u), (notes[index - 1].Type, notes[index + 1].Type));
+
+        uint answer = _harness.Alloc(8);
+        ModulemgrKernel modulemgr = _harness.Module<ModulemgrKernel>();
+        Assert.Equal(0, Call(modulemgr, "ksceKernelGetMetaDataForDebugger", _harness.Emu.Pid, with.Uid, answer, answer + 4));
+        Assert.Equal([1, 2, 3, 4, 5], GuestMemory.ReadSpan(GuestMemory.R32(answer), (int)GuestMemory.R32(answer + 4)).ToArray());
+        Assert.Equal(unchecked((int)0x8002D01C), Call(modulemgr, "ksceKernelGetMetaDataForDebugger", _harness.Emu.Pid, without.Uid, answer, answer + 4));
+        Assert.Equal((0u, 0u), (GuestMemory.R32(answer), GuestMemory.R32(answer + 4)));
+    }
+
+    /// <summary>A relocatable module without exports and imports, with a metadata segment, loaded into the process.</summary>
+    private LoadedModule Load(byte[] metaData)
+    {
+        const int Segment = 0x100, SegmentSize = 0x100;
+        byte[] elf = [.. new byte[Segment + SegmentSize], .. metaData];
+        uint[] load = [1, Segment, 0, 0, SegmentSize, SegmentSize, 5, 0x1000];
+        uint[] data = [0x6FFFFF00, Segment + SegmentSize, 0, 0, (uint)metaData.Length, 0, 0, 0x10];
+        BinaryPrimitives.WriteUInt32LittleEndian(elf, 0x464C457F);
+        BinaryPrimitives.WriteUInt16LittleEndian(elf.AsSpan(16), 0xFE04); // ET_SCE_RELEXEC
+        BinaryPrimitives.WriteInt32LittleEndian(elf.AsSpan(28), 0x34); // the program headers
+        BinaryPrimitives.WriteUInt16LittleEndian(elf.AsSpan(44), 2);
+        Buffer.BlockCopy(load, 0, elf, 0x34, 32);
+        Buffer.BlockCopy(data, 0, elf, 0x34 + 32, 32);
+        "metadata"u8.CopyTo(elf.AsSpan(Segment + 4)); // module_info's name
+        LoadedModule module = ModuleLoader.Load(elf, "app0:metadata.suprx", _harness.Emu.Memory, _harness.Emu.Linker, 0);
+        module.Uid = _harness.Emu.Kernel.Objects.Register(new ModuleObject(module));
+        _harness.Emu.Kernel.Modules[module.Uid] = module;
+        return module;
     }
 
     private uint Code(params uint[] words)

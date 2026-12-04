@@ -52,6 +52,7 @@ public sealed partial class VshBridge
             notes.Add(CoreNote("USER_INFO", NoteUserInfo, 6, user));
         }
 
+        AddUltSyncNotes(notes, process);
         notes.Add(CoreNote("TTY_INFO", NoteTtyInfo, 8, TtyInfo(process)));
         if (ScreenshotInfo(process) is { } screenshot)
         {

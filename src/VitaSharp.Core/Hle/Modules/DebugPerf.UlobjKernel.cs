@@ -266,7 +266,7 @@ public sealed partial class DebugPerf
 
     /// <summary>A copy from the process's memory as the module makes it (SceSysmemForDriver_605275F8): no such process
     /// or a range its user code cannot access is the copy's error.</summary>
-    static int UlobjRead(Emulator? process, uint source, Span<byte> destination)
+    internal static int UlobjRead(Emulator? process, uint source, Span<byte> destination)
     {
         if (process == null)
         {
@@ -764,7 +764,7 @@ public sealed partial class DebugPerf
     /// <summary>NID_6D2C8928(pid, mutex, info, list, count): a mutex's information and waiters (at most *count ids):
     /// NULL list, info or count, or a negative count 0x80020005; *count becomes the ids written.</summary>
     [Hle(Nid = 0x6D2C8928, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_6D2C8928(int pid, uint obj, uint info, uint list, uint count)
+    internal int ksceUlobjMgr_6D2C8928(int pid, uint obj, uint info, uint list, uint count)
     {
         if (list == 0 || info == 0 || count == 0 || (int)GuestMemory.R32(count) < 0)
         {
@@ -778,7 +778,7 @@ public sealed partial class DebugPerf
     /// <summary>NID_362C9488(pid, cond, info, list, count): a condition variable's information (+0 0xA2, +0x2C its
     /// mutex, +0x30 the waiters) and waiters: as NID_6D2C8928.</summary>
     [Hle(Nid = 0x362C9488, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_362C9488(int pid, uint obj, uint info, uint list, uint count)
+    internal int ksceUlobjMgr_362C9488(int pid, uint obj, uint info, uint list, uint count)
     {
         if (list == 0 || info == 0 || count == 0 || (int)GuestMemory.R32(count) < 0)
         {
@@ -866,7 +866,7 @@ public sealed partial class DebugPerf
     /// <summary>NID_74B9199C(pid, semaphore, info, list, count): a semaphore's information and waiters: as
     /// NID_6D2C8928.</summary>
     [Hle(Nid = 0x74B9199C, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_74B9199C(int pid, uint obj, uint info, uint list, uint count)
+    internal int ksceUlobjMgr_74B9199C(int pid, uint obj, uint info, uint list, uint count)
     {
         if (list == 0 || info == 0 || count == 0 || (int)GuestMemory.R32(count) < 0)
         {
@@ -886,7 +886,7 @@ public sealed partial class DebugPerf
 
     /// <summary>NID_6BCB4568(pid, pool, info): a waiting-thread pool's information: NULL info 0x80020005.</summary>
     [Hle(Nid = 0x6BCB4568, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_6BCB4568(int pid, uint obj, uint info)
+    internal int ksceUlobjMgr_6BCB4568(int pid, uint obj, uint info)
     {
         if (info == 0)
         {
@@ -899,7 +899,7 @@ public sealed partial class DebugPerf
 
     /// <summary>NID_ADAAA961(pid, pool, info): a data pool's information: NULL info 0x80020005.</summary>
     [Hle(Nid = 0xADAAA961, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_ADAAA961(int pid, uint obj, uint info)
+    internal int ksceUlobjMgr_ADAAA961(int pid, uint obj, uint info)
     {
         if (info == 0)
         {
@@ -1084,7 +1084,7 @@ public sealed partial class DebugPerf
     /// <summary>NID_0C29AFEC(pid, rwlock, info, owner, max, list, readers, writers): as NID_3685D4FB with the writer
     /// holding it (0 when not write-locked).</summary>
     [Hle(Nid = 0x0C29AFEC, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_0C29AFEC(int pid, uint obj, uint info, uint owner, uint max, uint list, uint readers, uint writers)
+    internal int ksceUlobjMgr_0C29AFEC(int pid, uint obj, uint info, uint owner, uint max, uint list, uint readers, uint writers)
     {
         if (owner == 0 || info == 0 || readers == 0 || list == 0 || writers == 0)
         {
@@ -1139,7 +1139,7 @@ public sealed partial class DebugPerf
     /// <summary>NID_5D7A7925(pid, queue, info, max, list, senders, receivers, items): a queue's information with the
     /// threads waiting to send, to receive, then its items (at most max words): NULLs 0x80020005.</summary>
     [Hle(Nid = 0x5D7A7925, Library = "SceUlobjMgrForDriver")]
-    int ksceUlobjMgr_5D7A7925(int pid, uint obj, uint info, uint max, uint list, uint senders, uint receivers, uint items)
+    internal int ksceUlobjMgr_5D7A7925(int pid, uint obj, uint info, uint max, uint list, uint senders, uint receivers, uint items)
     {
         if (list == 0 || info == 0 || receivers == 0 || senders == 0 || items == 0)
         {

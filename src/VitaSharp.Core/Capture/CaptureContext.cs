@@ -147,6 +147,15 @@ public static class CaptureContext
             sb.AppendLine(l);
         }
 
+        // the libult objects the game's threads wait on (Hle/Modules/DebugPerf.UltWaits.cs): the kernel does not see them
+        foreach (Emulator program in vitaSystem.Processes)
+        {
+            foreach (string l in Hle.Modules.DebugPerf.UltWaitLines(program))
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         // where the time to the first frame went (Util/StartupMeter.cs): boot steps, the game's own start, GC
         if (Util.StartupMeter.Current.Split is { } split)
         {

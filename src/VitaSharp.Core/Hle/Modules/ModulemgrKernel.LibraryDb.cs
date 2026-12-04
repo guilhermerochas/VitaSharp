@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Loader;
 using VitaSharp.Core.Memory;
@@ -416,9 +417,31 @@ public sealed partial class ModulemgrKernel
         return ModulesOf(pid) == null ? SceError.MODULEMGR_INVALID_PROCESS_UID : 0;
     }
 
-    /// <summary>ksceKernelGetMetaDataForDebugger(pid, modid, void **start, SceSize *size): the module's module_info.</summary>
+    /// <summary>The kernel's copies of the modules' metadata, made when first asked for.</summary>
+    [SnapshotIgnore] // a copy the state's memory does not have is made again
+    private readonly ConditionalWeakTable<LoadedModule, StrongBox<uint>> _metaData = new();
+
+    private uint MetaDataCopy(LoadedModule module)
+    {
+        if (module.MetaData.Length == 0)
+        {
+            return 0;
+        }
+
+        StrongBox<uint> copy = _metaData.GetOrCreateValue(module);
+        if (copy.Value == 0 || !GuestMemory.IsMapped(copy.Value) || !GuestMemory.ReadSpan(copy.Value, module.MetaData.Length).SequenceEqual(module.MetaData))
+        {
+            copy.Value = Emu.Memory.Alloc((uint)module.MetaData.Length, "kernel:module-metadata", MemoryRegion.Kernel);
+            module.MetaData.CopyTo(GuestMemory.Span(copy.Value, module.MetaData.Length));
+        }
+
+        return copy.Value;
+    }
+
+    /// <summary>ksceKernelGetMetaDataForDebugger(pid, modid, void **start, SceSize *size): the module's metadata segment
+    /// (modulemgr 3.74 0x810032f4); a module without one gives 0, 0 and 0x8002D01C.</summary>
     [Hle(Nid = 0x2E6569F3, Library = "SceModulemgrForKernel")]
-    int ksceKernelGetMetaDataForDebugger(int pid, int modid, uint start, uint size)
+    internal int ksceKernelGetMetaDataForDebugger(int pid, int modid, uint start, uint size)
     {
         if (ModulesOf(PidOrCurrent(pid))?.Find(m => m.Uid == modid) is not { } module)
         {
@@ -427,15 +450,15 @@ public sealed partial class ModulemgrKernel
 
         if (start != 0)
         {
-            GuestMemory.W32(start, module.ModuleInfoAddr);
+            GuestMemory.W32(start, MetaDataCopy(module));
         }
 
         if (size != 0)
         {
-            GuestMemory.W32(size, 0x34);
+            GuestMemory.W32(size, (uint)module.MetaData.Length);
         }
 
-        return 0;
+        return module.MetaData.Length == 0 ? SceError.MODULEMGR_NOENT : 0;
     }
 
     /// <summary>ksceKernelGetModuleInfoForDebugger(pid, infos, SceSize *num): the SceKernelModuleInfo (0x1B8) of each of

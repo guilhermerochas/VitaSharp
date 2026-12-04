@@ -41,6 +41,9 @@ public sealed class LoadedModule
     /// <summary>XxHash64 of the decrypted module image (the ELF as the loader read it, before relocation): identifies
     /// the module's code for <see cref="Cpu.CodeCache"/> wherever it is loaded.</summary>
     public ulong ImageHash;
+    /// <summary>The module's metadata segment (program header type 0x6FFFFF00), which the kernel keeps for debuggers and
+    /// core dumps. Empty in a module without one, and in one rebuilt from a save state's memory.</summary>
+    public byte[] MetaData = [];
     /// <summary>Addresses of the functions the module exports (bit 0 set: Thumb), the code analysis' entry points.</summary>
     public List<uint> ExportedFunctionEntries = new();
     /// <summary>The module's own relocations that wrote an absolute address: where (Site) and the address (Value). The
@@ -928,7 +931,7 @@ public sealed class Linker(IImportResolver importResolver)
 
 public static class ModuleLoader
 {
-    private const uint PT_LOAD = 1, PT_SCE_RELA = 0x60000000;
+    private const uint PT_LOAD = 1, PT_SCE_RELA = 0x60000000, PT_SCE_METADATA = 0x6FFFFF00;
     private const ushort ET_SCE_EXEC = 0xFE00, ET_SCE_RELEXEC = 0xFE04;
 
     /// <summary>
@@ -1000,6 +1003,10 @@ public static class ModuleLoader
             else if (ptype == PT_SCE_RELA)
             {
                 relas.Add(e.Slice((int)off, (int)filesz).ToArray());
+            }
+            else if (ptype == PT_SCE_METADATA && filesz != 0)
+            {
+                m.MetaData = e.Slice((int)off, (int)filesz).ToArray();
             }
         }
         foreach (byte[] r in relas)
