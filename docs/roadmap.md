@@ -3517,15 +3517,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   menos que os dados (app_fps). Falta: linhas de 120 colunas como o resto do repositório (o guia pede 80; decidir com
   o usuário). O awk do `android-perf-run.sh` (era do GNU: `asort`, `match` com vetor) passou a POSIX (`match` com
   RSTART/RLENGTH, `split`, `sort -n`), mesma saída em dados de teste e aceito pelo `gawk --posix`.
-- [ ] [P3][G] Cobertura de código mínima de 70% em tudo (pedido do usuário, 10/11/2026). Base de hoje (`build/coverage.ps1` /
-  `.sh`, coverlet + ReportGenerator, `Category!=Slow`): geral 59,4% linhas / 42,5% ramos; VitaSharp.Core 65,8%;
-  Mobile.Core 85,4%; Renderer.Vulkan 1,3%. Meta: cada projeto e cada namespace com pelo menos 70% de linhas, e manter
+- [ ] [P3][G] Cobertura de código mínima de 80% em tudo (pedido do usuário, 10/11/2026; meta de 70 para 80 em 03/12/2026).
+  Medida do CI em 03/12/2026 (linhas): geral 81,2%; Compat 92,8; Common 90,7; Mobile.Core 89,5; Core 82,8;
+  Gxm.Shader 81,4; **faltam Renderer.Vulkan 77,0 e Desktop 59,5**. Base de 10/11 (`build/coverage.ps1` / `.sh`,
+  coverlet + ReportGenerator, `Category!=Slow`): geral 59,4%. Meta: cada projeto e cada namespace com pelo menos 80% de linhas, e manter
   assim. Passos: (1) testes onde falta mais, começando pelo que tem bug ativo: Hle.Modules.ThreadMgr (9,2%), Gxm (14,9%),
   Ngs (14,2%), Videodec (8,8%), SystemGesture (5,1%), AppMgrShell (3,8%), AvPlayer (0,5%), Paf, NpCommerce2,
   UsseTranslator/UsseConstants, Core.Emulator, Capture.SessionCapture; (2) renderizador: testes que rodam com um
   dispositivo Vulkan de software (lavapipe/SwiftShader) e o replay dos dumps da GPU (`replay-gpu --compare`) contando na
   cobertura; (3) Desktop e Android: tirar a lógica da UI para classes testáveis e incluir os projetos na medição;
-  (4) portão no CI: o build falha se a cobertura de algum projeto cair abaixo de 70% (ou abaixo da última medida,
+  (4) portão no CI: o build falha se a cobertura de algum projeto cair abaixo de 80% (ou abaixo da última medida,
   enquanto não chega lá). Os testes têm que checar comportamento do Vita real (firmware, documentação), não só passar
   pelas linhas.
 - [ ] [P3][G] Core libretro do VitaSharp (pedido do usuário, 08/11/2026; fazer depois do Android em velocidade nativa, porque
