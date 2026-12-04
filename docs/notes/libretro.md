@@ -2,8 +2,8 @@
 
 `src/VitaSharp.Libretro` builds VitaSharp as a shared library with the C functions of
 [`libretro.h`](https://github.com/libretro/libretro-common/blob/master/include/libretro.h) (API version 1), for
-RetroArch and the other libretro frontends. It shows what games draw with GXM and with the CPU; there is no sound yet,
-and no save states (see Slices).
+RetroArch and the other libretro frontends. It shows what games draw with GXM and with the CPU and plays their sound;
+there are no save states yet (see Slices).
 
 ## Build
 
@@ -25,7 +25,7 @@ callbacks of a fake frontend.
 ([guide](../retroarch.md)) and a command line (`--help`).
 
 ```
-dotnet publish src/VitaSharp.RetroArch -c Release -o <folder>
+dotnet publish src/VitaSharp.RetroArch -c Release -r <rid> --self-contained -p:PublishSingleFile=true -o <folder>
 ```
 
 It looks for the core next to itself: publish the core into `<folder>/core`, or give `--core=<folder>`.
@@ -55,9 +55,11 @@ games back. The last result is in `retroarch-list.txt` in the data folder and in
 
 ## Install and use
 
-1. `vitasharp_libretro` (`.dll`, `.so`, `.dylib`) and the shaderc library of the same publish folder (`shaderc_shared.dll`,
-   `libshaderc_shared.so` or `.dylib`) go into the frontend's cores folder, side by side: the core looks for shaderc next
-   to itself (`RETRO_ENVIRONMENT_GET_LIBRETRO_PATH`). `vitasharp_libretro.info` goes into RetroArch's `info` folder.
+1. `vitasharp_libretro` (`.dll`, `.so`, `.dylib`) and the shaderc and SQLite libraries of the same publish folder
+   (`shaderc_shared.dll`, `e_sqlite3.dll`; `libshaderc_shared` and `libe_sqlite3`, `.so` or `.dylib`) go into the frontend's
+   cores folder, side by side: the core looks for them next to itself (`RETRO_ENVIRONMENT_GET_LIBRETRO_PATH`). SQLite is
+   only needed without the firmware's own SceSqliteVsh. The folder `ffmpeg` goes there too, for the games' movies: without
+   it some games stay on a black screen at their first one. `vitasharp_libretro.info` goes into RetroArch's `info` folder.
 2. A Vulkan driver is needed for the games' picture. Without one the core logs it and only CPU framebuffers are shown.
 3. The content to load is the `eboot.bin` of a game's folder (`.../ux0/app/<title ID>/eboot.bin`).
 
@@ -76,9 +78,13 @@ own is used. The shader cache always stays in `<system directory>/VitaSharp/shad
 | `RetroExports.cs` | the 25 exported functions: only C types in, C types out |
 | `RetroCore.cs` | the frontend's callbacks and the loaded game; no exception leaves it |
 | `GameSession.cs` | the `Emulator` of one game, and one frame of it |
+| `FramePace.cs` | guest time: one vblank period per `retro_run` |
+| `SoundOutput.cs` | `IAudioBackend`: the guest's ports mixed into each frame's samples |
+| `CoreLibraries.cs` | finds SQLite's native library next to the core |
 | `SoftwareDisplay.cs` | `IGpuBackend` for CPU framebuffers, when there is no Vulkan device |
 | `PictureQueue.cs` | XRGB8888 pictures from the GPU worker to the frontend's thread |
 | `vitasharp_libretro.info` | what RetroArch shows about the core |
+| `CoreDevices.cs`, `CoreOptions.cs`, `RetroTouch.cs`, `RetroMotion.cs`, `RetroRumble.cs`, `RetroMicrophone.cs`, `RetroKeyboard.cs` | the other devices (Devices, below) |
 | `RetroPad.cs`, `RetroLog.cs` | the frontend's pad as `IInputBackend`, the log in the frontend's log |
 
 ### From the Runner's loop to retro_run
@@ -90,14 +96,27 @@ and it returns. PPSSPP and Dolphin, whose emulators also have threads of their o
 
 1. `retro_input_poll`, then the pad's state is copied for the guest's threads;
 2. a `sceKernelLoadExec` the guest asked for is performed (as the Runner's loop does);
-3. the call waits for the guest's next vblank (`VBlank.WaitFor`), and returns at once when that vblank has passed;
-4. the newest picture goes to `retro_video_refresh` (the last one again when the guest presented none: a 30 fps game);
+3. the call waits until the guest has lived the vblank period the last call gave it, takes that period's sound, and gives
+   it the next period;
+4. the sound goes to `retro_audio_sample_batch` and the newest picture to `retro_video_refresh` (the last one again when the
+   guest presented none: a 30 fps game);
 5. when the game exited or crashed, `RETRO_ENVIRONMENT_SHUTDOWN`, once.
 
-The guest's clock is still the host's, so the guest goes on while the frontend shows its menu, and fast-forward does not
-speed it up. Slice 3 replaces that: each `retro_run` grants the guest one vblank period of `GuestClock`, and a guest that
-used it up waits for the next call. `GuestClock.Freeze` and `Thaw` (the pause) already stop and continue that clock
-without a jump; what is missing is an upper limit on it instead of a full stop.
+The guest lives a period while the frontend shows the picture of the one before. A call that waited for its own period would
+take the whole 16.7 ms and leave the frontend no time before its display's next refresh.
+
+### Time
+
+`GuestClock.RunUntil` gives the clock a limit: it follows the host up to it and stands there, so the time the frontend spends
+elsewhere never reaches the guest. N calls are N vblanks. Within a period the clock runs at `GuestClock.Speed`:
+
+- normally 1.01, so that a 60 Hz display does not outrun the Vita's 59.94 Hz;
+- what `RETRO_ENVIRONMENT_GET_THROTTLE_STATE` says in fast-forward (4 when the frontend sets no limit), slow motion and on a
+  slower display. A game the host cannot run that fast shows fewer of its frames.
+
+After 250 ms without a call (the frontend's menu) the guest's threads are stopped too (`EmulationPause`), so the menu costs no
+CPU. Loading a game and `sceKernelLoadExec` run without a limit, because they wait for the modules' start functions; the limit
+starts right before the program's main thread (`Emulator.MainThreadStarting`), so none of its time or sound is lost.
 
 ### What is one per process
 
@@ -128,20 +147,47 @@ instance, device and queue it did not create, and take the frontend's queue lock
 
 ### Sound
 
-Not yet: without `Host.Audio` the guest's ports are paced by the clock and nothing is heard. `IAudioBackend` gets an
-implementation that mixes the guest's ports at 48 kHz into a ring, and `retro_run` sends one frame's worth (800 or 801
-stereo samples at 59.94 Hz) with `retro_audio_sample_batch`. `IAudioStream.Submit` blocks on a full ring, which is the
-guest's audio pacing, so it goes together with slice 3.
+Every grain a port outputs has its place on one 48 kHz line of guest time, and `sceAudioOutOutput` returns when the guest's
+clock says the grain before it has played, as on the console. Each `retro_run` mixes and sends the stretch of the line its
+period covers: 800 or 801 stereo samples, silence included. So the ports are paced by the guest's clock and never by the
+frontend's buffer. A grain is heard one frame after the console would play it; a guest thread that the host runs later than
+that leaves a silence between two grains, but no sample is lost or repeated.
 
 ### Input
 
-Now: RetroPad port 0 (face buttons by position, D-pad, L and R, Select, Start) and both sticks. Missing: front and rear
-touch from `RETRO_DEVICE_POINTER`, motion from the sensor interface, the PS button, and the system's text entry.
+RetroPad port 0 (face buttons by position, D-pad, L and R, Select, Start) and both sticks. Missing: the PS button and the
+other controllers of a PS TV.
+
+### Devices
+
+`CoreDevices.cs` gives the game's `HostServices` what the desktop gives them, from the frontend where it has the device and
+from the PC where it has not. `LibretroDevicesTests` fails when the desktop sets a service the core does not, except the
+pending ones it lists.
+
+| Service | State | From |
+|---|---|---|
+| Touch, front and rear | works | `RETRO_DEVICE_POINTER`, several fingers. Rear panel: RetroPad R2 held, or the right mouse button (as the desktop) |
+| Motion | works where the frontend has sensors | sensor interface, turned on when the game first reads motion |
+| Vibration (PS TV) | works | rumble interface |
+| Cameras, AR cards | works | the PC's webcam (`VitaSharp.HostDevices`, shared with the desktop), opened by the game. The panel that moves the virtual Vita of the AR cards is missing (6c) |
+| Microphone | works where the frontend has one | microphone interface, on while the game's port is open |
+| Text typed in a game (SceIme) | works | keyboard callback; with a pad, Cross or Start is Enter and Circle closes |
+| Location, ad hoc, paired keyboard and mouse | works | core options, off by default as on the desktop |
+| Message dialog, text dialog | pending (6b) | the core answers at once (the automatic choice, "Player" for an empty name): no game waits |
+| Sound | works | mixed in the core (Sound, above) |
+
+The choices are in the frontend's core options. The core's log has one line, `libretro: devices:`, with the source of each
+service, and one when a microphone or the sensors open or do not; never a device's name. The F8 capture will use them.
+
+A Native AOT build finds webcams through Media Foundation on Windows, as the desktop's does (no DirectShow). After the menu
+no key is held (`CoreDevices.Update`): the frontend does not tell the core what was released in it. A frontend
+that lies idle in its menu keeps an open microphone or camera open until the game closes it.
 
 ### Save states and saves
 
 `retro_serialize_size` answers 0 and the other two false, which the API defines as "no save states".
-`SaveStates.Save(Emulator, Stream)` already writes a whole state to memory. What is missing is the size the API wants
+`SaveStates.Save(Emulator, Stream)` already writes a whole state to memory. Loading one moves the guest's clock, so the
+limit (`FramePace.Start`) and the sound's line (`SoundOutput.StartAt`) start again from there. What is missing is the size the API wants
 beforehand, which may not grow while the game runs: an upper bound (the memory the guest may allocate plus a margin, the
 state's own length in front), and loading from a stream. Rewind and run-ahead serialize every frame and need the
 incremental form (`SnapshotPages`).
@@ -161,11 +207,19 @@ them, so a report from RetroArch is not read as one from the desktop.
 1. Done: the API, the Native AOT library, CPU framebuffers, pad, log.
 2. Done: GXM games, with the headless Vulkan renderer and its frames read back; the data folder of an installed VitaSharp;
    the `.info` file. Checked on Windows with the Native AOT library in a minimal frontend (a commercial game's picture,
-   shaderc loaded from next to the core, a second load in the same process). Not yet in RetroArch itself. `e_sqlite3` next to
-   the core is not found: only SceSqliteVsh in HLE needs it (with the firmware installed, the firmware's module runs).
-3. One vblank of guest time per `retro_run` (menu pause, fast-forward), and sound with it.
+   shaderc loaded from next to the core, a second load in the same process). Not yet in RetroArch itself.
+3. Done: one vblank of guest time per `retro_run` (menu pause, fast-forward), sound, and `e_sqlite3` found next to the core.
+   Checked as a Native AOT library in a minimal frontend on Windows (a commercial game: its movies, sound, touch and the
+   pause). Not yet in RetroArch itself.
 4. Content: `.vpk` files, the save directory, core options, messages for a missing firmware or licence.
 5. Save states.
-6. Touch, motion, text entry.
+6. Done: touch, motion, vibration, cameras, microphone, typed text, location, ad hoc, keyboard and mouse. Not checked in
+   RetroArch, nor the webcam in the Native AOT library.
+   - 6b. Message and text dialogs: `IMessageDialogBackend` and `IImeDialogBackend` in the core that draw a panel over the
+     picture in `RetroCore.Run`, with the system font through `Core/Hle/Font` (StbTrueType), and take the pad as
+     `RetroKeyboard.Filter` does. Then remove both from `s_pending` in `LibretroDevicesTests`.
+   - 6c. AR cards: the controls of the virtual Vita (`ArEnvironment.SetKeys` from the keyboard callback and the pad).
+   - 6d. A microphone where the frontend has none: move `OpenAlMicrophone` to `VitaSharp.HostDevices`, and OpenAL Soft next
+     to the core.
 7. `RETRO_HW_CONTEXT_VULKAN`.
 8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`), the F8 capture.

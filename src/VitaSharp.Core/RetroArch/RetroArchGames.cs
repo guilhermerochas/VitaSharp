@@ -26,11 +26,11 @@ public sealed class RetroArchGames
         _database = new Lazy<RetroArchDatabase>(() => new RetroArchDatabase(folders.Database));
     }
 
-    /// <summary>The core's library and shaderc's, as this operating system names them.</summary>
-    public static (string Core, string Shaderc) Libraries =>
-        OperatingSystem.IsWindows() ? (CoreName + ".dll", "shaderc_shared.dll")
-        : OperatingSystem.IsMacOS() ? (CoreName + ".dylib", "libshaderc_shared.dylib")
-        : (CoreName + ".so", "libshaderc_shared.so");
+    /// <summary>The core's library, shaderc's and SQLite's, as this operating system names them.</summary>
+    public static (string Core, string Shaderc, string Sqlite) Libraries =>
+        OperatingSystem.IsWindows() ? (CoreName + ".dll", "shaderc_shared.dll", "e_sqlite3.dll")
+        : OperatingSystem.IsMacOS() ? (CoreName + ".dylib", "libshaderc_shared.dylib", "libe_sqlite3.dylib")
+        : (CoreName + ".so", "libshaderc_shared.so", "libe_sqlite3.so");
 
     /// <summary>The VitaSharp core is installed.</summary>
     public bool HasCore => File.Exists(CorePath);

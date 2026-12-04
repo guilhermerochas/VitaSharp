@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Host;
-using VitaSharp.Desktop;
+using VitaSharp.HostDevices;
 using Xunit;
 
 namespace VitaSharp.Tests;

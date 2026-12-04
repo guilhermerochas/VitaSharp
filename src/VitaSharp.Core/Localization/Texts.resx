@@ -3908,7 +3908,7 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
     <value>The list "{0}" is in a format this program cannot change, and it was left as it is. In RetroArch, open Settings &gt; Playlists, turn off Save Playlists Using Old Format and Compress Playlists, open that list once and try again.</value>
   </data>
   <data name="RaCoreMissing" xml:space="preserve">
-    <value>The VitaSharp core is not in that folder. It needs these files together: {0}, {1}, {2}.</value>
+    <value>The VitaSharp core is not in that folder. It needs these files together: {0}, {1}, {2}, {3}.</value>
   </data>
   <data name="RaCoreInUse" xml:space="preserve">
     <value>RetroArch is using the core. Close RetroArch and try again. ({0})</value>

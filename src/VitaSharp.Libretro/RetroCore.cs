@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Host;
+using VitaSharp.Core.Media;
 using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Storage;
 using VitaSharp.Core.Util;
@@ -21,6 +23,9 @@ internal static unsafe class RetroCore
     /// <summary>The executables inside an application's folder (eboot.bin and the other SELFs).</summary>
     private static readonly byte* s_extensions = (byte*)Marshal.StringToCoTaskMemUTF8("bin|self");
 
+    /// <summary>The guest's speed while the frontend fast-forwards without a limit of its own, times the Vita's.</summary>
+    private const double UnlimitedSpeed = 4;
+
     private static GameSession? s_session;
     private static string? s_gamePath;
     private static bool s_shutdownAsked;
@@ -28,6 +33,8 @@ internal static unsafe class RetroCore
     public static delegate* unmanaged[Cdecl]<uint, void*, byte> Environment { get; set; }
 
     public static delegate* unmanaged[Cdecl]<void*, uint, uint, nuint, void> VideoRefresh { get; set; }
+
+    public static delegate* unmanaged[Cdecl]<short*, nuint, nuint> AudioSampleBatch { get; set; }
 
     public static delegate* unmanaged[Cdecl]<void> InputPoll { get; set; }
 
@@ -42,7 +49,7 @@ internal static unsafe class RetroCore
         BlockExtract = 1,
     };
 
-    /// <summary>The Vita's screen, its refresh rate and SceAudioOut's main port rate.</summary>
+    /// <summary>The Vita's screen, its refresh rate and the rate of its sound.</summary>
     public static RetroSystemAvInfo AvInfo => new()
     {
         Geometry = new RetroGameGeometry
@@ -53,8 +60,11 @@ internal static unsafe class RetroCore
             MaxHeight = Picture.MaxHeight,
             AspectRatio = (float)Picture.MaxWidth / Picture.MaxHeight,
         },
-        Timing = new RetroSystemTiming { FramesPerSecond = 1 / VBlank.PeriodSeconds, SampleRate = 48000 },
+        Timing = new RetroSystemTiming { FramesPerSecond = 1 / VBlank.PeriodSeconds, SampleRate = SoundOutput.Rate },
     };
+
+    /// <summary>The services of the running game (tests).</summary>
+    internal static HostServices? Services => s_session?.Devices.Services;
 
     public static void Init()
     {
@@ -62,8 +72,13 @@ internal static unsafe class RetroCore
         delegate* unmanaged[Cdecl]<void> ownCode = &RetroExports.Init;
         NativeModulePin.PinModuleOf(ownCode);
         RetroLog.Install(Environment);
+        Log.Info($"libretro: VitaSharp {SaveStateFile.EmulatorVersion}");
+        CoreOptions.Declare();
         // the native libraries of the core are next to it, not next to the frontend
-        ShadercLoader.LibraryFolder = Path.GetDirectoryName(EnvironmentPath(RetroApi.EnvironmentGetLibretroPath));
+        string? ownFolder = Path.GetDirectoryName(EnvironmentPath(RetroApi.EnvironmentGetLibretroPath));
+        ShadercLoader.LibraryFolder = ownFolder;
+        FFmpegLoader.LibraryFolder = ownFolder;
+        CoreLibraries.LookIn(ownFolder);
     }
 
     public static void Deinit()
@@ -134,7 +149,8 @@ internal static unsafe class RetroCore
         }
     }
 
-    /// <summary>One frame: the pad's state goes in, the guest lives until its next vblank, its picture comes out.</summary>
+    /// <summary>One frame: the pad's state goes in, the guest lives one vblank period, its picture and
+    /// sound come out.</summary>
     public static void Run()
     {
         if (InputPoll != null)
@@ -147,14 +163,10 @@ internal static unsafe class RetroCore
             return;
         }
 
-        if (InputState != null)
-        {
-            session.Pad.Read(InputState);
-        }
-
         try
         {
-            session.RunFrame();
+            session.Devices.Update(InputState);
+            SendSound(session.RunFrame(Speed()));
         }
         catch (Exception failure)
         {
@@ -172,6 +184,43 @@ internal static unsafe class RetroCore
         {
             AskShutdown();
         }
+    }
+
+    private static void SendSound(ReadOnlySpan<short> samples)
+    {
+        if (AudioSampleBatch == null)
+        {
+            return;
+        }
+
+        fixed (short* first = samples)
+        {
+            // a frontend may take a part; one that takes nothing has no room, and gets the next frame's
+            nuint sent = 0, count = (nuint)samples.Length / 2, taken = 1;
+            while (sent < count && taken > 0)
+            {
+                taken = AudioSampleBatch(first + sent * 2, count - sent);
+                sent += taken;
+            }
+        }
+    }
+
+    /// <summary>How fast the frontend wants the game, times the Vita's speed: fast-forward, slow motion, or a display
+    /// slower than the Vita's. A frontend that does not say wants 1.</summary>
+    private static double Speed()
+    {
+        RetroThrottleState throttle;
+        if (Environment == null || Environment(RetroApi.EnvironmentGetThrottleState, &throttle) == 0)
+        {
+            return 1;
+        }
+
+        if (throttle.Rate > 0)
+        {
+            return Math.Clamp(throttle.Rate * VBlank.PeriodSeconds, 0.1, 10);
+        }
+
+        return throttle.Mode == RetroApi.ThrottleFastForward ? UnlimitedSpeed : 1;
     }
 
     /// <summary>Tells the frontend, once per game, that the game is over.</summary>

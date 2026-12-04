@@ -105,9 +105,10 @@ public sealed class RetroArchSetupTests : IDisposable
         setup.InstallCore(from); // an update
 
         Assert.True(setup.HasCore);
-        Assert.Equal(new[] { RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc }.Order(),
+        Assert.Equal(new[] { RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite }.Order(),
             Names(setup.Folders.Cores).Where(name => !name.EndsWith(".info", StringComparison.Ordinal)).Order());
         Assert.Contains("vitasharp_libretro.info", Names(setup.Folders.Info));
+        Assert.Equal(["avcodec"], Names(Path.Combine(setup.Folders.Cores, "ffmpeg")));
 
         File.Delete(Path.Combine(from, RetroArchGames.Libraries.Shaderc));
         Assert.Throws<SetupException>(() => setup.InstallCore(from));
@@ -400,6 +401,9 @@ public sealed class RetroArchSetupTests : IDisposable
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, RetroArchGames.Libraries.Core), "");
         File.WriteAllText(Path.Combine(folder, RetroArchGames.Libraries.Shaderc), "");
+        File.WriteAllText(Path.Combine(folder, RetroArchGames.Libraries.Sqlite), "");
+        Directory.CreateDirectory(Path.Combine(folder, "ffmpeg"));
+        File.WriteAllText(Path.Combine(folder, "ffmpeg", "avcodec"), "");
         File.Copy(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Libretro", "vitasharp_libretro.info"),
             Path.Combine(folder, "vitasharp_libretro.info"), overwrite: true);
         return folder;

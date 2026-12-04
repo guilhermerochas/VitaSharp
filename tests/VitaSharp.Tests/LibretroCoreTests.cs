@@ -4,7 +4,11 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
+using VitaSharp.Core;
 using VitaSharp.Core.Gpu;
+using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Host;
+using VitaSharp.Core.Media;
 using VitaSharp.Core.RetroArch;
 using VitaSharp.Core.Storage;
 using VitaSharp.Core.Util;
@@ -35,9 +39,13 @@ public sealed unsafe class LibretroCoreTests : IDisposable
     private static readonly List<string> s_calls = [];
     private static readonly ConcurrentQueue<string> s_log = new(); // the emulator's threads log too
     private static nint s_systemDirectory;
+    private static nint s_libretroPath;
     private static bool s_takesPixelFormat;
     private static int s_pixelFormat;
     private static uint s_heldButton;
+    private static (uint Mode, float Rate)? s_throttle;
+    private static int s_takenAtOnce;
+    private static readonly List<uint> s_sound = [];
     private static (uint Width, uint Height, nuint Pitch, uint FirstPixel, uint LastPixel) s_picture;
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-libretro-" + Guid.NewGuid().ToString("N"));
@@ -58,15 +66,20 @@ public sealed unsafe class LibretroCoreTests : IDisposable
         Directory.CreateDirectory(_root);
         _systemDirectory = Marshal.StringToCoTaskMemUTF8(_root);
         s_systemDirectory = _systemDirectory;
+        s_libretroPath = 0;
         s_takesPixelFormat = true;
         s_pixelFormat = -1;
         s_heldButton = uint.MaxValue;
         s_picture = default;
+        s_throttle = null;
+        s_takenAtOnce = int.MaxValue;
+        s_sound.Clear();
         s_calls.Clear();
         s_log.Clear();
         // the order of the API: the environment first, the other callbacks, then retro_init
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_environment"))((nint)(delegate* unmanaged[Cdecl]<uint, void*, byte>)&Environment);
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_video_refresh"))((nint)(delegate* unmanaged[Cdecl]<void*, uint, uint, nuint, void>)&VideoRefresh);
+        ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_audio_sample_batch"))((nint)(delegate* unmanaged[Cdecl]<short*, nuint, nuint>)&AudioSampleBatch);
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_input_poll"))((nint)(delegate* unmanaged[Cdecl]<void>)&InputPoll);
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_input_state"))((nint)(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short>)&InputState);
     }
@@ -197,7 +210,7 @@ public sealed unsafe class LibretroCoreTests : IDisposable
 
             s_calls.Clear();
             Call("retro_run");
-            Assert.Equal(["poll", "state", "video"], s_calls.Distinct());
+            Assert.Equal(["poll", "state", "sound", "video"], s_calls.Distinct());
             Assert.Single(s_calls, "video");
 
             RunUntil(SyntheticTitle.Idle);
@@ -217,6 +230,179 @@ public sealed unsafe class LibretroCoreTests : IDisposable
         }
 
         Assert.DoesNotContain("shutdown", s_calls);
+    }
+
+    /// <summary>Every call of retro_run is one vblank of guest time, whatever time the host lived between two of them: the
+    /// frontend's menu pauses the game.</summary>
+    [Fact]
+    public void EveryFrameIsOneVblankOfTheGuestsTime()
+    {
+        string eboot = InstallTitle();
+        Call("retro_init");
+        Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+        long loaded = VBlank.Count;
+        try
+        {
+            for (int frame = 1; frame <= 20; frame++)
+            {
+                Call("retro_run");
+                Assert.Equal(loaded + frame, VBlank.WaitFor(loaded + frame));
+                long stopped = GuestClock.Ticks;
+
+                // the host lives an hour without a call
+                long hour = (frame + 1L) * 3600 * Stopwatch.Frequency;
+                GuestClock.HostTimestampForTest = () => Stopwatch.GetTimestamp() + hour;
+                Assert.Equal(stopped, GuestClock.Ticks);
+                Assert.Equal(stopped, GuestClock.WaitTicks);
+                Assert.Equal(loaded + frame, VBlank.Count);
+            }
+
+            Assert.Equal(20, s_calls.Count(call => call == "video"));
+        }
+        finally
+        {
+            Call("retro_unload_game");
+            GuestClock.Freeze();
+            GuestClock.HostTimestampForTest = null;
+            GuestClock.Thaw();
+        }
+    }
+
+    /// <summary>A frontend that stays away has the guest's threads stopped; its next call goes on.</summary>
+    [Fact]
+    public void AFrontendThatStopsCallingPausesTheThreads()
+    {
+        string eboot = InstallTitle();
+        Call("retro_init");
+        Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+        RunUntil(SyntheticTitle.Idle);
+        Assert.True(SpinWait.SpinUntil(() => EmulationPause.IsPaused, TimeSpan.FromMinutes(3)));
+        s_heldButton = 0;
+        RunUntil(SyntheticTitle.Pressed);
+
+        Assert.True(SpinWait.SpinUntil(() => EmulationPause.IsPaused, TimeSpan.FromMinutes(3)));
+        Call("retro_unload_game");
+        Assert.False(EmulationPause.IsPaused);
+        Assert.Equal(1, GuestClock.Speed);
+    }
+
+    /// <summary>The game's speed is the one the frontend asks for; the rest of it (the display's rate, its calls) does not
+    /// change how much guest time a frame is.</summary>
+    [Theory]
+    [InlineData(null, 0f, 1)]
+    [InlineData(0u, 59.94f, 1)]   // RETRO_THROTTLE_NONE
+    [InlineData(1u, 0f, 1)]       // FRAME_STEPPING
+    [InlineData(2u, 0f, 4)]       // FAST_FORWARD without a limit
+    [InlineData(2u, 179.82f, 3)]  // three times
+    [InlineData(3u, 29.97f, 0.5)] // SLOW_MOTION
+    [InlineData(6u, 0f, 1)]       // UNBLOCKED
+    public void TheGamesSpeedIsTheFrontends(uint? mode, float rate, double speed)
+    {
+        string eboot = InstallTitle();
+        Call("retro_init");
+        Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+        long loaded = VBlank.Count;
+        s_throttle = mode is { } asked ? (asked, rate) : null;
+        for (int frame = 0; frame < 5; frame++)
+        {
+            Call("retro_run");
+            Assert.Equal(speed, GuestClock.Speed / 1.01, 3);
+        }
+
+        Assert.Equal(loaded + 5, VBlank.WaitFor(loaded + 5));
+    }
+
+    /// <summary>Each frame has the samples its guest time lasts at the declared rate, also when nothing plays.</summary>
+    [Fact]
+    public void EveryFrameHasItsSamplesAtTheDeclaredRate()
+    {
+        RetroSystemAvInfo avInfo;
+        ((delegate* unmanaged[Cdecl]<RetroSystemAvInfo*, void>)Function("retro_get_system_av_info"))(&avInfo);
+        double perFrame = avInfo.Timing.SampleRate / avInfo.Timing.FramesPerSecond;
+
+        string eboot = InstallTitle();
+        Call("retro_init");
+        Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+        for (int frame = 1; frame <= 30; frame++)
+        {
+            int before = s_sound.Count;
+            Call("retro_run");
+            Assert.InRange(s_sound.Count - before, Math.Floor(perFrame), Math.Ceiling(perFrame));
+            Assert.InRange(s_sound.Count, frame * perFrame - 1, frame * perFrame + 1);
+        }
+
+        Assert.All(s_sound, sample => Assert.Equal(0u, sample));
+    }
+
+    /// <summary>What the game plays reaches the frontend whole: every sample once, in its order, also when the frontend
+    /// takes a frame's sound in parts. (A host that runs the guest late puts silence between two grains, as a console
+    /// port without a grain does; it never loses or repeats one.)</summary>
+    [Theory]
+    [InlineData(256u, int.MaxValue)]
+    [InlineData(1024u, 300)]
+    [InlineData(4096u, int.MaxValue)]
+    public void TheGamesSoundArrivesWhole(uint grain, int takenAtOnce)
+    {
+        string eboot = Path.Combine(SyntheticTitle.InstallSound(Path.Combine(_root, "VitaSharp", "fs"), grain: grain), "eboot.bin");
+        s_takenAtOnce = takenAtOnce;
+        Call("retro_init");
+        Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+        uint expected = SyntheticTitle.FirstSample;
+        int played = 0;
+        var hang = Stopwatch.StartNew();
+        while (played < 3 * 4096 + 48000 / 4)
+        {
+            Assert.True(hang.Elapsed < TimeSpan.FromMinutes(3), $"{played} samples\n{string.Join('\n', s_log)}");
+            s_sound.Clear();
+            Call("retro_run");
+            foreach (uint sample in s_sound)
+            {
+                if (sample != 0)
+                {
+                    Assert.Equal(expected, sample);
+                    expected++;
+                    played++;
+                }
+            }
+        }
+    }
+
+    /// <summary>A port of another rate is heard at the declared one.</summary>
+    [Fact]
+    public void APortOfAnotherRateIsConverted()
+    {
+        var output = new SoundOutput();
+        long start = GuestClock.Ticks;
+        output.StartAt(start);
+        using IAudioStream stream = output.OpenStream(24000, 1, 240);
+        stream.Submit(Enumerable.Repeat((short)1000, 240).ToArray());
+        uint[] heard = MemoryMarshal.Cast<short, uint>(output.TakeUntil(start + 10 * Stopwatch.Frequency)).ToArray();
+        Assert.All(heard.Where(sample => sample != 0), sample => Assert.Equal(0x03E8_03E8u, sample));
+        Assert.InRange(heard.Count(sample => sample != 0), 478, 480);
+    }
+
+    /// <summary>Ports that play together are added, within a sample's range, each with its volume.</summary>
+    [Fact]
+    public void PortsAreMixed()
+    {
+        var output = new SoundOutput();
+        GuestClock.Freeze();
+        try
+        {
+            output.StartAt(GuestClock.Ticks);
+            using IAudioStream first = output.OpenStream(48000, 2, 4), second = output.OpenStream(48000, 2, 4);
+            second.Volume = 0.5f;
+            first.Submit([100, -100, 30000, -30000, 5, 6, 7, 8]);
+            second.Submit([40, 40, 30000, -30000, 0, 0, 0, 0]);
+            short[] heard = output.TakeUntil(GuestClock.Ticks + Stopwatch.Frequency).ToArray();
+            int at = Array.FindIndex(heard, sample => sample != 0);
+            Assert.Equal([120, -80, short.MaxValue, short.MinValue, 5, 6, 7, 8], heard.AsSpan(at, 8).ToArray());
+            Assert.DoesNotContain(heard.AsSpan(at + 8).ToArray(), sample => sample != 0);
+        }
+        finally
+        {
+            GuestClock.Thaw();
+        }
     }
 
     /// <summary>A program that draws with GXM has its picture in the frontend, also after retro_reset and as the second
@@ -307,6 +493,34 @@ public sealed unsafe class LibretroCoreTests : IDisposable
         {
             Assert.Equal(before.Order(), Directory.GetFileSystemEntries(other, "*", SearchOption.AllDirectories).Order());
         }
+    }
+
+    /// <summary>SQLite's native library is found next to the core, which is not where the frontend's program is. (The copy
+    /// has another name: .NET's own search has no way to find it.)</summary>
+    [Fact]
+    public void SqliteIsFoundNextToTheCore()
+    {
+        const string Name = "sqlite_next_to_the_core";
+        string prefix = OperatingSystem.IsWindows() ? "" : "lib";
+        string extension = OperatingSystem.IsWindows() ? ".dll" : OperatingSystem.IsMacOS() ? ".dylib" : ".so";
+        string system = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux";
+        string rid = $"{system}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}";
+        string bundled = Path.Combine(AppContext.BaseDirectory, "runtimes", rid, "native", $"{prefix}e_sqlite3{extension}");
+        File.Copy(bundled, Path.Combine(_root, prefix + Name + extension));
+        s_libretroPath = Marshal.StringToCoTaskMemUTF8(Path.Combine(_root, "vitasharp_libretro" + extension));
+        Call("retro_init");
+        Assert.Equal(Path.GetDirectoryName(Marshal.PtrToStringUTF8(s_libretroPath)), FFmpegLoader.LibraryFolder); // the movies
+        FFmpegLoader.LibraryFolder = null; // the tests' own copy
+        Marshal.FreeCoTaskMem(s_libretroPath);
+        s_libretroPath = 0;
+
+        nint library = CoreLibraries.Load(Name);
+        Assert.True(NativeLibrary.TryGetExport(library, "sqlite3_open_v2", out _));
+        NativeLibrary.Free(library);
+        Assert.Equal(0, CoreLibraries.Load("not_there"));
+        // SQLite's provider asks the core: an assembly takes one resolver, and it has it
+        Assert.Throws<InvalidOperationException>(() => NativeLibrary.SetDllImportResolver(
+            typeof(SQLitePCL.SQLite3Provider_e_sqlite3).Assembly, (_, _, _) => 0));
     }
 
     /// <summary>A game installed for RetroArch opens in the core from the path in RetroArch's playlist.</summary>
@@ -449,9 +663,20 @@ public sealed unsafe class LibretroCoreTests : IDisposable
             case RetroApi.EnvironmentGetSystemDirectory:
                 *(nint*)data = s_systemDirectory;
                 return 1;
+            case RetroApi.EnvironmentGetLibretroPath:
+                *(nint*)data = s_libretroPath;
+                return 1;
             case RetroApi.EnvironmentSetPixelFormat:
                 s_pixelFormat = *(int*)data;
                 return s_takesPixelFormat ? (byte)1 : (byte)0;
+            case RetroApi.EnvironmentGetThrottleState:
+                if (s_throttle is not { } throttle)
+                {
+                    return 0;
+                }
+
+                *(RetroThrottleState*)data = new RetroThrottleState { Mode = throttle.Mode, Rate = throttle.Rate };
+                return 1;
             case RetroApi.EnvironmentGetLogInterface:
                 *(nint*)data = (nint)(delegate* unmanaged[Cdecl]<int, byte*, void>)&Print;
                 return 1;
@@ -472,6 +697,15 @@ public sealed unsafe class LibretroCoreTests : IDisposable
         s_calls.Add("video");
         uint* pixels = (uint*)data;
         s_picture = (width, height, pitch, pixels[0] & 0xFFFFFF, pixels[width * height - 1] & 0xFFFFFF); // the X byte has no meaning
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static nuint AudioSampleBatch(short* samples, nuint count)
+    {
+        s_calls.Add("sound");
+        int taken = (int)Math.Min(count, (nuint)s_takenAtOnce);
+        s_sound.AddRange(new ReadOnlySpan<uint>(samples, taken));
+        return (nuint)taken;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

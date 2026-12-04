@@ -8,6 +8,7 @@ using VitaSharp.Core.Localization;
 using VitaSharp.Core.Package;
 using VitaSharp.Core.Util;
 using VitaSharp.Desktop.Host;
+using VitaSharp.HostDevices;
 using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Desktop;

@@ -64,10 +64,9 @@ Com o `data-root.txt`, eles ficam na pasta de dados do próprio VitaSharp.
 
 ## O que ainda não funciona
 
-- Som.
-- Estados salvos, voltar no tempo e avanço rápido do RetroArch. Use os saves do próprio jogo.
-- Pausar: o jogo continua enquanto o menu do RetroArch está aberto.
-- As telas de toque, o movimento e digitar texto: os jogos que precisam deles param ali.
+- Os estados salvos e o retrocesso do RetroArch. Use os saves do próprio jogo.
+- As caixas de texto e de mensagem do sistema: elas são respondidas na hora, com a escolha automática.
+- O movimento, na maioria dos computadores: no Windows, o RetroArch só o tem com alguns controles.
 - Títulos de PSP, PSone e PlayStation Mobile.
 
 ## Deu errado?

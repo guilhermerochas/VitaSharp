@@ -30,16 +30,16 @@ internal static unsafe class RetroExports
         RetroCore.VideoRefresh = callback;
     }
 
-    /// <summary>The core sends its sound in batches (a later slice), never sample by sample.</summary>
+    /// <summary>The core sends its sound in batches, never sample by sample.</summary>
     [UnmanagedCallersOnly(EntryPoint = "retro_set_audio_sample", CallConvs = [typeof(CallConvCdecl)])]
     public static void SetAudioSample(delegate* unmanaged[Cdecl]<short, short, void> callback)
     {
     }
 
-    /// <summary>No sound yet: nothing to keep the callback for.</summary>
     [UnmanagedCallersOnly(EntryPoint = "retro_set_audio_sample_batch", CallConvs = [typeof(CallConvCdecl)])]
     public static void SetAudioSampleBatch(delegate* unmanaged[Cdecl]<short*, nuint, nuint> callback)
     {
+        RetroCore.AudioSampleBatch = callback;
     }
 
     [UnmanagedCallersOnly(EntryPoint = "retro_set_input_poll", CallConvs = [typeof(CallConvCdecl)])]

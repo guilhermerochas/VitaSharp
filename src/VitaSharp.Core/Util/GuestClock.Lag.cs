@@ -156,13 +156,13 @@ public static partial class GuestClock
     public static long LagRefusals;
 
     /// <summary>The live reading: real time (without host pauses), the turbo/resume offset, minus the time left out,
-    /// never below the reading the clock stood at when the time left out last grew.</summary>
+    /// never below the reading the clock stood at when the time left out last grew, nor past the limit
+    /// (<see cref="RunUntil"/>).</summary>
     private static long Live()
     {
-        long realElapsed = RealElapsed;
-        long reading = realElapsed + Interlocked.Read(ref s_offset) - LagAt(realElapsed);
+        long reading = LiveWithoutLimit(out long limit);
         long floor = Volatile.Read(ref s_lagFloor);
-        return reading > floor ? reading : floor;
+        return Math.Min(reading > floor ? reading : floor, limit);
     }
 
     /// <summary>
@@ -181,8 +181,7 @@ public static partial class GuestClock
                 return f;
             }
 
-            long realElapsed = RealElapsed;
-            return realElapsed + Interlocked.Read(ref s_offset) - LagAt(realElapsed);
+            return Math.Min(LiveWithoutLimit(out long limit), limit);
         }
     }
 

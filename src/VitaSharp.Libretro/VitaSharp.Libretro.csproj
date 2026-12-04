@@ -35,6 +35,14 @@
     <LinkerArg Include="-Wl,-z,nodelete" />
   </ItemGroup>
 
+  <!-- DirectShow webcams need runtime-generated COM interop: Media Foundation instead (as VitaSharp.Desktop.csproj) -->
+  <ItemGroup Condition="'$(VitaSharpAot)' == 'true'">
+    <RuntimeHostConfigurationOption Include="VitaSharp.Camera.DirectShow" Value="false" Trim="true" />
+  </ItemGroup>
+
+  <!-- FFmpeg for the games' movies: in "ffmpeg" next to the core (FFmpegLoader.LibraryFolder) -->
+  <Import Project="..\..\build\FFmpeg.targets" Condition="'$(VitaSharpAot)' == 'true'" />
+
   <!-- what RetroArch shows about the core: goes into its info folder -->
   <ItemGroup>
     <None Include="vitasharp_libretro.info" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -42,6 +50,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\VitaSharp.Core\VitaSharp.Core.csproj" />
+    <ProjectReference Include="..\VitaSharp.HostDevices\VitaSharp.HostDevices.csproj" />
+    <!-- its sample rate converter -->
+    <ProjectReference Include="..\VitaSharp.Mobile.Core\VitaSharp.Mobile.Core.csproj" />
     <ProjectReference Include="..\VitaSharp.Renderer.Vulkan\VitaSharp.Renderer.Vulkan.csproj" />
     <InternalsVisibleTo Include="VitaSharp.Tests" />
   </ItemGroup>

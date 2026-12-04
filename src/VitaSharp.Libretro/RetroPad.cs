@@ -1,12 +1,13 @@
 using VitaSharp.Core.Host;
+using VitaSharp.Core.Input;
 
 namespace VitaSharp.Libretro;
 
 /// <summary>
-/// The frontend's pad of port 0 as the Vita's controls. Its state is read once per retro_run, on the frontend's thread;
+/// The frontend's pad of port 0 and its pointer as the Vita's controls. Its state is read once per retro_run, on the frontend's thread;
 /// the guest's threads read the copy. The face buttons go by position (RetroPad B is the lower one: Cross).
 /// </summary>
-internal sealed unsafe class RetroPad : IInputBackend
+internal sealed unsafe class RetroPad : IInputBackend, ITouchHistory
 {
     private static readonly (RetroPadButton Retro, VitaButtons Vita)[] s_buttons =
     [
@@ -25,10 +26,11 @@ internal sealed unsafe class RetroPad : IInputBackend
     ];
 
     private readonly object _lock = new();
+    private readonly RetroTouch _touch = new();
     private ControllerState _state = ControllerState.Neutral;
 
-    /// <summary>Takes the pad's state from the frontend (retro_input_state_t).</summary>
-    public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
+    /// <summary>Takes the state from the frontend (retro_input_state_t); <paramref name="keyboard"/> has the pad first.</summary>
+    public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, RetroKeyboard keyboard)
     {
         var state = new ControllerState
         {
@@ -45,10 +47,13 @@ internal sealed unsafe class RetroPad : IInputBackend
             }
         }
 
+        state = keyboard.Filter(state);
         lock (_lock)
         {
             _state = state;
         }
+
+        _touch.Read(input);
     }
 
     public ControllerState GetController(int port)
@@ -59,8 +64,15 @@ internal sealed unsafe class RetroPad : IInputBackend
         }
     }
 
-    /// <summary>No touch yet (the frontend's pointer device is a later slice).</summary>
-    public IReadOnlyList<TouchPoint> GetTouches(bool back) => [];
+    public IReadOnlyList<TouchPoint> GetTouches(bool back)
+    {
+        var touches = new TouchPoint[TouchSampler.MaxContacts];
+        return touches[..GetTouches(back, touches)];
+    }
+
+    public int GetTouches(bool back, Span<TouchPoint> dest) => _touch.Panel(back).Current(dest);
+
+    public int TouchesAgo(bool back, long ageUs, long guestRead, Span<TouchPoint> dest) => _touch.Panel(back).At(ageUs, dest);
 
     /// <summary>-32768..32767 (0 at rest) to the Vita's 0..255 (128 at rest).</summary>
     private static byte Stick(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, uint stick, uint axis)

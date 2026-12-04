@@ -24,6 +24,10 @@ internal static class RetroApi
     public const uint EnvironmentSetPixelFormat = 10;
     public const uint EnvironmentGetLibretroPath = 19;
     public const uint EnvironmentGetLogInterface = 27;
+    public const uint EnvironmentGetThrottleState = 71 | 0x10000; // RETRO_ENVIRONMENT_EXPERIMENTAL
+
+    /// <summary>RETRO_THROTTLE_FAST_FORWARD.</summary>
+    public const uint ThrottleFastForward = 2;
 
     // RETRO_DEVICE_*
     public const uint DeviceJoypad = 1;
@@ -78,6 +82,16 @@ internal struct RetroSystemAvInfo
 {
     public RetroGameGeometry Geometry;
     public RetroSystemTiming Timing;
+}
+
+/// <summary>struct retro_throttle_state: how often the frontend wants to call retro_run.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RetroThrottleState
+{
+    public uint Mode;
+
+    /// <summary>Calls a second; 0 = as many as the core manages.</summary>
+    public float Rate;
 }
 
 /// <summary>struct retro_game_info.</summary>

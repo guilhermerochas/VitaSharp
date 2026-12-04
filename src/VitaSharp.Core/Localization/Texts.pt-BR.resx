@@ -3908,7 +3908,7 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
     <value>A lista "{0}" está num formato que este programa não altera, e ficou como estava. No RetroArch, abra Configurações &gt; Listas de reprodução, desligue Salvar listas usando o formato antigo e Compactar listas de reprodução, abra essa lista uma vez e tente de novo.</value>
   </data>
   <data name="RaCoreMissing" xml:space="preserve">
-    <value>O core do VitaSharp não está nessa pasta. São estes arquivos juntos: {0}, {1}, {2}.</value>
+    <value>O core do VitaSharp não está nessa pasta. São estes arquivos juntos: {0}, {1}, {2}, {3}.</value>
   </data>
   <data name="RaCoreInUse" xml:space="preserve">
     <value>O RetroArch está usando o core. Feche o RetroArch e tente de novo. ({0})</value>

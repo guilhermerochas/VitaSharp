@@ -38,6 +38,60 @@ public sealed class GuestClockHostPauseTests : IDisposable
         Assert.Equal(2_000, after - before);
     }
 
+    /// <summary>A change of speed while the guest runs (a libretro frontend's fast-forward) is no jump.</summary>
+    [Fact]
+    public void AChangeOfSpeedGoesOnFromTheReading()
+    {
+        long before = GuestClock.Ticks;
+        try
+        {
+            GuestClock.Speed = 4;
+            Assert.Equal(before, GuestClock.Ticks);
+            _timestamp += 1_000;
+            Assert.Equal(4_000, GuestClock.Ticks - before);
+        }
+        finally
+        {
+            GuestClock.Speed = 1;
+        }
+
+        Assert.Equal(4_000, GuestClock.Ticks - before);
+        _timestamp += 1_000;
+        Assert.Equal(5_000, GuestClock.Ticks - before);
+    }
+
+    /// <summary>The clock stands at its limit, and goes on from there when the limit moves: what the host lived meanwhile
+    /// never reaches the guest.</summary>
+    [Fact]
+    public void TheClockStandsAtItsLimit()
+    {
+        long before = GuestClock.Ticks;
+        try
+        {
+            GuestClock.RunUntil(before + 3_000);
+            _timestamp += 1_000;
+            Assert.Equal(1_000, GuestClock.Ticks - before);
+            _timestamp += 50_000;
+            Assert.Equal(3_000, GuestClock.Ticks - before);
+            GuestClock.WaitUntil(before + 3_000); // a wait for the limit itself is over
+
+            GuestClock.RunUntil(before + 8_000);
+            Assert.Equal(3_000, GuestClock.Ticks - before);
+            _timestamp += 2_000;
+            Assert.Equal(5_000, GuestClock.Ticks - before);
+            GuestClock.RunUntil(before); // a limit already passed stops it, and never moves it back
+            _timestamp += 2_000;
+            Assert.Equal(5_000, GuestClock.Ticks - before);
+        }
+        finally
+        {
+            GuestClock.RunFreely();
+        }
+
+        _timestamp += 100_000;
+        Assert.Equal(105_000, GuestClock.Ticks - before);
+    }
+
     /// <summary>The process may collect before the clock starts (a test run, the launcher): those pauses are not the
     /// guest's, or the clock reads below zero at its start and "guest time 0" has not passed yet.</summary>
     [Fact]
