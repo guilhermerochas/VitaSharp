@@ -18,12 +18,14 @@ public sealed class RetroArchGames
     private readonly RetroArchFolders _folders;
     private readonly string _fsRoot;
     private readonly Lazy<RetroArchDatabase> _database;
+    private readonly Lazy<InstalledPackages> _packages;
 
     public RetroArchGames(RetroArchFolders folders, string fsRoot)
     {
         _folders = folders;
         _fsRoot = fsRoot;
         _database = new Lazy<RetroArchDatabase>(() => new RetroArchDatabase(folders.Database));
+        _packages = new Lazy<InstalledPackages>(() => new InstalledPackages(folders.Data));
     }
 
     /// <summary>The core's library, shaderc's and SQLite's, as this operating system names them.</summary>
@@ -112,7 +114,8 @@ public sealed class RetroArchGames
     /// box art of nine PS Vita games (12/2026).</summary>
     private string List(RetroArchPlaylist playlist, RetroArchPictures pictures, LibraryTitle game)
     {
-        string name = playlist.Add(Path.GetFullPath(Path.Combine(game.Dir, "eboot.bin")), game.TitleId,
+        string? package = _packages.Value.PackageOf(InstalledPackages.Key(_fsRoot, game.Dir));
+        string name = playlist.Add(Path.GetFullPath(Path.Combine(game.Dir, "eboot.bin")), package, game.TitleId,
             () => _database.Value.NameOf(game.TitleId, game.ContentId) ?? PlainName(game.Title), CorePath, CoreDisplayName);
         pictures.Add(game.IconPath, "Named_Boxarts", name);
         pictures.Add(Path.Combine(game.Dir, "sce_sys", "pic0.png"), "Named_Snaps", name);

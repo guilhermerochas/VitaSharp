@@ -61,7 +61,8 @@ games back. The last result is in `retroarch-list.txt` in the data folder and in
    only needed without the firmware's own SceSqliteVsh. The folder `ffmpeg` goes there too, for the games' movies: without
    it some games stay on a black screen at their first one. `vitasharp_libretro.info` goes into RetroArch's `info` folder.
 2. A Vulkan driver is needed for the games' picture. Without one the core logs it and only CPU framebuffers are shown.
-3. The content to load is the `eboot.bin` of a game's folder (`.../ux0/app/<title ID>/eboot.bin`).
+3. The content to load is a game's `.vpk`, `.zip` or `.pkg` (see Content), or the `eboot.bin` of an installed game's folder
+   (`.../ux0/app/<title ID>/eboot.bin`).
 
 The data folder (the Vita's partitions with the firmware, games, licences, updates and saves, in `fs`) is
 `<system directory>/VitaSharp`. To use an installed VitaSharp's folder instead, with nothing copied, write its full path as
@@ -82,6 +83,7 @@ own is used. The shader cache always stays in `<system directory>/VitaSharp/shad
 | `SoundOutput.cs` | `IAudioBackend`: the guest's ports mixed into each frame's samples |
 | `CoreLibraries.cs` | finds SQLite's native library next to the core |
 | `SoftwareDisplay.cs` | `IGpuBackend` for CPU framebuffers, when there is no Vulkan device |
+| `GameOpening.cs`, `PackageLicense.cs`, `GameList.cs`, `RetroMessage.cs` | installs what a game needs, its licence, the frontend's list, messages (Content, below) |
 | `PictureQueue.cs` | XRGB8888 pictures from the GPU worker to the frontend's thread |
 | `vitasharp_libretro.info` | what RetroArch shows about the core |
 | `CoreDevices.cs`, `CoreOptions.cs`, `RetroTouch.cs`, `RetroMotion.cs`, `RetroRumble.cs`, `RetroMicrophone.cs`, `RetroKeyboard.cs` | the other devices (Devices, below) |
@@ -104,6 +106,57 @@ and it returns. PPSSPP and Dolphin, whose emulators also have threads of their o
 
 The guest lives a period while the frontend shows the picture of the one before. A call that waited for its own period would
 take the whole 16.7 ms and leave the frontend no time before its display's next refresh.
+
+### Content
+
+As with a PS1 core, a person puts files in folders and opens a game. When something has to be installed, `retro_load_game`
+returns at once, a thread installs, and each `retro_run` shows a black frame and the progress
+(`RETRO_ENVIRONMENT_SET_MESSAGE_EXT`) until the game starts. PPSSPP boots in the same way.
+
+| File | What the core does |
+|---|---|
+| `.vpk`, `.zip` | installs it with `VpkInstaller` the first time. Later it opens at once; a newer file is installed over |
+| `.pkg` | the same with `PkgInstaller` and the person's licence next to it: `work.bin`, or a `.rif`, `.bin` or text file (zRIF) with the name of the package or its content ID. A licence of another game is not taken. Updates and add-ons are installed, then their game opens |
+| `PSVUPDAT.PUP` in the system folder, or in `VitaSharp` there | installed when there is no firmware |
+| `PSP2UPDAT.PUP`, the same folders | Sony's font package, installed when the fonts are missing |
+
+`<system directory>/VitaSharp/installed-packages.txt` has the file each game came from (`InstalledPackages.cs`). It is written
+before an installation starts, so an interrupted one is done again. A game that is installed but not in the file (another
+program installed it) opens as it is. A failure stays on the screen for 10 seconds of frames before
+`RETRO_ENVIRONMENT_SHUTDOWN`: a frontend opened with the game on its command line ends there.
+
+Before each game starts, `GameList` updates "Sony - PlayStation Vita" with `RetroArchGames`, in the folder the frontend gives
+(`RETRO_ENVIRONMENT_GET_PLAYLIST_DIRECTORY`; no answer, nothing written). No call gives the thumbnails' folder: it comes from
+`retroarch.cfg` when that is next to the lists or the cores, else it is `thumbnails` next to the lists, if there. A game is
+listed by its package while that file exists, which is the path RetroArch's own scan would give it.
+
+#### RetroArch's scan
+
+Read in RetroArch's master on 04/12/2026 (`tasks/task_database.c`, `core_info.c`), not run. "Scan Directory" takes the files
+with an extension of any installed core, and looks each one up in the databases. A database is only used for the extensions
+of the cores whose `.info` names it in `database`; that line was missing in ours. A `.pkg` or `.vpk` is looked up by the CRC
+of the whole file, so a file in the database "Sony - PlayStation Vita" is listed with its name and any other file (homebrew,
+most dumps) is not. "Manual Scan" lists every file with the core's extensions. Neither gives a picture: the core adds it when
+the game is first opened.
+
+#### The frontend's core downloader
+
+Beetle PSX is installed from the menu (Online Updater > Core Downloader). Read on 04/12/2026; nothing was sent to libretro.
+What that takes for this core:
+
+1. Its `.info` file in [libretro-super](https://github.com/libretro/libretro-super) (`dist/info`), and a `.gitlab-ci.yml` in
+   the repository's root, with libretro mirroring the repository to its GitLab (`git.libretro.com`), which builds each push
+   ([how to add a core](https://docs.libretro.com/development/cores/developing-cores/)).
+2. Jobs that can build Native AOT. libretro's templates run `make` or CMake in images without the .NET SDK (Linux: Ubuntu
+   16.04 with gcc 9, older than .NET 10 supports). A job may name another image: Vita3K's core, which is built there, uses
+   Ubuntu 24.04 for Linux and cross-builds Windows on Linux with clang-cl. .NET has no supported build of a Windows library
+   on Linux, so Windows needs a runner with MSVC 2022, which libretro would have to agree to, or an unofficial cross linker.
+3. One file. The jobs' artifact is `<name>_libretro.dll` or `.so` alone, and the downloader brings nothing else. shaderc, without
+   which there is no picture of GXM games, would have to be linked into the core, and so would SQLite, or the core would have
+   to fetch them. FFmpeg (130 MB) would be the system's or a smaller static build.
+4. Android: a Native AOT `.so` for `linux-bionic-arm64`, which was not tried for this project.
+
+The decision to ask for it is open.
 
 ### Time
 
@@ -211,7 +264,7 @@ them, so a report from RetroArch is not read as one from the desktop.
 3. Done: one vblank of guest time per `retro_run` (menu pause, fast-forward), sound, and `e_sqlite3` found next to the core.
    Checked as a Native AOT library in a minimal frontend on Windows (a commercial game: its movies, sound, touch and the
    pause). Not yet in RetroArch itself.
-4. Content: `.vpk` files, the save directory, core options, messages for a missing firmware or licence.
+4. Done: packages, firmware, licences, the list and messages (Content). Not checked in RetroArch. Missing: the save directory.
 5. Save states.
 6. Done: touch, motion, vibration, cameras, microphone, typed text, location, ad hoc, keyboard and mouse. Not checked in
    RetroArch, nor the webcam in the Native AOT library.

@@ -1,7 +1,7 @@
 # Software Information
 display_name = "Sony - PlayStation Vita (VitaSharp)"
 authors = "VitaSharp"
-supported_extensions = "bin|self"
+supported_extensions = "vpk|zip|pkg|bin|self"
 corename = "VitaSharp"
 categories = "Emulator"
 license = "GPLv3"
@@ -12,6 +12,7 @@ display_version = ""
 manufacturer = "Sony"
 systemname = "PlayStation Vita"
 systemid = "playstation_vita"
+database = "Sony - PlayStation Vita"
 
 # Libretro Features
 supports_no_game = "false"
@@ -27,4 +28,13 @@ hw_render = "false"
 disk_control = "false"
 is_experimental = "true"
 
-description = "VitaSharp, a PlayStation Vita emulator. Load the eboot.bin of an installed game (ux0/app/<title ID>/eboot.bin). The data folder (firmware, games, licences and saves) is VitaSharp in the system directory, or the folder named by the data-root.txt in it."
+# Firmware / BIOS
+firmware_count = 2
+firmware0_desc = "PSVUPDAT.PUP (PS Vita system software)"
+firmware0_path = "PSVUPDAT.PUP"
+firmware0_opt = "true"
+firmware1_desc = "PSP2UPDAT.PUP (PS Vita font package)"
+firmware1_path = "PSP2UPDAT.PUP"
+firmware1_opt = "true"
+
+description = "VitaSharp, a PlayStation Vita emulator. Load a game's .vpk, .zip or .pkg (with your licence next to it): it is installed the first time. The eboot.bin of an installed game opens too. The data folder (firmware, games, licences and saves) is VitaSharp in the system directory, or the folder named by the data-root.txt in it."
