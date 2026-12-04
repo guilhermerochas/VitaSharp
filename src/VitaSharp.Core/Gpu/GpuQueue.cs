@@ -352,6 +352,9 @@ public sealed partial class GpuQueue : IDisposable
         public readonly Queue<GpuCommand> Commands = new();
         /// <summary>When the draw at the head started waiting.</summary>
         public long Since;
+        /// <summary>The display wait at the head, and how long it has lasted (<see cref="DisplayWaitOver"/>).</summary>
+        public CallbackCommand? DisplayWait;
+        public HoldTime DisplayWaited;
         /// <summary>When the lane was made (PERF scenes per process: the time the process's draws were held).</summary>
         public long Created;
     }
@@ -366,10 +369,20 @@ public sealed partial class GpuQueue : IDisposable
     private long _processed;
     private readonly List<int> _drained = new();
 
-    /// <summary>The longest a scene waits for the display to release the buffer it renders into (host milliseconds): a
-    /// flip takes a few vblanks, and a buffer that never leaves the screen must not hang the GPU. Tests raise it so only
-    /// the display's release lets the scene run.</summary>
+    /// <summary>The longest a scene waits for the display to release the buffer it renders into (milliseconds in which the
+    /// game goes on, <see cref="HoldTime"/>): a flip takes a few vblanks, and a buffer that never leaves the screen must not
+    /// hang the GPU. Tests raise it so only the display's release lets the scene run.</summary>
     public int DisplayHoldTimeoutMs { get; set; } = 250;
+
+    /// <summary>Host threads inside <see cref="WaitFor"/>.</summary>
+    private int _hostWaiters;
+
+    /// <summary>The host waits for the worker, whether the game is stopped or not (a save state waits for the GPU with the
+    /// threads stopped): a held scene may not wait for a vblank that cannot come.</summary>
+    private bool HostNeedsGpu => _stopping || Volatile.Read(ref _hostWaiters) > 0 || GpuDumpRecorder.Current is { Stopping: true };
+
+    /// <summary>How often the worker looks at what it holds: seldom while the emulation is paused, which may last.</summary>
+    private int HeldWakeMs => EmulationPause.IsPaused && !HostNeedsGpu ? Math.Max(2, Backend?.IdleWakeMs ?? 50) : 2;
 
     /// <summary>Worker: a lane holds commands from inside a scene. A lane whose next command waits for the display
     /// (<see cref="CallbackCommand.Ready"/>) stands between two scenes of its process, like work still in the queue.</summary>
@@ -410,13 +423,21 @@ public sealed partial class GpuQueue : IDisposable
     {
         bool ready = isReady();
         RunFlipsOf(pid); // after the check: the display thread submits a flip before it releases the buffer
-        double waitedMs = System.Diagnostics.Stopwatch.GetElapsedTime(lane.Since).TotalMilliseconds;
-        if (!ready && !_stopping && waitedMs <= DisplayHoldTimeoutMs)
+        if (lane.DisplayWait != wait)
+        {
+            lane.DisplayWait = wait;
+            lane.DisplayWaited = HoldTime.Start();
+        }
+
+        lane.DisplayWaited.Advance(HostNeedsGpu);
+        if (!ready && !_stopping && lane.DisplayWaited.LivedMs <= DisplayHoldTimeoutMs)
         {
             return false;
         }
 
+        lane.DisplayWait = null;
         wait.ReadyExpired = !ready;
+        wait.ReadyWaited = lane.DisplayWaited;
         CountDisplayHeld(pid, System.Diagnostics.Stopwatch.GetTimestamp() - lane.Since);
         return true;
     }
@@ -860,8 +881,10 @@ public sealed partial class GpuQueue : IDisposable
         using Scheduler.Blocked blocked = Kernel.Scheduler.Block();
         using FrameLedger.Scope ledger = FrameLedger.Time(FrameLedger.Cat.GuestGpuWait);
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        int hostWaiter = Kernel.GuestThread.Current == null ? 1 : 0;
         lock (_progress)
         {
+            Interlocked.Add(ref _hostWaiters, hostWaiter);
             Interlocked.Increment(ref _progressWaiters); // full fence before reading Completed (pairs with the worker's)
             try
             {
@@ -873,6 +896,7 @@ public sealed partial class GpuQueue : IDisposable
             finally
             {
                 Interlocked.Decrement(ref _progressWaiters);
+                Interlocked.Add(ref _hostWaiters, -hostWaiter);
             }
         }
         CountGuestWait(site, t0);
@@ -1030,7 +1054,7 @@ public sealed partial class GpuQueue : IDisposable
                         Log.Error($"GPU backend idle failed: {e}");
                     }
                     GpuDumpRecorder.Current?.AfterIdle(this);
-                    int idleWakeMs = _held.Count > 0 ? 2 : Backend?.IdleWakeMs ?? 50;
+                    int idleWakeMs = _held.Count > 0 ? HeldWakeMs : Backend?.IdleWakeMs ?? 50;
                     long ti = FrameLedger.Now();
                     if (s_lightSignals)
                     {
@@ -1371,12 +1395,20 @@ public sealed partial class GpuQueue : IDisposable
     /// </summary>
     public bool WorkerWait(Func<bool> done, object monitor, int timeoutMs, IWaitSubject? subject = null)
     {
+        var waited = HoldTime.Start();
+        return WorkerWait(done, monitor, timeoutMs, subject, ref waited);
+    }
+
+    /// <summary><see cref="WorkerWait(Func{bool}, object, int, IWaitSubject?)"/> that goes on from
+    /// <paramref name="waited"/>, the time the limit is measured in.</summary>
+    internal bool WorkerWait(Func<bool> done, object monitor, int timeoutMs, IWaitSubject? subject, ref HoldTime waited)
+    {
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         object what = subject ?? (object)SyncPointSubject;
         BeginWorkerWait(what, t0);
         try
         {
-            if (WorkerWaitLoop(done, monitor, timeoutMs, t0))
+            if (WorkerWaitLoop(done, monitor, timeoutMs, ref waited))
             {
                 return true;
             }
@@ -1391,7 +1423,7 @@ public sealed partial class GpuQueue : IDisposable
         }
     }
 
-    private bool WorkerWaitLoop(Func<bool> done, object monitor, int timeoutMs, long t0)
+    private bool WorkerWaitLoop(Func<bool> done, object monitor, int timeoutMs, ref HoldTime waited)
     {
         while (true)
         {
@@ -1413,12 +1445,13 @@ public sealed partial class GpuQueue : IDisposable
                 released = done();
                 if (!released)
                 {
-                    if (System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds > timeoutMs)
+                    waited.Advance(HostNeedsGpu);
+                    if (timeoutMs == 0 || waited.LivedMs > timeoutMs)
                     {
                         return false;
                     }
 
-                    Monitor.Wait(monitor, 2);
+                    Monitor.Wait(monitor, HeldWakeMs);
                 }
             }
 

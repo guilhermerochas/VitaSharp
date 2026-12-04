@@ -1315,6 +1315,7 @@ public sealed partial class Gxm : HleModule
         public readonly CallbackCommand Command;
         public GxmSyncObject Sync = null!;
         public long Target;
+        HoldTime _waited;
 
         public DisplayReleaseWait(Gxm gxm)
         {
@@ -1326,7 +1327,7 @@ public sealed partial class Gxm : HleModule
         bool Released() => Interlocked.Read(ref Sync.Released) >= Target || !_gxm.Emu.Running;
 
         /// <summary>Hang reports: the buffer the held scene renders into and how far the display got.</summary>
-        public string DescribeWait() => $"sync object 0x{Sync.Handle:X8} to leave the display (sceGxmBeginScene's fragment sync object: displays released {Interlocked.Read(ref Sync.Released)}, the scene needs {Target})";
+        public string DescribeWait() => $"sync object 0x{Sync.Handle:X8} to leave the display (sceGxmBeginScene's fragment sync object: displays released {Interlocked.Read(ref Sync.Released)}, the scene needs {Target}; {_waited.StoppedMs:F0} ms with the game stopped by the host not counted)";
 
         /// <summary>GPU worker: waits for the display to release the buffer, then passes the hold.</summary>
         void Run()
@@ -1337,8 +1338,9 @@ public sealed partial class Gxm : HleModule
             long w0 = System.Diagnostics.Stopwatch.GetTimestamp();
             // (the worker already waited that long with the process's commands put aside: CallbackCommand.ReadyExpired)
             int timeoutMs = Command.ReadyExpired ? 0 : _gxm.Gpu.DisplayHoldTimeoutMs;
+            _waited = Command.ReadyExpired ? Command.ReadyWaited : HoldTime.Start();
             Command.ReadyExpired = false;
-            bool ok = _gxm.Gpu.WorkerWait(_released, sync, timeoutMs, this);
+            bool ok = _gxm.Gpu.WorkerWait(_released, sync, timeoutMs, this, ref _waited);
             GpuQueue.CountDisplayHold(w0);
             if (TraceDisplaySync && ++_syncWaits % 30 == 1)
             {
@@ -1348,7 +1350,7 @@ public sealed partial class Gxm : HleModule
             if (!ok)
             {
                 Interlocked.Increment(ref SyncTimeouts);
-                Log.WarnOnce("gxm-sync-timeout", $"sceGxmBeginScene: sync object 0x{sync.Handle:X8} still displayed after {_gxm.Gpu.DisplayHoldTimeoutMs} ms (display {sync.Released}/{target}); rendering anyway");
+                Log.WarnOnce("gxm-sync-timeout", $"sceGxmBeginScene: sync object 0x{sync.Handle:X8} still displayed after {_gxm.Gpu.DisplayHoldTimeoutMs} ms, without the {_waited.StoppedMs:F0} ms the host had the game stopped (display {sync.Released}/{target}); rendering anyway");
             }
 
             Hold.Release(); // the last access: from here on the guest may reuse this wait
