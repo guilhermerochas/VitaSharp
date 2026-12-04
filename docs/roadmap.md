@@ -3572,7 +3572,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     `audio_sample_batch`. Falta o usuário testar no RetroArch, com uma DLL nova: o som do jogo, o jogo parado com o menu
     aberto e o avanço rápido.
   - [ ] Fatia 4: pasta `save` do frontend (pacotes, opções e mensagens feitos).
-  - [ ] Fatia 5: estados salvos no `retro_serialize` (rewind).
+  - [x] Fatia 5: salvar e carregar estado pelo menu do frontend (`retro_serialize`, `retro_unserialize`). Sem rewind,
+    runahead e netplay, e o `.info` diz isso. Falta o usuário testar no RetroArch, com uma DLL e um `.info` novos: salvar,
+    jogar mais um pouco, carregar; fechar o jogo, abrir de novo e carregar.
   - [x] Fatia 6 (paridade de serviços com o desktop): toque na frente e atrás, movimento, vibração, câmeras com cartões AR,
     microfone, texto digitado no jogo, local, ad hoc, teclado e mouse; um teste falha quando o desktop dá ao jogo um
     serviço que o core não dá. Falta o usuário testar no RetroArch, com uma DLL nova: toque com o mouse, um jogo que usa a

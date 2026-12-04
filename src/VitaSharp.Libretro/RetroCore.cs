@@ -14,7 +14,7 @@ namespace VitaSharp.Libretro;
 /// this is static; the frontend calls it from one thread. No exception may leave it (one that reaches the C caller ends
 /// the frontend): what can fail is caught here, logged, and answered as the API defines.
 /// </summary>
-internal static unsafe class RetroCore
+internal static unsafe partial class RetroCore
 {
     // the frontend keeps the pointers of retro_system_info: these live as long as the library
     private static readonly byte* s_name = (byte*)Marshal.StringToCoTaskMemUTF8("VitaSharp");

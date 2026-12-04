@@ -145,10 +145,6 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     public void WhatIsNotSupportedSaysSo()
     {
         Call("retro_init");
-        byte data = 0;
-        Assert.Equal((nuint)0, ((delegate* unmanaged[Cdecl]<nuint>)Function("retro_serialize_size"))());
-        Assert.Equal(0, ((delegate* unmanaged[Cdecl]<void*, nuint, byte>)Function("retro_serialize"))(&data, 1));
-        Assert.Equal(0, ((delegate* unmanaged[Cdecl]<void*, nuint, byte>)Function("retro_unserialize"))(&data, 1));
         Assert.Equal(0, ((delegate* unmanaged[Cdecl]<uint, void*, nuint, byte>)Function("retro_load_game_special"))(0, null, 0));
         Assert.True(((delegate* unmanaged[Cdecl]<uint, void*>)Function("retro_get_memory_data"))(0) == null);
         Assert.Equal((nuint)0, ((delegate* unmanaged[Cdecl]<uint, nuint>)Function("retro_get_memory_size"))(0));
@@ -550,6 +546,8 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         Assert.Contains($"corename = \"{Marshal.PtrToStringUTF8((nint)core.LibraryName)}\"", info);
         Assert.Contains($"supported_extensions = \"{Marshal.PtrToStringUTF8((nint)core.ValidExtensions)}\"", info);
         Assert.Contains("needs_fullpath = \"true\"", info);
+        Assert.Contains("savestate = \"true\"", info);
+        Assert.Contains("savestate_features = \"basic\"", info); // no rewind, runahead or netplay
     }
 
     [Theory]

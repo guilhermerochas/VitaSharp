@@ -51,16 +51,7 @@ internal sealed class FramePace : IDisposable
     /// (guest clock ticks).</summary>
     public long EndPeriod()
     {
-        lock (_lock)
-        {
-            _inFrame = true;
-            if (_paused)
-            {
-                _paused = false;
-                EmulationPause.Resume("retro_run");
-            }
-        }
-
+        Enter();
         long end = StartOf(_vblank);
         GuestClock.WaitUntil(end);
         return end;
@@ -72,11 +63,39 @@ internal sealed class FramePace : IDisposable
         GuestClock.Speed = speed * Headroom;
         _vblank++;
         GuestClock.RunUntil(StartOf(_vblank));
+        Leave();
+    }
+
+    /// <summary>The frontend called: the guest's threads run until <see cref="Leave"/>.</summary>
+    public void Enter()
+    {
+        lock (_lock)
+        {
+            _inFrame = true;
+            if (_paused)
+            {
+                _paused = false;
+                EmulationPause.Resume("the frontend is back");
+            }
+        }
+    }
+
+    /// <summary>The call is over: the threads stop if no other one comes soon.</summary>
+    public void Leave()
+    {
         lock (_lock)
         {
             _inFrame = false;
             _awayTimer.Change(s_away, Timeout.InfiniteTimeSpan);
         }
+    }
+
+    /// <summary>A state was saved or loaded, for which the guest may have lived past its period, or (a load that failed
+    /// and went back) lost the rest of it: it has its period again, and the next one starts where it is.</summary>
+    public void CatchUp()
+    {
+        _vblank = Math.Max(_vblank, VBlank.Count);
+        GuestClock.RunUntil(StartOf(_vblank));
     }
 
     /// <summary>The clock follows the host again.</summary>
