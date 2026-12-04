@@ -1,0 +1,40 @@
+<Project>
+  <!--
+    shaderc inside the Native AOT libretro core: the static library that build/build-shaderc.ps1 makes, linked into it. The
+    core calls it by address (ShadercLoader.Inside), so the functions it uses are exported. Without the library the core is
+    built as before and needs shaderc_shared next to it.
+  -->
+  <PropertyGroup>
+    <ShadercVersion>2025.3</ShadercVersion>
+    <ShadercLibrary>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'third_party', 'shaderc', '$(ShadercVersion)', '$(RuntimeIdentifier)', 'shaderc_combined.lib'))</ShadercLibrary>
+    <ShadercInside Condition="'$(RuntimeIdentifier)' == 'win-x64' and Exists('$(ShadercLibrary)')">true</ShadercInside>
+  </PropertyGroup>
+
+  <!-- every function of shaderc that the core calls (ShadercBuildTests compares them with the code) -->
+  <ItemGroup>
+    <ShadercFunction Include="shaderc_compile_into_spv" />
+    <ShadercFunction Include="shaderc_compile_options_initialize" />
+    <ShadercFunction Include="shaderc_compile_options_release" />
+    <ShadercFunction Include="shaderc_compile_options_set_optimization_level" />
+    <ShadercFunction Include="shaderc_compile_options_set_target_env" />
+    <ShadercFunction Include="shaderc_compiler_initialize" />
+    <ShadercFunction Include="shaderc_compiler_release" />
+    <ShadercFunction Include="shaderc_get_spv_version" />
+    <ShadercFunction Include="shaderc_result_get_bytes" />
+    <ShadercFunction Include="shaderc_result_get_compilation_status" />
+    <ShadercFunction Include="shaderc_result_get_error_message" />
+    <ShadercFunction Include="shaderc_result_get_length" />
+    <ShadercFunction Include="shaderc_result_release" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(ShadercInside)' == 'true'">
+    <NativeLibrary Include="$(ShadercLibrary)" />
+    <IlcArg Include="@(ShadercFunction->'--export-dynamic-symbol:%(Identity)')" />
+  </ItemGroup>
+
+  <Target Name="VitaSharpShadercMessage" BeforeTargets="PrepareForPublish" Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <Message Importance="high" Condition="'$(ShadercInside)' == 'true'" Text="shaderc $(ShadercVersion) is inside the core" />
+    <Message Importance="high" Condition="'$(ShadercInside)' != 'true'"
+             Text="shaderc was not built (build/build-shaderc.ps1): the core needs shaderc_shared next to it" />
+  </Target>
+</Project>

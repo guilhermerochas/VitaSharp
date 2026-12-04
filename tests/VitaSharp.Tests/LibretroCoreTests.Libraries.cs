@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using VitaSharp.Libretro;
+using VitaSharp.Renderer.Vulkan;
 
 namespace VitaSharp.Tests;
 
@@ -25,6 +26,13 @@ public sealed unsafe partial class LibretroCoreTests
     {
         Assert.Equal("libretro: library: SQLite, missing", CoreLibraries.Describe("SQLite", () => throw new DllNotFoundException(), () => "the system"));
         Assert.Equal("libretro: library: SQLite 3, from the system", CoreLibraries.Describe("SQLite", () => "3", () => "the system"));
+    }
+
+    [Fact]
+    public void TheLogSaysThatShadercIsInsideTheCore()
+    {
+        Assert.Equal("inside the core", CoreLibraries.ShadercOrigin(ShadercLoader.InsideVitaSharp));
+        Assert.Equal("the system", CoreLibraries.ShadercOrigin(ShadercLoader.SystemSearch));
     }
 
     /// <summary>A game's calls to the console's SQLite work in the core.</summary>

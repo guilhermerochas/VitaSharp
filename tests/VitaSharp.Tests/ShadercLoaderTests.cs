@@ -20,6 +20,7 @@ public sealed class ShadercLoaderTests
     public ShadercLoaderTests()
     {
         ShadercLoader.LibraryFolder = null; // the libretro core's tests set it
+        ShadercLoader.Inside = null;
     }
 
     private static Shaderc DefaultSearchMisses() =>
@@ -68,6 +69,61 @@ public sealed class ShadercLoaderTests
         finally
         {
             ShadercLoader.LibraryFolder = before;
+        }
+    }
+
+    /// <summary>The order: linked into VitaSharp, its own copy next to it, the system.</summary>
+    [Theory]
+    [InlineData(true, true, ShadercLoader.InsideVitaSharp)]
+    [InlineData(false, true, "core's folder")]
+    [InlineData(false, false, ShadercLoader.SystemSearch)]
+    public void TheOneInsideComesFirst(bool inside, bool nextToIt, string from)
+    {
+        using var found = new Shaderc(new LamdaNativeContext(static _ => 0));
+        var opened = new List<string>();
+        try
+        {
+            ShadercLoader.LibraryFolder = "core's folder";
+            ShadercLoader.Inside = _ => inside ? 1 : 0;
+            ShadercLoader.Load(() => found, path =>
+            {
+                opened.Add(path);
+                return nextToIt ? 1 : 0;
+            });
+
+            Assert.StartsWith(from, ShadercLoader.LoadedFrom, StringComparison.Ordinal);
+            Assert.Equal(inside, opened.Count == 0); // with the one inside, no library is opened
+        }
+        finally
+        {
+            ShadercLoader.LibraryFolder = null;
+            ShadercLoader.Inside = null;
+        }
+    }
+
+    /// <summary>The functions come from the same place as the first one.</summary>
+    [Fact]
+    public unsafe void TheOneInsideIsCalled()
+    {
+        nint library = NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", ShadercLoader.BundledFileName));
+        var asked = new List<string>();
+        try
+        {
+            ShadercLoader.Inside = name =>
+            {
+                asked.Add(name);
+                return NativeLibrary.TryGetExport(library, name, out nint address) ? address : 0;
+            };
+            uint version;
+            uint revision;
+            ShadercLoader.Load().GetSpvVersion(&version, &revision);
+
+            Assert.NotEqual(0u, version);
+            Assert.Contains("shaderc_get_spv_version", asked);
+        }
+        finally
+        {
+            ShadercLoader.Inside = null;
         }
     }
 

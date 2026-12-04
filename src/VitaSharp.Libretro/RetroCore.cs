@@ -79,7 +79,7 @@ internal static unsafe partial class RetroCore
     {
         // the frontend closes the library after retro_deinit; the .NET runtime in it has threads that go on
         delegate* unmanaged[Cdecl]<void> ownCode = &RetroExports.Init;
-        NativeModulePin.PinModuleOf(ownCode);
+        CoreLibraries.LookInside(NativeModulePin.PinModuleOf(ownCode));
         RetroLog.Install(Environment);
         Log.Info($"libretro: VitaSharp {SaveStateFile.EmulatorVersion}");
         CoreOptions.Declare();

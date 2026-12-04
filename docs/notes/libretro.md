@@ -24,6 +24,14 @@ tools, and internet for the source from sqlite.org). It adds about 1.5 MB, and `
 step, and on Linux and macOS, the core needs `e_sqlite3` next to it. When the SQLite package is updated, `SqliteBuildTests`
 says what to change in the scripts (`build/build-sqlite.sh` is the same build for Linux and macOS, not used by the core yet).
 
+shaderc can be inside too: run `build/build-shaderc.ps1` once before the publish. It needs git, Python 3, the MSVC build tools
+with their CMake, and takes about 10 minutes with two parallel compiles; 210 MB stay in `third_party/shaderc`.
+It adds about 4.6 MB, and `shaderc_shared.dll` is no longer used; without that step, and on Linux and macOS, it is
+needed next to the core. The sources are the ones of the shaderc in the Silk.NET package, at the commits in
+`build/shaderc-sources.txt`. The core finds its functions by name in its own library, so `build/Shaderc.targets` exports each one
+that the code calls; `ShadercBuildTests` fails when that list, or the package's version, no longer matches. `build/build-shaderc.sh`
+is the same build for Linux and macOS, not used by the core yet.
+
 At its start the core logs each library's version and where it came from: `libretro: library: SQLite 3.50.4, from inside the core`
 ("next to the core", "the system", or "missing").
 
@@ -68,7 +76,7 @@ games back. The last result is in `retroarch-list.txt` in the data folder and in
    cores folder, side by side: the core looks for them next to itself (`RETRO_ENVIRONMENT_GET_LIBRETRO_PATH`). SQLite is
    only needed without the firmware's own SceSqliteVsh. The folder `ffmpeg` goes there too, for the games' movies: without
    it some games stay on a black screen at their first one. `vitasharp_libretro.info` goes into RetroArch's `info` folder.
-   The core's own shaderc comes first, also when the frontend or the PATH has another one.
+   The core's own shaderc, inside or next to it, comes first, also when the frontend or the PATH has another one.
 2. A Vulkan driver is needed for the games' picture. Without one the core logs it and only CPU framebuffers are shown.
 3. The content to load is a game's `.vpk`, `.zip` or `.pkg` (see Content), or the `eboot.bin` of an installed game's folder
    (`.../ux0/app/<title ID>/eboot.bin`).
@@ -91,7 +99,7 @@ own is used. The shader cache always stays in `<system directory>/VitaSharp/shad
 | `FramePace.cs` | guest time: one vblank period per `retro_run` |
 | `SoundOutput.cs` | `IAudioBackend`: the guest's ports mixed into each frame's samples |
 | `RetroCore.States.cs`, `GameSession.States.cs` | the frontend's "Save State" and "Load State" |
-| `CoreLibraries.cs` | finds SQLite's native library next to the core, unless it is inside; logs where the libraries came from |
+| `CoreLibraries.cs` | finds SQLite's and shaderc's native code, inside the core or next to it; logs where the libraries came from |
 | `SoftwareDisplay.cs` | `IGpuBackend` for CPU framebuffers, when there is no Vulkan device |
 | `GameOpening.cs`, `PackageLicense.cs`, `GameList.cs`, `RetroMessage.cs` | installs what a game needs, its licence, the frontend's list, messages (Content, below) |
 | `PictureQueue.cs` | XRGB8888 pictures from the GPU worker to the frontend's thread |
@@ -173,8 +181,8 @@ What that takes for this core:
    16.04 with gcc 9, older than .NET 10 supports). A job may name another image: Vita3K's core, which is built there, uses
    Ubuntu 24.04 for Linux and cross-builds Windows on Linux with clang-cl. .NET has no supported build of a Windows library
    on Linux, so Windows needs a runner with MSVC 2022, which libretro would have to agree to, or an unofficial cross linker.
-3. One file. The jobs' artifact is `<name>_libretro.dll` or `.so` alone, and the downloader brings nothing else. shaderc, without
-   which there is no picture of GXM games, would have to be linked into the core, or the core would have to fetch it (SQLite already is, on Windows). FFmpeg (130 MB) would be the system's or a smaller static build.
+3. One file. The jobs' artifact is `<name>_libretro.dll` or `.so` alone, and the downloader brings nothing else. On Windows SQLite
+   and shaderc can be inside the core; on Linux they are not yet. FFmpeg (130 MB) would be the system's or a smaller static build.
 4. Android: a Native AOT `.so` for `linux-bionic-arm64`, which was not tried for this project.
 
 The decision to ask for it is open.

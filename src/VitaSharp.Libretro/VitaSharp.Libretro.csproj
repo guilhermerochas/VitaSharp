@@ -46,6 +46,9 @@
   <!-- SQLite inside the core, when it was built (build/build-sqlite.ps1) -->
   <Import Project="..\..\build\Sqlite.targets" Condition="'$(VitaSharpAot)' == 'true'" />
 
+  <!-- shaderc inside the core, when it was built (build/build-shaderc.ps1) -->
+  <Import Project="..\..\build\Shaderc.targets" Condition="'$(VitaSharpAot)' == 'true'" />
+
   <!-- what RetroArch shows about the core: goes into its info folder -->
   <ItemGroup>
     <None Include="vitasharp_libretro.info" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
