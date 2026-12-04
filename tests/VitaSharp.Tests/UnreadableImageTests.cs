@@ -88,7 +88,7 @@ public sealed class UnreadableImageTests : IDisposable
         InstallGame("PCSB20002", "Cut Header", png[..33], png[..20]);
         InstallGame("PCSB20003", "Empty File", []);
         InstallGame("PCSB20004", "Text Inside", "text"u8.ToArray());
-        LauncherSettings settings = LauncherSettings.Load();
+        var settings = LauncherSettings.Load();
         var main = new MainWindow(settings) { Width = 1440, Height = 900 };
         try
         {
@@ -98,7 +98,7 @@ public sealed class UnreadableImageTests : IDisposable
                 settings.View = view;
                 main.Navigate(MainWindow.PageLibrary);
                 Pump();
-                List<string> texts = main.GetVisualDescendants().OfType<TextBlock>().Select(static text => text.Text ?? "").ToList();
+                var texts = main.GetVisualDescendants().OfType<TextBlock>().Select(static text => text.Text ?? "").ToList();
                 // the titles, and the initials drawn in place of the pictures
                 foreach (string shown in new[] { "Good Game", "Cut Header", "Empty File", "Text Inside", "CH", "EF", "TI" })
                 {
