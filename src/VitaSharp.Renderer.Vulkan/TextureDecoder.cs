@@ -409,7 +409,13 @@ public static class TextureDecoder
     private static Texels U2F10F10F10(ReadOnlySpan<byte> src, uint count)
     {
         var result = Texels.Rent(count * 8L);
-        Span<byte> dst = result.Span;
+        U2F10F10F10ToHalf4(src, result.Span, count);
+        return result;
+    }
+
+    /// <summary>U2F10F10F10 pixels (4 bytes) as the R16G16B16A16 float pixels (8 bytes) of their host image.</summary>
+    internal static void U2F10F10F10ToHalf4(ReadOnlySpan<byte> src, Span<byte> dst, uint count)
+    {
         for (int i = 0; i < count; i++)
         {
             uint v = BitConverter.ToUInt32(src[(i * 4)..]);
@@ -418,7 +424,6 @@ public static class TextureDecoder
             BitConverter.TryWriteBytes(dst[(i * 8 + 4)..], F10ToHalf((v >> 20) & 0x3FF));
             BitConverter.TryWriteBytes(dst[(i * 8 + 6)..], BitConverter.HalfToUInt16Bits((Half)((v >> 30) / 3f)));
         }
-        return result;
     }
 
     /// <summary>One texel through the conversion of <paramref name="tables"/> (<see cref="YuvTables"/>).</summary>

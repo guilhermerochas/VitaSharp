@@ -1311,7 +1311,12 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             && WritebackConversion(rt.ColorFormat, rt.Format, bpp, bpp) == WritebackConvert.None;
         // U4U4U4U4 on a GPU that cannot render the surface's field order: the image is RGBA8 (as the writeback converts)
         bool widened = rt.Format == Format.R8G8B8A8Unorm && Formats.IsFourBitSurface(rt.ColorFormat);
-        if ((bpp == 4 || raw || widened) && rt.Address != 0)
+        // U2F10F10F10 is rendered in an RGBA16F image, twice the bytes: copied as they are, the copy read past the upload
+        // (past the end of its buffer when the bytes were the last ones there, which lost the device)
+        int hostBpp = HostBytesPerPixel(rt.Format);
+        bool tenBitFloat = WritebackConversion(rt.ColorFormat, rt.Format, hostBpp, bpp) == WritebackConvert.Half4ToU2F10F10F10;
+        bool sameSize = bpp == 4 && hostBpp == 4;
+        if ((sameSize || raw || widened || tenBitFloat) && rt.Address != 0)
         {
             uint rowBytes = rt.Stride * (uint)bpp;
             ReadOnlySpan<byte> mem = GuestMemory.ReadSpan(rt.Address, (int)(rowBytes * rt.Height));
@@ -1330,6 +1335,13 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 Span<byte> rgba8 = reordered.AsSpan(0, mem.Length * 2);
                 U4ToRgba8(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(mem), rgba8, (rt.ColorFormat >> 20) & 3);
                 mem = rgba8;
+            }
+            else if (tenBitFloat)
+            {
+                reordered = System.Buffers.ArrayPool<byte>.Shared.Rent(mem.Length * 2);
+                Span<byte> half4 = reordered.AsSpan(0, mem.Length * 2);
+                TextureDecoder.U2F10F10F10ToHalf4(mem, half4, (uint)mem.Length / 4);
+                mem = half4;
             }
             (Buffer buf, ulong off) = UploadSpan(mem, 16);
             if (reordered != null)
