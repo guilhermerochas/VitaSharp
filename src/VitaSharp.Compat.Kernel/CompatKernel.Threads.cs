@@ -1,0 +1,272 @@
+using System.Globalization;
+
+namespace VitaSharp.Core.Compat.Kernel;
+
+/// <summary>
+/// The compat kernel's threads: one core, the ready thread of the best (lowest) priority runs until it waits, ends or a
+/// better one becomes ready; threads of one priority take turns only when they give the core away (no time slices).
+/// </summary>
+public sealed partial class CompatKernel
+{
+    /// <summary>The priorities a title may give its threads.</summary>
+    private const int BestUserPriority = 0x08;
+    private const int WorstUserPriority = 0x77;
+
+    private const int RootThreadPriority = 0x20;
+    private const uint RootThreadStackSize = 0x40000;
+    private const uint SmallestStack = 0x200;
+
+    /// <summary>The kernel's area at the top of a stack ($k0), and what it leaves under the arguments.</summary>
+    private const uint StackKernelArea = 0x100;
+    private const uint StackReturnArea = 0x40;
+
+    private const uint InstructionBranchToSelf = 0x1000FFFF;
+
+    private readonly Dictionary<int, CompatThread> _threads = [];
+    private CompatThread? _current;
+    private long _lastReadyOrder;
+    private long _firstReadyOrder;
+
+    /// <summary>The thread on the core.</summary>
+    internal CompatThread? Current => _current;
+
+    /// <summary>The thread of an id; null when there is none.</summary>
+    internal CompatThread? FindThread(int uid)
+    {
+        return _threads.GetValueOrDefault(uid);
+    }
+
+    /// <summary>Creates a dormant thread; its id, or the error.</summary>
+    internal uint CreateThread(string name, uint entry, int priority, uint stackSize, uint attributes)
+    {
+        if (stackSize < SmallestStack)
+        {
+            return CompatKernelError.IllegalStackSize;
+        }
+
+        if (priority is < BestUserPriority or > WorstUserPriority)
+        {
+            return CompatKernelError.IllegalPriority;
+        }
+
+        if (!CompatKernelMemory.IsUser(entry, 4))
+        {
+            return CompatKernelError.IllegalAddress;
+        }
+
+        if (!UserPartition.TryAllocate(stackSize, high: true, CompatMemoryPartition.Granularity, out uint stack))
+        {
+            return CompatKernelError.NoMemory;
+        }
+
+        uint wholeStack = (stackSize + CompatMemoryPartition.Granularity - 1) / CompatMemoryPartition.Granularity * CompatMemoryPartition.Granularity;
+        int uid = NewUid();
+
+        // $gp is the one of the module the thread starts in
+        uint globalPointer = Array.Find(_modules, module => module.Contains(entry))?.GlobalPointer ?? _core.Gpr[28];
+        _threads[uid] = new CompatThread(uid, name, entry, priority, stack, wholeStack, attributes, globalPointer);
+        return (uint)uid;
+    }
+
+    /// <summary>Makes a dormant thread ready at its entry point, the arguments copied onto its stack ($a0 their size,
+    /// $a1 where they are).</summary>
+    internal void Start(CompatThread thread, ReadOnlySpan<byte> arguments)
+    {
+        if ((thread.Attributes & CompatThread.AttributeNoFillStack) == 0)
+        {
+            Memory.Fill(thread.StackAddress, 0xFF, thread.StackSize);
+        }
+
+        uint kernelArea = thread.StackAddress + thread.StackSize - StackKernelArea;
+        Memory.Fill(kernelArea, 0, StackKernelArea);
+        Memory.Write32(kernelArea + 0xC0, (uint)thread.Uid);
+        Memory.Write32(kernelArea + 0xC8, thread.StackAddress);
+        Memory.Write32(kernelArea + 0xF8, 0xFFFFFFFF);
+        Memory.Write32(kernelArea + 0xFC, 0xFFFFFFFF);
+        Memory.Write32(thread.StackAddress, (uint)thread.Uid);
+
+        uint argumentAddress = kernelArea - (((uint)arguments.Length + 15) & ~15u);
+        Memory.Write(argumentAddress, arguments);
+
+        // the thread's function returns into this system call, as on the console
+        uint stackPointer = argumentAddress - StackReturnArea;
+        Memory.Write32(stackPointer, CompatLinker.SyscallInstruction(_threadReturnCode));
+        Memory.Write32(stackPointer + 4, InstructionBranchToSelf);
+        Memory.Write32(stackPointer + 8, 0);
+        Memory.CodeWritten(thread.StackAddress, thread.StackSize);
+
+        thread.ResetContext(stackPointer, kernelArea, stackPointer);
+        if (arguments.Length != 0)
+        {
+            thread.Gpr[4] = (uint)arguments.Length;
+            thread.Gpr[5] = argumentAddress;
+        }
+
+        thread.ExitStatus = CompatKernelError.NotDormant;
+        thread.WakeupCount = 0;
+        MakeReady(thread);
+    }
+
+    /// <summary>The running thread waits; the core goes to another once its system call's result is set. With a timeout
+    /// the wait ends by itself; the time left goes to <paramref name="timeoutAddress"/> (when not 0) as it ends.</summary>
+    internal void Wait(CompatWaitKind kind, int uid, long? microseconds, uint timeoutAddress = 0)
+    {
+        CompatThread thread = _current!;
+        thread.Status = CompatThreadStatus.Waiting;
+        thread.WaitKind = kind;
+        thread.WaitUid = uid;
+        thread.WakeTimeUs = TimeUs + microseconds;
+        thread.TimeoutAddress = timeoutAddress;
+        if (microseconds != null)
+        {
+            // the core's run was cut for the wake-ups known before this one
+            _core.Stop();
+        }
+    }
+
+    /// <summary>Ends a wait, with <paramref name="result"/> as what the waiting call returned.</summary>
+    internal void Wake(CompatThread thread, uint result)
+    {
+        thread.Gpr[2] = result;
+        if (thread.TimeoutAddress != 0)
+        {
+            Memory.Write32(thread.TimeoutAddress, (uint)Math.Max(0, (thread.WakeTimeUs ?? 0) - TimeUs));
+            thread.TimeoutAddress = 0;
+        }
+
+        MakeReady(thread);
+    }
+
+    /// <summary>The running thread ends with a status (a negative one counts as the console's "illegal argument"):
+    /// dormant, and whoever waits for its end goes on.</summary>
+    internal void EndCurrentThread(uint status)
+    {
+        uint exitStatus = CompatKernelError.IsError(status) ? CompatKernelError.IllegalArgument : status;
+        CompatThread ended = _current!;
+        ended.Status = CompatThreadStatus.Dormant;
+        ended.ExitStatus = exitStatus;
+        foreach (CompatThread thread in _threads.Values)
+        {
+            if (thread.Status == CompatThreadStatus.Waiting && thread.WaitKind == CompatWaitKind.ThreadEnd && thread.WaitUid == ended.Uid)
+            {
+                Wake(thread, exitStatus);
+            }
+        }
+    }
+
+    /// <summary>Forgets a dormant thread and gives its stack back.</summary>
+    internal void DeleteThread(CompatThread thread)
+    {
+        _threads.Remove(thread.Uid);
+        UserPartition.Free(thread.StackAddress);
+    }
+
+    /// <summary>The function of a thread returned: its result is the exit status.</summary>
+    private static uint ThreadReturned(CompatKernel kernel)
+    {
+        kernel.EndCurrentThread(kernel._core.Gpr[2]);
+        return 0;
+    }
+
+    private void MakeReady(CompatThread thread)
+    {
+        thread.Status = CompatThreadStatus.Ready;
+        thread.WaitKind = CompatWaitKind.None;
+        thread.WakeTimeUs = null;
+        thread.ReadyOrder = ++_lastReadyOrder;
+    }
+
+    private CompatThread? BestReadyThread()
+    {
+        CompatThread? best = null;
+        foreach (CompatThread thread in _threads.Values)
+        {
+            if (thread.Status == CompatThreadStatus.Ready
+                && (best == null || (thread.Priority, thread.ReadyOrder).CompareTo((best.Priority, best.ReadyOrder)) < 0))
+            {
+                best = thread;
+            }
+        }
+
+        return best;
+    }
+
+    private CompatThread? NextToWake()
+    {
+        CompatThread? next = null;
+        foreach (CompatThread thread in _threads.Values)
+        {
+            if (thread.WakeTimeUs is { } time && (next == null || (time, thread.Uid).CompareTo((next.WakeTimeUs!.Value, next.Uid)) < 0))
+            {
+                next = thread;
+            }
+        }
+
+        return next;
+    }
+
+    private int CyclesToNextWake()
+    {
+        CompatThread? next = NextToWake();
+        if (next == null)
+        {
+            return int.MaxValue;
+        }
+
+        long cycles = ((next.WakeTimeUs!.Value - _skippedUs) * _clockMhz) - _core.ExecutedInstructions;
+        return (int)Math.Clamp(cycles, 1, int.MaxValue);
+    }
+
+    /// <summary>Ends the waits whose time came, in time order.</summary>
+    private void WakeDueThreads()
+    {
+        long now = TimeUs;
+        while (NextToWake() is { } thread && thread.WakeTimeUs <= now)
+        {
+            Wake(thread, thread.WaitKind == CompatWaitKind.Delay ? CompatKernelError.Ok : CompatKernelError.WaitTimeout);
+        }
+    }
+
+    /// <summary>Gives the core to the thread that should have it. With every thread waiting, time jumps to the first
+    /// wake-up; without one the kernel is idle.</summary>
+    private void Dispatch()
+    {
+        CompatThread? running = _current;
+        CompatThread? next = BestReadyThread();
+        if (running is { Status: CompatThreadStatus.Running })
+        {
+            if (next == null || next.Priority >= running.Priority)
+            {
+                return;
+            }
+
+            // taken off the core by a better one: first of its priority when the core is free again
+            running.SaveContext(_core);
+            running.Status = CompatThreadStatus.Ready;
+            running.ReadyOrder = --_firstReadyOrder;
+        }
+        else
+        {
+            running?.SaveContext(_core);
+        }
+
+        _current = null;
+        while (next == null)
+        {
+            CompatThread? waiting = NextToWake();
+            if (waiting == null)
+            {
+                StopWith(CompatKernelState.Idle);
+                return;
+            }
+
+            _skippedUs += Math.Max(0, waiting.WakeTimeUs!.Value - TimeUs);
+            WakeDueThreads();
+            next = BestReadyThread();
+        }
+
+        next.Status = CompatThreadStatus.Running;
+        next.LoadContext(_core);
+        _current = next;
+    }
+}

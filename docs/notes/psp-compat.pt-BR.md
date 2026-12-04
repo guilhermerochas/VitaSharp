@@ -427,6 +427,56 @@ pcff pelo nome (Adrenaline `payloadex`: `sceKernelBootLoadFile(BootFile{nome, bu
   `pcbc` cifrado traz; ela vem do `keys/pspemu.txt` do usuário (ver "Kernel do PSP" abaixo). Com a chave presente e a
   decifração ainda não escrita, a linha do btcnf diz `result=encrypted-key-present`.
 
+### Kernel reimplementado
+
+Os títulos rodam no Allegrex com um kernel nosso em C# (`src/VitaSharp.Compat.Kernel`, namespace
+`VitaSharp.Core.Compat.Kernel`): nenhum código de kernel no Allegrex, nada do kernel 6.61 do firmware e nenhuma chave. É
+a fonte "Reimplementação" da opção abaixo e substitui o código de boot aberto da seção anterior. Contratos do PSPSDK
+aberto (cabeçalhos, códigos de erro) e do `Core/HLE` e `Core/ELF` do PPSSPP, estudados só pelo comportamento.
+
+- **Módulos** (`CompatElfFile`, `CompatModuleLoader`): um ELF ou PRX sem cifra; o PRX vai para o menor endereço livre da
+  partição do usuário (`0x08800000..0x0A000000`, os primeiros `0x4000` bytes são do usersystemlib do console) e as
+  relocações (tipos 16, 32, 26, HI16, LO16) são aplicadas. `~PSP`/`~SCE` respondem `0x80020148`.
+- **Imports e exports** (`CompatLinker`): por biblioteca e NID (os quatro primeiros bytes do SHA-1 do nome). Um stub de
+  import vira um salto para a função que outro módulo exporta, senão `jr $ra; syscall código`, em que o código é o lugar
+  da função na tabela. Uma biblioteca que chega com um módulo posterior corrige os stubs que a esperavam.
+- **Chamadas de sistema**: o tratador de traps do Allegrex acha a função do código e roda o handler C# dela
+  (`ThreadLibrary`, `MemoryLibrary`, `SystemLibrary`): argumentos em `$a0..$a3`, `$t0..$t3`, resultado em `$v0`. Sem
+  handler: o `0x8002013A` do console, uma linha no log com o módulo, a biblioteca e o NID, e uma linha no F8.
+- **Threads** (`CompatKernel.Threads`): a thread pronta de menor número de prioridade roda até esperar, terminar ou uma
+  melhor ficar pronta. O tempo é o do núcleo (instruções no clock dele mais o tempo pulado com todas esperando), nunca o
+  do host. Os registradores de uma thread são guardados entre duas instruções, nunca dentro de um desvio.
+- **Memória**: blocos de 256 bytes na partição do usuário; as pilhas das threads, a partir do topo.
+- **Callbacks** (fatia 3): um callback notificado com a thread dele numa espera "CB" roda nessa thread: o kernel põe os
+  argumentos no contexto dela com um endereço de retorno que é uma chamada de sistema, e a espera continua depois.
+- **Interrupções** (fatia 4): o hardware do lado do PSP levanta a linha do núcleo como hoje; o kernel a atende entre duas
+  instruções e roda o tratador do título (vblank, GE) do mesmo jeito, na pilha de interrupção. Com todas as threads
+  esperando, o núcleo para até o próximo evento do hardware, no lugar do salto de tempo da fatia 1.
+- **ScePspemu**: continua o do firmware. O `sceCompatInitEx` cria o kernel sobre a janela, o `sceCompatStart` o entrega ao
+  `CompatCoreRunner` no lugar do núcleo puro, e o kernel faz o que o lado do Allegrex faz para o lado ARM: a palavra do
+  handshake, os anéis de pedidos (arquivos, áudio, ME, energia) e as respostas pela caixa de correio.
+
+Fatias (40 minutos cada, todas com módulos sintéticos):
+
+1. Feita: carga de módulo, relocação, ligação, chamadas de sistema, threads (criar, iniciar, encerrar, apagar, esperar um
+   tempo, dormir, acordar, esperar o fim), blocos de memória, saída padrão, sair (`CompatKernelTests`). O ScePspemu ainda
+   não inicia nada: o `sceCompatInitEx` cria o kernel e continua respondendo `0x80020004`.
+2. Arquivos de programa: o contêiner `EBOOT.PBP`, relocações compactadas (tipo B), imports de variáveis, os parâmetros de
+   thread do módulo, `ModuleMgrForUser`.
+3. Semáforos, event flags, mutexes, caixas de mensagens, pools; callbacks.
+4. Interrupções e tempo: vblank, timers, alarmes; o halt do núcleo; o kernel sob o `CompatCoreRunner` e o save state dele.
+5. ScePspemu: handshake, anéis de pedidos; os arquivos do título por ele (`IoFileMgrForUser`).
+6. Tela e controle: um homebrew mostra a imagem e recebe entrada.
+7. Listas do GE no GE emulado.
+8. Áudio.
+9. Utilitários, savedata, energia, relógio.
+10. Jogos: módulos cifrados com as chaves do próprio usuário (`PspModuleDecrypter`), depois as bibliotecas que cada jogo
+    pedir, pela lista do F8.
+
+**F8 (`compat_core.txt`)**, só com este kernel em uso: `compat kernel: reimplemented (C#), state <Stopped|Running|Idle|
+Exited|Failed>, modules <nome at endereço>, functions with a handler N, without N`, e uma linha por função importada que
+nada atende: `compat kernel: no handler: <biblioteca> NID 0x... (module <nome>), calls N`.
+
 ### Kernel do PSP (opção do emulador)
 
 Uma opção do emulador (o Vita não tem), **Configurações > Avançado > Kernel do PSP**
@@ -437,7 +487,7 @@ kernel do PSP que o núcleo de compatibilidade inicia (`Compat/Psp/PspKernelSour
 |---|---|
 | Automático (padrão) | o firmware do seu console quando um arquivo seu válido existe, senão a reimplementação |
 | Firmware do console | só o seu arquivo; sem ele (ou com um inválido) o núcleo não é tomado, a página de configurações e o F8 dizem por quê, nada cai calado na outra fonte |
-| Reimplementação | o boot próprio do VitaSharp do kernel do PSP (o boot aberto acima, em construção: hoje para em `stage=btcnf result=encrypted-no-key`); seus arquivos são ignorados |
+| Reimplementação | o kernel próprio do VitaSharp em C# (o kernel reimplementado acima, em construção: nenhum título inicia nele ainda); seus arquivos são ignorados |
 
 Seus arquivos ficam na pasta `keys` da pasta de dados (ao lado de `fs`, a mesma pasta do `keys/kirk.txt`; no Windows
 `%APPDATA%\VitaSharp\keys`). O VitaSharp não distribui nenhum deles e nunca os grava numa captura:

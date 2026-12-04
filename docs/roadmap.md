@@ -2528,7 +2528,15 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   `psp kernel: source= (setting=) reason=` (só nome do arquivo, tamanho e hash curto); com só a chave, o btcnf diz
   `encrypted-key-present`. Guia de dump em `docs/notes/psp-compat.md` "PSP kernel". Testes `PspKernelSourceTests`.
   Falta: a decifração com a chave (fatia b do pcbc aberto), a opção nos Ajustes do Android, o caminho (2).
-- [ ] [P0][G] **Kernel reimplementado do núcleo de compatibilidade (C#)** (decisão do usuário, 01/12/2026; substitui o "`pcbc` aberto" abaixo; no backlog, sem data). Os títulos rodam no Allegrex sob o `SceCompat` com um kernel nosso em C#, sem o kernel do firmware 6.61 do `pcff` e sem chave: as chamadas de sistema do código no Allegrex (syscall / imports por NID) caem em handlers C#, como o kernel do Vita já é feito. Projeto próprio na solução (ex.: `src/VitaSharp.Compat.Kernel`), nomes Compat/Allegrex. É o caminho "Reimplementação" da opção "Kernel do PSP"; a fonte firmware do console continua. Fatias (40 min cada, teste sintético com programa MIPS gerado no teste): despacho de syscall e carga de ELF/PRX sem cifra; memória e módulos; threads e sincronização; E/S de arquivos; interrupções e relógio; depois as bibliotecas (display, GE, áudio, controle, savedata, utilitários). F8 `compat_core.txt`: chamadas atendidas e as sem implementação (NID).
+- [ ] [P0][G] **Kernel reimplementado do núcleo de compatibilidade (C#)** (decisão do usuário, 01/12/2026; substitui o "`pcbc` aberto" abaixo; em andamento desde 03/12/2026). Os títulos rodam no Allegrex sob o `SceCompat` com um kernel nosso em C#, sem o kernel do firmware 6.61 do `pcff` e sem chave: as chamadas de sistema do código no Allegrex (syscall / imports por NID) caem em handlers C#, como o kernel do Vita já é feito. Projeto próprio na solução (ex.: `src/VitaSharp.Compat.Kernel`), nomes Compat/Allegrex. É o caminho "Reimplementação" da opção "Kernel do PSP"; a fonte firmware do console continua. Fatias (40 min cada, teste sintético com programa MIPS gerado no teste): despacho de syscall e carga de ELF/PRX sem cifra; memória e módulos; threads e sincronização; E/S de arquivos; interrupções e relógio; depois as bibliotecas (display, GE, áudio, controle, savedata, utilitários). F8 `compat_core.txt`: chamadas atendidas e as sem implementação (NID).
+  1ª fatia feita (04/12/2026, feat/compatkernel): `src/VitaSharp.Compat.Kernel` carrega um PRX/ELF sem cifra, aplica as
+  relocações, liga imports e exports por NID e roda o módulo no Allegrex com threads, espera, memória, saída padrão e
+  saída do título em C#; NID sem handler = `0x8002013A`, linha no log e no F8 (`compat_core.txt`, "compat kernel:"). Testes
+  `CompatKernelTests` e `PspKernelSourceTests`. Desenho: `docs/notes/psp-compat.md`, "Reimplemented kernel".
+  Falta, nesta ordem: (2) `EBOOT.PBP`, relocações tipo B, imports de variáveis, `ModuleMgrForUser`; (3) sincronização e
+  callbacks; (4) interrupções, tempo, o kernel sob o `CompatCoreRunner` e save state; (5) handshake e pedidos do
+  ScePspemu, arquivos do título; (6) tela e controle (primeiro homebrew visível); (7) GE; (8) áudio; (9) utilitários,
+  savedata, energia, relógio; (10) jogos (módulos cifrados com as chaves do usuário, bibliotecas pela lista do F8).
 - [x] (01/12/2026, substituído pelo kernel reimplementado acima; as fatias a/b ficam para a fonte firmware do console) [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
   Feito a decifração (feat/pspkernel2, 01/12/2026; em "Corrigido, falta o usuário testar"): fatia b do pcbc aberto.
   Falta: a opção nos Ajustes do Android, o caminho (2).
@@ -6944,7 +6952,7 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   "psp kernel: source=reimplementation (setting=auto) reason=no user pcbc.bin ... or key tag.4C94A1F0" e "SceSblFwLoader
   did not load os0:kd/pcbc.skprx (0x80020004): the PSP core is not taken"; o ScePspemu abre o diálogo de erro do
   Compat (libcdlg_compat) e fica nele a 30 fps até o fim (60 s). Primeira linha de erro: a do InitEx. O bloqueio é o
-  item "Kernel reimplementado do núcleo de compatibilidade (C#)" (P0, backlog) ou o `pcbc.bin`/chave do usuário (opção
+  item "Kernel reimplementado do núcleo de compatibilidade (C#)" (P0, em andamento) ou o `pcbc.bin`/chave do usuário (opção
   "Kernel do PSP"). Notado no caminho: o InitEx ainda escreve "open boot ... not written yet (slices e-f)" (texto do
   plano antigo) e "stage=pcff module=/kd/amctrl.prx result=bad-header (~PSP header file size 0xEE0 differs from the
   table's 0xF00)": parece que a tabela do pcff guarda o tamanho arredondado (0xEE0 → 0xF00) [hipótese]; conferir no

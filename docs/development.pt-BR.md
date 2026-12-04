@@ -59,6 +59,8 @@ dentro dele recompila só ele (o assembly de referência do core não muda). O q
 `src/VitaSharp.Core/Compat` (o barramento sobre a memória do guest `PspBus`, o DMA do LCD para o framebuffer do Vita, a
 thread do núcleo `CompatCoreRunner`, a fonte do kernel `PspKernelSource`, o `CompatBindings`, que entrega ao núcleo o
 log e registra os layouts de save state dele); as variáveis de ambiente dele tiram o valor de `CompatEnvVars`.
+`VitaSharp.Compat.Kernel` é o kernel que os títulos chamam no Allegrex, reimplementado em C# (só vê o `VitaSharp.Compat`;
+[desenho](notes/psp-compat.pt-BR.md#kernel-reimplementado)).
 `VitaSharp.Common` guarda o que os dois usam: as primitivas de save state (`SnapshotWriter`/`SnapshotReader`,
 `[GenerateSnapshot]`, `SnapshotLayouts` e as tabelas de layout do formato 1) e o `HexText`.
 

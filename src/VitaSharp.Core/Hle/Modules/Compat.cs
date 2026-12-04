@@ -1,5 +1,6 @@
 using VitaSharp.Core.Compat;
 using VitaSharp.Core.Compat.Allegrex;
+using VitaSharp.Core.Compat.Kernel;
 using VitaSharp.Core.Compat.Psp;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
@@ -150,6 +151,9 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     [SaveState.SnapshotIgnore] // diagnostics (F8): the decryption of the kernel modules with the user's key
     string _kernelDecrypt = KernelDecryptNotRun;
 
+    [SaveState.SnapshotIgnore] // made again on every InitEx; it runs no title yet
+    CompatKernel? _reimplementedKernel;
+
     int _owner = -1;          // the process that took the memory window
     uint _window;             // the 64 MB window's cached base (the hole at +0x2000000..+0x3000000 is unmapped)
     uint _kernelWindow;       // the same memory through "SceCompatCdram", which SceCompat's own accesses use
@@ -237,6 +241,9 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
 
     /// <summary>The compat core for the bus (the Allegrex interpreter); tests give their own. Null: no core.</summary>
     internal Func<IAllegrexBus, ICompatCore?> CoreFactory { get; set; } = bus => new AllegrexCompatCore(new AllegrexCore(bus));
+
+    /// <summary>The reimplemented kernel of the last InitEx; null when the firmware's was chosen.</summary>
+    internal CompatKernel? ReimplementedKernel => _reimplementedKernel;
 
     /// <summary>Tests: the core's bus, shared SRAM, mailbox, runner and window.</summary>
     internal PspBus Bus => _bus;
@@ -631,6 +638,7 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     /// asks for the firmware and its file is not there: an error, never a silent fall back).</summary>
     void ChooseKernelSource()
     {
+        _reimplementedKernel = null;
         _kernelChoice = PspKernelChoice.Resolve(Emu.PspKernelSetting, Emu.Vfs.FsRoot, Emu.KeysFolder);
         if (_kernelChoice.IsError)
         {
@@ -642,9 +650,9 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     }
 
     /// <summary>The boot code at PSP 0x88600000 for the chosen source: the firmware's through SceSblFwLoader, given
-    /// the user's pcbc.bin when there is one; the reimplementation and an error take nothing from the user (the open
-    /// boot code is slices e-f of docs/notes/psp-compat.md "Open boot": until then 0x80020004, as the console without
-    /// a decrypted pcbc).</summary>
+    /// the user's pcbc.bin when there is one. The reimplemented kernel has no boot code on the core: it is made over the
+    /// window, and until it reads the title's module the answer stays 0x80020004, as the console without a decrypted
+    /// pcbc; an error takes nothing from the user.</summary>
     int LoadBootCode()
     {
         switch (_kernelChoice.Source)
@@ -658,7 +666,9 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
                 Log.Info("SceCompat: open boot: the user's key is there but not a pcbc.bin; booting the kernel with it needs the open boot code (slices b, e-f): the PSP core is not taken");
                 return ERR_UNSUP;
             case PspKernelSourceKind.Reimplementation:
-                Log.Info("SceCompat: open boot: the open boot code is not written yet (slices e-f): the PSP core is not taken");
+                // docs/notes/psp-compat.md "Reimplemented kernel": it runs modules, but the title's is not read yet
+                _reimplementedKernel = new CompatKernel(new AllegrexCore(_bus), CompatClockMhz);
+                Log.Info("SceCompat: the reimplemented kernel is in use; it does not read the title's module from ScePspemu yet: the core is not taken");
                 return ERR_UNSUP;
             default:
                 return ERR_UNSUP;

@@ -16,6 +16,7 @@
     <ProjectReference Include="..\VitaSharp.Gxm.Shader\VitaSharp.Gxm.Shader.csproj" />
     <!-- the compat core (Allegrex, core-side devices, GE) and the base both use (save state primitives, log) -->
     <ProjectReference Include="..\VitaSharp.Compat\VitaSharp.Compat.csproj" />
+    <ProjectReference Include="..\VitaSharp.Compat.Kernel\VitaSharp.Compat.Kernel.csproj" />
     <ProjectReference Include="..\VitaSharp.Common\VitaSharp.Common.csproj" />
     <!-- compile-time HLE binder (source generator, analyzer only) -->
     <ProjectReference Include="..\VitaSharp.Core.Generators\VitaSharp.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" UndefineProperties="RuntimeIdentifier;PublishAot;PublishTrimmed;SelfContained" />

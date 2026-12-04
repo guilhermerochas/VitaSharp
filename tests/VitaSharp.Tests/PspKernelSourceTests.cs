@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using VitaSharp.Core.Compat.Kernel;
 using VitaSharp.Core.Compat.Psp;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
@@ -181,6 +182,38 @@ public sealed class PspKernelSourceTests(GuestMemoryFixture fixture) : IDisposab
             Assert.Equal(Unavailable, result);
             Assert.Equal(0u, GuestMemory.R32(window + 0x600000));
             Assert.StartsWith(expected, KernelLine());
+        });
+    }
+
+    /// <summary>The reimplementation is the compat core's kernel in C# over SceCompat's window: the F8 names it and lists
+    /// the calls nothing answers, and a module built here runs on the Allegrex in the window's memory. Choosing the
+    /// firmware afterwards takes it away.</summary>
+    [Fact]
+    public void TheReimplementedKernelRunsAModuleInTheWindow()
+    {
+        UseScriptedCore();
+        _harness.OnGuest(_ =>
+        {
+            Assert.DoesNotContain(Compat.DiagnosticLines(), line => line.StartsWith("compat kernel: ", StringComparison.Ordinal));
+            (int _, uint window) = InitEx(PspKernelSetting.Reimplementation);
+            Assert.Contains(Compat.DiagnosticLines(), line => line.StartsWith("compat kernel: reimplemented (C#), state Stopped, modules none", StringComparison.Ordinal));
+
+            CompatKernel kernel = Compat.ReimplementedKernel!;
+            CompatPrxBuilder program = new("window");
+            program.Call("TestMissing", 0x12345678).Address(AllegrexAsm.T0, "result").Code(AllegrexAsm.Sw(AllegrexAsm.V0, AllegrexAsm.T0, 0))
+                .Call("LoadExecForUser", "sceKernelExitGame").Data("result", new byte[4]);
+            uint module = kernel.LoadModule(program.Build());
+            Assert.False(CompatKernelError.IsError(kernel.StartModule(module, [])));
+            kernel.Run(100_000);
+
+            // PSP 0x08804000, the first user address, is the window + 0x804000
+            Assert.Equal(CompatKernelError.LibraryNotYetLinked, GuestMemory.R32(window + 0x804000 + program.OffsetOf("result")));
+            Assert.Contains(Compat.DiagnosticLines(), line => line.StartsWith("compat kernel: reimplemented (C#), state Exited, modules window at 0x08804000", StringComparison.Ordinal));
+            Assert.Contains("compat kernel: no handler: TestMissing NID 0x12345678 (module window), calls 1", Compat.DiagnosticLines());
+
+            _harness.Emu.PspKernelSetting = PspKernelSetting.Firmware;
+            Call(Compat, "sceCompatInitEx", 1);
+            Assert.DoesNotContain(Compat.DiagnosticLines(), line => line.StartsWith("compat kernel: ", StringComparison.Ordinal));
         });
     }
 

@@ -56,7 +56,9 @@ touches guest memory or files (`GxmBlendInfoReader`, `GxpScanner`, `ShaderRecipe
 (the core's reference assembly does not change). What touches the Vita side stays in the core under
 `src/VitaSharp.Core/Compat` (the bus over guest memory `PspBus`, the LCD DMA into the Vita framebuffer, the runner thread
 `CompatCoreRunner`, the kernel source `PspKernelSource`, `CompatBindings`, which hands the compat core the log and
-registers its save state layouts); its environment variables take their value from `CompatEnvVars`. `VitaSharp.Common`
+registers its save state layouts); its environment variables take their value from `CompatEnvVars`.
+`VitaSharp.Compat.Kernel` is the kernel the titles call on the Allegrex, reimplemented in C# (it sees only
+`VitaSharp.Compat`; [design](notes/psp-compat.md#reimplemented-kernel)). `VitaSharp.Common`
 holds what both build on: the save state primitives (`SnapshotWriter`/`SnapshotReader`, `[GenerateSnapshot]`,
 `SnapshotLayouts` and the format 1 layout tables) and `HexText`.
 

@@ -16,7 +16,7 @@ public enum PspKernelSetting
     /// (no silent fall back to the reimplementation).</summary>
     Firmware,
 
-    /// <summary>Only VitaSharp's own PSP kernel boot (the open pcbc, docs/notes/psp-compat.md "Open boot"); the user's
+    /// <summary>Only VitaSharp's own kernel in C# (docs/notes/psp-compat.md "Reimplemented kernel"); the user's
     /// files are ignored.</summary>
     Reimplementation,
 }
@@ -27,7 +27,7 @@ public enum PspKernelSourceKind
     /// <summary>The console's firmware: the user's decrypted pcbc and/or the key of the kernel modules' tag.</summary>
     Firmware,
 
-    /// <summary>VitaSharp's own boot of the PSP kernel (the open pcbc).</summary>
+    /// <summary>VitaSharp's own kernel in C# (VitaSharp.Compat.Kernel).</summary>
     Reimplementation,
 
     /// <summary>Neither: the setting asks for the firmware and the user's file is missing or not valid.</summary>
@@ -71,7 +71,7 @@ public enum PspKernelFileProblem
 /// of <c>keys/kirk.txt</c>): the decrypted boot code <c>pcbc.bin</c> (the PSP 6.6x "reboot" code SceCompat places at
 /// PSP 0x88600000; in <c>keys/pcbc.bin</c> of the data folder, or <c>os0:kd/pcbc.bin</c> where earlier versions read
 /// it) and/or the key of the kernel modules' tag 0x4C94A1F0 (<c>keys/pspemu.txt</c>, line
-/// <c>tag.4C94A1F0 = hex</c>); (2) VitaSharp's own boot (the open pcbc, still being written). The F8 line names the
+/// <c>tag.4C94A1F0 = hex</c>); (2) VitaSharp's own kernel in C# (still being written). The F8 line names the
 /// source, the setting and the reason; it carries only presence, size and a short hash of the user's file, never its
 /// bytes or the key.
 /// </summary>

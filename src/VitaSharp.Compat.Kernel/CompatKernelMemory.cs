@@ -1,0 +1,123 @@
+using System.Buffers.Binary;
+using System.Text;
+using VitaSharp.Core.Compat.Allegrex;
+
+namespace VitaSharp.Core.Compat.Kernel;
+
+/// <summary>The compat kernel's view of the Allegrex's memory: user addresses checked before use, over the same bus
+/// the core runs on. Code written here is dropped from the core's decoded blocks (<see cref="CodeWritten"/>).</summary>
+public sealed class CompatKernelMemory(AllegrexCore core)
+{
+    /// <summary>The user partition: what a title's pointers may name.</summary>
+    public const uint UserStart = 0x08800000;
+
+    public const uint UserEnd = 0x0A000000;
+
+    private readonly IAllegrexBus _bus = core.Bus;
+
+    /// <summary>The uncached mirror of the user memory.</summary>
+    private const uint UncachedBit = 0x40000000;
+
+    /// <summary>True when every byte of [address, address + length) is user memory (its uncached mirror included).</summary>
+    public static bool IsUser(uint address, uint length)
+    {
+        uint cached = address & ~UncachedBit;
+        return cached >= UserStart && (ulong)cached + length <= UserEnd;
+    }
+
+    public byte Read8(uint address)
+    {
+        return _bus.Read8(address & AllegrexCore.PhysicalMask);
+    }
+
+    public ushort Read16(uint address)
+    {
+        return _bus.Read16(address & AllegrexCore.PhysicalMask);
+    }
+
+    public uint Read32(uint address)
+    {
+        return _bus.Read32(address & AllegrexCore.PhysicalMask);
+    }
+
+    public void Write32(uint address, uint value)
+    {
+        _bus.Write32(address & AllegrexCore.PhysicalMask, value);
+    }
+
+    /// <summary>A word at any address (a relocated pointer need not be aligned).</summary>
+    public uint ReadUnaligned32(uint address)
+    {
+        Span<byte> bytes = stackalloc byte[4];
+        Read(address, bytes);
+        return BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+    }
+
+    public void WriteUnaligned32(uint address, uint value)
+    {
+        Span<byte> bytes = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes, value);
+        Write(address, bytes);
+    }
+
+    public void Read(uint address, Span<byte> destination)
+    {
+        for (int i = 0; i < destination.Length; i++)
+        {
+            destination[i] = Read8(address + (uint)i);
+        }
+    }
+
+    public void Write(uint address, ReadOnlySpan<byte> source)
+    {
+        for (int i = 0; i < source.Length; i++)
+        {
+            _bus.Write8((address + (uint)i) & AllegrexCore.PhysicalMask, source[i]);
+        }
+    }
+
+    public void Fill(uint address, byte value, uint length)
+    {
+        uint word = value * 0x01010101u;
+        uint i = 0;
+        for (; (address & 3) == 0 && i + 4 <= length; i += 4)
+        {
+            Write32(address + i, word);
+        }
+
+        for (; i < length; i++)
+        {
+            _bus.Write8((address + i) & AllegrexCore.PhysicalMask, value);
+        }
+    }
+
+    /// <summary>The text at a user address up to its end or <paramref name="limit"/> bytes; null when the address is not
+    /// user memory.</summary>
+    public string? ReadText(uint address, int limit = 256)
+    {
+        StringBuilder text = new();
+        for (uint i = 0; i < limit; i++)
+        {
+            if (!IsUser(address + i, 1))
+            {
+                return null;
+            }
+
+            byte character = Read8(address + i);
+            if (character == 0)
+            {
+                break;
+            }
+
+            text.Append((char)character);
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>The core's decoded blocks of [address, address + length) are dropped: the kernel wrote code there.</summary>
+    public void CodeWritten(uint address, uint length)
+    {
+        core.InvalidateCode(address, (int)length);
+    }
+}
