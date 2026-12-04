@@ -103,7 +103,7 @@ public sealed class VectorLoadsTests
         string glsl = Generate(true, fragment: false, bufferBytes: 8192, split: true);
 
         Assert.Contains($"binding = {ShaderGenerator.SplitBinding(true, 0)}) readonly restrict buffer SplitData0Q {{ uvec4 us0q[]; }};", glsl);
-        int split = glsl.IndexOf("us0q.length()", StringComparison.Ordinal);
+        int split = glsl.IndexOf("j < 512u", StringComparison.Ordinal);
         int uniform = glsl.IndexOf("ubq.length()", StringComparison.Ordinal);
         Assert.True(split > 0 && split < uniform, "fetch4 must test the split slot's flag before the uniform data, as fetchMemory does");
     }

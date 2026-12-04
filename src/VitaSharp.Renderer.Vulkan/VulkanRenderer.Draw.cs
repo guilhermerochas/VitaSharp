@@ -14,6 +14,8 @@ public sealed unsafe partial class VulkanRenderer
 {
     private DescriptorSetLayout _uboLayout, _texLayoutV, _texLayoutF, _fbLayout;
     private PipelineLayout _pipelineLayout;
+    /// <summary>The dummy buffer's size: a split uniform slot's largest one, whose shader bound is the slot's size.</summary>
+    private const int DummyBufferBytes = ShaderGenerator.MappedSlotThreshold;
     private Buffer _dummyBuffer;
     private DeviceMemory _dummyBufferMem;
     private PipelineCache _vkPipelineCache;
@@ -104,8 +106,8 @@ public sealed unsafe partial class VulkanRenderer
 
     private void CreateDummies()
     {
-        (Buffer b, DeviceMemory m, nint p) = _core.CreateHostBuffer(4096, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, MemCat.PipelineBuffer);
-        new Span<byte>((void*)p, 4096).Clear();
+        (Buffer b, DeviceMemory m, nint p) = _core.CreateHostBuffer(DummyBufferBytes, BufferUsageFlags.StorageBufferBit | BufferUsageFlags.VertexBufferBit, MemCat.PipelineBuffer);
+        new Span<byte>((void*)p, DummyBufferBytes).Clear();
         _dummyBuffer = b;
         _dummyBufferMem = m;
         CreateDummyTexture();

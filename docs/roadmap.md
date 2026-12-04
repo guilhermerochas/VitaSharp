@@ -3672,6 +3672,11 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (03/12/2026, falta testar) [P2][M] **Iris Xe: a arma do Killzone: Mercenary (PCSC00045) não era desenhada**, só o vidro da
+  mira. O shader conferia a leitura de um buffer de uniformes grande com `.length()`, que na Iris devolve 64 no estágio de
+  vértice para um buffer de 4096 palavras (medido; o motivo não foi provado). Agora o limite é o tamanho do buffer, que o
+  gerador já conhece, em todas as GPUs. Os shaders guardados são refeitos na primeira abertura de cada jogo. Teste:
+  `ALargeUniformBufferIsReadUpToItsEnd`. Para testar: abra o Killzone na Iris Xe e veja a arma na mão do jogador.
 - (03/12/2026, falta testar) [P1][P] **O VitaSharp fechava sozinho no meio do jogo, sem nada no log (Windows):** o Windows
   encerrava o processo com 0xC0000409 (SET_CONTEXT_DENIED), uma proteção (Intel CET) que o executável pedia. O executável
   não a pede mais, e um build por cima de um antigo também a tira. Visto no Metal Gear Solid HD (PCSE00020) e no ModNation
@@ -6799,10 +6804,11 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   troféus, o LiveArea, os temas e o pkg também saíam da pasta, e um save state podia abrir ou apagar um arquivo do PC como
   filme. A regra fica em `SafePath` (só texto, sem disco): para o Vita, o que sai é arquivo inexistente. Um link posto pelo
   usuário dentro da pasta de dados continua sendo seguido. Testes: `GuestPathEscapeTests`, `SpooledMovieStateTests`.
-- [ ] [P2][M] **Iris Xe: a arma do Killzone: Mercenary (PCSC00045) não é desenhada**, só o vidro da mira, com a configuração padrão
-  (03/12/2026, 2 de 2 execuções; na GTX 1650 aparece). Com `VITASHARP_PIPELINE_LIBRARY=1` (desligada por padrão) o driver
-  Intel também cai no 1º quadro (igvk64.dll, `CmdDrawIndexed`), 2 de 2. Por onde começar: o mesmo quadro nas duas GPUs e
-  o primeiro desenho da arma que difere.
+- [ ] [P3][M] **Iris Xe com `VITASHARP_PIPELINE_LIBRARY=1` (desligada por padrão) trava o driver:** o Killzone: Mercenary cai no
+  1º quadro (igvk64.dll, `CmdDrawIndexed`), 2 de 2 (03/12/2026).
+  `RendererPipelineLibraryTests.FirstUsePipelinesAreLinkedFromSharedShaderLibraries` perde o dispositivo na mesma GPU, 4 de
+  4, e o Windows reinicia o driver (LiveKernelEvent 141): não rode esse teste na Iris com outro programa aberto. Não se
+  sabe se a causa é a mesma.
 - [ ] [P2][P] **Fila de display com `displayQueueMaxPendingCount` 1 aceita 2 quadros:** a libgxm 3.74 espera o callback
   do primeiro voltar. Correção em fix/displayqueue; antes de entrar, medir o fps num jogo que pede 1 (Jak and Daxter
   Collection). Teste pulado até lá: `OnePendingEntryIsQueuedAndTheCallbacksKeepTheirOrder`.

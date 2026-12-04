@@ -61,6 +61,15 @@ public sealed class MachineVulkanFactAttribute : FactAttribute
     }
 }
 
+/// <summary><see cref="MachineVulkanFactAttribute"/> for theories.</summary>
+public sealed class MachineVulkanTheoryAttribute : TheoryAttribute
+{
+    public MachineVulkanTheoryAttribute()
+    {
+        Skip = new MachineVulkanFactAttribute().Skip;
+    }
+}
+
 /// <summary>
 /// Sequences of sceGxm calls through the whole path (HLE, command list, Vulkan renderer, guest memory read back), each
 /// with the pixels the console's documentation gives: what a scene's fragment notification promises, the 4x MSAA resolve
@@ -244,6 +253,91 @@ public sealed class GxmSequenceTests(GuestMemoryFixture fx, ITestOutputHelper ou
             }
 
             Assert.True(failures.Count == 0, $"{failures.Count} pixels\n" + string.Join("\n", failures.Take(12)));
+        });
+    }
+
+    /// <summary>A bone palette's size: the renderer binds a buffer of this size apart (a split uniform slot).</summary>
+    private const uint LargeBufferBytes = 16384;
+
+    /// <summary>The workload's vertex program with w (pa3) loaded from byte <paramref name="byteOffset"/> of uniform buffer
+    /// 0, <see cref="LargeBufferBytes"/> long.</summary>
+    private static byte[] LargeBufferVertexGxp(uint byteOffset)
+    {
+        ulong[] code = [RendererMemoryStoreTests.LoadAtLiteralToPa(3), .. RendererTextureTests.s_vertexCode];
+        byte[] gxp = new byte[0x180 + code.Length * 8];
+        void W32(int offset, uint value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(offset), value);
+        W32(0, 0x00505847);
+        W32(8, (uint)gxp.Length);
+        W32(0x24, 2);              // two parameters
+        W32(0x28, 0xE0 - 0x28);    // parameters at 0xE0
+        W32(0x2C, 0xA0 - 0x2C);    // varyings at 0xA0
+        W32(0xA0 + 20, 7);         // texture coordinate 0, four components
+        gxp[0x30] = 4;             // primary registers (symbols not stripped: the buffer has its declared size)
+        W32(0x3C, (uint)code.Length);
+        W32(0x40, 0x180 - 0x40);   // primary program
+        W32(0x78, 1);              // one uniform buffer info
+        W32(0x7C, 0x140 - 0x7C);   // at 0x140: buffer 0, its pointer at sa0
+        // the attribute "pos": F32x4 in pa0
+        W32(0xE0, 0x110 - 0xE0);
+        gxp[0xE5] = 4;
+        W32(0xE8, 1);
+        "pos"u8.CopyTo(gxp.AsSpan(0x110));
+        // uniform buffer 0
+        W32(0xF0, 0x120 - 0xF0);
+        gxp[0xF4] = (byte)VitaSharp.Core.Gxm.Shader.ParamCategory.UniformBuffer;
+        W32(0xF8, LargeBufferBytes);
+        "buf"u8.CopyTo(gxp.AsSpan(0x120));
+        for (int i = 0; i < code.Length; i++)
+        {
+            W32(0x180 + i * 8, (uint)code[i]);
+            W32(0x184 + i * 8, (uint)(code[i] >> 32));
+        }
+
+        RendererMemoryStoreTests.OffsetLiteral(gxp, 0x150, byteOffset);
+        return gxp;
+    }
+
+    /// <summary>
+    /// A uniform buffer of 16 KB (a bone palette), read by the vertex program (the position's w: 1 fills the surface, 0
+    /// gives no triangle) and by the fragment program (the colour): every word up to the last one is read, and a word past
+    /// the buffer reads 0, not the data of the next draw's buffer.
+    /// </summary>
+    [MachineVulkanTheory]
+    [InlineData(false, 0u)]
+    [InlineData(false, LargeBufferBytes - 4)]
+    [InlineData(false, LargeBufferBytes)]
+    [InlineData(true, 0u)]
+    [InlineData(true, LargeBufferBytes - 4)]
+    [InlineData(true, LargeBufferBytes)]
+    public void ALargeUniformBufferIsReadUpToItsEnd(bool vertex, uint byteOffset)
+    {
+        const uint Colour = 0xFF204080u;
+        WithWorkload("gxmseq-ub", 0, 0, (harness, gxm, workload) =>
+        {
+            uint word = vertex ? 0x3F800000u /* 1.0 */ : Colour, next = harness.Alloc(LargeBufferBytes), buffer = harness.Alloc(LargeBufferBytes);
+            for (uint i = 0; i < LargeBufferBytes; i += 4)
+            {
+                GuestMemory.W32(buffer + i, word);
+                GuestMemory.W32(next + i, word);
+            }
+
+            uint program = vertex ? workload.CreateVertexProgram(LargeBufferVertexGxp(byteOffset))
+                : workload.CreateFragmentProgram(RendererMemoryStoreTests.ReadingAtGxp(byteOffset, LargeBufferBytes), 1 /* UCHAR4 */);
+            uint texture = Solid(harness, gxm, Colour), noTriangle = harness.Alloc(48);
+            BeginScene(gxm, workload, workload.Rt, workload.Color, 0);
+            Draw(gxm, workload, workload.Verts, Solid(harness, gxm, Black));
+            Invoke(gxm, vertex ? "sceGxmSetVertexProgram" : "sceGxmSetFragmentProgram", workload.Ctx, program);
+            foreach ((uint bound, uint vertices) in new[] { (buffer, workload.Verts), (next, noTriangle) })
+            {
+                Assert.Equal(0, Call(gxm, vertex ? "sceGxmSetVertexUniformBuffer" : "sceGxmSetFragmentUniformBuffer", workload.Ctx, 0u, bound));
+                Draw(gxm, workload, vertices, texture);
+            }
+
+            Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+            Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+
+            uint expected = byteOffset < LargeBufferBytes ? Colour : vertex ? Black : 0u, shown = Pixel(workload.Data, 32, 32);
+            Assert.True(Near(expected, shown, 1), $"0x{shown:X8}, expected 0x{expected:X8}");
         });
     }
 

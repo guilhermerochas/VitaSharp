@@ -109,7 +109,7 @@ public sealed unsafe partial class VulkanRenderer
         {
             if (d.SplitChunks[i] is not { } c)
             {
-                infos[i] = new DescriptorBufferInfo(_dummyBuffer, 0, 256);
+                infos[i] = new DescriptorBufferInfo(_dummyBuffer, 0, DummyBufferBytes);
                 continue;
             }
             if (_uniformHeap is { } h && ReferenceEquals(c.Heap, h))
