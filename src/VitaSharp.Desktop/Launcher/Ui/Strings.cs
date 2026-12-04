@@ -399,6 +399,8 @@ public static class Strings
     public static string BluetoothKeyboardMouseDetail => T();
     public static string AdhocLan => T();
     public static string AdhocLanDetail => T();
+    public static string RetroArchList => T();
+    public static string RetroArchListDetail => T();
     public static string SectionAdvanced => T();
     public static string StartSection => T();
     public static string StartupView => T();

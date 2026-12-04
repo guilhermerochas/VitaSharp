@@ -170,6 +170,7 @@ public sealed class AndroidOptionParityTests : IDisposable
         [nameof(LauncherSettings.UiTheme)] = "the launcher's light/dark theme (the app follows its dark mockups)",
         [nameof(LauncherSettings.LibrarySort)] = "the launcher's library sort",
         [nameof(LauncherSettings.LibraryRegion)] = "the launcher's library region filter",
+        [nameof(LauncherSettings.RetroArchList)] = "RetroArch on the same computer (the Android app has no RetroArch core to list games for)",
         [nameof(LauncherSettings.CheckUpdates)] = "the launcher's updater (the APK updates through its install)",
         [nameof(LauncherSettings.UpdateChannel)] = "the launcher's updater",
         [nameof(LauncherSettings.SkippedUpdate)] = "the launcher's updater",

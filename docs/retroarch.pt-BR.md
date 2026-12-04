@@ -48,11 +48,12 @@ você mesmo pôs fica.
 
 O RetroArch pode usar os mesmos jogos, firmware e saves, sem copiar nada:
 
-1. Na pasta `system` do RetroArch, crie uma pasta chamada `VitaSharp` e, nela, um arquivo de texto chamado `data-root.txt`.
-2. Escreva nele só o caminho completo da pasta de dados do VitaSharp (no aplicativo: **Configurações > Avançado > Pasta de
-   dados**).
-3. No **VitaSharp para o RetroArch**, clique em **Instalar** (ou **Instalar de novo**) na linha **Core do VitaSharp**: todos
-   os seus jogos entram na lista.
+1. No **VitaSharp para o RetroArch**, instale o core.
+2. Na linha **VitaSharp instalado**, clique em **Escolher pasta** e escolha a pasta de dados do VitaSharp (no aplicativo:
+   **Configurações > Avançado > Pasta de dados**). Todos os seus jogos entram na lista.
+
+Depois disso não há nada para rodar: ao instalar ou remover um jogo no aplicativo VitaSharp, a lista do RetroArch acompanha.
+Para desligar: **Configurações > Avançado > Lista de jogos do RetroArch**, no aplicativo VitaSharp.
 
 Não rode o mesmo jogo nos dois ao mesmo tempo.
 
@@ -71,7 +72,8 @@ Com o `data-root.txt`, eles ficam na pasta de dados do próprio VitaSharp.
 
 ## Deu errado?
 
-- **O jogo não está na lista:** feche o RetroArch e abra de novo.
+- **O jogo não está na lista:** feche o RetroArch e abra de novo. Se você instala os jogos pelo aplicativo VitaSharp, abra-o
+  uma vez também.
 - **O RetroArch está sem a pasta de sistema:** no RetroArch, **Configurações > Diretório > Sistema/BIOS**.
 - **A lista está num formato que este programa não altera:** no RetroArch, **Configurações > Listas de reprodução**, desligue
   **Salvar listas usando o formato antigo** e **Compactar listas de reprodução**.

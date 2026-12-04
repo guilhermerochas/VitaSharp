@@ -32,15 +32,26 @@ It looks for the core next to itself: publish the core into `<folder>/core`, or 
 
 | File | What |
 |---|---|
-| `RetroArchFolders.cs` | RetroArch's folders from `retroarch.cfg` |
-| `RetroArchPlaylist.cs` | the playlist "Sony - PlayStation Vita"; what the person has in it stays |
-| `RetroArchDatabase.cs` | a game's name in RetroArch's own database (`.rdb`), by title ID |
-| `RetroArchSetup.cs` | the core, firmware (`FirmwareInstaller`) and games (`PkgInstaller`, `VpkInstaller`), thumbnails |
+| `Core/RetroArch/RetroArchFolders.cs` | RetroArch's folders from `retroarch.cfg` |
+| `Core/RetroArch/RetroArchSearch.cs` | where a RetroArch is looked for: the folder chosen last, a running one, the usual places, shortcuts |
+| `Core/RetroArch/RetroArchGames.cs`, `RetroArchPictures.cs` | the games of a data folder in the list, with their thumbnails |
+| `Core/RetroArch/RetroArchListKeeper.cs`, `Desktop/RetroArchLists.cs` | the launcher keeps the list up to date |
+| `Core/RetroArch/RetroArchPlaylist.cs` | the playlist "Sony - PlayStation Vita"; what the person has in it stays |
+| `Core/RetroArch/RetroArchDatabase.cs` | a game's name in RetroArch's own database (`.rdb`), by title ID |
+| `RetroArchSetup.cs` | the core, firmware (`FirmwareInstaller`) and games (`PkgInstaller`, `VpkInstaller`) |
 | `SetupWindow.cs`, `Program.cs` | the window (the launcher's `Kit` and licence question), the command line |
 
 A game enters the playlist only when its files are complete. Its thumbnails are its own `icon0.png` and `pic0.png`: RetroArch's
 collection had box art of 9 PS Vita games on 04/12/2026, and RetroArch downloads one by itself only when the file is missing.
 `retroarch-setup.log`, next to the data folder, is what a person sends about a failure.
+
+The desktop launcher updates the list in the background each time it reads its library (it opened, a game was installed,
+removed or closed), and `install` does at its end. It only changes a RetroArch that has the core and whose `data-root.txt`
+names the data folder in use. A game that is gone leaves the list with the thumbnails VitaSharp made
+(`retroarch-pictures.txt` has their hashes), and a list that is right is not written. RetroArch does not write its lists when
+it closes, but a change made in an open one writes everything it had read before (`playlist.c`): the next update puts the
+games back. The last result is in `retroarch-list.txt` in the data folder and in the F8 capture ("retroarch list:").
+`VITASHARP_RETROARCH=<folder>` is the only place looked at ("none": no RetroArch).
 
 ## Install and use
 

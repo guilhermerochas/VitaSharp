@@ -168,6 +168,8 @@ public static class CaptureContext
         sb.AppendLine(Storage.DataFolder.CaptureLine());
         // where the shader and code caches are (Android keeps them in the app's internal storage)
         sb.AppendLine(Storage.DataFolder.CacheLine());
+        // whether the launcher keeps a RetroArch's game list, and how the last update went
+        sb.AppendLine(RetroArch.RetroArchListKeeper.CaptureLine(Path.GetDirectoryName(Path.GetFullPath(emu.Options.FsRoot)) ?? ""));
         // the block devices exposed (Host/SdstorDevices.cs): an image per device, its size and partitions, never its path
         foreach (string l in Host.SdstorDevices.CaptureLines(emu.Host))
         {

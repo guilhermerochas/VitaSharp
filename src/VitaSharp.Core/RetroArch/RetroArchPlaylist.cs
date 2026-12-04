@@ -2,8 +2,9 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using VitaSharp.Core.Localization;
+using VitaSharp.Core.Storage;
 
-namespace VitaSharp.RetroArch;
+namespace VitaSharp.Core.RetroArch;
 
 /// <summary>
 /// RetroArch's playlist of PS Vita games (playlist.c: JSON, one item per game). What is in it stays as it is: the settings,
@@ -21,6 +22,7 @@ internal sealed class RetroArchPlaylist
     private readonly string _root;
     private readonly JsonObject _content;
     private readonly JsonArray _items;
+    private bool _changed;
 
     public RetroArchPlaylist(RetroArchFolders folders)
     {
@@ -38,12 +40,18 @@ internal sealed class RetroArchPlaylist
         }
     }
 
+    public int Count => _items.Count;
+
+    /// <summary>The names in the list.</summary>
+    public IEnumerable<string> Names => _items.OfType<JsonObject>().Select(static item => Text(item, "label"));
+
     /// <summary>Puts the game in the list, or only its missing core when it is there. Returns its name in the list.</summary>
-    public string Add(string eboot, string titleId, string title, string corePath, string coreName)
+    public string Add(string eboot, string titleId, Func<string> name, string corePath, Func<string> coreName)
     {
         JsonObject? game = Find(eboot);
         if (game == null)
         {
+            string title = name();
             if (title.Length == 0)
             {
                 title = titleId;
@@ -58,29 +66,44 @@ internal sealed class RetroArchPlaylist
                 ["path"] = eboot,
                 ["label"] = title,
                 ["core_path"] = corePath,
-                ["core_name"] = coreName,
+                ["core_name"] = coreName(),
                 ["crc32"] = Detect,
                 ["db_name"] = SystemName + ".lpl",
             };
             _items.Add((JsonNode)game);
+            _changed = true;
         }
         else if (Text(game, "core_path") is "" or Detect)
         {
             game["core_path"] = corePath;
-            game["core_name"] = coreName;
+            game["core_name"] = coreName();
+            _changed = true;
         }
 
-        return Text(game, "label") is { Length: > 0 } label ? label : title;
+        return Text(game, "label") is { Length: > 0 } label ? label : titleId;
     }
 
-    /// <summary>Takes out a game that is no longer there.</summary>
-    public bool Remove(string eboot)
+    /// <summary>Takes out the games of the folder <paramref name="applications"/> that are no longer there; returns how many.</summary>
+    public int RemoveMissing(string applications)
     {
-        return Find(eboot) is { } game && _items.Remove(game);
+        var missing = _items.OfType<JsonObject>().Where(item => PathOf(item) is { } path
+            && DataFolder.IsSameOrInside(path, applications) && !File.Exists(path)).ToList();
+        foreach (JsonObject game in missing)
+        {
+            _changed |= _items.Remove(game);
+        }
+
+        return missing.Count;
     }
 
+    /// <summary>Writes the list, when something in it changed.</summary>
     public void Save()
     {
+        if (!_changed)
+        {
+            return;
+        }
+
         Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
         string written = _file + ".new";
         using (FileStream stream = File.Create(written))
@@ -90,13 +113,18 @@ internal sealed class RetroArchPlaylist
         }
 
         File.Move(written, _file, overwrite: true);
+        _changed = false;
     }
 
     private JsonObject? Find(string eboot)
     {
         StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return _items.OfType<JsonObject>().FirstOrDefault(item =>
-            Text(item, "path") is { Length: > 0 } path && RetroArchFolders.Expand(path, _root).Equals(eboot, comparison));
+        return _items.OfType<JsonObject>().FirstOrDefault(item => eboot.Equals(PathOf(item), comparison));
+    }
+
+    private string? PathOf(JsonObject item)
+    {
+        return Text(item, "path") is { Length: > 0 } path ? RetroArchFolders.Expand(path, _root) : null;
     }
 
     private static string Text(JsonObject item, string name)

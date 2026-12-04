@@ -91,6 +91,9 @@ public sealed class LauncherSettings
     /// game traffic would leave the PC (Sony's servers stay blocked).</summary>
     public bool RealInternet { get; set; }
 
+    /// <summary>"Lista de jogos do RetroArch": the games in the list of a RetroArch that plays them are the installed ones
+    /// (<see cref="RetroArchLists"/>).</summary>
+    public bool RetroArchList { get; set; } = true;
     /// <summary>The emulator option "Enable Kernel Plugins": the plugins of ur0:tai / ux0:tai config.txt load (off: the
     /// pure firmware, no plugin; --kernel-plugins).</summary>
     public bool KernelPlugins { get; set; }

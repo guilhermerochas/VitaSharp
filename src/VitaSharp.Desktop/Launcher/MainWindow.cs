@@ -501,6 +501,11 @@ public sealed partial class MainWindow : Window
     void Refresh(bool rebuild = true)
     {
         _all = GameLibrary.Scan(Program.FsRoot);
+        if (!_jobs.Any(static job => job.State is JobState.Waiting or JobState.Running))
+        {
+            RetroArchLists.Request(_settings.RetroArchList); // with no game half installed
+        }
+
         _play = PlayHistory.Load();
         try
         {

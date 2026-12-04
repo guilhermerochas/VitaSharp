@@ -1,4 +1,6 @@
 using VitaSharp.Core.Localization;
+using VitaSharp.Core.RetroArch;
+using VitaSharp.Desktop;
 using VitaSharp.Desktop.Launcher;
 
 namespace VitaSharp.RetroArch;
@@ -21,14 +23,17 @@ internal static class Program
         string? retroArch = Option(args, "--retroarch");
         string? core = Option(args, "--core");
         string[] words = args.Where(static argument => !argument.StartsWith("--", StringComparison.Ordinal)).ToArray();
+        RetroArchSearch search = RetroArchLists.OfThisComputer();
+        retroArch ??= search.All().FirstOrDefault();
+        core ??= RetroArchSetup.FindCore();
         if (words.Length == 0 && !args.Contains("--help"))
         {
-            return LauncherApp.RunWindow(() => new SetupWindow(retroArch ?? RetroArchFolders.Find(), core ?? RetroArchSetup.FindCore()));
+            return LauncherApp.RunWindow(() => new SetupWindow(retroArch, core, search));
         }
 
         try
         {
-            return Command(words, retroArch ?? RetroArchFolders.Find(), core ?? RetroArchSetup.FindCore(), Option(args, "--license"));
+            return Command(words, retroArch, core, Option(args, "--license"));
         }
         catch (Exception e)
         {

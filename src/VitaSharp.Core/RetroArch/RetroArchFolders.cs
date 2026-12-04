@@ -1,6 +1,7 @@
 using VitaSharp.Core.Localization;
+using VitaSharp.Core.Storage;
 
-namespace VitaSharp.RetroArch;
+namespace VitaSharp.Core.RetroArch;
 
 /// <summary>
 /// The folders of a RetroArch installation, as its retroarch.cfg gives them (configuration.c). A path may start with ":"
@@ -11,6 +12,12 @@ public sealed record RetroArchFolders(string Root, string Cores, string Info, st
                                       string? Database)
 {
     private const string ConfigName = "retroarch.cfg";
+
+    /// <summary>The core's own data folder.</summary>
+    public string Data => Path.Combine(System, "VitaSharp");
+
+    /// <summary>The file that names another data folder for the core: that of an installed VitaSharp.</summary>
+    public string DataPointer => Path.Combine(Data, DataFolder.PointerFileName);
 
     /// <summary>Reads the installation at <paramref name="path"/>: its folder, its program or its retroarch.cfg.</summary>
     public static RetroArchFolders Read(string path)
@@ -52,12 +59,6 @@ public sealed record RetroArchFolders(string Root, string Cores, string Info, st
                 ?? throw new SetupException(Loc.Get("RaNoPlaylistFolder")),
             Folder(settings, "thumbnails_directory", root, Path.Combine(root, "thumbnails")),
             Folder(settings, "content_database_path", root, Path.Combine(root, "database", "rdb")));
-    }
-
-    /// <summary>The first installation found in the places RetroArch's packages use; null when there is none.</summary>
-    public static string? Find()
-    {
-        return UsualPlaces().FirstOrDefault(static place => ConfigOf(place) != null);
     }
 
     /// <summary>The settings of a retroarch.cfg: one <c>name = "value"</c> per line; the first of a repeated name counts.</summary>
@@ -113,7 +114,7 @@ public sealed record RetroArchFolders(string Root, string Cores, string Info, st
         return value is "" or "default" ? null : Expand(value, root);
     }
 
-    private static string? ConfigOf(string root)
+    internal static string? ConfigOf(string root)
     {
         return new[] { Path.Combine(root, ConfigName), Path.Combine(root, "config", ConfigName) }.FirstOrDefault(File.Exists);
     }
@@ -137,7 +138,8 @@ public sealed record RetroArchFolders(string Root, string Cores, string Info, st
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support", "RetroArch");
     }
 
-    private static IEnumerable<string> UsualPlaces()
+    /// <summary>The folders RetroArch's packages use, and this program's own.</summary>
+    internal static IEnumerable<string> UsualPlaces()
     {
         // this program put inside the installation
         yield return Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
@@ -146,6 +148,8 @@ public sealed record RetroArchFolders(string Root, string Cores, string Info, st
             yield return above;
         }
 
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        yield return Path.Combine(home, "Applications", "RetroArch");
         if (OperatingSystem.IsWindows())
         {
             string drive = Path.GetPathRoot(Environment.SystemDirectory)!;
@@ -163,7 +167,6 @@ public sealed record RetroArchFolders(string Root, string Cores, string Info, st
             yield break;
         }
 
-        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "retroarch");
         yield return Path.Combine(home, ".var", "app", "org.libretro.RetroArch", "config", "retroarch");
         yield return Path.Combine(home, "snap", "retroarch", "current", ".config", "retroarch");

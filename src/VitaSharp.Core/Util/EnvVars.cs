@@ -198,6 +198,8 @@ public static class EnvVars
     public const string Cpu = "VITASHARP_CPU";
     public const string CpuMhz = "VITASHARP_CPU_MHZ";
     public const string Data = "VITASHARP_DATA";
+    /// <summary>The only folder where a RetroArch is looked for (Core/RetroArch/RetroArchSearch.cs); "none": no RetroArch.</summary>
+    public const string RetroArch = "VITASHARP_RETROARCH";
     /// <summary>The folder of the executables kept by commit (build/keep-build.sh/.ps1, Util/KeptBuilds.cs,
     /// docs/notes/kept-builds.md); default: VitaSharp/kept-builds in the local application data folder.</summary>
     public const string KeptBuilds = "VITASHARP_KEPT_BUILDS";

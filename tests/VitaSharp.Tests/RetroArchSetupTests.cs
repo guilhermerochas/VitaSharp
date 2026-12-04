@@ -2,6 +2,7 @@ using Avalonia.Headless;
 using Avalonia.Threading;
 using System.Text.Json.Nodes;
 using VitaSharp.Core.Localization;
+using VitaSharp.Core.RetroArch;
 using VitaSharp.Desktop.Launcher;
 using VitaSharp.RetroArch;
 
@@ -104,11 +105,11 @@ public sealed class RetroArchSetupTests : IDisposable
         setup.InstallCore(from); // an update
 
         Assert.True(setup.HasCore);
-        Assert.Equal(new[] { RetroArchSetup.Libraries.Core, RetroArchSetup.Libraries.Shaderc }.Order(),
+        Assert.Equal(new[] { RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc }.Order(),
             Names(setup.Folders.Cores).Where(name => !name.EndsWith(".info", StringComparison.Ordinal)).Order());
         Assert.Contains("vitasharp_libretro.info", Names(setup.Folders.Info));
 
-        File.Delete(Path.Combine(from, RetroArchSetup.Libraries.Shaderc));
+        File.Delete(Path.Combine(from, RetroArchGames.Libraries.Shaderc));
         Assert.Throws<SetupException>(() => setup.InstallCore(from));
     }
 
@@ -122,7 +123,7 @@ public sealed class RetroArchSetupTests : IDisposable
         JsonObject game = Assert.Single(Games());
         Assert.Equal(Path.Combine(RetroArch, "system", "VitaSharp", "fs", "ux0", "app", "PCSE00000", "eboot.bin"), (string?)game["path"]);
         Assert.Equal(PackageTitle, (string?)game["label"]);
-        Assert.Equal(Path.Combine(RetroArch, "cores", RetroArchSetup.Libraries.Core), (string?)game["core_path"]);
+        Assert.Equal(Path.Combine(RetroArch, "cores", RetroArchGames.Libraries.Core), (string?)game["core_path"]);
         Assert.Equal("Sony - PlayStation Vita (VitaSharp)", (string?)game["core_name"]);
         Assert.Equal("Sony - PlayStation Vita.lpl", (string?)game["db_name"]);
         Assert.Equal(s_icon, File.ReadAllBytes(Thumbnail("Named_Boxarts", "Pkg_ Test_.png")));
@@ -192,7 +193,7 @@ public sealed class RetroArchSetupTests : IDisposable
         setup.InstallGame(Package(), PkgInstallTests.Zrif);
 
         Assert.Equal(name, (string?)Assert.Single(Games())["label"]);
-        Assert.True(File.Exists(Thumbnail("Named_Boxarts", RetroArchSetup.ThumbnailName(name))));
+        Assert.True(File.Exists(Thumbnail("Named_Boxarts", RetroArchPictures.ThumbnailName(name))));
 
         static byte[] Text(string text)
         {
@@ -232,7 +233,7 @@ public sealed class RetroArchSetupTests : IDisposable
 
         JsonNode after = JsonNode.Parse(File.ReadAllText(Playlist))!;
         Assert.Equal("My name", (string?)after["items"]![1]!["label"]);
-        Assert.EndsWith(RetroArchSetup.Libraries.Core, (string?)after["items"]![1]!["core_path"], StringComparison.Ordinal);
+        Assert.EndsWith(RetroArchGames.Libraries.Core, (string?)after["items"]![1]!["core_path"], StringComparison.Ordinal);
         Assert.True(File.Exists(Thumbnail("Named_Boxarts", "My name.png")));
         // nothing else changed
         after["items"]![1]!["core_path"] = "DETECT";
@@ -341,7 +342,7 @@ public sealed class RetroArchSetupTests : IDisposable
         // what the app's own thread has: an installation comes back to the window's thread
         SynchronizationContext? before = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new AvaloniaSynchronizationContext());
-        var window = new SetupWindow(RetroArch, CoreFolder());
+        var window = new SetupWindow(RetroArch, CoreFolder(), new RetroArchSearch());
         try
         {
             window.Show();
@@ -397,8 +398,8 @@ public sealed class RetroArchSetupTests : IDisposable
     {
         string folder = Path.Combine(_root, "core");
         Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, RetroArchSetup.Libraries.Core), "");
-        File.WriteAllText(Path.Combine(folder, RetroArchSetup.Libraries.Shaderc), "");
+        File.WriteAllText(Path.Combine(folder, RetroArchGames.Libraries.Core), "");
+        File.WriteAllText(Path.Combine(folder, RetroArchGames.Libraries.Shaderc), "");
         File.Copy(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Libretro", "vitasharp_libretro.info"),
             Path.Combine(folder, "vitasharp_libretro.info"), overwrite: true);
         return folder;

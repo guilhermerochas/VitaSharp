@@ -7,6 +7,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using VitaSharp.Core.Localization;
 using VitaSharp.Core.Package;
+using VitaSharp.Core.RetroArch;
 using VitaSharp.Desktop.Launcher;
 using VitaSharp.Desktop.Launcher.Ui;
 
@@ -17,6 +18,7 @@ namespace VitaSharp.RetroArch;
 internal sealed class SetupWindow : Window
 {
     private readonly Kit _kit = new();
+    private readonly RetroArchSearch _search;
     private readonly TextBlock _message;
     private readonly Border _bar = new() { IsVisible = false };
     private readonly Button _cancel;
@@ -25,8 +27,9 @@ internal sealed class SetupWindow : Window
     private CancellationTokenSource? _running;
     private double _shownProgress;
 
-    public SetupWindow(string? retroArch, string? core)
+    public SetupWindow(string? retroArch, string? core, RetroArchSearch search)
     {
+        _search = search;
         _core = core;
         _message = _kit.Wrap("", 13.5, static palette => palette.TextSoft);
         _cancel = _kit.Secondary(Strings.Cancel, null, () => _running?.Cancel(), 36);
@@ -73,6 +76,35 @@ internal sealed class SetupWindow : Window
         Start(Path.GetFileName(package), (setup, progress, token) => setup.InstallGame(package, license, progress, token));
     }
 
+    /// <summary>Opens the RetroArch the person chose, which the launcher then finds too.</summary>
+    internal void UseRetroArch(string folder)
+    {
+        Open(folder);
+        if (_setup is { } setup)
+        {
+            _search.Remember(setup.Folders.Root);
+        }
+
+        Build();
+    }
+
+    /// <summary>Plays the games of an installed VitaSharp.</summary>
+    internal void UseInstalledVitaSharp(string folder)
+    {
+        Start(Loc.Get("RaInstalledVitaSharp"), (setup, _, _) =>
+        {
+            RetroArchSetup.UseInstalledVitaSharp(setup.Folders, folder);
+            var linked = new RetroArchSetup(setup.Folders);
+            if (linked.HasCore)
+            {
+                linked.ListInstalledGames();
+            }
+
+            _setup = linked; // the window reads it again when this ends
+            return $"{Loc.Get("RaInstalledVitaSharp")}: {linked.InstalledVitaSharp}";
+        });
+    }
+
     private void Build()
     {
         bool ready = _setup != null && _running == null;
@@ -86,6 +118,8 @@ internal sealed class SetupWindow : Window
                     : _kit.Primary(Loc.Get("RaInstall"), null, () => _ = ChooseCore(), 38, 0, ready)),
             _kit.Row("vita", "Firmware", firmware ?? Loc.Get("RaFirmwareNone"),
                 _kit.Secondary(Loc.Get("RaInstall"), null, () => _ = ChooseFirmware(), 38, enabled: ready)),
+            _kit.Row("hdd", Loc.Get("RaInstalledVitaSharp"), _setup?.InstalledVitaSharp ?? Loc.Get("RaInstalledVitaSharpNone"),
+                _kit.Secondary(Loc.Get("RaChoose"), null, () => _ = ChooseInstalledVitaSharp(), 38, enabled: ready)),
             _kit.Row("gamepad", Loc.Get("RaGames"), hasCore ? Loc.Get("RaGamesDetail") : Loc.Get("RaCoreFirst"),
                 _kit.Primary(Loc.Get("RaInstallGame"), null, () => _ = ChooseGame(), 38, 0, ready && hasCore)));
         // the same controls go on in the new page
@@ -172,8 +206,15 @@ internal sealed class SetupWindow : Window
     {
         if (await PickFolder() is { } folder)
         {
-            Open(folder);
-            Build();
+            UseRetroArch(folder);
+        }
+    }
+
+    private async Task ChooseInstalledVitaSharp()
+    {
+        if (await PickFolder() is { } folder)
+        {
+            UseInstalledVitaSharp(folder);
         }
     }
 

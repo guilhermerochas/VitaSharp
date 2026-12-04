@@ -3979,4 +3979,19 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="RaLogAt" xml:space="preserve">
     <value>Details for a bug report: {0}</value>
   </data>
+  <data name="RetroArchList" xml:space="preserve">
+    <value>RetroArch game list</value>
+  </data>
+  <data name="RetroArchListDetail" xml:space="preserve">
+    <value>When you install or remove a game here, RetroArch's PS Vita list follows by itself</value>
+  </data>
+  <data name="RaInstalledVitaSharp" xml:space="preserve">
+    <value>Installed VitaSharp</value>
+  </data>
+  <data name="RaInstalledVitaSharpNone" xml:space="preserve">
+    <value>Optional: play the games you have in the VitaSharp app</value>
+  </data>
+  <data name="RaNotVitaSharp" xml:space="preserve">
+    <value>There are no VitaSharp games in {0}. Choose its data folder (in the VitaSharp app: Settings &gt; Advanced &gt; Data folder).</value>
+  </data>
 </root>

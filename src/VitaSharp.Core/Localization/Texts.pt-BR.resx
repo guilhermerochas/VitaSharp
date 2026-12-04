@@ -3979,4 +3979,19 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="RaLogAt" xml:space="preserve">
     <value>Detalhes para relatar o erro: {0}</value>
   </data>
+  <data name="RetroArchList" xml:space="preserve">
+    <value>Lista de jogos do RetroArch</value>
+  </data>
+  <data name="RetroArchListDetail" xml:space="preserve">
+    <value>Ao instalar ou remover um jogo aqui, a lista de PS Vita do RetroArch se atualiza sozinha</value>
+  </data>
+  <data name="RaInstalledVitaSharp" xml:space="preserve">
+    <value>VitaSharp instalado</value>
+  </data>
+  <data name="RaInstalledVitaSharpNone" xml:space="preserve">
+    <value>Opcional: jogue os jogos que você tem no aplicativo VitaSharp</value>
+  </data>
+  <data name="RaNotVitaSharp" xml:space="preserve">
+    <value>Não há jogos do VitaSharp em {0}. Escolha a pasta de dados dele (no aplicativo: Configurações &gt; Avançado &gt; Pasta de dados).</value>
+  </data>
 </root>

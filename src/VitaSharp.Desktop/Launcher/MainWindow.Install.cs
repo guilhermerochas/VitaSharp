@@ -367,7 +367,7 @@ public sealed partial class MainWindow
 
     // ------------------------------------------------------------------ the installers
 
-    void EnqueueVpk(string archive) => Enqueue(new InstallJob
+    internal void EnqueueVpk(string archive) => Enqueue(new InstallJob
     {
         Name = Path.GetFileName(archive),
         Work = async (job, ct) =>
@@ -423,7 +423,7 @@ public sealed partial class MainWindow
         },
     });
 
-    void EnqueuePkg(string pkg, string lic) => Enqueue(new InstallJob
+    internal void EnqueuePkg(string pkg, string lic) => Enqueue(new InstallJob
     {
         Name = Path.GetFileName(pkg),
         Work = async (job, ct) =>

@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 
-namespace VitaSharp.RetroArch;
+namespace VitaSharp.Core.RetroArch;
 
 /// <summary>
 /// The names RetroArch itself gives to PS Vita games: its own game database, on the person's disk. The file is "RARCHDB\0",

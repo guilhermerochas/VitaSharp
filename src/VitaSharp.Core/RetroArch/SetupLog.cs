@@ -3,11 +3,11 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace VitaSharp.RetroArch;
+namespace VitaSharp.Core.RetroArch;
 
 /// <summary>The file the person sends when something fails: what was done and the whole error, with no user name and no
 /// licence in it.</summary>
-internal sealed class SetupLog(string file)
+public sealed class SetupLog(string file)
 {
     public const string FileName = "retroarch-setup.log";
 
