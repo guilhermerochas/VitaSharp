@@ -3564,8 +3564,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [x] Instalador para quem só tem o RetroArch (`src/VitaSharp.RetroArch`, janela e linha de comando): core, firmware,
     jogos, lista "Sony - PlayStation Vita" com imagens. Guia: `docs/retroarch.md`. Falta o usuário testar no RetroArch dele:
     instalar um jogo e abri-lo pela lista.
-  - [ ] [P2][P] Instalador do RetroArch: escolher na janela a pasta de um VitaSharp já instalado (hoje é escrever o
-    `data-root.txt` à mão).
+  - [x] A lista do RetroArch acompanha os jogos instalados e removidos no VitaSharp (opção em Configurações > Avançado), e o
+    instalador tem o botão para escolher a pasta de um VitaSharp já instalado. Falta o usuário testar: instalar e remover
+    um jogo no VitaSharp e ver a lista no RetroArch.
   - [ ] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
     `audio_sample_batch`.
   - [ ] Fatia 4: VPK, pasta `save` do frontend, opções do core, mensagens de erro.

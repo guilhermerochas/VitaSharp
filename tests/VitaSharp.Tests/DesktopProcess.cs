@@ -39,6 +39,7 @@ public static class DesktopProcess
         // no window on screen, no audio device, no network, nothing from the user's own configuration
         psi.Environment[VitaSharp.Core.Util.EnvVars.HiddenWindow] = "1";
         psi.Environment.Remove(VitaSharp.Core.Util.EnvVars.Data);
+        psi.Environment[VitaSharp.Core.Util.EnvVars.RetroArch] = "none";
         // `dotnet test --blame-crash` asks for a dump with COMPlus_DbgEnableMiniDump, which every process started from
         // the test host inherits. On the macOS runners the createdump of a crashed child never ended: it kept the output
         // pipes open and the crash showed as a hang. The DOTNET_ name wins over COMPlus_, here and in the processes the

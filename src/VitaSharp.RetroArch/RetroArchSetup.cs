@@ -2,6 +2,7 @@ using VitaSharp.Core.Firmware;
 using VitaSharp.Core.Io;
 using VitaSharp.Core.Localization;
 using VitaSharp.Core.Package;
+using VitaSharp.Core.RetroArch;
 using VitaSharp.Core.Storage;
 
 namespace VitaSharp.RetroArch;
@@ -15,23 +16,18 @@ public readonly record struct SetupProgress(double Fraction, string Detail);
 /// </summary>
 public sealed class RetroArchSetup
 {
-    public const string CoreName = "vitasharp_libretro";
-    private const string InfoFile = CoreName + ".info";
-    private static readonly byte[] s_png = [0x89, 0x50, 0x4E, 0x47];
-
     private readonly SetupLog _log;
     private readonly string _fsRoot;
-    private readonly Lazy<RetroArchDatabase> _database;
+    private readonly RetroArchGames _games;
 
     public RetroArchSetup(RetroArchFolders folders)
     {
         Folders = folders;
-        _database = new Lazy<RetroArchDatabase>(() => new RetroArchDatabase(folders.Database));
-        string own = Path.Combine(folders.System, "VitaSharp");
-        _log = new SetupLog(Path.Combine(own, SetupLog.FileName));
-        // as the core chooses it (RetroCore.DataRoot)
-        DataFolderResolution data = DataFolder.Resolve(new DataFolderInputs(null, null, Path.Combine(own, DataFolder.PointerFileName), own));
+        _log = new SetupLog(Path.Combine(folders.Data, SetupLog.FileName));
+        DataFolderResolution data = RetroArchGames.DataOf(folders);
+        InstalledVitaSharp = data.Kind == DataFolderKind.Custom ? data.Root : null;
         _fsRoot = Path.Combine(data.Root, "fs");
+        _games = new RetroArchGames(folders, _fsRoot);
         _log.Start();
         if (data.Warning.Length > 0)
         {
@@ -43,18 +39,13 @@ public sealed class RetroArchSetup
 
     public string LogFile => _log.File;
 
-    public bool HasCore => File.Exists(CorePath);
+    public bool HasCore => _games.HasCore;
+
+    /// <summary>The data folder of an installed VitaSharp whose games RetroArch plays; null when it has its own.</summary>
+    public string? InstalledVitaSharp { get; }
 
     /// <summary>The installed firmware's version; null when there is none.</summary>
     public string? Firmware => FirmwareInfo.Read(_fsRoot)?.Display;
-
-    /// <summary>The core's library and shaderc's, as this operating system names them.</summary>
-    internal static (string Core, string Shaderc) Libraries =>
-        OperatingSystem.IsWindows() ? (CoreName + ".dll", "shaderc_shared.dll")
-        : OperatingSystem.IsMacOS() ? (CoreName + ".dylib", "libshaderc_shared.dylib")
-        : (CoreName + ".so", "libshaderc_shared.so");
-
-    private string CorePath => Path.Combine(Folders.Cores, Libraries.Core);
 
     /// <summary>The folder with the core to install: this program's, or the one named "core" in it; null when neither has it.</summary>
     public static string? FindCore()
@@ -65,7 +56,7 @@ public sealed class RetroArchSetup
 
     public static bool IsCoreFolder(string folder)
     {
-        return new[] { Libraries.Core, Libraries.Shaderc, InfoFile }.All(name => File.Exists(Path.Combine(folder, name)));
+        return new[] { RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.CoreInfoFile }.All(name => File.Exists(Path.Combine(folder, name)));
     }
 
     /// <summary>Copies the core, shaderc and the .info file to where RetroArch reads them, and lists the games already there.</summary>
@@ -75,13 +66,13 @@ public sealed class RetroArchSetup
         {
             if (!IsCoreFolder(from))
             {
-                throw new SetupException(Loc.Format("RaCoreMissing", Libraries.Core, Libraries.Shaderc, InfoFile));
+                throw new SetupException(Loc.Format("RaCoreMissing", RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.CoreInfoFile));
             }
 
             // the core last: RetroArch never sees one without its files
-            Copy(from, InfoFile, Folders.Info);
-            Copy(from, Libraries.Shaderc, Folders.Cores);
-            Copy(from, Libraries.Core, Folders.Cores);
+            Copy(from, RetroArchGames.CoreInfoFile, Folders.Info);
+            Copy(from, RetroArchGames.Libraries.Shaderc, Folders.Cores);
+            Copy(from, RetroArchGames.Libraries.Core, Folders.Cores);
             return true;
         });
         ListInstalledGames();
@@ -167,16 +158,7 @@ public sealed class RetroArchSetup
         catch
         {
             // the installer removes what it wrote; a game that was there before must not stay in the list without its files
-            string lost = Path.Combine(FirmwareLayout.Applications.Host(_fsRoot, info!.TitleId), "eboot.bin");
-            if (!File.Exists(lost))
-            {
-                var playlist = new RetroArchPlaylist(Folders);
-                if (playlist.Remove(Path.GetFullPath(lost)))
-                {
-                    playlist.Save();
-                }
-            }
-
+            _games.RemoveMissing();
             throw;
         }
 
@@ -185,85 +167,28 @@ public sealed class RetroArchSetup
             : Loc.Format("RaInstalled", title.Title);
     }
 
+    /// <summary>Makes RetroArch use the games, firmware and saves of an installed VitaSharp: <paramref name="folder"/> is
+    /// its data folder or, for a portable one, the program's. Counts for what is opened from now on.</summary>
+    public static void UseInstalledVitaSharp(RetroArchFolders folders, string folder)
+    {
+        string data = new[] { folder, Path.Combine(folder, DataFolder.PortableFolderName) }
+            .FirstOrDefault(static candidate => Directory.Exists(Path.Combine(candidate, "fs")))
+            ?? throw new SetupException(Loc.Format("RaNotVitaSharp", folder));
+        DataFolder.WritePointer(folders.DataPointer, data);
+    }
+
     /// <summary>Puts the games already in the data folder in the playlist (those of an installed VitaSharp, with data-root.txt).</summary>
     public void ListInstalledGames()
     {
-        Run("list", () =>
-        {
-            // "gd": the applications people start; the console's own have other categories
-            List<LibraryTitle> games = InstalledContent.Scan(_fsRoot)
-                .Where(static title => title is { Kind: ContentKind.VitaApplication, Category: "gd" }).ToList();
-            if (games.Count > 0)
-            {
-                var playlist = new RetroArchPlaylist(Folders);
-                foreach (LibraryTitle game in games)
-                {
-                    List(playlist, game);
-                }
-
-                playlist.Save();
-            }
-
-            return $"{games.Count} games";
-        });
+        Run("list", () => $"{_games.Update().Games} games");
     }
 
     private string ListGame(string folder, string titleId)
     {
         LibraryTitle game = InstalledContent.Read(_fsRoot, FirmwareLayout.Applications, folder)
             ?? throw new InvalidDataException($"{titleId}: no eboot.bin");
-        var playlist = new RetroArchPlaylist(Folders);
-        string name = List(playlist, game);
-        playlist.Save();
-        string done = Loc.Format("RaGameInstalled", name, RetroArchPlaylist.SystemName);
+        string done = Loc.Format("RaGameInstalled", _games.Add(game), RetroArchGames.ListName);
         return TitleLicense.InstallWarning(_fsRoot, folder, titleId) is { } warning ? $"{done} {warning}" : done;
-    }
-
-    /// <summary>Puts the game in the playlist with its icon as the box art and its start screen as the picture of the game.
-    /// RetroArch's own collection has box art of nine PS Vita games (12/2026), so the pictures are the game's.</summary>
-    private string List(RetroArchPlaylist playlist, LibraryTitle game)
-    {
-        string name = playlist.Add(Path.GetFullPath(Path.Combine(game.Dir, "eboot.bin")), game.TitleId,
-            _database.Value.NameOf(game.TitleId, game.ContentId) ?? PlainName(game.Title), CorePath, CoreDisplayName());
-        if (Folders.Thumbnails != null)
-        {
-            string thumbnails = Path.Combine(Folders.Thumbnails, RetroArchPlaylist.SystemName);
-            CopyPicture(game.IconPath, Path.Combine(thumbnails, "Named_Boxarts"), name);
-            CopyPicture(Path.Combine(game.Dir, "sce_sys", "pic0.png"), Path.Combine(thumbnails, "Named_Snaps"), name);
-        }
-
-        return name;
-    }
-
-    /// <summary>A picture that is already there stays: the person may have chosen it.</summary>
-    private static void CopyPicture(string? picture, string folder, string name)
-    {
-        string thumbnail = Path.Combine(folder, ThumbnailName(name));
-        if (picture != null && File.Exists(picture) && !File.Exists(thumbnail)
-            && File.ReadAllBytes(picture).AsSpan().StartsWith(s_png))
-        {
-            Directory.CreateDirectory(folder);
-            File.Copy(picture, thumbnail);
-        }
-    }
-
-    /// <summary>A title without the trademark signs, which RetroArch's font may not have.</summary>
-    internal static string PlainName(string title)
-    {
-        string spaced = title.Replace('\u2122', ' ').Replace('\u00AE', ' ');
-        return string.Join(' ', spaced.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Replace(" :", ":").Replace(" ,", ",");
-    }
-
-    /// <summary>The thumbnail's file for a game's name (gfx_thumbnail_fill_content_img).</summary>
-    internal static string ThumbnailName(string name)
-    {
-        return string.Concat(name.Select(static letter => "&*/:`\"<>?\\|".Contains(letter) ? '_' : letter)) + ".png";
-    }
-
-    private string CoreDisplayName()
-    {
-        string info = Path.Combine(Folders.Info, InfoFile);
-        return File.Exists(info) ? RetroArchFolders.ReadSettings(File.ReadAllText(info)).GetValueOrDefault("display_name", "VitaSharp") : "VitaSharp";
     }
 
     /// <summary>Replaces the file in one step, so an interrupted copy leaves the old one.</summary>

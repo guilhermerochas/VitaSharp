@@ -115,6 +115,7 @@ public sealed class LauncherApp : Application
             }
             else
             {
+                RetroArchLists.Search = RetroArchLists.OfThisComputer();
                 desktop.MainWindow = new MainWindow();
             }
         }

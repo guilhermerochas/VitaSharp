@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using VitaSharp.Core.Gpu;
+using VitaSharp.Core.RetroArch;
 using VitaSharp.Core.Storage;
 using VitaSharp.Core.Util;
 using VitaSharp.Libretro;

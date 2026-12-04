@@ -530,6 +530,15 @@ public sealed class SettingsPage : UserControl
             _k.Row("hdd", S.DataFolder, DataFolderDetail(), _k.HStack(8,
                 _k.Secondary(S.Open, null, () => ShellOpen.Open(Program.DataRoot, "the data folder"), 36),
                 _k.Secondary(S.DataFolderChangeButton, null, () => ChangeDataFolder?.Invoke(), 36)))));
+        if (RetroArchLists.Found)
+        {
+            s.Children.Add(_k.Group(_k.Row("gamepad", S.RetroArchList, S.RetroArchListDetail, _k.Switch(_settings.RetroArchList, v =>
+            {
+                Set(() => _settings.RetroArchList = v);
+                RetroArchLists.Request(v);
+            }))));
+        }
+
         s.Children.Add(_k.GroupTitle(S.Shortcuts));
         s.Children.Add(_k.Card(_k.Wrap(S.ShortcutsText, 13, static p => p.TextSoft), 18, new Thickness(18, 14)));
         return s;

@@ -49,10 +49,12 @@ yourself stays.
 
 RetroArch can use the same games, firmware and saves, with nothing copied:
 
-1. In RetroArch's `system` folder, create a folder named `VitaSharp`, and in it a text file named `data-root.txt`.
-2. Write in it only the full path of VitaSharp's data folder (in the VitaSharp app: **Settings > Advanced > Data folder**).
-3. In **VitaSharp for RetroArch**, click **Install** (or **Install again**) on the line **VitaSharp core**: all your games go
-   into the list.
+1. In **VitaSharp for RetroArch**, install the core.
+2. On the line **Installed VitaSharp**, click **Choose folder** and pick VitaSharp's data folder (in the VitaSharp app:
+   **Settings > Advanced > Data folder**). All your games go into the list.
+
+From then on there is nothing to run: when you install or remove a game in the VitaSharp app, RetroArch's list follows. To
+turn that off: **Settings > Advanced > RetroArch game list**, in the VitaSharp app.
 
 Do not run the same game in both at the same time.
 
@@ -71,7 +73,8 @@ With `data-root.txt`, they are in VitaSharp's own data folder.
 
 ## Something went wrong?
 
-- **The game is not in the list:** close RetroArch and open it again.
+- **The game is not in the list:** close RetroArch and open it again. If you install games in the VitaSharp app, open the app
+  once too.
 - **RetroArch has no system folder:** in RetroArch, **Settings > Directory > System/BIOS**.
 - **The list is in a format this program cannot change:** in RetroArch, **Settings > Playlists**, turn off **Save Playlists
   Using Old Format** and **Compress Playlists**.

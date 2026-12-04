@@ -481,6 +481,7 @@ public static class Program
             }
 
             Console.WriteLine($"Installed {t.TitleId} \"{t.Title}\" ({t.Kind?.Describe() ?? t.Type.ToString()}) -> {t.Path}");
+            RetroArchLists.UpdateNow();
             return 0;
         }
         catch (Exception e) when (e is InvalidDataException or NotSupportedException or FileNotFoundException)
@@ -527,6 +528,7 @@ public static class Program
                     : $"Skipped {r.TitleId} ({r.Content.Kind}): already installed (use --force to replace)");
             }
 
+            RetroArchLists.UpdateNow();
             return 0;
         }
         catch (Exception e) when (e is InvalidDataException or VpkLicenseException or IOException or UnauthorizedAccessException)
@@ -556,6 +558,7 @@ public static class Program
                 LicensePath = OptValue(options, "--license"),
                 ConfirmOverwrite = c => reinstall || c.Kind != VpkContentKind.App,
             });
+            RetroArchLists.UpdateNow();
             if (app != null)
             {
                 return app.DestinationPath;
