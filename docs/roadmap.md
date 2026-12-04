@@ -3526,8 +3526,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   UsseTranslator/UsseConstants, Core.Emulator, Capture.SessionCapture; (2) renderizador: testes que rodam com um
   dispositivo Vulkan de software (lavapipe/SwiftShader) e o replay dos dumps da GPU (`replay-gpu --compare`) contando na
   cobertura; (3) Desktop e Android: tirar a lógica da UI para classes testáveis e incluir os projetos na medição;
-  (4) portão no CI: o build falha se a cobertura de algum projeto cair abaixo de 80% (ou abaixo da última medida,
-  enquanto não chega lá). Os testes têm que checar comportamento do Vita real (firmware, documentação), não só passar
+  (4) sem portão no CI (usuário, 03/12/2026): o CI só mostra os números. Os testes têm que checar comportamento do Vita real (firmware, documentação), não só passar
   pelas linhas.
 - [ ] [P3][G] Core libretro do VitaSharp (pedido do usuário, 08/11/2026; fazer depois do Android em velocidade nativa, porque
   depende do mesmo trabalho de runtime): projeto novo `VitaSharp.Libretro` que expõe a API C do libretro (`retro_init`,
