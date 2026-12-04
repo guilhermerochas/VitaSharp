@@ -3628,8 +3628,10 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     - [x] Os controles 2 a 4 do frontend são os do PS TV, com a opção do core "Console" em `pstv` (o padrão é o Vita portátil): botões,
       analógicos, L3/R3 e vibração de cada um. Testes: `LibretroDevicesTests.Controllers.cs`. Falta o usuário testar no RetroArch, com
       uma DLL nova: a opção ligada, um jogo de PS TV para dois jogadores, e apertar um botão no segundo controle para ele entrar.
-    - [ ] Entrada que o desktop tem e o core ainda não: inclinar o Vita com teclas e mouse quando o frontend não tem sensores, e o
-      mouse como analógico.
+    - [x] Inclinar o Vita sem sensores no controle: teclado numérico (8, 5, 4, 6 inclinam; 7 e 9 giram; 2 recentra) ou o botão do meio
+      do mouse; e o mouse como analógico, com a opção do core "Mouse as a stick" (desligada por padrão). Testes:
+      `LibretroDevicesTests.Tilt.cs` e `LibretroDevicesTests.MouseStick.cs`. Falta o usuário testar no RetroArch, com uma DLL nova:
+      um jogo que usa o movimento, com um controle de Xbox; e a opção em `right` num jogo com câmera.
   - [x] [P1] Mouse em tela cheia no RetroArch: ele esconde o ponteiro do Windows, e o clique não acertava. O core agora desenha o ponteiro na
     imagem, no lugar em que o toque chega ao jogo (opção do core para desligar). Testes: `LibretroDevicesTests.Pointer.cs`. Falta o
     usuário testar no RetroArch, com uma DLL nova: em tela cheia, arrastar um item do menu do Uncharted até o meio e clicar nele (esse menu

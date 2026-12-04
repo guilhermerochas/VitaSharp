@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.pt-BR.md sha256=72866c996c20b6768eba33892c73cd46d59393ea07e69650f8cd8dce8e3353a7 -->
+<!-- pair: libretro-install.pt-BR.md sha256=62db96e6c4d44a9b672541bd6d572750932d66bff2c5b19fba1d571706bc7e7e -->
 # PS Vita games in RetroArch
 
 *[Português](libretro-install.pt-BR.md)*
@@ -63,6 +63,17 @@ port is set to **None** (**Quick Menu > Controls**).
 
 With **pstv**, L2, R2, L3 and R3 are the game's too. They do nothing in a game that has no use for them.
 
+### Games you play by tilting the console
+
+If your controller has motion sensors that RetroArch can read, tilt the controller. If not, use the numeric keypad with **Num Lock**
+on: **8** and **5** tilt forward and back, **4** and **6** to the sides, **7** and **9** twist. You can also hold the middle mouse
+button and move the mouse; **2** undoes what the mouse turned.
+
+### Aiming with the mouse
+
+In **Quick Menu > Core Options**, set **Mouse as a stick** to **right** (the camera in most games) or **left**. Press **F11** to keep
+the cursor inside the window. The left button still touches the screen.
+
 ## You already have VitaSharp?
 
 RetroArch can use the same games, firmware and saves, with nothing copied:
@@ -86,7 +97,6 @@ earlier version are copied there when you open the game. With `data-root.txt`, t
 - RetroArch's rewind, run-ahead and netplay: each save state stops the game for longer than a frame, so RetroArch does
   not offer them with this core. Save states (**Save State** and **Load State**) work, except while a text or message
   box of the game is open.
-- Motion, on most computers: RetroArch on Windows gives it only with some controllers.
 - PSP, PSone and PlayStation Mobile titles.
 
 ## Something went wrong?

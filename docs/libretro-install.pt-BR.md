@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.md sha256=cf1b108a0f7ad955ae2f49cf4f64b0c7c692cc7a7d01520611b75cbc57189d98 -->
+<!-- pair: libretro-install.md sha256=c6cbcaf53e7057f0a4170b4be5a1b57d9132156c10767847fd1a4cf7826b45ce -->
 # Jogos de PS Vita no RetroArch
 
 *[English](libretro-install.md)*
@@ -62,6 +62,17 @@ daquela porta fica em **Nenhum** (**Menu rápido > Controles**).
 
 Com **pstv**, L2, R2, L3 e R3 também são do jogo. Num jogo que não os usa, não fazem nada.
 
+### Jogos em que se inclina o console
+
+Se o seu controle tem sensores de movimento que o RetroArch consegue ler, incline o controle. Se não, use o teclado numérico com o
+**Num Lock** ligado: **8** e **5** inclinam para a frente e para trás, **4** e **6** para os lados, **7** e **9** giram. Também dá para
+segurar o botão do meio do mouse e mover o mouse; o **2** desfaz o que o mouse girou.
+
+### Mirar com o mouse
+
+Em **Menu rápido > Opções do núcleo**, mude **Mouse as a stick** para **right** (o analógico direito, a câmera na maioria dos jogos) ou
+**left** (o esquerdo). Aperte **F11** para o cursor não sair da janela. O botão esquerdo continua tocando a tela.
+
 ## Você já tem o VitaSharp?
 
 O RetroArch pode usar os mesmos jogos, firmware e saves, sem copiar nada:
@@ -86,7 +97,6 @@ próprio VitaSharp.
 - O retrocesso, o run-ahead e o netplay do RetroArch: cada estado salvo para o jogo por mais tempo que um quadro, então o
   RetroArch não os oferece com este core. Os estados salvos (**Salvar estado** e **Carregar estado**) funcionam, menos
   enquanto uma caixa de texto ou de mensagem do jogo está aberta.
-- O movimento, na maioria dos computadores: no Windows, o RetroArch só o tem com alguns controles.
 - Títulos de PSP, PSone e PlayStation Mobile.
 
 ## Deu errado?

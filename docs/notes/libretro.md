@@ -307,13 +307,13 @@ pending ones it lists.
 | Service | State | From |
 |---|---|---|
 | Touch, front and rear | works | `RETRO_DEVICE_POINTER`, several fingers. Rear panel: RetroPad R2 held, or the right mouse button (as the desktop) |
-| Motion | works where the frontend has sensors. Missing: the desktop's tilt keys and mouse, for a frontend without them | sensor interface, turned on when the game first reads motion, or for the AR cards |
+| Motion | works | sensor interface, turned on when the game first reads motion, or for the AR cards. Without sensors: the keypad and the middle mouse button (Tilting, below) |
 | Vibration (PS TV) | works | rumble interface |
 | Cameras, AR cards | works | the PC's webcam (`VitaSharp.HostDevices`, shared with the desktop), opened by the game. The AR cards have the desktop's controls and panel (AR cards, below) |
 | Microphone | works | microphone interface, on while the game's port is open. Where the frontend gives none: the computer's, if the core option says `computer` (below) |
 | Text typed in a game (SceIme) | works | keys over the bottom of the game's picture (Dialogs, below): pad, pointer or keyboard |
 | Location, ad hoc, paired keyboard and mouse | works | core options, off by default as on the desktop |
-| The mouse as a stick | missing | |
+| The mouse as a stick | works | the core option `vitasharp_mouse_stick` (off, right, left), with the desktop's `MouseStick` and its default feel |
 | Message dialog, text dialog | works | a panel over the game's picture (Dialogs, below), answered with the pad, the pointer or the keyboard |
 | Sound | works | mixed in the core (Sound, above) |
 
@@ -328,6 +328,22 @@ next to it, or the system's. Without one the microphone is silent and the log sa
 A Native AOT build finds webcams through Media Foundation on Windows, as the desktop's does (no DirectShow). After the menu
 no key is held (`CoreDevices.Update`): the frontend does not tell the core what was released in it. A frontend
 that lies idle in its menu keeps an open microphone or camera open until the game closes it.
+
+#### Tilting
+
+`CoreMotion.cs` gives a game the desktop's virtual motion (`VirtualMotion`) where the frontend has no motion sensors. As on the
+desktop, a controller's sensors win for as long as they are there, and until a key or the mouse is used the Vita is at rest.
+
+- Keypad: 8 and 5 tilt forward and back, 4 and 6 left and right, 7 and 9 twist, 2 centres what the mouse turned. The desktop's
+  letters for the same are left out: T, Y, F, H and R are RetroArch hotkeys, and the keypad's numbers are not
+  (`config.def.keybinds.h`). A keyboard without a keypad has the mouse.
+- Mouse: the middle button held, unless the mouse is a stick.
+
+#### The mouse as a stick
+
+The mouse's movement also goes to the stick, so the pointer still touches with the left button, which the desktop, with its
+cursor captured, does not do. RetroArch keeps counting the movement at the edge of the screen (`winraw_input.c`); F11 keeps the
+cursor inside its window. While a dialog is open the stick is at rest: the mouse presses the dialog's buttons.
 
 ### Dialogs
 
@@ -398,7 +414,8 @@ The log says which folder it is, in the line `libretro: save data:`, without the
    - 6c. Done: the AR cards' controls and panel (AR cards, above). Not checked in RetroArch.
    - 6d. Done: the computer's microphone where the frontend gives none (Devices, above). Not checked in RetroArch, nor in the
      Native AOT library.
-   - 6e. Done: the mouse's pointer in full screen and the core's log (Input, above), after the first test in RetroArch itself
+   - 6e. Done: tilting with the keypad and the mouse, and the mouse as a stick (Devices, above). Not checked in RetroArch.
+   - 6f. Done: the mouse's pointer in full screen and the core's log (Input, above), after the first test in RetroArch itself
      (1.15 on Windows), where a click without a visible pointer missed the buttons.
 7. `RETRO_HW_CONTEXT_VULKAN`.
 8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`). No F8 capture in the core (the user's decision).

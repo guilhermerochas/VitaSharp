@@ -499,7 +499,8 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     }
 
     /// <summary>SQLite's native library is found next to the core, which is not where the frontend's program is. (The copy
-    /// has another name: .NET's own search has no way to find it.)</summary>
+    /// has another name: .NET's own search has no way to find it. It stays loaded, so it is not in the test's own folder,
+    /// which is deleted.)</summary>
     [Fact]
     public void SqliteIsFoundNextToTheCore()
     {
@@ -509,8 +510,14 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         string system = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux";
         string rid = $"{system}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}";
         string bundled = Path.Combine(AppContext.BaseDirectory, "runtimes", rid, "native", $"{prefix}e_sqlite3{extension}");
-        File.Copy(bundled, Path.Combine(_root, prefix + Name + extension));
-        s_libretroPath = Marshal.StringToCoTaskMemUTF8(Path.Combine(_root, "vitasharp_libretro" + extension));
+        string coreFolder = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "next-to-the-core")).FullName;
+        string copy = Path.Combine(coreFolder, prefix + Name + extension);
+        if (!File.Exists(copy))
+        {
+            File.Copy(bundled, copy);
+        }
+
+        s_libretroPath = Marshal.StringToCoTaskMemUTF8(Path.Combine(coreFolder, "vitasharp_libretro" + extension));
         Call("retro_init");
         Assert.Equal(Path.GetDirectoryName(Marshal.PtrToStringUTF8(s_libretroPath)), FFmpegLoader.LibraryFolder); // the movies
         FFmpegLoader.LibraryFolder = null; // the tests' own copy
@@ -519,7 +526,6 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
 
         nint library = CoreLibraries.Load(Name);
         Assert.True(NativeLibrary.TryGetExport(library, "sqlite3_open_v2", out _));
-        NativeLibrary.Free(library);
         Assert.Equal(0, CoreLibraries.Load("not_there"));
         // SQLite's provider asks the core: an assembly takes one resolver, and it has it
         Assert.Throws<InvalidOperationException>(() => NativeLibrary.SetDllImportResolver(

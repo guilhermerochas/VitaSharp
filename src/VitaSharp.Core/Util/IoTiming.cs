@@ -231,14 +231,21 @@ public static class IoTiming
         return t_deferDone;
     }
 
-    /// <summary>Tests: the device is idle from now on (device time other tests reserved does not delay this one's).</summary>
-    internal static void ResetDeviceTimeline()
+    /// <summary>The guest clock was set to another time (a save state's load): the device is idle. What it was reserved
+    /// for belongs to the time before, and kept, the first read after a load of an earlier state waited until the guest
+    /// time of the last read before the load came again.</summary>
+    internal static void ClockRestored()
     {
         lock (s_lock)
         {
             s_deviceFreeAt = 0;
         }
+    }
 
+    /// <summary>Tests: the device is idle from now on (device time other tests reserved does not delay this one's).</summary>
+    internal static void ResetDeviceTimeline()
+    {
+        ClockRestored();
         ResetThreadTimeline();
     }
 
@@ -271,7 +278,9 @@ public static class IoTiming
             yield break;
         }
 
-        yield return FormattableString.Invariant($"storage: {BytesPerSecond / 1e6:0.#} MB/s, {TimedReads} device reads, {DeviceTicks / (double)System.Diagnostics.Stopwatch.Frequency:0.0} s of device time");
+        double frequency = System.Diagnostics.Stopwatch.Frequency;
+        double busy = Math.Max(0, Interlocked.Read(ref s_deviceFreeAt) - GuestClock.WaitTicks) / frequency; // a read made now waits for it
+        yield return FormattableString.Invariant($"storage: {BytesPerSecond / 1e6:0.#} MB/s, {TimedReads} device reads, {DeviceTicks / frequency:0.0} s of device time, busy for another {busy:0.0} s");
         foreach (string line in WaitLines())
         {
             yield return line;
