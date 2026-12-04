@@ -2,8 +2,8 @@
 
 `src/VitaSharp.Libretro` builds VitaSharp as a shared library with the C functions of
 [`libretro.h`](https://github.com/libretro/libretro-common/blob/master/include/libretro.h) (API version 1), for
-RetroArch and the other libretro frontends. It shows what games draw with GXM and with the CPU and plays their sound;
-there are no save states yet (see Slices).
+RetroArch and the other libretro frontends. It shows what games draw with GXM and with the CPU, plays their sound, and
+saves and loads states (what is missing: Slices).
 
 ## Build
 
@@ -81,6 +81,7 @@ own is used. The shader cache always stays in `<system directory>/VitaSharp/shad
 | `GameSession.cs` | the `Emulator` of one game, and one frame of it |
 | `FramePace.cs` | guest time: one vblank period per `retro_run` |
 | `SoundOutput.cs` | `IAudioBackend`: the guest's ports mixed into each frame's samples |
+| `RetroCore.States.cs`, `GameSession.States.cs` | the frontend's "Save State" and "Load State" |
 | `CoreLibraries.cs` | finds SQLite's native library next to the core |
 | `SoftwareDisplay.cs` | `IGpuBackend` for CPU framebuffers, when there is no Vulkan device |
 | `GameOpening.cs`, `PackageLicense.cs`, `GameList.cs`, `RetroMessage.cs` | installs what a game needs, its licence, the frontend's list, messages (Content, below) |
@@ -171,6 +172,24 @@ After 250 ms without a call (the frontend's menu) the guest's threads are stoppe
 CPU. Loading a game and `sceKernelLoadExec` run without a limit, because they wait for the modules' start functions; the limit
 starts right before the program's main thread (`Emulator.MainThreadStarting`), so none of its time or sound is lost.
 
+### Save states
+
+`retro_serialize` and `retro_unserialize` use the desktop's states (`SaveStates`, [save-states.md](save-states.md)) through
+memory. The frontend's buffer has the state's length (8 bytes), the state and zeros. `retro_serialize_size` is always
+256 MB: the API lets it never grow while a game runs, and RetroArch takes no variable size. A state that does not fit is
+refused; RetroArch compresses its files, so the zeros cost no disk.
+
+The call comes between two `retro_run`, when the guest's clock stands at its limit, and a game that uses the GXM display
+queue then nearly always has a thread inside a callback that waits for the next vblank: no safe point. Giving a period and
+trying again does not help, because the next callback waits for the next vblank. So the wait for the safe point itself
+moves the limit for as long as it lasts (`GuestClock.SleepPastLimit`), with the threads held, and `FramePace.CatchUp` goes
+on from there. A load moves the limit to the saved time with the clock (`GuestClock.RestoreMicroseconds`).
+
+`savestate_features = "basic"` in the `.info` file makes RetroArch refuse rewind, run-ahead and netplay: each state stops
+the game longer than a frame lasts. Not supported either: a load before the game's main thread runs, and a state from
+another executable of the game (after a `sceKernelLoadExec`). The log has the reason of every refusal, the state's size
+against the room offered, and the time.
+
 ### What is one per process
 
 A frontend opens the library, loads a game, unloads it and may close the library and open it again, all in one process.
@@ -236,14 +255,7 @@ A Native AOT build finds webcams through Media Foundation on Windows, as the des
 no key is held (`CoreDevices.Update`): the frontend does not tell the core what was released in it. A frontend
 that lies idle in its menu keeps an open microphone or camera open until the game closes it.
 
-### Save states and saves
-
-`retro_serialize_size` answers 0 and the other two false, which the API defines as "no save states".
-`SaveStates.Save(Emulator, Stream)` already writes a whole state to memory. Loading one moves the guest's clock, so the
-limit (`FramePace.Start`) and the sound's line (`SoundOutput.StartAt`) start again from there. What is missing is the size the API wants
-beforehand, which may not grow while the game runs: an upper bound (the memory the guest may allocate plus a margin, the
-state's own length in front), and loading from a stream. Rewind and run-ahead serialize every frame and need the
-incremental form (`SnapshotPages`).
+### Saves
 
 The game's saves are in `<system directory>/VitaSharp/fs/ux0/user/00/savedata`. They belong in
 `RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`; that takes a separate host folder for the save data partition path in
@@ -265,7 +277,7 @@ them, so a report from RetroArch is not read as one from the desktop.
    Checked as a Native AOT library in a minimal frontend on Windows (a commercial game: its movies, sound, touch and the
    pause). Not yet in RetroArch itself.
 4. Done: packages, firmware, licences, the list and messages (Content). Not checked in RetroArch. Missing: the save directory.
-5. Save states.
+5. Done: save and load from the frontend's menu. Not checked in RetroArch, nor with a commercial game in the core.
 6. Done: touch, motion, vibration, cameras, microphone, typed text, location, ad hoc, keyboard and mouse. Not checked in
    RetroArch, nor the webcam in the Native AOT library.
    - 6b. Message and text dialogs: `IMessageDialogBackend` and `IImeDialogBackend` in the core that draw a panel over the

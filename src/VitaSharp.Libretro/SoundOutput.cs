@@ -33,11 +33,13 @@ internal sealed class SoundOutput : IAudioBackend
     /// <summary>The guest time of a sample, rounded up.</summary>
     private static long TicksOf(long sample) => (long)(((Int128)sample * Stopwatch.Frequency + Rate - 1) / Rate);
 
-    /// <summary>The next frame starts at the guest time <paramref name="ticks"/>.</summary>
+    /// <summary>The next frame starts at the guest time <paramref name="ticks"/>; nothing is heard of the ports closed
+    /// before it, which had their sound on another stretch of the line.</summary>
     public void StartAt(long ticks)
     {
         lock (_lock)
         {
+            _streams.RemoveAll(stream => stream.Closed);
             _sent = SampleAt(ticks);
         }
     }

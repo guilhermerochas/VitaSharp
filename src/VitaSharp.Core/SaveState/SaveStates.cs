@@ -309,7 +309,7 @@ public static partial class SaveStates
             {
                 for (int i = 0; i < 400 && OpenScene(emu) != null; i++)
                 {
-                    Thread.Sleep(1);
+                    GuestClock.SleepPastLimit(1);
                 }
 
                 held.AddRange(Hold(emu));
@@ -331,7 +331,7 @@ public static partial class SaveStates
             }
 
             held.Clear();
-            Thread.Sleep(5);
+            GuestClock.SleepPastLimit(5);
         }
         return why ?? "timed out";
     }
@@ -438,7 +438,7 @@ public static partial class SaveStates
                 return why;
             }
 
-            Thread.Sleep(1);
+            GuestClock.SleepPastLimit(1);
         }
     }
 
@@ -867,16 +867,29 @@ public static partial class SaveStates
     /// </summary>
     public static void Load(Emulator emu, string path, Func<Gpu.IGpuBackend?>? backendFactory = null)
     {
+        LoadFrom(emu, path, null, backendFactory);
+    }
+
+    /// <summary><see cref="Load(Emulator, string, Func{Gpu.IGpuBackend})"/> from <paramref name="input"/>, a seekable stream
+    /// that starts with the state.</summary>
+    public static void Load(Emulator emu, Stream input, Func<Gpu.IGpuBackend?>? backendFactory = null)
+    {
+        LoadFrom(emu, "(memory)", input, backendFactory);
+    }
+
+    /// <summary>Loads the state in <paramref name="input"/>, or in the file <paramref name="path"/> when that is null.</summary>
+    private static void LoadFrom(Emulator emu, string path, Stream? input, Func<Gpu.IGpuBackend?>? backendFactory)
+    {
         lock (s_gate)
         {
             try
             {
-                LoadLocked(emu, path, backendFactory);
+                LoadLocked(emu, path, input, backendFactory);
             }
             catch (SnapshotException e)
             {
                 // the log (and so a Gravar tudo capture) says which build, format and schema saved the refused state
-                Log.Warn($"Load state refused: {Path.GetFileName(path)} ({DescribeHeader(path)}): {e.Message}");
+                Log.Warn($"Load state refused: {Path.GetFileName(path)} ({DescribeHeader(path, input)}): {e.Message}");
                 throw;
             }
         }
@@ -886,11 +899,14 @@ public static partial class SaveStates
 
     /// <summary>"saved by VitaSharp 1.0.0+9f21653, format 1, schema 3-39afabc577527100, this build format 2, schema
     /// ...": what decides whether a state's layouts are known, for the log of a refused load.</summary>
-    internal static string DescribeHeader(string path)
+    internal static string DescribeHeader(string path, Stream? input)
     {
         try
         {
-            SaveStateHeader header = SaveStateFile.ReadHeader(path);
+            using FileStream? file = input == null ? File.OpenRead(path) : null;
+            Stream source = file ?? input!;
+            source.Position = 0;
+            SaveStateHeader header = SaveStateFile.ReadHeader(source);
             return $"saved by VitaSharp {SaveStateFile.ShortVersion(header.EmulatorVersion)} on {header.CreatedUtc:yyyy-MM-dd HH:mm} UTC, "
                 + $"format {header.FormatVersion}, schema {header.Schema}; this build format {SaveStateFile.FormatVersion}, schema {SnapshotSchema.Hash}";
         }
@@ -900,14 +916,14 @@ public static partial class SaveStates
         }
     }
 
-    private static void LoadLocked(Emulator emu, string path, Func<Gpu.IGpuBackend?>? backendFactory)
+    private static void LoadLocked(Emulator emu, string path, Stream? input, Func<Gpu.IGpuBackend?>? backendFactory)
     {
         CheckSystem(emu);
         var sw = Stopwatch.StartNew();
         SaveStateHeader header;
         var sections = new List<(string Name, byte[] Data)>();
-        using (FileStream file = File.OpenRead(path))
-        using (var reader = new SaveStateReader(file))
+        using (FileStream? file = input == null ? File.OpenRead(path) : null)
+        using (var reader = new SaveStateReader(file ?? input!))
         {
             header = reader.Header;
             if (SaveStateFile.Incompatibility(header, emu.TitleId) is { } why)
@@ -1004,7 +1020,7 @@ public static partial class SaveStates
             {
                 for (int i = 0; i < 400 && OpenScene(emu) != null; i++)
                 {
-                    Thread.Sleep(1);
+                    GuestClock.SleepPastLimit(1);
                 }
 
                 held.AddRange(Hold(emu));
@@ -1033,7 +1049,7 @@ public static partial class SaveStates
                     return;
                 }
 
-                Thread.Sleep(1);
+                GuestClock.SleepPastLimit(1);
             } while (Environment.TickCount64 < settle);
             if (Environment.TickCount64 > until)
             {
@@ -1051,7 +1067,7 @@ public static partial class SaveStates
             }
 
             held.Clear();
-            Thread.Sleep(5);
+            GuestClock.SleepPastLimit(5);
         }
     }
 
@@ -1081,7 +1097,7 @@ public static partial class SaveStates
             }
 
             LoadWaitingForSafePoint?.Invoke(why);
-            Thread.Sleep(1);
+            GuestClock.SleepPastLimit(1);
         }
     }
 

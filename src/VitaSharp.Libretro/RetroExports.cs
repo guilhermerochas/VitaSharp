@@ -96,23 +96,22 @@ internal static unsafe class RetroExports
         RetroCore.Run();
     }
 
-    /// <summary>0: save states are not supported yet.</summary>
     [UnmanagedCallersOnly(EntryPoint = "retro_serialize_size", CallConvs = [typeof(CallConvCdecl)])]
     public static nuint SerializeSize()
     {
-        return 0;
+        return RetroCore.StateSize;
     }
 
     [UnmanagedCallersOnly(EntryPoint = "retro_serialize", CallConvs = [typeof(CallConvCdecl)])]
     public static byte Serialize(void* data, nuint length)
     {
-        return False;
+        return RetroCore.SaveState(data, length) ? (byte)1 : False;
     }
 
     [UnmanagedCallersOnly(EntryPoint = "retro_unserialize", CallConvs = [typeof(CallConvCdecl)])]
     public static byte Unserialize(void* data, nuint length)
     {
-        return False;
+        return RetroCore.LoadState(data, length) ? (byte)1 : False;
     }
 
     [UnmanagedCallersOnly(EntryPoint = "retro_cheat_reset", CallConvs = [typeof(CallConvCdecl)])]

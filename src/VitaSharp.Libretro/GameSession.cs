@@ -8,7 +8,7 @@ using VitaSharp.Renderer.Vulkan;
 namespace VitaSharp.Libretro;
 
 /// <summary>One game of the frontend: the emulated system, from retro_load_game to retro_unload_game.</summary>
-internal sealed class GameSession : IDisposable
+internal sealed partial class GameSession : IDisposable
 {
     private readonly Emulator _emulator;
     private readonly VulkanRendererOptions _rendererOptions;
