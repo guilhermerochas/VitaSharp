@@ -724,6 +724,12 @@ public sealed partial class AppMgr : HleModule
     {
         if (uri == 0) return ERR_PARAM;
         string u = GuestMemory.ReadCString(uri, 0x823);
+        return LaunchUri(fn, flags, u);
+    }
+
+    /// <summary>The same request from a library the HLE stands in for.</summary>
+    internal int LaunchUri(string fn, int flags, string u)
+    {
         if (u.Length > 0x822) return unchecked((int)0x8002710B);
         if (Emu.Vita.Shell == null) { Log.Info($"{fn}({u}): no shell, not launched"); return 0; }
         Log.Info($"{fn}(0x{flags:X}, {u})");

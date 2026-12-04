@@ -459,6 +459,15 @@ replace the shell instead of running beside it, so they are not installed this w
   titles of the store without starting each game once from the shell (that needs a client process with the game's
   TROPHY.TRP mounted as trophy_sys0).
 
+## Near service of the games (from the FW 3.74 modules)
+
+`sceNearInitialize` (libSceNearUtil) asks the shell for `nearutil:`, which the shell maps to the background application
+NPXS10032 (not near itself, NPXS10000), and connects to its IPMI service "NearUtilService", trying for up to 45 s. The
+service works on `db/near.db` in the application data mount 103; the paths read make no network request and need no
+account. Without Sony's Near server that database has no neighbours and no discovered gifts, and Initialize succeeds.
+VitaSharp gives games those results from the HLE (`Hle/Modules/Near.Client.cs`), with or without the shell. Not done: the
+firmware's service answering the game when the shell runs, so a gift left by a game does not show in the near application.
+
 ## SceSharedFb (from the FW 3.74 kernel appmgr)
 
 The shell's libpaf creates framebuffer 1 (`sceSharedFbCreate`) and draws its frames there; the libpaf of every other

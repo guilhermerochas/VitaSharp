@@ -313,7 +313,7 @@ public sealed partial class Rtc : HleModule
     /// range, else SceRtc's error for the first one out (0x80251081..0x80251087); NULL 0x80251001.</summary>
     [Hle(Nid = 0xADF63D7C, Library = "SceRtcForDriver")]
     [Hle]
-    int sceRtcCheckValid(uint time)
+    internal int sceRtcCheckValid(uint time)
     {
         if (time == 0)
         {

@@ -1889,24 +1889,22 @@ vita-headers ("missing structs") — não escrever nelas. Erro "sem dispositivo"
 ### 5.3 SceNearUtil e SceNearDialogUtil
 
 "Near" troca presentes/descobertas entre consoles próximos via o app de sistema Near (descontinuado). Não há
-header no vita-headers nem implementação no Vita3K; os protótipos abaixo são **inferidos** só na forma
-(`int f(...)`): a implementação mínima não lê argumentos, então os layouts não são necessários.
+header no vita-headers nem implementação no Vita3K; o contrato abaixo foi lido nos módulos do firmware 3.74.
 
 #### Seção comum (família `sceNear*` / `sceNearUtility*`)
 - [x] **Prioridade:** P2 · **Biblioteca:** SceNearUtil / SceNearDialogUtil · **NID:** ver tabela
-- **Protótipo:** não público; `int f(...)` **(inferido)**. `sceNearUtility*` (SceNearDialogUtil) são as mesmas
-  operações de `sceNear*` (SceNearUtil) com nome alternativo (mesma lista, 1 para 1, mais as 5 funções de diálogo).
-- **Comportamento:** serviço Near indisponível. `sceNearInitialize`/`sceNearUtilityInitialize` falham; todas as
-  outras retornam "não inicializado"; `Finalize` retorna 0. Isso faz o jogo esconder a funcionalidade, como num
-  console sem conta/sem o app Near.
-- **Retorno/erros:** códigos Near não documentados (a confirmar: desmontar `libSceNearUtil.suprx` e procurar
-  constantes `0x80xxxxxx` nos retornos de `sceNearInitialize`). Até lá: Initialize → `0x80020405`
-  (`SCE_COMMON_DIALOG_ERROR_NOT_SUPPORTED`, reaproveitado por ser genérico e conhecido pelos jogos) e demais →
-  `0x80020404` (`NOT_RUNNING`). Trocar pelos códigos reais quando confirmados.
-- **Estruturas:** desconhecidas; não escrever em ponteiros de saída.
-- **Implementação no VitaSharp:** `Location.cs`, um método por NID com `[Hle]`; dá para usar dois helpers
-  `NotSupported()`/`NotInit()`.
-- **Validação:** primeiro jogo que importar: verificar que o menu "Near"/"presentes" some sem travar.
+- **No console:** `sceNearInitialize(commId, {buffer, tamanho}*, versão)` pede `nearutil:` ao shell, que abre um app em
+  segundo plano (NPXS10032), e fala com o "NearUtilService" dele por IPC. O serviço só lê e grava um banco do console
+  (`near.db`): nos caminhos lidos não há rede nem conta. Sem servidor Near o banco fica vazio e o Initialize dá certo.
+- **Id de comunicação:** `SceNpCommunicationId` (9 caracteres, terminador, número, reserva). O módulo o converte em
+  texto com a `SceNpCommon` (0xE426FEE8; número até 99) e confere "NPWR12345_00"; guarda e compara os 12 bytes originais.
+- **Comportamento do HLE:** o mesmo resultado, sem o app: Initialize → 0, nenhum vizinho, nenhum presente descoberto, e
+  o presente que o jogo deixa fica guardado (`ur0/user/00/near/gift`). `sceNearUtility*` tem estado próprio e responde
+  `0x80107E06` com o diálogo Near aberto.
+- **Erros:** `0x80104901` argumento, `02` id de comunicação, `03` já inicializado, `04` memória menor que 256 KiB,
+  `05` não inicializado, `12`/`18` presente 0 ou desconhecido, `1E` nenhum presente descoberto, `24` nenhum vizinho.
+- **Implementação no VitaSharp:** `Near.cs` (entradas) e `Near.Client.cs` (contrato). Testes: `NearHleTests`.
+- **F8:** linha `near:` do `context.txt` (Initialize e o código, última chamada e o código, total de chamadas).
 
 Diálogo Near (`sceNearDialog*`): segue o padrão de common dialog do VitaSharp (`Hle/Modules/Online.cs`,
 `sceNetCheckDialog*`): `Init(param)` → 0; `GetStatus()` → 2 (`SCE_COMMON_DIALOG_STATUS_FINISHED`);
@@ -1931,74 +1929,74 @@ Diálogo Near (`sceNearDialog*`): segue o padrão de common dialog do VitaSharp 
     `8095FDEF`, `88540CEC`, `9B3F2DCE`, `9FB9277B`, `BF2BBE1F`, `CA742B97`) leem/consultam entradas desses laços.
   - A thread de trabalho Near do jogo chama essas funções mesmo depois de o `Initialize` falhar (não testa o
     estado), então o comportamento seguro é "nada encontrado".
-- **Comportamento:** `0xA412E9CA` → `0x80020405` (indisponível, como `sceNearInitialize`); `0xE608000B` → 0;
-  os outros 11 → 0 sem escrever em ponteiro nenhum (contagem 0 / nada). Registrados com NID explícito em `Near.cs`
-  com nomes `sceNearUtil_<NID>`.
+- **Comportamento:** no módulo 3.74 esses NIDs só chamam as funções com nome (`0xA412E9CA` = `sceNearInitialize`,
+  `0x69EE6FB3` = `sceNearGetDiscoveredGifts`...), com os mesmos retornos; o HLE faz igual (`Near.cs`). Como o Initialize
+  dá certo, a contagem lida pelo jogo é 0.
 
 | NID | Biblioteca | Função | Comportamento mínimo |
 | --- | --- | --- | --- |
-| 0xBBCA5813 | SceNearUtil | `sceNearInitialize` | `0x80020405` (indisponível) |
+| 0xBBCA5813 | SceNearUtil | `sceNearInitialize` | 0 |
 | 0xFF3BC581 | SceNearUtil | `sceNearFinalize` | 0 |
-| 0x3F3F6D92 | SceNearUtil | `sceNearFinalizeAndLaunchNearApp` | 0; logar (não há app Near para abrir) |
-| 0x2ED36EE2 | SceNearUtil | `sceNearRefresh` | `0x80020404` |
-| 0xAEF3022A | SceNearUtil | `sceNearGetMyStatus` | `0x80020404` |
-| 0xAD264F5F | SceNearUtil | `sceNearGetNeighbors` | `0x80020404` |
-| 0x6C2E610F | SceNearUtil | `sceNearGetNewNeighbors` | `0x80020404` |
-| 0xE75A5A9B | SceNearUtil | `sceNearGetRecentNeighbors` | `0x80020404` |
-| 0xD393578E | SceNearUtil | `sceNearGetLastNeighborFoundDateTime` | `0x80020404` |
-| 0x146BE236 | SceNearUtil | `sceNearSetGift` | `0x80020404` |
-| 0x4CCE6A14 | SceNearUtil | `sceNearSetGift2` | `0x80020404` |
-| 0xDB8BAC35 | SceNearUtil | `sceNearGetGift` | `0x80020404` |
-| 0x8F3CC01C | SceNearUtil | `sceNearGetGiftStatus` | `0x80020404` |
-| 0x52021026 | SceNearUtil | `sceNearDeleteGift` | `0x80020404` |
-| 0xDE6F0859 | SceNearUtil | `sceNearGetDiscoveredGifts` | `0x80020404` |
-| 0x773ABEA9 | SceNearUtil | `sceNearGetDiscoveredGiftInfo` | `0x80020404` |
-| 0xEFE6F060 | SceNearUtil | `sceNearGetDiscoveredGiftSender` | `0x80020404` |
-| 0xA64D9D38 | SceNearUtil | `sceNearGetDiscoveredGiftStatus` | `0x80020404` |
-| 0x80D6C552 | SceNearUtil | `sceNearConvertDiscoveredGiftParam` | `0x80020404` |
-| 0x8CBEB2DA | SceNearUtil | `sceNearDeleteDiscoveredGift` | `0x80020404` |
-| 0x360D4A19 | SceNearUtil | `sceNearIgnoreDiscoveredGift` | `0x80020404` |
-| 0xF8C15008 | SceNearUtil | `sceNearOpenDiscoveredGiftImage` | `0x80020404` |
-| 0x2364D6BD | SceNearUtil | `sceNearReadDiscoveredGiftImage` | `0x80020404` |
-| 0x88A68D20 | SceNearUtil | `sceNearCloseDiscoveredGiftImage` | `0x80020404` |
-| 0x06807CA3 | SceNearUtil | `sceNearOpenReceivedGiftData` | `0x80020404` |
-| 0xB14145DD | SceNearUtil | `sceNearReadReceivedGiftData` | `0x80020404` |
-| 0x2F35C196 | SceNearUtil | `sceNearCloseReceivedGiftData` | `0x80020404` |
-| 0xB22CB01D | SceNearUtil | `sceNearLaunchNearAppForDownload` | `0x80020404`; logar |
-| 0xF3398774 | SceNearUtil | `sceNearLaunchNearAppForUpdate` | `0x80020404`; logar |
+| 0x3F3F6D92 | SceNearUtil | `sceNearFinalizeAndLaunchNearApp` | fecha e pede `near:010` ao shell |
+| 0x2ED36EE2 | SceNearUtil | `sceNearRefresh` | 0 |
+| 0xAEF3022A | SceNearUtil | `sceNearGetMyStatus` | 0, tudo zero |
+| 0xAD264F5F | SceNearUtil | `sceNearGetNeighbors` | 0 vizinhos |
+| 0x6C2E610F | SceNearUtil | `sceNearGetNewNeighbors` | 0 vizinhos |
+| 0xE75A5A9B | SceNearUtil | `sceNearGetRecentNeighbors` | 0 vizinhos |
+| 0xD393578E | SceNearUtil | `sceNearGetLastNeighborFoundDateTime` | `0x80104924` |
+| 0x146BE236 | SceNearUtil | `sceNearSetGift` | 0, guarda o presente |
+| 0x4CCE6A14 | SceNearUtil | `sceNearSetGift2` | 0, guarda o presente |
+| 0xDB8BAC35 | SceNearUtil | `sceNearGetGift` | 1 com o presente, 0 sem |
+| 0x8F3CC01C | SceNearUtil | `sceNearGetGiftStatus` | 0, estado 1 ou 0 |
+| 0x52021026 | SceNearUtil | `sceNearDeleteGift` | 0; `0x80104918` sem ele |
+| 0xDE6F0859 | SceNearUtil | `sceNearGetDiscoveredGifts` | 0 presentes |
+| 0x773ABEA9 | SceNearUtil | `sceNearGetDiscoveredGiftInfo` | `0x8010491E` |
+| 0xEFE6F060 | SceNearUtil | `sceNearGetDiscoveredGiftSender` | `0x8010491E` |
+| 0xA64D9D38 | SceNearUtil | `sceNearGetDiscoveredGiftStatus` | `0x8010491E` |
+| 0x80D6C552 | SceNearUtil | `sceNearConvertDiscoveredGiftParam` | `0x8010491E` |
+| 0x8CBEB2DA | SceNearUtil | `sceNearDeleteDiscoveredGift` | `0x8010491E` |
+| 0x360D4A19 | SceNearUtil | `sceNearIgnoreDiscoveredGift` | `0x8010491E` |
+| 0xF8C15008 | SceNearUtil | `sceNearOpenDiscoveredGiftImage` | `0x8010491E` |
+| 0x2364D6BD | SceNearUtil | `sceNearReadDiscoveredGiftImage` | `0x8010491B` |
+| 0x88A68D20 | SceNearUtil | `sceNearCloseDiscoveredGiftImage` | `0x8010491B` |
+| 0x06807CA3 | SceNearUtil | `sceNearOpenReceivedGiftData` | `0x8010491E` |
+| 0xB14145DD | SceNearUtil | `sceNearReadReceivedGiftData` | `0x8010491B` |
+| 0x2F35C196 | SceNearUtil | `sceNearCloseReceivedGiftData` | `0x8010491B` |
+| 0xB22CB01D | SceNearUtil | `sceNearLaunchNearAppForDownload` | `0x8010491E` |
+| 0xF3398774 | SceNearUtil | `sceNearLaunchNearAppForUpdate` | pede `near:010` ao shell |
 | 0xE493D3B8 | SceNearDialogUtil | `sceNearDialogInit` | 0 (padrão common dialog acima) |
 | 0x1341672D | SceNearDialogUtil | `sceNearDialogGetStatus` | 2 FINISHED (0 sem Init) |
 | 0xD46E5257 | SceNearDialogUtil | `sceNearDialogGetResult` | 0, result = 2 ABORTED |
 | 0x7790BDB4 | SceNearDialogUtil | `sceNearDialogAbort` | 0 |
 | 0xA3D52935 | SceNearDialogUtil | `sceNearDialogTerm` | 0 |
-| 0xECA38E35 | SceNearDialogUtil | `sceNearUtilityInitialize` | `0x80020405` |
+| 0xECA38E35 | SceNearDialogUtil | `sceNearUtilityInitialize` | 0 |
 | 0x52BBF4C5 | SceNearDialogUtil | `sceNearUtilityFinalize` | 0 |
-| 0x74E55A3B | SceNearDialogUtil | `sceNearUtilityRefresh` | `0x80020404` |
-| 0x1265745D | SceNearDialogUtil | `sceNearUtilityGetMyStatus` | `0x80020404` |
-| 0x61A68242 | SceNearDialogUtil | `sceNearUtilityGetNeighbors` | `0x80020404` |
-| 0x44A0F2B7 | SceNearDialogUtil | `sceNearUtilityGetNewNeighbors` | `0x80020404` |
-| 0xDA56F2F1 | SceNearDialogUtil | `sceNearUtilityGetRecentNeighbors` | `0x80020404` |
-| 0x9D6A7AD4 | SceNearDialogUtil | `sceNearUtilityGetLastNeighborFoundDateTime` | `0x80020404` |
-| 0x294693CB | SceNearDialogUtil | `sceNearUtilitySetGift` | `0x80020404` |
-| 0xDBEFB12E | SceNearDialogUtil | `sceNearUtilitySetGift2` | `0x80020404` |
-| 0x8CBD3BF9 | SceNearDialogUtil | `sceNearUtilityGetGift` | `0x80020404` |
-| 0xCCB5FF48 | SceNearDialogUtil | `sceNearUtilityGetGiftStatus` | `0x80020404` |
-| 0x722E8B53 | SceNearDialogUtil | `sceNearUtilityDeleteGift` | `0x80020404` |
-| 0xF684C554 | SceNearDialogUtil | `sceNearUtilityGetDiscoveredGifts` | `0x80020404` |
-| 0xAF4740D1 | SceNearDialogUtil | `sceNearUtilityGetDiscoveredGiftInfo` | `0x80020404` |
-| 0xE2A90639 | SceNearDialogUtil | `sceNearUtilityGetDiscoveredGiftSender` | `0x80020404` |
-| 0xD6FFC962 | SceNearDialogUtil | `sceNearUtilityGetDiscoveredGiftStatus` | `0x80020404` |
-| 0xF3FBFFE9 | SceNearDialogUtil | `sceNearUtilityConvertDiscoveredGiftParam` | `0x80020404` |
-| 0x44EA7FA3 | SceNearDialogUtil | `sceNearUtilityDeleteDiscoveredGift` | `0x80020404` |
-| 0xB04B9676 | SceNearDialogUtil | `sceNearUtilityIgnoreDiscoveredGift` | `0x80020404` |
-| 0xBF1B4BB9 | SceNearDialogUtil | `sceNearUtilityOpenDiscoveredGiftImage` | `0x80020404` |
-| 0x200D6143 | SceNearDialogUtil | `sceNearUtilityReadDiscoveredGiftImage` | `0x80020404` |
-| 0x3289BF4A | SceNearDialogUtil | `sceNearUtilityCloseDiscoveredGiftImage` | `0x80020404` |
-| 0x486BEBDB | SceNearDialogUtil | `sceNearUtilityOpenReceivedGiftData` | `0x80020404` |
-| 0x30C8B7A3 | SceNearDialogUtil | `sceNearUtilityReadReceivedGiftData` | `0x80020404` |
-| 0x28394CD7 | SceNearDialogUtil | `sceNearUtilityCloseReceivedGiftData` | `0x80020404` |
-| 0x6DBC14B8 | SceNearDialogUtil | `sceNearUtilityLaunchNearAppForDownload` | `0x80020404`; logar |
-| 0x8D32729E | SceNearDialogUtil | `sceNearUtilityLaunchNearAppForUpdate` | `0x80020404`; logar |
+| 0x74E55A3B | SceNearDialogUtil | `sceNearUtilityRefresh` | 0 |
+| 0x1265745D | SceNearDialogUtil | `sceNearUtilityGetMyStatus` | 0, tudo zero |
+| 0x61A68242 | SceNearDialogUtil | `sceNearUtilityGetNeighbors` | 0 vizinhos |
+| 0x44A0F2B7 | SceNearDialogUtil | `sceNearUtilityGetNewNeighbors` | 0 vizinhos |
+| 0xDA56F2F1 | SceNearDialogUtil | `sceNearUtilityGetRecentNeighbors` | 0 vizinhos |
+| 0x9D6A7AD4 | SceNearDialogUtil | `sceNearUtilityGetLastNeighborFoundDateTime` | `0x80104924` |
+| 0x294693CB | SceNearDialogUtil | `sceNearUtilitySetGift` | 0, guarda o presente |
+| 0xDBEFB12E | SceNearDialogUtil | `sceNearUtilitySetGift2` | 0, guarda o presente |
+| 0x8CBD3BF9 | SceNearDialogUtil | `sceNearUtilityGetGift` | 1 com o presente, 0 sem |
+| 0xCCB5FF48 | SceNearDialogUtil | `sceNearUtilityGetGiftStatus` | 0, estado 1 ou 0 |
+| 0x722E8B53 | SceNearDialogUtil | `sceNearUtilityDeleteGift` | 0; `0x80104918` sem ele |
+| 0xF684C554 | SceNearDialogUtil | `sceNearUtilityGetDiscoveredGifts` | 0 presentes |
+| 0xAF4740D1 | SceNearDialogUtil | `sceNearUtilityGetDiscoveredGiftInfo` | `0x8010491E` |
+| 0xE2A90639 | SceNearDialogUtil | `sceNearUtilityGetDiscoveredGiftSender` | `0x8010491E` |
+| 0xD6FFC962 | SceNearDialogUtil | `sceNearUtilityGetDiscoveredGiftStatus` | `0x8010491E` |
+| 0xF3FBFFE9 | SceNearDialogUtil | `sceNearUtilityConvertDiscoveredGiftParam` | `0x8010491E` |
+| 0x44EA7FA3 | SceNearDialogUtil | `sceNearUtilityDeleteDiscoveredGift` | `0x8010491E` |
+| 0xB04B9676 | SceNearDialogUtil | `sceNearUtilityIgnoreDiscoveredGift` | `0x8010491E` |
+| 0xBF1B4BB9 | SceNearDialogUtil | `sceNearUtilityOpenDiscoveredGiftImage` | `0x8010491E` |
+| 0x200D6143 | SceNearDialogUtil | `sceNearUtilityReadDiscoveredGiftImage` | `0x8010491B` |
+| 0x3289BF4A | SceNearDialogUtil | `sceNearUtilityCloseDiscoveredGiftImage` | `0x8010491B` |
+| 0x486BEBDB | SceNearDialogUtil | `sceNearUtilityOpenReceivedGiftData` | `0x8010491E` |
+| 0x30C8B7A3 | SceNearDialogUtil | `sceNearUtilityReadReceivedGiftData` | `0x8010491B` |
+| 0x28394CD7 | SceNearDialogUtil | `sceNearUtilityCloseReceivedGiftData` | `0x8010491B` |
+| 0x6DBC14B8 | SceNearDialogUtil | `sceNearUtilityLaunchNearAppForDownload` | `0x8010491E` |
+| 0x8D32729E | SceNearDialogUtil | `sceNearUtilityLaunchNearAppForUpdate` | pede `near:010` ao shell |
 
 ---
 

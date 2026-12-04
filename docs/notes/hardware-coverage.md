@@ -94,7 +94,7 @@ codecs, USB device port) stay in the hardware table above.
 | PS4 Remote Play (NPXS10013 "PS4 Link") | new item | opens its chooser (Remote Play / Second Screen); `libSceTeleportClient` is argument-checking HLE only (`SystemFallback.TeleportSulphaPromoter.cs`) |
 | PS3 Remote Play (NPXS10012) | new item | opens, draws the registration guide and number field (`system-apps.md`); no connection |
 | PS TV model (VTE-1000) | has an item | roadmap "Modelo PS TV (VTE-1000), o que falta"; section above |
-| Near (NPXS10000, `libSceNearUtil`) | new item | app opens to the intro pages (fix/system-apps-7); `Hle/Modules/Near.cs` answers "service unavailable" |
+| Near (NPXS10000, `libSceNearUtil`) | new item | app opens to the intro pages (fix/system-apps-7); games get a console without the Near server (`Hle/Modules/Near.Client.cs`, `NearHleTests`): it initializes, nobody was met; the firmware's own service does not answer them yet |
 | Party (NPXS10001, `SceNpParty`, voice) | new item | app opens to "Sign up for PSN"; `sceNpPartyGetState` = no party (`docs/hle/E2-np.md`) |
 | Content Manager: memory card side (NPXS10026) | works | menu and "Manage Content on Memory Card" run from the firmware app (`system-apps.md`; roadmap "Validar a fundo TODOS os apps do sistema", [x]) |
 | Content Manager over USB (PC, PS3) | has an item | roadmap "Porta USB de dispositivo conectada a um host emulado" |

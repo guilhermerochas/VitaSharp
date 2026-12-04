@@ -170,32 +170,14 @@ public sealed class LocationPerfHleTests(GuestMemoryFixture fixture)
     }
 
     [Fact]
-    public void NearIsUnavailableAndDialogFinishesAborted()
+    public void NearDialogFinishesAborted()
     {
         var n = new NearUtil();
-        uint id = fixture.Memory.Alloc(0x40, "near-id"), mem = fixture.Memory.Alloc(8, "near-mem");
-        GuestMemory.WriteCString(id, "NPWR01234_00");
-        GuestMemory.W32(mem, 0x81000000);
-        GuestMemory.W32(mem + 4, 0x40000);
-        Assert.Equal(NearUtil.ERR_INVALID_ARG, Call(n, "sceNearInitialize", 0u, mem, 0u));
-        GuestMemory.W32(mem + 4, 0x3FFFF);
-        Assert.Equal(NearUtil.ERR_NO_MEMORY, Call(n, "sceNearInitialize", id, mem, 0u));
-        GuestMemory.W32(mem + 4, 0x40000);
-        GuestMemory.WriteCString(id, "npwr01234_00");
-        Assert.Equal(NearUtil.ERR_INVALID_COMM_ID, Call(n, "sceNearInitialize", id, mem, 0u));
-        GuestMemory.WriteCString(id, "NPWR01234_00");
-        Assert.Equal(NearUtil.ERR_NOT_SUPPORTED, Call(n, "sceNearInitialize", id, mem, 0u)); // no Near service
-        Assert.Equal(NearUtil.ERR_NOT_SUPPORTED, Call(n, "sceNearUtilityInitialize"));
-        Assert.Equal(NearUtil.ERR_NOT_INITIALIZED, Call(n, "sceNearNotInitialized"));
-        // early-SDK NIDs: the rest report "nothing" without writing
-        Assert.Equal(0, Call(n, "NearE608000B", 0u));
-        Assert.Equal(0, Call(n, "NearEarlyNothing"));
-
         uint r = fixture.Memory.Alloc(0x40, "near-dlg");
         GuestMemory.W32(r, 0xFFFFFFFF);
         GuestMemory.W32(r + 4, 0x11223344);
         Assert.Equal(NearUtil.DialogNone, Call(n, "sceNearDialogGetStatus"));
-        Assert.Equal(NearUtil.ERR_NOT_RUNNING, Call(n, "sceNearDialogGetResult", r));
+        Assert.Equal(NearUtil.ERR_DIALOG_NOT_RUNNING, Call(n, "sceNearDialogGetResult", r));
         Assert.Equal(0, Call(n, "sceNearDialogInit", 0u));
         Assert.Equal(NearUtil.DialogFinished, Call(n, "sceNearDialogGetStatus"));
         Assert.Equal(0, Call(n, "sceNearDialogGetResult", r));

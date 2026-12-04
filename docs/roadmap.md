@@ -2643,13 +2643,14 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   pela internet) e o fluxo de vídeo/controle. Módulo: o app NPXS10012 (as bibliotecas de rede e de sessão que ele
   importa não foram listadas). Por onde começar: `imports NPXS10012` para listar as bibliotecas e o que o HLE ainda
   não serve, e um PS3 de mentira no teste que atende o registro.
-- [ ] [P3][M] Near (NPXS10000 e `libSceNearUtil`; `docs/notes/hardware-coverage.md`). Hoje o app abre, mostra as
-  páginas de introdução e "Sign up for PSN" (`docs/notes/system-apps.md`, fix/system-apps-7), e o `NearUtil` do HLE
-  responde "serviço indisponível" (`Hle/Modules/Near.cs`: Initialize falha depois das checagens, o resto "não
-  inicializado"). Falta: o serviço (presenças e presentes de vizinhos pela posição e pela PSN; a localização já tem
-  fonte, ver "GPS / location") e o servidor IPC do app que o `sceNearInitialize` espera. Por onde começar: ler no
-  `libSceNearUtil` 3.74 o que o Initialize pede ao app (sceAppMgrLaunchAppByUri e o IPC) e fazer o app do firmware
-  responder; sem servidor Near o resto segue "indisponível", como num console sem rede.
+- [ ] [P3][M] Near (NPXS10000 e `libSceNearUtil`; `docs/notes/hardware-coverage.md`). Feito (feat/near, 03/12/2026): o
+  HLE responde aos jogos como um Vita sem o servidor Near (inicializa, nenhum vizinho, nenhum presente descoberto, o
+  presente que o jogo deixa fica guardado; `NearHleTests`) e o F8 tem a linha `near:`. Conferido no
+  Uncharted: Golden Abyss (Initialize 0, contagens 0, a primeira fase carrega e segue rodando).
+  Falta: com o shell aberto, quem deve responder é o serviço do firmware (`nearutil:`, app NPXS10032, IPMI
+  "NearUtilService"; `docs/notes/system-apps.md`). Por onde começar: carregar o `libSceNearUtil` do firmware no jogo
+  (sysmodule 0x2B) quando há shell, com teste de cliente e servidor IPC simulados e do app fechado no meio do pedido (o
+  módulo tenta por até 45 s). Impossível sem o servidor da Sony: presença e presentes de outros consoles.
 - [ ] [P3][G] Party (NPXS10001, `SceNpParty`/`SceNpPartyGameUtil`, voz; `docs/notes/hardware-coverage.md`,
   `docs/notes/online-features.md`). Hoje o app abre e mostra "Sign up for PSN"/"You must sign in" (sem conta) e o
   `sceNpPartyGetState` do HLE diz "fora de party" (`docs/hle/E2-np.md`, 0x80553402). Falta: a sala de party
