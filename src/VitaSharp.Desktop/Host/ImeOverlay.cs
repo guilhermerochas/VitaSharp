@@ -128,16 +128,16 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
                 Edit(e => e.Delete());
                 break;
             case Key.Left:
-                Edit(e => e.Move(-1), caretOnly: true);
+                Edit(e => e.Move(-1));
                 break;
             case Key.Right:
-                Edit(e => e.Move(1), caretOnly: true);
+                Edit(e => e.Move(1));
                 break;
             case Key.Home:
-                Edit(e => e.MoveTo(0), caretOnly: true);
+                Edit(e => e.MoveTo(0));
                 break;
             case Key.End:
-                Edit(e => e.MoveTo(e.Text.Length), caretOnly: true);
+                Edit(e => e.MoveTo(e.Text.Length));
                 break;
             case Key.V when _window.IsControlDown:
                 string clip = _window.ClipboardText;
@@ -182,7 +182,7 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
         }
     }
 
-    void Edit(Func<TextEntry, bool> edit, bool caretOnly = false)
+    void Edit(Func<TextEntry, bool> edit)
     {
         Action<string, int>? changed;
         string text;
@@ -198,12 +198,8 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
             text = e.Text;
             caret = e.Caret;
         }
-        // SceIme reports text edits; a caret move alone is not echoed (UPDATE_CARET comes from the game's own SetCaret)
-        if (!caretOnly)
-        {
-            changed?.Invoke(text, caret);
-        }
 
+        changed?.Invoke(text, caret);
         Redraw();
     }
 

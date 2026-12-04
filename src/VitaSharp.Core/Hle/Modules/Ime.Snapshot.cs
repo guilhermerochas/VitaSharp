@@ -7,7 +7,7 @@ namespace VitaSharp.Core.Hle.Modules;
 /// waiting for the next sceImeUpdate. The host keyboard is not state of the game: the running session's is closed and,
 /// when the loaded session is open, the host keyboard opens again on its text (automated runs with --ime-text typed it
 /// at sceImeOpen already: their events are in the loaded queue).</summary>
-[GenerateSnapshot, SnapshotIgnoreFields("GuestCallOverride", "_backend")]
+[GenerateSnapshot, SnapshotIgnoreFields("GuestCallOverride", "_backend", "_hostText", "_hostCaret")]
 public sealed partial class Ime
 {
     void LoadExtra(SnapshotReader r)
@@ -16,7 +16,7 @@ public sealed partial class Ime
         ITextInputBackend? reopen = null;
         int session;
         string text;
-        uint maxLen, type, option;
+        uint maxLen, type;
         lock (_lock)
         {
             running = _backend;
@@ -30,13 +30,15 @@ public sealed partial class Ime
             text = _text;
             maxLen = _maxLen;
             type = _type;
-            option = _option;
+            _hostText = text;
+            _hostCaret = text.Length; // where a keyboard opens
         }
 
         running?.End();
         if (reopen != null)
         {
-            BeginHostKeyboard(reopen, session, text, maxLen, type, option);
+            BeginHostKeyboard(reopen, session, text, maxLen, type);
+            UpdateHostKeyboard();
         }
     }
 }

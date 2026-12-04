@@ -1,4 +1,3 @@
-using System.Text;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
@@ -14,26 +13,36 @@ namespace VitaSharp.Core.Hle.Modules;
 /// sceImeDialog) the text is "typed" and Enter pressed right after OPEN; otherwise text comes from
 /// <see cref="HostServices.TextInput"/> when the front-end provides a keyboard. Without either the IME stays open and
 /// only OPEN is delivered.
+/// The text and its caret are the game's side's, as in the firmware's libime: the keyboard says what was typed or deleted,
+/// the game's filter sees only what was typed, and it goes in at the caret the game chose. The host keyboard keeps a text of
+/// its own and is told when the two differ (<see cref="UpdateHostKeyboard"/>).
 /// There is no pre-edit (kana/hangul composition): preeditLength is always 0.
 /// </summary>
 public sealed partial class Ime : HleModule
 {
     internal const int ERR_ALREADY_OPENED = unchecked((int)0x80100700), ERR_NOT_OPENED = unchecked((int)0x80100701),
-        ERR_INVALID_POINTER = unchecked((int)0x80100702), ERR_INVALID_TEXT = unchecked((int)0x80100706),
+        ERR_INVALID_POINTER = unchecked((int)0x80100702), ERR_INVALID_PARAM = unchecked((int)0x80100703), ERR_INVALID_TEXT = unchecked((int)0x80100706),
         ERR_INVALID_SUPPORTED_LANGUAGES = unchecked((int)0x80100713), ERR_INVALID_TYPE = unchecked((int)0x80100714),
         ERR_INVALID_OPTION = unchecked((int)0x80100715), ERR_INVALID_WORK = unchecked((int)0x80100716),
-        ERR_INVALID_ARG = unchecked((int)0x80100717), ERR_INVALID_HANDLER = unchecked((int)0x80100718),
+        ERR_INVALID_HANDLER = unchecked((int)0x80100718),
         ERR_INVALID_MAX_TEXT_LENGTH = unchecked((int)0x80100719), ERR_INVALID_INPUT_TEXT_BUFFER = unchecked((int)0x8010071A),
         ERR_INVALID_RESERVED = unchecked((int)0x8010071B), ERR_INVALID_ENTER_LABEL = unchecked((int)0x8010071C);
 
     internal const uint EVENT_OPEN = 0, EVENT_UPDATE_TEXT = 1, EVENT_UPDATE_CARET = 2, EVENT_CHANGE_SIZE = 3,
         EVENT_PRESS_CLOSE = 4, EVENT_PRESS_ENTER = 5;
-    const uint MaxTextLength = 2048, OptionMultiline = 1, LanguageMask = 0xFFFFF;
+    const uint MaxTextLength = 2048, LanguageMask = 0xFFFFF;
+    /// <summary>No automatic capitals, no predicted words. Several lines (1) are only for sceImeDialog.</summary>
+    const uint OptionMask = 6;
     const uint EventSize = 0x2C;
-    /// <summary>Scratch layout: event at 0, filter outTextLength at 0x30, srcText at 0x100, outText after it.</summary>
-    const uint ScratchSize = 0x100 + 4 * (MaxTextLength + 1);
-    /// <summary>Keyboard rectangle reported by OPEN (screen 960x544). Real height to confirm on hardware.</summary>
-    internal const uint KeyboardHeight = 272;
+
+    /// <summary>The longest text the keyboard types at once, and the longest the game's filter may answer.</summary>
+    const int MaxTyped = 30, MaxFiltered = 90;
+
+    /// <summary>Scratch layout: event at 0, filter outTextLength at 0x30, srcText at 0x100, outText at 0x200.</summary>
+    const uint ScratchSize = 0x200 + 2 * (MaxFiltered + 1);
+
+    /// <summary>Height of the keyboard's rectangle in the OPEN event (screen 960x544), without the row of predicted words.</summary>
+    internal const uint KeyboardHeight = 247;
 
     /// <summary>An event waiting for the next sceImeUpdate.</summary>
     [GenerateSnapshot]
@@ -42,6 +51,12 @@ public sealed partial class Ime : HleModule
         public uint Id;
         public string? Text;
         public int Caret;
+
+        /// <summary>The host keyboard's text and caret before this edit (null in the states of builds before it).</summary>
+        [SnapshotMissing]
+        public string? Before;
+        [SnapshotMissing]
+        public int CaretBefore;
 
         /// <summary>An event a save state loads into.</summary>
         public Pending()
@@ -61,7 +76,7 @@ public sealed partial class Ime : HleModule
     readonly Queue<Pending> _events = new();
     bool _open;
     int _session;
-    uint _handler, _arg, _filter, _buffer, _maxLen, _option;
+    uint _handler, _arg, _filter, _buffer, _maxLen;
     /// <summary>The keyboard type of the open session (SceImeParam.type), for the host keyboard a load reopens.</summary>
     [SnapshotMissing]
     uint _type;
@@ -69,6 +84,9 @@ public sealed partial class Ime : HleModule
     int _caret;
     uint _scratch;
     ITextInputBackend? _backend;
+    /// <summary>What the host keyboard has: its last edit, or what it was last told.</summary>
+    string _hostText = "";
+    int _hostCaret;
 
     /// <summary>Test hook: replaces the guest call made for the handler/filter (null = the calling guest thread).</summary>
     internal Func<uint, uint[], uint>? GuestCallOverride;
@@ -88,7 +106,7 @@ public sealed partial class Ime : HleModule
     [Hle]
     int sceImeOpen(uint param)
     {
-        if (param == 0) return ERR_INVALID_POINTER;
+        if (param == 0) return ERR_INVALID_PARAM;
         ulong languages = GuestMemory.Read<ulong>(param + 8);
         uint type = GuestMemory.R32(param + 0x14), option = GuestMemory.R32(param + 0x18), work = GuestMemory.R32(param + 0x1C);
         uint arg = GuestMemory.R32(param + 0x20), handler = GuestMemory.R32(param + 0x24), filter = GuestMemory.R32(param + 0x28);
@@ -101,13 +119,16 @@ public sealed partial class Ime : HleModule
         if (buffer == 0) return ERR_INVALID_INPUT_TEXT_BUFFER;
         if (maxLen == 0 || maxLen > MaxTextLength) return ERR_INVALID_MAX_TEXT_LENGTH;
         if (type > 5) return ERR_INVALID_TYPE;
-        if ((option & ~7u) != 0) return ERR_INVALID_OPTION;
+        if ((option & ~OptionMask) != 0) return ERR_INVALID_OPTION;
         if (enterLabel > 3) return ERR_INVALID_ENTER_LABEL;
         for (uint i = 0; i < 7; i++)
             if (GuestMemory.Read<byte>(param + 0x39 + i) != 0) return ERR_INVALID_RESERVED;
         if ((languages & ~(ulong)LanguageMask) != 0) return ERR_INVALID_SUPPORTED_LANGUAGES;
-        string initial = CommonDialog.ReadUtf16(initialText, (int)maxLen + 1);
-        if (initial.Length > maxLen) return ERR_INVALID_TEXT;
+        string initial = CommonDialog.ReadUtf16(initialText, (int)maxLen);
+        if (!IsKeyboardText(initial))
+        {
+            return ERR_INVALID_TEXT;
+        }
 
         ITextInputBackend? backend;
         int session;
@@ -115,38 +136,39 @@ public sealed partial class Ime : HleModule
         {
             _open = true;
             _session++;
-            _handler = handler; _arg = arg; _filter = filter; _buffer = buffer; _maxLen = maxLen; _option = option;
+            _handler = handler; _arg = arg; _filter = filter; _buffer = buffer; _maxLen = maxLen;
             _type = type;
             _text = initial;
             _caret = initial.Length;
             _events.Clear();
             _events.Enqueue(new Pending(EVENT_OPEN, null, 0));
+            _hostText = initial;
+            _hostCaret = initial.Length;
             CommonDialog.WriteUtf16(buffer, initial, (int)maxLen);
             backend = _backend = Emu?.Host.TextInput;
             session = _session;
         }
-        Log.WarnOnce("ime-rect", $"sceIme: keyboard rectangle reported as 960x{KeyboardHeight} (height to confirm)");
         if (CommonDialog.ImeDefaultText is { } scripted)
         {
             // automated runs: the user "types" --ime-text and presses Enter (same source as sceImeDialog), even when a
             // host keyboard exists
             lock (_lock) _backend = null;
             string t = scripted.Replace("\r\n", "\n");
-            Post(session, new Pending(EVENT_UPDATE_TEXT, t, t.Length));
+            PostEdit(session, t, t.Length);
             Post(session, new Pending(EVENT_PRESS_ENTER, null, 0));
         }
         else if (backend != null)
         {
-            BeginHostKeyboard(backend, session, initial, maxLen, type, option);
+            BeginHostKeyboard(backend, session, initial, maxLen, type);
         }
         else Log.WarnOnce("ime-nokeyboard", "sceIme: no host keyboard and no --ime-text: the IME stays open without input");
         return 0;
     }
 
-    void BeginHostKeyboard(ITextInputBackend backend, int session, string text, uint maxLen, uint type, uint option)
+    void BeginHostKeyboard(ITextInputBackend backend, int session, string text, uint maxLen, uint type)
     {
-        backend.Begin(text, (int)maxLen, (int)type, (option & OptionMultiline) != 0,
-            (t, c) => Post(session, new Pending(EVENT_UPDATE_TEXT, t, c)),
+        backend.Begin(text, (int)maxLen, (int)type, multiline: false,
+            (t, c) => PostEdit(session, t, c),
             () => Post(session, new Pending(EVENT_PRESS_ENTER, null, 0)),
             () => Post(session, new Pending(EVENT_PRESS_CLOSE, null, 0)));
     }
@@ -158,8 +180,29 @@ public sealed partial class Ime : HleModule
             if (_open && session == _session) _events.Enqueue(e);
     }
 
+    /// <summary>The host keyboard's text or caret changed (any thread).</summary>
+    void PostEdit(int session, string text, int caret)
+    {
+        lock (_lock)
+        {
+            bool sameText = text == _hostText;
+            if (!_open || session != _session || (sameText && caret == _hostCaret))
+            {
+                return;
+            }
+
+            _events.Enqueue(new Pending(sameText ? EVENT_UPDATE_CARET : EVENT_UPDATE_TEXT, text, caret)
+            {
+                Before = _hostText,
+                CaretBefore = _hostCaret,
+            });
+            _hostText = text;
+            _hostCaret = caret;
+        }
+    }
+
     /// <summary>Front-end/test entry points equivalent to the host keyboard callbacks.</summary>
-    internal void HostTextChanged(string text, int caret) { lock (_lock) Post(_session, new Pending(EVENT_UPDATE_TEXT, text, caret)); }
+    internal void HostTextChanged(string text, int caret) { lock (_lock) PostEdit(_session, text, caret); }
     internal void HostEnter() { lock (_lock) Post(_session, new Pending(EVENT_PRESS_ENTER, null, 0)); }
     internal void HostClose() { lock (_lock) Post(_session, new Pending(EVENT_PRESS_CLOSE, null, 0)); }
 
@@ -167,80 +210,217 @@ public sealed partial class Ime : HleModule
     [Hle]
     int sceImeUpdate()
     {
-        Pending[] batch;
-        int session;
+        int count, session;
         lock (_lock)
         {
-            if (!_open) return ERR_NOT_OPENED;
-            batch = _events.ToArray();
-            _events.Clear();
+            if (!_open)
+            {
+                return ERR_NOT_OPENED;
+            }
+
+            count = _events.Count;
             session = _session;
         }
-        uint ev = Scratch();
-        foreach (var p in batch)
+
+        for (; count > 0; count--)
         {
+            Pending pending;
             lock (_lock)
-                if (!_open || _session != session) break; // closed (or reopened) by the handler
-            GuestMemory.Fill(ev, 0, EventSize);
-            GuestMemory.W32(ev, p.Id);
-            switch (p.Id)
             {
-                case EVENT_OPEN:
-                case EVENT_CHANGE_SIZE:
-                    GuestMemory.W32(ev + 4, 0);
-                    GuestMemory.W32(ev + 8, 544 - KeyboardHeight);
-                    GuestMemory.W32(ev + 12, 960);
-                    GuestMemory.W32(ev + 16, KeyboardHeight);
+                if (!IsSession(session) || !_events.TryDequeue(out pending!))
+                {
                     break;
-                case EVENT_UPDATE_TEXT:
-                    if (!ApplyText(ev, p.Text ?? "", p.Caret)) continue;
-                    break;
-                case EVENT_UPDATE_CARET:
-                    GuestMemory.W32(ev + 4, (uint)p.Caret);
-                    break;
+                }
             }
-            CallGuest(_handler, _arg, ev);
+
+            Deliver(pending, session);
         }
+
+        UpdateHostKeyboard();
         return 0;
     }
 
-    /// <summary>Runs the filter, stores the new text in inputTextBuffer and fills SceImeEditText at ev+4.
-    /// Returns false when the filter rejected the edit.</summary>
-    bool ApplyText(uint ev, string text, int caret)
+    /// <summary>False once the handler closed (or reopened) the keyboard.</summary>
+    bool IsSession(int session)
     {
-        uint max, buffer, filter, option;
-        string old;
-        lock (_lock) { max = _maxLen; buffer = _buffer; filter = _filter; option = _option; old = _text; }
-        if ((option & OptionMultiline) == 0) text = text.Replace("\n", "");
-        if (text.Length > max) text = text[..(int)max];
-        if (filter != 0)
-        {
-            uint scratch = Scratch(), outLen = scratch + 0x30, src = scratch + 0x100, dst = src + 2 * (MaxTextLength + 1);
-            CommonDialog.WriteUtf16(src, text, (int)max);
-            GuestMemory.W32(outLen, 0);
-            GuestMemory.Write<ushort>(dst, 0);
-            int r = (int)CallGuest(filter, dst, outLen, src, (uint)text.Length);
-            if (r < 0) return false;
-            uint n = Math.Min(GuestMemory.R32(outLen), max);
-            text = Encoding.Unicode.GetString(GuestMemory.Span(dst, (int)n * 2));
-        }
-        int prefix = 0;
-        while (prefix < old.Length && prefix < text.Length && old[prefix] == text[prefix]) prefix++;
-        caret = Math.Clamp(caret, 0, text.Length);
         lock (_lock)
         {
-            _text = text;
-            _caret = caret;
+            return _open && _session == session;
         }
-        CommonDialog.WriteUtf16(buffer, text, (int)max);
-        // SceImeEditText: preeditIndex, preeditLength, caretIndex, str, editIndex, editLengthChange
-        GuestMemory.W32(ev + 4, (uint)caret);
-        GuestMemory.W32(ev + 8, 0);
-        GuestMemory.W32(ev + 12, (uint)caret);
-        GuestMemory.W32(ev + 16, buffer);
-        GuestMemory.W32(ev + 20, (uint)prefix);
-        GuestMemory.W32(ev + 24, (uint)(text.Length - old.Length));
-        return true;
+    }
+
+    void Deliver(Pending pending, int session)
+    {
+        switch (pending.Id)
+        {
+            case EVENT_OPEN:
+                SendEvent(EVENT_OPEN, 0, 544 - KeyboardHeight, 960, KeyboardHeight);
+                lock (_lock)
+                {
+                    if (!IsSession(session))
+                    {
+                        return;
+                    }
+
+                    _caret = _text.Length;
+                }
+
+                SendText(0, 0); // the game's first look at the text it opened the keyboard with
+                break;
+            case EVENT_UPDATE_TEXT:
+                ApplyEdit(pending, session);
+                break;
+            case EVENT_UPDATE_CARET:
+                int caret;
+                lock (_lock)
+                {
+                    caret = Math.Clamp(pending.Before == null ? pending.Caret : _caret + pending.Caret - pending.CaretBefore, 0, _text.Length);
+                    _caret = caret;
+                }
+
+                SendEvent(EVENT_UPDATE_CARET, (uint)caret, 0, 0, 0);
+                break;
+            default:
+                SendEvent(pending.Id, 0, 0, 0, 0);
+                break;
+        }
+    }
+
+    /// <summary>Does the host keyboard's edit to the game's text. It is taken by its distance from the caret: the game may have
+    /// moved it, changed the text or refused an earlier edit since.</summary>
+    void ApplyEdit(Pending edit, int session)
+    {
+        string now = edit.Text ?? "";
+        string typed;
+        int at, deleted;
+        lock (_lock)
+        {
+            string before = edit.Before ?? _text;
+            int caretBefore = edit.Before == null ? _caret : edit.CaretBefore;
+            (int start, deleted, typed) = FindEdit(before, now, Math.Clamp(edit.Caret, 0, now.Length));
+            at = Math.Clamp(_caret + start - caretBefore, 0, _text.Length);
+            deleted = Math.Clamp(_caret + start - caretBefore + deleted, at, _text.Length) - at;
+            _text = _text.Remove(at, deleted);
+            _caret = at;
+        }
+
+        if (deleted > 0)
+        {
+            SendText(at, -deleted);
+        }
+
+        typed = string.Concat(typed.Where(IsKeyboardCharacter));
+        for (int i = 0; i < typed.Length && IsSession(session); i += MaxTyped)
+        {
+            Type(typed.Substring(i, Math.Min(MaxTyped, typed.Length - i)), session);
+        }
+    }
+
+    /// <summary>Puts what the game's filter lets through, and what fits, at the caret. The game gets the event also when
+    /// nothing is left.</summary>
+    void Type(string typed, int session)
+    {
+        if (_filter != 0)
+        {
+            uint outLength = Scratch() + 0x30, source = _scratch + 0x100, output = _scratch + 0x200;
+            CommonDialog.WriteUtf16(source, typed, MaxTyped);
+            GuestMemory.W32(outLength, MaxFiltered);
+            GuestMemory.Write<ushort>(output, 0);
+            if (CallGuest(_filter, output, outLength, source, (uint)typed.Length) != 0) // 0: as it was typed
+            {
+                typed = CommonDialog.ReadUtf16(output, (int)Math.Min(GuestMemory.R32(outLength), MaxFiltered));
+            }
+        }
+
+        int at, length;
+        lock (_lock)
+        {
+            if (!IsSession(session))
+            {
+                return;
+            }
+
+            at = _caret;
+            length = Math.Clamp((int)_maxLen - _text.Length, 0, typed.Length);
+            _text = _text.Insert(at, typed[..length]);
+            _caret += length;
+        }
+
+        SendText(at, length);
+    }
+
+    /// <summary>The place, the deleted length and the new characters that make <paramref name="before"/> the text
+    /// <paramref name="now"/>, whose caret is after what was typed.</summary>
+    static (int Start, int Deleted, string Typed) FindEdit(string before, string now, int caret)
+    {
+        int tail = 0;
+        while (tail < now.Length - caret && tail < before.Length && before[^(tail + 1)] == now[^(tail + 1)])
+        {
+            tail++;
+        }
+
+        int start = 0;
+        while (start < before.Length - tail && start < now.Length - tail && before[start] == now[start])
+        {
+            start++;
+        }
+
+        return (start, before.Length - tail - start, now[start..^tail]);
+    }
+
+    /// <summary>The Vita's keyboard has no line breaks and nothing outside the BMP, and the game may not give it any.</summary>
+    static bool IsKeyboardCharacter(char c) => c is not ('\n' or '\r') && !char.IsSurrogate(c);
+
+    static bool IsKeyboardText(string text) => text.All(IsKeyboardCharacter);
+
+    /// <summary>Stores the text in inputTextBuffer and tells the game (SceImeEditText).</summary>
+    void SendText(int editIndex, int lengthChange)
+    {
+        int caret;
+        lock (_lock)
+        {
+            CommonDialog.WriteUtf16(_buffer, _text, (int)_maxLen);
+            caret = _caret;
+        }
+
+        // preeditIndex, preeditLength, caretIndex, str, editIndex, editLengthChange
+        SendEvent(EVENT_UPDATE_TEXT, 0, 0, (uint)caret, _buffer, (uint)editIndex, (uint)lengthChange);
+    }
+
+    void SendEvent(uint id, uint first, uint second, uint third, uint fourth, uint fifth = 0, uint sixth = 0)
+    {
+        uint data = Scratch();
+        GuestMemory.Fill(data, 0, EventSize);
+        GuestMemory.W32(data, id);
+        GuestMemory.W32(data + 4, first);
+        GuestMemory.W32(data + 8, second);
+        GuestMemory.W32(data + 12, third);
+        GuestMemory.W32(data + 16, fourth);
+        GuestMemory.W32(data + 20, fifth);
+        GuestMemory.W32(data + 24, sixth);
+        CallGuest(_handler, _arg, data);
+    }
+
+    /// <summary>Gives the host keyboard the game's text and caret when they are not its own: the game changed them, or did not
+    /// take an edit as it was typed. With edits still waiting, it is left for the sceImeUpdate that delivers them.</summary>
+    void UpdateHostKeyboard()
+    {
+        ITextInputBackend? backend;
+        string text;
+        int caret;
+        lock (_lock)
+        {
+            if (_backend == null || (_text == _hostText && _caret == _hostCaret) || _events.Any(e => e.Before != null))
+            {
+                return;
+            }
+
+            backend = _backend;
+            text = _hostText = _text;
+            caret = _hostCaret = _caret;
+        }
+
+        backend.SetText(text, caret);
     }
 
     /// <summary>The game replaces the text: buffer and state are updated, the caret goes to the end. No UPDATE_TEXT is
@@ -248,41 +428,55 @@ public sealed partial class Ime : HleModule
     [Hle]
     int sceImeSetText(uint text, uint length)
     {
-        ITextInputBackend? backend;
-        string s;
+        if (text == 0)
+        {
+            return ERR_INVALID_POINTER;
+        }
+
         lock (_lock)
         {
-            if (!_open) return ERR_NOT_OPENED;
-            if (text == 0 && length > 0) return ERR_INVALID_POINTER;
-            if (length > _maxLen) return ERR_INVALID_TEXT;
-            s = length == 0 ? "" : Encoding.Unicode.GetString(GuestMemory.Span(text, (int)length * 2));
-            int nul = s.IndexOf('\0');
-            if (nul >= 0) s = s[..nul];
-            _text = s;
-            _caret = s.Length;
-            CommonDialog.WriteUtf16(_buffer, s, (int)_maxLen);
-            backend = _backend;
+            if (!_open)
+            {
+                return ERR_NOT_OPENED;
+            }
+
+            string replacement = CommonDialog.ReadUtf16(text, (int)Math.Min(length, MaxTextLength));
+            if (!IsKeyboardText(replacement))
+            {
+                return ERR_INVALID_TEXT;
+            }
+
+            _text = replacement.Length > _maxLen ? replacement[..(int)_maxLen] : replacement;
+            _caret = _text.Length;
+            CommonDialog.WriteUtf16(_buffer, _text, (int)_maxLen);
         }
-        backend?.SetText(s, s.Length);
+
+        UpdateHostKeyboard();
         return 0;
     }
 
-    /// <summary>SceImeCaret (0x10): x, y, height, index. Moves the logical caret; an UPDATE_CARET is queued when it moved.</summary>
+    /// <summary>SceImeCaret (0x10): x, y, height, index. Moves the caret, where the next character goes; the game is not told
+    /// of its own move.</summary>
     [Hle]
     int sceImeSetCaret(uint caret)
     {
         lock (_lock)
         {
-            if (!_open) return ERR_NOT_OPENED;
-            if (caret == 0) return ERR_INVALID_POINTER;
-            uint index = GuestMemory.R32(caret + 12);
-            if (index > _text.Length) return ERR_INVALID_ARG;
-            if (index != _caret)
+            if (!_open)
             {
-                _caret = (int)index;
-                _events.Enqueue(new Pending(EVENT_UPDATE_CARET, null, (int)index));
+                return ERR_NOT_OPENED;
             }
+
+            uint index = caret == 0 ? uint.MaxValue : GuestMemory.R32(caret + 12);
+            if (index > _text.Length)
+            {
+                return ERR_INVALID_PARAM;
+            }
+
+            _caret = (int)index;
         }
+
+        UpdateHostKeyboard();
         return 0;
     }
 
@@ -293,7 +487,7 @@ public sealed partial class Ime : HleModule
         lock (_lock)
         {
             if (!_open) return ERR_NOT_OPENED;
-            return preedit == 0 ? ERR_INVALID_POINTER : 0;
+            return preedit == 0 ? ERR_INVALID_PARAM : 0;
         }
     }
 

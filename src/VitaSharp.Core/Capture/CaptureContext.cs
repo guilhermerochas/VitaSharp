@@ -137,6 +137,8 @@ public static class CaptureContext
         sb.AppendLine(Kernel.Scheduler.ModeLine());
         // waiting for the player, loading or busy (Input/InputWaitMonitor.cs): report.txt's "Screen state"
         sb.AppendLine($"screen: {Input.InputWaitMonitor.Describe()}");
+        // the keyboard a game opens itself (Hle/Modules/Ime.Capture.cs): report.txt's "Screen state"
+        sb.AppendLine(Hle.Modules.Ime.CaptureLine(vitaSystem.Processes));
         if (RearCameraInfo is { } rearCamera)
         {
             sb.AppendLine("rear camera: " + rearCamera());

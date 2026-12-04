@@ -1669,6 +1669,10 @@ public static class CaptureAnalyzer
             {
                 lines.Add("  at the stop: " + l["screen: ".Length..]);
             }
+            else if (l.StartsWith(Hle.Modules.Ime.CapturePrefix, StringComparison.Ordinal))
+            {
+                lines.Add("  " + l);
+            }
         }
 
         string log = Path.Combine(dir, "log.txt");

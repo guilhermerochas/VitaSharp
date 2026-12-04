@@ -377,13 +377,15 @@ public sealed class InputWaitDetectorTests(GuestMemoryFixture fixture) : IDispos
         try
         {
             File.WriteAllLines(Path.Combine(dir, "context.txt"), ["[start of the recording]", "screen: ACTIVE: A — the picture changes", "",
-                "[stop of the recording]", "where: game A in front", "screen: WAITING FOR INPUT: A — reads front touch 60/s, ctrl buttons 0/s, rear touch 0/s; screen static since frame 77"]);
+                "[stop of the recording]", "where: game A in front", "screen: WAITING FOR INPUT: A — reads front touch 60/s, ctrl buttons 0/s, rear touch 0/s; screen static since frame 77",
+                "game keyboard: open, caret 2 of 5 characters"]);
             File.WriteAllLines(Path.Combine(dir, "log.txt"), ["12:00:00.000 [I] [input-wait] LOADING: A — file reads 900 KB/s", "other line",
                 "12:00:01.000 [I] [input-wait] WAITING FOR INPUT: A — reads front touch 60/s"]);
             List<string> section = Core.Capture.CaptureAnalyzer.ScreenStateSection(dir, Core.Capture.CaptureAnalyzer.ContextSection(dir, stop: true));
             Assert.Equal("Screen state (waiting for input / loading / busy):", section[0]);
             Assert.Equal("  at the stop: WAITING FOR INPUT: A — reads front touch 60/s, ctrl buttons 0/s, rear touch 0/s; screen static since frame 77", section[1]);
-            Assert.Equal(["    LOADING: A — file reads 900 KB/s", "    WAITING FOR INPUT: A — reads front touch 60/s"], section.Skip(3).Take(2));
+            Assert.Equal("  game keyboard: open, caret 2 of 5 characters", section[2]);
+            Assert.Equal(["    LOADING: A — file reads 900 KB/s", "    WAITING FOR INPUT: A — reads front touch 60/s"], section.Skip(4).Take(2));
         }
         finally
         {

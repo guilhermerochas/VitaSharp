@@ -65,7 +65,7 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
     public void ImeOpenValidatesParam()
     {
         (Ime? ime, uint param, uint _, List<(uint id, uint p0, uint p2, string text, int edIdx, int edLen)> _) = NewIme("");
-        Assert.Equal(Ime.ERR_INVALID_POINTER, Call(ime, "sceImeOpen", 0u));
+        Assert.Equal(Ime.ERR_INVALID_PARAM, Call(ime, "sceImeOpen", 0u));
         GuestMemory.W32(param + 0x30, 0);
         Assert.Equal(Ime.ERR_INVALID_MAX_TEXT_LENGTH, Call(ime, "sceImeOpen", param));
         GuestMemory.W32(param + 0x30, 2049);
@@ -74,8 +74,12 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
         GuestMemory.W32(param + 0x14, 6);
         Assert.Equal(Ime.ERR_INVALID_TYPE, Call(ime, "sceImeOpen", param));
         GuestMemory.W32(param + 0x14, 0);
-        GuestMemory.W32(param + 0x18, 8);
-        Assert.Equal(Ime.ERR_INVALID_OPTION, Call(ime, "sceImeOpen", param));
+        foreach (uint option in new uint[] { 1, 8 }) // 1, several lines, is only for sceImeDialog
+        {
+            GuestMemory.W32(param + 0x18, option);
+            Assert.Equal(Ime.ERR_INVALID_OPTION, Call(ime, "sceImeOpen", param));
+        }
+
         GuestMemory.W32(param + 0x18, 0);
         GuestMemory.Write<byte>(param + 0x3C, 1);
         Assert.Equal(Ime.ERR_INVALID_RESERVED, Call(ime, "sceImeOpen", param));
@@ -86,8 +90,12 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
         GuestMemory.W32(param + 0x24, 0);
         Assert.Equal(Ime.ERR_INVALID_HANDLER, Call(ime, "sceImeOpen", param));
         GuestMemory.W32(param + 0x24, ImeHandler);
-        WriteUtf16(param + 0x100, new string('x', 17));
-        Assert.Equal(Ime.ERR_INVALID_TEXT, Call(ime, "sceImeOpen", param));
+        foreach (string refused in new[] { "a\nb", "\U0001F600" })
+        {
+            WriteUtf16(param + 0x100, refused);
+            Assert.Equal(Ime.ERR_INVALID_TEXT, Call(ime, "sceImeOpen", param));
+        }
+
         Assert.False(ime.IsOpen);
     }
 
@@ -105,9 +113,12 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
             Assert.Equal("ab", ReadUtf16(buffer));
             Assert.Empty(events); // OPEN is delivered by sceImeUpdate, not inside sceImeOpen
             Assert.Equal(0, Call(ime, "sceImeUpdate"));
-            Assert.Single(events);
             Assert.Equal(Ime.EVENT_OPEN, events[0].id);
             Assert.Equal(960u, events[0].p2); // rect.width
+            // the text it opened with comes next, with the caret at its end
+            Assert.Equal((Ime.EVENT_UPDATE_TEXT, 0u, 2u, "ab", 0, 0), events[1]);
+            Assert.Equal(2, events.Count);
+            events.RemoveAt(1);
 
             ime.HostTextChanged("abc", 3);
             ime.HostEnter();
@@ -122,19 +133,20 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
             Assert.Equal(Ime.EVENT_PRESS_ENTER, events[2].id);
 
             // deletion reports a negative length change at the edit position
-            ime.HostTextChanged("c", 1);
+            ime.HostTextChanged("c", 0);
             Assert.Equal(0, Call(ime, "sceImeUpdate"));
             Assert.Equal((0, -2), (events[3].edIdx, events[3].edLen));
 
-            // caret moved by the game: UPDATE_CARET with the new index; out of range rejected
+            // caret moved by the game: no event of its own move; out of range rejected
             uint caret = fixture.Memory.Alloc(0x10, "ime caret");
-            GuestMemory.W32(caret + 12, 0);
+            GuestMemory.W32(caret + 12, 1);
             Assert.Equal(0, Call(ime, "sceImeSetCaret", caret));
             GuestMemory.W32(caret + 12, 5);
-            Assert.Equal(Ime.ERR_INVALID_ARG, Call(ime, "sceImeSetCaret", caret));
-            Assert.Equal(Ime.ERR_INVALID_POINTER, Call(ime, "sceImeSetCaret", 0u));
+            Assert.Equal(Ime.ERR_INVALID_PARAM, Call(ime, "sceImeSetCaret", caret));
+            Assert.Equal(Ime.ERR_INVALID_PARAM, Call(ime, "sceImeSetCaret", 0u));
             Assert.Equal(0, Call(ime, "sceImeUpdate"));
-            Assert.Equal((Ime.EVENT_UPDATE_CARET, 0u), (events[4].id, events[4].p0));
+            Assert.Equal(4, events.Count);
+            Assert.Equal(1, ime.Caret);
 
             // SetText replaces buffer and state without an event
             uint txt = param + 0x800;
@@ -142,9 +154,13 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
             Assert.Equal(0, Call(ime, "sceImeSetText", txt, 5u));
             Assert.Equal("hello", ReadUtf16(buffer));
             Assert.Equal(5, ime.Caret);
-            Assert.Equal(Ime.ERR_INVALID_TEXT, Call(ime, "sceImeSetText", txt, 17u));
+            WriteUtf16(txt, new string('x', 17)); // what does not fit is cut
+            Assert.Equal(0, Call(ime, "sceImeSetText", txt, 17u));
+            Assert.Equal(new string('x', 16), ReadUtf16(buffer));
+            WriteUtf16(txt, "\U0001F600");
+            Assert.Equal(Ime.ERR_INVALID_TEXT, Call(ime, "sceImeSetText", txt, 2u));
             Assert.Equal(0, Call(ime, "sceImeSetPreeditGeometry", caret));
-            Assert.Equal(Ime.ERR_INVALID_POINTER, Call(ime, "sceImeSetPreeditGeometry", 0u));
+            Assert.Equal(Ime.ERR_INVALID_PARAM, Call(ime, "sceImeSetPreeditGeometry", 0u));
 
             // events queued before Close are discarded
             ime.HostEnter();
@@ -154,7 +170,7 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
             Assert.Equal(Ime.ERR_NOT_OPENED, Call(ime, "sceImeSetPreeditGeometry", caret));
             Assert.Equal(0, Call(ime, "sceImeOpen", param));
             Assert.Equal(0, Call(ime, "sceImeUpdate"));
-            Assert.Equal(Ime.EVENT_OPEN, events[^1].id);
+            Assert.Equal(Ime.EVENT_OPEN, events[^2].id);
             Assert.Equal(0, Call(ime, "sceImeClose"));
         }
         finally
@@ -175,7 +191,7 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
             ime.GuestCallOverride = (fn, a) =>
             {
                 uint r = inner(fn, a);
-                if (GuestMemory.R32(a[1]) == Ime.EVENT_UPDATE_TEXT)
+                if (GuestMemory.R32(a[1]) == Ime.EVENT_UPDATE_TEXT && ime.Text.Length > 0)
                 {
                     Assert.Equal(0, Call(ime, "sceImeClose"));
                 }
@@ -184,8 +200,8 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
             };
             Assert.Equal(0, Call(ime, "sceImeOpen", param));
             Assert.Equal(0, Call(ime, "sceImeUpdate"));
-            // OPEN, UPDATE_TEXT; the handler closed the IME so PRESS_ENTER is not delivered
-            Assert.Equal(new[] { Ime.EVENT_OPEN, Ime.EVENT_UPDATE_TEXT }, events.Select(e => e.id).ToArray());
+            // OPEN, the empty text, "Hi"; the handler closed the IME so nothing more is delivered
+            Assert.Equal(new[] { Ime.EVENT_OPEN, Ime.EVENT_UPDATE_TEXT, Ime.EVENT_UPDATE_TEXT }, events.Select(e => e.id).ToArray());
             Assert.Equal("Hi", ReadUtf16(buffer));
             Assert.False(ime.IsOpen);
         }
@@ -212,25 +228,49 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
                 {
                     return inner(fn, a);
                 }
-                // filter(outText, outTextLength, srcText, srcTextLength): upper-case, reject "bad"
+                // filter(outText, outTextLength, srcText, srcTextLength): upper-case, reject "bad"; 0 would keep what was typed
                 string src = Encoding.Unicode.GetString(GuestMemory.Span(a[2], (int)a[3] * 2));
                 if (src == "bad")
                 {
-                    return unchecked((uint)-1);
+                    GuestMemory.W32(a[1], 0);
+                    return 1;
                 }
 
                 WriteUtf16(a[0], src.ToUpperInvariant());
                 GuestMemory.W32(a[1], (uint)src.Length);
-                return 0;
+                return 1;
             };
             Assert.Equal(0, Call(ime, "sceImeOpen", param));
             ime.HostTextChanged("abc", 3);
-            ime.HostTextChanged("bad", 3);
+            ime.HostTextChanged("abcbad", 6);
             Assert.Equal(0, Call(ime, "sceImeUpdate"));
-            Assert.Equal(2, events.Count); // OPEN + filtered UPDATE_TEXT; the rejected edit is dropped
-            Assert.Equal("ABC", events[1].text);
+            Assert.Equal(4, events.Count); // OPEN, the empty text, the filtered one, and the rejected edit that changes nothing
+            Assert.Equal(("ABC", 0, 3), (events[2].text, events[2].edIdx, events[2].edLen));
+            Assert.Equal(("ABC", 3, 0), (events[3].text, events[3].edIdx, events[3].edLen));
             Assert.Equal("ABC", ReadUtf16(buffer));
             Assert.Equal(0, Call(ime, "sceImeClose"));
+        }
+        finally
+        {
+            CommonDialog.ImeDefaultText = saved;
+        }
+    }
+
+    /// <summary>The F8 capture says where the keyboard is, never what was typed.</summary>
+    [Fact]
+    public void ImeCaptureLineHasNoText()
+    {
+        string? saved = CommonDialog.ImeDefaultText;
+        CommonDialog.ImeDefaultText = null;
+        try
+        {
+            (Ime? ime, uint param, uint _, List<(uint id, uint p0, uint p2, string text, int edIdx, int edLen)> _) = NewIme("secret");
+            Assert.Null(ime.Describe());
+            Assert.Equal(Ime.CapturePrefix + "closed", Ime.CaptureLine([]));
+            Assert.Equal(0, Call(ime, "sceImeOpen", param));
+            Assert.Equal("open, caret 6 of 6 characters (at most 16), filter no, 1 events waiting, host keyboard: none", ime.Describe());
+            Assert.Equal(0, Call(ime, "sceImeClose"));
+            Assert.Null(ime.Describe());
         }
         finally
         {

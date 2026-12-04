@@ -11,7 +11,7 @@ internal abstract class KeyboardBox : DialogBox
 {
     protected const int KeysHeight = (Rows + 1) * (KeyHeight + Gap);
 
-    private const int KeyHeight = 42, Gap = 6, Columns = 10, Rows = 4;
+    private const int KeyHeight = 38, Gap = 6, Columns = 10, Rows = 4;
 
     /// <summary>The sets of keys, four rows of ten.</summary>
     private static readonly string[] s_pages =
