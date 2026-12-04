@@ -6788,6 +6788,10 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
+- [ ] [P2][M] **Iris Xe: a arma do Killzone: Mercenary (PCSC00045) não é desenhada**, só o vidro da mira, com a configuração padrão
+  (03/12/2026, 2 de 2 execuções; na GTX 1650 aparece). Com `VITASHARP_PIPELINE_LIBRARY=1` (desligada por padrão) o driver
+  Intel também cai no 1º quadro (igvk64.dll, `CmdDrawIndexed`), 2 de 2. Por onde começar: o mesmo quadro nas duas GPUs e
+  o primeiro desenho da arma que difere.
 - [ ] [P2][P] **Fila de display com `displayQueueMaxPendingCount` 1 aceita 2 quadros:** a libgxm 3.74 espera o callback
   do primeiro voltar. Correção em fix/displayqueue; antes de entrar, medir o fps num jogo que pede 1 (Jak and Daxter
   Collection). Teste pulado até lá: `OnePendingEntryIsQueuedAndTheCallbacksKeepTheirOrder`.
