@@ -34,12 +34,32 @@ public sealed class RendererMemoryStoreTests(GuestMemoryFixture fx)
     internal static ulong LoadWordToPa0(uint word) => UsseEncoding.Encode(VldstPattern,
         ('o', 1), ('f', 0), ('m', 1), ('r', 1), ('h', 1), ('w', 0), ('b', 1), ('q', 2), ('x', word), ('a', 1), ('u', 2), ('z', 0), ('t', 1), ('v', 0));
 
+    /// <summary>VLDST load of the 32-bit word at the buffer pointer (sa0) + the byte offset in the literal sa1 into
+    /// pa<paramref name="register"/> (a register offset is based at 0x10000: <see cref="OffsetLiteral"/>).</summary>
+    internal static ulong LoadAtLiteralToPa(uint register) => UsseEncoding.Encode(VldstPattern,
+        ('o', 1), ('f', 0), ('m', 1), ('r', 1), ('h', 1), ('w', 0), ('b', 0), ('q', 3), ('x', 1), ('a', 1), ('u', 2), ('z', 0), ('t', 1), ('v', register));
+
+    /// <summary>Gives a program the literal sa1 = <paramref name="byteOffset"/> as a VLDST register offset; its container and
+    /// literal tables take the 16 bytes at <paramref name="table"/>.</summary>
+    internal static void OffsetLiteral(byte[] gxp, int table, uint byteOffset)
+    {
+        void W32(int offset, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(gxp.AsSpan(offset), value);
+        W32(0x70, 1);                       // one literal
+        W32(0x74, (uint)table + 8 - 0x74);
+        W32(0x90, 1);                       // one container
+        W32(0x94, (uint)table - 0x94);
+        W32(table, 16);                     // the literals' container
+        W32(table + 4, 1 | 1 << 16);        // at sa1, one register
+        W32(table + 8, 0);
+        W32(table + 12, 0x10000 + byteOffset);
+    }
+
     /// <summary>VMOV.S32 o0 = pa0.</summary>
     private static readonly ulong s_movPa0ToO0 = UsseEncoding.Encode(VmovPattern, ('s', 1), ('o', 2), ('h', 1), ('l', 1), ('j', 0), ('f', 2), ('u', 0));
 
-    /// <summary>A fragment GXP with uniform buffer 0 (<see cref="BufferBytes"/>, its pointer in sa0) running
+    /// <summary>A fragment GXP with uniform buffer 0 (<paramref name="bufferBytes"/>, its pointer in sa0) running
     /// <paramref name="code"/>; <paramref name="nativeColour"/>: the colour is o0 as UCHAR4.</summary>
-    internal static byte[] BufferProgramGxp(ulong[] code, bool nativeColour)
+    internal static byte[] BufferProgramGxp(ulong[] code, bool nativeColour, uint bufferBytes = BufferBytes)
     {
         byte[] d = new byte[0x100 + code.Length * 8];
         void W32(int o, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(o), v);
@@ -57,10 +77,10 @@ public sealed class RendererMemoryStoreTests(GuestMemoryFixture fx)
         W32(0x40, 0x100 - 0x40);  // primary program
         W32(0x78, 1);             // one uniform buffer info
         W32(0x7C, 0xE0 - 0x7C);   // at 0xE0: buffer 0, its pointer at sa0
-        // the parameter: uniform buffer 0, BufferBytes long
+        // the parameter: uniform buffer 0, bufferBytes long
         W32(0xC0, 0xD0 - 0xC0);
         d[0xC4] = (byte)ParamCategory.UniformBuffer;
-        W32(0xC8, BufferBytes);
+        W32(0xC8, bufferBytes);
         W32(0xCC, 0);
         "buf"u8.CopyTo(d.AsSpan(0xD0));
         for (int i = 0; i < code.Length; i++)
@@ -75,6 +95,14 @@ public sealed class RendererMemoryStoreTests(GuestMemoryFixture fx)
     internal static byte[] StoringGxp() => BufferProgramGxp([StoreImmediate(0, 0, 7), StoreImmediate(2, 5, 0x2A), StoreImmediate(1, 3, 0x15)], nativeColour: false);
 
     internal static byte[] ReadingGxp(uint word) => BufferProgramGxp([LoadWordToPa0(word), s_movPa0ToO0], nativeColour: true);
+
+    /// <summary>Shows the word at <paramref name="byteOffset"/> of a buffer of <paramref name="bufferBytes"/> bytes.</summary>
+    internal static byte[] ReadingAtGxp(uint byteOffset, uint bufferBytes)
+    {
+        byte[] gxp = BufferProgramGxp([LoadAtLiteralToPa(0), s_movPa0ToO0], nativeColour: true, bufferBytes);
+        OffsetLiteral(gxp, 0xE8, byteOffset);
+        return gxp;
+    }
 
     /// <summary>The test programs read no texture: with their tables inside the header's fields, the parameter's
     /// bytes were read as 16 dependent samplers (texture units up to 24) and garbage containers, and on a device that

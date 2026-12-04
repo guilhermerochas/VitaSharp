@@ -297,7 +297,7 @@ public static class ShaderGenerator
     /// Version of the translator output. Persistent shader caches are keyed by it: bump it whenever a change to the
     /// USSE translation or to this generator alters the GLSL (or its metadata) produced for an existing program.
     /// </summary>
-    public const int GeneratorVersion = 36;
+    public const int GeneratorVersion = 37;
 
     /// <summary>Clip distances the generated vertex shaders may write (index 0 the far plane, 1-7 the GXM user clip
     /// planes 0-6): the Vulkan minimum of maxClipDistances.</summary>
@@ -826,7 +826,7 @@ float packC10(vec3 c) {
         {
             text.AppendLine($"layout(std430, set = 0, binding = {SplitBinding(vertex, slot.Split)}) readonly restrict buffer SplitData{slot.Split}Q {{ uvec4 us{slot.Split}q[]; }};");
             body.Append($"if ((addr & 0x{SplitFlag(slot.Split):X}) != 0) {{ uint j = uint(addr & 0x{SplitFlag(0) - 1:X}) >> 4; " +
-                        $"if (j < uint(us{slot.Split}q.length())) {{ return uintBitsToFloat(us{slot.Split}q[j]); }} }} else ");
+                        $"if (j < {slot.ByteSize / 16}u) {{ return uintBitsToFloat(us{slot.Split}q[j]); }} }} else ");
         }
 
         if (mappedView)
@@ -921,12 +921,14 @@ float packC10(vec3 c) {
         if (hasUb)
         {
             decl.AppendLine($"layout(std430, set = 0, binding = {(vertex ? 0 : 1)}) readonly restrict buffer UniformData {{ uint ub[]; }};");
-            // split slots: their own bindings, bound to the slot's bytes (the renderer binds exactly the slot's size)
+            // split slots: their own bindings, bound to the slot's bytes (the renderer binds exactly the slot's size, so the
+            // bound is that constant). Not length(): on Intel's Windows driver 31.0.101.4502 it gave 64 in the vertex
+            // stage for a 4096-word slot, and Killzone: Mercenary's weapon read zeros and was not drawn
             var split = new StringBuilder();
             foreach (UniformBufferSlot? uniformBufferSlot in splitSlots)
             {
                 decl.AppendLine($"layout(std430, set = 0, binding = {SplitBinding(vertex, uniformBufferSlot.Split)}) readonly restrict buffer SplitData{uniformBufferSlot.Split} {{ uint us{uniformBufferSlot.Split}[]; }};");
-                split.Append($"if ((addr & 0x{SplitFlag(uniformBufferSlot.Split):X}) != 0) {{ uint j = uint(addr & 0x{SplitFlag(0) - 1:X}) >> 2; return j < uint(us{uniformBufferSlot.Split}.length()) ? uintBitsToFloat(us{uniformBufferSlot.Split}[j]) : 0.0; }} ");
+                split.Append($"if ((addr & 0x{SplitFlag(uniformBufferSlot.Split):X}) != 0) {{ uint j = uint(addr & 0x{SplitFlag(0) - 1:X}) >> 2; return j < {uniformBufferSlot.ByteSize / 4}u ? uintBitsToFloat(us{uniformBufferSlot.Split}[j]) : 0.0; }} ");
             }
             if (hasMapped)
             {
