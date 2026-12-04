@@ -97,6 +97,9 @@ internal sealed unsafe class CoreDevices
 
     public RetroPad Pad { get; }
 
+    /// <summary>The mouse's pointer over the picture.</summary>
+    public PointerCursor Cursor { get; } = new();
+
     /// <summary>The frontend's devices go to the guest: once per retro_run, on the frontend's thread.</summary>
     public void Update(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
     {
@@ -118,6 +121,7 @@ internal sealed unsafe class CoreDevices
 
             _arControls.ReadMouse(wheel, _mouseMode != MouseMode.Motion, input);
             Pad.Read(input, ReadMouseStick(input), _keyboard, _arControls, _dialogs); // the pointer last (RetroTouch)
+            Cursor.Read(input, _mouseMode != MouseMode.Motion && !_dialogs.HasPad);
         }
 
         _motion?.Update();
@@ -126,6 +130,7 @@ internal sealed unsafe class CoreDevices
         _microphone?.Update();
         if (CoreOptions.Changed())
         {
+            Cursor.IsOn = CoreOptions.Get(CoreOptions.Pointer) != "off";
             _arCards.SetEnabled(CoreOptions.IsOn(CoreOptions.ArCards));
             _mouseMode = ChosenMouseMode();
             _mouseStick.Reset();

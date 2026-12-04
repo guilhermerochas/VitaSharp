@@ -110,9 +110,9 @@ public sealed unsafe partial class LibretroDevicesTests
 
         s_input.Clear();
         s_input[(RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseMiddle)] = 1;
-        PointDown(0);
+        PointDown(0x100); // a jump to (0, 0) is a pointer outside the picture (RetroInput)
         Call("retro_run");
-        PointDown(-0x3FFF); // 136 of the picture's 544 lines up: the top edge by 27 degrees
+        PointDown(0x100 - 0x3FFF); // 136 of the picture's 544 lines up: the top edge by 27 degrees
         Call("retro_run");
         ReadUntil(host.Motion, sample => sample.Acceleration.Y < -0.4f);
         Assert.Empty(host.Input.GetTouches(false));

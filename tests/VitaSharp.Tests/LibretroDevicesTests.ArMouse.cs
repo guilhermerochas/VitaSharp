@@ -20,7 +20,7 @@ public sealed unsafe partial class LibretroDevicesTests
         s_input[(RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseMiddle)] = 1;
         Call("retro_run");
         Assert.Equal(before, environment.Goal);
-        Point(0);
+        Point(1); // (0, 0) after a jump is a pointer outside the picture (RetroInput)
         Call("retro_run");
         Assert.Equal(before.Yaw - 120 * ArEnvironment.MouseRadiansPerPixel * environment.Sensitivity, environment.Goal.Yaw, 0.01f);
         Assert.Empty(host.Input!.GetTouches(false));

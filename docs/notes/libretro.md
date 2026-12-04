@@ -281,6 +281,24 @@ which has only the first controller.
 - L2 and R2 come with how far they are (`RETRO_DEVICE_INDEX_ANALOG_BUTTON`; all the way on a pad that does not say). The game
   does not get R2 while it has the fingers on the rear panel, nor either while the pad moves the AR cards' Vita.
 
+In full screen RetroArch hides the system's pointer (`win32_show_cursor`), so `PointerCursor.cs` draws one over the picture, at the place
+a click touches, while the mouse moves and for two seconds after. Windows says whether the system shows its own (`GetCursorInfo`); on
+Linux and macOS a window can have both, and a core option turns the core's off. RetroArch 1.15 answers (0, 0) for a pointer outside the
+picture, which is also its middle, and does not say that it is outside: `RetroInput.cs` takes a jump there as outside, so a drag with the
+right button that leaves the picture does not touch the middle.
+
+RetroArch's `dinput` driver gives no `RETRO_DEVICE_MOUSE` at all to a player whose mouse index is not 0 (a `retroarch.cfg` can have 1 for
+player 1). On Windows the core then asks the system for the right and the middle button (`HostPointer.cs`). The wheel of the AR cards and
+the paired mouse still need the index 0.
+
+### The core's log
+
+RetroArch writes no log file unless the player turns it on, so the core keeps its own: `<system directory>/VitaSharp/vitasharp.log`
+(`CoreLogFile.cs`), at most 8 MB, or 10 MB with warnings. Sessions follow each other; one that starts in a file over 1 MB renames it to
+`vitasharp-previous.log`. Personal folder and user names are taken out. The first three presses of each button, as the frontend gives them, are the lines
+`libretro: input:`, and the first ten touches have their place in the game, the frontend's pointer, and the system's pointer and the
+window's size (Windows); keys of the keyboard have no name there.
+
 ### Devices
 
 `CoreDevices.cs` gives the game's `HostServices` what the desktop gives them, from the frontend where it has the device and
@@ -326,7 +344,8 @@ desktop, a controller's sensors win for as long as they are there, and until a k
 
 The mouse's movement also goes to the stick, so the pointer still touches with the left button, which the desktop, with its
 cursor captured, does not do. RetroArch keeps counting the movement at the edge of the screen (`winraw_input.c`); F11 keeps the
-cursor inside its window. While a dialog is open the stick is at rest: the mouse presses the dialog's buttons.
+cursor inside its window. While a dialog is open the stick is at rest: the mouse presses the dialog's buttons. The pointer of full
+screen (Input, above) is drawn only then.
 
 ### Dialogs
 
@@ -398,5 +417,7 @@ The log says which folder it is, in the line `libretro: save data:`, without the
    - 6d. Done: the computer's microphone where the frontend gives none (Devices, above). Not checked in RetroArch, nor in the
      Native AOT library.
    - 6e. Done: tilting with the keypad and the mouse, and the mouse as a stick (Devices, above). Not checked in RetroArch.
+   - 6f. Done: the mouse's pointer in full screen and the core's log (Input, above), after the first test in RetroArch itself
+     (1.15 on Windows), where a click without a visible pointer missed the buttons.
 7. `RETRO_HW_CONTEXT_VULKAN`.
 8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`). No F8 capture in the core (the user's decision).

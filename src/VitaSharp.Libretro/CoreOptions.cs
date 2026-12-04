@@ -14,6 +14,7 @@ internal static unsafe class CoreOptions
     public const string Location = "vitasharp_location";
     public const string Adhoc = "vitasharp_adhoc_lan";
     public const string KeyboardMouse = "vitasharp_keyboard_mouse";
+    public const string Pointer = "vitasharp_pointer";
     public const string MouseStick = "vitasharp_mouse_stick";
 
     /// <summary>The value that picks the host's default device.</summary>
@@ -32,6 +33,7 @@ internal static unsafe class CoreOptions
         (ArCards, "AR cards in front of the rear camera; off|on"),
         (Location, "Location (next start); none|system"),
         (Adhoc, "Ad hoc mode over the local network (next start); off|on"),
+        (Pointer, "Mouse pointer over the picture in full screen; on|off"),
         (KeyboardMouse, "Keyboard and mouse paired with the Vita (next start); off|on"),
         (MouseStick, "Mouse as a stick; off|right|left"));
 
