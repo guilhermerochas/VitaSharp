@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.pt-BR.md sha256=0058699e5979e669af9cee66bc2da2c7ccc8f46c48be51a48da754896c742d98 -->
+<!-- pair: libretro-install.pt-BR.md sha256=9138d5edff14d0200af96c3059894ddff98b80bd6adf0c9efcb6c08c5e154bf7 -->
 # PS Vita games in RetroArch
 
 *[Português](libretro-install.pt-BR.md)*
@@ -72,8 +72,9 @@ earlier version are copied there when you open the game. With `data-root.txt`, t
 
 ## What does not work yet
 
-- RetroArch's save states and rewind. Use the saves of the game itself.
-- Text and message boxes of the system: they are answered at once, with the automatic choice.
+- RetroArch's rewind, run-ahead and netplay: each save state stops the game for longer than a frame, so RetroArch does
+  not offer them with this core. Save states (**Save State** and **Load State**) work, except while a text or message
+  box of the game is open.
 - Motion, on most computers: RetroArch on Windows gives it only with some controllers.
 - PSP, PSone and PlayStation Mobile titles.
 

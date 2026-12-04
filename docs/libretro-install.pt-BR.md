@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.md sha256=35f122303be39fbebf09a710890d05b66b63dd18fd32be09c0d8dce3fa39b37b -->
+<!-- pair: libretro-install.md sha256=0b2442f4a19b12254e8b6b01917aa8bbfe51ecb5ddca61cefea1343cdc36536c -->
 # Jogos de PS Vita no RetroArch
 
 *[English](libretro-install.md)*
@@ -72,8 +72,9 @@ próprio VitaSharp.
 
 ## O que ainda não funciona
 
-- Os estados salvos e o retrocesso do RetroArch. Use os saves do próprio jogo.
-- As caixas de texto e de mensagem do sistema: elas são respondidas na hora, com a escolha automática.
+- O retrocesso, o run-ahead e o netplay do RetroArch: cada estado salvo para o jogo por mais tempo que um quadro, então o
+  RetroArch não os oferece com este core. Os estados salvos (**Salvar estado** e **Carregar estado**) funcionam, menos
+  enquanto uma caixa de texto ou de mensagem do jogo está aberta.
 - O movimento, na maioria dos computadores: no Windows, o RetroArch só o tem com alguns controles.
 - Títulos de PSP, PSone e PlayStation Mobile.
 
