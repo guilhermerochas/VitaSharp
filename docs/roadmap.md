@@ -1190,7 +1190,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   de +-70 ms; no Killzone o Record ficou em 21-29% dos draws nas duas versões); (3) PVRTC com tabelas planas e sem
   Array.Clear por bloco: 4,7 vs 7,2 ms (256x256) e 83 vs 89 ms (1024x1024), ruído; o custo (~60-80 ns/texel) vem de
   desempacotar cada palavra 4 vezes e interpolar dois conjuntos de cor por bloco (um cache de modulação por palavra
-  seria o próximo passo, e vale mais no celular, onde o PVRTC vira ASTC na CPU). A máquina estava dividida com outros
+  seria o próximo passo, e vale mais no celular, onde o PVRTC vira ASTC na CPU; feito em 04/12/2026 para
+  o PVRTC 4 bpp, fix/libretrotex). A máquina estava dividida com outros
   agentes: o Execute do worker do Killzone variou de 6 a 35 ms/quadro entre rodadas iguais, então as fases só se
   comparam dentro da mesma rodada ou no benchmark. `DOTNET_JitDisasm` nos métodos quentes do worker: `Draw`,
   `BuildTextureSet` e `UniformSet` compilam direto em FullOpts (têm stackalloc, então ficam sem PGO dinâmico); em `Draw`,
@@ -3801,6 +3802,10 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P1][P] **Travadinhas quando o jogo mostra texturas novas (PVRTC 4 bpp)** (fix/libretrotex,
+  `PvrtcDecodeTests`): a thread da GPU decodificava cada textura na CPU, 48 a 69 ms numa de 1024x1024; agora 3 a 7 ms, com os mesmos
+  pixels. Vale para o core libretro e para o desktop. Medido no Call of Duty: Declassified no core (frontend mínimo, mesma cena): quadros
+  acima de 50 ms de 23 para 8 em 16 s. O que testar: no RetroArch, com uma DLL nova, jogar a 1ª missão e girar a câmera.
 - (04/12/2026, falta testar) [P3][M] **HTTPS com internet real: raízes do firmware do Vita** (fix/secondgame, `HttpsSystemRootsTests`): o
   SceHttp aceita também os servidores com raiz no `CA_LIST.cer` do firmware instalado. O que testar: com a internet real ligada, um jogo
   que falhava por certificado desconhecido conecta. O que fica diferente do console está em "Firmware e sistema".
