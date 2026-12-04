@@ -19,6 +19,12 @@ public sealed partial class CompatKernel
     /// <summary>The samples the kernel keeps; one fewer can wait to be read.</summary>
     internal const int PadSampleCount = 64;
 
+    internal const int RapidFireSlots = 16;
+
+    /// <summary>A wait's mode: the buttons' complement is wanted, and a sample of the calls that name a port.</summary>
+    private const uint PadWaitNegative = 1;
+    private const uint PadWaitPort = 2;
+
     /// <summary>The system's own buttons are above these.</summary>
     private const uint PadButtonMask = 0x00FFFFFF;
 
@@ -26,6 +32,7 @@ public sealed partial class CompatKernel
     private const uint PadMark = CompatSharedSram.PspPhysicalBase + CompatSharedSram.ControllerMark;
 
     private readonly CompatPadSample[] _padSamples = NewPadSamples();
+    private readonly CompatRapidFire[] _rapidFires = new CompatRapidFire[RapidFireSlots];
     private int _nextPadSample;
     private bool _padSampleDue;
     private long _nextPadSampleUs = long.MaxValue;
@@ -58,16 +65,17 @@ public sealed partial class CompatKernel
     }
 
     /// <summary>Gives the title the newest <paramref name="count"/> samples, the oldest of them first.</summary>
-    internal void WritePadSamples(uint address, int count, bool negative)
+    internal void WritePadSamples(uint address, int count, bool negative, bool port)
     {
+        uint size = port ? ControllerLibrary.PortSampleSize : ControllerLibrary.SampleSize;
         for (int i = 0; i < count; i++)
         {
             CompatPadSample sample = _padSamples[(_nextPadSample - count + i + PadSampleCount) % PadSampleCount];
-            uint entry = address + ((uint)i * ControllerLibrary.SampleSize);
+            uint entry = address + ((uint)i * size);
             Memory.Write32(entry, sample.TimeUs);
             Memory.Write32(entry + 4, negative ? ~sample.Buttons : sample.Buttons);
             Memory.Write32(entry + 8, sample.Sticks);
-            Memory.Write32(entry + 12, 0);
+            Memory.Fill(entry + 12, 0, size - 12);
         }
 
         if (count > 0)
@@ -86,11 +94,16 @@ public sealed partial class CompatKernel
     }
 
     /// <summary>The running thread waits for the next sample, which goes to <paramref name="address"/>.</summary>
-    internal void WaitForPadSample(uint address, bool negative)
+    internal void WaitForPadSample(uint address, bool negative, bool port)
     {
         Wait(CompatWaitKind.Controller, 0, null);
         _current!.Wait.ResultAddress = address;
-        _current.Wait.Mode = negative ? 1u : 0u;
+        _current.Wait.Mode = (negative ? PadWaitNegative : 0) | (port ? PadWaitPort : 0);
+    }
+
+    internal void SetRapidFire(int slot, CompatRapidFire rapidFire)
+    {
+        _rapidFires[slot] = rapidFire;
     }
 
     private static CompatPadSample[] NewPadSamples()
@@ -123,6 +136,11 @@ public sealed partial class CompatKernel
         ReadSharedPad();
         uint before = _padSamples[(_nextPadSample - 1 + PadSampleCount) % PadSampleCount].Buttons;
         uint buttons = _pad.Buttons;
+        for (int i = 0; i < _rapidFires.Length; i++)
+        {
+            buttons = _rapidFires[i].Apply(buttons);
+        }
+
         _padSamples[_nextPadSample] = new CompatPadSample((uint)TimeUs, buttons, PadHasSticks ? _pad.Sticks : CompatPadSample.CentredSticks);
         _nextPadSample = (_nextPadSample + 1) % PadSampleCount;
         UnreadPadSamples = Math.Min(UnreadPadSamples + 1, PadSampleCount - 1);
@@ -141,7 +159,7 @@ public sealed partial class CompatKernel
         if (reader != null)
         {
             TakeUnreadPadSamples();
-            WritePadSamples(reader.Wait.ResultAddress, 1, reader.Wait.Mode != 0);
+            WritePadSamples(reader.Wait.ResultAddress, 1, (reader.Wait.Mode & PadWaitNegative) != 0, (reader.Wait.Mode & PadWaitPort) != 0);
             Wake(reader, 1);
         }
     }
@@ -178,3 +196,46 @@ public sealed partial class CompatKernel
 
 /// <summary>What happened to the buttons over several samples.</summary>
 internal readonly record struct CompatPadLatch(uint Made, uint Broken, uint Pressed, uint Released, uint Samples);
+
+/// <summary>One slot of the rapid fire: while exactly the trigger's buttons of the mask are down the target's go down and up,
+/// counted in samples. The first sample changes nothing; a length of 0 is one sample and then the longest pause.</summary>
+internal record struct CompatRapidFire(uint Mask, uint Trigger, uint Target, byte Delay, byte Pressed, byte Pause)
+{
+    private const int LongestPause = 63;
+
+    private bool _runs;
+    private bool _pauses;
+    private int _left;
+
+    /// <summary>The buttons of the next sample.</summary>
+    public uint Apply(uint buttons)
+    {
+        if (Mask == 0 || (buttons & Mask) != Trigger)
+        {
+            _runs = false;
+            return buttons;
+        }
+
+        if (!_runs)
+        {
+            _runs = true;
+            _pauses = false;
+            _left = Delay;
+            return buttons;
+        }
+
+        uint result = _pauses ? buttons & ~Target : buttons | Target;
+        if (_left == 0)
+        {
+            _pauses = true;
+            _left = LongestPause;
+        }
+        else if (--_left == 0)
+        {
+            _pauses = !_pauses;
+            _left = _pauses ? Pause : Pressed;
+        }
+
+        return result;
+    }
+}

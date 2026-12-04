@@ -491,12 +491,15 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   blank somebody wants). Under `CompatCoreRunner` (`CompatKernelCore`) the core halts until it instead. No such event: idle.
 - **Display** (`CompatKernel.Display`, `DisplayLibrary`): the vertical blank waits and the framebuffer, which goes to the
   hardware's scan-out channel at the vertical blank, so `CompatLcdDma` copies it into ScePspemu's block at the next one. As
-  pspautotests' `display/setframebuf` recorded: a new stride or format counts as shown at once, the address from the blank on.
+  pspautotests' `display/setframebuf` recorded: a new stride or format counts as shown at once, the address from the blank on. The blank
+  takes 13 lines for the title, the vsync the last 3 of them (`display/isstate`).
 - **Controller** (`CompatKernel.Controller`, `ControllerLibrary`): `sceCtrl`. ScePspemu's main thread writes the pad after
   each Vita vertical blank with `sceCompatWriteSharedCtrl`: the low half of the Vita pad's time stamp, the buttons (the same bits on both
   consoles) and the sticks (left x, left y, right x, right y, a byte each), then the time again as the mark. The kernel
   takes a sample at each vertical blank, after the title's handlers, or at the title's cycle (5555 to 20000 us), and keeps
-  64. A read gives the ones not read yet or waits for the next; a peek never waits. A half-written pad is not taken.
+  64. A read gives the ones not read yet or waits for the next; a peek never waits. A half-written pad is not taken. The
+  calls that name a port (`...Positive2`, `...Negative2`) give port 0 both sticks; no driver adds a controller to the others
+  (`0x80000004`). Rapid fire changes the samples as they are taken (contracts of both from uOFW's `ctrl`, studied only).
 - **Display lists** (`CompatKernel.Graphics`, `GraphicsLibrary`): `sceGe_user` on the emulated GE's registers. The GE stops
   at every SIGNAL and FINISH with interrupt 25, which takes the kernel 10 us later (the GE's own work takes no time): it runs
   the title's function, then the GE goes on with the list, or the next one starts. Up to 64 lists; waits, the stall address,
@@ -527,7 +530,7 @@ Slices (40 minutes each, each with synthetic modules):
    `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Left (5b): the asynchronous calls, `sceIoChstat`, `sceIoDevctl`,
    `sceIoIoctl`, `flash0:`.
 6. Done: the title's picture on the Vita's screen and the controller (`CompatKernelTests.Controller`,
-   `PspKernelSourceTests.Screen`): a homebrew that draws with the CPU shows its picture and takes input. Left (6b):
+   `PspKernelSourceTests.Screen`): a homebrew that draws with the CPU shows its picture and takes input. Also done (6b):
    `sceDisplayGetFramePerSec`, `sceDisplayIsVsync`, the rapid fire and the two-stick calls of `sceCtrl`.
 7. Done: display lists on the emulated GE (`CompatKernelTests.Graphics`, `PspKernelSourceTests.ATitleDrawsWithTheGe`): a
    homebrew draws a rectangle and a triangle and shows them. Left (7b): a list of more than 4 million commands in one go,

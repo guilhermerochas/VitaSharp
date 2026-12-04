@@ -5,6 +5,7 @@ public static class CompatKernelError
 {
     public const uint Ok = 0;
     public const uint BadArgument = 0x80000004;
+    public const uint NotSupported = 0x80000004;
     public const uint Already = 0x80000020;
     public const uint Busy = 0x80000021;
     public const uint OutOfMemory = 0x80000022;

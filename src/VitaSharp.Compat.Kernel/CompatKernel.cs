@@ -209,6 +209,13 @@ public sealed partial class CompatKernel
         return Argument(index) | ((ulong)Argument(index + 1) << 32);
     }
 
+    /// <summary>A floating point result goes to $f0; $v0 stays.</summary>
+    internal uint FloatResult(float result)
+    {
+        _core.Fpr[0] = BitConverter.SingleToUInt32Bits(result);
+        return _core.Gpr[2];
+    }
+
     /// <summary>A 64-bit result: the high half goes to $v1, the low one is the call's answer.</summary>
     internal uint WideResult(long result)
     {

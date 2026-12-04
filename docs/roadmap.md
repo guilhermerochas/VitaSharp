@@ -2545,6 +2545,8 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   6ª fatia feita (04/12/2026, feat/compatkernel6): a imagem do título na tela do Vita (todos os formatos e strides, troca no
   vblank) e o `sceCtrl` com o controle do ScePspemu (testes `CompatKernelTests.Controller` e `PspKernelSourceTests.Screen`:
   um homebrew sintético desenha pela CPU e reage aos botões e ao analógico); F8 com o framebuffer e o último controle lido.
+  Fatia 6b feita (04/12/2026, feat/compatkernel3b): `sceDisplayGetFramePerSec`, `sceDisplayIsVsync`, tiro rápido e dois
+  analógicos do `sceCtrl`; o vblank dura 13 linhas, como gravado num PSP (testes `CompatKernelTests.Controller`).
   7ª fatia feita (04/12/2026, feat/compatkernel7): listas do GE (`sceGe_user`) no GE emulado, com fila, stall, sinais,
   callbacks pela interrupção 25, break/continue e estado salvo (testes `CompatKernelTests.Graphics` e
   `PspKernelSourceTests.ATitleDrawsWithTheGe`: um homebrew sintético desenha um retângulo e um triângulo e a imagem chega à
@@ -2557,7 +2559,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - UMD, ISO/CSO e homebrew sem assinatura: não têm rif; um Vita sem modificação não os inicia;
   - kit de desenvolvimento (DEX): a falha da licença não impede o início.
   Falta, nesta ordem: (4b) save state do kernel; (5b) chamadas de arquivo assíncronas, `sceIoChstat`,
-  `sceIoDevctl`, `sceIoIoctl` e `flash0:`; (6b) `sceDisplayGetFramePerSec`, `sceDisplayIsVsync`, tiro rápido e dois analógicos do `sceCtrl`; (7b) do GE: lista com mais
+  `sceIoDevctl`, `sceIoIoctl` e `flash0:`; (7b) do GE: lista com mais
   de 4 milhões de comandos de uma vez, sinais de textura/CLUT (`0x20`-`0x38`), CLUT no estado salvo, chamadas simples num break, tempo do GE; (8) áudio; (9) utilitários,
   savedata, energia, relógio; (10) jogos (módulos cifrados com as chaves do usuário, bibliotecas pela lista do F8).
 - [x] (01/12/2026, substituído pelo kernel reimplementado acima; as fatias a/b ficam para a fonte firmware do console) [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
