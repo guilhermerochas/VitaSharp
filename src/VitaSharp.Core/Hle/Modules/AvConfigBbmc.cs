@@ -463,8 +463,8 @@ public sealed partial class VshBridge
         return 0;
     }
 
-    /// <summary>(int seconds): the auto standby time (0 = off, 60 = the kernel's fixed long table entry); the idle
-    /// timers of SceSysmem/ScePower are set from it. VitaSharp never suspends the guest: kept.</summary>
+    /// <summary>(int seconds): the display off after that time without activity and the standby 15 s later, 0 = never
+    /// (<see cref="Kernel.SystemPower.SetAutoSuspend"/>).</summary>
     [Hle]
     int sceAVConfigSetAutoSuspend(int seconds)
     {
@@ -473,6 +473,36 @@ public sealed partial class VshBridge
             return AVC_ERR_PERM;
         }
         _autoSuspend = seconds;
+        Emu.Vita.Power.SetAutoSuspend((uint)seconds, !AvcDolce, Emu.Describe());
+        return 0;
+    }
+
+    /// <summary>(int seconds): another time for now, until sceAVConfigClearAutoSuspend2; not a tick.</summary>
+    [Hle]
+    int sceAVConfigSetAutoSuspend2(int seconds)
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        Emu.Vita.Power.SetIdleTimes((uint)seconds, !AvcDolce, Emu.Describe());
+        return 0;
+    }
+
+    /// <summary>Back to the user's choice in Settings (/CONFIG/POWER_SAVING/suspend_interval; 180 s when the registry
+    /// has none, as the module).</summary>
+    [Hle]
+    int sceAVConfigClearAutoSuspend2()
+    {
+        if (!AvcAllowed)
+        {
+            return AVC_ERR_PERM;
+        }
+
+        Firmware.Registry registry = Firmware.Registry.For(Emu.Options.FsRoot);
+        int seconds = registry.TryGetInt("/CONFIG/POWER_SAVING", "suspend_interval", out int chosen) ? chosen : 180;
+        Emu.Vita.Power.SetAutoSuspend((uint)seconds, !AvcDolce, Emu.Describe());
         return 0;
     }
 

@@ -12,21 +12,19 @@ namespace VitaSharp.Core.Hle.Modules;
 /// start: the callback gets (slot, the elapsed time's low word, argument, its high word) and the slot is fired. The
 /// firmware looks at every vblank; here the check is one of the interrupt scheduler's HLE sources, armed for the next
 /// moment something can happen (a pending tick or forced slot: now; else the earliest counting slot's time), so an idle
-/// system runs nothing per frame. Not modelled: the processes' own idle times (kscePowerSetProcessIdleCallback's list)
+/// system runs nothing per frame. The system's own slots (display off, standby) are <see cref="SystemPower"/>'s. Not modelled: the processes' own idle times (kscePowerSetProcessIdleCallback's list)
 /// and the slots whose flag 0x400 makes a tick depend on the power module's other state.
 /// </summary>
 public sealed partial class PowerKernel : ISnapshotTimers
 {
     /// <summary>A slot's check states (+0x1F): not checked yet, counting, fired, to fire at the next check.</summary>
-    const byte IdleNotChecked = 0xFF, IdleCounting = 0, IdleFired = 1, IdleForced = 2;
-
-    /// <summary>A slot kscePowerTick(0) leaves alone.</summary>
-    const uint IdleFlagNotAll = 0x200;
+    const byte IdleNotChecked = SystemPower.IdleNotChecked, IdleCounting = SystemPower.IdleCounting,
+        IdleFired = SystemPower.IdleFired, IdleForced = SystemPower.IdleForced;
 
     SystemServicesVsh Intrmgr => Emu.Hle.Modules.OfType<SystemServicesVsh>().First();
 
     /// <summary>Arms the check for the next moment a slot can change (or disarms it).</summary>
-    void ArmIdleCheck()
+    internal void ArmIdleCheck()
     {
         long now = NowUs;
         long next = long.MaxValue;
@@ -34,7 +32,7 @@ public sealed partial class PowerKernel : ISnapshotTimers
         {
             for (int slot = 0; slot < ScePowerState.IdleTimerCount; slot++)
             {
-                if (State.IdleCallback[slot] == 0)
+                if (State.IdleCallback[slot] is 0 or SystemPower.SystemIdleCallback)
                 {
                     continue;
                 }
@@ -89,7 +87,7 @@ public sealed partial class PowerKernel : ISnapshotTimers
             callback = State.IdleCallback[slot];
             argument = State.IdleArgument[slot];
             byte state = State.IdleState[slot];
-            if (callback == 0)
+            if (callback is 0 or SystemPower.SystemIdleCallback)
             {
                 return false;
             }
@@ -133,9 +131,12 @@ public sealed partial class PowerKernel : ISnapshotTimers
             return true;
         }
     }
-    /// <summary>A state load: the check is armed for the loaded slots.</summary>
+    /// <summary>A state load: the check is armed for the loaded slots, and the player is there.</summary>
     void ISnapshotTimers.RearmTimers()
     {
+        Emu.Vita.Power.Tick(0, "a state load", systemOnly: true);
+        Emu.Vita.Power.CancelWaitingStandby();
+        Intrmgr.PublishPowerLocks();
         ArmIdleCheck();
     }
 }

@@ -987,41 +987,11 @@ public sealed partial class PowerKernel : HleModule
     [Hle(Nid = 0xEFD3C963, Library = "ScePowerForDriver")]
     int kscePowerTick(uint type)
     {
-        lock (State)
+        if (Emu.Vita.Power.Tick(type, Emu.TitleId))
         {
-            uint slots = type;
-            if (type == 0)
-            {
-                for (int slot = 0; slot < ScePowerState.IdleTimerCount; slot++)
-                {
-                    if ((State.IdleFlags[slot] & IdleFlagNotAll) == 0)
-                    {
-                        slots |= 1u << slot;
-                    }
-                }
-            }
-            uint shared = 0;
-            for (int slot = 0; slot < ScePowerState.IdleTimerCount; slot++)
-            {
-                if ((slots >> slot & 1) != 0)
-                {
-                    shared |= State.IdleShareMask[slot];
-                }
-            }
-
-            slots |= shared;
-            long now = NowUs;
-            for (int slot = 0; slot < ScePowerState.IdleTimerCount; slot++)
-            {
-                if ((slots >> slot & 1) != 0 && !State.IdleTickPending[slot])
-                {
-                    State.IdleTickPending[slot] = true;
-                    State.IdleStartUs[slot] = now;
-                }
-            }
+            ArmIdleCheck();
         }
 
-        ArmIdleCheck();
         return 0;
     }
 }

@@ -167,7 +167,7 @@ recebem os mesmos argumentos da base. Para confirmar, desmontar o SceTouch do FW
 | [x] | sceTouchSetSamplingStateExt | 0x13CDFC43 | P1 | `int (SceUInt32 port, SceTouchSamplingState)` | igual a `SetSamplingState` |
 | [x] | sceTouchEnableTouchForceExt | 0xA3FE877B | P1 | `int (SceUInt32 port)` | igual a `EnableTouchForce` |
 | [x] | sceTouchDisableTouchForceExt | 0xED25DFDC | P1 | `int (SceUInt32 port)` | igual a `DisableTouchForce` |
-| [x] | sceTouchEnableIdleTimerCancelSetting | 0x012EAE3A | P1 | `int (SceUInt32 port, SceBool enable)` (a confirmar) | 0 (o VitaSharp não tem idle timer) |
+| [x] | sceTouchEnableIdleTimerCancelSetting | 0x012EAE3A | P1 | `int (SceUInt32 port, SceBool enable)` (a confirmar) | 0 (um toque no PC sempre conta como atividade) |
 
 Validação: teste unitário de cada alias; nenhum jogo instalado importa.
 

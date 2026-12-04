@@ -21,6 +21,35 @@ public sealed partial class SystemServicesVsh
     [SnapshotMissing] // states of builds before it: the power lock count was not kept
     int _suspendLockCount;
 
+    [SnapshotMissing] // states of builds before it: a program's power locks were not kept
+    int _processLockCount;
+
+    /// <summary>Tells the system the power locks this process holds (a standby waits for them).</summary>
+    internal void PublishPowerLocks()
+    {
+        lock (_suspendHandlers)
+        {
+            Emu.Vita.Power.SetLocks(Emu, _suspendLockCount + _processLockCount);
+        }
+    }
+
+    /// <summary>ScePower's lock of a process (0x81000EB8, +0xC of the table): sceKernelPowerLock. Type 0 only.</summary>
+    internal int ProcessPowerLock(uint type, int change)
+    {
+        if (type != 0)
+        {
+            return SystemMisc.POWER_ERROR_INVALID_VALUE;
+        }
+
+        lock (_suspendHandlers)
+        {
+            _processLockCount = Math.Max(0, _processLockCount + change);
+            PublishPowerLocks();
+        }
+
+        return 0;
+    }
+
     /// <summary>The debug hooks, by slot: before the lock, after the lock, after the unlock, the two notifications,
     /// and the two the module keeps for its other entries.</summary>
     const int HookLock = 0, HookLockDone = 1, HookUnlock = 2, HookNotify = 3, HookNotify2 = 4, HookD612 = 5, HookB5C5 = 6;
@@ -71,9 +100,14 @@ public sealed partial class SystemServicesVsh
             return result;
         }
 
-        if (_suspendLockCount < int.MaxValue)
+        lock (_suspendHandlers)
         {
-            _suspendLockCount++;
+            if (_suspendLockCount < int.MaxValue)
+            {
+                _suspendLockCount++;
+            }
+
+            PublishPowerLocks();
         }
 
         return 0;
@@ -86,9 +120,14 @@ public sealed partial class SystemServicesVsh
     {
         if (_suspendOps == 0)
         {
-            if (_suspendLockCount > 0)
+            lock (_suspendHandlers)
             {
-                _suspendLockCount--;
+                if (_suspendLockCount > 0)
+                {
+                    _suspendLockCount--;
+                }
+
+                PublishPowerLocks();
             }
 
             SuspendCall(_suspendHooks[HookUnlock], type, 0, 0, (uint)_suspendLockCount);
@@ -100,13 +139,14 @@ public sealed partial class SystemServicesVsh
         return result;
     }
 
-    /// <summary>The table entries that answer 0 without a table: +0xC, +0x10, +0x2C, +0x30, +0x34.</summary>
+    /// <summary>The process's power lock (the table's +0xC; without one, ScePower's own) and its release (+0x10).</summary>
     [Hle("NID_254525F8", Nid = 0x254525F8, Library = "SceKernelSuspendForDriver")]
-    int SuspendOp0C() => SuspendCall(SuspendOp(0xC));
+    int SuspendOp0C(uint type) => _suspendOps != 0 ? SuspendCall(SuspendOp(0xC), type) : ProcessPowerLock(type, 1);
 
     [Hle("NID_230495ED", Nid = 0x230495ED, Library = "SceKernelSuspendForDriver")]
-    int SuspendOp10() => SuspendCall(SuspendOp(0x10));
+    int SuspendOp10(uint type) => _suspendOps != 0 ? SuspendCall(SuspendOp(0x10), type) : ProcessPowerLock(type, -1);
 
+    /// <summary>The table entries that answer 0 without a table: +0x2C, +0x30, +0x34.</summary>
     [Hle("NID_E677B343", Nid = 0xE677B343, Library = "SceKernelSuspendForDriver")]
     int SuspendOp2C() => SuspendCall(SuspendOp(0x2C));
 
