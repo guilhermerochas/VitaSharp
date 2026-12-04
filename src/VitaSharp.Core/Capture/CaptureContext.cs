@@ -186,6 +186,11 @@ public static class CaptureContext
         {
             sb.AppendLine(PreviousSessionPrefix + previous);
         }
+        // a fast fail of these mitigations ends the process with nothing in the log (Util/HostProcessMitigations.cs)
+        if (HostProcessMitigations.Line() is { } mitigations)
+        {
+            sb.AppendLine(mitigations);
+        }
         // earlier sessions of this host process still in memory (Util/SessionLifetime.cs): a leak grows every session
         sb.AppendLine(SessionLifetime.Line());
         // what full GCs leave on the managed heap and how it grows (Util/ManagedHeapGrowth.cs): a leak climbs
