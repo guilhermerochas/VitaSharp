@@ -192,6 +192,11 @@ After 250 ms without a call (the frontend's menu) the guest's threads are stoppe
 CPU. Loading a game and `sceKernelLoadExec` run without a limit, because they wait for the modules' start functions; the limit
 starts right before the program's main thread (`Emulator.MainThreadStarting`), so none of its time or sound is lost.
 
+While a game is open the core asks Windows for the 1 ms timer, with the desktop's `HostTimerResolution`, and gives it back when
+the game closes or does not open: without it a wait of 1 ms takes up to 15.6 ms. The log line `PERF timer:` has the resolution
+asked for and the one the system gives. Nothing is asked on Linux and macOS. The Windows 11 setting that keeps the request
+while the window is hidden belongs to the frontend's process, so it goes back to what it was (`TimerOptOut`).
+
 ### Save states
 
 `retro_serialize` and `retro_unserialize` use the desktop's states (`SaveStates`, [save-states.md](save-states.md)) through

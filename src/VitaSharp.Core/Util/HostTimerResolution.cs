@@ -37,6 +37,7 @@ public static class HostTimerResolution
         public uint StateMask;
     }
 
+    private static readonly TimerOptOut s_optOut = new(QueryThrottling, SetThrottling);
     private static int s_requests;
 
     /// <summary>The result of the last opt-out call: null before any (or off Windows), else the Win32 error (0 = done).</summary>
@@ -66,7 +67,7 @@ public static class HostTimerResolution
         }
     }
 
-    /// <summary>Ends the request of <see cref="Begin"/>.</summary>
+    /// <summary>Ends the request of <see cref="Begin"/>; the last one also puts the process's opt-out back as it was.</summary>
     public static void End()
     {
         if (!OperatingSystem.IsWindows())
@@ -76,36 +77,30 @@ public static class HostTimerResolution
 
         timeEndPeriod(RequestedMs);
         Interlocked.Decrement(ref s_requests);
+        s_optOut.End();
     }
 
     /// <summary>
     /// <c>SetProcessInformation(ProcessPowerThrottling, {ControlMask = IGNORE_TIMER_RESOLUTION, StateMask = 0})</c>:
-    /// the system keeps honouring this process's timer requests when its window is hidden or minimized. Returns the
-    /// Win32 error (0 = done; Windows 10 answers ERROR_INVALID_PARAMETER and needs nothing). Windows only.
+    /// the system keeps honouring this process's timer requests when its window is hidden or minimized (Windows 10
+    /// answers ERROR_INVALID_PARAMETER and needs nothing).
     /// </summary>
-    public static int OptOutOfTimerThrottling()
+    private static void OptOutOfTimerThrottling()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return 0;
-        }
-
-        PowerThrottlingState state = new()
-        {
-            Version = PowerThrottlingCurrentVersion,
-            ControlMask = IgnoreTimerResolution,
-            StateMask = 0,
-        };
-        int error = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, ref state, Marshal.SizeOf<PowerThrottlingState>())
-            ? 0
-            : Marshal.GetLastPInvokeError();
+        int error = s_optOut.Begin();
         OptOutError = error;
         if (error != 0)
         {
             Log.Debug($"Timer: the system does not take the timer-resolution opt-out (error {error}); Windows 10 never drops the request");
         }
+    }
 
-        return error;
+    private static int SetThrottling(uint controlMask, uint stateMask)
+    {
+        PowerThrottlingState state = new() { Version = PowerThrottlingCurrentVersion, ControlMask = controlMask, StateMask = stateMask };
+        return SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, ref state, Marshal.SizeOf<PowerThrottlingState>())
+            ? 0
+            : Marshal.GetLastPInvokeError();
     }
 
     /// <summary>The process's power throttling masks as the system reads them back (GetProcessInformation), null when
