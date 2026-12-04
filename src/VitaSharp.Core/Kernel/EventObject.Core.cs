@@ -56,6 +56,16 @@ public abstract partial class EventObject
         }
     }
 
+    /// <summary>The event part of the object's info: the pattern, the last set's user data and how many waits are in the
+    /// event's queue.</summary>
+    internal virtual (uint Pattern, ulong UserData, int Waiters) ReadEvent()
+    {
+        lock (this)
+        {
+            return (CoreVisible, CoreUserData, _coreWaiters.Count);
+        }
+    }
+
     private uint CoreVisible => CorePattern | (CoreDeleted ? EventBits.Delete : 0);
 
     /// <summary>The bits a take clears with the auto reset (never 0x10000).</summary>

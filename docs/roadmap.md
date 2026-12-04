@@ -2396,8 +2396,6 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
       (0x81005d00) e o AppMgrShell.SystemState usá-lo em +0x4C, +0x50 e +0xF0.
     - F8: a captura não inclui as notas. Falta tirá-las sem suspender o jogo (o dump suspende o processo, com os eventos de
       troca de aplicativo) e passar os textos delas pelo filtro de dados pessoais, que só trata arquivos de texto.
-    Na MESG_PIPE_INFO e na TIMER_INFO, os 12 bytes do evento (padrão e dado do usuário) saem zerados: o
-    SceThreadmgrForDriver CBA7FAAA ainda não lê o padrão de canos e timers.
   - SceAppMgrForDriver 1574E1A4: a checagem de conta do param.sfo do save (0x81017c74), alcançada só quando o processador
     seguro decifrar sealedkey/keystone.
   O que já foi feito (SceCodecEngineWrapperForDriver 5: F9495589, C7C150AE, 03EA6C2A, 1C2BC9F7, D1F94D9D; SceCoredump
@@ -3766,6 +3764,9 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P3][P] **O padrão e o dado do usuário dos eventos de canos e timers** (feat/kernelnotes9,
+  `KernelThreadmgrListsTests`, `CoredumpSyncNotesTests`): o SceThreadmgrForDriver CBA7FAAA os lê, e as notas MESG_PIPE_INFO e
+  TIMER_INFO do .psp2dmp os levam. O que testar: nada visível no jogo.
 - (04/12/2026, falta testar) [P3][P] **A margem da pilha de uma fiber (SceFiberGetInfo)** (feat/kernelnotes9, `FiberHleTests`): é -1
   na fiber criada sem a checagem de pilha; com ela, conta os bytes que a fiber nunca usou, depois dos primeiros 8. A área é
   preenchida com 0xEE ao criar a fiber e ao dar uma área a ela; sem a checagem, só a primeira palavra, como na libfiber 3.74.
