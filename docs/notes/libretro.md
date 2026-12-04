@@ -289,7 +289,7 @@ pending ones it lists.
 | Sound | works | mixed in the core (Sound, above) |
 
 The choices are in the frontend's core options. The core's log has one line, `libretro: devices:`, with the source of each
-service, and one when a microphone or the sensors open or do not; never a device's name. The F8 capture will use them.
+service, and one when a microphone or the sensors open or do not; never a device's name.
 
 The computer's microphone (`OpenAlMicrophone`, shared with the desktop) is a choice of the player and not the default:
 RetroArch answers "no microphone" (`runloop.c`, `RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE`) also when the player turned it off
@@ -341,12 +341,6 @@ The game's saves are in `<system directory>/VitaSharp/fs/ux0/user/00/savedata`. 
 `RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`; that takes a separate host folder for the save data partition path in
 `FirmwareLayout`.
 
-### F8 capture
-
-The core has no way to start a capture yet (the frontend owns the keyboard). When it gets one, `context.txt` and
-`report.txt` must name the front-end: `libretro`, the API version, and the frontend's own name and version when it says
-them, so a report from RetroArch is not read as one from the desktop.
-
 ## Slices
 
 1. Done: the API, the Native AOT library, CPU framebuffers, pad, log.
@@ -366,4 +360,4 @@ them, so a report from RetroArch is not read as one from the desktop.
    - 6d. Done: the computer's microphone where the frontend gives none (Devices, above). Not checked in RetroArch, nor in the
      Native AOT library.
 7. `RETRO_HW_CONTEXT_VULKAN`.
-8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`), the F8 capture.
+8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`). No F8 capture in the core (the user's decision).
