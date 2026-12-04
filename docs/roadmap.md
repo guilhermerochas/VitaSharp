@@ -3538,8 +3538,12 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [x] Fatia 1: as 25 funções da API, biblioteca nativa, homebrew que desenha o framebuffer pela CPU, RetroPad e
     analógicos, log no frontend, firmware na pasta `system`.
   - [x] Fatia 2: imagem dos jogos com GXM (renderizador Vulkan sem janela, com o quadro lido de volta), pasta de dados
-    de um VitaSharp já instalado (`data-root.txt`) e `vitasharp_libretro.info`. Falta o usuário testar no RetroArch: abrir
+    de um VitaSharp já instalado (`data-root.txt`) e `vitasharp_libretro.info`. A biblioteca NativeAOT mostrou a imagem de
+    um jogo comercial num frontend mínimo (Windows, 04/12/2026). Falta o usuário testar no RetroArch: abrir
     o `eboot.bin` de um jogo e ver a imagem (docs/notes/libretro.md, "Install and use").
+  - [ ] [P2][P] O core NativeAOT não acha o `e_sqlite3` ao lado dele (`DllNotFoundException` em `SqliteVsh.Init`): só afeta
+    quem usa o SceSqliteVsh em HLE (com o firmware instalado roda o módulo dele). Procurar na pasta do core, como o
+    `ShadercLoader.LibraryFolder`, com teste.
   - [ ] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
     `audio_sample_batch`.
   - [ ] Fatia 4: VPK, pasta `save` do frontend, opções do core, mensagens de erro.
