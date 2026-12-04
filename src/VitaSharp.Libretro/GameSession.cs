@@ -18,6 +18,10 @@ internal sealed partial class GameSession : IDisposable
     private readonly SystemDialogs _dialogs;
     private volatile bool _ended;
 
+    /// <summary>Asks the host for the 1 ms timer, and gives it back: a wait of 1 ms would take up to 15.6 ms on Windows
+    /// (tests count the calls).</summary>
+    internal static (Action Begin, Action End) HostTimer { get; set; } = (HostTimerResolution.Begin, HostTimerResolution.End);
+
     /// <summary>Boots the executable <paramref name="path"/>; throws when it does not load.</summary>
     /// <param name="fsRoot">The folder with the Vita's partitions (the installed firmware, ux0, ...).</param>
     /// <param name="shaderCache">The folder of the shader cache.</param>
@@ -34,8 +38,10 @@ internal sealed partial class GameSession : IDisposable
         };
         _dialogs = new SystemDialogs(fsRoot, () => AppUtil.SystemParamInt(2, AppUtil.SystemRegistry(_emulator)) == 0);
         _devices = new CoreDevices(_emulator.Host, Path.GetDirectoryName(Path.GetFullPath(fsRoot))!, _dialogs);
+        HostTimer.Begin();
         try
         {
+            Log.Info(HostTimerResolution.Line());
             _emulator.Host.Audio = _sound;
             _emulator.Gpu.Backend = NewDisplay();
             _emulator.Fatal += (thread, failure) =>
@@ -101,12 +107,19 @@ internal sealed partial class GameSession : IDisposable
 
     public void Dispose()
     {
-        _pace.Dispose(); // the guest's threads end by themselves only while their clock goes on
-        _devices.TurnOff();
-        _emulator.Dispose();
-        _dialogs.Dispose();
-        GuestClock.EndGameLag();
-        _rendererOptions.ReleaseKeptDevice();
+        try
+        {
+            _pace.Dispose(); // the guest's threads end by themselves only while their clock goes on
+            _devices.TurnOff();
+            _emulator.Dispose();
+            _dialogs.Dispose();
+            GuestClock.EndGameLag();
+            _rendererOptions.ReleaseKeptDevice();
+        }
+        finally
+        {
+            HostTimer.End();
+        }
     }
 
     /// <summary>The Vulkan renderer without a window; where there is no Vulkan device it can use, the framebuffers the CPU

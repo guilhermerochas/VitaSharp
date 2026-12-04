@@ -3603,6 +3603,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     host, e cada vblank levava ~270 ms. Testes: `LibretroCoreTests.ASaveWaitsForTheDisplayToReleaseAHeldScene` e
     `GuestClockRestoreTests.TheClockGoesOnForAsLongAsASaveSleeps`. Falta o usuário testar no RetroArch, com uma DLL nova:
     salvar num jogo com a imagem em movimento (docs/notes/save-states.md, "Safe point").
+  - [x] O core pede ao Windows o timer de 1 ms enquanto há um jogo aberto, como o desktop: uma espera de 1 ms do jogo podia
+    durar 15,6 ms. Testes: `LibretroCoreTests.Timer.cs`. Falta o usuário testar no RetroArch, com uma DLL nova: o ritmo de um
+    jogo; o log do core tem a linha `PERF timer:`.
   - [x] Fatia 6 (paridade de serviços com o desktop): toque na frente e atrás, movimento, vibração, câmeras com cartões AR,
     microfone, texto digitado no jogo, local, ad hoc, teclado e mouse; um teste falha quando o desktop dá ao jogo um
     serviço que o core não dá. Falta o usuário testar no RetroArch, com uma DLL nova: toque com o mouse, um jogo que usa a
