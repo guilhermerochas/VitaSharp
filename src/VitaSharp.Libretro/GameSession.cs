@@ -15,6 +15,7 @@ internal sealed partial class GameSession : IDisposable
     private readonly SoundOutput _sound = new();
     private readonly FramePace _pace = new();
     private readonly CoreDevices _devices;
+    private readonly SystemDialogs _dialogs;
     private volatile bool _ended;
 
     /// <summary>Boots the executable <paramref name="path"/>; throws when it does not load.</summary>
@@ -31,7 +32,8 @@ internal sealed partial class GameSession : IDisposable
             ShaderCacheDir = shaderCache,
             PictureOutput = Pictures.Publish,
         };
-        _devices = new CoreDevices(_emulator.Host, Path.GetDirectoryName(Path.GetFullPath(fsRoot))!);
+        _dialogs = new SystemDialogs(fsRoot);
+        _devices = new CoreDevices(_emulator.Host, Path.GetDirectoryName(Path.GetFullPath(fsRoot))!, _dialogs);
         try
         {
             _emulator.Host.Audio = _sound;
@@ -64,6 +66,9 @@ internal sealed partial class GameSession : IDisposable
 
     public PictureQueue Pictures { get; } = new();
 
+    /// <summary>The newest picture, with the system's dialog over it when one is open.</summary>
+    public Picture LatestPicture() => _dialogs.Over(Pictures.Latest());
+
     /// <summary>The game is over: it exited, crashed, or the system turned off.</summary>
     public bool Ended => _ended;
 
@@ -84,6 +89,7 @@ internal sealed partial class GameSession : IDisposable
         {
             GuestClock.RunFreely(); // the old threads end and the new modules start, which may wait for the clock
             _emulator.PerformExec(NewDisplay);
+            _dialogs.CloseAny();
         }
 
         _pace.NextPeriod(speed);
@@ -95,6 +101,7 @@ internal sealed partial class GameSession : IDisposable
         _pace.Dispose(); // the guest's threads end by themselves only while their clock goes on
         _devices.TurnOff();
         _emulator.Dispose();
+        _dialogs.Dispose();
         _rendererOptions.ReleaseKeptDevice();
     }
 

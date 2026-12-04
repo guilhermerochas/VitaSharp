@@ -24,12 +24,17 @@ internal sealed unsafe class CoreDevices
     private readonly RetroKeyboard _keyboard;
     private readonly ArCardsSwitch _arCards;
     private readonly HidMouse? _mouse;
+    private readonly SystemDialogs _dialogs;
 
     /// <param name="host">The services of the game's emulator, before it starts.</param>
     /// <param name="dataRoot">The data folder (it has the AR cards' pictures).</param>
-    public CoreDevices(HostServices host, string dataRoot)
+    /// <param name="dialogs">The system's dialogs: the player's devices are theirs while one is open.</param>
+    public CoreDevices(HostServices host, string dataRoot, SystemDialogs dialogs)
     {
         Services = host;
+        _dialogs = dialogs;
+        host.MessageDialog = dialogs;
+        host.ImeDialog = dialogs;
         host.Input = Pad;
         host.Motion = _motion = RetroMotion.TryCreate();
         host.Vibration = _rumble = RetroRumble.TryCreate();
@@ -46,7 +51,7 @@ internal sealed unsafe class CoreDevices
             host.HidMouse = _mouse = new HidMouse();
         }
 
-        host.TextInput = _keyboard = new RetroKeyboard(host.HidKeyboard);
+        host.TextInput = _keyboard = new RetroKeyboard(host.HidKeyboard, dialogs);
         if (CoreOptions.IsOn(CoreOptions.Adhoc))
         {
             host.Adhoc = StartAdhoc();
@@ -79,7 +84,7 @@ internal sealed unsafe class CoreDevices
                 ReadMouse(_mouse, input);
             }
 
-            Pad.Read(input, _keyboard); // the pointer last (RetroTouch)
+            Pad.Read(input, _keyboard, _dialogs); // the pointer last (RetroTouch)
         }
 
         _motion?.Update();

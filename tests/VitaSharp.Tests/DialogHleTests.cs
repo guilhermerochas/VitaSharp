@@ -264,6 +264,19 @@ public sealed class DialogHleTests(GuestMemoryFixture fixture)
         return 0;
     });
 
+    /// <summary>SCE_SYSTEM_PARAM_ENTER_BUTTON_*: 0 Circle, 1 Cross.</summary>
+    [Theory]
+    [InlineData(0u, true)]
+    [InlineData(1u, false)]
+    public void ImeDialogTellsTheHostTheEnterButton(uint enterButton, bool circle) => WithoutScriptedText(() =>
+    {
+        var host = new FakeImeBackend();
+        var d = new CommonDialog { ImeBackendOverride = host, ConfigEnterButton = enterButton };
+        Assert.Equal(0, Call(d, "sceImeDialogInit", ImeDialogParam("", "", 6).Param));
+        Assert.Equal(circle, host.Request!.CircleConfirms);
+        return 0;
+    });
+
     [Fact]
     public void ImeDialogHostKeyboardMultilineAndNonAscii() => WithoutScriptedText(() =>
     {

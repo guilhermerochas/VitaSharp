@@ -29,6 +29,26 @@ public sealed unsafe partial class LibretroCoreTests
         Assert.Equal(size, StateSize());
     }
 
+    /// <summary>A dialog cannot be saved, so a state never has one: the one on the screen goes when a state is loaded, or it
+    /// would stay over the game for ever.</summary>
+    [Fact]
+    public void ADialogIsGoneAfterAStateIsLoaded()
+    {
+        string eboot = InstallTitle();
+        using var state = new StateBuffer(StateSize());
+        Call("retro_init");
+        Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+        RunUntil(SyntheticTitle.Idle);
+        Assert.True(state.Save(), string.Join('\n', s_log));
+
+        VitaSharp.Libretro.RetroCore.Services!.MessageDialog!.Open(new VitaSharp.Core.Host.MessageDialogRequest("Saving", []), _ => { });
+        Call("retro_run");
+        Assert.Equal(960u, s_picture.Width);
+        Assert.True(state.Load(), string.Join('\n', s_log));
+        Call("retro_run");
+        Assert.Equal((uint)SyntheticTitle.Width, s_picture.Width);
+    }
+
     /// <summary>A game that shows its frames through the display queue has a thread in a callback that waits for a vblank
     /// the frontend has not given yet, nearly always. It is saved and goes back to the state, as often as the player
     /// likes: the same memory and the same guest time, and the frames go on from there.</summary>

@@ -72,6 +72,7 @@ internal sealed partial class GameSession
     {
         _pace.Start();
         _sound.StartAt(_pace.PeriodStart);
+        _dialogs.CloseAny(); // none was open when the state was saved
     }
 
     private static string Megabytes(long bytes) => FormattableString.Invariant($"{bytes / (1024.0 * 1024):F1} MB");

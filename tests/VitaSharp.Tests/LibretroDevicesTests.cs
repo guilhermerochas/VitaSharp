@@ -21,11 +21,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
 {
     /// <summary>What the desktop gives a game and the core does not yet, with the reason. Remove a service when the core
     /// gets it; add one only with its slice in docs/notes/libretro.md.</summary>
-    private static readonly Dictionary<string, string> s_pending = new()
-    {
-        ["MessageDialog"] = "slice 6b: needs a panel drawn in the picture; until then the core answers at once",
-        ["ImeDialog"] = "slice 6b: needs a panel drawn in the picture; until then the core answers at once",
-    };
+    private static readonly Dictionary<string, string> s_pending = [];
 
     // what the fake frontend has and was told (the callbacks are C functions: no instance)
     private static readonly Dictionary<string, nint> s_options = [];
@@ -487,9 +483,9 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         s_options[key] = Marshal.StringToCoTaskMemUTF8(value);
     }
 
-    private HostServices Load()
+    private HostServices Load(string? application = null)
     {
-        string eboot = Path.Combine(SyntheticTitle.Install(Path.Combine(_root, "VitaSharp", "fs")), "eboot.bin");
+        string eboot = Path.Combine(application ?? SyntheticTitle.Install(Path.Combine(_root, "VitaSharp", "fs")), "eboot.bin");
         Call("retro_init");
         nint path = Marshal.StringToCoTaskMemUTF8(eboot);
         var info = new RetroGameInfo { Path = (byte*)path };

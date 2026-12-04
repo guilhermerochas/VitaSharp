@@ -20,7 +20,7 @@ internal sealed unsafe class RetroTouch
     /// <summary>Takes the fingers from the frontend (retro_input_state_t), once per retro_run, after everything else that is
     /// read of it: RetroArch on Windows (winraw_input.c) keeps the mouse's place on the screen only while the pointer is the
     /// device asked for last, and adds up movements otherwise.</summary>
-    public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
+    public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, SystemDialogs dialogs)
     {
         bool rightButton = input(0, RetroDeviceApi.DeviceMouse, 0, RetroDeviceApi.MouseRight) != 0;
         bool rear = input(0, RetroApi.DeviceJoypad, 0, (uint)RetroPadButton.R2) != 0;
@@ -41,6 +41,11 @@ internal sealed unsafe class RetroTouch
             fingers[0] = Point(input, 0);
             count = 1;
             rear = true;
+        }
+
+        if (dialogs.TakesTouch(rear ? [] : fingers[..count]))
+        {
+            count = 0;
         }
 
         Record(_front, rear ? [] : fingers[..count], ref _frontCount);

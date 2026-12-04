@@ -48,6 +48,11 @@
     <None Include="vitasharp_libretro.info" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- the letters of the dialogs, for a system without the Vita's fonts -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\VitaSharp.Android\Resources\Fonts\Inter-Regular.ttf" LogicalName="Inter-Regular.ttf" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\VitaSharp.Core\VitaSharp.Core.csproj" />
     <ProjectReference Include="..\VitaSharp.HostDevices\VitaSharp.HostDevices.csproj" />
