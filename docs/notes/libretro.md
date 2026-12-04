@@ -44,7 +44,9 @@ At its start the core logs each library's version and where it came from: `libre
 dotnet publish src/VitaSharp.LibretroSetup -c Release -r <rid> --self-contained -p:PublishSingleFile=true -o <folder>
 ```
 
-It looks for the core next to itself: publish the core into `<folder>/core`, or give `--core=<folder>`.
+It looks for the core next to itself: publish the core into `<folder>/core`, or give `--core=<folder>`. That folder needs the
+core and its `.info` file. `shaderc_shared` and `e_sqlite3` are copied when they are there: a core without them inside
+needs them. Files an older core left in the frontend stay.
 
 | File | What |
 |---|---|
@@ -71,9 +73,10 @@ games back. The last result is in `retroarch-list.txt` in the data folder and in
 
 ## Install and use
 
-1. `vitasharp_libretro` (`.dll`, `.so`, `.dylib`) and the shaderc and SQLite libraries of the same publish folder
-   (`shaderc_shared.dll`, `e_sqlite3.dll`; `libshaderc_shared` and `libe_sqlite3`, `.so` or `.dylib`) go into the frontend's
-   cores folder, side by side: the core looks for them next to itself (`RETRO_ENVIRONMENT_GET_LIBRETRO_PATH`). SQLite is
+1. `vitasharp_libretro` (`.dll`, `.so`, `.dylib`) goes into the frontend's cores folder. A core without shaderc and SQLite
+   inside (Build, above) needs the ones of its publish folder next to it
+   (`shaderc_shared.dll`, `e_sqlite3.dll`; `libshaderc_shared` and `libe_sqlite3`, `.so` or `.dylib`):
+   the core looks for them there (`RETRO_ENVIRONMENT_GET_LIBRETRO_PATH`). SQLite is
    only needed without the firmware's own SceSqliteVsh. The folder `ffmpeg` goes there too, for the games' movies: without
    it some games stay on a black screen at their first one. `vitasharp_libretro.info` goes into RetroArch's `info` folder.
    The core's own shaderc, inside or next to it, comes first, also when the frontend or the PATH has another one.

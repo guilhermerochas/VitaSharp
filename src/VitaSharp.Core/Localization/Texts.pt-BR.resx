@@ -3908,7 +3908,7 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
     <value>A lista "{0}" está num formato que este programa não altera, e ficou como estava. Nas configurações de listas do seu frontend, desligue o formato antigo e a compactação, abra essa lista uma vez e tente de novo.</value>
   </data>
   <data name="LibretroCoreMissing" xml:space="preserve">
-    <value>O core do VitaSharp não está nessa pasta. São estes arquivos juntos: {0}, {1}, {2}, {3}.</value>
+    <value>O core do VitaSharp não está nessa pasta. São estes arquivos juntos: {0} e {1}.</value>
   </data>
   <data name="LibretroCoreInUse" xml:space="preserve">
     <value>O seu frontend está usando o core. Feche-o e tente de novo. ({0})</value>
