@@ -215,6 +215,37 @@ public sealed class CompatCoreTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal((1u << 8) | (1u << 5) | (1u << 4), mailbox.ArmPending); // line 4 still waits for the ARM
     }
 
+    /// <summary>A doorbell rings while the core's line is told it went down: the line ends as the doorbells are (left low
+    /// or high by a late word, it would hide a doorbell from the halted core).</summary>
+    [Fact]
+    public void TheCoresLineEndsAsTheDoorbellsAre()
+    {
+        CompatMailbox mailbox = new();
+        bool level = false;
+        Thread? arm = null;
+        mailbox.PspInterruptLevel = high =>
+        {
+            if (!high && arm == null)
+            {
+                Thread ringing = new(() => mailbox.ArmRing(7));
+                arm = ringing;
+                ringing.Start();
+
+                // it rang, and either told the line or waits for its turn to
+                SpinWait.SpinUntil(() => mailbox.PspPending != 0 && (ringing.ThreadState & (ThreadState.Stopped | ThreadState.WaitSleepJoin)) != 0);
+            }
+
+            Volatile.Write(ref level, high);
+        };
+
+        mailbox.ArmRing(7);
+        mailbox.PspAcknowledge(7);
+        arm!.Join();
+
+        Assert.NotEqual(0u, mailbox.PspPending);
+        Assert.True(Volatile.Read(ref level));
+    }
+
     /// <summary>The mailbox sits in the PSP interrupt controller's block at 0xBC300040..0x5F: the core's ring there
     /// reaches the ARM; the controller's own registers and the PSP systimers (0xBC500000) are not the mailbox.</summary>
     [Fact]

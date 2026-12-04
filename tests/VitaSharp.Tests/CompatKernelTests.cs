@@ -19,12 +19,14 @@ public sealed partial class CompatKernelTests
     /// <summary>The first free address of the user partition (the console's usersystemlib is below).</summary>
     private const uint FirstModule = 0x08804000;
 
-    private readonly AllegrexCore _core = new(new CompatRamBus());
+    private readonly CompatTestHost _host = new();
+    private readonly AllegrexCore _core;
     private readonly MemoryStream _output = new();
     private readonly CompatKernel _kernel;
 
     public CompatKernelTests()
     {
+        _core = new AllegrexCore(_host);
         _kernel = new CompatKernel(_core, 333) { StandardOutput = _output };
     }
 

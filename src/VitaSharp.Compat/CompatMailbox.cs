@@ -50,6 +50,7 @@ public sealed partial class CompatMailbox
     public const int RingRegister = 0x10;
 
     private readonly object _lock = new();
+    private readonly object _levelLock = new();
     private uint _armPending;
     private uint _pspPending;
     private uint _ringBits;     // the core's last value of the ring register
@@ -88,7 +89,7 @@ public sealed partial class CompatMailbox
 
         if (raised)
         {
-            PspInterruptLevel?.Invoke(true);
+            UpdatePspLevel();
         }
     }
 
@@ -123,7 +124,7 @@ public sealed partial class CompatMailbox
 
         if (lowered)
         {
-            PspInterruptLevel?.Invoke(false);
+            UpdatePspLevel();
         }
     }
 
@@ -186,6 +187,18 @@ public sealed partial class CompatMailbox
             _armPending = 0;
             _pspPending = 0;
             _ringBits = 0;
+        }
+
+        UpdatePspLevel();
+    }
+
+    /// <summary>Both sides may change the line at once: each tells the core the level it has by then, so the last word is
+    /// the right one.</summary>
+    private void UpdatePspLevel()
+    {
+        lock (_levelLock)
+        {
+            PspInterruptLevel?.Invoke(PspPending != 0);
         }
     }
 

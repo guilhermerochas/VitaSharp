@@ -179,6 +179,9 @@ public sealed partial class CompatKernel
 
         QueueDueTimers();
         WakeDueThreads();
+        while (TakeHostEvents())
+        {
+        }
     }
 
     /// <summary>The running thread waits until <paramref name="vblanks"/> more vertical blanks started.</summary>
@@ -244,6 +247,11 @@ public sealed partial class CompatKernel
         if (_threads.Values.Any(thread => thread.Wait.Kind == CompatWaitKind.Vblank) || _subInterrupts.Values.Any(WantsVblank))
         {
             next = Math.Min(next, MicrosecondsUp(_hardware.Display!.NextEventNs));
+        }
+
+        if (HaltsWhenWaiting && _hostState == CompatHostState.Ready)
+        {
+            next = Math.Min(next, TimeUs + HandshakePollUs);
         }
 
         return next == long.MaxValue ? null : next;

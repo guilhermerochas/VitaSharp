@@ -124,7 +124,7 @@ emulation, with no cryptography.
 
 ScePspemu creates one thread per kermit channel and loops `sceCompatWaitAndGetRequest(mode)` →
 convert the address → serve → `sceCompatReturnValueEx`. A request is 0x80 bytes: `cmd`, the PSP semaphore id,
-the PSP address of the 64-bit response, then 14 64-bit arguments. Channels (Adrenaline's `KermitModes`): 3 msfs
+the PSP address of the 64-bit response (the answer brings these two words back), then 14 64-bit arguments. Channels (Adrenaline's `KermitModes`): 3 msfs
 (Memory Stick), 4 flashfs, 5 audio out, 6 ME (the Media Engine codecs run on the ARM side), 7 lowio, 8 PocketStation
 / USB PSPCM, 9 peripheral, 10 WLAN, 11 audio in, 12 USB, 13 utility, 14-15 extra (Adrenaline uses 15). Virtual
 interrupts to the core (`sceCompatInterrupt`): 1-3 audio, 4-6 ME DMA, 7-8 WLAN, 9 impose, 10 power, 12 USB GPS,
@@ -132,6 +132,20 @@ interrupts to the core (`sceCompatInterrupt`): 1-3 audio, 4-6 ME DMA, 7-8 WLAN, 
 into its VRAM, the LCD DMA copies the framebuffer to `ScePspemuFrameBuffer` and ScePspemu shows it with
 `sceDisplaySetFrameBufForCompat`/`sceCompatSetDisplayConfig`. Audio: `kermit_audio` posts PCM on channel 5 and
 ScePspemu plays it with `sceAudioOut`.
+
+The file server (channel 3, slot 0; NPXS10028 3.74, `ms0:`). Paths come without the
+device, pointers as the core sees them, the answer is a 64-bit value (an error is negative):
+
+| Command | Arguments | Command | Arguments |
+|---|---|---|---|
+| `0xC5D` change status | path, status, fields | `0xC67` open | path, flags, mode |
+| `0xC5E` read | file, buffer, size | `0xC68` rename | old path, new path (only its last name counts) |
+| `0xC5F` open directory | path | `0xC69` get status | path, status (`0x58` bytes) |
+| `0xC61` remove directory | path | `0xC6A` write | file, buffer, size |
+| `0xC62` seek | file, 64-bit offset, from where | `0xC6B` close | file |
+| `0xC64` close directory | directory | `0xC6C` remove | path |
+| `0xC65` read directory | directory, entry (`0x160` bytes) | `0xC60`, `0xC6F` | device control, file control |
+| `0xC66` make directory | path, mode | `0xC63`, `0xC6E`, `0xC6D` | start, end, change directory (answers -1) |
 
 ### Boot order seen in VitaSharp
 
@@ -444,8 +458,8 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   whichever of the two loads first. Without an exporter the places keep what the file has.
 - **Title's modules** (`ModuleLibrary`, `CompatKernel.Modules`): load (path or buffer), start, stop, unload, self unload
   and the questions about modules. `module_start`/`module_stop` run on their own thread, made with the module's thread
-  parameters; their result decides what becomes of the module. Paths go through `CompatKernel.ReadFile`, which finds
-  nothing until slice 5. Text and data sizes come from the segments, not the sections.
+  parameters; their result decides what becomes of the module. A file comes by path or from an open
+  file (`sceKernelLoadModuleByID`: the rest of it). Text and data sizes come from the segments, not the sections.
 - **Synchronization** (`CompatKernel.Synchronization`, one way to wait, time out, cancel and delete for every object):
   semaphores, event flags, mutexes (a thread that ends gives its own back), light mutexes (state in the title's work area),
   message boxes (the messages stay in the title's memory), fixed and variable pools.
@@ -473,22 +487,29 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   blank somebody wants). Under `CompatCoreRunner` (`CompatKernelCore`) the core halts until it instead. No such event: idle.
 - **Display** (`CompatKernel.Display`, `DisplayLibrary`): the vertical blank waits and the framebuffer, which goes to the
   hardware's scan-out channel at the vertical blank.
-- **ScePspemu**: stays the firmware's. `sceCompatInitEx` makes the kernel over the window, `sceCompatStart` gives it to
-  `CompatCoreRunner` in place of the bare core, and the kernel does what the Allegrex side does towards the ARM side: the
-  handshake word, the request rings (files, audio, ME, power) and the answers through the mailbox.
+- **ScePspemu** (`CompatKernel.Host`): stays the firmware's. `sceCompatInitEx` makes the kernel over the window,
+  `sceCompatStart` gives it to `CompatCoreRunner` in place of the bare core, and the kernel does what the Allegrex side does
+  towards the ARM side: the handshake word, the requests through the shared SRAM and the answers' doorbells (files today;
+  audio, ME and power with their slices). A thread whose call needs a request waits while the others run. After the
+  handshake the kernel reads the program ScePspemu named at PSP `0x89FF0008` and starts it. Only with "PSP kernel" set to
+  "Reimplementation": on Automatic `sceCompatInitEx` keeps answering `0x80020004`.
+- **Files** (`FileLibrary`, `CompatKernel.Files`): `IoFileMgrForUser` open, close, read, write, seek, remove, rename,
+  directories, status and the current directory, on `ms0:`/`fatms0:`. What the kernel checks itself answers as pspautotests'
+  `io/file` recorded on a PSP; the rest is ScePspemu's answer.
 
 Slices (40 minutes each, each with synthetic modules):
 
 1. Done: module load, relocation, linking, system calls, threads (create, start, exit, delete, delay, sleep, wake-up,
-   wait for the end), memory blocks, standard output, exit (`CompatKernelTests`). Nothing is started by ScePspemu yet:
-   `sceCompatInitEx` makes the kernel and still answers `0x80020004`.
+   wait for the end), memory blocks, standard output, exit (`CompatKernelTests`). ScePspemu's title came with slice 5.
 2. Done: program files: the `EBOOT.PBP` container, packed relocations (type B), variable imports, the module's thread
-   parameters, `ModuleMgrForUser` (`CompatKernelTests.Modules`). Left for slice 5: `sceKernelLoadModuleByID` (files).
+   parameters, `ModuleMgrForUser` (`CompatKernelTests.Modules`).
 3. Done: semaphores, event flags, mutexes, light mutexes, message boxes, pools and callbacks
    (`CompatKernelTests.Synchronization`, `.Pools`, `.Callbacks`). Left: message pipes.
 4. Done: interrupts, vertical blank, alarms, virtual timers, system time, the core's halt, the kernel under
    `CompatCoreRunner` (`CompatKernelTests.Interrupts`). Left (4b): its save state; a state cannot be saved with it running.
-5. ScePspemu: handshake, request rings; the title's files through it (`IoFileMgrForUser`).
+5. Done: ScePspemu: handshake, requests and answers, the title it names, files (`IoFileMgrForUser`) and
+   `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Left (5b): the asynchronous calls, `sceIoChstat`, `sceIoDevctl`,
+   `sceIoIoctl`, `flash0:`.
 6. Display (the framebuffer calls are done) and controller: a homebrew shows its picture and takes input.
 7. GE lists on the emulated GE.
 8. Audio.
@@ -503,7 +524,10 @@ nothing answers: `compat kernel: no handler: <library> NID 0x... (module <name>)
 (`object <id> <type> <name>: owner <thread|none>, waiting <threads|none>`), one per notified callback still to run
 (`pending callback <id> <name>: thread <name>, notified N, argument 0x...`), what each thread waited for when the title
 went idle (`idle threads:`), the last file refused and why (`last file refused:`), and each variable without an exporter
-(`no exporter: variable <library> NID 0x... (module <name>), places N`). The interrupts: `interrupts <enabled|suspended>,
+(`no exporter: variable <library> NID 0x... (module <name>), places N`). ScePspemu: `ScePspemu: handshake <Ready|Running>,
+title <path>, requests N, answers N, last error <call and code|none>`, one line per request without an answer (`pending
+request <call> <path>: thread <name>, since T us of T us`) and per open file (`open file <id>: <path>, flags 0x...`), with
+the title's own paths. The interrupts: `interrupts <enabled|suspended>,
 running <handler|none>, pending <handlers|none>`, `last vblank: number N, at T us of T us`, one line per registered handler
 (`interrupt <n>/<sub>: handler 0x..., enabled, calls N`) and per alarm or timer (`due T us`).
 
@@ -517,7 +541,7 @@ kernel the compat core boots comes from (`Compat/Psp/PspKernelSource.cs`):
 |---|---|
 | Automatic (default) | your console's firmware when a valid file of yours is there, else the reimplementation |
 | Console firmware | only your file; without it (or with an invalid one) the core is not taken, the settings page and the F8 say why, nothing falls back silently |
-| Reimplementation | VitaSharp's own kernel in C# (the reimplemented kernel above, in progress: no title starts on it yet); your files are ignored |
+| Reimplementation | VitaSharp's own kernel in C# (the reimplemented kernel above, in progress: unencrypted programs start on it, without a picture yet); your files are ignored |
 
 Your files go in the `keys` folder of the data folder (next to `fs`, the same folder as `keys/kirk.txt`; on Windows
 `%APPDATA%\VitaSharp\keys`). VitaSharp ships neither and never writes them to a capture:

@@ -312,6 +312,11 @@ public sealed partial class CompatKernel
     /// jumps to the next event that can end a wait, or the core halts until it; without one the kernel is idle.</summary>
     private void Dispatch()
     {
+        if (State != CompatKernelState.Running)
+        {
+            return;
+        }
+
         CompatThread? running = _current;
         if (running is { Status: not CompatThreadStatus.Running } && running != _interruptContext)
         {
@@ -347,7 +352,26 @@ public sealed partial class CompatKernel
         _current = null;
         while (next == null)
         {
+            if (TakeHostEvents())
+            {
+                if (State != CompatKernelState.Running)
+                {
+                    return;
+                }
+
+                TakeInterrupt();
+                next = BestReadyThread();
+                continue;
+            }
+
             long? wake = NextWakeUs();
+            if (wake == null && (_hostCalls.Count != 0 || _hostState == CompatHostState.Ready))
+            {
+                // the answer's doorbell goes on from here
+                _core.Stop();
+                return;
+            }
+
             if (wake == null)
             {
                 _idleThreads = string.Join(", ", _threads.Values.Select(DescribeWait));

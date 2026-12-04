@@ -11,6 +11,7 @@ public static class CompatKernelError
     public const uint InvalidValue = 0x800001FE;
     public const uint AccessError = 0x8000020D;
     public const uint FileNotFound = 0x80010002;
+    public const uint InvalidArgument = 0x80010016;
     public const uint Error = 0x80020001;
     public const uint IllegalContext = 0x80020064;
     public const uint IllegalInterrupt = 0x80020065;
@@ -73,7 +74,12 @@ public static class CompatKernelError
     public const uint MutexAlreadyLocked = 0x800201C8;
     public const uint DuplicateMessage = 0x800201C9;
     public const uint UnknownLightMutexId = 0x800201CA;
+    public const uint TooManyFiles = 0x80020320;
+    public const uint NoDevice = 0x80020321;
     public const uint BadFileDescriptor = 0x80020323;
+    public const uint InvalidSeek = 0x80020324;
+    public const uint NoCurrentDirectory = 0x8002032C;
+    public const uint NameTooLong = 0x8002032D;
 
     /// <summary>An error code is a negative number in the caller's register.</summary>
     public static bool IsError(uint result)

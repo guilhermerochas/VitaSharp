@@ -444,8 +444,8 @@ aberto (cabeçalhos, códigos de erro) e do `Core/HLE` e `Core/ELF` do PPSSPP, e
   usa, seja qual for o primeiro a carregar. Sem quem exporte, os lugares ficam como no arquivo.
 - **Módulos do título** (`ModuleLibrary`, `CompatKernel.Modules`): carregar (caminho ou buffer), iniciar, parar,
   descarregar, descarregar a si mesmo e as consultas. `module_start`/`module_stop` rodam em thread própria, criada com os
-  parâmetros de thread do módulo; o resultado decide o que acontece com ele. Os caminhos passam pelo
-  `CompatKernel.ReadFile`, que não acha nada até a fatia 5. Os tamanhos de texto e dados vêm dos segmentos, não das seções.
+  parâmetros de thread do módulo; o resultado decide o que acontece com ele. O arquivo vem por caminho ou de um
+  arquivo aberto (`sceKernelLoadModuleByID`: o resto dele). Os tamanhos de texto e dados vêm dos segmentos, não das seções.
 - **Sincronização** (`CompatKernel.Synchronization`, um só jeito de esperar, vencer o tempo, cancelar e apagar para todos
   os objetos): semáforos, event flags, mutexes (a thread que termina devolve os dela), mutexes leves (estado na área de
   trabalho do título), caixas de mensagens (as mensagens ficam na memória do título), pools fixos e variáveis.
@@ -473,23 +473,30 @@ aberto (cabeçalhos, códigos de erro) e do `Core/HLE` e `Core/ELF` do PPSSPP, e
   timer, um vblank que alguém quer). Sob o `CompatCoreRunner` (`CompatKernelCore`) o núcleo para até ele. Sem evento: ocioso.
 - **Tela** (`CompatKernel.Display`, `DisplayLibrary`): as esperas de vblank e o framebuffer, que vai para o canal de
   varredura do hardware no vblank.
-- **ScePspemu**: continua o do firmware. O `sceCompatInitEx` cria o kernel sobre a janela, o `sceCompatStart` o entrega ao
-  `CompatCoreRunner` no lugar do núcleo puro, e o kernel faz o que o lado do Allegrex faz para o lado ARM: a palavra do
-  handshake, os anéis de pedidos (arquivos, áudio, ME, energia) e as respostas pela caixa de correio.
+- **ScePspemu** (`CompatKernel.Host`): continua o do firmware. O `sceCompatInitEx` cria o kernel sobre a janela, o
+  `sceCompatStart` o entrega ao `CompatCoreRunner` no lugar do núcleo puro, e o kernel faz o que o lado do Allegrex faz para
+  o lado ARM: a palavra do handshake, os pedidos pela SRAM compartilhada e as campainhas das respostas (hoje arquivos;
+  áudio, ME e energia nas fatias deles). A thread cuja chamada precisa de um pedido espera enquanto as outras rodam. Depois
+  do handshake o kernel lê o programa que o ScePspemu indicou em PSP `0x89FF0008` e o inicia. Só com "Kernel do PSP" em
+  "Reimplementação": no Automático o `sceCompatInitEx` continua respondendo `0x80020004`.
+- **Arquivos** (`FileLibrary`, `CompatKernel.Files`): `IoFileMgrForUser` abre, fecha, lê, grava, posiciona, apaga, renomeia,
+  diretórios, estado e diretório atual, em `ms0:`/`fatms0:`. O que o próprio kernel confere responde como o `io/file` dos
+  pspautotests gravou num PSP; o resto é a resposta do ScePspemu. Os comandos estão na tabela da versão em inglês.
 
 Fatias (40 minutos cada, todas com módulos sintéticos):
 
 1. Feita: carga de módulo, relocação, ligação, chamadas de sistema, threads (criar, iniciar, encerrar, apagar, esperar um
-   tempo, dormir, acordar, esperar o fim), blocos de memória, saída padrão, sair (`CompatKernelTests`). O ScePspemu ainda
-   não inicia nada: o `sceCompatInitEx` cria o kernel e continua respondendo `0x80020004`.
+   tempo, dormir, acordar, esperar o fim), blocos de memória, saída padrão, sair (`CompatKernelTests`). O título do
+   ScePspemu veio com a fatia 5.
 2. Feita: arquivos de programa: o contêiner `EBOOT.PBP`, relocações compactadas (tipo B), imports de variáveis, os
-   parâmetros de thread do módulo, `ModuleMgrForUser` (`CompatKernelTests.Modules`). Fica para a fatia 5:
-   `sceKernelLoadModuleByID` (arquivos).
+   parâmetros de thread do módulo, `ModuleMgrForUser` (`CompatKernelTests.Modules`).
 3. Feita: semáforos, event flags, mutexes, mutexes leves, caixas de mensagens, pools e callbacks
    (`CompatKernelTests.Synchronization`, `.Pools`, `.Callbacks`). Faltam os message pipes.
 4. Feita: interrupções, vblank, alarmes, timers virtuais, tempo do sistema, o halt do núcleo, o kernel sob o
    `CompatCoreRunner` (`CompatKernelTests.Interrupts`). Falta (4b): o save state dele; com ele rodando não dá para salvar.
-5. ScePspemu: handshake, anéis de pedidos; os arquivos do título por ele (`IoFileMgrForUser`).
+5. Feita: ScePspemu: handshake, pedidos e respostas, o título que ele indica, arquivos (`IoFileMgrForUser`) e
+   `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Falta (5b): as chamadas assíncronas, `sceIoChstat`,
+   `sceIoDevctl`, `sceIoIoctl`, `flash0:`.
 6. Tela (as chamadas de framebuffer estão feitas) e controle: um homebrew mostra a imagem e recebe entrada.
 7. Listas do GE no GE emulado.
 8. Áudio.
@@ -504,7 +511,10 @@ nada atende: `compat kernel: no handler: <biblioteca> NID 0x... (module <nome>),
 (`object <id> <tipo> <nome>: owner <thread|none>, waiting <threads|none>`), uma por callback notificado que ainda não rodou
 (`pending callback <id> <nome>: thread <nome>, notified N, argument 0x...`), o que cada thread esperava quando o
 título ficou parado (`idle threads:`), o último arquivo recusado e o motivo (`last file refused:`) e cada variável sem quem
-exporte (`no exporter: variable <biblioteca> NID 0x... (module <nome>), places N`). As interrupções: `interrupts
+exporte (`no exporter: variable <biblioteca> NID 0x... (module <nome>), places N`). O ScePspemu: `ScePspemu: handshake
+<Ready|Running>, title <caminho>, requests N, answers N, last error <chamada e código|none>`, uma linha por pedido sem
+resposta (`pending request <chamada> <caminho>: thread <nome>, since T us of T us`) e por arquivo aberto (`open file <id>:
+<caminho>, flags 0x...`), com os caminhos do próprio título. As interrupções: `interrupts
 <enabled|suspended>, running <tratador|none>, pending <tratadores|none>`, `last vblank: number N, at T us of T us`, uma linha
 por tratador registrado (`interrupt <n>/<sub>: handler 0x..., enabled, calls N`) e por alarme ou timer (`due T us`).
 
@@ -518,7 +528,7 @@ kernel do PSP que o núcleo de compatibilidade inicia (`Compat/Psp/PspKernelSour
 |---|---|
 | Automático (padrão) | o firmware do seu console quando um arquivo seu válido existe, senão a reimplementação |
 | Firmware do console | só o seu arquivo; sem ele (ou com um inválido) o núcleo não é tomado, a página de configurações e o F8 dizem por quê, nada cai calado na outra fonte |
-| Reimplementação | o kernel próprio do VitaSharp em C# (o kernel reimplementado acima, em construção: nenhum título inicia nele ainda); seus arquivos são ignorados |
+| Reimplementação | o kernel próprio do VitaSharp em C# (o kernel reimplementado acima, em construção: programas sem cifra já iniciam nele, ainda sem imagem); seus arquivos são ignorados |
 
 Seus arquivos ficam na pasta `keys` da pasta de dados (ao lado de `fs`, a mesma pasta do `keys/kirk.txt`; no Windows
 `%APPDATA%\VitaSharp\keys`). O VitaSharp não distribui nenhum deles e nunca os grava numa captura:

@@ -32,6 +32,7 @@ internal static class ModuleLibrary
     public static void Register(CompatLinker linker)
     {
         linker.AddHandler(Name, "sceKernelLoadModule", LoadModule);
+        linker.AddHandler(Name, "sceKernelLoadModuleByID", LoadModuleById);
         linker.AddHandler(Name, "sceKernelLoadModuleBufferUsbWlan", LoadModuleBuffer);
         linker.AddHandler(Name, "sceKernelStartModule", StartModule);
         linker.AddHandler(Name, "sceKernelStopModule", StopModule);
@@ -53,19 +54,30 @@ internal static class ModuleLibrary
     /// <summary>(path, flags, option)</summary>
     private static uint LoadModule(CompatKernel kernel)
     {
-        string? path = kernel.Memory.ReadText(kernel.Argument(0));
-        if (path == null)
-        {
-            return CompatKernelError.IllegalAddress;
-        }
+        uint option = kernel.Argument(2);
+        uint problem = FileLibrary.ReadPath(kernel, 0, out string path, out string hostPath);
+        return problem != CompatKernelError.Ok
+            ? problem
+            : kernel.CallHost("LoadModule " + path, call => FileLibrary.ReadWholeFile(kernel, call, hostPath, file => LoadRead(kernel, call, file, option)));
+    }
 
-        byte[]? file = kernel.ReadFile(path);
-        if (file == null)
-        {
-            return CompatKernelError.FileNotFound;
-        }
+    /// <summary>(open file, flags, option): the module is the rest of the file, which stays open.</summary>
+    private static uint LoadModuleById(CompatKernel kernel)
+    {
+        uint option = kernel.Argument(2);
+        CompatFile? file = kernel.FindFile(kernel.Argument(0));
+        return file is not { CanRead: true }
+            ? CompatKernelError.BadFileDescriptor
+            : kernel.CallHost("LoadModule " + file.Path, call => FileLibrary.ReadRest(kernel, call, file.HostId, content => LoadRead(kernel, call, content, option)));
+    }
 
-        return file.Length == 0 ? CompatKernelError.FileError : Load(kernel, file, kernel.Argument(2));
+    /// <summary>The file was read (null: it was not, and the call's result is the error).</summary>
+    private static void LoadRead(CompatKernel kernel, CompatHostCall call, byte[]? file, uint option)
+    {
+        if (file != null)
+        {
+            call.Result = (int)(file.Length == 0 ? CompatKernelError.FileError : Load(kernel, file, option));
+        }
     }
 
     /// <summary>(size, buffer, flags, option)</summary>

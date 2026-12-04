@@ -4,15 +4,20 @@ namespace VitaSharp.Core.Compat.Kernel;
 
 /// <summary>The compat kernel in the compat core's place: VitaSharp.Core's <c>CompatCoreRunner</c> runs it in slices, and
 /// while every thread waits sleeps until the next event, which the kernel gives as one more timed block of the PSP-side
-/// hardware. The title's module is started on the kernel before the core is.</summary>
+/// hardware.</summary>
 public sealed class CompatKernelCore : ICompatCore, IPspTimedDevice
 {
     private readonly CompatKernel _kernel;
+    private readonly bool _hasHost;
 
-    public CompatKernelCore(CompatKernel kernel)
+    /// <param name="kernel">The kernel.</param>
+    /// <param name="hasHost">ScePspemu is on the other side and names the title; else the title's module is started on the
+    /// kernel before the core is.</param>
+    public CompatKernelCore(CompatKernel kernel, bool hasHost = false)
     {
         ArgumentNullException.ThrowIfNull(kernel);
         _kernel = kernel;
+        _hasHost = hasHost;
         kernel.HaltsWhenWaiting = true;
         kernel.Hardware.AddTimed(this);
     }
@@ -21,9 +26,13 @@ public sealed class CompatKernelCore : ICompatCore, IPspTimedDevice
 
     public long NextEventNs => _kernel.WakeNs;
 
-    /// <summary>The kernel has no boot code: the core goes on with the title's threads.</summary>
+    /// <summary>The kernel has no boot code: it meets ScePspemu, or the core goes on with the title's threads.</summary>
     public void Reset(uint pc)
     {
+        if (_hasHost)
+        {
+            _kernel.ConnectToHost();
+        }
     }
 
     public int Run(int cycles)
