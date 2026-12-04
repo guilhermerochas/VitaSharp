@@ -28,6 +28,8 @@ namespace VitaSharp.Core.Hle.Modules;
 //   LIBRARY_INFO 0x1006 v6: the library count, then per library (0x81003a10) a 0x24-byte record (+4 the library uid
 //     or -1, +8 the library nid, +0xC the function count, +0x14 the variable count, +0x18 the TLS count, +0x20 the
 //     owner module), an 8-byte entry per function (nid, address) and a word per variable.
+//   META_DATA_INFO 0x1019 v2: the module count, then per module (0x8100af44) its uid, the size of its metadata segment
+//     and the segment padded to 4; 0x400 zeros.
 //   MEM_BLK_INFO 0x1007 v1: the block count, then a 0x48-byte record per block (0x81003c14): +4 its uid, +8 the name
 //     in 32 bytes, +0x28 the memory type, +0x2C the address, +0x30 the size.
 //   FILE_INFO 0x1009 v5: the file count, then per open file (0x81003e48) a 0x48-byte record (+4 the fd, +8 the
@@ -38,7 +40,7 @@ public sealed partial class VshBridge
 {
     internal const uint NoteSystemInfo = 0x1001, NoteProcessInfo = 0x1002, NoteThreadInfo = 0x1003,
         NoteThreadRegInfo = 0x1004, NoteModuleInfo = 0x1005, NoteLibraryInfo = 0x1006, NoteMemBlockInfo = 0x1007,
-        NoteFileInfo = 0x1009, NoteKernelInfo = 0x3000;
+        NoteFileInfo = 0x1009, NoteMetaDataInfo = 0x1019, NoteKernelInfo = 0x3000;
 
     const int ThreadRecordSize = 200, ThreadRegRecordSize = 0x178, MemBlockRecordSize = 0x48, FileRecordSize = 0x48;
     const int CrashThreadSlots = 0xC0;
@@ -120,6 +122,7 @@ public sealed partial class VshBridge
 
         notes.Add(CoreNote("MODULE_INFO", NoteModuleInfo, 1, ModuleInfo(process)));
         notes.Add(CoreNote("LIBRARY_INFO", NoteLibraryInfo, 6, LibraryInfo(process)));
+        AddMetaDataNote(notes, process);
         notes.Add(CoreNote("MEM_BLK_INFO", NoteMemBlockInfo, 1, MemBlockInfo(blocks)));
         notes.Add(CoreNote("FILE_INFO", NoteFileInfo, 5, FileInfo(process)));
         AddUltNotes(notes, process);
@@ -233,6 +236,51 @@ public sealed partial class VshBridge
 
     private static List<LoadedModule> UserModules(Emulator process) =>
         process.Kernel.Modules.Values.Where(m => !m.IsKernel).OrderBy(m => m.Uid).ToList();
+
+    /// <summary>Adds META_DATA_INFO: every user module has an entry, one without metadata of size 0.</summary>
+    private static void AddMetaDataNote(List<byte[]> notes, Emulator process)
+    {
+        const int Reserve = 0x400;
+        ModulemgrKernel modulemgr = process.Hle.Modules.OfType<ModulemgrKernel>().First();
+        using var body = new MemoryStream();
+        using var writer = new BinaryWriter(body);
+        int count = 0;
+        writer.Write(0);
+        uint words = process.Memory.Alloc(8, "kernel:coredump-metadata", MemoryRegion.Kernel);
+        try
+        {
+            foreach (LoadedModule module in UserModules(process))
+            {
+                int result = modulemgr.ksceKernelGetMetaDataForDebuggerThroughEntry(process.Pid, module.Uid, words, words + 4);
+                if (result is not (0 or SceError.MODULEMGR_NOENT))
+                {
+                    continue;
+                }
+
+                int size = (int)GuestMemory.R32(words + 4);
+                writer.Write(module.Uid);
+                writer.Write(size);
+                writer.Write(size == 0 ? [] : GuestMemory.ReadSpan(GuestMemory.R32(words), size));
+                writer.Write(new byte[Align4(size) - size]);
+                count++;
+            }
+        }
+        finally
+        {
+            process.Memory.Free(words);
+        }
+
+        if (count == 0)
+        {
+            return;
+        }
+
+        writer.Write(new byte[Reserve]);
+        writer.Flush();
+        byte[] data = body.ToArray();
+        BinaryPrimitives.WriteInt32LittleEndian(data, count);
+        notes.Add(CoreNote("META_DATA_INFO", NoteMetaDataInfo, 2, data));
+    }
 
     private static byte[] ModuleInfo(Emulator process)
     {
