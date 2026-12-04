@@ -52,7 +52,11 @@ public static class CaptureContext
     /// <summary>Prefix of context.txt's internal resolution line.</summary>
     internal const string ResolutionPrefix = "gpu: internal resolution ";
 
-    /// <summary>context.txt's line of the previous session's native crash (<see cref="NativeCrashRecord"/>).</summary>
+    /// <summary>context.txt's lines of this session's host fault data aborts (<see cref="Cpu.Native.HostFaultLedger"/>).</summary>
+    internal const string HostFaultPrefix = "host-faults: ";
+
+    /// <summary>context.txt's lines of how the previous session ended, when it did not exit in order
+    /// (<see cref="NativeCrashRecord"/>).</summary>
     internal const string PreviousSessionPrefix = "previous-session: ";
 
     /// <summary>context.txt's lines of the hang cause (<see cref="Kernel.HangCause"/>): the verdict, then its details.</summary>
@@ -181,8 +185,8 @@ public static class CaptureContext
         sb.AppendLine(StateSetupLine(emu));
         // the internal resolution (report.txt's "Where"): a picture problem may exist only at one scale
         sb.AppendLine(ResolutionLine(emu.Gpu.Backend?.InternalScale ?? 1f));
-        // the previous session's native crash (Util/NativeCrashRecord.cs): report.txt's "Previous session"
-        if (NativeCrashRecord.PreviousSession is { } previous)
+        // how the previous session died, if it did (Util/NativeCrashRecord.cs): report.txt's "Previous session"
+        foreach (string previous in NativeCrashRecord.PreviousSessionLines)
         {
             sb.AppendLine(PreviousSessionPrefix + previous);
         }
@@ -259,6 +263,11 @@ public static class CaptureContext
 
         // guards or host faults for data aborts: the guards cost generated code time on every thread
         sb.AppendLine(Cpu.Native.HostFaultAborts.ModeLine(emu.Vita.DataAbortHandlerRegistered));
+        // the threads the fault handler resumed at another address (Cpu/Native/HostFaultLedger.cs): report.txt's "Host faults"
+        foreach (string l in Cpu.Native.HostFaultLedger.Lines())
+        {
+            sb.AppendLine(HostFaultPrefix + l);
+        }
 
         // why each process ended and who asked (Kernel/ProcessEndLedger.cs): report.txt's "Process ends"
         foreach (string l in emu.Vita.ProcessEnds.Lines())

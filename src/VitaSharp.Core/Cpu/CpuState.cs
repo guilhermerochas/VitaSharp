@@ -98,6 +98,14 @@ public unsafe struct CpuState
     public uint RsbTop;                // index of the top entry (RsbEntries - 1 mask)
     public fixed ulong Rsb[2 * RsbEntries]; // entry k: word 2k = key (pc | thumb, NativeRuntime.NoKey when empty) in its low half, word 2k + 1 = host address
 
+    // ---- host fault data aborts (HostFaultLedger): who runs on this state, so the fault handler needs no lookup
+    public uint AbortFault;            // the ledger's number of the host fault being raised as a data abort (0: none)
+    public uint HostThreadId;          // the host thread running this state
+    public fixed ulong ThreadName[ThreadNameBytes / 8]; // its guest thread's name (UTF-8, zero padded)
+
+    /// <summary>Bytes of <see cref="ThreadName"/> (a guest thread's name has at most 31 characters).</summary>
+    public const int ThreadNameBytes = 32;
+
     /// <summary>Entries of the ARM64 return stack (a power of two).</summary>
     public const int RsbEntries = 8;
 
@@ -138,6 +146,15 @@ public unsafe struct CpuState
         p->Fpscr = 0x0300_0000; // default NaN + flush-to-zero as set by the Vita runtime
         p->MemBase = Memory.GuestMemory.Base; // the allocating thread's address space (CpuCore binds a process's own)
         return p;
+    }
+
+    /// <summary>Writes the thread running on <paramref name="p"/> into it (<see cref="ThreadName"/>).</summary>
+    public static void SetThread(CpuState* p, string name, uint hostThreadId)
+    {
+        var bytes = new Span<byte>(p->ThreadName, ThreadNameBytes);
+        bytes.Clear();
+        System.Text.Unicode.Utf8.FromUtf16(name, bytes, out _, out _);
+        p->HostThreadId = hostThreadId;
     }
 
     public static void Free(CpuState* p) => NativeMemory.AlignedFree(p);

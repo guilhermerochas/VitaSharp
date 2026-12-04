@@ -23,7 +23,10 @@ namespace VitaSharp.Core.Util;
 /// The next start (<see cref="Open"/>) turns a fatal record into a FATAL line ("previous session crashed: ...") and keeps
 /// it for the F8 capture (context.txt, report.txt "Previous session"); a pending record of a session that did not exit
 /// cleanly is a WARN line. An orderly exit clears the record (<see cref="MarkCleanExit"/>).</para>
-/// Windows keeps <see cref="NativeCrashLog"/> (the same "FATAL native exception" line, written by the crashing process).
+/// Every host, Windows included: the file also says that the session runs, until its orderly exit, and keeps its last log
+/// lines and its host fault data aborts (<see cref="HostFaultLedger"/>). A session that died with no handler run (a fast
+/// fail, 0xC0000409; a kill) is reported by the next start. Windows installs no handler here: its crash line is
+/// <see cref="NativeCrashLog"/>'s, written by the crashing process.
 /// docs/notes/debug-mode.md says what the line holds.
 /// </summary>
 public static unsafe partial class NativeCrashRecord
@@ -50,18 +53,27 @@ public static unsafe partial class NativeCrashRecord
     /// the handler already wrote its stderr line (<see cref="s_lineFields"/>).</summary>
     internal const int OffGuestRegisters = 132, GuestRegisterCount = 15, OffLineWritten = 224;
 
+    /// <summary>1 while the session runs, 0 once it exited in order (<see cref="MarkCleanExit"/>).</summary>
+    internal const int OffRunning = 228;
+
     /// <summary>The log ring after the record page: [0] lines written (uint), then <see cref="RingSlots"/> slots of
     /// <see cref="RingSlotBytes"/> (a ushort length and the line's UTF-8, cut to fit) from <see cref="RingSlotsOffset"/>.</summary>
     internal const int RingSlots = 64, RingSlotBytes = 128, RingSlotsOffset = 64, RingBytes = 2 * PageBytes + 64;
 
-    /// <summary>The record file's size: the record page and the log ring.</summary>
-    public const int FileBytes = PageBytes + RingBytes;
+    /// <summary>The host fault ledger (<see cref="HostFaultLedger"/>), after the log ring.</summary>
+    internal const int LedgerOffset = PageBytes + RingBytes;
+
+    /// <summary>The record file's size: the record page, the log ring and the host fault ledger.</summary>
+    public const int FileBytes = LedgerOffset + HostFaultLedger.Bytes;
+
+    /// <summary>How many emulators running at once on one log folder have a record.</summary>
+    private const int MaxSessions = 4;
 
     internal const uint RecordMagic = 0x52435356; // "VSCR"
     internal const uint RecordVersion = 1;
     internal const uint StateEmpty = 0, StatePending = 1, StateFatal = 2;
     internal const uint ArchArm64 = 1, ArchX64 = 2;
-    internal const uint OsLinux = 1, OsAndroid = 2, OsMac = 3;
+    internal const uint OsLinux = 1, OsAndroid = 2, OsMac = 3, OsWindows = 4;
 
     // the handler's data block: the code arena, the block table, libc's signal (macOS), the previous actions
     // (Linux kernel sigaction layout: handler, flags, restorer, mask) by signal number, a zeroed SIG_DFL action
@@ -91,21 +103,28 @@ public static unsafe partial class NativeCrashRecord
     /// <summary>The handler is installed (Linux, Android, macOS; x86-64 or ARM64).</summary>
     public static bool Installed { get; private set; }
 
-    /// <summary>The previous session's crash as read at this start (null: none), for the F8 capture.</summary>
+    /// <summary>How the previous session ended, as read at this start (null: in order).</summary>
     public static string? PreviousSession { get; private set; }
+
+    private static readonly List<string> s_previousSessionLines = [];
+
+    /// <summary><see cref="PreviousSession"/>, then its last log lines and host faults, for the F8 capture.</summary>
+    public static IReadOnlyList<string> PreviousSessionLines => s_previousSessionLines;
 
     /// <summary>The signals recorded: SIGILL, SIGBUS, SIGSEGV.</summary>
     internal static int[] Signals => OperatingSystem.IsMacOS() ? [4, 10, 11] : [4, 7, 11];
 
     /// <summary>
-    /// At the start of a session, once the log is open: reports and clears the record the previous session left in
-    /// <paramref name="logDir"/>, maps the page for this one and installs the handler. Returns the previous session's
-    /// line (also logged), or null. Windows and unknown hosts: nothing (the Windows log is <see cref="NativeCrashLog"/>).
+    /// At the start of a session, once the log is open: reports the previous session that left its record in
+    /// <paramref name="logDir"/> without exiting in order, maps the file for this one and installs the signal handlers.
+    /// Returns the previous session's line (also logged), or null. Windows: the file only, no handler (its crash log is
+    /// <see cref="NativeCrashLog"/>).
     /// </summary>
     public static string? Open(string logDir)
     {
-        if (OperatingSystem.IsWindows() || Installed || !(OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() || OperatingSystem.IsMacOS()))
+        if (s_page != null)
         {
+            MarkRunning(); // Android: another session in the same process
             return null;
         }
 
@@ -115,27 +134,17 @@ public static unsafe partial class NativeCrashRecord
             return null;
         }
 
-        string path = Path.Combine(logDir, FileName);
         try
         {
             Directory.CreateDirectory(logDir);
-            PreviousSession = ReportPrevious(path);
-            using (var stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite))
+            FileStream? file = TakeFile(logDir);
+            if (file == null)
             {
-                stream.SetLength(FileBytes);
+                return null;
             }
 
-            s_file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, FileBytes, MemoryMappedFileAccess.ReadWrite);
-            s_view = s_file.CreateViewAccessor(0, FileBytes, MemoryMappedFileAccess.ReadWrite);
-            byte* page = null;
-            s_view.SafeMemoryMappedViewHandle.AcquirePointer(ref page);
-            page += s_view.PointerOffset;
-            s_page = page;
-            WriteHeader(page, arch == Architecture.Arm64 ? ArchArm64 : ArchX64);
-            new Span<byte>(page + PageBytes, RingBytes).Clear();
-            // the log's lines from here on also go to the file (kept by the kernel if the process dies)
-            Log.NativeRing = page + PageBytes;
-            Installed = InstallHandlers(arch);
+            Map(file, arch);
+            Installed = !OperatingSystem.IsWindows() && InstallHandlers(arch);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
         {
@@ -145,58 +154,175 @@ public static unsafe partial class NativeCrashRecord
         return PreviousSession;
     }
 
+    /// <summary>The record file of the emulator number <paramref name="slot"/> of those running at once on the folder.</summary>
+    private static string PathOf(string logDir, int slot)
+    {
+        return Path.Combine(logDir, slot == 0 ? FileName : $"{Path.GetFileNameWithoutExtension(FileName)}-{slot + 1}{Path.GetExtension(FileName)}");
+    }
+
+    /// <summary>
+    /// The first record file no running emulator holds. Every file not held belongs to a session that ended: its end is
+    /// reported, and the files this session does not take are deleted.
+    /// </summary>
+    internal static FileStream? TakeFile(string logDir)
+    {
+        FileStream? taken = null;
+        for (int slot = 0; slot < MaxSessions; slot++)
+        {
+            string path = PathOf(logDir, slot);
+            if (taken != null && !File.Exists(path))
+            {
+                continue;
+            }
+
+            FileStream? stream = Hold(path);
+            if (stream == null)
+            {
+                continue;
+            }
+
+            ReportPrevious(stream);
+            if (taken == null)
+            {
+                taken = stream;
+            }
+            else
+            {
+                stream.Dispose();
+                File.Delete(path);
+            }
+        }
+
+        return taken;
+    }
+
+    /// <summary>Opens a record file for this process alone until it ends, in any way (null: a running emulator has it).
+    /// Windows refuses a second writer; elsewhere the lock is the flock of a file .NET does not share.</summary>
+    private static FileStream? Hold(string path)
+    {
+        try
+        {
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, OperatingSystem.IsWindows() ? FileShare.Read : FileShare.None);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    private static void Map(FileStream stream, Architecture arch)
+    {
+        stream.SetLength(FileBytes);
+        s_file = MemoryMappedFile.CreateFromFile(stream, null, FileBytes, MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: false);
+        s_view = s_file.CreateViewAccessor(0, FileBytes, MemoryMappedFileAccess.ReadWrite);
+        byte* page = null;
+        s_view.SafeMemoryMappedViewHandle.AcquirePointer(ref page);
+        page += s_view.PointerOffset;
+        s_page = page;
+        new Span<byte>(page + PageBytes, FileBytes - PageBytes).Clear();
+        WriteHeader(page, arch == Architecture.Arm64 ? ArchArm64 : ArchX64);
+        MarkRunning();
+        // the log's lines and the host faults from here on also go to the file (kept by the system if the process dies)
+        HostFaultLedger.Use(page + LedgerOffset);
+        Log.NativeRing = page + PageBytes;
+    }
+
     private static void WriteHeader(byte* page, uint arch)
     {
         new Span<byte>(page, PageBytes).Clear();
         *(uint*)(page + OffVersion) = RecordVersion;
         *(uint*)(page + OffArch) = arch;
-        *(uint*)(page + OffOs) = OperatingSystem.IsAndroid() ? OsAndroid : OperatingSystem.IsMacOS() ? OsMac : OsLinux;
+        *(uint*)(page + OffOs) = OperatingSystem.IsWindows() ? OsWindows : OperatingSystem.IsAndroid() ? OsAndroid : OperatingSystem.IsMacOS() ? OsMac : OsLinux;
         *(uint*)(page + OffPid) = (uint)Environment.ProcessId;
-        *(long*)(page + OffStartMs) = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         *(uint*)(page + OffMagic) = RecordMagic;
     }
 
-    /// <summary>The previous session's record, as a log line (null: none or not a crash); the file is left for the
-    /// caller to overwrite.</summary>
-    private static string? ReportPrevious(string path)
+    /// <summary>The session runs from now on: a file found in this state was left by a process that died.</summary>
+    private static void MarkRunning()
     {
-        if (!File.Exists(path))
+        *(long*)(s_page + OffStartMs) = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Volatile.Write(ref *(uint*)(s_page + OffRunning), 1);
+    }
+
+    /// <summary>Logs how the session of a record file ended (nothing when it exited in order) and keeps it for the F8
+    /// capture; the file is left for the caller to overwrite.</summary>
+    private static void ReportPrevious(FileStream stream)
+    {
+        byte[] bytes = new byte[Math.Min(stream.Length, FileBytes)];
+        stream.ReadExactly(bytes);
+        List<string> lines = PreviousSessionReport(bytes, out bool fatal);
+        if (lines.Count == 0)
         {
-            return null;
+            return;
         }
 
-        byte[] bytes;
-        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        string details = string.Join(Environment.NewLine, lines.Skip(1));
+        if (fatal)
         {
-            bytes = new byte[Math.Min(stream.Length, FileBytes)];
-            stream.ReadExactly(bytes);
-        }
-
-        if (!TryParse(bytes, out CrashRecord record))
-        {
-            return null;
-        }
-
-        string? line = PreviousSessionLine(record);
-        if (line == null)
-        {
-            return null;
-        }
-
-        string lastLines = NativeCrashLog.FormatRecentLines(RingLines(bytes, NativeCrashLog.RecentLinesReported), "previous session's last log lines");
-        if (record.State == StateFatal)
-        {
-            Log.Error("FATAL " + line);
-            Log.Error("FATAL " + lastLines);
+            Log.Error("FATAL " + lines[0]);
+            Log.Error("FATAL " + details);
         }
         else
         {
-            Log.Warn(line);
-            Log.Warn(lastLines);
+            Log.Warn(lines[0]);
+            Log.Warn(details);
         }
 
         Log.Flush();
-        return line;
+        PreviousSession ??= lines[0];
+        s_previousSessionLines.AddRange(lines);
+    }
+
+    /// <summary>
+    /// How the session of a record file ended: a recorded crash, or an end without "Process exit" that no handler saw,
+    /// then its last log lines and its host fault data aborts. Empty when it exited in order.
+    /// </summary>
+    internal static List<string> PreviousSessionReport(byte[] file, out bool fatal)
+    {
+        fatal = false;
+        string? line = null;
+        if (TryParse(file, out CrashRecord record))
+        {
+            fatal = record.State == StateFatal;
+            line = PreviousSessionLine(record);
+        }
+        else if (file.Length >= PageBytes && U32(file, OffMagic) == RecordMagic && U32(file, OffVersion) == RecordVersion && U32(file, OffRunning) != 0)
+        {
+            line = "previous session ended without \"Process exit\" and without a crash record: a fast fail (0xC0000409), an unhandled exception, "
+                + $"a kill or the computer going off ({SessionName(U32(file, OffPid), U32(file, OffOs), (long)U64(file, OffStartMs))})";
+        }
+
+        if (line == null)
+        {
+            return [];
+        }
+
+        string lastLines = NativeCrashLog.FormatRecentLines(RingLines(file, NativeCrashLog.RecentLinesReported), "previous session's last log lines");
+        List<string> lines = [line, .. lastLines.Split(Environment.NewLine)];
+        if (file.Length >= FileBytes)
+        {
+            List<string> faults = HostFaultLedger.Lines(file.AsSpan(LedgerOffset, HostFaultLedger.Bytes));
+            lines.Add("previous session's " + faults[0]);
+            lines.AddRange(faults.Skip(1));
+        }
+
+        return lines;
+    }
+
+    private static string SessionName(uint pid, uint os, long startMs)
+    {
+        string started = DateTimeOffset.FromUnixTimeMilliseconds(startMs).ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
+        return $"pid {pid}, {OsName(os)}, started {started}";
+    }
+
+    private static Capture.CapturePrivacy? s_privacy;
+
+    /// <summary>A log line as the record keeps it: one naming the user, their home folder or their computer gets the F8
+    /// capture's placeholders before the slot cuts it; any other is returned as it is, with no allocation.</summary>
+    internal static string WithoutPersonalNames(string line)
+    {
+        Capture.CapturePrivacy privacy = s_privacy ??= Capture.CapturePrivacy.ForThisComputer(null);
+        return privacy.NamesThisComputer(line) ? privacy.Redact(line) : line;
     }
 
     /// <summary>A record read back from the page.</summary>
@@ -211,7 +337,7 @@ public static unsafe partial class NativeCrashRecord
     /// </summary>
     public static string[] RingLines(ReadOnlySpan<byte> file, int max)
     {
-        if (file.Length < FileBytes)
+        if (file.Length < PageBytes + RingBytes)
         {
             return [];
         }
@@ -322,8 +448,7 @@ public static unsafe partial class NativeCrashRecord
     /// ended without a clean exit; its last native fault ..." (pending).</summary>
     public static string? PreviousSessionLine(in CrashRecord record)
     {
-        string started = DateTimeOffset.FromUnixTimeMilliseconds(record.StartMs).ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
-        string session = $"pid {record.Pid}, {OsName(record.Os)}, started {started}";
+        string session = SessionName(record.Pid, record.Os, record.StartMs);
         return record.State switch
         {
             StateFatal => $"previous session crashed: {FormatLine(record)} ({session})",
@@ -371,6 +496,7 @@ public static unsafe partial class NativeCrashRecord
     {
         OsAndroid => "Android",
         OsMac => "macOS",
+        OsWindows => "Windows",
         _ => "Linux",
     };
 
@@ -396,12 +522,13 @@ public static unsafe partial class NativeCrashRecord
         _ => "signal",
     };
 
-    /// <summary>An orderly exit: the record of a handled fault is not a crash.</summary>
+    /// <summary>An orderly exit: the next start has nothing to report, the record of a handled fault included.</summary>
     public static void MarkCleanExit()
     {
         if (s_page != null)
         {
             Volatile.Write(ref *(uint*)(s_page + OffState), StateEmpty);
+            Volatile.Write(ref *(uint*)(s_page + OffRunning), 0);
             s_view?.Flush();
         }
     }

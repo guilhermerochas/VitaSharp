@@ -60,12 +60,38 @@ which `dotnet test` prints under "Test host process crashed". A fast fail (0xC00
 it. The log's `Host process CET:` line (also in the F8 `context.txt`) says whether Windows applies the shadow stack and
 SetContextIpValidation, which end a process that way. Every orderly exit logs
 `Process exit at guest frame N`; a log without it and without a FATAL line ended in such a crash or from outside (a
-kill).
+kill), and the next start says so (below).
+
+**A session that died with no handler run** (a fast fail, a kill, an unhandled exception; Windows, Linux, Android,
+macOS). Every session keeps `native-crash.bin` in the log folder mapped shared: the system writes it back however the
+process ends. It says that the session runs (until `Process exit`), and holds its last 64 log lines (cut to 126 bytes; the user's
+folder, login and computer names as the F8 capture's placeholders) and its host fault data aborts. The process holds the file
+open, so a second emulator running at once uses `native-crash-2.bin` (up to 4). The next start on the same log folder logs, as warnings:
+
+```
+previous session ended without "Process exit" and without a crash record: a fast fail (0xC0000409), an unhandled exception, a kill or the computer going off (pid 1234, Windows, started 2026-12-03 20:11:05 UTC)
+previous session's last log lines (oldest first):
+  | [20:15:02.113] [Info ] [main] ...
+previous session's data aborts through host faults (the thread resumed at another address): 2; the last ones, oldest first:
+  #1 guest pc 0x81000104, read of 0x0000DEA0, thread 'main' (host thread 4120)
+  #2 guest pc 0x81000200, write to 0x0000DEA4, thread 'main' (host thread 4120) (the block's pc: the thread had NOT gone on yet)
+```
+
+The F8 capture has the same lines (context.txt `previous-session:`, report.txt "Previous session"). Reading them: on Windows
+x64 a last entry that had NOT gone on means the process ended while the fault handler was resuming that thread at another address,
+which is what CET refuses (0xC0000409). `none`, or a last entry that went on, rules that handler out as the direct cause.
+
+**Data aborts through host faults** (`Cpu/Native/HostFaultLedger.cs`): the guest accesses to unmapped pages that the host
+fault handler turned into a data abort by resuming the thread at another address. The log has a line for the 1st, 10th,
+100th... of the session (`Data aborts through host faults: 10 in this session; this one: guest pc ...`); the F8 capture
+has the count and the last 16 (context.txt `host-faults:`, report.txt "Host faults"). On Linux and Android the entry is
+written once the thread took the abort (the signal handler only marks it), so an entry there has always gone on. macOS
+and 16 KB page hosts use guards, which change no address: always `none`.
 
 Linux, Android and macOS (x86-64, ARM64): a signal handler cannot run managed code, so a SIGSEGV, SIGILL or SIGBUS
 is written by a handler in machine code (`Util/NativeCrashRecord.cs`, installed in front of the runtime's and chained
 to it: a managed null reference still becomes an exception, Android's crash report still runs) into
-`native-crash.bin`, one page next to the log mapped MAP_SHARED, which outlives the process. The next start (desktop:
+the first page of `native-crash.bin` (above), which outlives the process. The next start (desktop:
 when the log opens; Android: the game session) logs it as
 `FATAL previous session crashed: native exception SIGSEGV (segmentation fault) at 0x<pc> (generated code +0x<offset>,
 guest block 0x<address> thumb|arm +0x<offset in the block>) on thread <tid> '<name>': address 0x<fault address>,
@@ -109,6 +135,7 @@ Developer self-test: `VITASHARP_DEBUG_NATIVE_CRASH=heap` (or `=access`) crashes 
 R15 0x81000120): on Windows x64 the FATAL line of that run names them (`block clean`, and the last log lines with the
 self-test's own last line), on Linux/Android/macOS the next start logs the record (`block clean`, the guest registers and the last lines; the crashing run also writes the stderr line); `=jit-dirty` rewrites a
 byte of the block's guest code before the crash, and the line says `block dirty`.
+`=fastfail` ends it with no handler run (0xC0000409 on Windows, SIGKILL elsewhere), which the next start reports.
 A session that starts after another ended in the same host process (Android: leave the game, open another; the
 test host) logs `previous sessions: N ended in this process, none held` (INFO), or, as a WARN, `... K still held in
 memory after full collections (a leak: something process-wide keeps them)`: an ended emulator something process-wide

@@ -82,6 +82,8 @@ public sealed unsafe partial class NativeJitTests
                 sandbox.Call((ulong)handler, 11, (ulong)frame.Info, (ulong)frame.Context);
                 Assert.Equal(FakeExit, *(ulong*)(frame.Context + 176 + 264));
                 Assert.Equal(AbortTestAddress + 4, frame.State->AbortAddr);
+                Assert.Equal(HostFaultLedger.NotEntered, frame.State->AbortFault);
+                frame.State->AbortFault = 0;
                 Assert.Equal(DataAborts.TranslationFault | (write ? DataAborts.WriteNotRead : 0), frame.State->AbortStatus);
             }
 
@@ -162,6 +164,8 @@ public sealed unsafe partial class NativeJitTests
                 call(11, frame.Info, frame.Context);
                 Assert.Equal(FakeExit, *(ulong*)(frame.Context + 40 + 8 * 16));
                 Assert.Equal(AbortTestAddress + 8, frame.State->AbortAddr);
+                Assert.Equal(HostFaultLedger.NotEntered, frame.State->AbortFault); // the ledger counts it once it is taken
+                frame.State->AbortFault = 0;
                 Assert.Equal(DataAborts.TranslationFault | (write ? DataAborts.WriteNotRead : 0), frame.State->AbortStatus);
             }
 

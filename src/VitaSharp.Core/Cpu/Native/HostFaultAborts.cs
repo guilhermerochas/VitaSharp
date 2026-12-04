@@ -131,6 +131,7 @@ public static unsafe partial class HostFaultAborts
                     return true;
                 }
 
+                HostFaultLedger.Prepare();
                 ExecutableMemory code = NativeRuntime.Instance.Code;
                 ulong lo = (ulong)code.ExecBase, hi = lo + ExecutableMemory.ReserveSize;
                 s_filter = code.Place(rip => X64Emitter.EmitFaultFilter(rip, lo, hi, (ulong)(delegate* unmanaged<void*, int>)&OnFault));
@@ -138,6 +139,7 @@ public static unsafe partial class HostFaultAborts
                 return s_handle != 0;
             }
 
+            HostFaultLedger.Prepare();
             PublishSites();
             return HostFaultSignals.EnsureInstalled();
         }
@@ -334,6 +336,8 @@ public static unsafe partial class HostFaultAborts
         CpuState* s = *(CpuState**)(context + ContextRbx);
         s->AbortAddr = address;
         s->AbortStatus = status;
+        // before the change: a process the system ends for it leaves this entry as its last one
+        HostFaultLedger.Enter(s, *(ulong*)(context + ContextRip), address, status);
         *(ulong*)(context + ContextRip) = stub;
         return -1;
     }
