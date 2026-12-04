@@ -25,6 +25,7 @@ public sealed partial class CapturePrivacy
     private readonly (string Text, string Placeholder)[] _paths;
     private readonly string[] _names;
     private readonly (Regex Pattern, string Placeholder)[] _words;
+    private readonly (string Text, string Placeholder)[] _items;
 
     /// <param name="dataRoot">The data folder (&lt;data&gt;).</param>
     /// <param name="homeFolder">The user's home folder (&lt;user&gt;), when there is one.</param>
@@ -52,6 +53,9 @@ public sealed partial class CapturePrivacy
         // the longest first: a computer is often named after its user ("ZELINDA-DESKTOP")
         words.Sort((a, b) => b.Item1.ToString().Length.CompareTo(a.Item1.ToString().Length));
         _words = words.ToArray();
+        IEnumerable<(string? Name, string Placeholder)> names = (accountNames ?? []).Select(name => (name, AccountPlaceholder));
+        names = names.Append((userName, UserPlaceholder)).Append((computerName, ComputerPlaceholder));
+        _items = [.. _paths, .. names.Where(item => item.Name?.Trim().Length >= MinimumName).Select(item => (item.Name!.Trim(), item.Placeholder))];
     }
 
     /// <summary>The privacy of this computer and session: the data folder, the home folder, the user and computer
@@ -106,10 +110,12 @@ public sealed partial class CapturePrivacy
         paths.Add((full.Replace('/', '\\'), placeholder));
     }
 
+    /// <summary>A name of one or two letters would match inside ordinary words.</summary>
+    private const int MinimumName = 3;
+
     private static void AddWord(List<(Regex, string)> words, string? word, string placeholder)
     {
-        // a name of one or two letters would match inside ordinary words
-        if (string.IsNullOrWhiteSpace(word) || word.Trim().Length < 3)
+        if (string.IsNullOrWhiteSpace(word) || word.Trim().Length < MinimumName)
         {
             return;
         }
@@ -165,6 +171,32 @@ public sealed partial class CapturePrivacy
         }
 
         return s;
+    }
+
+    /// <summary><see cref="Redact"/> for a text of a guest structure, whose letters outside ASCII may be '?' and which may end
+    /// inside a personal item when the structure had no room for it all (<paramref name="cut"/>).</summary>
+    public string RedactField(string text, bool cut)
+    {
+        string clean = Redact(text);
+        foreach ((string item, string placeholder) in _items)
+        {
+            string ascii = Encoding.ASCII.GetString(Encoding.ASCII.GetBytes(item));
+            if (!string.Equals(ascii, item, StringComparison.Ordinal))
+            {
+                clean = clean.Replace(ascii, placeholder, StringComparison.OrdinalIgnoreCase);
+            }
+
+            for (int length = Math.Min(ascii.Length, clean.Length); cut && length >= MinimumName; length--)
+            {
+                if (clean.EndsWith(ascii[..length], StringComparison.OrdinalIgnoreCase))
+                {
+                    clean = clean[..^length] + placeholder;
+                    break;
+                }
+            }
+        }
+
+        return clean;
     }
 
     /// <summary>The placeholder of a --location= value (a position is where the player is).</summary>

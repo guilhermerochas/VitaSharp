@@ -167,6 +167,8 @@ public sealed partial class ThreadmgrKernel
     /// <summary>The thread attribute that leaves the stack unfilled: its peak use is not measured.</summary>
     const uint ThreadAttrNoFillStack = 0x10000000;
 
+    const int StackPieceWords = 0x400;
+
     /// <summary>The use of a thread's user stack (0x810179bc): the most it ever was, above the lowest word that no longer
     /// has the fill (the lowest word of all is not looked at), and now, from its stack pointer. A kernel thread has no
     /// user stack, and a stack pointer outside the stack counts as no use.</summary>
@@ -192,10 +194,24 @@ public sealed partial class ThreadmgrKernel
                 return (0, used);
             }
 
-            int size = (int)thread.StackSize - 4;
-            ReadOnlySpan<uint> words = MemoryMarshal.Cast<byte, uint>(GuestMemory.ReadSpan(thread.StackAddr + 4, size));
-            int untouched = words.IndexOfAnyExcept(StackFillWord);
-            return (untouched < 0 ? 0 : (uint)(size - untouched * 4), used);
+            // piece by piece, from the lowest: the thread may end, and its stack go, while it is measured
+            Span<uint> piece = stackalloc uint[StackPieceWords];
+            for (uint address = thread.StackAddr + 4; address < top; address += StackPieceWords * 4)
+            {
+                Span<uint> words = piece[..(int)Math.Min(StackPieceWords, (top - address) / 4)];
+                if (!GuestMemory.TryReadMapped(address, MemoryMarshal.AsBytes(words)))
+                {
+                    break;
+                }
+
+                int untouched = words.IndexOfAnyExcept(StackFillWord);
+                if (untouched >= 0)
+                {
+                    return (top - address - (uint)untouched * 4, used);
+                }
+            }
+
+            return (0, used);
         }
     }
 

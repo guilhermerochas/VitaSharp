@@ -286,12 +286,10 @@ public sealed partial class DebugPerf
 
         using (AddressSpace.Enter(process.Space))
         {
-            if (!KernelSpace.IsUserRange(source, (uint)destination.Length))
+            if (!KernelSpace.IsUserRange(source, (uint)destination.Length) || !GuestMemory.TryReadMapped(source, destination))
             {
                 return KernelSpace.UserCopyFault;
             }
-
-            GuestMemory.ReadSpan(source, destination.Length).CopyTo(destination);
         }
 
         return 0;

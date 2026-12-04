@@ -55,7 +55,9 @@ public sealed partial class VshBridge
         }
     }
 
-    private static byte[] UltSyncInfo(DebugPerf objects, Emulator process, UltSyncNote note, int count)
+    /// <summary>The note's bytes after its version word. With <paramref name="records"/>, which gets where each object's record
+    /// starts, the queued items (the game's data) are left out.</summary>
+    private static byte[] UltSyncInfo(DebugPerf objects, Emulator process, UltSyncNote note, int count, List<int>? records = null)
     {
         using var body = new MemoryStream();
         using var writer = new BinaryWriter(body);
@@ -73,7 +75,9 @@ public sealed partial class VshBridge
                     GuestMemory.ReadSpan(scratch + 4, note.RecordSize - 4).CopyTo(record.AsSpan(4));
                 }
 
-                WriteUltObject(writer, process, note.Kind, record, scratch);
+                writer.Flush();
+                records?.Add((int)body.Position);
+                WriteUltObject(writer, process, note.Kind, record, scratch, withItems: records == null);
             }
         }
         finally
@@ -110,7 +114,7 @@ public sealed partial class VshBridge
 
     /// <summary>Writes an object's record and what follows it: the ids the query left in the scratch block's list, a lock's
     /// owner, a queue's items.</summary>
-    private static void WriteUltObject(BinaryWriter writer, Emulator process, uint kind, byte[] record, uint scratch)
+    private static void WriteUltObject(BinaryWriter writer, Emulator process, uint kind, byte[] record, uint scratch, bool withItems)
     {
         // a query with one count leaves the second one zero, a pool's query both
         uint threads = GuestMemory.R32(scratch + UltCountsAt) + GuestMemory.R32(scratch + UltCountsAt + 4);
@@ -125,7 +129,7 @@ public sealed partial class VshBridge
         {
             writer.Write(GuestMemory.R32(scratch + UltOwnerAt));
         }
-        else if (kind == UlobjKindQueue)
+        else if (kind == UlobjKindQueue && withItems)
         {
             uint items = GuestMemory.R32(scratch + UltCountsAt + 8);
             WriteUltItems(writer, process, scratch + UltListAt + threads * 4, items, BinaryPrimitives.ReadUInt32LittleEndian(record.AsSpan(0x34)));
