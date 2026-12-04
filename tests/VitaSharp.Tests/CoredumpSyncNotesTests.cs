@@ -160,7 +160,13 @@ public sealed class CoredumpSyncNotesTests(GuestMemoryFixture fixture) : IDispos
     public void MsgPipeInfo()
     {
         uint buffer = _harness.Alloc(0x10);
-        Dump dump = DumpWith(() => Call(User, "sceKernelCreateMsgPipe", "pipe", 0x40u, 0u, 0x1000u, 0u),
+        Dump dump = DumpWith(
+            () =>
+            {
+                int uid = Call(User, "sceKernelCreateMsgPipe", "pipe", 0x40u, 0u, 0x1000u, 0u);
+                Call(User, "sceKernelSetEventWithNotifyCallback", uid, 0x05000000u, 0x1122334455667788ul, 0);
+                return uid;
+            },
             uid => Call(User, "sceKernelReceiveMsgPipe", uid, buffer, 4u, 1u, NoTimeout, NoTimeout), uid => Call(User, "sceKernelDeleteMsgPipe", uid));
         byte[] record = Note(dump, "MESG_PIPE_INFO", 0x1010, 0x11, 0x50 + 8 + Reserve);
         Assert.Equal(0x58u, Word(record, 0)); // the record's whole size
@@ -168,6 +174,7 @@ public sealed class CoredumpSyncNotesTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal(Word(record, 0x34), Word(record, 0x38)); // empty: the free size is the buffer's
         AssertWords(record, 0x3C, 0, 1); // one thread receives
         AssertWaiter(dump, record, 0x44);
+        AssertWords(record, 0x4C, 0x05000000, 0x55667788, 0x11223344); // the event's pattern and user data
     }
 
     [Fact]
@@ -196,13 +203,14 @@ public sealed class CoredumpSyncNotesTests(GuestMemoryFixture fixture) : IDispos
         {
             int uid = Call(User, "sceKernelCreateTimer", "timer", 0u, 0u);
             Call(User, "sceKernelSetTimerTime", uid, new Ptr<ulong>(time));
+            Call(User, "sceKernelSetEventWithNotifyCallback", uid, 0x05000000u, 0x1122334455667788ul, 0);
             return uid;
         });
         byte[] record = Note(dump, "TIMER_INFO", 0x1013, 0x11, 0x70 + Reserve);
         Assert.Equal(0x70u, Word(record, 0));
         Assert.Equal("timer", Name(record, 0xC));
         AssertWords(record, 0x34, 0, 0x1234, 0, 0x1234, 0); // stopped: the base and the current time
-        AssertWords(record, 0x60, 0);
+        AssertWords(record, 0x60, 0, 0x05000000, 0x55667788, 0x11223344); // no thread waits; the event's pattern and user data
     }
 
     [Fact]

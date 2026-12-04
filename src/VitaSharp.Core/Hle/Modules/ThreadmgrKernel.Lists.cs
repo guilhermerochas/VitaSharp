@@ -108,9 +108,8 @@ public sealed partial class ThreadmgrKernel
 
     /// <summary>
     /// SceKernelEventInfo (0x40) of any object of the event class, as the firmware's event info reads it through the
-    /// class (a subclass is accepted): a simple event answers the user call's structure; a message pipe or a timer has
-    /// the header (UID, name, attributes) and no user event bits (their waits look at their own state, so the
-    /// pattern, the user data and the waiting threads of the event part read 0).
+    /// class (a subclass is accepted, 0x8101d490): a simple event answers the user call's structure; a message pipe or a
+    /// timer has the header (UID, name, attributes) and its event part (the pattern, the user data and the waits on it).
     /// </summary>
     int EventInfo(int uid, uint info)
     {
@@ -125,13 +124,16 @@ public sealed partial class ThreadmgrKernel
         }
 
         uint attr;
+        (uint Pattern, ulong UserData, int Waiters) state;
         if (o is MsgPipe pipe)
         {
             attr = pipe.Attr;
+            state = pipe.ReadEvent();
         }
         else if (o is TimerObject timer)
         {
             attr = timer.Attr;
+            state = timer.ReadEvent();
         }
         else
         {
@@ -141,6 +143,9 @@ public sealed partial class ThreadmgrKernel
         Span<byte> fields = stackalloc byte[0x40];
         fields.Clear();
         KernelInfo.Header(fields, uid, o.Name, attr);
+        KernelInfo.Put(fields, 0x2C, state.Pattern);
+        KernelInfo.Put64(fields, 0x30, state.UserData);
+        KernelInfo.Put(fields, 0x38, state.Waiters);
         return KernelInfo.Write(info, fields);
     }
 

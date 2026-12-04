@@ -4522,6 +4522,15 @@ public sealed partial class TimerObject : EventObject, IGuestTimed
     /// <summary>The event pattern: the timer bit while the event is set, and the user bits.</summary>
     private uint CurrentPattern => (EventSet ? EventBits.Timer : 0) | UserPattern;
 
+    internal override (uint Pattern, ulong UserData, int Waiters) ReadEvent()
+    {
+        lock (this)
+        {
+            FireDue(Clock());
+            return (CurrentPattern, LastUserData, _waiters.Count);
+        }
+    }
+
     private void SetPattern(uint pattern)
     {
         EventSet = (pattern & EventBits.Timer) != 0;

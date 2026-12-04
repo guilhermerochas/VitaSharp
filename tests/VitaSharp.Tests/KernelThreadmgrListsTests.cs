@@ -175,6 +175,34 @@ public sealed class KernelThreadmgrListsTests(GuestMemoryFixture fixture) : IDis
         });
     }
 
+    /// <summary>The event part (0x8101d490): +0x2C the pattern, +0x30 the last set's user data.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnEventInfoHasThePatternOfAPipeOrTimer(bool isPipe)
+    {
+        _harness.OnGuest(_ =>
+        {
+            int uid = isPipe ? Call(UserThreadmgr, "sceKernelCreateMsgPipe", "event-pipe", 0x40u, 0u, 0x1000u, 0u)
+                : Call(UserThreadmgr, "sceKernelCreateTimer", "event-timer", 0u, 0u);
+            uint info = _harness.Alloc(0x40);
+            (uint, uint, uint, uint) Read()
+            {
+                GuestMemory.W32(info, 0x40);
+                Assert.Equal(0, Call(Threadmgr, "NID_CBA7FAAA", uid, info));
+                return (GuestMemory.R32(info + 0x2C), GuestMemory.R32(info + 0x30), GuestMemory.R32(info + 0x34), GuestMemory.R32(info + 0x38));
+            }
+
+            Assert.Equal((0u, 0u, 0u, 0u), Read()); // nothing was set
+            Assert.Equal(0, Call(UserThreadmgr, "sceKernelSetEventWithNotifyCallback", uid, 0x05000000u, 0x1122334455667788ul, 0));
+            Assert.Equal((0x05000000u, 0x55667788u, 0x11223344u, 0u), Read());
+
+            Assert.Equal(0, Call(UserThreadmgr, isPipe ? "sceKernelDeleteMsgPipe" : "sceKernelDeleteTimer", uid));
+            GuestMemory.W32(info, 0x40);
+            Assert.Equal(UnknownEventId, Call(Threadmgr, "NID_CBA7FAAA", uid, info));
+        });
+    }
+
     [Fact]
     public void InfoCallsCheckTheSizeFirstAndCopyTheCallersSize()
     {

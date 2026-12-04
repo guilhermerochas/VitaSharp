@@ -1174,6 +1174,12 @@ public sealed partial class Emulator : IDisposable
     /// <summary>The process is suspended: its threads stop at their next safe point (see <see cref="GuestThread"/>).</summary>
     public volatile bool Suspended;
 
+    /// <summary>The process is suspended only while its core dump is written: for SceAppMgr it still runs.</summary>
+    public volatile bool SuspendedForDump;
+
+    /// <summary>The process has a voice output port / its microphone port open (<see cref="Kernel.VitaSystem.RouteVoice"/>).</summary>
+    public volatile bool HasVoicePort, HasMicrophonePort;
+
     /// <summary>This process's BGM priority in the kernel's BGM routing (0 = none; <see cref="Kernel.VitaSystem.BgmHolder"/>).</summary>
     public volatile int BgmPriority;
 
@@ -1230,6 +1236,7 @@ public sealed partial class Emulator : IDisposable
 
         TellProcessState(ProcessEvents.Stop, ProcessEvents.StopDone);
         TellApplicationSwitch(ProcessEvents.SwitchOut, ProcessEvents.StateSuspended);
+        Vita.RouteVoice();
         Log.Info($"Process {Describe()} suspended");
     }
 
@@ -1250,6 +1257,7 @@ public sealed partial class Emulator : IDisposable
 
         TellProcessState(ProcessEvents.Start, ProcessEvents.StartDone);
         TellApplicationSwitch(ProcessEvents.SwitchIn, ProcessEvents.StateRunning);
+        Vita.RouteVoice();
 
         Log.Info($"Process {Describe()} resumed");
     }

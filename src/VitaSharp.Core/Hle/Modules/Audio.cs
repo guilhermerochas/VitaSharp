@@ -30,6 +30,10 @@ public sealed partial class Audio : HleModule
     }
 
     readonly Dictionary<int, Port> _ports = new();
+
+    /// <summary>SCE_AUDIO_OUT_PORT_TYPE_VOICE.</summary>
+    const int VoicePortType = 2;
+
     /// <summary>Port handles are positive, as on the hardware and in Vita3K (next_port_id starts at 1): Wwise
     /// (Silent Hill: Book of Memories) treats a handle &lt;= 0 as a failed open and never starts its sound engine.
     /// Normal ports use 1..8; the extended MAIN port (sceAudioOutOpenExtPort) is the ninth handle.</summary>
@@ -67,7 +71,13 @@ public sealed partial class Audio : HleModule
             Log.WarnOnce($"aout-freq-{freq}", $"Audio: sceAudioOutOpenPort(MAIN, {len}, {freq} Hz) rejected: MAIN ports are 48000 Hz only (the stream that wanted it stays silent)");
             return ERR_INVALID_SAMPLE_FREQ;
         }
-        return OpenPort(type, len, freq, mode, ext: false);
+        int port = OpenPort(type, len, freq, mode, ext: false);
+        if (port > 0 && type == VoicePortType)
+        {
+            UpdateVoicePort();
+        }
+
+        return port;
     }
 
     /// <summary>The process's extended MAIN port (48 kHz), a ninth port next to the eight normal ones.</summary>
@@ -108,10 +118,32 @@ public sealed partial class Audio : HleModule
     {
         Port? p;
         lock (_ports) { if (!_ports.Remove(port, out p)) return ERR_INVALID_PORT; }
+        if (p.Type == VoicePortType)
+        {
+            UpdateVoicePort();
+        }
+
         if (p.Stats != null) AudioDiagnostics.ClosePort(p.Stats);
         p.Stream?.Dispose();
         lock (p.Lock) { p.Dump?.Dispose(); p.Dump = null; }
         return 0;
+    }
+
+    /// <summary>The driver tells SceAppMgr about the voice ports (its open and release callbacks): the application that
+    /// talks is chosen again.</summary>
+    void UpdateVoicePort()
+    {
+        bool open;
+        lock (_ports)
+        {
+            open = _ports.Values.Any(p => p.Type == VoicePortType);
+        }
+
+        if (Emu != null)
+        {
+            Emu.HasVoicePort = open;
+            Emu.Vita.RouteVoice();
+        }
     }
 
     static string TypeName(int type) => type switch { 0 => "MAIN", 1 => "BGM", 2 => "VOICE", _ => $"type{type}" };

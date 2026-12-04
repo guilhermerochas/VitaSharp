@@ -471,9 +471,21 @@ public sealed partial class AppMgr : HleModule
     /// 24 steady frames of SceMotion NID_A408BC69); applications read it back through appmgr. Acknowledged.</summary>
     [Hle] int sceAppMgrSetRecommendedScreenOrientationForShell(int orientation) => 0;
 
-    /// <summary>The voice-chat bookkeeping of the system apps (Party): one app declares itself the system chat app and
-    /// asks appmgr to duck the other audio while it talks. No chat ever starts here (no PSN party): acknowledged.</summary>
-    [Hle] int sceAppMgrDeclareSystemChatApp(int a) => 0;
+    /// <summary>(void): the calling system program (Party) is the system's chat from now on (appmgr 0x81007d68; another
+    /// program: 0x8080201F): it can have the voice ports and the microphone from behind (<see cref="Kernel.VitaSystem.RouteVoice"/>).</summary>
+    [Hle]
+    int sceAppMgrDeclareSystemChatApp()
+    {
+        if (!Emu.Access.IsSystemProgram && !Emu.Access.IsNonGameProgram)
+        {
+            return ErrorNotSystemProgram;
+        }
+
+        Emu.Vita.DeclareSystemChat(Emu.Pid);
+        return 0;
+    }
+
+    /// <summary>(int enable): the system's chat asks appmgr to duck the other audio while it talks: acknowledged.</summary>
     [Hle] int sceAppMgrEnableDuckingOnSystemChat(int enable) => 0;
 
     /// <summary>(int state): whether the info bar shows above a common dialog; the shell draws its own bar.</summary>

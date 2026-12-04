@@ -190,7 +190,13 @@ public sealed partial class AppMgrShell : HleModule
     }
 
     /// <summary>(int enable): the registry's chat-priority setting the shell passes on; kept in the state block (+0).</summary>
-    [Hle] int sceAppMgrEnablePrioritizingSystemChat(int enable) { SetAppMgrState(0, enable); return 0; }
+    [Hle]
+    int sceAppMgrEnablePrioritizingSystemChat(int enable)
+    {
+        SetAppMgrState(0, enable);
+        Emu.Vita.RouteVoice();
+        return 0;
+    }
 
     /// <summary>(int state): kept in the state block (+0x14) for libpaf's next sceAppMgrGetAppMgrState.</summary>
     [Hle] int sceAppMgrSetSystemImposeState2(int state) { SetAppMgrState(0x14, state); return 0; }

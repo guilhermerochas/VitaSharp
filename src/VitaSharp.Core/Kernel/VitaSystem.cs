@@ -1020,6 +1020,7 @@ public sealed partial class VitaSystem
         }
         Objects.Remove(emulator.Pid);
         Objects.Remove(emulator.AppId);
+        RouteVoice();
         if (next != null)
         {
             NotifyForeground(next);
@@ -1038,6 +1039,8 @@ public sealed partial class VitaSystem
 
             _foreground = emulator;
         }
+
+        RouteVoice();
         Log.Info($"Foreground process: {emulator.Describe()}");
         NotifyForeground(emulator);
     }
