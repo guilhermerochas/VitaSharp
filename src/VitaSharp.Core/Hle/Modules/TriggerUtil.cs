@@ -175,7 +175,7 @@ public sealed partial class TriggerUtil : HleModule
     {
         if (titleIdPtr == 0 || appInfo == 0) return ERR_INVALID_ARG;
         string id = GuestMemory.ReadCString(titleIdPtr, 16);
-        if (id.Length == 0) return ERR_INVALID_ARG;
+        if (!Io.SafePath.IsName(id)) return ERR_INVALID_ARG;
         string? name = null;
         if (id.Equals(CurrentTitleId, StringComparison.OrdinalIgnoreCase)) name = CurrentTitle;
         else

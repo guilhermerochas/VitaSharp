@@ -5,8 +5,8 @@ namespace VitaSharp.Tests;
 public class PkgInstallTests
 {
     // the fake license of ZrifTests (content ID EP0001-PCSE00000_00-0000000000000001)
-    private const string Zrif = "KO5ifR1dg/Fh7nENQDbVAGy/ASowxOc/AUEhYRFRMXEJSSlpGVk5+dEYH9wAAJu/CQk=";
-    private const string ContentId = "EP0001-PCSE00000_00-0000000000000001";
+    internal const string Zrif = "KO5ifR1dg/Fh7nENQDbVAGy/ASowxOc/AUEhYRFRMXEJSSlpGVk5+dEYH9wAAJu/CQk=";
+    internal const string ContentId = "EP0001-PCSE00000_00-0000000000000001";
 
     [Fact]
     public void InstallsPackageWithZrifLicense()

@@ -2598,7 +2598,7 @@ public sealed partial class Emulator : IDisposable
             .SelectMany(i => i.FuncNids
                 .Where(n => !Linker.TryGetVisibleExport(n, i.LibNid, kernel, out _) && !Hle.Implements(n))
                 .Select(n => $"{i.Library}:{NidDatabase.NameOf(n)}")));
-        string? hostFile = InPluginFolder(path) ? Path.Combine(KernelPluginsFolder, path) : Vfs.Resolve(path);
+        string? hostFile = InPluginFolder(path) ? Vfs.ResolveUnder(KernelPluginsFolder, path) : Vfs.Resolve(path);
         // a kernel module loads at the system's boot (the *KERNEL section), a user module with its process
         string moment = kernel ? KernelPluginMoment : $"with process {ProcessTitleId}";
         PluginHookStats.Of(this).RecordPlugin(path, kernel, loadedModule?.Name ?? "", hostFile, result, unresolved, Options.FsRoot, moment);
@@ -2611,7 +2611,7 @@ public sealed partial class Emulator : IDisposable
         LoadedModule loadedModule;
         try
         {
-            loadedModule = LoadModule(path, kernel, InPluginFolder(path) ? Path.Combine(KernelPluginsFolder, path) : null);
+            loadedModule = LoadModule(path, kernel, InPluginFolder(path) ? Vfs.ResolveUnder(KernelPluginsFolder, path) : null);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {

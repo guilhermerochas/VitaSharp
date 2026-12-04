@@ -19,13 +19,15 @@ public sealed partial class AppUtil : HleModule
 
     string? Host(string vitaPath) => Emu.Vfs.Resolve(vitaPath);
 
-    internal string SavePath(string rel)
+    internal string SavePath(string rel) => SaveFilePath(rel) ?? throw new InvalidDataException($"\"{rel}\" is not in the save data");
+
+    /// <summary>The host path of a save file the guest names; null when the name leaves the save data.</summary>
+    string? SaveFilePath(string rel)
     {
         rel = rel.Replace('\\', '/');
         int colon = rel.IndexOf(':');
         if (colon >= 0) rel = rel[(colon + 1)..];
-        var p = Host("savedata0:" + rel.TrimStart('/')) ?? Path.Combine(Path.GetTempPath(), "vitasharp-save", rel);
-        return p;
+        return Host("savedata0:" + rel.TrimStart('/')) ?? VitaSharp.Core.Io.Vfs.ResolveUnder(Path.Combine(Path.GetTempPath(), "vitasharp-save"), rel);
     }
 
     internal string SlotPath(uint slot) => SavePath($"SlotParam_{slot}.bin");
@@ -221,6 +223,13 @@ public sealed partial class AppUtil : HleModule
             return _safeMem;
         }
 
+        // the bound file may come from a save state, and it is written: only one of the program's own is used
+        if (_safeMemoryFile != null && !Emu.Vfs.Serves(_safeMemoryFile))
+        {
+            _safeMemoryFile = null;
+            path = SavePath("sce_sys/safemem.dat");
+        }
+
         var data = new byte[SafeMemorySize];
         if (File.Exists(path))
         {
@@ -346,8 +355,8 @@ public sealed partial class AppUtil : HleModule
     {
         // mounts another title's save data (title id + passcode) for import; only a title with save data here succeeds
         string titleId = titleIdPtr != 0 ? GuestMemory.ReadCString(titleIdPtr, 12) : "";
-        string dir = Io.FirmwareLayout.SaveData.Host(Emu.Options.FsRoot, titleId);
-        bool exists = titleId.Length > 0 && Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any();
+        string dir = Io.SafePath.IsName(titleId) ? Io.FirmwareLayout.SaveData.Host(Emu.Options.FsRoot, titleId) : "";
+        bool exists = dir.Length > 0 && Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any();
         Log.Info($"sceAppUtilSaveDataMount({titleId}): {(exists ? "mounted" : "no save data")}");
         if (!exists) return ERR_SLOT_NOT_FOUND;
         Emu.Vfs.MountExistingSaveData("savedata1", dir);
@@ -485,7 +494,12 @@ public sealed partial class AppUtil : HleModule
         {
             uint f = files + i * 64;
             string guestPath = GuestMemory.ReadCString(GuestMemory.R32(f));
-            string path = SavePath(guestPath);
+            if (SaveFilePath(guestPath) is not { } path)
+            {
+                Log.Warn($"save data write {guestPath} refused: the name leaves the save data");
+                continue;
+            }
+
             uint buf = GuestMemory.R32(f + 4), size = GuestMemory.R32(f + 8);
             long offset = GuestMemory.Read<long>(f + 16);
             int mode = (int)GuestMemory.R32(f + 24);
@@ -650,7 +664,11 @@ public sealed partial class AppUtil : HleModule
             }
 
             string rel = GuestMemory.ReadCString(GuestMemory.R32(item), 200);
-            string host = SavePath(rel);
+            if (SaveFilePath(rel) is not { } host)
+            {
+                continue; // no such file, as a missing one
+            }
+
             int r = RemoveTree(host, IsSameDirectory(host, SavePath("")));
             if (r < 0)
             {

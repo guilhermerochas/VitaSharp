@@ -123,9 +123,17 @@ public sealed record FirmwareFolder(ContentKind Kind, string Device, string Fold
     /// <summary>The host folder of this folder's device under the emulated file system's root.</summary>
     public string DeviceRoot(string fsRoot) => Path.Combine(fsRoot, Device);
 
-    /// <summary>The host path under the host folder of this folder's device (the ux0 folder for an ux0 folder).</summary>
-    public string OnDevice(string deviceRoot, params string[] parts) =>
-        Path.Combine([deviceRoot, .. Folder.Split('/'), .. parts]);
+    /// <summary>The host path under the host folder of this folder's device (the ux0 folder for an ux0 folder). A part
+    /// that would leave the folder (a title ID of "../..") throws <see cref="InvalidDataException"/>.</summary>
+    public string OnDevice(string deviceRoot, params string[] parts)
+    {
+        foreach (string part in parts)
+        {
+            SafePath.Require(part);
+        }
+
+        return Path.Join([deviceRoot, .. Folder.Split('/'), .. parts]);
+    }
 }
 
 /// <summary>
@@ -336,7 +344,13 @@ public static class FirmwareLayout
         int colon = guest.IndexOf(':');
         string device = guest[..colon];
         string[] parts = guest[(colon + 1)..].Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return Path.Combine([fsRoot, device, .. parts]);
+        SafePath.Require(device);
+        foreach (string part in parts)
+        {
+            SafePath.Require(part);
+        }
+
+        return Path.Join([fsRoot, device, .. parts]);
     }
 
     /// <summary>

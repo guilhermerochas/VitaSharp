@@ -149,8 +149,7 @@ public sealed class ShellAssets
                 return null;
             }
 
-            string p = Io.Vfs.ResolveCaseInsensitive(dir, rel.Trim().Replace('\\', '/'));
-            return File.Exists(p) ? p : null;
+            return Io.Vfs.ResolveUnder(dir, rel.Trim()) is { } p && File.Exists(p) ? p : null;
         }
         var t = new ShellTheme
         {

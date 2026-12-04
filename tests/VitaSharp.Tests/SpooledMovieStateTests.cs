@@ -59,6 +59,7 @@ public sealed class SpooledMovieStateTests(GuestMemoryFixture fixture)
     {
         using var saving = new HleHarness(fixture, "spool-save");
         using var loading = new HleHarness(fixture, "spool-load");
+        loading.Emu.Vfs.Mount("app0", saving.Root); // the same game, in another session
         byte[] movie = new byte[64 * 1024];
         new Random(15).NextBytes(movie);
         string spool = TempMovies.NewPath("mp4", "statetest" + Guid.NewGuid().ToString("N"));
@@ -105,6 +106,46 @@ public sealed class SpooledMovieStateTests(GuestMemoryFixture fixture)
         {
             Mp4Demuxers.Backend = previous;
             File.Delete(spool);
+        }
+    }
+
+    /// <summary>A state may be another person's: a movie that is not one of the program's files is not opened, and
+    /// closing a movie deletes nothing but a spooled one.</summary>
+    [Fact]
+    public void AStateNeitherOpensNorDeletesAFileOutsideTheProgram()
+    {
+        using var saving = new HleHarness(fixture, "outside-save");
+        using var loading = new HleHarness(fixture, "outside-load");
+        string outside = Path.Combine(Path.GetTempPath(), "movie-" + Guid.NewGuid().ToString("N") + ".mp4");
+        string inside = Path.Combine(loading.Root, "ux0", "movie.mp4");
+        Directory.CreateDirectory(Path.GetDirectoryName(inside)!);
+        File.WriteAllBytes(outside, [9]);
+        File.WriteAllBytes(inside, [1]);
+        Func<string, IMp4Demuxer?>? previous = Mp4Demuxers.Backend;
+        Mp4Demuxers.Backend = _ => new FakeDemuxer();
+        try
+        {
+            Assert.Throws<SnapshotException>(() => Load(outside, ""));
+            Load(inside, outside);
+            HleHarness.Call(loading.Module<Mp4>(), "sceMp4CloseFile", 1);
+            Assert.Equal([9], File.ReadAllBytes(outside));
+        }
+        finally
+        {
+            Mp4Demuxers.Backend = previous;
+            File.Delete(outside);
+        }
+
+        void Load(string host, string temp)
+        {
+            Mp4 source = saving.Module<Mp4>();
+            object files = typeof(Mp4).GetField("_files", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(source)!;
+            files.GetType().GetMethod("Clear")!.Invoke(files, null);
+            AddOpenMovie(source, 1, host, temp);
+            var writer = new SnapshotWriter();
+            ((ISnapshotState)source).SaveState(writer);
+            var reader = new SnapshotReader(writer.Data.ToArray()) { Objects = loading.Emu.Kernel.Objects };
+            ((ISnapshotState)loading.Module<Mp4>()).LoadState(reader);
         }
     }
 

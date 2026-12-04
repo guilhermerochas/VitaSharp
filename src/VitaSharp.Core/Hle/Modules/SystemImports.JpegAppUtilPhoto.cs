@@ -421,7 +421,7 @@ public sealed partial class AppUtil
     {
         uint size = GuestMemory.R32(file + 8);
         long offset = GuestMemory.Read<long>(file + 0x10);
-        string host = SavePath(GuestMemory.ReadCString(GuestMemory.R32(file)));
+        string? host = SaveFilePath(GuestMemory.ReadCString(GuestMemory.R32(file)));
         if (!File.Exists(host))
         {
             return (ulong)offset + size;

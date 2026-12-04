@@ -160,6 +160,13 @@ public static class PkgInstaller
         }
 
         string titleId = sfo.TitleId.Length > 0 ? sfo.TitleId : pkg.TitleId;
+        // both name the folder that is replaced below
+        if (!Io.SafePath.IsName(titleId) || !Io.SafePath.IsName(pkg.ContentId)
+            || (type == PkgContentType.Dlc && !Io.SafePath.IsName(pkg.ContentId[20..])))
+        {
+            throw new InvalidDataException($"The package has no usable title ID (\"{titleId}\", {pkg.ContentId})");
+        }
+
         string dest = type switch
         {
             PkgContentType.App => Io.FirmwareLayout.Applications.OnDevice(ux0Root, titleId),
@@ -266,7 +273,12 @@ public static class PkgInstaller
                     continue;
                 }
 
-                string target = Path.Combine(dest, e.Name.Replace('/', Path.DirectorySeparatorChar));
+                if (!Io.SafePath.IsInside(e.Name))
+                {
+                    throw new InvalidDataException($"The package has an invalid file name: {e.Name}");
+                }
+
+                string target = Path.Join(dest, e.Name.Replace('/', Path.DirectorySeparatorChar));
                 if (e.IsDirectory)
                 {
                     Directory.CreateDirectory(target);

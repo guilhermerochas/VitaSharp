@@ -104,7 +104,7 @@ public sealed partial class AppMgr : HleModule
     [Hle]
     int sceAppMgrWorkDirMountById(int id, string titleId, uint mountPoint)
     {
-        if (titleId.Length != 9) return ERR_PARAM;
+        if (titleId.Length != 9 || !Io.SafePath.IsName(titleId)) return ERR_PARAM;
         string? rel = id switch { 205 => Io.FirmwareLayout.ApplicationCache.Relative(titleId), 207 => $"ux0/temp/app_work/{titleId}/rec", _ => null };
         if (rel == null) return ERR_PARAM;
         return MountAlias($"am{id}", rel, mountPoint);
@@ -173,7 +173,7 @@ public sealed partial class AppMgr : HleModule
     {
         if (titleId == 0) return ERR_NULL_POINTER;
         string tid = GuestMemory.ReadCString(titleId, 16);
-        if (tid.Length != 12 || tid[9] != '_') return ERR_PARAM;
+        if (tid.Length != 12 || tid[9] != '_' || !Io.SafePath.IsName(tid)) return ERR_PARAM;
         return id switch
         {
             303 => TrophyMount("trophy_dat0", TrophyData(tid), mountPoint),
@@ -240,7 +240,7 @@ public sealed partial class AppMgr : HleModule
         {
             // an installed application's metadata copy (param.sfo, icon, LiveArea) that the shell's database rebuild
             // (dbrecovery_plugin) reads for every entry of ux0:appmeta
-            110 when tid.Length == 9 => Io.FirmwareLayout.ApplicationMetadata.Relative(tid),
+            110 when tid.Length == 9 && Io.SafePath.IsName(tid) => Io.FirmwareLayout.ApplicationMetadata.Relative(tid),
             _ => null,
         };
         if (rel == null)
@@ -371,8 +371,13 @@ public sealed partial class AppMgr : HleModule
     {
         if (ctx == 0) return ERR_NULL_POINTER;
         string tid = GuestMemory.ReadCString(ctx, 16);
+        if (!Io.SafePath.IsName(tid))
+        {
+            return ERR_NOT_FOUND;
+        }
+
         string dir = Io.FirmwareLayout.SaveData.Host(Emu.Options.FsRoot, tid);
-        if (tid.Length == 0 || !Directory.Exists(dir)) return ERR_NOT_FOUND;
+        if (!Directory.Exists(dir)) return ERR_NOT_FOUND;
         Emu.Vfs.MountExistingSaveData("savedata1", dir);
         return 0;
     }
@@ -431,7 +436,7 @@ public sealed partial class AppMgr : HleModule
     {
         if (titleId == 0) return ERR_NULL_POINTER;
         string tid = GuestMemory.ReadCString(titleId, 16);
-        if (tid.Length != 9) return ERR_PARAM;
+        if (tid.Length != 9 || !Io.SafePath.IsName(tid)) return ERR_PARAM;
         string dir = Io.FirmwareLayout.SaveData.Host(Emu.Options.FsRoot, tid);
         if (!Directory.Exists(dir)) return ERR_NOT_FOUND;
         long bytes = 0;
