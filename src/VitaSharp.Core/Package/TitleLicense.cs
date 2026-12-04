@@ -35,7 +35,7 @@ public static class TitleLicense
         }
 
         string id = FirmwareLayout.PsmTitleOfOwnRuntime(fsRoot, appDir) ?? titleId ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(appDir));
-        foreach (string rif in FirmwareLayout.ApplicationLicenseFiles(fsRoot, id))
+        foreach (string rif in FirmwareLayout.ApplicationLicenseFiles(fsRoot, id, appDir))
         {
             if (File.Exists(rif))
             {

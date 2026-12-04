@@ -438,7 +438,7 @@ public sealed partial class NpManager : HleModule
     {
         var list = new List<NpTicket.Entitlement>();
         if (Emu == null || string.IsNullOrEmpty(Emu.TitleId)) return list;
-        string dir = Io.FirmwareLayout.AddCont.Host(Emu.Options.FsRoot, Emu.TitleId);
+        string dir = Io.FirmwareLayout.AddCont.OfApplication(Emu.Options.FsRoot, Emu.AppPath, Emu.TitleId);
         if (!Directory.Exists(dir)) return list;
         foreach (var sub in Directory.GetDirectories(dir).Order())
         {
