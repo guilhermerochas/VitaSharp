@@ -3931,6 +3931,15 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="CoreInstallFailed" xml:space="preserve">
     <value>{0} was not installed: {1}</value>
   </data>
+  <data name="CoreGamesListed" xml:space="preserve">
+    <value>{0} PS Vita games are in the list "{1}".</value>
+  </data>
+  <data name="CoreGamesNotListed" xml:space="preserve">
+    <value>The game list could not be written.</value>
+  </data>
+  <data name="CoreNoContentFolder" xml:space="preserve">
+    <value>Only installed games were listed. To list the packages too, set the games folder in the File Browser (or Start Directory) entry of the Directory settings.</value>
+  </data>
   <data name="CoreNoFirmware" xml:space="preserve">
     <value>The PS Vita firmware is not installed, so some games do not open. Put {0} in the system folder.</value>
   </data>

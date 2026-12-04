@@ -31,6 +31,7 @@ internal static unsafe partial class RetroCore
     private static readonly Picture s_black = new();
 
     private static GameOpening? s_opening;
+    private static GameSearch? s_search;
     private static GameSession? s_session;
     private static string? s_gamePath;
     private static bool s_shutdownAsked;
@@ -93,11 +94,11 @@ internal static unsafe partial class RetroCore
     }
 
     /// <summary>Opens <paramref name="path"/>: an executable inside its application's folder, or a package. What has to be
-    /// installed first is, during the next frames.</summary>
+    /// installed first is, during the next frames. Null: the games are put in the frontend's list.</summary>
     public static bool LoadGame(string? path)
     {
         UnloadGame();
-        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        if (path != null && !File.Exists(path))
         {
             Log.Error("libretro: the game's file does not exist");
             return false;
@@ -119,8 +120,15 @@ internal static unsafe partial class RetroCore
         try
         {
             string ownFolder = Path.Combine(systemDirectory, "VitaSharp");
-            s_opening = new GameOpening(path, systemDirectory, ownFolder, Path.Combine(DataRoot(ownFolder), "fs"));
+            string fsRoot = Path.Combine(DataRoot(ownFolder), "fs");
             s_shutdownAsked = false;
+            if (path == null)
+            {
+                s_search = new GameSearch(systemDirectory, fsRoot);
+                return true;
+            }
+
+            s_opening = new GameOpening(path, systemDirectory, ownFolder, fsRoot);
             bool opened = !s_opening.Start() || StartGame(s_opening);
             s_gamePath = opened ? path : null;
             return opened;
@@ -139,7 +147,7 @@ internal static unsafe partial class RetroCore
         s_opening = null;
         opening.Dispose();
         opening.WarnOfMissingFirmware();
-        GameList.Update(opening.SystemDirectory, opening.FsRoot);
+        GameList.Update(opening.SystemDirectory, opening.FsRoot, Path.GetDirectoryName(opening.GameFile)!);
         try
         {
             s_session = new GameSession(opening.FsRoot, Path.Combine(opening.SystemDirectory, "VitaSharp", "shadercache"), opening.Executable!);
@@ -154,6 +162,7 @@ internal static unsafe partial class RetroCore
 
     public static void UnloadGame()
     {
+        s_search = null;
         s_opening?.Dispose();
         s_opening = null;
         GameSession? session = s_session;
@@ -190,6 +199,19 @@ internal static unsafe partial class RetroCore
         if (s_opening is { } opening)
         {
             Wait(opening);
+            return;
+        }
+
+        if (s_search is { } search)
+        {
+            search.Update();
+            SendSound(s_silence);
+            Show(s_black);
+            if (search.Ended)
+            {
+                AskShutdown();
+            }
+
             return;
         }
 

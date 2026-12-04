@@ -32,8 +32,23 @@ internal sealed class RetroArchPictures
     /// <summary>Gives the game a picture. One that is already there stays: the person may have chosen it.</summary>
     public void Add(string? picture, string kind, string name)
     {
+        if (File.Exists(picture) && (Misses(kind, name) || !_own.ContainsKey(kind + "/" + ThumbnailName(name))))
+        {
+            Add(File.ReadAllBytes(picture), kind, name);
+        }
+    }
+
+    /// <summary>Whether a picture can be given to the game, which has none.</summary>
+    public bool Misses(string kind, string name)
+    {
+        return _folder != null && !File.Exists(Path.Combine(_folder, kind, ThumbnailName(name)));
+    }
+
+    /// <summary>The same with the content of a picture's file.</summary>
+    public void Add(byte[]? content, string kind, string name)
+    {
         string thumbnail = kind + "/" + ThumbnailName(name);
-        if (_folder == null || picture == null || !File.Exists(picture))
+        if (_folder == null || content == null)
         {
             return;
         }
@@ -45,7 +60,6 @@ internal sealed class RetroArchPictures
             return;
         }
 
-        byte[] content = File.ReadAllBytes(picture);
         if (there ? !content.AsSpan().SequenceEqual(File.ReadAllBytes(target)) : !content.AsSpan().StartsWith(s_png))
         {
             return;

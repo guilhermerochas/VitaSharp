@@ -124,12 +124,24 @@ returns at once, a thread installs, and each `retro_run` shows a black frame and
 `<system directory>/VitaSharp/installed-packages.txt` has the file each game came from (`InstalledPackages.cs`). It is written
 before an installation starts, so an interrupted one is done again. A game that is installed but not in the file (another
 program installed it) opens as it is. A failure stays on the screen for 10 seconds of frames before
-`RETRO_ENVIRONMENT_SHUTDOWN`: a frontend opened with the game on its command line ends there.
+`RETRO_ENVIRONMENT_SHUTDOWN`. RetroArch then shows its menu (read, not run), or closes when "Load Dummy on Core Shutdown" is off.
 
 Before each game starts, `GameList` updates "Sony - PlayStation Vita" with `RetroArchGames`, in the folder the frontend gives
 (`RETRO_ENVIRONMENT_GET_PLAYLIST_DIRECTORY`; no answer, nothing written). No call gives the thumbnails' folder: it comes from
 `retroarch.cfg` when that is next to the lists or the cores, else it is `thumbnails` next to the lists, if there. A game is
 listed by its package while that file exists, which is the path RetroArch's own scan would give it.
+
+The other packages in the opened game's folder are listed too, not installed, with the name and icon inside them
+(`PackagedGame.cs`; the icon of a `.pkg` from the store needs its licence next to it). `listed-packages.txt`, beside
+`installed-packages.txt`, has what each file is, so a file is read once (200 new ones per game start), and which ones the core
+put in the list: only those leave it when the file is gone.
+
+Started without a game (`GameSearch.cs`), the core makes the same list from the installed games and the packages in the
+frontend's content folder (`RETRO_ENVIRONMENT_GET_FILE_BROWSER_START_DIRECTORY`) and the folders directly in it, says how many
+games there are and ends after 4 seconds of frames. Read in RetroArch's master on 04/12/2026, not run: after Load Core, the
+main menu has "Start Core"; a game is loaded as before. The core is not in the "Contentless Cores" menu, which has only
+single-purpose cores by default. The Qt desktop menu and `retroarch -L <core>` start such a core at once. RetroArch has no
+content folder until the person sets one; the core then lists the installed games and says which setting it is.
 
 #### RetroArch's scan
 
@@ -137,8 +149,8 @@ Read in RetroArch's master on 04/12/2026 (`tasks/task_database.c`, `core_info.c`
 with an extension of any installed core, and looks each one up in the databases. A database is only used for the extensions
 of the cores whose `.info` names it in `database`; that line was missing in ours. A `.pkg` or `.vpk` is looked up by the CRC
 of the whole file, so a file in the database "Sony - PlayStation Vita" is listed with its name and any other file (homebrew,
-most dumps) is not. "Manual Scan" lists every file with the core's extensions. Neither gives a picture: the core adds it when
-the game is first opened.
+most dumps) is not. "Manual Scan" lists every file with the core's extensions. Neither gives a picture: the core adds it when a
+game of the same folder is opened.
 
 #### The frontend's core downloader
 

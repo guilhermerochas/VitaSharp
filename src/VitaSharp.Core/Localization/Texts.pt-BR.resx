@@ -3931,6 +3931,15 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="CoreInstallFailed" xml:space="preserve">
     <value>{0} não foi instalado: {1}</value>
   </data>
+  <data name="CoreGamesListed" xml:space="preserve">
+    <value>{0} jogos de PS Vita estão na lista "{1}".</value>
+  </data>
+  <data name="CoreGamesNotListed" xml:space="preserve">
+    <value>Não foi possível gravar a lista de jogos.</value>
+  </data>
+  <data name="CoreNoContentFolder" xml:space="preserve">
+    <value>Só os jogos instalados foram listados. Para listar também os pacotes, escolha a pasta dos jogos em "Navegador de arquivos" (ou "Diretório inicial") nas configurações de Diretório.</value>
+  </data>
   <data name="CoreNoFirmware" xml:space="preserve">
     <value>O firmware do PS Vita não está instalado, e alguns jogos não abrem sem ele. Coloque o {0} na pasta system.</value>
   </data>

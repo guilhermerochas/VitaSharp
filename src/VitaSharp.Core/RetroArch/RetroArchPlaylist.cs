@@ -94,6 +94,25 @@ internal sealed class RetroArchPlaylist
         return Text(game, "label") is { Length: > 0 } label ? label : titleId;
     }
 
+    public bool Contains(string path)
+    {
+        return Find(path) != null;
+    }
+
+    /// <summary>The name of the game with that file, "" when it is not in the list.</summary>
+    public string NameOf(string path)
+    {
+        return Find(path) is { } game ? Text(game, "label") : "";
+    }
+
+    /// <summary>Takes out the game with that file; returns whether it was in the list.</summary>
+    public bool Remove(string path)
+    {
+        bool removed = Find(path) is { } game && _items.Remove(game);
+        _changed |= removed;
+        return removed;
+    }
+
     /// <summary>Takes out the games of the folder <paramref name="applications"/> that are no longer there; returns how many.</summary>
     public int RemoveMissing(string applications)
     {

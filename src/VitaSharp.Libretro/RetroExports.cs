@@ -22,6 +22,7 @@ internal static unsafe class RetroExports
     public static void SetEnvironment(delegate* unmanaged[Cdecl]<uint, void*, byte> callback)
     {
         RetroCore.Environment = callback;
+        GameSearch.Declare();
     }
 
     [UnmanagedCallersOnly(EntryPoint = "retro_set_video_refresh", CallConvs = [typeof(CallConvCdecl)])]

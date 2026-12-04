@@ -11,23 +11,30 @@ internal static class GameList
     /// <summary>RETRO_ENVIRONMENT_GET_PLAYLIST_DIRECTORY.</summary>
     public const uint EnvironmentGetPlaylistDirectory = 79;
 
-    public static void Update(string systemDirectory, string fsRoot)
+    /// <returns>What was done, or null when the list could not be written.</returns>
+    /// <param name="systemDirectory">The frontend's system folder.</param>
+    /// <param name="fsRoot">The folder with the Vita's partitions.</param>
+    /// <param name="folders">Folders whose packages are listed too, without being installed.</param>
+    public static GameListUpdate? Update(string systemDirectory, string fsRoot, params string[] folders)
     {
         string? playlists = RetroCore.EnvironmentPath(EnvironmentGetPlaylistDirectory);
         string? cores = Path.GetDirectoryName(RetroCore.EnvironmentPath(RetroApi.EnvironmentGetLibretroPath));
         if (string.IsNullOrEmpty(playlists) || string.IsNullOrEmpty(cores))
         {
-            return;
+            return null;
         }
 
         try
         {
-            GameListUpdate update = new RetroArchGames(Folders(playlists, cores, systemDirectory), fsRoot).Update();
-            Log.Info($"libretro: game list: {update.Games} games, {update.Added} added, {update.Removed} removed");
+            GameListUpdate update = new RetroArchGames(Folders(playlists, cores, systemDirectory), fsRoot)
+                .Update(PackageFolder.In(folders, static (package, contentId) => PackageLicense.Find(package, contentId)?.License));
+            Log.Info($"libretro: game list: {update.Games} games, {update.Added} added, {update.Removed} removed, {update.Packaged} in packages");
+            return update;
         }
         catch (Exception failure)
         {
             Log.Warn($"libretro: the game list was not updated: {SetupLog.WithoutUser(failure.Message)}");
+            return null;
         }
     }
 
