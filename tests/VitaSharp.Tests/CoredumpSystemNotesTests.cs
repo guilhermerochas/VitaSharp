@@ -1,5 +1,7 @@
 using System.Text;
+using VitaSharp.Core;
 using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Loader;
 using VitaSharp.Core.Memory;
 using Xunit;
 using static VitaSharp.Tests.HleHarness;
@@ -18,13 +20,14 @@ public sealed class CoredumpSystemNotesTests(GuestMemoryFixture fixture) : IDisp
 
     public void Dispose() => _harness.Dispose();
 
-    private List<(string Name, uint Type, byte[] Descriptor)> Notes()
+    private List<(string Name, uint Type, byte[] Descriptor)> Notes(uint waitWord = 0)
     {
         VshBridge bridge = _harness.Module<VshBridge>();
         string folder = Path.Combine(_harness.Root, "cores-system");
         bridge.CoredumpDirectory = folder;
         uint request = _harness.Alloc(0x40);
-        GuestMemory.W32(request, 4);
+        GuestMemory.W32(request, 0x34);
+        GuestMemory.W32(request + 0x28, waitWord);
         Assert.Equal(0, Call(bridge, "ksceCoredump_A7D214A7", 0, 0u, _harness.Alloc(0x10), request));
         bridge.WaitForCoredumps();
         return VshBridge.ReadCoreNotes(File.ReadAllBytes(Assert.Single(Directory.GetFiles(folder, "psp2core-*.psp2dmp"))));
@@ -56,6 +59,125 @@ public sealed class CoredumpSystemNotesTests(GuestMemoryFixture fixture) : IDisp
         Assert.NotEqual("", Encoding.ASCII.GetString(process, 0xC, 0x20).TrimEnd('\0'));
         Assert.Equal(4 + 0x5C + 0x10 + 0x114, body.Length);
         Assert.Equal(0x58 + 0x10 + 8, process.Length);
+    }
+
+    /// <summary>The main module's path (padded to 4) and fingerprint follow the record, then the budget word.</summary>
+    [Fact]
+    public void ProcessInfoNamesTheMainModule()
+    {
+        System.Reflection.PropertyInfo main = typeof(Emulator).GetProperty(nameof(Emulator.MainModule))!;
+        main.SetValue(_harness.Emu, new LoadedModule { Name = "synthetic", Path = "app0:eboot.bin", ModuleNid = 0xCAFE1234, ImageHash = 0x1122334455667788 });
+        try
+        {
+            byte[] process = Body(Notes(), "PROCESS_INFO", 0x1002, 1);
+            Assert.Equal(0x58 + 0x10 + 0x10 + 8, process.Length);
+            Assert.Equal(0xCAFE1234u, Word(process, 0x38));
+            Assert.Equal("app0:eboot.bin\0\0", Encoding.ASCII.GetString(process, 0x58, 0x10));
+            Assert.Equal(0x1122334455667788ul, BitConverter.ToUInt64(process, 0x68));
+            Assert.Equal(0xFFul, BitConverter.ToUInt64(process, 0x78));
+        }
+        finally
+        {
+            main.SetValue(_harness.Emu, null);
+        }
+    }
+
+    private uint Code(params uint[] words)
+    {
+        uint code = _harness.Alloc((uint)words.Length * 4);
+        for (int i = 0; i < words.Length; i++)
+        {
+            GuestMemory.W32(code + (uint)i * 4, words[i]);
+        }
+
+        return code;
+    }
+
+    /// <summary>The handler the process registered runs while the process is suspended, with its argument, and what it
+    /// writes is in the note; a request whose word 10 is -1 or -2, or a process without a handler, has no note.</summary>
+    [Fact]
+    public void UserInfoHasWhatTheHandlerWrites()
+    {
+        SystemSoftware software = _harness.Module<SystemSoftware>();
+        uint data = _harness.Str("synthetic user data");
+        uint stub = _harness.Alloc(0x10);
+        Linker.WriteHleStub(stub, _harness.Emu.Hle.GetHleFunctionIndex(0xDF335DCF, 0x2646E9D8, "SceCoredumpNounlink"), 0xDF335DCF);
+        // mov r1, #19; ldr r12, [pc]; bx r12: sceCoredumpWriteUserData(the handler's argument, 19)
+        uint handler = Code(0xE3A01013, 0xE59FC000, 0xE12FFF1C, stub);
+        _harness.OnGuest(_ =>
+        {
+            Assert.Equal(unchecked((int)0x800A0000), Call(software, "sceCoredumpRegisterCoredumpHandler", 0u, 0x1000u, data));
+            Assert.Equal(unchecked((int)0x800A0000), Call(software, "sceCoredumpRegisterCoredumpHandler", handler, 0x800u, data));
+            Assert.Equal(0, Call(software, "sceCoredumpRegisterCoredumpHandler", handler, 0x1000u, data));
+            Assert.Equal(unchecked((int)0x800A0002), Call(software, "sceCoredumpRegisterCoredumpHandler", handler, 0x1000u, data));
+            Assert.Equal(unchecked((int)0x800A0003), Call(software, "sceCoredumpWriteUserData", data, 4u)); // no dump
+        });
+        List<(string Name, uint Type, byte[] Descriptor)> notes = Notes();
+        byte[] body = Body(notes, "USER_INFO", 0x1022, 6);
+        Assert.Equal(8 + 0x4000, body.Length);
+        Assert.Equal(0u, Word(body, 0));
+        Assert.Equal(19u, Word(body, 4));
+        Assert.Equal("synthetic user data\0", Encoding.ASCII.GetString(body, 8, 20));
+        int index = notes.FindIndex(n => n.Type == 0x1022);
+        Assert.Equal((0x101Eu, 0x102Au), (notes[index - 1].Type, notes[index + 1].Type));
+
+        Directory.Delete(Path.Combine(_harness.Root, "cores-system"), true);
+        Assert.DoesNotContain(Notes(0xFFFFFFFF), n => n.Type == 0x1022);
+        Directory.Delete(Path.Combine(_harness.Root, "cores-system"), true);
+        _harness.OnGuest(_ => Assert.Equal(0, Call(software, "sceCoredumpUnregisterCoredumpHandler")));
+        Assert.DoesNotContain(Notes(), n => n.Type == 0x1022);
+    }
+
+    /// <summary>A retail unit keeps no TTY text of a process (SceTty2uart is not resident): zeros. With the handler at
+    /// sysroot +0x388 the note has what it gives for (pid, buffer, 0x1000).</summary>
+    [Fact]
+    public void TtyInfo()
+    {
+        byte[] body = Body(Notes(), "TTY_INFO", 0x102A, 8);
+        Assert.Equal((0u, 0x1000u), (Word(body, 0), Word(body, 4)));
+        Assert.Equal(new byte[0x1000], body[8..]);
+
+        Directory.Delete(Path.Combine(_harness.Root, "cores-system"), true);
+        // str r0, [r1]; str r2, [r1, #4]; bx lr, in kernel memory as a kernel module's
+        uint handler = _harness.Emu.Memory.Alloc(0x1000, "kernel:test-tty", MemoryRegion.Kernel);
+        GuestMemory.W32(handler, 0xE5810000);
+        GuestMemory.W32(handler + 4, 0xE5812004);
+        GuestMemory.W32(handler + 8, 0xE12FFF1E);
+        Invoke(_harness.Emu.KernelHost.Hle.Modules.OfType<SysmemKernel>().Single(), "SetSysrootWord", 0x388u, handler);
+        body = Body(Notes(), "TTY_INFO", 0x102A, 8);
+        Assert.Equal((uint)_harness.Emu.Pid, Word(body, 8));
+        Assert.Equal(0x1000u, Word(body, 12));
+    }
+
+    /// <summary>libult's runtime and its ulthread, as libult leaves them in the table SceUlobjMgr gives it.</summary>
+    [Fact]
+    public void UltInfo()
+    {
+        uint thread = _harness.Alloc(0xB8);
+        GuestMemory.WriteCString(thread, "worker");
+        GuestMemory.Write<ushort>(thread + 0xA0, 2); // the debugger's state 4
+        GuestMemory.W32(thread + 0xA8, 0x81000101);
+        GuestMemory.W32(thread + 0xAC, 0x1111);
+        GuestMemory.W32(thread + 0xB0, 0x2222);
+        uint runtime = _harness.Alloc(0x38);
+        GuestMemory.WriteCString(runtime, "runtime");
+        GuestMemory.W32(runtime + 0x20, 3);
+        GuestMemory.W32(runtime + 0x2C, 1);
+        GuestMemory.W32(runtime + 0x30, _harness.Word(thread));
+        uint result = _harness.Alloc(4);
+        Assert.Equal(0, Call(_harness.Module<DebugPerf>(), "_sceUlobjMgrStartSupportingUserlevelObject", 0x10u, 0x3600011u, result));
+        GuestMemory.W32(GuestMemory.R32(result) + 0x10, runtime | 4 | 1);
+
+        byte[] body = Body(Notes(), "ULT_INFO", 0x1018, 2);
+        Assert.Equal(4 + 0x34 + 0x44, body.Length);
+        Assert.Equal(1u, Word(body, 0));
+        Assert.Equal(runtime, Word(body, 4 + 4));
+        Assert.Equal("runtime", Encoding.ASCII.GetString(body, 4 + 8, 0x20).TrimEnd('\0'));
+        Assert.Equal([3u, 1u, 1u], Enumerable.Range(0, 3).Select(i => Word(body, 4 + 0x28 + i * 4)));
+        const int Thread = 4 + 0x34;
+        Assert.Equal(thread, Word(body, Thread + 4));
+        Assert.Equal("worker", Encoding.ASCII.GetString(body, Thread + 8, 0x20).TrimEnd('\0'));
+        Assert.Equal([4u, 0x81000101u, 0x1111u, 0u, 0x2222u, thread + 0x20, 0u], Enumerable.Range(0, 7).Select(i => Word(body, Thread + 0x28 + i * 4)));
     }
 
     [Fact]

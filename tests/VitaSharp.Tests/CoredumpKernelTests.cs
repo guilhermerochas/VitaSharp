@@ -229,7 +229,7 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
             ("THREAD_INFO", 0x1003u, 0x12u), ("THREAD_REG_INFO", 0x1004u, 0x11u), ("PROCESS_INFO", 0x1002u, 1u),
             ("SYSTEM_INFO", 0x1001u, 4u), ("STACK_INFO", 0x101Bu, 4u), ("MODULE_INFO", 0x1005u, 1u), ("LIBRARY_INFO", 0x1006u, 6u),
             ("MEM_BLK_INFO", 0x1007u, 1u), ("FILE_INFO", 0x1009u, 5u),
-            ("EXTNL_PROC_INFO", 0x101Eu, 6u), ("EVENT_LOG_INFO", 0x102Cu, 9u), ("GPU_ACT_INFO", 0x2001u, 8u),
+            ("EXTNL_PROC_INFO", 0x101Eu, 6u), ("TTY_INFO", 0x102Au, 8u), ("EVENT_LOG_INFO", 0x102Cu, 9u), ("GPU_ACT_INFO", 0x2001u, 8u),
             ("TTY_INFO2", 0x1031u, 0x13u), ("SUMMARY_INFO", 0x102Eu, 0x11u), ("KERNEL_INFO", 0x3000u, 8u),
         ];
         Assert.Equal(expected.Length + 1, notes.Count); // and the VITASHARP text note last
@@ -281,7 +281,7 @@ public sealed class CoredumpKernelTests(GuestMemoryFixture fixture) : IDisposabl
         int pathLength = BitConverter.ToInt32(files, 8 + 0x48);
         Assert.Equal("ux0:data/coredump-open.bin", System.Text.Encoding.UTF8.GetString(files, 8 + 0x48 + 4, pathLength - 1));
 
-        byte[] kernel = notes[14].Descriptor;
+        byte[] kernel = notes[15].Descriptor;
         int textLength = BitConverter.ToInt32(kernel, 4 + 4);
         Assert.True(textLength > 0);
         Assert.True(kernel.Length >= 4 + 8 + textLength);

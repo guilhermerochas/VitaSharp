@@ -304,7 +304,7 @@ public sealed partial class ProcessmgrKernel
 
     /// <summary>NID_A1CF74FA(pid): 1 when the +0x3F0 word is set, else 0.</summary>
     [Hle(Nid = 0xA1CF74FA, Library = "SceProcessmgrForDriver")]
-    int NID_A1CF74FA(int pid) => WithProcess(pid, block => GuestMemory.R32(block + 0x3F0) != 0 ? 1 : 0);
+    internal int NID_A1CF74FA(int pid) => WithProcess(pid, block => GuestMemory.R32(block + 0x3F0) != 0 ? 1 : 0);
 
     /// <summary>NID_00DBA872(pid, value): sets +0x50; not from an interrupt handler (0x80027101).</summary>
     [Hle(Nid = 0x00DBA872, Library = "SceProcessmgrForKernel")]

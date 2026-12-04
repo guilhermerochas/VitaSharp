@@ -2,6 +2,7 @@ using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Loader;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.SaveState;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
 
@@ -539,7 +540,7 @@ public sealed partial class ProcessmgrKernel
     /// <summary>NID_21A6F0EC(handler, stack size, uint *arg): registers the caller's process's coredump handler (a
     /// stack of at least 0x1000 bytes, else SCE_KERNEL_ERROR_ILLEGAL_SIZE; one only: 0x800A0002).</summary>
     [Hle(Nid = 0x21A6F0EC, Library = "SceProcessmgrForDriver")]
-    int NID_21A6F0EC(uint handler, uint stackSize, uint argument)
+    internal int NID_21A6F0EC(uint handler, uint stackSize, uint argument)
     {
         if (handler == 0)
         {
@@ -568,7 +569,7 @@ public sealed partial class ProcessmgrKernel
 
     /// <summary>NID_33B3D026(): unregisters it (none: 0x800A0001; not from a thread with attribute bit 23).</summary>
     [Hle(Nid = 0x33B3D026, Library = "SceProcessmgrForDriver")]
-    int NID_33B3D026()
+    internal int NID_33B3D026()
     {
         if (GuestThread.Current is { } current && (current.Attr & 0x800000) != 0)
         {
@@ -590,7 +591,8 @@ public sealed partial class ProcessmgrKernel
     }
 
     /// <summary>NID_B559410A(pid, a, b): runs the process's coredump handler on a thread of the process
-    /// ("SceKernelCoredumpHandler") with its argument; no handler is 0x800A0001.</summary>
+    /// ("SceKernelCoredumpHandler") with its argument, also while the process is suspended: the thread's UID; no handler
+    /// is 0x800A0001.</summary>
     [Hle(Nid = 0xB559410A, Library = "SceProcessmgrForDriver")]
     int NID_B559410A(int pid, uint first, uint second)
     {
@@ -607,19 +609,40 @@ public sealed partial class ProcessmgrKernel
             return CoredumpNotRegistered;
         }
 
-        ThreadMgr threads = process.Hle.Modules.OfType<ThreadMgr>().First();
-        int thread;
-        using (ProcessScope.Enter(uid))
+        uint argument = GuestMemory.R32(block + CoredumpArgumentWord);
+        using (ProcessScope.Enter(process))
         {
-            thread = threads.sceKernelCreateThread("SceKernelCoredumpHandler", handler, 0x40, (int)GuestMemory.R32(block + CoredumpStackWord), 0x800000, 0, 0);
+            GuestThread thread = process.Kernel.CreateThread("SceKernelCoredumpHandler", handler, 0x40, GuestMemory.R32(block + CoredumpStackWord), 0x800000, 0);
+            thread.RunsWhileSuspended = true;
+            thread.HostBody = self => self.CallGuest(handler, argument);
+            int started = thread.Start(0, 0);
+            return started < 0 ? started : thread.Uid;
+        }
+    }
+
+    /// <summary>The core dump module's use of the handler: runs it while the process is suspended and waits for it at most
+    /// 3 s, as the module does (0x81009b10); one that does not return is stopped.</summary>
+    internal void RunCoredumpHandler(Emulator process)
+    {
+        int uid = NID_B559410AThroughEntry(process.Pid, 0, 0);
+        if (uid <= 0 || process.Kernel.GetThread(uid) is not { } thread)
+        {
+            Log.Warn($"[coredump] calling the coredump handler of {process.Describe()} failed: 0x{uid:X8}");
+            return;
         }
 
-        if (thread < 0)
+        bool finished = thread.WaitForExit(3000);
+        if (!finished)
         {
-            return thread;
+            Log.Warn($"[coredump] the coredump handler of {process.Describe()} timed out");
+            thread.RequestStop();
+            finished = thread.WaitForExit(3000);
         }
 
-        return process.Kernel.GetThread(thread) is { } created ? created.Start(0, GuestMemory.R32(block + CoredumpArgumentWord)) : SceError.UNKNOWN_THREAD_ID;
+        if (finished)
+        {
+            process.DeleteFinishedKernelThread(thread);
+        }
     }
 
     // ------------------------------------------------------------------ more process words
