@@ -32,7 +32,7 @@ internal sealed partial class GameSession : IDisposable
             ShaderCacheDir = shaderCache,
             PictureOutput = Pictures.Publish,
         };
-        _dialogs = new SystemDialogs(fsRoot);
+        _dialogs = new SystemDialogs(fsRoot, () => AppUtil.SystemParamInt(2, AppUtil.SystemRegistry(_emulator)) == 0);
         _devices = new CoreDevices(_emulator.Host, Path.GetDirectoryName(Path.GetFullPath(fsRoot))!, _dialogs);
         try
         {
@@ -102,6 +102,7 @@ internal sealed partial class GameSession : IDisposable
         _devices.TurnOff();
         _emulator.Dispose();
         _dialogs.Dispose();
+        GuestClock.EndGameLag();
         _rendererOptions.ReleaseKeptDevice();
     }
 

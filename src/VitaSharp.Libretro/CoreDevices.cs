@@ -23,6 +23,7 @@ internal sealed unsafe class CoreDevices
     private readonly RetroMicrophone? _microphone;
     private readonly RetroKeyboard _keyboard;
     private readonly ArCardsSwitch _arCards;
+    private readonly ArControls _arControls;
     private readonly HidMouse? _mouse;
     private readonly SystemDialogs _dialogs;
 
@@ -40,6 +41,7 @@ internal sealed unsafe class CoreDevices
         host.Vibration = _rumble = RetroRumble.TryCreate();
         host.Camera = FlashCapCamera.CreateForVita(CoreOptions.Get(CoreOptions.CameraFront), CoreOptions.Get(CoreOptions.CameraBack));
         _arCards = ArCardsOption.Install(host, CoreOptions.IsOn(CoreOptions.ArCards), ArCardsOption.CardFolder(dataRoot));
+        _arControls = new ArControls(_arCards, dialogs);
         MicrophoneSpec microphone = MicrophoneSpec.Parse(CoreOptions.Get(CoreOptions.Microphone));
         _microphone = microphone.Kind == MicrophoneSpecKind.Default ? RetroMicrophone.TryCreate() : null;
         host.Microphone = microphone.CreateSource(_ => _microphone);
@@ -51,7 +53,8 @@ internal sealed unsafe class CoreDevices
             host.HidMouse = _mouse = new HidMouse();
         }
 
-        host.TextInput = _keyboard = new RetroKeyboard(host.HidKeyboard, dialogs);
+        host.TextInput = dialogs;
+        _keyboard = new RetroKeyboard(host.HidKeyboard, dialogs, _arControls);
         if (CoreOptions.IsOn(CoreOptions.Adhoc))
         {
             host.Adhoc = StartAdhoc();
@@ -84,7 +87,7 @@ internal sealed unsafe class CoreDevices
                 ReadMouse(_mouse, input);
             }
 
-            Pad.Read(input, _keyboard, _dialogs); // the pointer last (RetroTouch)
+            Pad.Read(input, _keyboard, _arControls, _dialogs); // the pointer last (RetroTouch)
         }
 
         _motion?.Update();

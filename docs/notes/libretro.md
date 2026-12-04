@@ -210,6 +210,7 @@ A frontend opens the library, loads a game, unloads it and may close the library
 |---|---|
 | `GuestMemory` (the reserved 4 GB address space) | one per process, never released: a second game takes the same one (`GuestMemory.Instance`) |
 | `Jit`, `GuestClock`, `EmulationPause`, `Scheduler.Cores`, `Display.FramesPresented`, `NetConfig.Current`, `PsnAccount.Current`, `Log` | statics: one game at a time. The API asks for no more (one core instance per library) |
+| `GuestClock`'s time left out for late threads, and the ceiling of 300 ms for it | starts over when a game ends (`GuestClock.EndGameLag`); the ceiling takes 10 s to refill, and a game's threads are late at its start |
 | Fault handlers (`HostFaultAborts`, `NativeRuntime`, `HostVirtualMemory`: vectored handlers on Windows, signals elsewhere) | stay installed after the game; they pass on the faults that are not the guest's |
 | The .NET runtime (garbage collector and finalizer threads) | a Native AOT library [cannot be unloaded](https://learn.microsoft.com/dotnet/core/deploying/native-aot/libraries): the core pins itself, so closing it leaves it mapped and opening it again finds the same runtime (`NativeModulePin.PinModuleOf`; on Linux `-z nodelete`) |
 
@@ -253,9 +254,9 @@ pending ones it lists.
 | Touch, front and rear | works | `RETRO_DEVICE_POINTER`, several fingers. Rear panel: RetroPad R2 held, or the right mouse button (as the desktop) |
 | Motion | works where the frontend has sensors | sensor interface, turned on when the game first reads motion |
 | Vibration (PS TV) | works | rumble interface |
-| Cameras, AR cards | works | the PC's webcam (`VitaSharp.HostDevices`, shared with the desktop), opened by the game. The panel that moves the virtual Vita of the AR cards is missing (6c) |
+| Cameras, AR cards | works | the PC's webcam (`VitaSharp.HostDevices`, shared with the desktop), opened by the game. The AR cards have the desktop's controls and panel (AR cards, below) |
 | Microphone | works where the frontend has one | microphone interface, on while the game's port is open |
-| Text typed in a game (SceIme) | works | keyboard callback; with a pad, Cross or Start is Enter and Circle closes |
+| Text typed in a game (SceIme) | works | keys over the bottom of the game's picture (Dialogs, below): pad, pointer or keyboard |
 | Location, ad hoc, paired keyboard and mouse | works | core options, off by default as on the desktop |
 | Message dialog, text dialog | works | a panel over the game's picture (Dialogs, below), answered with the pad, the pointer or the keyboard |
 | Sound | works | mixed in the core (Sound, above) |
@@ -279,11 +280,26 @@ while one is open the picture is always 960x544.
 - Text: keys on the screen for the pad, a finger or the mouse. Square deletes, Triangle is the space, L and R move the caret,
   Select changes the keys, Start confirms. A real keyboard types directly; in RetroArch, Game Focus (Scroll Lock) keeps its
   hotkeys from taking the letters. Japanese, Chinese and Korean are typed only with a real keyboard.
+- The keyboard a game opens on its own screen (SceIme, `GameKeyboard.cs`) has the same keys without the text, which the game
+  shows itself, in the 960x272 at the bottom that the game is told. Start is Enter and Circle closes; the game decides when the
+  keyboard goes. Touches above the keys are the game's. A message over it is answered first.
 - The letters come from the Vita's own fonts (`sa0:data/font/pvf`), or from Inter, which is inside the core.
 - The desktop's panels are drawn with Skia, a native library the core does not carry, so the drawing is not shared; the text
   being edited (`TextEntry`) and the requests are.
-- A state is not saved while a dialog is open; loading one closes the dialog.
+- A state is not saved while a dialog is open; loading one closes the dialog. The keyboard of a game (SceIme) is in the state.
 - The log has `libretro: dialog:` with the kind of dialog and the answer; a typed text is in no log.
+
+### AR cards
+
+`ArControls.cs`, only while the option is on. The Vita has none of these buttons, so the game keeps all of its own.
+
+- Keys: the desktop's default ones (T/G/F/H or the keypad tilt, R/Y twist, Page Up and Page Down, B centres, Shift walks). Some
+  are RetroArch hotkeys unless Game Focus is on; the keypad's are not.
+- Pad: R3 gives the right stick to the virtual Vita and back to the game; meanwhile L2 walks and R2 goes closer and farther.
+- L3 or Tab opens and closes the desktop's panel on the right of the picture (`ArBox.cs`), pressed with the pad, a finger or the
+  mouse. While it is open the game gets no buttons, only the touches beside it. The log has `libretro: dialog:` when it opens and
+  closes.
+- Missing: the mouse's middle button and wheel, and holding a card with M (the panel drags cards).
 
 ### Saves
 
@@ -310,9 +326,9 @@ them, so a report from RetroArch is not read as one from the desktop.
 5. Done: save and load from the frontend's menu. Not checked in RetroArch, nor with a commercial game in the core.
 6. Done: touch, motion, vibration, cameras, microphone, typed text, location, ad hoc, keyboard and mouse. Not checked in
    RetroArch, nor the webcam in the Native AOT library.
-   - 6b. Done: message and text dialogs (Dialogs, above). Not checked in RetroArch. The keys on the screen are not yet in the
-     keyboard games open themselves (SceIme), which needs a real keyboard.
-   - 6c. AR cards: the controls of the virtual Vita (`ArEnvironment.SetKeys` from the keyboard callback and the pad).
+   - 6b. Done: message and text dialogs (Dialogs, above). Not checked in RetroArch. The keyboard games open themselves
+     (SceIme) has them too.
+   - 6c. Done: the AR cards' controls and panel (AR cards, above). Not checked in RetroArch.
    - 6d. A microphone where the frontend has none: move `OpenAlMicrophone` to `VitaSharp.HostDevices`, and OpenAL Soft next
      to the core.
 7. `RETRO_HW_CONTEXT_VULKAN`.

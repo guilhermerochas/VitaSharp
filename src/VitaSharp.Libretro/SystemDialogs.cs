@@ -1,15 +1,19 @@
 using VitaSharp.Core.Host;
+using VitaSharp.Core.Host.ArCards;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Libretro;
 
 /// <summary>
-/// The system's dialogs (messages and their buttons, progress, text entry) over the game's picture, answered with the pad,
-/// the pointer or the keyboard. The game runs on behind them, as on the console, so no call of the frontend waits for an
-/// answer; it gets no buttons and no touches meanwhile. The guest's threads open and close them, the frontend's thread draws
-/// them and takes the input. The log has the kind of each dialog and its answer, never a typed text.
+/// The system's dialogs (messages and their buttons, progress, text entry), the keyboard a game opens on its own screen
+/// (SceIme) and the panel of the AR cards, over the game's picture, answered with the pad, the pointer or the keyboard. The
+/// game runs on behind them, as on the console, so no call of the frontend waits for an answer; it gets no buttons meanwhile,
+/// and no touches of theirs. The guest's threads open and close them, the frontend's thread draws them and takes the input.
+/// The log has the kind of each dialog and its answer, never a typed text.
 /// </summary>
-internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IImeDialogBackend, IDisposable
+/// <param name="fsRoot">The folder with the Vita's partitions (its fonts).</param>
+/// <param name="circleConfirms">The Vita's enter button is Circle, for the keyboard, whose requests do not say.</param>
+internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : IMessageDialogBackend, IImeDialogBackend, ITextInputBackend, IDisposable
 {
     private const VitaButtons Everything = (VitaButtons)uint.MaxValue;
     private const VitaButtons Directions = VitaButtons.Left | VitaButtons.Right | VitaButtons.Up | VitaButtons.Down;
@@ -21,12 +25,13 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
     private readonly DialogFont _font = new(fsRoot);
     private DialogCanvas? _canvas;
     private Picture? _picture;
-    private DialogBox? _box;
+    private readonly DialogBox?[] _boxes = new DialogBox?[Enum.GetValues<DialogLayer>().Length];
     private bool _changed;
 
     /// <summary>Held since before the dialog opened or closed: they count when they are pressed again.</summary>
     private VitaButtons _ignored;
     private bool _ignoresFinger;
+    private bool _touched;
     private int _heldFrames;
 
     public void Open(MessageDialogRequest request, Action<int> done)
@@ -39,11 +44,30 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
         Show(new TextBox(request, done));
     }
 
+    public void Begin(string initial, int maxLength, int type, bool multiline, Action<string, int> onTextChanged, Action onEnter, Action onClose)
+    {
+        var text = new TextEntry("", initial, maxLength, type, multiline, false);
+        Show(new GameKeyboard(text, circleConfirms(), onTextChanged, onEnter, onClose));
+    }
+
+    public void SetText(string text, int caret)
+    {
+        lock (_lock)
+        {
+            (_boxes[(int)DialogLayer.Keyboard] as GameKeyboard)?.Set(text, caret);
+        }
+    }
+
+    public void End()
+    {
+        Close<GameKeyboard>();
+    }
+
     public void SetProgress(int percent, string? message)
     {
         lock (_lock)
         {
-            if (_box is MessageBox box)
+            if (_boxes[(int)DialogLayer.Dialog] is MessageBox box)
             {
                 box.SetProgress(percent, message);
                 _changed = true;
@@ -61,7 +85,21 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
         Close<TextBox>();
     }
 
-    /// <summary>The program that opened it is gone.</summary>
+    /// <summary>Opens the panel of the AR cards, or closes it.</summary>
+    public void ToggleArPanel(ArEnvironment environment)
+    {
+        if (!Close<ArBox>("the AR cards' panel: closed"))
+        {
+            Show(new ArBox(environment, circleConfirms()));
+        }
+    }
+
+    public void CloseArPanel()
+    {
+        Close<ArBox>("the AR cards' panel: closed with the option");
+    }
+
+    /// <summary>The program that opened them is gone.</summary>
     public void CloseAny()
     {
         Close<DialogBox>();
@@ -75,7 +113,7 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
         lock (_lock)
         {
             VitaButtons held = pad.Buttons;
-            if (_box is not { } box)
+            if (Top is not { } box)
             {
                 _ignored &= held;
                 pad.Buttons &= ~_ignored;
@@ -83,6 +121,7 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
             }
 
             held |= Direction(pad.Lx, VitaButtons.Left, VitaButtons.Right) | Direction(pad.Ly, VitaButtons.Up, VitaButtons.Down);
+            typing &= box.TakesKeys;
             VitaButtons pressed = typing ? VitaButtons.None : held & ~_ignored;
             _heldFrames = (held & Directions) != 0 && held == _ignored ? _heldFrames + 1 : 0;
             if (!typing && _heldFrames >= RepeatAfter && (_heldFrames - RepeatAfter) % RepeatEvery == 0)
@@ -91,7 +130,7 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
             }
 
             _ignored = held;
-            answer = pressed == VitaButtons.None ? null : Took(box.Press(pressed));
+            answer = pressed == VitaButtons.None ? null : Took(box, box.Press(pressed));
         }
 
         answer?.Invoke();
@@ -102,24 +141,34 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
     public bool TakesTouch(ReadOnlySpan<TouchPoint> fingers)
     {
         Action? answer = null;
+        bool areDialogs;
         lock (_lock)
         {
-            bool touches = fingers.Length > 0, isNew = touches && !_ignoresFinger;
+            bool touches = fingers.Length > 0, isNew = touches && !_touched;
+            _touched = touches;
             _ignoresFinger &= touches;
-            if (_box is not { } box)
+            if (Top is not { } box)
             {
                 return _ignoresFinger;
             }
 
-            _ignoresFinger = touches;
+            areDialogs = box.Area == DialogCanvas.Screen;
             if (isNew)
             {
-                answer = Took(box.Touch((int)(fingers[0].X * DialogCanvas.Width), (int)(fingers[0].Y * DialogCanvas.Height)));
+                (int x, int y) = ((int)(fingers[0].X * DialogCanvas.Width), (int)(fingers[0].Y * DialogCanvas.Height));
+                _ignoresFinger = areDialogs || box.Area.Contains(x, y);
+                answer = _ignoresFinger ? Took(box, box.Touch(x, y)) : null;
             }
+            else if (touches && _ignoresFinger)
+            {
+                box.Drag((int)(fingers[0].X * DialogCanvas.Width), (int)(fingers[0].Y * DialogCanvas.Height));
+            }
+
+            areDialogs |= _ignoresFinger;
         }
 
         answer?.Invoke();
-        return true;
+        return areDialogs;
     }
 
     /// <summary>A key went down; true when it is not the game's.</summary>
@@ -128,12 +177,12 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
         Action? answer;
         lock (_lock)
         {
-            if (_box is not { } box)
+            if (Top is not { TakesKeys: true } box)
             {
                 return false;
             }
 
-            answer = Took(box.Key(key, character, shift));
+            answer = Took(box, box.Key(key, character, shift));
         }
 
         answer?.Invoke();
@@ -145,7 +194,7 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
     {
         lock (_lock)
         {
-            if (_box is not { } box)
+            if (Top is not { } box)
             {
                 return game;
             }
@@ -153,7 +202,7 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
             try
             {
                 _canvas ??= new DialogCanvas(_font);
-                if (_changed)
+                if (_changed || box.HasChanged)
                 {
                     _changed = false;
                     box.Draw(_canvas);
@@ -176,10 +225,13 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
     {
         lock (_lock)
         {
-            _box = null;
+            Array.Clear(_boxes);
             _font.Dispose();
         }
     }
+
+    /// <summary>The one the player answers.</summary>
+    private DialogBox? Top => Array.FindLast(_boxes, box => box != null);
 
     private static VitaButtons Direction(byte axis, VitaButtons low, VitaButtons high)
     {
@@ -190,7 +242,7 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
     {
         lock (_lock)
         {
-            _box = box;
+            _boxes[(int)box.Layer] = box;
             _changed = true;
             IgnoreWhatIsHeld();
         }
@@ -198,30 +250,41 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
         Log.Info($"libretro: dialog: {box.Description}");
     }
 
-    private void Close<T>()
+    private bool Close<T>(string how = "closed by the game")
         where T : DialogBox
     {
         lock (_lock)
         {
-            if (_box is not T)
+            int closed = 0;
+            foreach (ref DialogBox? box in _boxes.AsSpan())
             {
-                return;
+                if (box is T)
+                {
+                    box = null;
+                    closed++;
+                }
             }
 
-            _box = null;
+            if (closed == 0)
+            {
+                return false;
+            }
+
+            _changed = true;
             IgnoreWhatIsHeld();
         }
 
-        Log.Info("libretro: dialog: closed by the game");
+        Log.Info($"libretro: dialog: {how}");
+        return true;
     }
 
-    /// <summary>The dialog took an input; an answer closes it.</summary>
-    private Action? Took(Action? answer)
+    /// <summary>The dialog took an input; an answer closes it, unless the game does.</summary>
+    private Action? Took(DialogBox box, Action? answer)
     {
         _changed = true;
-        if (answer != null)
+        if (answer != null && !box.StaysOpen)
         {
-            _box = null;
+            _boxes[(int)box.Layer] = null;
             IgnoreWhatIsHeld();
         }
 
@@ -231,7 +294,7 @@ internal sealed class SystemDialogs(string fsRoot) : IMessageDialogBackend, IIme
     private void IgnoreWhatIsHeld()
     {
         _ignored = Everything;
-        _ignoresFinger = true;
+        _ignoresFinger = _touched = true;
         _heldFrames = 0;
     }
 }

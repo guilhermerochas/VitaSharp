@@ -256,21 +256,38 @@ public static partial class GuestClock
         return $"PERF lag clock: {LagTotalTicks * ms:F1} ms left out for guest threads behind their emulated CPU ({LagTicks * ms:F1} ms not given back yet), in {Volatile.Read(ref LagEvents)} steps; {Volatile.Read(ref LagRefusals)} asks cut by the budget ({budget}, {LagBurstTicks * ms:F0} ms refilled at 1/{LagRefillDivisor} of real time){state}{Cpu.CpuCore.LagTop()}";
     }
 
-    /// <summary>Tests: starts the lag accounting over (no time left out, a full budget).</summary>
+    /// <summary>A game ended and another may run in this process: the lag accounting starts over (no time left out, full
+    /// budgets), and the reading goes on from where it is.</summary>
+    internal static void EndGameLag()
+    {
+        lock (s_lagLock)
+        {
+            long reading = Live();
+            ClearLag();
+            Interlocked.Add(ref s_offset, reading - LiveWithoutLimit(out _));
+        }
+    }
+
+    /// <summary>Tests: starts the lag accounting over, without the reading the clock stood at for a late thread.</summary>
     internal static void ResetLagForTest()
     {
         lock (s_lagLock)
         {
             // the offset takes the time left out over, so the reading goes on from where it is
             Interlocked.Exchange(ref s_offset, Interlocked.Read(ref s_offset) - LagTicks);
-            Volatile.Write(ref s_lag, 0);
-            Volatile.Write(ref s_lagGrewAt, 0);
-            s_lagTotal = 0;
-            Volatile.Write(ref s_lagFloor, long.MinValue);
-            s_lagCeiling = LagBudget.Full(LagCeilingThreads);
-            s_lagShared = LagBudget.Full(1);
-            LagEvents = 0;
-            LagRefusals = 0;
+            ClearLag();
         }
+    }
+
+    private static void ClearLag()
+    {
+        Volatile.Write(ref s_lag, 0);
+        Volatile.Write(ref s_lagGrewAt, 0);
+        s_lagTotal = 0;
+        Volatile.Write(ref s_lagFloor, long.MinValue);
+        s_lagCeiling = LagBudget.Full(LagCeilingThreads);
+        s_lagShared = LagBudget.Full(1);
+        LagEvents = 0;
+        LagRefusals = 0;
     }
 }

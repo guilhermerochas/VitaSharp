@@ -302,61 +302,6 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         Assert.True(Directory.Exists(Path.Combine(_root, "VitaSharp", ArCardsOption.CardFolderName)));
     }
 
-    /// <summary>A game with the system's keyboard open (SceIme) gets what is typed; a key is not also the pad's button.</summary>
-    [Fact]
-    public void TheKeyboardTypesInTheSystemsTextEntry()
-    {
-        HostServices host = Load();
-        var events = new List<string>();
-        host.TextInput!.Begin("ab", 4, 0, false, (text, caret) => events.Add($"{text}|{caret}"), () => events.Add("enter"), () => events.Add("close"));
-        Call("retro_run");
-        s_key(1, 'z', 'z', 0);
-        s_input[(RetroApi.DeviceJoypad, 0, (uint)RetroPadButton.B)] = 1; // RetroArch's z key is also the B button: Cross
-        Call("retro_run");
-        Assert.Equal(VitaButtons.None, host.Input!.GetController(0).Buttons);
-        s_input.Clear();
-        s_key(0, 'z', 0, 0);
-        Call("retro_run");
-        s_key(1, 8, 8, 0); // backspace
-        s_key(0, 8, 0, 0);
-        s_key(1, 13, 13, 0); // return
-        s_key(0, 13, 0, 0);
-        s_key(1, 27, 27, 0); // escape
-        s_key(0, 27, 0, 0);
-        Assert.Equal(["abz|3", "ab|2", "enter", "close"], events);
-    }
-
-    /// <summary>Without a keyboard the pad answers, so the game does not wait for ever; the button that answered reaches the
-    /// game only when it is pressed again.</summary>
-    [Theory]
-    [InlineData(0u, "enter")] // B: Cross
-    [InlineData(3u, "enter")] // Start
-    [InlineData(8u, "close")] // A: Circle
-    public void ThePadAnswersTheSystemsTextEntry(uint button, string expected)
-    {
-        HostServices host = Load();
-        var events = new List<string>();
-        s_input[(RetroApi.DeviceJoypad, 0, button)] = 1; // still held from what opened the keyboard
-        host.TextInput!.Begin("", 4, 0, false, (_, _) => events.Add("text"), () => events.Add("enter"), () => events.Add("close"));
-        Call("retro_run");
-        Assert.Empty(events);
-        s_input.Clear();
-        Call("retro_run");
-        s_input[(RetroApi.DeviceJoypad, 0, button)] = 1;
-        Call("retro_run");
-        Call("retro_run");
-        Assert.Equal([expected], events);
-
-        host.TextInput.End();
-        Call("retro_run");
-        Assert.Equal(VitaButtons.None, host.Input!.GetController(0).Buttons);
-        s_input.Clear();
-        Call("retro_run");
-        s_input[(RetroApi.DeviceJoypad, 0, button)] = 1;
-        Call("retro_run");
-        Assert.NotEqual(VitaButtons.None, host.Input.GetController(0).Buttons);
-    }
-
     /// <summary>The options that are off by default on the desktop too.</summary>
     [Fact]
     public void LocationAdhocKeyboardAndMouseAreOptions()

@@ -5,12 +5,9 @@ using VitaSharp.Core.Host;
 
 namespace VitaSharp.Libretro;
 
-/// <summary>
-/// The frontend's keyboard: what is typed while a game has the system's keyboard open (SceIme, whose text the game itself
-/// shows), and the keys of the paired Bluetooth keyboard (SceHid, an option). Without a keyboard the pad answers: Cross
-/// or Start is Enter and Circle closes, as in the desktop app, so a game never waits for keys that cannot come.
-/// </summary>
-internal sealed unsafe class RetroKeyboard : ITextInputBackend
+/// <summary>The frontend's keyboard: what is typed in the system's dialogs and the keyboard of a game (<see cref="SystemDialogs"/>),
+/// and the keys of the paired Bluetooth keyboard (SceHid, an option).</summary>
+internal sealed unsafe class RetroKeyboard
 {
     // enum retro_key
     public const uint KeyTab = 9;
@@ -36,16 +33,13 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
     private readonly HashSet<uint> _held = [];
     private readonly HidKeyboard? _paired;
     private readonly SystemDialogs _dialogs;
-    private TextEntry? _text;
-    private Action<string, int>? _changed;
-    private Action? _enter;
-    private Action? _close;
-    private VitaButtons _ignored;
+    private readonly ArControls _arControls;
 
-    public RetroKeyboard(HidKeyboard? paired, SystemDialogs dialogs)
+    public RetroKeyboard(HidKeyboard? paired, SystemDialogs dialogs, ArControls arControls)
     {
         _paired = paired;
         _dialogs = dialogs;
+        _arControls = arControls;
         s_current = this;
         if (RetroCore.Environment != null)
         {
@@ -64,34 +58,6 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
             {
                 return _held.Count > 0;
             }
-        }
-    }
-
-    public void Begin(string initial, int maxLength, int type, bool multiline, Action<string, int> onTextChanged, Action onEnter, Action onClose)
-    {
-        lock (_lock)
-        {
-            _text = new TextEntry("", initial, maxLength, type, multiline, false);
-            _changed = onTextChanged;
-            _enter = onEnter;
-            _close = onClose;
-            _ignored = (VitaButtons)uint.MaxValue; // until the buttons that opened it are released
-        }
-    }
-
-    public void SetText(string text, int caret)
-    {
-        lock (_lock)
-        {
-            _text?.Set(text, caret);
-        }
-    }
-
-    public void End()
-    {
-        lock (_lock)
-        {
-            _text = null;
         }
     }
 
@@ -114,39 +80,8 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
         foreach (uint key in held)
         {
             _paired?.Key(HidUsage(key), false, Hid.NowUs);
+            _arControls.Key(HidUsage(key), false);
         }
-    }
-
-    /// <summary>The pad as the game gets it: while the keyboard is open it belongs to it, and the button that closed it
-    /// reaches the game only when it is pressed again.</summary>
-    public ControllerState Filter(ControllerState pad)
-    {
-        Action? action = null;
-        lock (_lock)
-        {
-            VitaButtons held = pad.Buttons;
-            if (_text == null)
-            {
-                _ignored &= held;
-                pad.Buttons &= ~_ignored;
-                return pad;
-            }
-
-            // the frontend's keyboard is also its pad: a letter must not press the button it is mapped to
-            VitaButtons pressed = _held.Count == 0 ? held & ~_ignored : VitaButtons.None;
-            _ignored = held;
-            if ((pressed & (VitaButtons.Cross | VitaButtons.Start)) != 0)
-            {
-                action = _enter;
-            }
-            else if ((pressed & VitaButtons.Circle) != 0)
-            {
-                action = _close;
-            }
-        }
-
-        action?.Invoke();
-        return ControllerState.Neutral;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -161,9 +96,9 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
         if (!isDialogs)
         {
             _paired?.Key(HidUsage(key), down, Hid.NowUs);
+            _arControls.Key(HidUsage(key), down);
         }
 
-        Action? action = null;
         lock (_lock)
         {
             if (down)
@@ -177,36 +112,7 @@ internal sealed unsafe class RetroKeyboard : ITextInputBackend
             {
                 _held.Remove(key);
             }
-
-            if (down && !isDialogs && _text is { } text)
-            {
-                action = Type(text, key, character);
-            }
         }
-
-        action?.Invoke();
-    }
-
-    /// <summary>The key's effect on the text; what the game is told of it.</summary>
-    private Action? Type(TextEntry text, uint key, uint character)
-    {
-        if (key is KeyReturn or KeyKeypadEnter && !text.Multiline)
-        {
-            return _enter;
-        }
-
-        if (key == KeyEscape)
-        {
-            return _close;
-        }
-
-        if (!Edit(text, key, character) || _changed is not { } tell)
-        {
-            return null;
-        }
-
-        (string now, int caret) = (text.Text, text.Caret);
-        return () => tell(now, caret);
     }
 
     /// <summary>The key's effect on the text; whether there was one.</summary>

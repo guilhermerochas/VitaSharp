@@ -29,9 +29,8 @@ internal sealed unsafe class RetroPad : IInputBackend, ITouchHistory
     private readonly RetroTouch _touch = new();
     private ControllerState _state = ControllerState.Neutral;
 
-    /// <summary>Takes the state from the frontend (retro_input_state_t); an open dialog has the pad first, then
-    /// <paramref name="keyboard"/>.</summary>
-    public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, RetroKeyboard keyboard, SystemDialogs dialogs)
+    /// <summary>Takes the state from the frontend (retro_input_state_t); an open dialog has the pad first.</summary>
+    public void Read(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, RetroKeyboard keyboard, ArControls arControls, SystemDialogs dialogs)
     {
         var state = new ControllerState
         {
@@ -48,13 +47,16 @@ internal sealed unsafe class RetroPad : IInputBackend, ITouchHistory
             }
         }
 
-        state = keyboard.Filter(dialogs.Filter(state, keyboard.IsTyping));
+        state = arControls.Filter(state, Held(RetroPadButton.L2), Held(RetroPadButton.R2), Held(RetroPadButton.L3), Held(RetroPadButton.R3));
+        state = dialogs.Filter(state, keyboard.IsTyping);
         lock (_lock)
         {
             _state = state;
         }
 
         _touch.Read(input, dialogs);
+
+        bool Held(RetroPadButton button) => input(0, RetroApi.DeviceJoypad, 0, (uint)button) != 0;
     }
 
     public ControllerState GetController(int port)

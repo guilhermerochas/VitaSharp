@@ -669,6 +669,9 @@
   <data name="ArPanelRoom" xml:space="preserve">
     <value>Sala simples</value>
   </data>
+  <data name="ArPanelPad" xml:space="preserve">
+    <value>R3: o analógico direito move o Vita</value>
+  </data>
   <data name="ArPanelHint" xml:space="preserve">
     <value>{0} fecha · arraste um cartão na vista · caixas: na mesa</value>
   </data>
