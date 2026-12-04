@@ -3537,14 +3537,16 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   NativeAOT com a API C do libretro. Desenho, estado e fatias: `docs/notes/libretro.md`.
   - [x] Fatia 1: as 25 funções da API, biblioteca nativa, homebrew que desenha o framebuffer pela CPU, RetroPad e
     analógicos, log no frontend, firmware na pasta `system`.
-  - [ ] Fatia 2: jogos com GXM (renderizador Vulkan sem janela, com o quadro lido de volta).
+  - [x] Fatia 2: imagem dos jogos com GXM (renderizador Vulkan sem janela, com o quadro lido de volta), pasta de dados
+    de um VitaSharp já instalado (`data-root.txt`) e `vitasharp_libretro.info`. Falta o usuário testar no RetroArch: abrir
+    o `eboot.bin` de um jogo e ver a imagem (docs/notes/libretro.md, "Install and use").
   - [ ] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
     `audio_sample_batch`.
   - [ ] Fatia 4: VPK, pasta `save` do frontend, opções do core, mensagens de erro.
   - [ ] Fatia 5: estados salvos no `retro_serialize` (rewind).
   - [ ] Fatia 6: toque (ponteiro), movimento e teclado.
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).
-  - [ ] Fatia 8: pacotes com o arquivo `.info`, Android, captura F8 com o nome do frontend; validar no RetroArch
+  - [ ] Fatia 8: pacotes com o core, o shaderc e o arquivo `.info`, Android, captura F8 com o nome do frontend; validar no RetroArch
     (Windows, Linux e Android).
 - [x] Sugestão de layout novo para o launcher do desktop (pedido do usuário, 07/11/2026), como foi feito para o app
   Android: proposta de um visual moderno e próprio do VitaSharp (o usuário citou o Ryujinx só como exemplo de visual

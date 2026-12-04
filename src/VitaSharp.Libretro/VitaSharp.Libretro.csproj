@@ -35,8 +35,14 @@
     <LinkerArg Include="-Wl,-z,nodelete" />
   </ItemGroup>
 
+  <!-- what RetroArch shows about the core: goes into its info folder -->
+  <ItemGroup>
+    <None Include="vitasharp_libretro.info" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\VitaSharp.Core\VitaSharp.Core.csproj" />
+    <ProjectReference Include="..\VitaSharp.Renderer.Vulkan\VitaSharp.Renderer.Vulkan.csproj" />
     <InternalsVisibleTo Include="VitaSharp.Tests" />
   </ItemGroup>
 
