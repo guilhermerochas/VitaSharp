@@ -155,6 +155,18 @@ jobs:
           --diag test-results/diag/vstest.log
           --logger "console;verbosity=normal" --logger "trx;LogFileName=results.trx" --results-directory test-results
 
+      # the system's own report of every process that crashed (the stacks of all its threads): children of the test
+      # host write no dump (tests/VitaSharp.Tests/DesktopProcess.cs)
+      - name: Collect crash reports (macOS)
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p test-results/crash-reports
+          if [[ -d "${HOME}/Library/Logs/DiagnosticReports" ]]; then
+            find "${HOME}/Library/Logs/DiagnosticReports" -name '*.ips' -exec cp {} test-results/crash-reports/ \;
+          fi
+          ls test-results/crash-reports
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4

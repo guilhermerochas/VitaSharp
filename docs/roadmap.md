@@ -6589,6 +6589,9 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
+- [ ] [P2][M] macOS: o processo do jogo às vezes cai no encerramento, depois da linha "Process exit at guest frame"
+  (`DesktopCliTests.LauncherStartsTheTitleAndRecordsItsPlayTime`, 2 runs do CI). Na próxima falha, ler o código de saída e
+  o registro de crash na mensagem do teste e os `.ips` em `crash-reports/` do artefato `test-results-macos-latest`.
 - [x] [P2][M] SIGSEGV do testhost no Linux com o Mesa lavapipe 22.3.6 (Debian 12) em `RendererPathsTests` e
   `CaptureVerifyRenderTests` (29/11/2026, quick5): fechado como ambiente local. Com os símbolos do Mesa
   (`mesa-vulkan-drivers-dbgsym`) a pilha é `fill_sampler_stage` (lvp_execute.c:1116) <- `handle_set_stage` na thread
