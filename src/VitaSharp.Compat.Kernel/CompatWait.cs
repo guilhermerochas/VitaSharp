@@ -1,0 +1,52 @@
+namespace VitaSharp.Core.Compat.Kernel;
+
+/// <summary>What a waiting thread waits for.</summary>
+public enum CompatWaitKind
+{
+    None,
+
+    /// <summary>sceKernelDelayThread: its wake time.</summary>
+    Delay,
+
+    /// <summary>sceKernelSleepThread: sceKernelWakeupThread.</summary>
+    Sleep,
+
+    /// <summary>sceKernelWaitThreadEnd: the end of thread <see cref="CompatWait.Uid"/>.</summary>
+    ThreadEnd,
+
+    /// <summary>The start or stop function of module <see cref="CompatWait.Uid"/>.</summary>
+    Module,
+
+    /// <summary>What object <see cref="CompatWait.Uid"/> gives.</summary>
+    Object,
+}
+
+/// <summary>One wait of a thread. A callback that runs meanwhile has its own; this one goes on after it.</summary>
+public sealed class CompatWait
+{
+    public CompatWaitKind Kind { get; set; }
+
+    /// <summary>The object waited for.</summary>
+    public int Uid { get; set; }
+
+    /// <summary>The order in which threads began to wait.</summary>
+    public long Order { get; set; }
+
+    /// <summary>The count, bits or bytes the thread wants.</summary>
+    public uint Value { get; set; }
+
+    /// <summary>How it wants an event flag's bits.</summary>
+    public uint Mode { get; set; }
+
+    /// <summary>Where what it gets goes; 0: nowhere.</summary>
+    public uint ResultAddress { get; set; }
+
+    /// <summary>The kernel time at which the wait ends by itself; null: only by its event.</summary>
+    public long? WakeTimeUs { get; set; }
+
+    /// <summary>Where the time left of a wait with a timeout is written; 0: nowhere.</summary>
+    public uint TimeoutAddress { get; set; }
+
+    /// <summary>The thread's notified callbacks run while it waits (the "CB" calls).</summary>
+    public bool RunsCallbacks { get; set; }
+}

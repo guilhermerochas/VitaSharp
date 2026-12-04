@@ -45,6 +45,7 @@ public sealed partial class CompatKernel
     private readonly CompatLinker _linker;
     private readonly CompatModuleLoader _loader;
     private readonly uint _threadReturnCode;
+    private readonly uint _callbackReturnCode;
     private readonly Dictionary<int, uint> _memoryBlocks = [];
     private int _lastUid;
     private long _skippedUs;
@@ -64,11 +65,17 @@ public sealed partial class CompatKernel
         _linker = new CompatLinker(Memory);
         _loader = new CompatModuleLoader(Memory, UserPartition, _linker);
         _threadReturnCode = _linker.AddHandler("", "threadReturn", ThreadReturned);
+        _callbackReturnCode = _linker.AddHandler("", "callbackReturn", CallbackReturned);
         ThreadLibrary.Register(_linker);
         MemoryLibrary.Register(_linker);
         ModuleLibrary.Register(_linker);
         SemaphoreLibrary.Register(_linker);
         EventFlagLibrary.Register(_linker);
+        MutexLibrary.Register(_linker);
+        MessageBoxLibrary.Register(_linker);
+        FixedPoolLibrary.Register(_linker);
+        VariablePoolLibrary.Register(_linker);
+        CallbackLibrary.Register(_linker);
         SystemLibrary.Register(_linker);
         core.TrapHandler = OnTrap;
     }
@@ -192,6 +199,10 @@ public sealed partial class CompatKernel
         _booted = true;
         Memory.Write32(ExceptionVector, BreakInstruction);
         Memory.CodeWritten(ExceptionVector, 4);
+        Memory.Write32(CallbackReturnAddress, CompatLinker.SyscallInstruction(_callbackReturnCode));
+        Memory.Write32(CallbackReturnAddress + 4, InstructionBranchToSelf);
+        Memory.Write32(CallbackReturnAddress + 8, 0);
+        Memory.CodeWritten(CallbackReturnAddress, 12);
         _core.Reset(ExceptionVector);
         _core.Status = RunningStatus;
         _core.EBase = ExceptionVector;

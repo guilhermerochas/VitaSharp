@@ -1,66 +1,187 @@
+using System.Globalization;
+
 namespace VitaSharp.Core.Compat.Kernel;
 
-/// <summary>A semaphore: its waiting threads are the ones whose wait names it.</summary>
-internal sealed class CompatSemaphore(string name, uint attributes, int initialCount, int maximumCount)
+/// <summary>A kernel object threads wait for: the waiting threads are the ones whose wait names it.</summary>
+internal abstract class CompatWaitObject(string name, uint attributes)
 {
+    /// <summary>The waiting thread of the best priority is served first, not the first come.</summary>
+    public const uint AttributeByPriority = 0x100;
+
     public string Name => name;
 
     public uint Attributes => attributes;
 
-    public int InitialCount { get; } = initialCount;
+    public int Uid { get; set; }
 
-    public int MaximumCount => maximumCount;
+    /// <summary>What the F8 calls it.</summary>
+    public abstract string TypeName { get; }
 
-    public int Count { get; set; } = initialCount;
+    /// <summary>The thread the object belongs to while it does; 0: none.</summary>
+    public virtual int Owner => 0;
+
+    /// <summary>Gives the thread what its wait asks for; false when it is not there.</summary>
+    public abstract bool TryGive(CompatKernel kernel, CompatThread thread);
+
+    /// <summary>A wait ended without it: its time came, or the object was cancelled or deleted.</summary>
+    public virtual void GaveUp(CompatKernel kernel, CompatThread thread)
+    {
+    }
+
+    /// <summary>A thread left the queue as its time came.</summary>
+    public virtual void QueueMoved(CompatKernel kernel)
+    {
+    }
+
+    /// <summary>A thread ended: what it had of the object goes back.</summary>
+    public virtual void ThreadEnded(CompatKernel kernel, CompatThread thread)
+    {
+    }
 }
 
-/// <summary>An event flag: 32 bits threads wait for.</summary>
-internal sealed class CompatEventFlag(string name, uint attributes, uint initialPattern)
-{
-    public string Name => name;
-
-    public uint Attributes => attributes;
-
-    public uint InitialPattern { get; } = initialPattern;
-
-    public uint Pattern { get; set; } = initialPattern;
-}
-
-/// <summary>The compat kernel's objects threads wait for.</summary>
+/// <summary>The compat kernel's objects threads wait for: one way to wait, to be served, to time out, to cancel and to
+/// delete for all of them.</summary>
 public sealed partial class CompatKernel
 {
-    internal Dictionary<int, CompatSemaphore> Semaphores { get; } = [];
+    private readonly Dictionary<int, CompatWaitObject> _objects = [];
 
-    internal Dictionary<int, CompatEventFlag> EventFlags { get; } = [];
+    /// <summary>The core's thread changes the tables of threads and objects under it; the F8 reads them under it.</summary>
+    private readonly object _tablesLock = new();
 
-    /// <summary>The threads that wait for an object, first come first, or best priority first.</summary>
-    internal List<CompatThread> Waiters(CompatWaitKind kind, int uid, bool byPriority = false)
+    /// <summary>Gives an object its id.</summary>
+    internal uint AddObject(CompatWaitObject added)
     {
+        added.Uid = NewUid();
+        lock (_tablesLock)
+        {
+            _objects[added.Uid] = added;
+        }
+
+        return (uint)added.Uid;
+    }
+
+    /// <summary>The object of an id; null when there is none of this type.</summary>
+    internal T? FindObject<T>(uint uid)
+        where T : CompatWaitObject
+    {
+        return _objects.GetValueOrDefault((int)uid) as T;
+    }
+
+    /// <summary>Forgets an object; whoever waits for it goes on with "deleted".</summary>
+    internal uint DeleteObject(CompatWaitObject deleted)
+    {
+        lock (_tablesLock)
+        {
+            _objects.Remove(deleted.Uid);
+        }
+
+        EndWaits(deleted, CompatKernelError.WaitDeleted);
+        return CompatKernelError.Ok;
+    }
+
+    /// <summary>Ends the waits for an object with "cancelled"; their number goes to <paramref name="countAddress"/>.</summary>
+    internal uint CancelWaits(CompatWaitObject cancelled, uint countAddress)
+    {
+        Memory.TryWrite32(countAddress, WaiterCount(cancelled));
+        EndWaits(cancelled, CompatKernelError.WaitCancelled);
+        return CompatKernelError.Ok;
+    }
+
+    internal uint WaiterCount(CompatWaitObject waited)
+    {
+        return (uint)_threads.Values.Count(thread => IsWaitingFor(thread, waited));
+    }
+
+    /// <summary>Gives the waiting threads what is there for them; with <paramref name="inOrder"/> nobody goes past one
+    /// that has to wait on.</summary>
+    internal void Serve(CompatWaitObject served, bool inOrder = false)
+    {
+        foreach (CompatThread thread in Waiters(served))
+        {
+            if (served.TryGive(this, thread))
+            {
+                Wake(thread, CompatKernelError.Ok);
+            }
+            else if (inOrder)
+            {
+                break;
+            }
+        }
+    }
+
+    /// <summary>The running thread takes what it wants of an object if it is there. With <paramref name="inOrder"/> nobody
+    /// goes past the ones that wait; with <paramref name="callbacks"/> the notified ones run first, in a wait.</summary>
+    internal bool TryTake(CompatWaitObject wanted, uint value, uint resultAddress, uint mode = 0, bool inOrder = false, bool callbacks = false)
+    {
+        CompatWait wait = _current!.Wait;
+        wait.Value = value;
+        wait.ResultAddress = resultAddress;
+        wait.Mode = mode;
+        bool hasToWait = (callbacks && _current.NotifiedCallback != null) || (inOrder && WaiterCount(wanted) != 0);
+        return !hasToWait && wanted.TryGive(this, _current);
+    }
+
+    /// <summary>The same, and it waits for what is not there.</summary>
+    internal uint TakeOrWait(CompatWaitObject wanted, uint value, uint resultAddress, uint timeoutAddress, bool callbacks, bool inOrder = false)
+    {
+        if (!TryTake(wanted, value, resultAddress, inOrder: inOrder, callbacks: callbacks))
+        {
+            WaitFor(CompatWaitKind.Object, wanted.Uid, timeoutAddress, callbacks);
+        }
+
+        return CompatKernelError.Ok;
+    }
+
+    /// <summary>The running thread waits, at most for the microseconds at <paramref name="timeoutAddress"/> (an address
+    /// that is none: for ever).</summary>
+    internal void WaitFor(CompatWaitKind kind, int uid, uint timeoutAddress, bool callbacks)
+    {
+        bool timed = (timeoutAddress & 3) == 0 && CompatKernelMemory.IsUser(timeoutAddress, 4);
+        Wait(kind, uid, timed ? Memory.Read32(timeoutAddress) : null, callbacks, timed ? timeoutAddress : 0);
+    }
+
+    private static bool IsWaitingFor(CompatThread thread, CompatWaitObject waited)
+    {
+        return thread.Status == CompatThreadStatus.Waiting && thread.Wait.Kind == CompatWaitKind.Object && thread.Wait.Uid == waited.Uid;
+    }
+
+    /// <summary>The threads that wait for an object, in the order they are served.</summary>
+    private List<CompatThread> Waiters(CompatWaitObject waited)
+    {
+        bool byPriority = (waited.Attributes & CompatWaitObject.AttributeByPriority) != 0;
         return
         [
-            .. _threads.Values.Where(thread => thread.Status == CompatThreadStatus.Waiting && thread.WaitKind == kind && thread.WaitUid == uid)
-                .OrderBy(thread => byPriority ? thread.Priority : 0).ThenBy(thread => thread.WaitOrder),
+            .. _threads.Values.Where(thread => IsWaitingFor(thread, waited))
+                .OrderBy(thread => byPriority ? thread.Priority : 0).ThenBy(thread => thread.Wait.Order),
         ];
     }
 
-    /// <summary>The running thread waits for an object, at most for the microseconds at <paramref name="timeoutAddress"/>
-    /// (an address that is none: for ever).</summary>
-    internal void WaitFor(CompatWaitKind kind, int uid, uint timeoutAddress)
+    private void EndWaits(CompatWaitObject waited, uint result)
     {
-        bool timed = (timeoutAddress & 3) == 0 && CompatKernelMemory.IsUser(timeoutAddress, 4);
-        Wait(kind, uid, timed ? Memory.Read32(timeoutAddress) : null, timed ? timeoutAddress : 0);
+        foreach (CompatThread thread in Waiters(waited))
+        {
+            waited.GaveUp(this, thread);
+            Wake(thread, result);
+        }
     }
 
-    /// <summary>A wait ended by its time: what that means to the object.</summary>
-    private void WaitTimedOut(CompatThread thread, CompatWaitKind kind)
+    /// <summary>The F8's lines about the objects and the callbacks; another thread may ask while the core runs.</summary>
+    private void AddObjectLines(List<string> lines)
     {
-        if (kind == CompatWaitKind.Semaphore)
+        CultureInfo invariant = CultureInfo.InvariantCulture;
+        lock (_tablesLock)
         {
-            SemaphoreLibrary.WaitTimedOut(this, thread.WaitUid);
-        }
-        else if (kind == CompatWaitKind.EventFlag)
-        {
-            EventFlagLibrary.WritePattern(this, thread.WaitResultAddress, EventFlags[thread.WaitUid].Pattern);
+            foreach (CompatWaitObject described in _objects.Values)
+            {
+                string owner = _threads.TryGetValue(described.Owner, out CompatThread? thread) ? thread.Name : "none";
+                string waiting = string.Join(", ", _threads.Values.Where(waiter => IsWaitingFor(waiter, described)).Select(waiter => waiter.Name));
+                lines.Add(string.Create(invariant, $"compat kernel: object {described.Uid} {described.TypeName} {described.Name}: owner {owner}, waiting {(waiting.Length == 0 ? "none" : waiting)}"));
+            }
+
+            foreach (CompatCallback callback in _threads.Values.SelectMany(thread => thread.Callbacks).Where(callback => callback.NotifyCount != 0))
+            {
+                lines.Add(string.Create(invariant, $"compat kernel: pending callback {callback.Uid} {callback.Name}: thread {callback.Thread.Name}, notified {callback.NotifyCount}, argument 0x{callback.NotifyArgument:X}"));
+            }
         }
     }
 }

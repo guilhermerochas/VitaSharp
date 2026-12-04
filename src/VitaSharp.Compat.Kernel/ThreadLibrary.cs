@@ -18,10 +18,13 @@ internal static class ThreadLibrary
         linker.AddHandler(Name, "sceKernelExitThread", ExitThread);
         linker.AddHandler(Name, "sceKernelExitDeleteThread", ExitDeleteThread);
         linker.AddHandler(Name, "sceKernelDeleteThread", DeleteThread);
-        linker.AddHandler(Name, "sceKernelDelayThread", DelayThread);
-        linker.AddHandler(Name, "sceKernelSleepThread", SleepThread);
+        linker.AddHandler(Name, "sceKernelDelayThread", kernel => DelayThread(kernel, callbacks: false));
+        linker.AddHandler(Name, "sceKernelDelayThreadCB", kernel => DelayThread(kernel, callbacks: true));
+        linker.AddHandler(Name, "sceKernelSleepThread", kernel => SleepThread(kernel, callbacks: false));
+        linker.AddHandler(Name, "sceKernelSleepThreadCB", kernel => SleepThread(kernel, callbacks: true));
         linker.AddHandler(Name, "sceKernelWakeupThread", WakeupThread);
-        linker.AddHandler(Name, "sceKernelWaitThreadEnd", WaitThreadEnd);
+        linker.AddHandler(Name, "sceKernelWaitThreadEnd", kernel => WaitThreadEnd(kernel, callbacks: false));
+        linker.AddHandler(Name, "sceKernelWaitThreadEndCB", kernel => WaitThreadEnd(kernel, callbacks: true));
         linker.AddHandler(Name, "sceKernelGetThreadId", GetThreadId);
     }
 
@@ -107,23 +110,23 @@ internal static class ThreadLibrary
     }
 
     /// <summary>(microseconds)</summary>
-    private static uint DelayThread(CompatKernel kernel)
+    private static uint DelayThread(CompatKernel kernel, bool callbacks)
     {
         uint microseconds = kernel.Argument(0);
-        kernel.Wait(CompatWaitKind.Delay, 0, microseconds < ShortestDelayUs ? ShortDelayUs : (long)microseconds + DelayOverheadUs);
+        kernel.Wait(CompatWaitKind.Delay, 0, microseconds < ShortestDelayUs ? ShortDelayUs : (long)microseconds + DelayOverheadUs, callbacks);
         return CompatKernelError.Ok;
     }
 
-    private static uint SleepThread(CompatKernel kernel)
+    private static uint SleepThread(CompatKernel kernel, bool callbacks)
     {
         CompatThread thread = kernel.Current!;
-        if (thread.WakeupCount > 0)
+        if (thread.WakeupCount > 0 && !(callbacks && thread.NotifiedCallback != null))
         {
             thread.WakeupCount--;
         }
         else
         {
-            kernel.Wait(CompatWaitKind.Sleep, 0, null);
+            kernel.Wait(CompatWaitKind.Sleep, 0, null, callbacks);
         }
 
         return CompatKernelError.Ok;
@@ -143,7 +146,7 @@ internal static class ThreadLibrary
             return CompatKernelError.IllegalThreadId;
         }
 
-        if (thread.Status == CompatThreadStatus.Waiting && thread.WaitKind == CompatWaitKind.Sleep)
+        if (thread.Status == CompatThreadStatus.Waiting && thread.Wait.Kind == CompatWaitKind.Sleep)
         {
             kernel.Wake(thread, CompatKernelError.Ok);
         }
@@ -156,7 +159,7 @@ internal static class ThreadLibrary
     }
 
     /// <summary>(thread, timeout)</summary>
-    private static uint WaitThreadEnd(CompatKernel kernel)
+    private static uint WaitThreadEnd(CompatKernel kernel, bool callbacks)
     {
         CompatThread? thread = kernel.FindThread((int)kernel.Argument(0));
         if (kernel.Argument(0) == 0 || thread == kernel.Current)
@@ -169,9 +172,9 @@ internal static class ThreadLibrary
             return CompatKernelError.UnknownThreadId;
         }
 
-        if (thread.Status != CompatThreadStatus.Dormant)
+        if (thread.Status != CompatThreadStatus.Dormant || (callbacks && kernel.Current!.NotifiedCallback != null))
         {
-            kernel.WaitFor(CompatWaitKind.ThreadEnd, thread.Uid, kernel.Argument(1));
+            kernel.WaitFor(CompatWaitKind.ThreadEnd, thread.Uid, kernel.Argument(1), callbacks);
         }
 
         return thread.ExitStatus;

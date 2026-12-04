@@ -250,6 +250,6 @@ public sealed partial class CompatKernelTests
         Run(module);
 
         Assert.Equal(CompatKernelState.Idle, _kernel.State);
-        Assert.Contains($"compat kernel: idle threads: root Semaphore {Word(program, "object")}", _kernel.DiagnosticLines());
+        Assert.Contains($"compat kernel: idle threads: root semaphore {Word(program, "object")}", _kernel.DiagnosticLines());
     }
 }

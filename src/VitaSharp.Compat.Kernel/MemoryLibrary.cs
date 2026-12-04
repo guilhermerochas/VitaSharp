@@ -24,6 +24,17 @@ internal static class MemoryLibrary
         linker.AddHandler(Name, "sceKernelTotalFreeMemSize", kernel => kernel.UserPartition.FreeBytes);
     }
 
+    /// <summary>What a pool in a partition answers when the title may not have memory there.</summary>
+    public static uint CheckPoolPartition(uint partition)
+    {
+        return partition switch
+        {
+            UserPartitionId or UserPartitionMirrorId => CompatKernelError.Ok,
+            0 or > UserPartitionMirrorId => CompatKernelError.IllegalArgument,
+            _ => CompatKernelError.IllegalPermission,
+        };
+    }
+
     /// <summary>(partition, name, type, size, address or alignment)</summary>
     private static uint AllocPartitionMemory(CompatKernel kernel)
     {

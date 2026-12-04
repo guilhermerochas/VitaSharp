@@ -68,7 +68,12 @@ public sealed partial class CompatKernel
 
         // $gp is the one of the module the thread starts in
         uint globalPointer = FindModuleAt(entry)?.GlobalPointer ?? _core.Gpr[28];
-        _threads[uid] = new CompatThread(uid, name, entry, priority, stack, wholeStack, attributes, globalPointer);
+        CompatThread thread = new(uid, name, entry, priority, stack, wholeStack, attributes, globalPointer);
+        lock (_tablesLock)
+        {
+            _threads[uid] = thread;
+        }
+
         return (uint)uid;
     }
 
@@ -112,16 +117,18 @@ public sealed partial class CompatKernel
     }
 
     /// <summary>The running thread waits; the core goes to another once its system call's result is set. With a timeout
-    /// the wait ends by itself; the time left goes to <paramref name="timeoutAddress"/> (when not 0) as it ends.</summary>
-    internal void Wait(CompatWaitKind kind, int uid, long? microseconds, uint timeoutAddress = 0)
+    /// the wait ends by itself; the time left goes to <paramref name="timeoutAddress"/> (when not 0) as it ends. With
+    /// <paramref name="callbacks"/> its notified callbacks run meanwhile.</summary>
+    internal void Wait(CompatWaitKind kind, int uid, long? microseconds, bool callbacks = false, uint timeoutAddress = 0)
     {
         CompatThread thread = _current!;
         thread.Status = CompatThreadStatus.Waiting;
-        thread.WaitKind = kind;
-        thread.WaitUid = uid;
-        thread.WaitOrder = ++_lastWaitOrder;
-        thread.WakeTimeUs = TimeUs + microseconds;
-        thread.TimeoutAddress = timeoutAddress;
+        thread.Wait.Kind = kind;
+        thread.Wait.Uid = uid;
+        thread.Wait.Order = ++_lastWaitOrder;
+        thread.Wait.WakeTimeUs = TimeUs + microseconds;
+        thread.Wait.TimeoutAddress = timeoutAddress;
+        thread.Wait.RunsCallbacks = callbacks;
         if (microseconds != null)
         {
             // the core's run was cut for the wake-ups known before this one
@@ -133,10 +140,10 @@ public sealed partial class CompatKernel
     internal void Wake(CompatThread thread, uint result)
     {
         thread.Gpr[2] = result;
-        if (thread.TimeoutAddress != 0)
+        if (thread.Wait.TimeoutAddress != 0)
         {
-            Memory.Write32(thread.TimeoutAddress, (uint)Math.Max(0, (thread.WakeTimeUs ?? 0) - TimeUs));
-            thread.TimeoutAddress = 0;
+            Memory.Write32(thread.Wait.TimeoutAddress, (uint)Math.Max(0, (thread.Wait.WakeTimeUs ?? 0) - TimeUs));
+            thread.Wait.TimeoutAddress = 0;
         }
 
         MakeReady(thread);
@@ -154,12 +161,17 @@ public sealed partial class CompatKernel
     {
         uint exitStatus = CompatKernelError.IsError(status) ? CompatKernelError.IllegalArgument : status;
         ended.Status = CompatThreadStatus.Dormant;
-        ended.WaitKind = CompatWaitKind.None;
-        ended.WakeTimeUs = null;
+        ended.Wait = new CompatWait();
+        ended.Frames.Clear();
         ended.ExitStatus = exitStatus;
+        foreach (CompatWaitObject kernelObject in _objects.Values)
+        {
+            kernelObject.ThreadEnded(this, ended);
+        }
+
         foreach (CompatThread thread in _threads.Values)
         {
-            if (thread.Status == CompatThreadStatus.Waiting && thread.WaitKind == CompatWaitKind.ThreadEnd && thread.WaitUid == ended.Uid)
+            if (thread.Status == CompatThreadStatus.Waiting && thread.Wait.Kind == CompatWaitKind.ThreadEnd && thread.Wait.Uid == ended.Uid)
             {
                 Wake(thread, exitStatus);
             }
@@ -176,8 +188,15 @@ public sealed partial class CompatKernel
     /// <summary>Forgets a dormant thread and gives its stack back.</summary>
     internal void DeleteThread(CompatThread thread)
     {
-        if (_threads.Remove(thread.Uid))
+        bool known;
+        lock (_tablesLock)
         {
+            known = _threads.Remove(thread.Uid);
+        }
+
+        if (known)
+        {
+            Array.ForEach(thread.Callbacks, DeleteCallback);
             UserPartition.Free(thread.StackAddress);
         }
     }
@@ -198,25 +217,31 @@ public sealed partial class CompatKernel
     private void MakeReady(CompatThread thread)
     {
         thread.Status = CompatThreadStatus.Ready;
-        thread.WaitKind = CompatWaitKind.None;
-        thread.WakeTimeUs = null;
+        thread.Wait.Kind = CompatWaitKind.None;
+        thread.Wait.WakeTimeUs = null;
         thread.ReadyOrder = ++_lastReadyOrder;
     }
 
-    private static string DescribeWait(CompatThread thread)
+    private string DescribeWait(CompatThread thread)
     {
-        return thread.Status == CompatThreadStatus.Waiting
-            ? string.Create(CultureInfo.InvariantCulture, $"{thread.Name} {thread.WaitKind} {thread.WaitUid}")
-            : $"{thread.Name} {thread.Status}";
+        if (thread.Status != CompatThreadStatus.Waiting)
+        {
+            return $"{thread.Name} {thread.Status}";
+        }
+
+        string waited = _objects.TryGetValue(thread.Wait.Uid, out CompatWaitObject? named) ? named.TypeName : thread.Wait.Kind.ToString();
+        return string.Create(CultureInfo.InvariantCulture, $"{thread.Name} {waited} {thread.Wait.Uid}");
     }
 
+    /// <summary>The thread that should run next; one whose callback interrupts its wait is behind the ready ones of its
+    /// priority.</summary>
     private CompatThread? BestReadyThread()
     {
         CompatThread? best = null;
         foreach (CompatThread thread in _threads.Values)
         {
-            if (thread.Status == CompatThreadStatus.Ready
-                && (best == null || (thread.Priority, thread.ReadyOrder).CompareTo((best.Priority, best.ReadyOrder)) < 0))
+            if ((thread.Status == CompatThreadStatus.Ready || CanRunCallback(thread))
+                && (best == null || (thread.Priority, (int)thread.Status, thread.ReadyOrder).CompareTo((best.Priority, (int)best.Status, best.ReadyOrder)) < 0))
             {
                 best = thread;
             }
@@ -230,7 +255,7 @@ public sealed partial class CompatKernel
         CompatThread? next = null;
         foreach (CompatThread thread in _threads.Values)
         {
-            if (thread.WakeTimeUs is { } time && (next == null || (time, thread.Uid).CompareTo((next.WakeTimeUs!.Value, next.Uid)) < 0))
+            if (thread.Wait.WakeTimeUs is { } time && (next == null || (time, thread.Uid).CompareTo((next.Wait.WakeTimeUs!.Value, next.Uid)) < 0))
             {
                 next = thread;
             }
@@ -247,7 +272,7 @@ public sealed partial class CompatKernel
             return int.MaxValue;
         }
 
-        long cycles = ((next.WakeTimeUs!.Value - _skippedUs) * _clockMhz) - _core.ExecutedInstructions;
+        long cycles = ((next.Wait.WakeTimeUs!.Value - _skippedUs) * _clockMhz) - _core.ExecutedInstructions;
         return (int)Math.Clamp(cycles, 1, int.MaxValue);
     }
 
@@ -255,11 +280,12 @@ public sealed partial class CompatKernel
     private void WakeDueThreads()
     {
         long now = TimeUs;
-        while (NextToWake() is { } thread && thread.WakeTimeUs <= now)
+        while (NextToWake() is { } thread && thread.Wait.WakeTimeUs <= now)
         {
-            CompatWaitKind kind = thread.WaitKind;
-            Wake(thread, kind == CompatWaitKind.Delay ? CompatKernelError.Ok : CompatKernelError.WaitTimeout);
-            WaitTimedOut(thread, kind);
+            CompatWaitObject? waited = thread.Wait.Kind == CompatWaitKind.Object ? _objects[thread.Wait.Uid] : null;
+            Wake(thread, thread.Wait.Kind == CompatWaitKind.Delay ? CompatKernelError.Ok : CompatKernelError.WaitTimeout);
+            waited?.GaveUp(this, thread);
+            waited?.QueueMoved(this);
         }
     }
 
@@ -284,6 +310,10 @@ public sealed partial class CompatKernel
         else
         {
             running?.SaveContext(_core);
+            if (running != null && CanRunCallback(running))
+            {
+                next = running;
+            }
         }
 
         _current = null;
@@ -297,9 +327,14 @@ public sealed partial class CompatKernel
                 return;
             }
 
-            _skippedUs += Math.Max(0, waiting.WakeTimeUs!.Value - TimeUs);
+            _skippedUs += Math.Max(0, waiting.Wait.WakeTimeUs!.Value - TimeUs);
             WakeDueThreads();
             next = BestReadyThread();
+        }
+
+        if (next.Status == CompatThreadStatus.Waiting)
+        {
+            StartCallback(next);
         }
 
         next.Status = CompatThreadStatus.Running;

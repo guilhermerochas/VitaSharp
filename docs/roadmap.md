@@ -2541,9 +2541,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   saída do título em C#; NID sem handler = `0x8002013A`, linha no log e no F8 (`compat_core.txt`, "compat kernel:"). Testes
   `CompatKernelTests` e `PspKernelSourceTests`. Desenho: `docs/notes/psp-compat.md`, "Reimplemented kernel".
   2ª fatia feita (04/12/2026, feat/compatkernel2): `EBOOT.PBP`, relocações tipo B, imports de variáveis, parâmetros de
-  thread do módulo e `ModuleMgrForUser` (testes `CompatKernelTests.Modules`). Da 3ª: semáforos e event flags.
-  Falta, nesta ordem: (3) mutexes, caixas de mensagens, pools e
-  callbacks; (4) interrupções, tempo, o kernel sob o `CompatCoreRunner` e save state; (5) handshake e pedidos do
+  thread do módulo e `ModuleMgrForUser` (testes `CompatKernelTests.Modules`).
+  3ª fatia feita (04/12/2026, feat/compatkernel3): semáforos, event flags, mutexes, mutexes leves, caixas de mensagens,
+  pools fixos e variáveis, e callbacks, que rodam dentro das esperas "CB" (testes `CompatKernelTests.Synchronization`,
+  `.Pools` e `.Callbacks`); F8 com os objetos e os callbacks pendentes.
+  Falta, nesta ordem: (3b) message pipes; (4) interrupções, tempo, o kernel sob o `CompatCoreRunner` e save state; (5) handshake e pedidos do
   ScePspemu, arquivos do título; (6) tela e controle (primeiro homebrew visível); (7) GE; (8) áudio; (9) utilitários,
   savedata, energia, relógio; (10) jogos (módulos cifrados com as chaves do usuário, bibliotecas pela lista do F8).
 - [x] (01/12/2026, substituído pelo kernel reimplementado acima; as fatias a/b ficam para a fonte firmware do console) [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui

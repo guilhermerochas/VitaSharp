@@ -1,151 +1,130 @@
 namespace VitaSharp.Core.Compat.Kernel;
 
+internal sealed class CompatSemaphore(string name, uint attributes, int initialCount, int maximumCount) : CompatWaitObject(name, attributes)
+{
+    public override string TypeName => "semaphore";
+
+    public int InitialCount { get; } = initialCount;
+
+    public int MaximumCount => maximumCount;
+
+    public int Count { get; set; } = initialCount;
+
+    public override bool TryGive(CompatKernel kernel, CompatThread thread)
+    {
+        int wanted = (int)thread.Wait.Value;
+        if (wanted > Count)
+        {
+            return false;
+        }
+
+        Count -= wanted;
+        return true;
+    }
+
+    /// <summary>The first in the queue gave up: the ones behind it may have what they want.</summary>
+    public override void QueueMoved(CompatKernel kernel)
+    {
+        if ((Attributes & AttributeByPriority) == 0)
+        {
+            kernel.Serve(this, inOrder: true);
+        }
+    }
+}
+
 /// <summary>ThreadManForUser's semaphores. Contracts from the open PSPSDK's headers and PPSSPP's measured notes (studied
 /// for behaviour only).</summary>
 internal static class SemaphoreLibrary
 {
     private const string Name = "ThreadManForUser";
-
-    /// <summary>The best priority gets the semaphore first, not the first come.</summary>
-    private const uint AttributeByPriority = 0x100;
     private const uint AttributeLimit = 0x200;
-
-    private const int NameLength = 32;
 
     public static void Register(CompatLinker linker)
     {
         linker.AddHandler(Name, "sceKernelCreateSema", Create);
         linker.AddHandler(Name, "sceKernelDeleteSema", Delete);
         linker.AddHandler(Name, "sceKernelSignalSema", Signal);
-        linker.AddHandler(Name, "sceKernelWaitSema", Wait);
-        linker.AddHandler(Name, "sceKernelWaitSemaCB", Wait);
+        linker.AddHandler(Name, "sceKernelWaitSema", kernel => Wait(kernel, callbacks: false));
+        linker.AddHandler(Name, "sceKernelWaitSemaCB", kernel => Wait(kernel, callbacks: true));
         linker.AddHandler(Name, "sceKernelPollSema", Poll);
         linker.AddHandler(Name, "sceKernelCancelSema", Cancel);
         linker.AddHandler(Name, "sceKernelReferSemaStatus", GetStatus);
     }
 
-    /// <summary>The first in the queue gave up: the ones behind it may have what they want.</summary>
-    public static void WaitTimedOut(CompatKernel kernel, int uid)
-    {
-        CompatSemaphore semaphore = kernel.Semaphores[uid];
-        if ((semaphore.Attributes & AttributeByPriority) != 0)
-        {
-            return;
-        }
-
-        foreach (CompatThread thread in kernel.Waiters(CompatWaitKind.Semaphore, uid))
-        {
-            if (!TryGive(kernel, semaphore, thread))
-            {
-                break;
-            }
-        }
-    }
-
     /// <summary>(name, attributes, count, maximum, option)</summary>
     private static uint Create(CompatKernel kernel)
     {
-        string? name = kernel.Memory.ReadText(kernel.Argument(0), NameLength - 1);
+        string? name = kernel.Memory.ReadName(kernel.Argument(0));
         if (name == null)
         {
             return CompatKernelError.Error;
         }
 
-        if (kernel.Argument(1) >= AttributeLimit)
-        {
-            return CompatKernelError.IllegalAttributes;
-        }
-
-        int uid = kernel.NewUid();
-        kernel.Semaphores[uid] = new CompatSemaphore(name, kernel.Argument(1), (int)kernel.Argument(2), (int)kernel.Argument(3));
-        return (uint)uid;
+        return kernel.Argument(1) >= AttributeLimit
+            ? CompatKernelError.IllegalAttributes
+            : kernel.AddObject(new CompatSemaphore(name, kernel.Argument(1), (int)kernel.Argument(2), (int)kernel.Argument(3)));
     }
 
     /// <summary>(semaphore)</summary>
     private static uint Delete(CompatKernel kernel)
     {
-        int uid = (int)kernel.Argument(0);
-        if (!kernel.Semaphores.Remove(uid))
-        {
-            return CompatKernelError.UnknownSemaphoreId;
-        }
-
-        kernel.Waiters(CompatWaitKind.Semaphore, uid).ForEach(thread => kernel.Wake(thread, CompatKernelError.WaitDeleted));
-        return CompatKernelError.Ok;
+        CompatSemaphore? semaphore = kernel.FindObject<CompatSemaphore>(kernel.Argument(0));
+        return semaphore == null ? CompatKernelError.UnknownSemaphoreId : kernel.DeleteObject(semaphore);
     }
 
     /// <summary>(semaphore, count)</summary>
     private static uint Signal(CompatKernel kernel)
     {
-        int uid = (int)kernel.Argument(0);
-        if (!kernel.Semaphores.TryGetValue(uid, out CompatSemaphore? semaphore))
+        CompatSemaphore? semaphore = kernel.FindObject<CompatSemaphore>(kernel.Argument(0));
+        if (semaphore == null)
         {
             return CompatKernelError.UnknownSemaphoreId;
         }
 
-        List<CompatThread> waiters = kernel.Waiters(CompatWaitKind.Semaphore, uid, (semaphore.Attributes & AttributeByPriority) != 0);
         int signal = (int)kernel.Argument(1);
-        if ((long)semaphore.Count + signal - waiters.Count > semaphore.MaximumCount)
+        if ((long)semaphore.Count + signal - kernel.WaiterCount(semaphore) > semaphore.MaximumCount)
         {
             return CompatKernelError.SemaphoreOverflow;
         }
 
         // one that wants more than there is does not hold the others back
         semaphore.Count += signal;
-        waiters.ForEach(thread => TryGive(kernel, semaphore, thread));
+        kernel.Serve(semaphore);
         return CompatKernelError.Ok;
     }
 
     /// <summary>(semaphore, count, timeout)</summary>
-    private static uint Wait(CompatKernel kernel)
+    private static uint Wait(CompatKernel kernel, bool callbacks)
     {
-        uint result = Poll(kernel);
-        if (result != CompatKernelError.SemaphoreZero)
+        uint problem = Check(kernel, out CompatSemaphore? semaphore);
+        if (semaphore == null)
         {
-            return result;
+            return problem;
         }
 
-        if ((int)kernel.Argument(1) > kernel.Semaphores[(int)kernel.Argument(0)].MaximumCount)
-        {
-            return CompatKernelError.IllegalCount;
-        }
-
-        kernel.Current!.WaitValue = kernel.Argument(1);
-        kernel.WaitFor(CompatWaitKind.Semaphore, (int)kernel.Argument(0), kernel.Argument(2));
-        return CompatKernelError.Ok;
+        return (int)kernel.Argument(1) > semaphore.MaximumCount
+            ? CompatKernelError.IllegalCount
+            : kernel.TakeOrWait(semaphore, kernel.Argument(1), 0, kernel.Argument(2), callbacks, inOrder: true);
     }
 
     /// <summary>(semaphore, count)</summary>
     private static uint Poll(CompatKernel kernel)
     {
-        int uid = (int)kernel.Argument(0);
-        int wanted = (int)kernel.Argument(1);
-        if (wanted <= 0)
+        uint problem = Check(kernel, out CompatSemaphore? semaphore);
+        if (semaphore == null)
         {
-            return CompatKernelError.IllegalCount;
+            return problem;
         }
 
-        if (!kernel.Semaphores.TryGetValue(uid, out CompatSemaphore? semaphore))
-        {
-            return CompatKernelError.UnknownSemaphoreId;
-        }
-
-        // nobody goes past the ones that wait
-        if (semaphore.Count < wanted || kernel.Waiters(CompatWaitKind.Semaphore, uid).Count != 0)
-        {
-            return CompatKernelError.SemaphoreZero;
-        }
-
-        semaphore.Count -= wanted;
-        return CompatKernelError.Ok;
+        return kernel.TryTake(semaphore, kernel.Argument(1), 0, inOrder: true) ? CompatKernelError.Ok : CompatKernelError.SemaphoreZero;
     }
 
     /// <summary>(semaphore, new count or -1, number of waiting threads)</summary>
     private static uint Cancel(CompatKernel kernel)
     {
-        int uid = (int)kernel.Argument(0);
         int count = (int)kernel.Argument(1);
-        if (!kernel.Semaphores.TryGetValue(uid, out CompatSemaphore? semaphore))
+        CompatSemaphore? semaphore = kernel.FindObject<CompatSemaphore>(kernel.Argument(0));
+        if (semaphore == null)
         {
             return CompatKernelError.UnknownSemaphoreId;
         }
@@ -155,38 +134,32 @@ internal static class SemaphoreLibrary
             return CompatKernelError.IllegalCount;
         }
 
-        List<CompatThread> waiters = kernel.Waiters(CompatWaitKind.Semaphore, uid);
-        kernel.Memory.TryWrite32(kernel.Argument(2), (uint)waiters.Count);
         semaphore.Count = count < 0 ? semaphore.InitialCount : count;
-        waiters.ForEach(thread => kernel.Wake(thread, CompatKernelError.WaitCancelled));
-        return CompatKernelError.Ok;
+        return kernel.CancelWaits(semaphore, kernel.Argument(2));
     }
 
     /// <summary>(semaphore, status)</summary>
     private static uint GetStatus(CompatKernel kernel)
     {
-        int uid = (int)kernel.Argument(0);
-        uint status = kernel.Argument(1);
-        if (!kernel.Semaphores.TryGetValue(uid, out CompatSemaphore? semaphore))
-        {
-            return CompatKernelError.UnknownSemaphoreId;
-        }
-
-        return kernel.Memory.WriteStatus(
-            status,
-            semaphore.Name,
-            [semaphore.Attributes, (uint)semaphore.InitialCount, (uint)semaphore.Count, (uint)semaphore.MaximumCount, (uint)kernel.Waiters(CompatWaitKind.Semaphore, uid).Count]);
+        CompatSemaphore? semaphore = kernel.FindObject<CompatSemaphore>(kernel.Argument(0));
+        return semaphore == null
+            ? CompatKernelError.UnknownSemaphoreId
+            : kernel.Memory.WriteStatus(
+                kernel.Argument(1),
+                semaphore.Name,
+                [semaphore.Attributes, (uint)semaphore.InitialCount, (uint)semaphore.Count, (uint)semaphore.MaximumCount, kernel.WaiterCount(semaphore)]);
     }
 
-    private static bool TryGive(CompatKernel kernel, CompatSemaphore semaphore, CompatThread thread)
+    /// <summary>The arguments a wait and a poll share; without a semaphore, the error.</summary>
+    private static uint Check(CompatKernel kernel, out CompatSemaphore? semaphore)
     {
-        if ((int)thread.WaitValue > semaphore.Count)
+        semaphore = null;
+        if ((int)kernel.Argument(1) <= 0)
         {
-            return false;
+            return CompatKernelError.IllegalCount;
         }
 
-        semaphore.Count -= (int)thread.WaitValue;
-        kernel.Wake(thread, CompatKernelError.Ok);
-        return true;
+        semaphore = kernel.FindObject<CompatSemaphore>(kernel.Argument(0));
+        return CompatKernelError.UnknownSemaphoreId;
     }
 }
