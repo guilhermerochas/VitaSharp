@@ -26,10 +26,6 @@ public sealed partial class CompatKernel
     /// <summary>The loaded modules, oldest first.</summary>
     public IReadOnlyList<CompatModule> Modules => _modules;
 
-    /// <summary>The bytes of a file the title names; null when there is none. Nothing by default: the title's files come
-    /// with the storage.</summary>
-    public Func<string, byte[]?> ReadFile { get; set; } = _ => null;
-
     /// <summary>The variables the modules use that no loaded module exports.</summary>
     public IReadOnlyList<CompatVariableImport> UnlinkedVariables => _linker.UnlinkedVariables();
 
@@ -53,6 +49,13 @@ public sealed partial class CompatKernel
     /// module's path) on its stack; the thread's id, or the error.</summary>
     public uint StartModule(uint uid, ReadOnlySpan<byte> arguments)
     {
+        uint thread = StartRootThread(uid, arguments);
+        Dispatch();
+        return thread;
+    }
+
+    private uint StartRootThread(uint uid, ReadOnlySpan<byte> arguments)
+    {
         if (State is CompatKernelState.Exited or CompatKernelState.Failed)
         {
             // the title is over: the next one gets its own kernel
@@ -74,7 +77,6 @@ public sealed partial class CompatKernel
         module.Status = CompatModuleStatus.Started;
         State = CompatKernelState.Running;
         Start(_threads[(int)thread], arguments);
-        Dispatch();
         return thread;
     }
 
@@ -199,6 +201,7 @@ public sealed partial class CompatKernel
             lines.Add(string.Create(invariant, $"compat kernel: module {module.Name}: file {module.File}, {module.Status}, 0x{module.Size:X} bytes, relocations {module.RelocationCount}, start 0x{module.Entry:X8}, stop 0x{module.StopEntry:X8}"));
         }
 
+        AddHostLines(lines);
         AddObjectLines(lines);
         AddInterruptLines(lines);
         if (_idleThreads != null)

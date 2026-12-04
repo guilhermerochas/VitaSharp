@@ -22,6 +22,9 @@ public enum CompatWaitKind
 
     /// <summary>The vertical blank <see cref="CompatWait.VblankTarget"/>.</summary>
     Vblank,
+
+    /// <summary>ScePspemu's answer to request <see cref="CompatWait.Uid"/>.</summary>
+    Host,
 }
 
 /// <summary>One wait of a thread. A callback that runs meanwhile has its own; this one goes on after it.</summary>

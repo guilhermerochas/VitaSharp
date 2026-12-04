@@ -254,13 +254,8 @@ public sealed partial class CompatKernelTests
 
     private uint[] RunWithPlugin(CompatPrxBuilder program, byte[] plugin, int results)
     {
-        _kernel.ReadFile = path => path == "ms0:/plugin.prx" ? plugin : null;
-        ExitGame(program).Text("path", "ms0:/plugin.prx").Text("argument", "ab").Data("results", new byte[results * 4]).Data("status", [9, 9, 9, 9]);
-        CompatModule module = Load(program.Build());
-        Run(module);
-        Assert.Equal(CompatKernelState.Exited, _kernel.State);
-        uint address = module.Address + program.OffsetOf("results");
-        return [.. Enumerable.Range(0, results).Select(i => _core.Bus.Read32(address + (uint)(i * 4)))];
+        _host.Files["/plugin.prx"] = plugin;
+        return RunTitle(ExitGame(program).Text("path", "ms0:/plugin.prx").Text("argument", "ab").Data("status", [9, 9, 9, 9]), results);
     }
 
     /// <summary>The title's whole use of a module: load, start with an argument, call it, stop, unload (then its function is

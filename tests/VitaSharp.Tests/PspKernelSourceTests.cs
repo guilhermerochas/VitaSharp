@@ -217,6 +217,54 @@ public sealed class PspKernelSourceTests(GuestMemoryFixture fixture) : IDisposab
         });
     }
 
+    /// <summary>The whole way of a title on the reimplemented kernel: InitEx takes the core, the boot handshake, then the
+    /// program's file through SceCompat's request ring and answers, served here as ScePspemu's thread does, and it runs.</summary>
+    [Fact]
+    public void ScePspemuServesTheReimplementedKernelsTitle()
+    {
+        CompatPrxBuilder program = new("title");
+        byte[] file = program.Call("LoadExecForUser", "sceKernelExitGame").Build();
+        _harness.OnGuest(_ =>
+        {
+            (int result, uint window) = InitEx(PspKernelSetting.Reimplementation);
+            Assert.Equal(0, result);
+            GuestMemory.WriteCString(window + 0x1FF0008, "ms0:/EBOOT.PBP", 0x40);
+            Assert.Equal(0, Compat.ReleaseCoreForTests());
+            Assert.Equal(0, Call(Compat, "sceCompatWaitSpecialRequest", 1));
+
+            uint info = _harness.Alloc(8);
+            int position = 0;
+            uint command;
+            do
+            {
+                uint request = window + (((uint)Call(Compat, "sceCompatWaitAndGetRequest", 3u, 0u) << 1) & 0x3FFFFFF);
+                command = GuestMemory.R32(request);
+                ulong answer = command == 0xC67 ? 0x41u : 0u;
+                if (command == 0xC5E)
+                {
+                    Assert.Equal(0x41u, GuestMemory.R32(request + 0x10));
+                    Span<byte> buffer = GuestMemory.Span(window + (GuestMemory.R32(request + 0x18) & 0x3FFFFFF), (int)GuestMemory.R32(request + 0x20));
+                    int size = Math.Min(buffer.Length, file.Length - position);
+                    file.AsSpan(position, size).CopyTo(buffer);
+                    position += size;
+                    answer = (ulong)size;
+                }
+
+                Assert.Equal(0, Call(Compat, "sceCompatWaitIntr", 0u));
+                GuestMemory.W32(info, GuestMemory.R32(request + 4));
+                GuestMemory.W32(info + 4, GuestMemory.R32(request + 8));
+                Assert.Equal(0, Call(Compat, "sceCompatReturnValueEx", 0u, info, answer));
+            }
+            while (command != 0xC6B);
+
+            CompatKernel kernel = Compat.ReimplementedKernel!;
+            bool ended = Compat.Runner!.WaitUntil(() => kernel.State == CompatKernelState.Exited, 5_000_000, () => false);
+            Assert.True(ended, $"{kernel.State} {kernel.Failure}");
+            Assert.Contains(Compat.DiagnosticLines(), line => line.StartsWith("compat kernel: ScePspemu: handshake Running, title ms0:/EBOOT.PBP, requests 4, answers 4", StringComparison.Ordinal));
+            Assert.Equal(0, Call(Compat, "sceCompatStop"));
+        });
+    }
+
     /// <summary>The reimplementation forced with the user's pcbc.bin and key present: both ignored (not loaded, the
     /// btcnf still encrypted-no-key) and the F8 says so.</summary>
     [Fact]
@@ -230,7 +278,7 @@ public sealed class PspKernelSourceTests(GuestMemoryFixture fixture) : IDisposab
             WriteKeysFile("pspemu.txt", Encoding.ASCII.GetBytes($"tag.4C94A1F0 = {SyntheticKeyHex}\n"));
             (int result, uint window) = InitEx(PspKernelSetting.Reimplementation);
 
-            Assert.Equal(Unavailable, result);
+            Assert.Equal(0, result);
             Assert.Equal(0u, GuestMemory.R32(window + 0x600000));
             Assert.Equal("psp kernel: source=reimplementation (setting=reimplementation) reason=setting reimplementation: the user's pcbc.bin/tag key is ignored", KernelLine());
             Assert.Contains(Compat.DiagnosticLines(), line => line.Contains("result=encrypted-no-key", StringComparison.Ordinal));

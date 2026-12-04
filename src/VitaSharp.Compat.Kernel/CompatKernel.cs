@@ -88,6 +88,7 @@ public sealed partial class CompatKernel
         InterruptLibrary.Register(_linker);
         TimeLibrary.Register(_linker);
         DisplayLibrary.Register(_linker);
+        FileLibrary.Register(_linker);
         SystemLibrary.Register(_linker);
         core.TrapHandler = OnTrap;
     }
@@ -123,7 +124,7 @@ public sealed partial class CompatKernel
     /// <summary>Runs the title's threads for up to <paramref name="cycles"/> cycles; fewer when nothing can run.</summary>
     public int Run(int cycles)
     {
-        if (HaltsWhenWaiting && State == CompatKernelState.Running)
+        if ((HaltsWhenWaiting || _current == null) && State == CompatKernelState.Running)
         {
             GoOnAfterHalt();
         }
@@ -280,7 +281,7 @@ public sealed partial class CompatKernel
     private void GoOnAfterHalt()
     {
         long now = _hardware.Clock.Nanoseconds / 1000;
-        if (now > TimeUs)
+        if (now > TimeUs || TakeHostEvents())
         {
             SkipTo(now);
             WakeCore();
