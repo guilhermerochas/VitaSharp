@@ -159,9 +159,9 @@ public sealed class ThreadMgrHleTests(GuestMemoryFixture fx) : IDisposable
     }
 
     [Fact]
-    public void WaitThreadEndReturnsTheExitStatus()
+    public void WaitThreadEndGivesTheExitStatusAndReturnsZero()
     {
-        int exitCode = 0;
+        int result = -1;
         _h.OnGuest(self =>
         {
             // a worker that ends with sceKernelExitThread(0x1234)
@@ -172,7 +172,7 @@ public sealed class ThreadMgrHleTests(GuestMemoryFixture fx) : IDisposable
                 Invoke(Tm, "sceKernelExitThread", 0x1234);
             }, "ender");
             uint stat = _h.Word(0), timeout = _h.Word(5_000_000);
-            exitCode = Call(Tm, "sceKernelWaitThreadEnd", worker.Thread.Uid, new Ptr<int>(stat), new Ptr<uint>(timeout));
+            result = Call(Tm, "sceKernelWaitThreadEnd", worker.Thread.Uid, new Ptr<int>(stat), new Ptr<uint>(timeout));
             Assert.Equal(0x1234u, GuestMemory.R32(stat));
             Assert.True(GuestMemory.R32(timeout) < 5_000_000);
             // the thread itself cannot be waited for, nor an unknown one
@@ -190,7 +190,45 @@ public sealed class ThreadMgrHleTests(GuestMemoryFixture fx) : IDisposable
             Assert.Equal(0x1234u, GuestMemory.R32(stat));
             Assert.Equal(0, Call(Tm, "_sceKernelGetThreadExitStatus", worker.Thread.Uid, new Ptr<int>(stat)));
         });
-        Assert.Equal(0x1234, exitCode);
+        Assert.Equal(0, result);
+    }
+
+    /// <summary>Every form of the call, on a thread that already ended with an exit status that looks like an error: the
+    /// wait itself worked, so it returns 0 and only the status word carries the value.</summary>
+    [Theory]
+    [InlineData("sceKernelWaitThreadEnd")]
+    [InlineData("sceKernelWaitThreadEndCB")]
+    [InlineData("_sceKernelWaitThreadEnd")]
+    [InlineData("_sceKernelWaitThreadEndCB")]
+    [InlineData("sceKernelWaitThreadEnd_089")]
+    [InlineData("sceKernelWaitThreadEndCB_089")]
+    [InlineData("ksceKernelWaitThreadEnd")]
+    public void WaitingForAnEndedThreadReturnsZeroWhateverItsStatus(string function)
+    {
+        _h.OnGuest(_ =>
+        {
+            GuestRun worker = _h.Start(_ => Invoke(Tm, "sceKernelExitThread", SceError.WAIT_TIMEOUT), "ended");
+            _h.Join(worker);
+            uint stat = _h.Word(0);
+            Assert.Equal(0, Call(Tm, function, worker.Thread.Uid, new Ptr<int>(stat), new Ptr<uint>(0)));
+            Assert.Equal(SceError.WAIT_TIMEOUT, (int)GuestMemory.R32(stat));
+            Assert.Equal(0, Call(Tm, function, worker.Thread.Uid, new Ptr<int>(0), new Ptr<uint>(0))); // no status asked for
+        });
+    }
+
+    /// <summary>SceLibc's thread join takes any result but 0 from the wait as a failure: a thread function that returned
+    /// 5 is joined like one that returned 0.</summary>
+    [Fact]
+    public void AThreadThatReturnedAValueIsJoined()
+    {
+        _h.OnGuest(_ =>
+        {
+            GuestRun worker = _h.Start(_ => Invoke(Tm, "sceKernelExitThread", 5), "joined");
+            _h.Join(worker);
+            uint value = _h.Word(0);
+            Assert.Equal(0, Call(_h.Module<Libc>(), "_Thrd_join", (uint)worker.Thread.Uid, value));
+            Assert.Equal(5u, GuestMemory.R32(value));
+        });
     }
 
     [Fact]

@@ -476,7 +476,7 @@ public sealed class KernelExportsTests(GuestMemoryFixture fixture) : IDisposable
             Assert.True(kt.KernelMode);
             Assert.Equal(0, Call(_harness.Module<ThreadMgr>(), "ksceKernelStartThread", uid, 0u, 0u));
             uint stat = _harness.Alloc(4);
-            Assert.Equal(7, Call(_harness.Module<ThreadMgr>(), "ksceKernelWaitThreadEnd", uid, new Ptr<int>(stat), new Ptr<uint>(0)));
+            Assert.Equal(0, Call(_harness.Module<ThreadMgr>(), "ksceKernelWaitThreadEnd", uid, new Ptr<int>(stat), new Ptr<uint>(0)));
             Assert.Equal(7u, GuestMemory.R32(stat));
             Assert.Equal(SceError.INVALID_ARGUMENT, Call(Procmgr, "ksceKernelCreateThread", "bad", 0u, 0x40, 0x4000, 0u, 0, 0u));
             // run with stack: func(arg) on the caller

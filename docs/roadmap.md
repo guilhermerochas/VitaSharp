@@ -179,7 +179,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   limite de 250 ms do worker da GPU virou `GpuQueue.SceneGateTimeoutMs`; os testes o desligam e o caso do tempo
   limite tem teste próprio), `ThreadMgrHleTests.EventFlagWakeLatencyDoesNotHoldTheFlag` (a latência de despertar
   termina quando o teste manda, `Wait.LatencyForTest`, em vez de "< 400 ms"), `EventFlagSetGrantsTheWaitersInQueueOrder`
-  (relógio do guest parado), `WaitThreadEndReturnsTheExitStatus` (ordem por condição, não por `Thread.Sleep`),
+  (relógio do guest parado), `WaitThreadEndGivesTheExitStatusAndReturnsZero` (ordem por condição, não por `Thread.Sleep`),
   `EmulationPauseTests` (`EmulationPause.ActiveHostTicks` fica parado de verdade durante a pausa; "sem salto" medido
   contra o tempo do host do próprio resume; a thread estacionada é esperada por `GuestThread.IsParked`),
   `MediaParityTests` (a primeira chamada do modo legado não depende mais da velocidade do host) e o `HleHarness.Join`

@@ -100,7 +100,7 @@ static void check_thread_basics(void)
     int exitStatus = -1;
     SceUInt timeout = 5000000;
     int waitResult = sceKernelWaitThreadEnd(thread, &exitStatus, &timeout);
-    result_check(AREA, "start_wait_exit_status", startResult >= 0 && waitResult >= 0 && exitStatus == 42,
+    result_check(AREA, "start_wait_exit_status", startResult >= 0 && waitResult == 0 && exitStatus == 42,
                  "start 0x%08X wait 0x%08X status %d", (unsigned int)startResult, (unsigned int)waitResult,
                  exitStatus);
     sceKernelDeleteThread(thread);

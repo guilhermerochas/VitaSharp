@@ -55,6 +55,8 @@ public sealed partial class ThreadMgr : HleModule
         return 0;
     }
 
+    /// <summary>Returns 0 when the thread ended; its exit status goes to <paramref name="stat"/> only (FW 3.74
+    /// SceKernelThreadMgr 0x81004BA8, for a thread already ended and for one that ends during the wait).</summary>
     [Hle("sceKernelWaitThreadEnd", Cost = HleCost.SchedulerWait)]
     [Hle("sceKernelWaitThreadEndCB", Cost = HleCost.SchedulerWait, CallbackWait = true)]
     [Hle("ksceKernelWaitThreadEnd")]
@@ -69,8 +71,12 @@ public sealed partial class ThreadMgr : HleModule
             // static predicate and a cached description: a closure, its delegate and the string per call before
             r = Kernel.Wait.Until(t.WaitLock, t, static thread => thread.Status == ThreadStatus.Dormant, timeout, null, t.EndWaitDescription);
         }
-        if (r == SceError.OK) stat.TrySet(t.ExitStatus);
-        return r == SceError.OK ? t.ExitStatus : r;
+        if (r == SceError.OK)
+        {
+            stat.TrySet(t.ExitStatus);
+        }
+
+        return r;
     }
 
     // ------------------------------------------------------------------ thread signals (libult parks/unparks workers with these)
