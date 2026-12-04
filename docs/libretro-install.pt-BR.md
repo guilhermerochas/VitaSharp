@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.md sha256=328433591c5a3e2b7945234dda46d354f52aa86e3b53ca7c9d305755632eca5e -->
+<!-- pair: libretro-install.md sha256=696588fd18f015855947aa91b669723bd66b2efc2c5355988539863aaa7443d2 -->
 # Jogos de PS Vita no RetroArch
 
 *[English](libretro-install.md)*
@@ -60,8 +60,9 @@ Não rode o mesmo jogo nos dois ao mesmo tempo.
 
 ## Onde ficam os seus saves
 
-Na pasta `system` do RetroArch: `VitaSharp/fs/ux0/user/00/savedata`, uma pasta por jogo. Copie essa pasta para ter um backup.
-Com o `data-root.txt`, eles ficam na pasta de dados do próprio VitaSharp.
+Na pasta `saves` do RetroArch: `VitaSharp/savedata`, uma pasta por jogo. Copie essa pasta para ter um backup. Os saves feitos
+com uma versão anterior são copiados para lá quando você abre o jogo. Com o `data-root.txt`, eles ficam na pasta de dados do
+próprio VitaSharp.
 
 ## O que ainda não funciona
 

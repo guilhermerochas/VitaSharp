@@ -3908,7 +3908,7 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
     <value>The list "{0}" is in a format this program cannot change, and it was left as it is. In your frontend's playlist settings, turn off the old format and the compression, open that list once and try again.</value>
   </data>
   <data name="LibretroCoreMissing" xml:space="preserve">
-    <value>The VitaSharp core is not in that folder. It needs these files together: {0}, {1}, {2}, {3}.</value>
+    <value>The VitaSharp core is not in that folder. It needs these files together: {0} and {1}.</value>
   </data>
   <data name="LibretroCoreInUse" xml:space="preserve">
     <value>Your frontend is using the core. Close it and try again. ({0})</value>

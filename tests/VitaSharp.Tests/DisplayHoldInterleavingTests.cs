@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using VitaSharp.Core;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Hle.Modules;
@@ -21,7 +22,16 @@ public sealed class DisplayHoldInterleavingTests(GuestMemoryFixture fixture)
     {
         public readonly ConcurrentQueue<(int Pid, string Name)> Log = new();
 
+        private int _looks;
+
         public long PresentCount => 0;
+
+        public int IdleWakeMs => 2;
+
+        /// <summary>Times the worker had nothing to run, or looked whether a held scene may.</summary>
+        public int Looks => Volatile.Read(ref _looks);
+
+        public void Idle() => Interlocked.Increment(ref _looks);
 
         public byte[]? ExportDumpState() => null;
 
@@ -149,6 +159,66 @@ public sealed class DisplayHoldInterleavingTests(GuestMemoryFixture fixture)
         await Task.Run(() => gpu.WaitIdle()).WaitAsync(s_hangGuard);
         Assert.True(gpu.Completed >= end);
         Assert.Equal([nameof(PresentCommand), nameof(CallbackCommand), nameof(BeginSceneCommand), nameof(EndSceneCommand)], backend.Of(OverlayPid));
+        h.Emu.Running = false;
+        Call(gxm, "sceGxmTerminate");
+    }
+
+    /// <summary>No vblank comes while the host has the game paused, so the time limit does not pass either: neither with
+    /// the scene's commands put aside (several processes) nor with the GPU worker waiting itself. The hang report says how
+    /// long the pause was. A buffer that never leaves the screen then runs into the limit.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheTimeTheGameIsPausedDoesNotCount(bool severalProcesses)
+    {
+        using var h = new HleHarness(fixture, "display-hold-pause");
+        (Gxm gxm, uint sync, GxmSyncObject syncObject, LogBackend backend) = Setup(h, 1);
+        GpuQueue gpu = h.Emu.Gpu;
+        gpu.SharedByProcesses = severalProcesses;
+        DisplayHold hold;
+        Assert.True(EmulationPause.Pause("test", @internal: true));
+        try
+        {
+            hold = BeginHeldScene(gpu, gxm, sync, syncObject).Hold;
+            int looks = backend.Looks;
+            Assert.True(SpinWait.SpinUntil(() => backend.Looks >= looks + 20, s_hangGuard));
+            Assert.False(hold.Done, "the scene ran into the buffer on the screen while the game was paused");
+        }
+        finally
+        {
+            EmulationPause.Resume("test");
+        }
+
+        Assert.True(SpinWait.SpinUntil(() => hold.Done, s_hangGuard), "the time limit never passed");
+        Assert.Matches("ran out of time .*; [1-9][0-9]* ms with the game stopped by the host not counted", gpu.DescribeWorkerWait(0));
+        h.Emu.Running = false;
+        Call(gxm, "sceGxmTerminate");
+    }
+
+    /// <summary>A save state waits for the GPU with the game stopped: a scene whose buffer cannot leave the screen then must
+    /// not hang it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheHostWaitsForTheGpuWithTheGamePaused(bool severalProcesses)
+    {
+        using var h = new HleHarness(fixture, "display-hold-pause");
+        (Gxm gxm, uint sync, GxmSyncObject syncObject, _) = Setup(h, 1);
+        GpuQueue gpu = h.Emu.Gpu;
+        gpu.SharedByProcesses = severalProcesses;
+        Assert.True(EmulationPause.Pause("test", @internal: true));
+        try
+        {
+            DisplayHold hold = BeginHeldScene(gpu, gxm, sync, syncObject).Hold;
+            await Task.Run(gpu.WaitIdle).WaitAsync(s_hangGuard);
+            Assert.True(hold.Done);
+        }
+        finally
+        {
+            EmulationPause.Resume("test");
+            Release(gpu, syncObject);
+        }
+
         h.Emu.Running = false;
         Call(gxm, "sceGxmTerminate");
     }

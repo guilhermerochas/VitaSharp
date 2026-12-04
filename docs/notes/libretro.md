@@ -44,7 +44,9 @@ At its start the core logs each library's version and where it came from: `libre
 dotnet publish src/VitaSharp.LibretroSetup -c Release -r <rid> --self-contained -p:PublishSingleFile=true -o <folder>
 ```
 
-It looks for the core next to itself: publish the core into `<folder>/core`, or give `--core=<folder>`.
+It looks for the core next to itself: publish the core into `<folder>/core`, or give `--core=<folder>`. That folder needs the
+core and its `.info` file. `shaderc_shared` and `e_sqlite3` are copied when they are there: a core without them inside
+needs them. Files an older core left in the frontend stay.
 
 | File | What |
 |---|---|
@@ -71,9 +73,10 @@ games back. The last result is in `retroarch-list.txt` in the data folder and in
 
 ## Install and use
 
-1. `vitasharp_libretro` (`.dll`, `.so`, `.dylib`) and the shaderc and SQLite libraries of the same publish folder
-   (`shaderc_shared.dll`, `e_sqlite3.dll`; `libshaderc_shared` and `libe_sqlite3`, `.so` or `.dylib`) go into the frontend's
-   cores folder, side by side: the core looks for them next to itself (`RETRO_ENVIRONMENT_GET_LIBRETRO_PATH`). SQLite is
+1. `vitasharp_libretro` (`.dll`, `.so`, `.dylib`) goes into the frontend's cores folder. A core without shaderc and SQLite
+   inside (Build, above) needs the ones of its publish folder next to it
+   (`shaderc_shared.dll`, `e_sqlite3.dll`; `libshaderc_shared` and `libe_sqlite3`, `.so` or `.dylib`):
+   the core looks for them there (`RETRO_ENVIRONMENT_GET_LIBRETRO_PATH`). SQLite is
    only needed without the firmware's own SceSqliteVsh. The folder `ffmpeg` goes there too, for the games' movies: without
    it some games stay on a black screen at their first one. `vitasharp_libretro.info` goes into RetroArch's `info` folder.
    The core's own shaderc, inside or next to it, comes first, also when the frontend or the PATH has another one.
@@ -197,7 +200,8 @@ elsewhere never reaches the guest. N calls are N vblanks. Within a period the cl
   slower display. A game the host cannot run that fast shows fewer of its frames.
 
 After 250 ms without a call (the frontend's menu) the guest's threads are stopped too (`EmulationPause`), so the menu costs no
-CPU. Loading a game and `sceKernelLoadExec` run without a limit, because they wait for the modules' start functions; the limit
+CPU. A scene the GPU holds until the display leaves its buffer waits for as long as the menu is open: its time limit counts only
+the time the game lives (`HoldTime`). So does the limit of a draw held for its scene's end. Loading a game and `sceKernelLoadExec` run without a limit, because they wait for the modules' start functions; the limit
 starts right before the program's main thread (`Emulator.MainThreadStarting`), so none of its time or sound is lost.
 
 While a game is open the core asks Windows for the 1 ms timer, with the desktop's `HostTimerResolution`, and gives it back when
@@ -285,7 +289,7 @@ pending ones it lists.
 | Sound | works | mixed in the core (Sound, above) |
 
 The choices are in the frontend's core options. The core's log has one line, `libretro: devices:`, with the source of each
-service, and one when a microphone or the sensors open or do not; never a device's name. The F8 capture will use them.
+service, and one when a microphone or the sensors open or do not; never a device's name.
 
 The computer's microphone (`OpenAlMicrophone`, shared with the desktop) is a choice of the player and not the default:
 RetroArch answers "no microphone" (`runloop.c`, `RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE`) also when the player turned it off
@@ -333,15 +337,19 @@ while one is open the picture is always 960x544.
 
 ### Saves
 
-The game's saves are in `<system directory>/VitaSharp/fs/ux0/user/00/savedata`. They belong in
-`RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`; that takes a separate host folder for the save data partition path in
-`FirmwareLayout`.
+The games' save data is in `<save directory>/VitaSharp/savedata/<title ID>` (`RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY`,
+`SaveFolder.cs`). The guest still sees `ux0:user/00/savedata` (`Core/Io/SaveDataFolders.cs`, used by `Vfs`). Only save data is
+there; PSP saves and what a game writes elsewhere on the memory card stay in `<system directory>/VitaSharp/fs`.
 
-### F8 capture
+- A save only the old folder has (`<system directory>/VitaSharp/fs/ux0/user/00/savedata`) is copied when its game opens, and
+  stays there. The copy gets the title's name when it is complete. If it fails, the game uses the old save, and the next start
+  tries again. When both folders have a save, the frontend's is used. To start a game over by deleting files, delete both.
+- With `data-root.txt` the saves stay in the shared data folder.
+- They also stay in the old folder when the frontend has no save directory, when it cannot be written, or when it is inside
+  an installed game ("write saves to content directory" with an `eboot.bin`), which a new installation would replace.
+- RetroArch's "sort saves by core name" does not move them: a save directory already called `VitaSharp` is used as it is.
 
-The core has no way to start a capture yet (the frontend owns the keyboard). When it gets one, `context.txt` and
-`report.txt` must name the front-end: `libretro`, the API version, and the frontend's own name and version when it says
-them, so a report from RetroArch is not read as one from the desktop.
+The log says which folder it is, in the line `libretro: save data:`, without the user's name.
 
 ## Slices
 
@@ -352,7 +360,7 @@ them, so a report from RetroArch is not read as one from the desktop.
 3. Done: one vblank of guest time per `retro_run` (menu pause, fast-forward), sound, and `e_sqlite3` found next to the core.
    Checked as a Native AOT library in a minimal frontend on Windows (a commercial game: its movies, sound, touch and the
    pause). Not yet in RetroArch itself.
-4. Done: packages, firmware, licences, the list and messages (Content). Not checked in RetroArch. Missing: the save directory.
+4. Done: packages, firmware, licences, the list, messages (Content) and the save directory (Saves). Not checked in RetroArch.
 5. Done: save and load from the frontend's menu. Not checked in RetroArch, nor with a commercial game in the core.
 6. Done: touch, motion, vibration, cameras, microphone, typed text, location, ad hoc, keyboard and mouse. Not checked in
    RetroArch, nor the webcam in the Native AOT library.
@@ -362,4 +370,4 @@ them, so a report from RetroArch is not read as one from the desktop.
    - 6d. Done: the computer's microphone where the frontend gives none (Devices, above). Not checked in RetroArch, nor in the
      Native AOT library.
 7. `RETRO_HW_CONTEXT_VULKAN`.
-8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`), the F8 capture.
+8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`). No F8 capture in the core (the user's decision).

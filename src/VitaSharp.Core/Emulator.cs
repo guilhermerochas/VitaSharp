@@ -17,6 +17,8 @@ public sealed class EmulatorOptions
 {
     /// <summary>Root of the virtual Vita filesystem (contains ux0/, ur0/, ...).</summary>
     public required string FsRoot { get; init; }
+    /// <summary>Where the titles' save data is; null: in <see cref="FsRoot"/>, with the rest of the memory card.</summary>
+    public Io.SaveDataFolders? SaveData { get; init; }
     /// <summary>The console model the unit is (<see cref="Hle.ConsoleModel"/>): its identity (SceSblAIMgr), the
     /// controllers on ports 1-4 and their vibration on a PS TV. The handheld by default.</summary>
     public Hle.ConsoleModel Model { get; init; }
@@ -218,7 +220,7 @@ public sealed partial class Emulator : IDisposable
         Vita.Power.DisplayChanged += _ => Vita.Foreground?.OnForeground();
         Pid = Vita.Register(this);
         AppId = Vita.RegisterApp(this);
-        Vfs = new Vfs(options.FsRoot);
+        Vfs = new Vfs(options.FsRoot, options.SaveData);
         InitProcess();
         // the syscon chip's RTC counter runs on the system's guest time (Kernel/SysconChip.cs)
         Vita.Syscon.GuestClockUs = () => Kernel.ProcessTimeUs;
@@ -277,7 +279,7 @@ public sealed partial class Emulator : IDisposable
             AppId = reservedApp != null ? Vita.ClaimApp(reservedApp, this) : Vita.RegisterApp(this);
         }
 
-        Vfs = new Vfs(Options.FsRoot);
+        Vfs = new Vfs(Options.FsRoot, Options.SaveData);
         InitProcess();
     }
 
@@ -305,7 +307,7 @@ public sealed partial class Emulator : IDisposable
         BacktraceHle = root.BacktraceHle;
         Pid = KernelSpace.KernelPid;
         Vita.RegisterKernelProcess(this);
-        Vfs = new Vfs(Options.FsRoot);
+        Vfs = new Vfs(Options.FsRoot, Options.SaveData);
         Running = true;
         InitProcess();
         Log.Info("Kernel process created: the kernel modules of every process live in it");
@@ -1425,8 +1427,7 @@ public sealed partial class Emulator : IDisposable
             Title = ParamSfo.Title;
         }
 
-        string saveDir = Io.FirmwareLayout.SaveData.Host(Options.FsRoot, TitleId);
-        Vfs.MountSaveData("savedata0", saveDir);
+        Vfs.MountOwnSaveData(TitleId);
         Vfs.Mount("addcont0", Io.FirmwareLayout.AddCont.Host(Options.FsRoot, TitleId));
 
         // appmgr creates the process (ksceKernelCreateProcess) before it mounts app0 for it; the creation loads the

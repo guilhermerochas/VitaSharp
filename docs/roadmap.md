@@ -3571,8 +3571,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [x] [P2][P] O core procura o `e_sqlite3` na própria pasta (`CoreLibraries`), com teste. Falta conferir na biblioteca
     NativeAOT.
   - [ ] [P1] Core num arquivo só. Feito: SQLite e shaderc dentro do core no Windows (`build/build-sqlite`,
-    `build/build-shaderc`), conferidos na biblioteca NativeAOT num frontend mínimo. Falta: FFmpeg dentro do core, Linux, e o
-    instalador deixar de copiar o `e_sqlite3` e o `shaderc_shared`.
+    `build/build-shaderc`), conferidos na biblioteca NativeAOT num frontend mínimo; o instalador aceita o core sem o `e_sqlite3` e o
+    `shaderc_shared` ao lado. Falta: FFmpeg dentro do core e Linux.
+    Falta o usuário testar: instalar o core novo por cima do antigo e abrir um jogo.
   - [x] Instalador para quem só tem um frontend de libretro (`src/VitaSharp.LibretroSetup`, janela e linha de comando): core, firmware,
     jogos, lista "Sony - PlayStation Vita" com imagens. Guia: `docs/libretro-install.md`.
     Um frontend sem configuração legível ou sem listas também serve. Falta o usuário testar no dele: instalar um jogo e abri-lo pela lista.
@@ -3582,7 +3583,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [x] Fatia 3: um vblank de tempo do guest por `retro_run` (menu do frontend, avanço rápido) e áudio pelo
     `audio_sample_batch`. Falta o usuário testar no RetroArch, com uma DLL nova: o som do jogo, o jogo parado com o menu
     aberto e o avanço rápido.
-  - [ ] Fatia 4: pasta `save` do frontend (pacotes, opções e mensagens feitos).
+  - [x] Fatia 4: os saves dos jogos ficam na pasta de saves do frontend (`VitaSharp/savedata`); um save antigo é copiado quando
+    o jogo abre, sem apagar o original. Testes: `LibretroCoreTests.Saves.cs`. Falta o usuário testar no RetroArch, com uma DLL
+    nova: abrir um jogo que já tem save, salvar e ver a pasta `saves/VitaSharp/savedata`.
   - [x] Fatia 5: salvar e carregar estado pelo menu do frontend (`retro_serialize`, `retro_unserialize`). Sem rewind,
     runahead e netplay, e o `.info` diz isso. Falta o usuário testar no RetroArch, com uma DLL e um `.info` novos: salvar,
     jogar mais um pouco, carregar; fechar o jogo, abrir de novo e carregar.
@@ -3593,6 +3596,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [x] O core pede ao Windows o timer de 1 ms enquanto há um jogo aberto, como o desktop: uma espera de 1 ms do jogo podia
     durar 15,6 ms. Testes: `LibretroCoreTests.Timer.cs`. Falta o usuário testar no RetroArch, com uma DLL nova: o ritmo de um
     jogo; o log do core tem a linha `PERF timer:`.
+  - [x] Com o menu do frontend aberto por mais de 250 ms, a GPU desenhava a cena seguinte no buffer que ainda estava na tela. O
+    prazo agora só conta o tempo em que o jogo anda, também na pausa do desktop e do Android. Testes: `LibretroCoreTests.Menu.cs` e
+    `DisplayHoldInterleavingTests`. Falta o usuário testar no RetroArch, com uma DLL nova: abrir o menu no meio do jogo, fechar e
+    ver se a imagem continua sem piscar.
+  - [x] Com o jogo parado por mais de 250 ms (menu do frontend, pausa do desktop ou do Android) no meio de uma cena, a GPU lia os
+    uniforms dela antes do fim. Esse prazo também só conta agora o tempo em que o jogo anda. Testes: `SceneGateTests`. Visto só
+    nos testes, em nenhum jogo.
   - [x] Fatia 6 (paridade de serviços com o desktop): toque na frente e atrás, movimento, vibração, câmeras com cartões AR,
     microfone, texto digitado no jogo, local, ad hoc, teclado e mouse; um teste falha quando o desktop dá ao jogo um
     serviço que o core não dá. Falta o usuário testar no RetroArch, com uma DLL nova: toque com o mouse, um jogo que usa a
@@ -3624,7 +3634,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     frontend's core downloader". Pedir ao libretro é decisão do usuário.
   - [ ] [P2] Depois: seção de como instalar e usar o core, como adicionar os jogos etc. (pedido do usuário, 04/12/2026), para quem
     só vai usar o libretro e não quer instalar o VitaSharp. O guia atual (`docs/libretro-install.md`) ainda fala só do RetroArch.
-  - [ ] Fatia 8: pacotes com o instalador, o core, o shaderc e o arquivo `.info`, Android, captura F8 com o nome do frontend; validar no RetroArch
+  - [ ] Fatia 8: pacotes com o instalador, o core, o shaderc e o arquivo `.info`, Android (sem captura F8 no core: decisão do usuário, 04/12/2026); validar no RetroArch
     (Windows, Linux e Android).
 - [x] Sugestão de layout novo para o launcher do desktop (pedido do usuário, 07/11/2026), como foi feito para o app
   Android: proposta de um visual moderno e próprio do VitaSharp (o usuário citou o Ryujinx só como exemplo de visual

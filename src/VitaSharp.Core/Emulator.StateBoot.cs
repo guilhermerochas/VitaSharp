@@ -32,7 +32,7 @@ public sealed partial class Emulator
         ParamSfo = image.ParamSfo.Length > 0 ? new Sfo(image.ParamSfo) : null;
         TitleId = image.TitleId;
         Title = image.Title;
-        Vfs.MountSaveData("savedata0", FirmwareLayout.SaveData.Host(Options.FsRoot, TitleId));
+        Vfs.MountOwnSaveData(TitleId);
         Vfs.Mount("addcont0", FirmwareLayout.AddCont.Host(Options.FsRoot, TitleId));
         // the re-run of a capture: the files the recording read go over the title's mounts
         Capture.CapturedFiles.Active?.Apply(this);

@@ -355,7 +355,7 @@ public sealed partial class AppUtil : HleModule
     {
         // mounts another title's save data (title id + passcode) for import; only a title with save data here succeeds
         string titleId = titleIdPtr != 0 ? GuestMemory.ReadCString(titleIdPtr, 12) : "";
-        string dir = Io.SafePath.IsName(titleId) ? Io.FirmwareLayout.SaveData.Host(Emu.Options.FsRoot, titleId) : "";
+        string dir = Io.SafePath.IsName(titleId) ? Emu.Vfs.SaveDataFolder(titleId) : "";
         bool exists = dir.Length > 0 && Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any();
         Log.Info($"sceAppUtilSaveDataMount({titleId}): {(exists ? "mounted" : "no save data")}");
         if (!exists) return ERR_SLOT_NOT_FOUND;

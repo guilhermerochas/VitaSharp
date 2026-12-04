@@ -376,7 +376,7 @@ public sealed partial class AppMgr : HleModule
             return ERR_NOT_FOUND;
         }
 
-        string dir = Io.FirmwareLayout.SaveData.Host(Emu.Options.FsRoot, tid);
+        string dir = Emu.Vfs.SaveDataFolder(tid);
         if (!Directory.Exists(dir)) return ERR_NOT_FOUND;
         Emu.Vfs.MountExistingSaveData("savedata1", dir);
         return 0;
@@ -437,7 +437,7 @@ public sealed partial class AppMgr : HleModule
         if (titleId == 0) return ERR_NULL_POINTER;
         string tid = GuestMemory.ReadCString(titleId, 16);
         if (tid.Length != 9 || !Io.SafePath.IsName(tid)) return ERR_PARAM;
-        string dir = Io.FirmwareLayout.SaveData.Host(Emu.Options.FsRoot, tid);
+        string dir = Emu.Vfs.SaveDataFolder(tid);
         if (!Directory.Exists(dir)) return ERR_NOT_FOUND;
         long bytes = 0;
         try { bytes = new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length); }
@@ -1044,7 +1044,7 @@ public sealed partial class AppMgr : HleModule
         int r = CheckSize(data, 0x3C);
         if (r < 0) return r;
         if (!Emu.Vfs.IsMounted("savedata0"))
-            Emu.Vfs.MountSaveData("savedata0", Io.FirmwareLayout.SaveData.Host(Emu.Options.FsRoot, Emu.TitleId));
+            Emu.Vfs.MountOwnSaveData(Emu.TitleId);
         return 0;
     }
 
