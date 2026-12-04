@@ -290,7 +290,7 @@ public sealed partial class CompatKernel
     private int CyclesToNextEvent()
     {
         long next = Math.Min(NextToWake()?.Wait.WakeTimeUs ?? long.MaxValue, NextTimerUs());
-        next = Math.Min(next, MicrosecondsUp(_hardware.NextEventNs));
+        next = Math.Min(Math.Min(next, _nextPadSampleUs), MicrosecondsUp(_hardware.NextEventNs));
         long cycles = ((next - _skippedUs) * _clockMhz) - _core.ExecutedInstructions;
         return (int)Math.Clamp(cycles, 1, int.MaxValue);
     }

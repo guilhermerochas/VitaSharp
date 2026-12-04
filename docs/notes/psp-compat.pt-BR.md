@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=27b72e742fead706e6fd6f2d55c534a42b37cf053611d83ee8daaab4298d43c4 -->
+<!-- pair: psp-compat.md sha256=537c0d8fa6c222954a17c2a332844f06aa7f7c8e7a25a74040875dba8f0e9bfd -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -472,7 +472,13 @@ aberto (cabeçalhos, códigos de erro) e do `Core/HLE` e `Core/ELF` do PPSSPP, e
 - **Halt**: com todas as threads esperando, o tempo pula para o próximo evento que pode encerrar uma espera (um timeout, um
   timer, um vblank que alguém quer). Sob o `CompatCoreRunner` (`CompatKernelCore`) o núcleo para até ele. Sem evento: ocioso.
 - **Tela** (`CompatKernel.Display`, `DisplayLibrary`): as esperas de vblank e o framebuffer, que vai para o canal de
-  varredura do hardware no vblank.
+  varredura do hardware no vblank; o `CompatLcdDma` o copia para o bloco do ScePspemu no vblank seguinte. Como o
+  `display/setframebuf` dos pspautotests gravou: stride ou formato novo já conta como mostrado, o endereço só no vblank.
+- **Controle** (`CompatKernel.Controller`, `ControllerLibrary`): `sceCtrl`. A thread principal do ScePspemu grava o controle
+  depois de cada vblank do Vita com `sceCompatWriteSharedCtrl`: a metade baixa do horário da leitura do controle do Vita, os botões (os mesmos bits
+  nos dois consoles) e os analógicos (x e y do esquerdo, x e y do direito, um byte cada), depois o horário de novo como
+  marca. O kernel tira uma amostra por vblank, depois dos tratadores do título, ou no ciclo do título (5555 a 20000 us), e
+  guarda 64. Um read dá as ainda não lidas ou espera a próxima; um peek nunca espera. Controle gravado pela metade não vale.
 - **ScePspemu** (`CompatKernel.Host`): continua o do firmware. O `sceCompatInitEx` cria o kernel sobre a janela, o
   `sceCompatStart` o entrega ao `CompatCoreRunner` no lugar do núcleo puro, e o kernel faz o que o lado do Allegrex faz para
   o lado ARM: a palavra do handshake, os pedidos pela SRAM compartilhada e as campainhas das respostas (hoje arquivos;
@@ -497,7 +503,9 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
 5. Feita: ScePspemu: handshake, pedidos e respostas, o título que ele indica, arquivos (`IoFileMgrForUser`) e
    `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Falta (5b): as chamadas assíncronas, `sceIoChstat`,
    `sceIoDevctl`, `sceIoIoctl`, `flash0:`.
-6. Tela (as chamadas de framebuffer estão feitas) e controle: um homebrew mostra a imagem e recebe entrada.
+6. Feita: a imagem do título na tela do Vita e o controle (`CompatKernelTests.Controller`, `PspKernelSourceTests.Screen`):
+   um homebrew que desenha pela CPU mostra a imagem e recebe entrada. Falta (6b): `sceDisplayGetFramePerSec`,
+   `sceDisplayIsVsync`, o tiro rápido e as chamadas de dois analógicos do `sceCtrl`.
 7. Listas do GE no GE emulado.
 8. Áudio.
 9. Utilitários, savedata, energia, relógio.
@@ -514,7 +522,9 @@ título ficou parado (`idle threads:`), o último arquivo recusado e o motivo (`
 exporte (`no exporter: variable <biblioteca> NID 0x... (module <nome>), places N`). O ScePspemu: `ScePspemu: handshake
 <Ready|Running>, title <caminho>, requests N, answers N, last error <chamada e código|none>`, uma linha por pedido sem
 resposta (`pending request <chamada> <caminho>: thread <nome>, since T us of T us`) e por arquivo aberto (`open file <id>:
-<caminho>, flags 0x...`), com os caminhos do próprio título. As interrupções: `interrupts
+<caminho>, flags 0x...`), com os caminhos do próprio título. A imagem e o controle: `framebuffer 0x..., format F, stride N,
+next 0x..., format F, stride N` e `controller: <never read|buttons 0x..., sticks x,y x,y, sampled at T us of T us>` (o
+último que o título leu). As interrupções: `interrupts
 <enabled|suspended>, running <tratador|none>, pending <tratadores|none>`, `last vblank: number N, at T us of T us`, uma linha
 por tratador registrado (`interrupt <n>/<sub>: handler 0x..., enabled, calls N`) e por alarme ou timer (`due T us`).
 
@@ -528,7 +538,7 @@ kernel do PSP que o núcleo de compatibilidade inicia (`Compat/Psp/PspKernelSour
 |---|---|
 | Automático (padrão) | o firmware do seu console quando um arquivo seu válido existe, senão a reimplementação |
 | Firmware do console | só o seu arquivo; sem ele (ou com um inválido) o núcleo não é tomado, a página de configurações e o F8 dizem por quê, nada cai calado na outra fonte |
-| Reimplementação | o kernel próprio do VitaSharp em C# (o kernel reimplementado acima, em construção: programas sem cifra já iniciam nele, ainda sem imagem); seus arquivos são ignorados |
+| Reimplementação | o kernel próprio do VitaSharp em C# (o kernel reimplementado acima, em construção: programas sem cifra já rodam nele, com imagem desenhada pela CPU e controle); seus arquivos são ignorados |
 
 Seus arquivos ficam na pasta `keys` da pasta de dados (ao lado de `fs`, a mesma pasta do `keys/kirk.txt`; no Windows
 `%APPDATA%\VitaSharp\keys`). O VitaSharp não distribui nenhum deles e nunca os grava numa captura:

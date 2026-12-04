@@ -177,6 +177,7 @@ public sealed partial class CompatKernel
             VblankStarted();
         }
 
+        CheckPadCycle();
         QueueDueTimers();
         WakeDueThreads();
         while (TakeHostEvents())
@@ -195,6 +196,11 @@ public sealed partial class CompatKernel
     private static bool WantsVblank(CompatSubInterrupt handler)
     {
         return handler is { Interrupt: PspInterrupt.Vblank, Enabled: true } && handler.Entry != 0;
+    }
+
+    private static bool WaitsForTheHardware(CompatThread thread)
+    {
+        return thread.Wait.Kind is CompatWaitKind.Vblank or CompatWaitKind.Controller;
     }
 
     private static long MicrosecondsUp(long nanoseconds)
@@ -223,6 +229,7 @@ public sealed partial class CompatKernel
     {
         _lastVblankUs = TimeUs;
         ApplyFrameBuffer();
+        _padSampleDue |= PadCycleUs == 0;
         foreach (CompatSubInterrupt handler in _subInterrupts.Values)
         {
             if (WantsVblank(handler) && !_pendingInterrupts.Contains(handler))
@@ -244,9 +251,10 @@ public sealed partial class CompatKernel
     private long? NextWakeUs()
     {
         long next = Math.Min(NextToWake()?.Wait.WakeTimeUs ?? long.MaxValue, NextTimerUs());
-        if (_threads.Values.Any(thread => thread.Wait.Kind == CompatWaitKind.Vblank) || _subInterrupts.Values.Any(WantsVblank))
+        if (next != long.MaxValue || PictureWaits || _threads.Values.Any(WaitsForTheHardware) || _subInterrupts.Values.Any(WantsVblank))
         {
-            next = Math.Min(next, MicrosecondsUp(_hardware.Display!.NextEventNs));
+            // no vertical blank or pad sample is jumped over
+            next = Math.Min(Math.Min(next, _nextPadSampleUs), MicrosecondsUp(_hardware.Display!.NextEventNs));
         }
 
         if (HaltsWhenWaiting && _hostState == CompatHostState.Ready)
@@ -257,11 +265,18 @@ public sealed partial class CompatKernel
         return next == long.MaxValue ? null : next;
     }
 
-    /// <summary>The next handler gets the core before any thread, unless one runs or the title holds interrupts back.</summary>
+    /// <summary>The next handler gets the core before any thread, unless one runs or the title holds interrupts back. The
+    /// pad is sampled after the last one.</summary>
     private void TakeInterrupt()
     {
-        if (_runningInterrupt != null || _interruptsSuspended || _pendingInterrupts.Count == 0)
+        if (_runningInterrupt != null || _interruptsSuspended)
         {
+            return;
+        }
+
+        if (_pendingInterrupts.Count == 0)
+        {
+            SamplePad();
             return;
         }
 

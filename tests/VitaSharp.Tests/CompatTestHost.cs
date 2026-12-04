@@ -29,6 +29,7 @@ public sealed class CompatTestHost : IAllegrexBus
     private readonly Queue<uint> _taken = [];
     private readonly Queue<(long Value, uint First, uint Second)> _answers = [];
     private uint _handshake;
+    private uint _padsWritten;
     private uint _lastId = 0x40;
     private bool _answerBlockFree = true;
 
@@ -56,6 +57,12 @@ public sealed class CompatTestHost : IAllegrexBus
 
     /// <summary>SceCompat sees the core's "ready" at once.</summary>
     public bool Shakes { get; set; } = true;
+
+    /// <summary>The pad's buttons and sticks, one for each sample the kernel takes; the last one stays.</summary>
+    public Queue<(uint Buttons, uint Sticks)> Pads { get; } = [];
+
+    /// <summary>ScePspemu is in the middle of writing this one of the pads (1 the first); 0: none.</summary>
+    public int HalfWrittenPad { get; set; }
 
     public void SetTitle(string path)
     {
@@ -114,6 +121,11 @@ public sealed class CompatTestHost : IAllegrexBus
             return _handshake;
         }
 
+        if (address == SramBase + CompatSharedSram.ControllerMark)
+        {
+            WriteNextPad();
+        }
+
         if (address - SramBase < CompatSharedSram.Size)
         {
             return _sram.Read32((int)(address - SramBase));
@@ -154,6 +166,24 @@ public sealed class CompatTestHost : IAllegrexBus
         else
         {
             _ram.Write32(address, value);
+        }
+    }
+
+    /// <summary>sceCompatWriteSharedCtrl, the time first and, with all there, again as the mark.</summary>
+    private void WriteNextPad()
+    {
+        if (!Pads.TryDequeue(out (uint Buttons, uint Sticks) pad))
+        {
+            return;
+        }
+
+        _padsWritten++;
+        _sram.Write32(CompatSharedSram.ControllerWords, _padsWritten);
+        _sram.Write32(CompatSharedSram.ControllerWords + 4, pad.Buttons);
+        _sram.Write32(CompatSharedSram.ControllerWords + 8, pad.Sticks);
+        if (_padsWritten != HalfWrittenPad)
+        {
+            _sram.Write32(CompatSharedSram.ControllerMark, _padsWritten);
         }
     }
 
