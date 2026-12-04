@@ -234,19 +234,25 @@ public static class IoTiming
     /// <summary>The guest clock was set to another time (a save state's load): the device is idle. What it was reserved
     /// for belongs to the time before, and kept, the first read after a load of an earlier state waited until the guest
     /// time of the last read before the load came again.</summary>
-    internal static void ClockRestored()
+    internal static void ClockRestored() => SetDeviceIdle();
+
+    /// <summary>A game ended and another may run in this process: what the device was still to read for it is dropped, and
+    /// the next game's first read does not wait for it.</summary>
+    internal static void GameEnded() => SetDeviceIdle();
+
+    /// <summary>Tests: the device is idle from now on (device time other tests reserved does not delay this one's).</summary>
+    internal static void ResetDeviceTimeline()
+    {
+        SetDeviceIdle();
+        ResetThreadTimeline();
+    }
+
+    private static void SetDeviceIdle()
     {
         lock (s_lock)
         {
             s_deviceFreeAt = 0;
         }
-    }
-
-    /// <summary>Tests: the device is idle from now on (device time other tests reserved does not delay this one's).</summary>
-    internal static void ResetDeviceTimeline()
-    {
-        ClockRestored();
-        ResetThreadTimeline();
     }
 
     /// <summary>Per guest thread: device reads, guest time spent blocked in them, bytes (session report).</summary>

@@ -236,6 +236,7 @@ A frontend opens the library, loads a game, unloads it and may close the library
 | `GuestMemory` (the reserved 4 GB address space) | one per process, never released: a second game takes the same one (`GuestMemory.Instance`) |
 | `Jit`, `GuestClock`, `EmulationPause`, `Scheduler.Cores`, `Display.FramesPresented`, `NetConfig.Current`, `PsnAccount.Current`, `Log` | statics: one game at a time. The API asks for no more (one core instance per library) |
 | `GuestClock`'s time left out for late threads, and the ceiling of 300 ms for it | starts over when a game ends (`GuestClock.EndGameLag`); the ceiling takes 10 s to refill, and a game's threads are late at its start |
+| `IoTiming`'s device timeline (the guest time the storage is busy until) | idle when a game ends (`IoTiming.GameEnded`, in `Emulator.Dispose`): reads the closed game had queued would delay the next game's first one |
 | Fault handlers (`HostFaultAborts`, `NativeRuntime`, `HostVirtualMemory`: vectored handlers on Windows, signals elsewhere) | stay installed after the game; they pass on the faults that are not the guest's |
 | The .NET runtime (garbage collector and finalizer threads) | a Native AOT library [cannot be unloaded](https://learn.microsoft.com/dotnet/core/deploying/native-aot/libraries): the core pins itself, so closing it leaves it mapped and opening it again finds the same runtime (`NativeModulePin.PinModuleOf`; on Linux `-z nodelete`) |
 
