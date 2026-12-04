@@ -160,7 +160,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     public void AGameThatCannotLoadIsRefusedAndTheProcessGoesOn()
     {
         Call("retro_init");
-        Assert.False(LoadGame(null));
+        Assert.False(LoadGame(""));
         Assert.False(LoadGame(Path.Combine(_root, "missing 100% sure.bin")));
         string notAnExecutable = Path.Combine(_root, "other.bin");
         File.WriteAllText(notAnExecutable, "not an executable of the console");
@@ -195,7 +195,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         Call("retro_deinit");
         Call("retro_deinit");
         Call("retro_init");
-        Assert.False(LoadGame(null));
+        Assert.False(LoadGame(""));
     }
 
     /// <summary>A program's frames reach the frontend, its pad reaches the program, and a second game runs after the
@@ -685,6 +685,12 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
             case GameList.EnvironmentGetPlaylistDirectory:
                 *(nint*)data = s_playlistDirectory;
                 return s_playlistDirectory == 0 ? (byte)0 : (byte)1;
+            case GameSearch.EnvironmentSetSupportNoGame:
+                s_supportsNoGame = *(byte*)data == 1;
+                return 1;
+            case GameSearch.EnvironmentGetFileBrowserStartDirectory:
+                *(nint*)data = s_contentDirectory;
+                return 1;
             default:
                 return AddMessage(command, data);
         }

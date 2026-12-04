@@ -1,8 +1,10 @@
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
+using VitaSharp.Core.Localization;
 using VitaSharp.Core.Package;
 using VitaSharp.Core.RetroArch;
+using VitaSharp.Libretro;
 
 namespace VitaSharp.Tests;
 
@@ -10,6 +12,9 @@ namespace VitaSharp.Tests;
 public sealed unsafe partial class LibretroCoreTests
 {
     private const string Neighbour = "VSTS00002";
+
+    private static nint s_contentDirectory;
+    private static bool s_supportsNoGame;
 
     private string BoxArts => Path.Combine(_root, "thumbnails", "Sony - PlayStation Vita", "Named_Boxarts");
 
@@ -112,6 +117,62 @@ public sealed unsafe partial class LibretroCoreTests
         Assert.Equal([.. s_icon, .. new byte[91]], File.ReadAllBytes(picture));
     }
 
+    /// <summary>Started without a game, the core lists what is in the content folder and the folders in it, not deeper,
+    /// says how many games there are and ends.</summary>
+    [Fact]
+    public void WithoutAGameTheCoreMakesTheListAndEnds()
+    {
+        using var frontend = new ListingFrontend(_root);
+        string content = Path.Combine(_root, "content"), deep = Path.Combine(content, "folder", "deeper");
+        Directory.CreateDirectory(deep);
+        string eboot = InstallTitle();
+        string first = Package(Path.Combine("content", "a.vpk"), Neighbour), second = Package(Path.Combine("content", "folder", "b.vpk"), "VSTS00003");
+        Package(Path.Combine("content", "folder", "deeper", "c.vpk"), "VSTS00004");
+        for (int file = 0; file < PackageFolder.NewFiles; file++)
+        {
+            File.WriteAllText(Path.Combine(content, $"0 another console {file}.zip"), "");
+        }
+
+        s_contentDirectory = Marshal.StringToCoTaskMemUTF8(content);
+        StartWithoutAGame();
+        Assert.Equal([eboot, first, second], Paths());
+        Assert.Contains(s_messages, message => message.Text == Loc.Format("CoreGamesListed", 3, RetroArchGames.ListName) && message.Progress == -1);
+        Assert.DoesNotContain(s_messages, message => message.Text == Loc.Get("CoreNoContentFolder"));
+        Assert.Equal([TitleId], Directory.EnumerateDirectories(Path.Combine(Fs, "ux0", "app")).Select(Path.GetFileName));
+
+        // a game opens afterwards in the same process
+        Call("retro_unload_game");
+        Open(eboot);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WithoutAGameTheCoreSaysWhatIsMissing(bool hasList)
+    {
+        using ListingFrontend? frontend = hasList ? new ListingFrontend(_root) : null;
+        InstallTitle();
+        StartWithoutAGame();
+        Assert.Contains(s_messages, message => message.Text == Loc.Get("CoreNoContentFolder"));
+        Assert.Contains(s_messages, message => message.Text == (hasList
+            ? Loc.Format("CoreGamesListed", 1, RetroArchGames.ListName) : Loc.Get("CoreGamesNotListed")));
+    }
+
+    private static void StartWithoutAGame()
+    {
+        Call("retro_init");
+        Assert.True(s_supportsNoGame);
+        Assert.True(LoadGame(null), string.Join('\n', s_log));
+        int frames = 0;
+        while (!s_calls.Contains("shutdown"))
+        {
+            Assert.True(frames++ < GameSearch.ResultFrames * 2);
+            Call("retro_run");
+        }
+
+        Assert.True(frames >= GameSearch.ResultFrames);
+    }
+
     private List<string?> Paths()
     {
         return Games().Select(static game => (string?)game!["path"]).ToList();
@@ -132,6 +193,8 @@ public sealed unsafe partial class LibretroCoreTests
         {
             Marshal.FreeCoTaskMem(s_playlistDirectory);
             Marshal.FreeCoTaskMem(s_libretroPath);
+            Marshal.FreeCoTaskMem(s_contentDirectory);
+            s_contentDirectory = 0;
             s_playlistDirectory = 0;
             s_libretroPath = 0;
             VitaSharp.Core.Media.FFmpegLoader.LibraryFolder = null; // the tests' own copy

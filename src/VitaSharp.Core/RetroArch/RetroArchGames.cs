@@ -5,7 +5,12 @@ using VitaSharp.Core.Storage;
 namespace VitaSharp.Core.RetroArch;
 
 /// <summary>What an update of the list did.</summary>
-public readonly record struct GameListUpdate(int Games, int Added, int Removed);
+/// <param name="Games">The installed games.</param>
+/// <param name="Added">The new ones in the list.</param>
+/// <param name="Removed">The ones taken out of it.</param>
+/// <param name="Packaged">The games in the list that are only in a package.</param>
+/// <param name="IsComplete">Every package was read; else the next update goes on.</param>
+public readonly record struct GameListUpdate(int Games, int Added, int Removed, int Packaged = 0, bool IsComplete = true);
 
 /// <summary>The games of a data folder in one RetroArch: its playlist "Sony - PlayStation Vita", with names, core and
 /// pictures. Used by the installer and by the launcher, which keeps the list as the installed games are.</summary>
@@ -75,17 +80,20 @@ public sealed class RetroArchGames
             List(playlist, pictures, game);
         }
 
-        int added = playlist.Count - before;
+        int added = playlist.Count - before, packaged = 0;
+        bool complete = true;
         removed += _listed.Value.TakeMissing().Count(playlist.Remove);
         if (packages != null)
         {
             before = playlist.Count;
-            List(playlist, pictures, packages, games.Select(static game => game.TitleId).ToHashSet());
+            var installed = games.Select(static game => game.TitleId).ToHashSet();
+            complete = List(playlist, pictures, packages, installed);
+            packaged = packages.Files.Count(file => playlist.Contains(file) && !installed.Contains(_listed.Value.TitleOf(file) ?? ""));
             added += playlist.Count - before;
         }
 
         Save(playlist, pictures);
-        return new GameListUpdate(games.Count, added, removed);
+        return new GameListUpdate(games.Count, added, removed, packaged, complete);
     }
 
     /// <summary>Puts one game in the list; returns its name there.</summary>
@@ -142,21 +150,28 @@ public sealed class RetroArchGames
         return name;
     }
 
-    /// <summary>Puts the games that are only in a package in the list, each once, with the icon in the package.</summary>
-    private void List(RetroArchPlaylist playlist, RetroArchPictures pictures, PackageFolder packages, HashSet<string> installed)
+    /// <summary>Puts the games that are only in a package in the list, each once, with the icon in the package. Returns
+    /// whether all of them were read.</summary>
+    private bool List(RetroArchPlaylist playlist, RetroArchPictures pictures, PackageFolder packages, HashSet<string> installed)
     {
         ListedPackages listed = _listed.Value;
         int read = 0;
+        bool complete = true;
         foreach (string file in packages.Files)
         {
             string? known = listed.TitleOf(file);
             bool there = playlist.Contains(file);
-            if (known == null ? read == PackageFolder.NewFiles : IsDone(known))
+            if (known != null && IsDone(known))
             {
                 continue;
             }
 
-            read += known == null ? 1 : 0;
+            if (known == null && read++ >= PackageFolder.NewFiles)
+            {
+                complete = false;
+                continue;
+            }
+
             PackagedGame? game;
             try
             {
@@ -185,6 +200,8 @@ public sealed class RetroArchGames
                     || (there ? !pictures.Misses("Named_Boxarts", playlist.NameOf(file)) : listed.FilesOf(titleId).Any(playlist.Contains));
             }
         }
+
+        return complete;
     }
 
     private string CoreDisplayName()
