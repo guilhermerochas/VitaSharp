@@ -3603,6 +3603,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     prazo agora só conta o tempo em que o jogo anda, também na pausa do desktop e do Android. Testes: `LibretroCoreTests.Menu.cs` e
     `DisplayHoldInterleavingTests`. Falta o usuário testar no RetroArch, com uma DLL nova: abrir o menu no meio do jogo, fechar e
     ver se a imagem continua sem piscar.
+  - [x] Com o jogo parado por mais de 250 ms (menu do frontend, pausa do desktop ou do Android) no meio de uma cena, a GPU lia os
+    uniforms dela antes do fim. Esse prazo também só conta agora o tempo em que o jogo anda. Testes: `SceneGateTests`. Visto só
+    nos testes, em nenhum jogo.
   - [x] Fatia 6 (paridade de serviços com o desktop): toque na frente e atrás, movimento, vibração, câmeras com cartões AR,
     microfone, texto digitado no jogo, local, ad hoc, teclado e mouse; um teste falha quando o desktop dá ao jogo um
     serviço que o core não dá. Falta o usuário testar no RetroArch, com uma DLL nova: toque com o mouse, um jogo que usa a
