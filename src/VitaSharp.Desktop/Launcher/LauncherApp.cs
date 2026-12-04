@@ -122,6 +122,14 @@ public sealed class LauncherApp : Application
         base.OnFrameworkInitializationCompleted();
     }
 
+    /// <summary>Runs the app with another main window (the RetroArch installer).</summary>
+    internal static int RunWindow(Func<Window> window)
+    {
+        HideOwnConsole();
+        StartupOverride = desktop => desktop.MainWindow = window();
+        return Run([]);
+    }
+
     public static int Run(string[] args)
     {
         if (StartupOverride == null)

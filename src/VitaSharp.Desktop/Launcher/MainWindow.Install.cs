@@ -627,74 +627,7 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>The license of a package: a work.bin/.rif file chosen with the picker, or a zRIF pasted in the text
-    /// field (the text NoNpDrm and pkg2zip lists give). Returns the file path or the zRIF text; null when cancelled.</summary>
-    async Task<string?> AskPkgLicense(string pkg, PkgInfo? info = null)
-    {
-        string? result = null;
-        Window? dlg = null;
-        var zrif = new TextBox { Watermark = S.ZrifWatermark, AcceptsReturn = false, TextWrapping = TextWrapping.Wrap, MinHeight = 60, CornerRadius = new CornerRadius(12) };
-        var error = _k.Wrap("", 12.5, static p => p.Danger).Also(t => t.IsVisible = false);
-        void Fail(string message)
-        {
-            error.Text = message;
-            error.IsVisible = true;
-        }
-        void Submit()
-        {
-            string text = new((zrif.Text ?? "").Where(c => !char.IsWhiteSpace(c)).ToArray());
-            if (text.Length == 0)
-            {
-                Fail(S.ZrifEmpty);
-                return;
-            }
-            if (!Zrif.LooksLikeZrif(text))
-            {
-                Fail(S.ZrifNot);
-                return;
-            }
-            try
-            {
-                Zrif.Decode(text);
-            }
-            catch (Exception e)
-            {
-                Fail(S.ZrifUnreadable(e.Message));
-                return;
-            }
-            result = text;
-            dlg?.Close();
-        }
-        var install = _k.Primary(S.Install, null, Submit, 40, 100);
-        var file = _k.Secondary(S.ChooseLicenseFile, "key", async () =>
-        {
-            var lics = await dlg!.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-            {
-                Title = S.PickLicenseTitle,
-                FileTypeFilter = [new FilePickerFileType(S.LicenseFileType) { Patterns = ["*.bin", "*.rif"] }, FilePickerFileTypes.All],
-            });
-            if (lics.FirstOrDefault()?.TryGetLocalPath() is { } path)
-            {
-                result = path;
-                dlg.Close();
-            }
-        }, 40);
-        var cancel = _k.Secondary(S.Cancel, null, () => dlg?.Close(), 40);
-        var buttons = _k.HStack(8, cancel, install);
-        buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        var panel = _k.VStack(12, _k.Heading(S.LicenseFor(Path.GetFileName(pkg)), 18),
-            info != null ? _k.Text(S.PkgNeedsLicense(info), 13, FontWeight.SemiBold, static p => p.Accent) : null,
-            _k.Wrap(S.LicenseText, 13.5, static p => p.TextSoft), zrif, file.Also(f => f.HorizontalAlignment = HorizontalAlignment.Left), error, buttons);
-        panel.Margin = new Thickness(24);
-        dlg = Dialog(panel, 500);
-        if (LicenseDialogForTests is { } hook)
-        {
-            dlg.Opened += (_, _) => hook(dlg, zrif, Submit);
-        }
-
-        await dlg.ShowDialog(this);
-        return result;
-    }
+    Task<string?> AskPkgLicense(string pkg, PkgInfo? info = null) => PkgLicenseDialog.Ask(this, _k, pkg, info, LicenseDialogForTests);
 
     /// <summary>ui-render's install check: called when the license dialog opens with the dialog, its zRIF field and
     /// the "Instalar" action.</summary>

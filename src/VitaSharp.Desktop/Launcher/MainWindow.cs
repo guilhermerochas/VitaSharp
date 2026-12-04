@@ -1051,7 +1051,7 @@ public sealed partial class MainWindow : Window
         return result;
     }
 
-    Window Dialog(Control content, double width)
+    internal static Window Dialog(Control content, double width)
     {
         Window dialog = new()
         {

@@ -3,10 +3,12 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Storage;
 using VitaSharp.Core.Util;
 using VitaSharp.Libretro;
+using VitaSharp.RetroArch;
 
 namespace VitaSharp.Tests;
 
@@ -304,6 +306,21 @@ public sealed unsafe class LibretroCoreTests : IDisposable
         {
             Assert.Equal(before.Order(), Directory.GetFileSystemEntries(other, "*", SearchOption.AllDirectories).Order());
         }
+    }
+
+    /// <summary>A game installed for RetroArch opens in the core from the path in RetroArch's playlist.</summary>
+    [Fact]
+    public void AGameInstalledForRetroArchOpensFromItsPlaylist()
+    {
+        string archive = Path.Combine(_root, "game.vpk");
+        SyntheticTitle.WriteVpk(archive);
+        File.WriteAllText(Path.Combine(_root, "retroarch.cfg"), $"system_directory = \"{_root}\"");
+        new RetroArchSetup(RetroArchFolders.Read(_root)).InstallGame(archive);
+        string playlist = File.ReadAllText(Path.Combine(_root, "playlists", "Sony - PlayStation Vita.lpl"));
+
+        Call("retro_init");
+        Assert.True(LoadGame((string?)JsonNode.Parse(playlist)!["items"]![0]!["path"]), string.Join('\n', s_log));
+        RunUntil(SyntheticTitle.Idle);
     }
 
     /// <summary>The file RetroArch reads about the core says what the core itself says.</summary>

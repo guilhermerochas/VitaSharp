@@ -49,7 +49,8 @@ Projetos em `src/`: `VitaSharp.Core` (CPU, HLE, kernel, memória; sem janela nem
 (o tradutor de shaders: programas GXP/USSE do Vita para o GLSL compilado em SPIR-V, sem estado do emulador; usado pelo
 core, pelo renderizador Vulkan, pelo comando `shadercorpus` do Desktop e pelo Android, e compila sozinho com `dotnet
 build src/VitaSharp.Gxm.Shader`), `VitaSharp.Renderer.Vulkan`, `VitaSharp.Desktop`, `VitaSharp.Mobile.Core`,
-`VitaSharp.Android`, `VitaSharp.Libretro` (o core libretro: [build e desenho, em inglês](notes/libretro.md)) e
+`VitaSharp.Android`, `VitaSharp.Libretro` (o core libretro: [build e desenho, em inglês](notes/libretro.md)),
+`VitaSharp.RetroArch` (instala o core e os jogos no RetroArch) e
 `VitaSharp.Core.Generators` (geradores de código). O projeto do tradutor não pode referenciar o
 core: o que os dois usam (`GxmFormats`, `GxmColorSurface`, as structs de vértice e de blend) fica no tradutor, e o que
 mexe com a memória do guest ou com arquivos (`GxmBlendInfoReader`, `GxpScanner`, `ShaderRecipeStore`) fica no core.
