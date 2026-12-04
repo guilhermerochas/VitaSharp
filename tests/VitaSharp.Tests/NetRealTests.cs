@@ -267,6 +267,81 @@ public sealed class NetRealTests(GuestMemoryFixture fx) : IDisposable
         Assert.Equal(Net.EBADF, await recv2.WaitAsync(TimeSpan.FromSeconds(10)));
     }
 
+    /// <summary>A thread blocked on a socket that is aborted and closed at once sees the abort (EINTR), not the close.</summary>
+    [Theory]
+    [InlineData("sceNetRecv")]
+    [InlineData("sceNetRecvfrom")]
+    [InlineData("sceNetRecvmsg")]
+    [InlineData("sceNetAccept")]
+    [InlineData("sceNetSend")]
+    public async Task AnAbortBeforeTheCloseIsWhatTheBlockedCallSees(string function)
+    {
+        Net net = NewNet();
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        int s = Call(net, "sceNetSocket", "a", 2, function is "sceNetAccept" or "sceNetSend" ? 1 : 2, 0);
+        uint buffer = Alloc(0x10000);
+        object[] arguments;
+        if (function == "sceNetSend")
+        {
+            Assert.Equal(0, Call(net, "sceNetConnect", s, Sa(((IPEndPoint)server.LocalEndpoint).Port), 16u)); // nobody reads it
+            while (Call(net, "sceNetSend", s, buffer, 0x10000u, 0x80 /* DONTWAIT */) > 0)
+            {
+            }
+
+            arguments = [s, buffer, 1u, 0];
+        }
+        else
+        {
+            Assert.Equal(0, Call(net, "sceNetBind", s, Sa(0), 16u));
+            if (function == "sceNetAccept")
+            {
+                Assert.Equal(0, Call(net, "sceNetListen", s, 1));
+            }
+
+            uint vector = Alloc(8), message = Alloc(0x1C);
+            GuestMemory.W32(vector, buffer);
+            GuestMemory.W32(vector + 4, 8);
+            GuestMemory.Fill(message, 0, 0x1C);
+            GuestMemory.W32(message + 8, vector);
+            GuestMemory.W32(message + 0xC, 1);
+            arguments = function switch
+            {
+                "sceNetRecv" => [s, buffer, 8u, 0],
+                "sceNetRecvfrom" => [s, buffer, 8u, 0, 0u, 0u],
+                "sceNetRecvmsg" => [s, message, 0],
+                _ => [s, 0u, 0u],
+            };
+        }
+
+        Task<int> waiter = Task.Run(() =>
+        {
+            int result;
+            do
+            {
+                result = Call(net, function, arguments); // a send goes on while the host still finds room for a byte
+            }
+            while (result > 0);
+            return result;
+        });
+        bool closed = false;
+        while (!closed)
+        {
+            WaitUntilBlocked(() => net.BlockedWaits, waiter);
+            lock (net.WaitGate) // the blocked thread runs again only after both calls
+            {
+                if (net.BlockedWaits > 0)
+                {
+                    Assert.Equal(0, Call(net, "sceNetSocketAbort", s, 0));
+                    Assert.Equal(0, Call(net, "sceNetSocketClose", s));
+                    closed = true;
+                }
+            }
+        }
+
+        Assert.Equal(Net.EINTR, await waiter.WaitAsync(TimeSpan.FromSeconds(30)));
+    }
+
     [Fact]
     public async Task UdpSendtoRecvfrom()
     {

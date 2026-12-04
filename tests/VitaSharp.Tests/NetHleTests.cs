@@ -226,6 +226,34 @@ public sealed class NetHleTests(GuestMemoryFixture fx)
         Assert.Equal(Net.EBADF, Call(net, "sceNetSocketClose", s));
     }
 
+    /// <summary>A thread blocked in a receive when its socket is aborted and closed at once sees the abort, as on the
+    /// console (libmtp ends its search for PCs that way and takes any other error as a lost network).</summary>
+    [Theory]
+    [InlineData("sceNetRecv")]
+    [InlineData("sceNetRecvfrom")]
+    [InlineData("sceNetRecvmsg")]
+    public async Task AnAbortBeforeTheCloseIsWhatTheBlockedReceiveSees(string function)
+    {
+        var net = new Net();
+        int s = Call(net, "sceNetSocket", "u", 2, 2, 0);
+        uint message = fx.Memory.Alloc(0x1C, "msg");
+        object[] arguments = function switch
+        {
+            "sceNetRecv" => [s, 0u, 0u, 0],
+            "sceNetRecvfrom" => [s, 0u, 0u, 0, 0u, 0u],
+            _ => [s, message, 0],
+        };
+        Task<int> waiter = Task.Run(() => Call(net, function, arguments));
+        WaitUntilBlocked(() => net.BlockedWaits, waiter);
+        lock (net.WaitGate) // the blocked thread runs again only after both calls
+        {
+            Assert.Equal(0, Call(net, "sceNetSocketAbort", s, 0));
+            Assert.Equal(0, Call(net, "sceNetSocketClose", s));
+        }
+
+        Assert.Equal(Net.EINTR, await waiter.WaitAsync(TimeSpan.FromSeconds(30)));
+    }
+
     [Fact]
     public async Task RudpPollWaitBlocksUntilCancel()
     {
