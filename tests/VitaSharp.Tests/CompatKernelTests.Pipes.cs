@@ -5,7 +5,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>The compat kernel's message pipes, with and without a buffer. The bytes, counts and errors are the ones
 /// pspautotests' threads/msgpipe recorded on a PSP.</summary>
-public sealed partial class CompatKernelTests
+public partial class CompatKernelTests
 {
     private const uint Full = 0;
     private const uint Asap = 1;

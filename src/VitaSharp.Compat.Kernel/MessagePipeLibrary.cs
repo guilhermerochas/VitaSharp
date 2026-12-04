@@ -29,6 +29,13 @@ internal sealed class CompatMessagePipe(string name, uint attributes, uint addre
 
     public uint FreeBytes => size - _used;
 
+    public override void Transfer(CompatStateStream stream)
+    {
+        base.Transfer(stream);
+        _first = stream.Value(_first);
+        _used = stream.Value(_used);
+    }
+
     public override bool IsServedByPriority(CompatThread thread)
     {
         return (Attributes & (Receives(thread.Wait) ? AttributeReceiversByPriority : AttributeByPriority)) != 0;

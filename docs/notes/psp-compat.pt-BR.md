@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=537c0d8fa6c222954a17c2a332844f06aa7f7c8e7a25a74040875dba8f0e9bfd -->
+<!-- pair: psp-compat.md sha256=256a6f228d8eb57566029c722754d8cfb94e4574f3dbb2a38ad85fab0d666224 -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -512,7 +512,9 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
 3. Feita: semáforos, event flags, mutexes, mutexes leves, caixas de mensagens, pools e callbacks
    (`CompatKernelTests.Synchronization`, `.Pools`, `.Callbacks`). Faltam os message pipes.
 4. Feita: interrupções, vblank, alarmes, timers virtuais, tempo do sistema, o halt do núcleo, o kernel sob o
-   `CompatCoreRunner` (`CompatKernelTests.Interrupts`). Falta (4b): o save state dele; com ele rodando não dá para salvar.
+   `CompatCoreRunner` (`CompatKernelTests.Interrupts`). Também feito (4b): o save state
+   dele (`CompatKernelReloadTests`: todos os testes do kernel de novo, salvos e carregados num kernel novo a cada passo).
+   Falta: o salvamento espera enquanto o ScePspemu tem um pedido do título; se ele não responde, é recusado com o nome do pedido.
 5. Feita: ScePspemu: handshake, pedidos e respostas, o título que ele indica, arquivos (`IoFileMgrForUser`) e
    `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Falta (5b): as chamadas assíncronas, `sceIoChstat`,
    `sceIoDevctl`, `sceIoIoctl`, `flash0:`.

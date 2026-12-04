@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=cd2f82f597b41f6346b746476969609f42579d6c7c87b6018a97eaad4242c997 -->
+<!-- pair: psp-compat.pt-BR.md sha256=e01832c6b889a5c8d5e4d8e593667bef247e0062f3b30744e743bd344fac4f7a -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -532,7 +532,9 @@ Slices (40 minutes each, each with synthetic modules):
 3. Done: semaphores, event flags, mutexes, light mutexes, message boxes, message pipes, pools and callbacks
    (`CompatKernelTests.Synchronization`, `.Pools`, `.Pipes`, `.Callbacks`).
 4. Done: interrupts, vertical blank, alarms, virtual timers, system time, the core's halt, the kernel under
-   `CompatCoreRunner` (`CompatKernelTests.Interrupts`). Left (4b): its save state; a state cannot be saved with it running.
+   `CompatCoreRunner` (`CompatKernelTests.Interrupts`). Also done (4b): its save
+   state (`CompatKernelReloadTests`: every test of the kernel again, saved and loaded into a new kernel at each step). Left:
+   a save waits while ScePspemu has a request of the title's; after that the state is refused with the request's name.
 5. Done: ScePspemu: handshake, requests and answers, the title it names, files (`IoFileMgrForUser`) and
    `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Left (5b): the asynchronous calls, `sceIoChstat`, `sceIoDevctl`,
    `sceIoIoctl`, `flash0:`.

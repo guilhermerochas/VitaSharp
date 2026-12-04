@@ -76,4 +76,25 @@ public sealed class CompatWait
 
     /// <summary>The thread's notified callbacks run while it waits (the "CB" calls).</summary>
     public bool RunsCallbacks { get; set; }
+
+    internal static CompatWait Transfer(CompatStateStream stream, CompatWait wait)
+    {
+        return stream.Object(wait, static _ => new CompatWait(), kept => kept.Transfer(stream))!;
+    }
+
+    private void Transfer(CompatStateStream stream)
+    {
+        Kind = stream.Value(Kind);
+        Uid = stream.Value(Uid);
+        Order = stream.Value(Order);
+        Value = stream.Value(Value);
+        VblankTarget = stream.Value(VblankTarget);
+        Mode = stream.Value(Mode);
+        ResultAddress = stream.Value(ResultAddress);
+        BufferAddress = stream.Value(BufferAddress);
+        MovedBytes = stream.Value(MovedBytes);
+        WakeTimeUs = stream.Optional(WakeTimeUs);
+        TimeoutAddress = stream.Value(TimeoutAddress);
+        RunsCallbacks = stream.Value(RunsCallbacks);
+    }
 }

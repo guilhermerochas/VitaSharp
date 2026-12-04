@@ -4,7 +4,7 @@ using static VitaSharp.Tests.AllegrexAsm;
 namespace VitaSharp.Tests;
 
 /// <summary>The compat kernel's callbacks: when they run, with what, and how the wait they interrupt goes on.</summary>
-public sealed partial class CompatKernelTests
+public partial class CompatKernelTests
 {
     /// <summary>A thread's beginning: it makes a callback, whose id goes to "callback id", and goes on with what follows.</summary>
     private static CompatPrxBuilder MakeCallback(CompatPrxBuilder program)

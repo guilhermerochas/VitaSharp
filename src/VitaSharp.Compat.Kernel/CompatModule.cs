@@ -51,6 +51,30 @@ public sealed record CompatModule(int Uid, string Name, uint Address, uint Size,
     /// <summary>The file it came in.</summary>
     public CompatProgramKind File { get; init; }
 
+    internal static CompatModule? Transfer(CompatStateStream stream, CompatModule? module)
+    {
+        return stream.Object(
+            module,
+            kept => new CompatModule(
+                stream.Value(kept?.Uid ?? 0),
+                stream.Name(kept?.Name),
+                stream.Value(kept?.Address ?? 0),
+                stream.Value(kept?.Size ?? 0),
+                stream.Value(kept?.Entry ?? 0),
+                stream.Value(kept?.GlobalPointer ?? 0))
+            {
+                StopEntry = stream.Value(kept?.StopEntry ?? 0),
+                StartThread = stream.Value(kept?.StartThread ?? default),
+                StopThread = stream.Value(kept?.StopThread ?? default),
+                AttributesAndVersion = stream.Value(kept?.AttributesAndVersion ?? 0),
+                Segments = stream.Items(kept?.Segments ?? [], stream.Value),
+                Sizes = stream.Value(kept?.Sizes ?? default),
+                RelocationCount = stream.Value(kept?.RelocationCount ?? 0),
+                File = stream.Value(kept?.File ?? default),
+            },
+            kept => kept.Status = stream.Value(kept.Status));
+    }
+
     /// <summary>True for an address inside the module.</summary>
     public bool Contains(uint address)
     {

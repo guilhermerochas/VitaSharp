@@ -21,6 +21,13 @@ internal class CompatMutex(string name, uint attributes, int initialCount) : Com
     /// <summary>The light mutex's errors are the mutex's, this much further.</summary>
     public virtual uint ErrorOffset => 0;
 
+    public override void Transfer(CompatStateStream stream)
+    {
+        base.Transfer(stream);
+        LockThread = stream.Value(LockThread);
+        LockCount = stream.Value(LockCount);
+    }
+
     public override bool TryGive(CompatKernel kernel, CompatThread thread)
     {
         if (LockCount != 0 && LockThread != thread.Uid)
@@ -76,6 +83,12 @@ internal sealed class CompatLightMutex(string name, uint attributes, int initial
     {
         get => (int)memory.Read32(workArea);
         set => memory.Write32(workArea, (uint)value);
+    }
+
+    /// <summary>The lock itself is in the title's memory.</summary>
+    public override void Transfer(CompatStateStream stream)
+    {
+        Uid = stream.Value(Uid);
     }
 
     /// <summary>The id in a work area.</summary>

@@ -112,6 +112,11 @@ public sealed class CompatMemoryPartition(uint start, uint size)
         return _blocks.RemoveAll(block => block.Start == address) != 0;
     }
 
+    internal void Transfer(CompatStateStream stream)
+    {
+        stream.Values(_blocks);
+    }
+
     private static uint RoundUp(uint length)
     {
         return (length + Granularity - 1) / Granularity * Granularity;

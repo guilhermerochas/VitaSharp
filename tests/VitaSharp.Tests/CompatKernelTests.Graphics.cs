@@ -6,7 +6,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>The GE's display lists: the queue, the stall address, the title's functions at a signal and at a list's end, and
 /// the GE's state. The answers are the ones pspautotests' gpu/ge and gpu/signals recorded on a PSP.</summary>
-public sealed partial class CompatKernelTests
+public partial class CompatKernelTests
 {
     private const string Graphics = "sceGe_user";
     private const int S3 = 19;

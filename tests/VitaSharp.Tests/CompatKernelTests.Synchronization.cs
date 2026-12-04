@@ -5,7 +5,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>The compat kernel's semaphores and event flags: who gets them and in which order, timeouts, cancel and
 /// delete, and each call's errors.</summary>
-public sealed partial class CompatKernelTests
+public partial class CompatKernelTests
 {
     private const uint ByPriority = 0x100;
     private const uint Multiple = 0x200;
@@ -62,7 +62,7 @@ public sealed partial class CompatKernelTests
         Run(module, 0);
         for (int cycles = 0; cycles < 100_000_000 && _kernel.State == CompatKernelState.Running; cycles += slice)
         {
-            _kernel.Run(slice);
+            RunKernel(slice);
         }
 
         Assert.Equal(CompatKernelState.Exited, _kernel.State);

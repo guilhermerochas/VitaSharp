@@ -6,7 +6,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>ScePspemu on the other side (<see cref="CompatTestHost"/>): the handshake, the requests and the title's files.
 /// The error codes are the ones pspautotests' io/file recorded on a PSP.</summary>
-public sealed partial class CompatKernelTests
+public partial class CompatKernelTests
 {
     private const string FileCalls = "IoFileMgrForUser";
     private const string TitleDirectory = "/PSP/GAME/TEST";
@@ -20,7 +20,7 @@ public sealed partial class CompatKernelTests
         _host.Directories.Add(TitleDirectory);
         _host.SetTitle("ms0:" + TitleDirectory + "/EBOOT.PBP");
         _kernel.ConnectToHost();
-        _kernel.Run(cycles);
+        RunKernel(cycles);
     }
 
     /// <summary>The same with a program that ends by itself; returns the <paramref name="results"/> words it kept.</summary>
@@ -85,7 +85,7 @@ public sealed partial class CompatKernelTests
         Assert.Contains(_kernel.DiagnosticLines(), line => line.StartsWith("compat kernel: ScePspemu: handshake Ready, title ms0:", StringComparison.Ordinal));
 
         _host.Shake();
-        _kernel.Run(1_000_000);
+        RunKernel(1_000_000);
 
         Assert.Equal(CompatKernelState.Exited, _kernel.State);
     }
@@ -103,7 +103,7 @@ public sealed partial class CompatKernelTests
         }
 
         _kernel.ConnectToHost();
-        _kernel.Run(1000);
+        RunKernel(1000);
 
         Assert.Equal((CompatKernelState.Failed, $"title ms0:/EBOOT.PBP not started: {error}"), (_kernel.State, _kernel.Failure));
         Assert.Equal(0, _host.OpenCount);
@@ -253,11 +253,11 @@ public sealed partial class CompatKernelTests
         _kernel.ConnectToHost();
         for (int i = 0; i < 100_000 && _host.Commands.Count(command => command == 0xC67) < 3; i++)
         {
-            _kernel.Run(1);
+            RunKernel(1);
         }
 
         _host.Answers = false;
-        _kernel.Run(1_000_000);
+        RunKernel(1_000_000);
 
         Assert.Equal(CompatKernelState.Running, _kernel.State);
         IReadOnlyList<string> lines = _kernel.DiagnosticLines();
@@ -266,7 +266,7 @@ public sealed partial class CompatKernelTests
         Assert.Contains("compat kernel: open file 4: ms0:/two, flags 0x1", lines);
 
         _host.AnswerAll();
-        _kernel.Run(1_000_000);
+        RunKernel(1_000_000);
 
         Assert.Equal(CompatKernelState.Exited, _kernel.State);
         Assert.Equal([3u, 4u, 1u], Words(program, "results", 3));
@@ -282,7 +282,7 @@ public sealed partial class CompatKernelTests
         _host.RingVirtual(10);
         Assert.False(_host.VirtualTaken(10));
 
-        _kernel.Run(1000);
+        RunKernel(1000);
 
         Assert.True(_host.VirtualTaken(10));
         Assert.Equal(CompatKernelState.Running, _kernel.State);

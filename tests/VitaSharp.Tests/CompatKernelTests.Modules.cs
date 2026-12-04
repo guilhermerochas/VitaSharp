@@ -7,7 +7,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>Program files of the compat kernel: the PBP container, packed relocations, variables that go from module to
 /// module, and the title's own calls to load, start, stop and unload modules.</summary>
-public sealed partial class CompatKernelTests
+public partial class CompatKernelTests
 {
     private const string ModuleCalls = "ModuleMgrForUser";
     private const string TestLibrary = "TestLibrary";

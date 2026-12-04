@@ -9,7 +9,7 @@ namespace VitaSharp.Tests;
 /// The compat core's kernel in C# (docs/notes/psp-compat.md "Reimplemented kernel"): modules built here in memory run on
 /// the Allegrex and call it. One test per contract: load, relocation, imports by NID, system calls, threads, unknown NID.
 /// </summary>
-public sealed partial class CompatKernelTests
+public partial class CompatKernelTests
 {
     private const string Threads = "ThreadManForUser";
     private const string MemoryCalls = "SysMemUserForUser";
@@ -20,9 +20,9 @@ public sealed partial class CompatKernelTests
     private const uint FirstModule = 0x08804000;
 
     private readonly CompatTestHost _host = new();
-    private readonly AllegrexCore _core;
+    private AllegrexCore _core;
     private readonly MemoryStream _output = new();
-    private readonly CompatKernel _kernel;
+    private CompatKernel _kernel;
 
     public CompatKernelTests()
     {
@@ -48,7 +48,7 @@ public sealed partial class CompatKernelTests
     {
         uint thread = _kernel.StartModule((uint)module.Uid, "umd0:/EBOOT.BIN\0"u8);
         Assert.False(CompatKernelError.IsError(thread), $"0x{thread:X8}");
-        _kernel.Run(cycles);
+        RunKernel(cycles);
     }
 
     /// <summary>write(1, label, length)</summary>
@@ -262,7 +262,7 @@ public sealed partial class CompatKernelTests
         Run(module, 0);
         for (int cycles = 0; cycles < 1_000_000 && _kernel.State == CompatKernelState.Running; cycles += slice)
         {
-            _kernel.Run(slice);
+            RunKernel(slice);
         }
 
         Assert.Equal(CompatKernelState.Exited, _kernel.State);
@@ -279,7 +279,7 @@ public sealed partial class CompatKernelTests
         Run(new CompatPrxBuilder("asleep").Call(Threads, "sceKernelSleepThread"));
 
         Assert.Equal(CompatKernelState.Idle, _kernel.State);
-        Assert.Equal(0, _kernel.Run(1000));
+        Assert.Equal(0, RunKernel(1000));
     }
 
     /// <summary>A NID nothing answers: the console's error for the caller, which goes on, one log line with the module

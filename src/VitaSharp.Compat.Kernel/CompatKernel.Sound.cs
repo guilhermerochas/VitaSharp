@@ -27,6 +27,16 @@ internal sealed class CompatSoundChannel(int number)
     /// <summary>The frames still to play. A buffer of 0 has them too, without playing.</summary>
     public uint Rest { get; set; }
 
+    public void Transfer(CompatStateStream stream)
+    {
+        Frames = stream.Value(Frames);
+        IsMono = stream.Value(IsMono);
+        Left = stream.Value(Left);
+        Right = stream.Value(Right);
+        Buffer = stream.Value(Buffer);
+        Rest = stream.Value(Rest);
+    }
+
     public uint FrameSize => IsMono ? StereoFrameSize / 2 : StereoFrameSize;
 }
 

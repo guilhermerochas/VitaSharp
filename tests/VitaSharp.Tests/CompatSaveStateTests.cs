@@ -3,6 +3,8 @@ using VitaSharp.Core;
 using VitaSharp.Core.Compat;
 using VitaSharp.Core.Compat.Allegrex;
 using VitaSharp.Core.Compat.Ge;
+using VitaSharp.Core.Compat.Kernel;
+using VitaSharp.Core.Compat.Psp;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
@@ -337,6 +339,70 @@ public sealed class CompatSaveStateTests
             loaded.Go();
             uint[] afterLoad = loaded.WaitForResults();
             Assert.Equal(neverSaved, afterLoad);
+        }
+        finally
+        {
+            File.Delete(statePath);
+        }
+    }
+
+    /// <summary>A title on the reimplemented kernel: it wakes every millisecond, counts in a register and in the results, and
+    /// ends when the test lets it go.</summary>
+    private static void StartKernelTitle(Session session)
+    {
+        CompatPrxBuilder program = new("waits");
+        uint again = program.Code(AllegrexAsm.Addiu(S0, S0, 1), AllegrexAsm.Lui(AllegrexAsm.T0, 0x8820), AllegrexAsm.Sw(S0, AllegrexAsm.T0, 0)).Size - 12;
+        program.Set(AllegrexAsm.A0, 1000).Call("ThreadManForUser", "sceKernelDelayThread");
+        program.Code(AllegrexAsm.Lui(AllegrexAsm.T0, 0x8820), AllegrexAsm.Lw(AllegrexAsm.T1, AllegrexAsm.T0, GoWord * 4));
+        program.Code(AllegrexAsm.Beq(AllegrexAsm.T1, AllegrexAsm.Zero, ((int)again - (int)program.Size - 4) / 4), AllegrexAsm.Nop);
+        program.Code(AllegrexAsm.Ori(AllegrexAsm.T1, AllegrexAsm.Zero, (int)DoneMarker), AllegrexAsm.Sw(AllegrexAsm.T1, AllegrexAsm.T0, 24));
+        program.Call("LoadExecForUser", "sceKernelExitGame");
+        session.Emu.PspKernelSetting = PspKernelSetting.Reimplementation;
+        session.Emu.KeysFolder = Path.Combine(session.Harness.Root, "keys");
+        string pcff = session.Emu.Vfs.Resolve("vs0:app/NPXS10028/pcff.bin", forWrite: true)!;
+        Directory.CreateDirectory(Path.GetDirectoryName(pcff)!);
+        File.WriteAllBytes(pcff, PcffPackageTests.Package(("/kd/pspbtcnf.bin", PcffPackageTests.PspModule(PspKernelChoice.KernelTag))));
+        session.Harness.OnGuest(_ =>
+        {
+            uint bases = session.Harness.Alloc(8);
+            Assert.Equal(0, Call(session.Compat, "sceCompatAllocCdramWithHole", bases));
+            uint window = GuestMemory.R32(bases);
+            GuestMemory.W32(window + 0x1FF0000, 0x123);
+            Assert.Equal(0, Call(session.Compat, "sceCompatInitEx", 1));
+            GuestMemory.WriteCString(window + 0x1FF0008, "ms0:/EBOOT.PBP", 0x40);
+            Assert.Equal(0, session.Compat.ReleaseCoreForTests());
+            Assert.Equal(0, Call(session.Compat, "sceCompatWaitSpecialRequest", 1));
+            PspKernelSourceTests.ServeTitle(session.Harness, window, program.Build());
+        });
+    }
+
+    /// <summary>The whole way for the reimplemented kernel: saved while its title waits, loaded into an emulator that never
+    /// ran one, the title counts on from where it was and ends. Before, the save was refused.</summary>
+    [Fact]
+    public void ATitleOnTheReimplementedKernelGoesOnAfterALoad()
+    {
+        string statePath = Path.Combine(Path.GetTempPath(), $"vitasharp-compatkernel-{Guid.NewGuid():N}.vss");
+        try
+        {
+            uint savedCount;
+            using (Session saved = new(_fixture, "compatkernel-save"))
+            {
+                StartKernelTitle(saved);
+                Until(() => saved.Word(0) > 5, "the title to count");
+                SaveStates.Save(saved.Emu, statePath, timeoutMs: 60_000);
+                savedCount = saved.Word(0);
+            }
+
+            using Session loaded = new(_fixture, "compatkernel-load");
+            Assert.Null(loaded.Compat.ReimplementedKernel);
+            SaveStates.Load(loaded.Emu, statePath);
+            CompatKernel kernel = loaded.Compat.ReimplementedKernel!;
+            uint loadedCount = loaded.Word(0);
+            Assert.InRange(loadedCount, 6u, savedCount);
+            Until(() => loaded.Word(0) > loadedCount + 3, "the title to count on");
+            loaded.Go();
+            Until(() => loaded.Word(6) == DoneMarker && kernel.State == CompatKernelState.Exited, "the title to end");
+            Assert.Null(loaded.Compat.Runner?.Failure);
         }
         finally
         {

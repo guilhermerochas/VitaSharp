@@ -1,5 +1,6 @@
 using VitaSharp.Core.Compat;
 using VitaSharp.Core.Compat.Allegrex;
+using VitaSharp.Core.Compat.Kernel;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.SaveState;
 
@@ -48,10 +49,11 @@ public sealed partial class Compat : IServiceThreadOwner
         {
             SnapshotReader core = r.ReadBlock();
 
-            // the running session's core thread is the saved one's: it runs the loaded state on the same core
-            if (_runner == null || _core is not ISnapshotState)
+            // the running session's core thread is the saved one's: it runs the loaded state on the same core, unless that
+            // is another kind of core
+            if (_runner == null || _core is not ISnapshotState || _core is CompatKernelCore != _runsReimplementedKernel)
             {
-                _core = CoreFactory(_bus);
+                ReplaceCore();
             }
 
             if (_core is not ISnapshotState state)
@@ -80,6 +82,30 @@ public sealed partial class Compat : IServiceThreadOwner
         else
         {
             _runner = null;
+        }
+    }
+
+    /// <summary>The core a loaded state runs on: the reimplemented kernel's, or the plain one.</summary>
+    void ReplaceCore()
+    {
+        _core?.Stop();
+        _reimplementedKernel = null;
+        _bootCore = null;
+        if (_runsReimplementedKernel)
+        {
+            _bootCore = new AllegrexCore(_bus);
+            _reimplementedKernel = new CompatKernel(_bootCore, CompatClockMhz, _hardware);
+            _core = new CompatKernelCore(_reimplementedKernel, hasHost: true);
+        }
+        else
+        {
+            _core = CoreFactory(_bus);
+        }
+
+        ConnectCodeWrites();
+        if (_core != null)
+        {
+            _runner?.UseCore(_core);
         }
     }
 

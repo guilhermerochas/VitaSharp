@@ -15,7 +15,20 @@ internal enum CompatModuleCallKind
 /// <summary>A start or stop function that runs, on its own thread, for <paramref name="Caller"/>.</summary>
 /// <param name="StatusAddress">Where its result goes; 0: nowhere.</param>
 /// <param name="ExitStatus">What the caller ends with (<see cref="CompatModuleCallKind.StopAndUnload"/>).</param>
-internal sealed record CompatModuleCall(CompatModuleCallKind Kind, CompatModule Module, CompatThread Caller, uint StatusAddress, uint ExitStatus);
+internal sealed record CompatModuleCall(CompatModuleCallKind Kind, CompatModule Module, CompatThread Caller, uint StatusAddress, uint ExitStatus)
+{
+    public static CompatModuleCall? Transfer(CompatStateStream stream, CompatModuleCall? call)
+    {
+        return stream.Object(
+            call,
+            kept => new CompatModuleCall(
+                stream.Value(kept?.Kind ?? default),
+                CompatModule.Transfer(stream, kept?.Module)!,
+                CompatThread.Transfer(stream, kept?.Caller)!,
+                stream.Value(kept?.StatusAddress ?? 0),
+                stream.Value(kept?.ExitStatus ?? 0)));
+    }
+}
 
 /// <summary>The compat kernel's modules: load, start, stop and unload. A module's start and stop functions run on a thread
 /// of their own while the caller waits; their result decides what becomes of the module.</summary>

@@ -44,6 +44,20 @@ internal sealed class CompatSubInterrupt(uint interrupt, uint number) : CompatIn
         _argument = argument;
     }
 
+    public static CompatSubInterrupt? Transfer(CompatStateStream stream, CompatSubInterrupt? handler)
+    {
+        return stream.Object(
+            handler,
+            kept => new CompatSubInterrupt(stream.Value(kept?.Interrupt ?? 0), stream.Value(kept?.Number ?? 0)),
+            kept =>
+            {
+                kept._entry = stream.Value(kept._entry);
+                kept._argument = stream.Value(kept._argument);
+                kept.Enabled = stream.Value(kept.Enabled);
+                kept.Calls = stream.Value(kept.Calls);
+            });
+    }
+
     /// <summary>(sub-interrupt, argument)</summary>
     public override void SetArguments(CompatKernel kernel, CompatThread context)
     {
@@ -69,7 +83,7 @@ public sealed partial class CompatKernel
     private const uint VblankBit = 1u << PspInterrupt.Vblank;
 
     private readonly PspHardware _hardware;
-    private readonly CompatThread _interruptContext = new(0, "interrupt", 0, 0, 0, 0, 0, 0);
+    private CompatThread _interruptContext = new(0, "interrupt", 0, 0, 0, 0, 0, 0);
     private readonly SortedDictionary<(uint Interrupt, uint Number), CompatSubInterrupt> _subInterrupts = [];
     private readonly List<CompatInterruptHandler> _pendingInterrupts = [];
     private CompatInterruptHandler? _runningInterrupt;
