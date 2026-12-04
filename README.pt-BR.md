@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=94b5d9079ae4d6dec2710df941abd2994f4d44d9ed811ee667133d4e017f983c -->
+<!-- pair: README.md sha256=8ed9c4e72c9c24bc8bd86ab6da71876369464cd4abf64ba888c512925ae394bc -->
 <div align="center">
 
 [English](README.md) | **Português**
