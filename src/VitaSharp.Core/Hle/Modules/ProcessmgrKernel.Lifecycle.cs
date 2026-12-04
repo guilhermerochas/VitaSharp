@@ -34,7 +34,7 @@ public sealed partial class ProcessmgrKernel
     const int TooManyProcesses = unchecked((int)0x80010082), IllegalAffinityMask = unchecked((int)0x80022004),
         IllegalOptionSize = unchecked((int)0x80020009), ProcessIsCaller = unchecked((int)0x80024001),
         CoredumpRegistered = unchecked((int)0x800A0002), CoredumpNotRegistered = unchecked((int)0x800A0001),
-        UnknownBudget = unchecked((int)0x80029006);
+        UnknownBudget = unchecked((int)0x80029006), NoBudgetType = unchecked((int)0x80029002), NoBudgetMemory = unchecked((int)0x80029007);
 
     /// <summary>The state byte of a process that was created and not started yet.</summary>
     const uint CreatedState = 1;
@@ -50,9 +50,6 @@ public sealed partial class ProcessmgrKernel
     /// <summary>The budget table processmgr keeps (32 slots of 8 words, then a word per slot) and its values 4-7.</summary>
     [SnapshotMissing] // states of builds before it: never filled
     readonly uint[] _budgetTable = new uint[32 * 9];
-
-    [SnapshotMissing] // states of builds before it: never filled
-    readonly uint[] _budgetValues = new uint[8];
 
     /// <summary>The process list lock (a semaphore of 1).</summary>
     [SnapshotIgnore]
@@ -719,9 +716,20 @@ public sealed partial class ProcessmgrKernel
 
     // ------------------------------------------------------------------ budgets
 
-    /// <summary>NID_923AF3CC(index): budget value 1-7 (1-3 the system memory's, 4-7 processmgr's); 0 otherwise.</summary>
+    /// <summary>NID_923AF3CC(index): a physical memory partition: 1 the kernel's, 2 a development kit's, 3 the one
+    /// processmgr registered (the game's), 4 contiguous, 5 shared, 6 common dialog, 7 the shell's; 0 otherwise.</summary>
     [Hle(Nid = 0x923AF3CC, Library = "SceProcessmgrForKernel", ReturnsValue = true)]
-    uint NID_923AF3CC(uint index) => index is >= 1 and <= 7 ? _budgetValues[index] : 0;
+    uint NID_923AF3CC(uint index) => index switch
+    {
+        1 => KernelSysmem.NID_0164D817ThroughEntry(),
+        2 => KernelSysmem.NID_0B1B4ACAThroughEntry(),
+        3 => BootPartition("ScePhyMemPartGame"),
+        4 => BootPartition("ScePhyMemPartPhyCont"),
+        5 => BootPartition("ScePhyMemPartShared"),
+        6 => BootPartition("ScePhyMemPartGameCDialog"),
+        7 => BootPartition("ScePhyMemPartShell"),
+        _ => 0,
+    };
 
     /// <summary>NID_C5CF15ED(slot, info): slot <paramref name="slot"/> (below 32) of the budget table into an info of
     /// 0x28 bytes (8 words and the slot's word); anything else is SCE_KERNEL_ERROR_INVALID_ARGUMENT.</summary>
@@ -742,9 +750,9 @@ public sealed partial class ProcessmgrKernel
         return 0;
     }
 
-    /// <summary>NID_56657302(): the default budget's UID (none is made by VitaSharp's boot: 0).</summary>
-    [Hle(Nid = 0x56657302, Library = "SceProcessmgrForKernel", ReturnsValue = true)]
-    uint NID_56657302() => _budgetValues[4];
+    /// <summary>NID_56657302(): the game's partition gives back the memory added to it (NID_9B7E673F).</summary>
+    [Hle(Nid = 0x56657302, Library = "SceProcessmgrForKernel")]
+    int NID_56657302() => KernelSysmem.NID_9B7E673FThroughEntry(BootPartition("ScePhyMemPartGame"));
 
     /// <summary>The budget calls refused to a thread without the kernel's permissions: SCE_ERRNO_ENOSYS.</summary>
     bool KernelPermission() => Emu.Hle.Modules.OfType<ThreadmgrKernel>().First().CurrentPermission() is 0x40 or 0x80;
@@ -773,7 +781,18 @@ public sealed partial class ProcessmgrKernel
             return IllegalOptionSize;
         }
 
-        var budget = new KernelData { Name = GuestMemory.ReadCString(name, 0x20), Kind = BudgetKind, Address = type, Aux = info };
+        if (type != OwnBudgetType)
+        {
+            return NoBudgetType; // the boot made the one of each other type
+        }
+
+        if (GuestMemory.R32(info + 8) == 0)
+        {
+            return NoBudgetMemory;
+        }
+
+        string budgetName = GuestMemory.ReadCString(name, 0x20);
+        var budget = new KernelData { Name = budgetName, Kind = BudgetKind, Address = BudgetObject(type, OwnPartitions(budgetName, info)), Size = BudgetObjectSize };
         using (ProcessScope.Enter(KernelSpace.KernelPid))
         {
             return K.Objects.Register(budget);
@@ -797,7 +816,7 @@ public sealed partial class ProcessmgrKernel
             return IllegalContext;
         }
 
-        if ((uint)uid < 4 || K.Objects.Get<KernelData>(uid) is not { Kind: BudgetKind })
+        if ((uint)uid < 4 || uid is KernelBudget or GameBudget or ShellBudget || BudgetOf(uid) == 0)
         {
             return UnknownBudget;
         }
@@ -806,87 +825,38 @@ public sealed partial class ProcessmgrKernel
         return 0;
     }
 
-    /// <summary>NID_48DD3348(uid, which, *out): word 0, 1, 2 or 5 of a budget object (another is
-    /// SCE_KERNEL_ERROR_INVALID_ARGUMENT, a null out the same).</summary>
+    /// <summary>NID_48DD3348(uid, which, size): adds memory to the main (0), common dialog (1), contiguous (2) or CDRAM (5)
+    /// partition of a budget (another, or size 0, is SCE_KERNEL_ERROR_INVALID_ARGUMENT).</summary>
     [Hle(Nid = 0x48DD3348, Library = "SceProcessmgrForKernel")]
-    int NID_48DD3348(int uid, uint which, uint output)
+    int NID_48DD3348(int uid, uint which, uint size)
     {
-        if (output == 0 || which is not (0 or 1 or 2 or 5))
+        if (size == 0 || which is not (0 or 1 or 2 or 5))
         {
             return SceError.INVALID_ARGUMENT;
         }
 
-        if (K.Objects.Get<KernelData>(uid) is not { Kind: BudgetKind } budget)
+        uint record = BudgetOf(uid switch
+        {
+            0 => BudgetOfProcess(ProcessOf(ResolvePid(0))),
+            2 => GameBudget,
+            3 => ShellBudget,
+            _ => uid,
+        });
+        if (record == 0)
         {
             return UnknownBudget;
         }
 
-        GuestMemory.W32(output, which == 0 ? budget.Address : 0);
-        return 0;
+        uint partition = GuestMemory.R32(record + BudgetPartitionWords + (which == 5 ? 3 : which) * 4);
+        return partition == 0 ? SceError.INVALID_ARGUMENT : Math.Min(KernelSysmem.NID_5B434019ThroughEntry(partition, size), 0);
     }
 
-    /// <summary>NID_CF9EC344(uid, level, info): a budget object's info (0x480 bytes: its UID, name, type).</summary>
-    [Hle(Nid = 0xCF9EC344, Library = "SceProcessmgrForKernel")]
-    int NID_CF9EC344(int uid, uint level, uint info)
-    {
-        if (info == 0)
-        {
-            return SceError.INVALID_ARGUMENT;
-        }
-
-        if (GuestMemory.R32(info) != 0x480)
-        {
-            return IllegalOptionSize;
-        }
-
-        if (K.Objects.Get<KernelData>(uid) is not { Kind: BudgetKind } budget)
-        {
-            return UnknownBudget;
-        }
-
-        GuestMemory.Fill(info + 4, 0, 0x47C);
-        GuestMemory.W32(info + 4, (uint)uid);
-        byte[] name = System.Text.Encoding.UTF8.GetBytes(budget.Name);
-        name.AsSpan(0, Math.Min(name.Length, 0x1F)).CopyTo(GuestMemory.Span(info + 8, 0x1F));
-        GuestMemory.W32(info + 0x28, budget.Address);
-        return 0;
-    }
-
-    /// <summary>NID_23EF9D8E(level, buf, size, int *count): the infos of every budget object (0x480 each).</summary>
-    [Hle(Nid = 0x23EF9D8E, Library = "SceProcessmgrForKernel")]
-    int NID_23EF9D8E(uint level, uint buffer, uint size, uint count)
-    {
-        if (count == 0)
-        {
-            return SceError.INVALID_ARGUMENT;
-        }
-
-        GuestMemory.W32(count, 0);
-        List<int> budgets = new();
-        foreach (KernelData data in K.Objects.All<KernelData>())
-        {
-            if (data.Kind == BudgetKind)
-            {
-                budgets.Add(data.Uid);
-            }
-        }
-
-        budgets.Sort();
-        uint fits = Math.Min((uint)budgets.Count, size / 0x480);
-        for (uint i = 0; i < fits; i++)
-        {
-            GuestMemory.W32(buffer + i * 0x480, 0x480);
-            NID_CF9EC344ThroughEntry(budgets[(int)i], level, buffer + i * 0x480);
-        }
-
-        GuestMemory.W32(count, fits);
-        return 0;
-    }
-
-    /// <summary>NID_46221964(pid, info): the process's budget info (0x88 bytes; pid 0 the caller's process, which must be
-    /// a game or system application); a null info is SCE_KERNEL_ERROR_INVALID_ARGUMENT, another size 0x80020009.</summary>
+    /// <summary>NID_46221964(uid, info): what a budget holds (0x88 bytes): +4 the count of its partitions, then NID_B9B69700's
+    /// 0x10 bytes of each: +8 main, +0x18 common dialog, +0x28 contiguous, +0x58 CDRAM and +0x78 a development kit's. UID 0 is
+    /// the caller's budget, of a game or system application (else 0x80029002); a null info is
+    /// SCE_KERNEL_ERROR_INVALID_ARGUMENT, another size 0x80020009.</summary>
     [Hle(Nid = 0x46221964, Library = "SceProcessmgrForDriver")]
-    int NID_46221964(int pid, uint info)
+    int NID_46221964(int uid, uint info)
     {
         if (info == 0)
         {
@@ -898,11 +868,48 @@ public sealed partial class ProcessmgrKernel
             return IllegalOptionSize;
         }
 
-        return WithProcess(pid, block =>
+        int budget = uid == 0 ? BudgetOfProcess(ProcessOf(ResolvePid(0))) : uid;
+        if (uid == 0 && budget == KernelBudget)
         {
-            GuestMemory.Fill(info + 8, 0, 0x80);
-            GuestMemory.W32(info + 4, GuestMemory.R32(block + 0x40));
-            return 0;
-        });
+            return NoBudgetType;
+        }
+
+        uint record = BudgetOf(budget);
+        if (record == 0)
+        {
+            return UnknownBudget;
+        }
+
+        UpdateBudgetUse(budget, record);
+        GuestMemory.Fill(info + 8, 0, 0x80);
+        SysmemKernel sysmem = KernelSysmem;
+        uint toolPartition = GuestMemory.R32(record + BudgetTypeWord) == KernelBudgetType ? sysmem.NID_0B1B4ACAThroughEntry() : 0;
+        ReadOnlySpan<(uint Partition, uint Offset)> partitions =
+        [
+            (GuestMemory.R32(record + BudgetPartitionWords), 8),
+            (toolPartition, 0x78),
+            (GuestMemory.R32(record + BudgetPartitionWords + 4), 0x18),
+            (GuestMemory.R32(record + BudgetPartitionWords + 8), 0x28),
+            (GuestMemory.R32(record + BudgetPartitionWords + 12), 0x58),
+        ];
+        uint count = 0;
+        foreach ((uint partition, uint offset) in partitions)
+        {
+            if (partition == 0)
+            {
+                continue;
+            }
+
+            int result = sysmem.NID_B9B69700ThroughEntry(partition, info + offset);
+            if (result < 0)
+            {
+                return result;
+            }
+
+            count++;
+        }
+
+        GuestMemory.W32(info + 4, count);
+        return 0;
     }
 }

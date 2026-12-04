@@ -388,22 +388,56 @@ public sealed partial class SysmemKernel
     /// it, which stays resident only with the DIP switch 0xD3. A retail unit has no handler, so the text is zeros.</summary>
     internal byte[] ProcessTty(int pid, int size)
     {
-        byte[] text = new byte[size];
         uint handler = SysrootWord(0x388);
-        if (handler == 0)
-        {
-            return text;
-        }
+        return handler == 0 ? new byte[size] : HandlerData(size, (thread, buffer) => thread.CallGuest(handler, (uint)pid, buffer, (uint)size));
+    }
 
-        uint buffer = KernelAlloc((uint)size, "kernel:coredump-tty");
+    /// <summary>The <paramref name="size"/> bytes a kernel module's handler writes for a core dump (zeros when it does not
+    /// end).</summary>
+    private byte[] HandlerData(int size, Action<GuestThread, uint> call)
+    {
+        byte[] data = new byte[size];
+        uint buffer = KernelAlloc((uint)size, "kernel:coredump-handler");
         GuestMemory.Fill(buffer, 0, (uint)size);
-        if (Emu.RunOnKernelThread(Emu.KernelHost, "SceCoredumpHandler", thread => thread.CallGuest(handler, (uint)pid, buffer, (uint)size), "the TTY handler"))
+        if (Emu.RunOnKernelThread(Emu.KernelHost, "SceCoredumpHandler", thread => call(thread, buffer), "a core dump handler"))
         {
-            GuestMemory.ReadSpan(buffer, size).CopyTo(text);
+            GuestMemory.ReadSpan(buffer, size).CopyTo(data);
             Mem.Free(buffer);
         }
 
-        return text;
+        return data;
+    }
+
+    /// <summary>An application's information for a core dump (NID_6D111FA7, the function at sysroot +0x3E8); zeros without
+    /// one.</summary>
+    internal byte[] ApplicationInfo(int appId)
+    {
+        if (!TryGetSysrootWord(0x3E8, out uint function))
+        {
+            return AppMgrShell.ApplicationInfo(Emu, appId) ?? new byte[AppMgrShell.ApplicationInfoSize];
+        }
+
+        return function == 0 ? new byte[AppMgrShell.ApplicationInfoSize]
+            : HandlerData(AppMgrShell.ApplicationInfoSize, (thread, buffer) => thread.CallGuest(function, (uint)appId, buffer));
+    }
+
+    /// <summary>The system's state for a core dump (NID_2A03DFA1, the function at sysroot +0x3EC); -1 in every word without
+    /// the function.</summary>
+    internal byte[] SystemState()
+    {
+        if (!TryGetSysrootWord(0x3EC, out uint function))
+        {
+            return AppMgrShell.SystemState(Emu);
+        }
+
+        if (function != 0)
+        {
+            return HandlerData(AppMgrShell.SystemStateSize, (thread, buffer) => thread.CallGuest(function, buffer));
+        }
+
+        byte[] state = new byte[AppMgrShell.SystemStateSize];
+        Array.Fill(state, (byte)0xFF);
+        return state;
     }
 
     /// <summary>Copies the TTY ring from the write position (at most its 4 KB).</summary>

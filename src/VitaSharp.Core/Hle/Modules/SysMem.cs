@@ -239,6 +239,31 @@ public sealed partial class SysMem : HleModule
     [Hle("sceKernelGetMemBlockInfoByRange")]
     int sceKernelGetMemBlockInfoByRange(uint addr, uint size, uint info) => sceKernelGetMemBlockInfoByAddrThroughEntry(addr, info);
 
+    /// <summary>The bytes a process's memory blocks hold, by the physical memory they come from.</summary>
+    internal readonly record struct MemoryUse(long Main, long Dialog, long Contiguous, long Cdram)
+    {
+        public static MemoryUse operator +(MemoryUse left, MemoryUse right) =>
+            new(left.Main + right.Main, left.Dialog + right.Dialog, left.Contiguous + right.Contiguous, left.Cdram + right.Cdram);
+    }
+
+    internal static MemoryUse MemoryInUse(Emulator process)
+    {
+        MemoryUse use = default;
+        foreach (MemBlock block in process.Kernel.Objects.Owned<MemBlock>(process.Pid))
+        {
+            long size = block.MirrorOf == 0 ? block.Size : 0; // a mirror is another block's memory
+            use += block.Type switch
+            {
+                TypeUserCdramRw => new MemoryUse(0, 0, 0, size),
+                TypeUserMainPhyContRw or TypeUserMainPhyContNcRw => new MemoryUse(0, 0, size, 0),
+                TypeUserMainCdialogRw or TypeUserMainCdialogNcRw => new MemoryUse(0, size, 0, 0),
+                _ => new MemoryUse(size, 0, 0, 0),
+            };
+        }
+
+        return use;
+    }
+
     [Hle]
     int sceKernelGetFreeMemorySize(uint info)
     {

@@ -134,7 +134,8 @@ public sealed partial class SysmemKernel
 
     /// <summary>
     /// The boot default of a slot (and table entry): what the firmware module that fills it answers, where VitaSharp
-    /// knows it. +0x32C (the application manager): the shell's pid. +0x398 (the update manager): the version of the
+    /// knows it. +0x32C (the application manager): the shell's pid; +0x3E8 an application's information and +0x3EC the
+    /// system's state. +0x398 (the update manager): the version of the
     /// system software package (type 1). +0x360 entry +0x40 (the process manager; ksceKernelCreateThread asks it):
     /// (pid, *sdkVersion), the SDK version of the process's main module, 0x03740011 for the kernel; entries +0x18 and
     /// +0x1C (pid, size / pointer): a process's kernel-side heap block, served by the kernel's heap (ksceKernelAlloc,
@@ -146,6 +147,10 @@ public sealed partial class SysmemKernel
         {
             case (0x32C, NoEntry) when Emu.Vita.Shell is { } shell:
                 return shell.Pid;
+            case (0x3E8, NoEntry):
+                return AppMgrShell.GetApplicationInfo(Emu, (int)context.Gpr(0), context.Gpr(1));
+            case (0x3EC, NoEntry):
+                return AppMgrShell.GetSystemState(Emu, context.Gpr(0));
             case (0x398, NoEntry):
                 return SystemSoftware.SpkgVersion(1);
             case (0x360, 0x40):

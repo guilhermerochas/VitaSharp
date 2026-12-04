@@ -104,6 +104,7 @@ public sealed partial class ProcessmgrKernel
             GuestMemory.W32(block + 0xC, block + 0x440);
             GuestMemory.W32(block + 0x10, block + 0x470);
             GuestMemory.W32(block + 0x288, block + 0x498);
+            GuestMemory.W32(block + 0x78, (uint)BudgetOfProcess(uid == KernelSpace.KernelPid ? null : ProcessOf(uid)));
             if (uid == KernelSpace.KernelPid)
             {
                 // processmgr 3.74 makes the kernel's object at its start: type 0x5000000, the kernel's own SELF auth
