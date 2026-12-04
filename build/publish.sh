@@ -4,6 +4,7 @@
 #   build/publish.sh linux-x64 osx-arm64    only these
 #   build/publish.sh --aot linux-x64        Native AOT (see below)
 #   build/publish.sh --package linux-x64    also build the packages (see below)
+#   build/publish.sh --libretro linux-x64   the libretro core and its installer instead of the app (see below)
 # Output: artifacts/publish/<rid>/ (override with OUT=<folder>). ReadyToRun builds can be published for any platform
 # from any host; FFmpeg is downloaded for the target platform (macOS uses the system FFmpeg: brew install ffmpeg@8).
 #
@@ -23,6 +24,11 @@
 # A release VERSION (1.2.3 or 1.2.3-suffix, as cut by .github/workflows/release.yml) also becomes the app's version
 # (-p:Version, shown as "VitaSharp 1.2.3+<commit>" in the log); dev and ci-<n> builds keep the default 1.0.0.
 # --skip-publish packages an existing publish output without rebuilding.
+#
+# --libretro adds one system's files to <out>/vitasharp-libretro/, for people who play only in a libretro frontend: the
+# core, to copy by hand (folder core), and the games' installer. The names say the system, so the files of all of them
+# fit in one folder, which build/libretro-zip.sh packs. The core is Native AOT: only the host's own platform (win-x64,
+# linux-x64, osx-arm64). Same needs as --aot.
 
 set -euo pipefail
 
@@ -31,6 +37,8 @@ readonly ROOT
 readonly ASSETS="${ROOT}/src/VitaSharp.Desktop/Assets"
 readonly TMPL="${ROOT}/build/package"
 readonly PROJECT="${ROOT}/src/VitaSharp.Desktop/VitaSharp.Desktop.csproj"
+readonly LIBRETRO_CORE="${ROOT}/src/VitaSharp.Libretro/VitaSharp.Libretro.csproj"
+readonly LIBRETRO_SETUP="${ROOT}/src/VitaSharp.LibretroSetup/VitaSharp.LibretroSetup.csproj"
 ICON_SIZES=(16 24 32 48 64 128 256 512)
 readonly ICON_SIZES
 DEFAULT_RIDS=(win-x64 linux-x64 linux-arm64 osx-x64 osx-arm64)
@@ -219,6 +227,59 @@ package_macos() {
   rm -rf "${stage}"
 }
 
+#######################################
+# Publishes the libretro core (Native AOT) and the games' installer (one file) to <folder>/core and <folder>/setup.
+# Arguments:
+#   Runtime identifier, folder, extra properties for dotnet publish.
+#######################################
+publish_libretro() {
+  local rid="$1" dest="$2"
+  shift 2
+  rm -rf "${dest}"
+  dotnet publish "${LIBRETRO_CORE}" -c Release -r "${rid}" -p:VitaSharpAot=true "$@" -o "${dest}/core"
+  dotnet publish "${LIBRETRO_SETUP}" -c Release -r "${rid}" --self-contained -p:PublishSingleFile=true \
+    -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=embedded "$@" \
+    -o "${dest}/setup"
+}
+
+#######################################
+# Adds one system's core and installer to the folder of the libretro package.
+# Arguments:
+#   Runtime identifier, publish folder (publish_libretro), the package's folder.
+#######################################
+collect_libretro() {
+  local rid="$1" src="$2" dir="$3"
+  local exe='' installer core f
+  local -a libraries
+  case "${rid}" in
+    win-*)
+      exe=.exe
+      installer=VitaSharp-Instalador-Windows.exe
+      core=vitasharp_libretro.dll
+      libraries=(shaderc_shared.dll e_sqlite3.dll)
+      ;;
+    osx-*)
+      installer=VitaSharp-Instalador-macOS
+      core=vitasharp_libretro.dylib
+      libraries=(libshaderc_shared.dylib libe_sqlite3.dylib)
+      ;;
+    *)
+      installer=VitaSharp-Instalador-Linux
+      core=vitasharp_libretro.so
+      libraries=(libshaderc_shared.so libe_sqlite3.so)
+      ;;
+  esac
+  mkdir -p "${dir}/core"
+  cp "${src}/core/${core}" "${src}/core/vitasharp_libretro.info" "${dir}/core/"
+  for f in "${libraries[@]}" ffmpeg; do
+    if [[ -e "${src}/core/${f}" ]]; then
+      cp -R "${src}/core/${f}" "${dir}/core/"
+    fi
+  done
+  cp "${src}/setup/VitaSharp.LibretroSetup${exe}" "${dir}/${installer}"
+  echo "   ${dir}/${installer}, ${dir}/core/${core}"
+}
+
 main() {
   local out="${OUT:-${ROOT}/artifacts/publish}"
   PUBLISH_VERSION="${VERSION:-dev}"
@@ -230,15 +291,16 @@ main() {
   # become $(Version) and fail the restore (NU1105 "'ci-12' is not a valid version string", which NuGet does not even
   # print: only "RestoreTask returned false but did not log an error"). Both are read above, keep them away from dotnet.
   unset VERSION OUT
-  local aot=0 package=0 skip_publish=0 a
+  local aot=0 package=0 libretro=0 skip_publish=0 a
   local -a rids=()
   for a in "$@"; do
     case "${a}" in
       --aot) aot=1 ;;
       --package) package=1 ;;
+      --libretro) libretro=1 ;;
       --skip-publish) skip_publish=1 ;;
       -h | --help)
-        sed -n '2,25s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+        sed -n '2,32s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
         return 0
         ;;
       *) rids+=("${a}") ;;
@@ -246,6 +308,9 @@ main() {
   done
   if ((${#rids[@]} == 0)); then
     rids=("${DEFAULT_RIDS[@]}")
+    if ((libretro == 1)); then
+      rids=(win-x64 linux-x64 osx-arm64)
+    fi
   fi
   mkdir -p "${out}"
   out="$(cd "${out}" && pwd)"
@@ -259,9 +324,30 @@ main() {
       ;;
   esac
 
+  # the ILCompiler links with clang by default; gcc works too when clang is not installed
+  local -a extra=()
+  if ((aot == 1 || libretro == 1)) && [[ "$(uname -s)" == Linux ]] && ! command -v clang >/dev/null \
+    && command -v gcc >/dev/null; then
+    echo "clang not found, linking with gcc"
+    extra+=(-p:CppCompilerAndLinker=gcc)
+  fi
+
   local rid
-  local -a extra
   for rid in "${rids[@]}"; do
+    if ((libretro == 1)); then
+      if ! aot_host "${rid}"; then
+        echo "warning: ${rid}: the libretro core has to be built on that system, skipped" >&2
+        continue
+      fi
+      echo "== ${rid} libretro core and installer"
+      if ((skip_publish == 0)); then
+        publish_libretro "${rid}" "${out}/${rid}-libretro" ${extra[@]+"${extra[@]}"} \
+          ${version_props[@]+"${version_props[@]}"}
+      fi
+      collect_libretro "${rid}" "${out}/${rid}-libretro" "${out}/vitasharp-libretro"
+      continue
+    fi
+
     if ((skip_publish == 1)); then
       if [[ -z "$(ls -A "${out}/${rid}" 2>/dev/null)" ]]; then
         echo "error: --skip-publish: nothing published in ${out}/${rid}" >&2
@@ -269,12 +355,6 @@ main() {
       fi
     elif ((aot == 1)) && aot_host "${rid}"; then
       echo "== ${rid} (Native AOT)"
-      extra=()
-      # the ILCompiler links with clang by default; gcc works too when clang is not installed
-      if [[ "$(uname -s)" == Linux ]] && ! command -v clang >/dev/null && command -v gcc >/dev/null; then
-        echo "clang not found, linking with gcc"
-        extra+=(-p:CppCompilerAndLinker=gcc)
-      fi
       dotnet publish "${PROJECT}" -c Release -r "${rid}" -p:VitaSharpRelease=true -p:VitaSharpAot=true \
         ${extra[@]+"${extra[@]}"} ${version_props[@]+"${version_props[@]}"} -o "${out}/${rid}"
       mkdir -p "${out}/${rid}-symbols"

@@ -331,7 +331,7 @@ jobs:
           - rid: osx-arm64
             os: macos-latest
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -375,6 +375,51 @@ jobs:
           name: VitaSharp-aot-${{ matrix.rid }}-symbols
           path: artifacts/publish/${{ matrix.rid }}-symbols
           if-no-files-found: ignore
+      # the libretro core and the games' installer of this system, joined by libretro-zip below. Last and allowed to fail: the
+      # app's packages are uploaded by then, and a system that fails is only left out of that zip
+      - name: Publish the libretro core (Windows)
+        id: libretro-windows
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 35
+        shell: pwsh
+        run: ./build/publish.ps1 -Libretro -Rid ${{ matrix.rid }} -Out artifacts/publish -Version $env:PACKAGE_VERSION
+      - name: Publish the libretro core
+        id: libretro-unix
+        if: runner.os != 'Windows'
+        continue-on-error: true
+        timeout-minutes: 35
+        shell: bash
+        run: OUT=artifacts/publish VERSION="$PACKAGE_VERSION" bash build/publish.sh --libretro ${{ matrix.rid }}
+      - uses: actions/upload-artifact@v4
+        if: steps.libretro-windows.outcome == 'success' || steps.libretro-unix.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: VitaSharp-libretro-part-${{ matrix.rid }}
+          path: artifacts/publish/vitasharp-libretro
+
+  # vitasharp-libretro.zip, for people who play only in a libretro frontend: the parts that the runners above built, joined.
+  # A system whose core failed to build is left out, with a warning.
+  libretro-zip:
+    name: Package libretro (all systems)
+    needs: publish-aot
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: VitaSharp-libretro-part-*
+          path: artifacts/publish/vitasharp-libretro
+          merge-multiple: true
+      - name: Join the systems
+        run: bash build/libretro-zip.sh artifacts/publish/vitasharp-libretro artifacts/libretro/vitasharp-libretro.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VitaSharp-libretro-packages
+          path: artifacts/libretro
+          compression-level: 0
+          if-no-files-found: error
 
   # The Android app (src/VitaSharp.Android): the Release APK for arm64 phones, Native AOT (the project's Release
   # default), built and checked by build/build-android-apk.sh, the script developers run locally too (the check fails

@@ -1,4 +1,4 @@
-<!-- pair: development.pt-BR.md sha256=1fef4dd3e14ca375ffd7f7c77e8b9df9851f1343fd4cd0ca0f1da1c8e92cc66e -->
+<!-- pair: development.pt-BR.md sha256=284b01d2f99239d23e15d5465e5b668ae1c18cbfb8bbd1f01fb9bd7e24202b35 -->
 # Development
 
 **English** | [Português](development.pt-BR.md)
@@ -270,6 +270,9 @@ counting trampoline, `Arm64Runner.CountBlocksOnArm64Hosts`). `/Blame` names the 
 
 - **Versions**: a `v*` tag (or **Actions > Release > Run workflow**) publishes a release with the Native AOT packages
   for Windows, Linux and macOS, the Android APK (`VitaSharp-<version>-android-arm64.apk`) and the `SHA256SUMS.txt`.
+- **libretro**: `vitasharp-libretro.zip` has the libretro core and the games' installer of every system. Each system's runner
+  builds its own files (`build/publish.sh --libretro`, `build/publish.ps1 -Libretro`) and `build/libretro-zip` packs them. A
+  system whose core fails to build is left out, with a warning.
 - **Automatic builds**: every push to `main` whose CI passed becomes a `build-<commit>` prerelease with that CI run's
   packages (the 10 newest stay).
 - The automatic update the packages run is described in the [user guide](user-guide.md#updates).

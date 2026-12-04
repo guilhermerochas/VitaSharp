@@ -1,4 +1,4 @@
-<!-- pair: development.md sha256=c7546cfcdcbf968db38a1c5cc18061ffcdf8b1bce45c14f4a198309713656bef -->
+<!-- pair: development.md sha256=37efb62ee3e0bc3421aef6cb552b0992350f61b2008438fd79511f273ae62c58 -->
 # Desenvolvimento
 
 [English](development.md) | **Português**
@@ -285,6 +285,9 @@ parou.
 
 - **Versões**: uma tag `v*` (ou **Actions > Release > Run workflow**) publica uma release com os pacotes Native AOT de
   Windows, Linux e macOS, o APK do Android (`VitaSharp-<versão>-android-arm64.apk`) e o `SHA256SUMS.txt`.
+- **libretro**: o `vitasharp-libretro.zip` tem o core libretro e o instalador de jogos de todos os sistemas. O runner de cada
+  sistema compila os seus arquivos (`build/publish.sh --libretro`, `build/publish.ps1 -Libretro`) e o `build/libretro-zip` junta.
+  Um sistema cujo core não compila fica de fora, com um aviso.
 - **Builds automáticos**: todo push na `main` cujo CI passou vira uma prerelease `build-<commit>` com os pacotes
   daquele CI (as 10 mais novas ficam).
 - A atualização automática que os pacotes fazem está no [guia do usuário](user-guide.pt-BR.md#atualizações).

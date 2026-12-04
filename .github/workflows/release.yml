@@ -6,9 +6,9 @@
 #     as the prerelease "VitaSharp <version>+<commit>" (tag build-<commit>) without building them again; only the
 #     newest KEEP_BUILDS automatic releases are kept.
 # A version with a suffix (0.2.0-alpha, 0.2.0-dev.1) or the "prerelease" checkbox makes a prerelease. The packages come
-# from the CI workflow (tests first, then the Native AOT packages of win-x64, linux-x64 and osx-arm64, and the Android
-# APK for arm64 phones) built with the version, which also becomes the app's version ("VitaSharp 0.1.0+<commit>" in
-# the log).
+# from the CI workflow (tests first, then the Native AOT packages of win-x64, linux-x64 and osx-arm64, the libretro core
+# with its installer for the same systems, and the Android APK for arm64 phones) built with the version, which also
+# becomes the app's version ("VitaSharp 0.1.0+<commit>" in the log).
 name: Release
 
 on:
@@ -157,7 +157,8 @@ jobs:
           github-token: ${{ github.token }}
 
       # one artifact per platform: VitaSharp-aot-<rid>-packages for the desktop, VitaSharp-android-arm64-packages for
-      # the APK; every file must be VitaSharp-<version>-<rid>.<ext> or -setup.exe
+      # the APK; every file must be VitaSharp-<version>-<rid>.<ext> or -setup.exe. VitaSharp-libretro-packages has
+      # vitasharp-libretro.zip, the same name in every release
       - name: Collect the packages
         run: |
           mkdir -p release
@@ -172,6 +173,7 @@ jobs:
                 base="VitaSharp-$VERSION-${base#"VitaSharp-$SOURCE_VERSION-"}"
               fi
               case "${base#"$prefix"}" in
+                vitasharp-libretro.zip) ;;
                 .zip|-setup.exe|.tar.gz|.AppImage|.app.zip|.dmg|.apk) ;;
                 *) echo "::error::unexpected file $base in $name (expected $prefix.<zip|tar.gz|AppImage|app.zip|dmg|apk> or $prefix-setup.exe)"; exit 1 ;;
               esac
@@ -183,14 +185,17 @@ jobs:
           for want in win-x64.zip win-x64-setup.exe linux-x64.tar.gz linux-x64.AppImage osx-arm64.app.zip osx-arm64.dmg android-arm64.apk; do
             [ -f "release/VitaSharp-$VERSION-$want" ] || { echo "::error::missing package VitaSharp-$VERSION-$want"; exit 1; }
           done
+          [ -f release/vitasharp-libretro.zip ] || { echo "::error::missing package vitasharp-libretro.zip"; exit 1; }
           ls -l release
 
-      # never publish Sony firmware: no .PUP file, and no .PUP or installed firmware partition inside the archives (the
-      # installers, AppImages and dmgs are made from the same folders as the zips and tar.gz files)
+      # never publish Sony firmware, keys or licences: no .PUP file, and no .PUP, installed firmware partition, key file or
+      # licence inside the archives (the installers, AppImages and dmgs are made from the same folders as the zips and
+      # tar.gz files). vitasharp-libretro.zip has only the files listed here.
       - name: Check that no firmware is included
         run: |
           shopt -s nocasematch
-          bad='(\.pup$|(^|/)(os0|vs0|sa0|pd0)/)'
+          bad='(\.(pup|rif|skprx|suprx)$|(^|/)(os0|vs0|sa0|pd0)/|(^|/)(work\.bin|keys\.txt)$)'
+          libretro='^vitasharp-libretro/(LICENSE|LEIA-ME-README\.txt|VitaSharp-Instalador-(Windows\.exe|Linux|macOS)|core/(vitasharp_libretro\.(dll|so|dylib|info)|(lib)?(shaderc_shared|e_sqlite3)\.(dll|so|dylib)|ffmpeg/([a-z]+-[0-9]+\.dll|lib[a-z]+\.so[.0-9]*|LICENSE\.txt)?)?)?$'
           for f in release/*; do
             if [[ "$f" =~ \.pup$ ]]; then echo "::error::firmware file $f"; exit 1; fi
             case "$f" in
@@ -199,9 +204,29 @@ jobs:
               *) continue ;;
             esac
             if grep -qiE "$bad" <<< "$list"; then
-              echo "::error::$f contains firmware:"; grep -iE "$bad" <<< "$list" | head; exit 1
+              echo "::error::$f contains firmware, keys or licences:"; grep -iE "$bad" <<< "$list" | head; exit 1
+            fi
+            if [ "$f" = release/vitasharp-libretro.zip ] && grep -qvE "$libretro" <<< "$list"; then
+              echo "::error::$f has files that do not belong in it:"; grep -vE "$libretro" <<< "$list" | head; exit 1
             fi
           done
+
+      # no folder of a person's computer (the runners' own accounts are not personal) in vitasharp-libretro.zip: the files of a
+      # system that has one are left out, the release goes on
+      - name: Check that no personal folder is included
+        run: |
+          dir="$(mktemp -d)"
+          unzip -q release/vitasharp-libretro.zip -d "$dir"
+          for system in Windows.exe:.dll Linux:.so macOS:.dylib; do
+            files=("*-Instalador-${system%%:*}" "*${system##*:}" "*${system##*:}.*")
+            found="$(LC_ALL=C find "$dir" -type f \( -name "${files[0]}" -o -name "${files[1]}" -o -name "${files[2]}" \) \
+              -exec grep -aohE '([A-Za-z]:\\Users\\|/Users/|/home/)[A-Za-z0-9_.-]+' {} + | grep -vE '[\\/]runner(admin)?$' | sort -u || true)"
+            if [ -n "$found" ]; then
+              echo "::error::the $system files are left out of vitasharp-libretro.zip, they name a personal folder:"; head <<< "$found"
+              zip -qd release/vitasharp-libretro.zip "${files[@]}"
+            fi
+          done
+          rm -rf "$dir"
 
       - name: Checksums
         run: |

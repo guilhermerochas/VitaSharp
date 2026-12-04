@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=8ed9c4e72c9c24bc8bd86ab6da71876369464cd4abf64ba888c512925ae394bc -->
+<!-- pair: README.md sha256=5f1d56383a6d92464fd122288dc08f18d4539e324a9e75d91eec730b423ba7e5 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -218,6 +218,10 @@ e [`docs/android/README.md`](docs/android/README.md).
 
 Joga só no RetroArch? O [guia do RetroArch](docs/libretro-install.pt-BR.md) instala o core e os seus jogos nele, sem mais nada do
 VitaSharp. Joga nos dois? A lista do RetroArch acompanha os jogos que você instala no VitaSharp.
+
+1. Baixe o `vitasharp-libretro.zip` (um arquivo só para Windows, Linux e macOS) e descompacte.
+2. Copie o core para as pastas do RetroArch, como diz o `LEIA-ME-README.txt` do pacote.
+3. Abra o instalador do seu sistema (`VitaSharp-Instalador-...`) para instalar os seus jogos.
 
 ### Atualizações
 

@@ -3654,7 +3654,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     frontend's core downloader". Pedir ao libretro é decisão do usuário.
   - [ ] [P2] Depois: seção de como instalar e usar o core, como adicionar os jogos etc. (pedido do usuário, 04/12/2026), para quem
     só vai usar o libretro e não quer instalar o VitaSharp. O guia atual (`docs/libretro-install.md`) ainda fala só do RetroArch.
-  - [ ] Fatia 8: pacotes com o instalador, o core, o shaderc e o arquivo `.info`, Android (sem captura F8 no core: decisão do usuário, 04/12/2026); validar no RetroArch
+  - [ ] [P1] Pacote para quem só usa um frontend de libretro na página de releases: `vitasharp-libretro.zip`, com o core (que se
+    copia à mão) e o instalador de jogos de todos os sistemas (`build/publish.sh --libretro`, `build/publish.ps1 -Libretro`,
+    `build/libretro-zip`). Falta o CI rodar depois da subida, e o usuário testar: baixar, copiar o core como diz o LEIA-ME,
+    instalar um jogo e jogar.
+  - [ ] Fatia 8: Android (sem captura F8 no core: decisão do usuário, 04/12/2026); validar no RetroArch
     (Windows, Linux e Android).
 - [x] Sugestão de layout novo para o launcher do desktop (pedido do usuário, 07/11/2026), como foi feito para o app
   Android: proposta de um visual moderno e próprio do VitaSharp (o usuário citou o Ryujinx só como exemplo de visual

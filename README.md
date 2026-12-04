@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=8c5e397c6e3661324c45cb67b0903afc693df717f42fbe0641cd610e10de64c6 -->
+<!-- pair: README.pt-BR.md sha256=68a9d4d6a2389b2e48dfaf4b2dfec99e7a0ed3fb932c5e966de1bd19b429e73a -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -218,6 +218,10 @@ app first. Details on the app, its screens and building it: [Android guide](docs
 
 Playing only in RetroArch? The [RetroArch guide](docs/libretro-install.md) installs the core and your games into it, with nothing
 else from VitaSharp. Playing in both? RetroArch's list follows the games you install in VitaSharp.
+
+1. Download `vitasharp-libretro.zip` (one file for Windows, Linux and macOS) and unpack it.
+2. Copy the core to RetroArch's folders, as the package's `LEIA-ME-README.txt` says.
+3. Open the installer of your system (`VitaSharp-Instalador-...`) to install your games.
 
 ### Updates
 

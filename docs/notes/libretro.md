@@ -44,6 +44,9 @@ At its start the core logs each library's version and where it came from: `libre
 dotnet publish src/VitaSharp.LibretroSetup -c Release -r <rid> --self-contained -p:PublishSingleFile=true -o <folder>
 ```
 
+`build/publish.sh --libretro` and `build/publish.ps1 -Libretro` publish both for the system they run on, and `build/libretro-zip`
+packs the systems there are into the `vitasharp-libretro.zip` of the Releases page. The CI does it on each system's own runner.
+
 It looks for the core next to itself: publish the core into `<folder>/core`, or give `--core=<folder>`. That folder needs the
 core and its `.info` file. `shaderc_shared` and `e_sqlite3` are copied when they are there: a core without them inside
 needs them. Files an older core left in the frontend stay.
