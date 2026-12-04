@@ -1,5 +1,6 @@
 using VitaSharp.Core;
 using VitaSharp.Core.Gpu;
+using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Util;
@@ -35,6 +36,7 @@ internal sealed partial class GameSession : IDisposable
             FsRoot = fsRoot,
             SaveData = SaveFolder.Open(fsRoot, Path.GetDirectoryName(shaderCache)!),
             Memory = GuestMemory.Instance,
+            Model = ConsoleIdentity.ParseModel(CoreOptions.Get(CoreOptions.Console)),
         });
         _rendererOptions = new VulkanRendererOptions
         {
@@ -42,7 +44,7 @@ internal sealed partial class GameSession : IDisposable
             PictureOutput = Pictures.Publish,
         };
         _dialogs = new SystemDialogs(fsRoot, () => AppUtil.SystemParamInt(2, AppUtil.SystemRegistry(_emulator)) == 0);
-        _devices = new CoreDevices(_emulator.Host, Path.GetDirectoryName(Path.GetFullPath(fsRoot))!, _dialogs);
+        _devices = new CoreDevices(_emulator.Host, Path.GetDirectoryName(Path.GetFullPath(fsRoot))!, _dialogs, _emulator.Options.Model);
         HostTimer.Begin();
         try
         {

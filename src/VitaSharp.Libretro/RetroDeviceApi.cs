@@ -10,15 +10,18 @@ internal static class RetroDeviceApi
     private const uint Experimental = 0x10000; // RETRO_ENVIRONMENT_EXPERIMENTAL
 
     // RETRO_ENVIRONMENT_*
+    public const uint EnvironmentSetInputDescriptors = 11;
     public const uint EnvironmentSetKeyboardCallback = 12;
     public const uint EnvironmentGetVariable = 15;
     public const uint EnvironmentSetVariables = 16;
     public const uint EnvironmentGetVariableUpdate = 17;
     public const uint EnvironmentGetRumbleInterface = 23;
+    public const uint EnvironmentSetControllerInfo = 35;
     public const uint EnvironmentGetSensorInterface = 25 | Experimental;
     public const uint EnvironmentGetMicrophoneInterface = 75 | Experimental;
 
     // RETRO_DEVICE_*
+    public const uint DeviceNone = 0;
     public const uint DeviceMouse = 2;
     public const uint DevicePointer = 6;
 
@@ -62,6 +65,33 @@ internal unsafe struct RetroVariable
 {
     public byte* Key;
     public byte* Value;
+}
+
+/// <summary>struct retro_input_descriptor.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct RetroInputDescriptor
+{
+    public uint Port;
+    public uint Device;
+    public uint Index;
+    public uint Id;
+    public byte* Description;
+}
+
+/// <summary>struct retro_controller_description.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct RetroControllerDescription
+{
+    public byte* Name;
+    public uint Id;
+}
+
+/// <summary>struct retro_controller_info.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct RetroControllerInfo
+{
+    public RetroControllerDescription* Types;
+    public uint TypeCount;
 }
 
 /// <summary>struct retro_sensor_interface.</summary>

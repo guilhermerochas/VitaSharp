@@ -83,6 +83,7 @@ internal static unsafe partial class RetroCore
         RetroLog.Install(Environment);
         Log.Info($"libretro: VitaSharp {SaveStateFile.EmulatorVersion}");
         CoreOptions.Declare();
+        RetroPorts.Declare();
         // the native libraries of the core are next to it, not next to the frontend
         string? ownFolder = Path.GetDirectoryName(EnvironmentPath(RetroApi.EnvironmentGetLibretroPath));
         ShadercLoader.LibraryFolder = ownFolder;
@@ -94,6 +95,7 @@ internal static unsafe partial class RetroCore
     public static void Deinit()
     {
         UnloadGame();
+        RetroPorts.Forget();
         RetroLog.Remove();
     }
 

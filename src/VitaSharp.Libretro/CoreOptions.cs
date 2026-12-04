@@ -6,6 +6,7 @@ namespace VitaSharp.Libretro;
 /// defaults (the first value).</summary>
 internal static unsafe class CoreOptions
 {
+    public const string Console = "vitasharp_console";
     public const string CameraFront = "vitasharp_camera_front";
     public const string CameraBack = "vitasharp_camera_back";
     public const string Microphone = "vitasharp_microphone";
@@ -23,6 +24,7 @@ internal static unsafe class CoreOptions
 
     // the frontend may keep the pointers: these live as long as the library
     private static readonly RetroVariable* s_variables = Build(
+        (Console, "Console (next start); vita|pstv"),
         (CameraFront, "Front camera (next start); default|none"),
         (CameraBack, "Rear camera (next start); default|none"),
         (Microphone, "Microphone (next start); default|computer|none|tone"),

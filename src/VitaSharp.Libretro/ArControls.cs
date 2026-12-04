@@ -70,6 +70,7 @@ internal sealed unsafe class ArControls(ArCardsSwitch cards, SystemDialogs dialo
             TogglePanel();
         }
 
+        pad.Buttons &= ~(VitaButtons.L3 | VitaButtons.R3); // a PS TV's game has them otherwise
         if (environment.SetPad((pad.Rx - 128) / 127f, (pad.Ry - 128) / 127f, l2 ? 1 : 0, r2 ? 1 : 0, r3))
         {
             pad.Rx = pad.Ry = 128;
