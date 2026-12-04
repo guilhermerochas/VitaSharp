@@ -92,6 +92,40 @@ public sealed class IoTimingHostLatenessTests : IDisposable
         Assert.InRange(elapsedUs, Reads * CostUs, Reads * CostUs + _lateUs + Reads * 3);
     }
 
+    /// <summary>A save state's load takes the clock back: the next read takes its own device time, not the time until the
+    /// last read before the load (a game loading a state from ten minutes ago stood still for ten minutes), and neither
+    /// does an asynchronous request. The F8 capture's storage line says how long the device is busy.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AReadAfterALoadDoesNotWaitForTheTimeBeforeIt(bool asynchronous)
+    {
+        long saved = GuestClock.Microseconds;
+        _clock.Advance(600_000_000);
+        IoTiming.BeginDeferred(GuestClock.Ticks);
+        IoTiming.Read(70_000_000); // 10 s of device time
+        IoTiming.EndDeferred();
+        Assert.Contains(IoTiming.SummaryLines(), line => line.EndsWith("busy for another 10.0 s", StringComparison.Ordinal));
+        GuestClock.RestoreMicroseconds(saved);
+
+        long start = GuestClock.Ticks;
+        long done;
+        if (asynchronous)
+        {
+            IoTiming.BeginDeferred(start);
+            IoTiming.Read(ReadBytes);
+            done = IoTiming.EndDeferred();
+        }
+        else
+        {
+            IoTiming.Read(ReadBytes);
+            done = Assert.Single(_deadlines);
+        }
+
+        Assert.InRange(GuestClock.ToMicroseconds(done - start), CostUs - 1, CostUs + 1);
+        Assert.Contains(IoTiming.SummaryLines(), line => line.EndsWith("busy for another 0.0 s", StringComparison.Ordinal));
+    }
+
     /// <summary>Without lateness the series takes exactly its device time; with it, each read that waits still waits
     /// for a completion at least a whole read's device time after the previous one.</summary>
     [Fact]
