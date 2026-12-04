@@ -7,9 +7,13 @@ namespace VitaSharp.Core.Host;
 public static class HidUsages
 {
     private static readonly Dictionary<string, byte> s_byName = BuildNames();
+    private static readonly Dictionary<byte, string> s_byUsage = s_byName.ToDictionary(key => key.Value, key => key.Key);
 
     /// <summary>The usage of a desktop key (its Silk.NET <c>Key</c> name: "A", "Number1", "Enter", "ShiftLeft"...).</summary>
     public static byte FromKeyName(string name) => s_byName.GetValueOrDefault(name);
+
+    /// <summary>The desktop key of a usage (null: none).</summary>
+    public static string? ToKeyName(byte usage) => s_byUsage.GetValueOrDefault(usage);
 
     private static Dictionary<string, byte> BuildNames()
     {

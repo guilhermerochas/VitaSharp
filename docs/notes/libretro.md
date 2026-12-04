@@ -253,7 +253,7 @@ pending ones it lists.
 | Touch, front and rear | works | `RETRO_DEVICE_POINTER`, several fingers. Rear panel: RetroPad R2 held, or the right mouse button (as the desktop) |
 | Motion | works where the frontend has sensors | sensor interface, turned on when the game first reads motion |
 | Vibration (PS TV) | works | rumble interface |
-| Cameras, AR cards | works | the PC's webcam (`VitaSharp.HostDevices`, shared with the desktop), opened by the game. The panel that moves the virtual Vita of the AR cards is missing (6c) |
+| Cameras, AR cards | works | the PC's webcam (`VitaSharp.HostDevices`, shared with the desktop), opened by the game. The AR cards have the desktop's controls and panel (AR cards, below) |
 | Microphone | works where the frontend has one | microphone interface, on while the game's port is open |
 | Text typed in a game (SceIme) | works | keys over the bottom of the game's picture (Dialogs, below): pad, pointer or keyboard |
 | Location, ad hoc, paired keyboard and mouse | works | core options, off by default as on the desktop |
@@ -288,6 +288,18 @@ while one is open the picture is always 960x544.
 - A state is not saved while a dialog is open; loading one closes the dialog. The keyboard of a game (SceIme) is in the state.
 - The log has `libretro: dialog:` with the kind of dialog and the answer; a typed text is in no log.
 
+### AR cards
+
+`ArControls.cs`, only while the option is on. The Vita has none of these buttons, so the game keeps all of its own.
+
+- Keys: the desktop's default ones (T/G/F/H or the keypad tilt, R/Y twist, Page Up and Page Down, B centres, Shift walks). Some
+  are RetroArch hotkeys unless Game Focus is on; the keypad's are not.
+- Pad: R3 gives the right stick to the virtual Vita and back to the game; meanwhile L2 walks and R2 goes closer and farther.
+- L3 or Tab opens and closes the desktop's panel on the right of the picture (`ArBox.cs`), pressed with the pad, a finger or the
+  mouse. While it is open the game gets no buttons, only the touches beside it. The log has `libretro: dialog:` when it opens and
+  closes.
+- Missing: the mouse's middle button and wheel, and holding a card with M (the panel drags cards).
+
 ### Saves
 
 The game's saves are in `<system directory>/VitaSharp/fs/ux0/user/00/savedata`. They belong in
@@ -315,7 +327,7 @@ them, so a report from RetroArch is not read as one from the desktop.
    RetroArch, nor the webcam in the Native AOT library.
    - 6b. Done: message and text dialogs (Dialogs, above). Not checked in RetroArch. The keyboard games open themselves
      (SceIme) has them too.
-   - 6c. AR cards: the controls of the virtual Vita (`ArEnvironment.SetKeys` from the keyboard callback and the pad).
+   - 6c. Done: the AR cards' controls and panel (AR cards, above). Not checked in RetroArch.
    - 6d. A microphone where the frontend has none: move `OpenAlMicrophone` to `VitaSharp.HostDevices`, and OpenAL Soft next
      to the core.
 7. `RETRO_HW_CONTEXT_VULKAN`.

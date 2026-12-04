@@ -43,6 +43,15 @@ internal sealed class DialogCanvas(DialogFont font)
         }
     }
 
+    /// <summary>Copies a picture of the area's size (RGBA) there.</summary>
+    public void Image(ReadOnlySpan<byte> rgba, Rectangle area)
+    {
+        for (int i = 0; i < area.Width * area.Height; i++)
+        {
+            _pixels[(area.Y + i / area.Width) * Width + area.X + i % area.Width] = (uint)(rgba[i * 4] << 16 | rgba[i * 4 + 1] << 8 | rgba[i * 4 + 2]);
+        }
+    }
+
     /// <summary>Writes <paramref name="text"/> from <paramref name="x"/> on, the part inside <paramref name="clip"/>.</summary>
     public void Text(string text, float x, float baseline, float size, uint colour, Rectangle clip)
     {

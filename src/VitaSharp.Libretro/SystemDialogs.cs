@@ -1,13 +1,15 @@
 using VitaSharp.Core.Host;
+using VitaSharp.Core.Host.ArCards;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Libretro;
 
 /// <summary>
-/// The system's dialogs (messages and their buttons, progress, text entry) and the keyboard a game opens on its own screen
-/// (SceIme), over the game's picture, answered with the pad, the pointer or the keyboard. The game runs on behind them, as on the console, so no call of the frontend waits for an
-/// answer; it gets no buttons and no touches meanwhile. The guest's threads open and close them, the frontend's thread draws
-/// them and takes the input. The log has the kind of each dialog and its answer, never a typed text.
+/// The system's dialogs (messages and their buttons, progress, text entry), the keyboard a game opens on its own screen
+/// (SceIme) and the panel of the AR cards, over the game's picture, answered with the pad, the pointer or the keyboard. The
+/// game runs on behind them, as on the console, so no call of the frontend waits for an answer; it gets no buttons meanwhile,
+/// and no touches of theirs. The guest's threads open and close them, the frontend's thread draws them and takes the input.
+/// The log has the kind of each dialog and its answer, never a typed text.
 /// </summary>
 /// <param name="fsRoot">The folder with the Vita's partitions (its fonts).</param>
 /// <param name="circleConfirms">The Vita's enter button is Circle, for the keyboard, whose requests do not say.</param>
@@ -83,6 +85,20 @@ internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : 
         Close<TextBox>();
     }
 
+    /// <summary>Opens the panel of the AR cards, or closes it.</summary>
+    public void ToggleArPanel(ArEnvironment environment)
+    {
+        if (!Close<ArBox>("the AR cards' panel: closed"))
+        {
+            Show(new ArBox(environment, circleConfirms()));
+        }
+    }
+
+    public void CloseArPanel()
+    {
+        Close<ArBox>("the AR cards' panel: closed with the option");
+    }
+
     /// <summary>The program that opened them is gone.</summary>
     public void CloseAny()
     {
@@ -105,6 +121,7 @@ internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : 
             }
 
             held |= Direction(pad.Lx, VitaButtons.Left, VitaButtons.Right) | Direction(pad.Ly, VitaButtons.Up, VitaButtons.Down);
+            typing &= box.TakesKeys;
             VitaButtons pressed = typing ? VitaButtons.None : held & ~_ignored;
             _heldFrames = (held & Directions) != 0 && held == _ignored ? _heldFrames + 1 : 0;
             if (!typing && _heldFrames >= RepeatAfter && (_heldFrames - RepeatAfter) % RepeatEvery == 0)
@@ -142,6 +159,10 @@ internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : 
                 _ignoresFinger = areDialogs || box.Area.Contains(x, y);
                 answer = _ignoresFinger ? Took(box, box.Touch(x, y)) : null;
             }
+            else if (touches && _ignoresFinger)
+            {
+                box.Drag((int)(fingers[0].X * DialogCanvas.Width), (int)(fingers[0].Y * DialogCanvas.Height));
+            }
 
             areDialogs |= _ignoresFinger;
         }
@@ -156,7 +177,7 @@ internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : 
         Action? answer;
         lock (_lock)
         {
-            if (Top is not { } box)
+            if (Top is not { TakesKeys: true } box)
             {
                 return false;
             }
@@ -181,7 +202,7 @@ internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : 
             try
             {
                 _canvas ??= new DialogCanvas(_font);
-                if (_changed)
+                if (_changed || box.HasChanged)
                 {
                     _changed = false;
                     box.Draw(_canvas);
@@ -229,7 +250,7 @@ internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : 
         Log.Info($"libretro: dialog: {box.Description}");
     }
 
-    private void Close<T>()
+    private bool Close<T>(string how = "closed by the game")
         where T : DialogBox
     {
         lock (_lock)
@@ -246,14 +267,15 @@ internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : 
 
             if (closed == 0)
             {
-                return;
+                return false;
             }
 
             _changed = true;
             IgnoreWhatIsHeld();
         }
 
-        Log.Info("libretro: dialog: closed by the game");
+        Log.Info($"libretro: dialog: {how}");
+        return true;
     }
 
     /// <summary>The dialog took an input; an answer closes it, unless the game does.</summary>

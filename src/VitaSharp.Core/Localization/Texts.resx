@@ -669,6 +669,9 @@
   <data name="ArPanelRoom" xml:space="preserve">
     <value>Plain room</value>
   </data>
+  <data name="ArPanelPad" xml:space="preserve">
+    <value>R3: right stick moves the Vita</value>
+  </data>
   <data name="ArPanelHint" xml:space="preserve">
     <value>{0} closes · drag a card in the view · boxes: on the table</value>
   </data>

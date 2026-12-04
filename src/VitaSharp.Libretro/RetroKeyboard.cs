@@ -33,11 +33,13 @@ internal sealed unsafe class RetroKeyboard
     private readonly HashSet<uint> _held = [];
     private readonly HidKeyboard? _paired;
     private readonly SystemDialogs _dialogs;
+    private readonly ArControls _arControls;
 
-    public RetroKeyboard(HidKeyboard? paired, SystemDialogs dialogs)
+    public RetroKeyboard(HidKeyboard? paired, SystemDialogs dialogs, ArControls arControls)
     {
         _paired = paired;
         _dialogs = dialogs;
+        _arControls = arControls;
         s_current = this;
         if (RetroCore.Environment != null)
         {
@@ -78,6 +80,7 @@ internal sealed unsafe class RetroKeyboard
         foreach (uint key in held)
         {
             _paired?.Key(HidUsage(key), false, Hid.NowUs);
+            _arControls.Key(HidUsage(key), false);
         }
     }
 
@@ -93,6 +96,7 @@ internal sealed unsafe class RetroKeyboard
         if (!isDialogs)
         {
             _paired?.Key(HidUsage(key), down, Hid.NowUs);
+            _arControls.Key(HidUsage(key), down);
         }
 
         lock (_lock)
