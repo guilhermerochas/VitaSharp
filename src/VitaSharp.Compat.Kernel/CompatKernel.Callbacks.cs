@@ -177,6 +177,8 @@ public sealed partial class CompatKernel
             case CompatWaitKind.Sleep when thread.WakeupCount > 0:
                 thread.WakeupCount--;
                 return CompatKernelError.Ok;
+            case CompatWaitKind.Vblank:
+                return wait.VblankTarget <= Vblanks ? CompatKernelError.Ok : null;
             case CompatWaitKind.ThreadEnd:
                 CompatThread? waited = FindThread(wait.Uid);
                 if (waited == null)

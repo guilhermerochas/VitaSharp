@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=604c9fe0cf59665918e81f1ddacfeb0ae238ad26302ec5483a4111321f598a17 -->
+<!-- pair: psp-compat.md sha256=27b72e742fead706e6fd6f2d55c534a42b37cf053611d83ee8daaab4298d43c4 -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -464,9 +464,15 @@ aberto (cabeçalhos, códigos de erro) e do `Core/HLE` e `Core/ELF` do PPSSPP, e
   no contexto dela com um endereço de retorno que é uma chamada de sistema, e a espera continua depois, no fim da fila,
   contando o que o callback fez e com o tempo dele dentro do timeout. Um callback que espera com callbacks deixa outros
   rodarem, um nível abaixo; resultado diferente de 0 apaga o callback.
-- **Interrupções** (fatia 4): o hardware do lado do PSP levanta a linha do núcleo como hoje; o kernel a atende entre duas
-  instruções e roda o tratador do título (vblank, GE) do mesmo jeito, na pilha de interrupção. Com todas as threads
-  esperando, o núcleo para até o próximo evento do hardware, no lugar do salto de tempo da fatia 1.
+- **Interrupções** (`CompatKernel.Interrupts`, `.Timers`): o kernel mantém o hardware do lado do PSP (`PspHardware`) no
+  tempo dele, lê o controlador de interrupções entre duas instruções e roda os tratadores do título um depois do outro: as
+  subinterrupções do vblank, os alarmes e os timers virtuais. Um tratador é um contexto próprio na pilha de interrupção (o
+  topo da memória do usersystemlib) que nenhuma thread supera; uma espera nele responde `0x80020064`. Com as interrupções ou
+  a troca de threads suspensas nada toma o núcleo, e uma espera responde `0x800201A7`.
+- **Halt**: com todas as threads esperando, o tempo pula para o próximo evento que pode encerrar uma espera (um timeout, um
+  timer, um vblank que alguém quer). Sob o `CompatCoreRunner` (`CompatKernelCore`) o núcleo para até ele. Sem evento: ocioso.
+- **Tela** (`CompatKernel.Display`, `DisplayLibrary`): as esperas de vblank e o framebuffer, que vai para o canal de
+  varredura do hardware no vblank.
 - **ScePspemu**: continua o do firmware. O `sceCompatInitEx` cria o kernel sobre a janela, o `sceCompatStart` o entrega ao
   `CompatCoreRunner` no lugar do núcleo puro, e o kernel faz o que o lado do Allegrex faz para o lado ARM: a palavra do
   handshake, os anéis de pedidos (arquivos, áudio, ME, energia) e as respostas pela caixa de correio.
@@ -481,9 +487,10 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
    `sceKernelLoadModuleByID` (arquivos).
 3. Feita: semáforos, event flags, mutexes, mutexes leves, caixas de mensagens, pools e callbacks
    (`CompatKernelTests.Synchronization`, `.Pools`, `.Callbacks`). Faltam os message pipes.
-4. Interrupções e tempo: vblank, timers, alarmes; o halt do núcleo; o kernel sob o `CompatCoreRunner` e o save state dele.
+4. Feita: interrupções, vblank, alarmes, timers virtuais, tempo do sistema, o halt do núcleo, o kernel sob o
+   `CompatCoreRunner` (`CompatKernelTests.Interrupts`). Falta (4b): o save state dele; com ele rodando não dá para salvar.
 5. ScePspemu: handshake, anéis de pedidos; os arquivos do título por ele (`IoFileMgrForUser`).
-6. Tela e controle: um homebrew mostra a imagem e recebe entrada.
+6. Tela (as chamadas de framebuffer estão feitas) e controle: um homebrew mostra a imagem e recebe entrada.
 7. Listas do GE no GE emulado.
 8. Áudio.
 9. Utilitários, savedata, energia, relógio.
@@ -497,7 +504,9 @@ nada atende: `compat kernel: no handler: <biblioteca> NID 0x... (module <nome>),
 (`object <id> <tipo> <nome>: owner <thread|none>, waiting <threads|none>`), uma por callback notificado que ainda não rodou
 (`pending callback <id> <nome>: thread <nome>, notified N, argument 0x...`), o que cada thread esperava quando o
 título ficou parado (`idle threads:`), o último arquivo recusado e o motivo (`last file refused:`) e cada variável sem quem
-exporte (`no exporter: variable <biblioteca> NID 0x... (module <nome>), places N`).
+exporte (`no exporter: variable <biblioteca> NID 0x... (module <nome>), places N`). As interrupções: `interrupts
+<enabled|suspended>, running <tratador|none>, pending <tratadores|none>`, `last vblank: number N, at T us of T us`, uma linha
+por tratador registrado (`interrupt <n>/<sub>: handler 0x..., enabled, calls N`) e por alarme ou timer (`due T us`).
 
 ### Kernel do PSP (opção do emulador)
 

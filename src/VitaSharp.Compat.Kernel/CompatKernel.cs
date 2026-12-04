@@ -1,5 +1,6 @@
 using System.Globalization;
 using VitaSharp.Core.Compat.Allegrex;
+using VitaSharp.Core.Compat.Psp;
 
 namespace VitaSharp.Core.Compat.Kernel;
 
@@ -35,8 +36,9 @@ public sealed partial class CompatKernel
     /// <summary>The bottom of the user partition is the console's usersystemlib.</summary>
     private const uint UserSystemLibrarySize = 0x4000;
 
-    /// <summary>Status while a title runs: the FPU and the VFPU usable, no boot vectors.</summary>
-    private const uint RunningStatus = 0x60000000;
+    /// <summary>Status while a title runs: the FPU and the VFPU usable, no boot vectors; the interrupt line ends a halt
+    /// without an exception (the kernel takes the interrupts itself).</summary>
+    private const uint RunningStatus = 0x60000400;
 
     private const uint BreakInstruction = 0x0000000D;
 
@@ -46,19 +48,25 @@ public sealed partial class CompatKernel
     private readonly CompatModuleLoader _loader;
     private readonly uint _threadReturnCode;
     private readonly uint _callbackReturnCode;
+    private readonly uint _interruptReturnCode;
     private readonly Dictionary<int, uint> _memoryBlocks = [];
     private int _lastUid;
     private long _skippedUs;
     private bool _booted;
 
+    /// <summary>A halt of the title's code ends with the core's next run.</summary>
+    private bool _wakingCore;
+
     /// <param name="core">The Allegrex; the kernel takes its trap handler.</param>
     /// <param name="clockMhz">The core's clock.</param>
-    public CompatKernel(AllegrexCore core, int clockMhz)
+    /// <param name="hardware">The PSP-side hardware (the standard set); null: the kernel has its own.</param>
+    public CompatKernel(AllegrexCore core, int clockMhz, PspHardware? hardware = null)
     {
         ArgumentNullException.ThrowIfNull(core);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(clockMhz);
         _core = core;
         _clockMhz = clockMhz;
+        _hardware = hardware ?? PspHardware.CreateStandard(core.Bus);
         Memory = new CompatKernelMemory(core);
         UserPartition = new CompatMemoryPartition(CompatKernelMemory.UserStart, CompatKernelMemory.UserEnd - CompatKernelMemory.UserStart);
         UserPartition.TryAllocateAt(CompatKernelMemory.UserStart, UserSystemLibrarySize);
@@ -66,6 +74,7 @@ public sealed partial class CompatKernel
         _loader = new CompatModuleLoader(Memory, UserPartition, _linker);
         _threadReturnCode = _linker.AddHandler("", "threadReturn", ThreadReturned);
         _callbackReturnCode = _linker.AddHandler("", "callbackReturn", CallbackReturned);
+        _interruptReturnCode = _linker.AddHandler("", "interruptReturn", InterruptReturned);
         ThreadLibrary.Register(_linker);
         MemoryLibrary.Register(_linker);
         ModuleLibrary.Register(_linker);
@@ -76,6 +85,9 @@ public sealed partial class CompatKernel
         FixedPoolLibrary.Register(_linker);
         VariablePoolLibrary.Register(_linker);
         CallbackLibrary.Register(_linker);
+        InterruptLibrary.Register(_linker);
+        TimeLibrary.Register(_linker);
+        DisplayLibrary.Register(_linker);
         SystemLibrary.Register(_linker);
         core.TrapHandler = OnTrap;
     }
@@ -98,14 +110,31 @@ public sealed partial class CompatKernel
     /// <summary>The functions the modules import that nothing answers.</summary>
     public IReadOnlyList<CompatFunction> UnhandledFunctions => _linker.Unhandled();
 
+    /// <summary>With every thread waiting the core halts and <see cref="Run"/> returns, instead of skipping the time:
+    /// the PSP-side hardware's clock says how long.</summary>
+    internal bool HaltsWhenWaiting { get; set; }
+
+    /// <summary>Nothing runs until the next event.</summary>
+    internal bool Halted => State != CompatKernelState.Running || _current == null || (_core.Halted && !_wakingCore);
+
+    /// <summary>When a halted kernel goes on, in the hardware's time; <see cref="long.MaxValue"/>: not by itself.</summary>
+    internal long WakeNs => State == CompatKernelState.Running && _current == null && NextWakeUs() is { } wake ? wake * 1000 : long.MaxValue;
+
     /// <summary>Runs the title's threads for up to <paramref name="cycles"/> cycles; fewer when nothing can run.</summary>
     public int Run(int cycles)
     {
+        if (HaltsWhenWaiting && State == CompatKernelState.Running)
+        {
+            GoOnAfterHalt();
+        }
+
         int done = 0;
-        while (State == CompatKernelState.Running && done < cycles)
+        while (State == CompatKernelState.Running && _current != null && done < cycles)
         {
             _core.Resume();
-            int executed = _core.Run(Math.Min(cycles - done, CyclesToNextWake()));
+            int executed = _core.Run(Math.Min(cycles - done, CyclesToNextEvent()));
+            _core.ClearInterrupt(AllegrexCore.InterruptControllerLine);
+            _wakingCore = false;
 
             // a thread's registers can only be taken on an instruction boundary that is not inside a branch
             while (_core.BranchPending && State == CompatKernelState.Running)
@@ -119,11 +148,18 @@ public sealed partial class CompatKernel
                 break;
             }
 
-            WakeDueThreads();
-            Dispatch();
-            if (executed == 0)
+            bool halted = executed == 0 && _core.Halted;
+            if (halted && !HaltsWhenWaiting)
             {
-                // the title's own halt: nothing wakes the core yet
+                // the title's own halt: until the next interrupt
+                SkipTo(Math.Min(NextWakeUs() ?? long.MaxValue, MicrosecondsUp(_hardware.NextEventNs)));
+                WakeCore();
+            }
+
+            CatchUp();
+            Dispatch();
+            if (halted && Halted)
+            {
                 break;
             }
         }
@@ -157,10 +193,32 @@ public sealed partial class CompatKernel
         return _core.Gpr[4 + index];
     }
 
+    /// <summary>A 64-bit argument: its low half is the argument <paramref name="index"/>.</summary>
+    internal ulong WideArgument(int index)
+    {
+        return Argument(index) | ((ulong)Argument(index + 1) << 32);
+    }
+
+    /// <summary>A 64-bit result: the high half goes to $v1, the low one is the call's answer.</summary>
+    internal uint WideResult(long result)
+    {
+        _core.Gpr[3] = (uint)(result >> 32);
+        return (uint)result;
+    }
+
     /// <summary>The title ended.</summary>
     internal void Exit()
     {
         StopWith(CompatKernelState.Exited);
+    }
+
+    /// <summary>Nothing of the title runs any more.</summary>
+    internal void Stop()
+    {
+        if (State == CompatKernelState.Running)
+        {
+            StopWith(CompatKernelState.Stopped);
+        }
     }
 
     /// <summary>A new kernel object id.</summary>
@@ -202,10 +260,43 @@ public sealed partial class CompatKernel
         Memory.Write32(CallbackReturnAddress, CompatLinker.SyscallInstruction(_callbackReturnCode));
         Memory.Write32(CallbackReturnAddress + 4, InstructionBranchToSelf);
         Memory.Write32(CallbackReturnAddress + 8, 0);
-        Memory.CodeWritten(CallbackReturnAddress, 12);
+        Memory.Write32(InterruptReturnAddress, CompatLinker.SyscallInstruction(_interruptReturnCode));
+        Memory.Write32(InterruptReturnAddress + 4, InstructionBranchToSelf);
+        Memory.Write32(InterruptReturnAddress + 8, 0);
+        Memory.CodeWritten(CallbackReturnAddress, InterruptReturnAddress + 12 - CallbackReturnAddress);
         _core.Reset(ExceptionVector);
         _core.Status = RunningStatus;
         _core.EBase = ExceptionVector;
+    }
+
+    /// <summary>Time passes without the core; what happens meanwhile happens.</summary>
+    private void SkipTo(long timeUs)
+    {
+        _skippedUs += Math.Max(0, timeUs - TimeUs);
+        CatchUp();
+    }
+
+    /// <summary>The time the core was halted comes from the hardware's clock.</summary>
+    private void GoOnAfterHalt()
+    {
+        long now = _hardware.Clock.Nanoseconds / 1000;
+        if (now > TimeUs)
+        {
+            SkipTo(now);
+            WakeCore();
+        }
+
+        Dispatch();
+    }
+
+    /// <summary>Ends a halt of the title's code, as any interrupt does.</summary>
+    private void WakeCore()
+    {
+        if (_core.Halted)
+        {
+            _core.RaiseInterrupt(AllegrexCore.InterruptControllerLine);
+            _wakingCore = true;
+        }
     }
 
     private void StopWith(CompatKernelState state)
@@ -237,7 +328,9 @@ public sealed partial class CompatKernel
         }
 
         // the result goes to the calling thread before another one may take the core
-        core.Gpr[2] = function.Handler != null ? function.Handler(this) : Unhandled(function, instructionAddress);
+        _refusedWait = CompatKernelError.Ok;
+        uint result = function.Handler != null ? function.Handler(this) : Unhandled(function, instructionAddress);
+        core.Gpr[2] = _refusedWait != CompatKernelError.Ok ? _refusedWait : result;
         if (State == CompatKernelState.Running)
         {
             Dispatch();

@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=4e9f3fb147d496259eb69c5afaf2e3cf0cc87d9826d7a8b092a72d623d1ecb5f -->
+<!-- pair: psp-compat.pt-BR.md sha256=659825ce7d3a72bfeb9c885effe3a12b04e6d44cb974facd88279b2c50c834c3 -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -464,9 +464,15 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   thread's context with a return address that is a system call, and the wait goes on after it, at the end of the queue,
   with what the callback did counted and its time part of the timeout. A callback that waits with callbacks lets others
   run, one level deep; a result that is not 0 deletes the callback.
-- **Interrupts** (slice 4): the PSP-side hardware raises the core's line as today; the kernel takes it between two
-  instructions and runs the title's sub-interrupt handler (vblank, GE) the same way, on the interrupt stack. With every
-  thread waiting the core halts until the next hardware event, instead of the time skip of slice 1.
+- **Interrupts** (`CompatKernel.Interrupts`, `.Timers`): the kernel keeps the PSP-side hardware (`PspHardware`) at its own
+  time, reads its interrupt controller between two instructions and runs the title's handlers one after the other: the
+  vertical blank's sub-interrupts, alarms and virtual timers. A handler is a context of its own on the interrupt stack (the
+  top of the usersystemlib's memory) that no thread outranks; a wait in it answers `0x80020064`. With interrupts or the
+  dispatch suspended nothing takes the core and a wait answers `0x800201A7`.
+- **Halt**: with every thread waiting, time jumps to the next event that can end a wait (a timeout, a timer, a vertical
+  blank somebody wants). Under `CompatCoreRunner` (`CompatKernelCore`) the core halts until it instead. No such event: idle.
+- **Display** (`CompatKernel.Display`, `DisplayLibrary`): the vertical blank waits and the framebuffer, which goes to the
+  hardware's scan-out channel at the vertical blank.
 - **ScePspemu**: stays the firmware's. `sceCompatInitEx` makes the kernel over the window, `sceCompatStart` gives it to
   `CompatCoreRunner` in place of the bare core, and the kernel does what the Allegrex side does towards the ARM side: the
   handshake word, the request rings (files, audio, ME, power) and the answers through the mailbox.
@@ -480,9 +486,10 @@ Slices (40 minutes each, each with synthetic modules):
    parameters, `ModuleMgrForUser` (`CompatKernelTests.Modules`). Left for slice 5: `sceKernelLoadModuleByID` (files).
 3. Done: semaphores, event flags, mutexes, light mutexes, message boxes, pools and callbacks
    (`CompatKernelTests.Synchronization`, `.Pools`, `.Callbacks`). Left: message pipes.
-4. Interrupts and time: vblank, timers, alarms; the core's halt; the kernel under `CompatCoreRunner` and its save state.
+4. Done: interrupts, vertical blank, alarms, virtual timers, system time, the core's halt, the kernel under
+   `CompatCoreRunner` (`CompatKernelTests.Interrupts`). Left (4b): its save state; a state cannot be saved with it running.
 5. ScePspemu: handshake, request rings; the title's files through it (`IoFileMgrForUser`).
-6. Display and controller: a homebrew shows its picture and takes input.
+6. Display (the framebuffer calls are done) and controller: a homebrew shows its picture and takes input.
 7. GE lists on the emulated GE.
 8. Audio.
 9. Utilities, savedata, power, clock.
@@ -496,7 +503,9 @@ nothing answers: `compat kernel: no handler: <library> NID 0x... (module <name>)
 (`object <id> <type> <name>: owner <thread|none>, waiting <threads|none>`), one per notified callback still to run
 (`pending callback <id> <name>: thread <name>, notified N, argument 0x...`), what each thread waited for when the title
 went idle (`idle threads:`), the last file refused and why (`last file refused:`), and each variable without an exporter
-(`no exporter: variable <library> NID 0x... (module <name>), places N`).
+(`no exporter: variable <library> NID 0x... (module <name>), places N`). The interrupts: `interrupts <enabled|suspended>,
+running <handler|none>, pending <handlers|none>`, `last vblank: number N, at T us of T us`, one line per registered handler
+(`interrupt <n>/<sub>: handler 0x..., enabled, calls N`) and per alarm or timer (`due T us`).
 
 ### PSP kernel (emulator option)
 

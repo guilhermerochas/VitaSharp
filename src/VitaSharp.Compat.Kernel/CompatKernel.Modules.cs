@@ -200,6 +200,7 @@ public sealed partial class CompatKernel
         }
 
         AddObjectLines(lines);
+        AddInterruptLines(lines);
         if (_idleThreads != null)
         {
             lines.Add("compat kernel: idle threads: " + _idleThreads);

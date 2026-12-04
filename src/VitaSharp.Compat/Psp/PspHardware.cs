@@ -105,8 +105,14 @@ public sealed partial class PspHardware
         _devices = [.. _devices, device];
         if (device is IPspTimedDevice timed)
         {
-            _timed = [.. _timed, timed];
+            AddTimed(timed);
         }
+    }
+
+    /// <summary>Adds something without registers whose events the core's halt ends at (before the core runs).</summary>
+    public void AddTimed(IPspTimedDevice timed)
+    {
+        _timed = [.. _timed, timed];
     }
 
     /// <summary>The block of a PSP physical address, or null.</summary>

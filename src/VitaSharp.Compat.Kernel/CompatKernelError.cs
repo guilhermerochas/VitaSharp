@@ -4,10 +4,19 @@ namespace VitaSharp.Core.Compat.Kernel;
 public static class CompatKernelError
 {
     public const uint Ok = 0;
+    public const uint InvalidPointer = 0x80000103;
+    public const uint InvalidSize = 0x80000104;
+    public const uint InvalidMode = 0x80000107;
+    public const uint InvalidFormat = 0x80000108;
+    public const uint InvalidValue = 0x800001FE;
     public const uint AccessError = 0x8000020D;
     public const uint FileNotFound = 0x80010002;
     public const uint Error = 0x80020001;
     public const uint IllegalContext = 0x80020064;
+    public const uint IllegalInterrupt = 0x80020065;
+    public const uint InterruptsDisabled = 0x80020066;
+    public const uint FoundHandler = 0x80020067;
+    public const uint HandlerNotFound = 0x80020068;
     public const uint IllegalPermission = 0x800200D1;
     public const uint IllegalArgument = 0x800200D2;
     public const uint IllegalAddress = 0x800200D3;
@@ -37,9 +46,11 @@ public static class CompatKernelError
     public const uint UnknownMessageBoxId = 0x8002019B;
     public const uint UnknownVariablePoolId = 0x8002019C;
     public const uint UnknownFixedPoolId = 0x8002019D;
+    public const uint UnknownAlarmId = 0x8002019F;
     public const uint UnknownCallbackId = 0x800201A1;
     public const uint Dormant = 0x800201A2;
     public const uint NotDormant = 0x800201A4;
+    public const uint CannotWait = 0x800201A7;
     public const uint WaitTimeout = 0x800201A8;
     public const uint WaitCancelled = 0x800201A9;
     public const uint SemaphoreZero = 0x800201AD;
@@ -52,6 +63,8 @@ public static class CompatKernelError
     public const uint IllegalMemoryBlock = 0x800201B6;
     public const uint IllegalMemorySize = 0x800201B7;
     public const uint IllegalCount = 0x800201BD;
+    public const uint UnknownTimerId = 0x800201BE;
+    public const uint IllegalTimerId = 0x800201BF;
     public const uint UnknownMutexId = 0x800201C3;
     public const uint MutexLocked = 0x800201C4;
     public const uint MutexNotLocked = 0x800201C5;

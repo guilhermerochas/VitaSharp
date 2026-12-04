@@ -667,7 +667,7 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
                 return ERR_UNSUP;
             case PspKernelSourceKind.Reimplementation:
                 // docs/notes/psp-compat.md "Reimplemented kernel": it runs modules, but the title's is not read yet
-                _reimplementedKernel = new CompatKernel(new AllegrexCore(_bus), CompatClockMhz);
+                _reimplementedKernel = new CompatKernel(new AllegrexCore(_bus), CompatClockMhz, _hardware);
                 Log.Info("SceCompat: the reimplemented kernel is in use; it does not read the title's module from ScePspemu yet: the core is not taken");
                 return ERR_UNSUP;
             default:
