@@ -65,9 +65,10 @@ public sealed class FrontendSetup
             .FirstOrDefault(static folder => IsCoreFolder(folder));
     }
 
+    /// <summary>shaderc and SQLite can be inside the core: they are not asked for.</summary>
     public static bool IsCoreFolder(string folder)
     {
-        return new[] { RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite, RetroArchGames.CoreInfoFile }.All(name => File.Exists(Path.Combine(folder, name)));
+        return File.Exists(Path.Combine(folder, RetroArchGames.Libraries.Core)) && File.Exists(Path.Combine(folder, RetroArchGames.CoreInfoFile));
     }
 
     /// <summary>Where the games are, for a frontend without a list to put them in; null when it has one.</summary>
@@ -80,7 +81,7 @@ public sealed class FrontendSetup
         {
             if (!IsCoreFolder(from))
             {
-                throw new SetupException(Loc.Format("LibretroCoreMissing", RetroArchGames.Libraries.Core, RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite, RetroArchGames.CoreInfoFile));
+                throw new SetupException(Loc.Format("LibretroCoreMissing", RetroArchGames.Libraries.Core, RetroArchGames.CoreInfoFile));
             }
 
             // the core last: the frontend never sees one without its files
@@ -89,8 +90,15 @@ public sealed class FrontendSetup
                 Copy(from, RetroArchGames.CoreInfoFile, Folders.Info);
             }
 
-            Copy(from, RetroArchGames.Libraries.Shaderc, Folders.Cores);
-            Copy(from, RetroArchGames.Libraries.Sqlite, Folders.Cores);
+            foreach (string library in new[] { RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite })
+            {
+                // a core with them inside comes without them; the ones of an older core stay in the frontend, unused
+                if (File.Exists(Path.Combine(from, library)))
+                {
+                    Copy(from, library, Folders.Cores);
+                }
+            }
+
             string movies = Path.Combine(from, MovieFolder);
             if (Directory.Exists(movies)) // macOS has none: the system's FFmpeg is used
             {

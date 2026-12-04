@@ -3577,8 +3577,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [x] [P2][P] O core procura o `e_sqlite3` na própria pasta (`CoreLibraries`), com teste. Falta conferir na biblioteca
     NativeAOT.
   - [ ] [P1] Core num arquivo só. Feito: SQLite e shaderc dentro do core no Windows (`build/build-sqlite`,
-    `build/build-shaderc`), conferidos na biblioteca NativeAOT num frontend mínimo. Falta: FFmpeg dentro do core, Linux, e o
-    instalador deixar de copiar o `e_sqlite3` e o `shaderc_shared`.
+    `build/build-shaderc`), conferidos na biblioteca NativeAOT num frontend mínimo; o instalador aceita o core sem o `e_sqlite3` e o
+    `shaderc_shared` ao lado. Falta: FFmpeg dentro do core e Linux.
+    Falta o usuário testar: instalar o core novo por cima do antigo e abrir um jogo.
   - [x] Instalador para quem só tem um frontend de libretro (`src/VitaSharp.LibretroSetup`, janela e linha de comando): core, firmware,
     jogos, lista "Sony - PlayStation Vita" com imagens. Guia: `docs/libretro-install.md`.
     Um frontend sem configuração legível ou sem listas também serve. Falta o usuário testar no dele: instalar um jogo e abri-lo pela lista.

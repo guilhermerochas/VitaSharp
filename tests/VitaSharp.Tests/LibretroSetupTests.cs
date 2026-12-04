@@ -112,8 +112,47 @@ public sealed class LibretroSetupTests : IDisposable
         Assert.Contains("vitasharp_libretro.info", Names(setup.Folders.Info!));
         Assert.Equal(["avcodec"], Names(Path.Combine(setup.Folders.Cores, "ffmpeg")));
 
-        File.Delete(Path.Combine(from, RetroArchGames.Libraries.Shaderc));
+        File.Delete(Path.Combine(from, RetroArchGames.Libraries.Core));
         Assert.Throws<SetupException>(() => setup.InstallCore(from));
+    }
+
+    /// <summary>shaderc and SQLite are inside the core: the folder comes without their files. Over an older core, the files it
+    /// had in the frontend stay as they are.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ACoreWithItsLibrariesInsideIsInstalledAlone(bool overAnOlderCore)
+    {
+        FrontendSetup setup = Setup();
+        string from = CoreFolder();
+        string[] libraries = [RetroArchGames.Libraries.Shaderc, RetroArchGames.Libraries.Sqlite];
+        if (overAnOlderCore)
+        {
+            foreach (string library in libraries)
+            {
+                File.WriteAllText(Path.Combine(from, library), "old");
+            }
+
+            setup.InstallCore(from);
+        }
+
+        foreach (string library in libraries)
+        {
+            File.Delete(Path.Combine(from, library));
+        }
+
+        File.WriteAllText(Path.Combine(from, RetroArchGames.Libraries.Core), "new");
+        Assert.True(FrontendSetup.IsCoreFolder(from));
+        setup.InstallCore(from);
+
+        Assert.Equal("new", File.ReadAllText(Path.Combine(setup.Folders.Cores, RetroArchGames.Libraries.Core)));
+        Assert.Contains("vitasharp_libretro.info", Names(setup.Folders.Info!));
+        Assert.Equal(["avcodec"], Names(Path.Combine(setup.Folders.Cores, "ffmpeg")));
+        foreach (string library in libraries)
+        {
+            string installed = Path.Combine(setup.Folders.Cores, library);
+            Assert.Equal(overAnOlderCore ? "old" : null, File.Exists(installed) ? File.ReadAllText(installed) : null);
+        }
     }
 
     [Fact]
