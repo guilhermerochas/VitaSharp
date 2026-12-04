@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using VitaSharp.Libretro;
 using VitaSharp.Renderer.Vulkan;
@@ -33,6 +34,24 @@ public sealed unsafe partial class LibretroCoreTests
     {
         Assert.Equal("inside the core", CoreLibraries.ShadercOrigin(ShadercLoader.InsideVitaSharp));
         Assert.Equal("the system", CoreLibraries.ShadercOrigin(ShadercLoader.SystemSearch));
+    }
+
+    /// <summary>A test that gives the core a folder leaves the next tests of the process their own shaderc.</summary>
+    [Fact]
+    public void TheCoresFolderEndsWithItsTest()
+    {
+        string? before = ShadercLoader.LibraryFolder;
+        using (var test = new LibretroCoreTests(_fixture))
+        {
+            s_libretroPath = Marshal.StringToCoTaskMemUTF8(Path.Combine(test._root, "vitasharp_libretro"));
+            Call("retro_init");
+            Marshal.FreeCoTaskMem(s_libretroPath);
+            s_libretroPath = 0;
+            VitaSharp.Core.Media.FFmpegLoader.LibraryFolder = null; // the tests' own copy
+            Assert.Equal(test._root, ShadercLoader.LibraryFolder);
+        }
+
+        Assert.Equal(before, ShadercLoader.LibraryFolder);
     }
 
     /// <summary>A game's calls to the console's SQLite work in the core.</summary>
