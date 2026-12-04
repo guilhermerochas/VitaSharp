@@ -151,11 +151,14 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     [SaveState.SnapshotIgnore] // diagnostics (F8): the decryption of the kernel modules with the user's key
     string _kernelDecrypt = KernelDecryptNotRun;
 
-    [SaveState.SnapshotIgnore] // made again on every InitEx; no state is saved while it runs a title
+    [SaveState.SnapshotIgnore] // saved with the core it is on (Compat.Snapshot.cs)
     CompatKernel? _reimplementedKernel;
 
     [SaveState.SnapshotIgnore] // the reimplemented kernel's core, when that kernel has the compat core
     AllegrexCore? _bootCore;
+
+    [SaveState.SnapshotMissing(false)] // states of builds before it: the firmware's kernel
+    bool _runsReimplementedKernel;
 
     int _owner = -1;          // the process that took the memory window
     uint _window;             // the 64 MB window's cached base (the hole at +0x2000000..+0x3000000 is unmapped)
@@ -576,17 +579,8 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
         }
 
         _core = core;
-        if ((_bootCore ?? (core as AllegrexCompatCore)?.Core) is { } allegrex)
-        {
-            // DMA into code: the transfers write behind the interpreter's decoded blocks
-            Action<uint, int> invalidate = allegrex.InvalidateCode;
-            foreach (PspDmac dmac in _hardware.Devices.OfType<PspDmac>())
-            {
-                dmac.CodeWritten = invalidate;
-            }
-
-            _hardware.Kirk!.CodeWritten = invalidate;
-        }
+        _runsReimplementedKernel = core is CompatKernelCore;
+        ConnectCodeWrites();
 
         // the KIRK engine's keys are the hardware's: the user's file (never in the repository)
         string kirkPath = KirkKeys.PathIn(Emu.KeysFolder);
@@ -596,6 +590,24 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
         _sram.Clear();
         _mailbox.Reset();
         return 0;
+    }
+
+    /// <summary>DMA into code: the transfers write behind the interpreter's decoded blocks.</summary>
+    void ConnectCodeWrites()
+    {
+        AllegrexCore? allegrex = _runsReimplementedKernel ? _bootCore : (_core as AllegrexCompatCore)?.Core;
+        if (allegrex == null)
+        {
+            return;
+        }
+
+        Action<uint, int> invalidate = allegrex.InvalidateCode;
+        foreach (PspDmac dmac in _hardware.Devices.OfType<PspDmac>())
+        {
+            dmac.CodeWritten = invalidate;
+        }
+
+        _hardware.Kirk!.CodeWritten = invalidate;
     }
 
     /// <summary>

@@ -42,13 +42,17 @@ public sealed partial class CompatKernel
 
     private const uint BreakInstruction = 0x0000000D;
 
+    private const string ThreadReturnName = "threadReturn";
+    private const string CallbackReturnName = "callbackReturn";
+    private const string InterruptReturnName = "interruptReturn";
+
     private readonly AllegrexCore _core;
     private readonly int _clockMhz;
     private readonly CompatLinker _linker;
     private readonly CompatModuleLoader _loader;
-    private readonly uint _threadReturnCode;
-    private readonly uint _callbackReturnCode;
-    private readonly uint _interruptReturnCode;
+    private uint _threadReturnCode;
+    private uint _callbackReturnCode;
+    private uint _interruptReturnCode;
     private readonly Dictionary<int, uint> _memoryBlocks = [];
     private int _lastUid;
     private long _skippedUs;
@@ -72,9 +76,9 @@ public sealed partial class CompatKernel
         UserPartition.TryAllocateAt(CompatKernelMemory.UserStart, UserSystemLibrarySize);
         _linker = new CompatLinker(Memory);
         _loader = new CompatModuleLoader(Memory, UserPartition, _linker);
-        _threadReturnCode = _linker.AddHandler("", "threadReturn", ThreadReturned);
-        _callbackReturnCode = _linker.AddHandler("", "callbackReturn", CallbackReturned);
-        _interruptReturnCode = _linker.AddHandler("", "interruptReturn", InterruptReturned);
+        _threadReturnCode = _linker.AddHandler("", ThreadReturnName, ThreadReturned);
+        _callbackReturnCode = _linker.AddHandler("", CallbackReturnName, CallbackReturned);
+        _interruptReturnCode = _linker.AddHandler("", InterruptReturnName, InterruptReturned);
         ThreadLibrary.Register(_linker);
         MemoryLibrary.Register(_linker);
         ModuleLibrary.Register(_linker);

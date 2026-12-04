@@ -5,7 +5,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>The compat kernel's mutexes, message boxes and memory pools: who is served and when, what comes back as a
 /// thread or the object goes away, and each call's errors.</summary>
-public sealed partial class CompatKernelTests
+public partial class CompatKernelTests
 {
     private const uint Recursive = 0x200;
     private const string Light = "Kernel_Library";

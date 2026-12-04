@@ -231,12 +231,20 @@ public sealed partial class PspKernelSourceTests(GuestMemoryFixture fixture) : I
         Assert.Equal(0, Compat.ReleaseCoreForTests());
         Assert.Equal(0, Call(Compat, "sceCompatWaitSpecialRequest", 1));
 
-        uint info = _harness.Alloc(8);
+        ServeTitle(_harness, window, file);
+        return window;
+    }
+
+    /// <summary>ScePspemu's file server: the kernel reads its title, one request after the other.</summary>
+    internal static void ServeTitle(HleHarness harness, uint window, byte[] file)
+    {
+        Compat compat = harness.Module<Compat>();
+        uint info = harness.Alloc(8);
         int position = 0;
         uint command;
         do
         {
-            uint request = window + (((uint)Call(Compat, "sceCompatWaitAndGetRequest", 3u, 0u) << 1) & 0x3FFFFFF);
+            uint request = window + (((uint)Call(compat, "sceCompatWaitAndGetRequest", 3u, 0u) << 1) & 0x3FFFFFF);
             command = GuestMemory.R32(request);
             ulong answer = command == 0xC67 ? 0x41u : 0u;
             if (command == 0xC5E)
@@ -249,13 +257,12 @@ public sealed partial class PspKernelSourceTests(GuestMemoryFixture fixture) : I
                 answer = (ulong)size;
             }
 
-            Assert.Equal(0, Call(Compat, "sceCompatWaitIntr", 0u));
+            Assert.Equal(0, Call(compat, "sceCompatWaitIntr", 0u));
             GuestMemory.W32(info, GuestMemory.R32(request + 4));
             GuestMemory.W32(info + 4, GuestMemory.R32(request + 8));
-            Assert.Equal(0, Call(Compat, "sceCompatReturnValueEx", 0u, info, answer));
+            Assert.Equal(0, Call(compat, "sceCompatReturnValueEx", 0u, info, answer));
         }
         while (command != 0xC6B);
-        return window;
     }
 
     /// <summary>The whole way of a title on the reimplemented kernel: InitEx takes the core, the boot handshake, then the

@@ -67,14 +67,54 @@ internal sealed class CompatDisplayList(int id, uint start, uint stall, int call
     public uint PauseToken { get; set; }
 
     public Stack<CompatDisplayListCall> Calls { get; } = [];
+
+    public static CompatDisplayList? Transfer(CompatStateStream stream, CompatDisplayList? list)
+    {
+        return stream.Object(
+            list,
+            kept => new CompatDisplayList(
+                stream.Value(kept?.Id ?? 0),
+                stream.Value(kept?.Start ?? 0),
+                stream.Value(kept?.Stall ?? 0),
+                stream.Value(kept?.Callbacks ?? 0),
+                stream.Value(kept?.Context ?? 0),
+                stream.Value(kept?.Stack ?? 0)),
+            kept =>
+            {
+                kept.Address = stream.Value(kept.Address);
+                kept.Origin = stream.Value(kept.Origin);
+                kept.State = stream.Value(kept.State);
+                kept.Mark = stream.Value(kept.Mark);
+                kept.Started = stream.Value(kept.Started);
+                kept.PauseToken = stream.Value(kept.PauseToken);
+                stream.Stack(kept.Calls, stream.Value);
+            });
+    }
 }
 
 /// <summary>The title's function for a signal or the end of a display list, on interrupt 25.</summary>
 internal sealed class CompatDisplayListHandler(CompatDisplayList list, CompatSubInterrupt function, uint token, uint next) : CompatInterruptHandler
 {
+    private CompatDisplayList List => list;
+
+    private CompatSubInterrupt Function => function;
+
+    private uint Token => token;
+
+    private uint Next => next;
+
     public override uint Entry => function.Entry;
 
     public override string Description => function.Description;
+
+    public static CompatDisplayListHandler Make(CompatStateStream stream, CompatDisplayListHandler? handler)
+    {
+        return new CompatDisplayListHandler(
+            CompatDisplayList.Transfer(stream, handler?.List)!,
+            CompatSubInterrupt.Transfer(stream, handler?.Function)!,
+            stream.Value(handler?.Token ?? 0),
+            stream.Value(handler?.Next ?? 0));
+    }
 
     /// <summary>(the command's argument, the title's own, where the list goes on)</summary>
     public override void SetArguments(CompatKernel kernel, CompatThread context)

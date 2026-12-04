@@ -6,7 +6,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>The title's sound: the mixer's channels and the one with its own rate, at the pace of the output. The answers are
 /// the ones pspautotests' audio tests recorded on a PSP.</summary>
-public sealed partial class CompatKernelTests
+public partial class CompatKernelTests
 {
     private const string Sound = "sceAudio";
     private const uint FullVolume = 0x8000;
@@ -212,7 +212,7 @@ public sealed partial class CompatKernelTests
     private void RingSound(int line)
     {
         _host.RingVirtual(line);
-        _kernel.Run(1_000_000);
+        RunKernel(1_000_000);
         Assert.True(_host.VirtualTaken(line));
     }
 
@@ -234,7 +234,7 @@ public sealed partial class CompatKernelTests
         Assert.Equal([Block(1000, -1000)], _host.SoundBlocks);
         Assert.Equal(CompatKernelState.Running, _kernel.State);
         Assert.Contains("compat kernel: sound channel 0: reserved, stereo, 128 frames, volume 0x8000 0x4000, left 64, waiting root", _kernel.DiagnosticLines());
-        _kernel.Run(50_000_000);
+        RunKernel(50_000_000);
         Assert.Single(_host.SoundBlocks);
         Assert.Equal([0u], Words(program, "results", 1));
 

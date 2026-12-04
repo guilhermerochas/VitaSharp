@@ -22,7 +22,9 @@ public sealed partial class CompatKernel
 
     private const uint InstructionBranchToSelf = 0x1000FFFF;
 
-    private readonly Dictionary<int, CompatThread> _threads = [];
+
+    /// <summary>By age: an event wakes the oldest first, after a loaded save state too.</summary>
+    private readonly OrderedDictionary<int, CompatThread> _threads = [];
     private CompatThread? _current;
     private long _lastReadyOrder;
     private long _firstReadyOrder;

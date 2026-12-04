@@ -66,7 +66,7 @@ public sealed class CompatModuleLoader(CompatKernelMemory memory, CompatMemoryPa
     }
 
     /// <summary>The last file that was not loaded and why; null when every one was.</summary>
-    public string? LastRefused { get; private set; }
+    public string? LastRefused { get; internal set; }
 
     /// <summary>Loads a program file (a module, or the PBP that has it) as module <paramref name="uid"/>, a relocatable
     /// one at the low or the high end of the free memory; returns 0 and the module, or the error.</summary>

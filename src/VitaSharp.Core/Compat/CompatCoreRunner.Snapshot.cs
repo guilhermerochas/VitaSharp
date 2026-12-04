@@ -11,7 +11,7 @@ namespace VitaSharp.Core.Compat;
 /// session without a running core gives the saved thread its body again (<see cref="Adopt"/>), one into a session whose
 /// core the state does not have lets the running one go (<see cref="Release"/>).
 /// </summary>
-[GenerateSnapshot, SnapshotIgnoreFields("_hardware", "_thread", "_stopRequested", "_haltStartUs", "_progressWaiters", "_failure")]
+[GenerateSnapshot, SnapshotIgnoreFields("_core", "_hardware", "_thread", "_stopRequested", "_haltStartUs", "_progressWaiters", "_failure")]
 public sealed partial class CompatCoreRunner
 {
     /// <summary>Why the runner cannot be saved now (its core is being stopped), or null.</summary>
@@ -24,6 +24,12 @@ public sealed partial class CompatCoreRunner
                 return _stopRequested ? "the PSP compat core is stopping" : null;
             }
         }
+    }
+
+    /// <summary>The loaded state runs on another core than this session did; the thread is parked between two slices.</summary>
+    internal void UseCore(ICompatCore core)
+    {
+        _core = core;
     }
 
     /// <summary>The restored core's thread of a loaded state: it runs this runner's core from where the state left it

@@ -9,6 +9,13 @@ internal abstract class CompatTimer : CompatInterruptHandler
 
     /// <summary>The kernel time it runs at; null: it does not.</summary>
     public long? DueUs { get; set; }
+
+    /// <summary>The save state has what the timer holds besides what it is made with.</summary>
+    public virtual void Transfer(CompatStateStream stream)
+    {
+        Uid = stream.Value(Uid);
+        DueUs = stream.Optional(DueUs);
+    }
 }
 
 /// <summary>An alarm: one call, and again after the microseconds its function returns.</summary>
@@ -20,6 +27,12 @@ internal sealed class CompatAlarm(uint entry, uint argument) : CompatTimer
 
     /// <summary>The time it was asked to run at.</summary>
     public long ScheduleUs { get; set; }
+
+    public override void Transfer(CompatStateStream stream)
+    {
+        base.Transfer(stream);
+        ScheduleUs = stream.Value(ScheduleUs);
+    }
 
     public override string Description => string.Create(CultureInfo.InvariantCulture, $"alarm {Uid}");
 
@@ -105,6 +118,17 @@ internal sealed class CompatVirtualTimer(string name) : CompatTimer
         Schedule(kernel, schedule);
     }
 
+    public override void Transfer(CompatStateStream stream)
+    {
+        base.Transfer(stream);
+        _entry = stream.Value(_entry);
+        _stoppedUs = stream.Value(_stoppedUs);
+        Active = stream.Value(Active);
+        BaseUs = stream.Value(BaseUs);
+        ScheduleUs = stream.Value(ScheduleUs);
+        Argument = stream.Value(Argument);
+    }
+
     /// <summary>(timer, the time it was due, its time now, argument)</summary>
     public override void SetArguments(CompatKernel kernel, CompatThread context)
     {
@@ -143,7 +167,7 @@ internal sealed class CompatVirtualTimer(string name) : CompatTimer
 /// <summary>The compat kernel's alarms and timers.</summary>
 public sealed partial class CompatKernel
 {
-    private readonly Dictionary<int, CompatTimer> _timers = [];
+    private readonly OrderedDictionary<int, CompatTimer> _timers = [];
 
     internal uint AddTimer(CompatTimer added)
     {

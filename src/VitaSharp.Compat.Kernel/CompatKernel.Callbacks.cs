@@ -19,6 +19,23 @@ internal sealed class CompatCallback(int uid, string name, CompatThread thread, 
 
     /// <summary>The last notification's argument.</summary>
     public uint NotifyArgument { get; set; }
+
+    public static CompatCallback? Transfer(CompatStateStream stream, CompatCallback? callback)
+    {
+        return stream.Object(
+            callback,
+            kept => new CompatCallback(
+                stream.Value(kept?.Uid ?? 0),
+                stream.Name(kept?.Name),
+                CompatThread.Transfer(stream, kept?.Thread)!,
+                stream.Value(kept?.Entry ?? 0),
+                stream.Value(kept?.Argument ?? 0)),
+            kept =>
+            {
+                kept.NotifyCount = stream.Value(kept.NotifyCount);
+                kept.NotifyArgument = stream.Value(kept.NotifyArgument);
+            });
+    }
 }
 
 /// <summary>What a thread goes back to after a callback.</summary>
@@ -32,6 +49,19 @@ internal sealed class CompatCallbackFrame(uint[] gpr, uint pc, CompatWait wait)
 
     /// <summary>The callback that runs.</summary>
     public CompatCallback? Callback { get; set; }
+
+    public static CompatCallbackFrame? Transfer(CompatStateStream stream, CompatCallbackFrame? frame)
+    {
+        return stream.Object(
+            frame,
+            kept =>
+            {
+                uint[] gpr = kept?.Gpr ?? new uint[32];
+                stream.Fixed(gpr);
+                return new CompatCallbackFrame(gpr, stream.Value(kept?.Pc ?? 0), CompatWait.Transfer(stream, kept?.Wait ?? new CompatWait()));
+            },
+            kept => kept.Callback = CompatCallback.Transfer(stream, kept.Callback));
+    }
 }
 
 /// <summary>The compat kernel's callbacks: a notified one is called on its thread as if from inside the wait, and the

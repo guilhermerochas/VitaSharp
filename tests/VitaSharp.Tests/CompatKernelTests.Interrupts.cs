@@ -6,7 +6,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>The compat kernel's interrupts: the vertical blank, alarms and timers, when their handlers run and what they may
 /// do, and the time the core spends halted.</summary>
-public sealed partial class CompatKernelTests
+public partial class CompatKernelTests
 {
     private const string Interrupts = "InterruptManager";
     private const string Cpu = "Kernel_Library";

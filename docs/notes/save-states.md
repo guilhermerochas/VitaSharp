@@ -174,6 +174,13 @@ load into a session without a running core gives the saved core thread its body 
 does not have stops. Covered by `CompatSaveStateTests` (a synthetic MIPS boot with timer interrupts and a stalled GE
 list, saved in the middle and loaded into another emulator, ends as a run never saved).
 
+With the reimplemented PSP kernel (`CompatKernel.Snapshot.cs`) the core's part of the state is the Allegrex and then all the
+kernel keeps about the title: threads with their registers and waits, callbacks, objects, interrupts and timers, modules and
+the system call table (stubs keep the codes of the build that saved), open files, the picture, the controller, the sound
+channels and the display lists. A new mutable field goes into its type's `Transfer`; `CompatKernelReloadTests` compares every
+field of the two kernels and names one that is missing. A request ScePspemu still has holds the save back. A state that does
+not load stops the title, and `compat_core.txt` says why (`failure: save state not loaded: ...`).
+
 ## Tested (desktop, 04/11/2026)
 
 Save, load ~10 s later, play on (headless runs with the scenario inputs). "Pass" = saved, loaded, no crash, the

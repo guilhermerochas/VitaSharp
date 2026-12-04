@@ -2559,7 +2559,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   estéreo, bloqueio no ritmo da saída do Vita) pelo servidor de áudio do ScePspemu (testes `CompatKernelTests.Sound` e
   `PspKernelSourceTests.ATitlesToneReachesTheSoundOutput`: um homebrew sintético toca um tom e ele chega à saída de som); F8
   com os canais, o formato e quem espera neles. Falta (8b): microfone, `sceAudioOneshotOutput` e `sceVaudio`.
-  Falta (4b): o estado salvo com este kernel rodando, com os canais de som.
+  Fatia 4b feita (04/12/2026, feat/compatkernel4b): salvar e carregar estado com este kernel rodando (threads, esperas, objetos,
+  interrupções, arquivos abertos, controle, som, listas do GE; testes `CompatKernelReloadTests` e `CompatSaveStateTests`). Com um
+  pedido ao ScePspemu sem resposta o salvamento espera e depois é recusado com o nome do pedido.
   Licença: o `sceCompatStart` real exige a licença do título, e por isso o ScePspemu ainda não chega ao kernel num console
   retail (`0x8001000D`). Como um Vita de verdade a satisfaz:
   - comprado ou baixado da PS Store (PSP, minis, NEOGEO, PC Engine, PSone Classic, demo grátis): a loja emite o rif do
@@ -2567,7 +2569,7 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     processador seguro tira do rif a chave do título e a resposta é 0;
   - UMD, ISO/CSO e homebrew sem assinatura: não têm rif; um Vita sem modificação não os inicia;
   - kit de desenvolvimento (DEX): a falha da licença não impede o início.
-  Falta, nesta ordem: (4b) save state do kernel; (5b) chamadas de arquivo assíncronas, `sceIoChstat`,
+  Falta, nesta ordem: (5b) chamadas de arquivo assíncronas, `sceIoChstat`,
   `sceIoDevctl`, `sceIoIoctl` e `flash0:`; (7b) do GE: lista com mais
   de 4 milhões de comandos de uma vez, sinais de textura/CLUT (`0x20`-`0x38`), CLUT no estado salvo, chamadas simples num break, tempo do GE; (8) áudio; (9) utilitários,
   savedata, energia, relógio; (10) jogos (módulos cifrados com as chaves do usuário, bibliotecas pela lista do F8).

@@ -1,11 +1,12 @@
 using VitaSharp.Core.Compat.Psp;
+using VitaSharp.Core.SaveState;
 
 namespace VitaSharp.Core.Compat.Kernel;
 
 /// <summary>The compat kernel in the compat core's place: VitaSharp.Core's <c>CompatCoreRunner</c> runs it in slices, and
 /// while every thread waits sleeps until the next event, which the kernel gives as one more timed block of the PSP-side
 /// hardware.</summary>
-public sealed class CompatKernelCore : ICompatCore, IPspTimedDevice
+public sealed class CompatKernelCore : ICompatCore, IPspTimedDevice, ISnapshotState
 {
     private readonly CompatKernel _kernel;
     private readonly bool _hasHost;
@@ -23,6 +24,9 @@ public sealed class CompatKernelCore : ICompatCore, IPspTimedDevice
     }
 
     public bool Halted => _kernel.Halted;
+
+    /// <summary>The kernel it runs.</summary>
+    public CompatKernel Kernel => _kernel;
 
     public long NextEventNs => _kernel.WakeNs;
 
@@ -52,6 +56,16 @@ public sealed class CompatKernelCore : ICompatCore, IPspTimedDevice
     public void Stop()
     {
         _kernel.Stop();
+    }
+
+    public void SaveState(SnapshotWriter w)
+    {
+        ((ISnapshotState)_kernel).SaveState(w);
+    }
+
+    public void LoadState(SnapshotReader r)
+    {
+        ((ISnapshotState)_kernel).LoadState(r);
     }
 
     /// <summary>The kernel catches up when it runs.</summary>

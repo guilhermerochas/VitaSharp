@@ -15,7 +15,17 @@ internal sealed class CompatFixedPool(string name, uint attributes, uint address
 
     public uint BlockCount => (uint)blockCount;
 
+    /// <summary>From one block to the next.</summary>
+    public uint Spacing => spacing;
+
     public uint FreeCount => (uint)_taken.Count(taken => !taken);
+
+    public override void Transfer(CompatStateStream stream)
+    {
+        base.Transfer(stream);
+        stream.Fixed(_taken);
+        _next = stream.Value(_next);
+    }
 
     /// <summary>The next free block after the last one given, so that a freed one rests.</summary>
     public override bool TryGive(CompatKernel kernel, CompatThread thread)

@@ -5,7 +5,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>The controller: ScePspemu's pad in the shared SRAM, sampled at the vertical blank or the title's cycle. The answers
 /// are the ones pspautotests' ctrl and display recorded on a PSP.</summary>
-public sealed partial class CompatKernelTests
+public partial class CompatKernelTests
 {
     private const string Controller = "sceCtrl";
     private const uint Cross = 0x4000;

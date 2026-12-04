@@ -10,6 +10,12 @@ internal sealed class CompatSemaphore(string name, uint attributes, int initialC
 
     public int Count { get; set; } = initialCount;
 
+    public override void Transfer(CompatStateStream stream)
+    {
+        base.Transfer(stream);
+        Count = stream.Value(Count);
+    }
+
     public override bool TryGive(CompatKernel kernel, CompatThread thread)
     {
         int wanted = (int)thread.Wait.Value;

@@ -25,7 +25,7 @@ public sealed partial class CompatCoreRunner
     public const int SliceCycles = 10_000;
 
     private readonly Emulator _emulator;
-    private readonly ICompatCore _core;
+    private ICompatCore _core;
     private readonly int _interruptLine;
     private readonly int _clockMhz;
     private readonly PspHardware? _hardware;

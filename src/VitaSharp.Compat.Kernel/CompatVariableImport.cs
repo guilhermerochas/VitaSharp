@@ -12,6 +12,16 @@ public readonly record struct CompatVariableReference(uint Address, CompatReloca
 /// <param name="References">Every place that has its address.</param>
 public sealed record CompatVariableImport(int ModuleUid, string Module, string Library, uint Nid, IReadOnlyList<CompatVariableReference> References)
 {
+    internal static CompatVariableImport Transfer(CompatStateStream stream, CompatVariableImport? variable)
+    {
+        return new CompatVariableImport(
+            stream.Value(variable?.ModuleUid ?? 0),
+            stream.Name(variable?.Module),
+            stream.Name(variable?.Library),
+            stream.Value(variable?.Nid ?? 0),
+            stream.Items(variable?.References ?? [], stream.Value));
+    }
+
     /// <summary>Puts the variable's address in every place.</summary>
     public void Link(CompatKernelMemory memory, uint variable)
     {

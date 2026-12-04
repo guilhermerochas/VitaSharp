@@ -41,6 +41,14 @@ internal sealed class CompatVariablePool : CompatWaitObject
     /// <summary>First come, first served, and nobody goes past one that waits.</summary>
     public bool InOrder => (Attributes & AttributeOrderMask) == 0;
 
+    public override void Transfer(CompatStateStream stream)
+    {
+        base.Transfer(stream);
+        stream.Values(_free);
+        stream.Values(_taken);
+        _last = stream.Value(_last);
+    }
+
     public override bool TryGive(CompatKernel kernel, CompatThread thread)
     {
         uint units = ((thread.Wait.Value + Unit - 1) / Unit) + 1;

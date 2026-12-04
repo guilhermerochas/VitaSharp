@@ -14,6 +14,12 @@ internal abstract class CompatWaitObject(string name, uint attributes)
 
     public int Uid { get; set; }
 
+    /// <summary>The save state has what the object holds besides what it is made with.</summary>
+    public virtual void Transfer(CompatStateStream stream)
+    {
+        Uid = stream.Value(Uid);
+    }
+
     /// <summary>What the F8 calls it.</summary>
     public abstract string TypeName { get; }
 
@@ -58,7 +64,7 @@ internal abstract class CompatWaitObject(string name, uint attributes)
 /// delete for all of them.</summary>
 public sealed partial class CompatKernel
 {
-    private readonly Dictionary<int, CompatWaitObject> _objects = [];
+    private readonly OrderedDictionary<int, CompatWaitObject> _objects = [];
 
     /// <summary>The core's thread changes the tables of threads and objects under it; the F8 reads them under it.</summary>
     private readonly object _tablesLock = new();

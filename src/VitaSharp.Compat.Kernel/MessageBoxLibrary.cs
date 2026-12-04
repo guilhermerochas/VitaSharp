@@ -14,6 +14,13 @@ internal sealed class CompatMessageBox(string name, uint attributes) : CompatWai
 
     public uint First { get; private set; }
 
+    public override void Transfer(CompatStateStream stream)
+    {
+        base.Transfer(stream);
+        Count = stream.Value(Count);
+        First = stream.Value(First);
+    }
+
     /// <summary>The messages in order; the error of a ring the title broke.</summary>
     public uint ReadMessages(CompatKernelMemory memory, out List<uint> messages)
     {

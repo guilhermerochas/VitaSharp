@@ -14,6 +14,12 @@ internal sealed class CompatEventFlag(string name, uint attributes, uint initial
 
     public uint Pattern { get; set; } = initialPattern;
 
+    public override void Transfer(CompatStateStream stream)
+    {
+        base.Transfer(stream);
+        Pattern = stream.Value(Pattern);
+    }
+
     /// <summary>With the bits a thread wants there: it gets the pattern, then its mode clears it.</summary>
     public override bool TryGive(CompatKernel kernel, CompatThread thread)
     {

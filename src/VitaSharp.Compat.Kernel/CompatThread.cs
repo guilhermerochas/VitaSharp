@@ -46,6 +46,9 @@ public sealed class CompatThread(int uid, string name, uint entry, int priority,
 
     public uint Attributes => attributes;
 
+    /// <summary>$gp at its start.</summary>
+    public uint GlobalPointer => globalPointer;
+
     public CompatThreadStatus Status { get; set; }
 
     /// <summary>What the thread waits for, while it does.</summary>
@@ -100,6 +103,47 @@ public sealed class CompatThread(int uid, string name, uint entry, int priority,
             _vfpuControl[AllegrexCore.VfpuSPrefix] = AllegrexCore.VfpuIdentityPrefix;
             _vfpuControl[AllegrexCore.VfpuTPrefix] = AllegrexCore.VfpuIdentityPrefix;
         }
+    }
+
+    internal static CompatThread? Transfer(CompatStateStream stream, CompatThread? thread)
+    {
+        return stream.Object(
+            thread,
+            kept => new CompatThread(
+                stream.Value(kept?.Uid ?? 0),
+                stream.Name(kept?.Name),
+                stream.Value(kept?.Entry ?? 0),
+                stream.Value(kept?.Priority ?? 0),
+                stream.Value(kept?.StackAddress ?? 0),
+                stream.Value(kept?.StackSize ?? 0),
+                stream.Value(kept?.Attributes ?? 0),
+                stream.Value(kept?.GlobalPointer ?? 0)),
+            kept => kept.Transfer(stream));
+    }
+
+    private void Transfer(CompatStateStream stream)
+    {
+        stream.Fixed(_gpr);
+        stream.Fixed(_fpr);
+        if (_vfpu != null && _vfpuControl != null)
+        {
+            stream.Fixed(_vfpu);
+            stream.Fixed(_vfpuControl);
+        }
+
+        _hi = stream.Value(_hi);
+        _lo = stream.Value(_lo);
+        _fcr31 = stream.Value(_fcr31);
+        Pc = stream.Value(Pc);
+        Status = stream.Value(Status);
+        Wait = CompatWait.Transfer(stream, Wait);
+        WakeupCount = stream.Value(WakeupCount);
+        ReadyOrder = stream.Value(ReadyOrder);
+        ExitStatus = stream.Value(ExitStatus);
+        ModuleCall = CompatModuleCall.Transfer(stream, ModuleCall);
+        Callbacks = [.. stream.Items(Callbacks, callback => CompatCallback.Transfer(stream, callback)!)];
+
+        stream.Stack(Frames, frame => CompatCallbackFrame.Transfer(stream, frame)!);
     }
 
     /// <summary>Takes the registers off the core (never between a branch and its delay slot).</summary>
