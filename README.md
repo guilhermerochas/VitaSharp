@@ -216,7 +216,7 @@ app first. Details on the app, its screens and building it: [Android guide](docs
 
 ### RetroArch
 
-Playing only in RetroArch? The [RetroArch guide](docs/retroarch.md) installs the core and your games into it, with nothing
+Playing only in RetroArch? The [RetroArch guide](docs/libretro-install.md) installs the core and your games into it, with nothing
 else from VitaSharp. Playing in both? RetroArch's list follows the games you install in VitaSharp.
 
 ### Updates

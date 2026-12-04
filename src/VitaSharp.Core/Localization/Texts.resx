@@ -3892,41 +3892,38 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="MusicLibraryConfirm" xml:space="preserve">
     <value>The Vita system will rebuild the Music app's list from the files. Favorites, play counts and playlists in the Music app will be lost. The home screen and the song files are not changed. The Vita will say the database is corrupted: that is its normal notice for this.</value>
   </data>
-  <data name="RaNotRetroArch" xml:space="preserve">
-    <value>There is no RetroArch in {0}. Choose the folder that has retroarch.cfg.</value>
+  <data name="LibretroNotKnown" xml:space="preserve">
+    <value>The settings of the frontend in {0} cannot be read. Also give its cores folder and its system folder.</value>
   </data>
-  <data name="RaNoSystemFolder" xml:space="preserve">
-    <value>RetroArch has no system folder. In RetroArch, open Settings &gt; Directory &gt; System/BIOS, choose a folder, close RetroArch and try again.</value>
+  <data name="LibretroNoSystemFolder" xml:space="preserve">
+    <value>Your frontend has no system folder. Choose one in its settings (System/BIOS), close it and try again.</value>
   </data>
-  <data name="RaSystemFilesInContent" xml:space="preserve">
-    <value>RetroArch is set to look for system files in each game's folder. In RetroArch, turn off Settings &gt; Saving &gt; System Files are in Content Directory, close RetroArch and try again.</value>
+  <data name="LibretroSystemFilesInContent" xml:space="preserve">
+    <value>Your frontend looks for system files in each game's folder. Turn that off in its settings (Saving), close it and try again.</value>
   </data>
-  <data name="RaNoPlaylistFolder" xml:space="preserve">
-    <value>RetroArch has no playlists folder. In RetroArch, open Settings &gt; Directory &gt; Playlists, choose a folder, close RetroArch and try again.</value>
+  <data name="LibretroPlaylistFormat" xml:space="preserve">
+    <value>The list "{0}" is in a format this program cannot change, and it was left as it is. In your frontend's playlist settings, turn off the old format and the compression, open that list once and try again.</value>
   </data>
-  <data name="RaPlaylistFormat" xml:space="preserve">
-    <value>The list "{0}" is in a format this program cannot change, and it was left as it is. In RetroArch, open Settings &gt; Playlists, turn off Save Playlists Using Old Format and Compress Playlists, open that list once and try again.</value>
-  </data>
-  <data name="RaCoreMissing" xml:space="preserve">
+  <data name="LibretroCoreMissing" xml:space="preserve">
     <value>The VitaSharp core is not in that folder. It needs these files together: {0}, {1}, {2}, {3}.</value>
   </data>
-  <data name="RaCoreInUse" xml:space="preserve">
-    <value>RetroArch is using the core. Close RetroArch and try again. ({0})</value>
+  <data name="LibretroCoreInUse" xml:space="preserve">
+    <value>Your frontend is using the core. Close it and try again. ({0})</value>
   </data>
-  <data name="RaFirmwareInstalled" xml:space="preserve">
+  <data name="LibretroFirmwareInstalled" xml:space="preserve">
     <value>Firmware {0} installed.</value>
   </data>
-  <data name="RaInstalled" xml:space="preserve">
+  <data name="LibretroInstalled" xml:space="preserve">
     <value>{0} installed.</value>
   </data>
-  <data name="RaInstalledNotListed" xml:space="preserve">
-    <value>{0} installed. The RetroArch core does not open this kind of title, so it is not in the list.</value>
+  <data name="LibretroInstalledNotListed" xml:space="preserve">
+    <value>{0} installed. The VitaSharp core does not open this kind of title, so it is not in the list.</value>
   </data>
-  <data name="RaLicenseNeeded" xml:space="preserve">
+  <data name="LibretroLicenseNeeded" xml:space="preserve">
     <value>{0} needs its license: your work.bin or .rif file, or its zRIF.</value>
   </data>
-  <data name="RaGameInstalled" xml:space="preserve">
-    <value>{0} is in RetroArch, in the list "{1}".</value>
+  <data name="LibretroGameInstalled" xml:space="preserve">
+    <value>{0} is in the list "{1}" of your frontend.</value>
   </data>
   <data name="CoreInstalling" xml:space="preserve">
     <value>Installing {0}: {1}%</value>
@@ -3946,55 +3943,55 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="CoreGameMissing" xml:space="preserve">
     <value>{0} is installed, but its game ({1}) is not. Open the game's own file first.</value>
   </data>
-  <data name="RaTitle" xml:space="preserve">
-    <value>VitaSharp for RetroArch</value>
+  <data name="LibretroTitle" xml:space="preserve">
+    <value>VitaSharp for libretro</value>
   </data>
-  <data name="RaSubtitle" xml:space="preserve">
-    <value>Install the core and your games, then open RetroArch.</value>
+  <data name="LibretroSubtitle" xml:space="preserve">
+    <value>Install the core and your games, then open your frontend.</value>
   </data>
-  <data name="RaNotFound" xml:space="preserve">
+  <data name="LibretroNotFound" xml:space="preserve">
     <value>Not found. Choose its folder.</value>
   </data>
-  <data name="RaChoose" xml:space="preserve">
+  <data name="LibretroChoose" xml:space="preserve">
     <value>Choose folder</value>
   </data>
-  <data name="RaCoreTitle" xml:space="preserve">
+  <data name="LibretroCoreTitle" xml:space="preserve">
     <value>VitaSharp core</value>
   </data>
-  <data name="RaCoreInstalled" xml:space="preserve">
+  <data name="LibretroCoreInstalled" xml:space="preserve">
     <value>Installed</value>
   </data>
-  <data name="RaCoreNot" xml:space="preserve">
+  <data name="LibretroCoreNot" xml:space="preserve">
     <value>Not installed yet</value>
   </data>
-  <data name="RaInstall" xml:space="preserve">
+  <data name="LibretroInstall" xml:space="preserve">
     <value>Install</value>
   </data>
-  <data name="RaInstallAgain" xml:space="preserve">
+  <data name="LibretroInstallAgain" xml:space="preserve">
     <value>Install again</value>
   </data>
-  <data name="RaFirmwareNone" xml:space="preserve">
+  <data name="LibretroFirmwareNone" xml:space="preserve">
     <value>Optional: the official PSVUPDAT.PUP</value>
   </data>
-  <data name="RaGames" xml:space="preserve">
+  <data name="LibretroGames" xml:space="preserve">
     <value>Games</value>
   </data>
-  <data name="RaGamesDetail" xml:space="preserve">
+  <data name="LibretroGamesDetail" xml:space="preserve">
     <value>Your .pkg with its license, or a .vpk or .zip</value>
   </data>
-  <data name="RaInstallGame" xml:space="preserve">
+  <data name="LibretroInstallGame" xml:space="preserve">
     <value>Install a game</value>
   </data>
-  <data name="RaCoreFirst" xml:space="preserve">
+  <data name="LibretroCoreFirst" xml:space="preserve">
     <value>Install the core first.</value>
   </data>
-  <data name="RaWorking" xml:space="preserve">
+  <data name="LibretroWorking" xml:space="preserve">
     <value>Installing {0}</value>
   </data>
-  <data name="RaFailed" xml:space="preserve">
+  <data name="LibretroFailed" xml:space="preserve">
     <value>It did not work: {0}</value>
   </data>
-  <data name="RaLogAt" xml:space="preserve">
+  <data name="LibretroLogAt" xml:space="preserve">
     <value>Details for a bug report: {0}</value>
   </data>
   <data name="RetroArchList" xml:space="preserve">
@@ -4003,13 +4000,31 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="RetroArchListDetail" xml:space="preserve">
     <value>When you install or remove a game here, RetroArch's PS Vita list follows by itself</value>
   </data>
-  <data name="RaInstalledVitaSharp" xml:space="preserve">
+  <data name="LibretroInstalledVitaSharp" xml:space="preserve">
     <value>Installed VitaSharp</value>
   </data>
-  <data name="RaInstalledVitaSharpNone" xml:space="preserve">
+  <data name="LibretroInstalledVitaSharpNone" xml:space="preserve">
     <value>Optional: play the games you have in the VitaSharp app</value>
   </data>
-  <data name="RaNotVitaSharp" xml:space="preserve">
+  <data name="LibretroNotVitaSharp" xml:space="preserve">
     <value>There are no VitaSharp games in {0}. Choose its data folder (in the VitaSharp app: Settings &gt; Advanced &gt; Data folder).</value>
+  </data>
+  <data name="LibretroGameFile" xml:space="preserve">
+    <value>{0} is installed. In your frontend, choose the VitaSharp core and open this file: {2}, in the folder {1}</value>
+  </data>
+  <data name="LibretroGamesFolder" xml:space="preserve">
+    <value>Your games are in {0}. In your frontend, choose the VitaSharp core and open the eboot.bin file of the game's folder.</value>
+  </data>
+  <data name="LibretroCores" xml:space="preserve">
+    <value>Cores folder</value>
+  </data>
+  <data name="LibretroCoresDetail" xml:space="preserve">
+    <value>Where your frontend keeps its cores</value>
+  </data>
+  <data name="LibretroSystem" xml:space="preserve">
+    <value>System folder</value>
+  </data>
+  <data name="LibretroSystemDetail" xml:space="preserve">
+    <value>Where your frontend keeps system files (BIOS)</value>
   </data>
 </root>

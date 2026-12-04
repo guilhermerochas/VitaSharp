@@ -3892,41 +3892,38 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="MusicLibraryConfirm" xml:space="preserve">
     <value>O sistema do Vita vai recriar a lista do app Música a partir dos arquivos. Favoritas, contagens de reprodução e listas do app Música serão perdidas. A tela inicial e os arquivos de música não mudam. O Vita vai avisar que o banco de dados está corrompido: é o aviso normal dele para isso.</value>
   </data>
-  <data name="RaNotRetroArch" xml:space="preserve">
-    <value>Não há um RetroArch em {0}. Escolha a pasta que tem o retroarch.cfg.</value>
+  <data name="LibretroNotKnown" xml:space="preserve">
+    <value>Não dá para ler a configuração do frontend em {0}. Indique também a pasta dos cores e a pasta do sistema dele.</value>
   </data>
-  <data name="RaNoSystemFolder" xml:space="preserve">
-    <value>O RetroArch está sem a pasta de sistema. No RetroArch, abra Configurações &gt; Diretório &gt; Sistema/BIOS, escolha uma pasta, feche o RetroArch e tente de novo.</value>
+  <data name="LibretroNoSystemFolder" xml:space="preserve">
+    <value>O seu frontend está sem a pasta de sistema. Escolha uma nas configurações dele (Sistema/BIOS), feche-o e tente de novo.</value>
   </data>
-  <data name="RaSystemFilesInContent" xml:space="preserve">
-    <value>O RetroArch está configurado para procurar os arquivos de sistema na pasta de cada jogo. No RetroArch, abra Configurações &gt; Salvamento, desligue Salvar arquivos de sistema no diretório de conteúdo, feche o RetroArch e tente de novo.</value>
+  <data name="LibretroSystemFilesInContent" xml:space="preserve">
+    <value>O seu frontend procura os arquivos de sistema na pasta de cada jogo. Desligue isso nas configurações dele (Salvamento), feche-o e tente de novo.</value>
   </data>
-  <data name="RaNoPlaylistFolder" xml:space="preserve">
-    <value>O RetroArch está sem a pasta das listas de jogos. No RetroArch, abra Configurações &gt; Diretório &gt; Lista de reprodução, escolha uma pasta, feche o RetroArch e tente de novo.</value>
+  <data name="LibretroPlaylistFormat" xml:space="preserve">
+    <value>A lista "{0}" está num formato que este programa não altera, e ficou como estava. Nas configurações de listas do seu frontend, desligue o formato antigo e a compactação, abra essa lista uma vez e tente de novo.</value>
   </data>
-  <data name="RaPlaylistFormat" xml:space="preserve">
-    <value>A lista "{0}" está num formato que este programa não altera, e ficou como estava. No RetroArch, abra Configurações &gt; Listas de reprodução, desligue Salvar listas usando o formato antigo e Compactar listas de reprodução, abra essa lista uma vez e tente de novo.</value>
-  </data>
-  <data name="RaCoreMissing" xml:space="preserve">
+  <data name="LibretroCoreMissing" xml:space="preserve">
     <value>O core do VitaSharp não está nessa pasta. São estes arquivos juntos: {0}, {1}, {2}, {3}.</value>
   </data>
-  <data name="RaCoreInUse" xml:space="preserve">
-    <value>O RetroArch está usando o core. Feche o RetroArch e tente de novo. ({0})</value>
+  <data name="LibretroCoreInUse" xml:space="preserve">
+    <value>O seu frontend está usando o core. Feche-o e tente de novo. ({0})</value>
   </data>
-  <data name="RaFirmwareInstalled" xml:space="preserve">
+  <data name="LibretroFirmwareInstalled" xml:space="preserve">
     <value>Firmware {0} instalado.</value>
   </data>
-  <data name="RaInstalled" xml:space="preserve">
+  <data name="LibretroInstalled" xml:space="preserve">
     <value>{0} instalado.</value>
   </data>
-  <data name="RaInstalledNotListed" xml:space="preserve">
-    <value>{0} instalado. O core do RetroArch não abre este tipo de título, por isso ele não está na lista.</value>
+  <data name="LibretroInstalledNotListed" xml:space="preserve">
+    <value>{0} instalado. O core do VitaSharp não abre este tipo de título, por isso ele não está na lista.</value>
   </data>
-  <data name="RaLicenseNeeded" xml:space="preserve">
+  <data name="LibretroLicenseNeeded" xml:space="preserve">
     <value>{0} precisa da licença: o seu arquivo work.bin ou .rif, ou o zRIF.</value>
   </data>
-  <data name="RaGameInstalled" xml:space="preserve">
-    <value>{0} está no RetroArch, na lista "{1}".</value>
+  <data name="LibretroGameInstalled" xml:space="preserve">
+    <value>{0} está na lista "{1}" do seu frontend.</value>
   </data>
   <data name="CoreInstalling" xml:space="preserve">
     <value>Instalando {0}: {1}%</value>
@@ -3946,55 +3943,55 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="CoreGameMissing" xml:space="preserve">
     <value>{0} foi instalado, mas o jogo dele ({1}) não. Abra primeiro o arquivo do jogo.</value>
   </data>
-  <data name="RaTitle" xml:space="preserve">
-    <value>VitaSharp para o RetroArch</value>
+  <data name="LibretroTitle" xml:space="preserve">
+    <value>VitaSharp para libretro</value>
   </data>
-  <data name="RaSubtitle" xml:space="preserve">
-    <value>Instale o core e os seus jogos, depois abra o RetroArch.</value>
+  <data name="LibretroSubtitle" xml:space="preserve">
+    <value>Instale o core e os seus jogos, depois abra o seu frontend.</value>
   </data>
-  <data name="RaNotFound" xml:space="preserve">
+  <data name="LibretroNotFound" xml:space="preserve">
     <value>Não encontrado. Escolha a pasta dele.</value>
   </data>
-  <data name="RaChoose" xml:space="preserve">
+  <data name="LibretroChoose" xml:space="preserve">
     <value>Escolher pasta</value>
   </data>
-  <data name="RaCoreTitle" xml:space="preserve">
+  <data name="LibretroCoreTitle" xml:space="preserve">
     <value>Core do VitaSharp</value>
   </data>
-  <data name="RaCoreInstalled" xml:space="preserve">
+  <data name="LibretroCoreInstalled" xml:space="preserve">
     <value>Instalado</value>
   </data>
-  <data name="RaCoreNot" xml:space="preserve">
+  <data name="LibretroCoreNot" xml:space="preserve">
     <value>Ainda não instalado</value>
   </data>
-  <data name="RaInstall" xml:space="preserve">
+  <data name="LibretroInstall" xml:space="preserve">
     <value>Instalar</value>
   </data>
-  <data name="RaInstallAgain" xml:space="preserve">
+  <data name="LibretroInstallAgain" xml:space="preserve">
     <value>Instalar de novo</value>
   </data>
-  <data name="RaFirmwareNone" xml:space="preserve">
+  <data name="LibretroFirmwareNone" xml:space="preserve">
     <value>Opcional: o PSVUPDAT.PUP oficial</value>
   </data>
-  <data name="RaGames" xml:space="preserve">
+  <data name="LibretroGames" xml:space="preserve">
     <value>Jogos</value>
   </data>
-  <data name="RaGamesDetail" xml:space="preserve">
+  <data name="LibretroGamesDetail" xml:space="preserve">
     <value>O seu .pkg com a licença, ou um .vpk ou .zip</value>
   </data>
-  <data name="RaInstallGame" xml:space="preserve">
+  <data name="LibretroInstallGame" xml:space="preserve">
     <value>Instalar jogo</value>
   </data>
-  <data name="RaCoreFirst" xml:space="preserve">
+  <data name="LibretroCoreFirst" xml:space="preserve">
     <value>Instale o core primeiro.</value>
   </data>
-  <data name="RaWorking" xml:space="preserve">
+  <data name="LibretroWorking" xml:space="preserve">
     <value>Instalando {0}</value>
   </data>
-  <data name="RaFailed" xml:space="preserve">
+  <data name="LibretroFailed" xml:space="preserve">
     <value>Não deu certo: {0}</value>
   </data>
-  <data name="RaLogAt" xml:space="preserve">
+  <data name="LibretroLogAt" xml:space="preserve">
     <value>Detalhes para relatar o erro: {0}</value>
   </data>
   <data name="RetroArchList" xml:space="preserve">
@@ -4003,13 +4000,31 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="RetroArchListDetail" xml:space="preserve">
     <value>Ao instalar ou remover um jogo aqui, a lista de PS Vita do RetroArch se atualiza sozinha</value>
   </data>
-  <data name="RaInstalledVitaSharp" xml:space="preserve">
+  <data name="LibretroInstalledVitaSharp" xml:space="preserve">
     <value>VitaSharp instalado</value>
   </data>
-  <data name="RaInstalledVitaSharpNone" xml:space="preserve">
+  <data name="LibretroInstalledVitaSharpNone" xml:space="preserve">
     <value>Opcional: jogue os jogos que você tem no aplicativo VitaSharp</value>
   </data>
-  <data name="RaNotVitaSharp" xml:space="preserve">
+  <data name="LibretroNotVitaSharp" xml:space="preserve">
     <value>Não há jogos do VitaSharp em {0}. Escolha a pasta de dados dele (no aplicativo: Configurações &gt; Avançado &gt; Pasta de dados).</value>
+  </data>
+  <data name="LibretroGameFile" xml:space="preserve">
+    <value>{0} está instalado. No seu frontend, escolha o core VitaSharp e abra este arquivo: {2}, na pasta {1}</value>
+  </data>
+  <data name="LibretroGamesFolder" xml:space="preserve">
+    <value>Os seus jogos estão em {0}. No seu frontend, escolha o core VitaSharp e abra o arquivo eboot.bin da pasta do jogo.</value>
+  </data>
+  <data name="LibretroCores" xml:space="preserve">
+    <value>Pasta dos cores</value>
+  </data>
+  <data name="LibretroCoresDetail" xml:space="preserve">
+    <value>Onde o seu frontend guarda os cores</value>
+  </data>
+  <data name="LibretroSystem" xml:space="preserve">
+    <value>Pasta do sistema</value>
+  </data>
+  <data name="LibretroSystemDetail" xml:space="preserve">
+    <value>Onde o seu frontend guarda os arquivos de sistema (BIOS)</value>
   </data>
 </root>
