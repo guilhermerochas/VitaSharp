@@ -8,7 +8,12 @@ namespace VitaSharp.Core.Hle.Modules;
 /// </summary>
 public sealed partial class SystemGesture : HleModule
 {
-    const int ERR_INVALID_ARG = unchecked((int)0x80800001), ERR_NOT_INITIALIZED = unchecked((int)0x80800002);
+    // libsystemgesture (FW 3.74) error codes: a NULL pointer or a bad argument, an unknown recognizer type (Create),
+    // the primitive recognizer not initialised or a recognizer buffer Create never filled, an event index past the
+    // count, and a primitiveID or eventID with no event.
+    const int ERR_INVALID_ARG = unchecked((int)0x80890001), ERR_INVALID_TYPE = unchecked((int)0x80890002);
+    const int ERR_NOT_INITIALIZED = unchecked((int)0x80890003), ERR_OUT_OF_RANGE = unchecked((int)0x80890004);
+    const int ERR_NOT_FOUND = unchecked((int)0x80890005);
     // SceSystemGestureType: one bit per recognizer kind; 0x10 = rotation (two-finger twist). PhyreEngine games
     // create one of each and abort their whole init if any create fails.
     const uint TYPE_TAP = 1, TYPE_DRAG = 2, TYPE_TAP_AND_HOLD = 4, TYPE_PINCH = 8, TYPE_ROTATION = 0x10;
@@ -114,7 +119,21 @@ public sealed partial class SystemGesture : HleModule
     }
 
     [Hle] int sceSystemGestureFinalizePrimitiveTouchRecognizer() { lock (_lock) { _initialized = false; _primitives.Clear(); } return 0; }
-    [Hle] int sceSystemGestureResetPrimitiveTouchRecognizer() { lock (_lock) _primitives.Clear(); return 0; }
+    [Hle]
+    int sceSystemGestureResetPrimitiveTouchRecognizer()
+    {
+        lock (_lock)
+        {
+            if (!_initialized)
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
+            _primitives.Clear();
+        }
+
+        return 0;
+    }
 
     [Hle]
     int sceSystemGestureUpdatePrimitiveTouchRecognizer(uint front, uint back)
@@ -122,6 +141,11 @@ public sealed partial class SystemGesture : HleModule
         lock (_lock)
         {
             if (!_initialized) return ERR_NOT_INITIALIZED;
+            if (front == 0 && back == 0)
+            {
+                return ERR_INVALID_ARG;
+            }
+
             _primitives.RemoveAll(p => p.State == STATE_END);
             foreach (var p in _primitives) p.Seen = false;
             ulong stamp = Emu.Kernel.ProcessTimeUs;
@@ -260,6 +284,11 @@ public sealed partial class SystemGesture : HleModule
     {
         lock (_lock)
         {
+            if (!_initialized)
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
             uint n = 0;
             foreach (var p in _primitives)
             {
@@ -272,14 +301,35 @@ public sealed partial class SystemGesture : HleModule
         return 0;
     }
 
-    [Hle] int sceSystemGestureGetPrimitiveTouchEventsCount() { lock (_lock) return _primitives.Count; }
+    [Hle]
+    int sceSystemGestureGetPrimitiveTouchEventsCount()
+    {
+        lock (_lock)
+        {
+            return _initialized ? _primitives.Count : ERR_NOT_INITIALIZED;
+        }
+    }
 
     [Hle]
     int sceSystemGestureGetPrimitiveTouchEventByIndex(uint index, uint dst)
     {
         lock (_lock)
         {
-            if (index >= _primitives.Count || dst == 0) return ERR_INVALID_ARG;
+            if (!_initialized)
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
+            if (dst == 0)
+            {
+                return ERR_INVALID_ARG;
+            }
+
+            if (index >= _primitives.Count)
+            {
+                return ERR_OUT_OF_RANGE;
+            }
+
             WritePrimitive(dst, _primitives[(int)index]);
         }
         return 0;
@@ -290,8 +340,23 @@ public sealed partial class SystemGesture : HleModule
     {
         lock (_lock)
         {
-            var p = _primitives.FirstOrDefault(q => q.Id == id);
-            if (p == null || dst == 0) return ERR_INVALID_ARG;
+            if (!_initialized)
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
+            if (dst == 0)
+            {
+                return ERR_INVALID_ARG;
+            }
+
+            // the firmware compares the whole u16 (port << 8 | report id)
+            var p = _primitives.FirstOrDefault(q => q.Id == (ushort)id);
+            if (p == null)
+            {
+                return ERR_NOT_FOUND;
+            }
+
             WritePrimitive(dst, p);
         }
         return 0;
@@ -306,7 +371,16 @@ public sealed partial class SystemGesture : HleModule
     [Hle]
     int sceSystemGestureCreateTouchRecognizer(uint rec, uint type, uint port, uint rect, uint param)
     {
-        if (rec == 0 || type is not (TYPE_TAP or TYPE_DRAG or TYPE_TAP_AND_HOLD or TYPE_PINCH or TYPE_ROTATION)) return ERR_INVALID_ARG;
+        if (rec == 0)
+        {
+            return ERR_INVALID_ARG;
+        }
+
+        if (type is not (TYPE_TAP or TYPE_DRAG or TYPE_TAP_AND_HOLD or TYPE_PINCH or TYPE_ROTATION))
+        {
+            return ERR_INVALID_TYPE;
+        }
+
         var (x, y, w, h) = ReadRect(rect);
         var r = new Recognizer { Type = type, Port = (int)(port & 0xFF), RX = x, RY = y, RW = w, RH = h };
         if (type == TYPE_TAP && param != 0) r.MaxTapCount = Math.Max(1, (int)GuestMemory.Read<byte>(param));
@@ -328,7 +402,7 @@ public sealed partial class SystemGesture : HleModule
     {
         lock (_lock)
         {
-            if (!TryGetRecognizer(rec, out var r)) return ERR_INVALID_ARG;
+            if (!TryGetRecognizer(rec, out var r)) return RecognizerError(rec);
             (r.RX, r.RY, r.RW, r.RH) = ReadRect(rect);
         }
         return 0;
@@ -339,13 +413,20 @@ public sealed partial class SystemGesture : HleModule
     {
         lock (_lock)
         {
-            if (!TryGetRecognizer(rec, out var r)) return ERR_INVALID_ARG;
+            if (!TryGetRecognizer(rec, out var r)) return RecognizerError(rec);
             r.Events.Clear();
             r.Tracks.Clear();
             r.TapCount = 0;
             r.PinchActive = false;
         }
         return 0;
+    }
+
+    /// <summary>A recognizer call on <paramref name="rec"/> that names no recognizer: a NULL buffer is a bad argument, a
+    /// buffer Create never filled is "not initialised" (the firmware checks the buffer's created flag).</summary>
+    static int RecognizerError(uint rec)
+    {
+        return rec == 0 ? ERR_INVALID_ARG : ERR_NOT_INITIALIZED;
     }
 
     bool Inside(Recognizer r, short x, short y) => x >= r.RX && y >= r.RY && x < r.RX + r.RW && y < r.RY + r.RH;
@@ -372,7 +453,7 @@ public sealed partial class SystemGesture : HleModule
     {
         lock (_lock)
         {
-            if (!TryGetRecognizer(rec, out var r)) return ERR_INVALID_ARG;
+            if (!TryGetRecognizer(rec, out var r)) return RecognizerError(rec);
             r.Events.Clear();
             r.UpdatedTime = _now;
             // reused scratch list (updated every frame per recognizer; no LINQ garbage)
@@ -547,7 +628,7 @@ public sealed partial class SystemGesture : HleModule
     {
         lock (_lock)
         {
-            if (!TryGetRecognizer(rec, out var r)) { num.TrySet(0); return ERR_INVALID_ARG; }
+            if (!TryGetRecognizer(rec, out var r)) { num.TrySet(0); return RecognizerError(rec); }
             uint n = 0;
             foreach (var e in r.Events)
             {
@@ -560,14 +641,28 @@ public sealed partial class SystemGesture : HleModule
         return 0;
     }
 
-    [Hle] int sceSystemGestureGetTouchEventsCount(uint rec) { lock (_lock) return TryGetRecognizer(rec, out var r) ? r.Events.Count : ERR_INVALID_ARG; }
+    [Hle] int sceSystemGestureGetTouchEventsCount(uint rec) { lock (_lock) return TryGetRecognizer(rec, out var r) ? r.Events.Count : RecognizerError(rec); }
 
     [Hle]
     int sceSystemGestureGetTouchEventByIndex(uint rec, uint index, uint dst)
     {
         lock (_lock)
         {
-            if (!TryGetRecognizer(rec, out var r) || index >= r.Events.Count || dst == 0) return ERR_INVALID_ARG;
+            if (rec == 0 || dst == 0)
+            {
+                return ERR_INVALID_ARG;
+            }
+
+            if (!TryGetRecognizer(rec, out var r))
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
+            if (index >= r.Events.Count)
+            {
+                return ERR_OUT_OF_RANGE;
+            }
+
             r.Events[(int)index].CopyTo(GuestMemory.Span(dst, 144));
         }
         return 0;
@@ -578,9 +673,22 @@ public sealed partial class SystemGesture : HleModule
     {
         lock (_lock)
         {
-            if (!TryGetRecognizer(rec, out var r) || dst == 0) return ERR_INVALID_ARG;
+            if (rec == 0 || dst == 0)
+            {
+                return ERR_INVALID_ARG;
+            }
+
+            if (!TryGetRecognizer(rec, out var r))
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
             var e = r.Events.FirstOrDefault(ev => BitConverter.ToUInt32(ev, 0) == id);
-            if (e == null) return ERR_INVALID_ARG;
+            if (e == null)
+            {
+                return ERR_NOT_FOUND;
+            }
+
             e.CopyTo(GuestMemory.Span(dst, 144));
         }
         return 0;
@@ -591,7 +699,16 @@ public sealed partial class SystemGesture : HleModule
     {
         lock (_lock)
         {
-            if (!TryGetRecognizer(rec, out var r) || info == 0) return ERR_INVALID_ARG;
+            if (rec == 0 || info == 0)
+            {
+                return ERR_INVALID_ARG;
+            }
+
+            if (!TryGetRecognizer(rec, out var r))
+            {
+                return ERR_NOT_INITIALIZED;
+            }
+
             GuestMemory.Fill(info, 0, 280);
             GuestMemory.W32(info, r.Type);
             GuestMemory.W32(info + 4, (uint)r.Port);

@@ -12,7 +12,9 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDisposable
 {
-    private const int INVALID_ARG = unchecked((int)0x80800001), NOT_INITIALIZED = unchecked((int)0x80800002);
+    // libsystemgesture (FW 3.74) error codes
+    private const int INVALID_ARG = unchecked((int)0x80890001), NOT_INITIALIZED = unchecked((int)0x80890003);
+    private const int OUT_OF_RANGE = unchecked((int)0x80890004), NOT_FOUND = unchecked((int)0x80890005);
     private const uint BEGIN = 1, ACTIVE = 2, END = 3;
 
     private readonly HleHarness _harness = new(fixture, "gesture");
@@ -89,8 +91,8 @@ public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDispos
 
         uint stray = _harness.Alloc(Size);
         GuestMemory.Fill(stray, 0, Size);
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureUpdateTouchRecognizer", stray)); // never created
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchEventsCount", stray));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureUpdateTouchRecognizer", stray)); // never created
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureGetTouchEventsCount", stray));
     }
 
     [Fact]
@@ -128,8 +130,8 @@ public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal(END, GuestMemory.R32(ev));
         Frame(16_000, (2, 800, 600));
         Assert.Equal(1, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventsCount"));
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByPrimitiveID", (uint)id, ev));
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByIndex", 5u, ev));
+        Assert.Equal(NOT_FOUND, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByPrimitiveID", (uint)id, ev));
+        Assert.Equal(OUT_OF_RANGE, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByIndex", 5u, ev));
         Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByIndex", 0u, 0u));
         // capacity limits the copy; a NULL buffer only counts
         Assert.Equal(0, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEvents", 0u, 4u, new Ptr<uint>(n)));
@@ -181,8 +183,8 @@ public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal(0, Call(SystemGesture, "sceSystemGestureGetTouchEventByIndex", tap, 0u, dst));
         Assert.Equal(BitConverter.ToUInt32(e, 0), GuestMemory.R32(dst));
         Assert.Equal(0, Call(SystemGesture, "sceSystemGestureGetTouchEventByEventID", tap, BitConverter.ToUInt32(e, 0), dst));
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchEventByEventID", tap, 0xFFFFu, dst));
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchEventByIndex", tap, 1u, dst));
+        Assert.Equal(NOT_FOUND, Call(SystemGesture, "sceSystemGestureGetTouchEventByEventID", tap, 0xFFFFu, dst));
+        Assert.Equal(OUT_OF_RANGE, Call(SystemGesture, "sceSystemGestureGetTouchEventByIndex", tap, 1u, dst));
         Assert.Equal(0, Call(SystemGesture, "sceSystemGestureResetTouchRecognizer", tap));
         Assert.Equal(0, Call(SystemGesture, "sceSystemGestureGetTouchEventsCount", tap));
     }
@@ -429,7 +431,7 @@ public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDispos
             Frame(16_000, (70, 929, 733));
             Frame(16_000, (70, 929, 733));
         });
-        List<string> gesture = lines.Where(l => l.Contains("[touch] gesture update", StringComparison.Ordinal)).ToList();
+        var gesture = lines.Where(l => l.Contains("[touch] gesture update", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, gesture.Count); // BEGIN, then ACTIVE; the third frame is the same ACTIVE
         Assert.Contains("1 primitive(s) [BEGIN id 70 <- front report 70 (929,733)]", gesture[0], StringComparison.Ordinal);
         Assert.Contains("[ACTIVE id 70 <- front report 70 (929,733)]", gesture[1], StringComparison.Ordinal);
@@ -471,15 +473,47 @@ public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal((short)1920, GuestMemory.Read<short>(info + 12));
 
         uint unknown = _harness.Alloc(16), n = _harness.Word(5);
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchRecognizerInformation", unknown, info));
+        // a buffer Create never filled is "not initialised"; a NULL pointer is a bad argument
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureGetTouchRecognizerInformation", unknown, info));
         Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchRecognizerInformation", rec, 0u));
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureUpdateTouchRecognizerRectangle", unknown, rect));
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureResetTouchRecognizer", unknown));
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureUpdateTouchRecognizer", unknown));
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchEvents", unknown, 0u, 1u, new Ptr<uint>(n)));
+        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchRecognizerInformation", 0u, info));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureUpdateTouchRecognizerRectangle", unknown, rect));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureResetTouchRecognizer", unknown));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureUpdateTouchRecognizer", unknown));
+        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureUpdateTouchRecognizer", 0u));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureGetTouchEvents", unknown, 0u, 1u, new Ptr<uint>(n)));
         Assert.Equal(0u, GuestMemory.R32(n));
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchEventsCount", unknown));
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchEventByIndex", unknown, 0u, info));
-        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchEventByEventID", unknown, 0u, info));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureGetTouchEventsCount", unknown));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureGetTouchEventByIndex", unknown, 0u, info));
+        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchEventByIndex", rec, 0u, 0u));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureGetTouchEventByEventID", unknown, 0u, info));
+        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetTouchEventByEventID", rec, 0u, 0u));
+    }
+
+    /// <summary>The primitive recognizer answers with libsystemgesture's own codes (0x8089xxxx, FW 3.74): every call
+    /// before Initialize (and after Finalize) is "not initialised", an update with neither panel is a bad argument, an
+    /// index past the count is out of range and a primitiveID with no event is "not found".</summary>
+    [Fact]
+    public void PrimitiveRecognizerErrorsAreTheFirmwareCodes()
+    {
+        uint ev = _harness.Alloc(96), n = _harness.Word(0);
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureUpdatePrimitiveTouchRecognizer", Touch, 0u));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureResetPrimitiveTouchRecognizer"));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventsCount"));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEvents", ev, 1u, new Ptr<uint>(n)));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByIndex", 0u, ev));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByPrimitiveID", 1u, ev));
+
+        Assert.Equal(0, Call(SystemGesture, "sceSystemGestureInitializePrimitiveTouchRecognizer", 0u));
+        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureUpdatePrimitiveTouchRecognizer", 0u, 0u));
+        Frame(16_000, (4, 100, 100));
+        Assert.Equal(OUT_OF_RANGE, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByIndex", 1u, ev));
+        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByIndex", 0u, 0u));
+        Assert.Equal(NOT_FOUND, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByPrimitiveID", 0x104u, ev)); // rear 4
+        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByPrimitiveID", 4u, 0u));
+        Assert.Equal(0, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByPrimitiveID", 4u, ev));
+
+        Assert.Equal(0, Call(SystemGesture, "sceSystemGestureFinalizePrimitiveTouchRecognizer"));
+        Assert.Equal(NOT_INITIALIZED, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventsCount"));
     }
 }
