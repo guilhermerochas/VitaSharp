@@ -1,3 +1,4 @@
+<!-- pair: plugins.md sha256=3dd2c036d74771a01ca62ce0b4a310b4e9ab254975ca6615027132aec0f72aaa -->
 # Plugins (de kernel `.skprx` e de usuário `.suprx`)
 
 *English: [plugins.md](plugins.md).*
@@ -34,7 +35,7 @@ A configuração que vale é a do Vita, como o carregador de plugins do console 
 `ur0:tai/config.txt` (a de recuperação), lida onde está: o emulador nunca a move nem a muda. Só quando o Vita não tem
 nenhuma das duas é lida a pasta do próprio emulador, `ur0:kernel_plugins/` ao lado de `ur0:tai` (no computador
 `fs/ur0/kernel_plugins/`; Windows, Linux, macOS e Android igual): `ur0:kernel_plugins/config.txt`, lido com as mesmas
-regras. As linhas dele são caminhos do Vita (`ur0:tai/kubridge.skprx`): os plugins ficam em `ur0:tai` / `ux0:tai`, onde
+regras. As linhas dele são caminhos do Vita (`ur0:tai/<plugin>.skprx`): os plugins ficam em `ur0:tai` / `ux0:tai`, onde
 os homebrews conferem os arquivos; uma linha sem dispositivo (`meu.skprx`) é um arquivo de `ur0:kernel_plugins/`
 (caminho relativo à configuração); um arquivo que não está lá é pulado com um aviso no log. Um
 `ur0:kernel_plugins/config.txt` ao lado de uma configuração do Vita (por exemplo a cópia deixada por uma versão
@@ -305,7 +306,7 @@ modo) e depois Approve(ponto, ID). O Mount2 aceita só os modos do firmware (0, 
 ### Caminhadas de caminho nos dispositivos do emulador
 
 No Vita o iofilemgr percorre cada caminho elemento por elemento com o ksceVopLookup a partir do vnode raiz do
-dispositivo (3.74, 0x81004bb8, só estudo), então um hook de kernel nele (o do fd_fix) vê toda abertura. No VitaSharp
+dispositivo (3.74, 0x81004bb8, só estudo), então um hook de kernel nele (o de um plugin que corrige descritores de arquivo) vê toda abertura. No VitaSharp
 ux0:, app0: e os outros dispositivos são pastas do host; quando um hook pegou o ksceVopLookup, sceIoOpen (a syscall do
 usuário e o ksceIoOpen), sceIoDopen, sceIoGetstat, sceIoRemove, sceIoMkdir, sceIoRmdir, sceIoChstat e sceIoRename (o
 caminho antigo, depois o novo), com as formas ksceIo*, percorrem o caminho pela entrada da função sobre os vnodes do host,

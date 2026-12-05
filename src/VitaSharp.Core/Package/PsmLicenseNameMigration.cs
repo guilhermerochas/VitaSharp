@@ -7,7 +7,7 @@ namespace VitaSharp.Core.Package;
 /// PSM runtime opens: scePsmDrmGetRifName (the AES name of SceNpDrm) of the unit's account, the registry's
 /// /CONFIG/NP/account_id, which the runtime's libpsm reads (<see cref="PsmPkgInstaller.LicenseFileName"/>). A license
 /// from the store names the same account (scePsmDrmGetRifNameForInstall requires it to be the activation's); one
-/// made on another unit is found under that name too, as a console with NoPsmDrm copies it there at each launch. Earlier versions of the PSM installer stored every license under the
+/// made on another unit is found under that name too, as a console with a license plugin copies it there at each launch. Earlier versions of the PSM installer stored every license under the
 /// fixed name of the PS Vita licenses (<see cref="PkgInstaller.AccountRifName"/>). <see cref="Run"/> gives those files
 /// the firmware's name once (idempotent): the license is copied to its name, the copy is compared with the original,
 /// and only then is the original removed; a different file already under the new name keeps both (logged). Files with

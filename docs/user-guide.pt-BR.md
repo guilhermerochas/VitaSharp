@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=f372db98108f2a635558960b1175fa4d59118facd7f7feab90c0cc85d6c6c484 -->
+<!-- pair: user-guide.md sha256=362049415f552df3c2a80b7f19263ee250c56ffea319bd85b62e6778347af83e -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -46,7 +46,7 @@ Vita com a licença dele). A Biblioteca mostra um jogo de PSM instalado com o no
 inicial do **Sistema do Vita** mostra a bolha dele depois que o sistema reconstrói a sua base (na inicialização seguinte
 à instalação, como no console). Rodar jogos de PSM ainda está em andamento.
 Como no console, um jogo de PSM precisa de uma conta PSN na unidade (`/CONFIG/NP/account_id` no registro do sistema):
-o runtime dá à licença do jogo o nome dessa conta, e um plugin de licença (como o NoPsmDrm) só funciona numa
+o runtime dá à licença do jogo o nome dessa conta, e uma licença feita por plugin só funciona numa
 unidade que tenha uma. Um jogo de PSM instalado por uma versão anterior precisa ser instalado de novo.
 
 ## Firmware
@@ -211,7 +211,7 @@ busca de exports e imports, injeção de dados, hooks de função), como um cons
 - **Como ligar:** launcher **Configurações > Avançado**; Android **Configurações > Depuração**; linha de comando
   `--kernel-plugins=on|off`; ambiente `VITASHARP_KERNEL_PLUGINS=1` (as chaves valem sobre a variável).
 - **Configuração:** a do Vita, como no Vita: `fs/ux0/tai/config.txt`, senão `fs/ur0/tai/config.txt`, como copiado de
-  um Vita, lida onde está (nunca movida nem mudada). As linhas dele são caminhos do Vita (`ur0:tai/kubridge.skprx`); os
+  um Vita, lida onde está (nunca movida nem mudada). As linhas dele são caminhos do Vita (`ur0:tai/<plugin>.skprx`); os
   plugins ficam em `fs/ur0/tai` (ou `fs/ux0/tai`), onde os homebrews conferem os arquivos. Seções como no Vita:
   `*KERNEL` para os plugins de kernel, `*ALL` / `*TITLEID` para os de usuário, `*main` é a tela inicial. O arquivo do
   próprio framework nunca é carregado: o emulador oferece as bibliotecas dele.

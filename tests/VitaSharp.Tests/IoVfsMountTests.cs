@@ -437,7 +437,7 @@ public sealed class IoVfsMountTests(GuestMemoryFixture fixture) : IDisposable
     }
 
     /// <summary>
-    /// A kernel plugin's hook on ksceVopLookup's entry (fd_fix hooks it) sees iofilemgr's own path walks: on the Vita
+    /// A kernel plugin's hook on ksceVopLookup's entry (a plugin hooks it) sees iofilemgr's own path walks: on the Vita
     /// the hook patches the function's code, so the calls sceIoOpen makes inside the module go through it as the other
     /// modules' calls do. Before, the HLE's walk called its C# function directly and the hook never ran. The firmware
     /// module is a synthetic os0:kd module exporting the function; the hook is a jump written over its entry (as any

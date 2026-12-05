@@ -10,7 +10,7 @@ namespace VitaSharp.Tests.GameScenarios;
 /// <summary>
 /// Game scenario (catalogue: .claude/banco-jogos/cenarios.md, "Merum", NPPA00120, PlayStation Mobile Runtime 2.01): the
 /// PSM runtime's Mono turns a null access of its ARM JIT code into a NullReferenceException. On the console: a kernel
-/// plugin (NoPsmDrm) is loaded; the kernel handlers pass a data abort that is not theirs on, and the thread manager's own
+/// plugin is loaded; the kernel handlers pass a data abort that is not theirs on, and the thread manager's own
 /// handler (excpmgr chain, priority 4, threadmgr 3.74) suspends the user thread and hands the record {uid, kind, address}
 /// to the process's thread waiting in sceKernelWaitExceptionForMono. Mono's exception thread then goes through its
 /// platform layer, libmono_bridge's pss_get_thread_context / pss_set_thread_context / pss_resume_thread (thin wrappers
@@ -54,7 +54,7 @@ public sealed class PsmMonoBridgeExceptionTests(GuestMemoryFixture fixture) : ID
         return at;
     }
 
-    /// <summary>A kernel data abort handler that passes every abort on (NoPsmDrm has none of its own; any plugin's
+    /// <summary>A kernel data abort handler that passes every abort on (the license plugin has none of its own; any plugin's
     /// handler for an abort that is not its own): jumps to its next handler's code (+8), registers restored.</summary>
     private static uint PassingKernelHandler(HleHarness harness) => Words(harness, 0, 0,
         0xE92D0003,  // push {r0, r1}

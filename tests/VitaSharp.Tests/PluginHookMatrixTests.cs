@@ -335,7 +335,7 @@ public sealed class PluginHookMatrixTests : IDisposable
     [MemberData(nameof(Paths))]
     public void KernelExportHook_OnAnLleSyscallExport_TakesTheUsersSyscall(string pathName)
     {
-        // a kernel module's own syscall library (as kubridge has): the user program's call runs the kernel hook
+        // a kernel module's own syscall library (as plugin A has): the user program's call runs the kernel hook
         using var path = new HookExecutionPath(pathName);
         KernelSide k = LoadKernel();
         UserSide u = LoadUser();

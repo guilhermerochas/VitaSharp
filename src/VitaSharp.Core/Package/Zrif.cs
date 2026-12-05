@@ -3,7 +3,7 @@ using System.IO.Compression;
 namespace VitaSharp.Core.Package;
 
 /// <summary>
-/// zRIF: the text form of a NoNpDrm license (what NoNpDrm/pkg2zip export from the user's own Vita): base64 of the
+/// zRIF: the text form of a license (what pkg2zip export from the user's own Vita): base64 of the
 /// 512-byte .rif compressed with zlib against a fixed preset dictionary (id 0x627D1D5D, the content-ID fragments
 /// the licenses share). <see cref="DeflateStream"/> has no preset-dictionary support, so the dictionary is fed in
 /// front of the compressed blocks as one stored block: the output then starts with the dictionary and the back

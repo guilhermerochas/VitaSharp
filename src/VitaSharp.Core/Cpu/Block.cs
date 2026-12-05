@@ -353,7 +353,7 @@ public static unsafe class BlockBuilder
     /// (<see cref="Vfp.ExpandVector"/>, the same expansion the interpreter's <see cref="Vfp.VectorOp"/> runs), each at
     /// the instruction's address and with its condition, so any backend translates it as scalar code. The Vita's
     /// Cortex-A9 has no short-vector hardware: on the console such an instruction traps and homebrew support code
-    /// (VFPVector, through kubridge) runs the same element operations. The mode cannot change inside a block (VMSR
+    /// (VFPVector, through a kernel plugin) runs the same element operations. The mode cannot change inside a block (VMSR
     /// ends it), so the expansion holds for the whole block. The result is not in any block cache: it is kept on the
     /// scalar block (<see cref="Block.VectorVariant"/>) and goes away with it when the guest rewrites the code.
     /// </summary>

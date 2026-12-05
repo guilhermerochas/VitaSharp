@@ -6,7 +6,7 @@ namespace VitaSharp.Core.Package;
 
 /// <summary>
 /// The license of an installed PS Vita application, found where the firmware looks for it: the application's
-/// sce_sys/package/work.bin (a NoNpDrm dump) or its licenses in ux0:license/app/&lt;title id&gt; (the PSM runtime of a
+/// sce_sys/package/work.bin (a dump) or its licenses in ux0:license/app/&lt;title id&gt; (the PSM runtime of a
 /// PSM title: the PSM title's). An application whose eboot.bin is an NPDRM SELF with encrypted segments needs one; the
 /// console's application manager opens it before it creates the process, and a missing file (the I/O manager's
 /// 0x80010002) is its launch error 0x80800004 (FW 3.74 SceAppMgr, read in the module, study only), which the shell shows

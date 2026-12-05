@@ -328,7 +328,7 @@ public sealed class LibraryView : Screen<LibraryState>
 
     static string ImportCache => System.IO.Path.Combine(AppServices.AppContext.CacheDir!.AbsolutePath, "imports");
 
-    /// <summary>A retail .pkg with its NoNpDrm license: the work.bin/.rif file, or the zRIF text pasted in.</summary>
+    /// <summary>A retail .pkg with its license: the work.bin/.rif file, or the zRIF text pasted in.</summary>
     async Task InstallPkg()
     {
         var pkg = await Saf.PickAsync("application/octet-stream");

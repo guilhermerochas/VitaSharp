@@ -64,7 +64,7 @@ public sealed class DataAbortDeliveryTests(GuestMemoryFixture fixture) : IDispos
         0xE25EF000 | skip,  // subs pc, lr, #skip
         record);
 
-    /// <summary>A handler that passes the exception on to its next handler (+8), the way kubridge chains.</summary>
+    /// <summary>A handler that passes the exception on to its next handler (+8), the way a kernel plugin chains.</summary>
     private uint PassingHandler() => Code(0, 0,
         0xE92D0003,  // push {r0, r1}
         0xE51F0014,  // ldr r0, [pc, #-0x14]   (the record's next word)
@@ -165,7 +165,7 @@ public sealed class DataAbortDeliveryTests(GuestMemoryFixture fixture) : IDispos
         _harness.OnGuest(thread => Assert.Equal(0u, thread.CallGuest(user)));
     }
 
-    /// <summary>The handlers pass the abort on to the default handler (a kubridge with no user handler): the access is
+    /// <summary>The handlers pass the abort on to the default handler (a kernel plugin with no user handler): the access is
     /// let through and reads zeros, as without handlers.</summary>
     [Fact]
     public void ADataAbortNoHandlerTakesIsLetThroughAndReadsZeros()

@@ -7,7 +7,7 @@ namespace VitaSharp.Core.Package.Pfs;
 
 /// <summary>
 /// In-place decryption of a gamedata/DLC PFS image (sce_pfs/files.db + sce_pfs/unicv.db) using the
-/// klicensee from a NoNpDrm license. Algorithm ported from Vita3K's psvpfsparser (motoharu).
+/// klicensee from a license. Algorithm ported from Vita3K's psvpfsparser (motoharu).
 /// Only the read-only "unicv" flavour is supported; that is what retail app/patch/DLC packages use.
 /// </summary>
 public sealed class PfsDecryptor

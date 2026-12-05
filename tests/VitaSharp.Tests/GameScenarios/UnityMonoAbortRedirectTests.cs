@@ -10,7 +10,7 @@ namespace VitaSharp.Tests.GameScenarios;
 /// Game scenario (catalogue: .claude/banco-jogos/cenarios.md, "The Deer God", PCSB01070): a Unity game whose Mono
 /// runtime turns data aborts into managed exceptions. The sequence, from the game's F8 capture (05/12/2026): the
 /// libc memcpy of a Thumb thread ('UnityPreload') prefetches past the end of its block (PLD [r1, #0xC0] to an unmapped
-/// address); the kernel plugin's data abort handler (kubridge) is registered and passes aborts on; the process's
+/// address); the kernel plugin's data abort handler (the kernel plugin) is registered and passes aborts on; the process's
 /// exception thread waits in sceKernelWaitExceptionForMono (mask 0x101). A preload never accesses memory nor aborts
 /// (ARMv7: PLD/PLDW/PLI and the other byte/halfword loads to r15 are hints), so on the console the copy goes on and the
 /// runtime gets nothing. Had the runtime got it, it would have done what the capture shows: pc = its handler (ARM code,
@@ -61,7 +61,7 @@ public sealed class UnityMonoAbortRedirectTests(GuestMemoryFixture fixture) : ID
         return at;
     }
 
-    /// <summary>A kernel data abort handler that passes every abort on to the next one (kubridge's, for an abort that is
+    /// <summary>A kernel data abort handler that passes every abort on to the next one (a kernel plugin's, for an abort that is
     /// not its own): jumps to its next handler's code (+8) with the registers restored.</summary>
     private static uint PassingKernelHandler(HleHarness harness) => Words(harness, 0, 0,
         0xE92D0003,  // push {r0, r1}

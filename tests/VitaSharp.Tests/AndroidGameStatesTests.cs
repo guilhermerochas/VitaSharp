@@ -95,7 +95,7 @@ public sealed class AndroidGameStatesTests : IDisposable
         // system boot, with lower uids than the game's eboot: the state was still saved in the game's executable
         string path = Path.Combine(_root, "kernel.vss");
         WriteState(path, TitleId, modules: [(0x40010005, "os0:kd/bootimage.skprx/SceClockgen", KernelSpace.KernelPid),
-            (0x40010101, "ur0:tai/kubridge.skprx", KernelSpace.KernelPid), (0x40010201, "app0:Jak1.self", AppPid),
+            (0x40010101, "ur0:tai/plugin.skprx", KernelSpace.KernelPid), (0x40010201, "app0:Jak1.self", AppPid),
             (0x40010203, "app0:sce_module/libc.suprx", AppPid)]);
         Assert.Equal("app0:Jak1.self", SaveStates.ProgramOf(path));
         Assert.Equal("Jak1.self", SaveStates.BootExecutable(path));

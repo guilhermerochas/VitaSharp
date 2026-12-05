@@ -9,7 +9,7 @@ using static VitaSharp.Tests.HleHarness;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// A kernel plugin's hook on ksceVopLookup (fd_fix hooks it) sees the path walk of every open on the emulator's own
+/// A kernel plugin's hook on ksceVopLookup (a plugin hooks it) sees the path walk of every open on the emulator's own
 /// devices (ux0:, app0:...), as on the Vita: iofilemgr 3.74 walks each path element by element from the device's root
 /// vnode with ksceVopLookup (0x81004bb8, read in the decompiled module, study only), the user's sceIoOpen syscall and
 /// the kernel's ksceIoOpen alike. Before, only a guest file system's mount was walked: the opens of a title's files on

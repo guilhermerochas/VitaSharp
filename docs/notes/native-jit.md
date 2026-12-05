@@ -99,7 +99,7 @@ AbortAddr/AbortStatus and `ExitReason.DataAbort`. Both emitters lower `PageMappe
 Cost with a handler (`DataAbortGuardCostTable`, `CpuDataAbortGuardBenchmarks`): ARM64 host instructions per iteration
 +12% (arm sum), +11% (arm max), +20% (thumb bytecopy), +42% (thumb memcpy, LDM/STM), +40% (neon mla), +9.5..17% (vfp),
 0% without memory; x64 BenchmarkDotNet loop of 2 accesses / 6 instructions 14.7 -> 17.9 us (+22%). Dead Space
-(kubridge arms them; headless 60 s, Windows x64): same fps (60, vsync-bound), its busiest guest thread 1.58 -> 1.98 ms
+(a kernel plugin arms them; headless 60 s, Windows x64): same fps (60, vsync-bound), its busiest guest thread 1.58 -> 1.98 ms
 per frame in generated code (+25%), process CPU 9.3 -> 9.6 ms per frame (+3%). The zero-cost
 design (host fault + host-pc -> guest recipe table) is a work-plan item.
 
@@ -139,7 +139,7 @@ The same design on Linux/Android ARM64 and Linux x86-64 hosts with 4 KB pages: o
 and on Linux x86-64 since 01/12 (the data abort matrix, the excpmgr and exception ledger tests pass through the
 SIGSEGV handler on a Linux x86-64 host; `VITASHARP_DATA_ABORT_FAULTS=0` keeps the guards);
 16 KB host pages (Apple silicon, some Android kernels) and macOS keep the guards. Why the default changed (perf/dsperf1):
-Dead Space's mixer thread (an Android port, kubridge registers a handler at boot) spends 66-91% of its CPU in generated
+Dead Space's mixer thread (an Android port; a kernel plugin registers a handler at boot) spends 66-91% of its CPU in generated
 code at 7.0-9.0 ns per guest cycle with the guards (six phone runs, ColdGuards included) and 5.1 ns with host faults
 (one run, the game played the same), the guards' byte load and `cbz` per access on a load/store-heavy loop. Dynarmic
 (yuzu, Vita3K) and Box64 likewise run unchecked accesses and take the rare invalid one through SIGSEGV. The F8

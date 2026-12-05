@@ -2728,7 +2728,7 @@
     <value>Licença</value>
   </data>
   <data name="MPasteZrifDetail" xml:space="preserve">
-    <value>Cole o zRIF da licença (o texto exportado pelo NoNpDrm/pkg2zip).</value>
+    <value>Cole o zRIF da licença (o texto exportado pelo pkg2zip).</value>
   </data>
   <data name="MInvalidZrif" xml:space="preserve">
     <value>zRIF inválido</value>
