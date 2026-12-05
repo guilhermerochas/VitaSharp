@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=05519ca7c2335f0a0cd6a5ac424fc96b206fbce68d6960b34b27e0c130c2977d -->
+<!-- pair: user-guide.md sha256=f372db98108f2a635558960b1175fa4d59118facd7f7feab90c0cc85d6c6c484 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -44,7 +44,7 @@ outro jogo é recusada. Ele vai para onde o console põe, `ux0:psm/<TITLEID>` (`
 o runtime do PSM, com a sua licença. Também precisa do **PSM Runtime Package** (`PCSI00011`, um `.pkg` normal de PS
 Vita com a licença dele). A Biblioteca mostra um jogo de PSM instalado com o nome e o ícone do próprio jogo, e a tela
 inicial do **Sistema do Vita** mostra a bolha dele depois que o sistema reconstrói a sua base (na inicialização seguinte
-à instalação, como no console). Rodar jogos de PSM ainda está em andamento (veja o [roadmap](roadmap.md)).
+à instalação, como no console). Rodar jogos de PSM ainda está em andamento.
 Como no console, um jogo de PSM precisa de uma conta PSN na unidade (`/CONFIG/NP/account_id` no registro do sistema):
 o runtime dá à licença do jogo o nome dessa conta, e um plugin de licença (como o NoPsmDrm) só funciona numa
 unidade que tenha uma. Um jogo de PSM instalado por uma versão anterior precisa ser instalado de novo.
@@ -77,8 +77,7 @@ do F8: [notas de compatibilidade PSP](notes/psp-compat.pt-BR.md), "Kernel do PSP
 precisa das chaves do KIRK, que também não vêm no VitaSharp: coloque-as em `keys/kirk.txt` na pasta de dados (uma
 linha `nome = 32 dígitos hex` por chave: `kirk1` e `kirk7.XX` para a semente XX; `VITASHARP_KIRK_KEYS` aponta outro
 arquivo). Sem elas, o log diz qual chave falta. O VitaSharp não distribui nenhum dos dois. Situação e limites: as
-[notas de compatibilidade PSP](notes/psp-compat.pt-BR.md) e o [roadmap](roadmap.md) (item do núcleo de compatibilidade
-PSP).
+[notas de compatibilidade PSP](notes/psp-compat.pt-BR.md).
 
 ## Sistema do Vita
 
@@ -335,7 +334,7 @@ salvos por jogo (**Voltar ao padrão de Ajustes** volta aos ajustes gerais). A r
 - O Minecraft perde desempenho com o tempo de sessão (em investigação).
 - GPUs Adreno (e drivers próprios) foram pouco testadas; as medidas acima são de uma Mali-G57.
 
-Os itens abertos estão no [roadmap](roadmap.md) (seção Android).
+Os itens abertos são acompanhados fora do repositório.
 
 ## Atualizações
 

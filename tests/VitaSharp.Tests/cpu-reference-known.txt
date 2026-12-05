@@ -1,5 +1,5 @@
 # Forms NativeJitTests.EveryFormMatchesTheReference does not compare, or finds different from the reference Cortex-A9, by cause.
-# "x12": the number of forms, so a new one fails the test. A line leaves this file when its item of docs/roadmap.md is done.
+# "x12": the number of forms, so a new one fails the test. A line leaves this file when its work item is done.
 
 # Encodings the decoder takes that are undefined on the Cortex-A9 (reserved sizes and opcodes, privileged or wait forms in user mode).
 not compared, undefined on the Cortex-A9: Arm A32_Barrier x1

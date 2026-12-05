@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace VitaSharp.Core.Kernel;
 
 /// <summary>
-/// The thread's gaps between two HLE calls (roadmap "O log e a captura F8 dizem a causa de uma trava de cara"): a game
+/// The thread's gaps between two HLE calls: a game
 /// thread calls the HLE many times a second, so a long stretch without a call is either guest code spinning, the CPU
 /// pacing putting the thread to sleep, or the host not running the thread (preempted, or a host too slow). Each gap
 /// keeps its host time, the pacing sleep inside it and the guest cycles run in it; what the pacing does not explain

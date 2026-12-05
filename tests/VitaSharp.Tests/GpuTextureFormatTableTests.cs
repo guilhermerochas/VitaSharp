@@ -11,7 +11,7 @@ using static VitaSharp.Tests.HleHarness;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// The GPU table, block 1 (docs/roadmap.md, "Achar erros sem jogar", front 2): every SceGxmTextureFormat of vita-headers
+/// The GPU table, block 1 (the "find errors without playing" work, front 2): every SceGxmTextureFormat of vita-headers
 /// gxm.h in every memory layout (linear, swizzled, tiled, linear strided), sampled by a draw on the software Vulkan
 /// device and read back from the colour surface, against the texel this file computes from the format's name alone.
 /// The reference is written from the definitions, not from the renderer's code:
@@ -139,7 +139,7 @@ public sealed class GpuTextureFormatTableTests(GuestMemoryFixture fx)
     ];
 
     /// <summary>Formats whose fetch still diverges from the table in some layout: each is a finding of the table (see
-    /// docs/roadmap.md), checked to still diverge so that a fix removes it from here.</summary>
+    /// the work plan), checked to still diverge so that a fix removes it from here.</summary>
     private static readonly HashSet<string> s_knownDivergent =
     [
         "F10F10F10U2_RGBA", "F10F10F10U2_BGRA", "F10F10F10X2_RGB1", "F10F10F10X2_BGR1", "F11F11F10_RGB",

@@ -101,7 +101,7 @@ Cost with a handler (`DataAbortGuardCostTable`, `CpuDataAbortGuardBenchmarks`): 
 0% without memory; x64 BenchmarkDotNet loop of 2 accesses / 6 instructions 14.7 -> 17.9 us (+22%). Dead Space
 (kubridge arms them; headless 60 s, Windows x64): same fps (60, vsync-bound), its busiest guest thread 1.58 -> 1.98 ms
 per frame in generated code (+25%), process CPU 9.3 -> 9.6 ms per frame (+3%). The zero-cost
-design (host fault + host-pc -> guest recipe table) is a roadmap item.
+design (host fault + host-pc -> guest recipe table) is a work-plan item.
 
 ### Host faults instead of guards (feat/excp1, Windows x64)
 
@@ -530,7 +530,7 @@ the state in memory and allocates per block, as here):
 ## perf/arm64-jit (2026-10-30): ARM64 code quality
 
 Branch `perf/arm64-jit` (from main 4dbe06c, main 241ad19 merged). Not merged, not
-pushed. Roadmap item "Ajuste do JIT nativo ARM64" (Android, "Velocidade nativa no celular"). Everything here is counted
+pushed. Work-plan item "Ajuste do JIT nativo ARM64" (Android, "Velocidade nativa no celular"). Everything here is counted
 in the Unicorn sandbox; **falta medir no aparelho** (Redmi Note 14, Helio G99: 2x Cortex-A76 + 6x A55). The x64 backend
 is untouched (no x64 file changed; the IR and frontend are unchanged).
 
@@ -697,7 +697,7 @@ VADD chain through q0 against eight independent chains).
 
 PERF cycles (guest code M cycles/frame) are unchanged, as expected: the cycle model charges the same instructions, only the
 host cost changes. The Sonic Mania menu dip (frames ~1100-1600: 36-52 fps, average 39.1 before / 38.8 after) is not
-caused by the CPU backend: 121M SMLABB callouts went inline and the menu frame rate did not move (the roadmap item
+caused by the CPU backend: 121M SMLABB callouts went inline and the menu frame rate did not move (the work plan item
 stays). The first uc_walk "after" run in the batch measured 31.1 fps / main 5.67 ms with other agents loading the
 machine; the back-to-back rerun above is the comparison.
 

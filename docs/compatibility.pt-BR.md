@@ -1,4 +1,4 @@
-<!-- pair: compatibility.md sha256=b94b296f18eb1a409de95414eaa5aed1cc0b7d5d0c2bc5e72a0eddcbe6035780 -->
+<!-- pair: compatibility.md sha256=be36267915e63ca249cdef58a2d1dcdb157536d7d034755fcceac731d01a08a9 -->
 # Compatibilidade
 
 [English](compatibility.md) | **Português**
@@ -64,8 +64,8 @@ uma promessa, e o ponto mais distante a que um cenário chega não é o fim do j
 | God of War Collection | PCSA00126 | Jogável | Combate, cenas e áudio em God of War I e II; em celulares Mali desde 31/10/2026 (atributos de vértice desalinhados) | `gow_game` |
 | Gravity Rush | PCSF00024 | Jogável | Abertura e primeiro gameplay; um toque no título "Tap the Apple" nem sempre avança | `gr_boot` |
 | Invizimals: The Resistance | PCSA00552 | Menus | Título e menu principal; usa a webcam e os sensores de movimento | `inv_boot` |
-| Jak and Daxter Collection | PCSA00080 | Menus | Logos, filme de abertura e o menu da coleção a 30 fps; iniciar o Jak 1 executa `Jak1.self` (não conferido além disso); a faixa animada de prévia do menu sai embaralhada (decodificação MJPEG um quadro à frente da thread de renderização, ver o roadmap) | — |
-| Killzone: Mercenary | PCSC00045 | Jogável | Campanha a ~30 fps; problemas em aberto no [roadmap](roadmap.md) (brilho do clarão dos tiros, lentidão em algumas áreas) | `kzl_walk3`, `kz_skin` |
+| Jak and Daxter Collection | PCSA00080 | Menus | Logos, filme de abertura e o menu da coleção a 30 fps; iniciar o Jak 1 executa `Jak1.self` (não conferido além disso); a faixa animada de prévia do menu sai embaralhada (decodificação MJPEG um quadro à frente da thread de renderização) | — |
+| Killzone: Mercenary | PCSC00045 | Jogável | Campanha a ~30 fps; problemas em aberto (brilho do clarão dos tiros, lentidão em algumas áreas) | `kzl_walk3`, `kz_skin` |
 | Knightin'+ | PCSE01444 | Menus | Título, seleção de save, mapa-múndi | `knightin_boot` |
 | LittleBigPlanet PS Vita | PCSA00017 | Jogável | Introdução do caderno com o Sackboy andando | `lbp_boot` |
 | Minecraft: PlayStation Vita Edition | PCSE00491 | Menus | Termos de uso, menu principal, opções de mundo novo | `minecraft_boot` |
@@ -90,4 +90,4 @@ uma promessa, e o ponto mais distante a que um cenário chega não é o fim do j
 | Zero Escape: Zero Time Dilemma | PCSE00781 | Jogável | Logos, menu de título a 60 fps, New Game, abertura e os primeiros ~2,5 minutos de cenas da história a 30 fps | `ztd_boot` |
 
 As funções do sistema que faltam são acompanhadas uma a uma em [`docs/hle`](hle/README.md), com prioridades pelo que
-os jogos testados de fato importam. Os defeitos conhecidos e o trabalho futuro estão no [roadmap](roadmap.md).
+os jogos testados de fato importam. O plano de trabalho é mantido fora do repositório.

@@ -147,7 +147,7 @@ public static class PsmPkgInstaller
     /// decryption finds it. A licence already there is kept. True when one was written.
     /// The runtime's files stay PFS-encrypted: that licence (the one every Unity title carries, content
     /// IP9100-PCSI00010_00-UNITYRUNTIME0000) holds no plain klicensee, so VitaSharp's PFS decryption cannot remove the
-    /// layer with it (roadmap, PlayStation Mobile).
+    /// layer with it.
     /// </summary>
     internal static bool PrepareOwnRuntime(string ux0Root, string titleId, Action<string>? log)
     {

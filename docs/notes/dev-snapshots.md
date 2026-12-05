@@ -4,7 +4,7 @@
 scenario: flicker, fps and audio checks from that point (`bench snapshot=FILE seconds=N`). Unlike a GPU dump, a
 snapshot keeps the guest CPU running, so timing-dependent bugs reproduce. Uncharted's dark title frames are one: a
 race between game writes and the renderer's dirty-page checks, invisible in any dump replay. Developer builds only
-(`VITASHARP_DEVELOPER`). This is not the user-facing save-state feature of the roadmap. It has no compatibility
+(`VITASHARP_DEVELOPER`). This is not the user-facing save-state feature of the work plan. It has no compatibility
 promise across emulator versions: a snapshot is only valid for the build that wrote it.
 
 ## What a snapshot must hold

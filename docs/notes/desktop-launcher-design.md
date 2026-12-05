@@ -26,7 +26,7 @@ da visão geral, tema claro com acento #3767DB.
 - Ajustes novos em launcher.json: View (grid, list, home), RecreatedHome, StartupView (library ou
   system), GameClick (play ou livearea), UiTheme, LibrarySort, LibraryRegion, CheckUpdates,
   UpdateChannel. O antigo View = home liga RecreatedHome sozinho.
-- A atualização automática só tem as linhas de ajuste; o diálogo entra com o item do roadmap.
+- A atualização automática só tem as linhas de ajuste; o diálogo entra com o item do plano de trabalho.
 - VitaSharp ui-render <pasta> --data=<pasta de teste> [--title=ID] [--launch=ID|shell --seconds=N --affinity=F0]
   renderiza todas as páginas nos dois temas sem abrir janela e, com --launch, inicia um jogo ou o Sistema do Vita
   pelo launcher com --headless e confere o código de saída e o tempo jogado.
@@ -90,7 +90,7 @@ voltar; Esc e o botão Voltar do mouse/controle também voltam.
 - **Instalar pkg / vpk** (`install_*`): área de soltar (arrastar vale em qualquer tela), escolher arquivos ou pasta
   descriptografada; fila com o item em andamento (barra, GB, tempo), na fila, concluídos (Jogar / Abrir página) e
   falhos com o motivo e a ação (Informar licença).
-- **Atualização** (`update_*`, item do roadmap de atualização automática): diálogo no estilo do PCSX2 sobre a
+- **Atualização** (`update_*`, item do plano de trabalho de atualização automática): diálogo no estilo do PCSX2 sobre a
   biblioteca, com versão em uso → nova (build e data), o que mudou (commits, "ver tudo no GitHub"), a garantia de que
   dados não são tocados e **Pular esta versão / Lembrar depois / Atualizar agora**. Os ajustes ficam em
   `settings-general_*`: procurar ao iniciar, canal (builds automáticas ou só versões), versão em uso e "Procurar agora".

@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace VitaSharp.Core.Util;
 
 /// <summary>
-/// "It worked before" (roadmap "O log e a captura F8 dizem a causa de uma trava de cara"): per title, the last emulator
+/// "It worked before": per title, the last emulator
 /// version that ran it past <see cref="Frames"/> presented frames without a stall, in &lt;data&gt;/good-runs.json (next to
 /// the launcher's playtime.json). A session that stalls says in its STALL line which version last ran the title
 /// without one: the start of a bisection, without asking the user. The front end's watchdog records and asks.

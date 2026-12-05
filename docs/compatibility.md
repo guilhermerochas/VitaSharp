@@ -1,4 +1,4 @@
-<!-- pair: compatibility.pt-BR.md sha256=f33cb47295c8013ca49fad453a7cef170b4eab206e9e0569bdacf7f2ab65c078 -->
+<!-- pair: compatibility.pt-BR.md sha256=40182e04a5164346d5e70575c5cad85557416a95e8bda6137c76978e01f6fd87 -->
 # Compatibility
 
 **English** | [Português](compatibility.pt-BR.md)
@@ -64,8 +64,8 @@ point a scenario reaches is not the end of the game.
 | God of War Collection | PCSA00126 | Playable | Combat, cutscenes and audio in God of War I and II; on Mali phones since 31/10/2026 (misaligned vertex attributes) | `gow_game` |
 | Gravity Rush | PCSF00024 | Playable | Opening and first gameplay; a tap on the "Tap the Apple" title does not always advance | `gr_boot` |
 | Invizimals: The Resistance | PCSA00552 | Menus | Title and main menu; uses the webcam and motion sensors | `inv_boot` |
-| Jak and Daxter Collection | PCSA00080 | Menus | Logos, opening movie and the collection menu at 30 fps; starting Jak 1 execs `Jak1.self` (not checked further); the menu's animated preview strip is garbled (MJPEG decode one frame ahead of the render thread, see the roadmap) | — |
-| Killzone: Mercenary | PCSC00045 | Playable | Campaign at ~30 fps; open issues in the [roadmap](roadmap.md) (muzzle flash brightness, slowdowns in some areas) | `kzl_walk3`, `kz_skin` |
+| Jak and Daxter Collection | PCSA00080 | Menus | Logos, opening movie and the collection menu at 30 fps; starting Jak 1 execs `Jak1.self` (not checked further); the menu's animated preview strip is garbled (MJPEG decode one frame ahead of the render thread) | — |
+| Killzone: Mercenary | PCSC00045 | Playable | Campaign at ~30 fps; open issues (muzzle flash brightness, slowdowns in some areas) | `kzl_walk3`, `kz_skin` |
 | Knightin'+ | PCSE01444 | Menus | Title, save select, world map | `knightin_boot` |
 | LittleBigPlanet PS Vita | PCSA00017 | Playable | Notebook intro with Sackboy walking | `lbp_boot` |
 | Minecraft: PlayStation Vita Edition | PCSE00491 | Menus | Terms of use, main menu, new world options | `minecraft_boot` |
@@ -90,4 +90,4 @@ point a scenario reaches is not the end of the game.
 | Zero Escape: Zero Time Dilemma | PCSE00781 | Playable | Logos, title menu at 60 fps, New Game, opening and the first ~2.5 minutes of story cutscenes at 30 fps | `ztd_boot` |
 
 Missing system functions are tracked one by one in [`docs/hle`](hle/README.md), with priorities based on what
-the tested games actually import. Known bugs and future work are in the [roadmap](roadmap.md).
+the tested games actually import. The work plan is kept outside the repository.

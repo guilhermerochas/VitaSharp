@@ -403,7 +403,7 @@ and Perfetto (`power.hint` / cpufreq tracks).
 
 ### Runtime and AOT choice (`VitaSharpAndroidRuntime`)
 
-The roadmap's "Custo do Mono" item: everything managed (HLE modules, renderer, GXM/shader translation, audio, the
+The work plan's "Custo do Mono" item: everything managed (HLE modules, renderer, GXM/shader translation, audio, the
 JIT compilers themselves) ran on Mono's JIT, whose code is much weaker than CoreCLR's RyuJIT, and the .NET for
 Android Release default only AOT-compiles the methods of the MAUI startup profiles plus the app assembly
 (`profile-only`): `VitaSharp.Core.dll` (4.3 MB of IL) got a 384 KB AOT image, the renderer 19 KB. The csproj now

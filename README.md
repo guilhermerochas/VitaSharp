@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=5cd05c5cc272f4d438ea15fb534341c493c21a5ea785cd32e6001a8ccc2d46bb -->
+<!-- pair: README.pt-BR.md sha256=81a52aa496bb688df02a05a54fc94fe9452c3fd870abbdf19de5f0ab38542027 -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -105,7 +105,7 @@ from start to end, and some do not start yet.
 | **PlayStation Mobile (PSM)** | Games and the PSM runtime install; running them is in progress |
 | **Local multiplayer (ad hoc)** | First part: PSP ad hoc groups between VitaSharp instances on the same network |
 
-Known issues and future work are in the [roadmap](docs/roadmap.md).
+Known issues are listed per game in the [compatibility list](docs/compatibility.md); the work plan is kept outside the repository.
 
 ## Progress
 
@@ -414,7 +414,7 @@ Android app (`VitaSharp.Mobile.Core` + `VitaSharp.Android`); the list is in
 Everything else for contributors is in [`docs/development.md`](docs/development.md): the command line, packages, the
 test requirements per system, the code style, the developer options and the release process. Also:
 [developer tools](docs/notes/developer-tools.md), the [Android app build](docs/android/README.md#building), the system
-function specifications in [`docs/hle`](docs/hle/README.md) and the [roadmap](docs/roadmap.md). To see the phone's
+function specifications in [`docs/hle`](docs/hle/README.md) To see the phone's
 slow paths on the PC, `build/phone-profile.ps1` / `.sh` runs the Native AOT build with the phone profile
 ([cpu-phases.md](docs/notes/cpu-phases.md#reproducing-the-phones-timing-on-the-pc-the-phone-profile)). To bisect
 without compiling, `build/keep-build.sh` / `.ps1` keeps the desktop executable of each main merge by commit outside
