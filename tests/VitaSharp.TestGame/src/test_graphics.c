@@ -1103,13 +1103,13 @@ static void check_clear_and_primitives(Offscreen *target)
         {48.5f, -32, 0, RGBA(0, 255, 0, 255)},
         {-32, 48.5f, 0, RGBA(0, 255, 0, 255)},
     };
-    ColorVertex outside[3] = {
+    ColorVertex beyondLeft[3] = {
         {-200, 8, 0, RGBA(255, 0, 0, 255)},
         {-100, 8, 0, RGBA(255, 0, 0, 255)},
         {-200, 56, 0, RGBA(255, 0, 0, 255)},
     };
     gfx_draw_color(partly, 3, SCE_GXM_PRIMITIVE_TRIANGLES);
-    gfx_draw_color(outside, 3, SCE_GXM_PRIMITIVE_TRIANGLES);
+    gfx_draw_color(beyondLeft, 3, SCE_GXM_PRIMITIVE_TRIANGLES);
     gfx_offscreen_end(target);
     int greenPixels = 0;
     int redPixels = 0;
