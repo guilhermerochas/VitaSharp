@@ -38,6 +38,7 @@ public sealed class ArCardFace
         // the ratio of the shorter side is exactly 1: that side is exactly CardSize / 2
         HalfWidth = ArScene.CardSize / 2 * ((float)width / shorter);
         HalfHeight = ArScene.CardSize / 2 * ((float)height / shorter);
+        Levels = BuildLevels(rgb, width, height);
     }
 
     public byte[] Rgb { get; }
@@ -52,6 +53,44 @@ public sealed class ArCardFace
 
     /// <summary>True when the picture is square (the card is the 8 cm square).</summary>
     public bool IsSquare => Width == Height;
+
+    /// <summary>The picture and its halvings (each texel the average of 2x2 of the level above), level 0 = the
+    /// picture: the renderer samples the level whose texels are about one camera sample wide, so a large picture seen
+    /// from afar is averaged instead of skipping texels (a box mip chain). Made once, when the face is loaded.</summary>
+    public ArCardLevel[] Levels { get; }
+
+    private static ArCardLevel[] BuildLevels(byte[] rgb, int width, int height)
+    {
+        var levels = new List<ArCardLevel> { new(rgb, width, height) };
+        while (width > 1 || height > 1)
+        {
+            int nextWidth = Math.Max(1, width / 2);
+            int nextHeight = Math.Max(1, height / 2);
+            byte[] next = new byte[nextWidth * nextHeight * 3];
+            for (int y = 0; y < nextHeight; y++)
+            {
+                int y0 = Math.Min(height - 1, y * 2);
+                int y1 = Math.Min(height - 1, y * 2 + 1);
+                for (int x = 0; x < nextWidth; x++)
+                {
+                    int x0 = Math.Min(width - 1, x * 2);
+                    int x1 = Math.Min(width - 1, x * 2 + 1);
+                    for (int c = 0; c < 3; c++)
+                    {
+                        int sum = rgb[(y0 * width + x0) * 3 + c] + rgb[(y0 * width + x1) * 3 + c] + rgb[(y1 * width + x0) * 3 + c] + rgb[(y1 * width + x1) * 3 + c];
+                        next[(y * nextWidth + x) * 3 + c] = (byte)((sum + 2) / 4);
+                    }
+                }
+            }
+
+            levels.Add(new ArCardLevel(next, nextWidth, nextHeight));
+            rgb = next;
+            width = nextWidth;
+            height = nextHeight;
+        }
+
+        return levels.ToArray();
+    }
 
     /// <summary>Where the face came from ("generic marker 01", "card1.png"), for the log and the F8 capture.</summary>
     public string Source { get; }
@@ -70,6 +109,9 @@ public sealed class ArCardFace
         return new ArCardFace(rgb, width, height, source);
     }
 }
+
+/// <summary>One level of a card face (<see cref="ArCardFace.Levels"/>): RGB bytes, top-down rows.</summary>
+public sealed record ArCardLevel(byte[] Rgb, int Width, int Height);
 
 /// <summary>One card lying on the table: its centre (world metres), its turn about the vertical (radians,
 /// counter-clockwise seen from above) and its face.</summary>

@@ -86,10 +86,83 @@ public sealed class ArCardsPictureTests : IDisposable
         Assert.Equal(ArScene.CardSize / 2, scene.Card(2).Face.HalfHeight);
     }
 
+    // ------------------------------------------------------------------ sharpness (the default quality)
+
+    /// <summary>A black card turned 10 degrees: along a row the step from the wood to the card is spread over
+    /// in-between shades (several samples per pixel), not a stair of whole pixels.</summary>
+    [Fact]
+    public void TheCardsEdgeIsSmoothedByTheSamplesOfEachPixel()
+    {
+        byte[] rgba = RenderAlone(Black(64, 64), 0.17f);
+        int between = 0;
+        for (int y = Height / 2 - 40; y < Height / 2 + 40; y++)
+        {
+            for (int x = 0; x < Width; x++)
+            {
+                int luma = Luma(rgba, x, y);
+                between += luma > 15 && luma < 80 ? 1 : 0;
+            }
+        }
+
+        // 80 rows cross each of the two side edges: almost every crossing has an in-between pixel
+        Assert.True(between >= 120, $"{between} in-between pixels on the edges of the card");
+    }
+
+    /// <summary>A picture of single-texel black and white stripes seen from 60 cm (about 7 texels per pixel): the
+    /// pixels are the average grey (the mip chain), not a random pick of black and white (aliasing).</summary>
+    [Fact]
+    public void AFinePictureSeenFromAfarIsAveragedNotAliased()
+    {
+        const int Size = 512;
+        byte[] rgb = new byte[Size * Size * 3];
+        for (int i = 0; i < Size * Size; i++)
+        {
+            byte value = (i % Size) % 2 == 0 ? (byte)255 : (byte)0;
+            rgb[i * 3] = value;
+            rgb[i * 3 + 1] = value;
+            rgb[i * 3 + 2] = value;
+        }
+
+        byte[] rgba = RenderAlone(new ArCardFace(rgb, Size, Size, "stripes"), 0f, 0.6f);
+        // the middle 20 x 20 pixels of the card: the light of the room on mid grey, all close to one another
+        int lowest = 255;
+        int highest = 0;
+        for (int y = Height / 2 - 10; y < Height / 2 + 10; y++)
+        {
+            for (int x = Width / 2 - 10; x < Width / 2 + 10; x++)
+            {
+                int luma = Luma(rgba, x, y);
+                lowest = Math.Min(lowest, luma);
+                highest = Math.Max(highest, luma);
+            }
+        }
+
+        Assert.True(highest - lowest <= 12, $"the card's middle goes from {lowest} to {highest}");
+        Assert.InRange((lowest + highest) / 2, 100, 140);
+    }
+
+    [Fact]
+    public void TheBasicQualityIsTheRendererBeforeAndTheSharpOneOnlyChangesEdgesAndCards()
+    {
+        var scene = new ArScene { Background = ArBackground.Room };
+        var pose = new ArPose(0f, 0f, 0.3f, 0.9f, 0.5f, 0f);
+        byte[] basic = new byte[Width * Height * 4];
+        byte[] sharp = new byte[Width * Height * 4];
+        byte[] reference = new byte[Width * Height * 4];
+        ArRendererReference.Render(scene, pose, reference, Width, Height);
+        ArRenderer.Render(scene, pose, basic, Width, Height, default, 0, 0, ArRenderQuality.Basic);
+        ArRenderer.Render(scene, pose, sharp, Width, Height);
+        Assert.Equal(reference, basic);
+        // the room behind the table (the top rows) is one sample per pixel in both
+        int roomRows = 40;
+        Assert.True(basic.AsSpan(0, Width * roomRows * 4).SequenceEqual(sharp.AsSpan(0, Width * roomRows * 4)), "the room changed");
+        Assert.False(basic.AsSpan().SequenceEqual(sharp), "the sharp picture is the basic one");
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /// <summary>Card 01 alone on the table, at the origin, unturned, seen straight down from <see cref="Distance"/>.</summary>
-    private static byte[] RenderAlone(ArCardFace face)
+    private static byte[] RenderAlone(ArCardFace face, float rotation = 0f, float distance = Distance)
     {
         var scene = new ArScene { Background = ArBackground.Room };
         foreach (ArCard each in scene.Cards)
@@ -100,10 +173,10 @@ public sealed class ArCardsPictureTests : IDisposable
         ArCard card = scene.Card(1);
         card.X = 0f;
         card.Y = 0f;
-        card.Rotation = 0f;
+        card.Rotation = rotation;
         card.Face = face;
         byte[] rgba = new byte[Width * Height * 4];
-        ArRenderer.Render(scene, new ArPose(0f, 0f, 0f, MathF.PI / 2, Distance, 0f), rgba, Width, Height);
+        ArRenderer.Render(scene, new ArPose(0f, 0f, 0f, MathF.PI / 2, distance, 0f), rgba, Width, Height);
         return rgba;
     }
 
