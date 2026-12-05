@@ -10,7 +10,7 @@ namespace VitaSharp.Core.Compat.Kernel;
 public sealed partial class CompatKernel : ISnapshotState
 {
     /// <summary>What the state has changes with it: another one is refused, never half read.</summary>
-    private const int SnapshotVersion = 3;
+    private const int SnapshotVersion = 4;
 
     private const uint SnapshotEnd = 0x4B505350;
 

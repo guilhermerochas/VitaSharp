@@ -435,17 +435,20 @@ internal static class GraphicsLibrary
             uint place = kernel.Argument(1);
             if (place != 0)
             {
-                kernel.Memory.TryWrite32(place, 0);
-                kernel.Memory.TryWrite32(place + 4, call.Address);
-                kernel.Memory.TryWrite32(place + 8, call.Origin);
-                kernel.Memory.TryWrite32(place + 28, call.Base);
+                CompatGraphicsRegisters registers = call.Registers;
+                uint[] words = [registers.Exec, call.Address, registers.Origin, registers.Origin1, registers.Origin2, registers.Return1, registers.Return2, registers.Base];
+                for (int i = 0; i < words.Length; i++)
+                {
+                    kernel.Memory.TryWrite32(place + (uint)(i * 4), words[i]);
+                }
             }
         }
 
         return (uint)calls.Count;
     }
 
-    private static bool IsGraphicsMemory(uint address)
+    /// <summary>The title's memory or the GE's.</summary>
+    public static bool IsGraphicsMemory(uint address)
     {
         return CompatKernelMemory.IsUser(address, 4) || (address & SpaceMask) is >= VideoStart and < VideoStart + VideoSize;
     }

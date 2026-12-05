@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=efa25d97eee4ebac96f1416b5dba4f6f8da16e6d7f07225c85eccb0df840453f -->
+<!-- pair: psp-compat.md sha256=2056d8bddc551c01b318f32f852e118ffb2957529d21eb4a387253ee471354b0 -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -483,7 +483,10 @@ aberto (cabeçalhos, códigos de erro) e do `Core/HLE` e `Core/ELF` do PPSSPP, e
   cada SIGNAL e FINISH com a interrupção 25, que o kernel atende 10 us depois (o trabalho do GE em si não leva tempo): roda a
   função do título e então o GE segue com a lista, ou a próxima começa. Até 64 listas; esperas, endereço de stall,
   break/continue, saltos e chamadas por software, sinais de pausa e de sincronia, estado do GE na memória do título. Como
-  `gpu/ge` e `gpu/signals` dos pspautotests gravaram. O título diz o kit com `sceKernelSetCompiledSdkVersion*`: os antigos
+  `gpu/ge` e `gpu/signals` dos pspautotests gravaram. Restaurar o estado roda o LOADCLUT dele de novo. Uma lista com mais de 4
+  milhões de comandos segue depois, passado o tempo deles (2 ciclos da CPU cada, PPSSPP), e as threads do título rodam nesse
+  meio tempo; a que só volta para trás espera o título mudá-la e não custa nada. A lista parada e a chamada por software guardam as duas chamadas simples do GE (`ge.c` do uOFW). Os sinais de
+  endereço de textura e CLUT (`0x20`-`0x30`, `0x38`) deixam na lista, no lugar do sinal, os comandos que definem o endereço. O título diz o kit com `sceKernelSetCompiledSdkVersion*`: os antigos
   recebem outras respostas.
 - **Som** (`CompatKernel.Sound`, `AudioLibrary`): a saída do `sceAudio`. Oito canais (mono ou estéreo, um volume por lado) são
   misturados em blocos de 64 quadros a 44100 Hz; mais um canal (`Output2`, `SRC`) tem taxa própria e vai inteiro, com o volume.
@@ -527,9 +530,9 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
    um homebrew que desenha pela CPU mostra a imagem e recebe entrada. Falta (6b): `sceDisplayGetFramePerSec`,
    `sceDisplayIsVsync`, o tiro rápido e as chamadas de dois analógicos do `sceCtrl`.
 7. Feito: listas do GE no GE emulado (`CompatKernelTests.Graphics`, `PspKernelSourceTests.ATitleDrawsWithTheGe`): um homebrew
-   desenha um retângulo e um triângulo e os mostra. Falta (7b): lista com mais de 4 milhões de comandos de uma vez, sinais de
-   endereço de textura e CLUT (`0x20`-`0x38`), o CLUT no estado salvo, as chamadas simples do GE num break e o tempo do
-   trabalho do GE.
+   desenha um retângulo e um triângulo e os mostra. Feito também (7b): listas longas, sinais de endereço
+   de textura e CLUT, o CLUT no estado salvo e as chamadas simples num break (`CompatKernelTests.GraphicsLists`). Falta (7c): o
+   tempo do trabalho do GE (as fontes abertas só o estimam) e a profundidade da pilha de chamadas por software da lista.
 8. Feito: som (`CompatKernelTests.Sound`, `PspKernelSourceTests.ATitlesToneReachesTheSoundOutput`): o tom de um homebrew chega
    à saída de som do Vita. Falta (8b): o microfone, `sceAudioOneshotOutput` e `sceVaudio`.
 9. Utilitários, savedata, energia, relógio.
@@ -552,8 +555,9 @@ input N bytes, output N bytes: 0x<erro>`), com os caminhos do próprio título. 
 next 0x..., format F, stride N` e `controller: <never read|buttons 0x..., sticks x,y x,y, sampled at T us of T us>` (o
 último que o título leu). O som: `sound: mixer <running|stopped>, blocks N since T us of T us`, uma linha por canal em uso
 (`sound channel N: <reserved|released>, <stereo|mono>, N frames, volume 0x... 0x..., left N, waiting <thread|none>`) e `sound
-channel SRC: stereo, N frames at N Hz, buffers N, waiting <thread|none>`. O GE: `GE <running|stalled|stopped> at 0x..., queue <ids|none>` e uma linha por lista cujo id ainda
-é dela (`display list <id>: <Queued|Running|Paused|Completed>, at 0x..., stall 0x..., functions <conjunto|none>`). As
+channel SRC: stereo, N frames at N Hz, buffers N, waiting <thread|none>`. O GE: `GE <running|stalled|stopped> at 0x..., queue <ids|none>` (`, signal 0x.. pending` ou `, end pending` enquanto o kernel não atendeu a parada) e uma linha por lista cujo id ainda
+é dela (`display list <id>: <Queued|Running|Paused|Completed>, at 0x..., stall 0x..., functions <conjunto|none>`, depois
+`until sceGeContinue` na lista parada e `N calls deep`). As
 interrupções: `interrupts <enabled|suspended>, running <tratador|none>, pending <tratadores|none>`, `last vblank: number N, at T us of T us`, uma linha
 por tratador registrado (`interrupt <n>/<sub>: handler 0x..., enabled, calls N`) e por alarme ou timer (`due T us`).
 

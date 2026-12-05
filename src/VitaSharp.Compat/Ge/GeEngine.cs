@@ -18,7 +18,8 @@ public sealed partial class GeEngine : IDisposable
     /// <summary>The register block (PSP physical) and the EDRAM controller's.</summary>
     public const uint PhysicalBase = 0x1D400000, EdramPhysicalBase = 0x1D500000, BlockSize = 0x1000;
 
-    /// <summary>EXEC bits.</summary>
+    /// <summary>EXEC bits. A write that starts the GE sets the branch flag and the call depth too; one that stops it leaves
+    /// them (as uofw's ge driver counts on when it stops a list and goes on with it).</summary>
     public const uint ExecRunning = 0x001, ExecBranchFalse = 0x002, ExecDepth1 = 0x100, ExecDepth2 = 0x200;
 
     /// <summary>Interrupt status bits.</summary>
@@ -30,6 +31,8 @@ public sealed partial class GeEngine : IDisposable
     /// <summary>The most commands one start runs before it stops on its own (a list looping on itself): it then
     /// keeps running at the next register write or <see cref="Continue"/>.</summary>
     public const int CommandBudget = 1 << 22;
+
+    private const uint LongestWaitBytes = 1024;
 
     private const int RegisterReset = 0x000, RegisterUnknown004 = 0x004, RegisterEdramHardwareSize = 0x008,
         RegisterExec = 0x100, RegisterUnknown104 = 0x104, RegisterList = 0x108, RegisterStall = 0x10C,
@@ -130,6 +133,9 @@ public sealed partial class GeEngine : IDisposable
 
     public ReadOnlySpan<float> BoneMatrices => _bones;
 
+    /// <summary>The colours the last LOADCLUT brought (1 KB).</summary>
+    public ReadOnlySpan<uint> Clut => _clut;
+
     /// <summary>The vertex and index addresses (the registers +0x118 / +0x11C).</summary>
     public uint VertexAddress => _vertexAddress;
 
@@ -161,6 +167,9 @@ public sealed partial class GeEngine : IDisposable
 
         WriteRegister(physical - PhysicalBase, value);
     }
+
+    /// <summary>The list does nothing but jump back to where it is, until somebody changes its memory.</summary>
+    public bool Waits { get; private set; }
 
     /// <summary>Runs a list that stopped on its command budget (a list looping on itself) a while longer.</summary>
     public void Continue()
@@ -249,6 +258,16 @@ public sealed partial class GeEngine : IDisposable
         return value;
     }
 
+    private static int DepthOf(uint exec)
+    {
+        if ((exec & ExecDepth2) != 0)
+        {
+            return 2;
+        }
+
+        return (exec & ExecDepth1) != 0 ? 1 : 0;
+    }
+
     private uint MatrixRegister(uint offset)
     {
         (float[] matrix, uint start) = MatrixOf(offset);
@@ -290,6 +309,8 @@ public sealed partial class GeEngine : IDisposable
                     if ((value & ExecRunning) != 0 && !_running)
                     {
                         _running = true;
+                        _branchFalse = (value & ExecBranchFalse) != 0;
+                        _depth = DepthOf(value);
                         start = true;
                     }
                     else if ((value & ExecRunning) == 0)
@@ -432,6 +453,7 @@ public sealed partial class GeEngine : IDisposable
     private void ExecuteCommands()
     {
         _budgetSpent = false;
+        Waits = false;
         for (int executed = 0; executed < CommandBudget; executed++)
         {
             uint word;
@@ -485,12 +507,15 @@ public sealed partial class GeEngine : IDisposable
                 _branchFalse = !TestBoundingBox((int)(argument & 0xFFFF));
                 return true;
             case GeCommand.Jump:
+                uint target = Relative(argument & 0x00FFFFFC);
                 lock (_lock)
                 {
-                    _list = Relative(argument & 0x00FFFFFC);
+                    _list = target;
                 }
 
-                return true;
+                Waits = IsWait(target, address);
+                _budgetSpent = Waits;
+                return !Waits;
             case GeCommand.BoundingBoxJump:
                 if (_branchFalse)
                 {
@@ -560,6 +585,38 @@ public sealed partial class GeEngine : IDisposable
                 OnStateCommand(command, argument);
                 return true;
         }
+    }
+
+    /// <summary>A jump back over commands that only set something: running them again and again changes nothing.</summary>
+    private bool IsWait(uint target, uint address)
+    {
+        if (target > address || address - target > LongestWaitBytes)
+        {
+            return false;
+        }
+
+        for (; target < address; target += 4)
+        {
+            if (!OnlySets((int)(_memory.Read32(target) >> 24)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Below BASE are the draws and the list's own flow; a matrix's data also moves its upload index.</summary>
+    private static bool OnlySets(int command)
+    {
+        return command switch
+        {
+            GeCommand.Nop => true,
+            < GeCommand.Base => false,
+            GeCommand.BoneMatrixData or GeCommand.WorldMatrixData or GeCommand.ViewMatrixData or GeCommand.ProjectionMatrixData or GeCommand.TexGenMatrixData => false,
+            GeCommand.LoadClut or GeCommand.TransferStart => false,
+            _ => true,
+        };
     }
 
     private bool Call(uint argument)

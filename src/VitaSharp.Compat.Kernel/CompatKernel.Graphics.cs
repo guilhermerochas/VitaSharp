@@ -25,15 +25,19 @@ public sealed partial class CompatKernel
     private const uint GeExec = GeEngine.PhysicalBase + 0x100;
     private const uint GeList = GeEngine.PhysicalBase + 0x108;
     private const uint GeStall = GeEngine.PhysicalBase + 0x10C;
-    private const uint GeOrigin = GeEngine.PhysicalBase + 0x120;
     private const uint GeInterruptStatus = GeEngine.PhysicalBase + 0x304;
     private const uint GeInterruptEnable = GeEngine.PhysicalBase + 0x308;
     private const uint GeInterruptAcknowledge = GeEngine.PhysicalBase + 0x310;
-    private const uint GeBaseCommand = GeEngine.PhysicalBase + 0x800 + (GeCommand.Base * 4);
     private const uint AllGeInterrupts = GeEngine.InterruptSignal | GeEngine.InterruptEnd | GeEngine.InterruptFinish | GeEngine.InterruptError;
 
     /// <summary>The GE's work is done as it starts; the title hears of it this much later.</summary>
     private const long GraphicsUs = 10;
+
+    /// <summary>The CPU's cycles a command of the list takes (PPSSPP's GPUCommon::UpdatePC).</summary>
+    private const long CyclesPerCommand = 2;
+
+    /// <summary>How often a list that waits for its memory to change is looked at.</summary>
+    private const long GraphicsWaitUs = 100;
 
     /// <summary>The stops without a function of the title's that are taken at once (a list can jump to itself for good).</summary>
     private const int StopsAtOnce = 4096;
@@ -45,7 +49,7 @@ public sealed partial class CompatKernel
     /// <summary>The sets of functions the title has, a bit each.</summary>
     private uint _graphicsCallbacks;
 
-    /// <summary>When interrupt 25 of a GE that stopped is taken; null: it did not stop.</summary>
+    /// <summary>When interrupt 25 of a GE that stopped is taken, or a list too long to run at once goes on; null: neither.</summary>
     private long? _graphicsDueUs;
 
     /// <summary>The development kit the title was built with; 0 until it says so.</summary>
@@ -62,6 +66,11 @@ public sealed partial class CompatKernel
 
     /// <summary>The GE is at the stall address of the list it is on.</summary>
     internal bool GraphicsStalled => _hardware.Ge is { Running: true } ge && ge.ListAddress == ge.Read32(GeStall);
+
+    /// <summary>The GE is in the middle of a list too long to run at once.</summary>
+    private bool GraphicsHasMore => _hardware.Ge is { Running: true } && !GraphicsStalled;
+
+    private bool GraphicsInterrupted => (_hardware.Interrupts.Pending & (1ul << PspInterrupt.Ge)) != 0;
 
     /// <summary>A set of functions for the title; negative: none is left.</summary>
     internal int TakeGraphicsCallbacks()
@@ -173,13 +182,14 @@ public sealed partial class CompatKernel
         if (list.State == CompatDisplayListState.Running)
         {
             GeEngine ge = _hardware.Ge!;
+            bool stopped = !ge.Running;
             ge.Write32(GeExec, 0);
             list.Address = ge.ListAddress;
-            list.Origin = ge.Read32(GeOrigin);
+            list.Registers = CompatGraphicsRegisters.Read(ge);
             if (_graphicsDueUs != null)
             {
                 // a stop nobody heard of happens again
-                list.Address -= 8;
+                list.Address -= stopped ? 8u : 0;
                 ForgetGraphicsStop();
             }
 
@@ -247,9 +257,34 @@ public sealed partial class CompatKernel
 
     private static string DescribeDisplayList(CompatDisplayList list)
     {
+        string more = list.Mark == CompatDisplayListMark.None ? "" : ", " + list.Mark;
+        if (list is { State: CompatDisplayListState.Paused, Mark: CompatDisplayListMark.None })
+        {
+            more = ", until sceGeContinue";
+        }
+
+        if (list.Calls.Count != 0)
+        {
+            more += string.Create(CultureInfo.InvariantCulture, $", {list.Calls.Count} calls deep");
+        }
+
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"compat kernel: display list 0x{list.Id:X8}: {list.State}, at 0x{list.Address:X8}, stall 0x{list.Stall:X8}, functions {(list.Callbacks < 0 ? "none" : list.Callbacks)}{(list.Mark == CompatDisplayListMark.None ? "" : ", " + list.Mark)}");
+            $"compat kernel: display list 0x{list.Id:X8}: {list.State}, at 0x{list.Address:X8}, stall 0x{list.Stall:X8}, functions {(list.Callbacks < 0 ? "none" : list.Callbacks)}{more}");
+    }
+
+    /// <summary>The SIGNAL or FINISH the GE stopped at, while the kernel did not take it.</summary>
+    private string DescribeGraphicsStop(GeEngine ge)
+    {
+        if (_graphicsDueUs == null || ge.Running || !GraphicsInterrupted)
+        {
+            return "";
+        }
+
+        uint command = ge.Memory.Read32(ge.ListAddress - 8);
+        return command >> 24 == GeCommand.Signal
+            ? string.Create(CultureInfo.InvariantCulture, $", signal 0x{(command >> 16) & 0xFF:X2} pending")
+            : ", end pending";
     }
 
     private bool Collides(CompatDisplayList other, uint start, uint stack)
@@ -311,27 +346,30 @@ public sealed partial class CompatKernel
         }
 
         list.State = CompatDisplayListState.Running;
-        _hardware.Ge!.Write32(GeOrigin, list.Origin);
-        RunGraphics(list, list.Address);
+        list.Registers.Write(_hardware.Ge!);
+        RunGraphics(list, list.Address, list.Registers.Exec);
     }
 
-    private void RunGraphics(CompatDisplayList list, uint address)
+    /// <summary>The GE goes on at an address, as deep in plain calls as it is unless told otherwise.</summary>
+    private void RunGraphics(CompatDisplayList list, uint address, uint? exec = null)
     {
         GeEngine ge = _hardware.Ge!;
         ge.Write32(GeExec, 0);
         ge.Write32(GeInterruptEnable, AllGeInterrupts);
         ge.Write32(GeList, address);
         ge.Write32(GeStall, list.Stall);
-        ge.Write32(GeExec, GeEngine.ExecRunning);
+        ge.Write32(GeExec, (exec ?? ge.Read32(GeExec)) | GeEngine.ExecRunning);
         GraphicsRan();
     }
 
-    /// <summary>The GE may have stopped with interrupt 25.</summary>
+    /// <summary>The GE may have stopped with interrupt 25, or have more to run.</summary>
     private void GraphicsRan()
     {
-        if (_graphicsDueUs == null && (_hardware.Interrupts.Pending & (1ul << PspInterrupt.Ge)) != 0)
+        bool hasMore = GraphicsHasMore;
+        if (_graphicsDueUs == null && (hasMore || GraphicsInterrupted))
         {
-            _graphicsDueUs = TimeUs + GraphicsUs;
+            long moreUs = _hardware.Ge!.Waits ? GraphicsWaitUs : GeEngine.CommandBudget * CyclesPerCommand / _clockMhz;
+            _graphicsDueUs = TimeUs + (hasMore ? moreUs : GraphicsUs);
 
             // the core's run was cut for the events known before this one
             _core.Stop();
@@ -356,6 +394,14 @@ public sealed partial class CompatKernel
             }
 
             GeEngine ge = _hardware.Ge!;
+            if (GraphicsHasMore || !GraphicsInterrupted)
+            {
+                _graphicsDueUs = null;
+                ge.Continue();
+                GraphicsRan();
+                continue;
+            }
+
             bool failed = (ge.Read32(GeInterruptStatus) & GeEngine.InterruptError) != 0;
             ForgetGraphicsStop();
             TakeGraphicsStop(ge, _displayQueue[0], failed);
@@ -385,7 +431,7 @@ public sealed partial class CompatKernel
         else if (list.Mark == CompatDisplayListMark.Pausing)
         {
             list.Mark = CompatDisplayListMark.None;
-            list.Origin = ge.Read32(GeOrigin);
+            list.Registers = CompatGraphicsRegisters.Read(ge);
             RunFunction(list, GraphicsLibrary.SignalFunction, list.PauseToken, next);
         }
         else
@@ -399,7 +445,9 @@ public sealed partial class CompatKernel
     {
         uint end = ge.Memory.Read32(next - 4);
         uint target = (command << 16) | (end & 0xFFFF);
-        switch ((command >> 16) & 0xFF)
+        uint signal = (command >> 16) & 0xFF;
+        uint? exec = null;
+        switch (signal)
         {
             case 0x01:
             case 0x02:
@@ -424,53 +472,74 @@ public sealed partial class CompatKernel
                 next = target;
                 break;
             case 0x11:
-                Call(ge, list, next);
+                exec = Call(ge, list, next);
                 next = target;
                 break;
             case 0x12:
-                next = ReturnTo(ge, list, next);
+                (next, exec) = ReturnTo(ge, list, next);
                 break;
             case 0x13:
                 next += target - 8;
                 break;
             case 0x14:
-                Call(ge, list, next);
+                exec = Call(ge, list, next);
                 next += target - 8;
                 break;
             case 0x15:
                 next = FromOrigin(ge, target);
                 break;
             case 0x16:
-                Call(ge, list, next);
+                exec = Call(ge, list, next);
                 next = FromOrigin(ge, target);
+                break;
+            case (>= 0x20 and <= 0x30) or 0x38:
+                next -= 8;
+                WriteAddressCommands(ge, next, signal, target, end);
                 break;
         }
 
-        RunGraphics(list, next & GraphicsAddressMask);
+        RunGraphics(list, next & GraphicsAddressMask, exec);
     }
 
-    private static void Call(GeEngine ge, CompatDisplayList list, uint next)
+    /// <summary>The signals for a texture's (0x20 to 0x2F) or the CLUT's address (0x30, 0x38), from the signal itself or, with
+    /// bit 3, from the origin: the commands that set it take the signal's place in the list, and the GE goes on with them
+    /// (uofw's _sceGeListInterrupt).</summary>
+    private static void WriteAddressCommands(GeEngine ge, uint place, uint signal, uint target, uint end)
     {
-        list.Calls.Push(new CompatDisplayListCall(next, ge.Read32(GeOrigin), ge.Read32(GeBaseCommand)));
+        uint address = target + ((signal & 8) != 0 ? CompatGraphicsRegisters.Read(ge).Origin : place);
+        uint upper = ((address >> 24) & 0xF) << 16;
+        bool isClut = signal >= 0x30;
+        uint first = isClut ? GeCommand.ClutAddress : GeCommand.TextureAddress0 + (signal & 7);
+        uint second = isClut ? GeCommand.ClutAddressUpper : GeCommand.TextureBufferWidth0 + (signal & 7);
+        uint width = isClut ? 0 : (end >> 16) & 0xFF;
+        ge.Memory.Write32(place, (first << 24) | (address & 0x00FFFFFF));
+        ge.Memory.Write32(place + 4, (second << 24) | upper | width);
+    }
+
+    /// <summary>The routine's own plain calls start from none.</summary>
+    private static uint Call(GeEngine ge, CompatDisplayList list, uint next)
+    {
+        list.Calls.Push(new CompatDisplayListCall(next, CompatGraphicsRegisters.Read(ge)));
+        return 0;
     }
 
     /// <summary>An address as the GE's own jumps take it: BASE's bits above it, plus the origin.</summary>
     private static uint FromOrigin(GeEngine ge, uint target)
     {
-        return ge.Read32(GeOrigin) + (((ge.Read32(GeBaseCommand) & 0x000F0000) << 8) | (target & 0x00FFFFFF));
+        CompatGraphicsRegisters registers = CompatGraphicsRegisters.Read(ge);
+        return registers.Origin + (((registers.Base & 0x000F0000) << 8) | (target & 0x00FFFFFF));
     }
 
     /// <summary>Where the last software call goes on; a return without a call goes on after itself.</summary>
-    private static uint ReturnTo(GeEngine ge, CompatDisplayList list, uint next)
+    private static (uint Address, uint? Exec) ReturnTo(GeEngine ge, CompatDisplayList list, uint next)
     {
         if (!list.Calls.TryPop(out CompatDisplayListCall call))
         {
-            return next;
+            return (next, null);
         }
 
-        ge.Write32(GeOrigin, call.Origin);
-        ge.Write32(GeBaseCommand, call.Base);
-        return call.Address;
+        call.Registers.Write(ge);
+        return (call.Address, call.Registers.Exec);
     }
 
     private void RunFunction(CompatDisplayList list, uint which, uint token, uint next)
@@ -532,7 +601,7 @@ public sealed partial class CompatKernel
         {
             string queue = _displayQueue.Count == 0 ? "none" : string.Join(", ", _displayQueue.Select(list => string.Create(CultureInfo.InvariantCulture, $"0x{list.Id:X8}")));
             string state = GraphicsStalled ? "stalled" : ge.Running ? "running" : "stopped";
-            lines.Add(string.Create(CultureInfo.InvariantCulture, $"compat kernel: GE {state} at 0x{ge.ListAddress:X8}, queue {queue}"));
+            lines.Add(string.Create(CultureInfo.InvariantCulture, $"compat kernel: GE {state} at 0x{ge.ListAddress:X8}, queue {queue}{DescribeGraphicsStop(ge)}"));
             lines.AddRange(_displayLists.Where(list => list is { State: not CompatDisplayListState.None }).Select(list => DescribeDisplayList(list!)));
         }
     }

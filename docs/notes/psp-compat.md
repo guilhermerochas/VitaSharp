@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=e8337234f23cd3bb9cef2dfd7d9fa5438e66595165f3811233515405e001fddb -->
+<!-- pair: psp-compat.pt-BR.md sha256=7b63b1d51d4a7f695a4d462f3402b041cff6241e121688090615e30277ac2490 -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -509,7 +509,11 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   at every SIGNAL and FINISH with interrupt 25, which takes the kernel 10 us later (the GE's own work takes no time): it runs
   the title's function, then the GE goes on with the list, or the next one starts. Up to 64 lists; waits, the stall address,
   break/continue, software jumps and calls, the pause and synchronizing signals, the GE's state in the title's memory
-  (`CompatGraphicsContext`, our own layout but for the three addresses). As pspautotests' `gpu/ge` and `gpu/signals` recorded.
+  (`CompatGraphicsContext`, our own layout but for EXEC and the addresses; restoring it runs its LOADCLUT again). As
+  pspautotests' `gpu/ge` and `gpu/signals` recorded. A list of more than 4 million commands goes on later, after the time they
+  take (2 CPU cycles each, PPSSPP), so the title's threads run meanwhile; one that only jumps back waits for the title to change it and costs nothing. A stopped list and a software call keep the GE's two
+  plain calls (uOFW's `ge.c`). The texture and CLUT address signals (`0x20`-`0x30`, `0x38`) leave the commands that set the
+  address in the list, in the signal's place.
   A title says its kit with `sceKernelSetCompiledSdkVersion*`: older ones get other answers.
 - **Sound** (`CompatKernel.Sound`, `AudioLibrary`): `sceAudio`'s output. Eight channels (stereo or mono, a volume per side)
   are mixed into blocks of 64 frames at 44100 Hz; one more channel (`Output2`, `SRC`) has its own rate and goes whole, with
@@ -551,9 +555,9 @@ Slices (40 minutes each, each with synthetic modules):
    `PspKernelSourceTests.Screen`): a homebrew that draws with the CPU shows its picture and takes input. Also done (6b):
    `sceDisplayGetFramePerSec`, `sceDisplayIsVsync`, the rapid fire and the two-stick calls of `sceCtrl`.
 7. Done: display lists on the emulated GE (`CompatKernelTests.Graphics`, `PspKernelSourceTests.ATitleDrawsWithTheGe`): a
-   homebrew draws a rectangle and a triangle and shows them. Left (7b): a list of more than 4 million commands in one go,
-   the texture and CLUT address signals (`0x20`-`0x38`), the CLUT in a saved state, the GE's plain calls across a break, and
-   the time the GE's work takes.
+   homebrew draws a rectangle and a triangle and shows them. Also done (7b): long lists, the texture and CLUT address
+   signals, the CLUT in a saved state and the plain calls across a break (`CompatKernelTests.GraphicsLists`). Left (7c): the
+   time the GE's work takes (the open sources only estimate it), and the depth of a list's own software-call stack.
 8. Done: sound (`CompatKernelTests.Sound`, `PspKernelSourceTests.ATitlesToneReachesTheSoundOutput`): a homebrew's tone
    reaches the Vita's sound output. Left (8b): the microphone, `sceAudioOneshotOutput` and `sceVaudio`.
 9. Utilities, savedata, power, clock.
@@ -578,8 +582,9 @@ the title's own paths. The picture and the pad: `framebuffer 0x..., format F, st
 `sound: mixer <running|stopped>, blocks N since T us of T us`, one line per channel in use (`sound channel N:
 <reserved|released>, <stereo|mono>, N frames, volume 0x... 0x..., left N, waiting <thread|none>`) and `sound channel SRC:
 stereo, N frames at N Hz, buffers N, waiting <thread|none>`. The GE:
-`GE <running|stalled|stopped> at 0x..., queue <ids|none>` and one line per list whose id is still its own (`display list
-<id>: <Queued|Running|Paused|Completed>, at 0x..., stall 0x..., functions <set|none>`). The interrupts: `interrupts <enabled|suspended>,
+`GE <running|stalled|stopped> at 0x..., queue <ids|none>` (`, signal 0x.. pending` or `, end pending` while the kernel did not
+take the stop) and one line per list whose id is still its own (`display list <id>: <Queued|Running|Paused|Completed>, at
+0x..., stall 0x..., functions <set|none>`, then `until sceGeContinue` for a stopped list and `N calls deep`). The interrupts: `interrupts <enabled|suspended>,
 running <handler|none>, pending <handlers|none>`, `last vblank: number N, at T us of T us`, one line per registered handler
 (`interrupt <n>/<sub>: handler 0x..., enabled, calls N`) and per alarm or timer (`due T us`).
 

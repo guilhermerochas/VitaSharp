@@ -106,7 +106,7 @@ public sealed class GeListProcessorTests
         List(inner).Command(GeCommand.VertexType, 0x30).Command(GeCommand.Return);
         _engine.Write32(GeRegisters.InterruptAcknowledge, 0xF);
         _engine.Write32(GeRegisters.List, inner + 4);
-        _engine.Write32(GeRegisters.Exec, GeEngine.ExecRunning);
+        _engine.Write32(GeRegisters.Exec, seenDepth | GeEngine.ExecRunning); // as the PSP's ge.prx goes on (EXEC |= 1)
         Assert.Equal(0x40u, _engine.Command(GeCommand.VertexType) & 0xFFFFFF);
         Assert.Equal(0u, _engine.Read32(GeRegisters.Exec));
         Assert.Equal(GeEngine.InterruptFinish | GeEngine.InterruptEnd, _engine.Read32(GeRegisters.InterruptStatus));
@@ -125,6 +125,40 @@ public sealed class GeListProcessorTests
         GeEngine fresh = new(_memory);
         GeRegisters.Run(fresh, List(0x08005000).Command(GeCommand.Return).Start);
         Assert.Equal(GeEngine.InterruptError, fresh.Read32(GeRegisters.InterruptStatus));
+    }
+
+    /// <summary>A list that jumps back over commands that only set something waits for its memory to change instead of running for millions of commands;
+    /// one that does more on the way, or is long, is no wait.</summary>
+    [Theory]
+    [InlineData(0, GeCommand.Nop, true)]
+    [InlineData(3, GeCommand.Nop, true)]
+    [InlineData(3, GeCommand.VertexType, true)]
+    [InlineData(3, GeCommand.WorldMatrixData, false)]
+    [InlineData(3, GeCommand.Primitive, false)]
+    [InlineData(256, GeCommand.Nop, true)]
+    [InlineData(257, GeCommand.Nop, false)]
+    public void AListThatOnlyJumpsBackWaits(int before, int command, bool waits)
+    {
+        GeListBuilder list = List().RamBase();
+        uint target = list.Position;
+        for (int i = 0; i < before; i++)
+        {
+            list.Command(command);
+        }
+
+        uint jump = list.Position;
+        list.Command(GeCommand.Jump, target & 0xFFFFFF).End();
+        GeRegisters.Run(_engine, list.Start);
+        Assert.Equal(waits, _engine.Waits);
+        Assert.Equal(GeEngine.ExecRunning, _engine.Read32(GeRegisters.Exec));
+
+        _engine.Continue();
+        Assert.Equal(waits, _engine.Waits);
+
+        _memory.Write32(jump, 0);
+        _engine.Continue();
+        Assert.Equal((false, 0u), (_engine.Waits, _engine.Read32(GeRegisters.Exec)));
+        Assert.Equal([true], _levels);
     }
 
     /// <summary>ORIGIN makes the origin the command's own address; VADDR/IADDR are relative like JUMP.</summary>

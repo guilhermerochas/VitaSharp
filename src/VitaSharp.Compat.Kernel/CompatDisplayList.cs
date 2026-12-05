@@ -1,3 +1,5 @@
+using VitaSharp.Core.Compat.Ge;
+
 namespace VitaSharp.Core.Compat.Kernel;
 
 /// <summary>Where a display list is.</summary>
@@ -30,8 +32,44 @@ internal enum CompatDisplayListMark
     Synchronizing,
 }
 
+/// <summary>The GE's registers a display list goes on with: EXEC's branch flag and call depth, the origins and return
+/// addresses of its plain calls, and the last BASE.</summary>
+internal readonly record struct CompatGraphicsRegisters(uint Exec, uint Origin, uint Origin1, uint Origin2, uint Return1, uint Return2, uint Base)
+{
+    private const uint FirstReturn = GeEngine.PhysicalBase + 0x110;
+    private const uint FirstOrigin = GeEngine.PhysicalBase + 0x120;
+    private const uint BaseCommand = GeEngine.PhysicalBase + 0x800 + (GeCommand.Base * 4);
+
+    /// <summary>A stopped GE's.</summary>
+    public static CompatGraphicsRegisters Read(GeEngine ge)
+    {
+        return new CompatGraphicsRegisters(
+            ge.Read32(GeEngine.PhysicalBase + 0x100),
+            ge.Read32(FirstOrigin),
+            ge.Read32(FirstOrigin + 4),
+            ge.Read32(FirstOrigin + 8),
+            ge.Read32(FirstReturn),
+            ge.Read32(FirstReturn + 4),
+            ge.Read32(BaseCommand));
+    }
+
+    /// <summary>All but EXEC, which starts the GE. A list that never ran has no BASE of its own.</summary>
+    public void Write(GeEngine ge)
+    {
+        ge.Write32(FirstOrigin, Origin);
+        ge.Write32(FirstOrigin + 4, Origin1);
+        ge.Write32(FirstOrigin + 8, Origin2);
+        ge.Write32(FirstReturn, Return1);
+        ge.Write32(FirstReturn + 4, Return2);
+        if (Base != 0)
+        {
+            ge.Write32(BaseCommand, Base);
+        }
+    }
+}
+
 /// <summary>A place a display list's software call returns to.</summary>
-internal readonly record struct CompatDisplayListCall(uint Address, uint Origin, uint Base);
+internal readonly record struct CompatDisplayListCall(uint Address, CompatGraphicsRegisters Registers);
 
 /// <summary>A display list a title gave the GE.</summary>
 internal sealed class CompatDisplayList(int id, uint start, uint stall, int callbacks, uint context, uint stack)
@@ -54,7 +92,8 @@ internal sealed class CompatDisplayList(int id, uint start, uint stall, int call
 
     public uint Stack => stack;
 
-    public uint Origin { get; set; }
+    /// <summary>What the GE goes on with; nothing for a list it was not on yet.</summary>
+    public CompatGraphicsRegisters Registers { get; set; }
 
     public CompatDisplayListState State { get; set; }
 
@@ -82,7 +121,7 @@ internal sealed class CompatDisplayList(int id, uint start, uint stall, int call
             kept =>
             {
                 kept.Address = stream.Value(kept.Address);
-                kept.Origin = stream.Value(kept.Origin);
+                kept.Registers = stream.Value(kept.Registers);
                 kept.State = stream.Value(kept.State);
                 kept.Mark = stream.Value(kept.Mark);
                 kept.Started = stream.Value(kept.Started);
