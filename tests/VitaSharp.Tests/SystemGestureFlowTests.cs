@@ -255,6 +255,201 @@ public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDispos
         Assert.Contains(end, x => State(x) == END);
     }
 
+    private uint _backBuf;
+
+    /// <summary>One frame of front and rear reports (the rear buffer is the second argument of the update).</summary>
+    private void FrameBoth(ulong dtUs, (byte Id, short X, short Y)[] front, (byte Id, short X, short Y)[] back)
+    {
+        if (_backBuf == 0)
+        {
+            _backBuf = _harness.Alloc(16 + 8 * 16);
+        }
+
+        _timestamp += dtUs;
+        uint frontData = Touch;
+        WriteTouchData(frontData, front);
+        WriteTouchData(_backBuf, back);
+        Assert.Equal(0, Call(SystemGesture, "sceSystemGestureUpdatePrimitiveTouchRecognizer", frontData, _backBuf));
+    }
+
+    private void WriteTouchData(uint data, (byte Id, short X, short Y)[] reports)
+    {
+        GuestMemory.Fill(data, 0, 16 + 8 * 16);
+        GuestMemory.Write(data, _timestamp);
+        GuestMemory.W32(data + 12, (uint)reports.Length);
+        for (int i = 0; i < reports.Length; i++)
+        {
+            uint report = data + 16 + (uint)i * 16;
+            GuestMemory.Write(report, reports[i].Id);
+            GuestMemory.Write(report + 1, (byte)64);
+            GuestMemory.Write(report + 2, (ushort)reports[i].X);
+            GuestMemory.Write(report + 4, (ushort)reports[i].Y);
+        }
+    }
+
+    /// <summary>The primitive events of the last update: (state, primitiveID, current x).</summary>
+    private List<(uint State, ushort Id, short X)> Primitives()
+    {
+        uint buffer = _harness.Alloc(96 * 16), count = _harness.Word(0);
+        Assert.Equal(0, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEvents", buffer, 16u, new Ptr<uint>(count)));
+        var result = new List<(uint State, ushort Id, short X)>();
+        for (uint i = 0; i < GuestMemory.R32(count); i++)
+        {
+            uint ev = buffer + i * 96;
+            result.Add((GuestMemory.R32(ev), GuestMemory.Read<ushort>(ev + 4), GuestMemory.Read<short>(ev + 12)));
+        }
+
+        return result;
+    }
+
+    /// <summary>The primitive with <paramref name="primitiveId"/>: its state, or null when the lookup fails.</summary>
+    private uint? StateById(uint primitiveId)
+    {
+        uint dst = _harness.Alloc(96);
+        int result = Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByPrimitiveID", primitiveId, dst);
+        if (result != 0)
+        {
+            return null;
+        }
+
+        Assert.Equal((ushort)primitiveId, GuestMemory.Read<ushort>(dst + 4));
+        return GuestMemory.R32(dst);
+    }
+
+    /// <summary>libsystemgesture (FW 3.74) names a primitive after its touch report: primitiveID = port &lt;&lt; 8 |
+    /// report id. Table Football (PCSF00062) takes report[i].id from its sceTouchPeek data and looks for the primitive
+    /// event with that primitiveID; with the HLE numbering primitives by its own counter (1, 2, 3...) the id of a
+    /// contact the update saw as the 70th host contact never matched, and the OK button never got its tap.</summary>
+    [Fact]
+    public void PrimitiveIdIsTheTouchReportId()
+    {
+        Assert.Equal(0, Call(SystemGesture, "sceSystemGestureInitializePrimitiveTouchRecognizer", 0u));
+        Frame(16_000, (70, 929, 733));
+        Assert.Equal([(BEGIN, (ushort)70, (short)929)], Primitives());
+        Assert.Equal(BEGIN, StateById(70));
+        Frame(16_000, (70, 931, 735));
+        Assert.Equal([(ACTIVE, (ushort)70, (short)931)], Primitives());
+        Assert.Equal(ACTIVE, StateById(70));
+        Frame(16_000);
+        Assert.Equal([(END, (ushort)70, (short)931)], Primitives());
+        Assert.Equal(END, StateById(70));
+        Frame(16_000);
+        Assert.Empty(Primitives());
+        Assert.Null(StateById(70));
+    }
+
+    [Fact]
+    public void TwoFingersKeepTheirReportIds()
+    {
+        Call(SystemGesture, "sceSystemGestureInitializePrimitiveTouchRecognizer", 0u);
+        Frame(16_000, (5, 100, 100), (9, 900, 500));
+        Assert.Equal(BEGIN, StateById(5));
+        Assert.Equal(BEGIN, StateById(9));
+        // the fingers swap places in the report array: each keeps its id
+        Frame(16_000, (9, 910, 500), (5, 110, 100));
+        Assert.Equal(ACTIVE, StateById(5));
+        Assert.Equal(ACTIVE, StateById(9));
+        Assert.Contains((ACTIVE, (ushort)9, (short)910), Primitives());
+        Assert.Contains((ACTIVE, (ushort)5, (short)110), Primitives());
+        Frame(16_000, (9, 910, 500));
+        Assert.Equal(END, StateById(5));
+        Assert.Equal(ACTIVE, StateById(9));
+    }
+
+    /// <summary>The rear panel's primitives carry the port in the high byte (0x100 | report id), so the same report
+    /// id on both panels is two primitives.</summary>
+    [Fact]
+    public void RearPanelPrimitiveIdCarriesThePort()
+    {
+        Call(SystemGesture, "sceSystemGestureInitializePrimitiveTouchRecognizer", 0u);
+        FrameBoth(16_000, [(3, 500, 400)], [(3, 800, 600)]);
+        Assert.Equal(BEGIN, StateById(3));
+        Assert.Equal(BEGIN, StateById(0x103));
+        List<(uint State, ushort Id, short X)> events = Primitives();
+        Assert.Contains((BEGIN, (ushort)3, (short)500), events);
+        Assert.Contains((BEGIN, (ushort)0x103, (short)800), events);
+        FrameBoth(16_000, [(3, 500, 400)], []);
+        Assert.Equal(ACTIVE, StateById(3));
+        Assert.Equal(END, StateById(0x103));
+    }
+
+    /// <summary>A report id that comes back after its END is a new contact: BEGIN at the new place, and a
+    /// tap-and-hold that ended on the old contact does not carry over to the new one.</summary>
+    [Fact]
+    public void ReturningReportIdIsANewContact()
+    {
+        Call(SystemGesture, "sceSystemGestureInitializePrimitiveTouchRecognizer", 0u);
+        uint hold = Recognizer(4), drag = Recognizer(2);
+        Frame(16_000, (1, 200, 200));
+        Events(hold);
+        Events(drag);
+        Frame(600_000, (1, 200, 200));
+        Assert.Equal(BEGIN, State(Assert.Single(Events(hold))));
+        Events(drag);
+        Frame(16_000);
+        Assert.Equal(END, State(Assert.Single(Events(hold))));
+        Assert.Equal(END, State(Assert.Single(Events(drag))));
+        // the same id presses again at once, elsewhere
+        Frame(16_000, (1, 600, 300));
+        Assert.Equal([(BEGIN, (ushort)1, (short)600)], Primitives());
+        uint dst = _harness.Alloc(96);
+        Assert.Equal(0, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByPrimitiveID", 1u, dst));
+        Assert.Equal((short)600, GuestMemory.Read<short>(dst + 6)); // pressed at the new place
+        Assert.Equal(0ul, GuestMemory.Read<ulong>(dst + 32));      // no time since the press yet
+        Assert.Empty(Events(hold));                                  // not held long enough
+        byte[] e = Assert.Single(Events(drag));
+        Assert.Equal(BEGIN, State(e));
+        Assert.Equal((short)600, S16(e, 34));
+    }
+
+    /// <summary>The tap and drag events name the primitive by the same id (+24), so a game can match a gesture with
+    /// its touch report.</summary>
+    [Fact]
+    public void RecognizerEventsNameThePrimitiveByReportId()
+    {
+        Call(SystemGesture, "sceSystemGestureInitializePrimitiveTouchRecognizer", 0u);
+        uint tap = Recognizer(1), drag = Recognizer(2);
+        Frame(16_000, (42, 300, 300));
+        Events(tap);
+        Assert.Equal((ushort)42, BitConverter.ToUInt16(Assert.Single(Events(drag)), 24));
+        Frame(50_000);
+        Assert.Equal((ushort)42, BitConverter.ToUInt16(Assert.Single(Events(tap)), 24));
+        Assert.Equal((ushort)42, BitConverter.ToUInt16(Assert.Single(Events(drag)), 24));
+    }
+
+    /// <summary>"Gravar tudo": each update that changes the primitives logs them (state, primitiveID, panel and report
+    /// id, position), and the session counters name the last change; an update that changes nothing logs nothing.</summary>
+    [Fact]
+    public void UpdatesAreLoggedForTheCapture()
+    {
+        Call(SystemGesture, "sceSystemGestureInitializePrimitiveTouchRecognizer", 0u);
+        List<string> lines = LogCapture.Lines(VitaSharp.Core.Util.LogLevel.Info, () =>
+        {
+            Frame(16_000, (70, 929, 733));
+            Frame(16_000, (70, 929, 733));
+            Frame(16_000, (70, 929, 733));
+        });
+        List<string> gesture = lines.Where(l => l.Contains("[touch] gesture update", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, gesture.Count); // BEGIN, then ACTIVE; the third frame is the same ACTIVE
+        Assert.Contains("1 primitive(s) [BEGIN id 70 <- front report 70 (929,733)]", gesture[0], StringComparison.Ordinal);
+        Assert.Contains("[ACTIVE id 70 <- front report 70 (929,733)]", gesture[1], StringComparison.Ordinal);
+        Assert.Contains("[ACTIVE id 70 <- front report 70 (929,733)]", VitaSharp.Core.Input.TouchDiagnostics.Describe(), StringComparison.Ordinal);
+    }
+
+    /// <summary>The ids follow the reports across Finalize/Initialize (no counter carried over from before).</summary>
+    [Fact]
+    public void ReinitializeKeepsReportIds()
+    {
+        Call(SystemGesture, "sceSystemGestureInitializePrimitiveTouchRecognizer", 0u);
+        Frame(16_000, (12, 100, 100));
+        Frame(16_000);
+        Assert.Equal(0, Call(SystemGesture, "sceSystemGestureFinalizePrimitiveTouchRecognizer"));
+        Assert.Equal(0, Call(SystemGesture, "sceSystemGestureInitializePrimitiveTouchRecognizer", 0u));
+        Assert.Empty(Primitives());
+        Frame(16_000, (12, 100, 100));
+        Assert.Equal([(BEGIN, (ushort)12, (short)100)], Primitives());
+    }
+
     [Fact]
     public void RecognizerInformationAndErrors()
     {

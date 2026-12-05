@@ -31,8 +31,18 @@ public sealed partial class SystemGesture : HleModule
 
     readonly object _lock = new();
     bool _initialized;
-    ushort _nextPrimitive = 1;
     readonly List<Primitive> _primitives = new();     // live + just ended
+
+    /// <summary>
+    /// The primitiveID of the contact <paramref name="reportId"/> on panel <paramref name="port"/>: libsystemgesture
+    /// (FW 3.74, sceSystemGestureUpdatePrimitiveTouchRecognizer) stores the u16 (port &lt;&lt; 8) | report id, and games
+    /// match it with SceTouchReport.id (Table Football looks the primitive up by the report id of its own touch data).
+    /// </summary>
+    internal static ushort PrimitiveId(int port, byte reportId)
+    {
+        return (ushort)((port << 8) | reportId);
+    }
+
     ulong _now;
 
     sealed partial class Recognizer
@@ -125,8 +135,78 @@ public sealed partial class SystemGesture : HleModule
                 p.State = STATE_END;
                 p.DX = 0; p.DY = 0; p.DForce = 0;
             }
+
+            ReportUpdate();
         }
         return 0;
+    }
+
+    /// <summary>Lines <see cref="ReportUpdate"/> writes per module at most (a long drag must not flood the log).</summary>
+    internal const int MaxUpdateLines = 400;
+
+    [VitaSharp.Core.SaveState.SnapshotIgnore] // diagnostics only
+    ulong _lastUpdateSignature;
+
+    [VitaSharp.Core.SaveState.SnapshotIgnore] // diagnostics only
+    int _updateLines;
+
+    /// <summary>
+    /// The "Gravar tudo" record of what an update produced: the counters of <see cref="Input.TouchDiagnostics"/> and,
+    /// when the primitives changed (a press, a move, a release), one <c>[touch] gesture</c> line with each primitive's
+    /// state, primitiveID, the panel and report id it came from, and its position, under <see cref="MaxUpdateLines"/>.
+    /// Nothing is built while the primitives stay the same or past the cap.
+    /// </summary>
+    void ReportUpdate()
+    {
+        ulong signature = Input.TouchDiagnostics.HashSeed;
+        int begins = 0;
+        int ends = 0;
+        foreach (Primitive primitive in _primitives)
+        {
+            signature = Input.TouchDiagnostics.Mix(signature, primitive.State | (ulong)primitive.Id << 8 | (ulong)(ushort)primitive.CurX << 32 | (ulong)(ushort)primitive.CurY << 48);
+            if (primitive.State == STATE_BEGIN)
+            {
+                begins++;
+            }
+            else if (primitive.State == STATE_END)
+            {
+                ends++;
+            }
+        }
+
+        // the text is built only for a logged line: past the cap a long drag allocates nothing per frame, and the
+        // session counters keep the last logged change
+        bool logged = signature != _lastUpdateSignature && _updateLines < MaxUpdateLines;
+        _lastUpdateSignature = signature;
+        string? description = logged ? DescribePrimitives() : null;
+        Input.TouchDiagnostics.GestureUpdated(_primitives.Count, begins, ends, description);
+        if (description == null)
+        {
+            return;
+        }
+
+        _updateLines++;
+        Util.Log.Info($"[touch] gesture update t={_now}: {_primitives.Count} primitive(s){description}");
+    }
+
+    /// <summary>" [BEGIN id 70 &lt;- front report 70 (929,733)]..." for every primitive of the last update.</summary>
+    string DescribePrimitives()
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (Primitive primitive in _primitives)
+        {
+            string state = primitive.State switch
+            {
+                STATE_BEGIN => "BEGIN",
+                STATE_ACTIVE => "ACTIVE",
+                STATE_END => "END",
+                _ => primitive.State.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            };
+            text.Append(System.Globalization.CultureInfo.InvariantCulture,
+                $" [{state} id {primitive.Id} <- {(primitive.Port == 0 ? "front" : "back")} report {primitive.ReportId} ({primitive.CurX},{primitive.CurY})]");
+        }
+
+        return text.ToString();
     }
 
     void Consume(uint data, int port)
@@ -144,10 +224,9 @@ public sealed partial class SystemGesture : HleModule
             {
                 p = new Primitive
                 {
-                    Id = _nextPrimitive++, Port = port, ReportId = id, State = STATE_BEGIN,
+                    Id = PrimitiveId(port, id), Port = port, ReportId = id, State = STATE_BEGIN,
                     PressX = x, PressY = y, PressForce = force, CurX = x, CurY = y, CurForce = force, PressTime = _now, LastTime = _now,
                 };
-                if (_nextPrimitive == 0) _nextPrimitive = 1;
                 _primitives.Add(p);
             }
             else
@@ -352,7 +431,7 @@ public sealed partial class SystemGesture : HleModule
     {
         foreach (var p in prims)
         {
-            r.Tracks.TryGetValue(p.Id, out var t);
+            var t = TrackOf(r, p);
             if (t.State == STATE_INACTIVE)
             {
                 // a drag starts at touch-down (games derive taps from short begin/end drags)
@@ -379,11 +458,28 @@ public sealed partial class SystemGesture : HleModule
         RemoveStaleTracks(r, prims);
     }
 
+    /// <summary>
+    /// The recognizer's track of primitive <paramref name="p"/>; none for a contact that just began. Primitive ids are
+    /// report ids, so a report id that comes back right after its END finds the ended contact's track still kept
+    /// (tap-and-hold keeps it until the primitive is gone): that track belongs to the old contact.
+    /// </summary>
+    static (uint State, ulong Begin, uint EventId) TrackOf(Recognizer r, Primitive p)
+    {
+        r.Tracks.TryGetValue(p.Id, out var track);
+        if (p.State == STATE_BEGIN && track.State != STATE_INACTIVE)
+        {
+            r.Tracks.Remove(p.Id);
+            return default;
+        }
+
+        return track;
+    }
+
     void UpdateHold(Recognizer r, List<Primitive> prims)
     {
         foreach (var p in prims)
         {
-            r.Tracks.TryGetValue(p.Id, out var t);
+            var t = TrackOf(r, p);
             int move = Math.Abs(p.CurX - p.PressX) + Math.Abs(p.CurY - p.PressY);
             if (t.State == STATE_INACTIVE)
             {
