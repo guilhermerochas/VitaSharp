@@ -39,7 +39,8 @@ public sealed partial class ThreadMgr : HleModule
     {
         var t = K.GetThread(thid);
         if (t == null) return SceError.UNKNOWN_THREAD_ID;
-        return t.Start(argSize, argp);
+        // the caller goes on before the new thread runs (GuestThread.StartedBy)
+        return t.Start(argSize, argp, GuestThread.Current);
     }
 
     [Hle(Cost = HleCost.SchedulerWait)] void sceKernelExitThread(int status) => throw new GuestThreadExitException(status, false);

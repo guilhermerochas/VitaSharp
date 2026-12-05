@@ -138,6 +138,62 @@ public sealed unsafe partial class GuestThread
     }
 
     /// <summary>
+    /// The guest cycles a thread started by another one takes before its first instruction on the Vita: the starter's
+    /// core places it on a core and signals that core (threadmgr 3.74: 0x81001a28, the SGI 0x81001b3c), which switches
+    /// to it and leaves the kernel into its entry. Charged as one scheduler pass (<see cref="HleCost.SchedulerWait"/>),
+    /// what a system call that reschedules costs here; the starter, back from its call, runs that many cycles first.
+    /// </summary>
+    internal static long StartupCycles => HleCosts.Cycles(HleCost.SchedulerWait);
+
+    /// <summary>
+    /// The thread is being started (it has not run yet). Started by <paramref name="starter"/>'s sceKernelStartThread
+    /// with a priority that does not preempt the starter, the starter becomes its waker with the start as the waking
+    /// call and the thread <see cref="StartupCycles"/> past it: its first instruction waits until the starter has run
+    /// that far past the call, has blocked, yielded or exited (<see cref="WaitForWaker"/>). On the Vita the starter goes
+    /// on at once and the new thread starts on another core microseconds later, and games rely on it without knowing:
+    /// Rayman Legends' main thread starts its 'Audio Update Thread' (priority 67 against its own 64) and sets the
+    /// "running" byte the thread's loop tests right after the call; here pacing slept main off right after the call and
+    /// the new thread read 0 and ended at once (no NGS update, no sound). A higher-priority thread preempts its starter
+    /// on the console and runs first, so it is not held; nor is a thread started by the host side (no guest call), or a
+    /// start outside a dispatched call. The window and the release rules are a wake-up's.
+    /// </summary>
+    internal void StartedBy(GuestThread? starter)
+    {
+        _waker = null;
+        _starterName = starter?.Name;
+        _heldByStarter = false;
+        if (starter == null || starter == this || (starter._hleSeq & 1) == 0 || !Volatile.Read(ref starter.HasCore) || Priority < starter.Priority)
+        {
+            return;
+        }
+
+        _wakerBase = starter.OwnCycles;
+        _wokenBase = OwnCycles - StartupCycles;
+        _wakerReleases = starter.CoreReleases;
+        _waker = starter;
+        _heldByStarter = true;
+    }
+
+    /// <summary>The guest thread whose sceKernelStartThread started this one (null: the host side), and whether its first
+    /// instruction waited for that thread (<see cref="StartedBy"/>): the thread's exit line in the log.</summary>
+    private string? _starterName;
+    private bool _heldByStarter;
+
+    /// <summary>", ran N guest cycles, pc=0x... lr=0x..., started by 'main' (first instruction after it)": the end of the
+    /// thread's exit line (guest threads only). Read on the thread itself as it ends.</summary>
+    private string ExitDetail()
+    {
+        if (HostBody != null)
+        {
+            return "";
+        }
+
+        CpuState* state = Core.State;
+        string started = _starterName == null ? "" : $", started by '{_starterName}'{(_heldByStarter ? " (first instruction after it)" : "")}";
+        return $", ran {OwnCycles} guest cycles, pc=0x{state->R[15]:X8} lr=0x{state->R[14]:X8}{started}";
+    }
+
+    /// <summary>
     /// Called at the entry of every HLE call: while the thread is further past its wake-up than its waker is past the
     /// waking call (within <see cref="WakerReleaseCycles"/>) and the waker still holds a core, waits for the waker (see
     /// the class remarks).

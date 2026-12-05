@@ -489,7 +489,11 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
     /// <summary>Value of r2-r12 when a thread starts (Vita3K's initial_context uses the same marker).</summary>
     public const uint InitialRegisterFill = 0xDEADBEEF;
 
-    public int Start(uint argSize, uint argp)
+    public int Start(uint argSize, uint argp) => Start(argSize, argp, null);
+
+    /// <summary>Starts the thread; <paramref name="starter"/> is the guest thread whose sceKernelStartThread call starts
+    /// it (null: started by the host side), which the new thread may not run ahead of at first (<see cref="StartedBy"/>).</summary>
+    public int Start(uint argSize, uint argp, GuestThread? starter)
     {
         lock (WaitLock)
         {
@@ -543,6 +547,7 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             Status = ThreadStatus.Running;
             _finished.Reset();
             Core.StopRequested = false;
+            StartedBy(starter);
             _host = new Thread(HostMain, 256 * 1024) { Name = $"Guest:{Name}", IsBackground = true };
             _host.Start();
             return SceError.OK;
@@ -576,6 +581,9 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             }
             else
             {
+                // a thread a guest call started does not run its first instruction before its starter has gone on past
+                // the start (GuestThread.Waker.cs, StartedBy)
+                WaitForWaker();
                 status = (int)RunUntilTrap();
             }
         }
@@ -608,10 +616,13 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
                 _emu.OpenSceneThread = null;
             }
 
-            _finished.Set();
             // the counterpart of the "Created thread" line: the order of a thread's end against what other threads do
-            // (a state another thread overwrites after the end) shows in the log and the session capture
-            Log.Info($"Thread '{Name}' uid=0x{Uid:X} exited with status 0x{status:X}{(delete ? " (deleted)" : "")} f{VitaSharp.Core.Hle.Modules.Display.FramesPresented}");
+            // (a state another thread overwrites after the end) shows in the log and the session capture, before
+            // WaitForExit returns; with how far it got (a thread that ends after a few instructions read something not
+            // set yet: its last pc/lr locate the test in its code) and who started it (the F8 log; Rayman Legends'
+            // audio thread, 05/12/2026)
+            Log.Info($"Thread '{Name}' uid=0x{Uid:X} exited with status 0x{status:X}{(delete ? " (deleted)" : "")} f{VitaSharp.Core.Hle.Modules.Display.FramesPresented}{ExitDetail()}");
+            _finished.Set();
             _emu.Kernel.OnThreadExit(this);
             if (delete)
             {
