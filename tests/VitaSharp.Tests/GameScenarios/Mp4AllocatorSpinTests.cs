@@ -48,6 +48,17 @@ public sealed class Mp4AllocatorSpinTests(GuestMemoryFixture fixture)
         return at;
     }
 
+    /// <summary>The spooled movie as it is on disk, read while the streaming thread or the demuxer may still hold the
+    /// file open (they open it with FileShare.ReadWrite | Delete; File.ReadAllBytes allows only readers and failed
+    /// with "being used by another process" under load).</summary>
+    private static byte[] ReadShared(string path)
+    {
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using MemoryStream copy = new();
+        stream.CopyTo(copy);
+        return copy.ToArray();
+    }
+
     private static uint HleStub(HleHarness harness, uint nid, string library)
     {
         uint at = harness.Alloc(16);
@@ -187,7 +198,7 @@ public sealed class Mp4AllocatorSpinTests(GuestMemoryFixture fixture)
 
             complete = movie.WaitComplete();
             progress = movie.Progress();
-            spooled = File.ReadAllBytes(movie.TempPath);
+            spooled = ReadShared(movie.TempPath);
             thread.CallGuest(closeFile, (uint)handle);
         }, "MgsMain");
         harness.Join(freer);

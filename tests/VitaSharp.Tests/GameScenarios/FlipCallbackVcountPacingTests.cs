@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using VitaSharp.Core.Cpu;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Loader;
@@ -19,8 +20,9 @@ namespace VitaSharp.Tests.GameScenarios;
 /// else the loop ran ~3,000 polls (~100 ms of emulated time) between two pacing checks, slept it all off at once and
 /// saw the count jump by 7: every flip took 8 vblanks, 7.5 fps in the loadings and the whole race.
 /// Fixes frozen: 79a3744d (the charge fills the pacing window) and f88d4e79 (sceDisplayGetVcount costs a kernel entry,
-/// 2,000 cycles, not a scheduler wait's 12,000: the polls a vblank). Deterministic: the guest clock is stopped and moves
-/// only while the polling thread sleeps off its pacing, so no host timing decides the result. Each CPU backend.
+/// 2,000 cycles, not a scheduler wait's 12,000: the polls a vblank). Deterministic: the host timestamp the guest clock
+/// reads is the test's and moves only while the polling thread sleeps off its pacing, so no host timing decides the
+/// result. Each CPU backend.
 /// </summary>
 [Collection("guest")]
 public sealed unsafe class FlipCallbackVcountPacingTests(GuestMemoryFixture fixture)
@@ -92,6 +94,7 @@ public sealed unsafe class FlipCallbackVcountPacingTests(GuestMemoryFixture fixt
     {
         long oldRate = CpuCore.InstructionsPerSecond;
         bool oldTurbo = GuestClock.Turbo;
+        bool oldLagClock = GuestClock.LagClockEnabled;
         CpuCore.InstructionsPerSecond = CpuCore.DefaultClockHz;
         GuestClock.Turbo = false;
         try
@@ -100,7 +103,15 @@ public sealed unsafe class FlipCallbackVcountPacingTests(GuestMemoryFixture fixt
             uint polls = harness.Alloc(4);
             uint flip = FlipWait(harness, polls);
             uint vblanks = 0;
-            using ControlledGuestClock clock = ControlledGuestClock.Stop();
+            // the host's time is the test's: it stands still until the test moves it, so the pacing's sleep (a guest
+            // clock wait) ends only once the test got the clock there, however late the host runs this thread (with a
+            // stopped clock the sleep ended after its host time with the clock unmoved, and the loop ran ahead: 3,822
+            // polls in a vblank on a loaded machine)
+            var host = new StrongBox<long>(Stopwatch.GetTimestamp());
+            long pause = (long)(GC.GetTotalPauseDuration().Ticks * ((double)Stopwatch.Frequency / TimeSpan.TicksPerSecond));
+            GuestClock.HostTimestampForTest = () => Volatile.Read(ref host.Value);
+            GuestClock.HostPauseForTest = () => pause;
+            GuestClock.LagClockEnabled = false;
             HleHarness.GuestRun callback = harness.Start(thread => vblanks = thread.CallGuest(flip), "SceGxmDisplayQueue");
             // guest time passes only while the callback sleeps off its pacing, up to where its own cycles (code and
             // charged HLE calls) put it: as on the console, the CPU runs at its speed and the vblank comes when its
@@ -110,7 +121,11 @@ public sealed unsafe class FlipCallbackVcountPacingTests(GuestMemoryFixture fixt
             {
                 if (core.InThrottle)
                 {
-                    clock.AdvanceTo((ulong)GuestClock.ToMicroseconds(PacedPosition(core)));
+                    long behind = PacedPosition(core) - GuestClock.WaitTicks;
+                    if (behind > 0)
+                    {
+                        Interlocked.Add(ref host.Value, behind);
+                    }
                 }
 
                 Thread.Yield();
@@ -131,6 +146,9 @@ public sealed unsafe class FlipCallbackVcountPacingTests(GuestMemoryFixture fixt
         }
         finally
         {
+            GuestClock.HostTimestampForTest = null;
+            GuestClock.HostPauseForTest = null;
+            GuestClock.LagClockEnabled = oldLagClock;
             CpuCore.InstructionsPerSecond = oldRate;
             GuestClock.Turbo = oldTurbo;
         }
