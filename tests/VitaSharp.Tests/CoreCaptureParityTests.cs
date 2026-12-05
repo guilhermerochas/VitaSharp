@@ -78,10 +78,14 @@ public sealed class CoreCaptureParityTests(GuestMemoryFixture fixture) : IDispos
     private static string[] Files(string folder) =>
         [.. Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(folder, file).Replace('\\', '/')).Order(StringComparer.Ordinal)];
 
+    /// <summary>The entries of the capture's zip, inside its folder (whose name carries the time of the recording).</summary>
     private static string[] ZipEntries(string folder)
     {
         string zipPath = Directory.GetFiles(Path.GetDirectoryName(folder)!, "*.zip").Single();
+        string prefix = Path.GetFileName(folder) + "/";
         using ZipArchive zip = ZipFile.OpenRead(zipPath);
-        return [.. zip.Entries.Select(static entry => entry.FullName.Replace('\\', '/')).Order(StringComparer.Ordinal)];
+        string[] entries = [.. zip.Entries.Select(static entry => entry.FullName.Replace('\\', '/'))];
+        Assert.All(entries, entry => Assert.StartsWith(prefix, entry, StringComparison.Ordinal));
+        return [.. entries.Select(entry => entry[prefix.Length..]).Order(StringComparer.Ordinal)];
     }
 }

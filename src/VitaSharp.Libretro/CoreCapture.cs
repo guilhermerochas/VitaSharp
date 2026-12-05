@@ -51,6 +51,7 @@ internal sealed class CoreCapture : IDisposable
         s_keyPressed = false;
         SessionCaptureOptions options = CreateOptions(emulator, rendererOptions, Path.Combine(dataRoot, FolderName), _messages.Enqueue);
         options.RecordingChanged = recording => Volatile.Write(ref _recordingChange, recording ? 1 : 0);
+        ConfigureOptions?.Invoke(options);
         Capture = new SessionCapture(emulator, options);
         _environmentPreRoll = double.TryParse(Environment.GetEnvironmentVariable(EnvVars.CapturePreRoll), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
             ? Math.Max(0, seconds)
@@ -66,6 +67,9 @@ internal sealed class CoreCapture : IDisposable
     }
 
     public SessionCapture Capture { get; }
+
+    /// <summary>Changes the options of the next games' captures (tests: a short limit on a clock of their own).</summary>
+    internal static Action<SessionCaptureOptions>? ConfigureOptions { get; set; }
 
     /// <summary>The options of the core's capture: the desktop's hooks (notes, threads, GPU dump header, log), from the core.</summary>
     /// <param name="status">What the capture tells the player (any thread).</param>
