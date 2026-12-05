@@ -121,4 +121,10 @@ void gfx_printf(float x, float y, int scale, uint32_t color, const char *format,
  * game's blending program does) that outputs the vertex colour; false when the program could not be made. */
 bool gfx_draw_color_fetch(const ColorVertex *vertices, int count);
 
+/* A fragment program for the colour vertex program from a GXP the caller keeps alive (U8x4 output, no blending,
+ * the current target's sample count; NULL on failure, which is logged), and a rectangle drawn with it at clip z. */
+SceGxmFragmentProgram *gfx_color_program_from(const SceGxmProgram *program, const char *name);
+void gfx_draw_rect_z_program(SceGxmFragmentProgram *fragment, float x, float y, float width, float height, float z,
+                             uint32_t color);
+
 #endif
