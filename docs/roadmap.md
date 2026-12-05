@@ -3653,7 +3653,10 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     usuário testar no RetroArch, com uma DLL nova: em tela cheia, arrastar um item do menu do Uncharted até o meio e clicar nele (esse menu
     só aceita toque, também no console).
   - [x] O core grava o próprio log em `system/VitaSharp/vitasharp.log`, com os primeiros apertos de cada botão.
-  - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN).
+  - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN). Custo medido do caminho atual (GTX 1650, Call of
+    Duty: Declassified em gameplay, 30 fps, 960x544, frontend mínimo): por imagem, 0,65 ms da GPU copiando para a memória do PC, 0,29 ms
+    da thread da GPU e 0,35 ms por chamada de vídeo (cópia de 2 MB no frontend). Somam 1,3 ms, mas em três lugares que trabalham ao mesmo
+    tempo, e nenhum passa de 1 ms. Em 2x os números são os mesmos. Falta medir no RetroArch.
   - [x] [P1] Usar como um core de PS1: o core abre `.vpk`, `.zip` e `.pkg` (com a licença da pessoa ao lado) direto e os
     instala sozinho na primeira vez, instala o firmware que estiver na pasta `system` e mantém a lista "Sony - PlayStation
     Vita" com nome e imagem (docs/notes/libretro.md, "Content"). Falta o usuário testar no RetroArch, com uma DLL nova: abrir
