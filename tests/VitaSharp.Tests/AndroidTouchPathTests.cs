@@ -341,6 +341,33 @@ public sealed class AndroidTouchPathTests : IDisposable
         Assert.Equal((1u, 1), (a.PeekAsked, a.PeekReturned));
     }
 
+    /// <summary>A process that only peeks one buffer per frame sees a held finger without ever getting the sample in
+    /// which it began, so the per-sample delivered counts stay 0 (Table Football's log read "delivered presses 0" with
+    /// every tap seen by the game). The route line also counts the contacts the peeks showed come and go.</summary>
+    [Fact]
+    public void PeekOnlyProcessCountsTheContactsItsPeeksSaw()
+    {
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () =>
+        {
+            Assert.Equal(1, Call(_touch, "sceTouchPeek", 0, _data, 1u));
+            Wait(20);
+            Down(0, 0.5f, 0.5f);
+            Wait(50);
+            Assert.Equal(1, Call(_touch, "sceTouchPeek", 0, _data, 1u));
+            Assert.Equal(1u, GuestMemory.R32(_data + 12)); // the game sees the finger
+            Wait(17);
+            Call(_touch, "sceTouchPeek", 0, _data, 1u);
+            Up();
+            Wait(50);
+            Assert.Equal(1, Call(_touch, "sceTouchPeek", 0, _data, 1u));
+            Assert.Equal(0u, GuestMemory.R32(_data + 12));
+        });
+        Touch.TouchAccounting a = _touch.Accounting(0);
+        Assert.Equal((0L, 0L), (a.DeliveredPresses, a.DeliveredReleases)); // the press and release samples were skipped
+        Assert.Equal((1L, 1L), (a.PeekSawPresses, a.PeekSawReleases));
+        Assert.Contains(lines, l => l.Contains("[touch] route ", StringComparison.Ordinal) && l.Contains("peeks saw presses 1 releases 1", StringComparison.Ordinal));
+    }
+
     /// <summary>The ring keeps 64 samples (SceTouch 3.74: 64 entries of 0xD0 bytes, the writer moves the cursor past
     /// the oldest when it catches up): a process that does not read for two seconds gets at most 63 unread samples,
     /// the newest, oldest first, and Read never hands over more than nBufs (1..64).</summary>

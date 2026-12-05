@@ -72,6 +72,24 @@ public static class TouchDiagnostics
         }
     }
 
+    private static long s_gestureUpdates, s_gestureEvents, s_gestureBegins, s_gestureEnds;
+    private static string s_lastGesture = "";
+
+    /// <summary>A sceSystemGestureUpdatePrimitiveTouchRecognizer that left <paramref name="primitives"/> primitive
+    /// events (<paramref name="begins"/> BEGIN, <paramref name="ends"/> END); <paramref name="description"/> lists them
+    /// (state, primitiveID, panel and report id, position) when the update logged a change, null otherwise.</summary>
+    public static void GestureUpdated(int primitives, int begins, int ends, string? description)
+    {
+        Interlocked.Increment(ref s_gestureUpdates);
+        Interlocked.Add(ref s_gestureEvents, primitives);
+        Interlocked.Add(ref s_gestureBegins, begins);
+        Interlocked.Add(ref s_gestureEnds, ends);
+        if (description != null)
+        {
+            Volatile.Write(ref s_lastGesture, description);
+        }
+    }
+
     /// <summary>The reads (sceTouchPeek/Read) of panel <paramref name="port"/> so far (0 front, 1 rear).</summary>
     public static long Reads(int port) => Interlocked.Read(ref s_reads[port]);
 
@@ -131,6 +149,12 @@ public static class TouchDiagnostics
             Array.Clear(s_lastDelivered);
             Array.Clear(s_deliveryLines);
         }
+
+        s_gestureUpdates = 0;
+        s_gestureEvents = 0;
+        s_gestureBegins = 0;
+        s_gestureEnds = 0;
+        Volatile.Write(ref s_lastGesture, "");
     }
 
     /// <summary>One line: "touch: host down=… | front reads=… | back …".</summary>
@@ -155,6 +179,8 @@ public static class TouchDiagnostics
                 $" | {(port == 0 ? "front" : "back")} reads={Interlocked.Read(ref s_reads[port])} buffers={Interlocked.Read(ref s_buffers[port])} samples={Interlocked.Read(ref s_samples[port])} with-contacts={Interlocked.Read(ref s_withContacts[port])} presses={Interlocked.Read(ref s_presses[port])} max-reports={Interlocked.Read(ref s_maxReports[port])} hash={hash:X16}");
         }
 
+        sb.Append(CultureInfo.InvariantCulture,
+            $" | gesture updates={Interlocked.Read(ref s_gestureUpdates)} events={Interlocked.Read(ref s_gestureEvents)} begins={Interlocked.Read(ref s_gestureBegins)} ends={Interlocked.Read(ref s_gestureEnds)} last-change={Volatile.Read(ref s_lastGesture)}");
         return sb.ToString();
     }
 }

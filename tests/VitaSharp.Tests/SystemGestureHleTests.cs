@@ -8,7 +8,8 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public sealed class SystemGestureHleTests(GuestMemoryFixture fixture)
 {
-    private const int INVALID_ARG = unchecked((int)0x80800001);
+    // libsystemgesture (FW 3.74): NULL recognizer buffer, and a type that is not one of the five kinds
+    private const int INVALID_ARG = unchecked((int)0x80890001), INVALID_TYPE = unchecked((int)0x80890002);
 
     private static int Call(SystemGesture g, string name, params object[] args) =>
         Convert.ToInt32(typeof(SystemGesture).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!.Invoke(g, args));
@@ -34,8 +35,8 @@ public sealed class SystemGestureHleTests(GuestMemoryFixture fixture)
             Assert.Equal(0, Call(g, "sceSystemGestureCreateTouchRecognizer", Alloc(0x998), type, 0u, rect, 0u));
         }
 
-        Assert.Equal(INVALID_ARG, Call(g, "sceSystemGestureCreateTouchRecognizer", Alloc(0x998), 0x20u, 0u, rect, 0u));
-        Assert.Equal(INVALID_ARG, Call(g, "sceSystemGestureCreateTouchRecognizer", Alloc(0x998), 3u, 0u, rect, 0u));
+        Assert.Equal(INVALID_TYPE, Call(g, "sceSystemGestureCreateTouchRecognizer", Alloc(0x998), 0x20u, 0u, rect, 0u));
+        Assert.Equal(INVALID_TYPE, Call(g, "sceSystemGestureCreateTouchRecognizer", Alloc(0x998), 3u, 0u, rect, 0u));
         Assert.Equal(INVALID_ARG, Call(g, "sceSystemGestureCreateTouchRecognizer", 0u, 1u, 0u, rect, 0u));
     }
 
