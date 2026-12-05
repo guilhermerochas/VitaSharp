@@ -105,6 +105,7 @@ public sealed partial class CompatKernel
 
         FileLibrary.Register(_linker);
         AsyncFileLibrary.Register(_linker);
+        DeviceControlLibrary.Register(_linker);
         SystemLibrary.Register(_linker);
         core.TrapHandler = OnTrap;
     }

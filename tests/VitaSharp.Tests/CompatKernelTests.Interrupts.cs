@@ -115,14 +115,14 @@ public partial class CompatKernelTests
             CallObject(body, "sceKernelWaitSema", 1, 0).Address(T0, "refused").Code(Sw(V0, T0, 0)).Set(A0, 1000);
             body.Call(Threads, "sceKernelDelayThread").Address(T0, "refused").Code(Sw(V0, T0, 4));
             body.Call(Threads, "sceKernelExitThread").Address(T0, "refused").Code(Sw(V0, T0, 8));
-            Print(body, "text h", 1);
-        }).Text("text h", "h").Data("refused", new byte[12]);
+            Print(body, "text h", 1).Address(T0, "refused").Code(Sw(V0, T0, 12));
+        }).Text("text h", "h").Data("refused", new byte[16]);
         Waiter(program, "A", "sceKernelWaitSema", 1, 0);
 
         RunSync(program, 2);
 
-        Assert.Equal("hA", Output);
-        Assert.All(Enumerable.Range(0, 3), i => Assert.Equal(CompatKernelError.IllegalContext, Word(program, "refused", i)));
+        Assert.Equal("A", Output);
+        Assert.All(Enumerable.Range(0, 4), i => Assert.Equal(CompatKernelError.IllegalContext, Word(program, "refused", i)));
     }
 
     /// <summary>With interrupts or the other threads held back nobody takes the core and no wait is possible; what came

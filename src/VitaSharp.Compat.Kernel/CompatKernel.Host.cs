@@ -21,6 +21,7 @@ internal enum CompatHostCommand
     ChangeStatus = 0xC5D,
     Read = 0xC5E,
     OpenDirectory = 0xC5F,
+    ControlDevice = 0xC60,
     RemoveDirectory = 0xC61,
     Seek = 0xC62,
     CloseDirectory = 0xC64,
@@ -32,14 +33,22 @@ internal enum CompatHostCommand
     Write = 0xC6A,
     Close = 0xC6B,
     Remove = 0xC6C,
+    ControlFile = 0xC6F,
 }
 
 /// <summary>One request: a command and its arguments.</summary>
-internal readonly record struct CompatHostRequest(CompatHostCommand Command, ulong First, ulong Second = 0, ulong Third = 0);
+internal readonly record struct CompatHostRequest(
+    CompatHostCommand Command,
+    ulong First,
+    ulong Second = 0,
+    ulong Third = 0,
+    ulong Fourth = 0,
+    ulong Fifth = 0,
+    ulong Sixth = 0);
 
 /// <summary>One call of the title's that ScePspemu serves, in one or more requests; <paramref name="thread"/> waits for it
 /// (null: the kernel's own start of the title).</summary>
-internal sealed class CompatHostCall(int uid, CompatThread? thread, uint area, string description, long startedUs)
+internal sealed class CompatHostCall(int uid, CompatThread? thread, uint area, string action, string path, long startedUs)
 {
     /// <summary>The kernel memory each call has: the request, two paths, and room for a structure or file data.</summary>
     public const uint AreaSize = 0x10000;
@@ -48,6 +57,11 @@ internal sealed class CompatHostCall(int uid, CompatThread? thread, uint area, s
     public const int PathSize = 0x400;
 
     public const uint DataSize = AreaSize - DataOffset;
+
+    /// <summary>ScePspemu's two file servers: the memory stick and the PSP firmware's files. Their commands and answers take
+    /// slot 0 of the three.</summary>
+    private const uint FileChannel = 3;
+    private const uint FlashChannel = 4;
 
     private const uint PathOffset = 0x100;
     private const uint DataOffset = 0x1000;
@@ -60,7 +74,10 @@ internal sealed class CompatHostCall(int uid, CompatThread? thread, uint area, s
     public uint Area => area;
 
     /// <summary>What the F8 calls it.</summary>
-    public string Description => description;
+    public string Description => action + " " + path;
+
+    /// <summary>The server of the path's device.</summary>
+    public uint Channel => CompatKernel.IsFlash(path) ? FlashChannel : FileChannel;
 
     public long StartedUs => startedUs;
 
@@ -104,8 +121,7 @@ public sealed partial class CompatKernel
     private const uint FirstHostArea = 0x88010000;
     private const uint HostAreasEnd = 0x883F0000;
 
-    /// <summary>The file server's channel; its commands and answers take slot 0 of the three.</summary>
-    private const uint FileChannel = 3;
+    /// <summary>Slot 0 of the commands and of the answers.</summary>
     private const uint CommandEntry = CompatSharedSram.PspPhysicalBase + CompatSharedSram.CommandEntries;
     private const uint AnswerBlock = CompatSharedSram.PspPhysicalBase + CompatSharedSram.AnswerBlocks;
     private const uint VirtualInterruptSlots = CompatSharedSram.PspPhysicalBase + CompatSharedSram.VirtualInterrupts;
@@ -145,7 +161,7 @@ public sealed partial class CompatKernel
 
     /// <summary>The running thread's call needs ScePspemu: it waits while <paramref name="steps"/> makes its requests,
     /// the first once ScePspemu is done with <paramref name="before"/>. Returns what the call answers when it cannot.</summary>
-    internal uint CallHost(string description, Func<CompatHostCall, IEnumerator<CompatHostRequest>> steps, CompatFileOperation? before = null)
+    internal uint CallHost(string action, string path, Func<CompatHostCall, IEnumerator<CompatHostRequest>> steps, CompatFileOperation? before = null)
     {
         if (WaitError != CompatKernelError.Ok)
         {
@@ -157,7 +173,7 @@ public sealed partial class CompatKernel
             return CompatKernelError.NoDevice;
         }
 
-        CompatHostCall? call = StartHostCall(_current, description, steps, before);
+        CompatHostCall? call = StartHostCall(_current, action, path, steps, before);
         if (call == null)
         {
             return CompatKernelError.NoMemory;
@@ -174,7 +190,12 @@ public sealed partial class CompatKernel
         return address;
     }
 
-    private CompatHostCall? StartHostCall(CompatThread? thread, string description, Func<CompatHostCall, IEnumerator<CompatHostRequest>> steps, CompatFileOperation? before = null)
+    private CompatHostCall? StartHostCall(
+        CompatThread? thread,
+        string action,
+        string path,
+        Func<CompatHostCall, IEnumerator<CompatHostRequest>> steps,
+        CompatFileOperation? before = null)
     {
         if (!_freeHostAreas.TryPop(out uint area))
         {
@@ -187,7 +208,7 @@ public sealed partial class CompatKernel
             _nextHostArea += CompatHostCall.AreaSize;
         }
 
-        CompatHostCall call = new(NewUid(), thread, area, description, TimeUs);
+        CompatHostCall call = new(NewUid(), thread, area, action, path, TimeUs);
         call.Steps = steps(call);
         lock (_tablesLock)
         {
@@ -220,7 +241,9 @@ public sealed partial class CompatKernel
             Memory.Write64(call.Area + 0x10, request.First);
             Memory.Write64(call.Area + 0x18, request.Second);
             Memory.Write64(call.Area + 0x20, request.Third);
-            Memory.Write64(call.Area + 0x28, 0);
+            Memory.Write64(call.Area + 0x28, request.Fourth);
+            Memory.Write64(call.Area + 0x30, request.Fifth);
+            Memory.Write64(call.Area + 0x38, request.Sixth);
             _unpostedCalls.Enqueue(call);
             PostRequest();
             return;
@@ -253,7 +276,7 @@ public sealed partial class CompatKernel
 
         _commandSlotFull = true;
         _hostRequests++;
-        Memory.Write32(CommandEntry, FileChannel << 16);
+        Memory.Write32(CommandEntry, call.Channel << 16);
         Memory.Write32(CommandEntry + 4, call.Area);
         RingHost(CommandBell);
     }
@@ -356,7 +379,7 @@ public sealed partial class CompatKernel
             return;
         }
 
-        StartHostCall(null, "start " + path, call => FileLibrary.ReadWholeFile(this, call, hostPath, file =>
+        StartHostCall(null, "start", path, call => FileLibrary.ReadWholeFile(this, call, hostPath, file =>
         {
             uint result = file == null ? (uint)call.Result : LoadModule(file);
             result = CompatKernelError.IsError(result) ? result : StartRootThread(result, Encoding.UTF8.GetBytes(path + "\0"));
@@ -392,7 +415,12 @@ public sealed partial class CompatKernel
                 lines.Add(string.Create(invariant, $"compat kernel: pending request {call.Description}: thread {call.Thread?.Name ?? "none"}, since {call.StartedUs} us of {TimeUs} us"));
             }
 
-            foreach (CompatFile file in _files.Values)
+            foreach (string control in _refusedControls)
+            {
+                lines.Add("compat kernel: control refused: " + control);
+            }
+
+            foreach (CompatFile file in _files.Values.Where(file => !file.IsStandard))
             {
                 lines.Add(string.Create(invariant, $"compat kernel: open {(file.IsDirectory ? "directory" : "file")} {file.Id}: {file.Path}, flags 0x{file.Flags:X}"));
             }

@@ -2573,10 +2573,11 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   Fatia 5b, 1ª parte feita (04/12/2026, feat/compatkernel5b): chamadas de arquivo assíncronas (`sceIo*Async`, espera, poll,
   callback, prioridade, `sceIoCancel`) e `sceIoChstat`, com as respostas gravadas num PSP pelo pspautotests (testes
   `CompatKernelTests.AsyncFiles`); F8 com a operação de cada arquivo, o estado dela e quem espera.
-  Falta, nesta ordem: (5c) `sceIoDevctl`, `sceIoIoctl` e `sceIoIoctlAsync` (pedidos `0xC60` e `0xC6F`, argumentos em
-  `docs/notes/psp-compat.md`; falta saber o que o driver do PSP responde sem perguntar ao ScePspemu), `flash0:` e as chamadas
-  assíncronas na saída padrão; `sceIoChdir` não deve exigir que a pasta exista (uOFW `iofilemgr.c`, `xx_dir`) e
-  `sceKernelStartThread` deve religar o dispatch suspenso, como a 1ª operação assíncrona já faz; (7b) do GE: lista com mais
+  Fatia 5c feita (04/12/2026, feat/compatkernel5c): `sceIoDevctl`, `sceIoIoctl` e `sceIoIoctlAsync` (memory stick inserido,
+  espaço livre, callback de inserção, filtro de nomes), `flash0:` com os arquivos do firmware instalado, chamadas assíncronas
+  na entrada e na saída padrão, `sceIoChdir` para pasta que não existe e o dispatch religado por uma thread nova (testes
+  `CompatKernelTests.Devices`); comando desconhecido aparece no log e no F8 com dispositivo, número e tamanhos.
+  Falta, nesta ordem: (5d) mover arquivo pelo caminho inteiro (`0x02415830`), diretório atual por thread; (7b) do GE: lista com mais
   de 4 milhões de comandos de uma vez, sinais de textura/CLUT (`0x20`-`0x38`), CLUT no estado salvo, chamadas simples num break, tempo do GE; (8) áudio; (9) utilitários,
   savedata, energia, relógio; (10) jogos (módulos cifrados com as chaves do usuário, bibliotecas pela lista do F8).
 - [x] (01/12/2026, substituído pelo kernel reimplementado acima; as fatias a/b ficam para a fonte firmware do console) [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
