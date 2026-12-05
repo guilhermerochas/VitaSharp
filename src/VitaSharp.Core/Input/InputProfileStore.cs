@@ -145,9 +145,9 @@ public sealed class InputProfileStore
     public static string Serialize(InputConfig inputConfig) => JsonSerializer.Serialize(inputConfig, InputJson.Default.InputConfig);
     public static InputConfig? Deserialize(string json) => JsonSerializer.Deserialize(json, InputJson.Default.InputConfig);
 
-    /// <summary>The keyboard profile (a copy). A profile saved before the virtual motion existed (version 1) gets the
-    /// default tilt keys that do not clash with its own bindings; one saved before the pause hotkey (version 2) gets
-    /// its default key the same way.</summary>
+    /// <summary>The keyboard profile (a copy). A profile saved before version 4 gets every default motion key (tilt,
+    /// twist, re-centre, the cards-mode keys) that does not clash with its own bindings, also on controls that already
+    /// have other keys; one saved before the pause hotkey (version 2) gets its default key the same way.</summary>
     public ControllerProfile KeyboardProfile()
     {
         if (Config.Keyboard == null)
@@ -156,8 +156,10 @@ public sealed class InputProfileStore
         }
 
         ControllerProfile controllerProfile = Config.Keyboard.Clone();
-        if (Config.Version < 2)
+        if (Config.Version < 4)
         {
+            // the free default motion keys join their controls (a key in use elsewhere stays the player's choice:
+            // MotionKeyConflicts reports it)
             DefaultMappings.AddMotionKeys(controllerProfile);
         }
 

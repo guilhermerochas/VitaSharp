@@ -80,6 +80,12 @@ public static class ArPanelOverlay
                     using var warn = new SKPaint { Color = s_warn, IsAntialias = true };
                     canvas.DrawText(Loc.Get("ArPanelNoWebcam"), ArPanel.Margin, ArPanel.Height - 18, font, warn);
                 }
+                else if (ArCardsInput.KeyNotice is { } takenKeys)
+                {
+                    // default keys of the cards mode bound to other controls in the player's profile: kept, said here
+                    using var warn = new SKPaint { Color = s_warn, IsAntialias = true };
+                    canvas.DrawText(Loc.Format("ArPanelKeysTaken", takenKeys), ArPanel.Margin, ArPanel.Height - 18, font, warn);
+                }
                 else
                 {
                     canvas.DrawText(Loc.Format("ArPanelHint", toggleKey), ArPanel.Margin, ArPanel.Height - 18, font, mutedPaint);

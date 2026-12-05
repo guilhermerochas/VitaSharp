@@ -684,6 +684,9 @@
   <data name="ArPanelNoWebcam" xml:space="preserve">
     <value>No webcam: grey background (pick a back camera)</value>
   </data>
+  <data name="ArPanelKeysTaken" xml:space="preserve">
+    <value>Keys used by other controls: {0} (kept; see Controls)</value>
+  </data>
   <data name="ArCardsBackground" xml:space="preserve">
     <value>VR cards background</value>
   </data>

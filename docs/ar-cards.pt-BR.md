@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=c8f367fa7bdd391af93d0b5ca60fb89a3a4613aff48d758069b75a971c8d39b1 -->
+<!-- pair: ar-cards.md sha256=2c0803c9f199ee42646df1724106f990f2f5accd77a9579de2552714157a0fbb -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -73,6 +73,12 @@ no grupo **Cartas VR (novo)**; as teclas de inclinar, girar e recentralizar são
 O `Shift` é o da esquerda; o da direita só conta enquanto o seu mapeamento do teclado não o usa para nada (o
 mapeamento padrão faz dele o Select). Enquanto o `R3` deu o analógico direito ao Vita, o jogo não recebe esse analógico
 nem o `L2` / `R2` (que o mapeamento padrão do controle faz de L/R); outro `R3` os devolve ao jogo.
+
+Um mapeamento do teclado salvo antes dessas teclas existirem recebe cada uma que ele ainda não usa, também num controle
+que já tem outras teclas (só o teclado numérico em "inclinar para a esquerda" recebe o `F` também). Uma tecla que o
+seu mapeamento usa para outra coisa continua lá: o painel diz quais ("Teclas usadas por outros controles: T") e o log
+tem uma linha para cada uma (`Input: default key T (TiltForward) is bound to TouchFront ...`); troque em
+**Configurações > Controles** se quiser.
 
 ## O painel Ambiente AR virtual
 

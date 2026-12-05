@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=e77a8363ef16ea5454faef2393f116ddcd9958fe8c8cd087fc55a89a3f91970f -->
+<!-- pair: ar-cards.pt-BR.md sha256=43e56f463960d43e0d74cb0fe6a94f479faf3ef7f77271fc1e7027f26fb928f4 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -73,6 +73,11 @@ new ones (closer, farther, hold the card, right stick moves the Vita) are remapp
 `Shift` is the left one; the right `Shift` counts too only while your keyboard mapping binds it to nothing (the default
 mapping makes it Select). While `R3` has given the right stick to the Vita, the game gets neither that stick nor
 `L2` / `R2` (which the default controller mapping makes L/R); `R3` again gives them back.
+
+A keyboard mapping saved before these keys existed gets each of them that it does not use yet, also on a control that
+already has other keys (only the keypad on "tilt left" gets `F` too). A key your mapping uses for something else stays
+there: the panel says which ones ("Keys used by other controls: T") and the log has one line each
+(`Input: default key T (TiltForward) is bound to TouchFront ...`); change them in **Settings > Controls** if you want.
 
 ## The Ambiente AR virtual panel
 

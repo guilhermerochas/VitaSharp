@@ -215,10 +215,11 @@ public sealed class InputConfig
 {
     /// <summary>2: the keyboard profile has the virtual motion controls (version 1 files get the default tilt keys
     /// added on load, see <see cref="InputProfileStore.KeyboardProfile"/>). 3: it has the pause hotkey (older files get
-    /// the default key when it is free).</summary>
+    /// the default key when it is free). 4: every free default motion key is on its control (older files get the free
+    /// ones added; the cards-mode keys PageUp, PageDown, M and Tab came after version 3).</summary>
     public int Version { get; set; } = CurrentVersion;
 
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
     public ControllerProfile? Keyboard { get; set; }
     public List<ControllerProfile> Controllers { get; set; } = new();
 }

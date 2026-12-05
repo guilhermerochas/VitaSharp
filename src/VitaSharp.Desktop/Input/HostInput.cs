@@ -40,6 +40,7 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
     {
         _store = InputProfileStore.Load(ConfigPath(dataRoot));
         _keyboard = new CompiledProfile(_store.KeyboardProfile());
+        VitaSharp.Core.Host.ArCards.ArCardsInput.ReportKeyConflicts(_keyboard.Profile);
         _virtual = new VirtualMotion(_keyboard.Profile.Tilt);
         _mouse = new MouseStick(_keyboard.Profile.Mouse);
         _mouseMode = _keyboard.Profile.Mouse.ModeFor(null);
@@ -133,6 +134,7 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
         }
 
         _keyboard = new CompiledProfile(_store.KeyboardProfile());
+        VitaSharp.Core.Host.ArCards.ArCardsInput.ReportKeyConflicts(_keyboard.Profile);
         _virtual.Settings = _keyboard.Profile.Tilt;
         _mouse.Settings = _keyboard.Profile.Mouse;
         _mouseMode = _keyboard.Profile.Mouse.ModeFor(_titleId);

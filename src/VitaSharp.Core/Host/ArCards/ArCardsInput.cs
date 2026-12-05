@@ -1,4 +1,5 @@
 using VitaSharp.Core.Input;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Host.ArCards;
 
@@ -14,6 +15,25 @@ public static class ArCardsInput
     /// Select).</summary>
     public const string LeftShift = "ShiftLeft";
     public const string RightShift = "ShiftRight";
+
+    /// <summary>The default motion keys of the keyboard profile that are bound to other controls ("T, F"), for the
+    /// warning line of the "Ambiente AR virtual" panel; null when every default key is on its control. Set by the
+    /// front-end whenever it loads the keyboard profile (<see cref="ReportKeyConflicts"/>).</summary>
+    public static string? KeyNotice { get; private set; }
+
+    /// <summary>Checks the keyboard profile for default motion keys bound to other controls: one log line each (the log
+    /// and the F8 capture) and the panel's <see cref="KeyNotice"/>. The bindings are not changed: the player's choice
+    /// stays.</summary>
+    public static void ReportKeyConflicts(ControllerProfile keyboard)
+    {
+        List<MotionKeyConflict> conflicts = DefaultMappings.MotionKeyConflicts(keyboard);
+        foreach (MotionKeyConflict conflict in conflicts)
+        {
+            Log.Info($"Input: default key {conflict} in the keyboard profile: kept (the cards mode and the virtual motion do not get it; change it in Controles)");
+        }
+
+        KeyNotice = conflicts.Count == 0 ? null : string.Join(", ", conflicts.Select(c => c.Key).Distinct());
+    }
 
     /// <summary>Whether <paramref name="key"/> is bound to any control of <paramref name="keyboard"/>.</summary>
     public static bool IsBound(CompiledProfile keyboard, string key)
