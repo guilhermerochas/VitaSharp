@@ -2577,8 +2577,14 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   espaço livre, callback de inserção, filtro de nomes), `flash0:` com os arquivos do firmware instalado, chamadas assíncronas
   na entrada e na saída padrão, `sceIoChdir` para pasta que não existe e o dispatch religado por uma thread nova (testes
   `CompatKernelTests.Devices`); comando desconhecido aparece no log e no F8 com dispositivo, número e tamanhos.
-  Falta, nesta ordem: (5d) mover arquivo pelo caminho inteiro (`0x02415830`), diretório atual por thread; (7b) do GE: lista com mais
-  de 4 milhões de comandos de uma vez, sinais de textura/CLUT (`0x20`-`0x38`), CLUT no estado salvo, chamadas simples num break, tempo do GE; (8) áudio; (9) utilitários,
+  Fatia 7b feita (04/12/2026, feat/compatkernel7b): do GE, lista com mais de 4 milhões de comandos de uma vez, sinais de
+  textura/CLUT (`0x20`-`0x30`, `0x38`), CLUT de volta com o estado salvo e chamadas simples num break ou numa chamada por
+  software (testes `CompatKernelTests.GraphicsLists`); F8 com o sinal pendente e a lista parada pelo título.
+  Falta, nesta ordem: (5d) mover arquivo pelo caminho inteiro (`0x02415830`), diretório atual por thread; (7c) do GE: o tempo do
+  trabalho dele (o `GPUCommon.cpp` do PPSSPP tem medidas de um PSP para retângulos,
+  `gpu/timing/blittiming`, e para BOUNDINGBOX; o custo por vértice, 2 ciclos por comando e 60 por END são estimativa dele), a pilha de chamadas por software do
+  tamanho que o título deu (`numStacks`; estourar para o GE), a terceira chamada simples (o nosso GE para com erro, o PPSSPP diz que o console a pula)
+  e a lista longa com o firmware do PSP no lugar deste kernel (`GeEngine.Continue` sem quem o chame); (8) áudio; (9) utilitários,
   savedata, energia, relógio; (10) jogos (módulos cifrados com as chaves do usuário, bibliotecas pela lista do F8).
 - [x] (01/12/2026, substituído pelo kernel reimplementado acima; as fatias a/b ficam para a fonte firmware do console) [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
   Feito a decifração (feat/pspkernel2, 01/12/2026; em "Corrigido, falta o usuário testar"): fatia b do pcbc aberto.

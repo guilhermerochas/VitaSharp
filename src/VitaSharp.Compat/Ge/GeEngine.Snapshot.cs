@@ -15,7 +15,7 @@ namespace VitaSharp.Core.Compat.Ge;
 /// session's.
 /// </summary>
 [GenerateSnapshot, SnapshotIgnoreFields("_executing", "Rasterizer", "RasterizerFactory", "InterruptLevel", "_clipVertices",
-    "_transformer", "_assembled", "_rasterizerAsked", "_rasterizerOwned", "Batches", "_textures", "_executionEpoch",
+    "_transformer", "_assembled", "_rasterizerAsked", "_rasterizerOwned", "Batches", "Waits", "_textures", "_executionEpoch",
     "_nextTextureId", "_controlPoints", "_patchVertices", "_patchIndices", "_patchColumns")]
 public sealed partial class GeEngine
 {
