@@ -76,7 +76,7 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>The frame being recorded writes statistics queries (decided when its command buffer begins).</summary>
     private bool _clipOn;
-    private bool? _clipOption;
+    private readonly bool? _clipOption;
     private uint _clipOpen = uint.MaxValue;
     private int _clipDrawFirst = -1, _clipDrawCount;
     /// <summary>The "not supported" line was logged in this detailed-log period.</summary>
