@@ -10,7 +10,7 @@ namespace VitaSharp.Core.Compat.Kernel;
 public sealed partial class CompatKernel : ISnapshotState
 {
     /// <summary>What the state has changes with it: another one is refused, never half read.</summary>
-    private const int SnapshotVersion = 1;
+    private const int SnapshotVersion = 2;
 
     private const uint SnapshotEnd = 0x4B505350;
 
@@ -107,6 +107,7 @@ public sealed partial class CompatKernel : ISnapshotState
         _threadReturnCode = _linker.CodeOf("", ThreadReturnName);
         _callbackReturnCode = _linker.CodeOf("", CallbackReturnName);
         _interruptReturnCode = _linker.CodeOf("", InterruptReturnName);
+        _fileThreadCode = _linker.CodeOf("", FileThreadName);
         UserPartition.Transfer(stream);
         stream.Values(_memoryBlocks);
     }
@@ -134,6 +135,7 @@ public sealed partial class CompatKernel : ISnapshotState
             CompatFixedPool => 6,
             CompatVariablePool => 7,
             CompatMessagePipe => 8,
+            CompatFileOperation => 9,
             null => 0,
             _ => throw new SnapshotException($"the PSP kernel's {kept.TypeName} has no save state"),
         });
@@ -168,6 +170,9 @@ public sealed partial class CompatKernel : ISnapshotState
             case 8:
                 CompatMessagePipe? pipe = kept as CompatMessagePipe;
                 return new CompatMessagePipe(name, attributes, stream.Value(pipe?.Address ?? 0), stream.Value(pipe?.Size ?? 0));
+            case 9:
+                CompatFileOperation? operation = kept as CompatFileOperation;
+                return new CompatFileOperation(name, stream.Value(operation?.FileId ?? 0), stream.Value(operation?.ThreadUid ?? 0));
             default:
                 throw CompatStateStream.Damaged();
         }
@@ -249,12 +254,8 @@ public sealed partial class CompatKernel : ISnapshotState
         _nextHostArea = stream.Value(_nextHostArea);
         stream.Stack(_freeHostAreas, stream.Value);
         CurrentDirectory = stream.Text(CurrentDirectory);
-        List<CompatFile> files = stream.Items(_files.Values, file => new CompatFile(
-            stream.Value(file?.Id ?? 0),
-            stream.Value(file?.HostId ?? 0),
-            stream.Name(file?.Path),
-            stream.Value(file?.Flags ?? 0),
-            stream.Value(file?.IsDirectory ?? false)));
+        AsyncPriority = stream.Value(AsyncPriority);
+        List<CompatFile> files = stream.Items(_files.Values, file => CompatFile.Transfer(stream, file)!);
         if (stream.IsLoading)
         {
             _hostCalls.Clear();

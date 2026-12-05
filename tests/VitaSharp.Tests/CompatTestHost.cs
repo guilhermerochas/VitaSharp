@@ -52,6 +52,9 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
     /// <summary>The commands served.</summary>
     public List<uint> Commands { get; } = [];
 
+    /// <summary>The statuses changed: the file's path, the whole status and which fields count.</summary>
+    public List<(string Path, byte[] Status, uint Fields)> ChangedStatuses { get; } = [];
+
     /// <summary>The audio server's blocks: 64 frames, left and right.</summary>
     public List<short[]> SoundBlocks { get; } = [];
 
@@ -304,6 +307,8 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
         uint third = _ram.Read32(request + 0x20);
         switch (command)
         {
+            case 0xC5D:
+                return ChangeStatus(Text(first), second & AllegrexCore.PhysicalMask, third);
             case 0xC5E:
                 return Read(first, second & AllegrexCore.PhysicalMask, third);
             case 0xC5F:
@@ -454,6 +459,17 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
             _ram.Write8(status + (uint)i, bytes[i]);
         }
 
+        return 0;
+    }
+
+    private long ChangeStatus(string path, uint status, uint fields)
+    {
+        if (!Files.ContainsKey(path))
+        {
+            return NotFound;
+        }
+
+        ChangedStatuses.Add((path, [.. Enumerable.Range(0, 0x58).Select(i => _ram.Read8(status + (uint)i))], fields));
         return 0;
     }
 

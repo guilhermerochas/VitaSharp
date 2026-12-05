@@ -117,7 +117,7 @@ public partial class CompatKernelTests
 
         state[0]++;
         SnapshotException other = Assert.ThrowsAny<SnapshotException>(() => LoadState(state));
-        Assert.Contains("version 2", other.Message, StringComparison.Ordinal);
+        Assert.Contains("version 3", other.Message, StringComparison.Ordinal);
     }
 
     /// <summary>With a request ScePspemu did not answer the save waits, and says for what.</summary>

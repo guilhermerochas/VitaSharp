@@ -18,6 +18,7 @@ internal enum CompatHostState
 /// <summary>What the kernel asks ScePspemu's file server for (the request's command word).</summary>
 internal enum CompatHostCommand
 {
+    ChangeStatus = 0xC5D,
     Read = 0xC5E,
     OpenDirectory = 0xC5F,
     RemoveDirectory = 0xC61,
@@ -142,9 +143,9 @@ public sealed partial class CompatKernel
         Memory.Write32(HandshakeWord, HandshakeReady);
     }
 
-    /// <summary>The running thread's call needs ScePspemu: it waits while <paramref name="steps"/> makes its requests.
-    /// Returns what the call answers when it cannot.</summary>
-    internal uint CallHost(string description, Func<CompatHostCall, IEnumerator<CompatHostRequest>> steps)
+    /// <summary>The running thread's call needs ScePspemu: it waits while <paramref name="steps"/> makes its requests,
+    /// the first once ScePspemu is done with <paramref name="before"/>. Returns what the call answers when it cannot.</summary>
+    internal uint CallHost(string description, Func<CompatHostCall, IEnumerator<CompatHostRequest>> steps, CompatFileOperation? before = null)
     {
         if (WaitError != CompatKernelError.Ok)
         {
@@ -156,7 +157,7 @@ public sealed partial class CompatKernel
             return CompatKernelError.NoDevice;
         }
 
-        CompatHostCall? call = StartHostCall(_current, description, steps);
+        CompatHostCall? call = StartHostCall(_current, description, steps, before);
         if (call == null)
         {
             return CompatKernelError.NoMemory;
@@ -173,7 +174,7 @@ public sealed partial class CompatKernel
         return address;
     }
 
-    private CompatHostCall? StartHostCall(CompatThread? thread, string description, Func<CompatHostCall, IEnumerator<CompatHostRequest>> steps)
+    private CompatHostCall? StartHostCall(CompatThread? thread, string description, Func<CompatHostCall, IEnumerator<CompatHostRequest>> steps, CompatFileOperation? before = null)
     {
         if (!_freeHostAreas.TryPop(out uint area))
         {
@@ -193,7 +194,15 @@ public sealed partial class CompatKernel
             _hostCalls[call.Uid] = call;
         }
 
-        Advance(call);
+        if (before is { State: CompatFileOperationState.Running })
+        {
+            before.CallsBehind.Enqueue(call);
+        }
+        else
+        {
+            Advance(call);
+        }
+
         return call;
     }
 

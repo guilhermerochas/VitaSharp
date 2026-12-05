@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=e01832c6b889a5c8d5e4d8e593667bef247e0062f3b30744e743bd344fac4f7a -->
+<!-- pair: psp-compat.pt-BR.md sha256=81eabb9375ea8e3ef399f5d93607986b365781c778f76daa4a50442e6bca1198 -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -144,7 +144,7 @@ device, pointers as the core sees them, the answer is a 64-bit value (an error i
 | `0xC61` remove directory | path | `0xC6A` write | file, buffer, size |
 | `0xC62` seek | file, 64-bit offset, from where | `0xC6B` close | file |
 | `0xC64` close directory | directory | `0xC6C` remove | path |
-| `0xC65` read directory | directory, entry (`0x160` bytes) | `0xC60`, `0xC6F` | device control, file control |
+| `0xC65` read directory | directory, entry (`0x160` bytes) | `0xC60`, `0xC6F` | device control (path), file control (file): then command, input, its size, output, its size |
 | `0xC66` make directory | path, mode | `0xC63`, `0xC6E`, `0xC6D` | start, end, change directory (answers -1) |
 
 ### Boot order seen in VitaSharp
@@ -536,8 +536,9 @@ Slices (40 minutes each, each with synthetic modules):
    state (`CompatKernelReloadTests`: every test of the kernel again, saved and loaded into a new kernel at each step). Left:
    a save waits while ScePspemu has a request of the title's; after that the state is refused with the request's name.
 5. Done: ScePspemu: handshake, requests and answers, the title it names, files (`IoFileMgrForUser`) and
-   `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Left (5b): the asynchronous calls, `sceIoChstat`, `sceIoDevctl`,
-   `sceIoIoctl`, `flash0:`.
+   `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Also done (5b): the asynchronous calls and `sceIoChstat`
+   (`CompatKernelTests.AsyncFiles`): a file that uses them has a kernel thread, so an operation starts and ends at that
+   thread's priority, as on a PSP. Left (5c): `sceIoDevctl`, `sceIoIoctl`, `flash0:`.
 6. Done: the title's picture on the Vita's screen and the controller (`CompatKernelTests.Controller`,
    `PspKernelSourceTests.Screen`): a homebrew that draws with the CPU shows its picture and takes input. Also done (6b):
    `sceDisplayGetFramePerSec`, `sceDisplayIsVsync`, the rapid fire and the two-stick calls of `sceCtrl`.
@@ -556,7 +557,8 @@ Exited|Failed>, modules <name at address>, functions with a handler N, without N
 nothing answers: `compat kernel: no handler: <library> NID 0x... (module <name>), calls N`. Then one line per module
 (`module <name>: file <Module|Pbp>, <status>, size, relocations, start, stop`), one per synchronization object
 (`object <id> <type> <name>: owner <thread|none>, waiting <threads|none>`; a message pipe also says `holds N of N bytes`
-and how many more each waiting thread sends or receives), one per notified callback still to run
+and how many more each waiting thread sends or receives; a `file operation` says
+`<call> of file N <None|Queued|Running|Done>`), one per notified callback still to run
 (`pending callback <id> <name>: thread <name>, notified N, argument 0x...`), what each thread waited for when the title
 went idle (`idle threads:`), the last file refused and why (`last file refused:`), and each variable without an exporter
 (`no exporter: variable <library> NID 0x... (module <name>), places N`). ScePspemu: `ScePspemu: handshake <Ready|Running>,

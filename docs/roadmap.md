@@ -2570,8 +2570,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     processador seguro tira do rif a chave do título e a resposta é 0;
   - UMD, ISO/CSO e homebrew sem assinatura: não têm rif; um Vita sem modificação não os inicia;
   - kit de desenvolvimento (DEX): a falha da licença não impede o início.
-  Falta, nesta ordem: (5b) chamadas de arquivo assíncronas, `sceIoChstat`,
-  `sceIoDevctl`, `sceIoIoctl` e `flash0:`; (7b) do GE: lista com mais
+  Fatia 5b, 1ª parte feita (04/12/2026, feat/compatkernel5b): chamadas de arquivo assíncronas (`sceIo*Async`, espera, poll,
+  callback, prioridade, `sceIoCancel`) e `sceIoChstat`, com as respostas gravadas num PSP pelo pspautotests (testes
+  `CompatKernelTests.AsyncFiles`); F8 com a operação de cada arquivo, o estado dela e quem espera.
+  Falta, nesta ordem: (5c) `sceIoDevctl`, `sceIoIoctl` e `sceIoIoctlAsync` (pedidos `0xC60` e `0xC6F`, argumentos em
+  `docs/notes/psp-compat.md`; falta saber o que o driver do PSP responde sem perguntar ao ScePspemu), `flash0:` e as chamadas
+  assíncronas na saída padrão; `sceIoChdir` não deve exigir que a pasta exista (uOFW `iofilemgr.c`, `xx_dir`) e
+  `sceKernelStartThread` deve religar o dispatch suspenso, como a 1ª operação assíncrona já faz; (7b) do GE: lista com mais
   de 4 milhões de comandos de uma vez, sinais de textura/CLUT (`0x20`-`0x38`), CLUT no estado salvo, chamadas simples num break, tempo do GE; (8) áudio; (9) utilitários,
   savedata, energia, relógio; (10) jogos (módulos cifrados com as chaves do usuário, bibliotecas pela lista do F8).
 - [x] (01/12/2026, substituído pelo kernel reimplementado acima; as fatias a/b ficam para a fonte firmware do console) [P0][G] **`pcbc` aberto: reimplementação própria do boot do núcleo PSP** (decisão do usuário, 29/11/2026; substitui
