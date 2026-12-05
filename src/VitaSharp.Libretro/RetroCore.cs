@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
@@ -223,10 +224,13 @@ internal static unsafe partial class RetroCore
             return;
         }
 
+        long start = Stopwatch.GetTimestamp(), game = start;
         try
         {
             session.Devices.Update(RetroInput.Over(InputState));
-            SendSound(session.RunFrame(Speed()));
+            ReadOnlySpan<short> sound = session.RunFrame(Speed());
+            game = Stopwatch.GetTimestamp();
+            SendSound(sound);
         }
         catch (Exception failure)
         {
@@ -234,7 +238,9 @@ internal static unsafe partial class RetroCore
             AskShutdown();
         }
 
+        long heard = Stopwatch.GetTimestamp();
         Show(session.LatestPicture());
+        session.Speed.Add(start, game, heard, Stopwatch.GetTimestamp(), session.Devices.Pad, session.Pictures);
         if (session.Ended)
         {
             AskShutdown();

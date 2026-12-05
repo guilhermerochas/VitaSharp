@@ -3661,6 +3661,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     valendo. Testes: `LibretroDevicesTests.Options.cs`. Falta o usuário testar no RetroArch, com uma DLL nova e o idioma em português:
     abrir um jogo, Menu rápido > Opções do núcleo, e ver os textos e as escolhas de antes.
   - [x] O core grava o próprio log em `system/VitaSharp/vitasharp.log`, com os primeiros apertos de cada botão.
+  - [ ] [P1] Call of Duty: Declassified trava e responde com atraso no RetroArch (04/12/2026): ~18,6 fps em gameplay, contra 27 a 30 no
+    desktop no mesmo PC. A causa não está confirmada. No frontend mínimo o mesmo core fez 29,5 fps no combate da 1ª missão (30 s, sem
+    travadas). O log do core agora mede cada parte (`libretro: speed:`, docs/notes/libretro.md).
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN). Custo medido do caminho atual (GTX 1650, Call of
     Duty: Declassified em gameplay, 30 fps, 960x544, frontend mínimo): por imagem, 0,65 ms da GPU copiando para a memória do PC, 0,29 ms
     da thread da GPU e 0,35 ms por chamada de vídeo (cópia de 2 MB no frontend). Somam 1,3 ms, mas em três lugares que trabalham ao mesmo
@@ -3820,6 +3823,9 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P2][P] **Core libretro: linha de velocidade no log a cada 10 s** (fix/codlag, `SpeedLogTests`): fps do jogo,
+  tempo da GPU e da thread da GPU, espera do jogo, atraso do botão e da imagem, tempo do frontend e clock da GPU (NVIDIA). O que testar: no
+  RetroArch, com uma DLL nova, jogar 2 minutos; `system/VitaSharp/vitasharp.log` tem linhas `libretro: speed:`.
 - (04/12/2026, falta testar) [P1][M] **Vulkan device lost ao carregar um estado logo no começo do boot** (fix/earlystate,
   `ATenBitFloatSurfaceStartsWithItsGuestMemory`, `AStateIsLoadedBeforeTheFirstFrame`): uma superfície U2F10F10F10 (4 bytes por pixel no
   Vita, 8 na imagem) era copiada da memória do jogo sem converter, e a cópia lia além do fim do buffer. O que testar: no RetroArch, com

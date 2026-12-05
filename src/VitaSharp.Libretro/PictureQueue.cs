@@ -53,6 +53,16 @@ internal sealed class PictureQueue
     private Picture _newest = new();
     private Picture _shown = new();
     private bool _unseen;
+    private DelayMeter _delay;
+
+    /// <summary>The mean time a picture waited for the frontend, since the last call (ms).</summary>
+    public double TakeDelay()
+    {
+        lock (_lock)
+        {
+            return _delay.Take();
+        }
+    }
 
     /// <summary>The picture the GPU worker draws next.</summary>
     public Picture Drawing { get; private set; } = new();
@@ -63,6 +73,7 @@ internal sealed class PictureQueue
         lock (_lock)
         {
             (Drawing, _newest) = (_newest, Drawing);
+            _delay.Start();
             _unseen = true;
         }
     }
@@ -90,6 +101,7 @@ internal sealed class PictureQueue
             if (_unseen)
             {
                 (_shown, _newest) = (_newest, _shown);
+                _delay.End();
                 _unseen = false;
             }
 

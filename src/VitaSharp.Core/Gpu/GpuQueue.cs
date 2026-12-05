@@ -942,6 +942,9 @@ public sealed partial class GpuQueue : IDisposable
 
     private static long s_displayHoldTicks, s_displayHoldCount;
 
+    /// <summary>Stopwatch ticks the worker was held for the display so far (<see cref="CountDisplayHold"/>).</summary>
+    public static long DisplayHoldTicks => Interlocked.Read(ref s_displayHoldTicks);
+
     /// <summary>The worker held the GPU from <paramref name="t0"/> until the display released the buffer the next scene
     /// renders into (Gxm's fragment sync object wait, <see cref="WorkerWait"/>): counted in the PERF guest waits line.</summary>
     public static void CountDisplayHold(long t0)

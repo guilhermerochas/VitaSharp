@@ -26,7 +26,7 @@ public sealed class PerfWindow
         Mark now = Take(frame);
         string? line = _previous is { } before ? Format(before, now, Environment.ProcessorCount) : null;
         _previous = now;
-        return line;
+        return line != null && GpuClocks.Describe() is { } clocks ? $"{line}; {clocks}" : line;
     }
 
     private static Mark Take(long frame)

@@ -44,6 +44,7 @@ internal sealed partial class GameSession : IDisposable
             Memory = GuestMemory.Instance,
             Model = ConsoleIdentity.ParseModel(CoreOptions.Get(CoreOptions.Console)),
         });
+        Speed = new SpeedLog(_emulator);
         _rendererOptions = new VulkanRendererOptions
         {
             ShaderCacheDir = shaderCache,
@@ -88,6 +89,9 @@ internal sealed partial class GameSession : IDisposable
 
     public PictureQueue Pictures { get; } = new();
 
+    /// <summary>The log's line of how fast the game runs.</summary>
+    public SpeedLog Speed { get; }
+
     /// <summary>The newest picture, with the system's dialog over it when one is open, and the mouse's pointer.</summary>
     public Picture LatestPicture() => _devices.Cursor.Over(_dialogs.Over(Pictures.Latest()));
 
@@ -125,6 +129,7 @@ internal sealed partial class GameSession : IDisposable
         {
             _pace.Dispose(); // the guest's threads end by themselves only while their clock goes on
             _rendererChange.Wait();
+            Speed.Finish();
             _devices.TurnOff();
             _emulator.Dispose();
             _dialogs.Dispose();

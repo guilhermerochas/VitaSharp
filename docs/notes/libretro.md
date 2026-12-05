@@ -313,6 +313,12 @@ RetroArch writes no log file unless the player turns it on, so the core keeps it
 `libretro: input:`, and the first ten touches have their place in the game, the frontend's pointer, and the system's pointer and the
 window's size (Windows); keys of the keyboard have no name there.
 
+Every 600 calls of `retro_run` (ten seconds at 60 Hz) `SpeedLog.cs` writes `libretro: speed:`: the game's frames per second; per frame, the
+GPU thread's work and waits and the game's wait for GPU and display; the time from a button's change to the game's read of it, and from a
+finished picture to the frontend's call that takes it; and the calls per second with the time each part of a call takes, `frontend` being
+the time between two calls. A `PERF window` line follows, with the GPU time, the machine's load and, on NVIDIA, the GPU's clocks. Every
+sixth time the log also gets the periodic report of the desktop (`SessionReport.PeriodicLines`: threads, GC, GPU).
+
 ### Devices
 
 `CoreDevices.cs` gives the game's `HostServices` what the desktop gives them, from the frontend where it has the device and
