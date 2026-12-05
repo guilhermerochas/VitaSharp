@@ -26,7 +26,55 @@ public sealed partial class Audio : HleModule
         /// or stopped while the port is open (developer capture) reopens or closes it at the next grain.</summary>
         public string DumpName = "";
         public int DumpGen;
+        /// <summary>Held by the call that uses the port, also while its output waits (<see cref="PortTurn"/>).</summary>
         public readonly object Lock = new();
+        /// <summary>The host stream is asked or replaced under it; nothing waits for guest time holding it.</summary>
+        public readonly object StreamLock = new();
+    }
+
+    /// <summary>
+    /// A port's lock, held by one call at a time. The holder sleeps and takes a core back inside it (an output, a microphone
+    /// grain), so a thread that finds it taken waits without its own core: the holder may need that one.
+    /// </summary>
+    readonly ref struct PortTurn
+    {
+        static readonly Func<string> s_waiting = () => "waiting for another thread's call on the audio port";
+
+        readonly object _sync;
+
+        public PortTurn(object sync)
+        {
+            _sync = sync;
+            if (!Monitor.TryEnter(sync))
+            {
+                Wait(sync);
+            }
+        }
+
+        static void Wait(object sync)
+        {
+            GuestThread? self = GuestThread.Current;
+            Func<string>? previous = self?.HostActivity;
+            if (self != null)
+            {
+                self.HostActivity = s_waiting; // F8 thread list
+            }
+
+            using (Scheduler.Block())
+            {
+                Monitor.Enter(sync);
+            }
+
+            if (self != null)
+            {
+                self.HostActivity = previous;
+            }
+        }
+
+        public void Dispose()
+        {
+            Monitor.Exit(_sync);
+        }
     }
 
     readonly Dictionary<int, Port> _ports = new();
@@ -125,7 +173,12 @@ public sealed partial class Audio : HleModule
 
         if (p.Stats != null) AudioDiagnostics.ClosePort(p.Stats);
         p.Stream?.Dispose();
-        lock (p.Lock) { p.Dump?.Dispose(); p.Dump = null; }
+        using (new PortTurn(p.Lock))
+        {
+            p.Dump?.Dispose();
+            p.Dump = null;
+        }
+
         return 0;
     }
 
@@ -168,7 +221,7 @@ public sealed partial class Audio : HleModule
     {
         var p = Get(port);
         if (p == null) return ERR_INVALID_PORT;
-        lock (p.Lock)
+        using (new PortTurn(p.Lock))
         {
             if (p.DumpGen != AudioDump.Generation)
             {
@@ -251,7 +304,7 @@ public sealed partial class Audio : HleModule
     {
         var p = Get(port);
         if (p == null) return ERR_INVALID_PORT;
-        lock (p.Lock)
+        using (new PortTurn(p.Lock))
         {
             if (len > 0) p.Grain = len;
             // the dump's WAV header has the rate it was opened with: a new rate starts a new file (the shell's music
@@ -265,8 +318,11 @@ public sealed partial class Audio : HleModule
             if (mode >= 0) p.Channels = mode == 0 ? 1 : 2;
             if (len > 0 || freq > 0)
             {
-                p.Stream?.Dispose();
-                p.Stream = OpenHostStream(Emu?.Host.Audio, p.Freq, 2, p.Grain, $"sceAudioOutSetConfig port {port}");
+                lock (p.StreamLock)
+                {
+                    p.Stream?.Dispose();
+                    p.Stream = OpenHostStream(Emu?.Host.Audio, p.Freq, 2, p.Grain, $"sceAudioOutSetConfig port {port}");
+                }
             }
             if (p.Stats != null) AudioDiagnostics.Reconfigure(p.Stats, p.Grain, p.Freq, p.Channels, p.Stream);
         }
@@ -316,7 +372,8 @@ public sealed partial class Audio : HleModule
     {
         var p = Get(port);
         if (p == null) return ERR_INVALID_PORT;
-        lock (p.Lock)
+        // not the port's turn: the driver answers while an output sleeps
+        lock (p.StreamLock)
         {
             // the hardware port is double-buffered: at most one grain waits behind the one playing. The host queue is
             // deeper to survive scheduling jitter, so report the hardware-visible amount.
