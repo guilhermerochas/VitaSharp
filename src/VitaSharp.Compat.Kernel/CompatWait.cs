@@ -37,6 +37,9 @@ public enum CompatWaitKind
 
     /// <summary>ScePspemu's answer to request <see cref="CompatWait.Uid"/>.</summary>
     Host,
+
+    /// <summary>A file's next asynchronous operation (<see cref="CompatWait.Uid"/>): its thread's own wait.</summary>
+    FileOperation,
 }
 
 /// <summary>One wait of a thread. A callback that runs meanwhile has its own; this one goes on after it.</summary>

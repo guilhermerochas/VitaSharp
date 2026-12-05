@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=256a6f228d8eb57566029c722754d8cfb94e4574f3dbb2a38ad85fab0d666224 -->
+<!-- pair: psp-compat.md sha256=9f8bdee4a0194348b1968e489bab19680c9d63cd01a7d95ec6b23624e29b54fe -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -516,8 +516,9 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
    dele (`CompatKernelReloadTests`: todos os testes do kernel de novo, salvos e carregados num kernel novo a cada passo).
    Falta: o salvamento espera enquanto o ScePspemu tem um pedido do título; se ele não responde, é recusado com o nome do pedido.
 5. Feita: ScePspemu: handshake, pedidos e respostas, o título que ele indica, arquivos (`IoFileMgrForUser`) e
-   `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Falta (5b): as chamadas assíncronas, `sceIoChstat`,
-   `sceIoDevctl`, `sceIoIoctl`, `flash0:`.
+   `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Também feito (5b): as chamadas assíncronas e o
+   `sceIoChstat` (`CompatKernelTests.AsyncFiles`): um arquivo que as usa tem uma thread do kernel, então uma operação começa e
+   termina na prioridade dessa thread, como num PSP. Falta (5c): `sceIoDevctl`, `sceIoIoctl`, `flash0:`.
 6. Feita: a imagem do título na tela do Vita e o controle (`CompatKernelTests.Controller`, `PspKernelSourceTests.Screen`):
    um homebrew que desenha pela CPU mostra a imagem e recebe entrada. Falta (6b): `sceDisplayGetFramePerSec`,
    `sceDisplayIsVsync`, o tiro rápido e as chamadas de dois analógicos do `sceCtrl`.
@@ -535,7 +536,8 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
 Exited|Failed>, modules <nome at endereço>, functions with a handler N, without N`, e uma linha por função importada que
 nada atende: `compat kernel: no handler: <biblioteca> NID 0x... (module <nome>), calls N`. Depois, uma linha por módulo
 (`module <nome>: file <Module|Pbp>, <estado>, tamanho, relocações, start, stop`), uma por objeto de sincronização
-(`object <id> <tipo> <nome>: owner <thread|none>, waiting <threads|none>`), uma por callback notificado que ainda não rodou
+(`object <id> <tipo> <nome>: owner <thread|none>, waiting <threads|none>`; um `file operation` diz
+`<chamada> of file N <None|Queued|Running|Done>`), uma por callback notificado que ainda não rodou
 (`pending callback <id> <nome>: thread <nome>, notified N, argument 0x...`), o que cada thread esperava quando o
 título ficou parado (`idle threads:`), o último arquivo recusado e o motivo (`last file refused:`) e cada variável sem quem
 exporte (`no exporter: variable <biblioteca> NID 0x... (module <nome>), places N`). O ScePspemu: `ScePspemu: handshake

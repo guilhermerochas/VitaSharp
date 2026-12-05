@@ -38,7 +38,7 @@ public sealed class CompatThread(int uid, string name, uint entry, int priority,
 
     public uint Entry => entry;
 
-    public int Priority => priority;
+    public int Priority { get; set; } = priority;
 
     public uint StackAddress => stackAddress;
 

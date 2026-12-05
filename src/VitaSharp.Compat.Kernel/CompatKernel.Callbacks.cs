@@ -109,7 +109,7 @@ public sealed partial class CompatKernel
         return true;
     }
 
-    private static bool CanRunCallback(CompatThread thread)
+    internal static bool CanRunCallback(CompatThread thread)
     {
         return thread.Status == CompatThreadStatus.Waiting && thread.Wait.RunsCallbacks && thread.Frames.Count < DeepestCallback && thread.NotifiedCallback != null;
     }

@@ -45,6 +45,7 @@ public sealed partial class CompatKernel
     private const string ThreadReturnName = "threadReturn";
     private const string CallbackReturnName = "callbackReturn";
     private const string InterruptReturnName = "interruptReturn";
+    private const string FileThreadName = "fileThread";
 
     private readonly AllegrexCore _core;
     private readonly int _clockMhz;
@@ -53,6 +54,7 @@ public sealed partial class CompatKernel
     private uint _threadReturnCode;
     private uint _callbackReturnCode;
     private uint _interruptReturnCode;
+    private uint _fileThreadCode;
     private readonly Dictionary<int, uint> _memoryBlocks = [];
     private int _lastUid;
     private long _skippedUs;
@@ -79,6 +81,7 @@ public sealed partial class CompatKernel
         _threadReturnCode = _linker.AddHandler("", ThreadReturnName, ThreadReturned);
         _callbackReturnCode = _linker.AddHandler("", CallbackReturnName, CallbackReturned);
         _interruptReturnCode = _linker.AddHandler("", InterruptReturnName, InterruptReturned);
+        _fileThreadCode = _linker.AddHandler("", FileThreadName, RunFileThread);
         ThreadLibrary.Register(_linker);
         MemoryLibrary.Register(_linker);
         ModuleLibrary.Register(_linker);
@@ -101,6 +104,7 @@ public sealed partial class CompatKernel
         }
 
         FileLibrary.Register(_linker);
+        AsyncFileLibrary.Register(_linker);
         SystemLibrary.Register(_linker);
         core.TrapHandler = OnTrap;
     }
@@ -286,7 +290,10 @@ public sealed partial class CompatKernel
         Memory.Write32(InterruptReturnAddress, CompatLinker.SyscallInstruction(_interruptReturnCode));
         Memory.Write32(InterruptReturnAddress + 4, InstructionBranchToSelf);
         Memory.Write32(InterruptReturnAddress + 8, 0);
-        Memory.CodeWritten(CallbackReturnAddress, InterruptReturnAddress + 12 - CallbackReturnAddress);
+        Memory.Write32(FileThreadAddress, CompatLinker.SyscallInstruction(_fileThreadCode));
+        Memory.Write32(FileThreadAddress + 4, InstructionBranchBack);
+        Memory.Write32(FileThreadAddress + 8, 0);
+        Memory.CodeWritten(CallbackReturnAddress, FileThreadAddress + 12 - CallbackReturnAddress);
         _core.Reset(ExceptionVector);
         _core.Status = RunningStatus;
         _core.EBase = ExceptionVector;

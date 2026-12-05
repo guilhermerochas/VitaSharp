@@ -91,6 +91,9 @@ public static class CompatKernelError
     public const uint NoDevice = 0x80020321;
     public const uint BadFileDescriptor = 0x80020323;
     public const uint InvalidSeek = 0x80020324;
+    public const uint UnsupportedOperation = 0x80020325;
+    public const uint AsyncBusy = 0x80020329;
+    public const uint NoAsyncOperation = 0x8002032A;
     public const uint NoCurrentDirectory = 0x8002032C;
     public const uint NameTooLong = 0x8002032D;
     public const uint SoundNotInitialized = 0x80260001;

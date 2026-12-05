@@ -1,15 +1,54 @@
 namespace VitaSharp.Core.Compat.Kernel;
 
 /// <summary>A file or directory the title has open.</summary>
-/// <param name="HostId">ScePspemu's id of it.</param>
-internal sealed record CompatFile(int Id, uint HostId, string Path, uint Flags, bool IsDirectory)
+internal sealed class CompatFile(int id, string path, uint flags, bool isDirectory)
 {
     private const uint FlagRead = 1;
     private const uint FlagWrite = 2;
 
+    public int Id => id;
+
+    public string Path => path;
+
+    public uint Flags => flags;
+
+    public bool IsDirectory => isDirectory;
+
+    /// <summary>ScePspemu's id of it, while it <see cref="IsOpen"/> there.</summary>
+    public uint HostId { get; set; }
+
+    public bool IsOpen { get; set; }
+
+    /// <summary>Its <see cref="CompatFileOperation"/>; 0: none yet.</summary>
+    public int OperationUid { get; set; }
+
+    /// <summary>The priority of its asynchronous operations; negative: the asking thread's.</summary>
+    public int AsyncPriority { get; set; }
+
+    /// <summary>The callback notified as an operation ends; 0: none.</summary>
+    public int CallbackUid { get; set; }
+
+    public uint CallbackArgument { get; set; }
+
     public bool CanRead => !IsDirectory && (Flags & FlagRead) != 0;
 
     public bool CanWrite => !IsDirectory && (Flags & FlagWrite) != 0;
+
+    public static CompatFile? Transfer(CompatStateStream stream, CompatFile? file)
+    {
+        return stream.Object(
+            file,
+            kept => new CompatFile(stream.Value(kept?.Id ?? 0), stream.Name(kept?.Path), stream.Value(kept?.Flags ?? 0), stream.Value(kept?.IsDirectory ?? false)),
+            kept =>
+            {
+                kept.HostId = stream.Value(kept.HostId);
+                kept.IsOpen = stream.Value(kept.IsOpen);
+                kept.OperationUid = stream.Value(kept.OperationUid);
+                kept.AsyncPriority = stream.Value(kept.AsyncPriority);
+                kept.CallbackUid = stream.Value(kept.CallbackUid);
+                kept.CallbackArgument = stream.Value(kept.CallbackArgument);
+            });
+    }
 }
 
 /// <summary>The compat kernel's open files and the paths titles name them by.</summary>
@@ -31,8 +70,8 @@ public sealed partial class CompatKernel
         return _files.GetValueOrDefault((int)id);
     }
 
-    /// <summary>Gives an open file the lowest free id.</summary>
-    internal uint AddFile(uint hostId, string path, uint flags, bool isDirectory)
+    /// <summary>Gives a file the lowest free id; <paramref name="hostId"/> is null while ScePspemu did not open it.</summary>
+    internal CompatFile AddFile(uint? hostId, string path, uint flags, bool isDirectory)
     {
         int id = FirstFileId;
         while (_files.ContainsKey(id))
@@ -40,12 +79,18 @@ public sealed partial class CompatKernel
             id++;
         }
 
+        CompatFile added = new(id, path, flags, isDirectory)
+        {
+            HostId = hostId ?? 0,
+            IsOpen = hostId != null,
+            AsyncPriority = AsyncPriority,
+        };
         lock (_tablesLock)
         {
-            _files[id] = new CompatFile(id, hostId, path, flags, isDirectory);
+            _files[id] = added;
         }
 
-        return (uint)id;
+        return added;
     }
 
     internal void RemoveFile(CompatFile removed)
@@ -53,6 +98,11 @@ public sealed partial class CompatKernel
         lock (_tablesLock)
         {
             _files.Remove(removed.Id);
+        }
+
+        if (OperationOf(removed) is { } operation)
+        {
+            EndFileThread(operation);
         }
     }
 
