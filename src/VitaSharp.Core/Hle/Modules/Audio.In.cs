@@ -227,7 +227,7 @@ public sealed partial class Audio
             return IN_ERR_INVALID_POINTER;
         }
 
-        lock (inPort.Lock)
+        using (new PortTurn(inPort.Lock))
         {
             WaitForInGrain(inPort);
             MicrophoneFeed feed = EnsureMicFeed(inPort);

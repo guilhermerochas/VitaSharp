@@ -612,28 +612,45 @@ public sealed partial class GpuQueue : IDisposable
 
             return Enqueue(cmd);
         }
+
+        return SubmitInTurn(cmd, pid);
+    }
+
+    /// <summary>The old arbitration (<see cref="InterleaveScenes"/> off): waits while another process has a scene open.</summary>
+    internal long SubmitInTurn(GpuCommand cmd, int pid)
+    {
         lock (_sceneLock)
         {
-            if (pid != 0 && _sceneOwner != 0 && _sceneOwner != pid)
+            if (pid == 0 || _sceneOwner == 0 || _sceneOwner == pid)
             {
-                using Scheduler.Blocked blocked = Kernel.Scheduler.Block();
-                while (_sceneOwner != 0 && _sceneOwner != pid && !_stopping)
-                {
-                    Monitor.Wait(_sceneLock, 50);
-                }
+                return EnqueueInTurn(cmd, pid);
             }
-            long seq = Enqueue(cmd);
-            if (pid != 0 && cmd is BeginSceneCommand)
+
+            using Scheduler.Blocked blocked = Kernel.Scheduler.Block(_sceneLock);
+            while (_sceneOwner != 0 && _sceneOwner != pid && !_stopping)
             {
-                _sceneOwner = pid;
+                Monitor.Wait(_sceneLock, 50);
             }
-            else if (cmd is EndSceneCommand && _sceneOwner == pid && pid != 0)
-            {
-                _sceneOwner = 0;
-                Monitor.PulseAll(_sceneLock);
-            }
-            return seq;
+
+            return EnqueueInTurn(cmd, pid); // before it leaves the lock for a core: its turn is now
         }
+    }
+
+    /// <summary>Queues the command of the process whose turn it is and tracks its scene (<see cref="_sceneLock"/> held).</summary>
+    private long EnqueueInTurn(GpuCommand cmd, int pid)
+    {
+        long seq = Enqueue(cmd);
+        if (pid != 0 && cmd is BeginSceneCommand)
+        {
+            _sceneOwner = pid;
+        }
+        else if (cmd is EndSceneCommand && _sceneOwner == pid && pid != 0)
+        {
+            _sceneOwner = 0;
+            Monitor.PulseAll(_sceneLock);
+        }
+
+        return seq;
     }
 
     public long Submit(GpuCommand cmd)

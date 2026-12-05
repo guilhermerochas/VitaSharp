@@ -7051,6 +7051,15 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   mutex. Corrigido (fix/serializehang, falta testar): uma thread à frente do tempo real dormia, antes de bloquear, com o lock do objeto
   em que bloqueia; com a emulação pausada o relógio não anda, e o salvamento esperava esse lock. O defeito era do núcleo comum. Teste:
   `SaveStateLockedObjectTests`. O que testar: no RetroArch, com uma DLL nova, salvar e carregar estado várias vezes num jogo.
+- [x] [P2][S] **Outras travas do mesmo tipo ao salvar, pausar ou fechar** (04/12/2026). Corrigido (fix/gpulock, falta testar): a espera
+  pelo sinal da GPU (`sceGpuSignalWait`), a espera pela cena de outro processo, o vídeo lido pelo jogo (`sceMp4`) e os avisos de
+  localização dormiam no ritmo da CPU com um lock que a GPU, o F8 ou a carga de estado usam. O que testar: nada específico; salvar,
+  carregar e capturar com F8 continuam normais.
+- [x] [P2][S] **Uma chamada na porta de áudio podia travar o jogo enquanto o som tocava** (04/12/2026). Corrigido (fix/gpulock, falta
+  testar): a thread que toca esperava um núcleo com a porta presa, e outra thread esperava a porta com esse núcleo. Vale para tocar,
+  consultar, configurar e fechar a porta, e para o microfone. Quem espera a porta agora larga o núcleo e aparece na lista de threads do
+  F8; `sceAudioOutGetRestSample` responde enquanto o som toca, como no console. Teste: `AudioPortTurnTests`. O que testar: nada
+  específico; o som dos jogos continua normal.
 - [x] [P1][M] **Um programa do Vita alcançava arquivos fora da pasta de dados** (03/12/2026): no Windows, um caminho com uma
   unidade depois de `ux0:` abria o disco do PC; um título `../..` nas montagens do SceAppMgr e do SceAppUtil, a assinatura de
   troféus, o LiveArea, os temas e o pkg também saíam da pasta, e um save state podia abrir ou apagar um arquivo do PC como

@@ -1,5 +1,6 @@
 using VitaSharp.Core;
 using VitaSharp.Core.Cpu;
+using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Loader;
@@ -65,13 +66,16 @@ public sealed class SaveStateLockedObjectTests : IDisposable
     private static void TimeStandsStill()
     {
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        long pauses = (long)(GC.GetTotalPauseDuration().TotalSeconds * System.Diagnostics.Stopwatch.Frequency);
         GuestClock.HostTimestampForTest = () => now;
+        GuestClock.HostPauseForTest = () => pauses; // a collection's pause taken off a time that stands moves it back
         GuestClock.RunUntil(GuestClock.Ticks);
     }
 
     private static void TimeGoesOn()
     {
         GuestClock.HostTimestampForTest = null;
+        GuestClock.HostPauseForTest = null;
         GuestClock.RunFreely();
     }
 
@@ -121,6 +125,7 @@ public sealed class SaveStateLockedObjectTests : IDisposable
         CpuCore.InstructionsPerSecond = 100_000; // a call into the kernel is milliseconds of the thread's time
         GuestThread locker = StartLocker(uid);
         Until(() => locker.Core.InThrottle && locker.CurrentWaitSync is Mutex, "the thread to sleep before it blocks");
+        GC.Collect();
         Assert.True(GuestClock.AtLimit);
 
         KernelSnapshot.LockWaitMs = Timeout.Infinite; // the save's own way out would hide a lock that is kept
@@ -191,6 +196,145 @@ public sealed class SaveStateLockedObjectTests : IDisposable
         TimeGoesOn();
         _harness.Join(waiter);
         Assert.Equal(0, result);
+    }
+
+    /// <summary>How long a test gives a thread that needs a lock before it calls that a hang (no result depends on it).</summary>
+    private static readonly TimeSpan s_hang = TimeSpan.FromSeconds(30);
+
+    /// <summary>Runs <paramref name="body"/> on a host thread; it ends although a guest thread sleeps off its lead.</summary>
+    private static void Ends(Action body, string what)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() => failure = Record.Exception(body)) { IsBackground = true };
+        thread.Start();
+        Assert.True(thread.Join(s_hang), what);
+        Assert.Null(failure);
+    }
+
+    /// <summary>A guest thread that runs <paramref name="body"/> 50 ms ahead of a clock that stands still, asleep where it
+    /// blocks.</summary>
+    private GuestRun StartAhead(Action body)
+    {
+        CpuCore.InstructionsPerSecond = CpuCore.DefaultClockHz;
+        TimeStandsStill();
+        GuestRun run = _harness.Start(thread =>
+        {
+            thread.Core.ResetThrottle();
+            thread.Core.ChargeInstructions(CpuCore.DefaultClockHz / 20);
+            body();
+        });
+        Until(() => run.Thread.Core.InThrottle && run.Thread.BlockedInHost, "the thread to sleep before it blocks");
+        return run;
+    }
+
+    /// <summary>The GPU signals its finished work under the lock sceGpuSignalWait waits on: it must finish while the
+    /// emulation is paused, where a capture or the end of the game waits for it.</summary>
+    [Fact]
+    public void AThreadAheadOfTimeInAGpuSignalWaitDoesNotKeepTheGpuFromFinishing()
+    {
+        uint seen = _harness.Word(GpuQueue.SignalCount);
+        uint notification = _harness.Word(0);
+        GpuEs4 driver = _harness.Module<GpuEs4>();
+        int result = -1;
+        GuestRun waiter = StartAhead(() => result = Call(driver, "sceGpuSignalWait", seen, 0u));
+
+        _emu.Gpu.Notify(notification, 7);
+        EmulationPause.Pause("test");
+        try
+        {
+            Ends(_emu.Gpu.WaitIdle, "the GPU waits for the signal lock");
+            Assert.Equal(7u, GuestMemory.R32(notification));
+        }
+        finally
+        {
+            EmulationPause.Resume("test");
+        }
+
+        TimeGoesOn();
+        _harness.Join(waiter); // the signal came while it was on its way to wait
+        Assert.Equal(0, result);
+        Assert.Equal(GpuQueue.SignalCount, GuestMemory.R32(seen));
+    }
+
+    /// <summary>Without interleaved scenes a process waits for the other's scene: the other one can still end it, and the
+    /// waiting command goes after it.</summary>
+    [Fact]
+    public void AThreadAheadOfTimeThatWaitsForAnotherProcessesSceneDoesNotKeepItOpen()
+    {
+        using var queue = new GpuQueue();
+        queue.SubmitInTurn(new BeginSceneCommand { Width = 960, Height = 544 }, 1);
+        long end = 0, begin = 0;
+        GuestRun waiter = StartAhead(() => begin = queue.SubmitInTurn(new BeginSceneCommand { Width = 960, Height = 544 }, 2));
+
+        Ends(() => end = queue.SubmitInTurn(new EndSceneCommand(), 1), "the scene cannot end");
+        TimeGoesOn();
+        _harness.Join(waiter);
+        Assert.Equal(end + 1, begin);
+        Ends(() => queue.SubmitInTurn(new EndSceneCommand(), 2), "the second scene cannot end");
+    }
+
+    /// <summary>The F8 thread list reads a movie's progress while the game is paused; a cancel that comes while the
+    /// streaming thread is on its way to wait still ends it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AThreadAheadOfTimeThatWaitsForAMovieDoesNotKeepItsProgress(bool demuxer)
+    {
+        var movie = new Mp4.MovieStream("", "app0:movie.mp4");
+        if (!demuxer)
+        {
+            movie.SetTotal(Mp4.CallbackReadBlock);
+            movie.Delivered(0, Mp4.CallbackReadBlock);
+        }
+
+        bool more = true;
+        GuestRun waiter = StartAhead(() => more = demuxer ? movie.Total() > 0 : movie.NextBlock(out _));
+
+        Ends(() => movie.Progress(), "the movie's progress waits for the thread");
+        Ends(demuxer ? movie.End : movie.Cancel, "the movie cannot be stopped");
+        TimeGoesOn();
+        _harness.Join(waiter);
+        Assert.False(more);
+    }
+
+    /// <summary>A source without a position (the callback thread goes straight to its wait) that costs the thread that
+    /// looks at it 50 ms of its time.</summary>
+    private sealed class SlowSource : VitaSharp.Core.Host.ILocationSource
+    {
+        public VitaSharp.Core.Host.LocationFix? Current
+        {
+            get
+            {
+                GuestThread.Current?.Core.ChargeInstructions(CpuCore.DefaultClockHz / 20);
+                return null;
+            }
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    /// <summary>A state load lets the location callback thread go with the emulation paused.</summary>
+    [Fact]
+    public void ALocationThreadAheadOfTimeCanBeLetGo()
+    {
+        _emu.Host.Location = new SlowSource();
+        Location location = _harness.Module<Location>();
+        uint handle = _harness.Alloc(0x80);
+        Assert.Equal(0, Call(location, "sceLocationOpen", new Ptr<uint>(handle), 2u, 1u));
+        uint callback = _harness.Alloc(16);
+        Linker.WriteHleStub(callback, _emu.Hle.RegisterHostFunction("location callback", context => context.Return(0)), 0);
+        _emu.Code.Invalidate(callback, 16);
+        CpuCore.InstructionsPerSecond = CpuCore.DefaultClockHz;
+        TimeStandsStill();
+        Assert.Equal(0, Call(location, "sceLocationStartLocationCallback", GuestMemory.R32(handle), 10u, callback, 0u));
+        GuestThread thread = Assert.Single(_emu.Kernel.Threads, t => t.Name == Location.CallbackThreadName);
+        Until(() => thread.Core.InThrottle && thread.BlockedInHost, "the thread to sleep before it blocks");
+
+        Ends(() => Assert.True(((IServiceThreadOwner)location).ReleaseServiceThread(thread)), "the load waits for the location thread");
+        TimeGoesOn();
+        Until(() => !thread.IsLive, "the thread let go to end");
     }
 
     /// <summary>An object another thread keeps locked does not hang a save: it tries again, says which object it is, and
