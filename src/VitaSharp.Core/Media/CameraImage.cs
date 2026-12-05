@@ -367,6 +367,112 @@ public static class CameraImage
         }
     }
 
+    /// <summary>The reverse of <see cref="Encode"/>: a Vita camera frame (its planes, <paramref name="stride"/> in pixels)
+    /// back to RGBA (<paramref name="width"/> x <paramref name="height"/>, top-down), for the F8 capture of what the game
+    /// read. Rows missing from a plane stay black; an unknown format is grey.</summary>
+    public static void Decode(ReadOnlySpan<byte> iPlane, ReadOnlySpan<byte> uPlane, ReadOnlySpan<byte> vPlane, int format, bool fullRange,
+        int width, int height, int stride, Span<byte> rgba)
+    {
+        if (stride < width)
+        {
+            stride = width;
+        }
+
+        rgba[..(width * height * 4)].Clear();
+        for (int y = 0; y < height; y++)
+        {
+            Span<byte> row = rgba.Slice(y * width * 4, width * 4);
+            for (int x = 0; x < width; x++)
+            {
+                int o = x * 4;
+                int r;
+                int g;
+                int b;
+                int a = 255;
+                switch (format)
+                {
+                    case VitaCameraFormat.Argb:
+                    case VitaCameraFormat.Abgr:
+                    {
+                        int i = (y * stride + x) * 4;
+                        if (i + 4 > iPlane.Length)
+                        {
+                            return;
+                        }
+
+                        // ABGR: bytes R, G, B, A (u32 0xAABBGGRR); ARGB: bytes B, G, R, A (u32 0xAARRGGBB)
+                        bool argb = format == VitaCameraFormat.Argb;
+                        r = argb ? iPlane[i + 2] : iPlane[i];
+                        g = iPlane[i + 1];
+                        b = argb ? iPlane[i] : iPlane[i + 2];
+                        a = iPlane[i + 3];
+                        break;
+                    }
+                    case VitaCameraFormat.Raw8:
+                    {
+                        int i = y * stride + x;
+                        if (i >= iPlane.Length)
+                        {
+                            return;
+                        }
+
+                        (r, g, b) = FromYuv(iPlane[i], 128, 128, fullRange);
+                        break;
+                    }
+                    case VitaCameraFormat.Yuv422Packed:
+                    {
+                        int pair = y * stride * 2 + (x & ~1) * 2;
+                        if (pair + 4 > iPlane.Length)
+                        {
+                            return;
+                        }
+
+                        (r, g, b) = FromYuv(iPlane[pair + (x & 1) * 2], iPlane[pair + 1], iPlane[pair + 3], fullRange);
+                        break;
+                    }
+                    case VitaCameraFormat.Yuv422Planar:
+                    case VitaCameraFormat.Yuv420Planar:
+                    {
+                        int i = y * stride + x;
+                        int chromaRow = format == VitaCameraFormat.Yuv420Planar ? y / 2 : y;
+                        int c = chromaRow * (stride / 2) + x / 2;
+                        if (i >= iPlane.Length)
+                        {
+                            return;
+                        }
+
+                        int u = c < uPlane.Length ? uPlane[c] : 128;
+                        int v = c < vPlane.Length ? vPlane[c] : 128;
+                        (r, g, b) = FromYuv(iPlane[i], u, v, fullRange);
+                        break;
+                    }
+                    default:
+                        r = 128;
+                        g = 128;
+                        b = 128;
+                        break;
+                }
+
+                row[o] = (byte)r;
+                row[o + 1] = (byte)g;
+                row[o + 2] = (byte)b;
+                row[o + 3] = (byte)a;
+            }
+        }
+    }
+
+    /// <summary>BT.601 YCbCr back to RGB (the inverse of <see cref="Luma"/>, <see cref="ChromaU"/>, <see cref="ChromaV"/>).</summary>
+    private static (int R, int G, int B) FromYuv(int luma, int u, int v, bool full)
+    {
+        float y = full ? luma : (luma - 16) * (255f / 219f);
+        float cb = full ? u - 128 : (u - 128) * (255f / 224f);
+        float cr = full ? v - 128 : (v - 128) * (255f / 224f);
+        int r = (int)MathF.Round(y + 1.402f * cr);
+        int g = (int)MathF.Round(y - 0.344136f * cb - 0.714136f * cr);
+        int b = (int)MathF.Round(y + 1.772f * cb);
+        return (Clamp(r), Clamp(g), Clamp(b));
+    }
+
     // BT.601 (JFIF coefficients for full range, studio swing for limited range)
     public static byte Luma(int r, int g, int b, bool full) =>
         full ? (byte)((77 * r + 150 * g + 29 * b + 128) >> 8) : (byte)(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);

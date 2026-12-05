@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=0958a47b7ca6d0f4072f06533f2a4e05b08bf36cb686761403fe7ecbfc8f8ecb -->
+<!-- pair: ar-cards.md sha256=c8f367fa7bdd391af93d0b5ca60fb89a3a4613aff48d758069b75a971c8d39b1 -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -107,4 +107,7 @@ marcadores são linhas retas, não degraus.
 
 O **Gravar tudo** (`F8`) registra de onde vem a imagem da câmera traseira: o log tem
 `Camera: Back camera -> Ambiente AR virtual ...` com o fundo, os cartões na mesa (e se cada um veio da sua pasta ou é
-um marcador genérico) e a pose do Vita virtual, e o `context.txt` tem o mesmo na linha `rear camera:`.
+um marcador genérico) e a pose do Vita virtual, e o `context.txt` tem o mesmo na linha `rear camera:`. O
+`camera_back_last.png` é o último quadro que o jogo leu da câmera traseira, do jeito que ele recebeu (convertido de
+volta em imagem a partir do formato do jogo), e o `context.txt` diz o número desse quadro na linha
+`rear camera last read:`.

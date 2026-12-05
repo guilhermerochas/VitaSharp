@@ -327,6 +327,9 @@ public sealed partial class Camera : HleModule
         var rgba = CurrentImage(d);
         CameraImage.Encode(rgba, d.Width, d.Height, d.Format, d.Range == DATA_RANGE_FULL, stride,
             nI > 0 ? GuestMemory.Span(pI, nI) : default, nU > 0 ? GuestMemory.Span(pU, nU) : default, nV > 0 ? GuestMemory.Span(pV, nV) : default);
+        // what the game read, as it read it, for the F8 capture (camera_back_last.png / camera_front_last.png)
+        VitaSharp.Core.Capture.CameraLastRead.Record(Array.IndexOf(_dev, d), d.Format, d.Width, d.Height, stride, d.Range == DATA_RANGE_FULL, d.LastFrame,
+            nI > 0 ? GuestMemory.Span(pI, nI) : default, nU > 0 ? GuestMemory.Span(pU, nU) : default, nV > 0 ? GuestMemory.Span(pV, nV) : default);
     }
 
     /// <summary>The latest host frame at the device's output size (or neutral grey without a host frame).</summary>

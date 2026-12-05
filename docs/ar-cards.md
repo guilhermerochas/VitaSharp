@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=b935a5e24eeb4215fb99484c4eb8a7da2b55a2620e4f7bb09fa9d31af17afdd0 -->
+<!-- pair: ar-cards.pt-BR.md sha256=e77a8363ef16ea5454faef2393f116ddcd9958fe8c8cd087fc55a89a3f91970f -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -108,4 +108,6 @@ edges are straight lines, not stairs.
 **Record everything** (`F8`) writes where the rear camera's picture comes from: the log has
 `Camera: Back camera -> Ambiente AR virtual ...` with the background, the cards on the table (and whether each came
 from your folder or is a generic marker) and the virtual Vita's pose, and `context.txt` has the same in its
-`rear camera:` line.
+`rear camera:` line. `camera_back_last.png` is the last frame the game read from the rear camera, exactly as it got it
+(turned back into a picture from the game's own format), and `context.txt` says its frame number in the
+`rear camera last read:` line.

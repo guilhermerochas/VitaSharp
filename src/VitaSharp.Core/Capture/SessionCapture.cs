@@ -1372,6 +1372,15 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         // hung game presents nothing): after 2 s the worker completes the file from the commands it already received
         r.Dump?.Stop();
         Step(r, "context.txt", () => File.AppendAllText(Path.Combine(r.Dir, "context.txt"), Environment.NewLine + SafeDescribe("stop of the recording")));
+        // the last camera frame the game read, back from its format (CameraLastRead), with its line in context.txt
+        Step(r, "camera frames", () =>
+        {
+            List<string> cameraLines = CameraLastRead.WritePngs(r.Dir);
+            if (cameraLines.Count > 0)
+            {
+                File.AppendAllLines(Path.Combine(r.Dir, "context.txt"), cameraLines);
+            }
+        });
         List<(string File, double StartMs)> wavs = [];
         Step(r, "audio dump", () =>
         {
