@@ -61,16 +61,29 @@ public sealed partial class SystemServicesVsh
         ulong accountId = (ulong)accountHigh << 32 | accountLow;
         int result = WriteRifName(name, 0, accountId);
         string fileName = GuestMemory.ReadCString(name, 0x30);
-        Log.Info($"scePsmDrmGetRifName from {PsmDrmCaller()}: 0x{result:X8}; account 0x{accountId:X16}, name \"{fileName}\"; "
-            + PsmLicenseFileState(fileName));
+        string state = PsmLicenseFileState(fileName, accountId, out bool missing);
+        if (missing)
+        {
+            Emu.PsmLicenseProblem = state;
+            Log.Warn($"scePsmDrmGetRifName from {PsmDrmCaller()}: 0x{result:X8}; account 0x{accountId:X16}, name \"{fileName}\"; {state}");
+        }
+        else
+        {
+            Emu.PsmLicenseProblem = null;
+            Log.Info($"scePsmDrmGetRifName from {PsmDrmCaller()}: 0x{result:X8}; account 0x{accountId:X16}, name \"{fileName}\"; {state}");
+        }
+
         return result;
     }
 
     /// <summary>For the PSM DRM log (and the F8 capture): which license file the runtime opens next (its title's
     /// RO/License/&lt;name&gt;; psmkdc then reads 0x400 bytes, and a missing file is its 0x808F040D, the
-    /// settings_dlg:recover_psm_license prompt) and whether it is there, with the files that are.</summary>
-    string PsmLicenseFileState(string fileName)
+    /// settings_dlg:recover_psm_license prompt) and whether it is there, with the files that are and the account each
+    /// one's name is for (<see cref="LicenseNameAccount"/>), against the console's (the registry's
+    /// /CONFIG/NP/account_id).</summary>
+    string PsmLicenseFileState(string fileName, ulong askedAccount, out bool missing)
     {
+        missing = false;
         string? titleId = Emu.Hle.Modules.OfType<AppMgr>().FirstOrDefault()?.PsmTitleId ?? Emu.PsmLaunchTitleId;
         if (titleId == null)
         {
@@ -79,12 +92,87 @@ public sealed partial class SystemServicesVsh
 
         string guest = Io.FirmwareLayout.PsmTitles.Guest(titleId, Io.FirmwareLayout.PsmReadOnly, Io.FirmwareLayout.PsmLicense, fileName);
         string folder = Io.FirmwareLayout.PsmTitles.Host(Emu.Options.FsRoot, titleId, Io.FirmwareLayout.PsmReadOnly, Io.FirmwareLayout.PsmLicense);
-        string[] present = Directory.Exists(folder) ? Directory.GetFiles(folder).Select(Path.GetFileName).OfType<string>().ToArray() : [];
         bool found = fileName.Length > 0 && File.Exists(Path.Combine(folder, fileName));
-        string listing = present.Length > 0 ? string.Join(", ", present) : "none";
-        return found
-            ? $"the runtime opens {guest}: present"
-            : $"the runtime opens {guest}: MISSING (license not accepted: 0x808F040D, recover_psm_license; files there: {listing})";
+        if (found)
+        {
+            return $"the runtime opens {guest}: present";
+        }
+
+        missing = true;
+        string[] present = Directory.Exists(folder) ? Directory.GetFiles(folder).Select(Path.GetFileName).OfType<string>().ToArray() : [];
+        return DescribeMissingLicense(titleId, guest, present, RifNameKey(), askedAccount, RegistryAccountId(Emu.Options.FsRoot));
+    }
+
+    /// <summary>The PSM license line of the log, the hang cause and F8 when the license the runtime opens is missing:
+    /// the title, the file, every file of RO/License with the account its name is for, the console's account (as a
+    /// relation, never its number: an account is personal data), and what the runtime does next.</summary>
+    internal static string DescribeMissingLicense(string titleId, string guestPath, IReadOnlyList<string> present, byte[]? key,
+                                                  ulong askedAccount, ulong consoleAccount)
+    {
+        var files = new List<string>(present.Count);
+        foreach (string file in present)
+        {
+            files.Add($"{file} ({LicenseNameAccount(file, key, askedAccount, consoleAccount)})");
+        }
+
+        string listing = files.Count > 0 ? string.Join(", ", files) : "none";
+        string console = consoleAccount == askedAccount
+            ? "the console's account (registry /CONFIG/NP/account_id) is the one asked"
+            : consoleAccount == 0
+                ? "the console has no account (registry /CONFIG/NP/account_id is 0)"
+                : "the console's account (registry /CONFIG/NP/account_id) is not the one asked (a license plugin can answer the activation with its own account)";
+        return $"PSM license: title {titleId}: the runtime opens {guestPath}, named for account 0x{askedAccount:X16}: MISSING "
+            + $"(license not accepted: 0x808F040D); RO/License has: {listing}; {console}; the runtime then asks the system for "
+            + "settings_dlg:recover_psm_license (on a Vita the shell shows the license recovery screen in front of the title)";
+    }
+
+    /// <summary>Whose account a license file's name is: SceNpDrm's names are the AES of (flag, 0, account) with the
+    /// module's key, so the name gives back its account. Says "for the account asked", "for the console's account",
+    /// "for account 0", "for another account" (the number is not shown: it can be the user's), or that the name is no
+    /// account license name (a plugin's own file, for example).</summary>
+    internal static string LicenseNameAccount(string fileName, byte[]? key, ulong askedAccount, ulong consoleAccount)
+    {
+        const string Extension = ".rif";
+        if (key == null)
+        {
+            return "account unknown: no firmware key";
+        }
+
+        if (fileName.Length != 32 + Extension.Length || !fileName.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            return "not an account license name";
+        }
+
+        Span<byte> name = stackalloc byte[0x10];
+        if (Convert.FromHexString(fileName.AsSpan(0, 32), name, out _, out _) != System.Buffers.OperationStatus.Done)
+        {
+            return "not an account license name";
+        }
+
+        using var aes = System.Security.Cryptography.Aes.Create();
+        aes.Key = key;
+        Span<byte> block = stackalloc byte[0x10];
+        aes.DecryptEcb(name, block, System.Security.Cryptography.PaddingMode.None);
+        uint flag = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(block);
+        uint zero = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(block[4..]);
+        ulong account = System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(block[8..]);
+        if (flag > 1 || zero != 0)
+        {
+            return "not an account license name";
+        }
+
+        string kind = flag == 1 ? "fixed name " : "";
+        if (account == askedAccount)
+        {
+            return $"{kind}for the account asked";
+        }
+
+        if (account == consoleAccount)
+        {
+            return $"{kind}for the console's account";
+        }
+
+        return account == 0 ? $"{kind}for account 0" : $"{kind}for another account";
     }
 
     /// <summary>(char name[0x30], const ScePsmDrmLicense *license): the name a PSM license is installed under. The

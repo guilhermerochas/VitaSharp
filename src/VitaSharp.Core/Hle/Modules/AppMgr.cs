@@ -743,7 +743,15 @@ public sealed partial class AppMgr : HleModule
     internal int LaunchUri(string fn, int flags, string u)
     {
         if (u.Length > 0x822) return unchecked((int)0x8002710B);
-        if (Emu.Vita.Shell == null) { Log.Info($"{fn}({u}): no shell, not launched"); return 0; }
+        if (Emu.Vita.Shell == null)
+        {
+            Emu.UnansweredSystemRequest = u;
+            string license = Emu.PsmLicenseProblem is { } problem ? $"; {problem}" : "";
+            Log.Warn($"{fn}({u}): no system shell runs, so the screen does not open and the title waits for it (on a Vita "
+                + $"the shell opens it in front of the title){license}");
+            return 0;
+        }
+
         Log.Info($"{fn}(0x{flags:X}, {u})");
         Emu.Vita.RequestLaunchByUri(Emu, u, flags);
         return 0;

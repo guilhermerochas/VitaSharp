@@ -42,7 +42,28 @@ public static unsafe class HangCause
             lines.Add("  " + gpu);
         }
 
+        AddUnansweredRequests(lines, emu);
+        foreach (Emulator process in others)
+        {
+            AddUnansweredRequests(lines, process);
+        }
+
         return lines;
+    }
+
+    /// <summary>"  system screen not opened: X (no system shell runs; the title waits for it)" and the PSM license line
+    /// behind it, for a process that asked the system for a screen nobody opened.</summary>
+    static void AddUnansweredRequests(List<string> lines, Emulator process)
+    {
+        if (process.UnansweredSystemRequest is { } request)
+        {
+            lines.Add($"  system screen not opened: {request} (no system shell runs; the title waits for it)");
+        }
+
+        if (process.PsmLicenseProblem is { } license)
+        {
+            lines.Add("  " + license);
+        }
     }
 
     /// <summary>"host: the GPU worker is executing X waiting N ms for sync object 0x.. to leave the display (...), M

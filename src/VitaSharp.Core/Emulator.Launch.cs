@@ -180,7 +180,8 @@ public sealed partial class Emulator
         int error = TitleKeyThroughNpDrm(license, activation, out byte[]? key);
         if (error != 0 || key == null)
         {
-            LogApp0MountFailure(2, error, $"app0 is a PFS image; the title key of its licence {LogPath(licenseFile)} ({LicenceSummary(license)}) is not available");
+            LogApp0MountFailure(2, error, $"app0 is a PFS image; the title key of its licence {LogPath(licenseFile)} ({LicenceSummary(license)}) is not available; "
+                + App0KeyRemedy(LogPath(AppPath), LogPath(licenseFile), FirmwareLayout.PsmTitleOfOwnRuntime(Options.FsRoot, AppPath)));
             throw new TitleKeyException(TitleId, error);
         }
 
@@ -452,6 +453,25 @@ public sealed partial class Emulator
     }
 
     /// <summary>A licence's path for the log: its Vita path (no host path of the user's computer).</summary>
+    /// <summary>
+    /// What opens an application whose PFS image's key the emulated unit cannot get (no secure processor): the same
+    /// folder with its files decrypted in place of the image (no sce_pfs folder; the eboot.bin and modules as plain
+    /// SELFs), or a licence whose key a kernel plugin gives. For a PSM title's own runtime
+    /// (<paramref name="ownRuntimeOf"/>: ux0:psm/&lt;id&gt;/runtime, a Unity PSM title's), the line also says that the
+    /// Vita runs that runtime for the title and not the PSM Runtime Package (FW 3.74 shell: the title is category
+    /// "mba" when &lt;title&gt;/runtime/sce_sys/param.sfo exists, and its bubble starts &lt;title&gt;/runtime/eboot.bin).
+    /// </summary>
+    internal static string App0KeyRemedy(string appGuestPath, string licenceGuestPath, string? ownRuntimeOf)
+    {
+        string runtime = ownRuntimeOf != null
+            ? $"{appGuestPath} is the own runtime of the PSM title {ownRuntimeOf} (a Unity title: the Vita starts this runtime for it, "
+              + "not the installed PSM Runtime Package); "
+            : "";
+        return runtime + $"to run it here, put the decrypted files of {appGuestPath} there (its eboot.bin, sce_module and sce_sys "
+            + $"without sce_pfs, as a decrypting dump of the Vita gives them), or a licence at {licenceGuestPath} whose key a plugin "
+            + "loaded in the kernel gives (listed in the plugin configuration and \"Enable Kernel Plugins\" on)";
+    }
+
     private string LogPath(string hostFile) => FirmwareLayout.HostToGuest(Options.FsRoot, hostFile) ?? Path.GetFileName(hostFile);
 
     /// <summary>
