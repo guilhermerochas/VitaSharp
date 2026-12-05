@@ -150,10 +150,44 @@ public sealed partial class AppMgr : HleModule
 
     string TrophyData(string rel) => Path.Combine(Emu.Options.FsRoot, "ur0", "user", "00", "trophy", "data", rel);
 
-    /// <summary>psp2/appmgr.h (_sceAppMgrTrophyMount, which the wrapper calls directly): <c>int (int id, ScePID pid, char mount_point[16])</c>.</summary>
+    /// <summary>The program authority ID FW 3.74 appmgr lets mount 110 (ux0:appmeta) besides the shell's.</summary>
+    const ulong SecondShellAuthorityId = 0x280000000000002DUL;
+
+    /// <summary>
+    /// FW 3.74 appmgr's caller check for the mounts it keeps for the shell (the permission check of its mount syscalls
+    /// and kernel entries, FUN_81015d88 and FUN_8101deb0 in the 3.74 module): the trophy data 302-304 only for the
+    /// shell's program authority (0x2800000000000001), 110 (ux0:appmeta) also for 0x280000000000002D. It is asked
+    /// before the arguments are read; anyone else gets 0x80800009.
+    /// </summary>
+    bool CallerIsShell(bool orSecondShell)
+    {
+        ulong authorityId = Emu.Access?.AuthorityId ?? 0;
+        return authorityId == ShellAuthorityId || (orSecondShell && authorityId == SecondShellAuthorityId);
+    }
+
+    /// <summary>A mount refused because of who calls it (0x80800009), written once to the log for the capture.</summary>
+    int RefuseMountCaller(string function, int id)
+    {
+        Log.WarnOnce($"mount-caller-{function}-{id}", $"{function}({id}): refused, the caller is not the shell (authority 0x{Emu.Access?.AuthorityId ?? 0:X16}, 0x80800009)");
+        return ERR_NOT_ALLOWED;
+    }
+
+    /// <summary>psp2/appmgr.h (_sceAppMgrTrophyMount, which the wrapper calls directly): <c>int (int id, ScePID pid, char
+    /// mount_point[16])</c>. FW 3.74 lets anyone mount 300 (an application's trophy configuration) and only the shell
+    /// 302 (the user's trophy file), asked before the arguments (<see cref="CallerIsShell"/>).</summary>
     [Hle]
     [Hle("_sceAppMgrTrophyMount")]
-    int sceAppMgrTrophyMount(int id, int pid, uint mountPoint) => id switch
+    int sceAppMgrTrophyMount(int id, int pid, uint mountPoint)
+    {
+        if (id == 302 && !CallerIsShell(orSecondShell: false))
+        {
+            return RefuseMountCaller("sceAppMgrTrophyMount", id);
+        }
+
+        return TrophyMountOf(id, pid, mountPoint);
+    }
+
+    int TrophyMountOf(int id, int pid, uint mountPoint) => id switch
     {
         // the application of process pid (-1: the caller), read only for its trophy configuration: the shell's trophy
         // server (FW 3.74) installs a set from trophy_sys0:sce_sys/trophy/<NPCOMMID>/TROPHY.TRP
@@ -167,10 +201,17 @@ public sealed partial class AppMgr : HleModule
         _ => ERR_PARAM,
     };
 
-    /// <summary>psp2/appmgr.h: <c>int (int id, const char *title_id, char mount_point[16])</c>; the syscall adds an ignored opt.</summary>
+    /// <summary>psp2/appmgr.h: <c>int (int id, const char *title_id, char mount_point[16])</c>; the syscall adds an ignored
+    /// opt. FW 3.74 keeps 303/304 (a title's trophy data and its backup) for the shell, asked before the arguments
+    /// (<see cref="CallerIsShell"/>).</summary>
     [Hle]
     int sceAppMgrTrophyMountById(int id, uint titleId, uint mountPoint)
     {
+        if (id is 303 or 304 && !CallerIsShell(orSecondShell: false))
+        {
+            return RefuseMountCaller("sceAppMgrTrophyMountById", id);
+        }
+
         if (titleId == 0) return ERR_NULL_POINTER;
         string tid = GuestMemory.ReadCString(titleId, 16);
         if (tid.Length != 12 || tid[9] != '_' || !Io.SafePath.IsName(tid)) return ERR_PARAM;
@@ -226,7 +267,8 @@ public sealed partial class AppMgr : HleModule
     /// (the PSM runtime 1.00 asks with an empty ID on FW 3.74, see NID_9D6D8058); the folder is created when missing
     /// (the kernel makes the path before it mounts it). Before any of that, 3.74 asks who calls: 106/107 are only for a
     /// PSM program (ksceSblACMgrIsPSMProgram) or a system program (ksceSblACMgrIsSystemProgram), anyone else gets
-    /// 0x80800009, also the kernel entry, which checks the current process the same way.</summary>
+    /// 0x80800009, also the kernel entry, which checks the current process the same way; 110 the same way only for the
+    /// shell (<see cref="CallerIsShell"/>).</summary>
     [Hle]
     [Hle("_sceAppMgrAppDataMountById")]
     int sceAppMgrAppDataMountById(int id, uint titleId, uint mountPoint)
@@ -234,6 +276,11 @@ public sealed partial class AppMgr : HleModule
         if (id is 106 or 107)
         {
             return PsmDataMount(id, titleId, mountPoint);
+        }
+
+        if (id == 110 && !CallerIsShell(orSecondShell: true))
+        {
+            return RefuseMountCaller("sceAppMgrAppDataMountById", id);
         }
 
         if (titleId == 0 || mountPoint == 0) return ERR_NULL_POINTER;

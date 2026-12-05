@@ -133,6 +133,82 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal("am106:", GuestMemory.ReadCString(mp, 16));
     }
 
+    /// <summary>The program authority ID SceAppMgr 3.74 lets mount 110 besides the shell's.</summary>
+    private const ulong SecondShellAuthorityId = 0x280000000000002DUL;
+
+    /// <summary>
+    /// FW 3.74 appmgr's mount permission check (FUN_81015d88 / FUN_8101deb0 of the 3.74 module) keeps 110 (ux0:appmeta)
+    /// for the shell and 0x280000000000002D, and the trophy data 302-304 for the shell alone, by the caller's program
+    /// authority and before it reads the arguments: a game, a safe homebrew, another system program (the Settings) and
+    /// an unsafe homebrew get 0x80800009 through the syscall and the kernel entry, even with arguments that would mount,
+    /// and nothing is mounted.
+    /// </summary>
+    [Theory]
+    [InlineData(GameAuthorityId, false)]
+    [InlineData(SafeHomebrewAuthorityId, false)]
+    [InlineData(SettingsAuthorityId, true)]
+    [InlineData(0x2F00000000000001UL, true)]
+    public void TheShellMountsAreRefusedToOtherCallers(ulong authorityId, bool systemClass)
+    {
+        (AppMgr mgr, Emulator emu) = MakeAs(authorityId, systemClass);
+        Directory.CreateDirectory(FirmwareLayout.ApplicationMetadata.Host(_root, "PCSA00001"));
+        uint mp = Alloc(16), tid = Str("PCSA00001"), trophyId = Str("NPWR01234_00");
+        Assert.Equal(ERR_NOT_ALLOWED, Call<int>(mgr, "sceAppMgrAppDataMountById", 110, tid, mp));
+        Assert.Equal(ERR_NOT_ALLOWED, Call<int>(mgr, "sceAppMgrAppDataMountById", 110, 0u, 0u));
+        Assert.Equal(ERR_NOT_ALLOWED, Call<int>(mgr, "ksceAppMgrAppDataMountById", 110, tid, mp));
+        Assert.Equal(ERR_NOT_ALLOWED, Call<int>(mgr, "sceAppMgrTrophyMount", 302, 0, mp));
+        Assert.Equal(ERR_NOT_ALLOWED, Call<int>(mgr, "sceAppMgrTrophyMount", 302, 0, 0u));
+        Assert.Equal(ERR_NOT_ALLOWED, Call<int>(mgr, "ksceAppMgrTrophyMount", 302, 0, mp));
+        Assert.Equal(ERR_NOT_ALLOWED, Call<int>(mgr, "sceAppMgrTrophyMountById", 303, trophyId, mp));
+        Assert.Equal(ERR_NOT_ALLOWED, Call<int>(mgr, "sceAppMgrTrophyMountById", 304, trophyId, mp));
+        Assert.Equal(ERR_NOT_ALLOWED, Call<int>(mgr, "sceAppMgrTrophyMountById", 303, 0u, 0u));
+        Assert.Equal("", GuestMemory.ReadCString(mp, 16));
+        Assert.False(emu.Vfs.IsMounted("am110"));
+        Assert.False(emu.Vfs.IsMounted("trophy_dat0"));
+        Assert.False(emu.Vfs.IsMounted("trophy_dbk0"));
+        Assert.False(Directory.Exists(Path.Combine(_root, "ur0", "user", "00", "trophy")));
+    }
+
+    /// <summary>The callers FW 3.74 lets mount them: the shell (its database rebuild mounts 110, its trophy server
+    /// 302-304) and 0x280000000000002D for 110 only.</summary>
+    [Fact]
+    public void TheShellMountsStillMountForTheShell()
+    {
+        (AppMgr mgr, Emulator emu) = MakeAs(ShellAuthorityId);
+        Directory.CreateDirectory(FirmwareLayout.ApplicationMetadata.Host(_root, "PCSA00001"));
+        uint meta = Alloc(16), user = Alloc(16), data = Alloc(16), backup = Alloc(16);
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrAppDataMountById", 110, Str("PCSA00001"), meta));
+        Assert.Equal("am110:", GuestMemory.ReadCString(meta, 16));
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrTrophyMount", 302, 0, user));
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrTrophyMountById", 303, Str("NPWR01234_00"), data));
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrTrophyMountById", 304, Str("NPWR01234_00"), backup));
+        Assert.Equal("trophy_dbk0:", GuestMemory.ReadCString(backup, 16));
+        Assert.True(emu.Vfs.IsMounted("trophy_dat0"));
+
+        (AppMgr second, Emulator _) = MakeAs(SecondShellAuthorityId);
+        uint secondMeta = Alloc(16);
+        Assert.Equal(0, Call<int>(second, "sceAppMgrAppDataMountById", 110, Str("PCSA00001"), secondMeta));
+        Assert.Equal(ERR_NOT_ALLOWED, Call<int>(second, "sceAppMgrTrophyMount", 302, 0, Alloc(16)));
+    }
+
+    /// <summary>The mounts a game uses are not touched by the check: FW 3.74 lets anyone mount 300 (an application's
+    /// trophy configuration), and the HLE leaves the ids whose rule it does not model with certainty (112 by the
+    /// non-game capability, 205 by SceSblACMgrForDriver 456DA7AC) as they were, so a game still mounts them.</summary>
+    [Fact]
+    public void AGameStillMountsTheMountsItUses()
+    {
+        (AppMgr mgr, Emulator emu) = MakeAs(GameAuthorityId, false);
+        string app = Path.Combine(_root, "ux0", "app", "PCSA00001");
+        Directory.CreateDirectory(Path.Combine(app, "sce_sys", "trophy", "NPWR01234_00"));
+        emu.Vfs.Mount("app0", app);
+        uint conf = Alloc(16), book = Alloc(16), photo = Alloc(16), cache = Alloc(16);
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrTrophyMount", 300, 0, conf));
+        Assert.Equal("trophy_sys0:", GuestMemory.ReadCString(conf, 16));
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrAppDataMount", 112, book));
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrAppDataMount", 100, photo));
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrWorkDirMountById", 205, "PCSA00001", cache));
+    }
+
     private const int ERR_PARAM = unchecked((int)0x80802002), ERR_NOT_FOUND = unchecked((int)0x80802012),
         ERR_NULL_POINTER = unchecked((int)0x80802016), ERR_NULL = unchecked((int)0x80800001);
 
@@ -606,6 +682,8 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
     public void AppParam2TrophyMountsDateTimeAndMediaType()
     {
         (AppMgr? mgr, AppUtil? util, Emulator? emu) = MakeWithAppUtil();
+        // the trophy data mounts 302-304 are the shell's (its trophy server mounts them)
+        emu.Access = new ProgramAccess(ShellAuthorityId, null, true);
         uint p2 = Alloc(0x440);
         GuestMemory.Fill(p2, 0xEE, 0x440);
         mgr.LaunchParam = "psgm:play?titleid=PCSA00001";

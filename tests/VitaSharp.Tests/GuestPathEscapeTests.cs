@@ -2,6 +2,7 @@ using System.Text;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Hle.Np;
 using VitaSharp.Core.Io;
+using VitaSharp.Core.Loader.Self;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.Package;
 using VitaSharp.Core.Shell;
@@ -123,7 +124,11 @@ public sealed class GuestPathEscapeTests : IDisposable
 
         Assert.Equal(BadParameter, Call(appMgr, "sceAppMgrWorkDirMountById", 205, "../../../", mountPoint));
         GuestMemory.WriteCString(id, "../../../_..", 16);
+        // 303 is the shell's (SceAppMgr 3.74 refuses anyone else before it reads the title ID)
+        ProgramAccess caller = _harness.Emu.Access;
+        _harness.Emu.Access = new ProgramAccess(0x2800000000000001UL, null, true);
         Assert.Equal(BadParameter, Call(appMgr, "sceAppMgrTrophyMountById", 303, id, mountPoint));
+        _harness.Emu.Access = caller;
         GuestMemory.WriteCString(id, "../../../../..", 16);
         Assert.Equal(MountNotFound, Call(appMgr, "sceAppMgrSaveDataAddMount", id));
         GuestMemory.Fill(id, 0, 16);

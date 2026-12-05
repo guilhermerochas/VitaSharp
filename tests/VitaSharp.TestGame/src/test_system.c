@@ -33,6 +33,9 @@
 int sceAppMgrSuspendUntilActivated(void);
 int sceAppMgrEnableCoredumpForTest(void);
 int sceAppMgrAppDataMountById(int id, const char *titleid, char *mount_point);
+int sceAppMgrAppDataMount(int id, char *mount_point);
+int sceAppMgrUmount(const char *mount_point);
+int _sceAppMgrTrophyMount(int id, SceUID pid, char *mount_point);
 
 static uint8_t g_netMemory[NET_MEMORY_SIZE];
 static SceWChar16 g_imeBuffer[SCE_IME_DIALOG_MAX_TEXT_LENGTH + 1];
@@ -539,6 +542,29 @@ static void check_appmgr(void)
     int noArgumentsResult = sceAppMgrAppDataMountById(106, NULL, NULL);
     result_check(AREA, "appmgr_psm_mount_caller_checked_first", noArgumentsResult == (int)0x80800009, "0x%08X",
                  (unsigned int)noArgumentsResult);
+
+    /*
+     * FW 3.74 appmgr asks who calls before the arguments for the other mounts too: 110 (ux0:appmeta) is the shell's (and
+     * one service's), 302 (the user's trophy file) the shell's alone, so this program gets 0x80800009, even without a
+     * mount point; 100 (the photo folder) has no such rule and still mounts for anyone.
+     */
+    char shellMount[16];
+    memset(shellMount, 0, sizeof(shellMount));
+    int appMetaResult = sceAppMgrAppDataMountById(110, "NPXS10001", shellMount);
+    int trophyResult = _sceAppMgrTrophyMount(302, 0, shellMount);
+    int appMetaNoArgumentsResult = sceAppMgrAppDataMountById(110, NULL, NULL);
+    result_check(AREA, "appmgr_shell_mounts_refused",
+                 appMetaResult == (int)0x80800009 && trophyResult == (int)0x80800009 &&
+                     appMetaNoArgumentsResult == (int)0x80800009 && shellMount[0] == 0,
+                 "110 0x%08X 302 0x%08X 110 no arguments 0x%08X mount '%s'", (unsigned int)appMetaResult,
+                 (unsigned int)trophyResult, (unsigned int)appMetaNoArgumentsResult, shellMount);
+    char photoMount[16];
+    memset(photoMount, 0, sizeof(photoMount));
+    int photoResult = sceAppMgrAppDataMount(100, photoMount);
+    int photoUmountResult = photoResult == 0 ? sceAppMgrUmount(photoMount) : -1;
+    result_check(AREA, "appmgr_game_mount_still_mounts", photoResult == 0 && photoMount[0] != 0 && photoUmountResult == 0,
+                 "100 0x%08X mount '%s' umount 0x%08X", (unsigned int)photoResult, photoMount,
+                 (unsigned int)photoUmountResult);
 }
 
 /*
