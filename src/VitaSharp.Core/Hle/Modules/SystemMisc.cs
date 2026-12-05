@@ -158,7 +158,7 @@ public sealed partial class SystemMisc : HleModule
             int r = TryLoadModuleLle(lib, args, argp, out start);
             if (r < 0) return r;
         }
-        else if (ShellServiceClient(id) is { } clientLib)
+        else if (RecordShellServiceRoute(id) is { } clientLib)
         {
             int clientResult = TryLoadModuleLle(clientLib, args, argp, out start);
             if (clientResult < 0)
@@ -201,29 +201,79 @@ public sealed partial class SystemMisc : HleModule
     };
 
     /// <summary>
-    /// Sysmodules whose firmware module is only the client of a service the shell runs for it (FW 3.74):
-    /// libSceNearUtil asks the shell for "nearutil:", which starts the background application NPXS10032, and talks to
-    /// its IPMI service "NearUtilService". With the shell running, the firmware's client is loaded and the firmware's
-    /// service answers the program (a gift it leaves reaches the near application's database); without a shell the HLE
-    /// stands in for the client and the service (<see cref="NearUtil"/>), unchanged.
+    /// Sysmodules whose firmware module is only the client of a service the shell runs for it (FW 3.74), with the
+    /// libipmi server pipe of that service: libSceNearUtil asks the shell for "nearutil:", which starts the background
+    /// application NPXS10032, and talks to its IPMI service "NearUtilService" (pipe "NearUtilServiceServerMP"). The
+    /// firmware's client is loaded only when that server already runs in another live process, so the firmware's
+    /// service answers the program (a gift it leaves reaches the near application's database). Otherwise the HLE
+    /// stands in for the client and the service (<see cref="NearUtil"/>) as before, also with the shell up: the
+    /// firmware's client would otherwise wait up to 45 s for a service that may not start here.
     /// </summary>
-    static readonly Dictionary<uint, string> ShellServiceSysmodules = new()
+    static readonly Dictionary<uint, (string Library, string ServerPipe)> ShellServiceSysmodules = new()
     {
-        [0x002B] = "libSceNearUtil", // NEAR_UTIL
+        [0x002B] = ("libSceNearUtil", "NearUtilServiceServerMP"), // NEAR_UTIL
     };
 
-    /// <summary>The firmware client module of sysmodule <paramref name="id"/> when the shell that starts its service
-    /// runs (up past its boot, and not this process), else null: the HLE answers.</summary>
-    internal string? ShellServiceClient(uint id)
+    /// <summary>Who answers a shell-service sysmodule this process loaded (<see cref="ShellServiceRoute"/>).</summary>
+    internal enum ShellServiceRouteKind
     {
-        if (!ShellServiceSysmodules.TryGetValue(id, out string? lib))
+        NotLoaded,
+        HleWithoutShell,
+        HleServiceNotRunning,
+        Firmware,
+    }
+
+    private readonly Dictionary<uint, ShellServiceRouteKind> _shellServiceRoutes = new();
+
+    /// <summary>The route the last load of sysmodule <paramref name="id"/> took (for the F8 capture).</summary>
+    internal ShellServiceRouteKind ShellServiceRoute(uint id)
+    {
+        lock (_shellServiceRoutes)
+        {
+            return _shellServiceRoutes.GetValueOrDefault(id, ShellServiceRouteKind.NotLoaded);
+        }
+    }
+
+    /// <summary>The firmware client module of sysmodule <paramref name="id"/> when its service's libipmi server pipe
+    /// exists, created by another process that is still running (the check libipmi's client makes: the pipe's creator
+    /// is a live process), else null: the HLE answers. <paramref name="route"/> says why.</summary>
+    internal string? ShellServiceClient(uint id, out ShellServiceRouteKind route)
+    {
+        route = ShellServiceRouteKind.NotLoaded;
+        if (!ShellServiceSysmodules.TryGetValue(id, out (string Library, string ServerPipe) service))
         {
             return null;
         }
 
         Emulator? shell = Emu.Vita.Shell;
-        bool served = shell != null && !ReferenceEquals(shell, Emu) && Emu.Vita.ShellUp;
-        return served ? lib : null;
+        if (shell == null || ReferenceEquals(shell, Emu))
+        {
+            route = ShellServiceRouteKind.HleWithoutShell;
+            return null;
+        }
+
+        MsgPipe? server = Emu.Vita.Objects.All<MsgPipe>().FirstOrDefault(p => p.Name == service.ServerPipe && !p.IsDeleted);
+        bool serverRuns = server != null && server.OwnerPid != Emu.Pid
+                          && Emu.Vita.Processes.Any(p => p.Pid == server.OwnerPid && !ReferenceEquals(p, Emu));
+        route = serverRuns ? ShellServiceRouteKind.Firmware : ShellServiceRouteKind.HleServiceNotRunning;
+        return serverRuns ? service.Library : null;
+    }
+
+    internal string? ShellServiceClient(uint id) => ShellServiceClient(id, out _);
+
+    /// <summary><see cref="ShellServiceClient(uint, out ShellServiceRouteKind)"/>, keeping the route for the capture.</summary>
+    private string? RecordShellServiceRoute(uint id)
+    {
+        string? client = ShellServiceClient(id, out ShellServiceRouteKind route);
+        if (route != ShellServiceRouteKind.NotLoaded)
+        {
+            lock (_shellServiceRoutes)
+            {
+                _shellServiceRoutes[id] = route;
+            }
+        }
+
+        return client;
     }
 
     /// <summary>
@@ -363,7 +413,7 @@ public sealed partial class SystemMisc : HleModule
             return 0;
         }
         if (HleImplemented.Contains(lib)) Log.Info($"sceSysmoduleLoadModule: {lib} -> HLE");
-        else if (HleFallback.Contains(lib) || ShellServiceSysmodules.ContainsValue(lib)) Log.Info($"sceSysmoduleLoadModule: {lib}.suprx not installed (no firmware) -> HLE");
+        else if (HleFallback.Contains(lib) || ShellServiceSysmodules.Values.Any(service => service.Library == lib)) Log.Info($"sceSysmoduleLoadModule: {lib}.suprx not installed (no firmware) -> HLE");
         else Log.WarnOnce($"sysmodule-{lib}", $"sceSysmoduleLoadModule: {lib}.suprx not found in app0:sce_module or vs0:sys/external " +
                                               $"(install the firmware to provide it); its functions stay unimplemented");
         return 0;

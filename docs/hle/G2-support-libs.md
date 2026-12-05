@@ -1898,8 +1898,9 @@ header no vita-headers nem implementação no Vita3K; o contrato abaixo foi lido
   (`near.db`): nos caminhos lidos não há rede nem conta. Sem servidor Near o banco fica vazio e o Initialize dá certo.
 - **Id de comunicação:** `SceNpCommunicationId` (9 caracteres, terminador, número, reserva). O módulo o converte em
   texto com a `SceNpCommon` (0xE426FEE8; número até 99) e confere "NPWR12345_00"; guarda e compara os 12 bytes originais.
-- **Com o shell aberto:** o `sceSysmoduleLoadModule(0x2B)` carrega o `libSceNearUtil` do firmware no jogo, e quem
-  responde é o serviço do NPXS10032 (`NearServiceTests`); `VITASHARP_HLE_MODULES=libSceNearUtil` mantém o HLE.
+- **Com o shell e o serviço já de pé** (o pipe `NearUtilServiceServerMP` de outro processo vivo): o
+  `sceSysmoduleLoadModule(0x2B)` carrega o `libSceNearUtil` do firmware no jogo, e quem responde é o serviço do NPXS10032
+  (`NearServiceTests`); com o shell mas sem o serviço, o HLE (o cliente do firmware esperaria até 45 s); `VITASHARP_HLE_MODULES=libSceNearUtil` mantém o HLE.
 - **Comportamento do HLE (sem shell):** o mesmo resultado, sem o app: Initialize → 0, nenhum vizinho, nenhum presente descoberto, e
   o presente que o jogo deixa fica guardado (`ur0/user/00/near/gift`). `sceNearUtility*` tem estado próprio e responde
   `0x80107E06` com o diálogo Near aberto.

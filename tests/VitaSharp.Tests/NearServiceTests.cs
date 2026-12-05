@@ -10,8 +10,10 @@ namespace VitaSharp.Tests;
 /// <summary>
 /// Who answers a program's Near calls (FW 3.74): libSceNearUtil (sysmodule 0x2B) asks the shell for "nearutil:", the
 /// shell starts the background application NPXS10032, and the module talks to its IPMI service "NearUtilService". With
-/// the shell running the program loads the firmware's client and that service answers; without a shell the HLE stands
-/// in for both (<see cref="NearHleTests"/>), unchanged. libipmi's client (libshellsvc 3.74) waits for a reply in 500 ms
+/// the shell and that service running the program loads the firmware's client and the service answers; else the HLE stands
+/// in for both (<see cref="NearHleTests"/>), unchanged. The firmware's client is only used when the service's server
+/// already runs in another live process: otherwise it would wait up to 45 s for a service that may not start here, so
+/// the HLE answers then too, also with the shell up. libipmi's client (libshellsvc 3.74) waits for a reply in 500 ms
 /// timed waits and, after each timeout, checks the server is still there: the creator of "&lt;service&gt;ServerMP" is
 /// still the process it connected to and that process did not crash. When NPXS10032 ends in the middle of a request,
 /// that check is what lets the program's call return instead of waiting forever.
@@ -68,14 +70,77 @@ public sealed class NearServiceTests : IDisposable
         return result;
     }
 
-    [Fact]
-    public void WithTheShellUpTheProgramLoadsTheFirmwareClient()
+    /// <summary>Initialize, then the neighbour count, through the HLE: both 0, answered at once.</summary>
+    private NearUtil InitializeThroughTheHle()
     {
+        NearUtil near = _harness.Module<NearUtil>();
+        uint commId = _harness.Str("NPWR01234_00"), memory = _harness.Alloc(8), count = _harness.Word(5);
+        GuestMemory.W32(memory, 0x81000000);
+        GuestMemory.W32(memory + 4, 0x40000);
+        Assert.Equal(0, HleHarness.Call(near, "sceNearInitialize", commId, memory, 1u));
+        Assert.Equal(0, HleHarness.Call(near, "sceNearGetNeighbors", count, _harness.Word(_harness.Alloc(0x100))));
+        Assert.Equal(0u, GuestMemory.R32(count));
+        return near;
+    }
+
+    [Fact]
+    public void WithTheShellUpButNoServiceTheHleAnswersAtOnce()
+    {
+        // (a) a game started from the shell before NPXS10032 runs: the firmware's client would wait up to 45 s for it
         StartShell();
         PutUnloadableFirmwareClient();
+        Assert.Null(Sysmodule.ShellServiceClient(NearUtilSysmodule));
+        Assert.Equal(0, LoadNearSysmodule());
+        NearUtil near = InitializeThroughTheHle();
+        string line = near.CaptureLine()!;
+        Assert.StartsWith("near: answered by the HLE", line);
+        Assert.EndsWith("route: shell up but NearUtilServiceServerMP not running at the sysmodule load, HLE", line);
+    }
+
+    [Fact]
+    public void WithTheShellAndTheServiceRunningTheProgramLoadsTheFirmwareClient()
+    {
+        // (b) the service's server runs in another live process: the firmware's client is what the sysmodule loads
+        // (this one is not a module, so the load fails)
+        StartShell();
+        PutUnloadableFirmwareClient();
+        ServiceUp(_shell!.Pid);
         Assert.Equal("libSceNearUtil", Sysmodule.ShellServiceClient(NearUtilSysmodule));
-        // the firmware's client is what the sysmodule loads (this one is not a module, so the load fails)
         Assert.Equal(SysmoduleFatal, LoadNearSysmodule());
+        Assert.Equal(SystemMisc.ShellServiceRouteKind.Firmware, Sysmodule.ShellServiceRoute(NearUtilSysmodule));
+    }
+
+    [Fact]
+    public void AServerPipeOfAProcessThatIsGoneOrOfTheProgramItselfIsNotAService()
+    {
+        StartShell();
+        ServiceUp(ServicePid); // no such process
+        Assert.Null(Sysmodule.ShellServiceClient(NearUtilSysmodule));
+        _harness.Emu.Vita.Objects.RemoveOwnedBy(ServicePid);
+        ServiceUp(_harness.Emu.Pid); // the program's own pipe
+        Assert.Null(Sysmodule.ShellServiceClient(NearUtilSysmodule));
+    }
+
+    [Fact]
+    public void TheServiceEndingAfterTheLoadEndsTheClientsWaitByTheLibipmiRule()
+    {
+        // (c) loaded while the service ran; NPXS10032 ends with a request pending: the client's next check after a
+        // 500 ms timeout finds the server gone and the call returns, without the 45 s of the connection attempts
+        StartShell();
+        MsgPipe server = ServiceUp(_shell!.Pid);
+        Assert.Equal("libSceNearUtil", Sysmodule.ShellServiceClient(NearUtilSysmodule));
+        uint name = _harness.Str(NearUtil.ServicePipe);
+        int handle = HleHarness.Call(Threads, "sceKernelOpenMsgPipe", name);
+        int connectedPid = HleHarness.Call(Threads, "sceKernelGetMsgPipeCreatorId", name);
+        Assert.Equal(_shell.Pid, connectedPid);
+        Assert.True(ServerStillThere(name, connectedPid));
+        _harness.Emu.Vita.Objects.RemoveOwnedBy(_shell.Pid);
+        Assert.False(ServerStillThere(name, connectedPid));
+        uint buffer = _harness.Alloc(16), result = _harness.Alloc(4);
+        Assert.Equal(SceError.MPP_DELETED, server.Receive(buffer, 16, MsgPipe.WaitAsap, new Ptr<uint>(result), default, false));
+        Assert.Equal(SceError.OK, HleHarness.Call(Threads, "sceKernelCloseMsgPipe", handle));
+        // a later load finds no service and stays on the HLE
+        Assert.Null(Sysmodule.ShellServiceClient(NearUtilSysmodule));
     }
 
     [Fact]
@@ -84,14 +149,10 @@ public sealed class NearServiceTests : IDisposable
         PutUnloadableFirmwareClient();
         Assert.Null(Sysmodule.ShellServiceClient(NearUtilSysmodule));
         Assert.Equal(0, LoadNearSysmodule());
-        NearUtil near = _harness.Module<NearUtil>();
-        uint commId = _harness.Str("NPWR01234_00"), memory = _harness.Alloc(8), count = _harness.Word(5);
-        GuestMemory.W32(memory, 0x81000000);
-        GuestMemory.W32(memory + 4, 0x40000);
-        Assert.Equal(0, HleHarness.Call(near, "sceNearInitialize", commId, memory, 1u));
-        Assert.Equal(0, HleHarness.Call(near, "sceNearGetNeighbors", count, _harness.Word(_harness.Alloc(0x100))));
-        Assert.Equal(0u, GuestMemory.R32(count));
-        Assert.StartsWith("near: answered by the HLE", near.CaptureLine());
+        NearUtil near = InitializeThroughTheHle();
+        string line = near.CaptureLine()!;
+        Assert.StartsWith("near: answered by the HLE", line);
+        Assert.EndsWith("route: no shell, HLE", line);
     }
 
     [Fact]
@@ -106,6 +167,7 @@ public sealed class NearServiceTests : IDisposable
     public void TheShellItselfKeepsTheHle()
     {
         StartShell();
+        ServiceUp(_harness.Emu.Pid);
         Assert.Null(_shell!.Hle.Modules.OfType<SystemMisc>().Single().ShellServiceClient(NearUtilSysmodule));
     }
 
@@ -113,6 +175,7 @@ public sealed class NearServiceTests : IDisposable
     public void OtherSysmodulesKeepTheirRules()
     {
         StartShell();
+        ServiceUp(_shell!.Pid);
         foreach (uint id in new uint[] { 0x14, 0x25, 0x29, 0x4A })
         {
             Assert.Null(Sysmodule.ShellServiceClient(id));
@@ -186,6 +249,7 @@ public sealed class NearServiceTests : IDisposable
             ServiceUp();
             string line = near.CaptureLine()!;
             Assert.StartsWith("near: answered by the firmware (client vs0:sys/external/libSceNearUtil.suprx", line);
+            Assert.EndsWith("route: shell and NearUtilServiceServerMP up at the sysmodule load, firmware", line);
             Assert.Contains($"NearUtilServiceServerMP up in process 0x{ServicePid:X}", line);
         }
         finally

@@ -92,13 +92,29 @@ public sealed partial class NearUtil
 
         string initialize = _initializeCall.Length == 0 ? "not initialized" : $"{_initializeCall} -> 0x{_initializeResult:X8}";
         string gift = _util.Gift != null || _utility.Gift != null ? "a gift left by the program" : "no gift left";
-        return $"near: answered by the HLE (no Near server: 0 neighbours, 0 discovered gifts, {gift}); {initialize}; last call {_lastCall} -> 0x{_lastResult:X8}; {_calls} calls";
+        return $"near: answered by the HLE (no Near server: 0 neighbours, 0 discovered gifts, {gift}); {initialize}; last call {_lastCall} -> 0x{_lastResult:X8}; {_calls} calls; route: {HleRoute()}";
+    }
+
+    /// <summary>Why the HLE answers: the route the sysmodule load took (<see cref="SystemMisc.ShellServiceClient(uint, out SystemMisc.ShellServiceRouteKind)"/>).</summary>
+    private string HleRoute()
+    {
+        SystemMisc.ShellServiceRouteKind route = Emu.Hle.Modules.OfType<SystemMisc>().FirstOrDefault()?.ShellServiceRoute(NearUtilSysmodule)
+                                                 ?? SystemMisc.ShellServiceRouteKind.NotLoaded;
+        return route switch
+        {
+            SystemMisc.ShellServiceRouteKind.HleWithoutShell => "no shell, HLE",
+            SystemMisc.ShellServiceRouteKind.HleServiceNotRunning => $"shell up but {ServicePipe} not running at the sysmodule load, HLE",
+            _ => "sysmodule 0x2B not loaded, HLE",
+        };
     }
 
     /// <summary>The libipmi server pipe of the firmware's Near service ("&lt;service&gt;ServerMP", libipmi 3.74).</summary>
     internal const string ServicePipe = "NearUtilServiceServerMP";
 
-    /// <summary>The firmware client module file name (the sysmodule loads it when the shell runs).</summary>
+    /// <summary>SCE_SYSMODULE_NEAR_UTIL.</summary>
+    private const uint NearUtilSysmodule = 0x2B;
+
+    /// <summary>The firmware client module file name (the sysmodule loads it when the service runs).</summary>
     private const string FirmwareClientFile = "libSceNearUtil.suprx";
 
     /// <summary>Where this process loaded the firmware's libSceNearUtil from, or null when the HLE is its client.</summary>
@@ -124,7 +140,7 @@ public sealed partial class NearUtil
         string service = server == null
             ? $"{ServicePipe} not up (the shell starts NPXS10032 on \"nearutil:\")"
             : $"{ServicePipe} up in process 0x{server.OwnerPid:X}";
-        return $"near: answered by the firmware (client {client}, service {service}); the HLE is not called";
+        return $"near: answered by the firmware (client {client}, service {service}); the HLE is not called; route: shell and {ServicePipe} up at the sysmodule load, firmware";
     }
 
     // ---------------------------------------------------------------- the client

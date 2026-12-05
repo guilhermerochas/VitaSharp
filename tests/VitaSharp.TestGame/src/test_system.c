@@ -744,7 +744,8 @@ static void check_marlin_refused(void)
  * background application NPXS10032, and talks to its IPMI service "NearUtilService"; that service only reads and writes
  * a database of the console, so without Sony's Near server Initialize succeeds and nobody was met and no gift was found.
  * This run has no shell: the emulator answers those same results (with the shell the firmware's own client and
- * service answer instead). VitaSDK ships the stubs (libSceNearUtil_stub) but no declarations.
+ * service answer instead, when that service already runs). VitaSDK ships the stubs (libSceNearUtil_stub) but no
+ * declarations.
  */
 #define SYSMODULE_NEAR_UTIL 0x2B
 #define NEAR_WORK_SIZE (256 * 1024)
