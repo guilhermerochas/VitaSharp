@@ -49,6 +49,7 @@ VFP_NAN_OP(vfp_vnmla, "vnmla.f32 s31, s29, s27")
 VFP_NAN_OP(vfp_vmls, "vmls.f32 s31, s29, s27")
 VFP_NAN_OP(vfp_vmla, "vmla.f32 s31, s29, s27")
 VFP_NAN_OP(vfp_vnmul, "vnmul.f32 s31, s29, s27")
+VFP_NAN_OP(vfp_vmul, "vmul.f32 s31, s29, s27")
 VFP_NAN_OP(vfp_vneg, "vneg.f32 s31, s29")
 
 typedef unsigned int (*VfpNaNOp)(unsigned int, unsigned int, unsigned int, unsigned int);
@@ -101,4 +102,7 @@ void test_vfp_nan_run(void)
     check_nan("vfp_vmls_generated_nan", vfp_vmls, ONE, NEG_INFINITY, 0, 0, NEG_DEFAULT_NAN);
     check_nan("vfp_vnmls_generated_nan", vfp_vnmls, ONE, NEG_INFINITY, 0, 0, DEFAULT_NAN);
     check_nan("vfp_vnmla_generated_nan", vfp_vnmla, ONE, NEG_INFINITY, 0, 0, NEG_DEFAULT_NAN);
+    /* VMUL is FPMul: the default NaN; VNMUL is FPNeg(FPMul): the negated default NaN */
+    check_nan("vfp_vmul_generated_nan", vfp_vmul, ONE, NEG_INFINITY, 0, 0, DEFAULT_NAN);
+    check_nan("vfp_vnmul_generated_nan", vfp_vnmul, ONE, NEG_INFINITY, 0, 0, NEG_DEFAULT_NAN);
 }

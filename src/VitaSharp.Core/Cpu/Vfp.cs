@@ -115,12 +115,7 @@ internal static unsafe class Vfp
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float ProductF(CpuState* state, float a, float b)
     {
-        float product = a * b;
-        if (float.IsNaN(product) && !float.IsNaN(a) && !float.IsNaN(b))
-        {
-            return BitConverter.UInt32BitsToSingle(0x7FC00000);
-        }
-
+        float product = DefaultIfGeneratedF(a * b, a, b);
         uint bits = BitConverter.SingleToUInt32Bits(product);
         if ((state->Fpscr & FpscrFZ) != 0 && (bits & 0x7FFFFFFF) == 0x00800000 && Math.Abs((double)a * b) < 1.1754943508222875e-38)
         {
@@ -130,7 +125,23 @@ internal static unsafe class Vfp
         return product;
     }
 
-    /// <summary>a * b for the f64 multiply-accumulates: a NaN the product generates is the ARM default NaN (see ProductF).</summary>
+    /// <summary>
+    /// The product a * b, or the ARM default NaN 0x7FC00000 when the product generates a NaN (infinity * zero, no NaN
+    /// operand): the ARM ARM's FPMul returns FPDefaultNaN() on an invalid operation, x86 generates 0xFFC00000. Used by
+    /// VMUL/VNMUL and, through ProductF, by the multiply-accumulates.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float DefaultIfGeneratedF(float product, float a, float b)
+    {
+        if (float.IsNaN(product) && !float.IsNaN(a) && !float.IsNaN(b))
+        {
+            return BitConverter.UInt32BitsToSingle(0x7FC00000);
+        }
+
+        return product;
+    }
+
+    /// <summary>a * b for the f64 VMUL/VNMUL and multiply-accumulates: a NaN the product generates is the ARM default NaN.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static double ProductD(double a, double b)
     {
@@ -220,7 +231,7 @@ internal static unsafe class Vfp
                 // order and sign follow from that, not from the host
                 0 => AddF(acc, op ? NegF(product) : product),
                 1 => AddF(NegF(acc), op ? NegF(product) : product),
-                2 => a * b, // VNMUL negates below
+                2 => DefaultIfGeneratedF(a * b, a, b), // VNMUL negates below
                 3 => op ? a - b : a + b,
                 4 => a / b,
                 5 => op ? MathF.FusedMultiplyAdd(-a, b, -acc) : MathF.FusedMultiplyAdd(a, b, -acc),
@@ -283,14 +294,14 @@ internal static unsafe class Vfp
             {
                 0 => AddD(acc, op ? NegD(FixD(state, ProductD(a, b))) : FixD(state, ProductD(a, b))),
                 1 => AddD(NegD(acc), op ? NegD(FixD(state, ProductD(a, b))) : FixD(state, ProductD(a, b))),
-                2 => op ? -(a * b) : a * b,
+                2 => ProductD(a, b), // VNMUL negates when it stores
                 3 => op ? a - b : a + b,
                 4 => a / b,
                 5 => op ? Math.FusedMultiplyAdd(-a, b, -acc) : Math.FusedMultiplyAdd(a, b, -acc),
                 6 => op ? Math.FusedMultiplyAdd(-a, b, acc) : Math.FusedMultiplyAdd(a, b, acc),
                 _ => 0,
             };
-            Df(state, d) = opc1 == 2 && op ? -FixD(state, a * b) : FixD(state, r);
+            Df(state, d) = opc1 == 2 && op ? NegD(FixD(state, ProductD(a, b))) : FixD(state, r);
         }
     }
 
