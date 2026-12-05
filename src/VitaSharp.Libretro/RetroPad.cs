@@ -42,6 +42,17 @@ internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiContro
     /// <summary>All of them together: the console's own controls.</summary>
     private ControllerState _state = ControllerState.Neutral;
 
+    private DelayMeter _delay;
+
+    /// <summary>The mean time from a button's change to the game reading it, since the last call (ms).</summary>
+    public double TakeDelay()
+    {
+        lock (_lock)
+        {
+            return _delay.Take();
+        }
+    }
+
     /// <summary>Up to the last port with a controller.</summary>
     public int ControllerCount
     {
@@ -93,6 +104,11 @@ internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiContro
         ControllerState state = dialogs.Filter(all.State, keyboard.IsTyping);
         lock (_lock)
         {
+            if (state.Buttons != _state.Buttons)
+            {
+                _delay.Start();
+            }
+
             _state = state;
             for (int port = 0; port < _read.Length; port++)
             {
@@ -113,6 +129,7 @@ internal sealed unsafe class RetroPad(bool isPsTv) : IInputBackend, IMultiContro
     {
         lock (_lock)
         {
+            _delay.End();
             return _state;
         }
     }
