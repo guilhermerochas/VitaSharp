@@ -7,6 +7,7 @@ namespace VitaSharp.Libretro;
 internal static unsafe class CoreOptions
 {
     public const string Console = "vitasharp_console";
+    public const string InternalResolution = "vitasharp_internal_resolution";
     public const string CameraFront = "vitasharp_camera_front";
     public const string CameraBack = "vitasharp_camera_back";
     public const string Microphone = "vitasharp_microphone";
@@ -27,6 +28,7 @@ internal static unsafe class CoreOptions
     // the frontend may keep the pointers: these live as long as the library
     private static readonly RetroVariable* s_variables = Build(
         (Console, "Console (next start); vita|pstv"),
+        (InternalResolution, "Internal resolution; 1x|2x|3x|4x"),
         (CameraFront, "Front camera (next start); default|none"),
         (CameraBack, "Rear camera (next start); default|none"),
         (Microphone, "Microphone (next start); default|computer|none|tone"),
@@ -65,6 +67,15 @@ internal static unsafe class CoreOptions
 
     /// <summary>Whether the player turned an option on.</summary>
     public static bool IsOn(string key) => Get(key) == "on";
+
+    /// <summary>The internal resolution: 1 (the Vita's own) to 4 times it, as on the desktop.</summary>
+    public static int ResolutionFactor() => Get(InternalResolution) switch
+    {
+        "2x" => 2,
+        "3x" => 3,
+        "4x" => 4,
+        _ => 1,
+    };
 
     /// <summary>The player changed an option since the last call.</summary>
     public static bool Changed()

@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.md sha256=686fccc9856a7eb485a26f81b492a2b93fa7890fef04d250413e824618fc19c6 -->
+<!-- pair: libretro-install.md sha256=55f326c8d53601fe8dcffc6ceaaaa5a96994f12c9e58653b6a3ae871109d414d -->
 # Jogos de PS Vita no seu frontend de libretro
 
 *[English](libretro-install.md)*
@@ -63,6 +63,11 @@ Com **pstv**, L2, R2, L3 e R3 também são do jogo. Num jogo que não os usa, n�
 Se o seu controle tem sensores de movimento que o RetroArch consegue ler, incline o controle. Se não, use o teclado numérico com o
 **Num Lock** ligado: **8** e **5** inclinam para a frente e para trás, **4** e **6** para os lados, **7** e **9** giram. Também dá para
 segurar o botão do meio do mouse e mover o mouse; o **2** desfaz o que o mouse girou.
+
+### Imagem mais nítida
+
+Em **Menu rápido > Opções do núcleo**, mude **Internal resolution** (resolução interna) para **2x**, **3x** ou **4x**. Vale na hora,
+também com o jogo aberto. Exige mais da placa de vídeo; **1x** é a resolução do próprio Vita.
 
 ### Mirar com o mouse
 

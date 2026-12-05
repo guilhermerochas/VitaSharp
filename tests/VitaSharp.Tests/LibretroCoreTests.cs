@@ -83,6 +83,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         s_log.Clear();
         s_messages.Clear();
         s_takesExtendedMessages = true;
+        ForgetVideo();
         // the order of the API: the environment first, the other callbacks, then retro_init
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_environment"))((nint)(delegate* unmanaged[Cdecl]<uint, void*, byte>)&Environment);
         ((delegate* unmanaged[Cdecl]<nint, void>)Function("retro_set_video_refresh"))((nint)(delegate* unmanaged[Cdecl]<void*, uint, uint, nuint, void>)&VideoRefresh);
@@ -704,7 +705,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
                 *(nint*)data = s_contentDirectory;
                 return 1;
             default:
-                return AddMessage(command, data);
+                return AnswerVideo(command, data) ?? AddMessage(command, data);
         }
     }
 
@@ -718,7 +719,14 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     private static void VideoRefresh(void* data, uint width, uint height, nuint pitch)
     {
         s_calls.Add("video");
+        if (data == null)
+        {
+            s_repeats++;
+            return;
+        }
+
         uint* pixels = (uint*)data;
+        s_screen = s_keepsScreen ? new ReadOnlySpan<uint>(data, (int)(width * height)).ToArray() : [];
         s_picture = (width, height, pitch, pixels[0] & 0xFFFFFF, pixels[width * height - 1] & 0xFFFFFF); // the X byte has no meaning
     }
 
@@ -741,6 +749,17 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     private static short InputState(uint port, uint device, uint index, uint id)
     {
         s_calls.Add("state");
+        if (device == RetroDeviceApi.DevicePointer && s_pointer is { } pointer)
+        {
+            return id switch
+            {
+                RetroDeviceApi.PointerX => pointer.X,
+                RetroDeviceApi.PointerY => pointer.Y,
+                RetroDeviceApi.PointerPressed or RetroDeviceApi.PointerCount => index == 0 ? (short)1 : (short)0,
+                _ => 0,
+            };
+        }
+
         return device == RetroApi.DeviceJoypad && id == s_heldButton ? (short)1 : (short)0;
     }
 }

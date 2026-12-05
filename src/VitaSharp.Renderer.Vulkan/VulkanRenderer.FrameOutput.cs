@@ -10,7 +10,7 @@ namespace VitaSharp.Renderer.Vulkan;
 public delegate void PresentedPictureHandler(ReadOnlySpan<uint> pixels, int width, int height);
 
 /// <summary>
-/// Every presented frame copied back to the CPU at the guest's size, for a host that shows the pictures itself
+/// Every presented frame copied back to the CPU at the guest's size times the internal resolution, for a host that shows the pictures itself
 /// (<see cref="VulkanRendererOptions.PictureOutput"/>; VitaSharp as a libretro core). The GPU converts the surface to the
 /// host's pixel format (a blit) and copies it into cached host memory; the picture goes out when its frame retires, so the
 /// worker never waits for it.
@@ -42,6 +42,9 @@ public sealed unsafe partial class VulkanRenderer
             return;
         }
 
+        uint sourceWidth = Math.Min(ScaleDim(width, src.Scale), src.ImgW), sourceHeight = Math.Min(ScaleDim(height, src.Scale), src.ImgH);
+        float scale = Math.Max(_resScale, 1f); // (VulkanRenderer.ResScale.cs) of every picture, also of a surface that stays native
+        (width, height) = (ScaleDim(width, scale), ScaleDim(height, scale));
         PictureCopy copy = PictureBuffer(F, width, height);
         if (_pictureWidth != width || _pictureHeight != height)
         {
@@ -57,8 +60,7 @@ public sealed unsafe partial class VulkanRenderer
         // the previous frame's copy out of the image is done before this one overwrites it; its pixels are not kept
         Barrier(_pictureImage, ImageLayout.Undefined, ImageLayout.General, ImageAspectFlags.ColorBit,
             PipelineStageFlags.TransferBit, PipelineStageFlags.TransferBit, AccessFlags.TransferReadBit, AccessFlags.TransferWriteBit);
-        Blit(src.Image, Math.Min(ScaleDim(width, src.Scale), src.ImgW), Math.Min(ScaleDim(height, src.Scale), src.ImgH),
-            _pictureImage, width, height, src.Scale == 1f ? Filter.Nearest : Filter.Linear); // (VulkanRenderer.ResScale.cs)
+        Blit(src.Image, sourceWidth, sourceHeight, _pictureImage, width, height, src.Scale == 1f || src.Scale == scale ? Filter.Nearest : Filter.Linear);
         Barrier(_pictureImage, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
             PipelineStageFlags.TransferBit, PipelineStageFlags.TransferBit, AccessFlags.TransferWriteBit, AccessFlags.TransferReadBit);
         // the next frame's renderings into the surface wait for the blit (write after read), as in RecordReadback

@@ -5,22 +5,40 @@ namespace VitaSharp.Libretro;
 /// <summary>A picture in XRGB8888, its rows back to back; starts as a black screen.</summary>
 internal sealed unsafe class Picture
 {
+    /// <summary>The Vita's screen.</summary>
     public const int MaxWidth = 960, MaxHeight = 544;
 
-    private readonly uint[] _pixels = GC.AllocateArray<uint>(MaxWidth * MaxHeight, pinned: true);
+    /// <summary>The largest internal resolution, times the screen's.</summary>
+    public const int MaxScale = 4;
+
+    private uint[] _pixels = GC.AllocateArray<uint>(MaxWidth * MaxHeight, pinned: true);
+
+    /// <summary>The pixels before the picture grew: the frontend may still look at the picture it was given last.</summary>
+    private uint[]? _outgrown;
 
     public int Width { get; private set; } = MaxWidth;
 
     public int Height { get; private set; } = MaxHeight;
 
+    /// <summary>Counts the times it was drawn: the same number is the same image.</summary>
+    public int Version { get; private set; }
+
     /// <summary>The first pixel, valid while the picture is referenced (the array never moves).</summary>
     public uint* Pixels => (uint*)Marshal.UnsafeAddrOfPinnedArrayElement(_pixels, 0);
 
-    /// <summary>Gives the picture a size (at most the screen's) and returns its pixels to fill.</summary>
-    public Span<uint> Resize(uint width, uint height)
+    /// <summary>Gives the picture a size (at most <paramref name="scale"/> times the screen's) and returns its pixels to
+    /// fill.</summary>
+    public Span<uint> Resize(uint width, uint height, int scale = 1)
     {
-        Width = (int)Math.Clamp(width, 1u, MaxWidth);
-        Height = (int)Math.Clamp(height, 1u, MaxHeight);
+        Version++;
+        Width = (int)Math.Clamp(width, 1u, (uint)(MaxWidth * scale));
+        Height = (int)Math.Clamp(height, 1u, (uint)(MaxHeight * scale));
+        if (Width * Height > _pixels.Length)
+        {
+            _outgrown = _pixels;
+            _pixels = GC.AllocateUninitializedArray<uint>(Width * Height, pinned: true);
+        }
+
         return _pixels.AsSpan(0, Width * Height);
     }
 }
@@ -49,12 +67,12 @@ internal sealed class PictureQueue
         }
     }
 
-    /// <summary>GPU worker: a whole XRGB8888 picture, its rows back to back; what is past the screen's size is cut
-    /// off.</summary>
+    /// <summary>GPU worker: a whole XRGB8888 picture, its rows back to back; what is past the largest size the frontend was
+    /// told (<see cref="RetroCore.AvInfo"/>) is cut off.</summary>
     public void Publish(ReadOnlySpan<uint> pixels, int width, int height)
     {
         Picture picture = Drawing;
-        Span<uint> shown = picture.Resize((uint)width, (uint)height);
+        Span<uint> shown = picture.Resize((uint)width, (uint)height, RetroCore.LargestResolution);
         for (int y = 0; y < picture.Height; y++)
         {
             pixels.Slice(y * width, picture.Width).CopyTo(shown[(y * picture.Width)..]);

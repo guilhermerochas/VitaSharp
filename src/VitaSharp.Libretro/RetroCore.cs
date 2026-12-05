@@ -55,20 +55,6 @@ internal static unsafe partial class RetroCore
         BlockExtract = 1,
     };
 
-    /// <summary>The Vita's screen, its refresh rate and the rate of its sound.</summary>
-    public static RetroSystemAvInfo AvInfo => new()
-    {
-        Geometry = new RetroGameGeometry
-        {
-            BaseWidth = Picture.MaxWidth,
-            BaseHeight = Picture.MaxHeight,
-            MaxWidth = Picture.MaxWidth,
-            MaxHeight = Picture.MaxHeight,
-            AspectRatio = (float)Picture.MaxWidth / Picture.MaxHeight,
-        },
-        Timing = new RetroSystemTiming { FramesPerSecond = 1 / VBlank.PeriodSeconds, SampleRate = SoundOutput.Rate },
-    };
-
     /// <summary>The services of the running game (tests).</summary>
     internal static HostServices? Services => s_session?.Devices.Services;
 
@@ -98,6 +84,7 @@ internal static unsafe partial class RetroCore
     {
         UnloadGame();
         RetroPorts.Forget();
+        s_largestResolution = s_resolution = 1;
         RetroLog.Remove();
         CoreLogFile.Close();
     }
@@ -105,6 +92,12 @@ internal static unsafe partial class RetroCore
     /// <summary>Opens <paramref name="path"/>: an executable inside its application's folder, or a package. What has to be
     /// installed first is, during the next frames. Null: the games are put in the frontend's list.</summary>
     public static bool LoadGame(string? path)
+    {
+        StartVideo();
+        return Open(path);
+    }
+
+    private static bool Open(string? path)
     {
         UnloadGame();
         if (path != null && !File.Exists(path))
@@ -191,7 +184,7 @@ internal static unsafe partial class RetroCore
     /// <summary>The same executable again from its start.</summary>
     public static void Reset()
     {
-        if (s_opening == null && s_gamePath is { } path && !LoadGame(path))
+        if (s_opening == null && s_gamePath is { } path && !Open(path)) // the frontend does not ask for the picture's size again
         {
             AskShutdown();
         }
@@ -257,14 +250,6 @@ internal static unsafe partial class RetroCore
         if (opening.Failed || (ready && !StartGame(opening)))
         {
             AskShutdown();
-        }
-    }
-
-    private static void Show(Picture picture)
-    {
-        if (VideoRefresh != null)
-        {
-            VideoRefresh(picture.Pixels, (uint)picture.Width, (uint)picture.Height, (nuint)picture.Width * sizeof(uint));
         }
     }
 

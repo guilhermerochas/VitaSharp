@@ -134,6 +134,7 @@ internal sealed unsafe class CoreDevices
             _arCards.SetEnabled(CoreOptions.IsOn(CoreOptions.ArCards));
             _mouseMode = ChosenMouseMode();
             _mouseStick.Reset();
+            RetroCore.ChangeResolution(CoreOptions.ResolutionFactor());
         }
     }
 

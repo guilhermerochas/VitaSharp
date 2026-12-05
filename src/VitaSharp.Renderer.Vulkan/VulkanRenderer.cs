@@ -82,7 +82,7 @@ public sealed class VulkanRendererOptions
     /// fit 480x272 on the GPU (the debug-mode replay ring's copy), with its present/flip timing, once its frame
     /// retired. Read at every present, so it can be set and cleared while the game runs. Null (the default): off.</summary>
     public volatile VitaSharp.Core.Capture.IPresentTap? PresentTap;
-    /// <summary>Every presented frame at the guest's size, read back when it retires, for a host that shows the pictures
+    /// <summary>Every presented frame at the guest's size times the internal resolution, read back when it retires, for a host that shows the pictures
     /// itself (VulkanRenderer.FrameOutput.cs; the libretro core). Null (the default): nothing is read back.</summary>
     public PresentedPictureHandler? PictureOutput;
     /// <summary>Tooling (--nav shot): the next presented frame is also written full size to this PNG path; the

@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.pt-BR.md sha256=ddc312acea8ccbf5ba2ac34f9f4fdb95fd104ecfb282e31439a9c67a7cec29bc -->
+<!-- pair: libretro-install.pt-BR.md sha256=acbc3e1362793177725d3135f2e25d918cf7a13221a7967b4d8235ddfa09d282 -->
 # PS Vita games in your libretro frontend
 
 *[Português](libretro-install.pt-BR.md)*
@@ -63,6 +63,11 @@ With **pstv**, L2, R2, L3 and R3 are the game's too. They do nothing in a game t
 If your controller has motion sensors that RetroArch can read, tilt the controller. If not, use the numeric keypad with **Num Lock**
 on: **8** and **5** tilt forward and back, **4** and **6** to the sides, **7** and **9** twist. You can also hold the middle mouse
 button and move the mouse; **2** undoes what the mouse turned.
+
+### A sharper picture
+
+In **Quick Menu > Core Options**, set **Internal resolution** to **2x**, **3x** or **4x**. It changes at once, also with the game
+open. It takes a faster graphics card; **1x** is the Vita's own resolution.
 
 ### Aiming with the mouse
 
