@@ -7,6 +7,7 @@ system	rtc_tick_advances	any	measured time
 system	param_*	any	the console settings (language, buttons, time zone, user name)
 system	battery_*	any	the battery state
 system	display_vblank_30	any	measured time
+system	display_vcount_poll_next_vblank	any	measured counts
 system	netctl_inet_state	any	the network connection of the console
 system	*_dialog_result	any	what the person answered
 files	save_dialog_answered	any	what the person answered

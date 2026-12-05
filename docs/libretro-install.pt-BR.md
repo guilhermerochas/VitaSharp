@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.md sha256=d5a4818342d66e34937276d8d9218e3f9f2e7f26ec73f728933b03d58cba03f4 -->
+<!-- pair: libretro-install.md sha256=ddacda1a9a2aee857bb825b5100d3a8bcd1145b70ad7513cef66479d01fd6f8f -->
 # Jogos de PS Vita no seu frontend de libretro
 
 *[English](libretro-install.md)*
