@@ -34,6 +34,8 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
     private static bool s_hasDevices;
     private static bool s_hasGyroscope;
     private static bool s_optionsChanged;
+    private static bool s_setsVariables; // RETRO_ENVIRONMENT_SET_VARIABLE (RetroArch 1.15 on)
+    private static readonly ConcurrentQueue<string> s_messages = new(); // on the frontend's screen
     private static delegate* unmanaged[Cdecl]<byte, uint, uint, ushort, void> s_key;
     private static string s_declared = "";
 
@@ -64,6 +66,8 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         s_hasDevices = true;
         s_hasGyroscope = true;
         s_optionsChanged = false;
+        s_setsVariables = true;
+        s_messages.Clear();
         s_key = null;
         HostPointer.IsShown = static () => true; // whatever is on this computer's screen
         HostPointer.IsHeld = static _ => false;
@@ -486,6 +490,14 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
             case RetroDeviceApi.EnvironmentGetVariableUpdate:
                 *(byte*)data = s_optionsChanged ? (byte)1 : (byte)0;
                 s_optionsChanged = false;
+                return 1;
+            case RetroDeviceApi.EnvironmentSetVariable when s_setsVariables:
+                var changed = (RetroVariable*)data;
+                Option(Marshal.PtrToStringUTF8((nint)changed->Key)!, Marshal.PtrToStringUTF8((nint)changed->Value)!);
+                s_optionsChanged = true;
+                return 1;
+            case RetroMessage.EnvironmentSetMessageExt:
+                s_messages.Enqueue(Marshal.PtrToStringUTF8((nint)((RetroMessageExt*)data)->Text)!);
                 return 1;
             case RetroDeviceApi.EnvironmentSetKeyboardCallback:
                 s_key = *(delegate* unmanaged[Cdecl]<byte, uint, uint, ushort, void>*)data;

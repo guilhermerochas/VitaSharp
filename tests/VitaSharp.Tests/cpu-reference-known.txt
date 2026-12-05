@@ -43,7 +43,7 @@ not compared, undefined on the Cortex-A9: Thumb32 T32_DPModImm x12
 not compared, undefined on the Cortex-A9: Thumb32 T32_DPPlainImm x22
 not compared, undefined on the Cortex-A9: Thumb32 T32_DPShiftReg x46
 not compared, undefined on the Cortex-A9: Thumb32 T32_Extend x2
-not compared, undefined on the Cortex-A9: Thumb32 T32_LdSt x39
+not compared, undefined on the Cortex-A9: Thumb32 T32_LdSt x38
 not compared, undefined on the Cortex-A9: Thumb32 T32_LongMul x115
 not compared, undefined on the Cortex-A9: Thumb32 T32_Misc x6
 not compared, undefined on the Cortex-A9: Thumb32 T32_Mrs x1

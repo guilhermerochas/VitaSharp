@@ -23,6 +23,9 @@ Tests: `tests/VitaSharp.Tests/SessionCaptureTests.cs`, `SessionCapturePrivacyTes
 >   só o trecho do problema.
 > - **Android:** no menu de pausa (botão PS), escolha **Gravar tudo**. O contador de FPS mostra *"● REC"*. Para
 >   parar, abra o menu de novo e escolha **Parar gravação**.
+> - **RetroArch (core libretro):** aperte **F12** (o F8 do RetroArch é a captura de tela dele) ou, em Menu rápido > Opções do
+>   núcleo, *"Gravar tudo (F12)"*: ligado começa, desligado para e salva (no limite de 60 s ela para e volta a desligado). A tela diz
+>   onde salvou: `system/VitaSharp/captures`. Pré-gravação: a opção *"Pré-gravação"* do core (docs/notes/libretro.md).
 > - **Pré-gravação** (para defeitos rápidos): com ela ligada, a gravação também inclui os segundos *antes* de você
 >   apertar. No PC: Configurações > Avançado > *"Pré-gravação"*. No Android: menu de
 >   pausa > *"Pré-gravação: ligada"*. Ela guarda um estado salvo na memória a cada 5 s (no PC, só o que mudou desde

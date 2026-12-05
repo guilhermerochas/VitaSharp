@@ -805,4 +805,7 @@ public static class EnvVars
     /// cores at host speed; at most 20. Measured 27/11: a desktop core (i5-11300H) runs a frame's guest code ~7x faster
     /// than the phone's A76.</summary>
     public const string PhoneCoreSlowdown = "VITASHARP_PHONE_CORE_SLOWDOWN";
+    /// <summary>The test game's package (tests/VitaSharp.TestGame, VitaSharpTest.vpk) for the suite's test game runs
+    /// (build/testgame-core-capture.sh / .ps1); unset = those tests are skipped.</summary>
+    public const string TestGameVpk = "VITASHARP_TESTGAME_VPK";
 }

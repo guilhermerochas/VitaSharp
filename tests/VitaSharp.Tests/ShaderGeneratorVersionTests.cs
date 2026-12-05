@@ -20,7 +20,7 @@ namespace VitaSharp.Tests;
 public sealed class ShaderGeneratorVersionTests
 {
     /// <summary>The version the hash below was recorded with.</summary>
-    private const int RecordedVersion = 39;
+    private const int RecordedVersion = 40;
     /// <summary>The <see cref="TranslationHash"/> of <see cref="RecordedVersion"/>.</summary>
     private const string RecordedHash = "9F1E2EBD13BA8FA5";
 

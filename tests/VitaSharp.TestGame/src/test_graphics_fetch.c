@@ -1,0 +1,272 @@
+/*
+ * Programmable blending (framebuffer fetch) of native-colour fragment programs, part of the gfx area.
+ *
+ * A native-colour program writes its output registers to the surface unconverted, and a program with the fragment
+ * colour flag gets the pixel back in its output registers before it runs. Call of Duty: Black Ops Declassified's
+ * bullet-hole decals write U32x2 words (packed bytes) into an F16F16F16F16 G-buffer and read them back to blend; the
+ * halves those bytes form are often NaNs or infinities, and they must come back bit-exact.
+ *
+ * Each case draws a quad with a "writer" program (LIMM: constant words into o0/o1) and, in the same scene, a second
+ * quad with a "reader" program (the fragment colour flag; VBW: XOR an immediate into each fetched word), then reads
+ * the surface back: the words must be exactly (written ^ xor). Cases:
+ *   fetch_u32x2_half4   U32x2 words with NaN / Inf / signalling-NaN halves on F16F16F16F16 (the decal)
+ *   fetch_u32_half2     one U32 word with NaN halves on F16F16
+ *   fetch_half4_float   neighbour: F16x4 output of finite halves on F16F16F16F16 (read through a float view)
+ *   fetch_uchar4        neighbour: U8x4 output on A8B8G8R8
+ * plus write_* checks of the writer alone, so a failing fetch is told apart from a failing write.
+ *
+ * No shader compiler is available to homebrew (README, "Not covered"), so the programs are built here: the header of
+ * the precompiled vita2d color_f program (one COLOR varying, no parameters) with the flags, the output type and the
+ * USSE code replaced. The instruction encodings are the ones VitaSharp's decoder and Vita3K use (LIMM, VBW).
+ */
+#include <string.h>
+
+#include "app.h"
+#include "gfx.h"
+
+#define AREA "gfx"
+#define FETCH_SIZE 16
+#define FETCH_PROGRAM_MAX 512
+
+#define GXP_FLAG_NATIVE_COLOR 0x40u
+#define GXP_FLAG_FRAG_COLOR_USED 0x80u
+#define GXP_PARAM_TYPE_F16 1u
+#define GXP_PARAM_TYPE_U32 3u
+#define GXP_PARAM_TYPE_U8 7u
+#define TEMPLATE_CODE_OFFSET 0xC0u
+#define TEMPLATE_CODE_COUNT 2u
+
+extern const SceGxmProgram gxp_color_f;
+
+typedef struct FetchProgram
+{
+    uint8_t bytes[FETCH_PROGRAM_MAX] __attribute__((aligned(16)));
+    SceGxmFragmentProgram *fragment;
+} FetchProgram;
+
+typedef struct FetchCase
+{
+    const char *fetchCheck;
+    const char *writeCheck;
+    SceGxmColorFormat format;
+    int bytesPerPixel;
+    uint8_t outputType;
+    int words;
+    uint32_t written[2];
+    uint16_t xorValue[2];
+} FetchCase;
+
+static FetchProgram g_writers[4];
+static FetchProgram g_readers[4];
+
+static uint32_t read32(const uint8_t *bytes, uint32_t offset)
+{
+    return (uint32_t)bytes[offset] | ((uint32_t)bytes[offset + 1] << 8) | ((uint32_t)bytes[offset + 2] << 16) |
+           ((uint32_t)bytes[offset + 3] << 24);
+}
+
+static void write32(uint8_t *bytes, uint32_t offset, uint32_t value)
+{
+    bytes[offset] = (uint8_t)value;
+    bytes[offset + 1] = (uint8_t)(value >> 8);
+    bytes[offset + 2] = (uint8_t)(value >> 16);
+    bytes[offset + 3] = (uint8_t)(value >> 24);
+}
+
+/* LIMM: output register "reg" = value ("11111100sn10deiiiiiipppmmmmm--tt----uuuuuuuvvvvvvvvvvvvvvvvvvvvv"). */
+static uint64_t usse_limm_output(unsigned int reg, uint32_t value, bool end)
+{
+    uint64_t instruction = 0xFCull << 56;
+    instruction |= 1ull << 53;
+    if (end)
+    {
+        instruction |= 1ull << 50;
+    }
+    instruction |= (uint64_t)((value >> 26) & 0x3Fu) << 44;
+    instruction |= (uint64_t)((value >> 21) & 0x1Fu) << 36;
+    instruction |= 1ull << 32; /* destination bank: output */
+    instruction |= (uint64_t)(reg & 0x7Fu) << 21;
+    instruction |= value & 0x1FFFFFu;
+    return instruction;
+}
+
+/* VBW XOR: output register "reg" ^= immediate, 32-bit
+ * ("01ooopppsnrydecxaaaaittttthhbwkkffggjjjjjjjlllllllmmmmmmmqqqqqqq"). */
+static uint64_t usse_xor_output(unsigned int reg, uint16_t value, bool end)
+{
+    uint64_t instruction = 1ull << 62;
+    instruction |= 3ull << 59; /* op XOR */
+    if (end)
+    {
+        instruction |= 1ull << 50;
+    }
+    instruction |= 1ull << 48;                              /* source 2 extended bank */
+    instruction |= (uint64_t)((value >> 14) & 0x3u) << 36;  /* immediate bits 14-15 */
+    instruction |= 1ull << 32;                              /* destination bank: output */
+    instruction |= 1ull << 30;                              /* source 1 bank: output */
+    instruction |= 2ull << 28;                              /* source 2 bank (extended): immediate */
+    instruction |= (uint64_t)(reg & 0x7Fu) << 21;           /* destination */
+    instruction |= (uint64_t)((value >> 7) & 0x7Fu) << 14;  /* immediate bits 7-13 */
+    instruction |= (uint64_t)(reg & 0x7Fu) << 7;            /* source 1 */
+    instruction |= value & 0x7Fu;                           /* immediate bits 0-6 */
+    return instruction;
+}
+
+/* The color_f header with new flags, output type and code (the phase instruction of color_f kept first). */
+static bool build_program(FetchProgram *program, uint32_t extraFlags, uint8_t outputType, int components,
+                          const uint64_t *code, int codeCount)
+{
+    const uint8_t *templateBytes = (const uint8_t *)&gxp_color_f;
+    uint32_t templateSize = read32(templateBytes, 0x08);
+    uint32_t count = (uint32_t)codeCount + 1;
+    uint32_t delta = (count - TEMPLATE_CODE_COUNT) * 8;
+    if (templateSize + delta > FETCH_PROGRAM_MAX)
+    {
+        return false;
+    }
+    memset(program->bytes, 0, sizeof(program->bytes));
+    memcpy(program->bytes, templateBytes, TEMPLATE_CODE_OFFSET + 8);
+    memcpy(program->bytes + TEMPLATE_CODE_OFFSET + count * 8, templateBytes + TEMPLATE_CODE_OFFSET + TEMPLATE_CODE_COUNT * 8,
+           templateSize - (TEMPLATE_CODE_OFFSET + TEMPLATE_CODE_COUNT * 8));
+    uint8_t *bytes = program->bytes;
+    write32(bytes, 0x08, templateSize + delta);
+    /* a different binary GUID per program (the patcher may key on it) */
+    write32(bytes, 0x0C, read32(bytes, 0x0C) ^ (extraFlags << 8) ^ ((uint32_t)outputType << 4) ^ (uint32_t)components ^
+                             (uint32_t)code[0]);
+    write32(bytes, 0x14, read32(bytes, 0x14) | GXP_FLAG_NATIVE_COLOR | extraFlags);
+    write32(bytes, 0x3C, count);
+    /* the self-relative offsets that point past the code move with it */
+    static const uint32_t OFFSET_FIELDS[] = {0x28, 0x68, 0x74, 0x7C, 0x84, 0x8C, 0x94};
+    for (size_t index = 0; index < ARRAY_COUNT(OFFSET_FIELDS); index++)
+    {
+        uint32_t field = OFFSET_FIELDS[index];
+        if (field + read32(bytes, field) >= TEMPLATE_CODE_OFFSET + TEMPLATE_CODE_COUNT * 8)
+        {
+            write32(bytes, field, read32(bytes, field) + delta);
+        }
+    }
+    uint32_t varyings = 0x2C + read32(bytes, 0x2C);
+    bytes[varyings + 10] = outputType;
+    bytes[varyings + 11] = (uint8_t)components;
+    for (int index = 0; index < codeCount; index++)
+    {
+        uint32_t offset = TEMPLATE_CODE_OFFSET + 8 + (uint32_t)index * 8;
+        write32(bytes, offset, (uint32_t)code[index]);
+        write32(bytes, offset + 4, (uint32_t)(code[index] >> 32));
+    }
+    return true;
+}
+
+static uint8_t components_of(const FetchCase *testCase)
+{
+    return testCase->outputType == GXP_PARAM_TYPE_U32 ? (uint8_t)testCase->words : 4;
+}
+
+static bool prepare_programs(int index, const FetchCase *testCase)
+{
+    if (g_writers[index].fragment != NULL && g_readers[index].fragment != NULL)
+    {
+        return true;
+    }
+    uint64_t writer[2];
+    uint64_t reader[2];
+    for (int word = 0; word < testCase->words; word++)
+    {
+        bool last = word == testCase->words - 1;
+        writer[word] = usse_limm_output((unsigned int)word, testCase->written[word], last);
+        reader[word] = usse_xor_output((unsigned int)word, testCase->xorValue[word], last);
+    }
+    uint8_t components = components_of(testCase);
+    if (!build_program(&g_writers[index], 0, testCase->outputType, components, writer, testCase->words) ||
+        !build_program(&g_readers[index], GXP_FLAG_FRAG_COLOR_USED, testCase->outputType, components, reader,
+                       testCase->words))
+    {
+        return false;
+    }
+    g_writers[index].fragment = gfx_custom_fragment_program((const SceGxmProgram *)g_writers[index].bytes,
+                                                            testCase->writeCheck, SCE_GXM_OUTPUT_REGISTER_FORMAT_DECLARED);
+    g_readers[index].fragment = gfx_custom_fragment_program((const SceGxmProgram *)g_readers[index].bytes,
+                                                            testCase->fetchCheck, SCE_GXM_OUTPUT_REGISTER_FORMAT_DECLARED);
+    return g_writers[index].fragment != NULL && g_readers[index].fragment != NULL;
+}
+
+/* Compares the words of the pixel in the middle with the wanted ones; records the check. */
+static void check_words(const Offscreen *target, const char *check, int words, const uint32_t *wanted)
+{
+    uint32_t got[2] = {0, 0};
+    bool same = true;
+    for (int word = 0; word < words; word++)
+    {
+        got[word] = gfx_offscreen_word(target, FETCH_SIZE / 2, FETCH_SIZE / 2, word);
+        same = same && got[word] == wanted[word];
+    }
+    if (words == 2)
+    {
+        result_check(AREA, check, same, "%08X %08X want %08X %08X", (unsigned int)got[0], (unsigned int)got[1],
+                     (unsigned int)wanted[0], (unsigned int)wanted[1]);
+    }
+    else
+    {
+        result_check(AREA, check, same, "%08X want %08X", (unsigned int)got[0], (unsigned int)wanted[0]);
+    }
+}
+
+static void run_fetch_case(int index, const FetchCase *testCase)
+{
+    Offscreen target;
+    bool created = gfx_offscreen_create_format(&target, FETCH_SIZE, FETCH_SIZE, testCase->format,
+                                               testCase->bytesPerPixel);
+    if (!created || !prepare_programs(index, testCase))
+    {
+        result_check(AREA, testCase->writeCheck, false, "target %d programs %d", created,
+                     g_writers[index].fragment != NULL && g_readers[index].fragment != NULL);
+        result_check(AREA, testCase->fetchCheck, false, "not run");
+        if (created)
+        {
+            gfx_offscreen_destroy(&target);
+        }
+        return;
+    }
+
+    /* the writer alone */
+    gfx_offscreen_begin(&target);
+    gfx_draw_rect_with(g_writers[index].fragment, 0, 0, FETCH_SIZE, FETCH_SIZE);
+    gfx_offscreen_end(&target);
+    check_words(&target, testCase->writeCheck, testCase->words, testCase->written);
+
+    /* writer, then the reader over it in the same scene (as the decal over the G-buffer) */
+    gfx_offscreen_begin(&target);
+    gfx_draw_rect_with(g_writers[index].fragment, 0, 0, FETCH_SIZE, FETCH_SIZE);
+    gfx_draw_rect_with(g_readers[index].fragment, 0, 0, FETCH_SIZE, FETCH_SIZE);
+    gfx_offscreen_end(&target);
+    uint32_t wanted[2];
+    for (int word = 0; word < testCase->words; word++)
+    {
+        wanted[word] = testCase->written[word] ^ testCase->xorValue[word];
+    }
+    check_words(&target, testCase->fetchCheck, testCase->words, wanted);
+    gfx_offscreen_destroy(&target);
+}
+
+void test_graphics_fetch_run(void)
+{
+    static const FetchCase CASES[] = {
+        /* halves 7E15 (quiet NaN, low byte 15), FFA3 (alpha-like FF byte over A3: negative NaN), 7C00 (+Inf),
+         * FC01 (signalling NaN); after the XOR 7E14, FFA3, 7D01 (signalling NaN), FC01 */
+        {"fetch_u32x2_half4", "write_u32x2_half4", SCE_GXM_COLOR_FORMAT_F16F16F16F16_ABGR, 8, GXP_PARAM_TYPE_U32, 2,
+         {0xFFA37E15u, 0xFC017C00u}, {0x0001u, 0x0101u}},
+        /* halves 7C01 (signalling NaN) and FF00 (NaN, low byte 00) */
+        {"fetch_u32_half2", "write_u32_half2", SCE_GXM_COLOR_FORMAT_F16F16_GR, 4, GXP_PARAM_TYPE_U32, 1,
+         {0xFF007C01u, 0u}, {0x00FEu, 0u}},
+        /* finite halves 1.0, -2.0, 0.5, 0.25; after the XOR 1.25, -2.0, 0.625, 0.25 */
+        {"fetch_half4_float", "write_half4_float", SCE_GXM_COLOR_FORMAT_F16F16F16F16_ABGR, 8, GXP_PARAM_TYPE_F16, 2,
+         {0xC0003C00u, 0x34003800u}, {0x0100u, 0x0100u}},
+        /* bytes 20 40 FF 80 (A8B8G8R8) */
+        {"fetch_uchar4", "write_uchar4", SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4, GXP_PARAM_TYPE_U8, 1, {0x80FF4020u, 0u},
+         {0x5A5Au, 0u}},
+    };
+    for (size_t index = 0; index < ARRAY_COUNT(CASES); index++)
+    {
+        run_fetch_case((int)index, &CASES[index]);
+    }
+}

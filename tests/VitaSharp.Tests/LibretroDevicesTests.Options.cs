@@ -25,6 +25,8 @@ public sealed unsafe partial class LibretroDevicesTests
         ("vitasharp_pointer", "on|off", "Mouse pointer over the picture in full screen", "Ponteiro do mouse na tela cheia"),
         ("vitasharp_keyboard_mouse", "off|on", "Bluetooth keyboard and mouse (next start)", "Teclado e mouse Bluetooth (ao reabrir o jogo)"),
         ("vitasharp_mouse_stick", "off|right|left", "Mouse as a stick", "Mouse como analógico"),
+        ("vitasharp_capture", "off|on", "Record everything (F12)", "Gravar tudo (F12)"),
+        ("vitasharp_capture_preroll", "off|on", "Pre-recording", "Pré-gravação"),
     ];
 
     // the frontend, and what it keeps: the pointer, read only after retro_init

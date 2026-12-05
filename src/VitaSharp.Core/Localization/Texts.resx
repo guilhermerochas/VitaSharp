@@ -4054,4 +4054,16 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="LibretroGamesFolder" xml:space="preserve">
     <value>Games folder</value>
   </data>
+  <data name="CoreOptionCapture" xml:space="preserve">
+    <value>Record everything (F12)</value>
+  </data>
+  <data name="CoreOptionCaptureDetail" xml:space="preserve">
+    <value>On starts the capture of the log, the frames, the input and the GPU, as F8 on the desktop, into the captures folder of the core; off stops and saves it. It stops by itself after 60 seconds and goes back to off. F12 does the same.</value>
+  </data>
+  <data name="CoreOptionPreRollDetail" xml:space="preserve">
+    <value>The capture includes the last 10 seconds before it starts (a save state every few seconds pauses the game for an instant).</value>
+  </data>
+  <data name="CoreCaptureStopHint" xml:space="preserve">
+    <value>F12 or the option to stop</value>
+  </data>
 </root>

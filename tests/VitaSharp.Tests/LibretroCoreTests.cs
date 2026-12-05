@@ -49,6 +49,9 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     private static int s_takenAtOnce;
     private static readonly List<uint> s_sound = [];
     private static (uint Width, uint Height, nuint Pitch, uint FirstPixel, uint LastPixel) s_picture;
+    // the player's core options (RETRO_ENVIRONMENT_GET_VARIABLE): none, the frontend answers as before (unsupported)
+    private static readonly Dictionary<string, nint> s_variables = [];
+    private static bool s_variablesChanged;
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-libretro-" + Guid.NewGuid().ToString("N"));
     private readonly nint _systemDirectory;
@@ -703,6 +706,14 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
                 return 1;
             case GameSearch.EnvironmentGetFileBrowserStartDirectory:
                 *(nint*)data = s_contentDirectory;
+                return 1;
+            case RetroDeviceApi.EnvironmentGetVariable when s_variables.Count > 0:
+                var asked = (RetroVariable*)data;
+                asked->Value = (byte*)s_variables.GetValueOrDefault(Marshal.PtrToStringUTF8((nint)asked->Key)!);
+                return asked->Value != null ? (byte)1 : (byte)0;
+            case RetroDeviceApi.EnvironmentGetVariableUpdate when s_variables.Count > 0:
+                *(byte*)data = s_variablesChanged ? (byte)1 : (byte)0;
+                s_variablesChanged = false;
                 return 1;
             default:
                 return AnswerVideo(command, data) ?? AddMessage(command, data);
