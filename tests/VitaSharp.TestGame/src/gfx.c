@@ -973,3 +973,83 @@ void gfx_printf(float x, float y, int scale, uint32_t color, const char *format,
     va_end(args);
     gfx_draw_text(x, y, scale, color, buffer);
 }
+
+/*
+ * Programmable blending: the colour fragment program with the "fragment colour used" flag (program header word 0x14,
+ * bit 7) set, so the draw reads the surface colour as a game's blending program does (VitaSharp: the framebuffer
+ * fetch paths; pixel interlock on desktop NVIDIA/Intel). Its output is still the vertex colour. A copy of the vita2d
+ * program with the flag set: no freely distributable shader compiler emits such programs.
+ */
+#define FETCH_GXP_FLAGS_OFFSET 0x14
+#define FETCH_GXP_FRAG_COLOR_USED 0x80u
+
+#define FETCH_GXP_MAX_SIZE 4096
+
+static uint8_t g_fetchColorGxp[FETCH_GXP_MAX_SIZE] __attribute__((aligned(16)));
+static bool g_fetchColorRegistered;
+static SceGxmShaderPatcherId g_fetchColorId;
+static SceGxmFragmentProgram *g_fetchColorProgram;
+
+static SceGxmFragmentProgram *fetch_color_program(void)
+{
+    if (g_fetchColorProgram != NULL)
+    {
+        return g_fetchColorProgram;
+    }
+    const uint8_t *source = (const uint8_t *)&gxp_color_f;
+    uint32_t size = (uint32_t)source[8] | ((uint32_t)source[9] << 8) | ((uint32_t)source[10] << 16) |
+                    ((uint32_t)source[11] << 24);
+    if (!g_fetchColorRegistered)
+    {
+        if (size > FETCH_GXP_MAX_SIZE)
+        {
+            log_line("gfx: colour program of %u bytes does not fit the fetch copy", (unsigned int)size);
+            return NULL;
+        }
+        memcpy(g_fetchColorGxp, source, size);
+        g_fetchColorGxp[FETCH_GXP_FLAGS_OFFSET] |= FETCH_GXP_FRAG_COLOR_USED;
+        if (!register_program((const SceGxmProgram *)g_fetchColorGxp, "color_fetch_f", &g_fetchColorId))
+        {
+            return NULL;
+        }
+        g_fetchColorRegistered = true;
+    }
+    int result = sceGxmShaderPatcherCreateFragmentProgram(g_patcher, g_fetchColorId,
+                                                          SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,
+                                                          SCE_GXM_MULTISAMPLE_NONE, NULL, &gxp_color_v,
+                                                          &g_fetchColorProgram);
+    if (result < 0)
+    {
+        log_line("gfx: colour-fetch fragment program failed: 0x%08X", (unsigned int)result);
+        g_fetchColorProgram = NULL;
+        return NULL;
+    }
+    return g_fetchColorProgram;
+}
+
+bool gfx_draw_color_fetch(const ColorVertex *vertices, int count)
+{
+    if (count <= 0 || count > INDEX_COUNT || g_target.msaa)
+    {
+        return false;
+    }
+    ColorVertex *gpuVertices = (ColorVertex *)gfx_frame_alloc((size_t)count * sizeof(ColorVertex), 16);
+    SceGxmFragmentProgram *fragment = fetch_color_program();
+    if (gpuVertices == NULL || fragment == NULL)
+    {
+        return false;
+    }
+    for (int index = 0; index < count; index++)
+    {
+        gpuVertices[index].x = to_ndc_x(vertices[index].x);
+        gpuVertices[index].y = to_ndc_y(vertices[index].y);
+        gpuVertices[index].z = vertices[index].z;
+        gpuVertices[index].color = vertices[index].color;
+    }
+    sceGxmSetVertexProgram(g_context, g_colorVertexProgram);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    set_identity_wvp(g_colorWvpParam);
+    sceGxmSetVertexStream(g_context, 0, gpuVertices);
+    draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, count);
+    return true;
+}

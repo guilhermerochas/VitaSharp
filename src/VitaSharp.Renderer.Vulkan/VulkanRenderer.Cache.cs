@@ -480,7 +480,8 @@ public sealed unsafe partial class VulkanRenderer
                 32 => 3,
                 _ => 0
             }) << 4 | ((int)gen.TileWord1 & 3) << 6);
-        BinaryPrimitives.WriteUInt16LittleEndian(body[1..], (ushort)(n | (gen.WritesMemory ? 0x8000 : 0) | (gen.FetchesRawWords ? 0x4000 : 0)));
+        BinaryPrimitives.WriteUInt16LittleEndian(body[1..], (ushort)(n | (gen.WritesMemory ? 0x8000 : 0) | (gen.FetchesRawWords ? 0x4000 : 0)
+            | (gen.InterlockColor ? 0x2000 : 0) | (gen.InterlockEarlyTests ? 0x1000 : 0)));
         int o = 3;
         foreach (VertexInputInfo vertexInputInfo in gen.VertexInputs)
         {
@@ -564,7 +565,9 @@ public sealed unsafe partial class VulkanRenderer
         int n = BinaryPrimitives.ReadUInt16LittleEndian(data[1..]);
         bool writesMemory = (n & 0x8000) != 0;
         bool fetchesRawWords = (n & 0x4000) != 0;
-        n &= 0x3FFF;
+        bool interlockColor = (n & 0x2000) != 0;
+        bool interlockEarlyTests = (n & 0x1000) != 0;
+        n &= 0x0FFF;
         int spvOffset = 3 + n * InputRecordSize;
         int spvLength = data.Length - spvOffset;
         if (spvLength < 20 || (spvLength & 3) != 0 || BinaryPrimitives.ReadUInt32LittleEndian(data[spvOffset..]) != 0x07230203)
@@ -583,6 +586,8 @@ public sealed unsafe partial class VulkanRenderer
             TileWord1 = (TileWord1Use)((flags >> 6) & 3),
             WritesMemory = writesMemory,
             FetchesRawWords = fetchesRawWords,
+            InterlockColor = interlockColor,
+            InterlockEarlyTests = interlockEarlyTests,
         };
         for (int i = 0; i < n; i++)
         {

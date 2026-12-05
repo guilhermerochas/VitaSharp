@@ -20,9 +20,9 @@ namespace VitaSharp.Tests;
 public sealed class ShaderGeneratorVersionTests
 {
     /// <summary>The version the hash below was recorded with.</summary>
-    private const int RecordedVersion = 37;
+    private const int RecordedVersion = 39;
     /// <summary>The <see cref="TranslationHash"/> of <see cref="RecordedVersion"/>.</summary>
-    private const string RecordedHash = "C8C3639741EDAD5F";
+    private const string RecordedHash = "9F1E2EBD13BA8FA5";
 
     private static GxpProgram CodeProgram(ulong[] code, bool fragment, uint address)
     {
@@ -90,6 +90,7 @@ public sealed class ShaderGeneratorVersionTests
             yield return ($"fetch 0x{colorFormat:X8}", fetch, new ShaderHints(plain, [], colorFormat));
             yield return ($"fetch input 0x{colorFormat:X8}", fetch, new ShaderHints(plain, [], colorFormat, FetchInputAttachment: true));
             yield return ($"fetch single 0x{colorFormat:X8}", fetch, new ShaderHints(plain, [], colorFormat, FetchInputAttachment: true, FetchInputSingleSample: true));
+            yield return ($"fetch interlock 0x{colorFormat:X8}", fetch, new ShaderHints(plain, [], colorFormat, FetchInterlock: true));
             yield return ($"tile word 0x{colorFormat:X8}", fetch, new ShaderHints(plain, [], colorFormat, TileWord1: true));
             yield return ($"float bits 0x{colorFormat:X8}", sampling, new ShaderHints(plain, [], colorFormat, FloatBitsOutput: true));
         }
@@ -107,7 +108,7 @@ public sealed class ShaderGeneratorVersionTests
             {
                 GeneratedShader generated = ShaderGenerator.Generate(program, hints);
                 all.Append(generated.Glsl).Append('\n');
-                all.Append($"vertex {generated.IsVertex} fragcolor {generated.UsesFragColor} depth {generated.WritesDepth} raw {generated.RawColorBits} tile {generated.TileWord1} uniforms {generated.UniformBytes} textures {string.Join(",", generated.Textures)} inputs {generated.VertexInputs.Count}\n");
+                all.Append($"vertex {generated.IsVertex} fragcolor {generated.UsesFragColor} depth {generated.WritesDepth} raw {generated.RawColorBits} tile {generated.TileWord1} interlock {generated.InterlockColor}/{generated.InterlockEarlyTests} uniforms {generated.UniformBytes} textures {string.Join(",", generated.Textures)} inputs {generated.VertexInputs.Count}\n");
             }
             catch (Exception e)
             {

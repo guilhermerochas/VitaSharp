@@ -904,6 +904,63 @@ static void check_textures(Offscreen *target)
                "needs a samplerCUBE fragment program; no freely distributable shader compiler builds one");
 }
 
+/*
+ * A programmable-blending draw behind nearer geometry (Persona 4 Golden's Velvet Room: the clouds outside the car,
+ * depth LESS without depth write, drawn after the walls). Two walls near (z -0.5, depth write) down the left and right
+ * sides, then a full-target triangle farther away (z 0.25) with depth LESS and no write: the walls keep their colour on
+ * both sides and the far draw fills only the window between them. With pixel interlock (desktop NVIDIA/Intel) the
+ * colour store used to run before the depth test, and the clouds covered both walls. The same scene with the plain
+ * colour program is the neighbour that must not change.
+ */
+static void check_blended_behind_walls(Offscreen *target)
+{
+    const uint32_t wall = RGBA(255, 0, 0, 255);
+    const uint32_t cloud = RGBA(0, 0, 255, 255);
+    uint32_t left[2], window[2], right[2];
+    bool drawn[2] = {true, true};
+    for (int fetch = 0; fetch < 2; fetch++)
+    {
+        gfx_offscreen_begin(target);
+        gfx_clear(RGBA(0, 0, 0, 255));
+        gfx_set_blend(BLEND_NONE);
+        sceGxmSetFrontDepthWriteEnable(gfx_context(), SCE_GXM_DEPTH_WRITE_ENABLED);
+        gfx_draw_rect_z(0, 0, 16, TEX_SIZE, -0.5f, wall);
+        gfx_draw_rect_z(TEX_SIZE - 16, 0, 16, TEX_SIZE, -0.5f, wall);
+        sceGxmSetFrontDepthFunc(gfx_context(), SCE_GXM_DEPTH_FUNC_LESS);
+        sceGxmSetFrontDepthWriteEnable(gfx_context(), SCE_GXM_DEPTH_WRITE_DISABLED);
+        ColorVertex behind[3] = {
+            {0, 0, 0.25f, cloud},
+            {2 * TEX_SIZE, 0, 0.25f, cloud},
+            {0, 2 * TEX_SIZE, 0.25f, cloud},
+        };
+        if (fetch)
+        {
+            drawn[fetch] = gfx_draw_color_fetch(behind, 3);
+        }
+        else
+        {
+            gfx_draw_color(behind, 3, SCE_GXM_PRIMITIVE_TRIANGLES);
+        }
+        gfx_offscreen_end(target);
+        left[fetch] = gfx_offscreen_pixel(target, 8, 32);
+        window[fetch] = gfx_offscreen_pixel(target, 32, 32);
+        right[fetch] = gfx_offscreen_pixel(target, TEX_SIZE - 8, 32);
+    }
+    for (int fetch = 0; fetch < 2; fetch++)
+    {
+        const char *name = fetch ? "fetch_behind_walls" : "plain_behind_walls";
+        if (!drawn[fetch])
+        {
+            result_add(AREA, name, RESULT_FAIL, "the programmable-blending program could not be made");
+            continue;
+        }
+        bool ok = color_near(left[fetch], 255, 0, 0, 255, 0) && color_near(right[fetch], 255, 0, 0, 255, 0) &&
+                  color_near(window[fetch], 0, 0, 255, 255, 0);
+        result_check(AREA, name, ok, "left %08X window %08X right %08X", (unsigned int)left[fetch],
+                     (unsigned int)window[fetch], (unsigned int)right[fetch]);
+    }
+}
+
 static void check_clear_and_primitives(Offscreen *target)
 {
     gfx_offscreen_begin(target);
@@ -1031,6 +1088,8 @@ static void check_clear_and_primitives(Offscreen *target)
     bool cullOk = visible[0][0] != visible[0][1] && visible[1][0] != visible[1][1] && visible[0][0] != visible[1][0];
     result_check(AREA, "cull_cw_ccw", cullOk, "CW keeps %d%d, CCW keeps %d%d", visible[0][0], visible[0][1],
                  visible[1][0], visible[1][1]);
+
+    check_blended_behind_walls(target);
 }
 
 static void build_sampler_texture(SceGxmTexture *texture)

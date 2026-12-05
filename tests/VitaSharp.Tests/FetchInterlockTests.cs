@@ -57,6 +57,50 @@ public sealed class FetchInterlockTests
         Assert.Equal("}", glsl[(end + "endInvocationInterlockARB();".Length)..].Trim());
     }
 
+    /// <summary>The colour store is a side effect: without early fragment tests Vulkan tests depth/stencil after the
+    /// shader and a fragment that fails them has already stored its colour (Persona 4 Golden's Velvet Room clouds over
+    /// the car's walls). A program that neither discards nor writes its depth gets <c>early_fragment_tests</c>, as the
+    /// Vita tests every fragment before its program runs (RendererInterlockDepthTests: the pixels).</summary>
+    [Fact]
+    public void TheDepthAndStencilTestsRunBeforeTheColourStore()
+    {
+        GeneratedShader gen = ShaderGenerator.Generate(FetchProgram(), Hints(interlock: true));
+        string glsl = gen.Glsl;
+
+        Assert.True(gen.InterlockEarlyTests);
+        int early = glsl.IndexOf("layout(early_fragment_tests) in;", StringComparison.Ordinal);
+        Assert.True(early > 0 && early < glsl.IndexOf("void main() {", StringComparison.Ordinal), glsl);
+    }
+
+    /// <summary>A program that kills fragments keeps the late tests: an early depth write would land for the fragments
+    /// it kills.</summary>
+    [Fact]
+    public void AProgramThatDiscardsKeepsTheLateTests()
+    {
+        GeneratedShader gen = ShaderGenerator.Generate(new GxpProgram(KillingFetchGxp(), 0x82000400), Hints(interlock: true));
+
+        Assert.True(gen.InterlockColor);
+        Assert.Contains("discard;", gen.Glsl);
+        Assert.False(gen.InterlockEarlyTests);
+        Assert.DoesNotContain("early_fragment_tests", gen.Glsl);
+    }
+
+    /// <summary>The programmable-blending program with one instruction in its primary program: KILL.</summary>
+    private static byte[] KillingFetchGxp()
+    {
+        const string KillPattern = "11111001--11000000000pp0000001101111----------------------------";
+        byte[] plain = RendererTextureTests.SamplingFragmentGxp(fragColor: true);
+        byte[] d = new byte[plain.Length + 8];
+        plain.CopyTo(d, 0);
+        ulong kill = UsseEncoding.Encode(KillPattern);
+        BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(8), (uint)d.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(0x3C), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(0x40), (uint)(plain.Length - 0x40));
+        BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(plain.Length), (uint)kill);
+        BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(plain.Length + 4), (uint)(kill >> 32));
+        return d;
+    }
+
     [Fact]
     public void WithoutTheHintNothingChanges()
     {
@@ -67,6 +111,7 @@ public sealed class FetchInterlockTests
         {
             Assert.False(gen.InterlockColor);
             Assert.DoesNotContain("Interlock", gen.Glsl);
+            Assert.DoesNotContain("early_fragment_tests", gen.Glsl);
             Assert.Contains("layout(location = 0) out vec4 out_color;", gen.Glsl);
         }
     }

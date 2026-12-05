@@ -103,4 +103,8 @@ void gfx_draw_text(float x, float y, int scale, uint32_t color, const char *text
 void gfx_printf(float x, float y, int scale, uint32_t color, const char *format, ...)
     __attribute__((format(printf, 5, 6)));
 
+/* Triangles in one-sample targets through a programmable-blending fragment program (it reads the surface colour, as a
+ * game's blending program does) that outputs the vertex colour; false when the program could not be made. */
+bool gfx_draw_color_fetch(const ColorVertex *vertices, int count);
+
 #endif

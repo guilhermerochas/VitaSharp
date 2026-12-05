@@ -247,6 +247,9 @@ public sealed class GeneratedShader
     /// <summary>The fragment shader reads and writes the colour as a storage image in a pixel-interlock critical
     /// section (<see cref="ShaderHints.FetchInterlock"/>): it has no colour output.</summary>
     public bool InterlockColor { get; set; }
+    /// <summary>An <see cref="InterlockColor"/> shader with <c>early_fragment_tests</c>: the depth/stencil tests run
+    /// before it, so a fragment that fails them stores no colour (the program neither discards nor writes its depth).</summary>
+    public bool InterlockEarlyTests { get; set; }
     public HashSet<string> Warnings { get; set; } = new();
     /// <summary>The warnings that name an instruction the translator does not implement (a subset of <see cref="Warnings"/>).</summary>
     public HashSet<string> UnsupportedInstructions { get; } = new();
@@ -297,7 +300,7 @@ public static class ShaderGenerator
     /// Version of the translator output. Persistent shader caches are keyed by it: bump it whenever a change to the
     /// USSE translation or to this generator alters the GLSL (or its metadata) produced for an existing program.
     /// </summary>
-    public const int GeneratorVersion = 37;
+    public const int GeneratorVersion = 39;
 
     /// <summary>Clip distances the generated vertex shaders may write (index 0 the far plane, 1-7 the GXM user clip
     /// planes 0-6): the Vulkan minimum of maxClipDistances.</summary>
@@ -1210,6 +1213,7 @@ float packC10(vec3 c) {
         }
 
         result.WritesDepth = t.UsesFragDepth;
+        result.InterlockEarlyTests = result.InterlockColor && !t.UsesFragDepth && !t.UsesDiscard && FarPlane != FarPlaneClip.Discard;
         if (t.WritesMemory)
         {
             // stores land in the mapped-memory buffer only (the uniform data is a per-draw copy); without a mapped slot
@@ -1253,6 +1257,17 @@ float packC10(vec3 c) {
         {
             sb.AppendLine("#extension GL_ARB_fragment_shader_interlock : require");
             sb.AppendLine("layout(pixel_interlock_ordered) in;");
+            // The colour is an image store, a side effect: without early fragment tests Vulkan runs the depth/stencil
+            // tests after the shader, and a fragment that fails them has still stored its colour (the depth test only
+            // held back the depth write). On the Vita the hidden-surface removal tests every fragment before its program
+            // runs, so an occluded fragment never blends: Persona 4 Golden's Velvet Room clouds (depth LESS, no write,
+            // drawn after the car's walls) showed over the walls on both sides instead of only through the windows.
+            // A program that discards or writes its depth keeps the late tests (an early depth write would land for
+            // fragments it kills); those still blend where occluded (no case seen).
+            if (result.InterlockEarlyTests)
+            {
+                sb.AppendLine("layout(early_fragment_tests) in;");
+            }
         }
         sb.AppendLine($"// gxp {program.Hash:X16} ({(vertex ? "vertex" : "fragment")}) vo1 0x{program.VertexOutputs1:X8} vo2 0x{program.VertexOutputs2:X8}" +
                       (vertex ? "" : $" out {program.OutputParamType}x{program.OutputCompCount} start {program.FragmentOutputStart} surface 0x{hints.ColorFormat:X8} flags 0x{program.Flags:X8}" +
@@ -1352,6 +1367,7 @@ float packC10(vec3 c) {
             TileWord1 = result.TileWord1,
             FetchesRawWords = result.FetchesRawWords,
             InterlockColor = result.InterlockColor,
+            InterlockEarlyTests = result.InterlockEarlyTests,
             Warnings = result.Warnings,
             WritesMemory = result.WritesMemory,
         }.CopyLists(result);
