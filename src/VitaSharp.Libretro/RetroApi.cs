@@ -19,11 +19,14 @@ internal static class RetroApi
     public const int PixelFormatXrgb8888 = 1;
 
     // RETRO_ENVIRONMENT_*
+    public const uint EnvironmentGetCanDupe = 3;
     public const uint EnvironmentShutdown = 7;
     public const uint EnvironmentGetSystemDirectory = 9;
     public const uint EnvironmentSetPixelFormat = 10;
     public const uint EnvironmentGetLibretroPath = 19;
     public const uint EnvironmentGetLogInterface = 27;
+    public const uint EnvironmentSetSystemAvInfo = 32;
+    public const uint EnvironmentSetGeometry = 37;
     public const uint EnvironmentGetThrottleState = 71 | 0x10000; // RETRO_ENVIRONMENT_EXPERIMENTAL
 
     /// <summary>RETRO_THROTTLE_FAST_FORWARD.</summary>

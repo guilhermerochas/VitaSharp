@@ -230,8 +230,11 @@ internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : 
                 }
 
                 _picture ??= new Picture();
+                // a picture larger than the screen (internal resolution) stays as sharp as it is
+                bool isLarger = game.Width > DialogCanvas.Width || game.Height > DialogCanvas.Height;
+                (int width, int height) = isLarger ? (game.Width, game.Height) : (DialogCanvas.Width, DialogCanvas.Height);
                 _canvas.Compose(new ReadOnlySpan<uint>(game.Pixels, game.Width * game.Height), game.Width, game.Height,
-                    _picture.Resize(DialogCanvas.Width, DialogCanvas.Height));
+                    _picture.Resize((uint)width, (uint)height, Picture.MaxScale), width, height);
                 return _picture;
             }
             catch (Exception failure) // a font that cannot be read must not end the frontend; the buttons still answer

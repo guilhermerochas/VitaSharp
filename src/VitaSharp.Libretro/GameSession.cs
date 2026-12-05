@@ -19,6 +19,12 @@ internal sealed partial class GameSession : IDisposable
     private readonly SystemDialogs _dialogs;
     private volatile bool _ended;
 
+    /// <summary>The internal resolution the renderer was made for.</summary>
+    private volatile int _resolution;
+
+    /// <summary>The change of the renderer for another internal resolution.</summary>
+    private Task _rendererChange = Task.CompletedTask;
+
     /// <summary>Asks the host for the 1 ms timer, and gives it back: a wait of 1 ms would take up to 15.6 ms on Windows
     /// (tests count the calls).</summary>
     internal static (Action Begin, Action End) HostTimer { get; set; } = (HostTimerResolution.Begin, HostTimerResolution.End);
@@ -98,6 +104,7 @@ internal sealed partial class GameSession : IDisposable
             return default;
         }
 
+        FollowResolution();
         long end = _pace.EndPeriod();
         ReadOnlySpan<short> sound = _sound.TakeUntil(end);
 
@@ -117,6 +124,7 @@ internal sealed partial class GameSession : IDisposable
         try
         {
             _pace.Dispose(); // the guest's threads end by themselves only while their clock goes on
+            _rendererChange.Wait();
             _devices.TurnOff();
             _emulator.Dispose();
             _dialogs.Dispose();
@@ -129,12 +137,49 @@ internal sealed partial class GameSession : IDisposable
         }
     }
 
+    /// <summary>The player chose another internal resolution: the GPU worker takes a new renderer between two scenes while the
+    /// game runs on, as with the desktop's F1. One that could not be taken (a scene stayed open) is tried again.</summary>
+    private void FollowResolution()
+    {
+        if (_resolution == RetroCore.InternalResolution || !_rendererChange.IsCompleted)
+        {
+            return;
+        }
+
+        _rendererChange = Task.Run(() =>
+        {
+            try
+            {
+                if (_emulator.Gpu.ReplaceBackendBetweenScenes(NewDisplay) is { } reason)
+                {
+                    Log.Warn($"libretro: the internal resolution did not change yet: {reason}");
+                }
+            }
+            catch (Exception failure)
+            {
+                Log.Error($"libretro: the internal resolution did not change: {failure.Message}");
+            }
+        });
+    }
+
+    /// <summary>A state is not saved or loaded while the renderer changes. The guest's time goes on meanwhile: an open scene may
+    /// wait for it.</summary>
+    private void WaitForRendererChange()
+    {
+        while (!_rendererChange.IsCompleted)
+        {
+            GuestClock.SleepPastLimit(1);
+        }
+    }
+
     /// <summary>The Vulkan renderer without a window; where there is no Vulkan device it can use, the framebuffers the CPU
     /// draws are still shown.</summary>
     private IGpuBackend NewDisplay()
     {
+        _resolution = RetroCore.InternalResolution;
         try
         {
+            _rendererOptions.ResScale = _resolution;
             _rendererOptions.FirstPresent = Display.FramesPresented;
             return new VulkanRenderer(_rendererOptions);
         }

@@ -134,14 +134,15 @@ internal sealed class DialogCanvas(DialogFont font)
         return lines;
     }
 
-    /// <summary>The game's picture at the size of the screen, with the panel over it.</summary>
-    public void Compose(ReadOnlySpan<uint> game, int width, int height, Span<uint> screen)
+    /// <summary>The game's picture at the size it is shown, with the panel over it, which is as large on the screen at any size.</summary>
+    public void Compose(ReadOnlySpan<uint> game, int width, int height, Span<uint> shown, int shownWidth, int shownHeight)
     {
-        for (int y = 0; y < Height; y++)
+        int left = _panel.Left * shownWidth / Width, right = _panel.Right * shownWidth / Width, panelRow = -1;
+        for (int y = 0; y < shownHeight; y++)
         {
-            ReadOnlySpan<uint> from = game.Slice(y * height / Height * width, width);
-            Span<uint> row = screen.Slice(y * Width, Width);
-            if (width == Width)
+            ReadOnlySpan<uint> from = game.Slice(y * height / shownHeight * width, width);
+            Span<uint> row = shown.Slice(y * shownWidth, shownWidth);
+            if (width == shownWidth)
             {
                 from.CopyTo(row);
             }
@@ -149,14 +150,34 @@ internal sealed class DialogCanvas(DialogFont font)
             {
                 for (int x = 0; x < row.Length; x++)
                 {
-                    row[x] = from[x * width / Width];
+                    row[x] = from[x * width / shownWidth];
                 }
             }
 
-            if (y >= _panel.Top && y < _panel.Bottom)
+            int canvasRow = y * Height / shownHeight;
+            if (canvasRow < _panel.Top || canvasRow >= _panel.Bottom)
             {
-                _pixels.AsSpan(y * Width + _panel.X, _panel.Width).CopyTo(row[_panel.X..]);
+                continue;
             }
+
+            if (canvasRow == panelRow)
+            {
+                shown.Slice((y - 1) * shownWidth + left, right - left).CopyTo(row[left..]);
+            }
+            else if (shownWidth == Width)
+            {
+                _pixels.AsSpan(canvasRow * Width + left, right - left).CopyTo(row[left..]);
+            }
+            else
+            {
+                ReadOnlySpan<uint> panel = _pixels.AsSpan(canvasRow * Width, Width);
+                for (int x = left; x < right; x++)
+                {
+                    row[x] = panel[x * Width / shownWidth];
+                }
+            }
+
+            panelRow = canvasRow;
         }
     }
 

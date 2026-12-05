@@ -19,6 +19,7 @@ internal sealed partial class GameSession
         _pace.Enter();
         try
         {
+            WaitForRendererChange();
             SaveStates.Save(_emulator, state);
         }
         finally
@@ -55,6 +56,7 @@ internal sealed partial class GameSession
         SaveStates.Restored += GoOnFromState;
         try
         {
+            WaitForRendererChange();
             SaveStates.Load(_emulator, state, NewDisplay);
         }
         finally

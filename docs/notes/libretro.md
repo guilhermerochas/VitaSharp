@@ -249,8 +249,19 @@ The Vulkan renderer runs without a window (as in `--headless`) and gives every p
 (`VulkanRendererOptions.PictureOutput`, `VulkanRenderer.FrameOutput.cs`): the GPU converts the surface to B8G8R8A8, which is
 XRGB8888 in memory, and copies it into cached host memory; the picture reaches the frontend when its command buffer retires,
 so the GPU worker never waits for it. The F8 capture's `PresentTap` was not enough: it is scaled down to 480x272. The size is
-the guest framebuffer's (at most 960x544; what is past it is cut off), also with another internal resolution. The cost of the
-copy was not measured in a game.
+the guest framebuffer's (at most 960x544; what is past it is cut off) times the internal resolution.
+
+The core option `vitasharp_internal_resolution` (1x to 4x, the desktop's) says it; `VITASHARP_RES_SCALE` does not count in the core.
+`RetroCore.Video.cs` tells the frontend:
+
+- the largest size (`max_width`, `max_height`) is the factor's the game was opened with. A larger factor later needs
+  `SET_SYSTEM_AV_INFO`, which may start the frontend's drivers anew; any other change is `SET_GEOMETRY`. Beetle PSX
+  (`libretro.c`, `send_av_info`) and Dolphin (`DolphinLibretro/Main.cpp`) do the same. A frontend that refuses gets the larger
+  picture when the game is opened again.
+- the renderer is replaced between two scenes while the game runs, as with the desktop's F1 (`GameSession.FollowResolution`). A state
+  has no internal resolution.
+- an image the frontend has goes as NULL where `GET_CAN_DUPE` says yes, but for one in 61: a video driver that starts anew (full screen)
+  has lost it. Dialogs and the mouse's pointer are drawn over a copy, which is always sent.
 
 Without a Vulkan device `SoftwareDisplay` copies the framebuffer the guest set into the same pictures, and shows it again
 when the CPU changes it without a flip (`DisplayScanout`). It renders no GXM scene.

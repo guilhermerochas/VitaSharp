@@ -81,17 +81,19 @@ internal sealed unsafe class PointerCursor
         }
 
         _picture ??= new Picture(); // the game's may be shown again, without the pointer
-        Span<uint> pixels = _picture.Resize((uint)picture.Width, (uint)picture.Height);
+        Span<uint> pixels = _picture.Resize((uint)picture.Width, (uint)picture.Height, Picture.MaxScale);
         new ReadOnlySpan<uint>(picture.Pixels, pixels.Length).CopyTo(pixels);
         (int left, int top) = (Pixel(_place.X, picture.Width), Pixel(_place.Y, picture.Height));
-        for (int y = 0; y < s_arrow.Length && top + y < picture.Height; y++)
+        int scale = Math.Max(1, (picture.Width + Picture.MaxWidth / 2) / Picture.MaxWidth); // as large on the screen at any internal resolution
+        for (int y = 0; y < s_arrow.Length * scale && top + y < picture.Height; y++)
         {
-            string row = s_arrow[y];
-            for (int x = 0; x < row.Length && left + x < picture.Width; x++)
+            string row = s_arrow[y / scale];
+            for (int x = 0; x < row.Length * scale && left + x < picture.Width; x++)
             {
-                if (row[x] != ' ')
+                char part = row[x / scale];
+                if (part != ' ')
                 {
-                    pixels[(top + y) * picture.Width + left + x] = row[x] == 'X' ? 0 : _isHeld ? DialogCanvas.Accent : DialogCanvas.White;
+                    pixels[(top + y) * picture.Width + left + x] = part == 'X' ? 0 : _isHeld ? DialogCanvas.Accent : DialogCanvas.White;
                 }
             }
         }
