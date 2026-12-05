@@ -388,7 +388,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
     public void TheOptionsAreInTheFrontendsMenu()
     {
         Call("retro_init");
-        Assert.Contains("vitasharp_ar_cards=AR cards in front of the rear camera; off|on", s_declared);
+        Assert.Contains("vitasharp_ar_cards=Enable VR cards; off|on", s_declared);
         Assert.Contains("core_options = \"true\"", File.ReadAllLines(Path.Combine(TestRepoRoot.Get(), "src", "VitaSharp.Libretro", "vitasharp_libretro.info")));
     }
 

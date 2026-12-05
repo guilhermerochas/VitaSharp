@@ -38,7 +38,10 @@ public static class Loc
 
     /// <summary>The text of <paramref name="key"/> in the current language (English when it has none; the key itself
     /// when no language has it, which the tests catch).</summary>
-    public static string Get(string key) => s_resources.GetString(key, Culture) ?? key;
+    public static string Get(string key) => Get(key, Culture);
+
+    /// <summary>The text of <paramref name="key"/> in another language than the current one.</summary>
+    public static string Get(string key, CultureInfo culture) => s_resources.GetString(key, culture) ?? key;
 
     /// <summary>The format text of <paramref name="key"/> with <paramref name="args"/>.</summary>
     public static string Format(string key, params object?[] args) => string.Format(Culture, Get(key), args);

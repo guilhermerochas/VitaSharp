@@ -332,7 +332,13 @@ pending ones it lists.
 | Message dialog, text dialog | works | a panel over the game's picture (Dialogs, below), answered with the pad, the pointer or the keyboard |
 | Sound | works | mixed in the core (Sound, above) |
 
-The choices are in the frontend's core options. The core's log has one line, `libretro: devices:`, with the source of each
+The choices are in the frontend's core options (`CoreOptions.cs`), in English, or in Portuguese when the frontend's language is
+(`RETRO_ENVIRONMENT_GET_LANGUAGE`). `CoreOptionsMenu.cs` uses the newest call the frontend has: `SET_CORE_OPTIONS_V2_INTL`,
+`SET_CORE_OPTIONS_V2`, `SET_CORE_OPTIONS_INTL`, `SET_CORE_OPTIONS`, and `SET_VARIABLES`, which is English only and has no
+descriptions. The keys, values and defaults are the same in all of them and never change: the frontend saves them. The texts are in `Texts.resx`
+and `Texts.pt-BR.resx`.
+
+The core's log has one line, `libretro: devices:`, with the source of each
 service, and one when a microphone or the sensors open or do not; never a device's name.
 
 The computer's microphone (`OpenAlMicrophone`, shared with the desktop) is a choice of the player and not the default:
