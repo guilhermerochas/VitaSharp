@@ -487,6 +487,7 @@ public sealed unsafe partial class VulkanRenderer
     private readonly Dictionary<(uint W, uint H, Format F), (Image Image, ImageView View, ImageMemoryPool.Allocation Mem)> _fbCopies = new();
     private long _fbCopiesPixels;
     private readonly HashSet<uint> _ssFetchLogged = new();
+    private readonly HashSet<uint> _rawFetchLogged = new();
 
     /// <param name="tileWord1">the shader also reads the scene's tile-word attachment (a copy of it, binding 4 / 5 multisampled)</param>
     /// <param name="rawWords">the shader reads the pixel's raw words (<see cref="Core.Gxm.Shader.GeneratedShader.FetchesRawWords"/>):
@@ -532,9 +533,21 @@ public sealed unsafe partial class VulkanRenderer
         if (rawWords)
         {
             Format wordsFormat = RawAttachmentFormat(_renderTarget.Format, 32);
+            if (wordsFormat == Format.Undefined)
+            {
+                // a half-float surface holding U32 output words: its 16-bit unsigned view, two halves per word
+                // (ShaderGenerator's lastFragHalfWords)
+                wordsFormat = RawAttachmentFormat(_renderTarget.Format, 16);
+            }
             if (wordsFormat != Format.Undefined)
             {
                 copyFormat = wordsFormat;
+            }
+            // once per target (F8 log): which copy the raw-word readers get, so a capture shows whether a blend of
+            // packed G-buffer bytes read exact words or went through a float view
+            if (_rawFetchLogged.Add(_renderTarget.Address))
+            {
+                Log.Info($"[gpu] programmable blending on render target 0x{_renderTarget.Address:X8} fmt 0x{_renderTarget.ColorFormat:X8} ({_renderTarget.Format}): raw words read from a {copyFormat} copy");
             }
         }
         if (_fbCopy.Handle == 0 || _fbCopyW != w || _fbCopyH != h || _fbCopyFormat != copyFormat)

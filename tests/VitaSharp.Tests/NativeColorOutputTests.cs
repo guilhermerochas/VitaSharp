@@ -20,14 +20,14 @@ public class NativeColorOutputTests
     private static readonly ulong[] s_byteBlend = [0x40850A3EA01D8000, 0x8180821C90000000, 0x50A1000920000000];
 
     /// <summary>A native-colour fragment GXP declaring an F16x4 output (or <paramref name="output"/>), running <paramref name="code"/>.</summary>
-    private static GxpProgram Program(ulong[] code, uint extraFlags = 0, ParamType output = ParamType.F16)
+    private static GxpProgram Program(ulong[] code, uint extraFlags = 0, ParamType output = ParamType.F16, byte components = 4)
     {
         byte[] d = new byte[0x100 + code.Length * 8];
         void W32(int o, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(o), v);
         W32(0x14, GxpProgram.FlagFragment | GxpProgram.FlagNativeColorUsed | extraFlags);
         W32(0x2C, 0x60 - 0x2C); // varyings
         d[0x60 + 10] = (byte)output; // output parameter type
-        d[0x60 + 11] = 4; // output components
+        d[0x60 + 11] = components; // output components
         W32(0x3C, (uint)code.Length);
         W32(0x40, 0x100 - 0x40); // primary program
         for (int i = 0; i < code.Length; i++)
@@ -228,6 +228,60 @@ public class NativeColorOutputTests
         GeneratedShader gen = GenerateOn(s_gbufferWords, 0x00800000, outputFormat);
         Assert.Equal(16, gen.RawColorBits);
         Assert.Contains("uvec4 raw_words = uvec4(floatBitsToUint(o[0].x), 0u, 0u, 0u);", gen.Glsl);
+    }
+
+    [Theory]
+    [InlineData(0x01000000u, 2)] // U32x2 on F16F16F16F16: two words
+    [InlineData(0x00800000u, 1)] // U32 on F16F16: one word
+    public void FetchedU32WordsOnHalfSurfaceAreReadThroughAnIntegerImage(uint colorFormat, int words)
+    {
+        // Call of Duty: Black Ops Declassified's bullet-hole decals (fs 0FB56AA17769C0EA, declared U32x2, F16F16F16F16
+        // G-buffer sampled back as a 1440-wide U8U8U8U8 texture) read the pixel and blend its packed bytes. Read
+        // through the R16G16B16A16_SFLOAT copy, the halves that packed bytes form as NaNs (alpha 0xFF) came back
+        // canonicalised: the albedo's blue byte was lost and the decal quad showed as a blue-purple square with pink
+        // dots. The copy is read as unsigned 16-bit components and packed into the register words unchanged
+        GeneratedShader gen = ShaderGenerator.Generate(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed, ParamType.U32, (byte)words),
+            new ShaderHints([], [], colorFormat, false, 0));
+        Assert.Equal(16, gen.RawColorBits);
+        Assert.True(gen.FetchesRawWords);
+        Assert.Contains("layout(set = 3, binding = 0) uniform usampler2D last_frag_words;", gen.Glsl);
+        Assert.DoesNotContain("uniform sampler2D last_frag_tex;", gen.Glsl);
+        Assert.Contains("lastFragHalfWords(texelFetch(last_frag_words, ivec2(gl_FragCoord.xy), 0))", gen.Glsl);
+        Assert.Contains("uintBitsToFloat(uvec4(halves.x | (halves.y << 16), halves.z | (halves.w << 16), 0u, 0u))", gen.Glsl);
+        string fetch = string.Join("\n", gen.Glsl.Split('\n').SkipWhile(l => !l.Contains("last_frag_words, ivec2")).Take(6));
+        Assert.DoesNotContain("packHalf2x16(t", fetch);
+        Assert.Matches(@"o\[0\]\.x = t\d+\.x;", fetch);
+        if (words == 2)
+        {
+            Assert.Matches(@"o\[0\]\.y = t\d+\.y;", fetch);
+        }
+        else
+        {
+            Assert.DoesNotMatch(@"o\[0\]\.y = ", fetch);
+        }
+    }
+
+    [Theory]
+    [InlineData(0x00000000u, 1)] // U32 on U8U8U8U8: 8-bit raw output, float copy as before
+    [InlineData(0x01000000u, 1)] // U32 (4 bytes) on F16F16F16F16 (8 bytes): converted
+    [InlineData(0x01100000u, 2)] // swizzled F16F16F16F16 surface: host layout differs
+    public void OtherU32FetchesKeepTheFloatCopy(uint colorFormat, int words)
+    {
+        GeneratedShader gen = ShaderGenerator.Generate(Program(s_gbufferWords, GxpProgram.FlagFragColorUsed, ParamType.U32, (byte)words),
+            new ShaderHints([], [], colorFormat, false, 0));
+        Assert.False(gen.FetchesRawWords);
+        Assert.Contains("layout(set = 3, binding = 0) uniform sampler2D last_frag_tex;", gen.Glsl);
+        Assert.DoesNotContain("last_frag_words", gen.Glsl);
+    }
+
+    [Fact]
+    public void U32WordsOnHalfSurfaceWithoutFetchHaveNoFetchBindings()
+    {
+        // the G-buffer programs that only write (fs B67606CF980BA135) are unchanged: raw halves out, nothing read
+        GeneratedShader gen = ShaderGenerator.Generate(Program(s_gbufferWords, 0, ParamType.U32, 2), new ShaderHints([], [], 0x01000000, false, 0));
+        Assert.Equal(16, gen.RawColorBits);
+        Assert.False(gen.FetchesRawWords);
+        Assert.DoesNotContain("last_frag", gen.Glsl);
     }
 
     [Fact]
