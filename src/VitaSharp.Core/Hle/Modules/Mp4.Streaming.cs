@@ -259,7 +259,7 @@ public sealed partial class Mp4
                     return;
                 }
 
-                using (Scheduler.Block())
+                using (Scheduler.Block(_lock))
                 {
                     while (!_exited)
                     {
@@ -357,9 +357,12 @@ public sealed partial class Mp4
         /// <summary>The streaming thread waits for the demuxer (lock held) once; the caller checks again.</summary>
         void WaitOnceLocked()
         {
-            using (Scheduler.Block())
+            using (Scheduler.Blocked blocked = Scheduler.Block(_lock))
             {
-                Monitor.Wait(_lock);
+                if (!blocked.LeftLock)
+                {
+                    Monitor.Wait(_lock);
+                }
             }
         }
 
@@ -375,7 +378,7 @@ public sealed partial class Mp4
 
             try
             {
-                using (Scheduler.Block())
+                using (Scheduler.Block(_lock))
                 {
                     while (!done())
                     {

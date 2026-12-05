@@ -179,7 +179,7 @@ public sealed partial class GpuEs4 : HleModule
         {
             if (seen == GpuQueue.SignalCount)
             {
-                using var blocked = Scheduler.Block();
+                using var blocked = Scheduler.Block(GpuQueue.NotificationSync); // the GPU signals under this lock
                 long deadline = timeoutUs == 0 ? long.MaxValue : Environment.TickCount64 + Math.Max(1, timeoutUs / 1000);
                 while (seen == GpuQueue.SignalCount && Emu.Running)
                 {

@@ -759,20 +759,35 @@ public static class Scheduler
     }
 
     /// <summary>Releases the current thread's core for the duration of a blocking host wait.</summary>
-    public static Blocked Block() => new(GuestThread.Current);
+    public static Blocked Block() => new(GuestThread.Current, null);
+
+    /// <summary>
+    /// <see cref="Block()"/> for a caller that holds the lock of <paramref name="sync"/> (once) and waits on it: the thread
+    /// leaves the lock to sleep off its lead on real time (<see cref="Release(GuestThread, object)"/>) and to take a core
+    /// back, both of which last as long as the emulation is paused. The caller holds the lock again after each, and looks
+    /// at what it waits for after this call: <see cref="Blocked.LeftLock"/> says whether a pulse may have passed.
+    /// </summary>
+    public static Blocked Block(object sync) => new(GuestThread.Current, sync);
 
     public readonly struct Blocked : IDisposable
     {
         private readonly GuestThread? _thread;
-        public Blocked(GuestThread? t)
+        private readonly object? _sync;
+
+        /// <summary>The lock was free for others on the way to block.</summary>
+        public readonly bool LeftLock;
+
+        internal Blocked(GuestThread? t, object? sync)
         {
             _thread = t;
+            _sync = sync;
             if (t != null)
             {
                 t.BlockedInHost = true;
-                Release(t);
+                LeftLock = Release(t, sync);
             }
         }
+
         public void Dispose()
         {
             if (_thread != null)
@@ -782,7 +797,23 @@ public static class Scheduler
                     _thread.WorkMark.Ready(); // made ready by the host: counts for the others' timed waits until it runs
                 }
 
-                Acquire(_thread);
+                if (_sync != null)
+                {
+                    Monitor.Exit(_sync);
+                }
+
+                try
+                {
+                    Acquire(_thread);
+                }
+                finally
+                {
+                    if (_sync != null)
+                    {
+                        Monitor.Enter(_sync);
+                    }
+                }
+
                 _thread.WorkMark.TookCore();
                 _thread.BlockedInHost = false;
             }

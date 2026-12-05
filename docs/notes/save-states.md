@@ -115,7 +115,9 @@ before 13/11/2026) is refused. Tests: `SaveStateLayoutTests`.
 3. The whole state is copied to memory (~0.1-0.2 s with the game stopped), the game resumes, the file is compressed
    and written in the background. A per-thread HLE sequence number checks that no thread woke while it was taken.
    Each kernel object is written under its lock. A thread never sleeps off its lead on real time holding the lock of the
-   object it blocks on (`Scheduler.Release(thread, sync)`): the clock stands still here, so it would keep it for ever. An
+   object it blocks on (`Scheduler.Release(thread, sync)`): the clock stands still here, so it would keep it for ever. A
+   host wait inside a lock of its own (the GPU's signals, a movie, the location callbacks) uses `Scheduler.Block(sync)`
+   for the same reason: the GPU worker, the F8 thread list or a load may need that lock while everything stands. An
    object that stays locked for another reason is named in the log with the threads waiting on it, and the save retries
    until its time is over (`SaveStateLockedObjectTests`).
 

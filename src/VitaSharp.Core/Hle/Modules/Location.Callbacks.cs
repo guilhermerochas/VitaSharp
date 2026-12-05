@@ -131,9 +131,13 @@ public sealed partial class Location : IServiceThreadOwner
                         break;
                     }
 
-                    using (Scheduler.Block()) // waiting for the next report: do not hold an emulated core
+                    // waiting for the next report: do not hold an emulated core
+                    using (Scheduler.Blocked blocked = Scheduler.Block(_lock))
                     {
-                        Monitor.Wait(_lock, CallbackPollMs);
+                        if (!blocked.LeftLock)
+                        {
+                            Monitor.Wait(_lock, CallbackPollMs);
+                        }
                     }
                 }
             }
