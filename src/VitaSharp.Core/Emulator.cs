@@ -1412,10 +1412,12 @@ public sealed partial class Emulator : IDisposable
             ParamSfo = Sfo.Load(sfoPath);
             TitleId = ParamSfo.TitleId;
             Title = ParamSfo.Title;
+            _appContentId = ParamSfo.ContentId;
         }
         else
         {
             TitleId = Path.GetFileName(AppPath);
+            _appContentId = "";
         }
 
         // an installed update overlays app0 where appmgr mounts it (ux0:patch for ux0:app, grw0:patch for the game
@@ -2126,8 +2128,31 @@ public sealed partial class Emulator : IDisposable
             Log.Warn($"Code cache: save failed: {e.Message}");
         }
     }
-    private byte[]? FindKlicensee() =>
-        TitleLicense.FindFile(Options.FsRoot, AppPath, TitleId) is { } license ? PkgInstaller.ReadKlicensee(license) : null;
+    /// <summary>The application's CONTENT_ID (its param.sfo; empty without one): the content its licence must name.</summary>
+    private string _appContentId = "";
+
+    /// <summary>Which licence file the executable's key came from (name and the title whose licence folder holds it,
+    /// never its contents), for the log and the F8 capture; null without one.</summary>
+    public string? KlicenseeSource { get; private set; }
+
+    /// <summary>The key the application's SELFs are decrypted with: the licence of its content
+    /// (<see cref="TitleLicense.FindFile"/>). The log names the file and whose licence folder it is in.</summary>
+    private byte[]? FindKlicensee()
+    {
+        KlicenseeSource = null;
+        if (TitleLicense.FindFile(Options.FsRoot, AppPath, TitleId, _appContentId) is not { } license)
+        {
+            return null;
+        }
+
+        string folder = LogPath(Path.GetDirectoryName(license) ?? license);
+        string match = TitleLicense.NamesContent(license, _appContentId)
+            ? "names the application's content"
+            : _appContentId.Length == 0 ? "the application has no CONTENT_ID" : "no licence there names the application's content: the first one";
+        KlicenseeSource = $"{Path.GetFileName(license)} in {folder} ({match})";
+        Log.Info($"Licence of {TitleId} ({LogPath(AppPath)}): {KlicenseeSource}");
+        return PkgInstaller.ReadKlicensee(license);
+    }
 
     public LoadedModule LoadModule(string vitaPath) => LoadModule(vitaPath, kernel: false);
 
@@ -2153,7 +2178,16 @@ public sealed partial class Emulator : IDisposable
         else
         {
             string host = hostFile ?? (Vfs.Resolve(vitaPath) is { } h && File.Exists(h) ? h : throw new FileNotFoundException(vitaPath));
-            elf = SelfDecryptor.ToElf(File.ReadAllBytes(host), Klicensee);
+            try
+            {
+                elf = SelfDecryptor.ToElf(File.ReadAllBytes(host), Klicensee);
+            }
+            catch (InvalidDataException e) when (Klicensee != null)
+            {
+                // the F8 log says which licence's key failed (the file and its folder's title, never its contents)
+                Log.Error($"{vitaPath}: {e.Message} with the key of the licence {KlicenseeSource}");
+                throw;
+            }
             if (Input.InputWaitMonitor.Active)
             {
                 Input.InputWaitMonitor.ModuleLoaded();
