@@ -77,7 +77,8 @@ public sealed class FetchInterlockTests
     [Fact]
     public void AProgramThatDiscardsKeepsTheLateTests()
     {
-        GeneratedShader gen = ShaderGenerator.Generate(new GxpProgram(KillingFetchGxp(), 0x82000400), Hints(interlock: true));
+        const string KillPattern = "11111001--11000000000pp0000001101111----------------------------";
+        GeneratedShader gen = ShaderGenerator.Generate(new GxpProgram(FetchGxpWithCode(UsseEncoding.Encode(KillPattern)), 0x82000400), Hints(interlock: true));
 
         Assert.True(gen.InterlockColor);
         Assert.Contains("discard;", gen.Glsl);
@@ -85,19 +86,33 @@ public sealed class FetchInterlockTests
         Assert.DoesNotContain("early_fragment_tests", gen.Glsl);
     }
 
-    /// <summary>The programmable-blending program with one instruction in its primary program: KILL.</summary>
-    private static byte[] KillingFetchGxp()
+    /// <summary>A program that writes its depth (DEPTHF: gl_FragDepth) keeps the late tests: the test must see the
+    /// depth the program computes.</summary>
+    [Fact]
+    public void AProgramThatWritesItsDepthKeepsTheLateTests()
     {
-        const string KillPattern = "11111001--11000000000pp0000001101111----------------------------";
+        const string DepthfPattern = "11111011s-11recb----npp---tffa--kkddggggggghhhhhhhiiiiiiijjjjjjj";
+        GeneratedShader gen = ShaderGenerator.Generate(new GxpProgram(FetchGxpWithCode(UsseEncoding.Encode(DepthfPattern)), 0x82000500), Hints(interlock: true));
+
+        Assert.True(gen.InterlockColor);
+        Assert.True(gen.WritesDepth);
+        Assert.Contains("gl_FragDepth = ", gen.Glsl);
+        Assert.False(gen.InterlockEarlyTests);
+        Assert.DoesNotContain("early_fragment_tests", gen.Glsl);
+    }
+
+    /// <summary>The programmable-blending program with one instruction, <paramref name="instruction"/>, in its primary
+    /// program.</summary>
+    private static byte[] FetchGxpWithCode(ulong instruction)
+    {
         byte[] plain = RendererTextureTests.SamplingFragmentGxp(fragColor: true);
         byte[] d = new byte[plain.Length + 8];
         plain.CopyTo(d, 0);
-        ulong kill = UsseEncoding.Encode(KillPattern);
         BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(8), (uint)d.Length);
         BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(0x3C), 1);
         BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(0x40), (uint)(plain.Length - 0x40));
-        BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(plain.Length), (uint)kill);
-        BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(plain.Length + 4), (uint)(kill >> 32));
+        BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(plain.Length), (uint)instruction);
+        BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(plain.Length + 4), (uint)(instruction >> 32));
         return d;
     }
 

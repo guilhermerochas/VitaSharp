@@ -27,8 +27,9 @@ public sealed class RendererInterlockDepthTests(GuestMemoryFixture fx)
     private const uint DepthAlways = 0x01C00000;    // SCE_GXM_DEPTH_FUNC_ALWAYS
     private const uint DepthWriteDisabled = 0x00100000; // SCE_GXM_DEPTH_WRITE_DISABLED
 
-    /// <summary>Clip-space depth of the walls (depth 0.25 after the default viewport) and of the clouds (0.625).</summary>
-    private const float WallZ = -0.5f, CloudZ = 0.25f;
+    /// <summary>Clip-space depth of the walls (depth 0.25 after the default viewport), of the clouds (0.625) and of the
+    /// probe drawn after them (0.75: hidden wherever the walls or clouds wrote their depth).</summary>
+    private const float WallZ = -0.5f, CloudZ = 0.25f, ProbeZ = 0.5f;
 
     /// <summary>Masks rasterization-order access (which the renderer prefers): a device with both (lavapipe) takes the
     /// interlock path, as NVIDIA and Intel desktop GPUs (interlock only) do.</summary>
@@ -63,6 +64,21 @@ public sealed class RendererInterlockDepthTests(GuestMemoryFixture fx)
         Assert.Contains(" tests=early", fetch.Trace);
     }
 
+    /// <summary>The neighbour with the depth write on: the blended clouds still write their depth where they pass (the
+    /// early tests write it as the late ones did), so a draw after them at depth 0.75 with LESS shows nowhere (walls at
+    /// 0.25, clouds at 0.625): walls on both sides, clouds in the window, on the interlock path.</summary>
+    [SoftwareVulkanInterlockFact]
+    public void BlendedCloudsWithTheDepthWriteOnStillWriteTheirDepth()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        Result walls = Run("p4g-dw-walls", NoRasterizationOrder, Clouds.None, DepthLess, trace: false);
+        Result everywhere = Run("p4g-dw-everywhere", NoRasterizationOrder, Clouds.Plain, DepthAlways, trace: false);
+        Result fetch = Run("p4g-dw-fetch", NoRasterizationOrder, Clouds.Fetch, DepthLess, trace: false, cloudDepthWrite: true, probe: true);
+
+        Assert.True(fetch.InterlockDraws > 0, $"{fetch.InterlockDraws} interlock draws: the case did not take the interlock path");
+        AssertWallsAndWindow(walls, everywhere, fetch, "interlock, depth write on");
+    }
+
     /// <summary>The neighbours: the same scene on the other programmable-blending paths (rasterization-order
     /// attachment access, the fetch pass; and interlock wherever the device has it) and with a draw that does not read
     /// the colour (fixed-function depth test) give the same picture: walls on both sides, clouds in the window.</summary>
@@ -79,8 +95,11 @@ public sealed class RendererInterlockDepthTests(GuestMemoryFixture fx)
         Result plain = Run("p4g-n-plain", gpuQuirks, Clouds.Plain, DepthLess, trace: false);
         Result fetch = Run("p4g-n-fetch", gpuQuirks, Clouds.Fetch, DepthLess, trace: false);
 
+        Result writing = Run("p4g-n-writing", gpuQuirks, Clouds.Fetch, DepthLess, trace: false, cloudDepthWrite: true, probe: true);
+
         AssertWallsAndWindow(walls, everywhere, plain, "plain");
         AssertWallsAndWindow(walls, everywhere, fetch, "fetch");
+        AssertWallsAndWindow(walls, everywhere, writing, "fetch, depth write on");
         Assert.True(plain.Image.SequenceEqual(fetch.Image), "the programmable-blending draw differs from the plain one");
     }
 
@@ -112,7 +131,7 @@ public sealed class RendererInterlockDepthTests(GuestMemoryFixture fx)
         return true;
     }
 
-    private Result Run(string tag, string? gpuQuirks, Clouds clouds, uint cloudDepthFunc, bool trace)
+    private Result Run(string tag, string? gpuQuirks, Clouds clouds, uint cloudDepthFunc, bool trace, bool cloudDepthWrite = false, bool probe = false)
     {
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-interlockdepth-" + Guid.NewGuid().ToString("N"));
         string traceDir = Path.Combine(frames, "trace");
@@ -146,7 +165,7 @@ public sealed class RendererInterlockDepthTests(GuestMemoryFixture fx)
                             harness.Emu.Gpu.Submit(new CallbackCommand { Action = () => renderer.BeginDrawTrace(traceDir, "interlock depth trace", renderer.PresentCount, result => { traceResult = result; traceDone.Set(); }) });
                         }
 
-                        RenderScene(harness, workload, clouds, cloudDepthFunc);
+                        RenderScene(harness, workload, clouds, cloudDepthFunc, cloudDepthWrite, probe);
                         if (trace)
                         {
                             harness.Emu.Gpu.Submit(new CallbackCommand { Action = renderer.EndDrawTrace });
@@ -215,8 +234,9 @@ public sealed class RendererInterlockDepthTests(GuestMemoryFixture fx)
     }
 
     /// <summary>One scene with a depth surface: the two walls (depth write, ALWAYS), then the clouds over the whole
-    /// surface behind them (no depth write, <paramref name="cloudDepthFunc"/>), and a present.</summary>
-    private static void RenderScene(HleHarness harness, RendererTextureTests.Workload workload, Clouds clouds, uint cloudDepthFunc)
+    /// surface behind them (<paramref name="cloudDepthFunc"/>, depth write off unless <paramref name="cloudDepthWrite"/>),
+    /// optionally a plain probe over the whole surface behind both (LESS, no depth write), and a present.</summary>
+    private static void RenderScene(HleHarness harness, RendererTextureTests.Workload workload, Clouds clouds, uint cloudDepthFunc, bool cloudDepthWrite, bool probe)
     {
         Gxm gxm = harness.Module<Gxm>();
         uint depthData = harness.Alloc(W * H * 4);
@@ -224,12 +244,8 @@ public sealed class RendererInterlockDepthTests(GuestMemoryFixture fx)
         uint depthSurface = harness.Alloc(0x20);
         Assert.Equal(0, Call(gxm, "sceGxmDepthStencilSurfaceInit", depthSurface, S8D24, 0u, (uint)W, depthData, stencilData));
         (uint wallVertices, uint wallIndices) = Walls(harness);
-        uint cloudVertices = harness.Alloc(48);
-        float[] cloud = [-1, -1, CloudZ, 1, 3, -1, CloudZ, 1, -1, 3, CloudZ, 1];
-        for (int i = 0; i < cloud.Length; i++)
-        {
-            GuestMemory.Write(cloudVertices + (uint)i * 4, cloud[i]);
-        }
+        uint cloudVertices = FullTriangle(harness, CloudZ);
+        uint probeVertices = FullTriangle(harness, ProbeZ);
 
         uint wallTexture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
         uint cloudTexture = OtherTexture(workload);
@@ -248,15 +264,38 @@ public sealed class RendererInterlockDepthTests(GuestMemoryFixture fx)
         {
             Invoke(gxm, "sceGxmSetFragmentProgram", workload.Ctx, clouds == Clouds.Fetch ? workload.FpFetch : workload.Fp);
             Invoke(gxm, "sceGxmSetFrontDepthFunc", workload.Ctx, cloudDepthFunc);
-            Invoke(gxm, "sceGxmSetFrontDepthWriteEnable", workload.Ctx, DepthWriteDisabled);
+            Invoke(gxm, "sceGxmSetFrontDepthWriteEnable", workload.Ctx, cloudDepthWrite ? 0u : DepthWriteDisabled);
             Assert.Equal(0, Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, cloudVertices));
             Assert.Equal(0, Call(gxm, "sceGxmSetFragmentTexture", workload.Ctx, 3u, cloudTexture));
+            Assert.Equal(0, Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, workload.Idx, 3u));
+        }
+
+        if (probe)
+        {
+            Invoke(gxm, "sceGxmSetFragmentProgram", workload.Ctx, workload.Fp);
+            Invoke(gxm, "sceGxmSetFrontDepthFunc", workload.Ctx, DepthLess);
+            Invoke(gxm, "sceGxmSetFrontDepthWriteEnable", workload.Ctx, DepthWriteDisabled);
+            Assert.Equal(0, Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, probeVertices));
+            Assert.Equal(0, Call(gxm, "sceGxmSetFragmentTexture", workload.Ctx, 3u, wallTexture));
             Assert.Equal(0, Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, workload.Idx, 3u));
         }
 
         Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
         harness.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(workload.Data, W, W, H, DisplayPixelFormat.A8B8G8R8) });
         Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+    }
+
+    /// <summary>A triangle over the whole surface at clip-space depth <paramref name="z"/>.</summary>
+    private static uint FullTriangle(HleHarness harness, float z)
+    {
+        uint vertices = harness.Alloc(48);
+        float[] values = [-1, -1, z, 1, 3, -1, z, 1, -1, 3, z, 1];
+        for (int i = 0; i < values.Length; i++)
+        {
+            GuestMemory.Write(vertices + (uint)i * 4, values[i]);
+        }
+
+        return vertices;
     }
 
     /// <summary>The walls: a strip down each side of the surface (x in [-1, -0.5] and [0.5, 1], pixels 0-15 and
