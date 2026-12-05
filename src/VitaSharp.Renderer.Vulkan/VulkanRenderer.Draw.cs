@@ -1655,6 +1655,11 @@ public sealed unsafe partial class VulkanRenderer
             }
             ProfMark(ProfPhase.Begin);
             BeginCostQuery(cmd, d);
+            if (_clipOn)
+            {
+                BeginClipQuery(cmd);
+            }
+
             // dynamic state set by an earlier draw holds in this command buffer while only draw pipelines were bound
             // (they all declare the same dynamic state); another pipeline or command buffer starts over
             if (_boundPipeline.Handle == 0 || cmd.Handle != _dyn.Cmd)
@@ -1789,6 +1794,7 @@ public sealed unsafe partial class VulkanRenderer
                 }
             }
             EndCostQuery(cmd);
+            EndClipQuery(cmd);
             if (passDraw && !FetchPassMerge)
             {
                 EndSingleFetchPass();
@@ -1808,6 +1814,11 @@ public sealed unsafe partial class VulkanRenderer
         if (CostOn)
         {
             CostNoteDraw(d, vs, fs);
+        }
+
+        if (_clipOn)
+        {
+            ClipNoteDraw();
         }
 
         _drawsSinceSubmit++;

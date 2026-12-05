@@ -704,6 +704,8 @@ public sealed unsafe class VkCore : IDisposable
             // programs that store to memory (ShaderGenerator.VertexStores)
             VertexPipelineStoresAndAtomics = supported2.Features.VertexPipelineStoresAndAtomics,
             OcclusionQueryPrecise = Has(GpuFeature.OcclusionQueryPrecise),
+            // the F8 capture's clipping/fragment counts per scene (VulkanRenderer.ClipStats.cs); no effect on rendering
+            PipelineStatisticsQuery = supported2.Features.PipelineStatisticsQuery,
             DepthClamp = Has(GpuFeature.DepthClamp),
             // without it the GXM far plane is clipped by the hardware (no depth clamp) or in the fragment shader
             // (GpuQuirk.FarPlaneDiscard)
@@ -713,6 +715,7 @@ public sealed unsafe class VkCore : IDisposable
             LogicOp = Has(GpuFeature.LogicOp),
         };
         OcclusionQueryPrecise = Has(GpuFeature.OcclusionQueryPrecise);
+        PipelineStatisticsQuery = feats.PipelineStatisticsQuery;
         LogicOp = feats.LogicOp;
         VertexStores = feats.VertexPipelineStoresAndAtomics;
         FragmentStores = feats.FragmentStoresAndAtomics;
@@ -841,6 +844,8 @@ public sealed unsafe class VkCore : IDisposable
 
     /// <summary>The logicOp feature is enabled (the PSP GE's logic ops).</summary>
     public bool LogicOp;
+    /// <summary>The pipelineStatisticsQuery feature is enabled (VulkanRenderer.ClipStats.cs).</summary>
+    public bool PipelineStatisticsQuery;
     /// <summary>vertexPipelineStoresAndAtomics / fragmentStoresAndAtomics are enabled (shader memory stores).</summary>
     public bool VertexStores, FragmentStores;
     /// <summary>dynamicRendering is enabled and used; false: every rendering is a render pass (GpuQuirk.RenderPasses).</summary>
