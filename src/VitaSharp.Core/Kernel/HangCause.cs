@@ -57,7 +57,9 @@ public static unsafe class HangCause
     {
         if (process.UnansweredSystemRequest is { } request)
         {
-            lines.Add($"  system screen not opened: {request} (no system shell runs; the title waits for it)");
+            lines.Add(process.SystemRequestCanceled
+                ? $"  system screen not opened: {request} (no system shell runs; the request was discarded and the title's launch parameter callback told 0x8080201B)"
+                : $"  system screen not opened: {request} (no system shell runs; the title waits for it)");
         }
 
         if (process.PsmLicenseProblem is { } license)

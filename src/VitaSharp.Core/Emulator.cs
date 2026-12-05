@@ -1709,6 +1709,10 @@ public sealed partial class Emulator : IDisposable
     /// so the watchdog's hang cause names the request.</summary>
     internal string? UnansweredSystemRequest { get; set; }
 
+    /// <summary>The <see cref="UnansweredSystemRequest"/> came with a launch parameter callback, which was told the
+    /// request's entry is gone (0x8080201B), so the title was not left waiting for it.</summary>
+    internal bool SystemRequestCanceled { get; set; }
+
     /// <summary>What SceSblACMgr answers about the main executable (system, non-game, PSM program).</summary>
     public ProgramAccess Access { get; internal set; } = ProgramAccess.None;
 

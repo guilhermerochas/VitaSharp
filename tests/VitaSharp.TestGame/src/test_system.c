@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <psp2/appmgr.h>
 #include <psp2/apputil.h>
 #include <psp2/common_dialog.h>
 #include <psp2/display.h>
@@ -525,6 +526,84 @@ static void check_appmgr(void)
 }
 
 /*
+ * Launch requests by URI. SceAppMgr 3.74 (0x8100dda0) queues the URI on a new application entry with the
+ * SceAppMgrLaunchParam's +0x10 callback, which it notifies with 0 when the launched application takes the parameter and
+ * with 0x8080201B when the entry goes away with the parameter still queued (0x810121fc). A scheme nothing handles
+ * never starts anything, so its entry is discarded: the call answers 0 and the callback runs once with 0x8080201B (the
+ * PSM runtime waits for exactly that after settings_dlg:recover_psm_license). Without a parameter, or with -1 as its
+ * callback, there is nothing to notify.
+ */
+#define URI_ENTRY_DISCARDED ((int)0x8080201B)
+#define URI_UNHANDLED "vstest-unhandled:check"
+
+typedef struct UriLaunchParam
+{
+    SceSize size;
+    unsigned int flags;
+    SceUID unused8;
+    SceUID startCallback;
+    SceUID parameterCallback;
+    SceUID unused14;
+    unsigned int reserved[10];
+} UriLaunchParam;
+
+/* VitaSDK ships the stub of this one (libSceAppMgr_stub) but no declaration. */
+int sceAppMgrLaunchAppByUri2(const char *uri, UriLaunchParam *param);
+
+static volatile int g_uriCalls;
+static volatile int g_uriArgument;
+
+static int uri_callback(int notifyId, int notifyCount, int notifyArg, void *common)
+{
+    (void)notifyId;
+    (void)notifyCount;
+    (void)common;
+    g_uriCalls++;
+    g_uriArgument = notifyArg;
+    return 0;
+}
+
+static void fill_uri_param(UriLaunchParam *param, SceUID callback)
+{
+    memset(param, 0, sizeof(*param));
+    param->size = sizeof(*param);
+    param->flags = 0x60000;
+    param->unused8 = -1;
+    param->startCallback = -1;
+    param->parameterCallback = callback;
+    param->unused14 = -1;
+}
+
+static void check_appmgr_launch_by_uri(void)
+{
+    g_uriCalls = 0;
+    g_uriArgument = 0;
+    SceUID callback = sceKernelCreateCallback("vstest_uri", 0, uri_callback, NULL);
+
+    int plain = sceAppMgrLaunchAppByUri(0x20000, URI_UNHANDLED);
+    UriLaunchParam param;
+    fill_uri_param(&param, -1);
+    int noCallback = sceAppMgrLaunchAppByUri2(URI_UNHANDLED, &param);
+    sceKernelCheckCallback();
+    int callsWithout = g_uriCalls;
+    result_check(AREA, "appmgr_uri_without_callback_notifies_nothing", plain == 0 && noCallback == 0 && callsWithout == 0,
+                 "plain 0x%08X, callback -1 0x%08X, %d calls", (unsigned int)plain, (unsigned int)noCallback,
+                 callsWithout);
+
+    fill_uri_param(&param, callback);
+    int withCallback = sceAppMgrLaunchAppByUri2(URI_UNHANDLED, &param);
+    sceKernelCheckCallback();
+    result_check(AREA, "appmgr_uri_callback_told_entry_discarded",
+                 callback > 0 && withCallback == 0 && g_uriCalls == 1 && g_uriArgument == URI_ENTRY_DISCARDED,
+                 "0x%08X, %d calls, argument 0x%08X", (unsigned int)withCallback, g_uriCalls,
+                 (unsigned int)g_uriArgument);
+    if (callback > 0)
+    {
+        sceKernelDeleteCallback(callback);
+    }
+}
+
+/*
  * The MagicGate video (os0:kd/mgvideo.skprx) and Marlin (os0:kd/marlin_hci.skprx) syscalls check a capability bit of
  * the caller first (0x81 and 0x80, SceSblACMgr): a game, as this safe homebrew is, gets 0x80010058 from each. The
  * calls are ones that change nothing even where a console answered differently (an open with three zeros and its
@@ -586,6 +665,7 @@ void test_system_run(bool withDialogs)
         check_registry_reset_backup_system_only();
         check_psm_only_module();
         check_appmgr();
+        check_appmgr_launch_by_uri();
         check_mgvideo_refused();
         check_marlin_refused();
         return;

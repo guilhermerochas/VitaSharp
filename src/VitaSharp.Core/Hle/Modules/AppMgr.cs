@@ -732,21 +732,52 @@ public sealed partial class AppMgr : HleModule
     /// "settings_dlg:"...), then starts the application (second stage, with its path) or cancels the entry.
     /// libScePhotoExport asks for "avmedia_service:" before it talks to the shell's SceAvMediaSrv.
     /// </summary>
-    int LaunchByUri(string fn, int flags, uint uri)
+    int LaunchByUri(string fn, int flags, uint uri, int parameterCallback = 0)
     {
-        if (uri == 0) return ERR_PARAM;
+        if (uri == 0)
+        {
+            return ERR_PARAM;
+        }
+
         string u = GuestMemory.ReadCString(uri, 0x823);
-        return LaunchUri(fn, flags, u);
+        return LaunchUri(fn, flags, u, parameterCallback);
     }
 
-    /// <summary>The same request from a library the HLE stands in for.</summary>
-    internal int LaunchUri(string fn, int flags, string u)
+    /// <summary>SceAppMgr 3.74's notification to a launch parameter's callback when the application entry holding it
+    /// goes away before the parameter was taken (0x81000c18 → 0x810121fc).</summary>
+    internal const int LaunchParameterDiscarded = unchecked((int)0x8080201B);
+
+    /// <summary>The same request from a library the HLE stands in for. <paramref name="parameterCallback"/> is the
+    /// SceAppMgrLaunchParam's +0x10 callback (0: none): SceAppMgr 3.74 keeps it with the URI in the new entry's launch
+    /// parameter queue (0x8100dda0 → 0x8100b748 → 0x81012144) and notifies it with 0 when the launched application
+    /// takes the parameter (_sceAppMgrGetAppParam) or with 0x8080201B when the entry is destroyed with the parameter
+    /// still queued (0x810121fc).</summary>
+    internal int LaunchUri(string fn, int flags, string u, int parameterCallback = 0)
     {
-        if (u.Length > 0x822) return unchecked((int)0x8002710B);
+        if (u.Length > 0x822)
+        {
+            return unchecked((int)0x8002710B);
+        }
+
         if (Emu.Vita.Shell == null)
         {
             Emu.UnansweredSystemRequest = u;
             string license = Emu.PsmLicenseProblem is { } problem ? $"; {problem}" : "";
+            if (parameterCallback > 0 && Emu.Kernel.Objects.Get<Kernel.Callback>(parameterCallback) is { } callback)
+            {
+                // No shell takes the entry, so nothing will ever start for it: the firmware's end for such an entry is
+                // its destruction, which tells the parameter's callback 0x8080201B. A caller that waits for that
+                // callback (the PSM runtime after settings_dlg:recover_psm_license or psn::activation::psm) then goes
+                // on as after the screen closed: it checks again and shows its own error when nothing changed.
+                Emu.SystemRequestCanceled = true;
+                callback.Notify(LaunchParameterDiscarded);
+                Log.Warn($"{fn}({u}): no system shell runs, so the screen does not open; its entry is discarded and the "
+                    + $"launch parameter's callback 0x{parameterCallback:X} gets 0x{LaunchParameterDiscarded:X8}, as SceAppMgr "
+                    + $"tells it when the entry goes away{license}");
+                return 0;
+            }
+
+            Emu.SystemRequestCanceled = false;
             Log.Warn($"{fn}({u}): no system shell runs, so the screen does not open and the title waits for it (on a Vita "
                 + $"the shell opens it in front of the title){license}");
             return 0;
@@ -759,10 +790,12 @@ public sealed partial class AppMgr : HleModule
 
     [Hle] int sceAppMgrLaunchAppByUri(int flags, uint uri) => LaunchByUri(nameof(sceAppMgrLaunchAppByUri), flags, uri);
 
-    /// <summary>(const char *uri, SceAppMgrLaunchParam *param): the flags are param+4 (0x40 bytes, optional).</summary>
+    /// <summary>(const char *uri, SceAppMgrLaunchParam *param): the flags are param+4 (0x40 bytes, optional), +0x10 the
+    /// callback of the launch parameter (SceAppMgr 3.74 0x8100dda0; see <see cref="LaunchUri"/>).</summary>
     [Hle]
     int sceAppMgrLaunchAppByUri2(uint uri, uint param) =>
-        LaunchByUri(nameof(sceAppMgrLaunchAppByUri2), param != 0 ? (int)GuestMemory.R32(param + 4) : 0, uri);
+        LaunchByUri(nameof(sceAppMgrLaunchAppByUri2), param != 0 ? (int)GuestMemory.R32(param + 4) : 0, uri,
+            param != 0 ? (int)GuestMemory.R32(param + 0x10) : 0);
 
     // ------------------------------------------------------------------ system parameters, paths, processes
 
