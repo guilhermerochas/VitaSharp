@@ -684,6 +684,9 @@
   <data name="ArPanelNoWebcam" xml:space="preserve">
     <value>Sem webcam: fundo cinza (escolha uma câmera traseira)</value>
   </data>
+  <data name="ArPanelKeysTaken" xml:space="preserve">
+    <value>Teclas usadas por outros controles: {0} (mantidas; veja Controles)</value>
+  </data>
   <data name="ArCardsBackground" xml:space="preserve">
     <value>Fundo das cartas VR</value>
   </data>

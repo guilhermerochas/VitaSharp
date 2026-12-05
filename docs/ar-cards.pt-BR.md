@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=0958a47b7ca6d0f4072f06533f2a4e05b08bf36cb686761403fe7ecbfc8f8ecb -->
+<!-- pair: ar-cards.md sha256=521a9f7775d69254ed35614ae5b8d8a7ff1301ae1565dc8ea4e63008505c81d6 -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -74,6 +74,19 @@ O `Shift` é o da esquerda; o da direita só conta enquanto o seu mapeamento do 
 mapeamento padrão faz dele o Select). Enquanto o `R3` deu o analógico direito ao Vita, o jogo não recebe esse analógico
 nem o `L2` / `R2` (que o mapeamento padrão do controle faz de L/R); outro `R3` os devolve ao jogo.
 
+Um mapeamento do teclado salvo antes dessas teclas existirem recebe cada uma que ele ainda não usa, também num controle
+que já tem outras teclas (só o teclado numérico em "inclinar para a esquerda" recebe o `F` também). Uma tecla que o
+seu mapeamento usa para outra coisa continua lá: o painel diz quais ("Teclas usadas por outros controles: T") e o log
+tem uma linha para cada uma (`Input: default key T (TiltForward) is bound to TouchFront ...`); troque em
+**Configurações > Controles** se quiser.
+Com a opção ligada, uma tecla ligada a um controle das cartas VR (zoom, segurar a carta, o painel) e também a um botão
+do Vita faz só o das cartas: segurar `M` num mapeamento que também faz do `M` o botão PS arrasta a carta e o jogo não
+vê o PS (o log diz: `Input: key M is bound to ArGrabCard and to PS ...`). Com a opção desligada a tecla faz o que o
+mapeamento manda.
+
+O mouse aponta na tela do jogo como você a vê: o jogo mostra a imagem 4:3 da câmera na tela inteira de 960 x 544,
+com o alto e o pé cortados, e o `M` pega a carta sob o ponteiro também perto das bordas.
+
 ## O painel Ambiente AR virtual
 
 O `Tab` (remapeável: **Configurações > Controles > Cartas VR (novo)**) abre e fecha um painel à direita da janela do
@@ -107,4 +120,7 @@ marcadores são linhas retas, não degraus.
 
 O **Gravar tudo** (`F8`) registra de onde vem a imagem da câmera traseira: o log tem
 `Camera: Back camera -> Ambiente AR virtual ...` com o fundo, os cartões na mesa (e se cada um veio da sua pasta ou é
-um marcador genérico) e a pose do Vita virtual, e o `context.txt` tem o mesmo na linha `rear camera:`.
+um marcador genérico) e a pose do Vita virtual, e o `context.txt` tem o mesmo na linha `rear camera:`. O
+`camera_back_last.png` é o último quadro que o jogo leu da câmera traseira, do jeito que ele recebeu (convertido de
+volta em imagem a partir do formato do jogo), e o `context.txt` diz o número desse quadro na linha
+`rear camera last read:`.

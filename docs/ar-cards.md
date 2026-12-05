@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=b935a5e24eeb4215fb99484c4eb8a7da2b55a2620e4f7bb09fa9d31af17afdd0 -->
+<!-- pair: ar-cards.pt-BR.md sha256=15f6a01d4b4cb411687a48e151c460719341f2d0e438c3ad6661c35fa4158a54 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -74,6 +74,18 @@ new ones (closer, farther, hold the card, right stick moves the Vita) are remapp
 mapping makes it Select). While `R3` has given the right stick to the Vita, the game gets neither that stick nor
 `L2` / `R2` (which the default controller mapping makes L/R); `R3` again gives them back.
 
+A keyboard mapping saved before these keys existed gets each of them that it does not use yet, also on a control that
+already has other keys (only the keypad on "tilt left" gets `F` too). A key your mapping uses for something else stays
+there: the panel says which ones ("Keys used by other controls: T") and the log has one line each
+(`Input: default key T (TiltForward) is bound to TouchFront ...`); change them in **Settings > Controls** if you want.
+With the option on, a key bound both to a VR cards control (zoom, hold the card, the panel) and to a Vita button does
+only the cards control: holding `M` on a mapping that also makes `M` the PS button drags the card and the game does not
+see PS (the log says it: `Input: key M is bound to ArGrabCard and to PS ...`). With the option off the key does what
+the mapping says.
+
+The mouse points at the game's screen as you see it: the game shows the 4:3 camera picture over the whole 960 x 544
+screen, its top and bottom cut, and `M` takes the card under the pointer also near the edges.
+
 ## The Ambiente AR virtual panel
 
 `Tab` (remappable: **Settings > Controls > VR cards (new)**) opens and closes a panel on the right of the game window,
@@ -108,4 +120,6 @@ edges are straight lines, not stairs.
 **Record everything** (`F8`) writes where the rear camera's picture comes from: the log has
 `Camera: Back camera -> Ambiente AR virtual ...` with the background, the cards on the table (and whether each came
 from your folder or is a generic marker) and the virtual Vita's pose, and `context.txt` has the same in its
-`rear camera:` line.
+`rear camera:` line. `camera_back_last.png` is the last frame the game read from the rear camera, exactly as it got it
+(turned back into a picture from the game's own format), and `context.txt` says its frame number in the
+`rear camera last read:` line.

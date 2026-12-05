@@ -84,27 +84,52 @@ public static class DefaultMappings
         (VitaControl.ArPanel, ["Tab"]),
     ];
 
-    /// <summary>Binds the default motion keys to the motion controls that have no binding yet, skipping keys the
-    /// profile already uses for something else (an older keyboard profile being upgraded).</summary>
-    public static void AddMotionKeys(ControllerProfile controllerProfile)
-    {
-        var used = controllerProfile.Bindings.Values.SelectMany(v => v).ToHashSet(StringComparer.Ordinal);
-        foreach ((VitaControl vitaControl, string[]? keys) in MotionKeys)
-        {
-            if (controllerProfile.Get(vitaControl).Any())
-            {
-                continue;
-            }
+    /// <summary>Binds each default motion key that is free in the profile to its control, even when the control already
+    /// has other keys (a profile saved with the keypad keys only gets T/G/F/H too); a key the profile already uses for
+    /// something else stays with it (the player's choice) and is returned as a conflict (an older keyboard profile being
+    /// upgraded).</summary>
+    public static List<MotionKeyConflict> AddMotionKeys(ControllerProfile controllerProfile) => MotionKeysOf(controllerProfile, add: true);
 
-            foreach (string k in keys)
+    /// <summary>The default motion keys missing from their control because the profile uses them for another control
+    /// (nothing is changed): the warning of the "Ambiente AR virtual" panel and of the log.</summary>
+    public static List<MotionKeyConflict> MotionKeyConflicts(ControllerProfile controllerProfile) => MotionKeysOf(controllerProfile, add: false);
+
+    private static List<MotionKeyConflict> MotionKeysOf(ControllerProfile controllerProfile, bool add)
+    {
+        var owners = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach ((string control, List<string> bindings) in controllerProfile.Bindings)
+        {
+            foreach (string binding in bindings)
             {
-                var b = InputBinding.OfKey(k);
-                if (!used.Contains(b.ToString()))
+                owners.TryAdd(binding, control);
+            }
+        }
+
+        var conflicts = new List<MotionKeyConflict>();
+        foreach ((VitaControl vitaControl, string[] keys) in MotionKeys)
+        {
+            foreach (string key in keys)
+            {
+                string binding = InputBinding.OfKey(key).ToString();
+                if (owners.TryGetValue(binding, out string? owner))
                 {
-                    controllerProfile.Add(vitaControl, b);
+                    if (owner != vitaControl.ToString())
+                    {
+                        conflicts.Add(new MotionKeyConflict(vitaControl, key, owner));
+                    }
+
+                    continue;
+                }
+
+                if (add)
+                {
+                    controllerProfile.Add(vitaControl, InputBinding.OfKey(key));
+                    owners[binding] = vitaControl.ToString();
                 }
             }
         }
+
+        return conflicts;
     }
 
     /// <summary>
@@ -225,4 +250,12 @@ public static class DefaultMappings
 
     public static bool TriggersAsShoulders(ControllerProfile controllerProfile)
         => controllerProfile.Has(VitaControl.L, InputBinding.Of(PadAxis.LeftTrigger)) && controllerProfile.Has(VitaControl.R, InputBinding.Of(PadAxis.RightTrigger));
+}
+
+/// <summary>A default motion key the profile uses for another control (<see cref="DefaultMappings.MotionKeyConflicts"/>):
+/// it stays there, and the panel and the log say so.</summary>
+public readonly record struct MotionKeyConflict(VitaControl Control, string Key, string BoundTo)
+{
+    /// <summary>"F (TiltLeft) is bound to TouchFront", for the log and the F8 capture.</summary>
+    public override string ToString() => $"{Key} ({Control}) is bound to {BoundTo}";
 }
