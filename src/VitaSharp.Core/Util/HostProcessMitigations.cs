@@ -14,6 +14,9 @@ public static partial class HostProcessMitigations
     private const uint EnableUserShadowStack = 1 << 0;
     private const uint SetContextIpValidation = 1 << 2;
 
+    /// <summary>The start of <see cref="Line"/>.</summary>
+    internal const string Title = "Host process CET:";
+
     /// <summary>The policy of this process as a log line; null outside Windows, where it does not exist.</summary>
     public static string? Line()
     {
@@ -33,10 +36,16 @@ public static partial class HostProcessMitigations
     {
         if (flags is not { } policy)
         {
-            return "Host process CET: not readable on this Windows";
+            return Title + " not readable on this Windows";
         }
 
-        return $"Host process CET: shadow stack {OnOff(policy, EnableUserShadowStack)}, SetContextIpValidation {OnOff(policy, SetContextIpValidation)}";
+        return $"{Title} shadow stack {OnOff(policy, EnableUserShadowStack)}, SetContextIpValidation {OnOff(policy, SetContextIpValidation)}";
+    }
+
+    /// <summary>Whether a <see cref="Line"/> says that Windows ends the process for a thread resumed at a refused address.</summary>
+    internal static bool RefusesAddressChanges(string line)
+    {
+        return line.EndsWith("SetContextIpValidation on", StringComparison.Ordinal);
     }
 
     private static string OnOff(uint flags, uint flag)

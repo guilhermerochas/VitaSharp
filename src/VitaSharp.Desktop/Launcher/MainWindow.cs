@@ -62,6 +62,9 @@ public sealed partial class MainWindow : Window
 
     /// <summary>The running emulator's last line on its error output (the reason of a failed load).</summary>
     string? _lastErrorLine;
+
+    /// <summary>The running emulator's log file, as it reported it.</summary>
+    string? _runningLog;
     DateTime _runStartUtc;
 
     /// <summary>Extra options for every run (ui-render's launch check: --headless --seconds=N).</summary>
@@ -704,6 +707,7 @@ public sealed partial class MainWindow : Window
 
         _logLines.Clear();
         _lastErrorLine = null;
+        _runningLog = null;
         _logChars = 0;
         _log.Text = "";
         AppendLog($"> {title} ({titleId})");
@@ -823,7 +827,16 @@ public sealed partial class MainWindow : Window
         }
 
         int code = p.ExitCode;
+        int processId = p.Id;
         p.Dispose();
+        if (_runningLog is { } log)
+        {
+            foreach (string line in NativeCrashRecord.ReportProcessEnd(log, processId, code))
+            {
+                AppendLog(line);
+            }
+        }
+
         OnGameExited(code);
     }
 

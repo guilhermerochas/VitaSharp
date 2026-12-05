@@ -32,11 +32,11 @@ public static unsafe class HostFaultLedger
     /// handler's).</summary>
     internal const uint NotEntered = uint.MaxValue;
 
-    private const int EntriesOffset = 64, EntryBytes = 64;
+    internal const int EntriesOffset = 64, EntryBytes = 64;
 
     // an entry: its number (from 1; written last, 0 while it is written), the address, the fault status, the guest pc,
     // whether the thread went on, the host thread's id, the thread's name (UTF-8, zero padded)
-    private const int OffNumber = 0, OffAddress = 4, OffStatus = 8, OffPc = 12, OffWentOn = 16, OffThreadId = 20,
+    internal const int OffNumber = 0, OffAddress = 4, OffStatus = 8, OffPc = 12, OffWentOn = 16, OffThreadId = 20,
         OffName = 32;
 
     // no initializer: a static constructor would run inside the exception
@@ -150,6 +150,19 @@ public static unsafe class HostFaultLedger
     public static List<string> Lines()
     {
         return Lines(s_memory == null ? default : new ReadOnlySpan<byte>(s_memory, Bytes));
+    }
+
+    /// <summary>Whether the process ended while the thread of the last change was being resumed at its new address.</summary>
+    internal static bool LastNeverWentOn(ReadOnlySpan<byte> ledger)
+    {
+        long total = MemoryMarshal.Read<long>(ledger);
+        if (total <= 0)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> entry = ledger.Slice(EntriesOffset + (int)((total - 1) % EntryCount) * EntryBytes, EntryBytes);
+        return U32(entry, OffNumber) == (uint)total && U32(entry, OffWentOn) == 0;
     }
 
     /// <summary>A ledger as text: the count, then its last changes, oldest first.</summary>
