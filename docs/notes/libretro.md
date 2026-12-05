@@ -327,6 +327,26 @@ time and how many ran out; and the calls per second with the time each part of a
 the time between two calls. A `PERF window` line follows, with the GPU time, the machine's load and, on NVIDIA, the GPU's clocks. Every
 sixth time the log also gets the periodic report of the desktop (`SessionReport.PeriodicLines`: threads, GC, GPU).
 
+The file is open for the whole session and flushed every 500 ms (warnings and errors at once). Windows keeps a file's size and date in
+its folder's listing until the handle is closed, so Explorer shows the end of the previous session while RetroArch runs (seen on
+05/12/2026: the listing said 22:53 of the day before while the file had lines of the running game); the lines themselves are current.
+
+### The capture ("Gravar tudo")
+
+The desktop's F8 capture (`SessionCapture`, docs/notes/session-capture.md), with the same files: `CoreCapture.cs` gives it the hooks
+the desktop's `SessionCaptureControl` gives (notes, threads, GPU dump header, the core's log flushed, the shader check) and the
+renderer's `PresentTap`; `platform: libretro` in `session.txt`. It goes to `<data folder>/captures`. The frontend owns the keys, and
+the core option `vitasharp_capture` works as F8: on starts a recording, off stops and saves it, and one that reaches its limit
+(60 s) stops and the core turns the option off (`RETRO_ENVIRONMENT_SET_VARIABLE`; a frontend without it keeps it on until the
+player turns it off). RetroArch's F8 is its screenshot, so the key is **F12** (`RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK`; F10 and
+F12 are the only function keys without a default hotkey in `config.def.keybinds.h`, and F10 is Windows' key for a window's menu):
+it toggles the same way and the option follows. F12 goes to nothing else (the paired keyboard, the dialogs). A choice kept on from
+a game closed while recording is turned off at the next game's start. `vitasharp_capture_preroll` arms
+the desktop's 10 s pre-roll (or `VITASHARP_CAPTURE_PREROLL`). What the capture says (recording, saving, where it was saved) goes to
+the frontend's screen (`RETRO_ENVIRONMENT_SET_MESSAGE_EXT`) from the frontend's thread. Closing the game saves a running recording
+first, without the analysis (`report.txt`), as the desktop does when its window closes. Tests: `LibretroDevicesTests.Capture.cs`,
+`CoreCaptureParityTests.cs`.
+
 ### Devices
 
 `CoreDevices.cs` gives the game's `HostServices` what the desktop gives them, from the frontend where it has the device and
@@ -454,4 +474,4 @@ The log says which folder it is, in the line `libretro: save data:`, without the
    - 6f. Done: the mouse's pointer in full screen and the core's log (Input, above), after the first test in RetroArch itself
      (1.15 on Windows), where a click without a visible pointer missed the buttons.
 7. `RETRO_HW_CONTEXT_VULKAN`.
-8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`). No F8 capture in the core (the user's decision).
+8. Packages: the installer with the core, shaderc and the `.info` file in the release builds, Android (`arm64`). The capture is in ("The capture", above).

@@ -1047,6 +1047,10 @@ public sealed partial class Touch : HleModule
         public readonly int[] Presses = new int[Size];
         public readonly int[] Releases = new int[Size];
         public readonly SampleFate[] Fates = new SampleFate[Size];
+        /// <summary>The report ids of the newest sample the previous Peek handed over (what a peek-only process
+        /// last saw on the panel).</summary>
+        public readonly byte[] PeekIds = new byte[MaxReports];
+        public int PeekIdCount;
         /// <summary>What happened to this process's presses and releases (the "Gravar tudo" log).</summary>
         public TouchAccounting Accounting;
     }
@@ -1076,6 +1080,11 @@ public sealed partial class Touch : HleModule
         public long SkippedByReadCount;
         public uint PeekAsked;
         public int PeekReturned;
+        /// <summary>Contacts a Peek showed that the previous Peek did not (new report ids in the newest buffer) and
+        /// contacts it no longer showed: what a process that only peeks saw press and lift, even when the sample in
+        /// which a contact began was never handed over (the delivered counts are per sample).</summary>
+        public long PeekSawPresses;
+        public long PeekSawReleases;
         public uint ReadAsked;
         public int ReadReturned;
     }
@@ -1365,12 +1374,41 @@ public sealed partial class Touch : HleModule
             SamplesTakenForTest?.Invoke(port);
             int buffers = (int)Math.Min(count, Math.Min(_rings[port].Written, SampleRing.Size));
             WriteSamples(port, data, buffers);
+            CountPeekedContacts(_rings[port]);
             _rings[port].Accounting.PeekAsked = count;
             _rings[port].Accounting.PeekReturned = buffers;
             TouchDiagnostics.Peeked(port, buffers);
             LogDelivered(port, "peek", count, buffers);
             return buffers;
         }
+    }
+
+    /// <summary>The contacts this Peek showed (its newest sample) against the previous Peek's: the new report ids are
+    /// presses the process saw, the missing ones releases. Under the panel's lock.</summary>
+    static void CountPeekedContacts(SampleRing ring)
+    {
+        int slot = (int)((ring.Written - 1) % SampleRing.Size);
+        int reports = ring.Counts[slot];
+        ReadOnlySpan<byte> now = ring.Ids.AsSpan(slot * MaxReports, reports);
+        ReadOnlySpan<byte> before = ring.PeekIds.AsSpan(0, ring.PeekIdCount);
+        foreach (byte id in now)
+        {
+            if (!before.Contains(id))
+            {
+                ring.Accounting.PeekSawPresses++;
+            }
+        }
+
+        foreach (byte id in before)
+        {
+            if (!now.Contains(id))
+            {
+                ring.Accounting.PeekSawReleases++;
+            }
+        }
+
+        now.CopyTo(ring.PeekIds);
+        ring.PeekIdCount = reports;
     }
 
     /// <summary>The newest sample a read handed over, into the touch log when it changed (<see
@@ -1444,7 +1482,7 @@ public sealed partial class Touch : HleModule
         _routeLines++;
         TouchAccounting a = _rings[port].Accounting;
         Log.Info(string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"[touch] route {Emu.Describe()}{(Emu.IsShell ? " shell" : "")}: {(port == 0 ? "front" : "back")} host presses {a.HostPresses} releases {a.HostReleases} -> delivered presses {a.DeliveredPresses} releases {a.DeliveredReleases}, lost presses {a.LostPresses} releases {a.LostReleases} (samples overwritten unread {a.Overwritten}, skipped by read nBufs {a.SkippedByReadCount}), peek nBufs {a.PeekAsked} -> {a.PeekReturned}, read nBufs {a.ReadAsked} -> {a.ReadReturned}, {(Emu.IsForeground ? "in front" : "background")}, shell claims {(Emu.Vita.TouchClaimedByShell(port) ? "yes" : "no")}"));
+            $"[touch] route {Emu.Describe()}{(Emu.IsShell ? " shell" : "")}: {(port == 0 ? "front" : "back")} host presses {a.HostPresses} releases {a.HostReleases} -> delivered presses {a.DeliveredPresses} releases {a.DeliveredReleases}, lost presses {a.LostPresses} releases {a.LostReleases} (samples overwritten unread {a.Overwritten}, skipped by read nBufs {a.SkippedByReadCount}), peek nBufs {a.PeekAsked} -> {a.PeekReturned} (peeks saw presses {a.PeekSawPresses} releases {a.PeekSawReleases}), read nBufs {a.ReadAsked} -> {a.ReadReturned}, {(Emu.IsForeground ? "in front" : "background")}, shell claims {(Emu.Vita.TouchClaimedByShell(port) ? "yes" : "no")}"));
     }
 
     /// <summary>Lines <see cref="LogRoute"/> and <see cref="Lose"/> write per process at most.</summary>

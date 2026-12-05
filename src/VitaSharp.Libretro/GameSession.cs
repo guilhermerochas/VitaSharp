@@ -18,6 +18,7 @@ internal sealed partial class GameSession : IDisposable
     private readonly CoreDevices _devices;
     private readonly SystemDialogs _dialogs;
     private readonly PictureWait _pictureWait = new();
+    private readonly CoreCapture? _capture;
     private volatile bool _ended;
 
     /// <summary>The internal resolution the renderer was made for.</summary>
@@ -73,6 +74,9 @@ internal sealed partial class GameSession : IDisposable
             };
             string executable = Path.GetFullPath(path);
             _emulator.LoadTitle(Path.GetDirectoryName(executable)!, Path.GetFileName(executable));
+            // "Gravar tudo": F12 or the option (CoreCapture.cs), into <data>/captures as the desktop's F8
+            _capture = new CoreCapture(_emulator, _rendererOptions, Path.GetDirectoryName(Path.GetFullPath(fsRoot))!);
+            _devices.OptionsChanged = _capture.FollowOptions;
             _emulator.Start();
         }
         catch
@@ -81,6 +85,9 @@ internal sealed partial class GameSession : IDisposable
             throw;
         }
     }
+
+    /// <summary>The capture of the game ("Gravar tudo").</summary>
+    internal CoreCapture? Capture => _capture;
 
     /// <summary>The emulated console (tests).</summary>
     internal Emulator Emulator => _emulator;
@@ -129,6 +136,7 @@ internal sealed partial class GameSession : IDisposable
         }
 
         readInput(this);
+        _capture?.Update();
         _pace.NextPeriod(speed);
         return sound;
     }
@@ -154,6 +162,7 @@ internal sealed partial class GameSession : IDisposable
     {
         try
         {
+            _capture?.Dispose(); // a running recording is saved while the game is still there
             _pace.Dispose(); // the guest's threads end by themselves only while their clock goes on
             _rendererChange.Wait();
             Speed.Finish();
