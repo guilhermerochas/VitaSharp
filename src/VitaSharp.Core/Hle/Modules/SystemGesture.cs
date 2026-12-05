@@ -385,11 +385,22 @@ public sealed partial class SystemGesture : HleModule
                 return ERR_NOT_INITIALIZED;
             }
 
+            // FW 3.74 (NID 0xC750D3DA): after the initialised check, a NULL buffer, a capacity of 0 or a NULL count
+            // pointer is a bad argument, and the count is not written.
+            if (buffer == 0 || capacity == 0 || num.IsNull)
+            {
+                return ERR_INVALID_ARG;
+            }
+
             uint n = 0;
             foreach (var p in _primitives)
             {
-                if (n >= capacity) break;
-                if (buffer != 0) WritePrimitive(buffer + n * 96, p);
+                if (n >= capacity)
+                {
+                    break;
+                }
+
+                WritePrimitive(buffer + n * 96, p);
                 n++;
             }
             num.TrySet(n);
@@ -496,9 +507,20 @@ public sealed partial class SystemGesture : HleModule
     [Hle]
     int sceSystemGestureUpdateTouchRecognizerRectangle(uint rec, uint rect)
     {
+        // FW 3.74 (NID 0xA9DB29F6): a NULL recognizer or a NULL rectangle is a bad argument, checked before the
+        // recognizer's created flag.
+        if (rec == 0 || rect == 0)
+        {
+            return ERR_INVALID_ARG;
+        }
+
         lock (_lock)
         {
-            if (!TryGetRecognizer(rec, out var r)) return RecognizerError(rec);
+            if (!TryGetRecognizer(rec, out var r))
+            {
+                return RecognizerError(rec);
+            }
+
             (r.RX, r.RY, r.RW, r.RH) = ReadRect(rect);
         }
         return 0;
