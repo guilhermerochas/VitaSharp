@@ -15,6 +15,7 @@ internal static class RetroDeviceApi
     public const uint EnvironmentGetVariable = 15;
     public const uint EnvironmentSetVariables = 16;
     public const uint EnvironmentGetVariableUpdate = 17;
+    public const uint EnvironmentSetVariable = 70;
     public const uint EnvironmentGetRumbleInterface = 23;
     public const uint EnvironmentSetControllerInfo = 35;
     public const uint EnvironmentGetSensorInterface = 25 | Experimental;

@@ -37,6 +37,9 @@ public sealed class SessionCaptureOptions
     public Action<string>? Status;
     /// <summary>Recording state changed (on any thread): the REC badge.</summary>
     public Action<bool>? RecordingChanged;
+    /// <summary>The clock of the length limit (<see cref="MaxSeconds"/>), in nanoseconds; null: the capture's host clock
+    /// (<see cref="CaptureClock"/>). Tests give a clock of their own.</summary>
+    public Func<long>? LimitClock;
     /// <summary>The run's options (session.txt "options:"), reused by the re-run.</summary>
     public string[] RunOptions = [];
     /// <summary>GPU dump frame limit of one recording (the dump stops by itself; the rest keeps recording).</summary>
@@ -236,6 +239,8 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         public readonly ManualResetEventSlim DumpDone = new(true);
         public long RandomCalls;
         public volatile bool LimitReached;
+        /// <summary>The start on the limit's clock.</summary>
+        public long LimitStartNs;
         public double StartStateMs;
         /// <summary>The tries of the start save state after the first one found no safe point, until one does or the
         /// recording stops.</summary>
@@ -858,11 +863,17 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         }
     }
 
+    /// <summary>Now on the clock of the length limit.</summary>
+    private long LimitNowNs()
+    {
+        return _options.LimitClock?.Invoke() ?? CaptureClock.NowNs;
+    }
+
     /// <summary>The length / size limit: the recording stops and saves by itself, with a notice (GPU worker: only the
     /// check runs here, the stop on a pool thread).</summary>
     private void CheckLimit(Recording r)
     {
-        double secs = (CaptureClock.NowNs - r.StartNs) / 1e9;
+        double secs = (LimitNowNs() - r.LimitStartNs) / 1e9;
         bool time = _options.MaxSeconds > 0 && secs >= _options.MaxSeconds;
         bool size = _options.MaxBytes > 0 && Interlocked.Read(ref r.FrameBytes) >= _options.MaxBytes;
         if (!time && !size)
@@ -1102,6 +1113,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         {
             LimitReached = !limit,
             StartNs = CaptureClock.NowNs,
+            LimitStartNs = LimitNowNs(),
             StartFlip = Hle.Modules.Display.FramesPresented,
             StartUs = GuestClock.Microseconds,
             StartTime = DateTime.Now,

@@ -17,6 +17,8 @@ internal static unsafe class CoreOptions
     public const string KeyboardMouse = "vitasharp_keyboard_mouse";
     public const string Pointer = "vitasharp_pointer";
     public const string MouseStick = "vitasharp_mouse_stick";
+    public const string Capture = "vitasharp_capture";
+    public const string PreRoll = "vitasharp_capture_preroll";
 
     /// <summary>The value that picks the host's default device.</summary>
     private const string Default = "default";
@@ -40,6 +42,8 @@ internal static unsafe class CoreOptions
         new(Pointer, "CoreOptionPointer", "CoreOptionPointerDetail", false, ("on", "MOn"), ("off", "MOff")),
         new(KeyboardMouse, "BluetoothKeyboardMouse", "CoreOptionKeyboardMouseDetail", true, ("off", "MOff"), ("on", "MOn")),
         new(MouseStick, "CsHeaderMouseStick", "CoreOptionMouseStickDetail", false, ("off", "CsOff"), ("right", "CsModeRight"), ("left", "CsModeLeft")),
+        new(Capture, "CoreOptionCapture", "CoreOptionCaptureDetail", false, ("off", "MOff"), ("on", "MOn")),
+        new(PreRoll, "PreRoll", "CoreOptionPreRollDetail", false, ("off", "MOff"), ("on", "MOn")),
     ];
 
     private static readonly CoreOptionsMenu s_english = CoreOptionsMenu.InEnglish(s_options);
@@ -74,6 +78,27 @@ internal static unsafe class CoreOptions
         }
 
         return "";
+    }
+
+    /// <summary>Changes the player's choice (RETRO_ENVIRONMENT_SET_VARIABLE); false where the frontend cannot.</summary>
+    public static bool Set(string key, string value)
+    {
+        if (RetroCore.Environment == null)
+        {
+            return false;
+        }
+
+        nint keyText = Marshal.StringToCoTaskMemUTF8(key), valueText = Marshal.StringToCoTaskMemUTF8(value);
+        try
+        {
+            var variable = new RetroVariable { Key = (byte*)keyText, Value = (byte*)valueText };
+            return RetroCore.Environment(RetroDeviceApi.EnvironmentSetVariable, &variable) != 0;
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(keyText);
+            Marshal.FreeCoTaskMem(valueText);
+        }
     }
 
     /// <summary>Whether the player turned an option on.</summary>

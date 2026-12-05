@@ -228,6 +228,53 @@ static void read_vcount_with_time(int *vcount, uint64_t *timeUs)
     }
 }
 
+/* game scenario (Wipeout 2048; the suite's GameScenarios.FlipCallbackVcountPacingTests): a display queue callback
+ * waits for the next vblank by polling sceDisplayGetVcount with no wait. Each polling wait ends when the vcount moves;
+ * on the console the polls run at the CPU's speed, so the change is seen on the vblank itself: some wait ends on the
+ * very next vblank (a busy machine only makes waits late, so the loop goes on, up to 300 waits, until it sees one).
+ * Paced in large debts instead, every wait saw the vcount jump by 8 (7.5 fps). */
+static void check_vcount_polling(void)
+{
+    int previous = sceDisplayGetVcount();
+    uint64_t lineUp = time_now_us();
+    while (sceDisplayGetVcount() == previous && time_now_us() - lineUp < 1000000)
+    {
+    }
+    previous = sceDisplayGetVcount();
+    int waits = 0;
+    int nextVblankWaits = 0;
+    int lateWaits = 0;
+    int stuckWaits = 0;
+    uint64_t totalPolls = 0;
+    while (waits < 10 || (nextVblankWaits == 0 && waits < 300))
+    {
+        int vcount = previous;
+        uint64_t waitStart = time_now_us();
+        while (vcount == previous && time_now_us() - waitStart < 1000000)
+        {
+            vcount = sceDisplayGetVcount();
+            totalPolls++;
+        }
+        if (vcount - previous == 1)
+        {
+            nextVblankWaits++;
+        }
+        else if (vcount == previous)
+        {
+            stuckWaits++;
+        }
+        else
+        {
+            lateWaits++;
+        }
+        previous = vcount;
+        waits++;
+    }
+    result_check(AREA, "display_vcount_poll_next_vblank", nextVblankWaits > 0 && stuckWaits == 0,
+                 "%d polling waits, %d on the next vblank, %d later, %d with no vblank in 1 s, %llu polls a wait", waits,
+                 nextVblankWaits, lateWaits, stuckWaits, (unsigned long long)(totalPolls / (uint64_t)waits));
+}
+
 static void check_display_and_memory(void)
 {
     float refreshRate = 0.0f;
@@ -660,6 +707,7 @@ void test_system_run(bool withDialogs)
         check_power();
         check_power_callback();
         check_display_and_memory();
+        check_vcount_polling();
         check_network();
         check_registry_system_only();
         check_registry_reset_backup_system_only();

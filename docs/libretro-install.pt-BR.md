@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.md sha256=d5a4818342d66e34937276d8d9218e3f9f2e7f26ec73f728933b03d58cba03f4 -->
+<!-- pair: libretro-install.md sha256=ddacda1a9a2aee857bb825b5100d3a8bcd1145b70ad7513cef66479d01fd6f8f -->
 # Jogos de PS Vita no seu frontend de libretro
 
 *[English](libretro-install.md)*
@@ -96,10 +96,29 @@ próprio VitaSharp.
   enquanto uma caixa de texto ou de mensagem do jogo está aberta.
 - Títulos de PSP, PSone e PlayStation Mobile.
 
+## Gravar tudo (o F8 do desktop)
+
+A mesma captura do F8 do app do desktop (log, imagens, entrada, GPU, um estado salvo), para um desenvolvedor achar o erro sem o
+jogo. O **F8** do RetroArch é a captura de tela dele, então no core:
+
+- Aperte **F12** durante o jogo para começar, jogue até o problema aparecer e aperte **F12** de novo para parar. Ela para sozinha
+  depois de 60 segundos.
+- Ou, sem teclado (controle, Android): **Menu rápido > Opções do núcleo > Gravar tudo (F12)**: **Ligado** começa, **Desligado** para
+  e salva. Depois de 60 segundos ela para sozinha e volta a **Desligado**. O F12 muda a opção também.
+- **Pré-gravação** no mesmo menu, **Ligado**, guarda também os 10 segundos antes de começar (para problemas que vêm e vão na hora).
+
+A tela do RetroArch avisa quando a gravação começa e onde ela foi salva: a pasta `captures` dentro de `VitaSharp`, na pasta `system`
+do RetroArch (ou na pasta de dados escolhida no `data-root.txt`), um zip por gravação, igual no Windows, Linux, macOS e Android. O zip
+não tem arquivos do jogo, licenças nem o nome de usuário.
+
+O log do core, o `vitasharp.log` ao lado, é gravado durante o jogo. O Explorador do Windows pode mostrar a data da sessão anterior
+até o RetroArch fechar; as linhas dentro estão atualizadas.
+
 ## Deu errado?
 
 - **O instalador deu erro:** o arquivo `libretro-setup.log`, na sua pasta dos jogos, tem os detalhes.
 - **Um botão ou um clique não faz nada no jogo:** aperte algumas vezes e procure no `vitasharp.log` (pasta `system` do RetroArch,
   dentro de `VitaSharp`) as linhas com `libretro: input:`. Se o botão está lá, o RetroArch o passou adiante, e o jogo pode não usá-lo.
+- **Um jogo trava, pisca, fica lento ou mostra algo errado:** grave com **Gravar tudo** (acima) e mande o zip que ele deixa.
 - **Qualquer outra coisa:** [relate](../README.pt-BR.md#relatar-um-bug) com o arquivo `vitasharp.log`, que fica na pasta
   `system` do RetroArch, dentro de `VitaSharp`, e o `libretro-setup.log`. Eles não têm o seu nome de usuário nem as suas licenças.

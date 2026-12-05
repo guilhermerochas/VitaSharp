@@ -1218,6 +1218,44 @@ static void check_depth_stencil(Offscreen *target)
                  "inside %08X outside %08X", (unsigned int)masked, (unsigned int)unmasked);
 }
 
+// The GXM near and far planes with the viewport's depth transform (zScale 0.5, zOffset 0.5: screen z = 0.5 z + 0.5).
+// The Amazing Spider-Man parks an invisible quad that writes depth between the eye and the near plane (screen z below
+// 0): the console clips it, so the interface drawn behind it shows (with depth clamped instead it got depth 0 and hid
+// the lower half of the loading screen and the pause menu). The neighbours: geometry just inside the near plane is
+// drawn, geometry past the far plane is not.
+static void check_near_plane(Offscreen *target)
+{
+    SceGxmContext *context = gfx_context();
+    gfx_offscreen_begin(target);
+    gfx_clear(RGBA(0, 0, 255, 255));
+    sceGxmSetFrontDepthFunc(context, SCE_GXM_DEPTH_FUNC_ALWAYS);
+    sceGxmSetBackDepthFunc(context, SCE_GXM_DEPTH_FUNC_ALWAYS);
+    sceGxmSetFrontDepthWriteEnable(context, SCE_GXM_DEPTH_WRITE_ENABLED);
+    sceGxmSetBackDepthWriteEnable(context, SCE_GXM_DEPTH_WRITE_ENABLED);
+    gfx_set_blend(BLEND_MASK_NONE);
+    gfx_draw_rect_z(0, 0, 64, 64, -1.5f, RGBA(255, 255, 255, 255));
+    sceGxmSetFrontDepthFunc(context, SCE_GXM_DEPTH_FUNC_LESS);
+    sceGxmSetBackDepthFunc(context, SCE_GXM_DEPTH_FUNC_LESS);
+    gfx_set_blend(BLEND_NONE);
+    gfx_draw_rect_z(0, 0, 64, 64, 0.0f, RGBA(0, 255, 0, 255));
+    gfx_offscreen_end(target);
+    uint32_t behindEyeQuad = gfx_offscreen_pixel(target, 32, 48);
+    result_check(AREA, "near_plane_eye_quad_clipped", color_near(behindEyeQuad, 0, 255, 0, 255, 0), "%08X",
+                 (unsigned int)behindEyeQuad);
+
+    gfx_offscreen_begin(target);
+    gfx_clear(RGBA(0, 0, 255, 255));
+    gfx_set_blend(BLEND_NONE);
+    gfx_draw_rect_z(0, 0, 32, 64, -0.9f, RGBA(255, 0, 0, 255));
+    gfx_draw_rect_z(32, 0, 32, 64, 1.5f, RGBA(255, 255, 0, 255));
+    gfx_offscreen_end(target);
+    uint32_t insideNear = gfx_offscreen_pixel(target, 16, 32);
+    uint32_t pastFar = gfx_offscreen_pixel(target, 48, 32);
+    result_check(AREA, "near_plane_inside_drawn", color_near(insideNear, 255, 0, 0, 255, 0), "%08X",
+                 (unsigned int)insideNear);
+    result_check(AREA, "far_plane_clipped", color_near(pastFar, 0, 0, 255, 255, 0), "%08X", (unsigned int)pastFar);
+}
+
 static void check_render_to_texture(Offscreen *target)
 {
     Offscreen source;
@@ -1326,6 +1364,7 @@ void test_graphics_run(void)
     check_samplers(&target);
     check_blending(&target);
     check_depth_stencil(&target);
+    check_near_plane(&target);
     check_render_to_texture(&target);
     check_msaa(&target);
     gfx_offscreen_destroy(&target);

@@ -97,6 +97,9 @@ internal sealed unsafe class CoreDevices
 
     public RetroPad Pad { get; }
 
+    /// <summary>The player changed an option (the frontend's thread).</summary>
+    public Action? OptionsChanged { get; set; }
+
     /// <summary>The mouse's pointer over the picture.</summary>
     public PointerCursor Cursor { get; } = new();
 
@@ -138,6 +141,7 @@ internal sealed unsafe class CoreDevices
             _mouseMode = ChosenMouseMode();
             _mouseStick.Reset();
             RetroCore.ChangeResolution(CoreOptions.ResolutionFactor());
+            OptionsChanged?.Invoke();
         }
     }
 

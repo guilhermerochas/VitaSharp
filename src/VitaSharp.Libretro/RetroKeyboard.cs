@@ -92,6 +92,11 @@ internal sealed unsafe class RetroKeyboard
 
     private void Key(bool down, uint key, uint character, bool shift)
     {
+        if (CoreCapture.TakeKey(down, key))
+        {
+            return; // the capture's key (F12), for no one else
+        }
+
         bool isDialogs = down && _dialogs.TakesKey(key, character, shift);
         if (!isDialogs)
         {

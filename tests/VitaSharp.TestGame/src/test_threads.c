@@ -1019,6 +1019,11 @@ int sceKernelResumeThreadForMono(SceUID thread);
 static volatile unsigned int g_monoHandler;
 static volatile SceUID g_monoUids[2];
 static volatile uintptr_t g_monoNullObject; /* a null object: its field at +8 is unmapped */
+/* game scenario (Merum and the other PlayStation Mobile titles; the suite's GameScenarios.PsmMonoBridgeExceptionTests):
+ * Mono's ARM JIT code reads a field of a null object, and the PSM runtime sends the thread to a Thumb function of its
+ * own (CPSR.T set, sp - 0x10) */
+#define MONO_CPSR_THUMB 0x20
+static volatile bool g_monoPsmRedirect;
 
 void vstest_mono_handler_exit(unsigned int value)
 {
@@ -1072,6 +1077,17 @@ __attribute__((target("thumb"), noinline)) static int mono_null_load_thread(SceS
     return 0;
 }
 
+/* Mono's ARM JIT code reading a field of a null object (PlayStation Mobile's implicit null check) */
+__attribute__((target("arm"), noinline)) static int mono_jit_null_load_thread(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    (void)argument;
+    volatile unsigned int *field = (volatile unsigned int *)(g_monoNullObject + 8);
+    unsigned int value = *field;
+    sceKernelExitThread((int)value);
+    return 0;
+}
+
 static int mono_exception_thread(SceSize argumentSize, void *argument)
 {
     (void)argumentSize;
@@ -1101,6 +1117,12 @@ static int mono_exception_thread(SceSize argumentSize, void *argument)
             registers[1] = returnAddress;
             registers[14] = registers[15];
             registers[15] = g_monoHandler & ~1u;
+            if (g_monoPsmRedirect)
+            {
+                /* the PSM runtime's redirect of ARM JIT code: its Thumb throw path, CPSR.T set, sp - 0x10 */
+                context[1] |= MONO_CPSR_THUMB;
+                registers[13] -= 0x10;
+            }
         }
         else
         {
@@ -1173,4 +1195,8 @@ void test_threads_run(void)
                         MONO_COPIED, 0);
     check_mono_scenario("mono_null_load_to_runtime", mono_null_load_thread, (unsigned int)(uintptr_t)mono_thumb_handler,
                         MONO_HANDLED, 1);
+    g_monoPsmRedirect = true;
+    check_mono_scenario("psm_jit_null_to_thumb_throw_path", mono_jit_null_load_thread,
+                        (unsigned int)(uintptr_t)mono_thumb_handler, MONO_HANDLED, 1);
+    g_monoPsmRedirect = false;
 }
