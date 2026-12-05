@@ -77,6 +77,7 @@ public sealed partial class UsseTranslator
                 Limm(usseInst);
                 return true;
             case UsseOp.KILL:
+                UsesDiscard = true;
                 Line("discard;");
                 return true;
             case UsseOp.DEPTHF:

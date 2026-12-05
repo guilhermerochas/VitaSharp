@@ -72,6 +72,8 @@ public sealed partial class UsseTranslator
     public int LiteralBufferBase { get; set; }
     public int ThreadBufferBase { get; set; }
     public bool UsesFragDepth { get; private set; }
+    /// <summary>The program kills fragments (KILL: a <c>discard</c>): the depth/stencil tests cannot run before it.</summary>
+    public bool UsesDiscard { get; private set; }
     public bool UsesThreadBuffer { get; private set; }
     /// <summary>The program stores to memory through a buffer pointer (<c>storeMemory</c>, see
     /// <see cref="ShaderGenerator.MemoryStores"/>).</summary>

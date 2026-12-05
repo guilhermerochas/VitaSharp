@@ -1388,6 +1388,13 @@ public sealed unsafe partial class VulkanRenderer
             {
                 return;
             }
+
+            if (interlock && TracingThisFrame)
+            {
+                // F8 draws.txt: the draw blends through pixel interlock; tests=early: depth/stencil before the colour
+                // store, late: after it (the program discards or writes its depth: an occluded fragment still blends)
+                TraceLine($"[interlock] id={NextDrawId - 1} tests={(fs.Gen?.InterlockEarlyTests == true ? "early" : "late")}");
+            }
         }
         DescriptorSet fbSet = interlock ? BuildInterlockSet() : inputFetch ? BuildMsaaInputFetchSet(tw1) : singleFetch ? BuildSingleInputFetchSet()
             : fs.Gen!.UsesFragColor || tw1 ? BuildFramebufferFetchSet(tw1, fs.Gen.FetchesRawWords) : _emptyFbSet ??= BuildEmptyFbSet();

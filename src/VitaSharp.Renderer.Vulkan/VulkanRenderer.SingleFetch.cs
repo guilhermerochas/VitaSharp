@@ -135,9 +135,12 @@ public sealed unsafe partial class VulkanRenderer
         rt.Version++;
         rt.LastTouchedFrame = FrameCount;
         depth.Version++;
-        if (_statSingleFetchDraws++ == 0)
+        _statSingleFetchDraws++;
+        // once per target and attachment format (F8 log): the shaders read the surface itself in this format, so a
+        // capture tells this path from the copies of BuildFramebufferFetchSet (float view or unsigned-integer words)
+        if (_singleFetchLogged.Add((rt.Address, format)))
         {
-            Log.Info($"[gpu] programmable blending in one-sample scenes: small draws render in a render pass that reads the surface as an input attachment (render target 0x{rt.Address:X8})");
+            Log.Info($"[gpu] programmable blending in one-sample scenes: small draws render in a render pass that reads the surface as an input attachment (render target 0x{rt.Address:X8} fmt 0x{rt.ColorFormat:X8}, attachment {format})");
         }
 
         if (_supersampled && _singleFetchSsLogged.Add(rt.Address))
@@ -152,6 +155,7 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     private readonly HashSet<uint> _singleFetchSsLogged = new();
+    private readonly HashSet<(uint Address, Format Format)> _singleFetchLogged = new();
 
     /// <summary>
     /// On tile-based GPUs (VITASHARP_FETCH_PASS_MERGE=0/1 overrides) the fetch pass stays open after its draw: the next programmable-blending draw

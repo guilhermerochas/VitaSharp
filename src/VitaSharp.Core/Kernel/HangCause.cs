@@ -53,7 +53,7 @@ public static unsafe class HangCause
 
     /// <summary>"  system screen not opened: X (no system shell runs; the title waits for it)" and the PSM license line
     /// behind it, for a process that asked the system for a screen nobody opened.</summary>
-    static void AddUnansweredRequests(List<string> lines, Emulator process)
+    private static void AddUnansweredRequests(List<string> lines, Emulator process)
     {
         if (process.UnansweredSystemRequest is { } request)
         {

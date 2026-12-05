@@ -56,6 +56,7 @@ typedef struct Offscreen
     int width;
     int height;
     bool msaa;
+    int bytesPerPixel;
     SceUID colorUid;
     void *colorData;
     SceUID depthUid;
@@ -88,6 +89,19 @@ void gfx_offscreen_begin(Offscreen *target);
 void gfx_offscreen_end(Offscreen *target);
 uint32_t gfx_offscreen_pixel(const Offscreen *target, int x, int y);
 
+/* Offscreen target of another linear colour format, 4 or 8 bytes per pixel (32-bit or 64-bit output registers),
+ * single-sampled; gfx_offscreen_word reads the 32-bit words of a pixel (word 0 is the low address). */
+bool gfx_offscreen_create_format(Offscreen *target, int width, int height, SceGxmColorFormat format,
+                                 int bytesPerPixel);
+uint32_t gfx_offscreen_word(const Offscreen *target, int x, int y, int word);
+
+/* A fragment program from a GXP the caller keeps alive, made for the colour vertex program without blending (NULL on
+ * failure; the failure is logged). The GXP is registered with the shader patcher on its first use. */
+SceGxmFragmentProgram *gfx_custom_fragment_program(const SceGxmProgram *program, const char *name,
+                                                   SceGxmOutputRegisterFormat outputFormat);
+/* A rectangle drawn with the colour vertex program and the given fragment program. */
+void gfx_draw_rect_with(SceGxmFragmentProgram *fragment, float x, float y, float width, float height);
+
 /* State of the current scene. */
 void gfx_set_blend(BlendMode mode);
 void gfx_reset_state(void);
@@ -102,5 +116,9 @@ void gfx_draw_rect_z(float x, float y, float width, float height, float z, uint3
 void gfx_draw_text(float x, float y, int scale, uint32_t color, const char *text);
 void gfx_printf(float x, float y, int scale, uint32_t color, const char *format, ...)
     __attribute__((format(printf, 5, 6)));
+
+/* Triangles in one-sample targets through a programmable-blending fragment program (it reads the surface colour, as a
+ * game's blending program does) that outputs the vertex colour; false when the program could not be made. */
+bool gfx_draw_color_fetch(const ColorVertex *vertices, int count);
 
 #endif
