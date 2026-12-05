@@ -124,10 +124,12 @@ public static class ArPanelOverlay
         {
             using var outline = new SKPaint { Color = s_accent, IsAntialias = true, IsStroke = true, StrokeWidth = 2 };
             using var path = new SKPath();
-            float half = ArScene.CardSize / 2 * 1.15f;
+            float margin = ArScene.CardSize / 2 * 0.15f;
+            float halfWidth = selected.HalfWidth + margin;
+            float halfHeight = selected.HalfHeight + margin;
             float cos = MathF.Cos(selected.Rotation);
             float sin = MathF.Sin(selected.Rotation);
-            (float U, float V)[] corners = [(-half, -half), (half, -half), (half, half), (-half, half)];
+            (float U, float V)[] corners = [(-halfWidth, -halfHeight), (halfWidth, -halfHeight), (halfWidth, halfHeight), (-halfWidth, halfHeight)];
             for (int i = 0; i < corners.Length; i++)
             {
                 Vector2 point = ArPanel.PanelPoint(selected.X + corners[i].U * cos - corners[i].V * sin, selected.Y + corners[i].U * sin + corners[i].V * cos);

@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=2b8c976aa7ab52fc0c0edb9e9e3292a9dc61f5d561ba63f76f7041282c35de1e -->
+<!-- pair: ar-cards.md sha256=0958a47b7ca6d0f4072f06533f2a4e05b08bf36cb686761403fe7ecbfc8f8ecb -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -40,7 +40,10 @@ uma foto ou uma imagem exportada das cartas que você imprimiu). Coloque-as na p
 A pasta é criada (vazia) quando você liga a opção; **Configurações > Emulação > Pasta das cartas VR > Abrir pasta das
 cartas** a abre. Carta sem imagem mostra um marcador genérico (`01` ... `06`, uma moldura preta com o número), que só
 existe para testes: os jogos não o reconhecem. Recorte cada imagem na face da carta, em pé (a borda de cima da carta no
-alto da imagem).
+alto da imagem). A carta na mesa virtual mantém a proporção da imagem, sem esticar: o lado menor tem 8 cm. A imagem
+da carta inteira (mais alta que larga, o marcador quadrado em cima do número) vira uma carta em pé; a imagem quadrada
+só do marcador vira um quadrado de 8 cm. O log avisa quando a imagem não é quadrada, com o tamanho que a carta ganha
+na mesa.
 
 Você também pode pôr na pasta o PDF das cartas que imprimiu (por exemplo `cartas.pdf`): o VitaSharp usa as imagens JPEG
 de dentro dele, na ordem em que estão no arquivo, como as cartas 1, 2, ... 6; uma imagem solta (`1.png`...) vale mais que
@@ -95,6 +98,10 @@ atrás da mesa quando o jogo começa; o painel o troca durante o jogo. **Minha w
 atrás da mesa e dos cartões (a webcam da **Câmera traseira** nas mesmas configurações; se o jogo já a usa, a mesma
 imagem, a webcam é aberta uma vez só). Sem webcam, ou antes de ela mandar uma imagem, o fundo fica cinza e o painel avisa
 ("Sem webcam"); o log tem o mesmo aviso. O padrão é tudo escuro.
+
+A imagem é suavizada onde importa: 4 amostras por pixel nas bordas das cartas e da mesa, e cada carta lida no tamanho
+que tem na tela (uma imagem grande vista de longe é tirada pela média, sem pular pixels), então as bordas dos
+marcadores são linhas retas, não degraus.
 
 ## O que a captura diz
 

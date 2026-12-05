@@ -17,7 +17,10 @@ public enum ArBackground
     Webcam,
 }
 
-/// <summary>A card face as RGB bytes (3 per pixel, top-down rows; row 0 is the card's top edge).</summary>
+/// <summary>A card face as RGB bytes (3 per pixel, top-down rows; row 0 is the card's top edge). The card on the table
+/// has the picture's proportions: its shorter side is <see cref="ArScene.CardSize"/> and the other follows the picture
+/// (a real AR Play Card is a portrait card with the square marker above its number, so a picture of the whole card is
+/// taller than wide; a square picture is the square card of before).</summary>
 public sealed class ArCardFace
 {
     public ArCardFace(byte[] rgb, int width, int height, string source)
@@ -31,11 +34,63 @@ public sealed class ArCardFace
         Width = width;
         Height = height;
         Source = source;
+        int shorter = Math.Min(width, height);
+        // the ratio of the shorter side is exactly 1: that side is exactly CardSize / 2
+        HalfWidth = ArScene.CardSize / 2 * ((float)width / shorter);
+        HalfHeight = ArScene.CardSize / 2 * ((float)height / shorter);
+        Levels = BuildLevels(rgb, width, height);
     }
 
     public byte[] Rgb { get; }
     public int Width { get; }
     public int Height { get; }
+
+    /// <summary>Half the card's width on the table (metres, along its right edge).</summary>
+    public float HalfWidth { get; }
+
+    /// <summary>Half the card's height on the table (metres, towards its top edge).</summary>
+    public float HalfHeight { get; }
+
+    /// <summary>True when the picture is square (the card is the 8 cm square).</summary>
+    public bool IsSquare => Width == Height;
+
+    /// <summary>The picture and its halvings (each texel the average of 2x2 of the level above), level 0 = the
+    /// picture: the renderer samples the level whose texels are about one camera sample wide, so a large picture seen
+    /// from afar is averaged instead of skipping texels (a box mip chain). Made once, when the face is loaded.</summary>
+    public ArCardLevel[] Levels { get; }
+
+    private static ArCardLevel[] BuildLevels(byte[] rgb, int width, int height)
+    {
+        var levels = new List<ArCardLevel> { new(rgb, width, height) };
+        while (width > 1 || height > 1)
+        {
+            int nextWidth = Math.Max(1, width / 2);
+            int nextHeight = Math.Max(1, height / 2);
+            byte[] next = new byte[nextWidth * nextHeight * 3];
+            for (int y = 0; y < nextHeight; y++)
+            {
+                int y0 = Math.Min(height - 1, y * 2);
+                int y1 = Math.Min(height - 1, y * 2 + 1);
+                for (int x = 0; x < nextWidth; x++)
+                {
+                    int x0 = Math.Min(width - 1, x * 2);
+                    int x1 = Math.Min(width - 1, x * 2 + 1);
+                    for (int c = 0; c < 3; c++)
+                    {
+                        int sum = rgb[(y0 * width + x0) * 3 + c] + rgb[(y0 * width + x1) * 3 + c] + rgb[(y1 * width + x0) * 3 + c] + rgb[(y1 * width + x1) * 3 + c];
+                        next[(y * nextWidth + x) * 3 + c] = (byte)((sum + 2) / 4);
+                    }
+                }
+            }
+
+            levels.Add(new ArCardLevel(next, nextWidth, nextHeight));
+            rgb = next;
+            width = nextWidth;
+            height = nextHeight;
+        }
+
+        return levels.ToArray();
+    }
 
     /// <summary>Where the face came from ("generic marker 01", "card1.png"), for the log and the F8 capture.</summary>
     public string Source { get; }
@@ -54,6 +109,9 @@ public sealed class ArCardFace
         return new ArCardFace(rgb, width, height, source);
     }
 }
+
+/// <summary>One level of a card face (<see cref="ArCardFace.Levels"/>): RGB bytes, top-down rows.</summary>
+public sealed record ArCardLevel(byte[] Rgb, int Width, int Height);
 
 /// <summary>One card lying on the table: its centre (world metres), its turn about the vertical (radians,
 /// counter-clockwise seen from above) and its face.</summary>
@@ -146,6 +204,7 @@ public sealed class ArScene
                 {
                     (byte[] rgba, int width, int height) = StillImageCamera.Decode(File.ReadAllBytes(path), path);
                     card.Face = ArCardFace.FromRgba(rgba, width, height, Path.GetFileName(path));
+                    WarnIfNotSquare(card);
                     loaded.Add(card.Number);
                 }
                 catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or IndexOutOfRangeException or ArgumentException)
@@ -210,6 +269,7 @@ public sealed class ArScene
             {
                 (byte[] rgba, int width, int height) = StillImageCamera.Decode(scan.Jpegs[index], pdf);
                 card.Face = ArCardFace.FromRgba(rgba, width, height, $"{Path.GetFileName(pdf)} image {index + 1}");
+                WarnIfNotSquare(card);
                 fromPdf.Add(card.Number);
             }
             catch (Exception e) when (e is InvalidDataException or IndexOutOfRangeException or ArgumentException or NotSupportedException)
@@ -231,6 +291,20 @@ public sealed class ArScene
             PdfNotice = $"{Path.GetFileName(pdf)}: {scan.Problem}";
             Log.Warn($"AR cards: no card from '{Path.GetFileName(pdf)}': {scan.Problem}; save each card as an image (1.png ... 6.png) in the card folder");
         }
+    }
+
+    /// <summary>A picture that is not square is a whole card (marker and number), not the square marker alone: the card
+    /// keeps the picture's proportions (<see cref="ArCardFace"/>) and the log says so, with its size on the table.</summary>
+    private static void WarnIfNotSquare(ArCard card)
+    {
+        ArCardFace face = card.Face;
+        if (face.IsSquare)
+        {
+            return;
+        }
+
+        Log.Warn(string.Create(CultureInfo.InvariantCulture,
+            $"AR cards: the picture of card {card.Number:00} ({face.Source}) is {face.Width}x{face.Height}, not square: the card is drawn {face.HalfWidth * 200:0.0} x {face.HalfHeight * 200:0.0} cm with the picture's proportions, not stretched"));
     }
 
     /// <summary>One line for the log and the F8 capture: the background and which cards lie on the table, with their

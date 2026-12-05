@@ -48,7 +48,7 @@ public static class ArRenderer
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static unsafe void Render(ArScene scene, ArPose pose, Span<byte> rgba, int width, int height,
-        ReadOnlySpan<byte> backdrop = default, int backdropWidth = 0, int backdropHeight = 0)
+        ReadOnlySpan<byte> backdrop = default, int backdropWidth = 0, int backdropHeight = 0, ArRenderQuality quality = ArRenderQuality.Sharp)
     {
         if (rgba.Length < width * height * 4)
         {
@@ -71,6 +71,7 @@ public static class ArRenderer
             HasBackdrop = backdropWidth > 0 && backdropHeight > 0 && backdrop.Length >= backdropWidth * backdropHeight * 4,
             BackdropWidth = backdropWidth,
             BackdropHeight = backdropHeight,
+            Sharp = quality == ArRenderQuality.Sharp,
         };
         Span<CardSlot> cards = job.Cards;
         foreach (ArCard card in scene.Cards)
@@ -103,7 +104,7 @@ public static class ArRenderer
         public float Focal, TableHalfWidth, TableHalfDepth;
         public int Width, Height, BackdropWidth, BackdropHeight, CardCount;
         public ArBackground Background;
-        public bool HasBackdrop;
+        public bool HasBackdrop, Sharp;
         public byte* Pixels;
         public byte* Backdrop;
         public CardSlots Cards;
@@ -136,7 +137,24 @@ public static class ArRenderer
             for (int px = 0; px < width; px++, direction += step)
             {
                 int o = px * 4;
-                if (!TryShadeTable(tableHalfWidth, tableHalfDepth, eye, direction, cards, background, out Vector3 color) && background == ArBackground.Webcam)
+                Vector3 color;
+                bool onTable;
+                if (job.Sharp)
+                {
+                    int behindCount = ShadeSharp(in job, cards, direction, out color);
+                    onTable = behindCount < SamplesPerPixel;
+                    if (onTable && behindCount > 0)
+                    {
+                        // some of the samples missed the table, with the webcam behind it: blend the webcam in
+                        color += BackdropColor(in job, backdrop, backdropRow, px) * ((float)behindCount / SamplesPerPixel);
+                    }
+                }
+                else
+                {
+                    onTable = TryShadeTable(tableHalfWidth, tableHalfDepth, eye, direction, cards, background, 0f, out color);
+                }
+
+                if (!onTable && background == ArBackground.Webcam)
                 {
                     if (job.HasBackdrop)
                     {
@@ -162,6 +180,102 @@ public static class ArRenderer
                 row[o + 3] = 255;
             }
         }
+    }
+
+    /// <summary>Samples per pixel where a card's or the table's edge crosses it (<see cref="ArRenderQuality.Sharp"/>).</summary>
+    private const int SamplesPerPixel = 4;
+
+    /// <summary>The 4-rooks ("rotated grid") pattern of the 4 samples, in pixels from the pixel's centre: every sample in
+    /// its own row and column, so a near-vertical or near-horizontal edge (the marker's sides) gets 4 levels instead of
+    /// the 2 of an aligned 2x2 grid (the pattern of the GPUs' 4x MSAA).</summary>
+    private static ReadOnlySpan<float> SampleOffsets => [-0.125f, -0.375f, 0.375f, -0.125f, 0.125f, 0.375f, -0.375f, 0.125f];
+
+    /// <summary>
+    /// One pixel in <see cref="ArRenderQuality.Sharp"/>: one sample where the pixel sees plain wood, room or background,
+    /// four where an edge of a card or of the table may cross it; each card sample reads the level of the card's mip
+    /// chain whose texels are about one sample wide (<see cref="ArCardFace.Levels"/>). <paramref name="color"/> is the
+    /// sum of the samples that met something, already divided by the sample count; returns how many samples missed the
+    /// table with the webcam background (<see cref="SamplesPerPixel"/> = the whole pixel is the webcam).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ShadeSharp(in Job job, ReadOnlySpan<CardSlot> cards, Vector3 direction, out Vector3 color)
+    {
+        Vector3 eye = job.Eye;
+        bool webcam = job.Background == ArBackground.Webcam;
+        float footprint = 0f;
+        bool edge = false;
+        if (direction.Z < -1e-6f && eye.Z > 0)
+        {
+            // the pixel's size on the table: the distance over the focal length, stretched by the slant (geometric mean
+            // of the two directions, the isotropic footprint of the GPUs' mip selection)
+            float t = -eye.Z / direction.Z;
+            float slant = -direction.Z / direction.Length();
+            footprint = t / job.Focal / MathF.Sqrt(slant);
+            float hx = eye.X + t * direction.X;
+            float hy = eye.Y + t * direction.Y;
+            edge = NearAnEdge(job.TableHalfWidth, job.TableHalfDepth, cards, hx, hy, footprint);
+        }
+
+        if (!edge)
+        {
+            bool hit = TryShadeTable(job.TableHalfWidth, job.TableHalfDepth, eye, direction, cards, job.Background, footprint, out color);
+            return !hit && webcam ? SamplesPerPixel : 0;
+        }
+
+        ReadOnlySpan<float> offsets = SampleOffsets;
+        Vector3 sum = default;
+        int behind = 0;
+        float sampleFootprint = footprint / 2;
+        for (int i = 0; i < SamplesPerPixel; i++)
+        {
+            Vector3 sample = direction + job.Right * (offsets[i * 2] / job.Focal) - job.Up * (offsets[i * 2 + 1] / job.Focal);
+            if (TryShadeTable(job.TableHalfWidth, job.TableHalfDepth, eye, sample, cards, job.Background, sampleFootprint, out Vector3 one) || !webcam)
+            {
+                sum += one;
+            }
+            else
+            {
+                behind++;
+            }
+        }
+
+        color = sum * (1f / SamplesPerPixel);
+        return behind;
+    }
+
+    /// <summary>True when an edge of a card or of the table may be less than a pixel (<paramref name="footprint"/>,
+    /// metres) away from table point (hx, hy).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool NearAnEdge(float tableHalfWidth, float tableHalfDepth, ReadOnlySpan<CardSlot> cards, float hx, float hy, float footprint)
+    {
+        float tableX = MathF.Abs(hx) - tableHalfWidth;
+        float tableY = MathF.Abs(hy) - tableHalfDepth;
+        if ((MathF.Abs(tableX) <= footprint && tableY <= footprint) || (MathF.Abs(tableY) <= footprint && tableX <= footprint))
+        {
+            return true;
+        }
+
+        for (int i = 0; i < cards.Length; i++)
+        {
+            if (cards[i].NearItsEdge(hx, hy, footprint))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The webcam backdrop (or the grey without one) behind pixel <paramref name="px"/> of the row.</summary>
+    private static Vector3 BackdropColor(in Job job, ReadOnlySpan<byte> backdrop, int backdropRow, int px)
+    {
+        if (!job.HasBackdrop)
+        {
+            return new Vector3(NoWebcamGrey);
+        }
+
+        int source = backdropRow + Math.Min(job.BackdropWidth - 1, px * job.BackdropWidth / job.Width) * 4;
+        return new Vector3(backdrop[source], backdrop[source + 1], backdrop[source + 2]);
     }
 
     /// <summary>
@@ -259,7 +373,7 @@ public static class ArRenderer
     /// <summary>The table (and cards) where the ray meets it, else the dark or room background; false when the ray
     /// misses the table.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryShadeTable(float tableHalfWidth, float tableHalfDepth, Vector3 eye, Vector3 direction, ReadOnlySpan<CardSlot> cards, ArBackground background, out Vector3 color)
+    private static bool TryShadeTable(float tableHalfWidth, float tableHalfDepth, Vector3 eye, Vector3 direction, ReadOnlySpan<CardSlot> cards, ArBackground background, float footprint, out Vector3 color)
     {
         bool dark = background == ArBackground.Dark;
         if (direction.Z < -1e-6f && eye.Z > 0)
@@ -275,7 +389,7 @@ public static class ArRenderer
                 // the later card lies on top
                 for (int i = cards.Length - 1; i >= 0; i--)
                 {
-                    if (cards[i].TrySample(hx, hy, out Vector3 face))
+                    if (cards[i].TrySample(hx, hy, footprint, out Vector3 face))
                     {
                         surface = face;
                         break;
@@ -329,18 +443,51 @@ public static class ArRenderer
 
     private readonly struct CardSlot(float x, float y, float cos, float sin, ArCardFace face)
     {
-        private const float Half = ArScene.CardSize / 2;
+        /// <summary>Half the card's width and height (metres): the picture's proportions (<see cref="ArCardFace"/>),
+        /// never stretched to a square.</summary>
+        private readonly float _halfWidth = face.HalfWidth;
+        private readonly float _halfHeight = face.HalfHeight;
+
         /// <summary>No point of the card is farther than this from its centre along x or y (half the diagonal, with a
         /// margin): a cheap test that skips the rotation for the points that cannot be on it.</summary>
-        private const float Reach = Half * 1.4143f;
+        private readonly float _reach = MathF.Sqrt(face.HalfWidth * face.HalfWidth + face.HalfHeight * face.HalfHeight) * 1.0001f;
 
-        /// <summary>The card's colour at table point (hx, hy), false when the point is off the card.</summary>
+        /// <summary>Texels of level 0 per metre of the card (the same along both sides: the card has the picture's
+        /// proportions).</summary>
+        private readonly float _texelsPerMetre = face.Width / (2 * face.HalfWidth);
+
+        /// <summary>True when table point (hx, hy) is less than <paramref name="margin"/> metres from the card's outline
+        /// (inside the card the mip chain already filters the picture; only the outline needs more samples).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool TrySample(float hx, float hy, out Vector3 color)
+        public bool NearItsEdge(float hx, float hy, float margin)
         {
             float dx = hx - x;
             float dy = hy - y;
-            if (MathF.Abs(dx) > Reach || MathF.Abs(dy) > Reach)
+            float reach = _reach + margin;
+            if (MathF.Abs(dx) > reach || MathF.Abs(dy) > reach)
+            {
+                return false;
+            }
+
+            float u = MathF.Abs(dx * cos + dy * sin);
+            float v = MathF.Abs(-dx * sin + dy * cos);
+            if (u > _halfWidth + margin || v > _halfHeight + margin)
+            {
+                return false;
+            }
+
+            return u >= _halfWidth - margin || v >= _halfHeight - margin;
+        }
+
+        /// <summary>The card's colour at table point (hx, hy), false when the point is off the card. A sample
+        /// <paramref name="footprint"/> metres wide reads the mip level whose texels are at most that wide (0 = the
+        /// picture itself, as before the mip chain).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TrySample(float hx, float hy, float footprint, out Vector3 color)
+        {
+            float dx = hx - x;
+            float dy = hy - y;
+            if (MathF.Abs(dx) > _reach || MathF.Abs(dy) > _reach)
             {
                 color = default;
                 return false;
@@ -349,40 +496,63 @@ public static class ArRenderer
             // into the card's own axes (undo its rotation): u along its right edge, v towards its top edge
             float u = dx * cos + dy * sin;
             float v = -dx * sin + dy * cos;
-            if (MathF.Abs(u) > Half || MathF.Abs(v) > Half)
+            if (MathF.Abs(u) > _halfWidth || MathF.Abs(v) > _halfHeight)
             {
                 color = default;
                 return false;
             }
 
-            float s = (u / ArScene.CardSize + 0.5f) * face.Width - 0.5f;
-            float t = (0.5f - v / ArScene.CardSize) * face.Height - 0.5f;
-            color = Bilinear(face, s, t);
+            float s = (u / (2 * _halfWidth) + 0.5f) * face.Width - 0.5f;
+            float t = (0.5f - v / (2 * _halfHeight)) * face.Height - 0.5f;
+            float texelsPerSample = footprint * _texelsPerMetre;
+            if (texelsPerSample < 2f)
+            {
+                color = Bilinear(face.Rgb, face.Width, face.Height, s, t);
+                return true;
+            }
+
+            ArCardLevel[] levels = face.Levels;
+            int level = Math.Min(BitOperations.Log2((uint)texelsPerSample), levels.Length - 1);
+            ArCardLevel chosen = levels[level];
+            float scaleX = (float)chosen.Width / face.Width;
+            float scaleY = (float)chosen.Height / face.Height;
+            color = Bilinear(chosen.Rgb, chosen.Width, chosen.Height, (s + 0.5f) * scaleX - 0.5f, (t + 0.5f) * scaleY - 0.5f);
             return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector3 Bilinear(ArCardFace face, float s, float t)
+        private static Vector3 Bilinear(byte[] rgb, int width, int height, float s, float t)
         {
             int x0 = (int)MathF.Floor(s);
             int y0 = (int)MathF.Floor(t);
             float fx = s - x0;
             float fy = t - y0;
-            int x1 = Math.Clamp(x0 + 1, 0, face.Width - 1);
-            int y1 = Math.Clamp(y0 + 1, 0, face.Height - 1);
-            x0 = Math.Clamp(x0, 0, face.Width - 1);
-            y0 = Math.Clamp(y0, 0, face.Height - 1);
-            var top = Vector3.Lerp(Texel(face, x0, y0), Texel(face, x1, y0), fx);
-            var bottom = Vector3.Lerp(Texel(face, x0, y1), Texel(face, x1, y1), fx);
+            int x1 = Math.Clamp(x0 + 1, 0, width - 1);
+            int y1 = Math.Clamp(y0 + 1, 0, height - 1);
+            x0 = Math.Clamp(x0, 0, width - 1);
+            y0 = Math.Clamp(y0, 0, height - 1);
+            var top = Vector3.Lerp(Texel(rgb, width, x0, y0), Texel(rgb, width, x1, y0), fx);
+            var bottom = Vector3.Lerp(Texel(rgb, width, x0, y1), Texel(rgb, width, x1, y1), fx);
             return Vector3.Lerp(top, bottom, fy);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector3 Texel(ArCardFace face, int x, int y)
+        private static Vector3 Texel(byte[] rgb, int width, int x, int y)
         {
-            int o = (y * face.Width + x) * 3;
-            byte[] rgb = face.Rgb;
+            int o = (y * width + x) * 3;
             return new Vector3(rgb[o], rgb[o + 1], rgb[o + 2]);
         }
     }
+}
+
+/// <summary>How the AR camera picture is rendered.</summary>
+public enum ArRenderQuality
+{
+    /// <summary>One sample per pixel, the card pictures read at full size (the renderer before the sharp mode; the
+    /// reference of ArRendererSpeedTests).</summary>
+    Basic,
+
+    /// <summary>Four samples per pixel where the edges of the cards and of the table cross it, and the card pictures
+    /// read from their mip chain when they are smaller on screen than in the file: no jagged edges, no skipped texels.</summary>
+    Sharp,
 }

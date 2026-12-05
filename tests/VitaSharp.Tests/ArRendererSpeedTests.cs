@@ -89,7 +89,7 @@ public sealed class ArRendererSpeedTests(ITestOutputHelper output)
         byte[] expected = new byte[width * height * 4];
         byte[] actual = new byte[width * height * 4];
         ArRendererReference.Render(scene, pose, expected, width, height, backdrop, backdropWidth, backdropHeight);
-        ArRenderer.Render(scene, pose, actual, width, height, backdrop, backdropWidth, backdropHeight);
+        ArRenderer.Render(scene, pose, actual, width, height, backdrop, backdropWidth, backdropHeight, ArRenderQuality.Basic);
         int first = expected.AsSpan().CommonPrefixLength(actual);
         Assert.True(first == expected.Length, $"{name}: first difference at pixel {first / 4} ({first / 4 % width}, {first / 4 / width})");
     }
@@ -159,5 +159,27 @@ public sealed class ArRendererSpeedTests(ITestOutputHelper output)
         double oneCore = clock.Elapsed.TotalMilliseconds / Frames;
         ArRenderer.Bands = bands;
         output.WriteLine($"AR camera {Width}x{Height} (over the table, dark): before {reference:0.00} ms, now {now:0.00} ms per frame ({bands} bands; {oneCore:0.00} ms on one core)");
+
+        // the sharp mode against the basic one, over the table and close over card 01 (the card fills the picture)
+        ArCard card = scene.Card(1);
+        var close = new ArPose(card.X, card.Y, 0f, MathF.PI / 2, 0.15f, 0f);
+        foreach ((string label, ArPose pose) in new[] { ("over the table", ArPose.OverTable), ("close over card 01", close) })
+        {
+            double basic = Time(pose, ArRenderQuality.Basic);
+            double sharp = Time(pose, ArRenderQuality.Sharp);
+            output.WriteLine($"AR camera {Width}x{Height} ({label}): basic {basic:0.00} ms, sharp {sharp:0.00} ms per frame ({bands} bands)");
+        }
+
+        double Time(ArPose pose, ArRenderQuality quality)
+        {
+            ArRenderer.Render(scene, pose, rgba, Width, Height, default, 0, 0, quality);
+            clock.Restart();
+            for (int i = 0; i < Frames; i++)
+            {
+                ArRenderer.Render(scene, pose, rgba, Width, Height, default, 0, 0, quality);
+            }
+
+            return clock.Elapsed.TotalMilliseconds / Frames;
+        }
     }
 }
