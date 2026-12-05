@@ -543,4 +543,59 @@ public sealed class GxmSequenceTests(GuestMemoryFixture fx, ITestOutputHelper ou
             Assert.True(failures.Count == 0, string.Join("\n", failures));
         });
     }
+
+    /// <summary>
+    /// A U2F10F10F10 surface (4 bytes per pixel in guest memory) is rendered in a 16-bit float image (8 bytes per pixel).
+    /// Its first scene starts with the pixels the CPU stored: copied as they were, the image took two guest pixels for
+    /// each of its own and the copy read past the uploaded bytes. Uncharted's state loaded early in the boot read past
+    /// the end of the upload buffer that way and lost the device. A <paramref name="stride"/> above 64
+    /// gives the surface rows longer than the scene.
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [InlineData(Size)]
+    [InlineData(Size * 2)]
+    public void ATenBitFloatSurfaceStartsWithItsGuestMemory(uint stride)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        WithWorkload("gxmseq-f10", 0, 0, (harness, gxm, workload) =>
+        {
+            uint color = harness.Alloc(0x40), data = harness.Alloc(stride * Size * 4);
+            // every pixel of its own: red, green and blue are finite 10-bit floats, alpha takes its four values
+            static uint Stored(uint index) => (index & 0x1FF) | ((index * 7) & 0x1FF) << 10 | ((index * 13) & 0x1FF) << 20 | (index & 3) << 30;
+            for (uint i = 0; i < stride * Size; i++)
+            {
+                GuestMemory.Write(data + i * 4, Stored(i));
+            }
+
+            uint corner = harness.Alloc(48);
+            float[] cornerPositions = [-1, -1, 0.5f, 1, 0, -1, 0.5f, 1, -1, 0, 0.5f, 1]; // the bottom left eighth
+            for (int i = 0; i < cornerPositions.Length; i++)
+            {
+                GuestMemory.Write(corner + (uint)i * 4, cornerPositions[i]);
+            }
+
+            Assert.Equal(0, Call(gxm, "sceGxmColorSurfaceInit", color, 0x41000000u, 0u, 0u, 0u, Size, Size, stride, data));
+            BeginScene(gxm, workload, workload.Rt, color, 0);
+            Draw(gxm, workload, corner, Solid(harness, gxm, 0xFF884400u));
+            Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+            Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+
+            uint drawn = (Size - 4) * stride + 3;
+            Assert.NotEqual(Stored(drawn), GuestMemory.Read<uint>(data + drawn * 4)); // the scene was written back
+            var failures = new List<string>();
+            for (uint y = 0; y < Size / 2; y++)
+            {
+                for (uint x = 0; x < Size; x++)
+                {
+                    uint index = y * stride + x, kept = GuestMemory.Read<uint>(data + index * 4);
+                    if (kept != Stored(index))
+                    {
+                        failures.Add($"pixel {x},{y}: 0x{kept:X8}, the CPU stored 0x{Stored(index):X8}");
+                    }
+                }
+            }
+
+            Assert.True(failures.Count == 0, $"{failures.Count} pixels outside the draw changed\n" + string.Join("\n", failures.Take(5)));
+        });
+    }
 }

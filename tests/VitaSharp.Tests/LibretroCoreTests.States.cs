@@ -357,6 +357,36 @@ public sealed unsafe partial class LibretroCoreTests
         RunUntilFrame(GuestMemory.R32(SyntheticTitle.FrameNumber) + 10);
     }
 
+    /// <summary>The player loads a state before the game's first frame, twice in a row, and closes the game before the frame
+    /// after a load. (The frontend calls the core from one thread: it cannot close the game in the middle of a load.)</summary>
+    [Fact]
+    public void AStateIsLoadedBeforeTheFirstFrame()
+    {
+        string eboot = Path.Combine(SyntheticTitle.InstallDisplayQueue(Path.Combine(_root, "VitaSharp", "fs")), "eboot.bin");
+        using var state = new StateBuffer(StateSize());
+        Call("retro_init");
+        Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+        RunUntilFrame(60);
+        Assert.True(state.Save(), string.Join('\n', s_log));
+        Call("retro_unload_game");
+
+        for (int opened = 0; opened < 2; opened++)
+        {
+            Assert.True(LoadGame(eboot), string.Join('\n', s_log));
+            Assert.True(state.Load(), string.Join('\n', s_log));
+            Assert.True(state.Load(), string.Join('\n', s_log));
+            Assert.InRange(GuestMemory.R32(SyntheticTitle.FrameNumber), 59u, uint.MaxValue);
+            if (opened == 1)
+            {
+                RunUntilFrame(GuestMemory.R32(SyntheticTitle.FrameNumber) + 10);
+            }
+
+            Call("retro_unload_game");
+        }
+
+        Assert.DoesNotContain("shutdown", s_calls);
+    }
+
     private static nuint StateSize() => ((delegate* unmanaged[Cdecl]<nuint>)Function("retro_serialize_size"))();
 
     private static byte Serialize(byte* data, nuint length) => ((delegate* unmanaged[Cdecl]<void*, nuint, byte>)Function("retro_serialize"))(data, length);

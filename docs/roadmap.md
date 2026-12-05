@@ -3804,6 +3804,10 @@ adiante.
 
 ## Corrigido, falta o usuário testar
 
+- (04/12/2026, falta testar) [P1][M] **Vulkan device lost ao carregar um estado logo no começo do boot** (fix/earlystate,
+  `ATenBitFloatSurfaceStartsWithItsGuestMemory`, `AStateIsLoadedBeforeTheFirstFrame`): uma superfície U2F10F10F10 (4 bytes por pixel no
+  Vita, 8 na imagem) era copiada da memória do jogo sem converter, e a cópia lia além do fim do buffer. O que testar: no RetroArch, com
+  uma DLL nova, abrir o Uncharted e carregar logo um estado salvo no meio do jogo.
 - (04/12/2026, falta testar) [P1][P] **Travadinhas quando o jogo mostra texturas novas (PVRTC 4 bpp)** (fix/libretrotex,
   `PvrtcDecodeTests`): a thread da GPU decodificava cada textura na CPU, 48 a 69 ms numa de 1024x1024; agora 3 a 7 ms, com os mesmos
   pixels. Vale para o core libretro e para o desktop. Medido no Call of Duty: Declassified no core (frontend mínimo, mesma cena): quadros
@@ -7015,6 +7019,8 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
+- [ ] [P1][M] **Core libretro: salvar estado (`retro_serialize`) travou para sempre no TestGame** (04/12/2026), 2 de 2, no teste de
+  mutex; o log para em "Emulation paused (save state)". Causa não investigada.
 - [x] [P1][M] **Um programa do Vita alcançava arquivos fora da pasta de dados** (03/12/2026): no Windows, um caminho com uma
   unidade depois de `ux0:` abria o disco do PC; um título `../..` nas montagens do SceAppMgr e do SceAppUtil, a assinatura de
   troféus, o LiveArea, os temas e o pkg também saíam da pasta, e um save state podia abrir ou apagar um arquivo do PC como
