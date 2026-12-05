@@ -183,7 +183,7 @@ public partial class CompatKernelTests
             RunTitle(program, 11));
     }
 
-    /// <summary>Directories: made, entered (a missing one is not), listed; a status is 64 bytes, the rest is the title's.</summary>
+    /// <summary>Directories: made, entered (a missing one too, as on a PSP), listed; a status is 64 bytes, the rest is the title's.</summary>
     [Fact]
     public void ATitleUsesDirectories()
     {
@@ -200,10 +200,10 @@ public partial class CompatKernelTests
         FileCall(program, "sceIoDclose", "entry", 0);
         FileCall(program, "sceIoDread", "entry", 0);
         PathCall(program, "sceIoRename", "file", 0);
-        ExitGame(program).Text("sub", "sub").Text("missing", "missing").Text("dots", ".././TEST/sub").Text("file", "a.txt").Text("here", "/PSP/GAME/TEST/sub")
+        ExitGame(program).Text("sub", "sub").Text("missing", "missing").Text("dots", ".././sub").Text("file", "a.txt").Text("here", "/PSP/GAME/TEST/sub")
             .Data("status", [.. Enumerable.Repeat((byte)0xCC, 0x58)]).Data("entry", new byte[0x160]);
 
-        Assert.Equal([0u, 0x80010002u, 0u, 0u, 3u, 1u, 0u, 0x80020323u, 0u, 0x80020323u, 0x800200D3u], RunTitle(program, 11));
+        Assert.Equal([0u, 0u, 0u, 0u, 3u, 1u, 0u, 0x80020323u, 0u, 0x80020323u, 0x800200D3u], RunTitle(program, 11));
         uint[] status = Words(program, "status", 22);
         Assert.Equal([0x21FFu, 0x20u, 7u, 0u], status[..4]);
         Assert.Equal((0u, 0xCCCCCCCCu, 0xCCCCCCCCu), (status[15], status[16], status[21]));

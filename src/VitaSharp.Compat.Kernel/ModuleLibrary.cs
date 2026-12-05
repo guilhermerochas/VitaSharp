@@ -58,7 +58,7 @@ internal static class ModuleLibrary
         uint problem = FileLibrary.ReadPath(kernel, 0, out string path, out string hostPath);
         return problem != CompatKernelError.Ok
             ? problem
-            : kernel.CallHost("LoadModule " + path, call => FileLibrary.ReadWholeFile(kernel, call, hostPath, file => LoadRead(kernel, call, file, option)));
+            : kernel.CallHost("LoadModule", path, call => FileLibrary.ReadWholeFile(kernel, call, hostPath, file => LoadRead(kernel, call, file, option)));
     }
 
     /// <summary>(open file, flags, option): the module is the rest of the file, which stays open.</summary>
@@ -66,9 +66,9 @@ internal static class ModuleLibrary
     {
         uint option = kernel.Argument(2);
         CompatFile? file = kernel.FindFile(kernel.Argument(0));
-        return file is not { CanRead: true }
+        return file is not { CanRead: true, IsStandard: false }
             ? CompatKernelError.BadFileDescriptor
-            : kernel.CallHost("LoadModule " + file.Path, call => FileLibrary.ReadRest(kernel, call, file.HostId, content => LoadRead(kernel, call, content, option)));
+            : kernel.CallHost("LoadModule", file.Path, call => FileLibrary.ReadRest(kernel, call, file.HostId, content => LoadRead(kernel, call, content, option)));
     }
 
     /// <summary>The file was read (null: it was not, and the call's result is the error).</summary>

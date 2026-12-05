@@ -30,6 +30,7 @@ internal static class AsyncFileLibrary
         linker.AddHandler(Name, "sceIoSetAsyncCallback", SetCallback);
         linker.AddHandler(Name, "sceIoChangeAsyncPriority", ChangePriority);
         linker.AddHandler(Name, "sceIoCancel", Cancel);
+        linker.AddHandler(Name, "sceIoIoctlAsync", Control);
     }
 
     /// <summary>(path, flags, mode): the file has its id at once.</summary>
@@ -59,7 +60,7 @@ internal static class AsyncFileLibrary
     /// <summary>(file)</summary>
     private static uint Close(CompatKernel kernel)
     {
-        uint problem = FindFreeFile(kernel, out CompatFile file);
+        uint problem = FindFreeFile(kernel, FileLibrary.CloseRight(kernel), out CompatFile file);
         if (problem == CompatKernelError.Ok)
         {
             kernel.QueueFileOperation(file, CompatHostCommand.Close);
@@ -78,7 +79,7 @@ internal static class AsyncFileLibrary
             return CompatKernelError.IllegalAddress;
         }
 
-        uint problem = FindFreeFile(kernel, out CompatFile file);
+        uint problem = FindFreeFile(kernel, command == CompatHostCommand.Read ? CompatFileRights.Read : CompatFileRights.Write, out CompatFile file);
         if (problem != CompatKernelError.Ok)
         {
             return problem;
@@ -96,7 +97,7 @@ internal static class AsyncFileLibrary
     /// <summary>(file, offset, from where)</summary>
     private static uint Seek(CompatKernel kernel, ulong offset, uint origin)
     {
-        uint problem = FindFreeFile(kernel, out CompatFile file);
+        uint problem = FindFreeFile(kernel, CompatFileRights.Read, out CompatFile file);
         if (problem != CompatKernelError.Ok)
         {
             return problem;
@@ -111,6 +112,18 @@ internal static class AsyncFileLibrary
         return CompatKernelError.Ok;
     }
 
+    /// <summary>(file, command, input, its size, output, its size)</summary>
+    private static uint Control(CompatKernel kernel)
+    {
+        uint problem = DeviceControlLibrary.ReadFileControl(kernel, out CompatFile file, out CompatControl control);
+        if (problem == CompatKernelError.Ok)
+        {
+            kernel.QueueFileOperation(file, CompatHostCommand.ControlFile, control.PackedInput, control.PackedSizes);
+        }
+
+        return problem;
+    }
+
     /// <summary>(file, ...): the result of its operation goes to <paramref name="result"/>. One that is there is taken even
     /// where a thread may not wait, and before any callback.</summary>
     private static uint TakeResult(CompatKernel kernel, uint result, bool waits, bool callbacks = false)
@@ -121,7 +134,7 @@ internal static class AsyncFileLibrary
             return CompatKernelError.IllegalAddress;
         }
 
-        uint problem = FileLibrary.FindFile(kernel, kernel.Argument(0), busyToo: true, out CompatFile file);
+        uint problem = FileLibrary.FindFile(kernel, kernel.Argument(0), CompatFileRights.Read, busyToo: true, out CompatFile file);
         if (problem != CompatKernelError.Ok)
         {
             return problem;
@@ -156,7 +169,7 @@ internal static class AsyncFileLibrary
             return CompatKernelError.IllegalArgument;
         }
 
-        uint problem = FileLibrary.FindFile(kernel, kernel.Argument(0), busyToo: true, out CompatFile file);
+        uint problem = FileLibrary.FindFile(kernel, kernel.Argument(0), CompatFileRights.Write, busyToo: true, out CompatFile file);
         if (problem == CompatKernelError.Ok)
         {
             file.CallbackUid = callback.Uid;
@@ -181,7 +194,7 @@ internal static class AsyncFileLibrary
             return CompatKernelError.Ok;
         }
 
-        uint problem = FileLibrary.FindFile(kernel, kernel.Argument(0), busyToo: true, out CompatFile file);
+        uint problem = FileLibrary.FindFile(kernel, kernel.Argument(0), CompatFileRights.Write, busyToo: true, out CompatFile file);
         if (problem == CompatKernelError.Ok)
         {
             kernel.ChangeAsyncPriority(file, priority);
@@ -193,13 +206,13 @@ internal static class AsyncFileLibrary
     /// <summary>(file): the memory stick cannot.</summary>
     private static uint Cancel(CompatKernel kernel)
     {
-        uint problem = FileLibrary.FindFile(kernel, kernel.Argument(0), busyToo: true, out _);
+        uint problem = FileLibrary.FindFile(kernel, kernel.Argument(0), CompatFileRights.Cancel, busyToo: true, out _);
         return problem != CompatKernelError.Ok ? problem : CompatKernelError.UnsupportedOperation;
     }
 
-    private static uint FindFreeFile(CompatKernel kernel, out CompatFile file)
+    private static uint FindFreeFile(CompatKernel kernel, CompatFileRights right, out CompatFile file)
     {
-        uint problem = FileLibrary.FindFile(kernel, kernel.Argument(0), busyToo: false, out file);
+        uint problem = FileLibrary.FindFile(kernel, kernel.Argument(0), right, busyToo: false, out file);
         return problem == CompatKernelError.Ok && file.IsDirectory ? CompatKernelError.BadFileDescriptor : problem;
     }
 }

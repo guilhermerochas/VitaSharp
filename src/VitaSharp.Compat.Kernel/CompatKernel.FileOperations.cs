@@ -35,7 +35,7 @@ internal sealed class CompatFileOperation(string path, int fileId, int threadUid
     public ulong First { get; set; }
 
     /// <summary>The data's size, or where the offset counts from.</summary>
-    public uint Second { get; set; }
+    public ulong Second { get; set; }
 
     /// <summary>What the file server calls the file to open.</summary>
     public string? HostPath { get; set; }
@@ -104,7 +104,7 @@ public sealed partial class CompatKernel
     }
 
     /// <summary>The running thread asks for an operation of a file that has none.</summary>
-    internal void QueueFileOperation(CompatFile file, CompatHostCommand command, ulong first = 0, uint second = 0, string? hostPath = null)
+    internal void QueueFileOperation(CompatFile file, CompatHostCommand command, ulong first = 0, ulong second = 0, string? hostPath = null)
     {
         CompatFileOperation operation = OperationOf(file) ?? StartFileThread(file);
         CompatThread thread = FindThread(operation.ThreadUid)!;
@@ -145,7 +145,7 @@ public sealed partial class CompatKernel
 
         MakeReady(thread);
 
-        // a thread that starts ends this, as on the console
+        // a thread that is made ends this
         _dispatchSuspendedBy = null;
         CompatFileOperation operation = new(file.Path, file.Id, thread.Uid);
         file.OperationUid = (int)AddObject(operation);

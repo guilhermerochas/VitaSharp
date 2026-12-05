@@ -55,6 +55,9 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
     /// <summary>The statuses changed: the file's path, the whole status and which fields count.</summary>
     public List<(string Path, byte[] Status, uint Fields)> ChangedStatuses { get; } = [];
 
+    /// <summary>Which server each request went to: 3 the memory stick's, 4 the PSP firmware's files'.</summary>
+    public List<uint> Channels { get; } = [];
+
     /// <summary>The audio server's blocks: 64 frames, left and right.</summary>
     public List<short[]> SoundBlocks { get; } = [];
 
@@ -227,7 +230,9 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
         }
 
         Assert.Equal(CommandLine, line);
-        Assert.Equal(3u << 16, _sram.Read32(CompatSharedSram.CommandEntries));
+        uint channel = _sram.Read32(CompatSharedSram.CommandEntries) >> 16;
+        Assert.InRange(channel, 3u, 4u);
+        Channels.Add(channel);
         uint request = _sram.Read32(CompatSharedSram.CommandEntries + 4) & AllegrexCore.PhysicalMask;
         _mailbox.ArmAcknowledge(CommandLine);
         _mailbox.ArmRing(CommandLine);
@@ -313,6 +318,10 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
                 return Read(first, second & AllegrexCore.PhysicalMask, third);
             case 0xC5F:
                 return OpenDirectory(Text(first));
+            case 0xC60:
+                return ReadSpace(second, request);
+            case 0xC6F:
+                return FilterNames(first, second, request);
             case 0xC62:
                 return Seek(first, (long)(second | ((ulong)_ram.Read32(request + 0x1C) << 32)), third);
             case 0xC64:
@@ -365,8 +374,35 @@ public sealed class CompatTestHost : IAllegrexBus, IGeMemory
         return _lastId;
     }
 
+    /// <summary>The one device command ScePspemu knows: any other stops it.</summary>
+    private long ReadSpace(uint command, uint request)
+    {
+        Assert.Equal((0x02425818u, 0x14u), (command, _ram.Read32(request + 0x38)));
+        uint answer = _ram.Read32(request + 0x30) & AllegrexCore.PhysicalMask;
+        for (uint i = 0; i < 5; i++)
+        {
+            _ram.Write32(answer + (i * 4), 0x1000 + i);
+        }
+
+        return 0;
+    }
+
+    /// <summary>The one file command ScePspemu knows: any other stops it. Only "*" and an ending here.</summary>
+    private long FilterNames(uint id, uint command, uint request)
+    {
+        Assert.Equal((0x02415050u, 4u), (command, _ram.Read32(request + 0x28)));
+        string pattern = Text(_ram.Read32(_ram.Read32(request + 0x20) & AllegrexCore.PhysicalMask));
+        _openDirectories[id] = new Queue<string>(_openDirectories[id].Where(name => name.EndsWith(pattern[1..], StringComparison.OrdinalIgnoreCase)));
+        return 0;
+    }
+
     private long OpenDirectory(string path)
     {
+        if (path.StartsWith("flash0:", StringComparison.Ordinal) && !path.EndsWith('/'))
+        {
+            return NotFound;
+        }
+
         string name = path.Length > 1 ? path.TrimEnd('/') : path;
         if (!Directories.Contains(name))
         {

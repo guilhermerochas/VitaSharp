@@ -21,6 +21,7 @@ public static class CompatKernelError
     public const uint AccessError = 0x8000020D;
     public const uint FileNotFound = 0x80010002;
     public const uint InvalidArgument = 0x80010016;
+    public const uint FunctionNotSupported = 0x8001B000;
     public const uint Error = 0x80020001;
     public const uint IllegalContext = 0x80020064;
     public const uint IllegalInterrupt = 0x80020065;
@@ -90,12 +91,14 @@ public static class CompatKernelError
     public const uint TooManyFiles = 0x80020320;
     public const uint NoDevice = 0x80020321;
     public const uint BadFileDescriptor = 0x80020323;
+    public const uint OtherDevice = 0x80020322;
     public const uint InvalidSeek = 0x80020324;
     public const uint UnsupportedOperation = 0x80020325;
     public const uint AsyncBusy = 0x80020329;
     public const uint NoAsyncOperation = 0x8002032A;
     public const uint NoCurrentDirectory = 0x8002032C;
     public const uint NameTooLong = 0x8002032D;
+    public const uint StickBadParameters = 0x80220081;
     public const uint SoundNotInitialized = 0x80260001;
     public const uint SoundBusy = 0x80260002;
     public const uint SoundInvalidChannel = 0x80260003;

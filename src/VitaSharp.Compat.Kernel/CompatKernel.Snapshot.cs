@@ -10,7 +10,7 @@ namespace VitaSharp.Core.Compat.Kernel;
 public sealed partial class CompatKernel : ISnapshotState
 {
     /// <summary>What the state has changes with it: another one is refused, never half read.</summary>
-    private const int SnapshotVersion = 2;
+    private const int SnapshotVersion = 3;
 
     private const uint SnapshotEnd = 0x4B505350;
 
@@ -255,6 +255,8 @@ public sealed partial class CompatKernel : ISnapshotState
         stream.Stack(_freeHostAreas, stream.Value);
         CurrentDirectory = stream.Text(CurrentDirectory);
         AsyncPriority = stream.Value(AsyncPriority);
+        stream.Values(_stickCallbacks);
+        stream.Refill(_refusedControls, stream.Items(_refusedControls, stream.Name));
         List<CompatFile> files = stream.Items(_files.Values, file => CompatFile.Transfer(stream, file)!);
         if (stream.IsLoading)
         {

@@ -76,6 +76,8 @@ public sealed partial class CompatKernel
             _threads[uid] = thread;
         }
 
+        // a thread that is made ends this (pspautotests threads/scheduling/dispatch)
+        _dispatchSuspendedBy = null;
         return (uint)uid;
     }
 
@@ -116,6 +118,12 @@ public sealed partial class CompatKernel
         thread.ExitStatus = CompatKernelError.NotDormant;
         thread.WakeupCount = 0;
         MakeReady(thread);
+
+        // one that starts too, unless it would take the core at once (PPSSPP's notes on sceKernelStartThread)
+        if (_current?.Priority <= thread.Priority)
+        {
+            _dispatchSuspendedBy = null;
+        }
     }
 
     /// <summary>The running thread waits; the core goes to another once its system call's result is set. With a timeout

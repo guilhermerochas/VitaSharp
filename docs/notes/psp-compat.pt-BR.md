@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=9f8bdee4a0194348b1968e489bab19680c9d63cd01a7d95ec6b23624e29b54fe -->
+<!-- pair: psp-compat.md sha256=efa25d97eee4ebac96f1416b5dba4f6f8da16e6d7f07225c85eccb0df840453f -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -499,7 +499,7 @@ aberto (cabeçalhos, códigos de erro) e do `Core/HLE` e `Core/ELF` do PPSSPP, e
   do handshake o kernel lê o programa que o ScePspemu indicou em PSP `0x89FF0008` e o inicia. Só com "Kernel do PSP" em
   "Reimplementação": no Automático o `sceCompatInitEx` continua respondendo `0x80020004`.
 - **Arquivos** (`FileLibrary`, `CompatKernel.Files`): `IoFileMgrForUser` abre, fecha, lê, grava, posiciona, apaga, renomeia,
-  diretórios, estado e diretório atual, em `ms0:`/`fatms0:`. O que o próprio kernel confere responde como o `io/file` dos
+  diretórios, estado e diretório atual, em `ms0:`/`fatms0:`, e o `flash0:` do firmware instalado. O que o próprio kernel confere responde como o `io/file` dos
   pspautotests gravou num PSP; o resto é a resposta do ScePspemu. Os comandos estão na tabela da versão em inglês.
 
 Fatias (40 minutos cada, todas com módulos sintéticos):
@@ -518,7 +518,11 @@ Fatias (40 minutos cada, todas com módulos sintéticos):
 5. Feita: ScePspemu: handshake, pedidos e respostas, o título que ele indica, arquivos (`IoFileMgrForUser`) e
    `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Também feito (5b): as chamadas assíncronas e o
    `sceIoChstat` (`CompatKernelTests.AsyncFiles`): um arquivo que as usa tem uma thread do kernel, então uma operação começa e
-   termina na prioridade dessa thread, como num PSP. Falta (5c): `sceIoDevctl`, `sceIoIoctl`, `flash0:`.
+   termina na prioridade dessa thread, como num PSP. Também feito (5c): `sceIoDevctl`, `sceIoIoctl`, `flash0:` e os
+   arquivos padrão (`CompatKernelTests.Devices`): o próprio kernel responde pelo memory stick (inserido, montado, gravável, os
+   callbacks), e só o espaço livre e o filtro de nomes perguntam ao ScePspemu, que para de vez com qualquer outro comando.
+   Falta (5d): mover um arquivo pelo caminho inteiro (`0x02415830`) e um diretório atual por thread; os arquivos cifrados
+   (`0x0410xxxx`) vêm com a fatia 10.
 6. Feita: a imagem do título na tela do Vita e o controle (`CompatKernelTests.Controller`, `PspKernelSourceTests.Screen`):
    um homebrew que desenha pela CPU mostra a imagem e recebe entrada. Falta (6b): `sceDisplayGetFramePerSec`,
    `sceDisplayIsVsync`, o tiro rápido e as chamadas de dois analógicos do `sceCtrl`.
@@ -543,7 +547,8 @@ título ficou parado (`idle threads:`), o último arquivo recusado e o motivo (`
 exporte (`no exporter: variable <biblioteca> NID 0x... (module <nome>), places N`). O ScePspemu: `ScePspemu: handshake
 <Ready|Running>, title <caminho>, requests N, answers N, last error <chamada e código|none>`, uma linha por pedido sem
 resposta (`pending request <chamada> <caminho>: thread <nome>, since T us of T us`) e por arquivo aberto (`open file <id>:
-<caminho>, flags 0x...`), com os caminhos do próprio título. A imagem e o controle: `framebuffer 0x..., format F, stride N,
+<caminho>, flags 0x...`) e por comando de dispositivo ou de arquivo que nada atende (`control refused: <dispositivo> 0x<comando>,
+input N bytes, output N bytes: 0x<erro>`), com os caminhos do próprio título. A imagem e o controle: `framebuffer 0x..., format F, stride N,
 next 0x..., format F, stride N` e `controller: <never read|buttons 0x..., sticks x,y x,y, sampled at T us of T us>` (o
 último que o título leu). O som: `sound: mixer <running|stopped>, blocks N since T us of T us`, uma linha por canal em uso
 (`sound channel N: <reserved|released>, <stereo|mono>, N frames, volume 0x... 0x..., left N, waiting <thread|none>`) e `sound

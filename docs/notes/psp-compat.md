@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=81eabb9375ea8e3ef399f5d93607986b365781c778f76daa4a50442e6bca1198 -->
+<!-- pair: psp-compat.pt-BR.md sha256=e8337234f23cd3bb9cef2dfd7d9fa5438e66595165f3811233515405e001fddb -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -146,6 +146,11 @@ device, pointers as the core sees them, the answer is a 64-bit value (an error i
 | `0xC64` close directory | directory | `0xC6C` remove | path |
 | `0xC65` read directory | directory, entry (`0x160` bytes) | `0xC60`, `0xC6F` | device control (path), file control (file): then command, input, its size, output, its size |
 | `0xC66` make directory | path, mode | `0xC63`, `0xC6E`, `0xC6D` | start, end, change directory (answers -1) |
+
+It knows one device command, `0x02425818` (free space, a 0x14-byte answer), and one file command, `0x02415050` (the names a
+directory gives; 32 at once): any other stops ScePspemu for good, so the kernel never sends one. The server of the PSP
+firmware's files (channel 4, slot 0) has the same commands without those two; its paths keep the device
+(`flash0:/kd/x.prx`, a directory with `/` at the end) and nothing can be changed.
 
 ### Boot order seen in VitaSharp
 
@@ -520,7 +525,7 @@ from the open PSPSDK (headers, error codes) and PPSSPP's `Core/HLE` and `Core/EL
   handshake the kernel reads the program ScePspemu named at PSP `0x89FF0008` and starts it. Only with "PSP kernel" set to
   "Reimplementation": on Automatic `sceCompatInitEx` keeps answering `0x80020004`.
 - **Files** (`FileLibrary`, `CompatKernel.Files`): `IoFileMgrForUser` open, close, read, write, seek, remove, rename,
-  directories, status and the current directory, on `ms0:`/`fatms0:`. What the kernel checks itself answers as pspautotests'
+  directories, status and the current directory, on `ms0:`/`fatms0:`, and `flash0:` from the installed firmware. What the kernel checks itself answers as pspautotests'
   `io/file` recorded on a PSP; the rest is ScePspemu's answer.
 
 Slices (40 minutes each, each with synthetic modules):
@@ -538,7 +543,10 @@ Slices (40 minutes each, each with synthetic modules):
 5. Done: ScePspemu: handshake, requests and answers, the title it names, files (`IoFileMgrForUser`) and
    `sceKernelLoadModuleByID` (`CompatKernelTests.Files`). Also done (5b): the asynchronous calls and `sceIoChstat`
    (`CompatKernelTests.AsyncFiles`): a file that uses them has a kernel thread, so an operation starts and ends at that
-   thread's priority, as on a PSP. Left (5c): `sceIoDevctl`, `sceIoIoctl`, `flash0:`.
+   thread's priority, as on a PSP. Also done (5c): `sceIoDevctl`, `sceIoIoctl`, `flash0:` and the standard files
+   (`CompatKernelTests.Devices`): the kernel answers for the memory stick itself (it is in, assigned, can be written, the
+   callbacks), and only the free space and the name filter ask ScePspemu. Left (5d): moving a file by its whole path
+   (`0x02415830`), a current directory for each thread; encrypted files (`0x0410xxxx`) come with slice 10.
 6. Done: the title's picture on the Vita's screen and the controller (`CompatKernelTests.Controller`,
    `PspKernelSourceTests.Screen`): a homebrew that draws with the CPU shows its picture and takes input. Also done (6b):
    `sceDisplayGetFramePerSec`, `sceDisplayIsVsync`, the rapid fire and the two-stick calls of `sceCtrl`.
@@ -563,7 +571,8 @@ and how many more each waiting thread sends or receives; a `file operation` says
 went idle (`idle threads:`), the last file refused and why (`last file refused:`), and each variable without an exporter
 (`no exporter: variable <library> NID 0x... (module <name>), places N`). ScePspemu: `ScePspemu: handshake <Ready|Running>,
 title <path>, requests N, answers N, last error <call and code|none>`, one line per request without an answer (`pending
-request <call> <path>: thread <name>, since T us of T us`) and per open file (`open file <id>: <path>, flags 0x...`), with
+request <call> <path>: thread <name>, since T us of T us`) and per open file (`open file <id>: <path>, flags 0x...`) and per device
+or file command nothing answers (`control refused: <device> 0x<command>, input N bytes, output N bytes: 0x<error>`), with
 the title's own paths. The picture and the pad: `framebuffer 0x..., format F, stride N, next 0x..., format F, stride N` and
 `controller: <never read|buttons 0x..., sticks x,y x,y, sampled at T us of T us>` (the last one the title read). The sound:
 `sound: mixer <running|stopped>, blocks N since T us of T us`, one line per channel in use (`sound channel N:
