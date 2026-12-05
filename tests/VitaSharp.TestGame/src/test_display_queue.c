@@ -159,10 +159,15 @@ static void run_queue(int pendingCount)
         most = vblanks > most ? vblanks : most;
     }
     int total = g_run.callbackEndVcount[ENTRY_COUNT] - g_run.callbackEndVcount[1];
+    snprintf(check, sizeof(check), "display_queue_%d_frames_delivered", pendingCount);
+    result_check(AREA, check, g_run.callbacksReturned == ENTRY_COUNT, "%d of %d entries flipped",
+                 g_run.callbacksReturned, ENTRY_COUNT);
+    /* frames per second in the vblank clock (59.94 Hz): 2 vblanks per frame is 29.97 fps, never faster */
+    int centiFps = total > 0 ? (int)((ENTRY_COUNT - 1) * 599400LL / (total * 100LL)) : 0;
     snprintf(check, sizeof(check), "display_queue_%d_vblanks_per_frame", pendingCount);
     result_timing(AREA, check, g_run.callbacksReturned == ENTRY_COUNT && fewest >= VBLANKS_PER_FRAME,
-                  most == VBLANKS_PER_FRAME, "%d vblanks for %d frames (%d-%d each), %d callbacks", total,
-                  ENTRY_COUNT - 1, fewest, most, g_run.callbacksReturned);
+                  most == VBLANKS_PER_FRAME, "%d vblanks for %d frames (%d-%d each, %d.%02d fps), %d callbacks", total,
+                  ENTRY_COUNT - 1, fewest, most, centiFps / 100, centiFps % 100, g_run.callbacksReturned);
 
     if (g_run.sync[0] != NULL)
     {
