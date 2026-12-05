@@ -38,7 +38,7 @@ public sealed class GxmDisplayQueueTests(GuestMemoryFixture fx)
             FieldInfo strict = typeof(Gxm).GetField("DisplayQueueStrict", BindingFlags.NonPublic | BindingFlags.Static)!;
             if (!(bool)strict.GetValue(null)!)
             {
-                Skip = "a displayQueueMaxPendingCount of 1 accepts 2 entries: the fix (fix/displayqueue) waits for an fps measure in a game";
+                Skip = "a displayQueueMaxPendingCount of 1 accepts 2 entries (TestGame display_queue_1_pending_limit FAILs the same way): the fix is fix/displayqueue2";
             }
         }
     }
