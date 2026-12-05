@@ -3,7 +3,7 @@ using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Util;
 using Xunit;
 
-namespace VitaSharp.Tests;
+namespace VitaSharp.Tests.GameScenarios;
 
 /// <summary>
 /// The audio protocol of a port whose sound stopped for good (Dead Space, so_loader + pthread-embedded), as a
