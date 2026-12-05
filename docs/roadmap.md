@@ -7068,6 +7068,17 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
+- [ ] [P2][M] **Table Top Tanks (PCSA00048), modo AR: manchas roxas/azuis listradas perto do tanque** (05/12/2026, fix/argfx, em
+  andamento). Duas capturas F8. Na 2ª, a mancha aparece com o 4º ponto de passagem coletado (+18,9 s), logo depois de
+  `new texture format 0x83000000 (PVRTII4BPP) ... at 0x62D7FDE0 64x64 mips 7` (present 11577). Lida do dump, essa textura é
+  translúcida (todas as palavras com alpha), com faixas horizontais ciano/brancas: as listras são da própria textura. Na tela, as
+  partes ciano saem azul-roxas (verde e vermelho somem: ~44,2F,81 sobre a mesa 67,47,2D), e as brancas saem quase brancas.
+  - Falta: replay do `gpu.vsgd` com `--probe` (draw, programa, blend, textura decodificada). Ele não foi rodado porque o jogo estava
+    aberto. Hipóteses a separar: (a) decodificação PVRTC-II translúcida/transição dura (nível 1 tem todas as palavras com o bit de
+    transição dura); (b) programa/blend do efeito (alvo F16 com MSAA); (c) o efeito é mesmo azul no console. Para (c), achar um vídeo
+    do console real coletando um ponto de passagem.
+  - Na 1ª captura, o tanque fica rosa-esbranquiçado com rastros azuis por ~4 s. Pode ser o mesmo efeito (cubo PVRTC-II 64x64 em
+    `0x628D4040`) ou um efeito de verdade do jogo.
 - [x] [P1][M] **Core libretro: salvar estado (`retro_serialize`) travou para sempre no TestGame** (04/12/2026), 2 de 2, no teste de
   mutex. Corrigido (fix/serializehang, falta testar): uma thread à frente do tempo real dormia, antes de bloquear, com o lock do objeto
   em que bloqueia; com a emulação pausada o relógio não anda, e o salvamento esperava esse lock. O defeito era do núcleo comum. Teste:
