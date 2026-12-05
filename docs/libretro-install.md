@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.pt-BR.md sha256=acbc3e1362793177725d3135f2e25d918cf7a13221a7967b4d8235ddfa09d282 -->
+<!-- pair: libretro-install.pt-BR.md sha256=aab131e62d4ff61cd6f5aa231411dd942bf7393c0c127ed26423ee4fa891e81e -->
 # PS Vita games in your libretro frontend
 
 *[Português](libretro-install.pt-BR.md)*
@@ -53,10 +53,10 @@ and click it there.
 ### More than one controller
 
 Some games take up to four players on a PS TV. With the game open, go to **Quick Menu > Core Options**, set **Console** to
-**pstv**, close the game and open it again. Each player joins by pressing a button. A player leaves when **Device Type** of that
+**PlayStation TV**, close the game and open it again. Each player joins by pressing a button. A player leaves when **Device Type** of that
 port is set to **None** (**Quick Menu > Controls**).
 
-With **pstv**, L2, R2, L3 and R3 are the game's too. They do nothing in a game that has no use for them.
+With **PlayStation TV**, L2, R2, L3 and R3 are the game's too. They do nothing in a game that has no use for them.
 
 ### Games you play by tilting the console
 
@@ -71,7 +71,7 @@ open. It takes a faster graphics card; **1x** is the Vita's own resolution.
 
 ### Aiming with the mouse
 
-In **Quick Menu > Core Options**, set **Mouse as a stick** to **right** (the camera in most games) or **left**. Press **F11** to keep
+In **Quick Menu > Core Options**, set **Mouse as a stick** to **Right stick** (the camera in most games) or **Left stick**. Press **F11** to keep
 the cursor inside the window. The left button still touches the screen.
 
 ## You already have VitaSharp?

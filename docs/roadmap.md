@@ -3657,6 +3657,9 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
     chega ao frontend nesse tamanho. Uma imagem repetida (jogo a 30 fps) não é reenviada. Testes: `LibretroCoreTests.Resolution.cs`. Falta
     o usuário testar no RetroArch, com uma DLL nova: mudar a opção para 2x e 4x no meio de um jogo 3D e voltar para 1x; o toque e o ponteiro
     no mesmo lugar; alternar a tela cheia. O log do core tem a linha `libretro: picture of`.
+  - [x] Opções do core em português e em inglês, no idioma do frontend, com uma descrição em cada uma. As escolhas já salvas continuam
+    valendo. Testes: `LibretroDevicesTests.Options.cs`. Falta o usuário testar no RetroArch, com uma DLL nova e o idioma em português:
+    abrir um jogo, Menu rápido > Opções do núcleo, e ver os textos e as escolhas de antes.
   - [x] O core grava o próprio log em `system/VitaSharp/vitasharp.log`, com os primeiros apertos de cada botão.
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN). Custo medido do caminho atual (GTX 1650, Call of
     Duty: Declassified em gameplay, 30 fps, 960x544, frontend mínimo): por imagem, 0,65 ms da GPU copiando para a memória do PC, 0,29 ms

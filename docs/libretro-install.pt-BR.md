@@ -1,4 +1,4 @@
-<!-- pair: libretro-install.md sha256=55f326c8d53601fe8dcffc6ceaaaa5a96994f12c9e58653b6a3ae871109d414d -->
+<!-- pair: libretro-install.md sha256=d5a4818342d66e34937276d8d9218e3f9f2e7f26ec73f728933b03d58cba03f4 -->
 # Jogos de PS Vita no seu frontend de libretro
 
 *[English](libretro-install.md)*
@@ -44,7 +44,7 @@ A primeira abertura de um jogo é mais lenta.
 ### Toque com o mouse
 
 Clique onde você tocaria. Em tela cheia o RetroArch esconde o ponteiro do mouse, então a imagem do jogo mostra um enquanto você mexe
-o mouse (para desligar: **Menu rápido > Opções do núcleo > Mouse pointer over the picture in full screen**). O botão direito do mouse
+o mouse (para desligar: **Menu rápido > Opções do núcleo > Ponteiro do mouse na tela cheia**). O botão direito do mouse
 toca o painel traseiro.
 
 Alguns jogos têm menus que só aceitam toque, como no console. No menu principal do Uncharted: Golden Abyss, arraste o item até o meio
@@ -53,10 +53,10 @@ e clique nele ali.
 ### Mais de um controle
 
 Alguns jogos aceitam até quatro jogadores num PS TV. Com o jogo aberto, vá em **Menu rápido > Opções do núcleo**, mude **Console**
-para **pstv**, feche o jogo e abra de novo. Cada jogador entra apertando um botão. Um jogador sai quando o **Tipo de dispositivo**
+para **PlayStation TV**, feche o jogo e abra de novo. Cada jogador entra apertando um botão. Um jogador sai quando o **Tipo de dispositivo**
 daquela porta fica em **Nenhum** (**Menu rápido > Controles**).
 
-Com **pstv**, L2, R2, L3 e R3 também são do jogo. Num jogo que não os usa, não fazem nada.
+Com **PlayStation TV**, L2, R2, L3 e R3 também são do jogo. Num jogo que não os usa, não fazem nada.
 
 ### Jogos em que se inclina o console
 
@@ -66,13 +66,13 @@ segurar o botão do meio do mouse e mover o mouse; o **2** desfaz o que o mouse 
 
 ### Imagem mais nítida
 
-Em **Menu rápido > Opções do núcleo**, mude **Internal resolution** (resolução interna) para **2x**, **3x** ou **4x**. Vale na hora,
+Em **Menu rápido > Opções do núcleo**, mude **Resolução interna** para **2x**, **3x** ou **4x**. Vale na hora,
 também com o jogo aberto. Exige mais da placa de vídeo; **1x** é a resolução do próprio Vita.
 
 ### Mirar com o mouse
 
-Em **Menu rápido > Opções do núcleo**, mude **Mouse as a stick** para **right** (o analógico direito, a câmera na maioria dos jogos) ou
-**left** (o esquerdo). Aperte **F11** para o cursor não sair da janela. O botão esquerdo continua tocando a tela.
+Em **Menu rápido > Opções do núcleo**, mude **Mouse como analógico** para **Analógico direito** (a câmera na maioria dos jogos) ou
+**Analógico esquerdo**. Aperte **F11** para o cursor não sair da janela. O botão esquerdo continua tocando a tela.
 
 ## Você já tem o VitaSharp?
 

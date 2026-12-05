@@ -3937,6 +3937,57 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="CoreOtherKind" xml:space="preserve">
     <value>{0} does not open here: the file is a {1} package, and this core opens PS Vita games.</value>
   </data>
+  <data name="CoreOptionNextStart" xml:space="preserve">
+    <value>{0} (next start)</value>
+  </data>
+  <data name="CoreOptionConsole" xml:space="preserve">
+    <value>Console</value>
+  </data>
+  <data name="CoreOptionConsoleDetail" xml:space="preserve">
+    <value>A PlayStation TV takes up to four controllers, for games with players on the same console.</value>
+  </data>
+  <data name="CoreOptionResolutionDetail" xml:space="preserve">
+    <value>A sharper picture that takes a faster graphics card. 1x is the Vita's own resolution.</value>
+  </data>
+  <data name="CoreOptionCameraFrontDetail" xml:space="preserve">
+    <value>What the Vita's front camera shows.</value>
+  </data>
+  <data name="CoreOptionCameraBackDetail" xml:space="preserve">
+    <value>What the Vita's back camera shows.</value>
+  </data>
+  <data name="CoreOptionMicrophoneDetail" xml:space="preserve">
+    <value>What the Vita's microphone hears. It only turns on when the game uses it.</value>
+  </data>
+  <data name="CoreOptionMicrophoneDefault" xml:space="preserve">
+    <value>The frontend's</value>
+  </data>
+  <data name="CoreOptionMicrophoneComputer" xml:space="preserve">
+    <value>The frontend's, or the computer's if it has none</value>
+  </data>
+  <data name="CoreOptionArCardsDetail" xml:space="preserve">
+    <value>For AR card games: the back camera shows a table with virtual cards, and you move around it with the mouse, keyboard or controller.</value>
+  </data>
+  <data name="CoreOptionLocationDetail" xml:space="preserve">
+    <value>Where the Vita is, for games that use location.</value>
+  </data>
+  <data name="CoreOptionLocationSystem" xml:space="preserve">
+    <value>The computer's location</value>
+  </data>
+  <data name="CoreOptionAdhocDetail" xml:space="preserve">
+    <value>Play with other people who use VitaSharp on the same network, in games with ad hoc mode.</value>
+  </data>
+  <data name="CoreOptionPointer" xml:space="preserve">
+    <value>Mouse pointer over the picture in full screen</value>
+  </data>
+  <data name="CoreOptionPointerDetail" xml:space="preserve">
+    <value>Shows where a click touches the Vita's screen.</value>
+  </data>
+  <data name="CoreOptionKeyboardMouseDetail" xml:space="preserve">
+    <value>For games that read a keyboard or mouse paired with the Vita.</value>
+  </data>
+  <data name="CoreOptionMouseStickDetail" xml:space="preserve">
+    <value>Moves one of the Vita's sticks with the mouse. The right one is the camera in most games.</value>
+  </data>
   <data name="CoreGameMissing" xml:space="preserve">
     <value>{0} is installed, but its game ({1}) is not. Open the game's own file first.</value>
   </data>

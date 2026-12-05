@@ -25,33 +25,44 @@ internal static unsafe class CoreOptions
     /// way when the player turned the microphone off there.</summary>
     public const string ComputerMicrophone = "computer";
 
-    // the frontend may keep the pointers: these live as long as the library
-    private static readonly RetroVariable* s_variables = Build(
-        (Console, "Console (next start); vita|pstv"),
-        (InternalResolution, "Internal resolution; 1x|2x|3x|4x"),
-        (CameraFront, "Front camera (next start); default|none"),
-        (CameraBack, "Rear camera (next start); default|none"),
-        (Microphone, "Microphone (next start); default|computer|none|tone"),
-        (ArCards, "AR cards in front of the rear camera; off|on"),
-        (Location, "Location (next start); none|system"),
-        (Adhoc, "Ad hoc mode over the local network (next start); off|on"),
-        (Pointer, "Mouse pointer over the picture in full screen; on|off"),
-        (KeyboardMouse, "Keyboard and mouse paired with the Vita (next start); off|on"),
-        (MouseStick, "Mouse as a stick; off|right|left"));
+    // saved choices are these keys and values
+    private static readonly CoreOption[] s_options =
+    [
+        new(Console, "CoreOptionConsole", "CoreOptionConsoleDetail", true, ("vita", "ConsoleModelVita"), ("pstv", "ConsoleModelPsTv")),
+        new(InternalResolution, "InternalResolution", "CoreOptionResolutionDetail", false, ("1x", null), ("2x", null), ("3x", null), ("4x", null)),
+        new(CameraFront, "CameraFront", "CoreOptionCameraFrontDetail", true, (Default, "CameraDefault"), ("none", "CameraNone")),
+        new(CameraBack, "CameraBack", "CoreOptionCameraBackDetail", true, (Default, "CameraBackDefault"), ("none", "CameraNone")),
+        new(Microphone, "Microphone", "CoreOptionMicrophoneDetail", true, (Default, "CoreOptionMicrophoneDefault"),
+            (ComputerMicrophone, "CoreOptionMicrophoneComputer"), ("none", "MicrophoneNone"), ("tone", "MicrophoneTone")),
+        new(ArCards, "ArCards", "CoreOptionArCardsDetail", false, ("off", "MOff"), ("on", "MOn")),
+        new(Location, "Location", "CoreOptionLocationDetail", true, ("none", "LocationOff"), ("system", "CoreOptionLocationSystem")),
+        new(Adhoc, "AdhocLan", "CoreOptionAdhocDetail", true, ("off", "MOff"), ("on", "MOn")),
+        new(Pointer, "CoreOptionPointer", "CoreOptionPointerDetail", false, ("on", "MOn"), ("off", "MOff")),
+        new(KeyboardMouse, "BluetoothKeyboardMouse", "CoreOptionKeyboardMouseDetail", true, ("off", "MOff"), ("on", "MOn")),
+        new(MouseStick, "CsHeaderMouseStick", "CoreOptionMouseStickDetail", false, ("off", "CsOff"), ("right", "CsModeRight"), ("left", "CsModeLeft")),
+    ];
 
-    /// <summary>Puts the options in the frontend's menu.</summary>
+    private static readonly CoreOptionsMenu s_english = CoreOptionsMenu.InEnglish(s_options);
+    private static CoreOptionsMenu? s_portuguese;
+
+    /// <summary>Puts the options in the frontend's menu, in the frontend's language.</summary>
     public static void Declare()
     {
-        if (RetroCore.Environment != null)
+        if (RetroCore.Environment == null)
         {
-            RetroCore.Environment(RetroDeviceApi.EnvironmentSetVariables, s_variables);
+            return;
         }
+
+        uint language = 0;
+        bool isPortuguese = RetroCore.Environment(RetroOptionsApi.EnvironmentGetLanguage, &language) != 0
+            && language is RetroOptionsApi.LanguagePortugueseBrazil or RetroOptionsApi.LanguagePortuguesePortugal;
+        CoreOptionsMenu.Declare(s_english, isPortuguese ? s_portuguese ??= CoreOptionsMenu.InPortuguese(s_options) : null);
     }
 
     /// <summary>The player's choice; "" for the default device and where the frontend has no options.</summary>
     public static string Get(string key)
     {
-        for (RetroVariable* variable = s_variables; variable->Key != null; variable++)
+        for (RetroVariable* variable = s_english.Variables; variable->Key != null; variable++)
         {
             if (Marshal.PtrToStringUTF8((nint)variable->Key) == key && RetroCore.Environment != null)
             {
@@ -83,17 +94,5 @@ internal static unsafe class CoreOptions
         byte changed = 0;
         return RetroCore.Environment != null
             && RetroCore.Environment(RetroDeviceApi.EnvironmentGetVariableUpdate, &changed) != 0 && changed != 0;
-    }
-
-    private static RetroVariable* Build(params (string Key, string Values)[] options)
-    {
-        var variables = (RetroVariable*)NativeMemory.AllocZeroed((nuint)options.Length + 1, (nuint)sizeof(RetroVariable));
-        for (int i = 0; i < options.Length; i++)
-        {
-            variables[i].Key = (byte*)Marshal.StringToCoTaskMemUTF8(options[i].Key);
-            variables[i].Value = (byte*)Marshal.StringToCoTaskMemUTF8(options[i].Values);
-        }
-
-        return variables;
     }
 }
