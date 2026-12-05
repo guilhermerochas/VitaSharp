@@ -4054,4 +4054,16 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="LibretroGamesFolder" xml:space="preserve">
     <value>Pasta dos jogos</value>
   </data>
+  <data name="CoreOptionCapture" xml:space="preserve">
+    <value>Gravar tudo (F12)</value>
+  </data>
+  <data name="CoreOptionCaptureDetail" xml:space="preserve">
+    <value>Ligado começa a captura do log, das imagens, da entrada e da GPU, como o F8 do desktop, na pasta captures do core; desligado para e salva. Ela para sozinha depois de 60 segundos e volta a desligado. O F12 faz o mesmo.</value>
+  </data>
+  <data name="CoreOptionPreRollDetail" xml:space="preserve">
+    <value>A captura inclui os últimos 10 segundos antes de começar (um estado salvo a cada poucos segundos pausa o jogo por um instante).</value>
+  </data>
+  <data name="CoreCaptureStopHint" xml:space="preserve">
+    <value>F12 ou a opção para parar</value>
+  </data>
 </root>

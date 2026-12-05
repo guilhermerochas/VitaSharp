@@ -95,10 +95,30 @@ earlier version are copied there when you open the game. With `data-root.txt`, t
   box of the game is open.
 - PSP, PSone and PlayStation Mobile titles.
 
+## Record everything (the desktop's F8)
+
+The same capture as F8 on the desktop app (log, frames, input, GPU, a save state), for a developer to find the bug without the
+game. RetroArch's **F8** is its own screenshot, so in the core:
+
+- Press **F12** while playing to start, play until the problem shows, and press **F12** again to stop. It stops by itself after
+  60 seconds.
+- Or, without a keyboard (a controller, Android): **Quick Menu > Core Options > Record everything (F12)**: **On** starts, **Off**
+  stops and saves. After 60 seconds it stops by itself and goes back to **Off**. F12 changes the option too.
+- **Pre-recording** in the same menu, **On**, also keeps the 10 seconds before you start (for problems that come and go at once).
+
+RetroArch's screen says when the recording starts and where it was saved: the `captures` folder inside `VitaSharp` in RetroArch's
+`system` folder (or in the data folder you chose with `data-root.txt`), one zip per recording, the same on Windows, Linux, macOS and
+Android. The zip has no game files, licenses or user name.
+
+The core's log, `vitasharp.log` next to it, is written while you play. Windows Explorer may show the date of the previous session
+until RetroArch is closed; the lines inside are current.
+
 ## Something went wrong?
 
 - **The installer failed:** the file `libretro-setup.log`, in your games folder, has the details.
 - **A button or a click does nothing in the game:** press it a few times and look in `vitasharp.log` (RetroArch's `system` folder,
   inside `VitaSharp`) for the lines with `libretro: input:`. If the button is there, RetroArch passed it on, and the game may have no use for it.
+- **A game freezes, flickers, slows down or shows something wrong:** record it with **Record everything** (below) and send the
+  zip it leaves.
 - **Anything else:** [report it](../README.md#report-a-bug) with the file `vitasharp.log`, which is in
   RetroArch's `system` folder, inside `VitaSharp`, and `libretro-setup.log`. They have neither your user name nor your licenses.

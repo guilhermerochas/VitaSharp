@@ -20,6 +20,7 @@ internal static class CoreLogFile
     private static StreamWriter? s_file;
     private static Timer? s_flush;
     private static long s_written;
+    private static string? s_path;
 
     /// <param name="folder">The core's folder; null: the frontend has no system directory.</param>
     public static void Open(string? folder)
@@ -45,6 +46,7 @@ internal static class CoreLogFile
                 s_written = stream.Length;
                 s_file = new StreamWriter(stream, new UTF8Encoding(false));
                 s_flush = new Timer(static _ => Flush(), null, 500, 500);
+                s_path = path;
             }
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
@@ -85,6 +87,17 @@ internal static class CoreLogFile
             s_flush = null;
             Try(static file => file.Dispose());
             s_file = null;
+            s_path = null;
+        }
+    }
+
+    /// <summary>The open log's path with every line written so far in it (the capture's log.txt); null without one.</summary>
+    public static string? FlushedPath()
+    {
+        lock (s_lock)
+        {
+            Try(static file => file.Flush());
+            return s_file != null ? s_path : null;
         }
     }
 

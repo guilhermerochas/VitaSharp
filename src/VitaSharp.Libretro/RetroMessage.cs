@@ -30,6 +30,20 @@ internal static unsafe class RetroMessage
         });
     }
 
+    /// <summary>Something the player is told: what the capture does, and where it was saved.</summary>
+    public static void Info(string text)
+    {
+        Show(text, new RetroMessageExt
+        {
+            Duration = WarningMilliseconds,
+            Priority = 2,
+            Level = LevelInfo,
+            Target = TargetScreen,
+            Type = TypeNotification,
+            Progress = -1,
+        });
+    }
+
     /// <summary>How far an installation is; the next call replaces it.</summary>
     public static void Progress(string text, int percent)
     {
