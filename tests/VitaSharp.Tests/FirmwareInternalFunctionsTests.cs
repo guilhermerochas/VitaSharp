@@ -173,7 +173,7 @@ public sealed class FirmwareInternalFunctionsTests : IDisposable
     }
 
     /// <summary>
-    /// A hook by offset on an internal function of a firmware module VitaSharp runs in HLE (Adrenaline 8 hooks the FW
+    /// A hook by offset on an internal function of a firmware module VitaSharp runs in HLE (the compat layer hooks the FW
     /// 3.74 SceCompat at +0x2AE8, its secure-RAM access setup, 24/11/2026): the code segment holds trap fill, not
     /// code to move, and the framework refused it with TAI_ERROR_HOOK_ERROR. The hook now installs: a call at the
     /// offset runs the hook, the hook's continue runs the function's HLE, and the release puts the function back. Thumb

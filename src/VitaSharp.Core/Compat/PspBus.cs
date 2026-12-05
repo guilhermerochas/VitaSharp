@@ -15,7 +15,7 @@ namespace VitaSharp.Core.Compat;
 /// someone points it elsewhere) and bank 3 at window + 0x3000000 (pcff, the handshake word, the top of RAM).</item>
 /// <item>The PSP's VRAM, physical 0x04000000 (2 MB, mirrored up to 0x04800000), and its scratchpad, physical
 /// 0x00010000 (16 KB): on the Vita both are main RAM of bank 3, VRAM at PSP 0x8BE00000 (window + 0x3E00000,
-/// Adrenaline's <c>SCE_PSPEMU_VRAM</c>) and the scratchpad at 0x8BD00000 (window + 0x3D00000).</item>
+/// the compat layer's <c>SCE_PSPEMU_VRAM</c>) and the scratchpad at 0x8BD00000 (window + 0x3D00000).</item>
 /// <item>The shared SRAM, PSP 0xBFC00000 (<see cref="CompatSharedSram"/>).</item>
 /// <item>The mailbox's core side (<see cref="CompatMailbox"/>, address inferred).</item>
 /// </list>

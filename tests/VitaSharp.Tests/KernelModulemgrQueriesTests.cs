@@ -120,7 +120,7 @@ public sealed class KernelModulemgrQueriesTests(GuestMemoryFixture fixture) : ID
     /// <summary>
     /// The other *ForPid exports refuse pid 0 as the FW 3.74 modulemgr does (0x8002D017: it names no process, not the
     /// caller's) and check their flags first. A kernel module that passes the shell's pid while no shell runs (0) got
-    /// its user module loaded into the calling application instead (the Adrenaline bubble opened directly, 23/11/2026).
+    /// its user module loaded into the calling application instead (the compat-layer bubble opened directly, 23/11/2026).
     /// </summary>
     [Fact]
     public void TheOtherForPidExportsRefusePidZeroAndForeignFlags()

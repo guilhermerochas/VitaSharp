@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=81a52aa496bb688df02a05a54fc94fe9452c3fd870abbdf19de5f0ab38542027 -->
+<!-- pair: README.pt-BR.md sha256=53bf962eac783b4b25392660cbf83999d5a9b72a79e6bf8d721c03efb229131c -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -101,7 +101,7 @@ from start to end, and some do not start yet.
 | **Linux** (x64) | Builds and runs; tested on Debian 12 |
 | **macOS** (Apple silicon) | Builds and packages; not tested on a Mac yet |
 | **Android** (arm64) | Its own app; tested on a Redmi Note 14 (Mali-G57). Performance is the main work in progress ([Android](docs/user-guide.md#android)) |
-| **PSP and PSone games** | In progress: the PSP CPU core is written and the Vita's own PSP emulator is being brought up, but PSP and PSone games do not run yet; Adrenaline does not get past its start yet ([PSP notes](docs/notes/psp-compat.md)) |
+| **PSP and PSone games** | In progress: the PSP CPU core is written and the Vita's own PSP emulator is being brought up, but PSP and PSone games do not run yet; the PSP compat layer does not get past its start yet ([PSP notes](docs/notes/psp-compat.md)) |
 | **PlayStation Mobile (PSM)** | Games and the PSM runtime install; running them is in progress |
 | **Local multiplayer (ad hoc)** | First part: PSP ad hoc groups between VitaSharp instances on the same network |
 
@@ -427,7 +427,7 @@ of Sony Interactive Entertainment; VitaSharp is not affiliated with Sony.
 
 VitaSharp builds on the Vita community's work: [Vita3K](https://github.com/Vita3K/Vita3K) (behaviour reference,
 NIDs, USSE register model), [VitaSDK](https://vitasdk.org/) and vita-headers, the
-[PS Vita development wiki](https://wiki.henkaku.xyz/), [PPSSPP](https://www.ppsspp.org/) (behaviour reference for the
+PS Vita development wiki, [PPSSPP](https://www.ppsspp.org/) (behaviour reference for the
 PSP CPU; its VFPU interpolator tables and the GE's reciprocal table, GPL-2.0-or-later,
 [third_party/ppsspp](third_party/ppsspp/README.md)), [pspautotests](https://github.com/hrydgard/pspautotests) (PSP
 hardware results used by the tests) and [RPCN](https://github.com/RipleyTom/rpcn).

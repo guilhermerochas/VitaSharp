@@ -1,4 +1,4 @@
-<!-- pair: progress.pt-BR.md sha256=7c55d50cda1aef21a849bc2e9a95e2268754e48089532c3d5afe573e3adde80a -->
+<!-- pair: progress.pt-BR.md sha256=7ff5688d8e7a81cf3631c1bb93ced3570c5c18ccc369011fe79e1034ca4fc8ee -->
 # Compat hardware coverage
 
 *Português: [progress.pt-BR.md](progress.pt-BR.md).*
@@ -9,7 +9,7 @@ What the Compat firmware (the Vita's compatibility core: the Allegrex inside the
 
 ## How the percentage is measured
 
-- Every block lists its **contract items**: the interface the firmware drives on it (the registers of an MMIO block, the instruction groups of a CPU unit, the request path and the Vita service of a kermit channel), taken from the sources the block's code cites (uOFW, Jpcsp, the IPL SDK, Adrenaline, [psp-compat.md](../notes/psp-compat.md)).
+- Every block lists its **contract items**: the interface the firmware drives on it (the registers of an MMIO block, the instruction groups of a CPU unit, the request path and the Vita service of a kermit channel), taken from the sources the block's code cites (uOFW, Jpcsp, the IPL SDK, the PSP compat layer, [psp-compat.md](../notes/psp-compat.md)).
 - An item is **implemented** when it has a *probe*: a text (the register's `case` label, the handler's or the HLE function's name) that must be in one of the block's code files. `compat-coverage` and `CompatCoverageReportTests` refuse a probe the code does not have, so the percentage follows the code, not an opinion. An item the code does not do has a *gap* that says why.
 - **Block:** implemented items ÷ items; its state follows (all: done, none: missing, else partial). Only the UMD drive (absent on the Vita) is declared.
 - **flash0 module:** implemented items ÷ the items of the blocks it uses (the mean of those blocks' percentages weighted by their item count). **Region and badge:** the same sum; the global one is over every block (the absent one left out).

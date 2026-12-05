@@ -445,7 +445,7 @@ replace the shell instead of running beside it, so they are not installed this w
   `<fs>/ur0/user/00/trophy` (the old one is moved to `trophy.backup-<date>`); the shell's server and Trophy Collection
   then read the console's own data. Only a *decrypted* copy works. On the console each `data/<NPCOMMID>` folder is a
   protected file system folder (`sce_pfs/`) whose files are sealed with keys unique to that console (derived inside its
-  security processor); a copy taken with a file manager (VitaShell over USB/FTP) holds the encrypted bytes, and no
+  security processor); a copy taken with a file manager (over USB/FTP) holds the encrypted bytes, and no
   firmware key decrypts them on a PC. The importer recognises that case (a `sce_pfs` folder, or a TRPUSER.DAT that does
   not start with the server's plain header 7F 15 99 36) and refuses it with that explanation. What works: a copy made on
   the console through the system's own mounts (a homebrew that reads the folders with sceAppMgrTrophyMount 302/303 and

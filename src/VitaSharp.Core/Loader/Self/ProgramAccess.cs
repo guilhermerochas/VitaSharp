@@ -13,7 +13,7 @@ namespace VitaSharp.Core.Loader.Self;
 /// </list>
 /// The emulator does not run the secure processor, so where the capability is not given it is answered from what the
 /// program is (<see cref="Of"/>): the system software (vs0:) is a system and non-game program; a retail application
-/// (an NPDRM SELF: games, the PSM runtime) is neither; homebrew gets what HENkaku's fake-SELF support gives it: a "safe"
+/// (an NPDRM SELF: games, the PSM runtime) is neither; homebrew gets what the homebrew environment's fake-SELF support gives it: a "safe"
 /// one (vita-make-fself -s/-ss, authority 0x2F00000000000002/3) the game class, an "unsafe" one (the default authority
 /// 0x2F00000000000001, or a plain ELF) the system class.
 /// </summary>

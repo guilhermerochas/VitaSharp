@@ -1,4 +1,4 @@
-<!-- pair: progress.md sha256=e0bf98b835158659b54776975fc08ebfc3136fb1f8b42da4e0bbe037254d639f -->
+<!-- pair: progress.md sha256=9eb43473b5f3a5fa7afe028cc380f65ac75c217c55547dd37ba41e15ccdf3ffb -->
 # Cobertura do hardware do Compat
 
 *English: [progress.md](progress.md).*
@@ -9,7 +9,7 @@ O que o firmware do Compat (o núcleo de compatibilidade do Vita: o Allegrex den
 
 ## Como a porcentagem é medida
 
-- Cada bloco lista os seus **itens de contrato**: a interface que o firmware usa nele (os registradores de um bloco MMIO, os grupos de instruções de uma unidade da CPU, o caminho de pedidos e o serviço do Vita de um canal kermit), tirados das fontes que o código do bloco cita (uOFW, Jpcsp, o SDK do IPL, Adrenaline, [psp-compat.pt-BR.md](../notes/psp-compat.pt-BR.md)).
+- Cada bloco lista os seus **itens de contrato**: a interface que o firmware usa nele (os registradores de um bloco MMIO, os grupos de instruções de uma unidade da CPU, o caminho de pedidos e o serviço do Vita de um canal kermit), tirados das fontes que o código do bloco cita (uOFW, Jpcsp, o SDK do IPL, a camada de compat do PSP, [psp-compat.pt-BR.md](../notes/psp-compat.pt-BR.md)).
 - Um item está **implementado** quando tem uma *sonda*: um texto (o rótulo `case` do registrador, o nome do tratador ou da função HLE) que precisa estar num dos arquivos de código do bloco. O `compat-coverage` e o `CompatCoverageReportTests` recusam uma sonda que o código não tem, então a porcentagem segue o código e não uma opinião. Um item que o código não faz tem uma *lacuna* que diz por quê.
 - **Bloco:** itens implementados ÷ itens; o estado sai da conta (todos: feito, nenhum: falta, senão parcial). Só o drive de UMD (ausente no Vita) é declarado.
 - **Módulo do flash0:** itens implementados ÷ itens dos blocos que ele usa (a média das porcentagens desses blocos ponderada pelo número de itens). **Região e selo:** a soma do mesmo jeito; a global é a de todos os blocos (o ausente fica fora).

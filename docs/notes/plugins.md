@@ -1,4 +1,4 @@
-<!-- pair: plugins.pt-BR.md sha256=885a331baf2cd1deb2c1d8f70bc3af26a95f053e776cf4a01bce36c3f92cd489 -->
+<!-- pair: plugins.pt-BR.md sha256=96faf9dd71d96468b48f1225c4fa2674c0b66b5962001a67f5abe7c172238624 -->
 # Plugins (kernel `.skprx` and user `.suprx`)
 
 *Português: [plugins.pt-BR.md](plugins.pt-BR.md).*
@@ -176,7 +176,7 @@ the path is at most 255 characters and opt must be NULL, with the framework's er
 loads through the firmware's kernel module manager, the loader of the `*KERNEL` plugins: a kernel module goes to the
 kernel and outlives the program that loaded it; the stop calls write module_stop's status to `*res`. The UID returned
 is the module's own (VitaSharp has one UID space for the kernel and the processes). This is how a homebrew program
-loads its own kernel module (Adrenaline's eboot does it first). taiReloadConfig, taiReloadConfigForKernel and
+loads its own kernel module (the compat layer's eboot does it first). taiReloadConfig, taiReloadConfigForKernel and
 taiLoadPluginsForTitleForKernel are not offered yet.
 
 The firmware's user modules the HLE serves (the os0:us modules every process has preloaded, such as SceLibKernel, and
@@ -266,7 +266,7 @@ The firmware's process start calls modulemgr's export ksceKernelStartPreloadingM
 process's main thread exists (processmgr 3.74). VitaSharp starts the preloaded modules itself, so the call is made
 through the export's entry when kernel code hooked it: the hook runs on a kernel thread with the new process's pid,
 before the process's main thread runs, for every process opened after the hook. A kernel module adds its own module
-to a process this way (Adrenaline's kernel module adds its user module to the PSP emulator's process). The process the
+to a process this way (the compat layer's kernel module adds its user module to the PSP emulator's process). The process the
 shell starts by path (sceAppMgrLaunchAppByPath4, the firmware's PSP emulator vs0:app/NPXS10028) has the title the
 launch names as its process title (ksceKernelGetProcessTitleId, the plugin configuration's section): the title of the
 bubble the shell opened.

@@ -13,7 +13,7 @@ namespace VitaSharp.Core.Compat.Psp;
 /// </list>
 /// The other words keep what is written. In VitaSharp the core's writes reach memory at once, so a flush completes
 /// on the write. Sources: Jpcsp <c>MMIOHandlerDdr</c> (0x04 the flush request with 4 bits, 0x40, the ignored
-/// registers) and Adrenaline <c>cef/binary/main.c</c> (<c>sceKermitWait</c>: the 0x04/0x00 handshake). The meaning of
+/// registers) and the compat layer <c>cef/binary/main.c</c> (<c>sceKermitWait</c>: the 0x04/0x00 handshake). The meaning of
 /// 0x00 is inferred from that handshake.
 /// </summary>
 public sealed partial class PspDdrController : IPspMmioDevice

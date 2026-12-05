@@ -16,7 +16,7 @@ namespace VitaSharp.Tests;
 /// runs with the copied arguments, the UID comes back, module_stop gets its arguments and *res its status, and the
 /// module goes on unload; the framework's checks (system-class caller, the 0x14-byte argument record, 256 bytes of
 /// arguments, the path length, opt) answer its error codes. A homebrew eboot calls taiLoadStartKernelModuleForUser to
-/// load its own kernel module (Adrenaline's PSPEMUCFW did, and closed at once when the call was missing).
+/// load its own kernel module (the compat layer's PSPEMUCFW did, and closed at once when the call was missing).
 /// </summary>
 [Collection("guest")]
 public sealed class PluginModuleLoadTests(GuestMemoryFixture fixture) : IDisposable

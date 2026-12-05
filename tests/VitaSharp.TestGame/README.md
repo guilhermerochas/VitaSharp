@@ -4,8 +4,8 @@
 
 A PS Vita homebrew that exercises the parts of the system an emulator has to get right, shows OK / FAIL for each
 check on screen and writes the results to a machine-readable file. It was made to test the VitaSharp emulator
-automatically, and runs the same way on a real PS Vita with HENkaku /
-h-encore (install the `.vpk` with VitaShell).
+automatically, and runs the same way on a real homebrew-enabled PS Vita
+(install the `.vpk` with a file manager).
 
 It is a plain homebrew built with the open-source [VitaSDK](https://vitasdk.org): no Sony SDK, no Sony headers, no
 decompiled code, no signing, no licence or DRM handling. The package is VitaSDK's normal `vita-make-fself` /
@@ -63,13 +63,13 @@ Vita writes is kept as the expected results, `expected/vita-<firmware>.txt`, and
 with it: a divergence is an emulator bug, or an assumption of this app the console refutes (the texture layouts
 below, MSAA coverage, error codes, defaults), found without any game.
 
-Recording it (once per firmware, by someone with a PS Vita on HENkaku / h-encore):
+Recording it (once per firmware, by someone with a homebrew-enabled PS Vita):
 
-1. Install the VPK (CI artifact `testgame-vpk`, or `./build.sh`) with VitaShell and start *VitaSharp Test*. Do not
+1. Install the VPK (CI artifact `testgame-vpk`, or `./build.sh`) with a file manager and start *VitaSharp Test*. Do not
    create `ux0:data/VSTEST/kplugin_expect.txt` (the `kplugin` area is then SKIP).
 2. When the input window opens, press every button, move both sticks, touch both panels and tilt the console; in the
    dialogs, confirm (cross / OK) and type `VitaSharp` in the keyboard.
-3. When the screen shows the menu, copy `ux0:data/VSTEST/results.txt` to the PC (VitaShell FTP or USB). The file has
+3. When the screen shows the menu, copy `ux0:data/VSTEST/results.txt` to the PC (file manager FTP or USB). The file has
    only results and the firmware version: no user name (only its length), no account, no serial.
 4. `build/testgame-compare.sh --record <that results.txt> tests/VitaSharp.TestGame/expected/vita-<firmware>.txt`
    (Windows: `build/testgame-compare.ps1 -Record ...`) writes the recording. The values that depend on the moment,
@@ -129,8 +129,8 @@ VitaSDK runs inside WSL 2 (Debian or Ubuntu; `wsl --install -d Debian`). Inside 
 
 ## Run
 
-- **Real PS Vita** (HENkaku / h-encore, any firmware they support): copy `build/VitaSharpTest.vpk` to the console,
-  install it with VitaShell and start *VitaSharp Test*. Results: `ux0:data/VSTEST/results.txt`.
+- **Real PS Vita** (homebrew-enabled, any firmware it supports): copy `build/VitaSharpTest.vpk` to the console,
+  install it with a file manager and start *VitaSharp Test*. Results: `ux0:data/VSTEST/results.txt`.
 - **VitaSharp**: `VitaSharp.Desktop run build/VitaSharpTest.vpk` installs and boots it in a window. For an automatic
   run without a window and without touching your own data folder:
 

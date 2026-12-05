@@ -7,7 +7,7 @@ namespace VitaSharp.Tests;
 /// FW 3.74 iofilemgr keeps a read-only flag in each mount point and answers EROFS (0x8001001E) to anything that would
 /// change a read-only mount: an open for writing, a create, remove, mkdir, rmdir and rename on app0 (the application's
 /// image) and on the system partitions os0 and vs0. A partition mounted again with read-write permission (2, as VitaRW
-/// and VitaShell's tools do through _vshIoMount) takes writes until it is mounted again with another permission.
+/// and file managers' tools do through _vshIoMount) takes writes until it is mounted again with another permission.
 /// Before, a guest could change the installed game or the firmware's files on the host.
 /// </summary>
 [Collection("guest")]

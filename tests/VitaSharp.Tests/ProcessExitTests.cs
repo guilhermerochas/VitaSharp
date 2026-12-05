@@ -109,7 +109,7 @@ public sealed class ProcessExitTests(GuestMemoryFixture fixture) : IDisposable
     public void TheFirstProcessEndingItselfByNameEndsTheSession()
     {
         // a plugin that hands its title over to the shell ends its own application with sceAppMgrDestroyAppByName (the
-        // Adrenaline bubble opened directly, 23/11/2026): with no shell the session is over, as for an exit. Before,
+        // compat-layer bubble opened directly, 23/11/2026): with no shell the session is over, as for an exit. Before,
         // only the threads stopped: the window stayed open at 0 fps and nothing reached the log or the host.
         Emulator emu = _harness.Emu;
         emu.Running = true;
@@ -182,7 +182,7 @@ public sealed class ProcessExitTests(GuestMemoryFixture fixture) : IDisposable
     [Fact]
     public void TheLogAndTheCaptureSayWhoEndedTheProcessFromWhichModuleWithWhichCode()
     {
-        // a title that closes as soon as it opens (Adrenaline, 21/11/2026): the F8 capture says who asked for the end,
+        // a title that closes as soon as it opens (compat layer, 21/11/2026): the F8 capture says who asked for the end,
         // from which module and with which code, without the game
         Emulator emu = _harness.Emu;
         emu.TitleId = "TEST00007";

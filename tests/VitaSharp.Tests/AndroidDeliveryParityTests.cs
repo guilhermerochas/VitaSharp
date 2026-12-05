@@ -175,7 +175,7 @@ public sealed class AndroidDeliveryParityTests : IDisposable
     }
 
     [Theory]
-    [InlineData("de01.psp.update.playstation.org", true)] // the PSP system update image (Adrenaline's installer)
+    [InlineData("de01.psp.update.playstation.org", true)] // the PSP system update image (the compat layer's installer)
     [InlineData("us.psp.update.playstation.org", true)]
     [InlineData("psp.update.playstation.org", true)]
     [InlineData("auth.np.ac.playstation.net", false)] // PSN stays blocked

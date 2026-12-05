@@ -1,4 +1,4 @@
-<!-- pair: README.md sha256=4eaf229fcf5d0154dcc60fc86fbe3d3baee7465ee14d425828ded8a259c5f106 -->
+<!-- pair: README.md sha256=0e3ccaf8ef04e5c00d2af7e6b038ec79407475748017976b6022a3933ead87f9 -->
 <div align="center">
 
 [English](README.md) | **Português**
@@ -101,7 +101,7 @@ rodar do começo ao fim, e alguns ainda não abrem.
 | **Linux** (x64) | Compila e roda; testado no Debian 12 |
 | **macOS** (Apple silicon) | Compila e gera pacotes; ainda sem teste num Mac |
 | **Android** (arm64) | App próprio; testado num Redmi Note 14 (Mali-G57). O desempenho é o principal trabalho em andamento ([Android](docs/user-guide.pt-BR.md#android)) |
-| **Jogos de PSP e PSone** | Em andamento: o núcleo da CPU do PSP está escrito e o emulador de PSP do próprio Vita está sendo colocado de pé, mas jogos de PSP e PSone ainda não rodam; o Adrenaline ainda não passa do início ([notas do PSP](docs/notes/psp-compat.pt-BR.md)) |
+| **Jogos de PSP e PSone** | Em andamento: o núcleo da CPU do PSP está escrito e o emulador de PSP do próprio Vita está sendo colocado de pé, mas jogos de PSP e PSone ainda não rodam; o a camada de compat de PSP ainda não passa do início ([notas do PSP](docs/notes/psp-compat.pt-BR.md)) |
 | **PlayStation Mobile (PSM)** | Os jogos e o runtime do PSM se instalam; rodá-los está em andamento |
 | **Multijogador local (ad hoc)** | Primeira parte: grupos ad hoc do PSP entre instâncias do VitaSharp na mesma rede |
 
@@ -427,7 +427,7 @@ Sony Interactive Entertainment; o VitaSharp não tem ligação com a Sony.
 
 O VitaSharp se apoia no trabalho da comunidade do Vita: [Vita3K](https://github.com/Vita3K/Vita3K) (referência de
 comportamento, NIDs, modelo de registradores USSE), [VitaSDK](https://vitasdk.org/) e vita-headers, a
-[wiki de desenvolvimento do PS Vita](https://wiki.henkaku.xyz/), [PPSSPP](https://www.ppsspp.org/) (referência de
+wiki de desenvolvimento do PS Vita, [PPSSPP](https://www.ppsspp.org/) (referência de
 comportamento da CPU do PSP; as tabelas do interpolador da VFPU e a do recíproco do GE, GPL-2.0-or-later,
 [third_party/ppsspp](third_party/ppsspp/README.md)), [pspautotests](https://github.com/hrydgard/pspautotests)
 (resultados do hardware do PSP usados pelos testes) e [RPCN](https://github.com/RipleyTom/rpcn).

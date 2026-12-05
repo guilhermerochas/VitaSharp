@@ -155,7 +155,7 @@ public sealed class PluginHookTests(GuestMemoryFixture fixture) : IDisposable
 
     /// <summary>
     /// An offset hook on a Thumb function whose first instructions hold a short branch (CBZ, as the FW 3.74 ScePspemu
-    /// at +0x6364 that Adrenaline 8 hooks, 24/11/2026; or B&lt;cond&gt;): the branch is relocated into the trampoline,
+    /// at +0x6364 that the compat layer hooks, 24/11/2026; or B&lt;cond&gt;): the branch is relocated into the trampoline,
     /// as the framework's relocator does, instead of refusing the hook with TAI_ERROR_HOOK_ERROR. The function runs the
     /// hook, and the hook's continue takes both ways of the branch as the original does.
     /// </summary>
