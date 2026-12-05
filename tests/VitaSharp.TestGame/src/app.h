@@ -44,6 +44,8 @@ int app_run_dialog(const char *title, int (*getStatus)(void), int timeoutSeconds
 
 /* Test areas. */
 void test_graphics_run(void);
+/* Programmable blending of native-colour programs (test_graphics_fetch.c), run by test_graphics_run. */
+void test_graphics_fetch_run(void);
 void test_input_run(int timeoutSeconds);
 void test_input_live_screen(void);
 void test_audio_run(void);

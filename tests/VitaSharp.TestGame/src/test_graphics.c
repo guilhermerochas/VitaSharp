@@ -1328,6 +1328,7 @@ void test_graphics_run(void)
     check_depth_stencil(&target);
     check_render_to_texture(&target);
     check_msaa(&target);
+    test_graphics_fetch_run();
     gfx_offscreen_destroy(&target);
     gfx_free_gpu(g_textureUid, g_textureMemory);
     g_textureUid = -1;
