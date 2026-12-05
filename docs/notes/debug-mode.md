@@ -77,6 +77,12 @@ previous session's data aborts through host faults (the thread resumed at anothe
   #2 guest pc 0x81000200, write to 0x0000DEA4, thread 'main' (host thread 4120) (the block's pc: the thread had NOT gone on yet)
 ```
 
+A game started by the launcher has its end in its own log too, as soon as it dies: the launcher appends
+`FATAL the game process ended without "Process exit": exit code 0xC0000409 (fast fail)` (Linux and macOS: the signal, `137 (SIGKILL)`), the
+`Host process CET:` line (Windows) and the last 16 log lines. It also writes the exit code into `native-crash.bin`, so the next start says
+`previous session's exit code ...`. The exit code does not say which fast fail it was; `FAST_FAIL_SET_CONTEXT_DENIED` is named only when
+Windows refuses address changes in that process (SetContextIpValidation on) and its last host fault had NOT gone on.
+
 The F8 capture has the same lines (context.txt `previous-session:`, report.txt "Previous session"). Reading them: on Windows
 x64 a last entry that had NOT gone on means the process ended while the fault handler was resuming that thread at another address,
 which is what CET refuses (0xC0000409). `none`, or a last entry that went on, rules that handler out as the direct cause.

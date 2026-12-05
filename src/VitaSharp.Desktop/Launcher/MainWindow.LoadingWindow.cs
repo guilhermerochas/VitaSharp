@@ -35,6 +35,11 @@ public sealed partial class MainWindow
     void OnGameOutput(string line)
     {
         AppendLog(line);
+        if (BootProgress.TryParseLogFile(line, out string? log))
+        {
+            _runningLog = log;
+        }
+
         OnShaderCacheLoadLine(line);
         OnCodePrecompileLine(line);
         OnLoadingLine(line);

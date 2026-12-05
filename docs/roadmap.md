@@ -3832,6 +3832,11 @@ adiante.
 - (04/12/2026, falta testar) [P2][P] **Core libretro: linha de velocidade no log a cada 10 s** (fix/codlag, `SpeedLogTests`): fps do jogo,
   tempo da GPU e da thread da GPU, espera do jogo, atraso do botão e da imagem, tempo do frontend e clock da GPU (NVIDIA). O que testar: no
   RetroArch, com uma DLL nova, jogar 2 minutos; `system/VitaSharp/vitasharp.log` tem linhas `libretro: speed:`.
+- (04/12/2026, falta testar) [P2][P] **O log de um jogo que o sistema fechou agora diz como ele terminou** (feat/crashlines,
+  `ProcessEndRecordTests`, `AGameProcessThatDiesLeavesItsExitCodeAndItsLastLinesInItsLog`): o launcher acrescenta ao log que ficou uma
+  linha FATAL com o código de saída em palavras (`0xC0000409 (fast fail)`; no Linux e no macOS, o sinal), a linha `Host process CET:`
+  (Windows) e as últimas 16 linhas. A captura F8 da abertura seguinte traz o código e a linha CET em "Previous session". O que testar:
+  se um jogo fechar sozinho, abrir `logs/last.log` e ver a linha `FATAL the game process ended` no fim.
 - (04/12/2026, falta testar) [P1][M] **Vulkan device lost ao carregar um estado logo no começo do boot** (fix/earlystate,
   `ATenBitFloatSurfaceStartsWithItsGuestMemory`, `AStateIsLoadedBeforeTheFirstFrame`): uma superfície U2F10F10F10 (4 bytes por pixel no
   Vita, 8 na imagem) era copiada da memória do jogo sem converter, e a cópia lia além do fim do buffer. O que testar: no RetroArch, com

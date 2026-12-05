@@ -232,8 +232,9 @@ public static unsafe partial class NativeCrashRecord
         new Span<byte>(page, PageBytes).Clear();
         *(uint*)(page + OffVersion) = RecordVersion;
         *(uint*)(page + OffArch) = arch;
-        *(uint*)(page + OffOs) = OperatingSystem.IsWindows() ? OsWindows : OperatingSystem.IsAndroid() ? OsAndroid : OperatingSystem.IsMacOS() ? OsMac : OsLinux;
+        *(uint*)(page + OffOs) = HostOs;
         *(uint*)(page + OffPid) = (uint)Environment.ProcessId;
+        System.Text.Encoding.UTF8.TryGetBytes(HostProcessMitigations.Line(), new Span<byte>(page + OffMitigations, MitigationsBytes), out _);
         *(uint*)(page + OffMagic) = RecordMagic;
     }
 
@@ -298,7 +299,7 @@ public static unsafe partial class NativeCrashRecord
         }
 
         string lastLines = NativeCrashLog.FormatRecentLines(RingLines(file, NativeCrashLog.RecentLinesReported), "previous session's last log lines");
-        List<string> lines = [line, .. lastLines.Split(Environment.NewLine)];
+        List<string> lines = [line, .. EndLines(file).Select(end => "previous session's " + end), .. lastLines.Split(Environment.NewLine)];
         if (file.Length >= FileBytes)
         {
             List<string> faults = HostFaultLedger.Lines(file.AsSpan(LedgerOffset, HostFaultLedger.Bytes));
@@ -505,10 +506,13 @@ public static unsafe partial class NativeCrashRecord
     {
         (4, _) => "SIGILL",
         (5, _) => "SIGTRAP",
+        (6, _) => "SIGABRT",
         (7, false) => "SIGBUS",
         (10, true) => "SIGBUS",
         (8, _) => "SIGFPE",
+        (9, _) => "SIGKILL",
         (11, _) => "SIGSEGV",
+        (15, _) => "SIGTERM",
         _ => $"signal {signal}",
     };
 

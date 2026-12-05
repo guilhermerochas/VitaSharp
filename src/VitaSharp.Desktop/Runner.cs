@@ -287,6 +287,8 @@ public static class Runner
             Log.Info("[dbg] debug mode on (first-use logging, HLE errors, anomaly checks, periodic PERF, deduplicated warnings)");
         }
 
+        // where this session's log is: the launcher shows it when a start fails and says there how this process died
+        VitaSharp.Core.Boot.BootProgress.ReportLogFile(Log.FilePath);
         InstallCrashLogging();
         Log.Info(HostTimerResolution.Line());
         if (HostProcessMitigations.Line() is { } mitigations)
@@ -412,8 +414,6 @@ public static class Runner
             : $"Storage: {VitaSharp.Core.Util.IoTiming.BytesPerSecond / 1e6:0.#} MB/s (the Vita memory card's speed is {VitaSharp.Core.Util.IoTiming.VitaBytesPerSecond / 1e6:0} MB/s)");
         // --cpu=native|il|interp selects the CPU backend (default: VITASHARP_CPU, else the best one the host supports)
         (bool ShaderCache, bool Code) bootWait = BootWaitOpts(options);
-        // where this session's log is: a start that fails shows it on the launcher's loading window
-        VitaSharp.Core.Boot.BootProgress.ReportLogFile(Log.FilePath);
         VitaSharp.Core.Boot.BootProgress.Report(VitaSharp.Core.Boot.BootStep.Firmware);
         using var emu = new Emulator(new EmulatorOptions
         {
@@ -1240,7 +1240,7 @@ public static class Runner
     {
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
-            Log.Info($"Process exit at guest frame {VitaSharp.Core.Hle.Modules.Display.FramesPresented}");
+            Log.Info($"{NativeCrashRecord.OrderlyExit} {VitaSharp.Core.Hle.Modules.Display.FramesPresented}");
             NativeCrashRecord.MarkCleanExit();
             Log.Flush();
         };

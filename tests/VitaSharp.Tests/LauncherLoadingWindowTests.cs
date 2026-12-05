@@ -288,6 +288,52 @@ public sealed class LauncherLoadingWindowTests : IDisposable
         Assert.Single(_asked);
     }
 
+    /// <summary>A game process that ends with a fast fail's code (elsewhere: by a signal) after it said where its log is: the
+    /// launcher writes into that log how the process ended and its last lines.</summary>
+    [Fact]
+    public void AGameProcessThatDiesLeavesItsExitCodeAndItsLastLinesInItsLog()
+    {
+        MainWindow main = NewLauncher(Loc.Portuguese);
+        string logs = Path.Combine(_root, "data", "logs");
+        Directory.CreateDirectory(logs);
+        string log = Path.Combine(logs, "last.log");
+        File.WriteAllLines(log, ["[12:00:00.000] [Info ] [1] Host process CET: not readable on this Windows", "[12:00:01.000] [Info ] [1] the last line"]);
+        main.StartProcess = _ =>
+        {
+            var dying = new ProcessStartInfo
+            {
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            if (OperatingSystem.IsWindows())
+            {
+                dying.FileName = "cmd.exe";
+                dying.Arguments = $"/d /c echo {BootProgress.LogFileTag}{log}& exit -1073740791";
+            }
+            else
+            {
+                dying.FileName = "/bin/sh";
+                dying.ArgumentList.Add("-c");
+                dying.ArgumentList.Add($"echo '{BootProgress.LogFileTag}{log}'; kill -9 $$");
+            }
+
+            Process process = Process.Start(dying)!;
+            _standIns.Add(process);
+            return process;
+        };
+        Assert.True(main.LaunchForTests(TitleId));
+        PumpUntil(() => !main.IsRunning, "the end of the game process");
+
+        string code = OperatingSystem.IsWindows() ? "0xC0000409 (fast fail)" : "137 (SIGKILL)";
+        string[] end = File.ReadAllLines(log)[3..];
+        Assert.Equal("FATAL the game process ended without \"Process exit\": exit code " + code, end[0]);
+        Assert.Equal("Host process CET: not readable on this Windows", end[1]);
+        Assert.Equal("  | [12:00:01.000] [Info ] [1] the last line", end[^1]);
+    }
+
     /// <summary>The title cannot be loaded (<see cref="VitaSharp.Core.TitleLaunchFailure.ExitCode"/>, its reason as the
     /// last error line): the loading window stays with the reason and the session's log, in place of the steps, and
     /// "Fechar" closes it; the status bar says the same. Other failures (a missing license, an exit code) too.</summary>
