@@ -54,7 +54,7 @@ public static class ArCardsInput
         {
             foreach (InputBinding binding in keyboard.Get(cardControl))
             {
-                if (binding.Kind != BindingKind.Key)
+                if (binding.Kind != BindingKind.Key || binding.Key is not { } key)
                 {
                     continue;
                 }
@@ -64,7 +64,7 @@ public static class ArCardsInput
                 {
                     if (control != cardControl.ToString() && bindings.Contains(text))
                     {
-                        shared.Add((binding.Key, cardControl, control));
+                        shared.Add((key, cardControl, control));
                     }
                 }
             }

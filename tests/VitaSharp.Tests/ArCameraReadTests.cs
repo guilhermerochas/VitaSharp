@@ -160,11 +160,11 @@ public sealed class ArCameraReadTests(GuestMemoryFixture fixture) : IDisposable
         {
             Vector2 from = quad[side];
             Vector2 to = quad[(side + 1) % 4];
-            Vector2 along = Vector2.Normalize(to - from);
+            var along = Vector2.Normalize(to - from);
             var outward = new Vector2(along.Y, -along.X); // the corners go clockwise on the screen (y down)
             for (int step = 1; step < 10; step++)
             {
-                Vector2 point = Vector2.Lerp(from, to, step / 10f);
+                var point = Vector2.Lerp(from, to, step / 10f);
                 int inside = Luma(bytes, point - outward * 3);
                 int outside = Luma(bytes, point + outward * 3);
                 Assert.True(inside < 40 && outside > 170, $"side {side}, point ({point.X:0},{point.Y:0}): inside {inside}, outside {outside}");
@@ -181,7 +181,7 @@ public sealed class ArCameraReadTests(GuestMemoryFixture fixture) : IDisposable
         using ArEnvironment environment = CaptureScene();
         (byte[] bytes, List<ulong> frames) = ReadAsTheGame(environment, 2);
 
-        var latest = CameraLastRead.Latest(CameraLastRead.Back);
+        (byte[] Rgba, int Width, int Height, int Format, ulong Number, long Reads)? latest = CameraLastRead.Latest(CameraLastRead.Back);
         Assert.NotNull(latest);
         Assert.Equal(frames[^1], latest.Value.Number);
         Assert.Equal(2, latest.Value.Reads);

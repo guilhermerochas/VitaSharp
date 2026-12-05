@@ -38,7 +38,7 @@ public sealed class ArCardsGrabTests(ITestOutputHelper output)
     private static Vector2 InPicture(ArPose pose, float x, float y)
     {
         Vector3 relative = new Vector3(x, y, 0f) - pose.Position;
-        Vector3 device = Vector3.Transform(relative, Quaternion.Inverse(pose.Orientation));
+        var device = Vector3.Transform(relative, Quaternion.Inverse(pose.Orientation));
         float tan = MathF.Tan(ArRenderer.VerticalFovDegrees * MathF.PI / 360f);
         return new Vector2(0.5f + device.X / -device.Z / (2 * tan * 4f / 3f), 0.5f - device.Y / -device.Z / (2 * tan));
     }
