@@ -17,7 +17,10 @@ public enum ArBackground
     Webcam,
 }
 
-/// <summary>A card face as RGB bytes (3 per pixel, top-down rows; row 0 is the card's top edge).</summary>
+/// <summary>A card face as RGB bytes (3 per pixel, top-down rows; row 0 is the card's top edge). The card on the table
+/// has the picture's proportions: its shorter side is <see cref="ArScene.CardSize"/> and the other follows the picture
+/// (a real AR Play Card is a portrait card with the square marker above its number, so a picture of the whole card is
+/// taller than wide; a square picture is the square card of before).</summary>
 public sealed class ArCardFace
 {
     public ArCardFace(byte[] rgb, int width, int height, string source)
@@ -31,11 +34,24 @@ public sealed class ArCardFace
         Width = width;
         Height = height;
         Source = source;
+        int shorter = Math.Min(width, height);
+        // the ratio of the shorter side is exactly 1: that side is exactly CardSize / 2
+        HalfWidth = ArScene.CardSize / 2 * ((float)width / shorter);
+        HalfHeight = ArScene.CardSize / 2 * ((float)height / shorter);
     }
 
     public byte[] Rgb { get; }
     public int Width { get; }
     public int Height { get; }
+
+    /// <summary>Half the card's width on the table (metres, along its right edge).</summary>
+    public float HalfWidth { get; }
+
+    /// <summary>Half the card's height on the table (metres, towards its top edge).</summary>
+    public float HalfHeight { get; }
+
+    /// <summary>True when the picture is square (the card is the 8 cm square).</summary>
+    public bool IsSquare => Width == Height;
 
     /// <summary>Where the face came from ("generic marker 01", "card1.png"), for the log and the F8 capture.</summary>
     public string Source { get; }
@@ -146,6 +162,7 @@ public sealed class ArScene
                 {
                     (byte[] rgba, int width, int height) = StillImageCamera.Decode(File.ReadAllBytes(path), path);
                     card.Face = ArCardFace.FromRgba(rgba, width, height, Path.GetFileName(path));
+                    WarnIfNotSquare(card);
                     loaded.Add(card.Number);
                 }
                 catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or IndexOutOfRangeException or ArgumentException)
@@ -210,6 +227,7 @@ public sealed class ArScene
             {
                 (byte[] rgba, int width, int height) = StillImageCamera.Decode(scan.Jpegs[index], pdf);
                 card.Face = ArCardFace.FromRgba(rgba, width, height, $"{Path.GetFileName(pdf)} image {index + 1}");
+                WarnIfNotSquare(card);
                 fromPdf.Add(card.Number);
             }
             catch (Exception e) when (e is InvalidDataException or IndexOutOfRangeException or ArgumentException or NotSupportedException)
@@ -231,6 +249,20 @@ public sealed class ArScene
             PdfNotice = $"{Path.GetFileName(pdf)}: {scan.Problem}";
             Log.Warn($"AR cards: no card from '{Path.GetFileName(pdf)}': {scan.Problem}; save each card as an image (1.png ... 6.png) in the card folder");
         }
+    }
+
+    /// <summary>A picture that is not square is a whole card (marker and number), not the square marker alone: the card
+    /// keeps the picture's proportions (<see cref="ArCardFace"/>) and the log says so, with its size on the table.</summary>
+    private static void WarnIfNotSquare(ArCard card)
+    {
+        ArCardFace face = card.Face;
+        if (face.IsSquare)
+        {
+            return;
+        }
+
+        Log.Warn(string.Create(CultureInfo.InvariantCulture,
+            $"AR cards: the picture of card {card.Number:00} ({face.Source}) is {face.Width}x{face.Height}, not square: the card is drawn {face.HalfWidth * 200:0.0} x {face.HalfHeight * 200:0.0} cm with the picture's proportions, not stretched"));
     }
 
     /// <summary>One line for the log and the F8 capture: the background and which cards lie on the table, with their

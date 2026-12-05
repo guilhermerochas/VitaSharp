@@ -378,8 +378,8 @@ public sealed partial class ArEnvironment
         float dy = point.Y - card.Y;
         float cos = MathF.Cos(card.Rotation);
         float sin = MathF.Sin(card.Rotation);
-        float half = ArScene.CardSize / 2;
-        return MathF.Abs(dx * cos + dy * sin) <= half && MathF.Abs(-dx * sin + dy * cos) <= half;
+        ArCardFace face = card.Face;
+        return MathF.Abs(dx * cos + dy * sin) <= face.HalfWidth && MathF.Abs(-dx * sin + dy * cos) <= face.HalfHeight;
     }
 
     private static float Dead(float value) =>

@@ -9,8 +9,10 @@ public enum ArCardSet
     All, None, OnlySelected,
 }
 
-/// <summary>One card as the window shows it.</summary>
-public readonly record struct ArCardView(int Number, float X, float Y, float Rotation, bool OnTable, string Face);
+/// <summary>One card as the window shows it; <paramref name="HalfWidth"/> and <paramref name="HalfHeight"/> are half its
+/// size on the table (metres, the picture's proportions).</summary>
+public readonly record struct ArCardView(int Number, float X, float Y, float Rotation, bool OnTable, string Face,
+    float HalfWidth = ArScene.CardSize / 2, float HalfHeight = ArScene.CardSize / 2);
 
 /// <summary>What the "Ambiente AR virtual" window draws: the cards, the selected one, the Vita's pose and goal and the
 /// background.</summary>
@@ -50,7 +52,7 @@ public sealed partial class ArEnvironment
             var cards = new List<ArCardView>(_scene.Cards.Count);
             foreach (ArCard card in _scene.Cards)
             {
-                cards.Add(new ArCardView(card.Number, card.X, card.Y, card.Rotation, card.OnTable, card.Face.Source));
+                cards.Add(new ArCardView(card.Number, card.X, card.Y, card.Rotation, card.OnTable, card.Face.Source, card.Face.HalfWidth, card.Face.HalfHeight));
             }
 
             return new ArTableSnapshot(cards, _selected, _pose, _goal, _scene.Background);

@@ -329,10 +329,14 @@ public static class ArRenderer
 
     private readonly struct CardSlot(float x, float y, float cos, float sin, ArCardFace face)
     {
-        private const float Half = ArScene.CardSize / 2;
+        /// <summary>Half the card's width and height (metres): the picture's proportions (<see cref="ArCardFace"/>),
+        /// never stretched to a square.</summary>
+        private readonly float _halfWidth = face.HalfWidth;
+        private readonly float _halfHeight = face.HalfHeight;
+
         /// <summary>No point of the card is farther than this from its centre along x or y (half the diagonal, with a
         /// margin): a cheap test that skips the rotation for the points that cannot be on it.</summary>
-        private const float Reach = Half * 1.4143f;
+        private readonly float _reach = MathF.Sqrt(face.HalfWidth * face.HalfWidth + face.HalfHeight * face.HalfHeight) * 1.0001f;
 
         /// <summary>The card's colour at table point (hx, hy), false when the point is off the card.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -340,7 +344,7 @@ public static class ArRenderer
         {
             float dx = hx - x;
             float dy = hy - y;
-            if (MathF.Abs(dx) > Reach || MathF.Abs(dy) > Reach)
+            if (MathF.Abs(dx) > _reach || MathF.Abs(dy) > _reach)
             {
                 color = default;
                 return false;
@@ -349,14 +353,14 @@ public static class ArRenderer
             // into the card's own axes (undo its rotation): u along its right edge, v towards its top edge
             float u = dx * cos + dy * sin;
             float v = -dx * sin + dy * cos;
-            if (MathF.Abs(u) > Half || MathF.Abs(v) > Half)
+            if (MathF.Abs(u) > _halfWidth || MathF.Abs(v) > _halfHeight)
             {
                 color = default;
                 return false;
             }
 
-            float s = (u / ArScene.CardSize + 0.5f) * face.Width - 0.5f;
-            float t = (0.5f - v / ArScene.CardSize) * face.Height - 0.5f;
+            float s = (u / (2 * _halfWidth) + 0.5f) * face.Width - 0.5f;
+            float t = (0.5f - v / (2 * _halfHeight)) * face.Height - 0.5f;
             color = Bilinear(face, s, t);
             return true;
         }
