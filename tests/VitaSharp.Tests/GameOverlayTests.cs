@@ -245,9 +245,11 @@ public sealed class GameOverlayTests : IDisposable
         Assert.Equal([("hi!", 3), ("hi!", 2)], edits);
         Assert.Equal((1, 1), (enters, closes));
         Assert.Same(overlay, _window.TextCapture);
-        overlay.SetText("other", 2);
+        var editsOfOther = new List<(string, int)>();
+        overlay.SetText("other", 2, (t, c) => editsOfOther.Add((t, c)));
         overlay.OnChar('_');
-        Assert.Equal(("ot_her", 3), edits[^1]);
+        Assert.Equal([("ot_her", 3)], editsOfOther);
+        Assert.Equal(2, edits.Count);
         overlay.End();
         Assert.Null(_window.TextCapture);
     }

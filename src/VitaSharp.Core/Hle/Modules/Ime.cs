@@ -71,6 +71,14 @@ public sealed partial class Ime : HleModule
         }
     }
 
+    /// <summary>The host keyboard's text since it was last told one: that, or its last edit of it. Each text it is told has its
+    /// own, so an edit the player made while a new one was on its way is known by the text it was made in.</summary>
+    sealed class HostText(string text, int caret)
+    {
+        public string Text = text;
+        public int Caret = caret;
+    }
+
     readonly object _lock = new();
     [SnapshotMissing] // states of builds before it were refused while an event was pending: they had none
     readonly Queue<Pending> _events = new();
@@ -84,9 +92,7 @@ public sealed partial class Ime : HleModule
     int _caret;
     uint _scratch;
     ITextInputBackend? _backend;
-    /// <summary>What the host keyboard has: its last edit, or what it was last told.</summary>
-    string _hostText = "";
-    int _hostCaret;
+    HostText _hostText = new("", 0);
 
     /// <summary>Test hook: replaces the guest call made for the handler/filter (null = the calling guest thread).</summary>
     internal Func<uint, uint[], uint>? GuestCallOverride;
@@ -142,8 +148,7 @@ public sealed partial class Ime : HleModule
             _caret = initial.Length;
             _events.Clear();
             _events.Enqueue(new Pending(EVENT_OPEN, null, 0));
-            _hostText = initial;
-            _hostCaret = initial.Length;
+            _hostText = new HostText(initial, initial.Length);
             CommonDialog.WriteUtf16(buffer, initial, (int)maxLen);
             backend = _backend = Emu?.Host.TextInput;
             session = _session;
@@ -154,21 +159,21 @@ public sealed partial class Ime : HleModule
             // host keyboard exists
             lock (_lock) _backend = null;
             string t = scripted.Replace("\r\n", "\n");
-            PostEdit(session, t, t.Length);
+            PostEdit(session, _hostText, t, t.Length);
             Post(session, new Pending(EVENT_PRESS_ENTER, null, 0));
         }
         else if (backend != null)
         {
-            BeginHostKeyboard(backend, session, initial, maxLen, type);
+            BeginHostKeyboard(backend, session, _hostText, maxLen, type);
         }
         else Log.WarnOnce("ime-nokeyboard", "sceIme: no host keyboard and no --ime-text: the IME stays open without input");
         return 0;
     }
 
-    void BeginHostKeyboard(ITextInputBackend backend, int session, string text, uint maxLen, uint type)
+    void BeginHostKeyboard(ITextInputBackend backend, int session, HostText host, uint maxLen, uint type)
     {
-        backend.Begin(text, (int)maxLen, (int)type, multiline: false,
-            (t, c) => PostEdit(session, t, c),
+        backend.Begin(host.Text, (int)maxLen, (int)type, multiline: false,
+            (t, c) => PostEdit(session, host, t, c),
             () => Post(session, new Pending(EVENT_PRESS_ENTER, null, 0)),
             () => Post(session, new Pending(EVENT_PRESS_CLOSE, null, 0)));
     }
@@ -181,28 +186,28 @@ public sealed partial class Ime : HleModule
     }
 
     /// <summary>The host keyboard's text or caret changed (any thread).</summary>
-    void PostEdit(int session, string text, int caret)
+    void PostEdit(int session, HostText host, string text, int caret)
     {
         lock (_lock)
         {
-            bool sameText = text == _hostText;
-            if (!_open || session != _session || (sameText && caret == _hostCaret))
+            bool sameText = text == host.Text;
+            if (!_open || session != _session || (sameText && caret == host.Caret))
             {
                 return;
             }
 
             _events.Enqueue(new Pending(sameText ? EVENT_UPDATE_CARET : EVENT_UPDATE_TEXT, text, caret)
             {
-                Before = _hostText,
-                CaretBefore = _hostCaret,
+                Before = host.Text,
+                CaretBefore = host.Caret,
             });
-            _hostText = text;
-            _hostCaret = caret;
+            host.Text = text;
+            host.Caret = caret;
         }
     }
 
     /// <summary>Front-end/test entry points equivalent to the host keyboard callbacks.</summary>
-    internal void HostTextChanged(string text, int caret) { lock (_lock) PostEdit(_session, text, caret); }
+    internal void HostTextChanged(string text, int caret) { lock (_lock) PostEdit(_session, _hostText, text, caret); }
     internal void HostEnter() { lock (_lock) Post(_session, new Pending(EVENT_PRESS_ENTER, null, 0)); }
     internal void HostClose() { lock (_lock) Post(_session, new Pending(EVENT_PRESS_CLOSE, null, 0)); }
 
@@ -406,21 +411,24 @@ public sealed partial class Ime : HleModule
     void UpdateHostKeyboard()
     {
         ITextInputBackend? backend;
+        HostText host;
         string text;
-        int caret;
+        int caret, session;
         lock (_lock)
         {
-            if (_backend == null || (_text == _hostText && _caret == _hostCaret) || _events.Any(e => e.Before != null))
+            if (_backend == null || (_text == _hostText.Text && _caret == _hostText.Caret) || _events.Any(e => e.Before != null))
             {
                 return;
             }
 
             backend = _backend;
-            text = _hostText = _text;
-            caret = _hostCaret = _caret;
+            text = _text;
+            caret = _caret;
+            session = _session;
+            host = _hostText = new HostText(text, caret);
         }
 
-        backend.SetText(text, caret);
+        backend.SetText(text, caret, (t, c) => PostEdit(session, host, t, c));
     }
 
     /// <summary>The game replaces the text: buffer and state are updated, the caret goes to the end. No UPDATE_TEXT is

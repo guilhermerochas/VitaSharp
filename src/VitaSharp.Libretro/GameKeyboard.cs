@@ -25,9 +25,10 @@ internal sealed class GameKeyboard(TextEntry text, bool circleConfirms, Action<s
     public override bool StaysOpen => true;
 
     /// <summary>The game has another text or caret.</summary>
-    public void Set(string text, int caret)
+    public void Set(string text, int caret, Action<string, int> onTextChanged)
     {
         Text.Set(text, caret);
+        changed = onTextChanged;
     }
 
     public override void Draw(DialogCanvas canvas)
@@ -37,8 +38,8 @@ internal sealed class GameKeyboard(TextEntry text, bool circleConfirms, Action<s
 
     protected override Action Edited()
     {
-        (string now, int caret) = (Text.Text, Text.Caret);
-        return () => changed(now, caret);
+        (string now, int caret, Action<string, int> tell) = (Text.Text, Text.Caret, changed);
+        return () => tell(now, caret);
     }
 
     protected override Action Confirmed() => () => Tell("enter", enter);

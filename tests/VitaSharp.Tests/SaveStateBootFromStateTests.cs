@@ -35,27 +35,33 @@ public sealed class SaveStateBootFromStateTests
     }
 
     /// <summary>A thread of <paramref name="process"/> that counts in its memory and sleeps between counts (A32 loop:
-    /// count, sceKernelDelayThread, again); returns the counter's address.</summary>
+    /// count, sceKernelDelayThread, again); returns the counter's address. The step it counts in is after the counter
+    /// (<see cref="StopCounting"/>), and then the number of its rounds.</summary>
     internal static uint StartCounter(Emulator process, string name)
     {
         uint counter, code;
         using (ProcessScope.Enter(process))
         {
             counter = process.Memory.Alloc(0x10, "test:counter");
-            code = process.Memory.Alloc(0x40, "test:counter code");
+            code = process.Memory.Alloc(0x80, "test:counter code");
             GuestMemory.Fill(counter, 0, 0x10);
-            uint stub = code + 0x30;
+            GuestMemory.W32(counter + 4, 1);
+            uint stub = code + 0x40;
             Linker.WriteHleStub(stub, process.Hle.GetHleFunctionIndex(DelayThread, 0, "SceThreadmgr"), DelayThread);
             uint[] words =
             [
-                0xE59F4018, // ldr r4, [pc, #24]   (the counter)
+                0xE59F4028, // ldr r4, [pc, #40]   (the counter)
                 0xE5945000, // ldr r5, [r4]
-                0xE2855001, // add r5, r5, #1
+                0xE5946004, // ldr r6, [r4, #4]    (the step)
+                0xE0855006, // add r5, r5, r6
                 0xE5845000, // str r5, [r4]
+                0xE5945008, // ldr r5, [r4, #8]    (the rounds)
+                0xE2855001, // add r5, r5, #1
+                0xE5845008, // str r5, [r4, #8]
                 0xE3A00E3E, // mov r0, #0x3E0      (992 us)
                 0xE59FC008, // ldr r12, [pc, #8]   (the delay stub)
                 0xE12FFF3C, // blx r12
-                0xEAFFFFF7, // b to the start
+                0xEAFFFFF3, // b to the start
                 counter,
                 stub,
             ];
@@ -71,6 +77,29 @@ public sealed class SaveStateBootFromStateTests
         return counter;
     }
 
+    /// <summary>The thread of <see cref="StartCounter"/> goes on running and its counter stays at the value returned, also in
+    /// a state saved now: whoever loads it reads that value, however long the thread has run by then.</summary>
+    internal static uint StopCounting(Emulator process, uint counter)
+    {
+        SetStep(process, counter, 0);
+        uint round = Read(process, counter + 8);
+        HleHarness.Until(() => Read(process, counter + 8) > round + 1, "a whole round with the new step");
+        return Read(process, counter);
+    }
+
+    internal static void CountOn(Emulator process, uint counter)
+    {
+        SetStep(process, counter, 1);
+    }
+
+    private static void SetStep(Emulator process, uint counter, uint step)
+    {
+        using (AddressSpace.Use(process.Space))
+        {
+            GuestMemory.W32(counter + 4, step);
+        }
+    }
+
     internal static uint Read(Emulator process, uint address)
     {
         using (AddressSpace.Use(process.Space))
@@ -84,7 +113,7 @@ public sealed class SaveStateBootFromStateTests
     {
         string statePath = Path.Combine(Path.GetTempPath(), $"vitasharp-bootstate-{Guid.NewGuid():N}.vss");
         uint counter;
-        uint saved, before;
+        uint saved;
         string[] modules;
         try
         {
@@ -100,9 +129,10 @@ public sealed class SaveStateBootFromStateTests
                 }
 
                 HleHarness.Until(() => Read(emu, counter) > 5, "the first counts");
-                before = Read(emu, counter);
+                saved = StopCounting(emu, counter);
                 SaveStates.Save(emu, statePath, timeoutMs: 60_000);
-                saved = Read(emu, counter);
+                CountOn(emu, counter); // what the memory of this session is left with is not the saved count
+                HleHarness.Until(() => Read(emu, counter) > saved, "counts after the save");
                 modules = emu.Kernel.Modules.Values.OrderBy(m => m.Uid).Select(m => $"{m.Name} {m.Path} {m.Segments[0].Address:X8}").ToArray();
                 Assert.True(SaveStates.CanBootFromState(statePath));
                 emu.Stop();
@@ -124,11 +154,10 @@ public sealed class SaveStateBootFromStateTests
 
             SaveStates.Load(again, statePath);
             Assert.Equal(0xB007_5747u, Read(again, MarkerAddress));
-            uint loaded = Read(again, counter);
-            // the state holds the count of the moment of the save: between the reads before and after it
-            Assert.True(loaded >= before && loaded <= saved, $"the counter is the saved one ({loaded}; {before} before the save, {saved} after it)");
+            Assert.Equal(saved, Read(again, counter));
             Assert.Single(again.Kernel.Threads, t => t.Name == "VsTestBootCounter");
-            HleHarness.Until(() => Read(again, counter) > loaded + 5, "counts after the boot from the state");
+            CountOn(again, counter);
+            HleHarness.Until(() => Read(again, counter) > saved + 5, "counts after the boot from the state");
             // the program's own main thread runs too (its frame loop presents)
             long frames = Core.Hle.Modules.Display.FramesPresented;
             HleHarness.Until(() => Core.Hle.Modules.Display.FramesPresented > frames + 2, "the title's frame loop after the boot");

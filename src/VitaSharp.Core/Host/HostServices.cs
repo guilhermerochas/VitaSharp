@@ -151,8 +151,10 @@ public interface ITextInputBackend
     void Begin(string initial, int maxLength, int type, bool multiline,
                Action<string, int> onTextChanged, Action onEnter, Action onClose);
     /// <summary>The game replaced the text (sceImeSetText), moved the caret (sceImeSetCaret) or did not take an edit as it was
-    /// typed: the keyboard goes on from this text. Not reported back.</summary>
-    void SetText(string text, int caret);
+    /// typed: the keyboard goes on from this text. Not reported back. <paramref name="onTextChanged"/> takes the place of the
+    /// one before it in the same step as the text: the player may be typing meanwhile, and an edit is always told to the one that
+    /// came with the text it was made in.</summary>
+    void SetText(string text, int caret, Action<string, int> onTextChanged);
     void End();
 }
 

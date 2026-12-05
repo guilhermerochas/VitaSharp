@@ -114,11 +114,11 @@ public sealed unsafe partial class LibretroDevicesTests
         s_input.Clear();
         Call("retro_run");
         Type(8, 8); // backspace
-        host.TextInput.SetText("x", 1);
+        host.TextInput.SetText("x", 1, (text, caret) => events.Add($"after x: {text}|{caret}"));
         Type('y', 'y');
         Type(RetroKeyboard.KeyReturn, '\r');
         Type(RetroKeyboard.KeyEscape, 27);
-        Assert.Equal(["abz|3", "ab|2", "xy|2", "enter", "close"], events);
+        Assert.Equal(["abz|3", "ab|2", "after x: xy|2", "enter", "close"], events);
     }
 
     /// <summary>The button that opened the keyboard types nothing, and the one that ended it reaches the game only when it is

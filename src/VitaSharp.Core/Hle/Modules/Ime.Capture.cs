@@ -32,8 +32,8 @@ public sealed partial class Ime
                 return null;
             }
 
-            string host = _backend == null ? "none" : _hostText == _text && _hostCaret == _caret ? "the same"
-                : string.Create(CultureInfo.InvariantCulture, $"caret {_hostCaret} of {_hostText.Length}");
+            string host = _backend == null ? "none" : _hostText.Text == _text && _hostText.Caret == _caret ? "the same"
+                : string.Create(CultureInfo.InvariantCulture, $"caret {_hostText.Caret} of {_hostText.Text.Length}");
             return string.Create(CultureInfo.InvariantCulture,
                 $"open, caret {_caret} of {_text.Length} characters (at most {_maxLen}), filter {(_filter != 0 ? "yes" : "no")}, {_events.Count} events waiting, host keyboard: {host}");
         }

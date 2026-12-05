@@ -25,6 +25,7 @@ public sealed class AndroidImeDialog(Activity activity) : IImeDialogBackend, ITe
     EditText? _edit;
     int _session;
     bool _suppressEcho;
+    Action<string, int>? _changed;
 
     // ---------------------------------------------------------------- IImeDialogBackend
 
@@ -38,10 +39,14 @@ public sealed class AndroidImeDialog(Activity activity) : IImeDialogBackend, ITe
     public void Begin(string initial, int maxLength, int type, bool multiline, Action<string, int> onTextChanged, Action onEnter, Action onClose) =>
         activity.RunOnUiThread(() => Show("", initial, maxLength, type, multiline, false, null, onTextChanged, onEnter, onClose));
 
-    public void SetText(string text, int caret) => activity.RunOnUiThread(() =>
+    public void SetText(string text, int caret, Action<string, int> onTextChanged) => activity.RunOnUiThread(() =>
     {
-        if (_edit == null)
+        if (_edit == null || _changed == null)
+        {
             return;
+        }
+
+        _changed = onTextChanged;
         _suppressEcho = true; // the change came from the game: not reported back
         _edit.Text = text;
         _edit.SetSelection(Math.Clamp(caret, 0, _edit.Text?.Length ?? 0));
@@ -118,7 +123,9 @@ public sealed class AndroidImeDialog(Activity activity) : IImeDialogBackend, ITe
             edit.TextChanged += (_, _) =>
             {
                 if (!_suppressEcho && session == _session)
-                    changed(edit.Text ?? "", edit.SelectionEnd);
+                {
+                    _changed?.Invoke(edit.Text ?? "", edit.SelectionEnd);
+                }
             };
         edit.EditorAction += (_, e) =>
         {
@@ -143,6 +150,7 @@ public sealed class AndroidImeDialog(Activity activity) : IImeDialogBackend, ITe
         dialog.Window?.SetSoftInputMode(SoftInput.StateAlwaysVisible | SoftInput.AdjustResize);
         _dialog = dialog;
         _edit = edit;
+        _changed = changed;
         dialog.Show();
         edit.RequestFocus();
         var imm = activity.GetSystemService(Context.InputMethodService) as InputMethodManager;
@@ -157,6 +165,7 @@ public sealed class AndroidImeDialog(Activity activity) : IImeDialogBackend, ITe
             imm.HideSoftInputFromWindow(e.WindowToken, HideSoftInputFlags.None);
         _dialog = null;
         _edit = null;
+        _changed = null;
         if (d?.IsShowing == true)
             d.Dismiss();
     }
