@@ -120,13 +120,20 @@ The desktop's `Runner` starts the guest's threads and then only watches them: th
 and it returns. PPSSPP and Dolphin, whose emulators also have threads of their own, keep those threads and make
 `retro_run` the meeting point (PPSSPP `libretro.cpp`: `EmuThreadFunc` runs, `retro_run` takes one frame from it). Here:
 
-1. `retro_input_poll`, then the pad's state is copied for the guest's threads;
+1. the call waits until the guest has lived the vblank period the last call gave it, and takes that period's sound;
 2. a `sceKernelLoadExec` the guest asked for is performed (as the Runner's loop does);
-3. the call waits until the guest has lived the vblank period the last call gave it, takes that period's sound, and gives
-   it the next period;
-4. the sound goes to `retro_audio_sample_batch` and the newest picture to `retro_video_refresh` (the last one again when the
+3. `retro_input_poll`, then the pad's state is copied for the guest's threads: read at the last moment before the guest's
+   next period (as LRPS2 does), not before the wait of step 1;
+4. the guest is given the next period;
+5. when the guest flipped in the period that ended and its picture is not finished yet, the call waits for it, at most
+   5 ms (`PictureWait.cs`, as LRPS2's `retro_run` waits for its frame). The GPU worker finishes it a few ms after the
+   period's end; without the wait it went out one call (16.7 ms) later. One that does not come in time goes out with a later
+   call, as before; after two late ones in a row the call does not wait for a second. No wait while paused, nor after a
+   state is saved or loaded for the pictures before it; the game's end ends a wait. The guest already lives its next
+   period meanwhile: its 60 vblanks a second do not change, and the wait holds no lock but the picture queue's;
+6. the sound goes to `retro_audio_sample_batch` and the newest picture to `retro_video_refresh` (the last one again when the
    guest presented none: a 30 fps game);
-5. when the game exited or crashed, `RETRO_ENVIRONMENT_SHUTDOWN`, once.
+7. when the game exited or crashed, `RETRO_ENVIRONMENT_SHUTDOWN`, once.
 
 The guest lives a period while the frontend shows the picture of the one before. A call that waited for its own period would
 take the whole 16.7 ms and leave the frontend no time before its display's next refresh.
@@ -315,7 +322,8 @@ window's size (Windows); keys of the keyboard have no name there.
 
 Every 600 calls of `retro_run` (ten seconds at 60 Hz) `SpeedLog.cs` writes `libretro: speed:`: the game's frames per second; per frame, the
 GPU thread's work and waits and the game's wait for GPU and display; the time from a button's change to the game's read of it, and from a
-finished picture to the frontend's call that takes it; and the calls per second with the time each part of a call takes, `frontend` being
+finished picture to the frontend's call that takes it, with how many of the calls' waits for a picture (`PictureWait`) got it in
+time and how many ran out; and the calls per second with the time each part of a call takes, `frontend` being
 the time between two calls. A `PERF window` line follows, with the GPU time, the machine's load and, on NVIDIA, the GPU's clocks. Every
 sixth time the log also gets the periodic report of the desktop (`SessionReport.PeriodicLines`: threads, GC, GPU).
 

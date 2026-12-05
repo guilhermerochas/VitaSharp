@@ -31,6 +31,9 @@ internal static unsafe partial class RetroCore
     private static readonly short[] s_silence = new short[800 * 2];
     private static readonly Picture s_black = new();
 
+    /// <summary>The frontend's pad, read into the game once the guest lived its period (<see cref="GameSession.RunFrame"/>).</summary>
+    private static readonly Action<GameSession> s_readInput = ReadInput;
+
     private static GameOpening? s_opening;
     private static GameSearch? s_search;
     private static GameSession? s_session;
@@ -191,13 +194,13 @@ internal static unsafe partial class RetroCore
         }
     }
 
-    /// <summary>One frame: the pad's state goes in, the guest lives one vblank period, its picture and
-    /// sound come out.</summary>
+    /// <summary>One frame: the guest ends the vblank period it was given, the pad's state goes in, it is given the next
+    /// one, and the sound and the picture of the period that ended come out (the picture waited for a moment).</summary>
     public static void Run()
     {
-        if (InputPoll != null)
+        if (s_session == null)
         {
-            InputPoll();
+            PollInput(); // a game reads the pad when its period ends (ReadInput)
         }
 
         if (s_opening is { } opening)
@@ -227,8 +230,7 @@ internal static unsafe partial class RetroCore
         long start = Stopwatch.GetTimestamp(), game = start;
         try
         {
-            session.Devices.Update(RetroInput.Over(InputState));
-            ReadOnlySpan<short> sound = session.RunFrame(Speed());
+            ReadOnlySpan<short> sound = session.RunFrame(Speed(), s_readInput);
             game = Stopwatch.GetTimestamp();
             SendSound(sound);
         }
@@ -239,11 +241,26 @@ internal static unsafe partial class RetroCore
         }
 
         long heard = Stopwatch.GetTimestamp();
+        session.AwaitPicture();
         Show(session.LatestPicture());
-        session.Speed.Add(start, game, heard, Stopwatch.GetTimestamp(), session.Devices.Pad, session.Pictures);
+        session.Speed.Add(start, game, heard, Stopwatch.GetTimestamp(), session.Devices.Pad, session.Pictures, session.PictureWaits);
         if (session.Ended)
         {
             AskShutdown();
+        }
+    }
+
+    private static void ReadInput(GameSession session)
+    {
+        PollInput();
+        session.Devices.Update(RetroInput.Over(InputState), session.FrontendWasAway);
+    }
+
+    private static void PollInput()
+    {
+        if (InputPoll != null)
+        {
+            InputPoll();
         }
     }
 

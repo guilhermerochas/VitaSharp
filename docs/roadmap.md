@@ -3670,6 +3670,13 @@ jogo (`dotnet test`) para saber se uma mudança quebrou algo. Nenhuma mudança �
   - [ ] [P1] Call of Duty: Declassified trava e responde com atraso no RetroArch (04/12/2026): ~18,6 fps em gameplay, contra 27 a 30 no
     desktop no mesmo PC. A causa não está confirmada. No frontend mínimo o mesmo core fez 29,5 fps no combate da 1ª missão (30 s, sem
     travadas). O log do core agora mede cada parte (`libretro: speed:`, docs/notes/libretro.md).
+    - [x] Atraso dos controles no core (nº 41, perf/corepicture): o `retro_run` lê o controle depois de o convidado acabar o
+      período (antes lia antes da espera) e espera até 5 ms pela imagem do flip do período que acabou (`PictureWait.cs`, como
+      o LRPS2); sem ela, a imagem saía no `retro_run` seguinte (+16,7 ms). Fora do limite sai a anterior; dois estouros
+      seguidos descansam 60 chamadas; o ritmo do jogo (60 vblanks/s) não muda. Testes: `PictureWaitTests`,
+      `LibretroCoreTests.APictureFinishedWhileRetroRunWaitsGoesOutInThatCall`. Falta o usuário testar no RetroArch com uma
+      DLL nova: no `vitasharp.log`, a linha `libretro: speed:` deve mostrar "a picture waits" em poucos ms (antes 10,6 a
+      13) e "retro_run waited for N in time" com N perto dos quadros do jogo; e o controle mais rápido no jogo.
   - [ ] Fatia 7: interface Vulkan de hardware do libretro (RETRO_HW_CONTEXT_VULKAN). Custo medido do caminho atual (GTX 1650, Call of
     Duty: Declassified em gameplay, 30 fps, 960x544, frontend mínimo): por imagem, 0,65 ms da GPU copiando para a memória do PC, 0,29 ms
     da thread da GPU e 0,35 ms por chamada de vídeo (cópia de 2 MB no frontend). Somam 1,3 ms, mas em três lugares que trabalham ao mesmo

@@ -17,6 +17,7 @@ internal sealed partial class GameSession : IDisposable
     private readonly FramePace _pace = new();
     private readonly CoreDevices _devices;
     private readonly SystemDialogs _dialogs;
+    private readonly PictureWait _pictureWait = new();
     private volatile bool _ended;
 
     /// <summary>The internal resolution the renderer was made for.</summary>
@@ -61,10 +62,10 @@ internal sealed partial class GameSession : IDisposable
             _emulator.Fatal += (thread, failure) =>
             {
                 Log.Error($"libretro: the game crashed in thread '{thread.Name}': {failure.Message}");
-                _ended = true;
+                End();
             };
-            _emulator.ProcessExited += _ => _ended = true;
-            _emulator.Vita.Power.PoweredOff += () => _ended = true;
+            _emulator.ProcessExited += _ => End();
+            _emulator.Vita.Power.PoweredOff += End;
             _emulator.MainThreadStarting += () =>
             {
                 _pace.Start();
@@ -89,6 +90,12 @@ internal sealed partial class GameSession : IDisposable
 
     public PictureQueue Pictures { get; } = new();
 
+    /// <summary>This call of retro_run ended a time without calls (the frontend's menu).</summary>
+    public bool FrontendWasAway => _pace.WasAway;
+
+    /// <summary>The waits of retro_run for the picture of the period's flip.</summary>
+    public PictureWait PictureWaits => _pictureWait;
+
     /// <summary>The log's line of how fast the game runs.</summary>
     public SpeedLog Speed { get; }
 
@@ -101,7 +108,9 @@ internal sealed partial class GameSession : IDisposable
     /// <summary>Gives the guest one more vblank period of its time, and returns the sound of the one it was given last
     /// (interleaved stereo, valid until the next call).</summary>
     /// <param name="speed">How fast the guest may live it (1 = the Vita's speed).</param>
-    public ReadOnlySpan<short> RunFrame(double speed)
+    /// <param name="readInput">Reads the player's devices, at the last moment before the guest's next period (as LRPS2
+    /// does): the wait for the period's end comes before it.</param>
+    public ReadOnlySpan<short> RunFrame(double speed, Action<GameSession> readInput)
     {
         if (_ended)
         {
@@ -119,8 +128,26 @@ internal sealed partial class GameSession : IDisposable
             _dialogs.CloseAny();
         }
 
+        readInput(this);
         _pace.NextPeriod(speed);
         return sound;
+    }
+
+    /// <summary>After <see cref="RunFrame"/>: waits a moment for the picture of a flip the guest made in the period that
+    /// ended (<see cref="PictureWait"/>); the guest already lives its next period meanwhile.</summary>
+    public void AwaitPicture()
+    {
+        if (!_ended)
+        {
+            _pictureWait.Await(Pictures, Volatile.Read(ref Display.FramesPresented), EmulationPause.IsPaused);
+        }
+    }
+
+    /// <summary>The game is over: a wait for its picture ends.</summary>
+    private void End()
+    {
+        _ended = true;
+        Pictures.Stop();
     }
 
     public void Dispose()

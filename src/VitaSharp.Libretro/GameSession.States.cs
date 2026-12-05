@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using VitaSharp.Core;
+using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Util;
 
@@ -25,6 +26,7 @@ internal sealed partial class GameSession
         finally
         {
             _pace.CatchUp();
+            _pictureWait.Forget(Volatile.Read(ref Display.FramesPresented), Pictures.Published); // pictures in flight may be gone with the renderer
             _pace.Leave();
         }
 
@@ -63,6 +65,7 @@ internal sealed partial class GameSession
         {
             SaveStates.Restored -= GoOnFromState;
             _pace.CatchUp();
+            _pictureWait.Forget(Volatile.Read(ref Display.FramesPresented), Pictures.Published); // pictures in flight may be gone with the renderer
             _pace.Leave();
         }
 
