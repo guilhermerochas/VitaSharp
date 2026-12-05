@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 
 namespace VitaSharp.Renderer.Vulkan;
 
@@ -35,11 +36,31 @@ public static partial class Pvrtc
         public readonly C[] UpB = new C[32];
     }
 
+    /// <summary>
+    /// The fewest words a level has in each direction. PVRTC-I levels are at least 2x2 words (8x8 texels at 4 bpp,
+    /// 16x8 at 2 bpp); PVRTC-II levels are one word (4x4 or 8x4 texels) and below: the IMG_texture_compression_pvrtc2
+    /// image sizes (ceil(w/4) * ceil(h/4) * 8 bytes at 4 bpp) and the PowerVR SDK's minimum dimensions. Table Top
+    /// Tanks packs a 64x64 PVRTC-II chain in 0xAC0 bytes (8x8 one 2x2-word level, then 4x4, 2x2 and 1x1 one word
+    /// each): with the PVRTC-I minimum, its 2x2 and 1x1 levels were read from the next texture and the minified
+    /// effect turned blue.
+    /// </summary>
+    public static uint MinWords(bool ii) => ii ? 1u : 2u;
+
+    /// <summary>Bytes of one level: words of 8 bytes, at least <see cref="MinWords"/> in each direction, in a power-of-two grid.</summary>
+    public static int LevelBytes(uint width, uint height, bool twoBpp, bool ii)
+    {
+        uint wordWidth = twoBpp ? 8u : 4u;
+        uint nx = BitOperations.RoundUpToPowerOf2(Math.Max((width + wordWidth - 1) / wordWidth, MinWords(ii)));
+        uint ny = BitOperations.RoundUpToPowerOf2(Math.Max((height + 3) / 4, MinWords(ii)));
+        return (int)(nx * ny * 8);
+    }
+
     /// <summary>Decodes to RGBA8; the result is pooled (dispose it once copied).</summary>
     public static Texels Decode(ReadOnlySpan<byte> src, uint width, uint height, bool twoBpp, bool ii)
     {
         int ww = twoBpp ? 8 : 4, wh = 4;
-        int tw = Math.Max((int)width, ww * 2), th = Math.Max((int)height, wh * 2);
+        int minWords = (int)MinWords(ii);
+        int tw = Math.Max((int)width, ww * minWords), th = Math.Max((int)height, wh * minWords);
         int nx = (tw + ww - 1) / ww, ny = (th + wh - 1) / wh;
         tw = nx * ww;
         th = ny * wh;

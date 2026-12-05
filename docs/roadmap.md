@@ -7068,6 +7068,21 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
+- [x] [P2][S] **Mips pequenos de PVRTC-II lidos da textura seguinte** (05/12/2026). Correção feita (fix/argfx), falta o usuário
+  testar. Os níveis 2x2 e 1x1 de PVRTC-II eram lidos com o mínimo do PVRTC-I (2x2 palavras, 32 bytes). No PVRTC-II, um nível ocupa
+  no mínimo uma palavra (8 bytes): é o que dão os tamanhos da extensão IMG_texture_compression_pvrtc2 e as dimensões mínimas do
+  PowerVR SDK, e as cadeias do Table Top Tanks deixam 0x40 bytes para os níveis 8x8..1x1. O renderizador (layout, decodificação
+  e transcodificação para ASTC) e o GLES do Piglet passam a usar 1 palavra para PVRTC-II; o PVRTC-I continua com 2x2. Testes:
+  `PvrtcDecodeTests`. O que testar: nada visível no relato do Table Top Tanks; texturas PVRTC-II vistas de longe não pegam mais
+  cores de outra textura.
+- [ ] [P2][M] **Table Top Tanks (PCSA00048), modo AR: anel azul-roxo listrado ao coletar um ponto de passagem; tanque
+  rosa-esbranquiçado com rastros azuis** (05/12/2026, em andamento, fix/argfx). No dump da 2ª captura F8, o anel é o draw 206 de
+  `replay-gpu --trace-draws=11601`. O programa (fs BE5E88B6) faz cor = t0.rgb * t1.rgb / t1.a e alfa = t0.a * 0,86. t0 é uma
+  textura PVRTC-II ciano/branca com listras; t1 (0x62D808A0) é PVRTC-II azul puro com alfa ~0,07. Com esses dados, o azul vem do
+  próprio jogo, e a correção acima não muda o quadro (replay igual). Falta:
+  - confirmar com um vídeo do console real se o anel é azul;
+  - conferir a decodificação do alfa translúcido do PVRTC-II (o bit extra do alfa da cor B) contra a referência da Imagination;
+  - analisar o tanque rosa da 1ª captura (+4,4 a +8,6 s) com `--probe`.
 - [x] [P1][M] **Core libretro: salvar estado (`retro_serialize`) travou para sempre no TestGame** (04/12/2026), 2 de 2, no teste de
   mutex. Corrigido (fix/serializehang, falta testar): uma thread à frente do tempo real dormia, antes de bloquear, com o lock do objeto
   em que bloqueia; com a emulação pausada o relógio não anda, e o salvamento esperava esse lock. O defeito era do núcleo comum. Teste:

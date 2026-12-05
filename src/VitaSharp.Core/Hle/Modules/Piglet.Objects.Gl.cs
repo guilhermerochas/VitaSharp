@@ -233,7 +233,8 @@ public sealed partial class Piglet
             if (f.Compressed)
             {
                 uint bw = Math.Max(Align(pw, (uint)f.BlockW) / (uint)f.BlockW, 1), bh = Math.Max(Align(ph, (uint)f.BlockH) / (uint)f.BlockH, 1);
-                if (f.Pvrtc) { bw = Math.Max(bw, 2); bh = Math.Max(bh, 2); }
+                bw = Math.Max(bw, (uint)f.MinBlocks);
+                bh = Math.Max(bh, (uint)f.MinBlocks);
                 rowPitch = bw * (uint)f.BlockBytes;
                 bytes = rowPitch * bh;
                 if (swizzled && !pow2 && !f.Pvrtc)
@@ -551,7 +552,8 @@ public sealed partial class Piglet
     static int CompressedSize(PgTexFormat f, int w, int h)
     {
         int bw = (w + f.BlockW - 1) / f.BlockW, bh = (h + f.BlockH - 1) / f.BlockH;
-        if (f.Pvrtc) { bw = Math.Max(bw, 2); bh = Math.Max(bh, 2); }
+        bw = Math.Max(bw, f.MinBlocks);
+        bh = Math.Max(bh, f.MinBlocks);
         return bw * bh * f.BlockBytes;
     }
 

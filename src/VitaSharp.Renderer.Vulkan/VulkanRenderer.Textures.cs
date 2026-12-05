@@ -1706,6 +1706,21 @@ public sealed unsafe partial class VulkanRenderer
 
     private static uint Align(uint v, uint a) => (v + a - 1) / a * a;
 
+    /// <summary>Tests: where each level of a texture's mip chain starts, and the bytes of the whole chain.</summary>
+    internal static (uint[] Offsets, uint TotalBytes) MipChainForTests(GxmTextureDesc gxmTextureDesc)
+    {
+        TexFormatInfo info = Formats.Texture(GxmFormats.BaseOf(gxmTextureDesc.Format));
+        uint mips = gxmTextureDesc.MipCount;
+        TexLayout layout = ComputeLayout(gxmTextureDesc, info, gxmTextureDesc.Width, gxmTextureDesc.Height, mips, 1);
+        uint[] offsets = new uint[mips];
+        for (int m = 0; m < mips; m++)
+        {
+            offsets[m] = layout.Levels[m].Offset;
+        }
+
+        return (offsets, layout.TotalBytes);
+    }
+
     private static TexLayout ComputeLayout(GxmTextureDesc gxmTextureDesc, TexFormatInfo info, uint w, uint h, uint mips, uint faces)
     {
         var levels = new MipChain();
@@ -1713,6 +1728,9 @@ public sealed unsafe partial class VulkanRenderer
         bool swizzled = type is GxmTextureDesc.TypeSwizzled or GxmTextureDesc.TypeCube or GxmTextureDesc.TypeSwizzledArbitrary or GxmTextureDesc.TypeCubeArbitrary;
         bool pow2 = type is GxmTextureDesc.TypeSwizzled or GxmTextureDesc.TypeCube;
         bool mipmappedLayout = mips > 1 && gxmTextureDesc.MipCountRaw != 0xF;
+        // by the base format: GPUs that transcode PVRTC to ASTC (AstcFromPvrtc) lay it out the same way
+        TexBase baseFormat = GxmFormats.BaseOf(gxmTextureDesc.Format);
+        bool pvrtc = baseFormat is TexBase.PVRT2BPP or TexBase.PVRT4BPP or TexBase.PVRTII2BPP or TexBase.PVRTII4BPP;
         uint offset = 0;
         for (uint m = 0; m < mips; m++)
         {
@@ -1735,10 +1753,12 @@ public sealed unsafe partial class VulkanRenderer
             else if (info.Compressed)
             {
                 uint bw = Math.Max(Align(pw, (uint)info.BlockW) / (uint)info.BlockW, 1), bh = Math.Max(Align(ph, (uint)info.BlockH) / (uint)info.BlockH, 1);
-                if (info.Convert == TexConvert.Pvrtc)
+                if (pvrtc)
                 {
-                    bw = Math.Max(bw, 2);
-                    bh = Math.Max(bh, 2);
+                    // PVRTC-I levels take at least 2x2 words, PVRTC-II levels one word (Pvrtc.MinWords)
+                    uint minWords = Pvrtc.MinWords(baseFormat is TexBase.PVRTII2BPP or TexBase.PVRTII4BPP);
+                    bw = Math.Max(bw, minWords);
+                    bh = Math.Max(bh, minWords);
                 }
                 rowPitch = bw * (uint)info.BlockBytes;
                 bytes = rowPitch * bh;
@@ -1746,7 +1766,7 @@ public sealed unsafe partial class VulkanRenderer
                 // level reaches the morton index of its last block. Croixleur Sigma's 960x40 UBC3 banners span 61120
                 // bytes, not 38400; the texture cache and GPU dumps covered only the first 38400 (the right third
                 // of the banner was lost in replays)
-                if (swizzled && !pow2 && info.Convert != TexConvert.Pvrtc)
+                if (swizzled && !pow2 && !pvrtc)
                 {
                     bytes = Math.Max(bytes, (TextureLayout.Morton(bw - 1, bh - 1, BitOperations.RoundUpToPowerOf2(bw), BitOperations.RoundUpToPowerOf2(bh)) + 1) * (uint)info.BlockBytes);
                 }

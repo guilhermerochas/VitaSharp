@@ -133,16 +133,14 @@ public static class TextureDecoder
             {
                 TexBase bf = GxmFormats.BaseOf(gxmTextureDesc.Format);
                 bool two = bf is TexBase.PVRT2BPP or TexBase.PVRTII2BPP, ii = bf is TexBase.PVRTII2BPP or TexBase.PVRTII4BPP;
-                uint nx = BitOperations.RoundUpToPowerOf2(Math.Max((w + (two ? 7u : 3u)) / (two ? 8u : 4u), 2)), ny = BitOperations.RoundUpToPowerOf2(Math.Max((h + 3) / 4, 2));
-                return Pvrtc.Decode(Mem(addr, (int)(nx * ny * 8)), w, h, two, ii);
+                return Pvrtc.Decode(Mem(addr, Pvrtc.LevelBytes(w, h, two, ii)), w, h, two, ii);
             }
             if (info.Convert == TexConvert.AstcFromPvrtc)
             {
                 // GPUs without BCn but with ASTC: PVRTC decoded, then encoded as ASTC 4x4 (AstcTranscoder)
                 TexBase bf = GxmFormats.BaseOf(gxmTextureDesc.Format);
                 bool two = bf is TexBase.PVRT2BPP or TexBase.PVRTII2BPP, ii = bf is TexBase.PVRTII2BPP or TexBase.PVRTII4BPP;
-                uint nx = BitOperations.RoundUpToPowerOf2(Math.Max((w + (two ? 7u : 3u)) / (two ? 8u : 4u), 2)), ny = BitOperations.RoundUpToPowerOf2(Math.Max((h + 3) / 4, 2));
-                return AstcTranscoder.FromPvrtc(bf, Mem(addr, (int)(nx * ny * 8)), w, h, two, ii);
+                return AstcTranscoder.FromPvrtc(bf, Mem(addr, Pvrtc.LevelBytes(w, h, two, ii)), w, h, two, ii);
             }
             uint bw = (w + 3) / 4, bh = (h + 3) / 4;
             int bb = info.BlockBytes;

@@ -27,6 +27,11 @@ sealed record PgTexFormat(uint GlInternal, uint GxmFormat, int Bpp, bool Compres
     uint ColorFormat = 0xFFFFFFFF)
 {
     public bool Renderable => ColorFormat != 0xFFFFFFFF;
+
+    /// <summary>The fewest blocks a level of this format has in each direction: PVRTC-I levels take at least 2x2
+    /// words, PVRTC-II (GXM base formats 0x82000000 and 0x83000000) one word, like the other block formats
+    /// (IMG_texture_compression_pvrtc2 image sizes; the renderer's Pvrtc.MinWords).</summary>
+    public int MinBlocks => Pvrtc && (GxmFormat & 0xFF000000) is not (0x82000000 or 0x83000000) ? 2 : 1;
 }
 
 /// <summary>A texture object (2D or cube map).</summary>
