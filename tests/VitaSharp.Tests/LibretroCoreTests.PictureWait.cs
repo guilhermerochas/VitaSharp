@@ -44,16 +44,30 @@ public sealed unsafe partial class LibretroCoreTests
                 Volatile.Write(ref released, queue.HasWaiter ? 1 : 2);
             };
 
+            // the pictures the frontend got before the call that waits, and in it
+            nint sentBefore = s_lastPixels;
+            nint sentLast = s_lastPixels;
             var hang = Stopwatch.StartNew();
             do
             {
+                if (s_lastPixels != 0)
+                {
+                    sentBefore = s_lastPixels;
+                }
+
                 Call("retro_run");
+                sentLast = s_lastPixels;
                 Assert.True(hang.Elapsed < TimeSpan.FromMinutes(1), string.Join('\n', s_log));
             }
             while (Volatile.Read(ref released) == 0);
 
             Assert.Equal(1, released); // without the wait no call waits, and the picture goes out a call later
-            Assert.Equal(heldPixels, s_lastPixels);
+            Assert.NotEqual(0, heldPixels);
+
+            // a new picture in that very call: the one held, or a newer one when the guest flipped again before the call took
+            // it; never the one before, nor a repeat (null)
+            Assert.NotEqual(0, sentLast);
+            Assert.NotEqual(sentBefore, sentLast);
         }
         finally
         {
