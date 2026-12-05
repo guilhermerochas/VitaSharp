@@ -80,6 +80,11 @@ public sealed partial class NearUtil
     /// back. Null when the program never used it.</summary>
     internal string? CaptureLine()
     {
+        if (FirmwareClientPath() is { } client)
+        {
+            return FirmwareCaptureLine(client);
+        }
+
         if (_calls == 0)
         {
             return null;
@@ -88,6 +93,38 @@ public sealed partial class NearUtil
         string initialize = _initializeCall.Length == 0 ? "not initialized" : $"{_initializeCall} -> 0x{_initializeResult:X8}";
         string gift = _util.Gift != null || _utility.Gift != null ? "a gift left by the program" : "no gift left";
         return $"near: answered by the HLE (no Near server: 0 neighbours, 0 discovered gifts, {gift}); {initialize}; last call {_lastCall} -> 0x{_lastResult:X8}; {_calls} calls";
+    }
+
+    /// <summary>The libipmi server pipe of the firmware's Near service ("&lt;service&gt;ServerMP", libipmi 3.74).</summary>
+    internal const string ServicePipe = "NearUtilServiceServerMP";
+
+    /// <summary>The firmware client module file name (the sysmodule loads it when the shell runs).</summary>
+    private const string FirmwareClientFile = "libSceNearUtil.suprx";
+
+    /// <summary>Where this process loaded the firmware's libSceNearUtil from, or null when the HLE is its client.</summary>
+    private string? FirmwareClientPath()
+    {
+        foreach (Loader.LoadedModule module in K.Modules.Values)
+        {
+            // a fixed file name of the firmware (the sysmodule's module), not a choice of behaviour by name
+            if (module.Path.EndsWith(FirmwareClientFile, StringComparison.OrdinalIgnoreCase))
+            {
+                return module.Path;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The capture line when the firmware's client talks to the shell's service: whether the service's server
+    /// pipe is up and which process holds it (a client waits while the pipe's creator is the process it connected to).</summary>
+    private string FirmwareCaptureLine(string client)
+    {
+        Kernel.MsgPipe? server = Emu.Vita.Objects.All<Kernel.MsgPipe>().FirstOrDefault(p => p.Name == ServicePipe && !p.IsDeleted);
+        string service = server == null
+            ? $"{ServicePipe} not up (the shell starts NPXS10032 on \"nearutil:\")"
+            : $"{ServicePipe} up in process 0x{server.OwnerPid:X}";
+        return $"near: answered by the firmware (client {client}, service {service}); the HLE is not called";
     }
 
     // ---------------------------------------------------------------- the client

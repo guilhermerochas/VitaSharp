@@ -1,7 +1,7 @@
 /*
  * System: RTC and calendar helpers, system parameters (language, enter button, time zone, date format), power and
  * battery, display refresh, memory, network presence (no traffic), the system-only registry syscalls and shader
- * compiler module refused to a game, and the message and IME dialogs.
+ * compiler module refused to a game, Near without a shell, and the message and IME dialogs.
  */
 #include <stdio.h>
 #include <string.h>
@@ -739,6 +739,65 @@ static void check_marlin_refused(void)
                  (unsigned int)state);
 }
 
+/*
+ * Near (sysmodule 0x2B, libSceNearUtil). On the console the module asks the shell for "nearutil:", which starts the
+ * background application NPXS10032, and talks to its IPMI service "NearUtilService"; that service only reads and writes
+ * a database of the console, so without Sony's Near server Initialize succeeds and nobody was met and no gift was found.
+ * This run has no shell: the emulator answers those same results (with the shell the firmware's own client and
+ * service answer instead). VitaSDK ships the stubs (libSceNearUtil_stub) but no declarations.
+ */
+#define SYSMODULE_NEAR_UTIL 0x2B
+#define NEAR_WORK_SIZE (256 * 1024)
+
+typedef struct NearCommunicationId
+{
+    char data[9];
+    char terminator;
+    unsigned char number;
+    char padding;
+} NearCommunicationId;
+
+typedef struct NearWorkMemory
+{
+    void *buffer;
+    unsigned int size;
+} NearWorkMemory;
+
+int sceNearInitialize(const NearCommunicationId *commId, const NearWorkMemory *memory, unsigned int version);
+int sceNearFinalize(const NearCommunicationId *commId);
+int sceNearGetNeighbors(unsigned int *count, void **list);
+int sceNearGetDiscoveredGifts(unsigned int *count, void **list);
+
+static uint8_t g_nearWork[NEAR_WORK_SIZE];
+static uint8_t g_nearEntries[5][0x200];
+/* the lists are arrays of pointers to the entries the call fills */
+static void *g_nearList[5] = {g_nearEntries[0], g_nearEntries[1], g_nearEntries[2], g_nearEntries[3],
+                              g_nearEntries[4]};
+
+static void check_near(void)
+{
+    int loaded = sceSysmoduleLoadModule(SYSMODULE_NEAR_UTIL);
+    NearCommunicationId commId;
+    memset(&commId, 0, sizeof(commId));
+    memcpy(commId.data, "NPWR01234", 9);
+    NearWorkMemory memory = {g_nearWork, NEAR_WORK_SIZE};
+    int initialized = sceNearInitialize(&commId, &memory, 1);
+    result_check(AREA, "near_initialize_without_shell", loaded == 0 && initialized == 0, "load 0x%08X initialize 0x%08X",
+                 (unsigned int)loaded, (unsigned int)initialized);
+    unsigned int neighbors = 5;
+    unsigned int gifts = 5;
+    int neighborResult = sceNearGetNeighbors(&neighbors, g_nearList);
+    int giftResult = sceNearGetDiscoveredGifts(&gifts, g_nearList);
+    result_check(AREA, "near_counts_zero_without_shell",
+                 neighborResult == 0 && giftResult == 0 && neighbors == 0 && gifts == 0,
+                 "neighbors 0x%08X count %u gifts 0x%08X count %u", (unsigned int)neighborResult, neighbors,
+                 (unsigned int)giftResult, gifts);
+    if (initialized == 0)
+    {
+        sceNearFinalize(&commId);
+    }
+}
+
 void test_system_run(bool withDialogs)
 {
     if (!withDialogs)
@@ -759,6 +818,7 @@ void test_system_run(bool withDialogs)
         check_appmgr_launch_by_uri();
         check_mgvideo_refused();
         check_marlin_refused();
+        check_near();
         return;
     }
     app_show_progress("System", "message dialog ...");

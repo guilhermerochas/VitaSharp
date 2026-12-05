@@ -96,7 +96,7 @@ item (ad hoc, Venezia, codecs CELP, porta USB de dispositivo) ficam na tabela de
 | Remote Play do PS4 (NPXS10013 "PS4 Link") | item novo | abre a escolha (Remote Play / Second Screen); a `libSceTeleportClient` é só HLE de argumentos (`SystemFallback.TeleportSulphaPromoter.cs`) |
 | Remote Play do PS3 (NPXS10012) | item novo | abre e desenha o guia de registro e o campo do número (`system-apps.md`); sem conexão |
 | Modelo PS TV (VTE-1000) | já tem item | work plan "Modelo PS TV (VTE-1000), o que falta"; seção acima |
-| Near (NPXS10000, `libSceNearUtil`) | item novo | o app abre até as páginas de introdução (fix/system-apps-7); os jogos veem um console sem o servidor Near (`Hle/Modules/Near.Client.cs`, `NearHleTests`): inicializa, ninguém por perto; o serviço do próprio firmware ainda não responde a eles |
+| Near (NPXS10000, `libSceNearUtil`) | item novo | o app abre até as páginas de introdução (fix/system-apps-7); os jogos veem um console sem o servidor Near (`Hle/Modules/Near.Client.cs`, `NearHleTests`): inicializa, ninguém por perto; com o shell aberto respondem o cliente do firmware (sysmodule 0x2B) e o NearUtilService do NPXS10032 (`NearServiceTests`) |
 | Party (NPXS10001, `SceNpParty`, voz) | item novo | o app abre até "Sign up for PSN"; `sceNpPartyGetState` = sem party (`docs/hle/E2-np.md`) |
 | Content Manager: lado do cartão de memória (NPXS10026) | já funciona | menu e "Manage Content on Memory Card" rodam do app do firmware (`system-apps.md`; work plan "Validar a fundo TODOS os apps do sistema", [x]) |
 | Content Manager por USB (PC, PS3) | já tem item | work plan "Porta USB de dispositivo conectada a um host emulado" |

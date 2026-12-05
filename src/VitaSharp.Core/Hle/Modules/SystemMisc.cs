@@ -158,6 +158,14 @@ public sealed partial class SystemMisc : HleModule
             int r = TryLoadModuleLle(lib, args, argp, out start);
             if (r < 0) return r;
         }
+        else if (ShellServiceClient(id) is { } clientLib)
+        {
+            int clientResult = TryLoadModuleLle(clientLib, args, argp, out start);
+            if (clientResult < 0)
+            {
+                return clientResult;
+            }
+        }
         else if (PublicSysmodules.TryGetValue(id, out var files) && files.Where(FirmwareOnly).ToArray() is { Length: > 0 } fwOnly)
         {
             // libraries the HLE knows nothing of: the firmware's module, as the Vita loads it (HLE first, then the real one)
@@ -191,6 +199,32 @@ public sealed partial class SystemMisc : HleModule
         [0x0039] = "libsmart",     // SMART
         [0x0055] = "libSceJson",   // JSON
     };
+
+    /// <summary>
+    /// Sysmodules whose firmware module is only the client of a service the shell runs for it (FW 3.74):
+    /// libSceNearUtil asks the shell for "nearutil:", which starts the background application NPXS10032, and talks to
+    /// its IPMI service "NearUtilService". With the shell running, the firmware's client is loaded and the firmware's
+    /// service answers the program (a gift it leaves reaches the near application's database); without a shell the HLE
+    /// stands in for the client and the service (<see cref="NearUtil"/>), unchanged.
+    /// </summary>
+    static readonly Dictionary<uint, string> ShellServiceSysmodules = new()
+    {
+        [0x002B] = "libSceNearUtil", // NEAR_UTIL
+    };
+
+    /// <summary>The firmware client module of sysmodule <paramref name="id"/> when the shell that starts its service
+    /// runs (up past its boot, and not this process), else null: the HLE answers.</summary>
+    internal string? ShellServiceClient(uint id)
+    {
+        if (!ShellServiceSysmodules.TryGetValue(id, out string? lib))
+        {
+            return null;
+        }
+
+        Emulator? shell = Emu.Vita.Shell;
+        bool served = shell != null && !ReferenceEquals(shell, Emu) && Emu.Vita.ShellUp;
+        return served ? lib : null;
+    }
 
     /// <summary>
     /// The public sysmodule ids and the vs0:sys/external modules each one loads (psp2/sysmodule.h ids; module lists as
@@ -329,7 +363,7 @@ public sealed partial class SystemMisc : HleModule
             return 0;
         }
         if (HleImplemented.Contains(lib)) Log.Info($"sceSysmoduleLoadModule: {lib} -> HLE");
-        else if (HleFallback.Contains(lib)) Log.Info($"sceSysmoduleLoadModule: {lib}.suprx not installed (no firmware) -> HLE");
+        else if (HleFallback.Contains(lib) || ShellServiceSysmodules.ContainsValue(lib)) Log.Info($"sceSysmoduleLoadModule: {lib}.suprx not installed (no firmware) -> HLE");
         else Log.WarnOnce($"sysmodule-{lib}", $"sceSysmoduleLoadModule: {lib}.suprx not found in app0:sce_module or vs0:sys/external " +
                                               $"(install the firmware to provide it); its functions stay unimplemented");
         return 0;
