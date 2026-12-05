@@ -1,6 +1,6 @@
 # Import stubs for firmware libraries VitaSDK has no stubs for (vita-libs-gen database, built by the Makefile into
-# build/stubs). Names are the NIDs: these functions have no public name. Library NIDs from the FW 3.74 modules'
-# export tables (os0:kd/mgvideo.skprx, os0:kd/marlin_hci.skprx).
+# build/stubs). Names are the NIDs where the function has no public name. Library NIDs from the FW 3.74 modules'
+# export tables (os0:kd/mgvideo.skprx, os0:kd/marlin_hci.skprx, os0:us/libkernel.suprx for SceKernelForMono).
 version: 2
 firmware: 3.60
 modules:
@@ -26,3 +26,14 @@ modules:
           SceMarlinHci_E8A352C2: 0xE8A352C2
           SceMarlinHci_C3E201D5: 0xC3E201D5
           SceMarlinHci_A626EBBC: 0xA626EBBC
+  SceKernelForMono:
+    nid: 0x00000000
+    libraries:
+      SceKernelForMono:
+        kernel: false
+        nid: 0x5FEEA076
+        functions:
+          sceKernelWaitExceptionForMono: 0x1BECC64C
+          sceKernelGetThreadContextForMono: 0xAD210F16
+          sceKernelSetThreadContextForMono: 0x92A0964D
+          sceKernelResumeThreadForMono: 0x9A6D085B
