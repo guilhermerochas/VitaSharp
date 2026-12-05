@@ -243,7 +243,7 @@ Skullgirls: 14 fragment texture units, no draw skipped; 2X scenes would render w
 
 **Tile-based load/store (counters, adreno profile):** depth/stencil stores discarded at scene end - Knightin'+
 2225 of 2241 renderings, Skullgirls 1805 of 2704, Killzone 6997 of 97821 (Killzone breaks each scene into ~13
-renderings for texture uploads and copies; only the last one can discard, see the roadmap item). Colour always
+renderings for texture uploads and copies; only the last one can discard, see the work plan item). Colour always
 loads and stores.
 
 **Frame rates** (noisy, shared PC): kz_skin 28.0 (branch) / 28.4 (base) / 27.2 fps (adreno profile), knightin_boot

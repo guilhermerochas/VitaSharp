@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.md sha256=2056d8bddc551c01b318f32f852e118ffb2957529d21eb4a387253ee471354b0 -->
+<!-- pair: psp-compat.md sha256=f6dd5e0524d0791e8a4c956047fe18bdad574b02e22476aef629481dabbe893a -->
 # Núcleo de compatibilidade PSP (SceCompat, ScePspemu, Allegrex)
 
 *English: [psp-compat.md](psp-compat.md).*
@@ -23,7 +23,7 @@ interrupções por uma SRAM compartilhada e uma caixa de correio (mailbox). Tít
 emulador `pops` do lado PSP, com ajuda do ScePspemu na tela e no áudio); o PocketStation é emulado no lado ARM pelo
 ScePspemu.
 
-Provas de que o núcleo de compatibilidade é MIPS (a nota do roadmap de 10/11 dizia "um núcleo ARM", o que está
+Provas de que o núcleo de compatibilidade é MIPS (a nota do plano de trabalho de 10/11 dizia "um núcleo ARM", o que está
 errado):
 
 - O Adrenaline, depois que o núcleo avisa que subiu, troca a palavra no endereço de usuário `0x70602D70` (janela +
@@ -386,7 +386,7 @@ tomam um caminho curto enquanto os prefixos S, T e D estão em repouso. Todo o r
 
 ### Boot aberto
 
-Boot próprio do kernel do PSP para quem não tem o `pcbc.bin` (item do roadmap "`pcbc` aberto", fatias a-g; o
+Boot próprio do kernel do PSP para quem não tem o `pcbc.bin` (item do work plan "`pcbc` aberto", fatias a-g; o
 `pcbc.bin` do usuário continua tendo preferência quando existe). No Vita, o `pcbc` decifrado é o código de "reboot" do
 PSP 6.6x em `0x88600000` (Jpcsp `reboot.java`: base do reboot = início do kernel + `0x600000`): lê arquivos da tabela do
 pcff pelo nome (Adrenaline `payloadex`: `sceKernelBootLoadFile(BootFile{nome, buffer, tamanho})`), confere o
@@ -622,7 +622,7 @@ que falta ou está inválido (`missing`, `empty`, `too-large`, `not-word-aligned
 
 ## 4. Plano
 
-Fases (tamanhos como no roadmap: `[M]` horas, `[G]` um dia ou mais):
+Fases (tamanhos como no work plan: `[M]` horas, `[G]` um dia ou mais):
 
 1. **Primeira entrega mínima testável [G, ~2-3 dias].** Um interpretador inteiro do Allegrex (sem FPU/VFPU) numa
    thread de guest própria; a visão de endereços do PSP sobre a janela do SceCompat (as quatro janelas do Grab, o

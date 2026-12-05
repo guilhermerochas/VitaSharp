@@ -17,7 +17,7 @@
 # - no charset: a few sources keep a UTF-8 BOM (both are valid UTF-8, tests/VitaSharp.Tests/SourceEncodingTests);
 # - file-scoped namespaces stay (the guide has no rule about it; block-scoped would re-indent every line of every file);
 # - a block after `case X:` is not indented again (the existing layout; the guide does not name it);
-# - rule 16 (non-ASCII as \uXXXX) is not applied: the user-interface texts are Portuguese (docs/roadmap.md);
+# - rule 16 (non-ASCII as \uXXXX) is not applied: the user-interface texts are Portuguese;
 # - analyzers that rewrite code shape in ways that change codegen or allocate on hot paths (JIT/interpreter dispatch,
 #   ARM/USSE translators, renderer worker, uniform arena, texture upload, audio decode) are off; see "Performance".
 

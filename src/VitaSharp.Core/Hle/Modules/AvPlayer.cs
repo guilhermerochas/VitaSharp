@@ -338,7 +338,7 @@ public sealed partial class AvPlayer : HleModule
     /// when this is more than ~200 ms behind its own time, so the answer moves one picture per call with the firmware's
     /// one-picture pacing (see NextPictureDue); a clock that ran on its own kept it from asking at all (64 pictures in
     /// 150 s in a desktop re-run of the campaign intro, 14/11/2026). With sound the firmware answers the time of the
-    /// last sound handed out; here it is still the last picture's (docs/roadmap.md).
+    /// last sound handed out; here it is still the last picture's.
     /// </summary>
     [Hle]
     ulong sceAvPlayerCurrentTime(uint handle)

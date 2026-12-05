@@ -449,7 +449,7 @@ public static class ShaderGenerator
     /// draws without culling. Zero Time Dilemma (cull CW) negates the normal of its two-sided lighting when it is zero:
     /// with front faces set the characters' shading matches a real Vita, with 0 every face was lit as a back face.
     /// Tearaway's paper (cull none) picks its second set of colours when it is zero: the sun's rays get the Vita's dark
-    /// torn edges with 0 and a green outline with the facing (docs/roadmap.md). Debug: VITASHARP_G16=front-always (the
+    /// torn edges with 0 and a green outline with the facing. Debug: VITASHARP_G16=front-always (the
     /// facing in every draw)|zero|back. Part of the cache key of the fragment shaders that read G16.</summary>
     public static FaceRegisterMode FaceRegister
     {

@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=5f3586ba23d192ac721030951336eab06f9c5a3b83192a3a73a739d9ca2c5742 -->
+<!-- pair: user-guide.pt-BR.md sha256=8198c6f838b5082cafaca485fa246945fd55f9da22322281e1ec463e04c91d01 -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -42,7 +42,7 @@ saves, which a reinstall keeps); the game stays protected as sold and is opened 
 It also needs the **PSM Runtime Package** (`PCSI00011`, a normal PS Vita `.pkg` with its license). The library lists
 an installed PSM game with the name and icon from the game itself, and the **Vita System** home screen shows its bubble
 once the system has rebuilt its database (at its next start after the install, as on the console). Running PSM games
-is still in progress (see the [roadmap](roadmap.md)). As on the console, a PSM game needs a PSN account on the unit (the
+is still in progress. As on the console, a PSM game needs a PSN account on the unit (the
 system registry's `/CONFIG/NP/account_id`): the runtime names the game's license by that account, and a license plugin
 (like NoPsmDrm) only works on a unit that has one. A PSM game installed with an earlier version must be installed
 again.
@@ -75,8 +75,7 @@ own reimplementation; Automatic, the default, takes the file when it is there. H
 The core's KIRK crypto engine (which decrypts the PSP's `~PSP` modules) needs the KIRK keys, which are not in
 VitaSharp either: put them in `keys/kirk.txt` in the data folder (one `name = 32 hex digits` per line: `kirk1` and
 `kirk7.XX` for key seed XX; `VITASHARP_KIRK_KEYS` points at another file). Without them the log names the missing key.
-VitaSharp ships neither. Status and limits: the [PSP compatibility notes](notes/psp-compat.md) and the
-[roadmap](roadmap.md) (the PSP compat core item).
+VitaSharp ships neither. Status and limits: the [PSP compatibility notes](notes/psp-compat.md).
 
 ## Vita System
 
@@ -330,7 +329,7 @@ described in [Graphics and loading](#graphics-and-loading).
 - Minecraft loses performance as the session goes on (under investigation).
 - Adreno GPUs (and custom drivers) are barely tested; the measurements above are from a Mali-G57.
 
-Open items are in the [roadmap](roadmap.md) (Android section).
+Open items are tracked outside the repository.
 
 ## Updates
 

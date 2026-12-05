@@ -21,7 +21,7 @@ public sealed unsafe partial class NativeJitTests
         ("vita", 0x0300_0000), ("ieee", 0), ("toward +inf", 0x0340_0000), ("toward -inf", 0x0380_0000), ("toward 0", 0x03C0_0000),
     ];
 
-    /// <summary>FPSCR.IOC, DZC, OFC, UFC, IXC and IDC: no backend sets the cumulative exception flags (docs/roadmap.md).</summary>
+    /// <summary>FPSCR.IOC, DZC, OFC, UFC, IXC and IDC: no backend sets the cumulative exception flags.</summary>
     private const uint CumulativeFlags = 0x9F;
 
     private sealed class ReferenceReport
@@ -35,7 +35,7 @@ public sealed unsafe partial class NativeJitTests
 
     /// <summary>
     /// A form without a comparison, or different from the reference, fails unless cpu-reference-known.txt lists it with
-    /// the cause (each cause has its item in docs/roadmap.md).
+    /// the cause (each cause is tracked separately).
     /// </summary>
     [NativeTheory(unicorn: true)]
     [InlineData("Arm", 1, 1)]

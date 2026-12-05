@@ -2,7 +2,7 @@
 
 `VitaSharp.Desktop shadercorpus` translates every GXP program (SceGxmProgram) of every installed title and gives each
 one a verdict, so a change to the USSE translator shows which programs of which games it made worse, without playing.
-It is the static half of "find errors without playing" (roadmap, "Testes de regressão", item 1); executing the
+It is the static half of "find errors without playing" (work plan, "Testes de regressão", item 1); executing the
 translated programs against a reference interpreter is a later step.
 
 ## Data rules

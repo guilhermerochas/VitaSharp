@@ -8,7 +8,7 @@ namespace VitaSharp.Core.Hle.Modules;
 /// values of the emulated PCH-1000: the documented SoC revision and the other words 0, see
 /// <see cref="PowerOnMiscWords"/>) and the UART baud rate setter
 /// (it writes the divider word of the rate into the UART clock page 0xE3105000). The exports that hand their change
-/// to the secure monitor (smc 0x110..0x114) are out of the project's scope (docs/roadmap.md).
+/// to the secure monitor (smc 0x110..0x114) are out of the project's scope.
 /// </summary>
 public sealed partial class PervasiveKernel
 {

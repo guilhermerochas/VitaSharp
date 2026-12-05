@@ -68,7 +68,7 @@ public sealed class ModuleReferenceSnapshotTests(GuestMemoryFixture fixture) : I
             }
         }
 
-        // AppUtil._appMgr at least (the case the roadmap names)
+        // AppUtil._appMgr at least (a known case)
         Assert.True(checkedFields > 0);
     }
 }

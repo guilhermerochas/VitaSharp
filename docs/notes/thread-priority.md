@@ -1,6 +1,6 @@
 # perf/thread-prio: host thread priorities
 
-Goal (roadmap "Prioridade das threads da CPU emulada e da GPU (depois de medir)"): find out whether host thread
+Goal (work plan "Prioridade das threads da CPU emulada e da GPU (depois de medir)"): find out whether host thread
 priorities, MMCSS, timer resolution or power-throttling settings improve fps, p99 or hitches, and keep only what
 helps.
 

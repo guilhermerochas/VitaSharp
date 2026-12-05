@@ -1,6 +1,6 @@
 # Skipping draws while their pipeline compiles (perf/pipeline-skip): analysed, NOT implemented
 
-Roadmap item: "Opção de pular o desenho enquanto o pipeline não fica pronto (tira os últimos engasgos da primeira
+Work-plan item: "Opção de pular o desenho enquanto o pipeline não fica pronto (tira os últimos engasgos da primeira
 vez)". Decision: **not implemented**. Draws that are safe to skip account for almost none of the remaining
 first-run stalls in the 3D games, and the draws that do stall are the ones a game depends on. This note records the
 evidence and the alternatives worth doing instead.

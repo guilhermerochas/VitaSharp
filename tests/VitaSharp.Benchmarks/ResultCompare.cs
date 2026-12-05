@@ -5,7 +5,7 @@ namespace VitaSharp.Benchmarks;
 /// <summary>
 /// Compares two result files of build/bench.* (BenchmarkDotNet's GitHub Markdown tables): one row per benchmark found
 /// in both (same method and parameters), with both means, the ratio new/base and both allocations. Printed as a
-/// Markdown table, ready to paste into a commit message or docs/roadmap.md.
+/// Markdown table, ready to paste into a commit message.
 /// </summary>
 public static class ResultCompare
 {

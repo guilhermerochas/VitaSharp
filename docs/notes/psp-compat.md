@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=7b63b1d51d4a7f695a4d462f3402b041cff6241e121688090615e30277ac2490 -->
+<!-- pair: psp-compat.pt-BR.md sha256=a8e52bcc2551f6c3afbfb7823767169d1615469c7b2b1d026c033d8b6a5d55d7 -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -22,7 +22,7 @@ sees, loads the firmware, starts and stops the core, and moves requests, answers
 and a mailbox. PSone titles take the same path (the PSP-side `pops` emulator, with display/audio help from ScePspemu);
 PocketStation is emulated on the ARM side by ScePspemu.
 
-Evidence that the compat core is MIPS (the 10/11 roadmap note said "an ARM core", which is wrong):
+Evidence that the compat core is MIPS (the 10/11 work-plan note said "an ARM core", which is wrong):
 
 - Adrenaline patches, after the core reports "booted", the word at user address `0x70602D70` (window + `0x602D70`,
   inside the area where `pcbc` is loaded) with `0x0E3F0000`, the MIPS encoding of `jal 0x88FC0000`.
@@ -392,7 +392,7 @@ S, T and D prefixes are at rest. Anything else takes the full handler (`Allegrex
 
 ### Open boot
 
-Our own boot of the PSP kernel for users without a `pcbc.bin` (roadmap item "`pcbc` aberto", slices a-g; the user's
+Our own boot of the PSP kernel for users without a `pcbc.bin` (work-plan item "`pcbc` aberto", slices a-g; the user's
 `pcbc.bin` keeps priority when present). On a Vita the decrypted `pcbc` is the PSP 6.6x "reboot" code at `0x88600000`
 (Jpcsp `reboot.java`: reboot base = kernel start + `0x600000`): it reads files from the pcff table by name
 (Adrenaline `payloadex`: `sceKernelBootLoadFile(BootFile{name, buffer, size})`), checks `pspbtcnf.bin`, loads sysmem and
@@ -649,7 +649,7 @@ is missing or invalid (`missing`, `empty`, `too-large`, `not-word-aligned`, `con
 
 ## 4. Plan
 
-Phases (sizes as in the roadmap: `[M]` hours, `[G]` a day or more):
+Phases (sizes as in the work plan: `[M]` hours, `[G]` a day or more):
 
 1. **Minimal testable delivery [G, ~2-3 days].** An Allegrex integer interpreter (no FPU/VFPU) on its own guest
    thread; the PSP address view of the SceCompat window (the four Grab windows, the hole); the shared SRAM, the

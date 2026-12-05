@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.pt-BR.md sha256=5cc3fb673e7c8d7416199ec35bba153051e8b5d89a260e2feb841aec76075b41 -->
+<!-- pair: hardware-coverage.pt-BR.md sha256=fff59de8f813dea464bd56cceeaaad4b561b895e8f949758185a99a546fd5123 -->
 # Hardware coverage (PS Vita SoC and console)
 
 *Português: [hardware-coverage.pt-BR.md](hardware-coverage.pt-BR.md).*
@@ -7,7 +7,7 @@ An inventory of the hardware blocks of the PS Vita (CXD5315GG SoC on the PCH-100
 variant). For each block: what the FW 3.74 driver expects from the hardware, how VitaSharp serves it today, and what
 is missing. This is a study note: there is no product code in it. Sources: the FW 3.74 modules decrypted and
 decompiled with the local RE tools (`%LOCALAPPDATA%\VitaSharpTools\fw374`, study only, nothing copied), the HLE in
-`src/VitaSharp.Core` (the header comment of each driver file, which records what the module does), the roadmap,
+`src/VitaSharp.Core` (the header comment of each driver file, which records what the module does), the work plan,
 `docs/notes/psp-compat.md`, `docs/notes/online-features.md`, `docs/hle/F-devices-media.md`, and these public pages:
 psdevwiki ([Hardware](https://psdevwiki.com/vita/Hardware), [Pinout](https://psdevwiki.com/vita/Pinout); the site
 refuses automated fetches, so points marked "to confirm" need a manual read), Rodrigo Copetti's
@@ -46,7 +46,7 @@ recorded, not to be emulated); **ok** covered.
 | ARM Cortex-A9 MPCore (4 cores, VFPv3, NEON) | the kernel itself | LLE: interpreter, IL and native JIT for A32/T16/T32/VFP/NEON (`Cpu/`), exception modes | ok |
 | GPU SGX543MP4+ | `gpu_es4.skprx`, `SceGpuEs4`, `libgpu_es4`/`libgxm_es4` | GXM command streams drawn in Vulkan (`Gpu/`, `Gxm/`); `SceGpuEs4ForDriver` services as records, never locks up | ok (high level) |
 | Secure processor (Toshiba MeP, "F00D") | `os0:sm/*.self`, `sm_comm`, `ss_mgr`, `SceSblFwLoader` | SELF/PFS decryption by the emulator's own code; secure commands refuse (`0x80020004`) or answer status 0 where no data is returned | (c) |
-| PSP compatibility core (Allegrex) | `SceCompat`, `os0:kd/pcbc.skprx`, `vs0:app/NPXS10028/pcff.skprx` | the real ScePspemu runs up to `sceCompatInitEx`, which refuses: no core | **(a)** (roadmap item exists) |
+| PSP compatibility core (Allegrex) | `SceCompat`, `os0:kd/pcbc.skprx`, `vs0:app/NPXS10028/pcff.skprx` | the real ScePspemu runs up to `sceCompatInitEx`, which refuses: no core | **(a)** (work-plan item exists) |
 | Venezia media processor (MeP + IVC2 cores) | `SceCodecEngineWrapper` loads `vnzimg.skprx`; `SceAvcodec`, `SceAudioin`, `SceNgs` use it | not emulated; the decoder libraries are HLE at user level (own ATRAC9, FFmpeg for AVC/MP3/AAC/MPEG-4/G.729); the wrapper's bookkeeping is HLE, its RPCs answer 0 | **(a)** for MeP code, **(b)** for codecs |
 | VIP image units | `SceCodecEngineWrapper` ("SceVipDriverPu0/1") loads `vipimg.skprx` | not emulated; the camera and JPEG work is done by the HLE libraries | ok (high level); what it serves is to confirm |
 | DMA controllers, DMAC5 crypto DMA | `dmacmgr.skprx`, `ss_mgr` (DMAC5) | copies in HLE; DMAC5 AES/DES/HMAC with a key in memory implemented; key slots filled by the secure processor refuse | ok; key slots (c) |
@@ -74,33 +74,33 @@ recorded, not to be emulated); **ok** covered.
 
 ## Device features and system software (survey of 2026-12-03)
 
-The table above is the hardware. This one is what a person does with the console (the roadmap directive "emulate
+The table above is the hardware. This one is what a person does with the console (the work plan directive "emulate
 everything possible of the Vita", 10/11/2026): the compatibility cores, the system apps and the SDK groups the VitaSDK
 plan had marked "not applicable" (PSM Mono, Piglet, ShaccCg: they are not ignored, all three run). Sources: this note,
-`system-apps.md`, `online-features.md`, the roadmap, and the code where a note was old (the Bluetooth row above was
-stale: the keyboard and mouse are done). 23 features: **9 work**, **4 already had a roadmap item**, **10 had
-none and now have their own item** in the section "Firmware e sistema" of the roadmap, right after "Emular tudo o que
+`system-apps.md`, `online-features.md`, the work plan, and the code where a note was old (the Bluetooth row above was
+stale: the keyboard and mouse are done). 23 features: **9 work**, **4 already had a work-plan item**, **10 had
+none and now have their own item** in the section "Firmware e sistema" of the work plan, right after "Emular tudo o que
 for possível do Vita". "Works" means the firmware's own app or library runs and shows what it should; what needs a
 real server or a second device is said in the proof column. The 4 hardware blocks with items (ad hoc, Venezia, CELP
 codecs, USB device port) stay in the hardware table above.
 
 | Feature | State | Proof |
 |---|---|---|
-| PSP and PSone titles (Allegrex core) | has an item | roadmap "Núcleo de compatibilidade PSP" (P0), "Kernel do PSP", "Jogos de PSP pelo emulador de PSP do próprio Vita"; `psp-compat.md` |
-| PlayStation Mobile runtime and installer | has an item | roadmap "PlayStation Mobile" (P1): runs two third-party PSM apps up to their own level; licence and the rest are open there; `docs/hle/H-psm.md` |
-| PSM Mono (`libmono`, `libmono_bridge`) | works | LLE of the runtime's own modules; GravityNinja enters its level after the `generic_info` fix (roadmap, PSM item and "Corrigido"); `PsmHleTests` |
+| PSP and PSone titles (Allegrex core) | has an item | work plan "Núcleo de compatibilidade PSP" (P0), "Kernel do PSP", "Jogos de PSP pelo emulador de PSP do próprio Vita"; `psp-compat.md` |
+| PlayStation Mobile runtime and installer | has an item | work plan "PlayStation Mobile" (P1): runs two third-party PSM apps up to their own level; licence and the rest are open there; `docs/hle/H-psm.md` |
+| PSM Mono (`libmono`, `libmono_bridge`) | works | LLE of the runtime's own modules; GravityNinja enters its level after the `generic_info` fix (work plan, PSM item and "Corrigido"); `PsmHleTests` |
 | Piglet (GLES2 + EGL over GXM) | works | HLE `Hle/Modules/Piglet*.cs`; tests `PigletHleTests`, `PigletHotPathAllocationTests` |
 | ShaccCg (`libshacccg`, the shader compiler) | works | not firmware: Sony's own module runs unchanged (LLE); `docs/hle/user-exports.md` (the 11 `sceShaccCg*` run from the module), the Piglet compiler tests in `docs/development.md` |
 | PS4 Remote Play (NPXS10013 "PS4 Link") | new item | opens its chooser (Remote Play / Second Screen); `libSceTeleportClient` is argument-checking HLE only (`SystemFallback.TeleportSulphaPromoter.cs`) |
 | PS3 Remote Play (NPXS10012) | new item | opens, draws the registration guide and number field (`system-apps.md`); no connection |
-| PS TV model (VTE-1000) | has an item | roadmap "Modelo PS TV (VTE-1000), o que falta"; section above |
+| PS TV model (VTE-1000) | has an item | work plan "Modelo PS TV (VTE-1000), o que falta"; section above |
 | Near (NPXS10000, `libSceNearUtil`) | new item | app opens to the intro pages (fix/system-apps-7); games get a console without the Near server (`Hle/Modules/Near.Client.cs`, `NearHleTests`): it initializes, nobody was met; the firmware's own service does not answer them yet |
 | Party (NPXS10001, `SceNpParty`, voice) | new item | app opens to "Sign up for PSN"; `sceNpPartyGetState` = no party (`docs/hle/E2-np.md`) |
-| Content Manager: memory card side (NPXS10026) | works | menu and "Manage Content on Memory Card" run from the firmware app (`system-apps.md`; roadmap "Validar a fundo TODOS os apps do sistema", [x]) |
-| Content Manager over USB (PC, PS3) | has an item | roadmap "Porta USB de dispositivo conectada a um host emulado" |
+| Content Manager: memory card side (NPXS10026) | works | menu and "Manage Content on Memory Card" run from the firmware app (`system-apps.md`; work plan "Validar a fundo TODOS os apps do sistema", [x]) |
+| Content Manager over USB (PC, PS3) | has an item | work plan "Porta USB de dispositivo conectada a um host emulado" |
 | Content Manager over Wi-Fi (PC) | new item | `libmtp` is also the MTP device the PC reaches over Wi-Fi (`Hle/Modules/Mtp.cs` header); no host: `MtpHttp.cs` fails like an unreachable server |
-| Camera: front/back, photo and video (Photos app) | works | host webcam; photo saved to `ux0:picture/CAMERA` and video MP4 recorded, both open in Photos (roadmap, "Corrigido" camera entry); `CameraUdcdHleTests` |
-| AR cards (virtual AR environment) | works | PC done (`docs/ar-cards.md`, roadmap "Cartas VR/AR no PC", waiting for the user's test); the Android half has its item "Cartas VR/AR no Android" |
+| Camera: front/back, photo and video (Photos app) | works | host webcam; photo saved to `ux0:picture/CAMERA` and video MP4 recorded, both open in Photos (work plan, "Corrigido" camera entry); `CameraUdcdHleTests` |
+| AR cards (virtual AR environment) | works | PC done (`docs/ar-cards.md`, work plan "Cartas VR/AR no PC", waiting for the user's test); the Android half has its item "Cartas VR/AR no Android" |
 | Videos app (NPXS10010) | new item | draws its menu (`system-apps.md`); no sweep or test plays a file |
 | Music app (NPXS10009) | new item | menu and empty library work; hand-copied files are not listed; no playback proof (`system-apps.md`) |
 | Browser (NPXS10003, WebKit process NPXS10083) | works | starts its own web engine process, bookmarks and the "Cannot display the page" offline error (fix/system-apps-7); HTTPS with network is in "Corrigido, falta testar" (`sslca1`) |
@@ -111,7 +111,7 @@ codecs, USB device port) stay in the hardware table above.
 | Calendar (NPXS10091, NPXS10092) | works | starts, shows NW-2288-0 without network, no lock-screen fall (fix/system-apps-6); with network not checked |
 
 Not checked in this survey (no game, emulator or network was run): the apps' behaviour was taken from the notes and
-the roadmap, not run again; Videos and Music playback, Email and Calendar with a real network, the Browser's HTTPS page
+the work plan, not run again; Videos and Music playback, Email and Calendar with a real network, the Browser's HTTPS page
 and the module names behind Remote Play of the PS3 (its imports were not listed) are the open questions the new items
 start from.
 
@@ -119,7 +119,7 @@ start from.
 
 ### (a) Allegrex compatibility core
 
-Study, plan and phases in [psp-compat.md](psp-compat.md) and the roadmap item "Núcleo de compatibilidade PSP".
+Study, plan and phases in [psp-compat.md](psp-compat.md) and the work plan item "Núcleo de compatibilidade PSP".
 Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece is the PSP GE.
 
 ### (a)/(b) Venezia media processor

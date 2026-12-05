@@ -817,7 +817,7 @@ public sealed partial class Compat : HleModule, IDisposable, Hle.IFirmwareIntern
     /// ksceNpDrmGetRifPspKey on a kernel stack (anything but 0 and not a testing kit: 0x8001000D), then the core
     /// starts at the boot code and the state is 2. Any failure runs the stop path. The license query is SceNpDrm's as
     /// the HLE has it: the title key is the secure processor's, so the query answers 0x80020004 after its checks and a
-    /// retail unit does not start the core here (docs/roadmap.md, the PSP compat core item).
+    /// retail unit does not start the core here (the PSP compat core is still missing).
     /// </summary>
     [Hle]
     int sceCompatStart()
