@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=c6b0529f68ecede4d8375b3d3c91ab0b5d1bad298708472b4c828dd5a126b832 -->
+<!-- pair: ar-cards.pt-BR.md sha256=b935a5e24eeb4215fb99484c4eb8a7da2b55a2620e4f7bb09fa9d31af17afdd0 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -40,7 +40,10 @@ a photo or an image you exported from the cards you printed). Put them in the **
 The folder is created (empty) when you turn the option on; **Settings > Emulation > VR card folder > Open card folder**
 opens it. A card without a picture shows a generic marker (`01` ... `06`, a black frame with the number), which is
 only there for tests: games do not recognise it. Crop each picture to the card's face, upright (the card's top edge at
-the top of the picture).
+the top of the picture). The card on the virtual table keeps the picture's proportions, never stretched: its shorter
+side is 8 cm. A picture of the whole card (taller than wide, the square marker above the number) is a portrait card;
+a square picture of the marker alone is an 8 cm square. The log says when a picture is not square, with the size the
+card gets on the table.
 
 You can also put the PDF of the cards you printed in the folder (for example `cards.pdf`): VitaSharp takes the
 JPEG images inside it, in the order they are in the file, as the cards 1, 2, ... 6; a loose picture (`1.png`...) wins
@@ -95,6 +98,10 @@ table when a game starts; the panel changes it while you play. **My webcam behin
 the table and the cards (the webcam of **Back camera** in the same settings; when the game already uses it, the same
 picture, the webcam is opened once). Without a webcam, or before it sends a picture, the background is grey and the
 panel says so ("No webcam"); the log has the same notice. Dark is the default.
+
+The picture is smoothed where it matters: 4 samples per pixel on the edges of the cards and of the table, and each
+card read at the size it has on the screen (a large picture seen from afar is averaged, not skipped), so the markers'
+edges are straight lines, not stairs.
 
 ## What a capture says
 

@@ -3991,6 +3991,22 @@ adiante.
     anterior (`ArRendererReference`, `ArRendererSpeedTests`, 11 cenas). Aceleração linear no acelerômetro ao
     andar com o Vita (gravidade − aceleração, suavizada, ±7 G, como o protótipo): `ArCardsAccelerometerTests`.
   - Testar: abrir um jogo com realidade aumentada, apertar Tab, ligar "Ativar cartas VR neste jogo" e mover o Vita virtual com o mouse.
+- (05/12/2026, em andamento) [P1][M] **Cartas VR: o Table Top Tanks (PCSA00048) não reconhece a carta 01** (fix/arcards2).
+  - [x] Proporção: a imagem da carta não é mais esticada no quadrado de 8 cm; a carta tem a proporção da imagem (lado
+    menor 8 cm; a carta inteira, em pé, com o marcador em cima do número), a seleção, o contorno do painel e o log
+    seguem; aviso no log quando a imagem não é quadrada (pasta e PDF). `ArCardsPictureTests`.
+  - [x] Nitidez: qualidade `Sharp` padrão, 4 amostras (grade rotacionada) nas bordas das cartas e da mesa e cadeia de
+    mip (caixa 2x2) por carta, nível escolhido pelo tamanho da amostra na mesa; `Basic` = o renderizador de antes,
+    byte a byte. `ArCardsPictureTests`, `ArRendererSpeedTests` (imprime basic x sharp).
+  - [ ] F8: guardar o último quadro da câmera traseira entregue ao jogo (PNG, já convertido do formato dele).
+  - [ ] Teste "o jogo veria o marcador": cena da captura (pose da linha `rear camera:`, carta 01 quadrada) → marcador
+    quadrilátero com cantos nítidos, contraste alto, canais na ordem ABGR (formato 5), número do quadro avançando a
+    cada leitura com a pose parada.
+  - [ ] Teclas: `DefaultMappings` (linhas 65-91) só põe a tecla nova de inclinar se ela estiver livre no perfil salvo;
+    F livre não entrou em TiltLeft. Tecla livre entra; ocupada vira aviso no painel do Tab e no log/F8. Shift esquerdo
+    segurado funciona só às vezes (`ArCardsInput`): achar a causa.
+  - Testar: com as imagens das cartas na pasta `ar-cards` (inteiras ou só o marcador), abrir o Table Top Tanks, ligar
+    as cartas VR e olhar a carta 01 de cima: o jogo reconhece a carta; as bordas dos marcadores ficam lisas.
 - (03/12/2026, falta testar) [P2][P] **Registro do sistema: quem pode chamar, fuso gravado errado e chaves do MTP**
   (fix/regaccess).
   - `SceRegMgr` e `SceRegMgrService` recusam com 0x80010058 quem não é programa do sistema, antes de olhar os
