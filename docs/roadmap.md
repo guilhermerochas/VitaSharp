@@ -7027,8 +7027,10 @@ usuário. Se o teste falhar, o item volta para "Bugs em aberto".
   abaixo sempre visíveis, sem piscar.
 
 ## Bugs em aberto
-- [ ] [P1][M] **Core libretro: salvar estado (`retro_serialize`) travou para sempre no TestGame** (04/12/2026), 2 de 2, no teste de
-  mutex; o log para em "Emulation paused (save state)". Causa não investigada.
+- [x] [P1][M] **Core libretro: salvar estado (`retro_serialize`) travou para sempre no TestGame** (04/12/2026), 2 de 2, no teste de
+  mutex. Corrigido (fix/serializehang, falta testar): uma thread à frente do tempo real dormia, antes de bloquear, com o lock do objeto
+  em que bloqueia; com a emulação pausada o relógio não anda, e o salvamento esperava esse lock. O defeito era do núcleo comum. Teste:
+  `SaveStateLockedObjectTests`. O que testar: no RetroArch, com uma DLL nova, salvar e carregar estado várias vezes num jogo.
 - [x] [P1][M] **Um programa do Vita alcançava arquivos fora da pasta de dados** (03/12/2026): no Windows, um caminho com uma
   unidade depois de `ux0:` abria o disco do PC; um título `../..` nas montagens do SceAppMgr e do SceAppUtil, a assinatura de
   troféus, o LiveArea, os temas e o pkg também saíam da pasta, e um save state podia abrir ou apagar um arquivo do PC como

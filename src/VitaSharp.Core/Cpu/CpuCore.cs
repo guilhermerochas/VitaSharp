@@ -499,22 +499,37 @@ public sealed unsafe partial class CpuCore : IDisposable
     /// </summary>
     public void SettleThrottle(long pendingInstructions)
     {
+        if (SettleLedger(pendingInstructions))
+        {
+            PaceBeforeBlocking();
+        }
+    }
+
+    /// <summary>The ledger part of <see cref="SettleThrottle"/>. True when the thread is too far ahead of real time to
+    /// block right now: <see cref="PaceBeforeBlocking"/> is the sleep, which may last as long as the guest's time stands
+    /// still and so never belongs inside a lock.</summary>
+    internal bool SettleLedger(long pendingInstructions)
+    {
         EndLagLedger(pendingInstructions);
         long rate = InstructionsPerSecond;
         if (rate <= 0 || Util.GuestClock.Turbo || _throttleStart < 0)
         {
-            return;
+            return false;
         }
 
         _throttleInstrs += pendingInstructions;
         _chargedSinceCheck = 0;
         long expected = _throttleStart + _throttleInstrs * System.Diagnostics.Stopwatch.Frequency / rate;
         _blockedAt = expected;
-        if (expected > Util.GuestClock.Ticks + System.Diagnostics.Stopwatch.Frequency / 1000)
-        {
-            PaceSleep(expected, ref SleepStats[1]);
-        }
+        return expected > Util.GuestClock.Ticks + System.Diagnostics.Stopwatch.Frequency / 1000;
     }
+
+    /// <summary>Sleeps until real time reaches the position where the thread blocks (<see cref="SettleLedger"/>).</summary>
+    internal void PaceBeforeBlocking()
+    {
+        PaceSleep(_blockedAt, ref SleepStats[1]);
+    }
+
     /// <summary>Instructions executed since the last ledger check (the block loop keeps the running count here).</summary>
     public long PendingInstructions;
 

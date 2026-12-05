@@ -264,7 +264,15 @@ public static class Wait
                         // turbo: give the event a moment, then jump guest time to the timeout instead of waiting it out
                         if (!Monitor.Wait(sync, 1))
                         {
-                            GuestClock.WaitUntil(start + GuestClock.FromSeconds(limitUs.Value / 1e6));
+                            Monitor.Exit(sync); // a paused emulation keeps the thread here
+                            try
+                            {
+                                GuestClock.WaitUntil(start + GuestClock.FromSeconds(limitUs.Value / 1e6));
+                            }
+                            finally
+                            {
+                                Monitor.Enter(sync);
+                            }
                         }
 
                         continue;
@@ -288,8 +296,18 @@ public static class Wait
                 // holding sync, or a core-holding signaller could deadlock against us)
                 if (self != null)
                 {
-                    Scheduler.Release(self);
+                    bool leftLock = Scheduler.Release(self, sync);
                     self.WokenBy(null, 0, 0); // a thread that blocks is no longer ahead of an earlier waker
+                    if (leftLock)
+                    {
+                        if (armed)
+                        {
+                            HostTimeoutTimer.Disarm();
+                        }
+
+                        waited = true; // what makes it ready now came while it was on its way to block: it was woken
+                        continue;
+                    }
                 }
 
                 Interlocked.Increment(ref BlockingWaits);

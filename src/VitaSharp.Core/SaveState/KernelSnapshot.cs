@@ -63,6 +63,33 @@ internal static class KernelSnapshot
         return null;
     }
 
+    /// <summary>How long a save waits for an object another host thread has locked before it lets the game go on and
+    /// tries again (milliseconds): the threads are stopped, so one that keeps it may be waiting for the save.</summary>
+    internal static int LockWaitMs { get; set; } = 500;
+
+    /// <summary>The lock of an object while its record is written.</summary>
+    private readonly ref struct ObjectLock(KernelObject kernelObject)
+    {
+        public void Dispose()
+        {
+            Monitor.Exit(kernelObject);
+        }
+    }
+
+    /// <summary>Takes the lock of <paramref name="kernelObject"/> for its record, or gives up with the object and the
+    /// threads that wait on it in the message (the save's log line).</summary>
+    private static ObjectLock Lock(KernelObject kernelObject, string kind, Dictionary<GuestThread, GuestThread.SafeKind> kinds)
+    {
+        if (Monitor.TryEnter(kernelObject, LockWaitMs))
+        {
+            return new ObjectLock(kernelObject);
+        }
+
+        IEnumerable<string> threads = kinds.Keys.Where(t => ReferenceEquals(t.CurrentWaitSync, kernelObject))
+            .Select(t => $"'{t.Name}' {t.ShortState()}{(t.Core.InThrottle ? ", pacing" : "")}");
+        throw new SnapshotRetryException($"{kind} '{kernelObject.Name}' 0x{kernelObject.Uid:X8} is locked by a thread that does not let it go; waiting on it: {string.Join("; ", threads)}");
+    }
+
     public static SnapshotWriter Save(Emulator emu, Dictionary<GuestThread, GuestThread.SafeKind> kinds)
     {
         ObjectTable table = emu.Kernel.Objects;
@@ -74,6 +101,7 @@ internal static class KernelSnapshot
         {
             string kind = KindOf(kernelObject.GetType())
                 ?? throw new SnapshotException($"kernel object {kernelObject.Name} ({kernelObject.GetType().Name}) is not supported by save states yet");
+            using ObjectLock objectLock = Lock(kernelObject, kind, kinds);
             w.Write(kind);
             w.Write(kernelObject.Uid);
             w.Write(kernelObject.Name);
