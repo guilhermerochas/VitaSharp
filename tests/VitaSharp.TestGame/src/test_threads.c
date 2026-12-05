@@ -1246,4 +1246,6 @@ void test_threads_run(void)
     check_mono_scenario("psm_jit_null_to_thumb_throw_path", mono_jit_null_load_thread,
                         (unsigned int)(uintptr_t)mono_thumb_handler, MONO_HANDLED, 1);
     g_monoPsmRedirect = false;
+    app_show_progress("Threads and sync", "VFP NaN results (sign and order) ...");
+    test_vfp_nan_run();
 }
