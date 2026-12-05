@@ -43,6 +43,9 @@ public sealed partial class IoFileMgr : HleModule
 
         /// <summary>The position a save state keeps for this file.</summary>
         public long SavedPosition => ReadStart >= 0 ? ReadStart : Stream?.Position ?? 0;
+
+        /// <summary>The first read of this open file is already in the F8 list of latest calls.</summary>
+        public bool FirstReadNoted;
     }
 
     sealed class OpenDir
@@ -227,6 +230,7 @@ public sealed partial class IoFileMgr : HleModule
                 pos = f.Stream.Position;
                 n = ReadFully(new StreamRead(f.Stream), GuestMemory.Span(buf, (int)size), pos, f.VitaPath);
                 Capture.CaptureHooks.Files?.Read(Emu, f.VitaPath, f.Stream.Length, pos, GuestMemory.Span(buf, Math.Max(n, 0)));
+                NoteFirstRead(f, "sceIoRead", pos, size, n, buf);
                 DirtyPages.MarkRange(buf, (uint)Math.Max(n, 0)); // again after the data landed: a long read can span a dirty-page sweep
                 Interlocked.Add(ref BytesRead, n);
             }
@@ -367,6 +371,25 @@ int fd, long offset, int whence)
         return total;
     }
 
+    /// <summary>
+    /// The first read of an open file goes into the F8 list of latest calls (io_failures.txt): where it read, how much
+    /// it asked and got, the file's length and its first four bytes. A guest that rejects a file it opened (the PSM
+    /// edata library's 0x808F032F: fewer than 0x280 header bytes, or no "PSSE"/"PSME" version 1 header) shows there
+    /// what it was given; once per open, so a streaming file costs one compare per read.
+    /// </summary>
+    private void NoteFirstRead(OpenFile file, string function, long offset, uint asked, int result, uint buf)
+    {
+        if (file.FirstReadNoted)
+        {
+            return;
+        }
+
+        file.FirstReadNoted = true;
+        long length = file.Stream?.Length ?? -1;
+        ReadOnlySpan<byte> head = result > 0 ? GuestMemory.ReadSpan(buf, Math.Min(result, 4)) : [];
+        Failures.NoteFirstRead(function, file.VitaPath, offset, asked, length, head, result);
+    }
+
     [Hle]
     internal int sceIoPread(int fd, uint buf, uint size, long offset)
     {
@@ -383,6 +406,7 @@ int fd, long offset, int whence)
         {
             n = ReadFully(new HandleRead(f.Stream.SafeFileHandle), GuestMemory.Span(buf, (int)size), offset, f.VitaPath);
             Capture.CaptureHooks.Files?.Read(Emu, f.VitaPath, f.Stream.Length, offset, GuestMemory.Span(buf, Math.Max(n, 0)));
+            NoteFirstRead(f, "sceIoPread", offset, size, n, buf);
             DirtyPages.MarkRange(buf, (uint)Math.Max(n, 0)); // again after the data landed: a long read can span a dirty-page sweep
             Interlocked.Add(ref BytesRead, n);
         }

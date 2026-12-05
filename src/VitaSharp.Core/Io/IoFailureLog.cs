@@ -86,6 +86,34 @@ public sealed class IoFailureLog
         return result;
     }
 
+    /// <summary>
+    /// Records the first read of an open file among the latest calls: the guest path, then where it read, how many
+    /// bytes it asked for, the file's length and its first (at most four) bytes, as text when they are printable
+    /// (a format's magic, "PSSE") or else in hex. One line per open file, so the cost is one string per open.
+    /// </summary>
+    public void NoteFirstRead(string function, string path, long offset, uint asked, long length, ReadOnlySpan<byte> head, int result)
+    {
+        NoteRecent(function + " (first read)", $"{path} at 0x{offset:X} asked 0x{asked:X} of 0x{length:X}, starts {Magic(head)}", result);
+    }
+
+    private static string Magic(ReadOnlySpan<byte> head)
+    {
+        if (head.IsEmpty)
+        {
+            return "(nothing)";
+        }
+
+        foreach (byte value in head)
+        {
+            if (value is < 0x20 or > 0x7E)
+            {
+                return Convert.ToHexString(head);
+            }
+        }
+
+        return "\"" + System.Text.Encoding.ASCII.GetString(head) + "\"";
+    }
+
     // No allocation: the strings are the caller's (the guest path it already read, the thread's name).
     private void NoteRecent(string function, string path, int result)
     {
