@@ -342,17 +342,48 @@ public static class Scheduler
 
     public static void Release(GuestThread t)
     {
+        Release(t, null);
+    }
+
+    /// <summary>
+    /// <see cref="Release(GuestThread)"/> for a caller that holds the lock of <paramref name="sync"/>: a thread ahead of
+    /// real time first sleeps until the clock is where it blocks, and it leaves the lock for that. The clock can stand
+    /// still meanwhile (the emulation paused, a frontend that has not given the next frame), and whoever then needed the
+    /// object waited for ever: a save state writing a mutex two threads were contending for. True when the lock was left:
+    /// the caller looks at the object again.
+    /// </summary>
+    public static bool Release(GuestThread t, object? sync)
+    {
         if (!t.HasCore)
         {
-            return;
+            return false;
         }
 
+        bool leftLock = false;
         if (t == GuestThread.Current)
         {
             t.ChargeSchedulerWork(); // the HLE call that blocks or yields here went through the scheduler
-            t.Core.SettleThrottle(t.Core.PendingInstructions);
+            bool ahead = t.Core.SettleLedger(t.Core.PendingInstructions);
             t.Core.PendingInstructions = 0;
+            if (ahead && sync != null)
+            {
+                leftLock = true;
+                Monitor.Exit(sync);
+                try
+                {
+                    t.Core.PaceBeforeBlocking();
+                }
+                finally
+                {
+                    Monitor.Enter(sync);
+                }
+            }
+            else if (ahead)
+            {
+                t.Core.PaceBeforeBlocking();
+            }
         }
+
         Pool pool = PoolOf(t);
         lock (pool.L)
         {
@@ -361,6 +392,7 @@ public static class Scheduler
         }
 
         t.CountWaitRelease();
+        return leftLock;
     }
 
     /// <summary>Called by a running thread at its periodic check and when it is interrupted: a higher-priority thread is
