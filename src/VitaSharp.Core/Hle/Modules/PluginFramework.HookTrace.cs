@@ -32,7 +32,7 @@ internal sealed partial class PluginHookStats
     }
 
     /// <summary>The calls recorded per traced call (the rest are only counted).</summary>
-    internal const int RecordedCallsPerTrace = 24;
+    internal const int RecordedCallsPerTrace = 64;
 
     /// <summary>The longest string an argument pointer is shown as.</summary>
     const int ShownStringBytes = 96;

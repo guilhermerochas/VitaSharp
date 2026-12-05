@@ -1699,6 +1699,16 @@ public sealed partial class Emulator : IDisposable
     /// <summary>The PSM title this launch runs, or null (<see cref="_psmLaunchTitleId"/>).</summary>
     internal string? PsmLaunchTitleId => _psmLaunchTitleId;
 
+    /// <summary>The last PSM license the runtime opened and did not find (the license file, its title's RO/License
+    /// listing and whose account each name is), or null while none is missing. The watchdog's hang cause and the F8
+    /// report repeat it: the runtime then asks the system for settings_dlg:recover_psm_license and waits.</summary>
+    internal string? PsmLicenseProblem { get; set; }
+
+    /// <summary>The last system screen (an app URI such as settings_dlg:...) this process asked for with no system
+    /// shell to open it, or null. On a Vita the shell opens the screen and the title waits behind it; here nothing opens,
+    /// so the watchdog's hang cause names the request.</summary>
+    internal string? UnansweredSystemRequest { get; set; }
+
     /// <summary>What SceSblACMgr answers about the main executable (system, non-game, PSM program).</summary>
     public ProgramAccess Access { get; internal set; } = ProgramAccess.None;
 
