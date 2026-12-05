@@ -73,11 +73,17 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
         Redraw();
     }
 
-    public void SetText(string text, int caret)
+    public void SetText(string text, int caret, Action<string, int> onTextChanged)
     {
         lock (_lock)
         {
-            _entry?.Set(text, caret);
+            if (_entry == null || _changed == null)
+            {
+                return;
+            }
+
+            _entry.Set(text, caret);
+            _changed = onTextChanged;
         }
 
         Redraw();

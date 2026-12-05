@@ -150,6 +150,35 @@ public sealed class ImeKeyboardTests : IDisposable
         Update("b", 1);
     }
 
+    /// <summary>The player types while the game moves the caret: the keyboard gets the game's text after it took the letter.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the letter is in the keyboard, and the game's side hears of it after its own text went there
+    public void ALetterTypedAsTheGameMovesTheCaretGoesToTheCaret(bool isReportedLate)
+    {
+        Open("abc");
+        _keyboard.Cross(e => e.Insert("X"), isReportedLate);
+        SetCaret(0);
+        Update("Xabc", 1);
+        _keyboard.Edit(e => e.Insert("Y"));
+        Update("XYabc", 2);
+    }
+
+    /// <summary>The player types while the keyboard is told of a letter the game refused, and again before the game's next frame.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ALetterTypedAsTheGameRefusesAnotherStays(bool isReportedLate)
+    {
+        Open("ab");
+        _keyboard.Edit(e => e.Insert("!"));
+        _keyboard.Cross(e => e.Insert("c"), isReportedLate);
+        Update();
+        _keyboard.Edit(e => e.Insert("d"));
+        Update("abcd", 4);
+        Assert.Equal(["!", "c", "d"], _filtered);
+    }
+
     private uint CallGame(uint function, uint[] a)
     {
         if (function == Handler)
@@ -184,9 +213,14 @@ public sealed class ImeKeyboardTests : IDisposable
     /// <summary>The game's next frame: its text, its caret and the keyboard's are these.</summary>
     private void Update(string text, int caret)
     {
-        Assert.Equal(0, Call("sceImeUpdate"));
+        Update();
         Assert.Equal((text, caret), (_ime.Text, _ime.Caret));
         Assert.Equal((text, caret), (_keyboard.Entry!.Text, _keyboard.Entry.Caret));
+    }
+
+    private void Update()
+    {
+        Assert.Equal(0, Call("sceImeUpdate"));
     }
 
     private void SetCaret(uint index)
@@ -208,6 +242,8 @@ public sealed class ImeKeyboardTests : IDisposable
     private sealed class Keyboard : ITextInputBackend
     {
         private Action<string, int>? _changed;
+        private Func<TextEntry, bool>? _crossing;
+        private bool _isReportedLate;
 
         public TextEntry? Entry { get; private set; }
 
@@ -217,9 +253,22 @@ public sealed class ImeKeyboardTests : IDisposable
             _changed = onTextChanged;
         }
 
-        public void SetText(string text, int caret)
+        public void SetText(string text, int caret, Action<string, int> onTextChanged)
         {
+            Func<TextEntry, bool>? crossing = _crossing;
+            _crossing = null;
+            Action? report = crossing == null ? null : Take(crossing);
+            if (!_isReportedLate)
+            {
+                report?.Invoke();
+            }
+
             Entry!.Set(text, caret);
+            _changed = onTextChanged;
+            if (_isReportedLate)
+            {
+                report?.Invoke();
+            }
         }
 
         public void End()
@@ -229,10 +278,24 @@ public sealed class ImeKeyboardTests : IDisposable
 
         public void Edit(Func<TextEntry, bool> edit)
         {
-            if (edit(Entry!))
+            Take(edit)?.Invoke();
+        }
+
+        /// <summary>The next text of the game arrives just after this edit.</summary>
+        public void Cross(Func<TextEntry, bool> edit, bool isReportedLate)
+        {
+            (_crossing, _isReportedLate) = (edit, isReportedLate);
+        }
+
+        private Action? Take(Func<TextEntry, bool> edit)
+        {
+            if (!edit(Entry!))
             {
-                _changed!(Entry!.Text, Entry.Caret);
+                return null;
             }
+
+            (string text, int caret, Action<string, int> changed) = (Entry!.Text, Entry.Caret, _changed!);
+            return () => changed(text, caret);
         }
     }
 }

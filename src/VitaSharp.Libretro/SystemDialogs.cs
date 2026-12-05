@@ -50,11 +50,11 @@ internal sealed class SystemDialogs(string fsRoot, Func<bool> circleConfirms) : 
         Show(new GameKeyboard(text, circleConfirms(), onTextChanged, onEnter, onClose));
     }
 
-    public void SetText(string text, int caret)
+    public void SetText(string text, int caret, Action<string, int> onTextChanged)
     {
         lock (_lock)
         {
-            (_boxes[(int)DialogLayer.Keyboard] as GameKeyboard)?.Set(text, caret);
+            (_boxes[(int)DialogLayer.Keyboard] as GameKeyboard)?.Set(text, caret, onTextChanged);
         }
     }
 

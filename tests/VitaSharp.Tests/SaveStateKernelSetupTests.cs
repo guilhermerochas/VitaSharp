@@ -66,7 +66,7 @@ public sealed class SaveStateKernelSetupTests
             pluginSegment = plugin ? LoadPlugin(recorded).Segments[0].Address : 0;
             counter = SaveStateBootFromStateTests.StartCounter(emu, "VsKernelSetupCounter");
             HleHarness.Until(() => SaveStateBootFromStateTests.Read(emu, counter) > 5, "the first counts");
-            before = SaveStateBootFromStateTests.Read(emu, counter);
+            before = SaveStateBootFromStateTests.StopCounting(emu, counter);
             SaveStates.Save(emu, statePath, timeoutMs: 60_000);
             saved = SaveStateBootFromStateTests.Read(emu, counter);
             emu.Stop();
@@ -110,6 +110,7 @@ public sealed class SaveStateKernelSetupTests
     {
         Assert.True(loaded >= before && loaded <= saved, $"the counter is the saved one ({loaded}; {before} before the save, {saved} after it)");
         Assert.Single(again.Kernel.Threads, t => t.Name == "VsKernelSetupCounter");
+        SaveStateBootFromStateTests.CountOn(again, counter);
         HleHarness.Until(() => SaveStateBootFromStateTests.Read(again, counter) > loaded + 5, "counts after the load");
     }
 
