@@ -158,6 +158,15 @@ O `build.ps1` roda o `build.sh` dentro do WSL. Defina `VITASDK` para usar um Vit
   rodada automática acima (pasta de dados de teste, `exit_after_run`, `--vulkan`, os passos da entrada) e falha quando
   uma linha é FAIL, a rodada não chega ao `# done` ou diverge de uma gravação feita num PS Vita de verdade
   ([acima](#resultados-gravados-num-ps-vita-de-verdade); um quinto argumento opcional escolhe outra pasta de gravações).
+- **Pelo core libretro, com o "Gravar tudo" desligado e ligado**: `build/testgame-core-capture.sh` /
+  `build/testgame-core-capture.ps1 build/VitaSharpTest.vpk [pasta de saída]` roda o teste da suíte
+  `LibretroCoreTests.TheTestGameHasTheSameResultsWithTheCaptureOnAndOff` (Category=Slow; pulado sem
+  `VITASHARP_TESTGAME_VPK`, que os scripts definem): o core instala o VPK e faz a rodada automática duas vezes em
+  pastas de dados de teste, uma sem a captura e outra com a opção do core "Gravar tudo" ligada do início ao `# done`, e o
+  `build/testgame-compare.sh` compara o segundo `results.txt` com o primeiro como com uma gravação (os valores de
+  [`expected/volatile.txt`](expected/volatile.txt) não são comparados, nem as verificações que ele marca como
+  `measured time`: o atraso de uma espera depende da carga do host em quaisquer duas rodadas). A captura só observa: qualquer divergência é
+  regressão da captura. Mesmos requisitos da rodada conferida, mais o bash.
 
 ## Plugins
 

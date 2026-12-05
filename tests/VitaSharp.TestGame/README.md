@@ -158,6 +158,15 @@ VitaSDK runs inside WSL 2 (Debian or Ubuntu; `wsl --install -d Debian`). Inside 
   ([above](#results-recorded-on-a-real-ps-vita); an optional fifth argument picks another recordings folder). The `video` checks need FFmpeg on the host (Windows and Linux: downloaded
   by the build; macOS: `brew install ffmpeg`, which the CI's macOS job installs); without it the log says `FFmpeg
   libraries not found` and the script turns their FAIL lines into SKIP lines that say so.
+- **Through the libretro core, with "Gravar tudo" off and on**: `build/testgame-core-capture.sh` /
+  `build/testgame-core-capture.ps1 build/VitaSharpTest.vpk [output folder]` runs the suite's test
+  `LibretroCoreTests.TheTestGameHasTheSameResultsWithTheCaptureOnAndOff` (Category=Slow; skipped without
+  `VITASHARP_TESTGAME_VPK`, which the scripts set): the core installs the VPK and runs the automatic run twice in
+  scratch data folders, once without the capture and once with the core option "Gravar tudo" on from the start to
+  `# done`, and `build/testgame-compare.sh` compares the second `results.txt` with the first as with a recording
+  (the values in [`expected/volatile.txt`](expected/volatile.txt) are not compared, nor the checks it lists as
+  `measured time`: how late a delay or a wake-up ends depends on the host's load in any two runs). The capture only watches: any
+  divergence is a regression of the capture. Same requirements as the checked run, plus bash.
 
 ## Plugins
 
