@@ -716,8 +716,10 @@ public sealed unsafe class VkCore : IDisposable
         LogicOp = feats.LogicOp;
         VertexStores = feats.VertexPipelineStoresAndAtomics;
         FragmentStores = feats.FragmentStoresAndAtomics;
-        // GXM clips at the near plane: depth clamp stays off (see DepthClamp)
+        // GXM clips at the near plane: depth clamp stays off (see DepthClamp), except for programs that write their own
+        // depth (see FragmentDepthClamp)
         DepthClamp = false;
+        FragmentDepthClamp = Has(GpuFeature.DepthClamp);
         TextureCompressionBC = Has(GpuFeature.TextureCompressionBC);
         FillModeNonSolid = Has(GpuFeature.FillModeNonSolid);
         WideLines = Has(GpuFeature.WideLines);
@@ -866,6 +868,17 @@ public sealed unsafe class VkCore : IDisposable
     /// menu below the middle of the screen failed the depth test; the console shows them (and Vita3K clips too). The
     /// Killzone fix that introduced it (3dee370) needed affine depth, which the near clip keeps.</summary>
     public bool DepthClamp;
+
+    /// <summary>Whether the pipelines of fragment programs that write their own depth (DEPTHF: gl_FragDepth) enable
+    /// depthClamp, so they are not clipped at the near plane (05/12/2026). Zero Time Dilemma draws its 3D scenes with a
+    /// GL-style logarithmic depth: the vertex z is w * (2 * ld - 1), negative for everything near the camera, and the
+    /// fragment program writes the real depth ld with DEPTHF. Clipped at z &lt; 0 (DepthClamp off) the whole room
+    /// disappeared and only the subtitles were left. Only those pipelines change: every other program keeps the near
+    /// clip of The Amazing Spider-Man fix. The far plane stays clipped by the vertex shader's clip distance (or the
+    /// GpuQuirk.FarPlaneDiscard discard); without either (Mali without the quirk) GpuQuirkTable masks the depthClamp
+    /// feature and this stays off. Vita3K clamps z instead of clipping it for every program (spirv_recompiler.cpp,
+    /// make_vert_finalize_function: max(z, 0) per vertex).</summary>
+    public bool FragmentDepthClamp;
 
     /// <summary>True on a portability-subset implementation (MoltenVK) that reports no triangle fan support.</summary>
     public bool TriangleFansUnsupported;

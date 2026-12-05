@@ -566,7 +566,7 @@ public sealed unsafe partial class VulkanRenderer
 
         var key = new PipelineKey(vs.Module.Handle, fs.Module.Handle, vs.LayoutHash, attach, predictedScene.HasColor,
             blendOn, blend?.ColorFunc ?? 0, blend?.AlphaFunc ?? 0, blend?.ColorSrc ?? 1, blend?.ColorDst ?? 0, blend?.AlphaSrc ?? 1, blend?.AlphaDst ?? 0,
-            mask, TopologyClass(topology), Formats.Polygon(j.PolygonMode), predictedScene.Samples, j.Static);
+            mask, TopologyClass(topology), Formats.Polygon(j.PolygonMode), predictedScene.Samples, j.Static, DepthClamp: FragmentDepthClamp(fsM.Gen));
         DbgPredictedPipeline(j.Fs.Hash, fsKey, key, j.ProgramLoad);
 
         // (recorded in pipelines.list when the GPU thread first uses it, not here: a misprediction is never recorded)

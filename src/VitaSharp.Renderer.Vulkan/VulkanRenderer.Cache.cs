@@ -680,7 +680,7 @@ public sealed unsafe partial class VulkanRenderer
         var key = new PipelineKey(vs.Module.Handle, fsM.Module.Handle, vs.LayoutHash, (Format)r.AttachFormat, r.HasColor, r.Blend,
             r.ColorFunc, r.AlphaFunc, r.ColorSrc, r.ColorDst, r.AlphaSrc, r.AlphaDst, r.Mask, TopologyClass(topology), (PolygonMode)r.Polygon,
             r.Samples == 0 ? SampleCountFlags.Count1Bit : (SampleCountFlags)r.Samples, TileWord1: r.TileWord1, InputPass: r.InputPass && r.HasColor,
-            Interlock: r.InputPass && !r.HasColor);
+            Interlock: r.InputPass && !r.HasColor, DepthClamp: FragmentDepthClamp(fsM.Gen));
         // whole pipelines also with pipeline libraries: with a cold driver cache, linking the 447 recorded Killzone
         // pipelines from libraries took 51 s on two workers against 20 s whole (docs/notes/pipeline-skip.md)
         return BuildSharedPipeline(key, vs, fsM.Module, topology);
@@ -895,7 +895,7 @@ public sealed unsafe partial class VulkanRenderer
         PrimitiveTopology topology = DeviceTopology((PrimitiveTopology)r[45]);
         var key = new PipelineKey(vs.Module.Handle, fs.Module.Handle, LayoutHash(bindings, attrs), (Format)BinaryPrimitives.ReadInt32LittleEndian(r[32..]),
             r[36] != 0, r[37] != 0, r[38], r[39], r[40], r[41], r[42], r[43], r[44], TopologyClass(topology), (PolygonMode)r[46],
-            r[51] == 0 ? SampleCountFlags.Count1Bit : (SampleCountFlags)r[51]);
+            r[51] == 0 ? SampleCountFlags.Count1Bit : (SampleCountFlags)r[51], DepthClamp: FragmentDepthClamp(fs.Gen));
         var entry = new VsEntry { Module = vs.Module, Gen = vs.Gen, Bindings = bindings, Attributes = attrs, LayoutHash = key.VertexLayout };
         SharedBuild res = BuildSharedPipeline(key, entry, fs.Module, topology);
         if (res == SharedBuild.Built)

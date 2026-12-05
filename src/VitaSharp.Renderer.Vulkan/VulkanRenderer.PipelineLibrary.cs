@@ -30,7 +30,7 @@ public sealed unsafe partial class VulkanRenderer
     private bool _pipelineLibrary;
 
     private readonly ConcurrentDictionary<(ulong Layout, int TopologyClass), Lazy<Pipeline>> _vertexInputLibraries = new();
-    private readonly ConcurrentDictionary<(ulong VertexModule, PolygonMode Polygon, ulong Pass), Lazy<Pipeline>> _preRasterLibraries = new();
+    private readonly ConcurrentDictionary<(ulong VertexModule, PolygonMode Polygon, ulong Pass, bool DepthClamp), Lazy<Pipeline>> _preRasterLibraries = new();
     private readonly ConcurrentDictionary<(ulong FragmentModule, SampleCountFlags Samples, ulong Pass), Lazy<Pipeline>> _fragmentLibraries = new();
     private readonly ConcurrentDictionary<OutputLibraryKey, Lazy<Pipeline>> _outputLibraries = new();
 
@@ -111,7 +111,7 @@ public sealed unsafe partial class VulkanRenderer
     {
         RenderPass pass = LibraryPass(key);
         PolygonMode polygon = _core.FillModeNonSolid ? key.Polygon : PolygonMode.Fill;
-        Lazy<Pipeline> preRaster = PreRasterLibrary(vs.Module, polygon, pass);
+        Lazy<Pipeline> preRaster = PreRasterLibrary(vs.Module, polygon, pass, _core.DepthClamp || key.DepthClamp);
         Lazy<Pipeline> fragment = FragmentLibrary(fragmentModule, key.Samples, pass);
         if (gpuThread)
         {
@@ -326,18 +326,18 @@ public sealed unsafe partial class VulkanRenderer
         }
     }
 
-    private Lazy<Pipeline> PreRasterLibrary(ShaderModule vertexModule, PolygonMode polygon, RenderPass pass)
+    private Lazy<Pipeline> PreRasterLibrary(ShaderModule vertexModule, PolygonMode polygon, RenderPass pass, bool depthClamp)
     {
-        (ulong Handle, PolygonMode polygon, ulong) libraryKey = (vertexModule.Handle, polygon, pass.Handle);
+        (ulong Handle, PolygonMode polygon, ulong, bool) libraryKey = (vertexModule.Handle, polygon, pass.Handle, depthClamp);
         if (_preRasterLibraries.TryGetValue(libraryKey, out Lazy<Pipeline>? existing))
         {
             return existing;
         }
 
-        return _preRasterLibraries.GetOrAdd(libraryKey, new Lazy<Pipeline>(() => BuildPreRasterLibrary(vertexModule, polygon, pass)));
+        return _preRasterLibraries.GetOrAdd(libraryKey, new Lazy<Pipeline>(() => BuildPreRasterLibrary(vertexModule, polygon, pass, depthClamp)));
     }
 
-    private Pipeline BuildPreRasterLibrary(ShaderModule vertexModule, PolygonMode polygon, RenderPass pass)
+    private Pipeline BuildPreRasterLibrary(ShaderModule vertexModule, PolygonMode polygon, RenderPass pass, bool depthClamp)
     {
         var stage = new PipelineShaderStageCreateInfo { SType = StructureType.PipelineShaderStageCreateInfo, Stage = ShaderStageFlags.VertexBit, Module = vertexModule, PName = s_mainEntry };
         var viewport = new PipelineViewportStateCreateInfo { SType = StructureType.PipelineViewportStateCreateInfo, ViewportCount = 1, ScissorCount = 1 };
@@ -349,7 +349,7 @@ public sealed unsafe partial class VulkanRenderer
             LineWidth = 1,
             CullMode = CullModeFlags.None,
             FrontFace = FrontFace.CounterClockwise,
-            DepthClampEnable = _core.DepthClamp,
+            DepthClampEnable = depthClamp,
         };
         DynamicState* dynamicStates = stackalloc DynamicState[16];
         var dynamicState = new PipelineDynamicStateCreateInfo
