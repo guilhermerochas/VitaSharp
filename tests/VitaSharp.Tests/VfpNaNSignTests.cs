@@ -28,6 +28,8 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
     private const uint DefaultNaN = 0x0200_0000;
     private const uint FlushToZero = 0x0100_0000;
     private const uint One = 0x3F80_0000;
+    private const uint NegInfinity = 0xFF80_0000;
+    private const ulong NegInfinityD = 0xFFF0_0000_0000_0000;
     private const uint QuietA = 0x7FC4_50B4;
     private const uint NegQuietA = 0xFFC4_50B4;
     private const uint SignallingA = 0x7F84_50B4;
@@ -64,6 +66,12 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
         { 0xEE301A60, Ieee, QuietA, QuietB, One, QuietA, "vsub: NaN - NaN, the first operand" },
         { 0xEE301A20, Ieee, QuietA, QuietB, One, QuietA, "vadd: NaN + NaN, the first operand" },
         { 0xEEB11A40, Ieee, QuietA, One, One, NegQuietA, "vneg: -NaN flips the sign bit (VNEG is FPNeg)" },
+        { 0xEE001A20, Ieee, NegInfinity, 0, One, 0x7FC00000, "vmla: 1 + (-inf * 0), the product's default NaN" },
+        { 0xEE001A60, Ieee, NegInfinity, 0, One, 0xFFC00000, "vmls: 1 - (-inf * 0) negates the default NaN" },
+        { 0xEE101A20, Ieee, NegInfinity, 0, One, 0x7FC00000, "vnmls: -1 + (-inf * 0), the product's default NaN" },
+        { 0xEE101A60, Ieee, NegInfinity, 0, One, 0xFFC00000, "vnmla: -1 - (-inf * 0) (the reference test's EE14CAC6)" },
+        { 0xEE101A60, FlushToZero, 0, NegInfinity, One, 0xFFC00000, "vnmla under FZ: -1 - (0 * -inf)" },
+        { 0xEE001A20, DefaultNaN, NegInfinity, 0, One, 0x7FC00000, "vmla under DN: the default NaN" },
     };
 
     /// <summary>Instruction (d2, d0, d1), FPSCR, d0, d1, d2, expected d2.</summary>
@@ -78,6 +86,10 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
         { 0xEE002B01, Ieee, QuietBD, OneD, QuietAD, QuietAD, "vmla.f64: NaN + NaN, the accumulator first" },
         { 0xEE202B41, Ieee, QuietBD, OneD, OneD, NegQuietBD, "vnmul.f64: -(NaN * 1)" },
         { 0xEE302B41, Ieee, OneD, QuietBD, OneD, QuietBD, "vsub.f64: 1 - NaN keeps the NaN's sign" },
+        { 0xEE002B01, Ieee, NegInfinityD, 0, OneD, 0x7FF8000000000000, "vmla.f64: 1 + (-inf * 0), the product's default NaN" },
+        { 0xEE002B41, Ieee, NegInfinityD, 0, OneD, 0xFFF8000000000000, "vmls.f64: 1 - (-inf * 0) negates the default NaN" },
+        { 0xEE102B01, Ieee, NegInfinityD, 0, OneD, 0x7FF8000000000000, "vnmls.f64: -1 + (-inf * 0), the product's default NaN" },
+        { 0xEE102B41, Ieee, NegInfinityD, 0, OneD, 0xFFF8000000000000, "vnmla.f64: -1 - (-inf * 0)" },
     };
 
     private void MapCode(uint ins)
@@ -230,11 +242,13 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
     [Fact]
     public void ResultsWithoutNaNOperandsAreTheSameAsBeforeTheFix()
     {
-        const ulong DigestBeforeTheFix = 0;
+        const ulong DigestBeforeTheFix = 0xA9FC9C8F24028803;
         const int Samples = 2000;
         var random = new Random(20261205);
         bool nativeX64 = RuntimeInformation.ProcessArchitecture == Architecture.X64 && ExecutableMemory.UnsupportedReason == null;
         ulong digest = 0xCBF29CE484222325;
+        int nanResults = 0;
+        using StreamWriter? dump = Environment.GetEnvironmentVariable("TMP_VFP_DUMP") is string dumpPath ? new StreamWriter(dumpPath) : null;
         var disagreements = new List<string>();
         CpuState* state = CpuState.Allocate();
         try
@@ -284,10 +298,17 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
                             disagreements.Add($"{ins:X8} fpscr {mode:X8} d0 {d0:X16} d1 {d1:X16} d2 {d2:X16}: interpreter {interpreted:X}, IL {compiled:X}, x64 {nativeResult:X}");
                         }
 
+                        // a NaN result counts as "NaN": the NaN a product generates is the ARM default NaN now
+                        // (0x7FC00000, not x86's 0xFFC00000); every non-NaN result must keep every bit
+                        bool nan = single ? float.IsNaN(BitConverter.UInt32BitsToSingle((uint)interpreted)) : double.IsNaN(BitConverter.UInt64BitsToDouble(interpreted));
+                        ulong hashed = nan ? ulong.MaxValue : interpreted;
+                        nanResults += nan ? 1 : 0;
                         for (int b = 0; b < 8; b++)
                         {
-                            digest = (digest ^ ((interpreted >> (b * 8)) & 0xFF)) * 0x100000001B3;
+                            digest = (digest ^ ((hashed >> (b * 8)) & 0xFF)) * 0x100000001B3;
                         }
+
+                        dump?.WriteLine($"{ins:X8} {mode:X8} {d0:X16} {d1:X16} {d2:X16} {interpreted:X16}");
                     }
                 }
             }
@@ -297,7 +318,7 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
             CpuState.Free(state);
         }
 
-        output.WriteLine($"digest 0x{digest:X16}");
+        output.WriteLine($"digest 0x{digest:X16}, {nanResults} NaN results");
         Assert.True(disagreements.Count == 0, "backends disagree: " + string.Join("; ", disagreements));
         Assert.True(digest == DigestBeforeTheFix, $"digest 0x{digest:X16}, before the fix 0x{DigestBeforeTheFix:X16}");
     }

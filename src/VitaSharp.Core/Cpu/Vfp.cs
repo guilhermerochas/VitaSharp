@@ -108,15 +108,36 @@ internal static unsafe class Vfp
     /// a * b (inputs already flushed) under the FPSCR's FZ: ARM detects tininess before rounding (the ARM ARM's FPRound
     /// flushes on the unrounded exponent), so a product that rounds up to +/- 2^-126 from below is a signed zero; x86 and
     /// .NET round first. The double product of two singles is exact.
+    /// A NaN the product generates (infinity * zero, no NaN operand) is the ARM default NaN 0x7FC00000 (the ARM ARM's
+    /// FPMul returns FPDefaultNaN() on an invalid operation), not x86's 0xFFC00000; the negation of VMLS/VNMLA flips it
+    /// afterwards, as FPNeg does.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float ProductF(CpuState* state, float a, float b)
     {
         float product = a * b;
+        if (float.IsNaN(product) && !float.IsNaN(a) && !float.IsNaN(b))
+        {
+            return BitConverter.UInt32BitsToSingle(0x7FC00000);
+        }
+
         uint bits = BitConverter.SingleToUInt32Bits(product);
         if ((state->Fpscr & FpscrFZ) != 0 && (bits & 0x7FFFFFFF) == 0x00800000 && Math.Abs((double)a * b) < 1.1754943508222875e-38)
         {
             return BitConverter.UInt32BitsToSingle(bits & 0x80000000);
+        }
+
+        return product;
+    }
+
+    /// <summary>a * b for the f64 multiply-accumulates: a NaN the product generates is the ARM default NaN (see ProductF).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double ProductD(double a, double b)
+    {
+        double product = a * b;
+        if (double.IsNaN(product) && !double.IsNaN(a) && !double.IsNaN(b))
+        {
+            return BitConverter.UInt64BitsToDouble(0x7FF8000000000000);
         }
 
         return product;
@@ -260,8 +281,8 @@ internal static unsafe class Vfp
             double a = InD(state, Df(state, n)), b = InD(state, Df(state, m)), acc = InD(state, Df(state, d));
             double r = opc1 switch
             {
-                0 => AddD(acc, op ? NegD(FixD(state, a * b)) : FixD(state, a * b)),
-                1 => AddD(NegD(acc), op ? NegD(FixD(state, a * b)) : FixD(state, a * b)),
+                0 => AddD(acc, op ? NegD(FixD(state, ProductD(a, b))) : FixD(state, ProductD(a, b))),
+                1 => AddD(NegD(acc), op ? NegD(FixD(state, ProductD(a, b))) : FixD(state, ProductD(a, b))),
                 2 => op ? -(a * b) : a * b,
                 3 => op ? a - b : a + b,
                 4 => a / b,

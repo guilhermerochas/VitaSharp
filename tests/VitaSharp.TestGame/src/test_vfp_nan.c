@@ -19,6 +19,8 @@
 #define QUIET_B 0x7FC11111u
 #define NEG_QUIET_B 0xFFC11111u
 #define DEFAULT_NAN 0x7FC00000u
+#define NEG_DEFAULT_NAN 0xFFC00000u
+#define NEG_INFINITY 0xFF800000u
 
 /* One VFP instruction on s31 (d), s29 (n) and s27 (m) with the FPSCR's DN, FZ, rounding and vector bits cleared,
  * then set to the given DN/FZ bits; returns the bits of s31. */
@@ -93,4 +95,10 @@ void test_vfp_nan_run(void)
     check_nan("vfp_vnmul_nan_sign", vfp_vnmul, ONE, QUIET_B, ONE, 0, NEG_QUIET_B);
     check_nan("vfp_vneg_nan_sign", vfp_vneg, ONE, QUIET_A, ONE, 0, NEG_QUIET_A);
     check_nan("vfp_vnmls_default_nan", vfp_vnmls, NEG_QUIET_A, ONE, ONE, 0x03000000, DEFAULT_NAN);
+    /* a NaN the product generates (-inf * 0, no NaN operand) is the default NaN 0x7FC00000 (FPMul's FPDefaultNaN),
+     * negated by VMLS/VNMLA; x86 generates 0xFFC00000 */
+    check_nan("vfp_vmla_generated_nan", vfp_vmla, ONE, NEG_INFINITY, 0, 0, DEFAULT_NAN);
+    check_nan("vfp_vmls_generated_nan", vfp_vmls, ONE, NEG_INFINITY, 0, 0, NEG_DEFAULT_NAN);
+    check_nan("vfp_vnmls_generated_nan", vfp_vnmls, ONE, NEG_INFINITY, 0, 0, DEFAULT_NAN);
+    check_nan("vfp_vnmla_generated_nan", vfp_vnmla, ONE, NEG_INFINITY, 0, 0, NEG_DEFAULT_NAN);
 }
