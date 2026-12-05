@@ -32,7 +32,100 @@ public static class ArCardsInput
             Log.Info($"Input: default key {conflict} in the keyboard profile: kept (the cards mode and the virtual motion do not get it; change it in Controles)");
         }
 
-        KeyNotice = conflicts.Count == 0 ? null : string.Join(", ", conflicts.Select(c => c.Key).Distinct());
+        List<(string Key, VitaControl CardControl, string Other)> shared = SharedCardKeys(keyboard);
+        foreach ((string key, VitaControl cardControl, string other) in shared)
+        {
+            Log.Info($"Input: key {key} is bound to {cardControl} and to {other}: with the VR cards on it does {cardControl} only (the game does not get {other} from it)");
+        }
+
+        IEnumerable<string> keys = conflicts.Select(c => c.Key).Concat(shared.Select(s => s.Key)).Distinct();
+        KeyNotice = conflicts.Count + shared.Count == 0 ? null : string.Join(", ", keys);
+    }
+
+    /// <summary>The controls only the cards mode reads (zoom, hold the card, the panel): while the option is on, a key
+    /// bound to one of them works for it alone (<see cref="GameKeys"/>).</summary>
+    public static readonly VitaControl[] CardControls = [VitaControl.ArZoomIn, VitaControl.ArZoomOut, VitaControl.ArGrabCard, VitaControl.ArPanel];
+
+    /// <summary>Keys bound both to a cards-mode control and to another control (M on "hold the card" and on PS).</summary>
+    public static List<(string Key, VitaControl CardControl, string Other)> SharedCardKeys(ControllerProfile keyboard)
+    {
+        var shared = new List<(string, VitaControl, string)>();
+        foreach (VitaControl cardControl in CardControls)
+        {
+            foreach (InputBinding binding in keyboard.Get(cardControl))
+            {
+                if (binding.Kind != BindingKind.Key)
+                {
+                    continue;
+                }
+
+                string text = binding.ToString();
+                foreach ((string control, List<string> bindings) in keyboard.Bindings)
+                {
+                    if (control != cardControl.ToString() && bindings.Contains(text))
+                    {
+                        shared.Add((binding.Key, cardControl, control));
+                    }
+                }
+            }
+        }
+
+        return shared;
+    }
+
+    /// <summary>
+    /// The keys the game's mapping reads. With the cards mode on (<paramref name="environment"/> not null), a key bound
+    /// to a cards-mode control (<see cref="CardControls"/>) is that control's alone: holding M to drag a card does not
+    /// also press the PS button the player bound M to (the PS button suspends the game). Off, or with no such key
+    /// held, <paramref name="keys"/> itself; otherwise the other keys, copied into <paramref name="scratch"/> (no
+    /// allocation).
+    /// </summary>
+    public static HashSet<string> GameKeys(CompiledProfile keyboard, HashSet<string> keys, ArEnvironment? environment, HashSet<string> scratch)
+    {
+        if (environment == null || !AnyCardKey(keyboard, keys))
+        {
+            return keys;
+        }
+
+        scratch.Clear();
+        foreach (string key in keys)
+        {
+            if (!IsCardKey(keyboard, key))
+            {
+                scratch.Add(key);
+            }
+        }
+
+        return scratch;
+    }
+
+    private static bool AnyCardKey(CompiledProfile keyboard, HashSet<string> keys)
+    {
+        foreach (string key in keys)
+        {
+            if (IsCardKey(keyboard, key))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsCardKey(CompiledProfile keyboard, string key)
+    {
+        foreach (VitaControl control in CardControls)
+        {
+            foreach (ref readonly InputBinding binding in keyboard[control])
+            {
+                if (binding.Kind == BindingKind.Key && binding.Key == key)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Whether <paramref name="key"/> is bound to any control of <paramref name="keyboard"/>.</summary>

@@ -18,6 +18,8 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
     CompiledProfile _keyboard;
     int _revision;
     readonly HashSet<string> _keys = new();
+    /// <summary>The keys the game reads while the cards mode keeps its own keys to itself (ArCardsInput.GameKeys).</summary>
+    readonly HashSet<string> _gameKeys = new();
     readonly SdlGamepads? _pads;
     readonly bool _ownsPads;
     readonly Dictionary<int, CompiledProfile> _padProfiles = new();
@@ -163,7 +165,7 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
         lock (_lock)
         {
             ReloadIfChanged();
-            var m = InputMapper.Map(_keyboard, null, _keys);
+            var m = InputMapper.Map(_keyboard, null, VitaSharp.Core.Host.ArCards.ArCardsInput.GameKeys(_keyboard, _keys, ArCards, _gameKeys));
             _keySlew.Apply(ref m, System.Diagnostics.Stopwatch.GetTimestamp(), System.Diagnostics.Stopwatch.Frequency);
             // "Ativar cartas VR": the controller moves the virtual Vita first; while R3 gives it the right stick, that
             // stick and L2/R2 do not reach the game (nothing of this with the option off)
@@ -273,7 +275,7 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
         {
             ReloadIfChanged();
             // no key held: a neutral pad (sticks centred) the player's own controller is added to
-            MappedInput m = InputMapper.Map(_keyboard, null, index == 0 ? _keys : s_noKeys);
+            MappedInput m = InputMapper.Map(_keyboard, null, index == 0 ? VitaSharp.Core.Host.ArCards.ArCardsInput.GameKeys(_keyboard, _keys, ArCards, _gameKeys) : s_noKeys);
             if (index == 0)
             {
                 _keySlew.Apply(ref m, System.Diagnostics.Stopwatch.GetTimestamp(), System.Diagnostics.Stopwatch.Frequency);
