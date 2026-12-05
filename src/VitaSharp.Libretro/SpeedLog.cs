@@ -40,7 +40,7 @@ internal sealed class SpeedLog(Emulator emulator)
     internal record struct FrontendTime(int Calls, long Game, long Sound, long Picture, long Between, long LongestBetween);
 
     /// <summary>A call of retro_run is over: the timestamps of its start, and after the game's, the sound's and the picture's part.</summary>
-    public void Add(long start, long game, long sound, long picture, RetroPad pad, PictureQueue pictures)
+    public void Add(long start, long game, long sound, long picture, RetroPad pad, PictureQueue pictures, PictureWait? waits = null)
     {
         long between = _previousEnd != 0 ? start - _previousEnd : 0;
         _previousEnd = picture;
@@ -57,9 +57,10 @@ internal sealed class SpeedLog(Emulator emulator)
 
         var now = Totals.Now();
         double buttonMs = pad.TakeDelay(), pictureMs = pictures.TakeDelay();
+        (int Arrived, int Late) waitCounts = waits?.Take() ?? default;
         if (_before.Timestamp != 0)
         {
-            Log.Info(Format(_before, now, _frontend, buttonMs, pictureMs));
+            Log.Info(Format(_before, now, _frontend, buttonMs, pictureMs, waitCounts));
         }
 
         // off the frontend's thread: the first reading of the GPU's clocks loads the driver's library
@@ -103,7 +104,7 @@ internal sealed class SpeedLog(Emulator emulator)
     }
 
     /// <summary>The line of the time between two readings of the counters.</summary>
-    internal static string Format(in Totals before, in Totals now, in FrontendTime frontend, double buttonMs, double pictureMs)
+    internal static string Format(in Totals before, in Totals now, in FrontendTime frontend, double buttonMs, double pictureMs, (int Arrived, int Late) waits = default)
     {
         double ms = 1000.0 / Stopwatch.Frequency;
         double period = (now.Timestamp - before.Timestamp) * ms;
@@ -112,7 +113,7 @@ internal sealed class SpeedLog(Emulator emulator)
         double worked = Math.Max(0, period - (idle + held + fences) * ms);
         return string.Create(CultureInfo.InvariantCulture,
             $"libretro: speed: {(now.Frames - before.Frames) * 1000 / period:F1} frames/s of the game; per frame: GPU thread worked {worked / frames:F1} ms (textures {(now.Uploads - before.Uploads) * ms / frames:F1}), waited {held * ms / frames:F1} for the display and {fences * ms / frames:F1} for the GPU, game waited {(now.GuestWaits - before.GuestWaits) * ms / frames:F1} for GPU and display; "
-            + $"a button reaches the game in {buttonMs:F1} ms, a picture waits {pictureMs:F1} ms for the frontend; retro_run {frontend.Calls * 1000 / period:F1}/s, each: game {frontend.Game * ms / frontend.Calls:F1} ms, sound {frontend.Sound * ms / frontend.Calls:F1}, picture {frontend.Picture * ms / frontend.Calls:F1}, frontend {frontend.Between * ms / frontend.Calls:F1} (longest {frontend.LongestBetween * ms:F0})");
+            + $"a button reaches the game in {buttonMs:F1} ms, a picture waits {pictureMs:F1} ms for the frontend (retro_run waited for {waits.Arrived} in time, {waits.Late} late); retro_run {frontend.Calls * 1000 / period:F1}/s, each: game {frontend.Game * ms / frontend.Calls:F1} ms, sound {frontend.Sound * ms / frontend.Calls:F1}, picture {frontend.Picture * ms / frontend.Calls:F1}, frontend {frontend.Between * ms / frontend.Calls:F1} (longest {frontend.LongestBetween * ms:F0})");
     }
 }
 

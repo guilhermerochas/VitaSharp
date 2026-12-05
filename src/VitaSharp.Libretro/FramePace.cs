@@ -66,12 +66,16 @@ internal sealed class FramePace : IDisposable
         Leave();
     }
 
+    /// <summary>The last <see cref="Enter"/> found the threads stopped: the frontend was away (its menu).</summary>
+    public bool WasAway { get; private set; }
+
     /// <summary>The frontend called: the guest's threads run until <see cref="Leave"/>.</summary>
     public void Enter()
     {
         lock (_lock)
         {
             _inFrame = true;
+            WasAway = _paused;
             if (_paused)
             {
                 _paused = false;

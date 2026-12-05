@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace VitaSharp.Libretro;
@@ -54,6 +55,48 @@ internal sealed class PictureQueue
     private Picture _shown = new();
     private bool _unseen;
     private DelayMeter _delay;
+    private long _published;
+    private bool _stopped;
+    private int _waiters;
+
+    /// <summary>Called on the GPU worker before a picture is published (tests hold the worker there).</summary>
+    internal static Action<PictureQueue>? PublishingForTest { get; set; }
+
+    /// <summary>The pictures published so far.</summary>
+    public long Published
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _published;
+            }
+        }
+    }
+
+    /// <summary>The frontend's thread waits in <see cref="WaitFor"/> (tests).</summary>
+    internal bool HasWaiter
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _waiters > 0;
+            }
+        }
+    }
+
+    /// <summary>A published picture the frontend has not taken yet (tests).</summary>
+    internal bool HasUnseen
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _unseen;
+            }
+        }
+    }
 
     /// <summary>The mean time a picture waited for the frontend, since the last call (ms).</summary>
     public double TakeDelay()
@@ -70,11 +113,55 @@ internal sealed class PictureQueue
     /// <summary>GPU worker: <see cref="Drawing"/> is complete.</summary>
     public void Publish()
     {
+        PublishingForTest?.Invoke(this);
         lock (_lock)
         {
             (Drawing, _newest) = (_newest, Drawing);
             _delay.Start();
             _unseen = true;
+            _published++;
+            Monitor.PulseAll(_lock);
+        }
+    }
+
+    /// <summary>Frontend's thread: waits until <paramref name="count"/> pictures were published, at most <paramref name="limit"/>.
+    /// False: not in time, or the game ended (<see cref="Stop"/>). The queue's lock is the only one held, and it is let go
+    /// while waiting.</summary>
+    public bool WaitFor(long count, TimeSpan limit)
+    {
+        long deadline = Stopwatch.GetTimestamp() + (long)(limit.TotalSeconds * Stopwatch.Frequency);
+        lock (_lock)
+        {
+            _waiters++;
+            try
+            {
+                while (_published < count && !_stopped)
+                {
+                    long left = deadline - Stopwatch.GetTimestamp();
+                    if (left <= 0)
+                    {
+                        return false;
+                    }
+
+                    Monitor.Wait(_lock, TimeSpan.FromSeconds(Math.Min((double)left / Stopwatch.Frequency, int.MaxValue / 1000.0)));
+                }
+
+                return _published >= count;
+            }
+            finally
+            {
+                _waiters--;
+            }
+        }
+    }
+
+    /// <summary>The game ended: no picture is waited for any more.</summary>
+    public void Stop()
+    {
+        lock (_lock)
+        {
+            _stopped = true;
+            Monitor.PulseAll(_lock);
         }
     }
 

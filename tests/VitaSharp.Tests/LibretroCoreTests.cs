@@ -719,6 +719,7 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     private static void VideoRefresh(void* data, uint width, uint height, nuint pitch)
     {
         s_calls.Add("video");
+        s_lastPixels = (nint)data;
         if (data == null)
         {
             s_repeats++;

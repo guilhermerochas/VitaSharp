@@ -101,9 +101,12 @@ internal sealed unsafe class CoreDevices
     public PointerCursor Cursor { get; } = new();
 
     /// <summary>The frontend's devices go to the guest: once per retro_run, on the frontend's thread.</summary>
-    public void Update(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input)
+    /// <param name="input">The frontend's input_state.</param>
+    /// <param name="frontendWasAway">This call ended a time without calls (the frontend's menu): the threads were stopped
+    /// until now (<see cref="FramePace.WasAway"/>).</param>
+    public void Update(delegate* unmanaged[Cdecl]<uint, uint, uint, uint, short> input, bool frontendWasAway)
     {
-        if (EmulationPause.IsPaused)
+        if (frontendWasAway || EmulationPause.IsPaused)
         {
             _keyboard.ReleaseKeys(); // the frontend was away (its menu), and it keeps what is released there to itself
         }
