@@ -32,6 +32,7 @@
 /* VitaSDK ships the stubs of these two (libSceAppMgr_stub) but no declarations. */
 int sceAppMgrSuspendUntilActivated(void);
 int sceAppMgrEnableCoredumpForTest(void);
+int sceAppMgrAppDataMountById(int id, const char *titleid, char *mount_point);
 
 static uint8_t g_netMemory[NET_MEMORY_SIZE];
 static SceWChar16 g_imeBuffer[SCE_IME_DIALOG_MAX_TEXT_LENGTH + 1];
@@ -522,6 +523,22 @@ static void check_appmgr(void)
     int coredumpResult = sceAppMgrEnableCoredumpForTest();
     result_check(AREA, "appmgr_enable_coredump_for_test_refused", coredumpResult == (int)0x8080201F, "0x%08X",
                  (unsigned int)coredumpResult);
+
+    /*
+     * The PSM data mounts (106 content, 107 data) are for PSM and system programs: FW 3.74 appmgr asks
+     * ksceSblACMgrIsPSMProgram and ksceSblACMgrIsSystemProgram about the caller before it reads the arguments, so this
+     * game gets 0x80800009 with a valid PSM title ID and mount point, and with none.
+     */
+    char mountPoint[16];
+    memset(mountPoint, 0, sizeof(mountPoint));
+    int contentResult = sceAppMgrAppDataMountById(106, "NPXS10001", mountPoint);
+    int dataResult = sceAppMgrAppDataMountById(107, "NPXS10001", mountPoint);
+    result_check(AREA, "appmgr_psm_mounts_refused",
+                 contentResult == (int)0x80800009 && dataResult == (int)0x80800009 && mountPoint[0] == 0,
+                 "106 0x%08X 107 0x%08X mount '%s'", (unsigned int)contentResult, (unsigned int)dataResult, mountPoint);
+    int noArgumentsResult = sceAppMgrAppDataMountById(106, NULL, NULL);
+    result_check(AREA, "appmgr_psm_mount_caller_checked_first", noArgumentsResult == (int)0x80800009, "0x%08X",
+                 (unsigned int)noArgumentsResult);
 }
 
 /*

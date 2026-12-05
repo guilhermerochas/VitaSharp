@@ -224,7 +224,9 @@ public sealed partial class AppMgr : HleModule
     /// target of 104 is not documented, so it is rejected like an unknown id. FW 3.74 appmgr for the PSM mounts
     /// 106/107: the title ID must be a PSM one (four capitals, five digits) and the mount point given, else 0x80800001
     /// (the PSM runtime 1.00 asks with an empty ID on FW 3.74, see NID_9D6D8058); the folder is created when missing
-    /// (the kernel makes the path before it mounts it).</summary>
+    /// (the kernel makes the path before it mounts it). Before any of that, 3.74 asks who calls: 106/107 are only for a
+    /// PSM program (ksceSblACMgrIsPSMProgram) or a system program (ksceSblACMgrIsSystemProgram), anyone else gets
+    /// 0x80800009, also the kernel entry, which checks the current process the same way.</summary>
     [Hle]
     [Hle("_sceAppMgrAppDataMountById")]
     int sceAppMgrAppDataMountById(int id, uint titleId, uint mountPoint)
@@ -256,6 +258,12 @@ public sealed partial class AppMgr : HleModule
     /// (ux0:psm/&lt;id&gt;/RO), 107 its writable data (ux0:psm/&lt;id&gt;/RW).</summary>
     int PsmDataMount(int id, uint titleId, uint mountPoint)
     {
+        if (!MayMountPsmData())
+        {
+            Log.WarnOnce($"appdatamountbyid-caller-{id}", $"sceAppMgrAppDataMountById({id}): refused, the caller is neither a PSM program nor a system program (0x80800009)");
+            return ERR_NOT_ALLOWED;
+        }
+
         if (titleId == 0 || mountPoint == 0)
         {
             return ERR_NULL;
@@ -278,6 +286,11 @@ public sealed partial class AppMgr : HleModule
 
         return result;
     }
+
+    /// <summary>Whether the calling process may use the PSM data mounts: a system program, or a PSM program for
+    /// SceSblACMgr. A runtime a PSM title carries itself (Unity for PSM) counts as one: its SELF stays encrypted, so the
+    /// emulator knows it by where the system starts it from (<see cref="Emulator.PsmRuntime"/>).</summary>
+    bool MayMountPsmData() => Emu.Access.IsSystemProgram || Emu.PsmRuntime != PsmRuntimeKind.None;
 
     int _gameDataMounts;
 
