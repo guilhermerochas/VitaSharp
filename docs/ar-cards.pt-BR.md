@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=2c0803c9f199ee42646df1724106f990f2f5accd77a9579de2552714157a0fbb -->
+<!-- pair: ar-cards.md sha256=521a9f7775d69254ed35614ae5b8d8a7ff1301ae1565dc8ea4e63008505c81d6 -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -79,6 +79,13 @@ que já tem outras teclas (só o teclado numérico em "inclinar para a esquerda"
 seu mapeamento usa para outra coisa continua lá: o painel diz quais ("Teclas usadas por outros controles: T") e o log
 tem uma linha para cada uma (`Input: default key T (TiltForward) is bound to TouchFront ...`); troque em
 **Configurações > Controles** se quiser.
+Com a opção ligada, uma tecla ligada a um controle das cartas VR (zoom, segurar a carta, o painel) e também a um botão
+do Vita faz só o das cartas: segurar `M` num mapeamento que também faz do `M` o botão PS arrasta a carta e o jogo não
+vê o PS (o log diz: `Input: key M is bound to ArGrabCard and to PS ...`). Com a opção desligada a tecla faz o que o
+mapeamento manda.
+
+O mouse aponta na tela do jogo como você a vê: o jogo mostra a imagem 4:3 da câmera na tela inteira de 960 x 544,
+com o alto e o pé cortados, e o `M` pega a carta sob o ponteiro também perto das bordas.
 
 ## O painel Ambiente AR virtual
 

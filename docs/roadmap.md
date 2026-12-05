@@ -4013,6 +4013,13 @@ adiante.
     cartas que está livre, também num controle que já tem outras (F em TiltLeft com só o Keypad4); tecla usada em outro
     controle fica com ele e aparece no painel do Tab ("Teclas usadas por outros controles: T") e no log/F8 (`Input:
     default key T (TiltForward) is bound to TouchFront ...`). `ArCardsKeyProfileTests`.
+  - [x] M também no PS (fix/arcards3): com a opção ligada, tecla de um controle das cartas (zoom, segurar, painel)
+    não chega ao jogo pelo mapeamento (`ArCardsInput.GameKeys`): segurar M para arrastar não aperta mais o PS (que
+    suspende o jogo); aviso no log e no painel. Libretro/Android não passam por esse caminho. `ArCardsGrabTests`.
+  - [x] Carta do canto não pegava (fix/arcards3): o ponteiro era lido como se a imagem 4:3 estivesse esticada na tela
+    16:9, mas o jogo a mostra na largura inteira com o alto e o pé cortados (carta 03 a 34% da altura da imagem e 28%
+    da tela no frames.png da captura); longe do meio o M acertava a mesa ao lado da carta. `ScreenToPicture`,
+    `ArCardsGrabTests` com a pose da captura.
   - [ ] Shift esquerdo segurado funciona só às vezes: causa não achada. Suspeita: com o NumLock ligado o Windows
     solta o Shift (evento falso) quando uma tecla do teclado numérico é apertada, então Shift + teclado numérico não
     anda e Shift + T/G/F/H anda. Conferir o que o GLFW entrega nesse caso e, se for isso, guardar o Shift físico.

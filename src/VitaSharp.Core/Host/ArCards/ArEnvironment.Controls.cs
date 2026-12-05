@@ -162,8 +162,8 @@ public sealed partial class ArEnvironment
         }
     }
 
-    /// <summary>Where the pointer is over the game's screen (0..1, origin top-left; the camera picture fills it). A
-    /// card held with M follows it on the table.</summary>
+    /// <summary>Where the pointer is over the game's screen (0..1, origin top-left; <see cref="ScreenToPicture"/> finds
+    /// the camera picture under it). A card held with M follows it on the table.</summary>
     public void PointerMoved(float x, float y)
     {
         lock (_lock)
@@ -356,6 +356,7 @@ public sealed partial class ArEnvironment
     /// pose (what is on the screen).</summary>
     private bool TableHit(float x, float y, out Vector2 hit)
     {
+        (x, y) = ScreenToPicture(x, y, _pictureAspect);
         float tan = MathF.Tan(ArRenderer.VerticalFovDegrees * MathF.PI / 360f);
         Quaternion orientation = _pose.Orientation;
         var device = new Vector3((x - 0.5f) * 2 * tan * _pictureAspect, (0.5f - y) * 2 * tan, -1f);
@@ -370,6 +371,26 @@ public sealed partial class ArEnvironment
         float t = -eye.Z / direction.Z;
         hit = new Vector2(eye.X + t * direction.X, eye.Y + t * direction.Y);
         return true;
+    }
+
+    /// <summary>The Vita's screen, 960 x 544.</summary>
+    private const float ScreenAspect = 960f / 544f;
+
+    /// <summary>
+    /// The camera picture's point under screen point (x, y) (both 0..1, top-left origin). A game shows the camera picture
+    /// undistorted over the whole screen: a 4:3 picture fills the width and its top and bottom are cut (the Table Top
+    /// Tanks' F8 capture: the far card at 34% of the picture's height was at 28% of the screen), a picture wider than
+    /// the screen fills the height. With the picture taken as stretched over the screen, the pointer on a card away
+    /// from the middle hit the table beside it.
+    /// </summary>
+    public static (float X, float Y) ScreenToPicture(float x, float y, float pictureAspect)
+    {
+        if (pictureAspect < ScreenAspect)
+        {
+            return (x, 0.5f + (y - 0.5f) * (pictureAspect / ScreenAspect));
+        }
+
+        return (0.5f + (x - 0.5f) * (ScreenAspect / pictureAspect), y);
     }
 
     private static bool Covers(ArCard card, Vector2 point)
