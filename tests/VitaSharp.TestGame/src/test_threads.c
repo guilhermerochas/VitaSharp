@@ -2,6 +2,7 @@
  * Threads and sync: thread create/start/wait/exit status, semaphores, mutexes (normal, recursive, lightweight),
  * condition variables, event flags, message pipes, and timer accuracy (sceKernelDelayThread against the clock).
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1039,6 +1040,156 @@ static void check_start_then_set_flag(void)
                  START_FLAG_ROUNDS, failedStart);
 }
 
+/* ---- game scenario (The Deer God, Unity/Mono; .claude catalogue and the suite's GameScenarios.UnityMonoAbortRedirectTests):
+ * the process's exception thread waits in sceKernelWaitExceptionForMono, as Mono's does. (1) A Thumb copy's preload
+ * (PLD / PLI [r1, #0xC0]) past its block into unmapped memory never aborts: the copy goes on, the runtime gets nothing.
+ * (2) A real load of an unmapped address goes to the runtime, which redirects the thread the way Mono does (pc = its
+ * handler, r0 = 0, r1 = the return address, lr = the faulting pc, the CPSR as read) and resumes it in its handler.
+ * Had the preload aborted, the runtime would send the Thumb thread to Mono's ARM handler with T still set (the kernel
+ * takes T from the context's CPSR), the handler would abort again and the thread would loop: a second abort of the
+ * thread goes to a bail-out that ends it with 0xDEAD, so the check ends instead of looping. */
+#define MONO_KIND_DATA_ABORT 0x1
+#define MONO_INFO_SIZE 0x18
+#define MONO_CONTEXT_SIZE 0x58
+#define MONO_COPIED 0x55
+#define MONO_HANDLED 0x78
+#define MONO_BAILED 0xDEAD
+#define MONO_WAIT_US 1000000
+
+/* SceKernelForMono (libkernel 3.74, stubs/firmware_stubs.yml) */
+int sceKernelWaitExceptionForMono(unsigned int mask, void *info, SceUInt32 *timeout);
+int sceKernelGetThreadContextForMono(SceUID thread, void *cpuContext, void *vfpContext);
+int sceKernelSetThreadContextForMono(SceUID thread, const void *cpuContext, const void *vfpContext);
+int sceKernelResumeThreadForMono(SceUID thread);
+
+static volatile unsigned int g_monoHandler;
+static volatile SceUID g_monoUids[2];
+static volatile uintptr_t g_monoNullObject; /* a null object: its field at +8 is unmapped */
+
+void vstest_mono_handler_exit(unsigned int value)
+{
+    sceKernelExitThread((int)value);
+}
+
+/* Mono's handler as ARM code; its first word does nothing as ARM (mov r6, #0) and is "ldr r0, [r0]" as Thumb, so run
+ * as Thumb it aborts at once (r0 = 0) as the game's did */
+__attribute__((naked, target("arm"))) void vstest_mono_arm_handler(void)
+{
+    __asm__ volatile(".word 0xE3A06800\n\t"
+                     "mov r0, #0x77\n\t"
+                     "ldr r3, =vstest_mono_handler_exit\n\t"
+                     "bx r3\n\t"
+                     ".ltorg\n\t");
+}
+
+__attribute__((target("thumb"), noinline)) static void mono_thumb_handler(void)
+{
+    sceKernelExitThread(MONO_HANDLED);
+}
+
+__attribute__((target("thumb"), noinline)) static void mono_thumb_bail(void)
+{
+    sceKernelExitThread(MONO_BAILED);
+}
+
+/* the end of the game's Thumb memcpy: preloads 0xC0 bytes past r1 = 0 (page 0, unmapped) */
+__attribute__((target("thumb"), noinline)) static int mono_copy_thread(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    (void)argument;
+    __asm__ volatile("movs r1, #0\n\t"
+                     "pld [r1, #0xC0]\n\t"
+                     "pli [r1, #0xC0]\n\t"
+                     :
+                     :
+                     : "r1", "memory");
+    sceKernelExitThread(MONO_COPIED);
+    return 0;
+}
+
+/* Thumb game code reading a field of a null object */
+__attribute__((target("thumb"), noinline)) static int mono_null_load_thread(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    (void)argument;
+    volatile unsigned int *field = (volatile unsigned int *)(g_monoNullObject + 8);
+    unsigned int value = *field;
+    sceKernelExitThread((int)value);
+    return 0;
+}
+
+static int mono_exception_thread(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    (void)argument;
+    for (int i = 0; i < 2; i++)
+    {
+        unsigned int info[MONO_INFO_SIZE / 4];
+        unsigned int context[MONO_CONTEXT_SIZE / 4];
+        memset(info, 0, sizeof(info));
+        info[0] = MONO_INFO_SIZE;
+        SceUInt32 timeout = MONO_WAIT_US;
+        if (sceKernelWaitExceptionForMono(MONO_KIND_DATA_ABORT, info, &timeout) < 0)
+        {
+            break;
+        }
+
+        SceUID thread = (SceUID)info[1];
+        g_monoUids[i] = thread;
+        memset(context, 0, sizeof(context));
+        context[0] = MONO_CONTEXT_SIZE;
+        sceKernelGetThreadContextForMono(thread, context, NULL);
+        unsigned int *registers = &context[2];
+        if (i == 0)
+        {
+            unsigned int returnAddress = registers[14];
+            registers[0] = 0;
+            registers[1] = returnAddress;
+            registers[14] = registers[15];
+            registers[15] = g_monoHandler & ~1u;
+        }
+        else
+        {
+            registers[0] = MONO_BAILED;
+            registers[15] = (unsigned int)(uintptr_t)mono_thumb_bail & ~1u;
+        }
+
+        /* the CPSR (context[1]) goes back as it was read, as Mono leaves it */
+        sceKernelSetThreadContextForMono(thread, context, NULL);
+        sceKernelResumeThreadForMono(thread);
+    }
+    return 0;
+}
+
+static void check_mono_scenario(const char *check, SceKernelThreadEntry game, unsigned int handler, int expected,
+                                int expectedAborts)
+{
+    g_monoHandler = handler;
+    g_monoUids[0] = 0;
+    g_monoUids[1] = 0;
+    SceUID runtime = start_thread("VsMonoExceptions", mono_exception_thread, 0);
+    bool waiting = false;
+    for (int poll = 0; poll < 1000 && runtime >= 0 && !waiting; poll++)
+    {
+        SceKernelThreadInfo threadInfo;
+        memset(&threadInfo, 0, sizeof(threadInfo));
+        threadInfo.size = sizeof(threadInfo);
+        waiting = sceKernelGetThreadInfo(runtime, &threadInfo) >= 0 && (threadInfo.status & SCE_THREAD_WAITING) != 0;
+        if (!waiting)
+        {
+            sceKernelDelayThread(1000);
+        }
+    }
+
+    SceUID gameThread = start_thread("VsMonoGameThread", game, 0);
+    int gameStatus = gameThread >= 0 ? wait_and_delete(gameThread) : gameThread;
+    int runtimeStatus = runtime >= 0 ? wait_and_delete(runtime) : runtime;
+    int aborts = (g_monoUids[0] != 0) + (g_monoUids[1] != 0);
+    result_check(AREA, check, waiting && gameStatus == expected && aborts == expectedAborts && runtimeStatus == 0,
+                 "thread ended with 0x%X (want 0x%X; 0xDEAD = it aborted again in the runtime's handler), aborts to the runtime %d (want %d)",
+                 (unsigned int)gameStatus, (unsigned int)expected, aborts, expectedAborts);
+}
+
 void test_threads_run(void)
 {
     results_clear_area(AREA);
@@ -1064,4 +1215,9 @@ void test_threads_run(void)
     check_delay_lateness("delay_late_500us", 500);
     check_delay_lateness("delay_late_1000us", 1000);
     check_delay_round();
+    app_show_progress("Threads and sync", "a managed runtime taking aborts (Mono) ...");
+    check_mono_scenario("mono_preload_never_aborts", mono_copy_thread, (unsigned int)(uintptr_t)vstest_mono_arm_handler,
+                        MONO_COPIED, 0);
+    check_mono_scenario("mono_null_load_to_runtime", mono_null_load_thread, (unsigned int)(uintptr_t)mono_thumb_handler,
+                        MONO_HANDLED, 1);
 }

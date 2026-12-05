@@ -62,6 +62,9 @@ internal static unsafe partial class RetroCore
     /// <summary>The services of the running game (tests).</summary>
     internal static HostServices? Services => s_session?.Devices.Services;
 
+    /// <summary>The capture of the running game (tests).</summary>
+    internal static CoreCapture? Capture => s_session?.Capture;
+
     /// <summary>The running game (tests).</summary>
     internal static Core.Emulator? Emulator => s_session?.Emulator;
 

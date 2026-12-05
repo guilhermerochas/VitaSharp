@@ -734,6 +734,15 @@ public static class Decoder
 
                 if ((op2 & 0x67) == 0x01 || (op2 & 0x67) == 0x03 || (op2 & 0x67) == 0x05)
                 {
+                    if (Bs(hw2, 15, 12) == 15 && (op2 & 0x67) != 0x05)
+                    {
+                        // a byte or halfword load into the pc is a memory hint (PLD, PLDW, PLI or an unallocated
+                        // hint, ARMv7 A6.3.9/A6.3.8): it never reads, writes back or aborts, like the ARM PLD.
+                        // The Deer God's libc memcpy prefetches past the end of its source (PLD [r1, #0xC0]).
+                        return Op.T32_Nop;
+                    }
+
+
                     if (Bs(hw2, 15, 12) == 15 && (op2 & 0x67) == 0x05)
                     {
                         writesPc = true;
