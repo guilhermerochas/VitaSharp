@@ -171,6 +171,46 @@ public sealed class AbortChainProcessExceptionTests(GuestMemoryFixture fixture) 
         Assert.Contains("no kernel handler took it; process exceptions: not delivered (no thread of the process waits for them); default handler: the page reads zeros", CaptureContext.Describe(harness.Emu, "stop"));
     }
 
+    /// <summary>
+    /// Thumb memory hints at an unmapped address (page 0), then r0 = 5 returned: PLD imm12, PLD imm8 negative, PLD
+    /// register, PLI and PLDW (byte and halfword loads into the pc).
+    /// </summary>
+    private static uint ThumbPreloads(HleHarness harness) => Code(harness,
+        0x2005_2100, // movs r1, #0; movs r0, #5
+        0xF008_F891, // pld [r1, #8]
+        0xF811_2110, // movs r1, #0x10; pld [r1, #-8] (first half)
+        0x2100_FC08, // (second half); movs r1, #0
+        0xF811_2208, // movs r2, #8; pld [r1, r2] (first half)
+        0xF991_F002, // (second half); pli [r1, #8] (first half)
+        0xF8B1_F008, // (second half); pldw [r1, #8] (first half)
+        0x4770_F008); // (second half); bx lr
+
+    /// <summary>
+    /// A memory hint never aborts (ARMv7: PLD, PLDW and PLI make no access the program sees). With a kernel plugin's
+    /// refusing handler and Mono waiting for the process's exceptions, a Thumb PLD past the end of a buffer (libc's
+    /// memcpy) went to Mono, whose handler resumed the thread in the wrong instruction set: The Deer God aborted
+    /// thousands of times without a frame. The neighbour that must not change: a real load still reaches the runtime.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Backends))]
+    public void AThumbPreloadOfAnUnmappedAddressNeverAbortsButALoadStillGoesToTheProcess(string backend)
+    {
+        using var harness = new HleHarness(fixture, "abch", cpuBackend: backend);
+        Register(harness, GuestThread.ExceptionDataAbort, RefusingHandler(harness));
+        uint info = harness.Alloc(InfoSize);
+        GuestRun runtime = StartRuntime(harness, info, harness.Alloc(ContextSize), resumeAtLink: false);
+        uint preloads = ThumbPreloads(harness);
+        harness.OnGuest(thread => Assert.Equal(5u, thread.CallGuest(preloads | 1)), "chain-preloading"); // 0x77: Mono got it
+        Assert.Empty(harness.Emu.Vita.CpuExceptions.Records());
+        Assert.Empty(harness.Module<VmThreads>().PendingExceptions());
+
+        uint user = NullRead(harness);
+        harness.OnGuest(thread => Assert.Equal(0x77u, thread.CallGuest(user)), "chain-faulting");
+        harness.Join(runtime);
+        Assert.Equal(VmThreads.KindDataAbort, GuestMemory.R32(info + 8));
+        Assert.Equal(CpuExceptionLedger.Outcome.ToProcess, Assert.Single(harness.Emu.Vita.CpuExceptions.Records()).Outcome);
+    }
+
     [Fact]
     public void ADataAbortWithNoKernelHandlerIsInTheCaptureToo()
     {
