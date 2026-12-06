@@ -3,6 +3,7 @@ using VitaSharp.Core;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using Xunit;
 
 namespace VitaSharp.Tests;
@@ -153,6 +154,65 @@ public sealed class NearServiceTests : IDisposable
         string line = near.CaptureLine()!;
         Assert.StartsWith("near: answered by the HLE", line);
         Assert.EndsWith("route: no shell, HLE", line);
+    }
+
+    /// <summary>
+    /// Saves the sysmodule's state with the layout table a build of this day keeps, or (<paramref name="beforeTheRoutes"/>)
+    /// as a build before the routes were kept wrote it: its SystemMisc has no <c>_shellServiceRoutes</c> (the saved
+    /// field is given another name, which this build drops).
+    /// </summary>
+    private (byte[] Data, Dictionary<string, SnapshotLayout> Layouts) SaveSysmoduleState(bool beforeTheRoutes)
+    {
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        var writer = new SnapshotWriter { UsedLayouts = used };
+        ((ISnapshotState)Sysmodule).SaveState(writer);
+        var table = new SnapshotWriter();
+        table.Write(used.Count);
+        foreach (string key in used)
+        {
+            SnapshotLayout layout = SnapshotLayouts.Current(key)!;
+            if (beforeTheRoutes && key == typeof(SystemMisc).FullName)
+            {
+                SnapshotField[] fields = Array.ConvertAll(layout.Fields, field => field.Name == "_shellServiceRoutes" ? field with { Name = "_notInThisBuild" } : field);
+                Assert.Contains(fields, field => field.Name == "_notInThisBuild");
+                layout = layout with { Fields = fields };
+            }
+
+            layout.Write(table);
+        }
+
+        return (writer.Data.ToArray(), SnapshotLayouts.Read(new SnapshotReader(table.Data.ToArray())));
+    }
+
+    [Fact]
+    public void AStateOfABuildBeforeTheRoutesLoadsAndTheCaptureSaysItsHleAnswered()
+    {
+        // SaveStateLegacyTests refused every older build for SystemMisc._shellServiceRoutes without [SnapshotMissing]
+        Assert.Equal(0, LoadNearSysmodule());
+        NearUtil near = InitializeThroughTheHle();
+        (byte[] data, Dictionary<string, SnapshotLayout> layouts) = SaveSysmoduleState(beforeTheRoutes: true);
+        Assert.Null(SnapshotLayouts.Incompatibility(layouts));
+        ((ISnapshotState)Sysmodule).LoadState(new SnapshotReader(data) { Layouts = layouts });
+        // the declared value (no route kept), with the sysmodule loaded: that build's HLE answered the load
+        Assert.Equal(SystemMisc.ShellServiceRouteKind.HleOlderState, Sysmodule.ShellServiceRoute(NearUtilSysmodule));
+        Assert.EndsWith("route: sysmodule 0x2B loaded in a save state of an older build (no route kept), HLE", near.CaptureLine()!);
+        // a sysmodule that is no shell service, or one not loaded, has no route
+        Assert.Equal(SystemMisc.ShellServiceRouteKind.NotLoaded, Sysmodule.ShellServiceRoute(0x14));
+    }
+
+    [Fact]
+    public void AStateOfThisBuildKeepsTheRouteOfTheLoad()
+    {
+        Assert.Equal(0, LoadNearSysmodule());
+        (byte[] data, Dictionary<string, SnapshotLayout> layouts) = SaveSysmoduleState(beforeTheRoutes: false);
+        ((ISnapshotState)Sysmodule).LoadState(new SnapshotReader(data) { Layouts = layouts });
+        Assert.Equal(SystemMisc.ShellServiceRouteKind.HleWithoutShell, Sysmodule.ShellServiceRoute(NearUtilSysmodule));
+    }
+
+    [Fact]
+    public void ANearSysmoduleNeverLoadedHasNoRoute()
+    {
+        Assert.Equal(SystemMisc.ShellServiceRouteKind.NotLoaded, Sysmodule.ShellServiceRoute(NearUtilSysmodule));
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using VitaSharp.Core.Kernel;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
@@ -221,16 +222,32 @@ public sealed partial class SystemMisc : HleModule
         HleWithoutShell,
         HleServiceNotRunning,
         Firmware,
+
+        /// <summary>Loaded in a save state of a build before the routes were kept: that build's HLE answered every
+        /// load, without looking for the service.</summary>
+        HleOlderState,
     }
 
+    [SnapshotMissing] // states of builds before it: no route kept; their HLE answered every load (ShellServiceRoute)
     private readonly Dictionary<uint, ShellServiceRouteKind> _shellServiceRoutes = new();
 
-    /// <summary>The route the last load of sysmodule <paramref name="id"/> took (for the F8 capture).</summary>
+    /// <summary>The route the last load of sysmodule <paramref name="id"/> took (for the F8 capture). A sysmodule
+    /// loaded without a kept route comes from a state of an older build: <see cref="ShellServiceRouteKind.HleOlderState"/>.</summary>
     internal ShellServiceRouteKind ShellServiceRoute(uint id)
     {
         lock (_shellServiceRoutes)
         {
-            return _shellServiceRoutes.GetValueOrDefault(id, ShellServiceRouteKind.NotLoaded);
+            if (_shellServiceRoutes.TryGetValue(id, out ShellServiceRouteKind route))
+            {
+                return route;
+            }
+        }
+
+        lock (_loadedSysmodules)
+        {
+            return _loadedSysmodules.Contains(id) && ShellServiceSysmodules.ContainsKey(id)
+                ? ShellServiceRouteKind.HleOlderState
+                : ShellServiceRouteKind.NotLoaded;
         }
     }
 

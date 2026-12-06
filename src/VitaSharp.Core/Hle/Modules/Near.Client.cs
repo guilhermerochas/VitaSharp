@@ -104,6 +104,7 @@ public sealed partial class NearUtil
         {
             SystemMisc.ShellServiceRouteKind.HleWithoutShell => "no shell, HLE",
             SystemMisc.ShellServiceRouteKind.HleServiceNotRunning => $"shell up but {ServicePipe} not running at the sysmodule load, HLE",
+            SystemMisc.ShellServiceRouteKind.HleOlderState => "sysmodule 0x2B loaded in a save state of an older build (no route kept), HLE",
             _ => "sysmodule 0x2B not loaded, HLE",
         };
     }
