@@ -67,11 +67,19 @@ public sealed class PluginIdentityTests(GuestMemoryFixture fx) : IDisposable
 
         string[] everything = [.. results, .. _log, .. PluginFramework.HookContextLines(emu)];
         Assert.DoesNotContain(everything, l => l.Contains(SecretName, StringComparison.Ordinal));
+        // nor the plugin files' names: the results' keys stay the paths, but no log line and no capture line shows one
+        Assert.DoesNotContain(_log.Concat(PluginFramework.HookContextLines(emu)), l => l.Contains("one.skprx", StringComparison.Ordinal) || l.Contains("two.skprx", StringComparison.Ordinal));
+        // the capture's copy of the configuration keeps its sections and order, each file line shown as its label
+        string[] config = [.. PluginFramework.HookContextLines(emu).Where(l => l.Contains("  | ", StringComparison.Ordinal)).Select(l => l[(l.IndexOf("| ", StringComparison.Ordinal) + 2)..])];
+        Assert.Equal(3, config.Length);
+        Assert.Equal("*KERNEL", config[0]);
+        Assert.Matches(@"^plugin 1 \(kernel, [0-9a-f]{8}\)$", config[1]);
+        Assert.Matches(@"^plugin 2 \(kernel, [0-9a-f]{8}\)$", config[2]);
         // the neighbours that stay: the plugin's load and start are still in the log, with the label
         Assert.Contains(_log, l => Regex.IsMatch(l, @"Loaded kernel module plugin 1 \(kernel, [0-9a-f]{8}\) start=0x"));
-        Assert.Contains(_log, l => l.Contains("kernel plugin ur0:tai/one.skprx: loaded and started (plugin 1", StringComparison.Ordinal));
+        Assert.Contains(_log, l => Regex.IsMatch(l, @"kernel plugin 1 \(kernel, [0-9a-f]{8}\): loaded and started \(plugin 1 "));
         // the F8 capture's plugin line: path, kernel, label, hash and size, result
-        Assert.Contains(PluginFramework.HookContextLines(emu), l => Regex.IsMatch(l, @"module ur0:tai/one\.skprx\tkernel\tplugin 1 \(kernel, [0-9a-f]{8}\)\tsha256 [0-9a-f]{64}, \d+ bytes\t"));
+        Assert.Contains(PluginFramework.HookContextLines(emu), l => Regex.IsMatch(l, @"module plugin 1 \(kernel, [0-9a-f]{8}\)\tkernel\tsha256 [0-9a-f]{64}, \d+ bytes\t"));
     }
 
     [Fact]

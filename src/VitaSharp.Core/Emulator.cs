@@ -2579,8 +2579,8 @@ public sealed partial class Emulator : IDisposable
                 continue;
             }
 
-            string result = LoadPlugin(path, kernel: true);
-            Log.Info($"kernel plugin {path}: {result} (at system boot)");
+            string result = LoadPlugin(path, kernel: true, out string label);
+            Log.Info($"kernel {label}: {result} (at system boot)");
             results.Add($"{path}: {result}");
         }
 
@@ -2601,8 +2601,8 @@ public sealed partial class Emulator : IDisposable
 
         foreach (string path in PluginConfig.ModulesFor(config, titleId))
         {
-            string result = LoadPlugin(path, kernel: false);
-            Log.Info($"plugin {path}: {result}");
+            string result = LoadPlugin(path, kernel: false, out string label);
+            Log.Info($"{label}: {result}");
             results.Add($"{path}: {result}");
         }
 
@@ -2614,10 +2614,10 @@ public sealed partial class Emulator : IDisposable
     /// or by the HLE. A kernel module is started at once on a kernel thread and stays only when its module_start
     /// reports success; a user module starts with the process.
     /// </summary>
-    private string LoadPlugin(string path, bool kernel)
+    private string LoadPlugin(string path, bool kernel, out string label)
     {
         string? hostFile = InPluginFolder(path) ? Vfs.ResolveUnder(KernelPluginsFolder, path) : Vfs.Resolve(path);
-        string label = PluginLabelFor(kernel, hostFile);
+        label = PluginLabelFor(kernel, hostFile);
         string result = LoadPluginModule(path, kernel, label, out LoadedModule? loadedModule);
         // the recordings keep each plugin: its file's hash and size, what happened, the imports nothing provides
         string unresolved = loadedModule == null ? "" : string.Join(", ", loadedModule.Imports
@@ -2653,8 +2653,8 @@ public sealed partial class Emulator : IDisposable
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            Log.Warn($"plugin {path}: not loaded, it is neither in the emulator's plugin folder nor at its path ({e.Message})");
-            return $"not loaded ({e.Message})";
+            Log.Warn($"{label}: not loaded, its file is neither in the emulator's plugin folder nor at its path ({e.GetType().Name})");
+            return $"not loaded ({e.GetType().Name})";
         }
 
         loaded = loadedModule;
