@@ -19,6 +19,38 @@ public sealed partial class SystemGesture : HleModule
     const uint TYPE_TAP = 1, TYPE_DRAG = 2, TYPE_TAP_AND_HOLD = 4, TYPE_PINCH = 8, TYPE_ROTATION = 0x10;
     const uint STATE_INACTIVE = 0, STATE_BEGIN = 1, STATE_ACTIVE = 2, STATE_END = 3;
 
+    /// <summary>A contact the primitive recognizer stopped following (FW 3.74): its primitive leaves once with this
+    /// state, and a gesture it was making ends with it too.</summary>
+    const uint STATE_LOCKED = 4;
+
+    /// <summary>SceTouchData.status of a panel whose samples the system holds back (libsystemgesture locks every contact
+    /// of such a sample).</summary>
+    const uint TouchStatusHeld = 0x10000;
+
+    /// <summary>SceTouchReport.info of a contact the panel marks (libsystemgesture locks it).</summary>
+    const ushort TouchReportInfoLocked = 1;
+
+    /// <summary>
+    /// The contact lock of libsystemgesture (FW 3.74, sceSystemGestureUpdatePrimitiveTouchRecognizer): one bit per
+    /// report id (0..127) and panel, word (port &lt;&lt; 1) | (id &gt;= 64). A contact is locked when its report has
+    /// info 1 or its sample has status 0x10000: its live primitive leaves once in state 4, and the id begins no
+    /// primitive until it is released (absent from one update). Not done here: the firmware also locks a panel's
+    /// contacts when its sample is more than 200 ms (touch timestamps) after the previous update's; the emulator's
+    /// frames can last that long where the console's do not (a game under 5 fps, a host pause such as a shader
+    /// compile), and that rule would then drop every touch.
+    /// </summary>
+    [VitaSharp.Core.SaveState.SnapshotMissing] // states of builds before it: no contact was ever locked
+    readonly ulong[] _lockedContacts = new ulong[4];
+
+    /// <summary>The report ids seen by the last update (same layout as <see cref="_lockedContacts"/>): a locked id
+    /// missing from the next one is released.</summary>
+    [VitaSharp.Core.SaveState.SnapshotMissing] // states of builds before it: no contact was ever locked
+    readonly ulong[] _seenContacts = new ulong[4];
+
+    static int ContactWord(int port, byte reportId) => (port << 1) | (reportId >= 64 ? 1 : 0);
+
+    static ulong ContactBit(byte reportId) => 1UL << (reportId & 63);
+
     const int TapMaxMove = 40;                               // panel units
     const ulong TapMaxTime = 500_000, HoldTime = 500_000;  // µs
     const ulong MultiTapWindow = 350_000;
@@ -114,8 +146,22 @@ public sealed partial class SystemGesture : HleModule
     [Hle]
     int sceSystemGestureInitializePrimitiveTouchRecognizer(uint param)
     {
-        lock (_lock) { _initialized = true; _primitives.Clear(); }
+        lock (_lock)
+        {
+            _initialized = true;
+            _primitives.Clear();
+            ClearFrontLocks();
+        }
+
         return 0;
+    }
+
+    /// <summary>The firmware's reset of the primitive recognizer (also run by its initialisation) clears the lock words of
+    /// the front panel only; the rear's and the ids seen last stay.</summary>
+    void ClearFrontLocks()
+    {
+        _lockedContacts[0] = 0;
+        _lockedContacts[1] = 0;
     }
 
     [Hle] int sceSystemGestureFinalizePrimitiveTouchRecognizer() { lock (_lock) { _initialized = false; _primitives.Clear(); } return 0; }
@@ -130,6 +176,7 @@ public sealed partial class SystemGesture : HleModule
             }
 
             _primitives.Clear();
+            ClearFrontLocks();
         }
 
         return 0;
@@ -146,11 +193,15 @@ public sealed partial class SystemGesture : HleModule
                 return ERR_INVALID_ARG;
             }
 
-            _primitives.RemoveAll(p => p.State == STATE_END);
+            // the ended and the locked primitives of the previous update leave
+            _primitives.RemoveAll(p => p.State is STATE_END or STATE_LOCKED);
             foreach (var p in _primitives) p.Seen = false;
             ulong stamp = Emu.Kernel.ProcessTimeUs;
             if (front != 0) stamp = Math.Max(stamp, GuestMemory.Read<ulong>(front));
             _now = stamp;
+            Span<ulong> seenBefore = stackalloc ulong[4];
+            _seenContacts.CopyTo(seenBefore);
+            Array.Clear(_seenContacts);
             Consume(front, 0);
             Consume(back, 1);
             foreach (var p in _primitives)
@@ -158,6 +209,12 @@ public sealed partial class SystemGesture : HleModule
                 if (p.Seen) continue;
                 p.State = STATE_END;
                 p.DX = 0; p.DY = 0; p.DForce = 0;
+            }
+
+            // a locked contact is released once its id is missing from an update
+            for (int word = 0; word < _lockedContacts.Length; word++)
+            {
+                _lockedContacts[word] &= ~(seenBefore[word] & ~_seenContacts[word]);
             }
 
             ReportUpdate();
@@ -198,6 +255,14 @@ public sealed partial class SystemGesture : HleModule
             }
         }
 
+        for (int word = 0; word < _lockedContacts.Length; word++)
+        {
+            if (_lockedContacts[word] != 0)
+            {
+                signature = Input.TouchDiagnostics.Mix(signature, _lockedContacts[word] ^ (ulong)word);
+            }
+        }
+
         // the text is built only for a logged line: past the cap a long drag allocates nothing per frame, and the
         // session counters keep the last logged change
         bool logged = signature != _lastUpdateSignature && _updateLines < MaxUpdateLines;
@@ -224,10 +289,24 @@ public sealed partial class SystemGesture : HleModule
                 STATE_BEGIN => "BEGIN",
                 STATE_ACTIVE => "ACTIVE",
                 STATE_END => "END",
+                STATE_LOCKED => "LOCKED",
                 _ => primitive.State.ToString(System.Globalization.CultureInfo.InvariantCulture),
             };
             text.Append(System.Globalization.CultureInfo.InvariantCulture,
                 $" [{state} id {primitive.Id} <- {(primitive.Port == 0 ? "front" : "back")} report {primitive.ReportId} ({primitive.CurX},{primitive.CurY})]");
+        }
+
+        // the contacts held back until released (no primitive while locked): the capture shows why a touch is ignored
+        for (int word = 0; word < _lockedContacts.Length; word++)
+        {
+            ulong bits = _lockedContacts[word];
+            while (bits != 0)
+            {
+                int bit = System.Numerics.BitOperations.TrailingZeroCount(bits);
+                bits &= bits - 1;
+                text.Append(System.Globalization.CultureInfo.InvariantCulture,
+                    $" [locked {((word >> 1) == 0 ? "front" : "back")} report {((word & 1) << 6) | bit}]");
+            }
         }
 
         return text.ToString();
@@ -237,13 +316,29 @@ public sealed partial class SystemGesture : HleModule
     {
         if (data == 0) return;
         uint count = Math.Min(GuestMemory.R32(data + 12), 8u);
+        bool sampleHeld = GuestMemory.R32(data + 8) == TouchStatusHeld;
         for (uint i = 0; i < count; i++)
         {
             uint r = data + 16 + i * 16;
             byte id = GuestMemory.Read<byte>(r);
             short force = GuestMemory.Read<byte>(r + 1);
             short x = (short)GuestMemory.Read<ushort>(r + 2), y = (short)GuestMemory.Read<ushort>(r + 4);
+            int word = ContactWord(port, id);
+            ulong bit = ContactBit(id);
+            _seenContacts[word] |= bit;
+            bool locks = sampleHeld || GuestMemory.Read<ushort>(r + 14) == TouchReportInfoLocked;
+            if (locks)
+            {
+                _lockedContacts[word] |= bit;
+            }
+
             var p = _primitives.FirstOrDefault(q => q.Port == port && q.ReportId == id && q.State != STATE_END);
+            if (p == null && (_lockedContacts[word] & bit) != 0)
+            {
+                // a locked id begins no primitive until it is released
+                continue;
+            }
+
             if (p == null)
             {
                 p = new Primitive
@@ -255,7 +350,8 @@ public sealed partial class SystemGesture : HleModule
             }
             else
             {
-                p.State = STATE_ACTIVE;
+                // a live primitive whose contact locks leaves once in state 4
+                p.State = locks ? STATE_LOCKED : STATE_ACTIVE;
                 p.DX = (short)(x - p.CurX); p.DY = (short)(y - p.CurY); p.DForce = (short)(force - p.CurForce);
                 p.DeltaTime = _now - p.LastTime;
                 p.CurX = x; p.CurY = y; p.CurForce = force; p.LastTime = _now;
@@ -289,11 +385,22 @@ public sealed partial class SystemGesture : HleModule
                 return ERR_NOT_INITIALIZED;
             }
 
+            // FW 3.74 (NID 0xC750D3DA): after the initialised check, a NULL buffer, a capacity of 0 or a NULL count
+            // pointer is a bad argument, and the count is not written.
+            if (buffer == 0 || capacity == 0 || num.IsNull)
+            {
+                return ERR_INVALID_ARG;
+            }
+
             uint n = 0;
             foreach (var p in _primitives)
             {
-                if (n >= capacity) break;
-                if (buffer != 0) WritePrimitive(buffer + n * 96, p);
+                if (n >= capacity)
+                {
+                    break;
+                }
+
+                WritePrimitive(buffer + n * 96, p);
                 n++;
             }
             num.TrySet(n);
@@ -400,9 +507,20 @@ public sealed partial class SystemGesture : HleModule
     [Hle]
     int sceSystemGestureUpdateTouchRecognizerRectangle(uint rec, uint rect)
     {
+        // FW 3.74 (NID 0xA9DB29F6): a NULL recognizer or a NULL rectangle is a bad argument, checked before the
+        // recognizer's created flag.
+        if (rec == 0 || rect == 0)
+        {
+            return ERR_INVALID_ARG;
+        }
+
         lock (_lock)
         {
-            if (!TryGetRecognizer(rec, out var r)) return RecognizerError(rec);
+            if (!TryGetRecognizer(rec, out var r))
+            {
+                return RecognizerError(rec);
+            }
+
             (r.RX, r.RY, r.RW, r.RH) = ReadRect(rect);
         }
         return 0;
@@ -515,8 +633,8 @@ public sealed partial class SystemGesture : HleModule
             var t = TrackOf(r, p);
             if (t.State == STATE_INACTIVE)
             {
-                // a drag starts at touch-down (games derive taps from short begin/end drags)
-                if (!Inside(r, p.PressX, p.PressY)) continue;
+                // a drag starts at touch-down (games derive taps from short begin/end drags); a locked contact starts none
+                if (!Inside(r, p.PressX, p.PressY) || p.State == STATE_LOCKED) continue;
                 t = (STATE_BEGIN, _now, r.NextEventId++);
                 if (p.State == STATE_END)
                 {
@@ -527,14 +645,24 @@ public sealed partial class SystemGesture : HleModule
                     t.State = STATE_END;
                 }
             }
-            else t.State = p.State == STATE_END ? STATE_END : STATE_ACTIVE;
+            else
+            {
+                // the drag of a contact that locks ends in state 4 (libsystemgesture 3.74)
+                t.State = p.State switch
+                {
+                    STATE_END => STATE_END,
+                    STATE_LOCKED => STATE_LOCKED,
+                    _ => STATE_ACTIVE,
+                };
+            }
+
             var e = NewEvent(r, t.EventId, t.State);
             Util.Log.Debug($"gesture drag ev {t.EventId} state {t.State} prim {p.Id} at ({p.CurX},{p.CurY})");
             BitConverter.TryWriteBytes(e.AsSpan(24), p.Id);
             V2(e, 26, p.DX, p.DY);
             V2(e, 30, p.CurX, p.CurY);
             V2(e, 34, p.PressX, p.PressY);
-            if (t.State == STATE_END) r.Tracks.Remove(p.Id); else r.Tracks[p.Id] = t;
+            if (t.State is STATE_END or STATE_LOCKED) r.Tracks.Remove(p.Id); else r.Tracks[p.Id] = t;
         }
         RemoveStaleTracks(r, prims);
     }
@@ -564,8 +692,13 @@ public sealed partial class SystemGesture : HleModule
             int move = Math.Abs(p.CurX - p.PressX) + Math.Abs(p.CurY - p.PressY);
             if (t.State == STATE_INACTIVE)
             {
-                if (p.State == STATE_END || !Inside(r, p.PressX, p.PressY) || move > TapMaxMove || _now - p.PressTime < HoldTime) continue;
+                if (p.State is STATE_END or STATE_LOCKED || !Inside(r, p.PressX, p.PressY) || move > TapMaxMove || _now - p.PressTime < HoldTime) continue;
                 t = (STATE_BEGIN, _now, r.NextEventId++);
+            }
+            else if (p.State == STATE_LOCKED)
+            {
+                // the hold of a contact that locks ends in state 4 (libsystemgesture 3.74); kept like an ended one
+                t.State = t.State == STATE_END ? STATE_END : STATE_LOCKED;
             }
             else t.State = p.State == STATE_END || move > TapMaxMove ? STATE_END : STATE_ACTIVE;
             var e = NewEvent(r, t.EventId, t.State);
@@ -591,10 +724,22 @@ public sealed partial class SystemGesture : HleModule
             }
             return;
         }
+        bool locked = live[0].State == STATE_LOCKED || live[1].State == STATE_LOCKED;
+        if (locked && !r.PinchActive)
+        {
+            // a locked contact starts no gesture
+            return;
+        }
+
         float dist = MathF.Sqrt(MathF.Pow(live[0].CurX - live[1].CurX, 2) + MathF.Pow(live[0].CurY - live[1].CurY, 2));
         float angle = MathF.Atan2(live[1].CurY - live[0].CurY, live[1].CurX - live[0].CurX);
         uint state;
-        if (!r.PinchActive)
+        if (locked)
+        {
+            // the pinch or rotation of a contact that locks ends in state 4 (libsystemgesture 3.74)
+            state = STATE_LOCKED;
+        }
+        else if (!r.PinchActive)
         {
             r.PinchActive = true;
             r.PinchEventId = r.NextEventId++;
@@ -614,7 +759,7 @@ public sealed partial class SystemGesture : HleModule
             V2(e, o + 2, live[i].CurX, live[i].CurY);
             V2(e, o + 6, live[i].DX, live[i].DY);
         }
-        if (state == STATE_END) r.PinchActive = false;
+        if (state is STATE_END or STATE_LOCKED) r.PinchActive = false;
     }
 
     internal static float RotationSince(float start, float now)

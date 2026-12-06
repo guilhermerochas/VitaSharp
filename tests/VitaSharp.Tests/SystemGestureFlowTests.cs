@@ -133,9 +133,10 @@ public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDispos
         Assert.Equal(NOT_FOUND, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByPrimitiveID", (uint)id, ev));
         Assert.Equal(OUT_OF_RANGE, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByIndex", 5u, ev));
         Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventByIndex", 0u, 0u));
-        // capacity limits the copy; a NULL buffer only counts
-        Assert.Equal(0, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEvents", 0u, 4u, new Ptr<uint>(n)));
-        Assert.Equal(1u, GuestMemory.R32(n));
+        // a NULL buffer is a bad argument (FW 3.74) and the count is not written
+        GuestMemory.Write(n, 0xFFFFu);
+        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEvents", 0u, 4u, new Ptr<uint>(n)));
+        Assert.Equal(0xFFFFu, GuestMemory.R32(n));
         Assert.Equal(0, Call(SystemGesture, "sceSystemGestureResetPrimitiveTouchRecognizer"));
         Assert.Equal(0, Call(SystemGesture, "sceSystemGestureGetPrimitiveTouchEventsCount"));
         Assert.Equal(0, Call(SystemGesture, "sceSystemGestureFinalizePrimitiveTouchRecognizer"));
@@ -467,10 +468,10 @@ public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDispos
         Call(SystemGesture, "sceSystemGestureGetTouchRecognizerInformation", rec, info);
         Assert.Equal((short)0, GuestMemory.Read<short>(info + 8));
         Assert.Equal((short)60, GuestMemory.Read<short>(info + 14));
-        // NULL rectangle: the whole front panel
-        Assert.Equal(0, Call(SystemGesture, "sceSystemGestureUpdateTouchRecognizerRectangle", rec, 0u));
+        // NULL rectangle: a bad argument (FW 3.74), the rectangle stays as it was
+        Assert.Equal(INVALID_ARG, Call(SystemGesture, "sceSystemGestureUpdateTouchRecognizerRectangle", rec, 0u));
         Call(SystemGesture, "sceSystemGestureGetTouchRecognizerInformation", rec, info);
-        Assert.Equal((short)1920, GuestMemory.Read<short>(info + 12));
+        Assert.Equal((short)50, GuestMemory.Read<short>(info + 12));
 
         uint unknown = _harness.Alloc(16), n = _harness.Word(5);
         // a buffer Create never filled is "not initialised"; a NULL pointer is a bad argument

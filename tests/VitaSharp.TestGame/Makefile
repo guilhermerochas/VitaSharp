@@ -69,7 +69,7 @@ kind_testumod_all    := VSTK_ID_UMOD_ALL
 kind_testumod_other  := VSTK_ID_UMOD_OTHER
 
 LIBS := \
-	-lSceGxm_stub -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lSceMotion_stub \
+	-lSceGxm_stub -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lSceMotion_stub -lSceSystemGesture_stub \
 	-lSceAudio_stub -lSceAvPlayer_stub -lSceCommonDialog_stub -lSceAppUtil_stub -lSceAppMgr_stub -lSceSysmodule_stub -lSceRegistryMgr_stub \
 	-lScePower_stub -lSceRtc_stub -lSceNetCtl_stub -lSceNet_stub -lSceNpTrophy_stub -lSceLibKernel_stub \
 	-lSceKernelThreadMgr_stub -lSceIofilemgr_stub -lSceSysmem_stub -lSceProcessmgr_stub -lSceKernelModulemgr_stub \
