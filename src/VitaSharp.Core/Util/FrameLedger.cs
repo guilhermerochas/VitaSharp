@@ -96,7 +96,7 @@ public static class FrameLedger
     private static readonly double s_hitchMs = double.TryParse(Environment.GetEnvironmentVariable(EnvVars.HitchMs), System.Globalization.NumberStyles.Float,
         System.Globalization.CultureInfo.InvariantCulture, out double hitchMs) ? hitchMs : 100;
     private static readonly long[] s_hitchLast = new long[(int)Cat.Count];
-    private static long s_hitchPresentTicks, s_hitchGcCount;
+    private static long s_hitchPresentTicks, s_hitchGcCount, s_hitchPausedGcCount;
     /// <summary>Texture levels served by the ASTC disk cache from a file read on the caller's (GPU) thread, and from
     /// the title-start read-ahead (TranscodeDiskCache): the [hitch] line counts them next to the texture uploads.</summary>
     public static long AstcDiskFileReads, AstcDiskReadAheadHits;
@@ -150,12 +150,10 @@ public static class FrameLedger
             return;
         }
 
-        s_totals[(int)Cat.GcPause] = GC.GetTotalPauseDuration().Ticks * Stopwatch.Frequency / TimeSpan.TicksPerSecond;
-        s_totals[(int)Cat.PacingSleep] = Cpu.CpuCore.SleepStats[0].Actual + Cpu.CpuCore.SleepStats[1].Actual;
-        int gcs = GC.CollectionCount(0) - (int)s_hitchGcCount;
+        int gcs = SampleTotals(out int pausedGcs) - (int)s_hitchGcCount;
         string? line = HitchLine(frame, ms, s_totals, s_hitchLast, gcs,
             (int)(Interlocked.Read(ref AstcDiskFileReads) - s_hitchDiskFile), (int)(Interlocked.Read(ref AstcDiskReadAheadHits) - s_hitchDiskAhead),
-            TexUploadDetail.Now().Since(s_hitchTex));
+            TexUploadDetail.Now().Since(s_hitchTex), pausedGcs - (int)s_hitchPausedGcCount);
         SnapshotHitch();
         // a long run of them (a load) is summarised by the periodic report: the first 200 only
         if (line != null && Interlocked.Increment(ref s_hitchLogged) <= 200)
@@ -166,14 +164,13 @@ public static class FrameLedger
 
     private static void SnapshotHitch()
     {
-        s_totals[(int)Cat.GcPause] = GC.GetTotalPauseDuration().Ticks * Stopwatch.Frequency / TimeSpan.TicksPerSecond;
-        s_totals[(int)Cat.PacingSleep] = Cpu.CpuCore.SleepStats[0].Actual + Cpu.CpuCore.SleepStats[1].Actual;
+        s_hitchGcCount = SampleTotals(out int pausedGcs);
+        s_hitchPausedGcCount = pausedGcs;
         for (int i = 0; i < (int)Cat.Count; i++)
         {
             s_hitchLast[i] = Interlocked.Read(ref s_totals[i]);
         }
 
-        s_hitchGcCount = GC.CollectionCount(0);
         s_hitchDiskFile = Interlocked.Read(ref AstcDiskFileReads);
         s_hitchDiskAhead = Interlocked.Read(ref AstcDiskReadAheadHits);
         s_hitchTex = TexUploadDetail.Now();
@@ -205,7 +202,7 @@ public static class FrameLedger
             int best = -1;
             for (int i = 0; i < (int)Cat.Count; i++)
             {
-                if (!done[i] && ms[i] >= 1 && (best < 0 || ms[i] > ms[best]))
+                if (!done[i] && !IsNotTheGames(i) && ms[i] >= 1 && (best < 0 || ms[i] > ms[best]))
                 {
                     best = i;
                 }
@@ -232,16 +229,68 @@ public static class FrameLedger
             sb.Append(',');
         }
 
-        if (!any)
-        {
-            sb.Append(" no measured cause (guest code, GPU, or an unmeasured host wait)");
-        }
-        else
+        // the frontend away and the capture's dump writer took time within the interval: not an unexplained one
+        bool notTheGamesInInterval = ms[(int)Cat.FrontendAway] >= 1 || ms[(int)Cat.DumpWait] >= 1;
+        if (any)
         {
             sb.Length--;
         }
+        else if (!notTheGamesInInterval)
+        {
+            sb.Append(" no measured cause (guest code, GPU, or an unmeasured host wait)");
+        }
 
+        AppendNotTheGames(sb, ms, pausedGcs, any || !notTheGamesInInterval);
         return sb.ToString();
+    }
+
+    /// <summary>The causes whose time is not the game's (<see cref="Cat.FrontendAway"/> and after): a capture or a
+    /// frontend that stops asking for frames, not a frame the game dropped. The [hitch] line names them apart.</summary>
+    internal static bool IsNotTheGames(int cat) => cat >= (int)Cat.FrontendAway && cat < (int)Cat.Count;
+
+    /// <summary>"; not the game's: frontendAway 256 ms, dumpWait 3 ms": each such cause of at least 1 ms, largest
+    /// first; the GC while paused says it is outside the interval.</summary>
+    private static void AppendNotTheGames(System.Text.StringBuilder sb, ReadOnlySpan<double> ms, int pausedGcs, bool separator)
+    {
+        System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+        Span<bool> done = stackalloc bool[(int)Cat.Count];
+        done.Clear();
+        bool first = true;
+        while (true)
+        {
+            int best = -1;
+            for (int i = (int)Cat.FrontendAway; i < (int)Cat.Count; i++)
+            {
+                if (!done[i] && ms[i] >= 1 && (best < 0 || ms[i] > ms[best]))
+                {
+                    best = i;
+                }
+            }
+
+            if (best < 0)
+            {
+                return;
+            }
+
+            done[best] = true;
+            if (first)
+            {
+                sb.Append(separator ? "; not the game's:" : " not the game's:");
+                first = false;
+            }
+            else
+            {
+                sb.Append(',');
+            }
+
+            sb.Append(inv, $" {Names[best]} {ms[best]:F0} ms");
+            if (best == (int)Cat.GcWhilePaused)
+            {
+                sb.Append(pausedGcs > 0
+                    ? string.Create(inv, $" ({pausedGcs} collections while the emulation was paused, outside the interval)")
+                    : " (while the emulation was paused, outside the interval)");
+            }
+        }
     }
 
     /// <summary>texUpload split by stage: ASTC encodes (and waits for the transcoder threads) on the uploading thread,
@@ -282,8 +331,7 @@ public static class FrameLedger
             return;
         }
 
-        s_totals[(int)Cat.GcPause] = GC.GetTotalPauseDuration().Ticks * Stopwatch.Frequency / TimeSpan.TicksPerSecond;
-        s_totals[(int)Cat.PacingSleep] = Cpu.CpuCore.SleepStats[0].Actual + Cpu.CpuCore.SleepStats[1].Actual;
+        SampleTotals(out _);
         int baseIdx = (int)(frame & (Ring - 1)) * (int)Cat.Count;
         for (int i = 0; i < (int)Cat.Count; i++)
         {
@@ -318,17 +366,95 @@ public static class FrameLedger
     /// it was paused.</summary>
     internal sealed class GcPauseSplit
     {
+        private readonly Lock _lock = new();
+        private bool _paused;
+        private long _pausedTicks, _ticksAtPause;
+        private int _pausedCollections, _collectionsAtPause;
+
+        /// <summary>The emulation pauses; <paramref name="gcTicks"/> and <paramref name="collections"/> are the GC's
+        /// totals now.</summary>
         public void Pause(long gcTicks, int collections)
         {
+            lock (_lock)
+            {
+                if (_paused)
+                {
+                    return;
+                }
+
+                _paused = true;
+                _ticksAtPause = gcTicks;
+                _collectionsAtPause = collections;
+            }
         }
 
+        /// <summary>The emulation runs again: what the GC did meanwhile was the pause's.</summary>
         public void Resume(long gcTicks, int collections)
         {
+            lock (_lock)
+            {
+                if (!_paused)
+                {
+                    return;
+                }
+
+                _paused = false;
+                _pausedTicks += gcTicks - _ticksAtPause;
+                _pausedCollections += collections - _collectionsAtPause;
+            }
         }
 
-        public (long Ticks, int Collections) Active(long gcTicks, int collections) => (gcTicks, collections);
+        /// <summary>The GC's totals made while the emulation ran.</summary>
+        public (long Ticks, int Collections) Active(long gcTicks, int collections)
+        {
+            (long pausedTicks, int pausedCollections) = Paused(gcTicks, collections);
+            return (gcTicks - pausedTicks, collections - pausedCollections);
+        }
 
-        public (long Ticks, int Collections) Paused(long gcTicks, int collections) => (0, 0);
+        /// <summary>The GC's totals made while the emulation was paused, the current pause included.</summary>
+        public (long Ticks, int Collections) Paused(long gcTicks, int collections)
+        {
+            lock (_lock)
+            {
+                return _paused
+                    ? (_pausedTicks + gcTicks - _ticksAtPause, _pausedCollections + collections - _collectionsAtPause)
+                    : (_pausedTicks, _pausedCollections);
+            }
+        }
+    }
+
+    private static readonly GcPauseSplit s_gcSplit = new();
+
+    /// <summary>Called by <see cref="EmulationPause"/> when the emulation pauses or resumes: the GC done while paused
+    /// (a capture being saved, the frontend away) is kept out of the game's <c>gc</c> and counted as <c>gcPaused</c>.</summary>
+    public static void OnEmulationPause(bool paused)
+    {
+        long gcTicks = GcTicksNow();
+        int collections = GC.CollectionCount(0);
+        if (paused)
+        {
+            s_gcSplit.Pause(gcTicks, collections);
+        }
+        else
+        {
+            s_gcSplit.Resume(gcTicks, collections);
+        }
+    }
+
+    private static long GcTicksNow() => GC.GetTotalPauseDuration().Ticks * Stopwatch.Frequency / TimeSpan.TicksPerSecond;
+
+    /// <summary>Fills the sampled totals (the GC split by pause, the pacing sleeps); returns the collections made while
+    /// the emulation ran and, in <paramref name="pausedCollections"/>, those made while it was paused.</summary>
+    private static int SampleTotals(out int pausedCollections)
+    {
+        long gcTicks = GcTicksNow();
+        int collections = GC.CollectionCount(0);
+        (long pausedTicks, int paused) = s_gcSplit.Paused(gcTicks, collections);
+        s_totals[(int)Cat.GcPause] = gcTicks - pausedTicks;
+        s_totals[(int)Cat.GcWhilePaused] = pausedTicks;
+        s_totals[(int)Cat.PacingSleep] = Cpu.CpuCore.SleepStats[0].Actual + Cpu.CpuCore.SleepStats[1].Actual;
+        pausedCollections = paused;
+        return collections - paused;
     }
 
     public static string Format(double[] ms, double minMs = 0.5) =>

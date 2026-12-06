@@ -314,6 +314,21 @@ p4301 f4301 33.4ms draws=812 scenes=9 newSh=0 newPipe=2 newRT=0 newTex=1 hitch=f
 textures first used in that frame; `hitch` = the biggest stall cause of the frame from the FrameLedger (shTrans,
 shaderc, shPack, pipeline, texUpload, fence, writeback, guestGpuWait, fileIo, shWait) with its milliseconds.
 
+The `[hitch]` log line (a present more than `VITASHARP_HITCH_MS` after the previous one, `Util/FrameLedger.cs`) names
+apart the time that is not the game's, after `; not the game's:`:
+
+```
+[hitch] present 6539: 290 ms since the previous one; guestGpuWait 22 ms; not the game's: frontendAway 256 ms
+[hitch] present 10828: 340 ms since the previous one; not the game's: dumpWait 310 ms
+[hitch] present 11034: 120 ms since the previous one; no measured cause (...); not the game's: gcPaused 175 ms (104 collections while the emulation was paused, outside the interval)
+```
+
+`frontendAway` = the libretro frontend did not ask for a frame for longer than a vblank period (its menu, a dragged
+window), until the core pauses itself 250 ms later (`Libretro/FramePace.cs`); `dumpWait` = the GPU worker waited for
+the GPU dump's compressors and writer (a capture recording, `Gpu/GpuDumpRecorder.cs`); `gcPaused` = GC done while the
+emulation was paused (a capture being saved, the frontend away), kept out of the game's `gc`. The three are FrameLedger
+categories too, so the PROFILE lines and the per-frame ledger show them by name.
+
 ## Hang / stall watchdog (always on)
 
 Checked once per second. When no frame was presented for 5 s (after the first frame), no frame at all 20 s after the

@@ -1515,6 +1515,51 @@ public static class CaptureAnalyzer
         return lines;
     }
 
+    /// <summary>"; 2 of them name time that is not the game's: frontendAway 1, dumpWait 1" (FrameLedger's causes after
+    /// <see cref="Util.FrameLedger.Cat.FrontendAway"/>: the frontend away, the capture's dump writer, the GC while paused),
+    /// empty when none does.</summary>
+    private static string NotTheGamesCount(List<(double Ms, string Text)> hitches)
+    {
+        const string Marker = "not the game's:";
+        int first = (int)Util.FrameLedger.Cat.FrontendAway;
+        int[] byCause = new int[(int)Util.FrameLedger.Cat.Count - first];
+        int lines = 0;
+        foreach ((double _, string text) in hitches)
+        {
+            int at = text.IndexOf(Marker, StringComparison.Ordinal);
+            if (at < 0)
+            {
+                continue;
+            }
+
+            lines++;
+            string causes = text[(at + Marker.Length)..];
+            for (int i = 0; i < byCause.Length; i++)
+            {
+                if (causes.Contains(" " + Util.FrameLedger.Names[first + i] + " ", StringComparison.Ordinal))
+                {
+                    byCause[i]++;
+                }
+            }
+        }
+
+        if (lines == 0)
+        {
+            return "";
+        }
+
+        var parts = new List<string>();
+        for (int i = 0; i < byCause.Length; i++)
+        {
+            if (byCause[i] > 0)
+            {
+                parts.Add($"{Util.FrameLedger.Names[first + i]} {byCause[i]}");
+            }
+        }
+
+        return $"; {lines} of them name time that is not the game's: {string.Join(", ", parts)}";
+    }
+
     internal static List<string> HitchLines(string dir)
     {
         var lines = new List<string>();
@@ -1578,7 +1623,7 @@ public static class CaptureAnalyzer
         }
 
         lines.Add("");
-        lines.Add($"Hitches in the log ({hitches.Count}, a present more than VITASHARP_HITCH_MS after the previous one; the host time of the interval by cause):");
+        lines.Add($"Hitches in the log ({hitches.Count}, a present more than VITASHARP_HITCH_MS after the previous one; the host time of the interval by cause{NotTheGamesCount(hitches)}):");
         foreach ((double _, string text) in hitches.OrderByDescending(h => h.Ms).Take(20))
         {
             lines.Add("  " + text);
