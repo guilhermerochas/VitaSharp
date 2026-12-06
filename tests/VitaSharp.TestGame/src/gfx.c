@@ -694,26 +694,29 @@ void gfx_frame_end(void)
     g_frameCount++;
 }
 
-bool gfx_offscreen_create(Offscreen *target, int width, int height, bool msaa)
+static bool offscreen_create(Offscreen *target, int width, int height, bool msaa, SceGxmColorFormat format,
+                             int bytesPerPixel)
 {
     memset(target, 0, sizeof(*target));
     target->width = width;
     target->height = height;
     target->msaa = msaa;
+    target->bytesPerPixel = bytesPerPixel;
     target->colorUid = -1;
     target->depthUid = -1;
-    size_t colorSize = (size_t)width * (size_t)height * 4;
+    size_t colorSize = (size_t)width * (size_t)height * (size_t)bytesPerPixel;
     target->colorData = gfx_alloc_gpu(colorSize, false, &target->colorUid);
     if (target->colorData == NULL)
     {
         return false;
     }
     memset(target->colorData, 0, colorSize);
-    int result = sceGxmColorSurfaceInit(&target->colorSurface, SCE_GXM_COLOR_FORMAT_A8B8G8R8,
-                                        SCE_GXM_COLOR_SURFACE_LINEAR,
+    int result = sceGxmColorSurfaceInit(&target->colorSurface, format, SCE_GXM_COLOR_SURFACE_LINEAR,
                                         msaa ? SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE
                                              : SCE_GXM_COLOR_SURFACE_SCALE_NONE,
-                                        SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, width, height, width, target->colorData);
+                                        bytesPerPixel == 8 ? SCE_GXM_OUTPUT_REGISTER_SIZE_64BIT
+                                                           : SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT,
+                                        width, height, width, target->colorData);
     if (result < 0)
     {
         log_line("gfx: offscreen colour surface failed: 0x%08X", (unsigned int)result);
@@ -724,6 +727,17 @@ bool gfx_offscreen_create(Offscreen *target, int width, int height, bool msaa)
         return false;
     }
     return create_render_target(width, height, msaa, &target->renderTarget);
+}
+
+bool gfx_offscreen_create(Offscreen *target, int width, int height, bool msaa)
+{
+    return offscreen_create(target, width, height, msaa, SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4);
+}
+
+bool gfx_offscreen_create_format(Offscreen *target, int width, int height, SceGxmColorFormat format,
+                                 int bytesPerPixel)
+{
+    return offscreen_create(target, width, height, false, format, bytesPerPixel);
 }
 
 void gfx_offscreen_destroy(Offscreen *target)
@@ -764,6 +778,13 @@ uint32_t gfx_offscreen_pixel(const Offscreen *target, int x, int y)
 {
     const volatile uint32_t *pixels = (const volatile uint32_t *)target->colorData;
     return pixels[y * target->width + x];
+}
+
+uint32_t gfx_offscreen_word(const Offscreen *target, int x, int y, int word)
+{
+    const volatile uint32_t *words = (const volatile uint32_t *)target->colorData;
+    int wordsPerPixel = target->bytesPerPixel / 4;
+    return words[(y * target->width + x) * wordsPerPixel + word];
 }
 
 void gfx_set_blend(BlendMode mode)
@@ -850,6 +871,49 @@ void gfx_draw_color(const ColorVertex *vertices, int count, SceGxmPrimitiveType 
     set_identity_wvp(g_colorWvpParam);
     sceGxmSetVertexStream(g_context, 0, gpuVertices);
     draw_sequential(primitive, count);
+}
+
+SceGxmFragmentProgram *gfx_custom_fragment_program(const SceGxmProgram *program, const char *name,
+                                                   SceGxmOutputRegisterFormat outputFormat)
+{
+    SceGxmShaderPatcherId id;
+    if (!register_program(program, name, &id))
+    {
+        return NULL;
+    }
+    SceGxmFragmentProgram *fragment = NULL;
+    int result = sceGxmShaderPatcherCreateFragmentProgram(g_patcher, id, outputFormat, SCE_GXM_MULTISAMPLE_NONE, NULL,
+                                                          &gxp_color_v, &fragment);
+    if (result < 0)
+    {
+        log_line("gfx: fragment program %s failed: 0x%08X", name, (unsigned int)result);
+        return NULL;
+    }
+    return fragment;
+}
+
+void gfx_draw_rect_with(SceGxmFragmentProgram *fragment, float x, float y, float width, float height)
+{
+    ColorVertex *gpuVertices = (ColorVertex *)gfx_frame_alloc(6 * sizeof(ColorVertex), 16);
+    if (gpuVertices == NULL || fragment == NULL)
+    {
+        return;
+    }
+    const float corners[6][2] = {
+        {x, y}, {x + width, y}, {x, y + height}, {x + width, y}, {x + width, y + height}, {x, y + height},
+    };
+    for (int index = 0; index < 6; index++)
+    {
+        gpuVertices[index].x = to_ndc_x(corners[index][0]);
+        gpuVertices[index].y = to_ndc_y(corners[index][1]);
+        gpuVertices[index].z = 0.5f;
+        gpuVertices[index].color = 0xFFFFFFFFu;
+    }
+    sceGxmSetVertexProgram(g_context, g_colorVertexProgram);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    set_identity_wvp(g_colorWvpParam);
+    sceGxmSetVertexStream(g_context, 0, gpuVertices);
+    draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, 6);
 }
 
 void gfx_draw_textured(const TextureVertex *vertices, int count, SceGxmPrimitiveType primitive,
@@ -972,4 +1036,84 @@ void gfx_printf(float x, float y, int scale, uint32_t color, const char *format,
     vsnprintf(buffer, sizeof(buffer), format, args);
     va_end(args);
     gfx_draw_text(x, y, scale, color, buffer);
+}
+
+/*
+ * Programmable blending: the colour fragment program with the "fragment colour used" flag (program header word 0x14,
+ * bit 7) set, so the draw reads the surface colour as a game's blending program does (VitaSharp: the framebuffer
+ * fetch paths; pixel interlock on desktop NVIDIA/Intel). Its output is still the vertex colour. A copy of the vita2d
+ * program with the flag set: no freely distributable shader compiler emits such programs.
+ */
+#define FETCH_GXP_FLAGS_OFFSET 0x14
+#define FETCH_GXP_FRAG_COLOR_USED 0x80u
+
+#define FETCH_GXP_MAX_SIZE 4096
+
+static uint8_t g_fetchColorGxp[FETCH_GXP_MAX_SIZE] __attribute__((aligned(16)));
+static bool g_fetchColorRegistered;
+static SceGxmShaderPatcherId g_fetchColorId;
+static SceGxmFragmentProgram *g_fetchColorProgram;
+
+static SceGxmFragmentProgram *fetch_color_program(void)
+{
+    if (g_fetchColorProgram != NULL)
+    {
+        return g_fetchColorProgram;
+    }
+    const uint8_t *source = (const uint8_t *)&gxp_color_f;
+    uint32_t size = (uint32_t)source[8] | ((uint32_t)source[9] << 8) | ((uint32_t)source[10] << 16) |
+                    ((uint32_t)source[11] << 24);
+    if (!g_fetchColorRegistered)
+    {
+        if (size > FETCH_GXP_MAX_SIZE)
+        {
+            log_line("gfx: colour program of %u bytes does not fit the fetch copy", (unsigned int)size);
+            return NULL;
+        }
+        memcpy(g_fetchColorGxp, source, size);
+        g_fetchColorGxp[FETCH_GXP_FLAGS_OFFSET] |= FETCH_GXP_FRAG_COLOR_USED;
+        if (!register_program((const SceGxmProgram *)g_fetchColorGxp, "color_fetch_f", &g_fetchColorId))
+        {
+            return NULL;
+        }
+        g_fetchColorRegistered = true;
+    }
+    int result = sceGxmShaderPatcherCreateFragmentProgram(g_patcher, g_fetchColorId,
+                                                          SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,
+                                                          SCE_GXM_MULTISAMPLE_NONE, NULL, &gxp_color_v,
+                                                          &g_fetchColorProgram);
+    if (result < 0)
+    {
+        log_line("gfx: colour-fetch fragment program failed: 0x%08X", (unsigned int)result);
+        g_fetchColorProgram = NULL;
+        return NULL;
+    }
+    return g_fetchColorProgram;
+}
+
+bool gfx_draw_color_fetch(const ColorVertex *vertices, int count)
+{
+    if (count <= 0 || count > INDEX_COUNT || g_target.msaa)
+    {
+        return false;
+    }
+    ColorVertex *gpuVertices = (ColorVertex *)gfx_frame_alloc((size_t)count * sizeof(ColorVertex), 16);
+    SceGxmFragmentProgram *fragment = fetch_color_program();
+    if (gpuVertices == NULL || fragment == NULL)
+    {
+        return false;
+    }
+    for (int index = 0; index < count; index++)
+    {
+        gpuVertices[index].x = to_ndc_x(vertices[index].x);
+        gpuVertices[index].y = to_ndc_y(vertices[index].y);
+        gpuVertices[index].z = vertices[index].z;
+        gpuVertices[index].color = vertices[index].color;
+    }
+    sceGxmSetVertexProgram(g_context, g_colorVertexProgram);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    set_identity_wvp(g_colorWvpParam);
+    sceGxmSetVertexStream(g_context, 0, gpuVertices);
+    draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, count);
+    return true;
 }

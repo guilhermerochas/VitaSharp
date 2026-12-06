@@ -994,6 +994,52 @@ static void check_service_call_start_race(void)
                  SERVICE_RACE_DONE, (unsigned int)startResult, (unsigned int)waitResult);
 }
 
+#define START_FLAG_ROUNDS 20
+#define START_FLAG_PRIORITY_STEP 3
+
+static volatile int g_startFlagRunning;
+
+static int start_flag_worker(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    (void)argument;
+    return g_startFlagRunning;
+}
+
+/*
+ * A thread started with a lower priority than its starter, on another core, reads a byte its starter sets right after
+ * sceKernelStartThread, as its first act: it must always see 1. On the Vita the starter goes on at once and the new
+ * thread starts on its core microseconds later; Rayman Legends' 'Audio Update Thread' (priority 67, core 2, started by
+ * main at 64) ends at once when it reads 0, and the game is mute. Rounds with a lower and an equal priority; the
+ * neighbour with a higher priority (it preempts the starter) is service_call_start_race.
+ */
+static void check_start_then_set_flag(void)
+{
+    int priority = sceKernelGetThreadCurrentPriority();
+    int sawZero = 0;
+    int failedStart = 0;
+    for (int round = 0; round < START_FLAG_ROUNDS; round++)
+    {
+        int workerPriority = round % 2 == 0 ? priority + START_FLAG_PRIORITY_STEP : priority;
+        g_startFlagRunning = 0;
+        SceUID worker = sceKernelCreateThread("start_flag_worker", start_flag_worker, workerPriority, STACK_SIZE, 0,
+                                              SCE_KERNEL_CPU_MASK_USER_2, NULL);
+        if (worker < 0 || sceKernelStartThread(worker, 0, NULL) < 0)
+        {
+            failedStart++;
+            continue;
+        }
+        g_startFlagRunning = 1;
+        if (wait_and_delete(worker) != 1)
+        {
+            sawZero++;
+        }
+    }
+    result_check(AREA, "start_then_set_flag", sawZero == 0 && failedStart == 0,
+                 "%d of %d started threads read the byte before their starter set it (want 0), %d starts failed", sawZero,
+                 START_FLAG_ROUNDS, failedStart);
+}
+
 /* ---- game scenario (The Deer God, Unity/Mono; .claude catalogue and the suite's GameScenarios.UnityMonoAbortRedirectTests):
  * the process's exception thread waits in sceKernelWaitExceptionForMono, as Mono's does. (1) A Thumb copy's preload
  * (PLD / PLI [r1, #0xC0]) past its block into unmapped memory never aborts: the copy goes on, the runtime gets nothing.
@@ -1179,6 +1225,7 @@ void test_threads_run(void)
     check_message_pipe_size_zero();
     check_condition_variable();
     check_service_call_start_race();
+    check_start_then_set_flag();
     check_timing();
     app_show_progress("Threads and sync", "mixer round deadline (VFP vector jobs) ...");
     check_mixer_deadline("mixer_round_deadline", false);

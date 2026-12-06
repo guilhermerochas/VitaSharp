@@ -239,14 +239,18 @@ public sealed class GeneratedShader
     /// also means the shader outputs the word at location 1.</summary>
     public TileWord1Use TileWord1 { get; set; }
     /// <summary>
-    /// The framebuffer fetch reads the pixel's raw words (<see cref="ShaderGenerator.NativeRawOutputWords"/>): the
-    /// single-sampled copy of the surface at set 3 binding 0 is an unsigned-integer image (usampler2D), so the words
-    /// come back bit-exact instead of through a 32-bit float view.
+    /// The framebuffer fetch reads the pixel's raw words (<see cref="ShaderGenerator.NativeRawOutputWords"/>, or U32
+    /// output words on a half-float surface): the single-sampled copy of the surface at set 3 binding 0 is an
+    /// unsigned-integer image (usampler2D; 32-bit words, or 16-bit halves packed two per word), so the words come back
+    /// bit-exact instead of through a float view.
     /// </summary>
     public bool FetchesRawWords { get; set; }
     /// <summary>The fragment shader reads and writes the colour as a storage image in a pixel-interlock critical
     /// section (<see cref="ShaderHints.FetchInterlock"/>): it has no colour output.</summary>
     public bool InterlockColor { get; set; }
+    /// <summary>An <see cref="InterlockColor"/> shader with <c>early_fragment_tests</c>: the depth/stencil tests run
+    /// before it, so a fragment that fails them stores no colour (the program neither discards nor writes its depth).</summary>
+    public bool InterlockEarlyTests { get; set; }
     public HashSet<string> Warnings { get; set; } = new();
     /// <summary>The warnings that name an instruction the translator does not implement (a subset of <see cref="Warnings"/>).</summary>
     public HashSet<string> UnsupportedInstructions { get; } = new();
@@ -297,7 +301,7 @@ public static class ShaderGenerator
     /// Version of the translator output. Persistent shader caches are keyed by it: bump it whenever a change to the
     /// USSE translation or to this generator alters the GLSL (or its metadata) produced for an existing program.
     /// </summary>
-    public const int GeneratorVersion = 37;
+    public const int GeneratorVersion = 40;
 
     /// <summary>Clip distances the generated vertex shaders may write (index 0 the far plane, 1-7 the GXM user clip
     /// planes 0-6): the Vulkan minimum of maxClipDistances.</summary>
@@ -1210,6 +1214,7 @@ float packC10(vec3 c) {
         }
 
         result.WritesDepth = t.UsesFragDepth;
+        result.InterlockEarlyTests = result.InterlockColor && !t.UsesFragDepth && !t.UsesDiscard && FarPlane != FarPlaneClip.Discard;
         if (t.WritesMemory)
         {
             // stores land in the mapped-memory buffer only (the uniform data is a per-draw copy); without a mapped slot
@@ -1253,6 +1258,17 @@ float packC10(vec3 c) {
         {
             sb.AppendLine("#extension GL_ARB_fragment_shader_interlock : require");
             sb.AppendLine("layout(pixel_interlock_ordered) in;");
+            // The colour is an image store, a side effect: without early fragment tests Vulkan runs the depth/stencil
+            // tests after the shader, and a fragment that fails them has still stored its colour (the depth test only
+            // held back the depth write). On the Vita the hidden-surface removal tests every fragment before its program
+            // runs, so an occluded fragment never blends: Persona 4 Golden's Velvet Room clouds (depth LESS, no write,
+            // drawn after the car's walls) showed over the walls on both sides instead of only through the windows.
+            // A program that discards or writes its depth keeps the late tests (an early depth write would land for
+            // fragments it kills); those still blend where occluded (no case seen).
+            if (result.InterlockEarlyTests)
+            {
+                sb.AppendLine("layout(early_fragment_tests) in;");
+            }
         }
         sb.AppendLine($"// gxp {program.Hash:X16} ({(vertex ? "vertex" : "fragment")}) vo1 0x{program.VertexOutputs1:X8} vo2 0x{program.VertexOutputs2:X8}" +
                       (vertex ? "" : $" out {program.OutputParamType}x{program.OutputCompCount} start {program.FragmentOutputStart} surface 0x{hints.ColorFormat:X8} flags 0x{program.Flags:X8}" +
@@ -1352,6 +1368,7 @@ float packC10(vec3 c) {
             TileWord1 = result.TileWord1,
             FetchesRawWords = result.FetchesRawWords,
             InterlockColor = result.InterlockColor,
+            InterlockEarlyTests = result.InterlockEarlyTests,
             Warnings = result.Warnings,
             WritesMemory = result.WritesMemory,
         }.CopyLists(result);
@@ -1770,6 +1787,7 @@ float packC10(vec3 c) {
             target.Type = FetchType(program, hints);
             string sample = PerSampleFramebufferFetch ? "gl_SampleID" : "0";
             int rawFetchWords = NativeRawOutputWords(program, hints);
+            int halfFetchWords = rawFetchWords == 0 && RawOutputBits(program, hints.ColorFormat) == 16 ? program.OutputCompCount : 0;
             Val src;
             if (hints.FetchInterlock)
             {
@@ -1805,6 +1823,28 @@ float packC10(vec3 c) {
                 decl.AppendLine("layout(set = 3, binding = 1) uniform sampler2DMS last_frag_ms;");
                 src = new Val($"(rinfo.fb_samples > 1.5 ? texelFetch(last_frag_ms, ivec2(gl_FragCoord.xy), {sample}) : uintBitsToFloat(texelFetch(last_frag_words, ivec2(gl_FragCoord.xy), 0)))", 'f', 4);
             }
+            else if (halfFetchWords != 0)
+            {
+                // U32 output words on a half-float surface (RawOutputBits 16): the program stored its register words
+                // as the surface's halves unconverted, so it reads them back the same way. The single-sampled copy is
+                // the surface's 16-bit unsigned view, packed two halves per word; through the float copy, halves that
+                // packed bytes form as NaNs (any byte pair with a high byte of 0x7C-0x7F or 0xFC-0xFF, e.g. alpha
+                // 0xFF) were canonicalised and the low byte lost. Call of Duty: Black Ops Declassified's bullet-hole
+                // decals (fs 0FB56AA17769C0EA) blend into the F16F16F16F16 G-buffer this way and showed as blue-purple
+                // squares. Binding 1 (real MSAA, rinfo.fb_samples > 1) keeps the float multisampled copy, packed
+                result.FetchesRawWords = true;
+                decl.AppendLine("layout(set = 3, binding = 0) uniform usampler2D last_frag_words;");
+                decl.AppendLine("layout(set = 3, binding = 1) uniform sampler2DMS last_frag_ms;");
+                decl.AppendLine("vec4 lastFragHalfWords(uvec4 halves)");
+                decl.AppendLine("{");
+                decl.AppendLine("    return uintBitsToFloat(uvec4(halves.x | (halves.y << 16), halves.z | (halves.w << 16), 0u, 0u));");
+                decl.AppendLine("}");
+                decl.AppendLine("vec4 lastFragHalfWordsMs(vec4 halves)");
+                decl.AppendLine("{");
+                decl.AppendLine("    return uintBitsToFloat(uvec4(packHalf2x16(halves.xy), packHalf2x16(halves.zw), 0u, 0u));");
+                decl.AppendLine("}");
+                src = new Val($"(rinfo.fb_samples > 1.5 ? lastFragHalfWordsMs(texelFetch(last_frag_ms, ivec2(gl_FragCoord.xy), {sample})) : lastFragHalfWords(texelFetch(last_frag_words, ivec2(gl_FragCoord.xy), 0)))", 'f', 4);
+            }
             else
             {
                 // binding 0: single-sampled copy of the target; binding 1: multisampled copy (scenes rendered with
@@ -1821,6 +1861,11 @@ float packC10(vec3 c) {
             {
                 target.Type = DataType.F32;
                 fetchMask = (1 << rawFetchWords) - 1;
+            }
+            else if (halfFetchWords != 0)
+            {
+                target.Type = DataType.F32;
+                fetchMask = (1 << halfFetchWords) - 1;
             }
             else if (!GxpProgram.IsFloat(target.Type))
             {
