@@ -165,8 +165,8 @@ public static class VciInstaller
         vci.Position = CardKeysOffset;
         vci.ReadExactly(cardKeys);
         var gro0Stream = new StreamWindow(vci, info.Gro0Offset, info.Gro0Size);
-        FsImage gro0 = FsImage.Open(gro0Stream);
-        List<FsImageEntry> entries = gro0.Enumerate().ToList();
+        var gro0 = FsImage.Open(gro0Stream);
+        var entries = gro0.Enumerate().ToList();
 
         string titleId = CardTitleId(entries);
         string appPrefix = "app/" + titleId + "/";
@@ -188,7 +188,7 @@ public static class VciInstaller
         }
 
         byte[] licence = DumpLicence(contentId, klicensee);
-        List<FsImageEntry> appEntries = entries.Where(e => e.Path.StartsWith(appPrefix, StringComparison.OrdinalIgnoreCase)).ToList();
+        var appEntries = entries.Where(e => e.Path.StartsWith(appPrefix, StringComparison.OrdinalIgnoreCase)).ToList();
         long total = appEntries.Where(static e => !e.IsDirectory).Sum(static e => e.Size);
         log?.Invoke($"VCI {info.MajorVersion}.{info.MinorVersion}: card {Megabytes(info.DeviceSize)}, gro0 {Megabytes(info.Gro0Size)}; "
                     + $"application {titleId} \"{sfo.Title}\", {appEntries.Count} entries, {Megabytes(total)}");
