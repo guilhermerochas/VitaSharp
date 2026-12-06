@@ -19,8 +19,9 @@ public sealed class ArCardsTrajectoryTests
     /// <summary>Lying flat, the rear camera looking straight down from 60 cm.</summary>
     private static ArPose Flat => new(0f, 0f, 0f, MathF.PI / 2, 0.6f, 0f);
 
-    /// <summary>Reads the sensors the way the game's sampler did: one read just after each step and one just before
-    /// the next, for <paramref name="steps"/> steps; every sample of every read, in order.</summary>
+    /// <summary>Reads the sensors the way the game's sampler did, one read per step at an uneven moment of it (just
+    /// after the step, then just before the next one, in turn), with the camera's thread ticking in between, for
+    /// <paramref name="steps"/> steps; every sample of every read, in order.</summary>
     private static List<MotionSample> ReadUnevenly(ArEnvironment environment, long from, int steps)
     {
         var all = new List<MotionSample>();
@@ -28,13 +29,12 @@ public sealed class ArCardsTrajectoryTests
         for (int step = 1; step <= steps; step++)
         {
             long gridUs = from + step * ArEnvironment.StepUs;
-            foreach (long readUs in new[] { gridUs + 100, gridUs + ArEnvironment.StepUs - 100 })
+            long readUs = gridUs + (step % 2 == 0 ? 100 : ArEnvironment.StepUs - 100);
+            environment.Tick(readUs - 50); // the camera's thread
+            int n = environment.Generate(readUs, buffer);
+            for (int i = 0; i < n; i++)
             {
-                int n = environment.Generate(readUs, buffer);
-                for (int i = 0; i < n; i++)
-                {
-                    all.Add(buffer[i]);
-                }
+                all.Add(buffer[i]);
             }
         }
 

@@ -149,6 +149,50 @@ void test_input_run(int timeoutSeconds)
                  (double)motion.acceleration.y, (double)motion.acceleration.z);
     SceFVector3 restVector = motion.acceleration;
 
+    /* the raw records an AR tracker reads (32 per frame, like Table Football and Table Top Tanks): with nobody moving
+       the console, every record is about 1 g, the gyro is still and no record jumps from the one before it (a
+       virtual Vita that moves in steps would read jolts of 1-2 g here) */
+    for (int frame = 0; frame < 3; frame++)
+    {
+        sceDisplayWaitVblankStart();
+    }
+
+    static SceMotionSensorState records[32];
+    memset(records, 0, sizeof(records));
+    int recordsResult = sceMotionGetSensorState(records, 32);
+    float largestJump = 0.0f;
+    float largestGyro = 0.0f;
+    float smallestG = 10.0f;
+    float largestG = 0.0f;
+    bool ordered = true;
+    for (int i = 0; i < 32; i++)
+    {
+        float g = vector_length(records[i].accelerometer);
+        smallestG = g < smallestG ? g : smallestG;
+        largestG = g > largestG ? g : largestG;
+        float spin = vector_length(records[i].gyro);
+        largestGyro = spin > largestGyro ? spin : largestGyro;
+        if (i > 0)
+        {
+            SceFVector3 change = {records[i].accelerometer.x - records[i - 1].accelerometer.x,
+                                  records[i].accelerometer.y - records[i - 1].accelerometer.y,
+                                  records[i].accelerometer.z - records[i - 1].accelerometer.z};
+            float jump = vector_length(change);
+            largestJump = jump > largestJump ? jump : largestJump;
+            if (records[i].timestamp <= records[i - 1].timestamp)
+            {
+                ordered = false;
+            }
+        }
+    }
+
+    result_check(AREA, "motion_records_steady",
+                 recordsResult >= 0 && ordered && smallestG > 0.8f && largestG < 1.2f && largestJump < 0.25f &&
+                     largestGyro < 0.05f,
+                 "0x%08X, |a| %.3f..%.3f g, largest jump %.3f g, gyro up to %.3f rad/s, timestamps %s",
+                 (unsigned int)recordsResult, (double)smallestG, (double)largestG, (double)largestJump,
+                 (double)largestGyro, ordered ? "increasing" : "out of order");
+
     uint64_t start = time_now_us();
     uint64_t deadline = start + (uint64_t)timeoutSeconds * 1000000ull;
     bool stopped = false;
