@@ -665,7 +665,10 @@ public static class EnvVars
     /// rendering at once (the old split: on a tile-based GPU the scene's samples and depth are stored and loaded back).
     /// Default: it waits for the end of the scene and runs in its queue order (VulkanRenderer.DeferredPresent.cs).</summary>
     public const string PresentInScene = "VITASHARP_PRESENT_IN_SCENE";
-    /// <summary>1 (A/B): sceGxmDisplayQueueAddEntry keeps at most displayQueueMaxPendingCount entries queued or flipping.</summary>
+    /// <summary>sceGxmDisplayQueueAddEntry and displayQueueMaxPendingCount. Default: a count of 1 waits for the previous
+    /// entry's callback to return, as libgxm 3.74 does; a count of 2 or 3 accepts one entry more. 1 (A/B): every count
+    /// keeps at most that many entries queued or flipping. 0 (A/B): a count of 1 accepts a second entry while the first
+    /// one's callback runs (the limit before 05/12/2026).</summary>
     public const string DisplayQueueStrict = "VITASHARP_DISPLAY_QUEUE_STRICT";
     /// <summary>0: sceDisplaySetFrameBuf in IMMEDIATE mode no longer flips at most once per vblank (by default a second
     /// flip in the same vblank waits for the next one: the panel shows no more than that).</summary>

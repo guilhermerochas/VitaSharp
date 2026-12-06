@@ -36,6 +36,8 @@ public sealed partial class GpuQueue
         public long DisplayEntryWaitTicks;
         public long DisplayPendingMax;
         public long DisplayPendingLimit;
+        public long DisplayCallbackWaits;
+        public long DisplayCallbackWaitTicks;
         public long GpuWaitTicks;
         public long GpuWaits;
     }
@@ -155,6 +157,20 @@ public sealed partial class GpuQueue
         Volatile.Write(ref times.DisplayPendingLimit, limit);
     }
 
+    /// <summary>An entry of process <paramref name="pid"/> waited <paramref name="ticks"/> in sceGxmDisplayQueueAddEntry for
+    /// the callback of the entry before it to return (a displayQueueMaxPendingCount of 1, as libgxm does).</summary>
+    public static void CountDisplayCallbackWait(int pid, long ticks)
+    {
+        if (pid == 0)
+        {
+            return;
+        }
+
+        ProcessSceneTimes times = SceneTimesOf(pid);
+        Interlocked.Increment(ref times.DisplayCallbackWaits);
+        Interlocked.Add(ref times.DisplayCallbackWaitTicks, ticks);
+    }
+
     /// <summary>GPU worker: a held draw ran before its scene ended (<paramref name="timedOut"/>: the gate timeout,
     /// else a guest of its process waited for it).</summary>
     private static void CountEarlyGate(int pid, bool timedOut)
@@ -226,7 +242,7 @@ public sealed partial class GpuQueue
             line.Append(CultureInfo.InvariantCulture, $", on the worker avg {Interlocked.Read(ref times.WorkerOpenTicks) * tickMs / Math.Max(1, workerScenes):F2} max {Interlocked.Read(ref times.WorkerOpenMaxTicks) * tickMs:F1}");
             line.Append(CultureInfo.InvariantCulture, $"; draws held {Interlocked.Read(ref times.HeldTicks) * tickMs / frames:F2} ms/frame ({Interlocked.Read(ref times.HeldLanes)} times, {Interlocked.Read(ref times.GateTimeouts)} released by the gate timeout, {Interlocked.Read(ref times.GateWaitedReleases)} by a guest wait)");
             long displayEntries = Interlocked.Read(ref times.DisplayEntries);
-            line.Append(CultureInfo.InvariantCulture, $"; display queue {displayEntries} entries ({displayEntries / (double)frames:F2}/frame), {Interlocked.Read(ref times.DisplayEntryWaitTicks) * tickMs / Math.Max(1, displayEntries):F2} ms each for the frame to render, at most {Interlocked.Read(ref times.DisplayPendingMax)} pending of {Interlocked.Read(ref times.DisplayPendingLimit)}; scenes waited for the display {Interlocked.Read(ref times.DisplayHeldTicks) * tickMs / frames:F2} ms/frame ({Interlocked.Read(ref times.DisplayHolds)})");
+            line.Append(CultureInfo.InvariantCulture, $"; display queue {displayEntries} entries ({displayEntries / (double)frames:F2}/frame), {Interlocked.Read(ref times.DisplayEntryWaitTicks) * tickMs / Math.Max(1, displayEntries):F2} ms each for the frame to render, at most {Interlocked.Read(ref times.DisplayPendingMax)} pending of {Interlocked.Read(ref times.DisplayPendingLimit)}; {Interlocked.Read(ref times.DisplayCallbackWaits)} waited for an earlier callback ({Interlocked.Read(ref times.DisplayCallbackWaitTicks) * tickMs / Math.Max(1, Interlocked.Read(ref times.DisplayCallbackWaits)):F2} ms each); scenes waited for the display {Interlocked.Read(ref times.DisplayHeldTicks) * tickMs / frames:F2} ms/frame ({Interlocked.Read(ref times.DisplayHolds)})");
             line.Append(CultureInfo.InvariantCulture, $"; GPU waits {Interlocked.Read(ref times.GpuWaitTicks) * tickMs / frames:F2} ms/frame ({gpuWaits});");
         }
 
