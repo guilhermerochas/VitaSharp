@@ -307,6 +307,15 @@ public sealed partial class NetAdhoc
     /// <summary>The SYN resend interval when the game gives no rexmt_int.</summary>
     const long DefaultRetransmitUs = 200_000;
 
+    /// <summary>The clock of the PTP data resends, in microseconds (a test gives a controlled one).</summary>
+    [SnapshotIgnore]
+    internal Func<long> PtpClockUs = static () => Environment.TickCount64 * 1000;
+
+    /// <summary>Resends the data of every connection whose oldest unacknowledged byte waited past its rexmt_int.</summary>
+    internal void RetransmitPtp()
+    {
+    }
+
     /// <summary>(int id, SceNetEtherAddr *addr, SceUShort16 *port, unsigned int timeout, int flag): the oldest
     /// connection request becomes a connected socket (its id is the result; the peer's MAC and port are written) and
     /// the peer gets SYN-ACK. None yet: WOULD_BLOCK non-blocking, else waits up to the timeout.</summary>

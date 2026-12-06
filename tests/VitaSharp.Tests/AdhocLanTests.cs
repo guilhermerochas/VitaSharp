@@ -30,10 +30,53 @@ public sealed class AdhocLanTests : IDisposable
     private readonly HleHarness _creator;
     private readonly HleHarness _joiner;
     private readonly UdpAdhocMedium _creatorMedium = new(AdhocMedium.RandomMac(), "creator", port: 0, multicast: false);
-    private readonly UdpAdhocMedium _joinerMedium = new(AdhocMedium.RandomMac(), "joiner", port: 0, multicast: false);
+    private readonly UdpAdhocMedium _joinerMedium;
+
+    /// <summary>The joiner's own socket (what it sends from): a test can make it lose datagrams.</summary>
+    private readonly LossyLink _joinerLink = new(SocketAdhocLink.Own(multicast: false));
+
+    /// <summary>An <see cref="IAdhocLink"/> that sends through a host socket but drops the datagrams
+    /// <see cref="Drop"/> picks (a frame lost on the air).</summary>
+    private sealed class LossyLink(IAdhocLink inner) : IAdhocLink
+    {
+        public volatile Func<byte[], bool>? Drop;
+        public int Dropped;
+
+        public int LocalPort => inner.LocalPort;
+
+        public ValueTask<AdhocDatagram> ReceiveAsync(Memory<byte> buffer, CancellationToken cancel)
+        {
+            return inner.ReceiveAsync(buffer, cancel);
+        }
+
+        public void SendTo(byte[] datagram, IPEndPoint target)
+        {
+            if (Drop?.Invoke(datagram) == true)
+            {
+                Interlocked.Increment(ref Dropped);
+                return;
+            }
+
+            inner.SendTo(datagram, target);
+        }
+
+        public void Dispose()
+        {
+            inner.Dispose();
+        }
+    }
+
+    /// <summary>Whether <paramref name="datagram"/> carries a PTP data frame (kind 3 of pspnet_adhoc's EtherType).</summary>
+    private static bool IsPtpData(byte[] datagram)
+    {
+        return AdhocWire.TryParse(datagram, out AdhocWire.Parsed packet) && !packet.IsBeacon
+            && packet.EtherType == NetAdhoc.PspAdhocEtherType && packet.Payload.Length > 0 && packet.Payload[0] == 3;
+    }
 
     public AdhocLanTests(GuestMemoryFixture fixture)
     {
+        _joinerMedium = new UdpAdhocMedium(AdhocMedium.RandomMac(), "joiner", SocketAdhocLink.Listening(0, multicast: false),
+            _joinerLink, group: null);
         _creator = new HleHarness(fixture, "adhoc-creator");
         _joiner = new HleHarness(fixture, "adhoc-joiner");
         _creatorMedium.AddStation(new IPEndPoint(IPAddress.Loopback, _joinerMedium.LocalPort));
@@ -305,6 +348,123 @@ public sealed class AdhocLanTests : IDisposable
         Assert.Equal([1, 2], RecvPtp(_joiner, client, 64).Data);
         Assert.Equal(Disconnected, RecvPtp(_joiner, client, 64).Result);
         Assert.Equal(Disconnected, SendPtp(_joiner, client, [1], 0).Result);
+    }
+
+    /// <summary>The joiner connects to the creator's listener (rexmt_int 50 ms, rexmt_cnt 10); the connected sockets.</summary>
+    private (int Client, int Server) ConnectPtp(uint serverBuffer)
+    {
+        MakeGroup();
+        NetAdhoc creatorAdhoc = _creator.Module<NetAdhoc>();
+        NetAdhoc joinerAdhoc = _joiner.Module<NetAdhoc>();
+        int listener = Listen(_creator, serverBuffer);
+        int client = Open(_joiner, _creatorMedium.Mac, 0x1000);
+        int connected = -1;
+        HleHarness.GuestRun connecting = _joiner.Start(_ => connected = Call(joinerAdhoc, "sceNetAdhocPtpConnect", client, 10_000_000u, 0));
+        Until(() => PollNow(_creator, listener, PollAccept) == PollAccept, "the listener hears the connect");
+        int server = 0;
+        _creator.OnGuest(_ => server = Call(creatorAdhoc, "sceNetAdhocPtpAccept", listener, 0u, 0u, 10_000_000u, 0));
+        Assert.True(server > 0, $"accept gave 0x{server:X8}");
+        _joiner.Join(connecting);
+        Assert.Equal(0, connected);
+        return (client, server);
+    }
+
+    /// <summary>
+    /// A data frame lost on the air (pspnet_adhoc's PTP is a TCP-like stream: the unacknowledged bytes stay in the send
+    /// buffer and go again every rexmt_int, up to rexmt_cnt times): 3000 bytes are three frames, the first one is lost,
+    /// the receiver drops the two after it (out of order); once rexmt_int passes the sender resends from the oldest
+    /// unacknowledged byte, the receiver reads the 3000 bytes in order and the sender's flush ends. Before, nothing was
+    /// ever resent: the stream stopped there, the receive and the flush timed out. The F8 line shows the bytes without
+    /// acknowledgement, the frames resent and the tries per connection.
+    /// </summary>
+    [Fact]
+    public void PtpLostDataFrameIsResentAndTheStreamCompletes()
+    {
+        (int client, int server) = ConnectPtp(0x2000);
+        NetAdhoc creatorAdhoc = _creator.Module<NetAdhoc>();
+        NetAdhoc joinerAdhoc = _joiner.Module<NetAdhoc>();
+        long clock = 1_000_000;
+        joinerAdhoc.PtpClockUs = () => Interlocked.Read(ref clock);
+        int toLose = 1;
+        _joinerLink.Drop = datagram => IsPtpData(datagram) && Interlocked.Decrement(ref toLose) >= 0;
+
+        byte[] data = new byte[3000];
+        for (int i = 0; i < data.Length; i++)
+        {
+            data[i] = (byte)(i * 7 + i / 256);
+        }
+
+        long received = Interlocked.Read(ref creatorAdhoc.PtpFramesReceived);
+        Assert.Equal((0, 3000), SendPtp(_joiner, client, data, 1));
+        Assert.Equal(1, _joinerLink.Dropped);
+        Until(() => Interlocked.Read(ref creatorAdhoc.PtpFramesReceived) >= received + 2, "the two later frames arrive");
+        Assert.Equal(0, PollNow(_creator, server, PollRecv)); // out of order: nothing to read
+
+        // rexmt_int passes: everything from the lost frame goes again
+        Interlocked.Add(ref clock, 60_000);
+        joinerAdhoc.RetransmitPtp();
+        var stream = new List<byte>();
+        while (stream.Count < data.Length)
+        {
+            (int result, byte[] part) = RecvPtp(_creator, server, 4096);
+            Assert.Equal(0, result);
+            stream.AddRange(part);
+        }
+
+        Assert.Equal(data, stream.ToArray());
+        _joiner.OnGuest(_ => Assert.Equal(0, Call(joinerAdhoc, "sceNetAdhocPtpFlush", client, 10_000_000u, 0)));
+        Assert.Contains($"PTP connection {client}: unacked 0 bytes, resent 3 frames, retries 0/10", NetAdhoc.ContextLine(_joiner.Emu));
+    }
+
+    /// <summary>Nothing lost: no frame goes twice, however long the connection idles after the acknowledgement.</summary>
+    [Fact]
+    public void PtpWithoutLossResendsNothing()
+    {
+        (int client, int server) = ConnectPtp(0x2000);
+        NetAdhoc joinerAdhoc = _joiner.Module<NetAdhoc>();
+        long clock = 1_000_000;
+        joinerAdhoc.PtpClockUs = () => Interlocked.Read(ref clock);
+        byte[] data = new byte[3000];
+        Assert.Equal((0, 3000), SendPtp(_joiner, client, data, 1));
+        _joiner.OnGuest(_ => Assert.Equal(0, Call(joinerAdhoc, "sceNetAdhocPtpFlush", client, 10_000_000u, 0)));
+        long sent = Interlocked.Read(ref joinerAdhoc.PtpFramesSent);
+        for (int i = 0; i < 20; i++)
+        {
+            Interlocked.Add(ref clock, 60_000);
+            joinerAdhoc.RetransmitPtp();
+        }
+
+        Assert.Equal(sent, Interlocked.Read(ref joinerAdhoc.PtpFramesSent));
+        Assert.Equal(3000, RecvPtp(_creator, server, 4096).Data.Length);
+    }
+
+    /// <summary>The peer never acknowledges: after rexmt_cnt resends the connection drops, and a send, a flush and a
+    /// receive give DISCONNECTED instead of waiting forever.</summary>
+    [Fact]
+    public void PtpDataNeverAcknowledgedDropsTheConnectionAfterRexmtCnt()
+    {
+        (int client, _) = ConnectPtp(0x2000);
+        NetAdhoc joinerAdhoc = _joiner.Module<NetAdhoc>();
+        long clock = 1_000_000;
+        joinerAdhoc.PtpClockUs = () => Interlocked.Read(ref clock);
+        _joinerLink.Drop = IsPtpData;
+        Assert.Equal((0, 100), SendPtp(_joiner, client, new byte[100], 1));
+        for (int i = 0; i < 10; i++)
+        {
+            Interlocked.Add(ref clock, 60_000);
+            joinerAdhoc.RetransmitPtp();
+        }
+
+        Assert.Equal(11, _joinerLink.Dropped); // the send and ten resends
+        Assert.Contains($"PTP connection {client}: unacked 100 bytes, resent 10 frames, retries 10/10", NetAdhoc.ContextLine(_joiner.Emu));
+        Assert.Equal(WouldBlock, Call(joinerAdhoc, "sceNetAdhocPtpFlush", client, 0u, 1)); // still trying
+
+        Interlocked.Add(ref clock, 60_000);
+        joinerAdhoc.RetransmitPtp();
+        Assert.Equal(11, _joinerLink.Dropped);
+        Assert.Equal(Disconnected, Call(joinerAdhoc, "sceNetAdhocPtpFlush", client, 0u, 1));
+        Assert.Equal(Disconnected, SendPtp(_joiner, client, [1], 0).Result);
+        Assert.Equal(Disconnected, RecvPtp(_joiner, client, 64).Result);
     }
 
     /// <summary>With ad hoc off a connect finds nobody: WOULD_BLOCK non-blocking, no CONNECT event, the line says off.</summary>
