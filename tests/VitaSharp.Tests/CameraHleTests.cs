@@ -180,6 +180,11 @@ public sealed class CameraHleTests(GuestMemoryFixture fixture)
         const int Width = 160, Height = 120, Size = Width * Height * 4;
         uint buf = mem.Alloc(Size + 0x1000, "cambuf");
         var cam = new Camera { HostOverride = new HostServices { Camera = new FakeSource() } };
+        // the guest clock stands until the second read waits: with a clock that follows the host, a host late by a
+        // frame period between the two reads (a loaded CI host) had the next frame ready before the second read, which
+        // then never waited and the pause was never injected (1 in 50 under load)
+        using ControlledGuestClock clock = ControlledGuestClock.Stop();
+        const long FramePeriodUs = 133_334; // 7.5 fps, rounded up: one whole frame period and less than two
         try
         {
             WriteInfo(info, 5 /* ABGR */, 3 /* 160x120 */, 7 /* 7.5 fps: 133 ms per frame */, buf, Size);
@@ -187,13 +192,16 @@ public sealed class CameraHleTests(GuestMemoryFixture fixture)
             Assert.Equal(0, Call(cam, "sceCameraStart", 0));
             GuestMemory.W32(read + 0x00, 0x48);
             GuestMemory.W32(read + 0x04, 0); // WAIT_NEXTFRAME_ON
+            clock.Advance(FramePeriodUs); // the first frame since the start is there
             Assert.Equal(0, Call(cam, "sceCameraRead", 0, read));
             ulong first = GuestMemory.Read<ulong>(read + 0x10);
 
-            // a 60 ms collection 1 ms into the wait for the next frame
-            var pause = HostPauseDuringTheNextWait.Arm(System.Diagnostics.Stopwatch.Frequency * 60 / 1000);
+            // a 60 ms collection 1 ms into the wait for the next frame: the clock runs again from the first frame, and the
+            // host time it reads starts at the second read's check, so the read always waits a whole frame period
+            var pause = HostPauseDuringTheNextWait.ArmHeld(System.Diagnostics.Stopwatch.Frequency * 60 / 1000);
             try
             {
+                clock.Dispose();
                 pause.Start();
                 Assert.Equal(0, Call(cam, "sceCameraRead", 0, read));
             }

@@ -174,15 +174,26 @@ public sealed class GuestClockHostPauseTests : IDisposable
 }
 
 /// <summary>Test seam: the real host clock, with one host pause of a given length that starts 1 ms after
-/// <see cref="Start"/> (inside the wait that follows), as a garbage collection the guest clock leaves out.</summary>
+/// <see cref="Start"/> (inside the wait that follows), as a garbage collection the guest clock leaves out.
+/// <see cref="ArmHeld"/> also holds the host clock still until the wait begins, so a host late between two steps of the
+/// test never moves the guest past the deadline the wait is for.</summary>
 internal sealed class HostPauseDuringTheNextWait
 {
     private readonly long _length;
     private long _startedAt = long.MaxValue;
 
-    private HostPauseDuringTheNextWait(long length)
+    // ArmHeld: the host timestamp the clock reads stands at _heldAt until the waiting thread's first reading after
+    // Start (_runningSince), and runs on from _heldAt from then on
+    private readonly long _heldAt;
+    private readonly bool _held;
+    private int _waitingThread;
+    private long _runningSince = long.MaxValue;
+
+    private HostPauseDuringTheNextWait(long length, bool held = false)
     {
         _length = length;
+        _held = held;
+        _heldAt = System.Diagnostics.Stopwatch.GetTimestamp();
     }
 
     public bool Happened { get; private set; }
@@ -197,7 +208,54 @@ internal sealed class HostPauseDuringTheNextWait
         return pause;
     }
 
-    public void Start() => Volatile.Write(ref _startedAt, System.Diagnostics.Stopwatch.GetTimestamp());
+    /// <summary>
+    /// As <see cref="Arm"/>, with the host clock the guest clock reads held still from here: it stays at this moment
+    /// until the thread that calls <see cref="Start"/> next reads the clock (the waiting call's check of its deadline),
+    /// and runs on in real time from that reading; the pause starts 1 ms after it. However late the host is between
+    /// this call and the wait, the guest clock is where it was here when the wait begins, so the wait always waits and
+    /// the pause always falls inside it. Arm it before thawing a clock a test stopped (<see cref="ControlledGuestClock"/>):
+    /// the clock then goes on from its stopped reading.
+    /// </summary>
+    public static HostPauseDuringTheNextWait ArmHeld(long lengthTicks)
+    {
+        var pause = new HostPauseDuringTheNextWait(lengthTicks, held: true);
+        GuestClock.HostTimestampForTest = pause.HostTimestamp;
+        GuestClock.HostPauseForTest = pause.PauseTotal;
+        return pause;
+    }
+
+    public void Start()
+    {
+        if (_held)
+        {
+            Volatile.Write(ref _waitingThread, Environment.CurrentManagedThreadId);
+            return;
+        }
+
+        Volatile.Write(ref _startedAt, System.Diagnostics.Stopwatch.GetTimestamp());
+    }
+
+    private long HostTimestamp()
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        long since = Volatile.Read(ref _runningSince);
+        if (since == long.MaxValue)
+        {
+            if (Volatile.Read(ref _waitingThread) != Environment.CurrentManagedThreadId)
+            {
+                return _heldAt; // another thread, or before Start: the clock stands
+            }
+
+            since = Interlocked.CompareExchange(ref _runningSince, now, long.MaxValue);
+            if (since == long.MaxValue)
+            {
+                since = now;
+                Volatile.Write(ref _startedAt, now);
+            }
+        }
+
+        return _heldAt + (now - since);
+    }
 
     private long PauseTotal()
     {
