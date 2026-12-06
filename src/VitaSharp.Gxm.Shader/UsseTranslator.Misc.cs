@@ -470,10 +470,12 @@ public sealed partial class UsseTranslator
             Line($"{res}.w = {BlendOp(aop, $"{t1}.w", $"{t2}.w")};");
         }
 
-        // Store takes the value's components in order for the written ones: a partial mask passes only those (the text
-        // program of Front Wars writes alpha alone; with the whole vector its alpha got the red result)
+        // Store takes the value's components in order for the written ones: a mask with a gap or without x passes only
+        // those (the text program of Front Wars writes alpha alone; with the whole vector its alpha got the red result).
+        // A mask from x on (x, xy, xyz, xyzw: the RGB-only SOP2M of other titles) takes the same components either way.
         Val written = new(res, 'f', 4);
-        if (wmask is not (0b1111 or 0))
+        bool fromX = (wmask & (wmask + 1)) == 0;
+        if (wmask != 0 && !fromX)
         {
             var parts = new List<string>();
             for (int c = 0; c < 4; c++)

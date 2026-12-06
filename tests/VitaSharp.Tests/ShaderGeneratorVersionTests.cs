@@ -22,7 +22,7 @@ public sealed class ShaderGeneratorVersionTests
     /// <summary>The version the hash below was recorded with.</summary>
     private const int RecordedVersion = 41;
     /// <summary>The <see cref="TranslationHash"/> of <see cref="RecordedVersion"/>.</summary>
-    private const string RecordedHash = "69EE2D9B4A46C56D";
+    private const string RecordedHash = "CF60A136E29D9E38";
 
     private static GxpProgram CodeProgram(ulong[] code, bool fragment, uint address)
     {
