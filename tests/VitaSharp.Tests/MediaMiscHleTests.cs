@@ -736,6 +736,25 @@ public sealed class MediaMiscHleTests(GuestMemoryFixture fixture)
         Assert.Contains(report, l => l.StartsWith("  MISSING JPEG split decoder (SceJpeg) (", StringComparison.Ordinal));
     }
 
+    /// <summary>F8: the codec lines say the HLE answered the G.729 calls (the libg729 module, when installed, is named
+    /// apart: FirmwareTests.Sysmodules_G729ModuleIsNamedInTheCodecLines).</summary>
+    [Fact]
+    public void G729CodecLinesNameTheHle()
+    {
+        var g = new G729();
+        uint ctx = fixture.Memory.Alloc(0x2000, "g729-hle-line"), io = ctx + 0x1000;
+        Assert.Equal(0, Call(g, "sceG729EncodeInit", ctx, 0u));
+        Assert.Equal(0, Call(g, "sceG729EncodeCore", ctx, io, io + 0x200));
+        Assert.Equal(0, Call(g, "sceG729DecodeInit", ctx));
+        Assert.Equal(0, Call(g, "sceG729DecodeCore", ctx, io + 0x200, io + 0x400));
+
+        List<string> context = new(VitaSharp.Core.Media.CodecUsage.ContextLines());
+        string encoder = Assert.Single(context, l => l.StartsWith("codec: G.729 encoder (SceG729)	", StringComparison.Ordinal));
+        string decoder = Assert.Single(context, l => l.StartsWith("codec: G.729 decoder (SceG729)	", StringComparison.Ordinal));
+        Assert.StartsWith("HLE", encoder.Split('	')[3], StringComparison.Ordinal);
+        Assert.StartsWith("HLE", decoder.Split('	')[3], StringComparison.Ordinal);
+    }
+
     [Fact]
     public void CodecReportPrefersTheStopAndListsMissingThenSupported()
     {

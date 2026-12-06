@@ -149,10 +149,11 @@ public sealed partial class SystemMisc : HleModule
         int start = 0;
         // an internal module the permission check let through: the firmware's own module, as the console loads it;
         // outside the system software only when the HLE emulates none of its libraries (as for the public modules)
-        if (InternalSysmodules.TryGetValue(id, out var internalLib) && (Emu.IsSystemProgram || FirmwareOnly(internalLib)))
+        if (InternalSysmodules.TryGetValue(id, out var internalLib) && InternalSysmoduleTriesModule(internalLib))
         {
             int r = TryLoadModuleLle(internalLib, args, argp, out start);
             if (r < 0) return r;
+            RecordModuleCodec(internalLib);
         }
         else if (LleSysmodules.TryGetValue(id, out var lib))
         {
@@ -320,6 +321,50 @@ public sealed partial class SystemMisc : HleModule
         [0x004E] = ["mail_api_for_local_libc"], [0x004F] = ["libSceTeleportClient"], [0x0050] = ["libSceTeleportServer"],
         [0x0051] = ["libSceMp4Rec"], [0x0052] = ["apputil_ext"], [0x0053] = ["np_webapi"], [0x0054] = ["avcdec_for_player"],
     };
+
+    /// <summary>
+    /// Whether a program's load of the internal sysmodule <paramref name="lib"/> takes the module's own copy (when one is
+    /// installed): always for system programs; for any other program when the HLE emulates none of its libraries
+    /// (<see cref="FirmwareOnly"/>). Without a copy the HLE stays in place.
+    /// </summary>
+    internal bool InternalSysmoduleTriesModule(string lib)
+    {
+        return Emu.IsSystemProgram || FirmwareOnly(lib);
+    }
+
+    /// <summary>
+    /// The codec a module of the system software is (F8 "codec:" line): the libraries whose module runs the codec on
+    /// the ARM cores itself, so the capture says the module answered and not the HLE. Names are the firmware's fixed
+    /// module file names (allowed exception: fixed by the firmware).
+    /// </summary>
+    internal static readonly Dictionary<string, string> ModuleCodecs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["libg729"] = "G.729 codec (libg729 module, LLE)",
+    };
+
+    /// <summary>Names <paramref name="lib"/>'s codec in the F8 capture when its module was loaded from
+    /// <paramref name="path"/> (nothing for other modules).</summary>
+    internal static void RecordModuleCodec(string lib, string path)
+    {
+    }
+
+    /// <summary>Names <paramref name="lib"/>'s codec in the F8 capture when one of its candidate modules is loaded.</summary>
+    private void RecordModuleCodec(string lib)
+    {
+        if (!ModuleCodecs.ContainsKey(lib))
+        {
+            return;
+        }
+
+        foreach (string path in SysmoduleCandidates(lib))
+        {
+            if (K.Modules.Values.Any(module => module.Path == path))
+            {
+                RecordModuleCodec(lib, path);
+                return;
+            }
+        }
+    }
 
     /// <summary>The installed firmware has <paramref name="file"/> and the HLE has no function of any library it exports.</summary>
     internal bool FirmwareOnly(string file)
