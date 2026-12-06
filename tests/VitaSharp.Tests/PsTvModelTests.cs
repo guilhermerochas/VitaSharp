@@ -322,7 +322,10 @@ public sealed class PsTvModelTests(GuestMemoryFixture fixture)
             Assert.Equal(20, stored);
 
             uint monitor = SizedBlock(harness, 0x40, 0);
-            Assert.Equal(AvcNoMonitorInfo, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
+            // SceAVConfig 3.74 (decomp, study only): applying the resolution above reads ksceHdmiGetMonitorInfo and, on
+            // 0, keeps the block and sets the cache flag (SceAVConfig.c:4862-4870); with the flag set the getter copies
+            // the kept bytes and answers 0 (:5213-5262). 0x803A010A only before any resolution was applied.
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
             GuestMemory.W32(monitor, 0x41);
             Assert.Equal(AvcInvalid, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
             Assert.Equal(AvcInvalid, Call(vsh, "sceAVConfigHdmiCecCmdOneTouchPlay", 1));
