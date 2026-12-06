@@ -328,7 +328,12 @@ public sealed partial class Sensors : HleModule
         sb.Append(System.Globalization.CultureInfo.InvariantCulture,
             $"field {(stable ? "stable" : "unstable")} ({readings} readings, {field.X:F1} {field.Y:F1} {field.Z:F1} uT), ");
         sb.Append(System.Globalization.CultureInfo.InvariantCulture,
-            $"samples {samples}, magnetometer calibration version {_magnCalibVersion}, driver readers");
+            $"samples {samples}, magnetometer calibration version {_magnCalibVersion}, ");
+        (System.Numerics.Vector3 accel, System.Numerics.Vector3 gyro, long timestampUs, System.Numerics.Quaternion attitude) = _device.Latest();
+        sb.Append(System.Globalization.CultureInfo.InvariantCulture,
+            $"latest record accel {accel.X:F3} {accel.Y:F3} {accel.Z:F3} G gyro {gyro.X:F3} {gyro.Y:F3} {gyro.Z:F3} rad/s at {timestampUs} us, ");
+        sb.Append(System.Globalization.CultureInfo.InvariantCulture,
+            $"attitude {attitude.X:F3} {attitude.Y:F3} {attitude.Z:F3} {attitude.W:F3}, driver readers");
         lock (_driverReaders)
         {
             if (_driverReaders.Count == 0)
