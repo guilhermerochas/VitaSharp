@@ -422,7 +422,22 @@ public sealed partial class NpCommerce2 : HleModule
     [Hle] int sceNpCommerce2GetProductInfoListStart(uint reqId) => PsnAccount.Current.ServerError;
     [Hle] int sceNpCommerce2GetProductInfoListGetResult(uint reqId) => PsnAccount.Current.ServerError;
     [Hle] int sceNpCommerce2GetPrice(uint ctxId, uint buf, uint len, uint price) => PsnAccount.Current.ServerError;
-    [Hle] int sceNpCommerce2StartEmptyStoreCheck() => PsnAccount.Current.ServerError;
+    /// <summary>
+    /// (int type, SceNpCommerce2CategoryId categoryId, void *buf, SceSize size, int *isEmpty): whether the store has
+    /// nothing in a category (type 1) or for a product (type 2).
+    /// </summary>
+    [Hle]
+    int sceNpCommerce2StartEmptyStoreCheck(int type, uint categoryId, uint buffer, uint size, uint isEmpty)
+    {
+        return PsnAccount.Current.ServerError;
+    }
+
+    /// <summary>The F8 line of the last empty store check (capture context), or null when the program never ran one.</summary>
+    internal string? EmptyStoreCheckCaptureLine()
+    {
+        return null;
+    }
+
     [Hle] int sceNpCommerce2StopEmptyStoreCheck() => 0;
 
     /// <summary>NID_785095D9(): sceNpCommerce2StopEmptyStoreCheck's code for the module's other background store check

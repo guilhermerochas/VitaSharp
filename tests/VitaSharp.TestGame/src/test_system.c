@@ -1,8 +1,8 @@
 /*
  * System: RTC and calendar helpers, system parameters (language, enter button, time zone, date format), power and
  * battery, display refresh, memory, network presence (no traffic), the system-only registry syscalls and shader
- * compiler module refused to a game, Near without a shell, SceNpBasic's friend list contract, and the message and IME
- * dialogs.
+ * compiler module refused to a game, Near without a shell, SceNpBasic's friend list contract, the store's empty store
+ * check signed out, and the message and IME dialogs.
  */
 #include <stdio.h>
 #include <string.h>
@@ -884,6 +884,39 @@ static void check_np_basic_friend_list(void)
                  (unsigned int)pastLast, (unsigned int)term, (unsigned int)afterTerm);
 }
 
+/*
+ * The empty store check of the in-game store (sysmodule 0x18, libSceNpCommerce2). np_commerce2.suprx checks the type
+ * (1 category, 2 product) and every pointer and the size first (0x80550F03), then asks the store; a category without
+ * items writes *isEmpty = 1. This run is signed out (the default PSN setting): the store request fails with
+ * SCE_NP_ERROR_SIGNED_OUT and *isEmpty is left alone; the stop is always 0. VitaSDK ships the stubs
+ * (libSceNpCommerce2_stub) but no declarations.
+ */
+#define SYSMODULE_NP_COMMERCE2 0x18
+#define NP_ERROR_SIGNED_OUT 0x80550006
+#define NP_COMMERCE2_ERROR_INVALID_ARGUMENT 0x80550F03
+#define STORE_CHECK_BUFFER_SIZE 0x1000
+
+int sceNpCommerce2StartEmptyStoreCheck(int type, const char *categoryId, void *buffer, unsigned int size, int *isEmpty);
+int sceNpCommerce2StopEmptyStoreCheck(void);
+
+static uint8_t g_storeCheckBuffer[STORE_CHECK_BUFFER_SIZE];
+
+static void check_commerce2_empty_store(void)
+{
+    int loaded = sceSysmoduleLoadModule(SYSMODULE_NP_COMMERCE2);
+    int isEmpty = 0x55;
+    int signedOut = sceNpCommerce2StartEmptyStoreCheck(1, "CATEGORY", g_storeCheckBuffer, STORE_CHECK_BUFFER_SIZE, &isEmpty);
+    int badType = sceNpCommerce2StartEmptyStoreCheck(3, "CATEGORY", g_storeCheckBuffer, STORE_CHECK_BUFFER_SIZE, &isEmpty);
+    int noResult = sceNpCommerce2StartEmptyStoreCheck(2, "CATEGORY", g_storeCheckBuffer, STORE_CHECK_BUFFER_SIZE, NULL);
+    int stopped = sceNpCommerce2StopEmptyStoreCheck();
+    result_check(AREA, "commerce2_empty_store_check_signed_out",
+                 loaded == 0 && signedOut == (int)NP_ERROR_SIGNED_OUT && badType == (int)NP_COMMERCE2_ERROR_INVALID_ARGUMENT &&
+                     noResult == (int)NP_COMMERCE2_ERROR_INVALID_ARGUMENT && stopped == 0 && isEmpty == 0x55,
+                 "load 0x%08X check 0x%08X type3 0x%08X null 0x%08X stop 0x%08X isEmpty 0x%X", (unsigned int)loaded,
+                 (unsigned int)signedOut, (unsigned int)badType, (unsigned int)noResult, (unsigned int)stopped,
+                 (unsigned int)isEmpty);
+}
+
 void test_system_run(bool withDialogs)
 {
     if (!withDialogs)
@@ -908,6 +941,7 @@ void test_system_run(bool withDialogs)
         check_near();
         check_gamecard_slot_without_image();
         check_np_basic_friend_list();
+        check_commerce2_empty_store();
         return;
     }
     app_show_progress("System", "message dialog ...");

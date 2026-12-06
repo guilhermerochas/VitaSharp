@@ -393,6 +393,12 @@ public static class CaptureContext
             sb.AppendLine(near);
         }
 
+        // the in-game store's last empty store check: type, code and *isEmpty (Hle/Modules/NpServices.cs)
+        if (emu.Hle.Modules.OfType<Hle.Modules.NpCommerce2>().FirstOrDefault()?.EmptyStoreCheckCaptureLine() is { } store)
+        {
+            sb.AppendLine(store);
+        }
+
         // CPU exceptions delivered to guest exception handlers (SceExcpmgr chain): kind, pc, handler, outcome
         foreach (string l in emu.Vita.CpuExceptions.Lines())
         {
