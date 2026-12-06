@@ -65,6 +65,85 @@ public static class TitleLicense
         return first;
     }
 
+    /// <summary>
+    /// The license file a SELF of the application in <paramref name="appDir"/> is decrypted with. A licence opens only
+    /// the content its content ID names, and an NPDRM SELF says in its header which content it is
+    /// (<see cref="SelfDecryptor.NpdrmContentId"/>, <paramref name="selfContentId"/>): the licence that names that
+    /// content is taken, from the application's licence folder or else from the folder of that content's title
+    /// (ux0:license/app/&lt;content ID chars 7-15&gt;, where the firmware keeps a content's licence). A PSM title's own
+    /// runtime is another application: its eboot.bin names the runtime's content, never the title that launched it
+    /// (Front Wars: the licence that named the application's param.sfo content did not open the runtime's eboot.bin).
+    /// With no SELF content ID or no licence naming it, <see cref="FindFile"/> with the application's CONTENT_ID
+    /// (<paramref name="appContentId"/>), as before.
+    /// </summary>
+    public static string? FindFileForSelf(string fsRoot, string appDir, string? titleId, string? selfContentId, string? appContentId)
+    {
+        string workBin = Vfs.ResolveCaseInsensitive(appDir, "sce_sys/package/work.bin");
+        if (File.Exists(workBin) || string.IsNullOrEmpty(selfContentId))
+        {
+            return FindFile(fsRoot, appDir, titleId, appContentId);
+        }
+
+        foreach (string folder in SelfLicenceFolders(fsRoot, appDir, titleId, selfContentId))
+        {
+            foreach (string rif in LicenceFilesIn(folder))
+            {
+                if (NamesContent(rif, selfContentId))
+                {
+                    return rif;
+                }
+            }
+        }
+
+        return FindFile(fsRoot, appDir, titleId, appContentId);
+    }
+
+    /// <summary>The licences <see cref="FindFileForSelf"/> looks at, with the content ID each one names (never its
+    /// key), for the log and the F8 capture: "a.rif XX0000-..., b.rif (no content ID)".</summary>
+    public static string Candidates(string fsRoot, string appDir, string? titleId, string? selfContentId)
+    {
+        var parts = new List<string>();
+        foreach (string folder in SelfLicenceFolders(fsRoot, appDir, titleId, selfContentId))
+        {
+            foreach (string rif in LicenceFilesIn(folder))
+            {
+                string named = LicenseMigration.ContentId(rif);
+                parts.Add($"{Path.GetFileName(rif)} in {Path.GetFileName(folder)} {(named.Length == 0 ? "(no content ID)" : named)}");
+            }
+        }
+
+        return parts.Count == 0 ? "none" : string.Join(", ", parts);
+    }
+
+    /// <summary>The application's licence folder, then the one of the SELF's content title when it is another.</summary>
+    private static List<string> SelfLicenceFolders(string fsRoot, string appDir, string? titleId, string? selfContentId)
+    {
+        string id = FirmwareLayout.PsmTitleOfOwnRuntime(fsRoot, appDir) ?? titleId ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(appDir));
+        var folders = new List<string> { FirmwareLayout.ApplicationLicenses.OfApplication(fsRoot, appDir, id) };
+        if (ContentTitle(selfContentId) is { } contentTitle && !string.Equals(contentTitle, id, StringComparison.Ordinal))
+        {
+            folders.Add(FirmwareLayout.ApplicationLicenses.OfApplication(fsRoot, appDir, contentTitle));
+        }
+
+        return folders;
+    }
+
+    private static IEnumerable<string> LicenceFilesIn(string folder) =>
+        Directory.Exists(folder) ? Directory.GetFiles(folder, "*.rif").Order(StringComparer.Ordinal) : [];
+
+    /// <summary>The title ID a content ID "XXYYYY-TITLEID00_00-LABEL" belongs to (chars 7-15), or null when it has not
+    /// that form.</summary>
+    internal static string? ContentTitle(string? contentId)
+    {
+        if (contentId == null || contentId.Length < 16 || contentId[6] != '-')
+        {
+            return null;
+        }
+
+        string title = contentId.Substring(7, 9);
+        return title.AsSpan(0, 4).IndexOfAnyExceptInRange('A', 'Z') < 0 && title.AsSpan(4).IndexOfAnyExceptInRange('0', '9') < 0 ? title : null;
+    }
+
     /// <summary>Whether the license file <paramref name="licenseFile"/> names the content <paramref name="contentId"/>
     /// (a PS Vita licence's content ID; a work.bin is the application's own).</summary>
     public static bool NamesContent(string licenseFile, string? contentId) =>

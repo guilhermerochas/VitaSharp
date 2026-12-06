@@ -79,6 +79,66 @@ public static class SelfDecryptor
         return false;
     }
 
+    /// <summary>The control info of an NPDRM SELF that carries its content (type 5: magic, finalized flag, DRM type,
+    /// padding, then the 0x30-byte content ID; SELF file format, psdevwiki).</summary>
+    private const uint NpdrmControlInfo = 5;
+
+    /// <summary>Where the content ID starts in the NPDRM control info (after its 0x10-byte control info header and the
+    /// four words before it).</summary>
+    private const int NpdrmContentIdOffset = 0x20;
+
+    private const int ContentIdLength = 0x30;
+
+    /// <summary>
+    /// The content ID an NPDRM SELF was signed for (its NPDRM control info), or "" when <paramref name="header"/> (the
+    /// start of the file, with its control infos) has none: plain ELFs, fake SELFs, system SELFs. On the console a
+    /// licence opens only the content it names, so this is the content whose licence decrypts the SELF; the firmware
+    /// derives the licence folder from it too (FW 3.74 psmkdc: "&lt;root&gt;/&lt;content ID chars 7-15&gt;/RO/License/",
+    /// study only).
+    /// </summary>
+    public static string NpdrmContentId(ReadOnlySpan<byte> header)
+    {
+        const int SelfHeaderOffset = 32;
+        if (!IsSelf(header) || header.Length < SelfHeaderOffset + 80)
+        {
+            return "";
+        }
+
+        ulong controlInfos = U64LE(header, SelfHeaderOffset + 72);
+        if (controlInfos == 0 || controlInfos > (ulong)header.Length)
+        {
+            return "";
+        }
+
+        long offset = (long)controlInfos;
+        for (int guard = 0; guard < 16 && offset + 16 <= header.Length; guard++)
+        {
+            uint type = U32LE(header, (int)offset);
+            uint size = U32LE(header, (int)offset + 4);
+            ulong more = U64LE(header, (int)offset + 8);
+            if (type == NpdrmControlInfo)
+            {
+                if (offset + NpdrmContentIdOffset + ContentIdLength > header.Length)
+                {
+                    return "";
+                }
+
+                ReadOnlySpan<byte> id = header.Slice((int)offset + NpdrmContentIdOffset, ContentIdLength);
+                int end = id.IndexOf((byte)0);
+                return System.Text.Encoding.ASCII.GetString(end < 0 ? id : id[..end]);
+            }
+
+            if (more == 0 || size == 0)
+            {
+                break;
+            }
+
+            offset += size;
+        }
+
+        return "";
+    }
+
     /// <summary>The program authority ID of a SELF (app info +0), which SceSblACMgr checks for privileges: 0x2F00...
     /// for games, 0x2800... / 0x2100... for the system software. 0 for a plain ELF.</summary>
     public static ulong ProgramAuthorityId(ReadOnlySpan<byte> file)
