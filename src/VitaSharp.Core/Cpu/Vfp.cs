@@ -108,11 +108,14 @@ internal static unsafe class Vfp
     /// a * b (inputs already flushed) under the FPSCR's FZ: ARM detects tininess before rounding (the ARM ARM's FPRound
     /// flushes on the unrounded exponent), so a product that rounds up to +/- 2^-126 from below is a signed zero; x86 and
     /// .NET round first. The double product of two singles is exact.
+    /// A NaN the product generates (infinity * zero, no NaN operand) is the ARM default NaN 0x7FC00000 (the ARM ARM's
+    /// FPMul returns FPDefaultNaN() on an invalid operation), not x86's 0xFFC00000; the negation of VMLS/VNMLA flips it
+    /// afterwards, as FPNeg does.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float ProductF(CpuState* state, float a, float b)
     {
-        float product = a * b;
+        float product = DefaultIfGeneratedF(a * b, a, b);
         uint bits = BitConverter.SingleToUInt32Bits(product);
         if ((state->Fpscr & FpscrFZ) != 0 && (bits & 0x7FFFFFFF) == 0x00800000 && Math.Abs((double)a * b) < 1.1754943508222875e-38)
         {
@@ -120,6 +123,94 @@ internal static unsafe class Vfp
         }
 
         return product;
+    }
+
+    /// <summary>
+    /// The product a * b, or the ARM default NaN 0x7FC00000 when the product generates a NaN (infinity * zero, no NaN
+    /// operand): the ARM ARM's FPMul returns FPDefaultNaN() on an invalid operation, x86 generates 0xFFC00000. Used by
+    /// VMUL/VNMUL and, through ProductF, by the multiply-accumulates.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float DefaultIfGeneratedF(float product, float a, float b)
+    {
+        if (float.IsNaN(product) && !float.IsNaN(a) && !float.IsNaN(b))
+        {
+            return BitConverter.UInt32BitsToSingle(0x7FC00000);
+        }
+
+        return product;
+    }
+
+    /// <summary>a * b for the f64 VMUL/VNMUL and multiply-accumulates: a NaN the product generates is the ARM default NaN.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double ProductD(double a, double b)
+    {
+        double product = a * b;
+        if (double.IsNaN(product) && !double.IsNaN(a) && !double.IsNaN(b))
+        {
+            return BitConverter.UInt64BitsToDouble(0x7FF8000000000000);
+        }
+
+        return product;
+    }
+
+    // ------------------------------------------------------------ ARM NaN order for the multiply-accumulates
+
+    /// <summary>FPNeg: flips the sign bit, also of a NaN.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float NegF(float v) => BitConverter.UInt32BitsToSingle(BitConverter.SingleToUInt32Bits(v) ^ 0x80000000);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double NegD(double v) => BitConverter.UInt64BitsToDouble(BitConverter.DoubleToUInt64Bits(v) ^ 0x8000000000000000);
+
+    /// <summary>
+    /// FPAdd(x, y) with the ARM ARM's NaN choice (FPProcessNaNs: the first signalling NaN, else the first quiet NaN,
+    /// quieted). The host's own choice is not used for NaNs: x86 returns the first source operand, and RyuJIT is free
+    /// to reorder the operation ("-a + b" becomes "b - a", a commutative add may swap), so the NaN, sign included,
+    /// depended on how the handler was compiled (tier 0, tier 1, inlined into an IL block).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float AddF(float x, float y) => float.IsNaN(x) || float.IsNaN(y) ? ProcessNaNsF(x, y) : x + y;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double AddD(double x, double y) => double.IsNaN(x) || double.IsNaN(y) ? ProcessNaNsD(x, y) : x + y;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static float ProcessNaNsF(float x, float y)
+    {
+        uint first = BitConverter.SingleToUInt32Bits(x), second = BitConverter.SingleToUInt32Bits(y);
+        const uint Quiet = 0x00400000;
+        bool firstNaN = float.IsNaN(x), secondNaN = float.IsNaN(y);
+        if (firstNaN && (first & Quiet) == 0)
+        {
+            return BitConverter.UInt32BitsToSingle(first | Quiet);
+        }
+
+        if (secondNaN && (second & Quiet) == 0)
+        {
+            return BitConverter.UInt32BitsToSingle(second | Quiet);
+        }
+
+        return firstNaN ? x : y;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static double ProcessNaNsD(double x, double y)
+    {
+        ulong first = BitConverter.DoubleToUInt64Bits(x), second = BitConverter.DoubleToUInt64Bits(y);
+        const ulong Quiet = 0x0008000000000000;
+        bool firstNaN = double.IsNaN(x), secondNaN = double.IsNaN(y);
+        if (firstNaN && (first & Quiet) == 0)
+        {
+            return BitConverter.UInt64BitsToDouble(first | Quiet);
+        }
+
+        if (secondNaN && (second & Quiet) == 0)
+        {
+            return BitConverter.UInt64BitsToDouble(second | Quiet);
+        }
+
+        return firstNaN ? x : y;
     }
 
     /// <summary>VMLA/VMLS/VNMLA/VNMLS/VMUL/VNMUL/VADD/VSUB/VDIV/VFMA/VFMS/VFNMA/VFNMS</summary>
@@ -136,9 +227,11 @@ internal static unsafe class Vfp
             float product = opc1 <= 1 ? FixF(state, ProductF(state, a, b)) : 0;
             float r = opc1 switch
             {
-                0 => op ? acc - product : acc + product,
-                1 => op ? -acc - product : -acc + product,
-                2 => a * b, // VNMUL negates below
+                // the ARM ARM negates first, then adds (VMLS = d + -(n*m), VNMLS = -d + n*m, VNMLA = -d + -(n*m)): the NaN
+                // order and sign follow from that, not from the host
+                0 => AddF(acc, op ? NegF(product) : product),
+                1 => AddF(NegF(acc), op ? NegF(product) : product),
+                2 => DefaultIfGeneratedF(a * b, a, b), // VNMUL negates below
                 3 => op ? a - b : a + b,
                 4 => a / b,
                 5 => op ? MathF.FusedMultiplyAdd(-a, b, -acc) : MathF.FusedMultiplyAdd(a, b, -acc),
@@ -199,16 +292,16 @@ internal static unsafe class Vfp
             double a = InD(state, Df(state, n)), b = InD(state, Df(state, m)), acc = InD(state, Df(state, d));
             double r = opc1 switch
             {
-                0 => op ? acc - FixD(state, a * b) : acc + FixD(state, a * b),
-                1 => op ? -acc - FixD(state, a * b) : -acc + FixD(state, a * b),
-                2 => op ? -(a * b) : a * b,
+                0 => AddD(acc, op ? NegD(FixD(state, ProductD(a, b))) : FixD(state, ProductD(a, b))),
+                1 => AddD(NegD(acc), op ? NegD(FixD(state, ProductD(a, b))) : FixD(state, ProductD(a, b))),
+                2 => ProductD(a, b), // VNMUL negates when it stores
                 3 => op ? a - b : a + b,
                 4 => a / b,
                 5 => op ? Math.FusedMultiplyAdd(-a, b, -acc) : Math.FusedMultiplyAdd(a, b, -acc),
                 6 => op ? Math.FusedMultiplyAdd(-a, b, acc) : Math.FusedMultiplyAdd(a, b, acc),
                 _ => 0,
             };
-            Df(state, d) = opc1 == 2 && op ? -FixD(state, a * b) : FixD(state, r);
+            Df(state, d) = opc1 == 2 && op ? NegD(FixD(state, ProductD(a, b))) : FixD(state, r);
         }
     }
 

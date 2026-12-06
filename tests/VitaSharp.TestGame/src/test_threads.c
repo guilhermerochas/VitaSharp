@@ -1333,4 +1333,6 @@ void test_threads_run(void)
                         (unsigned int)(uintptr_t)mono_thumb_handler, MONO_HANDLED, 1);
     g_monoPsmRedirect = false;
     check_prefetch_abort_to_runtime();
+    app_show_progress("Threads and sync", "VFP NaN results (sign and order) ...");
+    test_vfp_nan_run();
 }
