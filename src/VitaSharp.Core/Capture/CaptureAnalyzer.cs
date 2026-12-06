@@ -186,7 +186,7 @@ public static class CaptureAnalyzer
             {
                 sb.AppendLine(costNote);
             }
-            sb.AppendLine($"input: {input.Count(e => e.Kind == "pad")} pad, {input.Count(e => e.Kind == "touch")} touch, {input.Count(e => e.Kind == "motion")} motion, {input.Count(e => e.Kind == "rng")} random, {input.Count(e => e.Kind == "key")} hotkey events");
+            sb.AppendLine($"input: {input.Count(e => e.Kind == "pad")} pad, {input.Count(e => e.Kind == "touch")} touch, {input.Count(e => e.Kind == "motion")} motion, {input.Count(e => e.Kind == "rng")} random, {input.Count(e => e.Kind == "key")} hotkey events, {input.Count(e => e.Kind == SessionCapture.HostKeyKind)} host key events");
             sb.AppendLine(FpsLine(stats));
         }
         else
@@ -195,7 +195,7 @@ public static class CaptureAnalyzer
             // framebuffer it drew once) read as a capture whose frames line was lost
             sb.AppendLine("frames: 0 presented (the screen did not change during the recording: no flip and no change in the memory of the framebuffer shown)");
             sb.AppendLine(dumpPresents.Count > 0 ? $"GPU dump: {dumpPresents.Count} frames" : "GPU dump: none");
-            sb.AppendLine($"input: {input.Count(e => e.Kind == "pad")} pad, {input.Count(e => e.Kind == "touch")} touch, {input.Count(e => e.Kind == "motion")} motion, {input.Count(e => e.Kind == "rng")} random, {input.Count(e => e.Kind == "key")} hotkey events");
+            sb.AppendLine($"input: {input.Count(e => e.Kind == "pad")} pad, {input.Count(e => e.Kind == "touch")} touch, {input.Count(e => e.Kind == "motion")} motion, {input.Count(e => e.Kind == "rng")} random, {input.Count(e => e.Kind == "key")} hotkey events, {input.Count(e => e.Kind == SessionCapture.HostKeyKind)} host key events");
         }
 
         // a lost GPU device ends what the game shows: said first, with where it happened (a capture saved by itself at

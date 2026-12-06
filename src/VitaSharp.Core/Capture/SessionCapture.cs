@@ -805,6 +805,20 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         }
     }
 
+    /// <summary>The kind of the host keyboard's lines in input.tsv.</summary>
+    public const string HostKeyKind = "hostkey";
+
+    /// <summary>A host key event as the window library delivered it ("Keypad8 sc=0x048 down mods=ShiftLeft
+    /// numlock=on", <see cref="Host.ShiftKeypadFilter.Describe"/>), in input.tsv (kind hostkey): the PC side of the
+    /// input, next to what the guest read.</summary>
+    public void NoteHostKey(string line)
+    {
+        if (_rec != null || _preRollSeconds > 0)
+        {
+            AddInput(InputEvent.Now(HostKeyKind, line));
+        }
+    }
+
     public void OnPresent(in PresentInfo info, ReadOnlySpan<byte> rgba, int w, int h)
     {
         BlockingCollection<Work>? q = _queue;

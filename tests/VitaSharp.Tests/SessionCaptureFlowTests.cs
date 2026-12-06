@@ -188,6 +188,45 @@ public sealed class SessionCaptureFlowTests(GuestMemoryFixture fixture) : IDispo
         }
     }
 
+    /// <summary>The host keyboard's events (key, scancode, modifiers, as the window library delivered them) go into
+    /// input.tsv as kind hostkey, in order, and the analyzer counts them: the PC side of the input is in the capture,
+    /// next to what the guest read.</summary>
+    [Fact]
+    public void HostKeysAreInTheInputLog()
+    {
+        string root = Path.Combine(_harness.Root, "captures_hostkey");
+        IPresentTap? tap = null;
+        var cap = new SessionCapture(_harness.Emu, new SessionCaptureOptions
+        {
+            Root = root,
+            SetPresentTap = t => tap = t,
+            StartState = false,
+            GpuDump = false,
+            Zip = false,
+            Threads = () => "no threads",
+            Info = () => "test info",
+        });
+        try
+        {
+            cap.NoteHostKey("ShiftLeft sc=0x02A down mods=ShiftLeft"); // not recording, no pre-roll: dropped
+            Assert.True(cap.Start("test"));
+            HleHarness.Until(() => cap.IsRecording && tap != null, "the recording to start");
+            cap.NoteHostKey("ShiftLeft sc=0x02A up mods=- : held back");
+            cap.NoteHostKey("Keypad8 sc=0x048 down mods=- : Shift kept held numlock=on");
+            Assert.True(cap.Stop("test end"));
+            Assert.True(cap.Idle.Wait(120_000), "the recording was not saved");
+            var keys = File.ReadAllLines(Path.Combine(cap.Dir!, "input.tsv")).Select(InputEvent.Parse)
+                .Where(e => e is { Kind: SessionCapture.HostKeyKind }).Select(e => e!.Value.Data).ToList();
+            Assert.Equal(["ShiftLeft sc=0x02A up mods=- : held back", "Keypad8 sc=0x048 down mods=- : Shift kept held numlock=on"], keys);
+            Assert.Contains("2 host key events", CaptureAnalyzer.Analyze(cap.Dir!, quiet: true));
+        }
+        finally
+        {
+            cap.Hurry();
+            cap.Dispose();
+        }
+    }
+
     /// <summary>Arming the pre-roll starts the encoder thread and disarming it before that thread runs clears the
     /// queue: the thread must work on the queue it was started with, not read the field after the stop cleared it
     /// (that read crashed the whole test process with a NullReferenceException on the encoder thread).</summary>
