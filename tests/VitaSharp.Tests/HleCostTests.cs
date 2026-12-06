@@ -586,46 +586,74 @@ public sealed class HleCostTests : IDisposable
         using var clock = ControlledGuestClock.Stop();
         uint result = 0;
         long charged = -1;
-        HleHarness.GuestRun waiter = _harness.Start(t =>
+        // the host holds the waiter where its wait is armed and it has not blocked yet (a thread preempted on a loaded
+        // machine): the clock moves only once it has blocked, or the wait ends without the scheduler and charges less
+        GuestThread? waiting = null;
+        using var armed = new ManualResetEventSlim();
+        using var go = new ManualResetEventSlim();
+        Wait.ArmedForTest = thread =>
         {
-            uint[] arguments = [];
-            switch (name)
+            if (thread == Volatile.Read(ref waiting))
             {
-                case "sceKernelWaitSema":
-                    arguments = [(uint)objects.Sema, 1, timeout];
-                    break;
-                case "sceKernelWaitEventFlag":
-                    arguments = [(uint)objects.Flag, 1, 1, 0, timeout];
-                    break;
-                case "sceKernelLockMutex":
-                    arguments = [(uint)objects.Mutex, 1, timeout];
-                    break;
-                case "sceKernelLockLwMutex":
-                    arguments = [objects.LwMutex, 1, timeout];
-                    break;
-                case "sceKernelWaitCond":
-                    int own = HleHarness.Call(threadMgr, "sceKernelCreateMutex", "own", 0u, 1, 0u);
-                    arguments = [(uint)HleHarness.Call(threadMgr, "sceKernelCreateCond", "cond", 0u, own, 0u), timeout];
-                    break;
-                case "sceKernelWaitLwCond":
-                    uint ownLight = _harness.Alloc(32);
-                    Assert.Equal(0, HleHarness.Call(threadMgr, "sceKernelCreateLwMutex", ownLight, "own", 0u, 1, 0u));
-                    Assert.Equal(0, HleHarness.Call(threadMgr, "sceKernelCreateLwCond", lwCond, "cond", 0u, ownLight, 0u));
-                    arguments = [lwCond, timeout];
-                    break;
-                case "sceKernelReceiveMsgPipe":
-                    arguments = [(uint)objects.Pipe, buffer, 4, 0, 0, timeout];
-                    break;
+                armed.Set();
+                go.Wait();
             }
+        };
+        HleHarness.GuestRun waiter;
+        try
+        {
+            waiter = _harness.Start(t =>
+            {
+                Volatile.Write(ref waiting, t);
+                uint[] arguments = [];
+                switch (name)
+                {
+                    case "sceKernelWaitSema":
+                        arguments = [(uint)objects.Sema, 1, timeout];
+                        break;
+                    case "sceKernelWaitEventFlag":
+                        arguments = [(uint)objects.Flag, 1, 1, 0, timeout];
+                        break;
+                    case "sceKernelLockMutex":
+                        arguments = [(uint)objects.Mutex, 1, timeout];
+                        break;
+                    case "sceKernelLockLwMutex":
+                        arguments = [objects.LwMutex, 1, timeout];
+                        break;
+                    case "sceKernelWaitCond":
+                        int own = HleHarness.Call(threadMgr, "sceKernelCreateMutex", "own", 0u, 1, 0u);
+                        arguments = [(uint)HleHarness.Call(threadMgr, "sceKernelCreateCond", "cond", 0u, own, 0u), timeout];
+                        break;
+                    case "sceKernelWaitLwCond":
+                        uint ownLight = _harness.Alloc(32);
+                        Assert.Equal(0, HleHarness.Call(threadMgr, "sceKernelCreateLwMutex", ownLight, "own", 0u, 1, 0u));
+                        Assert.Equal(0, HleHarness.Call(threadMgr, "sceKernelCreateLwCond", lwCond, "cond", 0u, ownLight, 0u));
+                        arguments = [lwCond, timeout];
+                        break;
+                    case "sceKernelReceiveMsgPipe":
+                        arguments = [(uint)objects.Pipe, buffer, 4, 0, 0, timeout];
+                        break;
+                }
 
-            long before = t.Core.ChargedCycles;
-            result = t.CallGuest(wait, arguments);
-            charged = t.Core.ChargedCycles - before;
-        }, "waiter");
-        HleHarness.Until(() => waiter.Thread.WaitLimitUs >= 0 || waiter.Failure != null, "the wait to be armed");
-        Assert.Null(waiter.Failure);
-        Assert.Equal(TimeoutUs, waiter.Thread.WaitLimitUs);
-        clock.Advance(TimeoutUs + LeadUs);
+                long before = t.Core.ChargedCycles;
+                result = t.CallGuest(wait, arguments);
+                charged = t.Core.ChargedCycles - before;
+            }, "waiter");
+            HleHarness.Until(() => armed.IsSet || waiter.Failure != null, "the wait to be armed");
+            Assert.Null(waiter.Failure);
+            Assert.Equal(TimeoutUs, waiter.Thread.WaitLimitUs);
+            Assert.False(HleHarness.Blocked(waiter.Thread)); // armed, not blocked: moving the clock here was the race
+            go.Set();
+            HleHarness.UntilBlocked(waiter, "the wait to block");
+            Assert.Null(waiter.Failure);
+            clock.Advance(TimeoutUs + LeadUs);
+        }
+        finally
+        {
+            Wait.ArmedForTest = null;
+            go.Set();
+        }
+
         _harness.Join(waiter);
         release.Set();
         _harness.Join(holder);
