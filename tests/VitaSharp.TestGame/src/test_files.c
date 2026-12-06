@@ -386,6 +386,23 @@ static void check_partial_read(void)
     sceIoRemove(wholePath);
 }
 
+/* No game card in the slot (the emulator with no card image placed in <fs>/gro0/app): gro0: and grw0: are not
+ * mounted, so sceIoGetstat("gro0:") and opening gro0:app fail, as on a Vita without a card. Installing a card image
+ * (.vci) copies its application to ux0:app and must not put a card in the slot. */
+static void check_gamecard_absent(void)
+{
+    SceIoStat stat;
+    memset(&stat, 0, sizeof(stat));
+    int statResult = sceIoGetstat("gro0:", &stat);
+    SceUID directory = sceIoDopen("gro0:app");
+    result_check(AREA, "gamecard_absent_no_gro0", statResult < 0 && directory < 0, "getstat 0x%08X dopen 0x%08X",
+                 (unsigned int)statResult, (unsigned int)directory);
+    if (directory >= 0)
+    {
+        sceIoDclose(directory);
+    }
+}
+
 void test_files_run(void)
 {
     results_clear_area(AREA);
@@ -393,6 +410,7 @@ void test_files_run(void)
     check_basic_io();
     check_partial_read();
     check_app0();
+    check_gamecard_absent();
     app_show_progress("Files and saves", "savedata0: and save slots ...");
     check_savedata();
     check_savedata_remove();
