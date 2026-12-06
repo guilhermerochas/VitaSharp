@@ -51,6 +51,14 @@ public static class NativeThread
         Names[CurrentId()] = name;
     }
 
+    /// <summary>The calling thread ends: its name goes, unless another thread took the id meanwhile and named it. The OS
+    /// reuses an ended thread's id (Windows at once), and a name left behind went to the next host thread with that id:
+    /// the PERF thread lines charged its CPU to a thread that no longer existed.</summary>
+    public static void Unregister(string name)
+    {
+        Names.TryRemove(new KeyValuePair<int, string>(CurrentId(), name));
+    }
+
     /// <summary>What an emulator thread does, for host-side thread placement (the Android app pins the hot ones to the
     /// fast cores: docs/android/README.md, "CPU cores and ADPF").</summary>
     public enum Role

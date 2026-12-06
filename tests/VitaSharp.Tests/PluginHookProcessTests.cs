@@ -58,14 +58,21 @@ public sealed class PluginHookProcessTests : IDisposable
 
     public void Dispose()
     {
-        foreach (Emulator app in _apps)
+        try
         {
-            app.Stop();
-        }
+            foreach (Emulator app in _apps)
+            {
+                app.Stop();
+            }
 
-        _shell.Stop();
-        FirmwareKernelImage.Forget(_harness.Root);
-        _harness.Dispose();
+            _shell.Stop();
+        }
+        finally
+        {
+            // the harness ends whatever the stop did: a harness left open keeps every later test's memory (HleHarness)
+            FirmwareKernelImage.Forget(_harness.Root);
+            _harness.Dispose();
+        }
     }
 
     private string Folder(string name)

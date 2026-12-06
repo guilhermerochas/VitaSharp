@@ -68,6 +68,9 @@ internal static unsafe partial class RetroCore
     /// <summary>The running game (tests).</summary>
     internal static Core.Emulator? Emulator => s_session?.Emulator;
 
+    /// <summary>What is installed before the chosen file can run, while it is (tests).</summary>
+    internal static GameOpening? Opening => s_opening;
+
     public static void Init()
     {
         // the frontend closes the library after retro_deinit; the .NET runtime in it has threads that go on

@@ -793,7 +793,7 @@ public sealed partial class Emulator : IDisposable
         Release();
     }
 
-    private readonly List<Emulator> _children = new();
+    private readonly Util.SnapshotList<Emulator> _children = new();
     private int _terminated, _exitStatus;
 
     /// <summary>The process is being ended (<see cref="Terminate"/>): <see cref="GuestThread.Start"/> refuses its
@@ -1091,7 +1091,7 @@ public sealed partial class Emulator : IDisposable
         Kernel.StopAllThreads();
         Vita.Power.SetLocks(this, 0); // ScePower 0x810025A4: a process that ends releases its power locks
         ForgetPluginPatches();
-        foreach (Emulator c in _children.ToArray())
+        foreach (Emulator c in _children.Snapshot())
         {
             c.Terminate("ended with its parent");
         }
@@ -2957,7 +2957,7 @@ public sealed partial class Emulator : IDisposable
     public void Stop()
     {
         Running = false;
-        foreach (Emulator c in _children.ToArray())
+        foreach (Emulator c in _children.Snapshot())
         {
             c.Stop();
         }
