@@ -24,9 +24,16 @@ public static class TitleLicense
     /// <summary>How much of eboot.bin is read to tell whether it is encrypted (its SCE header and segment info).</summary>
     private const int HeadSize = 0x10000;
 
-    /// <summary>The license file of the application in <paramref name="appDir"/> (title <paramref name="titleId"/>;
-    /// null: the folder's name), or null when it has none.</summary>
-    public static string? FindFile(string fsRoot, string appDir, string? titleId = null)
+    /// <summary>
+    /// The license file of the application in <paramref name="appDir"/> (title <paramref name="titleId"/>; null: the
+    /// folder's name), or null when it has none. A license holds the key of the one content its content ID names, so
+    /// with the application's <paramref name="contentId"/> (its param.sfo CONTENT_ID) the folder's license for that
+    /// content is taken: the licence folder of a PSM title (ux0:license/app/&lt;PSM id&gt;) holds its own runtime's
+    /// licence and can also hold the title's, which opens nothing of the runtime (Front Wars: the title's licence,
+    /// sorted first, broke the runtime's eboot.bin). When no license names the content (or no content ID is given),
+    /// the first one, as before.
+    /// </summary>
+    public static string? FindFile(string fsRoot, string appDir, string? titleId = null, string? contentId = null)
     {
         string workBin = Vfs.ResolveCaseInsensitive(appDir, "sce_sys/package/work.bin");
         if (File.Exists(workBin))
@@ -35,16 +42,33 @@ public static class TitleLicense
         }
 
         string id = FirmwareLayout.PsmTitleOfOwnRuntime(fsRoot, appDir) ?? titleId ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(appDir));
+        string? first = null;
         foreach (string rif in FirmwareLayout.ApplicationLicenseFiles(fsRoot, id, appDir))
         {
-            if (File.Exists(rif))
+            if (!File.Exists(rif))
+            {
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(contentId))
+            {
+                return rif;
+            }
+
+            first ??= rif;
+            if (string.Equals(LicenseMigration.ContentId(rif), contentId, StringComparison.Ordinal))
             {
                 return rif;
             }
         }
 
-        return null;
+        return first;
     }
+
+    /// <summary>Whether the license file <paramref name="licenseFile"/> names the content <paramref name="contentId"/>
+    /// (a PS Vita licence's content ID; a work.bin is the application's own).</summary>
+    public static bool NamesContent(string licenseFile, string? contentId) =>
+        !string.IsNullOrEmpty(contentId) && string.Equals(LicenseMigration.ContentId(licenseFile), contentId, StringComparison.Ordinal);
 
     /// <summary>Whether the executable <paramref name="self"/> of the application in <paramref name="appDir"/> is
     /// encrypted (it can only be loaded with the title's license).</summary>

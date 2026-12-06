@@ -123,7 +123,7 @@ public static class LicenseMigration
 
     private static bool IsLink(string dir) => new DirectoryInfo(dir).LinkTarget != null;
 
-    private static string ContentId(string rif)
+    internal static string ContentId(string rif)
     {
         try
         {

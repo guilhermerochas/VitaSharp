@@ -156,7 +156,7 @@ public sealed partial class Emulator
             return;
         }
 
-        if (TitleLicense.FindFile(Options.FsRoot, AppPath, TitleId) is not { } licenseFile)
+        if (TitleLicense.FindFile(Options.FsRoot, AppPath, TitleId, _appContentId) is not { } licenseFile)
         {
             LogApp0MountFailure(0, TitleLicense.NoLicenseError, $"{AppPath} is a PFS image and has no licence");
             throw new TitleLicenseMissingException(TitleId, new FileNotFoundException($"{AppPath} is a PFS image and has no licence"));
