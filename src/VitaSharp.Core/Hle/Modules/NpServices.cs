@@ -1,4 +1,5 @@
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
@@ -422,23 +423,90 @@ public sealed partial class NpCommerce2 : HleModule
     [Hle] int sceNpCommerce2GetProductInfoListStart(uint reqId) => PsnAccount.Current.ServerError;
     [Hle] int sceNpCommerce2GetProductInfoListGetResult(uint reqId) => PsnAccount.Current.ServerError;
     [Hle] int sceNpCommerce2GetPrice(uint ctxId, uint buf, uint len, uint price) => PsnAccount.Current.ServerError;
+    const int ERR_EMPTY_STORE_CHECK_STOPPED = unchecked((int)0x80550F10);
+
+    // the last empty store check, for the F8 line: type, code, the *isEmpty written (-1 = none); saved in states, and
+    // states of builds before it (the check took no arguments then) had never run one
+    [SnapshotMissing(false)]
+    bool _storeCheckRan;
+    [SnapshotMissing]
+    int _storeCheckType;
+    [SnapshotMissing]
+    int _storeCheckResult;
+    [SnapshotMissing(-1)]
+    int _storeCheckIsEmpty = -1;
+    // sceNpCommerce2StopEmptyStoreCheck's flag (np_commerce2 3.74: the byte at 0x81026018); builds before it kept none
+    [SnapshotMissing(false)]
+    volatile bool _storeCheckStopped;
+
     /// <summary>
     /// (int type, SceNpCommerce2CategoryId categoryId, void *buf, SceSize size, int *isEmpty): whether the store has
-    /// nothing in a category (type 1) or for a product (type 2).
+    /// nothing in a category (type 1) or for a product (type 2). np_commerce2.suprx 3.74 (NID 0x7132EAA5): clears the
+    /// stop flag, checks the type (1..2) and every pointer and the size (0x80550F03), then, synchronously, opens a store
+    /// session and asks for the category's contents (type 1) or the product's info (type 2); a reply without items
+    /// writes *isEmpty = 1 and returns 0; a stop while the session opens ends the check with 0x80550F10. The local PSN
+    /// services serve an empty store (PsnAccount), so with them the answer is 0 and *isEmpty = 1 for both types; signed
+    /// out or without them the session request fails like every other store request (ServerError).
     /// </summary>
     [Hle]
     int sceNpCommerce2StartEmptyStoreCheck(int type, uint categoryId, uint buffer, uint size, uint isEmpty)
     {
-        return PsnAccount.Current.ServerError;
+        _storeCheckStopped = false;
+        int result;
+        int written = -1;
+        if (type is < 1 or > 2 || categoryId == 0 || buffer == 0 || size == 0 || isEmpty == 0)
+        {
+            result = ERR_SYS_INVALID;
+        }
+        else if (!PsnAccount.Current.UsesLocalServices)
+        {
+            result = PsnAccount.Current.ServerError;
+        }
+        else if (_storeCheckStopped)
+        {
+            result = ERR_EMPTY_STORE_CHECK_STOPPED;
+        }
+        else
+        {
+            GuestMemory.W32(isEmpty, 1);
+            written = 1;
+            result = 0;
+        }
+
+        lock (_lock)
+        {
+            _storeCheckRan = true;
+            _storeCheckType = type;
+            _storeCheckResult = result;
+            _storeCheckIsEmpty = written;
+        }
+
+        return result;
     }
 
     /// <summary>The F8 line of the last empty store check (capture context), or null when the program never ran one.</summary>
     internal string? EmptyStoreCheckCaptureLine()
     {
-        return null;
+        lock (_lock)
+        {
+            if (!_storeCheckRan)
+            {
+                return null;
+            }
+
+            string written = _storeCheckIsEmpty < 0 ? "isEmpty not written" : $"isEmpty {_storeCheckIsEmpty} (the local services serve an empty store)";
+            return $"np commerce2: last empty store check type {_storeCheckType} -> 0x{_storeCheckResult:X8}, {written}";
+        }
     }
 
-    [Hle] int sceNpCommerce2StopEmptyStoreCheck() => 0;
+    /// <summary>(void): sets the empty store check's stop flag and aborts its running request (np_commerce2 3.74, NID
+    /// 0x84C336C6); always 0. The next check clears the flag when it begins.</summary>
+    [Hle]
+    int sceNpCommerce2StopEmptyStoreCheck()
+    {
+        _storeCheckStopped = true;
+        return 0;
+    }
 
     /// <summary>NID_785095D9(): sceNpCommerce2StopEmptyStoreCheck's code for the module's other background store check
     /// (np_commerce2.suprx 3.74: aborts its request when one is running and sets its stop flag); the HLE never starts
