@@ -215,7 +215,7 @@ public sealed class SessionCaptureFlowTests(GuestMemoryFixture fixture) : IDispo
             cap.NoteHostKey("Keypad8 sc=0x048 down mods=- : Shift kept held numlock=on");
             Assert.True(cap.Stop("test end"));
             Assert.True(cap.Idle.Wait(120_000), "the recording was not saved");
-            List<string> keys = File.ReadAllLines(Path.Combine(cap.Dir!, "input.tsv")).Select(InputEvent.Parse)
+            var keys = File.ReadAllLines(Path.Combine(cap.Dir!, "input.tsv")).Select(InputEvent.Parse)
                 .Where(e => e is { Kind: SessionCapture.HostKeyKind }).Select(e => e!.Value.Data).ToList();
             Assert.Equal(["ShiftLeft sc=0x02A up mods=- : held back", "Keypad8 sc=0x048 down mods=- : Shift kept held numlock=on"], keys);
             Assert.Contains("2 host key events", CaptureAnalyzer.Analyze(cap.Dir!, quiet: true));
