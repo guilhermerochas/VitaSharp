@@ -111,6 +111,13 @@ public sealed partial class Videodec : HleModule
 
     readonly Dictionary<uint, Decoder> _decoders = new();
 
+    /// <summary>The F8 capture's lines (none yet).</summary>
+    public static IEnumerable<string> CaptureLines(Kernel.VitaSystem system)
+    {
+        _ = system;
+        return [];
+    }
+
     /// <summary>
     /// The last picture of the last deleted asynchronous decoder. A new MediaCodec decoder needs several calls (about 0.4 s on
     /// the MediaTek one) before its first picture; the Vita's answers the first call. Games that recreate the decoder to
