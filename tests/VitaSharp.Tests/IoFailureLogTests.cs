@@ -120,16 +120,16 @@ public sealed class IoFailureLogTests : IDisposable
         Directory.CreateDirectory(folder);
         byte[] psse = VitaSharp.Core.Package.PsseFile.Encrypt(new byte[0x40], new byte[16], "UP0000-TEST00001_00-0000000000000000", new byte[16]);
         File.WriteAllBytes(Path.Combine(folder, "psse.list"), psse);
-        const string guestPath = "ux0:psm/TEST00001/RO/Application/psse.list";
+        const string GuestPath = "ux0:psm/TEST00001/RO/Application/psse.list";
         uint buf = _h.Alloc(0x280);
         int[] reads = new int[3];
         _h.OnGuest(_ =>
         {
-            int atEnd = Io.sceIoOpen(guestPath, ORdOnly, 0);
+            int atEnd = Io.sceIoOpen(GuestPath, ORdOnly, 0);
             Io.sceIoLseek(atEnd, 0, 2);
             reads[0] = Io.sceIoRead(atEnd, buf, 0x280);
             Io.sceIoClose(atEnd);
-            int header = Io.sceIoOpen(guestPath, ORdOnly, 0);
+            int header = Io.sceIoOpen(GuestPath, ORdOnly, 0);
             Io.sceIoLseek(header, 0, 2);
             Io.sceIoLseek(header, 0, 0);
             reads[1] = Io.sceIoRead(header, buf, 0x280);
@@ -142,9 +142,9 @@ public sealed class IoFailureLogTests : IDisposable
         Assert.Equal(2, firstReads.Length);
         string length = $"0x{psse.Length:X}";
         Assert.Equal("sceIoRead (first read)\t0x00000000", string.Join('\t', firstReads[0].Split('\t')[1..3]));
-        Assert.EndsWith($"\t{guestPath} at {length} asked 0x280 of {length}, starts (nothing)", firstReads[0]);
+        Assert.EndsWith($"\t{GuestPath} at {length} asked 0x280 of {length}, starts (nothing)", firstReads[0]);
         Assert.Equal("sceIoRead (first read)\t0x00000280", string.Join('\t', firstReads[1].Split('\t')[1..3]));
-        Assert.EndsWith($"\t{guestPath} at 0x0 asked 0x280 of {length}, starts \"PSSE\"", firstReads[1]);
+        Assert.EndsWith($"\t{GuestPath} at 0x0 asked 0x280 of {length}, starts \"PSSE\"", firstReads[1]);
         Assert.DoesNotContain(Io.Failures.RecentLines(), l => l.Contains(_h.Root, StringComparison.OrdinalIgnoreCase));
     }
 
