@@ -183,7 +183,7 @@ public sealed class ArCardsTouchOnlyTests : IDisposable
         launcher.Save();
 
         LauncherSettings.SaveGameArCardsTouchOnly("PCSB00001", true); // the game process
-        LauncherSettings saved = LauncherSettings.Load();
+        var saved = LauncherSettings.Load();
         Assert.True(saved.Games["PCSB00001"].ArCardsTouchOnly);
         Assert.Contains(ArCardsOption.TouchOnlyOption + "=on", saved.RunOptions("PCSB00001"));
         Assert.DoesNotContain(ArCardsOption.TouchOnlyOption + "=on", saved.RunOptions("PCSB00002"));
