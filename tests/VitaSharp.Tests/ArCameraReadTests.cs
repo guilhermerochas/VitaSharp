@@ -172,6 +172,66 @@ public sealed class ArCameraReadTests(GuestMemoryFixture fixture) : IDisposable
         }
     }
 
+    /// <summary>A square marker is told apart by its pattern, and a mirrored pattern is another marker: seen from
+    /// above with the Vita upright, the card's top-left corner (red) is on the top-left of the frame and its top-right
+    /// (blue) on the top-right; a camera turns the card's face, it never mirrors it.</summary>
+    [Fact]
+    public void FromAboveTheGameReadsTheCardTurnedNeverMirrored()
+    {
+        const int Side = 64;
+        byte[] rgb = new byte[Side * Side * 3];
+        Array.Fill(rgb, (byte)255);
+        for (int y = 0; y < Side / 2; y++)
+        {
+            for (int x = 0; x < Side; x++)
+            {
+                int o = (y * Side + x) * 3;
+                bool left = x < Side / 2;
+                rgb[o] = (byte)(left ? 255 : 0);
+                rgb[o + 1] = 0;
+                rgb[o + 2] = (byte)(left ? 0 : 255);
+            }
+        }
+
+        var scene = new ArScene();
+        ArCard card = scene.Card(1);
+        card.Face = new ArCardFace(rgb, Side, Side, "corners");
+        card.X = 0f;
+        card.Y = 0f;
+        card.Rotation = 0f;
+        using var environment = new ArEnvironment(scene)
+        {
+            Pose = new ArPose(0f, 0f, 0f, MathF.PI / 2, 0.34f, 0f),
+        };
+        (byte[] bytes, _) = ReadAsTheGame(environment, 1);
+
+        Vector2 red = Centroid(bytes, (r, g, b) => r > 180 && g < 80 && b < 80);
+        Vector2 blue = Centroid(bytes, (r, g, b) => b > 180 && r < 80 && g < 80);
+        Assert.True(red.X < Width / 2f && blue.X > Width / 2f, $"red at ({red.X:0},{red.Y:0}), blue at ({blue.X:0},{blue.Y:0}): mirrored left-right");
+        Assert.True(red.Y < Height / 2f && blue.Y < Height / 2f, $"red at ({red.X:0},{red.Y:0}), blue at ({blue.X:0},{blue.Y:0}): mirrored top-bottom");
+    }
+
+    private static Vector2 Centroid(byte[] rgba, Func<int, int, int, bool> wanted)
+    {
+        var sum = Vector2.Zero;
+        int count = 0;
+        for (int y = 0; y < Height; y++)
+        {
+            for (int x = 0; x < Width; x++)
+            {
+                int o = (y * Width + x) * 4;
+                if (wanted(rgba[o], rgba[o + 1], rgba[o + 2]))
+                {
+                    sum += new Vector2(x, y);
+                    count++;
+                }
+            }
+        }
+
+        Assert.True(count > 0, "colour not in the frame");
+        return sum / count;
+    }
+
     // ------------------------------------------------------------------ the F8 capture keeps the frame the game read
 
     [Fact]

@@ -40,3 +40,4 @@ input	touch_front	any	where the person touched
 input	touch_back	any	where the person touched
 perf	*	any	the frame rate of the host
 kplugin	*	any	the plugin configuration of the console
+camera	*_frames_advance	any	the frame numbers of the run

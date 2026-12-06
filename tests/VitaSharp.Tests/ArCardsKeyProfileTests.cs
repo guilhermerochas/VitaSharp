@@ -86,6 +86,26 @@ public sealed class ArCardsKeyProfileTests
         Assert.True(Has(loaded, VitaControl.TouchFront, "T"), "reporting changed the profile");
     }
 
+    /// <summary>The "left Shift works only sometimes" report: Shift + a tilt key walks, but with the profile saved
+    /// before the cards keys F was on no control, so Shift + F did nothing while Shift + G / H walked. Now F walks;
+    /// T stays the player's front touch (reported), so Shift + T is not a walk and the keypad 8 is.</summary>
+    [Fact]
+    public void WithTheProfileSavedBeforeTheCardsKeysLeftShiftAndFWalksLeft()
+    {
+        var keyboard = new CompiledProfile(SavedBefore(3).KeyboardProfile());
+
+        ArHeldControls left = ArCardsInput.Held(keyboard, new HashSet<string> { ArCardsInput.LeftShift, "F" });
+        Assert.True(left.Shift);
+        Assert.Equal(1f, left.TiltLeft);
+        ArHeldControls back = ArCardsInput.Held(keyboard, new HashSet<string> { ArCardsInput.LeftShift, "G" });
+        Assert.True(back.Shift);
+        Assert.Equal(1f, back.TiltBack);
+        ArHeldControls touch = ArCardsInput.Held(keyboard, new HashSet<string> { ArCardsInput.LeftShift, "T" });
+        Assert.Equal(0f, touch.TiltForward);
+        ArHeldControls keypad = ArCardsInput.Held(keyboard, new HashSet<string> { ArCardsInput.LeftShift, "Keypad8" });
+        Assert.Equal(1f, keypad.TiltForward);
+    }
+
     [Fact]
     public void ThePanelSaysWhichKeysAreTaken()
     {

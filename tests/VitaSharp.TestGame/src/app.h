@@ -58,6 +58,7 @@ void test_audio_run(void);
 /* NGS routing (test_ngs.c), run by test_audio_run. */
 void test_ngs_run(void);
 void test_video_run(void);
+void test_camera_run(void);
 void test_files_run(void);
 void test_threads_run(void);
 void test_vfp_nan_run(void);
