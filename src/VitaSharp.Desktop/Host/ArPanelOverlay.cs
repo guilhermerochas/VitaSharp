@@ -98,7 +98,12 @@ public static class ArPanelOverlay
                     canvas.DrawRect(new SKRect(0, ArPanel.TopView.Y - 4, ArPanel.Width, ArPanel.Height - 34), veil);
                 }
 
-                DrawSwitchRow(canvas, font, enabled, cardsSwitch != null);
+                DrawSwitchRow(canvas, font, ArPanel.EnableRow, Loc.Get("ArPanelEnable"), enabled, cardsSwitch != null);
+                if (cardsSwitch != null)
+                {
+                    // "Cliques e toques so para o jogo": every click is a front touch, the mouse moves nothing of the table
+                    DrawSwitchRow(canvas, font, ArPanel.TouchOnlyRow, Loc.Get("ArPanelTouchOnly"), cardsSwitch.TouchOnly, true);
+                }
             }
 
             return (bitmap.Bytes, width, height);
@@ -166,13 +171,12 @@ public static class ArPanelOverlay
         canvas.Restore();
     }
 
-    private static void DrawSwitchRow(SKCanvas canvas, SKFont font, bool enabled, bool interactive)
+    private static void DrawSwitchRow(SKCanvas canvas, SKFont font, ArPanelRect row, string label, bool enabled, bool interactive)
     {
-        ArPanelRect row = ArPanel.EnableRow;
         using var fill = new SKPaint { Color = s_surface, IsAntialias = true };
         canvas.DrawRoundRect(new SKRoundRect(new SKRect(row.X, row.Y, row.X + row.Width, row.Y + row.Height), 10), fill);
         using var textPaint = new SKPaint { Color = interactive ? s_text : s_muted, IsAntialias = true };
-        canvas.DrawText(Loc.Get("ArPanelEnable"), row.X + 10, row.Y + 22, font, textPaint);
+        canvas.DrawText(label, row.X + 10, row.Y + 22, font, textPaint);
         // the switch: a pill, the knob on the right when on
         float right = row.X + row.Width - 10;
         var track = new SKRect(right - 40, row.Y + 7, right, row.Y + row.Height - 7);

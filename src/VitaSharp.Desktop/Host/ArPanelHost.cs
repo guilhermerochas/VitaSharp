@@ -16,6 +16,7 @@ public sealed class ArPanelHost : IDisposable
     private readonly ArCardsSwitch _switch;
     private ArPanel? _panelOrNull;
     private bool _shownEnabled;
+    private bool _shownTouchOnly;
     private readonly Action<byte[]?, int, int> _show;
     private readonly Func<(int Width, int Height)> _framebuffer;
     private readonly Func<string> _keyLabel;
@@ -89,7 +90,8 @@ public sealed class ArPanelHost : IDisposable
             (int _, int fbHeight) = _framebuffer();
             float scale = ArPanelOverlay.Scale(fbHeight);
             bool enabled = _switch.Enabled;
-            if (!force && version == _shownVersion && scale == _scale && enabled == _shownEnabled)
+            bool touchOnly = _switch.TouchOnly;
+            if (!force && version == _shownVersion && scale == _scale && enabled == _shownEnabled && touchOnly == _shownTouchOnly)
             {
                 return;
             }
@@ -102,6 +104,7 @@ public sealed class ArPanelHost : IDisposable
                 _scale = scale;
                 _shownVersion = version;
                 _shownEnabled = enabled;
+                _shownTouchOnly = touchOnly;
             }
         }
     }
@@ -131,6 +134,13 @@ public sealed class ArPanelHost : IDisposable
         lock (_lock)
         {
             if (PanelPoint(x, y) is not { } point)
+            {
+                return false;
+            }
+
+            // "Cliques e toques so para o jogo": a click on an empty spot of the panel (no switch, button or card
+            // there) touches the game under it; with the option off the whole panel keeps the click, as before
+            if (_switch.TouchOnly && ArPanel.HitTest(point.X, point.Y).Item == ArPanelItem.None)
             {
                 return false;
             }

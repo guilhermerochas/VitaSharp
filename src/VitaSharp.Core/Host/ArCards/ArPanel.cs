@@ -12,7 +12,7 @@ public readonly record struct ArPanelRect(float X, float Y, float Width, float H
 public enum ArPanelItem
 {
     None, Enable, TopView, CardCheck, CardChip, AllCards, NoCards, OnlySelected, Rotate, LookAtSelected, Closer, Farther,
-    BackgroundDark, BackgroundRoom, BackgroundWebcam,
+    BackgroundDark, BackgroundRoom, BackgroundWebcam, TouchOnly,
 }
 
 /// <summary>
@@ -34,8 +34,12 @@ public sealed class ArPanel
     public static readonly ArPanelRect EnableRow = new(Margin, 36f, Width - 2 * Margin, 34f);
     public const float Margin = 12f;
 
-    /// <summary>The table seen from above.</summary>
-    public static readonly ArPanelRect TopView = new(Margin, Top + 40f, Width - 2 * Margin, 210f);
+    /// <summary>"Cliques e toques so para o jogo": the switch that gives every click and touch to the game (the mouse
+    /// then moves neither the Vita nor the cards); acts with the option on or off.</summary>
+    public static readonly ArPanelRect TouchOnlyRow = new(Margin, 74f, Width - 2 * Margin, 34f);
+
+    /// <summary>The table seen from above (below the two switch rows; it ends where the card chips start).</summary>
+    public static readonly ArPanelRect TopView = new(Margin, Top + 76f, Width - 2 * Margin, 174f);
 
     /// <summary>Distance step of "-" / "+" (metres).</summary>
     public const float DistanceStep = 0.02f;
@@ -84,6 +88,11 @@ public sealed class ArPanel
         if (EnableRow.Contains(x, y))
         {
             return (ArPanelItem.Enable, 0);
+        }
+
+        if (TouchOnlyRow.Contains(x, y))
+        {
+            return (ArPanelItem.TouchOnly, 0);
         }
 
         if (TopView.Contains(x, y))
@@ -141,6 +150,18 @@ public sealed class ArPanel
         if (item == ArPanelItem.Enable)
         {
             _switch?.SetEnabled(!_switch.Enabled);
+            return true;
+        }
+
+        if (item == ArPanelItem.TouchOnly)
+        {
+            // only a host with the in-game switch routes the mouse by it (no switch: nothing is drawn there)
+            if (_switch == null)
+            {
+                return false;
+            }
+
+            _switch.SetTouchOnly(!_switch.TouchOnly);
             return true;
         }
 

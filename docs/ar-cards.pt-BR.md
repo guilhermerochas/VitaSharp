@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.md sha256=521a9f7775d69254ed35614ae5b8d8a7ff1301ae1565dc8ea4e63008505c81d6 -->
+<!-- pair: ar-cards.md sha256=f5aafd49526b02e8c889f70fc3e93bc2c8626de34b023f4e430ed45e64ef111e -->
 # Cartas VR (Ambiente AR virtual)
 
 [English](ar-cards.md) | **Português**
@@ -91,11 +91,13 @@ com o alto e o pé cortados, e o `M` pega a carta sob o ponteiro também perto d
 
 O `Tab` (remapeável: **Configurações > Controles > Cartas VR (novo)**) abre e fecha um painel à direita da janela do
 jogo, com a opção ligada ou desligada; o jogo continua rodando atrás e aparece através do painel (85% opaco), e os
-cliques no painel nunca chegam ao jogo.
+cliques no painel nunca chegam ao jogo (com **Cliques e toques só para o jogo** ligado, um clique num ponto vazio do
+painel, longe dos interruptores, botões e cartões, toca o jogo embaixo dele).
 
 | Parte do painel | O que faz |
 | --- | --- |
 | Ativar cartas VR neste jogo | Liga ou desliga a opção na hora, sem reiniciar o jogo: ligada, a câmera traseira mostra a mesa e os sensores de movimento seguem o Vita virtual; desligada, a câmera traseira e os sensores voltam às suas configurações. A escolha fica salva como a do jogo (a página do jogo a mostra) |
+| Cliques e toques só para o jogo | Ligado, todo clique (e toque) na tela do jogo é um toque normal da tela frontal, como com a opção desligada, e nenhum gesto do mouse mexe no Vita virtual ou nos cartões (botão do meio arrastando, roda, `M` + ponteiro); as teclas e o controle continuam movendo o Vita. Ligue depois de posicionar os cartões e desligue para arrastá-los de novo. Desligado por padrão; fica salvo como escolha do jogo (`--ar-cards-touch-only=on`) |
 | Vista de cima | A mesa, os cartões e o Vita (um ponto onde está a lente, uma linha até onde ele olha); o cartão selecionado tem contorno azul. Arraste um cartão para movê-lo (ele fica na mesa) |
 | `01` ... `06` | A caixa põe o cartão na mesa ou o tira; um clique no número seleciona o cartão |
 | Todos / Nenhum / Só o selecionado | Quais cartões ficam na mesa |
