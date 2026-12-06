@@ -283,7 +283,7 @@ public sealed class SdstorBlockDeviceTests(GuestMemoryFixture fixture) : IDispos
         string path = Image("emmc3.img", 16, (3, true, 2, 2), (4, true, 4, 4));
         _harness.Emu.Host.EmmcImage = BlockImage.Open(path);
         string[] lines = SdstorDevices.CaptureLines(_harness.Emu.Host).ToArray();
-        Assert.Equal(2, lines.Length);
+        Assert.Equal(3, lines.Length);
         Assert.Contains("eMMC", lines[0]);
         Assert.Contains("16 sectors", lines[0]);
         Assert.Contains("2 partitions", lines[0]);
@@ -291,6 +291,7 @@ public sealed class SdstorBlockDeviceTests(GuestMemoryFixture fixture) : IDispos
         Assert.Contains("vs0/vsh act", lines[0]);
         Assert.Contains("memory card", lines[1]);
         Assert.Contains("no image", lines[1]);
+        Assert.Contains("game card slot (sdstor0:gcd, sdif host 1): no image", lines[2]);
         Assert.All(lines, line => Assert.DoesNotContain(_harness.Root, line));
 
         string context = VitaSharp.Core.Capture.CaptureContext.Describe(_harness.Emu, "test");

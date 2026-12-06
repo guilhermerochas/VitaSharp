@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.md sha256=ddbdddfd659544df978bd60993594a71b89095ed7ef2fb4ae1d403667ab61c86 -->
+<!-- pair: hardware-coverage.md sha256=3d7cd523b4ae36d50cf7a634aaeeb8be838e9468d58b009cbc21ddbd7956e93b -->
 # Cobertura do hardware (SoC e console do PS Vita)
 
 *English: [hardware-coverage.md](hardware-coverage.md).*
@@ -280,8 +280,12 @@ compatibilidade PSP". Impacto: todo título de PSP e PSone, homebrew de PSP, cam
   `<int|xmc|mcd>-<lp|pp>-<act|ina|ign>-<os|vsh|user|userext|...|entire>`, como arquivos lidos, gravados e posicionados
   pelas chamadas normais de E/S (`Host/SdstorDevices.cs`, `IoFileMgr.BlockDevices.cs`); um nome sem imagem ou sem a
   partição é ENOENT. O `context.txt` da captura F8 lista cada dispositivo de bloco (tamanho da imagem, partições; nunca
-  o caminho). Falta: a lista dos chamadores reais pelos logs dos usuários, o cartão de jogo e o armazenamento USB (sem
-  imagem).
+  o caminho). `VITASHARP_GAMECARD_IMAGE=<imagem crua>` põe uma imagem no slot do cartão de jogo (`sdstor0:gcd-...`/
+  `ext-...`, host 1 do sdif, inserido): uma imagem sem o bloco mestre é um cartão SD num adaptador do slot (host 1 um
+  dispositivo SD, tipo 2, como o sdif identifica um cartão que responde ao ACMD41; só `entire`), uma imagem com ele é o
+  dump cru de um cartão de jogo (dispositivo MMC, partições pelo nome); a captura F8 diz o tipo e o tamanho da imagem do
+  slot. Falta: a lista dos chamadores reais pelos logs dos usuários, o armazenamento USB (sem imagem), os comandos de
+  setor SD sobre a imagem do slot (as leituras do próprio sdstor são servidas pela imagem).
 - **Impacto:** o que o firmware faz no nível de bloco: formatar o cartão de memória pelos Ajustes, a atualização do
   sistema pelos Ajustes gravando `os0`/`vs0`, homebrew que lê ou grava partições cruas (os drivers de armazenamento
   da cena).

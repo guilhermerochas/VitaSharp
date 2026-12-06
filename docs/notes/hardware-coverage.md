@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.pt-BR.md sha256=0d685675d3a5351347ce2b4c11013f7d16125d241a5fa76b4c30b4975689fcc2 -->
+<!-- pair: hardware-coverage.pt-BR.md sha256=325ac4ef4739046a36ab5600eeed9a776b6bef93d009d2d1a1f99c60c0d7dc4a -->
 # Hardware coverage (PS Vita SoC and console)
 
 *Português: [hardware-coverage.pt-BR.md](hardware-coverage.pt-BR.md).*
@@ -292,8 +292,12 @@ Impact: every PSP and PSone title, PSP homebrew, PSP compat layer. The largest p
   entries of 17 bytes at 0x50) by sdstor's names, `<int|xmc|mcd>-<lp|pp>-<act|ina|ign>-<os|vsh|user|userext|...|entire>`,
   as files read, written and seeked with the normal I/O calls (`Host/SdstorDevices.cs`,
   `IoFileMgr.BlockDevices.cs`); a name without an image or partition is ENOENT. The F8 capture's `context.txt` lists
-  each block device (image size, partitions; never its path). Missing: the real callers' list from users' logs, the
-  game card and USB storage devices (no image).
+  each block device (image size, partitions; never its path). `VITASHARP_GAMECARD_IMAGE=<raw image>` puts an image in
+  the game card slot (`sdstor0:gcd-...`/`ext-...`, sdif host 1, inserted): an image without the master block is an SD
+  card in a slot adapter (host 1 an SD device, type 2, as sdif identifies a card that answers ACMD41; only `entire`), an
+  image with it a game card's raw dump (an MMC device, its partitions by name); the F8 capture names the slot's image
+  kind and size. Missing: the real callers' list from users' logs, USB storage (no image), the SD sector commands on
+  the slot's image (sdstor's own reads are served by the image).
 - **Impact:** what the firmware does at the block level: formatting the memory card from Settings, the system update
   from Settings writing `os0`/`vs0`, homebrew that reads or writes raw partitions (the storage drivers of the scene).
 - **Size:** [G]. **First testable delivery:** a log of every sector access per caller (to list the real users), then
