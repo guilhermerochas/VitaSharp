@@ -782,7 +782,7 @@ public sealed unsafe partial class VulkanRenderer
     private readonly record struct PipelineKey(ulong Vs, ulong Fs, ulong VertexLayout, Format ColorFormat, bool HasColor,
         bool Blend, byte ColorFunc, byte AlphaFunc, byte ColorSrc, byte ColorDst, byte AlphaSrc, byte AlphaDst, byte Mask,
         int TopologyClass, PolygonMode Polygon, SampleCountFlags Samples, ulong Static = 0, byte TileWord1 = 0, bool InputPass = false, bool Rtss = false,
-        bool Interlock = false);
+        bool Interlock = false, bool DepthClamp = false);
 
     /// <summary>GPU-thread view of the pipelines (lock-free lookups on the draw path).</summary>
     private readonly Dictionary<PipelineKey, Pipeline> _pipelines = new();
@@ -790,6 +790,13 @@ public sealed unsafe partial class VulkanRenderer
     private readonly System.Collections.Concurrent.ConcurrentDictionary<PipelineKey, Pipeline> _sharedPipelines = new();
     private Pipeline _boundPipeline;
     private bool _pointsSeen;
+
+    /// <summary>Whether the pipeline of fragment shader <paramref name="fragment"/> enables depth clamp: only when it
+    /// writes its own depth (<see cref="VkCore.FragmentDepthClamp"/>).</summary>
+    private bool FragmentDepthClamp(GeneratedShader? fragment)
+    {
+        return _core.FragmentDepthClamp && fragment?.WritesDepth == true;
+    }
 
     private static int TopologyClass(PrimitiveTopology primitiveTopology) => primitiveTopology switch
     {
@@ -997,8 +1004,9 @@ public sealed unsafe partial class VulkanRenderer
                 LineWidth = 1,
                 CullMode = CullModeFlags.None,
                 FrontFace = FrontFace.CounterClockwise,
-                // off: the near plane clips, as GXM does (VkCore.DepthClamp); the vertex shader also clips the far plane
-                DepthClampEnable = _core.DepthClamp,
+                // off: the near plane clips, as GXM does (VkCore.DepthClamp); on for programs that write their own depth
+                // (VkCore.FragmentDepthClamp); the vertex shader also clips the far plane
+                DepthClampEnable = _core.DepthClamp || key.DepthClamp,
             };
             var ms = new PipelineMultisampleStateCreateInfo { SType = StructureType.PipelineMultisampleStateCreateInfo, RasterizationSamples = key.Samples };
             var ds = new PipelineDepthStencilStateCreateInfo { SType = StructureType.PipelineDepthStencilStateCreateInfo, DepthTestEnable = true, DepthWriteEnable = true, DepthCompareOp = CompareOp.LessOrEqual };
@@ -1473,7 +1481,7 @@ public sealed unsafe partial class VulkanRenderer
         var key = new PipelineKey(vs.Module.Handle, fs.Module.Handle, vs.LayoutHash, attachFormat, hasColor,
             blendOn, blend?.ColorFunc ?? 0, blend?.AlphaFunc ?? 0, blend?.ColorSrc ?? 1, blend?.ColorDst ?? 0, blend?.AlphaSrc ?? 1, blend?.AlphaDst ?? 0,
             mask, TopologyClass(topology), Formats.Polygon(drawState.Front.PolygonMode), SceneSamples, StaticStateKey(in drawState, topology), tw1Key, passDraw, _multisampled && _msRtss,
-            interlock);
+            interlock, FragmentDepthClamp(fs.Gen));
         Pipeline pipeline = GetPipeline(key, vs, fs, topology);
         if (_frameStallTicks != stall0)
         {
@@ -1655,6 +1663,11 @@ public sealed unsafe partial class VulkanRenderer
             }
             ProfMark(ProfPhase.Begin);
             BeginCostQuery(cmd, d);
+            if (_clipOn)
+            {
+                BeginClipQuery(cmd);
+            }
+
             // dynamic state set by an earlier draw holds in this command buffer while only draw pipelines were bound
             // (they all declare the same dynamic state); another pipeline or command buffer starts over
             if (_boundPipeline.Handle == 0 || cmd.Handle != _dyn.Cmd)
@@ -1789,6 +1802,7 @@ public sealed unsafe partial class VulkanRenderer
                 }
             }
             EndCostQuery(cmd);
+            EndClipQuery(cmd);
             if (passDraw && !FetchPassMerge)
             {
                 EndSingleFetchPass();
@@ -1808,6 +1822,11 @@ public sealed unsafe partial class VulkanRenderer
         if (CostOn)
         {
             CostNoteDraw(d, vs, fs);
+        }
+
+        if (_clipOn)
+        {
+            ClipNoteDraw();
         }
 
         _drawsSinceSubmit++;

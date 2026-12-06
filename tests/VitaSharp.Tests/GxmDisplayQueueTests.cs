@@ -1,4 +1,3 @@
-using System.Reflection;
 using VitaSharp.Core.Gpu;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
@@ -29,22 +28,114 @@ public sealed class GxmDisplayQueueTests(GuestMemoryFixture fx)
         }
     }
 
-    /// <summary>[Fact] of a pending count of 1: skipped while the HLE does not keep that limit by default (read from it, so
-    /// the test turns itself on with the fix).</summary>
-    private sealed class OnePendingFactAttribute : FactAttribute
+    /// <summary>A pending count of 1 (Jak and Daxter Collection): the second entry is accepted once the first one's
+    /// callback has returned.</summary>
+    [Fact]
+    public void OnePendingEntryIsQueuedAndTheCallbacksKeepTheirOrder() => AtMostThePendingCountIsQueuedAndTheCallbacksKeepTheirOrder(1);
+
+    private const int FirstCore = 0x10000;
+
+    /// <summary>
+    /// The wait for the callback is a thread manager wait of the caller (libgxm 3.74: sceKernelWaitEventFlag on
+    /// "SceGxmDisplayQueueComplete"), as in Jak and Daxter Collection, whose F3DPlaybackThread (priority 129) waits there
+    /// while main (160) and GOAL (140) go on: another thread on the caller's only core, made ready by the callback while
+    /// the caller waits, runs during the wait whatever its priority, sees the caller waiting on that flag, and the call
+    /// returns only after the callback has. Order of events: entry 2 called, the other thread ran, callback 1 returned,
+    /// entry 2 returned.
+    /// </summary>
+    [Theory]
+    [InlineData(129, 160)]
+    [InlineData(160, 129)]
+    public void AnotherThreadRunsWhileTheGameWaitsForTheCallbackOfAPendingCountOf1(int gamePriority, int otherPriority)
     {
-        public OnePendingFactAttribute()
+        using var harness = new HleHarness(fx, "gxmdq");
+        harness.Emu.Gpu.Backend = new NoBackend();
+        Gxm gxm = harness.Module<Gxm>();
+        var events = new List<string>();
+        int otherRan = 0, callbacks = 0, entry2Returned = 0;
+        VitaSharp.Core.Kernel.GuestThread? game = null;
+        using var wake = new ManualResetEventSlim(false);
+        void Record(string what)
         {
-            FieldInfo strict = typeof(Gxm).GetField("DisplayQueueStrict", BindingFlags.NonPublic | BindingFlags.Static)!;
-            if (!(bool)strict.GetValue(null)!)
+            lock (events)
             {
-                Skip = "a displayQueueMaxPendingCount of 1 accepts 2 entries: the fix (fix/displayqueue) waits for an fps measure in a game";
+                events.Add(what);
             }
         }
-    }
 
-    [OnePendingFact]
-    public void OnePendingEntryIsQueuedAndTheCallbacksKeepTheirOrder() => AtMostThePendingCountIsQueuedAndTheCallbacksKeepTheirOrder(1);
+        uint callback = new VitaSharp.Core.Hle.HleGuestStubs(gxm, "gxmdq").Host("display callback", c =>
+        {
+            uint entry = GuestMemory.R32(c.Gpr(0));
+            if (entry == 1)
+            {
+                // once the game waits (or got past the limit, wrong), wake the other thread and hold this callback until it
+                // ran: on the game's core, it runs only if the game's thread let that core go
+                using (VitaSharp.Core.Kernel.Scheduler.Block())
+                {
+                    Until(() => Volatile.Read(ref entry2Returned) != 0 || game is { Status: VitaSharp.Core.Kernel.ThreadStatus.Waiting }, "the game to wait for this callback");
+                    wake.Set();
+                    Until(() => Volatile.Read(ref otherRan) != 0, "the other thread to run while the game waits");
+                }
+            }
+
+            Record($"callback {entry} returned");
+            Interlocked.Increment(ref callbacks);
+            c.Return(0);
+        });
+        uint parameters = harness.Alloc(0x14), word = harness.Word(0);
+        GuestMemory.W32(parameters + 4, 1);
+        GuestMemory.W32(parameters + 8, callback);
+        GuestMemory.W32(parameters + 12, 4);
+        GuestMemory.W32(parameters + 16, 0x200000);
+        Assert.Equal(0, Call(gxm, "sceGxmInitialize", parameters));
+        try
+        {
+            Assert.Equal(0, Call(gxm, "sceGxmSyncObjectCreate", new Ptr<uint>(word)));
+            uint first = GuestMemory.R32(word);
+            Assert.Equal(0, Call(gxm, "sceGxmSyncObjectCreate", new Ptr<uint>(word)));
+            uint second = GuestMemory.R32(word);
+            uint data = harness.Word(0);
+            harness.Emu.Running = true;
+            string? seen = null;
+            GuestRun gameRun = harness.Start(self =>
+            {
+                game = self;
+                GuestMemory.W32(data, 1);
+                Assert.Equal(0, Call(gxm, "sceGxmDisplayQueueAddEntry", first, second, data));
+                // the other thread starts on this core and can only run while this one waits (or after it ended)
+                GuestRun other = harness.Start(_ =>
+                {
+                    using (VitaSharp.Core.Kernel.Scheduler.Block())
+                    {
+                        wake.Wait();
+                    }
+
+                    VitaSharp.Core.Kernel.GuestThread waiting = game!;
+                    seen = $"{waiting.Status} on '{waiting.WaitingOn}', {Volatile.Read(ref callbacks)} callbacks returned";
+                    Record("other thread ran");
+                    Volatile.Write(ref otherRan, 1);
+                }, "other", otherPriority, FirstCore);
+                GuestMemory.W32(data, 2);
+                Record("entry 2 called");
+                Assert.Equal(0, Call(gxm, "sceGxmDisplayQueueAddEntry", second, first, data));
+                Record("entry 2 returned");
+                Volatile.Write(ref entry2Returned, 1);
+                Assert.Equal(0, Call(gxm, "sceGxmDisplayQueueFinish"));
+                harness.Join(other);
+            }, "game", gamePriority, FirstCore);
+            harness.Join(gameRun);
+            Assert.Equal("Waiting on 'eventflag SceGxmDisplayQueueComplete', 0 callbacks returned", seen);
+            Assert.Equal(["entry 2 called", "other thread ran", "callback 1 returned", "entry 2 returned"], events.Where(e => e != "callback 2 returned"));
+            Assert.Contains("callback 2 returned", events);
+        }
+        finally
+        {
+            harness.Emu.Running = false;
+            Call(gxm, "sceGxmTerminate");
+            harness.Emu.Gpu.WaitIdle();
+            harness.Emu.Gpu.Backend = null;
+        }
+    }
 
     [Theory]
     [InlineData(2)]

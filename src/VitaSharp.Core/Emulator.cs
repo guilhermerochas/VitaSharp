@@ -1412,10 +1412,12 @@ public sealed partial class Emulator : IDisposable
             ParamSfo = Sfo.Load(sfoPath);
             TitleId = ParamSfo.TitleId;
             Title = ParamSfo.Title;
+            _appContentId = ParamSfo.ContentId;
         }
         else
         {
             TitleId = Path.GetFileName(AppPath);
+            _appContentId = "";
         }
 
         // an installed update overlays app0 where appmgr mounts it (ux0:patch for ux0:app, grw0:patch for the game
@@ -1631,7 +1633,7 @@ public sealed partial class Emulator : IDisposable
             }
             if (resolved > 0)
             {
-                Log.Info($"{loadedModule.Name}: {resolved} waiting variable imports bound");
+                Log.Info($"{loadedModule.DisplayName}: {resolved} waiting variable imports bound");
             }
         }
     }
@@ -1708,6 +1710,10 @@ public sealed partial class Emulator : IDisposable
     /// shell to open it, or null. On a Vita the shell opens the screen and the title waits behind it; here nothing opens,
     /// so the watchdog's hang cause names the request.</summary>
     internal string? UnansweredSystemRequest { get; set; }
+
+    /// <summary>The <see cref="UnansweredSystemRequest"/> came with a launch parameter callback, which was told the
+    /// request's entry is gone (0x8080201B), so the title was not left waiting for it.</summary>
+    internal bool SystemRequestCanceled { get; set; }
 
     /// <summary>What SceSblACMgr answers about the main executable (system, non-game, PSM program).</summary>
     public ProgramAccess Access { get; internal set; } = ProgramAccess.None;
@@ -2126,8 +2132,31 @@ public sealed partial class Emulator : IDisposable
             Log.Warn($"Code cache: save failed: {e.Message}");
         }
     }
-    private byte[]? FindKlicensee() =>
-        TitleLicense.FindFile(Options.FsRoot, AppPath, TitleId) is { } license ? PkgInstaller.ReadKlicensee(license) : null;
+    /// <summary>The application's CONTENT_ID (its param.sfo; empty without one): the content its licence must name.</summary>
+    private string _appContentId = "";
+
+    /// <summary>Which licence file the executable's key came from (name and the title whose licence folder holds it,
+    /// never its contents), for the log and the F8 capture; null without one.</summary>
+    public string? KlicenseeSource { get; private set; }
+
+    /// <summary>The key the application's SELFs are decrypted with: the licence of its content
+    /// (<see cref="TitleLicense.FindFile"/>). The log names the file and whose licence folder it is in.</summary>
+    private byte[]? FindKlicensee()
+    {
+        KlicenseeSource = null;
+        if (TitleLicense.FindFile(Options.FsRoot, AppPath, TitleId, _appContentId) is not { } license)
+        {
+            return null;
+        }
+
+        string folder = LogPath(Path.GetDirectoryName(license) ?? license);
+        string match = TitleLicense.NamesContent(license, _appContentId)
+            ? "names the application's content"
+            : _appContentId.Length == 0 ? "the application has no CONTENT_ID" : "no licence there names the application's content: the first one";
+        KlicenseeSource = $"{Path.GetFileName(license)} in {folder} ({match})";
+        Log.Info($"Licence of {TitleId} ({LogPath(AppPath)}): {KlicenseeSource}");
+        return PkgInstaller.ReadKlicensee(license);
+    }
 
     public LoadedModule LoadModule(string vitaPath) => LoadModule(vitaPath, kernel: false);
 
@@ -2140,7 +2169,7 @@ public sealed partial class Emulator : IDisposable
 
     /// <summary>Loads a module known by <paramref name="vitaPath"/> from <paramref name="hostFile"/> (null: the file at
     /// that path of the Vita's file system).</summary>
-    internal LoadedModule LoadModule(string vitaPath, bool kernel, string? hostFile)
+    internal LoadedModule LoadModule(string vitaPath, bool kernel, string? hostFile, string pluginLabel = "")
     {
         // a missing file or folder is the guest's error (the callers return it), never a host exception that ends the thread
         byte[] elf;
@@ -2153,7 +2182,16 @@ public sealed partial class Emulator : IDisposable
         else
         {
             string host = hostFile ?? (Vfs.Resolve(vitaPath) is { } h && File.Exists(h) ? h : throw new FileNotFoundException(vitaPath));
-            elf = SelfDecryptor.ToElf(File.ReadAllBytes(host), Klicensee);
+            try
+            {
+                elf = SelfDecryptor.ToElf(File.ReadAllBytes(host), Klicensee);
+            }
+            catch (InvalidDataException e) when (Klicensee != null)
+            {
+                // the F8 log says which licence's key failed (the file and its folder's title, never its contents)
+                Log.Error($"{vitaPath}: {e.Message} with the key of the licence {KlicenseeSource}");
+                throw;
+            }
             if (Input.InputWaitMonitor.Active)
             {
                 Input.InputWaitMonitor.ModuleLoaded();
@@ -2168,14 +2206,14 @@ public sealed partial class Emulator : IDisposable
         if (kernel && !IsKernelProcess)
         {
             // the path is the caller's (its app0, its mounts): the module goes to the one kernel every process shares
-            return KernelHost.LoadModuleImage(elf, vitaPath, kernel: true);
+            return KernelHost.LoadModuleImage(elf, vitaPath, kernel: true, pluginLabel);
         }
 
-        return LoadModuleImage(elf, vitaPath, kernel);
+        return LoadModuleImage(elf, vitaPath, kernel, pluginLabel);
     }
 
     /// <summary>Loads a decrypted module image into this process (a kernel module: into the kernel process).</summary>
-    private LoadedModule LoadModuleImage(byte[] elf, string vitaPath, bool kernel)
+    private LoadedModule LoadModuleImage(byte[] elf, string vitaPath, bool kernel, string pluginLabel = "")
     {
         using ProcessScope.Scope processScope = ProcessScope.Enter(this);
         if (kernel)
@@ -2193,6 +2231,7 @@ public sealed partial class Emulator : IDisposable
         }
 
         loadedModule.ImageHash = System.IO.Hashing.XxHash64.HashToUInt64(elf);
+        loadedModule.PluginLabel = pluginLabel;
 
         Kernel.Modules[loadedModule.Uid] = loadedModule;
         // only the new module's own range holds new code; the stubs of earlier modules that the linker rewrote (and the
@@ -2202,7 +2241,7 @@ public sealed partial class Emulator : IDisposable
             InvalidateCode(segmentInfo.Address, segmentInfo.Size);
         }
 
-        Log.Info($"Loaded {(kernel ? "kernel " : "")}module {loadedModule.Name} ({vitaPath}) start=0x{loadedModule.StartEntry:X8} imports={loadedModule.Imports.Sum(i => i.FuncNids.Length)}");
+        Log.Info($"Loaded {(kernel ? "kernel " : "")}module {(pluginLabel.Length > 0 ? pluginLabel : $"{loadedModule.Name} ({vitaPath})")} start=0x{loadedModule.StartEntry:X8} imports={loadedModule.Imports.Sum(i => i.FuncNids.Length)}");
         CheckPendingVariables(loadedModule);
         if (!kernel)
         {
@@ -2254,12 +2293,12 @@ public sealed partial class Emulator : IDisposable
         }
 
         using ProcessScope.Scope scope = ProcessScope.Enter(this);
-        GuestThread t = Kernel.CreateThread($"start:{loadedModule.Name}", loadedModule.StartEntry, 0x40, 0x4000, 0, 0x70000);
+        GuestThread t = Kernel.CreateThread($"start:{loadedModule.DisplayName}", loadedModule.StartEntry, 0x40, 0x4000, 0, 0x70000);
         t.KernelMode = true;
         t.Start(args, argp);
         if (!t.WaitForExit(30_000))
         {
-            Log.Warn($"module_start of kernel module {loadedModule.Name} did not finish in time");
+            Log.Warn($"module_start of kernel module {loadedModule.DisplayName} did not finish in time");
             return ModuleStartFailed;
         }
 
@@ -2288,7 +2327,7 @@ public sealed partial class Emulator : IDisposable
         }
         Kernel.Modules.TryRemove(loadedModule.Uid, out _);
         Kernel.Objects.Remove(loadedModule.Uid);
-        Log.Info($"Unloaded module {loadedModule.Name} ({loadedModule.Path}): {rebound} import stub(s) rebound");
+        Log.Info($"Unloaded module {(loadedModule.PluginLabel.Length > 0 ? loadedModule.PluginLabel : $"{loadedModule.Name} ({loadedModule.Path})")}: {rebound} import stub(s) rebound");
     }
 
     /// <summary>The plugins of this process when the emulator option "Enable Kernel Plugins" is on (<see cref="LoadPlugins"/>);
@@ -2578,8 +2617,8 @@ public sealed partial class Emulator : IDisposable
                 continue;
             }
 
-            string result = LoadPlugin(path, kernel: true);
-            Log.Info($"kernel plugin {path}: {result} (at system boot)");
+            string result = LoadPlugin(path, kernel: true, out string label);
+            Log.Info($"kernel {label}: {result} (at system boot)");
             results.Add($"{path}: {result}");
         }
 
@@ -2600,8 +2639,8 @@ public sealed partial class Emulator : IDisposable
 
         foreach (string path in PluginConfig.ModulesFor(config, titleId))
         {
-            string result = LoadPlugin(path, kernel: false);
-            Log.Info($"plugin {path}: {result}");
+            string result = LoadPlugin(path, kernel: false, out string label);
+            Log.Info($"{label}: {result}");
             results.Add($"{path}: {result}");
         }
 
@@ -2613,33 +2652,47 @@ public sealed partial class Emulator : IDisposable
     /// or by the HLE. A kernel module is started at once on a kernel thread and stays only when its module_start
     /// reports success; a user module starts with the process.
     /// </summary>
-    private string LoadPlugin(string path, bool kernel)
+    private string LoadPlugin(string path, bool kernel, out string label)
     {
-        string result = LoadPluginModule(path, kernel, out LoadedModule? loadedModule);
+        string? hostFile = InPluginFolder(path) ? Vfs.ResolveUnder(KernelPluginsFolder, path) : Vfs.Resolve(path);
+        label = PluginLabelFor(kernel, hostFile);
+        string result = LoadPluginModule(path, kernel, label, out LoadedModule? loadedModule);
         // the recordings keep each plugin: its file's hash and size, what happened, the imports nothing provides
         string unresolved = loadedModule == null ? "" : string.Join(", ", loadedModule.Imports
             .SelectMany(i => i.FuncNids
                 .Where(n => !Linker.TryGetVisibleExport(n, i.LibNid, kernel, out _) && !Hle.Implements(n))
                 .Select(n => $"{i.Library}:{NidDatabase.NameOf(n)}")));
-        string? hostFile = InPluginFolder(path) ? Vfs.ResolveUnder(KernelPluginsFolder, path) : Vfs.Resolve(path);
         // a kernel module loads at the system's boot (the *KERNEL section), a user module with its process
         string moment = kernel ? KernelPluginMoment : $"with process {ProcessTitleId}";
-        PluginHookStats.Of(this).RecordPlugin(path, kernel, loadedModule?.Name ?? "", hostFile, result, unresolved, Options.FsRoot, moment);
+        PluginHookStats.Of(this).RecordPlugin(path, kernel, label, hostFile, result, unresolved, Options.FsRoot, moment);
         return result;
     }
 
-    private string LoadPluginModule(string path, bool kernel, out LoadedModule? loaded)
+    private int _pluginSequence;
+
+    /// <summary>How logs and captures name a plugin: its place in load order and a short hash of its file, never the
+    /// module's own name ("plugin 2 (kernel, a1b2c3d4)").</summary>
+    private string PluginLabelFor(bool kernel, string? hostFile)
+    {
+        int index = System.Threading.Interlocked.Increment(ref _pluginSequence);
+        string hash = hostFile != null && File.Exists(hostFile)
+            ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(hostFile)))[..8].ToLowerInvariant()
+            : "no-file";
+        return $"plugin {index} ({(kernel ? "kernel" : "user")}, {hash})";
+    }
+
+    private string LoadPluginModule(string path, bool kernel, string label, out LoadedModule? loaded)
     {
         loaded = null;
         LoadedModule loadedModule;
         try
         {
-            loadedModule = LoadModule(path, kernel, InPluginFolder(path) ? Vfs.ResolveUnder(KernelPluginsFolder, path) : null);
+            loadedModule = LoadModule(path, kernel, InPluginFolder(path) ? Vfs.ResolveUnder(KernelPluginsFolder, path) : null, label);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            Log.Warn($"plugin {path}: not loaded, it is neither in the emulator's plugin folder nor at its path ({e.Message})");
-            return $"not loaded ({e.Message})";
+            Log.Warn($"{label}: not loaded, its file is neither in the emulator's plugin folder nor at its path ({e.GetType().Name})");
+            return $"not loaded ({e.GetType().Name})";
         }
 
         loaded = loadedModule;
@@ -2664,7 +2717,7 @@ public sealed partial class Emulator : IDisposable
 
         if (!kernel)
         {
-            return $"loaded ({loadedModule.Name})";
+            return $"loaded ({loadedModule.DisplayName})";
         }
 
         int status = StartKernelModule(loadedModule, 0, 0);
@@ -2672,12 +2725,12 @@ public sealed partial class Emulator : IDisposable
         {
             // NO_RESIDENT: the module did its work and asks to go; FAILED (or a crash): it is unloaded too
             UnloadModule(loadedModule);
-            return status == ModuleStartNoResident ? $"started and unloaded ({loadedModule.Name}: module_start asked not to stay)"
-                : $"not started: module_start of {loadedModule.Name} returned 0x{status:X}, unloaded";
+            return status == ModuleStartNoResident ? $"started and unloaded ({loadedModule.DisplayName}: module_start asked not to stay)"
+                : $"not started: module_start of {loadedModule.DisplayName} returned 0x{status:X}, unloaded";
 
         }
 
-        return $"loaded and started ({loadedModule.Name})";
+        return $"loaded and started ({loadedModule.DisplayName})";
     }
 
     /// <summary>Runs library module_start functions, then starts the main thread at the eboot entry (the process is

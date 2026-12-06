@@ -1037,7 +1037,10 @@ public sealed unsafe partial class CpuCore : IDisposable
                 b ??= Lookup(s->R[15], s->Thumb != 0); // always looked up above (only a resume skips it, and it runs native code)
                 JitBlockFn? fn = b.Compiled;
                 execStart = Stamp(turnStart);
-                if (BlockHook != null && BlockHook(this, s, b))
+                // read once: another host thread clears the hook at any moment (the F8 busy-loop sample, LoopReads, ends
+                // on its own thread), and a second read after the null check called null (NRE in an unrelated thread)
+                BlockFn? hook = BlockHook;
+                if (hook != null && hook(this, s, b))
                 {
                     phase = CpuPhase.Verify;
                 } // the hook executed the block itself

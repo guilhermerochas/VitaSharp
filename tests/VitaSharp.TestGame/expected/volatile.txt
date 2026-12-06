@@ -8,6 +8,7 @@ system	param_*	any	the console settings (language, buttons, time zone, user name
 system	battery_*	any	the battery state
 system	display_vblank_30	any	measured time
 system	display_vcount_poll_next_vblank	any	measured counts
+display	display_queue_*_vblanks_per_frame	any	measured vblanks (more than 2 per frame on a busy host)
 system	netctl_inet_state	any	the network connection of the console
 system	*_dialog_result	any	what the person answered
 files	save_dialog_answered	any	what the person answered

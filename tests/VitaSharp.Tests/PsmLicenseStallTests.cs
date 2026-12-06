@@ -1,5 +1,7 @@
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Kernel;
+using VitaSharp.Core.Memory;
+using static VitaSharp.Tests.HleHarness;
 
 namespace VitaSharp.Tests;
 
@@ -87,6 +89,102 @@ public sealed class PsmLicenseStallTests(GuestMemoryFixture fixture) : IDisposab
         Assert.Contains("  system screen not opened: settings_dlg:recover_psm_license (no system shell runs; the title waits for it)", lines);
         Assert.Contains("  PSM license: title NPPA00120: the runtime opens x: MISSING", lines);
         Assert.Equal("settings_dlg:recover_psm_license", _h.Emu.UnansweredSystemRequest);
+    }
+
+    private const uint SyntheticEntry = 0x81000001;
+
+    /// <summary>SceAppMgr 3.74's notification of a launch parameter whose entry went away (0x810121fc).</summary>
+    private const int EntryDiscarded = unchecked((int)0x8080201B);
+
+    /// <summary>A SceAppMgrLaunchParam as the PSM runtime (PCSI00011 2.01 eboot) fills it before
+    /// settings_dlg:recover_psm_license: size 0x40, flags 0x60000, -1 at +8/+0xC/+0x14, the callback it then waits for
+    /// (sceKernelCheckCallback + DelayThread until the callback ran) at +0x10.</summary>
+    private uint LaunchParam(int callback)
+    {
+        uint param = _h.Alloc(0x40);
+        GuestMemory.Fill(param, 0, 0x40);
+        GuestMemory.W32(param, 0x40);
+        GuestMemory.W32(param + 4, 0x60000);
+        GuestMemory.W32(param + 8, 0xFFFFFFFF);
+        GuestMemory.W32(param + 0xC, 0xFFFFFFFF);
+        GuestMemory.W32(param + 0x10, (uint)callback);
+        GuestMemory.W32(param + 0x14, 0xFFFFFFFF);
+        return param;
+    }
+
+    private uint Uri(string uri)
+    {
+        uint address = _h.Alloc(0x100);
+        GuestMemory.WriteCString(address, uri, 0x100);
+        return address;
+    }
+
+    /// <summary>The Merum stall (05/12/2026): with no system shell, the entry of the screen the PSM runtime asks for
+    /// never starts, and SceAppMgr 3.74 tells the launch parameter's callback 0x8080201B when such an entry goes away
+    /// (0x810121fc). The runtime's callback only raises its flag, so it leaves its DelayThread loop, checks the license
+    /// again and shows its own error ("Cannot start this application...") instead of waiting forever. Without the
+    /// notification the callback count stays 0 (the 0 fps stall).</summary>
+    [Theory]
+    [InlineData("settings_dlg:recover_psm_license")]
+    [InlineData("settings_dlg:psn::activation::psm")]
+    public void WithNoShellTheLaunchParameterCallbackIsToldTheEntryIsGone(string screen)
+    {
+        Assert.Null(_h.Emu.Vita.Shell);
+        ThreadMgr threads = _h.Module<ThreadMgr>();
+        uint uri = Uri(screen);
+        _h.OnGuest(_ =>
+        {
+            int callback = Call(threads, "sceKernelCreateCallback", "ScePsmBootCheckLicenseDownLoad", 0u, SyntheticEntry, 0u);
+            Assert.True(callback > 0);
+
+            Assert.Equal(0, Call(_h.Module<AppMgr>(), "sceAppMgrLaunchAppByUri2", uri, LaunchParam(callback)));
+
+            Assert.Equal(1, Call(threads, "sceKernelGetCallbackCount", callback));
+            Assert.Equal(EntryDiscarded, _h.Emu.Kernel.Objects.Get<Callback>(callback)!.NotifyArg);
+        });
+
+        Assert.Equal(screen, _h.Emu.UnansweredSystemRequest);
+        Assert.Contains($"  system screen not opened: {screen} (no system shell runs; the request was discarded and the title's "
+            + "launch parameter callback told 0x8080201B)", HangCause.Lines(_h.Emu));
+    }
+
+    /// <summary>The neighbours stay as they were: a request without a parameter (sceAppMgrLaunchAppByUri, other URIs),
+    /// or with a parameter whose callback is -1, notifies nothing and still waits; a callback UID that is no callback is
+    /// ignored.</summary>
+    [Fact]
+    public void RequestsWithoutAParameterCallbackNotifyNothing()
+    {
+        ThreadMgr threads = _h.Module<ThreadMgr>();
+        uint store = Uri("psgm:play?titleid=NPXS10015");
+        uint settings = Uri("settings_dlg:recover_psm_license");
+        _h.OnGuest(_ =>
+        {
+            int callback = Call(threads, "sceKernelCreateCallback", "other", 0u, SyntheticEntry, 0u);
+            Assert.Equal(0, Call(_h.Module<AppMgr>(), "sceAppMgrLaunchAppByUri", 0x20000, store));
+            Assert.Equal(0, Call(_h.Module<AppMgr>(), "sceAppMgrLaunchAppByUri2", store, 0u));
+            Assert.Equal(0, Call(_h.Module<AppMgr>(), "sceAppMgrLaunchAppByUri2", settings, LaunchParam(-1)));
+            Assert.Equal(0, Call(_h.Module<AppMgr>(), "sceAppMgrLaunchAppByUri2", settings, LaunchParam(0x7FFF0001)));
+            Assert.Equal(0, Call(threads, "sceKernelGetCallbackCount", callback));
+        });
+
+        Assert.Contains("  system screen not opened: settings_dlg:recover_psm_license (no system shell runs; the title waits for it)",
+            HangCause.Lines(_h.Emu));
+    }
+
+    /// <summary>The console's account is the one the user's registry holds (/CONFIG/NP/account_id, what a sign-in
+    /// writes and what a license plugin and ksceNpDrmGetRifName(0) read), so a configured account names the license
+    /// the runtime opens; with none configured the name is the one of the registry's default, as before.</summary>
+    [Fact]
+    public void TheConfiguredAccountNamesTheLicense()
+    {
+        var registry = Core.Firmware.Registry.For(_h.Root);
+        registry.Define("/CONFIG/NP/account_id", Core.Firmware.Registry.KeyType.Bin, 8);
+        Assert.Equal(0UL, SystemServicesVsh.RegistryAccountId(_h.Root));
+        Assert.Equal(NameFor(0), SystemServicesVsh.RifFileName(s_key, 0, SystemServicesVsh.RegistryAccountId(_h.Root)));
+
+        Assert.True(registry.Set("/CONFIG/NP/", "account_id", BitConverter.GetBytes(OtherAccount)));
+        Assert.Equal(OtherAccount, SystemServicesVsh.RegistryAccountId(_h.Root));
+        Assert.Equal(NameFor(OtherAccount), SystemServicesVsh.RifFileName(s_key, 0, SystemServicesVsh.RegistryAccountId(_h.Root)));
     }
 
     /// <summary>A process that asked for nothing has no such lines.</summary>

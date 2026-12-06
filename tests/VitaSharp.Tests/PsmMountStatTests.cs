@@ -1,4 +1,5 @@
 using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Loader.Self;
 using VitaSharp.Core.Memory;
 using Xunit;
 using static VitaSharp.Tests.HleHarness;
@@ -17,7 +18,15 @@ public sealed class PsmMountStatTests(GuestMemoryFixture fixture) : IDisposable
     private const uint OwnerReadWrite = 0x180, AnyWrite = 0x92, ModeTypeMask = 0xF000, Directory_ = 0x1000, Regular = 0x2000;
     private const int Erofs = unchecked((int)0x8001001E);
 
-    private readonly HleHarness _harness = new(fixture, "psmstat");
+    private readonly HleHarness _harness = CreateHarness(fixture);
+
+    /// <summary>The harness, run as the PSM runtime: FW 3.74 lets only PSM and system programs use 106/107.</summary>
+    private static HleHarness CreateHarness(GuestMemoryFixture fixture)
+    {
+        var harness = new HleHarness(fixture, "psmstat");
+        harness.Emu.Access = new ProgramAccess(ProgramAccess.PsmRuntimeAuthorityId, null, false);
+        return harness;
+    }
 
     public void Dispose() => _harness.Dispose();
 

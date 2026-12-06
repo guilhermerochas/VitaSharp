@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using System.Text.RegularExpressions;
 using VitaSharp.Core;
 using VitaSharp.Core.Firmware;
 using VitaSharp.Core.Hle.Modules;
@@ -60,6 +61,7 @@ public sealed class KernelPluginBootOrderTests : IDisposable
 
         /// <summary>The index of the first message containing <paramref name="part"/> (-1: none).</summary>
         public int IndexOf(string part) => Messages().FindIndex(m => m.Contains(part, StringComparison.Ordinal));
+        public int IndexOfMatch(string pattern) => Messages().FindIndex(m => System.Text.RegularExpressions.Regex.IsMatch(m, pattern));
     }
 
     public KernelPluginBootOrderTests(GuestMemoryFixture fixture)
@@ -170,16 +172,18 @@ public sealed class KernelPluginBootOrderTests : IDisposable
         Assert.True(KernelModuleStarted("VsBootBridge"), "plugin-a.skprx is not loaded after the failed launch");
         Assert.True(KernelModuleStarted("VsBootSecond"), "plugin-b.skprx is not loaded after the failed launch");
         Assert.True(KernelModuleStarted("VsBootHook"));
-        int bridge = _sink.IndexOf("kernel plugin ur0:tai/plugin-a.skprx: loaded and started (VsBootBridge)");
-        int second = _sink.IndexOf("kernel plugin ur0:tai/plugin-b.skprx: loaded and started (VsBootSecond)");
+        int bridge = _sink.IndexOfMatch(@"^kernel plugin 1 \(kernel, [0-9a-f]{8}\): loaded and started \(plugin 1 \(kernel, [0-9a-f]{8}\)\)");
+        int second = _sink.IndexOfMatch(@"^kernel plugin 2 \(kernel, [0-9a-f]{8}\): loaded and started \(plugin 2 \(kernel, [0-9a-f]{8}\)\)");
         int boot = _sink.IndexOf("kernel plugins: 3 of 3 loaded and started at system boot, before any application is launched");
         int failure = _sink.IndexOf($"{RuntimeId}: the launch stopped at app0's mount, step 3 of 4 (title key");
         Assert.True(bridge >= 0 && second > bridge && boot > second, string.Join("\n", _sink.Messages()));
         Assert.True(failure > boot, string.Join("\n", _sink.Messages()));
         // the recording's plugin lines (the F8 capture's "Plugins") name each kernel plugin and when it loaded
         List<string> lines = LoadLines();
-        Assert.Contains(lines, l => l.Contains("ur0:tai/plugin-a.skprx\tkernel\tVsBootBridge", StringComparison.Ordinal) && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
-        Assert.Contains(lines, l => l.Contains("ur0:tai/plugin-b.skprx\tkernel\tVsBootSecond", StringComparison.Ordinal) && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
+        Assert.Contains(lines, l => Regex.IsMatch(l, @"module plugin 1 \(kernel, [0-9a-f]{8}\)\tkernel\tsha256 ") && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
+        Assert.Contains(lines, l => Regex.IsMatch(l, @"module plugin 2 \(kernel, [0-9a-f]{8}\)\tkernel\tsha256 ") && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
+        // no plugin line names a file
+        Assert.DoesNotContain(lines, l => l.Contains(".skprx", StringComparison.Ordinal));
         // the title's process never existed: its user plugins never loaded
         Assert.DoesNotContain(lines, l => l.Contains("title_user.suprx", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("shell_user.suprx", StringComparison.Ordinal));
@@ -204,7 +208,7 @@ public sealed class KernelPluginBootOrderTests : IDisposable
         Assert.NotNull(_emu.MainModule);
         // loaded once, at the boot: the launch that works did not load them again
         Assert.Single(KernelModules(_emu).Values, m => m.IsKernel && m.Name == "VsBootBridge");
-        Assert.True(_sink.IndexOf("kernel plugin ur0:tai/plugin-a.skprx: loaded and started") < _sink.IndexOf("Loading VSTS00001"));
+        Assert.True(_sink.IndexOfMatch(@"^kernel plugin 1 \(kernel, [0-9a-f]{8}\): loaded and started") < _sink.IndexOf("Loading VSTS00001"));
     }
 
     /// <summary>A kernel hook on the kernel's file open (an export of SceIofilemgrForDriver the HLE serves) is called by

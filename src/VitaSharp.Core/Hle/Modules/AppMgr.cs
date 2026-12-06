@@ -150,10 +150,44 @@ public sealed partial class AppMgr : HleModule
 
     string TrophyData(string rel) => Path.Combine(Emu.Options.FsRoot, "ur0", "user", "00", "trophy", "data", rel);
 
-    /// <summary>psp2/appmgr.h (_sceAppMgrTrophyMount, which the wrapper calls directly): <c>int (int id, ScePID pid, char mount_point[16])</c>.</summary>
+    /// <summary>The program authority ID FW 3.74 appmgr lets mount 110 (ux0:appmeta) besides the shell's.</summary>
+    const ulong SecondShellAuthorityId = 0x280000000000002DUL;
+
+    /// <summary>
+    /// FW 3.74 appmgr's caller check for the mounts it keeps for the shell (the permission check of its mount syscalls
+    /// and kernel entries, FUN_81015d88 and FUN_8101deb0 in the 3.74 module): the trophy data 302-304 only for the
+    /// shell's program authority (0x2800000000000001), 110 (ux0:appmeta) also for 0x280000000000002D. It is asked
+    /// before the arguments are read; anyone else gets 0x80800009.
+    /// </summary>
+    bool CallerIsShell(bool orSecondShell)
+    {
+        ulong authorityId = Emu.Access?.AuthorityId ?? 0;
+        return authorityId == ShellAuthorityId || (orSecondShell && authorityId == SecondShellAuthorityId);
+    }
+
+    /// <summary>A mount refused because of who calls it (0x80800009), written once to the log for the capture.</summary>
+    int RefuseMountCaller(string function, int id)
+    {
+        Log.WarnOnce($"mount-caller-{function}-{id}", $"{function}({id}): refused, the caller is not the shell (authority 0x{Emu.Access?.AuthorityId ?? 0:X16}, 0x80800009)");
+        return ERR_NOT_ALLOWED;
+    }
+
+    /// <summary>psp2/appmgr.h (_sceAppMgrTrophyMount, which the wrapper calls directly): <c>int (int id, ScePID pid, char
+    /// mount_point[16])</c>. FW 3.74 lets anyone mount 300 (an application's trophy configuration) and only the shell
+    /// 302 (the user's trophy file), asked before the arguments (<see cref="CallerIsShell"/>).</summary>
     [Hle]
     [Hle("_sceAppMgrTrophyMount")]
-    int sceAppMgrTrophyMount(int id, int pid, uint mountPoint) => id switch
+    int sceAppMgrTrophyMount(int id, int pid, uint mountPoint)
+    {
+        if (id == 302 && !CallerIsShell(orSecondShell: false))
+        {
+            return RefuseMountCaller("sceAppMgrTrophyMount", id);
+        }
+
+        return TrophyMountOf(id, pid, mountPoint);
+    }
+
+    int TrophyMountOf(int id, int pid, uint mountPoint) => id switch
     {
         // the application of process pid (-1: the caller), read only for its trophy configuration: the shell's trophy
         // server (FW 3.74) installs a set from trophy_sys0:sce_sys/trophy/<NPCOMMID>/TROPHY.TRP
@@ -167,10 +201,17 @@ public sealed partial class AppMgr : HleModule
         _ => ERR_PARAM,
     };
 
-    /// <summary>psp2/appmgr.h: <c>int (int id, const char *title_id, char mount_point[16])</c>; the syscall adds an ignored opt.</summary>
+    /// <summary>psp2/appmgr.h: <c>int (int id, const char *title_id, char mount_point[16])</c>; the syscall adds an ignored
+    /// opt. FW 3.74 keeps 303/304 (a title's trophy data and its backup) for the shell, asked before the arguments
+    /// (<see cref="CallerIsShell"/>).</summary>
     [Hle]
     int sceAppMgrTrophyMountById(int id, uint titleId, uint mountPoint)
     {
+        if (id is 303 or 304 && !CallerIsShell(orSecondShell: false))
+        {
+            return RefuseMountCaller("sceAppMgrTrophyMountById", id);
+        }
+
         if (titleId == 0) return ERR_NULL_POINTER;
         string tid = GuestMemory.ReadCString(titleId, 16);
         if (tid.Length != 12 || tid[9] != '_' || !Io.SafePath.IsName(tid)) return ERR_PARAM;
@@ -224,7 +265,10 @@ public sealed partial class AppMgr : HleModule
     /// target of 104 is not documented, so it is rejected like an unknown id. FW 3.74 appmgr for the PSM mounts
     /// 106/107: the title ID must be a PSM one (four capitals, five digits) and the mount point given, else 0x80800001
     /// (the PSM runtime 1.00 asks with an empty ID on FW 3.74, see NID_9D6D8058); the folder is created when missing
-    /// (the kernel makes the path before it mounts it).</summary>
+    /// (the kernel makes the path before it mounts it). Before any of that, 3.74 asks who calls: 106/107 are only for a
+    /// PSM program (ksceSblACMgrIsPSMProgram) or a system program (ksceSblACMgrIsSystemProgram), anyone else gets
+    /// 0x80800009, also the kernel entry, which checks the current process the same way; 110 the same way only for the
+    /// shell (<see cref="CallerIsShell"/>).</summary>
     [Hle]
     [Hle("_sceAppMgrAppDataMountById")]
     int sceAppMgrAppDataMountById(int id, uint titleId, uint mountPoint)
@@ -232,6 +276,11 @@ public sealed partial class AppMgr : HleModule
         if (id is 106 or 107)
         {
             return PsmDataMount(id, titleId, mountPoint);
+        }
+
+        if (id == 110 && !CallerIsShell(orSecondShell: true))
+        {
+            return RefuseMountCaller("sceAppMgrAppDataMountById", id);
         }
 
         if (titleId == 0 || mountPoint == 0) return ERR_NULL_POINTER;
@@ -256,6 +305,12 @@ public sealed partial class AppMgr : HleModule
     /// (ux0:psm/&lt;id&gt;/RO), 107 its writable data (ux0:psm/&lt;id&gt;/RW).</summary>
     int PsmDataMount(int id, uint titleId, uint mountPoint)
     {
+        if (!MayMountPsmData())
+        {
+            Log.WarnOnce($"appdatamountbyid-caller-{id}", $"sceAppMgrAppDataMountById({id}): refused, the caller is neither a PSM program nor a system program (0x80800009)");
+            return ERR_NOT_ALLOWED;
+        }
+
         if (titleId == 0 || mountPoint == 0)
         {
             return ERR_NULL;
@@ -278,6 +333,11 @@ public sealed partial class AppMgr : HleModule
 
         return result;
     }
+
+    /// <summary>Whether the calling process may use the PSM data mounts: a system program, or a PSM program for
+    /// SceSblACMgr. A runtime a PSM title carries itself (Unity for PSM) counts as one: its SELF stays encrypted, so the
+    /// emulator knows it by where the system starts it from (<see cref="Emulator.PsmRuntime"/>).</summary>
+    bool MayMountPsmData() => Emu.Access.IsSystemProgram || Emu.PsmRuntime != PsmRuntimeKind.None;
 
     int _gameDataMounts;
 
@@ -732,21 +792,52 @@ public sealed partial class AppMgr : HleModule
     /// "settings_dlg:"...), then starts the application (second stage, with its path) or cancels the entry.
     /// libScePhotoExport asks for "avmedia_service:" before it talks to the shell's SceAvMediaSrv.
     /// </summary>
-    int LaunchByUri(string fn, int flags, uint uri)
+    int LaunchByUri(string fn, int flags, uint uri, int parameterCallback = 0)
     {
-        if (uri == 0) return ERR_PARAM;
+        if (uri == 0)
+        {
+            return ERR_PARAM;
+        }
+
         string u = GuestMemory.ReadCString(uri, 0x823);
-        return LaunchUri(fn, flags, u);
+        return LaunchUri(fn, flags, u, parameterCallback);
     }
 
-    /// <summary>The same request from a library the HLE stands in for.</summary>
-    internal int LaunchUri(string fn, int flags, string u)
+    /// <summary>SceAppMgr 3.74's notification to a launch parameter's callback when the application entry holding it
+    /// goes away before the parameter was taken (0x81000c18 → 0x810121fc).</summary>
+    internal const int LaunchParameterDiscarded = unchecked((int)0x8080201B);
+
+    /// <summary>The same request from a library the HLE stands in for. <paramref name="parameterCallback"/> is the
+    /// SceAppMgrLaunchParam's +0x10 callback (0: none): SceAppMgr 3.74 keeps it with the URI in the new entry's launch
+    /// parameter queue (0x8100dda0 → 0x8100b748 → 0x81012144) and notifies it with 0 when the launched application
+    /// takes the parameter (_sceAppMgrGetAppParam) or with 0x8080201B when the entry is destroyed with the parameter
+    /// still queued (0x810121fc).</summary>
+    internal int LaunchUri(string fn, int flags, string u, int parameterCallback = 0)
     {
-        if (u.Length > 0x822) return unchecked((int)0x8002710B);
+        if (u.Length > 0x822)
+        {
+            return unchecked((int)0x8002710B);
+        }
+
         if (Emu.Vita.Shell == null)
         {
             Emu.UnansweredSystemRequest = u;
             string license = Emu.PsmLicenseProblem is { } problem ? $"; {problem}" : "";
+            if (parameterCallback > 0 && Emu.Kernel.Objects.Get<Kernel.Callback>(parameterCallback) is { } callback)
+            {
+                // No shell takes the entry, so nothing will ever start for it: the firmware's end for such an entry is
+                // its destruction, which tells the parameter's callback 0x8080201B. A caller that waits for that
+                // callback (the PSM runtime after settings_dlg:recover_psm_license or psn::activation::psm) then goes
+                // on as after the screen closed: it checks again and shows its own error when nothing changed.
+                Emu.SystemRequestCanceled = true;
+                callback.Notify(LaunchParameterDiscarded);
+                Log.Warn($"{fn}({u}): no system shell runs, so the screen does not open; its entry is discarded and the "
+                    + $"launch parameter's callback 0x{parameterCallback:X} gets 0x{LaunchParameterDiscarded:X8}, as SceAppMgr "
+                    + $"tells it when the entry goes away{license}");
+                return 0;
+            }
+
+            Emu.SystemRequestCanceled = false;
             Log.Warn($"{fn}({u}): no system shell runs, so the screen does not open and the title waits for it (on a Vita "
                 + $"the shell opens it in front of the title){license}");
             return 0;
@@ -759,10 +850,12 @@ public sealed partial class AppMgr : HleModule
 
     [Hle] int sceAppMgrLaunchAppByUri(int flags, uint uri) => LaunchByUri(nameof(sceAppMgrLaunchAppByUri), flags, uri);
 
-    /// <summary>(const char *uri, SceAppMgrLaunchParam *param): the flags are param+4 (0x40 bytes, optional).</summary>
+    /// <summary>(const char *uri, SceAppMgrLaunchParam *param): the flags are param+4 (0x40 bytes, optional), +0x10 the
+    /// callback of the launch parameter (SceAppMgr 3.74 0x8100dda0; see <see cref="LaunchUri"/>).</summary>
     [Hle]
     int sceAppMgrLaunchAppByUri2(uint uri, uint param) =>
-        LaunchByUri(nameof(sceAppMgrLaunchAppByUri2), param != 0 ? (int)GuestMemory.R32(param + 4) : 0, uri);
+        LaunchByUri(nameof(sceAppMgrLaunchAppByUri2), param != 0 ? (int)GuestMemory.R32(param + 4) : 0, uri,
+            param != 0 ? (int)GuestMemory.R32(param + 0x10) : 0);
 
     // ------------------------------------------------------------------ system parameters, paths, processes
 

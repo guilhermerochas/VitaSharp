@@ -41,6 +41,11 @@ public sealed class LoadedModule
     /// <summary>XxHash64 of the decrypted module image (the ELF as the loader read it, before relocation): identifies
     /// the module's code for <see cref="Cpu.CodeCache"/> wherever it is loaded.</summary>
     public ulong ImageHash;
+    /// <summary>Set for a plugin module: "plugin N (kernel or user, short file hash)". Logs and captures name a plugin by
+    /// this label, never by the module's own name; empty for every other module.</summary>
+    public string PluginLabel = "";
+    /// <summary>What logs call the module: the plugin label of a plugin, the module name of any other.</summary>
+    public string DisplayName => PluginLabel.Length > 0 ? PluginLabel : Name;
     /// <summary>The module's metadata segment (program header type 0x6FFFFF00), which the kernel keeps for debuggers and
     /// core dumps. Empty in a module without one, and in one rebuilt from a save state's memory.</summary>
     public byte[] MetaData = [];

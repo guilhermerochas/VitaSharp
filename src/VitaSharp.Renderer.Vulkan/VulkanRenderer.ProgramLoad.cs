@@ -456,7 +456,8 @@ public sealed unsafe partial class VulkanRenderer
         bool interlock = j.FetchHints!.FetchInterlock;
         var key = new PipelineKey(vs.Module.Handle, fetch.Module.Handle, vs.LayoutHash, attach, !interlock,
             false, j.Blend?.ColorFunc ?? 0, j.Blend?.AlphaFunc ?? 0, j.Blend?.ColorSrc ?? 1, j.Blend?.ColorDst ?? 0, j.Blend?.AlphaSrc ?? 1, j.Blend?.AlphaDst ?? 0,
-            mask, TopologyClass(topology), Formats.Polygon(j.PolygonMode), SampleCountFlags.Count1Bit, j.Static, 0, InputPass: !interlock, Interlock: interlock);
+            mask, TopologyClass(topology), Formats.Polygon(j.PolygonMode), SampleCountFlags.Count1Bit, j.Static, 0, InputPass: !interlock, Interlock: interlock,
+            DepthClamp: FragmentDepthClamp(fetch.Gen));
         DbgPredictedPipeline(j.Fs.Hash, j.FetchKey, key, j.ProgramLoad);
 
         if (BuildSharedPipeline(key, vs, fetch.Module, topology) == SharedBuild.Built)

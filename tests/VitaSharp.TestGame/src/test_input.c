@@ -10,12 +10,33 @@
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
 #include <psp2/motion.h>
+#include <psp2/sysmodule.h>
 #include <psp2/touch.h>
 
 #include "app.h"
 #include "gfx.h"
 
 #define AREA "input"
+
+/*
+ * libsystemgesture's primitive recognizer (VitaSDK has the stubs, not the header): the game hands it its own
+ * SceTouchData every frame and reads 96-byte primitive events back (state at +0, primitiveID at +4).
+ */
+#define GESTURE_EVENT_SIZE 96
+#define GESTURE_BEGIN 1
+#define GESTURE_ACTIVE 2
+#define GESTURE_END 3
+#define GESTURE_LOCKED 4
+int sceSystemGestureInitializePrimitiveTouchRecognizer(void *parameter);
+int sceSystemGestureFinalizePrimitiveTouchRecognizer(void);
+int sceSystemGestureUpdatePrimitiveTouchRecognizer(const SceTouchData *front, const SceTouchData *back);
+int sceSystemGestureGetPrimitiveTouchEvents(void *events, unsigned int capacity, unsigned int *count);
+int sceSystemGestureCreateTouchRecognizer(void *recognizer, unsigned int type, unsigned int port, const int16_t *rect,
+                                          const void *parameter);
+int sceSystemGestureUpdateTouchRecognizerRectangle(void *recognizer, const int16_t *rect);
+#define GESTURE_RECOGNIZER_WORDS 307
+#define GESTURE_TYPE_DRAG 2
+#define GESTURE_ERROR_INVALID_ARG ((int)0x80890001)
 #define STICK_LOW 40
 #define STICK_HIGH 215
 
@@ -102,9 +123,117 @@ static void draw_checklist(const InputSeen *seen, int secondsLeft, const SceCtrl
     gfx_frame_end();
 }
 
+/*
+ * One update of the primitive recognizer with a front sample of one contact (none when id is 0), then the state of
+ * the only primitive event, which must be primitive expected (0 when there is none, -1 when there are more, another
+ * primitive, or the calls fail).
+ */
+static int gesture_step(SceTouchData *touch, uint64_t *timestamp, uint8_t id, uint16_t info, uint16_t expected)
+{
+    static uint8_t events[GESTURE_EVENT_SIZE * 4];
+    memset(touch, 0, sizeof(*touch));
+    *timestamp += 16000;
+    touch->timeStamp = *timestamp;
+    if (id != 0)
+    {
+        touch->reportNum = 1;
+        touch->report[0].id = id;
+        touch->report[0].force = 128;
+        touch->report[0].x = 900;
+        touch->report[0].y = 500;
+        touch->report[0].info = info;
+    }
+    unsigned int count = 0;
+    if (sceSystemGestureUpdatePrimitiveTouchRecognizer(touch, NULL) < 0 ||
+        sceSystemGestureGetPrimitiveTouchEvents(events, 4, &count) < 0 || count > 1)
+    {
+        return -1;
+    }
+    if (count == 0)
+    {
+        return 0;
+    }
+    uint16_t primitiveId = (uint16_t)(events[4] | (events[5] << 8));
+    return primitiveId == expected ? (int)events[0] : -1;
+}
+
+/*
+ * The NULL arguments of libsystemgesture (FW 3.74): GetPrimitiveTouchEvents with a NULL buffer or a capacity of 0, and
+ * UpdateTouchRecognizerRectangle with a NULL rectangle, answer 0x80890001 and write nothing. The neighbours that must
+ * not change: a valid buffer answers 0 with the live primitive, and a valid rectangle answers 0.
+ */
+static void check_gesture_null_args(void)
+{
+    static uint8_t events[GESTURE_EVENT_SIZE * 4];
+    static uint64_t recognizer[GESTURE_RECOGNIZER_WORDS];
+    static const int16_t area[4] = {0, 0, 960, 544};
+    unsigned int nullCount = 0xFFFF;
+    unsigned int zeroCount = 0xFFFF;
+    unsigned int validCount = 0xFFFF;
+    int nullBuffer = sceSystemGestureGetPrimitiveTouchEvents(NULL, 4, &nullCount);
+    int zeroCapacity = sceSystemGestureGetPrimitiveTouchEvents(events, 0, &zeroCount);
+    int valid = sceSystemGestureGetPrimitiveTouchEvents(events, 4, &validCount);
+    result_check(AREA, "gesture_null_events_buffer",
+                 nullBuffer == GESTURE_ERROR_INVALID_ARG && nullCount == 0xFFFF &&
+                     zeroCapacity == GESTURE_ERROR_INVALID_ARG && zeroCount == 0xFFFF,
+                 "NULL 0x%08X count %u, capacity 0 0x%08X count %u", (unsigned int)nullBuffer, nullCount,
+                 (unsigned int)zeroCapacity, zeroCount);
+    result_check(AREA, "gesture_valid_events_buffer", valid == 0 && validCount == 1, "0x%08X count %u",
+                 (unsigned int)valid, validCount);
+
+    int created = sceSystemGestureCreateTouchRecognizer(recognizer, GESTURE_TYPE_DRAG, 0, area, NULL);
+    int nullRect = sceSystemGestureUpdateTouchRecognizerRectangle(recognizer, NULL);
+    int validRect = sceSystemGestureUpdateTouchRecognizerRectangle(recognizer, area);
+    result_check(AREA, "gesture_null_rectangle",
+                 created == 0 && nullRect == GESTURE_ERROR_INVALID_ARG && validRect == 0,
+                 "create 0x%08X NULL 0x%08X valid 0x%08X", (unsigned int)created, (unsigned int)nullRect,
+                 (unsigned int)validRect);
+}
+
+/*
+ * The contact lock of libsystemgesture (FW 3.74): a report with info 1 locks its contact. The live primitive leaves
+ * once in state 4, the id begins nothing while it stays down, and after one update without it a press begins again.
+ * The neighbour that must not change: a plain contact (info 0) goes BEGIN, ACTIVE, END.
+ */
+static void check_gesture_contact_lock(void)
+{
+    int loaded = sceSysmoduleLoadModule(SCE_SYSMODULE_SYSTEM_GESTURE);
+    int initialized = sceSystemGestureInitializePrimitiveTouchRecognizer(NULL);
+    SceTouchData touch;
+    uint64_t timestamp = 1000000;
+    int plain[3];
+    plain[0] = gesture_step(&touch, &timestamp, 21, 0, 21);
+    plain[1] = gesture_step(&touch, &timestamp, 21, 0, 21);
+    plain[2] = gesture_step(&touch, &timestamp, 0, 0, 21);
+    gesture_step(&touch, &timestamp, 0, 0, 21);
+    result_check(AREA, "gesture_plain_contact_unchanged",
+                 loaded >= 0 && initialized >= 0 && plain[0] == GESTURE_BEGIN && plain[1] == GESTURE_ACTIVE &&
+                     plain[2] == GESTURE_END,
+                 "load 0x%08X init 0x%08X states %d %d %d", (unsigned int)loaded, (unsigned int)initialized, plain[0],
+                 plain[1], plain[2]);
+
+    int locked[5];
+    locked[0] = gesture_step(&touch, &timestamp, 22, 0, 22);
+    locked[1] = gesture_step(&touch, &timestamp, 22, 1, 22);
+    locked[2] = gesture_step(&touch, &timestamp, 22, 0, 22);
+    locked[3] = gesture_step(&touch, &timestamp, 0, 0, 22);
+    locked[4] = gesture_step(&touch, &timestamp, 22, 0, 22);
+    result_check(AREA, "gesture_contact_lock",
+                 locked[0] == GESTURE_BEGIN && locked[1] == GESTURE_LOCKED && locked[2] == 0 && locked[3] == 0 &&
+                     locked[4] == GESTURE_BEGIN,
+                 "states %d %d %d %d %d", locked[0], locked[1], locked[2], locked[3], locked[4]);
+    check_gesture_null_args();
+    sceSystemGestureFinalizePrimitiveTouchRecognizer();
+    if (loaded >= 0)
+    {
+        sceSysmoduleUnloadModule(SCE_SYSMODULE_SYSTEM_GESTURE);
+    }
+}
+
 void test_input_run(int timeoutSeconds)
 {
     results_clear_area(AREA);
+    check_gesture_contact_lock();
     InputSeen seen;
     memset(&seen, 0, sizeof(seen));
 

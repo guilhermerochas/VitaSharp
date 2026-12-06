@@ -245,6 +245,12 @@ public static class CaptureAnalyzer
             sb.AppendLine(l);
         }
 
+        // primitives before/after clipping and fragments per scene (VulkanRenderer.ClipStats.cs): fully clipped draws
+        foreach (string l in ClipLines(dir))
+        {
+            sb.AppendLine(l);
+        }
+
         sb.AppendLine();
         sb.AppendLine($"Findings ({findings.Count}):");
         if (findings.Count == 0)
@@ -1408,6 +1414,102 @@ public static class CaptureAnalyzer
         if (breaks != null)
         {
             lines.Add("  mid-scene breaks by caller (and why they could not be hoisted): " + breaks);
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// "Clipping and fragments by scene" from the "[clip]" lines of the recording's log (VulkanRenderer.ClipStats.cs):
+    /// first the alert with the draws that kept no primitive after clipping (fully clipped) and the ones rasterized
+    /// with no fragment over the whole recording, then every line (one per 60 presents) with its scene targets and the
+    /// fully clipped draws by present and draw id. Empty when the log has no such line (a capture of an older build).
+    /// </summary>
+    internal static List<string> ClipLines(string dir)
+    {
+        var lines = new List<string>();
+        string log = Path.Combine(dir, "log.txt");
+        if (!File.Exists(log))
+        {
+            return lines;
+        }
+
+        const string Marker = "[clip] ";
+        const string ZeroMarker = "draws with 0 fragments ";
+        const string ClippedMarker = " (fully clipped ";
+        var found = new List<string>();
+        long zeroFragments = 0, fullyClipped = 0, windows = 0;
+        string? notMeasured = null;
+        foreach (string l in File.ReadLines(log))
+        {
+            int at = l.IndexOf(Marker, StringComparison.Ordinal);
+            if (at < 0)
+            {
+                continue;
+            }
+
+            string line = l[(at + Marker.Length)..];
+            if (line.StartsWith("not measured", StringComparison.Ordinal))
+            {
+                notMeasured ??= line;
+                continue;
+            }
+
+            found.Add(line);
+            int zero = line.IndexOf(ZeroMarker, StringComparison.Ordinal);
+            if (zero < 0)
+            {
+                continue;
+            }
+
+            int zeroStart = zero + ZeroMarker.Length;
+            int clipped = line.IndexOf(ClippedMarker, zeroStart, StringComparison.Ordinal);
+            if (clipped < 0)
+            {
+                continue;
+            }
+
+            int clippedStart = clipped + ClippedMarker.Length;
+            int clippedEnd = clippedStart;
+            while (clippedEnd < line.Length && char.IsAsciiDigit(line[clippedEnd]))
+            {
+                clippedEnd++;
+            }
+
+            if (long.TryParse(line.AsSpan(zeroStart, clipped - zeroStart), NumberStyles.None, CultureInfo.InvariantCulture, out long zeroCount)
+                && long.TryParse(line.AsSpan(clippedStart, clippedEnd - clippedStart), NumberStyles.None, CultureInfo.InvariantCulture, out long clippedCount))
+            {
+                zeroFragments += zeroCount;
+                fullyClipped += clippedCount;
+                windows++;
+            }
+        }
+
+        if (found.Count == 0 && notMeasured == null)
+        {
+            return lines;
+        }
+
+        lines.Add("");
+        lines.Add("Clipping and fragments by scene (pipeline statistics while the capture recorded; [clip] lines of log.txt):");
+        if (found.Count == 0)
+        {
+            lines.Add("  " + notMeasured);
+            return lines;
+        }
+
+        if (fullyClipped > 0 || zeroFragments > 0)
+        {
+            lines.Add(FormattableString.Invariant($"  ALERT: {fullyClipped} draws fully clipped (no primitive left after clipping: outside the view volume, behind the near or past the far plane) and {zeroFragments - fullyClipped} more rasterized with no fragment, in {windows} windows; the draws are named below as p<present>#<draw id>@<surface> (drawring/frame_<present>.txt)"));
+        }
+        else
+        {
+            lines.Add(FormattableString.Invariant($"  no draw lost all its primitives to clipping and every draw made fragments ({windows} windows)"));
+        }
+
+        foreach (string line in found)
+        {
+            lines.Add("  " + line);
         }
 
         return lines;

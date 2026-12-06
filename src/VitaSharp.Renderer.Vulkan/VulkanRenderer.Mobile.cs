@@ -89,7 +89,9 @@ public sealed unsafe partial class VulkanRenderer
         Add(_generatorOptions.LowerDynamicIndexing ? "dynamic register indexing lowered to switches" : "dynamic register indexing");
         Add(gpuCapabilities.Has(GpuQuirk.TileBased) ? "tile-based load/store ops" : "immediate-mode load/store ops");
         Add(RenderPassReport());
-        Add(_core.DepthClamp ? "depth clamp" : "no depth clamp (near plane clips)");
+        Add(_core.DepthClamp ? "depth clamp"
+            : _core.FragmentDepthClamp ? "no depth clamp (near plane clips) except for programs that write their own depth"
+            : "no depth clamp (near plane clips)");
         Add(_generatorOptions.FarPlane switch
         {
             ShaderGenerator.FarPlaneClip.Discard => "far plane clipped by a fragment discard (no shaderClipDistance)",

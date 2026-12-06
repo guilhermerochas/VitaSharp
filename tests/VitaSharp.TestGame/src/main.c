@@ -256,6 +256,11 @@ int main(void)
 {
     results_init();
     log_line("VSTEST start");
+    /* GXM initialised and terminated by the case itself, before the app's own initialisation */
+    if (area_in_run("display"))
+    {
+        test_display_queue_run();
+    }
     if (!gfx_init())
     {
         log_line("VSTEST gfx_init failed; exiting");

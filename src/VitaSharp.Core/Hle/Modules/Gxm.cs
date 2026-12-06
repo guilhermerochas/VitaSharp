@@ -47,6 +47,22 @@ public sealed partial class Gxm : HleModule
     readonly object _displayLock = new();
     GuestThread? _displayThread;
 
+    /// <summary>
+    /// libgxm 3.74's "SceGxmDisplayQueueComplete" event flag (libgxm_es4 0x8100B05C, 0x8100B578): the display queue
+    /// thread sets bit 1 each time a callback has returned, and sceGxmDisplayQueueAddEntry, in the calling thread, waits
+    /// on it (bit 1, OR with clear) while displayQueueMaxPendingCount entries are pending. A kernel wait: the caller
+    /// sleeps in the thread manager (its core free for every other thread, no lock held) and the set wakes it as a
+    /// thread. Used for a pending count of 1 only (<see cref="WaitsForTheCallback"/>); not kept in save states (a save
+    /// waits for an empty queue, and a stale bit only makes the waiter look once more).
+    /// </summary>
+    [VitaSharp.Core.SaveState.SnapshotIgnore]
+    readonly EventFlag _displayComplete = new() { Name = "SceGxmDisplayQueueComplete", Attr = EventFlag.AttrMulti };
+
+    /// <summary>A pending count of 1 waits for the previous entry's callback to return before it accepts the next
+    /// entry, as libgxm does; <see cref="EnvVars.DisplayQueueStrict"/>=0 keeps the old limit (one entry queued while the
+    /// display thread holds the other). Larger counts keep their old path.</summary>
+    bool WaitsForTheCallback => _displayMaxInFlight == 1 && !DisplayQueueLoose;
+
     GpuQueue Gpu => Emu.Gpu;
     /// <summary>The backend told about created programs and surfaces (null for a module without an emulator, in tests).</summary>
     IGpuBackend? CompileAheadBackend => Emu?.Gpu?.Backend;
@@ -165,6 +181,12 @@ public sealed partial class Gxm : HleModule
                     GpuQueue.CountDisplayPending(ProcessScope.CurrentPid, _displayPending, _displayMaxInFlight);
                     _displayPending--;
                     Monitor.PulseAll(_displayLock);
+                }
+
+                // the read index moved: libgxm sets its "Complete" flag for an entry waiting for this callback
+                if (WaitsForTheCallback)
+                {
+                    _displayComplete.Set(1);
                 }
             }
         }
@@ -1431,6 +1453,7 @@ public sealed partial class Gxm : HleModule
         _spareHeldDraws = draws;
     }
     static readonly bool DisplayQueueStrict = Environment.GetEnvironmentVariable(EnvVars.DisplayQueueStrict) == "1";
+    static readonly bool DisplayQueueLoose = Environment.GetEnvironmentVariable(EnvVars.DisplayQueueStrict) == "0";
 
     static readonly string? DisplayEarlyMode = Environment.GetEnvironmentVariable(EnvVars.DisplayEarlySignal);
     static readonly bool DisplayEarlySignal = DisplayEarlyMode == "1";
@@ -1447,19 +1470,31 @@ public sealed partial class Gxm : HleModule
         if (_displayQueue == null) return ERR_UNINITIALIZED;
         EndFrameGates();
         if (UbAudit) AuditFrameEnd();
+        long tq = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool waitsForTheCallback = WaitsForTheCallback;
+        if (waitsForTheCallback)
+        {
+            // libgxm waits first and reads the callback data after the wait
+            WaitForTheCallback();
+        }
+
         uint size = Math.Max(_displayDataSize, 4);
         uint copy = Emu.Memory.Alloc(size, "gxm display data", MemoryRegion.User, 16);
         if (callbackData != 0) GuestMemory.Copy(copy, callbackData, _displayDataSize);
-        // VITASHARP_DISPLAY_QUEUE_STRICT=1 (A/B): at most displayQueueMaxPendingCount entries queued or being flipped, as
-        // in Vita3K; by default a pending count of 1 still allows one queued entry plus the one the display thread holds
-        long tq = System.Diagnostics.Stopwatch.GetTimestamp();
         bool early = _earlyAuto?.Early ?? DisplayEarlySignal;
-        using (Scheduler.Block()) using (FrameLedger.Time(FrameLedger.Cat.GuestGpuWait))
-            lock (_displayLock)
-            {
-                while (DisplayQueueStrict && _displayPending >= _displayMaxInFlight && Emu.Running) Monitor.Wait(_displayLock, 50);
-                _displayPending++;
-            }
+        if (!waitsForTheCallback)
+        {
+            // VITASHARP_DISPLAY_QUEUE_STRICT=1 (A/B): at most displayQueueMaxPendingCount entries queued or being flipped,
+            // as in Vita3K; by default a pending count of 2 or 3 allows one more entry, the one blocked in the queue below
+            tq = System.Diagnostics.Stopwatch.GetTimestamp();
+            using (Scheduler.Block()) using (FrameLedger.Time(FrameLedger.Cat.GuestGpuWait))
+                lock (_displayLock)
+                {
+                    while (DisplayQueueStrict && _displayPending >= _displayMaxInFlight && Emu.Running) Monitor.Wait(_displayLock, 50);
+                    _displayPending++;
+                }
+        }
+
         GpuQueue.CountGuestWait(GpuQueue.GuestWait.DisplayQueue, tq);
         // the queue has pendingCount-1 slots: when the render thread runs ahead it blocks here until the display thread
         // flips, and that wait must not hold an emulated core (it starved every lower-priority thread, e.g. God of
@@ -1487,6 +1522,56 @@ public sealed partial class Gxm : HleModule
         GpuQueue.CountGuestWait(GpuQueue.GuestWait.DisplayQueue, t0);
         if (_earlyAuto != null) FeedEarlyAuto(tq);
         return 0;
+    }
+
+    /// <summary>
+    /// sceGxmDisplayQueueAddEntry with a pending count of 1 (<see cref="WaitsForTheCallback"/>): takes the pending slot
+    /// once the previous entry's callback has returned, as libgxm 3.74 does (0x8100B578: while write - read equals the
+    /// count, sceKernelWaitEventFlag(Complete, 1, OR | CLEAR_PAT); the display thread moves the read index after the
+    /// callback and sets the flag). The calling thread waits in the thread manager, like any event flag wait: no lock
+    /// held, its core free, threads of any priority run meanwhile, and the thread's stop ends the wait.
+    /// </summary>
+    void WaitForTheCallback()
+    {
+        long start = 0;
+        while (true)
+        {
+            lock (_displayLock)
+            {
+                if (_displayPending < _displayMaxInFlight)
+                {
+                    _displayPending++;
+                    break;
+                }
+            }
+
+            if (start == 0)
+            {
+                start = System.Diagnostics.Stopwatch.GetTimestamp();
+            }
+
+            int waited;
+            using (FrameLedger.Time(FrameLedger.Cat.GuestGpuWait))
+            {
+                waited = _displayComplete.WaitFlag(1, EventFlag.WaitOr | EventFlag.WaitClearPat, default, default);
+            }
+
+            if (waited != SceError.OK)
+            {
+                Log.Warn($"sceGxmDisplayQueueAddEntry: the wait for the display callback ended with 0x{waited:X8}");
+                lock (_displayLock)
+                {
+                    _displayPending++;
+                }
+
+                break;
+            }
+        }
+
+        if (start != 0)
+        {
+            GpuQueue.CountDisplayCallbackWait(ProcessScope.CurrentPid, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+        }
     }
 
     /// <summary>One frame for <see cref="AdaptiveEarlySignal"/>: the interval between entries and the time the game was

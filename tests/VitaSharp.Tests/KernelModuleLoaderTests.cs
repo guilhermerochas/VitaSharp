@@ -54,7 +54,7 @@ public sealed class KernelModuleLoaderTests(GuestMemoryFixture fixture) : IDispo
         string path = Write("provider.skprx", Provider());
         Config($"*KERNEL\n{path}\n");
         List<string> results = _harness.Emu.LoadPlugins();
-        Assert.Equal([$"{path}: loaded and started (TestKernelProvider)"], results);
+        Assert.Equal([$"{path}: loaded and started (plugin)"], PluginLabels.Anon(results));
         LoadedModule m = Loaded(path);
         Assert.True(m.IsKernel);
         Assert.True(m.Started);
@@ -104,7 +104,7 @@ public sealed class KernelModuleLoaderTests(GuestMemoryFixture fixture) : IDispo
         string noResident = Write("noresident.skprx", Provider(startStatus: 1));
         Config($"*KERNEL\n{failed}\n{noResident}\n");
         List<string> results = _harness.Emu.LoadPlugins();
-        Assert.Equal($"{failed}: not started: module_start of TestKernelProvider returned 0x2, unloaded", results[0]);
+        Assert.Equal($"{failed}: not started: module_start of plugin returned 0x2, unloaded", PluginLabels.Anon(results[0]));
         Assert.StartsWith($"{noResident}: started and unloaded", results[1]);
         Assert.DoesNotContain(HleHarness.KernelModules(_harness.Emu).Values, m => m.IsKernel);
         // the exports went with them
@@ -193,12 +193,12 @@ public sealed class KernelModuleLoaderTests(GuestMemoryFixture fixture) : IDispo
         emu.TitleId = "shell";
 
         Assert.Equal(Emulator.ShellProcessTitleId, emu.ProcessTitleId);
-        Assert.Equal([$"{kernel}: loaded and started (TestKernelProvider)", $"{shell}: loaded (PluginShell)", $"{all}: loaded (PluginAll)"],
-                     emu.LoadPlugins());
+        Assert.Equal([$"{kernel}: loaded and started (plugin)", $"{shell}: loaded (plugin)", $"{all}: loaded (plugin)"],
+                     PluginLabels.Anon(emu.LoadPlugins()));
 
         // the next process: the kernel ones are there already
         emu.RunsOnSystemCore = false;
         emu.TitleId = "NPXS10015";
-        Assert.Equal([$"{all}: loaded (PluginAll)", $"{settings}: loaded (PluginSettings)"], emu.LoadPlugins());
+        Assert.Equal([$"{all}: loaded (plugin)", $"{settings}: loaded (plugin)"], PluginLabels.Anon(emu.LoadPlugins()));
     }
 }

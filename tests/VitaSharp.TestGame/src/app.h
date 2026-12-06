@@ -46,14 +46,19 @@ int app_run_dialog(const char *title, int (*getStatus)(void), int timeoutSeconds
 void test_graphics_run(void);
 /* Programmable blending of native-colour programs (test_graphics_fetch.c), run by test_graphics_run. */
 void test_graphics_fetch_run(void);
+/* The near plane and programs that write their own depth (test_graphics_near.c), run by test_graphics_run. */
+void test_graphics_near_run(void);
 void test_input_run(int timeoutSeconds);
 void test_input_live_screen(void);
 void test_audio_run(void);
 void test_video_run(void);
 void test_files_run(void);
 void test_threads_run(void);
+void test_vfp_nan_run(void);
 void test_system_run(bool withDialogs);
 void test_perf_run(int seconds, bool interactive);
 void test_kplugin_run(void);
+/* The GXM display queue with displayQueueMaxPendingCount 1 and 2: runs before the app initialises GXM. */
+void test_display_queue_run(void);
 
 #endif

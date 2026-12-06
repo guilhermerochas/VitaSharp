@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <psp2/appmgr.h>
 #include <psp2/apputil.h>
 #include <psp2/common_dialog.h>
 #include <psp2/display.h>
@@ -32,6 +33,10 @@
 /* VitaSDK ships the stubs of these two (libSceAppMgr_stub) but no declarations. */
 int sceAppMgrSuspendUntilActivated(void);
 int sceAppMgrEnableCoredumpForTest(void);
+int sceAppMgrAppDataMountById(int id, const char *titleid, const char *mount_point);
+int sceAppMgrAppDataMount(int id, const char *mount_point);
+int sceAppMgrUmount(const char *mount_point);
+int _sceAppMgrTrophyMount(int id, SceUID pid, char *mount_point);
 
 static uint8_t g_netMemory[NET_MEMORY_SIZE];
 static SceWChar16 g_imeBuffer[SCE_IME_DIALOG_MAX_TEXT_LENGTH + 1];
@@ -569,6 +574,123 @@ static void check_appmgr(void)
     int coredumpResult = sceAppMgrEnableCoredumpForTest();
     result_check(AREA, "appmgr_enable_coredump_for_test_refused", coredumpResult == (int)0x8080201F, "0x%08X",
                  (unsigned int)coredumpResult);
+
+    /*
+     * The PSM data mounts (106 content, 107 data) are for PSM and system programs: FW 3.74 appmgr asks
+     * ksceSblACMgrIsPSMProgram and ksceSblACMgrIsSystemProgram about the caller before it reads the arguments, so this
+     * game gets 0x80800009 with a valid PSM title ID and mount point, and with none.
+     */
+    char mountPoint[16];
+    memset(mountPoint, 0, sizeof(mountPoint));
+    int contentResult = sceAppMgrAppDataMountById(106, "NPXS10001", mountPoint);
+    int dataResult = sceAppMgrAppDataMountById(107, "NPXS10001", mountPoint);
+    result_check(AREA, "appmgr_psm_mounts_refused",
+                 contentResult == (int)0x80800009 && dataResult == (int)0x80800009 && mountPoint[0] == 0,
+                 "106 0x%08X 107 0x%08X mount '%s'", (unsigned int)contentResult, (unsigned int)dataResult, mountPoint);
+    int noArgumentsResult = sceAppMgrAppDataMountById(106, NULL, NULL);
+    result_check(AREA, "appmgr_psm_mount_caller_checked_first", noArgumentsResult == (int)0x80800009, "0x%08X",
+                 (unsigned int)noArgumentsResult);
+
+    /*
+     * FW 3.74 appmgr asks who calls before the arguments for the other mounts too: 110 (ux0:appmeta) is the shell's (and
+     * one service's), 302 (the user's trophy file) the shell's alone, so this program gets 0x80800009, even without a
+     * mount point; 100 (the photo folder) has no such rule and still mounts for anyone.
+     */
+    char shellMount[16];
+    memset(shellMount, 0, sizeof(shellMount));
+    int appMetaResult = sceAppMgrAppDataMountById(110, "NPXS10001", shellMount);
+    int trophyResult = _sceAppMgrTrophyMount(302, 0, shellMount);
+    int appMetaNoArgumentsResult = sceAppMgrAppDataMountById(110, NULL, NULL);
+    result_check(AREA, "appmgr_shell_mounts_refused",
+                 appMetaResult == (int)0x80800009 && trophyResult == (int)0x80800009 &&
+                     appMetaNoArgumentsResult == (int)0x80800009 && shellMount[0] == 0,
+                 "110 0x%08X 302 0x%08X 110 no arguments 0x%08X mount '%s'", (unsigned int)appMetaResult,
+                 (unsigned int)trophyResult, (unsigned int)appMetaNoArgumentsResult, shellMount);
+    char photoMount[16];
+    memset(photoMount, 0, sizeof(photoMount));
+    int photoResult = sceAppMgrAppDataMount(100, photoMount);
+    int photoUmountResult = photoResult == 0 ? sceAppMgrUmount(photoMount) : -1;
+    result_check(AREA, "appmgr_game_mount_still_mounts", photoResult == 0 && photoMount[0] != 0 && photoUmountResult == 0,
+                 "100 0x%08X mount '%s' umount 0x%08X", (unsigned int)photoResult, photoMount,
+                 (unsigned int)photoUmountResult);
+}
+
+/*
+ * Launch requests by URI. SceAppMgr 3.74 (0x8100dda0) queues the URI on a new application entry with the
+ * SceAppMgrLaunchParam's +0x10 callback, which it notifies with 0 when the launched application takes the parameter and
+ * with 0x8080201B when the entry goes away with the parameter still queued (0x810121fc). A scheme nothing handles
+ * never starts anything, so its entry is discarded: the call answers 0 and the callback runs once with 0x8080201B (the
+ * PSM runtime waits for exactly that after settings_dlg:recover_psm_license). Without a parameter, or with -1 as its
+ * callback, there is nothing to notify.
+ */
+#define URI_ENTRY_DISCARDED ((int)0x8080201B)
+#define URI_UNHANDLED "vstest-unhandled:check"
+
+typedef struct UriLaunchParam
+{
+    SceSize size;
+    unsigned int flags;
+    SceUID unused8;
+    SceUID startCallback;
+    SceUID parameterCallback;
+    SceUID unused14;
+    unsigned int reserved[10];
+} UriLaunchParam;
+
+/* VitaSDK ships the stub of this one (libSceAppMgr_stub) but no declaration. */
+int sceAppMgrLaunchAppByUri2(const char *uri, UriLaunchParam *param);
+
+static volatile int g_uriCalls;
+static volatile int g_uriArgument;
+
+static int uri_callback(int notifyId, int notifyCount, int notifyArg, void *common)
+{
+    (void)notifyId;
+    (void)notifyCount;
+    (void)common;
+    g_uriCalls++;
+    g_uriArgument = notifyArg;
+    return 0;
+}
+
+static void fill_uri_param(UriLaunchParam *param, SceUID callback)
+{
+    memset(param, 0, sizeof(*param));
+    param->size = sizeof(*param);
+    param->flags = 0x60000;
+    param->unused8 = -1;
+    param->startCallback = -1;
+    param->parameterCallback = callback;
+    param->unused14 = -1;
+}
+
+static void check_appmgr_launch_by_uri(void)
+{
+    g_uriCalls = 0;
+    g_uriArgument = 0;
+    SceUID callback = sceKernelCreateCallback("vstest_uri", 0, uri_callback, NULL);
+
+    int plain = sceAppMgrLaunchAppByUri(0x20000, URI_UNHANDLED);
+    UriLaunchParam param;
+    fill_uri_param(&param, -1);
+    int noCallback = sceAppMgrLaunchAppByUri2(URI_UNHANDLED, &param);
+    sceKernelCheckCallback();
+    int callsWithout = g_uriCalls;
+    result_check(AREA, "appmgr_uri_without_callback_notifies_nothing", plain == 0 && noCallback == 0 && callsWithout == 0,
+                 "plain 0x%08X, callback -1 0x%08X, %d calls", (unsigned int)plain, (unsigned int)noCallback,
+                 callsWithout);
+
+    fill_uri_param(&param, callback);
+    int withCallback = sceAppMgrLaunchAppByUri2(URI_UNHANDLED, &param);
+    sceKernelCheckCallback();
+    result_check(AREA, "appmgr_uri_callback_told_entry_discarded",
+                 callback > 0 && withCallback == 0 && g_uriCalls == 1 && g_uriArgument == URI_ENTRY_DISCARDED,
+                 "0x%08X, %d calls, argument 0x%08X", (unsigned int)withCallback, g_uriCalls,
+                 (unsigned int)g_uriArgument);
+    if (callback > 0)
+    {
+        sceKernelDeleteCallback(callback);
+    }
 }
 
 /*
@@ -634,6 +756,7 @@ void test_system_run(bool withDialogs)
         check_registry_reset_backup_system_only();
         check_psm_only_module();
         check_appmgr();
+        check_appmgr_launch_by_uri();
         check_mgvideo_refused();
         check_marlin_refused();
         return;
