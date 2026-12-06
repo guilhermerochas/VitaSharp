@@ -277,9 +277,16 @@ public static class FramesFile
         var list = new List<Frame>();
         using FileStream s = File.OpenRead(path);
         Span<byte> head = stackalloc byte[12];
-        if (s.Read(head) < 12 || !head[..8].SequenceEqual(Magic))
+        int got = s.ReadAtLeast(head, 12, throwOnEndOfStream: false);
+        int magicBytes = Math.Min(got, 8);
+        if (!head[..magicBytes].SequenceEqual(Magic[..magicBytes]))
         {
             throw new InvalidDataException($"{path}: not a VitaSharp frames file");
+        }
+
+        if (got < 12)
+        {
+            return list; // cut inside its header (the process died before anything else reached the file): no frames
         }
 
         byte[] lenBuf = new byte[4];

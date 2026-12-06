@@ -285,6 +285,113 @@ public sealed class GpuDumpTests(GuestMemoryFixture fixture) : IDisposable
         }
     }
 
+    /// <summary>
+    /// A GPU dump recorded with a flush interval (the session capture's, so a process that dies leaves its dump) reaches
+    /// the disk while it records: the frames presented so far read from the file before the recording ends, and the
+    /// finished file holds the same records as one recorded without it (the flush changes when the bytes go out, not
+    /// the bytes). Without it the chunks stayed in the 1 MB file buffer until the end.
+    /// </summary>
+    [Fact]
+    public async Task ADumpWithAFlushIntervalIsOnDiskWhileItRecords()
+    {
+        uint buf = fixture.Memory.Alloc(0x4000, "gpudump flush test");
+        GuestMemory.Fill(buf, 0x21, 0x4000);
+        Directory.CreateDirectory(_dir);
+        var records = new Dictionary<int, byte[]>();
+        foreach (int interval in new[] { 1000, 0 })
+        {
+            using var queue = new GpuQueue();
+            queue.Backend = new FakeBackend();
+            string path = Path.Combine(_dir, $"flush{interval}.vsgd");
+            var frame = new DisplayFrame(0x60000000, 960, 960, 544, 0);
+            var rec = GpuDumpRecorder.Start(new GpuDumpOptions { Path = path, Queue = queue, FlushIntervalMs = interval });
+            Assert.NotNull(rec);
+            queue.Submit(new PresentCommand { Frame = frame }); // the recording starts after it
+            for (int f = 0; f < 3; f++)
+            {
+                DrawCommand d = Draw([1, 2, 3], [], buf + (uint)(f * 0x1000));
+                d.IndexCount = 0x100;
+                queue.Submit(d);
+                queue.Submit(new PresentCommand { Frame = frame });
+            }
+
+            queue.WaitIdle();
+            if (interval > 0)
+            {
+                HleHarness.Until(() => PresentsOnDisk(path) == 3, "the dump's frames to reach the disk while recording");
+            }
+
+            rec!.Stop();
+            queue.Submit(new PresentCommand { Frame = frame });
+            queue.WaitIdle();
+            GpuDumpResult result = await rec.Completion.WaitAsync(TimeSpan.FromSeconds(60));
+            Assert.Null(result.Error);
+            Assert.Equal(4, result.Frames);
+            Assert.True(interval > 0 ? result.Flushes >= 1 : result.Flushes == 0, $"{result.Flushes} periodic flushes with an interval of {interval} ms");
+            records[interval] = RecordBytes(path);
+        }
+
+        Assert.Equal(records[0], records[1000]);
+    }
+
+    /// <summary>The presents readable from a dump as it is on disk now (shared with its writer).</summary>
+    private static int PresentsOnDisk(string path)
+    {
+        byte[] bytes;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var copy = new MemoryStream();
+            stream.CopyTo(copy);
+            bytes = copy.ToArray();
+        }
+        catch (IOException)
+        {
+            return 0;
+        }
+
+        try
+        {
+            int presents = 0;
+            using var reader = new GpuDumpReader(new MemoryStream(bytes));
+            while (reader.Next())
+            {
+                if (reader.Kind == GpuDumpRecord.Present)
+                {
+                    presents++;
+                }
+            }
+
+            return presents;
+        }
+        catch (InvalidDataException)
+        {
+            return 0; // the header is not on disk yet (and the reader of a cut header threw before)
+        }
+    }
+
+    /// <summary>The records of a dump (kinds, memory addresses and bytes, draws' index addresses): what a replay sees.</summary>
+    private static byte[] RecordBytes(string path)
+    {
+        using var reader = new GpuDumpReader(path);
+        var all = new MemoryStream();
+        while (reader.Next())
+        {
+            all.WriteByte((byte)reader.Kind);
+            if (reader.Kind == GpuDumpRecord.Memory)
+            {
+                all.Write(BitConverter.GetBytes(reader.Address));
+                all.Write(reader.Data);
+            }
+            else if (reader.Command is DrawCommand draw)
+            {
+                all.Write(BitConverter.GetBytes(draw.IndexAddress));
+            }
+        }
+
+        return all.ToArray();
+    }
+
     [Fact]
     public void RejectsOtherFilesAndNewerVersions()
     {

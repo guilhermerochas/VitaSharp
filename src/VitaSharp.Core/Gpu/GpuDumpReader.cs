@@ -38,10 +38,24 @@ public sealed class GpuDumpReader : IDisposable
     public GpuDumpReader(Stream input)
     {
         _input = input;
-        Header = GpuDumpCodec.ReadFileHeader(input, out uint v);
+        if (GpuDumpCodec.TryReadFileHeader(input, out GpuDumpHeader? header, out uint v))
+        {
+            Header = header;
+        }
+        else
+        {
+            // cut inside the header (the recording process died at once): a dump without records
+            Header = new GpuDumpHeader();
+            v = GpuDumpFormat.Version;
+            EndsInsideHeader = true;
+        }
+
         Version = v;
         _codec.ReadVersion = v;
     }
+
+    /// <summary>The file ends inside its header (a recording cut at its very start): <see cref="Next"/> finds nothing.</summary>
+    public bool EndsInsideHeader { get; }
 
     /// <summary>False at the end of the dump.</summary>
     /// <summary>The draw's uniform blocks go into a <see cref="UniformArena"/> slice, as a live draw's (a renderer binds
@@ -115,6 +129,11 @@ public sealed class GpuDumpReader : IDisposable
 
     public bool Next()
     {
+        if (EndsInsideHeader)
+        {
+            return false;
+        }
+
         while (true)
         {
             while (_cur.AtEnd)

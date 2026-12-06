@@ -1181,21 +1181,52 @@ public sealed class GpuDumpCodec
 
     public static GpuDumpHeader ReadFileHeader(Stream input, out uint version)
     {
-        Span<byte> b = stackalloc byte[16];
-        if (input.ReadAtLeast(b, 16, throwOnEndOfStream: false) < 16 || !b[..8].SequenceEqual(GpuDumpFormat.Magic))
+        if (!TryReadFileHeader(input, out GpuDumpHeader? header, out version))
         {
             throw new InvalidDataException("not a VitaSharp GPU dump (bad magic)");
         }
 
-        version = BinaryPrimitives.ReadUInt32LittleEndian(b[8..]);
-        if (version == 0 || version > GpuDumpFormat.Version)
+        return header;
+    }
+
+    /// <summary>
+    /// Reads the file header; false when the file ends inside it (a dump whose process died before its header reached
+    /// the file: no records), with what is there of it matching a header. Throws for another file or a newer version.
+    /// </summary>
+    public static bool TryReadFileHeader(Stream input, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out GpuDumpHeader? header, out uint version)
+    {
+        header = null;
+        version = 0;
+        Span<byte> b = stackalloc byte[16];
+        int got = input.ReadAtLeast(b, 16, throwOnEndOfStream: false);
+        int magicBytes = Math.Min(got, 8);
+        if (!b[..magicBytes].SequenceEqual(GpuDumpFormat.Magic[..magicBytes]))
         {
-            throw new InvalidDataException($"GPU dump version {version} is newer than this build supports ({GpuDumpFormat.Version})");
+            throw new InvalidDataException("not a VitaSharp GPU dump (bad magic)");
+        }
+
+        if (got >= 12)
+        {
+            version = BinaryPrimitives.ReadUInt32LittleEndian(b[8..]);
+            if (version == 0 || version > GpuDumpFormat.Version)
+            {
+                throw new InvalidDataException($"GPU dump version {version} is newer than this build supports ({GpuDumpFormat.Version})");
+            }
+        }
+
+        if (got < 16)
+        {
+            return false;
         }
 
         int len = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(b[12..]));
         byte[] text = new byte[len];
-        input.ReadExactly(text);
-        return GpuDumpHeader.Parse(Encoding.UTF8.GetString(text));
+        if (input.ReadAtLeast(text, len, throwOnEndOfStream: false) < len)
+        {
+            return false;
+        }
+
+        header = GpuDumpHeader.Parse(Encoding.UTF8.GetString(text));
+        return true;
     }
 }

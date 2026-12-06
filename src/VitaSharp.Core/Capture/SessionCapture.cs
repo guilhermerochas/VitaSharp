@@ -222,6 +222,17 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         public readonly List<(PresentInfo Info, byte Flags, int Bytes)> Frames = new();
         public readonly List<string> Notes = new();
         public FileStream? FramesFile;
+        /// <summary>input.tsv while recording: the events appended at each flush (encoder thread only), so a process
+        /// that dies leaves them on disk; the stop writes the file again whole.</summary>
+        public StreamWriter? InputFile;
+        /// <summary>How many of <see cref="Input"/> are in <see cref="InputFile"/> (under the capture's lock).</summary>
+        public int InputWritten;
+        /// <summary>The crash-safe flushes (<see cref="CaptureCrashSafety.FlushIntervalMs"/>): the last one's
+        /// timestamp, how many, their time in all (encoder thread).</summary>
+        public long LastFlushTicks, FlushTicks;
+        public int Flushes;
+        /// <summary>The "capture in progress" control file (null when it could not be written).</summary>
+        public string? ControlFile;
         public long FrameBytes;
         public long StartNs, StopNs, StartFlip, StopFlip, StartUs, StopUs;
         public DateTime StartTime, StopTime;
@@ -929,8 +940,25 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
     private void EncoderLoop(BlockingCollection<Work> q)
     {
         var enc = new FramesFile.Encoder();
-        foreach (Work work in q.GetConsumingEnumerable())
+        long flushTicks = CaptureCrashSafety.FlushIntervalMs * Stopwatch.Frequency / 1000;
+        while (true)
         {
+            // no work for a flush interval (a game that stopped presenting): what the recording has is flushed now
+            if (!q.TryTake(out Work work, CaptureCrashSafety.FlushIntervalMs))
+            {
+                if (q.IsCompleted)
+                {
+                    break;
+                }
+
+                if (Volatile.Read(ref _rec) is { } idle)
+                {
+                    FlushRecording(idle);
+                }
+
+                continue;
+            }
+
             try
             {
                 switch (work.Kind)
@@ -987,11 +1015,18 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
                         break;
                     }
                     case WorkKind.Close:
+                        CloseCrashSafeInput(work.Rec!);
                         work.Rec!.FramesFile?.Dispose();
                         work.Rec.FramesFile = null;
                         enc.ForceKey();
                         work.Done?.Set();
                         break;
+                }
+
+                // a recording's files reach the system every flush interval (one timestamp read per picture otherwise)
+                if (work.Kind != WorkKind.Close && work.Rec is { } recording && Stopwatch.GetTimestamp() - recording.LastFlushTicks >= flushTicks)
+                {
+                    FlushRecording(recording);
                 }
             }
             catch (Exception e)
@@ -1020,6 +1055,119 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         lock (r.Frames)
         {
             r.Frames.Add((info, flags, data.Length));
+        }
+    }
+
+    // ------------------------------------------------------------------ crash-safe files
+
+    /// <summary>The input events not yet in input.tsv, taken at a flush (encoder thread; reused).</summary>
+    private readonly List<InputEvent> _inputBatch = new();
+
+    /// <summary>
+    /// The start of a recording's crash-safe files: input.tsv opened for appending (its header now), and the "capture in
+    /// progress" control file (<see cref="CaptureCrashSafety"/>) with this process, the folder and the session log's
+    /// length now, so whoever finds the process dead can close the folder from the log written since. A file that
+    /// cannot be written leaves a note; the recording goes on.
+    /// </summary>
+    private void OpenCrashSafeFiles(Recording r, string reason)
+    {
+        try
+        {
+            var stream = new FileStream(Path.Combine(r.Dir, "input.tsv"), FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            r.InputFile = new StreamWriter(stream);
+            r.InputFile.WriteLine(InputEvent.Header);
+            r.InputFile.Flush();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            r.InputFile = null;
+            r.Notes.Add($"input.tsv not appended while recording: {e.Message}");
+        }
+
+        try
+        {
+            Log.Flush();
+            string? logPath = _options.LogFile?.Invoke();
+            r.ControlFile = CaptureCrashSafety.WriteControl(CaptureCrashSafety.ForThisProcess(r.Dir, logPath, _emu.TitleId, reason));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            r.ControlFile = null;
+            r.Notes.Add($"no capture-in-progress control file: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The periodic flush of a recording (encoder thread): frames.vsfr's buffer goes to the system and the input events
+    /// since the last flush are appended to input.tsv. To the system, not to the disk: a process that dies keeps what
+    /// the system holds (only a power loss would lose it), and a flush to the disk every second would cost far more.
+    /// </summary>
+    private void FlushRecording(Recording r)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        try
+        {
+            r.FramesFile?.Flush();
+            AppendInput(r);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            Log.WarnOnce("capture-flush", $"[capture] periodic flush: {e.Message}");
+        }
+
+        long t1 = Stopwatch.GetTimestamp();
+        r.LastFlushTicks = t1;
+        r.FlushTicks += t1 - t0;
+        r.Flushes++;
+    }
+
+    private void AppendInput(Recording r)
+    {
+        if (r.InputFile is not { } writer)
+        {
+            return;
+        }
+
+        lock (_lock)
+        {
+            for (int i = r.InputWritten; i < r.Input.Count; i++)
+            {
+                _inputBatch.Add(r.Input[i]);
+            }
+
+            r.InputWritten = r.Input.Count;
+        }
+
+        if (_inputBatch.Count == 0)
+        {
+            return;
+        }
+
+        foreach (InputEvent inputEvent in _inputBatch)
+        {
+            writer.WriteLine(inputEvent.ToString());
+        }
+
+        _inputBatch.Clear();
+        writer.Flush();
+    }
+
+    /// <summary>The recording closes (encoder thread): the last input events are appended, then input.tsv is closed
+    /// (the stop writes it again whole).</summary>
+    private void CloseCrashSafeInput(Recording r)
+    {
+        try
+        {
+            AppendInput(r);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            Log.WarnOnce("capture-flush", $"[capture] periodic flush: {e.Message}");
+        }
+        finally
+        {
+            r.InputFile?.Dispose();
+            r.InputFile = null;
         }
     }
 
@@ -1135,6 +1283,9 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         };
         r.FramesFile = new FileStream(Path.Combine(dir, "frames.vsfr"), FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 20);
         FramesFile.WriteHeader(r.FramesFile);
+        r.FramesFile.Flush();
+        r.LastFlushTicks = Stopwatch.GetTimestamp();
+        OpenCrashSafeFiles(r, reason);
         Dir = dir;
         PreRollState? pre;
         string where = SafeWhere();
@@ -1224,6 +1375,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
                 Path = Path.Combine(dir, "gpu" + GpuDumpFormat.Extension),
                 Header = RedactHeader(_options.DumpHeader?.Invoke() ?? new GpuDumpHeader()),
                 MaxFrames = _options.DumpMaxFrames,
+                FlushIntervalMs = CaptureCrashSafety.FlushIntervalMs,
                 Finished = res =>
                 {
                     r.DumpResult = res;
@@ -1481,7 +1633,9 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
 
         Step(r, "input.tsv", () =>
         {
-            using var w = new StreamWriter(Path.Combine(dir, "input.tsv"));
+            // written again whole over the one appended while recording (shared: an encoder that did not close in
+            // time still has it open)
+            using var w = new StreamWriter(new FileStream(Path.Combine(dir, "input.tsv"), FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete));
             w.WriteLine(InputEvent.Header);
             foreach (InputEvent e in input)
             {
@@ -1574,6 +1728,12 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
             }
         }
         Log.Info(FormattableString.Invariant($"[capture] saved {zip ?? dir} in {saveClock.Elapsed.TotalSeconds:F1} s (analysis {analysisS:F1} s{(_hurry.IsCancellationRequested ? ", hurried: the window is closing" : "")})"));
+        // last: the capture is closed; a stop that failed before this leaves the control file for whoever closes it
+        if (r.ControlFile != null && !CaptureCrashSafety.RemoveControl(dir))
+        {
+            Log.Warn($"[capture] the capture-in-progress control file could not be removed: {Path.GetFileName(r.ControlFile)}");
+        }
+
         _options.Status?.Invoke(Localization.Loc.Format("CaptureSaved", zip ?? dir));
     }
 
@@ -1659,6 +1819,23 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         }
     }
 
+    /// <summary>
+    /// The session.txt line of the crash-safe recording: the control file the recording had while it ran (its name: the
+    /// file itself holds this computer's paths and stays out of the capture) and the periodic flushes of frames.vsfr,
+    /// input.tsv and gpu.vsgd with what they cost, so a capture closed after a crash can be told from a normal one and
+    /// the cost is measured in every capture.
+    /// </summary>
+    private static string CrashSafeLine(Recording r, double secs)
+    {
+        string control = r.ControlFile != null ? $"control file {Path.GetFileName(r.ControlFile)} while recording (removed at the end of the stop)" : "no control file (could not be written; see the notes)";
+        double flushMs = r.FlushTicks * 1000.0 / Stopwatch.Frequency;
+        string dump = r.DumpResult is { } d
+            ? FormattableString.Invariant($"; gpu{GpuDumpFormat.Extension} {d.Flushes} flushes, {d.FlushMs:F1} ms (writer thread)")
+            : "";
+        return FormattableString.Invariant(
+            $"crash-safe: {control}; frames.vsfr and input.tsv flushed every {CaptureCrashSafety.FlushIntervalMs} ms: {r.Flushes} flushes, {flushMs:F1} ms in all ({flushMs / Math.Max(secs, 0.001):F2} ms per second, encoder thread){dump}");
+    }
+
     private void WriteSession(Recording r, long cpuMs)
     {
         var sb = new StringBuilder();
@@ -1708,6 +1885,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         int pre = r.Frames.Count(f => (f.Flags & FramesFile.FlagPreRoll) != 0);
         sb.AppendLine(FormattableString.Invariant($"frames: {r.Frames.Count} presented ({pre} from the pre-roll), {r.FrameBytes / 1048576.0:F1} MB of pictures (QOI key pictures + deltas), {r.Frames.Count(f => (f.Flags & FramesFile.FlagNoPicture) != 0)} without a picture (the encoder fell behind)"));
         sb.AppendLine($"input: {r.Input.Count} events, {r.RandomCalls} random-number results");
+        sb.AppendLine(CrashSafeLine(r, secs));
         // the touch path since the emulator started: raw host events and what the touch driver handed the guest
         sb.AppendLine(Input.TouchDiagnostics.Describe());
         sb.AppendLine($"files: {r.FilesSummary ?? "none recorded"}");

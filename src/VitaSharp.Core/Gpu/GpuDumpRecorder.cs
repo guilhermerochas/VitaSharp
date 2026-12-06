@@ -40,6 +40,10 @@ public sealed class GpuDumpOptions
     public Action<GpuDumpResult>? Finished;
     /// <summary>Called on the GPU worker when recording actually starts.</summary>
     public Action<GpuDumpRecorder>? Started;
+    /// <summary>The written chunks reach the system at least this often while recording (0 = only at the end): a
+    /// process that dies leaves a dump readable up to its last flushed chunk (the session capture's crash-safe files).
+    /// Only when the file goes to the system changes; its bytes are the same.</summary>
+    public int FlushIntervalMs;
 }
 
 public sealed class GpuDumpResult
@@ -49,6 +53,10 @@ public sealed class GpuDumpResult
     public (long Inline, long Refs, long Deltas, long RawBytes, long StoredBytes) Uniforms;
     public long FirstPresent, LastPresent;
     public double Seconds, WorkerMs, TapMs, WriterMs, WriterWaitMs;
+    /// <summary>The periodic flushes of the file while recording (<see cref="GpuDumpOptions.FlushIntervalMs"/>) and
+    /// their time on the writer thread.</summary>
+    public long Flushes;
+    public double FlushMs;
     public string? Error;
 
     public override string ToString() =>
@@ -670,15 +678,53 @@ public sealed unsafe class GpuDumpRecorder
         }
     });
 
+    /// <summary>The file's buffer goes to the system (writer thread); returns the timestamp after it.</summary>
+    private long PeriodicFlush()
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        _file!.Flush();
+        long t1 = Stopwatch.GetTimestamp();
+        _result.Flushes++;
+        _result.FlushMs += (t1 - t0) * 1000.0 / Stopwatch.Frequency;
+        return t1;
+    }
+
     private void WriterLoop()
     {
         try
         {
-            foreach (Task<byte[]> chunk in _out.GetConsumingEnumerable())
+            int interval = _options.FlushIntervalMs > 0 ? _options.FlushIntervalMs : Timeout.Infinite;
+            long intervalTicks = _options.FlushIntervalMs * Stopwatch.Frequency / 1000;
+            long lastFlush = Stopwatch.GetTimestamp();
+            bool unflushed = false;
+            while (true)
             {
+                if (!_out.TryTake(out Task<byte[]>? chunk, interval))
+                {
+                    if (_out.IsCompleted)
+                    {
+                        break;
+                    }
+
+                    // no chunk for a whole interval (a game that stopped presenting): what was written goes out now
+                    if (unflushed)
+                    {
+                        lastFlush = PeriodicFlush();
+                        unflushed = false;
+                    }
+
+                    continue;
+                }
+
                 byte[] bytes = chunk.GetAwaiter().GetResult();
                 _file!.Write(bytes);
                 Buffered(-bytes.Length);
+                unflushed = true;
+                if (interval != Timeout.Infinite && Stopwatch.GetTimestamp() - lastFlush >= intervalTicks)
+                {
+                    lastFlush = PeriodicFlush();
+                    unflushed = false;
+                }
             }
 
             _file!.Flush();
