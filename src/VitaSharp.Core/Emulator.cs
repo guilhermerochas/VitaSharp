@@ -362,13 +362,11 @@ public sealed partial class Emulator : IDisposable
         }
     }
 
-    /// <summary>Deletes a finished thread the kernel made for itself (module_start, process events) and gives back its
-    /// stack and TLS.</summary>
+    /// <summary>Deletes a finished thread the kernel made for itself (module_start, process events); its stack and TLS
+    /// go with it (<see cref="Kernel.Kernel.DeleteThread"/>).</summary>
     internal void DeleteFinishedKernelThread(GuestThread thread)
     {
         Kernel.DeleteThread(thread);
-        Memory.Free(thread.StackAddr);
-        Memory.Free(thread.TlsBase);
     }
 
     /// <summary>The kernel that holds the kernel modules: the system's kernel process (created now when needed).</summary>
