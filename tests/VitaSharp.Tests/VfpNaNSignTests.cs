@@ -28,7 +28,9 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
     private const uint DefaultNaN = 0x0200_0000;
     private const uint FlushToZero = 0x0100_0000;
     private const uint One = 0x3F80_0000;
+    private const uint Infinity = 0x7F80_0000;
     private const uint NegInfinity = 0xFF80_0000;
+    private const ulong InfinityD = 0x7FF0_0000_0000_0000;
     private const ulong NegInfinityD = 0xFFF0_0000_0000_0000;
     private const uint QuietA = 0x7FC4_50B4;
     private const uint NegQuietA = 0xFFC4_50B4;
@@ -76,6 +78,14 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
         { 0xEE201A20, FlushToZero, 0x00000001, NegInfinity, One, 0x7FC00000, "vmul under FZ: denormal (flushed) * -inf" },
         { 0xEE201A60, Ieee, NegInfinity, 0, One, 0xFFC00000, "vnmul: -(-inf * 0) negates the default NaN" },
         { 0xEE201A20, DefaultNaN, NegInfinity, 0, One, 0x7FC00000, "vmul under DN: the default NaN" },
+        { 0xEE301A20, Ieee, Infinity, NegInfinity, One, 0x7FC00000, "vadd: inf + -inf, the default NaN (FPAdd)" },
+        { 0xEE301A60, Ieee, Infinity, Infinity, One, 0x7FC00000, "vsub: inf - inf, the default NaN (FPSub)" },
+        { 0xEE301A60, FlushToZero, NegInfinity, NegInfinity, One, 0x7FC00000, "vsub under FZ: -inf - -inf" },
+        { 0xEE001A20, Ieee, Infinity, One, NegInfinity, 0x7FC00000, "vmla: -inf + inf * 1, the sum's default NaN" },
+        { 0xEE001A60, Ieee, Infinity, One, Infinity, 0x7FC00000, "vmls: inf - inf * 1, the sum's default NaN" },
+        { 0xEE101A20, Ieee, Infinity, One, Infinity, 0x7FC00000, "vnmls: -inf + inf * 1, the sum's default NaN" },
+        { 0xEE101A60, Ieee, Infinity, One, NegInfinity, 0x7FC00000, "vnmla: inf - inf * 1, the sum's default NaN" },
+        { 0xEE001A20, Ieee, 0x7F000000, 0x7F000000, NegInfinity, 0x7FC00000, "vmla: -inf + an overflowing product" },
     };
 
     /// <summary>Instruction (d2, d0, d1), FPSCR, d0, d1, d2, expected d2.</summary>
@@ -96,6 +106,10 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
         { 0xEE102B41, Ieee, NegInfinityD, 0, OneD, 0xFFF8000000000000, "vnmla.f64: -1 - (-inf * 0)" },
         { 0xEE202B01, Ieee, NegInfinityD, 0, OneD, 0x7FF8000000000000, "vmul.f64: -inf * 0, the default NaN" },
         { 0xEE202B41, Ieee, NegInfinityD, 0, OneD, 0xFFF8000000000000, "vnmul.f64: -(-inf * 0) negates the default NaN" },
+        { 0xEE302B01, Ieee, InfinityD, NegInfinityD, OneD, 0x7FF8000000000000, "vadd.f64: inf + -inf, the default NaN" },
+        { 0xEE302B41, Ieee, InfinityD, InfinityD, OneD, 0x7FF8000000000000, "vsub.f64: inf - inf, the default NaN" },
+        { 0xEE002B01, Ieee, InfinityD, OneD, NegInfinityD, 0x7FF8000000000000, "vmla.f64: -inf + inf * 1, the sum's default NaN" },
+        { 0xEE102B41, Ieee, InfinityD, OneD, NegInfinityD, 0x7FF8000000000000, "vnmla.f64: inf - inf * 1, the sum's default NaN" },
     };
 
     private void MapCode(uint ins)
@@ -262,6 +276,82 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
         83811, 83828, 83901, 83999,
     ];
 
+    /// <summary>
+    /// The samples whose sum generates a NaN: all under IEEE or FZ, an addition of opposite infinities in VADD/VSUB or
+    /// in the sum of VMLA/VMLS/VNMLA/VNMLS (the product rounded, so an overflowing product counts), no NaN operand.
+    /// FPAdd/FPSub return FPDefaultNaN() (0x7FC00000 / 0x7FF8000000000000) for that invalid operation (ARM ARM DDI
+    /// 0406C, A2.7); the handler kept the host's NaN, 0xFFC00000 / 0xFFF8000000000000 on x86 and the ARM default NaN on
+    /// an ARM64 host, so the digest depended on the host (CI 9668d29d: macOS arm64 0x8FED2D3569F7373B). 136 of 96000:
+    /// VMLA/VMLS/VNMLS/VNMLA f32 35, f64 99, VADD 1, VSUB 1, listed one by one from the results of 9668d29d on x64.
+    /// </summary>
+    private static readonly HashSet<int> s_sumNaNSamples =
+    [
+        354, 968, 1242, 2076, 2220, 2235, 2511, 3281, 8075, 8511, 8841, 9209, 9276, 9699, 10295, 10927, 11245,
+        11366, 11387, 16471, 16720, 16901, 17446, 18253, 18554, 19899, 19980, 24376, 24708, 25363, 25667, 26969,
+        27175, 27445, 27531, 49512, 57805, 64227, 64346, 64377, 64429, 64688, 64948, 65067, 65234, 65375, 65855,
+        65917, 66025, 66071, 66314, 66325, 66381, 66419, 66663, 66740, 67164, 67276, 67346, 67490, 67953, 72019,
+        72092, 72104, 72640, 72773, 72791, 72981, 73032, 73189, 73345, 73501, 73590, 73632, 74120, 74780, 75149,
+        75197, 75466, 75570, 75902, 75914, 75970, 80041, 80165, 80230, 80507, 80821, 80996, 81032, 81074, 81251,
+        81298, 81654, 81759, 81889, 82041, 82290, 82423, 82491, 82547, 82714, 82717, 82818, 82854, 82974, 83059,
+        83342, 83416, 83436, 83648, 83813, 83965, 88235, 88262, 88270, 88515, 88840, 89157, 89492, 89614, 89618,
+        89672, 89945, 89997, 90037, 90104, 90196, 90291, 90305, 90361, 90488, 90677, 91203, 91840, 91982,
+    ];
+
+    /// <summary>An operand as the instruction reads it: a denormal is a signed zero under FZ.</summary>
+    private static double Operand(bool single, uint mode, ulong v)
+    {
+        bool flush = (mode & FlushToZero) != 0;
+        if (single)
+        {
+            uint bits = (uint)v;
+            if (flush && (bits & 0x7F800000) == 0)
+            {
+                bits &= 0x80000000;
+            }
+
+            return BitConverter.UInt32BitsToSingle(bits);
+        }
+
+        if (flush && (v & 0x7FF0000000000000) == 0)
+        {
+            v &= 0x8000000000000000;
+        }
+
+        return BitConverter.UInt64BitsToDouble(v);
+    }
+
+    /// <summary>
+    /// True when the sample's sum (VADD/VSUB, or the sum of a multiply-accumulate with its product rounded to the
+    /// instruction's precision) adds opposite infinities. d0 = n (s0) and m (s1), d1 = acc (s2) for the single forms;
+    /// d0 = n, d1 = m, d2 = acc for the double forms. The samples have no NaN operand.
+    /// </summary>
+    private static bool IsSumOfOppositeInfinities(uint ins, uint mode, ulong d0, ulong d1, ulong d2)
+    {
+        bool single = (ins & 0x100) == 0;
+        ulong n = single ? (uint)d0 : d0, m = single ? d0 >> 32 : d1, acc = single ? (uint)d1 : d2;
+        double a = Operand(single, mode, n), b = Operand(single, mode, m), d = Operand(single, mode, acc);
+        uint opc1 = ((ins >> 21) & 4) | ((ins >> 20) & 3);
+        bool op = (ins & 0x40) != 0;
+        double x, y;
+        if (opc1 == 3)
+        {
+            x = a;
+            y = op ? -b : b;
+        }
+        else if (opc1 <= 1)
+        {
+            double product = single ? (float)((float)a * (float)b) : a * b;
+            x = opc1 == 1 ? -d : d;
+            y = op ? -product : product;
+        }
+        else
+        {
+            return false;
+        }
+
+        return double.IsInfinity(x) && double.IsInfinity(y) && Math.Sign(x) != Math.Sign(y);
+    }
+
     /// <summary>True when the multiply of the sample is infinity * zero (zero after FZ) and no operand is a NaN.</summary>
     private static bool IsInfinityTimesZeroWithoutNaN(bool single, uint mode, ulong d0, ulong d1, ulong d2)
     {
@@ -282,12 +372,14 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
     }
 
     /// <summary>
-    /// The NaN fix changes nothing else: 12 forms x 4 FPSCR modes x 2000 operand sets of edge values (zeros, denormals,
+    /// The NaN fixes change nothing else: 12 forms x 4 FPSCR modes x 2000 operand sets of edge values (zeros, denormals,
     /// the smallest normal, infinities, the products FZ rounds) and random non-NaN bits, run in the interpreter, the IL
     /// code and the x64 code. The three agree on every case; every result is hashed bit by bit, NaNs included, and the
-    /// digest is the one the code gave BEFORE the fix (release/20261129 cd334606, same cases). The only exceptions are
-    /// the samples in <see cref="s_productNaNSamples"/>: each must be an infinity * zero product without a NaN operand
-    /// and give the ARM default NaN now; the digest takes the old value for them, so any other changed bit fails.
+    /// digest is the one the code gave BEFORE the fix on x64 (release/20261129 cd334606, same cases). The only exceptions
+    /// are the samples in <see cref="s_productNaNSamples"/> (an infinity * zero product) and
+    /// <see cref="s_sumNaNSamples"/> (a sum of opposite infinities), none with a NaN operand: each must give the ARM
+    /// default NaN now; the digest takes x86's old NaN for them, so any other changed bit fails, and the digest is the
+    /// same on an x64 and an ARM64 host (the generated NaN no longer comes from the host).
     /// </summary>
     [Fact]
     public void ResultsWithoutNaNOperandsAreTheSameAsBeforeTheFix()
@@ -299,7 +391,9 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
         ulong digest = 0xCBF29CE484222325;
         int sampleIndex = 0;
         int productNaNs = 0;
+        int sumNaNs = 0;
         var wrongProductNaNs = new List<string>();
+        var wrongSumNaNs = new List<string>();
         var disagreements = new List<string>();
         CpuState* state = CpuState.Allocate();
         try
@@ -350,7 +444,20 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
                         }
 
                         ulong hashed = interpreted;
-                        if (s_productNaNSamples.Contains(sampleIndex))
+                        if (s_sumNaNSamples.Contains(sampleIndex))
+                        {
+                            // the sum's generated NaN: the ARM default NaN now, x86's NaN of the opposite sign before
+                            ulong sign = single ? 0x80000000ul : 0x8000000000000000ul;
+                            ulong armDefaultNaN = single ? 0x7FC00000ul : 0x7FF8000000000000ul;
+                            if (interpreted != armDefaultNaN || !IsSumOfOppositeInfinities(ins, mode, d0, d1, d2))
+                            {
+                                wrongSumNaNs.Add($"sample {sampleIndex} {ins:X8} fpscr {mode:X8}: 0x{interpreted:X}");
+                            }
+
+                            hashed = interpreted ^ sign;
+                            sumNaNs++;
+                        }
+                        else if (s_productNaNSamples.Contains(sampleIndex))
                         {
                             // the product's generated NaN: the ARM default NaN now (negated by VNMUL, FPNeg), x86's
                             // NaN of the opposite sign before the fix
@@ -381,10 +488,12 @@ public sealed unsafe class VfpNaNSignTests(GuestMemoryFixture fx, ITestOutputHel
             CpuState.Free(state);
         }
 
-        output.WriteLine($"digest 0x{digest:X16}, {productNaNs} product NaNs");
+        output.WriteLine($"digest 0x{digest:X16}, {productNaNs} product NaNs, {sumNaNs} sum NaNs");
         Assert.True(disagreements.Count == 0, "backends disagree: " + string.Join("; ", disagreements));
         Assert.True(wrongProductNaNs.Count == 0, "not the ARM default NaN of an infinity * zero product: " + string.Join("; ", wrongProductNaNs));
+        Assert.True(wrongSumNaNs.Count == 0, "not the ARM default NaN of a sum of opposite infinities: " + string.Join("; ", wrongSumNaNs));
         Assert.Equal(s_productNaNSamples.Count, productNaNs);
+        Assert.Equal(s_sumNaNSamples.Count, sumNaNs);
         Assert.True(digest == DigestBeforeTheFix, $"digest 0x{digest:X16}, before the fix 0x{DigestBeforeTheFix:X16}");
     }
 }

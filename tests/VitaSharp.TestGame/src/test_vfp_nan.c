@@ -21,6 +21,7 @@
 #define DEFAULT_NAN 0x7FC00000u
 #define NEG_DEFAULT_NAN 0xFFC00000u
 #define NEG_INFINITY 0xFF800000u
+#define INFINITY_BITS 0x7F800000u
 
 /* One VFP instruction on s31 (d), s29 (n) and s27 (m) with the FPSCR's DN, FZ, rounding and vector bits cleared,
  * then set to the given DN/FZ bits; returns the bits of s31. */
@@ -51,6 +52,8 @@ VFP_NAN_OP(vfp_vmla, "vmla.f32 s31, s29, s27")
 VFP_NAN_OP(vfp_vnmul, "vnmul.f32 s31, s29, s27")
 VFP_NAN_OP(vfp_vmul, "vmul.f32 s31, s29, s27")
 VFP_NAN_OP(vfp_vneg, "vneg.f32 s31, s29")
+VFP_NAN_OP(vfp_vadd, "vadd.f32 s31, s29, s27")
+VFP_NAN_OP(vfp_vsub, "vsub.f32 s31, s29, s27")
 
 typedef unsigned int (*VfpNaNOp)(unsigned int, unsigned int, unsigned int, unsigned int);
 
@@ -105,4 +108,11 @@ void test_vfp_nan_run(void)
     /* VMUL is FPMul: the default NaN; VNMUL is FPNeg(FPMul): the negated default NaN */
     check_nan("vfp_vmul_generated_nan", vfp_vmul, ONE, NEG_INFINITY, 0, 0, DEFAULT_NAN);
     check_nan("vfp_vnmul_generated_nan", vfp_vnmul, ONE, NEG_INFINITY, 0, 0, NEG_DEFAULT_NAN);
+    /* FPAdd/FPSub: a NaN the sum generates (inf + -inf, inf - inf; no NaN operand) is the default NaN 0x7FC00000,
+     * also in the sum of a multiply-accumulate; x86 generates 0xFFC00000 */
+    check_nan("vfp_vadd_generated_nan", vfp_vadd, ONE, INFINITY_BITS, NEG_INFINITY, 0, DEFAULT_NAN);
+    check_nan("vfp_vsub_generated_nan", vfp_vsub, ONE, INFINITY_BITS, INFINITY_BITS, 0, DEFAULT_NAN);
+    check_nan("vfp_vmla_sum_generated_nan", vfp_vmla, INFINITY_BITS, NEG_INFINITY, ONE, 0, DEFAULT_NAN);
+    /* the neighbour that must not change: inf - -inf is inf */
+    check_nan("vfp_vsub_infinity", vfp_vsub, ONE, INFINITY_BITS, NEG_INFINITY, 0, INFINITY_BITS);
 }

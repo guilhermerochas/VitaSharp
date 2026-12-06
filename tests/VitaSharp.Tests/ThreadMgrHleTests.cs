@@ -2452,6 +2452,10 @@ public sealed class ThreadMgrHleTests(GuestMemoryFixture fx) : IDisposable
         });
     }
 
+    /// <summary>The thread sleeps in a sceKernelWaitMultipleEvents call: its pass over the events is over.</summary>
+    private static bool IsSleepingInMultipleEvents(GuestThread thread)
+        => thread.Status == ThreadStatus.Waiting && thread.WaitingOn == "multiple events";
+
     [Fact]
     public void WaitMultipleEventsOrAndAnd()
     {
@@ -2483,12 +2487,16 @@ public sealed class ThreadMgrHleTests(GuestMemoryFixture fx) : IDisposable
             Call(Tm, "sceKernelSetEvent", e2, 0x02000000u, 0x77ul);
             int andResult = 0;
             GuestRun s = _h.Start(_ => andResult = Call(Tm, "sceKernelWaitMultipleEventsCB", events, 2u, 2u, results, new Ptr<uint>(_h.Word(5_000_000))), "wm-and");
+            // the call joins e1's queue during its first pass, before it takes e2 (the array's order): a set seen
+            // there would come before e2's result. The firmware's pass is one step under the kernel lock; here the
+            // pass is over once the thread sleeps in the call (Status Waiting, "multiple events"), so the set comes
+            // after it (CI 9668d29d, ubuntu: e1 first)
             uint e1Info = Info(0x40);
             Until(() =>
             {
                 Call(Tm, "sceKernelGetEventInfo", e1, e1Info);
-                return GuestMemory.R32(e1Info + 0x38) == 1;
-            }, "the multiple-event wait in e1's queue");
+                return GuestMemory.R32(e1Info + 0x38) == 1 && IsSleepingInMultipleEvents(s.Thread);
+            }, "the multiple-event wait asleep in e1's queue");
             Assert.Equal(0, Call(Tm, "sceKernelSetEvent", e1, 0x01000000u, 0ul));
             _h.Join(s);
             Assert.Equal(2, andResult);
