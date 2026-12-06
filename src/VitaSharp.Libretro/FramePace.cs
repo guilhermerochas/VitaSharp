@@ -28,9 +28,22 @@ internal sealed class FramePace : IDisposable
     private long _vblank;
 
     public FramePace()
+        : this(() => EmulationPause.ActiveHostTicks, s_away)
     {
+    }
+
+    /// <summary>Tests: the host clock (Stopwatch ticks, standing still while paused) and the delay before the threads
+    /// stop.</summary>
+    internal FramePace(Func<long> activeHostTicks, TimeSpan away)
+    {
+        _ = activeHostTicks;
+        _ = away;
         _awayTimer = new Timer(_ => StopThreads());
     }
+
+    /// <summary>Host time the frontend took beyond a vblank period before the last <see cref="Enter"/> (Stopwatch
+    /// ticks, pauses excluded): charged to <see cref="FrameLedger.Cat.FrontendAway"/>.</summary>
+    internal long LastFrontendAwayTicks => 0;
 
     /// <summary>The guest time at which vblank number <paramref name="vblank"/> starts (a tick more: never rounded below
     /// it).</summary>

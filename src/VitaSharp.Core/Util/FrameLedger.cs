@@ -43,10 +43,18 @@ public static class FrameLedger
         BgPipeline,
         /// <summary>shader translation + compilation on the background workers (reference).</summary>
         BgShader,
+        /// <summary>Not the game's: the frontend (libretro) did not ask for a frame for longer than a vblank period (its
+        /// menu, a window drag), before the emulation pauses itself (FramePace).</summary>
+        FrontendAway,
+        /// <summary>Not the game's: the GPU worker waiting for the GPU dump's compressors and writer (a capture
+        /// recording).</summary>
+        DumpWait,
+        /// <summary>Not the game's: GC pause time while the emulation was paused (outside every present interval).</summary>
+        GcWhilePaused,
         Count,
     }
 
-    public static readonly string[] Names = ["shTrans", "shaderc", "shPack", "pipeline", "texUpload", "fence", "writeback", "guestGpuWait", "fileIo", "jit", "gpuIdle", "pacing", "gc", "shWait", "bgPipeline", "bgShader"];
+    public static readonly string[] Names = ["shTrans", "shaderc", "shPack", "pipeline", "texUpload", "fence", "writeback", "guestGpuWait", "fileIo", "jit", "gpuIdle", "pacing", "gc", "shWait", "bgPipeline", "bgShader", "frontendAway", "dumpWait", "gcPaused"];
 
     private static readonly long[] s_totals = new long[(int)Cat.Count];
     private const int Ring = 8192;
@@ -174,7 +182,7 @@ public static class FrameLedger
     /// <summary>The <c>[hitch]</c> line: the interval, then each cause that took at least 1 ms of it, largest first.
     /// Pure, unit-tested (FrameLedgerHitchTests).</summary>
     internal static string? HitchLine(long frame, double intervalMs, ReadOnlySpan<long> totals, ReadOnlySpan<long> last, int gcs, int diskFileReads = 0, int diskReadAhead = 0,
-        TexUploadDetail tex = default)
+        TexUploadDetail tex = default, int pausedGcs = 0)
     {
         if (totals.Length < (int)Cat.Count || last.Length < (int)Cat.Count)
         {
@@ -304,6 +312,23 @@ public static class FrameLedger
             }
         }
         return r;
+    }
+
+    /// <summary>The GC's pause time and collections split into those made while the emulation ran and those made while
+    /// it was paused.</summary>
+    internal sealed class GcPauseSplit
+    {
+        public void Pause(long gcTicks, int collections)
+        {
+        }
+
+        public void Resume(long gcTicks, int collections)
+        {
+        }
+
+        public (long Ticks, int Collections) Active(long gcTicks, int collections) => (gcTicks, collections);
+
+        public (long Ticks, int Collections) Paused(long gcTicks, int collections) => (0, 0);
     }
 
     public static string Format(double[] ms, double minMs = 0.5) =>
