@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=362049415f552df3c2a80b7f19263ee250c56ffea319bd85b62e6778347af83e -->
+<!-- pair: user-guide.md sha256=6286676cb1f80e26be30f4bf3e8e0a7ac3bf58b81441ea75883c548771b1f979 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -106,7 +106,10 @@ tem a linha `Internal resolution: ...`. `F1` / `Shift+F1` mudam a resolução na
 processo do jogo fazer qualquer parte da inicialização, com a imagem de abertura do jogo (`sce_sys/pic0.png`), o ícone
 e o nome, a etapa atual (firmware, controles, áudio, GPU, o jogo, o cache de shaders, o código ARM) com uma barra e,
 durante as esperas do cache de shaders e do código ARM, "Cancelar". A janela do próprio jogo espera escondida no
-mesmo lugar (`--loading-screen=launcher --window-pos=X,Y`) e aparece quando o jogo está pronto; as etapas são as
+mesmo lugar (`--loading-screen=launcher --window-pos=X,Y`) e aparece quando o jogo está pronto, com o foco do teclado
+e do controle: enquanto a janela de carregamento tem o foco, o launcher ativa a janela do jogo antes de fechar a de
+carregamento (o log diz `focus: ready, ...` com quem estava na frente antes e depois; outro programa na frente fica
+com o foco); as etapas são as
 linhas `[boot-step] <etapa>` do log do processo do jogo e `[boot-log] <caminho>` o arquivo de log dele. Um segundo
 clique no jogo traz a mesma janela de volta; o X dela para o jogo. Uma inicialização que falha (título que não
 carrega, licença ausente, saída com erro) deixa o motivo e o lugar do log na janela, com "Fechar". O Android mostra a

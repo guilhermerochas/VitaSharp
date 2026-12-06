@@ -58,6 +58,46 @@ public static class GameWindowFocus
     public static Step Plan(bool minimized, bool visible) =>
         minimized ? Step.Restore : visible ? Step.Front : Step.KeepHidden;
 
+    /// <summary>
+    /// Who is in front, for the focus lines of the log: the process that owns the foreground window
+    /// (<paramref name="frontPid"/>, 0 = no foreground window, -1 = this system cannot say) named against the
+    /// launcher's and the game's process ids.
+    /// </summary>
+    public static string FrontName(int frontPid, int launcherPid, int gamePid)
+    {
+        if (frontPid < 0)
+        {
+            return "unknown";
+        }
+
+        if (frontPid == 0)
+        {
+            return "no window";
+        }
+
+        if (frontPid == gamePid)
+        {
+            return "the game";
+        }
+
+        if (frontPid == launcherPid)
+        {
+            return "the launcher";
+        }
+
+        return "another program (pid " + frontPid.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+    }
+
+    /// <summary>
+    /// The game is ready and its window was shown hidden behind the launcher's loading window: whether the launcher
+    /// gives it the focus before the loading window closes. Windows lets only the foreground process move the
+    /// foreground (SetForegroundWindow from the game process is refused while the launcher's window is in front), and
+    /// closing the active loading window activates another window of the launcher: so the launcher, while one of its
+    /// windows has the focus, activates the game first and closes the loading window after. When another program is
+    /// in front (the user went elsewhere during the load), nothing is taken from it.
+    /// </summary>
+    public static bool HandOffAtReady(bool loadingWindowActive, bool launcherActive) => loadingWindowActive || launcherActive;
+
     /// <summary>The command that activates the window of process <paramref name="pid"/> on Linux (xdotool, X11)
     /// or macOS (System Events); null elsewhere (Windows uses the Win32 calls).</summary>
     public static (string File, string[] Args)? ActivateCommand(int pid, bool linux, bool macOS)

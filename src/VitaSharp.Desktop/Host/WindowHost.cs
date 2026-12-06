@@ -709,6 +709,9 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
 
         _hiddenUntilReady = false;
         _window.IsVisible = true;
+        // the system may refuse this request (the launcher's loading window is in front): the launcher then hands the
+        // focus over ("[launcher] focus: ready ..." below, then "Window: focus gained")
+        Log.Info("Window: shown when ready, focus requested");
         try
         {
             _window.Focus();

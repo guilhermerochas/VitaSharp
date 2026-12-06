@@ -107,6 +107,11 @@ public static class Runner
                         {
                             VitaSharp.Core.Cpu.CodePrecompileLog.Cancel();
                         }
+                        else if (VitaSharp.Core.Boot.BootProgress.TryParseLauncherLog(line, out string? launcherLine))
+                        {
+                            // the launcher's focus hand-off from its loading window: in this log, so F8 has it
+                            Log.Info("[launcher] " + launcherLine);
+                        }
                     }
                 }
                 catch (IOException)

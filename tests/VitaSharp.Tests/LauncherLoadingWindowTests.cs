@@ -269,6 +269,94 @@ public sealed class LauncherLoadingWindowTests : IDisposable
         PumpUntil(() => !main.IsRunning, "the stand-in's exit");
     }
 
+    /// <summary>
+    /// The game loses the focus after the load (keyboard and controller off the game until a click): the game process
+    /// shows its window at the ready step and asks for the focus, which Windows refuses while the launcher's loading
+    /// window is in front, and closing the active loading window activated the launcher. The launcher must activate
+    /// the game while the loading window is still open (and has the focus), and close it only after. The activator is a
+    /// fake that records the order (no real window); the focus line reaches the game's log through its input.
+    /// </summary>
+    [Fact]
+    public void TheReadyStepActivatesTheGameBeforeTheLoadingWindowCloses()
+    {
+        MainWindow main = NewLauncher(Loc.English);
+        var calls = new List<string>();
+        int foreground = 0;
+        main.ForegroundProcessId = () => foreground;
+        main.LauncherHasFocusForTests = () => true;
+        main.ActivateGameWindow = game =>
+        {
+            GameLoadingWindow? open = main.LoadingWindowForTests;
+            calls.Add(open is { IsVisible: true } ? "activate: loading window open" : "activate: loading window closed");
+            foreground = game.Id;
+            return $"focus: pid {game.Id} window 0x1 Front: shown -> shown, foreground (SetForegroundWindow ok)";
+        };
+        Assert.True(main.LaunchForTests(TitleId));
+        Pump();
+        GameLoadingWindow loading = Loading(main);
+        loading.Closed += (_, _) => calls.Add("loading window closed");
+        Process standIn = main.RunningProcessForTests!;
+        int gamePid = standIn.Id;
+        foreground = Environment.ProcessId; // the loading window (the launcher) is in front
+        main.OnGameOutputForTests("[12:00:05.000] [Info ] [2] [boot-step] ready");
+        Pump();
+        string[] order = [.. calls];
+        bool loadingGone = main.LoadingWindowForTests == null;
+        string? handOff = main.LastHandOffForTests;
+        // the stand-in writes back its input at its end (the launcher sent the focus line to the game's log); it ends
+        // before any assertion, so a failure here leaves no process whose end would land in the next test
+        standIn.StandardInput.Close();
+        PumpUntil(() => !main.IsRunning, "the stand-in's exit");
+
+        Assert.Equal(["activate: loading window open", "loading window closed"], order);
+        Assert.True(loadingGone);
+        Assert.NotNull(handOff);
+        string line = handOff;
+        Assert.StartsWith("focus: ready, the loading window still open with the focus; in front before: the launcher;", line, StringComparison.Ordinal);
+        Assert.Contains($"focus: pid {gamePid} window 0x1", line, StringComparison.Ordinal);
+        Assert.Contains("in front after: the game; then the loading window closes", line, StringComparison.Ordinal);
+        Assert.Contains(line, main.LogLines);
+        Assert.Contains(main.LogLines, l => l.Trim() == BootProgress.FormatLauncherLog(line).Trim());
+    }
+
+    /// <summary>The neighbour that must not change: another program in front at the ready step (the user went
+    /// elsewhere during the load) keeps the focus; the loading window still closes; a process that ends before the
+    /// ready step activates nothing.</summary>
+    [Fact]
+    public void TheReadyStepTakesNothingFromAnotherProgramInFront()
+    {
+        MainWindow main = NewLauncher(Loc.English);
+        int activations = 0;
+        main.ForegroundProcessId = () => 4242;
+        main.LauncherHasFocusForTests = () => false;
+        main.ActivateGameWindow = _ =>
+        {
+            activations++;
+            return "focus: fake";
+        };
+        Assert.True(main.LaunchForTests(TitleId));
+        Pump();
+        GameLoadingWindow loading = Loading(main);
+        main.OnGameOutputForTests("[12:00:05.000] [Info ] [2] [boot-step] ready");
+        Pump();
+        bool loadingGone = main.LoadingWindowForTests == null && !loading.IsVisible;
+        string? handOff = main.LastHandOffForTests;
+        main.RunningProcessForTests!.StandardInput.Close();
+        PumpUntil(() => !main.IsRunning, "the stand-in's exit");
+        Assert.Equal(0, activations);
+        Assert.True(loadingGone);
+        Assert.Equal("focus: ready, the loading window still open without the focus (in front: another program (pid 4242)); the game is not brought to the front, then the loading window closes",
+            handOff);
+
+        // a start that ends before the ready step: its loading window goes (or shows the failure), nothing is activated
+        main.LauncherHasFocusForTests = () => true;
+        Assert.True(main.LaunchForTests(TitleId));
+        Pump();
+        main.RunningProcessForTests!.StandardInput.Close();
+        PumpUntil(() => !main.IsRunning, "the second stand-in's exit");
+        Assert.Equal(0, activations);
+    }
+
     [Fact]
     public void ClosingTheLoadingWindowStopsTheGameBeingStarted()
     {
