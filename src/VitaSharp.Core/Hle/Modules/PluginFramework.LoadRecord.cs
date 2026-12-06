@@ -15,7 +15,8 @@ internal sealed partial class PluginHookStats
     {
         public string Path = "";
         public bool Kernel;
-        public string Module = "";
+        /// <summary>"plugin N (kernel or user, short file hash)": the capture names the plugin by this, never by its path or module name.</summary>
+        public string Label = "";
         public string Sha256 = "";
         public long Size;
         public string Result = "";
@@ -48,14 +49,14 @@ internal sealed partial class PluginHookStats
     /// <summary>One plugin module the loader handled; <paramref name="hostFile"/> (may be null) gives its hash and
     /// size; <paramref name="fsRoot"/> is replaced in the result by a placeholder; <paramref name="moment"/> says when it
     /// loaded (the system's boot, a process's start).</summary>
-    internal void RecordPlugin(string vitaPath, bool kernel, string module, string? hostFile, string result, string unresolved, string fsRoot,
+    internal void RecordPlugin(string vitaPath, bool kernel, string label, string? hostFile, string result, string unresolved, string fsRoot,
         string moment = "")
     {
         var record = new PluginRecord
         {
             Path = vitaPath,
             Kernel = kernel,
-            Module = module,
+            Label = label,
             Result = Placeholders(result, fsRoot),
             Unresolved = unresolved,
             Moment = moment,
@@ -91,8 +92,28 @@ internal sealed partial class PluginHookStats
         return result;
     }
 
+    /// <summary>A configuration line as the capture shows it: sections (<c>*KERNEL</c>, <c>*TITLEID</c>) and their order
+    /// stay; a line that names a plugin file shows the plugin's label ("plugin N (kernel or user, hash)"), or "plugin (not
+    /// loaded in this session)" when this session did not load it; a comment shows only that it was one.</summary>
+    string ConfigLineWithoutNames(string line)
+    {
+        string text = line.Trim();
+        if (text.StartsWith('*'))
+        {
+            return text;
+        }
+
+        if (text.StartsWith('#'))
+        {
+            return "# (comment)";
+        }
+
+        PluginRecord? record = _plugins.Find(p => string.Equals(p.Path, text, StringComparison.OrdinalIgnoreCase));
+        return record != null ? record.Label : "plugin (not loaded in this session)";
+    }
+
     /// <summary>The loader's lines of context.txt: build and firmware, the configuration and its lines, one line per
-    /// plugin module (tab-separated: path, kernel or user, module, SHA-256, size, result, unresolved imports, when it
+    /// plugin module (tab-separated: its label, kernel or user, SHA-256, size, result, unresolved imports, when it
     /// loaded).</summary>
     internal IEnumerable<string> LoadLines()
     {
@@ -110,7 +131,7 @@ internal sealed partial class PluginHookStats
             };
             foreach (string line in _configLines)
             {
-                lines.Add($"{LoadPrefix}  | {line}");
+                lines.Add($"{LoadPrefix}  | {ConfigLineWithoutNames(line)}");
             }
 
             foreach (PluginRecord plugin in _plugins)
@@ -118,7 +139,7 @@ internal sealed partial class PluginHookStats
                 string unresolved = plugin.Unresolved.Length > 0 ? $"\tunresolved imports: {plugin.Unresolved}" : "";
                 string hash = plugin.Sha256.Length > 0 ? $"sha256 {plugin.Sha256}, {plugin.Size} bytes" : "file not found";
                 string moment = plugin.Moment.Length > 0 ? $"\t{plugin.Moment}" : "";
-                lines.Add($"{LoadPrefix}module {plugin.Path}\t{(plugin.Kernel ? "kernel" : "user")}\t{(plugin.Module.Length > 0 ? plugin.Module : "-")}\t{hash}\t{plugin.Result}{unresolved}{moment}");
+                lines.Add($"{LoadPrefix}module {plugin.Label}	{(plugin.Kernel ? "kernel" : "user")}	{hash}	{plugin.Result}{unresolved}{moment}");
             }
 
             return lines;

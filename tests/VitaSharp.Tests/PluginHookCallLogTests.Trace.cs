@@ -220,12 +220,15 @@ public sealed partial class PluginHookCallLogTests
             Assert.Contains("  build ", text);
             Assert.Contains(", firmware ", text);
             Assert.Contains("configuration ur0:", text);
-            Assert.Contains("| ur0:tai/started.skprx", text);
+            Assert.Contains("| # (comment)", text);
+            Assert.Contains($"| *KERNEL", text);
+            Assert.Contains($"| plugin 1 (kernel, {Convert.ToHexString(SHA256.HashData(started)).ToLowerInvariant()[..8]})", text);
+            Assert.DoesNotContain(".skprx", text, StringComparison.Ordinal);
             string hash = Convert.ToHexString(SHA256.HashData(started)).ToLowerInvariant();
-            Assert.Contains($"module ur0:tai/started.skprx kernel StartedPlugin sha256 {hash}, {started.Length} bytes loaded and started (StartedPlugin)", text);
-            Assert.Contains("module ur0:tai/missing.skprx kernel MissingPlugin", text);
+            Assert.Contains($"module plugin 1 (kernel, {hash[..8]}) kernel sha256 {hash}, {started.Length} bytes loaded and started (plugin 1 (kernel, {hash[..8]}))", text);
+            Assert.Contains("module plugin 2 (kernel, ", text);
             Assert.Contains("not started: no module provides SceNothingHere unresolved imports: SceNothingHere:", text);
-            Assert.Contains("module ur0:tai/absent.skprx kernel - file not found not loaded", text);
+            Assert.Contains("module plugin 3 (kernel, no-file) kernel file not found not loaded", text);
             Assert.DoesNotContain(root, text, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), text, StringComparison.OrdinalIgnoreCase);
         }

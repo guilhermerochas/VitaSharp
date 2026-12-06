@@ -49,8 +49,8 @@ public sealed class PluginRegressionTests(GuestMemoryFixture fixture) : IDisposa
     public void OnBothPluginsStartInOrderAndTheGamesLookupAnswers()
     {
         HleHarness harness = Setup(true);
-        Assert.Equal(["bridge.skprx: loaded and started (BridgePlugin)", "hooker.skprx: loaded and started (HookerPlugin)"],
-            harness.Emu.LoadPluginsIfEnabled());
+        Assert.Equal(["bridge.skprx: loaded and started (plugin)", "hooker.skprx: loaded and started (plugin)"],
+            PluginLabels.Anon(harness.Emu.LoadPluginsIfEnabled()));
 
         // the game's user-mode lookup of a module of its own process (here: a module loaded as user code)
         var game = new SceModuleBuilder("GameModule");

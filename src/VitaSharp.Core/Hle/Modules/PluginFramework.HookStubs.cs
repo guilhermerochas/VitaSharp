@@ -269,7 +269,7 @@ public sealed partial class PluginFramework
                 {
                     if ((address & ~1u) - segment.Address < segment.Size)
                     {
-                        return module.Name;
+                        return module.DisplayName;
                     }
                 }
             }
