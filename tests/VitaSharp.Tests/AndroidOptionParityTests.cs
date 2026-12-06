@@ -189,6 +189,7 @@ public sealed class AndroidOptionParityTests : IDisposable
     private static readonly Dictionary<string, string> s_desktopOnlyPerGame = new()
     {
         [nameof(GameOptions.PrecompileShaders)] = "an old launcher.json key, migrated to LoadShaderCacheBeforePlaying",
+        [nameof(GameOptions.ArCardsTouchOnly)] = "the VR cards' Tab panel switch that stops the mouse (middle drag, wheel, M + pointer) moving the virtual Vita; Android has no such panel or mouse gestures, every touch already goes to the game",
     };
 
     private static IEnumerable<string> SettableOptions(Type type) =>
