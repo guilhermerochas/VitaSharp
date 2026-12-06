@@ -29,6 +29,22 @@ public sealed unsafe partial class VulkanRenderer
     public void SetBootSplash(byte[]? rgba, int width, int height) =>
         _splashPixels = rgba != null && width > 0 && height > 0 && rgba.Length >= width * height * 4 ? (rgba, width, height) : null;
 
+    /// <summary>Seconds the picture has been shown in place of the guest's frames (since the first frame it covered);
+    /// null when it is not up or no frame of the guest came yet. Any thread; only reads (the F8 capture's context.txt).</summary>
+    public double? BootSplashSecondsOverFrames
+    {
+        get
+        {
+            long first = Volatile.Read(ref _splashFirstGuest);
+            if (_splashDone || _splashPixels == null || first == 0)
+            {
+                return null;
+            }
+
+            return Stopwatch.GetElapsedTime(first).TotalSeconds;
+        }
+    }
+
     /// <summary>The picture is still up: guest frames are read back and checked instead of shown.</summary>
     private bool SplashWaiting
     {

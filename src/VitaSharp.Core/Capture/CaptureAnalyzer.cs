@@ -120,6 +120,10 @@ public static class CaptureAnalyzer
                 stats.Add(st);
             }
             FindFrames(stats, findings, threshold, ReadInput(dir));
+            if (stats.Count > 0)
+            {
+                FindBootPicture(ContextSection(dir, stop: true), ContextSection(dir, stop: false), stats.Count, stats[0].F.Info.Present, findings);
+            }
             if (presentedHashes.Count > 0)
             {
                 FrameHash.Write(Path.Combine(dir, FrameHash.FileName), presentedHashes);
@@ -826,6 +830,29 @@ public static class CaptureAnalyzer
         for (int i = first; i < findings.Count; i++)
         {
             findings[i] = findings[i] with { Present = frameStats[findings[i].Index].F.Info.Present };
+        }
+    }
+
+    /// <summary>
+    /// The finding "boot-picture": context.txt says the window showed the app's boot picture (sce_sys/pic0.png) in
+    /// place of the guest's frames, which were all black (VulkanRenderer.BootSplash.cs): the player saw the picture
+    /// while the frames of the capture are black. The stop section's line wins (it was still up at the stop), else the
+    /// start section's. Spans every frame of the capture.
+    /// </summary>
+    internal static void FindBootPicture(IReadOnlyList<string> stopContext, IReadOnlyList<string> startContext, int frames, long firstPresent, List<Finding> findings)
+    {
+        string prefix = CaptureContext.BootPicturePrefix + CaptureContext.BootPictureText;
+        foreach (IReadOnlyList<string> section in new[] { stopContext, startContext })
+        {
+            foreach (string line in section)
+            {
+                if (line.StartsWith(prefix + "(never)",StringComparison.Ordinal))
+                {
+                    string where = section == stopContext ? "" : " (at the start of the recording; it was gone at the stop)";
+                    findings.Add(new Finding("boot-picture", 0, frames, line[CaptureContext.BootPicturePrefix.Length..] + where) { Present = firstPresent });
+                    return;
+                }
+            }
         }
     }
 
