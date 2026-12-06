@@ -89,9 +89,11 @@ public sealed partial class UsseTranslator
             case UsseOp.SMBO:
                 Smbo(usseInst);
                 return true;
+            case UsseOp.SPEC:
+                SetFormatControl(usseInst);
+                return true;
             case UsseOp.NOP:
             case UsseOp.PHAS:
-            case UsseOp.SPEC:
             case UsseOp.I8MAD2:
             case UsseOp.BR:
                 return true;

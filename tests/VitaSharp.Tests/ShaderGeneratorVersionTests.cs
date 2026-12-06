@@ -20,9 +20,9 @@ namespace VitaSharp.Tests;
 public sealed class ShaderGeneratorVersionTests
 {
     /// <summary>The version the hash below was recorded with.</summary>
-    private const int RecordedVersion = 40;
+    private const int RecordedVersion = 41;
     /// <summary>The <see cref="TranslationHash"/> of <see cref="RecordedVersion"/>.</summary>
-    private const string RecordedHash = "9F1E2EBD13BA8FA5";
+    private const string RecordedHash = "69EE2D9B4A46C56D";
 
     private static GxpProgram CodeProgram(ulong[] code, bool fragment, uint address)
     {
