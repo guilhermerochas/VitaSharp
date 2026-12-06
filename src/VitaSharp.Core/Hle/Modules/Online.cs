@@ -216,9 +216,8 @@ public sealed partial class Net : HleModule
 public sealed partial class Np : HleModule
 {
 
-    // NP initialisation, service state and auth live in NpManager (Np.cs); Lookup in NpUtility (NpCommunity.cs).
-    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicInit(uint opt) => 0;
-    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicTerm() => 0;
+    // NP initialisation, service state and auth live in NpManager (Np.cs); Lookup in NpUtility (NpCommunity.cs);
+    // sceNpBasicInit/Term and the friend and block lists in NpSocial (NpBasic.Lists.cs).
     [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicCheckCallback() => 0;
     [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicRegisterHandler(uint handlers, uint ctx, uint arg) => 0;
     [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicUnregisterHandler() => 0;
@@ -227,12 +226,8 @@ public sealed partial class Np : HleModule
     [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicJoinGameAckResponseSend(uint p) => PsnAccount.Current.ServerError;
     [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicSendInGameDataMessage(uint to, uint data, uint size) => PsnAccount.Current.ServerError;
     [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicSetInGamePresence(uint p) => PsnAccount.Current.UsesLocalServices ? 0 : PsnAccount.Current.ServerError; // no friends to see it
-    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetFriendListEntryCount(Ptr<uint> count) { count.TrySet(0); return 0; }
-    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetFriendListEntries(uint start, uint entries, uint num, Ptr<uint> retrieved) { retrieved.TrySet(0); return 0; }
     [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicRecordPlaySessionLog(uint npId, uint type) => 0; // the "recently played with" list lives on PSN
     [Hle(Cost = HleCost.ServiceCall)] int sceNpManagerGetChatRestrictionFlag(Ptr<int> flag) { flag.TrySet(0); return 0; }
-    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetBlockListEntryCount(Ptr<uint> count) { count.TrySet(0); return 0; }
-    [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicGetBlockListEntries(uint start, uint entries, uint num, Ptr<uint> retrieved) { retrieved.TrySet(0); return 0; }
 
     [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicRegisterInGameDataMessageHandler(uint handler, uint arg) => 0; // messages only arrive from PSN
     [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicUnregisterInGameDataMessageHandler() => 0;

@@ -245,8 +245,9 @@ public sealed partial class NpSocial
 {
     const int BASIC_SYSTEM_NOT_INITIALIZED = unchecked((int)0x80551D04), BASIC_SYSTEM_ALREADY = unchecked((int)0x80551D05);
 
-    /// <summary>np_basic 3.74's system connection (NID_999CC1E9: "SceNpBasicSystem", a second init 0x80551D05);
-    /// the system calls need it (0x80551D04).</summary>
+    /// <summary>np_basic 3.74's "initialised" byte: the system connection (NID_999CC1E9: "SceNpBasicSystem") and
+    /// sceNpBasicInit (NpBasic.Lists.cs) both set it, a second init of either is 0x80551D05; sceNpBasicTerm clears it;
+    /// the system calls and the lists need it (0x80551D04).</summary>
     [SnapshotMissing]
     bool _basicSystemInitialized;
 
@@ -277,6 +278,7 @@ public sealed partial class NpSocial
         }
 
         _basicSystemInitialized = true;
+        _basicInitUnknown = false;
         return 0;
     }
 
