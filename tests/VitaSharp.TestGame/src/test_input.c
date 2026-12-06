@@ -234,6 +234,7 @@ void test_input_run(int timeoutSeconds)
 {
     results_clear_area(AREA);
     check_gesture_contact_lock();
+    test_input_gesture_run();
     InputSeen seen;
     memset(&seen, 0, sizeof(seen));
 

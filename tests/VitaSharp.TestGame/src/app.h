@@ -49,6 +49,8 @@ void test_graphics_fetch_run(void);
 /* The near plane and programs that write their own depth (test_graphics_near.c), run by test_graphics_run. */
 void test_graphics_near_run(void);
 void test_input_run(int timeoutSeconds);
+/* Primitive IDs of libsystemgesture (test_input_gesture.c), run by test_input_run. */
+void test_input_gesture_run(void);
 void test_input_live_screen(void);
 void test_audio_run(void);
 void test_video_run(void);
