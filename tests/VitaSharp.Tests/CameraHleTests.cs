@@ -183,7 +183,7 @@ public sealed class CameraHleTests(GuestMemoryFixture fixture)
         // the guest clock stands until the second read waits: with a clock that follows the host, a host late by a
         // frame period between the two reads (a loaded CI host) had the next frame ready before the second read, which
         // then never waited and the pause was never injected (1 in 50 under load)
-        using ControlledGuestClock clock = ControlledGuestClock.Stop();
+        using var clock = ControlledGuestClock.Stop();
         const long FramePeriodUs = 133_334; // 7.5 fps, rounded up: one whole frame period and less than two
         try
         {
