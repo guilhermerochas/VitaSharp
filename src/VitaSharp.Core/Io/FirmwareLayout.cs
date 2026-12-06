@@ -82,6 +82,12 @@ public enum ContentKind
     /// <summary>Videos.</summary>
     Video,
 
+    /// <summary>The database of the Videos application (which videos it lists).</summary>
+    VideoDatabase,
+
+    /// <summary>VitaSharp's copies of the videos an import hands to the firmware, which moves them.</summary>
+    VideoImportCopies,
+
     /// <summary>Pictures (screenshots, the camera's photos).</summary>
     Picture,
 
@@ -181,6 +187,8 @@ public static class FirmwareLayout
     public static readonly FirmwareFolder Music = new(ContentKind.Music, "ux0", "music");
     public static readonly FirmwareFolder MusicDatabase = new(ContentKind.MusicDatabase, "ux0", "mms/music");
     public static readonly FirmwareFolder Video = new(ContentKind.Video, "ux0", "video");
+    public static readonly FirmwareFolder VideoDatabase = new(ContentKind.VideoDatabase, "ux0", "mms/video");
+    public static readonly FirmwareFolder VideoImportCopies = new(ContentKind.VideoImportCopies, "ux0", "temp/videoimport");
     public static readonly FirmwareFolder Picture = new(ContentKind.Picture, "ux0", "picture");
     public static readonly FirmwareFolder ShellDatabase = new(ContentKind.ShellDatabase, "ur0", "shell/db");
     public static readonly FirmwareFolder ApplicationCache = new(ContentKind.ApplicationCache, "ux0", "cache");
@@ -196,7 +204,7 @@ public static class FirmwareLayout
         Applications, SystemApplications, GameCardApplications, PspEmulator, PspGames, PspSaveData, PspLicenses, PspThemes,
         PsmTitles, Patches, GameCardPatches, AddCont, GameCardAddCont, Themes, CustomThemes, Licenses, ApplicationLicenses,
         AddContLicenses, ThemeLicenses, ApplicationMetadata, SystemMetadata, SaveData, SystemSaveData, Music, MusicDatabase, Video,
-        Picture, ShellDatabase, ApplicationCache, KernelModules, UserModules,
+        VideoDatabase, VideoImportCopies, Picture, ShellDatabase, ApplicationCache, KernelModules, UserModules,
     ];
 
     /// <summary>

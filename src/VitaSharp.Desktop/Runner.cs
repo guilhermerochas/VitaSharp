@@ -959,7 +959,7 @@ public static class Runner
             window.ShowWhenReady();
             VitaSharp.Core.Boot.BootProgress.Report(VitaSharp.Core.Boot.BootStep.Ready);
             StartShellLaunch(emu, options);
-            StartMusicImport(emu, options);
+            StartMediaImport(emu, options);
             // --start-paused: the threads stop right after the start (debugging: attach, set up captures, then P)
             if (options.Contains("--start-paused"))
             {
@@ -1368,11 +1368,14 @@ public static class Runner
         t.Start();
     }
 
-    /// <summary>--import-music (with boot-shell; the launcher's "Add to the Music app"): once the shell is up, the songs of
-    /// ux0:music the Music app does not list are added by the firmware (<see cref="VitaSharp.Core.Package.MusicImport"/>).</summary>
-    static void StartMusicImport(Emulator emu, string[] options)
+    /// <summary>--import-music and --import-videos (with boot-shell; the launcher's "Add to Music" and "Add to Videos"): once
+    /// the shell is up, the files the Music or Videos app does not list are added by the firmware
+    /// (<see cref="VitaSharp.Core.Package.MusicImport"/>, <see cref="VitaSharp.Core.Package.VideoImport"/>).</summary>
+    static void StartMediaImport(Emulator emu, string[] options)
     {
-        if (!options.Contains(VitaSharp.Core.Package.MusicImport.Option))
+        bool music = options.Contains(VitaSharp.Core.Package.MusicImport.Option);
+        bool videos = options.Contains(VitaSharp.Core.Package.VideoImport.Option);
+        if (!music && !videos)
         {
             return;
         }
@@ -1382,12 +1385,20 @@ public static class Runner
             if (WaitShellReady(emu, 0) is { } shell && VitaSharp.Core.Package.MusicImport.WaitBootServices(() => emu.Running,
                     () => emu.Vita.Processes.Any(p => !p.IsShell && !p.IsKernelProcess), Thread.Sleep))
             {
-                VitaSharp.Core.Package.MusicImport.Start(shell);
+                if (music)
+                {
+                    VitaSharp.Core.Package.MusicImport.Start(shell);
+                }
+
+                if (videos)
+                {
+                    VitaSharp.Core.Package.VideoImport.Run(shell);
+                }
             }
         })
         {
             IsBackground = true,
-            Name = "music import"
+            Name = "media import"
         };
         thread.Start();
     }
@@ -1757,7 +1768,7 @@ public static class Runner
 
         VitaSharp.Core.Boot.BootProgress.Report(VitaSharp.Core.Boot.BootStep.Ready);
         StartShellLaunch(emu, options);
-        StartMusicImport(emu, options);
+        StartMediaImport(emu, options);
         if (options.Contains("--start-paused"))
         {
             EmulationPause.Pause("--start-paused");

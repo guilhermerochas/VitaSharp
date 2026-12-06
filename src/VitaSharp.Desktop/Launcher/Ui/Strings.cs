@@ -363,6 +363,9 @@ public static class Strings
     public static string MusicLibraryAdd => T();
     public static string MusicLibraryBroken => T();
     public static string MusicLibraryConfirm => T();
+    public static string VideoLibrary(string folder) => F(T(), folder);
+    public static string VideoLibraryDetail(int count) => F(T(), count);
+    public static string VideoLibraryAdd => T();
     public static string RecreatedHomeTitle => T();
     public static string RecreatedHome => T();
     public static string RecreatedHomeDetail => T();

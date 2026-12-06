@@ -20,15 +20,11 @@ public static class MusicImport
     /// <summary>The run option the launcher passes (with boot-shell).</summary>
     public const string Option = "--import-music";
 
-    /// <summary>What the database's copy is called, next to it.</summary>
-    internal const string BackupSuffix = ".before-import";
-
     private const uint MusicExportLibrary = 0xF2E30EED, ExportFromFile = 0x08000579;
     private const int PathSize = 0x400, UserPriority = 0x10000100, StackSize = 0x10000, ServiceLaunchFlag = 0x200000;
     /// <summary>libSceMusicExport could not reach the service (it asked the shell for it 20 times, one second apart).</summary>
     private const int ServiceUnavailable = unchecked((int)0x80105305);
 
-    private static readonly string[] s_sideFiles = ["-journal", "-wal"];
     private static readonly object s_lock = new();
     private static readonly List<string> s_lines = [];
 
@@ -124,83 +120,9 @@ public static class MusicImport
     {
         string what = $"music import: sceMusicExportFromFile count 1 mode 0 {Path.GetExtension(guest)} of {size.ToString(CultureInfo.InvariantCulture)} bytes, IPC 0x41560013 (blocks) 0x4156000B (register) 0x4156000C (result)";
         int before = MusicLibrary.RowCount(fsRoot);
-        string database = MusicLibrary.DatabasePath(fsRoot);
-        string request = MusicLibrary.RecoveryRequestPath(fsRoot);
-        byte[]? mark = ReadOrNull(database + MusicLibrary.RecoverySuffix);
-        byte[]? asked = ReadOrNull(request);
-        try
-        {
-            CopyDatabase(database, database + BackupSuffix);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Note($"{what}: not tried, the database could not be copied first ({e.GetType().Name})");
-            return (SceError.ERROR, true);
-        }
-
-        int result = export(guest);
-        bool marked = Changed(mark, database + MusicLibrary.RecoverySuffix);
-        bool requested = Changed(asked, request);
-        string recovery = "no recovery request";
-        if (marked || requested)
-        {
-            recovery = $"NEW recovery request ({(marked ? "AVContent.db-corrupt " : "")}{(requested ? "dbr.db-err" : "")}): ";
-            try
-            {
-                WriteBack(mark, database + MusicLibrary.RecoverySuffix);
-                WriteBack(asked, request);
-                CopyDatabase(database + BackupSuffix, database);
-                recovery += "taken back, the database's copy restored";
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                recovery += $"NOT taken back ({e.GetType().Name}); the copy is AVContent.db{BackupSuffix}";
-            }
-        }
-
+        (int result, bool stop, string recovery) = MediaDatabaseGuard.Run(fsRoot, MusicLibrary.DatabasePath(fsRoot), () => export(guest));
         Note($"{what}: 0x{result:X8}, service process {(serviceRuns() ? "running" : "not running")}, tbl_Music {before} -> {MusicLibrary.RowCount(fsRoot)} rows, {recovery}");
-        return (result, marked || requested);
-    }
-
-    private static bool Changed(byte[]? before, string path) => ReadOrNull(path) is { } now && !(before != null && before.AsSpan().SequenceEqual(now));
-
-    private static byte[]? ReadOrNull(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
-
-    private static void WriteBack(byte[]? content, string path)
-    {
-        if (content == null)
-        {
-            File.Delete(path);
-        }
-        else
-        {
-            File.WriteAllBytes(path, content);
-        }
-    }
-
-    /// <summary>Copies a database with its journals, in place: the service may hold the target open.</summary>
-    private static void CopyDatabase(string from, string to)
-    {
-        CopyInPlace(from, to);
-        foreach (string side in s_sideFiles)
-        {
-            if (File.Exists(from + side))
-            {
-                CopyInPlace(from + side, to + side);
-            }
-            else
-            {
-                File.Delete(to + side);
-            }
-        }
-    }
-
-    private static void CopyInPlace(string from, string to)
-    {
-        using var source = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var target = new FileStream(to, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-        source.CopyTo(target);
-        target.SetLength(target.Position);
+        return (result, stop);
     }
 
     private static void Note(string line)
