@@ -173,6 +173,7 @@ public sealed class VciInstallerTests : IDisposable
         string media = InstallMedia.Describe(Path.Combine(Ux0, "app", TitleId));
         Assert.StartsWith("vci (VCI 1.0", media, StringComparison.Ordinal);
         Assert.Contains("gro0 ", media, StringComparison.Ordinal);
+        Assert.Equal("media: " + media, Core.Capture.CaptureIdentity.MediaLine(Path.Combine(Ux0, "app", TitleId)));
         // no keys in the line
         Assert.DoesNotContain(Convert.ToHexString(s_titleKey), media, StringComparison.OrdinalIgnoreCase);
         // an application installed otherwise has no record

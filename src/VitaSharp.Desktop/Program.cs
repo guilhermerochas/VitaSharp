@@ -74,6 +74,8 @@ public static class Program
 
         switch (args[0])
         {
+            case "install" when args.Length >= 2 && VciInstaller.IsVci(args[1]):
+                return InstallVciCli(args[1]);
             case "install" when args.Length >= 2 && IsArchive(args[1]):
                 return InstallVpkCli(args[1], args.Skip(2).ToArray());
             case "install" when args.Length >= 2:
@@ -496,6 +498,23 @@ public static class Program
             return 0;
         }
         catch (Exception e) when (e is InvalidDataException or NotSupportedException or FileNotFoundException)
+        {
+            Console.Error.WriteLine($"Install failed: {e.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>install &lt;card.vci&gt;: a game card image; its application goes to ux0:app with its license.</summary>
+    static int InstallVciCli(string vci)
+    {
+        try
+        {
+            InstalledTitle t = VciInstaller.Install(vci, Ux0, Console.WriteLine);
+            Console.WriteLine($"Installed {t.TitleId} \"{t.Title}\" (game card image) -> {t.Path}");
+            RetroArchLists.UpdateNow();
+            return 0;
+        }
+        catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException)
         {
             Console.Error.WriteLine($"Install failed: {e.Message}");
             return 1;
@@ -1138,6 +1157,7 @@ public static class Program
         Console.WriteLine("  install <game.pkg> <work.bin|.rif|zRIF>   install a PS Vita package into the virtual ux0");
         Console.WriteLine("  install <psp-or-ps1.pkg> [<your .rif>] [--act=<act.dat>]  install a PSP / PSone Classic package (your own license optional)");
         Console.WriteLine("  install <game.vpk|.zip> [--license=<work.bin|.rif>] [--force]");
+        Console.WriteLine("  install <card.vci>                         install the game of a game card image into ux0:app");
         Console.WriteLine("                                       install a VPK/content zip (app, patch or add-on, by param.sfo category)");
         Console.WriteLine("  install-firmware <PSVUPDAT.PUP>       install the official system software (os0/vs0/sa0/pd0) into the data folder");
         Console.WriteLine("  install-firmware <folder>|--vita3k   copy a firmware already installed elsewhere (e.g. Vita3K's)");
