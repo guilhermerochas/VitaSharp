@@ -46,7 +46,7 @@ public static class CodecUsage
 
         if (supported)
         {
-            Log.Info($"codec: {name} requested (supported)");
+            Log.Info(detail.Length > 0 ? $"codec: {name} requested (supported: {detail})" : $"codec: {name} requested (supported)");
         }
         else
         {
@@ -116,7 +116,8 @@ public static class CodecUsage
             }
             else
             {
-                lines.Add($"  supported {row[0]} ({uses} calls)");
+                string detail = row.Length > 3 && row[3].Length > 0 ? ": " + row[3] : "";
+                lines.Add($"  supported {row[0]} ({uses} calls){detail}");
             }
         }
 

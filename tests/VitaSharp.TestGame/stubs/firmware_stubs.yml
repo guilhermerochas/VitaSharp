@@ -1,6 +1,7 @@
 # Import stubs for firmware libraries VitaSDK has no stubs for (vita-libs-gen database, built by the Makefile into
 # build/stubs). Names are the NIDs where the function has no public name. Library NIDs from the FW 3.74 modules'
-# export tables (os0:kd/mgvideo.skprx, os0:kd/marlin_hci.skprx, os0:us/libkernel.suprx for SceKernelForMono).
+# export tables (os0:kd/mgvideo.skprx, os0:kd/marlin_hci.skprx, os0:us/libkernel.suprx for SceKernelForMono,
+# vs0:sys/external/libg729.suprx for SceG729).
 version: 2
 firmware: 3.60
 modules:
@@ -37,3 +38,18 @@ modules:
           sceKernelGetThreadContextForMono: 0xAD210F16
           sceKernelSetThreadContextForMono: 0x92A0964D
           sceKernelResumeThreadForMono: 0x9A6D085B
+  SceLibG729:
+    nid: 0x00000000
+    libraries:
+      SceG729:
+        kernel: false
+        nid: 0x9372381A
+        functions:
+          sceG729DecodeGetContextSize: 0x57DB3ADD
+          sceG729DecodeInit: 0x7A74B98F
+          sceG729DecodeCore: 0x918BE529
+          sceG729DecodeReset: 0x60C5F97E
+          sceG729EncodeGetContextSize: 0xFB053ABE
+          sceG729EncodeInit: 0xAB9DA641
+          sceG729EncodeCore: 0xFF57E664
+          sceG729EncodeReset: 0xA5B87504

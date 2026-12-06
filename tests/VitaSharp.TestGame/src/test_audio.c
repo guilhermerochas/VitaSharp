@@ -2,7 +2,9 @@
  * Audio: sceAudioOut ports (MAIN 48 kHz, BGM 44.1 kHz, VOICE mono), volume and config calls, and two tones played
  * at the same time from two threads; the blocking period of sceAudioOutOutput is measured against the clock: a port
  * never takes blocks faster than it plays them (the decision), and how much slower it goes is reported (a busy machine
- * makes the playing thread late, on the console as on an emulator).
+ * makes the playing thread late, on the console as on an emulator). Then the G.729 voice codec (internal sysmodule
+ * 0x80000004): loaded, one frame decoded and 80 samples encoded into one 10-byte frame. The test game runs without
+ * the firmware, so VitaSharp answers it in HLE; with the firmware the libg729 module answers, as on the console.
  */
 #include <math.h>
 #include <stdio.h>
@@ -10,6 +12,7 @@
 
 #include <psp2/audioout.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/sysmodule.h>
 
 #include "app.h"
 
@@ -18,6 +21,21 @@
 #define BLOCKS 96
 #define WARMUP_BLOCKS 8
 #define TWO_PI 6.28318530718f
+#define G729_FRAME_SAMPLES 80
+#define G729_FRAME_BYTES 10
+#define G729_CONTEXT_MAX 0x4000
+
+/* SceG729 (stubs/firmware_stubs.yml); no public header: (ctx, in, out) per 10 ms frame, as the HLE infers them */
+extern int sceG729DecodeGetContextSize(void);
+extern int sceG729DecodeInit(void *context);
+extern int sceG729DecodeCore(void *context, const void *input, int16_t *output);
+extern int sceG729EncodeGetContextSize(void);
+extern int sceG729EncodeInit(void *context, int voiceActivityDetection);
+extern int sceG729EncodeCore(void *context, const int16_t *input, void *output);
+
+static uint8_t g_g729Context[G729_CONTEXT_MAX] __attribute__((aligned(16)));
+static int16_t g_g729Samples[G729_FRAME_SAMPLES];
+static uint8_t g_g729Frame[G729_FRAME_BYTES + 6];
 
 typedef struct ToneJob
 {
@@ -108,6 +126,48 @@ static void check_port_calls(int port, const char *prefix, int wantedRate)
     result_check(AREA, name, length == GRAIN && frequency == wantedRate, "len %d freq %d", length, frequency);
 }
 
+/* the G.729 codec: one frame each way; the encoder writes exactly one 10-byte frame (the byte after it is kept) */
+static void check_g729(void)
+{
+    int loaded = sceSysmoduleLoadModuleInternal(SCE_SYSMODULE_INTERNAL_G729);
+    result_check(AREA, "g729_hle_without_firmware_load", loaded == 0, "0x%08X", (unsigned int)loaded);
+    if (loaded != 0)
+    {
+        return;
+    }
+
+    int decodeSize = sceG729DecodeGetContextSize();
+    int encodeSize = sceG729EncodeGetContextSize();
+    int sizesFit = decodeSize > 0 && decodeSize <= G729_CONTEXT_MAX && encodeSize > 0 && encodeSize <= G729_CONTEXT_MAX;
+    result_check(AREA, "g729_hle_without_firmware_context", sizesFit, "decoder 0x%X encoder 0x%X", (unsigned int)decodeSize,
+                 (unsigned int)encodeSize);
+    if (!sizesFit)
+    {
+        return;
+    }
+
+    memset(g_g729Context, 0, sizeof(g_g729Context));
+    memset(g_g729Frame, 0, sizeof(g_g729Frame));
+    int decodeInit = sceG729DecodeInit(g_g729Context);
+    int decoded = sceG729DecodeCore(g_g729Context, g_g729Frame, g_g729Samples);
+    result_check(AREA, "g729_hle_without_firmware_decode", decodeInit == 0 && decoded == 0, "init 0x%08X core 0x%08X",
+                 (unsigned int)decodeInit, (unsigned int)decoded);
+
+    for (int index = 0; index < G729_FRAME_SAMPLES; index++)
+    {
+        g_g729Samples[index] = (int16_t)(sinf(TWO_PI * 440.0f * (float)index / 8000.0f) * 8000.0f);
+    }
+
+    memset(g_g729Context, 0, sizeof(g_g729Context));
+    memset(g_g729Frame, 0xAA, sizeof(g_g729Frame));
+    int encodeInit = sceG729EncodeInit(g_g729Context, 0);
+    int encoded = sceG729EncodeCore(g_g729Context, g_g729Samples, g_g729Frame);
+    result_check(AREA, "g729_hle_without_firmware_encode",
+                 encodeInit == 0 && encoded == 0 && g_g729Frame[G729_FRAME_BYTES] == 0xAA,
+                 "init 0x%08X core 0x%08X byte after the frame 0x%02X", (unsigned int)encodeInit, (unsigned int)encoded,
+                 (unsigned int)g_g729Frame[G729_FRAME_BYTES]);
+}
+
 void test_audio_run(void)
 {
     results_clear_area(AREA);
@@ -181,4 +241,6 @@ void test_audio_run(void)
     {
         sceAudioOutReleasePort(voicePort);
     }
+
+    check_g729();
 }

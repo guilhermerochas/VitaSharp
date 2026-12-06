@@ -325,11 +325,13 @@ public sealed partial class SystemMisc : HleModule
     /// <summary>
     /// Whether a program's load of the internal sysmodule <paramref name="lib"/> takes the module's own copy (when one is
     /// installed): always for system programs; for any other program when the HLE emulates none of its libraries
-    /// (<see cref="FirmwareOnly"/>). Without a copy the HLE stays in place.
+    /// (<see cref="FirmwareOnly"/>) or when the module is the default over its HLE (<see cref="HleFallback"/>: the
+    /// libg729 codec runs on the ARM cores, so the console's games use the module's own encoder). Without a copy the
+    /// HLE stays in place.
     /// </summary>
     internal bool InternalSysmoduleTriesModule(string lib)
     {
-        return Emu.IsSystemProgram || FirmwareOnly(lib);
+        return Emu.IsSystemProgram || FirmwareOnly(lib) || HleFallback.Contains(lib);
     }
 
     /// <summary>
@@ -346,6 +348,10 @@ public sealed partial class SystemMisc : HleModule
     /// <paramref name="path"/> (nothing for other modules).</summary>
     internal static void RecordModuleCodec(string lib, string path)
     {
+        if (ModuleCodecs.TryGetValue(lib, out string? codec))
+        {
+            Media.CodecUsage.Record(codec, true, $"module {path}");
+        }
     }
 
     /// <summary>Names <paramref name="lib"/>'s codec in the F8 capture when one of its candidate modules is loaded.</summary>
@@ -408,9 +414,11 @@ public sealed partial class SystemMisc : HleModule
     /// <summary>
     /// Libraries with an HLE replacement that only runs without the firmware module: the firmware's copy stays the
     /// default when installed, and the HLE (Json.cs) takes over when it is missing or when the library is listed in
-    /// the HLE modules option (Json.cs, Xml.cs). Sqlite, face and smart have no HLE.
+    /// the HLE modules option (Json.cs, Xml.cs, G729.cs: the libg729 module is ARM code importing only SceLibKernel,
+    /// while the HLE has no G.729 encoder). Sqlite, face and smart have no HLE. Names are the firmware's fixed module
+    /// file names (allowed exception: fixed by the firmware).
     /// </summary>
-    static readonly HashSet<string> HleFallback = new(StringComparer.OrdinalIgnoreCase) { "libSceJson", "libSceXml" };
+    static readonly HashSet<string> HleFallback = new(StringComparer.OrdinalIgnoreCase) { "libSceJson", "libSceXml", "libg729" };
 
     HashSet<string>? _lleModules, _hleModules;
 
