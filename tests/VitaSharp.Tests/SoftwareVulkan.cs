@@ -193,6 +193,18 @@ public static class SoftwareVulkan
     /// <summary>Makes the next renderer use the software driver; dispose to restore the previous setup.</summary>
     public static IDisposable Use() => ThroughLoader ? Loader(Driver!) : Direct();
 
+    /// <summary>Makes the next renderer find no Vulkan library at all (a computer without Vulkan); dispose to restore the
+    /// previous setup.</summary>
+    public static IDisposable Without()
+    {
+        string? savedLib = Env(EnvVars.VulkanLib);
+        Environment.SetEnvironmentVariable(EnvVars.VulkanLib, "no-vulkan-in-this-test");
+        return new Restore(() => Environment.SetEnvironmentVariable(EnvVars.VulkanLib, savedLib));
+    }
+
+    /// <summary>How many threads wait for another test to give back the driver it chose (tests of the choice).</summary>
+    internal static int ChoiceWaiters => 0;
+
     private static IDisposable Direct()
     {
         IVulkanDriverProvider? saved = VulkanLoader.DriverProvider;
@@ -419,9 +431,18 @@ public static class SoftwareVulkan
         }
     }
 
+    /// <summary>Gives the setup back once, however many times it is disposed.</summary>
     private sealed class Restore(Action a) : IDisposable
     {
-        public void Dispose() => a();
+        private int _done;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 0)
+            {
+                a();
+            }
+        }
     }
 }
 

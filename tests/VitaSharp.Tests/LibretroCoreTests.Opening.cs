@@ -53,6 +53,30 @@ public sealed unsafe partial class LibretroCoreTests
         Assert.DoesNotContain("shutdown", s_calls);
     }
 
+    /// <summary>The installation ended before the frontend's first frame (a small package, a busy computer): the player is
+    /// still told which game was installed.</summary>
+    [Theory]
+    [InlineData("game.vpk", true)]
+    [InlineData("game.ZIP", false)]
+    public void APackageInstalledBeforeTheFirstFrameIsStillSaid(string name, bool extendedMessages)
+    {
+        s_takesExtendedMessages = extendedMessages;
+        string package = Package(name);
+        s_picture = default;
+        Call("retro_init");
+        Assert.True(LoadGame(package), string.Join('\n', s_log));
+        // the frontend's thread comes back only once the installation's thread is done
+        while (RetroCore.Opening is { Done: false })
+        {
+            Thread.Yield();
+        }
+
+        RunUntil(SyntheticTitle.Idle);
+        Assert.Contains(s_messages, message => message.Text.Contains(SyntheticTitle.Title, StringComparison.Ordinal));
+        Assert.Single(s_log, line => line.Contains("installing " + TitleId, StringComparison.Ordinal));
+        Assert.DoesNotContain("shutdown", s_calls);
+    }
+
     /// <summary>The frontend ended during the installation: half a game and the installer's own files are there.</summary>
     [Fact]
     public void AnInterruptedInstallationIsDoneAgain()

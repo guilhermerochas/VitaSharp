@@ -59,6 +59,9 @@ internal sealed class GameOpening : IDisposable
     /// <summary>It failed, and the player had the time to read why.</summary>
     public bool Failed => _framesFailed > FailureFrames;
 
+    /// <summary>The installation's thread ended (tests).</summary>
+    internal bool Done => _done;
+
     private string Ux0 => Path.Combine(FsRoot, "ux0");
 
     private bool IsPkg => Path.GetExtension(GameFile).Equals(".pkg", StringComparison.OrdinalIgnoreCase);
