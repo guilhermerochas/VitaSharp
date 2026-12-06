@@ -62,6 +62,28 @@ public static class MusicImport
 
     internal const int BootQuietMs = 5_000, BootWaitMs = 60_000;
 
+    /// <summary>
+    /// Called once the shell takes requests: runs <paramref name="start"/> unless the emulator stopped, and notes for F8 how
+    /// long after the shell was ready the import started and how many boot services ran then.
+    /// </summary>
+    public static bool StartWhenShellReady(Func<bool> running, Func<int> bootServices, Action<int> sleep, Action start)
+    {
+        int waited = 0;
+        int runningServices = bootServices();
+        if (!WaitBootServices(running, () => bootServices() > 0, ms =>
+            {
+                waited += ms;
+                sleep(ms);
+            }))
+        {
+            return false;
+        }
+
+        Note($"music import: started {waited.ToString(CultureInfo.InvariantCulture)} ms after the shell was ready (waited for the boot services), {runningServices.ToString(CultureInfo.InvariantCulture)} boot service(s) running then");
+        start();
+        return true;
+    }
+
     /// <summary>Starts the import in <paramref name="shell"/> (its home screen is up).</summary>
     public static GuestThread Start(Emulator shell)
     {

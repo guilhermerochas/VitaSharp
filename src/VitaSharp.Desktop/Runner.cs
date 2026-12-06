@@ -1376,10 +1376,11 @@ public static class Runner
 
         var thread = new Thread(() =>
         {
-            if (WaitShellReady(emu, 0) is { } shell && VitaSharp.Core.Package.MusicImport.WaitBootServices(() => emu.Running,
-                    () => emu.Vita.Processes.Any(p => !p.IsShell && !p.IsKernelProcess), Thread.Sleep))
+            if (WaitShellReady(emu, 0) is { } shell)
             {
-                VitaSharp.Core.Package.MusicImport.Start(shell);
+                VitaSharp.Core.Package.MusicImport.StartWhenShellReady(() => emu.Running,
+                    () => emu.Vita.Processes.Count(p => !p.IsShell && !p.IsKernelProcess), Thread.Sleep,
+                    () => VitaSharp.Core.Package.MusicImport.Start(shell));
             }
         })
         {

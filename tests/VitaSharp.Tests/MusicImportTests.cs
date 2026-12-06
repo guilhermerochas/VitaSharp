@@ -158,6 +158,24 @@ public sealed class MusicImportTests(GuestMemoryFixture fixture) : IDisposable
         Assert.False(MusicImport.WaitBootServices(() => now < 500, () => true, ms => now += ms));
     }
 
+    /// <summary>The console has no wait before an app asks libSceMusicExport for its service: the import starts as soon as
+    /// the shell takes requests, even while a service the shell started at its boot (the daily checker) still runs; a
+    /// request for a running name goes to that process (AppNameTests). Nothing starts once the emulator stopped.</summary>
+    [Fact]
+    public void TheImportStartsWhenTheShellIsReadyEvenWithABootServiceRunning()
+    {
+        int now = 0;
+        int startedAt = -1;
+        Assert.True(MusicImport.StartWhenShellReady(() => true, () => 1, ms => now += ms, () => startedAt = now));
+        Assert.Equal(0, startedAt);
+        Assert.Contains(MusicImport.Report(), line => line.StartsWith("music import: started 0 ms after the shell was ready", StringComparison.Ordinal)
+            && line.Contains("1 boot service(s) running", StringComparison.Ordinal));
+
+        bool started = false;
+        Assert.False(MusicImport.StartWhenShellReady(() => false, () => 1, _ => { }, () => started = true));
+        Assert.False(started);
+    }
+
     /// <summary>The whole path on a guest thread, with a library that only answers 5.</summary>
     [Fact]
     public void TheShellsThreadCallsTheLibraryAndReportsItsAnswer()
