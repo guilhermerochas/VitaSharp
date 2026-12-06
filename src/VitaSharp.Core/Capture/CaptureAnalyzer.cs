@@ -846,7 +846,7 @@ public static class CaptureAnalyzer
         {
             foreach (string line in section)
             {
-                if (line.StartsWith(prefix + "(never)",StringComparison.Ordinal))
+                if (line.StartsWith(prefix, StringComparison.Ordinal))
                 {
                     string where = section == stopContext ? "" : " (at the start of the recording; it was gone at the stop)";
                     findings.Add(new Finding("boot-picture", 0, frames, line[CaptureContext.BootPicturePrefix.Length..] + where) { Present = firstPresent });

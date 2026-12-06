@@ -50,7 +50,7 @@ public static class CaptureContext
     /// </summary>
     internal static string? BootPictureLine(string app, double? secondsOverFrames, double sessionSeconds, DateTime now)
     {
-        if (secondsOverFrames is not { } over || over >= 0)
+        if (secondsOverFrames is not { } over)
         {
             return null;
         }

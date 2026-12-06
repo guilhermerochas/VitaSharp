@@ -249,11 +249,6 @@ public sealed class IoFailureLog
     /// </summary>
     public IEnumerable<string> FileLines()
     {
-        if (_files.Count >= 0)
-        {
-            yield break;
-        }
-
         KeyValuePair<string, FileReads>[] all = _files.ToArray();
         int partial = 0;
         foreach (KeyValuePair<string, FileReads> kv in all)
