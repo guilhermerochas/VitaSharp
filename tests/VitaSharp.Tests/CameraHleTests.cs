@@ -72,7 +72,7 @@ public sealed class CameraHleTests(GuestMemoryFixture fixture)
         // the camera's frames follow the guest clock; the test moves it, so no host delay between two reads (a loaded
         // CI host, a collection) brings a new frame the test did not ask for (1 in 50 under load: the no-wait read
         // right after the waiting one got frame 2, ACTIVE)
-        using ControlledGuestClock clock = ControlledGuestClock.Stop();
+        using var clock = ControlledGuestClock.Stop();
         const long FramePeriodUs = 266_667; // 3.75 fps, rounded up: one whole frame period and less than two
         try
         {

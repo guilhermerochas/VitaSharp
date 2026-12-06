@@ -213,7 +213,7 @@ public sealed class ArCameraReadTests(GuestMemoryFixture fixture) : IDisposable
 
     private static Vector2 Centroid(byte[] rgba, Func<int, int, int, bool> wanted)
     {
-        var sum = Vector2.Zero;
+        Vector2 sum = Vector2.Zero;
         int count = 0;
         for (int y = 0; y < Height; y++)
         {
