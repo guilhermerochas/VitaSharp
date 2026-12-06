@@ -124,6 +124,8 @@ public sealed partial class Emulator : IDisposable
     public Vfs Vfs { get; }
     public Host.HostServices Host { get; }
     public Gpu.GpuQueue Gpu { get; }
+    /// <summary>Keeps a licence dump the process prints on its stdout out of the log and the F8 capture.</summary>
+    public Hle.GuestOutputRedactor GuestOutput { get; } = new();
     public bool TraceHle { get; set; }
     /// <summary>Debug: trace HLE calls only while the presented frame count is in [From, To), skipping noisy functions
     /// whose names start with one of <see cref="TraceHleExclude"/>.</summary>

@@ -644,8 +644,24 @@ public sealed unsafe partial class MonoBridge
     [Hle("monoeg_g_log", Library = Lib)] void GLog(uint domain, uint level, uint fmt, VarArgs va) => LogMessage(domain, level, Fmt(fmt, va));
     [Hle("monoeg_g_logv", Library = Lib)] void GLogv(uint domain, uint level, uint fmt, uint va) => LogMessage(domain, level, Fmt(fmt, Va(va)));
 
-    [Hle("monoeg_g_print", Library = Lib)] void GPrint(uint fmt, VarArgs va) => Log.Info("[mono] " + Fmt(fmt, va).TrimEnd('\n'));
-    [Hle("monoeg_g_printerr", Library = Lib)] void GPrinterr(uint fmt, VarArgs va) => Log.Warn("[mono] " + Fmt(fmt, va).TrimEnd('\n'));
+    [Hle("monoeg_g_print", Library = Lib)]
+    void GPrint(uint fmt, VarArgs va)
+    {
+        // a licence dump printed here is redacted (Hle/GuestOutputRedactor.cs)
+        if (GuestOutputRedactor.For(Emu).Filter(Fmt(fmt, va)) is { } logged)
+        {
+            Log.Info("[mono] " + logged.TrimEnd('\n'));
+        }
+    }
+
+    [Hle("monoeg_g_printerr", Library = Lib)]
+    void GPrinterr(uint fmt, VarArgs va)
+    {
+        if (GuestOutputRedactor.For(Emu).Filter(Fmt(fmt, va)) is { } logged)
+        {
+            Log.Warn("[mono] " + logged.TrimEnd('\n'));
+        }
+    }
 
     /// <summary>g_assertion_message(format, ...): prints the message and stops the program.</summary>
     [Hle("monoeg_assertion_message", Library = Lib)]

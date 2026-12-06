@@ -258,18 +258,29 @@ public sealed partial class IoFileMgr : HleModule
         return n;
     }
 
+    /// <summary>A guest's stdout/stderr write as a log line (a licence dump in it is redacted:
+    /// <see cref="GuestOutputRedactor"/>); the guest still gets the whole write.</summary>
+    void LogGuestOutput(string prefix, uint buf, uint size)
+    {
+        string text = System.Text.Encoding.UTF8.GetString(GuestMemory.ReadSpan(buf, (int)size));
+        if (GuestOutputRedactor.For(Emu).Filter(text) is { } logged)
+        {
+            Log.Info(prefix + logged.TrimEnd('\n'));
+        }
+    }
+
     [Hle]
     [Hle("sceIoWrite2")] // SceLibKernel "v2" wrapper: no header, assumed to take the same arguments
     internal int sceIoWrite(int fd, uint buf, uint size)
     {
         if (fd is 0x11 or 0x12)
         {
-            Log.Info("[guest stdout] " + System.Text.Encoding.UTF8.GetString(GuestMemory.ReadSpan(buf, (int)size)).TrimEnd('\n'));
+            LogGuestOutput("[guest stdout] ", buf, size);
             return (int)size;
         }
         if (_files.TryGetValue(fd, out var tf) && tf.Tty >= 0)
         {
-            Log.Info((tf.Tty == 1 ? "[guest stderr] " : "[guest stdout] ") + System.Text.Encoding.UTF8.GetString(GuestMemory.ReadSpan(buf, (int)size)).TrimEnd('\n'));
+            LogGuestOutput(tf.Tty == 1 ? "[guest stderr] " : "[guest stdout] ", buf, size);
             return (int)size;
         }
         if (tf is { GuestFile: not 0 })

@@ -304,6 +304,12 @@ public static class CaptureContext
             sb.AppendLine(l);
         }
 
+        // a licence dump the program printed was kept out of the log (Hle/GuestOutputRedactor.cs)
+        if (emu.GuestOutput.CaptureLine() is { } redacted)
+        {
+            sb.AppendLine(redacted);
+        }
+
         // the Near service: what the program asked, who answers and the code returned (Hle/Modules/Near.Client.cs)
         if (emu.Hle.Modules.OfType<Hle.Modules.NearUtil>().FirstOrDefault()?.CaptureLine() is { } near)
         {
