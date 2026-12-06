@@ -19,7 +19,7 @@ public sealed record PkgInfo(PkgKind Kind, string ContentId, string TitleId, str
 /// <summary>A PS Vita package was given without its license.</summary>
 public sealed class LicenseRequiredException(string message) : InvalidOperationException(message);
 
-/// <summary>Installs a retail .pkg into the virtual ux0: a PS Vita package with its NoNpDrm license (work.bin / .rif /
+/// <summary>Installs a retail .pkg into the virtual ux0: a PS Vita package with its license (work.bin / .rif /
 /// zRIF), a PlayStation Mobile package with its PSM license (<see cref="PsmPkgInstaller"/>), or a PSP/PSone package,
 /// which needs none (<see cref="PspPkgInstaller"/>).</summary>
 public static class PkgInstaller

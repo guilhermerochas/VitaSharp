@@ -1,4 +1,4 @@
-<!-- pair: psp-compat.pt-BR.md sha256=a8e52bcc2551f6c3afbfb7823767169d1615469c7b2b1d026c033d8b6a5d55d7 -->
+<!-- pair: psp-compat.pt-BR.md sha256=c5ebe327f6ba57ccacbd9e1eb682114558150c86e68c8aab086c5232852313b8 -->
 # PSP compatibility core (SceCompat, ScePspemu, Allegrex)
 
 *Português: [psp-compat.pt-BR.md](psp-compat.pt-BR.md).*
@@ -7,7 +7,7 @@ Study and design note for running PSP and PSone titles through the Vita's own PS
 ScePspemu) on top of the real compatibility core, as a real Vita does.
 Product code so far: the Allegrex interpreter (below). Sources: the FW 3.74
 `SceCompat` (bootimage), `NPXS10028/eboot.bin`, `pcbc.skprx` and `pcff.skprx` decompiled or dumped with the local RE
-tools (`%LOCALAPPDATA%\VitaSharpTools\fw374`, study only, nothing copied), the Adrenaline source (GPL-3), the VitaMips
+tools (`%LOCALAPPDATA%\VitaSharpTools\fw374`, study only, nothing copied), the compat layer source (GPL-3), the VitaMips
 notes (Hykem) and the existing HLE (`src/VitaSharp.Core/Hle/Modules/Compat.cs`). psdevwiki pages refuse automated
 fetches; read them by hand when a point below says "to confirm".
 
@@ -24,7 +24,7 @@ PocketStation is emulated on the ARM side by ScePspemu.
 
 Evidence that the compat core is MIPS (the 10/11 work-plan note said "an ARM core", which is wrong):
 
-- Adrenaline patches, after the core reports "booted", the word at user address `0x70602D70` (window + `0x602D70`,
+- The compat layer patches, after the core reports "booted", the word at user address `0x70602D70` (window + `0x602D70`,
   inside the area where `pcbc` is loaded) with `0x0E3F0000`, the MIPS encoding of `jal 0x88FC0000`.
 - VitaMips places its own boot code at PSP `0x88600000` (window + `0x600000`, the `pcbc` slot) and starts it with
   `sceCompatStart`.
@@ -38,13 +38,13 @@ Evidence that the compat core is MIPS (the 10/11 work-plan note said "an ARM cor
 | Item | Value | Notes |
 |---|---|---|
 | Window (`sceCompatAllocCdramWithHole`) | 64 MB, seen by the PSP at `0x88000000` | three blocks of 32/16/16 MB, each allocated cached, uncached and as kernel CDRAM; the middle one is unmapped (the "hole", PSP `0x8A000000`-`0x8B000000`); the last block must sit at base + `0x3000000` (else `0x80010078`). VitaSharp builds it the same way, through SceCompat's sysmem imports: the uncached and kernel views are mirror blocks (the same memory, mapped again in sysmem's alias window `0x50000000`-`0x60000000`), and the hole's pages abort on access (with no data abort handler, as any unmapped page, they read and write ordinary memory; so do the free parts of the alias window, never a host crash) |
-| Allegrex address windows | `SceGrabForDriver_E9C25A28(i, paddr)` for i = 0..3, bit 0 of paddr set | 0: base, 1 and 2: base + `0x1000000`, 3: base + `0x3000000` (Adrenaline rewrites window 2 to give the PSP the extra 16 MB of the hole) |
+| Allegrex address windows | `SceGrabForDriver_E9C25A28(i, paddr)` for i = 0..3, bit 0 of paddr set | 0: base, 1 and 2: base + `0x1000000`, 3: base + `0x3000000` (the compat layer rewrites window 2 to give the PSP the extra 16 MB of the hole) |
 | Boot code `pcbc` | CDRAM + `0x600000` (PSP `0x88600000`), at most `0xA00000` | `os0:kd/pcbc.skprx`, `SceSblPcbcBin`, `0x5CE0` bytes |
 | flash0 package `pcff` | CDRAM + `0x3000000` (PSP `0x8B000000`), at most `0x2000000` | `vs0:app/NPXS10028/pcff.skprx`, `SceSblPcffBin`, `0x920000` bytes: a table of {name, buffer, size} with PSP pointers, then the files |
 | Random seed | CDRAM + `0x3FFF00` (PSP `0x883FFF00`), 4 bytes | from `SceSblSsMgrForDriver_4F9BFBE5` (random) when the window is allocated |
 | Boot/suspend handshake word | CDRAM + `0x3D78000` (PSP `0x8BD78000`) | states 1 (core ready), 2 (ARM acknowledged), 3 (core running), 0 (idle) |
 | Debug area | CDRAM + `0x3D80000`, `0x40000` | mapped for Deci2p at start (development units) |
-| PSP scratchpad / VRAM views | PSP `0x8BD00000` / `0x8BE00000` | Adrenaline's names for the top of window 3 |
+| PSP scratchpad / VRAM views | PSP `0x8BD00000` / `0x8BE00000` | the compat layer's names for the top of window 3 |
 | `SceCompatMailbox` | ARM physical `0xE5070000`, `0x1000` | doorbells: writing `0xFFFFFFFF` to `+0x80 + n*4` then `+n*4` signals line n to the core and acknowledges it |
 | `SceCompatSharedSram` | ARM physical `0xE8100000`, `0x1000`; PSP `0xBFC00000` | the shared block below |
 | `SceCompatLCDDMA` | ARM physical `0xE5071000`, `0x1000` | the LCD DMA that copies the PSP framebuffer (480x272, pitch `0x800` bytes) to the Vita framebuffer block (`0x88000` bytes) |
@@ -114,7 +114,7 @@ the module), sends one command and stops it again:
 
 - `0x10006` (argument: 0 at InitEx, the resume token at resume): called right after the core is taken. Name unknown
   (to confirm on psdevwiki); by position it prepares the protected compat memory for the boot.
-- `0x30006`: Adrenaline calls the function `sceCompatSecSetSSRAMAcl`: it sets the access control of the shared SRAM
+- `0x30006`: the compat layer calls the function `sceCompatSecSetSSRAMAcl`: it sets the access control of the shared SRAM
   once the core reports "ready" (handshake state 1), before the ARM side answers.
 
 Neither returns data to SceCompat beyond a status word; in VitaSharp both become "status 0" in the SM service
@@ -124,9 +124,9 @@ emulation, with no cryptography.
 
 ScePspemu creates one thread per kermit channel and loops `sceCompatWaitAndGetRequest(mode)` →
 convert the address → serve → `sceCompatReturnValueEx`. A request is 0x80 bytes: `cmd`, the PSP semaphore id,
-the PSP address of the 64-bit response (the answer brings these two words back), then 14 64-bit arguments. Channels (Adrenaline's `KermitModes`): 3 msfs
+the PSP address of the 64-bit response (the answer brings these two words back), then 14 64-bit arguments. Channels (the compat layer's `KermitModes`): 3 msfs
 (Memory Stick), 4 flashfs, 5 audio out, 6 ME (the Media Engine codecs run on the ARM side), 7 lowio, 8 PocketStation
-/ USB PSPCM, 9 peripheral, 10 WLAN, 11 audio in, 12 USB, 13 utility, 14-15 extra (Adrenaline uses 15). Virtual
+/ USB PSPCM, 9 peripheral, 10 WLAN, 11 audio in, 12 USB, 13 utility, 14-15 extra (the compat layer uses 15). Virtual
 interrupts to the core (`sceCompatInterrupt`): 1-3 audio, 4-6 ME DMA, 7-8 WLAN, 9 impose, 10 power, 12 USB GPS,
 13 USB PSPCM. Controller: ScePspemu writes the pad each frame with `sceCompatWriteSharedCtrl`. Display: the PSP draws
 into its VRAM, the LCD DMA copies the framebuffer to `ScePspemuFrameBuffer` and ScePspemu shows it with
@@ -177,7 +177,7 @@ then `sceCompatWaitSpecialRequest(1)`, and starts its request threads.
   boot (an "unknown MMIO" log in phase 3 below) rather than guessed.
 - **What runs on it:** `pcbc` (the boot code at `0x88600000`), which starts the PSP kernel from the `pcff` package at
   `0x8B000000` (`loadcore`, `sysmem`, the `kermit_*` drivers, `init`, then VSH or the game through `loadexec`). With
-  Adrenaline, its own patches (running as third-party code, unchanged) swap in the 6.61 flash0 that its installer
+  the compat layer, its own patches (running as third-party code, unchanged) swap in the 6.61 flash0 that its installer
   extracted from `661.PBP` (on the PSP side, with `libpsardumper`) into `ux0:app/PSPEMUCFW/flash0`, and add
   `systemctrl`/`inferno`/`popcorn`.
 
@@ -225,7 +225,7 @@ has no PSP-side block here. Which of the blocks below the compat core really has
 | System control (`0xBC100000`, `0x104` bytes) | reset, bus clock, clock and IO enable bits, clock selections, RAM size and chip version (`0x40`), PLL (`0x68`, bit 7), USB/MS state (`0x80`, nothing connected), fuse id (`0x90`-`0x98`); the 0→1 edge of the SC reset bit asks for a CPU reset. Chip version and fuses of the compat core: unknown, 0 | Jpcsp `MMIOHandlerSystemControl` |
 | GE (`0xBD400000`, EDRAM controller `0xBD500000`) | the `GeEngine` of the GE section below behind both regions (`PspGeDevice`), its line on interrupt 25; reset: the GE's reset bit and no interrupt accepted. Only when the bus is also the GE's memory (`PspBus` gives it contiguous views of RAM, VRAM and scratchpad) | uofw `hardware.h` |
 | CPU/bus clock ratios (`0xBC200000`) | two 9/9-bit ratios, stored | Jpcsp `MMIOHandlerCpuBusFrequency` |
-| DDR controller (`0xBD000000`) | the flush the kermit driver waits on before ringing the ARM: `+4` = buffers completes at once (reads 0), `+0` reads the last completed (inferred from Adrenaline's `sceKermitWait`) | Jpcsp `MMIOHandlerDdr`, Adrenaline `cef/binary/main.c` |
+| DDR controller (`0xBD000000`) | the flush the kermit driver waits on before ringing the ARM: `+4` = buffers completes at once (reads 0), `+0` reads the last completed (inferred from the compat layer's `sceKermitWait`) | Jpcsp `MMIOHandlerDdr`, the compat layer `cef/binary/main.c` |
 | Display controller (`0xBE740000`) | the scan timing: 9 MHz pixel clock, 525 pixels x 286 lines (59.94 Hz), the vertical blank from line 272 on the latched interrupt 30; `+4` the line (a write restarts the timing), `+8` the blanks; running from the reset | Jpcsp `MMIOHandlerDisplayController`/`MMIOHandlerLcdc`, PSP IPL SDK `display.c` |
 | DMACplus scan-out channel (`0xBC800100`) | the picture the LCD reads: address, pixel format (565/5551/4444/8888), width, stride, scan-out enable | PSP IPL SDK `dmacplus.c` |
 | KIRK (`0xBDE00000`, interrupt 24) | the crypto engine memlmd and the DRM modules drive: signature "KIRK", version "0010", command `+0x10`, source/destination `+0x2C`/`+0x30`, start `+0x0C` (1 = phase 1), status `+0x1C` (bit 0 done), result `+0x14`, `+0x28` = 1 acknowledges the interrupt. Commands 1 (private header: the AES and CMAC keys wrapped by the kirk1 key, both AES-CMACs checked, AES-128-CBC IV 0), 4/7 (AES-CBC IV 0 with the key seed's key), 10, 11 (SHA-1), 14 (random, deterministic from the reset), 15; the fuse/user key variants, DNAS and the ECDSA group answer "invalid operation". A command completes at once on the core's time. Keys: see "KIRK" below | Jpcsp `MMIOHandlerKirk`, libkirk `kirk_engine.h` (command set and result codes), RFC 4493 |
@@ -237,7 +237,7 @@ event (the COP0 Count/Compare timer, IP7, is the interpreter's own).
 ### KIRK
 
 Decision (29/11/2026): KIRK is hardware of the compat core (the pcff kernel carries the PSP's own `memlmd`/`semaphore`,
-which program `0xBDE00000` directly; no kermit channel or `compat_sm` command carries KIRK work, and Adrenaline's
+which program `0xBDE00000` directly; no kermit channel or `compat_sm` command carries KIRK work, and the compat layer's
 PSP-side `libpsardumper` decrypts `661.PBP` through the same engine), so VitaSharp emulates the engine
 (`src/VitaSharp.Compat/Psp/PspKirk.cs`, own C#; the published PSP keys are public information, no code copied).
 The keys are **not in the repository**: like a console's hardware secrets they come from a text file the user
@@ -261,7 +261,7 @@ and user key variants (5/6/8/9, they need the console's fuse-derived key), DNAS 
 ### The GE (graphics engine)
 
 How FW 3.74 serves it (sources: the strings and imports of `NPXS10028/eboot.bin` and the `SceCompat` decompilation,
-study only; uofw's `include/common/hardware.h` for the PSP's GE registers; Adrenaline's `adrenaline_compat.h`):
+study only; uofw's `include/common/hardware.h` for the PSP's GE registers; the compat layer's `the compat layer's compat header`):
 
 - **Nobody on the ARM side runs display lists.** ScePspemu has no GE thread and no GE request server: its "Remote"
   servers are audio out/in, ME (codecs, Atrac, Sas2), Msfs, Flashfs, Net, Usb, Osk, Peripheral, Pocs, Pspcm, AVC
@@ -278,7 +278,7 @@ study only; uofw's `include/common/hardware.h` for the PSP's GE registers; Adren
   `0xBD500000`. `ge.prx` waits for EXEC bit 0 to clear after SIGNAL+END and FINISH+END, then reads the two words before
   the list address to know which command stopped it.
 - **Memory it draws into:** the PSP's VRAM (physical `0x04000000`, 2 MB), which on the Vita is the top of window 3:
-  window + `0x3E00000` (PSP `0x8BE00000`, Adrenaline's `SCE_PSPEMU_VRAM`); the scratchpad is window + `0x3D00000`.
+  window + `0x3E00000` (PSP `0x8BE00000`, the compat layer's `SCE_PSPEMU_VRAM`); the scratchpad is window + `0x3D00000`.
 - **Where the image goes:** the PSP's display driver points the LCD controller at a framebuffer in VRAM; the
   `SceCompatLCDDMA` (ARM `0xE5071000`, programmed by `sceCompatStart`: 480x272, destination pitch `0x800`, the
   `0x88000`-byte framebuffer block of `sceCompatFrameBufferInit`) copies it into `ScePspemuFrameBuffer`, and ScePspemu
@@ -395,7 +395,7 @@ S, T and D prefixes are at rest. Anything else takes the full handler (`Allegrex
 Our own boot of the PSP kernel for users without a `pcbc.bin` (work-plan item "`pcbc` aberto", slices a-g; the user's
 `pcbc.bin` keeps priority when present). On a Vita the decrypted `pcbc` is the PSP 6.6x "reboot" code at `0x88600000`
 (Jpcsp `reboot.java`: reboot base = kernel start + `0x600000`): it reads files from the pcff table by name
-(Adrenaline `payloadex`: `sceKernelBootLoadFile(BootFile{name, buffer, size})`), checks `pspbtcnf.bin`, loads sysmem and
+(the compat layer `payloadex`: `sceKernelBootLoadFile(BootFile{name, buffer, size})`), checks `pspbtcnf.bin`, loads sysmem and
 loadcore and jumps to their bootstart; the `~PSP` header is the PSP's PRX header (psdevwiki "PRX", uOFW, Jpcsp). These
 are used as the contract only; nothing is copied.
 
@@ -416,7 +416,7 @@ are used as the contract only; nothing is copied.
   `+0x04`, mode table `+0x10`/count `+0x14`, module table `+0x20`/count `+0x24`, name table `+0x30`..`+0x34`), `0x20`-byte
   modes {u16 entries scanned, u16 first entry, run level, second word} and `0x20`-byte module entries {path offset,
   u16 run level mask at `+0x08`, load mode `+0x0A`, signature check `+0x0B`, hash `+0x10`} (public layout: pspsdk/procfw
-  `pspbtcnf.h`, Adrenaline `BtcnfHeader`; run level bits VSH `0x01`, GAME `0x02`, UPDATER `0x04`, POPS `0x08`, APP
+  `pspbtcnf.h`, the compat layer `BtcnfHeader`; run level bits VSH `0x01`, GAME `0x02`, UPDATER `0x04`, POPS `0x08`, APP
   `0x20`, UMDEMU `0x40`, MLNAPP `0x80`, the "VGUPAEM" letters of the btcnf text form). `Select(apitype)` maps the
   apitype ScePspemu writes at PSP `0x89FF0000` to its run level (pspsdk `pspinit.h` names: `0x123`/`0x124` UMD
   emulation from the memory stick = a PSP game / an EBOOT.PBP → UMDEMU, `0x144` the memory stick PSone → POPS, plus
@@ -615,7 +615,7 @@ Your files go in the `keys` folder of the data folder (next to `fs`, the same fo
 derive or ship any key. On a Vita running the homebrew environment, use a public kernel memory dump tool of the scene
 (any plugin or homebrew that copies kernel memory to the memory card) to copy, after the PSP emulator has started a
 PSP title (after `sceCompatInitEx`), the `0x5CE0` bytes at the PSP emulator's window + `0x600000` (the SceCompat
-window, PSP `0x88600000`) into `pcbc.bin`. Copy the file to the PC with VitaShell's USB or FTP mode and put it in
+window, PSP `0x88600000`) into `pcbc.bin`. Copy the file to the PC with a file manager's USB or FTP mode and put it in
 `keys/`. A key you took from that image of your own console goes in `keys/pspemu.txt` as above.
 
 **F8 (`compat_core.txt`) and the log:** `psp kernel: source=<firmware|reimplementation|none>
@@ -633,7 +633,7 @@ is missing or invalid (`missing`, `empty`, `too-large`, `not-word-aligned`, `con
 | `pcbc.skprx` inner layer | the secure processor (SceSblFwLoader / `compat_sm`) | after `self2elf` the `0x5CE0` bytes are still encrypted (7.99 bits/byte). Keys the project does not have and will not search for or derive (lead decision, 11/11/2026). Only path: a `pcbc.bin` dumped by the user from their own console (CDRAM + `0x600000` after InitEx), never in the repository |
 | `compat_sm` commands `0x10006`/`0x30006` | the secure processor | no data to decrypt: emulated as status 0 |
 | `~PSP` modules inside flash0 and the games' EBOOT/PRX | the PSP kernel (memlmd) through KIRK | KIRK is emulated as compat hardware (`PspKirk`); its keys come from the user's `keys/kirk.txt`, never from the repository (see "KIRK"; no key is written in this note) |
-| `661.PBP` (Adrenaline) | the PSP side (PSAR through KIRK) | follows from KIRK |
+| `661.PBP` (the compat layer) | the PSP side (PSAR through KIRK) | follows from KIRK |
 | rif / act.dat / NPDRM | Vita NpDrm (HLE) + PSP npdrm (KIRK) | existing HLE on the Vita side; PSP side follows from KIRK |
 
 ## 3. References
@@ -642,7 +642,7 @@ is missing or invalid (`missing`, `empty`, `too-large`, `not-word-aligned`, `con
 |---|---|---|---|
 | PPSSPP | Allegrex interpreter and IR JIT, VFPU (prefixes, exact math tables), GE (display lists, vertex decoder, Vulkan backend), KIRK (`ext/libkirk`) | GPL-2.0-or-later | compatible with VitaSharp's GPL-3; by project rule we study and write our own C#; opcode tables and VFPU constants may be ported with attribution if the lead decides |
 | Jpcsp | the only open LLE of PSP hardware: pre-IPL/IPL boot, real kernel modules, interrupt controller, timers, DMAC, KIRK as hardware | GPL-3.0 | as above; the best reference for phase 3 |
-| Adrenaline (TheOfficialFloW, and the "Adrenaline 8" fork the user runs) | kermit request/interrupt layout, flash0 package, window/Grab layout, ScePspemu internals | GPL-3.0 | study; it runs unchanged in VitaSharp as third-party code |
+| the PSP compat layer (third-party, GPL-3) | kermit request/interrupt layout, flash0 package, window/Grab layout, ScePspemu internals | GPL-3.0 | study; it runs unchanged in VitaSharp as third-party code |
 | VitaMips (Hykem) | custom boot code at `0x88600000` started with `sceCompatStart`, KIRK emulated in software | check | design of the synthetic test boot code |
 | psdevwiki (SceCompat, compat_sm, Kermit, ScePspemu pages) and vita-headers | names of the secure commands, Grab, mailbox | wiki / MIT | facts only |
 | pspautotests | CPU/VFPU/GE behaviour tests | check | ideas for our own synthetic tests (no PSP binaries in the suite) |
@@ -670,7 +670,7 @@ Phases (sizes as in the work plan: `[M]` hours, `[G]` a day or more):
 4. **ScePspemu end to end [G, ~1 week].** Follow the logs: the HLE gaps ScePspemu hits (audio, ME codecs, msfs,
    power, display), a PSP homebrew, then a PSP game and a PSone game; suspend/resume (`0x10006` with token, states
    2/3) and save states of the core.
-5. **Adrenaline 6.61 [M-G].** Adrenaline's own hooks and its flash0 (no code for Adrenaline in VitaSharp); its
+5. **The compat layer 6.61 [M-G].** The compat layer's own hooks and its flash0 (no code for the compat layer in VitaSharp); its
    `sceCompatSecSetSSRAMAcl` patch must find the decrypted `pcbc` at `0x88602D70`.
 6. **Performance [G].** Allegrex JIT (PPSSPP IR JIT, Dolphin and the existing ARM JIT as references), GE batching;
    measured in gameplay.

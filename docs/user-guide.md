@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=8198c6f838b5082cafaca485fa246945fd55f9da22322281e1ec463e04c91d01 -->
+<!-- pair: user-guide.pt-BR.md sha256=68a98738d7b78fe3ac51f18a406ac42c5fd3d707881f2e20a6ebd1d00e000917 -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -43,8 +43,8 @@ It also needs the **PSM Runtime Package** (`PCSI00011`, a normal PS Vita `.pkg` 
 an installed PSM game with the name and icon from the game itself, and the **Vita System** home screen shows its bubble
 once the system has rebuilt its database (at its next start after the install, as on the console). Running PSM games
 is still in progress. As on the console, a PSM game needs a PSN account on the unit (the
-system registry's `/CONFIG/NP/account_id`): the runtime names the game's license by that account, and a license plugin
-(like NoPsmDrm) only works on a unit that has one. A PSM game installed with an earlier version must be installed
+system registry's `/CONFIG/NP/account_id`): the runtime names the game's license by that account, and a license made by a plugin
+only works on a unit that has one. A PSM game installed with an earlier version must be installed
 again.
 
 ## Firmware
@@ -208,7 +208,7 @@ injections, function hooks), as a console with the homebrew environment set up.
 - **Turn it on:** launcher **Settings > Advanced**; Android **Settings > Debugging**; command line
   `--kernel-plugins=on|off`; environment `VITASHARP_KERNEL_PLUGINS=1` (the switches win over the variable).
 - **Configuration:** the Vita's, as on the Vita: `fs/ux0/tai/config.txt`, else `fs/ur0/tai/config.txt`, as copied
-  from a Vita, read where it is (never moved or changed). Its lines are Vita paths (`ur0:tai/kubridge.skprx`); the
+  from a Vita, read where it is (never moved or changed). Its lines are Vita paths (`ur0:tai/<plugin>.skprx`); the
   plugins stay in `fs/ur0/tai` (or `fs/ux0/tai`), where homebrew checks their files. Sections as on the Vita: `*KERNEL`
   for kernel plugins, `*ALL` / `*TITLEID` for user plugins, `*main` is the home screen. The framework's own file is
   never loaded: the emulator provides its libraries.

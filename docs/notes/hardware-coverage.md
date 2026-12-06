@@ -1,4 +1,4 @@
-<!-- pair: hardware-coverage.pt-BR.md sha256=fff59de8f813dea464bd56cceeaaad4b561b895e8f949758185a99a546fd5123 -->
+<!-- pair: hardware-coverage.pt-BR.md sha256=0d685675d3a5351347ce2b4c11013f7d16125d241a5fa76b4c30b4975689fcc2 -->
 # Hardware coverage (PS Vita SoC and console)
 
 *Português: [hardware-coverage.pt-BR.md](hardware-coverage.pt-BR.md).*
@@ -120,7 +120,7 @@ start from.
 ### (a) Allegrex compatibility core
 
 Study, plan and phases in [psp-compat.md](psp-compat.md) and the work plan item "Núcleo de compatibilidade PSP".
-Impact: every PSP and PSone title, PSP homebrew, Adrenaline. The largest piece is the PSP GE.
+Impact: every PSP and PSone title, PSP homebrew, PSP compat layer. The largest piece is the PSP GE.
 
 ### (a)/(b) Venezia media processor
 

@@ -9,7 +9,7 @@ namespace VitaSharp.Tests;
 
 /// <summary>
 /// The ARMv7-A exception modes of the emulated Cortex-A9 (ARM ARM B1.3, B1.8, B9): an exception entry banks R13/R14
-/// and saves the CPSR in the mode's SPSR, and a kernel handler written like the firmware's and kubridge's (push on the
+/// and saves the CPSR in the mode's SPSR, and a kernel handler written like the firmware's and a kernel plugin's (push on the
 /// abort stack, MRS SPSR, MRC DFAR/DFSR, STM/LDM of the user registers with ^, SRS, CPS, RFE, SUBS PC, LR, LDM with ^
 /// and PC) runs and returns to the interrupted user code with every user register as it was. Each sequence runs on
 /// the interpreter, the IL backend and (x64 hosts) the native backend, which must agree. In user mode every one of
@@ -194,7 +194,7 @@ public sealed unsafe class ExceptionModeTests(GuestMemoryFixture fx, ITestOutput
         }
     }
 
-    /// <summary>The shape of kubridge's abort handler: context saved on the abort stack, the user SP/LR stored with
+    /// <summary>The shape of a kernel plugin's abort handler: context saved on the abort stack, the user SP/LR stored with
     /// STM ^, the SPSR and the fault registers read, then SUBS PC, LR, #8 back to the faulting instruction.</summary>
     [Theory]
     [MemberData(nameof(Backends))]

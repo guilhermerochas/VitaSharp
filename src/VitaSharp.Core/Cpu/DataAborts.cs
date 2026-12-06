@@ -6,7 +6,7 @@ namespace VitaSharp.Core.Cpu;
 /// <summary>
 /// Data aborts of guest accesses to pages no block maps. On the Vita such an access raises a data abort (abort mode,
 /// LR = the instruction + 8, DFSR/DFAR) that the SceExcpmgr chain hands to the handlers kernel modules registered for
-/// it (kubridge forwards it to a user handler). VitaSharp's guest memory is one host reservation where such a page
+/// it (a kernel plugin forwards it to a user handler). VitaSharp's guest memory is one host reservation where such a page
 /// reads zeros, so the check is explicit, and it only exists once a data abort handler is registered in the process's
 /// system (<see cref="BlockCache.ArmDataAborts"/>): before that every backend runs exactly the code it always ran.
 /// <list type="bullet">

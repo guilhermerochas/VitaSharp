@@ -44,7 +44,7 @@ public readonly record struct PcffFile(int Index, string Name, uint Address, uin
 /// The Vita's PSP flash0 package (<c>vs0:app/NPXS10028/pcff.skprx</c>, SceSblPcffBin) as it lies in the compat core's
 /// memory after <c>sceCompatInitEx</c>: at PSP 0x8B000000 a table of 12-byte entries {name pointer, data pointer,
 /// size} (PSP addresses), ended by the first entry whose name is not a pointer into the package, then the names and
-/// the files. The pcbc (the PSP "reboot" code) reads its files by name from this table (Adrenaline's payloadex finds
+/// the files. The pcbc (the PSP "reboot" code) reads its files by name from this table (the compat layer's payloadex finds
 /// it as <c>sceKernelBootLoadFile(BootFile{name, buffer, size})</c>). The PSP modules are <c>~PSP</c> files whose
 /// 0x150-byte header is the PSP's PRX header (psdevwiki "PRX", uOFW/Jpcsp: attribute +0x04, name +0x0A (zeroed in the
 /// pcff), decrypted size +0x28, file size +0x2C, tag +0xD0). This reads only: nothing is decrypted (docs/notes/psp-compat.md,

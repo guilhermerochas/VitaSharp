@@ -386,7 +386,7 @@ internal static unsafe class Vfp
     /// element; the other operands step by STRIDE (1, or 2 for STRIDE = 11) and wrap inside their bank. Each element
     /// is the scalar operation on re-encoded registers, in order (overlapping vectors read the updated values).
     /// The Vita's Cortex-A9 has no short-vector hardware: it raises an undefined-instruction exception that homebrew
-    /// (VFPVector through kubridge, e.g. Android ports of games built for VFPv2 vectors) emulates the same way.
+    /// (VFPVector through a kernel plugin, e.g. Android ports of games built for VFPv2 vectors) emulates the same way.
     /// </summary>
     public static void VectorOp(CpuState* state, Op op, uint ins, uint pc)
     {

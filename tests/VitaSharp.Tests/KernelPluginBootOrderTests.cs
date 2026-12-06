@@ -118,12 +118,12 @@ public sealed class KernelPluginBootOrderTests : IDisposable
     {
         string tai = Path.Combine(_harness.Root, "ur0", "tai");
         Directory.CreateDirectory(tai);
-        File.WriteAllBytes(Path.Combine(tai, "kubridge.skprx"), new SceModuleBuilder("VsBootBridge").Start(0).Build());
-        File.WriteAllBytes(Path.Combine(tai, "fd_fix.skprx"), new SceModuleBuilder("VsBootFdFix").Start(0).Build());
+        File.WriteAllBytes(Path.Combine(tai, "plugin-a.skprx"), new SceModuleBuilder("VsBootBridge").Start(0).Build());
+        File.WriteAllBytes(Path.Combine(tai, "plugin-b.skprx"), new SceModuleBuilder("VsBootSecond").Start(0).Build());
         File.WriteAllBytes(Path.Combine(tai, "bootorder.skprx"), (third ?? new SceModuleBuilder("VsBootHook").Start(0)).Build());
         Directory.CreateDirectory(_emu.KernelPluginsFolder);
         File.WriteAllText(Path.Combine(_emu.KernelPluginsFolder, "config.txt"),
-            "*KERNEL\nur0:tai/kubridge.skprx\nur0:tai/fd_fix.skprx\nur0:tai/bootorder.skprx\n" +
+            "*KERNEL\nur0:tai/plugin-a.skprx\nur0:tai/plugin-b.skprx\nur0:tai/bootorder.skprx\n" +
             $"*main\nur0:tai/shell_user.suprx\n*{RuntimeId}\nur0:tai/title_user.suprx\n");
     }
 
@@ -167,19 +167,19 @@ public sealed class KernelPluginBootOrderTests : IDisposable
         Assert.Contains("0x80020004", e.UserMessage);
         Assert.Null(_emu.MainModule);
         // the kernel plugins were up first, all three, started
-        Assert.True(KernelModuleStarted("VsBootBridge"), "kubridge.skprx is not loaded after the failed launch");
-        Assert.True(KernelModuleStarted("VsBootFdFix"), "fd_fix.skprx is not loaded after the failed launch");
+        Assert.True(KernelModuleStarted("VsBootBridge"), "plugin-a.skprx is not loaded after the failed launch");
+        Assert.True(KernelModuleStarted("VsBootSecond"), "plugin-b.skprx is not loaded after the failed launch");
         Assert.True(KernelModuleStarted("VsBootHook"));
-        int bridge = _sink.IndexOf("kernel plugin ur0:tai/kubridge.skprx: loaded and started (VsBootBridge)");
-        int fdFix = _sink.IndexOf("kernel plugin ur0:tai/fd_fix.skprx: loaded and started (VsBootFdFix)");
+        int bridge = _sink.IndexOf("kernel plugin ur0:tai/plugin-a.skprx: loaded and started (VsBootBridge)");
+        int second = _sink.IndexOf("kernel plugin ur0:tai/plugin-b.skprx: loaded and started (VsBootSecond)");
         int boot = _sink.IndexOf("kernel plugins: 3 of 3 loaded and started at system boot, before any application is launched");
         int failure = _sink.IndexOf($"{RuntimeId}: the launch stopped at app0's mount, step 3 of 4 (title key");
-        Assert.True(bridge >= 0 && fdFix > bridge && boot > fdFix, string.Join("\n", _sink.Messages()));
+        Assert.True(bridge >= 0 && second > bridge && boot > second, string.Join("\n", _sink.Messages()));
         Assert.True(failure > boot, string.Join("\n", _sink.Messages()));
         // the recording's plugin lines (the F8 capture's "Plugins") name each kernel plugin and when it loaded
         List<string> lines = LoadLines();
-        Assert.Contains(lines, l => l.Contains("ur0:tai/kubridge.skprx\tkernel\tVsBootBridge", StringComparison.Ordinal) && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
-        Assert.Contains(lines, l => l.Contains("ur0:tai/fd_fix.skprx\tkernel\tVsBootFdFix", StringComparison.Ordinal) && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("ur0:tai/plugin-a.skprx\tkernel\tVsBootBridge", StringComparison.Ordinal) && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("ur0:tai/plugin-b.skprx\tkernel\tVsBootSecond", StringComparison.Ordinal) && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
         // the title's process never existed: its user plugins never loaded
         Assert.DoesNotContain(lines, l => l.Contains("title_user.suprx", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("shell_user.suprx", StringComparison.Ordinal));
@@ -198,13 +198,13 @@ public sealed class KernelPluginBootOrderTests : IDisposable
 
         Assert.ThrowsAny<Exception>(() => _emu.LoadTitle(psm));
         Assert.True(KernelModuleStarted("VsBootBridge"));
-        Assert.True(KernelModuleStarted("VsBootFdFix"));
+        Assert.True(KernelModuleStarted("VsBootSecond"));
 
         _emu.LoadTitle(SyntheticTitle.Install(_harness.Root));
         Assert.NotNull(_emu.MainModule);
         // loaded once, at the boot: the launch that works did not load them again
         Assert.Single(KernelModules(_emu).Values, m => m.IsKernel && m.Name == "VsBootBridge");
-        Assert.True(_sink.IndexOf("kernel plugin ur0:tai/kubridge.skprx: loaded and started") < _sink.IndexOf("Loading VSTS00001"));
+        Assert.True(_sink.IndexOf("kernel plugin ur0:tai/plugin-a.skprx: loaded and started") < _sink.IndexOf("Loading VSTS00001"));
     }
 
     /// <summary>A kernel hook on the kernel's file open (an export of SceIofilemgrForDriver the HLE serves) is called by

@@ -6,10 +6,10 @@ using VitaSharp.Core.Loader;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// A kernel plugin (the plugin configuration's <c>*KERNEL</c>, e.g. kubridge.skprx) stays in the kernel across a
+/// A kernel plugin (the plugin configuration's <c>*KERNEL</c>, e.g. plugin-a.skprx) stays in the kernel across a
 /// LoadExec: the program the application starts with sceAppMgrLoadExec imports its user-callable exports the same as
 /// the first one. Real Racing 3 (a homebrew port) starts configurador.bin, which LoadExecs eboot.bin: the emulator
-/// rebuilt the process's kernel for the new image but kept the "kernel plugins loaded" mark, so kubridge was gone and
+/// rebuilt the process's kernel for the new image but kept the "kernel plugins loaded" mark, so plugin A was gone and
 /// its imports (kuKernelMemProtect, kuKernelFlushCaches, kuKernelCpuUnrestrictedMemcpy) became unimplemented HLE stubs
 /// that did nothing; the port's code hooks were never written and it stayed on "Preparando los shaders... 99%"
 /// (16/11/2026). Runs a synthetic kernel module (one syscall-exported function, module_start returning 0) and the

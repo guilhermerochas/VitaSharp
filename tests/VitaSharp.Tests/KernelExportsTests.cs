@@ -24,9 +24,9 @@ public sealed class KernelExportsTests(GuestMemoryFixture fixture) : IDisposable
 
     public void Dispose() => _harness.Dispose();
 
-    /// <summary>The firmware imports of the kernel plugins of a homebrew installation (the framework module, kubridge.skprx
-    /// and fd_fix.skprx as installed by the homebrew's own installers, their import tables read with the loader), and the
-    /// firmware functions kubridge looks up by module: every one is served by VitaSharp. The plugin framework's own
+    /// <summary>The firmware imports of the kernel plugins of a homebrew installation (the framework module, plugin-a.skprx
+    /// and plugin-b.skprx as installed by the homebrew's own installers, their import tables read with the loader), and the
+    /// firmware functions plugin A looks up by module: every one is served by VitaSharp. The plugin framework's own
     /// libraries are not firmware: the emulator offers them only with the option "Enable Kernel Plugins".</summary>
     private static readonly uint[] s_pluginImports =
     [
@@ -88,7 +88,7 @@ public sealed class KernelExportsTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(KernelSpace.KernelPid, _harness.Emu.Kernel.Objects.Get<MemBlock>(k)!.OwnerPid);
         Assert.Equal(0x2000u, _harness.Emu.Kernel.Objects.Get<MemBlock>(k)!.Size);
 
-        // a user block at a fixed address (HAS_VBASE), as kubridge's loaders ask for
+        // a user block at a fixed address (HAS_VBASE), as plugin A's loaders ask for
         const uint Probe = 0xA1000000;
         int u = Call(Sysmem, "ksceKernelAllocMemBlock", name, UserRx, 0x3000u, Opt(0x1, Probe));
         Assert.True(u > 0, $"0x{u:X8}");
@@ -112,7 +112,7 @@ public sealed class KernelExportsTests(GuestMemoryFixture fixture) : IDisposable
     }
 
     /// <summary>A system that ends gives back the user memory its processes still held: the guest memory is one per
-    /// host process (here the tests' fixture), and the next system asks for the same fixed addresses (kubridge's
+    /// host process (here the tests' fixture), and the next system asks for the same fixed addresses (plugin A's
     /// loaders do). Before, an ended system's blocks stayed, and a test suite's sessions piled up until a fixed user
     /// address of a later test (0xA1000000 in <see cref="AllocMemBlockPlacesKernelAndUserTypes"/>) was taken.</summary>
     [Fact]

@@ -4,8 +4,8 @@
 
 Um homebrew de PS Vita que exercita as partes do sistema que um emulador precisa acertar, mostra OK / FAIL de cada
 verificação na tela e grava os resultados num arquivo legível por máquina. Foi feito para testar o emulador VitaSharp
-automaticamente e roda do mesmo jeito num PS Vita de verdade com HENkaku / h-encore (instale o `.vpk` pelo
-VitaShell).
+automaticamente e roda do mesmo jeito num PS Vita de verdade com homebrew liberado (instale o `.vpk` por um
+gerenciador de arquivos).
 
 É um homebrew comum, feito com o [VitaSDK](https://vitasdk.org) de código aberto: nada de SDK da Sony, cabeçalhos da
 Sony ou código descompilado, nenhuma assinatura, licença ou DRM. O pacote é a saída normal do `vita-make-fself` /
@@ -64,13 +64,13 @@ Vita de verdade grava é guardado como o resultado esperado, `expected/vita-<fir
 é comparada com ele: uma divergência é um erro do emulador, ou uma suposição deste app que o console desmente (os
 layouts de textura abaixo, a cobertura do MSAA, códigos de erro, valores padrão), achada sem nenhum jogo.
 
-Para gravar (uma vez por firmware, por quem tem um PS Vita com HENkaku / h-encore):
+Para gravar (uma vez por firmware, por quem tem um PS Vita com homebrew liberado):
 
-1. Instale o VPK (artefato `testgame-vpk` do CI, ou `./build.sh`) pelo VitaShell e abra o *VitaSharp Test*. Não crie
+1. Instale o VPK (artefato `testgame-vpk` do CI, ou `./build.sh`) por um gerenciador de arquivos e abra o *VitaSharp Test*. Não crie
    `ux0:data/VSTEST/kplugin_expect.txt` (a área `kplugin` fica SKIP).
 2. Quando a janela de entrada abrir, aperte todos os botões, mexa os dois analógicos, toque os dois painéis e incline o
    console; nos diálogos, confirme (X / OK) e digite `VitaSharp` no teclado.
-3. Quando a tela mostrar o menu, copie `ux0:data/VSTEST/results.txt` para o PC (FTP ou USB do VitaShell). O arquivo
+3. Quando a tela mostrar o menu, copie `ux0:data/VSTEST/results.txt` para o PC (FTP ou USB do gerenciador de arquivos). O arquivo
    só tem resultados e a versão do firmware: nada do nome do usuário (só o tamanho), da conta ou de número de série.
 4. `build/testgame-compare.sh --record <esse results.txt> tests/VitaSharp.TestGame/expected/vita-<firmware>.txt`
    (Windows: `build/testgame-compare.ps1 -Record ...`) grava a gravação. Os valores que dependem do momento, do host
@@ -130,8 +130,8 @@ O `build.ps1` roda o `build.sh` dentro do WSL. Defina `VITASDK` para usar um Vit
 
 ## Rodar
 
-- **PS Vita de verdade** (HENkaku / h-encore, em qualquer firmware que eles suportem): copie
-  `build/VitaSharpTest.vpk` para o console, instale pelo VitaShell e abra o *VitaSharp Test*. Resultados:
+- **PS Vita de verdade** (com homebrew liberado, em qualquer firmware que o suporte): copie
+  `build/VitaSharpTest.vpk` para o console, instale por um gerenciador de arquivos e abra o *VitaSharp Test*. Resultados:
   `ux0:data/VSTEST/results.txt`.
 - **VitaSharp**: `VitaSharp.Desktop run build/VitaSharpTest.vpk` instala e abre numa janela. Para uma rodada
   automática sem janela e sem mexer na sua pasta de dados:

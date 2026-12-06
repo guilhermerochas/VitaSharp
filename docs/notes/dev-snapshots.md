@@ -94,7 +94,7 @@ only while one exists; with none open the module saves normally).
 | Module | File | Category | Host resource / notes |
 |---|---|---|---|
 | AppMgr | AppMgr.cs | generated | |
-| AppMgrShell, Atomic, Gps, Hid, NpDrmPackage, NpScore, NpTus, Rtc, Security, SystemSoftware, Taihen, ThreadMgr, VmThreads, VshBridge | various | stateless | ThreadMgr's objects are kernel objects (saved by the kernel part) |
+| AppMgrShell, Atomic, Gps, Hid, NpDrmPackage, NpScore, NpTus, Rtc, Security, SystemSoftware, ThreadMgr, VmThreads, VshBridge | various | stateless | ThreadMgr's objects are kernel objects (saved by the kernel part) |
 | Ult | Ult.cs | stateless module, objects refused | libult objects are kernel objects of a private type: a save with any is refused (most games use libult LLE) |
 | AppUtil, DebugPerf, Handwriting, Jpeg, Json, LiveArea, MediaExport, MtpIf, NearUtil, NpCommerce2, NpSignaling, NpSocial, NpUtility, NpWebApi, NpWebApiCommonDialog, Np, ProcessMgr, RegMgrSystem, ScreenShot, Sensors, SharedFb, Ssl, SysMem, SystemMisc, SystemServicesVsh, SystemUtil, Touch, VoiceQoS | various | generated | LiveArea's frame cache and SystemServicesVsh's error table are caches (rebuilt) |
 | RegMgr | RegMgr.cs | generated | values the game wrote are user settings on disk (not rolled back) |

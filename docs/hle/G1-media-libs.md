@@ -2460,7 +2460,7 @@ checa; implementar checagem só depois de confirmar, para não quebrar jogos).
   `sceAvcdecQueryDecoderMemSize(codecType, query, info)`, `sceAvcdecCreateDecoder(codecType, ctrl, query)`).
   Como confirmar: (1) desmontar `os0:us/avcodec_us.suprx` (SceAvcodecUser) — cada export é um thunk que move
   r0–r3/pilha para a syscall, então o número de argumentos e quais são ponteiros (copiados com
-  `sceKernelCopyFromUser`-like no kernel `SceAvcodec`) aparece direto; (2) Henkaku wiki "SceAvcodec"; (3) o
+  `sceKernelCopyFromUser`-like no kernel `SceAvcodec`) aparece direto; (2) the PS Vita development wiki "SceAvcodec"; (3) o
   `SceLibMp4Recorder` é cliente dessa API — desmontá-lo mostra os layouts de struct reais.
 - **Variantes:** `*Basic` = perfil Baseline com parâmetros simplificados (inferido pelo nome); `*Internal` =
   versões para módulos do sistema (provavelmente com struct extra ou sem validação de permissão); `WithUnmapMem` =

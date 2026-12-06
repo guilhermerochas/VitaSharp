@@ -4,7 +4,7 @@ using VitaSharp.Core.SaveState;
 namespace VitaSharp.Tests;
 
 /// <summary>
-/// A state saved after a kernel plugin hooked the vfs (FdFix on ksceVopLookup) holds the host vnodes' op functions,
+/// A state saved after a kernel plugin hooked the vfs (a plugin on ksceVopLookup) holds the host vnodes' op functions,
 /// which IoFileMgr builds on first use. A session booted from that state (the F8 capture's re-run) has not built them
 /// when the function table loads: the load was refused ("host function SceIofilemgrHostVnode:open of the saved
 /// session does not exist here") and the phone's Dead Space capture could not be re-run on the PC. The module builds

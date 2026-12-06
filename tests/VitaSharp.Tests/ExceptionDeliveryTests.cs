@@ -38,7 +38,7 @@ public sealed class ExceptionDeliveryTests(GuestMemoryFixture fixture) : IDispos
     private uint TakingHandler(uint value) => Code(0, 0, 0xE3A00000 | value, 0xE1B0F00E);
 
     /// <summary>A record whose code passes the exception on: it jumps to its next handler's code (+8) with every
-    /// register as it found them (the way kubridge chains).</summary>
+    /// register as it found them (the way a kernel plugin chains).</summary>
     private uint PassingHandler() => Code(0, 0,
         0xE92D0003,  // push {r0, r1}
         0xE51F0014,  // ldr r0, [pc, #-0x14]   (the record's next word)
@@ -155,7 +155,7 @@ public sealed class ExceptionDeliveryTests(GuestMemoryFixture fixture) : IDispos
     }
 
     /// <summary>
-    /// The protocol of a kernel module that hands exceptions to a user-mode handler (kubridge's
+    /// The protocol of a kernel module that hands exceptions to a user-mode handler (a kernel plugin's
     /// kuKernelRegisterExceptionHandler): the abort handler saves the interrupted context (r0-r12, user SP/LR through
     /// STM ^, the faulting pc, the SPSR) on the user stack, moves the user SP below it (LDM ^) and enters the user
     /// handler in user mode with RFE; the user handler edits the context and returns through an undefined

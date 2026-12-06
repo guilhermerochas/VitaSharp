@@ -10,7 +10,7 @@ namespace VitaSharp.Core.Compat;
 /// c on line c + 7, virtual interrupt n on line n + 0x10).
 /// <para>
 /// The core's side sits in the PSP interrupt controller's block (PSP 0xBC300000), at 0xBC300040..0x5F. Known: the
-/// PSP-side kermit driver (as Adrenaline's PSP code calls it) posts a command in the shared SRAM and rings line
+/// PSP-side kermit driver (as the compat layer's PSP code calls it) posts a command in the shared SRAM and rings line
 /// 4 + slot by pulsing bit 4 + slot of <see cref="RingRegister"/> (0xBC300050: cleared, then set), so a bit going
 /// from 0 to 1 rings its line to the ARM. Inferred until the boot trace of phase 3 (the kermit drivers are
 /// encrypted): the lines pending for the core at <see cref="PspPendingRegister"/> (0xBC300040), acknowledged by

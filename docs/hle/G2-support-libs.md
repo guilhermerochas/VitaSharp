@@ -2004,7 +2004,7 @@ Diálogo Near (`sceNearDialog*`): segue o padrão de common dialog do VitaSharp 
 
 Implementado: `src/VitaSharp.Core/Hle/Modules/DebugPerf.cs` (`DebugPerf`) para 6.1–6.3 e 6.7;
 `_sceKernelBacktrace` e SceLibSsp em `ProcessMgr.cs`, ao lado de `__stack_chk_fail`; SceLibRng já estava em
-`Taihen.cs` (`Security`). Testes: `tests/VitaSharp.Tests/LocationPerfHleTests.cs`.
+the plugin framework module (`Security`). Testes: `tests/VitaSharp.Tests/LocationPerfHleTests.cs`.
 Num console retail essas bibliotecas de devkit existem mas não fazem nada útil; o objetivo é só não quebrar o jogo
 que deixou chamadas de profiler no build final.
 
@@ -2179,7 +2179,7 @@ Canal DECI4P com o PC host (Target Manager) — só existe em devkit. Num retail
   a confirmar no hardware); `output` NULL com `size > 0` → erro (código a confirmar; usar o mesmo `0x810C0000`).
   `size == 0` → 0.
 - **Estruturas:** —
-- **Implementação no VitaSharp:** já existia em `Taihen.cs` (`Security.sceKernelGetRandomNumber`, com
+- **Implementação no VitaSharp:** já existia no módulo do framework de plugins (`Security.sceKernelGetRandomNumber`, com
   `RandomNumberGenerator.Fill`); os códigos de erro foram alinhados a este spec (`0x810C0000` em vez de
   `ILLEGAL_SIZE`/`ILLEGAL_ADDR`) e `size == 0` retorna 0 mesmo com `output` NULL.
   Não usar semente fixa (jogos usam para IDs de sessão/sal); se for preciso determinismo em cenários de teste,

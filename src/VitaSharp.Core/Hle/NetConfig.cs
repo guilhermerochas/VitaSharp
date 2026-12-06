@@ -20,7 +20,7 @@ public enum NetMode
 /// <item>Sony's PSN/PlayStation domains are always blocked (most are shut down, and a game must never talk to them on the
 /// user's behalf); the request fails like an unreachable server and the attempt is logged. The exception is the PSP
 /// system update image servers (<see cref="PublicFirmwareDomains"/>): a real Vita downloads the PSP 6.61 update from
-/// them for the PSP emulator (Adrenaline's installer does), and they serve a public file with no account or login.</item>
+/// them for the PSP emulator (the compat layer's installer does), and they serve a public file with no account or login.</item>
 /// <item>With an allow list only the listed hosts (or IP addresses) are reachable; "localhost" also allows the loopback
 /// addresses. Tests always run with an allow list of localhost.</item>
 /// </list>

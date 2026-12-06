@@ -12,7 +12,7 @@ namespace VitaSharp.Tests;
 /// The display's scanout of a CPU framebuffer. On the Vita, sceDisplaySetFrameBuf hands the display engine the
 /// framebuffer's address and the engine reads that memory at every vblank: a program that sets its framebuffer once and
 /// then draws into it with the CPU (an installer writing its text, then waiting for a button) has what it drew on the
-/// panel at the next vblank. The emulator showed a frame only at a flip, so such a program stayed black (Adrenaline's
+/// panel at the next vblank. The emulator showed a frame only at a flip, so such a program stayed black (the compat layer's
 /// first screen: one present, then the main thread in sceCtrlReadBufferPositive, 0 fps, a recording with no frames).
 /// Guest time is the test's (<see cref="ControlledGuestClock"/>): which vblank the worker looks at is never decided by
 /// how fast the host runs.

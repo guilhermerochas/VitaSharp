@@ -98,7 +98,7 @@ public sealed class NetRealTests(GuestMemoryFixture fx) : IDisposable
         Assert.Contains("Sony", why);
         Assert.False(any.Permits("PLAYSTATION.COM.", out _));
         Assert.True(any.Permits("notplaystation.net", out _));
-        // the PSP update image servers a real Vita downloads the PSP 6.61 update from (Adrenaline's installer)
+        // the PSP update image servers a real Vita downloads the PSP 6.61 update from (the compat layer's installer)
         Assert.True(any.Permits("de01.psp.update.playstation.org", out _));
         Assert.True(any.Permits("us.psp.update.playstation.org", out _));
         Assert.False(any.Permits("fus01.psp2.update.playstation.net", out _));

@@ -13,7 +13,7 @@ namespace VitaSharp.Desktop.Launcher;
 static class PkgLicenseDialog
 {
     /// <summary>The license of a package: a work.bin/.rif file chosen with the picker, or a zRIF pasted in the text
-    /// field (the text NoNpDrm and pkg2zip lists give). Returns the file path or the zRIF text; null when cancelled.</summary>
+    /// field (the text pkg2zip lists give). Returns the file path or the zRIF text; null when cancelled.</summary>
     /// <param name="owner">The window behind it.</param>
     /// <param name="kit">The window's controls.</param>
     /// <param name="pkg">The package's file.</param>

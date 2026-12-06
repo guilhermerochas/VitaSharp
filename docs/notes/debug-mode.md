@@ -482,8 +482,8 @@ call that ended it: `ended itself (sceAppMgrDestroyAppByName)`, `ended by <proce
 shell's destroy, `ksceAppMgrKillProcess`; a kill says `killed (no status)`) and who asked: `asked by thread '<name>'
 0x<uid> of <process>, called from <module>+0x<offset>` (the return address of the call, found in the thread's process
 or in the kernel process; `the host (no guest thread)` when the host ended it). A title that closes as soon as it
-opens is read here: which module ended it and with what code (the Adrenaline bubble: `PSPEMUCFW ... ended by shell
-... (sceAppMgrDestroyAppByName)`, asked from `AdrenalineVsh+0x..` inside the shell).
+opens is read here: which module ended it and with what code (the compat-layer bubble: `PSPEMUCFW ... ended by shell
+... (sceAppMgrDestroyAppByName)`, asked from `CompatVsh+0x..` inside the shell).
 
 The same section ends with "Application requests" (context.txt `app-request:`, `Kernel/AppLaunchLedger.cs`): per
 application asked for by name or URI, how many times and by whom last, how many processes started, how many requests went

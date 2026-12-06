@@ -158,7 +158,7 @@ public sealed class ProcessEndThreadTests : IDisposable
         Assert.Empty(fatal);
     }
 
-    /// <summary>A module in the shell's process ends another title's application by name (the Adrenaline bubble's vsh
+    /// <summary>A module in the shell's process ends another title's application by name (the compat-layer bubble's vsh
     /// plugin ends PSPEMUCFW and relaunches it as the PSP emulator): the record names the ended process, the call, the
     /// shell's thread and the module that called, not only "ended by shell".</summary>
     [Fact]

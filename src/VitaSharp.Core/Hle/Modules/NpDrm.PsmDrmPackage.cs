@@ -387,7 +387,7 @@ public sealed partial class SystemServicesVsh
     /// then the content id at 0x10. The shell asks it before it starts a PSP or PSone title
     /// (ux0:pspemu/PSP/LICENSE/&lt;content id&gt;.rif) and refuses the title unless it succeeds with account 0 (or the
     /// unit's) and a validity period that includes now. The signature is the secure module's (Sony's keys): the
-    /// emulated unit does not check it, as it accepts the NoNpDrm licenses of PS Vita titles; the emulated licenses
+    /// emulated unit does not check it, as it accepts the licenses of PS Vita titles; the emulated licenses
     /// carry no period: valid from 0, never expiring (0x7FFFFFFFFFFFFFFF, the firmware's "no expiration").
     /// </summary>
     [Hle("_sceNpDrmGetRifInfo")]

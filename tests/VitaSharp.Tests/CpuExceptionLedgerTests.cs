@@ -33,7 +33,7 @@ public sealed class CpuExceptionLedgerTests(GuestMemoryFixture fixture)
         return at;
     }
 
-    /// <summary>A handler that passes the exception on to its next handler's code (+8), the way kubridge chains.</summary>
+    /// <summary>A handler that passes the exception on to its next handler's code (+8), the way a kernel plugin chains.</summary>
     private static uint PassingHandler(HleHarness harness) => Code(harness, 0, 0,
         0xE92D0003,  // push {r0, r1}
         0xE51F0014,  // ldr r0, [pc, #-0x14]   (the record's next word)
@@ -137,7 +137,7 @@ public sealed class CpuExceptionLedgerTests(GuestMemoryFixture fixture)
         Assert.Equal(CpuExceptionLedger.Outcome.Reported, record.Outcome);
     }
 
-    /// <summary>The kubridge protocol (abort handler RFEs to a user-mode handler, which returns through UDF + RFE) is
+    /// <summary>The a kernel plugin protocol (abort handler RFEs to a user-mode handler, which returns through UDF + RFE) is
     /// two deliveries: the prefetch abort returned into the user handler, the undefined instruction back to the code
     /// that faulted; the F8 context lists both.</summary>
     [Fact]

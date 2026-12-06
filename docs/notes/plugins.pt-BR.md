@@ -1,3 +1,4 @@
+<!-- pair: plugins.md sha256=48e12cc02c554eb8241483a8eb255161f41b20f02d2a00f8359f476737ce8d0f -->
 # Plugins (de kernel `.skprx` e de usuário `.suprx`)
 
 *English: [plugins.md](plugins.md).*
@@ -34,7 +35,7 @@ A configuração que vale é a do Vita, como o carregador de plugins do console 
 `ur0:tai/config.txt` (a de recuperação), lida onde está: o emulador nunca a move nem a muda. Só quando o Vita não tem
 nenhuma das duas é lida a pasta do próprio emulador, `ur0:kernel_plugins/` ao lado de `ur0:tai` (no computador
 `fs/ur0/kernel_plugins/`; Windows, Linux, macOS e Android igual): `ur0:kernel_plugins/config.txt`, lido com as mesmas
-regras. As linhas dele são caminhos do Vita (`ur0:tai/kubridge.skprx`): os plugins ficam em `ur0:tai` / `ux0:tai`, onde
+regras. As linhas dele são caminhos do Vita (`ur0:tai/<plugin>.skprx`): os plugins ficam em `ur0:tai` / `ux0:tai`, onde
 os homebrews conferem os arquivos; uma linha sem dispositivo (`meu.skprx`) é um arquivo de `ur0:kernel_plugins/`
 (caminho relativo à configuração); um arquivo que não está lá é pulado com um aviso no log. Um
 `ur0:kernel_plugins/config.txt` ao lado de uma configuração do Vita (por exemplo a cópia deixada por uma versão
@@ -184,7 +185,7 @@ module_start/module_stop recebe, o caminho tem no máximo 255 caracteres e opt t
 do framework para cada checagem. O módulo carrega pelo gerenciador de módulos de kernel do firmware, o carregador dos
 plugins `*KERNEL`: um módulo de kernel vai para o kernel e sobrevive ao programa que o carregou; as chamadas de stop
 escrevem o status do module_stop em `*res`. O UID devolvido é o do próprio módulo (o VitaSharp tem um espaço de UID só
-para o kernel e os processos). É assim que um homebrew carrega o próprio módulo de kernel (o eboot do Adrenaline faz
+para o kernel e os processos). É assim que um homebrew carrega o próprio módulo de kernel (o eboot da camada de compat faz
 isso primeiro). taiReloadConfig, taiReloadConfigForKernel e taiLoadPluginsForTitleForKernel ainda não são oferecidas.
 
 Os módulos de usuário do firmware que o HLE serve (os módulos de os0:us que todo processo tem pré-carregados, como o
@@ -274,7 +275,7 @@ O início de processo do firmware chama o export ksceKernelStartPreloadingModule
 quando a thread principal do processo novo já existe (processmgr 3.74). O VitaSharp inicia ele mesmo os módulos
 pré-carregados, então a chamada passa pela entrada do export quando um código de kernel o hookou: o hook roda numa
 thread de kernel com o pid do processo novo, antes da thread principal do processo, para todo processo aberto depois do
-hook. É assim que um módulo de kernel põe o seu módulo num processo (o módulo de kernel do Adrenaline põe o módulo de
+hook. É assim que um módulo de kernel põe o seu módulo num processo (o módulo de kernel da camada de compat põe o módulo de
 usuário dele no processo do emulador de PSP). O processo que o shell inicia por caminho (sceAppMgrLaunchAppByPath4, o
 emulador de PSP do firmware vs0:app/NPXS10028) tem como título de processo o título que o launch informa
 (ksceKernelGetProcessTitleId, a seção da configuração de plugins): o da bolha que o shell abriu.
@@ -305,7 +306,7 @@ modo) e depois Approve(ponto, ID). O Mount2 aceita só os modos do firmware (0, 
 ### Caminhadas de caminho nos dispositivos do emulador
 
 No Vita o iofilemgr percorre cada caminho elemento por elemento com o ksceVopLookup a partir do vnode raiz do
-dispositivo (3.74, 0x81004bb8, só estudo), então um hook de kernel nele (o do fd_fix) vê toda abertura. No VitaSharp
+dispositivo (3.74, 0x81004bb8, só estudo), então um hook de kernel nele (o de um plugin que corrige descritores de arquivo) vê toda abertura. No VitaSharp
 ux0:, app0: e os outros dispositivos são pastas do host; quando um hook pegou o ksceVopLookup, sceIoOpen (a syscall do
 usuário e o ksceIoOpen), sceIoDopen, sceIoGetstat, sceIoRemove, sceIoMkdir, sceIoRmdir, sceIoChstat e sceIoRename (o
 caminho antigo, depois o novo), com as formas ksceIo*, percorrem o caminho pela entrada da função sobre os vnodes do host,

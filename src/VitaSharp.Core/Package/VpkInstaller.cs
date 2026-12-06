@@ -39,7 +39,7 @@ public sealed class VpkInstallOptions
     /// <summary>Called on the installing threads, at most every 100 ms.</summary>
     public Action<InstallProgress>? Progress { get; init; }
     public Action<string>? Log { get; init; }
-    /// <summary>Optional NoNpDrm license (work.bin / .rif) for encrypted content that does not ship sce_sys/package/work.bin.</summary>
+    /// <summary>Optional license (work.bin / .rif) for encrypted content that does not ship sce_sys/package/work.bin.</summary>
     public string? LicensePath { get; init; }
 }
 
@@ -346,7 +346,7 @@ public static class VpkInstaller
             {
                 throw new VpkLicenseException(
                     $"{info.TitleId} is PFS-encrypted and no license was found. Include sce_sys/package/work.bin in the VPK " +
-                    "(NoNpDrm dump) or provide the work.bin/.rif license (--license=<file>).");
+                    "(dump) or provide the work.bin/.rif license (--license=<file>).");
             }
             else
             {
@@ -358,7 +358,7 @@ public static class VpkInstaller
         if (File.Exists(eboot) && EbootNeedsLicense(eboot) && license == null)
         {
             string msg = $"{info.TitleId}: eboot.bin is an encrypted NPDRM executable and no license was found. " +
-                         "Use a NoNpDrm dump that includes sce_sys/package/work.bin, or provide the work.bin/.rif license (--license=<file>).";
+                         "Use a dump that includes sce_sys/package/work.bin, or provide the work.bin/.rif license (--license=<file>).";
             options.Log?.Invoke("Warning: " + msg + (info.Kind == VpkContentKind.App
                 ? " It is installed, but it will not start until its license is installed."
                 : " The base game's license will be used when it is installed."));

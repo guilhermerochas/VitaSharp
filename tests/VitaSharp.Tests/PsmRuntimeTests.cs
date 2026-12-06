@@ -133,7 +133,7 @@ public sealed class PsmRuntimeTests(GuestMemoryFixture fixture) : IDisposable
         var runtime = ProgramAccess.Of(ProgramAccess.PsmRuntimeAuthorityId, fromSystemSoftware: false, retailApplication: true);
         Assert.True(runtime.IsPsmProgram);
         Assert.False(runtime.IsSystemProgram);
-        // homebrew as HENkaku authenticates fake SELFs: unsafe (vita-make-fself's default authority, or a plain ELF)
+        // homebrew as the homebrew environment authenticates fake SELFs: unsafe (vita-make-fself's default authority, or a plain ELF)
         // the system class, safe (-s / -ss) the game class
         Assert.True(ProgramAccess.Of(0x2F00000000000001UL, false, false).IsSystemProgram);
         Assert.True(ProgramAccess.Of(0, false, false).IsNonGameProgram);

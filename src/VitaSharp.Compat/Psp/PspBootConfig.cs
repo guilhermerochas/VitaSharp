@@ -68,7 +68,7 @@ public sealed record BtcnfSelection(uint Apitype, uint RunLevel, BtcnfMode? Mode
 /// <summary>
 /// The PSP boot config (<c>flash0:/kd/pspbtcnf.bin</c>, the "btcnf") after decryption, as the PSP's reboot code (on the
 /// Vita, the pcbc) reads it to know which modules to load for the boot's mode. Layout (public: pspsdk/procfw
-/// <c>pspbtcnf.h</c> / <c>pspbtcnf_editor.py</c>, Adrenaline <c>BtcnfHeader</c>; only as the contract): a 0x40-byte
+/// <c>pspbtcnf.h</c> / <c>pspbtcnf_editor.py</c>, the compat layer <c>BtcnfHeader</c>; only as the contract): a 0x40-byte
 /// header {+0x00 signature 0x0F803001, +0x04 devkit, +0x10 mode table offset, +0x14 mode count, +0x20 module table
 /// offset, +0x24 module count, +0x30 name table start, +0x34 name table end}; 0x20-byte modes {+0x00 u16 entries
 /// scanned, +0x02 u16 first entry, +0x04 run level, +0x08 second word}; 0x20-byte module entries {+0x00 path offset

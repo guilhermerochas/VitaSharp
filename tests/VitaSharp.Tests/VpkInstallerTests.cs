@@ -326,7 +326,7 @@ public sealed class VpkInstallerTests : IDisposable
     [Fact]
     public void FakeSelfHomebrew_NeedsNoLicense()
     {
-        MemoryStream zip = Zip(AppEntries("", "VITASHELL", eboot: SelfHeader(encrypted: false)));
+        MemoryStream zip = Zip(AppEntries("", "FILEMGR", eboot: SelfHeader(encrypted: false)));
         Assert.True(Assert.Single(VpkInstaller.Install(zip, Ux0)).Installed);
     }
 

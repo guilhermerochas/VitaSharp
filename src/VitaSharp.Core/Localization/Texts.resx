@@ -2728,7 +2728,7 @@
     <value>License</value>
   </data>
   <data name="MPasteZrifDetail" xml:space="preserve">
-    <value>Paste the license's zRIF (the text NoNpDrm/pkg2zip export).</value>
+    <value>Paste the license's zRIF (the text pkg2zip export).</value>
   </data>
   <data name="MInvalidZrif" xml:space="preserve">
     <value>Invalid zRIF</value>
