@@ -37,8 +37,9 @@ public sealed class PsmRuntimeLicenseTests(GuestMemoryFixture fixture) : IDispos
     /// <summary>An NPDRM application SELF (key revision 0) with one encrypted segment (<see cref="s_segment"/>),
     /// encrypted for the klicensee <paramref name="klicensee"/> as the console's format has it: the metadata info is
     /// AES-CBC with the metadata key, then with the klicensee decrypted by the NPDRM key; the section keys after it
-    /// with the info's key; the segment AES-CTR with a section key.</summary>
-    internal static byte[] NpdrmSelf(byte[] klicensee)
+    /// with the info's key; the segment AES-CTR with a section key. With <paramref name="contentId"/>, the header has the
+    /// NPDRM control info (type 5) naming that content, as an NPDRM SELF of the console does.</summary>
+    internal static byte[] NpdrmSelf(byte[] klicensee, string? contentId = null)
     {
         const int HeaderLength = 0x400;
         const int SelfHeader = 32;
@@ -47,14 +48,15 @@ public sealed class PsmRuntimeLicenseTests(GuestMemoryFixture fixture) : IDispos
         const int ProgramHeaders = 0xE0;
         const int SegmentInfos = 0x100;
         const int ControlInfos = 0x120;
-        const int Metadata = 0x140;
+        const int NpdrmControlInfoSize = 0x110;
+        int metadataOffset = contentId == null ? 0x140 : ControlInfos + NpdrmControlInfoSize + 0x10;
         byte[] file = new byte[HeaderLength + s_segment.Length];
         BinaryPrimitives.WriteUInt32LittleEndian(file, 0x00454353);
         BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(4), 3);
         file[8] = 0x40;
         file[9] = 0;
         BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(10), (ushort)SceType.SELF);
-        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(12), Metadata);
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(12), (uint)metadataOffset);
         BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(16), HeaderLength);
         BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(24), (ulong)s_segment.Length);
         BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(SelfHeader + 24), AppInfo);
@@ -63,6 +65,17 @@ public sealed class PsmRuntimeLicenseTests(GuestMemoryFixture fixture) : IDispos
         BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(SelfHeader + 56), SegmentInfos);
         BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(SelfHeader + 72), ControlInfos);
         BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(AppInfo + 12), (uint)SelfType.APP);
+        if (contentId != null)
+        {
+            // NPDRM control info: type 5, its size, no next one; magic, finalized, DRM type, padding, the content ID
+            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(ControlInfos), 5);
+            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(ControlInfos + 4), NpdrmControlInfoSize);
+            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(ControlInfos + 16), 0x7F44524D);
+            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(ControlInfos + 20), 1);
+            BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(ControlInfos + 24), 3);
+            Encoding.ASCII.GetBytes(contentId).CopyTo(file, ControlInfos + 32);
+        }
+
 
         // ELF header with one loadable segment
         file[ElfHeader] = 0x7F;
@@ -100,10 +113,10 @@ public sealed class PsmRuntimeLicenseTests(GuestMemoryFixture fixture) : IDispos
         byte[] npdrmIv = BinaryHelpers.FromHex(npdrmKey.Iv);
         byte[] titleKey = new byte[16];
         AesUtil.CbcDecrypt(BinaryHelpers.FromHex(npdrmKey.Key), npdrmIv, klicensee, titleKey);
-        AesUtil.CbcEncrypt(titleKey, npdrmIv, byMetadataKey, file.AsSpan(Metadata + 48, 64));
+        AesUtil.CbcEncrypt(titleKey, npdrmIv, byMetadataKey, file.AsSpan(metadataOffset + 48, 64));
 
         // metadata header, one section (segment 0, AES-CTR with keys 0 and 1), the two keys
-        byte[] rest = new byte[(HeaderLength - Metadata - 48 - 64) & ~15];
+        byte[] rest = new byte[(HeaderLength - metadataOffset - 48 - 64) & ~15];
         BinaryPrimitives.WriteUInt32LittleEndian(rest.AsSpan(12), 1);
         BinaryPrimitives.WriteUInt32LittleEndian(rest.AsSpan(16), 2);
         Span<byte> section = rest.AsSpan(32, 48);
@@ -117,7 +130,7 @@ public sealed class PsmRuntimeLicenseTests(GuestMemoryFixture fixture) : IDispos
         BinaryPrimitives.WriteUInt32LittleEndian(section[44..], 1);
         sectionKey.CopyTo(rest, 32 + 48);
         sectionIv.CopyTo(rest, 32 + 48 + 16);
-        AesUtil.CbcEncrypt(infoKey, infoIv, rest, file.AsSpan(Metadata + 48 + 64, rest.Length));
+        AesUtil.CbcEncrypt(infoKey, infoIv, rest, file.AsSpan(metadataOffset + 48 + 64, rest.Length));
         return file;
     }
 
@@ -280,5 +293,184 @@ public sealed class PsmRuntimeLicenseTests(GuestMemoryFixture fixture) : IDispos
         File.WriteAllBytes(workBin, VitaLicence(VitaContent, s_runtimeKey));
         Assert.Equal(workBin, TitleLicense.FindFile(Fs, dir, VitaTitle, VitaContent));
         AssertDecrypts(dir, workBin);
+    }
+
+    // The licence of the content the SELF names (its NPDRM control info), not of the application's param.sfo: a PSM
+    // title's own runtime is another application, and its eboot.bin names the runtime's content. Front Wars: the
+    // licence that named the content of the runtime folder's param.sfo did not open the runtime's eboot.bin.
+
+    /// <summary>The own runtime of a PSM title whose eboot.bin names <see cref="RuntimeContent"/> while its param.sfo
+    /// names <paramref name="paramContent"/>.</summary>
+    private string PsmRuntimeWithSelfContent(string paramContent)
+    {
+        string dir = Path.Combine(Fs, "ux0", "psm", PsmTitle, "runtime");
+        Application(dir, RuntimeTitle, paramContent, s_runtimeKey);
+        File.WriteAllBytes(Path.Combine(dir, "eboot.bin"), NpdrmSelf(s_runtimeKey, RuntimeContent));
+        return dir;
+    }
+
+    [Fact]
+    public void TheSelfsNpdrmHeaderNamesItsContent()
+    {
+        Assert.Equal(RuntimeContent, SelfDecryptor.NpdrmContentId(NpdrmSelf(s_runtimeKey, RuntimeContent)));
+        Assert.Equal("", SelfDecryptor.NpdrmContentId(NpdrmSelf(s_runtimeKey)));
+        Assert.Equal("", SelfDecryptor.NpdrmContentId([0x7F, (byte)'E', (byte)'L', (byte)'F']));
+        // the control info does not change the decryption
+        string dir = PsmRuntimeWithSelfContent(RuntimeContent);
+        string licence = Path.Combine(LicenceFolder(PsmTitle), "6488b73b912a753a492e2714e9b38bc7.rif");
+        File.WriteAllBytes(licence, VitaLicence(RuntimeContent, s_runtimeKey));
+        AssertDecrypts(dir, licence);
+    }
+
+    [Fact]
+    public void TheLicenceOfTheSelfsContentIsChosenOverTheOneOfTheApplicationsParamSfo()
+    {
+        // the folder holds X (the SELF's content, its key) and Y (the param.sfo's content, another key)
+        string runtime = PsmRuntimeWithSelfContent(GameContent);
+        string folder = LicenceFolder(PsmTitle);
+        File.WriteAllBytes(Path.Combine(folder, "6488b73b912a753a492e2714e9b38bc7.rif"), VitaLicence(GameContent, s_otherKey));
+        File.WriteAllBytes(Path.Combine(folder, "ffff0000runtime.rif"), VitaLicence(RuntimeContent, s_runtimeKey));
+
+        string? licence = TitleLicense.FindFileForSelf(Fs, runtime, RuntimeTitle, RuntimeContent, GameContent);
+
+        Assert.Equal("ffff0000runtime.rif", Path.GetFileName(licence));
+        AssertDecrypts(runtime, licence);
+    }
+
+    [Fact]
+    public void TheLicenceOfTheSelfsContentIsFoundInTheFolderOfThatContentsTitle()
+    {
+        // the application's folder has only the title's licence; the runtime's is where the firmware keeps a content's
+        string runtime = PsmRuntimeWithSelfContent(GameContent);
+        File.WriteAllBytes(Path.Combine(LicenceFolder(PsmTitle), "6488b73b912a753a492e2714e9b38bc7.rif"), VitaLicence(GameContent, s_otherKey));
+        File.WriteAllBytes(Path.Combine(LicenceFolder(RuntimeTitle), "6488b73b912a753a492e2714e9b38bc7.rif"), VitaLicence(RuntimeContent, s_runtimeKey));
+
+        string? licence = TitleLicense.FindFileForSelf(Fs, runtime, RuntimeTitle, RuntimeContent, GameContent);
+
+        Assert.Equal(Path.Combine(LicenceFolder(RuntimeTitle), "6488b73b912a753a492e2714e9b38bc7.rif"), licence);
+        AssertDecrypts(runtime, licence);
+    }
+
+    [Fact]
+    public void WithoutALicenceOfTheSelfsContentTheOldChoiceStays()
+    {
+        string runtime = PsmRuntimeWithSelfContent(GameContent);
+        string folder = LicenceFolder(PsmTitle);
+        File.WriteAllBytes(Path.Combine(folder, "0000first.rif"), VitaLicence(VitaContent, s_otherKey));
+        File.WriteAllBytes(Path.Combine(folder, "6488b73b912a753a492e2714e9b38bc7.rif"), VitaLicence(GameContent, s_runtimeKey));
+
+        // no licence names the SELF's content: the one of the application's CONTENT_ID, then the first one, as before
+        Assert.Equal(TitleLicense.FindFile(Fs, runtime, RuntimeTitle, GameContent), TitleLicense.FindFileForSelf(Fs, runtime, RuntimeTitle, RuntimeContent, GameContent));
+        Assert.Equal(TitleLicense.FindFile(Fs, runtime, RuntimeTitle, "XX0000-PCSX99990_00-NOTHERE000000000"),
+            TitleLicense.FindFileForSelf(Fs, runtime, RuntimeTitle, RuntimeContent, "XX0000-PCSX99990_00-NOTHERE000000000"));
+        // a SELF without NPDRM content ID (fake SELF, older dump): as before
+        Assert.Equal(TitleLicense.FindFile(Fs, runtime, RuntimeTitle, GameContent), TitleLicense.FindFileForSelf(Fs, runtime, RuntimeTitle, "", GameContent));
+        Assert.Equal(TitleLicense.FindFile(Fs, runtime, RuntimeTitle, null), TitleLicense.FindFileForSelf(Fs, runtime, RuntimeTitle, null, null));
+    }
+
+    [Fact]
+    public void AWorkBinStaysTheLicenceWhateverTheSelfNames()
+    {
+        string dir = Application(Path.Combine(Fs, "ux0", "app", VitaTitle), VitaTitle, VitaContent, s_runtimeKey);
+        File.WriteAllBytes(Path.Combine(dir, "eboot.bin"), NpdrmSelf(s_runtimeKey, VitaContent));
+        File.WriteAllBytes(Path.Combine(LicenceFolder(VitaTitle), "6488b73b912a753a492e2714e9b38bc7.rif"), VitaLicence(VitaContent, s_otherKey));
+        string workBin = Path.Combine(dir, "sce_sys", "package", "work.bin");
+        Directory.CreateDirectory(Path.GetDirectoryName(workBin)!);
+        File.WriteAllBytes(workBin, VitaLicence(VitaContent, s_runtimeKey));
+
+        Assert.Equal(workBin, TitleLicense.FindFileForSelf(Fs, dir, VitaTitle, VitaContent, VitaContent));
+    }
+
+    [Fact]
+    public void AVitaGameWhoseSelfNamesItsParamSfoContentKeepsItsLicence()
+    {
+        string dir = Application(Path.Combine(Fs, "ux0", "app", VitaTitle), VitaTitle, VitaContent, s_runtimeKey);
+        File.WriteAllBytes(Path.Combine(dir, "eboot.bin"), NpdrmSelf(s_runtimeKey, VitaContent));
+        string folder = LicenceFolder(VitaTitle);
+        File.WriteAllBytes(Path.Combine(folder, "0000addon.rif"), VitaLicence("XX0000-PCSX99991_00-ADDON00000000000", s_otherKey));
+        File.WriteAllBytes(Path.Combine(folder, "6488b73b912a753a492e2714e9b38bc7.rif"), VitaLicence(VitaContent, s_runtimeKey));
+
+        string? licence = TitleLicense.FindFileForSelf(Fs, dir, VitaTitle, VitaContent, VitaContent);
+
+        Assert.Equal(TitleLicense.FindFile(Fs, dir, VitaTitle, VitaContent), licence);
+        AssertDecrypts(dir, licence);
+    }
+
+    [Fact]
+    public void TheEmulatorDecryptsThePsmRuntimeWithTheLicenceOfItsSelfsContentAndLogsTheCandidates()
+    {
+        string runtime = PsmRuntimeWithSelfContent(GameContent);
+        string folder = LicenceFolder(PsmTitle);
+        File.WriteAllBytes(Path.Combine(folder, "6488b73b912a753a492e2714e9b38bc7.rif"), VitaLicence(GameContent, s_otherKey));
+        File.WriteAllBytes(Path.Combine(folder, "ffff0000runtime.rif"), VitaLicence(RuntimeContent, s_runtimeKey));
+
+        Exception? failure = Record.Exception(() => _harness.Emu.LoadTitle(runtime, "eboot.bin"));
+
+        Assert.False(failure is InvalidDataException { Message: "Unable to decrypt SELF metadata" }, failure?.ToString());
+        Assert.Equal(s_runtimeKey, _harness.Emu.Klicensee);
+        Assert.Equal("ffff0000runtime.rif in ux0:license/app/" + PsmTitle + " (names the SELF's content)", _harness.Emu.KlicenseeSource);
+
+        // the log line (also in the F8 capture) names the SELF's content and each candidate's, never a key
+        string?[] recent = new string?[Log.RecentLineCount];
+        int count = Log.CopyRecentLines(recent);
+        string? line = recent.Take(count).LastOrDefault(l => l != null && l.Contains($"Licence of {RuntimeTitle}", StringComparison.Ordinal));
+        Assert.NotNull(line);
+        Assert.Contains($"SELF content {RuntimeContent}", line);
+        Assert.Contains($"application CONTENT_ID {GameContent}", line);
+        Assert.Contains($"6488b73b912a753a492e2714e9b38bc7.rif in {PsmTitle} {GameContent}", line);
+        Assert.Contains($"ffff0000runtime.rif in {PsmTitle} {RuntimeContent}", line);
+        Assert.DoesNotContain(Convert.ToHexString(s_runtimeKey), line, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(Convert.ToHexString(s_otherKey), line, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A free PS Vita licence as the console has it (flags 0x000D at +6, no account at +8): the field at +0x50
+    /// is the key bound by the secure processor, never the klicensee itself.</summary>
+    private static byte[] FreeLicence(string contentId, byte[] boundKey)
+    {
+        byte[] rif = VitaLicence(contentId, boundKey);
+        BinaryPrimitives.WriteUInt16BigEndian(rif.AsSpan(0), 0xFFFF);
+        BinaryPrimitives.WriteUInt16BigEndian(rif.AsSpan(6), 0x000D);
+        return rif;
+    }
+
+    [Fact]
+    public void TheDecryptFailureWithAFreeLicenceSaysItsKeyIsTheSecureProcessors()
+    {
+        // Front Wars: the runtime's own licence names its content, but it is the free one: its key is bound by the
+        // secure processor, and the +0x50 field opens nothing
+        string runtime = PsmRuntimeWithSelfContent(RuntimeContent);
+        string licence = Path.Combine(LicenceFolder(PsmTitle), "6488b73b912a753a492e2714e9b38bc7.rif");
+        File.WriteAllBytes(licence, FreeLicence(RuntimeContent, s_otherKey));
+
+        Exception? failure = Record.Exception(() => _harness.Emu.LoadTitle(runtime, "eboot.bin"));
+
+        Assert.IsType<InvalidDataException>(failure);
+        string?[] recent = new string?[Log.RecentLineCount];
+        int count = Log.CopyRecentLines(recent);
+        string? line = recent.Take(count).LastOrDefault(l => l != null && l.Contains("Unable to decrypt SELF metadata with the key of the licence", StringComparison.Ordinal));
+        Assert.NotNull(line);
+        Assert.Contains("6488b73b912a753a492e2714e9b38bc7.rif in ux0:license/app/" + PsmTitle + " (names the SELF's content)", line);
+        Assert.Contains("it is a free licence (flags 0x000D, without an account)", line);
+        Assert.DoesNotContain(Convert.ToHexString(s_otherKey), line, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void OnlyAFreeLicenceWithoutAccountGetsTheSecureProcessorNote()
+    {
+        string folder = LicenceFolder(VitaTitle);
+        string free = Path.Combine(folder, "free.rif");
+        string clear = Path.Combine(folder, "clear.rif");
+        string account = Path.Combine(folder, "account.rif");
+        File.WriteAllBytes(free, FreeLicence(VitaContent, s_otherKey));
+        File.WriteAllBytes(clear, VitaLicence(VitaContent, s_runtimeKey));
+        byte[] withAccount = FreeLicence(VitaContent, s_otherKey);
+        BinaryPrimitives.WriteUInt64BigEndian(withAccount.AsSpan(8), 0x0123456789ABCDEFUL);
+        File.WriteAllBytes(account, withAccount);
+
+        Assert.StartsWith("; it is a free licence", VitaSharp.Core.Emulator.SecureProcessorKeyNote(free));
+        Assert.Equal("", VitaSharp.Core.Emulator.SecureProcessorKeyNote(clear));
+        Assert.Equal("", VitaSharp.Core.Emulator.SecureProcessorKeyNote(account));
+        Assert.Equal("", VitaSharp.Core.Emulator.SecureProcessorKeyNote(null));
+        Assert.Equal("", VitaSharp.Core.Emulator.SecureProcessorKeyNote(Path.Combine(folder, "missing.rif")));
     }
 }

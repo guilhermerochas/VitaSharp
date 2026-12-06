@@ -2139,23 +2139,93 @@ public sealed partial class Emulator : IDisposable
     /// never its contents), for the log and the F8 capture; null without one.</summary>
     public string? KlicenseeSource { get; private set; }
 
-    /// <summary>The key the application's SELFs are decrypted with: the licence of its content
-    /// (<see cref="TitleLicense.FindFile"/>). The log names the file and whose licence folder it is in.</summary>
+    /// <summary>The key the application's SELFs are decrypted with: the licence of the content its executable names
+    /// (the NPDRM content ID in the SELF's header, <see cref="TitleLicense.FindFileForSelf"/>), else the one of the
+    /// application's CONTENT_ID as before. The log names the file, whose licence folder it is in, the content IDs of
+    /// the SELF and of the application and every candidate licence's content ID (never a key).</summary>
     private byte[]? FindKlicensee()
     {
         KlicenseeSource = null;
-        if (TitleLicense.FindFile(Options.FsRoot, AppPath, TitleId, _appContentId) is not { } license)
+        _klicenseeFile = null;
+        string selfContentId = ExecutableContentId(CurrentSelf);
+        if (TitleLicense.FindFileForSelf(Options.FsRoot, AppPath, TitleId, selfContentId, _appContentId) is not { } license)
         {
             return null;
         }
 
         string folder = LogPath(Path.GetDirectoryName(license) ?? license);
-        string match = TitleLicense.NamesContent(license, _appContentId)
-            ? "names the application's content"
-            : _appContentId.Length == 0 ? "the application has no CONTENT_ID" : "no licence there names the application's content: the first one";
+        string match = TitleLicense.NamesContent(license, selfContentId)
+            ? "names the SELF's content"
+            : TitleLicense.NamesContent(license, _appContentId)
+                ? "names the application's content"
+                : _appContentId.Length == 0 && selfContentId.Length == 0 ? "the application has no CONTENT_ID" : "no licence there names the application's content: the first one";
         KlicenseeSource = $"{Path.GetFileName(license)} in {folder} ({match})";
-        Log.Info($"Licence of {TitleId} ({LogPath(AppPath)}): {KlicenseeSource}");
+        Log.Info($"Licence of {TitleId} ({LogPath(AppPath)}): {KlicenseeSource}; SELF content {(selfContentId.Length == 0 ? "none" : selfContentId)}, "
+            + $"application CONTENT_ID {(_appContentId.Length == 0 ? "none" : _appContentId)}; candidates: {TitleLicense.Candidates(Options.FsRoot, AppPath, TitleId, selfContentId)}");
+        _klicenseeFile = license;
         return PkgInstaller.ReadKlicensee(license);
+    }
+
+    /// <summary>The licence file <see cref="Klicensee"/> was read from (null: none).</summary>
+    private string? _klicenseeFile;
+
+    /// <summary>
+    /// What the decrypt failure line adds when the licence is a free one (low byte of the big-endian flags at +6 = 0xD,
+    /// no account at +8): the console never takes its key from the file; SceNpDrm gives the key out of SceSblAuthMgr's
+    /// bind-data decryption in the secure processor (FW 3.74 SceNpDrm, ksceNpDrmGetRifVitaKey, study only;
+    /// <see cref="LicenseTitleKey"/>), which the emulated unit does not have. "" for any other licence.
+    /// </summary>
+    internal static string SecureProcessorKeyNote(string? licenceFile)
+    {
+        byte[] head = new byte[0x10];
+        try
+        {
+            if (licenceFile == null || new FileInfo(licenceFile).Length < LicenseTitleKey.LicenseSize)
+            {
+                return "";
+            }
+
+            using FileStream stream = File.OpenRead(licenceFile);
+            stream.ReadExactly(head);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return "";
+        }
+
+        ushort flags = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(head.AsSpan(6));
+        bool hasAccount = System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(head.AsSpan(8)) != 0;
+        if ((byte)flags != 0xD || hasAccount)
+        {
+            return "";
+        }
+
+        return $"; it is a free licence (flags 0x{flags:X4}, without an account): the console takes its key from the secure processor "
+            + "(SceNpDrm through SceSblAuthMgr's bind data), never from the file, and the emulated unit has none: the SELF opens here only "
+            + "as decrypted files (eboot.bin and sce_module as ELF or decrypted SELF) or with a licence whose key is in the clear";
+    }
+
+    /// <summary>The NPDRM content ID in the header of the application's executable <paramref name="self"/> (app0), or
+    /// "" without one (<see cref="SelfDecryptor.NpdrmContentId"/>).</summary>
+    private string ExecutableContentId(string self)
+    {
+        string path = Vfs.ResolveCaseInsensitive(AppPath, self);
+        if (!File.Exists(path))
+        {
+            return "";
+        }
+
+        try
+        {
+            using FileStream stream = File.OpenRead(path);
+            byte[] head = new byte[(int)Math.Min(0x10000, stream.Length)];
+            stream.ReadExactly(head);
+            return SelfDecryptor.NpdrmContentId(head);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return "";
+        }
     }
 
     public LoadedModule LoadModule(string vitaPath) => LoadModule(vitaPath, kernel: false);
@@ -2189,7 +2259,7 @@ public sealed partial class Emulator : IDisposable
             catch (InvalidDataException e) when (Klicensee != null)
             {
                 // the F8 log says which licence's key failed (the file and its folder's title, never its contents)
-                Log.Error($"{vitaPath}: {e.Message} with the key of the licence {KlicenseeSource}");
+                Log.Error($"{vitaPath}: {e.Message} with the key of the licence {KlicenseeSource}{SecureProcessorKeyNote(_klicenseeFile)}");
                 throw;
             }
             if (Input.InputWaitMonitor.Active)
