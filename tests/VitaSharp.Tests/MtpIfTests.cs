@@ -1,8 +1,8 @@
 using VitaSharp.Core.Capture;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
-using VitaSharp.Core.Memory;
 using VitaSharp.Core.Loader.Self;
+using VitaSharp.Core.Memory;
 using Xunit;
 using static VitaSharp.Tests.HleHarness;
 
@@ -77,7 +77,7 @@ public sealed class MtpIfTests(GuestMemoryFixture fixture) : IDisposable
     public void AScriptedUsbHostOpensASessionThroughTheMtpPort()
     {
         RunAsSystemProgram();
-        UsbMtpHost host = UsbMtpHost.SessionOpener();
+        var host = UsbMtpHost.SessionOpener();
         _harness.Emu.Host.UsbHost = host;
         Assert.Equal(0, Call(Port, "sceMtpIfStartDriver", 1));
         int port = Call(Port, "sceMtpIfGetPort", 1);
@@ -146,7 +146,7 @@ public sealed class MtpIfTests(GuestMemoryFixture fixture) : IDisposable
     [Fact]
     public void AGameNeverSeesTheHostsCable()
     {
-        UsbMtpHost host = UsbMtpHost.SessionOpener();
+        var host = UsbMtpHost.SessionOpener();
         _harness.Emu.Host.UsbHost = host;
         RunAsSystemProgram();
         Assert.Equal(0, Call(Port, "sceMtpIfStartPort", Call(Port, "sceMtpIfGetPort", 1)));
@@ -160,7 +160,7 @@ public sealed class MtpIfTests(GuestMemoryFixture fixture) : IDisposable
     public void UnpluggingEndsTheSessionAndTheTransfers()
     {
         RunAsSystemProgram();
-        UsbMtpHost host = UsbMtpHost.SessionOpener();
+        var host = UsbMtpHost.SessionOpener();
         _harness.Emu.Host.UsbHost = host;
         int port = Call(Port, "sceMtpIfGetPort", 1);
         Assert.Equal(0, Call(Port, "sceMtpIfStartPort", port));
@@ -180,7 +180,7 @@ public sealed class MtpIfTests(GuestMemoryFixture fixture) : IDisposable
         Environment.SetEnvironmentVariable("VITASHARP_TEST_USB_HOST_SET", "mtp");
         try
         {
-            UsbMtpHost? host = UsbMtpHost.FromEnvironment("VITASHARP_TEST_USB_HOST_SET");
+            var host = UsbMtpHost.FromEnvironment("VITASHARP_TEST_USB_HOST_SET");
             Assert.NotNull(host);
             Assert.False(host.CablePlugged);
         }
