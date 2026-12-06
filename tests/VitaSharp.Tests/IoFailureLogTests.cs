@@ -105,6 +105,49 @@ public sealed class IoFailureLogTests : IDisposable
         Assert.DoesNotContain(lines, l => l.Contains(_h.Root, StringComparison.OrdinalIgnoreCase)); // guest paths only
     }
 
+    /// <summary>
+    /// The PSM edata library opens a protected file (psse.list), seeks to its end for the size, back to the start, and
+    /// reads the 0x280-byte header; with fewer bytes or no "PSSE" version 1 header it fails with 0x808F032F without
+    /// another IO call (the Unity runtime of Front Wars and Cave Squid). The capture shows the first read of each
+    /// open file: where it read, what it asked and got, the file's length and its magic, so a read that started at the
+    /// end (a seek that went wrong) or a file that is not what the runtime expects is visible without the game.
+    /// Synthetic PSSE file and key; no title data.
+    /// </summary>
+    [Fact]
+    public void TheCaptureShowsTheFirstReadOfEachOpenFileWithItsMagic()
+    {
+        string folder = Path.Combine(_h.Root, "ux0", "psm", "TEST00001", "RO", "Application");
+        Directory.CreateDirectory(folder);
+        byte[] psse = VitaSharp.Core.Package.PsseFile.Encrypt(new byte[0x40], new byte[16], "UP0000-TEST00001_00-0000000000000000", new byte[16]);
+        File.WriteAllBytes(Path.Combine(folder, "psse.list"), psse);
+        const string guestPath = "ux0:psm/TEST00001/RO/Application/psse.list";
+        uint buf = _h.Alloc(0x280);
+        int[] reads = new int[3];
+        _h.OnGuest(_ =>
+        {
+            int atEnd = Io.sceIoOpen(guestPath, ORdOnly, 0);
+            Io.sceIoLseek(atEnd, 0, 2);
+            reads[0] = Io.sceIoRead(atEnd, buf, 0x280);
+            Io.sceIoClose(atEnd);
+            int header = Io.sceIoOpen(guestPath, ORdOnly, 0);
+            Io.sceIoLseek(header, 0, 2);
+            Io.sceIoLseek(header, 0, 0);
+            reads[1] = Io.sceIoRead(header, buf, 0x280);
+            reads[2] = Io.sceIoRead(header, buf, 0x10);
+            Io.sceIoClose(header);
+        });
+
+        Assert.Equal([0, 0x280, 0x10], reads);
+        string[] firstReads = Io.Failures.RecentLines().Where(l => l.Contains("(first read)", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, firstReads.Length);
+        string length = $"0x{psse.Length:X}";
+        Assert.Equal("sceIoRead (first read)\t0x00000000", string.Join('\t', firstReads[0].Split('\t')[1..3]));
+        Assert.EndsWith($"\t{guestPath} at {length} asked 0x280 of {length}, starts (nothing)", firstReads[0]);
+        Assert.Equal("sceIoRead (first read)\t0x00000280", string.Join('\t', firstReads[1].Split('\t')[1..3]));
+        Assert.EndsWith($"\t{guestPath} at 0x0 asked 0x280 of {length}, starts \"PSSE\"", firstReads[1]);
+        Assert.DoesNotContain(Io.Failures.RecentLines(), l => l.Contains(_h.Root, StringComparison.OrdinalIgnoreCase));
+    }
+
     [Fact]
     public void TheLatestCallsKeepTheNewestOnesInOrderAndRenameIsRecordedWhenItSucceeds()
     {
