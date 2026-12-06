@@ -387,6 +387,15 @@ public static class CaptureContext
             sb.AppendLine(redacted);
         }
 
+        // the libraries with an HLE stand-in the program loaded (np_message, json, xml, g729): firmware module or HLE, and why
+        if (emu.Hle.Modules.OfType<Hle.Modules.SystemMisc>().FirstOrDefault() is { } sysmodules)
+        {
+            foreach (string l in sysmodules.SysmoduleRouteLines())
+            {
+                sb.AppendLine(l);
+            }
+        }
+
         // the Near service: what the program asked, who answers and the code returned (Hle/Modules/Near.Client.cs)
         if (emu.Hle.Modules.OfType<Hle.Modules.NearUtil>().FirstOrDefault()?.CaptureLine() is { } near)
         {

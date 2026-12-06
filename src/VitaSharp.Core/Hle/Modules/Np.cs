@@ -811,6 +811,8 @@ public sealed partial class NpSocial : HleModule
     [Hle(Cost = HleCost.ServiceCall)] int sceNpBasicUnsetInGamePresence() => PsnAccount.Current.UsesLocalServices ? 0 : PsnAccount.Current.ServerError;
 
     // ---------------------------------------------------------------- SceNpMessage: no messages without PSN
+    // The stand-in for np_message.suprx (sysmodule 0x26) when the firmware is not installed or the HLE modules option
+    // lists np_message; with the firmware the module itself answers (SystemMisc.HleFallback).
 
     bool _msgInited;
     internal bool MessageInited => _msgInited;
