@@ -92,7 +92,7 @@ public sealed partial class NearUtil
 
         string initialize = _initializeCall.Length == 0 ? "not initialized" : $"{_initializeCall} -> 0x{_initializeResult:X8}";
         string gift = _util.Gift != null || _utility.Gift != null ? "a gift left by the program" : "no gift left";
-        return $"near: answered by the HLE (no Near server: 0 neighbours, 0 discovered gifts, {gift}); {initialize}; last call {_lastCall} -> 0x{_lastResult:X8}; {_calls} calls; route: {HleRoute()}";
+        return $"near: answered by the HLE (no Near server: 0 neighbours, 0 discovered gifts, {gift}); {initialize}; last call {_lastCall} -> 0x{_lastResult:X8}; {_calls} calls{ServiceRequestNote()}; route: {HleRoute()}";
     }
 
     /// <summary>Why the HLE answers: the route the sysmodule load took (<see cref="SystemMisc.ShellServiceClient(uint, out SystemMisc.ShellServiceRouteKind)"/>).</summary>
@@ -107,6 +107,20 @@ public sealed partial class NearUtil
             SystemMisc.ShellServiceRouteKind.HleOlderState => "sysmodule 0x2B loaded in a save state of an older build (no route kept), HLE",
             _ => "sysmodule 0x2B not loaded, HLE",
         };
+    }
+
+    /// <summary>"; nearutil: asked the shell, ..." when the sysmodule load asked the shell for the service: whether it
+    /// came up and after how long (host ms); empty when the load asked nothing (no shell, service already running).</summary>
+    private string ServiceRequestNote()
+    {
+        SystemMisc.ShellServiceRequest? request = Emu.Hle.Modules.OfType<SystemMisc>().FirstOrDefault()?.ShellServiceRequestOf(NearUtilSysmodule);
+        if (request is not { } asked)
+        {
+            return "";
+        }
+
+        string outcome = asked.ServiceCameUp ? $"up in {asked.Milliseconds} ms" : $"not up after {asked.Milliseconds} ms";
+        return $"; {asked.Uri} asked the shell, {ServicePipe} {outcome}";
     }
 
     /// <summary>The libipmi server pipe of the firmware's Near service ("&lt;service&gt;ServerMP", libipmi 3.74).</summary>
@@ -141,7 +155,7 @@ public sealed partial class NearUtil
         string service = server == null
             ? $"{ServicePipe} not up (the shell starts NPXS10032 on \"nearutil:\")"
             : $"{ServicePipe} up in process 0x{server.OwnerPid:X}";
-        return $"near: answered by the firmware (client {client}, service {service}); the HLE is not called; route: shell and {ServicePipe} up at the sysmodule load, firmware";
+        return $"near: answered by the firmware (client {client}, service {service}); the HLE is not called{ServiceRequestNote()}; route: shell and {ServicePipe} up at the sysmodule load, firmware";
     }
 
     // ---------------------------------------------------------------- the client

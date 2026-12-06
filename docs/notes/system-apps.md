@@ -478,15 +478,19 @@ account. Without Sony's Near server that database has no neighbours and no disco
 When the shell runs and NPXS10032's server is already up (the pipe `NearUtilServiceServerMP` created by another live
 process, the check libipmi's client makes), `sceSysmoduleLoadModule(0x2B)` loads the firmware's `libSceNearUtil` into the
 program (`SystemMisc.ShellServiceClient`), so the firmware's client and NPXS10032's service answer it and a gift the game
-leaves goes to `near.db`. Otherwise, without a shell or with the shell up but the service not running, the HLE
+leaves goes to `near.db`. With the shell up and the service not running yet, the load first asks the shell for
+`nearutil:` as the module does (`sceAppMgrLaunchAppByUri`, shell event 6) and waits up to 2 s for that pipe
+(`SystemMisc.AskTheShellForTheService`); it takes the firmware's client when the service came up. Otherwise, without a
+shell, before the shell is up, or with the service not up after the wait, the HLE
 (`Hle/Modules/Near.Client.cs`) answers as before: the firmware's client would wait up to 45 s for a service that may not
 start here.
 `VITASHARP_HLE_MODULES=libSceNearUtil` keeps the HLE with the shell too. libipmi's client (libshellsvc 3.74) waits for a
 reply in 500 ms timed waits; after each timeout it checks that the creator of `NearUtilServiceServerMP` is still the
 process it connected to (`sceKernelGetMsgPipeCreatorId` by name) and that it did not crash
 (`sceAppMgrIsPidShellAndCrashed`), so NPXS10032 ending in the middle of a request ends the call instead of hanging it
-(`NearServiceTests`). The F8 `near:` line says which of the three routes the load took (no shell, shell up without the service, firmware)
-and whether the service's pipe is up.
+(`NearServiceTests`). The F8 `near:` line says which of the three routes the load took (no shell, shell up without the service, firmware),
+whether the service's pipe is up, and, when the load asked the shell for `nearutil:`, whether the service came up and
+after how many ms (`nearutil: asked the shell, NearUtilServiceServerMP up in N ms` / `not up after N ms`).
 
 ## SceSharedFb (from the FW 3.74 kernel appmgr)
 
