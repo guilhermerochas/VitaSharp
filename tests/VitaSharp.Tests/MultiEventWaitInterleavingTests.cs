@@ -56,16 +56,9 @@ public sealed class MultiEventWaitInterleavingTests(GuestMemoryFixture fixture) 
     /// <summary>Waits for a step the calls make happen at once; the host time only bounds how long a broken build hangs.</summary>
     private static void Soon(Func<bool> done, string what)
     {
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        while (!done())
-        {
-            if (watch.ElapsedMilliseconds > 5_000)
-            {
-                throw new Xunit.Sdk.XunitException($"never reached: {what}");
-            }
-
-            Thread.Sleep(1);
-        }
+        // the host time only guards against a hang (HleHarness.Until, 2 min): a 5 s limit could run
+        // out on a loaded machine before a thread that has the step to make got a core
+        HleHarness.Until(done, what);
     }
 
     /// <summary>Longer than the 5 s of host time the wait used to allow: the host stops running the test thread for
