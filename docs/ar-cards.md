@@ -123,5 +123,5 @@ edges are straight lines, not stairs.
 `Camera: Back camera -> Ambiente AR virtual ...` with the background, the cards on the table (and whether each came
 from your folder or is a generic marker) and the virtual Vita's pose, and `context.txt` has the same in its
 `rear camera:` line. `camera_back_last.png` is the last frame the game read from the rear camera, exactly as it got it
-(turned back into a picture from the game's own format), and `context.txt` says its frame number in the
-`rear camera last read:` line.
+(turned back into a picture from the game's own format), and `context.txt` says its frame number, the output format the game asked for (e.g. `format=5 (ABGR)`) and, for ARGB/ABGR,
+the alpha bytes it got (`alpha 255..255`: the Vita writes 255 in every pixel) in the `rear camera last read:` line.

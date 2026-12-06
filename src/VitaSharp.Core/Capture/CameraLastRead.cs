@@ -91,6 +91,26 @@ public static class CameraLastRead
         }
     }
 
+    /// <summary>", alpha min..max" of the alpha bytes the game read, for the formats that have one (ARGB, ABGR; the
+    /// firmware writes 0xFF in every pixel); empty for the others.</summary>
+    private static string AlphaWritten(byte[] rgba, int format)
+    {
+        if (!VitaCameraFormat.HasAlpha(format) || rgba.Length < 4)
+        {
+            return string.Empty;
+        }
+
+        int lowest = 255;
+        int highest = 0;
+        for (int i = 3; i < rgba.Length; i += 4)
+        {
+            lowest = Math.Min(lowest, rgba[i]);
+            highest = Math.Max(highest, rgba[i]);
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $", alpha {lowest}..{highest}");
+    }
+
     /// <summary>File name of the PNG of <paramref name="device"/> in a capture.</summary>
     public static string FileName(int device) => device == Front ? "camera_front_last.png" : "camera_back_last.png";
 
@@ -109,7 +129,7 @@ public static class CameraLastRead
             string name = FileName(device);
             CapturePng.Write(Path.Combine(folder, name), latest.Rgba, latest.Width, latest.Height);
             lines.Add(string.Create(CultureInfo.InvariantCulture,
-                $"{(device == Front ? "front" : "rear")} camera last read: frame {latest.Number} ({latest.Reads} delivered), {latest.Width}x{latest.Height} format={latest.Format} -> {name}"));
+                $"{(device == Front ? "front" : "rear")} camera last read: frame {latest.Number} ({latest.Reads} delivered), {latest.Width}x{latest.Height} format={latest.Format} ({VitaCameraFormat.Name(latest.Format)}){AlphaWritten(latest.Rgba, latest.Format)} -> {name}"));
         }
 
         return lines;

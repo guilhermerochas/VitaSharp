@@ -252,7 +252,7 @@ public sealed class ArCameraReadTests(GuestMemoryFixture fixture) : IDisposable
 
         Directory.CreateDirectory(_folder);
         List<string> lines = CameraLastRead.WritePngs(_folder);
-        Assert.Equal($"rear camera last read: frame {frames[^1]} (2 delivered), 640x480 format=5 -> camera_back_last.png", Assert.Single(lines));
+        Assert.Equal($"rear camera last read: frame {frames[^1]} (2 delivered), 640x480 format=5 (ABGR), alpha 255..255 -> camera_back_last.png", Assert.Single(lines));
         (byte[] png, int pngWidth, int pngHeight) = StillImageCamera.Decode(File.ReadAllBytes(Path.Combine(_folder, "camera_back_last.png")), "png");
         Assert.Equal((Width, Height), (pngWidth, pngHeight));
         Assert.Equal(bytes, png);
