@@ -32,8 +32,8 @@
 /* VitaSDK ships the stubs of these two (libSceAppMgr_stub) but no declarations. */
 int sceAppMgrSuspendUntilActivated(void);
 int sceAppMgrEnableCoredumpForTest(void);
-int sceAppMgrAppDataMountById(int id, const char *titleid, char *mount_point);
-int sceAppMgrAppDataMount(int id, char *mount_point);
+int sceAppMgrAppDataMountById(int id, const char *titleid, const char *mount_point);
+int sceAppMgrAppDataMount(int id, const char *mount_point);
 int sceAppMgrUmount(const char *mount_point);
 int _sceAppMgrTrophyMount(int id, SceUID pid, char *mount_point);
 
