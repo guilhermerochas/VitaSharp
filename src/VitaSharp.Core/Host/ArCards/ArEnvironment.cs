@@ -40,6 +40,13 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
     private Quaternion _sampled;
     // the lens position of the last sample, its velocity and the smoothed linear acceleration (world, m and s)
     private Vector3 _sampledPosition, _velocity, _linear;
+    // the trajectory of the moving pose, one point per StepUs of Tick (host time, orientation, lens position): the
+    // sensors sample these points, the very poses the camera showed; a jump of Pose is not on it
+    private const int TrajectoryLength = 256;
+    private readonly long[] _trajectoryUs = new long[TrajectoryLength];
+    private readonly Quaternion[] _trajectoryOrientation = new Quaternion[TrajectoryLength];
+    private readonly Vector3[] _trajectoryPosition = new Vector3[TrajectoryLength];
+    private bool _jumped;
 
     /// <summary>Standard gravity (m/s²): the accelerometer reads the linear acceleration in these units of G.</summary>
     public const float StandardGravity = 9.80665f;
@@ -54,6 +61,7 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
     {
         _scene = scene ?? new ArScene();
         _front = front;
+        Array.Fill(_trajectoryUs, long.MinValue);
     }
 
     /// <summary>Bumped on every change of the pose or the scene: the camera renders only when it moved.</summary>
@@ -74,6 +82,8 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
             {
                 _pose = value.Clamped(_scene);
                 _goal = _pose;
+                // a jump, not a movement: the next sensor read turns and moves over its stretch (Generate)
+                _jumped = true;
                 Interlocked.Increment(ref _version);
             }
         }
@@ -390,12 +400,14 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
             Vector3 targetPosition = _pose.Position;
             if (_lastUs < 0)
             {
-                _lastUs = nowUs;
+                // on the clock of the trajectory (Tick's last step), so every later sample is one of its points
+                _lastUs = _tickUs >= 0 ? _tickUs : nowUs;
                 _sampled = target;
                 _sampledPosition = targetPosition;
                 _velocity = Vector3.Zero;
                 _linear = Vector3.Zero;
-                dest[0] = new MotionSample((ulong)nowUs, Input.VirtualMotion.Gravity(target), Vector3.Zero);
+                _jumped = false;
+                dest[0] = new MotionSample((ulong)_lastUs, Input.VirtualMotion.Gravity(target), Vector3.Zero);
                 return 1;
             }
 
@@ -417,10 +429,23 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
             const float StepSeconds = StepUs / 1e6f;
             for (int i = 0; i < n; i++)
             {
-                float along = (i + 1) / (float)steps;
-                var next = Quaternion.Normalize(Quaternion.Slerp(start, target, along));
-                // the lens moves the same way: its velocity and (smoothed) acceleration, as the prototype's sensors
-                var position = Vector3.Lerp(startPosition, targetPosition, along);
+                Quaternion next;
+                Vector3 position;
+                if (!_jumped && TrajectoryAtLocked(_lastUs + StepUs, out Quaternion onPath, out Vector3 placeOnPath))
+                {
+                    // moved by the controls: the pose the trajectory had at this sample's time
+                    next = onPath;
+                    position = placeOnPath;
+                }
+                else
+                {
+                    // a jump of Pose (or no trajectory there): turn and move to the pose over the stretch
+                    float along = (i + 1) / (float)steps;
+                    next = Quaternion.Normalize(Quaternion.Slerp(start, target, along));
+                    position = Vector3.Lerp(startPosition, targetPosition, along);
+                }
+
+                // the lens's velocity and (smoothed) acceleration, as the prototype's sensors
                 Vector3 velocity = (position - _sampledPosition) / StepSeconds;
                 _linear = Vector3.Lerp(_linear, (velocity - _velocity) / StepSeconds, LinearSmoothing);
                 _velocity = velocity;
@@ -444,9 +469,41 @@ public sealed partial class ArEnvironment : ICameraSource, IMotionSource
                 dest[i] = new MotionSample((ulong)_lastUs, Accelerometer(next, _linear), gyro);
             }
 
+            if (n == steps)
+            {
+                _jumped = false;
+            }
+
             return n;
         }
     }
+
+    /// <summary>Keeps the pose of the Tick step that ended at <paramref name="us"/> (under the lock).</summary>
+    private void RecordTrajectoryLocked(long us)
+    {
+        int slot = TrajectorySlot(us);
+        _trajectoryUs[slot] = us;
+        _trajectoryOrientation[slot] = _pose.Orientation;
+        _trajectoryPosition[slot] = _pose.Position;
+    }
+
+    /// <summary>The pose of the trajectory at <paramref name="us"/>, if that step is still kept (under the lock).</summary>
+    private bool TrajectoryAtLocked(long us, out Quaternion orientation, out Vector3 position)
+    {
+        int slot = TrajectorySlot(us);
+        if (_trajectoryUs[slot] != us)
+        {
+            orientation = Quaternion.Identity;
+            position = Vector3.Zero;
+            return false;
+        }
+
+        orientation = _trajectoryOrientation[slot];
+        position = _trajectoryPosition[slot];
+        return true;
+    }
+
+    private static int TrajectorySlot(long us) => (int)(((us / StepUs) % TrajectoryLength + TrajectoryLength) % TrajectoryLength);
 
     /// <summary>
     /// What the accelerometer of a Vita in <paramref name="orientation"/> reads while its lens accelerates by

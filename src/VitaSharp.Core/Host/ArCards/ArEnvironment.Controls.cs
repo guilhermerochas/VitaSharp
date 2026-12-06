@@ -36,8 +36,8 @@ public sealed partial class ArEnvironment
     public const float WheelStep = 0.12f;
     /// <summary>Card centres stay this far inside the table edges.</summary>
     public const float CardLimitX = 0.66f, CardLimitY = 0.41f;
-    /// <summary>The longest step <see cref="Tick"/> integrates at once (a stall does not throw the Vita away).</summary>
-    private const float MaxTickSeconds = 0.1f;
+    /// <summary>The longest stretch <see cref="Tick"/> integrates at once (a stall does not throw the Vita away).</summary>
+    private const long MaxTickUs = 100_000;
 
     private ArHeldControls _held;
     private float _padRx, _padRy, _padL2, _padR2;
@@ -209,15 +209,41 @@ public sealed partial class ArEnvironment
                 return;
             }
 
-            float dt = Math.Min((nowUs - _tickUs) / 1e6f, MaxTickSeconds);
-            _tickUs = nowUs;
-            if (dt <= 0)
+            // the Vita moves on one clock of StepUs steps (the sensors' sample spacing): the camera and the sensors read
+            // the same trajectory, so whichever thread ticks, the motion is the same smooth path (a stretch of time
+            // integrated at once would be a step the sensors read as a jolt)
+            long steps = (nowUs - _tickUs) / StepUs;
+            if (steps <= 0)
             {
                 return;
             }
 
-            ApplyHeldLocked(dt);
-            ClampGoalLocked();
+            long maxSteps = MaxTickUs / StepUs;
+            if (steps > maxSteps)
+            {
+                // a stall does not throw the Vita away: only the last MaxTickUs of it moves the Vita
+                _tickUs += (steps - maxSteps) * StepUs;
+                steps = maxSteps;
+            }
+
+            ArPose before = _pose;
+            const float StepSeconds = StepUs / 1e6f;
+            float k = 1f - MathF.Exp(-StepSeconds * FollowRate);
+            for (long step = 0; step < steps; step++)
+            {
+                ApplyHeldLocked(StepSeconds);
+                ClampGoalLocked();
+                _pose = new ArPose(
+                    Follow(_pose.TargetX, _goal.TargetX, k),
+                    Follow(_pose.TargetY, _goal.TargetY, k),
+                    _pose.Yaw + (_goal.Yaw - _pose.Yaw) * k,
+                    Follow(_pose.Elevation, _goal.Elevation, k),
+                    Follow(_pose.Distance, _goal.Distance, k),
+                    Follow(_pose.Roll, _goal.Roll, k));
+                _tickUs += StepUs;
+                RecordTrajectoryLocked(_tickUs);
+            }
+
             MoveGrabLocked();
             // a new webcam picture behind the table: the camera renders again
             if (_backdropStream != null && _backdropStream.Frames.Sequence != _backdropSequence)
@@ -225,15 +251,6 @@ public sealed partial class ArEnvironment
                 Interlocked.Increment(ref _version);
             }
 
-            ArPose before = _pose;
-            float k = 1f - MathF.Exp(-dt * FollowRate);
-            _pose = new ArPose(
-                Follow(_pose.TargetX, _goal.TargetX, k),
-                Follow(_pose.TargetY, _goal.TargetY, k),
-                _pose.Yaw + (_goal.Yaw - _pose.Yaw) * k,
-                Follow(_pose.Elevation, _goal.Elevation, k),
-                Follow(_pose.Distance, _goal.Distance, k),
-                Follow(_pose.Roll, _goal.Roll, k));
             if (_pose != before)
             {
                 Interlocked.Increment(ref _version);
