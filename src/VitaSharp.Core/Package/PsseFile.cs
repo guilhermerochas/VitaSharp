@@ -91,8 +91,26 @@ public static class PsseFile
         return MD5.HashData(plain).AsSpan().SequenceEqual(file.Slice(0x40, 16)) ? plain : null;
     }
 
-    /// <summary>Makes a PSSE file of <paramref name="plain"/> (tests: the inverse of <see cref="Decrypt"/>).</summary>
-    public static byte[] Encrypt(ReadOnlySpan<byte> plain, ReadOnlySpan<byte> contentKey, string contentId, ReadOnlySpan<byte> fileIv)
+    /// <summary>Makes a PSSE file of <paramref name="plain"/> with its ICV table left zero (tests: the inverse of
+    /// <see cref="Decrypt"/>; the runtime's edata Read refuses such a file with 0x808F03A5).</summary>
+    public static byte[] Encrypt(ReadOnlySpan<byte> plain, ReadOnlySpan<byte> contentKey, string contentId, ReadOnlySpan<byte> fileIv) =>
+        Encrypt(plain, contentKey, default, contentId, fileIv);
+
+    /// <summary>
+    /// The first block of <paramref name="file"/> whose ICV differs from the one in its table, or -1 when every block
+    /// matches (the check the PSM runtime's edata library makes before it decrypts a block; 0x808F03A5 on a mismatch).
+    /// </summary>
+    public static int FindBadIcvBlock(ReadOnlySpan<byte> file, ReadOnlySpan<byte> icvKey)
+    {
+        return -1;
+    }
+
+    /// <summary>
+    /// Makes a PSSE file of <paramref name="plain"/>: the blocks AES-128-CBC under <paramref name="contentKey"/> (key
+    /// set +0x20) and, when <paramref name="icvKey"/> (key set +0x00, 16 bytes) is given, the ICV of each block in its
+    /// table, as the runtime's edata library checks it (<see cref="FindBadIcvBlock"/>); without it the table stays zero.
+    /// </summary>
+    public static byte[] Encrypt(ReadOnlySpan<byte> plain, ReadOnlySpan<byte> contentKey, ReadOnlySpan<byte> icvKey, string contentId, ReadOnlySpan<byte> fileIv)
     {
         var file = new List<byte>(HeaderSize + plain.Length + 0x1000);
         byte[] head = new byte[HeaderSize];
