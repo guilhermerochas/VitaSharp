@@ -46,6 +46,40 @@ public sealed class DesktopCliTests : IDisposable
             : "\nthe game's crash record is empty (no SIGSEGV, SIGBUS or SIGILL)";
     }
 
+    /// <summary>How a process ended, for a failure's message: its exit code and, on Linux and macOS, the signal that
+    /// ended it (128 + the signal: 134 an abort, 137 a kill, 139 a segmentation fault). A process killed by the system
+    /// (macOS's privacy check, a watchdog) leaves no line and no crash record: the code is all that tells it apart.
+    /// CI 06/12/2026 printed neither, and the launcher's end on macOS could not be told from a crash.</summary>
+    internal static string ExitDescription(int exitCode)
+    {
+        if (OperatingSystem.IsWindows() || exitCode <= 128 || exitCode > 128 + 64)
+        {
+            return $"\nexit code {exitCode}";
+        }
+
+        int signal = exitCode - 128;
+        string name = signal switch
+        {
+            4 => "SIGILL",
+            6 => "SIGABRT",
+            7 => OperatingSystem.IsMacOS() ? "SIGEMT" : "SIGBUS",
+            9 => "SIGKILL",
+            10 => OperatingSystem.IsMacOS() ? "SIGBUS" : "SIGUSR1",
+            11 => "SIGSEGV",
+            15 => "SIGTERM",
+            _ => "signal " + signal,
+        };
+        return $"\nexit code {exitCode} (ended by {name})";
+    }
+
+    [Fact]
+    public void AFailureMessageSaysTheExitCodeAndTheSignal()
+    {
+        Assert.Equal("\nexit code 1", ExitDescription(1));
+        Assert.Equal(OperatingSystem.IsWindows() ? "\nexit code 134" : "\nexit code 134 (ended by SIGABRT)", ExitDescription(134));
+        Assert.Equal(OperatingSystem.IsWindows() ? "\nexit code 137" : "\nexit code 137 (ended by SIGKILL)", ExitDescription(137));
+    }
+
     /// <summary>A child that crashes ends without writing a dump even when the test run asks for dumps the way
     /// <c>dotnet test --blame-crash</c> does (the COMPlus_ variables, inherited by every child).</summary>
     [Fact]
@@ -271,7 +305,7 @@ public sealed class DesktopCliTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "launcher.json"), "{ \"CheckUpdates\": false }");
         string shots = Path.Combine(_root, "shots");
         DesktopProcess.Result r = DesktopProcess.Run(_root, ["ui-render", shots, "--theme=dark", "--size=960x600", "--launch=VSTS00001", "--seconds=3"], timeoutMs: 240_000, softwareVulkan: false);
-        Assert.True(r.ExitCode == 0, Tail(r.Output) + GameCrashRecord());
+        Assert.True(r.ExitCode == 0, Tail(r.Output) + ExitDescription(r.ExitCode) + GameCrashRecord());
         Assert.Contains("PASS", r.Output);
         Match m = Regex.Match(r.Output, @"launch VSTS00001: exit 0, play time (\d+) -> (\d+) s");
         Assert.True(m.Success, Tail(r.Output));

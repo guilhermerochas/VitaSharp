@@ -40,7 +40,8 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
     private static string s_declared = "";
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "vitasharp-libretro-devices-" + Guid.NewGuid().ToString("N"));
-    private readonly string? _vulkan = System.Environment.GetEnvironmentVariable(EnvVars.VulkanLib);
+    // no Vulkan driver is found while it lives: these tests never use the GPU of the computer
+    private readonly IDisposable _noVulkan = SoftwareVulkan.Without();
     private readonly Func<AdhocMedium?> _startAdhoc = CoreDevices.StartAdhoc;
     private readonly Func<Func<string, nint>?> _loadOpenAl = CoreDevices.LoadOpenAl;
 
@@ -55,7 +56,6 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
             }
         }
 
-        System.Environment.SetEnvironmentVariable(EnvVars.VulkanLib, "no-vulkan-in-this-test");
         Directory.CreateDirectory(_root);
         s_systemDirectory = Marshal.StringToCoTaskMemUTF8(_root);
         s_options.Clear();
@@ -90,7 +90,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         HostPointer.IsShown = _isShown;
         HostPointer.IsHeld = _isHeld;
         HostPointer.Place = _place;
-        System.Environment.SetEnvironmentVariable(EnvVars.VulkanLib, _vulkan);
+        _noVulkan.Dispose();
         Marshal.FreeCoTaskMem(s_systemDirectory);
         foreach (nint value in s_options.Values)
         {

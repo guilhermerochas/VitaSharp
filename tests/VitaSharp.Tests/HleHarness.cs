@@ -55,8 +55,18 @@ public sealed class HleHarness : IDisposable
             t.Core.StopRequested = true;
             t.WaitForExit(5000);
         }
-        Emu.Dispose();
-        _memoryScope.End(Emu);
+        try
+        {
+            Emu.Dispose();
+        }
+        finally
+        {
+            // the scope ends also when the end threw: an open scope is process-wide (GuestMemoryScope.s_open), and while
+            // one stays open no later harness gives its memory back (CI 06/12/2026: after one Dispose threw, the
+            // EmulatorLifetimeTests found their blocks still there)
+            _memoryScope.End(Emu);
+        }
+
         try
         {
             Directory.Delete(Root, true);

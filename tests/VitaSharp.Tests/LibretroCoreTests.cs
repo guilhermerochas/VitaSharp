@@ -57,7 +57,8 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     private readonly nint _systemDirectory;
     private readonly GuestMemoryFixture _fixture;
     private readonly string? _shadercFolder = ShadercLoader.LibraryFolder;
-    private readonly IDisposable _noVulkan = new NoVulkan();
+    // no Vulkan driver is found while it lives: these tests never use the GPU of the computer
+    private readonly IDisposable _noVulkan = SoftwareVulkan.Without();
 
     public LibretroCoreTests(GuestMemoryFixture fixture)
     {
@@ -462,6 +463,45 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
     [Fact]
     public void WithoutVulkanAProgramThatDrawsWithGxmRunsWithoutAPicture()
     {
+        RunAGxmProgramWithoutVulkan();
+    }
+
+    /// <summary>A test of another class takes the software Vulkan driver meanwhile (the driver is chosen for the whole
+    /// process): it waits until this one gives "no Vulkan" back, so the game still finds no Vulkan.</summary>
+    [SoftwareVulkanFact]
+    public void WithoutVulkanAProgramThatDrawsWithGxmRunsWithoutAPictureWhileAnotherTestTakesTheSoftwareDriver()
+    {
+        using var taken = new ManualResetEventSlim();
+        using var giveBack = new ManualResetEventSlim();
+        var other = new Thread(() =>
+        {
+            using IDisposable driver = SoftwareVulkan.Use();
+            taken.Set();
+            giveBack.Wait();
+        })
+        { IsBackground = true, Name = "another test" };
+        other.Start();
+        // the other test either has the driver now or waits for it: no time decides which
+        while (!taken.IsSet && SoftwareVulkan.ChoiceWaiters == 0)
+        {
+            Thread.Yield();
+        }
+
+        try
+        {
+            RunAGxmProgramWithoutVulkan();
+        }
+        finally
+        {
+            _noVulkan.Dispose();
+            taken.Wait();
+            giveBack.Set();
+            other.Join();
+        }
+    }
+
+    private void RunAGxmProgramWithoutVulkan()
+    {
         string eboot = Path.Combine(SyntheticTitle.InstallGxm(Path.Combine(_root, "VitaSharp", "fs")), "eboot.bin");
         Call("retro_init");
         Assert.True(LoadGame(eboot), string.Join('\n', s_log));
@@ -647,27 +687,6 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         }
 
         return exports;
-    }
-
-    /// <summary>No Vulkan driver is found while it lives: these tests never use the GPU of the computer.</summary>
-    private sealed class NoVulkan : IDisposable
-    {
-        private readonly string? _library = System.Environment.GetEnvironmentVariable(EnvVars.VulkanLib);
-        private bool _ended;
-
-        public NoVulkan()
-        {
-            System.Environment.SetEnvironmentVariable(EnvVars.VulkanLib, "no-vulkan-in-this-test");
-        }
-
-        public void Dispose()
-        {
-            if (!_ended)
-            {
-                _ended = true;
-                System.Environment.SetEnvironmentVariable(EnvVars.VulkanLib, _library);
-            }
-        }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

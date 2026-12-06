@@ -563,7 +563,8 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
         Memory.AddressSpace.Enter(_emu.Space);
         // a kernel thread's objects and memory are the kernel's (0: the thread's own process, as before)
         using ProcessScope.PidScope kernelScope = ProcessScope.Enter(KernelMode ? KernelSpace.KernelPid : 0);
-        Util.NativeThread.Register(Name, Util.NativeThread.Role.Guest);
+        string hostName = Name;
+        Util.NativeThread.Register(hostName, Util.NativeThread.Role.Guest);
         HostTid = Util.NativeThread.CurrentId();
         CpuState.SetThread(Core.State, Name, (uint)HostTid);
         Util.HostThreads.Apply(Util.HostThreads.Role.Guest);
@@ -611,6 +612,8 @@ public sealed unsafe partial class GuestThread : KernelObject, IDisposable, Cpu.
             s_live.TryRemove(this, out _);
             WorkClock.Unregister(WorkMark);
             Core.LeaveLagLedger();
+            // the host thread's name goes with it (before WaitForExit returns): the OS gives its id to the next thread
+            Util.NativeThread.Unregister(hostName);
             if (FinishingScene)
             {
                 _emu.OpenSceneThread = null;

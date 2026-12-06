@@ -191,16 +191,101 @@ public static class SoftwareVulkan
     }
 
     /// <summary>Makes the next renderer use the software driver; dispose to restore the previous setup.</summary>
-    public static IDisposable Use() => ThroughLoader ? Loader(Driver!) : Direct();
+    public static IDisposable Use() => ThroughLoader ? Choose("loader " + Driver, () => Loader(Driver!)) : Choose("direct", Direct);
 
-    private static IDisposable Direct()
+    /// <summary>Makes the next renderer find no Vulkan library at all (a computer without Vulkan); dispose to restore the
+    /// previous setup.</summary>
+    public static IDisposable Without()
+    {
+        return Choose("none", static () =>
+        {
+            IVulkanDriverProvider? saved = VulkanLoader.DriverProvider;
+            string? savedLib = Env(EnvVars.VulkanLib);
+            VulkanLoader.DriverProvider = null;
+            Environment.SetEnvironmentVariable(EnvVars.VulkanLib, "no-vulkan-in-this-test");
+            return () =>
+            {
+                VulkanLoader.DriverProvider = saved;
+                Environment.SetEnvironmentVariable(EnvVars.VulkanLib, savedLib);
+            };
+        });
+    }
+
+    // The driver is chosen for the whole process (VulkanLoader.DriverProvider and the environment) while the tests of
+    // other classes run at the same time: one choice holds at a time. Tests of the same choice share it (the setup of the
+    // first is given back by the last); a test of another choice waits until it is given back, instead of the renderer of
+    // a test without Vulkan finding the software driver (or the reverse).
+    private static readonly object s_choice = new();
+    private static string? s_chosen;
+    private static int s_holders;
+    private static int s_waiters;
+    private static Action? s_giveBack;
+
+    /// <summary>A wait this long means two choices wait for each other in one test (a bug of the test): it fails instead
+    /// of hanging the whole run. It never decides the result of a test that works.</summary>
+    private static readonly TimeSpan s_choiceDeadlock = TimeSpan.FromMinutes(10);
+
+    /// <summary>How many threads wait for another test to give back the driver it chose (tests of the choice).</summary>
+    internal static int ChoiceWaiters => Volatile.Read(ref s_waiters);
+
+    private static IDisposable Choose(string choice, Func<Action> apply)
+    {
+        lock (s_choice)
+        {
+            if (s_holders > 0 && s_chosen != choice)
+            {
+                s_waiters++;
+                try
+                {
+                    while (s_holders > 0 && s_chosen != choice)
+                    {
+                        if (!Monitor.Wait(s_choice, s_choiceDeadlock))
+                        {
+                            throw new InvalidOperationException($"the Vulkan driver '{choice}' waited for '{s_chosen}' to be given back");
+                        }
+                    }
+                }
+                finally
+                {
+                    s_waiters--;
+                }
+            }
+
+            if (s_holders == 0)
+            {
+                s_chosen = choice;
+                s_giveBack = apply();
+            }
+
+            s_holders++;
+        }
+
+        return new Restore(GiveBack);
+    }
+
+    private static void GiveBack()
+    {
+        lock (s_choice)
+        {
+            s_holders--;
+            if (s_holders == 0)
+            {
+                s_giveBack!();
+                s_giveBack = null;
+                s_chosen = null;
+                Monitor.PulseAll(s_choice);
+            }
+        }
+    }
+
+    private static Action Direct()
     {
         IVulkanDriverProvider? saved = VulkanLoader.DriverProvider;
         VulkanLoader.DriverProvider = new SwiftShaderProvider(Driver!);
-        return new Restore(() => VulkanLoader.DriverProvider = saved);
+        return () => VulkanLoader.DriverProvider = saved;
     }
 
-    private static IDisposable Loader(string manifest)
+    private static Action Loader(string manifest)
     {
         IVulkanDriverProvider? saved = VulkanLoader.DriverProvider;
         string? savedFiles = Env("VK_DRIVER_FILES"), savedIcd = Env("VK_ICD_FILENAMES"), savedLib = Env(EnvVars.VulkanLib);
@@ -212,13 +297,13 @@ public static class SoftwareVulkan
             Environment.SetEnvironmentVariable(EnvVars.VulkanLib, lib);
         }
 
-        return new Restore(() =>
+        return () =>
         {
             VulkanLoader.DriverProvider = saved;
             Environment.SetEnvironmentVariable("VK_DRIVER_FILES", savedFiles);
             Environment.SetEnvironmentVariable("VK_ICD_FILENAMES", savedIcd);
             Environment.SetEnvironmentVariable(EnvVars.VulkanLib, savedLib);
-        });
+        };
     }
 
     /// <summary>The software driver as an ICD manifest for the system loader (layers such as validation apply then);
@@ -229,7 +314,7 @@ public static class SoftwareVulkan
             ? Path.ChangeExtension(Driver, null) + "_icd.json" : null;
 
     /// <summary>Like <see cref="Use"/>, always through the system loader (<see cref="IcdManifest"/>).</summary>
-    public static IDisposable UseThroughLoader() => Loader(IcdManifest!);
+    public static IDisposable UseThroughLoader() => Choose("loader " + IcdManifest, () => Loader(IcdManifest!));
 
     /// <summary>The environment a child process (<see cref="DesktopProcess"/>) needs for the same device:
     /// <paramref name="systemLoader"/> forces the loader on Windows too (a window surface goes through it).</summary>
@@ -419,9 +504,18 @@ public static class SoftwareVulkan
         }
     }
 
+    /// <summary>Gives the setup back once, however many times it is disposed.</summary>
     private sealed class Restore(Action a) : IDisposable
     {
-        public void Dispose() => a();
+        private int _done;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 0)
+            {
+                a();
+            }
+        }
     }
 }
 

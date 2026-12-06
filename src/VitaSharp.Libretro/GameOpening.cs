@@ -59,6 +59,9 @@ internal sealed class GameOpening : IDisposable
     /// <summary>It failed, and the player had the time to read why.</summary>
     public bool Failed => _framesFailed > FailureFrames;
 
+    /// <summary>The installation's thread ended (tests).</summary>
+    internal bool Done => _done;
+
     private string Ux0 => Path.Combine(FsRoot, "ux0");
 
     private bool IsPkg => Path.GetExtension(GameFile).Equals(".pkg", StringComparison.OrdinalIgnoreCase);
@@ -93,6 +96,14 @@ internal sealed class GameOpening : IDisposable
 
         if (done)
         {
+            // the installation ended before a frame showed how far it was (a small package, a busy computer): the player
+            // is still told what was installed, once
+            if (_shown == null && _status is { } last && Executable != null)
+            {
+                _shown = last;
+                RetroMessage.Progress(last.Text, last.Percent);
+            }
+
             _framesFailed += Executable == null ? 1 : 0;
             return Executable != null;
         }
