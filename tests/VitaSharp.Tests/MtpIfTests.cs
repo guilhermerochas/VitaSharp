@@ -1,3 +1,4 @@
+using VitaSharp.Core.Capture;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Memory;
@@ -115,8 +116,9 @@ public sealed class MtpIfTests(GuestMemoryFixture fixture) : IDisposable
         Assert.True(host.TryTakeResponse(out MtpContainer first));
         Assert.Equal(UsbMtpHost.ResponseOk, first.Code);
         Assert.Equal(deviceInfo.TransactionId, first.TransactionId);
-        Assert.Equal("usb: cable plugged, host mtp (connected), mtp session open (id 1), commands 2, responses 2, data 0 bytes",
-            UsbMtpHost.CaptureLine(host));
+        const string Line = "usb: cable plugged, host mtp (connected), mtp session open (id 1), commands 2, responses 2, data 0 bytes";
+        Assert.Equal(Line, UsbMtpHost.CaptureLine(host));
+        Assert.Contains(Line, CaptureContext.Describe(_harness.Emu, "stop"));
     }
 
     [Fact]
@@ -138,6 +140,7 @@ public sealed class MtpIfTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(UdcdWaitTimeout, Call(Port, "sceUdcdWaitState", _harness.Alloc(0x18), 1));
         Assert.Equal(0, Call(Port, "sceMtpIfStopPort", port));
         Assert.StartsWith("usb: cable unplugged, host none, mtp session closed", UsbMtpHost.CaptureLine(null));
+        Assert.Contains("usb: cable unplugged, host none, mtp session closed", CaptureContext.Describe(_harness.Emu, "stop"));
     }
 
     [Fact]

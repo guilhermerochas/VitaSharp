@@ -269,6 +269,8 @@ public static class CaptureContext
         {
             sb.AppendLine(l);
         }
+        // the USB port (Host/UsbMtpHost.cs): cable, host on the other end, MTP session (Content Manager over USB)
+        sb.AppendLine(Host.UsbMtpHost.CaptureLine(emu.Host.UsbHost));
         // the Vita's time zone and summer time against the host's (a clock an hour off is read from here)
         sb.AppendLine(Firmware.SystemTimeZone.ClockLine(Hle.Modules.AppUtil.SystemRegistry(emu)));
         // the home screen's applied theme, then every installed one, official or custom (guest paths only)
