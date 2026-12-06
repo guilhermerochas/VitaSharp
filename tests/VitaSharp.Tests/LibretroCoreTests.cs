@@ -689,7 +689,6 @@ public sealed unsafe partial class LibretroCoreTests : IDisposable
         return exports;
     }
 
-
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static byte Environment(uint command, void* data)
     {
