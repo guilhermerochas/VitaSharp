@@ -1090,6 +1090,56 @@ static void check_clear_and_primitives(Offscreen *target)
                  visible[1][0], visible[1][1]);
 
     check_blended_behind_walls(target);
+
+    // A draw partly outside the target (clipped: only its inside part is drawn) and one wholly outside it (every
+    // vertex left of the view volume: fully clipped, nothing drawn). The F8 capture counts the second one as a fully
+    // clipped draw ([clip] lines of the detailed log); here the pixels must stay what the console draws. The
+    // hypotenuse x + y = 16.5 passes through no pixel centre: exactly 136 pixels are covered.
+    gfx_offscreen_begin(target);
+    gfx_clear(RGBA(0, 0, 0, 255));
+    gfx_set_blend(BLEND_NONE);
+    ColorVertex partly[3] = {
+        {-32, -32, 0, RGBA(0, 255, 0, 255)},
+        {48.5f, -32, 0, RGBA(0, 255, 0, 255)},
+        {-32, 48.5f, 0, RGBA(0, 255, 0, 255)},
+    };
+    ColorVertex beyondLeft[3] = {
+        {-200, 8, 0, RGBA(255, 0, 0, 255)},
+        {-100, 8, 0, RGBA(255, 0, 0, 255)},
+        {-200, 56, 0, RGBA(255, 0, 0, 255)},
+    };
+    gfx_draw_color(partly, 3, SCE_GXM_PRIMITIVE_TRIANGLES);
+    gfx_draw_color(beyondLeft, 3, SCE_GXM_PRIMITIVE_TRIANGLES);
+    gfx_offscreen_end(target);
+    int greenPixels = 0;
+    int redPixels = 0;
+    int misplaced = 0;
+    for (int y = 0; y < TEX_SIZE; y++)
+    {
+        for (int x = 0; x < TEX_SIZE; x++)
+        {
+            uint32_t pixel = gfx_offscreen_pixel(target, x, y);
+            bool green = COLOR_G(pixel) > 128;
+            if (green)
+            {
+                greenPixels++;
+            }
+
+            if (COLOR_R(pixel) > 128)
+            {
+                redPixels++;
+            }
+
+            if (green != (x + y <= 15))
+            {
+                misplaced++;
+            }
+        }
+    }
+    result_check(AREA, "draw_partly_outside", greenPixels == 136 && misplaced == 0,
+                 "%d covered pixels (136 expected), %d misplaced", greenPixels, misplaced);
+    result_check(AREA, "draw_fully_clipped", redPixels == 0, "%d pixels of the draw outside the view volume (0 expected)",
+                 redPixels);
 }
 
 static void build_sampler_texture(SceGxmTexture *texture)

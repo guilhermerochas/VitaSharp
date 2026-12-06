@@ -70,6 +70,9 @@ public sealed class VulkanRendererOptions
     /// <summary>GPU time per rendering (VulkanRenderer.PassTime.cs; null = VITASHARP_GPU_PASS_TIME, else the build's
     /// default: on in developer builds).</summary>
     public bool? PassTime;
+    /// <summary>Primitives before/after clipping and fragments per draw and scene (VulkanRenderer.ClipStats.cs): null =
+    /// while the detailed log is on (an F8 capture records or keeps its pre-roll, or --debug-mode).</summary>
+    public bool? ClipStats;
     /// <summary>Tooling (replay-gpu --mali-cost): receives every executed draw with its occlusion sample count once its
     /// frame completed (VulkanRenderer.DrawCost.cs). Null = off.</summary>
     public Action<IReadOnlyList<DrawCostRecord>>? DrawCostSink;
@@ -217,6 +220,8 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         public VisibilityFrame? Visibility;
         /// <summary>replay-gpu --mali-cost: per-draw occlusion queries of this submission.</summary>
         public CostFrame? Cost;
+        /// <summary>F8 capture: per-draw pipeline statistics queries (VulkanRenderer.ClipStats.cs), null while off.</summary>
+        public ClipFrame? Clip;
         /// <summary>Secondary command buffers of multisampled renderings (reused every time the frame slot is recorded).</summary>
         public readonly List<CommandBuffer> Secondaries = new();
         public int SecondaryIndex;
@@ -255,6 +260,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     {
         _options = options;
         InitPassTime(options.PassTime, options.FirstPresent);
+        _clipOption = options.ClipStats;
         _resScale = options.ResScale > 0 ? ParseResScale(options.ResScale.ToString(System.Globalization.CultureInfo.InvariantCulture)) : s_envResScale;
         Log.Info(InternalResolutionLine(_resScale)); // the resolution the session runs at (launcher/Ajustes, --res-scale=, env)
         _msaaSetting = ParseMsaa(options.Msaa ?? Environment.GetEnvironmentVariable(EnvVars.Msaa));
@@ -384,6 +390,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         f.ProgramCount = 0;
         f.ProgramsDropped = 0;
         ResetCost(f);
+        ResetClipStats(f);
         BeginGpuTime(f);
         _boundPipeline = default;
     }
@@ -569,6 +576,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
         CompleteVisibility(f);
         CompleteCost(f);
+        CompleteClipStats(f);
         foreach (Action s in f.Signals)
         {
             s();
@@ -3012,6 +3020,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         {
             DestroyVisibility(fr);
             DestroyCost(fr);
+            DestroyClipStats(fr);
         }
         DestroyWritebacks();
         DestroyReplay();
