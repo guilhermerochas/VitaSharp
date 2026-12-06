@@ -144,6 +144,162 @@ public sealed class NearServiceTests : IDisposable
         Assert.Null(Sysmodule.ShellServiceClient(NearUtilSysmodule));
     }
 
+    /// <summary>
+    /// The shell's side of a launch request, as the 3.74 shell reads them (sceAppMgrReceiveShellEvent, event 6): every
+    /// request is taken, its URI kept, and for "nearutil:" the background application starts its service (here: the
+    /// shell's process creates the server pipe). Stops at <see cref="Dispose"/>.
+    /// </summary>
+    private sealed class ShellAnsweringRequests : IDisposable
+    {
+        private const int LaunchRequestEvent = 6;
+        private readonly NearServiceTests _owner;
+        private readonly bool _startsTheService;
+        private readonly Thread _thread;
+        private volatile bool _stop;
+
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Uris = new();
+
+        public ShellAnsweringRequests(NearServiceTests owner, bool startsTheService)
+        {
+            _owner = owner;
+            _startsTheService = startsTheService;
+            _thread = new Thread(Run) { IsBackground = true, Name = "test shell" };
+            _thread.Start();
+        }
+
+        private void Run()
+        {
+            VitaSystem vita = _owner._harness.Emu.Vita;
+            while (!_stop)
+            {
+                byte[]? shellEvent = vita.TakeShellEvent();
+                if (shellEvent == null)
+                {
+                    Thread.Sleep(1); // polls like the shell's event loop; no result depends on how long
+                    continue;
+                }
+
+                if (BitConverter.ToInt32(shellEvent, 0) != LaunchRequestEvent)
+                {
+                    continue;
+                }
+
+                PendingLaunch? request = vita.TakePendingLaunch(BitConverter.ToInt32(shellEvent, 4));
+                if (request?.Param is not { } uri)
+                {
+                    continue;
+                }
+
+                Uris.Enqueue(uri);
+                if (_startsTheService && uri == "nearutil:")
+                {
+                    _owner.ServiceUp(_owner._shell!.Pid);
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            _stop = true;
+            _thread.Join();
+        }
+    }
+
+    [Fact]
+    public void WithTheShellUpTheLoadAsksNearutilAndTakesTheFirmwareWhenTheServiceComesUp()
+    {
+        // a game started from the shell before NPXS10032 runs: on the Vita libSceNearUtil asks the shell for "nearutil:"
+        // (as a program asks for "avmedia_service:"), the shell starts NPXS10032 in the background and its service answers
+        StartShell();
+        PutUnloadableFirmwareClient();
+        Sysmodule.ShellServiceStartTimeoutMs = 120_000; // only a bound: the test shell answers as soon as it reads the request
+        using (var shell = new ShellAnsweringRequests(this, startsTheService: true))
+        {
+            // the firmware's client is what the sysmodule loads once the service is up (this one is not a module)
+            Assert.Equal(SysmoduleFatal, LoadNearSysmodule());
+            Assert.Equal(["nearutil:"], shell.Uris.ToArray());
+        }
+
+        Assert.Equal(SystemMisc.ShellServiceRouteKind.Firmware, Sysmodule.ShellServiceRoute(NearUtilSysmodule));
+        SystemMisc.ShellServiceRequest request = Sysmodule.ShellServiceRequestOf(NearUtilSysmodule)!.Value;
+        Assert.Equal("nearutil:", request.Uri);
+        Assert.True(request.ServiceCameUp);
+    }
+
+    [Fact]
+    public void AServiceThatDoesNotComeUpInTimeLeavesTheHleAndTheCaptureSaysSo()
+    {
+        // the shell takes the request but nothing starts the service: after the bound the HLE answers, not the 45 s of
+        // the firmware client's connection attempts
+        StartShell();
+        PutUnloadableFirmwareClient();
+        Sysmodule.ShellServiceStartTimeoutMs = 50;
+        using (var shell = new ShellAnsweringRequests(this, startsTheService: false))
+        {
+            Assert.Equal(0, LoadNearSysmodule());
+            NearUtil near = InitializeThroughTheHle();
+            string line = near.CaptureLine()!;
+            Assert.StartsWith("near: answered by the HLE", line);
+            Assert.Contains("; nearutil: asked the shell, NearUtilServiceServerMP not up after 50 ms;", line);
+            Assert.EndsWith("route: shell up but NearUtilServiceServerMP not running at the sysmodule load, HLE", line);
+        }
+
+        Assert.Equal(SystemMisc.ShellServiceRouteKind.HleServiceNotRunning, Sysmodule.ShellServiceRoute(NearUtilSysmodule));
+        Assert.False(Sysmodule.ShellServiceRequestOf(NearUtilSysmodule)!.Value.ServiceCameUp);
+    }
+
+    [Fact]
+    public void TheCaptureOfTheFirmwareRouteSaysTheServiceWasAskedForAndHowLongItTook()
+    {
+        StartShell();
+        PutUnloadableFirmwareClient();
+        Sysmodule.ShellServiceStartTimeoutMs = 120_000;
+        using (new ShellAnsweringRequests(this, startsTheService: true))
+        {
+            Assert.Equal(SysmoduleFatal, LoadNearSysmodule());
+        }
+
+        NearUtil near = _harness.Module<NearUtil>();
+        var client = new Core.Loader.LoadedModule { Name = "SceNearUtil", Path = "vs0:sys/external/libSceNearUtil.suprx" };
+        _harness.Emu.Kernel.Modules[0x7FF0] = client;
+        try
+        {
+            string line = near.CaptureLine()!;
+            Assert.StartsWith("near: answered by the firmware", line);
+            Assert.Matches(@"; nearutil: asked the shell, NearUtilServiceServerMP up in \d+ ms; route: shell and NearUtilServiceServerMP up at the sysmodule load, firmware$", line);
+        }
+        finally
+        {
+            _harness.Emu.Kernel.Modules.TryRemove(0x7FF0, out _);
+        }
+    }
+
+    [Fact]
+    public void NoUriIsAskedWithoutAShellBeforeTheShellIsUpOrWithTheServiceRunning()
+    {
+        // without a shell
+        Sysmodule.ShellServiceStartTimeoutMs = 120_000;
+        Assert.Equal(0, LoadNearSysmodule());
+        Assert.Equal(0, _harness.Emu.Vita.ShellEventCount);
+        Assert.Null(Sysmodule.ShellServiceRequestOf(NearUtilSysmodule));
+        Assert.Equal(0, HleHarness.Call(Sysmodule, "sceSysmoduleUnloadModule", NearUtilSysmodule));
+
+        // a shell still booting: event 6 before its first service crashes its handler
+        StartShell(up: false);
+        Assert.Equal(0, LoadNearSysmodule());
+        Assert.Equal(0, _harness.Emu.Vita.ShellEventCount);
+        Assert.Null(Sysmodule.ShellServiceRequestOf(NearUtilSysmodule));
+        Assert.Equal(0, HleHarness.Call(Sysmodule, "sceSysmoduleUnloadModule", NearUtilSysmodule));
+
+        // the service already runs: nothing to ask for
+        _harness.Emu.Vita.MarkShellUp();
+        PutUnloadableFirmwareClient();
+        ServiceUp(_shell!.Pid);
+        Assert.Equal(SysmoduleFatal, LoadNearSysmodule());
+        Assert.Equal(0, _harness.Emu.Vita.ShellEventCount);
+        Assert.Null(Sysmodule.ShellServiceRequestOf(NearUtilSysmodule));
+    }
+
     [Fact]
     public void WithoutAShellTheHleAnswersAsBefore()
     {

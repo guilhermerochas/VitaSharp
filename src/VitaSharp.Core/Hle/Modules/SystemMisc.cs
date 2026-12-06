@@ -279,6 +279,29 @@ public sealed partial class SystemMisc : HleModule
 
     internal string? ShellServiceClient(uint id) => ShellServiceClient(id, out _);
 
+    /// <summary>How long a sysmodule load waits for the service it asked the shell for, in host milliseconds.</summary>
+    internal const int DefaultShellServiceStartTimeoutMs = 2000;
+
+    /// <summary><see cref="DefaultShellServiceStartTimeoutMs"/>; tests set their own.</summary>
+    [SnapshotIgnore]
+    internal int ShellServiceStartTimeoutMs = DefaultShellServiceStartTimeoutMs;
+
+    /// <summary>A load that asked the shell for its service: the URI, whether the service came up, and after how long
+    /// (host milliseconds; for the capture).</summary>
+    internal readonly record struct ShellServiceRequest(string Uri, bool ServiceCameUp, long Milliseconds);
+
+    [SnapshotIgnore] // what the capture says about the last request; a loaded state has none
+    private readonly Dictionary<uint, ShellServiceRequest> _shellServiceRequests = new();
+
+    /// <summary>The last request the load of sysmodule <paramref name="id"/> made to the shell, or null when it made none.</summary>
+    internal ShellServiceRequest? ShellServiceRequestOf(uint id)
+    {
+        lock (_shellServiceRequests)
+        {
+            return _shellServiceRequests.TryGetValue(id, out ShellServiceRequest request) ? request : null;
+        }
+    }
+
     /// <summary><see cref="ShellServiceClient(uint, out ShellServiceRouteKind)"/>, keeping the route for the capture.</summary>
     private string? RecordShellServiceRoute(uint id)
     {
