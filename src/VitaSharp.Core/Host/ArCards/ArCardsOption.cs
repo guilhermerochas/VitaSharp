@@ -17,6 +17,10 @@ public static class ArCardsOption
     /// "Fundo das cartas VR"; dark by default).</summary>
     public const string BackgroundOption = "--ar-cards-background";
 
+    /// <summary>"Cliques e toques so para o jogo" at start (the panel's switch, saved per game):
+    /// <c>--ar-cards-touch-only=on</c>. Off by default: the mouse drives the virtual Vita and the cards.</summary>
+    public const string TouchOnlyOption = "--ar-cards-touch-only";
+
     /// <summary>The setting's value of a background ("" = dark, the default).</summary>
     public static string BackgroundValue(ArBackground background) => background switch
     {
@@ -100,14 +104,14 @@ public static class ArCardsOption
     /// motion sources are wrapped by an <see cref="ArCardsSwitch"/>, on or off from <paramref name="enabled"/>. Off and
     /// never switched, the game reads exactly what it read without it.
     /// </summary>
-    public static ArCardsSwitch Install(HostServices host, bool enabled, string? cardFolder, ArBackground background = ArBackground.Dark)
+    public static ArCardsSwitch Install(HostServices host, bool enabled, string? cardFolder, ArBackground background = ArBackground.Dark, bool touchOnly = false)
     {
         if (!enabled)
         {
             Capture.CaptureContext.RearCameraInfo = null;
         }
 
-        var cardsSwitch = new ArCardsSwitch(host.Camera, host.Motion, () => CreateEnvironment(cardFolder, null, background), enabled);
+        var cardsSwitch = new ArCardsSwitch(host.Camera, host.Motion, () => CreateEnvironment(cardFolder, null, background), enabled, touchOnly);
         host.Camera = cardsSwitch;
         host.Motion = cardsSwitch;
         if (enabled)

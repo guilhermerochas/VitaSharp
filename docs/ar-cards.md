@@ -1,4 +1,4 @@
-<!-- pair: ar-cards.pt-BR.md sha256=15f6a01d4b4cb411687a48e151c460719341f2d0e438c3ad6661c35fa4158a54 -->
+<!-- pair: ar-cards.pt-BR.md sha256=b078701fb658c0f5ee9a79f7cf3385e304941308239a836c297b90b7649d05b4 -->
 # VR cards (Ambiente AR virtual)
 
 **English** | [Português](ar-cards.pt-BR.md)
@@ -90,11 +90,13 @@ screen, its top and bottom cut, and `M` takes the card under the pointer also ne
 
 `Tab` (remappable: **Settings > Controls > VR cards (new)**) opens and closes a panel on the right of the game window,
 with the option on or off; the game keeps running behind it and shows through the panel (85% opaque), and clicks on
-the panel never reach the game.
+the panel never reach the game (with **Clicks and touches only for the game** on, a click on an empty spot of the
+panel, away from its switches, buttons and cards, touches the game under it).
 
 | Part of the panel | What it does |
 | --- | --- |
 | Enable VR cards in this game | Turns the option on or off now, without restarting the game: on, the back camera shows the table and the motion sensors follow the virtual Vita; off, the back camera and the sensors are your own settings again. The choice is saved as the game's own (the game's page shows it) |
+| Clicks and touches only for the game | On, every click (and touch) on the game's screen is a plain front touch, as with the option off, and no mouse gesture moves the virtual Vita or a card (middle button drag, wheel, `M` + pointer); the keys and the controller still move the Vita. Turn it on after placing the cards, off to drag them again. Off by default; saved as the game's own choice (`--ar-cards-touch-only=on`) |
 | View from above | The table, its cards and the Vita (a dot where the lens is, a line to where it looks); the selected card has a blue outline. Drag a card to move it (it stays on the table) |
 | `01` ... `06` | The box puts the card on the table or takes it off; a click on the number selects the card |
 | All / None / Only selected | Which cards lie on the table |

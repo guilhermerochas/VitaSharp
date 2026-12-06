@@ -530,7 +530,8 @@ public static class Runner
         // the panel's switch turns it on and off while the game runs (saved as the game's own choice)
         window.ArSwitch = VitaSharp.Core.Host.ArCards.ArCardsOption.Install(emu.Host, OnOff(options, VitaSharp.Core.Host.ArCards.ArCardsOption.Option) == true,
             VitaSharp.Core.Host.ArCards.ArCardsOption.CardFolder(Program.DataRoot),
-            VitaSharp.Core.Host.ArCards.ArCardsOption.ParseBackground(Opt(options, VitaSharp.Core.Host.ArCards.ArCardsOption.BackgroundOption)));
+            VitaSharp.Core.Host.ArCards.ArCardsOption.ParseBackground(Opt(options, VitaSharp.Core.Host.ArCards.ArCardsOption.BackgroundOption)),
+            OnOff(options, VitaSharp.Core.Host.ArCards.ArCardsOption.TouchOnlyOption) == true);
         // SceAudioIn: --microphone= (capture device name or index, "none", or "tone[:HZ]"); unset = the default capture
         // device, except in hidden test windows (VITASHARP_HIDDEN_WINDOW=1), which stay off the PC's microphone
         emu.Host.Microphone = Environment.GetEnvironmentVariable(EnvVars.HiddenWindow) == "1" && Opt(options, "--microphone") == null
@@ -635,6 +636,14 @@ public static class Runner
                 if (emu.TitleId is { Length: > 0 } arTitle)
                 {
                     Launcher.LauncherSettings.SaveGameArCards(arTitle, enabled);
+                }
+            };
+            // "Cliques e toques so para o jogo": saved as the game's own choice too
+            window.ArSwitch!.TouchOnlyChanged += touchOnly =>
+            {
+                if (emu.TitleId is { Length: > 0 } arTitle)
+                {
+                    Launcher.LauncherSettings.SaveGameArCardsTouchOnly(arTitle, touchOnly);
                 }
             };
         }

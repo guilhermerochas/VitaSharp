@@ -25,6 +25,7 @@ public sealed class ArCardsSwitch : ICameraSource, IMotionSource
     private readonly List<SwitchStream> _streams = new();
     private ArEnvironment? _environment;
     private bool _enabled;
+    private bool _touchOnly;
     private long _switches;
     // the host's rear camera stream of the last stream the game opened (the webcam background shares it)
     private ICameraStream? _latestOwn;
@@ -33,11 +34,13 @@ public sealed class ArCardsSwitch : ICameraSource, IMotionSource
     /// <param name="motion">The motion sensors of the settings (while off).</param>
     /// <param name="create">Makes the environment (card pictures from the card folder), on first use.</param>
     /// <param name="enabled">The option at start (global setting or the game's own choice).</param>
-    public ArCardsSwitch(ICameraSource? camera, IMotionSource? motion, Func<ArEnvironment> create, bool enabled)
+    /// <param name="touchOnly">"Cliques e toques so para o jogo" at start (the game's own choice).</param>
+    public ArCardsSwitch(ICameraSource? camera, IMotionSource? motion, Func<ArEnvironment> create, bool enabled, bool touchOnly = false)
     {
         _camera = camera;
         _motion = motion;
         _create = create;
+        _touchOnly = touchOnly;
         if (enabled)
         {
             SetEnabled(true);
@@ -95,6 +98,61 @@ public sealed class ArCardsSwitch : ICameraSource, IMotionSource
         }
     }
 
+    /// <summary>Raised after every change of <see cref="TouchOnly"/> (the host saves the game's choice).</summary>
+    public event Action<bool>? TouchOnlyChanged;
+
+    /// <summary>
+    /// "Cliques e toques so para o jogo" (the panel's second switch): on, every click and touch on the game's screen is a
+    /// plain touch of the front panel, as with the option off, and no mouse gesture moves the virtual Vita or a card
+    /// (middle button drag, wheel, M + pointer); the keys and the controller still move the Vita. Off (the default), the
+    /// mouse drives the environment as before.
+    /// </summary>
+    public bool TouchOnly
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _touchOnly;
+            }
+        }
+    }
+
+    /// <summary>The environment the mouse drives: the active one while <see cref="TouchOnly"/> is off, else null (the
+    /// mouse then only touches the game).</summary>
+    public ArEnvironment? MouseTarget
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _enabled && !_touchOnly ? _environment : null;
+            }
+        }
+    }
+
+    /// <summary>Turns "Cliques e toques so para o jogo" on or off now.</summary>
+    public void SetTouchOnly(bool touchOnly)
+    {
+        lock (_lock)
+        {
+            if (_touchOnly == touchOnly)
+            {
+                return;
+            }
+
+            _touchOnly = touchOnly;
+        }
+
+        Log.Info(touchOnly
+            ? "AR cards: clicks and touches only for the game: on (every click is a front touch; the mouse moves neither the Vita nor the cards)"
+            : "AR cards: clicks and touches only for the game: off (the mouse moves the Vita and the cards again)");
+        TouchOnlyChanged?.Invoke(touchOnly);
+    }
+
+    /// <summary>The environment's description for the F8 capture, with the state of <see cref="TouchOnly"/>.</summary>
+    private string Describe() => Environment.Describe() + (TouchOnly ? "; clicks and touches only for the game: on" : "; clicks and touches only for the game: off");
+
     /// <summary>Turns the option on or off now: the open rear camera stream changes source at once.</summary>
     public void SetEnabled(bool enabled)
     {
@@ -109,7 +167,8 @@ public sealed class ArCardsSwitch : ICameraSource, IMotionSource
             _switches++;
             if (enabled)
             {
-                Capture.CaptureContext.RearCameraInfo = EnvironmentLocked().Describe;
+                EnvironmentLocked();
+                Capture.CaptureContext.RearCameraInfo = Describe;
             }
             else
             {

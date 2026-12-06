@@ -311,19 +311,56 @@ public sealed class LauncherSettings
         }
     }
 
-    /// <summary>The launcher takes back the choice a game's in-game switch saved (<see cref="SaveGameArCards"/>), so its
-    /// own copy of the settings does not overwrite it.</summary>
-    public void ReloadGameArCards(string titleId)
+    /// <summary>The panel's "Cliques e toques so para o jogo" changed: the game's own choice is written to launcher.json
+    /// at once, as <see cref="SaveGameArCards"/> (off is stored as no choice: the default).</summary>
+    public static void SaveGameArCardsTouchOnly(string titleId, bool touchOnly)
     {
-        if (Load().Games.TryGetValue(titleId, out GameOptions? saved) && saved.ArCards is bool choice)
+        try
         {
-            if (!Games.TryGetValue(titleId, out GameOptions? game))
+            LauncherSettings settings = Load();
+            if (!settings.Games.TryGetValue(titleId, out GameOptions? game))
             {
-                Games[titleId] = game = new GameOptions();
+                settings.Games[titleId] = game = new GameOptions();
             }
 
-            game.ArCards = choice;
+            game.ArCardsTouchOnly = touchOnly ? true : null;
+            settings.Save();
+            Core.Util.Log.Info($"AR cards: clicks and touches only for the game saved as {titleId}'s own choice ({(touchOnly ? "on" : "off")})");
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Core.Util.Log.Warn($"AR cards: the game's choice could not be saved: {e.Message}");
+        }
+    }
+
+    /// <summary>The launcher takes back the choices a game's panel saved (<see cref="SaveGameArCards"/>,
+    /// <see cref="SaveGameArCardsTouchOnly"/>), so its own copy of the settings does not overwrite them.</summary>
+    public void ReloadGameArCards(string titleId)
+    {
+        if (!Load().Games.TryGetValue(titleId, out GameOptions? saved))
+        {
+            return;
+        }
+
+        if (saved.ArCards is bool choice)
+        {
+            GameFor(titleId).ArCards = choice;
+        }
+
+        if (saved.ArCardsTouchOnly != null || Games.ContainsKey(titleId))
+        {
+            GameFor(titleId).ArCardsTouchOnly = saved.ArCardsTouchOnly;
+        }
+    }
+
+    private GameOptions GameFor(string titleId)
+    {
+        if (!Games.TryGetValue(titleId, out GameOptions? game))
+        {
+            Games[titleId] = game = new GameOptions();
+        }
+
+        return game;
     }
 
     public void Save()
@@ -391,6 +428,11 @@ public sealed class LauncherSettings
         foreach (string arCards in Core.Host.ArCards.ArCardsOption.RunOptions(Core.Host.ArCards.ArCardsOption.Resolve(ArCards, game?.ArCards)))
         {
             yield return arCards;
+        }
+
+        if (game?.ArCardsTouchOnly == true)
+        {
+            yield return Core.Host.ArCards.ArCardsOption.TouchOnlyOption + "=on";
         }
 
         if (!string.IsNullOrWhiteSpace(ArCardsBackground))
@@ -523,6 +565,11 @@ public sealed class GameOptions
     /// (<see cref="LauncherSettings.ArCards"/>).</summary>
     public bool? ArCards { get; set; }
 
+    /// <summary>"Cliques e toques so para o jogo" of the VR cards' panel: true = on for this game, null = off (the
+    /// default; the panel stores off as null).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ArCardsTouchOnly { get; set; }
+
     /// <summary>Fast loading choices: value (null = the global default, its state in the label) and label.</summary>
     public static (bool? Value, string Label)[] FastLoadings(bool global) =>
         [(null, Core.Localization.Loc.Format("MDefaultParen", Core.Localization.Loc.Get(global ? "MOn" : "MOff"))),
@@ -553,7 +600,7 @@ public sealed class GameOptions
     /// <summary>Every option at its default: the entry can be dropped.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsDefault => ResScale == null && FrameRate is not ("30" or "60" or "unlimited") && FastLoading == null
-        && SystemLanguage == null && LoadShaderCacheBeforePlaying == null && PrecompileCode == null && ArCards == null;
+        && SystemLanguage == null && LoadShaderCacheBeforePlaying == null && PrecompileCode == null && ArCards == null && ArCardsTouchOnly == null;
 }
 
 /// <summary>Source-generated JSON metadata for the settings file (Native AOT has no reflection-based serializer).</summary>

@@ -86,7 +86,13 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
             }
             // "Ativar cartas VR": the tilt / twist / zoom / hold-card / re-centre keys (and the 5 of the number row) move
             // the virtual Vita; nothing of this runs with the option off
-            ArCards?.SetKeys(_keys, VitaSharp.Core.Host.ArCards.ArCardsInput.Held(_keyboard, _keys) with { Panel = false });
+            // with "Cliques e toques so para o jogo" on, M + pointer does not hold a card (a mouse gesture); the keys
+            // still move the Vita
+            if (ArCards is { } arCards)
+            {
+                VitaSharp.Core.Host.ArCards.ArHeldControls arHeld = VitaSharp.Core.Host.ArCards.ArCardsInput.Held(_keyboard, _keys);
+                arCards.SetKeys(_keys, arHeld with { Panel = false, Grab = arHeld.Grab && ArMouse != null });
+            }
             if (ArSwitch != null)
             {
                 bool held = InputMapper.Value(_keyboard, VitaControl.ArPanel, null, _keys) >= 0.5f;
@@ -250,10 +256,10 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
     }
 
     /// <summary>"Ativar cartas VR": the mouse wheel brings the virtual Vita closer (up) or farther (down).</summary>
-    public void Wheel(float notches) => ArCards?.Wheel(notches);
+    public void Wheel(float notches) => ArMouse?.Wheel(notches);
 
     /// <summary>"Ativar cartas VR": the pointer over the game's screen (0..1), for holding a card with M.</summary>
-    public void PointerMoved(float x, float y) => ArCards?.PointerMoved(x, y);
+    public void PointerMoved(float x, float y) => ArMouse?.PointerMoved(x, y);
 
     static readonly HashSet<string> s_noKeys = [];
 
@@ -396,6 +402,10 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
     /// the controller; off, nothing of the input goes to it.</summary>
     public VitaSharp.Core.Host.ArCards.ArEnvironment? ArCards => ArSwitch?.Active;
 
+    /// <summary>The environment the mouse drives (middle button drag, wheel, M + pointer): null with the option off or
+    /// with "Cliques e toques so para o jogo" on, when every click only touches the game.</summary>
+    public VitaSharp.Core.Host.ArCards.ArEnvironment? ArMouse => ArSwitch?.MouseTarget;
+
     /// <summary>The panel key (<see cref="VitaControl.ArPanel"/>, Tab) was pressed (with a switch installed, on or off).</summary>
     public event Action? ArPanelKey;
 
@@ -478,7 +488,12 @@ public sealed class HostInput : IMotionSource, IMultiControllerInput, IControlle
         // "Ativar cartas VR": the middle button drag turns and tilts the virtual Vita (with Shift it walks)
         if (ArCards is { } arCards)
         {
-            arCards.MouseDrag(dx, dy, walk: false);
+            // "Cliques e toques so para o jogo": the middle button moves nothing either
+            if (ArMouse != null)
+            {
+                arCards.MouseDrag(dx, dy, walk: false);
+            }
+
             return;
         }
 
