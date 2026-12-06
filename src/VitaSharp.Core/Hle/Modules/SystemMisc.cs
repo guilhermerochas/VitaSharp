@@ -168,10 +168,10 @@ public sealed partial class SystemMisc : HleModule
                 return clientResult;
             }
         }
-        else if (PublicSysmodules.TryGetValue(id, out var files) && files.Where(FirmwareOnly).ToArray() is { Length: > 0 } fwOnly)
+        else if (PublicSysmoduleModules(id) is { Length: > 0 } firmwareModules)
         {
-            // libraries the HLE knows nothing of: the firmware's module, as the Vita loads it (HLE first, then the real one)
-            foreach (var f in fwOnly)
+            // the firmware's module, as the Vita loads it (HLE first, then the real one; PublicSysmoduleModules)
+            foreach (var f in firmwareModules)
             {
                 int r = TryLoadModuleLle(f, args, argp, out start);
                 if (r < 0) return r;
@@ -321,6 +321,29 @@ public sealed partial class SystemMisc : HleModule
         [0x004E] = ["mail_api_for_local_libc"], [0x004F] = ["libSceTeleportClient"], [0x0050] = ["libSceTeleportServer"],
         [0x0051] = ["libSceMp4Rec"], [0x0052] = ["apputil_ext"], [0x0053] = ["np_webapi"], [0x0054] = ["avcdec_for_player"],
     };
+
+    /// <summary>
+    /// The modules of public sysmodule <paramref name="id"/> its load takes from the firmware (when installed): the ones
+    /// whose libraries the HLE knows nothing of (<see cref="FirmwareOnly"/>). Empty: the HLE answers.
+    /// </summary>
+    internal string[] PublicSysmoduleModules(uint id)
+    {
+        if (!PublicSysmodules.TryGetValue(id, out string[]? files))
+        {
+            return [];
+        }
+
+        return files.Where(FirmwareOnly).ToArray();
+    }
+
+    /// <summary>
+    /// F8 "sysmodule:" lines: for each library with an HLE stand-in that was asked for (<see cref="HleFallback"/>),
+    /// whether the firmware's module or the HLE answers, and why.
+    /// </summary>
+    internal List<string> SysmoduleRouteLines()
+    {
+        return [];
+    }
 
     /// <summary>
     /// Whether a program's load of the internal sysmodule <paramref name="lib"/> takes the module's own copy (when one is

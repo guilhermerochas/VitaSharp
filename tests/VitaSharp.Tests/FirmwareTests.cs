@@ -741,11 +741,11 @@ public class FirmwareTests
 
     // ------------------------------------------------------------------ sysmodule sources
 
-    private static VitaSharp.Core.Hle.Modules.SystemMisc Sysmodules(IReadOnlyCollection<string>? lle, IReadOnlyCollection<string>? hle)
+    private static VitaSharp.Core.Hle.Modules.SystemMisc Sysmodules(IReadOnlyCollection<string>? lle, IReadOnlyCollection<string>? hle, string? fsRoot = null)
     {
         var emu = (VitaSharp.Core.Emulator)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(VitaSharp.Core.Emulator));
         typeof(VitaSharp.Core.Emulator).GetField("<Options>k__BackingField", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .SetValue(emu, new VitaSharp.Core.EmulatorOptions { FsRoot = Path.GetTempPath(), LleModules = lle ?? [], HleModules = hle ?? [] });
+            .SetValue(emu, new VitaSharp.Core.EmulatorOptions { FsRoot = fsRoot ?? Path.GetTempPath(), LleModules = lle ?? [], HleModules = hle ?? [] });
         return new VitaSharp.Core.Hle.Modules.SystemMisc { Emu = emu };
     }
 
@@ -812,6 +812,46 @@ public class FirmwareTests
         List<string> report = VitaSharp.Core.Media.CodecUsage.ReportSection([], context);
         Assert.Contains("  supported G.729 codec (libg729 module, LLE) (1 calls): module vs0:sys/external/libg729.suprx", report);
         VitaSharp.Core.Media.CodecUsage.Clear();
+    }
+
+    /// <summary>
+    /// np_message.suprx (public sysmodule 0x26 with np_message_padding) is the console's local message store (its own
+    /// SQLite messages.db on the mounts 102/201), not a client of a server: with the firmware installed a program's
+    /// sceSysmoduleLoadModule(0x26) takes it, as the console does, even though the HLE knows SceNpMessage (its stand-in
+    /// answers only without the module, or when the HLE modules option asks for it). The other NP sysmodules keep
+    /// their rule: the firmware's module only when the HLE knows none of its libraries.
+    /// </summary>
+    [Fact]
+    public void Sysmodules_NpMessageComesFromTheFirmwareWhenInstalled()
+    {
+        string root = NewTempRoot();
+        try
+        {
+            string external = Path.Combine(root, "vs0", "sys", "external");
+            Directory.CreateDirectory(external);
+            foreach (string file in new[] { "np_message_padding", "np_message", "np_basic", "np_common", "np_manager", "np_trophy" })
+            {
+                File.WriteAllBytes(Path.Combine(external, file + ".suprx"), Bytes(16, 1));
+            }
+
+            SystemMisc m = Sysmodules(null, null, root);
+            Assert.Equal(["np_message"], m.PublicSysmoduleModules(0x26));
+            Assert.Equal(["app0:sce_module/np_message.suprx", "vs0:sys/external/np_message.suprx"], m.SysmoduleCandidates("np_message"));
+
+            // neighbours: np_basic, np_manager and np_trophy (0x12, 0x15, 0x25) stay on the HLE; ids that are not
+            // public sysmodules load nothing from the firmware
+            Assert.Empty(m.PublicSysmoduleModules(0x12));
+            Assert.Empty(m.PublicSysmoduleModules(0x15));
+            Assert.Empty(m.PublicSysmoduleModules(0x25));
+            Assert.Empty(m.PublicSysmoduleModules(0x9999));
+
+            // the HLE modules option keeps the HLE over the module (A/B)
+            Assert.Empty(Sysmodules(null, ["np_message"], root).SysmoduleCandidates("np_message"));
+        }
+        finally
+        {
+            FirmwareInstaller.DeleteTree(root);
+        }
     }
 
     private sealed class SyncProgress(Action<FirmwareProgress> report) : IProgress<FirmwareProgress>
