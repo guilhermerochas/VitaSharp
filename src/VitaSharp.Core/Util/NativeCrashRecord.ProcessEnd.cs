@@ -148,6 +148,44 @@ public static unsafe partial class NativeCrashRecord
         return null;
     }
 
+    /// <summary>
+    /// The record file of the ended process <paramref name="processId"/> in <paramref name="logDir"/>, read (null: none,
+    /// or it was already taken by a later session). Read only: whoever reads it (the capture salvage) leaves it for the
+    /// next start's report.
+    /// </summary>
+    internal static byte[]? RecordOf(string logDir, int processId)
+    {
+        for (int slot = 0; slot < MaxSessions; slot++)
+        {
+            string path = PathOf(logDir, slot);
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    continue;
+                }
+
+                using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (stream.Length < FileBytes)
+                {
+                    continue;
+                }
+
+                byte[] file = new byte[FileBytes];
+                stream.ReadExactly(file);
+                if (U32(file, OffMagic) == RecordMagic && U32(file, OffVersion) == RecordVersion && U32(file, OffPid) == (uint)processId)
+                {
+                    return file;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The whole lines in the first or last <see cref="LogPartBytes"/> of a log, without personal names; none when it
     /// is missing, empty or not readable.</summary>
     internal static string[] ReadLogPart(string path, bool fromEnd)

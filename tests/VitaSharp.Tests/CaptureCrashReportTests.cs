@@ -32,7 +32,7 @@ public sealed class CaptureCrashReportTests : IDisposable
     }
 
     /// <summary>frames.vsfr with <paramref name="frames"/> records, as bytes (header first).</summary>
-    private static byte[] FramesBytes(int frames)
+    internal static byte[] FramesBytes(int frames)
     {
         using var stream = new MemoryStream();
         FramesFile.WriteHeader(stream);
@@ -54,7 +54,7 @@ public sealed class CaptureCrashReportTests : IDisposable
     }
 
     /// <summary>gpu.vsgd with one chunk of <paramref name="frames"/> presents and the start of a second chunk, as bytes.</summary>
-    private static byte[] DumpBytesCutInsideAChunk(int frames)
+    internal static byte[] DumpBytesCutInsideAChunk(int frames)
     {
         using var stream = new MemoryStream();
         GpuDumpCodec.WriteFileHeader(stream, new GpuDumpHeader { ["title-id"] = "TEST00000" });

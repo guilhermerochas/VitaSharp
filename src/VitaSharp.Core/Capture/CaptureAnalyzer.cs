@@ -72,6 +72,19 @@ public static class CaptureAnalyzer
             sb.AppendLine($"recorded: {rec}");
         }
 
+        // a capture closed after its process died: how it ended comes first
+        List<string> crashLines = CrashSection(dir);
+        if (crashLines.Count > 0)
+        {
+            sb.AppendLine();
+            foreach (string l in crashLines)
+            {
+                sb.AppendLine(l);
+            }
+
+            sb.AppendLine();
+        }
+
 #if VITASHARP_DEVELOPER
         // developer builds: a capture that started by itself (Util/Developer/AutoCapture.cs) says why
         foreach (InputEvent mark in ReadInput(dir))
@@ -1178,7 +1191,9 @@ public static class CaptureAnalyzer
         string t = Path.Combine(dir, "timeline.tsv");
         if (!File.Exists(t))
         {
-            return expected;
+            // a capture whose process died while it recorded has no timeline.tsv (the stop writes it): the frames on
+            // disk, read to the last complete record, give the count, so its contact sheet shows what was recorded
+            return expected > 0 ? expected : FramesOnDisk(Path.Combine(dir, "frames.vsfr"));
         }
 
         try
@@ -1188,6 +1203,24 @@ public static class CaptureAnalyzer
         catch (IOException)
         {
             return expected;
+        }
+    }
+
+    /// <summary>The complete records of a frames.vsfr (0 when it is missing or not readable).</summary>
+    private static int FramesOnDisk(string framesPath)
+    {
+        if (!File.Exists(framesPath))
+        {
+            return 0;
+        }
+
+        try
+        {
+            return FramesFile.ReadIndex(framesPath).Count;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException)
+        {
+            return 0;
         }
     }
 
@@ -1714,6 +1747,39 @@ public static class CaptureAnalyzer
             lines.Insert(0, "Host faults (this session, up to the stop):");
         }
 
+        return lines;
+    }
+
+    /// <summary>
+    /// "Crash": a capture whose process died while it recorded, closed afterwards from the files on disk
+    /// (<see cref="CaptureCrashSalvage"/>): the exit code, the reason (the crash reporter's line), the module and offset,
+    /// and the last log lines, from crash.txt. Empty for a capture stopped in order (no crash.txt).
+    /// </summary>
+    internal static List<string> CrashSection(string dir)
+    {
+        string path = Path.Combine(dir, CaptureCrashSalvage.CrashFile);
+        var lines = new List<string>();
+        if (!File.Exists(path))
+        {
+            return lines;
+        }
+
+        bool lastLines = false;
+        foreach (string l in File.ReadLines(path))
+        {
+            if (l.StartsWith("last log lines", StringComparison.Ordinal))
+            {
+                lastLines = true;
+            }
+
+            if (lastLines || l.StartsWith("exit: ", StringComparison.Ordinal) || l.StartsWith("reason: ", StringComparison.Ordinal)
+                || l.StartsWith("where: ", StringComparison.Ordinal))
+            {
+                lines.Add("  " + l);
+            }
+        }
+
+        lines.Insert(0, $"Crash ({CaptureCrashSalvage.SalvagedWords}: the game process died while recording; {CaptureCrashSalvage.CrashFile} has its crash record):");
         return lines;
     }
 
