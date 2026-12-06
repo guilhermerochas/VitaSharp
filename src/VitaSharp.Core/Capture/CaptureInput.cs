@@ -10,7 +10,8 @@ namespace VitaSharp.Core.Capture;
 /// One line of a capture's <c>input.tsv</c>: what the guest read when it changed, with the host time (ns, capture
 /// clock), the guest clock (µs) and the guest flip number at that moment. Kinds: <c>pad</c> (port, buttons, sticks),
 /// <c>touch</c> (front/back, the contacts), <c>motion</c> (one sensor sample), <c>rng</c> (a sceKernelGetRandomNumber
-/// result), <c>key</c> (an emulator hotkey) and <c>mark</c> (capture events).
+/// result), <c>key</c> (an emulator hotkey), <c>hostkey</c> (a PC key as the window library delivered it: key, scancode,
+/// modifiers) and <c>mark</c> (capture events).
 /// </summary>
 public readonly record struct InputEvent(string Kind, long Ns, long GuestUs, long Flip, string Data)
 {

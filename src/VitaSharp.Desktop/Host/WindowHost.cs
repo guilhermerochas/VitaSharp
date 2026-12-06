@@ -89,6 +89,13 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
     /// text (window thread).</summary>
     public event Action<string>? MouseModeChanged;
 
+    /// <summary>Every host key event as GLFW delivered it ("Keypad8 sc=0x048 down mods=ShiftLeft numlock=on", and what
+    /// the Shift + keypad filter did with it), for the F8 capture's input.tsv (window thread).</summary>
+    public event Action<string>? HostKeyNoted;
+
+    // Windows: Shift + keypad with NumLock on arrives with a fake Shift release around the key (ShiftKeypadFilter)
+    ShiftKeypadFilter? _keyFilter;
+
     /// <summary>The game whose saved mouse mode applies (window thread, once the title is loaded): a stick mode
     /// captures the cursor and shows the mode notice.</summary>
     public string? TitleId
@@ -391,6 +398,7 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
         _fbH = _window.FramebufferSize.Y;
         SetIcon();
         _input = _window.CreateInput();
+        _keyFilter = new ShiftKeypadFilter(OperatingSystem.IsWindows(), DeliverKey, NoteHostKey);
         foreach (var k in _input.Keyboards)
         {
             k.KeyDown += (_, key, scancode) => OnKey(key, scancode, true);
@@ -660,6 +668,7 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
             _window.Run(() =>
             {
                 _window.DoEvents();
+                _keyFilter?.EndOfEvents();
                 if (!_window.IsClosing)
                 {
                     _window.DoUpdate();
@@ -671,6 +680,7 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
                 }
             });
             _window.DoEvents();
+            _keyFilter?.EndOfEvents();
             // closed: off the screen at once, while the renderer shuts down
             _window.IsVisible = false;
         }
@@ -855,7 +865,31 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
             return;
         }
 
+        if (_keyFilter is { } filter)
+        {
+            filter.Key(key.ToString(), scancode, down);
+            return;
+        }
+
         OnKey(key, down);
+    }
+
+    /// <summary>A key event the Shift + keypad filter lets through (in order; a held-back Shift release at the end of
+    /// the event poll).</summary>
+    void DeliverKey(string name, int scancode, bool down)
+    {
+        if (Enum.TryParse(name, out Key key))
+        {
+            OnKey(key, down);
+        }
+    }
+
+    void NoteHostKey(string line)
+    {
+        if (HostKeyNoted is { } noted)
+        {
+            noted(OperatingSystem.IsWindows() ? line + (WindowsKeyState.IsNumLockOn() ? " numlock=on" : " numlock=off") : line);
+        }
     }
 
     void OnKey(Key key, bool down)

@@ -877,6 +877,8 @@ public static class Runner
             () => { var r = NewRenderer(rendererOptions); r.AnomalyDetected += diag.OnAnomaly; r.DeviceLost += OnDeviceLost; ShowPauseBadge(r); return renderer = r; },
             text => { ShowMouseNotice(text); ShowTitle(); });
         window.GraphicsKey += k => { capture.Capture.NoteKey(k); graphics.Press(k); };
+        // F8: every host key as GLFW delivered it (key, scancode, modifiers, NumLock), input.tsv kind hostkey
+        window.HostKeyNoted += capture.Capture.NoteHostKey;
         // scripted pause / F10 / F1 / F2 / F3 key steps (--input key@...:P) also work in the window
         if (scripted is { HasHostKeySteps: true })
         {
