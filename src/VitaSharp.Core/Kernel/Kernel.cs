@@ -62,9 +62,22 @@ public sealed class Kernel
 
     public void OnThreadExit(GuestThread t) => Log.Debug($"Thread '{t.Name}' (0x{t.Uid:X}) exited with 0x{t.ExitStatus:X}");
 
+    /// <summary>Deletes a thread and gives back its stack and TLS, as the Vita's kernel does when it deletes a thread
+    /// (sceKernelDeleteThread, sceKernelExitDeleteThread, the module manager's module_start thread): the memory went
+    /// with the thread object. Before, only the kernel's own threads gave it back, and a game that makes and deletes
+    /// threads all the time ran out of user memory ("stack:job"). A thread already deleted is left as it is: its
+    /// addresses may belong to a newer block by now.</summary>
     public void DeleteThread(GuestThread t)
     {
-        Objects.Remove(t.Uid);
+        if (!Objects.Remove(t.Uid))
+        {
+            return;
+        }
+
+        Emulator process = t.Process;
+        using ProcessScope.Scope scope = ProcessScope.Enter(process); // the blocks are in the thread's process's space
+        process.Memory.Free(t.StackAddr);
+        process.Memory.Free(t.TlsBase);
     }
 
     /// <summary>"Module+0xOFFSET" (offset from the module's first segment) for a code address, for crash reports.</summary>

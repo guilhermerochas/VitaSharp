@@ -1298,11 +1298,37 @@ static void check_prefetch_abort_to_runtime(void)
                  g_prefetchPc, g_prefetchLr);
 }
 
+/* A deleted thread's stack goes back with it, as the Vita's kernel frees a thread's stack when the thread is deleted:
+ * a thread with a 4 MiB stack made and deleted 512 times (2 GiB in all, more than the user memory holds at once) is
+ * made every time. A game that makes and deletes threads all the time ran out of memory when the stacks stayed. */
+static void check_delete_gives_back_stack(void)
+{
+    const int rounds = 512;
+    const SceSize bigStack = 4 * 1024 * 1024;
+    int made = 0;
+    SceUID refused = 0;
+    for (int round = 0; round < rounds; round++)
+    {
+        SceUID thread = sceKernelCreateThread("vstest_big_stack", exit_status_thread, DEFAULT_PRIORITY, bigStack, 0, 0,
+                                              NULL);
+        if (thread < 0)
+        {
+            refused = thread;
+            break;
+        }
+        sceKernelDeleteThread(thread);
+        made++;
+    }
+    result_check(AREA, "delete_gives_back_stack", made == rounds, "%d of %d made (0x%08X)", made, rounds,
+                 (unsigned int)refused);
+}
+
 void test_threads_run(void)
 {
     results_clear_area(AREA);
     app_show_progress("Threads and sync", "threads, mutexes, semaphores ...");
     check_thread_basics();
+    check_delete_gives_back_stack();
     check_mutexes();
     check_semaphores();
     app_show_progress("Threads and sync", "event flags, message pipes, condition variables, timers ...");

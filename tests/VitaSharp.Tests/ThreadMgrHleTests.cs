@@ -85,6 +85,49 @@ public sealed class ThreadMgrHleTests(GuestMemoryFixture fx) : IDisposable
         });
     }
 
+    /// <summary>A deleted thread gives back its stack and TLS, as on the Vita: a game that makes and deletes a thread
+    /// every round keeps the same memory. Before, sceKernelDeleteThread kept both, and a game loop of create/delete
+    /// ran out of user memory after ~75k rounds ("stack:job", CaptureKernelNotesTests under a loaded machine).</summary>
+    [Fact]
+    public void DeletingAThreadGivesBackItsStackAndTls()
+    {
+        _h.OnGuest(self =>
+        {
+            long before = Emu.Memory.CommittedBytes;
+            for (int round = 0; round < 200; round++)
+            {
+                int uid = Call(Tm, "sceKernelCreateThread", "job", 0x81000001u, 0x10000100, 0x4000, 0u, 0, 0u);
+                GuestThread job = Emu.Kernel.GetThread(uid)!;
+                Assert.True(Emu.Memory.CommittedBytes >= before + job.StackSize + 0x1000);
+                Assert.True(GuestMemory.IsMapped(job.StackAddr));
+                Assert.Equal(0, Call(Tm, "sceKernelDeleteThread", uid));
+                Assert.Equal(before, Emu.Memory.CommittedBytes);
+                Assert.False(GuestMemory.IsMapped(job.StackAddr));
+                Assert.False(GuestMemory.IsMapped(job.TlsBase));
+                // a second delete is refused and frees nothing (the addresses may be a newer block's by then)
+                Assert.Equal(SceError.UNKNOWN_THREAD_ID, Call(Tm, "sceKernelDeleteThread", uid));
+            }
+
+            // the running thread is not deleted: its stack stays
+            Assert.Equal(SceError.NOT_DORMANT, Call(Tm, "sceKernelDeleteThread", self.Uid));
+            Assert.True(GuestMemory.IsMapped(self.StackAddr));
+            Assert.Equal(before, Emu.Memory.CommittedBytes);
+        });
+    }
+
+    /// <summary>sceKernelExitDeleteThread: the thread's stack and TLS go when it has ended.</summary>
+    [Fact]
+    public void ExitDeleteThreadGivesBackItsStackAndTls()
+    {
+        long before = Emu.Memory.CommittedBytes;
+        GuestRun run = _h.Start(_ => Call(Tm, "sceKernelExitDeleteThread", 0), "exits");
+        // the delete follows the end on the thread's own host thread: waited for as an event, not timed
+        Until(() => Emu.Memory.CommittedBytes == before, "the ended thread's stack and TLS are given back");
+        _h.Join(run);
+        Assert.Null(Emu.Kernel.GetThread(run.Thread.Uid));
+        Assert.False(GuestMemory.IsMapped(run.Thread.StackAddr));
+    }
+
     [Fact]
     public void ThreadPriorityAffinityAndTls()
     {
