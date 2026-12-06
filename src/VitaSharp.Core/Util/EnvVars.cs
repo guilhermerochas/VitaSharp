@@ -594,6 +594,11 @@ public static class EnvVars
     /// sector reads, writes and erases, and the "sdstor0:xmc-..."/"mcd-..." devices). Unset = none. The file is read
     /// and written.</summary>
     public const string MemoryCardImage = "VITASHARP_MEMCARD_IMAGE";
+    /// <summary>Path of a raw image file (512-byte sectors) in the game card slot at the block level: an SD card in a
+    /// game card slot adapter (an image without the SCE master block, SceSdif host 1 an SD device) or a game card's raw
+    /// dump (with it, an MMC device); the "sdstor0:gcd-..."/"ext-..." devices. Unset = none (a game card dump served
+    /// at the file level still fills the slot). The file is read and written.</summary>
+    public const string GameCardImage = "VITASHARP_GAMECARD_IMAGE";
     /// <summary>1: log every raw sector access of the memory card and the eMMC (op, sectors, caller, result); without
     /// it only the first access of each caller and operation is logged.</summary>
     public const string TraceSectors = "VITASHARP_TRACE_SECTORS";

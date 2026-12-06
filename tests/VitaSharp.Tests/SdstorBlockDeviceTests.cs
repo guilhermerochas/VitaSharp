@@ -30,6 +30,8 @@ public sealed class SdstorBlockDeviceTests(GuestMemoryFixture fixture) : IDispos
         _harness.Emu.Host.EmmcImage = null;
         _harness.Emu.Host.MemoryCardImage?.Dispose();
         _harness.Emu.Host.MemoryCardImage = null;
+        _harness.Emu.Host.GameCardImage?.Dispose();
+        _harness.Emu.Host.GameCardImage = null;
         _harness.Dispose();
     }
 
@@ -186,6 +188,83 @@ public sealed class SdstorBlockDeviceTests(GuestMemoryFixture fixture) : IDispos
         _harness.Emu.Host.MemoryCardImage.Dispose();
         _harness.Emu.Host.MemoryCardImage = null;
         Assert.Equal(MsifDevice, Call(Services, "ksceMsifReadSector", 0u, buffer, 1u));   // no image: the command fails
+    }
+
+    /// <summary>
+    /// The image in the game card slot (VITASHARP_GAMECARD_IMAGE / HostServices.GameCardImage) is sdstor's game card
+    /// device, "gcd" (and "ext"): an SD card in a slot adapter has no SCE master block, so only "entire" reaches it, and
+    /// SceSdif host 1 holds an SD device, inserted (sdif.skprx 3.74 identifies the slot's card on the bus: a card that
+    /// answers ACMD41 is SD, type 2; a game card answers only as MMC, type 1). A game card's raw dump (with the master
+    /// block) keeps host 1 an MMC device and its partitions by name. The F8 capture says which image is in the slot,
+    /// its kind and size, never its path. Before, "gcd" never had an image (ENOENT) and host 1 was MMC or empty.
+    /// </summary>
+    [Fact]
+    public void TheGameCardSlotImageIsTheGcdDevice()
+    {
+        string sdPath = Image("sd.img", 64);
+        _harness.Emu.Host.GameCardImage = BlockImage.Open(sdPath);
+        uint buffer = _harness.Alloc(0x400);
+
+        int entire = Open("sdstor0:gcd-lp-ign-entire", OpenReadWrite);
+        Assert.True(entire > 0, $"sdstor0:gcd-lp-ign-entire: 0x{entire:X8}");
+        Assert.Equal(0x200, Call(Io, "sceIoPread", entire, buffer, 0x200u, 5L * 0x200));
+        Assert.Equal((byte)5, GuestMemory.Read<byte>(buffer));
+        GuestMemory.Fill(buffer, 0xC3, 0x200);
+        Assert.Equal(0x200, Call(Io, "sceIoPwrite", entire, buffer, 0x200u, 9L * 0x200));
+        Assert.Equal(64L * 0x200, Seek(entire, 0, 2));
+        Assert.Equal(0, Call(Io, "sceIoClose", entire));
+        int ext = Open("sdstor0:ext-lp-act-entire", OpenRead);
+        Assert.True(ext > 0, $"sdstor0:ext-lp-act-entire: 0x{ext:X8}");
+        Assert.Equal(0x200, Call(Io, "sceIoPread", ext, buffer, 0x200u, 9L * 0x200));
+        Assert.Equal((byte)0xC3, GuestMemory.Read<byte>(buffer + 0x1FF));
+        Assert.Equal(0, Call(Io, "sceIoClose", ext));
+        Assert.Equal(NoEntry, Open("sdstor0:gcd-lp-ign-gamero", OpenRead));   // an SD card has no SCE partitions
+
+        if (_harness.Emu.Vfs.IsMounted("gro0"))
+        {
+            _harness.Emu.Vfs.Unmount("gro0");
+        }
+
+        uint sd = (uint)Invoke(Services, "ksceSdifGetSdContextPartValidateSd", 1u)!;
+        Assert.NotEqual(0u, sd);
+        Assert.Equal(0u, (uint)Invoke(Services, "ksceSdifGetSdContextPartValidateMmc", 1u)!);
+        Assert.Equal(1, Call(Services, "ksceSdifGetCardInsertState1", 1u));
+        uint host = (uint)Invoke(Services, "ksceSdifGetSdContextGlobal", 1u)!;
+        Assert.Equal(2u, GuestMemory.R32(host + 0x2410));
+        Assert.Equal(host, GuestMemory.R32(sd));
+        uint context = _harness.Alloc(4);
+        Assert.Equal(0, Call(Services, "ksceSdifInitializeSdDevice", 1u, context));
+        Assert.Equal(sd, GuestMemory.R32(context));
+        Assert.Equal(0, Call(Services, "ksceSdif_35BA9DF8", 1u, 0u));
+        Assert.NotEqual(0u, (uint)Invoke(Services, "ksceSdifGetSdContextPartValidateMmc", 0u)!);   // the eMMC stays
+
+        string[] lines = SdstorDevices.CaptureLines(_harness.Emu.Host).ToArray();
+        string slot = Assert.Single(lines, line => line.Contains("game card slot", StringComparison.Ordinal));
+        Assert.Contains("sdstor0:gcd", slot);
+        Assert.Contains("SD card", slot);
+        Assert.Contains("64 sectors", slot);
+        Assert.All(lines, line => Assert.DoesNotContain(_harness.Root, line));
+
+        _harness.Emu.Host.GameCardImage.Dispose();
+        _harness.Emu.Host.GameCardImage = BlockImage.Open(Image("gc.img", 32, (9, true, 4, 12), (10, true, 16, 16)));
+        Assert.NotEqual(0u, (uint)Invoke(Services, "ksceSdifGetSdContextPartValidateMmc", 1u)!);   // a game card: MMC
+        Assert.Equal(0u, (uint)Invoke(Services, "ksceSdifGetSdContextPartValidateSd", 1u)!);
+        int gamero = Open("sdstor0:gcd-lp-ign-gamero", OpenRead);
+        Assert.True(gamero > 0, $"sdstor0:gcd-lp-ign-gamero: 0x{gamero:X8}");
+        Assert.Equal(0x200, Read(gamero, buffer, 0x200));
+        Assert.Equal((byte)4, GuestMemory.Read<byte>(buffer));
+        Assert.Equal(0, Call(Io, "sceIoClose", gamero));
+        slot = SdstorDevices.CaptureLines(_harness.Emu.Host).Single(line => line.Contains("game card slot", StringComparison.Ordinal));
+        Assert.Contains("game card (MMC)", slot);
+        Assert.Contains("gro0/gamero", slot);
+
+        _harness.Emu.Host.GameCardImage.Dispose();
+        _harness.Emu.Host.GameCardImage = null;
+        Assert.Equal(0, Call(Services, "ksceSdifGetCardInsertState1", 1u));   // no image, no dump: the slot is empty
+        Assert.Equal(0u, (uint)Invoke(Services, "ksceSdifGetSdContextPartValidateSd", 1u)!);
+        Assert.Equal(NoEntry, Open("sdstor0:gcd-lp-ign-entire", OpenRead));
+        byte[] onDisk = File.ReadAllBytes(sdPath);
+        Assert.Equal(0xC3, onDisk[10 * 0x200 - 1]);
     }
 
     [Fact]
