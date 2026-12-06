@@ -48,6 +48,8 @@ void test_graphics_run(void);
 void test_graphics_fetch_run(void);
 /* The near plane and programs that write their own depth (test_graphics_near.c), run by test_graphics_run. */
 void test_graphics_near_run(void);
+/* C10 iterated colour and C10 colour-instruction operands (test_graphics_c10.c), run by test_graphics_run. */
+void test_graphics_c10_run(void);
 void test_input_run(int timeoutSeconds);
 void test_input_live_screen(void);
 void test_audio_run(void);
