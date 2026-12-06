@@ -1379,7 +1379,7 @@ public static class Runner
             if (WaitShellReady(emu, 0) is { } shell)
             {
                 VitaSharp.Core.Package.MusicImport.StartWhenShellReady(() => emu.Running,
-                    () => emu.Vita.Processes.Count(p => !p.IsShell && !p.IsKernelProcess), Thread.Sleep,
+                    () => emu.Vita.Processes.Count(p => !p.IsShell && !p.IsKernelProcess),
                     () => VitaSharp.Core.Package.MusicImport.Start(shell));
             }
         })

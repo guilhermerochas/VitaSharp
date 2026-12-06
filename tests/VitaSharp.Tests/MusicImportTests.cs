@@ -141,23 +141,6 @@ public sealed class MusicImportTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(systemProgram, emu.LoadFirmwareDependencies(importer).Any(module => module.Path.Equals(ModulePath, StringComparison.OrdinalIgnoreCase)));
     }
 
-    /// <summary>The import asks for its service only after the shell's boot services ended: one that comes back after a gap
-    /// is waited for again, and one that never ends does not hold the import for ever.</summary>
-    [Fact]
-    public void TheImportWaitsForTheShellsBootServices()
-    {
-        int now = 0;
-        Assert.True(MusicImport.WaitBootServices(() => true, () => now < 1_000 || now is >= 3_000 and < 4_000, ms => now += ms));
-        Assert.Equal(4_000 + MusicImport.BootQuietMs, now);
-
-        now = 0;
-        Assert.True(MusicImport.WaitBootServices(() => true, () => true, ms => now += ms));
-        Assert.Equal(MusicImport.BootWaitMs, now);
-
-        now = 0;
-        Assert.False(MusicImport.WaitBootServices(() => now < 500, () => true, ms => now += ms));
-    }
-
     /// <summary>The console has no wait before an app asks libSceMusicExport for its service: the import starts as soon as
     /// the shell takes requests, even while a service the shell started at its boot (the daily checker) still runs; a
     /// request for a running name goes to that process (AppNameTests). Nothing starts once the emulator stopped.</summary>
@@ -166,13 +149,13 @@ public sealed class MusicImportTests(GuestMemoryFixture fixture) : IDisposable
     {
         int now = 0;
         int startedAt = -1;
-        Assert.True(MusicImport.StartWhenShellReady(() => true, () => 1, ms => now += ms, () => startedAt = now));
+        Assert.True(MusicImport.StartWhenShellReady(() => true, () => 1, () => startedAt = now));
         Assert.Equal(0, startedAt);
         Assert.Contains(MusicImport.Report(), line => line.StartsWith("music import: started 0 ms after the shell was ready", StringComparison.Ordinal)
             && line.Contains("1 boot service(s) running", StringComparison.Ordinal));
 
         bool started = false;
-        Assert.False(MusicImport.StartWhenShellReady(() => false, () => 1, _ => { }, () => started = true));
+        Assert.False(MusicImport.StartWhenShellReady(() => false, () => 1, () => started = true));
         Assert.False(started);
     }
 
