@@ -61,15 +61,18 @@ public sealed class RendererNearPlaneTests(GuestMemoryFixture fx)
     /// <summary>
     /// Every case drawn into its own colour surface: "drawn" equals the reference picture of the same fragment program
     /// (the texture over the whole surface), "clipped" equals a scene without draws. Desktop (the far plane is a clip
-    /// distance) and the fragment-discard far plane (GpuQuirk.FarPlaneDiscard, as on a Mali with the quirk forced on).
+    /// distance), the fragment-discard far plane (GpuQuirk.FarPlaneDiscard, as on a Mali with the quirk forced on) and
+    /// the Mali profile (depth clamp, no shaderClipDistance: the far plane of the DEPTHF pipelines is a fragment discard,
+    /// the hardware clips it for every other one).
     /// </summary>
     [SoftwareVulkanTheory]
-    [InlineData("-TileBased")]
-    [InlineData("+FarPlaneDiscard")]
-    public void OnlyProgramsThatWriteTheirDepthDrawInFrontOfTheNearPlane(string gpuQuirks)
+    [InlineData("-TileBased", null)]
+    [InlineData("+FarPlaneDiscard", null)]
+    [InlineData("", "mali")]
+    public void OnlyProgramsThatWriteTheirDepthDrawInFrontOfTheNearPlane(string gpuQuirks, string? gpuProfile = null)
     {
         using IDisposable driver = SoftwareVulkan.Use();
-        List<byte[]> images = Render("nearplane", gpuQuirks, out byte[] empty);
+        List<byte[]> images = Render("nearplane", gpuQuirks, gpuProfile, out byte[] empty);
         byte[] referenceDepth = images[0], reference = images[1];
         Assert.False(reference.SequenceEqual(empty), "the reference draw left the surface empty: the case cannot tell drawn from clipped");
         Assert.True(referenceDepth.SequenceEqual(reference), "the DEPTHF program draws other colours than the sampling one");
@@ -124,7 +127,7 @@ public sealed class RendererNearPlaneTests(GuestMemoryFixture fx)
         return d;
     }
 
-    private List<byte[]> Render(string tag, string gpuQuirks, out byte[] empty)
+    private List<byte[]> Render(string tag, string gpuQuirks, string? gpuProfile, out byte[] empty)
     {
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-nearplane-" + Guid.NewGuid().ToString("N"));
         try
@@ -135,6 +138,7 @@ public sealed class RendererNearPlaneTests(GuestMemoryFixture fx)
                 AsyncShaders = false,
                 AsyncPipelines = false,
                 GpuQuirks = gpuQuirks,
+                GpuProfile = gpuProfile,
                 DumpFramesDir = frames,
                 DumpEvery = 1,
             });
