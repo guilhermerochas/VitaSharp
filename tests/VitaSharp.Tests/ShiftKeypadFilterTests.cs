@@ -103,7 +103,9 @@ public sealed class ShiftKeypadFilterTests
         filter.Key(ShiftKeypadFilter.LeftShift, LeftShiftCode, false);
         filter.Key(key, scancode, true);
         filter.EndOfEvents();
-        Assert.Equal([ShiftKeypadFilter.LeftShift, key], sink.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(2, sink.Keys.Count);
+        Assert.Contains(ShiftKeypadFilter.LeftShift, sink.Keys);
+        Assert.Contains(key, sink.Keys);
     }
 
     /// <summary>The Vita mapping too: the default profile binds the right Shift to Select; Shift + keypad keeps it
