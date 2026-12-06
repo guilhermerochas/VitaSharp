@@ -1212,6 +1212,92 @@ static void check_mono_scenario(const char *check, SceKernelThreadEntry game, un
                  (unsigned int)gameStatus, (unsigned int)expected, aborts, expectedAborts);
 }
 
+/* ---- a jump to an address without code (lr = 0x10, the register state of Jak and Daxter Collection's
+ * F3DPlaybackThread in the report): the ARM takes a prefetch abort at the target, never a host exception; a runtime
+ * waiting for the process's prefetch aborts gets the thread with pc and lr as they were, and resumes it in its handler.
+ * The parent only observes the thread's end. */
+#define MONO_KIND_PREFETCH_ABORT 0x100
+#define PREFETCH_TARGET 0x10u
+#define PREFETCH_NOT_TAKEN 0x99
+
+static volatile unsigned int g_prefetchKind;
+static volatile unsigned int g_prefetchPc;
+static volatile unsigned int g_prefetchLr;
+
+__attribute__((target("thumb"), noinline)) static int prefetch_jump_thread(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    (void)argument;
+    __asm__ volatile("movs r1, #0x10\n\t"
+                     "mov lr, r1\n\t"
+                     "movs r0, #0x11\n\t"
+                     "bx r0\n\t"
+                     :
+                     :
+                     : "r0", "r1", "lr", "memory");
+    sceKernelExitThread(PREFETCH_NOT_TAKEN);
+    return 0;
+}
+
+static int prefetch_runtime_thread(SceSize argumentSize, void *argument)
+{
+    (void)argumentSize;
+    (void)argument;
+    unsigned int info[MONO_INFO_SIZE / 4];
+    unsigned int context[MONO_CONTEXT_SIZE / 4];
+    memset(info, 0, sizeof(info));
+    info[0] = MONO_INFO_SIZE;
+    SceUInt32 timeout = MONO_WAIT_US;
+    if (sceKernelWaitExceptionForMono(MONO_KIND_PREFETCH_ABORT, info, &timeout) < 0)
+    {
+        return 1;
+    }
+
+    SceUID thread = (SceUID)info[1];
+    g_prefetchKind = info[2];
+    memset(context, 0, sizeof(context));
+    context[0] = MONO_CONTEXT_SIZE;
+    sceKernelGetThreadContextForMono(thread, context, NULL);
+    unsigned int *registers = &context[2];
+    g_prefetchPc = registers[15];
+    g_prefetchLr = registers[14];
+    registers[15] = (unsigned int)(uintptr_t)mono_thumb_handler & ~1u;
+    context[1] |= MONO_CPSR_THUMB;
+    sceKernelSetThreadContextForMono(thread, context, NULL);
+    sceKernelResumeThreadForMono(thread);
+    return 0;
+}
+
+static void check_prefetch_abort_to_runtime(void)
+{
+    g_prefetchKind = 0;
+    g_prefetchPc = 0;
+    g_prefetchLr = 0;
+    SceUID runtime = start_thread("VsPrefetchRuntime", prefetch_runtime_thread, 0);
+    bool waiting = false;
+    for (int poll = 0; poll < 1000 && runtime >= 0 && !waiting; poll++)
+    {
+        SceKernelThreadInfo threadInfo;
+        memset(&threadInfo, 0, sizeof(threadInfo));
+        threadInfo.size = sizeof(threadInfo);
+        waiting = sceKernelGetThreadInfo(runtime, &threadInfo) >= 0 && (threadInfo.status & SCE_THREAD_WAITING) != 0;
+        if (!waiting)
+        {
+            sceKernelDelayThread(1000);
+        }
+    }
+
+    SceUID jumper = start_thread("VsPrefetchJumper", prefetch_jump_thread, 0);
+    int jumperStatus = jumper >= 0 ? wait_and_delete(jumper) : jumper;
+    int runtimeStatus = runtime >= 0 ? wait_and_delete(runtime) : runtime;
+    result_check(AREA, "prefetch_abort_jump_to_0x10", waiting && jumperStatus == MONO_HANDLED && runtimeStatus == 0
+                 && g_prefetchKind == MONO_KIND_PREFETCH_ABORT && (g_prefetchPc & ~1u) == PREFETCH_TARGET
+                 && g_prefetchLr == PREFETCH_TARGET,
+                 "thread ended with 0x%X (want 0x%X), runtime 0x%X, kind 0x%X (want 0x100), pc 0x%X lr 0x%X (want 0x10)",
+                 (unsigned int)jumperStatus, (unsigned int)MONO_HANDLED, (unsigned int)runtimeStatus, g_prefetchKind,
+                 g_prefetchPc, g_prefetchLr);
+}
+
 void test_threads_run(void)
 {
     results_clear_area(AREA);
@@ -1246,4 +1332,5 @@ void test_threads_run(void)
     check_mono_scenario("psm_jit_null_to_thumb_throw_path", mono_jit_null_load_thread,
                         (unsigned int)(uintptr_t)mono_thumb_handler, MONO_HANDLED, 1);
     g_monoPsmRedirect = false;
+    check_prefetch_abort_to_runtime();
 }
