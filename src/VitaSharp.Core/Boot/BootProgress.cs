@@ -94,6 +94,34 @@ public static class BootProgress
         return true;
     }
 
+    /// <summary>Standard-input command of the launcher: "launcher-log &lt;line&gt;", a line of the launcher's that belongs
+    /// in the game's log (the focus hand-off from the loading window), so the game's log and its F8 capture have it.</summary>
+    public const string LauncherLogCommand = "launcher-log ";
+
+    /// <summary>The <see cref="LauncherLogCommand"/> line that carries <paramref name="line"/> (one line: line breaks
+    /// become spaces).</summary>
+    public static string FormatLauncherLog(string line) =>
+        LauncherLogCommand + line.Replace('\r', ' ').Replace('\n', ' ');
+
+    /// <summary>Parses a <see cref="LauncherLogCommand"/> line read from standard input.</summary>
+    public static bool TryParseLauncherLog(string input, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? line)
+    {
+        line = null;
+        if (!input.StartsWith(LauncherLogCommand, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string value = input[LauncherLogCommand.Length..].Trim();
+        if (value.Length == 0)
+        {
+            return false;
+        }
+
+        line = value;
+        return true;
+    }
+
     /// <summary>The name of a step in the log line (fixed by this protocol, it never changes).</summary>
     public static string Name(BootStep step) => step switch
     {

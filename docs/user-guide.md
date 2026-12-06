@@ -105,7 +105,10 @@ the global value. The loading screen shows the resolution the game starts with, 
 any of its start-up, with the game's start-up picture (`sce_sys/pic0.png`), its icon and name, the current step
 (firmware, controls, audio, GPU, the game, the shader cache, the ARM code) with a bar and, during the shader cache
 and the ARM code waits, "Cancel". The game's own window waits hidden at the same place
-(`--loading-screen=launcher --window-pos=X,Y`) and appears when the game is ready; the steps are the game process's
+(`--loading-screen=launcher --window-pos=X,Y`) and appears when the game is ready, with the keyboard and controller
+focus: while the loading window has the focus, the launcher activates the game's window before it closes the loading
+window (the log says `focus: ready, ...` with who was in front before and after; another program in front keeps the
+focus); the steps are the game process's
 `[boot-step] <step>` log lines and `[boot-log] <path>` its log file. A second click on the game brings the same
 window back; its X stops the game. A start that fails (a title that cannot be loaded, a missing license, an error
 exit) leaves the reason and the log's place on the window, with "Close". Android shows the same screen over the

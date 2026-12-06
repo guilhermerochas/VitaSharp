@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using System.Diagnostics;
 using VitaSharp.Core.Boot;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Desktop.Launcher;
 
@@ -105,7 +106,67 @@ public sealed partial class MainWindow
         window.Screen.OnLine(line);
         if (window.Screen.IsDone)
         {
+            // the focus goes to the game while the loading window still holds it, then the loading window goes
+            HandFocusToGame(window);
             CloseLoadingWindow();
+        }
+    }
+
+    /// <summary>How the game's window is activated (the headless tests record the call instead).</summary>
+    internal Func<Process, string> ActivateGameWindow = GameWindowActivator.Activate;
+
+    /// <summary>The process that owns the foreground window now (<see cref="GameWindowActivator.ForegroundProcessId"/>;
+    /// the headless tests give their own).</summary>
+    internal Func<int> ForegroundProcessId = GameWindowActivator.ForegroundProcessId;
+
+    /// <summary>Whether a window of the launcher has the focus now; null: the windows' own state (the headless tests
+    /// give their own).</summary>
+    internal Func<bool>? LauncherHasFocusForTests;
+
+    /// <summary>The focus line of the last ready step (the headless tests).</summary>
+    internal string? LastHandOffForTests { get; private set; }
+
+    /// <summary>
+    /// The game is ready: its window, kept hidden behind the loading window, was just shown by the game process, which
+    /// asked for the focus. Windows refuses that request (only the foreground process moves the foreground, and the
+    /// launcher's loading window is in front), and closing the active loading window then activated another window of
+    /// the launcher: the keyboard and the controller stayed off the game until a click. So, while the loading window
+    /// (or the launcher) has the focus, the launcher activates the game itself (AllowSetForegroundWindow +
+    /// SetForegroundWindow on Windows; xdotool / System Events on Linux and macOS) and only then closes the loading
+    /// window (<see cref="GameWindowFocus.HandOffAtReady"/>). The line goes to the launcher's log and to the game's
+    /// (standard input), so the F8 capture says who was in front before and after.
+    /// </summary>
+    void HandFocusToGame(GameLoadingWindow window)
+    {
+        if (_running is not { } game)
+        {
+            return;
+        }
+
+        int launcherPid = Environment.ProcessId;
+        int gamePid = game.Id;
+        string before = GameWindowFocus.FrontName(ForegroundProcessId(), launcherPid, gamePid);
+        string line;
+        if (LauncherHasFocusForTests?.Invoke() ?? GameWindowFocus.HandOffAtReady(window.IsActive, IsActive))
+        {
+            string activated = ActivateGameWindow(game);
+            string after = GameWindowFocus.FrontName(ForegroundProcessId(), launcherPid, gamePid);
+            line = $"focus: ready, the loading window still open with the focus; in front before: {before}; {activated}; in front after: {after}; then the loading window closes";
+        }
+        else
+        {
+            line = $"focus: ready, the loading window still open without the focus (in front: {before}); the game is not brought to the front, then the loading window closes";
+        }
+
+        LastHandOffForTests = line;
+        AppendLog(line);
+        try
+        {
+            game.StandardInput.WriteLine(BootProgress.FormatLauncherLog(line));
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+            // the game process closed its input (it is ending): the launcher's log has the line
         }
     }
 

@@ -83,6 +83,25 @@ static class GameWindowActivator
     public static string Describe(nint hwnd) =>
         hwnd == 0 ? "no window" : $"{(IsIconic(hwnd) ? "minimized" : IsWindowVisible(hwnd) ? "shown" : "hidden")}{(GetForegroundWindow() == hwnd ? ", foreground" : "")}";
 
+    /// <summary>The process that owns the foreground window (0: none; -1: this system cannot say), for the focus lines
+    /// of the log (<see cref="GameWindowFocus.FrontName"/>).</summary>
+    public static int ForegroundProcessId()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return -1;
+        }
+
+        nint front = GetForegroundWindow();
+        if (front == 0)
+        {
+            return 0;
+        }
+
+        GetWindowThreadProcessId(front, out uint owner);
+        return (int)owner;
+    }
+
     static string ActivateWin32(int pid)
     {
         var hwnd = FindWindow(pid);
