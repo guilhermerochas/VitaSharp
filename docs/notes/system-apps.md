@@ -465,8 +465,18 @@ replace the shell instead of running beside it, so they are not installed this w
 NPXS10032 (not near itself, NPXS10000), and connects to its IPMI service "NearUtilService", trying for up to 45 s. The
 service works on `db/near.db` in the application data mount 103; the paths read make no network request and need no
 account. Without Sony's Near server that database has no neighbours and no discovered gifts, and Initialize succeeds.
-VitaSharp gives games those results from the HLE (`Hle/Modules/Near.Client.cs`), with or without the shell. Not done: the
-firmware's service answering the game when the shell runs, so a gift left by a game does not show in the near application.
+When the shell runs and NPXS10032's server is already up (the pipe `NearUtilServiceServerMP` created by another live
+process, the check libipmi's client makes), `sceSysmoduleLoadModule(0x2B)` loads the firmware's `libSceNearUtil` into the
+program (`SystemMisc.ShellServiceClient`), so the firmware's client and NPXS10032's service answer it and a gift the game
+leaves goes to `near.db`. Otherwise, without a shell or with the shell up but the service not running, the HLE
+(`Hle/Modules/Near.Client.cs`) answers as before: the firmware's client would wait up to 45 s for a service that may not
+start here.
+`VITASHARP_HLE_MODULES=libSceNearUtil` keeps the HLE with the shell too. libipmi's client (libshellsvc 3.74) waits for a
+reply in 500 ms timed waits; after each timeout it checks that the creator of `NearUtilServiceServerMP` is still the
+process it connected to (`sceKernelGetMsgPipeCreatorId` by name) and that it did not crash
+(`sceAppMgrIsPidShellAndCrashed`), so NPXS10032 ending in the middle of a request ends the call instead of hanging it
+(`NearServiceTests`). The F8 `near:` line says which of the three routes the load took (no shell, shell up without the service, firmware)
+and whether the service's pipe is up.
 
 ## SceSharedFb (from the FW 3.74 kernel appmgr)
 
