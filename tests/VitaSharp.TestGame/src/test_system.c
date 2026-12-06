@@ -545,6 +545,30 @@ static void check_registry_reset_backup_system_only(void)
 }
 
 /*
+ * SceAVConfig's HDMI calls (the PS TV's output settings) are system-only: a game gets 0x80010058 before the pointer,
+ * the size or the model is looked at (SceAVConfig 3.74). The monitor information a system program reads after the
+ * resolution is applied is the neighbour that must not leak to a game. The prototypes are the VitaSDK NID database's
+ * names (SceAVConfig library).
+ */
+#define AVCONFIG_NOT_SYSTEM_PROGRAM ((int)0x80010058)
+int sceAVConfigHdmiGetMonitorInfo(void *info);
+int sceAVConfigHdmiSetResolution(int resolution, int mode);
+
+static void check_avconfig_hdmi_system_only(void)
+{
+    SceUInt32 info[16];
+    memset(info, 0, sizeof(info));
+    info[0] = sizeof(info);
+    int resolution = sceAVConfigHdmiSetResolution(0x8600, 1);
+    int monitor = sceAVConfigHdmiGetMonitorInfo(info);
+    bool untouched = info[0] == sizeof(info) && info[1] == 0 && info[7] == 0 && info[9] == 0 && info[11] == 0;
+    result_check(AREA, "avconfig_hdmi_monitor_info_refused_to_game",
+                 resolution == AVCONFIG_NOT_SYSTEM_PROGRAM && monitor == AVCONFIG_NOT_SYSTEM_PROGRAM && untouched,
+                 "set resolution 0x%08X monitor info 0x%08X block %s", (unsigned int)resolution, (unsigned int)monitor,
+                 untouched ? "untouched" : "written");
+}
+
+/*
  * The system's shader compiler module (sysmodule 0x3E, libshacccg) is for system and PlayStation Mobile programs:
  * a game's sceSysmoduleLoadModule is refused (0xC05A1000), which is why homebrew loads its own copy by path. The
  * PSM runtime passes the same check through its authority ID.
@@ -814,6 +838,7 @@ void test_system_run(bool withDialogs)
         check_network();
         check_registry_system_only();
         check_registry_reset_backup_system_only();
+        check_avconfig_hdmi_system_only();
         check_psm_only_module();
         check_appmgr();
         check_appmgr_launch_by_uri();

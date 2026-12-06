@@ -103,9 +103,25 @@ public sealed partial class VshBridge
         return result;
     }
 
-    /// <summary>(struct { uint size; uint ratio; } *info, 0x40 bytes): the monitor's information, kept from the last
-    /// EDID read; the transmitter's monitor information is not modelled yet, so 0x803A010A (none read), as a PS TV
-    /// before a monitor answered. Size above 0x40: 0x803A0101.</summary>
+    /// <summary>The bytes of the transmitter's monitor information block SceAVConfig keeps and hands out (copied to
+    /// info+4 by sceAVConfigHdmiGetMonitorInfo).</summary>
+    const int AvcMonitorInfoKept = 0x38;
+
+    /// <summary>The first bytes of the monitor information block read when the resolution was last applied.</summary>
+    [SnapshotMissing] // states of builds before it: nothing read yet, as the module starts
+    readonly byte[] _hdmiMonitorInfo = new byte[AvcMonitorInfoKept];
+
+    /// <summary>The module's cache flag: a monitor information block was read (and kept) when a resolution was applied.</summary>
+    [SnapshotMissing]
+    bool _hdmiMonitorInfoKept;
+
+    /// <summary>What the last sceAVConfigHdmiGetMonitorInfo answered (null: never called), for the F8 capture.</summary>
+    [SnapshotMissing]
+    int? _hdmiLastMonitorInfoResult;
+
+    /// <summary>(struct { uint size; ... } *info, 0x40 bytes): size above 0x40 0x803A0101; before a resolution was
+    /// applied (nothing kept) 0x803A010A; else the 0x38 bytes kept from the transmitter's monitor information, copied to
+    /// info+4, and 0 (SceAVConfig 3.74).</summary>
     [Hle]
     int sceAVConfigHdmiGetMonitorInfo(uint info)
     {
@@ -124,11 +140,28 @@ public sealed partial class VshBridge
             return AVC_ERR_NOT_DOLCE;
         }
 
-        return GuestMemory.R32(info) > 0x40 ? AVC_ERR_INVALID : AVC_ERR_NO_MONITOR_INFO;
+        int result;
+        if (GuestMemory.R32(info) > 0x40)
+        {
+            result = AVC_ERR_INVALID;
+        }
+        else if (!_hdmiMonitorInfoKept)
+        {
+            result = AVC_ERR_NO_MONITOR_INFO;
+        }
+        else
+        {
+            _hdmiMonitorInfo.CopyTo(GuestMemory.Span(info + 4, AvcMonitorInfoKept));
+            result = 0;
+        }
+
+        _hdmiLastMonitorInfoResult = result;
+        return result;
     }
 
     /// <summary>(int resolution, int mode): a resolution of the module's list (else 0x803A0101), kept and sent to the
-    /// transmitter, which the monitor accepts; 0.</summary>
+    /// transmitter, which the monitor accepts; 0. Applying it reads the transmitter's monitor information
+    /// (ksceHdmiGetMonitorInfo) and, when one answers, keeps its first 0x38 bytes for sceAVConfigHdmiGetMonitorInfo.</summary>
     [Hle]
     int sceAVConfigHdmiSetResolution(int resolution, int mode)
     {
@@ -148,8 +181,46 @@ public sealed partial class VshBridge
         }
 
         _hdmiResolution = resolution;
+        Span<byte> monitorInfo = stackalloc byte[SystemServicesVsh.HdmiMonitorInfoBytes];
+        if (HdmiKernel.ReadHdmiMonitorInfo(monitorInfo) == 0)
+        {
+            monitorInfo[..AvcMonitorInfoKept].CopyTo(_hdmiMonitorInfo);
+            _hdmiMonitorInfoKept = true;
+        }
+
         return 0;
     }
+
+    /// <summary>The F8 capture's HDMI line: the monitor, the resolution asked for, whether the monitor information is
+    /// kept and what sceAVConfigHdmiGetMonitorInfo last answered.</summary>
+    internal string AvcHdmiCaptureLine()
+    {
+        if (!AvcDolce)
+        {
+            return "hdmi: none (handheld, no HDMI port)";
+        }
+
+        string resolution = _hdmiResolution < 0 ? "none asked" : $"0x{_hdmiResolution:X} ({DescribeHdmiResolution(_hdmiResolution)})";
+        string last = _hdmiLastMonitorInfoResult is { } result ? $"0x{result:X8}" : "never called";
+        string kept = _hdmiMonitorInfoKept
+            ? $"yes (modes +0x1C 0x{_hdmiMonitorInfo[0x1C]:X2}, +0x24 0x{_hdmiMonitorInfo[0x24]:X2}, +0x2C 0x{_hdmiMonitorInfo[0x2C]:X2})"
+            : "no";
+        return $"hdmi: monitor yes, resolution {resolution}, monitor info kept {kept}, last sceAVConfigHdmiGetMonitorInfo {last}";
+    }
+
+    /// <summary>The picture of an SceAVConfig resolution code (the HDMI timings of the display module's table).</summary>
+    static string DescribeHdmiResolution(int resolution) => resolution switch
+    {
+        0x8300 => "480p 60 Hz, 720x480, standard definition",
+        0x8480 => "576p 50 Hz, 720x576, standard definition",
+        0x8500 => "1080i 60 Hz, 1920x1080, 16:9",
+        0x8580 => "1080i 50 Hz, 1920x1080, 16:9",
+        0x8600 => "720p 60 Hz, 1280x720, 16:9",
+        0x8680 => "720p 50 Hz, 1280x720, 16:9",
+        0x8710 => "1080p 60 Hz, 1920x1080, 16:9",
+        0x8730 => "1080p 24 Hz, 1920x1080, 16:9",
+        _ => "automatic",
+    };
 
     /// <summary>(int mode, ...): the RGB range 0..2 (else 0x803A0101), kept for the current resolution; 0.</summary>
     [Hle]
