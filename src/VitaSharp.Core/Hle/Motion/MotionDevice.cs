@@ -324,6 +324,25 @@ public sealed class MotionDevice
         }
     }
 
+    /// <summary>
+    /// The newest raw record the game can read (sceMotionGetSensorState's last entry) and the fused attitude
+    /// (sceMotionGetState): accelerometer (G), gyro (rad/s), guest timestamp (us) and the device quaternion. At rest:
+    /// lying flat and still, identity, timestamp 0. For the F8 capture: what the game read next to the pose it came from.
+    /// </summary>
+    public (Vector3 Accel, Vector3 Gyro, long TimestampUs, Quaternion Orientation) Latest()
+    {
+        lock (_lock)
+        {
+            if (!_live || _count == 0)
+            {
+                return (new Vector3(0, 0, -1), Vector3.Zero, 0, Quaternion.Identity);
+            }
+
+            Record last = _ring[(_head + MaxRecords - 1) % MaxRecords];
+            return (last.Accel, last.Gyro, last.TimestampUs, Fusion.Orientation);
+        }
+    }
+
     /// <summary>Size of one record of the sensor driver's ring (SceMotionDev 3.74, FUN_81004420 copies 0xF0 bytes).</summary>
     public const int DriverRecordSize = 0xF0;
 
