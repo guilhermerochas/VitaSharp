@@ -15,11 +15,13 @@ static class ShaderTest
         bool perShader = args.Contains("--warnings"); // each program's warnings by name (which shaders read an unsupported bank, ...)
         // --lower-dynamic-indexing: translate as for Qualcomm's proprietary driver (GpuQuirk.DynamicIndexLowering)
         ShaderGenerator.LowerDynamicIndexing = args.Contains("--lower-dynamic-indexing");
-        // --far-plane=discard|hardware: translate as for a device without shaderClipDistance (Mali, GpuQuirk.FarPlaneDiscard)
+        // --far-plane=discard|hardware|depthdiscard: translate as for a device without shaderClipDistance (Mali,
+        // GpuQuirk.FarPlaneDiscard; depthdiscard = Mali with depth clamp for the programs that write their depth)
         ShaderGenerator.FarPlane = args.FirstOrDefault(a => a.StartsWith("--far-plane="))?["--far-plane=".Length..] switch
         {
             "discard" => ShaderGenerator.FarPlaneClip.Discard,
             "hardware" => ShaderGenerator.FarPlaneClip.Hardware,
+            "depthdiscard" => ShaderGenerator.FarPlaneClip.DepthDiscard,
             _ => ShaderGenerator.FarPlaneClip.ClipDistance,
         };
         byte[]? klic = null;

@@ -96,6 +96,7 @@ public sealed unsafe partial class VulkanRenderer
         {
             ShaderGenerator.FarPlaneClip.Discard => "far plane clipped by a fragment discard (no shaderClipDistance)",
             ShaderGenerator.FarPlaneClip.Hardware => "far plane clipped by the hardware (no shaderClipDistance, no depth clamp)",
+            ShaderGenerator.FarPlaneClip.DepthDiscard => "far plane clipped by the hardware, by a fragment discard for programs that write their own depth (no shaderClipDistance)",
             _ => "far plane clip distance",
         });
         Add(_core.FillModeNonSolid ? "line/point fill" : "line/point fill drawn filled");

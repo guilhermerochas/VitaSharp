@@ -311,9 +311,10 @@ public sealed class GpuQuirkTests
     {
         GpuCapabilities c = GpuQuirkTable.Select(s_nvidia, GpuProfile.Mali);
         Assert.Equal(GpuVendor.Arm, c.Vendor);
-        // as the Mali-G57 MC2 (r54) reports: depth clamp but no clip distance, so depth clamp is turned off and the
-        // hardware clips the far plane (no fragment discard)
-        Assert.False(c.Has(GpuFeature.DepthClamp));
+        // as the Mali-G57 MC2 (r54) reports: depth clamp but no clip distance. Depth clamp stays: only the pipelines of
+        // programs that write their own depth use it (their far plane is a fragment discard), the hardware clips the
+        // far plane of every other one (no fragment discard)
+        Assert.True(c.Has(GpuFeature.DepthClamp));
         Assert.False(c.Has(GpuFeature.ShaderClipDistance));
         Assert.False(c.Has(GpuQuirk.FarPlaneDiscard));
         Assert.False(c.Has(GpuFeature.TextureCompressionBC));
@@ -330,13 +331,14 @@ public sealed class GpuQuirkTests
     public void FarPlaneWithoutClipDistance()
     {
         GpuFeature mali = GpuFeature.DepthClamp | GpuFeature.DynamicRendering | GpuFeature.ExtendedDynamicState;
-        // depth clamp, no clip distance: no depth clamp, the hardware clips both planes (no fragment discard: on Mali it
-        // turned off the early depth/stencil tests of every draw)
+        // depth clamp, no clip distance: the hardware clips both planes for every pipeline without depth clamp (no
+        // fragment discard: on Mali it turned off the early depth/stencil tests of every draw); depth clamp stays for the
+        // programs that write their own depth, which discard past the far plane (masking it left Zero Time Dilemma black)
         GpuCapabilities c = GpuQuirkTable.Select(Device(GpuQuirkTable.VendorArm, GpuQuirkTable.DriverArmProprietary, GpuQuirkTable.MakeVersion(54, 1), mali));
         Assert.False(c.Has(GpuQuirk.FarPlaneDiscard));
-        Assert.False(c.Has(GpuFeature.DepthClamp));
-        Assert.True((c.Masked & GpuFeature.DepthClamp) != 0);
-        Assert.Contains("hardware clips the far", c.Describe());
+        Assert.True(c.Has(GpuFeature.DepthClamp));
+        Assert.True((c.Masked & GpuFeature.DepthClamp) == 0);
+        Assert.Contains("hardware clips the far and the near plane; only programs that write their own depth clamp depth and discard past the far plane (DepthDiscard)", c.Describe());
         // forced on (testing the discard path): depth clamp stays
         GpuCapabilities on = GpuQuirkTable.Select(Device(GpuQuirkTable.VendorArm, GpuQuirkTable.DriverArmProprietary, 1, mali), overrides: "+FarPlaneDiscard");
         Assert.True(on.Has(GpuQuirk.FarPlaneDiscard));

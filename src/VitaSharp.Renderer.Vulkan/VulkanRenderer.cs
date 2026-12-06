@@ -3261,6 +3261,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     {
         Core.Gxm.Shader.ShaderGenerator.FarPlaneClip farPlane = core.Caps.Has(GpuQuirk.FarPlaneDiscard) ? Core.Gxm.Shader.ShaderGenerator.FarPlaneClip.Discard
             : core.Caps.Has(GpuFeature.ShaderClipDistance) ? Core.Gxm.Shader.ShaderGenerator.FarPlaneClip.ClipDistance
+            : core.FragmentDepthClamp ? Core.Gxm.Shader.ShaderGenerator.FarPlaneClip.DepthDiscard
             : Core.Gxm.Shader.ShaderGenerator.FarPlaneClip.Hardware;
         bool uncheckedUniformLoads = Environment.GetEnvironmentVariable(EnvVars.UniformUnchecked)?.Trim() switch
         {

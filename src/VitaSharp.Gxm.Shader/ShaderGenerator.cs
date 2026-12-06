@@ -576,6 +576,10 @@ public static class ShaderGenerator
         Discard,
         /// <summary>No shaderClipDistance, no depth clamp: the hardware clips the far plane (and the near plane) itself.</summary>
         Hardware,
+        /// <summary>No shaderClipDistance, depth clamp only in the pipelines of programs that write their own depth
+        /// (Mali): w - z is passed as a varying (location 14) and only those fragment shaders (DEPTHF, gl_FragDepth)
+        /// discard where it is negative; every other one is clipped by the hardware, as in <see cref="Hardware"/>.</summary>
+        DepthDiscard,
     }
 
     /// <summary>The far-plane clip of the generated shaders. Every mode except <see cref="FarPlaneClip.ClipDistance"/>
@@ -1345,7 +1349,7 @@ float packC10(vec3 c) {
             EmitFragmentFinalize(program, hints, t, decl, result);
         }
 
-        if (!vertex && FarPlane == FarPlaneClip.Discard)
+        if (!vertex && (FarPlane == FarPlaneClip.Discard || (FarPlane == FarPlaneClip.DepthDiscard && t.UsesFragDepth)))
         {
             // the far-plane clip without gl_ClipDistance, after everything else: texture derivatives stay in uniform
             // control flow, the fragment's outputs are dropped with it
@@ -2609,7 +2613,7 @@ float packC10(vec3 c) {
             };
             decl.AppendLine($"layout(location = {loc}) out vec4 {name};");
         }
-        if (FarPlane == FarPlaneClip.Discard)
+        if (FarPlane is FarPlaneClip.Discard or FarPlaneClip.DepthDiscard)
         {
             decl.AppendLine("layout(location = 14) out float v_FarClip;");
             usseTranslator.Line("v_FarClip = 0.0;");
@@ -2650,7 +2654,7 @@ float packC10(vec3 c) {
                 {
                     usseTranslator.Line("gl_ClipDistance[0] = gl_Position.w - gl_Position.z;");
                 }
-                else if (FarPlane == FarPlaneClip.Discard)
+                else if (FarPlane is FarPlaneClip.Discard or FarPlaneClip.DepthDiscard)
                 {
                     usseTranslator.Line("v_FarClip = gl_Position.w - gl_Position.z;");
                 }

@@ -1894,7 +1894,7 @@ public sealed unsafe partial class VulkanRenderer
 
         if (_clipOn)
         {
-            ClipNoteDraw();
+            ClipNoteDraw(fs.Gen?.WritesDepth == true, key.DepthClamp);
         }
 
         if (_clipZwSlot >= 0)
