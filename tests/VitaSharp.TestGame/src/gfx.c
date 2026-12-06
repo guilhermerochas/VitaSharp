@@ -1117,3 +1117,48 @@ bool gfx_draw_color_fetch(const ColorVertex *vertices, int count)
     draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, count);
     return true;
 }
+
+SceGxmFragmentProgram *gfx_color_program_from(const SceGxmProgram *program, const char *name)
+{
+    SceGxmShaderPatcherId id;
+    if (!register_program(program, name, &id))
+    {
+        return NULL;
+    }
+    SceGxmFragmentProgram *fragment = NULL;
+    int result = sceGxmShaderPatcherCreateFragmentProgram(g_patcher, id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,
+                                                          g_target.msaa ? SCE_GXM_MULTISAMPLE_4X
+                                                                        : SCE_GXM_MULTISAMPLE_NONE,
+                                                          NULL, &gxp_color_v, &fragment);
+    if (result < 0)
+    {
+        log_line("gfx: fragment program %s failed: 0x%08X", name, (unsigned int)result);
+        return NULL;
+    }
+    return fragment;
+}
+
+void gfx_draw_rect_z_program(SceGxmFragmentProgram *fragment, float x, float y, float width, float height, float z,
+                             uint32_t color)
+{
+    ColorVertex *gpuVertices = (ColorVertex *)gfx_frame_alloc(6 * sizeof(ColorVertex), 16);
+    if (gpuVertices == NULL || fragment == NULL)
+    {
+        return;
+    }
+    const float corners[6][2] = {
+        {x, y}, {x + width, y}, {x, y + height}, {x + width, y}, {x + width, y + height}, {x, y + height},
+    };
+    for (int index = 0; index < 6; index++)
+    {
+        gpuVertices[index].x = to_ndc_x(corners[index][0]);
+        gpuVertices[index].y = to_ndc_y(corners[index][1]);
+        gpuVertices[index].z = z;
+        gpuVertices[index].color = color;
+    }
+    sceGxmSetVertexProgram(g_context, g_colorVertexProgram);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    set_identity_wvp(g_colorWvpParam);
+    sceGxmSetVertexStream(g_context, 0, gpuVertices);
+    draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, 6);
+}
