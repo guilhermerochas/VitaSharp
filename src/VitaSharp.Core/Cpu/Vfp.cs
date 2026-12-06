@@ -126,33 +126,38 @@ internal static unsafe class Vfp
     }
 
     /// <summary>
-    /// The product a * b, or the ARM default NaN 0x7FC00000 when the product generates a NaN (infinity * zero, no NaN
-    /// operand): the ARM ARM's FPMul returns FPDefaultNaN() on an invalid operation, x86 generates 0xFFC00000. Used by
-    /// VMUL/VNMUL and, through ProductF, by the multiply-accumulates.
+    /// The result r of an operation on a and b, or the ARM default NaN 0x7FC00000 when the operation generates a NaN (no
+    /// NaN operand: infinity * zero, a sum of opposite infinities): the ARM ARM's FPMul, FPAdd and FPSub return
+    /// FPDefaultNaN() on an invalid operation (DDI 0406C, A2.7). The host's own NaN differs: x86 generates 0xFFC00000, an
+    /// ARM64 host 0x7FC00000, so without this the guest's result depended on the host. Used by VMUL/VNMUL, VADD/VSUB
+    /// and the multiply-accumulates (their product through ProductF, their sum through AddF).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float DefaultIfGeneratedF(float product, float a, float b)
+    private static float DefaultIfGeneratedF(float r, float a, float b)
     {
-        if (float.IsNaN(product) && !float.IsNaN(a) && !float.IsNaN(b))
+        if (float.IsNaN(r) && !float.IsNaN(a) && !float.IsNaN(b))
         {
             return BitConverter.UInt32BitsToSingle(0x7FC00000);
         }
 
-        return product;
+        return r;
     }
 
-    /// <summary>a * b for the f64 VMUL/VNMUL and multiply-accumulates: a NaN the product generates is the ARM default NaN.</summary>
+    /// <summary>The f64 form of <see cref="DefaultIfGeneratedF"/>: the default NaN 0x7FF8000000000000.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static double ProductD(double a, double b)
+    private static double DefaultIfGeneratedD(double r, double a, double b)
     {
-        double product = a * b;
-        if (double.IsNaN(product) && !double.IsNaN(a) && !double.IsNaN(b))
+        if (double.IsNaN(r) && !double.IsNaN(a) && !double.IsNaN(b))
         {
             return BitConverter.UInt64BitsToDouble(0x7FF8000000000000);
         }
 
-        return product;
+        return r;
     }
+
+    /// <summary>a * b for the f64 VMUL/VNMUL and multiply-accumulates: a NaN the product generates is the ARM default NaN.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double ProductD(double a, double b) => DefaultIfGeneratedD(a * b, a, b);
 
     // ------------------------------------------------------------ ARM NaN order for the multiply-accumulates
 
@@ -167,13 +172,14 @@ internal static unsafe class Vfp
     /// FPAdd(x, y) with the ARM ARM's NaN choice (FPProcessNaNs: the first signalling NaN, else the first quiet NaN,
     /// quieted). The host's own choice is not used for NaNs: x86 returns the first source operand, and RyuJIT is free
     /// to reorder the operation ("-a + b" becomes "b - a", a commutative add may swap), so the NaN, sign included,
-    /// depended on how the handler was compiled (tier 0, tier 1, inlined into an IL block).
+    /// depended on how the handler was compiled (tier 0, tier 1, inlined into an IL block). A NaN the sum generates
+    /// (opposite infinities) is the ARM default NaN (FPAdd's FPDefaultNaN()), not the host's.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float AddF(float x, float y) => float.IsNaN(x) || float.IsNaN(y) ? ProcessNaNsF(x, y) : x + y;
+    private static float AddF(float x, float y) => float.IsNaN(x) || float.IsNaN(y) ? ProcessNaNsF(x, y) : DefaultIfGeneratedF(x + y, x, y);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static double AddD(double x, double y) => double.IsNaN(x) || double.IsNaN(y) ? ProcessNaNsD(x, y) : x + y;
+    private static double AddD(double x, double y) => double.IsNaN(x) || double.IsNaN(y) ? ProcessNaNsD(x, y) : DefaultIfGeneratedD(x + y, x, y);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static float ProcessNaNsF(float x, float y)
@@ -232,7 +238,8 @@ internal static unsafe class Vfp
                 0 => AddF(acc, op ? NegF(product) : product),
                 1 => AddF(NegF(acc), op ? NegF(product) : product),
                 2 => DefaultIfGeneratedF(a * b, a, b), // VNMUL negates below
-                3 => op ? a - b : a + b,
+                // VADD/VSUB: a NaN the operation generates is the ARM default NaN (FPAdd/FPSub)
+                3 => DefaultIfGeneratedF(op ? a - b : a + b, a, b),
                 4 => a / b,
                 5 => op ? MathF.FusedMultiplyAdd(-a, b, -acc) : MathF.FusedMultiplyAdd(a, b, -acc),
                 6 => op ? MathF.FusedMultiplyAdd(-a, b, acc) : MathF.FusedMultiplyAdd(a, b, acc),
@@ -295,7 +302,7 @@ internal static unsafe class Vfp
                 0 => AddD(acc, op ? NegD(FixD(state, ProductD(a, b))) : FixD(state, ProductD(a, b))),
                 1 => AddD(NegD(acc), op ? NegD(FixD(state, ProductD(a, b))) : FixD(state, ProductD(a, b))),
                 2 => ProductD(a, b), // VNMUL negates when it stores
-                3 => op ? a - b : a + b,
+                3 => DefaultIfGeneratedD(op ? a - b : a + b, a, b),
                 4 => a / b,
                 5 => op ? Math.FusedMultiplyAdd(-a, b, -acc) : Math.FusedMultiplyAdd(a, b, -acc),
                 6 => op ? Math.FusedMultiplyAdd(-a, b, acc) : Math.FusedMultiplyAdd(a, b, acc),
