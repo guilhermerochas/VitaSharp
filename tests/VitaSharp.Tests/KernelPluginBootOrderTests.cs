@@ -170,16 +170,16 @@ public sealed class KernelPluginBootOrderTests : IDisposable
         Assert.True(KernelModuleStarted("VsBootBridge"), "plugin-a.skprx is not loaded after the failed launch");
         Assert.True(KernelModuleStarted("VsBootSecond"), "plugin-b.skprx is not loaded after the failed launch");
         Assert.True(KernelModuleStarted("VsBootHook"));
-        int bridge = _sink.IndexOf("kernel plugin ur0:tai/plugin-a.skprx: loaded and started (VsBootBridge)");
-        int second = _sink.IndexOf("kernel plugin ur0:tai/plugin-b.skprx: loaded and started (VsBootSecond)");
+        int bridge = _sink.IndexOf("kernel plugin ur0:tai/plugin-a.skprx: loaded and started (plugin 1 (kernel, ");
+        int second = _sink.IndexOf("kernel plugin ur0:tai/plugin-b.skprx: loaded and started (plugin 2 (kernel, ");
         int boot = _sink.IndexOf("kernel plugins: 3 of 3 loaded and started at system boot, before any application is launched");
         int failure = _sink.IndexOf($"{RuntimeId}: the launch stopped at app0's mount, step 3 of 4 (title key");
         Assert.True(bridge >= 0 && second > bridge && boot > second, string.Join("\n", _sink.Messages()));
         Assert.True(failure > boot, string.Join("\n", _sink.Messages()));
         // the recording's plugin lines (the F8 capture's "Plugins") name each kernel plugin and when it loaded
         List<string> lines = LoadLines();
-        Assert.Contains(lines, l => l.Contains("ur0:tai/plugin-a.skprx\tkernel\tVsBootBridge", StringComparison.Ordinal) && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
-        Assert.Contains(lines, l => l.Contains("ur0:tai/plugin-b.skprx\tkernel\tVsBootSecond", StringComparison.Ordinal) && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("ur0:tai/plugin-a.skprx\tkernel\tplugin 1 (kernel, ", StringComparison.Ordinal) && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("ur0:tai/plugin-b.skprx\tkernel\tplugin 2 (kernel, ", StringComparison.Ordinal) && l.EndsWith("\tsystem boot", StringComparison.Ordinal));
         // the title's process never existed: its user plugins never loaded
         Assert.DoesNotContain(lines, l => l.Contains("title_user.suprx", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("shell_user.suprx", StringComparison.Ordinal));

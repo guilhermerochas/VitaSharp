@@ -124,7 +124,7 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
         List<string> results = emu.LoadPluginsIfEnabled();
         Assert.Equal(2, results.Count);
         Assert.StartsWith("missing.skprx: not loaded", results[0]);
-        Assert.Equal("probe.skprx: loaded and started (PluginProbe)", results[1]);
+        Assert.Equal("probe.skprx: loaded and started (plugin)", PluginLabels.Anon(results[1]));
         Assert.Single(HleHarness.KernelModules(emu).Values, m => m.IsKernel && m.Name == "PluginProbe");
     }
 
@@ -134,7 +134,7 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
         VitaConfiguration();
         using Emulator emu = NewEmulator(true);
         // the loader alone (no move): the Vita's configuration and path
-        Assert.Equal(["ur0:tai/probe.skprx: loaded and started (PluginProbe)"], emu.LoadPlugins());
+        Assert.Equal(["ur0:tai/probe.skprx: loaded and started (plugin)"], PluginLabels.Anon(emu.LoadPlugins()));
     }
 
     /// <summary>The Vita's configuration is read where it is, as the console's plugin loader reads it: nothing in
@@ -152,8 +152,8 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
         {
             using Emulator emu = NewEmulator(true);
             List<string> results = emu.LoadPluginsIfEnabled();
-            Assert.Equal(["ur0:tai/framework.skprx: not loaded (the emulator provides its libraries)", "ur0:tai/probe.skprx: loaded and started (PluginProbe)"],
-                results.Where(r => !r.StartsWith("ux0:", StringComparison.Ordinal)));
+            Assert.Equal(["ur0:tai/framework.skprx: not loaded (the emulator provides its libraries)", "ur0:tai/probe.skprx: loaded and started (plugin)"],
+                PluginLabels.Anon(results.Where(r => !r.StartsWith("ux0:", StringComparison.Ordinal))));
             Assert.Equal(original, File.ReadAllText(Path.Combine(Tai, "config.txt")));
             Assert.True(File.Exists(Path.Combine(Tai, "probe.skprx")));
             Assert.True(File.Exists(Path.Combine(Tai, "framework.skprx")));
@@ -172,7 +172,7 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
         File.WriteAllBytes(Path.Combine(ux0Tai, "other.skprx"), Probe("Ux0Probe"));
         File.WriteAllText(Path.Combine(ux0Tai, "config.txt"), "*KERNEL\nux0:tai/other.skprx\n");
         using Emulator emu = NewEmulator(true);
-        Assert.Equal(["ux0:tai/other.skprx: loaded and started (Ux0Probe)"], emu.LoadPluginsIfEnabled());
+        Assert.Equal(["ux0:tai/other.skprx: loaded and started (plugin)"], PluginLabels.Anon(emu.LoadPluginsIfEnabled()));
         Assert.Equal("*KERNEL\nux0:tai/other.skprx\n", File.ReadAllText(Path.Combine(ux0Tai, "config.txt")));
         Assert.Equal("*KERNEL\nur0:tai/probe.skprx\n", File.ReadAllText(Path.Combine(Tai, "config.txt")));
         Assert.False(Directory.Exists(Folder));
@@ -192,7 +192,7 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
         File.WriteAllText(Path.Combine(Folder, "config.txt"), configuration);
         File.WriteAllText(Path.Combine(Folder, "config.txt.bak"), configuration);
         using Emulator emu = NewEmulator(true);
-        Assert.Contains("ur0:tai/probe.skprx: loaded and started (PluginProbe)", emu.LoadPluginsIfEnabled());
+        Assert.Contains("ur0:tai/probe.skprx: loaded and started (plugin)", PluginLabels.Anon(emu.LoadPluginsIfEnabled()));
         Assert.Equal(configuration, File.ReadAllText(Path.Combine(Fs, device, "tai", "config.txt")));
         Assert.False(Directory.Exists(Folder));
     }
@@ -230,7 +230,7 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
         File.WriteAllText(Path.Combine(Folder, "config.txt"), "*KERNEL\nold.skprx\n");
         File.WriteAllText(Path.Combine(Folder, "config.txt.bak"), "*KERNEL\nold.skprx\n");
         using Emulator emu = NewEmulator(true);
-        Assert.Equal([$"{device}:tai/probe.skprx: loaded and started (PluginProbe)"], emu.LoadPluginsIfEnabled());
+        Assert.Equal([$"{device}:tai/probe.skprx: loaded and started (plugin)"], PluginLabels.Anon(emu.LoadPluginsIfEnabled()));
         Assert.DoesNotContain(HleHarness.KernelModules(emu).Values, m => m.Name == "OldProbe");
         Assert.Equal("*KERNEL\nold.skprx\n", File.ReadAllText(Path.Combine(Folder, "config.txt")));
         Assert.Equal("*KERNEL\nold.skprx\n", File.ReadAllText(Path.Combine(Folder, "config.txt.bak")));
@@ -247,7 +247,7 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
         File.WriteAllText(Path.Combine(Folder, "config.txt"), "*KERNEL\nprobe.skprx\n");
         File.WriteAllText(Path.Combine(Folder, "config.txt.bak"), "*KERNEL\nur0:tai/probe.skprx\n");
         using Emulator emu = NewEmulator(true);
-        Assert.Equal(["ur0:tai/probe.skprx: loaded and started (PluginProbe)"], emu.LoadPluginsIfEnabled());
+        Assert.Equal(["ur0:tai/probe.skprx: loaded and started (plugin)"], PluginLabels.Anon(emu.LoadPluginsIfEnabled()));
         Assert.True(File.Exists(Path.Combine(Tai, "probe.skprx")));
         Assert.False(File.Exists(Path.Combine(Folder, "probe.skprx")));
         // its line names the Vita path again, so the whole configuration goes back to the Vita
@@ -283,7 +283,7 @@ public sealed class KernelPluginOptionTests(GuestMemoryFixture fx) : IDisposable
 
         Assert.True(File.Exists(Path.Combine(LegacyFolder, "config.txt")));
         using Emulator emu = NewEmulator(true);
-        Assert.Equal(["probe.skprx: loaded and started (PluginProbe)"], emu.LoadPluginsIfEnabled());
+        Assert.Equal(["probe.skprx: loaded and started (plugin)"], PluginLabels.Anon(emu.LoadPluginsIfEnabled()));
         Assert.Equal("*KERNEL\nprobe.skprx\n", File.ReadAllText(Path.Combine(Folder, "config.txt")));
         Assert.True(File.Exists(Path.Combine(Folder, "config.txt.bak")));
         Assert.True(File.Exists(Path.Combine(Folder, "probe.skprx")));
