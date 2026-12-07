@@ -322,7 +322,10 @@ public sealed class PsTvModelTests(GuestMemoryFixture fixture)
             Assert.Equal(20, stored);
 
             uint monitor = SizedBlock(harness, 0x40, 0);
-            Assert.Equal(AvcNoMonitorInfo, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
+            // SceAVConfig 3.74 (decomp, study only): applying the resolution above reads ksceHdmiGetMonitorInfo and, on
+            // 0, keeps the block and sets the cache flag (SceAVConfig.c:4862-4870); with the flag set the getter copies
+            // the kept bytes and answers 0 (:5213-5262). 0x803A010A only before any resolution was applied.
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
             GuestMemory.W32(monitor, 0x41);
             Assert.Equal(AvcInvalid, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
             Assert.Equal(AvcInvalid, Call(vsh, "sceAVConfigHdmiCecCmdOneTouchPlay", 1));
@@ -333,6 +336,81 @@ public sealed class PsTvModelTests(GuestMemoryFixture fixture)
 
             Assert.Equal(0, Call(vsh, "sceAVConfigSetAutoDisplayDimming", 30));
             Assert.Equal(AvcNotDolce, Call(vsh, "sceAVConfigSetDisplayColorSpaceMode", 1)); // the handheld panel only
+        }
+    }
+
+    [Fact]
+    public void MonitorInfoAfterTheResolutionIsApplied()
+    {
+        (HleHarness harness, _) = Make(ConsoleModel.PsTv, 1);
+        using (harness)
+        {
+            VshBridge vsh = harness.Module<VshBridge>();
+            uint monitor = SizedBlock(harness, 0x40, 0);
+            GuestMemory.Fill(monitor + 4, 0xAA, 0x3C);
+
+            // a game: refused before anything is looked at, the block untouched (the TestGame's
+            // system/avconfig_hdmi_monitor_info_refused_to_game)
+            Assert.Equal(unchecked((int)0x80010058), Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
+            Assert.Equal(unchecked((int)0x80010058), Call(vsh, "sceAVConfigHdmiSetResolution", 0x8600, 1));
+            harness.Emu.IsSystemProgram = true;
+
+            // nothing applied yet: the module's cache flag is clear (SceAVConfig.c:5229), the block untouched
+            Assert.Equal(AvcNoMonitorInfo, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
+            Assert.Equal(0xAAAAAAAAu, GuestMemory.R32(monitor + 4 + 0x1C));
+            Assert.Contains("monitor info kept no, last sceAVConfigHdmiGetMonitorInfo 0x803A010A",
+                Core.Capture.CaptureContext.HdmiLine(harness.Emu));
+
+            // applying the resolution reads the transmitter's monitor information and keeps it (:4862-4870); the
+            // getter copies the 0x38 kept bytes to info+4 and answers 0 (:5213-5262)
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiSetResolution", 0x8600, 1));
+            Assert.Equal(0, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
+            Assert.Equal(0x40u, GuestMemory.R32(monitor)); // the size word is not written
+            Assert.Equal(0x0Du, GuestMemory.R32(monitor + 4 + 0x1C)); // 480p, 720p 60, 1080i 60
+            Assert.Equal(0x0Eu, GuestMemory.R32(monitor + 4 + 0x24)); // 576p, 720p 50, 1080i 50
+            Assert.Equal(0x03u, GuestMemory.R32(monitor + 4 + 0x2C)); // 1080p 24 and 60
+            Assert.Equal(0u, GuestMemory.R32(monitor + 4));
+            Assert.Equal(0u, GuestMemory.R32(monitor + 4 + 0x34)); // the last kept word
+            Assert.Equal(0xAAAAAAAAu, GuestMemory.R32(monitor + 4 + 0x38)); // nothing past the 0x38 bytes
+
+            // the size check comes before the cache
+            GuestMemory.W32(monitor, 0x41);
+            Assert.Equal(AvcInvalid, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", monitor));
+            Assert.Equal(AvcCopy, Call(vsh, "sceAVConfigHdmiGetMonitorInfo", 0u));
+
+            string line = Core.Capture.CaptureContext.HdmiLine(harness.Emu);
+            Assert.Equal("hdmi: monitor yes, resolution 0x8600 (720p 60 Hz, 1280x720, 16:9), monitor info kept yes "
+                + "(modes +0x1C 0x0D, +0x24 0x0E, +0x2C 0x03), last sceAVConfigHdmiGetMonitorInfo 0x803A0101", line);
+        }
+    }
+
+    [Fact]
+    public void TheTransmitterReadsThePsTvMonitorAndNoneOnTheHandheld()
+    {
+        (HleHarness tv, _) = Make(ConsoleModel.PsTv, 1);
+        using (tv)
+        {
+            uint info = tv.Alloc(0x100);
+            GuestMemory.Fill(info, 0xAA, 0x100);
+            SystemServicesVsh services = tv.Module<SystemServicesVsh>();
+            Assert.Equal(unchecked((int)0x80370001), Call(services, "ksceHdmiGetMonitorInfo", 0u));
+            Assert.Equal(0, Call(services, "ksceHdmiGetMonitorInfo", info));
+            Assert.Equal(0x0Du, GuestMemory.R32(info + 0x1C));
+            Assert.Equal(0x0Eu, GuestMemory.R32(info + 0x24));
+            Assert.Equal(0x03u, GuestMemory.R32(info + 0x2C));
+            Assert.Equal(0u, GuestMemory.R32(info + 0xF0));
+            Assert.Equal(0xAAAAAAAAu, GuestMemory.R32(info + 0xF4)); // 0xF4 bytes only
+        }
+
+        (HleHarness handheld, _) = Make(ConsoleModel.Handheld, 1);
+        using (handheld)
+        {
+            uint info = handheld.Alloc(0x100);
+            GuestMemory.Fill(info, 0xAA, 0x100);
+            Assert.Equal(unchecked((int)0x80370008), Call(handheld.Module<SystemServicesVsh>(), "ksceHdmiGetMonitorInfo", info));
+            Assert.Equal(0u, GuestMemory.R32(info + 0x1C));
+            Assert.Equal(0u, GuestMemory.R32(info + 0xF0));
+            Assert.Equal("hdmi: none (handheld, no HDMI port)", Core.Capture.CaptureContext.HdmiLine(handheld.Emu));
         }
     }
 

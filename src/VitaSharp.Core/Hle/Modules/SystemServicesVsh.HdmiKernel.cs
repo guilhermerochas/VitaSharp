@@ -85,8 +85,11 @@ public sealed partial class SystemServicesVsh
     internal (uint[] Callbacks, ushort VideoMode, uint Output, uint Display, uint Mode, uint Controller) HdmiKernelValues =>
         (_hdmiCallbacks, _hdmiVideoMode, _hdmiOutputSetting, _hdmiDisplaySetting, _hdmiMode, _hdmiControllerSetting);
 
+    /// <summary>The size of the transmitter's monitor information block (ksceHdmiGetMonitorInfo).</summary>
+    internal const int HdmiMonitorInfoBytes = HdmiMonitorInfoSize;
+
     /// <summary>ksceHdmiGetMonitorInfo(void *info): NULL 0x80370001; no monitor's EDID: the 0xF4 bytes zeroed,
-    /// 0x80370008.</summary>
+    /// 0x80370008; with a monitor (the PS TV model), the block analysed from its EDID and 0 (hdmi.skprx 3.74).</summary>
     [Hle(Nid = 0x8EB0FD9C, Library = "SceHdmiForDriver", Default = true)]
     int ksceHdmiGetMonitorInfo(uint info)
     {
@@ -95,8 +98,25 @@ public sealed partial class SystemServicesVsh
             return HDMI_ERR_INVALID_ARGUMENT;
         }
 
-        GuestMemory.Fill(info, 0, HdmiMonitorInfoSize);
-        return HDMI_ERR_NO_MONITOR;
+        return ReadHdmiMonitorInfo(GuestMemory.Span(info, HdmiMonitorInfoSize));
+    }
+
+    /// <summary>The monitor information block (0xF4 bytes) into <paramref name="block"/>: no monitor, zeroed and
+    /// 0x80370008. The PS TV model's monitor accepts every mode of the table: the mode bits SceAVConfig tests to keep
+    /// a resolution are set (+0x1C bits 0, 2, 3: 480p, 720p 60, 1080i 60; +0x24 bits 1, 2, 3: 576p, 720p 50, 1080i 50; +0x2C
+    /// bits 0, 1: 1080p 24 and 60, SceAVConfig 3.74), every other field 0; 0.</summary>
+    internal int ReadHdmiMonitorInfo(Span<byte> block)
+    {
+        block[..HdmiMonitorInfoSize].Clear();
+        if (!HdmiMonitorPresent)
+        {
+            return HDMI_ERR_NO_MONITOR;
+        }
+
+        block[0x1C] = 0x0D;
+        block[0x24] = 0x0E;
+        block[0x2C] = 0x03;
+        return 0;
     }
 
     /// <summary>ksceHdmiSetVideoMode(const u16 *mode): NULL 0x80370004; the code is kept (one outside the table as no

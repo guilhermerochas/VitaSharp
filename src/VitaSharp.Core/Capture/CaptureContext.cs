@@ -160,6 +160,14 @@ public static class CaptureContext
     /// what changes on it (identity codes, controller ports, HDMI).</summary>
     internal static string ModelLine(Emulator emu) => ModelPrefix + Hle.ConsoleIdentity.DescribeModel(emu.Options.Model);
 
+    /// <summary>context.txt's HDMI line (PS TV): the monitor, the resolution applied and what the system's
+    /// sceAVConfigHdmiGetMonitorInfo answered (Hle/Modules/AvConfigBbmc.cs).</summary>
+    internal static string HdmiLine(Emulator emu)
+    {
+        Hle.Modules.VshBridge? vsh = emu.Hle.Modules.OfType<Hle.Modules.VshBridge>().FirstOrDefault();
+        return vsh?.AvcHdmiCaptureLine() ?? "hdmi: no SceAVConfig";
+    }
+
     /// <summary>Prefix of context.txt's save state setup line.</summary>
     public const string StateSetupPrefix = "state setup: ";
 
@@ -191,6 +199,7 @@ public static class CaptureContext
         sb.AppendLine($"where: {Where(emu)}");
         // the emulated console model and what differs on it (Hle/ConsoleIdentity.cs)
         sb.AppendLine(ModelLine(emu));
+        sb.AppendLine(HdmiLine(emu));
         sb.AppendLine(Kernel.Scheduler.ModeLine());
         // waiting for the player, loading or busy (Input/InputWaitMonitor.cs): report.txt's "Screen state"
         sb.AppendLine($"screen: {Input.InputWaitMonitor.Describe()}");
