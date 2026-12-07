@@ -1333,7 +1333,7 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         // ---- textures (may need to leave the render pass)
-        SetDrawArea(in drawState);
+        SetDrawArea(in drawState, d, vs.Gen);
         if (UsesMissingTextureUnit(d.VertexProgram.Info.TexturesUsed, _texUnitsV, d.VertexProgram.Info.Program.Hash) || UsesMissingTextureUnit(d.FragmentProgram.Info.TexturesUsed, _texUnitsF, d.FragmentProgram.Info.Program.Hash))
         {
             return;

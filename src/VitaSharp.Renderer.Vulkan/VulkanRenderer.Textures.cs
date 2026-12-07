@@ -729,7 +729,8 @@ public sealed unsafe partial class VulkanRenderer
             // texture sees the memory, i.e. the content from the start of the scene (a mid-scene flush stores nothing)
             if (target == _renderTarget && _inScene && SamplesOwnTiles(x0, y0, w, h))
             {
-                rt = SceneStartSource(target);
+                // a draw that writes only part of the region (the box of its vertices) sees the rest as drawn so far
+                rt = (WritesPartOf(x0, y0, w, h) ? MixedSceneStartSource(target) : null) ?? SceneStartSource(target);
             }
 
             _texSrcAddr = target.Address;

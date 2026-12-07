@@ -955,6 +955,112 @@ void gfx_draw_textured(const TextureVertex *vertices, int count, SceGxmPrimitive
     draw_sequential(primitive, count);
 }
 
+/*
+ * The pass-through vertex program of gfx_draw_textured_clip: no shader compiler is available to homebrew, so it is a
+ * minimal GXP built here: two F32x4 attributes, "pos" in pa0 and "uv" in pa4, one four-component texture coordinate
+ * output, and two instructions, VMOV.F32 o0-o3 = pa0-pa3 and VMOV.F32 o4-o7 = pa4-pa7.
+ */
+#define PASS_GXP_SIZE 0x110u
+static uint32_t g_passGxp[PASS_GXP_SIZE / 4] __attribute__((aligned(16)));
+static SceGxmShaderPatcherId g_passVertexId;
+static SceGxmVertexProgram *g_passVertexProgram;
+static bool g_passTried;
+
+static void pass_gxp_word(uint32_t offset, uint32_t value)
+{
+    g_passGxp[offset / 4] = value;
+}
+
+static bool pass_vertex_program(void)
+{
+    if (g_passTried)
+    {
+        return g_passVertexProgram != NULL;
+    }
+    g_passTried = true;
+    uint8_t *bytes = (uint8_t *)g_passGxp;
+    memset(g_passGxp, 0, sizeof(g_passGxp));
+    pass_gxp_word(0x00, 0x00505847u); /* "GXP" */
+    pass_gxp_word(0x08, PASS_GXP_SIZE);
+    pass_gxp_word(0x2C, 0x60u - 0x2Cu); /* varyings at 0x60 */
+    pass_gxp_word(0x60 + 20, 7u);      /* texture coordinate 0, four components */
+    pass_gxp_word(0x24, 2u);           /* two parameters at 0x80 and 0x90 */
+    pass_gxp_word(0x28, 0x80u - 0x28u);
+    pass_gxp_word(0x80, 0xA0u - 0x80u); /* "pos" */
+    bytes[0x85] = 4;                    /* attribute, F32, four components */
+    pass_gxp_word(0x88, 1u);
+    pass_gxp_word(0x8C, 0u);            /* pa0 */
+    pass_gxp_word(0x90, 0xA4u - 0x90u); /* "uv" */
+    bytes[0x95] = 4;
+    pass_gxp_word(0x98, 1u);
+    pass_gxp_word(0x9C, 4u); /* pa4 */
+    memcpy(bytes + 0xA0, "pos", 4);
+    memcpy(bytes + 0xA4, "uv", 3);
+    pass_gxp_word(0x3C, 2u);            /* instruction count */
+    pass_gxp_word(0x40, 0x100u - 0x40u); /* primary program */
+    const uint64_t code[2] = {0x3880152183000000ull, 0x3880152183080080ull};
+    for (int index = 0; index < 2; index++)
+    {
+        pass_gxp_word(0x100u + (uint32_t)index * 8u, (uint32_t)code[index]);
+        pass_gxp_word(0x104u + (uint32_t)index * 8u, (uint32_t)(code[index] >> 32));
+    }
+    const SceGxmProgram *program = (const SceGxmProgram *)g_passGxp;
+    if (!register_program(program, "pass_v", &g_passVertexId))
+    {
+        return false;
+    }
+    const SceGxmProgramParameter *position = find_parameter(program, "pos");
+    const SceGxmProgramParameter *coordinate = find_parameter(program, "uv");
+    if (position == NULL || coordinate == NULL)
+    {
+        return false;
+    }
+    SceGxmVertexAttribute attributes[2];
+    attributes[0].streamIndex = 0;
+    attributes[0].offset = 0;
+    attributes[0].format = SCE_GXM_ATTRIBUTE_FORMAT_F32;
+    attributes[0].componentCount = 4;
+    attributes[0].regIndex = sceGxmProgramParameterGetResourceIndex(position);
+    attributes[1].streamIndex = 0;
+    attributes[1].offset = 4 * sizeof(float);
+    attributes[1].format = SCE_GXM_ATTRIBUTE_FORMAT_F32;
+    attributes[1].componentCount = 4;
+    attributes[1].regIndex = sceGxmProgramParameterGetResourceIndex(coordinate);
+    SceGxmVertexStream stream;
+    stream.stride = 8 * sizeof(float);
+    stream.indexSource = SCE_GXM_INDEX_SOURCE_INDEX_16BIT;
+    int result =
+        sceGxmShaderPatcherCreateVertexProgram(g_patcher, g_passVertexId, attributes, 2, &stream, 1, &g_passVertexProgram);
+    if (result < 0)
+    {
+        log_line("gfx: pass-through vertex program failed: 0x%08X", (unsigned int)result);
+        g_passVertexProgram = NULL;
+        return false;
+    }
+    return true;
+}
+
+bool gfx_draw_textured_clip(const float *vertices, int count, const SceGxmTexture *texture)
+{
+    if (count <= 0 || count > INDEX_COUNT || !pass_vertex_program())
+    {
+        return false;
+    }
+    float *gpuVertices = (float *)gfx_frame_alloc((size_t)count * 8 * sizeof(float), 16);
+    SceGxmFragmentProgram *fragment = fragment_program(FRAGMENT_TEXTURE, g_blend, g_target.msaa);
+    if (gpuVertices == NULL || fragment == NULL)
+    {
+        return false;
+    }
+    memcpy(gpuVertices, vertices, (size_t)count * 8 * sizeof(float));
+    sceGxmSetVertexProgram(g_context, g_passVertexProgram);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    sceGxmSetFragmentTexture(g_context, 0, texture);
+    sceGxmSetVertexStream(g_context, 0, gpuVertices);
+    draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, count);
+    return true;
+}
+
 void gfx_draw_rect_z(float x, float y, float width, float height, float z, uint32_t color)
 {
     ColorVertex vertices[6];

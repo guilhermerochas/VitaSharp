@@ -321,7 +321,62 @@ public sealed partial class UsseTranslator
         int destMask = (int)i['e'];
         int srcMask = op == VOp.VDp ? 0b1111 : destMask;
         Val r = DoAluOp(op, src1, src2, srcMask, destMask);
+        if (is32)
+        {
+            r = r with { Sources = IdentitySources(op, src1, src2, destMask) };
+        }
+
         Store(dest, r, destMask);
+    }
+
+    /// <summary>
+    /// The known values of an F32 multiply by 1.0 or add of 0.0 (in every component): those of the other operand. A
+    /// clip-space quad is often moved to the output position through <c>V32NMAD pos * 1.0</c>; any other operation
+    /// gives no known value.
+    /// </summary>
+    private ValueSource?[]? IdentitySources(VOp op, Operand src1, Operand src2, int mask)
+    {
+        float identity;
+        if (op == VOp.VMul)
+        {
+            identity = 1f;
+        }
+        else if (op == VOp.VAdd)
+        {
+            identity = 0f;
+        }
+        else
+        {
+            return null;
+        }
+
+        // loads only build expressions: reading the operands again emits no code
+        Val first = Load(src1, mask);
+        Val second = Load(src2, mask);
+        if (AllConstant(second.Sources, identity))
+        {
+            return first.Sources;
+        }
+
+        return AllConstant(first.Sources, identity) ? second.Sources : null;
+    }
+
+    private static bool AllConstant(ValueSource?[]? sources, float value)
+    {
+        if (sources == null || sources.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (ValueSource? source in sources)
+        {
+            if (source is not { IsConstant: true } known || known.Constant != value)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static readonly VOp[] s_vcompOps = [VOp.VRcp, VOp.VRsq, VOp.VLog, VOp.VExp];

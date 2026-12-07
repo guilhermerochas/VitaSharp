@@ -50,6 +50,9 @@ void test_graphics_fetch_run(void);
 void test_graphics_near_run(void);
 /* C10 iterated colour and C10 colour-instruction operands (test_graphics_c10.c), run by test_graphics_run. */
 void test_graphics_c10_run(void);
+/* Post-processing passes chained through regions of one target in one scene (test_graphics_chain.c), run by
+ * test_graphics_run. */
+void test_graphics_chain_run(void);
 void test_input_run(int timeoutSeconds);
 /* Primitive IDs of libsystemgesture (test_input_gesture.c), run by test_input_run. */
 void test_input_gesture_run(void);
