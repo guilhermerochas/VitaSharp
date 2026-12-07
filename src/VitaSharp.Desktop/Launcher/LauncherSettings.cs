@@ -163,6 +163,10 @@ public sealed class LauncherSettings
     /// <summary>"Saida de audio" (--audio-device=): "" = the system default (never a game controller's headset jack on
     /// its own), else an output name as OpenAL lists it, kept even while that output is unplugged.</summary>
     public string AudioDevice { get; set; } = "";
+    /// <summary>"GPU" of every game without its own choice (<see cref="GameOptions.GpuDevice"/>): "" = automatic (the
+    /// dedicated GPU, then the integrated one; the default), else a Vulkan device's name (--gpu=,
+    /// Core/Gpu/GpuDeviceChoice.cs). A device no longer there falls back to automatic when the game starts.</summary>
+    public string GpuDevice { get; set; } = "";
 
     /// <summary>"Ajustes do jogo": options of one game by title ID, set on the game's page and passed only when that game
     /// starts. Games without an entry run with the defaults.</summary>
@@ -246,6 +250,54 @@ public sealed class LauncherSettings
         }
 
         return scale is >= 2 and <= 4 ? scale : 1;
+    }
+
+    /// <summary>The Vulkan device <paramref name="titleId"/> starts with: its own choice, else the global one ("" =
+    /// automatic).</summary>
+    public string EffectiveGpuDevice(string? titleId)
+    {
+        string device = GpuDevice;
+        if (titleId != null && Games.TryGetValue(titleId, out GameOptions? game) && game.GpuDevice is string own)
+        {
+            device = own;
+        }
+
+        return device.Trim();
+    }
+
+    /// <summary>Values and labels of the global "GPU" dropdown: automatic (""), then each usable Vulkan device
+    /// (name and kind); the current value is kept, marked not found, while its device is missing.</summary>
+    public static (string Value, string Label)[] GpuDeviceChoices(IReadOnlyList<Core.Gpu.GpuDeviceSummary> devices, string current)
+    {
+        var choices = new List<(string Value, string Label)> { ("", Core.Localization.Loc.Get("GpuAutomatic")) };
+        foreach (Core.Gpu.GpuDeviceSummary device in devices)
+        {
+            if (device.Usable && !choices.Exists(c => string.Equals(c.Value, device.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                choices.Add((device.Name, GpuDeviceLabel(device)));
+            }
+        }
+
+        string saved = current.Trim();
+        if (saved.Length > 0 && !choices.Exists(c => string.Equals(c.Value, saved, StringComparison.OrdinalIgnoreCase)))
+        {
+            choices.Add((saved, Core.Localization.Loc.Format("GpuNotFound", saved)));
+        }
+
+        return choices.ToArray();
+    }
+
+    /// <summary>"Name (dedicated)" in the launcher's language.</summary>
+    public static string GpuDeviceLabel(Core.Gpu.GpuDeviceSummary device)
+    {
+        string kind = device.Kind switch
+        {
+            Core.Gpu.GpuDeviceKind.Discrete => Core.Localization.Loc.Get("GpuKindDiscrete"),
+            Core.Gpu.GpuDeviceKind.Integrated => Core.Localization.Loc.Get("GpuKindIntegrated"),
+            Core.Gpu.GpuDeviceKind.Cpu => Core.Localization.Loc.Get("GpuKindCpu"),
+            _ => Core.Localization.Loc.Get("GpuKindOther"),
+        };
+        return $"{device.Name} ({kind})";
     }
 
     /// <summary>The old single camera setting becomes the setting of both cameras.</summary>
@@ -392,6 +444,11 @@ public sealed class LauncherSettings
             yield return "--fast-loading";
         }
 
+        if (EffectiveGpuDevice(titleId) is { Length: > 0 } gpuDevice)
+        {
+            yield return $"{Core.Gpu.GpuDeviceChoice.Option}={gpuDevice}";
+        }
+
         yield return Core.Gpu.ShaderCacheLoad.Option + ((game?.LoadShaderCacheBeforePlaying ?? LoadShaderCacheBeforePlaying) ? "=on" : "=off");
         yield return Core.Cpu.CodePrecompileLog.Option + ((game?.PrecompileCode ?? PrecompileCode) ? "=on" : "=off");
 
@@ -516,6 +573,18 @@ public sealed class LauncherSettings
     }
 }
 
+/// <summary>The Vulkan devices the launcher's "GPU" dropdowns offer: listed once per launcher process (a Vulkan
+/// instance of its own, no device opened), empty without a Vulkan driver.</summary>
+public static class LauncherGpuDevices
+{
+    static Lazy<IReadOnlyList<Core.Gpu.GpuDeviceSummary>> s_devices = new(Renderer.Vulkan.VkCore.ListDevices);
+
+    public static IReadOnlyList<Core.Gpu.GpuDeviceSummary> Devices => s_devices.Value;
+
+    /// <summary>Tests: the devices the dropdowns list instead of this PC's.</summary>
+    internal static void SetForTests(IReadOnlyList<Core.Gpu.GpuDeviceSummary> devices) => s_devices = new(() => devices);
+}
+
 /// <summary>Options of one game ("Ajustes do jogo" on its page in the launcher).</summary>
 public sealed class GameOptions
 {
@@ -569,6 +638,19 @@ public sealed class GameOptions
     /// default; the panel stores off as null).</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? ArCardsTouchOnly { get; set; }
+    /// <summary>"GPU": this game's own Vulkan device ("" = automatic, else a device name), null = the global default
+    /// (<see cref="LauncherSettings.GpuDevice"/>); passed by <see cref="LauncherSettings.RunOptions"/> as --gpu=.</summary>
+    public string? GpuDevice { get; set; }
+
+    /// <summary>The per-game "GPU" choices: "Padrao (the global one)" (null) first, then
+    /// <see cref="LauncherSettings.GpuDeviceChoices"/> (automatic, each device, the game's own missing one).</summary>
+    public static (string? Value, string Label)[] GpuDevicesWithDefault(IReadOnlyList<Core.Gpu.GpuDeviceSummary> devices, string global, string? own)
+    {
+        (string Value, string Label)[] globalChoices = LauncherSettings.GpuDeviceChoices(devices, global);
+        string globalLabel = Array.Find(globalChoices, c => string.Equals(c.Value, global.Trim(), StringComparison.OrdinalIgnoreCase)).Label ?? globalChoices[0].Label;
+        (string Value, string Label)[] ownChoices = LauncherSettings.GpuDeviceChoices(devices, own ?? "");
+        return [(null, Core.Localization.Loc.Format("MDefaultParen", globalLabel)), .. ownChoices.Select(c => ((string?)c.Value, c.Label))];
+    }
 
     /// <summary>Fast loading choices: value (null = the global default, its state in the label) and label.</summary>
     public static (bool? Value, string Label)[] FastLoadings(bool global) =>
@@ -600,7 +682,8 @@ public sealed class GameOptions
     /// <summary>Every option at its default: the entry can be dropped.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsDefault => ResScale == null && FrameRate is not ("30" or "60" or "unlimited") && FastLoading == null
-        && SystemLanguage == null && LoadShaderCacheBeforePlaying == null && PrecompileCode == null && ArCards == null && ArCardsTouchOnly == null;
+        && SystemLanguage == null && LoadShaderCacheBeforePlaying == null && PrecompileCode == null && ArCards == null && ArCardsTouchOnly == null
+        && GpuDevice == null;
 }
 
 /// <summary>Source-generated JSON metadata for the settings file (Native AOT has no reflection-based serializer).</summary>

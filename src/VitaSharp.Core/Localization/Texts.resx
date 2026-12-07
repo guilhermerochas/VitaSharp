@@ -4069,4 +4069,34 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   <data name="CoreCaptureStopHint" xml:space="preserve">
     <value>F12 or the option to stop</value>
   </data>
+  <data name="GpuDevice" xml:space="preserve">
+    <value>GPU</value>
+  </data>
+  <data name="GpuDeviceDetail" xml:space="preserve">
+    <value>The graphics card this game renders with</value>
+  </data>
+  <data name="GpuDeviceGlobalDetail" xml:space="preserve">
+    <value>Default of every game (each game can have its own on its page). Automatic uses the dedicated GPU, then the integrated one</value>
+  </data>
+  <data name="GpuDeviceTip" xml:space="preserve">
+    <value>On a laptop with two GPUs, the dedicated one is faster and the integrated one uses less battery. A GPU that is no longer there (removed, renamed by a driver update) is replaced by the automatic choice when the game starts, and the log says so. The VITASHARP_GPU_DEVICE variable wins over this option.</value>
+  </data>
+  <data name="GpuAutomatic" xml:space="preserve">
+    <value>Automatic (dedicated first)</value>
+  </data>
+  <data name="GpuNotFound" xml:space="preserve">
+    <value>{0} (not found: automatic)</value>
+  </data>
+  <data name="GpuKindDiscrete" xml:space="preserve">
+    <value>dedicated</value>
+  </data>
+  <data name="GpuKindIntegrated" xml:space="preserve">
+    <value>integrated</value>
+  </data>
+  <data name="GpuKindCpu" xml:space="preserve">
+    <value>software, CPU</value>
+  </data>
+  <data name="GpuKindOther" xml:space="preserve">
+    <value>other</value>
+  </data>
 </root>

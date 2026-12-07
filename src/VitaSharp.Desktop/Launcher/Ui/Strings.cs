@@ -383,6 +383,10 @@ public static class Strings
     public static string AudioOutput => T();
     public static string AudioOutputDetail => T();
     public static string AudioOutputDefault => T();
+    public static string GpuDevice => T();
+    public static string GpuDeviceDetail => T();
+    public static string GpuDeviceGlobalDetail => T();
+    public static string GpuDeviceTip => T();
     public static string Microphone => T();
     public static string MicrophoneDetail => T();
     public static string MicrophoneDefault => T();

@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=2d286cb9b7339ee5b22f81ee942c6c4edfa193b73d2cfa158c52673c8babfe84 -->
+<!-- pair: user-guide.pt-BR.md sha256=b6183b789ca97d901689484645cc1eb9993c67a87f9bc3e19833932748b622ff -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -100,6 +100,19 @@ setting: desktop launcher **Settings > Graphics > Internal resolution** (1x-4x),
 resolution** (50%-4x). A game's own choice on its page (native included) wins; the page shows **Default (...)** with
 the global value. The loading screen shows the resolution the game starts with, and the session log has an
 `Internal resolution: ...` line. `F1` / `Shift+F1` change it for the current session.
+
+**GPU** (launcher: **Settings > Graphics > GPU**, and each game's page; `--gpu=<name|index>`): the graphics card a
+game renders with. The list has every Vulkan device of the PC with its type (dedicated, integrated, software) and
+**Automatic**, the default: the dedicated GPU, then the integrated one, then the rest, a Vulkan 1.3 device first within
+a type. A game's own choice wins over the global one. The device is saved by name; if it is no longer there (removed,
+or renamed by a driver update) the game starts with the automatic choice and the log says so, and the launcher keeps
+showing it as "not found". `VITASHARP_GPU_DEVICE=<index or part of the name>` wins over the option.
+`VitaSharp.Desktop gpus` lists the devices with their indexes and the one a game would use. The log lines
+`GPU choice: ...` (the device, and whether it came from the automatic order, the option or the variable) and
+`GPU devices: ...` (every device), also in the F8 capture's report, say what was used. On a laptop with two GPUs the
+dedicated one is faster and the integrated one uses less battery; the operating system's own per-app GPU preference
+(Windows graphics settings, `DRI_PRIME`/`__NV_PRIME_RENDER_OFFLOAD` on Linux) can change which devices the driver
+shows. Nothing extra to install: Windows, Linux and macOS (MoltenVK lists the Mac's GPUs the same way).
 
 **Loading window.** A click on a game opens its window at once (960x544 times `--scale`), before the game process does
 any of its start-up, with the game's start-up picture (`sce_sys/pic0.png`), its icon and name, the current step

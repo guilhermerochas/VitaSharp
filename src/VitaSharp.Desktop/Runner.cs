@@ -474,6 +474,9 @@ public static class Runner
             ShaderWorkers = int.TryParse(Opt(options, "--shader-workers"), out var shaderWorkers) && shaderWorkers > 0 ? shaderWorkers : 0,
             // --gpu-profile=adreno|mali|desktop: behave as that GPU class (test the mobile paths on a desktop GPU)
             GpuProfile = Opt(options, "--gpu-profile"),
+            // --gpu=<name|index>: the launcher's "GPU" choice (global or the game's own); VITASHARP_GPU_DEVICE wins over
+            // it, and a device no longer there falls back to the automatic order (Core/Gpu/GpuDeviceChoice.cs)
+            GpuDevice = Opt(options, Core.Gpu.GpuDeviceChoice.Option),
             // --res-scale=0.75|0.5|2|3|4: internal resolution below or above native (VITASHARP_RES_SCALE; VulkanRenderer.ResScale.cs)
             ResScale = float.TryParse(Opt(options, "--res-scale"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var resScale) ? resScale : 0,
             // --msaa=native|ss|off: MSAA scenes (VITASHARP_MSAA; F3 changes it while the game runs)

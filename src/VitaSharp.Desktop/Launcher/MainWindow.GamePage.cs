@@ -46,18 +46,11 @@ public sealed partial class MainWindow
         folders.Flyout = GameFoldersMenu(g);
         _gameFolders = folders;
         top.Children.Add(Kit.At(folders, col: 2));
-        var more = GlassButton("more", null, () => { }, S.More);
-        var flyout = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
-        void Item(string text, Action a, bool enabled = true)
-        {
-            var mi = new MenuItem { Header = text, IsEnabled = enabled };
-            mi.Click += (_, _) => a();
-            flyout.Items.Add(mi);
-        }
-        Item(S.Uninstall, () => _ = Uninstall(g), _runningGame?.TitleId != g.TitleId);
-        more.Flyout = flyout;
-        more.Margin = new Thickness(8, 0, 0, 0);
-        top.Children.Add(Kit.At(more, col: 3));
+        // "Desinstalar" right there (it was the only item of a "..." menu); off while the game runs
+        var uninstall = GlassButton("trash", S.Uninstall, () => _ = Uninstall(g));
+        uninstall.IsEnabled = _runningGame?.TitleId != g.TitleId;
+        uninstall.Margin = new Thickness(8, 0, 0, 0);
+        top.Children.Add(Kit.At(uninstall, col: 3));
         page.Children.Add(top);
 
         // identity
@@ -442,7 +435,16 @@ public sealed partial class MainWindow
         var codePrecompile = GameOptions.FastLoadings(_settings.PrecompileCode);
         var arCards = GameOptions.FastLoadings(_settings.ArCards);
         var languages = GameOptions.SystemLanguages;
+        var gpuDevices = GameOptions.GpuDevicesWithDefault(LauncherGpuDevices.Devices, _settings.GpuDevice, opts.GpuDevice);
         s.Children.Add(_k.Group(
+            _k.Row("cpu", S.GpuDevice, S.GpuDeviceDetail,
+                _k.Dropdown(gpuDevices.Select(c => c.Label).ToArray(),
+                    Math.Max(0, Array.FindIndex(gpuDevices, c => opts.GpuDevice == null ? c.Value == null : string.Equals(c.Value, opts.GpuDevice.Trim(), StringComparison.OrdinalIgnoreCase))), i =>
+                    {
+                        opts.GpuDevice = gpuDevices[i].Value;
+                        Store();
+                    }, 176),
+                tip: S.GpuDeviceTip),
             _k.Row("monitor", S.InternalResolution, S.InternalResolutionDetail,
                 _k.Dropdown(res.Select(c => c.Label).ToArray(), Math.Max(0, Array.FindIndex(res, c => c.Factor == opts.ResScale)), i => { opts.ResScale = res[i].Factor; Store(); }, 176),
                 tip: S.InternalResolutionTip),

@@ -64,6 +64,9 @@ public sealed class VulkanRendererOptions
     /// <summary>Quirks forced on (+Name) or off (-Name), comma-separated, as VITASHARP_GPU_QUIRKS (null = that variable):
     /// tests run one path, such as the tile-based renderings (+TileBased), on the software device.</summary>
     public string? GpuQuirks;
+    /// <summary>The launcher's "GPU" choice (--gpu=): a Vulkan device name or index; null or empty = the automatic
+    /// order. VITASHARP_GPU_DEVICE wins over it; a device no longer there falls back to automatic (GpuDeviceChoice).</summary>
+    public string? GpuDevice;
     /// <summary>Changes the shader generator options the renderer picked for its device (null = as picked): tests run
     /// one option on the software device without touching the process defaults.</summary>
     public Func<Core.Gxm.Shader.ShaderGenerator.DeviceOptions, Core.Gxm.Shader.ShaderGenerator.DeviceOptions>? AdjustGeneratorOptions;
@@ -281,7 +284,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
                 unused.Core.Dispose();
             }
 
-            _core = new VkCore(options.Surface, options.Validation || Environment.GetEnvironmentVariable(EnvVars.VkValidation) is "1" or "sync", options.GpuProfile, options.GpuQuirks);
+            _core = new VkCore(options.Surface, options.Validation || Environment.GetEnvironmentVariable(EnvVars.VkValidation) is "1" or "sync", options.GpuProfile, options.GpuQuirks, options.GpuDevice);
         }
         options._handoff = null;
         _vk = _core.Vk;

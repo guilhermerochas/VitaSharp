@@ -385,7 +385,12 @@ public sealed class SettingsPage : UserControl
         s.Children.Add(Anchor(SectionGraphics, S.SectionGraphics));
         string[] scales = ["1x (960\u00D7544)", "2x (1920\u00D71088)", "3x (2880\u00D71632)"];
         (int Factor, string Label)[] resScales = GameOptions.ResScales;
+        (string Value, string Label)[] gpuDevices = LauncherSettings.GpuDeviceChoices(LauncherGpuDevices.Devices, _settings.GpuDevice);
         s.Children.Add(_k.Group(
+            _k.Row("cpu", S.GpuDevice, S.GpuDeviceGlobalDetail, _k.Dropdown(gpuDevices.Select(c => c.Label).ToArray(),
+                Math.Max(0, Array.FindIndex(gpuDevices, c => c.Value.Equals(_settings.GpuDevice.Trim(), StringComparison.OrdinalIgnoreCase))),
+                i => Set(() => _settings.GpuDevice = gpuDevices[i].Value), 300),
+                tip: S.GpuDeviceTip),
             _k.Row("monitor", S.Fullscreen, S.FullscreenDetail, _k.Switch(_settings.Fullscreen, v => Set(() => _settings.Fullscreen = v))),
             _k.Row("image", S.WindowSize, S.WindowSizeDetail, _k.Dropdown(scales, Math.Clamp(_settings.Scale - 1, 0, 2), i => Set(() => _settings.Scale = i + 1), 180)),
             _k.Row("monitor", S.InternalResolution, S.InternalResolutionGlobalDetail, _k.Dropdown(resScales.Select(c => c.Label).ToArray(),

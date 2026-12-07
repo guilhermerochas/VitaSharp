@@ -367,6 +367,9 @@ public sealed unsafe partial class VulkanRenderer
         PhysicalDeviceProperties physicalDeviceProperties = _core.Properties;
         var sb = new StringBuilder();
         sb.AppendLine($"GPU: {_core.DeviceName} (vendor 0x{physicalDeviceProperties.VendorID:X4}, device 0x{physicalDeviceProperties.DeviceID:X4}, type {physicalDeviceProperties.DeviceType})");
+        // how the device was chosen (automatic, the launcher's option, VITASHARP_GPU_DEVICE) and every device the PC has
+        sb.AppendLine(Core.Gpu.GpuDeviceChoice.DescribeChoice(_core.AvailableDevices, _core.DeviceSelection));
+        sb.AppendLine(Core.Gpu.GpuDeviceChoice.DescribeDevices(_core.AvailableDevices, _core.DeviceSelection.Index));
         sb.AppendLine($"Vulkan API: {physicalDeviceProperties.ApiVersion >> 22}.{(physicalDeviceProperties.ApiVersion >> 12) & 0x3FF}.{physicalDeviceProperties.ApiVersion & 0xFFF}");
         sb.AppendLine($"Driver: {DriverDescription()}");
         sb.AppendLine($"MSAA: {_msaaSetting} (VITASHARP_MSAA), programmable blending in MSAA scenes: {(_msaaInputFetch ? "input attachment" : "copy")} (VITASHARP_MSAA_FETCH), sample-rate shading {_core.SampleRateShading}");

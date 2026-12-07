@@ -209,6 +209,17 @@ public static class Program
                 Console.WriteLine(a == null ? "no output opened" : $"opened: {a.DeviceName}");
                 return a == null ? 1 : 0;
             }
+            case "gpus":
+            {
+                // gpus [--gpu=<name|index>]: the Vulkan devices of this PC and the one a game would render with (the
+                // launcher's "GPU" choice, VITASHARP_GPU_DEVICE wins over it)
+                IReadOnlyList<Core.Gpu.GpuDeviceSummary> devices = VitaSharp.Renderer.Vulkan.VkCore.ListDevices();
+                Core.Gpu.GpuDeviceSelection selection = Core.Gpu.GpuDeviceChoice.Select(devices,
+                    Environment.GetEnvironmentVariable(Core.Util.EnvVars.GpuDevice), OptValue(args, Core.Gpu.GpuDeviceChoice.Option));
+                Console.WriteLine(Core.Gpu.GpuDeviceChoice.DescribeDevices(devices, selection.Index));
+                Console.WriteLine(Core.Gpu.GpuDeviceChoice.DescribeChoice(devices, selection));
+                return selection.Index >= 0 ? 0 : 1;
+            }
             case "hle-abi-check":
                 // hle-abi-check --headers=<vita-headers> [--fewer]: every [Hle] binding whose argument registers differ
                 // from the VitaSDK prototype (HleAbiCheck); exit 1 when any MISMATCH is found
@@ -1159,6 +1170,7 @@ public static class Program
         Console.WriteLine("  kernel-census [--root=<repo>]       HLE status of the FW 3.74 kernel exports (docs/hle/data/kernel-exports.tsv, kernel-exports.md)");
         Console.WriteLine("  import-check [--fs=<fs folder>]     FW 3.74 import entry check over every installed user module, read only");
         Console.WriteLine("  audio-devices [--audio-device=<name>]  list the audio outputs and show the one a game opens");
+        Console.WriteLine("  gpus [--gpu=<name|index>]            list the Vulkan devices (index, name, type) and show the one a game renders with");
         Console.WriteLine("  compat-coverage [--status=<repo>]       Compat map: the emulated hardware the compat core's firmware modules use (docs/compat/coverage.json)");
         Console.WriteLine("  hle-coverage [--out=<tsv>] [--vitasdk=<tsv>] [--status=<repo>]  HLE coverage of every function the installed firmware exports (games/system/general)");
         Console.WriteLine("  imports <TITLEID|folder> [x.self] [--tsv=<file>]   list the system functions a title (or one of its executables) needs; --tsv: who provides each one");
@@ -1203,6 +1215,7 @@ public static class Program
         Console.WriteLine("               --compile-on-program-load=on|off  compile a program's shaders and pipeline on worker threads when the game creates it (usually while loading), before its first draw (default on)");
         Console.WriteLine("               --async-pipelines=on|off  background pipelines only (default on), --shader-workers=N (fixed; default from the CPU budget: 90% of the processors, 2 left to the emulation while the GPU thread works)");
         Console.WriteLine("               --host-prio=on|off  guest threads and GPU worker above normal host priority (default on)");
+        Console.WriteLine("               --gpu=<name|index>  the Vulkan device to render with (launcher: GPU; default automatic: dedicated, then integrated; VITASHARP_GPU_DEVICE wins; a device no longer there falls back to automatic; see gpus)");
         Console.WriteLine("               --gpu-profile=adreno|mali|desktop  emulate a mobile GPU class: its missing features, limits and driver quirks");
         Console.WriteLine("               --phone-profile  run as the Android build does: waits without spinning, Mali GPU profile, 333 MHz, two host cores, 4 MB GC gen0 (VITASHARP_PHONE_PROFILE=1; build/phone-profile)");
         Console.WriteLine("               --res-scale=0.75|0.5|2|3|4  internal resolution: below native (faster on GPU-bound games, softer) or 2x-4x (sharper, costs GPU)");

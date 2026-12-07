@@ -4069,4 +4069,34 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   <data name="CoreCaptureStopHint" xml:space="preserve">
     <value>F12 ou a opção para parar</value>
   </data>
+  <data name="GpuDevice" xml:space="preserve">
+    <value>GPU</value>
+  </data>
+  <data name="GpuDeviceDetail" xml:space="preserve">
+    <value>A placa de vídeo com que este jogo renderiza</value>
+  </data>
+  <data name="GpuDeviceGlobalDetail" xml:space="preserve">
+    <value>Padrão de todos os jogos (cada jogo pode ter a sua na página dele). Automático usa a dedicada e, sem ela, a integrada</value>
+  </data>
+  <data name="GpuDeviceTip" xml:space="preserve">
+    <value>Num notebook com duas GPUs, a dedicada é mais rápida e a integrada gasta menos bateria. Uma GPU que não existe mais (retirada, ou renomeada por uma atualização do driver) é trocada pela escolha automática quando o jogo abre, e o log avisa. A variável VITASHARP_GPU_DEVICE vence esta opção.</value>
+  </data>
+  <data name="GpuAutomatic" xml:space="preserve">
+    <value>Automático (dedicada primeiro)</value>
+  </data>
+  <data name="GpuNotFound" xml:space="preserve">
+    <value>{0} (não encontrada: automático)</value>
+  </data>
+  <data name="GpuKindDiscrete" xml:space="preserve">
+    <value>dedicada</value>
+  </data>
+  <data name="GpuKindIntegrated" xml:space="preserve">
+    <value>integrada</value>
+  </data>
+  <data name="GpuKindCpu" xml:space="preserve">
+    <value>software, CPU</value>
+  </data>
+  <data name="GpuKindOther" xml:space="preserve">
+    <value>outra</value>
+  </data>
 </root>
