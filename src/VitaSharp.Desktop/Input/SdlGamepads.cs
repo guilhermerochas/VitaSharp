@@ -97,7 +97,10 @@ public sealed unsafe class SdlGamepads : IDisposable
             }
         }
         _thread = new Thread(Run) { IsBackground = true, Name = "SDL input" };
-        Interlocked.Increment(ref s_liveInstances);
+        int alive = Interlocked.Increment(ref s_liveInstances);
+        // the log / F8 capture shows how many SDL input threads the process runs: more than one is the macOS abort in
+        // SDL_NumJoysticks (CI run 47671128202); the launcher shares one backend (SharedSdlGamepads)
+        Log.Info($"Input: SDL input thread started ({alive} alive in this process)");
         _thread.Start();
         _started.Wait(TimeSpan.FromSeconds(5));
     }
@@ -617,7 +620,8 @@ public sealed unsafe class SdlGamepads : IDisposable
             return;
         }
 
-        Interlocked.Decrement(ref s_liveInstances);
+        int alive = Interlocked.Decrement(ref s_liveInstances);
+        Log.Info($"Input: SDL input thread stopped ({alive} alive in this process)");
         _stop = true;
         if (_thread.IsAlive)
         {

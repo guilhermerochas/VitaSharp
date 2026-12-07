@@ -119,4 +119,57 @@ public sealed class SdlGamepadsSharingTests : IDisposable
         window.Close();
         Assert.False(pads.IsDisposed);
     }
+
+    /// <summary>The launcher log says how many SDL input threads are alive, so a capture shows a second one.</summary>
+    [Fact]
+    public void TheLogSaysHowManySdlInputThreadsAreAliveAndHowManyViewsShareThem()
+    {
+        string data = PrepareData();
+        int before = SdlGamepads.LiveInstances;
+        ILogSink? saved = Log.Sink;
+        var sink = new CollectingSink(saved);
+        Log.Sink = sink;
+        var shell = new ShellView(new LauncherSettings(), Path.Combine(_root, "fs"));
+        var window = new Window { Width = 900, Height = 600 };
+        try
+        {
+            shell.EnsureController();
+            window.Content = new ControllerSettingsPanel(data);
+            window.Show();
+            window.Close();
+            shell.Dispose();
+        }
+        finally
+        {
+            Log.Sink = saved;
+        }
+
+        Assert.True(sink.Contains($"Input: SDL input thread started ({before + 1} alive in this process)"), "no line for the shared thread");
+        Assert.False(sink.Contains($"Input: SDL input thread started ({before + 2} alive in this process)"), "a second SDL input thread");
+        Assert.True(sink.Contains("Input: SDL controller backend in use by 2 launcher view(s)"), "no line for the second view");
+        Assert.True(sink.Contains($"Input: SDL input thread stopped ({before} alive in this process)"), "the shared thread was not stopped");
+    }
+
+    private sealed class CollectingSink(ILogSink? next) : ILogSink
+    {
+        private readonly List<string> _messages = [];
+
+        public void Write(LogLevel level, string thread, string message)
+        {
+            lock (_messages)
+            {
+                _messages.Add(message);
+            }
+
+            next?.Write(level, thread, message);
+        }
+
+        public bool Contains(string text)
+        {
+            lock (_messages)
+            {
+                return _messages.Exists(m => m.Contains(text, StringComparison.Ordinal));
+            }
+        }
+    }
 }
