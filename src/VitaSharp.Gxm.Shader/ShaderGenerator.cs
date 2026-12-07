@@ -311,6 +311,29 @@ public static class ShaderGenerator
     /// planes 0-6): the Vulkan minimum of maxClipDistances.</summary>
     private const int MaxClipDistances = 8;
 
+    /// <summary>The gl_ClipDistance elements a generated vertex shader writes: <see cref="Written"/> bit k = element k
+    /// is written (0 the far plane, k = plane k - 1), <see cref="Filled"/> the ones written 1.0 because the program
+    /// does not output that plane below its highest one (a gap), <see cref="Size"/> the array's size (highest + 1; 0
+    /// without clip distances).</summary>
+    public readonly record struct ClipDistanceLayout(byte Written, byte Filled, int Size);
+
+    /// <summary>
+    /// The clip distances written for a vertex program's user clip planes (vo1 bits 0-7, plane 0 = bit 0) under a far
+    /// plane mode: none unless the far plane is a clip distance; then element 0 and one per plane that has an element
+    /// (plane 7 has none). A plane the program does not output below its highest one gets no element (left undefined).
+    /// </summary>
+    public static ClipDistanceLayout ClipDistances(uint userClipPlanes, FarPlaneClip farPlane)
+    {
+        if (farPlane != FarPlaneClip.ClipDistance)
+        {
+            return default;
+        }
+
+        uint planes = userClipPlanes & ((1u << (MaxClipDistances - 1)) - 1);
+        int highestPlane = planes == 0 ? -1 : 31 - System.Numerics.BitOperations.LeadingZeroCount(planes);
+        return new ClipDistanceLayout((byte)(1u | (planes << 1)), 0, highestPlane + 2);
+    }
+
     /// <summary>
     /// Test-only: VITASHARP_GENERATOR_VERSION_SALT=N (1-999) makes every version-keyed cache (shader pack, loose .spv
     /// files) behave as if <see cref="GeneratorVersion"/> had been bumped N times and every GLSL had changed, without

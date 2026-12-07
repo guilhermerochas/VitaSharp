@@ -15,6 +15,9 @@ namespace VitaSharp.Tests;
 [Collection("guest")]
 public class MaliDeviceTests
 {
+    /// <summary>Offset of the vertex program's varyings block (zeroed header bytes after the last header field).</summary>
+    private const int VaryingsBlock = 0xC0;
+
     // a vertex program (position is always an output) and an empty fragment program
     internal static GxpProgram Program(bool fragment)
     {
@@ -24,6 +27,15 @@ public class MaliDeviceTests
         if (fragment)
         {
             W32(0x14, GxpProgram.FlagFragment);
+        }
+        else
+        {
+            // The varyings block: with its offset left 0 it overlapped the header, so vertex_outputs1 read the
+            // instruction count (2 = user clip plane 1) and the "program without user clip planes" wrote one. It is
+            // a zeroed block now (vo1 0: no plane, no extra output) whose vertex_outputs2 keeps the word it always read
+            // (0xC0, TEXCOORD2), so the rest of the GLSL stays the same.
+            W32(0x2C, VaryingsBlock - 0x2C);
+            W32(VaryingsBlock + 20, 0x100 - 0x40);
         }
 
         W32(0x3C, (uint)code.Length);
@@ -48,6 +60,17 @@ public class MaliDeviceTests
         {
             ShaderGenerator.FarPlane = saved;
         }
+    }
+
+    /// <summary>The synthetic vertex program the epilogue tests (NearPlaneClipTests, RendererNearPlaneTests) read as
+    /// "a program without user clip planes" declares none (vo1 bits 0-7 clear) and keeps its TEXCOORD2 output.</summary>
+    [Fact]
+    public void TheSyntheticVertexProgramDeclaresNoUserClipPlane()
+    {
+        GxpProgram program = Program(false);
+        Assert.Equal(0u, program.VertexOutputs1 & 0xFF);
+        Assert.Equal(0xC0u, program.VertexOutputs2);
+        Assert.Equal(2u, program.PrimaryInstrCount);
     }
 
     [Fact]

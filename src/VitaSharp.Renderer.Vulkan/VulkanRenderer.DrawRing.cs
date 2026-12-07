@@ -669,6 +669,20 @@ public sealed unsafe partial class VulkanRenderer
         sb.Append(invariant, $" fmt=0x{drScene.RtFormat:X8} rtsize={drScene.RtW}x{drScene.RtH} st=0x{drScene.St:X8} dsfmt=0x{drScene.DsFormat:X8} store={(drScene.Flags & DrScStore) != 0} bgStencil={drScene.BgStencil} gamma={(drScene.Flags & DrScGamma) != 0} path={MsaaName(drScene.Msaa)} scale={drScene.Scale:0.##}\n");
     }
 
+    /// <summary>F8: the gl_ClipDistance elements the draw's vertex shader writes (" cd=written/filled:size", masks in
+    /// hex, bit k = element k, element 0 the far plane; filled = written 1.0 for a plane the program does not output
+    /// below its highest one), next to ucp=; nothing when no element is written (far plane not a clip distance).</summary>
+    internal static void AppendClipDistances(StringBuilder sb, CultureInfo invariant, byte written, byte filled)
+    {
+        if (written == 0)
+        {
+            return;
+        }
+
+        int size = 32 - System.Numerics.BitOperations.LeadingZeroCount((uint)written);
+        sb.Append(invariant, $" cd={written:X2}/{filled:X2}:{size}");
+    }
+
     private static void AppendDraw(StringBuilder sb, CultureInfo invariant, in DrDraw drDraw, DrFrameShot drFrameShot, long texBase, long present)
     {
         DrawState drawState = drDraw.State;

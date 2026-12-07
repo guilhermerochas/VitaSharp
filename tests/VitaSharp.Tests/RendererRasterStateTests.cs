@@ -105,6 +105,11 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
         new("user clip plane 0 = x", Cover.RightHalf, s_triangle, ClipPlanes: 0x01),
         new("user clip planes 0-3 = x, y, z, w", Cover.TopRight, s_triangle, ClipPlanes: 0x0F),
         new("user clip plane 0 = x, other winding", Cover.RightHalf, s_reversed, ClipPlanes: 0x01),
+        // planes with a gap below the highest one (only plane 3; planes 1-2): the planes the program does not output
+        // clip nothing, the ones it does read the next components in plane order
+        new("user clip plane 3 alone = x", Cover.RightHalf, s_triangle, ClipPlanes: 0x08),
+        new("user clip planes 1-2 = x, y", Cover.TopRight, s_triangle, ClipPlanes: 0x06),
+        new("user clip planes 0 and 2 = x, y", Cover.TopRight, s_triangle, ClipPlanes: 0x05),
     ];
 
     /// <summary>
@@ -146,6 +151,108 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
         Assert.True(failures.Count == 0, string.Join(" | ", failures));
     }
 
+    /// <summary>The F8 clip distances of each plane set of <see cref="s_cases"/> (desktop: the far plane is element 0):
+    /// written / filled with 1.0 masks and the array size, worked out by hand from the plane bits.</summary>
+    private static readonly Dictionary<uint, string> s_expectedClipDistances = new()
+    {
+        [0x01] = "cd=03/00:2",
+        [0x0F] = "cd=1F/00:5",
+        [0x08] = "cd=1F/0E:5",
+        [0x06] = "cd=0F/02:4",
+        [0x05] = "cd=0F/04:4",
+    };
+
+    /// <summary>The layout the F8 shows is the one the GLSL has: for every plane set (all 256) and far plane mode,
+    /// <see cref="ShaderGenerator.ClipDistances"/> names exactly the elements the generated vertex shader writes and the
+    /// ones it fills with 1.0; the size is the highest written element + 1.</summary>
+    [Fact]
+    public void TheClipDistanceLayoutIsTheOneTheGlslWrites()
+    {
+        for (uint planes = 0; planes <= 0xFF; planes++)
+        {
+            foreach (ShaderGenerator.FarPlaneClip mode in new[] { ShaderGenerator.FarPlaneClip.ClipDistance, ShaderGenerator.FarPlaneClip.Discard })
+            {
+                string glsl = VertexGlsl(planes, mode);
+                int written = 0, filled = 0, size = 0;
+                for (int index = 0; index < 8; index++)
+                {
+                    if (glsl.Contains($"gl_ClipDistance[{index}] = ", StringComparison.Ordinal))
+                    {
+                        written |= 1 << index;
+                        size = index + 1;
+                    }
+
+                    if (glsl.Contains($"gl_ClipDistance[{index}] = 1.0;", StringComparison.Ordinal))
+                    {
+                        filled |= 1 << index;
+                    }
+                }
+
+                ShaderGenerator.ClipDistanceLayout layout = ShaderGenerator.ClipDistances(planes, mode);
+                Assert.True(layout == new ShaderGenerator.ClipDistanceLayout((byte)written, (byte)filled, size), $"planes {planes:X2} {mode}: layout {layout}, GLSL writes {written:X2} fills {filled:X2} size {size}");
+            }
+        }
+    }
+
+    /// <summary>The draw ring (F8 drawring/*.txt) prints the same cd= as the draw list, and nothing without clip distances.</summary>
+    [Fact]
+    public void TheDrawRingPrintsTheClipDistancesOfADraw()
+    {
+        var sb = new System.Text.StringBuilder();
+        ShaderGenerator.ClipDistanceLayout gap = ShaderGenerator.ClipDistances(0x08, ShaderGenerator.FarPlaneClip.ClipDistance);
+        VulkanRenderer.AppendClipDistances(sb, System.Globalization.CultureInfo.InvariantCulture, gap.Written, gap.Filled);
+        Assert.Equal(" " + s_expectedClipDistances[0x08], sb.ToString());
+        sb.Clear();
+        ShaderGenerator.ClipDistanceLayout discard = ShaderGenerator.ClipDistances(0x08, ShaderGenerator.FarPlaneClip.Discard);
+        VulkanRenderer.AppendClipDistances(sb, System.Globalization.CultureInfo.InvariantCulture, discard.Written, discard.Filled);
+        Assert.Equal("", sb.ToString());
+    }
+
+    /// <summary>The F8 draw list (draws.txt) names the user clip planes each draw's vertex program turns on (ucp=, vo1 bits
+    /// 0-7 in hex; absent without planes), so a draw clipped wrongly can be told from the capture alone.</summary>
+    [SoftwareVulkanFact]
+    public void TheDrawTraceNamesTheUserClipPlanesOfEachDraw()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        string traceDir = Path.Combine(Path.GetTempPath(), "vitasharp-rasterstate-trace-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Render("rasterstatetrace", "-TileBased", out _, traceDir);
+            // one draw per case, numbered from 1 in case order; a draw the renderer skips (region clip all) has no line
+            string[] lines = File.ReadAllLines(Path.Combine(traceDir, "draws.txt"));
+            int planeDraws = 0;
+            for (int i = 0; i < s_cases.Length; i++)
+            {
+                string? draw = lines.FirstOrDefault(l => l.StartsWith($"[draw] id={i + 1} ", StringComparison.Ordinal));
+                if (draw == null)
+                {
+                    Assert.True(s_cases[i].Cover == Cover.Empty, $"{s_cases[i].Name}: no draw line");
+                    continue;
+                }
+
+                // with the planes, the clip distances the vertex shader writes: cd=written/filled:size (element 0 the far plane)
+                string expected = s_cases[i].ClipPlanes == 0 ? "" : $" ucp={s_cases[i].ClipPlanes:X2} {s_expectedClipDistances[s_cases[i].ClipPlanes]}";
+                Assert.True(expected.Length == 0 ? !draw.Contains(" ucp=", StringComparison.Ordinal) : draw.Contains(expected, StringComparison.Ordinal), $"{s_cases[i].Name}: {draw}");
+                planeDraws += expected.Length == 0 ? 0 : 1;
+            }
+
+            Assert.Equal(s_cases.Count(c => c.ClipPlanes != 0), planeDraws);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(traceDir, true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
     /// <summary>The generated vertex shader writes one clip distance per user clip plane, after the far plane's
     /// (index 0), from the output registers after the varyings; a program without planes writes only the far plane's.</summary>
     [Fact]
@@ -167,13 +274,49 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
     /// <summary>A program whose planes leave a gap (plane 3 without planes 0-2) still writes every clip distance below
     /// its highest one: an unwritten gl_ClipDistance element is undefined and may clip the whole draw (seen on the
     /// software device: the right half of a draw with plane 3 alone vanished in one run of two).</summary>
-    [Fact(Skip = "open bug (05/12/2026): planes with a gap leave gl_ClipDistance[1..3] unwritten; the fix changes the GLSL (GeneratorVersion bump), the lead decides")]
+    [Fact]
     public void AGapInTheUserClipPlanesLeavesNoClipDistanceUndefined()
     {
         string glsl = VertexGlsl(0x08, ShaderGenerator.FarPlaneClip.ClipDistance);
         for (int index = 0; index <= 4; index++)
         {
             Assert.Contains($"gl_ClipDistance[{index}] = ", glsl);
+        }
+    }
+
+    /// <summary>The contract per plane set: every element up to the highest plane is written once, a plane the program
+    /// outputs from its register, a plane it does not output (a gap) with 1.0 (inside: no plane on the Vita); nothing
+    /// above the highest plane is written, so sets without a gap (none, 0, 0-3, 0-7) keep the GLSL they had.</summary>
+    [Theory]
+    [InlineData(0x00u)]
+    [InlineData(0x01u)]
+    [InlineData(0x02u)]
+    [InlineData(0x0Fu)]
+    [InlineData(0x06u)]
+    [InlineData(0x08u)]
+    [InlineData(0x05u)]
+    [InlineData(0x80u)]
+    [InlineData(0xFFu)]
+    public void EachClipDistanceUpToTheHighestPlaneIsWrittenOnce(uint planes)
+    {
+        string glsl = VertexGlsl(planes, ShaderGenerator.FarPlaneClip.ClipDistance);
+        uint mapped = planes & 0x7F; // plane 7 has no element (8 clip distances, index 0 the far plane)
+        int highest = mapped == 0 ? -1 : 31 - System.Numerics.BitOperations.LeadingZeroCount(mapped);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(glsl, @"gl_ClipDistance\[0\] = "));
+        for (int plane = 0; plane < 8; plane++)
+        {
+            int index = plane + 1;
+            int writes = System.Text.RegularExpressions.Regex.Matches(glsl, $@"gl_ClipDistance\[{index}\] = ").Count;
+            bool filled = glsl.Contains($"gl_ClipDistance[{index}] = 1.0;", StringComparison.Ordinal);
+            if (index >= 8 || plane > highest)
+            {
+                Assert.True(writes == 0, $"planes {planes:X2}: gl_ClipDistance[{index}] written above the highest plane");
+            }
+            else
+            {
+                Assert.True(writes == 1, $"planes {planes:X2}: gl_ClipDistance[{index}] written {writes} times");
+                Assert.True(filled == ((planes & (1u << plane)) == 0), $"planes {planes:X2}: gl_ClipDistance[{index}] filled with 1.0 = {filled}");
+            }
         }
     }
 
@@ -283,7 +426,7 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
     /// <summary>The workload's vertex program with user clip planes <paramref name="planes"/> (vo1 bits 0-7): the
     /// third instruction writes the vertex to o8-o11, the registers after position and texture coordinate 0 where
     /// the plane distances are read in plane order.</summary>
-    private static byte[] ClipPlaneVertexGxp(uint planes)
+    internal static byte[] ClipPlaneVertexGxp(uint planes)
     {
         byte[] plain = RendererTextureTests.VertexGxp();
         ulong[] code = [.. RendererTextureTests.s_vertexCode, UsseEncoding.MovF32OutputFromPa(8, 0)];
@@ -302,7 +445,7 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
         return d;
     }
 
-    private List<byte[]> Render(string tag, string gpuQuirks, out byte[] empty)
+    private List<byte[]> Render(string tag, string gpuQuirks, out byte[] empty, string? traceDir = null)
     {
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-rasterstate-" + Guid.NewGuid().ToString("N"));
         try
@@ -324,8 +467,25 @@ public sealed class RendererRasterStateTests(GuestMemoryFixture fx)
                     RendererTextureTests.Workload workload = new(harness);
                     try
                     {
+                        DiagnosticCaptureResult? trace = null;
+                        using var traceDone = new ManualResetEventSlim();
+                        if (traceDir != null)
+                        {
+                            harness.Emu.Gpu.Submit(new CallbackCommand { Action = () => renderer.BeginDrawTrace(traceDir, "raster state trace", renderer.PresentCount, result => { trace = result; traceDone.Set(); }) });
+                        }
+
                         DrawCases(harness, workload);
+                        if (traceDir != null)
+                        {
+                            harness.Emu.Gpu.Submit(new CallbackCommand { Action = renderer.EndDrawTrace });
+                        }
+
                         harness.Emu.Gpu.WaitIdle();
+                        if (traceDir != null)
+                        {
+                            Assert.True(traceDone.Wait(60_000), "the draw trace did not complete");
+                            Assert.Null(trace!.Error);
+                        }
                     }
                     finally
                     {
