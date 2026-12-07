@@ -2302,6 +2302,15 @@ public sealed unsafe partial class VulkanRenderer
         }
 
         sb.Append($" blend={(gxmBlendInfo is { } bb ? $"{bb.ColorMask:X}:{bb.ColorFunc}/{bb.ColorSrc}/{bb.ColorDst}" : "none")} fragEn={drawState.Front.FragmentEnabled} cull={drawState.CullMode} twoSided={drawState.TwoSided} depth={drawState.Front.DepthFunc}/{drawState.Front.DepthWrite} bias={drawState.Front.DepthBiasFactor}/{drawState.Front.DepthBiasUnits} st={StencilText(drawState.Front.Stencil)}/{StencilText(drawState.Back.Stencil)} vp={drawState.ViewportEnabled}({drawState.VpOffX},{drawState.VpOffY},{drawState.VpScaleX},{drawState.VpScaleY},{drawState.VpOffZ},{drawState.VpScaleZ}) clip={drawState.RegionClipMode}[{drawState.ClipMinX},{drawState.ClipMinY}-{drawState.ClipMaxX},{drawState.ClipMaxY}]");
+        uint userClipPlanes = d.VertexProgram.Info.Program.VertexOutputs1 & 0xFF;
+        if (userClipPlanes != 0)
+        {
+            // user clip planes of the vertex program (vo1 bits 0-7, plane 0 = bit 0)
+            sb.Append($" ucp={userClipPlanes:X2}");
+            Core.Gxm.Shader.ShaderGenerator.ClipDistanceLayout clipLayout = Core.Gxm.Shader.ShaderGenerator.ClipDistances(userClipPlanes, _generatorOptions.FarPlane);
+            AppendClipDistances(sb, System.Globalization.CultureInfo.InvariantCulture, clipLayout.Written, clipLayout.Filled);
+        }
+
         for (int i = 0; i < 16; i++)
         {
             if ((d.FragmentProgram.Info.TexturesUsed & (1u << i)) != 0)

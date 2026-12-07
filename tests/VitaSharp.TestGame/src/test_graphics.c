@@ -1830,6 +1830,58 @@ static void check_msaa(Offscreen *target)
     gfx_offscreen_destroy(&msaaTarget);
 }
 
+/* User clip planes (vertex outputs 1 bits 0-7): a draw is clipped where an active plane's distance is negative; the
+ * distances are the vertex components x, y, z, w in plane order. A plane the program does not output clips nothing,
+ * also below a higher active plane (a gap: only plane 3, planes 1-2). Quadrants: TL TR BL BR, 1 = covered. */
+typedef struct ClipPlaneCase
+{
+    const char *name;
+    uint32_t planes;
+    int covered[4];
+} ClipPlaneCase;
+
+static const ClipPlaneCase CLIP_PLANE_CASES[] = {
+    {"clip_planes_none", 0x00, {1, 1, 1, 1}},
+    {"clip_plane_0", 0x01, {0, 1, 0, 1}},
+    {"clip_planes_0_3", 0x0F, {0, 1, 0, 0}},
+    {"clip_planes_gap_1", 0x02, {0, 1, 0, 1}},
+    {"clip_planes_gap_3", 0x08, {0, 1, 0, 1}},
+    {"clip_planes_gap_1_2", 0x06, {0, 1, 0, 0}},
+    {"clip_planes_gap_0_2", 0x05, {0, 1, 0, 0}},
+};
+
+static void check_user_clip_planes(Offscreen *target)
+{
+    /* (-1, -1), (3, -1), (-1, 3) in clip coordinates: the whole target, z 0.5, w 1 */
+    static const float triangle[12] = {-1.0f, -1.0f, 0.5f, 1.0f, 3.0f, -1.0f, 0.5f, 1.0f, -1.0f, 3.0f, 0.5f, 1.0f};
+    static const int samples[4][2] = {{16, 16}, {48, 16}, {16, 48}, {48, 48}};
+    for (size_t index = 0; index < ARRAY_COUNT(CLIP_PLANE_CASES); index++)
+    {
+        const ClipPlaneCase *clipCase = &CLIP_PLANE_CASES[index];
+        gfx_offscreen_begin(target);
+        gfx_clear(RGBA(0, 0, 0, 255));
+        gfx_set_blend(BLEND_NONE);
+        bool drawn = gfx_draw_clip_planes(clipCase->planes, triangle, 3, RGBA(0, 255, 0, 255));
+        gfx_offscreen_end(target);
+        if (!drawn)
+        {
+            result_add(AREA, clipCase->name, RESULT_FAIL, "the clip-plane vertex program was not created");
+            continue;
+        }
+        bool pass = true;
+        uint32_t pixels[4];
+        for (int quadrant = 0; quadrant < 4; quadrant++)
+        {
+            pixels[quadrant] = gfx_offscreen_pixel(target, samples[quadrant][0], samples[quadrant][1]);
+            bool expectCovered = clipCase->covered[quadrant] != 0;
+            pass = pass && color_near(pixels[quadrant], 0, expectCovered ? 255 : 0, 0, 255, 0);
+        }
+        result_check(AREA, clipCase->name, pass, "planes %02X: TL %08X TR %08X BL %08X BR %08X",
+                     (unsigned int)clipCase->planes, (unsigned int)pixels[0], (unsigned int)pixels[1],
+                     (unsigned int)pixels[2], (unsigned int)pixels[3]);
+    }
+}
+
 void test_graphics_run(void)
 {
     results_clear_area(AREA);
@@ -1857,6 +1909,7 @@ void test_graphics_run(void)
     test_graphics_near_run();
     test_graphics_c10_run();
     test_graphics_chain_run();
+    check_user_clip_planes(&target);
     gfx_offscreen_destroy(&target);
     gfx_free_gpu(g_textureUid, g_textureMemory);
     g_textureUid = -1;
