@@ -1,7 +1,8 @@
 /*
  * System: RTC and calendar helpers, system parameters (language, enter button, time zone, date format), power and
  * battery, display refresh, memory, network presence (no traffic), the system-only registry syscalls and shader
- * compiler module refused to a game, Near without a shell, and the message and IME dialogs.
+ * compiler module refused to a game, Near without a shell, SceNpBasic's friend list contract, and the message and IME
+ * dialogs.
  */
 #include <stdio.h>
 #include <string.h>
@@ -817,6 +818,48 @@ static void check_near(void)
     }
 }
 
+/* SceNpBasic (np_basic.suprx: a SceIpmi client of the system's NP service) */
+int sceNpBasicInit(void *option);
+int sceNpBasicTerm(void);
+int sceNpBasicGetFriendListEntryCount(unsigned int *count);
+int sceNpBasicGetFriendListEntries(unsigned int start, void *entries, unsigned int num, unsigned int *retrieved);
+
+#define NP_BASIC_ERROR_INVALID_ARGUMENT 0x80551D02
+#define NP_BASIC_ERROR_NOT_INITIALIZED 0x80551D04
+#define NP_BASIC_ERROR_ALREADY_INITIALIZED 0x80551D05
+#define NP_ID_SIZE 0x24
+
+static uint8_t g_npFriendEntries[4][NP_ID_SIZE];
+
+/*
+ * FW 3.74 np_basic keeps one "initialised" byte: before sceNpBasicInit the friend list is 0x80551D04, a second init
+ * 0x80551D05, a start past 99 0x80551D02, after sceNpBasicTerm 0x80551D04 again. Initialised, the list of a console
+ * without friends is empty (count 0), as the emulated NP service answers.
+ */
+static void check_np_basic_friend_list(void)
+{
+    sceSysmoduleLoadModule(SCE_SYSMODULE_NP_BASIC);
+    unsigned int count = 0xFFFFFFFF;
+    unsigned int retrieved = 0xFFFFFFFF;
+    int beforeInit = sceNpBasicGetFriendListEntryCount(&count);
+    int init = sceNpBasicInit(NULL);
+    int secondInit = sceNpBasicInit(NULL);
+    int countResult = sceNpBasicGetFriendListEntryCount(&count);
+    int pastLast = sceNpBasicGetFriendListEntries(100, g_npFriendEntries, 4, &retrieved);
+    int term = sceNpBasicTerm();
+    unsigned int countAfterTerm = 0xFFFFFFFF;
+    int afterTerm = sceNpBasicGetFriendListEntryCount(&countAfterTerm);
+    result_check(AREA, "npbasic_friend_list_contract",
+                 beforeInit == (int)NP_BASIC_ERROR_NOT_INITIALIZED && init == 0 &&
+                     secondInit == (int)NP_BASIC_ERROR_ALREADY_INITIALIZED && countResult == 0 && count == 0 &&
+                     pastLast == (int)NP_BASIC_ERROR_INVALID_ARGUMENT && retrieved == 0xFFFFFFFF && term == 0 &&
+                     afterTerm == (int)NP_BASIC_ERROR_NOT_INITIALIZED,
+                 "before init 0x%08X, init 0x%08X, again 0x%08X, count 0x%08X (%u), start 100 0x%08X, term 0x%08X, "
+                 "after term 0x%08X",
+                 (unsigned int)beforeInit, (unsigned int)init, (unsigned int)secondInit, (unsigned int)countResult, count,
+                 (unsigned int)pastLast, (unsigned int)term, (unsigned int)afterTerm);
+}
+
 void test_system_run(bool withDialogs)
 {
     if (!withDialogs)
@@ -839,6 +882,7 @@ void test_system_run(bool withDialogs)
         check_marlin_refused();
         check_near();
         check_gamecard_slot_without_image();
+        check_np_basic_friend_list();
         return;
     }
     app_show_progress("System", "message dialog ...");

@@ -196,6 +196,11 @@ public static class CaptureContext
         sb.AppendLine($"screen: {Input.InputWaitMonitor.Describe()}");
         // the keyboard a game opens itself (Hle/Modules/Ime.Capture.cs): report.txt's "Screen state"
         sb.AppendLine(Hle.Modules.Ime.CaptureLine(vitaSystem.Processes));
+        // whether SceNpBasic is initialised and the last error its friend and block lists returned (Hle/Modules/NpBasic.Lists.cs)
+        if (Hle.Modules.NpSocial.BasicCaptureLine(emu) is { } npBasic)
+        {
+            sb.AppendLine(npBasic);
+        }
         if (RearCameraInfo is { } rearCamera)
         {
             sb.AppendLine("rear camera: " + rearCamera());

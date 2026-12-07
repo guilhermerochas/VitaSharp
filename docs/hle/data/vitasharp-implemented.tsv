@@ -7052,11 +7052,11 @@
 0xFB1B7762	NID_FB1B7762	NpSocial	SceNpBasic	-
 0x20146AEC	sceNpBasicCheckCallback	Np	SceNpBasic	vh
 0xF51545D8	sceNpBasicCheckIfPlayerIsBlocked	NpSocial	SceNpBasic	vh
-0x1211AE8E	sceNpBasicGetBlockListEntries	Np	SceNpBasic	vh
-0x407E1E6F	sceNpBasicGetBlockListEntryCount	Np	SceNpBasic	vh
+0x1211AE8E	sceNpBasicGetBlockListEntries	NpSocial	SceNpBasic	vh
+0x407E1E6F	sceNpBasicGetBlockListEntryCount	NpSocial	SceNpBasic	vh
 0x9A9E2021	sceNpBasicGetFriendContextState	NpSocial	SceNpBasic	vh
-0xFF07E787	sceNpBasicGetFriendListEntries	Np	SceNpBasic	vh
-0xDF41F308	sceNpBasicGetFriendListEntryCount	Np	SceNpBasic	vh
+0xFF07E787	sceNpBasicGetFriendListEntries	NpSocial	SceNpBasic	vh
+0xDF41F308	sceNpBasicGetFriendListEntryCount	NpSocial	SceNpBasic	vh
 0x5183A4B5	sceNpBasicGetFriendOnlineStatus	NpSocial	SceNpBasic	vh
 0x91BF63CB	sceNpBasicGetFriendRequestEntries	NpSocial	SceNpBasic	vh
 0xFE98E45A	sceNpBasicGetFriendRequestEntryCount	NpSocial	SceNpBasic	vh
@@ -7066,7 +7066,7 @@
 0xFB0F7FDF	sceNpBasicGetPlaySessionLogSize	NpSocial	SceNpBasic	vh
 0x3700E00C	sceNpBasicGetRequestedFriendRequestEntries	NpSocial	SceNpBasic	vh
 0xB9041420	sceNpBasicGetRequestedFriendRequestEntryCount	NpSocial	SceNpBasic	vh
-0xEFB91A99	sceNpBasicInit	Np	SceNpBasic	vh
+0xEFB91A99	sceNpBasicInit	NpSocial	SceNpBasic	vh
 0x8C90CC09	sceNpBasicJoinGameAckResponseSend	Np	SceNpBasic	vh
 0x3B0A7F47	sceNpBasicRecordPlaySessionLog	Np	SceNpBasic	vh
 0x26E6E048	sceNpBasicRegisterHandler	Np	SceNpBasic	vh
@@ -7074,7 +7074,7 @@
 0xE02A445C	sceNpBasicRegisterJoinGameAckHandler	Np	SceNpBasic	vh
 0x7A5020A5	sceNpBasicSendInGameDataMessage	Np	SceNpBasic	vh
 0x51D75562	sceNpBasicSetInGamePresence	Np	SceNpBasic	vh
-0x389BCB3B	sceNpBasicTerm	Np	SceNpBasic	vh
+0x389BCB3B	sceNpBasicTerm	NpSocial	SceNpBasic	vh
 0x050AE072	sceNpBasicUnregisterHandler	Np	SceNpBasic	vh
 0x363FF161	sceNpBasicUnregisterInGameDataMessageHandler	Np	SceNpBasic	vh
 0x2A764628	sceNpBasicUnregisterJoinGameAckHandler	Np	SceNpBasic	vh
