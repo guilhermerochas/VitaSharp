@@ -181,4 +181,5 @@ void test_audio_run(void)
     {
         sceAudioOutReleasePort(voicePort);
     }
+    test_ngs_run();
 }

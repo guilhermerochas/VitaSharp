@@ -66,6 +66,9 @@ public static class AudioDiagnostics
     private static readonly ConcurrentQueue<PortStats> s_closed = new();
     /// <summary>NGS systems and decoder streams (AvPlayer, Atrac, Audiodec): key -> description.</summary>
     private static readonly ConcurrentDictionary<string, string> s_streams = new();
+    /// <summary>Lines describing a stream's current state (an NGS system's voices and routings), asked for only when a
+    /// capture or a report is written: key -> describer.</summary>
+    private static readonly ConcurrentDictionary<string, Func<IEnumerable<string>>> s_streamDetails = new();
 
     /// <summary>Host output device description (backend, mixer rate, update size, buffering, latency).</summary>
     public static Func<string>? DeviceInfo { get; set; }
@@ -307,8 +310,43 @@ public static class AudioDiagnostics
         }
     }
 
+    /// <summary>Sets the describer of an open stream's state, called when a capture or a report is written.</summary>
+    public static void StreamDetails(string key, Func<IEnumerable<string>> describer)
+    {
+        s_streamDetails[key] = describer;
+    }
+
+    /// <summary>The open streams for a capture: each description followed by its detail lines (indented).</summary>
+    public static List<string> StreamLines()
+    {
+        var lines = new List<string>();
+        foreach (KeyValuePair<string, string> s in s_streams.OrderBy(k => k.Key))
+        {
+            lines.Add(s.Value);
+            if (!s_streamDetails.TryGetValue(s.Key, out Func<IEnumerable<string>>? describer))
+            {
+                continue;
+            }
+
+            try
+            {
+                foreach (string line in describer())
+                {
+                    lines.Add("  " + line);
+                }
+            }
+            catch (Exception e)
+            {
+                lines.Add($"  (state not readable: {e.GetType().Name})");
+            }
+        }
+
+        return lines;
+    }
+
     public static void StreamClosed(string key)
     {
+        s_streamDetails.TryRemove(key, out _);
         if (s_streams.TryRemove(key, out string? d) && DebugMode.Enabled)
         {
             Log.Info($"[dbg] {Frame} AUDIO release {d}");
@@ -539,9 +577,9 @@ public static class AudioDiagnostics
         }
 
         sb.AppendLine("NGS systems and decoder streams:");
-        foreach (KeyValuePair<string, string> s in s_streams.OrderBy(k => k.Key))
+        foreach (string s in StreamLines())
         {
-            sb.AppendLine("  " + s.Value);
+            sb.AppendLine("  " + s);
         }
 
         sb.AppendLine("microphone (format and pace only; its samples are never in a capture unless asked for):");

@@ -441,9 +441,9 @@ public static class CaptureContext
             lines.Add(FormattableString.Invariant($"audio: voice ports and microphone: pid 0x{vitaSystem.VoiceOwner:X}, system's chat pid 0x{vitaSystem.SystemChatPid:X}"));
         }
 
-        foreach (string s in AudioDiagnostics.StreamDescriptions())
+        foreach (string s in AudioDiagnostics.StreamLines())
         {
-            lines.Add("audio: decoder/stream " + s);
+            lines.Add(s.StartsWith(' ') ? "audio:   " + s.TrimStart() : "audio: decoder/stream " + s);
         }
 
         return lines;

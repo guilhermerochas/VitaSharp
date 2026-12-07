@@ -138,6 +138,7 @@ public sealed partial class Ngs : HleModule
         outSystem.Value = memspace;
         Log.Info($"NGS system: granularity {s.Granularity}, {s.SampleRate} Hz, {s.MaxVoices} voices");
         AudioDiagnostics.StreamOpened($"ngs:{memspace:X8}", $"NGS system 0x{memspace:X8}: granularity {s.Granularity}, {s.SampleRate} Hz, {s.MaxVoices} voices");
+        AudioDiagnostics.StreamDetails($"ngs:{memspace:X8}", () => DescribeGraph(s));
         return OK;
     }
 
@@ -968,13 +969,45 @@ public sealed partial class Ngs : HleModule
         return false;
     }
 
+    /// <summary>
+    /// Mixes the voice's product into the input of every destination routed from each of its outputs. A definition
+    /// with several outputs (Simple and Scream 2, the ATRAC9 and player templates 4) ends in one module per output
+    /// (the filters, the equalizers) that all carry the voice's sound; with those modules passthrough here every
+    /// output carries the product (Vita3K: the equalizer copies product 0 to 1-3, the scheduler delivers each output
+    /// of the definition). Only output 0 was delivered before: Rayman Legends routes its sound effects from output 1
+    /// and they never reached the master buss. Busses have one output: their other rows stay undelivered as before.
+    /// </summary>
     static void Deliver(NgsVoice v, ReadOnlySpan<NgsVoice> queue)
+    {
+        int outputs = (int)Math.Min(v.Rack.OutputCount, (uint)v.Patches.Length);
+        if (outputs < 1)
+        {
+            outputs = 1;
+        }
+
+        bool delivered = false;
+        for (int output = 0; output < outputs; output++)
+        {
+            delivered |= DeliverOutput(v, v.Patches[output], queue);
+        }
+
+        v.ProducedTicks++;
+        if (delivered)
+        {
+            v.DeliveredTicks++;
+        }
+    }
+
+    /// <summary>Mixes the product into the routings of one output; true when a playing destination took it.</summary>
+    static bool DeliverOutput(NgsVoice v, NgsPatch?[] patches, ReadOnlySpan<NgsVoice> queue)
     {
         var src = v.Product!;
         int g = v.Rack.System.Granularity;
-        foreach (var p in v.Patches[0])
+        bool delivered = false;
+        foreach (var p in patches)
         {
             if (p is not { Active: true } || !Contains(queue, p.Dest)) continue;
+            delivered = true;
             var dst = p.Dest.Input;
             float m00 = p.Volume[0, 0], m01 = p.Volume[0, 1], m10 = p.Volume[1, 0], m11 = p.Volume[1, 1];
             if (v.Rack.ChannelsPerVoice == 1) { m10 = 0; m11 = 0; }
@@ -989,6 +1022,8 @@ public sealed partial class Ngs : HleModule
                 d[k + 1] = b < -1f ? -1f : b > 1f ? 1f : b;
             }
         }
+
+        return delivered;
     }
 
     bool Process(NgsVoice v, NgsModuleData m)

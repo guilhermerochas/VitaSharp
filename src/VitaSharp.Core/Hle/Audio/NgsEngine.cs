@@ -110,6 +110,8 @@ public sealed class NgsVoice
     public float[] Input = [];
     public float[]? Product;
     public uint FinishedCallback, FinishedUserData;
+    /// <summary>Diagnostics (F8): updates that rendered a product, and those where a playing destination took it.</summary>
+    public long ProducedTicks, DeliveredTicks;
 }
 
 public sealed class NgsRack
