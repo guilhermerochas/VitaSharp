@@ -818,6 +818,22 @@ public sealed unsafe partial class VulkanRenderer
     }
 
     /// <summary>
+    /// Whether a tiled texture <paramref name="offsetBytes"/> into a tiled surface reads whole rows of it, and from which
+    /// row. Not matched yet: every tiled texture inside a surface reads guest memory (the behaviour before the fix).
+    /// </summary>
+    internal static bool TiledRowsOfSurface(uint offsetBytes, uint texWidth, uint texHeight, uint surfaceStride, uint surfaceWidth, uint surfaceHeight,
+        int bytesPerPixel, out uint firstRow)
+    {
+        firstRow = 0;
+        return false;
+    }
+
+    /// <summary>The log line for a texture inside a rendered surface that matches none of its layouts. Not written yet
+    /// (the behaviour before the fix): empty.</summary>
+    internal static string RenderTargetLayoutMissNote(uint texAddr, uint texWidth, uint texHeight, uint texType, uint surfaceAddr, uint surfaceWidth,
+        uint surfaceHeight, uint surfaceStride, bool writtenBack) => string.Empty;
+
+    /// <summary>
     /// The memory a texture reads inside a colour surface was written (by the CPU, a file read, a DMA copy...) after the
     /// surface was last rendered: that memory holds the newer content, not the surface. Memory is reused: WRC 4 renders
     /// its menus into a 960x544 surface and later loads the car's 1024x1024 livery texture into the same memory; sampling
