@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=6286676cb1f80e26be30f4bf3e8e0a7ac3bf58b81441ea75883c548771b1f979 -->
+<!-- pair: user-guide.md sha256=58539d8e9e110abb2115b2f51207c12bb458d40d15f6dd61180d7e9f0c10ece2 -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
