@@ -257,7 +257,9 @@ public static class EnvVars
     /// otherwise (VulkanRenderer.PassTime.cs).</summary>
     public const string GpuPassTime = "VITASHARP_GPU_PASS_TIME";
     public const string GpuProfile = "VITASHARP_GPU_PROFILE";
-    /// <summary>Index or part of the name of the Vulkan physical device to render with (default: the discrete GPU).</summary>
+    /// <summary>Index or part of the name of the Vulkan physical device to render with (default: the discrete GPU).
+    /// Wins over the launcher's "GPU" option (--gpu=); a value that matches no usable device falls back to that option,
+    /// then to the automatic order (Core/Gpu/GpuDeviceChoice.cs).</summary>
     public const string GpuDevice = "VITASHARP_GPU_DEVICE";
     public const string GpuQuirks = "VITASHARP_GPU_QUIRKS";
     /// <summary>The PSP compat core's GE: =own draws on a Vulkan device of its own; unset or anything else, on the

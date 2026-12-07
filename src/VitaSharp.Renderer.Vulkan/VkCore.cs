@@ -143,7 +143,9 @@ public sealed unsafe class VkCore : IDisposable
 
     /// <param name="gpuProfile">adreno|mali|desktop: behave as that device class (--gpu-profile); null = VITASHARP_GPU_PROFILE</param>
     /// <param name="gpuQuirks">quirks forced on (+Name) or off (-Name), as VITASHARP_GPU_QUIRKS; null = that variable</param>
-    public VkCore(IPresentationSurface? surface, bool validation, string? gpuProfile = null, string? gpuQuirks = null)
+    /// <param name="gpuDevice">the launcher's "GPU" choice (--gpu=: a device name or index); null or empty = automatic.
+    /// VITASHARP_GPU_DEVICE wins over it (GpuDeviceChoice)</param>
+    public VkCore(IPresentationSurface? surface, bool validation, string? gpuProfile = null, string? gpuQuirks = null, string? gpuDevice = null)
     {
         CreateInstance(surface, validation);
         if (surface != null)
@@ -152,7 +154,7 @@ public sealed unsafe class VkCore : IDisposable
             SurfaceExt = khrSurface;
             Surface = surface.CreateSurface(Vk, Instance);
         }
-        PickDevice();
+        PickDevice(gpuDevice);
         CreateDevice(surface != null, GpuQuirkTable.ParseProfile(gpuProfile ?? Environment.GetEnvironmentVariable(EnvVars.GpuProfile)), gpuQuirks ?? Environment.GetEnvironmentVariable(EnvVars.GpuQuirks));
         DepthFormat = PickDepthFormat();
     }
@@ -330,60 +332,98 @@ public sealed unsafe class VkCore : IDisposable
         return Vk.False;
     }
 
-    private void PickDevice()
+    /// <summary>Every physical device the instance enumerates (name, kind, Vulkan version), in enumeration order.</summary>
+    public IReadOnlyList<GpuDeviceSummary> AvailableDevices { get; private set; } = [];
+
+    /// <summary>How <see cref="Physical"/> was chosen (GpuDeviceChoice: VITASHARP_GPU_DEVICE, --gpu=, automatic).</summary>
+    public GpuDeviceSelection DeviceSelection { get; private set; } = new(-1, GpuDeviceSource.Automatic, []);
+
+    /// <summary>The device kind of a VkPhysicalDeviceType.</summary>
+    internal static GpuDeviceKind KindOf(PhysicalDeviceType type) => type switch
+    {
+        PhysicalDeviceType.DiscreteGpu => GpuDeviceKind.Discrete,
+        PhysicalDeviceType.IntegratedGpu => GpuDeviceKind.Integrated,
+        PhysicalDeviceType.VirtualGpu => GpuDeviceKind.Virtual,
+        PhysicalDeviceType.Cpu => GpuDeviceKind.Cpu,
+        _ => GpuDeviceKind.Other,
+    };
+
+    private PhysicalDevice[] EnumerateDevices()
     {
         uint count = 0;
         Vk.EnumeratePhysicalDevices(Instance, ref count, null);
+        var devices = new PhysicalDevice[count];
         if (count == 0)
         {
-            throw new InvalidOperationException("No Vulkan device found");
+            return devices;
         }
 
-        var devices = new PhysicalDevice[count];
         fixed (PhysicalDevice* p = devices)
         {
             Vk.EnumeratePhysicalDevices(Instance, ref count, p);
         }
 
-        PhysicalDevice best = default;
-        int bestScore = int.MinValue;
-        var rejected = new List<string>();
-        foreach (PhysicalDevice physicalDevice in devices)
-        {
-            Vk.GetPhysicalDeviceProperties(physicalDevice, out PhysicalDeviceProperties props);
-            // Vulkan 1.1 is the minimum: older devices render with render passes and static pipeline state
-            // (GpuQuirk.RenderPasses); 1.3 devices are preferred within a device type
-            if (props.ApiVersion < Vk.Version11)
-            {
-                rejected.Add($"{Marshal.PtrToStringAnsi((nint)props.DeviceName)} (Vulkan {props.ApiVersion >> 22}.{(props.ApiVersion >> 12) & 0x3FF})");
-                continue;
-            }
-            int score = props.DeviceType switch
-            {
-                PhysicalDeviceType.DiscreteGpu => 3000,
-                PhysicalDeviceType.IntegratedGpu => 2000,
-                _ => 1000,
-            } + (props.ApiVersion >= Vk.Version13 ? 100 : 0);
-            // VITASHARP_GPU_DEVICE=<index or name part>: pick a specific device (an integrated GPU with ASTC, say)
-            if (s_deviceFilter is { } want && !(int.TryParse(want, out int wi) ? wi == Array.IndexOf(devices, physicalDevice)
-                    : (Marshal.PtrToStringAnsi((nint)props.DeviceName) ?? "").Contains(want, StringComparison.OrdinalIgnoreCase)))
-            {
-                score -= 10000;
-            }
+        return devices;
+    }
 
-            if (score > bestScore)
-            {
-                bestScore = score;
-                best = physicalDevice;
-            }
-        }
-        if (best.Handle == 0)
+    private GpuDeviceSummary Describe(PhysicalDevice physicalDevice)
+    {
+        Vk.GetPhysicalDeviceProperties(physicalDevice, out PhysicalDeviceProperties props);
+        return new GpuDeviceSummary(Marshal.PtrToStringAnsi((nint)props.DeviceName) ?? "", KindOf(props.DeviceType), props.ApiVersion);
+    }
+
+    /// <summary>The Vulkan devices of this PC (the launcher's "GPU" list, the gpus command), from an instance of its
+    /// own with no surface; empty when there is no Vulkan loader or driver.</summary>
+    public static IReadOnlyList<GpuDeviceSummary> ListDevices()
+    {
+        try
         {
+            using var core = new VkCore();
+            return core.AvailableDevices;
+        }
+        catch (Exception e) when (e is InvalidOperationException or DllNotFoundException or EntryPointNotFoundException or PlatformNotSupportedException)
+        {
+            Log.Warn($"Vulkan devices could not be listed: {e.Message}");
+            return [];
+        }
+    }
+
+    /// <summary>An instance only, for <see cref="ListDevices"/>: the devices are enumerated, none is opened.</summary>
+    private VkCore()
+    {
+        CreateInstance(null, false);
+        AvailableDevices = EnumerateDevices().Select(Describe).ToArray();
+    }
+
+    private void PickDevice(string? gpuDevice)
+    {
+        PhysicalDevice[] devices = EnumerateDevices();
+        if (devices.Length == 0)
+        {
+            throw new InvalidOperationException("No Vulkan device found");
+        }
+
+        GpuDeviceSummary[] infos = devices.Select(Describe).ToArray();
+        AvailableDevices = infos;
+        // VITASHARP_GPU_DEVICE wins over the launcher's "GPU" option (--gpu=); either may be a device index or a name
+        // (an integrated GPU with ASTC, say); a request that matches nothing falls back to the next (GpuDeviceChoice).
+        // Vulkan 1.1 is the minimum: older devices render with render passes and static pipeline state
+        // (GpuQuirk.RenderPasses); 1.3 devices are preferred within a device type
+        GpuDeviceSelection selection = GpuDeviceChoice.Select(infos, s_deviceFilter, null);
+        DeviceSelection = selection;
+        foreach (string request in selection.NotFound)
+        {
+            Log.Warn($"GPU {request} matches no usable Vulkan device: the next choice decides ({GpuDeviceChoice.DescribeDevices(infos, -1)})");
+        }
+
+        if (selection.Index < 0)
+        {
+            string[] rejected = infos.Select(d => $"{d.Name} (Vulkan {d.ApiText})").ToArray();
             throw new InvalidOperationException($"No Vulkan 1.1 capable device found (found: {string.Join(", ", rejected)}). " +
                                                 (OperatingSystem.IsMacOS() ? "MoltenVK 1.3 or newer is required. " : "") + VulkanLoader.InstallHint());
         }
 
-        Physical = best;
+        Physical = devices[selection.Index];
         Vk.GetPhysicalDeviceProperties(Physical, out Properties);
         Vk.GetPhysicalDeviceMemoryProperties(Physical, out MemoryProperties);
         fixed (byte* n = Properties.DeviceName)
@@ -392,6 +432,8 @@ public sealed unsafe class VkCore : IDisposable
         }
 
         Log.Info($"Vulkan device: {DeviceName} (API {Properties.ApiVersion >> 22}.{(Properties.ApiVersion >> 12) & 0x3FF})");
+        Log.Info(GpuDeviceChoice.DescribeChoice(infos, selection));
+        Log.Info(GpuDeviceChoice.DescribeDevices(infos, selection.Index));
     }
 
     private const string RoaaExt = "VK_EXT_rasterization_order_attachment_access", RoaaArm = "VK_ARM_rasterization_order_attachment_access";
@@ -1713,8 +1755,13 @@ public sealed unsafe class VkCore : IDisposable
             return;
         }
 
-        WaitIdle();
-        Vk.DestroyDevice(Device, null);
+        // (the instance-only core of ListDevices opened no device)
+        if (Device.Handle != 0)
+        {
+            WaitIdle();
+            Vk.DestroyDevice(Device, null);
+        }
+
         if (Surface.Handle != 0)
         {
             SurfaceExt?.DestroySurface(Instance, Surface, null);

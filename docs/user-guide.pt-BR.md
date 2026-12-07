@@ -102,6 +102,19 @@ interna** (50%-4x). A escolha do próprio jogo na página dele (inclusive a nati
 **Padrão (...)** com o valor geral. A tela de carregamento mostra a resolução com que o jogo abre, e o log da sessão
 tem a linha `Internal resolution: ...`. `F1` / `Shift+F1` mudam a resolução na sessão atual.
 
+**GPU** (launcher: **Configurações > Gráficos > GPU**, e a página de cada jogo; `--gpu=<nome|índice>`): a placa de
+vídeo com que o jogo renderiza. A lista tem todos os dispositivos Vulkan do PC com o tipo (dedicada, integrada,
+software) e **Automático**, o padrão: a dedicada, depois a integrada, depois o resto, com Vulkan 1.3 primeiro dentro
+de cada tipo. A escolha do próprio jogo vence a geral. O dispositivo é guardado pelo nome; se ele não existir mais
+(retirado, ou renomeado por uma atualização do driver) o jogo abre com a escolha automática e o log avisa, e o launcher
+continua mostrando-o como "não encontrada". `VITASHARP_GPU_DEVICE=<índice ou parte do nome>` vence a opção.
+`VitaSharp.Desktop gpus` lista os dispositivos com os índices e o que um jogo usaria. As linhas de log
+`GPU choice: ...` (o dispositivo, e se veio da ordem automática, da opção ou da variável) e `GPU devices: ...` (todos
+os dispositivos), também no report da captura F8, dizem o que foi usado. Num notebook com duas GPUs a dedicada é mais
+rápida e a integrada gasta menos bateria; a preferência de GPU por aplicativo do próprio sistema (configurações de
+gráficos do Windows, `DRI_PRIME`/`__NV_PRIME_RENDER_OFFLOAD` no Linux) pode mudar quais dispositivos o driver mostra.
+Nada extra para instalar: Windows, Linux e macOS (o MoltenVK lista as GPUs do Mac do mesmo jeito).
+
 **Janela de carregamento.** O clique num jogo abre a janela dele na hora (960x544 vezes o `--scale`), antes de o
 processo do jogo fazer qualquer parte da inicialização, com a imagem de abertura do jogo (`sce_sys/pic0.png`), o ícone
 e o nome, a etapa atual (firmware, controles, áudio, GPU, o jogo, o cache de shaders, o código ARM) com uma barra e,
