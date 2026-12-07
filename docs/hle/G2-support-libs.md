@@ -135,7 +135,10 @@ O que muda:
    o VitaSharp instala o PUP oficial (`install-firmware PSVUPDAT.PUP`, ou no launcher Configurações > Geral >
    Firmware; `src/VitaSharp.Core/Firmware/`) ou copia o firmware instalado do Vita3K (ver README, "Firmware").
 4. **Opção de configuração** (implementada): o firmware é usado sempre para as bibliotecas sem HLE (Xml, Sqlite,
-   face, smart) e, quando presente, também para Json (que sem firmware cai no HLE da seção 3.1). As que têm HLE (`libfiber`, `libult`, `libsas`, `libatrac`) continuam vindo de
+   face, smart) e, quando presente, também para Json (que sem firmware cai no HLE da seção 3.1) e para o codec G.729
+   (`libg729`, sysmodule interno 0x80000004: código ARM que só importa SceLibKernel; sem firmware, ou com
+   `VITASHARP_HLE_MODULES=g729`, o HLE `G729.cs` responde, com o codificador gerando quadros zerados; a linha `codec:`
+   do F8 diz qual rodou). As que têm HLE (`libfiber`, `libult`, `libsas`, `libatrac`) continuam vindo de
    `app0:sce_module` quando o jogo as traz, mas a cópia do `vs0` só entra com `EmulatorOptions.LleModules`
    (`--lle-modules=`, `VITASHARP_LLE_MODULES`). `EmulatorOptions.HleModules` (`--hle-modules=`,
    `VITASHARP_HLE_MODULES`, launcher "Manter em HLE") força HLE para qualquer uma, mesmo vinda do `app0`.

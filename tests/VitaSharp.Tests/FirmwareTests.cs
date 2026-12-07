@@ -774,6 +774,46 @@ public class FirmwareTests
         Assert.Equal(["app0:sce_module/libsas.suprx", "vs0:sys/external/libsas.suprx"], shortNames.SysmoduleCandidates("libsas"));
         Assert.Equal(["app0:sce_module/libSceXml.suprx", "vs0:sys/external/libSceXml.suprx"], shortNames.SysmoduleCandidates("libSceXml"));
     }
+
+    /// <summary>
+    /// The G.729 codec of the console is the ARM module vs0:sys/external/libg729.suprx (internal sysmodule 0x80000004,
+    /// imports only SceLibKernel): a game's sceSysmoduleLoadModuleInternal takes it when installed, as for the JSON and
+    /// XML libraries; the HLE (zero frames from its encoder) only answers without it or when asked for. The other
+    /// internal modules keep their rule: a game takes them only when the HLE knows none of their libraries.
+    /// </summary>
+    [Fact]
+    public void Sysmodules_GameTakesTheG729ModuleWhenInstalled()
+    {
+        SystemMisc m = Sysmodules(null, null);
+        Assert.True(m.InternalSysmoduleTriesModule("libg729"));
+        Assert.Equal(["app0:sce_module/libg729.suprx", "vs0:sys/external/libg729.suprx"], m.SysmoduleCandidates("libg729"));
+
+        // neighbours: the other internal modules stay on the HLE for a game while it knows them (no firmware here)
+        Assert.False(m.InternalSysmoduleTriesModule("audiocodec"));
+        Assert.False(m.InternalSysmoduleTriesModule("libscejpegarm"));
+        Assert.False(m.InternalSysmoduleTriesModule("psmkdc"));
+        Assert.False(m.InternalSysmoduleTriesModule("libult"));
+
+        // the HLE modules option keeps the HLE over the module (A/B), by file or short name
+        Assert.Empty(Sysmodules(null, ["libg729"]).SysmoduleCandidates("libg729"));
+        Assert.Empty(Sysmodules(null, ["g729"]).SysmoduleCandidates("libg729"));
+    }
+
+    /// <summary>F8: the capture's codec line says the libg729 module ran the G.729 codec, with the path it came from.</summary>
+    [Fact]
+    public void Sysmodules_G729ModuleIsNamedInTheCodecLines()
+    {
+        VitaSharp.Core.Media.CodecUsage.Clear();
+        SystemMisc.RecordModuleCodec("libSceJson", "vs0:sys/external/libSceJson.suprx");
+        SystemMisc.RecordModuleCodec("libg729", "vs0:sys/external/libg729.suprx");
+        List<string> context = new(VitaSharp.Core.Media.CodecUsage.ContextLines());
+        string line = Assert.Single(context);
+        Assert.Equal("codec: G.729 codec (libg729 module, LLE)	supported	1	module vs0:sys/external/libg729.suprx", line);
+        List<string> report = VitaSharp.Core.Media.CodecUsage.ReportSection([], context);
+        Assert.Contains("  supported G.729 codec (libg729 module, LLE) (1 calls): module vs0:sys/external/libg729.suprx", report);
+        VitaSharp.Core.Media.CodecUsage.Clear();
+    }
+
     private sealed class SyncProgress(Action<FirmwareProgress> report) : IProgress<FirmwareProgress>
     {
         public void Report(FirmwareProgress value) => report(value);
