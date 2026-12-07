@@ -180,6 +180,17 @@ public sealed class HleHarness : IDisposable
         }
     }
 
+    /// <summary>The thread's timed wait has blocked: its limit is armed and it gave its emulated core away, so the call
+    /// went through the scheduler. An armed limit alone is not that: between arming and blocking the host can hold the
+    /// thread, and a clock moved there makes the wait end without blocking.</summary>
+    public static bool Blocked(GuestThread thread) => thread.WaitLimitUs >= 0 && !Volatile.Read(ref thread.HasCore);
+
+    /// <summary>Polls until <paramref name="run"/>'s timed wait has blocked (<see cref="Blocked"/>) or its body failed.</summary>
+    public static void UntilBlocked(GuestRun run, string what)
+    {
+        Until(() => Blocked(run.Thread) || run.Failure != null, what);
+    }
+
     public sealed class GuestRun
     {
         public GuestThread Thread = null!;

@@ -65,6 +65,10 @@ public static class Wait
     /// latency ends instead of measuring how long a call took on the host's clock.</summary>
     internal static Action? LatencyForTest { get; set; }
 
+    /// <summary>Tests: runs on a guest thread whose wait on an object is armed (its limit is set and its start read),
+    /// before it looks at the object and blocks, so a test holds it at the point where the host can preempt it.</summary>
+    internal static Action<GuestThread>? ArmedForTest { get; set; }
+
     private static void Latency()
     {
         if (SyscallLatencyUs <= 0 || GuestClock.Turbo)
@@ -132,6 +136,11 @@ public static class Wait
         try
         {
             long start = GuestClock.Ticks; // timeouts run on guest time
+            if (ArmedForTest is { } armedForTest && self != null)
+            {
+                armedForTest(self);
+            }
+
             bool waited = false;
             while (true)
             {
