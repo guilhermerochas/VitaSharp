@@ -428,7 +428,7 @@ public sealed partial class Clib : HleModule
     int sceClibVprintf(string fmt, uint vaList)
     {
         string s = CFormat.Format(fmt, new VarArgs(new VaListSource(vaList), 0));
-        Log.Info("[guest] " + s.TrimEnd('\n'));
+        LogGuestText("[guest] ", s);
         return s.Length;
     }
 
@@ -436,7 +436,7 @@ public sealed partial class Clib : HleModule
     int sceClibDprintf(int fd, string fmt, VarArgs va)
     {
         string s = CFormat.Format(fmt, va);
-        Log.Info($"[guest fd{fd}] " + s.TrimEnd('\n'));
+        LogGuestText($"[guest fd{fd}] ", s);
         return s.Length;
     }
 
@@ -444,8 +444,17 @@ public sealed partial class Clib : HleModule
     int sceClibVdprintf(int fd, string fmt, uint vaList)
     {
         string s = CFormat.Format(fmt, new VarArgs(new VaListSource(vaList), 0));
-        Log.Info($"[guest fd{fd}] " + s.TrimEnd('\n'));
+        LogGuestText($"[guest fd{fd}] ", s);
         return s.Length;
+    }
+
+    /// <summary>Printed text as a log line, with a licence dump in it redacted (<see cref="GuestOutputRedactor"/>).</summary>
+    void LogGuestText(string prefix, string text)
+    {
+        if (GuestOutputRedactor.For(Emu).Filter(text) is { } logged)
+        {
+            Log.Info(prefix + logged.TrimEnd('\n'));
+        }
     }
 
     [Hle]
