@@ -168,9 +168,9 @@ public sealed class ShellView : Panel, IDisposable
             return;
         }
 
-        _pads ??= new SdlGamepads(Program.DataRoot);
-        var dev = _pads.Devices.FirstOrDefault(d => d.IsGamepad);
-        if (dev == null || !_pads.TryGetState(dev.InstanceId, _pad))
+        SdlGamepads pads = EnsureController();
+        var dev = pads.Devices.FirstOrDefault(d => d.IsGamepad);
+        if (dev == null || !pads.TryGetState(dev.InstanceId, _pad))
         {
             return;
         }
@@ -266,6 +266,13 @@ public sealed class ShellView : Panel, IDisposable
                 _home.Move(0, 1);
                 break;
         }
+    }
+
+    /// <summary>The controller backend of the home screen's navigation, opened on the first poll.</summary>
+    internal SdlGamepads EnsureController()
+    {
+        _pads ??= new SdlGamepads(Program.DataRoot);
+        return _pads;
     }
 
     /// <summary>Closes the controller backend (SDL is process wide: the settings dialog opens its own); it is opened
