@@ -25,6 +25,8 @@ public sealed record VpkContentInfo(
 
 public sealed record VpkInstallResult(VpkContentInfo Content, bool Installed, bool Replaced)
 {
+    /// <summary>Not installed because the same version with the same files is already there (see <see cref="VpkInstallOptions.Reinstall"/>).</summary>
+    public bool SameVersion { get; init; }
     public string TitleId => Content.TitleId;
     public string InstallPath => Content.DestinationPath;
 }
@@ -39,6 +41,8 @@ public sealed class VpkInstallOptions
     /// <summary>Called on the installing threads, at most every 100 ms.</summary>
     public Action<InstallProgress>? Progress { get; init; }
     public Action<string>? Log { get; init; }
+    /// <summary>Install even when the same version with the same files is already installed (the explicit reinstall).</summary>
+    public bool Reinstall { get; init; }
     /// <summary>Optional license (work.bin / .rif) for encrypted content that does not ship sce_sys/package/work.bin.</summary>
     public string? LicensePath { get; init; }
 }
@@ -209,6 +213,18 @@ public static class VpkInstaller
         {
             cancellationToken.ThrowIfCancellationRequested();
             bool exists = vpkContentInfo.AlreadyInstalled;
+            if (exists && !options.Reinstall && IsSameAsInstalled(zip, vpkContentInfo))
+            {
+                options.Log?.Invoke($"install: skipped, same version {vpkContentInfo.TitleId} {vpkContentInfo.Version} ({vpkContentInfo.Kind})");
+                results.Add(new VpkInstallResult(vpkContentInfo, false, false) { SameVersion = true });
+                continue;
+            }
+
+            if (exists)
+            {
+                LogVersionChange(vpkContentInfo, options.Log);
+            }
+
             if (exists && options.ConfirmOverwrite != null && !options.ConfirmOverwrite(vpkContentInfo))
             {
                 results.Add(new VpkInstallResult(vpkContentInfo, false, false));
@@ -235,6 +251,77 @@ public static class VpkInstaller
         }
         reporter.Finish();
         return results;
+    }
+
+    /// <summary>
+    /// True when the installed content has the same version and exactly the files the archive would write (same relative
+    /// names and sizes, nothing more): copying it again would change nothing. Any doubt (unreadable param.sfo, an extra
+    /// or missing file, a different size or version) is "not the same" and the normal install runs.
+    /// </summary>
+    private static bool IsSameAsInstalled(ZipArchive zip, VpkContentInfo info)
+    {
+        string? installedVersion = InstalledVersion(info);
+        if (installedVersion == null || !string.Equals(installedVersion, info.Version, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var expected = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (ZipArchiveEntry e in EntriesUnder(zip, info.ArchivePrefix))
+        {
+            string rel = Normalize(e.FullName)[info.ArchivePrefix.Length..];
+            if (!rel.EndsWith('/'))
+            {
+                expected[rel] = e.Length;
+            }
+        }
+
+        string root = info.DestinationPath;
+        int count = 0;
+        foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/');
+            if (!expected.TryGetValue(rel, out long length) || new FileInfo(file).Length != length)
+            {
+                return false;
+            }
+
+            count++;
+        }
+
+        return count == expected.Count;
+    }
+
+    private static string? InstalledVersion(VpkContentInfo info)
+    {
+        try
+        {
+            string sfoPath = Path.Combine(info.DestinationPath, "sce_sys", "param.sfo");
+            if (!File.Exists(sfoPath))
+            {
+                return null;
+            }
+
+            var sfo = new Sfo(File.ReadAllBytes(sfoPath));
+            return (info.Kind == VpkContentKind.App ? sfo.AppVersion : sfo.GetString("APP_VER", sfo.GetString("VERSION"))).Trim();
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static void LogVersionChange(VpkContentInfo info, Action<string>? log)
+    {
+        string? installed = InstalledVersion(info);
+        if (installed == null || string.Equals(installed, info.Version, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        int order = string.Compare(installed, info.Version, StringComparison.Ordinal);
+        string kind = order < 0 ? "update" : "downgrade";
+        log?.Invoke($"install: {kind} {info.TitleId} installed {installed}, new {info.Version} ({info.Kind})");
     }
 
     private static void InstallPlan(List<(VpkContentInfo info, bool replace)> plan, Dictionary<VpkContentInfo, List<ZipArchiveEntry>> entriesOf,

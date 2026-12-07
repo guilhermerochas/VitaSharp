@@ -509,6 +509,7 @@ public static class Program
                 Log = Console.WriteLine,
                 LicensePath = OptValue(options, "--license"),
                 ConfirmOverwrite = c => force || AskYesNo($"{c.TitleId} ({c.Kind}) is already installed at {c.DestinationPath}. Replace it?"),
+                Reinstall = force,
                 Progress = p =>
                 {
                     int pct = (int)(p.Fraction * 100);
@@ -557,6 +558,7 @@ public static class Program
                 Log = Console.WriteLine,
                 LicensePath = OptValue(options, "--license"),
                 ConfirmOverwrite = c => reinstall || c.Kind != VpkContentKind.App,
+                Reinstall = reinstall,
             });
             RetroArchLists.UpdateNow();
             if (app != null)
