@@ -255,6 +255,89 @@ public sealed class VpkInstallerTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(Ux0, ".vpk-tmp")));
     }
 
+    private static MemoryStream VersionedApp(string titleId, string appVer, params (string, byte[])[] extra)
+        => Zip(new (string, byte[])[]
+        {
+            ("eboot.bin", s_fakeEboot),
+            ("sce_sys/param.sfo", SfoWriter.Make(titleId, "gd", appVer: appVer)),
+            ("data/level1.dat", Encoding.ASCII.GetBytes("level data")),
+        }.Concat(extra).ToArray());
+
+    [Fact]
+    public void SamePackageTwice_SecondTimeIsNotCopiedAndSaysSo()
+    {
+        VpkInstaller.Install(VersionedApp("PCSE00020", "01.00"), Ux0);
+        string eboot = Path.Combine(Ux0, "app", "PCSE00020", "eboot.bin");
+        var stamp = new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(eboot, stamp);
+        var log = new List<string>();
+        bool asked = false;
+
+        VpkInstallResult r = Assert.Single(VpkInstaller.Install(VersionedApp("PCSE00020", "01.00"), Ux0,
+            new VpkInstallOptions { Log = log.Add, ConfirmOverwrite = _ => { asked = true; return true; } }));
+
+        Assert.False(r.Installed);
+        Assert.True(r.SameVersion);
+        Assert.False(asked);
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(eboot));
+        Assert.Contains(log, l => l.StartsWith("install: skipped, same version", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SamePackage_ExplicitReinstallStillCopies()
+    {
+        VpkInstaller.Install(VersionedApp("PCSE00021", "01.00"), Ux0);
+        string eboot = Path.Combine(Ux0, "app", "PCSE00021", "eboot.bin");
+        var stamp = new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(eboot, stamp);
+
+        VpkInstallResult r = Assert.Single(VpkInstaller.Install(VersionedApp("PCSE00021", "01.00"), Ux0,
+            new VpkInstallOptions { Reinstall = true }));
+
+        Assert.True(r.Installed && r.Replaced);
+        Assert.False(r.SameVersion);
+        Assert.NotEqual(stamp, File.GetLastWriteTimeUtc(eboot));
+    }
+
+    [Fact]
+    public void NewVersion_InstallsAndLogsInstalledAndNewVersions()
+    {
+        VpkInstaller.Install(VersionedApp("PCSE00022", "01.00"), Ux0);
+        var log = new List<string>();
+
+        VpkInstallResult r = Assert.Single(VpkInstaller.Install(VersionedApp("PCSE00022", "01.01"), Ux0,
+            new VpkInstallOptions { Log = log.Add }));
+
+        Assert.True(r.Installed && r.Replaced);
+        Assert.False(r.SameVersion);
+        Assert.Contains(log, l => l.StartsWith("install: update", StringComparison.Ordinal) && l.Contains("01.00") && l.Contains("01.01"));
+    }
+
+    [Fact]
+    public void SameVersionWithDifferentFiles_StillInstalls()
+    {
+        VpkInstaller.Install(VersionedApp("PCSE00023", "01.00"), Ux0);
+
+        VpkInstallResult r = Assert.Single(VpkInstaller.Install(VersionedApp("PCSE00023", "01.00", ("data/extra.dat", [1, 2, 3])), Ux0));
+
+        Assert.True(r.Installed && r.Replaced);
+        Assert.False(r.SameVersion);
+        Assert.True(File.Exists(Path.Combine(Ux0, "app", "PCSE00023", "data", "extra.dat")));
+    }
+
+    [Fact]
+    public void SameVersionWithDifferentSize_StillInstalls()
+    {
+        VpkInstaller.Install(VersionedApp("PCSE00024", "01.00"), Ux0);
+
+        VpkInstallResult r = Assert.Single(VpkInstaller.Install(
+            Zip(("eboot.bin", s_fakeEboot), ("sce_sys/param.sfo", SfoWriter.Make("PCSE00024", "gd", appVer: "01.00")),
+                ("data/level1.dat", Encoding.ASCII.GetBytes("level data, bigger"))), Ux0));
+
+        Assert.True(r.Installed && r.Replaced);
+        Assert.False(r.SameVersion);
+    }
+
     [Fact]
     public void Cancellation_LeavesNothingBehind()
     {

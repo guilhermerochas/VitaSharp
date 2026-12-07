@@ -25,6 +25,8 @@ public sealed record VpkContentInfo(
 
 public sealed record VpkInstallResult(VpkContentInfo Content, bool Installed, bool Replaced)
 {
+    /// <summary>Not installed because the same version with the same files is already there (see <see cref="VpkInstallOptions.Reinstall"/>).</summary>
+    public bool SameVersion { get; init; }
     public string TitleId => Content.TitleId;
     public string InstallPath => Content.DestinationPath;
 }
@@ -39,6 +41,8 @@ public sealed class VpkInstallOptions
     /// <summary>Called on the installing threads, at most every 100 ms.</summary>
     public Action<InstallProgress>? Progress { get; init; }
     public Action<string>? Log { get; init; }
+    /// <summary>Install even when the same version with the same files is already installed (the explicit reinstall).</summary>
+    public bool Reinstall { get; init; }
     /// <summary>Optional license (work.bin / .rif) for encrypted content that does not ship sce_sys/package/work.bin.</summary>
     public string? LicensePath { get; init; }
 }
