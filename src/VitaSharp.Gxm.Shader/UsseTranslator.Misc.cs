@@ -356,7 +356,9 @@ public sealed partial class UsseTranslator
         Operand src1 = DecodeSrc12(1, i['z'], i['k'], i.Bit('r'), false, 7);
         Operand src2 = DecodeSrc12(2, i['A'], i['j'], i.Bit('b'), false, 7);
         Operand dest = DecodeDest(3, i['q'], i['t'], i.Bit('d'), false, 7);
-        src1.Type = src2.Type = dest.Type = DataType.UInt8;
+        ColourOperandFormat(ref src1);
+        ColourOperandFormat(ref src2);
+        ColourOperandFormat(ref dest);
         uint csel1 = i['g'], csel2 = i['h'], asel1 = i['a'], asel2 = i['l'];
         if (csel1 > 4 || csel2 > 4 || asel1 > 2 || asel2 > 2)
         {
@@ -368,10 +370,10 @@ public sealed partial class UsseTranslator
         for (int r = 0; r < repeats; r++)
         {
             int o1 = RepeatOffset(src1, r, RepeatMode.Slmsi), o2 = RepeatOffset(src2, r, RepeatMode.Slmsi);
-            Val c1 = Bind(ToFloat(Load(src1, 0b0111, o1), DataType.UInt8, true));
-            Val c2 = Bind(ToFloat(Load(src2, 0b0111, o2), DataType.UInt8, true));
-            Val a1 = Bind(ToFloat(Load(src1, 0b1000, o1), DataType.UInt8, true));
-            Val a2 = Bind(ToFloat(Load(src2, 0b1000, o2), DataType.UInt8, true));
+            Val c1 = Bind(ToFloat(Load(src1, 0b0111, o1), src1.Type, true));
+            Val c2 = Bind(ToFloat(Load(src2, 0b0111, o2), src2.Type, true));
+            Val a1 = Bind(ToFloat(Load(src1, 0b1000, o1), src1.Type, true));
+            Val a2 = Bind(ToFloat(Load(src2, 0b1000, o2), src2.Type, true));
             string sc1 = c1.E, sa1 = a1.E;
             if (i.Bit('u'))
             {
@@ -415,8 +417,8 @@ public sealed partial class UsseTranslator
 
             string color = BlendOp(cop, $"({fl} * {sc1})", $"({fr} * {c2})");
             string alpha = BlendOp(aop, $"({al} * {sa1})", $"({ar} * {a2})");
-            Store(dest, ToInt(new Val(color, 'f', 3), DataType.UInt8, true), 0b0111, RepeatOffset(dest, r, RepeatMode.Slmsi));
-            Store(dest, ToInt(new Val(alpha, 'f', 1), DataType.UInt8, true), 0b1000, RepeatOffset(dest, r, RepeatMode.Slmsi));
+            StoreColour(dest, new Val(color, 'f', 3), 0b0111, RepeatOffset(dest, r, RepeatMode.Slmsi));
+            StoreColour(dest, new Val(alpha, 'f', 1), 0b1000, RepeatOffset(dest, r, RepeatMode.Slmsi));
         }
     }
 
@@ -426,7 +428,9 @@ public sealed partial class UsseTranslator
         Operand src1 = DecodeSrc12(1, i['h'], i['k'], i.Bit('r'), false, 7);
         Operand src2 = DecodeSrc12(2, i['i'], i['g'], i.Bit('b'), false, 7);
         Operand dest = DecodeDest(3, i['u'], i['t'], i.Bit('d'), false, 7);
-        src1.Type = src2.Type = dest.Type = DataType.UInt8;
+        ColourOperandFormat(ref src1);
+        ColourOperandFormat(ref src2);
+        ColourOperandFormat(ref dest);
         uint sel1 = i['l'], sel2 = i['f'];
         static string? Sel(uint s, string a, string b) => s switch
         {
@@ -437,8 +441,8 @@ public sealed partial class UsseTranslator
             7 => $"{b}.wwww",
             _ => null
         };
-        Val s1 = Bind(ToFloat(Load(src1, 0b1111), DataType.UInt8, true));
-        Val s2 = Bind(ToFloat(Load(src2, 0b1111), DataType.UInt8, true));
+        Val s1 = Bind(ToFloat(Load(src1, 0b1111), src1.Type, true));
+        Val s2 = Bind(ToFloat(Load(src2, 0b1111), src2.Type, true));
         string? op1 = Sel(sel1, s1.E, s2.E);
         string? op2 = Sel(sel2, s1.E, s2.E);
         if (op1 == null || op2 == null)
@@ -466,7 +470,26 @@ public sealed partial class UsseTranslator
             Line($"{res}.w = {BlendOp(aop, $"{t1}.w", $"{t2}.w")};");
         }
 
-        Store(dest, ToInt(new Val(res, 'f', 4), DataType.UInt8, true), wmask);
+        // Store takes the value's components in order for the written ones: a mask with a gap or without x passes only
+        // those (the text program of Front Wars writes alpha alone; with the whole vector its alpha got the red result).
+        // A mask from x on (x, xy, xyz, xyzw: the RGB-only SOP2M of other titles) takes the same components either way.
+        Val written = new(res, 'f', 4);
+        bool fromX = (wmask & (wmask + 1)) == 0;
+        if (wmask != 0 && !fromX)
+        {
+            var parts = new List<string>();
+            for (int c = 0; c < 4; c++)
+            {
+                if ((wmask & (1 << c)) != 0)
+                {
+                    parts.Add($"{res}.{"xyzw"[c]}");
+                }
+            }
+
+            written = parts.Count == 1 ? new Val(parts[0], 'f', 1) : new Val($"vec{parts.Count}({string.Join(", ", parts)})", 'f', parts.Count);
+        }
+
+        StoreColour(dest, written, wmask);
     }
 
     private void Sop3(UsseInst i)
@@ -476,19 +499,22 @@ public sealed partial class UsseTranslator
         Operand src1 = DecodeSrc12(1, i['w'], i['j'], i.Bit('r'), false, 7);
         Operand src2 = DecodeSrc12(2, i['x'], i['q'], i.Bit('b'), false, 7);
         Operand dest = DecodeDest(3, i['u'], i['t'], i.Bit('d'), false, 7);
-        src0.Type = src1.Type = src2.Type = dest.Type = DataType.UInt8;
+        ColourOperandFormat(ref src0);
+        ColourOperandFormat(ref src1);
+        ColourOperandFormat(ref src2);
+        ColourOperandFormat(ref dest);
         if (i.Bit('f'))
         {
             Warnings.Add("sop3 dmod");
             return;
         }
         uint csel1 = i['h'], csel2 = i['i'], asel1 = i['l'];
-        Val c0 = Bind(ToFloat(Load(src0, 0b0111), DataType.UInt8, true));
-        Val c1 = Bind(ToFloat(Load(src1, 0b0111), DataType.UInt8, true));
-        Val c2 = Bind(ToFloat(Load(src2, 0b0111), DataType.UInt8, true));
-        Val a0 = Bind(ToFloat(Load(src0, 0b1000), DataType.UInt8, true));
-        Val a1 = Bind(ToFloat(Load(src1, 0b1000), DataType.UInt8, true));
-        Val a2 = Bind(ToFloat(Load(src2, 0b1000), DataType.UInt8, true));
+        Val c0 = Bind(ToFloat(Load(src0, 0b0111), src0.Type, true));
+        Val c1 = Bind(ToFloat(Load(src1, 0b0111), src1.Type, true));
+        Val c2 = Bind(ToFloat(Load(src2, 0b0111), src2.Type, true));
+        Val a0 = Bind(ToFloat(Load(src0, 0b1000), src0.Type, true));
+        Val a1 = Bind(ToFloat(Load(src1, 0b1000), src1.Type, true));
+        Val a2 = Bind(ToFloat(Load(src2, 0b1000), src2.Type, true));
         string? CSel(uint s) => s switch
         {
             0 => "vec3(0.0)",
@@ -542,8 +568,8 @@ public sealed partial class UsseTranslator
         int cop = (int)i['o'], aop = (int)i['g'];
         string color = cop == 0 ? $"(({fl} * {c1}) + ({fr} * {c2}))" : $"(({fl} * {c1}) - ({fr} * {c2}))";
         string alpha = aop == 0 ? $"(({al} * {a1}) + ({ar} * {a2}))" : $"(({al} * {a1}) - ({ar} * {a2}))";
-        Store(dest, ToInt(new Val(color, 'f', 3), DataType.UInt8, true), 0b0111);
-        Store(dest, ToInt(new Val(alpha, 'f', 1), DataType.UInt8, true), 0b1000);
+        StoreColour(dest, new Val(color, 'f', 3), 0b0111);
+        StoreColour(dest, new Val(alpha, 'f', 1), 0b1000);
     }
 
     // ===================================================================== integer multiply-add

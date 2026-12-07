@@ -301,7 +301,7 @@ public static class ShaderGenerator
     /// Version of the translator output. Persistent shader caches are keyed by it: bump it whenever a change to the
     /// USSE translation or to this generator alters the GLSL (or its metadata) produced for an existing program.
     /// </summary>
-    public const int GeneratorVersion = 40;
+    public const int GeneratorVersion = 41;
 
     /// <summary>Clip distances the generated vertex shaders may write (index 0 the far plane, 1-7 the GXM user clip
     /// planes 0-6): the Vulkan minimum of maxClipDistances.</summary>
@@ -1649,6 +1649,10 @@ float packC10(vec3 c) {
                 }
                 else if (inputType == 0x10000000)
                 {
+                    // C10 ("fixed", Vita3K create_fragment_inputs): four 10-bit components over two registers, rgb
+                    // in the first, alpha in the second. Front Wars' sprite programs read their iterated colour so
+                    // (VPCK C10 from pa0..pa1, SOP2M with C10 operands); stored as four bytes in pa0, alpha was 0.
+                    dtype = DataType.C10;
                 }
                 else if (inputType == 0x100000)
                 {

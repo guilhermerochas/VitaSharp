@@ -106,6 +106,48 @@ public sealed partial class UsseTranslator
 
     public int MaxTemp, MaxPa, MaxSa, MaxOut, MaxFi;
 
+    // per-operand colour format control (SETFC, PowerVR SGX DDK usp/hwinst.c USP_FMTCTL_U8_OR_C10): while on, bit 6 of
+    // a colour instruction's register number (SOP2, SOP3, SOPWM = SOP2M) selects C10 data instead of U8
+    // (sgxdefs.h EURASIA_USE_FMTSELECT 0x40). Programs that never run SETFC use the format bit (Front Wars' sprite
+    // programs modulate their C10 colour with SOP2M operands numbered 64 and 66 = C10 pa0 and pa2), so it starts on.
+    private bool _colourFormatControl = true;
+
+    /// <summary>
+    /// The data type of a colour instruction's operand, from its register number: U8, or C10 when the format control
+    /// is on and the number has the format bit (0x40), which is then removed. Only register banks carry the bit
+    /// (temporaries, outputs, primary and secondary attributes); constants, immediates, indexed and internal
+    /// registers are U8 (usp/hwinst.c: no format control for those register types).
+    /// </summary>
+    private void ColourOperandFormat(ref Operand operand)
+    {
+        operand.Type = DataType.UInt8;
+        if (!_colourFormatControl || (operand.Num & 0x40) == 0 || operand.Bank is not (Bank.Temp or Bank.Output or Bank.PrimAttr or Bank.SecAttr))
+        {
+            return;
+        }
+
+        operand.Num &= ~0x40;
+        operand.Type = DataType.C10;
+    }
+
+    /// <summary>Stores a colour instruction's float result in its destination's format: bytes for U8, C10 as is.</summary>
+    private void StoreColour(Operand dest, Val value, int mask, int offset = 0)
+    {
+        Val stored = dest.Type == DataType.C10 ? value : ToInt(value, DataType.UInt8, true);
+        Store(dest, stored, mask, offset);
+    }
+
+    /// <summary>SETFC (special instruction, MOE control category, operation 5): word 0 bit 8 turns the per-operand
+    /// colour format control on or off (sgxdefs.h EURASIA_USE0_MOECTRL_SETFC_COL_SETFMTCTL).</summary>
+    private void SetFormatControl(UsseInst inst)
+    {
+        ulong raw = inst.Raw;
+        if ((raw >> 59) == 0x1F && ((raw >> 56) & 7) == 5 && ((raw >> 52) & 3) == 1)
+        {
+            _colourFormatControl = (raw & 0x100) != 0;
+        }
+    }
+
     // data type of the last write to each register word (program order, statically addressed words only). Bit-copy
     // moves carry the source word's type, so a word VPCK'd to U8 stays U8 when moved to the output registers.
     private readonly Dictionary<(Bank, int), DataType> _wordType = new();
@@ -285,6 +327,25 @@ public sealed partial class UsseTranslator
         return $"{BankName(b)}[{w >> 2}].{Comps[w & 3]}";
     }
 
+    // primary attribute registers (groups of four words) written so far: by the program inputs, which the generator
+    // stores first, and by the program; a read of a register outside them reads a value nothing ever wrote
+    private readonly HashSet<int> _paWrittenRegisters = [];
+    private bool _paWrittenDynamically;
+
+    /// <summary>A word read by an instruction: also reports (once per register, in <see cref="Warnings"/>, so the
+    /// shader table of an F8 capture flags the program) a primary attribute register nothing wrote: no input fills it
+    /// and no instruction before wrote it. Front Wars' SOP2M operands numbered 64 and 66 read pa64/pa66 so, before the
+    /// C10 format bit was decoded: the sprites came out with alpha 0.</summary>
+    private string ReadWord(Bank b, int w)
+    {
+        if (b == Bank.PrimAttr && !_paWrittenDynamically && !_paWrittenRegisters.Contains(w >> 2))
+        {
+            Warnings.Add($"reads pa{w} (register never written: no input, no earlier instruction)");
+        }
+
+        return Word(b, w);
+    }
+
     /// <summary>Expression for a raw word at a dynamic index.</summary>
     private string WordDyn(Bank b, string idx)
     {
@@ -316,6 +377,18 @@ public sealed partial class UsseTranslator
                 }
             }
         }
+        if (b == Bank.PrimAttr)
+        {
+            if (dynBase == null)
+            {
+                _paWrittenRegisters.Add((baseWord + rel) >> 2);
+            }
+            else
+            {
+                _paWrittenDynamically = true;
+            }
+        }
+
         if (dynBase != null && ShaderGenerator.LowerDynamicIndexing)
         {
             Track(b, 255);
@@ -522,7 +595,7 @@ public sealed partial class UsseTranslator
             dynBase = $"(idx[{idxReg}] * 2 + {addOff})";
         }
 
-        string W(int rel) => dynBase == null ? Word(bank, baseWord + rel) : WordDyn(bank, $"{dynBase} + {rel}");
+        string W(int rel) => dynBase == null ? ReadWord(bank, baseWord + rel) : WordDyn(bank, $"{dynBase} + {rel}");
 
         var comps = new List<string>();
         int size = GxpProgram.TypeSize(op.Type);
