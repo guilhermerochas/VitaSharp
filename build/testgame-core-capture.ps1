@@ -1,7 +1,8 @@
 # Runs the test game (tests/VitaSharp.TestGame, VSTEST001) through the libretro core twice, with "Gravar tudo" off and
 # with it on for the whole run, and checks that the capture changes none of its results: build/testgame-compare.sh
 # compares the two results.txt as a run is compared with a real console's (expected/volatile.txt is not compared).
-# It is the suite's test LibretroCoreTests.TheTestGameHasTheSameResultsWithTheCaptureOnAndOff (Category=Slow).
+# It is the suite's tests LibretroCoreTests.TheTestGame* (Category=Slow): that one, and the F8 capture of the files area
+# saying how far each opened file was read (TheTestGameCaptureSaysHowFarEachFileWasRead).
 # Same as build/testgame-core-capture.sh.
 # Usage: build/testgame-core-capture.ps1 <VitaSharpTest.vpk> [output folder]
 #   output folder: gets the test's build, its log (testgame-core-capture.log) and the trx (default a temporary folder).
@@ -14,9 +15,9 @@ param(
     [switch]$Help
 )
 $ErrorActionPreference = 'Stop'
-$testName = 'LibretroCoreTests.TheTestGameHasTheSameResultsWithTheCaptureOnAndOff'
+$testName = 'LibretroCoreTests.TheTestGame'
 if ($Help -or -not $Vpk) {
-    Get-Content $PSCommandPath -TotalCount 10 | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content $PSCommandPath -TotalCount 11 | ForEach-Object { $_ -replace '^# ?', '' }
     if ($Help) { exit 0 }
     exit 2
 }

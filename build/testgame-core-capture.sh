@@ -3,7 +3,8 @@
 # Runs the test game (tests/VitaSharp.TestGame, VSTEST001) through the libretro core twice, with "Gravar tudo" off and
 # with it on for the whole run, and checks that the capture changes none of its results: build/testgame-compare.sh
 # compares the two results.txt as a run is compared with a real console's (expected/volatile.txt is not compared).
-# It is the suite's test LibretroCoreTests.TheTestGameHasTheSameResultsWithTheCaptureOnAndOff (Category=Slow).
+# It is the suite's tests LibretroCoreTests.TheTestGame* (Category=Slow): that one, and the F8 capture of the files area
+# saying how far each opened file was read (TheTestGameCaptureSaysHowFarEachFileWasRead).
 # Same as build/testgame-core-capture.ps1.
 # Usage: build/testgame-core-capture.sh <VitaSharpTest.vpk> [output folder]
 #   output folder: gets the test's build, its log (testgame-core-capture.log) and the trx (default a temporary folder).
@@ -15,13 +16,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
-readonly TEST_NAME='LibretroCoreTests.TheTestGameHasTheSameResultsWithTheCaptureOnAndOff'
+readonly TEST_NAME='LibretroCoreTests.TheTestGame'
 
 #######################################
 # Prints the usage (the header above).
 #######################################
 usage() {
-  sed -n '3,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 main() {
