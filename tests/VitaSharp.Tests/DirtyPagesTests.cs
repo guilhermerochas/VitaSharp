@@ -77,6 +77,37 @@ public sealed unsafe class DirtyPagesTests(GuestMemoryFixture fixture)
         Assert.False(Written(DataBase + 0x2000, 1, later));
     }
 
+    /// <summary>
+    /// A writer that folds the range it just wrote (the renderer's writebacks, fila 0++g): its pages get an epoch of
+    /// their own (and the page after, as a sweep does), their marks are cleared, the marks of other pages stay. A write
+    /// after the fold marks the page again and gets a newer version even when swept at once.
+    /// </summary>
+    [Fact]
+    public void FoldRangeGivesTheNextSweepsVersionAndLeavesTheRest()
+    {
+        EnsureGuestPages();
+        uint stamp = FreshStamp();
+        uint epoch = DirtyPages.Epoch;
+        GuestMemory.Fill(DataBase + 0x2000, 0x11, 0x2000); // the "writeback": pages 2-3
+        GuestMemory.Write<uint>(DataBase + 0x7000, 1);     // another page, marked by someone else
+        uint version = DirtyPages.FoldRange(GuestMemory.Base, DataBase + 0x2000, 0x2000);
+        Assert.Equal(epoch + 1, version);
+        Assert.Equal(version, DirtyPages.Epoch);
+        Assert.False(DirtyPages.MarkedNow(DataBase + 0x2000, 0x2000));
+        Assert.True(DirtyPages.MarkedNow(DataBase + 0x7000, 4));
+        Assert.True(Written(DataBase + 0x2000, 0x2000, stamp));
+        Assert.True(Written(DataBase + 0x4000, 1, stamp)); // the page after, as a sweep does
+        Assert.False(Written(DataBase + 0x2000, 0x2000, version + 1));
+        GuestMemory.Write<uint>(DataBase + 0x3000, 2); // a later write in the folded range
+        Assert.True(DirtyPages.MarkedNow(DataBase + 0x3000, 4));
+        Assert.False(DirtyPages.MarkedNow(DataBase + 0x2000, 4));
+        uint next = DirtyPages.Sweep(); // at once, as the guest's sweep at a scene's end
+        Assert.Equal(version + 1, next);
+        Assert.True(Written(DataBase + 0x3000, 4, version + 1)); // the later write is newer than the fold
+        Assert.False(Written(DataBase + 0x2000, 4, version + 1));
+        Assert.True(Written(DataBase + 0x7000, 4, next));
+    }
+
     public static TheoryData<string, uint, int, int> Stores => new()
     {
         // ARM words; r1 = target, r2/r3 = values; the target page must be marked, the probe page must not

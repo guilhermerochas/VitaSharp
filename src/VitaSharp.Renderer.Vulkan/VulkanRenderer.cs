@@ -1300,6 +1300,59 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         rt.InMemoryVersion = -1; // holds rendered pixels guest memory may not
     }
 
+    /// <summary>How a colour surface's image starts from guest memory (<see cref="UploadSurfaceFromGuest"/>).</summary>
+    internal enum SurfaceLoad : byte
+    {
+        /// <summary>Not loaded: the image starts cleared (no known layout conversion).</summary>
+        Cleared,
+        /// <summary>The guest bytes copied as they are (the host format is the memory layout).</summary>
+        Raw,
+        /// <summary>U8U8U8U8 RGBA/BGRA: guest bytes reordered to logical R,G,B,A (<see cref="Formats.LogicalOrderSwizzle"/>).</summary>
+        LogicalOrder,
+        /// <summary>U4U4U4U4 in an RGBA8 image (a GPU that cannot render its field order).</summary>
+        FourBitWidened,
+        /// <summary>U2F10F10F10 in an RGBA16F image.</summary>
+        TenBitFloat,
+    }
+
+    /// <summary>
+    /// The load of a colour surface of guest format <paramref name="colorFormat"/> rendered in <paramref name="hostFormat"/>,
+    /// as <see cref="UploadSurfaceFromGuest"/> decides it (not called by it yet).
+    /// </summary>
+    internal static SurfaceLoad SurfaceLoadOf(uint colorFormat, Format hostFormat)
+    {
+        int bpp = Formats.ColorBytesPerPixel(colorFormat);
+        int hostBpp = HostBytesPerPixel(hostFormat);
+        if (hostFormat == Format.R8G8B8A8Unorm && Formats.LogicalOrderSwizzle(colorFormat) != 0)
+        {
+            return SurfaceLoad.LogicalOrder;
+        }
+
+        if (hostFormat == Format.R8G8B8A8Unorm && Formats.IsFourBitSurface(colorFormat))
+        {
+            return SurfaceLoad.FourBitWidened;
+        }
+
+        if (WritebackConversion(colorFormat, hostFormat, hostBpp, bpp) == WritebackConvert.Half4ToU2F10F10F10)
+        {
+            return SurfaceLoad.TenBitFloat;
+        }
+
+        bool sameSize = bpp == 4 && hostBpp == 4;
+        bool raw = bpp != 4 && bpp > 0 && hostBpp == bpp && WritebackConversion(colorFormat, hostFormat, bpp, bpp) == WritebackConvert.None;
+        return sameSize || raw ? SurfaceLoad.Raw : SurfaceLoad.Cleared;
+    }
+
+    /// <summary>
+    /// The words of a colour surface's memory path: how it loads from guest memory and how it is stored back
+    /// ("none" = not written back), e.g. <c>load Raw store None</c>. Today's paths (not logged yet).
+    /// </summary>
+    internal static string SurfaceMemoryPath(uint colorFormat, Format hostFormat)
+    {
+        WritebackConvert? store = WritebackConversion(colorFormat, hostFormat, HostBytesPerPixel(hostFormat), Formats.ColorBytesPerPixel(colorFormat));
+        return $"load {SurfaceLoadOf(colorFormat, hostFormat)} store {(store is { } conversion ? conversion.ToString() : "none")}";
+    }
+
     private void UploadSurfaceFromGuest(RenderTarget rt)
     {
         rt.Version++;

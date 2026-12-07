@@ -1,0 +1,299 @@
+using System.Buffers.Binary;
+using VitaSharp.Core.Gpu;
+using VitaSharp.Core.Gxm.Shader;
+using VitaSharp.Core.Hle.Modules;
+using VitaSharp.Core.Memory;
+using VitaSharp.Renderer.Vulkan;
+using static VitaSharp.Tests.HleHarness;
+
+namespace VitaSharp.Tests;
+
+/// <summary>
+/// "What a program writes, the framebuffer fetch reads back": a programmable-blending program that outputs the colour
+/// it read (no instructions: the output registers start as the fetched pixel) must leave every bit of the surface as it
+/// was, for every output register format the surface stores unconverted (raw words: same size as the pixel) and for
+/// 8-bit surfaces in every swizzle (unorm8 survives the float round trip). Each surface starts with words whose halves
+/// and floats are NaNs with payloads, infinities, -0, denormals and packed bytes; one draw of two overlapping triangles
+/// (the second reads what the first wrote) runs in two scenes (the second loads what the first stored).
+/// <para>The neighbour of fix/codblue 09c87e9b: Call of Duty: Black Ops Declassified's decals write U32 output words
+/// to an F16F16F16F16 G-buffer and read them back; the float copy canonicalised the NaN halves the packed bytes form.
+/// A write path changed without a test of the read path of the same pixel.</para>
+/// </summary>
+[Collection("guest")]
+public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
+{
+    private const int W = 64, H = 64;
+
+    // SCE_GXM_OUTPUT_REGISTER_FORMAT_*
+    private const uint Uchar4 = 1, Half4 = 5, Half2 = 6, Float2 = 7, Float1 = 8;
+
+    // SCE_GXM_COLOR_FORMAT_* (base | swizzle)
+    private const uint U8U8U8U8Abgr = 0x00000000, U8U8U8U8Argb = 0x00100000, U8U8U8U8Rgba = 0x00200000, U8U8U8U8Bgra = 0x00300000;
+    private const uint F16F16Gr = 0x00800000, F16x4Abgr = 0x01000000, F32R = 0x10800000, F32F32Gr = 0x11000000;
+
+    /// <summary>The words each surface starts with, repeated over its pixels: as halves, as floats and as bytes they
+    /// hold NaNs with payloads (quiet and signalling), both infinities, -0, a denormal, the largest half and packed bytes
+    /// whose halves are NaNs (alpha 0xFF).</summary>
+    private static readonly uint[] s_words =
+    [
+        0xFFFF7C00, // half NaN 0xFFFF, half +Inf; a float NaN
+        0x7E01FC00, // half NaN with payload, half -Inf
+        0x80003C00, // half -0, half 1.0
+        0x00017BFF, // half denormal, the largest half
+        0xFF8040C0, // packed bytes C0 40 80 FF: half NaN 0xFF80
+        0x7C01FFFE, // half signalling NaN, half NaN
+        0x7F800001, // float signalling NaN
+        0xFFC00000, // float quiet NaN, sign set
+        0x7F800000, // float +Inf
+        0x00000001, // float denormal
+        0x12345678,
+        0x3555AAAA,
+    ];
+
+    /// <summary>One surface and the output register format its programs are created with.</summary>
+    /// <param name="OpenBug">changes bits on release/20261129 on every read path (open bug, see the report of
+    /// test/rendererneighbours): not asserted until its fix lands, listed in the test output</param>
+    /// <param name="LoadStoreBug">changes bits already in a scene that writes nothing (the surface's load or store,
+    /// not the fetch): open bug, not asserted in the control either</param>
+    public readonly record struct Pair(string Name, uint ColorFormat, int PixelBytes, uint OutputFormat, bool OpenBug = false, bool LoadStoreBug = false);
+
+    private static readonly Pair[] s_pairs =
+    [
+        new("UCHAR4 on U8U8U8U8 ABGR", U8U8U8U8Abgr, 4, Uchar4),
+        // ARGB (bytes B,G,R,A: A8R8G8B8 packed, gxm.h) renders into a B8G8R8A8 image, the memory order: loaded and
+        // stored as they are (the store swapped bytes 0 and 2 until fix/argbswap: FFFF7C00 -> FF007CFF)
+        new("UCHAR4 on U8U8U8U8 ARGB", U8U8U8U8Argb, 4, Uchar4),
+        new("UCHAR4 on U8U8U8U8 RGBA", U8U8U8U8Rgba, 4, Uchar4),
+        new("UCHAR4 on U8U8U8U8 BGRA", U8U8U8U8Bgra, 4, Uchar4),
+        new("UCHAR4 on F16F16 (U32 word on halves)", F16F16Gr, 4, Uchar4, OpenBug: true),
+        new("HALF2 on F16F16", F16F16Gr, 4, Half2, OpenBug: true),
+        new("FLOAT on F16F16 (U32 word on halves)", F16F16Gr, 4, Float1, OpenBug: true),
+        new("HALF4 on F16F16F16F16", F16x4Abgr, 8, Half4, OpenBug: true),
+        new("FLOAT2 on F16F16F16F16 (U32 words on halves, Call of Duty)", F16x4Abgr, 8, Float2, OpenBug: true),
+        new("UCHAR4 on F32", F32R, 4, Uchar4),
+        new("HALF2 on F32", F32R, 4, Half2),
+        new("FLOAT on F32", F32R, 4, Float1),
+        new("HALF4 on F32F32", F32F32Gr, 8, Half4),
+        new("FLOAT2 on F32F32", F32F32Gr, 8, Float2),
+    ];
+
+    /// <summary>
+    /// Every pair keeps its bits through the fetch. Read paths: the device's default (rasterization-order attachment
+    /// access where the device has it, else the fetch pass's copy: a float copy, or the unsigned view for raw words), the
+    /// fetch-pass copy forced (rasterization order masked), and a 4X multisampled scene (the multisampled copy).
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [InlineData(null, (ushort)0)]
+    [InlineData("-RasterizationOrderColor", (ushort)0)]
+    [InlineData(null, (ushort)2)]
+    public void TheFetchedPixelWrittenBackKeepsItsBits(string? gpuQuirks, ushort multisample)
+    {
+        List<string> failures = Run(gpuQuirks, multisample, fragmentEnabled: true);
+        // open bug: the multisampled copy is a float view, so a float surface's signalling NaN comes back quiet
+        // (7F800001 -> 7FC00001); fix/codblue 09c87e9b keeps that copy for real MSAA
+        if (multisample != 0)
+        {
+            failures.RemoveAll(failure => failure.Contains(" on F32", StringComparison.Ordinal));
+        }
+
+        Assert.True(failures.Count == 0, string.Join(" | ", failures));
+    }
+
+    /// <summary>The control: scenes whose draw writes nothing (fragment program disabled) load and store every surface
+    /// unchanged, so a change in the round trip comes from the fetch or the write, not from the scene's load/store.</summary>
+    [SoftwareVulkanFact]
+    public void ASceneThatWritesNothingKeepsTheSurfaceBits()
+    {
+        List<string> failures = Run(null, 0, fragmentEnabled: false);
+        Assert.True(failures.Count == 0, string.Join(" | ", failures));
+    }
+
+    // SCE_GXM_COLOR_BASE_FORMAT_U5U6U5 / U1U5U5U5 / U4U4U4U4 with their swizzles (bits 20-21)
+    private static readonly Pair[] s_packedPairs =
+    [
+        new("U4U4U4U4 ABGR", 0x50000000, 2, Uchar4),
+        new("U4U4U4U4 ARGB", 0x50100000, 2, Uchar4),
+        new("U4U4U4U4 RGBA", 0x50200000, 2, Uchar4),
+        new("U4U4U4U4 BGRA", 0x50300000, 2, Uchar4),
+        new("U5U6U5 BGR", 0x30000000, 2, Uchar4),
+        new("U5U6U5 RGB", 0x30100000, 2, Uchar4),
+        new("U1U5U5U5 ABGR", 0x40000000, 2, Uchar4),
+        new("U1U5U5U5 ARGB", 0x40100000, 2, Uchar4),
+        new("U5U5U5U1 RGBA", 0x40200000, 2, Uchar4),
+        new("U5U5U5U1 BGRA", 0x40300000, 2, Uchar4),
+    ];
+
+    /// <summary>The control's neighbours: the 16-bit packed surfaces in every swizzle also load and store their bits
+    /// unchanged in a scene that writes nothing (each field the guest wrote comes back: 4-bit fields survive the RGBA8
+    /// image of a GPU that cannot render their order, n * 17 then rounded back).</summary>
+    [SoftwareVulkanFact]
+    public void ASceneThatWritesNothingKeepsEveryPackedSurface()
+    {
+        List<string> failures = Run(null, 0, fragmentEnabled: false, s_packedPairs);
+        Assert.True(failures.Count == 0, string.Join(" | ", failures));
+    }
+
+    /// <summary>
+    /// The memory path of every U8U8U8U8 swizzle (gxm.h SCE_GXM_COLOR_SWIZZLE4_*; ABGR bytes R,G,B,A, ARGB = A8R8G8B8
+    /// packed: bytes B,G,R,A): the store is the inverse of the load, so a surface no draw writes keeps its bytes. ABGR
+    /// and ARGB render into images in the memory order (R8G8B8A8, B8G8R8A8: raw both ways); RGBA and BGRA into R8G8B8A8
+    /// holding logical components (reordered both ways). The words F8 writes into targets.txt, checked without a device.
+    /// </summary>
+    [Fact]
+    public void EveryEightBitSwizzleStoresTheInverseOfItsLoad()
+    {
+        Assert.Equal("load Raw store None", VulkanRenderer.SurfaceMemoryPath(U8U8U8U8Abgr, Silk.NET.Vulkan.Format.R8G8B8A8Unorm));
+        Assert.Equal("load Raw store None", VulkanRenderer.SurfaceMemoryPath(U8U8U8U8Argb, Silk.NET.Vulkan.Format.B8G8R8A8Unorm));
+        Assert.Equal("load LogicalOrder store ReverseBytes", VulkanRenderer.SurfaceMemoryPath(U8U8U8U8Rgba, Silk.NET.Vulkan.Format.R8G8B8A8Unorm));
+        Assert.Equal("load LogicalOrder store LogicalToBgra", VulkanRenderer.SurfaceMemoryPath(U8U8U8U8Bgra, Silk.NET.Vulkan.Format.R8G8B8A8Unorm));
+        // the neighbours: F16/F32 raw words both ways
+        Assert.Equal("load Raw store None", VulkanRenderer.SurfaceMemoryPath(F16F16Gr, Silk.NET.Vulkan.Format.R16G16Sfloat));
+        Assert.Equal("load Raw store None", VulkanRenderer.SurfaceMemoryPath(F16x4Abgr, Silk.NET.Vulkan.Format.R16G16B16A16Sfloat));
+        Assert.Equal("load Raw store None", VulkanRenderer.SurfaceMemoryPath(F32R, Silk.NET.Vulkan.Format.R32Sfloat));
+        Assert.Equal("load Raw store None", VulkanRenderer.SurfaceMemoryPath(F32F32Gr, Silk.NET.Vulkan.Format.R32G32Sfloat));
+    }
+
+    /// <summary>The same on the pixel-interlock path (a device with interlock and rasterization order masked; skipped
+    /// without one, as on SwiftShader).</summary>
+    [SoftwareVulkanInterlockFact]
+    public void TheFetchedPixelWrittenBackKeepsItsBitsThroughPixelInterlock()
+    {
+        List<string> failures = Run("-RasterizationOrderColor", 0, fragmentEnabled: true);
+        Assert.True(failures.Count == 0, string.Join(" | ", failures));
+    }
+
+    /// <summary>The identity program of each pair reads the pixel (frag colour used) and outputs it unconverted when
+    /// the register and the pixel have the same size: the generator's raw-word paths, checked without a device.</summary>
+    [Fact]
+    public void TheIdentityProgramReadsAndWritesTheSurface()
+    {
+        foreach (Pair pair in s_pairs)
+        {
+            GeneratedShader shader = ShaderGenerator.Generate(new GxpProgram(IdentityGxp(), 0x81000000), new ShaderHints([], [], pair.ColorFormat, false, pair.OutputFormat));
+            Assert.True(shader.Glsl.Contains("last_frag", StringComparison.Ordinal) || shader.Glsl.Contains("subpassLoad", StringComparison.Ordinal)
+                || shader.Glsl.Contains("imageLoad", StringComparison.Ordinal), $"{pair.Name}: the program does not read the surface");
+        }
+    }
+
+    /// <summary>A native-colour fragment program that reads the surface colour and has no instructions: its output
+    /// registers are the fetched pixel, written back as they are (declared half4, the output format set at creation).</summary>
+    internal static byte[] IdentityGxp()
+    {
+        byte[] d = new byte[0x100];
+        void W32(int offset, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(offset), value);
+        W32(0, 0x00505847);
+        W32(8, (uint)d.Length);
+        W32(0x14, GxpProgram.FlagFragment | GxpProgram.FlagNativeColorUsed | GxpProgram.FlagFragColorUsed);
+        W32(0x2C, 0x60 - 0x2C);     // varyings at 0x60
+        d[0x60 + 10] = (byte)ParamType.F16;
+        d[0x60 + 11] = 4;
+        W32(0x3C, 0);
+        W32(0x40, 0x100 - 0x40);
+        return d;
+    }
+
+    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs = null)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        var failures = new List<string>();
+        VulkanRenderer renderer = new(new VulkanRendererOptions { VSync = false, AsyncShaders = false, AsyncPipelines = false, GpuQuirks = gpuQuirks });
+        using (HleHarness harness = new(fx, "fetchroundtrip"))
+        {
+            try
+            {
+                harness.Emu.Gpu.Backend = renderer;
+                var workload = new RendererTextureTests.Workload(harness, multisample, scaleMode: multisample != 0 ? 1u : 0u);
+                try
+                {
+                    Gxm gxm = harness.Module<Gxm>();
+                    byte[] gxp = IdentityGxp();
+                    foreach (Pair pair in pairs ?? s_pairs)
+                    {
+                        string? mismatch = RoundTrip(harness, gxm, workload, pair, workload.CreateFragmentProgram(gxp, pair.OutputFormat), multisample != 0 ? 1u : 0u, fragmentEnabled);
+                        if (mismatch == null)
+                        {
+                            continue;
+                        }
+
+                        if ((pair.OpenBug && fragmentEnabled) || pair.LoadStoreBug)
+                        {
+                            Console.WriteLine($"open bug, not asserted: {pair.Name}: {mismatch}");
+                        }
+                        else
+                        {
+                            failures.Add($"{pair.Name}: {mismatch}");
+                        }
+                    }
+                }
+                finally
+                {
+                    workload.Terminate();
+                }
+            }
+            finally
+            {
+                harness.Emu.Gpu.WaitIdle();
+                harness.Emu.Gpu.Backend = null;
+                renderer.Dispose();
+            }
+        }
+
+        return failures;
+    }
+
+    /// <summary>Two scenes of the identity draw over a surface filled with <see cref="s_words"/>; null when the memory
+    /// after them is the memory before, else the first differing words.</summary>
+    private static string? RoundTrip(HleHarness harness, Gxm gxm, RendererTextureTests.Workload workload, Pair pair, uint program, uint scaleMode, bool fragmentEnabled)
+    {
+        int bytes = W * H * pair.PixelBytes;
+        uint data = harness.Alloc((uint)bytes);
+        byte[] before = new byte[bytes];
+        for (int i = 0; i < bytes / 4; i++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(before.AsSpan(i * 4), s_words[i % s_words.Length]);
+        }
+
+        before.CopyTo(GuestMemory.Span(data, bytes));
+        uint surface = harness.Alloc(0x40);
+        Assert.Equal(0, Call(gxm, "sceGxmColorSurfaceInit", surface, pair.ColorFormat, 0u, scaleMode, 0u, (uint)W, (uint)H, (uint)W, data));
+        workload.Color = surface;
+        for (int scene = 0; scene < 2; scene++)
+        {
+            Assert.Equal(0, Call(gxm, "sceGxmBeginScene", workload.Ctx, 0u, workload.Rt, 0u, 0u, 0u, surface, 0u));
+            Invoke(gxm, "sceGxmSetVertexProgram", workload.Ctx, workload.Vp);
+            Invoke(gxm, "sceGxmSetFragmentProgram", workload.Ctx, program);
+            Invoke(gxm, "sceGxmSetFrontDepthFunc", workload.Ctx, 0x01C00000u); // SCE_GXM_DEPTH_FUNC_ALWAYS
+            Invoke(gxm, "sceGxmSetCullMode", workload.Ctx, 0u);
+            Invoke(gxm, "sceGxmSetFrontFragmentProgramEnable", workload.Ctx, fragmentEnabled ? 0u : 0x00200000u); // SCE_GXM_FRAGMENT_PROGRAM_DISABLED
+            Assert.Equal(0, Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, workload.Verts));
+            Assert.Equal(0, Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, workload.IdxPair, 6u));
+            Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+            Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+        }
+
+        harness.Emu.Gpu.WaitIdle();
+        byte[] after = GuestMemory.ReadSpan(data, bytes).ToArray();
+        if (after.AsSpan().SequenceEqual(before))
+        {
+            return null;
+        }
+
+        var differences = new List<string>();
+        int count = 0;
+        for (int i = 0; i < bytes / 4; i++)
+        {
+            uint expected = BinaryPrimitives.ReadUInt32LittleEndian(before.AsSpan(i * 4));
+            uint actual = BinaryPrimitives.ReadUInt32LittleEndian(after.AsSpan(i * 4));
+            if (expected != actual)
+            {
+                count++;
+                if (differences.Count < 4)
+                {
+                    differences.Add($"word {i}: {expected:X8} -> {actual:X8}");
+                }
+            }
+        }
+
+        return $"{count} words changed ({string.Join(", ", differences)})";
+    }
+}

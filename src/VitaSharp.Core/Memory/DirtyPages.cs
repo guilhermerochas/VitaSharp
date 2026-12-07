@@ -118,6 +118,12 @@ public static unsafe class DirtyPages
             return e;
         }
     }
+    /// <summary>
+    /// Folds the marks of [<paramref name="addr"/>, + <paramref name="length"/>) in an epoch of their own. Not folded yet
+    /// (the behaviour before the fix): nothing changes, returns the current epoch.
+    /// </summary>
+    public static uint FoldRange(byte* spaceBase, uint addr, uint length) => s_epoch;
+
     private static readonly object s_sweepLock = new();
 
     /// <summary>A mirror block is the same memory as its source (<see cref="GuestMemory.AllocMirror"/>): a page written
