@@ -40,14 +40,68 @@ public sealed unsafe partial class LibretroCoreTests
         Assert.True(compared == 0, $"the results with the capture on differ from the run without it:\n{compareOutput}");
     }
 
+    /// <summary>
+    /// The F8 capture of the test game's files area (tests/VitaSharp.TestGame, check_partial_read): io_failures.txt lists
+    /// every file the game opened with how far it was read. The file the game read only 4 KB of is "opened 2, read 4096
+    /// of 65536, not read to the end" (opened to write it, then to read it); the file it read to the end, next to it,
+    /// is "read 65536 of 65536" without that remark. The core shows no boot picture and the game presents its own
+    /// frames from the start, so context.txt has no "window: boot picture" line and the report no boot-picture finding.
+    /// </summary>
+    [TestGameFact]
+    [Trait("Category", "Slow")]
+    public void TheTestGameCaptureSaysHowFarEachFileWasRead()
+    {
+        string package = Path.GetFullPath(System.Environment.GetEnvironmentVariable(EnvVars.TestGameVpk)!);
+        _noVulkan.Dispose();
+        using IDisposable driver = SoftwareVulkan.Use();
+        string results = RunTestGame(package, "capture-files", true, "files");
+        string run = File.ReadAllText(results);
+        Assert.Contains("files\tread_part_4k_of_64k\tOK", run, StringComparison.Ordinal);
+        Assert.Contains("files\tread_whole_64k\tOK", run, StringComparison.Ordinal);
+
+        Assert.NotNull(_lastCapture);
+        string ioFailures = CaptureEntryText(_lastCapture, "io_failures.txt");
+        string part = Assert.Single(ioFailures.Split('\n'), line => line.Contains("VSTEST/reads_part.bin:", StringComparison.OrdinalIgnoreCase)).TrimEnd('\r');
+        Assert.Contains(": opened 2, read 4096 of 65536 (", part, StringComparison.Ordinal);
+        Assert.EndsWith(", not read to the end)", part, StringComparison.Ordinal);
+        string whole = Assert.Single(ioFailures.Split('\n'), line => line.Contains("VSTEST/reads_whole.bin:", StringComparison.OrdinalIgnoreCase)).TrimEnd('\r');
+        Assert.Contains(": opened 2, read 65536 of 65536 (", whole, StringComparison.Ordinal);
+        Assert.DoesNotContain("not read to the end", whole, StringComparison.Ordinal);
+
+        string context = CaptureEntryText(_lastCapture, "context.txt");
+        Assert.DoesNotContain("window: boot picture of ", context, StringComparison.Ordinal);
+        string report = CaptureEntryText(_lastCapture, "report.txt");
+        Assert.DoesNotContain("boot-picture", report, StringComparison.Ordinal);
+    }
+
+    /// <summary>The zip of the last capture <see cref="RunTestGame"/> recorded (null without one).</summary>
+    private string? _lastCapture;
+
+    /// <summary>The text of the capture's file <paramref name="name"/> (at any folder of the zip).</summary>
+    private static string CaptureEntryText(string zip, string name)
+    {
+        using System.IO.Compression.ZipArchive archive = System.IO.Compression.ZipFile.OpenRead(zip);
+        System.IO.Compression.ZipArchiveEntry? entry = archive.Entries.FirstOrDefault(e => e.Name == name);
+        Assert.True(entry != null, $"no {name} in the capture: {string.Join(", ", archive.Entries.Select(e => e.FullName))}");
+        using var reader = new StreamReader(entry.Open());
+        return reader.ReadToEnd();
+    }
+
     /// <summary>Installs and runs the test game in a data folder of its own until its automatic run is done, as a player
     /// would leave it (no input: the input checks are SKIP; the dialogs are answered at once). With
-    /// <paramref name="capture"/>, the option "Gravar tudo" is turned on as the game starts and off once it is done.</summary>
+    /// <paramref name="capture"/>, the option "Gravar tudo" is turned on as the game starts and off once it is done.
+    /// With <paramref name="areas"/>, the automatic run runs only those areas (ux0:data/VSTEST/only_areas).</summary>
     /// <returns>The results.txt of the run.</returns>
-    private string RunTestGame(string package, string name, bool capture)
+    private string RunTestGame(string package, string name, bool capture, string? areas = null)
     {
         string system = Path.Combine(_root, name);
         Directory.CreateDirectory(system);
+        if (areas != null)
+        {
+            string vstest = Directory.CreateDirectory(Path.Combine(system, "VitaSharp", "fs", "ux0", "data", "VSTEST")).FullName;
+            File.WriteAllText(Path.Combine(vstest, "only_areas"), areas);
+        }
+
         nint systemText = Marshal.StringToCoTaskMemUTF8(system);
         s_systemDirectory = systemText;
         nint on = Marshal.StringToCoTaskMemUTF8("on"), off = Marshal.StringToCoTaskMemUTF8("off");
@@ -88,6 +142,7 @@ public sealed unsafe partial class LibretroCoreTests
 
                 Assert.NotNull(recorder.LastZip);
                 Assert.True(File.Exists(recorder.LastZip));
+                _lastCapture = recorder.LastZip;
             }
             else
             {

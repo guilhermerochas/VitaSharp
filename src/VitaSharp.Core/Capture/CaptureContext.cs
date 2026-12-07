@@ -27,6 +27,63 @@ public static class CaptureContext
     /// camera keeps its own setting.</summary>
     public static Func<string>? RearCameraInfo { get; set; }
 
+    /// <summary>The boot picture of the front-end (the launched app's sce_sys/pic0.png, which the window shows while
+    /// the guest's frames are black: VulkanRenderer.BootSplash.cs): whose picture it is and how long it has been shown
+    /// over the guest's frames. Null: no boot picture.</summary>
+    public sealed record BootPictureSource(string App, Func<double?> SecondsOverFrames);
+
+    /// <summary>The boot picture the window shows (<see cref="BootPictureSource"/>), a line of context.txt while it
+    /// covers frames of the guest; null: no boot picture.</summary>
+    public static BootPictureSource? BootPicture { get; set; }
+
+    /// <summary>Prefix of context.txt's line of the boot picture shown over the guest's frames.</summary>
+    internal const string BootPicturePrefix = "window: ";
+
+    /// <summary>Start of the text of that line after the prefix (CaptureAnalyzer's finding "boot-picture").</summary>
+    internal const string BootPictureText = "boot picture of ";
+
+    /// <summary>
+    /// context.txt's line of the boot picture shown in place of the guest's frames: whose sce_sys/pic0.png, since when
+    /// in the session (seconds since the start of the process, and the clock time the log uses) and for how long. Null
+    /// when it is not up, or up but no frame of the guest came yet (then the window shows what the Vita shows while
+    /// the process starts, and the frames of the capture are not covered).
+    /// </summary>
+    internal static string? BootPictureLine(string app, double? secondsOverFrames, double sessionSeconds, DateTime now)
+    {
+        if (secondsOverFrames is not { } over)
+        {
+            return null;
+        }
+
+        double since = Math.Max(0, sessionSeconds - over);
+        string clock = now.AddSeconds(-over).ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        return BootPicturePrefix + BootPictureText + string.Create(CultureInfo.InvariantCulture,
+            $"{app} (its sce_sys/pic0.png) shown over the frames since +{since:F1} s ({clock}), {over:F1} s so far: every frame the guest presented since then is black, so the window shows the picture and not the frames of this capture");
+    }
+
+    /// <summary>The boot picture's line for the current moment (<see cref="BootPictureLine"/>), or null.</summary>
+    internal static string? CurrentBootPictureLine()
+    {
+        if (BootPicture is not { } source || source.SecondsOverFrames() is not { } over)
+        {
+            return null;
+        }
+
+        DateTime now = DateTime.Now;
+        double session = over;
+        try
+        {
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            session = (now - self.StartTime).TotalSeconds;
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
+        {
+            // no start time on this host: "since" counts from the first frame under the picture
+        }
+
+        return BootPictureLine(source.App, over, session, now);
+    }
+
     /// <summary>One line: where the player is now.</summary>
     public static string Where(Emulator emu)
     {
@@ -179,6 +236,12 @@ public static class CaptureContext
         if (HostInputInfo?.Invoke() is { } hostInput)
         {
             sb.AppendLine("input: " + hostInput);
+        }
+
+        // the window shows the app's boot picture in place of the guest's black frames (frames.png shows the frames)
+        if (CurrentBootPictureLine() is { } bootPicture)
+        {
+            sb.AppendLine(bootPicture);
         }
 
         // where the data is (default, portable, chosen in the settings, --data), never the path itself

@@ -357,11 +357,41 @@ static void check_save_dialog(void)
     result_check(AREA, "save_dialog_term", termResult >= 0, "0x%08X", (unsigned int)termResult);
 }
 
+/*
+ * A file read only in part next to one read to the end, as a game that opens a data file and reads its header only:
+ * the host's F8 capture lists each opened file with how far it was read (io_failures.txt "opened 2, read 4096 of
+ * 65536" for the first, "read 65536 of 65536" for the second; LibretroCoreTests checks those lines).
+ */
+static void check_partial_read(void)
+{
+    static const char partPath[] = VSTEST_DATA_DIR "/reads_part.bin";
+    static const char wholePath[] = VSTEST_DATA_DIR "/reads_whole.bin";
+    fill_pattern(g_writeBuffer, FILE_SIZE);
+    int partWritten = write_whole_file(partPath, g_writeBuffer, FILE_SIZE);
+    int wholeWritten = write_whole_file(wholePath, g_writeBuffer, FILE_SIZE);
+
+    memset(g_readBuffer, 0, sizeof(g_readBuffer));
+    int partRead = read_whole_file(partPath, g_readBuffer, 4096);
+    bool partSame = partRead == 4096 && memcmp(g_readBuffer, g_writeBuffer, 4096) == 0;
+    result_check(AREA, "read_part_4k_of_64k", partWritten == FILE_SIZE && partSame, "wrote %d read %d", partWritten,
+                 partRead);
+
+    memset(g_readBuffer, 0, sizeof(g_readBuffer));
+    int wholeRead = read_whole_file(wholePath, g_readBuffer, FILE_SIZE);
+    bool wholeSame = wholeRead == FILE_SIZE && memcmp(g_readBuffer, g_writeBuffer, FILE_SIZE) == 0;
+    result_check(AREA, "read_whole_64k", wholeWritten == FILE_SIZE && wholeSame, "wrote %d read %d", wholeWritten,
+                 wholeRead);
+
+    sceIoRemove(partPath);
+    sceIoRemove(wholePath);
+}
+
 void test_files_run(void)
 {
     results_clear_area(AREA);
     app_show_progress("Files and saves", "sceIo on ux0:data/VSTEST ...");
     check_basic_io();
+    check_partial_read();
     check_app0();
     app_show_progress("Files and saves", "savedata0: and save slots ...");
     check_savedata();

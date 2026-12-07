@@ -1583,7 +1583,8 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
     /// <summary>
     /// The io_failures.txt lines: the failed path calls since the boot, then the latest path calls with their results
     /// (<see cref="Io.IoFailureLog.RecentLines"/>), so a guest that gives up after calls that all succeeded shows its
-    /// last IO and what it returned.
+    /// last IO and what it returned. Between the two, every file opened since the boot with how far it was read
+    /// (<see cref="Io.IoFailureLog.FileLines"/>: "opened N, read X of Y").
     /// </summary>
     internal static IEnumerable<string> IoFailureLines(Hle.Modules.IoFileMgr? io)
     {
@@ -1592,7 +1593,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
             return ["(no IoFileMgr)"];
         }
 
-        return io.Failures.Lines().Append("").Concat(io.Failures.RecentLines());
+        return io.Failures.Lines().Append("").Concat(io.Failures.FileLines()).Append("").Concat(io.Failures.RecentLines());
     }
 
     /// <summary>
@@ -1743,7 +1744,7 @@ public sealed class SessionCapture : IPresentTap, IRandomHook, IDisposable
         sb.AppendLine("  audio/, audio_mix.wav guest audio ports and NGS voices as WAVs (files.txt: start times), and their mix");
         sb.AppendLine("  threads_*.txt         guest threads at the start and stop; hle_errors.txt; log.txt");
         sb.AppendLine("  kernel_notes_*.txt    the notes of a core dump of the open game: threads, what they wait on, modules, files (desktop)");
-        sb.AppendLine("  io_failures.txt       every failed open/dopen/getstat/chstat/remove/mkdir/rmdir/rename since the boot (guest path, error, count), then the latest 64 of those calls with their results (successful ones too: the last IO before a guest gave up)");
+        sb.AppendLine("  io_failures.txt       every failed open/dopen/getstat/chstat/remove/mkdir/rmdir/rename since the boot (guest path, error, count), then every file opened since the boot: \"opened N, read X of Y\" (the furthest byte read of its length), reads, bytes and short reads, then the latest 64 path calls with their results (successful ones too: the last IO before a guest gave up)");
         sb.AppendLine("  files/                what the game read from its own mounts (app0, savedata0, addcont0...): files.tsv, blobs.bin");
         sb.AppendLine($"  {HleCallTrace.FileName}         every HLE call of the recording: thread, function, r0-r3, result, return address");
         sb.AppendLine($"  {Cpu.HotBlockSamples.FileName}        the guest code blocks each thread ran most (sampled; vitasharp-perf arm64-blocks)");

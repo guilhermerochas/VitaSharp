@@ -160,6 +160,117 @@ public sealed class IoFailureLog
         }
     }
 
+    /// <summary>How many distinct files <see cref="FileLines"/> keeps; files opened after that are only counted.</summary>
+    public const int MaxFiles = 1024;
+
+    /// <summary>
+    /// The reads of one guest file since the boot, every open of it together: how many times it was opened, its
+    /// length at the last open, the furthest byte a read reached, the bytes and reads in all and the short reads
+    /// (fewer bytes than asked). Updated without a lock or an allocation (the open file keeps a reference).
+    /// </summary>
+    public sealed class FileReads
+    {
+        internal int _opened;
+        internal long _length;
+        internal long _furthest;
+        internal long _bytes;
+        internal int _reads;
+        internal int _short;
+        internal long _order;
+
+        /// <summary>A read of <paramref name="asked"/> bytes at <paramref name="offset"/> that returned
+        /// <paramref name="got"/> (an error when negative: counted as a read of nothing).</summary>
+        public void Read(long offset, uint asked, int got)
+        {
+            Interlocked.Increment(ref _reads);
+            int bytes = Math.Max(got, 0);
+            if (bytes < asked)
+            {
+                Interlocked.Increment(ref _short);
+            }
+
+            if (bytes == 0)
+            {
+                return;
+            }
+
+            Interlocked.Add(ref _bytes, bytes);
+            long end = offset + bytes;
+            long known = Interlocked.Read(ref _furthest);
+            while (end > known)
+            {
+                long seen = Interlocked.CompareExchange(ref _furthest, end, known);
+                if (seen == known)
+                {
+                    break;
+                }
+
+                known = seen;
+            }
+        }
+    }
+
+    // Vita paths are not case-sensitive: one entry per file however the guest spells it
+    private readonly ConcurrentDictionary<string, FileReads> _files = new(StringComparer.OrdinalIgnoreCase);
+    private long _filesDropped;
+    private long _fileOrder;
+
+    /// <summary>
+    /// A successful open of the guest file <paramref name="path"/> (<paramref name="length"/> bytes): its entry, which
+    /// the open file updates on every read; null after <see cref="MaxFiles"/> distinct files (then only counted).
+    /// </summary>
+    public FileReads? NoteOpened(string path, long length)
+    {
+        if (!_files.TryGetValue(path, out FileReads? reads))
+        {
+            if (_files.Count >= MaxFiles)
+            {
+                Interlocked.Increment(ref _filesDropped);
+                return null;
+            }
+
+            reads = _files.GetOrAdd(path, static _ => new FileReads());
+            if (reads._order == 0)
+            {
+                Interlocked.CompareExchange(ref reads._order, Interlocked.Increment(ref _fileOrder), 0);
+            }
+        }
+
+        Interlocked.Increment(ref reads._opened);
+        Interlocked.Exchange(ref reads._length, length);
+        return reads;
+    }
+
+    /// <summary>
+    /// The io_failures.txt lines of the files opened since the boot, in the order they were first opened: one line
+    /// per file, "opened N, read X of Y" (X = the furthest byte a read reached, Y = the file's length at the last
+    /// open), then the reads, the bytes and the short reads. A game that gives up on data it opened (the Unity runtime
+    /// on its unity0:/Application/Data files) shows whether each one was read to the end.
+    /// </summary>
+    public IEnumerable<string> FileLines()
+    {
+        KeyValuePair<string, FileReads>[] all = _files.ToArray();
+        int partial = 0;
+        foreach (KeyValuePair<string, FileReads> kv in all)
+        {
+            if (Interlocked.Read(ref kv.Value._furthest) < Interlocked.Read(ref kv.Value._length))
+            {
+                partial++;
+            }
+        }
+
+        yield return $"# files opened since the boot: {all.Length} distinct, {partial} not read to the end, {Interlocked.Read(ref _filesDropped)} opens beyond the first {MaxFiles} files (only counted)";
+        yield return "# guestPath: opened N, read X of Y (X = the furthest byte a read reached, Y = the length at the last open), reads, bytes in all, short reads (fewer bytes than asked)";
+        foreach (KeyValuePair<string, FileReads> kv in all.OrderBy(k => k.Value._order))
+        {
+            FileReads reads = kv.Value;
+            long furthest = Interlocked.Read(ref reads._furthest);
+            long length = Interlocked.Read(ref reads._length);
+            string end = furthest < length ? ", not read to the end" : "";
+            yield return $"{kv.Key}: opened {Volatile.Read(ref reads._opened)}, read {furthest} of {length} ({Volatile.Read(ref reads._reads)} reads, {Interlocked.Read(ref reads._bytes)} bytes in all, {Volatile.Read(ref reads._short)} short{end})";
+        }
+    }
+
     /// <summary>The io_failures.txt lines: a header, then one line per distinct failure in the order they first happened.</summary>
     public IEnumerable<string> Lines()
     {

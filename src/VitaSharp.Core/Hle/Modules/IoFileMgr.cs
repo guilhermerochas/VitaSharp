@@ -46,6 +46,10 @@ public sealed partial class IoFileMgr : HleModule
 
         /// <summary>The first read of this open file is already in the F8 list of latest calls.</summary>
         public bool FirstReadNoted;
+
+        /// <summary>The file's reads since the boot, every open together (the F8 capture's io_failures.txt); null for
+        /// a tty, a block device, a guest driver's file or past <see cref="Io.IoFailureLog.MaxFiles"/> files.</summary>
+        public Io.IoFailureLog.FileReads? Reads;
     }
 
     sealed class OpenDir
@@ -160,7 +164,7 @@ public sealed partial class IoFileMgr : HleModule
                 FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess); // per-open buffer: games open files continuously (larger reads bypass it)
             if ((flags & O_APPEND) != 0) fs.Seek(0, SeekOrigin.End);
             int fd = Interlocked.Increment(ref _nextFd);
-            _files[fd] = new OpenFile { VitaPath = path, Stream = fs };
+            _files[fd] = new OpenFile { VitaPath = path, Stream = fs, Reads = Failures.NoteOpened(path, fs.Length) };
             Capture.CaptureHooks.Files?.Opened(Emu, path, host);
             if (Input.InputWaitMonitor.Active)
             {
@@ -231,6 +235,7 @@ public sealed partial class IoFileMgr : HleModule
                 n = ReadFully(new StreamRead(f.Stream), GuestMemory.Span(buf, (int)size), pos, f.VitaPath);
                 Capture.CaptureHooks.Files?.Read(Emu, f.VitaPath, f.Stream.Length, pos, GuestMemory.Span(buf, Math.Max(n, 0)));
                 NoteFirstRead(f, "sceIoRead", pos, size, n, buf);
+                f.Reads?.Read(pos, size, n);
                 DirtyPages.MarkRange(buf, (uint)Math.Max(n, 0)); // again after the data landed: a long read can span a dirty-page sweep
                 Interlocked.Add(ref BytesRead, n);
             }
@@ -429,6 +434,7 @@ int fd, long offset, int whence)
             n = ReadFully(new HandleRead(f.Stream.SafeFileHandle), GuestMemory.Span(buf, (int)size), offset, f.VitaPath);
             Capture.CaptureHooks.Files?.Read(Emu, f.VitaPath, f.Stream.Length, offset, GuestMemory.Span(buf, Math.Max(n, 0)));
             NoteFirstRead(f, "sceIoPread", offset, size, n, buf);
+            f.Reads?.Read(offset, size, n);
             DirtyPages.MarkRange(buf, (uint)Math.Max(n, 0)); // again after the data landed: a long read can span a dirty-page sweep
             Interlocked.Add(ref BytesRead, n);
         }

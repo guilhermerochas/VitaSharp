@@ -939,7 +939,7 @@ public static class Runner
             // software (run from vs0:) has none
             if (!emu.IsSystemProgram)
             {
-                ShowBootSplash(renderer, emu.AppPath);
+                ShowBootSplash(renderer, emu);
             }
 
             window.TitleId = emu.TitleId; // its saved mouse mode (input.json)
@@ -1506,9 +1506,9 @@ public static class Runner
         }
     }
 
-    static void ShowBootSplash(VulkanRenderer r, string appDir)
+    static void ShowBootSplash(VulkanRenderer r, Emulator emu)
     {
-        var path = VitaSharp.Core.Io.Vfs.ResolveCaseInsensitive(appDir, "sce_sys/pic0.png");
+        var path = VitaSharp.Core.Io.Vfs.ResolveCaseInsensitive(emu.AppPath, "sce_sys/pic0.png");
         if (!File.Exists(path))
         {
             return;
@@ -1529,6 +1529,9 @@ public static class Runner
             }
 
             r.SetBootSplash(rgba.Bytes, rgba.Width, rgba.Height);
+            // the F8 capture says when the picture covers the guest's frames (context.txt "window:", finding boot-picture)
+            string app = emu.Title.Length > 0 ? $"{emu.TitleId} '{emu.Title}'" : emu.TitleId;
+            VitaSharp.Core.Capture.CaptureContext.BootPicture = new(app, () => r.BootSplashSecondsOverFrames);
         }
         catch (Exception e)
         {

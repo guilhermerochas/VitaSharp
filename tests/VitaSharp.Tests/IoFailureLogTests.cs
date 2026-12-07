@@ -223,4 +223,63 @@ public sealed class IoFailureLogTests : IDisposable
         Assert.Equal(IoFailureLog.MaxEntries, lines.Count(l => !l.StartsWith('#')));
         Assert.Contains("10 beyond the first", lines[0], StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// The capture lists every file opened since the boot with how far it was read ("opened N, read X of Y"): the
+    /// Unity runtime of Front Wars opened its unity0:/Application/Data files and stayed on a black screen, and the
+    /// latest 64 calls of io_failures.txt could not say whether each one was read to the end. Every open of a file is
+    /// on one line; a read past the end counts as short; guest paths only. Synthetic files, no title data.
+    /// </summary>
+    [Fact]
+    public void TheCaptureSaysHowFarEachOpenedFileWasRead()
+    {
+        string folder = Path.Combine(_h.Root, "ux0", "data", "game");
+        File.WriteAllBytes(Path.Combine(folder, "level0"), new byte[0x100]);
+        File.WriteAllBytes(Path.Combine(folder, "whole.bin"), new byte[0x10]);
+        uint buf = _h.Alloc(0x40);
+        int[] reads = new int[5];
+        _h.OnGuest(_ =>
+        {
+            int first = Io.sceIoOpen("ux0:data/game/level0", ORdOnly, 0);
+            reads[0] = Io.sceIoRead(first, buf, 0x40);
+            reads[1] = Io.sceIoPread(first, buf, 0x10, 0x80);
+            Io.sceIoClose(first);
+            int again = Io.sceIoOpen("ux0:data/game/LEVEL0", ORdOnly, 0);
+            reads[2] = Io.sceIoRead(again, buf, 0x20);
+            Io.sceIoClose(again);
+            int whole = Io.sceIoOpen("ux0:data/game/whole.bin", ORdOnly, 0);
+            reads[3] = Io.sceIoRead(whole, buf, 0x20);
+            reads[4] = Io.sceIoRead(whole, buf, 0x20);
+            Io.sceIoClose(whole);
+        });
+
+        Assert.Equal([0x40, 0x10, 0x20, 0x10, 0], reads);
+        string[] lines = VitaSharp.Core.Capture.SessionCapture.IoFailureLines(Io).ToArray();
+        int header = Array.FindIndex(lines, l => l.StartsWith("# files opened since the boot", StringComparison.Ordinal));
+        Assert.True(header > 0, string.Join('\n', lines));
+        Assert.Contains("2 distinct, 1 not read to the end", lines[header], StringComparison.Ordinal);
+        string[] files = lines.Skip(header + 2).TakeWhile(l => l.Length > 0).ToArray();
+        Assert.Equal(
+            [
+                "ux0:data/game/level0: opened 2, read 144 of 256 (3 reads, 112 bytes in all, 0 short, not read to the end)",
+                "ux0:data/game/whole.bin: opened 1, read 16 of 16 (2 reads, 16 bytes in all, 2 short)",
+            ],
+            files);
+        Assert.DoesNotContain(lines, l => l.Contains(_h.Root, StringComparison.OrdinalIgnoreCase)); // guest paths only
+    }
+
+    [Fact]
+    public void FilesBeyondTheLimitAreOnlyCounted()
+    {
+        var log = new IoFailureLog();
+        for (int i = 0; i < IoFailureLog.MaxFiles + 3; i++)
+        {
+            log.NoteOpened($"ux0:data/f{i}", 8)?.Read(0, 8, 8);
+        }
+
+        string[] lines = log.FileLines().ToArray();
+        Assert.Equal(IoFailureLog.MaxFiles, lines.Count(l => !l.StartsWith('#')));
+        Assert.Contains("3 opens beyond the first", lines[0], StringComparison.Ordinal);
+        Assert.Equal("ux0:data/f0: opened 1, read 8 of 8 (1 reads, 8 bytes in all, 0 short)", lines[2]);
+    }
 }
