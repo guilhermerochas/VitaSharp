@@ -89,6 +89,10 @@ void gfx_offscreen_begin(Offscreen *target);
 void gfx_offscreen_end(Offscreen *target);
 uint32_t gfx_offscreen_pixel(const Offscreen *target, int x, int y);
 
+/* Offscreen A8B8G8R8 target with a TILED colour surface (32x32-pixel tiles in memory; width a multiple of 32), for
+ * render-to-texture through tiled textures. gfx_offscreen_pixel does not apply to it: sample it instead. */
+bool gfx_offscreen_create_tiled(Offscreen *target, int width, int height);
+
 /* Offscreen target of another linear colour format, 4 or 8 bytes per pixel (32-bit or 64-bit output registers),
  * single-sampled; gfx_offscreen_word reads the 32-bit words of a pixel (word 0 is the low address). */
 bool gfx_offscreen_create_format(Offscreen *target, int width, int height, SceGxmColorFormat format,
