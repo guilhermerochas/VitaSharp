@@ -203,6 +203,9 @@ public static class EnvVars
     /// <summary>The folder of the executables kept by commit (build/keep-build.sh/.ps1, Util/KeptBuilds.cs,
     /// docs/notes/kept-builds.md); default: VitaSharp/kept-builds in the local application data folder.</summary>
     public const string KeptBuilds = "VITASHARP_KEPT_BUILDS";
+    /// <summary>Set to 1 by build/coverage.sh/.ps1: the build keeps the real source paths in the PDBs (coverlet needs them),
+    /// so the tests that check the PDBs of a normal Release build (PdbPathTests) do not apply.</summary>
+    public const string Coverage = "VITASHARP_COVERAGE";
     /// <summary>The text file with the PSP compat core's KIRK keys (src/VitaSharp.Compat/Psp/KirkKeys.cs, value in CompatEnvVars); default: keys/kirk.txt in the
     /// data folder. The keys are the user's and never in the repository (docs/notes/psp-compat.md, "KIRK").</summary>
     public const string KirkKeys = Compat.CompatEnvVars.KirkKeys;

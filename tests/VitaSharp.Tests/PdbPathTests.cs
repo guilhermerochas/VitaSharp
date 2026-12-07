@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
 
@@ -45,6 +46,11 @@ public sealed class PdbPathTests
         if (typeof(PdbPathTests).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration != "Release")
         {
             return; // a Debug build keeps the real paths, for the debugger
+        }
+
+        if (Environment.GetEnvironmentVariable(EnvVars.Coverage) == "1")
+        {
+            return; // build/coverage.sh keeps the real paths: coverlet drops the modules whose sources it cannot find
         }
 
         string root = Path.GetFullPath(TestRepoRoot.Get()).TrimEnd(s_separators);
