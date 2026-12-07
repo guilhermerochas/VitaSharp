@@ -37,7 +37,8 @@ public sealed class ControllerSettingsPanel : UserControl
     readonly HashSet<string> _dirty = new(StringComparer.OrdinalIgnoreCase), _reset = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> _keys = new();
     readonly SdlGamepads? _pads;
-    readonly bool _ownsPads;
+    /// <summary>The launcher's shared backend this panel took (no backend handed in); given back once, when it leaves.</summary>
+    SdlGamepads? _sharedPads;
     volatile bool _devicesChanged = true;
     readonly HashSet<int> _knownPads = new();
     bool _firstSync = true;
@@ -91,17 +92,18 @@ public sealed class ControllerSettingsPanel : UserControl
     /// <summary>Raised whenever a profile changes (the dialog's Save button saves them).</summary>
     public event Action? Changed;
 
-    /// <param name="pads">Controller backend to use (tests / previews); null = start one for this panel.</param>
+    /// <param name="pads">Controller backend to use (tests / previews); null = the launcher's shared one
+    /// (<see cref="SharedSdlGamepads"/>: SDL's joystick subsystem is process wide, one SDL input thread per process).</param>
     public ControllerSettingsPanel(string dataRoot, SdlGamepads? pads = null)
     {
         _store = InputProfileStore.Load(HostInput.ConfigPath(dataRoot));
         if (pads == null)
         {
-            pads = new SdlGamepads(dataRoot);
-            _ownsPads = true;
+            pads = SharedSdlGamepads.Acquire(dataRoot);
+            _sharedPads = pads;
         }
         _pads = pads.Available ? pads : null;
-        _pads?.DevicesChanged += () => _devicesChanged = true;
+        _pads?.DevicesChanged += OnDevicesChanged;
         _profile = _store.KeyboardProfile();
         _compiled = new CompiledProfile(_profile);
 
@@ -364,13 +366,18 @@ public sealed class ControllerSettingsPanel : UserControl
                 w.Deactivated -= OnDeactivated;
             }
         }
-        if (_ownsPads)
+        if (_sharedPads != null)
         {
-            _pads?.Dispose();
+            // the shared backend outlives this page while the home screen holds it: stop listening to it
+            _sharedPads.DevicesChanged -= OnDevicesChanged;
+            SharedSdlGamepads.Release(_sharedPads);
+            _sharedPads = null;
         }
 
         base.OnDetachedFromVisualTree(e);
     }
+
+    void OnDevicesChanged() => _devicesChanged = true;
 
     void OnDeactivated(object? sender, EventArgs e) => _keys.Clear();
 

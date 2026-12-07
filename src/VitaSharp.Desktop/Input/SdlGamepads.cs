@@ -54,7 +54,15 @@ public sealed unsafe class SdlGamepads : IDisposable
     readonly ConcurrentQueue<Action> _commands = new();
     readonly ManualResetEventSlim _started = new();
     volatile bool _stop;
+    int _disposed;
     Sdl? _sdl;
+    static int s_liveInstances;
+
+    /// <summary>Instances created and not yet disposed in this process (each one runs its own "SDL input" thread).</summary>
+    public static int LiveInstances => Volatile.Read(ref s_liveInstances);
+
+    /// <summary>True once <see cref="Dispose"/> ran: the SDL thread is stopped and no state is sampled any more.</summary>
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
     readonly string? _mappingFile;
 
     /// <summary>Raised (on the SDL thread) when a controller is connected or disconnected.</summary>
@@ -89,6 +97,10 @@ public sealed unsafe class SdlGamepads : IDisposable
             }
         }
         _thread = new Thread(Run) { IsBackground = true, Name = "SDL input" };
+        int alive = Interlocked.Increment(ref s_liveInstances);
+        // the log / F8 capture shows how many SDL input threads the process runs: more than one is the macOS abort in
+        // SDL_NumJoysticks (CI run 47671128202); the launcher shares one backend (SharedSdlGamepads)
+        Log.Info($"Input: SDL input thread started ({alive} alive in this process)");
         _thread.Start();
         _started.Wait(TimeSpan.FromSeconds(5));
     }
@@ -603,6 +615,13 @@ public sealed unsafe class SdlGamepads : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        int alive = Interlocked.Decrement(ref s_liveInstances);
+        Log.Info($"Input: SDL input thread stopped ({alive} alive in this process)");
         _stop = true;
         if (_thread.IsAlive)
         {

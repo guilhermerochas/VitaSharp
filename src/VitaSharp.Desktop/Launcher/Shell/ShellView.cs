@@ -168,9 +168,9 @@ public sealed class ShellView : Panel, IDisposable
             return;
         }
 
-        _pads ??= new SdlGamepads(Program.DataRoot);
-        var dev = _pads.Devices.FirstOrDefault(d => d.IsGamepad);
-        if (dev == null || !_pads.TryGetState(dev.InstanceId, _pad))
+        SdlGamepads pads = EnsureController();
+        var dev = pads.Devices.FirstOrDefault(d => d.IsGamepad);
+        if (dev == null || !pads.TryGetState(dev.InstanceId, _pad))
         {
             return;
         }
@@ -268,18 +268,29 @@ public sealed class ShellView : Panel, IDisposable
         }
     }
 
-    /// <summary>Closes the controller backend (SDL is process wide: the settings dialog opens its own); it is opened
-    /// again on the next poll.</summary>
+    /// <summary>The controller backend of the home screen's navigation, taken on the first poll: the launcher's one
+    /// <see cref="SharedSdlGamepads"/> backend (two SDL input threads in one process crashed SDL on macOS).</summary>
+    internal SdlGamepads EnsureController()
+    {
+        _pads ??= SharedSdlGamepads.Acquire(Program.DataRoot);
+        return _pads;
+    }
+
+    /// <summary>Gives back this view's use of the shared controller backend (closed when no other view holds it); it is
+    /// taken again on the next poll.</summary>
     public void ReleaseController()
     {
-        _pads?.Dispose();
-        _pads = null;
+        if (_pads != null)
+        {
+            SharedSdlGamepads.Release(_pads);
+            _pads = null;
+        }
     }
 
     public void Dispose()
     {
         _padTimer.Stop();
-        _pads?.Dispose();
+        ReleaseController();
         _audio.Dispose();
     }
 }
