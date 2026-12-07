@@ -881,6 +881,12 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         /// <summary>Dirty-page stamp from which on a write into the surface's memory is newer than its last scene
         /// (see <see cref="OverwrittenSinceRendered"/>); 0 = never rendered.</summary>
         public uint MemStamp;
+        /// <summary>Dirty-page epoch of the sweep made right after the latest writeback into the surface's memory landed
+        /// (its own or an overlapping surface's): those writebacks' page marks are not newer (VulkanRenderer.CpuWrittenSurface.cs).</summary>
+        public uint WritebackEpoch;
+        /// <summary>Scenes that began on the surface after the CPU wrote its memory: reloaded from memory, and kept
+        /// (part of the memory written while the surface's pixels were only on the GPU). F8 targets.txt.</summary>
+        public int CpuReloads, CpuWritesKept;
         /// <summary>The GPU has written (part of) the surface back into guest memory: its pages are dirtied by the
         /// renderer itself, so they cannot tell CPU writes apart.</summary>
         public bool WrittenBack;
@@ -1279,6 +1285,14 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             return;
         }
 
+        // the CPU rewrote the memory after the older surface's writeback (OverwrittenSinceRendered cannot tell them apart):
+        // the new surface keeps what it loaded from memory (VulkanRenderer.CpuWrittenSurface.cs)
+        if (CpuWriteReplacesPixels(old, countKept: false))
+        {
+            rt.CpuReloads++;
+            return;
+        }
+
         EndRendering();
         old.Dirty = true; // its colour writes must be visible to the copy
         SyncRenderTargetForRead(old);
@@ -1316,8 +1330,10 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     }
 
     /// <summary>
-    /// The load of a colour surface of guest format <paramref name="colorFormat"/> rendered in <paramref name="hostFormat"/>,
-    /// as <see cref="UploadSurfaceFromGuest"/> decides it (not called by it yet).
+    /// The load of a colour surface of guest format <paramref name="colorFormat"/> rendered in <paramref name="hostFormat"/>.
+    /// 32-bit surfaces, and the others whose host format holds the guest bytes as they are (F16x4, 16-bit formats: the
+    /// same raw layout the writeback copies out): a surface the CPU filled starts with that content, as the tiles load it
+    /// on the Vita. Before, only 32-bit surfaces were loaded and the rest started black.
     /// </summary>
     internal static SurfaceLoad SurfaceLoadOf(uint colorFormat, Format hostFormat)
     {
@@ -1328,11 +1344,14 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
             return SurfaceLoad.LogicalOrder;
         }
 
+        // U4U4U4U4 on a GPU that cannot render the surface's field order: the image is RGBA8 (as the writeback converts)
         if (hostFormat == Format.R8G8B8A8Unorm && Formats.IsFourBitSurface(colorFormat))
         {
             return SurfaceLoad.FourBitWidened;
         }
 
+        // U2F10F10F10 is rendered in an RGBA16F image, twice the bytes: copied as they are, the copy read past the upload
+        // (past the end of its buffer when the bytes were the last ones there, which lost the device)
         if (WritebackConversion(colorFormat, hostFormat, hostBpp, bpp) == WritebackConvert.Half4ToU2F10F10F10)
         {
             return SurfaceLoad.TenBitFloat;
@@ -1344,8 +1363,9 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
     }
 
     /// <summary>
-    /// The words of a colour surface's memory path: how it loads from guest memory and how it is stored back
-    /// ("none" = not written back), e.g. <c>load Raw store None</c>. Today's paths (not logged yet).
+    /// The F8 targets.txt words of a colour surface's memory path: how it loads from guest memory and how it is stored
+    /// back ("none" = not written back), e.g. <c>load Raw store None</c>. A swizzle bug shows as a store that is not
+    /// the inverse of the load (U8U8U8U8_ARGB loaded raw and stored with a B/R swap until fix/argbswap).
     /// </summary>
     internal static string SurfaceMemoryPath(uint colorFormat, Format hostFormat)
     {
@@ -1365,39 +1385,28 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         int bpp = Formats.ColorBytesPerPixel(rt.ColorFormat);
         Barrier(rt.Image, ImageLayout.Undefined, ImageLayout.General, ImageAspectFlags.ColorBit,
             PipelineStageFlags.TopOfPipeBit, PipelineStageFlags.TransferBit, 0, AccessFlags.TransferWriteBit);
-        // 32-bit surfaces, and the others whose host format holds the guest bytes as they are (F16x4, 16-bit formats:
-        // the same raw layout the writeback copies out): a surface the CPU filled starts with that content, as the
-        // tiles load it on the Vita. Before, only 32-bit surfaces were loaded and the rest started black.
-        bool raw = bpp != 4 && bpp > 0 && HostBytesPerPixel(rt.Format) == bpp
-            && WritebackConversion(rt.ColorFormat, rt.Format, bpp, bpp) == WritebackConvert.None;
-        // U4U4U4U4 on a GPU that cannot render the surface's field order: the image is RGBA8 (as the writeback converts)
-        bool widened = rt.Format == Format.R8G8B8A8Unorm && Formats.IsFourBitSurface(rt.ColorFormat);
-        // U2F10F10F10 is rendered in an RGBA16F image, twice the bytes: copied as they are, the copy read past the upload
-        // (past the end of its buffer when the bytes were the last ones there, which lost the device)
-        int hostBpp = HostBytesPerPixel(rt.Format);
-        bool tenBitFloat = WritebackConversion(rt.ColorFormat, rt.Format, hostBpp, bpp) == WritebackConvert.Half4ToU2F10F10F10;
-        bool sameSize = bpp == 4 && hostBpp == 4;
-        if ((sameSize || raw || widened || tenBitFloat) && rt.Address != 0)
+        SurfaceLoad load = SurfaceLoadOf(rt.ColorFormat, rt.Format);
+        if (load != SurfaceLoad.Cleared && rt.Address != 0)
         {
             uint rowBytes = rt.Stride * (uint)bpp;
             ReadOnlySpan<byte> mem = GuestMemory.ReadSpan(rt.Address, (int)(rowBytes * rt.Height));
-            uint logical = rt.Format == Format.R8G8B8A8Unorm ? Formats.LogicalOrderSwizzle(rt.ColorFormat) : 0;
+            uint logical = Formats.LogicalOrderSwizzle(rt.ColorFormat);
             byte[]? reordered = null;
-            if (logical != 0)
+            if (load == SurfaceLoad.LogicalOrder)
             {
                 // RGBA/BGRA surfaces hold logical components (Formats.LogicalOrderSwizzle): guest bytes are reordered
                 reordered = System.Buffers.ArrayPool<byte>.Shared.Rent(mem.Length);
                 MemoryToLogicalOrder(mem, reordered.AsSpan(0, mem.Length), logical == 2);
                 mem = reordered.AsSpan(0, mem.Length);
             }
-            else if (widened)
+            else if (load == SurfaceLoad.FourBitWidened)
             {
                 reordered = System.Buffers.ArrayPool<byte>.Shared.Rent(mem.Length * 2);
                 Span<byte> rgba8 = reordered.AsSpan(0, mem.Length * 2);
                 U4ToRgba8(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ushort>(mem), rgba8, (rt.ColorFormat >> 20) & 3);
                 mem = rgba8;
             }
-            else if (tenBitFloat)
+            else if (load == SurfaceLoad.TenBitFloat)
             {
                 reordered = System.Buffers.ArrayPool<byte>.Shared.Rent(mem.Length * 2);
                 Span<byte> half4 = reordered.AsSpan(0, mem.Length * 2);
@@ -1492,6 +1501,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         _scene = beginSceneCommand;
         _inScene = true;
         _renderTarget = beginSceneCommand.Color != null ? GetRenderTarget(beginSceneCommand.Color) : null;
+        if (_renderTarget != null)
+        {
+            ReloadIfCpuWritten(_renderTarget); // the tiles load what memory holds (VulkanRenderer.CpuWrittenSurface.cs)
+        }
+
         _renderTarget?.LastPid = beginSceneCommand.Pid;
         _colorlessSceneScale = _renderTarget == null ? ColorlessSceneScale(beginSceneCommand.Depth, beginSceneCommand.Width, beginSceneCommand.Height) : 1f;
         ProfMark(ProfPhase.BsTarget);
@@ -2962,11 +2976,13 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         }
 
         var sb = new System.Text.StringBuilder();
-        sb.Append($"rt 0x{rt.Address:X8} {rt.Width}x{rt.Height} fmt 0x{rt.ColorFormat:X8} {rt.Format} scene {rt.LastScene}:");
+        sb.Append($"rt 0x{rt.Address:X8} {rt.Width}x{rt.Height} fmt 0x{rt.ColorFormat:X8} {rt.Format} {SurfaceMemoryPath(rt.ColorFormat, rt.Format)} scene {rt.LastScene}:");
         if (GxmColorSurface.StoredComponent(rt.ColorFormat) is var stored && stored != GxmColorSurface.Red)
         {
             sb.Append($" (stores the fragment {(stored == GxmColorSurface.Alpha ? "alpha" : "green")} in r)");
         }
+
+        sb.Append(CpuWriteNote(rt.CpuReloads, rt.CpuWritesKept));
         for (int c = 0; c < 4; c++)
         {
             sb.Append($" {"rgba"[c]}[{min[c]:G4}..{max[c]:G4} mean {sum[c] / n:G4}]");
