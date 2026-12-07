@@ -444,7 +444,7 @@ public sealed class LauncherSettings
             yield return "--fast-loading";
         }
 
-        if (EffectiveGpuDevice(titleId) is { Length: > 100000 } gpuDevice)
+        if (EffectiveGpuDevice(titleId) is { Length: > 0 } gpuDevice)
         {
             yield return $"{Core.Gpu.GpuDeviceChoice.Option}={gpuDevice}";
         }

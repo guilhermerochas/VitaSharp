@@ -62,8 +62,8 @@ public static class GpuDeviceChoice
     {
         int kindScore = device.Kind switch
         {
-            GpuDeviceKind.Discrete => 1000,
-            GpuDeviceKind.Integrated => 1000,
+            GpuDeviceKind.Discrete => 3000,
+            GpuDeviceKind.Integrated => 2000,
             _ => 1000,
         };
         return kindScore + (device.ApiVersion >= GpuDeviceSummary.Vulkan13 ? 100 : 0);

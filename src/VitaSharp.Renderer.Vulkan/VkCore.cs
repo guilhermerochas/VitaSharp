@@ -409,7 +409,7 @@ public sealed unsafe class VkCore : IDisposable
         // (an integrated GPU with ASTC, say); a request that matches nothing falls back to the next (GpuDeviceChoice).
         // Vulkan 1.1 is the minimum: older devices render with render passes and static pipeline state
         // (GpuQuirk.RenderPasses); 1.3 devices are preferred within a device type
-        GpuDeviceSelection selection = GpuDeviceChoice.Select(infos, s_deviceFilter, null);
+        GpuDeviceSelection selection = GpuDeviceChoice.Select(infos, s_deviceFilter, gpuDevice);
         DeviceSelection = selection;
         foreach (string request in selection.NotFound)
         {
