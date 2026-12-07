@@ -1,6 +1,7 @@
 using VitaSharp.Core.Capture;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 using static VitaSharp.Tests.HleHarness;
 
 namespace VitaSharp.Tests;
@@ -63,11 +64,11 @@ public sealed class NgsHleTests(GuestMemoryFixture fx) : IDisposable
         return GuestMemory.R32(o);
     }
 
-    private uint Patch(uint src, uint dst)
+    private uint Patch(uint src, uint dst, uint output = 0)
     {
         uint setup = _h.Alloc(20), o = Out();
         GuestMemory.W32(setup, src);
-        GuestMemory.W32(setup + 4, 0);
+        GuestMemory.W32(setup + 4, output);
         GuestMemory.W32(setup + 8, 0xFFFFFFFF);
         GuestMemory.W32(setup + 12, dst);
         GuestMemory.W32(setup + 16, 0);
@@ -438,6 +439,148 @@ public sealed class NgsHleTests(GuestMemoryFixture fx) : IDisposable
         // init with flags 4 clears them, flags 2 resets the modules
         Assert.Equal(OK, Call(N, "sceNgsVoiceInit", voice, 0u, 6u));
         Assert.Equal(INVALID_ARG, Call(N, "sceNgsVoiceSetPreset", voice, 0u));
+    }
+
+    private void FullVolume(uint patch, float volume = 1f)
+    {
+        uint m = _h.Alloc(16);
+        GuestMemory.Write(m, volume);
+        GuestMemory.Write(m + 12, volume);
+        Assert.Equal(OK, Call(N, "sceNgsVoicePatchSetVolumesMatrix", patch, m));
+    }
+
+    /// <summary>
+    /// A voice definition with several outputs (Simple and Scream: 2, the ATRAC9 and player templates: 4) carries the
+    /// voice's sound on every output: each ends in its own module (the two filters of the simple voice, the four
+    /// equalizers of the templates; Vita3K's equalizer copies product 0 to 1-3 and the scheduler delivers each output).
+    /// Only output 0 was delivered, so a voice routed to the mixer from output 1 was silent (Rayman Legends: the music
+    /// voice played, every sound effect, ambience and voice routed from output 1 never reached the master buss).
+    /// </summary>
+    [Theory]
+    [InlineData("sceNgsVoiceDefGetSimpleVoice", 1u)]
+    [InlineData("sceNgsVoiceDefGetTemplate1", 1u)]
+    [InlineData("sceNgsVoiceDefGetTemplate1", 2u)]
+    [InlineData("sceNgsVoiceDefGetTemplate1", 3u)]
+    [InlineData("sceNgsVoiceDefGetSimpleVoice", 0u)]
+    [InlineData("sceNgsVoiceDefGetTemplate1", 0u)]
+    public void AVoiceRoutedFromAnyOfItsOutputsReachesTheBuss(string definition, uint output)
+    {
+        uint sys = System();
+        uint master = Voice(Rack(sys, (uint)Invoke(N, "sceNgsVoiceDefGetMasterBuss")!, 1, 2), 0);
+        uint voice = Voice(Rack(sys, (uint)Invoke(N, definition)!, 1, 2), 0);
+        uint patch = Patch(voice, master, output);
+        uint o = _h.Word(0);
+        Assert.Equal(OK, Call(N, "sceNgsVoiceGetOutputPatch", voice, (int)output, 0, new Ptr<uint>(o)));
+        Assert.Equal(patch, GuestMemory.R32(o));
+        FullVolume(patch);
+        Assert.Equal(OK, SetPlayer(voice, Pcm(1024, 0x4000, -0x2000), 1024 * 4, 0));
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", master));
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", voice));
+        Assert.Equal(OK, Call(N, "sceNgsSystemUpdate", sys));
+        short[] outS = MasterOutput(master);
+        Assert.All(outS.Where((_, i) => i % 2 == 0), s => Assert.Equal(16384, s));
+        Assert.All(outS.Where((_, i) => i % 2 == 1), s => Assert.Equal(-8192, s));
+    }
+
+    /// <summary>Each output of a voice feeds its own routings once: output 0 through a mixer buss and output 1
+    /// straight to the master at half volume add up there (0.5 + 0.25 on the left), not twice the same patch.</summary>
+    [Fact]
+    public void EachOutputOfAVoiceFeedsItsOwnRoutings()
+    {
+        uint sys = System();
+        uint master = Voice(Rack(sys, (uint)Invoke(N, "sceNgsVoiceDefGetMasterBuss")!, 1, 2), 0);
+        uint mixer = Voice(Rack(sys, (uint)Invoke(N, "sceNgsVoiceDefGetMixerBuss")!, 1, 2), 0);
+        uint voice = Voice(Rack(sys, (uint)Invoke(N, "sceNgsVoiceDefGetSimpleVoice")!, 1, 2), 0);
+        FullVolume(Patch(voice, mixer, 0));
+        FullVolume(Patch(mixer, master, 0));
+        FullVolume(Patch(voice, master, 1), 0.5f);
+        Assert.Equal(OK, SetPlayer(voice, Pcm(1024, 0x4000, -0x2000), 1024 * 4, 0));
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", master));
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", mixer));
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", voice));
+        Assert.Equal(OK, Call(N, "sceNgsSystemUpdate", sys));
+        short[] outS = MasterOutput(master);
+        Assert.All(outS.Where((_, i) => i % 2 == 0), s => Assert.Equal(24576, s));
+        Assert.All(outS.Where((_, i) => i % 2 == 1), s => Assert.Equal(-12288, s));
+    }
+
+    /// <summary>
+    /// The neighbours that must not change: a buss has one output, so a routing the game made on another of its
+    /// outputs carries nothing (kept as before); a later output, like output 0, only reaches a destination that is
+    /// playing (in the update's queue); and a removed routing on output 1 stops carrying sound.
+    /// </summary>
+    [Fact]
+    public void LaterOutputsFollowTheSameRulesAsOutputZero()
+    {
+        uint sys = System();
+        uint master = Voice(Rack(sys, (uint)Invoke(N, "sceNgsVoiceDefGetMasterBuss")!, 1, 2), 0);
+        uint mixer = Voice(Rack(sys, (uint)Invoke(N, "sceNgsVoiceDefGetMixerBuss")!, 1, 2), 0);
+        uint voice = Voice(Rack(sys, (uint)Invoke(N, "sceNgsVoiceDefGetSimpleVoice")!, 1, 2), 0);
+        FullVolume(Patch(voice, mixer, 0));
+        FullVolume(Patch(mixer, master, 1));
+        Assert.Equal(OK, SetPlayer(voice, Pcm(1024, 0x4000, -0x2000), 1024 * 4, -1));
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", master));
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", mixer));
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", voice));
+        Assert.Equal(OK, Call(N, "sceNgsSystemUpdate", sys));
+        Assert.All(MasterOutput(master), s => Assert.Equal(0, s)); // the mixer buss has no output 1
+
+        uint toMaster = Patch(voice, master, 1);
+        FullVolume(toMaster);
+        Assert.Equal(OK, Call(N, "sceNgsVoiceKill", master));
+        Assert.Equal(OK, Call(N, "sceNgsSystemUpdate", sys));
+        Assert.All(MasterOutput(master), s => Assert.Equal(0, s)); // the master is not playing: nothing delivered
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", master));
+        Assert.Equal(OK, Call(N, "sceNgsSystemUpdate", sys));
+        Assert.Equal(16384, MasterOutput(master)[0]);
+        Assert.Equal(OK, Call(N, "sceNgsPatchRemoveRouting", toMaster));
+        Assert.Equal(OK, Call(N, "sceNgsSystemUpdate", sys));
+        Assert.All(MasterOutput(master), s => Assert.Equal(0, s));
+    }
+
+    /// <summary>
+    /// F8: the capture's context lists the NGS graph under its system: each rack, each playing or routed voice with
+    /// the updates it rendered and delivered, its routings by output, and why a routing carries nothing (an output the
+    /// definition does not have, a destination not playing, volume 0). Rayman Legends' capture only said "67 voices".
+    /// </summary>
+    [Fact]
+    public void TheCaptureListsTheGraphAndWhyARoutingIsSilent()
+    {
+        uint sys = System();
+        uint master = Voice(Rack(sys, (uint)Invoke(N, "sceNgsVoiceDefGetMasterBuss")!, 1, 2), 0);
+        uint mixer = Voice(Rack(sys, (uint)Invoke(N, "sceNgsVoiceDefGetMixerBuss")!, 1, 2), 0);
+        uint reverb = Voice(Rack(sys, (uint)Invoke(N, "sceNgsVoiceDefGetReverbBuss")!, 1, 2), 0);
+        uint simpleRack = Rack(sys, (uint)Invoke(N, "sceNgsVoiceDefGetSimpleVoice")!, 2, 2);
+        uint voice = Voice(simpleRack, 0), idle = Voice(simpleRack, 1);
+        FullVolume(Patch(voice, master, 1));
+        Patch(voice, mixer, 0);                  // volume 0
+        FullVolume(Patch(voice, reverb, 0));     // the reverb buss is never played
+        FullVolume(Patch(mixer, master, 1));     // a buss has one output
+        Assert.Equal(OK, SetPlayer(voice, Pcm(1024, 0x4000, -0x2000), 1024 * 4, -1));
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", master));
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", mixer));
+        Assert.Equal(OK, Call(N, "sceNgsVoicePlay", voice));
+        Assert.Equal(OK, Call(N, "sceNgsSystemUpdate", sys));
+        Assert.Equal(OK, Call(N, "sceNgsSystemUpdate", sys));
+
+        List<string> lines = AudioDiagnostics.StreamLines();
+        int at = lines.FindIndex(l => l.StartsWith($"NGS system 0x{sys:X8}", StringComparison.Ordinal));
+        Assert.True(at >= 0, string.Join("\n", lines));
+        var graph = lines.Skip(at + 1).TakeWhile(l => l.StartsWith(' ')).ToList();
+        string all = string.Join("\n", graph);
+        Assert.Contains(graph, l => l.Contains("Simple: 2 voices (1 playing), 2 ch, 2 outputs x 2 routings", StringComparison.Ordinal));
+        string v = Assert.Single(graph, l => l.Contains($"voice 0x{voice:X8} Active", StringComparison.Ordinal));
+        Assert.Contains("updates 2, rendered 2, delivered 2", v);
+        Assert.Contains($"out 1.0 -> 0x{master:X8} Master in 0 vol 1 0 0 1;", v + ";");
+        Assert.DoesNotContain($"0x{master:X8} Master in 0 vol 1 0 0 1 (silent", v);
+        Assert.Contains($"-> 0x{mixer:X8} Mixer in 0 vol 0 0 0 0 (silent: volume 0)", v);
+        Assert.Contains($"-> 0x{reverb:X8} Reverb in 0 vol 1 0 0 1 (silent: destination not playing)", v);
+        string m = Assert.Single(graph, l => l.Contains($"voice 0x{mixer:X8} Active", StringComparison.Ordinal));
+        Assert.Contains($"out 1.0 -> 0x{master:X8} Master in 0 vol 1 0 0 1 (silent: the definition has 1 outputs)", m);
+        // the second voice of the simple rack never played nor was routed: not listed
+        Assert.DoesNotContain($"voice 0x{idle:X8}", all);
+        Assert.Equal(OK, Call(N, "sceNgsSystemRelease", sys));
+        Assert.DoesNotContain(AudioDiagnostics.StreamLines(), l => l.StartsWith($"NGS system 0x{sys:X8}", StringComparison.Ordinal));
     }
 
     [Fact]

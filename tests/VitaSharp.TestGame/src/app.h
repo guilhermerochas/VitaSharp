@@ -51,6 +51,8 @@ void test_graphics_near_run(void);
 void test_input_run(int timeoutSeconds);
 void test_input_live_screen(void);
 void test_audio_run(void);
+/* NGS routing (test_ngs.c), run by test_audio_run. */
+void test_ngs_run(void);
 void test_video_run(void);
 void test_files_run(void);
 void test_threads_run(void);
