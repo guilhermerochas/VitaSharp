@@ -89,11 +89,13 @@ public sealed class IoFailureLog
     /// <summary>
     /// Records the first read of an open file among the latest calls: the guest path, then where it read, how many
     /// bytes it asked for, the file's length and its first (at most four) bytes, as text when they are printable
-    /// (a format's magic, "PSSE") or else in hex. One line per open file, so the cost is one string per open.
+    /// (a format's magic, "PSSE") or else in hex, then <paramref name="detail"/> when given (a PSSE file's ICV table).
+    /// One line per open file, so the cost is one string per open.
     /// </summary>
-    public void NoteFirstRead(string function, string path, long offset, uint asked, long length, ReadOnlySpan<byte> head, int result)
+    public void NoteFirstRead(string function, string path, long offset, uint asked, long length, ReadOnlySpan<byte> head, int result, string detail = "")
     {
-        NoteRecent(function + " (first read)", $"{path} at 0x{offset:X} asked 0x{asked:X} of 0x{length:X}, starts {Magic(head)}", result);
+        string suffix = detail.Length > 0 ? ", " + detail : "";
+        NoteRecent(function + " (first read)", $"{path} at 0x{offset:X} asked 0x{asked:X} of 0x{length:X}, starts {Magic(head)}{suffix}", result);
     }
 
     private static string Magic(ReadOnlySpan<byte> head)

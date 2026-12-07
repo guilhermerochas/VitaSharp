@@ -144,8 +144,44 @@ public sealed class IoFailureLogTests : IDisposable
         Assert.Equal("sceIoRead (first read)\t0x00000000", string.Join('\t', firstReads[0].Split('\t')[1..3]));
         Assert.EndsWith($"\t{GuestPath} at {length} asked 0x280 of {length}, starts (nothing)", firstReads[0]);
         Assert.Equal("sceIoRead (first read)\t0x00000280", string.Join('\t', firstReads[1].Split('\t')[1..3]));
-        Assert.EndsWith($"\t{GuestPath} at 0x0 asked 0x280 of {length}, starts \"PSSE\"", firstReads[1]);
+        Assert.EndsWith($"\t{GuestPath} at 0x0 asked 0x280 of {length}, starts \"PSSE\", {ZeroIcvTable}", firstReads[1]);
         Assert.DoesNotContain(Io.Failures.RecentLines(), l => l.Contains(_h.Root, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private const string ZeroIcvTable = "ICV table at 0x280 all zero (encrypted without ICV: the edata Read fails with 0x808F03A5)";
+
+    /// <summary>
+    /// The PSM edata library checks each block's ICV (the table at 0x280) before it decrypts it and fails the Read with
+    /// 0x808F03A5 when the table was left zero (a file re-encrypted without ICV, Front Wars): the first read of a PSSE
+    /// file says whether the table is zero or set, read from the host file without the key. Synthetic keys and files.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheFirstReadOfAPsseFileSaysWhetherItsIcvTableIsSet(bool withIcv)
+    {
+        string folder = Path.Combine(_h.Root, "ux0", "psm", "TEST00001", "RO", "Application");
+        Directory.CreateDirectory(folder);
+        byte[] plain = new byte[0x9000];
+        byte[] contentKey = Enumerable.Range(0x10, 16).Select(i => (byte)i).ToArray();
+        byte[] icvKey = Enumerable.Range(0x00, 16).Select(i => (byte)i).ToArray();
+        const string Id = "UP0000-TEST00001_00-0000000000000000";
+        byte[] psse = withIcv
+            ? VitaSharp.Core.Package.PsseFile.Encrypt(plain, contentKey, icvKey, Id, new byte[16])
+            : VitaSharp.Core.Package.PsseFile.Encrypt(plain, contentKey, Id, new byte[16]);
+        File.WriteAllBytes(Path.Combine(folder, "psse.list"), psse);
+        const string GuestPath = "ux0:psm/TEST00001/RO/Application/psse.list";
+        uint buf = _h.Alloc(0x280);
+        _h.OnGuest(_ =>
+        {
+            int fd = Io.sceIoOpen(GuestPath, ORdOnly, 0);
+            Io.sceIoRead(fd, buf, 0x280);
+            Io.sceIoClose(fd);
+        });
+
+        string firstRead = Assert.Single(Io.Failures.RecentLines(), l => l.Contains("(first read)", StringComparison.Ordinal));
+        string expected = withIcv ? "ICV table at 0x280 set" : ZeroIcvTable;
+        Assert.EndsWith($"\t{GuestPath} at 0x0 asked 0x280 of 0x{psse.Length:X}, starts \"PSSE\", {expected}", firstRead);
     }
 
     [Fact]

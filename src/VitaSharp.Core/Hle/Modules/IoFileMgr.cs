@@ -375,7 +375,8 @@ int fd, long offset, int whence)
     /// The first read of an open file goes into the F8 list of latest calls (io_failures.txt): where it read, how much
     /// it asked and got, the file's length and its first four bytes. A guest that rejects a file it opened (the PSM
     /// edata library's 0x808F032F: fewer than 0x280 header bytes, or no "PSSE"/"PSME" version 1 header) shows there
-    /// what it was given; once per open, so a streaming file costs one compare per read.
+    /// what it was given; once per open, so a streaming file costs one compare per read. A PSSE file read from its start
+    /// also says whether its ICV table (0x280) is set: one left zero is refused by the edata Read with 0x808F03A5.
     /// </summary>
     private void NoteFirstRead(OpenFile file, string function, long offset, uint asked, int result, uint buf)
     {
@@ -387,7 +388,17 @@ int fd, long offset, int whence)
         file.FirstReadNoted = true;
         long length = file.Stream?.Length ?? -1;
         ReadOnlySpan<byte> head = result > 0 ? GuestMemory.ReadSpan(buf, Math.Min(result, 4)) : [];
-        Failures.NoteFirstRead(function, file.VitaPath, offset, asked, length, head, result);
+        string detail = "";
+        if (offset == 0 && file.Stream != null && length >= Package.PsseFile.HeaderSize && Package.PsseFile.HasPsseMagic(head))
+        {
+            Span<byte> table = stackalloc byte[Package.PsseFile.IcvTableSize];
+            if (RandomAccess.Read(file.Stream.SafeFileHandle, table, Package.PsseFile.IcvTableOffset) == table.Length)
+            {
+                detail = Package.PsseFile.DescribeIcvTable(table);
+            }
+        }
+
+        Failures.NoteFirstRead(function, file.VitaPath, offset, asked, length, head, result, detail);
     }
 
     [Hle]
