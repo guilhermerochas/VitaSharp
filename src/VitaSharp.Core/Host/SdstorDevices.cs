@@ -37,9 +37,9 @@ public readonly record struct SdstorWindow(BlockImage Image, ulong FirstSector, 
 /// active, flags, a half-word) and 0xAA55 at 0x1FE.
 /// <para>
 /// The emulator serves a device only when an image backs it (<see cref="HostServices.EmmcImage"/>,
-/// <see cref="HostServices.MemoryCardImage"/>): its partitions are then reached by those names (an image without the
-/// master block has only "entire"); without an image the name reaches no device, as before. The game card and USB
-/// storage have no image.
+/// <see cref="HostServices.MemoryCardImage"/>, <see cref="HostServices.GameCardImage"/>): its partitions are then
+/// reached by those names (an image without the master block, such as an SD card in a game card slot adapter, has
+/// only "entire"); without an image the name reaches no device, as before. USB storage has no image.
 /// </para>
 /// </summary>
 public static class SdstorDevices
@@ -119,14 +119,20 @@ public static class SdstorDevices
         return partitions.ToArray();
     }
 
-    /// <summary>The image a device name serves: "int" the eMMC, "xmc" and "mcd" the memory card; null for the others
-    /// (no image) and unknown names.</summary>
+    /// <summary>The image a device name serves: "int" the eMMC, "xmc" and "mcd" the memory card, "gcd" and "ext" the
+    /// game card slot; null for the others (no image) and unknown names.</summary>
     private static BlockImage? DeviceImage(string device, HostServices host) => device switch
     {
         "int" => host.EmmcImage,
         "xmc" or "mcd" => host.MemoryCardImage,
+        "gcd" or "ext" => host.GameCardImage,
         _ => null,
     };
+
+    /// <summary>True when the image in the game card slot is an SD card (in a slot adapter) rather than a game card:
+    /// it has no SCE master block. sdif.skprx 3.74 tells them apart on the bus (an SD card answers ACMD41, a game
+    /// card only the MMC commands); an image has no bus, and a game card always carries the master block.</summary>
+    public static bool IsSdCard(BlockImage image) => ReadPartitions(image) == null;
 
     /// <summary>
     /// The window a "sdstor0:" path names on the host's images, or null when it reaches no device: a malformed name,
@@ -200,9 +206,12 @@ public static class SdstorDevices
     {
         yield return DeviceLine("eMMC (sdstor0:int, sdif host 0)", host.EmmcImage);
         yield return DeviceLine("memory card (sdstor0:xmc, msif)", host.MemoryCardImage);
+        yield return host.GameCardImage is { } slot
+            ? DeviceLine("game card slot (sdstor0:gcd, sdif host 1)", slot, IsSdCard(slot) ? "SD card" : "game card (MMC)")
+            : "block device game card slot (sdstor0:gcd, sdif host 1): no image (a game card dump on gro0: fills the slot at the file level)";
     }
 
-    private static string DeviceLine(string label, BlockImage? image)
+    private static string DeviceLine(string label, BlockImage? image, string? kind = null)
     {
         if (image == null)
         {
@@ -210,7 +219,7 @@ public static class SdstorDevices
         }
 
         var sb = new StringBuilder();
-        sb.Append(CultureInfo.InvariantCulture, $"block device {label}: image of {image.SectorCount} sectors ({image.SectorCount * BlockImage.SectorSize / (1024 * 1024)} MiB)");
+        sb.Append(CultureInfo.InvariantCulture, $"block device {label}: {(kind == null ? "" : kind + ", ")}image of {image.SectorCount} sectors ({image.SectorCount * BlockImage.SectorSize / (1024 * 1024)} MiB)");
         SdstorPartition[]? partitions = ReadPartitions(image);
         if (partitions == null)
         {

@@ -250,6 +250,11 @@ public sealed class HostServices : IDisposable
     /// <see cref="Util.EnvVars.MemoryCardImage"/>); null = no image, the raw sector commands fail (the card's ux0: is
     /// served at the file level either way).</summary>
     public BlockImage? MemoryCardImage { get; set; } = BlockImage.FromEnvironment(Util.EnvVars.MemoryCardImage);
+
+    /// <summary>The image file in the game card slot at the block level ("sdstor0:gcd-..."/"ext-...", SceSdif host 1,
+    /// <see cref="Util.EnvVars.GameCardImage"/>): an SD card in an adapter (no SCE master block) or a game card's raw
+    /// dump (with one); null = no image, the slot holds what the file level serves (a game card dump on gro0:).</summary>
+    public BlockImage? GameCardImage { get; set; } = BlockImage.FromEnvironment(Util.EnvVars.GameCardImage);
     /// <summary>The Wi-Fi's ad hoc mode between emulator instances (the LAN medium, <see cref="UdpAdhocMedium"/>); null =
     /// off (the default: ad hoc finds no one, as a Vita alone).</summary>
     public AdhocMedium? Adhoc { get; set; }
@@ -358,6 +363,7 @@ public sealed class HostServices : IDisposable
         Location?.Dispose();
         EmmcImage?.Dispose();
         MemoryCardImage?.Dispose();
+        GameCardImage?.Dispose();
         Adhoc?.Dispose();
         lock (CameraStreams)
         {

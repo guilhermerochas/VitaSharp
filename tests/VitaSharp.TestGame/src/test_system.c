@@ -10,6 +10,7 @@
 #include <psp2/apputil.h>
 #include <psp2/common_dialog.h>
 #include <psp2/display.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/ime_dialog.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
@@ -740,6 +741,23 @@ static void check_marlin_refused(void)
 }
 
 /*
+ * The game card slot's block device (sdstor0:gcd-lp-ign-entire, what a storage driver mounts when an SD card sits in
+ * the slot through an adapter): this run has no image in the slot (VITASHARP_GAMECARD_IMAGE unset), so a game's open
+ * of it reaches no device. The emulator's image-backed slot is covered by SdstorBlockDeviceTests; a game process
+ * never opens sdstor0: on the console (only kernel storage drivers do), so the test game checks that the default
+ * stays as it was.
+ */
+static void check_gamecard_slot_without_image(void)
+{
+    SceUID slot = sceIoOpen("sdstor0:gcd-lp-ign-entire", SCE_O_RDONLY, 0);
+    result_check(AREA, "sdstor_gcd_not_found_without_image", slot < 0, "0x%08X", (unsigned int)slot);
+    if (slot >= 0)
+    {
+        sceIoClose(slot);
+    }
+}
+
+/*
  * Near (sysmodule 0x2B, libSceNearUtil). On the console the module asks the shell for "nearutil:", which starts the
  * background application NPXS10032, and talks to its IPMI service "NearUtilService"; that service only reads and writes
  * a database of the console, so without Sony's Near server Initialize succeeds and nobody was met and no gift was found.
@@ -820,6 +838,7 @@ void test_system_run(bool withDialogs)
         check_mgvideo_refused();
         check_marlin_refused();
         check_near();
+        check_gamecard_slot_without_image();
         return;
     }
     app_show_progress("System", "message dialog ...");

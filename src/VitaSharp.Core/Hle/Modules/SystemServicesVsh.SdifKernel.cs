@@ -1,3 +1,4 @@
+using VitaSharp.Core.Host;
 using VitaSharp.Core.Memory;
 using VitaSharp.Core.SaveState;
 
@@ -11,8 +12,10 @@ namespace VitaSharp.Core.Hle.Modules;
 // callers pass (+0 the host context, +8 the block length, +0x10 the card's CID). The emulated unit serves the eMMC's
 // partitions and the game card at the file level (os0:, vs0:, ur0:, gro0:/grw0: when a card dump is in the slot) and
 // has no SDIO chip below its WLAN and Bluetooth: the eMMC and the WLAN chip are initialized as after boot, the game
-// card is inserted only while its dump is served; every command on the bus (sector reads and writes, CMD56, block
-// length, the SDIO commands) reaches no device and ends as the module ends a command the controller aborted
+// card is inserted only while its dump is served or an image is in its slot (HostServices.GameCardImage: an SD card in a
+// slot adapter makes host 1 an SD device, type 2, as the module's identification does for a card that answers ACMD41;
+// a game card's raw dump, with the SCE master block, keeps it MMC); every command on the bus (sector reads and writes,
+// CMD56, block length, the SDIO commands) reaches no device and ends as the module ends a command the controller aborted
 // (0x8032001A), after the module's argument checks (0x8032000E). Host indexes above 2 are 0x80320001 (0x80320013 for
 // the insert states and the initializations). An image file can back the eMMC's sector commands (SystemServicesVsh.SectorAccess.cs).
 public sealed partial class SystemServicesVsh
@@ -33,6 +36,18 @@ public sealed partial class SystemServicesVsh
 
     /// <summary>The types of the hosts' devices: the eMMC, a game card, the WLAN chip.</summary>
     static readonly uint[] s_sdifDeviceTypes = [SdifMmc, SdifMmc, SdifSdio];
+
+    /// <summary>The type of host <paramref name="index"/>'s device: host 1 holds an SD card when the image in the game
+    /// card slot is one (no SCE master block), else the fixed types.</summary>
+    uint SdifDeviceType(uint index)
+    {
+        if (index == 1 && Emu.Host.GameCardImage is { } slot && SdstorDevices.IsSdCard(slot))
+        {
+            return SdifSd;
+        }
+
+        return s_sdifDeviceTypes[index];
+    }
 
     /// <summary>The three host contexts and three device contexts in kernel memory (0 until first asked for).</summary>
     [SnapshotMissing] // states of builds before it: allocated again on first use
@@ -76,11 +91,11 @@ public sealed partial class SystemServicesVsh
         return SdifContexts() + SdifHosts * SdifHostContextSize + index * SdifDeviceContextSize;
     }
 
-    /// <summary>A card is in host <paramref name="index"/>: the eMMC and the WLAN chip always, the game card while its
-    /// dump is served (gro0: mounted).</summary>
+    /// <summary>A card is in host <paramref name="index"/>: the eMMC and the WLAN chip always, the game card slot while
+    /// an image is in it or a game card dump is served (gro0: mounted).</summary>
     bool SdifCardPresent(uint index)
     {
-        return index != 1 || Emu.Vfs.IsMounted("gro0");
+        return index != 1 || Emu.Host.GameCardImage != null || Emu.Vfs.IsMounted("gro0");
     }
 
     /// <summary>The device context of host <paramref name="index"/> when its device is initialized, else 0; publishes
@@ -96,7 +111,7 @@ public sealed partial class SystemServicesVsh
         }
 
         uint device = SdifDevice(index);
-        GuestMemory.W32(host + 0x2410, s_sdifDeviceTypes[index]);
+        GuestMemory.W32(host + 0x2410, SdifDeviceType(index));
         GuestMemory.W32(host + 0x2414, device);
         return device;
     }
@@ -105,7 +120,7 @@ public sealed partial class SystemServicesVsh
     /// (0x81005ca0, 0x81006b58, 0x810090f4).</summary>
     uint SdifDeviceOfType(uint index, uint type)
     {
-        return index < SdifHosts && s_sdifDeviceTypes[index] == type ? SdifInitializedDevice(index) : 0;
+        return index < SdifHosts && SdifDeviceType(index) == type ? SdifInitializedDevice(index) : 0;
     }
 
     /// <summary>The core dump's 16 bytes of the game card (its device context's +0x10); null with no card.</summary>
@@ -197,7 +212,7 @@ public sealed partial class SystemServicesVsh
             return noCard;
         }
 
-        if (s_sdifDeviceTypes[index] != type)
+        if (SdifDeviceType(index) != type)
         {
             return SDIF_ERR_DEVICE_TYPE;
         }
@@ -218,7 +233,8 @@ public sealed partial class SystemServicesVsh
         return SdifInitialize(index == 2 ? SdifHosts : index, context, SdifMmc, SDIF_ERR_NO_CONTEXT);
     }
 
-    /// <summary>ksceSdifInitializeSdDevice(index, context out): an SD device (0x81005d08); no host of the console has one.</summary>
+    /// <summary>ksceSdifInitializeSdDevice(index, context out): an SD device (0x81005d08): only an SD card in the game card
+    /// slot (an adapter) is one.</summary>
     [Hle(Nid = 0xC1271539, Library = "SceSdifForDriver")]
     int ksceSdifInitializeSdDevice(uint index, uint context)
     {
@@ -240,7 +256,7 @@ public sealed partial class SystemServicesVsh
             return SDIF_ERR_NO_CONTEXT;
         }
 
-        return s_sdifDeviceTypes[index] == SdifSd ? 0 : SDIF_ERR_DEVICE_TYPE;
+        return SdifDeviceType(index) == SdifSd ? 0 : SDIF_ERR_DEVICE_TYPE;
     }
 
     /// <summary>ksceSdifGetCID(context, cid): NULLs 0x8032000E; the 16 bytes at +0x10 of the device context.</summary>
