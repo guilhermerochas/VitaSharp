@@ -695,7 +695,7 @@ void gfx_frame_end(void)
 }
 
 static bool offscreen_create(Offscreen *target, int width, int height, bool msaa, SceGxmColorFormat format,
-                             int bytesPerPixel)
+                             int bytesPerPixel, SceGxmColorSurfaceType surfaceType)
 {
     memset(target, 0, sizeof(*target));
     target->width = width;
@@ -711,7 +711,7 @@ static bool offscreen_create(Offscreen *target, int width, int height, bool msaa
         return false;
     }
     memset(target->colorData, 0, colorSize);
-    int result = sceGxmColorSurfaceInit(&target->colorSurface, format, SCE_GXM_COLOR_SURFACE_LINEAR,
+    int result = sceGxmColorSurfaceInit(&target->colorSurface, format, surfaceType,
                                         msaa ? SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE
                                              : SCE_GXM_COLOR_SURFACE_SCALE_NONE,
                                         bytesPerPixel == 8 ? SCE_GXM_OUTPUT_REGISTER_SIZE_64BIT
@@ -731,13 +731,18 @@ static bool offscreen_create(Offscreen *target, int width, int height, bool msaa
 
 bool gfx_offscreen_create(Offscreen *target, int width, int height, bool msaa)
 {
-    return offscreen_create(target, width, height, msaa, SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4);
+    return offscreen_create(target, width, height, msaa, SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4, SCE_GXM_COLOR_SURFACE_LINEAR);
+}
+
+bool gfx_offscreen_create_tiled(Offscreen *target, int width, int height)
+{
+    return offscreen_create(target, width, height, false, SCE_GXM_COLOR_FORMAT_A8B8G8R8, 4, SCE_GXM_COLOR_SURFACE_TILED);
 }
 
 bool gfx_offscreen_create_format(Offscreen *target, int width, int height, SceGxmColorFormat format,
                                  int bytesPerPixel)
 {
-    return offscreen_create(target, width, height, false, format, bytesPerPixel);
+    return offscreen_create(target, width, height, false, format, bytesPerPixel, SCE_GXM_COLOR_SURFACE_LINEAR);
 }
 
 void gfx_offscreen_destroy(Offscreen *target)

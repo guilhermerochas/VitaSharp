@@ -44,6 +44,16 @@ public sealed class RendererRenderToTextureTests(GuestMemoryFixture fx)
         return t;
     }
 
+    /// <summary>A tiled U8U8U8U8 texture over <paramref name="data"/>, point sampled.</summary>
+    private static uint TiledTexture(HleHarness harness, Gxm gxm, uint data, uint width, uint height)
+    {
+        uint t = harness.Alloc(16);
+        Assert.Equal(0, Call(gxm, "sceGxmTextureInitTiled", t, data, (uint)TexBase.U8U8U8U8, width, height, 1u));
+        Call(gxm, "sceGxmTextureSetMinFilter", t, 0u);
+        Call(gxm, "sceGxmTextureSetMagFilter", t, 0u);
+        return t;
+    }
+
     /// <summary>One scene on <paramref name="renderTarget"/> / <paramref name="color"/> drawing the workload's triangle
     /// over the whole surface with <paramref name="texture"/> on unit 3.</summary>
     private static void Scene(Gxm gxm, RendererTextureTests.Workload workload, uint renderTarget, uint color, uint texture)
@@ -65,7 +75,7 @@ public sealed class RendererRenderToTextureTests(GuestMemoryFixture fx)
     /// <paramref name="view"/> over A as the GPU left it, one sampling the same view over a CPU copy of A taken after
     /// sceGxmFinish. Returns both frames (RGB).
     /// </summary>
-    private (byte[] OverRendered, byte[] OverCopy) Run(string tag, Func<HleHarness, Gxm, uint, uint> view)
+    private (byte[] OverRendered, byte[] OverCopy) Run(string tag, Func<HleHarness, Gxm, uint, uint> view, uint surfaceType = 0)
     {
         string frames = Path.Combine(Path.GetTempPath(), "vitasharp-rtt-" + Guid.NewGuid().ToString("N"));
         try
@@ -93,7 +103,7 @@ public sealed class RendererRenderToTextureTests(GuestMemoryFixture fx)
                             GuestMemory.W32(dataA + i * 4, 0xFF00FF00u ^ (i * 0x00010101u));
                         }
 
-                        Assert.Equal(0, Call(gxm, "sceGxmColorSurfaceInit", colorA, 0u, 0u, 0u, 0u, (uint)W, (uint)H, (uint)W, dataA));
+                        Assert.Equal(0, Call(gxm, "sceGxmColorSurfaceInit", colorA, 0u, surfaceType, 0u, 0u, (uint)W, (uint)H, (uint)W, dataA));
                         uint source = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
 
                         // 1. scene A renders the source texture into surface A; at once a scene samples A
@@ -182,5 +192,26 @@ public sealed class RendererRenderToTextureTests(GuestMemoryFixture fx)
         (byte[] overRendered, byte[] overCopy) = Run("vkrtt-region", (harness, gxm, data) =>
             Texture(harness, gxm, data + (8u * W + 16u) * 4, 32, 32, W * 4));
         SameImage(overCopy, overRendered);
+    }
+
+    private const uint SurfaceTiled = 0x04000000; // SCE_GXM_COLOR_SURFACE_TILED
+
+    /// <summary>
+    /// Table Top Tanks keeps its bloom passes in the three 256x128 thirds of one tiled 256x384 surface and samples each
+    /// third as a tiled texture. A tiled texture over whole 32-row tile rows of a tiled surface reads those rows: the
+    /// same texels as a linear texture over the same rows of a linear surface (before the fix it read guest memory, the
+    /// pattern the surface's memory held before the scene). Theory: the bottom rows (inside the surface) and the top
+    /// rows (at the surface's own address, the bright pass's third).
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [InlineData(32u)]
+    [InlineData(0u)]
+    public void ATiledTextureOverTileRowsOfATiledSurfaceReadsThoseRows(uint firstRow)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        uint offset = firstRow * W * 4;
+        (byte[] linear, _) = Run("vkrtt-rows-linear", (harness, gxm, data) => Texture(harness, gxm, data + offset, W, 32));
+        (byte[] tiled, _) = Run("vkrtt-rows-tiled", (harness, gxm, data) => TiledTexture(harness, gxm, data + offset, W, 32), SurfaceTiled);
+        SameImage(linear, tiled);
     }
 }

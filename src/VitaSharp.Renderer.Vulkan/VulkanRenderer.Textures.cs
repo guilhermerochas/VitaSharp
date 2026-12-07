@@ -704,6 +704,7 @@ public sealed unsafe partial class VulkanRenderer
             DbgTextureOverlap(gxmTextureDesc);
         }
         // rendered surfaces are used directly (or a region of them is copied out)
+        RenderTarget? layoutMiss = null;
         foreach (RenderTarget target in TargetsContaining(addr))
         {
             RenderTarget rt = target;
@@ -751,8 +752,25 @@ public sealed unsafe partial class VulkanRenderer
             }
             if (addr != rt.Address || w != rt.Width || h != rt.Height)
             {
+                // a tiled texture over whole 32-row tile rows of a surface with its tile-row pitch: those rows of the
+                // surface. Table Top Tanks' bloom renders its bright pass, horizontal and vertical blurs into the three
+                // 256x128 thirds of one 256x384 F16 surface and samples each third as a tiled texture; read from guest
+                // memory instead of the surface, the blurs showed scattered dots and striped blue columns over the table.
+                if (gxmTextureDesc.TextureType == GxmTextureDesc.TypeTiled)
+                {
+                    if (!TiledRowsOfSurface(off, w, h, rt.Stride, rt.Width, rt.Height, bpp, out uint tileY0))
+                    {
+                        layoutMiss = rt;
+                        continue;
+                    }
+
+                    _texSrc = TexSource.Region | sceneStart;
+                    return (RenderTargetRegion(rt, 0, tileY0, w, h, gxmTextureDesc.Format, gamma), ImageLayout.ShaderReadOnlyOptimal);
+                }
+
                 if (!linear || texRow != rowBytes || x0 >= rt.Width)
                 {
+                    layoutMiss = rt;
                     continue;
                 }
                 // a power-of-two texture laid over a smaller surface with the same row pitch (Persona 4 Golden's
@@ -810,6 +828,12 @@ public sealed unsafe partial class VulkanRenderer
             _texSrc = TexSource.RenderTarget | sceneStart;
             return (rt.SampledView, ImageLayout.General);
         }
+        if (layoutMiss != null && _layoutMissNoted.Add((layoutMiss.Address, addr, gxmTextureDesc.TextureType)))
+        {
+            Log.Warn(RenderTargetLayoutMissNote(addr, w, h, gxmTextureDesc.TextureType, layoutMiss.Address, layoutMiss.Width, layoutMiss.Height, layoutMiss.Stride,
+                layoutMiss.WrittenBack));
+        }
+
         _texSrc = TexSource.Memory;
         _texSrcAddr = 0;
         _texSrcScale = 1f;
@@ -824,6 +848,61 @@ public sealed unsafe partial class VulkanRenderer
     /// the stale surface instead drew every car black. Only pages inside the surface count (a texture that overhangs
     /// it may cover other data), and surfaces the renderer writes back are skipped (the writeback dirties their pages).
     /// </summary>
+    /// <summary>
+    /// Whether a tiled texture <paramref name="offsetBytes"/> into a tiled surface reads whole rows of it, and from which
+    /// row. Tiled memory is a row of 32x32-texel tiles after another (<see cref="TextureLayout.Tiled"/>): a texture with
+    /// as many tiles per row as the surface, starting at a tile-row boundary, sees the surface's rows from there on
+    /// unchanged. Any other offset or width cuts the tiles differently and keeps reading memory.
+    /// </summary>
+    /// <summary>Textures inside a rendered surface that none of its layouts matched (surface, texture address, type):
+    /// each is noted once in the log, which the F8 capture carries.</summary>
+    private readonly HashSet<(uint Surface, uint Texture, uint Type)> _layoutMissNoted = [];
+
+    /// <summary>The log line for a texture inside a rendered surface that is read from guest memory because its layout
+    /// (type, row pitch, offset) matches no rectangle of the surface: the first thing to check when a post-processing
+    /// pass shows scattered or stale texels.</summary>
+    internal static string RenderTargetLayoutMissNote(uint texAddr, uint texWidth, uint texHeight, uint texType, uint surfaceAddr, uint surfaceWidth,
+        uint surfaceHeight, uint surfaceStride, bool writtenBack) =>
+        $"[gpu] texture 0x{texAddr:X8} {texWidth}x{texHeight} ({TextureTypeName(texType)}) lies inside render target 0x{surfaceAddr:X8} " +
+        $"{surfaceWidth}x{surfaceHeight} (stride {surfaceStride}) at offset 0x{texAddr - surfaceAddr:X} but matches none of its layouts: read from guest memory " +
+        (writtenBack ? "(the surface is written back there)" : "(the surface is not written back: the memory may be stale)");
+
+    private static string TextureTypeName(uint type) => type switch
+    {
+        GxmTextureDesc.TypeSwizzled => "swizzled",
+        GxmTextureDesc.TypeCube => "cube",
+        GxmTextureDesc.TypeLinear => "linear",
+        GxmTextureDesc.TypeTiled => "tiled",
+        GxmTextureDesc.TypeLinearStrided => "linear strided",
+        _ => $"type 0x{type:X8}",
+    };
+
+    internal static bool TiledRowsOfSurface(uint offsetBytes, uint texWidth, uint texHeight, uint surfaceStride, uint surfaceWidth, uint surfaceHeight,
+        int bytesPerPixel, out uint firstRow)
+    {
+        firstRow = 0;
+        uint tilesPerRow = (surfaceStride + 31) / 32;
+        if (bytesPerPixel <= 0 || tilesPerRow == 0 || (texWidth + 31) / 32 != tilesPerRow || texWidth > surfaceWidth)
+        {
+            return false;
+        }
+
+        uint tileRowBytes = tilesPerRow * 32 * 32 * (uint)bytesPerPixel;
+        if (offsetBytes % tileRowBytes != 0)
+        {
+            return false;
+        }
+
+        uint row = offsetBytes / tileRowBytes * 32;
+        if (row >= surfaceHeight || texHeight > surfaceHeight - row)
+        {
+            return false;
+        }
+
+        firstRow = row;
+        return true;
+    }
+
     private bool OverwrittenSinceRendered(RenderTarget rt, uint addr, ulong bytes)
     {
         if (!DirtyPages.Enabled || rt.MemStamp == 0)

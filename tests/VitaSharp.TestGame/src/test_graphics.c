@@ -1401,6 +1401,49 @@ static void check_render_to_texture(Offscreen *target)
     gfx_offscreen_destroy(&source);
 }
 
+// Post-processing chains keep several passes in one tiled surface and sample each part as a tiled texture over whole
+// 32-row tile rows (Table Top Tanks: bright pass, horizontal and vertical blur in the three 256x128 thirds of one
+// 256x384 surface). A tiled texture over the bottom tile row of a 64x64 tiled surface reads those rows (blue | white);
+// the neighbour over the top rows, at the surface's own address, reads red | green.
+static void check_render_to_texture_tiled_rows(Offscreen *target)
+{
+    Offscreen source;
+    if (!gfx_offscreen_create_tiled(&source, TEX_SIZE, TEX_SIZE))
+    {
+        result_add(AREA, "render_to_texture_tiled_rows", RESULT_FAIL, "cannot create tiled source target");
+        return;
+    }
+    gfx_offscreen_begin(&source);
+    gfx_clear(RGBA(0, 0, 0, 255));
+    gfx_set_blend(BLEND_NONE);
+    gfx_draw_rect(0, 0, 32, 32, RGBA(255, 0, 0, 255));
+    gfx_draw_rect(32, 0, 32, 32, RGBA(0, 255, 0, 255));
+    gfx_draw_rect(0, 32, 32, 32, RGBA(0, 0, 255, 255));
+    gfx_draw_rect(32, 32, 32, 32, RGBA(255, 255, 255, 255));
+    gfx_offscreen_end(&source);
+
+    const char *names[2] = {"render_to_texture_tiled_top_rows", "render_to_texture_tiled_rows"};
+    for (int half = 0; half < 2; half++)
+    {
+        SceGxmTexture texture;
+        uint8_t *rows = (uint8_t *)source.colorData + (size_t)half * 32 * TEX_SIZE * 4;
+        sceGxmTextureInitTiled(&texture, rows, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, TEX_SIZE, 32, 0);
+        sceGxmTextureSetMinFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+        sceGxmTextureSetMagFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+        gfx_offscreen_begin(target);
+        gfx_clear(RGBA(9, 9, 9, 255));
+        gfx_set_blend(BLEND_NONE);
+        draw_textured_quad(0, 0, TEX_SIZE, TEX_SIZE, 0.0f, 0.0f, 1.0f, 1.0f, &texture);
+        gfx_offscreen_end(target);
+        uint32_t left = gfx_offscreen_pixel(target, 16, 32);
+        uint32_t right = gfx_offscreen_pixel(target, 48, 32);
+        bool ok = half == 0 ? color_near(left, 255, 0, 0, 255, 0) && color_near(right, 0, 255, 0, 255, 0)
+                            : color_near(left, 0, 0, 255, 255, 0) && color_near(right, 255, 255, 255, 255, 0);
+        result_check(AREA, names[half], ok, "left %08X right %08X", (unsigned int)left, (unsigned int)right);
+    }
+    gfx_offscreen_destroy(&source);
+}
+
 static int count_edge_pixels(const Offscreen *target)
 {
     int partial = 0;
@@ -1475,6 +1518,7 @@ void test_graphics_run(void)
     check_depth_stencil(&target);
     check_near_plane(&target);
     check_render_to_texture(&target);
+    check_render_to_texture_tiled_rows(&target);
     check_msaa(&target);
     test_graphics_fetch_run();
     test_graphics_near_run();
