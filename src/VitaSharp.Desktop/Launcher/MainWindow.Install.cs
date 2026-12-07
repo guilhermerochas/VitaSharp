@@ -398,7 +398,7 @@ public sealed partial class MainWindow
             foreach (var r in results)
             {
                 AppendLog(r.Installed ? $"Installed {r.TitleId} \"{r.Content.Title}\" ({r.Content.Kind}) -> {r.InstallPath}"
-                                      : $"Skipped {r.TitleId} ({r.Content.Kind}): already installed");
+                                      : $"Skipped {r.TitleId} ({r.Content.Kind}): already installed" + (r.SameVersion ? " (same version, same files)" : ""));
             }
 
             var installed = results.Where(r => r.Installed).ToList();
