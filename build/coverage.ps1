@@ -3,6 +3,7 @@
 # report plus Markdown/text summaries with ReportGenerator.
 # Usage: build/coverage.ps1 [output folder] [--gate]   (same as build/coverage.sh)
 #   output folder: where the raw results and the report go; default a temp folder (report in <out>\report).
+#   An empty measurement (Summary.txt with "Assemblies: 0") fails with exit 4, gate or not.
 #   --gate: fail (exit 3) when the overall line coverage or an assembly's is below its minimum in build/coverage-gate.txt
 #           (the CI coverage job). Raise the minimums when a measurement passes them; never lower them.
 #   env: REPORTGENERATOR (a reportgenerator executable to use; otherwise installed with --tool-path under <out>\tools).
@@ -22,8 +23,12 @@ $out = (Resolve-Path $out).Path
 $results = Join-Path $out 'results'
 if (Test-Path $results) { Remove-Item -Recurse -Force $results }
 
+# Release maps the repository folder to /_/ in the PDBs (Directory.Build.targets) and coverlet drops every module whose
+# sources it cannot find ("Assemblies: 0"), so this build keeps the real paths: an empty global PathMap wins over the one
+# of the targets file. PdbPathTests, which reads the PDB paths of the build, is skipped by this variable.
+$env:VITASHARP_COVERAGE = '1'
 dotnet test (Join-Path $root 'tests/VitaSharp.Tests') -c Release --filter 'Category!=Slow&Category!=Timing' -m:2 `
-    -p:UseSharedCompilation=false -nr:false --disable-build-servers --blame-hang-timeout 10m `
+    -p:UseSharedCompilation=false "-p:PathMap=" -nr:false --disable-build-servers --blame-hang-timeout 10m `
     --collect:'XPlat Code Coverage' --results-directory $results `
     -- RunConfiguration.MaxCpuCount=2 `
     'DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura' `
@@ -44,6 +49,14 @@ if (-not $reports) { Write-Error "no coverage.cobertura.xml under $results" }
 $summary = Join-Path $out 'report/Summary.txt'
 Get-Content $summary -TotalCount 20
 Get-Content $summary | Where-Object { $_ -match '^VitaSharp\.\S+\s+[0-9.]+%$' }
+$assemblies = $null
+foreach ($line in Get-Content $summary) {
+    if ($line -match '^\s*Assemblies:\s*([0-9]+)') { $assemblies = [int]$Matches[1]; break }
+}
+if ($null -eq $assemblies -or $assemblies -eq 0) {
+    [Console]::Error.WriteLine("coverage is EMPTY: $summary reports no assemblies (coverlet found no sources); the measurement is not valid")
+    exit 4
+}
 if ($testExit -ne 0) { "tests failed (exit $testExit); the report covers the tests that ran"; exit $testExit }
 
 if ($gate) {

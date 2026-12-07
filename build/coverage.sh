@@ -5,6 +5,7 @@
 # report plus Markdown/text summaries with ReportGenerator.
 # Usage: build/coverage.sh [output folder] [--gate]   (same as build/coverage.ps1)
 #   output folder: where the raw results and the report go; default a temp folder (report in <out>/report).
+#   An empty measurement (Summary.txt with "Assemblies: 0") fails with exit 4, gate or not.
 #   --gate: fail (exit 3) when the overall line coverage or an assembly's is below its minimum in build/coverage-gate.txt
 #           (the CI coverage job). Raise the minimums when a measurement passes them; never lower them.
 #   env: REPORTGENERATOR (a reportgenerator executable to use; otherwise installed with --tool-path under <out>/tools).
@@ -28,8 +29,12 @@ readonly ROOT
 #######################################
 run_tests() {
   local collector='DataCollectionRunSettings.DataCollectors.DataCollector.Configuration'
+  # Release maps the repository folder to /_/ in the PDBs (Directory.Build.targets) and coverlet drops every module whose
+  # sources it cannot find ("Assemblies: 0"), so this build keeps the real paths: an empty global PathMap wins over the
+  # one of the targets file. PdbPathTests, which reads the PDB paths of the build, is skipped by this variable.
+  export VITASHARP_COVERAGE=1
   dotnet test "${ROOT}/tests/VitaSharp.Tests" -c Release --filter 'Category!=Slow&Category!=Timing' -m:2 \
-    -p:UseSharedCompilation=false -nr:false --disable-build-servers --blame-hang-timeout 10m \
+    -p:UseSharedCompilation=false -p:PathMap= -nr:false --disable-build-servers --blame-hang-timeout 10m \
     --collect:'XPlat Code Coverage' --results-directory "$1" \
     -- RunConfiguration.MaxCpuCount=2 \
     "${collector}.Format=cobertura" \
@@ -124,6 +129,12 @@ main() {
   local summary="${out}/report/Summary.txt"
   head -n 20 "${summary}"
   grep -E '^VitaSharp\.[^ ]+ +[0-9.]+%$' "${summary}" || true
+  local assemblies
+  assemblies="$(sed -nE 's/^ *Assemblies: *([0-9]+).*/\1/p' "${summary}" | head -n 1)"
+  if [[ -z "${assemblies}" || "${assemblies}" == 0 ]]; then
+    echo "coverage is EMPTY: ${summary} reports no assemblies (coverlet found no sources); the measurement is not valid" >&2
+    return 4
+  fi
   if ((test_exit != 0)); then
     echo "tests failed (exit ${test_exit}); the report covers the tests that ran"
     return "${test_exit}"
