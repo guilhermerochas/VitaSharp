@@ -54,6 +54,17 @@ public readonly record struct Val(string E, char K, int N)
     public override string ToString() => E;
 }
 
+/// <summary>A statically known F32 value: an unmodified copy of primary attribute word <see cref="AttrWord"/> (pa bank,
+/// 4 words per register), or the constant <see cref="Constant"/> when <see cref="AttrWord"/> is -1.</summary>
+public readonly record struct ValueSource(int AttrWord, float Constant)
+{
+    public static ValueSource Attr(int word) => new(word, 0f);
+
+    public static ValueSource Const(float value) => new(-1, value);
+
+    public bool IsConstant => AttrWord < 0;
+}
+
 /// <summary>
 /// USSE → GLSL translator. The register model follows Vita3K: every bank is an array of vec4 holding raw
 /// 32-bit words; typed loads/stores pack and unpack f16/u16/u8/c10 data inside those words.

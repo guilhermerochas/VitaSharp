@@ -864,6 +864,12 @@ float packC10(vec3 c) {
 
     /// <summary>GLSL and metadata of a program translated with the process default options, with the options its
     /// translation read (<see cref="GeneratedShader.OptionsRead"/>). Thread-safe: the reads are recorded per thread.</summary>
+    /// <summary>
+    /// Where each component of a vertex program's output position comes from (x, y, z, w). Not tracked yet (the
+    /// behaviour before the fix): always null, unknown.
+    /// </summary>
+    public static ValueSource?[]? PositionSources(GxpProgram program) => null;
+
     public static GeneratedShader Generate(GxpProgram program, ShaderHints hints)
     {
         ShaderOptions.BeginTracking();

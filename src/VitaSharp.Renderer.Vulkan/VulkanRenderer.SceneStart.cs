@@ -1,4 +1,5 @@
 using Silk.NET.Vulkan;
+using VitaSharp.Core.Gxm.Shader;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Renderer.Vulkan;
@@ -28,6 +29,24 @@ public sealed unsafe partial class VulkanRenderer
 
     /// <summary>Pixel rectangle the current draw can write (region clip, else the whole scene).</summary>
     private int _drawMinX, _drawMinY, _drawMaxX = int.MaxValue, _drawMaxY = int.MaxValue;
+
+    /// <summary>The PERF gpu line's self-sample counts. Not counted yet (the behaviour before the fix): empty.</summary>
+    internal static string SelfSampleReport(long frames, long mixed, long sceneStart) => string.Empty;
+
+    /// <summary>Most vertices read to find the box a draw writes: post-processing passes are quads and triangles.</summary>
+    internal const int VertexBoxMaxIndices = 64;
+
+    /// <summary>Why the box of a draw's vertices cannot be known. Not tried yet (the behaviour before the fix): null.</summary>
+    internal static string? VertexBoxUnknownReason(ValueSource?[]? sources, uint primitiveType, uint indexCount, uint indexAddress) => null;
+
+    /// <summary>The log line when a self-sampling draw's area cannot be narrowed to its vertices. Not logged yet (the
+    /// behaviour before the fix): empty.</summary>
+    internal static string VertexBoxUnknownNote(ulong programHash, uint surfaceAddress, string reason) => string.Empty;
+
+    /// <summary>The pixel box of a draw's vertices. Not used yet (the behaviour before the fix): null, unknown, and the
+    /// draw counts as writing its whole viewport and region clip.</summary>
+    internal static (int MinX, int MinY, int MaxX, int MaxY)? VertexBox(ReadOnlySpan<float> xs, ReadOnlySpan<float> ys, ReadOnlySpan<float> ws, bool viewportEnabled,
+        float offsetX, float offsetY, float scaleX, float scaleY) => null;
 
     private void SetDrawArea(in Core.Gpu.DrawState st)
     {
