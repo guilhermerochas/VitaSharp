@@ -73,7 +73,7 @@ public static class CaptureContext
         double session = over;
         try
         {
-            using System.Diagnostics.Process self = System.Diagnostics.Process.GetCurrentProcess();
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
             session = (now - self.StartTime).TotalSeconds;
         }
         catch (Exception e) when (e is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)

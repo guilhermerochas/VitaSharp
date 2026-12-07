@@ -170,23 +170,23 @@ public sealed class IoFailureLog
     /// </summary>
     public sealed class FileReads
     {
-        internal int Opened;
-        internal long Length;
-        internal long Furthest;
-        internal long Bytes;
-        internal int Reads;
-        internal int Short;
-        internal long Order;
+        internal int _opened;
+        internal long _length;
+        internal long _furthest;
+        internal long _bytes;
+        internal int _reads;
+        internal int _short;
+        internal long _order;
 
         /// <summary>A read of <paramref name="asked"/> bytes at <paramref name="offset"/> that returned
         /// <paramref name="got"/> (an error when negative: counted as a read of nothing).</summary>
         public void Read(long offset, uint asked, int got)
         {
-            Interlocked.Increment(ref Reads);
+            Interlocked.Increment(ref _reads);
             int bytes = Math.Max(got, 0);
             if (bytes < asked)
             {
-                Interlocked.Increment(ref Short);
+                Interlocked.Increment(ref _short);
             }
 
             if (bytes == 0)
@@ -194,12 +194,12 @@ public sealed class IoFailureLog
                 return;
             }
 
-            Interlocked.Add(ref Bytes, bytes);
+            Interlocked.Add(ref _bytes, bytes);
             long end = offset + bytes;
-            long known = Interlocked.Read(ref Furthest);
+            long known = Interlocked.Read(ref _furthest);
             while (end > known)
             {
-                long seen = Interlocked.CompareExchange(ref Furthest, end, known);
+                long seen = Interlocked.CompareExchange(ref _furthest, end, known);
                 if (seen == known)
                 {
                     break;
@@ -230,14 +230,14 @@ public sealed class IoFailureLog
             }
 
             reads = _files.GetOrAdd(path, static _ => new FileReads());
-            if (reads.Order == 0)
+            if (reads._order == 0)
             {
-                Interlocked.CompareExchange(ref reads.Order, Interlocked.Increment(ref _fileOrder), 0);
+                Interlocked.CompareExchange(ref reads._order, Interlocked.Increment(ref _fileOrder), 0);
             }
         }
 
-        Interlocked.Increment(ref reads.Opened);
-        Interlocked.Exchange(ref reads.Length, length);
+        Interlocked.Increment(ref reads._opened);
+        Interlocked.Exchange(ref reads._length, length);
         return reads;
     }
 
@@ -253,7 +253,7 @@ public sealed class IoFailureLog
         int partial = 0;
         foreach (KeyValuePair<string, FileReads> kv in all)
         {
-            if (Interlocked.Read(ref kv.Value.Furthest) < Interlocked.Read(ref kv.Value.Length))
+            if (Interlocked.Read(ref kv.Value._furthest) < Interlocked.Read(ref kv.Value._length))
             {
                 partial++;
             }
@@ -261,13 +261,13 @@ public sealed class IoFailureLog
 
         yield return $"# files opened since the boot: {all.Length} distinct, {partial} not read to the end, {Interlocked.Read(ref _filesDropped)} opens beyond the first {MaxFiles} files (only counted)";
         yield return "# guestPath: opened N, read X of Y (X = the furthest byte a read reached, Y = the length at the last open), reads, bytes in all, short reads (fewer bytes than asked)";
-        foreach (KeyValuePair<string, FileReads> kv in all.OrderBy(k => k.Value.Order))
+        foreach (KeyValuePair<string, FileReads> kv in all.OrderBy(k => k.Value._order))
         {
             FileReads reads = kv.Value;
-            long furthest = Interlocked.Read(ref reads.Furthest);
-            long length = Interlocked.Read(ref reads.Length);
+            long furthest = Interlocked.Read(ref reads._furthest);
+            long length = Interlocked.Read(ref reads._length);
             string end = furthest < length ? ", not read to the end" : "";
-            yield return $"{kv.Key}: opened {Volatile.Read(ref reads.Opened)}, read {furthest} of {length} ({Volatile.Read(ref reads.Reads)} reads, {Interlocked.Read(ref reads.Bytes)} bytes in all, {Volatile.Read(ref reads.Short)} short{end})";
+            yield return $"{kv.Key}: opened {Volatile.Read(ref reads._opened)}, read {furthest} of {length} ({Volatile.Read(ref reads._reads)} reads, {Interlocked.Read(ref reads._bytes)} bytes in all, {Volatile.Read(ref reads._short)} short{end})";
         }
     }
 

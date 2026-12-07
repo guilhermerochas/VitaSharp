@@ -13,12 +13,12 @@ namespace VitaSharp.Tests;
 /// </summary>
 public sealed class CaptureBootPictureTests
 {
-    private static readonly DateTime Now = new(2026, 12, 6, 4, 14, 0, DateTimeKind.Local);
+    private static readonly DateTime s_now = new(2026, 12, 6, 4, 14, 0, DateTimeKind.Local);
 
     [Fact]
     public void ThePictureOverTheGuestsFramesIsALineOfTheContext()
     {
-        string? line = CaptureContext.BootPictureLine("PCSI00010 'Runtime'", 7.5, 20, Now);
+        string? line = CaptureContext.BootPictureLine("PCSI00010 'Runtime'", 7.5, 20, s_now);
 
         Assert.NotNull(line);
         Assert.StartsWith("window: boot picture of PCSI00010 'Runtime' (its sce_sys/pic0.png) shown over the frames since +12.5 s (04:13:52), 7.5 s so far", line, StringComparison.Ordinal);
@@ -27,7 +27,7 @@ public sealed class CaptureBootPictureTests
     [Fact]
     public void NoLineWhileNoFrameOfTheGuestCameUnderThePicture()
     {
-        Assert.Null(CaptureContext.BootPictureLine("PCSI00010 'Runtime'", null, 20, Now));
+        Assert.Null(CaptureContext.BootPictureLine("PCSI00010 'Runtime'", null, 20, s_now));
     }
 
     [Fact]
@@ -52,7 +52,7 @@ public sealed class CaptureBootPictureTests
     [Fact]
     public void TheReportFindsThePictureOverTheFrames()
     {
-        string line = CaptureContext.BootPictureLine("PCSI00010 'Runtime'", 7.5, 20, Now)!;
+        string line = CaptureContext.BootPictureLine("PCSI00010 'Runtime'", 7.5, 20, s_now)!;
         var findings = new List<CaptureAnalyzer.Finding>();
 
         CaptureAnalyzer.FindBootPicture(["where: game", line], ["where: game"], 334, 41, findings);
@@ -69,7 +69,7 @@ public sealed class CaptureBootPictureTests
     [Fact]
     public void ThePictureGoneAtTheStopIsSaidFromTheStart()
     {
-        string line = CaptureContext.BootPictureLine("PCSI00010 'Runtime'", 2, 5, Now)!;
+        string line = CaptureContext.BootPictureLine("PCSI00010 'Runtime'", 2, 5, s_now)!;
         var findings = new List<CaptureAnalyzer.Finding>();
 
         CaptureAnalyzer.FindBootPicture(["where: game"], [line], 10, 1, findings);
