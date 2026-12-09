@@ -146,8 +146,8 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
     }
 
     /// <summary>Whether a character that arrives with these modifiers held is text. Ctrl alone makes a shortcut (Ctrl+V),
-    /// but Windows reports AltGr as Ctrl+Alt held (and takes Ctrl+Alt as AltGr), so a character with both is text: €,
-    /// ª, º, /, ? on ABNT2, @ and € on Spanish and German layouts. Alt alone is macOS Option or Linux AltGr.</summary>
+    /// but Windows reports AltGr as Ctrl+Alt held (and takes Ctrl+Alt as AltGr), so a character with both is text: the euro sign,
+    /// the ordinal indicators, /, ? on ABNT2, @ and the euro sign on Spanish and German layouts. Alt alone is macOS Option or Linux AltGr.</summary>
     internal static bool TakesCharacter(bool controlDown, bool altDown)
     {
         return !controlDown || altDown;
