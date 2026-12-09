@@ -6,9 +6,10 @@
 
 set -euo pipefail
 
-# inherently single-platform: run by users of that platform's package only
+# inherently single-platform: run by users of that platform's package only, or on that platform's packages only
 EXEMPT=(
   build/package/install-desktop-entry.sh # Linux desktop entry, shipped in the Linux tar.gz/AppImage
+  build/check-glibc.sh                   # reads the Linux packages' ELF files with objdump (CI, Linux)
 )
 readonly EXEMPT
 

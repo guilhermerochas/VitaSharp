@@ -42,25 +42,23 @@ public static class MusicImport
     }
 
     /// <summary>
-    /// Waits until the services the shell starts at its boot ended and none came for <see cref="BootQuietMs"/> (at most
-    /// <see cref="BootWaitMs"/>); false when the emulator stops first. An import that asked for its service while the
-    /// daily checker (NPXS10079) still ran was followed by the shell starting that one again and again, until its
-    /// SceShellSvc server refused every new client and the Music app crashed at its start.
+    /// Called once the shell takes requests: runs <paramref name="start"/> at once unless the emulator stopped, and notes for
+    /// F8 how long after the shell was ready the import started and how many boot services ran then. The console has no
+    /// wait here: an app may ask libSceMusicExport for its service while the shell's boot services (the daily checker,
+    /// NPXS10079) still run. A request for a running name goes to the running process and an IPC server is told of a
+    /// destroyed client (AppNameTests), the two causes an earlier wait of 5-60 s here had hidden.
     /// </summary>
-    public static bool WaitBootServices(Func<bool> running, Func<bool> serviceRuns, Action<int> sleep)
+    public static bool StartWhenShellReady(Func<bool> running, Func<int> bootServices, Action start)
     {
-        const int Step = 50;
-        int quiet = 0;
-        for (int waited = 0; running() && waited < BootWaitMs && quiet < BootQuietMs; waited += Step)
+        if (!running())
         {
-            quiet = serviceRuns() ? 0 : quiet + Step;
-            sleep(Step);
+            return false;
         }
 
-        return running();
+        Note($"music import: started 0 ms after the shell was ready (no wait), {bootServices().ToString(CultureInfo.InvariantCulture)} boot service(s) running then");
+        start();
+        return true;
     }
-
-    internal const int BootQuietMs = 5_000, BootWaitMs = 60_000;
 
     /// <summary>Starts the import in <paramref name="shell"/> (its home screen is up).</summary>
     public static GuestThread Start(Emulator shell)

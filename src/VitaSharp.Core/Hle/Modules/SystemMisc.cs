@@ -168,10 +168,10 @@ public sealed partial class SystemMisc : HleModule
                 return clientResult;
             }
         }
-        else if (PublicSysmodules.TryGetValue(id, out var files) && files.Where(FirmwareOnly).ToArray() is { Length: > 0 } fwOnly)
+        else if (PublicSysmoduleModules(id) is { Length: > 0 } firmwareModules)
         {
-            // libraries the HLE knows nothing of: the firmware's module, as the Vita loads it (HLE first, then the real one)
-            foreach (var f in fwOnly)
+            // the firmware's module, as the Vita loads it (HLE first, then the real one; PublicSysmoduleModules)
+            foreach (var f in firmwareModules)
             {
                 int r = TryLoadModuleLle(f, args, argp, out start);
                 if (r < 0) return r;
@@ -323,6 +323,58 @@ public sealed partial class SystemMisc : HleModule
     };
 
     /// <summary>
+    /// The modules of public sysmodule <paramref name="id"/> its load takes from the firmware (when installed): the ones
+    /// whose libraries the HLE knows nothing of (<see cref="FirmwareOnly"/>), and the ones whose module is the default
+    /// over its HLE stand-in (<see cref="HleFallback"/>: np_message, the console's local message store). Empty: the HLE
+    /// answers.
+    /// </summary>
+    internal string[] PublicSysmoduleModules(uint id)
+    {
+        if (!PublicSysmodules.TryGetValue(id, out string[]? files))
+        {
+            return [];
+        }
+
+        return files.Where(file => HleFallback.Contains(file) || FirmwareOnly(file)).ToArray();
+    }
+
+    /// <summary>
+    /// F8 "sysmodule:" lines: for each library with an HLE stand-in that was asked for (<see cref="HleFallback"/>),
+    /// whether the firmware's module or the HLE answers, and why.
+    /// </summary>
+    internal List<string> SysmoduleRouteLines()
+    {
+        lock (_sysmoduleRoutes)
+        {
+            List<string> lines = new(_sysmoduleRoutes.Count);
+            foreach (KeyValuePair<string, string> route in _sysmoduleRoutes.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            {
+                lines.Add($"sysmodule: {route.Key}: {route.Value}");
+            }
+
+            return lines;
+        }
+    }
+
+    /// <summary>Who answers each library with an HLE stand-in this process asked for (<see cref="SysmoduleRouteLines"/>).</summary>
+    [SnapshotMissing] // states of builds before it: no route kept (the capture then lists none)
+    private readonly Dictionary<string, string> _sysmoduleRoutes = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Keeps who answers <paramref name="lib"/> for the capture, for the libraries with an HLE stand-in.</summary>
+    private void RecordSysmoduleRoute(string lib, string route)
+    {
+        if (!HleFallback.Contains(lib))
+        {
+            return;
+        }
+
+        lock (_sysmoduleRoutes)
+        {
+            _sysmoduleRoutes[lib] = route;
+        }
+    }
+
+    /// <summary>
     /// Whether a program's load of the internal sysmodule <paramref name="lib"/> takes the module's own copy (when one is
     /// installed): always for system programs; for any other program when the HLE emulates none of its libraries
     /// (<see cref="FirmwareOnly"/>) or when the module is the default over its HLE (<see cref="HleFallback"/>: the
@@ -415,10 +467,11 @@ public sealed partial class SystemMisc : HleModule
     /// Libraries with an HLE replacement that only runs without the firmware module: the firmware's copy stays the
     /// default when installed, and the HLE (Json.cs) takes over when it is missing or when the library is listed in
     /// the HLE modules option (Json.cs, Xml.cs, G729.cs: the libg729 module is ARM code importing only SceLibKernel,
-    /// while the HLE has no G.729 encoder). Sqlite, face and smart have no HLE. Names are the firmware's fixed module
-    /// file names (allowed exception: fixed by the firmware).
+    /// while the HLE has no G.729 encoder; Np.cs for np_message: the module is the console's local message store, an
+    /// embedded SQLite messages.db on the mounts 102/201, while the HLE keeps no messages). Sqlite, face and smart have
+    /// no HLE. Names are the firmware's fixed module file names (allowed exception: fixed by the firmware).
     /// </summary>
-    static readonly HashSet<string> HleFallback = new(StringComparer.OrdinalIgnoreCase) { "libSceJson", "libSceXml", "libg729" };
+    static readonly HashSet<string> HleFallback = new(StringComparer.OrdinalIgnoreCase) { "libSceJson", "libSceXml", "libg729", "np_message" };
 
     HashSet<string>? _lleModules, _hleModules;
 
@@ -456,13 +509,19 @@ public sealed partial class SystemMisc : HleModule
         if (candidates.Length == 0)
         {
             Log.Info($"sceSysmoduleLoadModule: {lib} kept on HLE (HLE modules option)");
+            RecordSysmoduleRoute(lib, "HLE (HLE modules option)");
             return 0;
         }
         foreach (var path in candidates)
         {
             var host = Emu.Vfs.Resolve(path);
             if (host == null || !File.Exists(host)) continue;
-            if (K.Modules.Values.Any(m => m.Path == path)) return 0;
+            RecordSysmoduleRoute(lib, $"firmware module {path} failed to load");
+            if (K.Modules.Values.Any(m => m.Path == path))
+            {
+                RecordSysmoduleRoute(lib, $"firmware module {path} (LLE)");
+                return 0;
+            }
             try
             {
                 var m = Emu.LoadModule(path);
@@ -480,8 +539,10 @@ public sealed partial class SystemMisc : HleModule
             }
             if (startResult < 0) { Log.Warn($"sceSysmoduleLoadModule: {path} module_start = 0x{startResult:X8}"); return startResult; }
             Log.Info($"sceSysmoduleLoadModule: {lib} loaded from {path} (LLE)");
+            RecordSysmoduleRoute(lib, $"firmware module {path} (LLE)");
             return 0;
         }
+        RecordSysmoduleRoute(lib, "HLE (no module installed)");
         if (HleImplemented.Contains(lib)) Log.Info($"sceSysmoduleLoadModule: {lib} -> HLE");
         else if (HleFallback.Contains(lib) || ShellServiceSysmodules.Values.Any(service => service.Library == lib)) Log.Info($"sceSysmoduleLoadModule: {lib}.suprx not installed (no firmware) -> HLE");
         else Log.WarnOnce($"sysmodule-{lib}", $"sceSysmoduleLoadModule: {lib}.suprx not found in app0:sce_module or vs0:sys/external " +
