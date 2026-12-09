@@ -94,14 +94,10 @@ static unsigned int fpscr_after_write(unsigned int written)
 {
     unsigned int saved;
     unsigned int readBack;
-    __asm__ volatile("vmrs %[saved], fpscr
-	"
-                     "vmsr fpscr, %[written]
-	"
-                     "vmrs %[readBack], fpscr
-	"
-                     "vmsr fpscr, %[saved]
-	"
+    __asm__ volatile("vmrs %[saved], fpscr\n\t"
+                     "vmsr fpscr, %[written]\n\t"
+                     "vmrs %[readBack], fpscr\n\t"
+                     "vmsr fpscr, %[saved]\n\t"
                      : [saved] "=&r"(saved), [readBack] "=&r"(readBack)
                      : [written] "r"(written)
                      : "cc", "memory");
