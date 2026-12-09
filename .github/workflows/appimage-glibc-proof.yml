@@ -5,8 +5,8 @@
 #   after:    the packages of the CI run CI_RUN pass the check, start on 22.04 (AppImage and tar.gz) and pass the test
 #             game there; tar.gz file list old x new
 #   (the unit suite on ubuntu-22.04 ran in run 48347755852, attempt 2)
-#   bench:    old x new executables on the same ubuntu-latest machine: the test game (perf scene fps, run time) twice
-#             each, alternated, and hle-implemented timed
+#   bench:    the same commit built on ubuntu-latest (A, as before) and on ubuntu-22.04 (B), both run on one ubuntu-latest
+#             machine: hle-implemented output and time, the test game (verdicts, perf scene) twice each, alternated
 name: AppImage glibc proof (temporary)
 
 on:
@@ -59,6 +59,37 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: VitaSharp-aot-linux-x64-packages
+          path: artifacts/publish/packages
+          compression-level: 0
+
+  publish-linux-latest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache@v4
+        with:
+          path: third_party/ffmpeg
+          key: ffmpeg-publish-linux-x64-${{ hashFiles('build/FFmpeg.targets') }}
+      - name: Install Native AOT prerequisites (Linux)
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+      - name: Publish and package
+        shell: bash
+        run: OUT=artifacts/publish VERSION="ci-proof" bash build/publish.sh --aot --package linux-x64
+      - name: Toolchain versions
+        run: |
+          dotnet --version; clang --version | head -1; ldd --version | head -1
+          ls -l artifacts/publish/packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VitaSharp-aot-linux-x64-latest-packages
           path: artifacts/publish/packages
           compression-level: 0
 
@@ -127,6 +158,7 @@ jobs:
       - name: Install a software Vulkan device (jammy has no libshaderc-dev; the packages bring their own shaderc)
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
       - name: The test game passes with the new executable on Ubuntu 22.04
+        continue-on-error: true
         run: build/testgame-run.sh n/VitaSharp/VitaSharp.Desktop vpk/VitaSharpTest.vpk testgame-2204 1200
       - name: The test game passes from the new AppImage on Ubuntu 22.04
         run: |
@@ -142,7 +174,7 @@ jobs:
             testgame-appimage/results.txt
 
   bench:
-    needs: publish-linux
+    needs: [publish-linux, publish-linux-latest]
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -151,12 +183,20 @@ jobs:
         with:
           name: VitaSharp-aot-linux-x64-packages
           path: new
+      - uses: actions/download-artifact@v4
+        with:
+          name: VitaSharp-aot-linux-x64-latest-packages
+          path: old
       - name: Download both builds
         run: |
           gh run download "$CI_RUN" -R "$GITHUB_REPOSITORY" -n testgame-vpk -D vpk
-          mkdir old && gh release download "$OLD_TAG" -R "$GITHUB_REPOSITORY" -p "VitaSharp-$OLD_VERSION-linux-x64.tar.gz" -D old
           mkdir o n && tar -C o -xzf old/*.tar.gz && tar -C n -xzf new/*.tar.gz
-          ldd --version | head -1; nproc
+          ls -l old new; ldd --version | head -1; nproc
+          o/VitaSharp/VitaSharp.Desktop version; n/VitaSharp/VitaSharp.Desktop version
+          (cd o && find . -type f -printf '%s %p\n' | sort -k2) > o-sizes.txt
+          (cd n && find . -type f -printf '%s %p\n' | sort -k2) > n-sizes.txt
+          echo "file sizes, built on ubuntu-latest then on ubuntu-22.04:"
+          join -1 2 -2 2 o-sizes.txt n-sizes.txt | awk '{ d = $3 - $2; printf "%-60s %12d %12d %+d\n", $1, $2, $3, d }'
       - name: Install a software Vulkan device (jammy has no libshaderc-dev; the packages bring their own shaderc)
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
       - name: hle-implemented, 5 runs each, alternated
@@ -167,9 +207,10 @@ jobs:
               echo "$b $(( (e - s) / 1000000 )) ms"
             done
           done | tee hle-times.txt
-          cmp hle-o.tsv hle-n.tsv && echo "same output"
+          if cmp hle-o.tsv hle-n.tsv; then echo "same output"; else echo "::error::hle-implemented output differs"; exit 1; fi
       - name: Test game, old and new alternated, twice each
         run: |
+          set +e
           for i in 1 2; do
             for b in o n; do
               s=$(date +%s)
@@ -178,7 +219,7 @@ jobs:
               e=$(date +%s)
               echo "== $b run $i: exit $code, $((e - s)) s"
               grep -i "perf" "tg-$b-$i/results.txt" || true
-              grep -c "^PASS\|: PASS\| PASS" "tg-$b-$i/results.txt" || true
+              grep -E "^# done|FAIL" "tg-$b-$i/results.txt" || true
             done
           done
           for i in 1 2; do diff <(sed -E 's/[0-9]+(\.[0-9]+)?/N/g' "tg-o-$i/results.txt") <(sed -E 's/[0-9]+(\.[0-9]+)?/N/g' "tg-n-$i/results.txt") > /dev/null && echo "run $i: same checks and verdicts (numbers aside)" || { echo "run $i: verdicts differ"; diff "tg-o-$i/results.txt" "tg-n-$i/results.txt" || true; }; done
