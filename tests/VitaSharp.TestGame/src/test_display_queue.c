@@ -174,13 +174,20 @@ static void run_queue(int pendingCount)
         int waitedForCallback = g_run.callbacksBeforeEntry2 == 0;
         int passed = waitedForCallback && g_run.otherRan && !g_run.otherSawEntry2Returned &&
                      g_run.otherSawCallbacks == 0 && otherEnded;
-        result_check(AREA, "display_queue_1_other_thread_runs", passed,
-                     "%sran %d, entry 2 returned %d, callbacks returned %d, entry 1 -> entry 2 %d vblanks of %d, "
-                     "callbacks returned before entry 2 %d",
-                     waitedForCallback ? "" : "timeout (the host held the game thread until callback 1 returned): ",
-                     g_run.otherRan, g_run.otherSawEntry2Returned, g_run.otherSawCallbacks,
-                     g_run.vcountBeforeEntry2 - g_run.vcountEntry1Returned, VBLANKS_PER_FRAME,
-                     g_run.callbacksBeforeEntry2);
+        if (waitedForCallback)
+        {
+            result_check(AREA, "display_queue_1_other_thread_runs", passed,
+                         "ran %d, entry 2 returned %d, callbacks returned %d, ended %d, %d of %d vblanks used",
+                         g_run.otherRan, g_run.otherSawEntry2Returned, g_run.otherSawCallbacks, otherEnded,
+                         g_run.vcountBeforeEntry2 - g_run.vcountEntry1Returned, VBLANKS_PER_FRAME);
+        }
+        else
+        {
+            result_check(AREA, "display_queue_1_other_thread_runs", 0,
+                         "timeout: callback 1 returned before entry 2 (%d callbacks, %d of %d vblanks used)",
+                         g_run.callbacksBeforeEntry2, g_run.vcountBeforeEntry2 - g_run.vcountEntry1Returned,
+                         VBLANKS_PER_FRAME);
+        }
     }
 
     /* pacing: each callback waits 2 vblanks, the next one starts right after it */
