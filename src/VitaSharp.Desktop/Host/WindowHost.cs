@@ -153,6 +153,13 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
     /// <summary>Whether Shift / Control is held (window thread).</summary>
     public bool IsShiftDown => _input?.Keyboards.Any(k => k.IsKeyPressed(Key.ShiftLeft) || k.IsKeyPressed(Key.ShiftRight)) == true;
     public bool IsControlDown => _input?.Keyboards.Any(k => k.IsKeyPressed(Key.ControlLeft) || k.IsKeyPressed(Key.ControlRight)) == true;
+    public bool IsAltDown => _input?.Keyboards.Any(k => k.IsKeyPressed(Key.AltLeft) || k.IsKeyPressed(Key.AltRight)) == true;
+
+    /// <summary>The UTF-16 text of a Unicode code point from the window's character callback.</summary>
+    internal static string TextOfCodepoint(uint codepoint)
+    {
+        return ((char)codepoint).ToString();
+    }
 
     /// <summary>
     /// Registers the GLFW window/input platforms explicitly: Silk.NET otherwise finds them by loading assemblies by

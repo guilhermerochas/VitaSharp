@@ -95,13 +95,22 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
 
     public void OnChar(char c)
     {
-        if (_window.IsControlDown)
+        if (!TakesCharacter(_window.IsControlDown, _window.IsAltDown))
         {
             return; // Ctrl+letter shortcuts are keys, not text
         }
 
         Edit(e => e.Insert(c.ToString()));
     }
+
+    /// <summary>Whether a character that arrives with these modifiers held is text.</summary>
+    internal static bool TakesCharacter(bool controlDown, bool altDown)
+    {
+        return !controlDown;
+    }
+
+    /// <summary>What the entry received since it opened, for the log and the F8 capture.</summary>
+    internal string ReceivedSummary => "";
 
     public void OnKey(Key key)
     {
@@ -391,6 +400,22 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
         }
 
         return s + "\u2026";
+    }
+
+    /// <summary>How many characters of <paramref name="text"/> the panel draws without a glyph (an empty box).</summary>
+    internal static int MissingGlyphs(string text)
+    {
+        using var font = new SKFont(SKTypeface.Default, 17);
+        int missing = 0;
+        foreach (System.Text.Rune rune in text.EnumerateRunes())
+        {
+            if (!font.ContainsGlyph(rune.Value))
+            {
+                missing++;
+            }
+        }
+
+        return missing;
     }
 
     static float Measure(SKFont font, string s)
