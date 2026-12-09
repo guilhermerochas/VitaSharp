@@ -1,8 +1,8 @@
 /*
  * System: RTC and calendar helpers, system parameters (language, enter button, time zone, date format), power and
  * battery, display refresh, memory, network presence (no traffic), the system-only registry syscalls and shader
- * compiler module refused to a game, Near without a shell, SceNpBasic's friend list contract, and the message and IME
- * dialogs.
+ * compiler module refused to a game, Near without a shell, SceNpBasic's friend list contract, the message library
+ * (sysmodule 0x26), and the message and IME dialogs.
  */
 #include <stdio.h>
 #include <string.h>
@@ -884,6 +884,30 @@ static void check_np_basic_friend_list(void)
                  (unsigned int)pastLast, (unsigned int)term, (unsigned int)afterTerm);
 }
 
+/* SceNpMessage (sysmodule 0x26, libSceNpMessage_stub): no public header; Init and Term take nothing. */
+int sceNpMessageInit(void);
+int sceNpMessageTerm(void);
+
+#define SYSMODULE_NP_MESSAGE 0x0026
+#define NP_MESSAGE_ERROR_NOT_INITIALIZED 0x80551E02
+#define NP_MESSAGE_ERROR_NO_COMMUNICATION_ID 0x80551E08
+
+/* The message library: without the firmware VitaSharp answers in HLE (Init and Term 0). The firmware's np_message
+ * (on the console, or VitaSharp with the firmware installed) refuses a program without NP_COMMUNICATION_ID in its
+ * param.sfo, as this test game is, with 0x80551E08, and Term then finds nothing to end (0x80551E02). */
+static void check_np_message(void)
+{
+    int loaded = sceSysmoduleLoadModule(SYSMODULE_NP_MESSAGE);
+    int initialized = sceNpMessageInit();
+    int terminated = sceNpMessageTerm();
+    int hle = initialized == 0 && terminated == 0;
+    int firmware = (unsigned int)initialized == NP_MESSAGE_ERROR_NO_COMMUNICATION_ID
+                   && (unsigned int)terminated == NP_MESSAGE_ERROR_NOT_INITIALIZED;
+    result_check(AREA, "npmessage_init_hle_without_firmware", loaded == 0 && (hle || firmware),
+                 "load 0x%08X init 0x%08X term 0x%08X (%s)", (unsigned int)loaded, (unsigned int)initialized,
+                 (unsigned int)terminated, hle ? "HLE" : firmware ? "firmware module" : "neither");
+}
+
 void test_system_run(bool withDialogs)
 {
     if (!withDialogs)
@@ -908,6 +932,7 @@ void test_system_run(bool withDialogs)
         check_near();
         check_gamecard_slot_without_image();
         check_np_basic_friend_list();
+        check_np_message();
         return;
     }
     app_show_progress("System", "message dialog ...");

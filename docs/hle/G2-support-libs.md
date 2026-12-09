@@ -138,7 +138,9 @@ O que muda:
    face, smart) e, quando presente, também para Json (que sem firmware cai no HLE da seção 3.1) e para o codec G.729
    (`libg729`, sysmodule interno 0x80000004: código ARM que só importa SceLibKernel; sem firmware, ou com
    `VITASHARP_HLE_MODULES=g729`, o HLE `G729.cs` responde, com o codificador gerando quadros zerados; a linha `codec:`
-   do F8 diz qual rodou). As que têm HLE (`libfiber`, `libult`, `libsas`, `libatrac`) continuam vindo de
+   do F8 diz qual rodou) e para as mensagens (`np_message`, sysmodule 0x26: o armazenamento local de mensagens do
+   console; sem firmware, ou com `VITASHARP_HLE_MODULES=np_message`, o HLE de `Np.cs` responde; a linha
+   `sysmodule: np_message:` do F8 diz qual respondeu e por quê). As que têm HLE (`libfiber`, `libult`, `libsas`, `libatrac`) continuam vindo de
    `app0:sce_module` quando o jogo as traz, mas a cópia do `vs0` só entra com `EmulatorOptions.LleModules`
    (`--lle-modules=`, `VITASHARP_LLE_MODULES`). `EmulatorOptions.HleModules` (`--hle-modules=`,
    `VITASHARP_HLE_MODULES`, launcher "Manter em HLE") força HLE para qualquer uma, mesmo vinda do `app0`.
