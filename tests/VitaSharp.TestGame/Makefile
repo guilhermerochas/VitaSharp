@@ -71,7 +71,7 @@ kind_testumod_other  := VSTK_ID_UMOD_OTHER
 LIBS := \
 	-lSceGxm_stub -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lSceMotion_stub -lSceSystemGesture_stub \
 	-lSceAudio_stub -lSceNgsUser_stub -lSceAvPlayer_stub -lSceCommonDialog_stub -lSceAppUtil_stub -lSceAppMgr_stub -lSceSysmodule_stub -lSceRegistryMgr_stub -lSceAVConfig_stub \
-	-lScePower_stub -lSceRtc_stub -lSceNetCtl_stub -lSceNet_stub -lSceNpTrophy_stub -lSceNpBasic_stub -lSceNearUtil_stub -lSceNpMessage_stub -lSceLibKernel_stub \
+	-lScePower_stub -lSceRtc_stub -lSceNetCtl_stub -lSceNet_stub -lSceNpTrophy_stub -lSceNpBasic_stub -lSceNearUtil_stub -lSceNpCommerce2_stub -lSceNpMessage_stub -lSceLibKernel_stub \
 	-lSceKernelThreadMgr_stub -lSceIofilemgr_stub -lSceSysmem_stub -lSceProcessmgr_stub -lSceKernelModulemgr_stub \
 	-L$(STUBS_DIR) -lSceMgVideo_stub -lSceMarlinHci_stub -lSceKernelForMono_stub -lSceLibG729_stub \
 	-L$(KMOD_STUBS_DIR) -lVsTestKmod_stub_weak \

@@ -2,6 +2,7 @@ using System.Text;
 using VitaSharp.Core.Hle;
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using Xunit;
 using static VitaSharp.Tests.HleHarness;
 
@@ -22,8 +23,13 @@ public sealed class NpCommerce2GeneralTests(GuestMemoryFixture fixture) : IDispo
     private const int BadString = unchecked((int)0x80550F07);
 
     private readonly HleHarness _harness = new(fixture, "c2-general");
+    private readonly PsnAccount _savedAccount = PsnAccount.Current;
 
-    public void Dispose() => _harness.Dispose();
+    public void Dispose()
+    {
+        PsnAccount.Current = _savedAccount;
+        _harness.Dispose();
+    }
 
     private NpCommerce2 Commerce => _harness.Module<NpCommerce2>();
 
@@ -135,6 +141,100 @@ public sealed class NpCommerce2GeneralTests(GuestMemoryFixture fixture) : IDispo
         Assert.Equal(InvalidArgument, Call(Commerce, "SignUpAccount", 1u, 1u, us, en, 0, 0u, 0u, 0u, buffer, 0x1Eu, 1u, 1u, 1u));
         Assert.Equal(InvalidArgument, Call(Commerce, "SignUpAccount", 1u, 1u, us, en, 1, 0u, 0u, 0u, 0u, 0u, 1u, 0u, 1u));
         Assert.Equal(InvalidArgument, Call(Commerce, "SignUpAccount", 1u, 1u, _harness.Str("u"), en, 1, 0u, 0u, 0u, 0u, 0u, 1u, 1u, 1u));
+    }
+
+    /// <summary>
+    /// sceNpCommerce2StartEmptyStoreCheck (np_commerce2.suprx 3.74, NID 0x7132EAA5): a category or product without
+    /// items writes *isEmpty = 1 and returns 0. The local PSN services serve an empty store (PsnAccount), so a signed-in
+    /// console with them gets that answer for both types, and the F8 line says so.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void TheLocalStoreIsEmpty(int type)
+    {
+        PsnAccount.Current = PsnAccount.Create(true, "Alice", localServices: true);
+        uint isEmpty = _harness.Word(0x55);
+        Assert.Equal(0, Call(Commerce, "sceNpCommerce2StartEmptyStoreCheck", type, _harness.Str("CATEGORY"), _harness.Alloc(0x1000), 0x1000u, isEmpty));
+        Assert.Equal(1u, GuestMemory.R32(isEmpty));
+        Assert.Equal($"np commerce2: last empty store check type {type} -> 0x00000000, isEmpty 1 (the local services serve an empty store)", Commerce.EmptyStoreCheckCaptureLine());
+    }
+
+    /// <summary>The firmware checks the type (1..2) and every pointer and the size before any request: 0x80550F03,
+    /// signed in or not, and *isEmpty is left alone.</summary>
+    [Theory]
+    [InlineData(0, true, true, 0x1000u, true)]
+    [InlineData(3, true, true, 0x1000u, true)]
+    [InlineData(-1, true, true, 0x1000u, true)]
+    [InlineData(1, false, true, 0x1000u, true)]
+    [InlineData(1, true, false, 0x1000u, true)]
+    [InlineData(2, true, true, 0u, true)]
+    [InlineData(2, true, true, 0x1000u, false)]
+    public void EmptyStoreCheckChecksItsArguments(int type, bool withCategory, bool withBuffer, uint size, bool withResult)
+    {
+        foreach (PsnAccount account in new[] { PsnAccount.Create(true, "Alice"), PsnAccount.Offline })
+        {
+            PsnAccount.Current = account;
+            uint isEmpty = _harness.Word(0x55);
+            int result = Call(Commerce, "sceNpCommerce2StartEmptyStoreCheck", type, withCategory ? _harness.Str("CATEGORY") : 0u,
+                withBuffer ? _harness.Alloc(0x1000) : 0u, size, withResult ? isEmpty : 0u);
+            Assert.Equal(InvalidArgument, result);
+            Assert.Equal(0x55u, GuestMemory.R32(isEmpty));
+        }
+
+        Assert.Equal($"np commerce2: last empty store check type {type} -> 0x80550F03, isEmpty not written", Commerce.EmptyStoreCheckCaptureLine());
+    }
+
+    /// <summary>Signed out the store request fails like today (SCE_NP_ERROR_SIGNED_OUT); signed in without the local
+    /// services the server cannot be reached (0x80431063). *isEmpty is not written in either case.</summary>
+    [Fact]
+    public void WithoutTheLocalServicesTheStoreCheckFailsLikeAnyStoreRequest()
+    {
+        uint isEmpty = _harness.Word(0x55);
+        PsnAccount.Current = PsnAccount.Offline;
+        Assert.Equal(PsnAccount.SignedOutError, Call(Commerce, "sceNpCommerce2StartEmptyStoreCheck", 1, _harness.Str("CATEGORY"), _harness.Alloc(0x100), 0x100u, isEmpty));
+        Assert.Equal(0x55u, GuestMemory.R32(isEmpty));
+        Assert.Equal("np commerce2: last empty store check type 1 -> 0x80550006, isEmpty not written", Commerce.EmptyStoreCheckCaptureLine());
+        PsnAccount.Current = PsnAccount.Create(true, "Alice", localServices: false);
+        Assert.Equal(PsnAccount.ServerUnreachable, Call(Commerce, "sceNpCommerce2StartEmptyStoreCheck", 2, _harness.Str("CATEGORY"), _harness.Alloc(0x100), 0x100u, isEmpty));
+        Assert.Equal(0x55u, GuestMemory.R32(isEmpty));
+    }
+
+    /// <summary>The stop only sets the check's stop flag (sceNpCommerce2StopEmptyStoreCheck, NID 0x84C336C6, always 0);
+    /// a check clears it when it begins, so a stop before the start changes nothing (a stop while a check runs ends
+    /// that check with 0x80550F10, which the synchronous local answer leaves no room for).</summary>
+    [Fact]
+    public void AStopBeforeTheStartDoesNotStopTheNextCheck()
+    {
+        PsnAccount.Current = PsnAccount.Create(true, "Alice");
+        Assert.Equal(0, Call(Commerce, "sceNpCommerce2StopEmptyStoreCheck"));
+        uint isEmpty = _harness.Word(0);
+        Assert.Equal(0, Call(Commerce, "sceNpCommerce2StartEmptyStoreCheck", 1, _harness.Str("CATEGORY"), _harness.Alloc(0x100), 0x100u, isEmpty));
+        Assert.Equal(1u, GuestMemory.R32(isEmpty));
+        Assert.Equal(0, Call(Commerce, "sceNpCommerce2StopEmptyStoreCheck"));
+        Assert.Equal(0, Call(Commerce, "NID_785095D9"));
+    }
+
+    [Fact]
+    public void NoStoreCheckNoCaptureLine()
+    {
+        Assert.Null(Commerce.EmptyStoreCheckCaptureLine());
+    }
+
+    /// <summary>A save state keeps the last empty store check: after a load the F8 line is the one of the check before
+    /// the save, not of a check made after it.</summary>
+    [Fact]
+    public void ASaveStateKeepsTheLastStoreCheck()
+    {
+        PsnAccount.Current = PsnAccount.Create(true, "Alice", localServices: true);
+        Assert.Equal(0, Call(Commerce, "sceNpCommerce2StartEmptyStoreCheck", 2, _harness.Str("CATEGORY"), _harness.Alloc(0x100), 0x100u, _harness.Word(0)));
+        var writer = new SnapshotWriter();
+        ((ISnapshotState)Commerce).SaveState(writer);
+        Assert.Equal(InvalidArgument, Call(Commerce, "sceNpCommerce2StartEmptyStoreCheck", 3, _harness.Str("CATEGORY"), _harness.Alloc(0x100), 0x100u, _harness.Word(0)));
+        var reader = new SnapshotReader(writer.Data.ToArray());
+        ((ISnapshotState)Commerce).LoadState(reader);
+        Assert.True(reader.AtEnd, $"{reader.Remaining} bytes of the NpCommerce2 state were not read back");
+        Assert.Equal("np commerce2: last empty store check type 2 -> 0x00000000, isEmpty 1 (the local services serve an empty store)", Commerce.EmptyStoreCheckCaptureLine());
     }
 
     [Fact]
