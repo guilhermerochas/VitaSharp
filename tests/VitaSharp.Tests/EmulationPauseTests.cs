@@ -53,6 +53,31 @@ public sealed class EmulationPauseTests(GuestMemoryFixture fixture)
         }
     }
 
+    /// <summary>The clock test holds when the host spends its whole wait stopped: the guest clock leaves the host's
+    /// stop-the-world pauses out (<see cref="GuestClock"/>), so host time that passes entirely inside collections is
+    /// no time at all for it, and the host readings it sees stand where the collection began. A test that lets host
+    /// time pass by sleeping ("running again" after <c>Thread.Sleep(30)</c>) then fails on a loaded machine; one that
+    /// moves host time itself does not.</summary>
+    [Fact]
+    public void GuestClockTestHoldsWhenTheHostSpendsItsWaitInCollections()
+    {
+        long host = Stopwatch.GetTimestamp();
+        long pauses = (long)(GC.GetTotalPauseDuration().Ticks * ((double)Stopwatch.Frequency / TimeSpan.TicksPerSecond));
+        GuestClock.HostTimestampForTest = () => host;
+        GuestClock.HostPauseForTest = () => pauses;
+        try
+        {
+            GuestClockStopsWhilePausedAndResumesWithoutAJump();
+        }
+        finally
+        {
+            // hand the clock back to the real host without a jump: stopped on the stalled host, restarted on the real one
+            EmulationPause.Pause("test cleanup");
+            GuestClock.HostTimestampForTest = null;
+            GuestClock.HostPauseForTest = null;
+            EmulationPause.Resume("test cleanup");
+        }
+    }
     /// <summary>A guest wait on the GPU counts only the time the emulation ran: a wait that spans the pause menu was
     /// charged whole, and the capture blamed the GPU for a 2.7 s pause (Uncharted, 14/11).</summary>
     [Fact]

@@ -138,6 +138,31 @@ public class MaliDeviceTests
     [Fact]
     public void ScriptedPadReadsLiveSteps()
     {
+        ReadLiveSteps(() => Thread.Sleep(20));
+    }
+
+    /// <summary>Longer than the 5 s of host time the live-file wait used to allow: the host stops running the test
+    /// thread for this long (a loaded machine, a long collection).</summary>
+    private const int HostStallMs = 5_250;
+
+    /// <summary>The live file is read on the pad's clock, so the test's result never depends on the host clock: a
+    /// stall of the test thread between two looks at the pad (<see cref="HostStallMs"/>) still ends with the file
+    /// read.</summary>
+    [Fact]
+    public void ScriptedPadReadsLiveStepsAfterAHostStall()
+    {
+        bool stalled = false;
+        ReadLiveSteps(() =>
+        {
+            Thread.Sleep(stalled ? 20 : HostStallMs);
+            stalled = true;
+        });
+    }
+
+    /// <summary>Writes a live file and looks at the pad until it is read, running <paramref name="betweenLooks"/>
+    /// between two looks.</summary>
+    private static void ReadLiveSteps(Action betweenLooks)
+    {
         string path = Path.Combine(Path.GetTempPath(), $"vs_live_{Environment.ProcessId}_{Guid.NewGuid():N}.txt");
         var pad = new ScriptedPad("") { LivePath = path };
         Assert.Equal(VitaButtons.None, pad.Apply(ControllerState.Neutral).Buttons);
@@ -147,7 +172,7 @@ public class MaliDeviceTests
         while (pad.Count == 0 && DateTime.UtcNow < until)
         {
             pad.Apply(ControllerState.Neutral);
-            Thread.Sleep(20);
+            betweenLooks();
         }
         Assert.Equal(2, pad.Count);
         Assert.False(File.Exists(path));

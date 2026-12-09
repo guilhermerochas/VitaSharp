@@ -49,6 +49,31 @@ public sealed class EventCoreInterleavingTests(GuestMemoryFixture fixture) : IDi
         }
     }
 
+    /// <summary>Longer than the 10 s of host time the wait used to allow: the host stops running the test thread for
+    /// this long (a loaded machine, a long collection).</summary>
+    private const int HostStallMs = 10_250;
+
+    /// <summary>The wait's result never depends on the host clock: a step that is there when the host runs the test
+    /// again after a stall counts, whatever the stall cost in host time. The first look at the step comes back after
+    /// <see cref="HostStallMs"/> (a host stall, not a missing step); the second finds it.</summary>
+    [Fact]
+    public void SoonCountsAStepFoundAfterAHostStall()
+    {
+        int looks = 0;
+        Soon(() =>
+        {
+            looks++;
+            if (looks == 1)
+            {
+                Thread.Sleep(HostStallMs);
+                return false;
+            }
+
+            return true;
+        }, "the step after a host stall");
+        Assert.Equal(2, looks);
+    }
+
     private sealed class MultiCall
     {
         public GuestRun Run = null!;
