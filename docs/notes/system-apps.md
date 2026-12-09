@@ -102,6 +102,16 @@ Both follow the firmware now and the wait is gone. One run with overlapping requ
 `music import:` lines (the first says how long after the shell was ready the import started and how many boot
 services ran then).
 
+**Videos copied into ux0:video** (`Package/VideoImport.cs`, the launcher's "Add to Videos", `boot-shell --import-videos`).
+The Videos app lists the rows of `tbl_VPContent` in `ux0:mms/video/AVContent.db`. `sceVideoExportFromFile` asks the same
+`SceAvMediaSrv`, which **moves** the file it is given to `ux0:video/<nn>/` and adds the row. So it is never given the user's
+file: a copy goes to `ux0:temp/videoimport` (when 1 GB stays free after it) and what is left of it is deleted afterwards.
+Taken: .mp4 .m4v .mnv .mgv. The database is protected as for the songs (`Package/MediaDatabaseGuard.cs`); the first video makes
+it. The shell does not import `libSceVideoExport`, so the first import loads it there. Checked on 3.74: the library loads and
+asks for the service, which the shell cancels while the first-time setup is in front. **Not checked yet** (read in the
+firmware's code only): the row, the list and the playback. F8: the `video library:`, `video import:` and `video decoder:`
+lines (extension, size, codecs, result codes, time of the last unit and picture; no file names).
+
 ## Processes
 
 Each process is its own `Emulator` (kernel state, HLE modules, linker, mounts, code cache) and all share one

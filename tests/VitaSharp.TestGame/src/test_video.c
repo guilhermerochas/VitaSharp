@@ -21,6 +21,7 @@
 #include <psp2/avplayer.h>
 #include <psp2/display.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/io/stat.h>
 #include <psp2/sysmodule.h>
 
 #include "app.h"
@@ -508,6 +509,39 @@ static void play_single_jump(void)
     sceAvPlayerClose(player);
 }
 
+/* The size of a file, or a negative error. */
+static SceOff file_size(const char *path)
+{
+    SceIoStat stat;
+    int result = sceIoGetstat(path, &stat);
+    return result < 0 ? (SceOff)result : stat.st_size;
+}
+
+/*
+ * The video export library (libSceVideoExport, SCE_SYSMODULE_VIDEO_EXPORT 0x32) is for system and non-game programs
+ * (FW 3.74 SceSysmodule permission word 4): a game's sceSysmoduleLoadModule is refused (0xC05A1000), so a game never
+ * adds its movies to the Videos app, and its own movie stays as it was (`export_from_file_refused_for_a_game`). What
+ * the export does for a program that may call it (the system's copy in ux0:video, the source kept, the Videos app's
+ * row) is checked by VideoImportTests and VideodecHleTests.
+ */
+#define VIDEO_EXPORT_NOT_PERMITTED ((int)0xC05A1000)
+
+static void export_from_file(void)
+{
+    SceOff before = file_size(MOVIE_PATH);
+    int moduleResult = sceSysmoduleLoadModule(SCE_SYSMODULE_VIDEO_EXPORT);
+    if (moduleResult >= 0)
+    {
+        sceSysmoduleUnloadModule(SCE_SYSMODULE_VIDEO_EXPORT);
+    }
+
+    SceOff after = file_size(MOVIE_PATH);
+    result_check(AREA, "export_from_file_refused_for_a_game",
+                 moduleResult == VIDEO_EXPORT_NOT_PERMITTED && before > 0 && after == before,
+                 "load module 0x%08X, movie %lld -> %lld bytes", (unsigned int)moduleResult, (long long)before,
+                 (long long)after);
+}
+
 void test_video_run(void)
 {
     results_clear_area(AREA);
@@ -529,4 +563,6 @@ void test_video_run(void)
     play_jumps();
     play_single_jump();
     sceSysmoduleUnloadModule(SCE_SYSMODULE_AVPLAYER);
+    app_show_progress("Video", "video export: refused for a game");
+    export_from_file();
 }

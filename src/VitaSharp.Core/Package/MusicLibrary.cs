@@ -54,14 +54,16 @@ public static class MusicLibrary
     /// <summary>The files of ux0:music the music database has no row for, or null before the system made the database.</summary>
     public static List<(string Guest, long Size)>? Unlisted(string fsRoot)
     {
-        if (RegisteredPaths(fsRoot) is not { } registered)
-        {
-            return null;
-        }
+        return RegisteredPaths(fsRoot) is { } registered ? Unlisted(fsRoot, FirmwareLayout.Music, registered, static _ => true) : null;
+    }
 
+    /// <summary>The files of a media folder (those <paramref name="taken"/> by the firmware) whose database has no row for
+    /// them (<paramref name="registered"/>: the rows' paths).</summary>
+    internal static List<(string Guest, long Size)> Unlisted(string fsRoot, FirmwareFolder folder, HashSet<string> registered, Func<FileInfo, bool> taken)
+    {
         var unlisted = new List<(string Guest, long Size)>();
         var listed = new List<FileInfo>();
-        string root = FirmwareLayout.Music.Host(fsRoot);
+        string root = folder.Host(fsRoot);
         if (!Directory.Exists(root))
         {
             return unlisted;
@@ -71,24 +73,29 @@ public static class MusicLibrary
         {
             string relative = Path.GetRelativePath(root, file.FullName).Replace('\\', '/');
             // the rows spell it "ux0:/music/<file>"
-            string guest = $"{FirmwareLayout.Music.Device}:/{FirmwareLayout.Music.Folder}/{relative}";
+            string guest = $"{folder.Device}:/{folder.Folder}/{relative}";
             if (registered.Contains(guest))
             {
                 listed.Add(file);
             }
-            else if (!relative.StartsWith(WorkFolder + "/", StringComparison.OrdinalIgnoreCase))
+            else if (taken(file) && !relative.StartsWith(WorkFolder + "/", StringComparison.OrdinalIgnoreCase))
             {
                 unlisted.Add((guest, file.Length));
             }
         }
 
-        // the import (MusicImport) registers the firmware's own copy of a song: the user's file is not missing then
-        unlisted.RemoveAll(song => listed.Any(file => file.Length == song.Size
-            && SameContent(file.FullName, Path.Combine(root, song.Guest[(FirmwareLayout.Music.Device.Length + FirmwareLayout.Music.Folder.Length + 3)..]))));
+        // the import (MusicImport, VideoImport) registers the firmware's own copy of a file: the user's file is not missing then
+        unlisted.RemoveAll(media => listed.Any(file => file.Length == media.Size && SameContent(file.FullName, HostPath(fsRoot, folder, media.Guest))));
         return unlisted;
     }
 
-    /// <summary>Two files of the same size start and end with the same bytes (enough for encoded sound).</summary>
+    /// <summary>The host file of a path <see cref="Unlisted(string)"/> gave ("ux0:/music/&lt;file&gt;").</summary>
+    internal static string HostPath(string fsRoot, FirmwareFolder folder, string guest)
+    {
+        return folder.Host(fsRoot, guest[(folder.Device.Length + folder.Folder.Length + 3)..].Split('/'));
+    }
+
+    /// <summary>Two files of the same size start and end with the same bytes (enough for encoded sound and video).</summary>
     private static bool SameContent(string first, string second)
     {
         const int Window = 0x10000;
@@ -157,7 +164,12 @@ public static class MusicLibrary
 
     private static HashSet<string>? RegisteredPaths(string fsRoot)
     {
-        string path = DatabasePath(fsRoot);
+        return RegisteredPaths(DatabasePath(fsRoot), "SELECT content_path FROM tbl_Music WHERE content_path IS NOT NULL");
+    }
+
+    /// <summary>The file paths a media database's rows have, or null when it is not there or cannot be read.</summary>
+    internal static HashSet<string>? RegisteredPaths(string path, string query)
+    {
         if (!File.Exists(path))
         {
             return null;
@@ -170,7 +182,7 @@ public static class MusicLibrary
         using (database)
         {
             if (result != raw.SQLITE_OK
-                || raw.sqlite3_prepare_v2(database, "SELECT content_path FROM tbl_Music WHERE content_path IS NOT NULL", out sqlite3_stmt? statement) != raw.SQLITE_OK)
+                || raw.sqlite3_prepare_v2(database, query, out sqlite3_stmt? statement) != raw.SQLITE_OK)
             {
                 return null;
             }

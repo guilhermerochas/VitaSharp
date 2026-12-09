@@ -1907,8 +1907,8 @@ public sealed partial class Emulator : IDisposable
     /// (libScePhotoExport.suprx) asks the system's SceAvMediaSrv (NPXS10036, started for "avmedia_service:") to store
     /// the picture in photo0: and register it in the system's photo database, which the HLE (a copy into
     /// photo0:/TITLEID) does not; the camera calls internal functions of it (16B1028E...) the HLE never had. SceMusicExport
-    /// is the same for songs (<see cref="Package.MusicImport"/>).</summary>
-    public static readonly HashSet<string> FirmwareServiceClients = new(StringComparer.Ordinal) { "ScePhotoExport", "SceMusicExport" };
+    /// and SceVideoExport are the same for songs and videos (<see cref="Package.MusicImport"/>, <see cref="Package.VideoImport"/>).</summary>
+    public static readonly HashSet<string> FirmwareServiceClients = new(StringComparer.Ordinal) { "ScePhotoExport", "SceMusicExport", "SceVideoExport" };
 
     /// <summary>The HLE stands in for <paramref name="library"/> when a system program's dependencies are resolved
     /// (libraries the HLE only has as a firmware fallback, <see cref="Hle.HleModule.FirmwareFallbackOnly"/>, do not).</summary>

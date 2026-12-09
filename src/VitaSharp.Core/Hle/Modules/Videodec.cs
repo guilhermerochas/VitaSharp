@@ -1,5 +1,6 @@
 using VitaSharp.Core.Media;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using VitaSharp.Core.Util;
 
 namespace VitaSharp.Core.Hle.Modules;
@@ -33,6 +34,8 @@ public sealed partial class Videodec : HleModule
         /// <summary>The last access unit's pts, and whether the stream sent one out of order (B-frames).</summary>
         public long AuPts = long.MinValue;
         public bool AuReordered;
+        /// <summary>The last decode call's result (the F8 capture's video decoder line).</summary>
+        public int LastResult;
         /// <summary>Statistics, logged when the decoder is deleted: calls, pictures repeated, calls with no picture,
         /// the slowest call (Stopwatch ticks).</summary>
         public long Calls, Repeats, Empty, MaxCallTicks, Dropped, CarriedOver, CallTicks, FirstCall, LastCall;
@@ -110,6 +113,40 @@ public sealed partial class Videodec : HleModule
     static readonly bool s_carryOver = Environment.GetEnvironmentVariable(EnvVars.AvcdecCarryOver) == "1";
 
     readonly Dictionary<uint, Decoder> _decoders = new();
+
+    /// <summary>The last deleted decoder's line: a player that gave up deletes its decoder before the capture. Saved in
+    /// states, so a capture after a load still names it; states of builds before it had none.</summary>
+    [SnapshotMissing]
+    string? _lastDeleted;
+
+    /// <summary>The F8 capture's lines: the H.264 decoders of every process, the codec behind each, the last call's result
+    /// and the time of the last unit sent and of the last picture out (where the playback stopped).</summary>
+    public static IEnumerable<string> CaptureLines(Kernel.VitaSystem system)
+    {
+        foreach (Emulator process in system.Processes)
+        {
+            foreach (Videodec module in process.Hle.Modules.OfType<Videodec>())
+            {
+                string[] live;
+                lock (module._decoders)
+                {
+                    live = module._decoders.Values.Select(static decoder => DecoderLine(decoder, "open")).ToArray();
+                }
+
+                foreach (string line in module._lastDeleted is { } deleted ? live.Append(deleted) : live)
+                {
+                    yield return $"video decoder: {process.TitleId} {line}";
+                }
+            }
+        }
+    }
+
+    static string DecoderLine(Decoder decoder, string state)
+    {
+        static string At(long pts) => pts == long.MinValue ? "none" : FormattableString.Invariant($"{pts / 90000.0:F2} s");
+        return $"H.264 {decoder.MaxWidth}x{decoder.MaxHeight} {state}, codec {decoder.Codec?.Name ?? "MISSING"}, {decoder.Calls} calls ({decoder.Empty} without a picture), "
+            + $"last result 0x{decoder.LastResult:X8}, last unit at {At(decoder.AuPts)}, last picture at {At(decoder.LastTakenPts)}";
+    }
 
     /// <summary>
     /// The last picture of the last deleted asynchronous decoder. A new MediaCodec decoder needs several calls (about 0.4 s on
@@ -234,6 +271,7 @@ public sealed partial class Videodec : HleModule
             if (StampUnitPts && d.Codec.Asynchronous && !d.AuReordered) stamp = pts;
         }
         int r = Output(d, array, repeatIfLate: true, stamp);
+        d.LastResult = r;
         d.Calls++;
         d.MaxCallTicks = Math.Max(d.MaxCallTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         d.CallTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
@@ -401,6 +439,7 @@ public sealed partial class Videodec : HleModule
         Decoder? d;
         lock (_decoders)
             if (!_decoders.Remove(GuestMemory.R32(ctrl), out d)) return ERR_INVALID_PARAM;
+        _lastDeleted = DecoderLine(d, "closed");
         if (d.Calls > 0)
             Log.Info($"sceAvcdec: decoder {d.Codec?.Name ?? "none"} deleted after {d.Calls} decode calls, {d.Repeats} pictures repeated, {d.Dropped} dropped, {d.Empty} calls without a picture ({d.CarriedOver} answered with the previous decoder's last picture), " +
                      $"{d.CallTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, d.Calls):F1} ms per call over {(d.LastCall - d.FirstCall) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F0} ms, " +

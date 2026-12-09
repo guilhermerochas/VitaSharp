@@ -311,6 +311,12 @@ public static class CaptureContext
             sb.AppendLine(line);
         }
 
+        // the videos, their import and how far each decoder got (a video that does not play)
+        foreach (string line in Package.VideoLibrary.Describe(emu.Options.FsRoot).Concat(Package.VideoImport.Report()).Concat(Hle.Modules.Videodec.CaptureLines(vitaSystem)))
+        {
+            sb.AppendLine(line);
+        }
+
         foreach (string l in AudioLines(emu))
         {
             sb.AppendLine(l);

@@ -1,6 +1,7 @@
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Media;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.SaveState;
 using static VitaSharp.Tests.HleHarness;
 
 namespace VitaSharp.Tests;
@@ -67,7 +68,9 @@ public sealed class VideodecHleTests(GuestMemoryFixture fx) : IDisposable
         Assert.Equal(ERR_INVALID_POINTER, Call(V, "sceAvcdecDecode", ctrl, 0u, 0u));
         Assert.Equal(0, Call(V, "sceAvcdecDecodeFlush", ctrl));
         Assert.Equal(0, Call(V, "sceAvcdecDecodeStop", ctrl, 0u));
+        Assert.Contains(Videodec.CaptureLines(_h.Emu.Vita), line => line.Contains("H.264 64x64 open", StringComparison.Ordinal));
         Assert.Equal(0, Call(V, "sceAvcdecDeleteDecoder", ctrl));
+        Assert.Contains(Videodec.CaptureLines(_h.Emu.Vita), line => line.Contains("H.264 64x64 closed", StringComparison.Ordinal));
         // a deleted (or never created) handle is INVALID_PARAM, a NULL ctrl INVALID_POINTER
         foreach (string? fn in new[] { "sceAvcdecDecodeFlush", "sceAvcdecDecodeAvailableSize", "sceAvcdecDeleteDecoder" })
         {
@@ -129,6 +132,27 @@ public sealed class VideodecHleTests(GuestMemoryFixture fx) : IDisposable
         }
         Assert.Equal(0, Call(V, "sceAvcdecDeleteDecoder", ctrl));
         return got;
+    }
+
+    /// <summary>A save state keeps the F8 line of the last deleted decoder: after a load it is the one deleted before
+    /// the save, not one deleted after it.</summary>
+    [Fact]
+    public void ASaveStateKeepsTheLastDeletedDecoderLine()
+    {
+        Assert.Equal(0, Call(V, "sceVideodecInitLibrary", Avc, 0u));
+        uint ctrl = _h.Alloc(12);
+        Assert.Equal(0, Call(V, "sceAvcdecCreateDecoder", Avc, ctrl, Query(64, 64, 1)));
+        Assert.Equal(0, Call(V, "sceAvcdecDeleteDecoder", ctrl));
+        var writer = new SnapshotWriter();
+        ((ISnapshotState)V).SaveState(writer);
+        Assert.Equal(0, Call(V, "sceAvcdecCreateDecoder", Avc, ctrl, Query(128, 128, 1)));
+        Assert.Equal(0, Call(V, "sceAvcdecDeleteDecoder", ctrl));
+        var reader = new SnapshotReader(writer.Data.ToArray());
+        ((ISnapshotState)V).LoadState(reader);
+        Assert.True(reader.AtEnd, $"{reader.Remaining} bytes of the Videodec state were not read back");
+        var lines = Videodec.CaptureLines(_h.Emu.Vita).ToList();
+        Assert.Contains(lines, line => line.Contains("H.264 64x64 closed", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, line => line.Contains("H.264 128x128", StringComparison.Ordinal));
     }
 
     [FFmpegFact]

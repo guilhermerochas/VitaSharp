@@ -47,7 +47,7 @@ public sealed partial class MainWindow
             _k.Row("volume", "pd0", S.Pd0Detail, pd0 ? _k.Badge(S.InstalledBadge, static p => p.Ok) : _k.Badge(S.MissingBadge, static p => p.Warn)),
             _k.Row("layers", S.SystemFonts, fonts ? S.FontsInstalled : S.FontsMissing, fonts ? _k.Badge(S.InstalledBadge, static p => p.Ok) : _k.Badge(S.MissingBadge, static p => p.Warn))));
         left.Children.Add(_k.GroupTitle(S.MusicLibraryTitle));
-        left.Children.Add(_k.Group(MusicLibraryRow()));
+        left.Children.Add(_k.Group(MusicLibraryRow(), VideoLibraryRow()));
         left.Children.Add(_k.GroupTitle(S.HleModulesTitle));
         left.Children.Add(_k.Group(
             _k.Row("box", S.HleModules, S.HleModulesDetail, _k.Field(_settings.HleModules, t => { _settings.HleModules = t.Trim(); SaveSettings(); }, 240, S.HleModulesWatermark))));
@@ -98,11 +98,21 @@ public sealed partial class MainWindow
 
         return _k.Row("volume", S.MusicLibrary(VitaSharp.Core.Io.FirmwareLayout.Music.Guest()), detail, broken
             ? _k.Secondary(S.MusicLibraryRebuild, "refresh", () => _ = RebuildMusicLibrary(), 40)
-            : _k.Secondary(S.MusicLibraryAdd, "plus", AddMusic, 40));
+            : _k.Secondary(S.MusicLibraryAdd, "plus", () => AddMedia(VitaSharp.Core.Package.MusicImport.Option), 40));
     }
 
-    /// <summary>The Vita system starts and its own service adds the songs.</summary>
-    private void AddMusic()
+    /// <summary>Videos copied into ux0:video: the firmware adds a copy of each to the Videos app when the user asks here.</summary>
+    private Control VideoLibraryRow()
+    {
+        string folder = VitaSharp.Core.Io.FirmwareLayout.Video.Guest();
+        int unlisted = VitaSharp.Core.Package.VideoLibrary.UnlistedCount(Program.FsRoot);
+        return _k.Row("play", S.VideoLibrary(folder), S.VideoLibraryDetail(unlisted), unlisted == 0
+            ? _k.Badge(S.OkBadge, static p => p.Ok)
+            : _k.Secondary(S.VideoLibraryAdd, "plus", () => AddMedia(VitaSharp.Core.Package.VideoImport.Option), 40));
+    }
+
+    /// <summary>The Vita system starts and its own service adds the files.</summary>
+    private void AddMedia(string option)
     {
         if (_running != null)
         {
@@ -110,7 +120,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        LaunchSystem(ask: true, VitaSharp.Core.Package.MusicImport.Option);
+        LaunchSystem(ask: true, option);
     }
 
     private async Task RebuildMusicLibrary()

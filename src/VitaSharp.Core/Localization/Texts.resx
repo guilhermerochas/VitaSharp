@@ -3878,7 +3878,7 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
     <value>The picked folder is not on the device storage or an SD card (a cloud folder?): pick a folder in the phone's storage.</value>
   </data>
   <data name="MusicLibraryTitle" xml:space="preserve">
-    <value>Music</value>
+    <value>Music and videos</value>
   </data>
   <data name="MusicLibrary" xml:space="preserve">
     <value>Songs copied to {0}</value>
@@ -4098,5 +4098,14 @@ Copy: the old folder stays as it is. Move: each file leaves the old folder after
   </data>
   <data name="GpuKindOther" xml:space="preserve">
     <value>other</value>
+  </data>
+  <data name="VideoLibrary" xml:space="preserve">
+    <value>Videos copied to {0}</value>
+  </data>
+  <data name="VideoLibraryDetail" xml:space="preserve">
+    <value>Files the Videos app does not list: {0}. The system keeps its own copy of each one added.</value>
+  </data>
+  <data name="VideoLibraryAdd" xml:space="preserve">
+    <value>Add to Videos</value>
   </data>
 </root>

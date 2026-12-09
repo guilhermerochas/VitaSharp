@@ -3878,7 +3878,7 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
     <value>A pasta escolhida não está no armazenamento do aparelho nem num cartão SD (pasta de nuvem?): escolha uma pasta do armazenamento do celular.</value>
   </data>
   <data name="MusicLibraryTitle" xml:space="preserve">
-    <value>Música</value>
+    <value>Música e vídeos</value>
   </data>
   <data name="MusicLibrary" xml:space="preserve">
     <value>Músicas copiadas para {0}</value>
@@ -4098,5 +4098,14 @@ Copiar: a pasta antiga fica como está. Mover: cada arquivo sai da pasta antiga 
   </data>
   <data name="GpuKindOther" xml:space="preserve">
     <value>outra</value>
+  </data>
+  <data name="VideoLibrary" xml:space="preserve">
+    <value>Vídeos copiados para {0}</value>
+  </data>
+  <data name="VideoLibraryDetail" xml:space="preserve">
+    <value>Arquivos que o app Vídeos não lista: {0}. O sistema guarda uma cópia própria de cada um incluído.</value>
+  </data>
+  <data name="VideoLibraryAdd" xml:space="preserve">
+    <value>Incluir no app Vídeos</value>
   </data>
 </root>
