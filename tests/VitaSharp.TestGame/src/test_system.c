@@ -639,6 +639,16 @@ static void check_appmgr(void)
     result_check(AREA, "appmgr_game_mount_still_mounts", photoResult == 0 && photoMount[0] != 0 && photoUmountResult == 0,
                  "100 0x%08X mount '%s' umount 0x%08X", (unsigned int)photoResult, photoMount,
                  (unsigned int)photoUmountResult);
+
+    /*
+     * 112 (ux0:book) is asked ksceSblACMgrIsNonGameProgram about the caller before anything else: a game is not a non-game
+     * program, so it gets 0x80800009 and the mount point stays untouched, while the photo mount above (100) still works.
+     */
+    char bookMount[16];
+    memset(bookMount, 0, sizeof(bookMount));
+    int bookResult = sceAppMgrAppDataMount(112, bookMount);
+    result_check(AREA, "appmgr_book_mount_refused_for_game", bookResult == (int)0x80800009 && bookMount[0] == 0,
+                 "112 0x%08X mount '%s'", (unsigned int)bookResult, bookMount);
 }
 
 /*

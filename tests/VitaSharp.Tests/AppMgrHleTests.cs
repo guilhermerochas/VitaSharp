@@ -192,8 +192,9 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
     }
 
     /// <summary>The mounts a game uses are not touched by the check: FW 3.74 lets anyone mount 300 (an application's
-    /// trophy configuration), and the HLE leaves the ids whose rule it does not model with certainty (112 by the
-    /// non-game capability, 205 by SceSblACMgrForDriver 456DA7AC) as they were, so a game still mounts them.</summary>
+    /// trophy configuration), and the HLE leaves the ids whose rule it does not model with certainty (205 by
+    /// SceSblACMgrForDriver 456DA7AC) as they were, so a game still mounts them. 112 is no longer one of them: a game is
+    /// not a non-game program, see <see cref="AppDataMountBookIsOnlyForNonGameProgramsLikeTheConsole"/>.</summary>
     [Fact]
     public void AGameStillMountsTheMountsItUses()
     {
@@ -201,12 +202,33 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
         string app = Path.Combine(_root, "ux0", "app", "PCSA00001");
         Directory.CreateDirectory(Path.Combine(app, "sce_sys", "trophy", "NPWR01234_00"));
         emu.Vfs.Mount("app0", app);
-        uint conf = Alloc(16), book = Alloc(16), photo = Alloc(16), cache = Alloc(16);
+        uint conf = Alloc(16), photo = Alloc(16), cache = Alloc(16);
         Assert.Equal(0, Call<int>(mgr, "sceAppMgrTrophyMount", 300, 0, conf));
         Assert.Equal("trophy_sys0:", GuestMemory.ReadCString(conf, 16));
-        Assert.Equal(0, Call<int>(mgr, "sceAppMgrAppDataMount", 112, book));
         Assert.Equal(0, Call<int>(mgr, "sceAppMgrAppDataMount", 100, photo));
         Assert.Equal(0, Call<int>(mgr, "sceAppMgrWorkDirMountById", 205, "PCSA00001", cache));
+    }
+
+    /// <summary>FW 3.74 appmgr asks ksceSblACMgrIsNonGameProgram (capability bit 3) about the caller of the mount of 112
+    /// (ux0:book) before anything else: a retail game or a safe homebrew gets 0x80800009 and nothing is mounted; the
+    /// shell, the system programs and an unsafe homebrew (every capability bit) mount it. The other ids of the same call
+    /// (photos, music, video...) are not asked.</summary>
+    [Theory]
+    [InlineData(GameAuthorityId, false, false)]
+    [InlineData(SafeHomebrewAuthorityId, false, false)]
+    [InlineData(ShellAuthorityId, true, true)]
+    [InlineData(0x2F00000000000001UL, true, true)]
+    public void AppDataMountBookIsOnlyForNonGameProgramsLikeTheConsole(ulong authorityId, bool systemClass, bool mounts)
+    {
+        (AppMgr mgr, Emulator emu) = MakeAs(authorityId, systemClass);
+        uint book = Alloc(16), photo = Alloc(16), video = Alloc(16);
+        Assert.Equal(mounts ? 0 : ERR_NOT_ALLOWED, Call<int>(mgr, "sceAppMgrAppDataMount", 112, book));
+        Assert.Equal(mounts, emu.Vfs.IsMounted("am112"));
+        Assert.Equal(mounts ? "am112:" : "", GuestMemory.ReadCString(book, 16));
+        // the same call's other ids are not asked who calls
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrAppDataMount", 100, photo));
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrAppDataMount", 109, video));
+        Assert.Equal(ERR_PARAM, Call<int>(mgr, "sceAppMgrAppDataMount", 999, Alloc(16)));
     }
 
     private const int ERR_PARAM = unchecked((int)0x80802002), ERR_NOT_FOUND = unchecked((int)0x80802012),

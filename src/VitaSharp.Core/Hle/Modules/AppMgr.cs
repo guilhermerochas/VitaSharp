@@ -69,6 +69,15 @@ public sealed partial class AppMgr : HleModule
     [Hle]
     internal int sceAppMgrAppDataMount(int id, uint mountPoint)
     {
+        // FW 3.74 appmgr asks ksceSblACMgrIsNonGameProgram (capability bit 3) about the caller of 112 (ux0:book) before
+        // it looks at anything else: a retail game or a safe homebrew gets 0x80800009, the shell, the system programs and
+        // an unsafe homebrew (every capability bit) mount it. The other ids of this call are not asked.
+        if (id == 112 && Emu.Access?.IsNonGameProgram != true)
+        {
+            Log.WarnOnce($"mount-caller-sceAppMgrAppDataMount-{id}", $"sceAppMgrAppDataMount({id}): refused, the caller is not a non-game program (authority 0x{Emu.Access?.AuthorityId ?? 0:X16}, 0x80800009)");
+            return ERR_NOT_ALLOWED;
+        }
+
         string? rel = id switch
         {
             100 => Io.FirmwareLayout.Picture.Relative(), 101 => "ur0/user/00/psnfriend", 102 => "ur0/user/00/psnmsg", 103 => "ur0/user/00/near",
