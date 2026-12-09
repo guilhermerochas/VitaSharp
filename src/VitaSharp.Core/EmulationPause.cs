@@ -80,6 +80,7 @@ public static class EmulationPause
             s_framesAtPause = Hle.Modules.Display.FramesPresented;
             s_paused = true;
             Interlocked.Increment(ref s_pauses);
+            FrameLedger.OnEmulationPause(true);
         }
         GuestThread.InterruptAll();
         Log.Info($"Emulation paused{Why(reason)} at guest frame {Hle.Modules.Display.FramesPresented}, guest time {GuestClock.Seconds:F3} s");
@@ -106,6 +107,7 @@ public static class EmulationPause
             guestMs = (GuestClock.Ticks - s_guestAtPause) * 1000.0 / Stopwatch.Frequency;
             frames = Hle.Modules.Display.FramesPresented - s_framesAtPause;
             GuestClock.Thaw();
+            FrameLedger.OnEmulationPause(false);
             s_paused = false;
             s_internal = false;
             Monitor.PulseAll(s_lock);

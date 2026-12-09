@@ -141,10 +141,33 @@ public static class UpdateFeed
     }
 
     /// <summary>The package of <paramref name="release"/> for <paramref name="rid"/> in <paramref name="kind"/>
-    /// (".zip", "-setup.exe", ".tar.gz", ".AppImage", ".app.zip"), or null.</summary>
-    public static UpdateAsset? PickPackage(UpdateRelease release, string rid, string kind) =>
+    /// (".zip", "-setup.exe", ".tar.gz", ".AppImage", ".app.zip"), or null. The AppImage is named by its architecture,
+    /// as AppImages are (VitaSharp-&lt;v&gt;-x86_64.AppImage, build/publish.sh); releases before that used the rid.</summary>
+    public static UpdateAsset? PickPackage(UpdateRelease release, string rid, string kind)
+    {
+        if (kind == ".AppImage" && AppImageArch(rid) is { } arch)
+        {
+            UpdateAsset? byArch = PickBySuffix(release, $"-{arch}{kind}");
+            if (byArch != null)
+            {
+                return byArch;
+            }
+        }
+
+        return PickBySuffix(release, $"-{rid}{kind}");
+    }
+
+    /// <summary>The architecture in an AppImage's name (the AppImage convention, as appimagetool's ARCH), or null.</summary>
+    public static string? AppImageArch(string rid) => rid switch
+    {
+        "linux-x64" => "x86_64",
+        "linux-arm64" => "aarch64",
+        _ => null,
+    };
+
+    private static UpdateAsset? PickBySuffix(UpdateRelease release, string suffix) =>
         release.Assets.FirstOrDefault(a => a.Name.StartsWith("VitaSharp-", StringComparison.Ordinal)
-                                           && a.Name.EndsWith($"-{rid}{kind}", StringComparison.Ordinal));
+                                           && a.Name.EndsWith(suffix, StringComparison.Ordinal));
 
     /// <summary>The default package kind of a platform.</summary>
     public static string DefaultKind(string rid) => rid.StartsWith("win-") ? ".zip" : rid.StartsWith("osx-") ? ".app.zip" : ".tar.gz";

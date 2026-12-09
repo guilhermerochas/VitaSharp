@@ -118,6 +118,49 @@ public static unsafe class DirtyPages
             return e;
         }
     }
+
+    /// <summary>
+    /// Folds the marks of [<paramref name="addr"/>, + <paramref name="length"/>) in the address space whose guest base
+    /// is <paramref name="spaceBase"/> now, in an epoch of their own: the epoch advances by one and those pages (and the
+    /// page after, as a sweep does) get it as their version, their marks cleared; returns it. The rest of the table is
+    /// not swept: its marks get the next sweep's version, one later than before, which only makes a consumer re-check
+    /// (a stamp taken from now on is this epoch, older than any of them). For a writer that just wrote the range itself
+    /// (the renderer's writebacks): a write made there afterwards always gets a newer version than the fold's, also
+    /// when the next sweep comes at once (the guest sweeps at a scene's end, before the GPU worker reaches the scene).
+    /// </summary>
+    public static uint FoldRange(byte* spaceBase, uint addr, uint length)
+    {
+        lock (s_sweepLock)
+        {
+            if (!Enabled || length == 0 || spaceBase == null)
+            {
+                return s_epoch;
+            }
+
+            uint version = ++s_epoch;
+
+            byte* t = spaceBase - TableBytes;
+            ulong last = Math.Min((ulong)addr + length - 1, uint.MaxValue);
+            for (ulong p = addr >> PageShift; p <= last >> PageShift; p++)
+            {
+                t[p] = 0;
+                s_version[p] = version;
+            }
+
+            if ((last >> PageShift) + 1 < Pages)
+            {
+                s_version[(last >> PageShift) + 1] = version;
+            }
+
+            if (GuestMemory.Instance is { } mem)
+            {
+                FoldMirrors(mem.MirrorPages, version);
+            }
+
+            return version;
+        }
+    }
+
     private static readonly object s_sweepLock = new();
 
     /// <summary>A mirror block is the same memory as its source (<see cref="GuestMemory.AllocMirror"/>): a page written

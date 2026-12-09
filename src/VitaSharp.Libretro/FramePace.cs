@@ -28,9 +28,28 @@ internal sealed class FramePace : IDisposable
     private long _vblank;
 
     public FramePace()
+        : this(() => EmulationPause.ActiveHostTicks, s_away)
     {
+    }
+
+    /// <summary>Tests: the host clock (Stopwatch ticks, standing still while paused) and the delay before the threads
+    /// stop.</summary>
+    internal FramePace(Func<long> activeHostTicks, TimeSpan away)
+    {
+        _activeHostTicks = activeHostTicks;
+        _away = away;
         _awayTimer = new Timer(_ => StopThreads());
     }
+
+    /// <summary>Host time the frontend took beyond a vblank period before the last <see cref="Enter"/> (Stopwatch
+    /// ticks, pauses excluded): charged to <see cref="FrameLedger.Cat.FrontendAway"/>.</summary>
+    internal long LastFrontendAwayTicks { get; private set; }
+
+    private static readonly long s_periodTicks = (long)(VBlank.PeriodSeconds * System.Diagnostics.Stopwatch.Frequency);
+    private readonly Func<long> _activeHostTicks;
+    private readonly TimeSpan _away;
+    private bool _left;
+    private long _leftAt;
 
     /// <summary>The guest time at which vblank number <paramref name="vblank"/> starts (a tick more: never rounded below
     /// it).</summary>
@@ -76,6 +95,15 @@ internal sealed class FramePace : IDisposable
         {
             _inFrame = true;
             WasAway = _paused;
+            // the frontend's time beyond a period (its menu, a dragged window; the pause after s_away stands the clock
+            // still) is not the game's: the next present's [hitch] names it apart
+            long now = _activeHostTicks();
+            LastFrontendAwayTicks = _left ? Math.Max(now - _leftAt - s_periodTicks, 0) : 0;
+            _left = false;
+            if (LastFrontendAwayTicks > 0)
+            {
+                FrameLedger.Add(FrameLedger.Cat.FrontendAway, LastFrontendAwayTicks);
+            }
             if (_paused)
             {
                 _paused = false;
@@ -90,7 +118,9 @@ internal sealed class FramePace : IDisposable
         lock (_lock)
         {
             _inFrame = false;
-            _awayTimer.Change(s_away, Timeout.InfiniteTimeSpan);
+            _left = true;
+            _leftAt = _activeHostTicks();
+            _awayTimer.Change(_away, Timeout.InfiniteTimeSpan);
         }
     }
 

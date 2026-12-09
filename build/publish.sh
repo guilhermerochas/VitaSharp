@@ -18,7 +18,8 @@
 #                                             (the Inno Setup installer is made by build/publish.ps1 -Package on Windows)
 #   linux-*  VitaSharp-<v>-<rid>.tar.gz       VitaSharp/ as above plus vitasharp.desktop, icons/ and
 #                                             install-desktop-entry.sh (adds it to the application menu)
-#            VitaSharp-<v>-<rid>.AppImage     when appimagetool is on PATH or APPIMAGETOOL=<path> is set
+#            VitaSharp-<v>-<arch>.AppImage    when appimagetool is on PATH or APPIMAGETOOL=<path> is set; <arch> is
+#                                             x86_64 or aarch64 (the AppImage convention: no "linux" in the name)
 #   osx-*    VitaSharp-<v>-<rid>.app.zip      VitaSharp.app (Info.plist, VitaSharp.icns, executable + dylibs in
 #                                             Contents/MacOS), unsigned; on macOS also VitaSharp-<v>-<rid>.dmg
 # A release VERSION (1.2.3 or 1.2.3-suffix, as cut by .github/workflows/release.yml) also becomes the app's version
@@ -149,7 +150,8 @@ package_appimage() {
   ln -sf vitasharp.png "${appdir}/.DirIcon"
   fix_modes "${appdir}" "${appdir}/usr/lib/vitasharp/VitaSharp.Desktop"
   chmod 755 "${appdir}/AppRun"
-  local img="${pkgs}/VitaSharp-${PUBLISH_VERSION}-${rid}.AppImage"
+  # named by the architecture, as AppImages are (all of them are for Linux): VitaSharp-<v>-x86_64.AppImage
+  local img="${pkgs}/VitaSharp-${PUBLISH_VERSION}-${arch}.AppImage"
   # APPIMAGE_EXTRACT_AND_RUN: appimagetool is itself an AppImage, this runs it without FUSE (containers, WSL, CI)
   local log
   if ! log="$(APPIMAGE_EXTRACT_AND_RUN=1 ARCH="${arch}" "${tool}" --no-appstream "${appdir}" "${img}" 2>&1)"; then

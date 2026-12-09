@@ -93,14 +93,14 @@ blocks to `SceAvMediaSrv` (NPXS10036, started by the shell for `avmedia_service:
 3.74 with a seeded database: one row more, with title, artist and duration; favourites, play counts and the playlist
 the same. Before each song the database is copied to `AVContent.db.before-import`; a recovery request that was not there
 before is taken back and the copy restored. While the first-time setup is in front the shell cancels the request
-(0x80105305) and the import stops. The import waits for the shell's boot services to end first: in a run where it asked
-for its service while the daily checker (NPXS10079) still ran, the shell started that one 16 times, each launch
-destroying the one before, its `SceShellSvc` server then refused new clients (0x80020581) and the Music app crashed at
-its start. With the wait (one run) the song is listed and plays. Two causes were found: a
-request for a running name started a second process that destroyed the first (the kernel gives the request to the running
-one), and an IPC server was never told that a client was destroyed, so its sessions stayed. Both follow the firmware now.
-One run with overlapping requests and no wait: they went to the running checker, and Music listed and played the song. F8: the
-`music import:` lines.
+(0x80105305) and the import stops. The import starts as soon as the shell takes requests, as on the console (an app may ask for the service while
+the shell's boot services, such as the daily checker NPXS10079, still run). An earlier wait of 5-60 s for those services
+hid two causes found in a run where the shell started the checker 16 times and its `SceShellSvc` server refused new
+clients (0x80020581): a request for a running name started a second process that destroyed the first (the kernel gives
+the request to the running one), and an IPC server was never told that a client was destroyed, so its sessions stayed.
+Both follow the firmware now and the wait is gone. One run with overlapping requests and no wait: they went to the running checker, and Music listed and played the song. F8: the
+`music import:` lines (the first says how long after the shell was ready the import started and how many boot
+services ran then).
 
 **Videos copied into ux0:video** (`Package/VideoImport.cs`, the launcher's "Add to Videos", `boot-shell --import-videos`).
 The Videos app lists the rows of `tbl_VPContent` in `ux0:mms/video/AVContent.db`. `sceVideoExportFromFile` asks the same

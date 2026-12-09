@@ -139,7 +139,9 @@ public sealed class ReleaseWorkflowTests : IDisposable
                 : [".app.zip", ".dmg"];
             foreach (string kind in kinds)
             {
-                files.Add((artifact, $"VitaSharp-ci-7-{rid}{kind}"));
+                // build/publish.sh names the AppImage by its architecture (VitaSharp-<VERSION>-x86_64.AppImage)
+                string name = kind == ".AppImage" ? $"VitaSharp-ci-7-{AppImageArch(rid)}{kind}" : $"VitaSharp-ci-7-{rid}{kind}";
+                files.Add((artifact, name));
             }
         }
         // build/build-android-apk.sh names the APK VitaSharp-<VERSION>-android-arm64.apk
@@ -271,9 +273,53 @@ public sealed class ReleaseWorkflowTests : IDisposable
         Assert.Contains(removed ?? "", output);
     }
 
+    /// <summary>The AppImage's architecture name, as build/publish.sh's package_appimage gives it to appimagetool.</summary>
+    private static string AppImageArch(string rid) => rid switch
+    {
+        "linux-x64" => "x86_64",
+        "linux-arm64" => "aarch64",
+        _ => throw new ArgumentException("no AppImage for " + rid, nameof(rid)),
+    };
+
+    /// <summary>The AppImage is named VitaSharp-&lt;version&gt;-x86_64.AppImage (the AppImage catalog warns about "linux"
+    /// in the name): build/publish.sh names it so, and the release takes it under that name and no other; the other
+    /// packages keep the rid.</summary>
+    [BashFact]
+    public void TheAppImageIsNamedByItsArchitecture()
+    {
+        string root = Root();
+        string publish = File.ReadAllText(Path.Combine(root, "build", "publish.sh"));
+        Assert.Contains("local img=\"${pkgs}/VitaSharp-${PUBLISH_VERSION}-${arch}.AppImage\"", publish);
+        Assert.Contains("linux-x64) arch=x86_64 ;;", publish);
+        (List<string> literal, List<string> rids) = UploadedPackages(Path.Combine(root, ".github", "workflows", "ci.yml"));
+        string script = StepScript(Path.Combine(root, ".github", "workflows", "release.yml"), "Collect the packages");
+
+        (int code, string output) = Collect(Bash()!, script, CiPackages(literal, rids));
+        Assert.True(code == 0, output);
+        string[] collected = Directory.GetFiles(Path.Combine(_work, "release")).Select(Path.GetFileName).Order().ToArray()!;
+        Assert.Contains("VitaSharp-1.2.3-x86_64.AppImage", collected);
+        Assert.Contains("VitaSharp-1.2.3-linux-x64.tar.gz", collected);
+        Assert.DoesNotContain(collected, c => c.Contains("linux", StringComparison.OrdinalIgnoreCase) && c.EndsWith(".AppImage", StringComparison.Ordinal));
+    }
+
+    /// <summary>An AppImage under the old rid name (VitaSharp-&lt;v&gt;-linux-x64.AppImage) or in another system's
+    /// artifact is not published.</summary>
+    [BashTheory]
+    [InlineData("VitaSharp-aot-linux-x64-packages", "VitaSharp-ci-7-linux-x64.AppImage")]
+    [InlineData("VitaSharp-aot-win-x64-packages", "VitaSharp-ci-7-x86_64.AppImage")]
+    public void AnAppImageWithAnotherNameIsRefused(string artifact, string file)
+    {
+        string script = StepScript(Path.Combine(Root(), ".github", "workflows", "release.yml"), "Collect the packages");
+        (int code, string output) = Collect(Bash()!, script, [(artifact, file)]);
+        Assert.NotEqual(0, code);
+        Assert.Contains("unexpected file", output);
+    }
+
     [BashTheory]
     [InlineData("VitaSharp-ci-7-android-arm64.apk", "VitaSharp-1.2.3-android-arm64.apk")]
     [InlineData("vitasharp-libretro.zip", "vitasharp-libretro.zip")]
+    [InlineData("VitaSharp-ci-7-x86_64.AppImage", "VitaSharp-1.2.3-x86_64.AppImage")]
+    [InlineData("VitaSharp-ci-7-linux-x64.tar.gz", "VitaSharp-1.2.3-linux-x64.tar.gz")]
     public void AReleaseWithoutTheApkOrTheLibretroZipFails(string missing, string named)
     {
         string? bash = Bash();
