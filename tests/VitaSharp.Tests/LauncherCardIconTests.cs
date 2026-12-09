@@ -75,7 +75,7 @@ public sealed class LauncherCardIconTests : IDisposable
         try
         {
             Pump();
-            List<Grid> covers = main.GetVisualDescendants().OfType<Grid>().Where(grid => grid.Height == CoverHeight).ToList();
+            var covers = main.GetVisualDescendants().OfType<Grid>().Where(grid => grid.Height == CoverHeight).ToList();
             Assert.Equal(2, covers.Count);
             foreach (Grid cover in covers)
             {
