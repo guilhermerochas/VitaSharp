@@ -4,7 +4,7 @@
 #             executable does not start on 22.04 ("GLIBC_2.38 not found")
 #   after:    the packages of the CI run CI_RUN pass the check, start on 22.04 (AppImage and tar.gz) and pass the test
 #             game there; tar.gz file list old x new
-#   suite:    the unit suite (Category!=Slow) on ubuntu-22.04
+#   (the unit suite on ubuntu-22.04 ran in run 48347755852, attempt 2)
 #   bench:    old x new executables on the same ubuntu-latest machine: the test game (perf scene fps, run time) twice
 #             each, alternated, and hle-implemented timed
 name: AppImage glibc proof (temporary)
@@ -26,6 +26,42 @@ permissions:
   actions: read
 
 jobs:
+  # the linux-x64 row of ci.yml's publish-aot, step for step (the CI run on this branch skipped publish-aot: its
+  # build-test needs the macOS job, which failed twice on DesktopCliTests.LauncherStartsTheTitleAndRecordsItsPlayTime)
+  publish-linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache@v4
+        with:
+          path: third_party/ffmpeg
+          key: ffmpeg-publish-linux-x64-${{ hashFiles('build/FFmpeg.targets') }}
+      - name: Install Native AOT prerequisites (Linux)
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+      - name: Publish and package
+        shell: bash
+        run: OUT=artifacts/publish VERSION="ci-proof" bash build/publish.sh --aot --package linux-x64
+      - name: Check the C library the Linux packages need
+        shell: bash
+        run: bash build/check-glibc.sh --glibc=2.35 --glibcxx=3.4.30 artifacts/publish/packages/*.tar.gz artifacts/publish/packages/*.AppImage
+      - name: Toolchain versions
+        run: |
+          dotnet --version; clang --version | head -1; ldd --version | head -1
+          ls -l artifacts/publish/packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VitaSharp-aot-linux-x64-packages
+          path: artifacts/publish/packages
+          compression-level: 0
+
   before:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -54,21 +90,17 @@ jobs:
           grep -q "GLIBC_2.3[8-9]\|GLIBC_2.4[0-9]" run-old.txt || { echo "::error::expected the glibc error"; exit 1; }
 
   after:
+    needs: publish-linux
     runs-on: ubuntu-22.04
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
-      - name: Wait for the CI run's packages
-        run: |
-          for i in $(seq 1 150); do
-            s=$(gh run view "$CI_RUN" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "Publish Native AOT (linux-x64)") | .status' || true)
-            [ "$s" = "completed" ] && break
-            sleep 60
-          done
-          gh run view "$CI_RUN" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "Publish Native AOT (linux-x64)" or .name == "Test game VPK") | .name + ": " + .conclusion'
+      - uses: actions/download-artifact@v4
+        with:
+          name: VitaSharp-aot-linux-x64-packages
+          path: new
       - name: Download the packages of the CI run and the old release
         run: |
-          gh run download "$CI_RUN" -R "$GITHUB_REPOSITORY" -n VitaSharp-aot-linux-x64-packages -D new
           gh run download "$CI_RUN" -R "$GITHUB_REPOSITORY" -n testgame-vpk -D vpk
           mkdir old && gh release download "$OLD_TAG" -R "$GITHUB_REPOSITORY" -p "VitaSharp-$OLD_VERSION-linux-x64.tar.gz" -D old
           ls -l new old vpk
@@ -109,46 +141,18 @@ jobs:
             testgame-2204/testgame.log
             testgame-appimage/results.txt
 
-  suite:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-      - uses: actions/cache@v4
-        with:
-          path: third_party/ffmpeg
-          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/FFmpeg.targets') }}
-      - name: Install a software Vulkan device and tesseract (jammy has no libshaderc-dev)
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 tesseract-ocr
-      - run: dotnet restore VitaSharp.sln
-      - run: dotnet build VitaSharp.sln -c Release --no-restore
-      - name: Test (Category!=Slow) on Ubuntu 22.04
-        run: >
-          dotnet test tests/VitaSharp.Tests -c Release --no-build --filter "Category!=Slow"
-          --logger "console;verbosity=minimal" --logger "trx;LogFileName=results.trx" --results-directory test-results
-      - name: ArRendererSpeedTests (numbers)
-        if: always()
-        run: dotnet test tests/VitaSharp.Tests -c Release --no-build --filter "FullyQualifiedName~ArRendererSpeedTests" --logger "console;verbosity=detailed"
-
   bench:
+    needs: publish-linux
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
-      - name: Wait for the CI run's packages
-        run: |
-          for i in $(seq 1 150); do
-            s=$(gh run view "$CI_RUN" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "Publish Native AOT (linux-x64)") | .status' || true)
-            [ "$s" = "completed" ] && break
-            sleep 60
-          done
-          gh run view "$CI_RUN" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "Publish Native AOT (linux-x64)" or .name == "Test game VPK") | .name + ": " + .conclusion'
+      - uses: actions/download-artifact@v4
+        with:
+          name: VitaSharp-aot-linux-x64-packages
+          path: new
       - name: Download both builds
         run: |
-          gh run download "$CI_RUN" -R "$GITHUB_REPOSITORY" -n VitaSharp-aot-linux-x64-packages -D new
           gh run download "$CI_RUN" -R "$GITHUB_REPOSITORY" -n testgame-vpk -D vpk
           mkdir old && gh release download "$OLD_TAG" -R "$GITHUB_REPOSITORY" -p "VitaSharp-$OLD_VERSION-linux-x64.tar.gz" -D old
           mkdir o n && tar -C o -xzf old/*.tar.gz && tar -C n -xzf new/*.tar.gz
