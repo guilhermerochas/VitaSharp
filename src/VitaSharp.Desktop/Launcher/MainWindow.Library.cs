@@ -336,13 +336,6 @@ public sealed partial class MainWindow
             IsHitTestVisible = false,
             Background = Kit.Fade(static p => p.Surface, Kit.Rel(0, 0.35), Kit.Rel(0, 1)),
         });
-        var icon = _k.Picture(g.IconPath, 64, 64, 16, g.Initials, 128);
-        icon.HorizontalAlignment = HorizontalAlignment.Left;
-        icon.VerticalAlignment = VerticalAlignment.Bottom;
-        icon.Margin = new Thickness(14, 0, 0, -6);
-        icon.BorderBrush = Kit.B(static p => p.Surface);
-        icon.BorderThickness = new Thickness(2);
-        art.Children.Add(icon);
         art.Children.Add(new Border
         {
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -385,6 +378,15 @@ public sealed partial class MainWindow
             Child = actions,
         };
         art.Children.Add(hover);
+        // the icon is the top layer: the mouse-over shade stops at the cover's edge, 6 px above the bottom of the icon,
+        // and used to lie over the rest of it
+        var icon = _k.Picture(g.IconPath, 64, 64, 16, g.Initials, 128);
+        icon.HorizontalAlignment = HorizontalAlignment.Left;
+        icon.VerticalAlignment = VerticalAlignment.Bottom;
+        icon.Margin = new Thickness(14, 0, 0, -6);
+        icon.BorderBrush = Kit.B(static p => p.Surface);
+        icon.BorderThickness = new Thickness(2);
+        art.Children.Add(icon);
 
         var text = new StackPanel { Spacing = 4, Margin = new Thickness(14, 14, 14, 14) };
         text.Children.Add(_k.Text(g.Title, 14.5, FontWeight.SemiBold));
