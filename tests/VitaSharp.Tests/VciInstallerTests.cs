@@ -228,4 +228,37 @@ public sealed class VciInstallerTests : IDisposable
         Assert.Contains("licence", e.Message, StringComparison.OrdinalIgnoreCase);
         Assert.True(NothingInstalled());
     }
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(0x1FF)]
+    [InlineData(0x200)]
+    [InlineData(0x300)]
+    public void ATruncatedImageIsRefusedWithNothingWritten(int length)
+    {
+        byte[] whole = Vci(CardFiles());
+        string path = WriteVci(whole.AsSpan(0, length).ToArray());
+        Assert.Throws<InvalidDataException>(() => VciInstaller.Install(path, Ux0));
+        Assert.True(NothingInstalled());
+    }
+
+    [Fact]
+    public void ThePackagesAndFoldersTheOtherInstallersTakeAreNeverTakenForACardImage()
+    {
+        string vpk = Path.Combine(_dir.FullName, "game.vpk");
+        File.WriteAllBytes(vpk, [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00]);
+        string pkg = Path.Combine(_dir.FullName, "game.pkg");
+        File.WriteAllBytes(pkg, [0x7F, 0x50, 0x4B, 0x47, 0x00, 0x00, 0x00, 0x01]);
+        string folder = Path.Combine(_dir.FullName, "dump");
+        Directory.CreateDirectory(folder);
+        string empty = Path.Combine(_dir.FullName, "empty.vci");
+        File.WriteAllBytes(empty, []);
+
+        Assert.False(VciInstaller.IsVci(vpk));
+        Assert.False(VciInstaller.IsVci(pkg));
+        Assert.False(VciInstaller.IsVci(folder));
+        Assert.False(VciInstaller.IsVci(empty));
+        Assert.False(VciInstaller.IsVci(Path.Combine(_dir.FullName, "missing.vci")));
+        Assert.True(VciInstaller.IsVci(WriteVci(Vci(CardFiles()))));
+    }
 }
