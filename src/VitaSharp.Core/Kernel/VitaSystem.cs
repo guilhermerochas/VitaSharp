@@ -369,6 +369,9 @@ public sealed partial class VitaSystem
     /// <summary>The CPU exceptions delivered to guest exception handlers and their outcomes (F8 capture, log).</summary>
     public CpuExceptionLedger CpuExceptions { get; } = new();
 
+    /// <summary>The first VMSR that left the VFP round-to-nearest mode (F8 capture "vfp rounding:", log).</summary>
+    public RoundingModeNotice RoundingMode { get; } = new();
+
     /// <summary>Why each process ended and who asked for it (F8 capture "process-end:", log).</summary>
     public ProcessEndLedger ProcessEnds { get; } = new();
 

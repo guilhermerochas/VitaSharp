@@ -835,6 +835,12 @@ internal static unsafe class Vfp
 
         uint old = state->Fpscr, v = state->R[Bits(ins, 15, 12)];
         state->Fpscr = v;
+        // the first change away from round to nearest goes to the log and the F8 capture (Kernel/RoundingModeNotice.cs)
+        if (((old ^ v) & VfpExact.RoundingMask) != 0 && (v & VfpExact.RoundingMask) != 0)
+        {
+            Kernel.RoundingModeNotice.Report(pc, v);
+        }
+
         // entering or leaving short-vector mode: the dispatcher switches between generated code and the interpreter
         if (((old ^ v) & FpscrVectorMask) != 0 && state->Exit == ExitReason.None)
         {

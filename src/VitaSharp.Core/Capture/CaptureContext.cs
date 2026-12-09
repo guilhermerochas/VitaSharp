@@ -428,6 +428,12 @@ public static class CaptureContext
             sb.AppendLine(l);
         }
 
+        // a title that changed the VFP rounding mode, and from where (Kernel/RoundingModeNotice.cs)
+        if (emu.Vita.RoundingMode.Line is { } roundingMode)
+        {
+            sb.AppendLine(roundingMode);
+        }
+
         // the plugin hooks and their counters (report.txt's "Plugin hooks" compares the start and the stop)
         foreach (string l in Hle.Modules.PluginFramework.HookContextLines(emu))
         {
