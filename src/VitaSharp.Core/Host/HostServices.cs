@@ -158,8 +158,8 @@ public interface ITextInputBackend
     void End();
 }
 
-/// <summary>What sceImeDialogInit asks for. <paramref name="Type"/> is SceImeType (0 default, 1 basic Latin, 2 URL,
-/// 3 mail, 4 number, 5 extended number); <paramref name="TextBoxMode"/> 0 default, 1 password, 2 password with the
+/// <summary>What sceImeDialogInit asks for. <paramref name="Type"/> is SceImeType (libime.h: 0 default, 1 basic Latin,
+/// 2 number, 3 extended number, 4 URL, 5 mail); <paramref name="TextBoxMode"/> 0 default, 1 password, 2 password with the
 /// last character shown.</summary>
 public sealed record ImeDialogRequest(string Title, string InitialText, int MaxLength, int Type, bool Multiline, int TextBoxMode)
 {
