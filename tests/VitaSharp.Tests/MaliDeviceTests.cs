@@ -167,13 +167,19 @@ public class MaliDeviceTests
         var pad = new ScriptedPad("") { LivePath = path };
         Assert.Equal(VitaButtons.None, pad.Apply(ControllerState.Neutral).Buttons);
         File.WriteAllText(path, "circle@0:100" + Environment.NewLine + "start@50");
-        // the file is polled every 0.25 s
-        DateTime until = DateTime.UtcNow.AddSeconds(5);
-        while (pad.Count == 0 && DateTime.UtcNow < until)
+        // the file is polled every 0.25 s of the pad's clock; the host time only guards against a hang (a 5 s limit
+        // could run out on a loaded machine before the poll came)
+        HleHarness.Until(() =>
         {
             pad.Apply(ControllerState.Neutral);
+            if (pad.Count > 0)
+            {
+                return true;
+            }
+
             betweenLooks();
-        }
+            return false;
+        }, "the live file to be read");
         Assert.Equal(2, pad.Count);
         Assert.False(File.Exists(path));
         Assert.Equal(VitaButtons.Circle, pad.Apply(ControllerState.Neutral).Buttons);
