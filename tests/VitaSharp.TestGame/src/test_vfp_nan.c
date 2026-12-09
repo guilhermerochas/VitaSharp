@@ -88,8 +88,41 @@ static void check_nan(const char *check, VfpNaNOp operation, unsigned int accumu
     }
 }
 
+/* The FPSCR after VMSR of the given value, restored to the mode it had. The Cortex-A9's VFPv3 has no trapped exceptions:
+ * the enable bits IDE 15, IXE 12, UFE 11, OFE 10, DZE 9, IOE 8 and the reserved bits 19, 14:13, 6:5 read as zero. */
+static unsigned int fpscr_after_write(unsigned int written)
+{
+    unsigned int saved;
+    unsigned int readBack;
+    __asm__ volatile("vmrs %[saved], fpscr
+	"
+                     "vmsr fpscr, %[written]
+	"
+                     "vmrs %[readBack], fpscr
+	"
+                     "vmsr fpscr, %[saved]
+	"
+                     : [saved] "=&r"(saved), [readBack] "=&r"(readBack)
+                     : [written] "r"(written)
+                     : "cc", "memory");
+    return readBack;
+}
+
+static void check_fpscr_mask(void)
+{
+    unsigned int everyBit = fpscr_after_write(0xFFFFFFFFu);
+    result_check(AREA, "vfp_vmsr_keeps_only_implemented_bits", everyBit == 0xFFF7009Fu, "0x%08X, expected 0xFFF7009F",
+                 everyBit);
+    /* the neighbours that must not change: the Vita runtime's mode and a short-vector mode read back as written */
+    unsigned int runtimeMode = fpscr_after_write(0x03000000u);
+    unsigned int vectorMode = fpscr_after_write(0x03370000u);
+    result_check(AREA, "vfp_vmsr_mode_bits_unchanged", runtimeMode == 0x03000000u && vectorMode == 0x03370000u,
+                 "0x%08X 0x%08X", runtimeMode, vectorMode);
+}
+
 void test_vfp_nan_run(void)
 {
+    check_fpscr_mask();
     /* the reference test's case: vnmls s31, s29, s27, d a negative quiet NaN, IEEE mode */
     check_nan("vfp_vnmls_nan_sign", vfp_vnmls, NEG_QUIET_A, ONE, ONE, 0, QUIET_A);
     check_nan("vfp_vnmla_nan_sign", vfp_vnmla, NEG_QUIET_A, ONE, ONE, 0, QUIET_A);
