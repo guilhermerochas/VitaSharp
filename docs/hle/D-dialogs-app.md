@@ -297,6 +297,18 @@ Erros próprios (`SceImeDialogErrorCode`): `PARAM` 0x80102001, `INTERNAL` 0x8010
   = resultado OK, botão ENTER, texto UTF-16 cortado em `maxTextLength` sem partir par substituto; Esc/Círculo/Voltar
   = USER_CANCELED, botão CLOSE, buffer com o texto inicial; `sceImeDialogAbort` fecha a UI (ABORTED, botão NONE) e
   ignora a resposta tardia. Sem nenhum dos dois, o texto inicial (ou `"Player"`) como antes.
+  **Texto do teclado do PC (07/12/2026):** o `ImeOverlay` recebe pontos de código inteiros do callback de caractere
+  do GLFW 3.4 (o `KeyChar` do Silk.NET corta o que fica fora do BMP): no Windows chega o WM_CHAR com os pares
+  substitutos juntados, e é por ali que vem o texto que o IME do sistema confirma (japonês, chinês, coreano; as teclas
+  que o IME consome vêm como VK_PROCESSKEY e o GLFW não as repassa como teclas); no X11 vem o IME pelo XIM; no macOS,
+  pelo `insertText` do NSTextInputClient. No Wayland o GLFW 3.4 não tem protocolo de entrada de texto: só os
+  caracteres do próprio layout (teclas mortas, compose) chegam, não o texto de um IME. AltGr (que o Windows informa
+  como Ctrl+Alt) digita texto; Ctrl sozinho é atalho. O painel desenha cada trecho com a fonte que tem o glifo
+  (`SKFontManager.MatchCharacter`: DirectWrite, fontconfig, CoreText); no Linux sem fonte CJK instalada
+  (`fonts-noto-cjk`) o CJK sai como caixas vazias. O log (e o F8) diz ao fechar quantos caracteres chegaram e os
+  pontos de código (nunca o texto; numa senha, só a contagem), os descartados como atalho e os sem glifo.
+  O SceIme continua recusando pares substitutos (o teclado do Vita não tem nada fora do BMP); o `sceImeDialog`
+  aceita e corta sem partir o par.
   Programas do sistema (shell, apps NPXS) não passam por aqui: carregam o `libcdlg`/`libcdlg_ime` do firmware, e as
   caixas de texto do libpaf conversam com o `ime_plugin` do shell por IPC (nenhum módulo do firmware importa SceIme);
   digitar no shell real usa o teclado na tela do próprio firmware.

@@ -8,8 +8,8 @@ namespace VitaSharp.Core.Host;
 /// </summary>
 public sealed class TextEntry(string title, string initial, int maxLength, int type, bool multiline, bool password)
 {
-    /// <summary>SceImeType: 0 default, 1 basic Latin, 2 URL, 3 mail, 4 number, 5 extended number.</summary>
-    public const int TypeBasicLatin = 1, TypeUrl = 2, TypeMail = 3, TypeNumber = 4, TypeExtendedNumber = 5;
+    /// <summary>SceImeType (libime.h): 0 default, 1 basic Latin, 2 number, 3 extended number, 4 URL, 5 mail.</summary>
+    public const int TypeBasicLatin = 1, TypeNumber = 2, TypeExtendedNumber = 3, TypeUrl = 4, TypeMail = 5;
 
     private readonly StringBuilder _text = new(initial.Length > maxLength ? initial[..maxLength] : initial);
     public string Title { get; } = title;

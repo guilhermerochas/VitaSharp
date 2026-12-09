@@ -1,5 +1,7 @@
 using Silk.NET.Input;
 using SkiaSharp;
+using System.Collections.Concurrent;
+using System.Text;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Localization;
 using VitaSharp.Core.Util;
@@ -27,6 +29,14 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
     Action? _enter, _close;
     VitaButtons _prevPad;
     bool _padArmed;
+    // the first half of a surrogate pair, waiting for the second (window thread)
+    char _pendingHighSurrogate;
+    // what this entry received, for the log and the F8 capture: the code points (never for a password), how many
+    // characters came, how many were dropped as Ctrl shortcuts and how many the panel has no glyph for
+    readonly List<int> _receivedCodes = new();
+    int _receivedCount, _droppedShortcuts, _noGlyph;
+    bool _receivedPassword;
+    const int MaxLoggedCodes = 64;
 
     /// <param name="pad">The controller the entry reads (the mapped host controller, or the --input script).</param>
     public ImeOverlay(WindowHost window, Action<byte[]?, int, int> show, Func<ControllerState>? pad = null)
@@ -44,6 +54,7 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
         lock (_lock)
         {
             _entry = new TextEntry(request.Title, request.InitialText, request.MaxLength, request.Type, request.Multiline, request.Password);
+            ResetReceived(request.Password);
             _done = done;
             _changed = null;
             _enter = _close = null;
@@ -63,6 +74,7 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
         lock (_lock)
         {
             _entry = new TextEntry("", initial, maxLength, type, multiline, false);
+            ResetReceived(false);
             _done = null;
             _changed = onTextChanged;
             _enter = onEnter;
@@ -93,14 +105,108 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
 
     // ---------------------------------------------------------------- input (window thread)
 
+    /// <summary>A typed character (UTF-16 unit). A character outside the BMP comes as its two surrogate halves, which are
+    /// joined before they go in; a lone half is no character and is dropped.</summary>
     public void OnChar(char c)
     {
-        if (_window.IsControlDown)
+        if (!TakesCharacter(_window.IsControlDown, _window.IsAltDown))
         {
+            lock (_lock)
+            {
+                _droppedShortcuts++;
+            }
+
             return; // Ctrl+letter shortcuts are keys, not text
         }
 
-        Edit(e => e.Insert(c.ToString()));
+        string text;
+        if (char.IsHighSurrogate(c))
+        {
+            _pendingHighSurrogate = c;
+            return;
+        }
+
+        if (char.IsLowSurrogate(c))
+        {
+            if (_pendingHighSurrogate == '\0')
+            {
+                return;
+            }
+
+            text = new string([_pendingHighSurrogate, c]);
+        }
+        else
+        {
+            text = c.ToString();
+        }
+
+        _pendingHighSurrogate = '\0';
+        NoteReceived(text);
+        Edit(e => e.Insert(text));
+    }
+
+    /// <summary>Whether a character that arrives with these modifiers held is text. Ctrl alone makes a shortcut (Ctrl+V),
+    /// but Windows reports AltGr as Ctrl+Alt held (and takes Ctrl+Alt as AltGr), so a character with both is text: the euro sign,
+    /// the ordinal indicators, /, ? on ABNT2, @ and the euro sign on Spanish and German layouts. Alt alone is macOS Option or Linux AltGr.</summary>
+    internal static bool TakesCharacter(bool controlDown, bool altDown)
+    {
+        return !controlDown || altDown;
+    }
+
+    void ResetReceived(bool password)
+    {
+        _pendingHighSurrogate = '\0';
+        _receivedCodes.Clear();
+        _receivedCount = 0;
+        _droppedShortcuts = 0;
+        _noGlyph = 0;
+        _receivedPassword = password;
+    }
+
+    void NoteReceived(string text)
+    {
+        int noGlyph = MissingGlyphs(text);
+        lock (_lock)
+        {
+            _receivedCount++;
+            _noGlyph += noGlyph;
+            if (!_receivedPassword && _receivedCodes.Count < MaxLoggedCodes)
+            {
+                _receivedCodes.Add(char.ConvertToUtf32(text, 0));
+            }
+        }
+    }
+
+    /// <summary>What the entry received since it opened, for the log and the F8 capture: how many characters and their
+    /// code points (never the text itself; a password entry gives only the count), the Ctrl shortcuts dropped and the
+    /// characters drawn without a glyph.</summary>
+    internal string ReceivedSummary
+    {
+        get
+        {
+            lock (_lock)
+            {
+                var summary = new StringBuilder();
+                summary.Append(_receivedCount).Append(" characters");
+                if (_receivedCodes.Count > 0)
+                {
+                    summary.Append(':');
+                    foreach (int code in _receivedCodes)
+                    {
+                        summary.Append(" U+").Append(code.ToString("X4", System.Globalization.CultureInfo.InvariantCulture));
+                    }
+
+                    if (_receivedCount > _receivedCodes.Count)
+                    {
+                        summary.Append(" ...");
+                    }
+                }
+
+                summary.Append(", ").Append(_droppedShortcuts).Append(" dropped as Ctrl shortcuts, ");
+                summary.Append(_noGlyph).Append(" without a glyph");
+                return summary.ToString();
+            }
+        }
     }
 
     public void OnKey(Key key)
@@ -263,6 +369,17 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
 
     void Hide()
     {
+        bool wasOpen;
+        lock (_lock)
+        {
+            wasOpen = _entry != null;
+        }
+
+        if (wasOpen)
+        {
+            Log.Info($"IME overlay: closed, received {ReceivedSummary}"); // code points, never the text
+        }
+
         lock (_lock)
         {
             _entry = null;
@@ -348,7 +465,7 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
             using var boxPaint = new SKPaint { Color = new SKColor(0x2A, 0x30, 0x3B), IsAntialias = true };
             using var caretPaint = new SKPaint { Color = new SKColor(0x3D, 0x8B, 0xFD), IsAntialias = true };
 
-            c.DrawText(e.Title.Length > 0 ? Fit(e.Title.Replace('\n', ' '), titleFont, w - 2 * pad) : Loc.Get("ImeTitle"), pad, pad + 17 * scale, titleFont, white);
+            DrawText(c, e.Title.Length > 0 ? Fit(e.Title.Replace('\n', ' '), titleFont, w - 2 * pad) : Loc.Get("ImeTitle"), pad, pad + 17 * scale, titleFont, white);
             float boxTop = pad + titleH, boxLeft = pad, boxRight = w - pad;
             c.DrawRoundRect(new SKRect(boxLeft, boxTop, boxRight, boxTop + boxH), 6 * scale, 6 * scale, boxPaint);
             float textLeft = boxLeft + 10 * scale, textWidth = boxRight - 10 * scale - textLeft;
@@ -362,7 +479,7 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
                 float shift = Math.Max(0, caretX - textWidth + 4 * scale);
                 c.Save();
                 c.ClipRect(new SKRect(textLeft, boxTop, textLeft + textWidth, boxTop + boxH));
-                c.DrawText(line, textLeft - shift, baseline, textFont, white);
+                DrawText(c, line, textLeft - shift, baseline, textFont, white);
                 if (first + i == caretLine)
                 {
                     c.DrawRect(textLeft - shift + caretX, baseline - 16 * scale, 2 * scale, 20 * scale, caretPaint);
@@ -371,7 +488,7 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
                 c.Restore();
             }
             float footY = boxTop + boxH + 8 * scale + 14 * scale;
-            c.DrawText(Loc.Get(e.Multiline ? "ImeHelpMultiline" : "ImeHelp"), pad, footY, small, muted);
+            DrawText(c, Loc.Get(e.Multiline ? "ImeHelpMultiline" : "ImeHelp"), pad, footY, small, muted);
             string count = $"{e.Text.Length}/{e.MaxLength}";
             c.DrawText(count, w - pad - Measure(small, count), footY, small, muted);
         }
@@ -387,15 +504,112 @@ public sealed class ImeOverlay : IImeDialogBackend, ITextInputBackend, ITextCapt
 
         while (s.Length > 1 && Measure(font, s + "\u2026") > width)
         {
-            s = s[..^1];
+            s = s[..^(s.Length > 2 && char.IsLowSurrogate(s[^1]) ? 2 : 1)]; // never half a pair
         }
 
         return s + "\u2026";
     }
 
+    /// <summary>How many characters of <paramref name="text"/> the panel draws without a glyph (an empty box).</summary>
+    internal static int MissingGlyphs(string text)
+    {
+        SKTypeface primary = SKTypeface.Default;
+        int missing = 0;
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            if (!TypefaceFor(primary, rune.Value).ContainsGlyph(rune.Value))
+            {
+                missing++;
+            }
+        }
+
+        return missing;
+    }
+
+    // the fallback typeface of each (family, weight, code point) the primary typeface has no glyph for; null when no
+    // installed font has it
+    static readonly ConcurrentDictionary<(string Family, int Weight, int Codepoint), SKTypeface?> s_fallbacks = new();
+
+    /// <summary>The typeface that draws <paramref name="codepoint"/>: <paramref name="primary"/> when it has the glyph,
+    /// otherwise the one the system's font manager matches for the character (Windows DirectWrite, Linux fontconfig,
+    /// macOS CoreText), as text views do. Skia draws a string with one typeface only, so without this the default
+    /// typeface (Segoe UI on Windows) draws Japanese, Chinese and Korean as empty boxes. When no installed font has
+    /// the character (Linux without a CJK font: fonts-noto-cjk), the primary typeface draws its empty box.</summary>
+    internal static SKTypeface TypefaceFor(SKTypeface primary, int codepoint)
+    {
+        if (primary.ContainsGlyph(codepoint))
+        {
+            return primary;
+        }
+
+        SKFontStyle style = primary.FontStyle;
+        SKTypeface? fallback = s_fallbacks.GetOrAdd((primary.FamilyName, primary.FontWeight, codepoint),
+            key => SKFontManager.Default.MatchCharacter(key.Family, style, null, key.Codepoint));
+        return fallback ?? primary;
+    }
+
+    /// <summary>The runs of <paramref name="s"/> that one typeface draws each (the primary one, or a fallback).</summary>
+    static List<(string Text, SKTypeface Typeface)> Runs(SKTypeface primary, string s)
+    {
+        var runs = new List<(string Text, SKTypeface Typeface)>();
+        SKTypeface? current = null;
+        int start = 0;
+        int index = 0;
+        while (index < s.Length)
+        {
+            Rune.DecodeFromUtf16(s.AsSpan(index), out Rune rune, out int used);
+            SKTypeface typeface = TypefaceFor(primary, rune.Value);
+            if (current != null && !ReferenceEquals(typeface, current))
+            {
+                runs.Add((s[start..index], current));
+                start = index;
+            }
+
+            current = typeface;
+            index += Math.Max(1, used);
+        }
+
+        if (current != null)
+        {
+            runs.Add((s[start..], current));
+        }
+
+        return runs;
+    }
+
+    static float MeasureRun(SKTypeface typeface, float size, string s)
+    {
+        using var p = new SKPaint { Typeface = typeface, TextSize = size };
+        return p.MeasureText(s);
+    }
+
     static float Measure(SKFont font, string s)
     {
-        using var p = new SKPaint { Typeface = font.Typeface, TextSize = font.Size };
-        return p.MeasureText(s);
+        float width = 0;
+        foreach ((string text, SKTypeface typeface) in Runs(font.Typeface, s))
+        {
+            width += MeasureRun(typeface, font.Size, text);
+        }
+
+        return width;
+    }
+
+    /// <summary>Draws <paramref name="s"/> run by run, each with the typeface that has its glyphs.</summary>
+    static void DrawText(SKCanvas canvas, string s, float x, float y, SKFont font, SKPaint paint)
+    {
+        foreach ((string text, SKTypeface typeface) in Runs(font.Typeface, s))
+        {
+            if (ReferenceEquals(typeface, font.Typeface))
+            {
+                canvas.DrawText(text, x, y, font, paint);
+            }
+            else
+            {
+                using var runFont = new SKFont(typeface, font.Size);
+                canvas.DrawText(text, x, y, runFont, paint);
+            }
+
+            x += MeasureRun(typeface, font.Size, text);
+        }
     }
 }

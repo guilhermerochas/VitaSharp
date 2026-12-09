@@ -269,6 +269,70 @@ public sealed class GameOverlayTests : IDisposable
         Assert.Equal(h3 + 2 * 24, h9);
     }
 
+    [WindowFact]
+    public void ImeEntryJoinsASurrogatePairTypedAsTwoCharacters()
+    {
+        var overlay = new ImeOverlay(_window, Show, () => _pad);
+        string? result = null;
+        overlay.Open(new ImeDialogRequest("Name", "", 16, 0, false, 0), s => result = s);
+        // a character outside the BMP (emoji, CJK extension B) reaches the entry as its two UTF-16 halves
+        overlay.OnChar('\uD83C');
+        overlay.OnChar('\uDFB5');
+        overlay.OnChar('\uD842');
+        overlay.OnChar('\uDF9F');
+        overlay.OnChar('a');
+        // a lone half is not a character: dropped, the next one still typed
+        overlay.OnChar('\uD83C');
+        overlay.OnChar('b');
+        overlay.OnChar('\uDFB5');
+        overlay.OnKey(Key.Enter);
+        Assert.Equal("\U0001F3B5\U00020B9Fab", result);
+    }
+
+    [WindowFact]
+    public void ImeEntryTakesComposedCjkTextAndAccentsWhole()
+    {
+        // what the system input method commits arrives as characters, one after the other
+        var overlay = new ImeOverlay(_window, Show, () => _pad);
+        var edits = new List<(string, int)>();
+        overlay.Begin("", 32, 0, false, (t, c) => edits.Add((t, c)), () => { }, () => { });
+        foreach (char c in "\u97F3\u697D\u30B2\u30FC\u30E0 \uD55C\uAE00 \u00E9\u00E7\u20AC")
+        {
+            overlay.OnChar(c);
+        }
+
+        Assert.Equal(("\u97F3\u697D\u30B2\u30FC\u30E0 \uD55C\uAE00 \u00E9\u00E7\u20AC", 12), edits[^1]);
+        overlay.End();
+    }
+
+    [WindowFact]
+    public void ImeEntryLogsTheCodesItReceivedNeverTheText()
+    {
+        var overlay = new ImeOverlay(_window, Show, () => _pad);
+        overlay.Open(new ImeDialogRequest("Name", "", 16, 0, false, 0), _ => { });
+        foreach (char c in "A\u00E9\u97F3")
+        {
+            overlay.OnChar(c);
+        }
+
+        overlay.OnChar('\uD83C');
+        overlay.OnChar('\uDFB5');
+        string summary = overlay.ReceivedSummary;
+        Assert.Contains("4 characters", summary);
+        Assert.Contains("U+0041 U+00E9 U+97F3 U+1F3B5", summary);
+        Assert.DoesNotContain("\u00E9", summary);
+        Assert.DoesNotContain("\u97F3", summary);
+
+        // a password entry: how many, never which
+        overlay.Open(new ImeDialogRequest("Password", "", 16, 0, false, 1), _ => { });
+        overlay.OnChar('x');
+        overlay.OnChar('y');
+        summary = overlay.ReceivedSummary;
+        Assert.Contains("2 characters", summary);
+        Assert.DoesNotContain("U+", summary);
+        overlay.Close();
+    }
+
     // ---------------------------------------------------------------- save states
 
     [WindowFact]

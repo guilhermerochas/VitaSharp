@@ -57,14 +57,14 @@ public sealed class AndroidImeDialog(Activity activity) : IImeDialogBackend, ITe
 
     // ---------------------------------------------------------------- UI thread
 
-    /// <summary>SceImeType to an Android input type: 1 basic Latin (visible-password keyboards are ASCII), 2 URL,
-    /// 3 mail, 4 number, 5 extended number (decimal, signed); password text boxes hide the characters.</summary>
+    /// <summary>SceImeType (libime.h) to an Android input type: 1 basic Latin (visible-password keyboards are ASCII),
+    /// 2 number, 3 extended number (decimal, signed), 4 URL, 5 mail; password text boxes hide the characters.</summary>
     static InputTypes InputTypeFor(int type, bool multiline, bool password)
     {
-        if (type is 4 or 5)
+        if (type is TextEntry.TypeNumber or TextEntry.TypeExtendedNumber)
         {
             var n = InputTypes.ClassNumber;
-            if (type == 5)
+            if (type == TextEntry.TypeExtendedNumber)
                 n |= InputTypes.NumberFlagDecimal | InputTypes.NumberFlagSigned;
             if (password)
                 n |= InputTypes.NumberVariationPassword;
@@ -73,9 +73,9 @@ public sealed class AndroidImeDialog(Activity activity) : IImeDialogBackend, ITe
         var t = InputTypes.ClassText;
         t |= password ? InputTypes.TextVariationPassword : type switch
         {
-            1 => InputTypes.TextVariationVisiblePassword,
-            2 => InputTypes.TextVariationUri,
-            3 => InputTypes.TextVariationEmailAddress,
+            TextEntry.TypeBasicLatin => InputTypes.TextVariationVisiblePassword,
+            TextEntry.TypeUrl => InputTypes.TextVariationUri,
+            TextEntry.TypeMail => InputTypes.TextVariationEmailAddress,
             _ => InputTypes.TextFlagNoSuggestions,
         };
         if (multiline)

@@ -61,4 +61,21 @@ public sealed class TextEntryTests
         multi.Insert("a\r\nb");
         Assert.Equal("a\nb", multi.Text);
     }
+
+    /// <summary>The SceImeType values of libime.h (vita-headers; Vita3K's ime.h is the same): DEFAULT 0,
+    /// BASIC_LATIN 1, NUMBER 2, EXTENDED_NUMBER 3, URL 4, MAIL 5. A number dialog (2) takes digits only, an extended
+    /// number dialog (3) also the sign and separators, URL (4) and mail (5) ASCII without spaces.</summary>
+    [Theory]
+    [InlineData(2, "a1b2.3 -", "123")]
+    [InlineData(3, "a1b2.3 -", "12.3-")]
+    [InlineData(4, "ab c.d/1", "abc.d/1")]
+    [InlineData(5, "Olá a@b", "Ola@b")]
+    [InlineData(1, "Olá Yu", "Ol Yu")]
+    [InlineData(0, "Olá Yu", "Olá Yu")]
+    public void InputTypesUseTheLibimeNumbering(int sceImeType, string typed, string expected)
+    {
+        var entry = new TextEntry("", "", 16, sceImeType, false, false);
+        entry.Insert(typed);
+        Assert.Equal(expected, entry.Text);
+    }
 }

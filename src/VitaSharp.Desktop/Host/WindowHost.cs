@@ -150,9 +150,55 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
     /// <summary>The mapped controller state, also while <see cref="TextCapture"/> hides it from the game.</summary>
     public ControllerState RawController() => _hostInput.Poll().State;
 
-    /// <summary>Whether Shift / Control is held (window thread).</summary>
+    /// <summary>Whether Shift / Control / Alt is held (window thread).</summary>
     public bool IsShiftDown => _input?.Keyboards.Any(k => k.IsKeyPressed(Key.ShiftLeft) || k.IsKeyPressed(Key.ShiftRight)) == true;
     public bool IsControlDown => _input?.Keyboards.Any(k => k.IsKeyPressed(Key.ControlLeft) || k.IsKeyPressed(Key.ControlRight)) == true;
+    public bool IsAltDown => _input?.Keyboards.Any(k => k.IsKeyPressed(Key.AltLeft) || k.IsKeyPressed(Key.AltRight)) == true;
+
+    /// <summary>The UTF-16 text of a Unicode code point from the window's character callback: one unit in the BMP,
+    /// a surrogate pair outside it (emoji, CJK extension B), nothing for what is not a character (a surrogate half or
+    /// a value past U+10FFFF).</summary>
+    internal static string TextOfCodepoint(uint codepoint)
+    {
+        return System.Text.Rune.TryCreate(codepoint, out System.Text.Rune rune) ? rune.ToString() : "";
+    }
+
+    /// <summary>
+    /// Typed text from the window's GLFW character callback, as whole Unicode code points. GLFW 3.4 gives the callback
+    /// what the system's text input produces: Windows, WM_CHAR with the surrogate pairs joined, which is also where the
+    /// system input method's committed text (Japanese, Chinese, Korean) arrives (DefWindowProc turns WM_IME_CHAR into
+    /// WM_CHAR; the keys the input method takes come as VK_PROCESSKEY, which GLFW does not report as keys); X11, the
+    /// input method through XIM; macOS, NSTextInputClient insertText. Silk.NET's KeyChar casts the code point to
+    /// <c>char</c>, which cuts everything outside the BMP, so the window takes the callback itself (nothing else
+    /// listens to KeyChar). Wayland: GLFW 3.4 has no text-input protocol, so only the keyboard layout's own characters
+    /// (with dead keys and compose) arrive there, not an input method's text.
+    /// </summary>
+    bool HookCodepoints()
+    {
+        if (_window.Native?.Glfw is not { } handle || handle == 0)
+        {
+            return false;
+        }
+
+        _charCallback = OnCodepoint;
+        Silk.NET.GLFW.Glfw.GetApi().SetCharCallback((Silk.NET.GLFW.WindowHandle*)handle, _charCallback);
+        return true;
+    }
+
+    Silk.NET.GLFW.GlfwCallbacks.CharCallback? _charCallback;
+
+    void OnCodepoint(Silk.NET.GLFW.WindowHandle* window, uint codepoint)
+    {
+        if (TextCapture is not { } capture)
+        {
+            return;
+        }
+
+        foreach (char unit in TextOfCodepoint(codepoint))
+        {
+            capture.OnChar(unit);
+        }
+    }
 
     /// <summary>
     /// Registers the GLFW window/input platforms explicitly: Silk.NET otherwise finds them by loading assemblies by
@@ -399,11 +445,15 @@ public sealed unsafe class WindowHost : IPresentationSurface, IInputBackend, IMu
         SetIcon();
         _input = _window.CreateInput();
         _keyFilter = new ShiftKeypadFilter(OperatingSystem.IsWindows(), DeliverKey, NoteHostKey);
+        bool wholeCodepoints = HookCodepoints();
         foreach (var k in _input.Keyboards)
         {
             k.KeyDown += (_, key, scancode) => OnKey(key, scancode, true);
             k.KeyUp += (_, key, scancode) => OnKey(key, scancode, false);
-            k.KeyChar += (_, c) => TextCapture?.OnChar(c);
+            if (!wholeCodepoints)
+            {
+                k.KeyChar += (_, c) => TextCapture?.OnChar(c);
+            }
         }
 
         // macOS: the media keys are system events the window never gets as keys; a local event monitor takes them
