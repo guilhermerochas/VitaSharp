@@ -104,8 +104,14 @@ public sealed class VolumeButtonTests(GuestMemoryFixture fixture) : IDisposable
         Ctrl ctrl = _harness.Module<Ctrl>();
         uint buffer = _harness.Alloc(32 * 4);
         _input.Pad = new ControllerState { Buttons = VitaButtons.VolumeUp | VitaButtons.VolumeDown | VitaButtons.Circle, Lx = 128, Ly = 128, Rx = 128, Ry = 128 };
-        Assert.Equal(1, Call(ctrl, "sceCtrlPeekBufferPositive", 0, buffer, 1u));
-        Assert.Equal((uint)VitaButtons.Circle, GuestMemory.R32(buffer + 8));
+        // SceCtrl 3.74 masks a caller without shell privilege with 0x403FFFF in every Peek/Read function, the Ext and "2"
+        // ones too; only a shell-privileged caller keeps the volume bits (0x643FFFFF)
+        foreach (string function in new[] { "sceCtrlPeekBufferPositive", "sceCtrlPeekBufferPositiveExt", "sceCtrlPeekBufferPositive2", "sceCtrlPeekBufferPositiveExt2" })
+        {
+            Assert.Equal(1, Call(ctrl, function, 0, buffer, 1u));
+            Assert.Equal((uint)VitaButtons.Circle, GuestMemory.R32(buffer + 8) & 0xFFFFFF);
+            Assert.Equal(0u, GuestMemory.R32(buffer + 8) & 0x300000);
+        }
 
         // the buttons the application does read are unchanged
         _input.Pad = new ControllerState { Buttons = VitaButtons.PsButton | VitaButtons.PowerButton | VitaButtons.Cross | VitaButtons.Start, Lx = 128, Ly = 128, Rx = 128, Ry = 128 };
