@@ -69,6 +69,29 @@ public class UpdateFeedTests
         Assert.Null(UpdateFeed.ExpectedHash($"{hash}  VitaSharp-x.zip", "VitaSharp-y.zip"));
     }
 
+    /// <summary>The AppImage is named by its architecture (VitaSharp-&lt;v&gt;-x86_64.AppImage, the AppImage catalog's
+    /// convention); an AppImage installation still finds it, and still finds the rid-named AppImage of older releases.
+    /// The other packages keep the rid.</summary>
+    [Fact]
+    public void PicksTheAppImageByItsArchitectureAndOlderReleasesByTheRid()
+    {
+        IReadOnlyList<UpdateRelease> feed = UpdateFeed.Parse(Json(
+            ("build-2222222", New, "2026-12-09T12:00:00Z", true,
+             ["VitaSharp-0.2.0-linux-x64.tar.gz", "VitaSharp-0.2.0-x86_64.AppImage", "VitaSharp-0.2.0-aarch64.AppImage", "VitaSharp-0.2.0-win-x64.zip", "SHA256SUMS.txt"]),
+            ("build-1111111", Old, "2026-12-01T12:00:00Z", true, ["VitaSharp-0.1.0-linux-x64.tar.gz", "VitaSharp-0.1.0-linux-x64.AppImage", "SHA256SUMS.txt"])));
+        UpdateRelease now = feed[0];
+        UpdateRelease before = feed[1];
+        Assert.Equal("VitaSharp-0.2.0-x86_64.AppImage", UpdateFeed.PickPackage(now, "linux-x64", ".AppImage")?.Name);
+        Assert.Equal("VitaSharp-0.2.0-aarch64.AppImage", UpdateFeed.PickPackage(now, "linux-arm64", ".AppImage")?.Name);
+        Assert.Equal("VitaSharp-0.1.0-linux-x64.AppImage", UpdateFeed.PickPackage(before, "linux-x64", ".AppImage")?.Name);
+        Assert.Null(UpdateFeed.PickPackage(before, "linux-arm64", ".AppImage"));
+        // the neighbours: the archives keep the rid, and no other system takes an AppImage
+        Assert.Equal("VitaSharp-0.2.0-linux-x64.tar.gz", UpdateFeed.PickPackage(now, "linux-x64", ".tar.gz")?.Name);
+        Assert.Equal("VitaSharp-0.2.0-win-x64.zip", UpdateFeed.PickPackage(now, "win-x64", ".zip")?.Name);
+        Assert.Null(UpdateFeed.PickPackage(now, "win-x64", ".AppImage"));
+        Assert.Null(UpdateFeed.PickPackage(now, "osx-arm64", ".app.zip"));
+    }
+
     /// <summary>The whole flow against a local feed served over HTTP: check, download, SHA256SUMS, extract, apply.</summary>
     [Fact]
     public async Task DownloadsVerifiesAndAppliesFromLocalServer()
