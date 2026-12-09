@@ -1,4 +1,4 @@
-<!-- pair: README.pt-BR.md sha256=135c69b3adcfc3fc81436bf10c8b93254598775192c9d362ccf1797bd4f618e3 -->
+<!-- pair: README.pt-BR.md sha256=d9484c4e09dab5c880448650ced512ce6bb43ece550d0960b95b5fce7526d22b -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
@@ -270,7 +270,7 @@ line: `VitaSharp.Desktop install-firmware <file.PUP>`. More (uninstalling, the P
    | PKG | the `.pkg` and its license: a `work.bin` / `.rif` file or the zRIF text pasted |
    | Decrypted folder | the game's folder |
    | Custom theme (a folder with `theme.xml`) | the theme's folder, or the link of its `.zip` in **Theme by link**; then apply it in the Vita System: **Settings > Theme & Background > Theme** (home and start screen backgrounds must be 256-colour PNG files) |
-   | Official theme (`.pkg`) | the `.pkg` or its link in **Theme by link**, and its license from your account; then apply it the same way |
+   | Official theme (`.pkg`, or the folder of its dump) | the `.pkg` or its link in **Theme by link**, and its license from your account; or the theme's folder with its `sce_sys/package/work.bin`, installed as the `.pkg` is; then apply it the same way |
 
 4. Select the game and press **Play**. The first start of a game is slower: its shaders and code are prepared and kept
    for the next time.
