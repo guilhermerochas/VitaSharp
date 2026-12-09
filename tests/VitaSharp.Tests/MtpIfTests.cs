@@ -189,4 +189,45 @@ public sealed class MtpIfTests(GuestMemoryFixture fixture) : IDisposable
             Environment.SetEnvironmentVariable("VITASHARP_TEST_USB_HOST_SET", null);
         }
     }
+    [Theory]
+    [InlineData("")]
+    [InlineData("0")]
+    [InlineData("off")]
+    [InlineData("none")]
+    [InlineData("mtpx")]
+    public void AnyOtherValueOfTheVariableLeavesTheCableUnplugged(string value)
+    {
+        const string Variable = "VITASHARP_TEST_USB_HOST_OTHER";
+        Environment.SetEnvironmentVariable(Variable, value);
+        try
+        {
+            Assert.Null(UsbMtpHost.FromEnvironment(Variable));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(Variable, null);
+        }
+    }
+
+    [Fact]
+    public void WithoutTheUsbHostVariableNothingChangesForTheSystemNorForAGame()
+    {
+        Assert.Equal("VITASHARP_USB_HOST", VitaSharp.Core.Util.EnvVars.UsbHost);
+        if (Environment.GetEnvironmentVariable(VitaSharp.Core.Util.EnvVars.UsbHost) is null)
+        {
+            Assert.Null(new HostServices().UsbHost);
+        }
+
+        Assert.Null(_harness.Emu.Host.UsbHost);
+        RunAsSystemProgram();
+        int port = Call(Port, "sceMtpIfGetPort", 1);
+        RunAsGame();
+        Assert.Equal((0x110u, 0x10u, 0u, 0u), DeviceState());
+        Assert.Equal(UdcdWaitTimeout, Call(Port, "sceUdcdWaitState", _harness.Alloc(0x18), 1));
+        Assert.Equal(0, Call(Port, "sceMtpIfIsConnected", port));
+        RunAsSystemProgram();
+        Assert.Equal((0x110u, 0x10u, 0u, 0u), DeviceState());
+        Assert.Equal(0, Call(Port, "sceMtpIfIsConnected", port));
+        Assert.Null(_harness.Emu.Host.UsbHost);
+    }
 }
