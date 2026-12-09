@@ -22,8 +22,26 @@ public sealed partial class SystemServicesVsh
             GuestMemory.Fill(name, 0, 0x30);
         }
 
-        return (int)Emu.FirmwareKernel.Call(NpDrmForDriverNid, nid, () => (uint)direct(), name, second, third, fourth);
+        int result = (int)Emu.FirmwareKernel.Call(NpDrmForDriverNid, nid, () => (uint)direct(), name, second, third, fourth);
+        if (RifNameCallName(nid) is { } call)
+        {
+            // F8: the shell opens a theme's licence (and the others) by this name; the account only as a relation
+            string given = name != 0 ? GuestMemory.ReadCString(name, 0x30) : "";
+            string account = nid == 0x17573133 ? (third != 0 ? "the account's" : "by content") : ((ulong)fourth << 32 | third) == 0 ? "the current one" : "a given account";
+            Log.Info($"[npdrm] {call} ({account}) -> 0x{result:X8}, name \"{given}\"");
+        }
+
+        return result;
     }
+
+    /// <summary>The licence name call an export NID is, for the log.</summary>
+    static string? RifNameCallName(uint nid) => nid switch
+    {
+        0xDF62F3B8 => "rif name of the account",
+        0x5D73448C => "fixed rif name",
+        0x17573133 => "rif name for install",
+        _ => null,
+    };
 
     /// <summary>(char name[0x30], SceUInt64 aid): the license file name of the account, by ksceNpDrmGetRifName (account
     /// 0: the current one, 0x8087000C without one).</summary>
