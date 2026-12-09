@@ -48,6 +48,40 @@ public sealed partial class SqliteVsh : HleModule
         public sqlite3_stmt H = null!;
         public Db Db = null!;
         public readonly Dictionary<(int Kind, int Col), uint> Bufs = new();
+        /// <summary>F8: the text of a statement on the shell's theme list (logged with its rows), null for the others.</summary>
+        public string? ThemeSql;
+        public int ThemeRows;
+    }
+
+    /// <summary>The shell's table of themes (livespace_db's schema, fixed by the firmware): its statements are logged so
+    /// a theme that is listed but never applied shows what the shell read (F8).</summary>
+    const string ThemeTable = "tbl_theme";
+
+    /// <summary>A statement's text on one line, at most 200 characters.</summary>
+    static string OneLine(string sql)
+    {
+        string line = string.Join(' ', sql.Split((char[])['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries)).Trim();
+        return line.Length > 200 ? line[..200] + "..." : line;
+    }
+
+    /// <summary>sqlite3_step with the theme statements' log: their rows are counted and the end is logged once.</summary>
+    static int StepAndLog(Stmt st)
+    {
+        int rc = raw.sqlite3_step(st.H);
+        if (st.ThemeSql == null)
+        {
+            return rc;
+        }
+
+        if (rc == raw.SQLITE_ROW)
+        {
+            st.ThemeRows++;
+            return rc;
+        }
+
+        Log.Info($"[theme] sql done, {st.ThemeRows} row(s), rc {rc}: {st.ThemeSql}");
+        st.ThemeRows = 0;
+        return rc;
     }
 
     sealed class Blob { public sqlite3_blob H = null!; public Db Db = null!; }
@@ -319,6 +353,12 @@ public sealed partial class SqliteVsh : HleModule
         if (rc != SQLITE_OK) Log.Info($"SceSqliteVsh: prepare \"{(s.Length > 120 ? s[..120] + "..." : s)}\" = {rc} ({raw.sqlite3_errmsg(db.H).utf8_to_string()})");
         if (rc != SQLITE_OK || h == null || h.IsInvalid) return rc;
         var st = new Stmt { H = h, Db = db };
+        if (s.Contains(ThemeTable, StringComparison.Ordinal))
+        {
+            st.ThemeSql = OneLine(s);
+            Log.Info($"[theme] sql: {st.ThemeSql}");
+        }
+
         lock (_lock) db.Stmts.Add(st);
         GuestMemory.W32(ppStmt, HandleOf(st));
         return rc;
@@ -329,7 +369,7 @@ public sealed partial class SqliteVsh : HleModule
     int StOp(uint p, Func<Stmt, int> f) => Get<Stmt>(p) is { } s ? f(s) : SQLITE_MISUSE;
 
     /// <summary>sqlite3_step.</summary>
-    [Hle("NID_D9992208", Nid = 0xD9992208, Library = Lib)] int Step(uint p) => StOp(p, s => { FreeBufs(s); return raw.sqlite3_step(s.H); });
+    [Hle("NID_D9992208", Nid = 0xD9992208, Library = Lib)] int Step(uint p) => StOp(p, s => { FreeBufs(s); return StepAndLog(s); });
     /// <summary>sqlite3_reset.</summary>
     [Hle("NID_8B23AB10", Nid = 0x8B23AB10, Library = Lib)] int Reset(uint p) => p == 0 ? SQLITE_OK : StOp(p, s => { FreeBufs(s); return raw.sqlite3_reset(s.H); });
     /// <summary>sqlite3_finalize.</summary>

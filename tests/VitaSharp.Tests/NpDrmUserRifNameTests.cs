@@ -47,6 +47,18 @@ public sealed class NpDrmUserRifNameTests(GuestMemoryFixture fixture) : IDisposa
         Assert.Equal(Invalid, Call(Services, "NpDrmGetRifName", 0u, 0u, 7u, 0u));
     }
 
+    /// <summary>F8: every licence name call leaves its answer in the log (the shell opens a theme's licence by this name:
+    /// no name, no theme mount), the account only as a relation.</summary>
+    [Fact]
+    public void Every_licence_name_call_is_logged()
+    {
+        uint name = NameBuffer();
+        Assert.Equal(NoAccount, Call(Services, "NpDrmGetRifName", name, 0u, 0u, 0u));
+        Assert.Contains("[npdrm] rif name of the account (the current one) -> 0x8087000C, name \"\"", ThemeApplyLogTests.RecentLog());
+        Assert.Equal(0, Call(Services, "NpDrmGetFixedRifName", name, 0u, 0u, 0u));
+        Assert.Contains($"[npdrm] fixed rif name (the current one) -> 0x00000000, name \"{FixedName}\"", ThemeApplyLogTests.RecentLog());
+    }
+
     [Fact]
     public void GetFixedRifName_is_known_only_for_account_0_without_the_firmware()
     {

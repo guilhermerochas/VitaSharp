@@ -359,6 +359,29 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(0, Call<int>(mgr, "sceAppMgrUmount", preview));
     }
 
+    /// <summary>F8: every sceAppMgrThemeDataMount leaves a line with the id, the folder and the code it returned (a theme
+    /// the shell does not apply shows why in the capture's log, the success too).</summary>
+    [Fact]
+    public void EveryThemeDataMountLeavesItsResultInTheLog()
+    {
+        InstallTheme();
+        (AppMgr mgr, _) = MakeAs(ShellAuthorityId);
+        uint mp = Alloc(16), id = Str(ThemeId);
+
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrThemeDataMount", id, 0u, 0u, mp));
+        Assert.Contains($"[theme] mount {ThemeId} ux0:theme/{ThemeId} -> 0x00000000", RecentLog());
+        Assert.Equal(unchecked((int)0x80010002), Call<int>(mgr, "sceAppMgrThemeDataMount", id, Str("ux0:theme/NOPE"),
+            Str("ux0:license/theme/NOPE.rif"), mp));
+        Assert.Contains($"[theme] mount {ThemeId} ux0:theme/NOPE -> 0x80010002", RecentLog());
+    }
+
+    private static string RecentLog()
+    {
+        string?[] lines = new string?[Core.Util.Log.RecentLineCount];
+        int count = Core.Util.Log.CopyRecentLines(lines);
+        return string.Join(Environment.NewLine, lines.Take(count));
+    }
+
     /// <summary>The errors of sceAppMgrThemeDataMount: no content ID or no mount point 0x80800001, a theme that is not
     /// installed 0x80010002 (its param.sfo's), an id of another form or a path without a licence 0x80800001, and nothing is
     /// mounted for them.</summary>

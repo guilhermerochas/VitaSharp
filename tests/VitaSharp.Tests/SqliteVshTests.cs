@@ -138,6 +138,29 @@ public sealed class SqliteVshTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal(0, Call(sq, "SdkClose", db));
     }
 
+    /// <summary>F8: a statement on tbl_theme (the shell's list of themes) is logged with the rows it returned.</summary>
+    [Fact]
+    public void AQueryOfTheThemeTableIsLoggedWithItsRows()
+    {
+        SqliteVsh sq = Module<SqliteVsh>();
+        uint ppDb = Alloc(4), ppStmt = Alloc(4), err = Alloc(4);
+        Assert.Equal(0, Call(sq, "SdkInitialize"));
+        Assert.Equal(0, Call(sq, "Open16", Str16(":memory:"), ppDb));
+        uint db = GuestMemory.R32(ppDb);
+        Assert.Equal(0, Call(sq, "SdkExec", db, Str("CREATE TABLE tbl_theme(id TEXT); INSERT INTO tbl_theme VALUES('ux0:theme/A'), ('ux0:theme/B');"), 0u, 0u, err));
+
+        Assert.Equal(0, Call(sq, "SdkPrepare", db, Str("SELECT id FROM tbl_theme ORDER BY id"), -1, ppStmt, 0u));
+        uint st = GuestMemory.R32(ppStmt);
+        Assert.Equal(100, Call(sq, "SdkStep", st));
+        Assert.Equal(100, Call(sq, "SdkStep", st));
+        Assert.Equal(101, Call(sq, "SdkStep", st));
+        Assert.Equal(0, Call(sq, "SdkFinalize", st));
+
+        string log = ThemeApplyLogTests.RecentLog();
+        Assert.Contains("[theme] sql: SELECT id FROM tbl_theme ORDER BY id", log);
+        Assert.Contains("[theme] sql done, 2 row(s), rc 101: SELECT id FROM tbl_theme ORDER BY id", log);
+    }
+
     [Fact]
     public void DefaultEntriesAreMarkedAndRealOnesAreNot()
     {

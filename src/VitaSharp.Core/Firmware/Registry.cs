@@ -332,18 +332,42 @@ public sealed class Registry
 
     public bool TryGetInt(string category, string name, out int value) => TryGetInt(Normalize(category, name), out value);
 
+    /// <summary>The theme's keys (the applied theme's folder...): their writes are logged, as the shell applying a theme
+    /// writes them (F8). The category is the firmware's own name.</summary>
+    private const string ThemeCategory = "/CONFIG/THEME/";
+
+    /// <summary>A key's value for the log: a number, a quoted text (up to its NUL) or the bytes' length.</summary>
+    private static string Describe(KeyType type, byte[] value)
+    {
+        if (type == KeyType.Int && value.Length >= 4)
+        {
+            return BitConverter.ToInt32(value).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (type == KeyType.Str)
+        {
+            int end = Array.IndexOf(value, (byte)0);
+            return "\"" + Encoding.UTF8.GetString(value, 0, end < 0 ? value.Length : end) + "\"";
+        }
+
+        return $"{value.Length} bytes";
+    }
+
     /// <summary>Stores a value; false for a key the firmware does not define. <see cref="Changed"/> is raised only when
     /// the value differs from the key's current one (SceRegistryMgr compares before it notifies its callbacks).</summary>
     public bool Set(string category, string name, ReadOnlySpan<byte> value)
     {
         string path = Normalize(category, name);
         bool changed;
+        KeyType type;
         lock (_lock)
         {
             if (!_keys.TryGetValue(path, out Key? k))
             {
                 return false;
             }
+
+            type = k.Type;
 
             byte[] stored = new byte[k.Type == KeyType.Int ? 4 : Math.Max(k.Size, value.Length)];
             value[..Math.Min(value.Length, stored.Length)].CopyTo(stored);
@@ -364,6 +388,10 @@ public sealed class Registry
             changed = before == null || !before.AsSpan().SequenceEqual(stored);
             _written[path] = stored;
             Save();
+            if (path.StartsWith(ThemeCategory, StringComparison.Ordinal))
+            {
+                Log.Info($"[theme] registry {path} = {Describe(type, stored)}");
+            }
         }
 
         if (changed)

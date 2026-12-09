@@ -775,7 +775,19 @@ public sealed partial class AppMgr
     [Hle] int sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint) => ThemeDataMount(contentId, themePath, rifPath, mountPoint);
     [Hle] int _sceAppMgrThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint) => ThemeDataMount(contentId, themePath, rifPath, mountPoint);
 
+    /// <summary>F8: every theme mount leaves its id, folder and result in the log (a theme the shell does not apply
+    /// shows why).</summary>
     int ThemeDataMount(uint contentId, uint themePath, uint rifPath, uint mountPoint)
+    {
+        int result = MountTheme(contentId, themePath, rifPath, mountPoint);
+        string id = contentId == 0 ? "(none)" : KString(contentId, 0x124) ?? "(too long)";
+        string? path = themePath == 0 ? null : KString(themePath, 0x124);
+        string folder = path ?? (Io.FirmwareLayout.IsThemeId(id) ? Io.FirmwareLayout.Themes.Guest(id) : "-");
+        Log.Info($"[theme] mount {id} {folder} -> 0x{result:X8}");
+        return result;
+    }
+
+    int MountTheme(uint contentId, uint themePath, uint rifPath, uint mountPoint)
     {
         string? id = contentId == 0 ? "" : KString(contentId, 0x124);
         string? path = themePath == 0 ? null : KString(themePath, 0x124);

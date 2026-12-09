@@ -4,6 +4,7 @@ using System.Xml;
 using System.Xml.Linq;
 using VitaSharp.Core.Io;
 using VitaSharp.Core.Localization;
+using VitaSharp.Core.Package.Pfs;
 
 namespace VitaSharp.Core.Package;
 
@@ -12,7 +13,8 @@ namespace VitaSharp.Core.Package;
 /// lives in ux0:customtheme/&lt;name&gt; and has a row in the shell's tbl_theme (ur0:shell/db/app.db) whose id is that
 /// folder. FW 3.74 shell.self mounts (and wants the licence of) the themes of ux0:theme only; any other folder it reads
 /// directly. Official themes are never installed here: they come from their .pkg with the account's licence
-/// (<see cref="PkgInstaller"/>); they share the description (theme.xml) and the row in tbl_theme.
+/// (<see cref="PkgInstaller"/>) or from their folder (a dump, <see cref="OfficialThemeId"/>), which goes where the .pkg
+/// puts it; they share the description (theme.xml) and the row in tbl_theme.
 /// </summary>
 public sealed record CustomTheme(string Title, string Provider, int ContentVersion, string? PackageImage, string? HomePreview, string? StartPreview)
 {
@@ -33,6 +35,60 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
 
     public static bool IsThemeFolder(string directory) => File.Exists(Path.Combine(directory, Description));
 
+    /// <summary>The category of an official theme's param.sfo ("additional content").</summary>
+    private const string OfficialCategory = "ac";
+
+    private const int ContentIdLength = 36;
+
+    /// <summary>
+    /// The id the folder of an official theme is installed under (ux0:theme/&lt;id&gt;, the form SceAppMgr mounts):
+    /// from the content ID of its param.sfo (category "ac"), or of its licence (sce_sys/package/work.bin) when the
+    /// param.sfo cannot be read. Null for a community theme, and for a folder whose param.sfo is not a theme's.
+    /// </summary>
+    public static string? OfficialThemeId(string directory)
+    {
+        if (!IsThemeFolder(directory))
+        {
+            return null;
+        }
+
+        string? contentId = null;
+        string sfoPath = Path.Combine(directory, "sce_sys", "param.sfo");
+        if (File.Exists(sfoPath))
+        {
+            try
+            {
+                var sfo = new Sfo(File.ReadAllBytes(sfoPath));
+                if (!sfo.Category.Trim().Equals(OfficialCategory, StringComparison.Ordinal))
+                {
+                    return null;
+                }
+
+                contentId = sfo.ContentId.Trim();
+            }
+            catch (Exception e) when (e is InvalidDataException or ArgumentException or IndexOutOfRangeException or IOException)
+            {
+                contentId = null;
+            }
+        }
+
+        if (contentId is not { Length: ContentIdLength } && ReadLicence(Path.Combine(directory, "sce_sys", "package", "work.bin")) is { } licence)
+        {
+            contentId = Zrif.ContentId(licence);
+        }
+
+        if (contentId is not { Length: ContentIdLength })
+        {
+            return null;
+        }
+
+        string id = FirmwareLayout.ThemeId(contentId);
+        return FirmwareLayout.IsThemeId(id) ? id : null;
+    }
+
+    /// <summary>A licence file (work.bin / .rif) big enough to hold the title key, or null.</summary>
+    private static byte[]? ReadLicence(string path) => File.Exists(path) && new FileInfo(path).Length >= 0x60 ? File.ReadAllBytes(path) : null;
+
     /// <summary>Reads and checks the theme in <paramref name="directory"/>; <see cref="InvalidDataException"/> with a
     /// message for the user when it cannot be installed.</summary>
     public static CustomTheme Read(string directory)
@@ -42,7 +98,8 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
             throw new InvalidDataException(Loc.Get("ThemeXmlMissing"));
         }
 
-        if (Directory.Exists(Path.Combine(directory, "sce_pfs")) || Directory.Exists(Path.Combine(directory, "sce_sys", "package")))
+        bool official = OfficialThemeId(directory) != null;
+        if (!official && (Directory.Exists(Path.Combine(directory, "sce_pfs")) || Directory.Exists(Path.Combine(directory, "sce_sys", "package"))))
         {
             throw new InvalidDataException(Loc.Get("ThemeIsOfficial"));
         }
@@ -50,6 +107,12 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
         foreach (FileSystemInfo entry in new DirectoryInfo(directory).EnumerateFileSystemInfos("*", AllEntries(recurse: false)))
         {
             RejectLinks(entry);
+        }
+
+        // the theme.xml of an official theme still in its PFS image is read once it is decrypted (InstallOfficial)
+        if (official && PfsDecryptor.HasPfs(directory))
+        {
+            return new CustomTheme(Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory))), "", 100, null, null, null);
         }
 
         return Describe(directory);
@@ -97,6 +160,11 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
     /// and the firmware accept.</summary>
     public static string Destination(string source, string fsRoot)
     {
+        if (OfficialThemeId(source) is { } id)
+        {
+            return FirmwareLayout.Themes.Host(fsRoot, id);
+        }
+
         string folder = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(source)));
         return FirmwareLayout.CustomThemes.Host(fsRoot, SafeName(folder));
     }
@@ -118,6 +186,11 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
     public static CustomTheme Install(string source, string fsRoot, CancellationToken cancellationToken = default, string origin = ThemeOrigin.Folder)
     {
         CustomTheme theme = Read(source);
+        if (OfficialThemeId(source) is { } id)
+        {
+            return InstallOfficial(source, fsRoot, id, cancellationToken, origin);
+        }
+
         string destination = Destination(source, fsRoot);
         if (Path.GetFullPath(source).TrimEnd('\\', '/').Equals(Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
         {
@@ -140,6 +213,57 @@ public sealed record CustomTheme(string Title, string Provider, int ContentVersi
         }
 
         return theme;
+    }
+
+    /// <summary>
+    /// Copies the folder of an official theme where its .pkg puts it (<see cref="PkgInstaller"/>): the files in
+    /// ux0:theme/&lt;id&gt;, decrypted with the licence when they are a PFS image, and its work.bin as the licence in
+    /// ux0:license/theme/&lt;id&gt;/ under the name SceNpDrm opens. An encrypted folder with no licence (in it or
+    /// installed) cannot be decrypted and is refused. The shell lists it from its next start (<see cref="Sync"/>).
+    /// </summary>
+    private static CustomTheme InstallOfficial(string source, string fsRoot, string id, CancellationToken cancellationToken, string origin)
+    {
+        string destination = FirmwareLayout.Themes.Host(fsRoot, id);
+        if (Path.GetFullPath(source).TrimEnd('\\', '/').Equals(Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
+        {
+            return Describe(source);
+        }
+
+        // everything is copied and decrypted first: a failure leaves the older copy as it was
+        string staging = Path.Combine(FirmwareLayout.Themes.Host(fsRoot), Staging);
+        try
+        {
+            DeleteFolder(staging);
+            Copy(new DirectoryInfo(source), staging, cancellationToken);
+            byte[]? workBin = ReadLicence(Path.Combine(staging, "sce_sys", "package", "work.bin"));
+            byte[]? licence = workBin ?? FirmwareLayout.ThemeLicenseFiles(fsRoot, id).Select(ReadLicence).FirstOrDefault(l => l != null);
+            if (PfsDecryptor.HasPfs(staging))
+            {
+                if (licence == null)
+                {
+                    throw new InvalidDataException(Loc.Get("ThemeIsOfficial"));
+                }
+
+                new PfsDecryptor(staging, licence.AsSpan(0x50, 16).ToArray()).DecryptInPlace();
+            }
+
+            CustomTheme theme = Describe(staging);
+            ThemeOrigin.Write(staging, origin);
+            if (workBin != null)
+            {
+                string licencePath = FirmwareLayout.ThemeLicenses.Host(fsRoot, id, PkgInstaller.AccountRifName);
+                Directory.CreateDirectory(Path.GetDirectoryName(licencePath)!);
+                File.WriteAllBytes(licencePath, workBin);
+            }
+
+            DeleteFolder(destination);
+            Directory.Move(staging, destination);
+            return theme;
+        }
+        finally
+        {
+            DeleteFolder(staging);
+        }
     }
 
     /// <summary>
