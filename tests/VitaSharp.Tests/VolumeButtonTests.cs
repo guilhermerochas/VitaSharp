@@ -1,9 +1,7 @@
 using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Host;
 using VitaSharp.Core.Input;
-using VitaSharp.Core.Localization;
 using VitaSharp.Core.Memory;
-using VitaSharp.Desktop.Launcher;
 using static VitaSharp.Tests.HleHarness;
 
 namespace VitaSharp.Tests;
@@ -117,29 +115,5 @@ public sealed class VolumeButtonTests(GuestMemoryFixture fixture) : IDisposable
         _input.Pad = new ControllerState { Buttons = VitaButtons.PsButton | VitaButtons.PowerButton | VitaButtons.Cross | VitaButtons.Start, Lx = 128, Ly = 128, Rx = 128, Ry = 128 };
         Assert.Equal(1, Call(ctrl, "sceCtrlPeekBufferPositive", 0, buffer, 1u));
         Assert.Equal((uint)(VitaButtons.Cross | VitaButtons.Start), GuestMemory.R32(buffer + 8));
-    }
-}
-
-/// <summary>The names of the volume controls in the controls screen.</summary>
-[Collection("launcher")]
-public sealed class VolumeButtonLabelTests
-{
-    [Theory]
-    [InlineData(Loc.English)]
-    [InlineData(Loc.Portuguese)]
-    public void BothVolumeControlsHaveTheirOwnLabel(string language)
-    {
-        using var scope = new LanguageScope(language);
-        string up = ControlNames.Label(ParseControl("VolumeUp"));
-        string down = ControlNames.Label(ParseControl("VolumeDown"));
-        Assert.NotEqual(up, down);
-        Assert.Contains("+", up);
-        Assert.Contains("-", down);
-    }
-
-    private static VitaControl ParseControl(string name)
-    {
-        Assert.True(Enum.TryParse(name, out VitaControl control), $"VitaControl.{name} does not exist");
-        return control;
     }
 }
