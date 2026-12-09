@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using VitaSharp.Core.Loader.Self;
 using VitaSharp.Core.Package.Pfs;
@@ -203,6 +204,7 @@ public static class VpkInstaller
     {
         options ??= new VpkInstallOptions();
         ux0Root = Path.GetFullPath(ux0Root);
+        long inspectStarted = Stopwatch.GetTimestamp();
         using var zip = new ZipArchive(archive, ZipArchiveMode.Read, leaveOpen: true);
         IReadOnlyList<VpkContentInfo> contents = Inspect(zip, ux0Root);
 
@@ -233,6 +235,7 @@ public static class VpkInstaller
             plan.Add((vpkContentInfo, exists));
         }
 
+        options.Log?.Invoke($"install: inspect {Ms(inspectStarted)} ms ({contents.Count} contents, {plan.Count} to install)");
         var entriesOf = plan.ToDictionary(p => p.info, p => EntriesUnder(zip, p.info.ArchivePrefix));
         long total = entriesOf.Values.SelectMany(x => x).Sum(e => e.Length);
         var reporter = new InstallProgressReporter(options.Progress, total);
@@ -335,14 +338,22 @@ public static class VpkInstaller
             Directory.CreateDirectory(tmp);
             try
             {
-                Extract(entriesOf[info], info.ArchivePrefix, tmp, reporter, cancellationToken);
+                long step = Stopwatch.GetTimestamp();
+                PfsPlan? pfs = PlanPfs(info, entriesOf[info], tmp, ux0Root, options);
+                long licenseTicks = Stopwatch.GetTimestamp() - step;
+                Extract(entriesOf[info], info.ArchivePrefix, tmp, reporter, pfs, options.Log, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
+                step = Stopwatch.GetTimestamp();
                 PrepareLicense(info, tmp, ux0Root, options);
+                licenseTicks += Stopwatch.GetTimestamp() - step;
+                options.Log?.Invoke($"install: license {licenseTicks * 1000 / Stopwatch.Frequency} ms");
                 cancellationToken.ThrowIfCancellationRequested();
                 MoveIntoPlace(tmp, info.DestinationPath, tmpRoot, options.Log);
                 if (info.Kind != VpkContentKind.AddCont)
                 {
+                    step = Stopwatch.GetTimestamp();
                     AppMeta.Installed(ux0Root, info.TitleId, options.Log);
+                    options.Log?.Invoke($"install: library {Ms(step)} ms");
                 }
 
                 results.Add(new VpkInstallResult(info, true, replace));
@@ -362,12 +373,90 @@ public static class VpkInstaller
             return n.Length > prefix.Length && n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
         }).ToList();
 
-    /// <summary>Inflates the entries into <paramref name="dest"/>; the files are written on a second thread meanwhile.</summary>
-    private static void Extract(List<ZipArchiveEntry> entries, string prefix, string dest, InstallProgressReporter reporter,
-                        CancellationToken ct)
+    private static long Ms(long since) => (long)Stopwatch.GetElapsedTime(since).TotalMilliseconds;
+
+    private static ZipArchiveEntry? EntryOf(List<ZipArchiveEntry> entries, string prefix, string relPath) =>
+        entries.FirstOrDefault(e => Normalize(e.FullName)[prefix.Length..].Equals(relPath, StringComparison.OrdinalIgnoreCase));
+
+    private static byte[] ReadEntryHead(ZipArchiveEntry e, int max)
     {
+        using Stream stream = e.Open();
+        byte[] head = new byte[(int)Math.Min(max, e.Length)];
+        int n = stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+        return head[..n];
+    }
+
+    private static byte[] ReadEntry(ZipArchiveEntry e)
+    {
+        using Stream stream = e.Open();
+        using var ms = new MemoryStream();
+        stream.CopyTo(ms);
+        return ms.ToArray();
+    }
+
+    /// <summary>
+    /// The content is a PFS image whose files are still encrypted (sce_pfs/files.db + unicv.db, an eboot.bin that is
+    /// neither a SELF nor an ELF): reads the image's tables and the license before anything is extracted, so the files
+    /// are decrypted while they are written (as the .pkg installer does) instead of extracted and then read and written
+    /// a second time. Null for anything else, which keeps the previous path (<see cref="PrepareLicense"/>).
+    /// </summary>
+    private static PfsPlan? PlanPfs(VpkContentInfo info, List<ZipArchiveEntry> entries, string dir, string ux0Root,
+                            VpkInstallOptions options)
+    {
+        string prefix = info.ArchivePrefix;
+        ZipArchiveEntry? filesDb = EntryOf(entries, prefix, "sce_pfs/files.db");
+        ZipArchiveEntry? unicvDb = EntryOf(entries, prefix, "sce_pfs/unicv.db");
+        if (filesDb == null || unicvDb == null)
+        {
+            return null;
+        }
+
+        ZipArchiveEntry? eboot = EntryOf(entries, prefix, "eboot.bin");
+        if (eboot != null && !LooksEncrypted(ReadEntryHead(eboot, 16)))
+        {
+            return null;
+        }
+
+        // the same order as FindLicense: the user's license, the archive's work.bin, then the installed ones
+        ZipArchiveEntry? workBin = EntryOf(entries, prefix, "sce_sys/package/work.bin");
+        byte[]? klicensee = null;
+        string? licenseName = null;
+        if (options.LicensePath == null && workBin != null && workBin.Length >= 0x60)
+        {
+            klicensee = ReadEntryHead(workBin, 0x60).AsSpan(0x50, 16).ToArray();
+            licenseName = Path.GetFileName(Normalize(workBin.FullName));
+        }
+        else if (FindLicense(info, dir, ux0Root, options.LicensePath) is { } license)
+        {
+            klicensee = PkgInstaller.ReadKlicensee(license);
+            licenseName = Path.GetFileName(license);
+        }
+
+        if (klicensee == null)
+        {
+            throw new VpkLicenseException(
+                $"{info.TitleId} is PFS-encrypted and no license was found. Include sce_sys/package/work.bin in the VPK " +
+                "(dump) or provide the work.bin/.rif license (--license=<file>).");
+        }
+
+        options.Log?.Invoke($"{info.TitleId}: decrypting PFS with {licenseName}");
+        return new PfsDecryptor(klicensee) { Log = options.Log }.Plan(ReadEntry(filesDb), ReadEntry(unicvDb));
+    }
+
+    /// <summary>
+    /// Inflates the entries into <paramref name="dest"/>; the files are written on a second thread meanwhile. With a
+    /// <paramref name="pfs"/> plan the image's files are decrypted on the way and trimmed to their size in files.db, and
+    /// sce_pfs/ is not extracted (what <see cref="PfsDecryptor.DecryptInPlace"/> leaves).
+    /// </summary>
+    private static void Extract(List<ZipArchiveEntry> entries, string prefix, string dest, InstallProgressReporter reporter,
+                        PfsPlan? pfs, Action<string>? log, CancellationToken ct)
+    {
+        long started = Stopwatch.GetTimestamp();
+        TimeSpan pfsTime = default;
+        int decrypted = 0;
+        int plain = 0;
         string root = Path.GetFullPath(dest) + Path.DirectorySeparatorChar;
-        using var writer = new FileWritePipeline(1 << 20, 4, n => reporter.Add(n), ct);
+        using var writer = new FileWritePipeline(pfs != null ? PfsPlan.ChunkBytes : 1 << 20, 4, n => reporter.Add(n), ct);
         foreach (ZipArchiveEntry e in entries)
         {
             ct.ThrowIfCancellationRequested();
@@ -378,37 +467,94 @@ public static class VpkInstaller
                 throw new InvalidDataException($"Unsafe path in archive: \"{e.FullName}\"");
             }
 
+            if (pfs != null && rel.StartsWith("sce_pfs/", StringComparison.OrdinalIgnoreCase))
+            {
+                reporter.Add(e.Length);
+                continue;
+            }
+
             if (rel.EndsWith('/'))
             {
                 Directory.CreateDirectory(target);
                 continue;
             }
-            writer.Open(target, e.Length);
             using (Stream input = e.Open())
             {
+                byte[] buf = writer.Rent();
+                int n = input.ReadAtLeast(buf, buf.Length, throwOnEndOfStream: false);
+                PfsNode? node = null;
+                PfsSectorCipher? cipher = null;
+                if (pfs != null && n > 0 && pfs.HeadBytes > 0 && PfsPlan.IsCandidatePath(rel)
+                    && pfs.Match(e.Length, buf.AsSpan(0, n)) is { } table)
+                {
+                    node = pfs.Node(rel);
+                    if (node.Encrypted)
+                    {
+                        cipher = pfs.Cipher(table);
+                        if (cipher.ChunkSize(writer.BufferSize) != writer.BufferSize)
+                        {
+                            throw new NotSupportedException($"PFS sector size {table.SectorSize} is not supported");
+                        }
+
+                        decrypted++;
+                        log?.Invoke($"decrypt {rel}");
+                    }
+                    else
+                    {
+                        plain++;
+                        log?.Invoke($"plain   {rel}");
+                    }
+                }
+
+                // Trim the sector padding of PFS files back to their logical size (files.db).
+                long keep = node != null ? Math.Min(e.Length, node.Size) : e.Length;
+                writer.Open(target, keep);
+                long pos = 0;
                 while (true)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    byte[] buf = writer.Rent();
-                    int n = input.ReadAtLeast(buf, buf.Length, throwOnEndOfStream: false);
-                    if (n > 0)
+                    int write = (int)Math.Clamp(keep - pos, 0, n);
+                    if (cipher != null && n > 0)
                     {
-                        writer.Write(buf, n);
+                        long t0 = Stopwatch.GetTimestamp();
+                        cipher.Decrypt(buf.AsSpan(0, n), pos);
+                        pfsTime += Stopwatch.GetElapsedTime(t0);
+                    }
+
+                    if (write > 0)
+                    {
+                        writer.Write(buf, write);
                     }
                     else
                     {
                         writer.Return(buf);
                     }
 
+                    if (n > write)
+                    {
+                        reporter.Add(n - write);
+                    }
+
+                    pos += n;
                     if (n < buf.Length)
                     {
                         break;
                     }
+
+                    ct.ThrowIfCancellationRequested();
+                    buf = writer.Rent();
+                    n = input.ReadAtLeast(buf, buf.Length, throwOnEndOfStream: false);
                 }
+                writer.Close(length: node?.Size, lastWrite: e.LastWriteTime.Year > 1980 ? e.LastWriteTime.DateTime : null);
             }
-            writer.Close(lastWrite: e.LastWriteTime.Year > 1980 ? e.LastWriteTime.DateTime : null);
         }
+        pfs?.EnsureAllMatched();
         writer.Complete();
+
+        TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
+        double mb = writer.BytesWritten / (1024.0 * 1024);
+        log?.Invoke($"install: extract {(long)elapsed.TotalMilliseconds} ms ({mb:N1} MB, {mb / Math.Max(elapsed.TotalSeconds, 0.001):N0} MB/s; " +
+                    $"write {(long)writer.WriteTime.TotalMilliseconds} ms" +
+                    (pfs != null ? $"; PFS {decrypted} decrypted, {plain} plain, {(long)pfsTime.TotalMilliseconds} ms)" : ")"));
     }
 
     /// <summary>
@@ -495,17 +641,16 @@ public static class VpkInstaller
     }
 
     /// <summary>A PFS-encrypted eboot.bin is neither a SELF nor an ELF.</summary>
-    private static bool LooksEncrypted(string eboot)
-    {
-        byte[] h = ReadHead(eboot, 16);
-        return !SelfDecryptor.IsSelf(h) && !SelfDecryptor.IsElf(h);
-    }
+    private static bool LooksEncrypted(string eboot) => LooksEncrypted(ReadHead(eboot, 16));
+
+    private static bool LooksEncrypted(ReadOnlySpan<byte> head) => !SelfDecryptor.IsSelf(head) && !SelfDecryptor.IsElf(head);
 
     private static bool EbootNeedsLicense(string eboot) => SelfDecryptor.RequiresKlicensee(ReadHead(eboot, 0x10000));
 
     /// <summary>Swaps the freshly extracted folder in; the previous install is kept until the move succeeded.</summary>
     private static void MoveIntoPlace(string tmp, string dest, string tmpRoot, Action<string>? log)
     {
+        long started = Stopwatch.GetTimestamp();
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         string? backup = null;
         if (Directory.Exists(dest))
@@ -526,9 +671,16 @@ public static class VpkInstaller
 
             throw;
         }
-        if (backup != null && !TryDelete(backup))
+        log?.Invoke($"install: move {Ms(started)} ms");
+        if (backup != null)
         {
-            log?.Invoke($"Could not remove the previous version at {backup}");
+            started = Stopwatch.GetTimestamp();
+            if (!TryDelete(backup))
+            {
+                log?.Invoke($"Could not remove the previous version at {backup}");
+            }
+
+            log?.Invoke($"install: old copy removed {Ms(started)} ms");
         }
     }
 
