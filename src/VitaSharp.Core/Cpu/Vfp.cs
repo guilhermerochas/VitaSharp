@@ -219,12 +219,103 @@ internal static unsafe class Vfp
         return firstNaN ? x : y;
     }
 
+    /// <summary>
+    /// FPSCR.RMode is not round to nearest: the host's floating point only rounds to nearest, so the operation runs in
+    /// <see cref="VfpExact"/> (FPRound toward +infinity, -infinity or zero). Round to nearest keeps the host's
+    /// arithmetic, bit for bit as before.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool DirectedRounding(CpuState* state) => (state->Fpscr & VfpExact.RoundingMask) != 0;
+
+    /// <summary>
+    /// VMLA/VMLS/VNMLA/VNMLS/VMUL/VNMUL/VADD/VSUB/VDIV outside round to nearest, in <see cref="VfpExact"/>. The
+    /// cumulative flags it computes go to a copy of the FPSCR: the emulated FPSCR does not record them yet.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ArithDirected(CpuState* state, uint ins, uint opc1, bool op)
+    {
+        uint fpscr = state->Fpscr;
+        if (Bit(ins, 8) == 0)
+        {
+            uint d = SingleD(ins);
+            Su(state, d) = (uint)VfpExact.Arithmetic(VfpExact.Format.Single, opc1, op, Su(state, d), Su(state, SingleN(ins)), Su(state, SingleM(ins)), ref fpscr);
+        }
+        else
+        {
+            uint d = DoubleD(ins);
+            Du(state, d) = VfpExact.Arithmetic(VfpExact.Format.Double, opc1, op, Du(state, d), Du(state, DoubleN(ins)), Du(state, DoubleM(ins)), ref fpscr);
+        }
+    }
+
+    /// <summary>
+    /// VSQRT, VCVTB/VCVTT single to half, VCVT f64 to f32 and VCVT from an integer or a fixed-point number to f32
+    /// outside round to nearest, in
+    /// <see cref="VfpExact"/> (the other conversions are exact); the flags go to a copy of the FPSCR, as in
+    /// <see cref="ArithDirected"/>. False for a form that rounds the same in every mode.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool OtherDirected(CpuState* state, uint ins, uint opc2, bool dbl, bool b7)
+    {
+        uint fpscr = state->Fpscr;
+        switch (opc2)
+        {
+            case 1 when b7: // VSQRT
+                if (!dbl)
+                {
+                    Su(state, SingleD(ins)) = (uint)VfpExact.SquareRoot(VfpExact.Format.Single, Su(state, SingleM(ins)), ref fpscr);
+                }
+                else
+                {
+                    Du(state, DoubleD(ins)) = VfpExact.SquareRoot(VfpExact.Format.Double, Du(state, DoubleM(ins)), ref fpscr);
+                }
+
+                return true;
+            case 3: // VCVTB / VCVTT single -> half
+            {
+                uint d = SingleD(ins);
+                int shift = b7 ? 16 : 0;
+                uint half = (uint)VfpExact.Convert(VfpExact.Format.Single, VfpExact.Format.Half, Su(state, SingleM(ins)), ref fpscr);
+                Su(state, d) = (Su(state, d) & ~(0xFFFFu << shift)) | (half << shift);
+                return true;
+            }
+            case 7 when dbl: // VCVT f64 -> f32
+                Su(state, SingleD(ins)) = (uint)VfpExact.Convert(VfpExact.Format.Double, VfpExact.Format.Single, Du(state, DoubleM(ins)), ref fpscr);
+                return true;
+            case 8 when !dbl: // VCVT s32/u32 -> f32 (to f64 is exact)
+            {
+                uint raw = Su(state, SingleM(ins));
+                long value = b7 ? (int)raw : raw;
+                Su(state, SingleD(ins)) = (uint)VfpExact.FromFixed(VfpExact.Format.Single, value, 0, ref fpscr);
+                return true;
+            }
+            case 0xA when !dbl:
+            case 0xB when !dbl: // VCVT fixed-point -> f32, in place on Vd (to f64 is exact)
+            {
+                FixedParams(ins, out bool _, out bool unsigned, out int size, out int frac);
+                uint d = SingleD(ins);
+                uint raw = Su(state, d);
+                long value = size == 32 ? (unsigned ? raw : (int)raw) : (unsigned ? (ushort)raw : (short)(ushort)raw);
+                Su(state, d) = (uint)VfpExact.FromFixed(VfpExact.Format.Single, value, frac, ref fpscr);
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
     /// <summary>VMLA/VMLS/VNMLA/VNMLS/VMUL/VNMUL/VADD/VSUB/VDIV/VFMA/VFMS/VFNMA/VFNMS</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Arith(CpuState* state, uint ins, uint pc)
     {
         uint opc1 = (Bit(ins, 23) << 2) | Bits(ins, 21, 20);
         bool op = Bit(ins, 6) != 0;
+        // the fused forms (VFPv4, opc1 5 and 6; the Cortex-A9 has VFPv3) keep the host's rounding
+        if (opc1 <= 4 && DirectedRounding(state))
+        {
+            ArithDirected(state, ins, opc1, op);
+            return;
+        }
+
         if (Bit(ins, 8) == 0)
         {
             uint d = SingleD(ins), n = SingleN(ins), m = SingleM(ins);
@@ -336,6 +427,11 @@ internal static unsafe class Vfp
         uint opc2 = Bits(ins, 19, 16);
         bool dbl = Bit(ins, 8) != 0;
         bool b7 = Bit(ins, 7) != 0;
+        if (DirectedRounding(state) && OtherDirected(state, ins, opc2, dbl, b7))
+        {
+            return;
+        }
+
         switch (opc2)
         {
             case 0: // VMOV / VABS
