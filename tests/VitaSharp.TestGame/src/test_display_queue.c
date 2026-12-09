@@ -5,7 +5,8 @@
  * libgxm 3.74 keeps at most displayQueueMaxPendingCount entries pending, and an entry is pending until its callback
  * has returned: sceGxmDisplayQueueAddEntry waits, in the calling thread, on an event flag the display queue thread sets
  * after each callback. A game thread (priority 129, on the first core) adds 6 entries as fast as it can; the callback
- * holds the display queue thread for 2 vblanks, as a game's flip callback waiting for its swap interval does.
+ * holds the display queue thread for 2 vblanks (4 with a count of 1, see HOLD_VBLANKS_COUNT_1), as a game's flip
+ * callback waiting for its swap interval does.
  * Checked, in the console's clocks (vblank counter):
  *   - when sceGxmDisplayQueueAddEntry of entry i returns, at least i - count callbacks have returned (count 1: the call
  *     waits for the previous callback; count 2: one entry more may wait in the queue);
@@ -25,6 +26,10 @@
 #define AREA "display"
 #define ENTRY_COUNT 6
 #define VBLANKS_PER_FRAME 2
+/* With a count of 1 the check that a lower priority thread runs while the game thread waits needs entry 2 to find
+ * callback 1 still holding the display queue thread; a busy host (two spinning loops on the emulator's cores) held the
+ * game thread back for more than the 2 vblanks (33 ms) of that run in about 1 of 4 runs, so this run holds 4. */
+#define HOLD_VBLANKS_COUNT_1 4
 #define GAME_PRIORITY 129
 #define OTHER_PRIORITY 160
 #define STACK_SIZE 0x4000
@@ -34,6 +39,7 @@
 typedef struct QueueRun
 {
     int pendingCount;
+    int holdVblanks;
     volatile int callbacksReturned;
     volatile int entryReturned;
     int returnedAtEntry[ENTRY_COUNT + 1];
@@ -58,7 +64,7 @@ typedef struct QueueEntryData
 static void queue_callback(const void *callbackData)
 {
     const QueueEntryData *data = (const QueueEntryData *)callbackData;
-    sceDisplayWaitVblankStartMulti(VBLANKS_PER_FRAME);
+    sceDisplayWaitVblankStartMulti(g_run.holdVblanks);
     if (data->entry >= 1 && data->entry <= ENTRY_COUNT)
     {
         g_run.callbackEndVcount[data->entry] = sceDisplayGetVcount();
@@ -120,6 +126,7 @@ static void run_queue(int pendingCount)
 {
     memset(&g_run, 0, sizeof(g_run));
     g_run.pendingCount = pendingCount;
+    g_run.holdVblanks = pendingCount == 1 ? HOLD_VBLANKS_COUNT_1 : VBLANKS_PER_FRAME;
     char check[48];
     SceGxmInitializeParams parameters;
     memset(&parameters, 0, sizeof(parameters));
@@ -170,7 +177,7 @@ static void run_queue(int pendingCount)
     if (pendingCount == 1)
     {
         /* the check needs entry 2 to wait for callback 1: if the host held this thread back until callback 1 had
-         * returned (2 vblanks of the console's clock), there was nothing to wait for and the run timed out */
+         * returned (HOLD_VBLANKS_COUNT_1 vblanks of the console's clock), there was nothing to wait for and the run timed out */
         int waitedForCallback = g_run.callbacksBeforeEntry2 == 0;
         int passed = waitedForCallback && g_run.otherRan && !g_run.otherSawEntry2Returned &&
                      g_run.otherSawCallbacks == 0 && otherEnded;
@@ -179,14 +186,14 @@ static void run_queue(int pendingCount)
             result_check(AREA, "display_queue_1_other_thread_runs", passed,
                          "ran %d, entry 2 returned %d, callbacks returned %d, ended %d, %d of %d vblanks used",
                          g_run.otherRan, g_run.otherSawEntry2Returned, g_run.otherSawCallbacks, otherEnded,
-                         g_run.vcountBeforeEntry2 - g_run.vcountEntry1Returned, VBLANKS_PER_FRAME);
+                         g_run.vcountBeforeEntry2 - g_run.vcountEntry1Returned, g_run.holdVblanks);
         }
         else
         {
             result_check(AREA, "display_queue_1_other_thread_runs", 0,
                          "timeout: callback 1 returned before entry 2 (%d callbacks, %d of %d vblanks used)",
                          g_run.callbacksBeforeEntry2, g_run.vcountBeforeEntry2 - g_run.vcountEntry1Returned,
-                         VBLANKS_PER_FRAME);
+                         g_run.holdVblanks);
         }
     }
 
@@ -206,8 +213,8 @@ static void run_queue(int pendingCount)
     /* frames per second in the vblank clock (59.94 Hz): 2 vblanks per frame is 29.97 fps, never faster */
     int centiFps = total > 0 ? (int)((ENTRY_COUNT - 1) * 599400LL / (total * 100LL)) : 0;
     snprintf(check, sizeof(check), "display_queue_%d_vblanks_per_frame", pendingCount);
-    result_timing(AREA, check, g_run.callbacksReturned == ENTRY_COUNT && fewest >= VBLANKS_PER_FRAME,
-                  most == VBLANKS_PER_FRAME, "%d vblanks for %d frames (%d-%d each, %d.%02d fps), %d callbacks", total,
+    result_timing(AREA, check, g_run.callbacksReturned == ENTRY_COUNT && fewest >= g_run.holdVblanks,
+                  most == g_run.holdVblanks, "%d vblanks for %d frames (%d-%d each, %d.%02d fps), %d callbacks", total,
                   ENTRY_COUNT - 1, fewest, most, centiFps / 100, centiFps % 100, g_run.callbacksReturned);
 
     if (g_run.sync[0] != NULL)
