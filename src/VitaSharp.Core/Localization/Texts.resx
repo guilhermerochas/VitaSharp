@@ -948,6 +948,12 @@
   <data name="CtlPowerButton" xml:space="preserve">
     <value>POWER button</value>
   </data>
+  <data name="CtlVolumeUp" xml:space="preserve">
+    <value>Volume +</value>
+  </data>
+  <data name="CtlVolumeDown" xml:space="preserve">
+    <value>Volume -</value>
+  </data>
   <data name="CtlPsButton" xml:space="preserve">
     <value>PS button</value>
   </data>

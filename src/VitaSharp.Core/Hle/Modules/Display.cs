@@ -627,7 +627,7 @@ public sealed partial class Ctrl : HleModule
             return ControllerState.Neutral;
         }
 
-        host.Buttons &= ~(VitaButtons.PsButton | VitaButtons.PowerButton); // system buttons: applications never see them
+        host.Buttons &= ~(VitaButtons.PsButton | VitaButtons.PowerButton | VitaButtons.VolumeUp | VitaButtons.VolumeDown); // system buttons: applications never see them
         if (_interceptChangePending && host.Buttons == 0)
         {
             _interceptOn = _interceptPendingValue;
