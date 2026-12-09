@@ -157,14 +157,21 @@ jobs:
           github-token: ${{ github.token }}
 
       # one artifact per platform: VitaSharp-aot-<rid>-packages for the desktop, VitaSharp-android-arm64-packages for
-      # the APK; every file must be VitaSharp-<version>-<rid>.<ext> or -setup.exe. VitaSharp-libretro-packages has
-      # vitasharp-libretro.zip, the same name in every release
+      # the APK; every file must be VitaSharp-<version>-<rid>.<ext> or -setup.exe, but the AppImage, which is named by
+      # its architecture as AppImages are (VitaSharp-<version>-x86_64.AppImage, build/publish.sh).
+      # VitaSharp-libretro-packages has vitasharp-libretro.zip, the same name in every release
       - name: Collect the packages
         run: |
           mkdir -p release
           for dir in packages/*/; do
             name="$(basename "$dir")"; rid="${name%-packages}"; rid="${rid#VitaSharp-}"; rid="${rid#aot-}"
             prefix="VitaSharp-$VERSION-$rid"
+            # "/" never matches a file name: only the Linux packages have an AppImage
+            case "$rid" in
+              linux-x64) appimage="VitaSharp-$VERSION-x86_64.AppImage" ;;
+              linux-arm64) appimage="VitaSharp-$VERSION-aarch64.AppImage" ;;
+              *) appimage="/" ;;
+            esac
             for f in "$dir"*; do
               [ -f "$f" ] || continue
               base="$(basename "$f")"
@@ -173,16 +180,16 @@ jobs:
                 base="VitaSharp-$VERSION-${base#"VitaSharp-$SOURCE_VERSION-"}"
               fi
               case "${base#"$prefix"}" in
-                vitasharp-libretro.zip) ;;
-                .zip|-setup.exe|.tar.gz|.AppImage|.app.zip|.dmg|.apk) ;;
-                *) echo "::error::unexpected file $base in $name (expected $prefix.<zip|tar.gz|AppImage|app.zip|dmg|apk> or $prefix-setup.exe)"; exit 1 ;;
+                vitasharp-libretro.zip|"$appimage") ;;
+                .zip|-setup.exe|.tar.gz|.app.zip|.dmg|.apk) ;;
+                *) echo "::error::unexpected file $base in $name (expected $prefix.<zip|tar.gz|app.zip|dmg|apk>, $prefix-setup.exe or VitaSharp-$VERSION-<arch>.AppImage)"; exit 1 ;;
               esac
               if [ -e "release/$base" ]; then echo "::error::two packages named $base"; exit 1; fi
               mv "$f" "release/$base"
             done
           done
           [ -n "$(ls -A release)" ] || { echo "::error::no packages were built"; exit 1; }
-          for want in win-x64.zip win-x64-setup.exe linux-x64.tar.gz linux-x64.AppImage osx-arm64.app.zip osx-arm64.dmg android-arm64.apk; do
+          for want in win-x64.zip win-x64-setup.exe linux-x64.tar.gz x86_64.AppImage osx-arm64.app.zip osx-arm64.dmg android-arm64.apk; do
             [ -f "release/VitaSharp-$VERSION-$want" ] || { echo "::error::missing package VitaSharp-$VERSION-$want"; exit 1; }
           done
           [ -f release/vitasharp-libretro.zip ] || { echo "::error::missing package vitasharp-libretro.zip"; exit 1; }
