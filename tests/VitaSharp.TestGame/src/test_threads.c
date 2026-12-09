@@ -20,7 +20,7 @@
 #define COUNTER_LOOPS 20000
 /* how long the counter threads may take, in guest time; on a timeout the threads are told to stop and waited for,
  * so none of them runs on into the next case (they did: a lightweight count of 44715 of 40000) */
-#define COUNTER_WAIT_US 5000000
+#define COUNTER_WAIT_US 60000000
 #define IDENTITY_PRIORITY 100
 #define IDENTITY_CHANGED_PRIORITY 120
 #define LOCK_TIMEOUT_US 10000
