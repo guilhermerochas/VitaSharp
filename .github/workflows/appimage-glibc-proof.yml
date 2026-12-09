@@ -92,8 +92,8 @@ jobs:
           chmod +x new/*.AppImage
           APPIMAGE_EXTRACT_AND_RUN=1 ./new/*.AppImage version
           n/VitaSharp/VitaSharp.Desktop version
-      - name: Install a software Vulkan device and shaderc
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev
+      - name: Install a software Vulkan device (jammy has no libshaderc-dev; the packages bring their own shaderc)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
       - name: The test game passes with the new executable on Ubuntu 22.04
         run: build/testgame-run.sh n/VitaSharp/VitaSharp.Desktop vpk/VitaSharpTest.vpk testgame-2204 1200
       - name: The test game passes from the new AppImage on Ubuntu 22.04
@@ -121,8 +121,8 @@ jobs:
         with:
           path: third_party/ffmpeg
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/FFmpeg.targets') }}
-      - name: Install a software Vulkan device, shaderc and tesseract
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev tesseract-ocr
+      - name: Install a software Vulkan device and tesseract (jammy has no libshaderc-dev)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 tesseract-ocr
       - run: dotnet restore VitaSharp.sln
       - run: dotnet build VitaSharp.sln -c Release --no-restore
       - name: Test (Category!=Slow) on Ubuntu 22.04
@@ -153,8 +153,8 @@ jobs:
           mkdir old && gh release download "$OLD_TAG" -R "$GITHUB_REPOSITORY" -p "VitaSharp-$OLD_VERSION-linux-x64.tar.gz" -D old
           mkdir o n && tar -C o -xzf old/*.tar.gz && tar -C n -xzf new/*.tar.gz
           ldd --version | head -1; nproc
-      - name: Install a software Vulkan device and shaderc
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev
+      - name: Install a software Vulkan device (jammy has no libshaderc-dev; the packages bring their own shaderc)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
       - name: hle-implemented, 5 runs each, alternated
         run: |
           for i in 1 2 3 4 5; do
