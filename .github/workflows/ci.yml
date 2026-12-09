@@ -326,8 +326,11 @@ jobs:
         include:
           - rid: win-x64
             os: windows-latest
+          # the oldest Ubuntu LTS runner GitHub still offers: a Linux program needs the glibc/libstdc++ of the system it
+          # was built on or newer, so the tar.gz and the AppImage start on every Linux at least that old (the AppImage
+          # catalog tests on the oldest LTS in standard support); checked by build/check-glibc.sh below
           - rid: linux-x64
-            os: ubuntu-latest
+            os: ubuntu-22.04
           - rid: osx-arm64
             os: macos-latest
     runs-on: ${{ matrix.os }}
@@ -361,6 +364,12 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: OUT=artifacts/publish VERSION="$PACKAGE_VERSION" bash build/publish.sh --aot --package ${{ matrix.rid }}
+      # every ELF file in the tar.gz and the AppImage may need at most the C library of Ubuntu 22.04 (glibc 2.35,
+      # GLIBCXX_3.4.30): a newer one fails to start there with "version `GLIBC_2.xx' not found"
+      - name: Check the C library the Linux packages need
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash build/check-glibc.sh --glibc=2.35 --glibcxx=3.4.30 artifacts/publish/packages/*.tar.gz artifacts/publish/packages/*.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: VitaSharp-aot-${{ matrix.rid }}
