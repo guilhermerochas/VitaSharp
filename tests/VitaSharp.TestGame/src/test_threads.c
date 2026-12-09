@@ -18,6 +18,9 @@
 #define DEFAULT_PRIORITY 0x10000100
 #define STACK_SIZE (16 * 1024)
 #define COUNTER_LOOPS 20000
+/* how long the counter threads may take, in guest time; on a timeout the threads are told to stop and waited for,
+ * so none of them runs on into the next case (they did: a lightweight count of 44715 of 40000) */
+#define COUNTER_WAIT_US 5000000
 #define IDENTITY_PRIORITY 100
 #define IDENTITY_CHANGED_PRIORITY 120
 #define LOCK_TIMEOUT_US 10000
@@ -30,6 +33,7 @@ typedef struct SharedCounter
     SceUID mutex;
     SceKernelLwMutexWork *lwMutex;
     volatile int value;
+    volatile int stop; /* set after a timed-out wait: the counter threads leave their loop */
 } SharedCounter;
 
 static SharedCounter g_counter;
@@ -129,7 +133,7 @@ static int mutex_thread(SceSize argumentSize, void *argument)
 {
     (void)argumentSize;
     int useLightweight = *(int *)argument;
-    for (int loop = 0; loop < COUNTER_LOOPS; loop++)
+    for (int loop = 0; loop < COUNTER_LOOPS && !g_counter.stop; loop++)
     {
         if (useLightweight)
         {
@@ -155,6 +159,35 @@ static int mutex_thread(SceSize argumentSize, void *argument)
         }
     }
     return 0;
+}
+
+/* Waits for both counter threads (COUNTER_WAIT_US each) and deletes them; a wait that timed out tells the threads to
+ * stop and waits for them to end, so nothing runs on into the next case. Returns the first failed wait (0x80028005 =
+ * timeout), or 0 when both threads ended in time. */
+static int finish_counter_threads(SceUID first, SceUID second)
+{
+    SceUID threads[2] = {first, second};
+    int failedWait = 0;
+    for (int index = 0; index < 2; index++)
+    {
+        SceUInt timeout = COUNTER_WAIT_US;
+        int waitResult = sceKernelWaitThreadEnd(threads[index], NULL, &timeout);
+        if (waitResult < 0 && failedWait == 0)
+        {
+            failedWait = waitResult;
+        }
+        if (waitResult == (int)ERROR_WAIT_TIMEOUT)
+        {
+            g_counter.stop = 1;
+            sceKernelWaitThreadEnd(threads[index], NULL, NULL);
+        }
+    }
+    for (int index = 0; index < 2; index++)
+    {
+        sceKernelDeleteThread(threads[index]);
+    }
+    g_counter.stop = 0;
+    return failedWait;
 }
 
 /* Another thread's try-lock of a held mutex fails and its timed lock times out, whatever the interleaving (the lock
@@ -240,10 +273,10 @@ static void check_mutexes(void)
     g_counter.value = 0;
     SceUID first = start_thread("vstest_mutex_a", mutex_thread, 0);
     SceUID second = start_thread("vstest_mutex_b", mutex_thread, 0);
-    wait_and_delete(first);
-    wait_and_delete(second);
-    result_check(AREA, "mutex_two_threads", g_counter.value == 2 * COUNTER_LOOPS, "count %d (want %d)",
-                 g_counter.value, 2 * COUNTER_LOOPS);
+    int mutexWait = finish_counter_threads(first, second);
+    result_check(AREA, "mutex_two_threads", mutexWait == 0 && g_counter.value == 2 * COUNTER_LOOPS,
+                 "%scount %d (want %d), wait 0x%08X", mutexWait == (int)ERROR_WAIT_TIMEOUT ? "timeout, " : "",
+                 g_counter.value, 2 * COUNTER_LOOPS, (unsigned int)mutexWait);
 
     int tryOwned = sceKernelTryLockMutex(g_counter.mutex, 1);
     int tryAgain = sceKernelTryLockMutex(g_counter.mutex, 1);
@@ -273,10 +306,10 @@ static void check_mutexes(void)
     g_counter.value = 0;
     first = start_thread("vstest_lw_a", mutex_thread, 1);
     second = start_thread("vstest_lw_b", mutex_thread, 1);
-    wait_and_delete(first);
-    wait_and_delete(second);
-    result_check(AREA, "lwmutex_two_threads", lwCreate >= 0 && g_counter.value == 2 * COUNTER_LOOPS,
-                 "create 0x%08X count %d", (unsigned int)lwCreate, g_counter.value);
+    int lwWait = finish_counter_threads(first, second);
+    result_check(AREA, "lwmutex_two_threads", lwCreate >= 0 && lwWait == 0 && g_counter.value == 2 * COUNTER_LOOPS,
+                 "%screate 0x%08X count %d, wait 0x%08X", lwWait == (int)ERROR_WAIT_TIMEOUT ? "timeout, " : "",
+                 (unsigned int)lwCreate, g_counter.value, (unsigned int)lwWait);
     sceKernelDeleteLwMutex(&g_lwMutexWork);
 }
 
