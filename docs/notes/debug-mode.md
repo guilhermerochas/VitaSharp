@@ -212,8 +212,12 @@ exactly what a hang needs.
 
 To find the draw that produced a glitch: look at `screenshot.png`, find the target in `targets/` that shows it first
 (the HDR scene, a quarter-res buffer, the post atlas...), then the draws whose `rt=` is that address; their `fs=` hash
-names the GLSL in `shaders/`, their `tN=` the textures in `textures/`. `targets.txt` has numeric per-channel
+names the GLSL in `shaders/`, their `tN=` the textures in `textures/`. `targets.txt` has, per target, its guest format, host format and memory path (`load .. store ..`: a store
+that is not the inverse of the load changes the bytes of a surface no draw wrote) and numeric per-channel
 min/max/mean and NaN/Inf counts, so NaN-propagation or a saturated channel shows up without looking at the PNGs.
+A target whose memory the CPU rewrote after the GPU rendered it adds `(memory written by the CPU after the GPU:
+reloaded Nx, kept Mx)`: reloaded = a later scene started from what the CPU wrote (video frames, loading screens,
+software-drawn UI); kept = the CPU wrote only part of it over pixels that exist only on the GPU, so they were kept.
 
 **Draw id.** `id=` is the renderer's `_drawSerial`: the 1-based number of the guest draw command within the frame
 (every `sceGxmDraw*` counts, also draws the renderer skips, e.g. outside a scene or with clip-all), reset at each
@@ -547,7 +551,8 @@ All lines carry the log timestamp; `[dbg]` lines also `f<guest frame> p<renderer
 | `[dbg] ... new vertex shader <hash> hint <key>: N attributes, M streams, translated / from the shader pack / FAILED` | first use of each vertex program + hint variant |
 | `[dbg] ... new fragment shader <hash> hint <key>: output fmt 0x.. param <type>x<n> start <reg>, program msaa mode, raw colour bits, framebuffer fetch, writes depth, textures mask, rt 0x.. fmt 0x.. (<vk format>), scene msaa <path>` | first use of each fragment program + variant |
 | `[dbg] ... new pipeline vs .. fs .. <topology> colour <vk format> samples <n> blend ... mask ... layout ...` | first use of each pipeline (incl. prewarmed ones) |
-| `[dbg] ... new render target 0x.. WxH stride fmt 0x.. -> <vk format>; replaces ...; overlaps ...` | every new colour surface; `replaces` = same address with another size/format (reinterpretation), `overlaps` = other targets sharing memory (aliasing) |
+| `[dbg] ... new render target 0x.. WxH stride fmt 0x.. -> <vk format> (load <how> store <how>); replaces ...; overlaps ...` | every new colour surface; `load`/`store` = how guest memory enters and leaves the image (load `Raw`, `LogicalOrder`, `FourBitWidened`, `TenBitFloat` or `Cleared`; store `None` = the bytes as they are, a conversion name, or `none` = not written back; the same words are in the F8 `targets.txt`); `replaces` = same address with another size/format (reinterpretation), `overlaps` = other targets sharing memory (aliasing) |
+| `[gpu] render target 0x.. WxH fmt 0x..: the CPU wrote all/part of its memory after the GPU did; the next scene loads the memory / its pixels are only on the GPU, kept` | once per surface and outcome (normal log): the CPU stored into a colour surface between two of its scenes; counts in the F8 `targets.txt` |
 | `[dbg] ... new scene setup: rt ... gxm msaa <mode> downscale <b> -> <native Nx / supersampled 2x / off>, depth ..., gamma` | first time each target/MSAA/depth combination is rendered |
 | `[dbg] ... new texture format 0x.. (<base>, swizzle bits 0x..) type 0x.. first seen at 0x.. WxH mips gamma` | first texture of each format+swizzle and type |
 | `[dbg] ... texture 0x.. fmt .. lies in N render targets, tried in this order: [...]` | a sampled address inside several colour targets (ResolveTexture uses the first compatible one in that order) |

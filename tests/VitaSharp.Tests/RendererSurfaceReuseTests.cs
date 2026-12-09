@@ -563,4 +563,176 @@ public sealed class RendererSurfaceReuseTests(GuestMemoryFixture fx)
         Assert.True(keptWhereFailing == failing, $"{setup}: {failing - keptWhereFailing} of {failing} pixels were drawn where the loaded and stored depth (0.2) fails the test");
         Assert.True(drawnWherePassing > passing * 9 / 10, $"{setup}: only {drawnWherePassing} of {passing} pixels were drawn where the loaded depth (1.0) passes the test");
     }
+
+    /// <summary>What the CPU writes into the 64x64 surface's memory between its two scenes.</summary>
+    public enum CpuWriteCase
+    {
+        /// <summary>Nothing: the second scene keeps the first one's rendering.</summary>
+        None,
+        /// <summary>Every word of the surface.</summary>
+        WholeSurface,
+        /// <summary>Rows 32-63 (two of its whole pages and more): those rows come from memory, the rest keeps the rendering.</summary>
+        BottomHalf,
+        /// <summary>Only the memory right after the surface (its last page is shared with it): the surface is not touched.</summary>
+        PastTheEnd,
+    }
+
+    private const uint CpuWord = 0xFF10C020;
+
+    /// <summary>
+    /// The Vita's GPU has no surface cache: a scene's tiles load what the colour surface's memory holds when it begins.
+    /// The first scene draws the texture over the whole 64x64 surface (and is written back); the CPU then writes
+    /// <paramref name="cpuWrite"/>; a second scene on the same surface draws nothing and stores what it loaded. The
+    /// renderer kept the first rendering as the surface's image and the second scene stored it over what the CPU wrote
+    /// (fila 0++g: the TestGame's ABGR surface created where the render-to-texture case's surface had been kept that
+    /// older rendering in all 2,816 words outside its rectangle). The neighbours must not change: without a CPU write,
+    /// or with one only next to the surface, the second scene keeps the rendering.
+    /// </summary>
+    [SoftwareVulkanTheory]
+    [InlineData(CpuWriteCase.None)]
+    [InlineData(CpuWriteCase.WholeSurface)]
+    [InlineData(CpuWriteCase.BottomHalf)]
+    [InlineData(CpuWriteCase.PastTheEnd)]
+    public void SceneOnASurfaceLoadsWhatTheCpuWroteAfterTheGpu(CpuWriteCase cpuWrite)
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        uint[]? rendered = null, stored = null;
+        (int Reloads, int Kept) counts = (-1, -1);
+        _ = Run("vkreuse-cpu", (harness, workload) =>
+        {
+            Gxm gxm = harness.Module<Gxm>();
+            Assert.Equal(0, Call(gxm, "sceGxmBeginScene", workload.Ctx, 0u, workload.Rt, 0u, 0u, 0u, workload.Color, 0u));
+            Setup(gxm, workload, DepthAlways, depthWrite: false);
+            Assert.Equal(0, Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, workload.Verts));
+            Assert.Equal(0, Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, workload.Idx, 3u));
+            Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+            Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+            rendered = ReadWords(workload.Data, W * H);
+            WriteCpu(workload.Data, cpuWrite);
+            Assert.Equal(0, Call(gxm, "sceGxmBeginScene", workload.Ctx, 0u, workload.Rt, 0u, 0u, 0u, workload.Color, 0u));
+            Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+            harness.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(workload.Data, W, W, H, DisplayPixelFormat.A8B8G8R8) });
+            Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+            stored = ReadWords(workload.Data, W * H);
+            harness.Emu.Gpu.WaitIdle();
+            counts = ((VulkanRenderer)harness.Emu.Gpu.Backend!).CpuWriteCounts(workload.Data);
+        }, multisample: 0, scaleMode: 0);
+
+        Assert.NotEqual(CpuWord, rendered![0]); // the first scene drew the texture
+        int wrong = 0, first = -1;
+        for (int i = 0; i < W * H; i++)
+        {
+            bool fromCpu = cpuWrite == CpuWriteCase.WholeSurface || (cpuWrite == CpuWriteCase.BottomHalf && i >= W * H / 2);
+            uint expected = fromCpu ? CpuWord : rendered[i];
+            if (stored![i] != expected)
+            {
+                wrong++;
+                first = first < 0 ? i : first;
+            }
+        }
+
+        Assert.True(wrong == 0, $"{cpuWrite}: {wrong} of {W * H} words differ from what the second scene loads on the Vita (first at word {first}: {(first < 0 ? 0 : stored![first]):X8}, CPU {CpuWord:X8}, first rendering {(first < 0 ? 0 : rendered[first]):X8})");
+        // F8 targets.txt: the reload is counted on the surface; no CPU write over it counts nothing
+        int expectedReloads = cpuWrite is CpuWriteCase.WholeSurface or CpuWriteCase.BottomHalf ? 1 : 0;
+        Assert.Equal((expectedReloads, 0), counts);
+    }
+
+    /// <summary>The F8 targets.txt note of a surface the CPU wrote after the GPU (nothing for one it never wrote).</summary>
+    [Fact]
+    public void TargetsTxtSaysHowOftenTheCpuWroteASurfaceAfterTheGpu()
+    {
+        Assert.Equal("", VulkanRenderer.CpuWriteNote(0, 0));
+        Assert.Equal(" (memory written by the CPU after the GPU: reloaded 2x, kept 0x)", VulkanRenderer.CpuWriteNote(2, 0));
+        Assert.Equal(" (memory written by the CPU after the GPU: reloaded 0x, kept 1x)", VulkanRenderer.CpuWriteNote(0, 1));
+    }
+
+    /// <summary>
+    /// A smaller surface (64x48, same stride and format) created over the memory of the rendered 64x64 one after the CPU
+    /// rewrote its first 48 rows starts from that memory, not from the older surface's pixels (the seed of
+    /// <see cref="LargerSurfaceAtTheSameAddressStartsWithTheSmallerOnesRendering"/> is for memory nobody wrote since).
+    /// The TestGame's 64x48 ABGR case returned the older rendering in every word outside its rectangle.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void NewSurfaceOverMemoryTheCpuRewroteStartsFromTheMemory()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        const int Rows = 48;
+        uint[]? stored = null;
+        _ = Run("vkreuse-cpunew", (harness, workload) =>
+        {
+            Gxm gxm = harness.Module<Gxm>();
+            Assert.Equal(0, Call(gxm, "sceGxmBeginScene", workload.Ctx, 0u, workload.Rt, 0u, 0u, 0u, workload.Color, 0u));
+            Setup(gxm, workload, DepthAlways, depthWrite: false);
+            Assert.Equal(0, Call(gxm, "sceGxmSetVertexStream", workload.Ctx, 0u, workload.Verts));
+            Assert.Equal(0, Call(gxm, "sceGxmDraw", workload.Ctx, 0u, 0u, workload.Idx, 3u));
+            Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+            Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+            for (uint i = 0; i < W * Rows; i++)
+            {
+                GuestMemory.W32(workload.Data + i * 4, CpuWord);
+            }
+
+            uint rtSmall = RenderTarget(harness, gxm, W, Rows, 0), colorSmall = harness.Alloc(0x40);
+            Assert.Equal(0, Call(gxm, "sceGxmColorSurfaceInit", colorSmall, 0u, 0u, 0u, 0u, (uint)W, (uint)Rows, (uint)W, workload.Data));
+            Assert.Equal(0, Call(gxm, "sceGxmBeginScene", workload.Ctx, 0u, rtSmall, 0u, 0u, 0u, colorSmall, 0u));
+            Assert.Equal(0, Call(gxm, "sceGxmEndScene", workload.Ctx, 0u, 0u));
+            // a 64x64 frame of other memory (the 64x48 surface is not the size Run reads back)
+            harness.Emu.Gpu.Submit(new PresentCommand { Frame = new DisplayFrame(harness.Alloc(W * H * 4), W, W, H, DisplayPixelFormat.A8B8G8R8) });
+            Assert.Equal(0, Call(gxm, "sceGxmFinish", workload.Ctx));
+            stored = ReadWords(workload.Data, W * Rows);
+        }, multisample: 0, scaleMode: 0);
+
+        int wrong = 0;
+        foreach (uint word in stored!)
+        {
+            wrong += word != CpuWord ? 1 : 0;
+        }
+
+        Assert.True(wrong == 0, $"{wrong} of {W * Rows} words of the new 64x48 surface are not what the CPU wrote (first {Array.Find(stored, word => word != CpuWord):X8})");
+    }
+
+    /// <summary>The decision itself: a write into every page reloads; a partial one only when memory holds the rest of
+    /// the surface's pixels; the stamp is past both the scene's begin and the writeback's sweep.</summary>
+    [Fact]
+    public void CpuWriteReloadDecision()
+    {
+        Assert.False(VulkanRenderer.CpuWriteReplaces(CpuSurfaceWrite.None, pixelsInMemory: true));
+        Assert.True(VulkanRenderer.CpuWriteReplaces(CpuSurfaceWrite.Whole, pixelsInMemory: false));
+        Assert.True(VulkanRenderer.CpuWriteReplaces(CpuSurfaceWrite.Part, pixelsInMemory: true));
+        Assert.False(VulkanRenderer.CpuWriteReplaces(CpuSurfaceWrite.Part, pixelsInMemory: false));
+        Assert.Equal(7u, VulkanRenderer.CpuWriteStamp(7, 3));
+        Assert.Equal(10u, VulkanRenderer.CpuWriteStamp(7, 9));
+        Assert.Equal(1u, VulkanRenderer.CpuWriteStamp(0, 0));
+        // 0x81000010, 16 KB: pages 0x81002000-0x81004000 (the first and the last, partial, are shared)
+        Assert.Equal((0x81002000UL, 0x81004000UL), VulkanRenderer.OwnedPages(0x81000010, 0x4000));
+        Assert.Equal((0x81001000UL, 0x81004000UL), VulkanRenderer.OwnedPages(0x81000000, 0x4000));
+        (ulong start, ulong end) = VulkanRenderer.OwnedPages(0x81000010, 0x1000);
+        Assert.True(end <= start, "a surface smaller than two pages owns none");
+    }
+
+    private static uint[] ReadWords(uint address, int count)
+    {
+        uint[] words = new uint[count];
+        for (int i = 0; i < count; i++)
+        {
+            words[i] = GuestMemory.R32(address + (uint)i * 4);
+        }
+
+        return words;
+    }
+
+    private static void WriteCpu(uint data, CpuWriteCase cpuWrite)
+    {
+        (uint first, uint count) = cpuWrite switch
+        {
+            CpuWriteCase.WholeSurface => (0u, (uint)(W * H)),
+            CpuWriteCase.BottomHalf => ((uint)(W * H / 2), (uint)(W * H / 2)),
+            CpuWriteCase.PastTheEnd => ((uint)(W * H), 1024u),
+            _ => (0u, 0u),
+        };
+        for (uint i = first; i < first + count; i++)
+        {
+            GuestMemory.W32(data + i * 4, CpuWord);
+        }
+    }
 }
