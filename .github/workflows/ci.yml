@@ -99,9 +99,10 @@ jobs:
       # shaderc (libshaderc-dev: libshaderc_shared.so, the name Silk.NET.Shaderc loads), which the renderer and
       # ShaderFuzzTests fall back to when the copy from Silk.NET.Shaderc.Native does not load on the runner.
       # tesseract: the OCR of screen-text (ScreenTextTests; Windows uses the system's Windows.Media.Ocr)
-      - name: Install a software Vulkan device, shaderc and tesseract (Linux)
+      # fonts-noto-cjk: the IME overlay's CJK font fallback (ImeTextInputTests; Windows and macOS have CJK fonts)
+      - name: Install a software Vulkan device, shaderc, tesseract and a CJK font (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev tesseract-ocr
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libshaderc-dev tesseract-ocr fonts-noto-cjk
       # FFmpeg: build/FFmpeg.targets downloads nothing on macOS; FFmpeg.AutoGen 8.1 binds the 8.x libraries (libavcodec.62),
       # which Homebrew now ships only in the keg-only ffmpeg@8 formula (plain ffmpeg is 9.x, libavcodec.63); FFmpegLoader
       # looks in opt/ffmpeg@8/lib before lib. The decoder tests fail (not skip) on CI without it (FFmpegRequirement)
