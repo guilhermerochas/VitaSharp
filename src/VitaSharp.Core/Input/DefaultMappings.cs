@@ -33,6 +33,8 @@ public static class DefaultMappings
         K(VitaControl.Select, "Backspace", "ShiftRight");
         K(VitaControl.PS, "Home");
         K(VitaControl.Power, "End");
+        K(VitaControl.VolumeUp, "KeypadAdd");
+        K(VitaControl.VolumeDown, "KeypadSubtract");
         K(VitaControl.LStickUp, "W");
         K(VitaControl.LStickDown, "S");
         K(VitaControl.LStickLeft, "A");

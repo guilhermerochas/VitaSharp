@@ -36,6 +36,9 @@ public enum VitaControl
     /// <summary>The POWER button on the top edge: a press puts the system in standby (and wakes it), a hold of 2 s
     /// opens the shell's power menu, held on the system turns off (<see cref="Kernel.SystemPower"/>).</summary>
     Power,
+    /// <summary>The volume + and - buttons on the top edge (SCE_CTRL_VOLUP / SCE_CTRL_VOLDOWN): the system (the shell's
+    /// volume bar) reads them, an application never does, like the PS and POWER buttons.</summary>
+    VolumeUp, VolumeDown,
     /// <summary>Host hotkey, not a Vita input: pressing it pauses the whole emulation, pressing it again resumes it
     /// (<see cref="EmulationPause"/>). Keyboard default: P. On a controller a binding may be a combination of buttons
     /// held together (<see cref="InputCombo"/>); controllers have none by default.</summary>
@@ -65,6 +68,8 @@ public static class VitaControls
         VitaControl.Select => VitaButtons.Select,
         VitaControl.PS => VitaButtons.PsButton,
         VitaControl.Power => VitaButtons.PowerButton,
+        VitaControl.VolumeUp => VitaButtons.VolumeUp,
+        VitaControl.VolumeDown => VitaButtons.VolumeDown,
         VitaControl.L3 => VitaButtons.L3,
         VitaControl.R3 => VitaButtons.R3,
         VitaControl.L2 => VitaButtons.L2,
@@ -127,6 +132,8 @@ public static class VitaControls
         VitaControl.ArPadMove => "VR cards: right stick moves the Vita",
         VitaControl.ArPanel => "VR cards: open / close the AR environment panel",
         VitaControl.Power => "POWER button",
+        VitaControl.VolumeUp => "Volume +",
+        VitaControl.VolumeDown => "Volume -",
         VitaControl.PauseEmulation => "Pause emulation",
         _ => vitaControl.ToString(),
     };

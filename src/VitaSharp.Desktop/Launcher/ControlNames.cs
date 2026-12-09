@@ -32,6 +32,8 @@ static class ControlNames
         VitaControl.Select => "Select",
         VitaControl.PS => T("CtlPsButton"),
         VitaControl.Power => T("CtlPowerButton"),
+        VitaControl.VolumeUp => T("CtlVolumeUp"),
+        VitaControl.VolumeDown => T("CtlVolumeDown"),
         VitaControl.L3 => "L3 (PS TV)",
         VitaControl.R3 => "R3 (PS TV)",
         VitaControl.L2 => "L2 (PS TV)",

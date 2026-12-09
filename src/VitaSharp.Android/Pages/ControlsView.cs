@@ -120,7 +120,7 @@ public sealed class ControlsView : Screen<ControlsState>
         [
             VitaControl.Cross, VitaControl.Circle, VitaControl.Square, VitaControl.Triangle, VitaControl.L, VitaControl.R,
             VitaControl.Start, VitaControl.Select, VitaControl.PS, VitaControl.Up, VitaControl.Down, VitaControl.Left,
-            VitaControl.Right, VitaControl.LStickUp, VitaControl.RStickUp, VitaControl.PauseEmulation,
+            VitaControl.Right, VitaControl.LStickUp, VitaControl.RStickUp, VitaControl.VolumeUp, VitaControl.VolumeDown, VitaControl.PauseEmulation,
         ];
         var rows = new List<VisualNode?>();
         foreach (VitaControl c in shown)
@@ -200,6 +200,8 @@ public sealed class ControlsView : Screen<ControlsState>
         VitaControl.RStickUp => Loc.Get("MRightStick"),
         VitaControl.Start => "START",
         VitaControl.Select => "SELECT",
+        VitaControl.VolumeUp => Loc.Get("CtlVolumeUp"),
+        VitaControl.VolumeDown => Loc.Get("CtlVolumeDown"),
         VitaControl.PauseEmulation => Loc.Get("CtlPauseEmulation"),
         _ => c.ToString(),
     };

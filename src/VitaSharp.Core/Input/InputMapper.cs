@@ -337,6 +337,18 @@ public static class InputMapper
                 buttons |= VitaControls.Button(c);
             }
         }
+
+        // the volume buttons are declared after the controls the loop above covers (the POWER button is not mapped here)
+        if (Value(compiledProfile, VitaControl.VolumeUp, pad, keys, usedRear, usedBoth) >= threshold)
+        {
+            buttons |= VitaButtons.VolumeUp;
+        }
+
+        if (Value(compiledProfile, VitaControl.VolumeDown, pad, keys, usedRear, usedBoth) >= threshold)
+        {
+            buttons |= VitaButtons.VolumeDown;
+        }
+
         if (controllerProfile.SwapConfirm)
         {
             buttons = SwapCrossCircle(buttons);
