@@ -1,11 +1,11 @@
-<!-- pair: README.pt-BR.md sha256=53bf962eac783b4b25392660cbf83999d5a9b72a79e6bf8d721c03efb229131c -->
+<!-- pair: README.pt-BR.md sha256=135c69b3adcfc3fc81436bf10c8b93254598775192c9d362ccf1797bd4f618e3 -->
 <div align="center">
 
 **English** | [Português](README.pt-BR.md)
 
 <img src="docs/assets/banner.svg" alt="VitaSharp" width="520">
 
-### A PlayStation Vita emulator written in C#
+## VitaSharp: a PlayStation Vita emulator written in C#
 
 Runs commercial Vita games and the console's own system software, with no native core: an ARMv7 JIT, a Vulkan
 renderer and more than 1,100 system functions reimplemented, all in .NET 10.
@@ -193,7 +193,7 @@ Every package is on the **Releases** page: numbered versions, and automatic `bui
 
 1. Install the Vulkan loader and a driver: `sudo apt install libvulkan1 mesa-vulkan-drivers` (Fedora:
    `vulkan-loader mesa-vulkan-drivers`).
-2. Download `VitaSharp-<version>-linux-x64.AppImage` (or the `.tar.gz`).
+2. Download `VitaSharp-<version>-x86_64.AppImage` (or the `.tar.gz`).
 3. AppImage: `chmod +x VitaSharp-*.AppImage` and run it. Tarball: unpack it and run `VitaSharp/VitaSharp.Desktop`.
 
 ### macOS

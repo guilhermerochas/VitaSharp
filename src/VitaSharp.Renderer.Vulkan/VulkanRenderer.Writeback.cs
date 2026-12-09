@@ -23,7 +23,7 @@ public sealed unsafe partial class VulkanRenderer
     /// <see cref="Formats.LogicalOrderSwizzle"/>), stored in guest byte order (RGBA: A,B,G,R; BGRA: A,R,G,B).</summary>
     private enum WritebackConvert : byte
     {
-        None, SwapRb, Half4ToU2F10F10F10, Rgba8ToRgb8, ReverseBytes, LogicalToBgra, Rgba8ToU4
+        None, Half4ToU2F10F10F10, Rgba8ToRgb8, ReverseBytes, LogicalToBgra, Rgba8ToU4
     }
 
     private sealed class RtWriteback
@@ -51,11 +51,10 @@ public sealed unsafe partial class VulkanRenderer
     /// <summary>How a host pixel row is turned into the guest layout; null when no conversion is known.</summary>
     private static WritebackConvert? WritebackConversion(uint colorFormat, Format hostFormat, int hostBpp, int guestBpp)
     {
-        if (hostFormat == Format.B8G8R8A8Unorm)
-        {
-            return WritebackConvert.SwapRb;
-        }
-
+        // U8U8U8U8_ARGB (A8R8G8B8 packed, gxm.h: bytes B,G,R,A) renders into a B8G8R8A8 image, whose bytes are already
+        // the memory order: copied out as they are, as UploadSurfaceFromGuest copies them in. A B/R swap here made the
+        // round trip of a scene that writes nothing turn 0xFFFF7C00 into 0xFF007CFF (Vita3K swaps because its ARGB
+        // surfaces are R8G8B8A8 images holding logical R,G,B,A; ours are not).
         if (hostFormat == Format.R8G8B8A8Unorm && Formats.LogicalOrderSwizzle(colorFormat) is var s && s != 0)
         {
             return s == 2 ? WritebackConvert.ReverseBytes : WritebackConvert.LogicalToBgra;
@@ -557,17 +556,6 @@ public sealed unsafe partial class VulkanRenderer
                         FastCopy.Copy(row[..dst.Length], dst);
                         break;
                     }
-                    case WritebackConvert.SwapRb:
-                    {
-                        Span<byte> dst = GuestMemory.Span(rtWriteback.Address + y * rtWriteback.GuestStride, (int)rtWriteback.Width * 4);
-                        FastCopy.Copy(row[..dst.Length], dst);
-                        for (int i = 0; i + 3 < dst.Length; i += 4)
-                        {
-                            (dst[i], dst[i + 2]) = (dst[i + 2], dst[i]);
-                        }
-
-                        break;
-                    }
                     case WritebackConvert.ReverseBytes:
                     case WritebackConvert.LogicalToBgra:
                     {
@@ -607,6 +595,7 @@ public sealed unsafe partial class VulkanRenderer
                     }
                 }
             }
+            NoteWritebackFolded(rtWriteback);
             _writebackPool[rtWriteback.Size].Push(rtWriteback);
             _wbCount++;
             _wbBytes += rtWriteback.Rows * rtWriteback.Width * rtWriteback.GuestBpp;

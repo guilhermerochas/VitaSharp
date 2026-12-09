@@ -158,4 +158,88 @@ public sealed class FrameLedgerHitchTests
 
         Assert.Equal("[hitch] present 4: 160 ms since the previous one; texUpload 150 ms", line);
     }
+
+    /// <summary>GC made while the emulation was paused (the frontend away while a capture was saved: 104 collections in
+    /// Call of Duty: Declassified's 23 s pause) is not the game's: it leaves the gc of the next present's interval and is
+    /// counted apart.</summary>
+    [Fact]
+    public void GcMadeWhilePausedIsSplitFromTheGamesGc()
+    {
+        var split = new FrameLedger.GcPauseSplit();
+        split.Pause(Ms(10), 3);
+        split.Resume(Ms(185), 107);
+
+        Assert.Equal((Ms(15), 4), split.Active(Ms(190), 108));
+        Assert.Equal((Ms(175), 104), split.Paused(Ms(190), 108));
+
+        // during a pause, what the GC does is the pause's until it ends
+        split.Pause(Ms(200), 110);
+        Assert.Equal((Ms(25), 6), split.Active(Ms(260), 115));
+        Assert.Equal((Ms(235), 109), split.Paused(Ms(260), 115));
+    }
+
+    [Fact]
+    public void GcWhilePausedIsNamedAsNotTheGames()
+    {
+        long[] last = new long[(int)FrameLedger.Cat.Count];
+        long[] totals = new long[(int)FrameLedger.Cat.Count];
+        totals[(int)FrameLedger.Cat.GuestGpuWait] = Ms(22);
+        totals[(int)FrameLedger.Cat.GcWhilePaused] = Ms(175);
+
+        string? line = FrameLedger.HitchLine(11034, 120, totals, last, 0, pausedGcs: 104);
+
+        Assert.Equal("[hitch] present 11034: 120 ms since the previous one; guestGpuWait 22 ms; "
+            + "not the game's: gcPaused 175 ms (104 collections while the emulation was paused, outside the interval)", line);
+    }
+
+    [Fact]
+    public void TheFrontendAwayIsNamedAsNotTheGames()
+    {
+        long[] last = new long[(int)FrameLedger.Cat.Count];
+        long[] totals = new long[(int)FrameLedger.Cat.Count];
+        totals[(int)FrameLedger.Cat.GuestGpuWait] = Ms(22);
+        totals[(int)FrameLedger.Cat.FrontendAway] = Ms(256);
+
+        string? line = FrameLedger.HitchLine(6539, 290, totals, last, 0);
+
+        Assert.Equal("[hitch] present 6539: 290 ms since the previous one; guestGpuWait 22 ms; not the game's: frontendAway 256 ms", line);
+    }
+
+    [Fact]
+    public void TheDumpWaitIsNamedAsNotTheGamesAndTakesTheIntervalsUnexplainedTime()
+    {
+        long[] last = new long[(int)FrameLedger.Cat.Count];
+        long[] totals = new long[(int)FrameLedger.Cat.Count];
+        totals[(int)FrameLedger.Cat.DumpWait] = Ms(310);
+
+        string? line = FrameLedger.HitchLine(10828, 340, totals, last, 0);
+
+        Assert.Equal("[hitch] present 10828: 340 ms since the previous one; not the game's: dumpWait 310 ms", line);
+    }
+
+    /// <summary>The capture report's hitch count says how many hitches name time that is not the game's, by cause.</summary>
+    [Fact]
+    public void TheCaptureReportCountsTheHitchesThatAreNotTheGames()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "vitasharp-hitch-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllLines(Path.Combine(dir, "log.txt"),
+            [
+                "[01:25:01.000] [Info ] [Guest:cod] [hitch] present 6539: 290 ms since the previous one; guestGpuWait 22 ms; not the game's: frontendAway 256 ms",
+                "[01:25:02.000] [Info ] [Guest:cod] [hitch] present 10828: 340 ms since the previous one; not the game's: dumpWait 310 ms",
+                "[01:25:03.000] [Info ] [Guest:cod] [hitch] present 10900: 120 ms since the previous one; texUpload 90 ms",
+            ]);
+
+            List<string> lines = VitaSharp.Core.Capture.CaptureAnalyzer.HitchLines(dir);
+
+            Assert.StartsWith("Hitches in the log (3,", lines[1]);
+            Assert.EndsWith("; 2 of them name time that is not the game's: frontendAway 1, dumpWait 1):", lines[1]);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
 }

@@ -587,6 +587,8 @@ public sealed unsafe class GpuDumpRecorder
 
         long waited = Stopwatch.GetTimestamp() - w0;
         _waitTicks += waited;
+        // a cost of the capture, not of the game: the [hitch] line names it apart (dumpWait)
+        FrameLedger.Add(FrameLedger.Cat.DumpWait, waited);
         _workerTicks -= waited; // reported separately
     }
 

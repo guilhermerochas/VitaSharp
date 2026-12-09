@@ -1444,6 +1444,239 @@ static void check_render_to_texture_tiled_rows(Offscreen *target)
     gfx_offscreen_destroy(&source);
 }
 
+/* The word the CPU writes into a surface's memory between two scenes (fila 0++g). */
+#define CPU_REWRITE_WORD 0xFF10C020u
+#define CPU_REWRITE_ROWS 48
+
+/* Words of the first `rows` rows of a TEX_SIZE-wide surface, outside the 16x16 rectangle at (8, 8), that differ from
+ * `word`; the first one in *firstIndex. */
+static int count_words_outside_rect(const volatile uint32_t *pixels, int rows, uint32_t word, int *firstIndex)
+{
+    int changed = 0;
+    *firstIndex = -1;
+    for (int y = 0; y < rows; y++)
+    {
+        for (int x = 0; x < TEX_SIZE; x++)
+        {
+            if (x >= 8 && x < 24 && y >= 8 && y < 24)
+            {
+                continue;
+            }
+            if (pixels[y * TEX_SIZE + x] != word)
+            {
+                if (*firstIndex < 0)
+                {
+                    *firstIndex = y * TEX_SIZE + x;
+                }
+                changed++;
+            }
+        }
+    }
+    return changed;
+}
+
+static void report_rewrite(const char *check, const volatile uint32_t *pixels, int rows, uint32_t word)
+{
+    int firstIndex;
+    int changed = count_words_outside_rect(pixels, rows, word, &firstIndex);
+    if (changed == 0)
+    {
+        result_add(AREA, check, RESULT_OK, "every word outside the rectangle is %08X", (unsigned int)word);
+    }
+    else
+    {
+        result_add(AREA, check, RESULT_FAIL, "%d words changed; want %08X, first %08X", changed, (unsigned int)word,
+                   (unsigned int)pixels[firstIndex]);
+    }
+}
+
+/*
+ * The Vita's GPU has no surface cache: a scene's tiles load what the colour surface's memory holds when it begins.
+ * Each case renders a 64x64 ABGR surface (a clear), then a scene draws a 16x16 rectangle and every other word must be
+ * what memory held when that scene began:
+ *   surface_gpu_kept          no CPU write in between: the clear (the neighbour that must not change);
+ *   surface_cpu_rewrite       the CPU rewrote the whole surface: the same surface's next scene loads it;
+ *   surface_cpu_rewrite_smaller the CPU rewrote the first 48 rows and a 64x48 surface is created over that memory.
+ * VitaSharp kept the older rendering in the last two (all 2,816 words of the 64x48 case outside the rectangle: the
+ * swizzle cases of fix/argbswap found it in the memory render_to_texture had just returned).
+ */
+static void check_surface_cpu_rewrite(void)
+{
+    Offscreen surface;
+    if (!gfx_offscreen_create(&surface, TEX_SIZE, TEX_SIZE, false))
+    {
+        result_add(AREA, "surface_gpu_kept", RESULT_FAIL, "cannot create the surface");
+        return;
+    }
+    volatile uint32_t *pixels = (volatile uint32_t *)surface.colorData;
+
+    gfx_offscreen_begin(&surface);
+    gfx_clear(RGBA(255, 0, 0, 255));
+    gfx_offscreen_end(&surface);
+    uint32_t cleared = pixels[TEX_SIZE * TEX_SIZE - 1];
+    gfx_offscreen_begin(&surface);
+    gfx_set_blend(BLEND_NONE);
+    gfx_draw_rect(8, 8, 16, 16, RGBA(0, 0, 255, 255));
+    gfx_offscreen_end(&surface);
+    report_rewrite("surface_gpu_kept", pixels, TEX_SIZE, cleared);
+
+    for (int index = 0; index < TEX_SIZE * TEX_SIZE; index++)
+    {
+        pixels[index] = CPU_REWRITE_WORD;
+    }
+    gfx_offscreen_begin(&surface);
+    gfx_set_blend(BLEND_NONE);
+    gfx_draw_rect(8, 8, 16, 16, RGBA(0, 0, 255, 255));
+    gfx_offscreen_end(&surface);
+    report_rewrite("surface_cpu_rewrite", pixels, TEX_SIZE, CPU_REWRITE_WORD);
+
+    gfx_offscreen_begin(&surface);
+    gfx_clear(RGBA(255, 0, 0, 255));
+    gfx_offscreen_end(&surface);
+    for (int index = 0; index < TEX_SIZE * CPU_REWRITE_ROWS; index++)
+    {
+        pixels[index] = CPU_REWRITE_WORD;
+    }
+    Offscreen smaller;
+    if (!gfx_offscreen_create(&smaller, TEX_SIZE, CPU_REWRITE_ROWS, false))
+    {
+        result_add(AREA, "surface_cpu_rewrite_smaller", RESULT_FAIL, "cannot create the 64x48 surface");
+        gfx_offscreen_destroy(&surface);
+        return;
+    }
+    /* the 64x48 surface over the 64x64 one's memory (its own stays unused) */
+    sceGxmColorSurfaceInit(&smaller.colorSurface, SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_COLOR_SURFACE_LINEAR,
+                           SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, TEX_SIZE,
+                           CPU_REWRITE_ROWS, TEX_SIZE, surface.colorData);
+    gfx_offscreen_begin(&smaller);
+    gfx_set_blend(BLEND_NONE);
+    gfx_draw_rect(8, 8, 16, 16, RGBA(0, 0, 255, 255));
+    gfx_offscreen_end(&smaller);
+    report_rewrite("surface_cpu_rewrite_smaller", pixels, CPU_REWRITE_ROWS, CPU_REWRITE_WORD);
+    gfx_offscreen_destroy(&smaller);
+    gfx_offscreen_destroy(&surface);
+}
+
+/* U8U8U8U8 colour surfaces in each swizzle (SCE_GXM_COLOR_SWIZZLE4_*, gxm.h names the bytes from the top bits down:
+ * ABGR = bytes R,G,B,A; ARGB = A8R8G8B8, bytes B,G,R,A; RGBA = bytes A,B,G,R; BGRA = bytes A,R,G,B). */
+typedef struct SurfaceSwizzleCase
+{
+    const char *name;
+    SceGxmColorFormat colorFormat;
+    SceGxmTextureFormat textureFormat;
+    uint32_t red; /* opaque red as the 32-bit word this swizzle stores */
+} SurfaceSwizzleCase;
+
+static const SurfaceSwizzleCase SURFACE_SWIZZLE_CASES[] = {
+    {"surface_abgr", SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 0xFF0000FFu},
+    {"surface_argb", SCE_GXM_COLOR_FORMAT_U8U8U8U8_ARGB, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ARGB, 0xFFFF0000u},
+    {"surface_rgba", SCE_GXM_COLOR_FORMAT_U8U8U8U8_RGBA, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_RGBA, 0xFF0000FFu},
+    {"surface_bgra", SCE_GXM_COLOR_FORMAT_U8U8U8U8_BGRA, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_BGRA, 0x0000FFFFu},
+};
+
+/* The words the CPU writes into each surface before its scene (bytes whose B/R swap or reversal shows). */
+static const uint32_t SURFACE_PATTERN[] = {0xFFFF7C00u, 0x12345678u, 0x7E01FC00u, 0x80003C00u};
+
+/* 64x48: the surfaces are smaller than the other offscreen targets (and check_surface_swizzles keeps a spacer block
+ * over the memory render_to_texture just freed). */
+#define SURFACE_ROWS 48
+
+/*
+ * A scene that draws one opaque red rectangle over a surface the CPU filled: every pixel it did not draw keeps the
+ * word the CPU wrote (the tiles load and store the memory as it is: _load_store), the rectangle holds red in the
+ * swizzle's byte order (_draw), and the surface sampled as the texture of the same swizzle shows red (_texture).
+ * A U8U8U8U8_ARGB surface came back with bytes 0 and 2 swapped (FFFF7C00 -> FF007CFF) before fix/argbswap.
+ */
+static void run_surface_swizzle_case(Offscreen *target, const SurfaceSwizzleCase *testCase)
+{
+    char check[64];
+    Offscreen surface;
+    if (!gfx_offscreen_create_format(&surface, TEX_SIZE, SURFACE_ROWS, testCase->colorFormat, 4))
+    {
+        snprintf(check, sizeof(check), "%s_load_store", testCase->name);
+        result_add(AREA, check, RESULT_FAIL, "cannot create the surface");
+        return;
+    }
+    volatile uint32_t *pixels = (volatile uint32_t *)surface.colorData;
+    for (int index = 0; index < TEX_SIZE * SURFACE_ROWS; index++)
+    {
+        pixels[index] = SURFACE_PATTERN[index % ARRAY_COUNT(SURFACE_PATTERN)];
+    }
+    gfx_offscreen_begin(&surface);
+    gfx_set_blend(BLEND_NONE);
+    gfx_draw_rect(8, 8, 16, 16, RGBA(255, 0, 0, 255));
+    gfx_offscreen_end(&surface);
+
+    int changed = 0;
+    int firstIndex = -1;
+    for (int y = 0; y < SURFACE_ROWS; y++)
+    {
+        for (int x = 0; x < TEX_SIZE; x++)
+        {
+            if (x >= 8 && x < 24 && y >= 8 && y < 24)
+            {
+                continue;
+            }
+            int index = y * TEX_SIZE + x;
+            if (pixels[index] != SURFACE_PATTERN[index % ARRAY_COUNT(SURFACE_PATTERN)])
+            {
+                if (firstIndex < 0)
+                {
+                    firstIndex = index;
+                }
+                changed++;
+            }
+        }
+    }
+    snprintf(check, sizeof(check), "%s_load_store", testCase->name);
+    if (firstIndex < 0)
+    {
+        result_add(AREA, check, RESULT_OK, "every untouched word kept");
+    }
+    else
+    {
+        result_add(AREA, check, RESULT_FAIL, "%d words changed; %08X -> %08X", changed,
+                   (unsigned int)SURFACE_PATTERN[firstIndex % ARRAY_COUNT(SURFACE_PATTERN)],
+                   (unsigned int)pixels[firstIndex]);
+    }
+    uint32_t drawn = pixels[16 * TEX_SIZE + 16];
+    snprintf(check, sizeof(check), "%s_draw", testCase->name);
+    result_check(AREA, check, drawn == testCase->red, "%08X want %08X", (unsigned int)drawn, (unsigned int)testCase->red);
+
+    SceGxmTexture texture;
+    sceGxmTextureInitLinear(&texture, surface.colorData, testCase->textureFormat, TEX_SIZE, SURFACE_ROWS, 0);
+    sceGxmTextureSetMinFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+    sceGxmTextureSetMagFilter(&texture, SCE_GXM_TEXTURE_FILTER_POINT);
+    gfx_offscreen_begin(target);
+    gfx_clear(RGBA(9, 9, 9, 255));
+    gfx_set_blend(BLEND_NONE);
+    draw_textured_quad(0, 0, TEX_SIZE, TEX_SIZE, 0.0f, 0.0f, 1.0f, 1.0f, &texture);
+    gfx_offscreen_end(target);
+    uint32_t sampled = gfx_offscreen_pixel(target, 16, 16);
+    snprintf(check, sizeof(check), "%s_texture", testCase->name);
+    result_check(AREA, check, color_near(sampled, 255, 0, 0, 255, 0), "%08X", (unsigned int)sampled);
+    gfx_offscreen_destroy(&surface);
+}
+
+/*
+ * The spacer takes the memory render_to_texture's source (64x64 ABGR) just freed, so no case lands where a surface was
+ * rendered before: VitaSharp kept such a stale rendering over what the CPU wrote there since (an open renderer bug of
+ * its own, roadmap 0++g, not what these cases check).
+ */
+static void check_surface_swizzles(Offscreen *target)
+{
+    SceUID spacerUid = -1;
+    void *spacer = gfx_alloc_gpu((size_t)TEX_SIZE * TEX_SIZE * 4, false, &spacerUid);
+    for (size_t index = 0; index < ARRAY_COUNT(SURFACE_SWIZZLE_CASES); index++)
+    {
+        run_surface_swizzle_case(target, &SURFACE_SWIZZLE_CASES[index]);
+    }
+    if (spacer != NULL)
+    {
+        gfx_free_gpu(spacerUid, spacer);
+    }
+}
+
 static int count_edge_pixels(const Offscreen *target)
 {
     int partial = 0;
@@ -1519,6 +1752,8 @@ void test_graphics_run(void)
     check_near_plane(&target);
     check_render_to_texture(&target);
     check_render_to_texture_tiled_rows(&target);
+    check_surface_swizzles(&target);
+    check_surface_cpu_rewrite();
     check_msaa(&target);
     test_graphics_fetch_run();
     test_graphics_near_run();

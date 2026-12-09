@@ -50,7 +50,7 @@ public sealed class GpuDumpTests(GuestMemoryFixture fixture) : IDisposable
         TexcoordRemap = GxmTexcoordRemap.Pack([3, 1, 2, 0, 4, 5, 6, 7, 8, 0]),
     };
 
-    private static DrawCommand Draw(byte[] vu, byte[] fu, uint index)
+    internal static DrawCommand Draw(byte[] vu, byte[] fu, uint index)
     {
         var d = new DrawCommand { VertexProgram = s_vertexProgram, FragmentProgram = s_fragmentProgram };
         d.Reset();
@@ -296,7 +296,7 @@ public sealed class GpuDumpTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Throws<InvalidDataException>(() => new GpuDumpReader(new MemoryStream(b)));
     }
 
-    private sealed class FakeBackend : IGpuBackend
+    internal sealed class FakeBackend : IGpuBackend
     {
         public long Presents;
         public long PresentCount => Presents;

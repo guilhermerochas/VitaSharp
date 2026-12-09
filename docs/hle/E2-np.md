@@ -887,6 +887,12 @@ que o VitaSharp nunca gera. Offline, então: Init/Term funcionam e toda leitura 
 vita-headers ou no Vita3K; todos são inferidos.** Como os P0 só usam o valor de retorno, ignorar os argumentos é
 seguro.
 
+**Com o firmware instalado quem responde é o próprio `np_message.suprx`** (sysmodule 0x26): no 3.74 ele é o
+armazenamento local das mensagens (SQLite próprio, `messages.db` nas montagens 102/201), e o Init dele, fora do modo
+de desenvolvimento, recusa com 0x80551E08 o programa sem `NP_COMMUNICATION_ID` no param.sfo. O HLE abaixo só responde
+sem o firmware ou com `VITASHARP_HLE_MODULES=np_message`; a linha `sysmodule: np_message:` do F8 diz qual respondeu e
+por quê.
+
 ### sceNpMessageInit
 - [x] **Prioridade:** P0 (Invizimals) · **Biblioteca:** SceNpMessage · **NID:** `0x258DA4AC`
 - **Protótipo:** `int sceNpMessageInit(void);` (**inferido**; pode receber prioridade/afinidade de thread, que são ignoradas)
