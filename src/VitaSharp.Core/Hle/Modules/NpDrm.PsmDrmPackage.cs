@@ -144,6 +144,9 @@ public sealed partial class SystemServicesVsh
             + "settings_dlg:recover_psm_license (on a Vita the shell shows the license recovery screen in front of the title)";
     }
 
+    /// <summary>F8's PSM license line for <paramref name="titleId"/> (null: no PSM title, no line).</summary>
+    internal static string? PsmLicenseCaptureLine(string? titleId, string fsRoot, byte[]? key) => null;
+
     /// <summary>Whose account a license file's name is: SceNpDrm's names are the AES of (flag, 0, account) with the
     /// module's key, so the name gives back its account. Says "for the account asked", "for the console's account",
     /// "for account 0", "for another account" (the number is not shown: it can be the user's), or that the name is no
