@@ -1089,6 +1089,32 @@ static void check_clear_and_primitives(Offscreen *target)
     result_check(AREA, "cull_cw_ccw", cullOk, "CW keeps %d%d, CCW keeps %d%d", visible[0][0], visible[0][1],
                  visible[1][0], visible[1][1]);
 
+    // region clip: OUTSIDE keeps the pixels inside the rectangle (inclusive bounds), ALL keeps none
+    const SceGxmRegionClipMode clipModes[2] = {SCE_GXM_REGION_CLIP_OUTSIDE, SCE_GXM_REGION_CLIP_ALL};
+    uint32_t clipLeft[2], clipRight[2];
+    for (int mode = 0; mode < 2; mode++)
+    {
+        gfx_offscreen_begin(target);
+        gfx_clear(RGBA(0, 0, 0, 255));
+        gfx_set_blend(BLEND_NONE);
+        sceGxmSetRegionClip(gfx_context(), clipModes[mode], 32, 0, TEX_SIZE - 1, TEX_SIZE - 1);
+        ColorVertex cover[3] = {
+            {0, 0, 0, RGBA(255, 255, 0, 255)},
+            {2 * TEX_SIZE, 0, 0, RGBA(255, 255, 0, 255)},
+            {0, 2 * TEX_SIZE, 0, RGBA(255, 255, 0, 255)},
+        };
+        gfx_draw_color(cover, 3, SCE_GXM_PRIMITIVE_TRIANGLES);
+        gfx_offscreen_end(target);
+        clipLeft[mode] = gfx_offscreen_pixel(target, 16, 16);
+        clipRight[mode] = gfx_offscreen_pixel(target, 48, 16);
+    }
+    result_check(AREA, "region_clip_outside", color_near(clipLeft[0], 0, 0, 0, 255, 0) &&
+                                                  color_near(clipRight[0], 255, 255, 0, 255, 0),
+                 "left %08X right %08X", (unsigned int)clipLeft[0], (unsigned int)clipRight[0]);
+    result_check(AREA, "region_clip_all", color_near(clipLeft[1], 0, 0, 0, 255, 0) &&
+                                              color_near(clipRight[1], 0, 0, 0, 255, 0),
+                 "left %08X right %08X", (unsigned int)clipLeft[1], (unsigned int)clipRight[1]);
+
     // region clip INSIDE clips the pixels inside the rectangle (inclusive bounds) and keeps the ones around it, OUTSIDE
     // the other way round. A rectangle in the middle (16, 16)-(47, 47) of the surface leaves four bands of drawn pixels
     // for INSIDE: probes above, below, left and right of it and one in it.
