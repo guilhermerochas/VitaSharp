@@ -44,6 +44,10 @@ public struct Operand
 /// <summary>A typed GLSL expression: kind f/i/u/b and component count 1..4.</summary>
 public readonly record struct Val(string E, char K, int N)
 {
+    /// <summary>Per component (in order), where the F32 value comes from when it is statically known: an unmodified primary
+    /// attribute word or a constant (<see cref="UsseTranslator.PositionSources"/>); null when not known.</summary>
+    public ValueSource?[]? Sources { get; init; }
+
     public string GlslType => K switch
     {
         'f' => N == 1 ? "float" : $"vec{N}",
@@ -52,6 +56,17 @@ public readonly record struct Val(string E, char K, int N)
         _ => N == 1 ? "bool" : $"bvec{N}",
     };
     public override string ToString() => E;
+}
+
+/// <summary>A statically known F32 value: an unmodified copy of primary attribute word <see cref="AttrWord"/> (pa bank,
+/// 4 words per register), or the constant <see cref="Constant"/> when <see cref="AttrWord"/> is -1.</summary>
+public readonly record struct ValueSource(int AttrWord, float Constant)
+{
+    public static ValueSource Attr(int word) => new(word, 0f);
+
+    public static ValueSource Const(float value) => new(-1, value);
+
+    public bool IsConstant => AttrWord < 0;
 }
 
 /// <summary>
@@ -159,6 +174,17 @@ public sealed partial class UsseTranslator
     // words only; any later write to the word drops it). A program can copy a dependent sampler's texture state out of
     // the SA bank into temporaries and name those in SMP instead of the SA words.
     private readonly Dictionary<(Bank, int), int> _saCopy = new();
+
+    // register words whose F32 value is statically known (program order, statically addressed words, written outside
+    // any predicate, branch or loop block; any later write drops it): an unmodified primary attribute word or a constant
+    private readonly Dictionary<(Bank, int), ValueSource> _valueSource = new();
+
+    /// <summary>
+    /// Where each component of the vertex program's output position comes from (x, y, z, w; null entries unknown), set
+    /// when the position is emitted. A position copied from a vertex attribute (post-processing quads that place
+    /// themselves in clip space) lets the renderer know the rectangle a draw writes without running the program.
+    /// </summary>
+    public ValueSource?[]? PositionSources { get; set; }
 
     /// <summary>The SA word a register word is an unmodified copy of (the word itself for the SA bank), or -1.</summary>
     private int SaWordOf(Bank bank, int word) => bank == Bank.SecAttr ? word : _saCopy.TryGetValue((bank, word), out int sa) ? sa : -1;
@@ -363,6 +389,20 @@ public sealed partial class UsseTranslator
     /// <see cref="ShaderGenerator.LowerDynamicIndexing"/> a dynamically indexed word goes through its switch helper.</summary>
     private void AssignWord(Bank b, string? dynBase, int baseWord, int rel, string value)
     {
+        if (_valueSource.Count > 0)
+        {
+            if (dynBase == null)
+            {
+                _valueSource.Remove((b, baseWord + rel));
+            }
+            else
+            {
+                foreach ((Bank, int) key in _valueSource.Keys.Where(key => key.Item1 == b).ToList())
+                {
+                    _valueSource.Remove(key);
+                }
+            }
+        }
         if (_saCopy.Count > 0)
         {
             if (dynBase == null)
@@ -414,6 +454,19 @@ public sealed partial class UsseTranslator
         };
     }
 
+    private static float SwizzleConstant(Sw sw) => sw switch { Sw.One => 1f, Sw.Two => 2f, Sw.Half => 0.5f, _ => 0f };
+
+    /// <summary>The statically known value of an F32 register word: a primary attribute word itself, or a tracked copy.</summary>
+    private ValueSource? KnownSource(Bank bank, int word)
+    {
+        if (bank == Bank.PrimAttr)
+        {
+            return ValueSource.Attr(word);
+        }
+
+        return _valueSource.TryGetValue((bank, word), out ValueSource known) ? known : null;
+    }
+
     private static Val Compose(List<string> comps, char kind)
     {
         if (comps.Count == 1)
@@ -434,11 +487,11 @@ public sealed partial class UsseTranslator
                 return v;
             }
 
-            v = v with { E = $"abs({v.E})" };
+            v = v with { E = $"abs({v.E})", Sources = null };
         }
         if ((opFlags & OpFlags.Neg) != 0)
         {
-            v = v with { E = v.K == 'u' ? $"(0u - {v.E})" : $"(-{v.E})" };
+            v = v with { E = v.K == 'u' ? $"(0u - {v.E})" : $"(-{v.E})", Sources = null };
         }
 
         return v;
@@ -457,6 +510,7 @@ public sealed partial class UsseTranslator
         if (op.Bank == Bank.FpConstant)
         {
             var cs = new List<string>();
+            var constSources = new List<ValueSource?>();
             for (int i = 0; i < 4; i++)
             {
                 if ((destMask & (1 << i)) == 0)
@@ -468,6 +522,7 @@ public sealed partial class UsseTranslator
                 if (sw >= Sw.Zero)
                 {
                     cs.Add(ConstOf(sw, kind));
+                    constSources.Add(ValueSource.Const(SwizzleConstant(sw)));
                     continue;
                 }
                 int s = (int)sw;
@@ -476,6 +531,7 @@ public sealed partial class UsseTranslator
                     uint[] table = s == 1 ? UsseConstants.F32Bank1 : UsseConstants.F32Bank0;
                     uint raw = op.Num < table.Length ? table[op.Num] : 0;
                     cs.Add(kind == 'f' ? $"uintBitsToFloat({raw}u)" : kind == 'u' ? $"{raw}u" : $"int({raw}u)");
+                    constSources.Add(op.Type == DataType.F32 ? ValueSource.Const(BitConverter.UInt32BitsToSingle(raw)) : null);
                 }
                 else
                 {
@@ -490,9 +546,16 @@ public sealed partial class UsseTranslator
                         ushort h = BitConverter.HalfToUInt16Bits((Half)fv);
                         cs.Add(kind == 'u' ? $"{h}u" : $"{(short)fv}");
                     }
+                    constSources.Add(null);
                 }
             }
-            return ApplyModifiers(Compose(cs, kind), op.Flags);
+            Val constant = Compose(cs, kind);
+            if (kind == 'f' && op.Type == DataType.F32)
+            {
+                constant = constant with { Sources = constSources.ToArray() };
+            }
+
+            return ApplyModifiers(constant, op.Flags);
         }
 
         if (op.Bank == Bank.FpInternal)
@@ -598,6 +661,8 @@ public sealed partial class UsseTranslator
         string W(int rel) => dynBase == null ? ReadWord(bank, baseWord + rel) : WordDyn(bank, $"{dynBase} + {rel}");
 
         var comps = new List<string>();
+        // statically known F32 values: attribute words, copies tracked in _valueSource, constant swizzles
+        ValueSource?[]? sources = op.Type == DataType.F32 && dynBase == null ? new ValueSource?[BitOperations.PopCount((uint)destMask)] : null;
         int size = GxpProgram.TypeSize(op.Type);
         for (int i = 0; i < 4; i++)
         {
@@ -609,6 +674,8 @@ public sealed partial class UsseTranslator
             Sw sw = op.Swizzle[i];
             if (sw >= Sw.Zero)
             {
+                sources?[comps.Count] = ValueSource.Const(SwizzleConstant(sw));
+
                 comps.Add(ConstOf(sw, kind));
                 continue;
             }
@@ -616,6 +683,8 @@ public sealed partial class UsseTranslator
             switch (op.Type)
             {
                 case DataType.F32:
+                    sources?[comps.Count] = KnownSource(bank, baseWord + s);
+
                     comps.Add(W(s));
                     break;
                 case DataType.UInt32:
@@ -653,7 +722,13 @@ public sealed partial class UsseTranslator
             kind = 'u';
         }
 
-        return ApplyModifiers(Compose(comps, kind), op.Flags);
+        Val loaded = Compose(comps, kind);
+        if (sources != null)
+        {
+            loaded = loaded with { Sources = sources };
+        }
+
+        return ApplyModifiers(loaded, op.Flags);
     }
 
     private static string Comp(Val v, int i) => v.N == 1 ? v.E : $"{Paren(v.E)}.{Comps[Math.Min(i, v.N - 1)]}";
@@ -740,10 +815,17 @@ public sealed partial class UsseTranslator
                         continue;
                     }
 
+                    int sourceIndex = v.N == 1 ? 0 : taken;
                     AssignWord(bank, dynBase, baseWord, i, AsF32Bits(NextSrc()));
                     if (dynBase == null)
                     {
                         _wordType[(bank, baseWord + i)] = dest.Type;
+                        // a known value written outside any block (predicate, branch, loop) holds from here on
+                        if (dest.Type == DataType.F32 && v.K == 'f' && _indent == 1 && v.Sources is { } known && sourceIndex < known.Length
+                            && known[sourceIndex] is { } source)
+                        {
+                            _valueSource[(bank, baseWord + i)] = source;
+                        }
                     }
                 }
                 return;

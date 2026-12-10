@@ -50,6 +50,9 @@ void test_graphics_fetch_run(void);
 void test_graphics_near_run(void);
 /* C10 iterated colour and C10 colour-instruction operands (test_graphics_c10.c), run by test_graphics_run. */
 void test_graphics_c10_run(void);
+/* Post-processing passes chained through regions of one target in one scene (test_graphics_chain.c), run by
+ * test_graphics_run. */
+void test_graphics_chain_run(void);
 void test_input_run(int timeoutSeconds);
 /* As test_input_run, but the window also lasts until minFrames frames were presented (an automatic run feeds its steps by
  * frame number, so a busy host must get the frames, not lose them to the clock). */

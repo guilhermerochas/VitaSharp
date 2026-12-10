@@ -227,6 +227,10 @@ public sealed class GeneratedShader
     /// <summary>Texture units read (binding = unit).</summary>
     public List<(uint Unit, bool IsCube)> Textures { get; } = new();
     public bool UsesFragColor { get; set; }
+    /// <summary>Vertex programs: where each component of the output position (x, y, z, w) comes from when it is statically
+    /// known (<see cref="UsseTranslator.PositionSources"/>). Not kept by the packed shader cache: read it through
+    /// <see cref="ShaderGenerator.PositionSources"/>.</summary>
+    public ValueSource?[]? PositionSources { get; set; }
     public bool WritesDepth { get; set; }
     /// <summary>
     /// Non-zero when the fragment program writes raw register bits (see <see cref="ShaderGenerator.RawOutputBits"/>):
@@ -864,6 +868,21 @@ float packC10(vec3 c) {
 
     /// <summary>GLSL and metadata of a program translated with the process default options, with the options its
     /// translation read (<see cref="GeneratedShader.OptionsRead"/>). Thread-safe: the reads are recorded per thread.</summary>
+    /// <summary>
+    /// Where each component of a vertex program's output position comes from (x, y, z, w), or null when the program is
+    /// not a vertex program or no component is known. Translates the program once more with default hints (the
+    /// position does not depend on them); callers cache the answer per program.
+    /// </summary>
+    public static ValueSource?[]? PositionSources(GxpProgram program)
+    {
+        if (!program.IsVertex)
+        {
+            return null;
+        }
+
+        return GenerateGlsl(program, new ShaderHints([], [], 0x00000000, false, 0)).PositionSources;
+    }
+
     public static GeneratedShader Generate(GxpProgram program, ShaderHints hints)
     {
         ShaderOptions.BeginTracking();
@@ -1199,6 +1218,7 @@ float packC10(vec3 c) {
         if (vertex)
         {
             EmitVertexFinalize(program, t, decl, hints.VaryingMask, hints.ScaledPointSize, hints.TexcoordRemap);
+            result.PositionSources = t.PositionSources;
         }
         else
         {
@@ -1371,6 +1391,7 @@ float packC10(vec3 c) {
             InterlockEarlyTests = result.InterlockEarlyTests,
             Warnings = result.Warnings,
             WritesMemory = result.WritesMemory,
+            PositionSources = result.PositionSources,
         }.CopyLists(result);
     }
 
@@ -2460,6 +2481,7 @@ float packC10(vec3 c) {
             if (flag == GxpProgram.OutPosition)
             {
                 Val pos = usseTranslator.Load(o, 0xF);
+                usseTranslator.PositionSources = pos.Sources;
                 usseTranslator.Line($"vec4 vpos = {pos.E};");
                 usseTranslator.Open("if (rinfo.viewport_flag < 0.5)");
                 usseTranslator.Line("gl_Position = vpos * vec4(2.0 / rinfo.screen_width, 2.0 / rinfo.screen_height, 1.0, 1.0) + vec4(-1.0, -1.0, 0.0, 0.0);");

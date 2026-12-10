@@ -131,4 +131,9 @@ SceGxmFragmentProgram *gfx_color_program_from(const SceGxmProgram *program, cons
 void gfx_draw_rect_z_program(SceGxmFragmentProgram *fragment, float x, float y, float width, float height, float z,
                              uint32_t color);
 
+/* Triangles whose vertex program copies the position (clip x, y, z, w) and texture coordinate (u, v, 0, 1) straight
+ * from F32x4 attributes, 8 floats per vertex, with the plain texture fragment program: a post-processing quad placed by
+ * its vertices; false when the program could not be made. */
+bool gfx_draw_textured_clip(const float *vertices, int count, const SceGxmTexture *texture);
+
 #endif

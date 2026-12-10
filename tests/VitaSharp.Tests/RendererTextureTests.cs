@@ -236,6 +236,27 @@ public sealed class RendererTextureTests(GuestMemoryFixture fx)
             return GuestMemory.R32(vertexProgram);
         }
 
+        /// <summary>A vertex program object of <paramref name="gxp"/> with F32x4 attributes in one stream: each at its byte
+        /// offset in the vertex, bound to its register index.</summary>
+        public uint CreateVertexProgram(byte[] gxp, (ushort Offset, ushort RegIndex)[] attributes, ushort stride)
+        {
+            uint id = _h.Word(0), vertexProgram = _h.Word(0), attribute = _h.Alloc((uint)attributes.Length * 8), stream = _h.Alloc(4);
+            for (int i = 0; i < attributes.Length; i++)
+            {
+                uint entry = attribute + (uint)i * 8;
+                GuestMemory.Write(entry + 2, attributes[i].Offset);
+                GuestMemory.Write(entry + 4, (byte)9); // F32
+                GuestMemory.Write(entry + 5, (byte)4);
+                GuestMemory.Write(entry + 6, attributes[i].RegIndex);
+            }
+
+            GuestMemory.Write(stream, stride);
+            Assert.Equal(0, Call(_g, "sceGxmShaderPatcherRegisterProgram", _patcher, Copy(_h, gxp), new Ptr<uint>(id)));
+            Assert.Equal(0, Call(_g, "sceGxmShaderPatcherCreateVertexProgram", _patcher, GuestMemory.R32(id), attribute, (uint)attributes.Length, stream, 1u,
+                new Ptr<uint>(vertexProgram)));
+            return GuestMemory.R32(vertexProgram);
+        }
+
         /// <summary>Creates another fragment program object of the texture-sampling program with the blend info word
         /// <paramref name="blendInfo"/> (SceGxmBlendInfo: mask, colour/alpha functions, colour/alpha factors).</summary>
         public uint CreateBlendedProgram(uint blendInfo)
