@@ -99,7 +99,7 @@ public sealed class DisplayPaceTests(GuestMemoryFixture fixture) : IDisposable
         Assert.NotNull(line);
         Assert.EndsWith(Asked, line);
 
-        List<string> log = Core.Util.SessionReport.Lines(_harness.Emu).ToList();
+        var log = Core.Util.SessionReport.Lines(_harness.Emu).ToList();
         Assert.Contains(log, l => l.StartsWith("PERF display pace: " + pace, StringComparison.Ordinal) && l.EndsWith(Asked, StringComparison.Ordinal));
     }
 
