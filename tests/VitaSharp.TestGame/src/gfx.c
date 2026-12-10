@@ -955,6 +955,35 @@ void gfx_draw_textured(const TextureVertex *vertices, int count, SceGxmPrimitive
     draw_sequential(primitive, count);
 }
 
+bool gfx_draw_textured_clip_matrix(const float *vertices, int count, const SceGxmTexture *texture)
+{
+    if (count <= 0 || count > INDEX_COUNT)
+    {
+        return false;
+    }
+    TextureVertex *gpuVertices = (TextureVertex *)gfx_frame_alloc((size_t)count * sizeof(TextureVertex), 16);
+    SceGxmFragmentProgram *fragment = fragment_program(FRAGMENT_TEXTURE, g_blend, g_target.msaa);
+    if (gpuVertices == NULL || fragment == NULL)
+    {
+        return false;
+    }
+    for (int index = 0; index < count; index++)
+    {
+        gpuVertices[index].x = vertices[index * 8 + 0];
+        gpuVertices[index].y = vertices[index * 8 + 1];
+        gpuVertices[index].z = vertices[index * 8 + 2];
+        gpuVertices[index].u = vertices[index * 8 + 4];
+        gpuVertices[index].v = vertices[index * 8 + 5];
+    }
+    sceGxmSetVertexProgram(g_context, g_textureVertexProgram);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    set_identity_wvp(g_textureWvpParam);
+    sceGxmSetFragmentTexture(g_context, 0, texture);
+    sceGxmSetVertexStream(g_context, 0, gpuVertices);
+    draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, count);
+    return true;
+}
+
 /*
  * The pass-through vertex program of gfx_draw_textured_clip: no shader compiler is available to homebrew, so it is a
  * minimal GXP built here: two F32x4 attributes, "pos" in pa0 and "uv" in pa4, one four-component texture coordinate

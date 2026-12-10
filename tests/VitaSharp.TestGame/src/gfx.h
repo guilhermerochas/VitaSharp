@@ -136,4 +136,8 @@ void gfx_draw_rect_z_program(SceGxmFragmentProgram *fragment, float x, float y, 
  * its vertices; false when the program could not be made. */
 bool gfx_draw_textured_clip(const float *vertices, int count, const SceGxmTexture *texture);
 
+/* The same triangles (only x, y, z and u, v read) through the precompiled texture vertex program, which transforms the
+ * position by its uniform matrix (float4(position, 1) * wvp, identity here), as Table Top Tanks' bloom programs do. */
+bool gfx_draw_textured_clip_matrix(const float *vertices, int count, const SceGxmTexture *texture);
+
 #endif
