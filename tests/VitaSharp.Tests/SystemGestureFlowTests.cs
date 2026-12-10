@@ -165,19 +165,27 @@ public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDispos
         e = Assert.Single(Events(tap));
         Assert.Equal(2, e[30]);
         // a tap outside the rectangle, a long press and a slide are no taps
-        Frame(500_000, (1, 1500, 300));
+        // FW 3.74 locks a sample more than 200 ms after the previous update's: an empty update first
+        Frame(450_000);
+        Frame(50_000, (1, 1500, 300));
         Frame(50_000);
         Assert.Empty(Events(tap));
-        Frame(500_000, (1, 300, 300));
+        // FW 3.74 locks a sample more than 200 ms after the previous update's: an empty update first
+        Frame(450_000);
+        Frame(50_000, (1, 300, 300));
         Frame(600_000);
         Assert.Empty(Events(tap));
-        Frame(500_000, (1, 300, 300));
+        // FW 3.74 locks a sample more than 200 ms after the previous update's: an empty update first
+        Frame(450_000);
+        Frame(50_000, (1, 300, 300));
         Frame(50_000, (1, 400, 300));
         Frame(50_000);
         Events(tap); // the move frame
         Assert.Empty(Events(tap));
         // events by index / id
-        Frame(500_000, (1, 100, 100));
+        // FW 3.74 locks a sample more than 200 ms after the previous update's: an empty update first
+        Frame(450_000);
+        Frame(50_000, (1, 100, 100));
         Frame(50_000);
         e = Assert.Single(Events(tap));
         uint dst = _harness.Alloc(144);
@@ -224,9 +232,12 @@ public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDispos
         uint hold = Recognizer(4);
         Frame(16_000, (1, 200, 200));
         Assert.Empty(Events(hold));
-        Frame(300_000, (1, 202, 201));
+        // the contact stays down in updates at most 200 ms apart (FW 3.74 locks a later sample)
+        Frame(150_000, (1, 202, 201));
+        Frame(150_000, (1, 202, 201));
         Assert.Empty(Events(hold));
-        Frame(300_000, (1, 203, 201));
+        Frame(150_000, (1, 203, 201));
+        Frame(150_000, (1, 203, 201));
         Assert.Equal(BEGIN, State(Assert.Single(Events(hold))));
         Frame(16_000, (1, 203, 201));
         Assert.Equal(ACTIVE, State(Assert.Single(Events(hold))));
@@ -386,7 +397,11 @@ public sealed class SystemGestureFlowTests(GuestMemoryFixture fixture) : IDispos
         Frame(16_000, (1, 200, 200));
         Events(hold);
         Events(drag);
-        Frame(600_000, (1, 200, 200));
+        // the contact stays down in updates at most 200 ms apart (FW 3.74 locks a later sample)
+        Frame(150_000, (1, 200, 200));
+        Frame(150_000, (1, 200, 200));
+        Frame(150_000, (1, 200, 200));
+        Frame(150_000, (1, 200, 200));
         Assert.Equal(BEGIN, State(Assert.Single(Events(hold))));
         Events(drag);
         Frame(16_000);

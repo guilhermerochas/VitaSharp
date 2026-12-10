@@ -47,6 +47,37 @@ public sealed partial class SystemGesture : HleModule
     [VitaSharp.Core.SaveState.SnapshotMissing] // states of builds before it: no contact was ever locked
     readonly ulong[] _seenContacts = new ulong[4];
 
+    /// <summary>
+    /// The time the host alone has spent so far (guest microseconds) that the guest's clock counted but the console
+    /// never spends: the guest waiting while the host translates or compiles a shader, loads the shader pack or builds
+    /// a pipeline (<see cref="Util.FrameLedger"/>), and the emulation's pause. Tests give their own.
+    /// </summary>
+    [VitaSharp.Core.SaveState.SnapshotIgnore] // a host clock: it starts again with every session
+    internal Func<ulong> HostStallMicroseconds = DefaultHostStallMicroseconds;
+
+    /// <summary>
+    /// The frames the game has presented so far (<see cref="Display.FramesPresented"/>). A game too slow on the host
+    /// (a weak CPU) still calls the update once per frame, one frame between updates, where on the console it runs at
+    /// its speed; only a game that stopped calling the update while its frames go on (two or more between) is late as
+    /// the console sees it. Tests give their own.
+    /// </summary>
+    [VitaSharp.Core.SaveState.SnapshotIgnore] // a count of the session's presents, not the guest's state
+    internal Func<long> PresentedFrames = static () => Display.FramesPresented;
+
+    /// <summary>The ledger's host-only causes (pipeline creation, shader translation, compilation, pack load and wait)
+    /// plus the pause, in guest microseconds (the guest's speed applied).</summary>
+    static ulong DefaultHostStallMicroseconds()
+    {
+        long ticks = Util.FrameLedger.Total(Util.FrameLedger.Cat.PipelineCreate)
+            + Util.FrameLedger.Total(Util.FrameLedger.Cat.ShaderTranslate)
+            + Util.FrameLedger.Total(Util.FrameLedger.Cat.ShaderCompile)
+            + Util.FrameLedger.Total(Util.FrameLedger.Cat.ShaderPackLoad)
+            + Util.FrameLedger.Total(Util.FrameLedger.Cat.ShaderWait)
+            + EmulationPause.PausedHostTicks;
+        double microseconds = ticks * (1_000_000.0 / System.Diagnostics.Stopwatch.Frequency) * Util.GuestClock.Speed;
+        return microseconds <= 0 ? 0 : (ulong)microseconds;
+    }
+
     static int ContactWord(int port, byte reportId) => (port << 1) | (reportId >= 64 ? 1 : 0);
 
     static ulong ContactBit(byte reportId) => 1UL << (reportId & 63);
