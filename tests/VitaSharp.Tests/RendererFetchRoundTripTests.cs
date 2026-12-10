@@ -51,8 +51,8 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     ];
 
     /// <summary>One surface and the output register format its programs are created with.</summary>
-    /// <param name="OpenBug">changes bits on release/20261129 on every read path (open bug, see the report of
-    /// test/rendererneighbours): not asserted until its fix lands, listed in the test output</param>
+    /// <param name="OpenBug">changes bits on every read path (an open bug): not asserted until its fix lands, listed in
+    /// the test output. The F16 pairs and the multisampled F32 copy were such bugs until fix/r96b; none is open now</param>
     /// <param name="LoadStoreBug">changes bits already in a scene that writes nothing (the surface's load or store,
     /// not the fetch): open bug, not asserted in the control either</param>
     /// <param name="OutputType">the identity program's declared output type (half4 unless a pair says otherwise)</param>
@@ -77,11 +77,11 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
         new("UCHAR4 on U8U8U8U8 ARGB", U8U8U8U8Argb, 4, Uchar4),
         new("UCHAR4 on U8U8U8U8 RGBA", U8U8U8U8Rgba, 4, Uchar4),
         new("UCHAR4 on U8U8U8U8 BGRA", U8U8U8U8Bgra, 4, Uchar4),
-        new("UCHAR4 on F16F16 (U32 word on halves)", F16F16Gr, 4, Uchar4, OpenBug: true),
-        new("HALF2 on F16F16", F16F16Gr, 4, Half2, OpenBug: true),
-        new("FLOAT on F16F16 (U32 word on halves)", F16F16Gr, 4, Float1, OpenBug: true),
-        new("HALF4 on F16F16F16F16", F16x4Abgr, 8, Half4, OpenBug: true),
-        new("FLOAT2 on F16F16F16F16 (U32 words on halves, Call of Duty)", F16x4Abgr, 8, Float2, OpenBug: true),
+        new("UCHAR4 on F16F16 (U32 word on halves)", F16F16Gr, 4, Uchar4),
+        new("HALF2 on F16F16", F16F16Gr, 4, Half2),
+        new("FLOAT on F16F16 (U32 word on halves)", F16F16Gr, 4, Float1),
+        new("HALF4 on F16F16F16F16", F16x4Abgr, 8, Half4),
+        new("FLOAT2 on F16F16F16F16 (U32 words on halves, Call of Duty)", F16x4Abgr, 8, Float2),
         new("UCHAR4 on F32", F32R, 4, Uchar4),
         new("HALF2 on F32", F32R, 4, Half2),
         new("FLOAT on F32", F32R, 4, Float1),
@@ -112,13 +112,6 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     private void AssertBitsKept(string? gpuQuirks, ushort multisample, bool direct)
     {
         List<string> failures = Run(gpuQuirks, multisample, fragmentEnabled: true, pairs: null, out _, direct);
-        // open bug: the multisampled copy is a float view, so a float surface's signalling NaN comes back quiet
-        // (7F800001 -> 7FC00001); fix/codblue 09c87e9b keeps that copy for real MSAA
-        if (multisample != 0)
-        {
-            failures.RemoveAll(failure => failure.Contains(" on F32", StringComparison.Ordinal));
-        }
-
         Assert.True(failures.Count == 0, string.Join(" | ", failures));
     }
 
@@ -145,7 +138,7 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
         [
             new("FLOAT on F32", F32R, 4, Float1),
             new("FLOAT2 on F32F32", F32F32Gr, 8, Float2),
-            new("HALF4 on F16F16F16F16", F16x4Abgr, 8, Half4, OpenBug: true),
+            new("HALF4 on F16F16F16F16", F16x4Abgr, 8, Half4),
             new("FLOAT on F32 again", F32R, 4, Float1),
         ];
         Run(null, 2, fragmentEnabled: true, pairs, out int foreignRawRenderings);
