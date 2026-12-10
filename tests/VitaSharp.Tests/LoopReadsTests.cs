@@ -111,6 +111,47 @@ public sealed unsafe class LoopReadsTests(GuestMemoryFixture fixture)
         }
     }
 
+    /// <summary>A sample hooks only the sampled thread: every other thread keeps running its native code. The hook
+    /// used to be global: while the watchdog sampled Jak and Daxter Collection's F3DPlaybackThread, every guest thread
+    /// left its native code for the dispatcher (one hook call a block) for 2 s at a time. Counted: the native entries
+    /// of the other thread, never the host clock.</summary>
+    [NativeFact]
+    public void ASampleLeavesTheOtherThreadsOnTheirNativeCode()
+    {
+        Map();
+        string oldMode = Jit.Mode;
+        using JitTestState.Scope jitOn = JitTestState.Enable();
+        try
+        {
+            Assert.True(Jit.Select("native"), Jit.WhyUnavailable("native"));
+            var cache = new BlockCache();
+            foreach (uint pc in new[] { CodeBase, CodeBase + 4, CodeBase + 0x1C })
+            {
+                Block block = cache.Get(pc, false);
+                Jit.Compile(block);
+                Assert.True(block.NativeEntry != 0, $"0x{pc:X8} not compiled");
+            }
+
+            using var looping = new CpuCore(new BlockCache());
+            using var other = new CpuCore(cache);
+            LoopReads.Word[]? sample = null;
+            Assert.True(LoopReads.Start(looping.State, words => sample = words, blocks: 1_000_000));
+            Prepare(other.State);
+            Assert.Equal(ExitReason.Svc, other.Run());
+            Assert.True(other.NativeEntries > 0, "the other thread left its native code while a sample ran");
+            Prepare(looping.State);
+            Assert.Equal(ExitReason.Svc, looping.Run());
+            LoopReads.Stop();
+            Assert.NotNull(sample);
+            Assert.Equal(200, sample[0].Count); // the sampled thread's reads only
+        }
+        finally
+        {
+            LoopReads.Stop();
+            Jit.Select(oldMode);
+        }
+    }
+
     /// <summary>The words around the most-read ones (the record the loop polls: an operation's state at +0x68 and its
     /// "done" word at +0x6C, its slot and links before them): one window per word that is not inside an earlier
     /// window, from <see cref="LoopReads.AroundBefore"/> bytes before to <see cref="LoopReads.AroundAfter"/> after,
