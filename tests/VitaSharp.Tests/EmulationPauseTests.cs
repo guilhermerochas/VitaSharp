@@ -18,10 +18,19 @@ public sealed class EmulationPauseTests(GuestMemoryFixture fixture)
 {
     private static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
 
+    /// <summary>The host time the guest clock reads is the test's (<see cref="GuestClock.HostTimestampForTest"/>): it
+    /// moves only by <c>host += ...</c>, and the host pause total stands still. With the real host clock a collection of
+    /// 30 ms or more during the old <c>Thread.Sleep(30)</c> (the clock leaves the host's pauses out) kept the clock where
+    /// it was, and "running again" failed on a loaded machine.</summary>
     [Fact]
     public void GuestClockStopsWhilePausedAndResumesWithoutAJump()
     {
         Assert.False(EmulationPause.IsPaused);
+        long host = Stopwatch.GetTimestamp();
+        long pauses = (long)(GC.GetTotalPauseDuration().Ticks * ((double)Stopwatch.Frequency / TimeSpan.TicksPerSecond));
+        GuestClock.HostTimestampForTest = () => Volatile.Read(ref host);
+        GuestClock.HostPauseForTest = () => pauses;
+        long ms = Stopwatch.Frequency / 1000;
         try
         {
             Assert.True(EmulationPause.Pause("test"));
@@ -29,30 +38,58 @@ public sealed class EmulationPauseTests(GuestMemoryFixture fixture)
             Assert.True(GuestClock.Frozen);
             long atPause = GuestClock.Ticks;
             long host0 = EmulationPause.ActiveHostTicks;
-            Thread.Sleep(150);
+            Volatile.Write(ref host, host + (150 * ms)); // 150 ms of host time pass while paused
+            Thread.Sleep(20); // and some real time, for the active host clock (it reads the host directly)
             Assert.Equal(atPause, GuestClock.Ticks);
             // host time spent paused is left out of the "active" host clock (audio gap statistics): it stands still
             Assert.Equal(host0, EmulationPause.ActiveHostTicks);
 
-            // after the resume the guest clock has moved at most the host time since the resume began (however slow the
-            // host): the 150 ms spent paused never reach it
-            long hostBeforeResume = Stopwatch.GetTimestamp();
+            // no host time passes from the resume to the reading: the clock goes on exactly where it stopped, so the
+            // 150 ms spent paused never reach it (the old bound was "at most the host time since the resume")
             Assert.True(EmulationPause.Resume("test"));
             Assert.False(GuestClock.Frozen);
             long afterResume = GuestClock.Ticks;
-            long hostSinceResume = Stopwatch.GetTimestamp() - hostBeforeResume;
             Assert.True(afterResume >= atPause);
-            Assert.True(afterResume - atPause <= (long)(hostSinceResume * GuestClock.Speed) + 1,
-                $"the clock jumped {Ms(afterResume - atPause):F1} ms on resume ({Ms(hostSinceResume):F1} ms of host time passed)");
-            Thread.Sleep(30);
+            Assert.True(afterResume - atPause <= 1, $"the clock jumped {Ms(afterResume - atPause):F1} ms on resume (no host time passed)");
+            Volatile.Write(ref host, host + (30 * ms));
             Assert.True(GuestClock.Ticks > afterResume); // running again
         }
         finally
         {
             EmulationPause.Resume("test cleanup");
+            // hand the clock back to the real host without a jump: stopped on the test's host time, restarted on the real one
+            EmulationPause.Pause("test cleanup");
+            GuestClock.HostTimestampForTest = null;
+            GuestClock.HostPauseForTest = null;
+            EmulationPause.Resume("test cleanup");
         }
     }
 
+    /// <summary>The clock test holds when the host spends its whole wait stopped: the guest clock leaves the host's
+    /// stop-the-world pauses out (<see cref="GuestClock"/>), so host time that passes entirely inside collections is
+    /// no time at all for it, and the host readings it sees stand where the collection began. A test that lets host
+    /// time pass by sleeping ("running again" after <c>Thread.Sleep(30)</c>) then fails on a loaded machine; one that
+    /// moves host time itself does not.</summary>
+    [Fact]
+    public void GuestClockTestHoldsWhenTheHostSpendsItsWaitInCollections()
+    {
+        long host = Stopwatch.GetTimestamp();
+        long pauses = (long)(GC.GetTotalPauseDuration().Ticks * ((double)Stopwatch.Frequency / TimeSpan.TicksPerSecond));
+        GuestClock.HostTimestampForTest = () => host;
+        GuestClock.HostPauseForTest = () => pauses;
+        try
+        {
+            GuestClockStopsWhilePausedAndResumesWithoutAJump();
+        }
+        finally
+        {
+            // hand the clock back to the real host without a jump: stopped on the stalled host, restarted on the real one
+            EmulationPause.Pause("test cleanup");
+            GuestClock.HostTimestampForTest = null;
+            GuestClock.HostPauseForTest = null;
+            EmulationPause.Resume("test cleanup");
+        }
+    }
     /// <summary>A guest wait on the GPU counts only the time the emulation ran: a wait that spans the pause menu was
     /// charged whole, and the capture blamed the GPU for a 2.7 s pause (Uncharted, 14/11).</summary>
     [Fact]

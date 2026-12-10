@@ -138,17 +138,48 @@ public class MaliDeviceTests
     [Fact]
     public void ScriptedPadReadsLiveSteps()
     {
+        ReadLiveSteps(() => Thread.Sleep(20));
+    }
+
+    /// <summary>Longer than the 5 s of host time the live-file wait used to allow: the host stops running the test
+    /// thread for this long (a loaded machine, a long collection).</summary>
+    private const int HostStallMs = 5_250;
+
+    /// <summary>The live file is read on the pad's clock, so the test's result never depends on the host clock: a
+    /// stall of the test thread between two looks at the pad (<see cref="HostStallMs"/>) still ends with the file
+    /// read.</summary>
+    [Fact]
+    public void ScriptedPadReadsLiveStepsAfterAHostStall()
+    {
+        bool stalled = false;
+        ReadLiveSteps(() =>
+        {
+            Thread.Sleep(stalled ? 20 : HostStallMs);
+            stalled = true;
+        });
+    }
+
+    /// <summary>Writes a live file and looks at the pad until it is read, running <paramref name="betweenLooks"/>
+    /// between two looks.</summary>
+    private static void ReadLiveSteps(Action betweenLooks)
+    {
         string path = Path.Combine(Path.GetTempPath(), $"vs_live_{Environment.ProcessId}_{Guid.NewGuid():N}.txt");
         var pad = new ScriptedPad("") { LivePath = path };
         Assert.Equal(VitaButtons.None, pad.Apply(ControllerState.Neutral).Buttons);
         File.WriteAllText(path, "circle@0:100" + Environment.NewLine + "start@50");
-        // the file is polled every 0.25 s
-        DateTime until = DateTime.UtcNow.AddSeconds(5);
-        while (pad.Count == 0 && DateTime.UtcNow < until)
+        // the file is polled every 0.25 s of the pad's clock; the host time only guards against a hang (a 5 s limit
+        // could run out on a loaded machine before the poll came)
+        HleHarness.Until(() =>
         {
             pad.Apply(ControllerState.Neutral);
-            Thread.Sleep(20);
-        }
+            if (pad.Count > 0)
+            {
+                return true;
+            }
+
+            betweenLooks();
+            return false;
+        }, "the live file to be read");
         Assert.Equal(2, pad.Count);
         Assert.False(File.Exists(path));
         Assert.Equal(VitaButtons.Circle, pad.Apply(ControllerState.Neutral).Buttons);

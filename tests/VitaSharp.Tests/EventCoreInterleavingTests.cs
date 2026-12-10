@@ -37,16 +37,34 @@ public sealed class EventCoreInterleavingTests(GuestMemoryFixture fixture) : IDi
     /// <summary>Waits for a step the calls make happen at once; the host time only bounds how long a broken build hangs.</summary>
     private static void Soon(Func<bool> done, string what)
     {
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        while (!done())
+        // the host time only guards against a hang (HleHarness.Until, 2 min): a 10 s limit could run
+        // out on a loaded machine before a thread that has the step to make got a core
+        HleHarness.Until(done, what);
+    }
+
+    /// <summary>Longer than the 10 s of host time the wait used to allow: the host stops running the test thread for
+    /// this long (a loaded machine, a long collection).</summary>
+    private const int HostStallMs = 10_250;
+
+    /// <summary>The wait's result never depends on the host clock: a step that is there when the host runs the test
+    /// again after a stall counts, whatever the stall cost in host time. The first look at the step comes back after
+    /// <see cref="HostStallMs"/> (a host stall, not a missing step); the second finds it.</summary>
+    [Fact]
+    public void SoonCountsAStepFoundAfterAHostStall()
+    {
+        int looks = 0;
+        Soon(() =>
         {
-            if (watch.ElapsedMilliseconds > 10_000)
+            looks++;
+            if (looks == 1)
             {
-                throw new Xunit.Sdk.XunitException($"never reached: {what}");
+                Thread.Sleep(HostStallMs);
+                return false;
             }
 
-            Thread.Sleep(1);
-        }
+            return true;
+        }, "the step after a host stall");
+        Assert.Equal(2, looks);
     }
 
     private sealed class MultiCall
