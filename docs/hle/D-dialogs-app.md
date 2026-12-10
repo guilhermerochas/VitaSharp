@@ -1244,8 +1244,10 @@ erros da regra comum acima (0x80100620, ou 0x80100600 com `eventParam == NULL`),
 #### sceAppMgrWorkDirMountById
 - [x] **Prioridade:** P1 · **Biblioteca:** SceAppMgrUser · **NID:** 0x80E86E42
 - **Protótipo:** `int sceAppMgrWorkDirMountById(int id, const char *titleId, char *mountPoint);` (`psp2/appmgr.h`)
-- **Comportamento:** 205 = `ux0:cache/<titleId>` (titleId com 9 chars exatos; é o `cache0:` de outro título);
-  207 = `ux0:temp/app_work/<titleId>/rec`.
+- **Comportamento:** 205 = `ux0:cache/<título do PRÓPRIO processo>`: o SceAppMgr 3.74 (FUN_81020348) confere a forma do
+  titleId (9 chars) e monta o cache do chamador, ignorando o título pedido (é o `cache0:` do apputil, chamado de dentro
+  do jogo); a checagem do chamador (SceSblACMgrForDriver 456DA7AC) não recusa nenhuma classe que o emulador carrega;
+  207 = `ux0:temp/app_work/<titleId>/rec`. A pasta é criada antes de montar; o log diz o título montado.
 - **Retorno/erros:** 0; `PARAM` para id/titleId inválido.
 - **Estruturas:** —
 - **Implementação no VitaSharp:** `SystemMisc`.

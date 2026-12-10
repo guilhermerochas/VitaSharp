@@ -13,6 +13,7 @@
 #include <psp2/common_dialog.h>
 #include <psp2/display.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
 #include <psp2/ime_dialog.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
@@ -684,6 +685,45 @@ static void check_appmgr(void)
 }
 
 /*
+ * The application cache mount (sceAppMgrWorkDirMountById 205, what apputil's cache0: mount calls from inside a game).
+ * SceAppMgr 3.74 checks the title's form, then mounts ux0:cache/<the calling process's title>: asked with another
+ * title, this app still gets its own cache. A file written through the mount shows up under ux0:cache/VSTEST001 and
+ * not under the title asked.
+ */
+#define CACHE_OTHER_TITLE "ABCD12345"
+
+static void check_appmgr_cache_mount(void)
+{
+    char cacheMount[16];
+    memset(cacheMount, 0, sizeof(cacheMount));
+    int mountResult = sceAppMgrWorkDirMountById(205, CACHE_OTHER_TITLE, cacheMount);
+    int writeResult = -1;
+    if (mountResult == 0)
+    {
+        char probePath[48];
+        snprintf(probePath, sizeof(probePath), "%sappmgr_cache_probe.txt", cacheMount);
+        SceUID probe = sceIoOpen(probePath, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+        if (probe >= 0)
+        {
+            writeResult = sceIoWrite(probe, "own", 3);
+            sceIoClose(probe);
+        }
+    }
+
+    SceIoStat ownStat;
+    SceIoStat otherStat;
+    int ownResult = sceIoGetstat("ux0:cache/" VSTEST_TITLE_ID "/appmgr_cache_probe.txt", &ownStat);
+    int otherResult = sceIoGetstat("ux0:cache/" CACHE_OTHER_TITLE "/appmgr_cache_probe.txt", &otherStat);
+    sceIoRemove("ux0:cache/" VSTEST_TITLE_ID "/appmgr_cache_probe.txt");
+    int umountResult = mountResult == 0 ? sceAppMgrUmount(cacheMount) : -1;
+    result_check(AREA, "appmgr_cache_mount_own_title",
+                 mountResult == 0 && writeResult == 3 && ownResult >= 0 && otherResult < 0 && umountResult == 0,
+                 "205 0x%08X mount '%s' write %d own 0x%08X other 0x%08X umount 0x%08X", (unsigned int)mountResult,
+                 cacheMount, writeResult, (unsigned int)ownResult, (unsigned int)otherResult,
+                 (unsigned int)umountResult);
+}
+
+/*
  * Launch requests by URI. SceAppMgr 3.74 (0x8100dda0) queues the URI on a new application entry with the
  * SceAppMgrLaunchParam's +0x10 callback, which it notifies with 0 when the launched application takes the parameter and
  * with 0x8080201B when the entry goes away with the parameter still queued (0x810121fc). A scheme nothing handles
@@ -1018,6 +1058,7 @@ void test_system_run(bool withDialogs)
         check_avconfig_hdmi_system_only();
         check_psm_only_module();
         check_appmgr();
+        check_appmgr_cache_mount();
         check_appmgr_launch_by_uri();
         check_mgvideo_refused();
         check_marlin_refused();

@@ -110,14 +110,44 @@ public sealed partial class AppMgr : HleModule
         return MountAlias($"am{id}", rel, mountPoint);
     }
 
+    /// <summary>(int id, const char *titleId, char mountPoint[16]). SceAppMgr 3.74 (FUN_81020348, read in the module,
+    /// study only) checks the title's form, then for 205 mounts ux0:cache/&lt;the calling process's title&gt; (the
+    /// process entry's title replaces the argument's path), so a title only ever gets its own cache; 207 mounts
+    /// ux0:temp/app_work/&lt;the argument&gt;/rec. The caller check of 205 (SceSblACMgrForDriver 456DA7AC) is not
+    /// modeled as a refusal: apputil 3.74's cache0: mount calls 205 from inside a store game, so it passes for every
+    /// class the emulator loads (games, homebrew, PSM, system programs).</summary>
     [Hle]
     int sceAppMgrWorkDirMountById(int id, string titleId, uint mountPoint)
     {
-        if (titleId.Length != 9 || !Io.SafePath.IsName(titleId)) return ERR_PARAM;
-        string? rel = id switch { 205 => Io.FirmwareLayout.ApplicationCache.Relative(titleId), 207 => $"ux0/temp/app_work/{titleId}/rec", _ => null };
-        if (rel == null) return ERR_PARAM;
+        if (titleId.Length != 9 || !Io.SafePath.IsName(titleId))
+        {
+            return ERR_PARAM;
+        }
+
+        string? rel = id switch
+        {
+            205 => Io.FirmwareLayout.ApplicationCache.Relative(CallerTitleId()),
+            207 => $"ux0/temp/app_work/{titleId}/rec",
+            _ => null,
+        };
+        if (rel == null)
+        {
+            return ERR_PARAM;
+        }
+
+        if (id == 205)
+        {
+            Log.Info($"sceAppMgrWorkDirMountById(205): {Io.FirmwareLayout.ApplicationCache.Guest(CallerTitleId())} (the caller's own cache; title asked {titleId})");
+        }
+
+        // appmgr makes the folder before it mounts it (FUN_81019698 with 1: getstat, then mkdir of each missing part)
+        Directory.CreateDirectory(Path.Combine(Emu.Options.FsRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
         return MountAlias($"am{id}", rel, mountPoint);
     }
+
+    /// <summary>The calling process's title as appmgr's process entry keeps it: the title the launch named for the
+    /// process (a PSM title for its runtime, a PSP bubble's for the PSP emulator), else the application's own.</summary>
+    string CallerTitleId() => Emu.LaunchedTitleId ?? Emu.PsmLaunchTitleId ?? Emu.TitleId;
 
     /// <summary>
     /// Trophy data mounts, used by the shell's trophy server (shell.self, FW 3.74; the HLE SceNpTrophy keeps its own

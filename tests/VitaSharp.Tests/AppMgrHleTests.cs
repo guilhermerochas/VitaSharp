@@ -230,6 +230,9 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
 
         string device = GuestMemory.ReadCString(cache, 16);
         Assert.Equal("am205:", device);
+        // appmgr makes the folder before it mounts it
+        Assert.True(Directory.Exists(FirmwareLayout.ApplicationCache.Host(_root, ownCache)));
+        Assert.False(Directory.Exists(FirmwareLayout.ApplicationCache.Host(_root, "ABCD12345")));
         Assert.Equal(Path.Combine(FirmwareLayout.ApplicationCache.Host(_root, ownCache), "a.bin"), emu.Vfs.Resolve(device + "a.bin"));
         Assert.Contains(lines, l => l.Contains($"sceAppMgrWorkDirMountById(205): ux0:cache/{ownCache}") && l.Contains("ABCD12345"));
         // 207 still takes the title it is given
