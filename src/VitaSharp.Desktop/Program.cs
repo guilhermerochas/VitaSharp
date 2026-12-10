@@ -1157,7 +1157,7 @@ public static class Program
         Console.WriteLine("  install <game.pkg> <work.bin|.rif|zRIF>   install a PS Vita package into the virtual ux0");
         Console.WriteLine("  install <psp-or-ps1.pkg> [<your .rif>] [--act=<act.dat>]  install a PSP / PSone Classic package (your own license optional)");
         Console.WriteLine("  install <game.vpk|.zip> [--license=<work.bin|.rif>] [--force]");
-        Console.WriteLine("  install <card.vci>                         install the game of a game card image into ux0:app");
+        Console.WriteLine("  install <card.vci>                         install the game of a game card image into the virtual ux0");
         Console.WriteLine("                                       install a VPK/content zip (app, patch or add-on, by param.sfo category)");
         Console.WriteLine("  install-firmware <PSVUPDAT.PUP>       install the official system software (os0/vs0/sa0/pd0) into the data folder");
         Console.WriteLine("  install-firmware <folder>|--vita3k   copy a firmware already installed elsewhere (e.g. Vita3K's)");

@@ -178,7 +178,7 @@ public static class VciInstaller
                                                        && e.Path.StartsWith(licencePrefix, StringComparison.OrdinalIgnoreCase)
                                                        && e.Path.EndsWith(".rif", StringComparison.OrdinalIgnoreCase))
                                            .OrderBy(e => e.Path, StringComparer.Ordinal).FirstOrDefault()
-            ?? throw new InvalidDataException($"The card has no licence for {titleId} (gro0:license/app/{titleId}/*.rif): its title key cannot be derived");
+            ?? throw new InvalidDataException($"The card has no licence for {titleId} (the .rif of its licence folder): its title key cannot be derived");
         byte[] cardLicence = Read(gro0, licenceEntry);
         byte[] klicensee = DeriveKlicensee(cardKeys, cardLicence);
         string contentId = sfo.ContentId.Length > 0 ? sfo.ContentId : Encoding.ASCII.GetString(cardLicence, 0x10, 0x30).TrimEnd('\0');
@@ -248,7 +248,7 @@ public static class VciInstaller
                          .Select(static e => e.Path[4..]).ToList();
         if (ids.Count == 0)
         {
-            throw new InvalidDataException("The card's gro0 has no application (gro0:app is empty or missing)");
+            throw new InvalidDataException("The card's gro0 has no application (its application folder is empty or missing)");
         }
 
         if (ids.Count > 1)
