@@ -30,10 +30,19 @@ public sealed class TouchGesturePrimitiveIdTests(GuestMemoryFixture fixture) : I
     private const int NotFound = unchecked((int)0x80890005);
 
     private readonly HleHarness _harness = new(fixture, "gstfb");
+
+    /// <summary>The guest's time is the test's: each game frame is one 60 Hz frame of guest time, and the peeks of the
+    /// screens in between take none, so libsystemgesture's 200 ms panel delay lock (FW 3.74) never depends on how fast
+    /// the host runs the steps.</summary>
+    private readonly ControlledGuestClock _clock = ControlledGuestClock.Stop();
     private readonly ScriptedInput _input = new();
     private int _hostContact = 100;
 
-    public void Dispose() => _harness.Dispose();
+    public void Dispose()
+    {
+        _clock.Dispose();
+        _harness.Dispose();
+    }
 
     private sealed class ScriptedInput : IInputBackend
     {
@@ -56,6 +65,7 @@ public sealed class TouchGesturePrimitiveIdTests(GuestMemoryFixture fixture) : I
     /// </summary>
     private List<Lookup> GameFrame(uint data, uint events, int port = 0)
     {
+        _clock.Advance(16_667);
         Assert.Equal(1, Call(TouchModule, "sceTouchPeek", port, data, 1u));
         uint front = port == 0 ? data : 0;
         uint back = port == 1 ? data : 0;
