@@ -100,6 +100,12 @@ public sealed class Watchdog : IDisposable
             {
                 Log.Info($"[watchdog] {note}");
             }
+
+            // a busy thread that draws the frames it presents: why no STALL was reported
+            if (_framesWithoutProgress.TakeDrawingNote() is { } drawing)
+            {
+                Log.Info($"[watchdog] {drawing}");
+            }
             // F9 turned debug mode on: the periodic audio lines count from now (AudioDiagnostics logged a snapshot)
             if (DebugMode.Enabled && !_debugWas)
             {

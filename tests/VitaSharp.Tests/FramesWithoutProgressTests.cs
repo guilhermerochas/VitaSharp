@@ -580,6 +580,7 @@ public sealed class FramesWithoutProgressTests(GuestMemoryFixture fixture) : IDi
 
                 // an average of 600 calls a frame, then 30,000 a frame for 10 s at 20 frames a second
                 var lines = new List<string>();
+                var notes = new List<string>();
                 for (int window = 0; window < 208; window++)
                 {
                     Volatile.Write(ref callsPerFrame, window < 8 ? 600 : 30_000);
@@ -591,9 +592,18 @@ public sealed class FramesWithoutProgressTests(GuestMemoryFixture fixture) : IDi
                     {
                         lines.Add(line);
                     }
+
+                    if (watch.TakeDrawingNote() is { } note)
+                    {
+                        notes.Add(note);
+                    }
                 }
 
                 Assert.Empty(lines);
+                // the log says why: once, as the thread became busy
+                string drawing = Assert.Single(notes);
+                Assert.StartsWith($"busy but presenting 20 frames/s: {WaitGraph.Named(drawer.Thread)} makes ", drawing);
+                Assert.EndsWith(" HLE calls per frame, 10000 of them draws: no hot loop, no STALL", drawing);
                 Assert.Null(VitaSharp.Core.Cpu.CpuCore.BlockHook); // not sampled either
             }
             finally

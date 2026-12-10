@@ -2698,6 +2698,7 @@ public sealed partial class Gxm : HleModule
     [Hle]
     int sceGxmDraw(uint ctx, uint primType, uint indexType, uint indexData, uint indexCount)
     {
+        GuestThread.NoteGpuDraw(); // the watchdog tells a drawing thread from a spinning one
         var c = Ctx(ctx);
         if (c == null) return ERR_INVALID_POINTER;
         return DrawImmediate(c, primType, indexType, indexData, indexCount, 1);
@@ -2706,6 +2707,7 @@ public sealed partial class Gxm : HleModule
     [Hle]
     int sceGxmDrawInstanced(uint ctx, uint primType, uint indexType, uint indexData, uint indexCount, uint indexWrap)
     {
+        GuestThread.NoteGpuDraw(); // the watchdog tells a drawing thread from a spinning one
         var c = Ctx(ctx);
         if (c == null) return ERR_INVALID_POINTER;
         if (indexWrap == 0 || indexCount % indexWrap != 0) return ERR_INVALID_VALUE;
@@ -2929,6 +2931,7 @@ public sealed partial class Gxm : HleModule
     [Hle]
     int sceGxmDrawPrecomputed(uint ctx, uint draw)
     {
+        GuestThread.NoteGpuDraw(); // the watchdog tells a drawing thread from a spinning one
         var c = Ctx(ctx);
         if (c == null || draw == 0) return ERR_INVALID_POINTER;
         if (!c.Deferred && !c.InScene) return ERR_NOT_WITHIN_SCENE;
