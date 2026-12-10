@@ -5,6 +5,7 @@ using VitaSharp.Core.Hle.Modules;
 using VitaSharp.Core.Io;
 using VitaSharp.Core.Loader.Self;
 using VitaSharp.Core.Memory;
+using VitaSharp.Core.Util;
 
 namespace VitaSharp.Tests;
 
@@ -207,6 +208,36 @@ public sealed class AppMgrHleTests(GuestMemoryFixture fixture) : IDisposable
         Assert.Equal("trophy_sys0:", GuestMemory.ReadCString(conf, 16));
         Assert.Equal(0, Call<int>(mgr, "sceAppMgrAppDataMount", 100, photo));
         Assert.Equal(0, Call<int>(mgr, "sceAppMgrWorkDirMountById", 205, "PCSA00001", cache));
+    }
+
+    /// <summary>SceAppMgr 3.74 (FUN_81020348, the kernel side of sceAppMgrWorkDirMountById): 205 checks the argument's
+    /// form, then mounts ux0:cache/&lt;the CALLING process's title&gt; (the process entry's title, sprintf'd over the
+    /// argument's path); the title passed is never the one mounted. 207 keeps the argument's title
+    /// (ux0:temp/app_work/&lt;id&gt;/rec). A store game (apputil's cache0: mount calls 205 from inside a game, so the
+    /// caller check 456DA7AC passes for it), a homebrew and a PSM title all get their own cache.</summary>
+    [Theory]
+    [InlineData(GameAuthorityId, false, "PCSA00001", null, "PCSA00001")]
+    [InlineData(SafeHomebrewAuthorityId, false, "VSHB00001", null, "VSHB00001")]
+    [InlineData(PsmProgramAuthorityId, false, "PCSI00011", "NPPA00120", "NPPA00120")]
+    public void WorkDirMountById205MountsTheCallersOwnCache(ulong authorityId, bool systemClass, string titleId, string? psmTitleId, string ownCache)
+    {
+        (AppMgr mgr, Emulator emu) = MakeAs(authorityId, systemClass);
+        SetBacking(emu, "TitleId", titleId);
+        typeof(Emulator).GetField("_psmLaunchTitleId", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(emu, psmTitleId);
+        uint cache = Alloc(16), work = Alloc(16);
+
+        List<string> lines = LogCapture.Lines(LogLevel.Info, () => Assert.Equal(0, Call<int>(mgr, "sceAppMgrWorkDirMountById", 205, "ABCD12345", cache)));
+
+        string device = GuestMemory.ReadCString(cache, 16);
+        Assert.Equal("am205:", device);
+        // appmgr makes the folder before it mounts it
+        Assert.True(Directory.Exists(FirmwareLayout.ApplicationCache.Host(_root, ownCache)));
+        Assert.False(Directory.Exists(FirmwareLayout.ApplicationCache.Host(_root, "ABCD12345")));
+        Assert.Equal(Path.Combine(FirmwareLayout.ApplicationCache.Host(_root, ownCache), "a.bin"), emu.Vfs.Resolve(device + "a.bin"));
+        Assert.Contains(lines, l => l.Contains($"sceAppMgrWorkDirMountById(205): ux0:cache/{ownCache}") && l.Contains("ABCD12345"));
+        // 207 still takes the title it is given
+        Assert.Equal(0, Call<int>(mgr, "sceAppMgrWorkDirMountById", 207, "ABCD12345", work));
+        Assert.Equal(Path.Combine(_root, "ux0", "temp", "app_work", "ABCD12345", "rec", "a.bin"), emu.Vfs.Resolve("am207:a.bin"));
     }
 
     /// <summary>FW 3.74 appmgr asks ksceSblACMgrIsNonGameProgram (capability bit 3) about the caller of the mount of 112
