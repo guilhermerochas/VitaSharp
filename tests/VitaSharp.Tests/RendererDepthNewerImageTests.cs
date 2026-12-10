@@ -42,11 +42,11 @@ public sealed class RendererDepthNewerImageTests(GuestMemoryFixture fx)
         Result always = Run("newerdepth-always", gpuQuirks, gpuProfile, DepthAlways, loadIntoTheShortImage: false);
 
         Assert.False(Rows(never, 0, H).SequenceEqual(Rows(always, 0, H)), "scene 1 and scene 3 draw the same colours: the case cannot tell them apart");
-        Assert.Equal(1L, greater.SeedsCopied);
         Assert.True(Rows(greater, 0, ShortH).SequenceEqual(Rows(never, 0, ShortH)),
             "the GREATER draw passed over the overlap: the 64x64 image kept its own depth (0.625) instead of loading what the newer 64x32 image stored (0.875)");
         Assert.True(Rows(greater, ShortH, H).SequenceEqual(Rows(always, ShortH, H)),
             "the GREATER draw failed outside the overlap: the rest of the 64x64 image lost its own depth (0.625)");
+        Assert.Equal(1L, greater.SeedsCopied);
     }
 
     /// <summary>

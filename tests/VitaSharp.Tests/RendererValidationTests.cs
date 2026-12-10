@@ -169,7 +169,6 @@ public sealed class RendererValidationTests(GuestMemoryFixture fx)
         }
 
         Assert.False(VulkanLoader.CustomDriverLoaded);
-        Assert.Equal(6L, barriers);
         string[] errors;
         lock (sink.Lines)
         {
@@ -177,6 +176,7 @@ public sealed class RendererValidationTests(GuestMemoryFixture fx)
         }
 
         Assert.True(errors.Length == 0, $"{errors.Length} validation errors:\n" + string.Join("\n", errors.Take(30)));
+        Assert.Equal(6L, barriers);
     }
 
     /// <summary>
