@@ -56,6 +56,8 @@ public sealed unsafe partial class VulkanRenderer
         public byte Prim, Msaa;     // msaa: 0 off, 1 supersampled 2x, 2/4 native samples
         public byte Flags;          // DrVsFailed | DrFsFailed | DrHasBlend
         public byte TexCount;
+        public byte ClipPlanes;     // user clip planes of the vertex program (vo1 bits 0-7)
+        public byte ClipWritten, ClipFilled; // gl_ClipDistance elements the vertex shader writes / fills with 1.0 (ShaderGenerator.ClipDistances)
         public ulong Vs, Fs, VsHint, FsHint;
         public uint RtAddr, RtFormat, DsAddr;
         public ushort RtW, RtH, DsW, DsH;
@@ -155,6 +157,10 @@ public sealed unsafe partial class VulkanRenderer
         e.Blend = blend.GetValueOrDefault();
         e.TexCount = 0;
         e.Vs = d.VertexProgram.Info.Program.Hash;
+        e.ClipPlanes = (byte)d.VertexProgram.Info.Program.VertexOutputs1;
+        Core.Gxm.Shader.ShaderGenerator.ClipDistanceLayout clipLayout = Core.Gxm.Shader.ShaderGenerator.ClipDistances(e.ClipPlanes, _generatorOptions.FarPlane);
+        e.ClipWritten = clipLayout.Written;
+        e.ClipFilled = clipLayout.Filled;
         e.Fs = d.FragmentProgram.Info.Program.Hash;
         e.VsHint = vs.HintKey;
         e.FsHint = fs.HintKey;
@@ -669,6 +675,20 @@ public sealed unsafe partial class VulkanRenderer
         sb.Append(invariant, $" fmt=0x{drScene.RtFormat:X8} rtsize={drScene.RtW}x{drScene.RtH} st=0x{drScene.St:X8} dsfmt=0x{drScene.DsFormat:X8} store={(drScene.Flags & DrScStore) != 0} bgStencil={drScene.BgStencil} gamma={(drScene.Flags & DrScGamma) != 0} path={MsaaName(drScene.Msaa)} scale={drScene.Scale:0.##}\n");
     }
 
+    /// <summary>F8: the gl_ClipDistance elements the draw's vertex shader writes (" cd=written/filled:size", masks in
+    /// hex, bit k = element k, element 0 the far plane; filled = written 1.0 for a plane the program does not output
+    /// below its highest one), next to ucp=; nothing when no element is written (far plane not a clip distance).</summary>
+    internal static void AppendClipDistances(StringBuilder sb, CultureInfo invariant, byte written, byte filled)
+    {
+        if (written == 0)
+        {
+            return;
+        }
+
+        int size = 32 - System.Numerics.BitOperations.LeadingZeroCount((uint)written);
+        sb.Append(invariant, $" cd={written:X2}/{filled:X2}:{size}");
+    }
+
     private static void AppendDraw(StringBuilder sb, CultureInfo invariant, in DrDraw drDraw, DrFrameShot drFrameShot, long texBase, long present)
     {
         DrawState drawState = drDraw.State;
@@ -689,6 +709,12 @@ public sealed unsafe partial class VulkanRenderer
             sb.Append(invariant, $" {((drTex.Unit & 0x80) != 0 ? "vt" : "t")}{drTex.Unit & 0x7F}=0x{x.DataAddress:X8}:{x.Format:X8}:{x.Width}x{x.Height}:T{x.TextureType >> 29}:S{x.StrideBytes}:G{x.GammaMode}:F{x.MagFilter}{x.MinFilter}{x.MipFilter}:B{x.LodBias}:L{x.LodMin}:M{x.MipCount}:A{x.UAddr}{x.VAddr}:W0={x.W0:X8}:Z{x.Swizzle}:K{SrcName(drTex.Src, drTex.SrcAddr)}{ScaleTag(drTex.Scale, drTex.ReadScale)}");
         }
         sb.Append(invariant, $" vh={drDraw.VsHint:X16} fh={drDraw.FsHint:X16} scene={(drDraw.Scene == 0xFFFF ? "-" : drDraw.Scene.ToString(invariant))} rtsize={drDraw.RtW}x{drDraw.RtH}");
+        if (drDraw.ClipPlanes != 0)
+        {
+            sb.Append(invariant, $" ucp={drDraw.ClipPlanes:X2}");
+            AppendClipDistances(sb, invariant, drDraw.ClipWritten, drDraw.ClipFilled);
+        }
+
         if ((drDraw.Flags & (DrVsFailed | DrFsFailed)) != 0)
         {
             sb.Append($" FAILED={((drDraw.Flags & DrVsFailed) != 0 ? "vs" : "")}{((drDraw.Flags & DrFsFailed) != 0 ? "fs" : "")}");

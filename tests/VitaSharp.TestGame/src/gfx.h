@@ -135,5 +135,8 @@ void gfx_draw_rect_z_program(SceGxmFragmentProgram *fragment, float x, float y, 
  * from F32x4 attributes, 8 floats per vertex, with the plain texture fragment program: a post-processing quad placed by
  * its vertices; false when the program could not be made. */
 bool gfx_draw_textured_clip(const float *vertices, int count, const SceGxmTexture *texture);
+/* Draws triangles given in clip coordinates (x, y, z, w per vertex) in one colour through a vertex program with the
+ * user clip planes `planes` (vertex outputs 1 bits 0-7) whose distances are the vertex components in plane order. */
+bool gfx_draw_clip_planes(uint32_t planes, const float *clipVertices, int count, uint32_t color);
 
 #endif

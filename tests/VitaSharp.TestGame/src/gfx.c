@@ -1273,3 +1273,134 @@ void gfx_draw_rect_z_program(SceGxmFragmentProgram *fragment, float x, float y, 
     sceGxmSetVertexStream(g_context, 0, gpuVertices);
     draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, 6);
 }
+
+/*
+ * Vertex programs with user clip planes. No freely distributable shader compiler emits clip-plane outputs, so the
+ * program is built here, the same minimal GXP as the renderer tests' (RendererRasterStateTests.ClipPlaneVertexGxp):
+ * one F32x4 attribute "pos" in pa0, three VMOV.F32 instructions writing it to o0-o3 (position), o4-o7 (texture
+ * coordinate 0) and o8-o11, the registers the plane distances are read from in plane order (vertex outputs 1 bits
+ * 0-7). Plane k active, in plane order, reads the k-th vertex component.
+ */
+#define CLIP_GXP_CODE_OFFSET 0x100
+#define CLIP_GXP_CODE_COUNT 3
+#define CLIP_GXP_SIZE (CLIP_GXP_CODE_OFFSET + CLIP_GXP_CODE_COUNT * 8)
+#define CLIP_PROGRAM_CACHE 8
+
+typedef struct ClipProgram
+{
+    bool used;
+    uint32_t planes;
+    SceGxmShaderPatcherId id;
+    SceGxmVertexProgram *program;
+    uint8_t gxp[CLIP_GXP_SIZE] __attribute__((aligned(16)));
+} ClipProgram;
+
+static ClipProgram g_clipPrograms[CLIP_PROGRAM_CACHE];
+
+/* VMOV.F32 o[dest..dest+3] = pa0..pa3, swizzle XYZW (UsseEncoding.MovF32OutputFromPa in the test suite). */
+static const uint64_t CLIP_GXP_CODE[CLIP_GXP_CODE_COUNT] = {
+    0x3880152183000000ull,
+    0x3880152183080000ull,
+    0x3880152183100000ull,
+};
+
+static void put32(uint8_t *data, int offset, uint32_t value)
+{
+    data[offset] = (uint8_t)value;
+    data[offset + 1] = (uint8_t)(value >> 8);
+    data[offset + 2] = (uint8_t)(value >> 16);
+    data[offset + 3] = (uint8_t)(value >> 24);
+}
+
+static void build_clip_gxp(uint8_t *data, uint32_t planes)
+{
+    memset(data, 0, CLIP_GXP_SIZE);
+    put32(data, 0, 0x00505847);                  /* "GXP\0" */
+    put32(data, 8, CLIP_GXP_SIZE);
+    put32(data, 0x2C, 0x60 - 0x2C);              /* varyings at 0x60 */
+    put32(data, 0x60 + 16, planes);              /* vertex outputs 1: the user clip planes */
+    put32(data, 0x60 + 20, 7);                   /* vertex outputs 2: texture coordinate 0, four components */
+    put32(data, 0x24, 1);                        /* one parameter */
+    put32(data, 0x28, 0x80 - 0x28);              /* parameters at 0x80 */
+    put32(data, 0x80, 0x90 - 0x80);              /* its name at 0x90 */
+    data[0x84] = 0;                              /* attribute, F32 */
+    data[0x85] = 4;                              /* four components, container 0 */
+    put32(data, 0x88, 1);                        /* array size */
+    put32(data, 0x8C, 0);                        /* resource index: pa0 */
+    memcpy(data + 0x90, "pos", 4);
+    put32(data, 0x3C, CLIP_GXP_CODE_COUNT);
+    put32(data, 0x40, CLIP_GXP_CODE_OFFSET - 0x40); /* primary program */
+    for (int index = 0; index < CLIP_GXP_CODE_COUNT; index++)
+    {
+        put32(data, CLIP_GXP_CODE_OFFSET + index * 8, (uint32_t)CLIP_GXP_CODE[index]);
+        put32(data, CLIP_GXP_CODE_OFFSET + index * 8 + 4, (uint32_t)(CLIP_GXP_CODE[index] >> 32));
+    }
+}
+
+static SceGxmVertexProgram *clip_vertex_program(uint32_t planes)
+{
+    for (int index = 0; index < CLIP_PROGRAM_CACHE; index++)
+    {
+        if (g_clipPrograms[index].used && g_clipPrograms[index].planes == planes)
+        {
+            return g_clipPrograms[index].program;
+        }
+    }
+    for (int index = 0; index < CLIP_PROGRAM_CACHE; index++)
+    {
+        ClipProgram *entry = &g_clipPrograms[index];
+        if (entry->used)
+        {
+            continue;
+        }
+        build_clip_gxp(entry->gxp, planes);
+        const SceGxmProgram *gxp = (const SceGxmProgram *)entry->gxp;
+        if (!register_program(gxp, "clip_planes_v", &entry->id))
+        {
+            return NULL;
+        }
+        SceGxmVertexAttribute attribute;
+        attribute.streamIndex = 0;
+        attribute.offset = 0;
+        attribute.format = SCE_GXM_ATTRIBUTE_FORMAT_F32;
+        attribute.componentCount = 4;
+        attribute.regIndex = 0;
+        SceGxmVertexStream stream;
+        stream.stride = 4 * sizeof(float);
+        stream.indexSource = SCE_GXM_INDEX_SOURCE_INDEX_16BIT;
+        int result = sceGxmShaderPatcherCreateVertexProgram(g_patcher, entry->id, &attribute, 1, &stream, 1,
+                                                            &entry->program);
+        if (result < 0)
+        {
+            log_line("gfx: clip-plane vertex program %02X failed: 0x%08X", (unsigned int)planes, (unsigned int)result);
+            return NULL;
+        }
+        entry->used = true;
+        entry->planes = planes;
+        return entry->program;
+    }
+    log_line("gfx: clip-plane vertex program cache full");
+    return NULL;
+}
+
+bool gfx_draw_clip_planes(uint32_t planes, const float *clipVertices, int count, uint32_t color)
+{
+    if (count <= 0 || count > INDEX_COUNT)
+    {
+        return false;
+    }
+    SceGxmVertexProgram *vertex = clip_vertex_program(planes);
+    float *gpuVertices = (float *)gfx_frame_alloc((size_t)count * 4 * sizeof(float), 16);
+    SceGxmFragmentProgram *fragment = fragment_program(FRAGMENT_CLEAR, g_blend, g_target.msaa);
+    if (vertex == NULL || gpuVertices == NULL || fragment == NULL)
+    {
+        return false;
+    }
+    memcpy(gpuVertices, clipVertices, (size_t)count * 4 * sizeof(float));
+    sceGxmSetVertexProgram(g_context, vertex);
+    sceGxmSetFragmentProgram(g_context, fragment);
+    set_fragment_color(g_clearColorParam, color);
+    sceGxmSetVertexStream(g_context, 0, gpuVertices);
+    draw_sequential(SCE_GXM_PRIMITIVE_TRIANGLES, count);
+    return true;
+}

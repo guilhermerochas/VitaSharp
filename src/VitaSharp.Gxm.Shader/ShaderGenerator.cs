@@ -305,11 +305,37 @@ public static class ShaderGenerator
     /// Version of the translator output. Persistent shader caches are keyed by it: bump it whenever a change to the
     /// USSE translation or to this generator alters the GLSL (or its metadata) produced for an existing program.
     /// </summary>
-    public const int GeneratorVersion = 41;
+    public const int GeneratorVersion = 42;
 
     /// <summary>Clip distances the generated vertex shaders may write (index 0 the far plane, 1-7 the GXM user clip
     /// planes 0-6): the Vulkan minimum of maxClipDistances.</summary>
     private const int MaxClipDistances = 8;
+
+    /// <summary>The gl_ClipDistance elements a generated vertex shader writes: <see cref="Written"/> bit k = element k
+    /// is written (0 the far plane, k = plane k - 1), <see cref="Filled"/> the ones written 1.0 because the program
+    /// does not output that plane below its highest one (a gap), <see cref="Size"/> the array's size (highest + 1; 0
+    /// without clip distances).</summary>
+    public readonly record struct ClipDistanceLayout(byte Written, byte Filled, int Size);
+
+    /// <summary>
+    /// The clip distances written for a vertex program's user clip planes (vo1 bits 0-7, plane 0 = bit 0) under a far
+    /// plane mode: none unless the far plane is a clip distance; then element 0, one per plane that has an element
+    /// (plane 7 has none) and 1.0 in each element below the highest plane that the program does not output. A program
+    /// without planes, or with planes 0..n without a gap, writes only its own elements.
+    /// </summary>
+    public static ClipDistanceLayout ClipDistances(uint userClipPlanes, FarPlaneClip farPlane)
+    {
+        if (farPlane != FarPlaneClip.ClipDistance)
+        {
+            return default;
+        }
+
+        uint planes = userClipPlanes & ((1u << (MaxClipDistances - 1)) - 1);
+        int highestPlane = planes == 0 ? -1 : 31 - System.Numerics.BitOperations.LeadingZeroCount(planes);
+        uint belowHighest = highestPlane < 0 ? 0u : (1u << (highestPlane + 1)) - 1;
+        uint filled = belowHighest & ~planes;
+        return new ClipDistanceLayout((byte)(1u | (belowHighest << 1)), (byte)(filled << 1), highestPlane + 2);
+    }
 
     /// <summary>
     /// Test-only: VITASHARP_GENERATOR_VERSION_SALT=N (1-999) makes every version-keyed cache (shader pack, loose .spv
@@ -2539,12 +2565,21 @@ float packC10(vec3 c) {
         // distances and the GPU clips where one is negative. Ninja Gaiden Sigma 2 Plus cuts the pieces of its health
         // bar to the current life with them; unclipped, the bar's red part ran across the whole screen. They follow
         // the far plane's clip distance (index 0) where that one is used; without shaderClipDistance they are not clipped.
+        // Vulkan clips on every element of gl_ClipDistance, whose size is the highest index written: a plane the
+        // program does not output below its highest one (a gap, e.g. only plane 3) is no plane at all on the Vita,
+        // so its element is written 1.0 (inside) instead of being left undefined (which clipped whole draws).
         if (FarPlane == FarPlaneClip.ClipDistance)
         {
+            ClipDistanceLayout layout = ClipDistances((uint)(outputs >> 15) & 0xFF, FarPlaneClip.ClipDistance);
             for (int i = 0; i < 8; i++)
             {
                 if ((outputs & (1 << (15 + i))) == 0)
                 {
+                    if ((layout.Filled & (1 << (i + 1))) != 0)
+                    {
+                        usseTranslator.Line($"gl_ClipDistance[{i + 1}] = 1.0;");
+                    }
+
                     continue;
                 }
 

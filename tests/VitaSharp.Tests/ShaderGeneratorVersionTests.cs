@@ -20,9 +20,9 @@ namespace VitaSharp.Tests;
 public sealed class ShaderGeneratorVersionTests
 {
     /// <summary>The version the hash below was recorded with.</summary>
-    private const int RecordedVersion = 41;
+    private const int RecordedVersion = 42;
     /// <summary>The <see cref="TranslationHash"/> of <see cref="RecordedVersion"/>.</summary>
-    private const string RecordedHash = "CF60A136E29D9E38";
+    private const string RecordedHash = "B3FAEE5CF0DE8085";
 
     private static GxpProgram CodeProgram(ulong[] code, bool fragment, uint address)
     {
@@ -68,6 +68,13 @@ public sealed class ShaderGeneratorVersionTests
         foreach (byte attributeFormat in new byte[] { 0, 3, 6, 9 })
         {
             yield return ($"vertex attr {attributeFormat}", vertex, new ShaderHints(new uint[16], [(0u, 4, attributeFormat)], 0));
+        }
+
+        // user clip planes (vo1 bits 0-7): without a gap, with gaps below the highest plane, and plane 7 (no element)
+        foreach (uint planes in new uint[] { 0x01, 0x0F, 0x08, 0x06, 0x05, 0x80, 0xFF })
+        {
+            var clipped = new GxpProgram(RendererRasterStateTests.ClipPlaneVertexGxp(planes), 0x82000400);
+            yield return ($"clip planes 0x{planes:X2}", clipped, new ShaderHints(new uint[16], [(0u, 4, 0)], 0));
         }
 
         var sampling = new GxpProgram(RendererTextureTests.SamplingFragmentGxp(), 0x82000100);
