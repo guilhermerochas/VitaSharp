@@ -127,10 +127,11 @@ internal static unsafe class Vfp
 
     /// <summary>
     /// The result r of an operation on a and b, or the ARM default NaN 0x7FC00000 when the operation generates a NaN (no
-    /// NaN operand: infinity * zero, a sum of opposite infinities): the ARM ARM's FPMul, FPAdd and FPSub return
+    /// NaN operand: infinity * zero, a sum of opposite infinities, 0 / 0, infinity / infinity, the square root of a
+    /// number below -0): the ARM ARM's FPMul, FPAdd, FPSub, FPDiv and FPSqrt return
     /// FPDefaultNaN() on an invalid operation (DDI 0406C, A2.7). The host's own NaN differs: x86 generates 0xFFC00000, an
-    /// ARM64 host 0x7FC00000, so without this the guest's result depended on the host. Used by VMUL/VNMUL, VADD/VSUB
-    /// and the multiply-accumulates (their product through ProductF, their sum through AddF).
+    /// ARM64 host 0x7FC00000, so without this the guest's result depended on the host. Used by VMUL/VNMUL, VADD/VSUB,
+    /// VDIV, VSQRT and the multiply-accumulates (their product through ProductF, their sum through AddF).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float DefaultIfGeneratedF(float r, float a, float b)
@@ -238,9 +239,9 @@ internal static unsafe class Vfp
                 0 => AddF(acc, op ? NegF(product) : product),
                 1 => AddF(NegF(acc), op ? NegF(product) : product),
                 2 => DefaultIfGeneratedF(a * b, a, b), // VNMUL negates below
-                // VADD/VSUB: a NaN the operation generates is the ARM default NaN (FPAdd/FPSub)
+                // VADD/VSUB/VDIV: a NaN the operation generates is the ARM default NaN (FPAdd/FPSub/FPDiv)
                 3 => DefaultIfGeneratedF(op ? a - b : a + b, a, b),
-                4 => a / b,
+                4 => DefaultIfGeneratedF(a / b, a, b),
                 5 => op ? MathF.FusedMultiplyAdd(-a, b, -acc) : MathF.FusedMultiplyAdd(a, b, -acc),
                 6 => op ? MathF.FusedMultiplyAdd(-a, b, acc) : MathF.FusedMultiplyAdd(a, b, acc),
                 _ => 0,
@@ -303,7 +304,7 @@ internal static unsafe class Vfp
                 1 => AddD(NegD(acc), op ? NegD(FixD(state, ProductD(a, b))) : FixD(state, ProductD(a, b))),
                 2 => ProductD(a, b), // VNMUL negates when it stores
                 3 => DefaultIfGeneratedD(op ? a - b : a + b, a, b),
-                4 => a / b,
+                4 => DefaultIfGeneratedD(a / b, a, b),
                 5 => op ? Math.FusedMultiplyAdd(-a, b, -acc) : Math.FusedMultiplyAdd(a, b, -acc),
                 6 => op ? Math.FusedMultiplyAdd(-a, b, acc) : Math.FusedMultiplyAdd(a, b, acc),
                 _ => 0,
@@ -358,7 +359,9 @@ internal static unsafe class Vfp
                         Su(state, d) = Su(state, m) ^ 0x80000000;
                         return;
                     }
-                    Sf(state, d) = FixF(state, MathF.Sqrt(InF(state, Sf(state, m))));
+                    // FPSqrt: the square root of a number below -0 is the ARM default NaN, x86 gives 0xFFC00000
+                    float operand = InF(state, Sf(state, m));
+                    Sf(state, d) = FixF(state, DefaultIfGeneratedF(MathF.Sqrt(operand), operand, operand));
                 }
                 else
                 {
@@ -378,7 +381,8 @@ internal static unsafe class Vfp
                         Du(state, d) = Du(state, m) ^ 0x8000000000000000;
                         return;
                     }
-                    Df(state, d) = FixD(state, Math.Sqrt(InD(state, Df(state, m))));
+                    double operand = InD(state, Df(state, m));
+                    Df(state, d) = FixD(state, DefaultIfGeneratedD(Math.Sqrt(operand), operand, operand));
                 }
                 return;
             case 2:
