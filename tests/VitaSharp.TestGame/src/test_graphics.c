@@ -1161,6 +1161,32 @@ static void check_clear_and_primitives(Offscreen *target)
                  aroundClipped && color_near(insideProbe[1][4], 255, 255, 0, 255, 0), "above %08X in %08X",
                  (unsigned int)insideProbe[1][0], (unsigned int)insideProbe[1][4]);
 
+    // near and far planes (the colour program's position is the clip position, w 1). The vertex epilogue clips only the
+    // far plane (NearPlaneClipTests.TheVertexEpilogueClipsOnlyTheFarPlane): z in [0, w] is drawn, z > w is clipped at
+    // the far plane, and z < 0 is drawn too (the z < 0 clip of 580f464b, The Amazing Spider-Man's quad at the eye,
+    // cut Zero Time Dilemma's scenes and was taken out again)
+    const float depths[3] = {0.5f, -0.5f, 1.5f};
+    uint32_t depthPixel[3];
+    for (int index = 0; index < 3; index++)
+    {
+        gfx_offscreen_begin(target);
+        gfx_clear(RGBA(0, 0, 0, 255));
+        gfx_set_blend(BLEND_NONE);
+        ColorVertex plane[3] = {
+            {0, 0, depths[index], RGBA(0, 255, 255, 255)},
+            {2 * TEX_SIZE, 0, depths[index], RGBA(0, 255, 255, 255)},
+            {0, 2 * TEX_SIZE, depths[index], RGBA(0, 255, 255, 255)},
+        };
+        gfx_draw_color(plane, 3, SCE_GXM_PRIMITIVE_TRIANGLES);
+        gfx_offscreen_end(target);
+        depthPixel[index] = gfx_offscreen_pixel(target, 16, 16);
+    }
+    result_check(AREA, "clip_inside_drawn", color_near(depthPixel[0], 0, 255, 255, 255, 0), "%08X",
+                 (unsigned int)depthPixel[0]);
+    result_check(AREA, "clip_near_plane", color_near(depthPixel[1], 0, 255, 255, 255, 0), "%08X",
+                 (unsigned int)depthPixel[1]);
+    result_check(AREA, "clip_far_plane", color_near(depthPixel[2], 0, 0, 0, 255, 0), "%08X", (unsigned int)depthPixel[2]);
+
     check_blended_behind_walls(target);
 
     // A draw partly outside the target (clipped: only its inside part is drawn) and one wholly outside it (every
