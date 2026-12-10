@@ -1946,10 +1946,32 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         _ => Format.Undefined,
     };
 
+    /// <summary>Whether <paramref name="raw"/> is one of the integer views (<see cref="RawAttachmentFormat"/>) of a
+    /// surface stored as <paramref name="surface"/>: a view of the same texel size, as a mutable-format image requires.</summary>
+    internal static bool IsRawFormatOf(Format surface, Format raw) =>
+        raw != Format.Undefined && (raw == RawAttachmentFormat(surface, 8) || raw == RawAttachmentFormat(surface, 16) || raw == RawAttachmentFormat(surface, 32));
+
+    /// <summary>Raw renderings begun with the integer format of another surface (a view the surface's image cannot
+    /// have: MoltenVK aborts on an R32_UINT view of an R32G32_SFLOAT image). Always 0; a test checks it.</summary>
+    internal int ForeignRawFormatRenderings { get; private set; }
+
+    /// <summary>Counts (and logs once) a raw rendering whose integer format is not a view of <paramref name="rt"/>.</summary>
+    private void CheckRawFormat(RenderTarget rt, Format format)
+    {
+        if (IsRawFormatOf(rt.Format, format))
+        {
+            return;
+        }
+
+        ForeignRawFormatRenderings++;
+        Log.WarnOnce($"raw-foreign-{rt.Format}-{format}", $"[gpu] render target 0x{rt.Address:X8} ({rt.Format}): raw rendering through a {format} view of another surface's format");
+    }
+
     /// <summary>Integer view of the render target (or of its supersampled image) for raw-bit outputs.</summary>
     private ImageView RawAttachmentView(RenderTarget rt)
     {
         Format format = _rawFormat;
+        CheckRawFormat(rt, format);
         if (_supersampled)
         {
             SupersampleImage supersampleImage = GetSupersampleImage(rt);
@@ -1986,6 +2008,10 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         {
             return;
         }
+        // the raw mode the previous scene's draws left (a scene whose rendering begins before its first draw: the
+        // sample load of an MSAA scene that starts with a programmable-blending draw) belongs to another surface when
+        // its integer format is not a view of this one: the surface's own view, and the draw switches to its raw view
+        // as usual (fix/ci-fetchrt: an R32_UINT view of an R32G32_SFLOAT MSAA image aborted MoltenVK)
 
         if (_multisampled)
         {

@@ -108,6 +108,55 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
         Assert.True(failures.Count == 0, string.Join(" | ", failures));
     }
 
+    /// <summary>
+    /// An MSAA scene that starts with a programmable-blending draw begins its rendering (the sample load) before the
+    /// draw: the raw mode the previous scene's draws left on another surface must not choose the view. A FLOAT scene on
+    /// F32 (raw words through an R32_UINT view) then a FLOAT2 scene on F32F32: an R32_UINT view of the R32G32_SFLOAT
+    /// sample image (texel sizes 4 and 8, invalid in Vulkan) aborted MoltenVK on macos-latest (CI of main d7912e05c);
+    /// SwiftShader and lavapipe accept it, so the renderer counts such renderings and the test asserts none.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void AnMsaaSceneNeverRendersThroughTheRawFormatOfThePreviousSurface()
+    {
+        Pair[] pairs =
+        [
+            new("FLOAT on F32", F32R, 4, Float1),
+            new("FLOAT2 on F32F32", F32F32Gr, 8, Float2),
+            new("HALF4 on F16F16F16F16", F16x4Abgr, 8, Half4, OpenBug: true),
+            new("FLOAT on F32 again", F32R, 4, Float1),
+        ];
+        Run(null, 2, fragmentEnabled: true, pairs, out int foreignRawRenderings);
+        Assert.Equal(0, foreignRawRenderings);
+    }
+
+    /// <summary>Which integer formats are views of which surface formats: only the ones of the same texel size.</summary>
+    [Fact]
+    public void ARawFormatBelongsOnlyToSurfacesOfItsTexelSize()
+    {
+        Assert.True(VulkanRenderer.IsRawFormatOf(Silk.NET.Vulkan.Format.R32G32Sfloat, Silk.NET.Vulkan.Format.R32G32Uint));
+        Assert.False(VulkanRenderer.IsRawFormatOf(Silk.NET.Vulkan.Format.R32G32Sfloat, Silk.NET.Vulkan.Format.R32Uint));
+        Assert.True(VulkanRenderer.IsRawFormatOf(Silk.NET.Vulkan.Format.R32Sfloat, Silk.NET.Vulkan.Format.R32Uint));
+        Assert.False(VulkanRenderer.IsRawFormatOf(Silk.NET.Vulkan.Format.R32Sfloat, Silk.NET.Vulkan.Format.R32G32Uint));
+        Assert.True(VulkanRenderer.IsRawFormatOf(Silk.NET.Vulkan.Format.R16G16B16A16Sfloat, Silk.NET.Vulkan.Format.R16G16B16A16Uint));
+        Assert.True(VulkanRenderer.IsRawFormatOf(Silk.NET.Vulkan.Format.R16G16Sfloat, Silk.NET.Vulkan.Format.R16G16Uint));
+        Assert.False(VulkanRenderer.IsRawFormatOf(Silk.NET.Vulkan.Format.R16G16Sfloat, Silk.NET.Vulkan.Format.R16G16B16A16Uint));
+        Assert.True(VulkanRenderer.IsRawFormatOf(Silk.NET.Vulkan.Format.R8G8B8A8Unorm, Silk.NET.Vulkan.Format.R8G8B8A8Uint));
+        Assert.False(VulkanRenderer.IsRawFormatOf(Silk.NET.Vulkan.Format.R8G8B8A8Unorm, Silk.NET.Vulkan.Format.Undefined));
+    }
+
+    /// <summary>The host-driver signature the control tolerates on llvmpipe only: every changed half was a signalling
+    /// NaN and came back with its quiet bit set, nothing else.</summary>
+    [Fact]
+    public void OnlyQuietedSignallingHalvesMatchTheLlvmpipeSignature()
+    {
+        Assert.True(OnlyHalfSignallingNansQuieted(0x7C01FFFE, 0x7E01FFFE));
+        Assert.True(OnlyHalfSignallingNansQuieted(0xFC017C01, 0xFE017E01));
+        Assert.False(OnlyHalfSignallingNansQuieted(0x7E01FC00, 0x7E01FC01));   // a quiet NaN's payload changed
+        Assert.False(OnlyHalfSignallingNansQuieted(0x7C01FFFE, 0x7E010000));   // the other half changed too
+        Assert.False(OnlyHalfSignallingNansQuieted(0x7C00FFFE, 0x7E00FFFE));   // +Inf is not a NaN
+        Assert.False(OnlyHalfSignallingNansQuieted(0x7F800001, 0x7FC00001));   // a float NaN quieted: not halves
+    }
+
     // SCE_GXM_COLOR_BASE_FORMAT_U5U6U5 / U1U5U5U5 / U4U4U4U4 with their swizzles (bits 20-21)
     private static readonly Pair[] s_packedPairs =
     [
@@ -192,7 +241,10 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
         return d;
     }
 
-    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs = null)
+    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs = null) =>
+        Run(gpuQuirks, multisample, fragmentEnabled, pairs, out _);
+
+    private List<string> Run(string? gpuQuirks, ushort multisample, bool fragmentEnabled, Pair[]? pairs, out int foreignRawRenderings)
     {
         using IDisposable driver = SoftwareVulkan.Use();
         var failures = new List<string>();
@@ -202,6 +254,12 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
             try
             {
                 harness.Emu.Gpu.Backend = renderer;
+                // llvmpipe (Mesa's software rasterizer, lavapipe on Linux) converts half-float colour attachments
+                // through 32-bit floats even where the draw writes nothing (colour write mask 0), which sets the quiet
+                // bit of signalling half NaNs (7C01 -> 7E01; x86 F16C conversion); the bit-exact transfer copies of the
+                // load and store are not involved (F32 surfaces and every other half keep their bits). A host-driver
+                // defect, tolerated with exactly that signature and on llvmpipe only (CI ubuntu-latest, main d7912e05c)
+                bool quietsHalfSnans = renderer.DeviceName.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase);
                 var workload = new RendererTextureTests.Workload(harness, multisample, scaleMode: multisample != 0 ? 1u : 0u);
                 try
                 {
@@ -209,9 +267,15 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
                     byte[] gxp = IdentityGxp();
                     foreach (Pair pair in pairs ?? s_pairs)
                     {
-                        string? mismatch = RoundTrip(harness, gxm, workload, pair, workload.CreateFragmentProgram(gxp, pair.OutputFormat), multisample != 0 ? 1u : 0u, fragmentEnabled);
+                        string? mismatch = RoundTrip(harness, gxm, workload, pair, workload.CreateFragmentProgram(gxp, pair.OutputFormat), multisample != 0 ? 1u : 0u, fragmentEnabled, quietsHalfSnans);
                         if (mismatch == null)
                         {
+                            continue;
+                        }
+
+                        if (mismatch.StartsWith(HostQuietedHalves, StringComparison.Ordinal))
+                        {
+                            Console.WriteLine($"host driver defect, not asserted: {pair.Name}: {mismatch}");
                             continue;
                         }
 
@@ -234,6 +298,7 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
             {
                 harness.Emu.Gpu.WaitIdle();
                 harness.Emu.Gpu.Backend = null;
+                foreignRawRenderings = renderer.ForeignRawFormatRenderings;
                 renderer.Dispose();
             }
         }
@@ -243,7 +308,36 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
 
     /// <summary>Two scenes of the identity draw over a surface filled with <see cref="s_words"/>; null when the memory
     /// after them is the memory before, else the first differing words.</summary>
-    private static string? RoundTrip(HleHarness harness, Gxm gxm, RendererTextureTests.Workload workload, Pair pair, uint program, uint scaleMode, bool fragmentEnabled)
+    /// <summary>Prefix of a mismatch made only of signalling half NaNs the host driver quieted (see Run).</summary>
+    private const string HostQuietedHalves = "host quieted signalling half NaNs: ";
+
+    /// <summary>Whether every half of <paramref name="actual"/> equals the one of <paramref name="expected"/> or is that
+    /// signalling NaN (exponent all ones, mantissa non-zero, quiet bit 0x0200 clear) with its quiet bit set.</summary>
+    private static bool OnlyHalfSignallingNansQuieted(uint expected, uint actual)
+    {
+        bool quieted = false;
+        for (int shift = 0; shift < 32; shift += 16)
+        {
+            uint expectedHalf = (expected >> shift) & 0xFFFF;
+            uint actualHalf = (actual >> shift) & 0xFFFF;
+            if (expectedHalf == actualHalf)
+            {
+                continue;
+            }
+
+            bool signalling = (expectedHalf & 0x7C00) == 0x7C00 && (expectedHalf & 0x03FF) != 0 && (expectedHalf & 0x0200) == 0;
+            if (!signalling || actualHalf != (expectedHalf | 0x0200))
+            {
+                return false;
+            }
+
+            quieted = true;
+        }
+
+        return quieted;
+    }
+
+    private static string? RoundTrip(HleHarness harness, Gxm gxm, RendererTextureTests.Workload workload, Pair pair, uint program, uint scaleMode, bool fragmentEnabled, bool quietsHalfSnans)
     {
         int bytes = W * H * pair.PixelBytes;
         uint data = harness.Alloc((uint)bytes);
@@ -280,12 +374,14 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
 
         var differences = new List<string>();
         int count = 0;
+        bool hostSignature = quietsHalfSnans && !fragmentEnabled && pair.ColorFormat is F16F16Gr or F16x4Abgr;
         for (int i = 0; i < bytes / 4; i++)
         {
             uint expected = BinaryPrimitives.ReadUInt32LittleEndian(before.AsSpan(i * 4));
             uint actual = BinaryPrimitives.ReadUInt32LittleEndian(after.AsSpan(i * 4));
             if (expected != actual)
             {
+                hostSignature = hostSignature && OnlyHalfSignallingNansQuieted(expected, actual);
                 count++;
                 if (differences.Count < 4)
                 {
@@ -294,6 +390,7 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
             }
         }
 
-        return $"{count} words changed ({string.Join(", ", differences)})";
+        string changed = $"{count} words changed ({string.Join(", ", differences)})";
+        return hostSignature ? HostQuietedHalves + changed : changed;
     }
 }

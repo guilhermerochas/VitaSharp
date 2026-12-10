@@ -453,6 +453,11 @@ public sealed unsafe partial class VulkanRenderer
         RenderTarget rt = _renderTarget!;
         MsaaImage msaaImage = GetMsaaImage(rt, _msSamples);
         Format format = _renderRaw ? _rawFormat : _rtAttachFormat;
+        if (_renderRaw)
+        {
+            CheckRawFormat(rt, format);
+        }
+
         _msPass = new MsaaPass
         {
             Image = msaaImage,
