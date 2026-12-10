@@ -825,6 +825,11 @@ internal static unsafe class Vfp
         }
     }
 
+    /// <summary>The FPSCR bits the Cortex-A9's VFPv3 implements (read back from a QEMU Cortex-A9 after writing every bit,
+    /// and the ARM ARM: no trapped floating-point exceptions): the exception enable bits IDE 15, IXE 12, UFE 11, OFE 10,
+    /// DZE 9 and IOE 8 and the reserved bits 19, 14:13 and 6:5 read as zero whatever VMSR wrote.</summary>
+    public const uint FpscrImplementedMask = 0xFFF7009F;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Vmsr(CpuState* state, uint ins, uint pc)
     {
@@ -833,7 +838,7 @@ internal static unsafe class Vfp
             return;
         }
 
-        uint old = state->Fpscr, v = state->R[Bits(ins, 15, 12)];
+        uint old = state->Fpscr, v = state->R[Bits(ins, 15, 12)] & FpscrImplementedMask;
         state->Fpscr = v;
         // the first change away from round to nearest goes to the log and the F8 capture (Kernel/RoundingModeNotice.cs)
         if (((old ^ v) & VfpExact.RoundingMask) != 0 && (v & VfpExact.RoundingMask) != 0)
