@@ -55,7 +55,19 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
     /// test/rendererneighbours): not asserted until its fix lands, listed in the test output</param>
     /// <param name="LoadStoreBug">changes bits already in a scene that writes nothing (the surface's load or store,
     /// not the fetch): open bug, not asserted in the control either</param>
-    public readonly record struct Pair(string Name, uint ColorFormat, int PixelBytes, uint OutputFormat, bool OpenBug = false, bool LoadStoreBug = false);
+    /// <param name="OutputType">the identity program's declared output type (half4 unless a pair says otherwise)</param>
+    /// <param name="OutputComponents">its declared output component count</param>
+    public readonly record struct Pair(string Name, uint ColorFormat, int PixelBytes, uint OutputFormat, bool OpenBug = false, bool LoadStoreBug = false,
+        ParamType OutputType = ParamType.F16, byte OutputComponents = 4);
+
+    /// <summary>Call of Duty: Black Ops Declassified's decal program as the identity: declared U32x2 (two raw output
+    /// words), on the F16F16F16F16 G-buffer, created with FLOAT2 (the register exactly the size of the pixel).</summary>
+    internal static readonly Pair s_callOfDutyWordsPair = new("U32x2 program on F16F16F16F16 (Call of Duty)", F16x4Abgr, 8, Float2,
+        OutputType: ParamType.U32, OutputComponents: 2);
+
+    /// <summary>The round trip of the given pairs on one single-sampled read path, asserted for every pair (for the
+    /// game scenarios).</summary>
+    internal List<string> SingleSampledFailures(string? gpuQuirks, Pair[] pairs) => Run(gpuQuirks, 0, fragmentEnabled: true, pairs);
 
     private static readonly Pair[] s_pairs =
     [
@@ -226,7 +238,10 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
 
     /// <summary>A native-colour fragment program that reads the surface colour and has no instructions: its output
     /// registers are the fetched pixel, written back as they are (declared half4, the output format set at creation).</summary>
-    internal static byte[] IdentityGxp()
+    internal static byte[] IdentityGxp() => IdentityGxp(ParamType.F16, 4);
+
+    /// <summary>The identity program declared with the given output type and component count.</summary>
+    internal static byte[] IdentityGxp(ParamType outputType, byte outputComponents)
     {
         byte[] d = new byte[0x100];
         void W32(int offset, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(offset), value);
@@ -234,8 +249,8 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
         W32(8, (uint)d.Length);
         W32(0x14, GxpProgram.FlagFragment | GxpProgram.FlagNativeColorUsed | GxpProgram.FlagFragColorUsed);
         W32(0x2C, 0x60 - 0x2C);     // varyings at 0x60
-        d[0x60 + 10] = (byte)ParamType.F16;
-        d[0x60 + 11] = 4;
+        d[0x60 + 10] = (byte)outputType;
+        d[0x60 + 11] = outputComponents;
         W32(0x3C, 0);
         W32(0x40, 0x100 - 0x40);
         return d;
@@ -267,7 +282,8 @@ public sealed class RendererFetchRoundTripTests(GuestMemoryFixture fx)
                     byte[] gxp = IdentityGxp();
                     foreach (Pair pair in pairs ?? s_pairs)
                     {
-                        string? mismatch = RoundTrip(harness, gxm, workload, pair, workload.CreateFragmentProgram(gxp, pair.OutputFormat), multisample != 0 ? 1u : 0u, fragmentEnabled, quietsHalfSnans);
+                        byte[] pairGxp = pair.OutputType == ParamType.F16 && pair.OutputComponents == 4 ? gxp : IdentityGxp(pair.OutputType, pair.OutputComponents);
+                        string? mismatch = RoundTrip(harness, gxm, workload, pair, workload.CreateFragmentProgram(pairGxp, pair.OutputFormat), multisample != 0 ? 1u : 0u, fragmentEnabled, quietsHalfSnans);
                         if (mismatch == null)
                         {
                             continue;
