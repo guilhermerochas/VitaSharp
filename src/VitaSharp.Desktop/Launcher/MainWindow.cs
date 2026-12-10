@@ -837,6 +837,16 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        // a "Gravar tudo" the process left open (it died while recording): closed from its files on disk, off the UI
+        // thread (the analysis and the zip take seconds), after the end lines above reached the session log
+        string capturesRoot = SessionCaptureControl.Root;
+        _ = Task.Run(() =>
+        {
+            if (SalvageCaptureOf(capturesRoot, processId, code) is { } saved)
+            {
+                Dispatcher.UIThread.Post(() => AppendLog(saved));
+            }
+        });
         OnGameExited(code);
     }
 
@@ -847,8 +857,19 @@ public sealed partial class MainWindow : Window
     /// </summary>
     internal static string? SalvageCaptureOf(string capturesRoot, int processId, int exitCode)
     {
-        // not yet: the launcher leaves the capture open
-        return null;
+        try
+        {
+            if (VitaSharp.Core.Capture.CaptureCrashSalvage.SalvageProcess(capturesRoot, processId, exitCode, "the launcher") is not { } claimed)
+            {
+                return null;
+            }
+
+            return S.CaptureSalvaged(claimed.Zip ?? claimed.Folder);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return S.CaptureSaveFailed(e.Message);
+        }
     }
 
     /// <summary>The game process ended with <paramref name="code"/> (the headless tests give the failure codes their
