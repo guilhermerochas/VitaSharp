@@ -2531,6 +2531,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         Barrier(copied, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
             PipelineStageFlags.ColorAttachmentOutputBit | PipelineStageFlags.TransferBit, PipelineStageFlags.TransferBit,
             AccessFlags.ColorAttachmentWriteBit | AccessFlags.TransferWriteBit, AccessFlags.TransferReadBit);
+        _statReadbackBarriers++;
         _vk.CmdCopyImageToBuffer(Cmd, copied, ImageLayout.General, r.Buf, 1, in region);
         // the next frame's renderings into the surface wait for the copy (write after read): without a swapchain blit
         // (headless runs, replay-gpu) nothing else ordered them, and the frame read back could hold pixels of the next
@@ -2538,6 +2539,7 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
         Barrier(copied, ImageLayout.General, ImageLayout.General, ImageAspectFlags.ColorBit,
             PipelineStageFlags.TransferBit, PipelineStageFlags.ColorAttachmentOutputBit | PipelineStageFlags.FragmentShaderBit | PipelineStageFlags.TransferBit,
             AccessFlags.TransferReadBit, AccessFlags.ColorAttachmentReadBit | AccessFlags.ColorAttachmentWriteBit | AccessFlags.TransferWriteBit);
+        _statReadbackBarriers++;
 
         f.DumpIndex = (int)_presentCount;
         f.DumpPending = true;
@@ -2546,6 +2548,11 @@ public sealed unsafe partial class VulkanRenderer : IGpuBackend
 
     private bool _readbackIsBgra;
     private byte[]? _dumpPixels;
+    private long _statReadbackBarriers;
+
+    /// <summary>Barriers recorded around the copies that read presented frames back (tests): one before each copy and
+    /// one after it, scaled or not (the next frame's renderings into the surface wait for the copy).</summary>
+    public long ReadbackBarriers => _statReadbackBarriers;
 
     /// <summary>Box-filtered downscale of an RGBA image.</summary>
     private static byte[] Thumbnail(byte[] src, int w, int h, int tw, int th)

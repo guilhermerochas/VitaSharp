@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using VitaSharp.Core.Gpu;
+using VitaSharp.Core.Gxm;
 using VitaSharp.Core.Util;
 using VitaSharp.Renderer.Vulkan;
 
@@ -133,5 +134,96 @@ public sealed class RendererValidationTests(GuestMemoryFixture fx)
         }
 
         Assert.True(errors.Length == 0, $"{errors.Length} validation errors:\n" + string.Join("\n", errors.Take(30)));
+    }
+
+    /// <summary>
+    /// Frames read back without a swapchain (a frame sink, frame dumps, replay-gpu): the copy of the presented surface
+    /// into the readback buffer is ordered after the frame's draws and before the next frame's draws into the same
+    /// surface. Without the barrier after the copy (only scaled targets had it) the synchronization layer reported
+    /// WRITE_AFTER_READ between vkCmdCopyImageToBuffer and the next frame's first rendering.
+    /// </summary>
+    [ValidationFact]
+    [Trait("Category", "Slow")]
+    public void FramesReadBackWithoutASwapchainRunWithoutValidationErrors()
+    {
+        using IDisposable driver = SoftwareVulkan.UseThroughLoader();
+        string? savedMode = Environment.GetEnvironmentVariable(EnvVars.VkValidation);
+        Environment.SetEnvironmentVariable(EnvVars.VkValidation, "sync");
+        var sink = new Collect();
+        ILogSink? savedSink = Log.Sink;
+        Log.Sink = sink;
+        long barriers;
+        try
+        {
+            barriers = PresentFramesReadBack(validation: true, frames: 3);
+        }
+        finally
+        {
+            Log.Sink = savedSink;
+            Environment.SetEnvironmentVariable(EnvVars.VkValidation, savedMode);
+        }
+
+        lock (sink.Lines)
+        {
+            Assert.DoesNotContain(sink.Lines, l => l.Contains("WITHOUT validation"));
+        }
+
+        Assert.False(VulkanLoader.CustomDriverLoaded);
+        string[] errors;
+        lock (sink.Lines)
+        {
+            errors = sink.Lines.Where(l => l.Contains("Validation Error", StringComparison.OrdinalIgnoreCase) || l.Contains("SYNC-HAZARD")).ToArray();
+        }
+
+        Assert.True(errors.Length == 0, $"{errors.Length} validation errors:\n" + string.Join("\n", errors.Take(30)));
+        Assert.Equal(6L, barriers);
+    }
+
+    /// <summary>
+    /// The same contract without the layer: each frame read back records one barrier before its copy and one after it,
+    /// at the guest size as well as scaled.
+    /// </summary>
+    [SoftwareVulkanFact]
+    public void EachFrameReadBackIsFencedBeforeAndAfterItsCopy()
+    {
+        using IDisposable driver = SoftwareVulkan.Use();
+        Assert.Equal(4L, PresentFramesReadBack(validation: false, frames: 2));
+    }
+
+    /// <summary>Presents <paramref name="frames"/> frames of the texture workload to a frame sink (every frame read back,
+    /// no swapchain) and returns the renderer's readback barriers.</summary>
+    private long PresentFramesReadBack(bool validation, int frames)
+    {
+        int sunk = 0;
+        var renderer = new VulkanRenderer(new VulkanRendererOptions
+        {
+            VSync = false,
+            AsyncShaders = false,
+            AsyncPipelines = false,
+            Validation = validation,
+            FrameSink = (_, _, _, _) => Interlocked.Increment(ref sunk),
+        });
+        using var harness = new HleHarness(fx, "vkreadback");
+        try
+        {
+            harness.Emu.Gpu.Backend = renderer;
+            var workload = new RendererTextureTests.Workload(harness);
+            uint texture = workload.Textures[workload.TextureFormats.IndexOf(TexBase.U8U8U8U8)];
+            for (int i = 0; i < frames; i++)
+            {
+                workload.RunWith(workload.Fp, texture);
+            }
+
+            workload.Terminate();
+        }
+        finally
+        {
+            harness.Emu.Gpu.WaitIdle();
+            harness.Emu.Gpu.Backend = null;
+            renderer.Dispose();
+        }
+
+        Assert.True(sunk > 0, "no frame reached the frame sink: nothing was read back");
+        return renderer.ReadbackBarriers;
     }
 }

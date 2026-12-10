@@ -1907,6 +1907,7 @@ void test_graphics_run(void)
     check_msaa(&target);
     test_graphics_fetch_run();
     test_graphics_near_run();
+    test_graphics_depthload_run();
     test_graphics_c10_run();
     test_graphics_chain_run();
     check_user_clip_planes(&target);
