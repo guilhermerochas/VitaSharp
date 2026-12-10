@@ -29,6 +29,9 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
     private static readonly Dictionary<uint, float> s_sensors = [];
     private static readonly List<string> s_calls = [];
     private static readonly ConcurrentQueue<string> s_log = new(); // the emulator's threads log too
+    // the same lines with the thread that logged them: the emulator's log is process-wide, so the lines other tests'
+    // threads log while this one runs land here too, and only the ones of the test's own thread are the test's
+    private static readonly ConcurrentQueue<(int Thread, string Line)> s_logByThread = new();
     private static nint s_systemDirectory;
     private static uint s_lastDevice;
     private static bool s_hasDevices;
@@ -63,6 +66,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         s_sensors.Clear();
         s_calls.Clear();
         s_log.Clear();
+        s_logByThread.Clear();
         s_hasDevices = true;
         s_hasGyroscope = true;
         s_optionsChanged = false;
@@ -310,7 +314,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         Option(CoreOptions.CameraFront, picture);
         HostServices host = Load();
         otherWriter();
-        Assert.DoesNotContain(s_log, line => line.Contains("Camera:", StringComparison.Ordinal));
+        Assert.DoesNotContain(LoggedByThisThread(), line => line.Contains("Camera:", StringComparison.Ordinal));
 
         using ICameraStream front = host.Camera!.Open(CameraFacing.Front, 640, 480, 30)!;
         byte[] rgba = [];
@@ -353,7 +357,7 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
         Option(CoreOptions.KeyboardMouse, "on");
         host = Load();
         Assert.Equal((10.5, 20.25), (host.Location!.Current!.Value.Latitude, host.Location.Current.Value.Longitude));
-        Assert.DoesNotContain(s_log, line => line.Contains("20.25", StringComparison.Ordinal));
+        Assert.DoesNotContain(LoggedByThisThread(), line => line.Contains("20.25", StringComparison.Ordinal));
         Assert.NotNull(host.Adhoc);
 
         s_key(1, 'a', 'a', 0);
@@ -547,7 +551,20 @@ public sealed unsafe partial class LibretroDevicesTests : IDisposable
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Print(int level, byte* format) => s_log.Enqueue(Marshal.PtrToStringUTF8((nint)format) ?? "");
+    private static void Print(int level, byte* format)
+    {
+        string line = Marshal.PtrToStringUTF8((nint)format) ?? "";
+        s_log.Enqueue(line);
+        s_logByThread.Enqueue((System.Environment.CurrentManagedThreadId, line));
+    }
+
+    /// <summary>The log lines of the thread that calls this (the running test), not the ones other tests' threads wrote
+    /// into the same process-wide log.</summary>
+    private static IEnumerable<string> LoggedByThisThread()
+    {
+        int thread = System.Environment.CurrentManagedThreadId;
+        return s_logByThread.Where(entry => entry.Thread == thread).Select(entry => entry.Line);
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static short InputState(uint port, uint device, uint index, uint id)
