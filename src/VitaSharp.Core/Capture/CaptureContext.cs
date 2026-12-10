@@ -367,6 +367,12 @@ public static class CaptureContext
             sb.AppendLine(sceneTimes);
         }
 
+        // the pace each process asks of the display (Hle/Modules/Display.Pace.cs): report.txt's "Display pace"
+        foreach (string l in Hle.Modules.Display.PaceLines(emu))
+        {
+            sb.AppendLine(l);
+        }
+
 
         // guards or host faults for data aborts: the guards cost generated code time on every thread
         sb.AppendLine(Cpu.Native.HostFaultAborts.ModeLine(emu.Vita.DataAbortHandlerRegistered));

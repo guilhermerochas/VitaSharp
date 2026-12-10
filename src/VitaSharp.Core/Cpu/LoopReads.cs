@@ -5,7 +5,8 @@ namespace VitaSharp.Core.Cpu;
 
 /// <summary>
 /// The guest words a thread stuck in a busy loop reads most: for <see cref="SampleBlocks"/> blocks its core runs in the
-/// interpreter (through <see cref="CpuCore.BlockHook"/>; the other threads keep their backends) and every guest load
+/// interpreter (through <see cref="CpuCore.BlockHook"/> for that thread only, <see cref="CpuCore.BlockHookTarget"/>:
+/// the other threads keep their native code) and every guest load
 /// (LDR/LDRH/LDRB/LDRD, LDREX) of that thread is counted by address. The F8 hang cause then lists the most read
 /// addresses with their values at report time: the word the loop polls (a completion flag, a handle, a queue head)
 /// shows up without knowing anything about the game (Metal Gear Solid 3 at the logo: main polls sceFiosOpIsDone, which
@@ -75,6 +76,7 @@ public static unsafe class LoopReads
             s_reads = 0;
             s_ownReads = 0;
             s_active = true;
+            Volatile.Write(ref CpuCore.BlockHookTarget, (nint)target); // only this thread leaves its native code
             CpuCore.BlockHook = Hook;
             return true;
         }
@@ -142,6 +144,7 @@ public static unsafe class LoopReads
             if (CpuCore.BlockHook == Hook)
             {
                 CpuCore.BlockHook = null;
+                Volatile.Write(ref CpuCore.BlockHookTarget, 0);
             }
 
             var all = new List<Word>(s_counts.Count);

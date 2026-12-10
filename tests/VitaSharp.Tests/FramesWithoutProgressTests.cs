@@ -378,6 +378,136 @@ public sealed class FramesWithoutProgressTests(GuestMemoryFixture fixture) : IDi
         });
     }
 
+    /// <summary>
+    /// A thread that makes thousands of HLE calls every frame while the frames keep coming (Jak and Daxter
+    /// Collection's F3DPlaybackThread on its menus: about 9,100 calls a frame at 20 frames a second) is sampled at
+    /// most once, and not again right after. The sample interprets the thread; the frame rate fell under
+    /// <see cref="FramesWithoutProgress.MinFramesPerSecond"/>, that slow window ended the loop, the next hot window
+    /// started a new sample, and the game stayed at 7-13 frames a second. A loop of another thread is still sampled.
+    /// Counted: the samples started (<see cref="VitaSharp.Core.Cpu.CpuCore.BlockHook"/> going from unset to set) over
+    /// simulated windows, never the host clock.
+    /// </summary>
+    [Fact]
+    public void AHotLoopIsSampledOnceAndNotAgainRightAfter()
+    {
+        var timeCall = new HleFunction { Nid = 0, Name = "sceTestGetTime", Library = "test", CostClass = HleCost.UserLibrary };
+        var waitCall = new HleFunction { Nid = 2, Name = "sceTestWait", Library = "test", CostClass = HleCost.SchedulerWait };
+        _h.OnGuest(main =>
+        {
+            using var stepA = new SemaphoreSlim(0);
+            using var stepB = new SemaphoreSlim(0);
+            using var done = new SemaphoreSlim(0);
+            long[] callsPerFrame = [0, 0];
+            bool stop = false;
+
+            GuestRun Spinner(int index, SemaphoreSlim step, string name) => _h.Start(self =>
+            {
+                while (true)
+                {
+                    step.Wait();
+                    if (Volatile.Read(ref stop))
+                    {
+                        return;
+                    }
+
+                    // one frame: the polling calls split by 3 waits
+                    long calls = Volatile.Read(ref callsPerFrame[index]);
+                    for (int wait = 0; wait < 3; wait++)
+                    {
+                        for (long i = 0; i < calls / 3; i++)
+                        {
+                            self.SplitAtHleEntry();
+                            self.NoteHleCallForLoop(timeCall, 0, 0x81000010u);
+                            self.SplitAtHleReturn(timeCall);
+                        }
+
+                        self.SplitAtHleEntry();
+                        self.NoteHleCallForLoop(waitCall, 0, 0x81000030u);
+                        self.SplitAtHleReturn(waitCall);
+                    }
+
+                    done.Release();
+                }
+            }, name);
+
+            GuestRun a = Spinner(0, stepA, "fwp-jak-a");
+            GuestRun b = Spinner(1, stepB, "fwp-jak-b");
+            long frame = 0;
+            long now = 0;
+            int starts = 0;
+            var notes = new List<string>();
+
+            // windows of one frame each (50 host ms, or a slow one); counts every sample that starts
+            void Windows(FramesWithoutProgress watch, GuestThread[] threads, long callsA, long callsB, int windows, long ms = 50)
+            {
+                for (int window = 0; window < windows; window++)
+                {
+                    Volatile.Write(ref callsPerFrame[0], callsA);
+                    Volatile.Write(ref callsPerFrame[1], callsB);
+                    stepA.Release();
+                    stepB.Release();
+                    done.Wait();
+                    done.Wait();
+                    frame++;
+                    now += ms;
+                    bool before = VitaSharp.Core.Cpu.CpuCore.BlockHook != null;
+                    watch.Check(threads, frame, now);
+                    if (!before && VitaSharp.Core.Cpu.CpuCore.BlockHook != null)
+                    {
+                        starts++;
+                    }
+
+                    if (watch.TakeSampleNote() is { } note)
+                    {
+                        notes.Add(note);
+                    }
+                }
+            }
+
+            try
+            {
+                VitaSharp.Core.Cpu.LoopReads.Stop(); // a sample left by an earlier test would hide the starts
+                GuestThread[] threads = [main, a.Thread, b.Thread];
+                var watch = new FramesWithoutProgress();
+                Assert.Null(watch.Check(threads, frame, now));
+
+                // B settles at 600 calls a frame (its average); A is born at 9,000 a frame (no average)
+                Windows(watch, threads, 600, 600, 1);
+                Windows(watch, threads, 9000, 600, 10);
+
+                // three rounds of 4 s hot and one slow window (the sample's own slowdown): one sample in all
+                for (int round = 0; round < 3; round++)
+                {
+                    Windows(watch, threads, 9000, 600, 80);
+                    Windows(watch, threads, 9000, 600, 1, ms: 1000);
+                }
+
+                Assert.Equal(1, starts);
+
+                // the log says when, which thread and why: sampled once, then not again as the loop came back
+                Assert.Equal(3, notes.Count);
+                Assert.StartsWith($"loop sample: {WaitGraph.Named(a.Thread)} in a hot loop for 3 s (9000 HLE calls per frame), pc=0x", notes[0]);
+                Assert.EndsWith($"its reads counted for up to {FramesWithoutProgress.HotSampleBlocks} blocks or 2 s, in the interpreter; the other threads keep their code", notes[0]);
+                Assert.Contains(": not sampled again, sampled ", notes[1], StringComparison.Ordinal);
+                Assert.Contains(": not sampled again, sampled ", notes[2], StringComparison.Ordinal);
+
+                // a new loop, of another thread: sampled
+                Windows(watch, threads, 600, 9000, 80);
+                Assert.Equal(2, starts);
+                Assert.StartsWith($"loop sample: {WaitGraph.Named(b.Thread)} in a hot loop for 3 s", notes[^1]);
+            }
+            finally
+            {
+                VitaSharp.Core.Cpu.LoopReads.Stop();
+                Volatile.Write(ref stop, true);
+                stepA.Release();
+                stepB.Release();
+                _h.Join(a);
+                _h.Join(b);
+            }
+        });
+    }
+
     private static unsafe void Load(GuestThread thread, uint address)
     {
         VitaSharp.Core.Cpu.LoopReads.Hit(thread.Core.State, address);

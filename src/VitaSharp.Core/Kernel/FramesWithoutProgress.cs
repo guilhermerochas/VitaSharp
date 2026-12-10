@@ -49,6 +49,21 @@ public sealed unsafe class FramesWithoutProgress
     /// <summary>Host ms a read sample may run before it is ended with what it has.</summary>
     public const long SampleMs = 2000;
 
+    /// <summary>Host ms a loop must last before its reads are sampled: late enough that a busy but advancing thread
+    /// (Jak and Daxter Collection's F3DPlaybackThread at 9,100 HLE calls a frame on its menus) is rarely sampled at all,
+    /// early enough that the sample ends (<see cref="SampleMs"/>) by the first report at <see cref="StallMs"/>.</summary>
+    public const long SampleAfterMs = StallMs - SampleMs;
+
+    /// <summary>Blocks a hot loop's sample may interpret (a busy loop's: <see cref="Cpu.LoopReads.SampleBlocks"/>):
+    /// several frames of a loop polling 15,000 times a frame (Metal Gear Solid 3), a bounded cost for the sampled
+    /// thread.</summary>
+    public const int HotSampleBlocks = 1_000_000;
+
+    /// <summary>Host ms after a sample during which the same thread's loop is not sampled again: a slow window (often
+    /// the sample's own) ends a hot loop, and sampling it again as it resumed kept Jak's menus at 7-13 frames a second.
+    /// Its words from the last sample are kept for the STALL line.</summary>
+    public const long ResampleAfterMs = 120_000;
+
     private static readonly long[] s_thresholds = [StallMs, 30_000, 120_000];
 
     /// <summary>One thread's HLE call rate between two checks.</summary>
@@ -74,6 +89,19 @@ public sealed unsafe class FramesWithoutProgress
     private int _reports;
     private bool _sampled;
     private long _sampleStartMs;
+    private GuestThread? _lastSampled;
+    private long _lastSampledMs;
+    private Cpu.LoopReads.Sample? _lastSample;
+    private string? _sampleNote;
+
+    /// <summary>The line about the last sample decision (started, or skipped as the same loop came back), once; null
+    /// when there is none. The watchdog logs it, so the log and the F8 capture say when, which thread and why.</summary>
+    public string? TakeSampleNote()
+    {
+        string? note = _sampleNote;
+        _sampleNote = null;
+        return note;
+    }
 
     /// <summary>The STALL line when the longest busy loop among <paramref name="threads"/> (else the longest hot loop)
     /// has lasted past the next threshold at host time <paramref name="nowMs"/>, else null. A busy loop that waited (its
@@ -133,21 +161,51 @@ public sealed unsafe class FramesWithoutProgress
             _sampled = false;
         }
 
-        if (!_sampled)
+        if (!_sampled && nowMs - _sinceMs >= SampleAfterMs)
         {
-            // what the loop polls: the words it reads most, for the STALL line and the F8 hang cause
-            GuestThread sampled = busiest;
-            // a hot loop waits a frame at a time: its sample runs for SampleMs (many frames), not a fixed block count
-            int blocks = hot ? int.MaxValue : Cpu.LoopReads.SampleBlocks;
-            _sampled = Cpu.LoopReads.Start(sampled.Core.State, sample =>
+            string why = hotRate != null
+                ? string.Create(CultureInfo.InvariantCulture, $"a hot loop for {(nowMs - _sinceMs) / 1000} s ({hotRate.PerFrame} HLE calls per frame)")
+                : string.Create(CultureInfo.InvariantCulture, $"a busy loop for {(nowMs - _sinceMs) / 1000} s ({busiestCalls} HLE calls with no wait)");
+            if (ReferenceEquals(busiest, _lastSampled) && nowMs - _lastSampledMs < ResampleAfterMs)
             {
-                sampled.LoopOwnReadPercent = sample.OwnPercent;
-                sampled.LoopReadOutside = sample.Outside;
-                sampled.LoopReadSample = sample.Words;
-            }, blocks, sampled.StackAddr, sampled.StackSize);
-            _sampleStartMs = nowMs;
+                // the same thread's loop again (a slow window ended it): not sampled again, its last words kept
+                _sampled = true;
+                if (_lastSample is { } last)
+                {
+                    busiest.LoopOwnReadPercent = last.OwnPercent;
+                    busiest.LoopReadOutside = last.Outside;
+                    busiest.LoopReadSample = last.Words;
+                }
+
+                _sampleNote = string.Create(CultureInfo.InvariantCulture,
+                    $"loop sample: {WaitGraph.Named(busiest)} in {why}, pc=0x{busiest.Core.State->R[15]:X8}: not sampled again, sampled {(nowMs - _lastSampledMs) / 1000} s ago");
+            }
+            else
+            {
+                // what the loop polls: the words it reads most, for the STALL line and the F8 hang cause; only this
+                // thread runs in the interpreter, the others keep their code
+                GuestThread sampled = busiest;
+                // a hot loop waits a frame at a time: its sample spans frames (HotSampleBlocks or SampleMs)
+                int blocks = hot ? HotSampleBlocks : Cpu.LoopReads.SampleBlocks;
+                _sampled = Cpu.LoopReads.Start(sampled.Core.State, sample =>
+                {
+                    _lastSample = sample;
+                    sampled.LoopOwnReadPercent = sample.OwnPercent;
+                    sampled.LoopReadOutside = sample.Outside;
+                    sampled.LoopReadSample = sample.Words;
+                }, blocks, sampled.StackAddr, sampled.StackSize);
+                if (_sampled)
+                {
+                    _sampleStartMs = nowMs;
+                    _lastSampled = sampled;
+                    _lastSampledMs = nowMs;
+                    _lastSample = null;
+                    _sampleNote = string.Create(CultureInfo.InvariantCulture,
+                        $"loop sample: {WaitGraph.Named(sampled)} in {why}, pc=0x{sampled.Core.State->R[15]:X8}: its reads counted for up to {blocks} blocks or {SampleMs / 1000} s, in the interpreter; the other threads keep their code");
+                }
+            }
         }
-        else if (busiest.LoopReadSample == null && nowMs - _sampleStartMs >= SampleMs)
+        else if (_sampled && busiest.LoopReadSample == null && nowMs - _sampleStartMs >= SampleMs)
         {
             Cpu.LoopReads.Stop(); // a loop that runs few blocks (most of its time in HLE): what it read so far
         }
