@@ -188,25 +188,22 @@ public static class PkgInstaller
         thread.Priority = ThreadPriority.BelowNormal; // the reader/decryptor; the writer thread is below normal too
         try
         {
-            if (Directory.Exists(dest))
-            {
-                Directory.Delete(dest, true);
-            }
-
-            Directory.CreateDirectory(dest);
+            // The package is extracted beside the installed folder and swapped in when it is complete (as the .vpk
+            // installer does, VpkInstaller.MoveIntoPlace): a corrupt or cancelled package over an installed game leaves
+            // the game as it was. What was installed is replaced whole, as before.
+            string temporaryRoot = Path.Combine(ux0Root, VpkInstaller.TemporaryFolder);
+            string temporary = Path.Combine(temporaryRoot, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temporary);
             try
             {
-                Extract(pkg, license.AsSpan(0x50, 16).ToArray(), dest, log, progress, cancellationToken);
+                Extract(pkg, license.AsSpan(0x50, 16).ToArray(), temporary, log, progress, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                VpkInstaller.MoveIntoPlace(temporary, dest, temporaryRoot, log);
             }
-            catch
+            finally
             {
-                try
-                {
-                    Directory.Delete(dest, true);
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-                throw;
+                VpkInstaller.TryDelete(temporary);
+                VpkInstaller.TryDeleteIfEmpty(temporaryRoot);
             }
         }
         finally

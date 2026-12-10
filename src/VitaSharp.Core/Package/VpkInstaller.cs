@@ -648,7 +648,7 @@ public static class VpkInstaller
     private static bool EbootNeedsLicense(string eboot) => SelfDecryptor.RequiresKlicensee(ReadHead(eboot, 0x10000));
 
     /// <summary>Swaps the freshly extracted folder in; the previous install is kept until the move succeeded.</summary>
-    private static void MoveIntoPlace(string tmp, string dest, string tmpRoot, Action<string>? log)
+    internal static void MoveIntoPlace(string tmp, string dest, string tmpRoot, Action<string>? log)
     {
         long started = Stopwatch.GetTimestamp();
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
@@ -684,7 +684,7 @@ public static class VpkInstaller
         }
     }
 
-    private static bool TryDelete(string dir)
+    internal static bool TryDelete(string dir)
     {
         try
         {
@@ -705,7 +705,7 @@ public static class VpkInstaller
         }
     }
 
-    private static void TryDeleteIfEmpty(string dir)
+    internal static void TryDeleteIfEmpty(string dir)
     {
         try
         {

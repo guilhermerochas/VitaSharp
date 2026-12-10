@@ -557,15 +557,7 @@ public sealed partial class MainWindow
             Work = async (job, ct) =>
             {
                 job.Detail = S.Copying;
-                await Task.Run(() =>
-                {
-                    if (Directory.Exists(dest))
-                    {
-                        Directory.Delete(dest, true);
-                    }
-
-                    CopyDirectory(dir, dest, ct);
-                }, ct);
+                await Task.Run(() => VitaSharp.Core.Package.AppFolderInstaller.Copy(dir, dest, Path.GetDirectoryName(Path.GetDirectoryName(dest))!, ct), ct);
                 job.Detail = S.Added(entry.Title);
                 WarnIfLicenseMissing(job, dest, entry.TitleId);
                 return entry.TitleId;
@@ -647,20 +639,6 @@ public sealed partial class MainWindow
         job.Detail = $"{job.Detail}  {warning}";
         AppendLog(warning);
         SetStatus(warning);
-    }
-
-    static void CopyDirectory(string src, string dst, CancellationToken ct)
-    {
-        Directory.CreateDirectory(dst);
-        foreach (var f in Directory.GetFiles(src))
-        {
-            ct.ThrowIfCancellationRequested();
-            File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
-        }
-        foreach (var d in Directory.GetDirectories(src))
-        {
-            CopyDirectory(d, Path.Combine(dst, Path.GetFileName(d)), ct);
-        }
     }
 
     Task<string?> AskPkgLicense(string pkg, PkgInfo? info = null) => PkgLicenseDialog.Ask(this, _k, pkg, info, LicenseDialogForTests);
