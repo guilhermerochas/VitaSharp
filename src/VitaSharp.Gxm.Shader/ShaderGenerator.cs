@@ -49,6 +49,8 @@ public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int Comp
 {
     /// <summary>Mixed into the key of <see cref="FetchInterlock"/> variants (other keys are unchanged).</summary>
     public const uint FetchInterlockKey = 0x46494C4B;
+    /// <summary>Mixed into the key of <see cref="PositionRange"/> variants (other keys are unchanged).</summary>
+    public const uint PositionRangeKey = 0x505A5752;
     /// <summary>Mixed into the key, then the two words of <see cref="TexcoordRemap"/>, when it is set (other keys are unchanged).</summary>
     public const uint TexcoordRemapKey = 0x54435250;
     /// <summary>Mixed into the key of <see cref="FloatBitsOutput"/> variants (other keys are unchanged).</summary>
@@ -120,6 +122,11 @@ public sealed record ShaderHints(uint[] TextureFormats, (uint RegIndex, int Comp
         if (FetchInterlock)
         {
             h = Fnv.Mix(h, FetchInterlockKey);
+        }
+
+        if (PositionRange)
+        {
+            h = Fnv.Mix(h, PositionRangeKey);
         }
 
         h = MixTexcoordRemap(h, TexcoordRemap);
@@ -1292,7 +1299,8 @@ float packC10(vec3 c) {
 
         if (vertex)
         {
-            EmitVertexFinalize(program, t, decl, hints.VaryingMask, hints.ScaledPointSize, hints.TexcoordRemap);
+            result.MeasuresPositionRange = EmitVertexFinalize(program, t, decl, hints.VaryingMask, hints.ScaledPointSize, hints.TexcoordRemap,
+                hints.PositionRange);
             result.PositionSources = t.PositionSources;
         }
         else
@@ -1467,6 +1475,7 @@ float packC10(vec3 c) {
             Warnings = result.Warnings,
             WritesMemory = result.WritesMemory,
             PositionSources = result.PositionSources,
+            MeasuresPositionRange = result.MeasuresPositionRange,
         }.CopyLists(result);
     }
 
@@ -2503,9 +2512,13 @@ float packC10(vec3 c) {
 
     /// <param name="texcoordRemap"><see cref="ShaderHints.TexcoordRemap"/>: with a remap, the program's TEXCOORDj goes to
     /// every location 4 + i whose entry i is j (none, one or several), instead of location 4 + j</param>
-    private static void EmitVertexFinalize(GxpProgram program, UsseTranslator usseTranslator, StringBuilder decl, uint varyingMask, bool scaledPointSize,
-        ulong texcoordRemap)
+    /// <param name="positionRange"><see cref="ShaderHints.PositionRange"/></param>
+    /// <returns>The shader folds its positions into the position range buffer.</returns>
+    private static bool EmitVertexFinalize(GxpProgram program, UsseTranslator usseTranslator, StringBuilder decl, uint varyingMask, bool scaledPointSize,
+        ulong texcoordRemap, bool positionRange)
     {
+        // read only for the hint, so every other shader reads the same options as before (and keeps its cache key)
+        bool measuresPositionRange = positionRange && VertexStores;
         bool Declared(int loc) => varyingMask == 0 || (varyingMask & (1u << loc)) != 0;
         int outputs = program.VertexOutputs(out byte[]? coordInfos);
         var list = new List<(int Flag, string Name, int Count, int Loc)>
@@ -2585,6 +2598,11 @@ float packC10(vec3 c) {
                 {
                     usseTranslator.Line("v_FarClip = gl_Position.w - gl_Position.z;");
                 }
+
+                if (measuresPositionRange)
+                {
+                    EmitPositionRange(usseTranslator, decl);
+                }
             }
             else if (flag == GxpProgram.OutPsize)
             {
@@ -2662,6 +2680,27 @@ float packC10(vec3 c) {
             {
                 usseTranslator.Line($"{name} = vec4(0.0);");
             }
+        }
+
+        return measuresPositionRange;
+    }
+
+    /// <summary>
+    /// <see cref="ShaderHints.PositionRange"/>: folds the clip-space z, w and z/w the rasterizer clips with (after the
+    /// depth transform) into the position range buffer, as unsigned atomicMin/atomicMax of their
+    /// <see cref="PositionRangeBuffer.OrderedBits"/> (the same function in GLSL). Nothing else of the shader changes.
+    /// </summary>
+    private static void EmitPositionRange(UsseTranslator usseTranslator, StringBuilder decl)
+    {
+        decl.AppendLine($"layout(std430, set = 0, binding = {PositionRangeBinding}) restrict buffer PositionRange {{ uint pos_range[]; }} posr;");
+        decl.AppendLine("uint posr_order(float v) { uint b = floatBitsToUint(v); return (b & 0x80000000u) != 0u ? ~b : b | 0x80000000u; }");
+        // the draw's slot of the frame's buffer is its push-constant draw id (VulkanRenderer.ClipZw.cs)
+        usseTranslator.Line($"uint posr_slot = min(uint(rinfo.draw_id), {PositionRangeSlots - 1}u) * {PositionRangeWords}u;");
+        string[] values = ["gl_Position.z", "gl_Position.w", "gl_Position.z / gl_Position.w"];
+        for (int i = 0; i < values.Length; i++)
+        {
+            usseTranslator.Line($"atomicMin(posr.pos_range[posr_slot + {i * 2}u], posr_order({values[i]}));");
+            usseTranslator.Line($"atomicMax(posr.pos_range[posr_slot + {i * 2 + 1}u], posr_order({values[i]}));");
         }
     }
 }
