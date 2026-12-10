@@ -271,11 +271,20 @@ public sealed partial class MainWindow
         {
             Title = S.PickVpkTitle,
             AllowMultiple = true,
-            FileTypeFilter = [new FilePickerFileType(S.VpkFileType) { Patterns = ["*.vpk", "*.zip"] }, FilePickerFileTypes.All],
+            FileTypeFilter = [new FilePickerFileType(S.VpkFileType) { Patterns = ["*.vpk", "*.zip", "*.vci"] }, FilePickerFileTypes.All],
         });
         foreach (var f in files)
         {
-            if (f.TryGetLocalPath() is { } path)
+            if (f.TryGetLocalPath() is not { } path)
+            {
+                continue;
+            }
+
+            if (VciInstaller.IsVci(path))
+            {
+                EnqueueVci(path);
+            }
+            else
             {
                 EnqueueVpk(path);
             }
@@ -345,6 +354,18 @@ public sealed partial class MainWindow
         var pkg = items.FirstOrDefault(p => p.EndsWith(".pkg", StringComparison.OrdinalIgnoreCase));
         var lic = items.FirstOrDefault(p => p.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".rif", StringComparison.OrdinalIgnoreCase));
         var archives = items.Where(p => File.Exists(p) && (p.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))).ToList();
+        // game card images, told by their header
+        var cards = items.Where(p => File.Exists(p) && VciInstaller.IsVci(p)).ToList();
+        foreach (var card in cards)
+        {
+            EnqueueVci(card);
+        }
+
+        if (cards.Count > 0 && archives.Count == 0 && pkg == null)
+        {
+            return;
+        }
+
         if (archives.Count > 0)
         {
             foreach (var a in archives)
@@ -420,6 +441,21 @@ public sealed partial class MainWindow
             }
 
             return app.TitleId;
+        },
+    });
+
+    /// <summary>A game card image (.vci): its application goes to ux0:app with the license derived from the card.</summary>
+    internal void EnqueueVci(string vci) => Enqueue(new InstallJob
+    {
+        Name = Path.GetFileName(vci),
+        Work = async (job, ct) =>
+        {
+            var t = await Task.Run(() => VciInstaller.Install(vci, Program.Ux0,
+                msg => Dispatcher.UIThread.Post(() => AppendLog(msg)), p => Report(job, p), ct), ct);
+            AppendLog($"Installed {t.TitleId} \"{t.Title}\" (game card image) -> {t.Path}");
+            job.Detail = S.Installed(t.Title);
+            WarnIfLicenseMissing(job, t.Path, t.TitleId);
+            return t.TitleId;
         },
     });
 

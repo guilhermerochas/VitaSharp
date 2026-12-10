@@ -31,6 +31,7 @@ public static class CaptureIdentity
             lines.Add($"app-version: {Value(shown.AppVersion)} (APP_VER the system reads{(original != null && original.AppVersion != shown.AppVersion ? $"; the application's own is {Value(original.AppVersion)}, an installed update overlays it" : "")})");
             lines.Add($"category: {Value(shown.Category)}");
             lines.Add($"content-id: {Value(shown.ContentId)}");
+            lines.Add(MediaLine(emu.AppPath));
             uint attribute = shown.GetUInt("ATTRIBUTE");
             lines.Add(FormattableString.Invariant($"sfo: VERSION {Value(shown.GetString("VERSION"))}, PSP2_SYSTEM_VER 0x{shown.GetUInt("PSP2_SYSTEM_VER"):X8}, ATTRIBUTE 0x{attribute:X8}"));
         }
@@ -66,6 +67,11 @@ public static class CaptureIdentity
 
         return lines;
     }
+
+    /// <summary>The <c>media:</c> line: where the application in <paramref name="appPath"/> was installed from (a game
+    /// card image: its VCI version and sizes; see <see cref="InstallMedia"/>), never a host path or a key.</summary>
+    public static string MediaLine(string? appPath) =>
+        "media: " + (string.IsNullOrEmpty(appPath) ? InstallMedia.NotRecorded : InstallMedia.Describe(appPath));
 
     /// <summary>The VITASHARP_* environment variables set (the options they change are in effect), by name.</summary>
     internal static IEnumerable<string> EnvironmentOptions()

@@ -1,4 +1,4 @@
-<!-- pair: user-guide.md sha256=58539d8e9e110abb2115b2f51207c12bb458d40d15f6dd61180d7e9f0c10ece2 -->
+<!-- pair: user-guide.md sha256=4cc63818f39471af84c25060786b0a69dae23197c1b05ffcfcf6fdecf0d613da -->
 # Guia do usuário
 
 [English](user-guide.md) | **Português**
@@ -18,7 +18,10 @@ pelo [Começo rápido](../README.pt-BR.md#começo-rápido) do README; venha aqui
 
 - **VPK ou zip**;
 - **PKG com licença**: o pacote junto com a licença, um `work.bin`/`.rif` ou o texto zRIF colado;
-- **Pasta descriptografada**: uma pasta de jogo já descriptografada.
+- **Pasta descriptografada**: uma pasta de jogo já descriptografada;
+- **Imagem de cartão (`.vci`)**: o dump do seu próprio cartão de jogo no formato VCI (também pela linha de comando:
+  `install <cartao.vci>`). O jogo do cartão vai para `ux0:app/<TITLEID>` com a licença, como um dump de cartão
+  instalado à mão; o cartão não fica no slot. A linha `media:` da captura F8 diz que o jogo veio de um `.vci`.
 
 **Onde fica cada coisa.** Tudo fica onde o console guarda (jogos em `ux0:app`, atualizações em `ux0:patch`, DLC em
 `ux0:addcont`, jogos de PSP/PSone em `ux0:pspemu/PSP/GAME`, jogos de PSM em `ux0:psm`, saves em

@@ -1,4 +1,4 @@
-<!-- pair: user-guide.pt-BR.md sha256=b6183b789ca97d901689484645cc1eb9993c67a87f9bc3e19833932748b622ff -->
+<!-- pair: user-guide.pt-BR.md sha256=b7fa3ef683f96fe34aaae5a7abc3eb1f7931263e0d39c0d049a426f32947ac48 -->
 # User guide
 
 **English** | [Português](user-guide.pt-BR.md)
@@ -18,7 +18,10 @@ README's [Quick start](../README.md#quick-start); come here when you need more.
 
 - **VPK or zip**;
 - **PKG with license**: the package with its license, a `work.bin`/`.rif` file or the pasted zRIF text;
-- **Decrypted folder**: a game folder that is already decrypted.
+- **Decrypted folder**: a game folder that is already decrypted;
+- **Game card image (`.vci`)**: a dump of your own game card in the VCI format (also from the command line:
+  `install <card.vci>`). The card's game goes to `ux0:app/<TITLEID>` with its license, as a card dump installed by
+  hand; the card is not put in the slot. The F8 capture's `media:` line says the game came from a `.vci`.
 
 **Where things go.** Everything is kept where the console keeps it (games in `ux0:app`, updates in `ux0:patch`, DLC in
 `ux0:addcont`, PSP/PSone games in `ux0:pspemu/PSP/GAME`, PSM games in `ux0:psm`, saves in `ux0:user/00/savedata`,

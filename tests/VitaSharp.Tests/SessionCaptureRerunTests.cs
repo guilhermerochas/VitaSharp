@@ -59,6 +59,7 @@ public sealed class SessionCaptureRerunTests : IDisposable
         Assert.True(File.Exists(Path.Combine(capture, "hle_calls.tsv")));
         Assert.Contains("sceCtrlPeekBufferPositive", File.ReadAllText(Path.Combine(capture, "hle_calls.tsv")));
         Assert.Contains("app-guest-path: ux0:app/VSTS00001", File.ReadAllText(Path.Combine(capture, "session.txt")));
+        Assert.Contains("media: not recorded", File.ReadAllText(Path.Combine(capture, "session.txt")));
 
         // the analyst's computer: the capture, no title, no firmware, no plugins
         string copy = Path.Combine(_analyst, "received", Path.GetFileName(capture));
